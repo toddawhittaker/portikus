@@ -26,7 +26,7 @@ run_owns_instance() {
 # Run as root inside alice's workspace.
 alice_root() {
   local escaped="${*//\'/\'\\\'\'}"
-  ssh_cmd "incus exec ${ws_instance} --project ${PROJECT} -- bash -c '${escaped}'"
+  ssh_cmd "sudo -n incus exec ${ws_instance} --project ${PROJECT} -- bash -c '${escaped}'"
 }
 
 # "<state> <pendingOperation>", with "none" when no operation is pending.

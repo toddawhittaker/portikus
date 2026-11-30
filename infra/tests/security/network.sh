@@ -18,7 +18,7 @@ net_limits_since=$(sec_ssh "date -u '+%Y-%m-%d %H:%M:%S'")
 
 net_a_ip=$(sec_ws_ip a)
 net_b_ip=$(sec_ws_ip b)
-net_bridge=$(sec_ssh "incus network get portikus-ws ipv4.address" | cut -d/ -f1)
+net_bridge=$(sec_ssh "sudo -n incus network get portikus-ws ipv4.address" | cut -d/ -f1)
 net_gateway=$(sec_ssh "ip -4 route show default" | awk '{ print $3; exit }')
 net_lan_gateway=$(ip -4 route show default | awk '{ print $3; exit }')
 if [ "$SEC_MODE" = host ]; then
@@ -157,9 +157,18 @@ if [ -z "$net_lan_ip" ] && [ "$SEC_MODE" = host ]; then
 elif [ -z "$net_lan_ip" ]; then
   bad "the public site's name resolves to the host's LAN address"
 else
-  check_output "this host reaches the public site at ${net_lan_ip}:${SEC_PUBLIC_PORT} (probe control)" "200" \
-    curl -s -o /dev/null -w '%{http_code}' --max-time 5 -k \
-    --resolve "${SEC_PUBLIC_HOST}:${SEC_PUBLIC_PORT}:${net_lan_ip}" "${SEC_API}/health"
+  # A hand-made forward of this port to another VM sends the control
+  # request there, so it says nothing about the VM under test.
+  net_forward=""
+  if [ "$SEC_MODE" = vm ]; then net_forward=$(sec_forward_target "$net_lan_ip" "$SEC_PUBLIC_PORT"); fi
+  if [ -n "$net_forward" ] && [ "$net_forward" != "$SEC_VM" ]; then
+    sec_na "this host reaches the public site at ${net_lan_ip}:${SEC_PUBLIC_PORT} (probe control)" \
+      "this host forwards ${net_lan_ip}:${SEC_PUBLIC_PORT} to ${net_forward}, not to the VM under test ${SEC_VM}"
+  else
+    check_output "this host reaches the public site at ${net_lan_ip}:${SEC_PUBLIC_PORT} (probe control)" "200" \
+      curl -s -o /dev/null -w '%{http_code}' --max-time 5 -k \
+      --resolve "${SEC_PUBLIC_HOST}:${SEC_PUBLIC_PORT}:${net_lan_ip}" "${SEC_API}/health"
+  fi
 fi
 
 # Every group's targets except the Internet control, one per line.
@@ -243,7 +252,7 @@ fi
 net_ll() { sec_exec "$1" root "ip -6 -o addr show dev eth0 scope link" 2>/dev/null | awk '{ split($4, x, "/"); print x[1]; exit }'; }
 net_a_ll=$(net_ll a)
 net_b_ll=$(net_ll b)
-net_bridge_v6=$(sec_ssh "incus network get portikus-ws ipv6.address")
+net_bridge_v6=$(sec_ssh "sudo -n incus network get portikus-ws ipv6.address")
 echo "Link-local addresses: a ${net_a_ll:-(none)}, b ${net_b_ll:-(none)}; bridge ipv6.address ${net_bridge_v6:-(unset)}"
 if [ -z "$net_a_ll" ] || [ -z "$net_b_ll" ]; then
   sec_na "the other workspace is unreachable over IPv6 link-local" \
