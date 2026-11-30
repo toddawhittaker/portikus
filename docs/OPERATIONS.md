@@ -46,7 +46,8 @@ starts, it holds real students and is changed like any real install
   `curl -s https://portikus.kitestringlabs.org/health`. The `lab-deploy`
   skill has the full steps.
 - **The Make targets aimed at it** need the VM named on the command line:
-  `VM_IP=10.20.30.30 SSH_USER=todd PORTIKUS_PUBLIC_HOST=portikus.kitestringlabs.org PORTIKUS_PUBLIC_PORT=443`.
+  `VM_IP=10.20.30.30 SSH_USER=todd PORTIKUS_PUBLIC_HOST=portikus.kitestringlabs.org PORTIKUS_PUBLIC_PORT=443
+  PORTIKUS_PREVIEW_SUFFIX=kitestringlabs.dev`.
   There is no OpenTofu state for it, so `make` cannot find it alone.
 - **The VM cannot reach linux-dev** (the host), so register LTI keysets
   inline, not by URL.
