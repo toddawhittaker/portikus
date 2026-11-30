@@ -1,23 +1,23 @@
 # Capacity: load test method and results
 
-This note records how Portikus behaves with many students working at once, and what size the pilot VM needs. It serves SPEC.md section 25.2 (at least 25 concurrently active workspaces) and the latency targets in section 25.1, including those for code help (section 13.6). The brief is docs/archive/epics/EPIC-12B.md, task B4.
+This note records how Portikus behaves with many students working at once, and what size the server for a class needs. It serves SPEC.md section 25.2 (at least 25 concurrently active workspaces) and the latency targets in section 25.1, including those for code help (section 13.6). The brief is docs/archive/epics/EPIC-12B.md, task B4.
 
 ## Summary
 
 - **Target:** 25 active workspaces (SPEC.md section 25.2).
-- **Recommended pilot VM:** 8 vCPUs and 16 GiB of RAM, with the 100 GiB data disk grown to 200 GiB. The pilot today has 4 vCPUs and 8 GiB, which cannot hold 25.
+- **Recommended server:** 8 vCPUs and 16 GiB of RAM, with a 200 GiB data disk. The retired pilot VM, where the first runs were made, had 4 vCPUs and 8 GiB, which cannot hold 25. The lab VM has 32 GiB ("Twenty-four students on 16 cores and 32 GB", below).
 - **Once workspaces are running, the target is met with a wide margin.** At 25 and at 40 workspaces, every steady-state latency was far inside its limit, and nothing failed.
 - **Code help (the language servers) answers fast but costs memory.** On a 16 GiB VM with 25 students, completions came back at a p95 of 124 ms for Python and 54 ms for TypeScript, far inside the 1 second target. But with a coding agent running for each student, free memory fell to 945 MiB, below the 2 GiB the target asks for. The three servers add about 240 MiB per student. The target is stated by course profile (SPEC.md section 8.7): a 16 GiB server holds 25 students in a Traditional course, which has no coding agent, and about 23 in an Agentic course; 25 Agentic students need 20 GiB. See "Code help on a 16 GiB VM" below.
-- **The 8 GiB pilot cannot hold a full class with code help on.** At about 550 MiB per student with code help, 8 GiB holds about nine students with the 2 GiB reserve. An administrator can untick languages under Student tools on the Settings tab, which shows the memory each one costs and how many students the server holds.
+- **An 8 GiB server, the retired pilot's size, cannot hold a full class with code help on.** At about 550 MiB per student with code help, 8 GiB holds about nine students with the 2 GiB reserve. An administrator can untick languages under Student tools on the Settings tab, which shows the memory each one costs and how many students the server holds.
 - **Starting many workspaces at once is much better, but still just over the target.** The first run found that the worker started workspaces one at a time, so the last of 25 waited over a minute (start p95 77 seconds). The worker now starts up to six at once (PR #464). The rerun on 2026-09-23 measured a start p95 of 12.6 seconds against the 10 second target, and a p50 of 8.9 seconds. See "Rerun after parallel starts" below.
 
 ## Method
 
 `make load-test TOFU_ENV=rehearsal-libvirt N=25` runs `infra/tests/load-test.sh`, which:
 
-1. Refuses to start on the pilot, while Ansible is converging the VM, while a restore or rebuild is running against it, or when the VM lacks memory or thin-pool space for N workspaces (the capacity preflight).
+1. Refuses to start on the retired pilot VM, while Ansible is converging the VM, while a restore or rebuild is running against it, or when the VM lacks memory or thin-pool space for N workspaces (the capacity preflight).
 2. Creates N student users directly in the database, each with a session. This is the same approach as the security suite. The users sit under their own issuer, `urn:portikus:loadtest`, so they can never collide with real accounts.
-3. Copies the driver (`infra/tests/load/*.mjs`) to the VM and runs it there with the VM's own Node. The driver talks to the VM's Caddy on loopback, so every request goes through the real edge, and preview hosts never resolve to the pilot.
+3. Copies the driver (`infra/tests/load/*.mjs`) to the VM and runs it there with the VM's own Node. The driver talks to the VM's Caddy on loopback, so every request goes through the real edge, and preview hosts never resolve to a live site.
 4. Deletes, on any exit, the users it recorded, the workspaces they own, and those workspaces' Incus instances and volumes. Nothing else is touched. `SWEEP=1` removes the leftovers of a run that was killed outright.
 
 The driver has three phases:
@@ -132,7 +132,7 @@ What this means:
 - **A Traditional course fits 25 students on 16 GiB.** The stand-in's 150 MiB across 25 students is 3.7 GiB, so a class that uses code help but runs no agent (a Traditional course, SPEC.md section 8.7, which hides the agent launchers) keeps about 4.6 GiB free. That figure is calculated from the measured per-student figures, not measured.
 - **The levers, if 16 GiB must hold 25 with agents:** start ruff only when a student formats, lower the servers' memory caps (today 1 GiB each, far above what they used, so this changes little), or untick languages on the Settings tab (Python costs the most).
 
-**The 8 GiB pilot VM cannot hold a full class with code help on.** It has about 7 GiB available for workspaces. At 550 MiB per student with code help and a coding agent, it holds about nine students with the 2 GiB reserve, and about 16 with no language ticked for code help.
+**An 8 GiB VM, the retired pilot's size, cannot hold a full class with code help on.** It has about 7 GiB available for workspaces. At 550 MiB per student with code help and a coding agent, it holds about nine students with the 2 GiB reserve, and about 16 with no language ticked for code help.
 
 ### Estimate on the Settings page
 
@@ -161,19 +161,19 @@ Measured with the stand-in agent, steady activity:
 - **Code help:** about 240 MiB more per student with a Python and a TypeScript file open (see "Code help on a 16 GiB VM").
 - **Control plane:** Incus grows by about 700 MiB and the API by about 130 MiB at 25 workspaces. Caddy, PostgreSQL, the worker and the controller together stay under 300 MiB.
 
-## The size the pilot needs
+## The size a class server needs
 
 For 25 active workspaces:
 
-- **Memory: 16 GiB.** The run used 9.3 GiB with a 150 MB stand-in. A real agent CLI, a dev server and an inner Docker container can double a workspace's memory. 16 GiB keeps about 6.5 GiB free for that. At 8 GiB, the pilot fills at about 19 stand-in workspaces, and sooner with real agents.
+- **Memory: 16 GiB.** The run used 9.3 GiB with a 150 MB stand-in. A real agent CLI, a dev server and an inner Docker container can double a workspace's memory. 16 GiB keeps about 6.5 GiB free for that. At 8 GiB, a server fills at about 19 stand-in workspaces, and sooner with real agents.
 - **CPU: 8 vCPUs.** Steady use was about one core in total. The peak is a build: each workspace may use 2 cores (`limits.cpu`), so 8 vCPUs let three students build at full speed at the same time while the control plane stays responsive.
-- **Data disk: 200 GiB.** The thin pool is 90% of the disk, and the nightly backup needs up to about 30 GiB of it (see "Backups in the thin pool" below). On today's 100 GiB disk that leaves about 70 GiB, or about 60 started workspaces at 1.1 GiB each before any student data. SPEC.md section 25.2 targets 100 provisioned workspaces. On a 200 GiB disk the pool is about 180 GiB: 110 GiB for 100 workspaces, 30 GiB for the backup, and about 40 GiB for student files.
+- **Data disk: 200 GiB.** The thin pool is 90% of the disk, and the nightly backup needs up to about 30 GiB of it (see "Backups in the thin pool" below). On a 100 GiB disk that leaves about 70 GiB, or about 60 started workspaces at 1.1 GiB each before any student data. SPEC.md section 25.2 targets 100 provisioned workspaces. On a 200 GiB disk the pool is about 180 GiB: 110 GiB for 100 workspaces, 30 GiB for the backup, and about 40 GiB for student files.
 
 With code help on, 16 GiB is not enough for 25 students in an Agentic course: the run at 8 vCPUs and 16 GiB above kept only 945 MiB free. A class of 25 Agentic students needs 20 GiB. A Traditional class of 25 fits in 16 GiB.
 
 The rehearsal VM at 12 vCPUs and 24 GiB was measured directly. The 8 vCPU and 16 GiB figure without code help is worked out from those measurements and has not been run. A confirming run is `make rehearsal-up REHEARSAL_VCPUS=8 REHEARSAL_MEMORY_MB=16384`, then `make load-test TOFU_ENV=rehearsal-libvirt N=25`, when nothing else is using the rehearsal VM.
 
-Resizing the pilot is Todd's decision (docs/archive/epics/EPIC-12B.md, risk 9). The steps are under "Resizing the pilot" below.
+The lab VM is built and sized by the lab on pve1 (docs/deployments/kitestring-lab-answers.md, section 2), not by this repository's tooling.
 
 ## Twenty-four students on 16 cores and 32 GB
 
@@ -219,7 +219,7 @@ Backups always go to `/var/backups/portikus/local/` on the server. They can go t
 
 ## When memory runs out
 
-Each workspace may use 4 GB (`workspace_memory_limit` in `infra/ansible/site.yml`), and the pilot has 8 GiB. So a few busy workspaces together can use up the VM's memory. The VM has no swap. When that happens, the Linux kernel's out-of-memory killer ends one process to free memory. It picks the process with the highest "OOM score", which is mostly its memory use plus an adjustment the service sets.
+Each workspace may use 4 GB (`workspace_memory_limit` in `infra/ansible/site.yml`), and a small VM may have only 8 GiB. So a few busy workspaces together can use up the VM's memory. The VM has no swap. When that happens, the Linux kernel's out-of-memory killer ends one process to free memory. It picks the process with the highest "OOM score", which is mostly its memory use plus an adjustment the service sets.
 
 **What is in place.** PostgreSQL, portikus-api, portikus-worker, portikus-controller, portikus-dex and Caddy all start with `OOMScoreAdjust=-900`. That makes the kernel pick any workspace process before them. The Portikus units set it in `packaging/systemd`. Dex's unit is written by the `dex` role. PostgreSQL and Caddy get a systemd drop-in from their Ansible roles. Debian's PostgreSQL unit already sets -900; the drop-in keeps it if the packaging ever changes. PostgreSQL's worker processes stay at 0, as upstream recommends, so a runaway query can be killed without taking the server down. The security suite checks every one of these units on each run.
 
@@ -308,19 +308,9 @@ The nightly backup (docs/adr/0024-backups-pulled-to-host.md) uses the same thin 
 
 So a backup needs free pool space for the largest volume's files, one volume at a time, plus what workspaces write while it runs. With default quotas that is at most about 30 GiB, and the sizing above keeps 30 GiB for it. A home raised above the default quota needs its own extra room. The security suite and the load test both refuse to start when the pool is short of space. The pool growth in the `lvm` role does not change any of this: the backup volume lives inside the pool, and growing the pool gives it more room like everything else.
 
-## Resizing the pilot
+## Resizing a libvirt VM
 
-Two changes, done in a window Todd chooses: grow the data disk, and raise memory and vCPUs. Both have been planned against the rehearsal VM. Only the disk growth has been applied there. Take a backup first (`make backup`), and do both from a checkout that includes this change.
-
-**Never run `make infra-apply` for the pilot from an older checkout after growing the disk.** Before this change, OpenTofu replaced the data disk when its size changed. An older checkout would plan to replace the grown disk with an empty 100 GiB one. Always read the plan before typing `yes`.
-
-### Grow the data disk (no downtime)
-
-1. In `infra/tofu/environments/dev-libvirt/terraform.tfvars`, set `data_disk_size_bytes = 214748364800` (200 GiB). The host needs no free space up front: the disk file is sparse and grows as it fills.
-2. Run `make infra-plan`. The only change must be `module.platform_vm.terraform_data.data_disk_size` being created, or replaced if it already exists. If the plan shows the data disk or the VM being replaced, stop.
-3. Run `make infra-apply`. It prints `grow-disk: grew portikus-data.qcow2 from 107374182400 to 214748364800 bytes`. The running VM sees the bigger disk at once.
-4. Run `sudo portikus setup` on the pilot. The `lvm` role grows the physical volume, then the thin pool's metadata and data, so the pool is again 90% of the disk.
-5. Check: `ssh deploy@10.100.0.120 sudo lvs portikus-data/thinpool` shows about 180 GiB, and `incus storage info workspace-data` shows the same total.
+The pilot VM is retired (2026-11-30) and kept shut down. The lab VM is sized on pve1. The rehearsal VM is sized with `REHEARSAL_VCPUS`, `REHEARSAL_MEMORY_MB` and `REHEARSAL_DATA_DISK_GB` on `make rehearsal-up`. When its data disk grows, the next `make configure-vm TOFU_ENV=rehearsal-libvirt` grows the thin pool: the `lvm` role grows the physical volume, then the thin pool's metadata and data, so the pool is again 90% of the disk.
 
 OpenTofu refuses to shrink the disk, and the `lvm` role refuses to grow anything if the volume group sits on another device or holds anything but the thin pool. It never shrinks.
 
@@ -336,20 +326,3 @@ On the rehearsal VM, growing from 100 GiB to 150 GiB with `make rehearsal-up REH
 | Incus's total for the pool | 89.82 GiB | 134.73 GiB |
 
 A second `configure-vm` changed nothing. The shrink refusal and both `lvm` refusals were tested on the rehearsal VM, and each left the disk and the volume group as they were.
-
-### Grow the OS disk
-
-The OS (root) disk grows the same way. Set `os_disk_size_bytes` (60 GiB by default since 2026-09-30), run `make infra-plan` and check that the only change is `module.platform_vm.terraform_data.os_disk_size` being created or replaced, then `make infra-apply`. cloud-init grows the root partition and its ext4 filesystem at the next boot, so restart the VM afterwards. OpenTofu refuses to shrink this disk too.
-
-### Raise memory and vCPUs (a restart of about two minutes)
-
-1. Pick a time when no student is working, and take a backup.
-2. In `terraform.tfvars`, set `memory_mb = 16384` and `vcpus = 8`. Check that the host has 16 GiB available: `free -m`.
-3. Run `make infra-plan`. OpenTofu cannot resize a running VM, so the plan replaces `module.platform_vm.libvirt_domain.vm` with `memory` and `vcpu` marked as forcing it. Nothing else may be replaced, and the network interface's MAC address must stay the same. The MAC address is fixed in the environment's committed `variables.tf`, because the VM's network configuration and its DHCP address both match it, so a replaced or recreated VM keeps its address.
-4. Shut the VM down cleanly, so that PostgreSQL and the thin pool are closed properly rather than cut off: `ssh deploy@10.100.0.120 sudo systemctl poweroff`, then wait until `virsh -c qemu:///system domstate portikus` says `shut off`.
-5. Run `make infra-apply`. It creates the new VM on the same disks and waits for its address, which stays 10.100.0.120.
-6. Run `make smoke-test`. The port forward from `make publish-vm` still points at the same address.
-
-To undo it, set the old values and repeat steps 3 to 6.
-
-This replacement has not been exercised: during this work the rehearsal VM was shared, and restarting it was not allowed. Rehearse it first with `make rehearsal-up REHEARSAL_VCPUS=8 REHEARSAL_MEMORY_MB=16384` (after shutting the rehearsal VM down cleanly, as in step 4). That run is also the confirming load test at 8 vCPUs and 16 GiB described under "The size the pilot needs".

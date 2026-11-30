@@ -47,8 +47,8 @@ clean: ## Remove build output
 
 # ── Infrastructure targets (STACK.md section 31) ─────────────────
 
-# TOFU_ENV picks the OpenTofu environment: dev-libvirt is the live pilot,
-# rehearsal-libvirt the throwaway VM beside it.
+# TOFU_ENV picks the OpenTofu environment: dev-libvirt is the retired pilot VM
+# (kept shut down), rehearsal-libvirt the throwaway VM beside it.
 TOFU_ENV ?= dev-libvirt
 TOFU_DIR := infra/tofu/environments/$(TOFU_ENV)
 
@@ -133,7 +133,7 @@ WITH_REHEARSAL_LOCK = mkdir -p '$(dir $(REHEARSAL_LOCK))' && ( \
 	fi; \
 	$(1) ) 9>>'$(REHEARSAL_LOCK)'
 
-rehearsal-up: ## Create or update the rehearsal VM beside the pilot and wait for it, and register its own mock LMS (REHEARSAL_VCPUS, REHEARSAL_MEMORY_MB, REHEARSAL_DATA_DISK_GB size it)
+rehearsal-up: ## Create or update the rehearsal VM and wait for it, and register its own mock LMS (REHEARSAL_VCPUS, REHEARSAL_MEMORY_MB, REHEARSAL_DATA_DISK_GB size it)
 	@$(call WITH_REHEARSAL_LOCK,$(MAKE) --no-print-directory TOFU_ENV=rehearsal-libvirt rehearsal-preflight infra-apply wait-vm && $(MAKE) --no-print-directory TOFU_ENV=rehearsal-libvirt rehearsal-lti)
 
 # A make of its own, so the mock's address comes from the network infra-apply made.
@@ -142,7 +142,7 @@ rehearsal-lti:
 	@test -n "$(MANAGEMENT_CIDR)" || { echo "rehearsal-lti: no rehearsal network in $(TOFU_STATE)"; exit 1; }
 	$(LTI_MOCK_CLI) register --url $(MOCK_LMS_URL)
 
-rehearsal-destroy: ## Destroy the rehearsal VM, its snapshot, disks, network and pool (never the pilot), and forget its SSH host key in ~/.ssh/known_hosts
+rehearsal-destroy: ## Destroy the rehearsal VM, its snapshot, disks, network and pool (never the retired pilot VM), and forget its SSH host key in ~/.ssh/known_hosts
 	@$(call WITH_REHEARSAL_LOCK,$(MAKE) --no-print-directory TOFU_ENV=rehearsal-libvirt TOFU_DESTROY_CALLER=rehearsal-destroy tofu-destroy)
 
 # Both snapshot targets act on the libvirt domain portikus-rehearsal only; the
@@ -295,8 +295,8 @@ SSH_USER ?= deploy
 # Non-empty when VM_IP names a host other than this state's libvirt VM.
 FOREIGN_HOST = $(and $(filter command line environment,$(origin VM_IP)),$(filter-out $(call tofu_output,vm_ip),$(VM_IP)))
 
-# The site name the VM's Caddy serves. The pilot has a real DNS name on the
-# LAN resolver.  Other libvirt VMs from a state here are named after the
+# The site name the VM's Caddy serves. The retired pilot VM (kept shut down)
+# has a real DNS name on the LAN resolver.  Other libvirt VMs from a state here are named after the
 # host's address through nip.io, because LAN browsers reach them through the
 # host port forward.  Any other host is named after its own address, as the
 # play itself would name it.
@@ -387,7 +387,7 @@ MOCK_LMS_PORT ?= 8765
 MOCK_LMS_HOST ?= $(HOST_IP)
 MOCK_LMS_SCHEME ?= http
 MOCK_LMS_URL = $(MOCK_LMS_SCHEME)://$(MOCK_LMS_HOST):$(MOCK_LMS_PORT)
-# The host's first address on the VM network, 10.100.0.1 for the pilot.
+# The host's first address on the VM network, 10.100.0.1 for the retired pilot VM.
 MOCK_LMS_BRIDGE_IP ?= $(or $(shell python3 -c 'import ipaddress, sys; print(next(ipaddress.ip_network(sys.argv[1]).hosts()))' '$(MANAGEMENT_CIDR)' 2>/dev/null),10.100.0.1)
 MOCK_LMS_BIND ?= 127.0.0.1 $(MOCK_LMS_BRIDGE_IP) $(MOCK_LMS_HOST)
 PORTIKUS_PUBLIC_URL = https://$(PORTIKUS_PUBLIC_HOST)$(if $(filter 443,$(PORTIKUS_PUBLIC_PORT)),,:$(PORTIKUS_PUBLIC_PORT))
@@ -432,7 +432,7 @@ smoke-test: ## Run infrastructure smoke tests against the VM (PORTIKUS_PUBLIC_HO
 		PORTIKUS_SSH_USER=$(SSH_USER) PORTIKUS_SMOKE_SIGNIN_FILE=$(PORTIKUS_SMOKE_SIGNIN_FILE) \
 		PORTIKUS_REHEARSAL_VM_IP=$(REHEARSAL_VM_IP) bash infra/tests/smoke-test.sh $(VM_IP)
 
-# Safe on the live pilot: it creates and removes only its own users and two
+# Safe on a live server: it creates and removes only its own users and two
 # workspaces, and fails if anything else changed (infra/README.md, "Security test").
 # SECURITY_TARGET=host runs the suite on an apt-installed host against itself
 # (docs/SPEC.md section 24.1); the site name comes from /etc/portikus/api.env.
@@ -451,20 +451,20 @@ external-port-check: ## From another machine, fail if anything but SSH, HTTP and
 	@test -n "$(HOST)" || { echo "external-port-check: pass HOST=<name or address>"; exit 2; }
 	ALLOWED_PORTS="$(or $(ALLOWED_PORTS),22 80 443)" bash scripts/external-port-check.sh $(HOST)
 
-destroy-pilot: ## Destroy the pilot VM (irreversible), and forget its SSH host key in ~/.ssh/known_hosts
+destroy-pilot: ## Retired pilot VM (kept shut down): destroy it (irreversible), and forget its SSH host key in ~/.ssh/known_hosts
 	@test "$(TOFU_ENV)" = dev-libvirt || { echo "destroy-pilot: acts on the pilot only; use make rehearsal-destroy for the rehearsal VM"; exit 1; }
 	@$(MAKE) --no-print-directory TOFU_ENV=dev-libvirt TOFU_DESTROY_CALLER=destroy-pilot tofu-destroy
 
 # Sub-makes, not prerequisites, so make -j cannot destroy the VM while the
 # apply is still running.
-# The pilot is apt-installed now, so the rest of a rebuild is manual.
-rebuild-pilot: ## Destroy and recreate the pilot VM, then install it by hand from docs/INSTALL.md
+# The retired pilot VM was apt-installed, so the rest of a rebuild is manual.
+rebuild-pilot: ## Retired pilot VM (kept shut down): destroy and recreate it, then install it by hand from docs/INSTALL.md
 	@$(MAKE) --no-print-directory destroy-pilot
 	@$(MAKE) --no-print-directory infra-apply
 	@$(MAKE) --no-print-directory publish-vm
 	@echo "rebuild-pilot: the VM is empty; install Portikus on it with apt as docs/INSTALL.md describes"
 
-publish-vm: ## Forward port 8443 from the host's LAN address to the VM (rerun after a rebuild)
+publish-vm: ## Retired pilot VM only: forward port 8443 from the host's LAN address to it (rerun after a rebuild)
 	@test "$(TOFU_ENV)" = dev-libvirt || { echo "publish-vm: only the pilot is published; port 8443 belongs to it, not to $(TOFU_ENV)"; exit 1; }
 	$(REQUIRE_VM_IP)
 	bash infra/host/publish-vm.sh $(VM_IP)
@@ -503,7 +503,7 @@ backup-setup:
 	}
 	@test -w "$(PORTIKUS_BACKUP_DIR)" || sudo install -d -m 0700 -o "$$(id -un)" -g "$$(id -gn)" "$(PORTIKUS_BACKUP_DIR)"
 
-# Only reads from the VM, so it is safe on the live pilot.
+# Only reads from the VM, so it is safe on a live server.
 backup: backup-setup ## Pull an encrypted backup of the VM to the host (CHECK_STATE=1 also proves workspaces and settings did not change)
 	$(REQUIRE_VM_IP)
 	@test -n "$(TOFU_VM_NAME)" || { echo "backup: no VM name in $(TOFU_STATE); run make infra-apply first"; exit 1; }
@@ -517,10 +517,10 @@ BACKUP_UNIT_SED = sed -e "s|@USER@|$$(id -un)|" -e "s|@BACKUP_DIR@|$(PORTIKUS_BA
 	-e "s|@VM_IP@|$(VM_IP)|" -e "s|@VM_NAME@|$(TOFU_VM_NAME)|"
 
 # Host backup timers are for a VM set up with configure-vm. An apt-installed
-# server, the pilot included, enables its own timer and would be backed up twice.
+# server enables its own timer and would be backed up twice.
 REFUSE_SELF_BACKUP = @rc=0; ssh -n -o BatchMode=yes -o ConnectTimeout=5 $(SSH_USER)@$(VM_IP) systemctl is-enabled --quiet portikus-backup.timer 2>/dev/null || rc=$$?; \
 	case $$rc in \
-	0) echo "$@: VM '$(TOFU_VM_NAME)' backs itself up: portikus-backup.timer is enabled on it, as on every apt-installed server, the pilot included. Host backup timers are only for a VM set up with make configure-vm (docs/OPERATIONS.md, \"Backups\"). Nothing was installed."; exit 1 ;; \
+	0) echo "$@: VM '$(TOFU_VM_NAME)' backs itself up: portikus-backup.timer is enabled on it, as on every apt-installed server. Host backup timers are only for a VM set up with make configure-vm (docs/OPERATIONS.md, \"Backups\"). Nothing was installed."; exit 1 ;; \
 	255) echo "$@: cannot reach $(SSH_USER)@$(VM_IP) over SSH to check whether it backs itself up; nothing was installed"; exit 1 ;; \
 	esac
 
@@ -530,7 +530,7 @@ BACKUP_NIGHTLY ?= $(if $(shell grep -qsF -- '--vm-name $(TOFU_VM_NAME) ' /etc/sy
 # One nightly timer per host, so installing it for another VM repoints it.
 # The channel target refuses a VM that backs itself up and installs the
 # scripts the nightly unit runs.
-backup-install-timer: backup-setup ## Install the nightly 02:30 host backup timer for a VM in TOFU_ENV set up with configure-vm; refuses an apt-installed server such as the pilot, which backs itself up
+backup-install-timer: backup-setup ## Install the nightly 02:30 host backup timer for a VM in TOFU_ENV set up with configure-vm; refuses an apt-installed server such as the lab VM, which backs itself up
 	$(REQUIRE_VM_IP)
 	@test -n "$(TOFU_VM_NAME)" || { echo "backup-install-timer: no VM name in $(TOFU_STATE); run make infra-apply first"; exit 1; }
 	$(MAKE) --no-print-directory backup-install-channel BACKUP_NIGHTLY=portikus-backup
@@ -542,9 +542,9 @@ backup-install-timer: backup-setup ## Install the nightly 02:30 host backup time
 	systemctl list-timers portikus-backup.timer --no-pager
 
 # The admin page's requests (docs/adr/0039-backup-channel-and-host-held-key.md).
-# One channel per host, for workstation-deployed VMs only; the apt-installed
-# pilot runs its own channel. Installing it for the rehearsal VM repoints it there.
-backup-install-channel: backup-setup ## Install the host timer that runs backup requests from the admin page, for a VM in TOFU_ENV set up with configure-vm; refuses an apt-installed server such as the pilot
+# One channel per host, for workstation-deployed VMs only; an apt-installed
+# server runs its own channel. Installing it for the rehearsal VM repoints it there.
+backup-install-channel: backup-setup ## Install the host timer that runs backup requests from the admin page, for a VM in TOFU_ENV set up with configure-vm; refuses an apt-installed server such as the lab VM
 	$(REQUIRE_VM_IP)
 	@test -n "$(TOFU_VM_NAME)" || { echo "backup-install-channel: no VM name in $(TOFU_STATE); run make infra-apply first"; exit 1; }
 	$(REFUSE_SELF_BACKUP)
@@ -574,7 +574,7 @@ backup-install-key: ## Install the private backup key root-only at /etc/portikus
 	(umask 077 && python3 infra/host/portikus-backup-mac derive "$(KEY)" >"$(PORTIKUS_BACKUP_MAC_KEY).new") && mv "$(PORTIKUS_BACKUP_MAC_KEY).new" "$(PORTIKUS_BACKUP_MAC_KEY)"
 	@echo "backup-install-key: installed /etc/portikus-backup/age-key.txt (root, 0600). Keep your password-manager copy and delete $(KEY) if it is in your home directory."
 
-# Replaces the target's database, so it refuses the pilot's environment, and
+# Replaces the target's database, so it refuses the retired pilot VM's environment, and
 # restore.sh refuses any VM whose hostname is not the one in the state.
 restore: ## Restore a backup set onto the rehearsal VM (TOFU_ENV=rehearsal-libvirt BACKUP=/var/backups/portikus/<vm name>/<timestamp>; START_CHECK=1 starts one workspace and checks it; REMOVE=1 deletes the restored data afterwards)
 	$(TOFU_BANNER)
@@ -599,7 +599,7 @@ screenshots: ## Take the documentation images in docs/images from the end-to-end
 # owner's go-ahead; DRY_RUN=1 is free (docs/OPERATIONS.md, "The model check").
 PROVIDER ?= both
 MODEL_CHECK_ARGS = --provider $(PROVIDER) $(if $(TASK),--task $(TASK),)
-model-check: ## Run the assistant's scripted tasks with real models on the pilot (PROVIDER=openai|anthropic|both, TASK=<id>; key files in MODEL_CHECK_OPENAI_KEY_FILE and MODEL_CHECK_ANTHROPIC_KEY_FILE; DRY_RUN=1 runs it free against the fake model and needs TEST_DATABASE_URL like pnpm test:e2e)
+model-check: ## Run the assistant's scripted tasks with real models on a live site named by MODEL_CHECK_URL (PROVIDER=openai|anthropic|both, TASK=<id>; key files in MODEL_CHECK_OPENAI_KEY_FILE and MODEL_CHECK_ANTHROPIC_KEY_FILE; DRY_RUN=1 runs it free against the fake model and needs TEST_DATABASE_URL like pnpm test:e2e)
 ifdef DRY_RUN
 	pnpm build
 	MODEL_CHECK_ARGS="$(MODEL_CHECK_ARGS)" node e2e/with-run-database.mjs --config scripts/model-check/dry-run/playwright.config.ts

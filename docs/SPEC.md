@@ -27,7 +27,7 @@ Portikus refers to the complete platform, not to an individual workspace, VM, co
 
 ### 2.2 Host
 
-The physical or primary machine on which the pilot VM runs.
+The physical or primary machine on which the platform VM runs.
 
 Initial pilot host:
 
@@ -4474,9 +4474,10 @@ This is an acceptance criterion, not merely documentation.
 Added by Epic 15 (ADR 0029). `apt install portikus` is the default way to
 install Portikus. The workstation Ansible and libvirt tooling under
 `infra/` is for development only: it creates the libvirt VMs, and it
-configures the rehearsal VM and unreleased builds. The pilot's VM is
-created by it but installed with apt and upgraded with `apt upgrade`,
-like any real install. The pilot's and the rehearsal VM's MAC addresses
+configures the rehearsal VM and unreleased builds. The lab VM is built
+outside this repository and installed with apt, like any real install;
+the pilot VM it replaced is retired (2026-11-30) and kept shut down. The
+retired pilot's and the rehearsal VM's MAC addresses
 are fixed in their environments' `variables.tf`, so a destroyed and
 recreated VM gets the same DHCP address. docs/INSTALL.md is the operator's guide.
 
@@ -5174,8 +5175,8 @@ At minimum, treat the following as separate trust zones:
 7. Pop!_OS host;
 8. external Internet.
 
-Zones 6 and 7 describe the pilot, where the platform runs in a VM on a
-separate host. On an apt install the host and the platform are one zone
+Zones 6 and 7 describe a platform VM on a separate host, such as the
+rehearsal VM. On an apt install the host and the platform are one zone
 that faces the internet. Only SSH, HTTP and HTTPS may answer from
 outside, and a check run from outside the server proves it (#1137).
 
@@ -6297,7 +6298,7 @@ Pilot design target:
 
 The architecture must not encode these numbers as hard limits.
 
-Code help (section 13.6) needs more memory per active student than a plain workspace. The 8 GiB pilot server cannot hold a full class with code help on: it holds about nine students with code help and 2 GiB kept free. An administrator can untick languages under Student tools on the Settings tab, which shows what each costs and how many students the server holds; the estimate is a worst case that counts memory only. Its constants are the table "Estimate on the Settings page" in docs/CAPACITY.md, and a unit test keeps the page's figures equal to it. Measured resident memory per student, mean and highest: pyright 167 and 250 MiB, TypeScript's native server 57 and 66 MiB, ruff 18 and 41 MiB, all three 241 and 322 MiB. With a coding agent as well, as in an Agentic course, a student used about 550 MiB, so a 16 GiB server holds about 23 Agentic students with 2 GiB free, and 25 Agentic students need 20 GiB. A Traditional course runs no coding agent, so a 16 GiB server holds 25 students with about 4.6 GiB free; that figure is calculated from the measured per-student figures, not measured.
+Code help (section 13.6) needs more memory per active student than a plain workspace. An 8 GiB server, the retired pilot's size, cannot hold a full class with code help on: it holds about nine students with code help and 2 GiB kept free. An administrator can untick languages under Student tools on the Settings tab, which shows what each costs and how many students the server holds; the estimate is a worst case that counts memory only. Its constants are the table "Estimate on the Settings page" in docs/CAPACITY.md, and a unit test keeps the page's figures equal to it. Measured resident memory per student, mean and highest: pyright 167 and 250 MiB, TypeScript's native server 57 and 66 MiB, ruff 18 and 41 MiB, all three 241 and 322 MiB. With a coding agent as well, as in an Agentic course, a student used about 550 MiB, so a 16 GiB server holds about 23 Agentic students with 2 GiB free, and 25 Agentic students need 20 GiB. A Traditional course runs no coding agent, so a 16 GiB server holds 25 students with about 4.6 GiB free; that figure is calculated from the measured per-student figures, not measured.
 
 ### 25.3 Reliability
 

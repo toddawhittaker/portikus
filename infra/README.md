@@ -1,4 +1,4 @@
-# Portikus Pilot Infrastructure
+# Portikus Development Infrastructure
 
 **This directory's workstation tooling is for development: the project's
 libvirt VMs, the rehearsal VM, and testing unreleased builds.** To install
@@ -8,11 +8,11 @@ Portikus on a server for a class, follow docs/INSTALL.md
 End-to-end steps to create a platform VM from a fresh Pop!_OS host.
 See STACK.md sections 16 through 24 and 27 through 33 for design rationale.
 
-The pilot uses steps 1 to 4 only. Once its VM exists, it is installed
-with apt as docs/INSTALL.md describes and upgraded with `apt upgrade`,
-never with `make configure-vm` or `make deploy-app` (docs/OPERATIONS.md,
-"The lab VM", which replaced it). Running the pilot (deploys, users, backups, restore, the
-rehearsal VM, routine checks) is in `docs/OPERATIONS.md`.
+The pilot VM that these steps built is retired (2026-11-30) and kept
+shut down. The development and test target is now the lab VM, which the
+lab builds and Portikus installs with apt (docs/OPERATIONS.md, "The lab
+VM"). Running it (deploys, users, backups, restore, the rehearsal VM,
+routine checks) is in `docs/OPERATIONS.md`.
 
 ## Prerequisites
 
@@ -90,7 +90,7 @@ Email", email `admin@<public-host>`) and choose a new password
 This installs Incus, creates the LVM thin pool on the data disk, sets
 up the workspace network, profile, and project, and applies the firewall.
 When the data disk has grown, it also grows the thin pool onto it
-(docs/CAPACITY.md, "Resizing the pilot").
+(docs/CAPACITY.md, "Resizing a libvirt VM").
 
 ## 6. Build the workspace image
 
@@ -129,7 +129,7 @@ make security-test
 
 This runs the security suite (SPEC.md sections 23 and 24, and the
 Gate C checks of section 30) against the VM. Unlike the smoke test, it is
-safe to run on the live pilot while students use it:
+safe to run on a live server while students use it:
 
 - It makes its own users directly in PostgreSQL, under the issuer
   `urn:portikus:sectest` with subjects `sectest-<run id>-a`, `-b`,
@@ -265,7 +265,7 @@ make rehearsal-destroy
 On a VM that already exists, `make deploy-app` is the quicker path.
 
 The rehearsal VM keeps its own LTI platforms file beside its OpenTofu
-state, never the pilot's. `make rehearsal-up` registers a mock LMS in it at
+state, never the retired pilot VM's. `make rehearsal-up` registers a mock LMS in it at
 the host's address on the rehearsal network, port 8766, over https, and the
 smoke test starts that mock for its run. The smoke test gives it a one-day
 certificate signed on the VM by Caddy's internal root, which the API already
@@ -318,11 +318,12 @@ public address. It terminates TLS and forwards to the API and the browser
 bundle, both of which stay on loopback.
 
 On a VM configured from the workstation, Caddy terminates TLS with its
-own internal certificate authority. The apt-installed pilot uses a Let's
+own internal certificate authority. An apt-installed server uses a Let's
 Encrypt certificate instead (docs/INSTALL.md, "4. HTTPS certificate").
 
-The pilot VM sits on a libvirt NAT network, so nothing on the LAN can
-reach it until the host forwards to it. Publish it once per VM:
+The retired pilot VM (kept shut down) sits on a libvirt NAT network, so
+nothing on the LAN can reach it until the host forwards to it. Publish it
+once per VM:
 
 ```
 make publish-vm
@@ -334,10 +335,9 @@ host's LAN interface to port 8443 on the VM, and
 `PORTIKUS_PUBLISH_LOCAL` on the `nat` table's output hook, which does the
 same for connections the host itself makes to its own LAN address. That
 second one is what lets preview hostnames work from the host without
-`/etc/hosts` entries (docs/WORKFLOW.md, "Using the pilot from the host
-that runs it"). Nothing else is forwarded.
-The site is on 8443 rather than 443 because another service on the pilot
-host already owns 80 and 443, so the pilot's public address is
+`/etc/hosts` entries. Nothing else is forwarded.
+The site is on 8443 rather than 443 because another service on the host
+already owns 80 and 443, so the retired pilot's public address was
 `https://pilot.portikus.thewhittakers.org:8443`. A oneshot systemd unit, `portikus-publish-vm.service`, puts the rules back
 after a reboot, reading the VM address from `/etc/portikus-host/vm-ip`.
 The VM keeps its address across a rebuild, because its MAC address is
@@ -345,7 +345,7 @@ fixed in `variables.tf`; `make rebuild-pilot` runs `make publish-vm`
 again anyway.
 
 **A throwaway VM without a DNS name.** When a libvirt VM other than the
-pilot is configured from the workstation, `make configure-vm` names the
+retired pilot is configured from the workstation, `make configure-vm` names the
 site after the host's LAN address. Sign-in goes through Dex by default
 (see "Identity provider" below). The site name defaults to `portikus.<host-lan-ip>.nip.io`. nip.io is a
 public DNS service that resolves any name of that shape back to the
@@ -387,13 +387,13 @@ a `.crt` name and run `sudo update-ca-certificates`.
 
 Importing it makes that authority trusted for every site the browser
 visits, and its private key lives on the VM that runs student workspaces,
-so use a throwaway browser profile for the pilot rather than your everyday
-one.
+so use a throwaway browser profile for such a VM rather than your
+everyday one.
 
 The certificate is generated on the VM, so destroying and recreating the
 VM produces a new one. Import the new copy after a rebuild and remove the
-old one. None of this applies to the pilot, whose certificate browsers
-already trust.
+old one. None of this applies to an apt-installed server, whose
+certificate browsers already trust.
 
 To take the site off the LAN:
 
@@ -415,7 +415,7 @@ institution's provider is added as one Dex connector with
 groups), `google` (Google Workspace, the listed domains, roles from
 groups when an administrator to read them as is set) or `oidc` (any other OpenID Connect
 provider, such as Okta, Keycloak or Shibboleth with its OIDC plugin).
-`none`, the default, is what the pilot uses. docs/OPERATIONS.md, "Sign-in
+`none` is the default. docs/OPERATIONS.md, "Sign-in
 providers", says how to register Dex with each provider and which
 settings to pass.
 
@@ -641,8 +641,8 @@ host that was not built here.
   Caddy's site address, the URLs the API builds, and the host's port
   forward. Setting it on `configure-vm` covers the first two; the forward
   in `infra/host/publish-vm.sh` is fixed at 8443.
-- `make infra-plan`, `make infra-apply`, `make destroy-pilot`,
-  `make rebuild-pilot`, `make publish-vm`, the `rehearsal-*` targets and
+- `make infra-plan`, `make infra-apply`, the retired pilot VM's
+  `make destroy-pilot`, `make rebuild-pilot` and `make publish-vm`, the `rehearsal-*` targets and
   `make install-test` are libvirt-only, and the backup and restore targets
   need the VM name from the OpenTofu state. Everything else takes
   `VM_IP=`.
@@ -651,6 +651,8 @@ host that was not built here.
   not reach, name it in `PORTIKUS_MANAGEMENT_CIDR`.
 
 ## Destroy and recreate
+
+The retired pilot VM is kept shut down; destroy it only when Todd asks.
 
 ```
 make destroy-pilot

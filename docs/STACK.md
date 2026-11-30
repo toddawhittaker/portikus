@@ -1301,7 +1301,7 @@ does, installs the newest version found there with apt, and renders only
 the controller token and the three environment files. On a VM configured
 this way, rolling back is `make configure-vm PORTIKUS_VERSION=<previous>`,
 which installs that version from the repository with `--allow-downgrades`.
-An apt-installed server, the pilot included, rolls back with
+An apt-installed server, the lab VM included, rolls back with
 `sudo apt install --allow-downgrades portikus=<previous>`. For local development,
 `make deploy-app` builds the package on the developer's machine, copies it
 to the VM, and installs it the same way; `make build-deb` builds it without
@@ -1615,9 +1615,11 @@ Security checks may include:
 
 For the initial pilot, CI should validate infrastructure but should **not automatically control the developer's Pop!_OS host**.
 
-The pilot is installed and upgraded with apt, like any real install
-(docs/OPERATIONS.md, "The lab VM", which replaced it). `make configure-vm` and
-`make deploy-app` serve the rehearsal VM and unreleased builds.
+The lab VM, which replaced the retired pilot VM on 2026-11-30, is
+installed with apt like any real install. Until the class starts,
+`make deploy-app` also installs repository builds on it (docs/OPERATIONS.md,
+"The lab VM"). `make configure-vm` and `make deploy-app` serve the
+rehearsal VM and unreleased builds.
 
 A later institutional deployment may move to controlled automated deployment if appropriate.
 
@@ -1648,9 +1650,6 @@ make smoke-test
 
 make backup
 make restore-test
-
-make destroy-pilot
-make rebuild-pilot
 ```
 
 Underlying tools remain independently usable, but humans and coding agents should prefer the repository's documented Make targets.

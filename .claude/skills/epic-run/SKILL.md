@@ -88,7 +88,7 @@ Do not put epic status in memory.
     make a Dex sign-in file (email and password, mode 0600) the
     way `infra/tests/install-test.sh` `first_signin()` does; a smoke that
     skips the Dex sign-in is incomplete. The rehearsal VM is ours to
-    change freely; this never applies to the pilot.
+    change freely; this never applies to the lab VM.
     Give that agent the whole sequence up front, because each VM round
     costs one to two hours: `make rehearsal-up`, install (`configure-vm`
     or apt), the first sign-in file (it has a third line, the
@@ -175,8 +175,8 @@ docs/EPIC-<n>.md on the epic branch; read your task's row.
   section served, how it was verified, the STATUS line. Do not merge,
   and do not wait for the PR to land; report as soon as it is open.
 - Stay inside your listed files; name any exception in the report.
-- Never touch the pilot VM. Only the agent whose prompt says so may use
-  the rehearsal VM.
+- Never touch the lab VM or the retired pilot VM. Only the agent whose
+  prompt says so may use the rehearsal VM.
 - If a choice is left open, stop and report it rather than guessing.
 - Report: PR number, head commit, what was built and left out, test
   commands with results.

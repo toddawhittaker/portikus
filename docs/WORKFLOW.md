@@ -163,13 +163,12 @@ holds any workspace. Even so, do not run it against a VM someone is using: it
 stops and starts workspaces and, on a VM with none, it shortens the
 platform-wide disconnect grace period for the length of the run. Set `PORTIKUS_PUBLIC_HOST` to the
 name Caddy serves on that VM, and `PORTIKUS_PUBLIC_PORT` to the port it
-serves on (8443 on the pilot). For the pilot, `make` sets both for you
-(`pilot.portikus.thewhittakers.org` and 8443). A git worktree has no
-OpenTofu state of its own, so the Makefile reads the pilot's state from the
-main checkout (the parent of `git rev-parse --git-common-dir`); `make
-deploy-app` and `make smoke-test` work from a worktree with no `VM_IP` or
-public host overrides. Passing `VM_IP` for a host other than the pilot still
-makes it a foreign host. Without a name, the script's
+serves on. For the lab VM, which runs it only until the class starts, pass them with `VM_IP` and `SSH_USER` as
+docs/OPERATIONS.md, "The lab VM", shows; it has no OpenTofu state, so
+`make` cannot find it alone. For the libvirt VMs, a git worktree has no
+OpenTofu state of its own, so the Makefile reads it from the main checkout
+(the parent of `git rev-parse --git-common-dir`). Passing `VM_IP` for a
+host that is not in that state makes it a foreign host. Without a name, the script's
 HTTPS checks fall back to `portikus.<vm-ip>.nip.io` and it prints a
 warning.
 
@@ -256,34 +255,13 @@ To see what a run would do without doing it, run
 run now, run `systemctl --user start --no-block portikus-rehearsal-nightly.service`.
 Delete `last-tested` first to test the newest release again.
 
-### Using the pilot from the host that runs it
+### Using the lab VM
 
-The pilot is served at https://pilot.portikus.thewhittakers.org:8443
-(docs/OPERATIONS.md, "The lab VM", which replaced it). The name resolves on the LAN's own DNS
-server, and the site and its preview names use a Let's Encrypt
-certificate, so a browser needs no hosts entry and no extra certificate
-authority. One step is needed on the host, and again after
-`make rebuild-pilot`, which already runs it:
-
-```sh
-make publish-vm
-```
-
-That forwards port 8443 on the host's LAN address to the VM, for traffic
-arriving from the LAN and for connections the host itself makes.
-
-To check the forward from the host:
-
-```sh
-curl -s -o /dev/null -w '%{http_code}\n' \
-  https://pilot.portikus.thewhittakers.org:8443/            # 200
-curl -s -o /dev/null -w '%{http_code}\n' \
-  https://ws-<id>-<port>.preview.pilot.portikus.thewhittakers.org:8443/   # 401
-```
-
-A 401 from a preview name is the right answer: the request reached the
-gateway, which turned it away because the curl call carries no session. A
-connection error instead means the forward is missing.
+The lab VM is served at https://portikus.kitestringlabs.org, with previews
+on `*.kitestringlabs.dev`, through a Cloudflare Tunnel (docs/OPERATIONS.md,
+"The lab VM"). Its certificates are public ones, so a browser needs no
+hosts entry and no extra certificate authority. The pilot VM it replaced
+is retired (2026-11-30) and kept shut down.
 
 A throwaway VM without a DNS name is served at `portikus.<lan-ip>.nip.io`
 instead. nip.io is a public service that answers any such name with the
