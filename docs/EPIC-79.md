@@ -31,8 +31,11 @@ waits for the research and Todd's pick.
 - T5: VM 140 (10.20.30.30, SSH user `todd`, portikus.kitestringlabs.org)
   is the dev and test target until the class starts (about end of
   February 2027). Deploy with `make deploy-app VM_IP=10.20.30.30
-  SSH_USER=todd`, then `make smoke-test` after each deploy; never
-  `make security-test` there. After the class starts, no tests there.
+  SSH_USER=todd`, then `make smoke-test` after each deploy;
+  `make security-test` may run there too. After the class starts, no
+  tests there.
+- Todd approved this plan on 2026-11-30 and allowed `make security-test`
+  on VM 140 as well, until the class starts.
 - The stray `docs/kitestringlabs.md` (an untracked copy of
   `docs/deployments/kitestring-lab.md`) was deleted locally; no PR needed.
 
@@ -46,4 +49,5 @@ waits for the research and Todd's pick.
   snapshot target, the full smoke, `make security-test`, a rollback and a
   second smoke from the snapshot, and one manual start of T4's scheduled
   run. This proves T1, T3, T4 and #2247.
-- Lab VM 140: deploy the epic head and run `make smoke-test` as `todd`.
+- Lab VM 140: deploy the epic head and run `make smoke-test` and
+  `make security-test` as `todd`.
