@@ -300,16 +300,24 @@ has "a redirect to the same port on the workspace address is rewritten" \
   'portikus_redirect_origin\} == \{portikus_upstream_host\} \+ ":" \+ \{portikus_upstream_port\}' "${preview}"
 has "the rewrite points at the preview origin and keeps path and query" \
   'Location "https://\{http.request.hostport\}\{args\[0\]\}\{portikus_redirect_tail\}"' "${preview}"
-has "a cookie scoped to localhost or a bare address loses its Domain" \
-  'header_down Set-Cookie "\(\?i\);.s\*domain=\(localhost' "${preview}"
-# Without the attribute boundary, Domain=localhost.evil.example would be
-# cut in half and the cookie corrupted.
-has "the Domain must end where the attribute ends" \
-  'header_down Set-Cookie .*\\s\*\(;\|\$\)" "\$\{2\}"' "${preview}"
 
 lacks "no blanket rewrite of the Location header" 'header_down Location' "${preview}"
 lacks "no response body is rewritten" '(^|[[:space:]])replace([[:space:]]|$)' "${preview}"
 lacks "no CORS header is added for the application" 'Access-Control-Allow' "${preview}"
+
+echo ""
+echo "--- Cookies stay on the preview host that set them (SPEC 24.3, 16.2) ---"
+
+# The behaviour itself is proved against a live Caddy further down.
+has "every Domain attribute an application sends is removed, whatever its value" \
+  '^[[:space:]]+Set-Cookie "\(\?i\);\\s\*domain\\s\*=\[\^;\]\*" ""$' "${preview}"
+has "an application cookie named like the Portikus preview cookie is emptied" \
+  '^[[:space:]]+Set-Cookie "\(\?i\)\^\\s\*\(__Host-\)\?portikus-preview\\s\*=\.\*\$" ""$' "${preview}"
+# A WebSocket upgrade's 101 is answered before header_down rules run, so
+# the rewrites must be a deferred header, never a header_down.
+lacks "the cookie rewrites are not header_down rules, which skip a 101" 'header_down Set-Cookie' "${preview}"
+has "the cookie rewrites are a deferred header" '^[[:space:]]+defer$' "${preview}"
+lacks "no Domain is kept for some values only" 'domain=\(localhost' "${preview}"
 
 echo ""
 echo "--- Application virtual host is unchanged ---"
@@ -652,10 +660,27 @@ def upstream(name, port):
                 self.send_response(302)
                 self.send_header("Location", "http://localhost:%s/landed" % port)
                 self.send_header("Content-Length", "0"); self.end_headers(); return
-            body = ("upstream=%s path=%s scheme-header=%s upstream-header=%s\n" % (
+            if self.path == "/cookies":
+                # Cookies a hostile application tries to share with every
+                # other preview host, and to plant as the Portikus session.
+                suffix = self.headers.get("Host", "").split(":")[0].split(".", 1)[1]
+                parent = suffix.split(".", 1)[1]
+                self.send_response(200)
+                for cookie in ("tossed=1; Path=/; Domain=" + suffix,
+                               "dotted=1; Domain=." + suffix + "; Secure",
+                               "shouty=1; DOMAIN = " + parent + " ;Path=/",
+                               "twice=1; Domain=" + suffix + ";domain=" + parent + "; HttpOnly",
+                               "hostonly=1; Path=/; HttpOnly",
+                               "__Host-portikus-preview=planted; Path=/; Secure",
+                               "portikus-preview=planted; Path=/",
+                               "my-portikus-preview=1; Path=/"):
+                    self.send_header("Set-Cookie", cookie)
+                self.send_header("Content-Length", "0"); self.end_headers(); return
+            body = ("upstream=%s path=%s scheme-header=%s upstream-header=%s cookie=%s\n" % (
                 name, self.path,
                 self.headers.get("X-Portikus-Upstream-Scheme", "none"),
-                self.headers.get("X-Portikus-Upstream", "none"))).encode()
+                self.headers.get("X-Portikus-Upstream", "none"),
+                self.headers.get("Cookie", "none"))).encode()
             self.send_response(200)
             self.send_header("Content-Length", str(len(body))); self.end_headers()
             self.wfile.write(body)
@@ -663,6 +688,16 @@ def upstream(name, port):
             accept = base64.b64encode(hashlib.sha1((self.headers["Sec-WebSocket-Key"] +
                 "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
             self.send_response(101)
+            if self.path.startswith("/socket-cookies"):
+                # A dev server's upgrade answer with cookies a hostile
+                # application tries to share, and to plant as the session.
+                suffix = self.headers.get("X-Forwarded-Host", "").split(":")[0].split(".", 1)[1]
+                for cookie in ("tossed=1; Path=/; Domain=" + suffix,
+                               "shouty=1; DOMAIN = ." + suffix + " ;Path=/",
+                               "hostonly=1; Path=/; HttpOnly",
+                               "__Host-portikus-preview=planted; Path=/; Secure",
+                               "portikus-preview=planted; Path=/"):
+                    self.send_header("Set-Cookie", cookie)
             self.send_header("Upgrade", "websocket"); self.send_header("Connection", "Upgrade")
             self.send_header("Sec-WebSocket-Accept", accept); self.end_headers(); self.wfile.flush()
             head = self.rfile.read(2); length = head[1] & 0x7F
@@ -686,20 +721,25 @@ servers[-1].serve_forever()
 PY
 
   # A WebSocket client: upgrade through Caddy, send one masked text frame,
-  # print the echoed frame's text.
+  # print the echoed frame's text.  With a third argument it asks for that
+  # path and prints the upgrade answer's header lines instead.
   cat >"${work}/ws.py" <<'PY'
 import os, socket, ssl, sys
 host, port = sys.argv[1], int(sys.argv[2])
+path = sys.argv[3] if len(sys.argv) > 3 else "/socket"
 ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
 s = ctx.wrap_socket(socket.create_connection(("127.0.0.1", port), timeout=5), server_hostname=host)
-s.sendall(("GET /socket HTTP/1.1\r\nHost: %s:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-           "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n" % (host, port)).encode())
+s.sendall(("GET %s HTTP/1.1\r\nHost: %s:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+           "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n" % (path, host, port)).encode())
 head = b""
 while b"\r\n\r\n" not in head:
     chunk = s.recv(1)
     if not chunk: sys.exit("closed before the upgrade answer")
     head += chunk
 if not head.startswith(b"HTTP/1.1 101"): sys.exit(head.split(b"\r\n")[0].decode())
+if len(sys.argv) > 3:
+    print(head.decode().replace("\r", ""), end="")
+    sys.exit(0)
 mask = os.urandom(4); payload = b"ping"
 s.sendall(bytes([0x81, 0x80 | len(payload)]) + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
 frame = s.recv(2); print(s.recv(frame[1] & 0x7F).decode())
@@ -804,6 +844,79 @@ print(*(s.getsockname()[1] for s in held))')
     "tls:ping" "$(python3 "${work}/ws.py" "tls-5173.${PREVIEW_SUFFIX}" "${live_public}" 2>&1)"
   expect "a WebSocket still works over the plain hop" \
     "plain:ping" "$(python3 "${work}/ws.py" "plain-5173.${PREVIEW_SUFFIX}" "${live_public}" 2>&1)"
+
+  echo ""
+  echo "--- Live: cookies stay on the preview host that set them (SPEC 24.3) ---"
+
+  # What the browser is sent: one Set-Cookie line per cookie, none with a
+  # Domain, none named as the Portikus preview cookie.  A dropped cookie
+  # leaves an empty Set-Cookie line, which a browser ignores.
+  set_cookies="$(get plain /cookies -D - -o /dev/null | tr -d '\r' | grep -i '^set-cookie:' | sed -E 's/^[^:]*: ?//')"
+  set_cookie() { # LABEL LINE -- the browser is sent exactly this Set-Cookie value
+    if printf '%s\n' "${set_cookies}" | grep -qxF -- "$2"; then ok "$1"; else bad "$1 (got: ${set_cookies})"; fi
+  }
+  set_cookie "a Domain naming the preview suffix is removed" "tossed=1; Path=/"
+  set_cookie "a Domain with a leading dot is removed" "dotted=1; Secure"
+  set_cookie "a Domain in capitals, with spaces, naming a parent is removed" "shouty=1;Path=/"
+  set_cookie "every Domain attribute in one cookie is removed" "twice=1; HttpOnly"
+  set_cookie "a cookie with no Domain is passed on untouched" "hostonly=1; Path=/; HttpOnly"
+  set_cookie "a cookie whose name merely ends in the Portikus name is kept" "my-portikus-preview=1; Path=/"
+  case "${set_cookies}" in
+    *[Dd][Oo][Mm][Aa][Ii][Nn]*) bad "no Set-Cookie reaches the browser with a Domain (got: ${set_cookies})" ;;
+    *) ok "no Set-Cookie reaches the browser with a Domain" ;;
+  esac
+  if printf '%s\n' "${set_cookies}" | grep -qiE '^\s*(__Host-)?portikus-preview\s*='; then
+    bad "the application cannot set the Portikus preview cookie (got: ${set_cookies})"
+  else
+    ok "the application cannot set the Portikus preview cookie"
+  fi
+
+  # A WebSocket upgrade is answered with a 101 before the proxy's response
+  # rules run, so the same cookies on a 101 must be rewritten too, on the
+  # plain path and the bridge path, over the plain and the TLS hop.
+  ws_cookie_case() { # LABEL HOST PATH
+    local heads
+    heads="$(python3 "${work}/ws.py" "$2" "${live_public}" "$3" 2>&1)"
+    case "${heads}" in
+      "HTTP/1.1 101"*) ok "$1: the upgrade is answered" ;;
+      *) bad "$1: the upgrade is answered (got: ${heads})"; return ;;
+    esac
+    heads="$(printf '%s\n' "${heads}" | grep -i '^set-cookie:' | sed -E 's/^[^:]*: ?//')"
+    case "${heads}" in
+      *[Dd][Oo][Mm][Aa][Ii][Nn]*) bad "$1: no Set-Cookie on the 101 has a Domain (got: ${heads})" ;;
+      *) ok "$1: no Set-Cookie on the 101 has a Domain" ;;
+    esac
+    if printf '%s\n' "${heads}" | grep -qiE '^\s*(__Host-)?portikus-preview\s*='; then
+      bad "$1: the application cannot set the Portikus preview cookie on a 101 (got: ${heads})"
+    else
+      ok "$1: the application cannot set the Portikus preview cookie on a 101"
+    fi
+    if printf '%s\n' "${heads}" | grep -qxF 'hostonly=1; Path=/; HttpOnly'; then
+      ok "$1: a host-only cookie on the 101 is passed on"
+    else
+      bad "$1: a host-only cookie on the 101 is passed on (got: ${heads})"
+    fi
+  }
+  ws_cookie_case "a WebSocket upgrade over the plain hop" "plain-5173.${PREVIEW_SUFFIX}" /socket-cookies
+  ws_cookie_case "a WebSocket upgrade over the TLS hop" "tls-5173.${PREVIEW_SUFFIX}" /socket-cookies
+  ws_cookie_case "a WebSocket upgrade on the bridge path" "plain-5173.${PREVIEW_SUFFIX}" /__portikus/ports/5174/socket-cookies
+
+  # The same through a cookie jar, as a browser keeps one: what plain's
+  # application set does not reach the application behind another preview
+  # host, and the Portikus session the jar already holds is not replaced.
+  jar="${work}/jar"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "plain-5173.${PREVIEW_SUFFIX}" FALSE / TRUE 0 \
+    __Host-portikus-preview real-session >"${jar}"
+  get plain /cookies -b "${jar}" -c "${jar}" -o /dev/null
+  expect "the other preview host is sent none of plain's cookies" \
+    "upstream=plain path=/ scheme-header=none upstream-header=none cookie=none" "$(get old / -b "${jar}")"
+  expect "plain's own host is sent its host-only cookies back" \
+    "tossed=1" "$(get plain / -b "${jar}")"
+  if grep -q 'portikus-preview	planted' "${jar}" || ! grep -q '__Host-portikus-preview	real-session' "${jar}"; then
+    bad "the Portikus session in the jar is unchanged (jar: $(grep -v '^#' "${jar}" | tr '\t\n' ' |'))"
+  else
+    ok "the Portikus session in the jar is unchanged"
+  fi
 
   echo ""
   echo "--- Live: the element picker's wrapper page (ADR 0084, SPEC 24) ---"

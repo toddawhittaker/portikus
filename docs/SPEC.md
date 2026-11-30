@@ -5371,6 +5371,32 @@ preview's own app can already open its origin in a new tab (the frame allows
 popups), so nothing more is enforced. The Origin and Host checks compare with the
 app's own origin only, so a preview origin is refused whatever its site.
 
+Added by Epic 79 (BROWSER-HANDLING.md sections 7.4 and 16.2): the gateway
+keeps a cookie a student's application sets over HTTP on the preview host
+that set it, for any preview suffix and with no setting. It removes every
+`Domain` attribute from each `Set-Cookie` the application sends, on ordinary
+responses and on a WebSocket upgrade's `101` alike, and empties any
+`Set-Cookie` named as the Portikus preview cookie. On https that cookie is
+always `__Host-` prefixed (`Secure`, `Path=/`, no `Domain`), and it is
+`HttpOnly`, so neither the application's headers nor its script can replace
+the Portikus session.
+
+The gateway cannot stop script on a preview page. A page can run
+`document.cookie = "x=1; Domain=<suffix>; Path=/"`; when the suffix is not on
+the Public Suffix List the browser stores that cookie for the whole suffix
+and sends it to every other preview that browser opens, framed or in a tab.
+Only a browser that loads that student's preview is exposed, chiefly an
+instructor in live help. Related: a browser caps the cookies it keeps per
+registrable domain, so one preview's page can crowd out cookies of other
+previews, including their `__Host-` preview session, which forces a fresh
+bootstrap. Both are accepted remaining risks (BROWSER-HANDLING.md section 7.4).
+The full fix is a preview suffix on the Public Suffix List's private section,
+or a registrable domain of its own for each workspace. Inbound cookies are not
+filtered beyond removing the Portikus preview cookie: a browser does not say
+which host set a cookie. Server-set cookies stay host-only only while every
+name under the preview suffix, and the suffix itself, resolves to this
+gateway and nothing else.
+
 ### 24.4 Container isolation
 
 Student LXC containers must be unprivileged.
