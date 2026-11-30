@@ -1,6 +1,6 @@
 /**
  * The paid model check (SPEC.md section 20.5, "Tested models"): the scripted
- * tasks in tasks.ts, run through the real assistant on the pilot with one
+ * tasks in tasks.ts, run through the real assistant on the lab VM with one
  * OpenAI model and one Claude model, reported pass or fail per task. It runs
  * only with the owner's go-ahead; `--dry-run` runs the same harness against
  * the end-to-end stack's fake model for free (scripts/model-check/dry-run).
@@ -8,7 +8,7 @@
  *   tsx scripts/model-check/run.ts [--provider openai|anthropic|both] [--task <id>] [--dry-run]
  *
  * Environment:
- *   MODEL_CHECK_URL                 the site (default: the pilot)
+ *   MODEL_CHECK_URL                 the site (default: the lab VM)
  *   MODEL_CHECK_SIGNIN_FILE         mode 0600: an administrator's email, password and,
  *                                   if it has one, TOTP secret, one per line
  *                                   (default: PORTIKUS_SMOKE_SIGNIN_FILE)
@@ -45,7 +45,7 @@ import {
 } from "./site.ts";
 import { type CardAction, TASKS, type Task } from "./tasks.ts";
 
-const PILOT_URL = "https://pilot.portikus.thewhittakers.org:8443";
+const LAB_URL = "https://portikus.kitestringlabs.org";
 /** Longest reply kept per task in the results. */
 const REPLY_LIMIT = 2_000;
 const RESULTS_DIR = join(import.meta.dirname, "results");
@@ -159,7 +159,7 @@ function readKey(provider: ProviderName): string {
 
 const base =
 	env("MODEL_CHECK_URL") ??
-	(dryRun ? fail("the dry run needs MODEL_CHECK_URL") : PILOT_URL);
+	(dryRun ? fail("the dry run needs MODEL_CHECK_URL") : LAB_URL);
 const fakeModel = dryRun
 	? (env("MODEL_CHECK_FAKE_MODEL_URL") ?? fail("set MODEL_CHECK_FAKE_MODEL_URL"))
 	: null;

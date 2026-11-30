@@ -84,10 +84,9 @@ install -d -m 0700 /var/backups/portikus/portikus/dumps
 ssh todd@10.20.30.30 'sudo runuser -u postgres -- pg_dump -Fc portikus' > /var/backups/portikus/portikus/dumps/portikus-pre-CHANGE-$(date +%F).dump
 ```
 
-Write `CHANGE` in lower-case letters, digits and hyphens, so the admin
-page's Backups tab lists the dump and can delete it. It lists only files
-named `portikus-pre-<name>.dump` in that `dumps` folder; older dumps in
-your home directory are left for you to delete.
+Write `CHANGE` in lower-case letters, digits and hyphens. The dump stays
+on this host, so the admin page's Backups tab, which lists files on the
+server, does not show it; delete old dumps here by hand.
 
 **Incus volume snapshots only when the change touches workspace
 volumes**: rebuilding workspaces on a new image, a volume migration, a
@@ -2171,7 +2170,7 @@ and never logs or writes it.
 export MODEL_CHECK_SIGNIN_FILE=~/.config/portikus/smoke-signin   # email, password, TOTP secret if any
 export MODEL_CHECK_OPENAI_KEY_FILE=~/.config/portikus/openai-key
 export MODEL_CHECK_ANTHROPIC_KEY_FILE=~/.config/portikus/anthropic-key
-export MODEL_CHECK_URL=https://portikus.kitestringlabs.org   # the default is the retired pilot
+export MODEL_CHECK_URL=https://portikus.kitestringlabs.org   # the default; set it for another site
 export MODEL_CHECK_SSH=todd@10.20.30.30        # for the course fixture
 export MODEL_CHECK_WORKSPACE_ID=<uuid>         # a workspace the Diagnose task may read
 make model-check                               # PROVIDER=openai and TASK=<id> narrow it
