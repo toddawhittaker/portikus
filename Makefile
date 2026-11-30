@@ -3,7 +3,7 @@
 
 .PHONY: help install check docs-check typecheck lint format test test-coverage build dev clean \
        infra-check backup-scope-test bootstrap-host wait-vm infra-plan infra-apply configure-vm smoke-test security-test destroy-pilot rebuild-pilot \
-       publish-vm unpublish-vm rehearsal-up rehearsal-destroy rehearsal-preflight rehearsal-lti tofu-destroy install-test \
+       publish-vm unpublish-vm rehearsal-up rehearsal-destroy rehearsal-snapshot rehearsal-snapshot-run rehearsal-rollback rehearsal-rollback-run rehearsal-nightly-install rehearsal-preflight rehearsal-lti tofu-destroy install-test \
        build-deb install-screens screenshots model-check deploy-app build-workspace-image workspace-create workspace-destroy \
        backup-setup backup backup-install-timer backup-install-channel backup-install-key restore \
        mock-lms lti-mock-register lti-mock-unregister external-port-check
@@ -120,9 +120,21 @@ TOFU_BANNER = @echo "$@: OpenTofu environment $(TOFU_ENV), state $(TOFU_STATE), 
 # names a different make target to run first than infra-apply.
 REQUIRE_VM_IP = @test -n "$(VM_IP)" || { echo "$@: no VM address; run make $(or $(1),infra-apply) first or pass VM_IP=<ip>"; exit 1; }
 
+# One lock file serves every create and destroy of the rehearsal VM, and the
+# scheduled run (infra/host/rehearsal-nightly.sh) holds it for its whole run,
+# so nobody adopts or destroys a VM that another run is using. The scheduled
+# run sets REHEARSAL_LOCK_HELD for the makes it starts.
+REHEARSAL_LOCK ?= $(HOME)/.local/state/portikus/rehearsal.lock
+REHEARSAL_LOCK_WAIT ?= 900
+# $(call WITH_REHEARSAL_LOCK,<command>)
+WITH_REHEARSAL_LOCK = mkdir -p '$(dir $(REHEARSAL_LOCK))' && ( \
+	if [ -z "$$REHEARSAL_LOCK_HELD" ]; then \
+		flock -w $(REHEARSAL_LOCK_WAIT) 9 || { echo "$@: the rehearsal lock $(REHEARSAL_LOCK) is still held after $(REHEARSAL_LOCK_WAIT) seconds by another rehearsal create or destroy or by the scheduled rehearsal run; try again when it has finished"; exit 1; }; \
+	fi; \
+	$(1) ) 9>>'$(REHEARSAL_LOCK)'
+
 rehearsal-up: ## Create or update the rehearsal VM beside the pilot and wait for it, and register its own mock LMS (REHEARSAL_VCPUS, REHEARSAL_MEMORY_MB, REHEARSAL_DATA_DISK_GB size it)
-	@$(MAKE) --no-print-directory TOFU_ENV=rehearsal-libvirt rehearsal-preflight infra-apply wait-vm
-	@$(MAKE) --no-print-directory TOFU_ENV=rehearsal-libvirt rehearsal-lti
+	@$(call WITH_REHEARSAL_LOCK,$(MAKE) --no-print-directory TOFU_ENV=rehearsal-libvirt rehearsal-preflight infra-apply wait-vm && $(MAKE) --no-print-directory TOFU_ENV=rehearsal-libvirt rehearsal-lti)
 
 # A make of its own, so the mock's address comes from the network infra-apply made.
 rehearsal-lti:
@@ -130,8 +142,41 @@ rehearsal-lti:
 	@test -n "$(MANAGEMENT_CIDR)" || { echo "rehearsal-lti: no rehearsal network in $(TOFU_STATE)"; exit 1; }
 	$(LTI_MOCK_CLI) register --url $(MOCK_LMS_URL)
 
-rehearsal-destroy: ## Destroy the rehearsal VM, its disks, network and pool (never the pilot), and forget its SSH host key in ~/.ssh/known_hosts
-	@$(MAKE) --no-print-directory TOFU_ENV=rehearsal-libvirt TOFU_DESTROY_CALLER=rehearsal-destroy tofu-destroy
+rehearsal-destroy: ## Destroy the rehearsal VM, its snapshot, disks, network and pool (never the pilot), and forget its SSH host key in ~/.ssh/known_hosts
+	@$(call WITH_REHEARSAL_LOCK,$(MAKE) --no-print-directory TOFU_ENV=rehearsal-libvirt TOFU_DESTROY_CALLER=rehearsal-destroy tofu-destroy)
+
+# Both snapshot targets act on the libvirt domain portikus-rehearsal only; the
+# script fixes the name, and the sub-make fixes TOFU_ENV so VM_IP is never the pilot's.
+rehearsal-snapshot: ## Snapshot the rehearsal VM after install, first sign-in and make build-workspace-image: shuts it off, snapshots both disks as "ready" (replacing the last one), starts it again
+	@$(MAKE) --no-print-directory TOFU_ENV=rehearsal-libvirt rehearsal-snapshot-run
+
+rehearsal-snapshot-run:
+	@test "$(TOFU_ENV)" = rehearsal-libvirt || { echo "rehearsal-snapshot: TOFU_ENV must be rehearsal-libvirt"; exit 1; }
+	@bash infra/scripts/rehearsal-snapshot.sh snapshot
+	@if [ "$$(virsh -c qemu:///system domstate portikus-rehearsal)" = running ]; then $(MAKE) --no-print-directory wait-vm VM_IP=$(REHEARSAL_VM_IP); fi
+
+rehearsal-rollback: ## Roll the rehearsal VM back to its "ready" snapshot and start it, ready for a smoke run; refuses when there is no snapshot
+	@$(MAKE) --no-print-directory TOFU_ENV=rehearsal-libvirt rehearsal-rollback-run
+
+# The snapshot's SSH host key replaces whatever the VM had since, so the one
+# in ~/.ssh/known_hosts no longer matches.
+rehearsal-rollback-run:
+	@test "$(TOFU_ENV)" = rehearsal-libvirt || { echo "rehearsal-rollback: TOFU_ENV must be rehearsal-libvirt"; exit 1; }
+	@bash infra/scripts/rehearsal-snapshot.sh rollback
+	@ip='$(REHEARSAL_VM_IP)'; if [ -n "$$ip" ]; then ssh-keygen -R "$$ip" >/dev/null 2>&1 || true; echo "rehearsal-rollback: forgot $$ip's SSH host key in ~/.ssh/known_hosts"; fi
+	@$(MAKE) --no-print-directory wait-vm VM_IP=$(REHEARSAL_VM_IP)
+
+# A user timer, not a system one: the run needs this account's SSH key, gh
+# sign-in and rehearsal state. The script is copied out so a branch switch in
+# this checkout never changes what runs at night.
+rehearsal-nightly-install: ## Install and enable this user's nightly 02:30 rehearsal smoke and security run against each new published release (docs/WORKFLOW.md, "Scheduled rehearsal run")
+	install -D -m 0755 infra/host/rehearsal-nightly.sh $(HOME)/.local/libexec/portikus/rehearsal-nightly.sh
+	install -D -m 0644 -t $(HOME)/.config/systemd/user infra/host/systemd/portikus-rehearsal-nightly.service infra/host/systemd/portikus-rehearsal-nightly.timer
+	systemctl --user daemon-reload
+	systemctl --user enable --now portikus-rehearsal-nightly.timer
+	@loginctl show-user "$$(id -un)" -p Linger | grep -qx Linger=yes \
+		|| echo "rehearsal-nightly-install: lingering is off, so the timer runs only while $$(id -un) is signed in; sudo loginctl enable-linger $$(id -un) turns it on"
+	systemctl --user list-timers portikus-rehearsal-nightly.timer --no-pager
 
 # The script fixes TOFU_ENV=rehearsal-libvirt and ignores VM_IP, so it cannot reach the pilot.
 install-test: ## apt install portikus on a fresh rehearsal VM from a local signed repository, claim the administrator, smoke test, upgrade, destroy it (IMAGE_JOBS=1 adds the image job rehearsal; UPGRADE_FROM_PUBLISHED=1 upgrades from the published release instead; KEEP_VM=1 keeps the VM; STANDIN=1 installs the Cloudflare Tunnel layout and smoke tests through a stand-in connector, then stops and keeps the VM)
@@ -179,6 +224,7 @@ infra-check: ## Run the infrastructure checks CI runs: tofu fmt/validate, ansibl
 	find . -name '*.sh' -not -path './node_modules/*' -not -path './dist/*' -not -path './.claude/*' -print0 | xargs -0 shellcheck && shellcheck packaging/scripts/* packaging/bin/portikus packaging/backup/backup-key infra/host/portikus-backup-export
 	bash infra/tests/cleanup-scope-test.sh
 	bash infra/tests/security-cleanup-scope-test.sh
+	bash infra/tests/security/forward-target-test.sh
 	bash infra/tests/security-mode-test.sh
 	bash packaging/tests/settings-keys-test.sh
 	bash packaging/tests/secrets-yaml-test.sh
@@ -212,6 +258,7 @@ infra-check: ## Run the infrastructure checks CI runs: tofu fmt/validate, ansibl
 	bash scripts/tests/publish-apt-repo-test.sh
 	bash infra/tests/backup-local-test.sh
 	bash infra/tests/backup-offsite-test.sh
+	bash infra/tests/rehearsal-nightly-test.sh
 
 backup-scope-test: ## Check what the backup and restore scripts may touch, with fakes for ssh and Incus (no VM)
 	bash infra/tests/backup-scope-test.sh
@@ -411,7 +458,7 @@ destroy-pilot: ## Destroy the pilot VM (irreversible), and forget its SSH host k
 # Sub-makes, not prerequisites, so make -j cannot destroy the VM while the
 # apply is still running.
 # The pilot is apt-installed now, so the rest of a rebuild is manual.
-rebuild-pilot: ## Destroy and recreate the pilot VM, then install it by hand from docs/INSTALL.md (docs/OPERATIONS.md, "The pilot")
+rebuild-pilot: ## Destroy and recreate the pilot VM, then install it by hand from docs/INSTALL.md
 	@$(MAKE) --no-print-directory destroy-pilot
 	@$(MAKE) --no-print-directory infra-apply
 	@$(MAKE) --no-print-directory publish-vm

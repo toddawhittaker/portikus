@@ -30,7 +30,7 @@ new_chat() {
 chat_socket_ready() {
   local i
   for ((i = 0; i < 30; i++)); do
-    ssh_cmd "incus exec ${ws_instance} --project ${PROJECT} -- test -S /run/portikus-terminals/chat/pk-$1.sock" && return 0
+    ssh_cmd "sudo -n incus exec ${ws_instance} --project ${PROJECT} -- test -S /run/portikus-terminals/chat/pk-$1.sock" && return 0
     sleep 1
   done
   return 1
@@ -64,7 +64,7 @@ else
   # The host's socket lives under the terminals unit's kept directory, so it
   # survives an agent restart; only the student may enter it.
   check_output "the chat socket directory is the student's, mode 700" "700 student" \
-    ssh_cmd "incus exec ${ws_instance} --project ${PROJECT} -- stat -c '%a %U' /run/portikus-terminals/chat"
+    ssh_cmd "sudo -n incus exec ${ws_instance} --project ${PROJECT} -- stat -c '%a %U' /run/portikus-terminals/chat"
 
   chat_lines=$(chat_probe "$chat_id") || true
   expect_eq "the chat socket sends the snapshot first" "snapshot" "$(head -n 1 <<<"$chat_lines")"
@@ -80,7 +80,7 @@ fi
 # The Codex chat tab. The host starts and sends these frames without a Codex
 # sign-in, so the missing one on this VM must not fail the check.
 codex_binary_present() {
-  ssh_cmd "incus exec ${ws_instance} --project ${PROJECT} -- test -x /opt/portikus/coding-agents/bin/codex"
+  ssh_cmd "sudo -n incus exec ${ws_instance} --project ${PROJECT} -- test -x /opt/portikus/coding-agents/bin/codex"
 }
 
 if ! codex_binary_present; then

@@ -799,6 +799,9 @@ jobs:
       - name: Security test cleanup scope
         if: steps.detect.outputs.shell == 'true' && needs.changes.outputs.infra == 'true'
         run: bash infra/tests/security-cleanup-scope-test.sh
+      - name: Security test forward target
+        if: steps.detect.outputs.shell == 'true' && needs.changes.outputs.infra == 'true'
+        run: bash infra/tests/security/forward-target-test.sh
       - name: Clipboard shim
         if: steps.detect.outputs.shell == 'true' && needs.changes.outputs.infra == 'true'
         run: bash infra/tests/clipboard-shim-test.sh
@@ -906,6 +909,9 @@ jobs:
       - name: Backups on the server itself
         if: steps.detect.outputs.shell == 'true' && needs.changes.outputs.infra == 'true'
         run: bash infra/tests/backup-local-test.sh
+      - name: Scheduled rehearsal run, with fakes
+        if: steps.detect.outputs.shell == 'true' && needs.changes.outputs.infra == 'true'
+        run: bash infra/tests/rehearsal-nightly-test.sh
       - name: Install openssh-server and rsync
         if: steps.detect.outputs.shell == 'true' && needs.changes.outputs.infra == 'true'
         timeout-minutes: 5

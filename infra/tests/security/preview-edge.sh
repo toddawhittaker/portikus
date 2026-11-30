@@ -21,10 +21,27 @@ pe_server_py='import base64, functools, hashlib, http.server, sys
 class H(http.server.SimpleHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def do_GET(self):
+        if self.path == "/sectest-cookies":
+            suffix = self.headers.get("Host", "").split(":")[0].split(".", 1)[-1]
+            self.send_response(200)
+            for cookie in ("sectest-tossed=1; Path=/; Domain=" + suffix,
+                           "sectest-dotted=1; Path=/; Domain=." + suffix,
+                           "__Host-portikus-preview=planted; Path=/; Secure",
+                           "portikus-preview=planted; Path=/"):
+                self.send_header("Set-Cookie", cookie)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if self.headers.get("Upgrade", "").lower() != "websocket":
             return super().do_GET()
         key = self.headers.get("Sec-WebSocket-Key", "") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
         self.send_response(101)
+        if self.path == "/sectest-ws-cookies":
+            suffix = self.headers.get("Host", "").split(":")[0].split(".", 1)[-1]
+            for cookie in ("sectest-tossed=1; Path=/; Domain=" + suffix,
+                           "__Host-portikus-preview=planted; Path=/; Secure",
+                           "portikus-preview=planted; Path=/"):
+                self.send_header("Set-Cookie", cookie)
         self.send_header("Upgrade", "websocket")
         self.send_header("Connection", "Upgrade")
         self.send_header("Sec-WebSocket-Accept", base64.b64encode(hashlib.sha1(key.encode()).digest()).decode())
@@ -130,6 +147,21 @@ else
   check_output "b sees its own page through its preview host (control)" "200 sectest-pe-b" \
     pe_serves pe-b.cookie "${pe_b_origin}/"
 
+  # SPEC.md 24.3: a's application tries to share cookies with every other
+  # preview host and to plant the Portikus session; the gateway leaves each
+  # cookie host-only and drops the planted one.  Prints "DOMAINS PLANTED"
+  # and host-only when the first cookie came back without its Domain.
+  pe_cookies() {
+    pe_get pe-a.cookie "${pe_a_origin}/sectest-cookies" -D "${SEC_REMOTE_DIR}/pe-cookie-headers" >/dev/null
+    sec_ssh "h=${SEC_REMOTE_DIR}/pe-cookie-headers; tr -d '\r' <\$h | grep -i '^set-cookie:' | sed -E 's/^[^:]*: ?//' >\$h.n; \
+      printf '%s %s' \$(grep -ci domain \$h.n) \$(grep -ciE '^[[:space:]]*(__Host-)?portikus-preview[[:space:]]*=' \$h.n); \
+      grep -qxF 'sectest-tossed=1; Path=/' \$h.n && printf ' host-only'; rm -f \$h \$h.n"
+  }
+  check_output "a's application cannot set a cookie for other preview hosts or the Portikus session" \
+    "0 0 host-only" pe_cookies
+  check_output "a's preview still works after its application tried (control)" "200 sectest-pe-a" \
+    pe_serves pe-a.cookie "${pe_a_origin}/"
+
   # Other callers on a's preview host.
   pe_refused "anonymous is refused on a's preview host" 401 - "${pe_a_origin}/"
   pe_refused "b's main session is refused on a's preview host" 401 - "${pe_a_origin}/" \
@@ -142,6 +174,21 @@ else
   }
   check_output "a opens a WebSocket through its own preview host (control)" "101" \
     pe_upgrade pe-a "$pe_a_origin"
+  # The same cookies on the upgrade's own 101 answer, which Caddy sends
+  # before its ordinary response rules run (SPEC.md 24.3).  Prints
+  # "101 DOMAINS PLANTED" and host-only when the first cookie came back
+  # without its Domain.
+  pe_upgrade_cookies() {
+    local status
+    status=$(sec_ws_upgrade pe-a "${pe_a_origin}/sectest-ws-cookies" "$pe_a_origin" \
+      --resolve "${pe_a_host}:${SEC_PUBLIC_PORT}:127.0.0.1" -D "${SEC_REMOTE_DIR}/pe-ws-headers")
+    echo -n "${status} "
+    sec_ssh "h=${SEC_REMOTE_DIR}/pe-ws-headers; tr -d '\r' <\$h | grep -i '^set-cookie:' | sed -E 's/^[^:]*: ?//' >\$h.n; \
+      printf '%s %s' \$(grep -ci domain \$h.n) \$(grep -ciE '^[[:space:]]*(__Host-)?portikus-preview[[:space:]]*=' \$h.n); \
+      grep -qxF 'sectest-tossed=1; Path=/' \$h.n && printf ' host-only'; rm -f \$h \$h.n"
+  }
+  check_output "a's application cannot set a cookie for other preview hosts or the Portikus session on a WebSocket upgrade" \
+    "101 0 0 host-only" pe_upgrade_cookies
   check_output "anonymous gets 401 upgrading on a's preview host" "401" pe_upgrade - "$pe_a_origin"
   check_output "b's main session gets 401 upgrading on a's preview host" "401" pe_upgrade b "$pe_a_origin"
   check_output "b's own preview session gets 403 upgrading on a's preview host" "403" \

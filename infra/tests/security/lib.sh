@@ -91,6 +91,32 @@ sec_summary() {
   echo "--- Security results: ${pass} passed, ${fail} failed, ${#sec_warnings[@]} warning(s) ---"
 }
 
+# sec_dnat_target ADDRESS PORT -- reads an `nft list ruleset` on stdin and
+# prints the address its first "dnat to" rule sends tcp PORT to, for rules
+# that match any destination or ADDRESS.  Prints nothing when no rule does.
+sec_dnat_target() {
+  awk -v ip="$1" -v port="$2" '
+    {
+      daddr = ""; target = ""; matched = 0
+      for (i = 2; i <= NF; i++) {
+        if ($i == "daddr" && $(i - 1) == "ip") daddr = $(i + 1)
+        if ($i == "dport" && $(i - 1) == "tcp" && $(i + 1) == port) matched = 1
+        if ($i == "dnat" && $(i + 1) == "to") target = $(i + 2)
+        if ($i == "dnat" && $(i + 1) == "ip" && $(i + 2) == "to") target = $(i + 3)
+      }
+      sub(/:.*/, "", target)
+      if (matched && target != "" && (daddr == "" || daddr == ip)) { print target; exit }
+    }'
+}
+
+# sec_forward_target ADDRESS PORT -- where this host's firewall forwards
+# ADDRESS:PORT, or nothing when no rule does or the ruleset cannot be read.
+sec_forward_target() {
+  local rules
+  rules=$(sudo -n nft list ruleset 2>/dev/null) || return 0
+  printf '%s\n' "$rules" | sec_dnat_target "$1" "$2"
+}
+
 # ── Transport ────────────────────────────────────────────────────
 
 # In plain-host mode the suite runs on the platform host itself, so a
@@ -229,10 +255,27 @@ sec_preflight() {
   fi
   # The storage volume group is whichever the play was given, and the
   # package bundles its Node (docs/SPEC.md section 21.12).
-  SEC_VG=$(sec_ssh "incus storage get workspace-data source" 2>/dev/null)
+  # Incus and LVM need root, so the SSH user must have passwordless sudo.
+  # A failure stops the run here, because the error text would otherwise
+  # become the volume group name in the next command.
+  if ! SEC_VG=$(sec_ssh "sudo -n incus storage get workspace-data source" 2>&1) \
+    || ! [[ "$SEC_VG" =~ ^[A-Za-z0-9_.+-]+$ ]]; then
+    echo "preflight: 'sudo -n incus storage get workspace-data source' on ${SEC_VM} did not return a volume group name; nothing was created." >&2
+    echo "  Output: ${SEC_VG:-(none)}" >&2
+    echo "  The SSH user ${PORTIKUS_SSH_USER:-deploy} needs passwordless sudo, and the Incus pool workspace-data must exist." >&2
+    return 1
+  fi
   SEC_NODE=$(sec_ssh 'test -x /usr/lib/portikus/node/bin/node && echo /usr/lib/portikus/node/bin/node || echo node')
-  pool=$(sec_ssh "sudo lvs --noheadings --nosuffix --units g -o lv_size,data_percent,metadata_percent ${SEC_VG:-none}/thinpool")
+  if ! pool=$(sec_ssh "sudo -n lvs --noheadings --nosuffix --units g -o lv_size,data_percent,metadata_percent ${SEC_VG}/thinpool" 2>&1); then
+    echo "preflight: 'sudo -n lvs' for ${SEC_VG}/thinpool on ${SEC_VM} failed; nothing was created." >&2
+    echo "  Output: ${pool:-(none)}" >&2
+    return 1
+  fi
   read -r size data meta <<<"$pool"
+  if [ -z "$size" ] || [ -z "$data" ] || [ -z "$meta" ]; then
+    echo "preflight: could not read the thin pool size from 'sudo -n lvs' (got: ${pool:-nothing}); nothing was created." >&2
+    return 1
+  fi
   free_gib=$(awk -v s="$size" -v d="$data" 'BEGIN { printf "%d", s * (100 - d) / 100 }')
   echo "Thin pool: ${free_gib} GiB free, metadata ${meta}% (need ${SEC_MIN_POOL_FREE_GIB} GiB, under ${SEC_MAX_POOL_META_PERCENT}%)"
   if [ "$free_gib" -lt "$SEC_MIN_POOL_FREE_GIB" ] \
@@ -322,12 +365,14 @@ sec_snapshot_others() {
   sec_psql "SELECT 'workspace ' || w.id || ' ' || COALESCE(w.incus_instance_name, '-') || ' state=' || w.state || ' desired=' || w.desired_state || ' deadline=' || COALESCE(w.shutdown_deadline::text, '-') FROM workspaces w JOIN users u ON u.id = w.owner_user_id WHERE u.oidc_issuer <> '${SEC_ISSUER}' ORDER BY w.id"
   sec_psql "SELECT 'user ' || id || ' role=' || role || ' disabled=' || COALESCE(disabled_at::text, '-') || ' grace=' || COALESCE(shutdown_grace_seconds::text, '-') FROM users WHERE oidc_issuer <> '${SEC_ISSUER}' ORDER BY id"
   # The workspace-egress module switches the policy and puts it back, which
-  # raises its version; the policy itself must come back unchanged.
-  sec_psql "SELECT 'settings ' || (to_jsonb(s) - 'egress_version' - 'egress_applied_version' - 'egress_applied_at' - 'egress_apply_error' - 'controller_checked_at')::text FROM settings s ORDER BY id"
+  # raises its version; the policy itself must come back unchanged. The
+  # suite's own wrong-password tries raise the sign-in alert on purpose, and
+  # the daily digest may go out during a run.
+  sec_psql "SELECT 'settings ' || (to_jsonb(s) - 'alert_signin_raised' - 'digest_sent_at' - 'egress_version' - 'egress_applied_version' - 'egress_applied_at' - 'egress_apply_error' - 'controller_checked_at')::text FROM settings s ORDER BY id"
   sec_psql "SELECT 'audit rows up to id ${SEC_AUDIT_MAX:-0}: ' || count(*) FROM audit_events WHERE id <= ${SEC_AUDIT_MAX:-0}"
   sec_psql "SELECT 'connection ' || c.id || ' workspace ' || c.workspace_id FROM workspace_connections c JOIN workspaces w ON w.id = c.workspace_id JOIN users u ON u.id = w.owner_user_id WHERE u.oidc_issuer <> '${SEC_ISSUER}' AND c.connected_at < ${start} ORDER BY c.id"
   sec_psql "SELECT 'sessions user ' || s.user_id || ': ' || count(*) FROM sessions s JOIN users u ON u.id = s.user_id WHERE u.oidc_issuer <> '${SEC_ISSUER}' AND s.created_at < ${start} AND s.expires_at > ${start} + interval '2 hours' GROUP BY s.user_id ORDER BY s.user_id"
-  sec_ssh "incus list --project ${SEC_PROJECT} -c ns --format csv" \
+  sec_ssh "sudo -n incus list --project ${SEC_PROJECT} -c ns --format csv" \
     | awk -F, -v keep="${theirs//$'\n'/ }" \
       'BEGIN { n = split(keep, a, " "); for (i = 1; i <= n; i++) theirs[a[i]] = 1 }
        ($1 in theirs) { print "incus " $1 " " $2 }' | sort
@@ -441,7 +486,7 @@ sec_agent_token() {
 
 # The address on the workspace bridge; a running workspace also has docker0.
 sec_ws_ip() {
-  sec_ssh "incus list $(sec_instance "$1") --project ${SEC_PROJECT} -c4 --format csv" \
+  sec_ssh "sudo -n incus list $(sec_instance "$1") --project ${SEC_PROJECT} -c4 --format csv" \
     | tr -d '"' | awk '/eth0/ { print $1; exit }'
 }
 
@@ -487,8 +532,8 @@ sec_exec() {
   # Only the run's own workspaces, never anybody else's.
   [[ " ${sec_created_instances[*]} " == *" ${instance} "* ]] || return 99
   case "$user" in
-    root) sec_ssh "incus exec ${instance} --project ${SEC_PROJECT} -- bash -c $(printf '%q' "$cmd")" ;;
-    student) sec_ssh "incus exec ${instance} --project ${SEC_PROJECT} -- su -l student -c $(printf '%q' "$cmd")" ;;
+    root) sec_ssh "sudo -n incus exec ${instance} --project ${SEC_PROJECT} -- bash -c $(printf '%q' "$cmd")" ;;
+    student) sec_ssh "sudo -n incus exec ${instance} --project ${SEC_PROJECT} -- su -l student -c $(printf '%q' "$cmd")" ;;
     *) return 98 ;;
   esac
 }

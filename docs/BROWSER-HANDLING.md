@@ -164,6 +164,14 @@ https://portikus.school.edu/preview/workspace/port/
 
 Cookie `Path` is not a security boundary, and student scripts served from the same origin would inherit the trusted origin. Path-prefix proxying also breaks applications that assume they are mounted at `/`.
 
+### 7.4 Remaining risks
+
+These are accepted and not fixed by the gateway. A student's preview page is hostile code (section 16.2), and a browser treats every preview under a suffix that is not on the Public Suffix List as one site.
+
+- **Script-set cookies.** A page can run `document.cookie = "x=1; Domain=<suffix>; Path=/"`. The browser stores that cookie for the whole suffix and sends it to every other preview it opens, framed or in a tab. The gateway removes `Domain` only from cookies a server sets with `Set-Cookie`; it cannot see script. Only a browser that loads that student's preview is exposed, chiefly an instructor in live help. The Portikus session is not at risk: its `__Host-` prefix forbids `Domain`, and `HttpOnly` stops script overwriting it. A student application that trusts a cookie another preview could have planted is exposed to it.
+- **Cookie-jar pressure.** A browser caps cookies per registrable domain, so one preview's page can fill the jar and push out other previews' cookies, including another preview's `__Host-portikus-preview`. The victim's preview then asks for a fresh bootstrap. This is a nuisance, not a leak.
+- **The full fix** is a preview suffix on the Public Suffix List's private section, or a registrable domain per workspace. A separate registrable preview domain (section 7.2) keeps both risks among previews, away from the Portikus application's own domain, but does not remove them.
+
 ## 8. Hostname format and routing identity
 
 Use one DNS label per preview origin so a conventional wildcard certificate covers it:
@@ -256,6 +264,8 @@ The ticket appears briefly in a URL, so the bootstrap endpoint must set `Referre
 
 After the cookie is set, the redirect target is `/` for a `top-level` grant and `/__portikus/frame/` for an `embedded` one (section 12.1).
 
+The bootstrap answer's `frame-ancestors` also binds the ticket to its presentation, in every browser: `'none'` for a tab grant, the Portikus origin alone for an embedded one (SPEC.md section 24.3).
+
 ### 9.2 Preview session
 
 After consuming a bootstrap ticket, set a random preview-host session cookie:
@@ -295,7 +305,7 @@ Set-Cookie: __Host-portikus-session=<opaque>;
 
 There must be no `Domain` attribute. No Portikus authentication cookie may be scoped to `.school.edu`, `.portikus.school.edu`, the preview suffix, or another parent domain.
 
-The `__Host-` prefix protects the session name from being recreated as a parent-domain cookie by preview content. Same-site preview hosts can still attempt parent-domain cookie planting under other names and may create cookie-jar pressure. These are residual risks of a shared registrable domain and must be covered by threat-model documentation and tests. A separate registrable preview domain remains the stronger deployment.
+The `__Host-` prefix protects the session name from being recreated as a parent-domain cookie by preview content. Same-site preview hosts can still attempt parent-domain cookie planting under other names and may create cookie-jar pressure. These are residual risks of a shared registrable domain (section 7.4) and must be covered by threat-model documentation and tests. A separate registrable preview domain remains the stronger deployment.
 
 ## 10. Edge authorization and proxy data plane
 
@@ -464,7 +474,7 @@ Default behavior should preserve the public preview host as `Host`. Some develop
 Compatibility behavior may rewrite only these narrowly defined cases:
 
 - an absolute `Location` header pointing to `localhost`, `127.0.0.1`, or the workspace-internal address on the same mapped port may be rewritten to the current preview origin;
-- a `Set-Cookie` domain that exactly names `localhost` or the workspace-internal host may be removed so the cookie becomes host-only on the preview origin; and
+- every `Domain` attribute of a `Set-Cookie` header is removed, including on a WebSocket upgrade's `101` answer, so the cookie becomes host-only on the preview origin, and a `Set-Cookie` that names the Portikus preview cookie is emptied (section 16.2); and
 - WebSocket forwarding must preserve the external request path and query.
 
 Do not rewrite arbitrary HTML, JavaScript, CSS, JSON, external redirects, OAuth redirect URIs, or application-generated URLs. Content rewriting is brittle, changes the application being tested, and can create security flaws. Pick mode honours this through the wrapper page (section 12.1), which adds no script to the application's HTML.
@@ -548,6 +558,41 @@ Student preview code must be treated as hostile. It must not receive:
 - workspace-agent credentials;
 - control-plane internal headers; or
 - API responses through permissive CORS.
+
+Cookies are not isolated by site. A preview suffix that is not on the Public
+Suffix List makes every preview host one site for cookies, so a student's
+application could otherwise send `Domain=` the suffix and every other
+student's preview would receive the cookie ("cookie tossing"). The gateway
+therefore keeps a cookie that a student's server sets in a `Set-Cookie`
+header on the preview host that set it: Caddy removes every `Domain`
+attribute, whatever its value or case. It does so in a deferred `header`
+rule that wraps each route that proxies to a student's server, the plain
+path and the bridge (section 14), so that the `101 Switching Protocols`
+answer to a WebSocket upgrade is rewritten too; a `header_down` rule would
+miss it, because Caddy sends the `101` before those run. A `Set-Cookie` the
+application names `portikus-preview` or `__Host-portikus-preview` is
+emptied, which a browser ignores, so the application cannot replace the
+preview session even on its own host. Portikus's own preview cookie is
+`__Host-` prefixed on every https deployment (section 7.2), which browsers
+refuse to let any other host set, and it is `HttpOnly`, so script cannot
+overwrite it. Caddy still cuts the Portikus preview cookie out of the
+`Cookie` header before a request reaches the application.
+
+This is not complete isolation. Script on a preview page can run
+`document.cookie = "x=1; Domain=<suffix>"` and the browser keeps that cookie
+for every preview under the suffix; one preview's page can also fill the
+browser's cookie jar and crowd out others' cookies. The gateway cannot
+prevent either, so they are listed as remaining risks (section 7.4), and
+only a preview suffix on the Public Suffix List, or a registrable domain per
+workspace, removes them.
+
+Nothing more is filtered inbound. A `Cookie` header does not say which host
+set each cookie, so the gateway cannot tell a planted one from the host's
+own. Server-set cookies stay host-only only while every name under the
+preview suffix, and the suffix itself, resolves to this gateway and nothing
+else (docs/INSTALL.md). A student application that shared a cookie between
+two of its own ports through `Domain` loses that sharing; the same-origin
+bridge (section 14) keeps a second port on the same host for that.
 
 ### 16.3 Network isolation
 

@@ -5364,8 +5364,38 @@ student's own app sets inside a cross-site frame work only if the app sets
 `no-store`, `no-referrer` page whose meta refresh (no script) and fallback
 link send the browser on to `/` or `/__portikus/frame/`, for both grant kinds
 in every layout: a redirect would leave a cross-site chain that withholds the
-new `SameSite=Strict` cookie. The Origin and Host checks compare with the
+new `SameSite=Strict` cookie. The bootstrap page's `frame-ancestors` is `'none'` for a tab grant and the
+Portikus origin alone for an embedded grant. A ticket's presentation binding,
+this header together with the `Sec-Fetch-Dest` check, is a tightening, not a boundary: an embedded
+preview's own app can already open its origin in a new tab (the frame allows
+popups), so nothing more is enforced. The Origin and Host checks compare with the
 app's own origin only, so a preview origin is refused whatever its site.
+
+Added by Epic 79 (BROWSER-HANDLING.md sections 7.4 and 16.2): the gateway
+keeps a cookie a student's application sets over HTTP on the preview host
+that set it, for any preview suffix and with no setting. It removes every
+`Domain` attribute from each `Set-Cookie` the application sends, on ordinary
+responses and on a WebSocket upgrade's `101` alike, and empties any
+`Set-Cookie` named as the Portikus preview cookie. On https that cookie is
+always `__Host-` prefixed (`Secure`, `Path=/`, no `Domain`), and it is
+`HttpOnly`, so neither the application's headers nor its script can replace
+the Portikus session.
+
+The gateway cannot stop script on a preview page. A page can run
+`document.cookie = "x=1; Domain=<suffix>; Path=/"`; when the suffix is not on
+the Public Suffix List the browser stores that cookie for the whole suffix
+and sends it to every other preview that browser opens, framed or in a tab.
+Only a browser that loads that student's preview is exposed, chiefly an
+instructor in live help. Related: a browser caps the cookies it keeps per
+registrable domain, so one preview's page can crowd out cookies of other
+previews, including their `__Host-` preview session, which forces a fresh
+bootstrap. Both are accepted remaining risks (BROWSER-HANDLING.md section 7.4).
+The full fix is a preview suffix on the Public Suffix List's private section,
+or a registrable domain of its own for each workspace. Inbound cookies are not
+filtered beyond removing the Portikus preview cookie: a browser does not say
+which host set a cookie. Server-set cookies stay host-only only while every
+name under the preview suffix, and the suffix itself, resolves to this
+gateway and nothing else.
 
 ### 24.4 Container isolation
 
@@ -8646,6 +8676,26 @@ Acceptance:
 - the password button toggles the field, keeps the value and cursor, and is there again after a wrong password, on the real Dex page;
 - a repeat create during the checks gets 202 with the same operation or the same refusal;
 - on the rehearsal VM, the full smoke passes with no skips, the inner-Docker Internet control check passes on two security runs, and setup prints no `postgresql_set` warning and reports no change for that task on a rerun.
+
+### Epic 79 — Fix batch after Epic 78
+
+Built on `epic/79-fix-batch`, closing #1240, #2231, #2232 and #2247. No migration. See sections 21 and 24.3.
+
+Includes:
+
+- lab VM 140 as the development and test target until the class starts, with the `lab-deploy` skill;
+- the smoke and security suites running Incus and LVM through `sudo -n`, and skipping the public-site probe control when the host forwards the public port to another VM;
+- `make rehearsal-snapshot` and `make rehearsal-rollback`;
+- a nightly rehearsal run against each new published release, reporting by GitHub issue and Pushover, holding one lock shared with `make rehearsal-up` and `make rehearsal-destroy`;
+- the preview bootstrap page's `frame-ancestors` following the grant's presentation;
+- the preview gateway removing every `Domain` attribute from a student server's `Set-Cookie` headers and emptying any that names the Portikus preview cookie, WebSocket upgrades included.
+
+Acceptance:
+
+- on the rehearsal VM, the full smoke passes with no skips under `sudo -n`, and the security suite reports the probe control as not applicable when the host forwards the public port elsewhere;
+- a rollback to the snapshot returns the VM to a state where sign-in works without reinstalling;
+- a tab grant's bootstrap answer carries `frame-ancestors 'none'` and an embedded grant's carries the Portikus origin alone, while Safari's Open in new tab still works;
+- on the rehearsal VM, a cookie a student's server sends with a `Domain` comes back host-only, on a normal response and on a WebSocket upgrade, and one named as the Portikus preview cookie never reaches the browser.
 
 ### Estimated total
 

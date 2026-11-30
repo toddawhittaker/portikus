@@ -100,6 +100,7 @@ that is not a gap in something built goes in a GitHub issue instead.
 - **Epic 76, Portikus behind a Cloudflare Tunnel.** Portikus runs behind a Cloudflare Tunnel with real client addresses (`trusted_proxies`), previews on a separate registrable domain with a partitioned embedded cookie and a new-tab fallback, and long operations (clone, duplicate, restore, LTI starter, recovery point, zip download) as background jobs or streams that stay under Cloudflare's 100-second limit; it was staged and measured on the Kitestring lab VM (SPEC.md sections 7, 14.6, 15.6, 21.12, 24.3 and 24.10 to 24.13, ADR 0085, closes #1236).
 - **Epic 77, fix batch after Epic 76.** Space types a space in the terminal on iPad Safari with a hardware keyboard; a restore refused for a pending operation answers a plain 409 and records no operation, as recovery-point creation does; a labelled menu is named by its label (the pick menu reads "Send the picked element to"); Monaco is upgraded to 0.58.0 with DOMPurify 3.4.17; the `PORTIKUS_VERSION` pin was tested from 0.1.1910 back to 0.1.1887 and forward again, and the workspace image version is raised to 2026.10.7 (SPEC.md sections 9.1, 15.8 and 25.8; INSTALL.md, "Upgrades").
 - **Epic 78, fix batch after Epic 77.** Two-step setup goes straight on to the acceptable-use statement instead of hanging the page; the Dex sign-in page has a button that shows or hides the password; a fast repeat of "Make a recovery point" joins the first request; the security suite dials the Internet control target alone before its parallel sweep; and setup uses `postgresql_alter_system` instead of the deprecated `postgresql_set` (SPEC.md sections 5.1, 15.8, 24.13 and 25.8).
+- **Epic 79, fix batch after Epic 78.** Lab VM 140 replaces the retired pilot as the development and test target until the class starts (the `lab-deploy` skill, OPERATIONS.md "The lab VM"); the smoke and security suites run Incus and LVM through `sudo -n` and skip the public-site probe control when the host forwards the public port to another VM; `make rehearsal-snapshot` and `make rehearsal-rollback` let a rerun start at the smoke; a nightly rehearsal run on the developer host tests each new published release and reports failures by GitHub issue and Pushover; the preview bootstrap page's `frame-ancestors` follows the grant's presentation; and the preview gateway keeps every cookie a student's server sets host-only and never lets it set the Portikus preview cookie, WebSocket upgrades included, so a preview suffix that is not a public suffix is safe from server-set cookie tossing (SPEC.md sections 21 and 24.3; BROWSER-HANDLING.md 7.4 and 16.2; WORKFLOW.md, "Scheduled rehearsal run").
 
 ## Open items
 
@@ -108,8 +109,9 @@ list was made and may already be fixed.
 
 ### Security
 
-- Previews of a default install are served under the site's own registrable domain; a separate preview domain is now supported (Epic 76, ADR 0085), and the stronger binding of preview tickets than the `Sec-Fetch-Dest` header is #1240. Administrators who sign in through Google or LTI should teach from a separate instructor-only account unless the install uses a separate preview domain.
-- Real Safari refuses the partitioned embedded-preview cookie, so on Safari a preview opens in its own tab; the new "Preview blocked by your browser" message has not been tried on real Safari.
+- When the preview suffix is not a public suffix, script on a student's preview page can still set a cookie for the whole suffix that reaches every preview opened in the same browser (an instructor in live help, chiefly); the gateway cannot see it, and only a Public Suffix List entry or a registrable domain per workspace closes it (BROWSER-HANDLING.md 7.4).
+- Previews of a default install are served under the site's own registrable domain; a separate preview domain is now supported (Epic 76, ADR 0085). Administrators who sign in through Google or LTI should teach from a separate instructor-only account unless the install uses a separate preview domain.
+- Real Safari refuses the partitioned embedded-preview cookie, so on Safari the embedded preview shows "Preview blocked by your browser" and its Open in new tab link opens the preview in its own tab (checked on an iPad, 2026-11-30).
 - A cross-site preview reset clears only partitioned storage, so a tab's service worker survives it, and cookies a student's own app sets inside a cross-site preview frame work only if the app sets `SameSite=None; Partitioned` itself.
 - Traffic between the API and each workspace agent is plain HTTP on the workspace bridge, protected by the per-workspace bearer token and the network ACL.
 - Accepted: the agent's token is readable by the student, so a student can call their own agent's API directly; the control plane trusts none of the agent's claims (`docs/BROWSER-HANDLING.md` section 11.2).
@@ -202,7 +204,6 @@ list was made and may already be fixed.
 
 ### Interface and accessibility
 
-- A manual VoiceOver pass over headings inside `<summary>` elements is #1260.
 - A toast can cover a focused row near the bottom of a drawer (WCAG 2.4.11), and the plan meter popover can cover a toast.
 - The Audit tab and the other refreshing admin tabs do not announce new rows to screen readers. The Health heat map's cell values are not readable by sighted keyboard users.
 - The shared Checkbox's unavailable look is faint in both themes.
@@ -231,5 +232,7 @@ list was made and may already be fixed.
 - Two browser tests, `e2e/editor-schemes.spec.ts` (line 193) and `e2e/guard-settings.spec.ts` (line 125), failed even on retry in one run and passed when CI was rerun.
 - An MCP tool call whose inner request is refused by the key's rate limit (429) writes no audit row, matching direct rate-limited requests (accepted).
 - The rehearsal smoke still skips one check: a packaged host has no `workspace.sh`.
+- `install-test.sh`'s first sign-in now runs the shared `infra/tests/first-signin-remote.sh`, which has not yet been run against a VM; the scheduled rehearsal run cannot sign in to a release older than the first one that ships that file, and its GitHub report needs the desktop keyring unlocked at night (otherwise only Pushover is sent).
+- Many docs still describe the retired pilot as the working install (#2257).
 - Nothing checks that the guides and the in-app Help agree, and the documentation images show scripted data.
 - The build script for `design/mockups/portikus-console.css` is not committed, so the file cannot be rebuilt from the repository (`design/README.md`).

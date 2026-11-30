@@ -13,7 +13,7 @@ if [ -n "$RESTORED_SET" ]; then
   echo ""
   psql_vm() { ssh_cmd "sudo -u postgres psql -q -t -A -d portikus -c \"$1\""; }
   restored_file_sum() { # VOLUME PATH
-    ssh_cmd "incus storage volume file pull workspace-data $(printf '%q' "$1/$2") - --project portikus" | sha256sum | cut -d' ' -f1
+    ssh_cmd "sudo -n incus storage volume file pull workspace-data $(printf '%q' "$1/$2") - --project portikus" | sha256sum | cut -d' ' -f1
   }
   # restored_sample INDEX -- three files spread evenly through the backup's
   # file list, as restore.sh samples, each from the middle of its stretch so
@@ -49,7 +49,7 @@ EOF_SAMPLE
         check_output "restored workspace ${id} keeps instance ${instance}" "$instance" \
           psql_vm "SELECT incus_instance_name FROM workspaces WHERE id = '${id}'"
         check "restored instance ${instance} exists" \
-          ssh_cmd "incus info ${instance} --project portikus"
+          ssh_cmd "sudo -n incus info ${instance} --project portikus"
       else
         bad "the MANIFEST instance for ${id} is not in the expected form"
       fi
@@ -62,7 +62,7 @@ EOF_SAMPLE
         continue
       fi
       check "restored volume ${volume} exists" \
-        ssh_cmd "incus storage volume show workspace-data ${volume} --project portikus"
+        ssh_cmd "sudo -n incus storage volume show workspace-data ${volume} --project portikus"
       if ! age -d -i "$BACKUP_IDENTITY" "${RESTORED_SET}/${volume}.index.age" >"${restore_tmp}/index"; then
         bad "decrypt the file list of ${volume}"
         continue

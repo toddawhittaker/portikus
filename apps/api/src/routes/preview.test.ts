@@ -847,6 +847,41 @@ test.skipIf(skip)("a ticket is only good where it was meant to open", async () =
 	).toHaveLength(0);
 });
 
+test.skipIf(skip)(
+	"the bootstrap page may be framed only as its grant was made (SPEC.md section 24.3)",
+	async () => {
+		const tab = await grant(alice, workspaceId, 5173, {}, "top-level");
+		const tabAnswer = await bootstrap(
+			previewHostFor(5173),
+			ticketOf(tab.json().bootstrapUrl),
+		);
+		expect(tabAnswer.statusCode).toBe(200);
+		expect(tabAnswer.headers["content-security-policy"]).toContain(
+			"frame-ancestors 'none'",
+		);
+
+		const framed = await grant(alice, workspaceId, 5173);
+		const framedAnswer = await bootstrap(
+			previewHostFor(5173),
+			ticketOf(framed.json().bootstrapUrl),
+		);
+		expect(framedAnswer.statusCode).toBe(200);
+		const policy = String(framedAnswer.headers["content-security-policy"]);
+		expect(policy).toMatch(
+			new RegExp(`frame-ancestors ${new URL(PUBLIC_URL).origin}$`),
+		);
+		expect(policy).not.toContain("'self'");
+	},
+);
+
+test.skipIf(skip)("a refused bootstrap keeps the preview page policy", async () => {
+	const refused = await bootstrap(previewHostFor(5173), "not-a-ticket");
+	expect(refused.statusCode).toBe(403);
+	expect(refused.headers["content-security-policy"]).toContain(
+		`frame-ancestors 'self' ${new URL(PUBLIC_URL).origin}`,
+	);
+});
+
 test.skipIf(skip)("a ticket opened the way it asked for is accepted", async () => {
 	const framed = await grant(alice, workspaceId, 5173);
 	expect(

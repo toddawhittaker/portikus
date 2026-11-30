@@ -122,8 +122,8 @@ Orchestration rules:
   sections it serves and how it was verified (WORKFLOW.md, "Pull
   requests"), then report and stop.
 - Running an epic (task PRs and how they land, which reviewers run, the
-  fold, the epic PR) follows the `epic-run` skill; deploying to the pilot
-  follows the `pilot-deploy` skill.
+  fold, the epic PR) follows the `epic-run` skill; deploying to the lab VM
+  follows the `lab-deploy` skill.
 
 ## Design defaults
 

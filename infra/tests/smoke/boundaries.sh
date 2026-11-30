@@ -36,7 +36,7 @@ if [ -n "$ws_instance" ]; then
   # grace period would stop the workspace part-way through the probes.
   edge_ports="80 3000 3001 3002"
   [ "${PUBLIC_PORT}" = 443 ] || edge_ports="80 ${PUBLIC_PORT} 3000 3001 3002"
-  port_probe=$(ssh_cmd "incus exec ${ws_instance} --project ${PROJECT} -- bash -c 'for p in ${edge_ports}; do if timeout 1 bash -c \"echo >/dev/tcp/10.200.0.1/\$p\" 2>/dev/null; then echo \"\$p open\"; else echo \"\$p blocked\"; fi; done'" 2>/dev/null)
+  port_probe=$(ssh_cmd "sudo -n incus exec ${ws_instance} --project ${PROJECT} -- bash -c 'for p in ${edge_ports}; do if timeout 1 bash -c \"echo >/dev/tcp/10.200.0.1/\$p\" 2>/dev/null; then echo \"\$p open\"; else echo \"\$p blocked\"; fi; done'" 2>/dev/null)
   port_result() { echo "$port_probe" | awk -v p="$1" '$1 == p { print $2 }'; }
   for port in ${edge_ports}; do
     check_output "port ${port} unreachable from workspace" "blocked" port_result "${port}"

@@ -1,0 +1,17 @@
+# A systemd user unit, installed by `make rehearsal-nightly-install`
+# (docs/WORKFLOW.md, "Scheduled rehearsal run").
+[Unit]
+Description=Rehearsal smoke and security run against the newest Portikus release
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# tofu lives in ~/.local/bin; Node comes from ~/.nvm, found by the script.
+Environment=PATH=%h/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=%h/.local/libexec/portikus/rehearsal-nightly.sh
+Nice=10
+# A full run builds the workspace image and runs both suites.
+TimeoutStartSec=10h
+# Time for the script to destroy the VM after a stop.
+TimeoutStopSec=20min

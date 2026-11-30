@@ -6,7 +6,7 @@
 # shellcheck disable=SC2034  # read by the files sourced after this one
 
 # These checks run only when the portikus workspace image is imported.
-if ssh_cmd incus image info portikus --project portikus >/dev/null 2>&1; then
+if ssh_cmd sudo -n incus image info portikus --project portikus >/dev/null 2>&1; then
   echo "--- Workspace image and nested Docker ---"
   echo ""
 
@@ -27,7 +27,7 @@ if ssh_cmd incus image info portikus --project portikus >/dev/null 2>&1; then
   # multi-word commands are passed correctly through ssh.
   ws_exec() {
     local escaped="${*//\'/\'\\\'\'}"
-    ssh_cmd "incus exec ${WS_NAME} --project ${PROJECT} -- bash -c '${escaped}'"
+    ssh_cmd "sudo -n incus exec ${WS_NAME} --project ${PROJECT} -- bash -c '${escaped}'"
   }
 
   # Helper: run a command as the student user inside the workspace.
@@ -36,7 +36,7 @@ if ssh_cmd incus image info portikus --project portikus >/dev/null 2>&1; then
   # to su -c.
   ws_student() {
     local escaped="${*//\'/\'\\\'\'}"
-    ssh_cmd "incus exec ${WS_NAME} --project ${PROJECT} -- su -l student -c '${escaped}'"
+    ssh_cmd "sudo -n incus exec ${WS_NAME} --project ${PROJECT} -- su -l student -c '${escaped}'"
   }
 
   # Give the container a moment to finish booting.
@@ -401,8 +401,8 @@ EOF
   # An older agent wrote this import line; the agent removes only that line
   # at its next start and keeps the student's own.
   ws_student 'mkdir -p ~/.claude && printf "@~/.codex/AGENTS.md\nsmoke-own-rule\n" > ~/.claude/CLAUDE.md' >/dev/null 2>&1 || true
-  ssh_cmd "incus stop ${WS_NAME} --project ${PROJECT}" >/dev/null 2>&1 || true
-  ssh_cmd "incus start ${WS_NAME} --project ${PROJECT}" >/dev/null 2>&1 || true
+  ssh_cmd "sudo -n incus stop ${WS_NAME} --project ${PROJECT}" >/dev/null 2>&1 || true
+  ssh_cmd "sudo -n incus start ${WS_NAME} --project ${PROJECT}" >/dev/null 2>&1 || true
   sleep 5
 
   check "projects marker survives restart"      ws_student "cat ~/projects/.smoke-marker"
