@@ -391,6 +391,16 @@ never edits code to make a check pass. `.claude/settings.json` grants
 agents permission to run `gh pr merge` and read-only `gh` calls, which is
 what lets the orchestrator turn on auto-merge without asking each time.
 
+## Commit messages
+
+A commit message or pull request body carries no line that credits an AI
+assistant: no co-author line that names one and no "generated with"
+line. The `commit-msg` hook in `.githooks/` refuses such a message; the
+pattern it matches is in `.githooks/ai-credit.pattern`. It is enabled by
+the same `git config core.hooksPath .githooks` as the pre-commit hook
+("Secret scanning"). `.claude/settings.json` sets `attribution` to empty,
+so Claude Code adds no such line by itself.
+
 ## CI
 
 `.github/workflows/ci.yml` runs on every pull request and on pushes to main:

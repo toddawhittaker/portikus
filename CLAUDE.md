@@ -125,8 +125,8 @@ Orchestration rules:
   requests"), then report and stop.
 - Running an epic (task PRs and how they land, which reviewers run, the
   fold, the epic PR) follows the `epic-run` skill; a code quality audit
-  follows the `refactor-audit` skill; deploying to the lab VM follows the
-  `lab-deploy` skill.
+  follows `refactor-audit`; slow CI follows `ci-speed`; deploying to the
+  lab VM follows `lab-deploy`.
 
 ## Design defaults
 
