@@ -7,8 +7,8 @@ repository, run `apt install portikus`, and answer a short series of text
 screens. Setup then runs on its own, and you sign in as the administrator.
 
 The tooling under `infra/` (a libvirt virtual machine built from a
-workstation with Ansible) is for development only: the project's pilot and
-its rehearsal machine. You do not need it.
+workstation with Ansible) is for development only: the project's
+rehearsal machine and its retired pilot machine. You do not need it.
 
 Every command below runs on the server as root, or with `sudo` in front, as
 shown. The steps were rehearsed on a fresh Debian 13 virtual machine

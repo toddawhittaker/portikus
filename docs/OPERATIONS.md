@@ -81,13 +81,12 @@ database to the host. Name it after the change, for example `upgrade`.
 
 ```
 install -d -m 0700 /var/backups/portikus/portikus/dumps
-ssh deploy@10.100.0.120 'sudo runuser -u postgres -- pg_dump -Fc portikus' > /var/backups/portikus/portikus/dumps/portikus-pre-CHANGE-$(date +%F).dump
+ssh todd@10.20.30.30 'sudo runuser -u postgres -- pg_dump -Fc portikus' > /var/backups/portikus/portikus/dumps/portikus-pre-CHANGE-$(date +%F).dump
 ```
 
-Write `CHANGE` in lower-case letters, digits and hyphens, so the admin
-page's Backups tab lists the dump and can delete it. It lists only files
-named `portikus-pre-<name>.dump` in that `dumps` folder; older dumps in
-your home directory are left for you to delete.
+Write `CHANGE` in lower-case letters, digits and hyphens. The dump stays
+on this host, so the admin page's Backups tab, which lists files on the
+server, does not show it; delete old dumps here by hand.
 
 **Incus volume snapshots only when the change touches workspace
 volumes**: rebuilding workspaces on a new image, a volume migration, a
@@ -95,7 +94,7 @@ restore, or replacing a home. Snapshot each workspace's home, Docker and
 recovery volume first:
 
 ```
-ssh deploy@10.100.0.120 'for v in $(sudo incus storage volume list workspace-data --project portikus -f csv -c n | grep -E "^ws-.*-(home|docker|recovery)$"); do sudo incus storage volume snapshot create workspace-data "$v" pre-CHANGE --project portikus; done'
+ssh todd@10.20.30.30 'for v in $(sudo incus storage volume list workspace-data --project portikus -f csv -c n | grep -E "^ws-.*-(home|docker|recovery)$"); do sudo incus storage volume snapshot create workspace-data "$v" pre-CHANGE --project portikus; done'
 ```
 
 Delete them the same day, once the change checks out, from the Backups
@@ -115,11 +114,12 @@ of each earlier line.
 
 ## Deploying
 
-**A server installed with apt** (docs/INSTALL.md), the pilot included, is
+**A server installed with apt** (docs/INSTALL.md), the lab VM included, is
 upgraded with `sudo apt update && sudo apt upgrade`, which installs the
 new release and reruns setup on its own. `sudo dpkg-reconfigure portikus`
 changes the install answers, and `sudo portikus setup` reapplies them.
-Follow an upgrade of the pilot with `make smoke-test` from the host.
+Until the class starts, follow an upgrade of the lab VM with `make smoke-test`
+from the host, with the variables in "The lab VM".
 
 **Running workspaces get the new workspace agent without a stop.** The
 agent is bind-mounted from the package, but a running agent keeps the
@@ -190,7 +190,7 @@ On an apt-installed server the same choices are install answers
 **After a change to `infra/host/backup.sh`, rerun
 `make backup-install-timer` on the host if a workstation-deployed VM uses
 the host timers.** The timer runs an installed copy of the script, not
-the checkout. The pilot does not use them ("Backups").
+the checkout. The lab VM does not use them ("Backups").
 
 ## Sign-in providers
 
@@ -762,7 +762,7 @@ deletes the file. While it is still unchanged, every play run prints the
 sign-in is down, run on the VM:
 
 ```
-ssh deploy@10.100.0.120 'sudo portikus reset-admin'
+ssh todd@10.20.30.30 'sudo portikus reset-admin'
 ```
 
 It gives the local administrator a new one-time password in the same
@@ -805,16 +805,16 @@ records each run and its snapshots and dump.
 
 A move like these follows the same steps:
 
-1. Record `dpkg -s portikus` on the pilot.
+1. Record `dpkg -s portikus` on the lab VM.
 2. Take a `pg_dump` to the host ("Before a change"). Take volume
    snapshots too if the move touches workspace volumes.
-3. Rehearse on the rehearsal VM with the pilot's newest backup restored
+3. Rehearse on the rehearsal VM with the lab VM's newest backup restored
    ("Restore"), and check with SQL that every account still owns its
    workspace.
-4. Upgrade the pilot (`sudo apt upgrade`, or `sudo portikus setup` for a
+4. Upgrade the lab VM (`sudo apt upgrade`, or `sudo portikus setup` for a
    settings change).
-5. Check the same SQL on the pilot. Run `make smoke-test` and `make
-   security-test`, and have people sign in.
+5. Check the same SQL on the lab VM. Until the class starts, run
+   `make smoke-test` and `make security-test`, and have people sign in.
 6. Record `dpkg -s portikus` again.
 7. If anything fails, install the previous package
    (`sudo apt install --allow-downgrades portikus=<previous version>`),
@@ -866,7 +866,7 @@ egress rules.
   the host that was refused:
 
   ```
-  ssh deploy@10.100.0.120 'systemctl status squid; sudo tail -20 /var/log/squid/access.log'
+  ssh todd@10.20.30.30 'systemctl status squid; sudo tail -20 /var/log/squid/access.log'
   ```
 
   The smoke test checks that the proxy runs, listens on loopback only,
@@ -940,7 +940,7 @@ change it.
 - **Checking it:**
 
   ```
-  ssh deploy@10.100.0.120 'systemctl status portikus-workspace-proxy portikus-egress-dns portikus-egress-apply.service --no-pager; sudo nft list table inet portikus_egress; cat /var/lib/portikus/egress-state/status.json'
+  ssh todd@10.20.30.30 'systemctl status portikus-workspace-proxy portikus-egress-dns portikus-egress-apply.service --no-pager; sudo nft list table inet portikus_egress; cat /var/lib/portikus/egress-state/status.json'
   ```
 
   The smoke test checks that the workspace proxy runs as
@@ -1078,7 +1078,7 @@ answers 404.
 ### What Portikus tells the LMS
 
 Use the public URL of the site, shown here as `https://<site>`, for the
-pilot `https://pilot.portikus.thewhittakers.org:8443`.
+lab VM `https://portikus.kitestringlabs.org`.
 
 | What the LMS asks for | Value |
 |---|---|
@@ -1400,7 +1400,7 @@ and the OIDC provider are configured.
 ## Backups
 
 There are two ways backups run. A server installed with `apt install
-portikus`, the pilot included, backs itself up, which the next part
+portikus`, the lab VM included, backs itself up, which the next part
 covers. A VM configured from a workstation with `make configure-vm` is
 backed up by the separate host that runs it, which the rest of this
 section covers.
@@ -1522,7 +1522,7 @@ These host timers are for VMs deployed from a workstation with
 ("On an apt-installed server", above). `make backup-install-timer` and
 `make backup-install-channel` refuse any VM whose own
 `portikus-backup.timer` is enabled, as it is on every apt-installed
-server, so they cannot be reinstalled for the pilot by mistake. A host
+server, so they cannot be reinstalled for such a server by mistake. A host
 has one of each timer, so installing them with `TOFU_ENV=rehearsal-libvirt`
 points them at the rehearsal VM instead.
 
@@ -1638,11 +1638,11 @@ check it.
 
 ```
 make rehearsal-up
-make configure-vm TOFU_ENV=rehearsal-libvirt PORTIKUS_DEX_UPSTREAM=<as the pilot>
+make configure-vm TOFU_ENV=rehearsal-libvirt PORTIKUS_DEX_UPSTREAM=<as the backup's server>
 make restore TOFU_ENV=rehearsal-libvirt BACKUP=/var/backups/portikus/portikus/<timestamp> START_CHECK=1
 ```
 
-`make restore` refuses the pilot's environment and any VM whose hostname
+`make restore` refuses the retired pilot VM's environment (`dev-libvirt`) and any VM whose hostname
 is not the one in the state. It refuses a target that already has any
 workspace volume, workspace, project, or user other than the local
 administrator, so it can never overwrite a live VM. A freshly configured
@@ -1659,28 +1659,27 @@ stops it. When the exercise is over, run
 `make restore TOFU_ENV=rehearsal-libvirt BACKUP=<same set> REMOVE=1` and
 then `make rehearsal-destroy`.
 
-**Onto an empty VM, for a real disaster recovery.** If the pilot is lost,
-run `make rebuild-pilot`, then follow docs/INSTALL.md, "Rebuilding from an
-off-site backup", on the new VM with the same web address and port. The
-rebuilt pilot keeps the same public host name and port, so the
-database's recorded Dex issuer still matches.
+**Onto an empty server, for a real disaster recovery.** If an
+apt-installed server is lost, follow docs/INSTALL.md, "Rebuilding from an
+off-site backup", on a new server with the same web address and port, so
+the database's recorded Dex issuer still matches.
 
 ## The rehearsal VM
 
 `TOFU_ENV=rehearsal-libvirt` selects the rehearsal VM: `portikus-rehearsal`,
 on its own network `10.101.0.0/24`, with its own disk pool and its own
 OpenTofu state under `~/.local/state/portikus/rehearsal-libvirt/`. It
-shares nothing with the pilot.
+shares nothing with the retired pilot VM beside it.
 
 - `make rehearsal-up` creates or updates it and waits for it. It refuses
   when the host has less free memory than the VM needs.
   `REHEARSAL_VCPUS`, `REHEARSAL_MEMORY_MB` and `REHEARSAL_DATA_DISK_GB`
   size it (12 vCPUs and 24 GiB by default, for the load test).
 - Pass `TOFU_ENV=rehearsal-libvirt` to every target aimed at it.
-- Configure it with the pilot's `PORTIKUS_PUBLIC_HOST` and port, so a
-  restored database's issuer matches. The VM resolves that name to itself.
+- Configure it with the `PORTIKUS_PUBLIC_HOST` and port of the server
+  whose backup it restores, so the restored database's issuer matches. The VM resolves that name to itself.
 - **It is never published.** `make publish-vm` refuses it, because port
-  8443 belongs to the pilot.
+  8443 belongs to the retired pilot VM.
 - **Destroy it after every exercise** with `make rehearsal-destroy`,
   because it holds restored student data.
 - **`make install-test`** rehearses the operator's install
@@ -1829,7 +1828,7 @@ stopping and starting the workspace. Each throttle, lift and flag is in
 the audit log; look there for a workspace that is throttled again and
 again.
 
-On the pilot a workspace has 2 CPUs, so the default 25% share is an
+With 2 CPUs per workspace, the default 25% share is an
 allowance of `50ms/100ms`, and the workspace's cgroup shows `cpu.max` as
 `50000 100000`. The average recorded with a throttle can be above 100%
 after the student rebooted the workspace from inside: the guard counts
@@ -1862,9 +1861,9 @@ the workspace bandwidth limit does not need workspaces stopped.
 ## Capacity and resizing
 
 docs/CAPACITY.md has the load test results, the cost of each workspace,
-the size the pilot needs, how memory pressure is handled, and the steps
-for resizing the pilot. In short: for 25 active workspaces and 100
-provisioned ones, the pilot needs 8 vCPUs, 16 GiB of memory and a 200 GiB
+the size a class server needs, and how memory pressure is handled. In
+short: for 25 active workspaces and 100 provisioned ones, a server needs
+8 vCPUs, 16 GiB of memory and a 200 GiB
 data disk, or 20 GiB when all 25 students run a coding agent with code
 help on. Resizing is done in a window you choose, after a backup.
 
@@ -1873,8 +1872,8 @@ help on. Resizing is done in a window you choose, after a backup.
 The 16 GiB figure is a floor, not a comfortable size. It was worked out
 from a load test that used a 150 MB stand-in for the coding agent, and a
 real agent, a dev server and a Docker container can double a workspace's
-memory (docs/CAPACITY.md, "The size the pilot needs"). Give the pilot VM
-24 to 32 GiB of memory and 12 or more vCPUs, so a whole class can build
+memory (docs/CAPACITY.md, "The size a class server needs"). Give the
+class VM 24 to 32 GiB of memory and 12 or more vCPUs, so a whole class can build
 at once without waiting on each other.
 
 The host needs room for that VM, its own operating system, the nightly
@@ -1888,7 +1887,7 @@ or load test does not mean stopping the class.
 | Disk | 1 TB NVMe SSD | 2 TB NVMe SSD |
 | Network | Wired gigabit | Wired gigabit |
 
-- **Memory.** 32 GB runs the pilot but not the rehearsal VM beside it.
+- **Memory.** 32 GB runs the class VM but not the rehearsal VM beside it.
   64 GB runs both, and leaves room for the editor's code help (its
   language servers), which adds about 240 MiB per active student with all
   three languages on (docs/CAPACITY.md, "Code help on a 16 GiB VM").
@@ -1913,20 +1912,16 @@ running the load test on the rehearsal VM at that size:
 To rent a host instead of buying one, docs/HOSTING.md compares providers
 and prices for this size, dated 2026-09-23.
 
-**Never run `make infra-apply` for the pilot from a checkout older than
-the one that grew the data disk.** An older checkout replaces a data disk
-whose size changed, so it would plan to swap the grown disk for an empty
-100 GiB one. Always read the plan before typing `yes`.
-
 ## Security test and load test
 
 - **`make security-test`** runs the VM security suite through the real
   edge. It makes its own users and two workspaces, touches nothing else,
   checks every other workspace and setting is unchanged, and cleans up.
-  Run it on the pilot after every deploy. `SWEEP=1` removes the leftovers
+  Run it on the lab VM after every deploy until the class starts, never
+  after. `SWEEP=1` removes the leftovers
   of a run that was killed. `PORTIKUS_SECURITY_HEAVY=1` adds tests that
   push a workspace past its memory limit; they need a VM with no other
-  workspace running, so stop or delete the pilot's test workspaces first.
+  workspace running, so stop or delete the VM's test workspaces first.
   On a host installed straight from the apt package, with no VM, run
   `make security-test SECURITY_TARGET=host` on that host from a checkout,
   as a user with sudo. Checks that need a libvirt host in front are
@@ -1941,7 +1936,7 @@ whose size changed, so it would plan to swap the grown disk for an empty
   infra-check` runs it too.
 - **`make load-test TOFU_ENV=rehearsal-libvirt N=25`** runs the load test
   (`infra/tests/load-test.sh`) on the rehearsal VM. The script refuses
-  the pilot, a VM Ansible or a restore is using, and a VM without memory
+  the retired pilot VM, a VM Ansible or a restore is using, and a VM without memory
   or disk room for N workspaces. It removes only the users and workspaces
   it made. Destroy the rehearsal VM afterwards if it held restored data.
 
@@ -2107,7 +2102,7 @@ the page.
 ## Logs
 
 The platform never logs secrets, prompts, source code or terminal bytes
-(ADR 0012). On the VM (`ssh deploy@10.100.0.120`):
+(ADR 0012). On the VM (`ssh todd@10.20.30.30`):
 
 | Unit | What it is |
 |---|---|
@@ -2137,7 +2132,7 @@ hold rows older than 365 days until those backups are pruned.
 ## The model check
 
 The model check runs about 30 scripted tasks through the built-in assistant
-on the pilot, once with an OpenAI model (`gpt-6-luna`) and once with a
+on a live site, once with an OpenAI model (`gpt-6-luna`) and once with a
 Claude model (`claude-haiku-5-5`) through Anthropic's own interface, and
 reports each task as pass or fail (SPEC.md section 20.5, "Tested models").
 The models are small on purpose: if they pass, larger ones will. A task
@@ -2175,7 +2170,8 @@ and never logs or writes it.
 export MODEL_CHECK_SIGNIN_FILE=~/.config/portikus/smoke-signin   # email, password, TOTP secret if any
 export MODEL_CHECK_OPENAI_KEY_FILE=~/.config/portikus/openai-key
 export MODEL_CHECK_ANTHROPIC_KEY_FILE=~/.config/portikus/anthropic-key
-export MODEL_CHECK_SSH=deploy@10.100.0.120     # for the course fixture
+export MODEL_CHECK_URL=https://portikus.kitestringlabs.org   # the default; set it for another site
+export MODEL_CHECK_SSH=todd@10.20.30.30        # for the course fixture
 export MODEL_CHECK_WORKSPACE_ID=<uuid>         # a workspace the Diagnose task may read
 make model-check                               # PROVIDER=openai and TASK=<id> narrow it
 ```
@@ -2205,12 +2201,12 @@ settings must end as they began.
 
 ## Routine checks
 
-**Daily, during the pilot:**
+**Daily, on the lab VM:**
 
 - The admin page's Health tab shows no "Worker not reporting", and the
   storage pool and memory are under 80 percent.
 - Last night's backup finished:
-  `systemctl status portikus-backup.service` on the pilot, and the newest
+  `systemctl status portikus-backup.service` on the lab VM, and the newest
   set under `/var/backups/portikus/local/` has no `FAILED` file.
 
 **Weekly:**
@@ -2218,14 +2214,16 @@ settings must end as they began.
 - Copy `/var/backups/portikus` to external storage.
 - Run `restore.sh --check` on the newest set to prove the key still works.
 - Look for workspaces in `error` on the admin page.
-- Run `make security-test` on the pilot.
+- Until the class starts, run `make security-test` on the lab VM with the
+  variables in "The lab VM". Once it starts, never run it there.
 
 **Monthly** (SPEC.md section 24.12):
 
 - Check for new Dex releases. An upgrade is a pull request that bumps
   `dex_version` and `dex_commit` in `infra/ansible/site.yml` together,
   after reading the release notes. CI's Dex sign-in job tests it, then
-  a release carries it to the pilot, followed by the smoke test. To roll back, revert the pin.
+  a release carries it to the lab VM, followed by the smoke test until
+  the class starts. To roll back, revert the pin.
 - Check that unattended upgrades are applying Debian security updates on
   the VM (`sudo journalctl -u unattended-upgrades`), which the `base` role
   sets up.

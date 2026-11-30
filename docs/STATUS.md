@@ -172,7 +172,7 @@ list was made and may already be fixed.
 
 ### Chat and coding agents
 
-- The full chat path with a signed-in Claude account (subagent rows, `!` commands, read aloud, the context meter) has not been run end to end on a VM. The pilot still needs a check that `SubagentStop` hooks fire under the SDK and that only `/clear` changes the session id.
+- The full chat path with a signed-in Claude account (subagent rows, `!` commands, read aloud, the context meter) has not been run end to end on a VM. The lab VM still needs a check that `SubagentStop` hooks fire under the SDK and that only `/clear` changes the session id.
 - Permission decisions shown in the chat live in the chat host's memory, so a host restart or a resumed ended chat loses them.
 - Answering a permission card splits an open tool group, because a call with a decision stands alone (a visual jump).
 - A long decision target in the chat is cut with an ellipsis; its full text is in a tooltip.
@@ -233,6 +233,5 @@ list was made and may already be fixed.
 - An MCP tool call whose inner request is refused by the key's rate limit (429) writes no audit row, matching direct rate-limited requests (accepted).
 - The rehearsal smoke still skips one check: a packaged host has no `workspace.sh`.
 - `install-test.sh`'s first sign-in now runs the shared `infra/tests/first-signin-remote.sh`, which has not yet been run against a VM; the scheduled rehearsal run cannot sign in to a release older than the first one that ships that file, and its GitHub report needs the desktop keyring unlocked at night (otherwise only Pushover is sent).
-- Many docs still describe the retired pilot as the working install (#2257).
 - Nothing checks that the guides and the in-app Help agree, and the documentation images show scripted data.
 - The build script for `design/mockups/portikus-console.css` is not committed, so the file cannot be rebuilt from the repository (`design/README.md`).

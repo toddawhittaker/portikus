@@ -10,7 +10,8 @@ server, follow `docs/INSTALL.md`.
 
 `docs/STATUS.md` holds a one- or two-sentence summary of each epic and
 the open items. Epics 0 through 13.1, with their fix batches, have
-landed on `main` and run on the pilot VM, including backups and restore,
+landed on `main` and ran on the pilot VM (retired 2026-11-30 for the
+lab VM, docs/OPERATIONS.md), including backups and restore,
 the operations runbook (`docs/OPERATIONS.md`), signing in by an LTI 1.3
 launch from a learning management system with an `instructor` role and a
 read-only Course page (`docs/archive/epics/EPIC-13.md`, ADR 0025), and linking a course
