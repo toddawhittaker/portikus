@@ -1616,7 +1616,7 @@ Security checks may include:
 For the initial pilot, CI should validate infrastructure but should **not automatically control the developer's Pop!_OS host**.
 
 The pilot is installed and upgraded with apt, like any real install
-(docs/OPERATIONS.md, "The pilot"). `make configure-vm` and
+(docs/OPERATIONS.md, "The lab VM", which replaced it). `make configure-vm` and
 `make deploy-app` serve the rehearsal VM and unreleased builds.
 
 A later institutional deployment may move to controlled automated deployment if appropriate.

@@ -259,7 +259,7 @@ Delete `last-tested` first to test the newest release again.
 ### Using the pilot from the host that runs it
 
 The pilot is served at https://pilot.portikus.thewhittakers.org:8443
-(docs/OPERATIONS.md, "The pilot"). The name resolves on the LAN's own DNS
+(docs/OPERATIONS.md, "The lab VM", which replaced it). The name resolves on the LAN's own DNS
 server, and the site and its preview names use a Let's Encrypt
 certificate, so a browser needs no hosts entry and no extra certificate
 authority. One step is needed on the host, and again after

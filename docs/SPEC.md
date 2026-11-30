@@ -5365,8 +5365,8 @@ student's own app sets inside a cross-site frame work only if the app sets
 link send the browser on to `/` or `/__portikus/frame/`, for both grant kinds
 in every layout: a redirect would leave a cross-site chain that withholds the
 new `SameSite=Strict` cookie. The bootstrap page's `frame-ancestors` is `'none'` for a tab grant and the
-Portikus origin alone for an embedded grant. A ticket's presentation binding
-(this check and `Sec-Fetch-Dest`) is a tightening, not a boundary: an embedded
+Portikus origin alone for an embedded grant. A ticket's presentation binding,
+this header together with the `Sec-Fetch-Dest` check, is a tightening, not a boundary: an embedded
 preview's own app can already open its origin in a new tab (the frame allows
 popups), so nothing more is enforced. The Origin and Host checks compare with the
 app's own origin only, so a preview origin is refused whatever its site.
@@ -8662,6 +8662,24 @@ Acceptance:
 - the password button toggles the field, keeps the value and cursor, and is there again after a wrong password, on the real Dex page;
 - a repeat create during the checks gets 202 with the same operation or the same refusal;
 - on the rehearsal VM, the full smoke passes with no skips, the inner-Docker Internet control check passes on two security runs, and setup prints no `postgresql_set` warning and reports no change for that task on a rerun.
+
+### Epic 79 — Fix batch after Epic 78
+
+Built on `epic/79-fix-batch`, closing #1240, #2231, #2232 and #2247. No migration. See sections 21 and 24.3.
+
+Includes:
+
+- lab VM 140 as the development and test target until the class starts, with the `lab-deploy` skill;
+- the smoke and security suites running Incus and LVM through `sudo -n`, and skipping the public-site probe control when the host forwards the public port to another VM;
+- `make rehearsal-snapshot` and `make rehearsal-rollback`;
+- a nightly rehearsal run against each new published release, reporting by GitHub issue and Pushover, holding one lock shared with `make rehearsal-up` and `make rehearsal-destroy`;
+- the preview bootstrap page's `frame-ancestors` following the grant's presentation.
+
+Acceptance:
+
+- on the rehearsal VM, the full smoke passes with no skips under `sudo -n`, and the security suite reports the probe control as not applicable when the host forwards the public port elsewhere;
+- a rollback to the snapshot returns the VM to a state where sign-in works without reinstalling;
+- a tab grant's bootstrap answer carries `frame-ancestors 'none'` and an embedded grant's carries the Portikus origin alone, while Safari's Open in new tab still works.
 
 ### Estimated total
 
