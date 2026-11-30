@@ -9,7 +9,8 @@ The main session orchestrates; agents do the work (CLAUDE.md, "How work
 gets done here"). Plans and folding follow docs/WORKFLOW.md, "Epic plans".
 Keep the run's place in `HANDOFF.md` at the repository root (local,
 ignored by Git), so the run survives a context reset: every ruling, and a
-dated progress line as each step finishes. Append that line in the same
+dated progress line as each step finishes. Its first line names the epic
+branch (`Branch: epic/<n>-<name>`). Append the progress line in the same
 batch of tool calls as the next real action, never as a step by itself.
 Do not put epic status in memory.
 
@@ -47,9 +48,10 @@ Do not put epic status in memory.
    `corepack pnpm typecheck` and `corepack pnpm lint` (builder, tester and
    ui-designer also run these in a Stop hook), read the diff, check with
    `gh pr view <n> --json files` that the files it claims are in the PR,
-   and rule on anything it did outside its file list. Before pushing any
-   edit of your own, run `pnpm lint` and
-   `node scripts/check-comment-history.mjs`.
+   and rule on anything it did outside its file list. A test the diff
+   skips or marks as expected to fail is a finding, not a pass: rule on
+   it before the merge. Before pushing any edit of your own, run
+   `pnpm lint` and `node scripts/check-comment-history.mjs`.
 8. **Land by auto-merge.** The repository allows auto-merge. Once a task
    PR passes step 7, run `gh pr merge <n> --auto --squash --delete-branch`.
    GitHub merges it when its CI is green. The epic rulesets do not require
@@ -70,7 +72,11 @@ Do not put epic status in memory.
    result, and failing checks on the epic PR. Chase a red result the
    moment it arrives: a red PR blocks every task that starts after it, and
    nothing else wakes the orchestrator. PRs are not tested together, so a
-   red epic push run comes first, before any new task starts.
+   red epic push run comes first, before any new task starts. When
+   several PRs land close together, read the push run for each merge
+   commit (`gh run list --branch epic/<n>-<name> --commit <merge
+   commit>`), not only the newest, so a red run is traced to the merge
+   that caused it.
 9. **Reviews** start as soon as the first large share of the epic has
    landed (for example waves one and two), on a read-only worktree at that
    epic head, while the last tasks still run. When those land, the same
@@ -115,8 +121,10 @@ Do not put epic status in memory.
     `gh pr edit --body-file`.
 14. **Check CI yourself.** `gh pr checks <epic PR>` must be all green, not
     just the merger's word; push runs skip jobs the PR run includes.
-15. **Stop.** Report the PR and wait. Todd merges main. After the merge,
-    delete `HANDOFF.md`.
+15. **Stop.** Report the PR and wait. If SPEC.md section 30 marks a
+    milestone gate after this epic, offer the architect's whole-system
+    review (WORKFLOW.md, "Epic plans"). Todd merges main. After the
+    merge, delete `HANDOFF.md`.
 
 ## Gotchas
 
@@ -134,6 +142,22 @@ Do not put epic status in memory.
 - An agent waiting on a merge can deadlock; tell running agents not to wait
   for their PR to land.
 - Never echo "merged" without checking `gh pr view N --json state`.
+- A task PR stuck for more than 30 minutes on a failure nobody can
+  explain becomes its own task: hand the failure to debugger (infra for
+  a host or VM failure), time-boxed, with the failing output. Do not
+  hold tasks that do not need its files.
+- A test that fails, passes on a rerun, and fails again is a bug to fix
+  now, in a debugger task of its own: it is often a real race in the
+  code.
+- Run at most two Playwright runs on one machine at once. More than that
+  loads it so heavily that every run slows and timing tests flake.
+  Spread agents across the machines, or stagger them, to stay under it.
+- A background job's time limit counts time spent waiting in a queue.
+  Start each check as its own job when the one before it ends, rather
+  than chaining waits into one long job.
+- An agent that reports "waiting on its own background work" for more
+  than ten minutes has usually stalled on a monitor. Resume it with
+  SendMessage and tell it to finish its runs in the foreground.
 
 ## Shared rules file template
 
