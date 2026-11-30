@@ -3,7 +3,7 @@
 
 .PHONY: help install check docs-check typecheck lint format test test-coverage build dev clean \
        infra-check backup-scope-test bootstrap-host wait-vm infra-plan infra-apply configure-vm smoke-test security-test destroy-pilot rebuild-pilot \
-       publish-vm unpublish-vm rehearsal-up rehearsal-destroy rehearsal-snapshot rehearsal-snapshot-run rehearsal-rollback rehearsal-rollback-run rehearsal-preflight rehearsal-lti tofu-destroy install-test \
+       publish-vm unpublish-vm rehearsal-up rehearsal-destroy rehearsal-snapshot rehearsal-snapshot-run rehearsal-rollback rehearsal-rollback-run rehearsal-nightly-install rehearsal-preflight rehearsal-lti tofu-destroy install-test \
        build-deb install-screens screenshots model-check deploy-app build-workspace-image workspace-create workspace-destroy \
        backup-setup backup backup-install-timer backup-install-channel backup-install-key restore \
        mock-lms lti-mock-register lti-mock-unregister external-port-check
@@ -154,6 +154,18 @@ rehearsal-rollback-run:
 	@ip='$(REHEARSAL_VM_IP)'; if [ -n "$$ip" ]; then ssh-keygen -R "$$ip" >/dev/null 2>&1 || true; echo "rehearsal-rollback: forgot $$ip's SSH host key in ~/.ssh/known_hosts"; fi
 	@$(MAKE) --no-print-directory wait-vm
 
+# A user timer, not a system one: the run needs this account's SSH key, gh
+# sign-in and rehearsal state. The script is copied out so a branch switch in
+# this checkout never changes what runs at night.
+rehearsal-nightly-install: ## Install and enable this user's nightly 02:30 rehearsal smoke and security run against each new published release (docs/WORKFLOW.md, "Scheduled rehearsal run")
+	install -D -m 0755 infra/host/rehearsal-nightly.sh $(HOME)/.local/libexec/portikus/rehearsal-nightly.sh
+	install -D -m 0644 -t $(HOME)/.config/systemd/user infra/host/systemd/portikus-rehearsal-nightly.service infra/host/systemd/portikus-rehearsal-nightly.timer
+	systemctl --user daemon-reload
+	systemctl --user enable --now portikus-rehearsal-nightly.timer
+	@loginctl show-user "$$(id -un)" -p Linger | grep -qx Linger=yes \
+		|| echo "rehearsal-nightly-install: lingering is off, so the timer runs only while $$(id -un) is signed in; sudo loginctl enable-linger $$(id -un) turns it on"
+	systemctl --user list-timers portikus-rehearsal-nightly.timer --no-pager
+
 # The script fixes TOFU_ENV=rehearsal-libvirt and ignores VM_IP, so it cannot reach the pilot.
 install-test: ## apt install portikus on a fresh rehearsal VM from a local signed repository, claim the administrator, smoke test, upgrade, destroy it (IMAGE_JOBS=1 adds the image job rehearsal; UPGRADE_FROM_PUBLISHED=1 upgrades from the published release instead; KEEP_VM=1 keeps the VM; STANDIN=1 installs the Cloudflare Tunnel layout and smoke tests through a stand-in connector, then stops and keeps the VM)
 	IMAGE_JOBS=$(IMAGE_JOBS) KEEP_VM=$(KEEP_VM) STANDIN=$(STANDIN) bash infra/tests/install-test.sh
@@ -233,6 +245,7 @@ infra-check: ## Run the infrastructure checks CI runs: tofu fmt/validate, ansibl
 	bash scripts/tests/publish-apt-repo-test.sh
 	bash infra/tests/backup-local-test.sh
 	bash infra/tests/backup-offsite-test.sh
+	bash infra/tests/rehearsal-nightly-test.sh
 
 backup-scope-test: ## Check what the backup and restore scripts may touch, with fakes for ssh and Incus (no VM)
 	bash infra/tests/backup-scope-test.sh

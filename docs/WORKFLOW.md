@@ -173,6 +173,67 @@ makes it a foreign host. Without a name, the script's
 HTTPS checks fall back to `portikus.<vm-ip>.nip.io` and it prints a
 warning.
 
+### Scheduled rehearsal run
+
+A systemd user timer on the development host runs
+`infra/host/rehearsal-nightly.sh` every night at 02:30, give or take five
+minutes. It catches a smoke or security check that has gone stale the day
+a release breaks it, instead of in the middle of the next epic. Install or
+update it, as the user who owns the rehearsal state, with:
+
+```sh
+make rehearsal-nightly-install
+systemctl --user list-timers portikus-rehearsal-nightly.timer
+```
+
+The target copies the script to `~/.local/libexec/portikus/`, so run it
+again after the script changes. The timer is a user unit, so it runs while
+nobody is signed in only when lingering is on for that user (`loginctl
+show-user $USER -p Linger`; `sudo loginctl enable-linger $USER` turns it
+on). Lingering is on for todd on linux-dev. A run missed while the host
+was off starts at the next boot.
+
+Each run:
+
+1. Skips, records nothing and exits 0 when `portikus-rehearsal` already
+   exists, because someone is using the rehearsal VM, or when another run
+   holds the lock.
+2. Reads the newest `portikus` version from the published apt repository,
+   the source `packaging/tests/fetch-published-deb.sh` uses, and stops
+   when it is not newer than `~/.local/state/portikus/rehearsal-nightly/last-tested`.
+3. Fetches its own clone, `~/.local/share/portikus/rehearsal-nightly/checkout`,
+   and resets it to the commit the release was built from (the `+g<hash>`
+   in its version), or to `origin/main` when that commit is missing. The
+   release's own tests and image recipe then match its package. It never
+   touches a developer's checkout.
+4. Runs `make rehearsal-up`, installs the release with apt as
+   docs/INSTALL.md describes, follows setup, signs in as the administrator
+   (new password, second factor, acceptable use) into a three-line sign-in
+   file in a private temporary directory, trusts the mock LMS, then runs
+   `make build-workspace-image`, `make rehearsal-snapshot`, the full `make
+   smoke-test` with that sign-in file, and `make security-test`.
+5. Destroys the VM with `make rehearsal-destroy` on every exit path, and
+   removes the sign-in file.
+
+Each step's log is in a dated directory under
+`~/.local/state/portikus/rehearsal-nightly/runs/`; the newest 14 are kept,
+and the journal (`journalctl --user -u portikus-rehearsal-nightly`) holds
+the summary. A pass records the version apt installed and sends nothing. A
+failure records nothing, so the next night tries the same release again.
+It comments on the open issue labelled `bug` titled "Scheduled rehearsal
+failed", or opens one, with the release, the failed steps, the suites'
+FAIL lines and the log directory. It also sends a Pushover notice with the
+keys in `~/.config/portikus/rehearsal-pushover.json` (`appToken` and
+`userKey`, mode 0600); without that file the notice is skipped with a
+warning in the log. The issue comment needs `gh` signed in as that user;
+its token is in the desktop keyring, so a run while that keyring is
+locked reaches only Pushover.
+
+To see what a run would do without doing it, run
+`~/.local/libexec/portikus/rehearsal-nightly.sh --dry-run`. To start a real
+run now, run `systemctl --user start --no-block portikus-rehearsal-nightly.service`.
+Delete `last-tested` first to test the newest release again.
+
 ### Using the pilot from the host that runs it
 
 The pilot is served at https://pilot.portikus.thewhittakers.org:8443
