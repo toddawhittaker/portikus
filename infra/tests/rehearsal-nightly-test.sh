@@ -350,6 +350,7 @@ touch "${work}/fail-up"
   mkdir -p "$RUN"
   echo 0.1.1999+g6d02cbc3 >"${RUN}/target.version"
   # A VM appears while the checkout is prepared, before the create.
+  # shellcheck disable=SC2329  # the step stub below calls it
   prepare_checkout() { touch "${work}/vm-exists"; }
   # shellcheck disable=SC2329
   step() { case "$2" in prepare_checkout) prepare_checkout ;; *) echo "$2" >>"${work}/seq2.steps" ;; esac; }
