@@ -11,7 +11,7 @@ See STACK.md sections 16 through 24 and 27 through 33 for design rationale.
 The pilot uses steps 1 to 4 only. Once its VM exists, it is installed
 with apt as docs/INSTALL.md describes and upgraded with `apt upgrade`,
 never with `make configure-vm` or `make deploy-app` (docs/OPERATIONS.md,
-"The pilot"). Running the pilot (deploys, users, backups, restore, the
+"The lab VM", which replaced it). Running the pilot (deploys, users, backups, restore, the
 rehearsal VM, routine checks) is in `docs/OPERATIONS.md`.
 
 ## Prerequisites

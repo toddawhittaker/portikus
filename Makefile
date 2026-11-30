@@ -458,7 +458,7 @@ destroy-pilot: ## Destroy the pilot VM (irreversible), and forget its SSH host k
 # Sub-makes, not prerequisites, so make -j cannot destroy the VM while the
 # apply is still running.
 # The pilot is apt-installed now, so the rest of a rebuild is manual.
-rebuild-pilot: ## Destroy and recreate the pilot VM, then install it by hand from docs/INSTALL.md (docs/OPERATIONS.md, "The pilot")
+rebuild-pilot: ## Destroy and recreate the pilot VM, then install it by hand from docs/INSTALL.md
 	@$(MAKE) --no-print-directory destroy-pilot
 	@$(MAKE) --no-print-directory infra-apply
 	@$(MAKE) --no-print-directory publish-vm
