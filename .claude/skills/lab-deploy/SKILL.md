@@ -61,7 +61,7 @@ while a workspace it did not create exists; that is expected.
    the image on the VM and makes it the default. Keep the previous image as
    the rollback.
 8. **Run the smoke test** from the worktree, until the class starts:
-   `make smoke-test VM_IP=10.20.30.30 SSH_USER=todd PORTIKUS_PUBLIC_HOST=portikus.kitestringlabs.org PORTIKUS_PUBLIC_PORT=443`.
+   `make smoke-test VM_IP=10.20.30.30 SSH_USER=todd PORTIKUS_PUBLIC_HOST=portikus.kitestringlabs.org PORTIKUS_PUBLIC_PORT=443 PORTIKUS_PREVIEW_SUFFIX=kitestringlabs.dev`.
    `make security-test` with the same variables may also run; its
    wrong-password tries can send Pushover alerts to the administrator, so
    tell Todd before running it. Name each skip in the report and treat any
