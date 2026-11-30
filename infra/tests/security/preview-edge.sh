@@ -36,6 +36,12 @@ class H(http.server.SimpleHTTPRequestHandler):
             return super().do_GET()
         key = self.headers.get("Sec-WebSocket-Key", "") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
         self.send_response(101)
+        if self.path == "/sectest-ws-cookies":
+            suffix = self.headers.get("Host", "").split(":")[0].split(".", 1)[-1]
+            for cookie in ("sectest-tossed=1; Path=/; Domain=" + suffix,
+                           "__Host-portikus-preview=planted; Path=/; Secure",
+                           "portikus-preview=planted; Path=/"):
+                self.send_header("Set-Cookie", cookie)
         self.send_header("Upgrade", "websocket")
         self.send_header("Connection", "Upgrade")
         self.send_header("Sec-WebSocket-Accept", base64.b64encode(hashlib.sha1(key.encode()).digest()).decode())
@@ -168,6 +174,21 @@ else
   }
   check_output "a opens a WebSocket through its own preview host (control)" "101" \
     pe_upgrade pe-a "$pe_a_origin"
+  # The same cookies on the upgrade's own 101 answer, which Caddy sends
+  # before its ordinary response rules run (SPEC.md 24.3).  Prints
+  # "101 DOMAINS PLANTED" and host-only when the first cookie came back
+  # without its Domain.
+  pe_upgrade_cookies() {
+    local status
+    status=$(sec_ws_upgrade pe-a "${pe_a_origin}/sectest-ws-cookies" "$pe_a_origin" \
+      --resolve "${pe_a_host}:${SEC_PUBLIC_PORT}:127.0.0.1" -D "${SEC_REMOTE_DIR}/pe-ws-headers")
+    echo -n "${status} "
+    sec_ssh "h=${SEC_REMOTE_DIR}/pe-ws-headers; tr -d '\r' <\$h | grep -i '^set-cookie:' | sed -E 's/^[^:]*: ?//' >\$h.n; \
+      printf '%s %s' \$(grep -ci domain \$h.n) \$(grep -ciE '^[[:space:]]*(__Host-)?portikus-preview[[:space:]]*=' \$h.n); \
+      grep -qxF 'sectest-tossed=1; Path=/' \$h.n && printf ' host-only'; rm -f \$h \$h.n"
+  }
+  check_output "a's application cannot set a cookie for other preview hosts or the Portikus session on a WebSocket upgrade" \
+    "101 0 0 host-only" pe_upgrade_cookies
   check_output "anonymous gets 401 upgrading on a's preview host" "401" pe_upgrade - "$pe_a_origin"
   check_output "b's main session gets 401 upgrading on a's preview host" "401" pe_upgrade b "$pe_a_origin"
   check_output "b's own preview session gets 403 upgrading on a's preview host" "403" \

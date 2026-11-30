@@ -310,9 +310,13 @@ echo "--- Cookies stay on the preview host that set them (SPEC 24.3, 16.2) ---"
 
 # The behaviour itself is proved against a live Caddy further down.
 has "every Domain attribute an application sends is removed, whatever its value" \
-  'header_down Set-Cookie "\(\?i\);\\s\*domain\\s\*=\[\^;\]\*" ""' "${preview}"
+  '^[[:space:]]+Set-Cookie "\(\?i\);\\s\*domain\\s\*=\[\^;\]\*" ""$' "${preview}"
 has "an application cookie named like the Portikus preview cookie is emptied" \
-  'header_down Set-Cookie "\(\?i\)\^\\s\*\(__Host-\)\?portikus-preview\\s\*=\.\*\$" ""' "${preview}"
+  '^[[:space:]]+Set-Cookie "\(\?i\)\^\\s\*\(__Host-\)\?portikus-preview\\s\*=\.\*\$" ""$' "${preview}"
+# A WebSocket upgrade's 101 is answered before header_down rules run, so
+# the rewrites must be a deferred header, never a header_down.
+lacks "the cookie rewrites are not header_down rules, which skip a 101" 'header_down Set-Cookie' "${preview}"
+has "the cookie rewrites are a deferred header" '^[[:space:]]+defer$' "${preview}"
 lacks "no Domain is kept for some values only" 'domain=\(localhost' "${preview}"
 
 echo ""
@@ -684,6 +688,16 @@ def upstream(name, port):
             accept = base64.b64encode(hashlib.sha1((self.headers["Sec-WebSocket-Key"] +
                 "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
             self.send_response(101)
+            if self.path.startswith("/socket-cookies"):
+                # A dev server's upgrade answer with cookies a hostile
+                # application tries to share, and to plant as the session.
+                suffix = self.headers.get("X-Forwarded-Host", "").split(":")[0].split(".", 1)[1]
+                for cookie in ("tossed=1; Path=/; Domain=" + suffix,
+                               "shouty=1; DOMAIN = ." + suffix + " ;Path=/",
+                               "hostonly=1; Path=/; HttpOnly",
+                               "__Host-portikus-preview=planted; Path=/; Secure",
+                               "portikus-preview=planted; Path=/"):
+                    self.send_header("Set-Cookie", cookie)
             self.send_header("Upgrade", "websocket"); self.send_header("Connection", "Upgrade")
             self.send_header("Sec-WebSocket-Accept", accept); self.end_headers(); self.wfile.flush()
             head = self.rfile.read(2); length = head[1] & 0x7F
@@ -707,20 +721,25 @@ servers[-1].serve_forever()
 PY
 
   # A WebSocket client: upgrade through Caddy, send one masked text frame,
-  # print the echoed frame's text.
+  # print the echoed frame's text.  With a third argument it asks for that
+  # path and prints the upgrade answer's header lines instead.
   cat >"${work}/ws.py" <<'PY'
 import os, socket, ssl, sys
 host, port = sys.argv[1], int(sys.argv[2])
+path = sys.argv[3] if len(sys.argv) > 3 else "/socket"
 ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
 s = ctx.wrap_socket(socket.create_connection(("127.0.0.1", port), timeout=5), server_hostname=host)
-s.sendall(("GET /socket HTTP/1.1\r\nHost: %s:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-           "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n" % (host, port)).encode())
+s.sendall(("GET %s HTTP/1.1\r\nHost: %s:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+           "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n" % (path, host, port)).encode())
 head = b""
 while b"\r\n\r\n" not in head:
     chunk = s.recv(1)
     if not chunk: sys.exit("closed before the upgrade answer")
     head += chunk
 if not head.startswith(b"HTTP/1.1 101"): sys.exit(head.split(b"\r\n")[0].decode())
+if len(sys.argv) > 3:
+    print(head.decode().replace("\r", ""), end="")
+    sys.exit(0)
 mask = os.urandom(4); payload = b"ping"
 s.sendall(bytes([0x81, 0x80 | len(payload)]) + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
 frame = s.recv(2); print(s.recv(frame[1] & 0x7F).decode())
@@ -851,6 +870,36 @@ print(*(s.getsockname()[1] for s in held))')
   else
     ok "the application cannot set the Portikus preview cookie"
   fi
+
+  # A WebSocket upgrade is answered with a 101 before the proxy's response
+  # rules run, so the same cookies on a 101 must be rewritten too, on the
+  # plain path and the bridge path, over the plain and the TLS hop.
+  ws_cookie_case() { # LABEL HOST PATH
+    local heads
+    heads="$(python3 "${work}/ws.py" "$2" "${live_public}" "$3" 2>&1)"
+    case "${heads}" in
+      "HTTP/1.1 101"*) ok "$1: the upgrade is answered" ;;
+      *) bad "$1: the upgrade is answered (got: ${heads})"; return ;;
+    esac
+    heads="$(printf '%s\n' "${heads}" | grep -i '^set-cookie:' | sed -E 's/^[^:]*: ?//')"
+    case "${heads}" in
+      *[Dd][Oo][Mm][Aa][Ii][Nn]*) bad "$1: no Set-Cookie on the 101 has a Domain (got: ${heads})" ;;
+      *) ok "$1: no Set-Cookie on the 101 has a Domain" ;;
+    esac
+    if printf '%s\n' "${heads}" | grep -qiE '^\s*(__Host-)?portikus-preview\s*='; then
+      bad "$1: the application cannot set the Portikus preview cookie on a 101 (got: ${heads})"
+    else
+      ok "$1: the application cannot set the Portikus preview cookie on a 101"
+    fi
+    if printf '%s\n' "${heads}" | grep -qxF 'hostonly=1; Path=/; HttpOnly'; then
+      ok "$1: a host-only cookie on the 101 is passed on"
+    else
+      bad "$1: a host-only cookie on the 101 is passed on (got: ${heads})"
+    fi
+  }
+  ws_cookie_case "a WebSocket upgrade over the plain hop" "plain-5173.${PREVIEW_SUFFIX}" /socket-cookies
+  ws_cookie_case "a WebSocket upgrade over the TLS hop" "tls-5173.${PREVIEW_SUFFIX}" /socket-cookies
+  ws_cookie_case "a WebSocket upgrade on the bridge path" "plain-5173.${PREVIEW_SUFFIX}" /__portikus/ports/5174/socket-cookies
 
   # The same through a cookie jar, as a browser keeps one: what plain's
   # application set does not reach the application behind another preview

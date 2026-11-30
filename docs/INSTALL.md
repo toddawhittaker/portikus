@@ -813,9 +813,13 @@ A bare registrable domain works as the suffix: previews are named
 (`preview.portikus.example.edu`, the default); it just does not isolate as
 well.
 Point every name under the preview domain at this server and serve
-nothing else there: Portikus keeps each student's cookies on their own
-preview host only for the names it serves (docs/BROWSER-HANDLING.md,
-section 16.2).
+nothing else there, and serve nothing else on the preview domain itself
+(`kitestringlabs.dev` as well as every name under it): Portikus keeps the
+cookies a student's server sets on their own preview host only for the
+names it serves. It cannot stop script on a student's page from setting a
+cookie for the whole preview domain; that is a remaining risk, the more
+so the more people browse previews (docs/BROWSER-HANDLING.md, sections 7.4
+and 16.2).
 
 ### What to set up at Cloudflare
 
