@@ -171,7 +171,7 @@ if sec_lock 2>/dev/null; then bad "a run refuses while another run's process liv
 exec {SEC_LOCK_FD}>&-
 ssh_reply=""
 if grep -q "sec_lock || return 1" "${here}/security/lib.sh" \
-  && awk '/^sec_preflight\(\)/, /^}/' "${here}/security/lib.sh" | grep -n . | grep -m1 -e 'sec_lock' -e 'sec_sweep' | grep -q sec_lock; then
+  && awk '/^sec_preflight\(\)/, /^}/' "${here}/security/lib.sh" | grep -n . | grep -e 'sec_lock' -e 'sec_sweep' | sed -n 1p | grep -q sec_lock; then
   ok "the preflight takes the lock before it can sweep"
 else
   bad "the preflight takes the lock before it can sweep"
