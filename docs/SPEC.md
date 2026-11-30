@@ -5364,7 +5364,11 @@ student's own app sets inside a cross-site frame work only if the app sets
 `no-store`, `no-referrer` page whose meta refresh (no script) and fallback
 link send the browser on to `/` or `/__portikus/frame/`, for both grant kinds
 in every layout: a redirect would leave a cross-site chain that withholds the
-new `SameSite=Strict` cookie. The Origin and Host checks compare with the
+new `SameSite=Strict` cookie. The bootstrap page's `frame-ancestors` is `'none'` for a tab grant and the
+Portikus origin alone for an embedded grant. A ticket's presentation binding
+(this check and `Sec-Fetch-Dest`) is a tightening, not a boundary: an embedded
+preview's own app can already open its origin in a new tab (the frame allows
+popups), so nothing more is enforced. The Origin and Host checks compare with the
 app's own origin only, so a preview origin is refused whatever its site.
 
 ### 24.4 Container isolation

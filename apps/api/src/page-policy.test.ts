@@ -1,7 +1,11 @@
 import { DEX_PASSWORD_ROUTE } from "@portikus/auth";
 import Fastify from "fastify";
 import { expect, test } from "vitest";
-import { previewPagePolicy, registerPagePolicy } from "./page-policy.js";
+import {
+	bootstrapPagePolicy,
+	previewPagePolicy,
+	registerPagePolicy,
+} from "./page-policy.js";
 
 // SPEC.md section 24.3: HTML the API writes carries a full policy.
 async function serve() {
@@ -48,5 +52,16 @@ test("JSON, a page with its own policy, and the Dex relay are left alone", async
 test("a preview page may be framed only by the control plane and the wrapper on its own origin", () => {
 	expect(previewPagePolicy("https://portikus.example.edu:8443/")).toBe(
 		"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self' https://portikus.example.edu:8443",
+	);
+});
+
+test("a bootstrap page is framed by Portikus alone, or by nothing for a tab", () => {
+	const base =
+		"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors";
+	expect(bootstrapPagePolicy("https://portikus.example.edu:8443/", "embedded")).toBe(
+		`${base} https://portikus.example.edu:8443`,
+	);
+	expect(bootstrapPagePolicy("https://portikus.example.edu:8443/", "top-level")).toBe(
+		`${base} 'none'`,
 	);
 });

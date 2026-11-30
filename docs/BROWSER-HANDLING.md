@@ -256,6 +256,8 @@ The ticket appears briefly in a URL, so the bootstrap endpoint must set `Referre
 
 After the cookie is set, the redirect target is `/` for a `top-level` grant and `/__portikus/frame/` for an `embedded` one (section 12.1).
 
+The bootstrap answer's `frame-ancestors` also binds the ticket to its presentation, in every browser: `'none'` for a tab grant, the Portikus origin alone for an embedded one (SPEC.md section 24.3).
+
 ### 9.2 Preview session
 
 After consuming a bootstrap ticket, set a random preview-host session cookie:
