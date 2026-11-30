@@ -43,7 +43,7 @@ finish() {
   local left
   left=$(sec_psql "SELECT count(*) FROM users WHERE oidc_issuer = '${SEC_ISSUER}' AND oidc_subject LIKE 'sectest-${SEC_RUN_ID}-%'")
   check_output "no user row of this run is left" "0" echo "$left"
-  left=$(sec_ssh "incus list --project ${SEC_PROJECT} -c n --format csv" | grep -xF -f <(printf '%s\n' "${sec_created_instances[@]:-none}") | paste -sd' ')
+  left=$(sec_ssh "sudo -n incus list --project ${SEC_PROJECT} -c n --format csv" | grep -xF -f <(printf '%s\n' "${sec_created_instances[@]:-none}") | paste -sd' ')
   check_output "no instance of this run is left" "" echo "$left"
   left=$(sec_ssh "ls -d ${SEC_REMOTE_DIR} ${SEC_REMOTE_VARDIR} 2>/dev/null; true" | paste -sd' ')
   check_output "no directory of this run is left on the VM" "" echo "$left"

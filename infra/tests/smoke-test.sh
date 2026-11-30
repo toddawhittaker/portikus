@@ -24,8 +24,9 @@
 #                               Only that VM signs an https mock LMS a
 #                               certificate.
 #   PORTIKUS_SSH_USER           the account to SSH in as (default deploy).  It
-#                               needs passwordless sudo and the incus-admin
-#                               group (the play's portikus_operator_user).
+#                               needs passwordless sudo, which every Incus
+#                               and LVM call here goes through (sudo -n); it
+#                               does not need the incus-admin group.
 #
 # When the VM has a mock LMS registration (make lti-mock-register), the LTI
 # block launches through it, and starts it on this host first if it is not

@@ -13,26 +13,30 @@ check "Incus daemon is active"                ssh_cmd systemctl is-active incus
 
 # The volume group is whichever the play was given (docs/SPEC.md section
 # 21.12), so it is read from the Incus pool, and its disk from LVM.
-STORAGE_VG=$(ssh_cmd incus storage get workspace-data source 2>/dev/null || true)
-STORAGE_PVS=$(ssh_cmd sudo pvs --noheadings -o pv_name --select "vg_name=${STORAGE_VG:-none}" 2>/dev/null | tr -d ' ' || true)
+STORAGE_VG=$(ssh_cmd sudo -n incus storage get workspace-data source 2>/dev/null || true)
+if ! [[ "$STORAGE_VG" =~ ^[A-Za-z0-9_.+-]+$ ]]; then
+  bad "Incus reports the storage volume group ('sudo -n incus storage get workspace-data source' returned '${STORAGE_VG}'; the SSH user needs passwordless sudo)"
+  STORAGE_VG=""
+fi
+STORAGE_PVS=$(ssh_cmd sudo -n pvs --noheadings -o pv_name --select "vg_name=${STORAGE_VG:-none}" 2>/dev/null | tr -d ' ' || true)
 
 # 3. LVM volume group exists
-check "LVM volume group ${STORAGE_VG:-(none)}"  ssh_cmd sudo vgs "${STORAGE_VG:-none}"
+check "LVM volume group ${STORAGE_VG:-(none)}"  ssh_cmd sudo -n vgs "${STORAGE_VG:-none}"
 
 # 4. LVM thin pool exists
-check "LVM thin pool thinpool"                ssh_cmd sudo lvs "${STORAGE_VG:-none}/thinpool"
+check "LVM thin pool thinpool"                ssh_cmd sudo -n lvs "${STORAGE_VG:-none}/thinpool"
 
 # 5. Incus storage pool exists
-check "Incus storage pool workspace-data"     ssh_cmd incus storage show workspace-data
+check "Incus storage pool workspace-data"     ssh_cmd sudo -n incus storage show workspace-data
 
 # 6. Incus network exists
-check "Incus network portikus-ws"             ssh_cmd incus network show portikus-ws
+check "Incus network portikus-ws"             ssh_cmd sudo -n incus network show portikus-ws
 
 # 7. Incus project exists
-check "Incus project portikus"                ssh_cmd incus project show portikus
+check "Incus project portikus"                ssh_cmd sudo -n incus project show portikus
 
 # 8. Workspace profile exists
-check "Incus workspace profile"               ssh_cmd incus profile show workspace --project portikus
+check "Incus workspace profile"               ssh_cmd sudo -n incus profile show workspace --project portikus
 
 # 9. nftables is loaded
 check "nftables is active"                    ssh_cmd systemctl is-active nftables

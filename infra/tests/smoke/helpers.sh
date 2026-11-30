@@ -53,6 +53,6 @@ skip() { printf '\033[1;33mSKIP\033[0m  %s\n' "$1"; skipped=$((skipped + 1)); }
 # workspace also holds a docker0 address, so pick the bridge NIC by name.
 # Callers have set PROJECT.
 workspace_ip() {
-  ssh_cmd "incus list $1 --project ${PROJECT} -c4 --format csv" \
+  ssh_cmd "sudo -n incus list $1 --project ${PROJECT} -c4 --format csv" \
     | tr -d '"' | awk '/eth0/ { print $1; exit }'
 }
