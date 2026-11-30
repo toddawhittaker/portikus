@@ -222,6 +222,7 @@ sequence() {
     RUN="${work}/seq"
     mkdir -p "$RUN"
     echo 10.0.0.9 >"${RUN}/vm.ip"
+    # shellcheck disable=SC2329  # the script under test calls it
     step() { echo "$1" >>"${work}/seq.steps"; case "$STEPS_FAIL" in *"|$2|"*) return 1 ;; esac; }
     run_steps 0.1.1999+g6d02cbc3
   )
