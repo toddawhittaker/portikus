@@ -3,7 +3,7 @@
 
 .PHONY: help install check docs-check typecheck lint format test test-coverage build dev clean \
        infra-check backup-scope-test bootstrap-host wait-vm infra-plan infra-apply configure-vm smoke-test security-test destroy-pilot rebuild-pilot \
-       publish-vm unpublish-vm rehearsal-up rehearsal-destroy rehearsal-preflight rehearsal-lti tofu-destroy install-test \
+       publish-vm unpublish-vm rehearsal-up rehearsal-destroy rehearsal-snapshot rehearsal-snapshot-run rehearsal-rollback rehearsal-rollback-run rehearsal-preflight rehearsal-lti tofu-destroy install-test \
        build-deb install-screens screenshots model-check deploy-app build-workspace-image workspace-create workspace-destroy \
        backup-setup backup backup-install-timer backup-install-channel backup-install-key restore \
        mock-lms lti-mock-register lti-mock-unregister external-port-check
@@ -130,8 +130,29 @@ rehearsal-lti:
 	@test -n "$(MANAGEMENT_CIDR)" || { echo "rehearsal-lti: no rehearsal network in $(TOFU_STATE)"; exit 1; }
 	$(LTI_MOCK_CLI) register --url $(MOCK_LMS_URL)
 
-rehearsal-destroy: ## Destroy the rehearsal VM, its disks, network and pool (never the pilot), and forget its SSH host key in ~/.ssh/known_hosts
+rehearsal-destroy: ## Destroy the rehearsal VM, its snapshot, disks, network and pool (never the pilot), and forget its SSH host key in ~/.ssh/known_hosts
 	@$(MAKE) --no-print-directory TOFU_ENV=rehearsal-libvirt TOFU_DESTROY_CALLER=rehearsal-destroy tofu-destroy
+
+# Both snapshot targets act on the libvirt domain portikus-rehearsal only; the
+# script fixes the name, and the sub-make fixes TOFU_ENV so VM_IP is never the pilot's.
+rehearsal-snapshot: ## Snapshot the rehearsal VM after install, first sign-in and make build-workspace-image: shuts it off, snapshots both disks as "ready" (replacing the last one), starts it again
+	@$(MAKE) --no-print-directory TOFU_ENV=rehearsal-libvirt rehearsal-snapshot-run
+
+rehearsal-snapshot-run:
+	@test "$(TOFU_ENV)" = rehearsal-libvirt || { echo "rehearsal-snapshot: TOFU_ENV must be rehearsal-libvirt"; exit 1; }
+	@bash infra/scripts/rehearsal-snapshot.sh snapshot
+	@if [ "$$(virsh -c qemu:///system domstate portikus-rehearsal)" = running ]; then $(MAKE) --no-print-directory wait-vm; fi
+
+rehearsal-rollback: ## Roll the rehearsal VM back to its "ready" snapshot and start it, ready for a smoke run; refuses when there is no snapshot
+	@$(MAKE) --no-print-directory TOFU_ENV=rehearsal-libvirt rehearsal-rollback-run
+
+# The snapshot's SSH host key replaces whatever the VM had since, so the one
+# in ~/.ssh/known_hosts no longer matches.
+rehearsal-rollback-run:
+	@test "$(TOFU_ENV)" = rehearsal-libvirt || { echo "rehearsal-rollback: TOFU_ENV must be rehearsal-libvirt"; exit 1; }
+	@bash infra/scripts/rehearsal-snapshot.sh rollback
+	@ip='$(REHEARSAL_VM_IP)'; if [ -n "$$ip" ]; then ssh-keygen -R "$$ip" >/dev/null 2>&1 || true; echo "rehearsal-rollback: forgot $$ip's SSH host key in ~/.ssh/known_hosts"; fi
+	@$(MAKE) --no-print-directory wait-vm
 
 # The script fixes TOFU_ENV=rehearsal-libvirt and ignores VM_IP, so it cannot reach the pilot.
 install-test: ## apt install portikus on a fresh rehearsal VM from a local signed repository, claim the administrator, smoke test, upgrade, destroy it (IMAGE_JOBS=1 adds the image job rehearsal; UPGRADE_FROM_PUBLISHED=1 upgrades from the published release instead; KEEP_VM=1 keeps the VM; STANDIN=1 installs the Cloudflare Tunnel layout and smoke tests through a stand-in connector, then stops and keeps the VM)
