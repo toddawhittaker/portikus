@@ -466,7 +466,7 @@ Default behavior should preserve the public preview host as `Host`. Some develop
 Compatibility behavior may rewrite only these narrowly defined cases:
 
 - an absolute `Location` header pointing to `localhost`, `127.0.0.1`, or the workspace-internal address on the same mapped port may be rewritten to the current preview origin;
-- a `Set-Cookie` domain that exactly names `localhost` or the workspace-internal host may be removed so the cookie becomes host-only on the preview origin; and
+- every `Domain` attribute of a `Set-Cookie` header is removed, so the cookie becomes host-only on the preview origin, and a `Set-Cookie` that names the Portikus preview cookie is emptied (section 16.2); and
 - WebSocket forwarding must preserve the external request path and query.
 
 Do not rewrite arbitrary HTML, JavaScript, CSS, JSON, external redirects, OAuth redirect URIs, or application-generated URLs. Content rewriting is brittle, changes the application being tested, and can create security flaws. Pick mode honours this through the wrapper page (section 12.1), which adds no script to the application's HTML.
@@ -550,6 +550,29 @@ Student preview code must be treated as hostile. It must not receive:
 - workspace-agent credentials;
 - control-plane internal headers; or
 - API responses through permissive CORS.
+
+Cookies are isolated per preview host, not only per site. A preview suffix
+that is not on the Public Suffix List makes every preview host one site for
+cookies, so a student's application could otherwise send `Domain=` the
+suffix and every other student's preview would receive the cookie ("cookie
+tossing"). Caddy therefore removes every `Domain` attribute from each
+`Set-Cookie` an application sends, whatever its value or case, so the
+cookie stays on the preview host that set it. A `Set-Cookie` the application
+names `portikus-preview` or `__Host-portikus-preview` is emptied, which a
+browser ignores, so the application cannot replace the preview session even
+on its own host. Portikus's own preview cookie is `__Host-` prefixed on every
+https deployment (section 7.2), which browsers refuse to let any other host
+set. Caddy still cuts the Portikus preview cookie out of the `Cookie` header
+before a request reaches the application.
+
+Nothing more is filtered inbound. A `Cookie` header does not say which host
+set each cookie, so the gateway cannot tell a planted one from the host's
+own. With `Domain` removed, no host this gateway serves can plant one; only
+a name under the preview suffix that is served somewhere else could, so
+every name under the suffix must resolve to this gateway (docs/INSTALL.md).
+A student application that shared a cookie between two of its own ports
+through `Domain` loses that sharing; the same-origin bridge (section 14)
+keeps a second port on the same host for that.
 
 ### 16.3 Network isolation
 

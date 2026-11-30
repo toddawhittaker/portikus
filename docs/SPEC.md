@@ -5371,6 +5371,18 @@ preview's own app can already open its origin in a new tab (the frame allows
 popups), so nothing more is enforced. The Origin and Host checks compare with the
 app's own origin only, so a preview origin is refused whatever its site.
 
+Added by Epic 79 (BROWSER-HANDLING.md section 16.2): a cookie a student's
+application sets stays on the preview host that set it, for any preview
+suffix and with no setting. The gateway removes every `Domain` attribute
+from each `Set-Cookie` the application sends, so a suffix that is not on
+the Public Suffix List cannot carry one student's cookie to another's
+preview, and empties any `Set-Cookie` named as the Portikus preview cookie.
+On https that cookie is always `__Host-` prefixed (`Secure`, `Path=/`, no
+`Domain`). Inbound cookies are not filtered beyond removing the Portikus
+preview cookie: a browser does not say which host set a cookie, and with
+`Domain` removed no host the gateway serves can plant one. That holds only
+while every name under the preview suffix resolves to this gateway.
+
 ### 24.4 Container isolation
 
 Student LXC containers must be unprivileged.

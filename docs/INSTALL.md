@@ -812,6 +812,10 @@ A bare registrable domain works as the suffix: previews are named
 `alice-5173.kitestringlabs.dev`. A subdomain of the web address also works
 (`preview.portikus.example.edu`, the default); it just does not isolate as
 well.
+Point every name under the preview domain at this server and serve
+nothing else there: Portikus keeps each student's cookies on their own
+preview host only for the names it serves (docs/BROWSER-HANDLING.md,
+section 16.2).
 
 ### What to set up at Cloudflare
 

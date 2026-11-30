@@ -300,16 +300,20 @@ has "a redirect to the same port on the workspace address is rewritten" \
   'portikus_redirect_origin\} == \{portikus_upstream_host\} \+ ":" \+ \{portikus_upstream_port\}' "${preview}"
 has "the rewrite points at the preview origin and keeps path and query" \
   'Location "https://\{http.request.hostport\}\{args\[0\]\}\{portikus_redirect_tail\}"' "${preview}"
-has "a cookie scoped to localhost or a bare address loses its Domain" \
-  'header_down Set-Cookie "\(\?i\);.s\*domain=\(localhost' "${preview}"
-# Without the attribute boundary, Domain=localhost.evil.example would be
-# cut in half and the cookie corrupted.
-has "the Domain must end where the attribute ends" \
-  'header_down Set-Cookie .*\\s\*\(;\|\$\)" "\$\{2\}"' "${preview}"
 
 lacks "no blanket rewrite of the Location header" 'header_down Location' "${preview}"
 lacks "no response body is rewritten" '(^|[[:space:]])replace([[:space:]]|$)' "${preview}"
 lacks "no CORS header is added for the application" 'Access-Control-Allow' "${preview}"
+
+echo ""
+echo "--- Cookies stay on the preview host that set them (SPEC 24.3, 16.2) ---"
+
+# The behaviour itself is proved against a live Caddy further down.
+has "every Domain attribute an application sends is removed, whatever its value" \
+  'header_down Set-Cookie "\(\?i\);\\s\*domain\\s\*=\[\^;\]\*" ""' "${preview}"
+has "an application cookie named like the Portikus preview cookie is emptied" \
+  'header_down Set-Cookie "\(\?i\)\^\\s\*\(__Host-\)\?portikus-preview\\s\*=\.\*\$" ""' "${preview}"
+lacks "no Domain is kept for some values only" 'domain=\(localhost' "${preview}"
 
 echo ""
 echo "--- Application virtual host is unchanged ---"
@@ -652,10 +656,27 @@ def upstream(name, port):
                 self.send_response(302)
                 self.send_header("Location", "http://localhost:%s/landed" % port)
                 self.send_header("Content-Length", "0"); self.end_headers(); return
-            body = ("upstream=%s path=%s scheme-header=%s upstream-header=%s\n" % (
+            if self.path == "/cookies":
+                # Cookies a hostile application tries to share with every
+                # other preview host, and to plant as the Portikus session.
+                suffix = self.headers.get("Host", "").split(":")[0].split(".", 1)[1]
+                parent = suffix.split(".", 1)[1]
+                self.send_response(200)
+                for cookie in ("tossed=1; Path=/; Domain=" + suffix,
+                               "dotted=1; Domain=." + suffix + "; Secure",
+                               "shouty=1; DOMAIN = " + parent + " ;Path=/",
+                               "twice=1; Domain=" + suffix + ";domain=" + parent + "; HttpOnly",
+                               "hostonly=1; Path=/; HttpOnly",
+                               "__Host-portikus-preview=planted; Path=/; Secure",
+                               "portikus-preview=planted; Path=/",
+                               "my-portikus-preview=1; Path=/"):
+                    self.send_header("Set-Cookie", cookie)
+                self.send_header("Content-Length", "0"); self.end_headers(); return
+            body = ("upstream=%s path=%s scheme-header=%s upstream-header=%s cookie=%s\n" % (
                 name, self.path,
                 self.headers.get("X-Portikus-Upstream-Scheme", "none"),
-                self.headers.get("X-Portikus-Upstream", "none"))).encode()
+                self.headers.get("X-Portikus-Upstream", "none"),
+                self.headers.get("Cookie", "none"))).encode()
             self.send_response(200)
             self.send_header("Content-Length", str(len(body))); self.end_headers()
             self.wfile.write(body)
@@ -804,6 +825,49 @@ print(*(s.getsockname()[1] for s in held))')
     "tls:ping" "$(python3 "${work}/ws.py" "tls-5173.${PREVIEW_SUFFIX}" "${live_public}" 2>&1)"
   expect "a WebSocket still works over the plain hop" \
     "plain:ping" "$(python3 "${work}/ws.py" "plain-5173.${PREVIEW_SUFFIX}" "${live_public}" 2>&1)"
+
+  echo ""
+  echo "--- Live: cookies stay on the preview host that set them (SPEC 24.3) ---"
+
+  # What the browser is sent: one Set-Cookie line per cookie, none with a
+  # Domain, none named as the Portikus preview cookie.  A dropped cookie
+  # leaves an empty Set-Cookie line, which a browser ignores.
+  set_cookies="$(get plain /cookies -D - -o /dev/null | tr -d '\r' | grep -i '^set-cookie:' | sed -E 's/^[^:]*: ?//')"
+  set_cookie() { # LABEL LINE -- the browser is sent exactly this Set-Cookie value
+    if printf '%s\n' "${set_cookies}" | grep -qxF -- "$2"; then ok "$1"; else bad "$1 (got: ${set_cookies})"; fi
+  }
+  set_cookie "a Domain naming the preview suffix is removed" "tossed=1; Path=/"
+  set_cookie "a Domain with a leading dot is removed" "dotted=1; Secure"
+  set_cookie "a Domain in capitals, with spaces, naming a parent is removed" "shouty=1;Path=/"
+  set_cookie "every Domain attribute in one cookie is removed" "twice=1; HttpOnly"
+  set_cookie "a cookie with no Domain is passed on untouched" "hostonly=1; Path=/; HttpOnly"
+  set_cookie "a cookie whose name merely ends in the Portikus name is kept" "my-portikus-preview=1; Path=/"
+  case "${set_cookies}" in
+    *[Dd][Oo][Mm][Aa][Ii][Nn]*) bad "no Set-Cookie reaches the browser with a Domain (got: ${set_cookies})" ;;
+    *) ok "no Set-Cookie reaches the browser with a Domain" ;;
+  esac
+  if printf '%s\n' "${set_cookies}" | grep -qiE '^\s*(__Host-)?portikus-preview\s*='; then
+    bad "the application cannot set the Portikus preview cookie (got: ${set_cookies})"
+  else
+    ok "the application cannot set the Portikus preview cookie"
+  fi
+
+  # The same through a cookie jar, as a browser keeps one: what plain's
+  # application set does not reach the application behind another preview
+  # host, and the Portikus session the jar already holds is not replaced.
+  jar="${work}/jar"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "plain-5173.${PREVIEW_SUFFIX}" FALSE / TRUE 0 \
+    __Host-portikus-preview real-session >"${jar}"
+  get plain /cookies -b "${jar}" -c "${jar}" -o /dev/null
+  expect "the other preview host is sent none of plain's cookies" \
+    "upstream=plain path=/ scheme-header=none upstream-header=none cookie=none" "$(get old / -b "${jar}")"
+  expect "plain's own host is sent its host-only cookies back" \
+    "tossed=1" "$(get plain / -b "${jar}")"
+  if grep -q 'portikus-preview	planted' "${jar}" || ! grep -q '__Host-portikus-preview	real-session' "${jar}"; then
+    bad "the Portikus session in the jar is unchanged (jar: $(grep -v '^#' "${jar}" | tr '\t\n' ' |'))"
+  else
+    ok "the Portikus session in the jar is unchanged"
+  fi
 
   echo ""
   echo "--- Live: the element picker's wrapper page (ADR 0084, SPEC 24) ---"

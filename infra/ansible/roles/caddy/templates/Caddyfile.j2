@@ -171,13 +171,17 @@ import {{ caddy_certificate_dir }}/tls.caddy
 	# server's live reload) open, for the reason given at /workspaces*.
 	stream_close_delay 1h
 
-	# A cookie scoped to localhost or to a bare IP address is thrown away
-	# by the browser on the preview origin.  Dropping the attribute makes
-	# the cookie host-only on the preview origin instead, which is what
-	# the application meant.  Only those two shapes are touched: the name
-	# has to run to the end of the attribute, so Domain=localhost.evil.example
-	# is a real domain and is left as it is.
-	header_down Set-Cookie "(?i);\s*domain=(localhost|[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)\s*(;|$)" "${2}"
+	# SPEC 24.3: a cookie stays on the preview host that set it.  The
+	# preview suffix need not be on the Public Suffix List, so a Domain
+	# naming it or a parent would reach every other student's preview.
+	# Every Domain attribute is removed, whatever its value, leaving the
+	# cookie host-only; for Domain=localhost or a bare address that is also
+	# what the application meant.  One the application names as the
+	# Portikus preview cookie is emptied, which a browser ignores, so the
+	# application cannot replace the preview session even on its own host.
+	# Each Set-Cookie header is rewritten on its own, in the order written.
+	header_down Set-Cookie "(?i);\s*domain\s*=[^;]*" ""
+	header_down Set-Cookie "(?i)^\s*(__Host-)?portikus-preview\s*=.*$" ""
 
 	# A redirect the application sends to its own address is the one URL
 	# rewrite allowed (BROWSER-HANDLING 13).  Every 3xx is inspected; the

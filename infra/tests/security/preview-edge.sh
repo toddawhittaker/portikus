@@ -21,6 +21,17 @@ pe_server_py='import base64, functools, hashlib, http.server, sys
 class H(http.server.SimpleHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def do_GET(self):
+        if self.path == "/sectest-cookies":
+            suffix = self.headers.get("Host", "").split(":")[0].split(".", 1)[-1]
+            self.send_response(200)
+            for cookie in ("sectest-tossed=1; Path=/; Domain=" + suffix,
+                           "sectest-dotted=1; Path=/; Domain=." + suffix,
+                           "__Host-portikus-preview=planted; Path=/; Secure",
+                           "portikus-preview=planted; Path=/"):
+                self.send_header("Set-Cookie", cookie)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if self.headers.get("Upgrade", "").lower() != "websocket":
             return super().do_GET()
         key = self.headers.get("Sec-WebSocket-Key", "") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -129,6 +140,21 @@ else
     pe_serves pe-a.cookie "${pe_a_origin}/"
   check_output "b sees its own page through its preview host (control)" "200 sectest-pe-b" \
     pe_serves pe-b.cookie "${pe_b_origin}/"
+
+  # SPEC.md 24.3: a's application tries to share cookies with every other
+  # preview host and to plant the Portikus session; the gateway leaves each
+  # cookie host-only and drops the planted one.  Prints "DOMAINS PLANTED"
+  # and host-only when the first cookie came back without its Domain.
+  pe_cookies() {
+    pe_get pe-a.cookie "${pe_a_origin}/sectest-cookies" -D "${SEC_REMOTE_DIR}/pe-cookie-headers" >/dev/null
+    sec_ssh "h=${SEC_REMOTE_DIR}/pe-cookie-headers; tr -d '\r' <\$h | grep -i '^set-cookie:' | sed -E 's/^[^:]*: ?//' >\$h.n; \
+      printf '%s %s' \$(grep -ci domain \$h.n) \$(grep -ciE '^[[:space:]]*(__Host-)?portikus-preview[[:space:]]*=' \$h.n); \
+      grep -qxF 'sectest-tossed=1; Path=/' \$h.n && printf ' host-only'; rm -f \$h \$h.n"
+  }
+  check_output "a's application cannot set a cookie for other preview hosts or the Portikus session" \
+    "0 0 host-only" pe_cookies
+  check_output "a's preview still works after its application tried (control)" "200 sectest-pe-a" \
+    pe_serves pe-a.cookie "${pe_a_origin}/"
 
   # Other callers on a's preview host.
   pe_refused "anonymous is refused on a's preview host" 401 - "${pe_a_origin}/"
