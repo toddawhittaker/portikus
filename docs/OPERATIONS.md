@@ -1,7 +1,7 @@
 # Operations runbook
 
-This is the runbook for the one operator of the Portikus pilot. It says how
-to deploy, manage accounts, back up and restore, and check the pilot. How
+This is the runbook for the one operator of Portikus. It says how to
+deploy, manage accounts, back up and restore, and check the lab VM. How
 the infrastructure is built the first time is in `infra/README.md`. What
 each part of this runbook rests on is in the ADRs (architecture decision
 records) it cites.
@@ -11,53 +11,67 @@ Names used throughout:
 - **The host** is the Pop!_OS machine that runs libvirt, the virtual
   machine manager. Every `make` command runs here, from a checkout of the
   repository.
-- **The pilot** is the platform VM `portikus`, at `10.100.0.120`, served
-  at https://pilot.portikus.thewhittakers.org:8443 ("The pilot", below).
-  Its OpenTofu environment is `dev-libvirt`, the default `TOFU_ENV`.
-  `make` reads the VM's address from the OpenTofu state, so never pass
-  `VM_IP` by hand for the pilot.
+- **The lab VM** is VM 140 on the Proxmox host pve1.kitestringlabs.org, at
+  `10.20.30.30`, served at https://portikus.kitestringlabs.org ("The lab
+  VM", below). It is the development and test target until the class
+  starts. The old pilot VM `portikus` (`10.100.0.120`) is retired.
 - **The rehearsal VM** is `portikus-rehearsal`, a second VM on the same
   host (`TOFU_ENV=rehearsal-libvirt`). It is for testing unreleased
   builds, rebuilding a whole machine or a disaster-recovery drill, a
-  from-scratch install, and load tests bigger than the pilot.
-  No real students use the pilot. Every account and workspace on it is a
-  test account, so it can be changed at any time.
+  from-scratch install, and load tests bigger than the lab VM.
+  No real students use it. Every account and workspace on it is a test
+  account, so it can be changed at any time.
 
-## The pilot
+## The lab VM
 
-The pilot is installed with apt exactly as docs/INSTALL.md describes, and
-it is upgraded the same way as any real install ("Deploying", below).
-Nothing from the workstation deploys to it: `make configure-vm` and
-`make deploy-app` are for the rehearsal VM and for testing unreleased
-builds, never for the pilot.
+The lab VM is installed with apt from the preseed in docs/INSTALL.md,
+"Behind a Cloudflare Tunnel". Keep those answers: never run
+`dpkg-reconfigure portikus` or preseed the tokens again, and never print the
+Cloudflare DNS token. It is the development and test target until the
+Franklin class starts, about the end of February 2027. Once the class
+starts, it holds real students and is changed like any real install
+("Deploying", below).
 
-- **Its address** is https://pilot.portikus.thewhittakers.org:8443. The
-  name resolves only on the LAN's own DNS server. Port 8443 is used
-  because another service on the host owns port 443. `make publish-vm`
-  forwards 8443 from the host's LAN address to the VM, and the install
-  answers set `portikus_public_port: 8443` (docs/INSTALL.md, "Changing
-  your answers").
-- **Its certificate** comes from Let's Encrypt, so browsers trust it
-  with no extra step.
-- **The Make targets aimed at it**, such as `smoke-test` and
-  `security-test`, default `PORTIKUS_PUBLIC_HOST` to that name and
-  `PORTIKUS_PUBLIC_PORT` to 8443.
-- **To rebuild it**, run `make rebuild-pilot`. It destroys the VM, creates
-  an empty one and publishes it. Then install Portikus on it by hand as
-  docs/INSTALL.md describes, and restore a backup if needed ("Restore").
+- **Its address** is https://portikus.kitestringlabs.org. Student
+  previews are on `*.kitestringlabs.dev`. Both names are reached through a
+  Cloudflare Tunnel, so the VM has no public address.
+- **How to reach it.** The SSH user is `todd`, who has passwordless sudo
+  and is in `incus-admin`. From linux-dev (the host), `ssh 10.20.30.30` goes through
+  pve1 by `~/.ssh/config` (ProxyJump `pve1-lab`). pve1 itself is look-only
+  for agents.
+- **Deploying a repository build.** Run
+  `make deploy-app VM_IP=10.20.30.30 SSH_USER=todd`. Then wait for
+  `portikus-setup.service` to leave `activating`, check `Result=success` and
+  the `PLAY RECAP` in `journalctl -u portikus-setup`, and run
+  `curl -s https://portikus.kitestringlabs.org/health`. The `lab-deploy`
+  skill has the full steps.
+- **The Make targets aimed at it** need the VM named on the command line:
+  `VM_IP=10.20.30.30 SSH_USER=todd PORTIKUS_PUBLIC_HOST=portikus.kitestringlabs.org PORTIKUS_PUBLIC_PORT=443`.
+  There is no OpenTofu state for it, so `make` cannot find it alone.
+- **The VM cannot reach linux-dev** (the host), so register LTI keysets
+  inline, not by URL.
+- **To roll back,** install the earlier release with
+  `sudo apt-get install --allow-downgrades portikus=<version>`. If a
+  development migration ran, only a Proxmox snapshot rollback undoes it.
+  Snapshots are taken on pve1, and only Todd rolls one back.
+- **It holds Todd's own workspace.** The smoke test skips its lifecycle
+  checks while a workspace it did not create exists. That is expected.
 
-## Rules that hold for every pilot change
+## Rules that hold for every lab VM change
 
-1. The pilot runs only published releases, which are built from `main`.
-2. Record `ssh deploy@10.100.0.120 dpkg -s portikus | grep Version` before
+1. Deploy only when Todd asks.
+2. Record `ssh todd@10.20.30.30 dpkg -s portikus | grep Version` before
    and after the change.
 3. Take a database dump first (next section).
-4. Change the pilot only through apt, `dpkg-reconfigure portikus`,
-   `portikus setup` or a Make target, never by hand.
-5. Rebuilds, restores, resets and restarts of workspaces, the smoke
-   test's lifecycle block, and `make security-test` (heavy tests too) may
-   all run on the pilot. Load tests go to the rehearsal VM, because the
-   pilot is too small for them and the script refuses it.
+4. Until the class starts, a deploy runs `make smoke-test` with the
+   variables above, and `make security-test` may run too. Its
+   wrong-password tries can send Pushover alerts to the administrator. Reading
+   the database, hand fixes and workspace rebuilds, resets and restarts
+   are allowed on the lab VM too, after a dump. Load tests go to the
+   rehearsal VM.
+5. Once the class starts, never run the smoke test or the security test
+   on the lab VM, and change it only through apt, `portikus setup` or a
+   Make target, never by hand.
 
 ## Before a change: a database dump
 
