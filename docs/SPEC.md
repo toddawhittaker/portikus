@@ -8687,13 +8687,15 @@ Includes:
 - the smoke and security suites running Incus and LVM through `sudo -n`, and skipping the public-site probe control when the host forwards the public port to another VM;
 - `make rehearsal-snapshot` and `make rehearsal-rollback`;
 - a nightly rehearsal run against each new published release, reporting by GitHub issue and Pushover, holding one lock shared with `make rehearsal-up` and `make rehearsal-destroy`;
-- the preview bootstrap page's `frame-ancestors` following the grant's presentation.
+- the preview bootstrap page's `frame-ancestors` following the grant's presentation;
+- the preview gateway removing every `Domain` attribute from a student server's `Set-Cookie` headers and emptying any that names the Portikus preview cookie, WebSocket upgrades included.
 
 Acceptance:
 
 - on the rehearsal VM, the full smoke passes with no skips under `sudo -n`, and the security suite reports the probe control as not applicable when the host forwards the public port elsewhere;
 - a rollback to the snapshot returns the VM to a state where sign-in works without reinstalling;
-- a tab grant's bootstrap answer carries `frame-ancestors 'none'` and an embedded grant's carries the Portikus origin alone, while Safari's Open in new tab still works.
+- a tab grant's bootstrap answer carries `frame-ancestors 'none'` and an embedded grant's carries the Portikus origin alone, while Safari's Open in new tab still works;
+- on the rehearsal VM, a cookie a student's server sends with a `Domain` comes back host-only, on a normal response and on a WebSocket upgrade, and one named as the Portikus preview cookie never reaches the browser.
 
 ### Estimated total
 
