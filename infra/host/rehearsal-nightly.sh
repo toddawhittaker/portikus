@@ -7,9 +7,12 @@
 # sign-in and the security suite, and destroys the VM on every exit path.
 # A failure is reported on a GitHub issue and by Pushover.
 #
-# It never touches a rehearsal VM someone else made: if one exists at the
-# start, the run is skipped.  The make targets run from a clone of its own,
-# so a developer's checkout is never touched.
+# It never touches a rehearsal VM someone else made.  It holds the rehearsal
+# lock (the file make rehearsal-up and make rehearsal-destroy also lock) for
+# the whole run and skips when the lock is held or a VM exists, checking again
+# just before it creates one.  The third skip in a row sends one Pushover
+# notice.  The make targets run from a clone of its own, so a developer's
+# checkout is never touched.
 #
 # Usage: rehearsal-nightly.sh [--dry-run]
 #   --dry-run  read the newest release and whether a VM exists, print the
@@ -20,6 +23,10 @@ set -euo pipefail
 STATE="${PORTIKUS_NIGHTLY_STATE:-${HOME}/.local/state/portikus/rehearsal-nightly}"
 CHECKOUT="${PORTIKUS_NIGHTLY_CHECKOUT:-${HOME}/.local/share/portikus/rehearsal-nightly/checkout}"
 PUSHOVER_KEYS="${PORTIKUS_NIGHTLY_PUSHOVER:-${HOME}/.config/portikus/rehearsal-pushover.json}"
+# The same file as REHEARSAL_LOCK in the Makefile.
+LOCK="${REHEARSAL_LOCK:-${HOME}/.local/state/portikus/rehearsal.lock}"
+# Steps run in a fresh bash that sources this file again.
+SELF="$(readlink -f "${BASH_SOURCE[0]}")"
 
 REPO=toddawhittaker/portikus
 APT_BASE=https://toddawhittaker.github.io/portikus/apt
@@ -30,12 +37,18 @@ ADMIN_EMAIL="admin@${PUBLIC_HOST}"
 KEEP_RUNS=14
 ISSUE_TITLE="Scheduled rehearsal failed"
 MAX_FAIL_LINES=50
+SKIPS_BEFORE_NOTICE=3
+PUSHOVER_MAX=1000
 
 DRY_RUN=""
 RUN=""
 IP=""
 SIGNIN_DIR=""
 VM_MADE=""
+# Set once the run saw no VM, just before its create begins: whatever exists
+# after a failed or interrupted create is then this run's to destroy.
+CREATE_FROM_EMPTY=""
+SKIPPED=""
 FAILED=()
 
 log() { echo "[$(date '+%F %T')] $*"; }
@@ -70,6 +83,28 @@ fail_lines() {
   done | head -n "$MAX_FAIL_LINES"
 }
 
+# check_labels LOG... -- the failed checks, each cut to its label.  The lines
+# can carry response bodies, status payloads and log tails, and the labels go
+# to a public issue, so everything after the label, the host name, any path
+# under HOME and backticks are removed.
+check_labels() {
+  local line label host home
+  host=$(hostname)
+  home=${HOME%/}
+  while IFS= read -r line; do
+    label=${line#FAIL}
+    label=${label#"${label%%[![:space:]]*}"}
+    label=${label%% \(*}
+    label=${label%%: *}
+    label=${label%%\{*}
+    label=${label%%\[*}
+    label=${label//\`/\'}
+    [ -z "$home" ] || label=${label//"$home"/<path>}
+    [ -z "$host" ] || label=${label//"$host"/<host>}
+    printf '%s\n' "${label:0:100}"
+  done < <(fail_lines "$@")
+}
+
 # prune_runs DIR KEEP -- keep the newest KEEP run directories; names sort by date.
 prune_runs() {
   local old
@@ -80,11 +115,13 @@ prune_runs() {
 
 # ── Steps ───────────────────────────────────────────────────────────
 
-# STEP NAME CMD... -- one step into its own log; a failure is recorded.
-# The command runs in a subshell with errexit, so it cannot set this
+# STEP NAME FUNCTION ARGS... -- one step into its own log; a failure is recorded.
+# The function runs in a fresh bash that sources this file, so errexit holds
+# for every command in it: bash ignores errexit anywhere under a caller's
+# "||" or "if", and the caller does call step that way.  It cannot set this
 # shell's variables: steps hand values on through files in RUN.
 step() {
-  local name="$1" log rc
+  local name="$1" log rc=0
   shift
   if [ -n "$DRY_RUN" ]; then
     echo "  would run: ${name} ($*)"
@@ -92,10 +129,8 @@ step() {
   fi
   log="${RUN}/$(printf '%02d' $(($(find "$RUN" -maxdepth 1 -name '*.log' | wc -l) + 1)))-${name//[^A-Za-z0-9.+-]/-}.log"
   log "${name}..."
-  set +e
-  (set -e; "$@") >"$log" 2>&1
-  rc=$?
-  set -e
+  bash -c 'set -euo pipefail; . "$1"; RUN=$2; IP=$3; SIGNIN_DIR=$4; shift 4; "$@"' \
+    portikus-step "$SELF" "$RUN" "$IP" "$SIGNIN_DIR" "$@" >"$log" 2>&1 || rc=$?
   if [ "$rc" -ne 0 ]; then
     FAILED+=("$name")
     log "${name} failed (exit ${rc}); log ${log}"
@@ -127,7 +162,7 @@ prepare_checkout() { # VERSION
 install_dependencies() {
   local want dir
   want=$(tr -d '[:space:]v' <"${CHECKOUT}/.nvmrc")
-  dir=$(find "${NVM_DIR:-${HOME}/.nvm}/versions/node" -mindepth 1 -maxdepth 1 -name "v${want}.*" 2>/dev/null | sort -V | tail -1)
+  dir=$(find "${NVM_DIR:-${HOME}/.nvm}/versions/node" -mindepth 1 -maxdepth 1 -name "v${want}.*" 2>/dev/null | sort -V | tail -1 || true)
   [ -n "$dir" ] || { echo "no Node ${want} under ~/.nvm; run nvm install ${want}"; return 1; }
   echo "${dir}/bin" >"${RUN}/node-bin"
   PATH="${dir}/bin:${PATH}" corepack pnpm --dir "$CHECKOUT" install --frozen-lockfile
@@ -137,7 +172,7 @@ create_vm() { echo yes | M rehearsal-up; }
 destroy_vm() { echo yes | M rehearsal-destroy; }
 
 vm_address() {
-  IP=$(M -s rehearsal-address)
+  IP=$(M -s rehearsal-address || true)
   [ -n "$IP" ] || { echo "no rehearsal VM address in the OpenTofu state"; return 1; }
   ssh-keygen -R "$IP" >/dev/null 2>&1 || true
   ssh-keyscan -T 10 "$IP" 2>/dev/null >>"${HOME}/.ssh/known_hosts"
@@ -189,48 +224,17 @@ follow_setup() {
   [ "$(vm "systemctl show -p ActiveState --value portikus-setup.service")" = inactive ]
 }
 
-# As install-test.sh's first_signin: sign in through Caddy and Dex with the
-# one-time password, which never leaves the VM, choose a new password,
-# enrol the second factor (SPEC.md section 24.13) and accept the
-# acceptable-use statement.  The sign-in file gets three lines: the email,
-# the new password and the second factor's secret, owner-only.
+# The remote half is infra/tests/first-signin-remote.sh from the checkout, which
+# is at the release's commit, so the flow matches the release.  This half writes
+# the sign-in file: three lines, owner-only: the email, the new password and the
+# second factor's secret.
 first_signin() {
-  local signin="${SIGNIN_DIR}/admin-signin" script="${SIGNIN_DIR}/first-signin.sh"
+  local signin="${SIGNIN_DIR}/admin-signin" remote="${CHECKOUT}/infra/tests/first-signin-remote.sh"
+  [ -f "$remote" ] || { echo "the release's checkout has no infra/tests/first-signin-remote.sh"; return 1; }
   (umask 077 && { echo "$ADMIN_EMAIL"; openssl rand -base64 24 | tr -d '\n'; echo; } >"$signin")
-  cat >"$script" <<EOF
-set -euo pipefail
-umask 077
-t=/root/portikus-nightly
-rm -rf "\$t"; mkdir "\$t"
-cat >"\$t/new"
-tr -d '\n' </etc/portikus/admin-password >"\$t/current"
-A='https://${PUBLIC_HOST}'
-C="curl -s --cacert /etc/portikus/caddy-root.crt -c \$t/jar -b \$t/jar"
-page=\$(\$C -L -o /dev/null -w '%{url_effective}' "\$A/auth/login")
-page=\$(\$C -L -o /dev/null -w '%{url_effective}' "\$(printf '%s' "\$page" | sed 's|/dex/auth?|/dex/auth/local?|')")
-\$C -L -o /dev/null -H "Origin: \$A" --data-urlencode 'login=${ADMIN_EMAIL}' --data-urlencode "password@\$t/current" "\$page"
-\$C "\$A/auth/me" | python3 -c 'import json,sys; m=json.load(sys.stdin); sys.exit(0 if m["role"] == "administrator" and m["mustChangePassword"] else 1)'
-python3 -c 'import json,sys; print(json.dumps({"currentPassword": open(sys.argv[1]).read(), "newPassword": open(sys.argv[2]).read()}))' "\$t/current" "\$t/new" >"\$t/body"
-code=\$(\$C -o /dev/null -w '%{http_code}' -X POST -H "Origin: \$A" -H 'Content-Type: application/json' --data-binary @"\$t/body" "\$A/me/password")
-rm -f "\$t/body" "\$t/current" "\$t/new"
-echo "POST /me/password: \$code"
-test "\$code" = 204 || test "\$code" = 200
-\$C -X POST -H "Origin: \$A" -H 'Content-Type: application/json' -d '{}' "\$A/me/second-factor/totp/start" >"\$t/enrol"
-python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["secret"])' "\$t/enrol" >"\$t/totp"
-python3 -c 'import json,sys; print(json.dumps({"token": json.load(open(sys.argv[1]))["token"], "code": sys.argv[2]}))' \
-  "\$t/enrol" "\$(python3 /tmp/totp.py <"\$t/totp")" >"\$t/body"
-code=\$(\$C -o /dev/null -w '%{http_code}' -X POST -H "Origin: \$A" -H 'Content-Type: application/json' --data-binary @"\$t/body" "\$A/me/second-factor/totp")
-rm -f "\$t/body" "\$t/enrol"
-echo "POST /me/second-factor/totp: \$code"
-test "\$code" = 200
-version=\$(\$C "\$A/me/acceptable-use" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')
-code=\$(\$C -o /dev/null -w '%{http_code}' -X POST -H "Origin: \$A" -H 'Content-Type: application/json' -d "{\"version\":\$version}" "\$A/me/acceptable-use")
-echo "POST /me/acceptable-use: \$code"
-\$C "\$A/auth/me" | python3 -c 'import json,sys; m=json.load(sys.stdin); sys.exit(1 if m["mustChangePassword"] or m.get("mustAcceptUse") else 0)'
-EOF
-  scp -q -o BatchMode=yes "$script" "deploy@${IP}:/tmp/first-signin.sh"
+  scp -q -o BatchMode=yes "$remote" "deploy@${IP}:/tmp/first-signin.sh"
   scp -q -o BatchMode=yes "${CHECKOUT}/infra/tests/totp.py" "deploy@${IP}:/tmp/totp.py"
-  sed -n 2p "$signin" | tr -d '\n' | vm_stdin "sudo bash /tmp/first-signin.sh; rc=\$?; rm -f /tmp/first-signin.sh; exit \$rc"
+  sed -n 2p "$signin" | tr -d '\n' | vm_stdin "sudo bash /tmp/first-signin.sh '${PUBLIC_HOST}' '${ADMIN_EMAIL}' /root/portikus-nightly; rc=\$?; rm -f /tmp/first-signin.sh; exit \$rc"
   vm "sudo cat /root/portikus-nightly/totp" >>"$signin"
   [ "$(wc -l <"$signin")" -eq 3 ]
 }
@@ -288,34 +292,31 @@ pushover() {
     || log "warning: the Pushover notice was not sent"
 }
 
-# issue_body VERSION LOGDIR FAILLINES STEP...
-issue_body() {
-  local version="$1" logdir="$2" lines="$3"
-  shift 3
-  echo "The scheduled rehearsal run on $(hostname) failed for release \`${version}\`."
+# report_text VERSION LABELS STEP... -- the short text for the issue and for
+# Pushover.  The issue is public, so it names only the release, the failed
+# steps and the check labels; the full lines stay in the run log.
+report_text() {
+  local version="${1//\`/}" labels="$2"
+  shift 2
+  echo "The scheduled rehearsal run failed for release ${version}."
   echo ""
   echo "Failed steps:"
   printf -- '- %s\n' "$@"
-  echo ""
-  if [ -n "$lines" ]; then
-    echo "FAIL lines:"
+  if [ -n "$labels" ]; then
     echo ""
-    echo '```'
-    echo "$lines"
-    echo '```'
-  else
-    echo "No FAIL lines; the step's log says why."
+    echo "Failed checks:"
+    echo "- ${labels//$'\n'/$'\n'- }"
   fi
   echo ""
-  echo "Logs: \`${logdir}\` on $(hostname)."
+  echo "The full lines are in the run log on the rehearsal host."
 }
 
 # report VERSION STEP... -- comment on the open issue, or open one, then Pushover.
 report() {
-  local version="$1" lines body number url
+  local version="$1" labels body number url text
   shift
-  lines=$(fail_lines "${RUN}"/*smoke*.log "${RUN}"/*security*.log)
-  body=$(issue_body "$version" "$RUN" "$lines" "$@")
+  labels=$(check_labels "${RUN}"/*smoke*.log "${RUN}"/*security*.log)
+  body=$(report_text "$version" "$labels" "$@")
   number=$(gh issue list --repo "$REPO" --label bug --state open --search "\"${ISSUE_TITLE}\" in:title" \
     --json number,title --jq "map(select(.title == \"${ISSUE_TITLE}\")) | .[0].number // empty" 2>>"${RUN}/report.log") || number=""
   if [ -n "$number" ]; then
@@ -324,9 +325,28 @@ report() {
     url=$(printf '%s\n' "$body" | gh issue create --repo "$REPO" --label bug --title "$ISSUE_TITLE" --body-file - 2>>"${RUN}/report.log") || url=""
   fi
   if [ -n "$url" ]; then log "reported: ${url}"; else log "warning: the GitHub report failed; see ${RUN}/report.log"; fi
-  pushover "Portikus rehearsal failed" \
-    "Release ${version}: $(IFS=,; echo "$*"). $(printf '%s' "$lines" | grep -c . || true) FAIL lines. ${url:-No GitHub issue: see the log.} Logs: ${RUN} on $(hostname)"
+  text="${body}"$'\n'"${url:-No GitHub issue was made.}"
+  pushover "Portikus rehearsal failed" "${text:0:${PUSHOVER_MAX}}"
 }
+
+# ── Skips ───────────────────────────────────────────────────────────
+
+# note_skip WHY -- count a night that did not test because a VM exists or the
+# lock is held; the third one in a row sends one Pushover notice.
+note_skip() {
+  local n
+  mkdir -p "$STATE"
+  n=$(cat "${STATE}/skips" 2>/dev/null || echo 0)
+  n=$((n + 1))
+  echo "$n" >"${STATE}/skips"
+  if [ "$n" -eq "$SKIPS_BEFORE_NOTICE" ]; then
+    pushover "Portikus rehearsal skipped" \
+      "The scheduled rehearsal run has skipped ${n} nights in a row: $1. Look for a rehearsal VM left up or a stuck make rehearsal-up."
+  fi
+}
+
+# A run that did not skip ends the streak.
+reset_skips() { rm -f "${STATE}/skips"; }
 
 # ── The run ─────────────────────────────────────────────────────────
 
@@ -334,10 +354,15 @@ finish() {
   local rc=$? version
   trap - EXIT
   set +e
-  if [ -n "$VM_MADE" ]; then
+  if [ -n "$VM_MADE" ] || [ -n "$CREATE_FROM_EMPTY" ]; then
     step "destroy the rehearsal VM (make rehearsal-destroy)" destroy_vm
   fi
   [ -z "$SIGNIN_DIR" ] || rm -rf "$SIGNIN_DIR"
+  if [ -n "$SKIPPED" ]; then
+    note_skip "$SKIPPED"
+    exit 0
+  fi
+  reset_skips
   version=$(cat "${RUN}/installed.version" 2>/dev/null || cat "${RUN}/target.version")
   if [ "${#FAILED[@]}" -eq 0 ] && [ "$rc" -ne 0 ]; then FAILED+=("the run script itself (exit ${rc})"); fi
   if [ "${#FAILED[@]}" -gt 0 ]; then
@@ -353,8 +378,18 @@ finish() {
 run_steps() { # VERSION
   step "fetch the checkout at the release's commit" prepare_checkout "$1" || return 0
   step "install the checkout's dependencies" install_dependencies || return 0
-  [ -n "$DRY_RUN" ] || VM_MADE=1
+  if [ -z "$DRY_RUN" ]; then
+    # The check at the start was minutes ago, so it is made again under the
+    # lock, right before the create.
+    if vm_exists; then
+      log "skipped: ${REHEARSAL_NAME} appeared during the run, so someone is using the rehearsal VM"
+      SKIPPED="a rehearsal VM exists"
+      return 0
+    fi
+    CREATE_FROM_EMPTY=1
+  fi
   step "create the rehearsal VM (make rehearsal-up)" create_vm || return 0
+  [ -n "$DRY_RUN" ] || VM_MADE=1
   step "check the VM and its address" vm_address || return 0
   [ -n "$DRY_RUN" ] || IP=$(cat "${RUN}/vm.ip")
   step "add the published apt repository" add_repository || return 0
@@ -379,12 +414,19 @@ main() {
   # Nested makes must not inherit a VM_IP that could name another VM.
   unset MAKEFLAGS MFLAGS VM_IP PORTIKUS_DEB PORTIKUS_USERS_FILE
   if [ -z "$DRY_RUN" ]; then
-    mkdir -p "${STATE}/runs"
-    exec 9>>"${STATE}/lock"
-    flock -n 9 || { log "skipped: another run holds ${STATE}/lock"; return 0; }
+    mkdir -p "${STATE}/runs" "$(dirname "$LOCK")"
+    exec 9>>"$LOCK"
+    if ! flock -n 9; then
+      log "skipped: the rehearsal lock ${LOCK} is held by another run or by a make rehearsal-up or rehearsal-destroy"
+      note_skip "the rehearsal lock is held"
+      return 0
+    fi
+    # Every make this run starts takes the same lock and must not wait on us.
+    export REHEARSAL_LOCK_HELD=1
   fi
   if vm_exists; then
     log "skipped: ${REHEARSAL_NAME} exists, so someone is using the rehearsal VM"
+    [ -n "$DRY_RUN" ] || note_skip "a rehearsal VM exists"
     return 0
   fi
   # Only decides whether to test; apt checks the signatures at install.

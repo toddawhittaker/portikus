@@ -120,9 +120,21 @@ TOFU_BANNER = @echo "$@: OpenTofu environment $(TOFU_ENV), state $(TOFU_STATE), 
 # names a different make target to run first than infra-apply.
 REQUIRE_VM_IP = @test -n "$(VM_IP)" || { echo "$@: no VM address; run make $(or $(1),infra-apply) first or pass VM_IP=<ip>"; exit 1; }
 
+# One lock file serves every create and destroy of the rehearsal VM, and the
+# scheduled run (infra/host/rehearsal-nightly.sh) holds it for its whole run,
+# so nobody adopts or destroys a VM that another run is using. The scheduled
+# run sets REHEARSAL_LOCK_HELD for the makes it starts.
+REHEARSAL_LOCK ?= $(HOME)/.local/state/portikus/rehearsal.lock
+REHEARSAL_LOCK_WAIT ?= 900
+# $(call WITH_REHEARSAL_LOCK,<command>)
+WITH_REHEARSAL_LOCK = mkdir -p '$(dir $(REHEARSAL_LOCK))' && ( \
+	if [ -z "$$REHEARSAL_LOCK_HELD" ]; then \
+		flock -w $(REHEARSAL_LOCK_WAIT) 9 || { echo "$@: the rehearsal lock $(REHEARSAL_LOCK) is still held after $(REHEARSAL_LOCK_WAIT) seconds by another rehearsal create or destroy or by the scheduled rehearsal run; try again when it has finished"; exit 1; }; \
+	fi; \
+	$(1) ) 9>>'$(REHEARSAL_LOCK)'
+
 rehearsal-up: ## Create or update the rehearsal VM beside the pilot and wait for it, and register its own mock LMS (REHEARSAL_VCPUS, REHEARSAL_MEMORY_MB, REHEARSAL_DATA_DISK_GB size it)
-	@$(MAKE) --no-print-directory TOFU_ENV=rehearsal-libvirt rehearsal-preflight infra-apply wait-vm
-	@$(MAKE) --no-print-directory TOFU_ENV=rehearsal-libvirt rehearsal-lti
+	@$(call WITH_REHEARSAL_LOCK,$(MAKE) --no-print-directory TOFU_ENV=rehearsal-libvirt rehearsal-preflight infra-apply wait-vm && $(MAKE) --no-print-directory TOFU_ENV=rehearsal-libvirt rehearsal-lti)
 
 # A make of its own, so the mock's address comes from the network infra-apply made.
 rehearsal-lti:
@@ -131,7 +143,7 @@ rehearsal-lti:
 	$(LTI_MOCK_CLI) register --url $(MOCK_LMS_URL)
 
 rehearsal-destroy: ## Destroy the rehearsal VM, its snapshot, disks, network and pool (never the pilot), and forget its SSH host key in ~/.ssh/known_hosts
-	@$(MAKE) --no-print-directory TOFU_ENV=rehearsal-libvirt TOFU_DESTROY_CALLER=rehearsal-destroy tofu-destroy
+	@$(call WITH_REHEARSAL_LOCK,$(MAKE) --no-print-directory TOFU_ENV=rehearsal-libvirt TOFU_DESTROY_CALLER=rehearsal-destroy tofu-destroy)
 
 # Both snapshot targets act on the libvirt domain portikus-rehearsal only; the
 # script fixes the name, and the sub-make fixes TOFU_ENV so VM_IP is never the pilot's.
@@ -141,7 +153,7 @@ rehearsal-snapshot: ## Snapshot the rehearsal VM after install, first sign-in an
 rehearsal-snapshot-run:
 	@test "$(TOFU_ENV)" = rehearsal-libvirt || { echo "rehearsal-snapshot: TOFU_ENV must be rehearsal-libvirt"; exit 1; }
 	@bash infra/scripts/rehearsal-snapshot.sh snapshot
-	@if [ "$$(virsh -c qemu:///system domstate portikus-rehearsal)" = running ]; then $(MAKE) --no-print-directory wait-vm; fi
+	@if [ "$$(virsh -c qemu:///system domstate portikus-rehearsal)" = running ]; then $(MAKE) --no-print-directory wait-vm VM_IP=$(REHEARSAL_VM_IP); fi
 
 rehearsal-rollback: ## Roll the rehearsal VM back to its "ready" snapshot and start it, ready for a smoke run; refuses when there is no snapshot
 	@$(MAKE) --no-print-directory TOFU_ENV=rehearsal-libvirt rehearsal-rollback-run
@@ -152,7 +164,7 @@ rehearsal-rollback-run:
 	@test "$(TOFU_ENV)" = rehearsal-libvirt || { echo "rehearsal-rollback: TOFU_ENV must be rehearsal-libvirt"; exit 1; }
 	@bash infra/scripts/rehearsal-snapshot.sh rollback
 	@ip='$(REHEARSAL_VM_IP)'; if [ -n "$$ip" ]; then ssh-keygen -R "$$ip" >/dev/null 2>&1 || true; echo "rehearsal-rollback: forgot $$ip's SSH host key in ~/.ssh/known_hosts"; fi
-	@$(MAKE) --no-print-directory wait-vm
+	@$(MAKE) --no-print-directory wait-vm VM_IP=$(REHEARSAL_VM_IP)
 
 # A user timer, not a system one: the run needs this account's SSH key, gh
 # sign-in and rehearsal state. The script is copied out so a branch switch in
