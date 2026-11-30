@@ -79,7 +79,7 @@ term_probe() {
 
 # The tmux sessions the student user can see inside the workspace.
 tmux_has_session() {
-  ssh_cmd "incus exec ${ws_instance} --project ${PROJECT} -- su -l student -c 'tmux -L portikus -N list-sessions -F \"#{session_name}\"'" 2>/dev/null \
+  ssh_cmd "sudo -n incus exec ${ws_instance} --project ${PROJECT} -- su -l student -c 'tmux -L portikus -N list-sessions -F \"#{session_name}\"'" 2>/dev/null \
     | grep -qx "pk-$1"
 }
 tmux_lacks_session() { ! tmux_has_session "$1"; }
@@ -148,9 +148,9 @@ else
   # package's template at every start. The agent tree is
   # bind-mounted, so the template is visible inside the workspace.
   check "Claude Code's system instructions are the package template" \
-    ssh_cmd "incus exec ${ws_instance} --project ${PROJECT} -- sh -c 'cmp -s /opt/portikus/workspace-agent/agent-instructions.md /etc/claude-code/CLAUDE.md && [ \"\$(stat -c %U:%a /etc/claude-code/CLAUDE.md)\" = root:644 ]'"
+    ssh_cmd "sudo -n incus exec ${ws_instance} --project ${PROJECT} -- sh -c 'cmp -s /opt/portikus/workspace-agent/agent-instructions.md /etc/claude-code/CLAUDE.md && [ \"\$(stat -c %U:%a /etc/claude-code/CLAUDE.md)\" = root:644 ]'"
   check "Codex's prompt carries the platform instructions" \
-    ssh_cmd "incus exec ${ws_instance} --project ${PROJECT} -- su -l student -c 'cd /tmp && codex debug prompt-input hi' | grep -q portikus-open"
+    ssh_cmd "sudo -n incus exec ${ws_instance} --project ${PROJECT} -- su -l student -c 'cd /tmp && codex debug prompt-input hi' | grep -q portikus-open"
 
   # A student who changes the zone gets it in the next terminal they
   # open, without restarting the workspace: the agent puts TZ in the new
@@ -198,7 +198,7 @@ else
   # terminal and reattaching replays it.
   echo ""
   echo "Restarting the workspace agent..."
-  in_ws() { ssh_cmd "incus exec ${ws_instance} --project ${PROJECT} -- $*"; }
+  in_ws() { ssh_cmd "sudo -n incus exec ${ws_instance} --project ${PROJECT} -- $*"; }
   agent_listening() {
     local i
     for ((i = 0; i < 30; i++)); do
@@ -288,7 +288,7 @@ else
   if [ -n "$agent_ip" ]; then
     echo ""
     echo "Checking application-port reachability..."
-    ssh_cmd "incus exec ${ws_instance} --project ${PROJECT} -- su -l student -c 'setsid nohup python3 -m http.server 8111 --bind 0.0.0.0 >/dev/null 2>&1 < /dev/null &'" >/dev/null 2>&1 || true
+    ssh_cmd "sudo -n incus exec ${ws_instance} --project ${PROJECT} -- su -l student -c 'setsid nohup python3 -m http.server 8111 --bind 0.0.0.0 >/dev/null 2>&1 < /dev/null &'" >/dev/null 2>&1 || true
     sleep 2
     check_output "the VM can reach an application port in the workspace" "200" \
       ssh_cmd "curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://${agent_ip}:8111/"
@@ -296,7 +296,7 @@ else
       check "another workspace cannot reach that port" \
         ws_exec "! curl -s --max-time 5 -o /dev/null http://${agent_ip}:8111/"
     fi
-    ssh_cmd "incus exec ${ws_instance} --project ${PROJECT} -- pkill -f 'http.server 8111'" >/dev/null 2>&1 || true
+    ssh_cmd "sudo -n incus exec ${ws_instance} --project ${PROJECT} -- pkill -f 'http.server 8111'" >/dev/null 2>&1 || true
   fi
 
   check "workspace page serves the web bundle to a browser" workspace_page_is_bundle

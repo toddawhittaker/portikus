@@ -15,7 +15,7 @@
 echo ""
 echo "--- Workspace egress ---"
 
-we_gateway=$(sec_ssh "incus network get portikus-ws ipv4.address" | cut -d/ -f1)
+we_gateway=$(sec_ssh "sudo -n incus network get portikus-ws ipv4.address" | cut -d/ -f1)
 we_a_ip=$(sec_ws_ip a)
 we_b_ip=$(sec_ws_ip b)
 we_since=$(sec_ssh "date -u '+%Y-%m-%d %H:%M:%S'")

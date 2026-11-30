@@ -26,7 +26,7 @@ ZIP_HEADERS="/tmp/portikus-smoke-project.headers"
 # Run a command as the student user inside alice's workspace.
 alice_student() {
   local escaped="${*//\'/\'\\\'\'}"
-  ssh_cmd "incus exec ${ws_instance} --project ${PROJECT} -- su -l student -c '${escaped}'"
+  ssh_cmd "sudo -n incus exec ${ws_instance} --project ${PROJECT} -- su -l student -c '${escaped}'"
 }
 
 # One field of the project with the given slug in a project list body.
@@ -138,10 +138,10 @@ else
     ssh_cmd "grep -qi 'content-type: application/zip' ${ZIP_HEADERS}"
   check "download is named smoke-renamed.zip" \
     ssh_cmd "grep -qi 'filename=\"smoke-renamed.zip\"' ${ZIP_HEADERS}"
-  ssh_cmd "incus file push ${ZIP_ON_VM} ${ws_instance}/tmp/smoke-download.zip --project ${PROJECT}" \
+  ssh_cmd "sudo -n incus file push ${ZIP_ON_VM} ${ws_instance}/tmp/smoke-download.zip --project ${PROJECT}" \
     >/dev/null 2>&1 || true
   check "downloaded archive passes unzip -t" \
-    ssh_cmd "incus exec ${ws_instance} --project ${PROJECT} -- unzip -t /tmp/smoke-download.zip"
+    ssh_cmd "sudo -n incus exec ${ws_instance} --project ${PROJECT} -- unzip -t /tmp/smoke-download.zip"
 
   # 15.5b An image shown inline carries the sandbox policy, so an SVG
   #       opened on its own cannot run script (SPEC.md 24.3).

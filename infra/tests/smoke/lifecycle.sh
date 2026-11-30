@@ -21,7 +21,7 @@ ws_instance=$(vm_get alice "${API}/workspaces/${ws_id}" | json_field incusInstan
 if [ -n "$ws_instance" ]; then
   created_instance_names+=("$ws_instance")
   check "Incus instance exists and is Stopped" \
-    ssh_cmd "incus info ${ws_instance} --project ${PROJECT} 2>/dev/null | grep -q 'Status: STOPPED'"
+    ssh_cmd "sudo -n incus info ${ws_instance} --project ${PROJECT} 2>/dev/null | grep -q 'Status: STOPPED'"
 fi
 
 # 7. Install the presence WebSocket client on the VM.  It sends one
@@ -88,7 +88,7 @@ check_output "workspace reaches running after connect" "running" echo "$ws_state
 
 if [ -n "$ws_instance" ]; then
   check "Incus instance is Running" \
-    ssh_cmd "incus info ${ws_instance} --project ${PROJECT} 2>/dev/null | grep -q 'Status: RUNNING'"
+    ssh_cmd "sudo -n incus info ${ws_instance} --project ${PROJECT} 2>/dev/null | grep -q 'Status: RUNNING'"
 fi
 
 # 9. Stays up during grace: close the socket, wait 10 s, still running.
@@ -168,7 +168,7 @@ check_output "workspace stops after grace expires" "stopped" echo "$ws_state"
 
 if [ -n "$ws_instance" ]; then
   check "Incus instance is Stopped after grace" \
-    ssh_cmd "incus info ${ws_instance} --project ${PROJECT} 2>/dev/null | grep -q 'Status: STOPPED'"
+    ssh_cmd "sudo -n incus info ${ws_instance} --project ${PROJECT} 2>/dev/null | grep -q 'Status: STOPPED'"
 fi
 
 check "audit_events has workspace.stop" \
@@ -192,13 +192,13 @@ if [ -n "$ws_instance" ]; then
 
   if [ "$ws_state" = "running" ]; then
     sleep 5
-    ssh_cmd "incus exec ${ws_instance} --project ${PROJECT} -- su -l student -c 'echo epic3-persist > ~/projects/.epic3-marker'" 2>/dev/null || true
+    ssh_cmd "sudo -n incus exec ${ws_instance} --project ${PROJECT} -- su -l student -c 'echo epic3-persist > ~/projects/.epic3-marker'" 2>/dev/null || true
     http_status alice "${API}/workspaces/${ws_id}/stop" "-X POST -H 'Origin: ${API}'" >/dev/null
     wait_for_state stopped 60 >/dev/null
     http_status alice "${API}/workspaces/${ws_id}/start" "-X POST -H 'Origin: ${API}'" >/dev/null
     wait_for_state running 60 >/dev/null
     sleep 5
     check "persistence marker survives restart" \
-      ssh_cmd "incus exec ${ws_instance} --project ${PROJECT} -- su -l student -c 'cat ~/projects/.epic3-marker'" 2>/dev/null
+      ssh_cmd "sudo -n incus exec ${ws_instance} --project ${PROJECT} -- su -l student -c 'cat ~/projects/.epic3-marker'" 2>/dev/null
   fi
 fi
