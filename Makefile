@@ -200,6 +200,7 @@ infra-check: ## Run the infrastructure checks CI runs: tofu fmt/validate, ansibl
 	find . -name '*.sh' -not -path './node_modules/*' -not -path './dist/*' -not -path './.claude/*' -print0 | xargs -0 shellcheck && shellcheck packaging/scripts/* packaging/bin/portikus packaging/backup/backup-key infra/host/portikus-backup-export
 	bash infra/tests/cleanup-scope-test.sh
 	bash infra/tests/security-cleanup-scope-test.sh
+	bash infra/tests/security/forward-target-test.sh
 	bash infra/tests/security-mode-test.sh
 	bash packaging/tests/settings-keys-test.sh
 	bash packaging/tests/secrets-yaml-test.sh

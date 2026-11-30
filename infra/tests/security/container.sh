@@ -21,7 +21,7 @@ ct_b=$(sec_instance b)
 
 # Every disk device of an instance as "path source", sorted.
 ct_devices() {
-  sec_ssh "incus query '/1.0/instances/$1?project=${SEC_PROJECT}'" \
+  sec_ssh "sudo -n incus query '/1.0/instances/$1?project=${SEC_PROJECT}'" \
     | jq -r '.expanded_devices | to_entries[] | select(.value.type == "disk") | "\(.value.path) \(.value.source // "-")"' | sort
 }
 ct_devices_a=$(ct_devices "$ct_a")
@@ -44,12 +44,12 @@ check_output "nothing mounted in a names b's instance" "0" \
 
 # ct_idmap INSTANCE -- "first last" host ID ranges, one line per map entry.
 ct_idmap() {
-  sec_ssh "incus config get $1 volatile.idmap.current --project ${SEC_PROJECT}" \
+  sec_ssh "sudo -n incus config get $1 volatile.idmap.current --project ${SEC_PROJECT}" \
     | jq -r '.[] | "\(.Hostid) \(.Hostid + .Maprange - 1)"'
 }
 ct_idmap_a=$(ct_idmap "$ct_a")
 ct_idmap_b=$(ct_idmap "$ct_b")
-ct_base_a=$(sec_ssh "incus config get ${ct_a} volatile.idmap.current --project ${SEC_PROJECT}" \
+ct_base_a=$(sec_ssh "sudo -n incus config get ${ct_a} volatile.idmap.current --project ${SEC_PROJECT}" \
   | jq -r '[.[] | select(.Isuid and .Nsid == 0)][0].Hostid // empty')
 echo "ID map a: $(echo "$ct_idmap_a" | paste -sd' ')  b: $(echo "$ct_idmap_b" | paste -sd' ')"
 ct_overlaps() {
@@ -106,7 +106,7 @@ check_output "on the VM, that container's root runs as a's shifted root (${ct_ba
 # The file as the VM sees it through the running container's mount namespace.
 ct_vm_uid_of_file() {
   local pid
-  pid=$(sec_ssh "incus info ${ct_a} --project ${SEC_PROJECT}" | awk '/^PID:/ { print $2; exit }')
+  pid=$(sec_ssh "sudo -n incus info ${ct_a} --project ${SEC_PROJECT}" | awk '/^PID:/ { print $2; exit }')
   [ -n "$pid" ] || return 1
   sec_ssh "sudo stat -c %u /proc/${pid}/root${ct_marker}"
 }

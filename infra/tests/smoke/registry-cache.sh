@@ -56,7 +56,7 @@ if ssh_cmd test -d /etc/portikus/registry; then
   # The ACL's TCP drop on the gateway covers 443 and spares only the redirect targets and the caches.
   # shellcheck disable=SC2016  # expanded on the VM
   check "the workspace ACL keeps 443 on the gateway closed and 5000 and 5001 open" \
-    ssh_cmd 'incus network acl show portikus-ws-acl | python3 -c "
+    ssh_cmd 'sudo -n incus network acl show portikus-ws-acl | python3 -c "
 import sys, yaml
 rules = [r for r in yaml.safe_load(sys.stdin)[\"egress\"] if r[\"action\"] == \"drop\" and r.get(\"destination\") == \"10.200.0.1/32\" and r.get(\"protocol\") == \"tcp\"]
 spans = [tuple(int(p) for p in (s.split(\"-\") * 2)[:2]) for s in rules[0][\"destination_port\"].split(\",\")]

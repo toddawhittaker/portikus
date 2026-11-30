@@ -52,7 +52,8 @@ export async function putStatus(over: {
 		issuer: over.issuer ?? "CN=Caddy Local Authority - ECC Intermediate",
 		names: ["localhost", "*.preview.localhost"],
 		notBefore: "2026-09-01T00:00:00.000Z",
-		notAfter: over.notAfter ?? "2026-11-30T00:00:00.000Z",
+		// Sixty days out from now, so the page always shows a future expiry.
+		notAfter: over.notAfter ?? new Date(Date.now() + 60 * 86_400_000).toISOString(),
 	});
 	await writeAtomic(
 		join(CERTIFICATE_STATUS_DIR, "status.json"),

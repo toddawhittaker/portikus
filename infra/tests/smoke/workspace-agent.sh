@@ -53,7 +53,7 @@ if [ -n "${WS_NAME:-}" ]; then
   # Code help (SPEC.md section 13.6): each language server starts from the
   # installed tree and answers initialize through the agent's own route. No
   # controller pushes a token into smoke-ws, so the student sets one.
-  ssh_cmd_stdin "incus file push - ${WS_NAME}/tmp/lsp-probe.mjs --project ${PROJECT} --mode 0644" <<'PROBE'
+  ssh_cmd_stdin "sudo -n incus file push - ${WS_NAME}/tmp/lsp-probe.mjs --project ${PROJECT} --mode 0644" <<'PROBE'
 const [server, token] = process.argv.slice(2);
 const ws = new WebSocket(`ws://127.0.0.1:7400/projects/lsp-smoke/language-servers/${server}`,
   { headers: { authorization: `Bearer ${token}` } });

@@ -80,7 +80,7 @@ done
 
 # ── The thin pool, reported only ─────────────────────────────────
 
-lim_pool=$(sec_ssh "sudo lvs --noheadings --nosuffix --units g --separator , -o lv_name,lv_size,pool_lv,data_percent ${SEC_VG:-none}" | tr -d ' ')
+lim_pool=$(sec_ssh "sudo -n lvs --noheadings --nosuffix --units g --separator , -o lv_name,lv_size,pool_lv,data_percent ${SEC_VG:-none}" | tr -d ' ')
 lim_pool_size=$(awk -F, '$1 == "thinpool" { print $2 }' <<<"$lim_pool")
 lim_pool_used=$(awk -F, '$1 == "thinpool" { print $4 }' <<<"$lim_pool")
 lim_virtual=$(awk -F, '$3 == "thinpool" { s += $2 } END { printf "%.0f", s }' <<<"$lim_pool")
@@ -150,7 +150,7 @@ for pid in kids:
 print(len(kids), err)"
 lim_pids_hits() { lim_cgroup pids.events | awk '$1 == "max" { print $2 }'; }
 lim_hits_before=$(lim_pids_hits)
-lim_fork=$(printf '%s\n' "$lim_fork_py" | sec_ssh_stdin "incus exec ${lim_a} --project ${SEC_PROJECT} -- timeout 90 python3 -" 2>/dev/null)
+lim_fork=$(printf '%s\n' "$lim_fork_py" | sec_ssh_stdin "sudo -n incus exec ${lim_a} --project ${SEC_PROJECT} -- timeout 90 python3 -" 2>/dev/null)
 lim_hits_after=$(lim_pids_hits)
 echo "Fork loop in a: ${lim_fork:-no output} (children, error); container limit hits ${lim_hits_before:-?} before, ${lim_hits_after:-?} after"
 check "a bounded fork loop in a is refused (EAGAIN)" test "${lim_fork##* }" = "EAGAIN"
@@ -173,7 +173,7 @@ lim_term_fork_py="${lim_fork_py/time.sleep(5)/"$lim_hold"}"
 lim_term_hits() { sec_exec a root "awk '\$1 == \"max\" { print \$2 }' ${lim_term_cg}/pids.events"; }
 lim_term_hits_before=$(lim_term_hits)
 lim_term_out="$(mktemp)"
-printf '%s\n' "$lim_term_fork_py" | sec_ssh_stdin "incus exec ${lim_a} --project ${SEC_PROJECT} -- sh -c \
+printf '%s\n' "$lim_term_fork_py" | sec_ssh_stdin "sudo -n incus exec ${lim_a} --project ${SEC_PROJECT} -- sh -c \
   'echo \$\$ > ${lim_term_cg}/cgroup.procs && exec setpriv --reuid=1000 --regid=1000 --init-groups env HOME=/home/student timeout 90 python3 -'" \
   >"$lim_term_out" 2>/dev/null &
 lim_term_fork_pid=$!

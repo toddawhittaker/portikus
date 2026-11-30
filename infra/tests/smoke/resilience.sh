@@ -26,7 +26,7 @@ check_output "PostgreSQL's slice has 256M of memory protection" "268435456" unit
 check_output "PostgreSQL has 256M of memory protection" "268435456" unit_memory_low postgresql@17-main
 check_output "the API has 256M of memory protection" "268435456" unit_memory_low portikus-api
 check_output "the thin pool fails writes when full" "error" \
-  ssh_cmd "sudo lvs --noheadings -o lv_when_full ${STORAGE_VG:-none}/thinpool | tr -d ' '"
+  ssh_cmd "sudo -n lvs --noheadings -o lv_when_full ${STORAGE_VG:-none}/thinpool | tr -d ' '"
 check "the thin pool status timer is active" ssh_cmd systemctl is-active portikus-thinpool-status.timer
 check_output "the thin pool status file is world-readable" "644" \
   ssh_cmd "stat -c %a /run/portikus-thinpool.json"
@@ -36,6 +36,6 @@ check "the thin pool status file is under five minutes old and holds both figure
 net_limit=$(awk '$1 == "workspace_network_limit:" { gsub(/"/, "", $2); print $2; exit }' "${TESTS_DIR}/../ansible/site.yml")
 for dir in ingress egress; do
   check_output "the workspace profile limits eth0 ${dir} to ${net_limit}" "$net_limit" \
-    ssh_cmd "incus profile device get workspace eth0 limits.${dir} --project portikus"
+    ssh_cmd "sudo -n incus profile device get workspace eth0 limits.${dir} --project portikus"
 done
 echo ""
