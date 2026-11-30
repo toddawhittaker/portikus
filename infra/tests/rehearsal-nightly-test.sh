@@ -1,0 +1,427 @@
+#!/usr/bin/env bash
+# The scheduled rehearsal run's decisions and reports, with fakes for virsh,
+# curl, gh, make and git: no libvirt, network, GitHub or Pushover.
+#
+#   - the newest version is the highest portikus entry, in version order;
+#   - a run tests only a release newer than the last one tested;
+#   - a rehearsal VM that already exists, or the rehearsal lock held by
+#     another run or by a make target, means a skip that records nothing and
+#     creates no run directory; a VM that appears before the create is a skip
+#     too, found while holding the lock;
+#   - the third skip in a row sends one Pushover notice, and a run that
+#     does not skip starts the count again;
+#   - the run destroys the VM only when its own create began from no VM;
+#   - a step fails when any command in it fails, not only its last, with the
+#     real step runner;
+#   - make rehearsal-up and rehearsal-destroy wait on the same lock;
+#   - --dry-run prints the steps and changes nothing;
+#   - a report names only the release, the failed steps and the check labels:
+#     no response bodies, backticks, host name or home paths;
+#   - the run keeps the newest 14 run directories;
+#   - a failure comments on the open issue or opens one labelled bug, and
+#     the Pushover keys never appear on a command line;
+#   - the VM is destroyed on every exit path once the run began making it,
+#     and a failed run never records the version;
+#   - a failed install step stops the run; a failed smoke test still runs
+#     the security suite.
+#
+# Usage: ./infra/tests/rehearsal-nightly-test.sh
+# shellcheck disable=SC2154  # pass and fail come from lib.sh
+# shellcheck disable=SC2034,SC2317,SC2016,SC2030,SC2031  # the sourced script reads these variables; the single quotes hold literal test text; each subshell is a separate run
+set -uo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+script="${here}/../host/rehearsal-nightly.sh"
+work="$(mktemp -d)"
+trap 'rm -rf "${work}"' EXIT
+
+# shellcheck source=/dev/null
+. "${here}/lib.sh"
+expect() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
+
+fakes="${work}/bin"
+calls="${work}/calls"
+mkdir -p "$fakes" "$calls"
+export PORTIKUS_NIGHTLY_STATE="${work}/state"
+export PORTIKUS_NIGHTLY_CHECKOUT="${work}/checkout"
+export PORTIKUS_NIGHTLY_PUSHOVER="${work}/pushover.json"
+export NVM_DIR="${work}/nvm"
+export FAKE="$work"
+export REHEARSAL_LOCK="${work}/rehearsal.lock"
+real_path="$PATH"
+export PATH="${fakes}:${PATH}"
+TOKEN=atokenvalue1234567890
+USER_KEY=auserkeyvalue0987654321
+(umask 077 && printf '{"appToken": "%s", "userKey": "%s"}\n' "$TOKEN" "$USER_KEY" >"$PORTIKUS_NIGHTLY_PUSHOVER")
+
+cat >"${fakes}/virsh" <<'EOF'
+#!/usr/bin/env bash
+echo "virsh $*" >>"${FAKE}/calls/virsh"
+[ -e "${FAKE}/vm-exists" ]
+EOF
+cat >"${fakes}/curl" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$*" == *api.pushover.net* ]]; then
+  printf '%s\n' "$*" >"${FAKE}/calls/curl-argv"
+  echo x >>"${FAKE}/calls/pushover"
+  cat >"${FAKE}/calls/curl-stdin"
+  exit 0
+fi
+echo "curl $*" >>"${FAKE}/calls/curl"
+cat "${FAKE}/Packages"
+EOF
+cat >"${fakes}/gh" <<'EOF'
+#!/usr/bin/env bash
+echo "gh $*" >>"${FAKE}/calls/gh"
+case "$1 $2" in
+  "issue list") cat "${FAKE}/open-issue" 2>/dev/null ;;
+  "issue create") cat >"${FAKE}/calls/gh-body"; echo "https://github.com/x/y/issues/99" ;;
+  "issue comment") cat >"${FAKE}/calls/gh-body"; echo "https://github.com/x/y/issues/$3#issuecomment-1" ;;
+esac
+EOF
+cat >"${fakes}/make" <<'EOF'
+#!/usr/bin/env bash
+echo "make $*" >>"${FAKE}/calls/make"
+case "$*" in
+  *rehearsal-up*) cat >/dev/null; [ ! -e "${FAKE}/fail-up" ] ;;
+  *rehearsal-destroy*) cat >"${FAKE}/calls/destroy-stdin" ;;
+esac
+EOF
+cat >"${fakes}/git" <<'EOF'
+#!/usr/bin/env bash
+echo "git $*" >>"${FAKE}/calls/git"
+[ ! -e "${FAKE}/fail-git" ] || exit 1
+# Only the fetch fails: every command after it in the step succeeds.
+case "$*" in *" fetch "*) [ ! -e "${FAKE}/fail-git-fetch" ] ;; esac
+EOF
+cat >"${fakes}/hostname" <<'EOF'
+#!/usr/bin/env bash
+echo secret-host-name
+EOF
+mkdir -p "${NVM_DIR}/versions/node/v24.1.0/bin" "${PORTIKUS_NIGHTLY_CHECKOUT}/.git"
+echo 24 >"${PORTIKUS_NIGHTLY_CHECKOUT}/.nvmrc"
+cat >"${NVM_DIR}/versions/node/v24.1.0/bin/corepack" <<'EOF'
+#!/usr/bin/env bash
+echo "corepack $*" >>"${FAKE}/calls/corepack"
+EOF
+chmod +x "$fakes"/* "${NVM_DIR}/versions/node/v24.1.0/bin/corepack"
+
+# Entries in file-name order, which is not version order, and another package.
+cat >"${work}/Packages" <<'EOF'
+Package: portikus
+Version: 0.1.1886+g0ddb1ac1
+Filename: pool/main/p/portikus/portikus_0.1.1886+g0ddb1ac1_amd64.deb
+
+Package: portikus
+Version: 0.1.1999+g6d02cbc3
+Filename: pool/main/p/portikus/portikus_0.1.1999+g6d02cbc3_amd64.deb
+
+Package: portikus-other
+Version: 9.9.9
+Filename: pool/main/p/portikus-other/portikus-other_9.9.9_amd64.deb
+
+Package: portikus
+Version: 0.1.1901+gabcdef12
+Filename: pool/main/p/portikus/portikus_0.1.1901+gabcdef12_amd64.deb
+EOF
+
+reset() {
+  rm -rf "$calls" "$PORTIKUS_NIGHTLY_STATE" "${work}/vm-exists" "${work}/open-issue" "${work}/fail-up" "${work}/fail-git" "${work}/fail-git-fetch"
+  mkdir -p "$calls"
+}
+nightly() { bash "$script" "$@" >"${work}/out" 2>&1; }
+# shellcheck source=/dev/null
+in_script() { (. "$script"; "$@"); }
+
+# ── Decisions ───────────────────────────────────────────────────────
+
+expect_eq "the newest version is the highest portikus entry" "0.1.1999+g6d02cbc3" "$(in_script newest_version <"${work}/Packages")"
+expect "an index with no portikus entry gives no version" "! printf 'Package: other\nVersion: 1\n' | in_script newest_version"
+expect "nothing tested yet means test" "in_script is_newer 0.1.1999+g6d02cbc3 ''"
+expect "a higher release means test" "in_script is_newer 0.1.1999+g6d02cbc3 0.1.1901+gabcdef12"
+expect "the release last tested means no test" "! in_script is_newer 0.1.1999+g6d02cbc3 0.1.1999+g6d02cbc3"
+expect "a lower release means no test" "! in_script is_newer 0.1.1901+gabcdef12 0.1.1999+g6d02cbc3"
+expect_eq "a release names its commit" "6d02cbc3" "$(in_script release_commit 0.1.1999+g6d02cbc3)"
+expect "a version without +g names no commit" "! in_script release_commit 0.1.1999"
+
+printf '\033[1;32mPASS\033[0m  one\n\033[1;31mFAIL\033[0m  probe answers 500\nFAILED in prose\n  FAIL indented\n' >"${work}/a.log"
+printf '\033[1;31mFAIL\033[0m  cross-user read\n' >"${work}/b.log"
+expect_eq "only the suites' FAIL lines, without colour codes" \
+  "$(printf 'FAIL  probe answers 500\nFAILED in prose\nFAIL  cross-user read')" \
+  "$(in_script fail_lines "${work}/a.log" "${work}/b.log" "${work}/missing.log")"
+
+mkdir -p "${work}/runs"
+for d in $(seq -w 1 16); do mkdir "${work}/runs/202611${d}-023000"; done
+in_script prune_runs "${work}/runs" 14
+expect "the newest 14 runs stay" "[ \$(ls '${work}/runs' | wc -l) -eq 14 ] && [ ! -e '${work}/runs/20261101-023000' ] && [ ! -e '${work}/runs/20261102-023000' ] && [ -d '${work}/runs/20261116-023000' ]"
+
+# ── Skips ───────────────────────────────────────────────────────────
+
+reset
+touch "${work}/vm-exists"
+nightly
+rc=$?
+expect "an existing rehearsal VM is a skip that exits 0" "[ $rc -eq 0 ] && grep -q 'skipped: portikus-rehearsal exists' '${work}/out'"
+expect "a skip reads no release, makes no run and records nothing" \
+  "[ ! -e '${calls}/curl' ] && [ ! -e '${calls}/make' ] && [ -z \"\$(ls -A '${PORTIKUS_NIGHTLY_STATE}/runs')\" ] && [ ! -e '${PORTIKUS_NIGHTLY_STATE}/last-tested' ]"
+
+reset
+exec 8>>"$REHEARSAL_LOCK"
+flock 8
+nightly
+rc=$?
+exec 8>&-
+expect "a run while the rehearsal lock is held is a skip" "[ $rc -eq 0 ] && grep -q 'skipped: the rehearsal lock' '${work}/out' && [ ! -e '${calls}/virsh' ] && [ ! -e '${calls}/curl' ]"
+
+reset
+mkdir -p "$PORTIKUS_NIGHTLY_STATE"
+echo 0.1.1999+g6d02cbc3 >"${PORTIKUS_NIGHTLY_STATE}/last-tested"
+nightly
+rc=$?
+expect "the release already tested is not tested again" \
+  "[ $rc -eq 0 ] && grep -q 'nothing new' '${work}/out' && [ ! -e '${calls}/make' ] && [ ! -e '${calls}/git' ]"
+
+# ── Dry run ─────────────────────────────────────────────────────────
+
+reset
+nightly --dry-run
+rc=$?
+expect "--dry-run names the release and every step" \
+  "[ $rc -eq 0 ] && grep -q 'testing 0.1.1999+g6d02cbc3' '${work}/out' && grep -q 'would run: create the rehearsal VM' '${work}/out' \
+   && grep -q 'would run: smoke test' '${work}/out' && grep -q 'would run: security suite' '${work}/out' && grep -q 'would run: destroy the rehearsal VM' '${work}/out'"
+expect "--dry-run changes nothing" \
+  "[ ! -e '${PORTIKUS_NIGHTLY_STATE}' ] && [ ! -e '${calls}/make' ] && [ ! -e '${calls}/git' ] && [ ! -e '${calls}/gh' ]"
+
+# ── Failed runs ─────────────────────────────────────────────────────
+
+reset
+touch "${work}/fail-git"
+nightly
+rc=$?
+expect "a failure before the VM exits 1 and destroys nothing" \
+  "[ $rc -eq 1 ] && ! grep -q rehearsal-destroy '${calls}/make' 2>/dev/null && [ ! -e '${PORTIKUS_NIGHTLY_STATE}/last-tested' ]"
+expect "with no open issue, it opens one labelled bug" \
+  "grep -q 'gh issue create --repo toddawhittaker/portikus --label bug --title Scheduled rehearsal failed' '${calls}/gh'"
+expect "the issue names the release and the step, and points to the run log without a path" \
+  "grep -q '0.1.1999+g6d02cbc3' '${calls}/gh-body' && grep -q -- \"- fetch the checkout at the release's commit\" '${calls}/gh-body' \
+   && grep -q 'run log on the rehearsal host' '${calls}/gh-body' && ! grep -q -e '${PORTIKUS_NIGHTLY_STATE}' -e secret-host-name '${calls}/gh-body' '${calls}/curl-stdin'"
+expect "Pushover gets the keys on standard input" \
+  "grep -q 'token=${TOKEN}' '${calls}/curl-stdin' && grep -q 'user=${USER_KEY}' '${calls}/curl-stdin' && grep -q '0.1.1999+g6d02cbc3' '${calls}/curl-stdin'"
+expect "the Pushover keys never reach a command line" \
+  "! grep -q -e '${TOKEN}' -e '${USER_KEY}' '${calls}/curl-argv' && grep -q -- '-K -' '${calls}/curl-argv'"
+expect "the keys never reach the log or the issue" "! grep -rq -e '${TOKEN}' -e '${USER_KEY}' '${work}/out' '${PORTIKUS_NIGHTLY_STATE}' '${calls}/gh-body'"
+
+reset
+touch "${work}/fail-up"
+echo '7' >"${work}/open-issue"
+nightly
+rc=$?
+expect "a failed VM create still destroys the VM, answering yes" \
+  "[ $rc -eq 1 ] && grep -q 'TOFU_ENV=rehearsal-libvirt rehearsal-destroy' '${calls}/make' && [ \"\$(cat '${calls}/destroy-stdin')\" = yes ]"
+expect "with the issue open, it comments there" "grep -q 'gh issue comment 7 --repo toddawhittaker/portikus' '${calls}/gh' && ! grep -q 'issue create' '${calls}/gh'"
+expect "the checkout's dependencies come from the .nvmrc Node" "grep -q 'corepack pnpm --dir ${PORTIKUS_NIGHTLY_CHECKOUT} install --frozen-lockfile' '${calls}/corepack'"
+expect "a failed run records no version" "[ ! -e '${PORTIKUS_NIGHTLY_STATE}/last-tested' ]"
+
+reset
+rm -f "$PORTIKUS_NIGHTLY_PUSHOVER.moved"
+mv "$PORTIKUS_NIGHTLY_PUSHOVER" "${PORTIKUS_NIGHTLY_PUSHOVER}.moved"
+touch "${work}/fail-git"
+nightly
+expect "missing Pushover keys are a warning, not a crash" "grep -q 'warning: no ${PORTIKUS_NIGHTLY_PUSHOVER}' '${work}/out' && [ ! -e '${calls}/curl-stdin' ] && grep -q 'issue create' '${calls}/gh'"
+mv "${PORTIKUS_NIGHTLY_PUSHOVER}.moved" "$PORTIKUS_NIGHTLY_PUSHOVER"
+
+# ── Sequencing and the end of a run ─────────────────────────────────
+
+# STEPS_FAIL names the steps that fail; every step run is recorded.
+sequence() {
+  (
+    # shellcheck source=/dev/null
+    . "$script"
+    RUN="${work}/seq"
+    mkdir -p "$RUN"
+    echo 10.0.0.9 >"${RUN}/vm.ip"
+    # shellcheck disable=SC2329  # the script under test calls it
+    step() { echo "$1" >>"${work}/seq.steps"; case "$STEPS_FAIL" in *"|$2|"*) return 1 ;; esac; }
+    run_steps 0.1.1999+g6d02cbc3
+  )
+}
+rm -f "${work}/seq.steps"
+STEPS_FAIL="|follow_setup|" sequence
+expect "a failed install step stops the run" "grep -q 'follow setup' '${work}/seq.steps' && ! grep -q -e 'first sign-in' -e 'smoke test' '${work}/seq.steps'"
+rm -f "${work}/seq.steps"
+STEPS_FAIL="|smoke|" sequence
+expect "a failed smoke test still runs the security suite" "grep -q 'smoke test' '${work}/seq.steps' && grep -q 'security suite' '${work}/seq.steps'"
+
+reset
+mkdir -p "${PORTIKUS_NIGHTLY_STATE}/runs/r"
+echo 0.1.2000+g11111111 >"${PORTIKUS_NIGHTLY_STATE}/runs/r/installed.version"
+echo 0.1.1999+g6d02cbc3 >"${PORTIKUS_NIGHTLY_STATE}/runs/r/target.version"
+(
+  # shellcheck source=/dev/null
+  . "$script"
+  RUN="${PORTIKUS_NIGHTLY_STATE}/runs/r"
+  VM_MADE=1
+  true # finish reads the last exit status
+  finish
+) >"${work}/out" 2>&1
+rc=$?
+expect "a passing run destroys the VM and records the version apt installed" \
+  "[ $rc -eq 0 ] && grep -q rehearsal-destroy '${calls}/make' && [ \"\$(cat '${PORTIKUS_NIGHTLY_STATE}/last-tested')\" = 0.1.2000+g11111111 ] && [ ! -e '${calls}/gh' ] && [ ! -e '${calls}/curl-stdin' ]"
+
+reset
+mkdir -p "${PORTIKUS_NIGHTLY_STATE}/runs/r"
+echo 0.1.1999+g6d02cbc3 >"${PORTIKUS_NIGHTLY_STATE}/runs/r/target.version"
+printf '\033[1;31mFAIL\033[0m  probe answers 500\n' >"${PORTIKUS_NIGHTLY_STATE}/runs/r/13-smoke-test-with-a-Dex-sign-in.log"
+(
+  # shellcheck source=/dev/null
+  . "$script"
+  RUN="${PORTIKUS_NIGHTLY_STATE}/runs/r"
+  VM_MADE=1
+  FAILED=("smoke test with a Dex sign-in (make smoke-test)")
+  finish
+) >"${work}/out" 2>&1
+rc=$?
+expect "a suite failure is reported with its check label and records nothing" \
+  "[ $rc -eq 1 ] && grep -q -- '- probe answers 500' '${calls}/gh-body' && grep -q rehearsal-destroy '${calls}/make' && [ ! -e '${PORTIKUS_NIGHTLY_STATE}/last-tested' ]"
+
+# ── Reports reveal little ───────────────────────────────────────────
+
+reset
+mkdir -p "${PORTIKUS_NIGHTLY_STATE}/runs/r"
+echo 0.1.1999+g6d02cbc3 >"${PORTIKUS_NIGHTLY_STATE}/runs/r/target.version"
+printf '\033[1;31mFAIL\033[0m  POST /terminals returned no id: {"error":"boom-payload","path":"%s/x"} ```injected```\n' "$HOME" \
+  >"${PORTIKUS_NIGHTLY_STATE}/runs/r/13-smoke-test.log"
+printf 'FAIL  cross-user read (got: 500 secret-body-text)\nFAIL  reads %s/.ssh/id and ```fence``` on secret-host-name\n' "$HOME" \
+  >"${PORTIKUS_NIGHTLY_STATE}/runs/r/14-security-suite.log"
+(
+  # shellcheck source=/dev/null
+  . "$script"
+  RUN="${PORTIKUS_NIGHTLY_STATE}/runs/r"
+  FAILED=("smoke test with a Dex sign-in (make smoke-test)")
+  finish
+) >"${work}/out" 2>&1
+expect "the report holds the release, the step and the check labels" \
+  "grep -q '0.1.1999+g6d02cbc3' '${calls}/gh-body' && grep -q -- '- POST /terminals returned no id\$' '${calls}/gh-body' && grep -q -- '- cross-user read\$' '${calls}/gh-body'"
+expect "no response body, backtick, host name or home path reaches the issue or Pushover" \
+  "! grep -q -e boom-payload -e secret-body-text -e '\`' -e secret-host-name -e '${HOME}' -e '{' '${calls}/gh-body' '${calls}/curl-stdin'"
+expect "Pushover gets the same short text" "grep -q -- 'Failed steps' '${calls}/curl-stdin' && grep -q -- 'cross-user read' '${calls}/curl-stdin'"
+expect "the run log still holds the full lines" "grep -q boom-payload '${PORTIKUS_NIGHTLY_STATE}/runs/r/13-smoke-test.log'"
+
+# ── The step runner ─────────────────────────────────────────────────
+
+# prepare_checkout's git fetch fails, and every command after it would succeed,
+# so a runner that judged a step by its last command would pass it.  The step
+# must fail at the fetch, even when the caller tests it with "||".
+reset
+touch "${work}/fail-git-fetch"
+real_step=$( (
+  # shellcheck source=/dev/null
+  . "$script"
+  RUN="${work}/real"
+  mkdir -p "$RUN"
+  FAILED=()
+  rc=0
+  step "fetch the checkout" prepare_checkout 0.1.1999+g6d02cbc3 || rc=$?
+  echo "rc=${rc} failed=${FAILED[*]}"
+) 2>/dev/null | tail -n 1)
+expect "a step whose middle command fails is reported as failed" \
+  "[ '${real_step}' = 'rc=1 failed=fetch the checkout' ] && grep -q ' fetch ' '${calls}/git' && ! grep -q ' reset ' '${calls}/git'"
+rm -f "${work}/fail-git-fetch"
+real_step=$( (
+  # shellcheck source=/dev/null
+  . "$script"
+  RUN="${work}/real2"
+  mkdir -p "$RUN"
+  FAILED=()
+  rc=0
+  step "fetch the checkout" prepare_checkout 0.1.1999+g6d02cbc3 || rc=$?
+  echo "rc=${rc} failed=${FAILED[*]}"
+) 2>/dev/null | tail -n 1)
+expect "the same step passes when every command in it succeeds" "[ '${real_step}' = 'rc=0 failed=' ]"
+
+# ── The VM is this run's only when its create began from none ───────
+
+reset
+touch "${work}/fail-up"
+(
+  # shellcheck source=/dev/null
+  . "$script"
+  RUN="${work}/seq2"
+  mkdir -p "$RUN"
+  echo 0.1.1999+g6d02cbc3 >"${RUN}/target.version"
+  # A VM appears while the checkout is prepared, before the create.
+  # shellcheck disable=SC2329  # the step stub below calls it
+  prepare_checkout() { touch "${work}/vm-exists"; }
+  # shellcheck disable=SC2329
+  step() { case "$2" in prepare_checkout) prepare_checkout ;; *) echo "$2" >>"${work}/seq2.steps" ;; esac; }
+  run_steps 0.1.1999+g6d02cbc3
+  echo "skipped=${SKIPPED} created=${CREATE_FROM_EMPTY}${VM_MADE}" >"${work}/seq2.result"
+)
+expect "a VM that appears before the create is a skip, never created or destroyed" \
+  "grep -q 'skipped=a rehearsal VM exists created=\$' '${work}/seq2.result' && ! grep -q create_vm '${work}/seq2.steps' && [ ! -e '${calls}/make' ]"
+
+finish_in() { # VAR=VALUE... -- the end of a run that passed, with the given ownership
+  reset
+  mkdir -p "${PORTIKUS_NIGHTLY_STATE}/runs/r"
+  echo 0.1.1999+g6d02cbc3 >"${PORTIKUS_NIGHTLY_STATE}/runs/r/target.version"
+  (
+    # shellcheck source=/dev/null
+    . "$script"
+    RUN="${PORTIKUS_NIGHTLY_STATE}/runs/r"
+    local kv
+    for kv in "$@"; do printf -v "${kv%%=*}" '%s' "${kv#*=}"; done
+    true
+    finish
+  ) >"${work}/out" 2>&1
+}
+finish_in CREATE_FROM_EMPTY=1
+expect "a create that began from no VM is destroyed even though it never finished" "grep -q rehearsal-destroy '${calls}/make'"
+finish_in VM_MADE=
+expect "a run that never began a create destroys nothing" "[ ! -e '${calls}/make' ]"
+
+# ── Skips are counted ───────────────────────────────────────────────
+
+reset
+touch "${work}/vm-exists"
+nightly; nightly
+expect "two skips in a row send no notice" "[ ! -e '${calls}/pushover' ] && [ \"\$(cat '${PORTIKUS_NIGHTLY_STATE}/skips')\" = 2 ]"
+nightly
+expect "the third skip in a row sends one notice" "[ \$(wc -l <'${calls}/pushover') -eq 1 ] && grep -q 'skipped 3 nights in a row' '${calls}/curl-stdin' && [ ! -e '${calls}/gh' ]"
+nightly
+expect "a fourth skip sends no further notice" "[ \$(wc -l <'${calls}/pushover') -eq 1 ]"
+rm -f "${work}/vm-exists"
+touch "${work}/fail-git"
+nightly
+expect "a run that does not skip starts the count again" "[ ! -e '${PORTIKUS_NIGHTLY_STATE}/skips' ]"
+rm -f "${work}/fail-git"
+touch "${work}/vm-exists"
+mkdir -p "$calls"
+rm -f "${calls}/pushover"
+nightly; nightly
+expect "after the reset, two more skips send nothing" "[ ! -e '${calls}/pushover' ]"
+exec 8>>"$REHEARSAL_LOCK"
+flock 8
+nightly
+exec 8>&-
+expect "a lock-held skip counts toward the third" "[ \$(wc -l <'${calls}/pushover') -eq 1 ]"
+rm -f "${work}/vm-exists"
+
+# ── make rehearsal-up and rehearsal-destroy share the lock ──────────
+
+root="$(cd "${here}/../.." && pwd)"
+exec 7>>"$REHEARSAL_LOCK"
+flock 7
+for target in rehearsal-up rehearsal-destroy; do
+  (cd "$root" && PATH="$real_path" make REHEARSAL_LOCK="$REHEARSAL_LOCK" REHEARSAL_LOCK_WAIT=1 "$target") >"${work}/make-out" 2>&1
+  rc=$?
+  expect "make ${target} waits on the lock and then says who holds it" \
+    "[ $rc -ne 0 ] && grep -q 'rehearsal lock ${REHEARSAL_LOCK} is still held after 1 seconds' '${work}/make-out'"
+done
+exec 7>&-
+(cd "$root" && PATH="$real_path" REHEARSAL_LOCK_HELD=1 make -n REHEARSAL_LOCK="$REHEARSAL_LOCK" rehearsal-destroy) >"${work}/make-out" 2>&1
+rc=$?
+expect "the scheduled run's makes do not wait on the lock it holds" "[ $rc -eq 0 ] && grep -q 'tofu destroy' '${work}/make-out'"
+
+echo
+echo "${pass} passed, ${fail} failed"
+[ "$fail" -eq 0 ]

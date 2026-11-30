@@ -432,53 +432,17 @@ follow_setup() {
 
 # ── 6: the first sign-in (docs/INSTALL.md, "First sign-in") ───────
 
-# Signs in through Caddy and Dex with the one-time password, which never
-# leaves the VM, then chooses the new password given on standard input and
-# accepts the acceptable-use statement.  The session jar stays root-only on
-# the VM for the image rehearsal.
+# Writes the sign-in file (email, new password) and runs
+# first-signin-remote.sh on the VM, which signs in with the one-time password,
+# chooses the new password, enrols the second factor and accepts the
+# acceptable-use statement.  The session jar stays root-only on the VM for the
+# image rehearsal.
 first_signin() {
-  local signin="${LOGS}/admin-signin" script="${LOGS}/first-signin.sh"
+  local signin="${LOGS}/admin-signin"
   (umask 077 && { echo "$ADMIN_EMAIL"; openssl rand -base64 24 | tr -d '\n'; echo; } >"$signin")
-  cat >"$script" <<EOF
-set -euo pipefail
-umask 077
-t=/root/portikus-install-test
-rm -rf "\$t"; mkdir "\$t"
-cat >"\$t/new"
-tr -d '\n' </etc/portikus/admin-password >"\$t/current"
-A='https://${PUBLIC_HOST}'
-C="curl -s --cacert /etc/portikus/caddy-root.crt -c \$t/jar -b \$t/jar"
-page=\$(\$C -L -o /dev/null -w '%{url_effective}' "\$A/auth/login")
-page=\$(\$C -L -o /dev/null -w '%{url_effective}' "\$(printf '%s' "\$page" | sed 's|/dex/auth?|/dex/auth/local?|')")
-\$C -L -o /dev/null -H "Origin: \$A" --data-urlencode 'login=${ADMIN_EMAIL}' --data-urlencode "password@\$t/current" "\$page"
-me=\$(\$C "\$A/auth/me")
-echo "after the one-time password: \$(printf '%s' "\$me" | python3 -c 'import json,sys; m=json.load(sys.stdin); print(m["role"], "mustChangePassword", m["mustChangePassword"])')"
-printf '%s' "\$me" | python3 -c 'import json,sys; m=json.load(sys.stdin); sys.exit(0 if m["role"] == "administrator" and m["mustChangePassword"] else 1)'
-test "\$(\$C -o /dev/null -w '%{http_code}' "\$A/admin/users")" = 403
-python3 -c 'import json,sys; print(json.dumps({"currentPassword": open(sys.argv[1]).read(), "newPassword": open(sys.argv[2]).read()}))' "\$t/current" "\$t/new" >"\$t/body"
-code=\$(\$C -o /dev/null -w '%{http_code}' -X POST -H "Origin: \$A" -H 'Content-Type: application/json' --data-binary @"\$t/body" "\$A/me/password")
-rm -f "\$t/body" "\$t/current" "\$t/new"
-echo "POST /me/password: \$code"
-test "\$code" = 204 || test "\$code" = 200
-# A Dex password account enrols a second factor next (SPEC.md 24.13); the
-# secret stays root-only on the VM for the later sign-ins.
-\$C -X POST -H "Origin: \$A" -H 'Content-Type: application/json' -d '{}' "\$A/me/second-factor/totp/start" >"\$t/enrol"
-python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["secret"])' "\$t/enrol" >"\$t/totp"
-python3 -c 'import json,sys; print(json.dumps({"token": json.load(open(sys.argv[1]))["token"], "code": sys.argv[2]}))' \
-  "\$t/enrol" "\$(python3 /tmp/totp.py <"\$t/totp")" >"\$t/body"
-code=\$(\$C -o /dev/null -w '%{http_code}' -X POST -H "Origin: \$A" -H 'Content-Type: application/json' --data-binary @"\$t/body" "\$A/me/second-factor/totp")
-rm -f "\$t/body" "\$t/enrol"
-echo "POST /me/second-factor/totp: \$code"
-test "\$code" = 200
-version=\$(\$C "\$A/me/acceptable-use" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')
-code=\$(\$C -o /dev/null -w '%{http_code}' -X POST -H "Origin: \$A" -H 'Content-Type: application/json' -d "{\"version\":\$version}" "\$A/me/acceptable-use")
-echo "POST /me/acceptable-use: \$code"
-\$C "\$A/auth/me" | python3 -c 'import json,sys; m=json.load(sys.stdin); print("now: mustChangePassword", m["mustChangePassword"], "mustAcceptUse", m.get("mustAcceptUse")); sys.exit(1 if m["mustChangePassword"] or m.get("mustAcceptUse") else 0)'
-test "\$(\$C -o /dev/null -w '%{http_code}' "\$A/admin/users")" = 200
-EOF
-  scp -q -o BatchMode=yes "$script" "deploy@${IP}:/tmp/first-signin.sh"
+  scp -q -o BatchMode=yes "${ROOT}/infra/tests/first-signin-remote.sh" "deploy@${IP}:/tmp/first-signin.sh"
   send_totp_helper
-  sed -n 2p "$signin" | tr -d '\n' | vm_stdin "sudo bash /tmp/first-signin.sh; rc=\$?; rm -f /tmp/first-signin.sh; exit \$rc" || return
+  sed -n 2p "$signin" | tr -d '\n' | vm_stdin "sudo bash /tmp/first-signin.sh '${PUBLIC_HOST}' '${ADMIN_EMAIL}' /root/portikus-install-test; rc=\$?; rm -f /tmp/first-signin.sh; exit \$rc" || return
   # The third line: the second factor's secret, for the later sign-ins.
   vm "sudo cat /root/portikus-install-test/totp" >>"$signin"
 }

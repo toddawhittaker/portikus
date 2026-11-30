@@ -1,0 +1,12 @@
+# Persistent: a run missed while the host was off starts at the next boot;
+# the script skips when the rehearsal VM is in use.
+[Unit]
+Description=Nightly rehearsal run against the newest Portikus release
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
