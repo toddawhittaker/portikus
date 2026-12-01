@@ -4,7 +4,6 @@ import {
 	readdir,
 	readFile,
 	rm,
-	stat,
 	unlink,
 	writeFile,
 } from "node:fs/promises";
@@ -34,6 +33,12 @@ import {
 	ID,
 	types,
 } from "./test-fixtures/core-harness.js";
+
+// Pass-through, so a test can count the state file's writes.
+vi.mock("./session-record.js", async (importOriginal) => {
+	const real = await importOriginal<typeof import("./session-record.js")>();
+	return { ...real, writeAutoHandoff: vi.fn(real.writeAutoHandoff) };
+});
 
 /** The automatic handoff (SPEC.md §10.8), on a clock the test moves by hand. */
 
@@ -475,21 +480,25 @@ describe("the automatic handoff", () => {
 		await startCore();
 		const client = await attached();
 		await longChat(client);
-		const file = join(chatSessionsDir(dir), `${ID}.auto-handoff.json`);
+		// Saves are queued; wait for the last one, the second reply's finish, to land.
 		await vi.waitFor(async () =>
-			expect((await readAutoHandoff(dir, ID))?.figures).toBeTruthy(),
+			expect(await readAutoHandoff(dir, ID)).toMatchObject({
+				figures: { usedTokens: 100_000 },
+				growth: { doneMessages: 2 },
+			}),
 		);
-		await flush();
-		const before = (await stat(file)).ino;
 		const figures = (await readAutoHandoff(dir, ID))?.figures;
 		if (!figures) throw new Error("no figures");
+		const writes = vi.mocked(writeAutoHandoff).mock.calls.length;
 		// The same figures again, as an agent reports more than once per request.
 		agent.sink.context(figures, false);
 		agent.sink.context(figures, false);
-		await flush();
-		expect((await stat(file)).ino).toBe(before);
+		// Then a change. Saves run in order, so once it lands any write the repeats queued has too.
 		agent.sink.context({ ...figures, usedTokens: figures.usedTokens + 1 }, false);
-		await vi.waitFor(async () => expect((await stat(file)).ino).not.toBe(before));
+		await vi.waitFor(async () =>
+			expect((await readAutoHandoff(dir, ID))?.figures?.usedTokens).toBe(100_001),
+		);
+		expect(vi.mocked(writeAutoHandoff).mock.calls.length).toBe(writes + 1);
 	});
 
 	test(`keeps at most the ${MAX_AUTO_NOTICES} newest notices`, async () => {
