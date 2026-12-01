@@ -98,6 +98,7 @@ test("the chat topic covers the menus, shell commands, deny reasons, read aloud 
 		"Yes, and ask before edits",
 		"language label and syntax colours",
 		"Read replies aloud",
+		"Read-aloud volume and Read-aloud speed sliders",
 		"the text of the reply is sent to the browser's maker",
 		"Portikus never receives or keeps the text",
 		"Cache cold",

@@ -3,6 +3,7 @@
  * (ADR 0071). One reply speaks at a time across the page. The text goes
  * only to the browser; Portikus sends, stores and logs none of it (ADR 0012).
  */
+import { EDITOR_SETTINGS_DEFAULTS } from "@portikus/contracts";
 import { useSyncExternalStore } from "react";
 import { toSpeechChunks } from "./speechText.js";
 
@@ -36,6 +37,24 @@ export function chooseVoice(
 		local.find((voice) => voice.lang.toLowerCase().split("-")[0] === primary) ??
 		null
 	);
+}
+
+/** How loud (percent) and how fast (1 is normal) a reply is read. */
+export interface SpeechLevels {
+	volume: number;
+	rate: number;
+}
+
+// Set from the student's settings when they arrive or change, so a reply
+// started from anywhere on the page uses their choice.
+let levels: SpeechLevels = {
+	volume: EDITOR_SETTINGS_DEFAULTS.readAloudVolume,
+	rate: EDITOR_SETTINGS_DEFAULTS.readAloudRate,
+};
+
+/** Use these levels for every reply read from now on. */
+export function setSpeechLevels(next: SpeechLevels): void {
+	levels = next;
 }
 
 let speaking: string | null = null;
@@ -74,8 +93,11 @@ export function stop(): void {
 	setSpeaking(null);
 }
 
-/** Reads one reply aloud, stopping any other first. */
-export function speak(id: string, markdown: string): void {
+/**
+ * Reads one reply aloud, stopping any other first, at the student's
+ * saved levels unless the caller gives others (the settings test button).
+ */
+export function speak(id: string, markdown: string, use: SpeechLevels = levels): void {
 	stop();
 	if (!isSpeechSupported()) return;
 	const chunks = toSpeechChunks(markdown);
@@ -93,6 +115,8 @@ export function speak(id: string, markdown: string): void {
 		}
 		const utterance = new SpeechSynthesisUtterance(chunks[index]);
 		utterance.lang = lang;
+		utterance.volume = use.volume / 100;
+		utterance.rate = use.rate;
 		const chosen = currentVoice(synth);
 		if (chosen) utterance.voice = chosen;
 		utterance.onend = () => next(index + 1);
@@ -128,4 +152,8 @@ export function resetSpeech(): void {
 	stop();
 	voice = undefined;
 	watchingVoices = false;
+	levels = {
+		volume: EDITOR_SETTINGS_DEFAULTS.readAloudVolume,
+		rate: EDITOR_SETTINGS_DEFAULTS.readAloudRate,
+	};
 }

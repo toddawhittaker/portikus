@@ -45,6 +45,7 @@ import {
 	type ThemePreference,
 } from "../shell/theme.js";
 import { useMe } from "../useMe.js";
+import { isSpeechSupported, speak } from "../voice/speak.js";
 import { voiceSupported } from "../voice/useSpeechInput.js";
 import { useProfile, useUpdateProfile } from "./profileQueries.js";
 import { SETTINGS_SECTIONS, type SettingsControl, settingsHits } from "./sections.js";
@@ -52,7 +53,13 @@ import { currentZoneOption, timezoneGroups } from "./timezones.js";
 import "./settings.css";
 
 import { ApiKeysPane } from "./ApiKeysPane.js";
-import { ChoiceField, ControlFrame, NavButton, useShowSetting } from "./controls.js";
+import {
+	ChoiceField,
+	ControlFrame,
+	NavButton,
+	RangeField,
+	useShowSetting,
+} from "./controls.js";
 import { EditorSchemeSelect } from "./EditorSchemeSelect.js";
 import { checkLink, type LinkDraft, ProfilePane } from "./ProfilePane.js";
 import { TwoFactorPane } from "./TwoFactorPane.js";
@@ -141,6 +148,8 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
 	const timezone = draft.timezone ?? current.timezone;
 	const agentNotifications = draft.agentNotifications ?? current.agentNotifications;
 	const editorScheme = draft.editorScheme ?? current.editorScheme;
+	const readAloudVolume = draft.readAloudVolume ?? current.readAloudVolume;
+	const readAloudRate = draft.readAloudRate ?? current.readAloudRate;
 	const delay =
 		delayText ?? String(draft.autoSaveDelaySeconds ?? current.autoSaveDelaySeconds);
 
@@ -545,6 +554,53 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
 								? "This browser does not offer voice input."
 								: "Hold the microphone button in a terminal or file, or Alt+Shift+M, to dictate."}
 					</p>
+				);
+			case "read-aloud-volume":
+				return (
+					<RangeField
+						label={control.label}
+						hint="How loud a reply is read aloud, from the Read aloud button in a chat."
+						value={readAloudVolume}
+						min={0}
+						max={100}
+						step={1}
+						format={(value) => `${value}%`}
+						onCommit={(value) => change({ readAloudVolume: value })}
+					/>
+				);
+			case "read-aloud-speed":
+				return (
+					<RangeField
+						label={control.label}
+						hint="1x is the voice's normal speed."
+						value={readAloudRate}
+						min={0.5}
+						max={2}
+						step={0.25}
+						format={(value) => `${value}x`}
+						spoken={(value) => `${value} times normal speed`}
+						onCommit={(value) => change({ readAloudRate: value })}
+					>
+						{isSpeechSupported() ? (
+							<Button
+								size="sm"
+								className="w-fit"
+								aria-label="Test read aloud"
+								onClick={() =>
+									speak(
+										"settings-test",
+										"This is how a reply sounds when read aloud.",
+										{
+											volume: readAloudVolume,
+											rate: readAloudRate,
+										},
+									)
+								}
+							>
+								Test
+							</Button>
+						) : null}
+					</RangeField>
 				);
 			case "keyboard-help":
 				// The keys and the terminal and editor limits live on the Help page (SPEC.md §25.8).

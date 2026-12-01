@@ -4,6 +4,7 @@ import {
 	chooseVoice,
 	isSpeechSupported,
 	resetSpeech,
+	setSpeechLevels,
 	speak,
 	speakingId,
 	stop,
@@ -13,6 +14,8 @@ import {
 
 class FakeUtterance {
 	lang = "";
+	volume = 1;
+	rate = 1;
 	voice: SpeechSynthesisVoice | null = null;
 	onend: (() => void) | null = null;
 	onerror: (() => void) | null = null;
@@ -176,4 +179,38 @@ test("subscribers and the hook follow the reply being read", () => {
 	off();
 	speak("r2", "Again.");
 	expect(seen).toEqual(["r1", null]);
+});
+
+/** Reads a long reply to the end, so every chunk is spoken. */
+function readAll(): void {
+	let guard = 0;
+	while (speakingId() && guard++ < 50) synth.finishLast();
+}
+
+test("every chunk speaks at full volume and normal speed until levels are set", () => {
+	speak("a", `# Title\n\n${LONG}`);
+	readAll();
+	expect(synth.spoken.length).toBeGreaterThan(1);
+	for (const utterance of synth.spoken) {
+		expect(utterance.volume).toBe(1);
+		expect(utterance.rate).toBe(1);
+	}
+});
+
+test("every chunk uses the saved volume as a fraction and the saved speed", () => {
+	setSpeechLevels({ volume: 35, rate: 1.75 });
+	speak("a", `# Title\n\n${LONG}`);
+	readAll();
+	expect(synth.spoken.length).toBeGreaterThan(1);
+	for (const utterance of synth.spoken) {
+		expect(utterance.volume).toBe(0.35);
+		expect(utterance.rate).toBe(1.75);
+	}
+});
+
+test("a caller's levels win over the saved ones, and volume 0 is silent", () => {
+	setSpeechLevels({ volume: 35, rate: 1.75 });
+	speak("a", "Hello there.", { volume: 0, rate: 0.5 });
+	expect(synth.spoken[0]?.volume).toBe(0);
+	expect(synth.spoken[0]?.rate).toBe(0.5);
 });

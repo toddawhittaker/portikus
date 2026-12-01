@@ -1,5 +1,5 @@
 import { HINT_CLASS, LABEL_CLASS } from "@portikus/ui";
-import { type ReactNode, useEffect } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type { SettingsControl } from "./sections.js";
 
 /** Scroll the chosen control into view and move focus to it. */
@@ -115,5 +115,89 @@ export function NavButton({
 		>
 			{children}
 		</button>
+	);
+}
+
+/**
+ * A slider with its value shown beside it. The value follows the thumb while
+ * it is dragged, but `onCommit` runs only when the student lets go (or steps
+ * with a key), so one drag is one save, not a save per pixel.
+ */
+export function RangeField({
+	label,
+	hint,
+	value,
+	min,
+	max,
+	step,
+	format,
+	spoken,
+	onCommit,
+	children,
+}: {
+	label: string;
+	hint: string;
+	value: number;
+	min: number;
+	max: number;
+	step: number;
+	/** The value as shown, such as "50%". */
+	format: (value: number) => string;
+	/** The value as a screen reader says it; defaults to the shown text. */
+	spoken?: (value: number) => string;
+	onCommit: (value: number) => void;
+	/** Extra controls under the slider. */
+	children?: ReactNode;
+}) {
+	const id = useId();
+	const input = useRef<HTMLInputElement>(null);
+	const [live, setLive] = useState<number | null>(null);
+	const commit = useRef(onCommit);
+	commit.current = onCommit;
+	// The browser's own "change" event fires on release; React's onChange fires on every move.
+	useEffect(() => {
+		const node = input.current;
+		if (!node) return;
+		const done = () => {
+			commit.current(Number(node.value));
+			setLive(null);
+		};
+		node.addEventListener("change", done);
+		return () => node.removeEventListener("change", done);
+	}, []);
+	const shown = live ?? value;
+	return (
+		<div className="grid gap-1.5">
+			<label htmlFor={id} className={LABEL_CLASS}>
+				{label}
+			</label>
+			<div className="flex items-center gap-3">
+				<input
+					ref={input}
+					id={id}
+					type="range"
+					className="pk-range pk-focus-ring"
+					min={min}
+					max={max}
+					step={step}
+					value={shown}
+					aria-describedby={`${id}-hint`}
+					aria-valuetext={(spoken ?? format)(shown)}
+					onChange={(event) => setLive(Number(event.target.value))}
+				/>
+				{/* The slider's own value text is what a screen reader hears. */}
+				<span
+					aria-hidden="true"
+					className="pk-text-compact min-w-[4ch] text-ink"
+					data-testid={`${label.toLowerCase().replace(/\W+/g, "-")}-value`}
+				>
+					{format(shown)}
+				</span>
+			</div>
+			<p className={HINT_CLASS} id={`${id}-hint`}>
+				{hint}
+			</p>
+			{children}
+		</div>
 	);
 }

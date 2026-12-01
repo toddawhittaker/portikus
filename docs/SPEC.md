@@ -2073,6 +2073,8 @@ from a status region. The keys that are hard to discover and what xterm.js
 and Monaco cannot do (section 25.8) are listed on the Help page under
 `/help#student-keyboard`; Settings, Accessibility links there (Epic 25).
 
+Added by Epic 80: Settings, Accessibility also holds two sliders for reading replies aloud (section 25.10), saved per student with the other settings: "Read-aloud volume", a whole percentage from 0 to 100 (default 100), and "Read-aloud speed", from 0.5x to 2x in steps of 0.25 (default 1x). Each shows its value beside the slider, which keeps its native keyboard use and carries a spoken value ("40%", "1.5 times normal speed"). A drag saves once, when the thumb is released; a key press saves each step. A "Test" button under the speed slider speaks a sample sentence at the chosen levels, and is not drawn where the browser cannot speak. Search finds both by "volume", "speed", "text to speech" and "tts". The API stores them in the same JSON settings as the other fields; a student who never set them has the defaults, and a stored value outside its range falls back to the default on its own.
+
 Settings saves as it goes (Epic 25). Each preference is saved as soon as it
 changes; a typed value, such as the autosave delay, is saved on blur, Enter
 or when the dialog closes. One status line says "Saved", and the dialog has
@@ -6618,7 +6620,7 @@ Added by Epic 54: rows in `audit_events` older than 365 days are deleted by a da
 
 Added by Epic 58: images pasted, dropped or attached to a chat are saved under `.portikus/pastes/<stamp>/` and sent as project-relative paths. The browser first redraws a picture over 2000 pixels on its long side or over 5 MiB (WebP, JPEG where WebP cannot be written, PNG when smaller; never enlarged; other files untouched). No prompt, reply, file or image is logged or stored by the platform.
 
-Added by Epic 59 (ADR 0071): reading a reply aloud uses the browser's `speechSynthesis`; Portikus never receives or keeps the text and logs none of it. Portikus prefers a voice on the student's device. A browser that has only an online voice for the language (Chrome's Google voices, for example) sends the reply text to the browser's maker; Help says so. Code blocks are read as "code block". The pasted text an Insert as text button puts in the box is held in memory only (ADR 0012). A `!` command and its output are never logged (ADR 0073). The subagent hook sends no prompt or reply (ADR 0070).
+Added by Epic 59 (ADR 0071): reading a reply aloud uses the browser's `speechSynthesis`; Portikus never receives or keeps the text and logs none of it. Portikus prefers a voice on the student's device. A browser that has only an online voice for the language (Chrome's Google voices, for example) sends the reply text to the browser's maker; Help says so. Code blocks are read as "code block". The pasted text an Insert as text button puts in the box is held in memory only (ADR 0012). A `!` command and its output are never logged (ADR 0073). The subagent hook sends no prompt or reply (ADR 0070). Added by Epic 80: every spoken chunk sets the utterance's volume (the saved percentage divided by 100) and rate (the saved speed) from the student's settings, read when the reply starts.
 
 ## 26. Control-plane data model
 
