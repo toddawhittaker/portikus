@@ -51,14 +51,14 @@
 	color: var(--ink-muted);
 }
 
-.pk-chat-rules-error:empty {
-	display: none;
-}
-
 .pk-chat-rules-error {
 	margin: 0;
 	padding: 0 var(--space-3) var(--space-2);
 	color: var(--status-error);
+}
+
+.pk-chat-rules-error:empty {
+	display: none;
 }
 
 /* The "what to do instead" field replaces the buttons in the same place. */

@@ -34,12 +34,12 @@
 		"aria-hidden": "1.2.6",
 		"react": "19.3.1",
 		"react-dom": "19.3.1",
-		"react-resizable-panels": "4.15.1"
+		"react-resizable-panels": "4.26.0"
 	},
 	"devDependencies": {
 		"@testing-library/react": "16.3.3",
-		"@types/node": "24.19.2",
-		"@types/react": "19.3.0",
+		"@types/node": "24.19.4",
+		"@types/react": "19.3.3",
 		"@types/react-dom": "19.3.0"
 	}
 }

@@ -10,10 +10,10 @@
 		"typecheck": "tsc -b"
 	},
 	"dependencies": {
-		"@ai-sdk/anthropic": "4.0.105",
-		"@ai-sdk/openai": "4.0.118",
-		"@ai-sdk/openai-compatible": "3.0.92",
-		"@fastify/websocket": "11.3.4",
+		"@ai-sdk/anthropic": "4.0.111",
+		"@ai-sdk/openai": "4.0.125",
+		"@ai-sdk/openai-compatible": "3.0.96",
+		"@fastify/websocket": "11.3.7",
 		"@modelcontextprotocol/server": "2.4.0",
 		"@portikus/agent-client": "workspace:*",
 		"@portikus/auth": "workspace:*",
@@ -22,16 +22,16 @@
 		"@portikus/db": "workspace:*",
 		"@portikus/events": "workspace:*",
 		"@portikus/observability": "workspace:*",
-		"ai": "7.0.173",
-		"fastify": "5.12.7",
-		"kysely": "0.29.7",
+		"ai": "7.0.184",
+		"fastify": "5.12.8",
+		"kysely": "0.29.9",
 		"qrcode-generator": "2.0.4",
-		"ws": "8.22.0",
+		"ws": "8.23.1",
 		"zod": "4.6.7"
 	},
 	"devDependencies": {
 		"@modelcontextprotocol/client": "2.4.0",
-		"@types/node": "24.19.2",
+		"@types/node": "24.19.4",
 		"@types/ws": "8.18.2",
 		"bcryptjs": "3.0.3",
 		"tsx": "4.23.15"

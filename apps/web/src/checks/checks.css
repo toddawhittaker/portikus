@@ -52,13 +52,15 @@
  * these tokens follow the theme. The button's own transition would blend the
  * two while a check flips, and its hover colour would replace the tint.
  */
-.pk-check-row .pk-iconbtn.pk-check-run,
+.pk-check-row .pk-iconbtn.pk-check-run {
+	transition: none;
+	color: var(--status-running);
+}
+.pk-check-row .pk-iconbtn.pk-check-run svg {
+	color: var(--status-running);
+}
 .pk-check-row .pk-iconbtn.pk-check-run:hover {
 	transition: none;
-}
-.pk-check-row .pk-iconbtn.pk-check-run,
-.pk-check-row .pk-iconbtn.pk-check-run:hover,
-.pk-check-row .pk-iconbtn.pk-check-run svg {
 	color: var(--status-running);
 }
 /* The clickable text: it is what shrinks when the command is long. */

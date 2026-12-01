@@ -13,13 +13,13 @@
 		"@portikus/config": "workspace:*",
 		"@portikus/contracts": "workspace:*",
 		"@portikus/observability": "workspace:*",
-		"fastify": "5.12.7",
-		"ws": "8.22.0"
+		"fastify": "5.12.8",
+		"ws": "8.23.1"
 	},
 	"devDependencies": {
-		"@types/node": "24.19.2",
+		"@types/node": "24.19.4",
 		"@types/ws": "8.18.2",
-		"smol-toml": "1.9.0",
+		"smol-toml": "1.9.1",
 		"tsx": "4.23.15"
 	}
 }

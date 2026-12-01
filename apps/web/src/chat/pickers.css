@@ -45,9 +45,6 @@
 	color: var(--agent-text);
 	box-shadow: inset 0 0 0 1px var(--agent);
 }
-.pk-composer-options:not(.is-warning) > svg:first-child {
-	color: var(--agent);
-}
 
 .pk-composer-options-summary {
 	min-inline-size: 0;
@@ -178,15 +175,15 @@
 }
 
 .pk-picker.is-warning,
-.pk-picker.is-warning:hover {
-	background: var(--status-warning-soft);
-}
-
-.pk-picker.is-warning,
 .pk-picker.is-warning .pk-picker-label,
 .pk-picker.is-warning .pk-picker-value,
 .pk-picker.is-warning .pk-icon {
 	color: var(--status-warning);
+}
+
+.pk-picker.is-warning,
+.pk-picker.is-warning:hover {
+	background: var(--status-warning-soft);
 }
 
 .pk-picker.is-waiting {
@@ -395,6 +392,11 @@
 .pk-picker-warning > svg {
 	flex: none;
 	block-size: 1lh;
+}
+
+/* Below the plain svg rules above, so the more specific selector comes last. */
+.pk-composer-options:not(.is-warning) > svg:first-child {
+	color: var(--agent);
 }
 
 /* A quiet line of its own under the row, so Ask never reads as the whole story. */

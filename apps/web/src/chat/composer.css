@@ -73,13 +73,13 @@
 	font-variant-ligatures: none;
 }
 
+.pk-composer-text:focus {
+	outline: none;
+}
+
 .pk-composer.is-shell .pk-composer-text {
 	font-family: var(--font-mono);
 	font-size: 0.95em;
-}
-
-.pk-composer-text:focus {
-	outline: none;
 }
 
 .pk-composer-text :is(p, ul, ol, pre) {
