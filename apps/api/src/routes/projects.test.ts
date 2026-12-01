@@ -864,7 +864,7 @@ test.skipIf(skip)("a layout save must name the current version", async () => {
 	expect(read.statusCode).toBe(200);
 	expect(read.headers.etag).toBe('"2"');
 	// A proxy that compresses the read (Cloudflare) weakens the etag to W/"2",
-	// the client cannot read the version, and every save is refused (#2272).
+	// the client cannot read the version, and every save is refused (ADR 0063).
 	expect(read.headers["cache-control"]).toContain("no-transform");
 });
 
