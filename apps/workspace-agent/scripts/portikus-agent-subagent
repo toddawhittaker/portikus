@@ -2,8 +2,9 @@
 # A Claude Code or Codex hook: tells the workspace agent which subagents the
 # agent in this terminal has started and finished (SPEC.md §10.8, ADR 0070).
 # Usage: portikus-agent-subagent <event>
-# The hook's input holds the subagent's prompt; jq keeps only the allow-listed
-# fields below, and the prompt never leaves this script (ADR 0012). It never
+# The hook's input holds the subagent's prompt, and a stop's background jobs
+# hold their commands; jq keeps only the allow-listed fields below, and
+# neither ever leaves this script (ADR 0012). It never
 # blocks or fails the agent: one second at most, and the exit status is always 0.
 
 # Taken first: hooks run in the background, so posts can arrive out of order.
@@ -18,18 +19,44 @@ if ! [[ $PORTIKUS_TERMINAL == pk-* && $id =~ ^[0-9a-f-]+$ && $event =~ ^[a-z_]+$
 	exit 0
 fi
 
+# Claude Code's job and agent ids; anything else is left out.
+id_pattern='^[A-Za-z0-9_-]{1,128}$'
+running='{running_tasks: (.background_tasks | arrays
+	| [.[] | objects | select(.status == "running" or .status == "pending")
+		| .id | strings | select(test($id_re))]
+	| .[:64])}'
+need='.'
+
 case $event in
+# Claude Code runs Agent calls in the background unasked, so the launch's
+# isAsync, when present, wins over the input's flag.
 pre_tool_use | post_tool_use | post_tool_use_failure)
 	keep='{tool_use_id: (.tool_use_id | strings)},
 		{description: (.tool_input.description | strings)},
 		{subagent_type: (.tool_input.subagent_type | strings)},
 		{run_in_background: (.tool_input.run_in_background | booleans)},
-		{agent_id: (.tool_response | objects | .agentId // .agent_id | strings)}' ;;
+		{run_in_background: (.tool_response | objects | .isAsync | booleans)},
+		{agent_id: (.tool_response | objects | .agentId // .agent_id | strings)},
+		{parent_agent_id: (.agent_id | strings | select(test($id_re)))}' ;;
+# A job a subagent sent to the background: a Bash job's backgroundTaskId, a
+# Monitor's taskId, or a child subagent's agent id when that call went to the
+# background.
+background_started)
+	keep='{agent_id: (.agent_id | strings)},
+		{task_id: (.tool_response | objects
+			| .backgroundTaskId // .taskId // (select(.isAsync == true) | .agentId)
+			| strings | select(test($id_re)))}'
+	need='select(.agent_id and .task_id)' ;;
 # Codex's SubagentStart names the agent and its type; its reply and transcript
 # paths are never read.
 subagent_start) keep='{agent_id: (.agent_id | strings)},
 		{subagent_type: (.agent_type | strings)}' ;;
-subagent_stop) keep='{agent_id: (.agent_id | strings)}' ;;
+# Claude Code's SubagentStart, which matters only when it resumes a subagent.
+subagent_resume) keep='{agent_id: (.agent_id | strings)}' ;;
+# Only the ids of the session's running jobs travel, never their descriptions
+# or commands.
+subagent_stop) keep="{agent_id: (.agent_id | strings)}, $running" ;;
+stop) keep=$running ;;
 # The prompt and the reply are all these events carry, so nothing is read.
 *)
 	cat >/dev/null
@@ -42,9 +69,10 @@ else
 	# Each field is its own object, so a missing or wrong-typed one is left out
 	# alone; input that is not JSON sends nothing.
 	body=$(timeout 1 jq --compact-output --arg terminal "$id" --arg event "$event" \
-		--argjson at "$at" \
-		"{terminal: \$terminal, event: \$event, at: \$at} + ([$keep] | add // {})" \
+		--argjson at "$at" --arg id_re "$id_pattern" \
+		"{terminal: \$terminal, event: \$event, at: \$at} + ([$keep] | add // {}) | $need" \
 		2>/dev/null) || { cat >/dev/null; exit 0; }
+	[[ -n $body ]] || exit 0
 fi
 
 curl --silent --output /dev/null --max-time 1 \

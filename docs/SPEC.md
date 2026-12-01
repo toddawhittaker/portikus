@@ -998,8 +998,10 @@ tab that holds unsaved edits asks first.
 A file pane has one header line, alone in its tab or in a split. The name, which is the drag handle, is at the start, followed by its parent folder in muted text. The save state and the view buttons come next, then the microphone (§25.10), and the actions menu is at the end. An image, a PDF, or a file that cannot be edited has no view buttons, and it shows itself even when its diff is asked for. The whole bar drags the pane, as a terminal's bar does, except its buttons, fields and menus and the folder path, which a student can select and copy. The editor's zoom buttons are at least 24 px by 24 px however long the name is (§25.8). Added by Epic 40.
 
 When a project has no tabs open, the centre pane says "No terminals open" and
-offers two buttons: "Open a terminal" (primary) and "Start Claude Code". The
-tab strip's "+" button, labelled "New tab", holds the rest (Codex, previews).
+offers three buttons: "Open a terminal" (primary), and "Claude Code" and
+"Codex", which each open that agent's chat tab. The tab strip's "+" button,
+labelled "New tab", holds the rest (the terminal versions of both agents,
+previews).
 
 Added by Epic 58 (ADR 0069): "New tab" offers "Claude Code (GUI)", a chat tab, beside "Claude Code (TUI)", the existing terminal launcher under its new name. The Traditional course profile hides both (section 8.7). Tabs and pane headers read "Claude Code (GUI)" or "Claude Code (TUI)", never "Terminal N", for an agent. The chat view follows new content while the student is at the end and shows "Jump to latest" after they scroll up; a changed effort or permission mode is shown in bold, and the bypass warning has a reserved line so the composer does not jump. An ended chat tab offers "New chat" first, then "Resume chat" (with a note that it reloads the earlier conversation and uses more of the plan), then "New terminal here". "New chat" starts a fresh chat in the ended tab's place and keeps the ended record.
 
@@ -1115,7 +1117,7 @@ Added by Epic 52 (ADR 0066). A course (an LTI course, section 5.2) has a profile
 
 **What Traditional hides.**
 
-- The Claude Code and Codex entries in the tab strip's "New tab" menu, and the "Start Claude Code" button of the empty centre pane (section 8.3), which then offers only "Open a terminal".
+- The Claude Code and Codex entries in the tab strip's "New tab" menu, and the "Claude Code" and "Codex" buttons of the empty centre pane (section 8.3), which then offers only "Open a terminal".
 - The Docker section of the workspace dialog.
 - The system rows of the Running pane and the toggle that shows them.
 
@@ -1567,7 +1569,9 @@ Added by Epic 66 (ADR 0076): the controller writes Codex's instructions, its ten
 
 Added by Epic 58: the Claude Agent SDK's hooks fire in a chat tab, so the state marks of this section work unchanged. The five-hour and seven-day figures come from the SDK's `rate_limit_event`, posted to the same `/claude-limits` store, because the status line does not run under the SDK.
 
-Added by Epic 59 (ADR 0070): a second hook script, `portikus-agent-subagent`, reports Claude Code's Agent tool calls for chat and terminal tabs. It reads only the tool call id, description, subagent type, background flag and agent id, never the prompt or the reply, and has the same one-second limit and exit code as `portikus-agent-state`. The workspace agent keeps at most 16 subagent rows per terminal, keyed by tool call id (the chat's tool row id). A foreground subagent finishes at its `PostToolUse` and a background one at its `SubagentStop`; a failed call removes its row; `Stop` finishes working foreground rows and `UserPromptSubmit` drops finished ones. Rows are ordered per row, and a post older than the terminal's clear is refused. The API passes the rows on with the terminal's name and kind.
+Added by Epic 59 (ADR 0070): a second hook script, `portikus-agent-subagent`, reports Claude Code's Agent tool calls for chat and terminal tabs. It reads only the tool call id, description, subagent type, background flag and agent id, never the prompt or the reply, and has the same one-second limit and exit code as `portikus-agent-state`. The workspace agent keeps at most 16 subagent rows per terminal, keyed by tool call id (the chat's tool row id). A foreground subagent finishes at its `PostToolUse` and a background one at its `SubagentStop`; a call is background when its input asks for it or when its `PostToolUse` reports `tool_response.isAsync`, since Claude Code runs Agent calls in the background unasked; a failed call removes its row; `Stop` finishes working foreground rows and `UserPromptSubmit` drops finished ones. Rows are ordered per row, and a post older than the terminal's clear is refused. The API passes the rows on with the terminal's name and kind.
+
+Added by Epic 80 (ADR 0070 item 5): a Claude Code subagent row stays working until the subagent is really done, including while it waits on its own background job. The hook script sends `background_started` with the subagent's agent id and the job's id (a Bash or Monitor job, or a child subagent launched in the background), `subagent_resume` from Claude Code's `SubagentStart`, `parent_agent_id` on an Agent call made inside a subagent, and on `SubagentStop` and `Stop` the ids, at most 64, of the session's running or pending background jobs, never a job's description or command. A `SubagentStop` leaves the row working while a job that subagent started is still listed; a resume puts the row back to working; a later `Stop` that lists neither the subagent nor its jobs finishes the row, so a job that ends with no resume cannot leave it working forever. `Stop` does not finish a foreground child whose parent subagent it lists as running. Without the running job ids (an older Claude Code), rows end as before. The subagent route takes bodies up to 12 KiB.
 
 Added by Epic 62: the chat host sends a `models` event (at most 50 rows) from Claude Code's `supportedModels()` before the settings, so the Model and Version pickers list what Claude Code offers. A model is a string of at most 100 characters holding the SDK's value exactly: a short name (`opus`) means Latest and a full ID (`claude-opus-4-8`) pins a version. Until the list arrives, the picker keeps the last list, or shows Default and the current model. The host keeps the model value the student chose; Claude Code's init message does not overwrite it with the full ID.
 
