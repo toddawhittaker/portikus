@@ -133,6 +133,91 @@ test("leaving the page sends a pending save with keepalive, so a reload cannot c
 	expect(JSON.parse(String(puts[1]?.[1]?.body)).tabs).toEqual([]);
 });
 
+test("leaving the page while a save is in flight sends the latest layout at once", async () => {
+	vi.useFakeTimers({ shouldAdvanceTime: true });
+	let finishFirst: (response: Response) => void = () => {};
+	let putCount = 0;
+	const fetchMock = vi.fn(async (_input: string, init?: RequestInit) => {
+		if (init?.method !== "PUT") return noContent();
+		putCount += 1;
+		if (putCount === 1)
+			return new Promise<Response>((resolve) => (finishFirst = resolve));
+		return new Response(null, { status: 204, headers: { etag: '"2"' } });
+	});
+	vi.stubGlobal("fetch", fetchMock);
+	const store = createLayoutStore();
+	render(<Harness store={store} />);
+	await waitFor(() => expect(store.getState().version).toBe(0));
+
+	// Tab A is closed (here: a preview opened) and its save starts.
+	act(() => {
+		store.getState().openPreview(3000);
+	});
+	act(() => {
+		vi.advanceTimersByTime(1_100);
+	});
+	expect(fetchMock.mock.calls.filter(isPut)).toHaveLength(1);
+
+	// Within the round trip the preview is closed and the page reloads. A
+	// timer never fires on an unloading page, so the save must go now.
+	act(() => {
+		store.getState().closeTab("preview:3000");
+	});
+	window.dispatchEvent(new Event("pagehide"));
+	const puts = fetchMock.mock.calls.filter(isPut);
+	expect(puts).toHaveLength(2);
+	expect(puts[1]?.[1]?.keepalive).toBe(true);
+	expect(JSON.parse(String(puts[1]?.[1]?.body)).tabs).toEqual([]);
+	// The server adds one per save, so this names the version the save in
+	// flight is making; based on the old one it would always be refused.
+	expect(ifMatch(puts[1])).toBe('"1"');
+
+	// The save in flight still lands and is recorded; the announcement of
+	// version 2 then brings this browser up to date.
+	finishFirst(new Response(null, { status: 204, headers: { etag: '"1"' } }));
+	await waitFor(() => expect(store.getState().version).toBe(1));
+});
+
+test("a layout too big for keepalive is sent as an ordinary request", async () => {
+	vi.useFakeTimers({ shouldAdvanceTime: true });
+	const fetchMock = stubFetch(noContent);
+	const store = createLayoutStore();
+	render(<Harness store={store} />);
+	await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+
+	// Browsers refuse a keepalive body over 64 KiB, and layouts have no tab cap.
+	act(() => {
+		for (let i = 0; i < 800; i++) store.getState().openFile(`src/module-${i}/index.ts`);
+	});
+	window.dispatchEvent(new Event("pagehide"));
+	const puts = fetchMock.mock.calls.filter(isPut);
+	expect(puts).toHaveLength(1);
+	expect(new TextEncoder().encode(String(puts[0]?.[1]?.body)).length).toBeGreaterThan(
+		60 * 1024,
+	);
+	expect(puts[0]?.[1]?.keepalive).toBe(false);
+});
+
+test("a refused keepalive save leaves the layout unsaved", async () => {
+	vi.useFakeTimers({ shouldAdvanceTime: true });
+	const fetchMock = vi.fn(async (_input: string, init?: RequestInit) => {
+		if (init?.method === "PUT") throw new TypeError("Failed to fetch");
+		return noContent();
+	});
+	vi.stubGlobal("fetch", fetchMock);
+	const store = createLayoutStore();
+	render(<Harness store={store} />);
+	await waitFor(() => expect(store.getState().version).toBe(0));
+
+	act(() => {
+		store.getState().openPreview(3000);
+	});
+	window.dispatchEvent(new Event("pagehide"));
+	expect(fetchMock.mock.calls.filter(isPut)).toHaveLength(1);
+	// A page kept in the back-forward cache comes back still owing the save.
+	await waitFor(() => expect(store.getState().dirty).toBe(true));
+});
+
 test("an active tab change is never saved", async () => {
 	vi.useFakeTimers({ shouldAdvanceTime: true });
 	const fetchMock = stubFetch(noContent);
