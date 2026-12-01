@@ -463,7 +463,7 @@ jobs:
           git fetch -q --depth 1 https://github.com/dexidp/dex.git "${{ steps.pin.outputs.commit }}"
           git checkout -q FETCH_HEAD
           test "$(git rev-parse HEAD)" = "${{ steps.pin.outputs.commit }}"
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@v7.1.0
         if: steps.dex-cache.outputs.cache-hit != 'true'
         with:
           go-version-file: ${{ env.DEX_DIR }}/src/go.mod
