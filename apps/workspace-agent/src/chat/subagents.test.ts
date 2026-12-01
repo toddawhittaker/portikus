@@ -203,3 +203,147 @@ describe("a subagent waiting on its own background job", () => {
 		});
 	});
 });
+
+const level = (...tasks: Record<string, unknown>[]) =>
+	system({
+		subtype: "background_tasks_changed",
+		tasks: tasks.map((task) => ({ task_type: "local_bash", description: "", ...task })),
+	});
+
+const mainResult = () =>
+	({ type: "result", subtype: "success", is_error: false }) as unknown as SDKMessage;
+
+describe("the background task set Claude Code sends", () => {
+	test("a missed notification for a job cannot hold the subagent", async () => {
+		const subagents = streams();
+		subagents.handle(agentStarted());
+		const client = await watched(subagents);
+		subagents.handle(level({ task_id: JOB, parent_task_id: AGENT }));
+		subagents.handle(jobStarted());
+		// The job ends, but its notification never comes; the set still says so.
+		subagents.handle(level());
+		subagents.handle(notified(AGENT, CALL));
+		expect(client.events().at(-1)).toMatchObject({
+			type: "turn.finished",
+			status: "done",
+		});
+	});
+
+	test("a foreground job with no notification does not hold the subagent", async () => {
+		const subagents = streams();
+		subagents.handle(agentStarted());
+		const client = await watched(subagents);
+		subagents.handle(jobStarted(JOB, AGENT, false));
+		subagents.handle(notified(AGENT, CALL));
+		expect(client.events().at(-1)).toMatchObject({ type: "turn.finished" });
+	});
+
+	test("a job in the set holds the subagent until it leaves and the subagent resumes", async () => {
+		const subagents = streams();
+		subagents.handle(agentStarted());
+		const client = await watched(subagents);
+		subagents.handle(level({ task_id: JOB, parent_task_id: AGENT }));
+		subagents.handle(jobStarted());
+		subagents.handle(notified(AGENT, CALL));
+		// A main turn ending while the job still runs changes nothing.
+		subagents.handle(mainResult());
+		expect(types(client)).toEqual(["snapshot", "turn.started"]);
+
+		subagents.handle(level());
+		subagents.handle(notified(JOB, `toolu_${JOB}`, "completed", true));
+		subagents.handle(level({ task_id: AGENT, task_type: "local_agent" }));
+		subagents.handle(agentStarted());
+		// The resumed subagent is live, so a main turn ending does not finish it.
+		subagents.handle(mainResult());
+		expect(types(client)).toEqual(["snapshot", "turn.started"]);
+
+		subagents.handle(level());
+		subagents.handle(notified(AGENT, CALL));
+		expect(types(client)).toEqual(["snapshot", "turn.started", "turn.finished"]);
+	});
+
+	test("a stopped job the subagent is never resumed after ends it at the next main result", async () => {
+		const subagents = streams();
+		subagents.handle(agentStarted());
+		const client = await watched(subagents);
+		subagents.handle(level({ task_id: JOB, parent_task_id: AGENT }));
+		subagents.handle(jobStarted());
+		subagents.handle(notified(AGENT, CALL));
+		// TaskStop: the job leaves the set and Claude Code does not resume the subagent.
+		subagents.handle(level());
+		subagents.handle(notified(JOB, `toolu_${JOB}`, "stopped", true));
+		expect(types(client)).toEqual(["snapshot", "turn.started"]);
+		subagents.handle(mainResult());
+		expect(client.events().at(-1)).toMatchObject({
+			type: "turn.finished",
+			status: "done",
+		});
+
+		// A resume after all starts it again, and its real end finishes it.
+		subagents.handle(agentStarted());
+		subagents.handle(notified(AGENT, CALL));
+		expect(types(client)).toEqual([
+			"snapshot",
+			"turn.started",
+			"turn.finished",
+			"turn.started",
+			"turn.finished",
+		]);
+	});
+
+	test("a stopped job ends a deferred subagent even without the task set", async () => {
+		const subagents = streams();
+		subagents.handle(agentStarted());
+		const client = await watched(subagents);
+		subagents.handle(jobStarted());
+		subagents.handle(notified(AGENT, CALL));
+		subagents.handle(notified(JOB, `toolu_${JOB}`, "stopped", true));
+		subagents.handle(mainResult());
+		expect(client.events().at(-1)).toMatchObject({
+			type: "turn.finished",
+			status: "done",
+		});
+	});
+
+	test.each([
+		["in the task set", true],
+		["by its start only", false],
+	])(
+		"an ambient Monitor does not hold the subagent, seen %s",
+		async (_how, withLevel) => {
+			const subagents = streams();
+			subagents.handle(agentStarted());
+			const client = await watched(subagents);
+			if (withLevel) {
+				subagents.handle(
+					level({ task_id: "monitor-1", parent_task_id: AGENT, ambient: true }),
+				);
+			}
+			subagents.handle(
+				system({
+					subtype: "task_started",
+					task_id: "monitor-1",
+					tool_use_id: "toolu_monitor",
+					parent_task_id: AGENT,
+					task_type: "monitor",
+					ambient: true,
+				}),
+			);
+			subagents.handle(notified(AGENT, CALL));
+			expect(client.events().at(-1)).toMatchObject({
+				type: "turn.finished",
+				status: "done",
+			});
+		},
+	);
+
+	test("a new Claude Code process starts with an empty set", async () => {
+		const subagents = streams();
+		subagents.handle(level({ task_id: JOB, parent_task_id: AGENT }));
+		subagents.ended();
+		subagents.handle(agentStarted());
+		const client = await watched(subagents);
+		subagents.handle(notified(AGENT, CALL));
+		expect(client.events().at(-1)).toMatchObject({ type: "turn.finished" });
+	});
+});
