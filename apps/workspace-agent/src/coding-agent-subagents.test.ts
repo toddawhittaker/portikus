@@ -110,6 +110,26 @@ describe("subagent rows", () => {
 		expect(states(b)).toEqual(["toolu_b:finished"]);
 	});
 
+	test("a call Claude Code ran in the background unasked stays working until its SubagentStop", () => {
+		// Claude Code runs Agent calls in the background by default: the input has no
+		// flag, and only the PostToolUse at launch says the call went to the background.
+		const b = board();
+		b.subagent(start("toolu_b", 10));
+		b.subagent(
+			post("post_tool_use", 20, {
+				tool_use_id: "toolu_b",
+				agent_id: "ag1",
+				run_in_background: true,
+			}),
+		);
+		expect(states(b)).toEqual(["toolu_b:working"]);
+		b.subagent(post("stop", 25));
+		b.subagent(post("user_prompt_submit", 30));
+		expect(states(b)).toEqual(["toolu_b:working"]);
+		b.subagent(post("subagent_stop", 40, { agent_id: "ag1" }));
+		expect(states(b)).toEqual(["toolu_b:finished"]);
+	});
+
 	test("a SubagentStop that arrives before the post naming its agent still finishes the row", () => {
 		const b = board();
 		b.subagent(start("toolu_b", 10, { run_in_background: true }));
@@ -275,6 +295,294 @@ describe("subagent rows", () => {
 	});
 });
 
+/**
+ * Claude Code subagents that wait on their own background jobs, replayed in
+ * the order Claude Code 2.1.332 fired its hooks (SPEC.md §10.8): a row stays
+ * working until its subagent is really done, and never stays working forever.
+ */
+describe("subagents waiting on background jobs", () => {
+	/** A launch as Claude Code sends it: the call goes to the background unasked. */
+	function launch(b: CodingAgentBoard, id: string, agent: string, at: number): void {
+		b.subagent(start(id, at));
+		b.subagent(post("subagent_resume", at + 1, { agent_id: agent }));
+		b.subagent(
+			post("post_tool_use", at + 2, {
+				tool_use_id: id,
+				agent_id: agent,
+				run_in_background: true,
+			}),
+		);
+	}
+	const job = (agent: string, task: string, at: number) =>
+		post("background_started", at, { agent_id: agent, task_id: task });
+	const subagentStop = (agent: string, at: number, running: string[]) =>
+		post("subagent_stop", at, { agent_id: agent, running_tasks: running });
+	const stop = (at: number, running: string[]) =>
+		post("stop", at, { running_tasks: running });
+
+	test("the measured run: A, B, C and D each stay working until really done", () => {
+		const b = board();
+		const timeline: string[][] = [];
+		const step = (p: CodingAgentSubagentPost) => {
+			b.subagent(p);
+			timeline.push(states(b));
+		};
+		step(post("user_prompt_submit", 100));
+		launch(b, "toolu_A", "aA", 110);
+		launch(b, "toolu_B", "aB", 120);
+		launch(b, "toolu_C", "aC", 130);
+		launch(b, "toolu_D", "aD", 140);
+		step(stop(150, ["aA", "aB", "aC", "aD"]));
+		// A and D background a sleep each; C starts a foreground child.
+		step(job("aA", "b6ujp3xql", 160));
+		step(job("aD", "bp3w76iti", 161));
+		step(
+			start("toolu_N", 170, {
+				description: "Run 15-second sleep",
+				parent_agent_id: "aC",
+			}),
+		);
+		step(post("subagent_resume", 171, { agent_id: "aN" }));
+		// D hands back while its job runs, then A pauses to wait on its job.
+		step(subagentStop("aD", 180, ["aA", "aB", "aC", "aD", "b6ujp3xql", "bp3w76iti"]));
+		step(post("user_prompt_submit", 181));
+		step(subagentStop("aA", 190, ["aA", "aB", "aC", "b6ujp3xql", "bp3w76iti"]));
+		step(stop(191, ["aB", "aC", "b6ujp3xql", "bp3w76iti"]));
+		step(post("user_prompt_submit", 192));
+		step(stop(200, ["aB", "aC", "b6ujp3xql", "bp3w76iti"]));
+		step(post("user_prompt_submit", 201));
+		expect(states(b)).toEqual([
+			"toolu_A:working",
+			"toolu_B:working",
+			"toolu_C:working",
+			"toolu_D:working",
+			"toolu_N:working",
+		]);
+		// The child ends before its foreground launch returns.
+		step(subagentStop("aN", 210, ["aB", "aC", "b6ujp3xql", "bp3w76iti"]));
+		step(post("post_tool_use", 211, { tool_use_id: "toolu_N", agent_id: "aN" }));
+		// A's sleep ends (no hook) and Claude Code resumes A.
+		step(post("subagent_resume", 220, { agent_id: "aA" }));
+		step(subagentStop("aB", 230, ["aA", "aB", "aC", "bp3w76iti"]));
+		step(post("user_prompt_submit", 231));
+		expect(states(b)).toEqual([
+			"toolu_A:working",
+			"toolu_C:working",
+			"toolu_D:working",
+		]);
+		step(subagentStop("aC", 240, ["aA", "aC", "bp3w76iti"]));
+		step(subagentStop("aA", 250, ["aA", "bp3w76iti"]));
+		expect(states(b)).toEqual([
+			"toolu_A:finished",
+			"toolu_C:finished",
+			"toolu_D:working",
+		]);
+		step(stop(260, ["bp3w76iti"]));
+		step(post("user_prompt_submit", 261));
+		expect(states(b)).toEqual(["toolu_D:working"]);
+		// D's sleep ends; Claude Code resumes D, which then stops for good.
+		step(post("subagent_resume", 270, { agent_id: "aD" }));
+		step(stop(271, ["aD"]));
+		expect(states(b)).toEqual(["toolu_D:working"]);
+		step(subagentStop("aD", 280, ["aD"]));
+		expect(states(b)).toEqual(["toolu_D:finished"]);
+		step(post("user_prompt_submit", 281));
+		step(stop(290, []));
+		expect(states(b)).toEqual([]);
+		// From its launch to its last stop, A was always shown working.
+		const aFinishedAt = timeline.findIndex((row) => row.includes("toolu_A:finished"));
+		const beforeLastStop = timeline.slice(1, aFinishedAt);
+		expect(beforeLastStop.length).toBeGreaterThan(10);
+		expect(beforeLastStop.every((row) => row.includes("toolu_A:working"))).toBe(true);
+	});
+
+	test("A: a subagent that waits on its backgrounded sleep stays working past a prompt", () => {
+		const b = board();
+		launch(b, "toolu_A", "aA", 10);
+		b.subagent(job("aA", "b6ujp3xql", 20));
+		b.subagent(subagentStop("aA", 30, ["aA", "b6ujp3xql"]));
+		b.subagent(stop(31, ["b6ujp3xql"]));
+		b.subagent(post("user_prompt_submit", 32));
+		expect(states(b)).toEqual(["toolu_A:working"]);
+		b.subagent(post("subagent_resume", 40, { agent_id: "aA" }));
+		b.subagent(subagentStop("aA", 50, ["aA"]));
+		expect(states(b)).toEqual(["toolu_A:finished"]);
+	});
+
+	test("B: a subagent with a foreground sleep finishes at its one stop", () => {
+		const b = board();
+		launch(b, "toolu_B", "aB", 10);
+		b.subagent(subagentStop("aB", 30, ["aB", "aOther"]));
+		expect(states(b)).toEqual(["toolu_B:finished"]);
+	});
+
+	test("C: a subagent with a foreground child finishes after the child", () => {
+		const b = board();
+		launch(b, "toolu_C", "aC", 10);
+		b.subagent(start("toolu_N", 20, { parent_agent_id: "aC" }));
+		// The main session's turn ends while C still waits on its child.
+		b.subagent(stop(25, ["aC"]));
+		b.subagent(post("user_prompt_submit", 26));
+		expect(states(b)).toEqual(["toolu_C:working", "toolu_N:working"]);
+		b.subagent(subagentStop("aN", 30, ["aC"]));
+		b.subagent(post("post_tool_use", 31, { tool_use_id: "toolu_N", agent_id: "aN" }));
+		expect(states(b)).toEqual(["toolu_C:working", "toolu_N:finished"]);
+		b.subagent(subagentStop("aC", 40, ["aC"]));
+		expect(states(b)).toEqual(["toolu_C:finished", "toolu_N:finished"]);
+	});
+
+	test("a Stop finishes a child whose parent it no longer lists, so the child cannot stick", () => {
+		const b = board();
+		b.subagent(start("toolu_N", 20, { parent_agent_id: "aC" }));
+		b.subagent(stop(30, []));
+		expect(states(b)).toEqual(["toolu_N:finished"]);
+	});
+
+	test("a background child counts as its parent's job", () => {
+		const b = board();
+		launch(b, "toolu_C", "aC", 10);
+		launch(b, "toolu_N", "aN", 20);
+		b.subagent(job("aC", "aN", 23));
+		b.subagent(subagentStop("aC", 30, ["aC", "aN"]));
+		expect(states(b)).toEqual(["toolu_C:working", "toolu_N:working"]);
+		b.subagent(subagentStop("aN", 40, ["aN"]));
+		b.subagent(stop(50, []));
+		expect(states(b)).toEqual(["toolu_C:finished", "toolu_N:finished"]);
+	});
+
+	test("D: a subagent that hands back while its job runs stays working until its last stop", () => {
+		const b = board();
+		launch(b, "toolu_D", "aD", 10);
+		b.subagent(job("aD", "bp3w76iti", 20));
+		b.subagent(subagentStop("aD", 30, ["aD", "bp3w76iti"]));
+		b.subagent(post("user_prompt_submit", 31));
+		b.subagent(stop(40, ["bp3w76iti"]));
+		expect(states(b)).toEqual(["toolu_D:working"]);
+		b.subagent(post("subagent_resume", 50, { agent_id: "aD" }));
+		b.subagent(stop(51, ["aD"]));
+		expect(states(b)).toEqual(["toolu_D:working"]);
+		b.subagent(subagentStop("aD", 60, ["aD"]));
+		expect(states(b)).toEqual(["toolu_D:finished"]);
+	});
+
+	test("a job killed with no resume finishes its row at the next Stop", () => {
+		const b = board();
+		launch(b, "toolu_K", "aK", 10);
+		b.subagent(job("aK", "bkilled1", 20));
+		b.subagent(subagentStop("aK", 30, ["aK", "bkilled1"]));
+		expect(states(b)).toEqual(["toolu_K:working"]);
+		// TaskStop ends the job; no hook fires and the subagent never resumes.
+		b.subagent(stop(40, []));
+		expect(states(b)).toEqual(["toolu_K:finished"]);
+	});
+
+	test("a Stop that fires before the paused row's last post leaves it alone", () => {
+		const b = board();
+		launch(b, "toolu_K", "aK", 10);
+		b.subagent(job("aK", "bjob1", 20));
+		b.subagent(subagentStop("aK", 30, ["aK", "bjob1"]));
+		b.subagent(stop(25, []));
+		expect(states(b)).toEqual(["toolu_K:working"]);
+	});
+
+	test("a resume after the Stop that finished a paused row brings the row back", () => {
+		const b = board();
+		launch(b, "toolu_A", "aA", 10);
+		b.subagent(job("aA", "bjob1", 20));
+		b.subagent(subagentStop("aA", 30, ["aA", "bjob1"]));
+		// The job ends and a Stop fires just before Claude Code resumes A.
+		b.subagent(stop(40, []));
+		b.subagent(post("user_prompt_submit", 41));
+		expect(states(b)).toEqual([]);
+		b.subagent(post("subagent_resume", 42, { agent_id: "aA" }));
+		expect(rows(b)).toEqual([
+			expect.objectContaining({
+				id: "toolu_A",
+				description: "Task toolu_A",
+				state: "working",
+			}),
+		]);
+		b.subagent(subagentStop("aA", 50, ["aA"]));
+		expect(states(b)).toEqual(["toolu_A:finished"]);
+	});
+
+	test("a resume that fired before the last stop cannot reopen the row", () => {
+		const b = board();
+		launch(b, "toolu_A", "aA", 10);
+		b.subagent(subagentStop("aA", 50, ["aA"]));
+		b.subagent(post("subagent_resume", 40, { agent_id: "aA" }));
+		expect(states(b)).toEqual(["toolu_A:finished"]);
+	});
+
+	test("a resume for an agent no row names adds no row", () => {
+		const b = board();
+		b.subagent(post("subagent_resume", 10, { agent_id: "aX" }));
+		expect(states(b)).toEqual([]);
+	});
+
+	test("a job started after a resume keeps the row working at the next stop", () => {
+		const b = board();
+		launch(b, "toolu_A", "aA", 10);
+		b.subagent(job("aA", "bjob1", 20));
+		b.subagent(subagentStop("aA", 30, ["aA", "bjob1"]));
+		b.subagent(post("subagent_resume", 40, { agent_id: "aA" }));
+		b.subagent(job("aA", "bjob2", 41));
+		b.subagent(subagentStop("aA", 50, ["aA", "bjob2"]));
+		expect(states(b)).toEqual(["toolu_A:working"]);
+		b.subagent(stop(60, []));
+		expect(states(b)).toEqual(["toolu_A:finished"]);
+	});
+
+	test("without running jobs, from an older Claude Code, a stop finishes as before", () => {
+		const b = board();
+		launch(b, "toolu_A", "aA", 10);
+		b.subagent(job("aA", "bjob1", 20));
+		b.subagent(post("subagent_stop", 30, { agent_id: "aA" }));
+		expect(states(b)).toEqual(["toolu_A:finished"]);
+		b.subagent(post("user_prompt_submit", 31));
+		launch(b, "toolu_B", "aB", 40);
+		b.subagent(job("aB", "bjob2", 50));
+		b.subagent(subagentStop("aB", 60, ["bjob2"]));
+		// A Stop with no running jobs cannot judge the paused row.
+		b.subagent(post("stop", 70));
+		expect(states(b)).toEqual(["toolu_B:working"]);
+	});
+
+	test("a stop that arrives before the launch still waits on the subagent's job", () => {
+		const b = board();
+		b.subagent(start("toolu_A", 10));
+		b.subagent(job("aA", "bjob1", 20));
+		b.subagent(subagentStop("aA", 30, ["bjob1"]));
+		b.subagent(
+			post("post_tool_use", 12, {
+				tool_use_id: "toolu_A",
+				agent_id: "aA",
+				run_in_background: true,
+			}),
+		);
+		expect(states(b)).toEqual(["toolu_A:working"]);
+	});
+
+	test("SessionEnd's clear removes a paused row", () => {
+		const b = board();
+		launch(b, "toolu_A", "aA", 10);
+		b.subagent(job("aA", "bjob1", 20));
+		b.subagent(subagentStop("aA", 30, ["bjob1"]));
+		b.clear(ID, 40);
+		b.set(ID, "claude", "working", 50);
+		expect(states(b)).toEqual([]);
+	});
+
+	test("a subagent's remembered jobs stay bounded", () => {
+		const b = board();
+		launch(b, "toolu_A", "aA", 10);
+		for (let i = 0; i < 200; i++) b.subagent(job("aA", `bjob${i}`, 20 + i));
+		// The oldest job ids are forgotten, so only a recent one keeps the row working.
+		b.subagent(subagentStop("aA", 300, ["bjob0"]));
+		expect(states(b)).toEqual(["toolu_A:finished"]);
+	});
+});
+
 describe("POST /coding-agent-subagent", () => {
 	function receiver() {
 		const b = board();
@@ -345,12 +653,24 @@ describe("POST /coding-agent-subagent", () => {
 		expect(rows(b)).toEqual([]);
 	});
 
-	test("a body over the signal limit is refused with 413", async () => {
+	test("a stop listing 64 running jobs of the longest id fits; a bigger body is refused with 413", async () => {
 		const { app } = receiver();
+		const full = await app.inject({
+			method: "POST",
+			url: CODING_AGENT_SUBAGENT_PATH,
+			payload: {
+				terminal: ID,
+				event: "subagent_stop",
+				at,
+				agent_id: "a".repeat(128),
+				running_tasks: Array.from({ length: 64 }, (_, i) => `${i}`.padStart(128, "b")),
+			},
+		});
+		expect(full.statusCode).toBe(204);
 		const response = await app.inject({
 			method: "POST",
 			url: CODING_AGENT_SUBAGENT_PATH,
-			payload: { terminal: ID, event: "stop", at, pad: "x".repeat(8 * 1024) },
+			payload: { terminal: ID, event: "stop", at, pad: "x".repeat(16 * 1024) },
 		});
 		expect(response.statusCode).toBe(413);
 	});

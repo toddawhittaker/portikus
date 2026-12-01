@@ -510,6 +510,8 @@ describe("the shipped managed settings", () => {
 				`PostToolUse Agent|Task ${subagent} post_tool_use`,
 				`PostToolUseFailure Agent|Task ${subagent} post_tool_use_failure`,
 				`SubagentStop * ${subagent} subagent_stop`,
+				`SubagentStart * ${subagent} subagent_resume`,
+				`PostToolUse Bash|Monitor|Agent|Task ${subagent} background_started`,
 				`UserPromptSubmit * ${subagent} user_prompt_submit`,
 				`Stop * ${subagent} stop`,
 				`PreToolUse AskUserQuestion ${question}`,

@@ -359,6 +359,25 @@ test("the subagent hook leaves out a missing or wrong-typed field and keeps the 
 	});
 });
 
+test("an Agent call Claude Code launched in the background unasked is sent as a background call", async () => {
+	// Claude Code runs Agent calls in the background by default, with no flag in the input.
+	const input = JSON.stringify({
+		tool_use_id: "toolu_01ABC",
+		tool_input: { description: "Idle", prompt: "secret prompt" },
+		tool_response: { isAsync: true, status: "async_launched", agentId: "agent-7" },
+	});
+	await run(SUBAGENT_SCRIPT, ["post_tool_use"], input, subagentEnv());
+	const { at: _at, ...rest } = parsedBody();
+	expect(rest).toEqual({
+		terminal: TERMINAL_ID,
+		event: "post_tool_use",
+		tool_use_id: "toolu_01ABC",
+		description: "Idle",
+		run_in_background: true,
+		agent_id: "agent-7",
+	});
+});
+
 test("SubagentStop sends only the agent id", async () => {
 	const input = JSON.stringify({
 		agent_id: "agent-7",
@@ -372,6 +391,180 @@ test("SubagentStop sends only the agent id", async () => {
 		terminal: TERMINAL_ID,
 		event: "subagent_stop",
 		agent_id: "agent-7",
+	});
+});
+
+/** A session's background jobs as Claude Code lists them in a stop: descriptions and commands must never travel. */
+const BACKGROUND_TASKS = [
+	{
+		id: "aeeb9b0c0597e0e32",
+		type: "subagent",
+		status: "running",
+		description: "secret task",
+	},
+	{
+		id: "b6ujp3xql",
+		type: "shell",
+		status: "running",
+		description: "secret sleep",
+		command: "python3 -c 'secret'",
+	},
+	{ id: "bpending1", type: "shell", status: "pending", command: "secret" },
+	{ id: "bdone0001", type: "shell", status: "completed", command: "secret" },
+	{ id: "has space", type: "shell", status: "running" },
+	{ id: 7, type: "shell", status: "running" },
+];
+
+test("SubagentStop from Claude Code adds only the ids of running or pending jobs", async () => {
+	const input = JSON.stringify({
+		agent_id: "a1d14ea27821b581c",
+		agent_type: "general-purpose",
+		last_assistant_message: "secret reply",
+		agent_transcript_path: "/home/student/.claude/secret.jsonl",
+		background_tasks: BACKGROUND_TASKS,
+		session_crons: [{ prompt: "secret" }],
+	});
+	await run(SUBAGENT_SCRIPT, ["subagent_stop"], input, subagentEnv());
+	const { at: _at, ...rest } = parsedBody();
+	expect(rest).toEqual({
+		terminal: TERMINAL_ID,
+		event: "subagent_stop",
+		agent_id: "a1d14ea27821b581c",
+		running_tasks: ["aeeb9b0c0597e0e32", "b6ujp3xql", "bpending1"],
+	});
+	expect(received[0]?.body).not.toContain("secret");
+	expect(received[0]?.body).not.toContain("python3");
+});
+
+test("Stop sends only the running job ids, at most 64 of at most 128 characters", async () => {
+	const many = Array.from({ length: 80 }, (_, i) => ({
+		id: `b${i}`,
+		status: "running",
+		description: "secret",
+	}));
+	const input = JSON.stringify({
+		last_assistant_message: "secret reply",
+		background_tasks: [{ id: "a".repeat(129), status: "running" }, ...many],
+	});
+	await run(SUBAGENT_SCRIPT, ["stop"], input, subagentEnv());
+	const { at: _at, ...rest } = parsedBody();
+	expect(rest).toEqual({
+		terminal: TERMINAL_ID,
+		event: "stop",
+		running_tasks: many.slice(0, 64).map((task) => task.id),
+	});
+	expect(received[0]?.body).not.toContain("secret");
+});
+
+test("a background Bash job inside a subagent sends only the subagent's id and the job's id", async () => {
+	const input = JSON.stringify({
+		agent_id: "aeeb9b0c0597e0e32",
+		agent_type: "general-purpose",
+		tool_name: "Bash",
+		tool_use_id: "toolu_01cSySKL",
+		tool_input: {
+			command: "python3 -c 'secret'",
+			description: "secret sleep",
+			run_in_background: true,
+		},
+		tool_response: { stdout: "secret out", backgroundTaskId: "b6ujp3xql" },
+	});
+	await run(SUBAGENT_SCRIPT, ["background_started"], input, subagentEnv());
+	const { at: _at, ...rest } = parsedBody();
+	expect(rest).toEqual({
+		terminal: TERMINAL_ID,
+		event: "background_started",
+		agent_id: "aeeb9b0c0597e0e32",
+		task_id: "b6ujp3xql",
+	});
+	expect(received[0]?.body).not.toContain("secret");
+});
+
+test("a Monitor inside a subagent sends its task id as the subagent's job", async () => {
+	const input = JSON.stringify({
+		agent_id: "a91f9c8e2c81305f2",
+		tool_name: "Monitor",
+		tool_input: { command: "secret; echo tick", description: "secret watch" },
+		tool_response: { persistent: false, taskId: "bt5azu7eq", timeoutMs: 120000 },
+	});
+	await run(SUBAGENT_SCRIPT, ["background_started"], input, subagentEnv());
+	const { at: _at, ...rest } = parsedBody();
+	expect(rest).toEqual({
+		terminal: TERMINAL_ID,
+		event: "background_started",
+		agent_id: "a91f9c8e2c81305f2",
+		task_id: "bt5azu7eq",
+	});
+	expect(received[0]?.body).not.toContain("secret");
+});
+
+test("a background Agent call inside a subagent sends the child as the caller's job", async () => {
+	const input = JSON.stringify({
+		agent_id: "ae74feb3ea5af3743",
+		tool_name: "Agent",
+		tool_input: { description: "secret", prompt: "secret prompt" },
+		tool_response: { isAsync: true, agentId: "aa5c4bd14a10d561e", content: "secret" },
+	});
+	await run(SUBAGENT_SCRIPT, ["background_started"], input, subagentEnv());
+	const { at: _at, ...rest } = parsedBody();
+	expect(rest).toEqual({
+		terminal: TERMINAL_ID,
+		event: "background_started",
+		agent_id: "ae74feb3ea5af3743",
+		task_id: "aa5c4bd14a10d561e",
+	});
+});
+
+test.each([
+	["a foreground Bash call", { agent_id: "a1", tool_response: { stdout: "secret" } }],
+	["a foreground Agent call", { agent_id: "a1", tool_response: { agentId: "a2" } }],
+	["a call in the main session", { tool_response: { backgroundTaskId: "b1" } }],
+	[
+		"a job id outside the pattern",
+		{ agent_id: "a1", tool_response: { backgroundTaskId: "b 1" } },
+	],
+	["a reply that is not an object", { agent_id: "a1", tool_response: "secret" }],
+])("%s sends no background start", async (_name, input) => {
+	const { code } = await run(
+		SUBAGENT_SCRIPT,
+		["background_started"],
+		JSON.stringify(input),
+		subagentEnv(),
+	);
+	expect(code).toBe(0);
+	expect(received).toHaveLength(0);
+});
+
+test("an Agent call inside a subagent also names the subagent that made it", async () => {
+	const input = JSON.stringify({
+		agent_id: "ae74feb3ea5af3743",
+		tool_use_id: "toolu_01KtQwA3",
+		tool_input: { description: "Run 15-second sleep", prompt: "secret prompt" },
+	});
+	await run(SUBAGENT_SCRIPT, ["pre_tool_use"], input, subagentEnv());
+	const { at: _at, ...rest } = parsedBody();
+	expect(rest).toEqual({
+		terminal: TERMINAL_ID,
+		event: "pre_tool_use",
+		tool_use_id: "toolu_01KtQwA3",
+		description: "Run 15-second sleep",
+		parent_agent_id: "ae74feb3ea5af3743",
+	});
+});
+
+test("Claude Code's SubagentStart is sent as a resume with only the agent id", async () => {
+	const input = JSON.stringify({
+		agent_id: "aeeb9b0c0597e0e32",
+		agent_type: "general-purpose",
+		prompt_id: "secret",
+		transcript_path: "/home/student/.claude/secret.jsonl",
+	});
+	await run(SUBAGENT_SCRIPT, ["subagent_resume"], input, subagentEnv());
+	const { at: _at, ...rest } = parsedBody();
+	expect(rest).toEqual({
+		terminal: TERMINAL_ID,
+		event: "subagent_resume",
+		agent_id: "aeeb9b0c0597e0e32",
 	});
 });
 
