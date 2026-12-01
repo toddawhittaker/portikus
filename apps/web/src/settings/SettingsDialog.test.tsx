@@ -6,6 +6,7 @@ import { EDITOR_SETTINGS_DEFAULTS } from "@portikus/contracts";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
+import { installFakeSpeech, removeFakeSpeech } from "../chat/speechTesting.js";
 import { json, renderWithQuery, stubFetch, USER } from "../test-utils.js";
 import { SettingsDialog } from "./SettingsDialog.js";
 import { SETTINGS_SECTIONS } from "./sections.js";
@@ -68,6 +69,8 @@ test("it shows the settings the server holds", async () => {
 		screenReaderMode: false,
 		agentNotifications: "ask",
 		editorScheme: "portikus",
+		readAloudVolume: 100,
+		readAloudRate: 1,
 	});
 	renderWithQuery(<SettingsDialog onClose={() => {}} />);
 
@@ -359,6 +362,8 @@ test("the stored terminal theme is shown and a switch saves it", async () => {
 		screenReaderMode: false,
 		agentNotifications: "ask",
 		editorScheme: "portikus",
+		readAloudVolume: 100,
+		readAloudRate: 1,
 	});
 	renderWithQuery(<SettingsDialog onClose={() => {}} />);
 	const terminal = () => screen.getByRole("region", { name: "Terminal" });
@@ -415,6 +420,8 @@ test("the stored timezone is shown", async () => {
 		screenReaderMode: false,
 		agentNotifications: "ask",
 		editorScheme: "portikus",
+		readAloudVolume: 100,
+		readAloudRate: 1,
 	});
 	renderWithQuery(<SettingsDialog onClose={() => {}} />);
 	await waitFor(() =>
@@ -606,6 +613,104 @@ test("screen reader mode shows what is stored and is saved when turned on", asyn
 
 	await waitFor(() => expect(writes).toHaveLength(1));
 	expect(writes[0]?.body).toEqual({ screenReaderMode: true });
+});
+
+/** Read aloud has its own volume and speed, saved when the slider is let go. */
+test("the read-aloud sliders show the saved levels and save one change per release", async () => {
+	const writes = stubSettings({
+		...EDITOR_SETTINGS_DEFAULTS,
+		readAloudVolume: 40,
+		readAloudRate: 1.5,
+	});
+	renderWithQuery(<SettingsDialog onClose={() => {}} />);
+	const region = await screen.findByRole("region", { name: "Accessibility" });
+	const volume = within(region).getByRole("slider", {
+		name: "Read-aloud volume",
+	}) as HTMLInputElement;
+	const speed = within(region).getByRole("slider", {
+		name: "Read-aloud speed",
+	}) as HTMLInputElement;
+	await waitFor(() => expect(volume.value).toBe("40"));
+	expect(speed.value).toBe("1.5");
+	expect(volume.getAttribute("aria-valuetext")).toBe("40%");
+	expect(speed.getAttribute("aria-valuetext")).toBe("1.5 times normal speed");
+	expect(within(region).getByText("40%")).toBeTruthy();
+	expect(within(region).getByText("1.5x")).toBeTruthy();
+	expect(volume.min).toBe("0");
+	expect(volume.max).toBe("100");
+	expect(speed.min).toBe("0.5");
+	expect(speed.max).toBe("2");
+	expect(speed.step).toBe("0.25");
+
+	fireEvent.change(volume, { target: { value: "70" } });
+	fireEvent.change(speed, { target: { value: "0.75" } });
+
+	await waitFor(() => expect(writes).toHaveLength(2));
+	expect(writes[0]?.body).toEqual({ readAloudVolume: 70 });
+	expect(writes[1]?.body).toEqual({ readAloudRate: 0.75 });
+	expect(within(region).getByText("70%")).toBeTruthy();
+	expect(within(region).getByText("0.75x")).toBeTruthy();
+});
+
+test("the read-aloud volume follows a drag but is saved only on release", async () => {
+	const writes = stubSettings();
+	renderWithQuery(<SettingsDialog onClose={() => {}} />);
+	const volume = (await screen.findByRole("slider", {
+		name: "Read-aloud volume",
+	})) as HTMLInputElement;
+
+	// The browser's own input event fires while dragging; "change" fires on release.
+	fireEvent.input(volume, { target: { value: "20" } });
+	expect(screen.getByText("20%")).toBeTruthy();
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	expect(writes).toHaveLength(0);
+
+	volume.dispatchEvent(new Event("change", { bubbles: true }));
+	await waitFor(() => expect(writes).toHaveLength(1));
+	expect(writes[0]?.body).toEqual({ readAloudVolume: 20 });
+});
+
+test("the read-aloud Test button speaks a sample at the chosen levels", async () => {
+	const synth = installFakeSpeech();
+	try {
+		stubSettings({
+			...EDITOR_SETTINGS_DEFAULTS,
+			readAloudVolume: 30,
+			readAloudRate: 1.25,
+		});
+		renderWithQuery(<SettingsDialog onClose={() => {}} />);
+		const test = await screen.findByRole("button", { name: "Test read aloud" });
+		await waitFor(() =>
+			expect(
+				(screen.getByRole("slider", { name: "Read-aloud volume" }) as HTMLInputElement)
+					.value,
+			).toBe("30"),
+		);
+		fireEvent.click(test);
+		expect(synth.spoken).toHaveLength(1);
+		expect(synth.spoken[0]).toMatchObject({ volume: 0.3, rate: 1.25 });
+	} finally {
+		removeFakeSpeech();
+	}
+});
+
+test("without speech support the sliders stay and the Test button is not drawn", async () => {
+	stubSettings();
+	renderWithQuery(<SettingsDialog onClose={() => {}} />);
+	await screen.findByRole("slider", { name: "Read-aloud speed" });
+	expect(screen.queryByRole("button", { name: "Test read aloud" })).toBeNull();
+});
+
+test("searching for tts finds both read-aloud sliders", async () => {
+	stubSettings();
+	renderWithQuery(<SettingsDialog onClose={() => {}} />);
+	await screen.findByRole("region", { name: "Accessibility" });
+	fireEvent.change(screen.getByLabelText("Search"), {
+		target: { value: "text to speech" },
+	});
+	const nav = within(screen.getByRole("navigation"));
+	expect(nav.getByRole("button", { name: "Read-aloud volume" })).toBeTruthy();
+	expect(nav.getByRole("button", { name: "Read-aloud speed" })).toBeTruthy();
 });
 
 /** The switch is named for what "on" means, whatever it shows. */

@@ -172,17 +172,19 @@ describe("the subagent hook post", () => {
 	const ok = (change?: object) =>
 		CodingAgentSubagentPost.safeParse(post(change)).success;
 
-	test("takes each of the seven events", () => {
+	test("takes each of the nine events", () => {
 		for (const event of [
 			"pre_tool_use",
 			"post_tool_use",
 			"post_tool_use_failure",
 			"subagent_start",
+			"subagent_resume",
 			"subagent_stop",
+			"background_started",
 			"user_prompt_submit",
 			"stop",
 		]) {
-			expect(ok({ event, agent_id: "agent-1" })).toBe(true);
+			expect(ok({ event, agent_id: "agent-1", task_id: "b6ujp3xql" })).toBe(true);
 		}
 		expect(ok({ event: "notification" })).toBe(false);
 	});
@@ -220,6 +222,48 @@ describe("the subagent hook post", () => {
 		expect(ok({ at: 1.5 })).toBe(false);
 		expect(ok({ subagent_type: "" })).toBe(false);
 		expect(ok({ prompt: "secret" })).toBe(false);
+	});
+
+	test("a background start names the subagent and a job id that fits the id pattern", () => {
+		const started = (change: object = {}) =>
+			ok({
+				event: "background_started",
+				tool_use_id: undefined,
+				agent_id: "aeeb9b0c0597e0e32",
+				task_id: "b6ujp3xql",
+				...change,
+			});
+		expect(started()).toBe(true);
+		expect(started({ task_id: "a".repeat(128) })).toBe(true);
+		expect(started({ task_id: undefined })).toBe(false);
+		expect(started({ agent_id: undefined })).toBe(false);
+		expect(started({ task_id: "a".repeat(129) })).toBe(false);
+		expect(started({ task_id: "sleep 20; rm" })).toBe(false);
+		expect(started({ command: "sleep 20" })).toBe(false);
+	});
+
+	test("an Agent call may name the subagent that made it by a safe id", () => {
+		expect(ok({ parent_agent_id: "ae74feb3ea5af3743" })).toBe(true);
+		expect(ok({ parent_agent_id: "a b" })).toBe(false);
+		expect(ok({ parent_agent_id: "a".repeat(129) })).toBe(false);
+	});
+
+	test("a stop's running jobs are at most 64 ids, never a description or command", () => {
+		const stop = (running_tasks: unknown) =>
+			ok({
+				event: "subagent_stop",
+				tool_use_id: undefined,
+				agent_id: "a1",
+				running_tasks,
+			});
+		expect(stop([])).toBe(true);
+		expect(stop(Array.from({ length: 64 }, (_, i) => `b${i}`))).toBe(true);
+		expect(stop(Array.from({ length: 65 }, (_, i) => `b${i}`))).toBe(false);
+		expect(stop(["a".repeat(128)])).toBe(true);
+		expect(stop(["a".repeat(129)])).toBe(false);
+		expect(stop(["sleep 20"])).toBe(false);
+		expect(stop([{ id: "b1", description: "Sleep" }])).toBe(false);
+		expect(stop("b1")).toBe(false);
 	});
 
 	test("refuses what a Codex subagent hook carries beyond the type and id", () => {

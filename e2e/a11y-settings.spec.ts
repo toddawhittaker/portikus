@@ -356,3 +356,68 @@ test("a failed save is announced as an alert", async ({ page, context }) => {
 	// The box goes back to what the server still holds.
 	await expect(wrap).toBeChecked();
 });
+
+test("read-aloud volume and speed save from Settings and persist across a reload", async ({
+	page,
+	context,
+}) => {
+	await createStudent(context);
+	await page.goto("/");
+	await expect(page.getByTestId("app-header")).toBeVisible({ timeout: 15_000 });
+	let dialog = await openSettings(page);
+	let region = dialog.getByRole("region", { name: "Accessibility" });
+	const volume = region.getByRole("slider", { name: "Read-aloud volume" });
+	const speed = region.getByRole("slider", { name: "Read-aloud speed" });
+	await expect(volume).toHaveValue("100");
+	await expect(speed).toHaveValue("1");
+
+	await volume.fill("40");
+	await speed.fill("1.5");
+	await expect(region.getByText("40%")).toBeVisible();
+	await expect(region.getByText("1.5x")).toBeVisible();
+	await expect(dialog.getByTestId("settings-saved")).toHaveText("Saved");
+
+	await page.reload();
+	dialog = await openSettings(page);
+	region = dialog.getByRole("region", { name: "Accessibility" });
+	await expect(region.getByRole("slider", { name: "Read-aloud volume" })).toHaveValue(
+		"40",
+	);
+	await expect(region.getByRole("slider", { name: "Read-aloud speed" })).toHaveValue(
+		"1.5",
+	);
+	const stored = await page.request.get("/me/settings");
+	expect(await stored.json()).toMatchObject({
+		readAloudVolume: 40,
+		readAloudRate: 1.5,
+	});
+
+	// The server refuses a value outside the ranges.
+	for (const data of [{ readAloudVolume: 101 }, { readAloudRate: 2.25 }]) {
+		const refused = await page.request.put("/me/settings", {
+			data,
+			headers: { origin: WEB_ORIGIN },
+		});
+		expect(refused.status()).toBe(400);
+	}
+});
+
+test("the Settings read-aloud sliders have no axe violations in dark", async ({
+	page,
+	context,
+}) => {
+	await createStudent(context);
+	await page.emulateMedia({ colorScheme: "dark" });
+	await page.goto("/");
+	await expect(page.getByTestId("app-header")).toBeVisible({ timeout: 15_000 });
+	const dialog = await openSettings(page);
+	const region = dialog.getByRole("region", { name: "Accessibility" });
+	await expect(region.getByRole("slider", { name: "Read-aloud volume" })).toBeVisible();
+	await expectNoViolations(page, "[data-testid=dialog-editor-settings]");
+
+	// Both sliders work from the keyboard and say their value.
+	const speed = region.getByRole("slider", { name: "Read-aloud speed" });
+	await speed.focus();
+	await page.keyboard.press("ArrowLeft");
+	await expect(speed).toHaveAttribute("aria-valuetext", "0.75 times normal speed");
+});
