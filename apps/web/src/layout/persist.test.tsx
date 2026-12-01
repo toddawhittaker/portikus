@@ -102,6 +102,37 @@ test("unmounting flushes a pending save", async () => {
 	expect(fetchMock.mock.calls.filter(isPut)).toHaveLength(1);
 });
 
+test("leaving the page sends a pending save with keepalive, so a reload cannot cancel it", async () => {
+	vi.useFakeTimers({ shouldAdvanceTime: true });
+	const fetchMock = stubFetch(noContent);
+	const store = createLayoutStore();
+	render(<Harness store={store} />);
+	await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+
+	act(() => {
+		store.getState().openPreview(3000);
+	});
+	act(() => {
+		vi.advanceTimersByTime(1_100);
+	});
+	// An ordinary save, while the page stays, is a plain request.
+	const first = fetchMock.mock.calls.filter(isPut);
+	expect(first).toHaveLength(1);
+	expect(first[0]?.[1]?.keepalive).toBe(false);
+	await waitFor(() => expect(store.getState().version).toBe(1));
+
+	// The tab is closed and the page reloaded inside the save's wait.
+	act(() => {
+		store.getState().closeTab("preview:3000");
+	});
+	expect(fetchMock.mock.calls.filter(isPut)).toHaveLength(1);
+	window.dispatchEvent(new Event("pagehide"));
+	const puts = fetchMock.mock.calls.filter(isPut);
+	expect(puts).toHaveLength(2);
+	expect(puts[1]?.[1]?.keepalive).toBe(true);
+	expect(JSON.parse(String(puts[1]?.[1]?.body)).tabs).toEqual([]);
+});
+
 test("an active tab change is never saved", async () => {
 	vi.useFakeTimers({ shouldAdvanceTime: true });
 	const fetchMock = stubFetch(noContent);

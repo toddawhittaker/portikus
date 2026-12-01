@@ -163,6 +163,8 @@ function renderArea(
 			Parameters<typeof WorkArea>[0],
 			| "openPath"
 			| "openLine"
+			| "openPreviewPort"
+			| "onPreviewOpenedFromUrl"
 			| "selectTerminalId"
 			| "revealToolId"
 			| "onSelectedFromUrl"
@@ -541,6 +543,21 @@ test("a file the URL asks for opens on a full strip", async () => {
 
 	expect(await screen.findByTestId("tab-file:src/new.ts")).toBeTruthy();
 	expect(screen.queryByText(/Too many tabs are open/)).toBeNull();
+});
+
+test("a preview the URL asks for opens, then the route is told to clear it (SPEC.md §14.6)", async () => {
+	// Left in the URL, the port would reopen the tab on every reload, even
+	// after the student closed it.
+	stubFetch({ layout: { tabs: [] }, terminals: [] });
+	const opened = vi.fn();
+	const { store } = renderArea({
+		openPreviewPort: 3000,
+		onPreviewOpenedFromUrl: opened,
+	});
+
+	await waitFor(() => expect(opened).toHaveBeenCalledTimes(1));
+	expect(store.getState().layout.tabs.map((tab) => tab.id)).toEqual(["preview:3000"]);
+	expect(store.getState().activeTabId).toBe("preview:3000");
 });
 
 test("a saved diff tab loads as the file's own tab", async () => {
