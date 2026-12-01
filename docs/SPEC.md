@@ -998,8 +998,10 @@ tab that holds unsaved edits asks first.
 A file pane has one header line, alone in its tab or in a split. The name, which is the drag handle, is at the start, followed by its parent folder in muted text. The save state and the view buttons come next, then the microphone (§25.10), and the actions menu is at the end. An image, a PDF, or a file that cannot be edited has no view buttons, and it shows itself even when its diff is asked for. The whole bar drags the pane, as a terminal's bar does, except its buttons, fields and menus and the folder path, which a student can select and copy. The editor's zoom buttons are at least 24 px by 24 px however long the name is (§25.8). Added by Epic 40.
 
 When a project has no tabs open, the centre pane says "No terminals open" and
-offers two buttons: "Open a terminal" (primary) and "Start Claude Code". The
-tab strip's "+" button, labelled "New tab", holds the rest (Codex, previews).
+offers three buttons: "Open a terminal" (primary), and "Claude Code" and
+"Codex", which each open that agent's chat tab. The tab strip's "+" button,
+labelled "New tab", holds the rest (the terminal versions of both agents,
+previews).
 
 Added by Epic 58 (ADR 0069): "New tab" offers "Claude Code (GUI)", a chat tab, beside "Claude Code (TUI)", the existing terminal launcher under its new name. The Traditional course profile hides both (section 8.7). Tabs and pane headers read "Claude Code (GUI)" or "Claude Code (TUI)", never "Terminal N", for an agent. The chat view follows new content while the student is at the end and shows "Jump to latest" after they scroll up; a changed effort or permission mode is shown in bold, and the bypass warning has a reserved line so the composer does not jump. An ended chat tab offers "New chat" first, then "Resume chat" (with a note that it reloads the earlier conversation and uses more of the plan), then "New terminal here". "New chat" starts a fresh chat in the ended tab's place and keeps the ended record.
 
@@ -1115,7 +1117,7 @@ Added by Epic 52 (ADR 0066). A course (an LTI course, section 5.2) has a profile
 
 **What Traditional hides.**
 
-- The Claude Code and Codex entries in the tab strip's "New tab" menu, and the "Start Claude Code" button of the empty centre pane (section 8.3), which then offers only "Open a terminal".
+- The Claude Code and Codex entries in the tab strip's "New tab" menu, and the "Claude Code" and "Codex" buttons of the empty centre pane (section 8.3), which then offers only "Open a terminal".
 - The Docker section of the workspace dialog.
 - The system rows of the Running pane and the toggle that shows them.
 
