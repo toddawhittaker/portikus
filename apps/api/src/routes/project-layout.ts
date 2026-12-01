@@ -74,7 +74,12 @@ export function registerProjectLayoutRoutes(
 		const row = await ownedProject(scope.workspaceId, params.pid, reply);
 		if (!row) return;
 		reply.header("etag", layoutEtag(row.layout_version));
-		reply.header("cache-control", "no-store");
+		// The next save names this etag, so nothing in between may rewrite it.
+		// A proxy that compresses the body (Cloudflare does, for a small
+		// response Caddy left alone) turns "2" into W/"2", the client cannot
+		// read the version, and every save is refused (#2272). Files do the same
+		// (file-relay.ts).
+		reply.header("cache-control", "private, no-store, no-transform");
 		if (row.layout === null) return reply.status(204).send();
 		return row.layout;
 	});
