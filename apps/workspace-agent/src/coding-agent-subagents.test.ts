@@ -583,6 +583,44 @@ describe("subagents waiting on background jobs", () => {
 	});
 });
 
+/**
+ * The order Codex 0.172.0 fired the hooks this board hears (SPEC.md §10.8),
+ * in tenths of a second: F ran `sleep 20` in the foreground, W started
+ * `sleep 25` in a background terminal and polled it, and L started `sleep 40`
+ * in a background terminal and replied at once. Codex keeps a subagent's turn
+ * open while it polls its job, so each gets one SubagentStop, at its real
+ * end; no hook fires when L's job ends later, and Codex never resumes L.
+ */
+describe("Codex subagents in the measured order", () => {
+	test("each stays working until its one SubagentStop", () => {
+		const b = board();
+		const timeline: string[][] = [];
+		const step = (p: CodingAgentSubagentPost) => {
+			b.subagent(p);
+			timeline.push(states(b));
+		};
+		step(post("user_prompt_submit", 0));
+		step(post("subagent_start", 25, { agent_id: "cx-F", subagent_type: "default" }));
+		step(post("subagent_start", 38, { agent_id: "cx-W", subagent_type: "default" }));
+		step(post("subagent_start", 39, { agent_id: "cx-L", subagent_type: "default" }));
+		step(post("subagent_stop", 77, { agent_id: "cx-L" }));
+		step(post("subagent_stop", 258, { agent_id: "cx-F" }));
+		step(post("subagent_stop", 311, { agent_id: "cx-W" }));
+		expect(timeline).toEqual([
+			[],
+			["cx-F:working"],
+			["cx-F:working", "cx-W:working"],
+			["cx-F:working", "cx-W:working", "cx-L:working"],
+			["cx-F:working", "cx-W:working", "cx-L:finished"],
+			["cx-F:finished", "cx-W:working", "cx-L:finished"],
+			["cx-F:finished", "cx-W:finished", "cx-L:finished"],
+		]);
+		// The next prompt drops them all; L's job ending sent nothing to bring it back.
+		b.subagent(post("user_prompt_submit", 900));
+		expect(rows(b)).toEqual([]);
+	});
+});
+
 describe("POST /coding-agent-subagent", () => {
 	function receiver() {
 		const b = board();
