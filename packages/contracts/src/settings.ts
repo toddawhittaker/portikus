@@ -305,6 +305,10 @@ export const EditorSettings = z.object({
 	agentNotifications: z.enum(["ask", "on", "off"]),
 	/** The editor's syntax and background colours; light or dark still follows the page. */
 	editorScheme: EditorScheme,
+	/** How loud chat replies are read aloud, as a percentage of the device volume. */
+	readAloudVolume: z.number().int().min(0).max(100),
+	/** How fast chat replies are read aloud; 1 is the voice's normal speed. */
+	readAloudRate: z.number().min(0.5).max(2).multipleOf(0.25),
 });
 export type EditorSettings = z.infer<typeof EditorSettings>;
 
@@ -318,6 +322,8 @@ export const EDITOR_SETTINGS_DEFAULTS: EditorSettings = {
 	screenReaderMode: false,
 	agentNotifications: "ask",
 	editorScheme: "portikus",
+	readAloudVolume: 100,
+	readAloudRate: 1,
 };
 
 /** The smallest and largest pane zoom, as a percentage (SPEC.md §13.1). */

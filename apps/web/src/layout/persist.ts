@@ -51,10 +51,14 @@ async function sendLayout(
 	url: string,
 	layout: ProjectLayout,
 	basedOn: number | null | undefined,
+	keepalive = false,
 ): Promise<number | null> {
 	const response = await fetch(url, {
 		method: "PUT",
 		credentials: "same-origin",
+		// Leaving the page cancels an ordinary request, so a tab closed just
+		// before a reload would come back. keepalive lets the browser finish it.
+		keepalive,
 		headers: {
 			"content-type": "application/json",
 			"if-match": `"${basedOn ?? 0}"`,
@@ -166,12 +170,12 @@ export function useLayoutPersistence(
 		 * Sends the layout and returns the version the server gave it, or null.
 		 * `base` names the version to save over when the store's is out of date.
 		 */
-		async function put(base?: number): Promise<number | null> {
+		async function put(base?: number, keepalive = false): Promise<number | null> {
 			const state = store.getState();
 			const basedOn = base ?? state.version;
 			state.clearDirty();
 			try {
-				const version = await sendLayout(url, state.layout, basedOn);
+				const version = await sendLayout(url, state.layout, basedOn, keepalive);
 				// After a remount the store holds the layout the new mount read, so
 				// this version would mark that tree as current when it is not. Left
 				// alone, the announcement or the next save's 412 loads the server's
@@ -202,7 +206,7 @@ export function useLayoutPersistence(
 			failed(error);
 		}
 
-		function save() {
+		function save(keepalive = false) {
 			timer = undefined;
 			if (!store.getState().dirty) return;
 			// One save at a time, so each names the version the last one made.
@@ -218,7 +222,7 @@ export function useLayoutPersistence(
 				}
 				return;
 			}
-			saving = put().finally(() => {
+			saving = put(undefined, keepalive).finally(() => {
 				saving = null;
 				catchUp();
 			});
@@ -271,14 +275,15 @@ export function useLayoutPersistence(
 			document.addEventListener(name, listener, true);
 		}
 
-		function flush() {
+		function flush(keepalive = false) {
 			if (timer !== undefined) clearTimeout(timer);
 			if (localTimer !== undefined) clearTimeout(localTimer);
 			timer = undefined;
-			save();
+			save(keepalive);
 			saveLocal();
 		}
-		window.addEventListener("pagehide", flush);
+		const onPageHide = () => flush(true);
+		window.addEventListener("pagehide", onPageHide);
 
 		return () => {
 			cancelled = true;
@@ -287,7 +292,7 @@ export function useLayoutPersistence(
 			for (const [name, listener] of pointerEvents) {
 				document.removeEventListener(name, listener, true);
 			}
-			window.removeEventListener("pagehide", flush);
+			window.removeEventListener("pagehide", onPageHide);
 			flush();
 		};
 	}, [workspaceId, projectId, store, toast, queryClient]);

@@ -101,7 +101,7 @@ async function expectTraditional(page: Page) {
 async function expectAgentic(page: Page) {
 	await expect(
 		page.getByText(
-			"Open a terminal or start a coding agent. The + in the tab bar also opens the terminal versions and previews.",
+			"Open a terminal or start a coding agent. The + in the tab bar also opens a terminal version of each agent, and previews.",
 		),
 	).toBeVisible({ timeout: 15_000 });
 	await expect(page.getByTestId("empty-open-claude")).toBeVisible();

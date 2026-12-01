@@ -105,6 +105,16 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
 						label: "Voice input",
 						terms: "microphone dictation speech",
 					},
+					{
+						id: "read-aloud-volume",
+						label: "Read-aloud volume",
+						terms: "speech volume loud quiet text to speech tts",
+					},
+					{
+						id: "read-aloud-speed",
+						label: "Read-aloud speed",
+						terms: "speech rate fast slow text to speech tts",
+					},
 					// A pointer to Help, kept here so search still finds it.
 					{ id: "keyboard-help", label: "Keyboard and screen readers" },
 				],

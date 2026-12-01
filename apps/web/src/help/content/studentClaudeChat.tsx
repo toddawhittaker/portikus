@@ -110,7 +110,10 @@ export const CLAUDE_CHAT_TOPIC: HelpPart["topics"][number] = {
 					makes the voice, and Portikus never receives or keeps the text. Portikus picks
 					a voice on your device when there is one. If your browser has only an online
 					voice for your language, such as Chrome's Google voices, the text of the reply
-					is sent to the browser's maker to be spoken.
+					is sent to the browser's maker to be spoken. Set how loud and how fast it
+					reads in <strong>Settings</strong> under <strong>Accessibility</strong>, with
+					the <strong>Read-aloud volume</strong> and <strong>Read-aloud speed</strong>{" "}
+					sliders.
 				</li>
 				<li>
 					Under the pickers, Portikus always shows how full Claude's memory of this chat

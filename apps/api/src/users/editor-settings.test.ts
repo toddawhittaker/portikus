@@ -19,6 +19,23 @@ test("a stored known scheme is kept", () => {
 	expect(toEditorSettings({ editorScheme: "vscode" }).editorScheme).toBe("vscode");
 });
 
+test("a settings row from before read aloud had levels gets full volume at normal speed", () => {
+	const settings = toEditorSettings({ autoSave: false });
+	expect(settings.readAloudVolume).toBe(100);
+	expect(settings.readAloudRate).toBe(1);
+});
+
+test("stored read-aloud levels are kept, and a bad one falls back on its own", () => {
+	expect(toEditorSettings({ readAloudVolume: 40, readAloudRate: 1.5 })).toMatchObject({
+		readAloudVolume: 40,
+		readAloudRate: 1.5,
+	});
+	expect(toEditorSettings({ readAloudVolume: 400, readAloudRate: 1.5 })).toMatchObject({
+		readAloudVolume: 100,
+		readAloudRate: 1.5,
+	});
+});
+
 test("pane zooms drop malformed stored entries", () => {
 	expect(
 		toPaneZooms({

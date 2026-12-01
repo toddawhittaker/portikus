@@ -21,7 +21,13 @@ import {
 	rememberThemePreference,
 	themeCarriedOver,
 } from "../shell/theme.js";
+import { setSpeechLevels } from "../voice/speak.js";
 import { setEditorScheme } from "./schemes/active.js";
+
+/** Reads aloud at the student's saved volume and speed from now on. */
+function applyReadAloudLevels(settings: MeSettings): void {
+	setSpeechLevels({ volume: settings.readAloudVolume, rate: settings.readAloudRate });
+}
 
 export const editorSettingsKey = ["me", "settings"] as const;
 
@@ -51,6 +57,7 @@ export const meSettingsQuery = queryOptions({
 		}
 		rememberThemePreference(settings.appearance);
 		setEditorScheme(settings.editorScheme);
+		applyReadAloudLevels(settings);
 		seedPaneZooms(settings.paneZooms);
 		return settings;
 	},
@@ -73,6 +80,7 @@ export function useUpdateEditorSettings() {
 		onSuccess: (settings) => {
 			rememberThemePreference(settings.appearance);
 			setEditorScheme(settings.editorScheme);
+			applyReadAloudLevels(settings);
 			client.setQueryData(editorSettingsKey, settings);
 		},
 	});

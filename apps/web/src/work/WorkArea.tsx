@@ -117,6 +117,11 @@ export interface WorkAreaProps {
 	openLine?: number;
 	/** A port the URL asked to preview (SPEC.md §14.6, §14.9). */
 	openPreviewPort?: number;
+	/**
+	 * That preview's tab is open; the route clears the port from the URL, so a
+	 * reload does not reopen a tab the student has since closed.
+	 */
+	onPreviewOpenedFromUrl?: () => void;
 	/** A terminal whose tab the URL asked to select, from the project list (SPEC.md §8.2). */
 	selectTerminalId?: string;
 	/** In that terminal's chat, the tool row to show. */
@@ -139,6 +144,9 @@ export function terminalTabText(
 	return chatTitle ? { label: chatTitle, title: `${label}: ${chatTitle}` } : { label };
 }
 
+/** The empty screen's buttons, so the one pressed can show it is working. */
+type EmptyChoice = "terminal" | "claude" | "codex";
+
 export function WorkArea({
 	workspaceId,
 	projectId,
@@ -146,6 +154,7 @@ export function WorkArea({
 	openPath,
 	openLine,
 	openPreviewPort,
+	onPreviewOpenedFromUrl,
 	selectTerminalId,
 	revealToolId,
 	onSelectedFromUrl,
@@ -160,6 +169,7 @@ export function WorkArea({
 	const loaded = useLayoutPersistence(workspaceId, projectId, store);
 	const terminals = useTerminals(workspaceId, projectId, true);
 	const [closingTabId, setClosingTabId] = useState<string | null>(null);
+	const [emptyCreating, setEmptyCreating] = useState<EmptyChoice | null>(null);
 	// Open when set; `replacing` is a refused preview tab the choice replaces.
 	const [pickingPreview, setPickingPreview] = useState<{
 		replacing: string | null;
@@ -226,9 +236,12 @@ export function WorkArea({
 
 	// A preview the URL named opens once the saved layout is in, for the same
 	// reason a file does.
+	const onPreviewOpenedRef = useRef(onPreviewOpenedFromUrl);
+	onPreviewOpenedRef.current = onPreviewOpenedFromUrl;
 	useEffect(() => {
 		if (!loaded || openPreviewPort === undefined) return;
 		store.getState().openPreview(openPreviewPort);
+		onPreviewOpenedRef.current?.();
 	}, [loaded, openPreviewPort, store]);
 
 	const onSelectedFromUrlRef = useRef(onSelectedFromUrl);
@@ -276,6 +289,20 @@ export function WorkArea({
 
 	async function openTerminalTab() {
 		await createAndPlace(placeFocusedTab);
+	}
+
+	/**
+	 * The empty screen's buttons stay off while their tab is being made, so a
+	 * second press cannot open a second tab; they come back if it fails.
+	 */
+	async function openFromEmpty(which: EmptyChoice, open: () => Promise<void>) {
+		if (emptyCreating) return;
+		setEmptyCreating(which);
+		try {
+			await open();
+		} finally {
+			setEmptyCreating(null);
+		}
 	}
 
 	async function openTab(launch: Launch) {
@@ -592,7 +619,9 @@ export function WorkArea({
 									variant="primary"
 									iconStart="terminal"
 									data-testid="empty-open-terminal"
-									onClick={() => void openTerminalTab()}
+									loading={emptyCreating === "terminal"}
+									disabled={emptyCreating !== null && emptyCreating !== "terminal"}
+									onClick={() => void openFromEmpty("terminal", openTerminalTab)}
 								>
 									Open a terminal
 								</Button>
@@ -602,17 +631,29 @@ export function WorkArea({
 											variant="secondary"
 											iconStart="agent"
 											data-testid="empty-open-claude"
-											onClick={() => void openTab({ kind: "chat", agent: "claude" })}
+											loading={emptyCreating === "claude"}
+											disabled={emptyCreating !== null && emptyCreating !== "claude"}
+											onClick={() =>
+												void openFromEmpty("claude", () =>
+													openTab({ kind: "chat", agent: "claude" }),
+												)
+											}
 										>
-											Claude Code
+											Claude Code <span className="sr-only">chat</span>
 										</Button>
 										<Button
 											variant="secondary"
 											iconStart="agent"
 											data-testid="empty-open-codex"
-											onClick={() => void openTab({ kind: "chat", agent: "codex" })}
+											loading={emptyCreating === "codex"}
+											disabled={emptyCreating !== null && emptyCreating !== "codex"}
+											onClick={() =>
+												void openFromEmpty("codex", () =>
+													openTab({ kind: "chat", agent: "codex" }),
+												)
+											}
 										>
-											Codex
+											Codex <span className="sr-only">chat</span>
 										</Button>
 									</>
 								)}
@@ -621,7 +662,7 @@ export function WorkArea({
 					>
 						{traditional
 							? "Open a terminal. The + in the tab bar also opens previews."
-							: "Open a terminal or start a coding agent. The + in the tab bar also opens the terminal versions and previews."}
+							: "Open a terminal or start a coding agent. The + in the tab bar also opens a terminal version of each agent, and previews."}
 					</EmptyState>
 				) : (
 					layout.tabs.map((tab) => (

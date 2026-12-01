@@ -68,8 +68,20 @@ export class SubagentStreams {
 	private readonly agentIds = new Map<string, string>();
 	/** Agent tool calls whose subagent is running now. */
 	private readonly running = new Map<string, true>();
-	/** Running tasks (jobs and nested subagents) to the subagent task that started each. */
-	private readonly children = new Map<string, string>();
+	/**
+	 * Live background tasks (jobs and nested subagents) to the subagent task
+	 * that started each, or undefined when the main thread did. Ambient tasks
+	 * are left out: they are not activity.
+	 */
+	private live = new Map<string, string | undefined>();
+	/**
+	 * Whether Claude Code has sent its background task set. Until it has, as
+	 * with a CLI that predates it, `live` is kept by pairing each task's start
+	 * with its notification instead.
+	 */
+	private levelSeen = false;
+	/** Subagent tasks that reported completed while a job of theirs ran, to their Agent call. */
+	private readonly deferred = new Map<string, string>();
 	private readonly mappers = new Map<string, ClaudeMessageMapper>();
 	private readonly watches = new Map<Socket, Watch>();
 	/** Agent calls a scan did not find; none is looked for again until a subagent starts. */
@@ -81,6 +93,10 @@ export class SubagentStreams {
 	handle(message: SDKMessage): boolean {
 		if (message.type === "system") {
 			this.taskEvent(message);
+			return false;
+		}
+		if (message.type === "result") {
+			this.settleDeferred();
 			return false;
 		}
 		const parent =
@@ -100,10 +116,20 @@ export class SubagentStreams {
 	}
 
 	private taskEvent(message: Extract<SDKMessage, { type: "system" }>): void {
-		if (message.subtype === "task_started") {
-			if (message.parent_task_id) {
-				remember(this.children, message.task_id, message.parent_task_id);
+		if (message.subtype === "background_tasks_changed") {
+			// The full set, replacing ours: a missed start or notification cannot
+			// leave a task counted as running.
+			this.levelSeen = true;
+			this.live = new Map(
+				message.tasks
+					.filter((task) => !task.ambient)
+					.map((task) => [task.task_id, task.parent_task_id]),
+			);
+		} else if (message.subtype === "task_started") {
+			if (!this.levelSeen && !message.ambient && message.is_backgrounded !== false) {
+				remember(this.live, message.task_id, message.parent_task_id);
 			}
+			this.deferred.delete(message.task_id);
 			const toolUseId = message.tool_use_id;
 			// A resumed subagent starts again under the same call, still running.
 			if (!toolUseId || this.running.has(toolUseId)) return;
@@ -112,19 +138,35 @@ export class SubagentStreams {
 			this.unfound.clear();
 			this.send(toolUseId, { type: "turn.started", at: Date.now() });
 		} else if (message.subtype === "task_notification") {
-			this.children.delete(message.task_id);
+			if (!this.levelSeen) this.live.delete(message.task_id);
 			if (!message.tool_use_id) return;
 			// Claude Code reports a subagent completed when it stops to wait on a
 			// job of its own; it resumes when the job ends (SPEC.md §10.8).
-			if (message.status === "completed" && this.hasRunningChild(message.task_id))
+			if (message.status === "completed" && this.hasLiveChild(message.task_id)) {
+				remember(this.deferred, message.task_id, message.tool_use_id);
 				return;
+			}
+			this.deferred.delete(message.task_id);
 			this.finish(message.tool_use_id, FINISHED_STATUS[message.status]);
 		}
 	}
 
-	private hasRunningChild(taskId: string): boolean {
-		for (const parent of this.children.values()) if (parent === taskId) return true;
+	private hasLiveChild(taskId: string): boolean {
+		for (const parent of this.live.values()) if (parent === taskId) return true;
 		return false;
+	}
+
+	/**
+	 * At the end of a main turn, finish each deferred subagent that is no
+	 * longer waiting on anything, as when its job was stopped and Claude Code
+	 * did not resume it. A later resume starts it again.
+	 */
+	private settleDeferred(): void {
+		for (const [taskId, toolUseId] of [...this.deferred]) {
+			if (this.live.has(taskId) || this.hasLiveChild(taskId)) continue;
+			this.deferred.delete(taskId);
+			this.finish(toolUseId, "done");
+		}
 	}
 
 	private finish(toolUseId: string, status: "done" | "error" | "interrupted"): void {
@@ -205,14 +247,21 @@ export class SubagentStreams {
 		this.unfound.clear();
 		this.agentIds.clear();
 		this.running.clear();
-		this.children.clear();
+		this.forgetTasks();
 		this.mappers.clear();
 	}
 
 	/** Claude Code stopped, and every subagent with it. */
 	ended(): void {
 		for (const toolUseId of [...this.running.keys()]) this.finish(toolUseId, "error");
-		this.children.clear();
+		this.forgetTasks();
+	}
+
+	/** The task set is per Claude Code process, so a new one starts empty. */
+	private forgetTasks(): void {
+		this.live.clear();
+		this.levelSeen = false;
+		this.deferred.clear();
 	}
 
 	/**
