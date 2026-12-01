@@ -5,6 +5,7 @@ import {
 	type CodingAgentSubagent,
 	type CodingAgentSubagentPost,
 	MAX_CODING_AGENT_TERMINALS,
+	MAX_RUNNING_TASKS,
 	MAX_SUBAGENTS_PER_TERMINAL,
 	type TerminalQuestion,
 } from "@portikus/contracts";
@@ -18,6 +19,12 @@ interface SubagentRow {
 	at: number;
 	background: boolean;
 	agentId?: string;
+	/** The subagent that made the call, when one did. */
+	parentAgentId?: string;
+	/** Its subagent stopped while background jobs it started still ran. */
+	paused?: boolean;
+	/** A later Stop finished it while paused, so a resume may bring it back. */
+	endedByBackstop?: boolean;
 }
 
 /**
@@ -30,6 +37,10 @@ interface SubagentRows {
 	seen: Map<string, number>;
 	/** Background stops that arrived before the post naming their agent id. */
 	earlyStops: Map<string, number>;
+	/** The background job ids each subagent started, by agent id. */
+	jobs: Map<string, Set<string>>;
+	/** Rows a Stop finished while paused and a prompt then dropped, by agent id. */
+	retired: Map<string, SubagentRow>;
 }
 
 type Listener = (terminals: AgentCodingAgentStatus[]) => void;
@@ -166,7 +177,9 @@ export class CodingAgentBoard {
 	 * agent id; a failed call removes its row. A Codex subagent starts at its
 	 * SubagentStart and finishes at its SubagentStop. Stop finishes working
 	 * foreground rows and UserPromptSubmit drops finished ones, each only for
-	 * rows whose last post fired earlier.
+	 * rows whose last post fired earlier. A Claude Code subagent that stops
+	 * while a background job it started still runs stays working until a later
+	 * stop no longer lists that job.
 	 */
 	subagent(post: CodingAgentSubagentPost): void {
 		const terminalId = post.terminal;
@@ -193,10 +206,16 @@ export class CodingAgentBoard {
 				return this.subagentFailed(rows, post);
 			case "subagent_start":
 				return this.codexSubagentStarted(rows, post);
+			case "subagent_resume":
+				return this.subagentResumed(rows, post);
 			case "subagent_stop":
 				return this.subagentStopped(rows, post);
-			case "stop":
-				return this.finishForeground(rows, post.at);
+			case "background_started":
+				return this.backgroundStarted(rows, post);
+			case "stop": {
+				const foreground = this.finishForeground(rows, post);
+				return this.finishPaused(rows, post) || foreground;
+			}
 			case "user_prompt_submit":
 				return this.dropFinished(rows, post.at);
 		}
@@ -207,6 +226,8 @@ export class CodingAgentBoard {
 			rows: new Map(),
 			seen: new Map(),
 			earlyStops: new Map(),
+			jobs: new Map(),
+			retired: new Map(),
 		};
 		// Each use moves the terminal to the newest slot, so eviction takes the idle.
 		this.subagents.delete(terminalId);
@@ -233,7 +254,8 @@ export class CodingAgentBoard {
 		const id = post.tool_use_id;
 		// A call id already seen is a repeat or arrived after its own end.
 		if (id === undefined || rows.seen.has(id)) return false;
-		this.addRow(rows, id, post, post.run_in_background === true);
+		const entry = this.addRow(rows, id, post, post.run_in_background === true);
+		if (post.parent_agent_id !== undefined) entry.parentAgentId = post.parent_agent_id;
 		return true;
 	}
 
@@ -263,14 +285,7 @@ export class CodingAgentBoard {
 		background: boolean,
 	): SubagentRow {
 		rememberBounded(rows.seen, id, post.at);
-		while (rows.rows.size >= MAX_SUBAGENTS_PER_TERMINAL) {
-			const finished = [...rows.rows.entries()].find(
-				([, entry]) => entry.row.state === "finished",
-			);
-			const oldest = finished?.[0] ?? rows.rows.keys().next().value;
-			if (oldest === undefined) break;
-			rows.rows.delete(oldest);
-		}
+		makeRoom(rows.rows);
 		const entry: SubagentRow = {
 			row: {
 				id,
@@ -291,6 +306,8 @@ export class CodingAgentBoard {
 		if (id === undefined || !this.newer(rows, id, post.at)) return false;
 		const entry = rows.rows.get(id);
 		if (!entry) return false;
+		// Claude Code may run a call in the background unasked; only its launch says so.
+		if (post.run_in_background === true) entry.background = true;
 		if (!entry.background) return this.finish(entry, post.at);
 		// A background call returns at launch; its SubagentStop ends it.
 		if (post.agent_id === undefined) return false;
@@ -308,22 +325,101 @@ export class CodingAgentBoard {
 	}
 
 	private subagentStopped(rows: SubagentRows, post: CodingAgentSubagentPost): boolean {
-		if (post.agent_id === undefined) return false;
-		const found = [...rows.rows.entries()].find(
-			([, entry]) => entry.agentId === post.agent_id,
-		);
+		const agentId = post.agent_id;
+		if (agentId === undefined) return false;
+		const found = findByAgent(rows, agentId);
+		const waiting = waitsOnJobs(rows, agentId, post.running_tasks);
 		if (!found) {
-			rememberBounded(rows.earlyStops, post.agent_id, post.at);
+			if (!waiting) rememberBounded(rows.earlyStops, agentId, post.at);
 			return false;
 		}
-		return this.newer(rows, found[0], post.at) && this.finish(found[1], post.at);
+		const [id, entry] = found;
+		if (!this.newer(rows, id, post.at)) return false;
+		if (waiting) {
+			entry.paused = true;
+			return false;
+		}
+		return this.finish(entry, post.at);
 	}
 
-	/** Finish working foreground rows whose last post fired before `at`. */
-	private finishForeground(rows: SubagentRows, at: number): boolean {
+	/**
+	 * Claude Code's SubagentStart. The first one fires before the launch names
+	 * the agent, so it finds no row; a later one resumes a known subagent,
+	 * which may start new jobs, so its row is working again.
+	 */
+	private subagentResumed(rows: SubagentRows, post: CodingAgentSubagentPost): boolean {
+		const agentId = post.agent_id;
+		if (agentId === undefined) return false;
+		let found = findByAgent(rows, agentId);
+		const retired = rows.retired.get(agentId);
+		if (!found && retired && post.at > retired.at) {
+			rows.retired.delete(agentId);
+			makeRoom(rows.rows);
+			rows.rows.set(retired.row.id, retired);
+			rememberBounded(rows.seen, retired.row.id, post.at);
+			found = [retired.row.id, retired];
+		} else if (!found || !this.newer(rows, found[0], post.at)) {
+			return false;
+		}
+		const entry = found[1];
+		entry.at = Math.max(entry.at, post.at);
+		entry.paused = false;
+		entry.endedByBackstop = false;
+		if (entry.row.state === "working") return false;
+		entry.row = { ...entry.row, state: "working", since: this.now().toISOString() };
+		return true;
+	}
+
+	/** Remember a job a subagent started; no row changes until its stop. */
+	private backgroundStarted(
+		rows: SubagentRows,
+		post: CodingAgentSubagentPost,
+	): boolean {
+		const { agent_id: agentId, task_id: taskId } = post;
+		if (agentId === undefined || taskId === undefined) return false;
+		const jobs = rows.jobs.get(agentId) ?? new Set<string>();
+		jobs.add(taskId);
+		while (jobs.size > MAX_RUNNING_TASKS) {
+			const oldest = jobs.values().next().value;
+			if (oldest === undefined) break;
+			jobs.delete(oldest);
+		}
+		rememberBounded(rows.jobs, agentId, jobs);
+		return false;
+	}
+
+	/**
+	 * Finish paused rows that fired before this Stop when neither their jobs
+	 * nor the subagent itself still run, so a job that ended with no resume,
+	 * such as one killed by TaskStop, cannot leave a row working forever.
+	 */
+	private finishPaused(rows: SubagentRows, post: CodingAgentSubagentPost): boolean {
+		const running = post.running_tasks;
+		if (running === undefined) return false;
+		let changed = false;
+		for (const [id, entry] of rows.rows) {
+			const agentId = entry.agentId;
+			if (!entry.paused || agentId === undefined || entry.at >= post.at) continue;
+			if (running.includes(agentId) || waitsOnJobs(rows, agentId, running)) continue;
+			entry.paused = false;
+			entry.endedByBackstop = true;
+			if (this.finish(entry, post.at)) changed = true;
+			rememberBounded(rows.seen, id, post.at);
+		}
+		return changed;
+	}
+
+	/**
+	 * Finish working foreground rows whose last post fired before the Stop. A
+	 * call made by a subagent the Stop lists as running is still in progress.
+	 */
+	private finishForeground(rows: SubagentRows, post: CodingAgentSubagentPost): boolean {
+		const { at, running_tasks: running } = post;
 		let changed = false;
 		for (const [id, entry] of rows.rows) {
 			if (entry.background || entry.at >= at) continue;
+			if (entry.parentAgentId !== undefined && running?.includes(entry.parentAgentId))
+				continue;
 			if (this.finish(entry, at)) {
 				rememberBounded(rows.seen, id, at);
 				changed = true;
@@ -338,6 +434,9 @@ export class CodingAgentBoard {
 		for (const [id, entry] of rows.rows) {
 			if (entry.row.state !== "finished" || entry.at >= at) continue;
 			rows.rows.delete(id);
+			if (entry.endedByBackstop && entry.agentId !== undefined) {
+				rememberBounded(rows.retired, entry.agentId, entry, MAX_SUBAGENTS_PER_TERMINAL);
+			}
 			rememberBounded(rows.seen, id, at);
 			changed = true;
 		}
@@ -401,12 +500,58 @@ export class CodingAgentBoard {
 }
 
 /** Set a key as the newest, keeping at most a few rows' worth of history. */
-function rememberBounded(map: Map<string, number>, key: string, at: number): void {
+function rememberBounded<T>(
+	map: Map<string, T>,
+	key: string,
+	value: T,
+	max = 4 * MAX_SUBAGENTS_PER_TERMINAL,
+): void {
 	map.delete(key);
-	map.set(key, at);
-	while (map.size > 4 * MAX_SUBAGENTS_PER_TERMINAL) {
+	map.set(key, value);
+	while (map.size > max) {
 		const oldest = map.keys().next().value;
 		if (oldest === undefined) break;
 		map.delete(oldest);
 	}
+}
+
+/** Free a row's slot, dropping a finished row first, else the oldest. */
+function makeRoom(rows: Map<string, SubagentRow>): void {
+	while (rows.size >= MAX_SUBAGENTS_PER_TERMINAL) {
+		const finished = [...rows.entries()].find(
+			([, entry]) => entry.row.state === "finished",
+		);
+		const oldest = finished?.[0] ?? rows.keys().next().value;
+		if (oldest === undefined) break;
+		rows.delete(oldest);
+	}
+}
+
+function findByAgent(
+	rows: SubagentRows,
+	agentId: string,
+): [string, SubagentRow] | undefined {
+	return [...rows.rows.entries()].find(([, entry]) => entry.agentId === agentId);
+}
+
+/**
+ * True while a job the subagent started is among a stop's running jobs.
+ * Jobs no longer running are forgotten. A stop from a Claude Code that sends
+ * no running jobs waits on nothing.
+ */
+function waitsOnJobs(
+	rows: SubagentRows,
+	agentId: string,
+	running: readonly string[] | undefined,
+): boolean {
+	const jobs = rows.jobs.get(agentId);
+	if (!jobs) return false;
+	if (running !== undefined) {
+		for (const job of jobs) if (!running.includes(job)) jobs.delete(job);
+	}
+	if (running === undefined || jobs.size === 0) {
+		rows.jobs.delete(agentId);
+		return false;
+	}
+	return true;
 }
