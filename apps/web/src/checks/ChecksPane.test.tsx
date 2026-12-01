@@ -303,7 +303,8 @@ test("the output divider is a keyboard-focusable handle and keeps its height", a
 	expect(handle.className).toContain("pk-handle");
 	// Mounting must not replace the height kept for this browser session.
 	expect(sessionStorage.getItem(key)).toBe(saved);
-	expect(document.getElementById("pk-checks-output-panel")?.style.flexGrow).toBe("30");
+	// The separator reports the size of the panel before it, so 70 here is the saved 30 for the output.
+	expect(handle.getAttribute("aria-valuenow")).toBe("70");
 });
 
 test("the Checks heading is for screen readers only and Edit checks stays", async () => {

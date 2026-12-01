@@ -154,13 +154,6 @@
 	opacity: 1;
 }
 
-.theme-form-input:focus-visible,
-.dex-btn:focus-visible,
-.theme-panel a:focus-visible {
-	outline: 2px solid var(--focus);
-	outline-offset: 2px;
-}
-
 .dex-btn {
 	box-sizing: border-box;
 	width: 100%;
@@ -256,6 +249,13 @@
 .theme-link-back a {
 	color: var(--accent-text);
 	text-decoration: underline;
+}
+
+.theme-form-input:focus-visible,
+.dex-btn:focus-visible,
+.theme-panel a:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
 }
 
 .dex-separator {

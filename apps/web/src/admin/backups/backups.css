@@ -8,12 +8,6 @@
 		display: flex;
 		align-items: center;
 	}
-	.pk-backup-sets thead th:nth-child(n + 3) {
-		display: none;
-	}
-	.pk-backup-sets thead th:nth-child(2) {
-		flex: 1;
-	}
 	.pk-backup-sets tbody tr {
 		display: grid;
 		grid-template-columns: 1.5rem max-content minmax(0, 1fr);
@@ -48,6 +42,12 @@
 		font-size: 15px;
 		font-weight: 600;
 		line-height: 22px;
+	}
+	.pk-backup-sets thead th:nth-child(n + 3) {
+		display: none;
+	}
+	.pk-backup-sets thead th:nth-child(2) {
+		flex: 1;
 	}
 	.pk-backup-sets tbody td:nth-child(3) {
 		grid-area: result;

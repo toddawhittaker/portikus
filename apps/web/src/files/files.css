@@ -186,8 +186,8 @@
 .pk-tree-actions {
 	opacity: 0;
 }
-.pk-tree-row:hover .pk-tree-actions,
-.pk-tree-actions:focus-visible {
+.pk-tree-actions:focus-visible,
+.pk-tree-row:hover .pk-tree-actions {
 	opacity: 1;
 }
 .pk-pane-sub[data-drop-over="true"] {
