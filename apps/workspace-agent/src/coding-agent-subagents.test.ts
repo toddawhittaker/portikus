@@ -561,6 +561,30 @@ describe("subagents waiting on background jobs", () => {
 			}),
 		);
 		expect(states(b)).toEqual(["toolu_A:working"]);
+		// The job is killed with no resume: the next Stop that lists neither
+		// the subagent nor its job finishes the row.
+		b.subagent(post("stop", 40, { running_tasks: [] }));
+		expect(states(b)).toEqual(["toolu_A:finished"]);
+	});
+
+	test("an early stop's paused row clears on a resume and waits again on its next stop", () => {
+		const b = board();
+		b.subagent(start("toolu_A", 10));
+		b.subagent(job("aA", "bjob1", 20));
+		b.subagent(subagentStop("aA", 30, ["bjob1"]));
+		b.subagent(
+			post("post_tool_use", 12, {
+				tool_use_id: "toolu_A",
+				agent_id: "aA",
+				run_in_background: true,
+			}),
+		);
+		b.subagent(post("subagent_resume", 40, { agent_id: "aA" }));
+		// The resume clears the pause, so a Stop cannot finish it as stranded.
+		b.subagent(post("stop", 50, { running_tasks: [] }));
+		expect(states(b)).toEqual(["toolu_A:working"]);
+		b.subagent(subagentStop("aA", 60, []));
+		expect(states(b)).toEqual(["toolu_A:finished"]);
 	});
 
 	test("SessionEnd's clear removes a paused row", () => {
