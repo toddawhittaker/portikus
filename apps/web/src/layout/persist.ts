@@ -21,6 +21,9 @@ import { emptyLayout, filePaths } from "./tree.js";
 
 const SAVE_DEBOUNCE_MS = 1_000;
 const LOCAL_SAVE_DEBOUNCE_MS = 300;
+// Browsers refuse a keepalive request once the page's keepalive bodies pass
+// 64 KiB in all, so a bigger layout goes as an ordinary request.
+const KEEPALIVE_MAX_BYTES = 60 * 1024;
 
 function layoutUrl(workspaceId: string, projectId: string): string {
 	return `/workspaces/${workspaceId}/projects/${projectId}/layout`;
@@ -51,15 +54,21 @@ async function sendLayout(
 	url: string,
 	layout: ProjectLayout,
 	basedOn: number | null | undefined,
+	keepalive = false,
 ): Promise<number | null> {
+	const body = JSON.stringify(layout);
 	const response = await fetch(url, {
 		method: "PUT",
 		credentials: "same-origin",
+		// Leaving the page cancels an ordinary request, so a tab closed just
+		// before a reload would come back. keepalive lets the browser finish it.
+		keepalive:
+			keepalive && new TextEncoder().encode(body).length <= KEEPALIVE_MAX_BYTES,
 		headers: {
 			"content-type": "application/json",
 			"if-match": `"${basedOn ?? 0}"`,
 		},
-		body: JSON.stringify(layout),
+		body,
 	});
 	if (!response.ok) throw await toApiError(response);
 	return versionOf(response);
@@ -83,6 +92,8 @@ export function useLayoutPersistence(
 		let cancelled = false;
 		let loaded = false;
 		let saving: Promise<number | null> | null = null;
+		// The version the save in flight was based on.
+		let savingBase: number | null | undefined;
 		// The newest version announced for this project.
 		let announced = -1;
 		const url = layoutUrl(workspaceId, projectId);
@@ -166,12 +177,12 @@ export function useLayoutPersistence(
 		 * Sends the layout and returns the version the server gave it, or null.
 		 * `base` names the version to save over when the store's is out of date.
 		 */
-		async function put(base?: number): Promise<number | null> {
+		async function put(base?: number, keepalive = false): Promise<number | null> {
 			const state = store.getState();
 			const basedOn = base ?? state.version;
 			state.clearDirty();
 			try {
-				const version = await sendLayout(url, state.layout, basedOn);
+				const version = await sendLayout(url, state.layout, basedOn, keepalive);
 				// After a remount the store holds the layout the new mount read, so
 				// this version would mark that tree as current when it is not. Left
 				// alone, the announcement or the next save's 412 loads the server's
@@ -181,6 +192,9 @@ export function useLayoutPersistence(
 				}
 				return version;
 			} catch (error) {
+				// A keepalive request the browser refused never reached the server,
+				// so a page kept in the back-forward cache still owes this save.
+				if (keepalive && !(error instanceof ApiError)) store.setState({ dirty: true });
 				await saveFailed(error);
 				return null;
 			}
@@ -202,12 +216,17 @@ export function useLayoutPersistence(
 			failed(error);
 		}
 
-		function save() {
+		function save(keepalive = false) {
 			timer = undefined;
 			if (!store.getState().dirty) return;
 			// One save at a time, so each names the version the last one made.
 			if (saving !== null) {
-				if (cancelled) {
+				if (keepalive) {
+					// The page is going, so a timer would never fire: send now, based
+					// on the version the save in flight makes (the server adds one per
+					// save). If that save fails, this one is refused too.
+					void put((savingBase ?? 0) + 1, true);
+				} else if (cancelled) {
 					// Leaving the project: send the last change after the one in flight,
 					// based on the version that save returned, which the store skipped.
 					void saving.then((saved) =>
@@ -218,7 +237,8 @@ export function useLayoutPersistence(
 				}
 				return;
 			}
-			saving = put().finally(() => {
+			savingBase = store.getState().version;
+			saving = put(undefined, keepalive).finally(() => {
 				saving = null;
 				catchUp();
 			});
@@ -271,14 +291,15 @@ export function useLayoutPersistence(
 			document.addEventListener(name, listener, true);
 		}
 
-		function flush() {
+		function flush(keepalive = false) {
 			if (timer !== undefined) clearTimeout(timer);
 			if (localTimer !== undefined) clearTimeout(localTimer);
 			timer = undefined;
-			save();
+			save(keepalive);
 			saveLocal();
 		}
-		window.addEventListener("pagehide", flush);
+		const onPageHide = () => flush(true);
+		window.addEventListener("pagehide", onPageHide);
 
 		return () => {
 			cancelled = true;
@@ -287,7 +308,7 @@ export function useLayoutPersistence(
 			for (const [name, listener] of pointerEvents) {
 				document.removeEventListener(name, listener, true);
 			}
-			window.removeEventListener("pagehide", flush);
+			window.removeEventListener("pagehide", onPageHide);
 			flush();
 		};
 	}, [workspaceId, projectId, store, toast, queryClient]);

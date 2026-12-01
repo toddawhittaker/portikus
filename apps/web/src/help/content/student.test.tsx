@@ -98,6 +98,7 @@ test("the chat topic covers the menus, shell commands, deny reasons, read aloud 
 		"Yes, and ask before edits",
 		"language label and syntax colours",
 		"Read replies aloud",
+		"Read-aloud volume and Read-aloud speed sliders",
 		"the text of the reply is sent to the browser's maker",
 		"Portikus never receives or keeps the text",
 		"Cache cold",
@@ -231,6 +232,13 @@ test("the topics that name Claude Code and Codex say a course may hide them", ()
 	expect(topicText("student-layout")).toContain(
 		"Your course may hide Claude Code and Codex",
 	);
+});
+
+test("getting started names the empty screen's three buttons", () => {
+	const text = topicText("student-getting-started");
+	expect(text).toContain("Open a terminal, Claude Code or Codex");
+	expect(text).toContain("that agent's chat");
+	expect(text).not.toContain("Start Claude Code");
 });
 
 test("getting started names the six New tab choices", () => {

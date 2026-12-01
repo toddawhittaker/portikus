@@ -305,8 +305,10 @@ test("a link in the output is found and opened on the canvas", async ({
 	await page.mouse.move(x + 1, y);
 	await page.mouse.click(x + 1, y);
 	const [projectId] = await projectIds(student.workspaceId);
+	// The link opens the Preview tab, and the port then leaves the address.
+	await expect(page.getByTestId("tab-preview:3000")).toBeVisible({ timeout: 15_000 });
 	await expect(page).toHaveURL(
-		`/workspaces/${student.workspaceId}/projects/${projectId}?preview=3000`,
+		`/workspaces/${student.workspaceId}/projects/${projectId}`,
 	);
 });
 
