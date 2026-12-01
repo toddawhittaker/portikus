@@ -1,5 +1,12 @@
 import { HINT_CLASS, LABEL_CLASS } from "@portikus/ui";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import {
+	type CSSProperties,
+	type ReactNode,
+	useEffect,
+	useId,
+	useRef,
+	useState,
+} from "react";
 import type { SettingsControl } from "./sections.js";
 
 /** Scroll the chosen control into view and move focus to it. */
@@ -118,10 +125,17 @@ export function NavButton({
 	);
 }
 
+/** How long after the last step a slider waits before it saves. */
+const RANGE_COMMIT_DELAY_MS = 400;
+/** The browser fires "change" just after the pointer is let go; this long still counts as the release. */
+const RELEASE_GRACE_MS = 100;
+
 /**
  * A slider with its value shown beside it. The value follows the thumb while
- * it is dragged, but `onCommit` runs only when the student lets go (or steps
- * with a key), so one drag is one save, not a save per pixel.
+ * it is moved, but `onCommit` runs once per gesture, not once per step:
+ * at once when the pointer is let go or the slider is left, and about
+ * 400 ms after the last key step, because holding an arrow key fires a
+ * "change" for every step and each save is announced to a screen reader.
  */
 export function RangeField({
 	label,
@@ -154,16 +168,48 @@ export function RangeField({
 	const [live, setLive] = useState<number | null>(null);
 	const commit = useRef(onCommit);
 	commit.current = onCommit;
-	// The browser's own "change" event fires on release; React's onChange fires on every move.
 	useEffect(() => {
 		const node = input.current;
 		if (!node) return;
-		const done = () => {
+		let timer: ReturnType<typeof setTimeout> | null = null;
+		let pointerDown = false;
+		let releasedAt = Number.NEGATIVE_INFINITY;
+		const flush = () => {
+			if (timer === null) return;
+			clearTimeout(timer);
+			timer = null;
 			commit.current(Number(node.value));
 			setLive(null);
 		};
-		node.addEventListener("change", done);
-		return () => node.removeEventListener("change", done);
+		// The browser's own "change" event fires on release and on every key step;
+		// React's onChange fires on every move.
+		const changed = () => {
+			if (timer !== null) clearTimeout(timer);
+			timer = setTimeout(flush, RANGE_COMMIT_DELAY_MS);
+			if (pointerDown || Date.now() - releasedAt < RELEASE_GRACE_MS) flush();
+		};
+		const down = () => {
+			pointerDown = true;
+		};
+		const up = () => {
+			pointerDown = false;
+			releasedAt = Date.now();
+			flush();
+		};
+		node.addEventListener("change", changed);
+		node.addEventListener("blur", flush);
+		node.addEventListener("pointerdown", down);
+		node.addEventListener("pointerup", up);
+		node.addEventListener("pointercancel", up);
+		return () => {
+			node.removeEventListener("change", changed);
+			node.removeEventListener("blur", flush);
+			node.removeEventListener("pointerdown", down);
+			node.removeEventListener("pointerup", up);
+			node.removeEventListener("pointercancel", up);
+			// Closing the dialog right after a step must not lose it.
+			flush();
+		};
 	}, []);
 	const shown = live ?? value;
 	return (
@@ -181,6 +227,12 @@ export function RangeField({
 					max={max}
 					step={step}
 					value={shown}
+					// The unfilled part of the track is drawn from this (settings.css).
+					style={
+						{
+							"--pk-range-fill": `${((shown - min) / (max - min)) * 100}%`,
+						} as CSSProperties
+					}
 					aria-describedby={`${id}-hint`}
 					aria-valuetext={(spoken ?? format)(shown)}
 					onChange={(event) => setLive(Number(event.target.value))}
