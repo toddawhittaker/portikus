@@ -332,6 +332,9 @@ export const CLAUDE_LIMITS_PATH = "/claude-limits";
 /** Largest hook or status-line body taken; a real one is under 200 bytes. */
 export const MAX_SIGNAL_BODY_BYTES = 4 * 1024;
 
+/** Largest subagent hook body taken: a stop may list 64 job ids of up to 128 characters. */
+export const MAX_SUBAGENT_BODY_BYTES = 12 * 1024;
+
 /** How far ahead of this agent's clock a hook's time may be; both share the container's clock. */
 const MAX_HOOK_CLOCK_AHEAD_MS = 60_000;
 
@@ -431,7 +434,7 @@ export function buildAgentUsageReceiver(
 	);
 	app.post(
 		CODING_AGENT_SUBAGENT_PATH,
-		{ bodyLimit: MAX_SIGNAL_BODY_BYTES },
+		{ bodyLimit: MAX_SUBAGENT_BODY_BYTES },
 		async (request, reply) => {
 			const parsed = CodingAgentSubagentPost.safeParse(request.body);
 			if (!parsed.success) return reply.code(400).send({});
