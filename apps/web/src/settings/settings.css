@@ -61,3 +61,14 @@
 .pk-settings-value {
 	overflow-wrap: anywhere;
 }
+
+/* A slider. The browser draws the track and thumb in the accent colour,
+   which keeps its own keyboard behaviour and works in forced-colors mode. */
+.pk-range {
+	width: 12rem;
+	max-width: 100%;
+	min-height: 24px;
+	margin: 0;
+	accent-color: var(--accent);
+	cursor: pointer;
+}
