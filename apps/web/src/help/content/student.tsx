@@ -95,16 +95,16 @@ export const STUDENT_HELP: HelpPart = {
 							<code className="pk-mono-body">~/projects</code>.
 						</li>
 						<li>
-							In the middle of the screen, choose <strong>Open a terminal</strong> or{" "}
-							<strong>Start Claude Code</strong>, which opens Claude Code in a terminal.
-							The <strong>+</strong> at the end of the tab bar, named New tab, offers
-							six choices: <strong>Terminal</strong>; <strong>Claude Code (TUI)</strong>{" "}
-							and <strong>Codex (TUI)</strong>, text interfaces in a terminal;{" "}
-							<strong>Claude Code (GUI)</strong> and <strong>Codex (GUI)</strong>, chat
-							tabs; and <strong>Preview</strong>, which opens a running web app in a
-							tab. If your course uses the Traditional profile, it hides the Claude Code
-							and Codex choices, and only <strong>Terminal</strong> and{" "}
-							<strong>Preview</strong> are there.
+							In the middle of the screen, choose <strong>Open a terminal</strong>,{" "}
+							<strong>Claude Code</strong> or <strong>Codex</strong>; the last two open
+							that agent's chat. The <strong>+</strong> at the end of the tab bar, named
+							New tab, offers six choices: <strong>Terminal</strong>;{" "}
+							<strong>Claude Code (TUI)</strong> and <strong>Codex (TUI)</strong>, text
+							interfaces in a terminal; <strong>Claude Code (GUI)</strong> and{" "}
+							<strong>Codex (GUI)</strong>, chat tabs; and <strong>Preview</strong>,
+							which opens a running web app in a tab. If your course uses the
+							Traditional profile, it hides the Claude Code and Codex choices, and only{" "}
+							<strong>Terminal</strong> and <strong>Preview</strong> are there.
 						</li>
 						<li>
 							Your files are listed on the right. Choose a file to open it in the
