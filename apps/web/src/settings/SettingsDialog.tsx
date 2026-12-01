@@ -45,7 +45,12 @@ import {
 	type ThemePreference,
 } from "../shell/theme.js";
 import { useMe } from "../useMe.js";
-import { isSpeechSupported, speak } from "../voice/speak.js";
+import {
+	isSpeechSupported,
+	speak,
+	speakingId,
+	stop as stopSpeech,
+} from "../voice/speak.js";
 import { voiceSupported } from "../voice/useSpeechInput.js";
 import { useProfile, useUpdateProfile } from "./profileQueries.js";
 import { SETTINGS_SECTIONS, type SettingsControl, settingsHits } from "./sections.js";
@@ -67,6 +72,9 @@ import { TwoFactorPane } from "./TwoFactorPane.js";
 /** The delay a student may ask for, in seconds (contracts/settings.ts). */
 const MIN_DELAY = 1;
 const MAX_DELAY = 60;
+
+/** The id the Test button reads under, so closing Settings can stop only that. */
+const TEST_SAMPLE_ID = "settings-test";
 
 const APPEARANCE_OPTIONS: { value: ThemePreference; label: string }[] = [
 	{ value: "system", label: "System" },
@@ -188,6 +196,8 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
 		mounted.current = true;
 		return () => {
 			mounted.current = false;
+			// A Test sample must not keep playing after Settings closes; a chat reply may.
+			if (speakingId() === TEST_SAMPLE_ID) stopSpeech();
 		};
 	}, []);
 	function enqueue(
@@ -563,10 +573,19 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
 						value={readAloudVolume}
 						min={0}
 						max={100}
-						step={1}
+						step={5}
 						format={(value) => `${value}%`}
 						onCommit={(value) => change({ readAloudVolume: value })}
-					/>
+					>
+						{isSpeechSupported() ? null : (
+							<p
+								className="pk-text-compact m-0 text-ink-muted"
+								data-testid="settings-read-aloud-unsupported"
+							>
+								This browser can't read aloud, so these settings have no effect here.
+							</p>
+						)}
+					</RangeField>
 				);
 			case "read-aloud-speed":
 				return (
@@ -587,14 +606,10 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
 								className="w-fit"
 								aria-label="Test read aloud"
 								onClick={() =>
-									speak(
-										"settings-test",
-										"This is how a reply sounds when read aloud.",
-										{
-											volume: readAloudVolume,
-											rate: readAloudRate,
-										},
-									)
+									speak(TEST_SAMPLE_ID, "This is how a reply sounds when read aloud.", {
+										volume: readAloudVolume,
+										rate: readAloudRate,
+									})
 								}
 							>
 								Test

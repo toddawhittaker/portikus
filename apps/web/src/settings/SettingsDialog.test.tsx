@@ -8,6 +8,7 @@ import { useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { installFakeSpeech, removeFakeSpeech } from "../chat/speechTesting.js";
 import { json, renderWithQuery, stubFetch, USER } from "../test-utils.js";
+import { speak, speakingId } from "../voice/speak.js";
 import { SettingsDialog } from "./SettingsDialog.js";
 import { SETTINGS_SECTIONS } from "./sections.js";
 import {
@@ -694,11 +695,59 @@ test("the read-aloud Test button speaks a sample at the chosen levels", async ()
 	}
 });
 
-test("without speech support the sliders stay and the Test button is not drawn", async () => {
+test("without speech support the sliders stay, the Test button is not drawn, and a hint says why", async () => {
 	stubSettings();
 	renderWithQuery(<SettingsDialog onClose={() => {}} />);
 	await screen.findByRole("slider", { name: "Read-aloud speed" });
 	expect(screen.queryByRole("button", { name: "Test read aloud" })).toBeNull();
+	expect(screen.getByTestId("settings-read-aloud-unsupported").textContent).toBe(
+		"This browser can't read aloud, so these settings have no effect here.",
+	);
+});
+
+test("with speech support there is no unsupported hint", async () => {
+	installFakeSpeech();
+	try {
+		stubSettings();
+		renderWithQuery(<SettingsDialog onClose={() => {}} />);
+		await screen.findByRole("slider", { name: "Read-aloud speed" });
+		expect(screen.queryByTestId("settings-read-aloud-unsupported")).toBeNull();
+	} finally {
+		removeFakeSpeech();
+	}
+});
+
+test("the volume moves in steps of five", async () => {
+	stubSettings();
+	renderWithQuery(<SettingsDialog onClose={() => {}} />);
+	const volume = (await screen.findByRole("slider", {
+		name: "Read-aloud volume",
+	})) as HTMLInputElement;
+	expect(volume.step).toBe("5");
+});
+
+test("closing Settings stops a playing Test sample but not a chat reply", async () => {
+	const synth = installFakeSpeech();
+	try {
+		stubSettings();
+		renderWithQuery(<SettingsDialog onClose={() => {}} />);
+		fireEvent.click(await screen.findByRole("button", { name: "Test read aloud" }));
+		expect(speakingId()).toBe("settings-test");
+		const before = synth.cancelled;
+		cleanup();
+		expect(speakingId()).toBeNull();
+		expect(synth.cancelled).toBeGreaterThan(before);
+
+		speak("chat-reply", "A chat reply.");
+		const after = synth.cancelled;
+		renderWithQuery(<SettingsDialog onClose={() => {}} />);
+		await screen.findByRole("slider", { name: "Read-aloud speed" });
+		cleanup();
+		expect(speakingId()).toBe("chat-reply");
+		expect(synth.cancelled).toBe(after);
+	} finally {
+		removeFakeSpeech();
+	}
 });
 
 test("searching for tts finds both read-aloud sliders", async () => {

@@ -375,7 +375,13 @@ test("read-aloud volume and speed save from Settings and persist across a reload
 	await speed.fill("1.5");
 	await expect(region.getByText("40%")).toBeVisible();
 	await expect(region.getByText("1.5x")).toBeVisible();
-	await expect(dialog.getByTestId("settings-saved")).toHaveText("Saved");
+	// Leaving the slider saves it at once; otherwise it waits a moment for more steps.
+	await speed.blur();
+	await expect
+		.poll(
+			async () => (await (await page.request.get("/me/settings")).json()).readAloudRate,
+		)
+		.toBe(1.5);
 
 	await page.reload();
 	dialog = await openSettings(page);
@@ -420,4 +426,126 @@ test("the Settings read-aloud sliders have no axe violations in dark", async ({
 	await speed.focus();
 	await page.keyboard.press("ArrowLeft");
 	await expect(speed).toHaveAttribute("aria-valuetext", "0.75 times normal speed");
+});
+
+/** The saves Settings sends for the read-aloud sliders, counted as they go out. */
+function countSettingsWrites(page: Page): { bodies: unknown[] } {
+	const seen: { bodies: unknown[] } = { bodies: [] };
+	page.on("request", (request) => {
+		if (request.url().endsWith("/me/settings") && request.method() === "PUT") {
+			seen.bodies.push(request.postDataJSON());
+		}
+	});
+	return seen;
+}
+
+test("the read-aloud sliders answer Home, End, PageUp and PageDown", async ({
+	page,
+	context,
+}) => {
+	await createStudent(context);
+	await page.goto("/");
+	await expect(page.getByTestId("app-header")).toBeVisible({ timeout: 15_000 });
+	const dialog = await openSettings(page);
+	const region = dialog.getByRole("region", { name: "Accessibility" });
+	const volume = region.getByRole("slider", { name: "Read-aloud volume" });
+	const speed = region.getByRole("slider", { name: "Read-aloud speed" });
+
+	await volume.focus();
+	await page.keyboard.press("Home");
+	await expect(volume).toHaveValue("0");
+	await expect(volume).toHaveAttribute("aria-valuetext", "0%");
+	await page.keyboard.press("PageUp");
+	const afterPageUp = Number(await volume.inputValue());
+	expect(afterPageUp).toBeGreaterThan(0);
+	await page.keyboard.press("End");
+	await expect(volume).toHaveValue("100");
+	await page.keyboard.press("PageDown");
+	const afterPageDown = Number(await volume.inputValue());
+	expect(afterPageDown).toBeLessThan(100);
+
+	await speed.focus();
+	await page.keyboard.press("Home");
+	await expect(speed).toHaveValue("0.5");
+	await expect(speed).toHaveAttribute("aria-valuetext", "0.5 times normal speed");
+	await page.keyboard.press("PageUp");
+	expect(Number(await speed.inputValue())).toBeGreaterThan(0.5);
+	await page.keyboard.press("End");
+	await expect(speed).toHaveValue("2");
+	await page.keyboard.press("PageDown");
+	expect(Number(await speed.inputValue())).toBeLessThan(2);
+
+	// Leaving the slider saves what it shows.
+	await page.keyboard.press("Tab");
+	await expect(dialog.getByTestId("settings-saved")).toHaveText("Saved");
+	const stored = await page.request.get("/me/settings");
+	expect(await stored.json()).toMatchObject({
+		readAloudVolume: afterPageDown,
+		readAloudRate: Number(await speed.inputValue()),
+	});
+});
+
+test("holding an arrow key on a read-aloud slider saves once, with the last value", async ({
+	page,
+	context,
+}) => {
+	await createStudent(context);
+	await page.goto("/");
+	await expect(page.getByTestId("app-header")).toBeVisible({ timeout: 15_000 });
+	const dialog = await openSettings(page);
+	const volume = dialog.getByRole("slider", { name: "Read-aloud volume" });
+	await expect(volume).toHaveValue("100");
+	const writes = countSettingsWrites(page);
+
+	await volume.focus();
+	// Pressing the same key again without releasing it is how a held key repeats.
+	for (let held = 0; held < 10; held += 1) await page.keyboard.down("ArrowLeft");
+	await page.keyboard.up("ArrowLeft");
+	await expect(volume).toHaveValue("50");
+	await expect(dialog.getByTestId("settings-saved")).toHaveText("Saved");
+	// Wait out the pause that would show a second save.
+	await page.waitForTimeout(1000);
+	expect(writes.bodies).toEqual([{ readAloudVolume: 50 }]);
+});
+
+test("the unfilled slider track colour keeps 3:1 against the dialog in dark (WCAG 1.4.11)", async ({
+	page,
+	context,
+}) => {
+	await createStudent(context);
+	await page.emulateMedia({ colorScheme: "dark" });
+	await page.goto("/");
+	await expect(page.getByTestId("app-header")).toBeVisible({ timeout: 15_000 });
+	const dialog = await openSettings(page);
+	const volume = dialog.getByRole("slider", { name: "Read-aloud volume" });
+	await expect(volume).toBeVisible();
+	const ratio = await volume.evaluate((slider) => {
+		const channels = (color: string) =>
+			(color.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
+		const luminance = ([r = 0, g = 0, b = 0]: number[]) => {
+			const part = (value: number) => {
+				const unit = value / 255;
+				return unit <= 0.03928 ? unit / 12.92 : ((unit + 0.055) / 1.055) ** 2.4;
+			};
+			return 0.2126 * part(r) + 0.7152 * part(g) + 0.0722 * part(b);
+		};
+		// A browser does not report a track's own colours, so this checks the
+		// token settings.css paints the unfilled track with, and that the
+		// slider is drawn from it rather than by the browser.
+		const probe = document.createElement("span");
+		probe.style.color = "var(--line-strong)";
+		document.body.append(probe);
+		const unfilled = getComputedStyle(probe).color;
+		probe.remove();
+		if (getComputedStyle(slider).appearance !== "none") return 0;
+		const surface = getComputedStyle(
+			slider.closest("[data-testid=dialog-editor-settings]") as Element,
+		).backgroundColor;
+		const [lighter = 0, darker = 0] = [
+			luminance(channels(unfilled)),
+			luminance(channels(surface)),
+		].sort((a, b) => b - a);
+		return (lighter + 0.05) / (darker + 0.05);
+	});
+	expect(ratio).toBeGreaterThanOrEqual(3);
 });
