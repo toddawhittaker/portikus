@@ -75,6 +75,7 @@ It does the work itself only for a one-line lookup or edit. Agents live in
 | a11y-reviewer | Read-only accessibility review of UI against SPEC.md section 25.8. |
 | ui-designer | Building or polishing UI in `apps/web` and `packages/ui` to the design system: semantic markup, container-driven layout, performance first. Review-only on request. |
 | infra | Anything under `infra/`: OpenTofu, Ansible, cloud-init, Incus, images. |
+| debugger | Finding the root cause of a failing test or wrong behaviour whose cause is unknown, time-boxed, with only the narrow fix. Host and VM failures go to infra. |
 | merger | Diagnosing a red task PR run (flake, conflict, real failure) and updating a branch that fell behind with conflicts. Cheap. |
 
 Orchestration rules:
@@ -91,7 +92,8 @@ Orchestration rules:
   to reset to, and land its work with `git diff <base> <head> | git apply
   --3way`, not a rebase.
 - Verify before relaying: run `pnpm typecheck` and `pnpm lint` on an
-  agent's work; a Stop hook runs both for builder, tester and ui-designer.
+  agent's work; a Stop hook runs both for builder, tester, debugger and
+  ui-designer.
 - When agents disagree, read the spec section in dispute and rule. If the
   spec does not settle it, bring both positions and a recommendation to
   the user. Say what was ruled in the report.
@@ -122,8 +124,9 @@ Orchestration rules:
   sections it serves and how it was verified (WORKFLOW.md, "Pull
   requests"), then report and stop.
 - Running an epic (task PRs and how they land, which reviewers run, the
-  fold, the epic PR) follows the `epic-run` skill; deploying to the lab VM
-  follows the `lab-deploy` skill.
+  fold, the epic PR) follows the `epic-run` skill; a code quality audit
+  follows the `refactor-audit` skill; deploying to the lab VM follows the
+  `lab-deploy` skill.
 
 ## Design defaults
 
