@@ -425,6 +425,14 @@ function ProjectScreen() {
 			openPath={open}
 			openLine={line}
 			openPreviewPort={preview}
+			onPreviewOpenedFromUrl={() =>
+				void navigate({
+					to: "/workspaces/$id/projects/$projectId",
+					params: { id, projectId },
+					search: (previous) => ({ ...previous, preview: undefined }),
+					replace: true,
+				})
+			}
 			selectTerminalId={tab}
 			revealToolId={subagent}
 			onSelectedFromUrl={() =>

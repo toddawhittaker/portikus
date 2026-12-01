@@ -205,10 +205,18 @@ const CodingAgentSubagentEvent = z.enum([
 	"post_tool_use",
 	"post_tool_use_failure",
 	"subagent_start",
+	"subagent_resume",
 	"subagent_stop",
+	"background_started",
 	"user_prompt_submit",
 	"stop",
 ]);
+
+/** Claude Code's background job and agent ids: short, from a fixed alphabet. */
+const BackgroundTaskId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+
+/** Most running background job ids one stop may list. */
+export const MAX_RUNNING_TASKS = 64;
 
 /** Longest subagent description kept. */
 export const MAX_SUBAGENT_DESCRIPTION_CHARS = 120;
@@ -247,6 +255,12 @@ export const CodingAgentSubagentPost = z
 			.optional(),
 		agent_id: z.string().min(1).max(128).optional(),
 		run_in_background: z.boolean().optional(),
+		/** The subagent that made this Agent call, when a subagent made it. */
+		parent_agent_id: BackgroundTaskId.optional(),
+		/** A background job a subagent started: a shell job's id or a child subagent's agent id. */
+		task_id: BackgroundTaskId.optional(),
+		/** The ids of every running or pending background job when a stop fired. */
+		running_tasks: z.array(BackgroundTaskId).max(MAX_RUNNING_TASKS).optional(),
 	})
 	.strict()
 	.refine(
@@ -256,6 +270,15 @@ export const CodingAgentSubagentPost = z
 		{
 			message: "a subagent start needs an agent id that fits a row id",
 			path: ["agent_id"],
+		},
+	)
+	.refine(
+		(post) =>
+			post.event !== "background_started" ||
+			(post.agent_id !== undefined && post.task_id !== undefined),
+		{
+			message: "a background start needs the subagent's agent id and the job's id",
+			path: ["task_id"],
 		},
 	);
 export type CodingAgentSubagentPost = z.infer<typeof CodingAgentSubagentPost>;
