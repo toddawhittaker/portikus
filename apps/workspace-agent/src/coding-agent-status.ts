@@ -312,6 +312,10 @@ export class CodingAgentBoard {
 		// A background call returns at launch; its SubagentStop ends it.
 		if (post.agent_id === undefined) return false;
 		entry.agentId = post.agent_id;
+		// A stop that came first and found the subagent waiting on a job left
+		// no record, so a known job marks the row paused: a later Stop can then
+		// finish it if the job ends with no resume.
+		if (rows.jobs.get(post.agent_id)?.size) entry.paused = true;
 		const stoppedAt = rows.earlyStops.get(post.agent_id);
 		if (stoppedAt === undefined) return false;
 		rows.earlyStops.delete(post.agent_id);

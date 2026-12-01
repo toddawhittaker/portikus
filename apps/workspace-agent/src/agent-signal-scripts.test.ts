@@ -411,6 +411,8 @@ const BACKGROUND_TASKS = [
 	},
 	{ id: "bpending1", type: "shell", status: "pending", command: "secret" },
 	{ id: "bdone0001", type: "shell", status: "completed", command: "secret" },
+	// A Monitor is ambient: it watches, it is not work the subagent waits on.
+	{ id: "bmonitor1", type: "monitor", status: "running", command: "secret" },
 	{ id: "has space", type: "shell", status: "running" },
 	{ id: 7, type: "shell", status: "running" },
 ];
@@ -480,24 +482,6 @@ test("a background Bash job inside a subagent sends only the subagent's id and t
 	expect(received[0]?.body).not.toContain("secret");
 });
 
-test("a Monitor inside a subagent sends its task id as the subagent's job", async () => {
-	const input = JSON.stringify({
-		agent_id: "a91f9c8e2c81305f2",
-		tool_name: "Monitor",
-		tool_input: { command: "secret; echo tick", description: "secret watch" },
-		tool_response: { persistent: false, taskId: "bt5azu7eq", timeoutMs: 120000 },
-	});
-	await run(SUBAGENT_SCRIPT, ["background_started"], input, subagentEnv());
-	const { at: _at, ...rest } = parsedBody();
-	expect(rest).toEqual({
-		terminal: TERMINAL_ID,
-		event: "background_started",
-		agent_id: "a91f9c8e2c81305f2",
-		task_id: "bt5azu7eq",
-	});
-	expect(received[0]?.body).not.toContain("secret");
-});
-
 test("a background Agent call inside a subagent sends the child as the caller's job", async () => {
 	const input = JSON.stringify({
 		agent_id: "ae74feb3ea5af3743",
@@ -519,6 +503,14 @@ test.each([
 	["a foreground Bash call", { agent_id: "a1", tool_response: { stdout: "secret" } }],
 	["a foreground Agent call", { agent_id: "a1", tool_response: { agentId: "a2" } }],
 	["a call in the main session", { tool_response: { backgroundTaskId: "b1" } }],
+	[
+		"a Monitor, which is ambient",
+		{
+			agent_id: "a1",
+			tool_name: "Monitor",
+			tool_response: { persistent: false, taskId: "bt5azu7eq", timeoutMs: 120000 },
+		},
+	],
 	[
 		"a job id outside the pattern",
 		{ agent_id: "a1", tool_response: { backgroundTaskId: "b 1" } },

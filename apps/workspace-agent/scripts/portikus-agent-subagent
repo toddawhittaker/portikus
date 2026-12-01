@@ -19,10 +19,12 @@ if ! [[ $PORTIKUS_TERMINAL == pk-* && $id =~ ^[0-9a-f-]+$ && $event =~ ^[a-z_]+$
 	exit 0
 fi
 
-# Claude Code's job and agent ids; anything else is left out.
+# Claude Code's job and agent ids; anything else is left out. A Monitor is
+# ambient, a watcher rather than work, so it never holds a subagent working.
 id_pattern='^[A-Za-z0-9_-]{1,128}$'
 running='{running_tasks: (.background_tasks | arrays
 	| [.[] | objects | select(.status == "running" or .status == "pending")
+		| select(.type != "monitor")
 		| .id | strings | select(test($id_re))]
 	| .[:64])}'
 need='.'
@@ -38,13 +40,13 @@ pre_tool_use | post_tool_use | post_tool_use_failure)
 		{run_in_background: (.tool_response | objects | .isAsync | booleans)},
 		{agent_id: (.tool_response | objects | .agentId // .agent_id | strings)},
 		{parent_agent_id: (.agent_id | strings | select(test($id_re)))}' ;;
-# A job a subagent sent to the background: a Bash job's backgroundTaskId, a
-# Monitor's taskId, or a child subagent's agent id when that call went to the
-# background.
+# A job a subagent sent to the background: a Bash job's backgroundTaskId, or
+# a child subagent's agent id when that call went to the background. A
+# Monitor's taskId is left out, since a Monitor is ambient.
 background_started)
 	keep='{agent_id: (.agent_id | strings)},
 		{task_id: (.tool_response | objects
-			| .backgroundTaskId // .taskId // (select(.isAsync == true) | .agentId)
+			| .backgroundTaskId // (select(.isAsync == true) | .agentId)
 			| strings | select(test($id_re)))}'
 	need='select(.agent_id and .task_id)' ;;
 # Codex's SubagentStart names the agent and its type; its reply and transcript

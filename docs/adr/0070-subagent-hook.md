@@ -46,21 +46,27 @@ cannot show them.
    is done; no hook fires when the job itself ends. To keep the row working
    until the subagent is really done, the script also reads, and sends
    only as ids matching `^[A-Za-z0-9_-]{1,128}$`:
-   - from a `PostToolUse` for `Bash`, `Monitor`, `Agent` or `Task` made inside
-     a subagent: the caller's `agent_id` and the job's id
-     (`tool_response.backgroundTaskId` for Bash, `tool_response.taskId` for
-     Monitor, or `tool_response.agentId` when an Agent call went to the
-     background), sent as `background_started` and only when both exist;
+   - from a `PostToolUse` for `Bash`, `Agent` or `Task` made inside a
+     subagent (the matcher is anchored, `^(Bash|Agent|Task)$`): the caller's
+     `agent_id` and the job's id (`tool_response.backgroundTaskId` for Bash,
+     or `tool_response.agentId` when an Agent call went to the background),
+     sent as `background_started` and only when both exist;
    - from an Agent call made inside a subagent: the caller's `agent_id`, as
      `parent_agent_id`, so a Stop does not finish a child its parent is
      still waiting on;
    - from `SubagentStop` and `Stop`: the `id` of each `background_tasks`
-     entry whose `status` is `running` or `pending`, at most 64, as
-     `running_tasks`;
+     entry whose `status` is `running` or `pending` and whose `type` is not
+     `monitor`, at most 64, as `running_tasks`;
    - from Claude Code's `SubagentStart`: `agent_id`, sent as
      `subagent_resume`.
    A job's `description` and `command`, which can hold source or secrets,
    are never read out. Ids are opaque and name nothing the student wrote.
+   A Monitor never holds a row working: the Claude Agent SDK marks Monitors
+   and similar watchers ambient and says hosts should leave them out of
+   activity indicators. Hook input has no `ambient` field (measured on
+   Claude Code 2.1.332), but lists a Monitor with `type` `monitor`, so the
+   script drops those entries and sends no `background_started` for a
+   Monitor's `taskId`.
 
 ## Consequences
 
