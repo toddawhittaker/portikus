@@ -654,32 +654,44 @@ test("the empty work area stays hidden while the terminal list loads", async () 
 	await screen.findByText("No terminals open");
 });
 
-/** The empty work area offers the two launcher actions. */
-test("the empty work area opens a terminal or Claude Code from its buttons", async () => {
+/** The empty work area offers a terminal and each agent's chat (SPEC.md §8.3). */
+test("the empty work area opens a terminal, a Claude chat or a Codex chat from its buttons", async () => {
 	const { fetchMock } = stubFetch({ terminals: [] });
 	renderArea();
 
 	await screen.findByText("No terminals open");
 	expect(screen.getByTestId("launcher").getAttribute("aria-label")).toBe("New tab");
-	// The main action is the primary button; Claude Code stays secondary.
+	// The main action is the primary button; the agents stay secondary.
 	expect(screen.getByTestId("empty-open-terminal").className).toContain("bg-accent");
 	expect(screen.getByTestId("empty-open-claude").className).not.toContain("bg-accent");
+	expect(screen.getByTestId("empty-open-codex").className).not.toContain("bg-accent");
 	expect(
 		screen.getByText(
-			"Open a terminal or start Claude Code. The + in the tab bar also opens Codex and previews.",
+			"Open a terminal or start a coding agent. The + in the tab bar also opens the terminal versions and previews.",
 		),
 	).toBeDefined();
+	expect(screen.queryByRole("button", { name: "Start Claude Code" })).toBeNull();
 
-	fireEvent.click(screen.getByRole("button", { name: "Start Claude Code" }));
-	await waitFor(() =>
-		expect(
-			fetchMock.mock.calls.some(
-				(call) =>
-					call[1]?.method === "POST" &&
-					JSON.parse(String(call[1]?.body)).agent === "claude",
-			),
-		).toBe(true),
-	);
+	const posts = () =>
+		fetchMock.mock.calls
+			.filter((call) => call[1]?.method === "POST")
+			.map((call) => JSON.parse(String(call[1]?.body)));
+	fireEvent.click(screen.getByRole("button", { name: "Claude Code" }));
+	await waitFor(() => expect(posts()).toHaveLength(1));
+	expect(posts()[0]).toEqual({ projectId: PROJECT, kind: "chat", agent: "claude" });
+
+	cleanup();
+	const codex = stubFetch({ terminals: [] });
+	renderArea();
+	fireEvent.click(await screen.findByRole("button", { name: "Codex" }));
+	await waitFor(() => {
+		const post = codex.fetchMock.mock.calls.find((call) => call[1]?.method === "POST");
+		expect(JSON.parse(String(post?.[1]?.body))).toEqual({
+			projectId: PROJECT,
+			kind: "chat",
+			agent: "codex",
+		});
+	});
 
 	cleanup();
 	const second = stubFetch({ terminals: [] });
@@ -775,12 +787,13 @@ test("closing a tab that holds a file with unsaved edits asks first", async () =
 	await waitFor(() => expect(screen.queryByTestId(`tab-file:${lone}`)).toBeNull());
 });
 
-test("Traditional hides the agent launchers and the Start Claude Code button, and says what is left", async () => {
+test("Traditional hides the agent launchers and the empty screen's agent buttons, and says what is left", async () => {
 	stubFetch({ terminals: [], profile: "traditional" });
 	renderArea();
 
 	await screen.findByText("No terminals open");
 	await waitFor(() => expect(screen.queryByTestId("empty-open-claude")).toBeNull());
+	expect(screen.queryByTestId("empty-open-codex")).toBeNull();
 	expect(screen.getByTestId("empty-open-terminal")).toBeTruthy();
 	expect(
 		screen.getByText("Open a terminal. The + in the tab bar also opens previews."),
@@ -807,6 +820,7 @@ test("Agentic keeps the agent launchers once the profile is known", async () => 
 	);
 	await flushCloseFocus();
 	expect(screen.getByTestId("empty-open-claude")).toBeTruthy();
+	expect(screen.getByTestId("empty-open-codex")).toBeTruthy();
 	fireEvent.pointerDown(screen.getByTestId("launcher"), { button: 0, ctrlKey: false });
 	const menu = await screen.findByRole("menu", { name: "New tab" });
 	// Each agent's GUI and TUI, in the same words and order for both.

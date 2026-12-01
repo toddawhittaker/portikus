@@ -233,6 +233,13 @@ test("the topics that name Claude Code and Codex say a course may hide them", ()
 	);
 });
 
+test("getting started names the empty screen's three buttons", () => {
+	const text = topicText("student-getting-started");
+	expect(text).toContain("Open a terminal, Claude Code or Codex");
+	expect(text).toContain("that agent's chat");
+	expect(text).not.toContain("Start Claude Code");
+});
+
 test("getting started names the six New tab choices", () => {
 	const text = topicText("student-getting-started");
 	expect(text).toContain("six choices");

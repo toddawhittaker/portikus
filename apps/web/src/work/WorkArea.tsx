@@ -606,21 +606,31 @@ export function WorkArea({
 									Open a terminal
 								</Button>
 								{traditional ? null : (
-									<Button
-										variant="secondary"
-										iconStart="agent"
-										data-testid="empty-open-claude"
-										onClick={() => void openTab({ kind: "agent", agent: "claude" })}
-									>
-										Start Claude Code
-									</Button>
+									<>
+										<Button
+											variant="secondary"
+											iconStart="agent"
+											data-testid="empty-open-claude"
+											onClick={() => void openTab({ kind: "chat", agent: "claude" })}
+										>
+											Claude Code
+										</Button>
+										<Button
+											variant="secondary"
+											iconStart="agent"
+											data-testid="empty-open-codex"
+											onClick={() => void openTab({ kind: "chat", agent: "codex" })}
+										>
+											Codex
+										</Button>
+									</>
 								)}
 							</>
 						}
 					>
 						{traditional
 							? "Open a terminal. The + in the tab bar also opens previews."
-							: "Open a terminal or start Claude Code. The + in the tab bar also opens Codex and previews."}
+							: "Open a terminal or start a coding agent. The + in the tab bar also opens the terminal versions and previews."}
 					</EmptyState>
 				) : (
 					layout.tabs.map((tab) => (
