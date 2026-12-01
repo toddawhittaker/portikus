@@ -1001,7 +1001,10 @@ When a project has no tabs open, the centre pane says "No terminals open" and
 offers three buttons: "Open a terminal" (primary), and "Claude Code" and
 "Codex", which each open that agent's chat tab. The tab strip's "+" button,
 labelled "New tab", holds the rest (the terminal versions of both agents,
-previews).
+previews). The two agent buttons are named "Claude Code chat" and "Codex chat"
+for a screen reader, though only the agent's name shows. The buttons tab in that
+order, and while a tab is being made all three are off, so pressing Enter twice
+opens one tab; they come back if it fails.
 
 Added by Epic 58 (ADR 0069): "New tab" offers "Claude Code (GUI)", a chat tab, beside "Claude Code (TUI)", the existing terminal launcher under its new name. The Traditional course profile hides both (section 8.7). Tabs and pane headers read "Claude Code (GUI)" or "Claude Code (TUI)", never "Terminal N", for an agent. The chat view follows new content while the student is at the end and shows "Jump to latest" after they scroll up; a changed effort or permission mode is shown in bold, and the bypass warning has a reserved line so the composer does not jump. An ended chat tab offers "New chat" first, then "Resume chat" (with a note that it reloads the earlier conversation and uses more of the plan), then "New terminal here". "New chat" starts a fresh chat in the ended tab's place and keeps the ended record.
 

@@ -80,6 +80,48 @@ for (const agent of ["claude", "codex"] as const) {
 	});
 }
 
+test("the empty work area's buttons tab in order, an agent button opens its chat at the message box, and a double press opens one tab", async ({
+	page,
+	context,
+}) => {
+	const student = await createStudent(context);
+	const project = await createProject(student.workspaceId, { name: "Empty Keys" });
+	await page.goto(workspacePath(student.workspaceId, project.id));
+	await expect(page.getByText("No terminals open")).toBeVisible({ timeout: 15_000 });
+
+	// Agent buttons read as chats to a screen reader, not as the terminal programs.
+	const terminal = page.getByRole("button", { name: "Open a terminal" });
+	const claude = page.getByRole("button", { name: "Claude Code chat" });
+	const codex = page.getByRole("button", { name: "Codex chat" });
+	await terminal.focus();
+	await expect(terminal).toBeFocused();
+	await page.keyboard.press("Tab");
+	await expect(claude).toBeFocused();
+	await page.keyboard.press("Tab");
+	await expect(codex).toBeFocused();
+
+	// A slow answer leaves time for a second press before the tab exists.
+	let posts = 0;
+	await page.route("**/terminals", async (route) => {
+		if (route.request().method() === "POST") {
+			posts += 1;
+			await new Promise((resolve) => setTimeout(resolve, 600));
+		}
+		await route.continue();
+	});
+	await page.keyboard.press("Shift+Tab");
+	await expect(claude).toBeFocused();
+	await page.keyboard.press("Enter");
+	await page.keyboard.press("Enter");
+
+	const chat = page.locator('[data-testid^="chat-view-"]');
+	await expect(chat).toBeVisible({ timeout: 15_000 });
+	await expect(chat.getByTestId("chat-composer-input")).toBeFocused();
+	await expect(page.getByRole("tab", { name: /Claude Code/ })).toHaveCount(1);
+	expect(posts).toBe(1);
+	expect(await terminalIds(student.workspaceId, project.id)).toHaveLength(1);
+});
+
 test("the empty work area passes the accessibility check in the dark theme", async ({
 	page,
 	context,
