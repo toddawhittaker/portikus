@@ -333,7 +333,7 @@ export const CLAUDE_LIMITS_PATH = "/claude-limits";
 export const MAX_SIGNAL_BODY_BYTES = 4 * 1024;
 
 /** Largest subagent hook body taken: a stop may list 64 job ids of up to 128 characters. */
-export const MAX_SUBAGENT_BODY_BYTES = 12 * 1024;
+const MAX_SUBAGENT_BODY_BYTES = 12 * 1024;
 
 /** How far ahead of this agent's clock a hook's time may be; both share the container's clock. */
 const MAX_HOOK_CLOCK_AHEAD_MS = 60_000;
