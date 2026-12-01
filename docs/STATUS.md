@@ -101,6 +101,7 @@ that is not a gap in something built goes in a GitHub issue instead.
 - **Epic 77, fix batch after Epic 76.** Space types a space in the terminal on iPad Safari with a hardware keyboard; a restore refused for a pending operation answers a plain 409 and records no operation, as recovery-point creation does; a labelled menu is named by its label (the pick menu reads "Send the picked element to"); Monaco is upgraded to 0.58.0 with DOMPurify 3.4.17; the `PORTIKUS_VERSION` pin was tested from 0.1.1910 back to 0.1.1887 and forward again, and the workspace image version is raised to 2026.10.7 (SPEC.md sections 9.1, 15.8 and 25.8; INSTALL.md, "Upgrades").
 - **Epic 78, fix batch after Epic 77.** Two-step setup goes straight on to the acceptable-use statement instead of hanging the page; the Dex sign-in page has a button that shows or hides the password; a fast repeat of "Make a recovery point" joins the first request; the security suite dials the Internet control target alone before its parallel sweep; and setup uses `postgresql_alter_system` instead of the deprecated `postgresql_set` (SPEC.md sections 5.1, 15.8, 24.13 and 25.8).
 - **Epic 79, fix batch after Epic 78.** Lab VM 140 replaces the retired pilot as the development and test target until the class starts (the `lab-deploy` skill, OPERATIONS.md "The lab VM"); the smoke and security suites run Incus and LVM through `sudo -n` and skip the public-site probe control when the host forwards the public port to another VM; `make rehearsal-snapshot` and `make rehearsal-rollback` let a rerun start at the smoke; a nightly rehearsal run on the developer host tests each new published release and reports failures by GitHub issue and Pushover; the preview bootstrap page's `frame-ancestors` follows the grant's presentation; and the preview gateway keeps every cookie a student's server sets host-only and never lets it set the Portikus preview cookie, WebSocket upgrades included, so a preview suffix that is not a public suffix is safe from server-set cookie tossing (SPEC.md sections 21 and 24.3; BROWSER-HANDLING.md 7.4 and 16.2; WORKFLOW.md, "Scheduled rehearsal run").
+- **Epic 80, fix batch from the lab VM chat check.** The empty work area opens each agent's GUI chat; a subagent row in the left pane and the chat's subagent panel stay working while the subagent waits on a background job it started, for Claude Code by tracking job ids from its hooks and the SDK's background task set, with Monitors excluded (ADR 0070 item 5; Codex measured and already correct); a closed preview tab stays closed across a reload; and read-aloud volume and speed are per-student settings (SPEC.md sections 8.3, 10.8, 13.5 and 25.10).
 
 ## Open items
 
@@ -130,12 +131,11 @@ list was made and may already be fixed.
 ### Sign-in and courses
 
 - Invitations have no course field, so inviting students in bulk, by the assistant or by hand, adds them without course membership.
-- Google and Entra group sign-in have not met a real tenant (#1587), and Entra users in more groups than a token holds need a Microsoft Graph lookup (#1588). Active Directory has not been tried; OpenLDAP stood in for it.
+- Google and Entra group sign-in will not be tested against real tenants, and Entra users in more groups than a token holds would need a Microsoft Graph lookup (#1587 and #1588, closed). Active Directory has not been tried; OpenLDAP stood in for it.
 - Real mail delivery has been checked only through a stand-in relay.
 - If the audit write fails after Remove has deleted the Dex password, pressing Remove again finds no password and the `dex_user.removed` row is never written; the committed `user.disabled` row remains (accepted).
 - Changing `PORTIKUS_ADMIN_EMAIL` after the local administrator exists changes nothing; the manual step is `portikus reset-admin --email`.
 - More than one Dex connector per site is not built (unverified).
-- Grade passback to the LMS is not built.
 - Roster sync runs only when an instructor opens the Course page or presses Sync, and a memberships host that is not a keyset or token host must be added to the egress list by the operator.
 - Accepted: a course user who can edit their own LMS email can choose their workspace label through the email fallback.
 
@@ -164,6 +164,7 @@ list was made and may already be fixed.
 - Live file updates inside hidden and generated folders reach one level deep, at the project root only; deeper changes wait for the next refetch.
 - The destination of a create-folder or move can race, because Node has no `RENAME_NOREPLACE`.
 - Undo history is lost when an editor remounts; only the text is carried over.
+- A layout change made while a save is in flight can come back after a reload if the browser drops that save's reply before the page goes away; the closing save is then refused as out of date (not seen in Chrome).
 - A PDF over 50 MB is offered as a download, and CSV view is read-only with at most 1,000 rows and 200 columns.
 - Screen-reader mode is off by default, because xterm.js then drops text that arrives without a key press, such as dictation.
 - HTML, CSS and JSON code help ignores the site's code-help switch, and HTML has no diagnostics in Monaco 0.57.
@@ -172,7 +173,9 @@ list was made and may already be fixed.
 
 ### Chat and coding agents
 
-- The full chat path with a signed-in Claude account (subagent rows, `!` commands, read aloud, the context meter) has not been run end to end on a VM. The lab VM still needs a check that `SubagentStop` hooks fire under the SDK and that only `/clear` changes the session id.
+- A subagent that leaves a long background job running, such as a dev server, shows as working until that job ends, because Claude Code would resume it then (accepted, Epic 80).
+- Subagent rows and panels rely on Claude Code's `background_tasks`, `backgroundTaskId` and `background_tasks_changed`; without them a waiting subagent shows finished early again. A `background_started` post that arrives a whole model turn late can still drop a row early.
+- If a background job a subagent started is stopped and Claude Code never resumes the subagent, the chat panel shows it running until the main turn ends.
 - Permission decisions shown in the chat live in the chat host's memory, so a host restart or a resumed ended chat loses them.
 - Answering a permission card splits an open tool group, because a call with a decision stands alone (a visual jump).
 - A long decision target in the chat is cut with an ellipsis; its full text is in a tooltip.

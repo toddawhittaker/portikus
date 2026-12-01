@@ -83,6 +83,8 @@ test.skipIf(skip)("a new user gets the defaults", async () => {
 		screenReaderMode: false,
 		agentNotifications: "ask",
 		editorScheme: "portikus",
+		readAloudVolume: 100,
+		readAloudRate: 1,
 		timezones: [...systemTimezones()],
 		voiceInputEnabled: true,
 		codeHelpLanguages: ["python", "typescript"],
@@ -108,6 +110,8 @@ test.skipIf(skip)("a change is merged and the rest keeps its value", async () =>
 		screenReaderMode: false,
 		agentNotifications: "ask",
 		editorScheme: "portikus",
+		readAloudVolume: 100,
+		readAloudRate: 1,
 		timezones: [...systemTimezones()],
 		voiceInputEnabled: true,
 		codeHelpLanguages: ["python", "typescript"],
@@ -127,6 +131,8 @@ test.skipIf(skip)("a change is merged and the rest keeps its value", async () =>
 		screenReaderMode: false,
 		agentNotifications: "ask",
 		editorScheme: "portikus",
+		readAloudVolume: 100,
+		readAloudRate: 1,
 		timezones: [...systemTimezones()],
 		voiceInputEnabled: true,
 		codeHelpLanguages: ["python", "typescript"],
@@ -150,6 +156,8 @@ test.skipIf(skip)("a change is merged and the rest keeps its value", async () =>
 		screenReaderMode: false,
 		agentNotifications: "ask",
 		editorScheme: "portikus",
+		readAloudVolume: 100,
+		readAloudRate: 1,
 		timezones: [...systemTimezones()],
 		voiceInputEnabled: true,
 		codeHelpLanguages: ["python", "typescript"],
@@ -250,6 +258,8 @@ test.skipIf(skip)("one user's settings never reach another user", async () => {
 		screenReaderMode: false,
 		agentNotifications: "ask",
 		editorScheme: "portikus",
+		readAloudVolume: 100,
+		readAloudRate: 1,
 		timezones: [...systemTimezones()],
 		voiceInputEnabled: true,
 		codeHelpLanguages: ["python", "typescript"],
@@ -275,6 +285,8 @@ test.skipIf(skip)("one user's settings never reach another user", async () => {
 		screenReaderMode: false,
 		agentNotifications: "ask",
 		editorScheme: "portikus",
+		readAloudVolume: 100,
+		readAloudRate: 1,
 		timezones: [...systemTimezones()],
 		voiceInputEnabled: true,
 		codeHelpLanguages: ["python", "typescript"],
@@ -320,6 +332,8 @@ test.skipIf(skip)(
 			screenReaderMode: false,
 			agentNotifications: "ask",
 			editorScheme: "portikus",
+			readAloudVolume: 100,
+			readAloudRate: 1,
 			timezones: [...systemTimezones()],
 			voiceInputEnabled: true,
 			codeHelpLanguages: ["python", "typescript"],
@@ -340,6 +354,8 @@ test.skipIf(skip)(
 			screenReaderMode: false,
 			agentNotifications: "ask",
 			editorScheme: "portikus",
+			readAloudVolume: 100,
+			readAloudRate: 1,
 			appearanceStored: false,
 			timezones: [...systemTimezones()],
 			voiceInputEnabled: true,
@@ -389,6 +405,8 @@ test.skipIf(skip)("an unknown stored zone loses only the zone", async () => {
 		screenReaderMode: false,
 		agentNotifications: "ask",
 		editorScheme: "portikus",
+		readAloudVolume: 100,
+		readAloudRate: 1,
 		timezones: [...systemTimezones()],
 		voiceInputEnabled: true,
 		codeHelpLanguages: ["python", "typescript"],
@@ -397,6 +415,41 @@ test.skipIf(skip)("an unknown stored zone loses only the zone", async () => {
 		appearanceStored: false,
 	});
 });
+
+/** Read-aloud volume and speed are saved per user and refused outside their ranges. */
+test.skipIf(skip)(
+	"read-aloud volume and speed save, and out-of-range values are a 400",
+	async () => {
+		const jar = new CookieJar();
+		await loginAs(app, "alice", jar);
+		const saved = await put(jar, { readAloudVolume: 35, readAloudRate: 1.75 });
+		expect(saved.statusCode).toBe(200);
+		expect(saved.json()).toMatchObject({ readAloudVolume: 35, readAloudRate: 1.75 });
+		const read = await app.inject({
+			method: "GET",
+			url: "/me/settings",
+			headers: { cookie: jar.cookieHeader() },
+		});
+		expect(read.json()).toMatchObject({ readAloudVolume: 35, readAloudRate: 1.75 });
+
+		for (const body of [
+			{ readAloudVolume: 101 },
+			{ readAloudVolume: -1 },
+			{ readAloudVolume: 10.5 },
+			{ readAloudRate: 0.25 },
+			{ readAloudRate: 2.25 },
+			{ readAloudRate: 1.1 },
+		]) {
+			expect((await put(jar, body)).statusCode, JSON.stringify(body)).toBe(400);
+		}
+		const after = await app.inject({
+			method: "GET",
+			url: "/me/settings",
+			headers: { cookie: jar.cookieHeader() },
+		});
+		expect(after.json()).toMatchObject({ readAloudVolume: 35, readAloudRate: 1.75 });
+	},
+);
 
 /** One bad stored key falls back on its own; the rest and new saves survive. */
 test.skipIf(skip)("an invalid stored key loses only that key", async () => {
@@ -432,6 +485,8 @@ test.skipIf(skip)("an invalid stored key loses only that key", async () => {
 		screenReaderMode: false,
 		agentNotifications: "ask",
 		editorScheme: "portikus",
+		readAloudVolume: 100,
+		readAloudRate: 1,
 		timezones: [...systemTimezones()],
 		voiceInputEnabled: true,
 		codeHelpLanguages: ["python", "typescript"],

@@ -34,8 +34,8 @@ test("Claude Code starts from the New menu", async ({ page, context }) => {
 	await expect(page.getByRole("tab", { name: /Claude Code/ })).toBeVisible();
 });
 
-/** The empty work area offers the launcher's two main actions. */
-test("the empty work area's buttons open a terminal and Claude Code", async ({
+/** The empty work area offers a terminal and each agent's chat (SPEC.md §8.3). */
+test("the empty work area's Open a terminal button opens a terminal", async ({
 	page,
 	context,
 }) => {
@@ -47,19 +47,93 @@ test("the empty work area's buttons open a terminal and Claude Code", async ({
 
 	await page.getByRole("button", { name: "Open a terminal" }).click();
 	await expect(page.getByRole("tab", { name: /Terminal/ })).toBeVisible();
+});
 
-	const posted = page.waitForRequest(
-		(request) => request.method() === "POST" && request.url().includes("/terminals"),
-	);
-	// The work area is no longer empty, so reach Claude Code through a fresh project.
-	const other = await createProject(student.workspaceId, { name: "Empty Agent" });
-	await page.goto(workspacePath(student.workspaceId, other.id));
-	await page.getByRole("button", { name: "Start Claude Code" }).click();
-	expect((await posted).postDataJSON()).toEqual({
-		projectId: other.id,
-		agent: "claude",
+for (const agent of ["claude", "codex"] as const) {
+	test(`the empty work area's ${agent} button opens that agent's chat`, async ({
+		page,
+		context,
+	}) => {
+		const student = await createStudent(context);
+		const project = await createProject(student.workspaceId, { name: "Empty Agent" });
+		await page.goto(workspacePath(student.workspaceId, project.id));
+		await expect(page.getByText("No terminals open")).toBeVisible({ timeout: 15_000 });
+		await expect(
+			page.getByText("Open a terminal or start a coding agent."),
+		).toBeVisible();
+
+		const posted = page.waitForRequest(
+			(request) => request.method() === "POST" && request.url().includes("/terminals"),
+		);
+		await page.getByTestId(`empty-open-${agent}`).click();
+		expect((await posted).postDataJSON()).toEqual({
+			projectId: project.id,
+			kind: "chat",
+			agent,
+		});
+		await expect
+			.poll(async () => (await terminalIds(student.workspaceId, project.id)).length)
+			.toBe(1);
+		const [id] = await terminalIds(student.workspaceId, project.id);
+		await expect(page.getByTestId(`chat-view-${id}`)).toBeVisible({ timeout: 15_000 });
+		await expect(page.getByRole("tab", { name: /Claude Code|Codex/ })).toBeVisible();
 	});
-	await expect(page.getByRole("tab", { name: /Claude Code/ })).toBeVisible();
+}
+
+test("the empty work area's buttons tab in order, an agent button opens its chat at the message box, and a double press opens one tab", async ({
+	page,
+	context,
+}) => {
+	const student = await createStudent(context);
+	const project = await createProject(student.workspaceId, { name: "Empty Keys" });
+	await page.goto(workspacePath(student.workspaceId, project.id));
+	await expect(page.getByText("No terminals open")).toBeVisible({ timeout: 15_000 });
+
+	// Agent buttons read as chats to a screen reader, not as the terminal programs.
+	const terminal = page.getByRole("button", { name: "Open a terminal" });
+	const claude = page.getByRole("button", { name: "Claude Code chat" });
+	const codex = page.getByRole("button", { name: "Codex chat" });
+	await terminal.focus();
+	await expect(terminal).toBeFocused();
+	await page.keyboard.press("Tab");
+	await expect(claude).toBeFocused();
+	await page.keyboard.press("Tab");
+	await expect(codex).toBeFocused();
+
+	// A slow answer leaves time for a second press before the tab exists.
+	let posts = 0;
+	await page.route("**/terminals", async (route) => {
+		if (route.request().method() === "POST") {
+			posts += 1;
+			await new Promise((resolve) => setTimeout(resolve, 600));
+		}
+		await route.continue();
+	});
+	await page.keyboard.press("Shift+Tab");
+	await expect(claude).toBeFocused();
+	await page.keyboard.press("Enter");
+	await page.keyboard.press("Enter");
+
+	const chat = page.locator('[data-testid^="chat-view-"]');
+	await expect(chat).toBeVisible({ timeout: 15_000 });
+	await expect(chat.getByTestId("chat-composer-input")).toBeFocused();
+	await expect(page.getByRole("tab", { name: /Claude Code/ })).toHaveCount(1);
+	expect(posts).toBe(1);
+	expect(await terminalIds(student.workspaceId, project.id)).toHaveLength(1);
+});
+
+test("the empty work area passes the accessibility check in the dark theme", async ({
+	page,
+	context,
+}) => {
+	await page.emulateMedia({ colorScheme: "dark" });
+	const student = await createStudent(context);
+	const project = await createProject(student.workspaceId, { name: "Empty Axe" });
+	await page.goto(workspacePath(student.workspaceId, project.id));
+	await expect(page.getByText("No terminals open")).toBeVisible({ timeout: 15_000 });
+	await expect(page.getByTestId("empty-open-claude")).toBeVisible();
+	await expect(page.getByTestId("empty-open-codex")).toBeVisible();
+	await expectNoViolations(page);
 });
 
 test("a javascript URL is refused and an https URL opens only after the click", async ({

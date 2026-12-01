@@ -224,7 +224,11 @@ async function scriptSubagentChat(page: Page) {
 	};
 }
 
-async function setSubagentRow(workspaceId: string, terminalId: string): Promise<void> {
+async function setSubagentRow(
+	workspaceId: string,
+	terminalId: string,
+	state: "working" | "finished" = "working",
+): Promise<void> {
 	const response = await fetch(`${FAKE_AGENT_URL}/__test/coding-agents`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
@@ -240,7 +244,7 @@ async function setSubagentRow(workspaceId: string, terminalId: string): Promise<
 							id: "toolu_bg",
 							type: "general-purpose",
 							description: "Count the routes",
-							state: "working",
+							state,
 						},
 					],
 				},
@@ -333,6 +337,61 @@ for (const colorScheme of ["dark", "light"] as const) {
 					type: "subagent.unwatch",
 					toolUseId: "toolu_bg",
 				});
+		});
+
+		test("a subagent waiting on its own background job stays running until its real end", async ({
+			page,
+			context,
+		}) => {
+			const { student, id } = await makeChatTab(page, context);
+			const host = await scriptSubagentChat(page);
+			await page.reload();
+			const view = page.getByTestId(`chat-view-${id}`);
+			await expect(view.getByText("Started it.")).toBeVisible({ timeout: 15_000 });
+			await setSubagentRow(student.workspaceId, id);
+			const panel = await openBackgroundCard(view);
+			const status = view
+				.locator('details[data-testid="chat-tool-toolu_bg"]')
+				.getByTestId("chat-agent-status");
+
+			// It starts a job in the background and stops to wait on it. The
+			// host sends no end while the job runs (SPEC.md section 10.8).
+			host.live("toolu_bg", "tool.started", {
+				id: "toolu_sleep",
+				name: "Bash",
+				title: "Wait for the build",
+				input: { command: "make build", run_in_background: true },
+			});
+			host.live("toolu_bg", "tool.finished", { id: "toolu_sleep", isError: false });
+			host.live("toolu_bg", "message", {
+				id: "w",
+				role: "assistant",
+				markdown: "Waiting on the build.",
+			});
+			await expect(panel.getByText("Waiting on the build.")).toBeVisible();
+			await expect(panel.getByTestId("chat-working")).toBeVisible();
+			await expect(panel.getByTestId("subagent-announcer")).toHaveText(
+				"The subagent is working.",
+			);
+			await expect(status).toHaveText("Started in the background · working");
+			// Still running a moment later: nothing ended it.
+			await page.waitForTimeout(1_000);
+			await expect(panel.getByTestId("chat-working")).toBeVisible();
+
+			// The job ends, the subagent resumes, and then it really finishes.
+			host.live("toolu_bg", "message", {
+				id: "d",
+				role: "assistant",
+				markdown: "The build passed.",
+			});
+			host.live("toolu_bg", "turn.finished", { at: Date.now(), status: "done" });
+			await setSubagentRow(student.workspaceId, id, "finished");
+			await expect(panel.getByText("The build passed.")).toBeVisible();
+			await expect(panel.getByTestId("chat-working")).toHaveCount(0);
+			await expect(panel.getByTestId("subagent-announcer")).toHaveText(
+				"The subagent finished.",
+			);
+			await expect(status).toHaveText("Started in the background · finished");
 		});
 
 		test("a foreground Agent card opens its subagent's conversation too", async ({

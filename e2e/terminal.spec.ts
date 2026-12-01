@@ -659,13 +659,14 @@ test("a localhost URL in the output opens the preview route", async ({
 
 	const [previewProject] = await projectIds(student.workspaceId);
 	// The preview route hands over to the project screen, which opens the
-	// Preview tab for that port (SPEC.md §14.6, §14.9).
-	await expect(page).toHaveURL(
-		`/workspaces/${student.workspaceId}/projects/${previewProject}?preview=3000`,
-	);
+	// Preview tab for that port (SPEC.md §14.6, §14.9). The port then leaves
+	// the address, so a reload does not reopen a tab closed since.
 	await expect(page.getByTestId("tab-preview:3000")).toBeVisible({
 		timeout: 15_000,
 	});
+	await expect(page).toHaveURL(
+		`/workspaces/${student.workspaceId}/projects/${previewProject}`,
+	);
 });
 
 test("a link to a reserved port opens the Preview tab with the API's refusal", async ({
@@ -985,11 +986,12 @@ test("a URL wrapped over rows is one link on every row it covers", async ({
 
 	const [previewProject] = await projectIds(student.workspaceId);
 	// The preview route hands over to the project screen, which opens the
-	// Preview tab for that port (SPEC.md §14.6, §14.9).
-	await expect(page).toHaveURL(
-		`/workspaces/${student.workspaceId}/projects/${previewProject}?preview=3000`,
-	);
+	// Preview tab for that port (SPEC.md §14.6, §14.9). The port then leaves
+	// the address, so a reload does not reopen a tab closed since.
 	await expect(page.getByTestId("tab-preview:3000")).toBeVisible({
 		timeout: 15_000,
 	});
+	await expect(page).toHaveURL(
+		`/workspaces/${student.workspaceId}/projects/${previewProject}`,
+	);
 });

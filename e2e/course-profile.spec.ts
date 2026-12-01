@@ -70,7 +70,8 @@ async function expectTraditional(page: Page) {
 		page.getByText("Open a terminal. The + in the tab bar also opens previews."),
 	).toBeVisible({ timeout: 15_000 });
 	await expect(page.getByTestId("empty-open-terminal")).toBeVisible();
-	await expect(page.getByRole("button", { name: "Start Claude Code" })).toHaveCount(0);
+	await expect(page.getByTestId("empty-open-claude")).toHaveCount(0);
+	await expect(page.getByTestId("empty-open-codex")).toHaveCount(0);
 
 	await page.getByTestId("launcher").click();
 	await expect(page.getByTestId("launcher-terminal")).toBeVisible();
@@ -100,10 +101,11 @@ async function expectTraditional(page: Page) {
 async function expectAgentic(page: Page) {
 	await expect(
 		page.getByText(
-			"Open a terminal or start Claude Code. The + in the tab bar also opens Codex and previews.",
+			"Open a terminal or start a coding agent. The + in the tab bar also opens a terminal version of each agent, and previews.",
 		),
 	).toBeVisible({ timeout: 15_000 });
-	await expect(page.getByRole("button", { name: "Start Claude Code" })).toBeVisible();
+	await expect(page.getByTestId("empty-open-claude")).toBeVisible();
+	await expect(page.getByTestId("empty-open-codex")).toBeVisible();
 
 	await page.getByTestId("launcher").click();
 	await expect(page.getByTestId("launcher-claude")).toBeVisible();
@@ -289,7 +291,7 @@ test("a student's open page picks up a profile change when the window gains focu
 	const course = await newCourse("agentic");
 	await join(course.id, student.userId, "student");
 	await openWorkspace(page, student.workspaceId);
-	await expect(page.getByRole("button", { name: "Start Claude Code" })).toBeVisible();
+	await expect(page.getByTestId("empty-open-claude")).toBeVisible();
 
 	await query("update lti_contexts set profile = 'traditional' where id = $1", [
 		course.id,
@@ -308,12 +310,9 @@ test("a student's open page picks up a profile change when the window gains focu
 			visibility("hidden");
 			visibility("visible");
 		});
-		await expect(page.getByRole("button", { name: "Start Claude Code" })).toHaveCount(
-			0,
-			{
-				timeout: 1000,
-			},
-		);
+		await expect(page.getByTestId("empty-open-claude")).toHaveCount(0, {
+			timeout: 1000,
+		});
 	}).toPass({ timeout: 20_000 });
 });
 

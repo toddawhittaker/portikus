@@ -100,6 +100,10 @@ function stubFetch(options: {
 	layout?: unknown;
 	terminals: Terminal[];
 	profile?: CourseProfile;
+	/** Holds every create until the promise settles, to see the state in between. */
+	createGate?: Promise<void>;
+	/** Answers every create with this status instead of a new terminal. */
+	createStatus?: number;
 }) {
 	const created = terminal("66666666-6666-4666-8666-666666666666", "zsh");
 	// Like the API, a created terminal then appears in the list.
@@ -123,6 +127,14 @@ function stubFetch(options: {
 		}
 		if (url.includes("/terminals")) {
 			if (init?.method === "POST") {
+				await options.createGate;
+				if (options.createStatus) {
+					return {
+						status: options.createStatus,
+						ok: false,
+						json: async () => ({}),
+					} as Response;
+				}
 				list.push(created);
 				return { status: 201, ok: true, json: async () => created } as Response;
 			}
@@ -163,6 +175,8 @@ function renderArea(
 			Parameters<typeof WorkArea>[0],
 			| "openPath"
 			| "openLine"
+			| "openPreviewPort"
+			| "onPreviewOpenedFromUrl"
 			| "selectTerminalId"
 			| "revealToolId"
 			| "onSelectedFromUrl"
@@ -543,6 +557,21 @@ test("a file the URL asks for opens on a full strip", async () => {
 	expect(screen.queryByText(/Too many tabs are open/)).toBeNull();
 });
 
+test("a preview the URL asks for opens, then the route is told to clear it (SPEC.md §14.6)", async () => {
+	// Left in the URL, the port would reopen the tab on every reload, even
+	// after the student closed it.
+	stubFetch({ layout: { tabs: [] }, terminals: [] });
+	const opened = vi.fn();
+	const { store } = renderArea({
+		openPreviewPort: 3000,
+		onPreviewOpenedFromUrl: opened,
+	});
+
+	await waitFor(() => expect(opened).toHaveBeenCalledTimes(1));
+	expect(store.getState().layout.tabs.map((tab) => tab.id)).toEqual(["preview:3000"]);
+	expect(store.getState().activeTabId).toBe("preview:3000");
+});
+
 test("a saved diff tab loads as the file's own tab", async () => {
 	// SPEC.md §8.3: one path has one tab, and a diff is a view of that tab.
 	const tabs = [
@@ -637,32 +666,44 @@ test("the empty work area stays hidden while the terminal list loads", async () 
 	await screen.findByText("No terminals open");
 });
 
-/** The empty work area offers the two launcher actions. */
-test("the empty work area opens a terminal or Claude Code from its buttons", async () => {
+/** The empty work area offers a terminal and each agent's chat (SPEC.md §8.3). */
+test("the empty work area opens a terminal, a Claude chat or a Codex chat from its buttons", async () => {
 	const { fetchMock } = stubFetch({ terminals: [] });
 	renderArea();
 
 	await screen.findByText("No terminals open");
 	expect(screen.getByTestId("launcher").getAttribute("aria-label")).toBe("New tab");
-	// The main action is the primary button; Claude Code stays secondary.
+	// The main action is the primary button; the agents stay secondary.
 	expect(screen.getByTestId("empty-open-terminal").className).toContain("bg-accent");
 	expect(screen.getByTestId("empty-open-claude").className).not.toContain("bg-accent");
+	expect(screen.getByTestId("empty-open-codex").className).not.toContain("bg-accent");
 	expect(
 		screen.getByText(
-			"Open a terminal or start Claude Code. The + in the tab bar also opens Codex and previews.",
+			"Open a terminal or start a coding agent. The + in the tab bar also opens a terminal version of each agent, and previews.",
 		),
 	).toBeDefined();
+	expect(screen.queryByRole("button", { name: "Start Claude Code" })).toBeNull();
 
-	fireEvent.click(screen.getByRole("button", { name: "Start Claude Code" }));
-	await waitFor(() =>
-		expect(
-			fetchMock.mock.calls.some(
-				(call) =>
-					call[1]?.method === "POST" &&
-					JSON.parse(String(call[1]?.body)).agent === "claude",
-			),
-		).toBe(true),
-	);
+	const posts = () =>
+		fetchMock.mock.calls
+			.filter((call) => call[1]?.method === "POST")
+			.map((call) => JSON.parse(String(call[1]?.body)));
+	fireEvent.click(await screen.findByRole("button", { name: "Claude Code chat" }));
+	await waitFor(() => expect(posts()).toHaveLength(1));
+	expect(posts()[0]).toEqual({ projectId: PROJECT, kind: "chat", agent: "claude" });
+
+	cleanup();
+	const codex = stubFetch({ terminals: [] });
+	renderArea();
+	fireEvent.click(await screen.findByRole("button", { name: "Codex chat" }));
+	await waitFor(() => {
+		const post = codex.fetchMock.mock.calls.find((call) => call[1]?.method === "POST");
+		expect(JSON.parse(String(post?.[1]?.body))).toEqual({
+			projectId: PROJECT,
+			kind: "chat",
+			agent: "codex",
+		});
+	});
 
 	cleanup();
 	const second = stubFetch({ terminals: [] });
@@ -758,12 +799,73 @@ test("closing a tab that holds a file with unsaved edits asks first", async () =
 	await waitFor(() => expect(screen.queryByTestId(`tab-file:${lone}`)).toBeNull());
 });
 
-test("Traditional hides the agent launchers and the Start Claude Code button, and says what is left", async () => {
+test("the empty screen's agent buttons are named as chats, and their visible text is the agent's name", async () => {
+	stubFetch({ terminals: [] });
+	renderArea();
+
+	const claude = await screen.findByRole("button", { name: "Claude Code chat" });
+	const codex = screen.getByRole("button", { name: "Codex chat" });
+	expect(claude.textContent).toBe("Claude Code chat");
+	expect(codex.textContent).toBe("Codex chat");
+	expect(claude.querySelector(".sr-only")?.textContent).toBe("chat");
+	// The terminal, then Claude, then Codex: the order the page reads and tabs.
+	expect(
+		screen
+			.getAllByRole("button")
+			.filter((button) => button.dataset.testid?.startsWith("empty-open-"))
+			.map((button) => button.dataset.testid),
+	).toEqual(["empty-open-terminal", "empty-open-claude", "empty-open-codex"]);
+});
+
+test("while a tab is being made from the empty screen all three buttons are off, so a second press opens nothing", async () => {
+	let release: () => void = () => {};
+	const createGate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const { fetchMock } = stubFetch({ terminals: [], createGate });
+	renderArea();
+
+	const claude = await screen.findByTestId("empty-open-claude");
+	const posts = () => fetchMock.mock.calls.filter((call) => call[1]?.method === "POST");
+	fireEvent.click(claude);
+	await waitFor(() => expect(claude.getAttribute("aria-busy")).toBe("true"));
+	// The pressed button stays focusable but ignores a second press; the others are disabled.
+	fireEvent.click(claude);
+	expect(
+		(screen.getByTestId("empty-open-terminal") as HTMLButtonElement).disabled,
+	).toBe(true);
+	expect((screen.getByTestId("empty-open-codex") as HTMLButtonElement).disabled).toBe(
+		true,
+	);
+	fireEvent.click(screen.getByTestId("empty-open-codex"));
+	expect(posts()).toHaveLength(1);
+
+	release();
+	await waitFor(() => expect(screen.queryByTestId("empty-open-claude")).toBeNull());
+	expect(posts()).toHaveLength(1);
+});
+
+test("the empty screen's buttons come back when the tab could not be made", async () => {
+	stubFetch({ terminals: [], createStatus: 500 });
+	renderArea();
+
+	const claude = await screen.findByTestId("empty-open-claude");
+	fireEvent.click(claude);
+	await waitFor(() => expect(claude.getAttribute("aria-busy")).toBeNull());
+	for (const id of ["empty-open-terminal", "empty-open-claude", "empty-open-codex"]) {
+		const button = screen.getByTestId(id) as HTMLButtonElement;
+		expect(button.disabled).toBe(false);
+		expect(button.getAttribute("aria-busy")).toBeNull();
+	}
+});
+
+test("Traditional hides the agent launchers and the empty screen's agent buttons, and says what is left", async () => {
 	stubFetch({ terminals: [], profile: "traditional" });
 	renderArea();
 
 	await screen.findByText("No terminals open");
 	await waitFor(() => expect(screen.queryByTestId("empty-open-claude")).toBeNull());
+	expect(screen.queryByTestId("empty-open-codex")).toBeNull();
 	expect(screen.getByTestId("empty-open-terminal")).toBeTruthy();
 	expect(
 		screen.getByText("Open a terminal. The + in the tab bar also opens previews."),
@@ -790,6 +892,7 @@ test("Agentic keeps the agent launchers once the profile is known", async () => 
 	);
 	await flushCloseFocus();
 	expect(screen.getByTestId("empty-open-claude")).toBeTruthy();
+	expect(screen.getByTestId("empty-open-codex")).toBeTruthy();
 	fireEvent.pointerDown(screen.getByTestId("launcher"), { button: 0, ctrlKey: false });
 	const menu = await screen.findByRole("menu", { name: "New tab" });
 	// Each agent's GUI and TUI, in the same words and order for both.

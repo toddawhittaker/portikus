@@ -358,7 +358,27 @@ test("the editor settings defaults are a valid, complete set", () => {
 		screenReaderMode: false,
 		agentNotifications: "ask",
 		editorScheme: "portikus",
+		readAloudVolume: 100,
+		readAloudRate: 1,
 	});
+});
+
+/** Read aloud is full volume at normal speed until the student changes it. */
+test("read-aloud volume is a whole percent and speed a quarter step from 0.5 to 2", () => {
+	expect(EDITOR_SETTINGS_DEFAULTS.readAloudVolume).toBe(100);
+	expect(EDITOR_SETTINGS_DEFAULTS.readAloudRate).toBe(1);
+	const ok = (body: unknown) => UpdateEditorSettingsRequest.safeParse(body).success;
+	for (const readAloudVolume of [0, 1, 50, 100])
+		expect(ok({ readAloudVolume })).toBe(true);
+	for (const readAloudVolume of [-1, 101, 50.5, "50", null]) {
+		expect(ok({ readAloudVolume }), String(readAloudVolume)).toBe(false);
+	}
+	for (const readAloudRate of [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]) {
+		expect(ok({ readAloudRate })).toBe(true);
+	}
+	for (const readAloudRate of [0, 0.25, 0.6, 2.25, 3, "1", null]) {
+		expect(ok({ readAloudRate }), String(readAloudRate)).toBe(false);
+	}
 });
 
 /** The terminal is dark unless the student asks for light. */

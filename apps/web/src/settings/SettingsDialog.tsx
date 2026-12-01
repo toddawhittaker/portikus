@@ -45,6 +45,12 @@ import {
 	type ThemePreference,
 } from "../shell/theme.js";
 import { useMe } from "../useMe.js";
+import {
+	isSpeechSupported,
+	speak,
+	speakingId,
+	stop as stopSpeech,
+} from "../voice/speak.js";
 import { voiceSupported } from "../voice/useSpeechInput.js";
 import { useProfile, useUpdateProfile } from "./profileQueries.js";
 import { SETTINGS_SECTIONS, type SettingsControl, settingsHits } from "./sections.js";
@@ -52,7 +58,13 @@ import { currentZoneOption, timezoneGroups } from "./timezones.js";
 import "./settings.css";
 
 import { ApiKeysPane } from "./ApiKeysPane.js";
-import { ChoiceField, ControlFrame, NavButton, useShowSetting } from "./controls.js";
+import {
+	ChoiceField,
+	ControlFrame,
+	NavButton,
+	RangeField,
+	useShowSetting,
+} from "./controls.js";
 import { EditorSchemeSelect } from "./EditorSchemeSelect.js";
 import { checkLink, type LinkDraft, ProfilePane } from "./ProfilePane.js";
 import { TwoFactorPane } from "./TwoFactorPane.js";
@@ -60,6 +72,9 @@ import { TwoFactorPane } from "./TwoFactorPane.js";
 /** The delay a student may ask for, in seconds (contracts/settings.ts). */
 const MIN_DELAY = 1;
 const MAX_DELAY = 60;
+
+/** The id the Test button reads under, so closing Settings can stop only that. */
+const TEST_SAMPLE_ID = "settings-test";
 
 const APPEARANCE_OPTIONS: { value: ThemePreference; label: string }[] = [
 	{ value: "system", label: "System" },
@@ -141,6 +156,8 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
 	const timezone = draft.timezone ?? current.timezone;
 	const agentNotifications = draft.agentNotifications ?? current.agentNotifications;
 	const editorScheme = draft.editorScheme ?? current.editorScheme;
+	const readAloudVolume = draft.readAloudVolume ?? current.readAloudVolume;
+	const readAloudRate = draft.readAloudRate ?? current.readAloudRate;
 	const delay =
 		delayText ?? String(draft.autoSaveDelaySeconds ?? current.autoSaveDelaySeconds);
 
@@ -179,6 +196,8 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
 		mounted.current = true;
 		return () => {
 			mounted.current = false;
+			// A Test sample must not keep playing after Settings closes; a chat reply may.
+			if (speakingId() === TEST_SAMPLE_ID) stopSpeech();
 		};
 	}, []);
 	function enqueue(
@@ -545,6 +564,58 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
 								? "This browser does not offer voice input."
 								: "Hold the microphone button in a terminal or file, or Alt+Shift+M, to dictate."}
 					</p>
+				);
+			case "read-aloud-volume":
+				return (
+					<RangeField
+						label={control.label}
+						hint="How loud a reply is read aloud, from the Read aloud button in a chat."
+						value={readAloudVolume}
+						min={0}
+						max={100}
+						step={5}
+						format={(value) => `${value}%`}
+						onCommit={(value) => change({ readAloudVolume: value })}
+					>
+						{isSpeechSupported() ? null : (
+							<p
+								className="pk-text-compact m-0 text-ink-muted"
+								data-testid="settings-read-aloud-unsupported"
+							>
+								This browser can't read aloud, so these settings have no effect here.
+							</p>
+						)}
+					</RangeField>
+				);
+			case "read-aloud-speed":
+				return (
+					<RangeField
+						label={control.label}
+						hint="1x is the voice's normal speed."
+						value={readAloudRate}
+						min={0.5}
+						max={2}
+						step={0.25}
+						format={(value) => `${value}x`}
+						spoken={(value) => `${value} times normal speed`}
+						onCommit={(value) => change({ readAloudRate: value })}
+					>
+						{isSpeechSupported() ? (
+							<Button
+								size="sm"
+								className="w-fit"
+								aria-label="Test read aloud"
+								onClick={() =>
+									speak(TEST_SAMPLE_ID, "This is how a reply sounds when read aloud.", {
+										volume: readAloudVolume,
+										rate: readAloudRate,
+									})
+								}
+							>
+								Test
+							</Button>
+						) : null}
+					</RangeField>
 				);
 			case "keyboard-help":
 				// The keys and the terminal and editor limits live on the Help page (SPEC.md §25.8).
