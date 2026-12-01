@@ -117,6 +117,11 @@ export interface WorkAreaProps {
 	openLine?: number;
 	/** A port the URL asked to preview (SPEC.md §14.6, §14.9). */
 	openPreviewPort?: number;
+	/**
+	 * That preview's tab is open; the route clears the port from the URL, so a
+	 * reload does not reopen a tab the student has since closed.
+	 */
+	onPreviewOpenedFromUrl?: () => void;
 	/** A terminal whose tab the URL asked to select, from the project list (SPEC.md §8.2). */
 	selectTerminalId?: string;
 	/** In that terminal's chat, the tool row to show. */
@@ -146,6 +151,7 @@ export function WorkArea({
 	openPath,
 	openLine,
 	openPreviewPort,
+	onPreviewOpenedFromUrl,
 	selectTerminalId,
 	revealToolId,
 	onSelectedFromUrl,
@@ -226,9 +232,12 @@ export function WorkArea({
 
 	// A preview the URL named opens once the saved layout is in, for the same
 	// reason a file does.
+	const onPreviewOpenedRef = useRef(onPreviewOpenedFromUrl);
+	onPreviewOpenedRef.current = onPreviewOpenedFromUrl;
 	useEffect(() => {
 		if (!loaded || openPreviewPort === undefined) return;
 		store.getState().openPreview(openPreviewPort);
+		onPreviewOpenedRef.current?.();
 	}, [loaded, openPreviewPort, store]);
 
 	const onSelectedFromUrlRef = useRef(onSelectedFromUrl);

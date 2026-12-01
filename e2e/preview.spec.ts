@@ -313,6 +313,52 @@ test.describe("application preview", () => {
 		});
 	});
 
+	test("a preview a terminal link opened stays closed across a reload", async ({
+		page,
+		context,
+	}) => {
+		const student = await createStudent(context);
+		await previewGateway(page);
+		const port = await startPreviewApp(student.workspaceId);
+		const project = await createProject(student.workspaceId, { name: "linked" });
+		await page.goto(
+			`${workspacePath(student.workspaceId, project.id)}/preview/${port}`,
+		);
+		const tab = page.getByTestId(`tab-preview:${port}`);
+		await expect(tab).toBeVisible({ timeout: 20_000 });
+		// The link's instruction is done once the tab is open, so it leaves the
+		// address; a reload must not repeat it.
+		await expect(page).not.toHaveURL(/preview=/);
+
+		await page.getByTestId(`tab-preview:${port}-close`).click();
+		await expect(tab).toHaveCount(0);
+		await page.reload();
+		await expect(page.getByTestId("work-tabs")).toBeVisible({ timeout: 15_000 });
+		await expect(tab).toHaveCount(0);
+	});
+
+	test("a preview tab closed just before a reload stays closed", async ({
+		page,
+		context,
+	}) => {
+		const student = await createStudent(context);
+		await previewGateway(page);
+		const port = await startPreviewApp(student.workspaceId);
+		const project = await createProject(student.workspaceId, { name: "todo-api" });
+		await savePreviewTab(project.id, port);
+		await page.goto(workspacePath(student.workspaceId, project.id));
+		const tab = page.getByTestId(`tab-preview:${port}`);
+		await expect(tab).toBeVisible({ timeout: 20_000 });
+
+		// Reload at once, inside the save's one-second wait: leaving the page
+		// must still send the closed layout.
+		await page.getByTestId(`tab-preview:${port}-close`).click();
+		await expect(tab).toHaveCount(0);
+		await page.reload();
+		await expect(page.getByTestId("work-tabs")).toBeVisible({ timeout: 15_000 });
+		await expect(tab).toHaveCount(0);
+	});
+
 	test("a preview tab is saved and comes back on a reload", async ({
 		page,
 		context,
