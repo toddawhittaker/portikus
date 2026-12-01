@@ -313,6 +313,109 @@ test.describe("application preview", () => {
 		});
 	});
 
+	test("a preview a terminal link opened stays closed across a reload", async ({
+		page,
+		context,
+	}) => {
+		const student = await createStudent(context);
+		await previewGateway(page);
+		const port = await startPreviewApp(student.workspaceId);
+		const project = await createProject(student.workspaceId, { name: "linked" });
+		await page.goto(
+			`${workspacePath(student.workspaceId, project.id)}/preview/${port}`,
+		);
+		const tab = page.getByTestId(`tab-preview:${port}`);
+		await expect(tab).toBeVisible({ timeout: 20_000 });
+		// The link's instruction is done once the tab is open, so it leaves the
+		// address; a reload must not repeat it.
+		await expect(page).not.toHaveURL(/preview=/);
+
+		await page.getByTestId(`tab-preview:${port}-close`).click();
+		await expect(tab).toHaveCount(0);
+		await page.reload();
+		await expect(page.getByTestId("work-tabs")).toBeVisible({ timeout: 15_000 });
+		await expect(tab).toHaveCount(0);
+	});
+
+	test("a preview tab closed just before a reload stays closed", async ({
+		page,
+		context,
+	}) => {
+		const student = await createStudent(context);
+		await previewGateway(page);
+		const port = await startPreviewApp(student.workspaceId);
+		const project = await createProject(student.workspaceId, { name: "todo-api" });
+		await savePreviewTab(project.id, port);
+		await page.goto(workspacePath(student.workspaceId, project.id));
+		const tab = page.getByTestId(`tab-preview:${port}`);
+		await expect(tab).toBeVisible({ timeout: 20_000 });
+
+		// Reload at once, inside the save's one-second wait: leaving the page
+		// must still send the closed layout.
+		await page.getByTestId(`tab-preview:${port}-close`).click();
+		await expect(tab).toHaveCount(0);
+		await page.reload();
+		await expect(page.getByTestId("work-tabs")).toBeVisible({ timeout: 15_000 });
+		await expect(tab).toHaveCount(0);
+	});
+
+	test("a preview tab closed while the last close is still saving stays closed", async ({
+		page,
+		context,
+	}) => {
+		const student = await createStudent(context);
+		await previewGateway(page);
+		const port = await startPreviewApp(student.workspaceId);
+		const project = await createProject(student.workspaceId, { name: "todo-api" });
+		const other = port === 9999 ? 9998 : 9999;
+		await query("update projects set layout = $2 where id = $1", [
+			project.id,
+			JSON.stringify({
+				tabs: [
+					{ id: `preview:${other}`, root: { type: "preview", port: other } },
+					{ id: `preview:${port}`, root: { type: "preview", port } },
+				],
+			}),
+		]);
+		await page.goto(workspacePath(student.workspaceId, project.id));
+		const tab = page.getByTestId(`tab-preview:${port}`);
+		await expect(tab).toBeVisible({ timeout: 20_000 });
+		const savedVersion = async () =>
+			(
+				await query<{ layout_version: number }>(
+					"select layout_version from projects where id = $1",
+					[project.id],
+				)
+			)[0]?.layout_version;
+
+		// The first close's save reaches the server, but its answer is held.
+		await page.route(
+			new RegExp(`/projects/${project.id}/layout$`),
+			async (route) => {
+				const response = await route.fetch();
+				await new Promise((resolve) => setTimeout(resolve, 6_000));
+				await route.fulfill({ response }).catch(() => {});
+			},
+			{ times: 1 },
+		);
+		await page.getByTestId(`tab-preview:${other}-close`).click();
+		await expect.poll(savedVersion, { timeout: 10_000 }).toBe(1);
+
+		// Within that round trip the second tab closes and the page is left. A
+		// real reload makes Playwright drop the held request first, so the
+		// event is fired here, as a page entering the back-forward cache gets.
+		await page.getByTestId(`tab-preview:${port}-close`).click();
+		await expect(tab).toHaveCount(0);
+		await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+		// Sent at once: a save left to a timer would wait out the held answer.
+		await expect.poll(savedVersion, { timeout: 3_000 }).toBe(2);
+
+		await page.reload();
+		await expect(page.getByTestId("work-tabs")).toBeVisible({ timeout: 15_000 });
+		await expect(page.getByTestId(`tab-preview:${other}`)).toHaveCount(0);
+		await expect(tab).toHaveCount(0);
+	});
+
 	test("a preview tab is saved and comes back on a reload", async ({
 		page,
 		context,

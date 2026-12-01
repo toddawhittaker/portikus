@@ -22,16 +22,24 @@ const TOOL = {
 
 interface Fake {
 	spoken: string[];
+	/** The volume and rate each spoken utterance was given. */
+	levels: { volume: number; rate: number }[];
 	cancelled: number;
 }
 
 /** Records what is spoken; an utterance ends only when the test finishes it. */
 function installFakeSpeech(): void {
-	const state = { spoken: [] as string[], cancelled: 0 };
+	const state = {
+		spoken: [] as string[],
+		levels: [] as { volume: number; rate: number }[],
+		cancelled: 0,
+	};
 	let current: { onend: (() => void) | null } | null = null;
 	class Utterance {
 		lang = "";
 		voice = null;
+		volume = 1;
+		rate = 1;
 		onend: (() => void) | null = null;
 		onerror: (() => void) | null = null;
 		constructor(public text: string) {}
@@ -40,6 +48,7 @@ function installFakeSpeech(): void {
 		getVoices: () => [],
 		speak(utterance: Utterance) {
 			state.spoken.push(utterance.text);
+			state.levels.push({ volume: utterance.volume, rate: utterance.rate });
 			current = utterance;
 		},
 		cancel() {
@@ -329,4 +338,53 @@ test("the controls are hidden where the browser cannot speak", async ({
 		view.getByRole("button", { name: "Copy message" }).first(),
 	).toBeAttached();
 	await expectNoViolations(page, `[data-testid^="chat-view-"]`);
+});
+
+test("a reply is read at full volume and normal speed until the student changes them", async ({
+	page,
+	context,
+}) => {
+	const { view } = await openChat(page, context);
+	await view
+		.getByTestId("chat-assistant-message")
+		.filter({ hasText: SETTLED })
+		.getByRole("button", { name: "Read aloud" })
+		.click();
+	await expect.poll(() => spoken(page)).toEqual([SETTLED]);
+	expect((await fake(page)).levels).toEqual([{ volume: 1, rate: 1 }]);
+});
+
+test("the volume and speed set in Settings reach the speech engine, now and after a reload", async ({
+	page,
+	context,
+}) => {
+	test.setTimeout(90_000);
+	const { view } = await openChat(page, context);
+	const reply = view.getByTestId("chat-assistant-message").filter({ hasText: SETTLED });
+
+	await page.getByTestId("me").click();
+	await page.getByRole("menuitem", { name: "Settings" }).click();
+	const dialog = page.getByTestId("dialog-editor-settings");
+	await dialog.getByRole("slider", { name: "Read-aloud volume" }).fill("35");
+	await dialog.getByRole("slider", { name: "Read-aloud speed" }).fill("1.75");
+	await expect(dialog.getByTestId("settings-saved")).toHaveText("Saved");
+	await page.getByTestId("settings-close").click();
+	await expect(dialog).toBeHidden();
+
+	await reply.getByRole("button", { name: "Read aloud" }).click();
+	await expect
+		.poll(async () => (await fake(page)).levels)
+		.toEqual([{ volume: 0.35, rate: 1.75 }]);
+
+	// A fresh page load reads the saved levels from the server.
+	await page.reload();
+	await expect(view).toBeVisible({ timeout: 15_000 });
+	await view
+		.getByTestId("chat-assistant-message")
+		.filter({ hasText: SETTLED })
+		.getByRole("button", { name: "Read aloud" })
+		.click();
+	await expect
+		.poll(async () => (await fake(page)).levels)
+		.toEqual([{ volume: 0.35, rate: 1.75 }]);
 });
