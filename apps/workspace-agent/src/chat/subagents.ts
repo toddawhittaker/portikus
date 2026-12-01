@@ -68,6 +68,8 @@ export class SubagentStreams {
 	private readonly agentIds = new Map<string, string>();
 	/** Agent tool calls whose subagent is running now. */
 	private readonly running = new Map<string, true>();
+	/** Running tasks (jobs and nested subagents) to the subagent task that started each. */
+	private readonly children = new Map<string, string>();
 	private readonly mappers = new Map<string, ClaudeMessageMapper>();
 	private readonly watches = new Map<Socket, Watch>();
 	/** Agent calls a scan did not find; none is looked for again until a subagent starts. */
@@ -98,14 +100,31 @@ export class SubagentStreams {
 	}
 
 	private taskEvent(message: Extract<SDKMessage, { type: "system" }>): void {
-		if (message.subtype === "task_started" && message.tool_use_id) {
-			remember(this.agentIds, message.tool_use_id, message.task_id);
-			remember(this.running, message.tool_use_id, true);
+		if (message.subtype === "task_started") {
+			if (message.parent_task_id) {
+				remember(this.children, message.task_id, message.parent_task_id);
+			}
+			const toolUseId = message.tool_use_id;
+			// A resumed subagent starts again under the same call, still running.
+			if (!toolUseId || this.running.has(toolUseId)) return;
+			remember(this.agentIds, toolUseId, message.task_id);
+			remember(this.running, toolUseId, true);
 			this.unfound.clear();
-			this.send(message.tool_use_id, { type: "turn.started", at: Date.now() });
-		} else if (message.subtype === "task_notification" && message.tool_use_id) {
+			this.send(toolUseId, { type: "turn.started", at: Date.now() });
+		} else if (message.subtype === "task_notification") {
+			this.children.delete(message.task_id);
+			if (!message.tool_use_id) return;
+			// Claude Code reports a subagent completed when it stops to wait on a
+			// job of its own; it resumes when the job ends (SPEC.md §10.8).
+			if (message.status === "completed" && this.hasRunningChild(message.task_id))
+				return;
 			this.finish(message.tool_use_id, FINISHED_STATUS[message.status]);
 		}
+	}
+
+	private hasRunningChild(taskId: string): boolean {
+		for (const parent of this.children.values()) if (parent === taskId) return true;
+		return false;
 	}
 
 	private finish(toolUseId: string, status: "done" | "error" | "interrupted"): void {
@@ -186,12 +205,14 @@ export class SubagentStreams {
 		this.unfound.clear();
 		this.agentIds.clear();
 		this.running.clear();
+		this.children.clear();
 		this.mappers.clear();
 	}
 
 	/** Claude Code stopped, and every subagent with it. */
 	ended(): void {
 		for (const toolUseId of [...this.running.keys()]) this.finish(toolUseId, "error");
+		this.children.clear();
 	}
 
 	/**
