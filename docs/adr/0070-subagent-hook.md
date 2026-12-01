@@ -26,7 +26,7 @@ cannot show them.
    `tool_use_id` (the row's key, which is also the chat's tool row id),
    `tool_input.description` (the row's label, cut to 120 characters),
    `tool_input.subagent_type` (the row's type), `tool_input.run_in_background`
-   (which event ends the row), and the agent id in `tool_response` (which
+   and `tool_response.isAsync` (which event ends the row), and the agent id in `tool_response` (which
    `SubagentStop` names when a background subagent ends). From
    `SubagentStop`: `agent_id`. From `UserPromptSubmit` and `Stop`: nothing;
    their input is thrown away unread. A field that is missing or of the wrong

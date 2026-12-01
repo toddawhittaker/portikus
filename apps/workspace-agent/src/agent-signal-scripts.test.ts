@@ -359,6 +359,25 @@ test("the subagent hook leaves out a missing or wrong-typed field and keeps the 
 	});
 });
 
+test("an Agent call Claude Code launched in the background unasked is sent as a background call", async () => {
+	// Claude Code runs Agent calls in the background by default, with no flag in the input.
+	const input = JSON.stringify({
+		tool_use_id: "toolu_01ABC",
+		tool_input: { description: "Idle", prompt: "secret prompt" },
+		tool_response: { isAsync: true, status: "async_launched", agentId: "agent-7" },
+	});
+	await run(SUBAGENT_SCRIPT, ["post_tool_use"], input, subagentEnv());
+	const { at: _at, ...rest } = parsedBody();
+	expect(rest).toEqual({
+		terminal: TERMINAL_ID,
+		event: "post_tool_use",
+		tool_use_id: "toolu_01ABC",
+		description: "Idle",
+		run_in_background: true,
+		agent_id: "agent-7",
+	});
+});
+
 test("SubagentStop sends only the agent id", async () => {
 	const input = JSON.stringify({
 		agent_id: "agent-7",

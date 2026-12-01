@@ -19,11 +19,14 @@ if ! [[ $PORTIKUS_TERMINAL == pk-* && $id =~ ^[0-9a-f-]+$ && $event =~ ^[a-z_]+$
 fi
 
 case $event in
+# Claude Code runs Agent calls in the background unasked, so the launch's
+# isAsync, when present, wins over the input's flag.
 pre_tool_use | post_tool_use | post_tool_use_failure)
 	keep='{tool_use_id: (.tool_use_id | strings)},
 		{description: (.tool_input.description | strings)},
 		{subagent_type: (.tool_input.subagent_type | strings)},
 		{run_in_background: (.tool_input.run_in_background | booleans)},
+		{run_in_background: (.tool_response | objects | .isAsync | booleans)},
 		{agent_id: (.tool_response | objects | .agentId // .agent_id | strings)}' ;;
 # Codex's SubagentStart names the agent and its type; its reply and transcript
 # paths are never read.

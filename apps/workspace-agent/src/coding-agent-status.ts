@@ -291,6 +291,8 @@ export class CodingAgentBoard {
 		if (id === undefined || !this.newer(rows, id, post.at)) return false;
 		const entry = rows.rows.get(id);
 		if (!entry) return false;
+		// Claude Code may run a call in the background unasked; only its launch says so.
+		if (post.run_in_background === true) entry.background = true;
 		if (!entry.background) return this.finish(entry, post.at);
 		// A background call returns at launch; its SubagentStop ends it.
 		if (post.agent_id === undefined) return false;

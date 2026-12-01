@@ -110,6 +110,26 @@ describe("subagent rows", () => {
 		expect(states(b)).toEqual(["toolu_b:finished"]);
 	});
 
+	test("a call Claude Code ran in the background unasked stays working until its SubagentStop", () => {
+		// Claude Code runs Agent calls in the background by default: the input has no
+		// flag, and only the PostToolUse at launch says the call went to the background.
+		const b = board();
+		b.subagent(start("toolu_b", 10));
+		b.subagent(
+			post("post_tool_use", 20, {
+				tool_use_id: "toolu_b",
+				agent_id: "ag1",
+				run_in_background: true,
+			}),
+		);
+		expect(states(b)).toEqual(["toolu_b:working"]);
+		b.subagent(post("stop", 25));
+		b.subagent(post("user_prompt_submit", 30));
+		expect(states(b)).toEqual(["toolu_b:working"]);
+		b.subagent(post("subagent_stop", 40, { agent_id: "ag1" }));
+		expect(states(b)).toEqual(["toolu_b:finished"]);
+	});
+
 	test("a SubagentStop that arrives before the post naming its agent still finishes the row", () => {
 		const b = board();
 		b.subagent(start("toolu_b", 10, { run_in_background: true }));
