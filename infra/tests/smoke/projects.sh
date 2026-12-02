@@ -181,9 +181,11 @@ else
   check_output "unarchived project is active again" "smoke-renamed" \
     active_field smoke-renamed slug
 
-  # 15.7b A saved layout survives Caddy's gzip, which rewrites the entity
-  #       tag of a compressed response from "5" to "5-gzip" (SPEC.md 7.5).
-  #       The layout is over 512 bytes so Caddy compresses the read of it.
+  # 15.7b A saved layout's entity tag reaches the client as the API sent it.
+  #       The layout read names Cache-Control no-transform, so neither Caddy
+  #       nor a proxy in front of it compresses the read or rewrites "5" into
+  #       "5-gzip" or W/"5" (SPEC.md 7.5, ADR 0063).  The layout is over 512
+  #       bytes, so Caddy would compress the read if the header were missing.
   layout_url="${PROJECTS_URL}/${proj_id}/layout"
   layout_body=$(python3 -c '
 import json
@@ -201,19 +203,19 @@ print(json.dumps({"tabs": tabs}, separators=(",", ":")))
     "-X PUT -H 'Origin: ${API}' -H 'Content-Type: application/json' \
          -H 'If-Match: \"0\"' -d '${layout_body}'"
 
-  # The raw tag must carry Caddy's suffix, or nothing was compressed and the
-  # save below proves nothing.
-  layout_etag=$(vm_get alice "${layout_url}" \
-    "-H 'Accept-Encoding: gzip' -o /dev/null -D -" |
-    tr -d '\r' | sed -n 's/^[Ee][Tt][Aa][Gg]: //p')
-  layout_etag_ok="no (etag: ${layout_etag:-none})"
-  [[ "$layout_etag" == *-gzip\" ]] && layout_etag_ok="yes"
-  check_output "the compressed layout read carries a -gzip entity tag" "yes" \
+  # The raw tag must be the bare version, and the read must not be encoded.
+  layout_headers=$(vm_get alice "${layout_url}" \
+    "-H 'Accept-Encoding: gzip' -o /dev/null -D -" | tr -d '\r')
+  layout_etag=$(sed -n 's/^[Ee][Tt][Aa][Gg]: //p' <<<"$layout_headers")
+  layout_encoding=$(sed -n 's/^[Cc]ontent-[Ee]ncoding: //p' <<<"$layout_headers")
+  layout_etag_ok="no (etag: ${layout_etag:-none}, encoding: ${layout_encoding:-none})"
+  [[ "$layout_etag" =~ ^\"[0-9]+\"$ && -z "$layout_encoding" ]] && layout_etag_ok="yes"
+  check_output "the layout read keeps its entity tag and is not compressed" "yes" \
     echo "$layout_etag_ok"
 
   # The version is read the way the browser reads it (persist.ts versionOf).
   layout_version=$(sed -nE 's/^"([0-9]+)(-[a-z]+)?"$/\1/p' <<<"$layout_etag")
-  check_output "a save named by the compressed read's tag returns 204" "204" \
+  check_output "a save named by the read's tag returns 204" "204" \
     http_status alice "${layout_url}" \
     "-X PUT -H 'Origin: ${API}' -H 'Content-Type: application/json' \
          -H 'If-Match: \"${layout_version}\"' -d '${layout_body}'"
