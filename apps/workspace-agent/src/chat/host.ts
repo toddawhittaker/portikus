@@ -52,6 +52,7 @@ import { ChatCore, type ChatCoreOptions } from "./core.js";
 import { fitTurns, type Handoff, handoffText, turnsFor } from "./handoff.js";
 import { InputQueue } from "./input-queue.js";
 import { ELICITATION_NOTICE, refreshMcp } from "./mcp-status.js";
+import { effortForModel } from "./model-effort.js";
 import { ModelList } from "./model-list.js";
 import { splitSuggestions } from "./permission-rules.js";
 import { PlanUsage } from "./plan-usage.js";
@@ -797,9 +798,22 @@ class ClaudeAgent implements ChatAgent {
 			// Another model may have another context window.
 			if (session) void this.refreshWindow(session, undefined);
 		}
-		if (change.effort !== undefined) {
-			await session?.applyFlagSettings({ effortLevel: sdkEffort });
-			this.settings.effort = change.effort;
+		// A new model that lacks the current effort moves it to its default, unless
+		// the same change names the effort.
+		const effort =
+			change.effort ??
+			(change.model === undefined
+				? undefined
+				: effortForModel(
+						this.settings.effort,
+						this.modelList.current?.find((row) => row.value === change.model),
+					));
+		if (
+			effort !== undefined &&
+			(change.effort !== undefined || effort !== this.settings.effort)
+		) {
+			await session?.applyFlagSettings({ effortLevel: toSdkEffort(effort) });
+			this.settings.effort = effort;
 		}
 		// A model without Auto takes the chat to Ask, as a new chat on it starts.
 		const mode =
