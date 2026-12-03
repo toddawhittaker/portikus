@@ -1,7 +1,6 @@
 import {
 	createTestDb,
 	dbTest,
-	hasTestDb,
 	insertTestLtiMembership,
 	insertTestUser,
 	type TestDb,
@@ -15,21 +14,17 @@ import {
 	teachesCourse,
 } from "./membership.js";
 
-const skip = !hasTestDb();
 let testDb: TestDb;
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 });
 

@@ -6,11 +6,9 @@
  */
 import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import type { AdminEgressView } from "@portikus/contracts";
-import { dbTest, hasTestDb } from "@portikus/db/testing";
+import { dbTest } from "@portikus/db/testing";
 import { beforeEach, describe, expect } from "vitest";
 import { PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
-
-const skip = !hasTestDb();
 
 let alice: CookieJar;
 let carol: CookieJar;
@@ -18,7 +16,6 @@ let carol: CookieJar;
 const world = useApiWorld();
 
 beforeEach(async () => {
-	if (skip) return;
 	// The worker seeds this row; truncate removed it.
 	await world.db
 		.insertInto("settings")

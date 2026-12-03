@@ -1,7 +1,6 @@
 import {
 	createTestDb,
 	dbTest,
-	hasTestDb,
 	insertTestLtiMembership,
 	insertTestLtiUser,
 	insertTestUser,
@@ -12,21 +11,17 @@ import { effectiveProfile, setCourseProfile } from "./profile.js";
 
 /** Which profile a person gets, and the audited change of a course's profile (SPEC.md §8.7). */
 
-const skip = !hasTestDb();
 let testDb: TestDb;
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 });
 
