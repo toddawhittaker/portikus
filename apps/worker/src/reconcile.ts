@@ -9,16 +9,16 @@ import { type ExpressionBuilder, type Kysely, sql } from "kysely";
 import { runReplaceHome } from "./backups.js";
 import type { ControllerClient } from "./controller-client.js";
 import {
+	afterMovedToStopping,
 	casUpdate,
 	createWorkspace,
 	dockerGiBOf,
-	endOpenTerminals,
 	inFlightIds,
 	moveToStarting,
 	runInBackground,
 	runOperation,
 	startInstance,
-	stopInBackground,
+	stopDesiredState,
 } from "./lifecycle.js";
 import { refreshFromList } from "./reconcile-drift.js";
 import { rebuildPointsDone } from "./recovery.js";
@@ -163,6 +163,18 @@ export interface SweepContext {
 	record: (id: string, action: string) => void;
 }
 
+/** True for a workspace with no workspace_connections rows. */
+function noConnections(eb: ExpressionBuilder<Database, "workspaces">) {
+	return eb(
+		eb
+			.selectFrom("workspace_connections")
+			.select(eb.fn.countAll<string>().as("cnt"))
+			.whereRef("workspace_connections.workspace_id", "=", "workspaces.id"),
+		"=",
+		"0",
+	);
+}
+
 /** Step 1: delete stale workspace_connections rows. */
 async function expireConnections(ctx: SweepContext): Promise<void> {
 	const { db, config, now } = ctx;
@@ -180,16 +192,6 @@ async function trackDisconnections(ctx: SweepContext): Promise<void> {
 	// (2) Track disconnection and recompute shutdown deadlines.
 	// A running workspace with no connections gets a disconnected_at stamp;
 	// one with connections loses both the stamp and any deadline.
-	const noConnections = (eb: ExpressionBuilder<Database, "workspaces">) =>
-		eb(
-			eb
-				.selectFrom("workspace_connections")
-				.select(db.fn.countAll<string>().as("cnt"))
-				.whereRef("workspace_connections.workspace_id", "=", "workspaces.id"),
-			"=",
-			"0",
-		);
-
 	await db
 		.updateTable("workspaces")
 		.set({ disconnected_at: now.toISOString(), updated_at: now.toISOString() })
@@ -332,13 +334,15 @@ async function beginStop(
 	ws: { id: string; incus_instance_name: string | null },
 	reason: string,
 ): Promise<void> {
-	const { db, controller, config, now, log, record } = ctx;
-	const moved = await casUpdate(db, ws.id, "running", { state: "stopping" }, now);
+	const moved = await casUpdate(
+		ctx.db,
+		ws.id,
+		"running",
+		{ state: "stopping" },
+		ctx.now,
+	);
 	if (!moved) return;
-	ctx.transitions++;
-	record(ws.id, reason);
-	await endOpenTerminals(db, ws.id, now);
-	stopInBackground(db, controller, config, ws, log);
+	await afterMovedToStopping(ctx, ws, reason);
 }
 
 /** Stop a workspace whose owner wants it stopped or restarted, or that is archived. */
@@ -392,7 +396,7 @@ async function stopForOperation(ctx: SweepContext): Promise<void> {
 
 /** Stop a workspace whose grace period passed with no connections. */
 async function stopAfterGrace(ctx: SweepContext): Promise<void> {
-	const { db, controller, config, now, log, record } = ctx;
+	const { db, now } = ctx;
 	// Deadline passed with zero connections: single UPDATE with count subquery.
 	// Setting desired_state here is safe because the same statement asserts
 	// there are no connections; a connect that lands later wins on its own.
@@ -400,36 +404,24 @@ async function stopAfterGrace(ctx: SweepContext): Promise<void> {
 		.updateTable("workspaces")
 		.set({
 			state: "stopping",
-			desired_state: sql`case when desired_state = 'restarting' then 'running' else 'stopped' end`,
+			desired_state: stopDesiredState,
 			updated_at: now.toISOString(),
 		})
 		.where("state", "=", "running")
 		.where("shutdown_deadline", "<=", now)
 		.where(notInFlight())
-		.where(({ eb, selectFrom }) =>
-			eb(
-				selectFrom("workspace_connections")
-					.select(db.fn.countAll<string>().as("cnt"))
-					.whereRef("workspace_connections.workspace_id", "=", "workspaces.id"),
-				"=",
-				"0",
-			),
-		)
+		.where(noConnections)
 		.returning(["id", "incus_instance_name"])
 		.execute();
 
 	for (const ws of deadlinePassed) {
-		ctx.transitions++;
-		record(ws.id, "stop after grace period");
-		await endOpenTerminals(db, ws.id, now);
-		if (!ws.incus_instance_name) continue;
-		stopInBackground(db, controller, config, ws, log);
+		await afterMovedToStopping(ctx, ws, "stop after grace period");
 	}
 }
 
 /** Idle stop: warn, then stop a workspace idle for too long. */
 async function stopIdle(ctx: SweepContext): Promise<void> {
-	const { db, controller, config, now, log, record } = ctx;
+	const { db, now } = ctx;
 	// Idle stop (ADR 0032): a workspace override wins over the platform value,
 	// and 0 means never. It runs whether or not a browser is connected; the
 	// grace period above may still stop a workspace first.
@@ -459,19 +451,18 @@ async function stopIdle(ctx: SweepContext): Promise<void> {
 		incus_instance_name: string | null;
 		idle_minutes: number;
 	}>`
-		update workspaces w
+		update workspaces
 		set state = 'stopping',
-			desired_state = case when w.desired_state = 'restarting' then 'running' else 'stopped' end,
+			desired_state = ${stopDesiredState},
 			updated_at = ${now.toISOString()}::timestamptz
 		from workspaces ws left join settings s on s.id = 1
-		where w.id = ws.id and w.state = 'running' and w.idle_stop_at <= ${now.toISOString()}::timestamptz
-			and w.id <> all(${inFlightIds()}::uuid[])
-		returning w.id, w.incus_instance_name, ${idle} as idle_minutes
+		where workspaces.id = ws.id and workspaces.state = 'running'
+			and workspaces.idle_stop_at <= ${now.toISOString()}::timestamptz
+			and workspaces.id <> all(${inFlightIds()}::uuid[])
+		returning workspaces.id, workspaces.incus_instance_name, ${idle} as idle_minutes
 	`.execute(db);
 
 	for (const ws of idlePassed.rows) {
-		ctx.transitions++;
-		record(ws.id, "stop after idle");
 		await recordAudit(db, {
 			actor: "worker",
 			target: ws.id,
@@ -481,9 +472,7 @@ async function stopIdle(ctx: SweepContext): Promise<void> {
 				idleMinutes: ws.idle_minutes,
 			},
 		});
-		await endOpenTerminals(db, ws.id, now);
-		if (!ws.incus_instance_name) continue;
-		stopInBackground(db, controller, config, ws, log);
+		await afterMovedToStopping(ctx, ws, "stop after idle");
 	}
 }
 

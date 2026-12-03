@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { isAbsolute, relative } from "node:path";
+import { isAbsolute, relative, sep } from "node:path";
 import {
 	MAX_SEARCH_MATCHES,
 	PATTERN_INVALID_MESSAGE,
@@ -321,7 +321,8 @@ function insideProject(projectPath: string, path: string): string | null {
 	if (
 		relativePath === "" ||
 		isAbsolute(relativePath) ||
-		relativePath.startsWith("..")
+		relativePath === ".." ||
+		relativePath.startsWith(`..${sep}`)
 	) {
 		return null;
 	}
