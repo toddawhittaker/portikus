@@ -1,5 +1,4 @@
 import { availableParallelism } from "node:os";
-import { setTimeout as sleep } from "node:timers/promises";
 import {
 	type AddedPackagesResponse,
 	AGENT_RESTART_TIMEOUT_SECONDS,
@@ -59,6 +58,7 @@ import {
 	assertStopped,
 	dockerDevice,
 	enc,
+	forceStop,
 	homeDevice,
 	instanceStatus,
 	type ProviderHost,
@@ -344,23 +344,7 @@ export class IncusWorkspaceProvider implements WorkspaceProvider {
 			this.logIfCallerLeft(name, caller);
 			return { forced: false };
 		} catch {
-			try {
-				await this.host.client.request("PUT", `/1.0/instances/${enc(name)}/state`, {
-					body: {
-						action: "stop",
-						timeout: opts.timeoutSeconds,
-						force: true,
-					},
-					signal: AbortSignal.timeout(ownLimit),
-					waitSeconds: opts.timeoutSeconds,
-				});
-			} catch (err) {
-				// The instance may already be stopping (Incus then fails with
-				// "Invalid PID -1"), so trust the state, not the error.
-				if (!(await this.settlesStopped(name, opts.timeoutSeconds))) {
-					throw err;
-				}
-			}
+			await forceStop(this.host, name, opts.timeoutSeconds);
 			this.logIfCallerLeft(name, caller);
 			return { forced: true };
 		}
@@ -369,27 +353,6 @@ export class IncusWorkspaceProvider implements WorkspaceProvider {
 	private logIfCallerLeft(name: string, caller: AbortSignal | undefined): void {
 		if (caller?.aborted) {
 			this.host.log.info({ instance: name }, "stop finished after the caller left");
-		}
-	}
-
-	/** Polls the state for up to `timeoutSeconds` (at most 10) and reports whether it reached Stopped. */
-	private async settlesStopped(
-		name: string,
-		timeoutSeconds: number,
-		signal?: AbortSignal,
-	): Promise<boolean> {
-		const deadline = Date.now() + Math.min(timeoutSeconds, 10) * 1000;
-		for (;;) {
-			signal?.throwIfAborted();
-			if (
-				(await instanceStatus(this.host, name, signal).catch(() => null)) === "Stopped"
-			) {
-				return true;
-			}
-			if (Date.now() >= deadline) {
-				return false;
-			}
-			await sleep(250, undefined, { signal });
 		}
 	}
 
