@@ -18,6 +18,7 @@ import { registerPagePolicy } from "./page-policy.js";
 import { createBridgeForwards } from "./preview/bridge.js";
 import { createPreviewRequestLimit } from "./preview/grants.js";
 import { createListeningRegistry } from "./preview/registry.js";
+import { createPreviewLookupCache } from "./preview/store.js";
 import { fileWriteLimit, registerAnonymousLimit } from "./rate-limit.js";
 import { registerRequestMetrics } from "./request-metrics.js";
 import type { RootShellPipe } from "./root-shell/pipe.js";
@@ -80,6 +81,7 @@ import { registerNotificationRoutes } from "./routes/notifications.js";
 import { registerOpenApiRoute } from "./routes/openapi.js";
 import { registerPasswordResetRoutes } from "./routes/password-reset.js";
 import { registerPreviewRoutes } from "./routes/preview.js";
+import { registerPreviewEdgeRoutes } from "./routes/preview-edge.js";
 import { registerProcessRoutes } from "./routes/processes.js";
 import { registerProjectEventsSocket } from "./routes/project-events.js";
 import { registerProjectShareRoutes } from "./routes/project-shares.js";
@@ -283,7 +285,16 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
 	const overPreviewLimit = createPreviewRequestLimit();
 	// One bridge, so ending live help closes the forwards the preview routes opened.
 	const bridge = createBridgeForwards({ registry, logger: deps.logger });
-	const routeDeps = { ...deps, registry, workspaceHub, overPreviewLimit, bridge };
+	// One lookup cache, so a reset on the main origin drops what the edge cached.
+	const lookups = createPreviewLookupCache(deps.db, deps.config);
+	const routeDeps = {
+		...deps,
+		registry,
+		workspaceHub,
+		overPreviewLimit,
+		bridge,
+		lookups,
+	};
 
 	// Every route lives inside this plugin, so an onRoute hook added after
 	// buildServer returns still sees all of them (authz-matrix.test.ts).
@@ -322,6 +333,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
 		registerWorkspaceRoutes(instance, deps);
 		registerWorkspaceSocket(instance, routeDeps);
 		registerPreviewRoutes(instance, routeDeps);
+		registerPreviewEdgeRoutes(instance, routeDeps);
 		registerTerminalRoutes(instance, deps);
 		registerTerminalQuestionRoutes(instance, deps);
 		registerProjectRoutes(instance, routeDeps, limitFileWrites);
