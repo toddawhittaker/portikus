@@ -32,6 +32,12 @@ export function errorCode(error: unknown): string | undefined {
 	return typeof code === "string" ? code : undefined;
 }
 
+/** A path that is not there: no such entry, or a file where a folder should be. */
+export function isMissing(error: unknown): boolean {
+	const code = errorCode(error);
+	return code === "ENOENT" || code === "ENOTDIR";
+}
+
 /** A full disk or an exhausted quota (SPEC.md §13.5). */
 export function isNoSpace(error: unknown): boolean {
 	const code = errorCode(error);

@@ -28,6 +28,7 @@ import {
 import { errorMessage } from "@portikus/observability";
 import { ZipFile } from "yazl";
 import { AgentFailure, saysNoSpace } from "./errors.js";
+import { isDirectory } from "./fs-helpers.js";
 import { runGit, STDERR_LIMIT } from "./git-runner.js";
 import { isInside } from "./inside.js";
 import {
@@ -89,14 +90,6 @@ export async function resolveProject(
 		);
 	}
 	return { slug, path: real, exists: true };
-}
-
-async function isDirectory(path: string): Promise<boolean> {
-	try {
-		return (await stat(path)).isDirectory();
-	} catch {
-		return false;
-	}
 }
 
 async function isGitRepo(path: string): Promise<boolean> {
