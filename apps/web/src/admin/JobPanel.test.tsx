@@ -7,8 +7,8 @@ const base = {
 	stateLabel: "Label",
 	message: null,
 	messageLabel: "Reason",
-	times: [],
-} as const;
+	times: [] as [string, string | null][],
+};
 
 test("only a queued or running job is active", () => {
 	expect(["queued", "running"].every(isActive)).toBe(true);
