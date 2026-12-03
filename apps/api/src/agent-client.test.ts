@@ -473,7 +473,10 @@ test("a project slug is encoded in every agent URL", async () => {
 	await client.deleteProject(slug);
 	await client.gitInit(slug);
 	await client.downloadProject(slug);
-	await client.restoreRecoveryPoint(slug, "p/q", { projectId: UUID, sha256: "a".repeat(64) });
+	await client.restoreRecoveryPoint(slug, "p/q", {
+		projectId: UUID,
+		sha256: "a".repeat(64),
+	});
 
 	expect(seen).toEqual([
 		"POST /projects/a%2Fb%20c/rename",

@@ -187,8 +187,11 @@ async function listDirectories(
 			]),
 		);
 		return { directories, truncated };
-	} catch {
-		// A workspace whose agent is down still has projects to show.
+	} catch (error) {
+		// A workspace whose agent is down still has projects to show; any other
+		// failure is a bug and must surface.
+		if (!(error instanceof AgentCallError)) throw error;
+		log.warn({ workspaceId, code: error.code }, "agent project listing failed");
 		return { directories: null, truncated };
 	}
 }
