@@ -20,7 +20,7 @@ import { Button, Icon, Meter } from "@portikus/ui";
 import { useEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { stopTime } from "../shell/useCountdown.js";
-import { useCacheCold } from "./cacheCold.js";
+import { selectCacheColdAt, useCacheCold } from "./cacheCold.js";
 import type { ChatState, ChatStore } from "./chatStore.js";
 import {
 	estimateRestart,
@@ -28,8 +28,6 @@ import {
 	priceRatios,
 	pricingModel,
 } from "./restartEstimate.js";
-
-type Cache = NonNullable<NonNullable<ChatState["context"]>["cache"]>;
 
 /** The looks the meter steps through, from this share of the window up. */
 const STEPS = [
@@ -178,16 +176,13 @@ function ContextCount({ usedTokens }: { usedTokens: number }) {
 }
 
 function CacheClock({
-	cache,
-	clockOffsetMs,
+	coldAt,
 	onAnnounce,
 }: {
-	cache: Cache;
-	/** Added to the host's times to read them on the browser clock. */
-	clockOffsetMs: number;
+	/** When the cache goes cold, on the browser clock. */
+	coldAt: number;
 	onAnnounce: (text: string) => void;
 }) {
-	const coldAt = cache.at + cache.ttlSeconds * 1000 + clockOffsetMs;
 	const now = useNow(coldAt);
 	const cold = now >= coldAt;
 	const seconds = Math.ceil((coldAt - now) / 1000);
@@ -337,6 +332,7 @@ export function ContextMeter({ store, onAnnounce }: Props) {
 		void loadPriceTable().then(() => setPricesRead(true));
 	}, []);
 	const context = useStore(store, (state) => state.context);
+	const coldAt = useStore(store, selectCacheColdAt);
 	const cold = useCacheCold(store);
 	const messagesLeft = useStore(store, (state) => selectMessagesLeft(state, cold));
 	// Always rendered, so its place is a line of the composer's bar only while it holds something.
@@ -353,12 +349,11 @@ export function ContextMeter({ store, onAnnounce }: Props) {
 							onAnnounce={onAnnounce}
 						/>
 					)}
-					{context.cache ? (
+					{context.cache && coldAt !== null ? (
 						<CacheClock
 							// A new cache write restarts the clock with its own state.
 							key={context.cache.at}
-							cache={context.cache}
-							clockOffsetMs={context.clockOffsetMs}
+							coldAt={coldAt}
 							onAnnounce={onAnnounce}
 						/>
 					) : null}
