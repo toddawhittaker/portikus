@@ -1,4 +1,4 @@
-import { relative, sep } from "node:path";
+import { isAbsolute, relative, sep } from "node:path";
 import {
 	FS_EVENT_BATCH_MS,
 	type FsEvent,
@@ -26,6 +26,11 @@ const SKIPPED: ReadonlySet<string> = new Set<string>(
 /** How long a watcher may take to become ready before we give up. */
 const READY_TIMEOUT_MS = 10_000;
 
+/** True when a relative path leaves the root; a name like `..notes.md` does not. */
+function isOutsideRoot(rel: string): boolean {
+	return rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel);
+}
+
 /**
  * True for paths the watcher should not follow: anything inside a generated
  * directory, and inside `.git` everything below `objects`, so that changes to
@@ -33,7 +38,7 @@ const READY_TIMEOUT_MS = 10_000;
  */
 function isIgnored(root: string, path: string): boolean {
 	const rel = relative(root, path);
-	if (rel === "" || rel.startsWith("..")) return false;
+	if (rel === "" || isOutsideRoot(rel)) return false;
 	const segments = rel.split(sep);
 	for (const [index, segment] of segments.entries()) {
 		if (SKIPPED.has(segment)) return true;
@@ -50,7 +55,7 @@ function isIgnored(root: string, path: string): boolean {
  */
 function isOutsideGenerated(root: string, path: string): boolean {
 	const rel = relative(root, path);
-	if (rel === "" || rel.startsWith("..")) return false;
+	if (rel === "" || isOutsideRoot(rel)) return false;
 	const first = rel.split(sep)[0] ?? "";
 	return !SKIPPED.has(first);
 }
@@ -275,7 +280,7 @@ export class ProjectWatchers {
 
 	private record(entry: Entry, path: string): void {
 		const rel = relative(entry.root, path);
-		if (rel === "" || rel.startsWith("..")) return;
+		if (rel === "" || isOutsideRoot(rel)) return;
 		if (rel === ".git" || rel.startsWith(`.git${sep}`)) {
 			// The client refetches Git status, so the path itself adds nothing.
 			entry.git = true;

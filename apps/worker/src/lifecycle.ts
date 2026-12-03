@@ -3,6 +3,7 @@ import {
 	type ControllerErrorCode,
 	type CreateInstanceResponse,
 	DEFAULT_TIMEZONE,
+	type DesiredState,
 	isSystemTimezone,
 	type PendingOperation,
 	STOP_FAILED_ERROR_CODE,
@@ -10,11 +11,11 @@ import {
 } from "@portikus/contracts";
 import { type Database, recordAudit } from "@portikus/db";
 import { errorMessage, type Logger } from "@portikus/observability";
-import { type Kysely, sql } from "kysely";
+import { type Kysely, sql, type UpdateObject } from "kysely";
 import type { ControllerClient } from "./controller-client.js";
 import { ControllerClientError } from "./controller-client.js";
 import { dockerStartConfig } from "./docker-start.js";
-import type { ReconcileConfig } from "./reconcile.js";
+import type { ReconcileConfig, SweepContext } from "./reconcile.js";
 import { MAX_START_RETRIES } from "./start-backoff.js";
 
 /**
@@ -22,7 +23,18 @@ import { MAX_START_RETRIES } from "./start-backoff.js";
  * connect that arrives while a slow stop is in flight is not overwritten
  * by a value read before the stop began (SPEC.md §6.3).
  */
-const settleRestarting = sql`case when desired_state = 'restarting' then 'running' else desired_state end`;
+const settleRestarting = sql<DesiredState>`case when desired_state = 'restarting' then 'running' else desired_state end`;
+
+/**
+ * The desired state a stop the worker decides on its own leaves: a restart
+ * still comes back up, anything else stays stopped (SPEC.md §6.4; ADR 0032).
+ * Qualified by table name so it also reads the target row in an
+ * `update workspaces ... from workspaces ws`.
+ */
+export const stopDesiredState = sql<DesiredState>`case when workspaces.desired_state = 'restarting' then 'running' else 'stopped' end`;
+
+/** The columns a workspace state write may set. */
+type WorkspaceUpdate = UpdateObject<Database, "workspaces">;
 
 /** Maps controller error codes to user-friendly messages (SPEC section 28). */
 export function userMessage(code: ControllerErrorCode): string {
@@ -58,7 +70,7 @@ export async function casUpdate(
 	db: Kysely<Database>,
 	id: string,
 	fromState: WorkspaceState,
-	updates: Record<string, unknown>,
+	updates: WorkspaceUpdate,
 	now: Date,
 ): Promise<{ id: string } | null> {
 	const rows = await db
@@ -173,7 +185,7 @@ async function heldAllowance(
 }
 
 /** A workspace that has just started counts as active, so it never starts idle (ADR 0032). */
-export function startedNow(now: Date): Record<string, unknown> {
+export function startedNow(now: Date): WorkspaceUpdate {
 	return { last_activity_at: now.toISOString(), idle_stop_at: null, start_retries: 0 };
 }
 
@@ -378,7 +390,7 @@ export async function moveToStarting(
 			state: "starting",
 			// A start out of error is an automatic retry; a start from stopped
 			// is a first attempt (SPEC.md §6.3).
-			start_retries: fromState === "error" ? sql`start_retries + 1` : 0,
+			start_retries: fromState === "error" ? sql<number>`start_retries + 1` : 0,
 			error_code: null,
 			error_message: null,
 			desired_state: settleRestarting,
@@ -537,7 +549,7 @@ export function runInBackground(
 }
 
 /** Stop a workspace already in stopping, in the background and outside the cap. */
-export function stopInBackground(
+function stopInBackground(
 	db: Kysely<Database>,
 	controller: ControllerClient,
 	config: ReconcileConfig,
@@ -545,6 +557,24 @@ export function stopInBackground(
 	log: Logger,
 ): void {
 	track(ws.id, "stop", log, () => doStop(db, controller, config, ws));
+}
+
+/**
+ * What follows a sweep's move of a row from running to stopping: count it,
+ * end its terminals (SPEC.md section 9.7) and send the stop. A row with no
+ * instance has nothing to stop.
+ */
+export async function afterMovedToStopping(
+	ctx: SweepContext,
+	ws: { id: string; incus_instance_name: string | null },
+	reason: string,
+): Promise<void> {
+	const { db, controller, config, now, log } = ctx;
+	ctx.transitions++;
+	ctx.record(ws.id, reason);
+	await endOpenTerminals(db, ws.id, now);
+	if (!ws.incus_instance_name) return;
+	stopInBackground(db, controller, config, ws, log);
 }
 
 /** Wait for every call in flight to finish; for tests. */

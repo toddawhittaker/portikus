@@ -1,6 +1,7 @@
 import * as http from "node:http";
 import type { ControllerErrorCode } from "@portikus/contracts";
 import WebSocket from "ws";
+import type { z } from "zod";
 
 /** Bound for an Incus request whose caller passed no signal (ADR 0034). */
 export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
@@ -19,6 +20,24 @@ function failure(message: string): IncusError {
 		return new IncusError("STORAGE_FULL", message);
 	}
 	return new IncusError("OPERATION_FAILED", message);
+}
+
+/** A reply in a shape the controller does not know is refused, not trusted. */
+export function checked<S extends z.ZodType>(schema: S, metadata: unknown): z.infer<S> {
+	const parsed = schema.safeParse(metadata);
+	if (!parsed.success) {
+		throw new IncusError("OPERATION_FAILED", "unexpected Incus reply");
+	}
+	return parsed.data;
+}
+
+export interface IncusRequestOptions {
+	body?: unknown;
+	signal?: AbortSignal;
+	/** How long Incus may take on an operation before the wait gives up. */
+	waitSeconds?: number;
+	/** The bound on the HTTP request itself (ADR 0034). */
+	timeoutMs?: number;
 }
 
 interface IncusEnvelope {
@@ -66,42 +85,36 @@ export class IncusClient {
 	async request(
 		method: string,
 		path: string,
-		body?: unknown,
-		signal?: AbortSignal,
-		waitTimeout?: number,
-		requestTimeoutMs?: number,
+		opts: IncusRequestOptions = {},
 	): Promise<unknown> {
-		const envelope = await this.rawRequest(
-			method,
-			this.withProject(path),
-			body,
-			signal,
-			undefined,
-			requestTimeoutMs,
-		);
+		const envelope = await this.rawRequest(method, this.withProject(path), {
+			body: opts.body,
+			signal: opts.signal,
+			timeoutMs: opts.timeoutMs,
+		});
+		return this.settle(envelope, opts);
+	}
 
-		if (envelope.type === "async" && envelope.operation) {
-			return this.waitForOperation(envelope.operation, waitTimeout ?? 60, signal);
-		}
-
-		return envelope.metadata;
+	/** Read a resource and check its reply against `schema`. */
+	async get<S extends z.ZodType>(
+		path: string,
+		schema: S,
+		signal?: AbortSignal,
+	): Promise<z.infer<S>> {
+		return checked(schema, await this.request("GET", path, { signal }));
 	}
 
 	/** Read a resource together with its ETag, for `putIfMatch`. */
-	async getWithEtag(
+	async getWithEtag<S extends z.ZodType>(
 		path: string,
+		schema: S,
 		signal?: AbortSignal,
-	): Promise<{ metadata: unknown; etag: string }> {
-		const envelope = await this.rawRequest(
-			"GET",
-			this.withProject(path),
-			undefined,
-			signal,
-		);
+	): Promise<{ metadata: z.infer<S>; etag: string }> {
+		const envelope = await this.rawRequest("GET", this.withProject(path), { signal });
 		if (!envelope.etag) {
 			throw new IncusError("OPERATION_FAILED", `Incus sent no ETag for ${path}`);
 		}
-		return { metadata: envelope.metadata, etag: envelope.etag };
+		return { metadata: checked(schema, envelope.metadata), etag: envelope.etag };
 	}
 
 	/**
@@ -113,20 +126,28 @@ export class IncusClient {
 		body: unknown,
 		etag: string,
 		signal?: AbortSignal,
-		waitTimeout?: number,
 	): Promise<unknown> {
-		const envelope = await this.rawRequest(
-			"PUT",
-			this.withProject(path),
-			body,
+		const envelope = await this.rawRequest("PUT", this.withProject(path), {
 			signal,
-			{
+			raw: {
 				headers: { "Content-Type": "application/json", "If-Match": etag },
 				body: JSON.stringify(body),
 			},
-		);
+		});
+		return this.settle(envelope, { signal });
+	}
+
+	/** The reply itself, or for an operation, its outcome once it ends. */
+	private async settle(
+		envelope: IncusEnvelope,
+		opts: { signal?: AbortSignal; waitSeconds?: number },
+	): Promise<unknown> {
 		if (envelope.type === "async" && envelope.operation) {
-			return this.waitForOperation(envelope.operation, waitTimeout ?? 60, signal);
+			return this.waitForOperation(
+				envelope.operation,
+				opts.waitSeconds ?? 60,
+				opts.signal,
+			);
 		}
 		return envelope.metadata;
 	}
@@ -153,12 +174,9 @@ export class IncusClient {
 		},
 		signal?: AbortSignal,
 	): Promise<void> {
-		await this.rawRequest(
-			"POST",
-			this.filesPath(instance, filePath),
-			undefined,
+		await this.rawRequest("POST", this.filesPath(instance, filePath), {
 			signal,
-			{
+			raw: {
 				headers: {
 					"Content-Type": "application/octet-stream",
 					"X-Incus-uid": String(opts.uid),
@@ -169,7 +187,7 @@ export class IncusClient {
 				},
 				body,
 			},
-		);
+		});
 	}
 
 	/** Delete a file inside an instance through the Incus files API. */
@@ -178,12 +196,7 @@ export class IncusClient {
 		filePath: string,
 		signal?: AbortSignal,
 	): Promise<void> {
-		await this.rawRequest(
-			"DELETE",
-			this.filesPath(instance, filePath),
-			undefined,
-			signal,
-		);
+		await this.rawRequest("DELETE", this.filesPath(instance, filePath), { signal });
 	}
 
 	/**
@@ -247,13 +260,15 @@ export class IncusClient {
 			"POST",
 			this.withProject(`/1.0/instances/${encodeURIComponent(instance)}/exec`),
 			{
-				command,
-				"wait-for-websocket": withOutput,
-				"record-output": false,
-				interactive: false,
-				...(opts.user !== undefined ? { user: opts.user, group: opts.user } : {}),
+				body: {
+					command,
+					"wait-for-websocket": withOutput,
+					"record-output": false,
+					interactive: false,
+					...(opts.user !== undefined ? { user: opts.user, group: opts.user } : {}),
+				},
+				signal,
 			},
-			signal,
 		);
 		const operation = envelope.operation;
 		if (!operation) {
@@ -368,12 +383,16 @@ export class IncusClient {
 	private rawRequest(
 		method: string,
 		path: string,
-		body?: unknown,
-		signal?: AbortSignal,
-		raw?: { headers: Record<string, string>; body: string },
-		// A caller signal may be long-lived, so the default bound applies with one too.
-		timeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS,
+		opts: {
+			body?: unknown;
+			signal?: AbortSignal;
+			raw?: { headers: Record<string, string>; body: string };
+			timeoutMs?: number;
+		} = {},
 	): Promise<IncusEnvelope> {
+		const { body, signal, raw } = opts;
+		// A caller signal may be long-lived, so the default bound applies with one too.
+		const timeoutMs = opts.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
 		return new Promise<IncusEnvelope>((resolve, reject) => {
 			const timer = setTimeout(() => {
 				reject(new IncusError("TIMEOUT", "request timed out"));
@@ -478,14 +497,10 @@ export class IncusClient {
 	): Promise<unknown> {
 		const waitPath = `${operationUrl}/wait?timeout=${timeout}`;
 		// The wait itself is bounded by Incus; the HTTP request gets 5 s more.
-		const envelope = await this.rawRequest(
-			"GET",
-			waitPath,
-			undefined,
+		const envelope = await this.rawRequest("GET", waitPath, {
 			signal,
-			undefined,
-			(timeout + 5) * 1000,
-		);
+			timeoutMs: (timeout + 5) * 1000,
+		});
 
 		// The reply itself always says success; the operation's outcome is inside it.
 		const op = envelope.metadata as { status_code?: number; err?: string } | undefined;
@@ -501,7 +516,7 @@ export class IncusClient {
 
 	async ping(signal?: AbortSignal): Promise<boolean> {
 		try {
-			await this.rawRequest("GET", "/1.0", undefined, signal);
+			await this.rawRequest("GET", "/1.0", { signal });
 			return true;
 		} catch {
 			return false;
