@@ -8,10 +8,10 @@ import {
 	openWorkspaceSocket,
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 
@@ -24,7 +24,6 @@ import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
  * secrets that must never reach a log line.
  */
 
-const skip = !hasTestDb();
 const AGENT_TOKEN = "threat-model-agent-token";
 const SUFFIX = "preview.localhost";
 const COOKIE = "portikus-preview";
@@ -153,7 +152,6 @@ async function makeRunning(id: string): Promise<string> {
 }
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({
 		redirectUris: [`${PUBLIC_URL}/auth/callback`],
@@ -162,14 +160,12 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 	await agent.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	agent.listening.clear();
 	agent.forwards.clear();
@@ -223,25 +219,22 @@ const WRITES = [
 ];
 
 for (const route of WRITES) {
-	test.skipIf(skip)(
-		`a same-site preview origin cannot post to ${route.name}`,
-		async () => {
-			const response = await app.inject({
-				method: "POST",
-				url: route.url(),
-				headers: {
-					cookie: alice.cookieHeader(),
-					origin: previewOriginFor(5173),
-					"sec-fetch-site": "same-site",
-				},
-				payload: route.payload(),
-			});
-			expect(response.statusCode).toBe(403);
-			expect(response.json().code).toBe("FORBIDDEN");
-		},
-	);
+	dbTest(`a same-site preview origin cannot post to ${route.name}`, async () => {
+		const response = await app.inject({
+			method: "POST",
+			url: route.url(),
+			headers: {
+				cookie: alice.cookieHeader(),
+				origin: previewOriginFor(5173),
+				"sec-fetch-site": "same-site",
+			},
+			payload: route.payload(),
+		});
+		expect(response.statusCode).toBe(403);
+		expect(response.json().code).toBe("FORBIDDEN");
+	});
 
-	test.skipIf(skip)(
+	dbTest(
 		`a preview origin with no fetch metadata cannot post to ${route.name}`,
 		async () => {
 			// An older browser sends no Sec-Fetch-Site, so Origin alone decides.
@@ -259,7 +252,7 @@ for (const route of WRITES) {
 	);
 }
 
-test.skipIf(skip)("the workspace socket refuses a preview origin", async () => {
+dbTest("the workspace socket refuses a preview origin", async () => {
 	await expect(
 		openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL, {
 			origin: previewOriginFor(5173),
@@ -267,16 +260,13 @@ test.skipIf(skip)("the workspace socket refuses a preview origin", async () => {
 	).rejects.toMatchObject({ status: 403 });
 });
 
-test.skipIf(skip)(
-	"the workspace socket refuses a preview origin with no port",
-	async () => {
-		await expect(
-			openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL, {
-				origin: `https://${previewHostFor(5173)}`,
-			}),
-		).rejects.toMatchObject({ status: 403 });
-	},
-);
+dbTest("the workspace socket refuses a preview origin with no port", async () => {
+	await expect(
+		openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL, {
+			origin: `https://${previewHostFor(5173)}`,
+		}),
+	).rejects.toMatchObject({ status: 403 });
+});
 
 // ── Parent-domain cookie planting (BROWSER-HANDLING.md §9.3) ──
 
@@ -285,7 +275,7 @@ test.skipIf(skip)(
  * host can only plant a cookie under some other name. Simulate what the
  * browser would then send: both cookies on one request.
  */
-test.skipIf(skip)("a planted cookie never authenticates as someone else", async () => {
+dbTest("a planted cookie never authenticates as someone else", async () => {
 	const secure = buildTestServer(testDb.db, mock.issuer, {
 		AGENT_PORT: agent.port,
 		PUBLIC_URL: "https://portikus.school.edu",
@@ -342,27 +332,21 @@ test.skipIf(skip)("a planted cookie never authenticates as someone else", async 
 
 // ── Bootstrap tickets (BROWSER-HANDLING.md §9.1, §25.1) ──
 
-test.skipIf(skip)(
-	"a replayed ticket is refused and leaves the first session alone",
-	async () => {
-		const created = await grant(app, alice, workspaceId, 5173);
-		const ticket = ticketOf(created.json().bootstrapUrl);
-		const first = await bootstrap(app, previewHostFor(5173), ticket);
-		const token = previewCookie(first);
+dbTest("a replayed ticket is refused and leaves the first session alone", async () => {
+	const created = await grant(app, alice, workspaceId, 5173);
+	const ticket = ticketOf(created.json().bootstrapUrl);
+	const first = await bootstrap(app, previewHostFor(5173), ticket);
+	const token = previewCookie(first);
 
-		const replay = await bootstrap(app, previewHostFor(5173), ticket);
-		expect(replay.statusCode).toBe(403);
-		expect(replay.headers["set-cookie"]).toBeUndefined();
-		const sessions = await testDb.db
-			.selectFrom("preview_sessions")
-			.selectAll()
-			.execute();
-		expect(sessions).toHaveLength(1);
-		expect((await authorize(token, previewHostFor(5173))).statusCode).toBe(200);
-	},
-);
+	const replay = await bootstrap(app, previewHostFor(5173), ticket);
+	expect(replay.statusCode).toBe(403);
+	expect(replay.headers["set-cookie"]).toBeUndefined();
+	const sessions = await testDb.db.selectFrom("preview_sessions").selectAll().execute();
+	expect(sessions).toHaveLength(1);
+	expect((await authorize(token, previewHostFor(5173))).statusCode).toBe(200);
+});
 
-test.skipIf(skip)("a ticket that ran out of time is refused", async () => {
+dbTest("a ticket that ran out of time is refused", async () => {
 	const brief = buildTestServer(testDb.db, mock.issuer, {
 		AGENT_PORT: agent.port,
 		PREVIEW_TICKET_TTL_SECONDS: 1,
@@ -385,7 +369,7 @@ test.skipIf(skip)("a ticket that ran out of time is refused", async () => {
 	}
 });
 
-test.skipIf(skip)("a ticket is refused on the wrong host, port and label", async () => {
+dbTest("a ticket is refused on the wrong host, port and label", async () => {
 	const created = await grant(app, alice, workspaceId, 5173);
 	const ticket = ticketOf(created.json().bootstrapUrl);
 	// Another port of the same workspace.
@@ -406,47 +390,44 @@ test.skipIf(skip)("a ticket is refused on the wrong host, port and label", async
 	).toBe(200);
 });
 
-test.skipIf(skip)(
-	"one student's ticket never opens another student's workspace",
-	async () => {
-		const bobWorkspace = (
-			await app.inject({
-				method: "POST",
-				url: "/workspaces",
-				headers: csrfHeaders(bob, PUBLIC_URL),
-			})
-		).json().id;
-		const bobLabel = await makeRunning(bobWorkspace);
-		await seedListening(bobWorkspace, [{ port: 5173 }]);
-		await until(async () => {
-			const seen = await app.inject({
-				method: "GET",
-				url: `/workspaces/${bobWorkspace}/listening`,
-				headers: { cookie: bob.cookieHeader() },
-			});
-			return seen.json().services.length === 1;
+dbTest("one student's ticket never opens another student's workspace", async () => {
+	const bobWorkspace = (
+		await app.inject({
+			method: "POST",
+			url: "/workspaces",
+			headers: csrfHeaders(bob, PUBLIC_URL),
+		})
+	).json().id;
+	const bobLabel = await makeRunning(bobWorkspace);
+	await seedListening(bobWorkspace, [{ port: 5173 }]);
+	await until(async () => {
+		const seen = await app.inject({
+			method: "GET",
+			url: `/workspaces/${bobWorkspace}/listening`,
+			headers: { cookie: bob.cookieHeader() },
 		});
+		return seen.json().services.length === 1;
+	});
 
-		// Bob's own ticket, presented on Alice's preview host.
-		const bobGrant = await grant(app, bob, bobWorkspace, 5173);
-		expect(bobGrant.statusCode).toBe(201);
-		const bobTicket = ticketOf(bobGrant.json().bootstrapUrl);
-		expect(
-			(await bootstrap(app, previewHostFor(5173, label), bobTicket)).statusCode,
-		).toBe(403);
+	// Bob's own ticket, presented on Alice's preview host.
+	const bobGrant = await grant(app, bob, bobWorkspace, 5173);
+	expect(bobGrant.statusCode).toBe(201);
+	const bobTicket = ticketOf(bobGrant.json().bootstrapUrl);
+	expect(
+		(await bootstrap(app, previewHostFor(5173, label), bobTicket)).statusCode,
+	).toBe(403);
 
-		// And Alice asking for a grant on Bob's workspace never gets one.
-		expect((await grant(app, alice, bobWorkspace, 5173)).statusCode).toBe(404);
+	// And Alice asking for a grant on Bob's workspace never gets one.
+	expect((await grant(app, alice, bobWorkspace, 5173)).statusCode).toBe(404);
 
-		// Bob's ticket still works where it belongs, and names only his workspace.
-		const done = await bootstrap(app, previewHostFor(5173, bobLabel), bobTicket);
-		expect(done.statusCode).toBe(200);
-	},
-);
+	// Bob's ticket still works where it belongs, and names only his workspace.
+	const done = await bootstrap(app, previewHostFor(5173, bobLabel), bobTicket);
+	expect(done.statusCode).toBe(200);
+});
 
 // ── The authorization matrix (BROWSER-HANDLING.md §10, §25.1) ──
 
-test.skipIf(skip)("an expired main session ends the preview", async () => {
+dbTest("an expired main session ends the preview", async () => {
 	const token = await openPreview(5173);
 	await testDb.db
 		.updateTable("sessions")
@@ -457,7 +438,7 @@ test.skipIf(skip)("an expired main session ends the preview", async () => {
 	expect(response.headers["x-portikus-upstream"]).toBeUndefined();
 });
 
-test.skipIf(skip)("logging out ends the preview", async () => {
+dbTest("logging out ends the preview", async () => {
 	const token = await openPreview(5173);
 	const out = await app.inject({
 		method: "POST",
@@ -468,27 +449,24 @@ test.skipIf(skip)("logging out ends the preview", async () => {
 	expect((await authorize(token, previewHostFor(5173))).statusCode).toBe(401);
 });
 
-test.skipIf(skip)(
-	"stopping the workspace after the session was made ends it",
-	async () => {
-		const token = await openPreview(5173);
-		expect((await authorize(token, previewHostFor(5173))).statusCode).toBe(200);
-		await testDb.db
-			.updateTable("workspaces")
-			.set({ state: "stopped", updated_at: new Date().toISOString() })
-			.where("id", "=", workspaceId)
-			.execute();
-		await until(async () => {
-			const response = await authorize(token, previewHostFor(5173));
-			return response.statusCode !== 200;
-		});
+dbTest("stopping the workspace after the session was made ends it", async () => {
+	const token = await openPreview(5173);
+	expect((await authorize(token, previewHostFor(5173))).statusCode).toBe(200);
+	await testDb.db
+		.updateTable("workspaces")
+		.set({ state: "stopped", updated_at: new Date().toISOString() })
+		.where("id", "=", workspaceId)
+		.execute();
+	await until(async () => {
 		const response = await authorize(token, previewHostFor(5173));
-		expect([401, 503]).toContain(response.statusCode);
-		expect(response.headers["x-portikus-upstream"]).toBeUndefined();
-	},
-);
+		return response.statusCode !== 200;
+	});
+	const response = await authorize(token, previewHostFor(5173));
+	expect([401, 503]).toContain(response.statusCode);
+	expect(response.headers["x-portikus-upstream"]).toBeUndefined();
+});
 
-test.skipIf(skip)("a port that stopped listening authorizes nothing", async () => {
+dbTest("a port that stopped listening authorizes nothing", async () => {
 	const token = await openPreview(5173);
 	await seedListening(workspaceId, []);
 	await until(
@@ -499,41 +477,35 @@ test.skipIf(skip)("a port that stopped listening authorizes nothing", async () =
 	expect(response.headers["x-portikus-upstream"]).toBeUndefined();
 });
 
-test.skipIf(skip)("a host that carries a port still authorizes", async () => {
+dbTest("a host that carries a port still authorizes", async () => {
 	const token = await openPreview(5173);
 	const response = await authorize(token, `${previewHostFor(5173)}:8443`);
 	expect(response.statusCode).toBe(200);
 	expect(response.headers["x-portikus-upstream"]).toBe("127.0.0.1:5173");
 });
 
-test.skipIf(skip)(
-	"an uppercase host authorizes and a trailing dot does not",
-	async () => {
-		const token = await openPreview(5173);
-		const upper = await authorize(token, previewHostFor(5173).toUpperCase());
-		expect(upper.statusCode).toBe(200);
+dbTest("an uppercase host authorizes and a trailing dot does not", async () => {
+	const token = await openPreview(5173);
+	const upper = await authorize(token, previewHostFor(5173).toUpperCase());
+	expect(upper.statusCode).toBe(200);
 
-		// A trailing dot is a different name on the wire, and is not routed.
-		const dotted = await authorize(token, `${previewHostFor(5173)}.`);
-		expect(dotted.statusCode).toBe(403);
-		expect(dotted.headers["x-portikus-upstream"]).toBeUndefined();
-	},
-);
+	// A trailing dot is a different name on the wire, and is not routed.
+	const dotted = await authorize(token, `${previewHostFor(5173)}.`);
+	expect(dotted.statusCode).toBe(403);
+	expect(dotted.headers["x-portikus-upstream"]).toBeUndefined();
+});
 
-test.skipIf(skip)(
-	"a session moved outside the port range authorizes nothing",
-	async () => {
-		const token = await openPreview(5173);
-		for (const port of [80, 65536]) {
-			await testDb.db.updateTable("preview_sessions").set({ port }).execute();
-			const response = await authorize(token, previewHostFor(port));
-			expect(response.statusCode).toBe(403);
-			expect(response.headers["x-portikus-upstream"]).toBeUndefined();
-		}
-	},
-);
+dbTest("a session moved outside the port range authorizes nothing", async () => {
+	const token = await openPreview(5173);
+	for (const port of [80, 65536]) {
+		await testDb.db.updateTable("preview_sessions").set({ port }).execute();
+		const response = await authorize(token, previewHostFor(port));
+		expect(response.statusCode).toBe(403);
+		expect(response.headers["x-portikus-upstream"]).toBeUndefined();
+	}
+});
 
-test.skipIf(skip)("a session on a denied port authorizes nothing", async () => {
+dbTest("a session on a denied port authorizes nothing", async () => {
 	const token = await openPreview(5173);
 	for (const port of [22, 2375, 5432]) {
 		await testDb.db.updateTable("preview_sessions").set({ port }).execute();
@@ -543,27 +515,24 @@ test.skipIf(skip)("a session on a denied port authorizes nothing", async () => {
 	}
 });
 
-test.skipIf(skip)(
-	"a valid session is worthless on another workspace's label",
-	async () => {
-		const bobWorkspace = (
-			await app.inject({
-				method: "POST",
-				url: "/workspaces",
-				headers: csrfHeaders(bob, PUBLIC_URL),
-			})
-		).json().id;
-		const bobLabel = await makeRunning(bobWorkspace);
-		await seedListening(bobWorkspace, [{ port: 5173 }]);
-		const token = await openPreview(5173);
+dbTest("a valid session is worthless on another workspace's label", async () => {
+	const bobWorkspace = (
+		await app.inject({
+			method: "POST",
+			url: "/workspaces",
+			headers: csrfHeaders(bob, PUBLIC_URL),
+		})
+	).json().id;
+	const bobLabel = await makeRunning(bobWorkspace);
+	await seedListening(bobWorkspace, [{ port: 5173 }]);
+	const token = await openPreview(5173);
 
-		const response = await authorize(token, previewHostFor(5173, bobLabel));
-		expect(response.statusCode).toBe(403);
-		expect(response.headers["x-portikus-upstream"]).toBeUndefined();
-	},
-);
+	const response = await authorize(token, previewHostFor(5173, bobLabel));
+	expect(response.statusCode).toBe(403);
+	expect(response.headers["x-portikus-upstream"]).toBeUndefined();
+});
 
-test.skipIf(skip)("a malformed host never produces an upstream", async () => {
+dbTest("a malformed host never produces an upstream", async () => {
 	const token = await openPreview(5173);
 	const hosts = [
 		"localhost.evil.example",
@@ -586,7 +555,7 @@ test.skipIf(skip)("a malformed host never produces an upstream", async () => {
 
 // ── The upstream comes from the workspace row alone (SPEC.md §24.7) ──
 
-test.skipIf(skip)("no request header can name the upstream", async () => {
+dbTest("no request header can name the upstream", async () => {
 	const token = await openPreview(5173);
 	const attempts: Record<string, string>[] = [
 		{ "x-portikus-upstream": "169.254.169.254:80" },
@@ -613,7 +582,7 @@ test.skipIf(skip)("no request header can name the upstream", async () => {
 	expect(swapped.headers["x-portikus-upstream"]).toBeUndefined();
 });
 
-test.skipIf(skip)("a refused authorization never names an upstream", async () => {
+dbTest("a refused authorization never names an upstream", async () => {
 	const responses = [
 		await authorize(null, previewHostFor(5173)),
 		await authorize("not-a-token", previewHostFor(5173)),
@@ -627,54 +596,51 @@ test.skipIf(skip)("a refused authorization never names an upstream", async () =>
 
 // ── Logging (BROWSER-HANDLING.md §16.5) ──
 
-test.skipIf(skip)(
-	"no log line carries a ticket, a preview token or a query string",
-	async () => {
-		const { logger, lines } = collectingLogger();
-		const logged = buildTestServer(
-			testDb.db,
-			mock.issuer,
-			{ AGENT_PORT: agent.port },
-			logger,
-		);
-		await logged.listen({ port: 0, host: "127.0.0.1" });
-		try {
-			const jar = new CookieJar();
-			await loginAs(logged, "alice", jar);
-			const created = await grant(logged, jar, workspaceId, 5173);
-			expect(created.statusCode).toBe(201);
-			const ticket = ticketOf(created.json().bootstrapUrl);
+dbTest("no log line carries a ticket, a preview token or a query string", async () => {
+	const { logger, lines } = collectingLogger();
+	const logged = buildTestServer(
+		testDb.db,
+		mock.issuer,
+		{ AGENT_PORT: agent.port },
+		logger,
+	);
+	await logged.listen({ port: 0, host: "127.0.0.1" });
+	try {
+		const jar = new CookieJar();
+		await loginAs(logged, "alice", jar);
+		const created = await grant(logged, jar, workspaceId, 5173);
+		expect(created.statusCode).toBe(201);
+		const ticket = ticketOf(created.json().bootstrapUrl);
 
-			// A refused bootstrap, a good one, an authorization, and a reset:
-			// every path that handles a secret.
-			await bootstrap(logged, `${label}-3000.${SUFFIX}`, ticket);
-			const done = await bootstrap(logged, previewHostFor(5173), ticket);
-			const token = previewCookie(done);
-			await logged.inject({
-				method: "GET",
-				url: "/preview/authorize",
-				remoteAddress: "127.0.0.1",
-				headers: {
-					"x-forwarded-host": previewHostFor(5173),
-					cookie: `${COOKIE}=${token}`,
-				},
-			});
-			await logged.inject({
-				method: "GET",
-				url: "/__portikus/reset",
-				headers: {
-					"x-forwarded-host": previewHostFor(5173),
-					cookie: `${COOKIE}=${token}`,
-				},
-			});
+		// A refused bootstrap, a good one, an authorization, and a reset:
+		// every path that handles a secret.
+		await bootstrap(logged, `${label}-3000.${SUFFIX}`, ticket);
+		const done = await bootstrap(logged, previewHostFor(5173), ticket);
+		const token = previewCookie(done);
+		await logged.inject({
+			method: "GET",
+			url: "/preview/authorize",
+			remoteAddress: "127.0.0.1",
+			headers: {
+				"x-forwarded-host": previewHostFor(5173),
+				cookie: `${COOKIE}=${token}`,
+			},
+		});
+		await logged.inject({
+			method: "GET",
+			url: "/__portikus/reset",
+			headers: {
+				"x-forwarded-host": previewHostFor(5173),
+				cookie: `${COOKIE}=${token}`,
+			},
+		});
 
-			const text = JSON.stringify(lines);
-			expect(text).not.toContain(ticket);
-			expect(text).not.toContain(token);
-			expect(text).not.toContain("?t=");
-			expect(text).not.toContain(jar.cookieHeader());
-		} finally {
-			await logged.close();
-		}
-	},
-);
+		const text = JSON.stringify(lines);
+		expect(text).not.toContain(ticket);
+		expect(text).not.toContain(token);
+		expect(text).not.toContain("?t=");
+		expect(text).not.toContain(jar.cookieHeader());
+	} finally {
+		await logged.close();
+	}
+});
