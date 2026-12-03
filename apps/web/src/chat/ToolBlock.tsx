@@ -99,7 +99,7 @@ const STEP_WORD: Record<PlanStepView["state"], string> = {
 /** A plan's steps as a list, each with its state in words. */
 function PlanSteps({ steps }: { steps: PlanStepView[] }) {
 	return (
-		<ol className="pk-chat-steps">
+		<ol className="pk-chat-plan-steps">
 			{steps.map((step, at) => (
 				// A plan's steps keep their order, so position is their identity.
 				// biome-ignore lint/suspicious/noArrayIndexKey: see above

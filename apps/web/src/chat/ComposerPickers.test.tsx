@@ -1047,3 +1047,26 @@ test("the MCP field reads as collapsed while the options panel is hidden", () =>
 		"false",
 	);
 });
+
+test("a picker that goes with its menu open hands the keyboard to the Model button (SPEC.md §25.8)", () => {
+	draw({ ...START, model: "opus" });
+	const menu = open("Version");
+	expect(menu.contains(document.activeElement)).toBe(true);
+	// The host's list loses its pinned versions, so Version is no longer offered.
+	act(() =>
+		store.setState({
+			models: MODELS.filter((row) => !row.value.startsWith("claude-")),
+		}),
+	);
+	expect(screen.queryByTestId("composer-version")).toBeNull();
+	expect(document.activeElement).toBe(screen.getByTestId("composer-model"));
+});
+
+test("with the Model button gone too, the keyboard goes to the Chat options legend", () => {
+	draw({ ...START, model: "opus" });
+	open("Effort");
+	rerender(null);
+	expect(screen.queryByTestId("composer-model")).toBeNull();
+	expect(document.activeElement?.textContent).toBe("Chat options");
+	expect(document.activeElement?.tagName).toBe("LEGEND");
+});

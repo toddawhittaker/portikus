@@ -1,3 +1,4 @@
+import type { ChatModelInfo } from "@portikus/contracts";
 import { describe, expect, test } from "vitest";
 import {
 	bestRestart,
@@ -17,6 +18,22 @@ function shown(estimate: ReturnType<typeof estimateRestart>) {
 	if (!estimate) throw new Error("no estimate was shown");
 	return estimate;
 }
+
+/** The host's model list, as Claude Code reports it: each short name with the API id it stands for. */
+const MODELS: ChatModelInfo[] = [
+	["default", "claude-opus-5-5"],
+	["opus", "claude-opus-5-5"],
+	["sonnet", "claude-sonnet-5-5"],
+	["haiku", "claude-haiku-5-5"],
+	["fable", "claude-fable-5-2"],
+	["opus[1m]", "claude-opus-5-5[1m]"],
+].map(([value, resolvedModel]) => ({
+	value: value as string,
+	resolvedModel: resolvedModel as string,
+	displayName: value as string,
+	description: "",
+	supportsAutoMode: true,
+}));
 
 const ONE_HOUR: PriceRatios = { read: 0.05, write: 2, surcharge: null };
 const FIVE_MINUTES: PriceRatios = { read: 0.05, write: 1.25, surcharge: null };
@@ -125,7 +142,7 @@ describe("the gate", () => {
 			messagesDone,
 			usedAtLastDone: usedTokens,
 			eventsAtLastDone: 3 * messagesDone,
-			prices: priceRatios("claude", pricingModel(undefined, "opus"), 3600),
+			prices: priceRatios("claude", pricingModel(undefined, "opus", MODELS), 3600),
 		});
 
 	test("the thresholds are 60,000 tokens and 5 messages", () => {
@@ -162,27 +179,38 @@ describe("the gate", () => {
 });
 
 describe("the model that is priced", () => {
-	test("an alias maps to the API id, which has the 0.05 cache read", () => {
-		expect(pricingModel(undefined, "opus")).toBe("claude-opus-5-5");
-		expect(pricingModel(undefined, "sonnet")).toBe("claude-sonnet-5-5");
-		expect(pricingModel(undefined, "haiku")).toBe("claude-haiku-5-5");
-		expect(pricingModel(undefined, "fable")).toBe("claude-fable-5-2");
-		expect(priceRatios("claude", pricingModel(undefined, "opus"), 3600).read).toBe(
-			0.05,
+	test("a short name maps to the API id the host's list gives it, which has the 0.05 cache read", () => {
+		expect(pricingModel(undefined, "opus", MODELS)).toBe("claude-opus-5-5");
+		expect(pricingModel(undefined, "sonnet", MODELS)).toBe("claude-sonnet-5-5");
+		expect(pricingModel(undefined, "haiku", MODELS)).toBe("claude-haiku-5-5");
+		expect(pricingModel(undefined, "fable", MODELS)).toBe("claude-fable-5-2");
+		expect(pricingModel(undefined, "default", MODELS)).toBe("claude-opus-5-5");
+		expect(
+			priceRatios("claude", pricingModel(undefined, "opus", MODELS), 3600).read,
+		).toBe(0.05);
+	});
+
+	test("a newer model the host lists is priced by its own id, with no change here", () => {
+		const newer = MODELS.map((row) =>
+			row.value === "opus" ? { ...row, resolvedModel: "claude-opus-6" } : row,
 		);
+		expect(pricingModel(undefined, "opus", newer)).toBe("claude-opus-6");
 	});
 
 	test("the id the agent reported wins over the setting", () => {
-		expect(pricingModel("claude-opus-5-5", "sonnet")).toBe("claude-opus-5-5");
+		expect(pricingModel("claude-opus-5-5", "sonnet", MODELS)).toBe("claude-opus-5-5");
 	});
 
-	test("a [1m] suffix is dropped before the lookup", () => {
-		expect(pricingModel(undefined, "opus[1m]")).toBe("claude-opus-5-5");
-		expect(pricingModel(undefined, "claude-sonnet-5-5[1m]")).toBe("claude-sonnet-5-5");
+	test("a [1m] suffix is dropped before and after the lookup", () => {
+		expect(pricingModel(undefined, "opus[1m]", MODELS)).toBe("claude-opus-5-5");
+		expect(pricingModel(undefined, "claude-sonnet-5-5[1m]", MODELS)).toBe(
+			"claude-sonnet-5-5",
+		);
 	});
 
-	test("an unknown name passes through", () => {
-		expect(pricingModel(undefined, "gpt-6.1-sol")).toBe("gpt-6.1-sol");
+	test("a name the list does not know, or before the list arrives, passes through", () => {
+		expect(pricingModel(undefined, "gpt-6.1-sol", MODELS)).toBe("gpt-6.1-sol");
+		expect(pricingModel(undefined, "opus", [])).toBe("opus");
 	});
 });
 

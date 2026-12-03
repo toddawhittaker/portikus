@@ -7,7 +7,12 @@
  * assumed to repeat it. It assumes plan usage tracks API prices, so it is an estimate.
  */
 
-import { HANDOFF_TOKENS, type ModelPrice, PricingTable } from "@portikus/contracts";
+import {
+	type ChatModelInfo,
+	HANDOFF_TOKENS,
+	type ModelPrice,
+	PricingTable,
+} from "@portikus/contracts";
 import { request } from "../api/request.js";
 
 export interface PriceRatios {
@@ -87,22 +92,21 @@ export function resetPriceTable(): void {
 	loading = null;
 }
 
-/**
- * The names the settings picker uses for Claude's model families, mapped to
- * the API ids the price rows and built-in table are keyed by. The host's own
- * reported id is used instead whenever it has one.
- */
-const CLAUDE_ALIASES: Record<string, string> = {
-	opus: "claude-opus-5-5",
-	sonnet: "claude-sonnet-5-5",
-	haiku: "claude-haiku-5-5",
-	fable: "claude-fable-5-2",
-};
+const LONG_CONTEXT_SUFFIX = /\[1m\]$/;
 
-/** The model id to price with: the id the agent reported, else the setting with an alias spelled out and a `[1m]` suffix dropped. */
-export function pricingModel(reported: string | undefined, setting: string): string {
-	const name = (reported || setting).replace(/\[1m\]$/, "");
-	return CLAUDE_ALIASES[name] ?? name;
+/**
+ * The model id to price with: the id the agent reported, else the API id the
+ * host's model list gives the setting, such as `opus`, with a `[1m]` suffix
+ * dropped. A name the list does not know is priced as it is.
+ */
+export function pricingModel(
+	reported: string | undefined,
+	setting: string,
+	models: readonly ChatModelInfo[],
+): string {
+	const name = (reported || setting).replace(LONG_CONTEXT_SUFFIX, "");
+	const resolved = models.find((row) => row.value === name)?.resolvedModel ?? name;
+	return resolved.replace(LONG_CONTEXT_SUFFIX, "");
 }
 
 /** A dated release of a model, such as claude-opus-5-5-20261101. */
