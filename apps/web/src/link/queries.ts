@@ -1,11 +1,8 @@
-import { PasskeyOptions, PendingLink } from "@portikus/contracts";
-import {
-	type PublicKeyCredentialRequestOptionsJSON,
-	startAuthentication,
-} from "@simplewebauthn/browser";
+import { PendingLink } from "@portikus/contracts";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { z } from "zod";
 import { ApiError, request, sendJson } from "../api/request.js";
+import { passkeyAssertion } from "../second-factor/passkey.js";
 
 /** The two accounts waiting to be linked, or null when none is (a 404). */
 export function usePendingLink(enabled: boolean) {
@@ -34,9 +31,6 @@ export function useConfirmLink() {
 
 /** Link with one of the SSO account's passkeys instead of a code (SPEC.md section 24.13). */
 export async function linkWithPasskey(): Promise<void> {
-	const options = await sendJson(PasskeyOptions, "/me/links/passkey/start", {});
-	const credential = await startAuthentication({
-		optionsJSON: options as unknown as PublicKeyCredentialRequestOptionsJSON,
-	});
+	const credential = await passkeyAssertion("/me/links/passkey/start");
 	await sendJson(z.unknown(), "/me/links/confirm", { credential });
 }

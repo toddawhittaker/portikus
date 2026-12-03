@@ -223,9 +223,10 @@ test("a finished rebuild says Finished once, without its last step", async () =>
 		job({ state: "succeeded", step: "Done", finishedAt: "2026-09-30T10:10:00.000Z" }),
 	]);
 	renderWithQuery(<DockerTab />);
-	expect((await screen.findByTestId("docker-seed-job-state")).textContent).toBe(
-		"Finished",
-	);
+	const state = await screen.findByTestId("docker-seed-job-state");
+	expect(state.textContent).toBe("Finished");
+	// The same quiet dot and word as a finished image or certificate job.
+	expect(state.firstElementChild?.className).toBe("pk-quiet-ok font-medium");
 });
 
 test("a failed rebuild shows its reason", async () => {

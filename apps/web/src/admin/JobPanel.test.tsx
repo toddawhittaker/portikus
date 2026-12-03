@@ -28,13 +28,6 @@ test("a failed or refused job is an error tag, a succeeded one quiet text, the r
 	expect(cls("running")).toContain("bg-status-starting-soft");
 });
 
-test("okMark shows a succeeded job as a filled tag, and leaves other states alone", () => {
-	const { rerender } = render(<JobPanel {...base} state="succeeded" okMark />);
-	expect(screen.getByText("Label").className).toContain("bg-status-running-soft");
-	rerender(<JobPanel {...base} state="failed" okMark />);
-	expect(screen.getByText("Label").className).toBe("pk-tag pk-tag--error");
-});
-
 test("the state is a live region only when asked, and a finished job's message is read out", () => {
 	const { rerender } = render(
 		<JobPanel {...base} state="failed" message="Out of space" statusRegion />,

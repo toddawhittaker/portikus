@@ -19,6 +19,7 @@ import {
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { errorText } from "../../api/request.js";
+import { focusField } from "../../second-factor/focusField.js";
 import {
 	useAccountEmail,
 	useCreateInvitation,
@@ -89,9 +90,7 @@ export function InviteUser({
 			// Render the invalid state before focus lands, so it is announced.
 			flushSync(() => setErrors(found));
 			const first = (["name", "email", "username"] as const).find((f) => found[f]);
-			const input = document.getElementById(`invite-${first}`);
-			input?.blur();
-			input?.focus();
+			focusField(`invite-${first}`);
 			return;
 		}
 		setErrors({});

@@ -16,6 +16,7 @@ import {
 } from "@portikus/ui";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { type FormEvent, useRef, useState } from "react";
+import { focusField } from "../../second-factor/focusField.js";
 import { SortAnnouncement, useAnnouncedSort } from "../../table/announce.js";
 import { AdminSection } from "../AdminSection.js";
 import {
@@ -138,13 +139,11 @@ function focusInvalid(
 	first: (typeof FIELD_ORDER)[number] | undefined,
 	form: HTMLFormElement | null,
 ): void {
-	const target =
+	focusField(
 		first === "levels"
 			? form?.querySelector<HTMLElement>("[data-level-checks] input")
-			: document.getElementById(FIELD_IDS[first ?? "person"]);
-	// Focusing the field that already has focus says nothing, so leave it first.
-	if (target && target === document.activeElement) target.blur();
-	target?.focus();
+			: FIELD_IDS[first ?? "person"],
+	);
 }
 
 /**

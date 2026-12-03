@@ -123,8 +123,8 @@ export function AdminPage() {
 					project={undefined}
 					actions={<AssistantButton />}
 				/>
-				{/* The frame stays still under the header: the tab strip on top, and only
-			    the content under it scrolls, as a workspace pane does (SPEC.md section 20.1). */}
+				{/* The frame stays still under the header: the section rail beside it, and only
+			    the content scrolls, as a workspace pane does (SPEC.md section 20.1). */}
 				<div className="pk-adminframe-row">
 					<div className="pk-adminframe" data-testid="admin-frame">
 						<AdminNav tab={view} rootShell={rootShellOn} />
