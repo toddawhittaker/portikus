@@ -6,6 +6,7 @@ import {
 } from "@portikus/contracts";
 import { errorMessage, type Logger } from "@portikus/observability";
 import { type IncusClient, IncusError } from "./incus.js";
+import { ROOT_DIR, ROOT_FILE } from "./root-files.js";
 
 /**
  * What the controller writes into a workspace's Docker setup: the Hub
@@ -74,9 +75,6 @@ async function exists(path: string): Promise<boolean> {
 		return false;
 	}
 }
-
-const ROOT_FILE = { uid: 0, gid: 0, mode: "0644" } as const;
-const ROOT_DIR = { uid: 0, gid: 0, mode: "0755", type: "directory" } as const;
 
 /**
  * Write daemon.json and the ghcr.io CA into a stopped workspace, so dockerd

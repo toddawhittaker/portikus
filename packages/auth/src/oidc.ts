@@ -11,16 +11,16 @@ const SAFE_CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
  * Anything that went wrong talking to the identity provider. The message
  * is deliberately coarse: it must never contain tokens, codes, or the
  * client secret, because it is logged and may reach the browser. The
- * library's own error is kept as `cause` for a debugger, but its message
- * can carry a code or token, so only `causeName` and `causeCode` are for
- * logging (STACK.md section 15).
+ * library's own error is not kept as `cause`: the log serializer appends
+ * each cause's message, and that message can carry a code or token. Only
+ * `causeName` and `causeCode` survive (ADR 0012, STACK.md section 15).
  */
 export class OidcError extends Error {
 	readonly causeName: string | undefined;
 	readonly causeCode: string | undefined;
 
 	constructor(message: string, options?: { cause: unknown }) {
-		super(message, options);
+		super(message);
 		this.name = "OidcError";
 		const cause = options?.cause;
 		if (cause instanceof Error) {
