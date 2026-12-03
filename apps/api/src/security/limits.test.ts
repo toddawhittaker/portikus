@@ -230,16 +230,18 @@ test.skipIf(skip)(
 	},
 );
 
-test("repeated sign-in attempts from one address are rate limited (SPEC.md §24)", async () => {
-	if (skip) throw new Error("needs a test database");
-	const statuses = new Set<number>();
-	for (let attempt = 0; attempt < 200; attempt += 1) {
-		const response = await app.inject({
-			method: "GET",
-			url: "/auth/login",
-			remoteAddress: "203.0.113.7",
-		});
-		statuses.add(response.statusCode);
-	}
-	expect(statuses.has(429)).toBe(true);
-});
+test.skipIf(skip)(
+	"repeated sign-in attempts from one address are rate limited (SPEC.md §24)",
+	async () => {
+		const statuses = new Set<number>();
+		for (let attempt = 0; attempt < 200; attempt += 1) {
+			const response = await app.inject({
+				method: "GET",
+				url: "/auth/login",
+				remoteAddress: "203.0.113.7",
+			});
+			statuses.add(response.statusCode);
+		}
+		expect(statuses.has(429)).toBe(true);
+	},
+);
