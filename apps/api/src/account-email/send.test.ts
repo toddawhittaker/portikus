@@ -2,15 +2,13 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NOTIFY_FILE_OFF, type NotifySmtp } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import type { MailTransportFactory } from "@portikus/observability";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { resetMessage } from "./messages.js";
 import { type AccountEmailDeps, sendAccountEmail } from "./send.js";
 
 /** Account email goes out only with the switch on and SMTP set (SPEC.md section 5.3). */
-
-const skip = !hasTestDb();
 
 const smtp: NotifySmtp = {
 	host: "smtp.example.edu",
@@ -33,7 +31,7 @@ function fakeTransport(fail = false) {
 	return { factory, mail };
 }
 
-describe.skipIf(skip)("sending account email", () => {
+dbDescribe("sending account email", () => {
 	let t: TestDb;
 	let dir: string;
 	let notifyFile: string;
