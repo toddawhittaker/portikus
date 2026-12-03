@@ -71,6 +71,22 @@ describe("comparing with a recovery point", () => {
 		});
 	});
 
+	test("a root file whose name looks like a drive letter opens", async () => {
+		await writeFile(join(project, "c:notes.py"), "one\n");
+		await writeFile(join(project, "a:b.txt"), "ab\n");
+		const { pointId, sha256 } = await makePoint();
+		await writeFile(join(project, "c:notes.py"), "two\n");
+		expect(await diff(pointId, sha256, "c:notes.py")).toMatchObject({
+			status: "M",
+			before: "one\n",
+			after: "two\n",
+		});
+		expect(await diff(pointId, sha256, "a:b.txt")).toMatchObject({
+			before: "ab\n",
+			after: "ab\n",
+		});
+	});
+
 	test("a file the point does not hold is added", async () => {
 		const { pointId, sha256 } = await makePoint();
 		await writeFile(join(project, "new.txt"), "new\n");

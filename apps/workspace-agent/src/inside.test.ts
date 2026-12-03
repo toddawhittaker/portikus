@@ -53,8 +53,9 @@ describe("safeArchiveName", () => {
 	test("refuses a NUL byte", () => {
 		expect(safeArchiveName("a\0b")).toBe(false);
 	});
-	test("refuses a drive prefix", () => {
-		expect(safeArchiveName("C:/x")).toBe(false);
-		expect(safeArchiveName("c:x")).toBe(false);
+	test("accepts a drive-letter look-alike, a legal Linux name", () => {
+		for (const name of ["C:/x", "c:x", "c:notes.py", "a:b.txt"]) {
+			expect(safeArchiveName(name)).toBe(true);
+		}
 	});
 });
