@@ -51,8 +51,6 @@ import { TabStripDrop, usePaneDrag } from "./usePaneDrag.js";
 import { useTerminalPlacement } from "./useTerminalPlacement.js";
 import "./work.css";
 
-export { terminalTabText } from "./tabItems.js";
-
 /**
  * Radix focuses a menu trigger when the menu closes, and that programmatic
  * focus paints the focus ring. A pointer dismiss leaves the trigger at rest.

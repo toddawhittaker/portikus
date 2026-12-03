@@ -4,7 +4,7 @@ import {
 	AgentUsageQuery,
 	type AgentUsageResponse,
 	type AgentUsageWindow,
-	CodingAgent,
+	type CodingAgent,
 } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
 import type { FastifyInstance } from "fastify";
@@ -125,7 +125,7 @@ async function usageFor(
 		})),
 		daily: dayRows.map((r) => ({
 			day: r.day,
-			agent: CodingAgent.parse(r.agent),
+			agent: r.agent,
 			...counts(r),
 		})),
 	};

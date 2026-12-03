@@ -13,7 +13,8 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 import { createLayoutStore, LayoutStoreContext } from "../layout/store";
 import { meSettingsBody } from "../profile-test-utils";
-import { terminalTabText, WorkArea } from "./WorkArea";
+import { terminalTabText } from "./tabItems";
+import { WorkArea } from "./WorkArea";
 
 vi.mock("../terminal/TerminalPane", () => ({
 	TerminalPane: ({
