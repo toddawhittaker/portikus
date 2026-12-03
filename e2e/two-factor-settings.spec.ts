@@ -1,5 +1,10 @@
 import { type Browser, expect, type Page, test } from "@playwright/test";
-import { addSession, createLocalPasswordAdmin, TestAuthenticator } from "./helpers";
+import {
+	addSession,
+	createLocalPasswordAdmin,
+	gotoAdmin,
+	TestAuthenticator,
+} from "./helpers";
 import { WEB_ORIGIN } from "./ports";
 import { SoftPasskey, useSoftPasskey } from "./soft-passkey";
 
@@ -11,8 +16,7 @@ import { SoftPasskey, useSoftPasskey } from "./soft-passkey";
  */
 
 async function openTwoFactor(page: Page) {
-	await page.goto("/admin");
-	await expect(page.getByTestId("admin-accounts")).toBeVisible({ timeout: 15_000 });
+	await gotoAdmin(page);
 	await page.getByTestId("me").click();
 	await page.getByRole("menuitem", { name: "Settings" }).click();
 	const dialog = page.getByTestId("dialog-editor-settings");

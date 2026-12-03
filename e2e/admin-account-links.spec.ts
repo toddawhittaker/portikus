@@ -1,9 +1,10 @@
 import * as crypto from "node:crypto";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import {
 	createStudent,
 	expectNoViolations,
-	loginAs,
+	openAdmin,
+	openDetail,
 	query,
 	WEB_ORIGIN,
 } from "./helpers";
@@ -14,20 +15,6 @@ import { launchAs, ltiUsers } from "./lti-helpers";
  * (SPEC.md sections 5.2 and 20.1, ADR 0026). Kit exists in the mock LMS for
  * this spec alone.
  */
-
-async function openDetail(page: Page, name: string) {
-	await loginAs(page, "carol");
-	await page.goto("/admin");
-	await expect(page.getByTestId("admin-accounts")).toBeVisible({ timeout: 15_000 });
-	await page.getByTestId("admin-filter-text").fill(name);
-	await page.getByRole("button", { name: `Show details for ${name}` }).click();
-	const panel = page.getByRole("region", { name });
-	// The account's actions sit on the inspector's Account tab.
-	const account = panel.getByRole("tab", { name: "Account" });
-	await account.click();
-	await expect(account).toHaveAttribute("aria-selected", "true");
-	return panel;
-}
 
 test("an administrator links a course account to an SSO account, then unlinks it, and the holder is told", async ({
 	page,
@@ -54,7 +41,8 @@ test("an administrator links a course account to an SSO account, then unlinks it
 			name,
 		]);
 
-		const panel = await openDetail(page, name);
+		await openAdmin(page);
+		const panel = await openDetail(page, name, { tab: "Account" });
 		await panel.getByRole("button", { name: "Link a course account…" }).click();
 		const dialog = page.getByRole("dialog", {
 			name: `Link a course account to ${name}`,

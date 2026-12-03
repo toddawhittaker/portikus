@@ -1,7 +1,7 @@
 import * as crypto from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
-import { expectNoViolations, loginAs, query } from "./helpers";
+import { expectNoViolations, openAdmin, query } from "./helpers";
 
 /**
  * Import from CSV in the Users view (SPEC.md section 5.1, "Add user";
@@ -22,9 +22,7 @@ function sampleFile(tag: string) {
 }
 
 async function openImport(page: Page) {
-	await loginAs(page, "carol");
-	await page.goto("/admin");
-	await expect(page.getByTestId("admin-accounts")).toBeVisible({ timeout: 15_000 });
+	await openAdmin(page);
 	// Invite and Import sit in the More menu beside "Add user…".
 	await page.getByRole("button", { name: "More", exact: true }).click();
 	await page.getByRole("menuitem", { name: "Import from CSV…" }).click();

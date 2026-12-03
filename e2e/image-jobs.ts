@@ -1,6 +1,7 @@
-import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { writeAtomic } from "./fake-host-files";
 import { API_PORT } from "./ports";
 
 /**
@@ -26,12 +27,6 @@ interface FakeImage {
 	sizeBytes?: number;
 	/** A newer manifest: no claude or codex, which now live in the shared folder. */
 	sharedAgents?: boolean;
-}
-
-/** Write then rename, as the root job does, so the API never reads half a file. */
-async function writeAtomic(path: string, text: string): Promise<void> {
-	await writeFile(`${path}.tmp`, text);
-	await rename(`${path}.tmp`, path);
 }
 
 /** Empty both directories. */

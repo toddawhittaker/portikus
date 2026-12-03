@@ -5,7 +5,7 @@
  * Where the bar shows only the picture, the account menu names the account.
  */
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { expectNoViolations, loginAs, WEB_ORIGIN } from "./helpers";
+import { expectNoViolations, openAdmin, WEB_ORIGIN } from "./helpers";
 import { launchAs, openCourseTab } from "./lti-helpers";
 
 /** How many lines the element's visible text takes; a wrapped name takes two. */
@@ -134,9 +134,7 @@ for (const colorScheme of ["light", "dark"] as const) {
 	}) => {
 		await page.emulateMedia({ colorScheme });
 		await page.setViewportSize({ width: 1024, height: 768 });
-		await loginAs(page, "carol");
-		await page.goto("/admin");
-		await expect(page.getByTestId("admin-accounts")).toBeVisible({ timeout: 15_000 });
+		await openAdmin(page);
 		const me = page.getByTestId("me");
 
 		await me.focus();

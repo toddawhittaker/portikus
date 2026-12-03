@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 import {
 	DEX_ACCOUNT_ISSUER,
 	FAKE_AGENT_TOKEN,
-	loginAs,
+	openAdmin,
 	query,
 	routeApi,
 	settledAxe,
@@ -36,9 +36,7 @@ test("an administrator disables two accounts at once", async ({ page }) => {
 	const second = `Bulk ${tag} Two`;
 	const ids = [await insertStudent(first), await insertStudent(second)];
 
-	await loginAs(page, "carol");
-	await page.goto("/admin");
-	await expect(page.getByTestId("admin-accounts")).toBeVisible({ timeout: 15_000 });
+	await openAdmin(page);
 	await page.getByTestId("admin-filter-text").fill(`Bulk ${tag}`);
 	await expect(page.locator("[data-testid^=account-row-]")).toHaveCount(2);
 
@@ -122,9 +120,7 @@ test("an administrator rebuilds several workspaces at once (SPEC.md section 20.1
 		[workspaces[2]],
 	);
 
-	await loginAs(page, "carol");
-	await page.goto("/admin");
-	await expect(page.getByTestId("admin-accounts")).toBeVisible({ timeout: 15_000 });
+	await openAdmin(page);
 	await page.getByTestId("admin-filter-text").fill(`Rebuild ${tag}`);
 	await expect(page.locator("[data-testid^=account-row-]")).toHaveCount(3);
 	await page.getByRole("checkbox", { name: "Select all shown accounts" }).check();
@@ -194,9 +190,7 @@ test("Rebuild all on older images offers exactly the older rows", async ({ page 
 		await route.fulfill({ response, json: body });
 	});
 
-	await loginAs(page, "carol");
-	await page.goto("/admin");
-	await expect(page.getByTestId("admin-accounts")).toBeVisible({ timeout: 15_000 });
+	await openAdmin(page);
 	await expect(page.getByTestId("rebuild-older")).toHaveCount(0);
 	await page.getByTestId("admin-filter-text").fill(`Older ${tag}`);
 	await page.getByTestId("admin-filter-image").selectOption("older");

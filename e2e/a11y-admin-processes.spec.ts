@@ -4,7 +4,7 @@
  * stop dialog at its Force stop step, in the light and dark themes.
  */
 import { expect, type Locator, test } from "@playwright/test";
-import { createStudent, expectNoViolations, loginAs, query } from "./helpers";
+import { createStudent, expectNoViolations, openAdmin, query } from "./helpers";
 import { FAKE_AGENT_URL } from "./ports";
 
 const STUBBORN = {
@@ -88,9 +88,7 @@ for (const scheme of ["light", "dark"] as const) {
 		});
 		expect(seeded.ok).toBe(true);
 
-		await loginAs(page, "carol");
-		await page.goto("/admin");
-		await expect(page.getByTestId("admin-accounts")).toBeVisible({ timeout: 15_000 });
+		await openAdmin(page);
 		await page.getByTestId("admin-filter-text").fill(name);
 		await page.getByRole("button", { name: `Show details for ${name}` }).click();
 		const panel = page.getByRole("region", { name });

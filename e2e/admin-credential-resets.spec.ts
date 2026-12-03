@@ -51,7 +51,7 @@ test("an administrator resets a student's two-factor sign-in; the student sets u
 		[row.id],
 	);
 
-	const panel = await openDetail(page, name, "Resources");
+	const panel = await openDetail(page, name, { readyRegion: "Resources" });
 	// The account's actions sit on the inspector's Account tab.
 	await panel.getByRole("tab", { name: "Account" }).click();
 	await expect(panel.getByRole("region", { name: "Account" })).toBeVisible();
@@ -118,7 +118,9 @@ test("another administrator is refused on the install administrator", async ({
 	if (!admin) throw new Error("no install administrator account");
 
 	await openAdmin(page);
-	const panel = await openDetail(page, admin.display_name, "Resources");
+	const panel = await openDetail(page, admin.display_name, {
+		readyRegion: "Resources",
+	});
 	// The account's actions sit on the inspector's Account tab.
 	await panel.getByRole("tab", { name: "Account" }).click();
 	await expect(panel.getByRole("region", { name: "Account" })).toBeVisible();

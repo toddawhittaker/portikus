@@ -8,7 +8,7 @@ import { type Browser, expect, test } from "@playwright/test";
 import {
 	createStudent,
 	expectNoViolations,
-	loginAs,
+	openAdmin,
 	query,
 	workspacePath,
 } from "./helpers";
@@ -49,9 +49,7 @@ test("a held throttle shows Held on the Workspaces and Health tabs", async ({
 	browser,
 }) => {
 	const student = await heldStudent(browser);
-	await loginAs(page, "carol");
-	await page.goto("/admin");
-	await expect(page.getByTestId("admin-accounts")).toBeVisible({ timeout: 15_000 });
+	await openAdmin(page);
 	await page.getByTestId("admin-filter-text").fill(student.name);
 	const row = page.getByTestId(`account-row-${student.userId}`);
 	await expect(row.getByText("Throttled", { exact: true })).toBeVisible();

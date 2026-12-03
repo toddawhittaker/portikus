@@ -3,7 +3,8 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
 	createLocalPasswordAdmin,
 	createStudent,
-	loginAs,
+	gotoAdmin,
+	openAdmin,
 	query,
 	TestAuthenticator,
 	workspacePath,
@@ -27,9 +28,7 @@ async function openKeys(page: Page): Promise<Locator> {
 }
 
 async function carolKeys(page: Page): Promise<Locator> {
-	await loginAs(page, "carol");
-	await page.goto("/admin");
-	await expect(page.getByTestId("admin-accounts")).toBeVisible({ timeout: 15_000 });
+	await openAdmin(page);
 	return openKeys(page);
 }
 
@@ -204,8 +203,7 @@ test("a Dex local-password account chooses a period and proves its second factor
 		displayName: "Local Key Maker",
 		mustChange: false,
 	});
-	await page.goto("/admin");
-	await expect(page.getByTestId("admin-accounts")).toBeVisible({ timeout: 15_000 });
+	await gotoAdmin(page);
 
 	// Give the account an authenticator app first, in Settings.
 	await page.getByTestId("me").click();

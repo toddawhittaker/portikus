@@ -67,7 +67,7 @@ for (const theme of ["light", "dark"] as const) {
 		await openAdmin(page);
 		await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
 
-		const panel = await openDetail(page, student.name, "Resources");
+		const panel = await openDetail(page, student.name, { readyRegion: "Resources" });
 		const resources = panel.getByRole("region", { name: "Resources" });
 		await expect(resources.getByTestId("storage-meter-docker")).toHaveAttribute(
 			"data-level",

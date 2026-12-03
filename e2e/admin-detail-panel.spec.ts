@@ -7,6 +7,7 @@ import {
 	expectNoViolations,
 	finishOperation,
 	loginAs,
+	openAdmin,
 	openToggletip,
 	query,
 	recordToasts,
@@ -53,9 +54,7 @@ async function namedStudent(
 }
 
 async function openPanel(page: Page, name: string) {
-	await loginAs(page, "carol");
-	await page.goto("/admin");
-	await expect(page.getByTestId("admin-accounts")).toBeVisible({ timeout: 15_000 });
+	await openAdmin(page);
 	await page.getByTestId("admin-filter-text").fill(name);
 	await page.getByRole("button", { name: `Show details for ${name}` }).click();
 	const panel = page.getByRole("region", { name });
@@ -85,9 +84,7 @@ test("the panel shows its actions at once, keeps its sections in order, and stay
 		[DEX_ACCOUNT_ISSUER, tag],
 	);
 
-	await loginAs(page, "carol");
-	await page.goto("/admin");
-	await expect(page.getByTestId("admin-accounts")).toBeVisible({ timeout: 15_000 });
+	await openAdmin(page);
 	await page.getByTestId("admin-filter-text").fill(`Panel ${tag}`);
 	await expect(page.locator("[data-testid^=account-row-]")).toHaveCount(41);
 

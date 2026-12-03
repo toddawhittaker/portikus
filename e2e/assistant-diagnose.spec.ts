@@ -14,6 +14,7 @@ import {
 import {
 	createStudent,
 	expectNoViolations,
+	gotoAdmin,
 	openAdmin,
 	openDetail,
 	query,
@@ -123,9 +124,8 @@ test("Diagnose on a workspace reads it, and a change the model tries is refused 
 		student.userId,
 		name,
 	]);
-	await page.goto("/admin");
-	await expect(page.getByTestId("admin-accounts")).toBeVisible({ timeout: 15_000 });
-	const detail = await openDetail(page, name, "Resources");
+	await gotoAdmin(page);
+	const detail = await openDetail(page, name, { readyRegion: "Resources" });
 	await detail.getByTestId("diagnose-workspace").click();
 
 	const panel = panelOf(page);

@@ -1,14 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { API_ORIGIN, apiLoginAs, query } from "./helpers";
 
-/**
- * Playwright reuses an API server that is already listening on the API port
- * (`reuseExistingServer` outside CI). If that server belongs to another
- * checkout it reads a different database from the one `query()` writes, so
- * every test that sets up its data in SQL and checks it in the browser goes
- * wrong in a different way each run. Catch that here, once, with a clear
- * message instead of letting it look like flaky tests.
- */
 // The next check signs Carol in, so her invitation must exist first.
 test.describe.configure({ mode: "serial" });
 
@@ -29,6 +21,14 @@ test("the mock people are invited", async () => {
 	}
 });
 
+/**
+ * Playwright starts the API under test with the same TEST_DATABASE_URL the
+ * helpers' `query()` uses, and refuses to reuse a server already on its
+ * port. If the two ever read different databases, every test that sets up
+ * its data in SQL and checks it in the browser goes wrong in a different
+ * way each run. Catch that here, once, with a clear message instead of
+ * letting it look like flaky tests.
+ */
 test("the API under test reads the same database as the test helpers", async ({
 	request,
 }) => {
