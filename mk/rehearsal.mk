@@ -2,7 +2,7 @@
 .PHONY: rebuild-exercise rehearsal-address
 
 # The VM address must come from the rehearsal state, never from the caller:
-# a VM_IP given on the command line or in the environment could be the pilot's.
+# a VM_IP given on the command line or in the environment could be a live server's.
 REHEARSAL_OWN_ADDRESS = test "$(origin VM_IP)" = file || test "$(origin VM_IP)" = undefined \
 	|| { echo "$@: VM_IP comes from the rehearsal VM's OpenTofu state; do not set it ($(origin VM_IP) gave $(VM_IP))" >&2; exit 1; }
 

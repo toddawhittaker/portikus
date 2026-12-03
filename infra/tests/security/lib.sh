@@ -4,7 +4,7 @@
 # Sourcing this file defines functions and nothing else, so the cleanup scope
 # test can load it with a stubbed ssh and no VM.
 #
-# The suite runs on a live pilot, so every helper that acts keeps to what the
+# The suite may run on a live server, so every helper that acts keeps to what the
 # run itself created: users under the sectest issuer, and the two workspaces
 # those users own.  Everything is recorded before it exists, so a run that
 # dies half way still cleans up.

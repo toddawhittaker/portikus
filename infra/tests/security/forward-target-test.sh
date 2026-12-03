@@ -27,7 +27,7 @@ ruleset='table ip nat {
 
 target() { printf '%s\n' "$ruleset" | sec_dnat_target "$@"; }
 
-expect_eq "a forward of the public port to the pilot is found" "10.100.0.120" "$(target 192.168.10.48 8443)"
+expect_eq "a forward of the public port to the VM is found" "10.100.0.120" "$(target 192.168.10.48 8443)"
 expect_eq "a rule for any destination matches a port-only rule" "172.27.0.4" "$(target 192.168.10.48 443)"
 expect_eq "a rule for another destination address is ignored" "" "$(target 192.168.10.48 8503)"
 expect_eq "the older 'dnat ip to' form is read" "10.9.9.9" "$(target 192.168.10.99 9000)"

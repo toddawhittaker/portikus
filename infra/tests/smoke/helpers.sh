@@ -7,6 +7,13 @@
 ssh_cmd() { vm_ssh "${SSH_USER}@${VM}" "$@"; }
 ssh_cmd_stdin() { vm_ssh_stdin "${SSH_USER}@${VM}" "$@"; }
 
+# True only when the target is the rehearsal VM its own OpenTofu state names
+# (make smoke-test passes PORTIKUS_REHEARSAL_VM_IP).  Anything else may be a
+# live server.
+on_rehearsal_vm() {
+  [ -n "${PORTIKUS_REHEARSAL_VM_IP:-}" ] && [ "$VM" = "$PORTIKUS_REHEARSAL_VM_IP" ]
+}
+
 # check_gt LABEL THRESHOLD CMD [ARGS...]
 # Captures a numeric value from CMD and checks that it is greater than THRESHOLD.
 check_gt() {

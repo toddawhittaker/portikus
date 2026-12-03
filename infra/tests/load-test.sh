@@ -8,14 +8,16 @@
 # within the ramp and hold steady activity, and the driver reports latency
 # percentiles, the footprint per workspace, and a pass or fail per criterion.
 #
-# It runs on the rehearsal VM only. It refuses the pilot, refuses while
+# It runs on the rehearsal VM only: the target must be the address
+# PORTIKUS_REHEARSAL_VM_IP names (make load-test sets it). It refuses while
 # Ansible is converging the VM, and refuses when the VM cannot take N more
 # workspaces. It deletes only the users it recorded and the workspaces they
 # own, on any exit.
 #
 # Environment: LOAD_STEADY_SECONDS (900), LOAD_RAMP_SECONDS (48),
 # LOAD_TICK_SECONDS (5), LOAD_RECOVERY_SECONDS (300), LOAD_OUT (directory for
-# the results JSON), PORTIKUS_PUBLIC_HOST and PORTIKUS_PUBLIC_PORT.
+# the results JSON), PORTIKUS_PUBLIC_HOST, PORTIKUS_PUBLIC_PORT and
+# PORTIKUS_REHEARSAL_VM_IP.
 set -uo pipefail
 
 VM="${1:?Usage: load-test.sh <vm-ip> [N] [--sweep]}"
@@ -27,7 +29,6 @@ SWEEP=no
 ISSUER="urn:portikus:loadtest"
 WORKSPACE_SCRIPT="/var/lib/portikus/incus/workspace.sh"
 CA="/etc/portikus/caddy-root.crt"
-PILOT_HOSTNAME="portikus"
 RUN_ID="$(date -u +%m%d%H%M%S)"
 REMOTE_DIR="/tmp/portikus-loadtest-${RUN_ID}"
 LOCAL_OUT="${LOAD_OUT:-${TMPDIR:-/tmp}}"
@@ -81,11 +82,11 @@ preflight() {
   exec {LOCK_FD}>>"${TMPDIR:-/tmp}/portikus-loadtest-${VM}.lock"
   flock -n "$LOCK_FD" || { echo "preflight: another load run against ${VM} is live; nothing was created." >&2; return 1; }
 
-  host=$(ssh_vm hostname) || { echo "preflight: ${VM} does not answer SSH." >&2; return 1; }
-  if [ "$host" = "$PILOT_HOSTNAME" ]; then
-    echo "preflight: ${VM} is the pilot (${host}); the load test runs on the rehearsal VM only." >&2
+  if [ -z "${PORTIKUS_REHEARSAL_VM_IP:-}" ] || [ "$VM" != "$PORTIKUS_REHEARSAL_VM_IP" ]; then
+    echo "preflight: ${VM} is not the rehearsal VM (${PORTIKUS_REHEARSAL_VM_IP:-none in its state}); the load test runs there only." >&2
     return 1
   fi
+  host=$(ssh_vm hostname) || { echo "preflight: ${VM} does not answer SSH." >&2; return 1; }
   if pgrep -af ansible-playbook | grep -q "PORTIKUS_VM_IP=${VM} " || [ -n "$(ssh_vm "pgrep -f '[a]nsible' ; true")" ]; then
     echo "preflight: Ansible is converging ${VM}; try again when it has finished." >&2
     return 1
