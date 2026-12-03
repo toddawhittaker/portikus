@@ -3,20 +3,13 @@ import {
 	ImageDiff,
 	ImageJobDetail,
 	type ImageJobRequest,
-	type ImageJobState,
 	ImageJobView,
 } from "@portikus/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request, sendJson } from "../../api/request.js";
+import { isActive, JOB_POLL_MS, useJobDetail } from "../JobPanel.js";
 
 const imageKey = ["admin", "image"] as const;
-
-/** The page polls a queued or running job every two seconds (docs/SPEC.md section 22.4). */
-const IMAGE_POLL_MS = 2000;
-
-export function isActive(state: ImageJobState | undefined): boolean {
-	return state === "queued" || state === "running";
-}
 
 /** The images, their roles and the current job; polled while a job is active. */
 export function useAdminImage() {
@@ -24,24 +17,20 @@ export function useAdminImage() {
 		queryKey: imageKey,
 		queryFn: () => request(AdminImage, "/admin/image"),
 		refetchInterval: (query) =>
-			isActive(query.state.data?.job?.state) ? IMAGE_POLL_MS : false,
+			isActive(query.state.data?.job?.state) ? JOB_POLL_MS : false,
 		retry: false,
 	});
 }
 
-/**
- * One job's status and the tail of its log. Until the first answer arrives,
- * `pageState` (the job's state on the page) decides the polling, so a first
- * failed fetch does not freeze the log of a job that is still running.
- */
-export function useImageJob(id: string | null, pageState: ImageJobState) {
-	return useQuery({
+/** One job's status and the tail of its log; `pageState` decides the polling until the first answer. */
+export function useImageJob(id: string | null, pageState: ImageJobView["state"]) {
+	return useJobDetail({
 		queryKey: [...imageKey, "job", id],
 		queryFn: () =>
 			request(ImageJobDetail, `/admin/image/jobs/${encodeURIComponent(id ?? "")}`),
+		stateOf: (data) => data.job.state,
+		pageState,
 		enabled: id !== null,
-		refetchInterval: (query) =>
-			isActive(query.state.data?.job.state ?? pageState) ? IMAGE_POLL_MS : false,
 	});
 }
 
