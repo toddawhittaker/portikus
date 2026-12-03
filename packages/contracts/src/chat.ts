@@ -611,10 +611,6 @@ export const ChatServerEvent = z.discriminatedUnion("type", [
 	}),
 	z.object({ type: z.literal("error"), ...Envelope, message: z.string() }),
 	/**
-	 * The answer to a `rename`, sent only to the attachment that asked. Like a
-	 * subagent frame it carries no `seq`, so other attachments see no gap.
-	 */
-	/**
 	 * The answer to a `handoff.auto.copy` whose note is unchanged: the new
 	 * conversation's first message, to copy. Sent only to the attachment
 	 * that asked, with no `seq`, as `rename.result` is.
@@ -624,6 +620,10 @@ export const ChatServerEvent = z.discriminatedUnion("type", [
 		id: z.uuid(),
 		text: z.string(),
 	}),
+	/**
+	 * The answer to a `rename`, sent only to the attachment that asked. Like a
+	 * subagent frame it carries no `seq`, so other attachments see no gap.
+	 */
 	z.object({
 		type: z.literal("rename.result"),
 		ok: z.boolean(),

@@ -12,17 +12,21 @@ const SHELL_TIME_LIMIT_MS = 2 * 60 * 1000;
 /** How long output may still drain after the shell exits. */
 const EXIT_GRACE_MS = 500;
 
+/** What a send answers while a `!` command is still running. */
+export const SHELL_RUNNING_MESSAGE = "Wait for the shell command to finish.";
+
 /**
  * Why the host will not run this command now, or null. One thing runs at a
- * time, so a command never lands in the middle of Claude's work (ADR 0073).
+ * time, so a command never lands in the middle of the agent's work (ADR 0073).
  */
 export function shellRefusal(
+	agentName: string,
 	command: string,
 	attachments: number,
 	turnRunning: boolean,
 ): string | null {
 	if (turnRunning)
-		return "A shell command cannot run while Claude is working. Wait, or stop it first.";
+		return `A shell command cannot run while ${agentName} is working. Wait, or stop it first.`;
 	if (attachments > 0) return "A shell command cannot carry attachments.";
 	if (command.length > MAX_CHAT_SHELL_COMMAND_CHARS)
 		return "That shell command is too long.";

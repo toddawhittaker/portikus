@@ -349,6 +349,46 @@ test.describe("work area layout", () => {
 		expect(await terminalIds(student.workspaceId, projectId)).toEqual([terminalId]);
 	});
 
+	/** SPEC.md §8.3: the warning counts the terminals closing would end. */
+	test("the close-tab warning counts live terminals, not ended ones", async ({
+		page,
+		context,
+	}) => {
+		const student = await createStudent(context);
+		const { projectId, terminalId } = await openProjectWithTerminal(
+			page,
+			student.workspaceId,
+			"Close count",
+		);
+		await paneAction(page, terminalId, "split-right");
+		await expect
+			.poll(async () => (await terminalIds(student.workspaceId, projectId)).length)
+			.toBe(2);
+		const [, second] = await terminalIds(student.workspaceId, projectId);
+		await paneAction(page, second as string, "split-right");
+		await expect
+			.poll(async () => (await terminalIds(student.workspaceId, projectId)).length)
+			.toBe(3);
+		const ids = await terminalIds(student.workspaceId, projectId);
+		for (const id of ids) await waitForSavedLeaf(projectId, id);
+		const third = ids.find((id) => id !== terminalId && id !== second);
+		if (!third) throw new Error("the third terminal row was not created");
+
+		await endTerminal(third);
+		await page.reload();
+		await expect(page.getByTestId(`tab-${terminalId}`)).toBeVisible({
+			timeout: 15_000,
+		});
+		await expect(
+			page.getByText("This terminal ended when the workspace stopped"),
+		).toBeVisible();
+
+		await page.getByTestId(`tab-${terminalId}-close`).click();
+		const dialog = page.getByRole("alertdialog", { name: "Close this tab?" });
+		await expect(dialog).toContainText("It has 2 terminals.");
+		await expect(dialog).not.toContainText("3 terminals");
+	});
+
 	test("reviving an ended leaf gives a live terminal in its place", async ({
 		page,
 		context,

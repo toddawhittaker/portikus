@@ -73,6 +73,23 @@ export async function writeChatSession(
 }
 
 /**
+ * A writer for one chat tab's session record that runs one write at a time,
+ * so the record ends at the newest session even when an earlier write is
+ * slow. A failed write rejects its own promise and never blocks the next.
+ */
+export function chatSessionWriter(
+	homeDir: string,
+	tabId: string,
+): (sessionId: string) => Promise<void> {
+	let last: Promise<void> = Promise.resolve();
+	return (sessionId) => {
+		const written = last.then(() => writeChatSession(homeDir, tabId, sessionId));
+		last = written.catch(() => undefined);
+		return written;
+	};
+}
+
+/**
  * A fresh start's divider as kept in `earlier`. Its path is read again by a
  * resend, so a planted one is dropped on load (SPEC.md §24).
  */

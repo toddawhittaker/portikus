@@ -1940,6 +1940,50 @@ test("a retried start of a running instance stops it before any write, then star
 	expect(agentRequests).toBeGreaterThan(0);
 });
 
+// A start retried while the instance is shutting down: the force stop fails
+// in Incus with "Invalid PID -1", and the state then reads Stopped.
+test("a start whose force stop answers Invalid PID -1 and then reads Stopped goes on", async () => {
+	const state = fakeIncus();
+	state.status = "Running";
+	serveIncus(state);
+	const original = handler;
+	let stops = 0;
+	handler = async (req, res) => {
+		if (req.method === "PUT" && req.url?.startsWith("/1.0/instances/ws-test/state")) {
+			const body = await readBody(req);
+			if (JSON.parse(body).action === "stop") {
+				stops++;
+				respond(res, 202, {
+					type: "async",
+					status: "Operation created",
+					status_code: 100,
+					operation: "/1.0/operations/stop-1",
+				});
+				return;
+			}
+			state.status = "Running";
+			respond(res, 200, sync({}));
+			return;
+		}
+		if (req.url?.includes("/operations/stop-1/wait")) {
+			state.status = "Stopped";
+			respond(
+				res,
+				200,
+				sync({ status_code: 400, status: "Failure", err: "Invalid PID -1" }),
+			);
+			return;
+		}
+		original(req, res);
+	};
+
+	await provider.start("ws-test", START);
+
+	expect(stops).toBe(1);
+	expect(state.status).toBe("Running");
+	expect(agentRequests).toBeGreaterThan(0);
+});
+
 test("a start that Incus refuses because the instance is already running goes on", async () => {
 	const state = fakeIncus();
 	const seen = countStarts(state, "The instance is already running");

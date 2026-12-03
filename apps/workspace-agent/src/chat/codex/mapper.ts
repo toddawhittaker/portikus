@@ -1,7 +1,7 @@
 import type { ChatToolOutputPart } from "@portikus/contracts";
 import type { z } from "zod";
 import type { ChatEventBody } from "../agent.js";
-import { imagePart, shortenedInput } from "../claude-adapter.js";
+import { imagePart, type Json, shortenedInput, shortTitle } from "../tool-rows.js";
 import {
 	CollabToolCallItem,
 	CommandItem,
@@ -17,7 +17,6 @@ import {
 	TextItem,
 	WebSearchItem,
 } from "./protocol.js";
-import { shortTitle } from "./title.js";
 
 /**
  * Codex items to chat events, under Codex's own tool names and the input
@@ -25,8 +24,6 @@ import { shortTitle } from "./title.js";
  * a plain row named by its type. Nothing here touches a socket, so it is
  * tested from recorded app-server traffic.
  */
-
-type Json = ReturnType<typeof shortenedInput>;
 
 export interface ToolRow {
 	id: string;

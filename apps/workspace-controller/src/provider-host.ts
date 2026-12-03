@@ -1,4 +1,5 @@
 // What the provider's parts share: the host they run against and small Incus instance helpers.
+import { setTimeout as sleep } from "node:timers/promises";
 import { InstanceName } from "@portikus/contracts";
 import type { Logger } from "@portikus/observability";
 import { checked, type IncusClient, IncusError } from "./incus.js";
@@ -99,7 +100,7 @@ export function recoveryDevice(
 }
 
 export async function instanceStatus(
-	host: ProviderHost,
+	host: Pick<ProviderHost, "client">,
 	name: string,
 	signal?: AbortSignal,
 ): Promise<string | undefined> {
@@ -109,4 +110,49 @@ export async function instanceStatus(
 		signal,
 	);
 	return state?.status;
+}
+
+/**
+ * Force-stop an instance within `timeoutSeconds` (plus a margin). An instance
+ * already stopping makes Incus fail with "Invalid PID -1", so on an error the
+ * instance's state decides, not the error.
+ */
+export async function forceStop(
+	host: Pick<ProviderHost, "client">,
+	name: string,
+	timeoutSeconds: number,
+	signal?: AbortSignal,
+): Promise<void> {
+	const own = AbortSignal.timeout((timeoutSeconds + 5) * 1000);
+	try {
+		await host.client.request("PUT", `/1.0/instances/${enc(name)}/state`, {
+			body: { action: "stop", force: true, timeout: timeoutSeconds },
+			signal: signal ? AbortSignal.any([signal, own]) : own,
+			waitSeconds: timeoutSeconds,
+		});
+	} catch (err) {
+		if (err instanceof IncusError && err.code === "NOT_FOUND") throw err;
+		if (signal?.aborted) throw err;
+		if (!(await settlesStopped(host, name, timeoutSeconds, signal))) throw err;
+	}
+}
+
+/** Polls the state for up to `timeoutSeconds` (at most 10) and reports whether it reached Stopped. */
+async function settlesStopped(
+	host: Pick<ProviderHost, "client">,
+	name: string,
+	timeoutSeconds: number,
+	signal?: AbortSignal,
+): Promise<boolean> {
+	const deadline = Date.now() + Math.min(timeoutSeconds, 10) * 1000;
+	for (;;) {
+		signal?.throwIfAborted();
+		if ((await instanceStatus(host, name, signal).catch(() => null)) === "Stopped") {
+			return true;
+		}
+		if (Date.now() >= deadline) {
+			return false;
+		}
+		await sleep(250, undefined, { signal });
+	}
 }
