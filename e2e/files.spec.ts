@@ -394,6 +394,92 @@ test.describe("file tree", () => {
 		await expect(row(page, "README.md")).toBeVisible();
 	});
 
+	/**
+	 * SPEC.md §11.2: a delete or move that fails part-way keeps only what is left in
+	 * its dialog, so confirming again tries the rest instead of the finished files.
+	 */
+	async function selectThreeFiles(
+		page: Page,
+		student: { workspaceId: string },
+		name: string,
+	) {
+		const project = await openProject(page, student.workspaceId, name);
+		for (const file of ["a.txt", "b.txt", "c.txt"]) {
+			await seedFile(student.workspaceId, project.slug, file, `${file}\n`);
+		}
+		await expect(row(page, "c.txt")).toBeVisible({ timeout: 15_000 });
+		await row(page, "a.txt").click();
+		await row(page, "c.txt").click({ modifiers: ["Shift"] });
+		await expect(row(page, "c.txt")).toHaveAttribute("data-selected", "true");
+		await page.getByTestId("file-menu-b.txt").click();
+		return project;
+	}
+
+	/** Fail the second request that matches, once, and let every other one through. */
+	async function failSecondRequest(page: Page, pattern: string, method: string) {
+		let seen = 0;
+		await page.route(pattern, (route) => {
+			if (route.request().method() !== method) return route.fallback();
+			seen += 1;
+			if (seen !== 2) return route.fallback();
+			return route.fulfill({
+				status: 500,
+				contentType: "application/json",
+				body: JSON.stringify({ error: { code: "INTERNAL", message: "no" } }),
+			});
+		});
+	}
+
+	test("a multi-file delete that fails part-way finishes on the second try", async ({
+		page,
+		context,
+	}) => {
+		const student = await createStudent(context);
+		await selectThreeFiles(page, student, "Delete retry");
+		await failSecondRequest(page, "**/file?path=*", "DELETE");
+		await page.getByTestId("row-delete").click();
+
+		const dialog = page.getByTestId("dialog-delete-file");
+		await expect(dialog).toContainText("Delete 3 items");
+		await page.getByTestId("dialog-confirm").click();
+
+		// a.txt went; b.txt failed, so the dialog now holds b.txt and c.txt.
+		await expect(row(page, "a.txt")).toHaveCount(0);
+		await expect(toast(page, "That did not work")).toBeVisible();
+		await expect(dialog).toContainText("Delete 2 items");
+		await expect(dialog).toContainText("b.txt, c.txt");
+
+		await page.getByTestId("dialog-confirm").click();
+		await expect(dialog).toHaveCount(0);
+		await expect(row(page, "b.txt")).toHaveCount(0);
+		await expect(row(page, "c.txt")).toHaveCount(0);
+	});
+
+	test("a multi-file move that fails part-way finishes on the second try", async ({
+		page,
+		context,
+	}) => {
+		const student = await createStudent(context);
+		await selectThreeFiles(page, student, "Move retry");
+		await failSecondRequest(page, "**/move", "POST");
+		await page.getByTestId("row-move").click();
+
+		const dialog = page.getByTestId("dialog-move-file");
+		await expect(dialog).toContainText("Move 3 items");
+		await dialog.getByTestId("move-folder-src").click();
+		await dialog.getByTestId("dialog-confirm").click();
+
+		await expect(row(page, "a.txt")).toHaveCount(0);
+		await expect(toast(page, "That did not work")).toBeVisible();
+		await expect(dialog).toContainText("Move 2 items");
+
+		await dialog.getByTestId("dialog-confirm").click();
+		await expect(dialog).toHaveCount(0);
+		await expect(row(page, "b.txt")).toHaveCount(0);
+		await expect(row(page, "c.txt")).toHaveCount(0);
+		await expect(row(page, "src/c.txt")).toBeVisible();
+	});
+
 	/** The icon says what kind of file the row holds. */
 	test("a markdown file and a TypeScript file get different icons", async ({
 		page,

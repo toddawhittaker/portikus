@@ -327,6 +327,19 @@ test("a saved diff tab loads as the file's tab showing its diff", () => {
 	expect(layout.getState().dirty).toBe(true);
 });
 
+test("a diff tab in a layout from another browser loads as the file's tab showing its diff", () => {
+	const layout = store();
+	layout
+		.getState()
+		.loadRemote(
+			{ tabs: [{ id: "diff:src/app.ts", root: { type: "diff", path: "src/app.ts" } }] },
+			1,
+		);
+	expect(layout.getState().layout.tabs.map((tab) => tab.id)).toEqual([
+		"file:src/app.ts",
+	]);
+});
+
 test("closing a file tab removes it and marks the layout dirty", () => {
 	const layout = store();
 	layout.getState().openFile("src/app.ts");

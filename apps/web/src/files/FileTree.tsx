@@ -219,6 +219,15 @@ export function FileTreePane({
 	const mutationsRef = useRef<FileMutations>(mutations);
 	mutationsRef.current = mutations;
 
+	/** Take a finished node out of an open delete or move dialog. */
+	function dropFromDialog(path: string) {
+		setDialog((current) =>
+			current.kind === "delete" || current.kind === "move"
+				? { ...current, nodes: current.nodes.filter((node) => node.path !== path) }
+				: current,
+		);
+	}
+
 	const fail = useCallback(
 		(error: unknown) => {
 			toast.show(fileErrorToast(error));
@@ -745,12 +754,14 @@ export function FileTreePane({
 						onClose={() => setDialog({ kind: "none" })}
 						onMove={(destination) => {
 							// One at a time, so a failure stops the rest and is reported once.
+							// A node that went leaves the dialog, so confirming again tries the rest.
 							void (async () => {
 								try {
 									for (const node of dialog.nodes) {
 										const to = joinPath(destination, node.name);
 										if (await moveAsking(node.path, to, node.isDir)) {
 											afterMove(node.path, to);
+											dropFromDialog(node.path);
 										}
 									}
 									if (destination !== "") api.setOpen(destination, true);
@@ -772,11 +783,13 @@ export function FileTreePane({
 						onConfirm={() => {
 							const paths = dialog.nodes.map((node) => node.path);
 							// One at a time, so a failure stops the rest and is reported once.
+							// A node that went leaves the dialog, so confirming again tries the rest.
 							void (async () => {
 								try {
 									for (const path of paths) {
 										await mutations.remove.mutateAsync(path);
 										afterRemove(path);
+										dropFromDialog(path);
 									}
 									setSelection(EMPTY_SELECTION);
 									setDialog({ kind: "none" });
