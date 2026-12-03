@@ -633,3 +633,67 @@ test("a message sent to a subagent does not title it", () => {
 	] as unknown as ChatItem[];
 	expect(requestedTitle(items, "c1", "explorer")).toBe("explorer");
 });
+
+test("each known tool keeps its icon, verb, file target and label", () => {
+	const inputs: Record<string, Record<string, unknown>> = {
+		Bash: { command: "ls" },
+		commandExecution: { command: "ls" },
+		fileChange: { changes: [{ path: "a", kind: "add", diff: "x\n" }] },
+		imageView: { path: "/p/a.png" },
+		dynamicToolCall: { tool: "t" },
+		Skill: { skill: "s" },
+		plan: { plan: "p" },
+		planSteps: { steps: [{ step: "s", status: "completed" }] },
+		collabAgentToolCall: { tool: "spawnAgent", receivers: ["c"] },
+		Read: { file_path: "/p/a.ts" },
+		NotebookEdit: { notebook_path: "/p/a.ipynb" },
+		Edit: { file_path: "/p/a.ts", old_string: "a", new_string: "b" },
+		MultiEdit: { file_path: "/p/a.ts", edits: [{ old_string: "a", new_string: "b" }] },
+		Write: { file_path: "/p/a.ts", content: "x" },
+		Grep: { pattern: "x" },
+		Glob: { pattern: "*.ts" },
+		WebFetch: { url: "https://example.org" },
+		WebSearch: { query: "q" },
+		webSearch: { query: "q" },
+	};
+	const rows = Object.entries(inputs).map(([name, input]) => {
+		const line = toolLine(name, input, "title");
+		return [
+			name,
+			line.icon,
+			line.verb?.done ?? null,
+			line.target,
+			toolLabel(name, input),
+		];
+	});
+	expect(rows).toEqual([
+		["Bash", "terminal", "Ran", "ls", "Bash"],
+		["commandExecution", "terminal", "Ran", "ls", "Bash"],
+		["fileChange", "file-code", "Created", "a", "File change"],
+		["imageView", "file-image", "Viewed", "a.png", "Image"],
+		["dynamicToolCall", "box", "Used", "t", "Tool"],
+		["Skill", "box", "Used skill", "s", "Skill"],
+		["plan", "clipboard-list", "Proposed a plan", "", "Plan"],
+		[
+			"planSteps",
+			"clipboard-list",
+			"Updated the plan",
+			"1 of 1 steps done",
+			"Plan steps",
+		],
+		["collabAgentToolCall", "agent", "Started", "a subagent", "Subagent"],
+		["Read", "file", "Read", "a.ts", "Read"],
+		["NotebookEdit", "file-code", "Edited", "a.ipynb", "NotebookEdit"],
+		["Edit", "file-code", "Edited", "a.ts", "Edit"],
+		["MultiEdit", "file-code", "Edited", "a.ts", "MultiEdit"],
+		["Write", "file-code", "Wrote", "a.ts", "Write"],
+		["Grep", "search", "Searched for", "x", "Grep"],
+		["Glob", "list", "Listed", "*.ts", "Glob"],
+		["WebFetch", "globe", "Fetched", "https://example.org", "WebFetch"],
+		["WebSearch", "globe", "Searched the web for", "q", "WebSearch"],
+		["webSearch", "globe", "Searched the web for", "q", "Web search"],
+	]);
+	// A file change or subagent call the row cannot read keeps the plain box.
+	expect(toolLine("fileChange", { changes: [] }, "t").icon).toBe("box");
+	expect(toolLine("collabAgentToolCall", { tool: "nope" }, "t").icon).toBe("box");
+});
