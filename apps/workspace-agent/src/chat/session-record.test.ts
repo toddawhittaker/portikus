@@ -1,10 +1,11 @@
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
 	type ChatSwapState,
 	chatSessionsDir,
+	chatSessionWriter,
 	readAutoHandoff,
 	readChatSession,
 	readSwapState,
@@ -15,6 +16,21 @@ import {
 	writePendingSwitch,
 	writeSwapState,
 } from "./session-record.js";
+
+// A flag lets one test make the next record write slow without touching the others.
+const slow = vi.hoisted(() => ({ next: 0 }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+	const original = await importOriginal<typeof import("node:fs/promises")>();
+	return {
+		...original,
+		writeFile: (async (...args: Parameters<typeof original.writeFile>) => {
+			const wait = slow.next;
+			slow.next = 0;
+			if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+			return original.writeFile(...args);
+		}) as typeof original.writeFile,
+	};
+});
 
 const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
@@ -219,4 +235,22 @@ test("the automatic handoff state holds paths, hashes and growth, and refuses mo
 		notices: [{ ...notice, path: "../../.codex/auth.json" }],
 	});
 	expect(await readAutoHandoff(home, A)).toBeNull();
+});
+
+test("a slow first write cannot land after a later one, so the record ends at the newest session", async () => {
+	const record = chatSessionWriter(home, A);
+	slow.next = 150;
+	const first = record(B);
+	const second = record(C);
+	await Promise.all([first, second]);
+	expect(await readChatSession(home, A)).toBe(C);
+});
+
+test("a write that fails does not stop the ones after it", async () => {
+	const record = chatSessionWriter(home, A);
+	const bad = record("../x");
+	const good = record(B);
+	await expect(bad).rejects.toThrow();
+	await good;
+	expect(await readChatSession(home, A)).toBe(B);
 });

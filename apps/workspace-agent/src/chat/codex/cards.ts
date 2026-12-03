@@ -6,10 +6,9 @@ import {
 	MAX_CHAT_QUESTION_OPTIONS,
 	MAX_CHAT_QUESTIONS,
 } from "@portikus/contracts";
-import { shortenedInput } from "../claude-adapter.js";
+import { shortenedInput, shortTitle } from "../tool-rows.js";
 import type { ToolRow } from "./mapper.js";
 import type { UserInputRequest } from "./protocol.js";
-import { shortTitle } from "./title.js";
 
 /**
  * The cards Codex's requests raise (SPEC.md §10.8). Each button carries

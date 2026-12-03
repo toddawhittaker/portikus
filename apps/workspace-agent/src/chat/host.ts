@@ -58,11 +58,12 @@ import { splitSuggestions } from "./permission-rules.js";
 import { PlanUsage } from "./plan-usage.js";
 import { type ChatSdk, realSdk, sideQuestionOf } from "./sdk.js";
 import { toSdkEffort, toSdkPermissionMode } from "./sdk-settings.js";
-import { writeChatSession } from "./session-record.js";
+import { chatSessionWriter } from "./session-record.js";
 import { SessionRules } from "./session-rules.js";
 import {
 	runningShell,
 	runShellCommand,
+	SHELL_RUNNING_MESSAGE,
 	shellRefusal,
 	shellTranscript,
 	withoutKind,
@@ -170,9 +171,12 @@ class ClaudeAgent implements ChatAgent {
 	private readonly subagents: SubagentStreams;
 	/** The session in force answers side questions (ADR 0083). */
 	private sideQuestions = false;
+	/** Writes the tab's session record one at a time, so a /clear pair ends at the newer. */
+	private readonly recordSession: (sessionId: string) => Promise<void>;
 
 	constructor(private readonly options: ChatHostOptions) {
 		this.sdk = options.sdk ?? realSdk;
+		this.recordSession = chatSessionWriter(options.homeDir, options.terminalId);
 		this.subagents = new SubagentStreams({
 			sdk: this.sdk,
 			projectDir: options.projectDir,
@@ -562,11 +566,9 @@ class ClaudeAgent implements ChatAgent {
 		this.sessionId = sessionId;
 		this.handoffId = null;
 		this.handoffPrefix = "";
-		void writeChatSession(
-			this.options.homeDir,
-			this.options.terminalId,
-			sessionId,
-		).catch(() => this.options.log.warn("could not record the new chat session"));
+		this.recordSession(sessionId).catch(() =>
+			this.options.log.warn("could not record the new chat session"),
+		);
 		this.mapper = new ClaudeMessageMapper();
 		this.context.figures = null;
 		this.title.reset();
@@ -689,7 +691,7 @@ class ClaudeAgent implements ChatAgent {
 
 	async send(text: string, attachments: ChatAttachment[]): Promise<void> {
 		if (MCP_COMMAND.test(text)) return this.runMcpCommand();
-		if (this.shell) throw new Error("Wait for the shell command to finish.");
+		if (this.shell) throw new Error(SHELL_RUNNING_MESSAGE);
 		if (isShellCommand(text)) return this.runShell(shellCommandText(text), attachments);
 		this.sending = true;
 		try {
@@ -747,7 +749,7 @@ class ClaudeAgent implements ChatAgent {
 		attachments: ChatAttachment[],
 	): Promise<void> {
 		const busy = this.turnRunning || this.sending;
-		const refused = shellRefusal(command, attachments.length, busy);
+		const refused = shellRefusal("Claude", command, attachments.length, busy);
 		if (refused) throw new Error(refused);
 		const id = randomUUID();
 		this.shell = runningShell(id, command);

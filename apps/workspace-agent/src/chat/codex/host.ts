@@ -21,8 +21,8 @@ import type {
 } from "../agent.js";
 import { ChatCore, type ChatCoreOptions } from "../core.js";
 import type { Handoff } from "../handoff.js";
-import { writeChatSession } from "../session-record.js";
-import { shellRefusal } from "../shell-command.js";
+import { chatSessionWriter } from "../session-record.js";
+import { SHELL_RUNNING_MESSAGE, shellRefusal } from "../shell-command.js";
 import { ChatTitle } from "../titles.js";
 import {
 	AppServerClient,
@@ -156,8 +156,9 @@ export class CodexAgent implements ChatAgent {
 		threadId: this.threadId,
 	}));
 	private skills: SkillsList | null = null;
-	private recording: Promise<void> = Promise.resolve();
+	private readonly recordSession: (sessionId: string) => Promise<void>;
 	constructor(private readonly options: CodexHostOptions) {
+		this.recordSession = chatSessionWriter(options.homeDir, options.terminalId);
 		this.requests = new CodexRequests({
 			sink: () => this.sink,
 			mapperOf: (threadId) => this.mapperOf(threadId),
@@ -320,10 +321,9 @@ export class CodexAgent implements ChatAgent {
 		const id = result.thread.id;
 		if (id !== this.threadId) {
 			this.threadId = id;
-			// One write at a time, so the record ends at the latest thread.
-			this.recording = this.recording
-				.then(() => writeChatSession(this.options.homeDir, this.options.terminalId, id))
-				.catch(() => this.options.log.warn("could not record the chat's codex thread"));
+			this.recordSession(id).catch(() =>
+				this.options.log.warn("could not record the chat's codex thread"),
+			);
 		}
 		this.threadName = result.thread.name ?? null;
 		this.settings.model ||= result.model;
@@ -644,7 +644,7 @@ export class CodexAgent implements ChatAgent {
 	}
 
 	async send(text: string, attachments: ChatAttachment[]): Promise<void> {
-		if (this.shell.running) throw new Error("Wait for the shell command to finish.");
+		if (this.shell.running) throw new Error(SHELL_RUNNING_MESSAGE);
 		if (isShellCommand(text)) return this.runShell(shellCommandText(text), attachments);
 		const command = attachments.length === 0 ? slashCommand(text) : null;
 		if (command) return this.runCommand(command.name, command.rest, text);
@@ -659,7 +659,7 @@ export class CodexAgent implements ChatAgent {
 		text: string,
 		attachments: ChatAttachment[] = [],
 	): Promise<void> {
-		if (this.shell.running) throw new Error("Wait for the shell command to finish.");
+		if (this.shell.running) throw new Error(SHELL_RUNNING_MESSAGE);
 		if (this.turnRunning) return this.steer(text, attachments);
 		while (this.sending) {
 			// An earlier send is still starting its turn; this one joins it.
@@ -751,12 +751,8 @@ export class CodexAgent implements ChatAgent {
 		command: string,
 		attachments: ChatAttachment[],
 	): Promise<void> {
-		if (this.turnRunning || this.sending) {
-			throw new Error(
-				"A shell command cannot run while Codex is working. Wait, or stop it first.",
-			);
-		}
-		const refused = shellRefusal(command, attachments.length, false);
+		const busy = this.turnRunning || this.sending !== null;
+		const refused = shellRefusal("Codex", command, attachments.length, busy);
 		if (refused) throw new Error(refused);
 		await this.shell.run(await this.ready(), this.threadId, command);
 	}
