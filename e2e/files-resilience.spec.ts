@@ -160,6 +160,7 @@ test.describe("file resilience", () => {
 		page,
 		context,
 	}) => {
+		await page.clock.install();
 		const student = await createStudent(context);
 		const project = await createProject(student.workspaceId, { name: "Huge" });
 		await seedFile(student.workspaceId, project.slug, "README.md", "# hi\n");
@@ -197,7 +198,8 @@ test.describe("file resilience", () => {
 		// the intended fallback, so the test does not assert a file stays hidden.)
 		await expect.poll(() => sockets.every((socket) => socket.closed)).toBe(true);
 		const opened = sockets.length;
-		await page.waitForTimeout(3_000);
+		// Well past a reconnect's backoff on the page's clock.
+		await page.clock.runFor(3_000);
 		expect(sockets.length).toBe(opened);
 		await expect
 			.poll(() =>

@@ -195,7 +195,14 @@ test.describe("preview code in the student's own browser", () => {
 			document.body.append(sink, form);
 			form.submit();
 		}, `${WEB_ORIGIN}/workspaces/${id}/stop`);
-		await page.waitForTimeout(1_500);
+		// The form post is the second POST to stop; wait for its answer.
+		await expect
+			.poll(
+				() =>
+					answered.filter((one) => one.method === "POST" && one.url === targets[0])
+						.length,
+			)
+			.toBeGreaterThanOrEqual(2);
 
 		// Every write reached the API carrying the session, and was refused.
 		const posts = answered.filter((one) => one.method === "POST");

@@ -154,11 +154,11 @@ test.describe("code help and the project boundary", () => {
 			await expect
 				.poll(() => wire.sentWith("textDocument/definition", "typescript").length)
 				.toBe(1);
-			await page.waitForTimeout(1500);
-			expect(popups).toEqual([]);
+			// The message says the answer was handled; no window opened for it.
 			await expect(editorMessage(page)).toHaveText(
 				"That definition is outside the project, so it is not opened.",
 			);
+			expect(popups).toEqual([]);
 			await expect(panes(page)).toHaveCount(1);
 		});
 	});

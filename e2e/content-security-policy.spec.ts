@@ -190,7 +190,8 @@ test.describe("content security policy", () => {
 		await expect(pane.locator(".xterm-screen")).toBeVisible();
 		await pane.locator(".xterm-screen").click();
 		await page.keyboard.type("echo csp");
-		await page.waitForTimeout(500);
+		// The fake terminal echoes each keystroke's frame; the last one is back.
+		await expect(pane.locator(".xterm-rows")).toContainText('"data":"p"');
 		expect(violations()).toEqual([]);
 	});
 
