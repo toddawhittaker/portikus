@@ -1,15 +1,11 @@
 import type { Kysely } from "kysely";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { createTestDb, hasTestDb, insertTestUser, type TestDb } from "../testing.js";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { createTestDb, dbDescribe, insertTestUser, type TestDb } from "../testing.js";
 import { down as stepDown, up as stepUp } from "./0055_check_runs.js";
 
 /** Finished check runs are kept per project ("Check result metadata", SPEC.md §25). */
 
-if (!hasTestDb()) {
-	console.log("TEST_DATABASE_URL is not set — skipping migration 0055 tests.");
-}
-
-describe.skipIf(!hasTestDb())("migration 0055_check_runs", () => {
+dbDescribe("migration 0055_check_runs", () => {
 	let t: TestDb;
 
 	beforeAll(async () => {

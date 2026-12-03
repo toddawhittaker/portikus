@@ -1,9 +1,9 @@
 import type { Kysely } from "kysely";
 import { sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import {
 	createTestDb,
-	hasTestDb,
+	dbDescribe,
 	insertTestLtiMembership,
 	insertTestUser,
 	type TestDb,
@@ -12,11 +12,7 @@ import { down as stepDown } from "./0062_assistant_conversations.js";
 
 /** A conversation is one person's, kept as an event log, with approvals claimed once (SPEC.md sections 20.4, 24.1). */
 
-if (!hasTestDb()) {
-	console.log("TEST_DATABASE_URL is not set — skipping migration 0062 tests.");
-}
-
-describe.skipIf(!hasTestDb())("migration 0062_assistant_conversations", () => {
+dbDescribe("migration 0062_assistant_conversations", () => {
 	let t: TestDb;
 
 	beforeAll(async () => {

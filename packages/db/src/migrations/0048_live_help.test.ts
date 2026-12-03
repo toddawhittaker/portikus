@@ -1,7 +1,7 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import {
 	createTestDb,
-	hasTestDb,
+	dbDescribe,
 	insertTestLtiMembership,
 	insertTestUser,
 	type TestDb,
@@ -9,11 +9,7 @@ import {
 
 /** One open live help session per workspace, and a layout version per project (ADR 0063). */
 
-if (!hasTestDb()) {
-	console.log("TEST_DATABASE_URL is not set — skipping migration 0048 tests.");
-}
-
-describe.skipIf(!hasTestDb())("migration 0048_live_help", () => {
+dbDescribe("migration 0048_live_help", () => {
 	let t: TestDb;
 
 	beforeAll(async () => {

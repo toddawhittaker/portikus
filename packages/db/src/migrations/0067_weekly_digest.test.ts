@@ -1,16 +1,12 @@
 import type { Kysely } from "kysely";
 import { sql } from "kysely";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { createTestDb, hasTestDb, type TestDb } from "../testing.js";
+import { afterAll, beforeAll, expect, test } from "vitest";
+import { createTestDb, dbDescribe, type TestDb } from "../testing.js";
 import { down as stepDown, up as stepUp } from "./0067_weekly_digest.js";
 
 /** The settings row records when the weekly digest last went out (SPEC.md section 20.4). */
 
-if (!hasTestDb()) {
-	console.log("TEST_DATABASE_URL is not set — skipping migration 0067 tests.");
-}
-
-describe.skipIf(!hasTestDb())("migration 0067_weekly_digest", () => {
+dbDescribe("migration 0067_weekly_digest", () => {
 	let t: TestDb;
 	const up = () => stepUp(t.db as unknown as Kysely<unknown>);
 	const down = () => stepDown(t.db as unknown as Kysely<unknown>);
