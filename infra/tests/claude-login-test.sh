@@ -34,8 +34,14 @@ if command -v claude > /dev/null; then
     BROWSER="${work}/opener" CLAUDE_CONFIG_DIR="${work}/config" \
     timeout 10 claude auth login < /dev/null > "${work}/out" 2>&1
   expect_eq "claude auth login opens no browser" "no" "$([ -e "${work}/opened" ] && echo yes || echo no)"
+  # Older Claude Code prints the full URL with the paste-code redirect; 2.1.332
+  # and later print a claude.ai short link (authorize?z-...) whose parameters
+  # live on the server.  Either is the paste-code URL of BROWSER-HANDLING.md
+  # 19.2; a localhost callback never is.
   expect_eq "claude auth login prints the paste-code URL" "yes" \
-    "$(grep -q 'redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback' "${work}/out" && echo yes || echo no)"
+    "$(grep -Eq 'redirect_uri=https%3A%2F%2Fplatform\.claude\.com%2Foauth%2Fcode%2Fcallback|https://claude\.ai/oauth/authorize\?z-' "${work}/out" && echo yes || echo no)"
+  expect_eq "claude auth login offers no localhost callback" "no" \
+    "$(grep -Eq 'localhost(:|%3A)' "${work}/out" && echo yes || echo no)"
   expect_eq "claude auth login asks for the code" "yes" \
     "$(grep -q 'Paste code here' "${work}/out" && echo yes || echo no)"
 else

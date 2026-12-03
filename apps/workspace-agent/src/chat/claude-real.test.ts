@@ -30,6 +30,11 @@ const removeSessionFolder = (project: string) =>
 		force: true,
 	});
 
+// Status frames a side question may overlap. The tests configure no MCP
+// server, so any `mcp` frame reports the account's own servers and claude.ai
+// connectors, which connect late and vary by machine.
+const notStatus = (e: ChatServerEvent) => e.type !== "context" && e.type !== "mcp";
+
 test.skipIf(!existsSync(CLAUDE))(
 	"a question with a note reaches the model, the state hooks fire, and bypass runs without a card",
 	async () => {
@@ -703,7 +708,7 @@ test.skipIf(!existsSync(CLAUDE))(
 				.join("");
 			expect(answer.toUpperCase()).toContain("PELICAN");
 			const main = events.filter((e) => e.type !== "side");
-			expect(main.slice(before).filter((e) => e.type !== "context")).toEqual([]);
+			expect(main.slice(before).filter(notStatus)).toEqual([]);
 			const transcript = JSON.stringify(await getSessionMessages(ID, { dir: project }));
 			expect(transcript).not.toContain("One word.");
 		} finally {
@@ -803,7 +808,7 @@ test.skipIf(!existsSync(CLAUDE))(
 			expect(answer.trim()).not.toBe("");
 			expect(asked.slice(askedBefore)).toEqual([]);
 			const main = events.filter((e) => e.type !== "side").slice(before);
-			expect(main.filter((e) => e.type !== "context")).toEqual([]);
+			expect(main.filter(notStatus)).toEqual([]);
 			expect(JSON.stringify(events)).not.toContain("permission.requested");
 		} finally {
 			socket.destroy();
