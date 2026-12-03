@@ -239,7 +239,7 @@ export function restartText(messagesLeft: number): string {
 
 /** Messages left before a fresh chat saves usage; null until there is enough to say. */
 function selectMessagesLeft(state: ChatState, cold: boolean): number | null {
-	const { context, growth, settings } = state;
+	const { context, growth, settings, models } = state;
 	if (!context || context.windowTokens === null || !settings) return null;
 	// An older host sends no counts, so there is nothing to estimate from.
 	if (!growth || growth.startTokens === 0) return null;
@@ -257,7 +257,7 @@ function selectMessagesLeft(state: ChatState, cold: boolean): number | null {
 		cold,
 		prices: priceRatios(
 			settings.agent,
-			pricingModel(context.model, settings.model),
+			pricingModel(context.model, settings.model, models),
 			context.cache?.ttlSeconds ?? null,
 		),
 	});
