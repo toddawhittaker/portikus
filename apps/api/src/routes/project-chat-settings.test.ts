@@ -5,9 +5,9 @@ import {
 	type MockOidcProvider,
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 
@@ -17,7 +17,6 @@ import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
  * as the agent's default mode (SPEC.md §10.8).
  */
 
-const skip = !hasTestDb();
 const AGENT_TOKEN = "fake-agent-token";
 
 let testDb: TestDb;
@@ -28,21 +27,18 @@ let alice: CookieJar;
 let workspaceId: string;
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
 	agent = await startFakeAgent(AGENT_TOKEN);
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 	await agent.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	agent.projects.clear();
 	app = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
@@ -102,7 +98,7 @@ function save(jar: CookieJar, projectId: string, payload: unknown) {
 	});
 }
 
-test.skipIf(skip)("settings are kept per project and read back", async () => {
+dbTest("settings are kept per project and read back", async () => {
 	const one = await newProject("one");
 	const two = await newProject("two");
 	expect((await read(alice, one)).statusCode).toBe(204);
@@ -126,7 +122,7 @@ test.skipIf(skip)("settings are kept per project and read back", async () => {
 	expect((await read(alice, two)).statusCode).toBe(204);
 });
 
-test.skipIf(skip)("a last-used Bypass comes back as Auto", async () => {
+dbTest("a last-used Bypass comes back as Auto", async () => {
 	const one = await newProject("one");
 	await save(alice, one, { model: "opus", effort: "high", mode: "bypassPermissions" });
 	expect((await read(alice, one)).json()).toEqual({
@@ -148,7 +144,7 @@ test.skipIf(skip)("a last-used Bypass comes back as Auto", async () => {
 	});
 });
 
-test.skipIf(skip)(
+dbTest(
 	"a stored value that cannot be read comes back as the value a new chat starts with",
 	async () => {
 		const one = await newProject("one");
@@ -172,7 +168,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("anything but the three values is refused", async () => {
+dbTest("anything but the three values is refused", async () => {
 	const one = await newProject("one");
 	for (const payload of [
 		{ model: "GPT 4", effort: "low", mode: "auto" },
@@ -184,7 +180,7 @@ test.skipIf(skip)("anything but the three values is refused", async () => {
 	expect((await read(alice, one)).statusCode).toBe(204);
 });
 
-test.skipIf(skip)("another student gets 404 and changes nothing", async () => {
+dbTest("another student gets 404 and changes nothing", async () => {
 	const one = await newProject("one");
 	const bob = new CookieJar();
 	await loginAs(app, "bob", bob);
@@ -195,75 +191,69 @@ test.skipIf(skip)("another student gets 404 and changes nothing", async () => {
 	expect((await read(alice, one)).statusCode).toBe(204);
 });
 
-test.skipIf(skip)(
-	"read aloud is kept beside the pickers, and each leaves the other",
-	async () => {
-		const one = await newProject("one");
-		// Saved before any picker value: the pickers read as a new chat starts.
-		expect((await save(alice, one, { readAloud: true })).statusCode).toBe(204);
-		expect((await read(alice, one)).json()).toEqual({
-			model: "opus",
-			effort: "medium",
-			mode: "auto",
-			readAloud: true,
-		});
+dbTest("read aloud is kept beside the pickers, and each leaves the other", async () => {
+	const one = await newProject("one");
+	// Saved before any picker value: the pickers read as a new chat starts.
+	expect((await save(alice, one, { readAloud: true })).statusCode).toBe(204);
+	expect((await read(alice, one)).json()).toEqual({
+		model: "opus",
+		effort: "medium",
+		mode: "auto",
+		readAloud: true,
+	});
 
-		// A picker change that says nothing of read aloud keeps it.
-		await save(alice, one, { model: "opus", effort: "low", mode: "plan" });
-		expect((await read(alice, one)).json()).toEqual({
-			model: "opus",
-			effort: "low",
-			mode: "plan",
-			readAloud: true,
-		});
+	// A picker change that says nothing of read aloud keeps it.
+	await save(alice, one, { model: "opus", effort: "low", mode: "plan" });
+	expect((await read(alice, one)).json()).toEqual({
+		model: "opus",
+		effort: "low",
+		mode: "plan",
+		readAloud: true,
+	});
 
-		// Turning it off keeps the picker values.
-		await save(alice, one, { readAloud: false });
-		expect((await read(alice, one)).json()).toEqual({
-			model: "opus",
-			effort: "low",
-			mode: "plan",
-			readAloud: false,
-		});
+	// Turning it off keeps the picker values.
+	await save(alice, one, { readAloud: false });
+	expect((await read(alice, one)).json()).toEqual({
+		model: "opus",
+		effort: "low",
+		mode: "plan",
+		readAloud: false,
+	});
 
-		// The full form may carry it too.
-		await save(alice, one, {
-			model: "haiku",
-			effort: "max",
-			mode: "auto",
-			readAloud: true,
-		});
-		expect((await read(alice, one)).json()).toEqual({
-			model: "haiku",
-			effort: "max",
-			mode: "auto",
-			readAloud: true,
-		});
-	},
-);
+	// The full form may carry it too.
+	await save(alice, one, {
+		model: "haiku",
+		effort: "max",
+		mode: "auto",
+		readAloud: true,
+	});
+	expect((await read(alice, one)).json()).toEqual({
+		model: "haiku",
+		effort: "max",
+		mode: "auto",
+		readAloud: true,
+	});
+});
 
-test.skipIf(skip)("read aloud is kept per project", async () => {
+dbTest("read aloud is kept per project", async () => {
 	const one = await newProject("one");
 	const two = await newProject("two");
 	await save(alice, one, { readAloud: true });
 	expect((await read(alice, two)).statusCode).toBe(204);
 });
 
-test.skipIf(skip)(
-	"read aloud must be true or false, alone or with nothing else",
-	async () => {
-		const one = await newProject("one");
-		for (const payload of [
-			{ readAloud: "yes" },
-			{ readAloud: true, model: "opus" },
-			{ readAloud: true, prompt: "hello" },
-			{},
-		]) {
-			expect((await save(alice, one, payload)).statusCode).toBe(400);
-		}
-		expect((await read(alice, one)).statusCode).toBe(204);
-	},
-);
+dbTest("read aloud must be true or false, alone or with nothing else", async () => {
+	const one = await newProject("one");
+	for (const payload of [
+		{ readAloud: "yes" },
+		{ readAloud: true, model: "opus" },
+		{ readAloud: true, prompt: "hello" },
+		{},
+	]) {
+		expect((await save(alice, one, payload)).statusCode).toBe(400);
+	}
+	expect((await read(alice, one)).statusCode).toBe(204);
+});
 
 const CODEX_ON_REQUEST = { model: "gpt-5.5", effort: "ultra", mode: "onRequest" };
 
@@ -275,7 +265,7 @@ function codexSave(
 	return { ...claude, agent: "codex", codex };
 }
 
-test.skipIf(skip)(
+dbTest(
 	"each agent keeps its own picker values, and agent says which was used last",
 	async () => {
 		const one = await newProject("one");
@@ -330,22 +320,19 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
-	"a Codex save keeps read aloud, and read aloud keeps both agents",
-	async () => {
-		const one = await newProject("one");
-		await save(alice, one, { readAloud: true });
-		await save(alice, one, codexSave(CODEX_ON_REQUEST));
-		await save(alice, one, { readAloud: false });
-		expect((await read(alice, one)).json()).toMatchObject({
-			readAloud: false,
-			agent: "codex",
-			codex: CODEX_ON_REQUEST,
-		});
-	},
-);
+dbTest("a Codex save keeps read aloud, and read aloud keeps both agents", async () => {
+	const one = await newProject("one");
+	await save(alice, one, { readAloud: true });
+	await save(alice, one, codexSave(CODEX_ON_REQUEST));
+	await save(alice, one, { readAloud: false });
+	expect((await read(alice, one)).json()).toMatchObject({
+		readAloud: false,
+		agent: "codex",
+		codex: CODEX_ON_REQUEST,
+	});
+});
 
-test.skipIf(skip)("a last-used Codex Full access comes back as Auto", async () => {
+dbTest("a last-used Codex Full access comes back as Auto", async () => {
 	const one = await newProject("one");
 	await save(alice, one, codexSave({ ...CODEX_ON_REQUEST, mode: "fullAccess" }));
 	const row = await testDb.db
@@ -378,7 +365,7 @@ test.skipIf(skip)("a last-used Codex Full access comes back as Auto", async () =
 	});
 });
 
-test.skipIf(skip)("other Codex modes are carried as they were", async () => {
+dbTest("other Codex modes are carried as they were", async () => {
 	const one = await newProject("one");
 	for (const mode of ["untrusted", "readOnly", "plan", "onRequest"]) {
 		await save(alice, one, codexSave({ ...CODEX_ON_REQUEST, mode }));
@@ -386,7 +373,7 @@ test.skipIf(skip)("other Codex modes are carried as they were", async () => {
 	}
 });
 
-test.skipIf(skip)(
+dbTest(
 	"a stored Codex object that cannot be read, or an unknown agent, reads as absent",
 	async () => {
 		const one = await newProject("one");
@@ -409,30 +396,24 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
-	"a Codex save needs its codex values, and only well-formed ones",
-	async () => {
-		const one = await newProject("one");
-		for (const payload of [
-			{ model: "opus", effort: "low", mode: "plan", agent: "codex" },
-			codexSave({ model: "GPT 5", effort: "low", mode: "onRequest" }),
-			codexSave({ model: "gpt-5.5", effort: "low" }),
-			codexSave({ ...CODEX_ON_REQUEST, prompt: "hello" }),
-			{ model: "opus", effort: "low", mode: "plan", agent: "gemini" },
-		]) {
-			expect((await save(alice, one, payload)).statusCode).toBe(400);
-		}
-		expect((await read(alice, one)).statusCode).toBe(204);
-	},
-);
+dbTest("a Codex save needs its codex values, and only well-formed ones", async () => {
+	const one = await newProject("one");
+	for (const payload of [
+		{ model: "opus", effort: "low", mode: "plan", agent: "codex" },
+		codexSave({ model: "GPT 5", effort: "low", mode: "onRequest" }),
+		codexSave({ model: "gpt-5.5", effort: "low" }),
+		codexSave({ ...CODEX_ON_REQUEST, prompt: "hello" }),
+		{ model: "opus", effort: "low", mode: "plan", agent: "gemini" },
+	]) {
+		expect((await save(alice, one, payload)).statusCode).toBe(400);
+	}
+	expect((await read(alice, one)).statusCode).toBe(204);
+});
 
-test.skipIf(skip)(
-	"another student cannot change a project's Codex values",
-	async () => {
-		const one = await newProject("one");
-		const bob = new CookieJar();
-		await loginAs(app, "bob", bob);
-		expect((await save(bob, one, codexSave(CODEX_ON_REQUEST))).statusCode).toBe(404);
-		expect((await read(alice, one)).statusCode).toBe(204);
-	},
-);
+dbTest("another student cannot change a project's Codex values", async () => {
+	const one = await newProject("one");
+	const bob = new CookieJar();
+	await loginAs(app, "bob", bob);
+	expect((await save(bob, one, codexSave(CODEX_ON_REQUEST))).statusCode).toBe(404);
+	expect((await read(alice, one)).statusCode).toBe(204);
+});

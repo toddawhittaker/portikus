@@ -6,7 +6,7 @@ import {
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
 import { MAX_TERMINALS_PER_WORKSPACE, redactUrl } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbTest, hasTestDb, type TestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
@@ -97,7 +97,7 @@ async function create(
 	});
 }
 
-test.skipIf(skip)("create, list, rename, and delete a terminal", async () => {
+dbTest("create, list, rename, and delete a terminal", async () => {
 	const created = await create(alice, workspaceId);
 	expect(created.statusCode).toBe(201);
 	const terminal = created.json();
@@ -150,7 +150,7 @@ test.skipIf(skip)("create, list, rename, and delete a terminal", async () => {
  * in whatever the user chose in their settings, the agent is told so it can
  * set COLORFGBG, and the pane menu can change it afterwards.
  */
-test.skipIf(skip)("a terminal starts in the user's scheme and can change", async () => {
+dbTest("a terminal starts in the user's scheme and can change", async () => {
 	const dark = await create(alice, workspaceId);
 	expect(dark.json().theme).toBe("dark");
 	expect(agent.terminals.get(dark.json().id)?.theme).toBe("dark");
@@ -204,7 +204,7 @@ test.skipIf(skip)("a terminal starts in the user's scheme and can change", async
  * A new terminal is told the owner's zone, so a shell opened
  * after the setting changed runs in it without a workspace restart.
  */
-test.skipIf(skip)("a new terminal carries the user's timezone", async () => {
+dbTest("a new terminal carries the user's timezone", async () => {
 	const first = await create(alice, workspaceId);
 	expect(agent.terminals.get(first.json().id)?.timezone).toBe("America/New_York");
 
@@ -220,7 +220,7 @@ test.skipIf(skip)("a new terminal carries the user's timezone", async () => {
 	expect(agent.terminals.get(second.json().id)?.timezone).toBe("Europe/Berlin");
 });
 
-test.skipIf(skip)("an administrator is refused on every terminal route", async () => {
+dbTest("an administrator is refused on every terminal route", async () => {
 	const created = await create(alice, workspaceId);
 	const terminalId = created.json().id;
 
@@ -255,48 +255,43 @@ test.skipIf(skip)("an administrator is refused on every terminal route", async (
 	expect(agent.terminals.has(terminalId)).toBe(true);
 });
 
-test.skipIf(skip)(
-	"the listing keeps every open terminal and 20 ended ones",
-	async () => {
-		const open = (await create(alice, workspaceId)).json().id;
+dbTest("the listing keeps every open terminal and 20 ended ones", async () => {
+	const open = (await create(alice, workspaceId)).json().id;
 
-		// Terminals the platform ended, the way a workspace stop leaves them.
-		for (let i = 0; i < 25; i += 1) {
-			await testDb.db
-				.insertInto("terminals")
-				.values({
-					id: crypto.randomUUID(),
-					workspace_id: workspaceId,
-					name: `old ${i}`,
-					cwd: "/home/student/projects",
-					position: i + 1,
-					ended_at: new Date(Date.now() - (25 - i) * 60_000).toISOString(),
-				})
-				.execute();
-		}
+	// Terminals the platform ended, the way a workspace stop leaves them.
+	for (let i = 0; i < 25; i += 1) {
+		await testDb.db
+			.insertInto("terminals")
+			.values({
+				id: crypto.randomUUID(),
+				workspace_id: workspaceId,
+				name: `old ${i}`,
+				cwd: "/home/student/projects",
+				position: i + 1,
+				ended_at: new Date(Date.now() - (25 - i) * 60_000).toISOString(),
+			})
+			.execute();
+	}
 
-		const listed = await app.inject({
-			method: "GET",
-			url: `/workspaces/${workspaceId}/terminals`,
-			headers: { cookie: alice.cookieHeader() },
-		});
-		const terminals = listed.json().terminals as Array<{
-			id: string;
-			name: string;
-			endedAt: string | null;
-		}>;
-		expect(terminals).toHaveLength(21);
-		expect(terminals.filter((t) => t.endedAt === null).map((t) => t.id)).toEqual([
-			open,
-		]);
-		// The five oldest ended terminals are dropped, the newest kept.
-		const names = terminals.map((t) => t.name);
-		expect(names).not.toContain("old 0");
-		expect(names).toContain("old 24");
-	},
-);
+	const listed = await app.inject({
+		method: "GET",
+		url: `/workspaces/${workspaceId}/terminals`,
+		headers: { cookie: alice.cookieHeader() },
+	});
+	const terminals = listed.json().terminals as Array<{
+		id: string;
+		name: string;
+		endedAt: string | null;
+	}>;
+	expect(terminals).toHaveLength(21);
+	expect(terminals.filter((t) => t.endedAt === null).map((t) => t.id)).toEqual([open]);
+	// The five oldest ended terminals are dropped, the newest kept.
+	const names = terminals.map((t) => t.name);
+	expect(names).not.toContain("old 0");
+	expect(names).toContain("old 24");
+});
 
-test.skipIf(skip)("a chosen name and working directory are kept", async () => {
+dbTest("a chosen name and working directory are kept", async () => {
 	const created = await create(alice, workspaceId, {
 		name: "tests",
 		cwd: "/home/student/projects/demo",
@@ -308,7 +303,7 @@ test.skipIf(skip)("a chosen name and working directory are kept", async () => {
 	);
 });
 
-test.skipIf(skip)("another student sees 404 on every terminal route", async () => {
+dbTest("another student sees 404 on every terminal route", async () => {
 	const created = await create(alice, workspaceId);
 	const terminalId = created.json().id;
 
@@ -363,7 +358,7 @@ async function endedTerminal(
 	return terminalId;
 }
 
-test.skipIf(skip)(
+dbTest(
 	"a chat resumes an ended chat of the same workspace and the agent hears the old id",
 	async () => {
 		const old = await endedTerminal(alice, workspaceId, {
@@ -386,7 +381,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"resuming anything but an ended chat of this workspace is 404 and creates nothing",
 	async () => {
 		const bob = new CookieJar();
@@ -415,7 +410,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"a chat cannot resume a chat of the other agent, and nothing is created",
 	async () => {
 		const claudeChat = await endedTerminal(alice, workspaceId, {
@@ -456,7 +451,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("resumeChatOf is refused on a plain terminal", async () => {
+dbTest("resumeChatOf is refused on a plain terminal", async () => {
 	const old = await endedTerminal(alice, workspaceId, {
 		kind: "chat",
 		agent: "claude",
@@ -465,7 +460,7 @@ test.skipIf(skip)("resumeChatOf is refused on a plain terminal", async () => {
 	expect(refused.statusCode).toBe(400);
 });
 
-test.skipIf(skip)("the terminal past the limit is refused", async () => {
+dbTest("the terminal past the limit is refused", async () => {
 	for (let i = 0; i < MAX_TERMINALS_PER_WORKSPACE; i += 1) {
 		expect((await create(alice, workspaceId)).statusCode).toBe(201);
 	}
@@ -475,7 +470,7 @@ test.skipIf(skip)("the terminal past the limit is refused", async () => {
 	expect(extra.json().code).toBe("TERMINAL_LIMIT");
 });
 
-test.skipIf(skip)("concurrent creates never pass the limit", async () => {
+dbTest("concurrent creates never pass the limit", async () => {
 	const results = await Promise.all(
 		Array.from({ length: MAX_TERMINALS_PER_WORKSPACE + 5 }, () =>
 			create(alice, workspaceId),
@@ -495,7 +490,7 @@ test.skipIf(skip)("concurrent creates never pass the limit", async () => {
 	expect(new Set(open.map((t) => t.position)).size).toBe(MAX_TERMINALS_PER_WORKSPACE);
 });
 
-test.skipIf(skip)("a closed terminal frees a slot", async () => {
+dbTest("a closed terminal frees a slot", async () => {
 	const ids: string[] = [];
 	for (let i = 0; i < MAX_TERMINALS_PER_WORKSPACE; i += 1) {
 		ids.push((await create(alice, workspaceId)).json().id);
@@ -508,22 +503,19 @@ test.skipIf(skip)("a closed terminal frees a slot", async () => {
 	expect((await create(alice, workspaceId)).statusCode).toBe(201);
 });
 
-test.skipIf(skip)(
-	"a workspace that is not running cannot create a terminal",
-	async () => {
-		await testDb.db
-			.updateTable("workspaces")
-			.set({ state: "stopped", updated_at: new Date().toISOString() })
-			.where("id", "=", workspaceId)
-			.execute();
+dbTest("a workspace that is not running cannot create a terminal", async () => {
+	await testDb.db
+		.updateTable("workspaces")
+		.set({ state: "stopped", updated_at: new Date().toISOString() })
+		.where("id", "=", workspaceId)
+		.execute();
 
-		const refused = await create(alice, workspaceId);
-		expect(refused.statusCode).toBe(409);
-		expect(refused.json().code).toBe("AGENT_UNAVAILABLE");
-	},
-);
+	const refused = await create(alice, workspaceId);
+	expect(refused.statusCode).toBe(409);
+	expect(refused.json().code).toBe("AGENT_UNAVAILABLE");
+});
 
-test.skipIf(skip)("an unreachable agent gives 503 and leaves no row", async () => {
+dbTest("an unreachable agent gives 503 and leaves no row", async () => {
 	// Point the workspace at an address nothing is listening on.
 	await testDb.db
 		.updateTable("workspaces")
@@ -539,7 +531,7 @@ test.skipIf(skip)("an unreachable agent gives 503 and leaves no row", async () =
 	expect(rows).toHaveLength(0);
 });
 
-test.skipIf(skip)(
+dbTest(
 	"a terminal closed while it was being created is 404 and leaves no session",
 	async () => {
 		const original = AgentClient.prototype.createTerminal;
@@ -561,7 +553,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("a bad working directory is a 400 and leaves no row", async () => {
+dbTest("a bad working directory is a 400 and leaves no row", async () => {
 	agent.failCreateWith = "INVALID_CWD";
 	const refused = await create(alice, workspaceId, { cwd: "/etc" });
 	expect(refused.statusCode).toBe(400);
@@ -571,7 +563,7 @@ test.skipIf(skip)("a bad working directory is a 400 and leaves no row", async ()
 	expect(rows).toHaveLength(0);
 });
 
-test.skipIf(skip)("renaming a terminal that does not exist is 404", async () => {
+dbTest("renaming a terminal that does not exist is 404", async () => {
 	const renamed = await app.inject({
 		method: "PATCH",
 		url: `/workspaces/${workspaceId}/terminals/${crypto.randomUUID()}`,
@@ -606,29 +598,26 @@ async function endAllTerminals(): Promise<void> {
 		.execute();
 }
 
-test.skipIf(skip)(
-	"terminals created after a stop start at 1 again (SPEC.md §9.7)",
-	async () => {
-		const projectId = await makeProject("alpha");
-		expect((await create(alice, workspaceId, { projectId })).json().name).toBe(
-			"Terminal 1",
-		);
-		expect((await create(alice, workspaceId, { projectId })).json().name).toBe(
-			"Terminal 2",
-		);
+dbTest("terminals created after a stop start at 1 again (SPEC.md §9.7)", async () => {
+	const projectId = await makeProject("alpha");
+	expect((await create(alice, workspaceId, { projectId })).json().name).toBe(
+		"Terminal 1",
+	);
+	expect((await create(alice, workspaceId, { projectId })).json().name).toBe(
+		"Terminal 2",
+	);
 
-		await endAllTerminals();
+	await endAllTerminals();
 
-		expect((await create(alice, workspaceId, { projectId })).json().name).toBe(
-			"Terminal 1",
-		);
-		expect((await create(alice, workspaceId, { projectId })).json().name).toBe(
-			"Terminal 2",
-		);
-	},
-);
+	expect((await create(alice, workspaceId, { projectId })).json().name).toBe(
+		"Terminal 1",
+	);
+	expect((await create(alice, workspaceId, { projectId })).json().name).toBe(
+		"Terminal 2",
+	);
+});
 
-test.skipIf(skip)("a second project numbers its terminals from 1", async () => {
+dbTest("a second project numbers its terminals from 1", async () => {
 	const alpha = await makeProject("alpha");
 	const beta = await makeProject("beta");
 	await create(alice, workspaceId, { projectId: alpha });
@@ -638,7 +627,7 @@ test.skipIf(skip)("a second project numbers its terminals from 1", async () => {
 	expect(first.json().name).toBe("Terminal 1");
 });
 
-test.skipIf(skip)("a closed terminal frees its number", async () => {
+dbTest("a closed terminal frees its number", async () => {
 	const projectId = await makeProject("alpha");
 	const first = (await create(alice, workspaceId, { projectId })).json();
 	await create(alice, workspaceId, { projectId });
@@ -653,7 +642,7 @@ test.skipIf(skip)("a closed terminal frees its number", async () => {
 	expect(replacement.json().name).toBe("Terminal 1");
 });
 
-test.skipIf(skip)(
+dbTest(
 	"a revived terminal keeps the name of the ended terminal it replaces",
 	async () => {
 		const projectId = await makeProject("alpha");
@@ -676,7 +665,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("a chosen name still wins over the numbering", async () => {
+dbTest("a chosen name still wins over the numbering", async () => {
 	const projectId = await makeProject("alpha");
 	const created = await create(alice, workspaceId, { projectId, name: "watch" });
 	expect(created.json().name).toBe("watch");
@@ -685,14 +674,14 @@ test.skipIf(skip)("a chosen name still wins over the numbering", async () => {
 const BASELINE = "a".repeat(40);
 const HEAD = "b".repeat(64);
 
-test.skipIf(skip)("an unknown agent kind is rejected", async () => {
+dbTest("an unknown agent kind is rejected", async () => {
 	const response = await create(alice, workspaceId, { agent: "gemini" });
 	expect(response.statusCode).toBe(400);
 	expect(response.json().code).toBe("VALIDATION_FAILED");
 	expect(agent.creates).toHaveLength(0);
 });
 
-test.skipIf(skip)("a command field is rejected", async () => {
+dbTest("a command field is rejected", async () => {
 	const response = await create(alice, workspaceId, {
 		agent: "claude",
 		command: "claude",
@@ -702,7 +691,7 @@ test.skipIf(skip)("a command field is rejected", async () => {
 	expect(agent.creates).toHaveLength(0);
 });
 
-test.skipIf(skip)("another student's workspace is rejected", async () => {
+dbTest("another student's workspace is rejected", async () => {
 	const bob = new CookieJar();
 	await loginAs(app, "bob", bob);
 	const response = await create(bob, workspaceId, { agent: "codex" });
@@ -710,7 +699,7 @@ test.skipIf(skip)("another student's workspace is rejected", async () => {
 	expect(response.json().code).toBe("WORKSPACE_NOT_FOUND");
 });
 
-test.skipIf(skip)("a stopped workspace is rejected", async () => {
+dbTest("a stopped workspace is rejected", async () => {
 	await testDb.db
 		.updateTable("workspaces")
 		.set({ state: "stopped", updated_at: new Date().toISOString() })
@@ -722,7 +711,7 @@ test.skipIf(skip)("a stopped workspace is rejected", async () => {
 	expect(agent.creates).toHaveLength(0);
 });
 
-test.skipIf(skip)(
+dbTest(
 	"a launcher stores the baseline and forwards only the matching key",
 	async () => {
 		const secret = "sk-ant-institutional-test-value";

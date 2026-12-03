@@ -4,10 +4,10 @@ import {
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
 import type { AgentCodingAgentStatus } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
 import {
 	buildMatrixWorld,
@@ -23,7 +23,6 @@ import {
  * it is logged.
  */
 
-const skip = !hasTestDb();
 const AGENT_TOKEN = "terminal-question-token";
 /** Student A's workspace key in the fake agent: the suffix of the matrix world's token. */
 const fakeKey = (): string => world.a.agentToken.slice(AGENT_TOKEN.length + 1);
@@ -39,21 +38,18 @@ let world: MatrixWorld;
 const logs = collectingLogger("debug");
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({ users: MATRIX_MOCK_USERS });
 	agent = await startFakeAgent(AGENT_TOKEN);
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 	await agent.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	logs.lines.length = 0;
 	app = buildTestServer(
@@ -121,24 +117,21 @@ function answer(
 	});
 }
 
-test.skipIf(skip)(
-	"the owner's answer reaches the agent and clears the question",
-	async () => {
-		await ask();
-		const response = await answer(world.a.jar);
-		expect(response.statusCode).toBe(204);
-		expect(await forwarded()).toEqual([ANSWER]);
-	},
-);
+dbTest("the owner's answer reaches the agent and clears the question", async () => {
+	await ask();
+	const response = await answer(world.a.jar);
+	expect(response.statusCode).toBe(204);
+	expect(await forwarded()).toEqual([ANSWER]);
+});
 
-test.skipIf(skip)('"answer in the terminal" is forwarded too', async () => {
+dbTest('"answer in the terminal" is forwarded too', async () => {
 	await ask();
 	const response = await answer(world.a.jar, { id: QUESTION_ID, inTerminal: true });
 	expect(response.statusCode).toBe(204);
 	expect(await forwarded()).toEqual([{ id: QUESTION_ID, inTerminal: true }]);
 });
 
-test.skipIf(skip)("nobody but the owner may answer", async () => {
+dbTest("nobody but the owner may answer", async () => {
 	await ask();
 	await testDb.db
 		.insertInto("project_shares")
@@ -174,7 +167,7 @@ test.skipIf(skip)("nobody but the owner may answer", async () => {
 	expect(await forwarded()).toEqual([]);
 });
 
-test.skipIf(skip)("an anonymous caller is refused", async () => {
+dbTest("an anonymous caller is refused", async () => {
 	const response = await app.inject({
 		method: "POST",
 		url: `/workspaces/${world.a.workspaceId}/terminals/${world.a.terminalId}/question`,
@@ -184,7 +177,7 @@ test.skipIf(skip)("an anonymous caller is refused", async () => {
 	expect(await forwarded()).toEqual([]);
 });
 
-test.skipIf(skip)("a chat tab takes no terminal answer", async () => {
+dbTest("a chat tab takes no terminal answer", async () => {
 	const created = await app.inject({
 		method: "POST",
 		url: `/workspaces/${world.a.workspaceId}/terminals`,
@@ -198,7 +191,7 @@ test.skipIf(skip)("a chat tab takes no terminal answer", async () => {
 	expect(await forwarded()).toEqual([]);
 });
 
-test.skipIf(skip)("an unknown, foreign or closed terminal is a 404", async () => {
+dbTest("an unknown, foreign or closed terminal is a 404", async () => {
 	await ask();
 	const unknown = "00000000-0000-4000-8000-000000000000";
 	expect((await answer(world.a.jar, ANSWER, unknown)).statusCode).toBe(404);
@@ -213,7 +206,7 @@ test.skipIf(skip)("an unknown, foreign or closed terminal is a 404", async () =>
 	expect(await forwarded()).toEqual([]);
 });
 
-test.skipIf(skip)("another student's workspace is a 404", async () => {
+dbTest("another student's workspace is a 404", async () => {
 	await ask();
 	const response = await answer(
 		world.b.jar,
@@ -224,7 +217,7 @@ test.skipIf(skip)("another student's workspace is a 404", async () => {
 	expect(response.statusCode).toBe(404);
 });
 
-test.skipIf(skip)("a question that is gone answers 409", async () => {
+dbTest("a question that is gone answers 409", async () => {
 	// Nothing waits.
 	let response = await answer(world.a.jar);
 	expect(response.statusCode).toBe(409);
@@ -241,30 +234,27 @@ test.skipIf(skip)("a question that is gone answers 409", async () => {
 	expect((await answer(world.a.jar)).statusCode).toBe(409);
 });
 
-test.skipIf(skip)(
-	"a body off the contract is a 400 and never reaches the agent",
-	async () => {
-		await ask();
-		const bad: unknown[] = [
-			{},
-			{ id: QUESTION_ID },
-			{ id: "not a tool id!", inTerminal: true },
-			{ id: QUESTION_ID, inTerminal: false },
-			{ id: QUESTION_ID, answers: {}, inTerminal: true },
-			{ id: QUESTION_ID, answers: { q: 1 } },
-			{ id: QUESTION_ID, answers: {}, extra: "x" },
-		];
-		for (const payload of bad) {
-			expect(
-				(await answer(world.a.jar, payload)).statusCode,
-				JSON.stringify(payload),
-			).toBe(400);
-		}
-		expect(await forwarded()).toEqual([]);
-	},
-);
+dbTest("a body off the contract is a 400 and never reaches the agent", async () => {
+	await ask();
+	const bad: unknown[] = [
+		{},
+		{ id: QUESTION_ID },
+		{ id: "not a tool id!", inTerminal: true },
+		{ id: QUESTION_ID, inTerminal: false },
+		{ id: QUESTION_ID, answers: {}, inTerminal: true },
+		{ id: QUESTION_ID, answers: { q: 1 } },
+		{ id: QUESTION_ID, answers: {}, extra: "x" },
+	];
+	for (const payload of bad) {
+		expect(
+			(await answer(world.a.jar, payload)).statusCode,
+			JSON.stringify(payload),
+		).toBe(400);
+	}
+	expect(await forwarded()).toEqual([]);
+});
 
-test.skipIf(skip)("a bad answer's error quotes none of what was sent", async () => {
+dbTest("a bad answer's error quotes none of what was sent", async () => {
 	const response = await answer(world.a.jar, {
 		id: QUESTION_ID,
 		answers: { [QUESTION_TEXT]: 42 },
@@ -275,7 +265,7 @@ test.skipIf(skip)("a bad answer's error quotes none of what was sent", async () 
 	expect(response.body).not.toContain(QUESTION_TEXT);
 });
 
-test.skipIf(skip)("a stopped workspace has no agent to answer to", async () => {
+dbTest("a stopped workspace has no agent to answer to", async () => {
 	await testDb.db
 		.updateTable("workspaces")
 		.set({ state: "stopped" })
@@ -284,18 +274,15 @@ test.skipIf(skip)("a stopped workspace has no agent to answer to", async () => {
 	expect((await answer(world.a.jar)).statusCode).toBe(503);
 });
 
-test.skipIf(skip)(
-	"the question, options and answer are never logged or stored",
-	async () => {
-		await ask();
-		await answer(world.a.jar);
-		await answer(world.a.jar, { id: QUESTION_ID, answers: { [QUESTION_TEXT]: 42 } });
-		const logged = JSON.stringify(logs.lines);
-		expect(logged).not.toContain(ANSWER_TEXT);
-		expect(logged).not.toContain(QUESTION_TEXT);
+dbTest("the question, options and answer are never logged or stored", async () => {
+	await ask();
+	await answer(world.a.jar);
+	await answer(world.a.jar, { id: QUESTION_ID, answers: { [QUESTION_TEXT]: 42 } });
+	const logged = JSON.stringify(logs.lines);
+	expect(logged).not.toContain(ANSWER_TEXT);
+	expect(logged).not.toContain(QUESTION_TEXT);
 
-		const audit = await testDb.db.selectFrom("audit_events").selectAll().execute();
-		expect(JSON.stringify(audit)).not.toContain(ANSWER_TEXT);
-		expect(audit.some((row) => String(row.action).includes("question"))).toBe(false);
-	},
-);
+	const audit = await testDb.db.selectFrom("audit_events").selectAll().execute();
+	expect(JSON.stringify(audit)).not.toContain(ANSWER_TEXT);
+	expect(audit.some((row) => String(row.action).includes("question"))).toBe(false);
+});

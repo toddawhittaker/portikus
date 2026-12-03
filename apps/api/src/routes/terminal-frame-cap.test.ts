@@ -7,9 +7,9 @@ import {
 	type MockOidcProvider,
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 import { WebSocketServer } from "ws";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 
@@ -19,7 +19,6 @@ import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
  * the API buffers it (SPEC.md §24.1, §9.7).
  */
 
-const skip = !hasTestDb();
 const AGENT_TOKEN = "hostile-agent-token";
 const MIB = 1024 * 1024;
 
@@ -134,21 +133,18 @@ async function browserSocket(
 }
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
 	await startHostileAgent();
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 	await new Promise((resolve) => hostileServer.close(resolve));
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	hostileTerminals.clear();
 	app = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: hostilePort });
@@ -158,7 +154,7 @@ beforeEach(async () => {
 	};
 });
 
-test.skipIf(skip)(
+dbTest(
 	"an oversized terminal frame from the agent is not relayed and the API stays up",
 	async () => {
 		const alice = new CookieJar();

@@ -6,9 +6,9 @@ import {
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
 import { StarterProjectResponse } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
 import { settleOperation, waitForOperation } from "../testing/project-operation.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
@@ -19,7 +19,6 @@ import { folderExistsMessage } from "../workspaces/create-project.js";
  * creates the project once, opens it after that, and never overwrites.
  */
 
-const skip = !hasTestDb();
 const AGENT_TOKEN = "fake-agent-token";
 const TEMPLATE = { name: "Starter", url: "https://example.com/starter.git" };
 
@@ -32,14 +31,12 @@ let aliceId: string;
 let workspaceId: string;
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
 	agent = await startFakeAgent(AGENT_TOKEN);
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 	await agent.close();
@@ -79,7 +76,6 @@ async function makeWorkspace(
 }
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	agent.projects.clear();
 	app = buildTestServer(testDb.db, mock.issuer, {
@@ -146,7 +142,7 @@ async function starterCount(): Promise<number> {
 		.length;
 }
 
-describe.skipIf(skip)("POST /workspaces/:id/projects/starter", () => {
+dbDescribe("POST /workspaces/:id/projects/starter", () => {
 	test("creates the template project once, then the starter is used up", async () => {
 		const id = await addStarter(aliceId, { template: "Starter" });
 		const res = await useStarter(id);
@@ -272,7 +268,7 @@ describe.skipIf(skip)("POST /workspaces/:id/projects/starter", () => {
 	});
 });
 
-describe.skipIf(skip)("a starter that clones slowly", () => {
+dbDescribe("a starter that clones slowly", () => {
 	test("answers 202 at once, a repeat joins it, and it finishes as before", async () => {
 		const id = await addStarter(aliceId, {
 			repository_url: "https://example.com/slow.git",

@@ -5,9 +5,9 @@ import {
 	type MockOidcProvider,
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, vi } from "vitest";
 import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 
@@ -17,7 +17,6 @@ import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
  * agent's institutional key (§10.6), then records the tab's new agent.
  */
 
-const skip = !hasTestDb();
 const AGENT_TOKEN = "fake-agent-token";
 
 let testDb: TestDb;
@@ -28,21 +27,18 @@ let alice: CookieJar;
 let workspaceId: string;
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
 	agent = await startFakeAgent(AGENT_TOKEN);
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 	await agent.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	agent.terminals.clear();
 	app = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
@@ -92,7 +88,7 @@ function patch(terminalId: string, payload: Record<string, unknown>) {
 	});
 }
 
-test.skipIf(skip)(
+dbTest(
 	"a chat swaps to the other agent, which gets only its own key, and the row follows",
 	async () => {
 		vi.stubEnv("ANTHROPIC_API_KEY", "claude-key");
@@ -124,7 +120,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("a chat mid-reply refuses the swap and keeps its agent", async () => {
+dbTest("a chat mid-reply refuses the swap and keeps its agent", async () => {
 	const id = await create({ kind: "chat", agent: "claude" });
 	await fetch(`http://127.0.0.1:${agent.port}/__test/chats/${id}/swap`, {
 		method: "POST",
@@ -145,7 +141,7 @@ test.skipIf(skip)("a chat mid-reply refuses the swap and keeps its agent", async
 	expect(row.agent).toBe("claude");
 });
 
-test.skipIf(skip)("only an open chat tab can change agents", async () => {
+dbTest("only an open chat tab can change agents", async () => {
 	const shell = await create({});
 	expect((await patch(shell, { agent: "codex" })).statusCode).toBe(404);
 	const cli = await create({ agent: "claude" });
@@ -154,7 +150,7 @@ test.skipIf(skip)("only an open chat tab can change agents", async () => {
 	expect((await patch(shell, { agent: "gemini" })).statusCode).toBe(400);
 });
 
-test.skipIf(skip)("a stopped workspace cannot swap a chat's agent", async () => {
+dbTest("a stopped workspace cannot swap a chat's agent", async () => {
 	const id = await create({ kind: "chat", agent: "claude" });
 	await testDb.db
 		.updateTable("workspaces")
@@ -180,7 +176,7 @@ function switchCalls(id: string): number {
 	).length;
 }
 
-test.skipIf(skip)("two swaps at once reach the chat only once", async () => {
+dbTest("two swaps at once reach the chat only once", async () => {
 	const id = await create({ kind: "chat", agent: "claude" });
 	await swapNext(id, { delayMs: 300 });
 	const answers = await Promise.all([
@@ -197,7 +193,7 @@ test.skipIf(skip)("two swaps at once reach the chat only once", async () => {
 	expect(row.agent).toBe("codex");
 });
 
-test.skipIf(skip)(
+dbTest(
 	"a chat whose host already runs the asked-for agent keeps it, and the row follows",
 	async () => {
 		const id = await create({ kind: "chat", agent: "claude" });
@@ -208,19 +204,16 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
-	"a chat that did not answer in time is not reported as busy",
-	async () => {
-		const id = await create({ kind: "chat", agent: "claude" });
-		await swapNext(id, { refuse: "CHAT_SWITCH_TIMEOUT" });
-		const answer = await patch(id, { agent: "codex" });
-		expect(answer.statusCode).toBe(503);
-		expect(answer.json().code).toBe("AGENT_UNAVAILABLE");
-		const row = await testDb.db
-			.selectFrom("terminals")
-			.select("agent")
-			.where("id", "=", id)
-			.executeTakeFirstOrThrow();
-		expect(row.agent).toBe("claude");
-	},
-);
+dbTest("a chat that did not answer in time is not reported as busy", async () => {
+	const id = await create({ kind: "chat", agent: "claude" });
+	await swapNext(id, { refuse: "CHAT_SWITCH_TIMEOUT" });
+	const answer = await patch(id, { agent: "codex" });
+	expect(answer.statusCode).toBe(503);
+	expect(answer.json().code).toBe("AGENT_UNAVAILABLE");
+	const row = await testDb.db
+		.selectFrom("terminals")
+		.select("agent")
+		.where("id", "=", id)
+		.executeTakeFirstOrThrow();
+	expect(row.agent).toBe("claude");
+});

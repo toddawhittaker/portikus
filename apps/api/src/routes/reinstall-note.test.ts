@@ -5,15 +5,14 @@ import {
 	type MockOidcProvider,
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 
 /** The student's reinstall note, passed through to the agent (SPEC.md §22.3, ADR 0042). */
 
-const skip = !hasTestDb();
 const AGENT_TOKEN = "reinstall-note-token";
 
 let testDb: TestDb;
@@ -26,21 +25,18 @@ let carol: CookieJar;
 let workspaceId: string;
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
 	agent = await startFakeAgent(AGENT_TOKEN);
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 	await agent.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	app = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
 	await app.listen({ port: 0, host: "127.0.0.1" });
@@ -90,7 +86,7 @@ function getNote(jar: CookieJar) {
 	});
 }
 
-test.skipIf(skip)("the owner gets the agent's note", async () => {
+dbTest("the owner gets the agent's note", async () => {
 	await markRunning();
 	await seed(["python3-venv", "htop"]);
 	const response = await getNote(alice);
@@ -98,30 +94,27 @@ test.skipIf(skip)("the owner gets the agent's note", async () => {
 	expect(response.json()).toEqual({ packages: ["python3-venv", "htop"] });
 });
 
-test.skipIf(skip)("another student and an administrator get 404", async () => {
+dbTest("another student and an administrator get 404", async () => {
 	await markRunning();
 	await seed(["htop"]);
 	expect((await getNote(bob)).statusCode).toBe(404);
 	expect((await getNote(carol)).statusCode).toBe(404);
 });
 
-test.skipIf(skip)("a stopped workspace has no agent to ask", async () => {
+dbTest("a stopped workspace has no agent to ask", async () => {
 	const response = await getNote(alice);
 	expect(response.statusCode).toBe(409);
 });
 
-test.skipIf(skip)(
-	"a name that is not a package name is refused, not shown",
-	async () => {
-		await markRunning();
-		await seed(["htop", "$(id)"]);
-		const response = await getNote(alice);
-		expect(response.statusCode).toBe(503);
-		expect(response.body).not.toContain("$(id)");
-	},
-);
+dbTest("a name that is not a package name is refused, not shown", async () => {
+	await markRunning();
+	await seed(["htop", "$(id)"]);
+	const response = await getNote(alice);
+	expect(response.statusCode).toBe(503);
+	expect(response.body).not.toContain("$(id)");
+});
 
-test.skipIf(skip)("dismiss is passed to the agent", async () => {
+dbTest("dismiss is passed to the agent", async () => {
 	await markRunning();
 	await seed(["htop"]);
 	const response = await app.inject({
@@ -133,7 +126,7 @@ test.skipIf(skip)("dismiss is passed to the agent", async () => {
 	expect((await getNote(alice)).json()).toEqual({ packages: [] });
 });
 
-test.skipIf(skip)("dismiss by anyone else is a 404 and leaves the note", async () => {
+dbTest("dismiss by anyone else is a 404 and leaves the note", async () => {
 	await markRunning();
 	await seed(["htop"]);
 	const response = await app.inject({

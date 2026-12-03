@@ -8,9 +8,9 @@ import {
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
 import type { WorkspaceState } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, vi } from "vitest";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 import { MAX_WORKSPACE_SOCKETS_PER_USER } from "./ws.js";
 
@@ -27,7 +27,6 @@ vi.mock("../workspaces/workspace-view.js", async (importOriginal) => {
 	};
 });
 
-const skip = !hasTestDb();
 let testDb: TestDb;
 let mock: MockOidcProvider;
 let app: FastifyInstance;
@@ -58,7 +57,6 @@ async function countConnections(): Promise<number> {
 }
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({
 		redirectUris: [`${PUBLIC_URL}/auth/callback`],
@@ -66,13 +64,11 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	app = buildTestServer(testDb.db, mock.issuer);
 	await app.listen({ port: 0, host: "127.0.0.1" });
@@ -90,29 +86,26 @@ beforeEach(async () => {
 	};
 });
 
-test.skipIf(skip)(
-	"the owner receives a workspace message and is counted present",
-	async () => {
-		const socket = await openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL);
-		const message = (await socket.next()) as Record<string, unknown>;
+dbTest("the owner receives a workspace message and is counted present", async () => {
+	const socket = await openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL);
+	const message = (await socket.next()) as Record<string, unknown>;
 
-		expect(message.type).toBe("workspace");
-		expect((message.workspace as { id: string }).id).toBe(workspaceId);
-		expect(await countConnections()).toBe(1);
+	expect(message.type).toBe("workspace");
+	expect((message.workspace as { id: string }).id).toBe(workspaceId);
+	expect(await countConnections()).toBe(1);
 
-		const row = await testDb.db
-			.selectFrom("workspaces")
-			.selectAll()
-			.where("id", "=", workspaceId)
-			.executeTakeFirstOrThrow();
-		expect(row.desired_state).toBe("running");
-		expect(row.last_active_connection_at).not.toBeNull();
+	const row = await testDb.db
+		.selectFrom("workspaces")
+		.selectAll()
+		.where("id", "=", workspaceId)
+		.executeTakeFirstOrThrow();
+	expect(row.desired_state).toBe("running");
+	expect(row.last_active_connection_at).not.toBeNull();
 
-		await socket.close();
-	},
-);
+	await socket.close();
+});
 
-test.skipIf(skip)("a heartbeat refreshes last_seen_at", async () => {
+dbTest("a heartbeat refreshes last_seen_at", async () => {
 	const socket = await openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL);
 	await socket.next();
 
@@ -135,7 +128,7 @@ test.skipIf(skip)("a heartbeat refreshes last_seen_at", async () => {
 	await socket.close();
 });
 
-test.skipIf(skip)("a malformed frame is ignored", async () => {
+dbTest("a malformed frame is ignored", async () => {
 	const socket = await openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL);
 	await socket.next();
 
@@ -146,7 +139,7 @@ test.skipIf(skip)("a malformed frame is ignored", async () => {
 	await socket.close();
 });
 
-test.skipIf(skip)("a revoked session closes the socket with 4401", async () => {
+dbTest("a revoked session closes the socket with 4401", async () => {
 	const socket = await openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL);
 	await socket.next();
 
@@ -157,7 +150,7 @@ test.skipIf(skip)("a revoked session closes the socket with 4401", async () => {
 	expect(await closed).toBe(4401);
 });
 
-test.skipIf(skip)("closing the socket removes the connection row", async () => {
+dbTest("closing the socket removes the connection row", async () => {
 	const socket = await openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL);
 	await socket.next();
 	expect(await countConnections()).toBe(1);
@@ -167,7 +160,7 @@ test.skipIf(skip)("closing the socket removes the connection row", async () => {
 	expect(await countConnections()).toBe(0);
 });
 
-test.skipIf(skip)("another student cannot open the socket", async () => {
+dbTest("another student cannot open the socket", async () => {
 	const bob = new CookieJar();
 	await loginAs(app, "bob", bob);
 
@@ -177,14 +170,14 @@ test.skipIf(skip)("another student cannot open the socket", async () => {
 	expect(await countConnections()).toBe(0);
 });
 
-test.skipIf(skip)("an unauthenticated upgrade is refused", async () => {
+dbTest("an unauthenticated upgrade is refused", async () => {
 	await expect(
 		openWorkspaceSocket(app, workspaceId, new CookieJar(), PUBLIC_URL),
 	).rejects.toMatchObject({ status: 401 });
 	expect(await countConnections()).toBe(0);
 });
 
-test.skipIf(skip)("an upgrade from another origin is refused", async () => {
+dbTest("an upgrade from another origin is refused", async () => {
 	await expect(
 		openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL, {
 			origin: "https://evil.example.com",
@@ -193,7 +186,7 @@ test.skipIf(skip)("an upgrade from another origin is refused", async () => {
 	expect(await countConnections()).toBe(0);
 });
 
-test.skipIf(skip)("a state change is broadcast to open sockets", async () => {
+dbTest("a state change is broadcast to open sockets", async () => {
 	const socket = await openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL);
 	await socket.next();
 
@@ -210,7 +203,7 @@ test.skipIf(skip)("a state change is broadcast to open sockets", async () => {
 	await socket.close();
 });
 
-test.skipIf(skip)("archiving and unarchiving reach an open socket", async () => {
+dbTest("archiving and unarchiving reach an open socket", async () => {
 	const socket = await openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL);
 	await socket.next();
 
@@ -229,7 +222,7 @@ test.skipIf(skip)("archiving and unarchiving reach an open socket", async () => 
 	await socket.close();
 });
 
-test.skipIf(skip)("shutting the server down closes sockets with 1001", async () => {
+dbTest("shutting the server down closes sockets with 1001", async () => {
 	const socket = await openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL);
 	await socket.next();
 
@@ -238,7 +231,7 @@ test.skipIf(skip)("shutting the server down closes sockets with 1001", async () 
 	expect(await closed).toBe(1001);
 });
 
-test.skipIf(skip)(
+dbTest(
 	"deleting the session closes an idle socket with 4401 within a second",
 	async () => {
 		const socket = await openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL);
@@ -254,7 +247,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("a workspace refuses more than sixteen connections", async () => {
+dbTest("a workspace refuses more than sixteen connections", async () => {
 	const open: Array<Awaited<ReturnType<typeof openWorkspaceSocket>>> = [];
 	try {
 		for (let i = 0; i < 16; i += 1) {
@@ -274,7 +267,7 @@ test.skipIf(skip)("a workspace refuses more than sixteen connections", async () 
 	}
 });
 
-test.skipIf(skip)(
+dbTest(
 	"an administrator's socket on a student's workspace is not presence",
 	async () => {
 		const carol = new CookieJar();
@@ -298,7 +291,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("an administrator is capped at sixteen sockets too", async () => {
+dbTest("an administrator is capped at sixteen sockets too", async () => {
 	const carol = new CookieJar();
 	await loginAs(app, "carol", carol);
 	const open: OpenSocket[] = [];
@@ -325,7 +318,7 @@ test.skipIf(skip)("an administrator is capped at sixteen sockets too", async () 
 	}
 });
 
-test.skipIf(skip)(
+dbTest(
 	"an administrator socket whose first read throws still releases its slot",
 	async () => {
 		const carol = new CookieJar();
@@ -347,7 +340,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"a user at the event socket cap across workspaces is refused with 4429, and closing frees a slot (SPEC.md 24.13)",
 	async () => {
 		const carol = new CookieJar();
@@ -408,27 +401,21 @@ async function desiredState(): Promise<string> {
 	return row.desired_state;
 }
 
-test.skipIf(skip)(
-	"a reconnect right after archive does not undo the stop",
-	async () => {
-		await archive("running");
-		const socket = await openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL);
-		await socket.next();
-		expect(await desiredState()).toBe("stopped");
-		await socket.close();
-	},
-);
+dbTest("a reconnect right after archive does not undo the stop", async () => {
+	await archive("running");
+	const socket = await openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL);
+	await socket.next();
+	expect(await desiredState()).toBe("stopped");
+	await socket.close();
+});
 
-test.skipIf(skip)(
-	"opening a stopped archived workspace does not start it",
-	async () => {
-		await archive("stopped");
-		const socket = await openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL);
-		await socket.next();
-		expect(await desiredState()).toBe("stopped");
-		await socket.close();
-	},
-);
+dbTest("opening a stopped archived workspace does not start it", async () => {
+	await archive("stopped");
+	const socket = await openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL);
+	await socket.next();
+	expect(await desiredState()).toBe("stopped");
+	await socket.close();
+});
 
 // --- Activity and the resource guard fields (ADR 0032) ---
 
@@ -443,7 +430,7 @@ async function activityRow(): Promise<{
 		.executeTakeFirstOrThrow();
 }
 
-test.skipIf(skip)(
+dbTest(
 	"the owner's activity message records activity and answers Still working",
 	async () => {
 		const idleStopAt = new Date(Date.now() + 5 * 60_000).toISOString();
@@ -480,7 +467,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("a heartbeat is not activity", async () => {
+dbTest("a heartbeat is not activity", async () => {
 	const socket = await openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL);
 	await socket.next();
 	socket.ws.send(JSON.stringify({ type: "heartbeat" }));
@@ -489,7 +476,7 @@ test.skipIf(skip)("a heartbeat is not activity", async () => {
 	await socket.close();
 });
 
-test.skipIf(skip)(
+dbTest(
 	"an administrator's activity message is not the student's activity",
 	async () => {
 		const idleStopAt = new Date(Date.now() + 5 * 60_000).toISOString();
@@ -514,7 +501,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"throttle and idle-stop changes reach an open socket",
 	async () => {
 		const socket = await openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL);

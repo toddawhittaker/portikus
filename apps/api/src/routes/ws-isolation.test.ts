@@ -6,9 +6,9 @@ import {
 	openWorkspaceSocket,
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, vi } from "vitest";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 import { PING_INTERVAL_MS } from "../ws-keepalive.js";
 
@@ -18,7 +18,6 @@ import { PING_INTERVAL_MS } from "../ws-keepalive.js";
  * the server must not leak watchers or rows when sockets go away.
  */
 
-const skip = !hasTestDb();
 let testDb: TestDb;
 let mock: MockOidcProvider;
 let app: FastifyInstance;
@@ -39,19 +38,16 @@ async function sessionFor(
 }
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({});
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	app = buildTestServer(testDb.db, mock.issuer);
 	await app.listen({ port: 0, host: "127.0.0.1" });
@@ -60,24 +56,21 @@ beforeEach(async () => {
 	};
 });
 
-test.skipIf(skip)(
-	"an upgrade to a workspace id that is not a uuid is 400",
-	async () => {
-		const { jar } = await sessionFor("alice");
-		await expect(
-			openWorkspaceSocket(app, "not-a-uuid", jar, PUBLIC_URL),
-		).rejects.toMatchObject({ status: 400 });
-	},
-);
+dbTest("an upgrade to a workspace id that is not a uuid is 400", async () => {
+	const { jar } = await sessionFor("alice");
+	await expect(
+		openWorkspaceSocket(app, "not-a-uuid", jar, PUBLIC_URL),
+	).rejects.toMatchObject({ status: 400 });
+});
 
-test.skipIf(skip)("an upgrade with no Origin header at all is refused", async () => {
+dbTest("an upgrade with no Origin header at all is refused", async () => {
 	const { jar, workspaceId } = await sessionFor("alice");
 	await expect(
 		openWorkspaceSocket(app, workspaceId, jar, PUBLIC_URL, { origin: "" }),
 	).rejects.toMatchObject({ status: 403 });
 });
 
-test.skipIf(skip)(
+dbTest(
 	"a valid session with the wrong Origin cannot upgrade to its own workspace",
 	async () => {
 		const { jar, workspaceId } = await sessionFor("alice");
@@ -94,7 +87,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"two students on two workspaces only ever see their own broadcasts",
 	async () => {
 		const alice = await sessionFor("alice");
@@ -142,7 +135,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"a revoked session closes the socket and removes its connection row",
 	async () => {
 		const { jar, workspaceId } = await sessionFor("alice");
@@ -174,7 +167,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"a socket survives malformed and unknown messages but still heartbeats",
 	async () => {
 		const { jar, workspaceId } = await sessionFor("alice");
@@ -231,49 +224,46 @@ async function joinedWatcher(ws: { send: (data: string) => void }): Promise<void
 	await expect.poll(latest).toBeGreaterThan(before);
 }
 
-test.skipIf(skip)(
-	"two sockets share one watcher and closing the last one clears it",
-	async () => {
-		const { jar, workspaceId } = await sessionFor("alice");
+dbTest("two sockets share one watcher and closing the last one clears it", async () => {
+	const { jar, workspaceId } = await sessionFor("alice");
 
-		const started = vi.spyOn(globalThis, "setInterval");
-		const cleared = vi.spyOn(globalThis, "clearInterval");
-		try {
-			const first = await openWorkspaceSocket(app, workspaceId, jar, PUBLIC_URL);
-			await first.next();
-			const second = await openWorkspaceSocket(app, workspaceId, jar, PUBLIC_URL);
-			await second.next();
-			await joinedWatcher(second.ws);
+	const started = vi.spyOn(globalThis, "setInterval");
+	const cleared = vi.spyOn(globalThis, "clearInterval");
+	try {
+		const first = await openWorkspaceSocket(app, workspaceId, jar, PUBLIC_URL);
+		await first.next();
+		const second = await openWorkspaceSocket(app, workspaceId, jar, PUBLIC_URL);
+		await second.next();
+		await joinedWatcher(second.ws);
 
-			// Each socket also has its own keep-alive ping timer; only the watcher is shared.
-			const watcherCalls = started.mock.calls
-				.map((call, index) => ({ delay: call[1], index }))
-				.filter((call) => call.delay !== PING_INTERVAL_MS);
-			expect(watcherCalls).toHaveLength(1);
-			const handle = started.mock.results[watcherCalls[0]?.index ?? -1]?.value;
+		// Each socket also has its own keep-alive ping timer; only the watcher is shared.
+		const watcherCalls = started.mock.calls
+			.map((call, index) => ({ delay: call[1], index }))
+			.filter((call) => call.delay !== PING_INTERVAL_MS);
+		expect(watcherCalls).toHaveLength(1);
+		const handle = started.mock.results[watcherCalls[0]?.index ?? -1]?.value;
 
-			await first.close();
-			await new Promise((resolve) => setTimeout(resolve, 200));
-			// One socket is still open, so the shared watcher must keep polling.
-			expect(cleared).not.toHaveBeenCalledWith(handle);
+		await first.close();
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		// One socket is still open, so the shared watcher must keep polling.
+		expect(cleared).not.toHaveBeenCalledWith(handle);
 
-			await second.close();
-			await new Promise((resolve) => setTimeout(resolve, 300));
-			expect(cleared).toHaveBeenCalledWith(handle);
+		await second.close();
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		expect(cleared).toHaveBeenCalledWith(handle);
 
-			const rows = await testDb.db
-				.selectFrom("workspace_connections")
-				.selectAll()
-				.execute();
-			expect(rows).toHaveLength(0);
-		} finally {
-			started.mockRestore();
-			cleared.mockRestore();
-		}
-	},
-);
+		const rows = await testDb.db
+			.selectFrom("workspace_connections")
+			.selectAll()
+			.execute();
+		expect(rows).toHaveLength(0);
+	} finally {
+		started.mockRestore();
+		cleared.mockRestore();
+	}
+});
 
-test.skipIf(skip)("the server shuts down promptly with a socket open", async () => {
+dbTest("the server shuts down promptly with a socket open", async () => {
 	const { jar, workspaceId } = await sessionFor("alice");
 	const socket = await openWorkspaceSocket(app, workspaceId, jar, PUBLIC_URL);
 	await socket.next();

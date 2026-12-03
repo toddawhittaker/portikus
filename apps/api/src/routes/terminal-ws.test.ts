@@ -11,7 +11,7 @@ import {
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
 import { CloseCode, MAX_TERMINAL_SOCKETS_PER_USER } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbTest, hasTestDb, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import WebSocketClient from "ws";
@@ -211,7 +211,7 @@ beforeEach(async () => {
 	};
 });
 
-test.skipIf(skip)("frames are forwarded in both directions unchanged", async () => {
+dbTest("frames are forwarded in both directions unchanged", async () => {
 	const socket = await openTerminal(workspaceId, terminalId, alice);
 
 	// The agent's greeting proves the query string reached it as a text frame.
@@ -231,27 +231,24 @@ test.skipIf(skip)("frames are forwarded in both directions unchanged", async () 
 	await socket.close();
 });
 
-test.skipIf(skip)(
-	"an attached terminal is present and its row goes on close",
-	async () => {
-		const socket = await openTerminal(workspaceId, terminalId, alice);
-		await socket.next();
-		expect(await countConnections()).toBe(1);
+dbTest("an attached terminal is present and its row goes on close", async () => {
+	const socket = await openTerminal(workspaceId, terminalId, alice);
+	await socket.next();
+	expect(await countConnections()).toBe(1);
 
-		const workspace = await testDb.db
-			.selectFrom("workspaces")
-			.selectAll()
-			.where("id", "=", workspaceId)
-			.executeTakeFirstOrThrow();
-		expect(workspace.desired_state).toBe("running");
+	const workspace = await testDb.db
+		.selectFrom("workspaces")
+		.selectAll()
+		.where("id", "=", workspaceId)
+		.executeTakeFirstOrThrow();
+	expect(workspace.desired_state).toBe("running");
 
-		await socket.close();
-		await new Promise((resolve) => setTimeout(resolve, 300));
-		expect(await countConnections()).toBe(0);
-	},
-);
+	await socket.close();
+	await new Promise((resolve) => setTimeout(resolve, 300));
+	expect(await countConnections()).toBe(0);
+});
 
-test.skipIf(skip)("the agent socket closes when the browser does", async () => {
+dbTest("the agent socket closes when the browser does", async () => {
 	const socket = await openTerminal(workspaceId, terminalId, alice);
 	await socket.next();
 	expect(agent.openAttachments).toBe(1);
@@ -261,7 +258,7 @@ test.skipIf(skip)("the agent socket closes when the browser does", async () => {
 	expect(agent.openAttachments).toBe(0);
 });
 
-test.skipIf(skip)("another student cannot attach", async () => {
+dbTest("another student cannot attach", async () => {
 	const bob = new CookieJar();
 	await loginAs(app, "bob", bob);
 	await expect(openTerminal(workspaceId, terminalId, bob)).rejects.toMatchObject({
@@ -270,7 +267,7 @@ test.skipIf(skip)("another student cannot attach", async () => {
 	expect(await countConnections()).toBe(0);
 });
 
-test.skipIf(skip)("an unauthenticated or cross-origin upgrade is refused", async () => {
+dbTest("an unauthenticated or cross-origin upgrade is refused", async () => {
 	await expect(
 		openTerminal(workspaceId, terminalId, new CookieJar()),
 	).rejects.toMatchObject({ status: 401 });
@@ -281,23 +278,20 @@ test.skipIf(skip)("an unauthenticated or cross-origin upgrade is refused", async
 	).rejects.toMatchObject({ status: 403 });
 });
 
-test.skipIf(skip)(
-	"the terminal socket refuses a chat tab, even the owner's",
-	async () => {
-		const chat = await app.inject({
-			method: "POST",
-			url: `/workspaces/${workspaceId}/terminals`,
-			headers: csrfHeaders(alice, PUBLIC_URL),
-			payload: { kind: "chat", agent: "claude" },
-		});
-		expect(chat.statusCode).toBe(201);
-		await expect(
-			openTerminal(workspaceId, chat.json().id, alice),
-		).rejects.toMatchObject({ status: 404 });
-	},
-);
+dbTest("the terminal socket refuses a chat tab, even the owner's", async () => {
+	const chat = await app.inject({
+		method: "POST",
+		url: `/workspaces/${workspaceId}/terminals`,
+		headers: csrfHeaders(alice, PUBLIC_URL),
+		payload: { kind: "chat", agent: "claude" },
+	});
+	expect(chat.statusCode).toBe(201);
+	await expect(openTerminal(workspaceId, chat.json().id, alice)).rejects.toMatchObject({
+		status: 404,
+	});
+});
 
-test.skipIf(skip)("attaching to an ended terminal is refused", async () => {
+dbTest("attaching to an ended terminal is refused", async () => {
 	await app.inject({
 		method: "DELETE",
 		url: `/workspaces/${workspaceId}/terminals/${terminalId}`,
@@ -308,23 +302,20 @@ test.skipIf(skip)("attaching to an ended terminal is refused", async () => {
 	});
 });
 
-test.skipIf(skip)(
-	"the browser socket closes with 1011 when the agent is down",
-	async () => {
-		await testDb.db
-			.updateTable("workspaces")
-			.set({ agent_address: "127.0.0.127", updated_at: new Date().toISOString() })
-			.where("id", "=", workspaceId)
-			.execute();
+dbTest("the browser socket closes with 1011 when the agent is down", async () => {
+	await testDb.db
+		.updateTable("workspaces")
+		.set({ agent_address: "127.0.0.127", updated_at: new Date().toISOString() })
+		.where("id", "=", workspaceId)
+		.execute();
 
-		const socket = await openTerminal(workspaceId, terminalId, alice);
-		expect(await socket.closed).toBe(1011);
-		await new Promise((resolve) => setTimeout(resolve, 300));
-		expect(await countConnections()).toBe(0);
-	},
-);
+	const socket = await openTerminal(workspaceId, terminalId, alice);
+	expect(await socket.closed).toBe(1011);
+	await new Promise((resolve) => setTimeout(resolve, 300));
+	expect(await countConnections()).toBe(0);
+});
 
-test.skipIf(skip)("a revoked session closes the attachment with 4401", async () => {
+dbTest("a revoked session closes the attachment with 4401", async () => {
 	// Only intervals are faked, so the sockets and the database keep real IO.
 	vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setInterval"] });
 	try {
@@ -348,7 +339,7 @@ test.skipIf(skip)("a revoked session closes the attachment with 4401", async () 
 	}
 });
 
-test.skipIf(skip)(
+dbTest(
 	"a provider-given elevated session past its limit closes the attachment (SPEC.md section 24.13)",
 	async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setInterval"] });
@@ -385,7 +376,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("a revoked session is caught on the next input frame", async () => {
+dbTest("a revoked session is caught on the next input frame", async () => {
 	// The interval is faked and never advanced, so only the per-frame check
 	// can close this socket (SPEC.md section 5.3).
 	vi.useFakeTimers({ shouldAdvanceTime: false, toFake: ["setInterval"] });
@@ -423,7 +414,7 @@ function clientTextFrame(text: string): Buffer {
 	return Buffer.concat([Buffer.from([0x81, 0x80 | payload.length]), mask, masked]);
 }
 
-test.skipIf(skip)(
+dbTest(
 	"a revoked client that ignores the close frame cannot type into the terminal",
 	async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setInterval"] });
@@ -478,51 +469,45 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
-	"an administrator cannot attach to a student's terminal",
-	async () => {
-		const carol = new CookieJar();
-		await loginAs(app, "carol", carol);
-		await expect(openTerminal(workspaceId, terminalId, carol)).rejects.toMatchObject({
-			status: 404,
+dbTest("an administrator cannot attach to a student's terminal", async () => {
+	const carol = new CookieJar();
+	await loginAs(app, "carol", carol);
+	await expect(openTerminal(workspaceId, terminalId, carol)).rejects.toMatchObject({
+		status: 404,
+	});
+	expect(await countConnections()).toBe(0);
+});
+
+dbTest("a browser that closes during the upgrade leaves nothing behind", async () => {
+	const address = app.server.address() as AddressInfo;
+	const path = `/workspaces/${workspaceId}/terminals/${terminalId}/ws`;
+
+	// Close the moment the upgrade completes, which lands inside the
+	// handler's presence writes.
+	for (let i = 0; i < 5; i += 1) {
+		await new Promise<void>((resolve) => {
+			const ws = new WebSocket(`ws://127.0.0.1:${address.port}${path}`, {
+				headers: {
+					origin: new URL(PUBLIC_URL).origin,
+					cookie: alice.cookieHeader(),
+				},
+			} as unknown as string[]);
+			ws.addEventListener("open", () => ws.close(), { once: true });
+			ws.addEventListener("close", () => resolve(), { once: true });
+			ws.addEventListener("error", () => resolve(), { once: true });
 		});
-		expect(await countConnections()).toBe(0);
-	},
-);
+	}
 
-test.skipIf(skip)(
-	"a browser that closes during the upgrade leaves nothing behind",
-	async () => {
-		const address = app.server.address() as AddressInfo;
-		const path = `/workspaces/${workspaceId}/terminals/${terminalId}/ws`;
+	await expect.poll(async () => await countConnections(), { timeout: 5000 }).toBe(0);
+	await expect.poll(() => agent.openAttachments, { timeout: 5000 }).toBe(0);
 
-		// Close the moment the upgrade completes, which lands inside the
-		// handler's presence writes.
-		for (let i = 0; i < 5; i += 1) {
-			await new Promise<void>((resolve) => {
-				const ws = new WebSocket(`ws://127.0.0.1:${address.port}${path}`, {
-					headers: {
-						origin: new URL(PUBLIC_URL).origin,
-						cookie: alice.cookieHeader(),
-					},
-				} as unknown as string[]);
-				ws.addEventListener("open", () => ws.close(), { once: true });
-				ws.addEventListener("close", () => resolve(), { once: true });
-				ws.addEventListener("error", () => resolve(), { once: true });
-			});
-		}
+	// Shutdown must not hang on work the dropped sockets left running.
+	await app.close();
+	app = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
+	await app.listen({ port: 0, host: "127.0.0.1" });
+});
 
-		await expect.poll(async () => await countConnections(), { timeout: 5000 }).toBe(0);
-		await expect.poll(() => agent.openAttachments, { timeout: 5000 }).toBe(0);
-
-		// Shutdown must not hang on work the dropped sockets left running.
-		await app.close();
-		app = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
-		await app.listen({ port: 0, host: "127.0.0.1" });
-	},
-);
-
-test.skipIf(skip)(
+dbTest(
 	"too much input before the agent answers is refused",
 	async () => {
 		// An agent that takes a moment to accept the upgrade, so the browser can
@@ -613,7 +598,7 @@ test("a stop after the terminal was made explains it; an older one does not", ()
 	expect(terminalGoneReason(null, created)).toBeNull();
 });
 
-test.skipIf(skip)(
+dbTest(
 	"a terminal lost to an out-of-memory restart is explained to the browser",
 	async () => {
 		await stageTerminalsExit("oom-kill", { terminalId });
@@ -633,25 +618,22 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
-	"a restart older than the terminal gives the plain frame",
-	async () => {
-		await stageTerminalsExit("oom-kill", {
-			terminalId,
-			at: "2000-01-01T00:00:00.000Z",
+dbTest("a restart older than the terminal gives the plain frame", async () => {
+	await stageTerminalsExit("oom-kill", {
+		terminalId,
+		at: "2000-01-01T00:00:00.000Z",
+	});
+	try {
+		const socket = await openTerminal(workspaceId, terminalId, alice);
+		expect(JSON.parse(await socket.next())).toEqual({
+			type: "error",
+			code: "TERMINAL_NOT_FOUND",
 		});
-		try {
-			const socket = await openTerminal(workspaceId, terminalId, alice);
-			expect(JSON.parse(await socket.next())).toEqual({
-				type: "error",
-				code: "TERMINAL_NOT_FOUND",
-			});
-			expect(await socket.closed).toBe(1008);
-		} finally {
-			await stageTerminalsExit(null);
-		}
-	},
-);
+		expect(await socket.closed).toBe(1008);
+	} finally {
+		await stageTerminalsExit(null);
+	}
+});
 
 async function agentPost(path: string, body: unknown): Promise<void> {
 	const response = await fetch(`http://127.0.0.1:${agent.port}${path}`, {
@@ -662,7 +644,7 @@ async function agentPost(path: string, body: unknown): Promise<void> {
 	expect(response.ok).toBe(true);
 }
 
-test.skipIf(skip)(
+dbTest(
 	"a flood of session-gone frames from the agent costs one record lookup",
 	async () => {
 		const socket = await openTerminal(workspaceId, terminalId, alice);
@@ -684,31 +666,28 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
-	"an exit followed shortly by an out-of-memory record is explained",
-	async () => {
-		const socket = await openTerminal(workspaceId, terminalId, alice);
-		await socket.next();
-		try {
-			await agentPost("/__test/terminals-exit", {
-				result: "oom-kill",
-				terminalIds: [terminalId],
-				live: true,
-				recordDelayMs: 600,
-			});
-			expect(JSON.parse(await socket.next())).toMatchObject({
-				type: "error",
-				code: "TERMINAL_NOT_FOUND",
-				reason: "out_of_memory",
-			});
-		} finally {
-			await socket.close();
-			await stageTerminalsExit(null);
-		}
-	},
-);
+dbTest("an exit followed shortly by an out-of-memory record is explained", async () => {
+	const socket = await openTerminal(workspaceId, terminalId, alice);
+	await socket.next();
+	try {
+		await agentPost("/__test/terminals-exit", {
+			result: "oom-kill",
+			terminalIds: [terminalId],
+			live: true,
+			recordDelayMs: 600,
+		});
+		expect(JSON.parse(await socket.next())).toMatchObject({
+			type: "error",
+			code: "TERMINAL_NOT_FOUND",
+			reason: "out_of_memory",
+		});
+	} finally {
+		await socket.close();
+		await stageTerminalsExit(null);
+	}
+});
 
-test.skipIf(skip)("an ordinary exit closes at once with no record lookup", async () => {
+dbTest("an ordinary exit closes at once with no record lookup", async () => {
 	const socket = await openTerminal(workspaceId, terminalId, alice);
 	await socket.next();
 	const before = agent.lastExitHits;
@@ -722,37 +701,31 @@ test.skipIf(skip)("an ordinary exit closes at once with no record lookup", async
 	await socket.close();
 });
 
-test.skipIf(skip)(
-	"an exit from an older agent, with no serverGone, is ordinary",
-	async () => {
-		const socket = await openTerminal(workspaceId, terminalId, alice);
-		await socket.next();
-		const before = agent.lastExitHits;
-		const started = Date.now();
-		await agentPost(`/__test/terminals/${terminalId}/frames`, {
-			frames: [JSON.stringify({ type: "exit" })],
-		});
-		expect(JSON.parse(await socket.next())).toEqual({ type: "exit" });
-		expect(Date.now() - started).toBeLessThan(500);
-		expect(agent.lastExitHits).toBe(before);
-		await socket.close();
-	},
-);
+dbTest("an exit from an older agent, with no serverGone, is ordinary", async () => {
+	const socket = await openTerminal(workspaceId, terminalId, alice);
+	await socket.next();
+	const before = agent.lastExitHits;
+	const started = Date.now();
+	await agentPost(`/__test/terminals/${terminalId}/frames`, {
+		frames: [JSON.stringify({ type: "exit" })],
+	});
+	expect(JSON.parse(await socket.next())).toEqual({ type: "exit" });
+	expect(Date.now() - started).toBeLessThan(500);
+	expect(agent.lastExitHits).toBe(before);
+	await socket.close();
+});
 
-test.skipIf(skip)(
-	"a server-gone exit with no newer record stays a plain exit",
-	async () => {
-		const socket = await openTerminal(workspaceId, terminalId, alice);
-		await socket.next();
-		const before = agent.lastExitHits;
-		await agentPost(`/__test/terminals/${terminalId}/frames`, {
-			frames: [JSON.stringify({ type: "exit", serverGone: true })],
-		});
-		expect(JSON.parse(await socket.next())).toEqual({ type: "exit" });
-		expect(agent.lastExitHits - before).toBeGreaterThan(1);
-		await socket.close();
-	},
-);
+dbTest("a server-gone exit with no newer record stays a plain exit", async () => {
+	const socket = await openTerminal(workspaceId, terminalId, alice);
+	await socket.next();
+	const before = agent.lastExitHits;
+	await agentPost(`/__test/terminals/${terminalId}/frames`, {
+		frames: [JSON.stringify({ type: "exit", serverGone: true })],
+	});
+	expect(JSON.parse(await socket.next())).toEqual({ type: "exit" });
+	expect(agent.lastExitHits - before).toBeGreaterThan(1);
+	await socket.close();
+});
 
 async function ownerOf(id: string): Promise<string> {
 	const row = await testDb.db
@@ -776,7 +749,7 @@ async function withSlotsFull(userId: string, body: () => Promise<void>): Promise
 	}
 }
 
-test.skipIf(skip)(
+dbTest(
 	"a user at the terminal socket cap is refused with 4429, another user is not (SPEC.md §24.13)",
 	async () => {
 		const bob = new CookieJar();
@@ -803,7 +776,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("a normal close gives the terminal socket slot back", async () => {
+dbTest("a normal close gives the terminal socket slot back", async () => {
 	const userId = await ownerOf(workspaceId);
 	const socket = await openTerminal(workspaceId, terminalId, alice);
 	await socket.next();
@@ -812,36 +785,30 @@ test.skipIf(skip)("a normal close gives the terminal socket slot back", async ()
 	await expect.poll(() => terminalSockets.open(userId)).toBe(0);
 });
 
-test.skipIf(skip)(
-	"a browser that drops without a close frame gives its slot back",
-	async () => {
-		const userId = await ownerOf(workspaceId);
-		const address = app.server.address() as AddressInfo;
-		const client = new WebSocketClient(
-			`ws://127.0.0.1:${address.port}/workspaces/${workspaceId}/terminals/${terminalId}/ws`,
-			{ headers: { origin: new URL(PUBLIC_URL).origin, cookie: alice.cookieHeader() } },
-		);
-		await new Promise<void>((resolve, reject) => {
-			client.on("message", () => resolve());
-			client.on("error", reject);
-		});
-		expect(terminalSockets.open(userId)).toBe(1);
-		client.terminate();
-		await expect.poll(() => terminalSockets.open(userId)).toBe(0);
-	},
-);
+dbTest("a browser that drops without a close frame gives its slot back", async () => {
+	const userId = await ownerOf(workspaceId);
+	const address = app.server.address() as AddressInfo;
+	const client = new WebSocketClient(
+		`ws://127.0.0.1:${address.port}/workspaces/${workspaceId}/terminals/${terminalId}/ws`,
+		{ headers: { origin: new URL(PUBLIC_URL).origin, cookie: alice.cookieHeader() } },
+	);
+	await new Promise<void>((resolve, reject) => {
+		client.on("message", () => resolve());
+		client.on("error", reject);
+	});
+	expect(terminalSockets.open(userId)).toBe(1);
+	client.terminate();
+	await expect.poll(() => terminalSockets.open(userId)).toBe(0);
+});
 
-test.skipIf(skip)(
-	"an agent that is down gives the terminal socket slot back",
-	async () => {
-		const userId = await ownerOf(workspaceId);
-		await testDb.db
-			.updateTable("workspaces")
-			.set({ agent_address: "127.0.0.127", updated_at: new Date().toISOString() })
-			.where("id", "=", workspaceId)
-			.execute();
-		const socket = await openTerminal(workspaceId, terminalId, alice);
-		expect(await socket.closed).toBe(1011);
-		await expect.poll(() => terminalSockets.open(userId)).toBe(0);
-	},
-);
+dbTest("an agent that is down gives the terminal socket slot back", async () => {
+	const userId = await ownerOf(workspaceId);
+	await testDb.db
+		.updateTable("workspaces")
+		.set({ agent_address: "127.0.0.127", updated_at: new Date().toISOString() })
+		.where("id", "=", workspaceId)
+		.execute();
+	const socket = await openTerminal(workspaceId, terminalId, alice);
+	expect(await socket.closed).toBe(1011);
+	await expect.poll(() => terminalSockets.open(userId)).toBe(0);
+});
