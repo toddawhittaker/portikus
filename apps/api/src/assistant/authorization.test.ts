@@ -4,7 +4,7 @@ import {
 	type MockOidcProvider,
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, hasTestDb, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import WebSocket from "ws";
@@ -163,53 +163,47 @@ test("the catalog has the course operations to compare", () => {
 	expect(changeKeys.length).toBeGreaterThan(20);
 });
 
-describe.skipIf(skip)(
-	"a read through the assistant gets the session's HTTP answer",
-	() => {
-		for (const key of readKeys) {
+dbDescribe("a read through the assistant gets the session's HTTP answer", () => {
+	for (const key of readKeys) {
+		test(
+			key,
+			() =>
+				withWorld(async (app, world) => {
+					for (const holder of holdersFor(key)) {
+						const http = await ask(app, world, key, holder, "http");
+						const assistant = await ask(app, world, key, holder, "assistant");
+						expect(http.status, `${key}: ${holder.name} over HTTP`).not.toBe(401);
+						expect(assistant, `${key}: ${holder.name}`).toEqual(http);
+					}
+				}),
+			TIMEOUT,
+		);
+	}
+});
+
+dbDescribe("a change through the assistant gets the session's HTTP answer", () => {
+	for (const key of changeKeys) {
+		for (const holder of holdersFor(key)) {
 			test(
-				key,
-				() =>
-					withWorld(async (app, world) => {
-						for (const holder of holdersFor(key)) {
-							const http = await ask(app, world, key, holder, "http");
-							const assistant = await ask(app, world, key, holder, "assistant");
-							expect(http.status, `${key}: ${holder.name} over HTTP`).not.toBe(401);
-							expect(assistant, `${key}: ${holder.name}`).toEqual(http);
-						}
-					}),
+				`${key} (${holder.name})`,
+				async () => {
+					// Each channel starts from an equal, fresh world.
+					const answers: Partial<Record<Channel, Answer>> = {};
+					for (const channel of ["http", "assistant"] as const) {
+						await withWorld(async (app, world) => {
+							answers[channel] = await ask(app, world, key, holder, channel);
+						});
+					}
+					expect(answers.http?.status, `${key}: ${holder.name} over HTTP`).not.toBe(
+						401,
+					);
+					expect(answers.assistant, `${key}: ${holder.name}`).toEqual(answers.http);
+				},
 				TIMEOUT,
 			);
 		}
-	},
-);
-
-describe.skipIf(skip)(
-	"a change through the assistant gets the session's HTTP answer",
-	() => {
-		for (const key of changeKeys) {
-			for (const holder of holdersFor(key)) {
-				test(
-					`${key} (${holder.name})`,
-					async () => {
-						// Each channel starts from an equal, fresh world.
-						const answers: Partial<Record<Channel, Answer>> = {};
-						for (const channel of ["http", "assistant"] as const) {
-							await withWorld(async (app, world) => {
-								answers[channel] = await ask(app, world, key, holder, channel);
-							});
-						}
-						expect(answers.http?.status, `${key}: ${holder.name} over HTTP`).not.toBe(
-							401,
-						);
-						expect(answers.assistant, `${key}: ${holder.name}`).toEqual(answers.http);
-					},
-					TIMEOUT,
-				);
-			}
-		}
-	},
-);
+	}
+});
 
 const assistantKeys = Object.keys(ROUTE_POLICY).filter(
 	(key) => splitKey(key).url.startsWith("/assistant") && !key.startsWith("HEAD "),
@@ -238,7 +232,7 @@ async function upgradeStatus(
 	});
 }
 
-describe.skipIf(skip)("a student never gets the assistant", () => {
+dbDescribe("a student never gets the assistant", () => {
 	test("the routes include the socket", () => {
 		expect(assistantKeys.some((key) => ROUTE_POLICY[key]?.websocket)).toBe(true);
 		expect(assistantKeys.length).toBeGreaterThan(3);
