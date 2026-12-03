@@ -370,6 +370,50 @@ describe("Menu", () => {
 		expect(document.activeElement).toBe(item);
 	});
 
+	describe("a submenu closed by Escape while the pointer rests on its item", () => {
+		function openByPointer() {
+			render(
+				<MenuRoot>
+					<MenuTrigger>Actions</MenuTrigger>
+					<Menu label="Pane">
+						<MenuSub label="Split right">
+							<MenuItem>Terminal</MenuItem>
+						</MenuSub>
+					</Menu>
+				</MenuRoot>,
+			);
+			fireEvent.keyDown(screen.getByText("Actions"), { key: "Enter" });
+			const item = screen.getByRole("menuitem", { name: "Split right" });
+			fireEvent.click(item);
+			fireEvent.keyDown(screen.getByRole("menu", { name: "Split right" }), {
+				key: "Escape",
+			});
+			expect(screen.queryByRole("menu", { name: "Split right" })).toBeNull();
+			return item;
+		}
+		const mouse = { pointerType: "mouse" } as const;
+
+		it("stays closed when the pointer moves on the item (SPEC.md 25.8)", async () => {
+			const item = openByPointer();
+			fireEvent.pointerMove(item, mouse);
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			expect(screen.queryByRole("menu", { name: "Split right" })).toBeNull();
+		});
+
+		it("opens on hover again once the pointer has left the item", async () => {
+			const item = openByPointer();
+			fireEvent.pointerLeave(item, mouse);
+			fireEvent.pointerMove(item, mouse);
+			expect(await screen.findByRole("menu", { name: "Split right" })).toBeTruthy();
+		});
+
+		it("still opens from the keyboard", () => {
+			const item = openByPointer();
+			fireEvent.keyDown(item, { key: "ArrowRight" });
+			expect(screen.getByRole("menu", { name: "Split right" })).toBeTruthy();
+		});
+	});
+
 	it("a disabled submenu item does not open", () => {
 		render(
 			<MenuRoot>
