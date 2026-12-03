@@ -1,5 +1,10 @@
 import { expect, test } from "@playwright/test";
-import { createLocalPasswordAdmin, expectNoViolations, query } from "./helpers";
+import {
+	createLocalPasswordAdmin,
+	expectNoViolations,
+	gotoAdmin,
+	query,
+} from "./helpers";
 
 /**
  * axe on Settings, Two-factor sign-in, in light and dark (SPEC.md sections
@@ -22,8 +27,7 @@ for (const colorScheme of ["light", "dark"] as const) {
 			 values ($1, 'totp', 'v1:unreadable', 'Phone')`,
 			[userId],
 		);
-		await page.goto("/admin");
-		await expect(page.getByTestId("admin-accounts")).toBeVisible({ timeout: 15_000 });
+		await gotoAdmin(page);
 		await page.getByTestId("me").click();
 		await page.getByRole("menuitem", { name: "Settings" }).click();
 		const dialog = page.getByTestId("dialog-editor-settings");

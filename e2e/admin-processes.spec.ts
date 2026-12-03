@@ -7,7 +7,8 @@ import {
 } from "@playwright/test";
 import {
 	createStudent,
-	loginAs,
+	openAdmin,
+	openDetail,
 	query,
 	type TestStudent,
 	workspacePath,
@@ -112,18 +113,14 @@ async function answerRefresh(workspaceId: string): Promise<void> {
 	);
 }
 
-async function openDetail(page: Page, name: string) {
-	await loginAs(page, "carol");
-	await page.goto("/admin");
-	await expect(page.getByTestId("admin-accounts")).toBeVisible({ timeout: 15_000 });
-	await page.getByTestId("admin-filter-text").fill(name);
-	await page.getByRole("button", { name: `Show details for ${name}` }).click();
-	const panel = page.getByRole("region", { name });
+async function openProcesses(page: Page, name: string) {
+	await openAdmin(page);
 	// The process list sits on the inspector's Activity tab.
-	await panel.getByRole("tab", { name: "Activity" }).click();
-	const section = panel.getByRole("region", { name: "Processes" });
-	await expect(section).toBeVisible();
-	return section;
+	const panel = await openDetail(page, name, {
+		tab: "Activity",
+		readyRegion: "Processes",
+	});
+	return panel.getByRole("region", { name: "Processes" });
 }
 
 test("an administrator reads the processes, stops one, and force-stops another", async ({
@@ -132,7 +129,7 @@ test("an administrator reads the processes, stops one, and force-stops another",
 }) => {
 	const student = await studentIn(browser);
 	await seedAgent(student.workspaceId);
-	const section = await openDetail(page, student.name);
+	const section = await openProcesses(page, student.name);
 	await expect(section).toContainText("Press Refresh to read the processes.");
 
 	await section
@@ -213,7 +210,7 @@ test("a stopped workspace offers no Refresh", async ({ page, browser }) => {
 		"update workspaces set state = 'stopped', desired_state = 'stopped' where id = $1",
 		[student.workspaceId],
 	);
-	const section = await openDetail(page, student.name);
+	const section = await openProcesses(page, student.name);
 	await expect(section).toContainText("The workspace is not running.");
 	await expect(section.getByRole("button", { name: /Refresh processes/ })).toHaveCount(
 		0,
@@ -226,7 +223,7 @@ test("the keyboard alone reads the list and stops a process", async ({
 }) => {
 	const student = await studentIn(browser);
 	await seedAgent(student.workspaceId);
-	const section = await openDetail(page, student.name);
+	const section = await openProcesses(page, student.name);
 	const refresh = section.getByRole("button", { name: /Refresh processes/ });
 	await refresh.focus();
 	await page.keyboard.press("Enter");

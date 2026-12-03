@@ -3,7 +3,6 @@ import {
 	mkdir,
 	readdir,
 	readFile,
-	rename,
 	rm,
 	stat,
 	utimes,
@@ -19,6 +18,7 @@ import {
 	type NotifyFile,
 	type NotifyJobCode,
 } from "../packages/contracts/dist/notify.js";
+import { writeAtomic } from "./fake-host-files";
 import { API_PORT } from "./ports";
 
 export type { NotifyFile };
@@ -64,12 +64,6 @@ if fail:
     job.Runner.apply = failing
 sys.exit(job.Runner(root=root).run_pending())
 `;
-
-/** Write then rename, as the root job does, so the API never reads half a file. */
-async function writeAtomic(path: string, text: string): Promise<void> {
-	await writeFile(`${path}.tmp`, text);
-	await rename(`${path}.tmp`, path);
-}
 
 /** No settings file and no jobs: every channel off, as on a new site. */
 export async function resetNotifyStore(): Promise<void> {

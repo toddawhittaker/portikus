@@ -1,9 +1,8 @@
 import { execFileSync } from "node:child_process";
 import * as crypto from "node:crypto";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { writeDexGrpcCerts } from "../packages/auth/dist/testing/fake-dex-grpc.js";
+import { FAKE_DEX_CERT_DIR } from "./fake-host-files";
 import {
 	DEX_ACCOUNT_ISSUER,
 	enrolSecondFactor,
@@ -11,7 +10,7 @@ import {
 	query,
 	WEB_ORIGIN,
 } from "./helpers";
-import { FAKE_DEX_GRPC_PORT } from "./ports";
+import { FAKE_DEX_GRPC_PORT, TEST_DATABASE_URL } from "./ports";
 
 /**
  * The local administrator's first sign-in and Settings, Password
@@ -22,13 +21,7 @@ import { FAKE_DEX_GRPC_PORT } from "./ports";
  */
 test.describe.configure({ mode: "serial" });
 
-const DATABASE_URL =
-	process.env.TEST_DATABASE_URL ??
-	"postgres://postgres:portikus@127.0.0.1:55432/portikus_test";
-const certs = writeDexGrpcCerts(
-	join(tmpdir(), `portikus-e2e-dex-${FAKE_DEX_GRPC_PORT}`),
-	"e2e",
-);
+const certs = writeDexGrpcCerts(FAKE_DEX_CERT_DIR, "e2e");
 
 /** Run `portikus reset-admin` the way the host does; stdout is only the password. */
 function resetAdmin(): string {
@@ -38,7 +31,7 @@ function resetAdmin(): string {
 		{
 			env: {
 				...process.env,
-				DATABASE_URL,
+				DATABASE_URL: TEST_DATABASE_URL,
 				DEX_GRPC_ADDR: `127.0.0.1:${FAKE_DEX_GRPC_PORT}`,
 				DEX_GRPC_CA: certs.ca,
 				DEX_GRPC_CERT: certs.clientCert,

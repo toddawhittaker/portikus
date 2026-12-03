@@ -3,6 +3,7 @@ import {
 	createLocalPasswordAdmin,
 	expectNoViolations,
 	expectReflowAt320,
+	gotoAdmin,
 } from "./helpers";
 
 /**
@@ -52,8 +53,7 @@ for (const colorScheme of ["light", "dark"] as const) {
 	}) => {
 		await page.emulateMedia({ colorScheme });
 		await signInLocalAccount(context, false);
-		await page.goto("/admin");
-		await expect(page.getByTestId("admin-accounts")).toBeVisible({ timeout: 15_000 });
+		await gotoAdmin(page);
 		await page.getByTestId("me").click();
 		await page.getByRole("menuitem", { name: "Settings" }).click();
 		const dialog = page.getByTestId("dialog-editor-settings");

@@ -1,17 +1,11 @@
 import * as crypto from "node:crypto";
 import { expect, type Page, test } from "@playwright/test";
-import { DEX_ACCOUNT_ISSUER, loginAs, query } from "./helpers";
+import { DEX_ACCOUNT_ISSUER, loginAs, openAdmin, query } from "./helpers";
 
 /**
  * Nobody signs themselves up: an SSO account is made only by claiming an
  * administrator's invitation (SPEC.md section 24.13).
  */
-
-async function openUsers(page: Page): Promise<void> {
-	await loginAs(page, "carol");
-	await page.goto("/admin");
-	await expect(page.getByTestId("admin-accounts")).toBeVisible({ timeout: 15_000 });
-}
 
 async function invite(
 	page: Page,
@@ -39,7 +33,7 @@ test("an invited person signs in with the role the invitation gave", async ({
 		[`nina-earlier-${crypto.randomUUID()}`, DEX_ACCOUNT_ISSUER],
 	);
 
-	await openUsers(page);
+	await openAdmin(page);
 	await invite(page, {
 		name: "Nina Newcomer",
 		email: "nina@example.edu",
@@ -81,7 +75,7 @@ test("someone uninvited is told to ask for an invitation", async ({ page }) => {
 test("an administrator revokes a waiting invitation", async ({ page }) => {
 	const tag = crypto.randomUUID().slice(0, 8);
 	const email = `invitee-${tag}@example.edu`;
-	await openUsers(page);
+	await openAdmin(page);
 	await invite(page, { name: `Invitee ${tag}`, email, role: "student" });
 	const row = page.getByTestId(`invitation-${email}`);
 	await expect(row).toBeVisible();

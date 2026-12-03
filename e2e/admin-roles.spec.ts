@@ -3,7 +3,8 @@ import { type Browser, expect, type Page, test } from "@playwright/test";
 import {
 	createStudent,
 	DEX_ACCOUNT_ISSUER,
-	loginAs,
+	openAdmin,
+	openDetail,
 	query,
 	settledAxe,
 	WCAG_TAGS,
@@ -19,9 +20,7 @@ import {
  */
 
 async function openUsers(page: Page): Promise<void> {
-	await loginAs(page, "carol");
-	await page.goto("/admin");
-	await expect(page.getByTestId("admin-accounts")).toBeVisible({ timeout: 15_000 });
+	await openAdmin(page);
 	await expect(page.getByTestId("admin-tab-users")).toHaveText("Users");
 }
 
@@ -62,17 +61,6 @@ async function signedInStudent(browser: Browser, name: string) {
 		name,
 	]);
 	return { context, ...student };
-}
-
-async function openDetail(page: Page, search: string, name: string) {
-	await page.getByTestId("admin-filter-text").fill(search);
-	await page.getByRole("button", { name: `Show details for ${name}` }).click();
-	const panel = page.getByRole("region", { name });
-	// The account's actions sit on the inspector's Account tab.
-	const account = panel.getByRole("tab", { name: "Account" });
-	await account.click();
-	await expect(account).toHaveAttribute("aria-selected", "true");
-	return panel;
 }
 
 async function hasAdminLink(page: Page, path: string): Promise<number> {
@@ -120,7 +108,7 @@ test("promote gives the Administration link on the next page load, and demote ta
 		expect(await hasAdminLink(studentPage, path)).toBe(0);
 
 		await openUsers(page);
-		const panel = await openDetail(page, name, name);
+		const panel = await openDetail(page, name, { tab: "Account" });
 		await panel
 			.getByRole("button", { name: `Promote ${name} to administrator` })
 			.click();
@@ -154,12 +142,15 @@ test("there is no demote for oneself or for an administrator from the provider",
 	await insertUser({ name, role: "administrator" });
 	await openUsers(page);
 
-	const self = await openDetail(page, "carol@example.edu", "Carol Admin");
+	const self = await openDetail(page, "Carol Admin", {
+		tab: "Account",
+		filter: "carol@example.edu",
+	});
 	const selfDemote = self.getByRole("button", { name: "Demote Carol Admin" });
 	await expect(selfDemote).toHaveAttribute("aria-disabled", "true");
 	await expect(self.getByText("You cannot demote your own account.")).toBeVisible();
 
-	const provider = await openDetail(page, name, name);
+	const provider = await openDetail(page, name, { tab: "Account" });
 	await expect(provider.getByTestId("detail-role")).toHaveText(
 		"Administrator (from SSO)",
 	);
@@ -180,7 +171,7 @@ test("promote is refused for a course account, in the page and by the API", asyn
 	const id = await insertUser({ name, issuer: "lti:https://lms-e2e.example.edu" });
 	await openUsers(page);
 
-	const panel = await openDetail(page, name, name);
+	const panel = await openDetail(page, name, { tab: "Account" });
 	const promote = panel.getByRole("button", {
 		name: `Promote ${name} to administrator`,
 	});
@@ -215,13 +206,13 @@ test("the Users tab and the role dialogs have no automatic accessibility violati
 
 	expect((await axe()).violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
 
-	const granted = await openDetail(page, name, name);
+	const granted = await openDetail(page, name, { tab: "Account" });
 	await granted.getByRole("button", { name: `Demote ${name}` }).click();
 	await expect(page.getByRole("alertdialog")).toBeVisible();
 	expect((await axe()).violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
 	await page.getByRole("button", { name: "Cancel" }).click();
 
-	const student = await openDetail(page, other, other);
+	const student = await openDetail(page, other, { tab: "Account" });
 	await student
 		.getByRole("button", { name: `Promote ${other} to administrator` })
 		.click();

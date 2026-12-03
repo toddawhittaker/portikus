@@ -69,7 +69,7 @@ test("an administrator sets limits, sees them pending, then applied", async ({
 		[student.workspaceId, JSON.stringify({ homeGiB: 10, dockerGiB: 10 })],
 	);
 	await openLimitsAdmin(page);
-	const panel = await openDetail(page, student.name, "Resources");
+	const panel = await openDetail(page, student.name, { readyRegion: "Resources" });
 	const limits = panel.getByTestId("detail-limits");
 	await expect(limits).toHaveText(ALL_SITE);
 
@@ -148,7 +148,7 @@ test("blank fields return a workspace to the site limits", async ({
 		[student.workspaceId, JSON.stringify({ processes: 2000 })],
 	);
 	await openLimitsAdmin(page);
-	const panel = await openDetail(page, student.name, "Resources");
+	const panel = await openDetail(page, student.name, { readyRegion: "Resources" });
 	await expect(panel.getByTestId("detail-limits")).toHaveText(
 		"2 CPUs (site value) · 4 GiB memory (site value) · 2,000 processes",
 	);
@@ -182,7 +182,7 @@ for (const scheme of ["light", "dark"] as const) {
 			JSON.stringify({ cpu: 2 }),
 		]);
 		await openLimitsAdmin(page);
-		const panel = await openDetail(page, student.name, "Resources");
+		const panel = await openDetail(page, student.name, { readyRegion: "Resources" });
 		await expect(panel.getByTestId("detail-limits-pending")).toBeVisible();
 		await expectNoViolations(page);
 

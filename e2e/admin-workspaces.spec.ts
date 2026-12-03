@@ -5,6 +5,7 @@ import {
 	DEX_ACCOUNT_ISSUER,
 	finishOperation,
 	openAdmin,
+	openDetail,
 	openToggletip,
 	query,
 	routeApi,
@@ -26,10 +27,8 @@ async function filterTo(page: Page, text: string): Promise<void> {
 	await page.getByTestId("admin-filter-text").fill(text);
 }
 
-async function openDetail(page: Page, name: string) {
-	await filterTo(page, name);
-	await page.getByRole("button", { name: `Show details for ${name}` }).click();
-	const panel = page.getByRole("region", { name });
+async function openQuotaDetail(page: Page, name: string) {
+	const panel = await openDetail(page, name);
 	await expect(panel.getByTestId("detail-quota")).toBeVisible();
 	return panel;
 }
@@ -129,7 +128,7 @@ test("an administrator stops another user's workspace, and it is audited", async
 }) => {
 	const student = await studentIn(browser, "E2E");
 	await openAdmin(page);
-	const panel = await openDetail(page, student.name);
+	const panel = await openQuotaDetail(page, student.name);
 
 	await panel.getByRole("button", { name: `Stop ${student.name}'s workspace` }).click();
 	await expect(toast(page, `Asked to stop ${student.name}'s workspace`)).toBeVisible();
@@ -182,7 +181,7 @@ test("the detail's recent activity leaves out API key use, which the Audit list 
 		[`user:${student.userId}`, student.workspaceId],
 	);
 	await openAdmin(page);
-	const panel = await openDetail(page, student.name);
+	const panel = await openQuotaDetail(page, student.name);
 	await panel.getByRole("tab", { name: "Activity" }).click();
 	await expect(panel.getByText("workspace.restart_requested")).toBeVisible({
 		timeout: 10_000,
@@ -209,7 +208,7 @@ test("disabling an account signs the student out, and enabling lets them back", 
 	await expect(studentPage.getByTestId("app-header")).toBeVisible({ timeout: 15_000 });
 
 	await openAdmin(page);
-	const panel = await openDetail(page, name);
+	const panel = await openQuotaDetail(page, name);
 	await panel.getByRole("tab", { name: "Account" }).click();
 	await panel.getByRole("button", { name: `Disable account for ${name}` }).click();
 	await page.getByTestId("disable-dialog").getByTestId("dialog-confirm").click();
@@ -249,7 +248,7 @@ test("archive hides the row, refuses a start, and unarchive brings it back", asy
 }) => {
 	const student = await studentIn(browser, "E2E");
 	await openAdmin(page);
-	const panel = await openDetail(page, student.name);
+	const panel = await openQuotaDetail(page, student.name);
 	// Opening the panel moves focus to its heading (Gate E).
 	await expect(panel.getByRole("heading", { name: student.name })).toBeFocused();
 
@@ -331,7 +330,7 @@ test("storage can only grow, and a grow shows as pending", async ({
 	);
 
 	await openAdmin(page);
-	const panel = await openDetail(page, student.name);
+	const panel = await openQuotaDetail(page, student.name);
 	await expect(panel.getByTestId("detail-quota-pending")).toHaveCount(0);
 
 	await panel
@@ -401,7 +400,7 @@ for (const { name, tab, button, dialogId, confirmLabel, done, operation, action 
 		const student = await studentIn(browser, "E2E");
 		const label = await workspaceLabel(student.workspaceId);
 		await openAdmin(page);
-		const panel = await openDetail(page, student.name);
+		const panel = await openQuotaDetail(page, student.name);
 		await expect(panel.getByTestId("capability-note")).toHaveCount(0);
 
 		await panel.getByRole("tab", { name: tab }).click();
@@ -456,7 +455,7 @@ test("a workspace on an old image says Old image, not Stale, and loses it when i
 		await route.fulfill({ response, json: body });
 	});
 	await openAdmin(page);
-	const panel = await openDetail(page, student.name);
+	const panel = await openQuotaDetail(page, student.name);
 	const row = page.getByTestId(`account-row-${student.userId}`);
 	await expect(page.getByTestId(`account-image-${student.userId}`)).toHaveText(
 		"Old image",
@@ -518,7 +517,7 @@ for (const { name, tab, button, dialogId, running, endAction, ok, message, role 
 		const student = await studentIn(browser, "E2E");
 		const label = await workspaceLabel(student.workspaceId);
 		await openAdmin(page);
-		const panel = await openDetail(page, student.name);
+		const panel = await openQuotaDetail(page, student.name);
 		const state = panel.getByTestId("detail-state");
 		const row = page.getByTestId(`account-row-${student.userId}`);
 
@@ -567,7 +566,7 @@ for (const scheme of ["light", "dark"] as const) {
 			student.workspaceId,
 		]);
 		await openAdmin(page);
-		const panel = await openDetail(page, student.name);
+		const panel = await openQuotaDetail(page, student.name);
 		await expect(panel.getByTestId("detail-state")).toHaveText("Rebuilding…");
 		const results = await (await settledAxe(page)).withTags(WCAG_TAGS).analyze();
 		expect(results.violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);

@@ -9,7 +9,7 @@ import { expect, test } from "@playwright/test";
 import {
 	DEX_ACCOUNT_ISSUER,
 	expectNoViolations,
-	loginAs,
+	openAdmin,
 	openToggletip,
 	query,
 	routeApi,
@@ -85,9 +85,7 @@ for (const scheme of ["light", "dark"] as const) {
 			await route.fulfill({ response, json: body });
 		});
 
-		await loginAs(page, "carol");
-		await page.goto("/admin");
-		await expect(page.getByTestId("admin-accounts")).toBeVisible({ timeout: 15_000 });
+		await openAdmin(page);
 		await page.getByTestId("admin-filter-text").fill(`Axe ${tag}`);
 		await expect(page.locator("[data-testid^=account-row-]")).toHaveCount(2);
 		await expect(page.getByTestId(`account-image-${active}`)).toBeVisible();
