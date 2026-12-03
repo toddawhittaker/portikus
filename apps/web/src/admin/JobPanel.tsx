@@ -1,4 +1,3 @@
-import { Icon } from "@portikus/ui";
 import { type QueryKey, useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { DiagnoseButton } from "../assistant/DiagnoseButton.js";
@@ -25,9 +24,6 @@ const TONE_CLASS: Record<JobTone, string> = {
 	ok: "pk-quiet-ok font-medium",
 	active: "pk-tag border-transparent bg-status-starting-soft text-status-starting",
 };
-/** The seed card shows a finished job as a filled tag with a check mark. */
-const OK_TAG_CLASS =
-	"pk-tag gap-1 border-transparent bg-status-running-soft text-status-running";
 
 /**
  * One job's status and its log, polled while it is active. Until the first
@@ -68,7 +64,6 @@ export function JobPanel({
 	messageLabel,
 	kind,
 	wrapKind = false,
-	okMark = false,
 	statusRegion = false,
 	times,
 	rows,
@@ -88,8 +83,6 @@ export function JobPanel({
 	/** The "Job" row; left out when absent. */
 	kind?: string;
 	wrapKind?: boolean;
-	/** Show a finished job as a filled tag with a check mark. */
-	okMark?: boolean;
 	/** Make the state a live region, and read its message out once the job has ended. */
 	statusRegion?: boolean;
 	/** The dated rows, in order; one with no time is left out. */
@@ -105,13 +98,9 @@ export function JobPanel({
 	children?: ReactNode;
 }) {
 	const tone = jobStateTone(state);
-	const markOk = okMark && tone === "ok";
 	const stateText = (
 		<>
-			<span className={markOk ? OK_TAG_CLASS : TONE_CLASS[tone]}>
-				{markOk ? <Icon name="check" size="sm" /> : null}
-				{stateLabel}
-			</span>
+			<span className={TONE_CLASS[tone]}>{stateLabel}</span>
 			{step}
 			{statusRegion && message && !isActive(state) ? (
 				<span className="sr-only">. {message}</span>

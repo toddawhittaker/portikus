@@ -323,7 +323,6 @@ function LatestRebuild({ job }: { job: SeedJob }) {
 				listTestId="docker-seed-job"
 				state={job.state}
 				stateLabel={STATE_LABEL[job.state]}
-				okMark
 				// A finished job's last step only repeats the state.
 				step={job.state === "running" || job.state === "failed" ? ` ${job.step}` : null}
 				message={job.message}

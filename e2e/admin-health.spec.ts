@@ -109,6 +109,18 @@ test.describe("admin health", () => {
 		await query("delete from health_samples");
 	});
 
+	test("the stat labels are set in the smallest type step, 12px", async ({ page }) => {
+		await seedSample(40, 0);
+
+		await openHealth(page);
+
+		const labels = page.getByTestId("health-stats").locator(".pk-stat-label");
+		await expect(labels.first()).toBeVisible();
+		for (const label of await labels.all()) {
+			await expect(label).toHaveCSS("font-size", "12px");
+		}
+	});
+
 	test("a pool at 70 percent is flagged in words, and metadata use is shown", async ({
 		page,
 	}) => {

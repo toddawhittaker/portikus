@@ -208,7 +208,7 @@ test("a server that offers root shells shows the Root shell tab last (ADR 0051)"
 	).toBe("/admin/shell");
 });
 
-test("the tab strip first shows with its Root shell tab, so the page never drops a row", async () => {
+test("the section rail first shows with its Root shell link, so the page never drops a row", async () => {
 	stubAdmin(600, undefined, true);
 
 	renderApp("/admin");

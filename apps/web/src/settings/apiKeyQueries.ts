@@ -4,14 +4,10 @@ import {
 	ApiKeyList,
 	type CreateApiKeyRequest,
 	CreatedApiKey,
-	PasskeyOptions,
 } from "@portikus/contracts";
-import {
-	type PublicKeyCredentialRequestOptionsJSON,
-	startAuthentication,
-} from "@simplewebauthn/browser";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request, sendJson } from "../api/request.js";
+import { passkeyAssertion } from "../second-factor/passkey.js";
 
 /** The owner's own API keys (SPEC.md sections 24.8 and 24.13). */
 
@@ -44,11 +40,8 @@ export function useCreateApiKey() {
 }
 
 /** Answer a passkey challenge made for the key actions (SPEC.md section 24.13). */
-async function passkeyProof() {
-	const options = await sendJson(PasskeyOptions, "/me/api-keys/passkey/start", {});
-	return startAuthentication({
-		optionsJSON: options as unknown as PublicKeyCredentialRequestOptionsJSON,
-	});
+function passkeyProof() {
+	return passkeyAssertion("/me/api-keys/passkey/start");
 }
 
 /** Create after proving one of the account's passkeys. */

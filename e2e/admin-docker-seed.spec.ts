@@ -123,6 +123,8 @@ test("Rebuild seed shows its progress, then the new seed", async ({ page }) => {
 	);
 	// The last step ("Done") would only repeat the state.
 	await expect(state).toHaveText("Finished");
+	// The same quiet dot and word the image and certificate job panels use.
+	await expect(state.locator(".pk-quiet-ok")).toHaveText("Finished");
 	await expect(page.getByTestId("docker-seed-size")).toHaveText(
 		"2.0 GB of the 8.0 GB limit",
 	);

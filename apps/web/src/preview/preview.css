@@ -40,16 +40,6 @@
 	min-width: 0;
 }
 
-.pk-preview-action {
-	font-size: 12px;
-	padding: 2px 6px;
-	border-radius: var(--radius-sm);
-	border: 1px solid var(--line);
-	background: transparent;
-	color: inherit;
-	cursor: pointer;
-}
-
 .pk-preview-body {
 	position: relative;
 	flex: 1;
