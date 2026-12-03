@@ -1,4 +1,5 @@
 import {
+	DOCKER_GHCR_ENABLED_DEFAULT,
 	type EgressEntryKind,
 	type EgressMode,
 	type EgressPolicy,
@@ -55,5 +56,5 @@ export async function dockerStartConfig(
 		entries: entries.map((e) => ({ ...e, kind: e.kind as EgressEntryKind })),
 		blockedSites,
 	};
-	return dockerConfigFor(policy, s?.docker_ghcr_enabled ?? true);
+	return dockerConfigFor(policy, s?.docker_ghcr_enabled ?? DOCKER_GHCR_ENABLED_DEFAULT);
 }

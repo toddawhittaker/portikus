@@ -556,6 +556,13 @@ test.skipIf(skip)("a failed usage read changes nothing", async () => {
 	expect(await sampleCount(ws.id)).toBe(0);
 });
 
+test.skipIf(skip)("the usage read is asked with a 20 second budget", async () => {
+	const controller = new FakeControllerClient();
+	const { logger } = collectingLogger();
+	await createGuard({ db: tdb.db, controller, logger })();
+	expect(controller.calls.find((c) => c.method === "usage")?.args).toEqual([20_000]);
+});
+
 test.skipIf(skip)("memory above 90% is flagged; 89% is not", async () => {
 	const high = await insertWorkspace();
 	const h = harness({ instance: high.instance, memory: () => 0.91 });

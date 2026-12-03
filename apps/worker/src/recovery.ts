@@ -2,7 +2,13 @@ import type { RecoveryReason } from "@portikus/contracts";
 import { type Database, recordRecoveryPoint } from "@portikus/db";
 import { errorMessage, type Logger, silentLogger } from "@portikus/observability";
 import { type Kysely, sql } from "kysely";
-import type { AgentFactory, RecoveryAgent } from "./agent-client.js";
+import {
+	AgentCallError,
+	type AgentFactory,
+	agentErrorCode,
+	type RecoveryAgent,
+} from "./agent-client.js";
+import { recoveryGiBOf } from "./quota-defaults.js";
 
 /** Config values the recovery sweep reads (SPEC.md §15.6, §15.7). */
 export interface RecoveryConfig {
@@ -239,7 +245,7 @@ async function makePoint(
 			);
 		}
 	} catch (e) {
-		const errorCode = (e as { code?: string }).code ?? "UNKNOWN";
+		const errorCode = agentErrorCode(e);
 		if (errorCode === "AGENT_UNAVAILABLE") outcome = "unreachable";
 		const fields = { workspaceId, projectId: project.id, reason, errorCode };
 		// The student removed the folder since the last sync; nothing is wrong.
@@ -286,8 +292,7 @@ async function applyRetention(
 		.select("quota_config")
 		.where("id", "=", workspaceId)
 		.executeTakeFirstOrThrow();
-	const quotaBytes =
-		(ws.quota_config?.recoveryGiB ?? config.WORKSPACE_RECOVERY_SIZE_GIB) * GIB;
+	const quotaBytes = recoveryGiBOf(ws.quota_config, config) * GIB;
 
 	const points = await db
 		.selectFrom("recovery_points")
@@ -317,7 +322,7 @@ async function applyRetention(
 				{
 					workspaceId,
 					pointId: p.id,
-					errorCode: (e as { code?: string }).code ?? "UNKNOWN",
+					errorCode: agentErrorCode(e),
 				},
 				"recovery point delete failed",
 			);
@@ -350,9 +355,9 @@ async function removeOrphanArchives(
 	try {
 		archives = (await agent.listRecoveryArchives()).archives;
 	} catch (e) {
-		if ((e as { status?: number }).status === 404) return 0;
+		if (e instanceof AgentCallError && e.status === 404) return 0;
 		log.warn(
-			{ workspaceId, errorCode: (e as { code?: string }).code ?? "UNKNOWN" },
+			{ workspaceId, errorCode: agentErrorCode(e) },
 			"recovery archive listing failed",
 		);
 		return 0;
@@ -382,7 +387,7 @@ async function removeOrphanArchives(
 					workspaceId,
 					projectId,
 					pointId,
-					errorCode: (e as { code?: string }).code ?? "UNKNOWN",
+					errorCode: agentErrorCode(e),
 				},
 				"orphan recovery archive delete failed",
 			);
@@ -394,7 +399,11 @@ async function removeOrphanArchives(
 	return deleted;
 }
 
-/** A point's on-disk size: its bytes rounded up to a whole block. */
+/**
+ * A point's on-disk size: its bytes rounded up to a whole block. Retention
+ * counts these, while the usage the API reports (apps/api routes/recovery.ts)
+ * sums raw bytes, so the two differ for many small archives (SPEC.md §15.7).
+ */
 function allocated(sizeBytes: number | string | bigint): number {
 	return Math.ceil(Number(sizeBytes) / BLOCK_BYTES) * BLOCK_BYTES;
 }

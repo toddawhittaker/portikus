@@ -12,7 +12,6 @@ import {
 	afterMovedToStopping,
 	casUpdate,
 	createWorkspace,
-	dockerGiBOf,
 	inFlightIds,
 	moveToStarting,
 	runInBackground,
@@ -20,6 +19,7 @@ import {
 	startInstance,
 	stopDesiredState,
 } from "./lifecycle.js";
+import { dockerGiBOf } from "./quota-defaults.js";
 import { refreshFromList } from "./reconcile-drift.js";
 import { rebuildPointsDone } from "./recovery.js";
 import { MAX_START_RETRIES, retryWaitMs } from "./start-backoff.js";

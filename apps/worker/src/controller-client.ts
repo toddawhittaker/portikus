@@ -77,15 +77,15 @@ export interface ControllerClient {
 	/** Replace the root filesystem of a stopped instance (SPEC.md §17.2, ADR 0021). */
 	rebuild(name: string, req: RebuildInstanceRequest): Promise<RebuildInstanceResponse>;
 	/** One look at the host for the admin Health tab (SPEC.md §25.6). */
-	hostSnapshot(signal?: AbortSignal): Promise<HostSnapshot>;
+	hostSnapshot(budgetMs?: number): Promise<HostSnapshot>;
 	/** Grow a workspace's home and Docker volumes; never shrinks (SPEC.md §20.1). */
 	growVolumes(name: string, req: GrowVolumesRequest): Promise<GrowVolumesResponse>;
 	/** CPU time and memory of every running instance (ADR 0032). */
-	usage(signal?: AbortSignal): Promise<InstanceUsage[]>;
+	usage(budgetMs?: number): Promise<InstanceUsage[]>;
 	/** Set a time-slice CPU allowance, or remove it with null (ADR 0032). */
 	setCpuAllowance(name: string, allowance: string | null): Promise<void>;
 	/** The heaviest processes of a running instance, short names only (ADR 0037). */
-	processes(name: string, signal?: AbortSignal): Promise<InstanceProcess[]>;
+	processes(name: string, budgetMs?: number): Promise<InstanceProcess[]>;
 	/** Set or, with null, remove a workspace's own CPU, memory and process limits. */
 	setLimits(name: string, req: SetInstanceLimitsRequest): Promise<void>;
 	/** The packages the student added with apt; an empty list with no image when there is none yet. */
@@ -192,11 +192,9 @@ export class HttpControllerClient implements ControllerClient {
 		path: string,
 		body: unknown,
 		budgetMs: number,
-		signal?: AbortSignal,
 	): Promise<unknown> {
 		const budget = new AbortController();
 		const timer = setTimeout(() => budget.abort(), budgetMs);
-		const combined = signal ? AbortSignal.any([signal, budget.signal]) : budget.signal;
 		try {
 			let res: Response;
 			try {
@@ -208,7 +206,7 @@ export class HttpControllerClient implements ControllerClient {
 						...(body !== undefined ? { "Content-Type": "application/json" } : {}),
 					},
 					body: body !== undefined ? JSON.stringify(body) : undefined,
-					signal: combined,
+					signal: budget.signal,
 				});
 			} catch {
 				throw this.failure(budget.signal);
@@ -246,10 +244,8 @@ export class HttpControllerClient implements ControllerClient {
 			: new ControllerClientError("INCUS_UNAVAILABLE", "Controller is unreachable");
 	}
 
-	async hostSnapshot(signal?: AbortSignal): Promise<HostSnapshot> {
-		return HostSnapshot.parse(
-			await this.request("GET", "/host", undefined, CONTROLLER_SHORT_BUDGET_MS, signal),
-		);
+	async hostSnapshot(budgetMs = CONTROLLER_SHORT_BUDGET_MS): Promise<HostSnapshot> {
+		return HostSnapshot.parse(await this.request("GET", "/host", undefined, budgetMs));
 	}
 
 	async growVolumes(
@@ -265,14 +261,8 @@ export class HttpControllerClient implements ControllerClient {
 		return GrowVolumesResponse.parse(res);
 	}
 
-	async usage(signal?: AbortSignal): Promise<InstanceUsage[]> {
-		const res = await this.request(
-			"GET",
-			"/instances/usage",
-			undefined,
-			CONTROLLER_SHORT_BUDGET_MS,
-			signal,
-		);
+	async usage(budgetMs = CONTROLLER_SHORT_BUDGET_MS): Promise<InstanceUsage[]> {
+		const res = await this.request("GET", "/instances/usage", undefined, budgetMs);
 		return InstanceUsageResponse.parse(res).instances;
 	}
 
@@ -285,13 +275,15 @@ export class HttpControllerClient implements ControllerClient {
 		);
 	}
 
-	async processes(name: string, signal?: AbortSignal): Promise<InstanceProcess[]> {
+	async processes(
+		name: string,
+		budgetMs = CONTROLLER_SHORT_BUDGET_MS,
+	): Promise<InstanceProcess[]> {
 		const res = await this.request(
 			"GET",
 			`/instances/${encodeURIComponent(name)}/processes`,
 			undefined,
-			CONTROLLER_SHORT_BUDGET_MS,
-			signal,
+			budgetMs,
 		);
 		return InstanceProcessesResponse.parse(res).processes;
 	}

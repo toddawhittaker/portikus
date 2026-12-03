@@ -7,6 +7,7 @@ import {
 	type BackupRequestKind,
 	BackupVmListing,
 	HostBackupStatus,
+	ReplaceHomeArgs,
 	type WorkspaceState,
 } from "@portikus/contracts";
 import {
@@ -19,6 +20,7 @@ import {
 import { errorMessage, type Logger } from "@portikus/observability";
 import { type Kysely, sql, type Transaction } from "kysely";
 import { type ControllerClient, ControllerClientError } from "./controller-client.js";
+import { REPLACE_FAILED_MESSAGE } from "./lifecycle.js";
 import { startLoop } from "./loop.js";
 
 /**
@@ -515,10 +517,6 @@ export function startBackupVmLoop(options: {
 	);
 }
 
-/** What the student sees when a replace fails after the home was touched. */
-const REPLACE_FAILED_MESSAGE =
-	"Your home folder could not be replaced. Please contact your administrator.";
-
 /** The error columns a finished replace writes; a failure before the swap leaves them. */
 function replaceErrorFields(
 	failed: boolean,
@@ -562,26 +560,22 @@ interface ReplaceHomeWorkspace {
 	args: unknown;
 }
 
-interface ReplaceHomeArgs {
-	restoreRequestId?: string;
-	importRequestId?: string;
-}
-
 type ReplaceOutcome = { kept: string } | { error: string; homeTouched: boolean };
 
 /**
  * One step of a pending `replace-home` on a stopped or errored workspace
  * (SPEC.md §17.2, §24.9; ADR 0021, ADR 0040). The first call records an
  * `import_home` request for the host; later calls wait for it, then have the
- * controller swap the volumes. Returns 1 when the row changed state.
+ * controller swap the volumes. Arguments that do not parse fail the
+ * operation like a missing restore request.
  */
 export async function runReplaceHome(
 	db: Kysely<Database>,
 	controller: ControllerClient,
 	ws: ReplaceHomeWorkspace,
 	now: Date,
-): Promise<number> {
-	const args = (ws.args ?? {}) as ReplaceHomeArgs;
+): Promise<void> {
+	const args = ReplaceHomeArgs.safeParse(ws.args ?? {}).data ?? {};
 	const restore = args.restoreRequestId
 		? await db
 				.selectFrom("backup_requests")
@@ -590,8 +584,10 @@ export async function runReplaceHome(
 				.where("kind", "=", "restore_copy")
 				.executeTakeFirst()
 		: undefined;
-	const stamp = (restore?.args as { stamp?: string } | undefined)?.stamp;
-	const finish = (outcome: ReplaceOutcome): Promise<number> =>
+	const stamp = restore
+		? BackupRequestArgs.restore_copy.safeParse(restore.args).data?.stamp
+		: undefined;
+	const finish = (outcome: ReplaceOutcome): Promise<void> =>
 		finishReplaceHome(db, ws, args, stamp, outcome, now);
 
 	if (!restore || !stamp) {
@@ -600,7 +596,7 @@ export async function runReplaceHome(
 
 	if (!args.importRequestId) {
 		await requestHomeImport(db, ws, args, stamp);
-		return 0;
+		return;
 	}
 
 	const imported = await db
@@ -611,7 +607,7 @@ export async function runReplaceHome(
 	if (!imported) {
 		return finish({ error: "the import request is missing", homeTouched: false });
 	}
-	if (imported.state === "pending" || imported.state === "claimed") return 0;
+	if (imported.state === "pending" || imported.state === "claimed") return;
 	if (imported.state === "failed") {
 		return finish({
 			error: `the host could not import the home: ${imported.error ?? "failed"}`,
@@ -624,14 +620,11 @@ export async function runReplaceHome(
 		return finish({ kept });
 	} catch (e) {
 		const outcome = await outcomeOfFailedSwap(controller, ws, e);
-		return outcome ? finish(outcome) : 0;
+		if (outcome) await finish(outcome);
 	}
 }
 
-/**
- * Clear the pending operation, audit and notify the owner. Returns 1 when
- * the row changed state.
- */
+/** Clear the pending operation, audit and notify the owner. */
 async function finishReplaceHome(
 	db: Kysely<Database>,
 	ws: ReplaceHomeWorkspace,
@@ -639,7 +632,7 @@ async function finishReplaceHome(
 	stamp: string | undefined,
 	outcome: ReplaceOutcome,
 	now: Date,
-): Promise<number> {
+): Promise<void> {
 	const failed = "error" in outcome;
 	// Only a swap that may have begun leaves the workspace in error.
 	const touched = failed && outcome.homeTouched;
@@ -659,7 +652,7 @@ async function finishReplaceHome(
 			.where("id", "=", ws.id)
 			.where("pending_operation", "=", "replace-home")
 			.executeTakeFirst();
-		if (updated.numUpdatedRows === 0n) return 0;
+		if (updated.numUpdatedRows === 0n) return;
 		await recordAudit(trx, {
 			actor: "worker",
 			target: ws.id,
@@ -674,7 +667,6 @@ async function finishReplaceHome(
 		});
 		const notice = replaceNotice(failed, touched, stamp);
 		await notifyOwner(trx, ws.id, notice);
-		return nextState !== ws.state ? 1 : 0;
 	});
 }
 

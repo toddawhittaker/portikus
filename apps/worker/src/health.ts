@@ -14,7 +14,7 @@ import { startLoop } from "./loop.js";
 export const HEALTH_SAMPLE_SECONDS = 60;
 
 /** How long one host snapshot may take before the sample records a failure. */
-const HOST_SNAPSHOT_TIMEOUT_MS = 20_000;
+const HOST_SNAPSHOT_BUDGET_MS = 20_000;
 
 /** How long samples are kept. */
 const HEALTH_RETENTION_DAYS = 7;
@@ -113,9 +113,7 @@ async function takeSample(
 	try {
 		return {
 			controller: { reachable: true, errorCode: null },
-			host: await controller.hostSnapshot(
-				AbortSignal.timeout(HOST_SNAPSHOT_TIMEOUT_MS),
-			),
+			host: await controller.hostSnapshot(HOST_SNAPSHOT_BUDGET_MS),
 			runningWorkspaces,
 		};
 	} catch (e) {

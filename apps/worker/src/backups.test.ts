@@ -817,7 +817,7 @@ async function wsRow(id: string) {
 
 async function step(id: string) {
 	const w = await wsRow(id);
-	return runReplaceHome(
+	await runReplaceHome(
 		tdb.db,
 		fake,
 		{
@@ -844,7 +844,7 @@ async function finishImport(id: string, state: "done" | "failed", error?: string
 
 test.skipIf(skip)("replace home imports, swaps, and notifies", async () => {
 	const ws = await replaceSetup();
-	expect(await step(ws.id)).toBe(0);
+	await step(ws.id);
 	const args = (await wsRow(ws.id)).pending_operation_args as {
 		restoreRequestId: string;
 		importRequestId: string;
@@ -862,11 +862,12 @@ test.skipIf(skip)("replace home imports, swaps, and notifies", async () => {
 	expect((await pullRequest(tdb.db, NOW))?.id).toBe(args.importRequestId);
 
 	// Still importing: nothing happens.
-	expect(await step(ws.id)).toBe(0);
+	await step(ws.id);
+	expect((await wsRow(ws.id)).pending_operation).toBe("replace-home");
 	expect(fake.calls).toEqual([]);
 
 	await finishImport(ws.id, "done");
-	expect(await step(ws.id)).toBe(0);
+	await step(ws.id);
 	expect(fake.calls).toEqual([{ method: "replaceHome", args: [INSTANCE] }]);
 	const after = await wsRow(ws.id);
 	expect(after.pending_operation).toBeNull();
@@ -902,7 +903,7 @@ test.skipIf(skip)("a failed import leaves the home and the state alone", async (
 	const ws = await replaceSetup();
 	await step(ws.id);
 	await finishImport(ws.id, "failed", "refused by the host");
-	expect(await step(ws.id)).toBe(0);
+	await step(ws.id);
 	const after = await wsRow(ws.id);
 	expect(after.pending_operation).toBeNull();
 	expect(after.state).toBe("stopped");
@@ -928,7 +929,7 @@ test.skipIf(skip)(
 		await step(ws.id);
 		await finishImport(ws.id, "done");
 		fake.replaceHomeResult = new ControllerClientError("INCUS_UNAVAILABLE", "down");
-		expect(await step(ws.id)).toBe(0);
+		await step(ws.id);
 		expect((await wsRow(ws.id)).pending_operation).toBe("replace-home");
 
 		// The first swap finished after all: the retry sees its kept home.
@@ -984,7 +985,7 @@ test.skipIf(skip)(
 			"OPERATION_FAILED",
 			"rename failed",
 		);
-		expect(await step(ws.id)).toBe(1);
+		await step(ws.id);
 		const after = await wsRow(ws.id);
 		expect(after.state).toBe("error");
 		expect(after.error_code).toBe("OPERATION_FAILED");
@@ -997,6 +998,22 @@ test.skipIf(skip)(
 		});
 	},
 );
+
+test.skipIf(skip)("arguments that are not request ids fail the operation", async () => {
+	const ws = await replaceSetup();
+	await tdb.db
+		.updateTable("workspaces")
+		.set({ pending_operation_args: JSON.stringify({ restoreRequestId: 7 }) })
+		.where("id", "=", ws.id)
+		.execute();
+	await step(ws.id);
+	const after = await wsRow(ws.id);
+	expect(after.pending_operation).toBeNull();
+	expect(after.state).toBe("stopped");
+	expect((await auditRows()).at(-1)?.metadata).toMatchObject({
+		error: "the restore request is missing",
+	});
+});
 
 test.skipIf(skip)("a missing restore request fails the operation", async () => {
 	const ws = await replaceSetup();
