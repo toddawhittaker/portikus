@@ -13,13 +13,12 @@ import {
 	MAX_SEARCH_MATCHES,
 	ZIP_OVERHEAD_BYTES,
 } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, dbTest, type TestDb } from "@portikus/db/testing";
 import Fastify, { type FastifyInstance } from "fastify";
 import {
 	afterAll,
 	beforeAll,
 	beforeEach,
-	describe,
 	expect,
 	onTestFinished,
 	test,
@@ -40,7 +39,6 @@ import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 
 vi.setConfig({ testTimeout: 20_000, hookTimeout: 20_000 });
 
-const skip = !hasTestDb();
 const TOKEN = "hostile-agent-token";
 const MIB = 1024 * 1024;
 const SUFFIX = "preview.localhost";
@@ -276,7 +274,6 @@ async function browserSocket(path: string, jar: CookieJar): Promise<BrowserSocke
 }
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({
 		redirectUris: [`${PUBLIC_URL}/auth/callback`],
@@ -285,14 +282,12 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await hostile.app.close();
 	await testDb.close();
 	await mock.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	hostile.behaviour = calm();
 	hostile.calls.length = 0;
@@ -318,7 +313,7 @@ function createTerminal() {
 	});
 }
 
-test.skipIf(skip)("an oversized agent answer is refused, not buffered", async () => {
+dbTest("an oversized agent answer is refused, not buffered", async () => {
 	hostile.behaviour.createTerminal = "huge";
 	const response = await createTerminal();
 	expect(response.statusCode).toBe(503);
@@ -326,7 +321,7 @@ test.skipIf(skip)("an oversized agent answer is refused, not buffered", async ()
 	await healthy();
 });
 
-test.skipIf(skip)("a malformed agent answer is refused", async () => {
+dbTest("a malformed agent answer is refused", async () => {
 	hostile.behaviour.checks = "{not json";
 	const response = await app.inject({
 		method: "GET",
@@ -338,7 +333,7 @@ test.skipIf(skip)("a malformed agent answer is refused", async () => {
 	await healthy();
 });
 
-test.skipIf(skip)("a silent agent is given up on after the call timeout", async () => {
+dbTest("a silent agent is given up on after the call timeout", async () => {
 	hostile.behaviour.createTerminal = "slow";
 	const started = Date.now();
 	const response = await createTerminal();
@@ -349,7 +344,7 @@ test.skipIf(skip)("a silent agent is given up on after the call timeout", async 
 	await healthy();
 });
 
-test.skipIf(skip)("checks the contract refuses become a 503", async () => {
+dbTest("checks the contract refuses become a 503", async () => {
 	hostile.behaviour.checks = { checks: "all of them", error: null, runs: [] };
 	const response = await app.inject({
 		method: "GET",
@@ -360,7 +355,7 @@ test.skipIf(skip)("checks the contract refuses become a 503", async () => {
 	expect(response.body).not.toContain("all of them");
 });
 
-test.skipIf(skip)(
+dbTest(
 	"the API relays at most MAX_CHECKS_PER_PROJECT checks from an agent (SPEC.md §18.1, §24.1)",
 	async () => {
 		const check = (n: number) => ({ id: `c${n}`, name: `Check ${n}`, command: "true" });
@@ -380,7 +375,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"the API relays at most MAX_SEARCH_MATCHES matches from an agent (SPEC.md §11.5, §24.1)",
 	async () => {
 		const match = (n: number) => ({
@@ -406,7 +401,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"the API refuses file-search paths that leave the project or pile up (SPEC.md §24.1)",
 	async () => {
 		const ask = () =>
@@ -432,115 +427,109 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
-	"an oversized events frame from the agent closes the pipe",
-	async () => {
-		hostile.behaviour.eventsFrame = "x".repeat(2 * MIB);
-		const socket = await browserSocket(
-			`/workspaces/${workspaceId}/projects/${projectId}/events`,
-			alice,
-		);
-		await socket.closed;
-		expect(socket.frames.every((frame) => frame.length <= MIB)).toBe(true);
-		await healthy();
-	},
-);
+dbTest("an oversized events frame from the agent closes the pipe", async () => {
+	hostile.behaviour.eventsFrame = "x".repeat(2 * MIB);
+	const socket = await browserSocket(
+		`/workspaces/${workspaceId}/projects/${projectId}/events`,
+		alice,
+	);
+	await socket.closed;
+	expect(socket.frames.every((frame) => frame.length <= MIB)).toBe(true);
+	await healthy();
+});
 
-test.skipIf(skip)(
-	"a listening list cannot name another workspace or address",
-	async () => {
-		// Bob's workspace has its own, quiet agent on another loopback address.
-		const bobAgent = await startHostileAgent("127.0.0.2", hostile.port);
-		onTestFinished(() => bobAgent.app.close());
-		const bobWorkspace = await createWorkspace(bob, "127.0.0.2");
-		hostile.behaviour.listeningFrame = JSON.stringify({
-			type: "workspace.listening-services.changed",
-			observedAt: new Date().toISOString(),
-			services: [
-				{
-					// The agent is never told a workspace id; one it makes up is dropped.
-					workspaceId: bobWorkspace,
-					port: 5173,
-					addresses: ["10.9.9.9"],
-					protocolHint: "http",
-					previewReachability: "reachable",
-					observedAt: new Date().toISOString(),
-				},
-				{
-					port: 22,
-					addresses: ["0.0.0.0"],
-					protocolHint: "unknown",
-					previewReachability: "reachable",
-					observedAt: new Date().toISOString(),
-				},
-			],
-		});
-		const listed = async (jar: CookieJar, id: string) =>
-			(
-				await app.inject({
-					method: "GET",
-					url: `/workspaces/${id}/listening`,
-					headers: { cookie: jar.cookieHeader() },
-				})
-			).json().services as {
-				workspaceId: string;
-				port: number;
-				previewReachability: string;
-			}[];
-
-		await expect
-			.poll(async () => (await listed(alice, workspaceId)).length, { timeout: 5000 })
-			.toBe(2);
-		const services = await listed(alice, workspaceId);
-		for (const service of services) expect(service.workspaceId).toBe(workspaceId);
-		expect(services.find((service) => service.port === 22)?.previewReachability).toBe(
-			"denied",
-		);
-
-		// Alice's preview, opened through the grant and bootstrap, has the
-		// workspace row's address as its upstream, whatever the agent claimed.
-		await testDb.db
-			.updateTable("workspaces")
-			.set({ label: "tw7" })
-			.where("id", "=", workspaceId)
-			.execute();
-		const grant = await app.inject({
-			method: "POST",
-			url: `/workspaces/${workspaceId}/preview-grants`,
-			headers: csrfHeaders(alice, PUBLIC_URL),
-			payload: { port: 5173, presentation: "embedded" },
-		});
-		expect(grant.statusCode).toBe(201);
-		const ticket = new URL(grant.json().bootstrapUrl).searchParams.get("t") ?? "";
-		const host = `tw7-5173.${SUFFIX}`;
-		const booted = await app.inject({
-			method: "GET",
-			url: `/__portikus/bootstrap?t=${encodeURIComponent(ticket)}`,
-			headers: { "x-forwarded-host": host },
-		});
-		expect(booted.statusCode).toBe(200);
-		const cookie = (booted.cookies as { name: string; value: string }[]).find(
-			(one) => one.name === "portikus-preview",
-		);
-		const authorized = await app.inject({
-			method: "GET",
-			url: "/preview/authorize",
-			remoteAddress: "127.0.0.1",
-			headers: {
-				"x-forwarded-host": host,
-				"x-forwarded-proto": "https",
-				cookie: `portikus-preview=${cookie?.value}`,
+dbTest("a listening list cannot name another workspace or address", async () => {
+	// Bob's workspace has its own, quiet agent on another loopback address.
+	const bobAgent = await startHostileAgent("127.0.0.2", hostile.port);
+	onTestFinished(() => bobAgent.app.close());
+	const bobWorkspace = await createWorkspace(bob, "127.0.0.2");
+	hostile.behaviour.listeningFrame = JSON.stringify({
+		type: "workspace.listening-services.changed",
+		observedAt: new Date().toISOString(),
+		services: [
+			{
+				// The agent is never told a workspace id; one it makes up is dropped.
+				workspaceId: bobWorkspace,
+				port: 5173,
+				addresses: ["10.9.9.9"],
+				protocolHint: "http",
+				previewReachability: "reachable",
+				observedAt: new Date().toISOString(),
 			},
-		});
-		expect(authorized.statusCode).toBe(200);
-		expect(authorized.headers["x-portikus-upstream"]).toBe("127.0.0.1:5173");
+			{
+				port: 22,
+				addresses: ["0.0.0.0"],
+				protocolHint: "unknown",
+				previewReachability: "reachable",
+				observedAt: new Date().toISOString(),
+			},
+		],
+	});
+	const listed = async (jar: CookieJar, id: string) =>
+		(
+			await app.inject({
+				method: "GET",
+				url: `/workspaces/${id}/listening`,
+				headers: { cookie: jar.cookieHeader() },
+			})
+		).json().services as {
+			workspaceId: string;
+			port: number;
+			previewReachability: string;
+		}[];
 
-		// Bob's workspace heard nothing from Alice's agent's list.
-		expect(await listed(bob, bobWorkspace)).toEqual([]);
-	},
-);
+	await expect
+		.poll(async () => (await listed(alice, workspaceId)).length, { timeout: 5000 })
+		.toBe(2);
+	const services = await listed(alice, workspaceId);
+	for (const service of services) expect(service.workspaceId).toBe(workspaceId);
+	expect(services.find((service) => service.port === 22)?.previewReachability).toBe(
+		"denied",
+	);
 
-test.skipIf(skip)(
+	// Alice's preview, opened through the grant and bootstrap, has the
+	// workspace row's address as its upstream, whatever the agent claimed.
+	await testDb.db
+		.updateTable("workspaces")
+		.set({ label: "tw7" })
+		.where("id", "=", workspaceId)
+		.execute();
+	const grant = await app.inject({
+		method: "POST",
+		url: `/workspaces/${workspaceId}/preview-grants`,
+		headers: csrfHeaders(alice, PUBLIC_URL),
+		payload: { port: 5173, presentation: "embedded" },
+	});
+	expect(grant.statusCode).toBe(201);
+	const ticket = new URL(grant.json().bootstrapUrl).searchParams.get("t") ?? "";
+	const host = `tw7-5173.${SUFFIX}`;
+	const booted = await app.inject({
+		method: "GET",
+		url: `/__portikus/bootstrap?t=${encodeURIComponent(ticket)}`,
+		headers: { "x-forwarded-host": host },
+	});
+	expect(booted.statusCode).toBe(200);
+	const cookie = (booted.cookies as { name: string; value: string }[]).find(
+		(one) => one.name === "portikus-preview",
+	);
+	const authorized = await app.inject({
+		method: "GET",
+		url: "/preview/authorize",
+		remoteAddress: "127.0.0.1",
+		headers: {
+			"x-forwarded-host": host,
+			"x-forwarded-proto": "https",
+			cookie: `portikus-preview=${cookie?.value}`,
+		},
+	});
+	expect(authorized.statusCode).toBe(200);
+	expect(authorized.headers["x-portikus-upstream"]).toBe("127.0.0.1:5173");
+
+	// Bob's workspace heard nothing from Alice's agent's list.
+	expect(await listed(bob, bobWorkspace)).toEqual([]);
+});
+
+dbTest(
 	"a forward the agent claims on another address changes no upstream",
 	async () => {
 		hostile.behaviour.forwardAddress = "10.9.9.9";
@@ -615,42 +604,39 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
-	"terminal frames reach only the socket the API opened for them",
-	async () => {
-		// Bob's workspace has its own agent on another loopback address.
-		const bobAgent = await startHostileAgent("127.0.0.2", hostile.port);
-		try {
-			const bobWorkspace = await createWorkspace(bob, "127.0.0.2");
-			const bobTerminal = await createTerminalRow(bobWorkspace);
-			const aliceTerminal = await createTerminalRow(workspaceId);
-			hostile.behaviour.attachFrame = JSON.stringify({
-				type: "output",
-				terminalId: bobTerminal,
-				workspaceId: bobWorkspace,
-				data: "from alice's agent",
-			});
-			const bobSocket = await browserSocket(
-				`/workspaces/${bobWorkspace}/terminals/${bobTerminal}/ws?cols=80&rows=24`,
-				bob,
-			);
-			const aliceSocket = await browserSocket(
-				`/workspaces/${workspaceId}/terminals/${aliceTerminal}/ws?cols=80&rows=24`,
-				alice,
-			);
-			await expect.poll(() => aliceSocket.frames.length, { timeout: 5000 }).toBe(1);
-			await new Promise((resolve) => setTimeout(resolve, 200));
-			expect(bobSocket.frames).toEqual([]);
-			expect(bobAgent.calls.some((path) => path.includes(aliceTerminal))).toBe(false);
-			aliceSocket.ws.close();
-			bobSocket.ws.close();
-		} finally {
-			await bobAgent.app.close();
-		}
-	},
-);
+dbTest("terminal frames reach only the socket the API opened for them", async () => {
+	// Bob's workspace has its own agent on another loopback address.
+	const bobAgent = await startHostileAgent("127.0.0.2", hostile.port);
+	try {
+		const bobWorkspace = await createWorkspace(bob, "127.0.0.2");
+		const bobTerminal = await createTerminalRow(bobWorkspace);
+		const aliceTerminal = await createTerminalRow(workspaceId);
+		hostile.behaviour.attachFrame = JSON.stringify({
+			type: "output",
+			terminalId: bobTerminal,
+			workspaceId: bobWorkspace,
+			data: "from alice's agent",
+		});
+		const bobSocket = await browserSocket(
+			`/workspaces/${bobWorkspace}/terminals/${bobTerminal}/ws?cols=80&rows=24`,
+			bob,
+		);
+		const aliceSocket = await browserSocket(
+			`/workspaces/${workspaceId}/terminals/${aliceTerminal}/ws?cols=80&rows=24`,
+			alice,
+		);
+		await expect.poll(() => aliceSocket.frames.length, { timeout: 5000 }).toBe(1);
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		expect(bobSocket.frames).toEqual([]);
+		expect(bobAgent.calls.some((path) => path.includes(aliceTerminal))).toBe(false);
+		aliceSocket.ws.close();
+		bobSocket.ws.close();
+	} finally {
+		await bobAgent.app.close();
+	}
+});
 
-test.skipIf(skip)(
+dbTest(
 	"a download is cut off at the size cap whatever the agent sends (#399, SPEC.md §24.1)",
 	{ timeout: 120_000 },
 	async () => {
@@ -678,7 +664,7 @@ test.skipIf(skip)(
 	},
 );
 
-describe.skipIf(skip)("a lying process stop answer", () => {
+dbDescribe("a lying process stop answer", () => {
 	const cases: [string, [number, unknown]][] = [
 		["names another pid", [200, { pid: 8, exited: true }]],
 		["is malformed", [200, { pid: 7, exited: "yes" }]],
@@ -708,7 +694,7 @@ describe.skipIf(skip)("a lying process stop answer", () => {
 	}
 });
 
-describe.skipIf(skip)("a lying tree stop or priority answer", () => {
+dbDescribe("a lying tree stop or priority answer", () => {
 	const tree = { pid: 7, exited: true, signalled: 1, refused: 0, remaining: [] };
 	const cases: [string, string, unknown][] = [
 		["stop-tree", "names another pid", { ...tree, pid: 8 }],
@@ -746,26 +732,23 @@ describe.skipIf(skip)("a lying tree stop or priority answer", () => {
 	}
 });
 
-test.skipIf(skip)(
-	"an agent refusal's own message never reaches the browser",
-	async () => {
-		hostile.behaviour.processStop = [
-			403,
-			{ error: { code: "PROCESS_PROTECTED", message: "zzsecret" } },
-		];
-		const response = await app.inject({
-			method: "POST",
-			url: `/workspaces/${workspaceId}/processes/7/stop`,
-			headers: csrfHeaders(alice, PUBLIC_URL),
-			payload: { startTicks: 100 },
-		});
-		expect(response.statusCode).toBe(403);
-		expect(response.json().code).toBe("PROCESS_PROTECTED");
-		expect(response.body).not.toContain("zzsecret");
-	},
-);
+dbTest("an agent refusal's own message never reaches the browser", async () => {
+	hostile.behaviour.processStop = [
+		403,
+		{ error: { code: "PROCESS_PROTECTED", message: "zzsecret" } },
+	];
+	const response = await app.inject({
+		method: "POST",
+		url: `/workspaces/${workspaceId}/processes/7/stop`,
+		headers: csrfHeaders(alice, PUBLIC_URL),
+		payload: { startTicks: 100 },
+	});
+	expect(response.statusCode).toBe(403);
+	expect(response.json().code).toBe("PROCESS_PROTECTED");
+	expect(response.body).not.toContain("zzsecret");
+});
 
-describe.skipIf(skip)("a lying kept-folder list (SPEC.md §15.10, §24.6)", () => {
+dbDescribe("a lying kept-folder list (SPEC.md §15.10, §24.6)", () => {
 	const folder = {
 		modifiedAt: "2026-10-01T09:00:00.000Z",
 		fileCount: 1,
