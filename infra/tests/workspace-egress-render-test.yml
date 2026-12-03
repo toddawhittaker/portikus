@@ -22,7 +22,7 @@
     incus_network_name: "{{ site_vars.incus_network_name }}"
     incus_network_cidr: "{{ site_vars.incus_network_cidr }}"
     portikus_controller_port: "{{ site_vars.portikus_controller_port }}"
-    portikus_outbound_proxy_url: "{{ site_vars.portikus_outbound_proxy_url }}"
+    egress_proxy_port: "{{ site_vars.egress_proxy_port }}"
     caddy_challenge_port: "{{ site_vars.caddy_challenge_port }}"
     registry_cache_hub_port: "{{ site_vars.registry_cache_hub_port }}"
     registry_cache_ghcr_port: "{{ site_vars.registry_cache_ghcr_port }}"
