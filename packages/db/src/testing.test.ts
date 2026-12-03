@@ -75,10 +75,11 @@ dbDescribe("TestDb.truncate", () => {
 
 	dbTest("leaves every table empty or at its seed value", async () => {
 		const fresh = await contents(t);
-		await insertTestUser(t.db);
+		const userId = await insertTestUser(t.db);
 		await sql`insert into health_samples (sample) values ('{}')`.execute(t.db);
+		// Its person is set to null when they go, so it would survive their deletion.
 		await sql`insert into ai_usage_days (day, user_id, purpose, model)
-			values ('2026-12-01', null, 'pricing', 'model-a')`.execute(t.db);
+			values ('2026-12-01', ${userId}, 'pricing', 'model-a')`.execute(t.db);
 		const run = await t.db
 			.insertInto("price_runs")
 			.values({ trigger: "manual" })
