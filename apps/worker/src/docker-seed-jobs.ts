@@ -1,4 +1,6 @@
 import {
+	DOCKER_GHCR_ENABLED_DEFAULT,
+	SEED_MAX_GIB_DEFAULT,
 	SeedBuildRequest,
 	type SeedBuildStatus,
 	type SeedInfo,
@@ -145,8 +147,8 @@ export function createSeedJobs(options: SeedJobOptions): () => Promise<void> {
 		const request = SeedBuildRequest.safeParse({
 			id: job.id,
 			images: job.images,
-			ghcrEnabled: settings?.docker_ghcr_enabled ?? true,
-			maxBytes: (settings?.docker_seed_max_gib ?? 8) * GIB,
+			ghcrEnabled: settings?.docker_ghcr_enabled ?? DOCKER_GHCR_ENABLED_DEFAULT,
+			maxBytes: (settings?.docker_seed_max_gib ?? SEED_MAX_GIB_DEFAULT) * GIB,
 		});
 		if (!request.success) {
 			await finish(job.id, "failed", "Refused", "The image list is not valid.");

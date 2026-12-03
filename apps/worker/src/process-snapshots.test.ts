@@ -152,13 +152,13 @@ test.skipIf(skip)("a controller error is recorded by code", async () => {
 	expect(row?.processes).toBeNull();
 });
 
-test.skipIf(skip)("the controller call carries a timeout signal", async () => {
+test.skipIf(skip)("the controller call carries a 10 second budget", async () => {
 	const id = await workspace();
 	await request(id);
 	const { logger } = collectingLogger("debug");
 	await serveProcessSnapshots(tdb.db, controller, logger);
 	const call = controller.calls.find((c) => c.method === "processes");
-	expect(call?.args[1]).toBeInstanceOf(AbortSignal);
+	expect(call?.args[1]).toBe(10_000);
 });
 
 test.skipIf(skip)("rows older than an hour are deleted", async () => {

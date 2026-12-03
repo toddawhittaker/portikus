@@ -24,7 +24,7 @@ import { startLoop } from "./loop.js";
 import { createRetryGate } from "./retry-gate.js";
 
 /** How long one usage listing may take before the tick gives up. */
-const USAGE_TIMEOUT_MS = 20_000;
+const USAGE_BUDGET_MS = 20_000;
 
 export interface GuardOptions {
 	db: Kysely<Database>;
@@ -99,7 +99,7 @@ export function createGuard(options: GuardOptions): () => Promise<void> {
 		try {
 			let usage: InstanceUsage[];
 			try {
-				usage = await controller.usage(AbortSignal.timeout(USAGE_TIMEOUT_MS));
+				usage = await controller.usage(USAGE_BUDGET_MS);
 			} catch (e) {
 				const errorCode = controllerErrorCode(e);
 				logger.warn({ errorCode }, "guard usage read failed");

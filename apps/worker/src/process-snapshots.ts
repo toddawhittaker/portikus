@@ -10,7 +10,7 @@ import { startLoop } from "./loop.js";
 const PROCESS_SNAPSHOT_TICK_MS = 1000;
 
 /** How long one controller read may take before it is recorded as a timeout. */
-const PROCESS_SNAPSHOT_TIMEOUT_MS = 10_000;
+const PROCESS_SNAPSHOT_BUDGET_MS = 10_000;
 
 /** How long the agent may take to name its protected processes. */
 const PROTECTED_TIMEOUT_MS = 3000;
@@ -105,7 +105,7 @@ export async function serveProcessSnapshots(
 			try {
 				processes = await controller.processes(
 					row.incus_instance_name,
-					AbortSignal.timeout(PROCESS_SNAPSHOT_TIMEOUT_MS),
+					PROCESS_SNAPSHOT_BUDGET_MS,
 				);
 				const agentSet =
 					row.agent_address && row.agent_token

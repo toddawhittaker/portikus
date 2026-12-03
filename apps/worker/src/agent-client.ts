@@ -9,6 +9,11 @@ import {
 
 export { AgentCallError };
 
+/** The code of a failed agent call, for logs; UNKNOWN when the error is not one. */
+export function agentErrorCode(e: unknown): string {
+	return e instanceof AgentCallError ? e.code : "UNKNOWN";
+}
+
 /** Archiving a large project is slow, but a hung agent must not hold the sweep for long. */
 const CREATE_TIMEOUT_MS = 2 * 60 * 1000;
 const DELETE_TIMEOUT_MS = 30 * 1000;

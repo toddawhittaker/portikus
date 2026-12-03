@@ -15,6 +15,7 @@ import { type Kysely, sql, type UpdateObject } from "kysely";
 import type { ControllerClient } from "./controller-client.js";
 import { ControllerClientError } from "./controller-client.js";
 import { dockerStartConfig } from "./docker-start.js";
+import { dockerGiBOf, recoveryGiBOf } from "./quota-defaults.js";
 import type { ReconcileConfig, SweepContext } from "./reconcile.js";
 import { MAX_START_RETRIES } from "./start-backoff.js";
 
@@ -208,14 +209,6 @@ async function ownerTimezone(
 	return isSystemTimezone(stored) ? stored : DEFAULT_TIMEZONE;
 }
 
-/** The Docker size an administrator set on the row, else the default (SPEC.md §20.1). */
-export function dockerGiBOf(
-	quota: { dockerGiB?: number } | null,
-	config: ReconcileConfig,
-): number {
-	return quota?.dockerGiB ?? config.WORKSPACE_DOCKER_SIZE_GIB;
-}
-
 /** True for a failure that a later attempt may not hit: the controller was unreachable. */
 function isTransient(err: ControllerClientError): boolean {
 	return err.code === "INCUS_UNAVAILABLE";
@@ -249,8 +242,8 @@ export async function createWorkspace(
 	const request = {
 		name: ws.incus_instance_name,
 		homeGiB: ws.quota_config?.homeGiB ?? config.WORKSPACE_HOME_SIZE_GIB,
-		dockerGiB: ws.quota_config?.dockerGiB ?? config.WORKSPACE_DOCKER_SIZE_GIB,
-		recoveryGiB: ws.quota_config?.recoveryGiB ?? config.WORKSPACE_RECOVERY_SIZE_GIB,
+		dockerGiB: dockerGiBOf(ws.quota_config, config),
+		recoveryGiB: recoveryGiBOf(ws.quota_config, config),
 	};
 	for (let attempt = 0; ; attempt++) {
 		try {
@@ -430,7 +423,7 @@ export async function startInstance(
 			previewHostSuffix: config.PREVIEW_SUFFIX,
 			timezone: await ownerTimezone(db, ws.id),
 			dockerGiB: dockerGiBOf(ws.quota_config, config),
-			recoveryGiB: ws.quota_config?.recoveryGiB ?? config.WORKSPACE_RECOVERY_SIZE_GIB,
+			recoveryGiB: recoveryGiBOf(ws.quota_config, config),
 			cpuAllowance: await heldAllowance(db, ws.id),
 			docker: await dockerStartConfig(db),
 		});
@@ -657,6 +650,10 @@ export async function doStop(
 	}
 }
 
+/** What the student sees when a replace fails after the home was touched (SPEC.md §28). */
+export const REPLACE_FAILED_MESSAGE =
+	"Your home folder could not be replaced. Please contact your administrator.";
+
 /** What the student sees when a maintenance operation fails (SPEC.md §28). */
 const OPERATION_FAILED_MESSAGE: Record<PendingOperation, string> = {
 	"reset-docker":
@@ -664,9 +661,7 @@ const OPERATION_FAILED_MESSAGE: Record<PendingOperation, string> = {
 	rebuild: "The workspace could not be rebuilt. Please contact your administrator.",
 	"rebuild-reset-docker":
 		"The workspace could not be rebuilt. Please contact your administrator.",
-	// runReplaceHome in backups.ts writes its own message; this keeps the map whole.
-	"replace-home":
-		"Your home folder could not be replaced. Please contact your administrator.",
+	"replace-home": REPLACE_FAILED_MESSAGE,
 };
 
 /**

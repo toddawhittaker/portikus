@@ -119,6 +119,13 @@ export const BackupChannelRequest = z.discriminatedUnion("kind", [
 ]);
 export type BackupChannelRequest = z.infer<typeof BackupChannelRequest>;
 
+/** What a pending `replace-home` keeps in `workspaces.pending_operation_args`. */
+export const ReplaceHomeArgs = z.object({
+	restoreRequestId: z.string().optional(),
+	importRequestId: z.string().optional(),
+});
+export type ReplaceHomeArgs = z.infer<typeof ReplaceHomeArgs>;
+
 /** The arguments each kind stores in `backup_requests.args`. */
 export const BackupRequestArgs = {
 	backup: BackupArgs,

@@ -96,15 +96,12 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("the host snapshot is asked with a 20 second timeout", async () => {
+test.skipIf(skip)("the host snapshot is asked with a 20 second budget", async () => {
 	const controller = new FakeControllerClient();
-	const timeout = vi.spyOn(AbortSignal, "timeout");
 	const { logger } = collectingLogger();
 	await createHealthSampler({ db: tdb.db, controller, logger })();
-	expect(timeout).toHaveBeenCalledWith(20_000);
 	const call = controller.calls.find((c) => c.method === "hostSnapshot");
-	expect(call?.args[0]).toBeInstanceOf(AbortSignal);
-	timeout.mockRestore();
+	expect(call?.args).toEqual([20_000]);
 });
 
 test.skipIf(skip)("only the newest sample keeps the instance list", async () => {
