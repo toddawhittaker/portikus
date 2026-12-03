@@ -1,6 +1,6 @@
 import { chmod, mkdir, readFile, readlink, realpath, unlink } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
-import { basename } from "node:path";
+import { basename, sep } from "node:path";
 import {
 	type BrokerOpenReply,
 	BrokerOpenRequest,
@@ -9,6 +9,7 @@ import {
 	redactUrl,
 } from "@portikus/contracts";
 import type { FastifyBaseLogger } from "fastify";
+import { relativeInside } from "./inside.js";
 import { projectsDir } from "./projects.js";
 import type { ProjectWatchers } from "./watch.js";
 
@@ -259,8 +260,9 @@ async function projectRoot(
 	} catch {
 		return null;
 	}
-	if (real !== root && !real.startsWith(`${root}/`)) return null;
-	const slug = real.slice(root.length + 1).split("/")[0];
+	const below = relativeInside(root, real);
+	if (below === null) return null;
+	const slug = below.split(sep)[0];
 	if (!slug || slug.startsWith(".")) return null;
 	try {
 		return await realpath(`${root}/${slug}`);

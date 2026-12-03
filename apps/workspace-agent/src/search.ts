@@ -1,5 +1,4 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { isAbsolute, relative, sep } from "node:path";
 import {
 	MAX_SEARCH_MATCHES,
 	PATTERN_INVALID_MESSAGE,
@@ -8,6 +7,7 @@ import {
 	type SearchResponse,
 } from "@portikus/contracts";
 import { AgentFailure } from "./errors.js";
+import { relativeInside } from "./inside.js";
 import { resolveProject } from "./projects.js";
 
 export interface SearchOptions {
@@ -317,16 +317,7 @@ function stripNewline(text: string): string {
 
 /** A path relative to the project, or null when it is not inside it. */
 function insideProject(projectPath: string, path: string): string | null {
-	const relativePath = relative(projectPath, path);
-	if (
-		relativePath === "" ||
-		isAbsolute(relativePath) ||
-		relativePath === ".." ||
-		relativePath.startsWith(`..${sep}`)
-	) {
-		return null;
-	}
-	return relativePath;
+	return relativeInside(projectPath, path) || null;
 }
 
 /** The line right after a match that has no after-context yet. */
