@@ -476,7 +476,10 @@ def health_passed(images_dir, version):
 CLAUDE_LOGIN_CHECK = (
     'd=$(mktemp -d); printf "#!/bin/sh\\ntouch %s/opened\\n" "$d" > "$d/o"; chmod +x "$d/o"; '
     'BROWSER="$d/o" CLAUDE_CONFIG_DIR="$d" timeout 15 claude auth login < /dev/null > "$d/out" 2>&1; '
-    'if [ ! -e "$d/opened" ] && grep -q oauth%2Fcode%2Fcallback "$d/out"; then echo paste-code; '
+    # Older releases print the full URL with the paste-code redirect, newer ones a short claude.ai
+    # authorize link whose details stay on the server; a localhost callback is never the paste-code flow.
+    'if [ ! -e "$d/opened" ] && grep -Eq "oauth%2Fcode%2Fcallback|https://claude\\.ai/oauth/authorize\\?z-" "$d/out" '
+    '&& ! grep -Eq "localhost(:|%3A)" "$d/out"; then echo paste-code; '
     'else echo "claude opened a browser or printed no paste-code URL"; fi; rm -rf "$d"'
 )
 

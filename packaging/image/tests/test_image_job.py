@@ -15,6 +15,7 @@ import json
 import os
 import signal
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -490,6 +491,43 @@ class RequestAcceptanceTest(Base):
         with _unlink_refused("request-"):
             self.go()
         self.assertNotIn("not a regular file", self.status()["message"])
+
+
+class ClaudeLoginCheckTest(unittest.TestCase):
+    """The image health check runs CLAUDE_LOGIN_CHECK against each form of claude auth login's output."""
+
+    OLD_URL = ("https://claude.ai/oauth/authorize?code=true&client_id=x&response_type=code"
+               "&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&state=s")
+    SHORT_URL = "https://claude.ai/oauth/authorize?z-0123456789abcdef"
+
+    def check(self, body):
+        with tempfile.TemporaryDirectory() as tmp:
+            claude = Path(tmp) / "claude"
+            claude.write_text("#!/bin/sh\n" + body)
+            claude.chmod(0o755)
+            env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}"}
+            done = subprocess.run(["sh", "-c", ij.CLAUDE_LOGIN_CHECK], env=env, capture_output=True, text=True,
+                                  timeout=30, check=True)
+            return done.stdout.strip()
+
+    def test_the_full_paste_code_url_passes(self):
+        self.assertEqual(self.check(f"echo 'Visit: {self.OLD_URL}'; echo 'Paste code here'\n"), "paste-code")
+
+    def test_the_short_authorize_link_passes(self):
+        self.assertEqual(self.check(f"echo 'Visit: {self.SHORT_URL}'; echo 'Paste code here'\n"), "paste-code")
+
+    def test_a_localhost_callback_fails(self):
+        for url in (self.SHORT_URL + " http://localhost:54545/callback",
+                    self.OLD_URL.replace("https%3A%2F%2Fplatform.claude.com", "http%3A%2F%2Flocalhost%3A54545")):
+            with self.subTest(url=url):
+                self.assertNotEqual(self.check(f"echo 'Visit: {url}'\n"), "paste-code")
+
+    def test_opening_a_browser_fails(self):
+        self.assertNotEqual(self.check(f'"$BROWSER" {self.SHORT_URL}; echo "Visit: {self.SHORT_URL}"\n'),
+                            "paste-code")
+
+    def test_no_url_fails(self):
+        self.assertNotEqual(self.check("echo 'Something went wrong'\n"), "paste-code")
 
 
 class FetchTest(Base):
