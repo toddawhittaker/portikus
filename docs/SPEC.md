@@ -4669,6 +4669,12 @@ recreated VM gets the same DHCP address. docs/INSTALL.md is the operator's guide
   certificate, and sets `CF-Connecting-IP`. Real Cloudflare behaviour is
   measured only on a real install.
 
+Added by Epic 82: the Makefile's default target is the rehearsal VM
+(`TOFU_ENV=rehearsal-libvirt`), and the guards that refuse to act on a live
+server compare against the rehearsal VM's own address. `portikus status` lists every
+`portikus-*` unit, those the package ships in `/usr/lib/systemd/system` and
+those setup installs in `/etc/systemd/system`.
+
 ### 21.13 Signed apt repository and image releases
 
 Added by Epic 15.
@@ -5316,6 +5322,27 @@ Added by Epic 70 (ADR 0082, section 20.5): one model call is made with no person
 - Accepted risk: a student can influence a log line that is sent, and so can try to steer the explanation. The explanation can only mislead a reader, who still has the alert and the real logs; it can change nothing, because the call has no tools.
 - A guard alert's title no longer names a student, so a person's name is not in what is sent.
 - The guided setup button and the weekly digest add no new data path. The setup conversation is an administrator's own read-only conversation under the rules above, and the digest is built by code and sends nothing outside the site.
+
+Added by Epic 82: the five root jobs (certificate, image, alerts, registry
+and site) share one request queue, `/usr/lib/portikus/portikus_rootjob.py`.
+Every name matching `request-*.json` in a job's directory is removed, whatever
+it is, because a path unit starts the job again for any name. Only a regular
+file owned by the API user with exactly one link is read: it is opened with
+`O_NOFOLLOW` at the directory's descriptor, checked with `fstat`, read up to
+the job's size limit plus one byte, and refused when it holds a duplicate JSON
+key. A directory, a named pipe or a link with a request name is removed unread
+and the job answers it with a refused status. Each job keeps a set of the names
+it has taken, so a name it cannot remove is handled once and cannot loop.
+
+Added by Epic 82: every `portikus-*.service` takes the shared sandbox in
+`portikus-.service.d/hardening.conf`, including the units setup installs in
+`/etc/systemd/system` (Dex, the workspace limits, egress DNS, the workspace
+proxy, storage-attach and thinpool-status). A unit leaves it only with a `hardening.conf`
+of its own in its own `.d` directory, and only seven units may: the root shell,
+setup, the image job, the two local backup units, storage-attach and
+thinpool-status. `packaging/tests/systemd-hardening-test.sh` pins each unit's
+exposure ceiling and its sandbox lines, so a new unit needs a ceiling and a
+review before it ships.
 
 ### 24.2 Student code is untrusted
 
@@ -6304,6 +6331,11 @@ built them (ADRs 0048 to 0050, 0053 and 0054).
   The 12-hour provider-role limit above applies to sessions, not keys.
   Renewing a key does not ask the provider again.
 
+Added by Epic 82 (ADR 0012, STACK.md section 15): a failed single-sign-on
+sign-in logs only the identity library's error name and code. The library's own
+error is never attached to the error Portikus logs, because its message can
+carry a code or a token.
+
 ## 25. Non-functional requirements
 
 ### 25.1 Performance
@@ -6612,6 +6644,18 @@ Added by Epic 77: a menu given a label is named by that label, not by its trigge
 Added by Epic 75: in a chat's side conversation (section 10.2), a reconnect makes the host replay the side conversation, and the browser empties and rebuilds its message list. If focus was on a control inside a side answer when that happens, it falls back to the side composer, or to Stop while a question is running, and never to the page body.
 
 Added by Epic 78: the Dex password field has a show-or-hide button inside its right end. It is a real button of at least 44 by 44 pixels, named "Show password" or "Hide password" to match the field, and the field starts hidden on every load and is hidden again before the form is sent.
+
+Added by Epic 82: text sizes come from the design's type scale (DESIGN.md),
+which Tailwind uses as its own: `text-xs`, `text-sm`, `text-md`, `text-lg`,
+`text-xl` and `text-2xl` are 12, 13, 14, 16, 20 and 24 px, each with the
+design's line height (16, 18, 20, 24, 28 and 32 px). A stylesheet uses the
+`--text-*` tokens. A hard-coded `text-[Npx]` class or a raw pixel `font-size`
+appears only for a size that is not on the scale.
+
+Added by Epic 82: after Escape closes a submenu, the pointer resting on its
+trigger does not reopen it. The submenu opens again when the pointer leaves the
+trigger and returns, or from the keyboard, and a second Escape closes the
+parent menu.
 
 ### 25.9 Browser support
 
