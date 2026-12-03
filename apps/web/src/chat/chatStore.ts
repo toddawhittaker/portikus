@@ -12,6 +12,7 @@ import {
 	ChatClientMessage,
 	type ChatCommand,
 	type ChatEffort,
+	type ChatGrowthCounts,
 	type ChatMcpServer,
 	type ChatModeInfo,
 	type ChatModelInfo,
@@ -28,14 +29,6 @@ import {
 	type ChatShellItem as ShellFields,
 } from "@portikus/contracts";
 import { createStore, type StoreApi } from "zustand/vanilla";
-import {
-	type ChatGrowth,
-	fromHost,
-	grownBy,
-	NO_GROWTH,
-	sentOne,
-	turnFinished,
-} from "./chatGrowth.js";
 import {
 	applyFreshStart,
 	type ChatAutoHandoffItem,
@@ -175,8 +168,11 @@ export interface ChatState {
 	commands: ChatCommand[];
 	/** How full the context is and when the prompt cache goes cold; null until the host says. */
 	context: ChatContextUsage | null;
-	/** How this conversation has grown since its start or last reset, for the fresh-chat hint. */
-	growth: ChatGrowth;
+	/**
+	 * How this conversation has grown, as the host counts it, for the fresh-chat
+	 * hint (SPEC.md §10.8); null until the host sends it, as an older host never does.
+	 */
+	growth: ChatGrowthCounts | null;
 	/** The handoff note waiting for review (SPEC.md §10.8); null when none waits. */
 	handoffReview: HandoffReview | null;
 	/** The first message the host sent to copy for an automatic note, after Copy prompt. */
@@ -246,7 +242,7 @@ export const initialChatState: ChatState = {
 	signInChecking: false,
 	commands: [],
 	context: null,
-	growth: NO_GROWTH,
+	growth: null,
 	handoffReview: null,
 	handoffPrompt: null,
 	invalidFrames: 0,
@@ -385,8 +381,8 @@ function applySnapshot(
 		// A reconnect keeps the side pane, but an ask lost with the old socket
 		// is no longer awaited; the replay's turn shows one still running (SPEC.md §10.2).
 		sideWaiting: false,
-		// A snapshot follows /clear and an agent swap, and the history it replays counts again.
-		growth: NO_GROWTH,
+		// The host sends its counts with its context after the snapshot.
+		growth: null,
 		// The host sends a waiting note again after the snapshot.
 		handoffReview: null,
 		// Or a new agent after a swap; its host says where it stands after the snapshot.
@@ -434,13 +430,7 @@ function applyChatEvent(state: ChatState, event: ChatEvent, now: number): ChatSt
 		case "turn.started":
 			return startTurn(state, event);
 		case "turn.finished":
-			return finishTurn(
-				{
-					...state,
-					growth: turnFinished(state.growth, state.context?.usedTokens ?? 0),
-				},
-				event,
-			);
+			return finishTurn(state, event);
 		case "text.delta":
 			return appendText(state, event, now);
 		case "message":
@@ -514,9 +504,7 @@ function applyChatEvent(state: ChatState, event: ChatEvent, now: number): ChatSt
 			return {
 				...state,
 				context: contextUsage(event, now),
-				growth: event.growth
-					? fromHost(event.growth)
-					: grownBy(state.growth, event.usedTokens),
+				growth: event.growth ?? null,
 			};
 		case "handoff": {
 			const item: ChatHandoffItem = {
@@ -639,13 +627,10 @@ function applyMessage(
 	const lastUserMessageSeq =
 		event.role === "user" ? event.seq : state.lastUserMessageSeq;
 	if (items) return { ...state, items, lastUserMessageSeq };
-	// Counted on arrival, so a message replaced in place above is not counted twice.
-	const counted =
-		event.role === "user" ? { ...state, growth: sentOne(state.growth) } : state;
-	if (event.role === "user" && isWorking(counted)) {
-		return sentWhileWorking(counted, { ...fields, id: event.id }, event.seq);
+	if (event.role === "user" && isWorking(state)) {
+		return sentWhileWorking(state, { ...fields, id: event.id }, event.seq);
 	}
-	const split = event.role === "user" ? counted : takeInSentMessage(state, now);
+	const split = event.role === "user" ? state : takeInSentMessage(state, now);
 	return {
 		...split,
 		lastUserMessageSeq,
