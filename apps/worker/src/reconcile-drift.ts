@@ -3,12 +3,12 @@ import { STOP_FAILED_ERROR_CODE, type WorkspaceState } from "@portikus/contracts
 import { recordAudit } from "@portikus/db";
 import type { ControllerClient } from "./controller-client.js";
 import {
+	afterMovedToStopping,
 	casUpdate,
 	clearGuardAtStop,
 	endOpenTerminals,
 	inFlightIds,
 	startedNow,
-	stopInBackground,
 	toControllerError,
 	userMessage,
 } from "./lifecycle.js";
@@ -180,12 +180,7 @@ async function resolveDrift(
 			.where("desired_state", "=", "stopped")
 			.returning("id")
 			.executeTakeFirst();
-		if (updated) {
-			ctx.transitions++;
-			record(ws.id, "stop errored instance");
-			await endOpenTerminals(db, ws.id, now);
-			stopInBackground(db, ctx.controller, ctx.config, ws, ctx.log);
-		}
+		if (updated) await afterMovedToStopping(ctx, ws, "stop errored instance");
 	}
 }
 
