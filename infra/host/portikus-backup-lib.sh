@@ -1,5 +1,5 @@
 # Sourced by the backup scripts beside it, never run (ADR 0024, ADR 0044).
-# shellcheck shell=bash
+# shellcheck shell=bash disable=SC2034 # its variables are read by the scripts that source it
 #
 # vm CMD and vm_in CMD run CMD on deploy@$VM, vm_in with standard input.
 # OPERATOR, when set, is the account whose SSH key the VM trusts; empty
@@ -7,10 +7,28 @@
 # (0, the default, means no limit).  use_local_vm runs the same commands on
 # this machine instead.
 
+# A workspace's Incus instance name, as the controller makes it.
+WS_NAME='ws-[0-9a-f]{24}'
+INSTANCE_PATTERN="^${WS_NAME}\$"
+
 # Every line backup.sh writes in a set's MANIFEST, and nothing else; both
 # restore scripts refuse a MANIFEST with any other line.
-# shellcheck disable=SC2034 # read by the scripts that source this file
-MANIFEST_LINE='^(portikus-backup 1|created [0-9]{8}T[0-9]{6}Z|vm [0-9.]+|package [0-9A-Za-z.+~:-]+|counts users [0-9]+ workspaces [0-9]+ projects [0-9]+|workspace [0-9a-f-]{36} (ws-[0-9a-f]{24}|-)|file (db\.dump|dex\.dump|users\.json|second-factor\.key|notify\.json) [0-9]+ [0-9a-f]{64}|volume ws-[0-9a-f]{24}-(home|recovery) [0-9]+ [0-9a-f]{64} (-|\[[][{}":,A-Za-z0-9]*\])|index ws-[0-9a-f]{24}-(home|recovery) [0-9]+ [0-9a-f]{64}|failed ws-[0-9a-f]{24}-(home|recovery)|skipped [0-9]{1,7}|seconds [0-9]+)$'
+MANIFEST_LINE='^(portikus-backup 1|created [0-9]{8}T[0-9]{6}Z|vm [0-9.]+|package [0-9A-Za-z.+~:-]+|counts users [0-9]+ workspaces [0-9]+ projects [0-9]+|workspace [0-9a-f-]{36} ('"${WS_NAME}"'|-)|file (db\.dump|dex\.dump|users\.json|second-factor\.key|notify\.json) [0-9]+ [0-9a-f]{64}|volume '"${WS_NAME}"'-(home|recovery) [0-9]+ [0-9a-f]{64} (-|\[[][{}":,A-Za-z0-9]*\])|index '"${WS_NAME}"'-(home|recovery) [0-9]+ [0-9a-f]{64}|failed '"${WS_NAME}"'-(home|recovery)|skipped [0-9]{1,7}|seconds [0-9]+)$'
+
+# The backup limits (ADR 0039), here only, so the nightly run and the
+# channel always agree.  A unit's environment may override each one.
+MIN_AGE_DAYS="${PORTIKUS_BACKUP_MIN_AGE_DAYS:-14}"
+[[ "$MIN_AGE_DAYS" =~ ^[0-9]{1,4}$ ]] || MIN_AGE_DAYS=14
+KEEP_COMPLETE="${PORTIKUS_BACKUP_KEEP_COMPLETE:-3}"
+[[ "$KEEP_COMPLETE" =~ ^[0-9]{1,3}$ ]] || KEEP_COMPLETE=3
+MIN_FREE_MB="${PORTIKUS_BACKUP_MIN_FREE_MB:-1024}"
+[[ "$MIN_FREE_MB" =~ ^[0-9]{1,9}$ ]] || MIN_FREE_MB=1024
+MAX_INDEX_ENTRIES="${PORTIKUS_BACKUP_MAX_INDEX_ENTRIES:-1000000}"
+[[ "$MAX_INDEX_ENTRIES" =~ ^[0-9]{1,9}$ ]] || MAX_INDEX_ENTRIES=1000000
+MAX_REQUESTED="${PORTIKUS_BACKUP_MAX_REQUESTED:-3}"
+[[ "$MAX_REQUESTED" =~ ^[0-9]{1,3}$ ]] || MAX_REQUESTED=3
+MIN_GAP_MINUTES="${PORTIKUS_BACKUP_MIN_GAP_MINUTES:-60}"
+[[ "$MIN_GAP_MINUTES" =~ ^[0-9]{1,4}$ ]] || MIN_GAP_MINUTES=60
 
 # A hung connection is cut after a minute without an answer from sshd,
 # however long the remote command itself runs.

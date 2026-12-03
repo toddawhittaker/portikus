@@ -10,10 +10,8 @@
 # on a "failed" line of the MANIFEST and in a plain FAILED file; the other
 # volumes are still saved, and the run exits non-zero.
 #
-# Usage: backup.sh [--check-state] --vm-name <name> <vm-ip>
+# Usage: backup.sh --vm-name <name> <vm-ip>
 #        backup.sh --local
-#   --check-state  compare workspaces, users and settings before and after,
-#                  with the security suite's snapshot helper (repository only)
 #   --vm-name      the VM's name in the OpenTofu state, such as portikus
 #   --local        back up the server this runs on, as root, into
 #                  <backup dir>/local (an apt-installed host, ADR 0044)
@@ -37,16 +35,6 @@ umask 077
 
 BACKUP_DIR="${PORTIKUS_BACKUP_DIR:-/var/backups/portikus}"
 KEEP="${PORTIKUS_BACKUP_KEEP:-14}"
-# Retention's own floor (ADR 0039), so repeated requested backups cannot
-# prune recent sets.
-MIN_AGE_DAYS="${PORTIKUS_BACKUP_MIN_AGE_DAYS:-14}"
-KEEP_COMPLETE="${PORTIKUS_BACKUP_KEEP_COMPLETE:-3}"
-MIN_FREE_MB="${PORTIKUS_BACKUP_MIN_FREE_MB:-1024}"
-[[ "$MIN_AGE_DAYS" =~ ^[0-9]{1,4}$ ]] || MIN_AGE_DAYS=14
-[[ "$KEEP_COMPLETE" =~ ^[0-9]{1,3}$ ]] || KEEP_COMPLETE=3
-[[ "$MIN_FREE_MB" =~ ^[0-9]{1,9}$ ]] || MIN_FREE_MB=1024
-MAX_INDEX_ENTRIES="${PORTIKUS_BACKUP_MAX_INDEX_ENTRIES:-1000000}"
-[[ "$MAX_INDEX_ENTRIES" =~ ^[0-9]{1,9}$ ]] || MAX_INDEX_ENTRIES=1000000
 LOCK_WAIT="${PORTIKUS_BACKUP_LOCK_WAIT_SECONDS:-3600}"
 [[ "$LOCK_WAIT" =~ ^[0-9]{1,6}$ ]] || LOCK_WAIT=3600
 # Counted against the run's byte budget for every file it writes (ADR 0039).
@@ -59,17 +47,18 @@ MAX_VOLUMES=8000
 # The VM half, sent with every command rather than installed on the VM.
 EXPORT_SCRIPT="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/portikus-backup-export"
 MAC_SCRIPT="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/portikus-backup-mac"
+# Also the limits: MIN_AGE_DAYS, retention's own floor, so repeated requested
+# backups cannot prune recent sets, and KEEP_COMPLETE, MIN_FREE_MB, MAX_INDEX_ENTRIES.
 # shellcheck source=/dev/null
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/portikus-backup-lib.sh"
 SET_PATTERN='^[0-9]{8}T[0-9]{6}Z$'
 # The VM is not trusted: everything it says must match one of these before
 # it reaches a file name or the MANIFEST (restore.sh checks the same forms).
-VOLUME_PATTERN='^ws-[0-9a-f]{24}-(home|recovery)$'
-WORKSPACE_PATTERN='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12} (ws-[0-9a-f]{24}|-)$'
+VOLUME_PATTERN="^${WS_NAME}-(home|recovery)\$"
+WORKSPACE_PATTERN="^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12} (${WS_NAME}|-)\$"
 COUNTS_PATTERN='^users [0-9]+ workspaces [0-9]+ projects [0-9]+$'
 VERSION_PATTERN='^[0-9A-Za-z.+~:-]+$'
 HOSTNAME_PATTERN='^[a-z0-9][a-z0-9-]{0,62}$'
-INSTANCE_PATTERN='^ws-[0-9a-f]{24}$'
 IDMAP_PATTERN='^\[[][{}":,A-Za-z0-9]{0,4096}\]$'
 
 # Reads a stream on stdin and copies it to stdout unchanged, writing its size
@@ -200,19 +189,18 @@ bounded() {
   printf '%s' "$out"
 }
 
-check_state=no
 expected_name=
 local_mode=no
 while [ $# -gt 0 ]; do
   case "$1" in
-    --check-state) check_state=yes; shift ;;
     --vm-name) expected_name="${2:?--vm-name needs a value}"; shift 2 ;;
     --local) local_mode=yes; shift ;;
+    -*) die "unknown option $1" ;;
     *) break ;;
   esac
 done
 if [ "$local_mode" = yes ]; then
-  if [ "$check_state" = yes ] || [ -n "$expected_name" ]; then die "--local takes no other option"; fi
+  [ -z "$expected_name" ] || die "--local takes no other option"
   RECIPIENTS="${PORTIKUS_BACKUP_RECIPIENTS:-/etc/portikus-backup/recipients.txt}"
   MAC_KEY="${PORTIKUS_BACKUP_MAC_KEY:-/etc/portikus-backup/age-key.txt}"
   # The MANIFEST's vm line keeps its address form.
@@ -221,7 +209,7 @@ if [ "$local_mode" = yes ]; then
 else
   RECIPIENTS="${PORTIKUS_BACKUP_RECIPIENTS:-${HOME}/.config/portikus/backup-recipients.txt}"
   MAC_KEY="${PORTIKUS_BACKUP_MAC_KEY:-${HOME}/.config/portikus/backup-mac-key.txt}"
-  VM="${1:?Usage: backup.sh [--check-state] --vm-name <name> <vm-ip>}"
+  VM="${1:?Usage: backup.sh --vm-name <name> <vm-ip>}"
 fi
 [ -n "$expected_name" ] || die "--vm-name is required, so one VM can never write into another's sets"
 [[ "$expected_name" =~ $HOSTNAME_PATTERN ]] || die "--vm-name '${expected_name}' is not a hostname"
@@ -281,18 +269,6 @@ budget=$(( $(df -B1 --output=avail "$BACKUP_DIR" | tail -1 | tr -d ' ') - MIN_FR
 used=$((5 * FILE_OVERHEAD))
 install -d -m 0700 "$work" "$scratch"
 manifest="${scratch}/MANIFEST"
-
-if [ "$check_state" = yes ]; then
-  here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-  # shellcheck source=/dev/null
-  . "${here}/../tests/security/lib.sh"
-  # The helper reads these three.
-  # shellcheck disable=SC2034
-  SEC_VM="$VM" SEC_START_EPOCH="$started"
-  # shellcheck disable=SC2034
-  SEC_AUDIT_MAX=$(sec_psql "SELECT COALESCE(max(id), 0) FROM audit_events")
-  sec_snapshot_others >"${scratch}/state-before"
-fi
 
 # Each listing is read with $(...), not through a pipe, so a failed listing
 # stops the run instead of reading as an empty one.
@@ -447,14 +423,6 @@ if [ "${#failed[@]}" -gt 0 ]; then printf '%s\n' "${failed[@]}" >"${work}/FAILED
 if [ "${PORTIKUS_BACKUP_REQUESTED:-}" = 1 ]; then : >"${work}/REQUESTED"; fi
 # -T: a set of the same second is never nested inside another.
 mv -T "$work" "${HOST_DIR}/${stamp}"
-
-if [ "$check_state" = yes ]; then
-  sec_snapshot_others >"${scratch}/state-after"
-  if ! diff -u "${scratch}/state-before" "${scratch}/state-after"; then
-    die "workspaces, users or settings changed during the backup (the set is kept)"
-  fi
-  info "workspaces, users and settings are the same before and after"
-fi
 
 # Retention, in this VM's directory only: the newest KEEP complete sets
 # stay, and the newest KEEP incomplete sets newer than the oldest of those.

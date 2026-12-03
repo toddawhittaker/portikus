@@ -41,7 +41,6 @@ PILOT_NAME=portikus
 SAMPLE=20
 # dexLocalSubject("local-admin") in packages/auth: the local administrator's subject.
 LOCAL_ADMIN_SUBJECT=Cgtsb2NhbC1hZG1pbhIFbG9jYWw
-INSTANCE_PATTERN='^ws-[0-9a-f]{24}$'
 UUID_PATTERN='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 # backup.sh never writes a larger one.
 MANIFEST_MAX=4194304
@@ -364,15 +363,16 @@ step "volumes imported"
 # ── 6. Instances ─────────────────────────────────────────────────
 # The controller's create adopts volumes that already exist and makes only
 # the missing ones: a fresh Docker volume, and recovery where there was none.
-vm_in "sudo bash -s" <<'EOF'
+vm_in "sudo bash -s -- '${INSTANCE_PATTERN}'" <<'EOF'
 set -euo pipefail
+instance_pattern=$1
 token=$(cat /etc/portikus/controller.token)
 . <(grep -E '^WORKSPACE_(HOME|DOCKER|RECOVERY)_SIZE_GIB=[0-9]+$' /etc/portikus/worker.env)
 runuser -u postgres -- psql -X -q -t -A -F ' ' -d portikus -c \
   "SELECT incus_instance_name, COALESCE(quota_config->>'homeGiB', ''), COALESCE(quota_config->>'dockerGiB', ''), COALESCE(quota_config->>'recoveryGiB', '') FROM workspaces WHERE incus_instance_name IS NOT NULL ORDER BY 1" \
 | while read -r name home docker recovery; do
   home=${home:-$WORKSPACE_HOME_SIZE_GIB} docker=${docker:-$WORKSPACE_DOCKER_SIZE_GIB} recovery=${recovery:-$WORKSPACE_RECOVERY_SIZE_GIB}
-  if ! [[ "$name" =~ ^ws-[0-9a-f]{24}$ && "$home$docker$recovery" =~ ^[0-9]+$ ]]; then
+  if ! [[ "$name" =~ $instance_pattern && "$home$docker$recovery" =~ ^[0-9]+$ ]]; then
     echo "skipped a row that is not in the expected form: ${name}" >&2
     continue
   fi

@@ -190,13 +190,27 @@ if [ "$1" = query ]; then
   esac
 fi
 EOF
-chmod +x "${fake_bin}/incus"
+# sudo: a read of the controller's settings gets FAKE_CONTROLLER_ENV instead
+# (unset: the file cannot be read); anything else runs as it is.
+cat >"${fake_bin}/sudo" <<'EOF'
+#!/usr/bin/env bash
+[ "$1" = -n ] && shift
+if [ "${*: -1}" = /etc/portikus/controller.env ]; then
+  [ -n "${FAKE_CONTROLLER_ENV+set}" ] || exit 2
+  printf '%s\n' "$FAKE_CONTROLLER_ENV" >"${FAKE_INCUS_LOG}.env"
+  set -- "${@:1:$#-1}" "${FAKE_INCUS_LOG}.env"
+fi
+exec "$@"
+EOF
+chmod +x "${fake_bin}/incus" "${fake_bin}/sudo"
 incus_log="${work}/incus.log"
+default_env=$'CONTROLLER_TOKEN=not-for-this-script\nINCUS_PROJECT=portikus\nINCUS_POOL=workspace-data\nINCUS_PROFILE=workspace\nINCUS_IMAGE_ALIAS=portikus'
 
-# destroy_with FAIL -- runs the destroy against the fake; returns its status.
+# destroy_with FAIL [ENV] -- runs the destroy against the fake with ENV as
+# controller.env (default: the real names); returns its status.
 destroy_with() {
   : >"$incus_log"
-  PATH="${fake_bin}:${PATH}" FAKE_INCUS_LOG="$incus_log" FAKE_INCUS_FAIL="$1" \
+  PATH="${fake_bin}:${PATH}" FAKE_INCUS_LOG="$incus_log" FAKE_INCUS_FAIL="$1" FAKE_CONTROLLER_ENV="${2-$default_env}" \
     bash "${here}/../incus/workspace.sh" destroy ws-ours >"${work}/destroy.txt" 2>&1
 }
 
@@ -230,6 +244,33 @@ if grep -q "volume .* does not exist" "${work}/destroy.txt"; then
   bad "a failed volume listing is not read as a missing volume"
 else
   ok "a failed volume listing is not read as a missing volume"
+fi
+
+# The names come from the controller's own settings, never a copy.
+destroy_with "" $'INCUS_PROJECT=other-project\nINCUS_POOL=other-pool\nINCUS_PROFILE=other-profile\nINCUS_IMAGE_ALIAS=other-image' || true
+if grep -qx "query /1.0/instances?project=other-project" "$incus_log" \
+  && grep -qx "query /1.0/storage-pools/other-pool/volumes/custom?project=other-project" "$incus_log"; then
+  ok "destroy uses the project and pool named in controller.env"
+else
+  bad "destroy uses the project and pool named in controller.env"
+fi
+
+: >"$incus_log"
+if PATH="${fake_bin}:${PATH}" FAKE_INCUS_LOG="$incus_log" \
+  bash "${here}/../incus/workspace.sh" destroy ws-ours >"${work}/destroy.txt" 2>&1; then
+  bad "an unreadable controller.env fails the destroy"
+elif [ -s "$incus_log" ]; then
+  bad "an unreadable controller.env fails the destroy before any Incus call"
+else
+  ok "an unreadable controller.env fails the destroy before any Incus call"
+fi
+
+if destroy_with "" $'INCUS_PROJECT=portikus\nINCUS_POOL=workspace-data\nINCUS_PROFILE=workspace'; then
+  bad "a controller.env without every name fails the destroy"
+elif [ -s "$incus_log" ]; then
+  bad "a controller.env without every name fails the destroy before any Incus call"
+else
+  ok "a controller.env without every name fails the destroy before any Incus call"
 fi
 
 echo ""

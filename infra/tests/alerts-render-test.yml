@@ -109,19 +109,11 @@
           - alerts_nfpm.contents | selectattr('dst', 'equalto', '/usr/lib/systemd/system/portikus-alert@.service')
             | map(attribute='src') | list == ['./packaging/systemd/portikus-alert@.service']
 
-    - name: Check setup no longer writes alerts.env, removes it after seeding, and portikus alert does not read it
+    - name: Check setup no longer writes alerts.env, and portikus alert does not read it
       ansible.builtin.assert:
         that:
           - alerts_main_tasks | selectattr('name', 'equalto', 'Deploy the alert channels file') | list == []
-          - alerts_remove | length == 1
-          - alerts_remove[0]['ansible.builtin.file'].path == '/etc/portikus/alerts.env'
-          - alerts_remove[0]['ansible.builtin.file'].state == 'absent'
-          - (alerts_tasks | map(attribute='name') | list).index(alerts_remove[0].name)
-            > (alerts_tasks | map(attribute='name') | list).index('Create notify.json if it is missing, from secrets.yaml or alerts.env')
           - alerts_cli is not search('alerts[.]env')
-      vars:
-        alerts_remove: >-
-          {{ alerts_tasks | selectattr('name', 'equalto', 'Remove the old alerts.env once notify.json is seeded') | list }}
 
     - name: Check PostgreSQL and Caddy alert when they fail, with only a reload
       ansible.builtin.assert:

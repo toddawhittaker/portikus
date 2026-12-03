@@ -102,7 +102,7 @@ firewall() {
     workspace_egress_https_port: "{{ site_vars.workspace_egress_https_port }}"
     workspace_egress_dns_port: "{{ site_vars.workspace_egress_dns_port }}"
     workspace_egress_denied_ranges: "{{ site_vars.workspace_egress_denied_ranges }}"
-    portikus_outbound_proxy_url: "{{ site_vars.portikus_outbound_proxy_url }}"
+    egress_proxy_port: "{{ site_vars.egress_proxy_port }}"
     portikus_preview_port_min: 1024
     portikus_preview_port_max: 65535
     incus_network_name: "{{ site_vars.incus_network_name }}"

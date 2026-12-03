@@ -11,14 +11,6 @@ After=postgresql.service incus.service
 Type=oneshot
 Environment=PORTIKUS_BACKUP_DIR=/var/backups/portikus
 Environment=PORTIKUS_BACKUP_NIGHTLY=portikus-backup
-# The window of the requested-backup cap and of backup.sh's retention floor,
-# which the VM cannot change (ADR 0039).
-Environment=PORTIKUS_BACKUP_MIN_AGE_DAYS=14
-Environment=PORTIKUS_BACKUP_MIN_FREE_MB=1024
-Environment=PORTIKUS_BACKUP_MAX_INDEX_ENTRIES=1000000
-Environment=PORTIKUS_BACKUP_KEEP_COMPLETE=3
-Environment=PORTIKUS_BACKUP_MIN_GAP_MINUTES=60
-Environment=PORTIKUS_BACKUP_MAX_REQUESTED=3
 StateDirectory=portikus-backup-channel
 StateDirectoryMode=0700
 ExecStart=/usr/lib/portikus/backup/portikus-backup-channel --local
