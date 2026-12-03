@@ -9,6 +9,7 @@ import {
 	shellCommandText,
 } from "@portikus/contracts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { noGrowth } from "./chat-growth.js";
 import { fakeHandoff } from "./chat-handoff.js";
 import { fakeSide } from "./chat-side.js";
 import { agentLists, fakeChatState } from "./chat-state.js";
@@ -89,6 +90,7 @@ export function registerChatRoutes(app: FastifyInstance, s: FakeAgentState): voi
 					side.clear(id);
 					chat.history = [];
 					chat.decisions.clear();
+					chat.growth = noGrowth();
 					emit(id, chat.sockets, {
 						type: "snapshot",
 						cards: chat.openCards,
@@ -222,7 +224,7 @@ export function registerChatRoutes(app: FastifyInstance, s: FakeAgentState): voi
 		emit(id, to, { type: "commands", commands: side.commandsFor(id, chat.commands) });
 		emit(id, to, { type: "mcp", servers: chat.mcp });
 		if (chat.signIn) emit(id, to, { type: "signIn", state: chat.signIn });
-		if (chat.context) emit(id, to, { ...chat.context, type: "context" });
+		if (chat.context) emit(id, to, state.contextEvent(chat));
 	}
 
 	app.get(
@@ -288,6 +290,8 @@ export function registerChatRoutes(app: FastifyInstance, s: FakeAgentState): voi
 		Object.assign(chat, {
 			agent: to,
 			started: false,
+			// The new agent's host starts its own count.
+			growth: noGrowth(),
 			signIn: null,
 			signInAfterCheck: null,
 			...agentLists(to),

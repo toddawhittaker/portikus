@@ -19,7 +19,7 @@ export function registerChatTestRoutes(
 	app: FastifyInstance,
 	deps: ChatTestRouteDeps,
 ): void {
-	const { chats, chatOf, emit, record, side } = deps;
+	const { chats, chatOf, emit, record, setContext, side } = deps;
 	const { auto: autoHandoff, editNote, failNext } = deps.handoff;
 
 	// How the next agent swap goes: turns it drops, a delay, or a refusal.
@@ -104,14 +104,12 @@ export function registerChatTestRoutes(
 		return reply.status(204).send();
 	});
 
-	// Set the context figures (body: usedTokens, windowTokens, cache) and send
-	// them to every attachment, as the host does after a request; later
-	// attachments get them too.
+	// Set the context figures (body: usedTokens, windowTokens, cache, and
+	// optionally the growth counts) and send them to every attachment, as the
+	// host does after a request; later attachments get them too.
 	app.post("/__test/chats/:id/context", async (request, reply) => {
 		const id = (request.params as { id: string }).id;
-		const chat = chatOf(id);
-		chat.context = request.body as Record<string, unknown>;
-		emit(id, chat.sockets, { ...chat.context, type: "context" });
+		setContext(id, request.body as Record<string, unknown>);
 		return reply.status(204).send();
 	});
 

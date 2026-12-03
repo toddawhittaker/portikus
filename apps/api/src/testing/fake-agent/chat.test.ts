@@ -1,5 +1,5 @@
 import { CHAT_START_SETTINGS, ChatServerEvent } from "@portikus/contracts";
-import { beforeAll, expect, test } from "vitest";
+import { beforeAll, describe, expect, test } from "vitest";
 import type WebSocket from "ws";
 import { types, untilAttached, useFakeChatAgent } from "./chat-test-client.js";
 
@@ -791,4 +791,122 @@ test("a test sets the sign-in state; attaches carry it and Check again finds wha
 	late.ws.send(JSON.stringify({ type: "signIn.check" }));
 	await expect.poll(states).toEqual(["signedOut", "signedIn"]);
 	late.ws.close();
+});
+
+describe("growth counts, as the host's chat core keeps them (SPEC.md section 10.8)", () => {
+	const post = (id: string, body: object) =>
+		fetch(`http://127.0.0.1:${agent.port}/__test/chats/${id}/context`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify(body),
+		});
+	const contexts = (frames: string[]) =>
+		frames.map((one) => JSON.parse(one)).filter((one) => one.type === "context");
+	const growthOf = (frames: string[]) => contexts(frames).at(-1)?.growth;
+	const figures = (usedTokens: number) => ({
+		usedTokens,
+		windowTokens: 200000,
+		cache: null,
+	});
+	const none = {
+		startTokens: 0,
+		messages: 0,
+		requests: 0,
+		firstMessageTokens: 0,
+		firstMessageRequests: 0,
+		doneMessages: 0,
+		doneTokens: 0,
+		doneRequests: 0,
+	};
+
+	test("messages and requests rise, a turn's end keeps the warm-up and the finished counts, and a later attach gets them", async () => {
+		const id = "550e8400-e29b-41d4-a716-4466554400c1";
+		await newChat(id);
+		const client = await connect(id);
+		await untilAttached(client);
+		await post(id, figures(0));
+		await post(id, figures(300));
+		await expect
+			.poll(() => growthOf(client.frames))
+			.toEqual({ ...none, startTokens: 300, requests: 1 });
+		send(client.ws, "hi");
+		// The host re-sends its figures once the finished turn is counted.
+		await expect.poll(() => contexts(client.frames)).toHaveLength(3);
+		expect(growthOf(client.frames)).toEqual({
+			...none,
+			startTokens: 300,
+			messages: 1,
+			requests: 1,
+			firstMessageTokens: 300,
+			firstMessageRequests: 1,
+			doneMessages: 1,
+			doneTokens: 300,
+			doneRequests: 1,
+		});
+		await post(id, figures(900));
+		send(client.ws, "more");
+		await expect.poll(() => contexts(client.frames)).toHaveLength(5);
+		const done = {
+			startTokens: 300,
+			messages: 2,
+			requests: 2,
+			firstMessageTokens: 300,
+			firstMessageRequests: 1,
+			doneMessages: 2,
+			doneTokens: 900,
+			doneRequests: 2,
+		};
+		expect(growthOf(client.frames)).toEqual(done);
+		const late = await connect(id);
+		await expect.poll(() => types(late.frames)).toContain("context");
+		expect(growthOf(late.frames)).toEqual(done);
+		late.ws.close();
+		client.ws.close();
+	});
+
+	test("/clear starts the counts again, and a drop of more than half restarts them from the figure after it", async () => {
+		const id = "550e8400-e29b-41d4-a716-4466554400c2";
+		await newChat(id);
+		const client = await connect(id);
+		await untilAttached(client);
+		await post(id, figures(300));
+		await post(id, figures(1000));
+		await post(id, figures(600));
+		await expect
+			.poll(() => growthOf(client.frames))
+			.toMatchObject({ startTokens: 300, requests: 3 });
+		await post(id, figures(250));
+		await expect
+			.poll(() => growthOf(client.frames))
+			.toEqual({ ...none, startTokens: 250 });
+		send(client.ws, "/clear");
+		await expect.poll(() => types(client.frames).at(-1)).toBe("settings");
+		await post(id, figures(400));
+		await expect
+			.poll(() => growthOf(client.frames))
+			.toEqual({ ...none, startTokens: 400, requests: 1 });
+		client.ws.close();
+	});
+
+	test("counts a test sends replace the fake's own, and later figures count on from them", async () => {
+		const id = "550e8400-e29b-41d4-a716-4466554400c3";
+		await newChat(id);
+		const client = await connect(id);
+		await untilAttached(client);
+		await post(id, {
+			...figures(70000),
+			growth: { startTokens: 30000, messages: 2, requests: 4 },
+		});
+		await expect
+			.poll(() => growthOf(client.frames))
+			.toEqual({
+				...none,
+				startTokens: 30000,
+				messages: 2,
+				requests: 4,
+			});
+		await post(id, figures(80000));
+		await expect.poll(() => growthOf(client.frames)).toMatchObject({ requests: 5 });
+		client.ws.close();
+	});
 });
