@@ -238,3 +238,101 @@ Small refactorings, grouped by area as `enhancement` checklists:
 - **#2334:** infrastructure, the Makefile and CI.
 
 Changes users or operators would see, which need your ruling: **#2330**.
+
+## Shared rules for task agents
+
+Every task prompt points here. Your prompt adds your task row, your base
+commit, and anything particular to the task.
+
+### Setup and process
+
+- In your worktree: `git fetch origin && git reset --hard <base from your
+  prompt>`, then `git switch -c task/81-<short-name>`.
+- Node: the `.nvmrc` version must be first on PATH. The SessionStart hook does
+  this; otherwise use its full path. Run `corepack pnpm install
+  --frozen-lockfile`, and use `corepack pnpm` for every pnpm command. A fresh
+  worktree needs `corepack pnpm build` before e2e.
+- Act as the agent named in your task row: read `.claude/agents/<owner>.md` and
+  follow it.
+- Database tests need a private, fresh test database named after your task
+  (docs/WORKFLOW.md, "Local PostgreSQL for database tests"). Give the container
+  a unique name and port, and remove it when you finish.
+
+### Machine load (Todd's rule: nothing may be killed for lack of memory)
+
+- Before any heavy run, check `free -g`. If less than 8 GB is available, wait
+  and check again rather than starting it.
+- Run at most one Playwright run of your own at a time. Use `--workers 2` or
+  fewer for local e2e runs.
+- Run long suites in the foreground and wait for them. Never end your turn
+  while something of yours still runs in the background. Stop every monitor
+  you started before you report.
+
+### Tests and verification
+
+- Tests come first. A bug fix starts with a failing test, designed from the
+  SPEC.md invariant. Anything a user can see ships with Playwright tests.
+- Verify the way CI does, so the PR goes green on its first run:
+  - Merge the current epic head into your branch before opening the PR.
+  - Run the unit suite as CI shards it: both shards, with
+    `TEST_DATABASE_URL` set.
+  - Run `node scripts/check-changed-coverage.mjs` against the epic branch.
+    CI's bar is 80% of changed lines.
+  - Run every Playwright spec for each page your change touches.
+- A failure near your code is yours until it is shown to fail the same way on
+  the base without your change. "Passes when run alone" does not prove a flake.
+- Before the PR, typecheck, lint and the affected tests must be green. Run
+  `make infra-check` for infra or packaging changes. Report each command with
+  its counts.
+
+### Refactoring tasks (T1 to T12)
+
+- The task changes how the code is built, not what it does. These stay exactly
+  as they are: public interfaces and HTTP APIs, database schemas, file and
+  storage formats, URLs, error messages a caller could depend on, and anything
+  a user sees.
+- Pin the behaviour first. If your task row says an earlier task pinned it,
+  start from that task's head. Otherwise, before restructuring code that no
+  test would notice breaking, add tests that pass on the code as it is now.
+  Commit them alone, then refactor. For a stylesheet or template, the
+  behaviour is the rendered pixels: take Playwright screenshots across pages,
+  both themes, widths and states before, and require identical pixels after.
+- Never weaken, skip or delete a test to get a pass. A test may change only
+  when it tested how the code was built, and the report names each one.
+- If you find wrong behaviour, leave it as it is and report it.
+- Join two pieces only when a change to one would always have to be made to
+  the other. Delete code only when you can show nothing reaches it.
+- Touch only what the task names.
+- If the simpler shape needs a change to anything in the first rule, or a
+  product decision, stop that part, report it, and finish the rest.
+- If the problem grew by accident, propose the lint check that would have
+  caught it.
+
+### Scope and pull requests
+
+- Do not edit docs/STATUS.md, this plan, or SPEC.md section 29. Put a proposed
+  STATUS line (one sentence on what was delivered, and any new open items) in
+  the PR body.
+- Never `git add -A`. No attribution lines. Never force-push; merge the epic
+  branch in to catch up.
+- Open the PR into `epic/81-audit-fixes`, never into main (D11 is the one
+  exception and its prompt says so). Its body holds:
+  - `Refs #N`;
+  - the SPEC.md section it serves;
+  - how it was verified;
+  - the STATUS line.
+- Do not merge your PR, and do not wait for it to land. Report as soon as it
+  is open.
+- Stay inside your listed files, and name any exception in the report.
+- Never touch the lab VM (10.20.30.30) or the retired pilot. Only the agent
+  whose prompt says so may use the rehearsal VM.
+- If a choice is left open, stop and report it rather than guessing.
+
+### Report
+
+Under about 25 lines:
+- the PR number and its head commit;
+- what was built, and what was left out;
+- each test command with its result;
+- any file outside your list;
+- any choice you stopped on.
