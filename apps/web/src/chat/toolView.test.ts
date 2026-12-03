@@ -401,21 +401,23 @@ test("a moved file, a mix of changes and a pair of files each read plainly", () 
 		"",
 	);
 	expect([same.verb?.done, same.target]).toEqual(["Edited", "2 files"]);
-	// Codex's own kind object is read too.
-	const raw = toolView(
+	// The mapper sends the kind as a word and a rename's new path beside it; anything else is left out.
+	const mapped = toolView(
 		"fileChange",
 		{
 			changes: [
-				{ path: "a", kind: { type: "update", move_path: "c" }, diff: "" },
-				{ path: "b", kind: { type: "weird" }, diff: "" },
+				{ path: "a", kind: "update", movePath: "c", diff: "" },
+				{ path: "b", kind: "weird", diff: "" },
+				{ path: "d", kind: { type: "update" }, diff: "" },
 				"not a change",
 			],
 		},
 		"",
 	);
-	expect(raw.detail?.kind === "files" && raw.detail.files.map((f) => f.kind)).toEqual([
-		"move",
-	]);
+	expect(
+		mapped.detail?.kind === "files" &&
+			mapped.detail.files.map((f) => [f.kind, f.movePath]),
+	).toEqual([["move", "c"]]);
 });
 
 test("a file change with nothing readable keeps its title", () => {
@@ -655,6 +657,7 @@ test("each known tool keeps its icon, verb, file target and label", () => {
 		WebFetch: { url: "https://example.org" },
 		WebSearch: { query: "q" },
 		webSearch: { query: "q" },
+		toString: { command: "ls" },
 	};
 	const rows = Object.entries(inputs).map(([name, input]) => {
 		const line = toolLine(name, input, "title");
@@ -692,6 +695,8 @@ test("each known tool keeps its icon, verb, file target and label", () => {
 		["WebFetch", "globe", "Fetched", "https://example.org", "WebFetch"],
 		["WebSearch", "globe", "Searched the web for", "q", "WebSearch"],
 		["webSearch", "globe", "Searched the web for", "q", "Web search"],
+		// A tool named like an object's own property is still an unknown tool.
+		["toString", "box", null, "title", "toString"],
 	]);
 	// A file change or subagent call the row cannot read keeps the plain box.
 	expect(toolLine("fileChange", { changes: [] }, "t").icon).toBe("box");
