@@ -46,7 +46,7 @@ export function UploadFields({
 			className="m-0 grid gap-3 border-0 p-0"
 			data-testid={`cert-upload-${which}`}
 		>
-			<legend className="mb-1 p-0 font-medium text-[13px] text-ink">{legend}</legend>
+			<legend className="mb-1 p-0 font-medium text-sm text-ink">{legend}</legend>
 			<p className={HINT_CLASS}>PEM files, as most authorities send them. {covers}</p>
 			{part("certificate", "Certificate")}
 			{part(

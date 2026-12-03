@@ -108,7 +108,7 @@ export function LmsGroup() {
 		>
 			{data ? (
 				<>
-					<dl className="m-0 grid gap-2 text-[13px]" data-testid="lms-tool-urls">
+					<dl className="m-0 grid gap-2 text-sm" data-testid="lms-tool-urls">
 						{(
 							[
 								["Login address", data.toolUrls.loginUrl],
@@ -144,7 +144,7 @@ export function LmsGroup() {
 							<h4 className="pk-group-label">Set by the operator</h4>
 							<ul className="m-0 grid gap-1 pl-5" data-testid="lms-operator">
 								{data.operatorPlatforms.map((p) => (
-									<li key={`${p.issuer} ${p.clientId}`} className="text-[13px]">
+									<li key={`${p.issuer} ${p.clientId}`} className="text-sm">
 										<span className="font-medium">{p.name}</span>{" "}
 										<span className="font-mono [overflow-wrap:anywhere]">
 											{p.issuer}
@@ -203,7 +203,7 @@ export function LmsGroup() {
 						}
 					>
 						{save.isError ? (
-							<p className="m-0 text-[13px] text-status-error" role="alert">
+							<p className="m-0 text-sm text-status-error" role="alert">
 								{errorText(save.error)}
 							</p>
 						) : null}

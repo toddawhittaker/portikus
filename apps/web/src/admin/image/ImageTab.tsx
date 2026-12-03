@@ -223,12 +223,12 @@ function ImageSections({
 				}
 			>
 				{busy ? (
-					<p id="image-busy-note" className="pk-muted m-0 text-[13px]">
+					<p id="image-busy-note" className="pk-muted m-0 text-sm">
 						{IMAGE_BUSY_REASON}
 					</p>
 				) : null}
 				{!data.previous ? (
-					<p id="image-no-previous" className="pk-muted m-0 text-[13px]">
+					<p id="image-no-previous" className="pk-muted m-0 text-sm">
 						There is no previous image to roll back to.
 					</p>
 				) : null}
@@ -604,7 +604,7 @@ function ImagesGroup({
 		>
 			{data.disk ? <DiskSpace disk={data.disk} /> : null}
 			{data.images.length === 0 ? (
-				<p className="pk-muted m-0 text-[13px]">No images yet.</p>
+				<p className="pk-muted m-0 text-sm">No images yet.</p>
 			) : (
 				<TableBox label="Workspace images on this host">
 					<table className="pk-table" data-testid="image-table">
@@ -703,7 +703,7 @@ function ImagesGroup({
 				</TableBox>
 			)}
 			{data.otherWorkspaces > 0 ? (
-				<p className="pk-muted m-0 text-[13px]" data-testid="image-other-workspaces">
+				<p className="pk-muted m-0 text-sm" data-testid="image-other-workspaces">
 					{data.otherWorkspaces} workspace{data.otherWorkspaces === 1 ? "" : "s"} run
 					{data.otherWorkspaces === 1 ? "s" : ""} an older image no longer on this host.
 					Rebuild a workspace to move it to the default image.

@@ -354,7 +354,7 @@ export function LogsTab() {
 							{invalid.levels ? (
 								<p
 									id="logs-levels-err"
-									className="pk-error m-0 basis-full text-[12px] leading-4 text-status-error"
+									className="pk-error m-0 basis-full text-xs leading-4 text-status-error"
 								>
 									{invalid.levels}
 								</p>

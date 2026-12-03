@@ -55,7 +55,7 @@ export function LiveHelpCard({
 					<h2 className="pk-text-heading m-0" id="course-live-title">
 						Live help
 					</h2>
-					<p className="pk-muted m-0 text-[13px]">
+					<p className="pk-muted m-0 text-sm">
 						{failed && count === undefined ? (
 							<span data-testid="course-live-error">
 								Portikus could not load live help. Reload the page to try again.

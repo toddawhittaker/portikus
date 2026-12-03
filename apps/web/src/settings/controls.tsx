@@ -116,7 +116,7 @@ export function NavButton({
 			type="button"
 			aria-current={current ? "page" : undefined}
 			onClick={onClick}
-			className={`pk-focus-ring min-h-9 w-full rounded-sm py-1 text-left text-[14px] leading-5 text-ink ${
+			className={`pk-focus-ring min-h-9 w-full rounded-sm py-1 text-left text-md leading-5 text-ink ${
 				nested ? "pr-2 pl-6" : "px-2"
 			} ${current ? "bg-surface-selected font-medium" : "hover:bg-surface-hover"}`}
 		>

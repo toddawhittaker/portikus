@@ -181,7 +181,7 @@ function CacheCard({ data }: { data: DockerAdminResponse }) {
 					<dd className="m-0">{longTime(cache.updatedAt)}</dd>
 				</dl>
 			) : (
-				<p className="pk-muted m-0 text-[13px]" data-testid="docker-cache-unknown">
+				<p className="pk-muted m-0 text-sm" data-testid="docker-cache-unknown">
 					The cache has not reported yet. It reports once a minute; if this stays, the
 					cache is not running on the server.
 				</p>
@@ -211,7 +211,7 @@ function CacheCard({ data }: { data: DockerAdminResponse }) {
 						onConfirm={confirm}
 					>
 						{clear.isError ? (
-							<p className="m-0 text-[13px] text-status-error" role="alert">
+							<p className="m-0 text-sm text-status-error" role="alert">
 								{clearRefusedText(clear.error)}
 							</p>
 						) : null}
@@ -306,7 +306,7 @@ function HubAccountCard({ data }: { data: DockerAdminResponse }) {
 		>
 			{/* One region, so the new state is announced when the cache applies it. */}
 			<div role="status" className="grid gap-2">
-				<p className="m-0 text-[13px]" data-testid="docker-hub-state">
+				<p className="m-0 text-sm" data-testid="docker-hub-state">
 					{isSet
 						? "An account is set. The cache pulls from Docker Hub with it. Its token is never shown."
 						: "No account is set. The cache pulls from Docker Hub anonymously."}
@@ -350,7 +350,7 @@ function HubAccountCard({ data }: { data: DockerAdminResponse }) {
 					onChange={(event) => setToken(event.target.value)}
 				/>
 				{set.isError ? (
-					<p className="m-0 text-[13px] text-status-error" role="alert">
+					<p className="m-0 text-sm text-status-error" role="alert">
 						{errorText(set.error)}
 					</p>
 				) : null}
@@ -401,7 +401,7 @@ function HubAccountCard({ data }: { data: DockerAdminResponse }) {
 						}
 					>
 						{remove.isError ? (
-							<p className="m-0 text-[13px] text-status-error" role="alert">
+							<p className="m-0 text-sm text-status-error" role="alert">
 								{errorText(remove.error)}
 							</p>
 						) : null}
@@ -453,7 +453,7 @@ function GhcrCard({ data }: { data: DockerAdminResponse }) {
 			}
 		>
 			<div className="grid gap-2">
-				<label className="pk-switch text-[13px]">
+				<label className="pk-switch text-sm">
 					<input
 						type="checkbox"
 						role="switch"
@@ -473,7 +473,7 @@ function GhcrCard({ data }: { data: DockerAdminResponse }) {
 							Waiting for the cache to apply the change.
 						</Notice>
 					) : cache?.cacheOff ? (
-						<p className="pk-muted m-0 text-[13px]" data-testid="docker-ghcr-state">
+						<p className="pk-muted m-0 text-sm" data-testid="docker-ghcr-state">
 							The pull cache is off, so workspaces reach ghcr.io directly.
 						</p>
 					) : data.ghcrEnabled && cache && !cache.ghcrUp ? (
@@ -481,7 +481,7 @@ function GhcrCard({ data }: { data: DockerAdminResponse }) {
 							The ghcr.io cache is not answering, so ghcr.io pulls in workspaces fail.
 						</Notice>
 					) : (
-						<p className="pk-muted m-0 text-[13px]" data-testid="docker-ghcr-state">
+						<p className="pk-muted m-0 text-sm" data-testid="docker-ghcr-state">
 							{!cache
 								? "The cache has not reported yet."
 								: data.ghcrEnabled
@@ -492,11 +492,11 @@ function GhcrCard({ data }: { data: DockerAdminResponse }) {
 				</div>
 			</div>
 			{save.isError ? (
-				<p className="m-0 text-[13px] text-status-error" role="alert">
+				<p className="m-0 text-sm text-status-error" role="alert">
 					{errorText(save.error)}
 				</p>
 			) : null}
-			<p id="docker-ghcr-warning" className="m-0 text-[13px]">
+			<p id="docker-ghcr-warning" className="m-0 text-sm">
 				While on, workspaces cannot push to ghcr.io.
 			</p>
 		</AdminGroup>

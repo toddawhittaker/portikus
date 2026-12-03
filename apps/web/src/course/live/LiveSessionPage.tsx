@@ -112,7 +112,7 @@ function LiveSession() {
 						{data ? `Live help with ${data.session.displayName}` : "Live help"}
 					</h1>
 					{data && !ended ? (
-						<p className="pk-muted m-0 text-[13px] [overflow-wrap:anywhere]">
+						<p className="pk-muted m-0 text-sm [overflow-wrap:anywhere]">
 							Project {data.session.projectName}. Ends at{" "}
 							<time dateTime={data.session.endsAt}>
 								{dateTimeText(data.session.endsAt)}
@@ -132,7 +132,7 @@ function LiveSession() {
 							<Icon name="sign-out" size="sm" />
 							{leave.isPending ? "Leaving…" : "Leave session"}
 						</Button>
-						<p className="pk-muted m-0 text-[12px]">
+						<p className="pk-muted m-0 text-xs">
 							{leaveFailed
 								? "Portikus could not end the session. Try again."
 								: "Leaving ends the session for the student too."}

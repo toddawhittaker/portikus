@@ -88,7 +88,7 @@ export function ModeCard({ view }: { view: AdminEgressView }) {
 			actions={
 				<fieldset
 					aria-labelledby="egress-mode-title"
-					className="pk-segmented text-[13px] @max-xl:mt-1 @max-xl:w-full!"
+					className="pk-segmented text-sm @max-xl:mt-1 @max-xl:w-full!"
 					data-testid="egress-mode"
 				>
 					{(["open", "allow-list"] as const).map((mode) => (
@@ -110,7 +110,7 @@ export function ModeCard({ view }: { view: AdminEgressView }) {
 		>
 			{/* Only a state that needs attention gets a coloured fill. */}
 			<p
-				className={`m-0 flex items-start gap-2 text-[13px] ${
+				className={`m-0 flex items-start gap-2 text-sm ${
 					status.tone === "error"
 						? "rounded-sm bg-status-error-soft px-3 py-2 text-ink"
 						: status.tone === "pending"
@@ -173,7 +173,7 @@ export function ModeCard({ view }: { view: AdminEgressView }) {
 						onConfirm={confirm}
 					>
 						{write.isError ? (
-							<p className="m-0 text-[13px] text-status-error" role="alert">
+							<p className="m-0 text-sm text-status-error" role="alert">
 								{egressErrorText(write.error)}
 							</p>
 						) : null}

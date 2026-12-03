@@ -193,12 +193,12 @@ export function ProviderGroup({ view }: { view: AiSettingsView }) {
 					/>
 				)}
 				<fieldset className="m-0 grid min-w-0 gap-2 border-0 p-0">
-					<legend className="pk-label mb-1.5 p-0 text-[14px] font-medium">Key</legend>
+					<legend className="pk-label mb-1.5 p-0 text-md font-medium">Key</legend>
 					<div className="flex flex-wrap items-center gap-3">
 						<span
 							ref={keyState}
 							tabIndex={-1}
-							className="text-[14px] outline-none"
+							className="text-md outline-none"
 							data-testid="ai-key-state"
 						>
 							{keyText(view)}
@@ -245,7 +245,7 @@ export function ProviderGroup({ view }: { view: AiSettingsView }) {
 					) : null}
 				</fieldset>
 				{save.isError ? (
-					<p className="m-0 text-[13px] text-status-error" role="alert">
+					<p className="m-0 text-sm text-status-error" role="alert">
 						{errorText(save.error)}
 					</p>
 				) : null}

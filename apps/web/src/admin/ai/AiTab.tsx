@@ -89,7 +89,7 @@ function SwitchGroup({ view }: { view: AiSettingsView }) {
 		<Group id="ai-switch-title" title="Assistant" testId="ai-switch-group">
 			<div className="grid gap-1">
 				<label
-					className={`pk-switch text-[14px] ${locked ? "cursor-not-allowed text-ink-muted" : ""}`}
+					className={`pk-switch text-md ${locked ? "cursor-not-allowed text-ink-muted" : ""}`}
 				>
 					<input
 						type="checkbox"
@@ -103,11 +103,7 @@ function SwitchGroup({ view }: { view: AiSettingsView }) {
 					/>
 					<span>Turn on the assistant for administrators</span>
 				</label>
-				<p
-					id={REASON}
-					className="pk-muted m-0 text-[13px]"
-					data-testid="ai-switch-reason"
-				>
+				<p id={REASON} className="pk-muted m-0 text-sm" data-testid="ai-switch-reason">
 					{locked
 						? blocked
 						: on
@@ -115,7 +111,7 @@ function SwitchGroup({ view }: { view: AiSettingsView }) {
 							: "When on, administrators see the Assistant button in the header."}
 				</p>
 				{save.isError ? (
-					<p className="m-0 text-[13px] text-status-error" role="alert">
+					<p className="m-0 text-sm text-status-error" role="alert">
 						{errorText(save.error)}
 					</p>
 				) : null}

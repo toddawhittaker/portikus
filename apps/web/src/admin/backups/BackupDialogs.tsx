@@ -273,7 +273,7 @@ export function RestoreDialog({
 					{m.unavailable ? (
 						<p
 							id="backup-restore-none"
-							className="m-0 text-[13px]"
+							className="m-0 text-sm"
 							data-testid="backup-restore-none"
 						>
 							{m.unavailable}
@@ -308,7 +308,7 @@ function RestorePicker({
 		return (
 			<p
 				id="backup-restore-none"
-				className="m-0 text-[13px]"
+				className="m-0 text-sm"
 				data-testid="backup-restore-none"
 			>
 				{noChoicesText(m)}
@@ -367,17 +367,17 @@ function RestoreBody({
 				setChoice={setChoice}
 			/>
 			{!m.noChoices && !m.loading && !m.ready ? (
-				<p id="backup-restore-choose" className="pk-muted m-0 text-[13px]">
+				<p id="backup-restore-choose" className="pk-muted m-0 text-sm">
 					{m.fromSet ? "Choose a workspace to restore." : "Choose a backup set."}
 				</p>
 			) : null}
 			{missing > 0 && m.covered.length > 0 ? (
-				<p className="pk-muted m-0 text-[13px]">
+				<p className="pk-muted m-0 text-sm">
 					{missing} workspace{missing === 1 ? "" : "s"} in this set no longer exist
 					{missing === 1 ? "s" : ""} and cannot be restored here.
 				</p>
 			) : null}
-			<dl className="pk-dl text-[13px]">
+			<dl className="pk-dl text-sm">
 				{m.presetWorkspace ? (
 					<>
 						<dt>Workspace</dt>
@@ -391,13 +391,13 @@ function RestoreBody({
 					{m.folder ? `~/${m.folder}` : "Not chosen yet"}
 				</dd>
 			</dl>
-			<p className="pk-muted m-0 text-[13px]">
+			<p className="pk-muted m-0 text-sm">
 				The workspace must be running. If the folder already exists, or the home does
 				not have room for the copy, the host refuses and nothing changes. The student is
 				told when the copy is done.
 			</p>
 			{m.stopped ? (
-				<p id="backup-restore-stopped" className="m-0 text-[13px] text-status-warning">
+				<p id="backup-restore-stopped" className="m-0 text-sm text-status-warning">
 					{STOPPED_WARNING}
 				</p>
 			) : null}
@@ -406,7 +406,7 @@ function RestoreBody({
 				{m.stopped ? STOPPED_WARNING : ""}
 			</span>
 			{serverError ? (
-				<p className="m-0 text-[13px] text-status-error" role="alert">
+				<p className="m-0 text-sm text-status-error" role="alert">
 					{serverError}
 				</p>
 			) : null}
@@ -506,7 +506,7 @@ export function ReplaceHomeDialog({
 				if (restore) onConfirm(restore.id);
 			}}
 		>
-			<ul className="m-0 list-disc pl-4 text-[13px] text-ink-muted">
+			<ul className="m-0 list-disc pl-4 text-sm text-ink-muted">
 				<li>If the workspace is running, it stops, and the student is told why.</li>
 				<li>Each active project gets a recovery point first.</li>
 				<li>

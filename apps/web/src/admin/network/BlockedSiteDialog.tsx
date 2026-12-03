@@ -106,7 +106,7 @@ export function BlockedSiteDialog({
 				</div>
 				{write.isError ? (
 					<p
-						className="m-0 mt-3 text-[13px] text-status-error"
+						className="m-0 mt-3 text-sm text-status-error"
 						role="alert"
 						data-testid="egress-block-error"
 					>

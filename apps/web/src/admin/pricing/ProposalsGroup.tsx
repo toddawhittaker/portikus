@@ -80,7 +80,7 @@ function Proposal({ proposal }: { proposal: PriceProposal }) {
 			aria-labelledby={headingId}
 			data-testid={`proposal-${proposal.model}`}
 		>
-			<h4 id={headingId} tabIndex={-1} className="m-0 text-[14px] font-medium">
+			<h4 id={headingId} tabIndex={-1} className="m-0 text-md font-medium">
 				<span className="pk-mono-body [overflow-wrap:anywhere]">{proposal.model}</span>{" "}
 				<span className="font-normal text-ink-muted">
 					{PROVIDER_LABEL[proposal.provider]}, {current ? "changes a row" : "a new row"}
@@ -164,7 +164,7 @@ function Proposal({ proposal }: { proposal: PriceProposal }) {
 				</Button>
 			</div>
 			{decide.isError ? (
-				<p className="m-0 text-[13px] text-status-error" role="alert">
+				<p className="m-0 text-sm text-status-error" role="alert">
 					{errorText(decide.error)}
 				</p>
 			) : null}

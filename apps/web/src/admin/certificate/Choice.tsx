@@ -14,12 +14,12 @@ export function Choice<T extends string>({
 }) {
 	return (
 		<fieldset className="m-0 grid content-start gap-2 border-0 p-0">
-			<legend className="mb-2 p-0 font-medium text-[13px] text-ink">{legend}</legend>
+			<legend className="mb-2 p-0 font-medium text-sm text-ink">{legend}</legend>
 			{choices.map((choice) => {
 				const id = `${name}-${choice.value}`;
 				// The whole row stays clickable; the name is the short label, the sentence its description.
 				return (
-					<label key={choice.value} className="flex items-start gap-2 text-[13px]">
+					<label key={choice.value} className="flex items-start gap-2 text-sm">
 						<input
 							type="radio"
 							name={name}

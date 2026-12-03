@@ -14,7 +14,7 @@ const VARIANT_CLASS = {
 } as const;
 
 const SIZE_CLASS = {
-	sm: "h-[var(--size-control-sm)] px-2 text-[13px]",
+	sm: "h-[var(--size-control-sm)] px-2 text-sm",
 	md: "h-[var(--pk-control)] px-[var(--pk-pad)] text-[length:var(--pk-font)]",
 	lg: "h-[var(--size-control-lg)] px-5 text-[15px]",
 } as const;

@@ -100,7 +100,7 @@ export function SourcesGroup({ view }: { view: AiSettingsView }) {
 					</li>
 				))}
 				{sources.length === 0 ? (
-					<li className="pk-muted text-[14px]">
+					<li className="pk-muted text-md">
 						No pages. Saving an empty list uses the providers' own pages.
 					</li>
 				) : null}
@@ -153,7 +153,7 @@ export function SourcesGroup({ view }: { view: AiSettingsView }) {
 				</div>
 			) : null}
 			{save.isError ? (
-				<p className="m-0 text-[13px] text-status-error" role="alert">
+				<p className="m-0 text-sm text-status-error" role="alert">
 					{errorText(save.error)}
 				</p>
 			) : null}

@@ -70,10 +70,7 @@ export function EntriesPart({
 			}
 		>
 			{view.entries.length === 0 ? (
-				<p
-					className="m-0 text-[13px] text-ink-muted"
-					data-testid="egress-entries-empty"
-				>
+				<p className="m-0 text-sm text-ink-muted" data-testid="egress-entries-empty">
 					No hosts or ranges yet. Add a host name such as api.example.edu, or allow one
 					from the refused names or the host test.
 				</p>
@@ -96,7 +93,7 @@ export function EntriesPart({
 									<td>
 										<span className="pk-host-value font-mono">{entry.value}</span>
 										{entry.kind === "range" ? (
-											<span className="ml-2 text-[12px] text-ink-muted">range</span>
+											<span className="ml-2 text-xs text-ink-muted">range</span>
 										) : null}
 									</td>
 									<td className="text-ink-muted">{entry.label || "No label"}</td>
@@ -165,7 +162,7 @@ export function EntriesPart({
 						}}
 					>
 						{write.isError ? (
-							<p className="m-0 text-[13px] text-status-error" role="alert">
+							<p className="m-0 text-sm text-status-error" role="alert">
 								{egressErrorText(write.error)}
 							</p>
 						) : null}

@@ -269,10 +269,10 @@ export function HelperTerminal({
 				tabIndex={0}
 			/>
 			<div className="pk-live-foot">
-				<p className="pk-muted m-0 text-[12px]" id={leaveHintId}>
+				<p className="pk-muted m-0 text-xs" id={leaveHintId}>
 					<kbd className="pk-mono-body">Alt+Shift+Q</kbd> leaves the terminal.
 				</p>
-				<p className="pk-muted m-0 text-[12px]" role="status">
+				<p className="pk-muted m-0 text-xs" role="status">
 					{problem ? PROBLEM_TEXT[problem] : ""}
 				</p>
 				{problem === "lost" || problem === "too-many" ? (
