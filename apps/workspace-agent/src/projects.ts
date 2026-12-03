@@ -413,15 +413,22 @@ export async function duplicateProject(
 	homeDir: string,
 ): Promise<AgentProject> {
 	const { source, target } = await sourceAndFreeTarget(slug, to, homeDir);
+	// Copy beside the target and rename when whole, so a listing during a
+	// long copy never finds a half-copied project under its final name.
+	const temporary = join(
+		projectsDir(homeDir),
+		`${TEMPORARY_PREFIX}${randomBytes(8).toString("hex")}`,
+	);
 	try {
 		// --no-dereference keeps symlinks as symlinks, so a link pointing
 		// outside the project is copied, never followed (SPEC.md §24.6).
-		await run("cp", ["-a", "--no-dereference", "--", source.path, target.path], {
+		await run("cp", ["-a", "--no-dereference", "--", source.path, temporary], {
 			maxBuffer: 1024 * 1024,
 			timeout: COPY_TIMEOUT_MS,
 		});
+		await rename(temporary, target.path);
 	} catch (error) {
-		await rm(target.path, { recursive: true, force: true });
+		await rm(temporary, { recursive: true, force: true });
 		if (saysNoSpace(errorMessage(error))) {
 			throw new AgentFailure("STORAGE_FULL", "no space left in the home folder");
 		}
