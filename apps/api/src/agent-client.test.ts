@@ -7,6 +7,7 @@ import {
 	AGENT_TIMEOUT_MS,
 	AgentCallError,
 	AgentClient,
+	readAgentError,
 	readJson,
 } from "./agent-client.js";
 
@@ -321,6 +322,8 @@ test("an agent that answers with a redirect is treated as unavailable", async ()
 	expect(followed).toBe(false);
 });
 
+const UUID = "550e8400-e29b-41d4-a716-446655440000";
+
 /** A body that sends some bytes and then fails mid-stream, as a dropped connection does. */
 function brokenBody(): ReadableStream<Uint8Array> {
 	return new ReadableStream({
@@ -414,4 +417,72 @@ test("any other agent failure on a terminal question is raised", async () => {
 	await expect(
 		client.answerTerminalQuestion("term-1", { id: "toolu_1", inTerminal: true }),
 	).rejects.toMatchObject({ code: "TERMINAL_NOT_FOUND" });
+});
+
+test("an agent error answer on the download path and the raw reader carries its status", async () => {
+	const port = await startUpstream((_request, response) => {
+		response.writeHead(409, { "content-type": "application/json" });
+		response.end(JSON.stringify({ error: { code: "BUSY", message: "busy" } }));
+	});
+	const client = new AgentClient("127.0.0.1", port, "token");
+
+	const download = await client.downloadProject("alpha").catch((caught) => caught);
+	expect(download).toBeInstanceOf(AgentCallError);
+	expect([download.code, download.status]).toEqual(["BUSY", 409]);
+
+	const raw = await readAgentError(await client.fetchRaw("GET", "/projects/alpha/x"));
+	expect([raw.code, raw.message, raw.status]).toEqual(["BUSY", "busy", 409]);
+});
+
+test("every method checks a reply against its schema and fails as an unavailable agent", async () => {
+	const port = await startUpstream((_request, response) => {
+		response.writeHead(200, { "content-type": "application/json" });
+		response.end(JSON.stringify({ unexpected: true }));
+	});
+	const client = new AgentClient("127.0.0.1", port, "token");
+
+	const attempts = [
+		client.listProjects(),
+		client.createProject({ slug: "alpha", source: "new", gitInit: false }),
+		client.terminalsExit(),
+		client.openForward(3000),
+		client.createRecoveryPoint("alpha", { projectId: UUID, pointId: UUID }),
+		client.probeProtocol(5173),
+		client.stopProcess(10, { startTicks: 1, force: false }),
+		client.listRecoveryAsides(),
+	];
+	for (const attempt of attempts) {
+		const error = await attempt.catch((caught: unknown) => caught);
+		expect(error).toBeInstanceOf(AgentCallError);
+		expect((error as AgentCallError).code).toBe("AGENT_UNAVAILABLE");
+	}
+});
+
+test("a project slug is encoded in every agent URL", async () => {
+	const seen: string[] = [];
+	const port = await startUpstream((request, response) => {
+		seen.push(`${request.method} ${request.url}`);
+		response.writeHead(204);
+		response.end();
+	});
+	const client = new AgentClient("127.0.0.1", port, "token");
+	const slug = "a/b c";
+
+	await client.renameProject(slug, "x");
+	await client.duplicateProject(slug, "x");
+	await client.deleteProject(slug);
+	await client.gitInit(slug);
+	await client.downloadProject(slug);
+	await client.restoreRecoveryPoint(slug, "p/q", { projectId: UUID, sha256: "a".repeat(64) });
+
+	expect(seen).toEqual([
+		"POST /projects/a%2Fb%20c/rename",
+		"POST /projects/a%2Fb%20c/duplicate",
+		"DELETE /projects/a%2Fb%20c",
+		"POST /projects/a%2Fb%20c/git-init",
+		"GET /projects/a%2Fb%20c/archive",
+		"POST /projects/a%2Fb%20c/recovery-points/p%2Fq/restore",
+	]);
+	expect(client.projectEventsUrl(slug)).toContain("/projects/a%2Fb%20c/events");
+	expect(client.checkOutputUrl(slug, "t")).toContain("/projects/a%2Fb%20c/checks/");
 });
