@@ -21,8 +21,7 @@ ANSIBLE_DIR=/usr/share/portikus/ansible
 CONFIG_FILE=/etc/portikus/portikus.yaml
 SECRETS_FILE=/etc/portikus/secrets.yaml
 SETUP_UNIT=portikus-setup.service
-UNITS="portikus-setup portikus-api portikus-worker portikus-controller portikus-egress-apply.path
-portikus-registry-hub portikus-registry-ghcr portikus-registry-job.path portikus-registry-status.timer"
+UNIT_DIR=/usr/lib/systemd/system
 READ_LINE="Read the local administrator's one-time password with: sudo cat ${PASSWORD_FILE}"
 
 usage() {
@@ -41,7 +40,8 @@ setup        Apply ${CONFIG_FILE} to this host with the shipped Ansible
              --follow  show the log of the current or last run of
                        ${SETUP_UNIT} until it ends; exit 0 if it
                        succeeded, 1 otherwise
-status       Show the package version and the state of each unit.
+status       Show the package version and the state of each unit the
+             package ships.
 
 reset-admin  Give the local administrator a new one-time password, the
              administrator role, and a working account, and end its
@@ -168,8 +168,15 @@ setup() {
 status() {
   echo "portikus $(dpkg-query -W -f '${Version}' portikus 2>/dev/null || echo unknown)"
   echo "node $("${NODE}" --version 2>/dev/null || echo missing)"
-  for unit in ${UNITS}; do
-    printf '%-32s %s\n' "${unit}" "$(systemctl is-active "${unit}" 2>/dev/null || true)"
+  # Every unit the package ships; a template (name@.service) has no state of its own.
+  for file in "${UNIT_DIR}"/portikus-*; do
+    unit="${file##*/}"
+    case "${unit}" in
+      *@.*) continue ;;
+      *.service | *.socket | *.timer | *.path) ;;
+      *) continue ;;
+    esac
+    printf '%-40s %s\n' "${unit}" "$(systemctl is-active "${unit}" 2>/dev/null || true)"
   done
   # Setup holds the administrator back until browsers can check the site (SPEC.md section 24.10).
   if [ -e "${ADMIN_PENDING}" ]; then

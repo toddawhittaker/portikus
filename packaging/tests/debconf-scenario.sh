@@ -19,11 +19,15 @@ cat >/usr/bin/systemctl <<'EOF'
 echo "$*" >>/tmp/systemctl.log
 # Units listed in /tmp/active-units are "activating", as a running oneshot is;
 # is-active then exits 3, the same as real systemd.  Units listed in
-# /tmp/running-units are active, and a restart notes whether notify.json exists.
+# /tmp/running-units are active, a restart notes whether notify.json exists,
+# and a restart of a unit listed in /tmp/failing-units fails.
 for unit; do :; done
 case "$1" in
 is-active) grep -qxF "$unit" /tmp/running-units 2>/dev/null || exit 3 ;;
 restart) [ -e /etc/portikus/notify.json ] && echo "notify.json present" >>/tmp/systemctl.log ;;
+esac
+case "$1" in
+restart | try-restart) ! grep -qxF "$unit" /tmp/failing-units 2>/dev/null || exit 1 ;;
 show) grep -qxF "$unit" /tmp/active-units 2>/dev/null && echo activating || echo inactive ;;
 esac
 exit 0
@@ -521,6 +525,28 @@ EOF
 	[ -z "$long" ] || fail "the warning has a line over 78 columns: $long"
 	grep -qF 'port 443' /tmp/install.log || fail "the warning does not name the 443 rule"
 	! grep -qF 'hooks.example.com' /tmp/install.log || fail "the warning printed the webhook URL"
+	;;
+restart-failure)
+	# A unit that will not restart is named with a journalctl hint, and the
+	# install still ends with setup started (SPEC.md section 21.12).
+	install_with <<'EOF'
+portikus portikus/public_host string portikus.example.edu
+portikus portikus/tls select internal
+portikus portikus/provider select dex
+portikus portikus/storage select file
+portikus portikus/storage_size string 1
+EOF
+	printf '%s\n' portikus-api.service portikus-worker.service >/tmp/running-units
+	printf '%s\n' portikus-api.service portikus-worker.service portikus-registry-hub.service >/tmp/failing-units
+	: >/tmp/systemctl.log
+	DEBIAN_FRONTEND=noninteractive dpkg-reconfigure portikus >/tmp/install.log 2>&1 || fail "reconfigure failed on a restart that failed"
+	for unit in portikus-api.service portikus-worker.service portikus-registry-hub.service; do
+		grep -qxF "portikus: could not restart $unit; see journalctl -u $unit" /tmp/install.log ||
+			fail "no message for $unit, whose restart failed"
+	done
+	! grep -qF 'could not restart portikus-controller.service' /tmp/install.log || fail "a message for a unit that was not running"
+	! grep -qF 'could not restart portikus-registry-ghcr.service' /tmp/install.log || fail "a message for a restart that worked"
+	grep -qxF 'start --no-block portikus-setup.service' /tmp/systemctl.log || fail "setup did not start after a failed restart"
 	;;
 tls-default)
 	# A preseed without the certificate question gets Portikus's own authority.
