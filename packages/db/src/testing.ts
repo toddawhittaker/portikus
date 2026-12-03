@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { hostname } from "node:os";
+import type { Role } from "@portikus/contracts";
 import type { Kysely } from "kysely";
 import pg from "pg";
 import { expect } from "vitest";
@@ -288,9 +289,9 @@ export interface TestUserOverrides {
 	oidc_subject?: string;
 	email?: string | null;
 	display_name?: string;
-	role?: string;
-	provider_role?: string;
-	granted_role?: string | null;
+	role?: Role;
+	provider_role?: Role;
+	granted_role?: Role | null;
 	disabled_at?: string | null;
 	shutdown_grace_seconds?: number | null;
 }

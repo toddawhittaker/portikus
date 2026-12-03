@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
+import { isStaff } from "@portikus/auth";
 import { guideFilesFor } from "../assistant/guides.js";
 import { operationByName } from "../catalog/index.js";
 import type { OperationInputValues } from "../catalog/run.js";
@@ -37,7 +38,7 @@ export function registerResources(
 	dataNote: string,
 ) {
 	// A student never holds a key, so the role check is for the type as much as the data.
-	if (caller.role === "administrator" || caller.role === "instructor") {
+	if (isStaff(caller.role)) {
 		for (const { file, path } of guideFilesFor(caller.role)) {
 			server.registerResource(
 				file,

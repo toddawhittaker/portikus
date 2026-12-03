@@ -1,4 +1,4 @@
-import { API_KEY_PREFIX } from "@portikus/contracts";
+import { API_KEY_PREFIX, type Role } from "@portikus/contracts";
 import {
 	createTestDb,
 	hasTestDb,
@@ -86,7 +86,7 @@ describe.skipIf(!hasTestDb())("API key state", () => {
 	const input: CreateKeyInput = { name: "laptop", scope: "read", periodDays: 30 };
 
 	const instructor = () => insertTestUser(t.db, { role: "instructor" });
-	const dexLocal = (role = "instructor") =>
+	const dexLocal = (role: Role = "instructor") =>
 		insertTestUser(t.db, {
 			role,
 			oidc_issuer: DEX_ACCOUNT_ISSUER,

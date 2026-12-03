@@ -6,8 +6,8 @@ import {
 	EGRESS_PRESETS,
 	EgressBlockedSiteRequest,
 	EgressDeleteQuery,
+	type EgressEntryKind,
 	EgressEntryRequest,
-	type EgressMode,
 	EgressModeRequest,
 	EgressPortsRequest,
 	EgressPresetId,
@@ -71,14 +71,14 @@ async function readView(db: Kysely<Database>): Promise<AdminEgressView | null> {
 		.execute();
 	return {
 		version: s.egress_version,
-		mode: s.egress_mode as EgressMode,
+		mode: s.egress_mode,
 		presets: s.egress_presets.filter(
 			(p): p is EgressPresetId => EgressPresetId.safeParse(p).success,
 		),
 		ports: s.egress_ports,
 		entries: entries.map((e) => ({
 			id: e.id,
-			kind: e.kind as "host" | "range",
+			kind: e.kind,
 			value: e.value,
 			label: e.label,
 			createdAt: e.created_at.toISOString(),
@@ -149,7 +149,10 @@ async function audit(
 	});
 }
 
-async function countKind(trx: Transaction<Database>, kind: string): Promise<number> {
+async function countKind(
+	trx: Transaction<Database>,
+	kind: EgressEntryKind,
+): Promise<number> {
 	const row = await trx
 		.selectFrom("egress_entries")
 		.select(sql<number>`count(*)::int`.as("n"))

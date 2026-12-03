@@ -1,4 +1,4 @@
-import type { EgressApplyPolicy } from "@portikus/contracts";
+import type { EgressApplyPolicy, EgressMode } from "@portikus/contracts";
 import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
@@ -28,7 +28,7 @@ beforeEach(async () => {
 });
 
 async function setPolicy(values: {
-	mode?: string;
+	mode?: EgressMode;
 	presets?: string[];
 	ports?: number[];
 	version: number;

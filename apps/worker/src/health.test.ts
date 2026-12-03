@@ -1,4 +1,4 @@
-import { HealthSample } from "@portikus/contracts";
+import { HealthSample, type Role } from "@portikus/contracts";
 import {
 	createTestDb,
 	hasTestDb,
@@ -271,7 +271,7 @@ test.skipIf(skip)(
 					oidc_issuer: "https://issuer.test",
 					oidc_subject: name as string,
 					display_name: name as string,
-					role: role as string,
+					role: role as Role,
 					disabled_at: disabledAt,
 				})),
 			)

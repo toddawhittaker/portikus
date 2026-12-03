@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { PasskeyCredential } from "./auth.js";
+import { PasskeyCredential, Role } from "./auth.js";
 
 /**
  * API keys for administrators and instructors (SPEC.md sections 24.8 and
@@ -54,7 +54,7 @@ export const AdminApiKey = ApiKey.extend({
 	owner: z.object({
 		id: z.string().uuid(),
 		displayName: z.string(),
-		role: z.enum(["administrator", "instructor", "student"]),
+		role: Role,
 	}),
 });
 export type AdminApiKey = z.infer<typeof AdminApiKey>;

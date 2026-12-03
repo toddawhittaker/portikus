@@ -120,7 +120,7 @@ async function usageFor(
 		users: userRows.map((r) => ({
 			userId: r.user_id,
 			displayName: r.display_name,
-			agent: CodingAgent.parse(r.agent),
+			agent: r.agent,
 			...counts(r),
 		})),
 		daily: dayRows.map((r) => ({
