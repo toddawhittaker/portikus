@@ -31,18 +31,18 @@ import type { Editor } from "@tiptap/core";
 import {
 	type DragEvent,
 	type FormEvent,
+	type RefObject,
 	useCallback,
 	useEffect,
 	useId,
+	useImperativeHandle,
 	useLayoutEffect,
 	useRef,
 	useState,
 } from "react";
-import { flushSync } from "react-dom";
 import { useStore } from "zustand";
 import { registerAgentDropTarget } from "../agents/agentDropTargets.js";
 import { agentTabName, CODING_AGENT_NAME } from "../agents/codingAgentName.js";
-import { currentPlatform } from "../platform.js";
 import { endsVoiceShortcut, isVoiceShortcut } from "../voice/shortcut.js";
 import { stop as stopReading } from "../voice/speak.js";
 import { useSpeechInput } from "../voice/useSpeechInput.js";
@@ -57,7 +57,11 @@ import {
 	sideQuestion,
 	useComposerMenu,
 } from "./ComposerCommandMenu.js";
-import { ComposerPickers } from "./ComposerPickers.js";
+import {
+	type ComposerControl,
+	ComposerPickers,
+	type ComposerPickersHandle,
+} from "./ComposerPickers.js";
 import { type ChatState, type ChatStore, sideOffered } from "./chatStore.js";
 import { lineText, useComposerAttachments } from "./composerAttachments.js";
 import {
@@ -78,6 +82,12 @@ import {
 	showInterim,
 } from "./composerEditor.js";
 import { useComposerHistory } from "./composerHistory.js";
+import {
+	CODE_HINT,
+	newestShell,
+	useComposerAnnouncer,
+	useSendTracking,
+} from "./composerSending.js";
 import { modeOf } from "./models.js";
 import type { ReadAloud } from "./readAloud.js";
 import { isShellCommand } from "./shellCommand.js";
@@ -94,7 +104,6 @@ const tooLong = (length: number) =>
 	`Your message was not sent because it is ${COUNT.format(length)} characters long, over the limit of ${COUNT.format(MAX_CHAT_TEXT_CHARS)}. Shorten it and send again.`;
 const VOICE_HINT =
 	"Hold Space on this button, or Alt+Shift+M in the message box, to talk.";
-const warningOn = (mode: ChatModeInfo) => `${mode.label} is on. ${mode.description}`;
 const placeholder = (agent: CodingAgent) =>
 	`Message ${CODING_AGENT_NAME[agent]}, or paste or drop images`;
 /** The placeholder's advice, said on focus: a combobox may not carry aria-placeholder. */
@@ -107,40 +116,12 @@ const KEY_HINT =
 const runningHint = (name: string) =>
 	`Enter sends without stopping ${name}. Esc stops it.`;
 const SHELL_RUNNING_HINT = "The command is running. Esc stops it.";
-const CODE_HINT = `In code, Enter adds a line. ${currentPlatform() === "mac" ? "Cmd" : "Ctrl"}+Enter sends.`;
 const SAVING = "Wait for the files to finish saving.";
 const sendingText = (name: string) => `Wait for your last message to reach ${name}.`;
 const NOTHING_TO_SEND = "Type a message or attach a file first.";
-// Said once on entering a block: the visible hint is only a description, read on focus.
-const CODE_ANNOUNCED = `In a code block. ${CODE_HINT} Press Enter three times at the end to leave it.`;
-const SHELL_ANNOUNCED = "Shell command mode";
 const shellHint = (name: string) =>
 	`Shell command. Enter runs it in the project folder, and ${name} sees the output with your next message.`;
 const PASTED_NAME = "pasted-text.txt";
-
-/** A message sent and not yet echoed back by the host. */
-interface Sending {
-	/** The store's last `seq` when it was sent; the echo comes after it. */
-	seq: number;
-	text: string;
-	keys: string[];
-	/** The newest `!` command in the conversation when it was sent. */
-	shell: string;
-	/**
-	 * Held to follow a fresh start's note: only its own echo ends the send,
-	 * not the note's, and a failure leaves it in the box.
-	 */
-	fresh: boolean;
-}
-
-/** The text of the newest message the student sent, as the conversation shows it. */
-function newestUserText(state: ChatState): string | null {
-	for (let at = state.items.length - 1; at >= 0; at--) {
-		const item = state.items[at];
-		if (item?.kind === "message" && item.role === "user") return item.markdown;
-	}
-	return null;
-}
 
 /** The line under the box that fits what the box is doing now. */
 function footHint(now: {
@@ -156,13 +137,12 @@ function footHint(now: {
 	return now.turnRunning ? runningHint(now.name) : KEY_HINT;
 }
 
-/** The key of the newest `!` command in the conversation, or "". */
-function newestShell(state: ChatState): string {
-	for (let at = state.items.length - 1; at >= 0; at--) {
-		const item = state.items[at];
-		if (item?.kind === "shell") return item.key;
-	}
-	return "";
+/** What ChatView asks of the box. */
+export interface ComposerHandle {
+	/** Put the keyboard in the box without scrolling. */
+	focus: () => void;
+	/** Put a starter's text in an empty box; a draft already typed is kept, never replaced. */
+	fill: (text: string) => void;
 }
 
 export interface ComposerProps {
@@ -175,6 +155,7 @@ export interface ComposerProps {
 	onSwitchAgent?: (agent: CodingAgent) => Promise<void>;
 	/** Open the side pane and ask it the question, if any; returns why it was refused, or null. */
 	onSide?: (question: string) => string | null;
+	handle?: RefObject<ComposerHandle | null>;
 }
 
 /** The permission mode in force when it is one that warns, else null. */
@@ -191,6 +172,7 @@ export function Composer({
 	terminalId,
 	onSwitchAgent,
 	onSide,
+	handle,
 }: ComposerProps) {
 	const ids = useId();
 	const agent = useStore(store, (state) => state.settings?.agent ?? "claude");
@@ -202,17 +184,11 @@ export function Composer({
 	);
 	/** Something Stop can end: a turn, or a `!` command the host is running. */
 	const running = turnRunning || shellRunning;
-	const echoed = useStore(store, (state) => state.lastUserMessageSeq);
-	const lastShell = useStore(store, newestShell);
-	const lastError = useStore(store, (state) => state.lastError);
-	const connection = useStore(store, (state) => state.connection);
 	const commands = useStore(store, selectCommands);
 	const sideOn = useStore(store, sideOffered);
-	const [sending, setSending] = useState<Sending | null>(null);
 	const coldNote = useColdSendNote(store);
 	/** A send held while the student chooses where it goes (ColdSendChoice.tsx). */
 	const [choosing, setChoosing] = useState(false);
-	const [announced, setAnnounced] = useState("");
 	const [error, setError] = useState("");
 	const [dragging, setDragging] = useState(false);
 	const [inCode, setInCode] = useState(false);
@@ -233,6 +209,7 @@ export function Composer({
 	const host = useRef<HTMLDivElement | null>(null);
 	const editor = useRef<Editor | null>(null);
 	const picker = useRef<HTMLInputElement | null>(null);
+	const pickers = useRef<ComposerPickersHandle | null>(null);
 	const history = useComposerHistory(store);
 	/** Stop holds the keyboard; when it goes with the turn, the box takes it (SPEC.md §25.8). */
 	const stopFocused = useRef(false);
@@ -271,55 +248,20 @@ export function Composer({
 	const agentNow = useRef(agent);
 	agentNow.current = agent;
 
-	// The echo of the student's own message ends the send; text typed since stays.
-	useEffect(() => {
-		if (!sending) return;
-		// A `!` command is never echoed as a message: the host accepts it by adding it.
-		const ran = isShellCommand(sending.text) && lastShell !== sending.shell;
-		const own =
-			echoed > sending.seq &&
-			(!sending.fresh || newestUserText(store.getState()) === sending.text);
-		if (own || ran) {
-			const box = editor.current;
-			if (box && composerText(box) === sending.text) box.commands.clearContent(true);
-			clearFiles(sending.keys);
-			setSending(null);
-		} else if (lastError && lastError.seq > sending.seq) {
-			// The error shows in the conversation; the draft stays to send again.
-			if (sending.fresh) setError(HELD_BACK);
-			setSending(null);
-		}
-	}, [echoed, lastShell, lastError, sending, clearFiles, store]);
-
-	// A new socket may never echo a send the old one carried.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: only when the connection changes
-	useEffect(() => {
-		setSending(null);
-	}, [connection]);
-
-	useEffect(() => {
-		if (warningMode) setAnnounced(warningOn(warningMode));
-	}, [warningMode]);
+	const heldBack = useCallback(() => setError(HELD_BACK), []);
+	const { sending, setSending } = useSendTracking(store, editor, clearFiles, heldBack);
+	const { announced, announce } = useComposerAnnouncer({
+		warningMode,
+		inCode,
+		shell,
+		filesStatus: files.status,
+	});
 
 	// The host names the agent after the editor is made; its label and placeholder follow.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: redraws when the agent changes
 	useEffect(() => {
 		if (editor.current) refreshComposer(editor.current);
 	}, [agent]);
-
-	// Emptied on leaving the block, so entering the next one is announced again.
-	useEffect(() => {
-		setAnnounced((now) =>
-			inCode ? CODE_ANNOUNCED : now === CODE_ANNOUNCED ? "" : now,
-		);
-	}, [inCode]);
-
-	// Said once as the mode turns on, and emptied as it turns off so the next entry is said again.
-	useEffect(() => {
-		setAnnounced((now) =>
-			shell ? SHELL_ANNOUNCED : now === SHELL_ANNOUNCED ? "" : now,
-		);
-	}, [shell]);
 
 	useLayoutEffect(() => {
 		if (running || !stopFocused.current) return;
@@ -329,8 +271,6 @@ export function Composer({
 		if (lost) editor.current?.view.dom.focus({ preventScroll: true });
 	}, [running]);
 
-	const announce = useCallback((text: string) => setAnnounced(text), []);
-
 	// The box is the menu's combobox: it says whether the list is shown and which option is current.
 	useEffect(() => {
 		if (editor.current)
@@ -339,10 +279,6 @@ export function Composer({
 				active: activeOption,
 			});
 	}, [listShown, listId, activeOption]);
-
-	useEffect(() => {
-		if (files.status !== "") setAnnounced(files.status);
-	}, [files.status]);
 
 	const speech = useSpeechInput((words) => {
 		if (editor.current) insertAtCursor(editor.current, words);
@@ -487,36 +423,16 @@ export function Composer({
 			return;
 		}
 		if (!option.control || !openControl(option.control)) {
-			setAnnounced(`${option.label} works only in the terminal, so it is not sent.`);
+			announce(`${option.label} works only in the terminal, so it is not sent.`);
 			return;
 		}
 		// The control does the command's job here: the typed command goes.
 		clearMenuText(box, menu);
 	}
 
-	/**
-	 * Open the Chat options control with this test id: a picker's menu, or
-	 * the MCP server list, with the keyboard on it. False when it is not
-	 * there yet, as before the host reports its settings.
-	 */
-	function openControl(testId: string): boolean {
-		const control = host.current
-			?.closest("form")
-			?.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
-		if (!control) return false;
-		const mcp = testId === "composer-mcp";
-		// The controls live in the options panel, which must show before one can take focus.
-		flushSync(() => {
-			setOptionsOpen(true);
-			if (mcp) setMcpOpen(true);
-		});
-		control.focus();
-		if (!mcp) {
-			control.dispatchEvent(
-				new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
-			);
-		}
-		return true;
+	/** Open a Chat options control with the keyboard on it; false when it is not there yet. */
+	function openControl(control: ComposerControl): boolean {
+		return pickers.current?.open(control) ?? false;
 	}
 
 	/**
@@ -662,6 +578,29 @@ export function Composer({
 
 	const focusText = useCallback(() => editor.current?.view.focus(), []);
 
+	useImperativeHandle(handle, () => ({
+		// Focus never scrolls: only the conversation scrolls, and only by its own rules.
+		focus: () => editor.current?.view.dom.focus({ preventScroll: true }),
+		fill: (text) => {
+			const box = editor.current;
+			if (!box) return;
+			if (!box.isEmpty) {
+				box.view.focus();
+				return;
+			}
+			box
+				.chain()
+				.setContent({
+					type: "doc",
+					content: [{ type: "paragraph", content: [{ type: "text", text }] }],
+				})
+				.focus("end", { scrollIntoView: false })
+				.run();
+			// TipTap focuses on the next frame; the student's next key should land now.
+			box.view.focus();
+		},
+	}));
+
 	function hasFiles(event: DragEvent): boolean {
 		return event.dataTransfer.types.includes("Files");
 	}
@@ -773,6 +712,7 @@ export function Composer({
 							pickerMenuOpen.current = menuOpen;
 						}}
 						onSwitchAgent={onSwitchAgent}
+						handle={pickers}
 					/>
 					<div className="pk-composer-actions">
 						{sideOn && onSide ? (

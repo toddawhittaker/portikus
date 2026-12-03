@@ -425,6 +425,38 @@ test("Up and Down keep the history while Chat options are open", async () => {
 	expect(value()).toBe("one");
 });
 
+test("a picker that goes away with its menu open leaves Escape and history to the box", async () => {
+	const model = (value: string, displayName: string, resolvedModel = value) => ({
+		value,
+		displayName,
+		resolvedModel,
+		description: "A model",
+		supportsAutoMode: true,
+	});
+	const latest = model("opus", "Opus 5.5", "claude-opus-5-5");
+	act(() => store.setState({ models: [latest, model("claude-opus-4-8", "Opus 4.8")] }));
+	draw();
+	settings({ model: "opus" });
+	sendEach("one");
+	fireEvent.click(screen.getByTestId("composer-options"));
+	const trigger = screen.getByTestId("composer-version");
+	trigger.focus();
+	fireEvent.keyDown(trigger, { key: "ArrowDown" });
+	await screen.findByRole("menu", { name: /^Version / });
+	// The new list has no pinned versions, so the Version picker and its menu go.
+	act(() => store.setState({ models: [latest] }));
+	expect(screen.queryByTestId("composer-version")).toBeNull();
+	up();
+	expect(value()).toBe("one");
+	emit("turn.started", { at: 0 });
+	fireEvent.keyDown(input(), { key: "Escape" });
+	expect(screen.getByTestId("composer-options").getAttribute("aria-expanded")).toBe(
+		"false",
+	);
+	fireEvent.keyDown(input(), { key: "Escape" });
+	expect(sent.at(-1)).toEqual({ type: "interrupt" });
+});
+
 test("Up in an empty box brings back the last message sent, formatting and all", () => {
 	draw();
 	fireEvent.keyDown(input(), { key: "ArrowUp" });
