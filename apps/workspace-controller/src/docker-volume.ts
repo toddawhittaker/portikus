@@ -5,6 +5,7 @@ import {
 	VOLUME_CREATE_TIMEOUT_MS,
 } from "@portikus/contracts";
 import { errorMessage } from "@portikus/observability";
+import type { z } from "zod";
 import {
 	ensureVolume,
 	parseIncusSize,
@@ -14,6 +15,7 @@ import {
 	volumePath,
 } from "./host.js";
 import { IncusError } from "./incus.js";
+import { StorageVolume } from "./incus-shapes.js";
 import { enc, type ProviderHost } from "./provider-host.js";
 
 /**
@@ -44,12 +46,11 @@ export async function ensureDockerVolume(
 	if (seed) {
 		try {
 			// A copy cannot be smaller than its source, which is the build volume's size.
-			const source = (await host.client.request(
-				"GET",
+			const source = await host.client.get(
 				volumePath(host.pool, SEED_VOLUME_NAME),
-				undefined,
+				StorageVolume,
 				signal,
-			)) as { config?: Record<string, unknown> };
+			);
 			const sourceGiB = Math.ceil((parseIncusSize(source.config?.size) ?? 0) / 2 ** 30);
 			const totalGiB = Math.max(
 				dockerGiB + Math.ceil(seed.sizeBytes / 1024 ** 3),
@@ -59,17 +60,18 @@ export async function ensureDockerVolume(
 				"POST",
 				`/1.0/storage-pools/${enc(host.pool)}/volumes/custom`,
 				{
-					name: volume,
-					config: {
-						size: `${totalGiB}GiB`,
-						"security.shifted": "true",
-						[SEED_SHARE_KEY]: String(totalGiB - dockerGiB),
+					body: {
+						name: volume,
+						config: {
+							size: `${totalGiB}GiB`,
+							"security.shifted": "true",
+							[SEED_SHARE_KEY]: String(totalGiB - dockerGiB),
+						},
+						source: { type: "copy", pool: host.pool, name: SEED_VOLUME_NAME },
 					},
-					source: { type: "copy", pool: host.pool, name: SEED_VOLUME_NAME },
+					signal,
+					timeoutMs: VOLUME_CREATE_TIMEOUT_MS,
 				},
-				signal,
-				undefined,
-				VOLUME_CREATE_TIMEOUT_MS,
 			);
 			return;
 		} catch (err) {
@@ -113,19 +115,18 @@ export async function readSeedInfo(
 	host: ProviderHost,
 	signal?: AbortSignal,
 ): Promise<SeedInfo | null> {
-	let volume: { config?: Record<string, string> };
+	let volume: z.infer<typeof StorageVolume>;
 	try {
-		volume = (await host.client.request(
-			"GET",
+		volume = await host.client.get(
 			volumePath(host.pool, SEED_VOLUME_NAME),
-			undefined,
+			StorageVolume,
 			signal,
-		)) as { config?: Record<string, string> };
+		);
 	} catch (err) {
 		if (err instanceof IncusError && err.code === "NOT_FOUND") return null;
 		throw err;
 	}
-	const raw = volume?.config?.[SEED_INFO_KEY];
+	const raw = volume.config?.[SEED_INFO_KEY];
 	if (!raw) return null;
 	try {
 		const parsed = SeedInfo.safeParse(JSON.parse(raw));

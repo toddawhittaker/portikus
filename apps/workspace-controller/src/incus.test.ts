@@ -5,7 +5,9 @@ import * as path from "node:path";
 import type { Duplex } from "node:stream";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import WebSocket, { WebSocketServer } from "ws";
+import { z } from "zod";
 import { DEFAULT_REQUEST_TIMEOUT_MS, IncusClient, IncusError } from "./incus.js";
+import { sync } from "./incus-test-http.js";
 
 let socketPath: string;
 let server: http.Server;
@@ -124,7 +126,9 @@ test("async envelope followed by wait success", async () => {
 		project: "testproj",
 	});
 	const result = await client.request("POST", "/1.0/instances", {
-		name: "test",
+		body: {
+			name: "test",
+		},
 	});
 	expect(result).toMatchObject({ status_code: 200, metadata: { done: true } });
 	expect(callCount).toBe(2);
@@ -151,7 +155,9 @@ test("wait 103 maps to TIMEOUT", async () => {
 	});
 	try {
 		await client.request("PUT", "/1.0/instances/x/state", {
-			action: "stop",
+			body: {
+				action: "stop",
+			},
 		});
 		expect.fail("should have thrown");
 	} catch (err) {
@@ -183,7 +189,7 @@ test("a failed operation maps to OPERATION_FAILED with Incus's message", async (
 	};
 	const client = new IncusClient({ socketPath, project: "testproj" });
 	await expect(
-		client.request("PUT", "/1.0/instances/x/state", { action: "stop" }),
+		client.request("PUT", "/1.0/instances/x/state", { body: { action: "stop" } }),
 	).rejects.toMatchObject({
 		code: "OPERATION_FAILED",
 		message:
@@ -213,7 +219,9 @@ test("a pool that fills during an operation maps to STORAGE_FULL", async () => {
 		});
 	};
 	const client = new IncusClient({ socketPath, project: "testproj" });
-	await expect(client.request("POST", "/1.0/instances", {})).rejects.toMatchObject({
+	await expect(
+		client.request("POST", "/1.0/instances", { body: {} }),
+	).rejects.toMatchObject({
 		code: "STORAGE_FULL",
 	});
 });
@@ -254,7 +262,7 @@ test("409 maps to ALREADY_EXISTS", async () => {
 		project: "testproj",
 	});
 	try {
-		await client.request("POST", "/1.0/instances", {});
+		await client.request("POST", "/1.0/instances", { body: {} });
 		expect.fail("should have thrown");
 	} catch (err) {
 		expect((err as IncusError).code).toBe("ALREADY_EXISTS");
@@ -389,7 +397,10 @@ test("getWithEtag returns the metadata and the ETag header", async () => {
 		);
 	};
 	const client = new IncusClient({ socketPath, project: "testproj" });
-	const result = await client.getWithEtag("/1.0/instances/x");
+	const result = await client.getWithEtag(
+		"/1.0/instances/x",
+		z.object({ a: z.number() }),
+	);
 	expect(result).toEqual({ metadata: { a: 1 }, etag: '"abc"' });
 	expect(url).toBe("/1.0/instances/x?project=testproj");
 });
@@ -404,8 +415,47 @@ test("getWithEtag refuses a response without an ETag", async () => {
 		});
 	};
 	const client = new IncusClient({ socketPath, project: "testproj" });
-	await expect(client.getWithEtag("/1.0/instances/x")).rejects.toMatchObject({
+	await expect(
+		client.getWithEtag("/1.0/instances/x", z.object({})),
+	).rejects.toMatchObject({
 		code: "OPERATION_FAILED",
+	});
+});
+
+// A reply the controller cannot read is refused rather than passed on as undefined.
+test("get returns a reply that matches its schema", async () => {
+	handler = (_req, res) => respond(res, 200, sync({ target: "abc", extra: 1 }));
+	const client = new IncusClient({ socketPath, project: "testproj" });
+	const alias = await client.get(
+		"/1.0/images/aliases/x",
+		z.object({ target: z.string() }),
+	);
+	expect(alias).toEqual({ target: "abc" });
+});
+
+test("get refuses a reply that does not match its schema", async () => {
+	handler = (_req, res) => respond(res, 200, sync({ name: "x" }));
+	const client = new IncusClient({ socketPath, project: "testproj" });
+	await expect(
+		client.get("/1.0/images/aliases/x", z.object({ target: z.string() })),
+	).rejects.toMatchObject({
+		name: "IncusError",
+		code: "OPERATION_FAILED",
+		message: "unexpected Incus reply",
+	});
+});
+
+test("getWithEtag refuses a reply that does not match its schema", async () => {
+	handler = (_req, res) => {
+		res.writeHead(200, { "Content-Type": "application/json", ETag: '"abc"' });
+		res.end(JSON.stringify(sync({ a: "not a number" })));
+	};
+	const client = new IncusClient({ socketPath, project: "testproj" });
+	await expect(
+		client.getWithEtag("/1.0/instances/x", z.object({ a: z.number() })),
+	).rejects.toMatchObject({
+		code: "OPERATION_FAILED",
+		message: "unexpected Incus reply",
 	});
 });
 
@@ -492,7 +542,7 @@ test("a request with a long-lived signal still times out at the default", async 
 		const client = new IncusClient({ socketPath, project: "testproj" });
 		const signal = new AbortController().signal;
 		const caught = client
-			.request("GET", "/1.0/hang", undefined, signal)
+			.request("GET", "/1.0/hang", { signal })
 			.catch((e: unknown) => e);
 		await vi.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS - 1);
 		expect(await Promise.race([caught, Promise.resolve("pending")])).toBe("pending");
@@ -511,7 +561,7 @@ test("a request can be given its own longer bound", async () => {
 		};
 		const client = new IncusClient({ socketPath, project: "testproj" });
 		const caught = client
-			.request("POST", "/1.0/hang", {}, undefined, undefined, 60_000)
+			.request("POST", "/1.0/hang", { body: {}, timeoutMs: 60_000 })
 			.catch((e: unknown) => e);
 		await vi.advanceTimersByTimeAsync(59_999);
 		expect(await Promise.race([caught, Promise.resolve("pending")])).toBe("pending");
@@ -543,7 +593,7 @@ test("an operation wait is bounded at its own timeout plus 5 seconds", async () 
 		};
 		const client = new IncusClient({ socketPath, project: "testproj" });
 		const caught = client
-			.request("POST", "/1.0/instances", {}, undefined, 100)
+			.request("POST", "/1.0/instances", { body: {}, waitSeconds: 100 })
 			.catch((e: unknown) => e);
 		await waiting;
 		await vi.advanceTimersByTimeAsync(104_000);
