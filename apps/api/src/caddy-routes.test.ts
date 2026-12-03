@@ -34,7 +34,7 @@ const CADDY_ONLY = [
  */
 const FROM_CADDY_CALLERS: Record<string, { calls: number; route: string }> = {
 	"certificate/edge.ts": { calls: 1, route: "/edge/certificate-ask" },
-	"routes/preview.ts": { calls: 1, route: "/preview/authorize" },
+	"routes/preview-edge.ts": { calls: 1, route: "/preview/authorize" },
 	"signin-throttle.ts": { calls: 1, route: "/edge/signin-throttle" },
 	"dex-password-relay.ts": { calls: 1, route: DEX_PASSWORD_ROUTE },
 };

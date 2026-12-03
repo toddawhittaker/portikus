@@ -56,6 +56,11 @@ type EmbeddableReason =
 /** How the application on the port speaks, from the agent's TLS probe. */
 export type UpstreamScheme = "http" | "https";
 
+/** Only the agent's TLS probe makes an upstream HTTPS; anything else is HTTP. */
+export function upstreamScheme(protocolHint: string): UpstreamScheme {
+	return protocolHint === "https" ? "https" : "http";
+}
+
 /** A development server whose refusal of the preview host is recognised. */
 export type RefusingServer = "vite" | "webpack-dev-server";
 

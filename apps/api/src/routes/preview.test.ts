@@ -15,7 +15,7 @@ import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { createPreviewSession, PREVIEW_LOOKUP_TTL_MS } from "../preview/store.js";
 import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
-import { PREVIEW_SESSION_CAP } from "./preview.js";
+import { PREVIEW_SESSION_CAP } from "./preview-edge.js";
 
 const skip = !hasTestDb();
 const AGENT_TOKEN = "preview-agent-token";
