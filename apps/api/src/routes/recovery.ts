@@ -2,9 +2,7 @@ import { requireUser } from "@portikus/auth";
 import {
 	type AgentRecoveryAside,
 	type AgentRecoveryDiffQuery,
-	type ApiErrorCode,
 	GitDiff,
-	type ProjectOperation,
 	ProjectPath,
 	RECOVERY_ASIDE_PREFIX,
 	RECOVERY_DIFF_TIMEOUT_MS,
@@ -34,13 +32,7 @@ import {
 } from "../agent-client.js";
 import type { ServerDeps } from "../deps.js";
 import { ProjectParam, parseOr400, sendError } from "../http.js";
-import {
-	claimLongOperation,
-	releaseLongOperation,
-	runningOperation,
-	startOperation,
-	UNEXPECTED,
-} from "../workspaces/long-operation.js";
+import { claimCheckedOperation } from "../workspaces/long-operation.js";
 import {
 	agentUrl,
 	ownedProject,
@@ -61,19 +53,8 @@ const MANUAL_POINT_INTERVAL_MS = 30_000;
 /** Workspaces with a point diff in flight; per API process, like long-operation.ts. */
 const diffsRunning = new Set<string>();
 
-/** How a restore's pending check ended, for a repeat that arrived while it ran. */
-type RestoreCheck = { operation: ProjectOperation } | { refused: "pending" | "failed" };
-/** Restores holding the slot before their pending check ends, by workspace and key. */
-const checkingRestores = new Map<string, Promise<RestoreCheck>>();
-
-/** How a create's checks ended, for a repeat that arrived while they ran. */
-type CreateCheck =
-	| { operation: ProjectOperation }
-	| { status: number; code: ApiErrorCode; message: string };
-/** Creates holding the slot before their checks end, by workspace and key. */
-const checkingCreates = new Map<string, Promise<CreateCheck>>();
-
 const PENDING = {
+	status: 409,
 	code: "OPERATION_PENDING",
 	message:
 		"A maintenance operation is waiting on this workspace. Try again when it is done.",
@@ -197,67 +178,40 @@ export function registerRecoveryRoutes(
 			log: request.log,
 		} as const;
 		// A double-click joins the running point instead of meeting the held slot.
-		const same = runningOperation(input.workspaceId, input.key);
-		if (same) return reply.status(202).send(same);
-		const checkKey = `${scope.workspaceId}:${input.key}`;
-		const checking = checkingCreates.get(checkKey);
-		if (checking) {
-			const outcome = await checking;
-			if ("operation" in outcome) return reply.status(202).send(outcome.operation);
-			return sendError(reply, outcome.status, outcome.code, outcome.message);
-		}
-		// The slot is held through the checks so maintenance cannot slip in
-		// between them. A refusal is a plain error, not a recorded operation:
-		// recording it would replace the workspace's last finished one and show
-		// the student a second failure toast on reload.
-		if (!claimLongOperation(scope.workspaceId, reply)) return reply;
-		let settle: (outcome: CreateCheck) => void = () => {};
-		checkingCreates.set(
-			checkKey,
-			new Promise((resolve) => {
-				settle = resolve;
-			}),
-		);
-		const finishCheck = (outcome: CreateCheck) => {
-			checkingCreates.delete(checkKey);
-			settle(outcome);
-		};
-		const refuse = (status: number, code: ApiErrorCode, message: string) => {
-			releaseLongOperation(scope.workspaceId);
-			finishCheck({ status, code, message });
-			return sendError(reply, status, code, message);
-		};
-		let operation: ProjectOperation;
-		try {
-			if (await isPending(db, scope.workspaceId)) {
-				return refuse(409, PENDING.code, PENDING.message);
-			}
-			const latest = await db
-				.selectFrom("recovery_points")
-				.select("created_at")
-				.where("project_id", "=", project.id)
-				.where("reason", "=", "manual")
-				.orderBy("created_at", "desc")
-				.limit(1)
-				.executeTakeFirst();
-			if (
-				latest &&
-				Date.now() - latest.created_at.getTime() < MANUAL_POINT_INTERVAL_MS
-			) {
-				return refuse(
-					429,
-					"RATE_LIMITED",
-					"A recovery point was made moments ago. Wait 30 seconds and try again.",
-				);
-			}
-			if ((await countProjectPoints(db, project.id)) >= MAX_POINTS_PER_PROJECT) {
-				return refuse(
-					409,
-					"BUSY",
-					`This project already has ${MAX_POINTS_PER_PROJECT} recovery points, the most it can keep. Older points expire on their own; try again later.`,
-				);
-			}
-			operation = startOperation(input, async (background) => {
+		return claimCheckedOperation(
+			input,
+			reply,
+			async () => {
+				if (await isPending(db, scope.workspaceId)) return PENDING;
+				const latest = await db
+					.selectFrom("recovery_points")
+					.select("created_at")
+					.where("project_id", "=", project.id)
+					.where("reason", "=", "manual")
+					.orderBy("created_at", "desc")
+					.limit(1)
+					.executeTakeFirst();
+				if (
+					latest &&
+					Date.now() - latest.created_at.getTime() < MANUAL_POINT_INTERVAL_MS
+				) {
+					return {
+						status: 429,
+						code: "RATE_LIMITED",
+						message:
+							"A recovery point was made moments ago. Wait 30 seconds and try again.",
+					};
+				}
+				if ((await countProjectPoints(db, project.id)) >= MAX_POINTS_PER_PROJECT) {
+					return {
+						status: 409,
+						code: "BUSY",
+						message: `This project already has ${MAX_POINTS_PER_PROJECT} recovery points, the most it can keep. Older points expire on their own; try again later.`,
+					};
+				}
+				return null;
+			},
+			async (background) => {
 				let row: RecoveryPointRow;
 				try {
 					row = await makeRecoveryPoint(db, config, agent, {
@@ -275,16 +229,8 @@ export function registerRecoveryRoutes(
 					"recovery point created",
 				);
 				return null;
-			});
-		} catch (error) {
-			// Nothing else will free the slot or answer a repeat waiting on this
-			// check.
-			releaseLongOperation(scope.workspaceId);
-			finishCheck({ status: 500, ...UNEXPECTED });
-			throw error;
-		}
-		finishCheck({ operation });
-		return reply.status(202).send(operation);
+			},
+		);
 	});
 
 	// SPEC.md §15.8.
@@ -313,52 +259,14 @@ export function registerRecoveryRoutes(
 				pointId: point.id,
 				log: request.log,
 			} as const;
-			// A double-click joins the running restore instead of meeting the held slot.
-			const same = runningOperation(input.workspaceId, key);
-			if (same) return reply.status(202).send(same);
-			const checkKey = `${scope.workspaceId}:${key}`;
-			const checking = checkingRestores.get(checkKey);
-			if (checking) {
-				const outcome = await checking;
-				if ("operation" in outcome) return reply.status(202).send(outcome.operation);
-				return outcome.refused === "pending"
-					? sendError(reply, 409, PENDING.code, PENDING.message)
-					: sendError(reply, 500, UNEXPECTED.code, UNEXPECTED.message);
-			}
-			// The slot is held through the check so maintenance cannot slip in
-			// between. A refusal is a plain error, not a recorded operation:
-			// recording it would replace the workspace's last finished one and show
-			// the student a second failure toast on reload.
-			if (!claimLongOperation(scope.workspaceId, reply)) return reply;
-			let settle: (outcome: RestoreCheck) => void = () => {};
-			checkingRestores.set(
-				checkKey,
-				new Promise((resolve) => {
-					settle = resolve;
-				}),
-			);
-			const finishCheck = (outcome: RestoreCheck) => {
-				checkingRestores.delete(checkKey);
-				settle(outcome);
-			};
-			let pending: boolean;
-			try {
-				pending = await isPending(db, scope.workspaceId);
-			} catch (error) {
-				releaseLongOperation(scope.workspaceId);
-				finishCheck({ refused: "failed" });
-				throw error;
-			}
-			if (pending) {
-				releaseLongOperation(scope.workspaceId);
-				finishCheck({ refused: "pending" });
-				return sendError(reply, 409, PENDING.code, PENDING.message);
-			}
-			// A restore can outlast a proxy's response timeout, so it is
-			// answered at once and finished in the background.
-			let operation: ProjectOperation;
-			try {
-				operation = startOperation(input, async (background) => {
+			// A double-click joins the running restore instead of meeting the
+			// held slot. A restore can outlast a proxy's response timeout, so it
+			// is answered at once and finished in the background.
+			return claimCheckedOperation(
+				input,
+				reply,
+				async () => ((await isPending(db, scope.workspaceId)) ? PENDING : null),
+				async (background) => {
 					await restore(request, background, {
 						agent,
 						userId: user.id,
@@ -368,16 +276,8 @@ export function registerRecoveryRoutes(
 						skipSafetyPoint: body.skipSafetyPoint === true,
 					});
 					return null;
-				});
-			} catch (error) {
-				// The operation never started, so nothing else will free the slot or
-				// answer a repeat that is waiting on this check.
-				releaseLongOperation(scope.workspaceId);
-				finishCheck({ refused: "failed" });
-				throw error;
-			}
-			finishCheck({ operation });
-			return reply.status(202).send(operation);
+				},
+			);
 		},
 	);
 

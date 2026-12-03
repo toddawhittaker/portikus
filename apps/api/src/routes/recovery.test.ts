@@ -19,14 +19,7 @@ import {
 	currentOperation,
 	holdLongOperation,
 	releaseLongOperation,
-	startOperation,
 } from "../workspaces/long-operation.js";
-
-vi.mock("../workspaces/long-operation.js", async (importOriginal) => {
-	const actual =
-		await importOriginal<typeof import("../workspaces/long-operation.js")>();
-	return { ...actual, startOperation: vi.fn(actual.startOperation) };
-});
 
 /**
  * Recovery points through the API (SPEC.md §15, ADR 0020): owner only,
@@ -790,22 +783,6 @@ test.skipIf(skip)(
 );
 
 test.skipIf(skip)(
-	"a restore that cannot start answers a waiting repeat with an error and gives the slot back",
-	async () => {
-		const pointId = (await create(alice)).json().id;
-		const finished = currentOperation(workspaceId);
-		vi.mocked(startOperation).mockImplementationOnce(() => {
-			throw new Error("the operation could not start");
-		});
-		const answers = await doubleClickDuringCheck(pointId);
-		expect(answers.map((answer) => answer.statusCode)).toEqual([500, 500]);
-		expect(currentOperation(workspaceId)).toEqual(finished);
-		expect(holdLongOperation(workspaceId)).toBe(true);
-		releaseLongOperation(workspaceId);
-	},
-);
-
-test.skipIf(skip)(
 	"a repeat sent while a create's checks run joins the point that follows",
 	async () => {
 		const [first, second] = await createTwiceDuringCheck();
@@ -883,18 +860,36 @@ test.skipIf(skip)(
 );
 
 test.skipIf(skip)(
-	"a create that cannot start answers a waiting repeat with an error, gives the slot back and clears the entry",
+	"a restore whose check fails clears the entry, so a later click runs its own check",
 	async () => {
-		const finished = currentOperation(workspaceId);
-		vi.mocked(startOperation).mockImplementationOnce(() => {
-			throw new Error("the operation could not start");
-		});
-		const answers = await createTwiceDuringCheck();
+		const pointId = (await create(alice)).json().id;
+		const answers = await doubleClickDuringCheck(pointId, true);
 		expect(answers.map((answer) => answer.statusCode)).toEqual([500, 500]);
-		expect(currentOperation(workspaceId)).toEqual(finished);
-		expect(holdLongOperation(workspaceId)).toBe(true);
-		releaseLongOperation(workspaceId);
-		expect((await create(alice)).statusCode).toBe(201);
+		expect((await restore(alice, pointId)).statusCode).toBe(204);
+	},
+);
+
+test.skipIf(skip)(
+	"a restore sent while a create's checks run meets the held slot and does not wait",
+	async () => {
+		const pointId = (await create(alice)).json().id;
+		await sql`update recovery_points set created_at = now() - interval '60 seconds'`.execute(
+			testDb.db,
+		);
+		const held = holdPendingCheck();
+		try {
+			const first = startCreate(alice);
+			await held.waiting;
+			const other = await startRestore(alice, pointId);
+			expect(other.statusCode).toBe(409);
+			expect(other.json().code).toBe("OPERATION_IN_PROGRESS");
+			held.release();
+			const created = await first;
+			expect(created.statusCode).toBe(202);
+			await settleOperation(app, alice.cookieHeader(), workspaceId, created);
+		} finally {
+			held.restore();
+		}
 	},
 );
 
