@@ -16,8 +16,9 @@ import {
 	rmdir,
 	writeFile,
 } from "node:fs/promises";
-import { isAbsolute, join, resolve, sep } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { HANDOFF_NOTES_DIR } from "@portikus/contracts";
+import { isInside, relativeInside } from "./inside.js";
 
 /** Everything under `.portikus/` is working data except these two files. */
 export const PORTIKUS_IGNORE_LINES = [
@@ -108,7 +109,7 @@ export async function excludeOnPortikusWrite(
 	projectPath: string,
 	relPath: string,
 ): Promise<void> {
-	if (relPath !== ".portikus" && !relPath.startsWith(".portikus/")) return;
+	if (!isInside(join(projectPath, ".portikus"), join(projectPath, relPath))) return;
 	try {
 		if (!(await lstat(join(projectPath, ".git"))).isDirectory()) return;
 	} catch {
@@ -249,7 +250,8 @@ function handoffNoteFile(projectPath: string, relPath: string): string {
 	}
 	const dir = resolve(projectPath, HANDOFF_NOTES_DIR);
 	const file = resolve(projectPath, relPath);
-	if (!file.startsWith(`${dir}${sep}`)) throw new Error("not a handoff note path");
+	// Strictly below the directory: the directory itself is not a note.
+	if (!relativeInside(dir, file)) throw new Error("not a handoff note path");
 	return file;
 }
 

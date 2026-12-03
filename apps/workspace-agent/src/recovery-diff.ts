@@ -15,12 +15,8 @@ import {
 import { finishDiff, MISSING, readWorkingTree, type Side } from "./diff-side.js";
 import { AgentFailure } from "./errors.js";
 import { resolveInProject } from "./files.js";
-import {
-	assertId,
-	pointDirectory,
-	type RecoveryPaths,
-	safeMemberName,
-} from "./recovery.js";
+import { safeArchiveName } from "./inside.js";
+import { assertId, pointDirectory, type RecoveryPaths } from "./recovery.js";
 import { readArchive } from "./recovery-archive.js";
 
 export interface RecoveryDiffInput {
@@ -42,7 +38,7 @@ export async function recoveryPointDiff(
 ): Promise<GitDiff> {
 	assertId(input.projectId);
 	assertId(input.pointId);
-	if (!ProjectPath.safeParse(input.path).success || !safeMemberName(input.path)) {
+	if (!ProjectPath.safeParse(input.path).success || !safeArchiveName(input.path)) {
 		throw new AgentFailure("PATH_INVALID", "invalid path");
 	}
 	const after = await readWorkingCopy(paths.homeDir, input.slug, input.path);

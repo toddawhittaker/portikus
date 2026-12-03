@@ -11,6 +11,7 @@ import {
 	type TerminalTheme,
 } from "@portikus/contracts";
 import { AgentFailure } from "./errors.js";
+import { isInside } from "./inside.js";
 import { collectProcessTree, processesWithEnv, stopProcesses } from "./process-tree.js";
 
 const run = promisify(execFile);
@@ -134,7 +135,7 @@ async function resolveCwd(cwd: string, homeDir: string): Promise<string> {
 	} catch {
 		throw new AgentFailure("INVALID_CWD", "cwd does not exist");
 	}
-	if (real !== home && !real.startsWith(`${home}/`)) {
+	if (!isInside(home, real)) {
 		throw new AgentFailure("INVALID_CWD", "cwd is outside the workspace home");
 	}
 	const info = await stat(real);
