@@ -1,9 +1,11 @@
 import {
 	AgentCallError,
 	AgentStreamError,
+	agentErrorFrom,
 	callAgent,
 	readJson as readCappedJson,
 	throwOnRedirect,
+	unreachable,
 } from "@portikus/agent-client";
 import {
 	AGENT_LOG_MAX_REPLY_BYTES,
@@ -13,7 +15,6 @@ import {
 	AgentCreateTerminalRequest,
 	AgentCreateTerminalResponse,
 	AgentDuplicateProjectRequest,
-	AgentError as AgentErrorBody,
 	AgentListeningService,
 	AgentLogResponse,
 	AgentProject,
@@ -124,7 +125,7 @@ export class AgentClient {
 
 	/** The websocket URL the project's filesystem events are piped from. */
 	projectEventsUrl(slug: string): string {
-		return `ws://${this.address}:${this.port}/projects/${encodeURIComponent(slug)}/events`;
+		return `ws://${this.address}:${this.port}${projectUrl(slug)}/events`;
 	}
 
 	/** The websocket URL a chat tab's relay is piped to (SPEC.md §9.7). */
@@ -134,7 +135,7 @@ export class AgentClient {
 
 	/** The websocket URL a project's language server is reached on (SPEC.md §13.6). */
 	languageServerUrl(slug: string, server: LanguageServerId): string {
-		return `ws://${this.address}:${this.port}/projects/${encodeURIComponent(slug)}/language-servers/${server}`;
+		return `ws://${this.address}:${this.port}${projectUrl(slug)}/language-servers/${server}`;
 	}
 
 	/** The websocket URL the workspace's listening-port changes arrive on. */
@@ -144,12 +145,13 @@ export class AgentClient {
 
 	/** Ask the agent to open a loopback forward (BROWSER-HANDLING.md §11.1). */
 	async openForward(port: number): Promise<LoopbackForward> {
-		const payload = await this.call(
+		return this.call(
 			"POST",
 			"/forwards",
 			LoopbackForwardRequest.parse({ port }),
+			AGENT_TIMEOUT_MS,
+			LoopbackForward,
 		);
-		return LoopbackForward.parse(payload);
 	}
 
 	/** Stop what holds a port inside the workspace (SPEC.md 18.2). */
@@ -162,20 +164,15 @@ export class AgentClient {
 	 * agent is untrusted, so an answer about another port is a failed agent.
 	 */
 	async probeProtocol(port: number): Promise<AgentListeningService> {
-		const payload = await this.call(
+		const { service } = await this.call(
 			"POST",
 			`/listening/${port}/probe`,
 			undefined,
 			AGENT_PROBE_TIMEOUT_MS,
+			z.object({ service: AgentListeningService }),
 		);
-		const parsed = z.object({ service: AgentListeningService }).safeParse(payload);
-		if (!parsed.success || parsed.data.service.port !== port) {
-			throw new AgentCallError(
-				"AGENT_UNAVAILABLE",
-				"The workspace agent sent a bad answer",
-			);
-		}
-		return parsed.data.service;
+		if (service.port !== port) throw badAnswer();
+		return service;
 	}
 
 	/**
@@ -224,20 +221,15 @@ export class AgentClient {
 		body: unknown,
 		schema: z.ZodType<T>,
 	): Promise<T> {
-		const payload = await this.call(
+		const answer = await this.call(
 			"POST",
 			`/processes/${pid}/${action}`,
 			body,
 			STOP_TIMEOUT_MS,
+			schema,
 		);
-		const parsed = schema.safeParse(payload);
-		if (!parsed.success || parsed.data.pid !== pid) {
-			throw new AgentCallError(
-				"AGENT_UNAVAILABLE",
-				"The workspace agent sent a bad answer",
-			);
-		}
-		return parsed.data;
+		if (answer.pid !== pid) throw badAnswer();
+		return answer;
 	}
 
 	/**
@@ -250,7 +242,7 @@ export class AgentClient {
 
 	/** The websocket URL one check run's output is piped from (SPEC.md §18.1). */
 	checkOutputUrl(slug: string, checkId: string): string {
-		return `ws://${this.address}:${this.port}/projects/${encodeURIComponent(slug)}/checks/${encodeURIComponent(checkId)}/runs/current`;
+		return `ws://${this.address}:${this.port}${projectUrl(slug)}/checks/${encodeURIComponent(checkId)}/runs/current`;
 	}
 
 	/** The Authorization header for the agent. Never log the result. */
@@ -260,8 +252,14 @@ export class AgentClient {
 
 	/** How the workspace's terminals unit last stopped (SPEC.md §9.7). */
 	async terminalsExit(): Promise<AgentTerminalsExit["exit"]> {
-		return AgentTerminalsExit.parse(await this.call("GET", "/terminals/last-exit"))
-			.exit;
+		const reply = await this.call(
+			"GET",
+			"/terminals/last-exit",
+			undefined,
+			AGENT_TIMEOUT_MS,
+			AgentTerminalsExit,
+		);
+		return reply.exit;
 	}
 
 	async createTerminal(
@@ -282,12 +280,7 @@ export class AgentClient {
 			baselineObjectId: record.baselineObjectId ?? null,
 			baselineHead: record.baselineHead ?? null,
 		});
-		if (!parsed.success) {
-			throw new AgentCallError(
-				"AGENT_UNAVAILABLE",
-				"The workspace agent sent an answer we could not read.",
-			);
-		}
+		if (!parsed.success) throw badAnswer();
 		return parsed.data;
 	}
 
@@ -362,7 +355,7 @@ export class AgentClient {
 	}
 
 	async listProjects(): Promise<AgentProjectList> {
-		return AgentProjectList.parse(await this.call("GET", "/projects"));
+		return this.call("GET", "/projects", undefined, AGENT_TIMEOUT_MS, AgentProjectList);
 	}
 
 	async createProject(input: {
@@ -371,19 +364,19 @@ export class AgentClient {
 		url?: string;
 		gitInit: boolean;
 	}): Promise<AgentProject> {
-		const payload = await this.call(
+		return this.call(
 			"POST",
 			"/projects",
 			AgentCreateProjectRequest.parse(input),
 			AGENT_CREATE_PROJECT_TIMEOUT_MS,
+			AgentProject,
 		);
-		return AgentProject.parse(payload);
 	}
 
 	async renameProject(slug: string, to: string): Promise<void> {
 		await this.call(
 			"POST",
-			`/projects/${slug}/rename`,
+			`${projectUrl(slug)}/rename`,
 			AgentRenameProjectRequest.parse({ to }),
 		);
 	}
@@ -391,18 +384,18 @@ export class AgentClient {
 	async duplicateProject(slug: string, to: string): Promise<void> {
 		await this.call(
 			"POST",
-			`/projects/${slug}/duplicate`,
+			`${projectUrl(slug)}/duplicate`,
 			AgentDuplicateProjectRequest.parse({ to }),
 			AGENT_DUPLICATE_PROJECT_TIMEOUT_MS,
 		);
 	}
 
 	async deleteProject(slug: string): Promise<void> {
-		await this.call("DELETE", `/projects/${slug}`);
+		await this.call("DELETE", projectUrl(slug));
 	}
 
 	async gitInit(slug: string): Promise<void> {
-		await this.call("POST", `/projects/${slug}/git-init`);
+		await this.call("POST", `${projectUrl(slug)}/git-init`);
 	}
 
 	/** Archive a project into a recovery point (SPEC.md §15, ADR 0020). */
@@ -411,13 +404,13 @@ export class AgentClient {
 		input: AgentCreateRecoveryPointRequest,
 		timeoutMs: number = AGENT_RECOVERY_TIMEOUT_MS,
 	): Promise<AgentCreateRecoveryPointResponse> {
-		const payload = await this.call(
+		return this.call(
 			"POST",
-			`/projects/${encodeURIComponent(slug)}/recovery-points`,
+			`${projectUrl(slug)}/recovery-points`,
 			AgentCreateRecoveryPointRequest.parse(input),
 			timeoutMs,
+			AgentCreateRecoveryPointResponse,
 		);
-		return AgentCreateRecoveryPointResponse.parse(payload);
 	}
 
 	/** Put a project back to a recovery point (SPEC.md §15.8). */
@@ -428,7 +421,7 @@ export class AgentClient {
 	): Promise<void> {
 		await this.call(
 			"POST",
-			`/projects/${encodeURIComponent(slug)}/recovery-points/${encodeURIComponent(pointId)}/restore`,
+			`${projectUrl(slug)}/recovery-points/${encodeURIComponent(pointId)}/restore`,
 			AgentRestoreRecoveryPointRequest.parse(input),
 			AGENT_RECOVERY_TIMEOUT_MS,
 		);
@@ -436,15 +429,14 @@ export class AgentClient {
 
 	/** Folders failed restores left in ~/projects (SPEC.md §15.10). */
 	async listRecoveryAsides(): Promise<AgentRecoveryAsideList["folders"]> {
-		const payload = await this.call("GET", "/recovery-asides");
-		const parsed = AgentRecoveryAsideList.safeParse(payload);
-		if (!parsed.success) {
-			throw new AgentCallError(
-				"AGENT_UNAVAILABLE",
-				"The workspace agent sent a bad answer",
-			);
-		}
-		return parsed.data.folders;
+		const reply = await this.call(
+			"GET",
+			"/recovery-asides",
+			undefined,
+			AGENT_TIMEOUT_MS,
+			AgentRecoveryAsideList,
+		);
+		return reply.folders;
 	}
 
 	/** Delete one such folder, which may hold many files. */
@@ -481,7 +473,7 @@ export class AgentClient {
 		let response: Response;
 		try {
 			response = await fetch(
-				`http://${this.address}:${this.port}/projects/${slug}/archive` +
+				`http://${this.address}:${this.port}${projectUrl(slug)}/archive` +
 					archiveQuery(relPaths),
 				{
 					method: "GET",
@@ -493,20 +485,13 @@ export class AgentClient {
 				},
 			);
 		} catch {
-			throw new AgentCallError(
-				"AGENT_UNAVAILABLE",
-				"The workspace agent could not be reached",
-			);
+			throw unreachable();
 		} finally {
 			clearTimeout(headersTimer);
 		}
 		throwOnRedirect(response);
 		if (!response.ok) {
-			const parsed = AgentErrorBody.safeParse(await readJson(response));
-			throw new AgentCallError(
-				parsed.success ? parsed.data.error.code : "AGENT_UNAVAILABLE",
-				parsed.success ? parsed.data.error.message : "The workspace agent failed",
-			);
+			throw await readAgentError(response);
 		}
 		return response;
 	}
@@ -539,29 +524,61 @@ export class AgentClient {
 				redirect: "manual",
 			} as RequestInit);
 		} catch {
-			throw new AgentCallError(
-				"AGENT_UNAVAILABLE",
-				"The workspace agent could not be reached",
-			);
+			throw unreachable();
 		}
 		throwOnRedirect(response);
 		return response;
 	}
 
+	/**
+	 * One JSON call. With a schema the reply must match it, so a malformed
+	 * answer is a failed agent (SPEC.md §24.6) rather than a stray ZodError.
+	 */
 	private call(
 		method: string,
 		path: string,
 		body?: unknown,
+		timeoutMs?: number,
+	): Promise<unknown>;
+	private call<T>(
+		method: string,
+		path: string,
+		body: unknown,
+		timeoutMs: number,
+		schema: z.ZodType<T>,
+	): Promise<T>;
+	private async call(
+		method: string,
+		path: string,
+		body?: unknown,
 		timeoutMs: number = AGENT_TIMEOUT_MS,
+		schema?: z.ZodType,
 	): Promise<unknown> {
-		return callAgent(
+		const payload = await callAgent(
 			{ address: this.address, port: this.port, token: this.token },
 			method,
 			path,
 			body,
 			timeoutMs,
 		);
+		if (!schema) return payload;
+		const parsed = schema.safeParse(payload);
+		if (!parsed.success) throw badAnswer();
+		return parsed.data;
 	}
+}
+
+/** `/projects/<slug>`, with the slug encoded as every agent URL needs. */
+function projectUrl(slug: string): string {
+	return `/projects/${encodeURIComponent(slug)}`;
+}
+
+/** The agent answered, but not in the shape its contract promises. */
+function badAnswer(): AgentCallError {
+	return new AgentCallError(
+		"AGENT_UNAVAILABLE",
+		"The workspace agent sent an answer we could not read.",
+	);
 }
 
 // C0 and C1 controls and DEL: an agent must not be able to forge a line
@@ -591,11 +608,7 @@ function stripControlCharacters(value: unknown): unknown {
  * body. The body is small, so it goes through the same capped reader.
  */
 export async function readAgentError(response: Response): Promise<AgentCallError> {
-	const parsed = AgentErrorBody.safeParse(await readJson(response));
-	return new AgentCallError(
-		parsed.success ? parsed.data.error.code : "AGENT_UNAVAILABLE",
-		parsed.success ? parsed.data.error.message : "The workspace agent failed",
-	);
+	return agentErrorFrom(await readJson(response), response.status);
 }
 
 /** Build a client for a workspace row, or null when it has no agent yet. */

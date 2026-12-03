@@ -75,14 +75,22 @@ export async function callAgent(
 	throwOnRedirect(response);
 	const payload = await readJson(response);
 	if (!response.ok) {
-		const parsed = AgentErrorBody.safeParse(payload);
-		throw new AgentCallError(
-			parsed.success ? parsed.data.error.code : "AGENT_UNAVAILABLE",
-			parsed.success ? parsed.data.error.message : "The workspace agent failed",
-			response.status,
-		);
+		throw agentErrorFrom(payload, response.status);
 	}
 	return payload;
+}
+
+/**
+ * The failure an agent's error reply stands for: the agent's own code and
+ * message when its body says them, otherwise an unavailable agent.
+ */
+export function agentErrorFrom(payload: unknown, status?: number): AgentCallError {
+	const parsed = AgentErrorBody.safeParse(payload);
+	return new AgentCallError(
+		parsed.success ? parsed.data.error.code : "AGENT_UNAVAILABLE",
+		parsed.success ? parsed.data.error.message : "The workspace agent failed",
+		status,
+	);
 }
 
 /**
@@ -148,7 +156,8 @@ export async function readCapped(
 	return Buffer.concat(chunks);
 }
 
-function unreachable(): AgentCallError {
+/** The failure for an agent that did not answer at all. */
+export function unreachable(): AgentCallError {
 	return new AgentCallError(
 		"AGENT_UNAVAILABLE",
 		"The workspace agent could not be reached",

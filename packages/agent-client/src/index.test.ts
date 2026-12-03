@@ -5,10 +5,12 @@ import {
 	AGENT_JSON_LIMIT_BYTES,
 	AgentCallError,
 	AgentStreamError,
+	agentErrorFrom,
 	callAgent,
 	readCapped,
 	readJson,
 	throwOnRedirect,
+	unreachable,
 } from "./index.js";
 
 /**
@@ -225,4 +227,35 @@ test("readCapped stops at the cap and cancels the rest unread", async () => {
 	const whole = await readCapped(new Response("abc"), 3);
 	expect(whole?.toString()).toBe("abc");
 	expect((await readCapped(new Response(null), 3))?.length).toBe(0);
+});
+
+test("agentErrorFrom reads the agent's code and message and keeps the status", () => {
+	const known = agentErrorFrom(
+		{ error: { code: "PROJECT_NOT_FOUND", message: "gone" } },
+		404,
+	);
+	expect(known).toBeInstanceOf(AgentCallError);
+	expect([known.code, known.message, known.status]).toEqual([
+		"PROJECT_NOT_FOUND",
+		"gone",
+		404,
+	]);
+
+	const unknown = agentErrorFrom("oops", 502);
+	expect([unknown.code, unknown.message, unknown.status]).toEqual([
+		"AGENT_UNAVAILABLE",
+		"The workspace agent failed",
+		502,
+	]);
+	expect(agentErrorFrom(undefined).status).toBeUndefined();
+});
+
+test("unreachable is an unavailable agent with no status", () => {
+	const error = unreachable();
+	expect(error).toBeInstanceOf(AgentCallError);
+	expect([error.code, error.message, error.status]).toEqual([
+		"AGENT_UNAVAILABLE",
+		"The workspace agent could not be reached",
+		undefined,
+	]);
 });
