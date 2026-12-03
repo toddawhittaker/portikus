@@ -1,7 +1,7 @@
 import type { Database } from "@portikus/db";
 import {
 	createTestDb,
-	hasTestDb,
+	dbDescribe,
 	insertTestLtiMembership,
 	insertTestLtiUser,
 	insertTestUser,
@@ -45,7 +45,7 @@ describe("the course issuer prefix", () => {
 	});
 });
 
-describe.skipIf(!hasTestDb())("account links and the role grant", () => {
+dbDescribe("account links and the role grant", () => {
 	let t: TestDb;
 	let db: Kysely<Database>;
 

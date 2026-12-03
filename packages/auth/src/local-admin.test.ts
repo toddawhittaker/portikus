@@ -2,10 +2,10 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createDb } from "@portikus/db";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, hasTestDb, type TestDb } from "@portikus/db/testing";
 import bcrypt from "bcryptjs";
 import { sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { createDexApi, type DexApi } from "./dex-api.js";
 import { DEX_ACCOUNT_ISSUER, dexLocalSubject } from "./dex-subject.js";
 import { LOCAL_ADMIN_USER_ID, runResetAdmin } from "./local-admin.js";
@@ -25,10 +25,6 @@ import {
 const PUBLIC_URL = "https://portikus.example.edu";
 const DEFAULT_EMAIL = "admin@portikus.example.edu";
 const ENV = { PUBLIC_URL };
-
-if (!hasTestDb()) {
-	console.log("TEST_DATABASE_URL is not set — skipping local-admin database tests.");
-}
 
 let t: TestDb;
 let dir: string;
@@ -148,7 +144,7 @@ async function openSessions(userId: string): Promise<void> {
 		.execute();
 }
 
-describe.skipIf(!hasTestDb())("reset-admin", () => {
+dbDescribe("reset-admin", () => {
 	test("creates the local administrator; stdout is exactly the password", async () => {
 		const { code, stdout, stderr, direct } = await run("--if-missing");
 		expect(code).toBe(0);

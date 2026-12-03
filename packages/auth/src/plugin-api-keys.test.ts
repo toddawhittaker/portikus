@@ -1,7 +1,7 @@
 import { ASSISTANT_MARK, type Database, recordAudit } from "@portikus/db";
 import {
 	createTestDb,
-	hasTestDb,
+	dbDescribe,
 	insertTestUser,
 	type TestDb,
 } from "@portikus/db/testing";
@@ -51,7 +51,7 @@ describe("without an API key gate", () => {
 	});
 });
 
-describe.skipIf(!hasTestDb())("API keys in the auth plugin", () => {
+dbDescribe("API keys in the auth plugin", () => {
 	let t: TestDb;
 	let app: FastifyInstance;
 	const authorize = vi.fn<ApiKeyHooks["authorize"]>(async () => true);
