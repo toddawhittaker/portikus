@@ -140,12 +140,11 @@ function open(
 	});
 }
 
-/** Read the snapshot and the scripted turn the fake sends on first attach. */
-/** Read an attach's opening frames: the snapshot, the replay, then the settings. */
+/** Read an attach's opening frames, through the MCP list, the last one the fake always sends. */
 async function drainScript(socket: Socket): Promise<void> {
 	for (;;) {
 		const event = JSON.parse(await socket.next()) as { type: string };
-		if (event.type === "settings") return;
+		if (event.type === "mcp") return;
 	}
 }
 

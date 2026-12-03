@@ -8,18 +8,12 @@ import {
 	type HandoffNotice,
 	handoffFirstMessage,
 } from "@portikus/contracts";
-import type { FakeChat } from "./chat.js";
+import type { FakeChat, Send } from "./chat-state.js";
 import { addParents, type FakeNode, nodeKey } from "./fs-model.js";
 
 /** The note the scripted agent writes when asked for a handoff. */
 const FAKE_HANDOFF_NOTE =
 	"## Goal\n\nFinish the parser.\n\n## Current state\n\nThe tokenizer works.\n\n## Next steps\n\nWrite the parser tests.";
-
-type Send = (
-	id: string,
-	to: Iterable<WebSocket>,
-	event: Record<string, unknown>,
-) => void;
 
 interface FakeHandoffDeps {
 	chatOf: (id: string) => FakeChat;
