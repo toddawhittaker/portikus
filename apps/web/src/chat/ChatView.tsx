@@ -15,7 +15,6 @@ import {
 	Terminal,
 } from "@portikus/contracts";
 import { IconButton, PaneHandle, Skeleton } from "@portikus/ui";
-import type { TiptapEditorHTMLElement } from "@tiptap/core";
 import {
 	useCallback,
 	useContext,
@@ -39,7 +38,7 @@ import { useAgentStatusStore } from "../terminal/codingAgentStatus.js";
 import { isLeaveShortcut } from "../terminal/leaveShortcut.js";
 import { useTerminals } from "../terminal/useTerminals.js";
 import { speakingId, stop as stopReading } from "../voice/speak.js";
-import { Composer } from "./Composer.js";
+import { Composer, type ComposerHandle } from "./Composer.js";
 import { AgentSwitchReported } from "./ComposerPickers.js";
 import { ChatAgentContext } from "./chatAgent.js";
 import { type ChatState, isEmptyChat, sideBusy } from "./chatStore.js";
@@ -138,8 +137,6 @@ const CONNECTION_TEXT: Partial<Record<ChatState["connection"], string>> = {
 		"You have too many chats and terminals open across your browser tabs. Close some, then reload the page.",
 	notFound: "This chat is no longer available. Close the tab and start a new one.",
 };
-
-const COMPOSER_BOX = '.pk-chat-composer [role="combobox"]';
 
 /** Below this width the side conversation sits under the chat, not beside it. */
 const SIDE_BESIDE_PX = 640;
@@ -396,6 +393,7 @@ function ChatViewBody({
 	useReadNewReplies(store, readAloud.on, visible);
 	useStopWhenLeaving(store, visible);
 	const root = useRef<HTMLDivElement | null>(null);
+	const composer = useRef<ComposerHandle | null>(null);
 	const log = useRef<HTMLDivElement | null>(null);
 	const content = useRef<HTMLDivElement | null>(null);
 	const cardsHadFocus = useRef(false);
@@ -525,11 +523,11 @@ function ChatViewBody({
 		// Focus that moved on by itself stays where it went.
 		const active = document.activeElement;
 		if (active !== null && active !== document.body) return;
-		root.current
-			?.querySelector<HTMLElement>(
-				`.pk-chat-cards input, .pk-chat-cards button, ${COMPOSER_BOX}`,
-			)
-			?.focus({ preventScroll: true });
+		const control = root.current?.querySelector<HTMLElement>(
+			".pk-chat-cards input, .pk-chat-cards button",
+		);
+		if (control) control.focus({ preventScroll: true });
+		else focusComposer();
 	}, [card?.id, review?.id]);
 
 	/** A new card takes the keyboard only when nothing holds it; the announcement covers the rest. */
@@ -548,35 +546,8 @@ function ChatViewBody({
 		);
 	}
 
-	/** Focus never scrolls: only the log scrolls, and only by its own rules. */
 	function focusComposer() {
-		root.current
-			?.querySelector<HTMLElement>(COMPOSER_BOX)
-			?.focus({ preventScroll: true });
-	}
-
-	/**
-	 * The composer's editor hangs on its element (TipTap's own handle), so no
-	 * new prop is needed. A draft already typed is kept, never replaced.
-	 */
-	function fillComposer(text: string) {
-		const editor =
-			root.current?.querySelector<TiptapEditorHTMLElement>(COMPOSER_BOX)?.editor;
-		if (!editor) return;
-		if (!editor.isEmpty) {
-			editor.view.focus();
-			return;
-		}
-		editor
-			.chain()
-			.setContent({
-				type: "doc",
-				content: [{ type: "paragraph", content: [{ type: "text", text }] }],
-			})
-			.focus("end", { scrollIntoView: false })
-			.run();
-		// TipTap focuses on the next frame; the student's next key should land now.
-		editor.view.focus();
+		composer.current?.focus();
 	}
 
 	function jumpToLatest() {
@@ -640,7 +611,7 @@ function ChatViewBody({
 															<button
 																type="button"
 																className="pk-chat-starter pk-focus-ring"
-																onClick={() => fillComposer(starter)}
+																onClick={() => composer.current?.fill(starter)}
 															>
 																{starter}
 															</button>
@@ -736,6 +707,7 @@ function ChatViewBody({
 									terminalId={terminalId}
 									onSwitchAgent={switchAgent ?? undefined}
 									onSide={openSide}
+									handle={composer}
 								/>
 							</div>
 						</div>
