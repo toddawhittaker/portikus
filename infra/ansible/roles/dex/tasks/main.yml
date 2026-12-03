@@ -247,12 +247,6 @@
       no_log: true
       notify: Restart portikus-dex
 
-    # Left by the users-file deploys this storage replaces.
-    - name: Remove the list of users the old deploys recorded
-      ansible.builtin.file:
-        path: "{{ dex_config_dir }}/deployed-users.json"
-        state: absent
-
     - name: Deploy the Dex unit
       ansible.builtin.template:
         src: portikus-dex.service.j2

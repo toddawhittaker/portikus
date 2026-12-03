@@ -482,21 +482,13 @@ smoke() {
   ! grep -E 'SKIP.*(mock LMS|roster sync)' "${LOGS}/smoke.txt" || { echo "the smoke test skipped LTI checks"; return 1; }
 }
 
-# A host set up by an older release: Caddy's Cloudsmith repository, whose
-# expired signing subkey fails every apt refresh, and no Caddy package.
-# Setup must drop the repository before base's refresh and put back the
-# pinned release package under the DNS plugin build.
+# A host whose Caddy package was removed: setup puts back the pinned
+# release package under the DNS plugin build.
 caddy_rerun() {
   vm "sudo DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq caddy"
-  vm "sudo sh -c 'printf \"%s\\n\" \"Types: deb\" \"URIs: https://dl.cloudsmith.io/public/caddy/stable/deb/debian\" \"Suites: any-version\" \"Components: main\" \"Signed-By: /etc/apt/keyrings/caddy-stable.asc\" >/etc/apt/sources.list.d/caddy-stable.sources'"
-  vm "sudo sh -c 'echo not-a-key >/etc/apt/keyrings/caddy-stable.asc'"
-  # Base refreshes only when its last refresh is an hour old.
-  vm "sudo touch -d '2 hours ago' /var/lib/apt/periodic/update-success-stamp /var/lib/apt/lists"
-  ! vm "sudo apt-get update -qq" >/dev/null 2>&1 || { echo "apt-get update passes with the old repository; the case is not set up"; return 1; }
   vm "sudo portikus setup" >"${LOGS}/setup-caddy-rerun.txt" 2>&1 || { tail -20 "${LOGS}/setup-caddy-rerun.txt"; return 1; }
-  vm "test ! -e /etc/apt/sources.list.d/caddy-stable.sources && test ! -e /etc/apt/keyrings/caddy-stable.asc"
   vm "sudo apt-get update" 2>&1 | tee "${LOGS}/apt-update-after-caddy.txt"
-  ! grep -qiE '^(W|E):|cloudsmith' "${LOGS}/apt-update-after-caddy.txt" || { echo "apt-get update is not clean"; return 1; }
+  ! grep -qiE '^(W|E):' "${LOGS}/apt-update-after-caddy.txt" || { echo "apt-get update is not clean"; return 1; }
   vm "dpkg-query -W -f '\${Status} \${Version}\n' caddy" | grep -qx "install ok installed ${CADDY_VERSION}"
   vm "dpkg-divert --list /usr/bin/caddy" | grep -q '/usr/bin/caddy.distrib'
   vm "/usr/bin/caddy list-modules --skip-standard" | grep -qx 'dns.providers.cloudflare'
@@ -958,7 +950,7 @@ fi
 if [ -z "${UPGRADE_FROM_PUBLISHED:-}" ]; then
   step "trust the mock LMS on the VM (lti-mock-register)" register_mock_lms
   step "smoke test, with the administrator's Dex sign-in" smoke
-  step "setup moves an old host off Caddy's retired repository" caddy_rerun
+  step "setup puts back a removed Caddy package" caddy_rerun
   step "a failed ACME wait fails again on rerun; reset-certificate recovers" acme_wait_rerun
 fi
 step "a running workspace with an open terminal before the upgrade" agent_before_upgrade

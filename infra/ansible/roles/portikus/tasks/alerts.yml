@@ -24,15 +24,6 @@
   when: portikus_alerts_job.stat.exists
   no_log: true
 
-# The services read notify.json now; the old file only held secrets.
-- name: Remove the old alerts.env once notify.json is seeded
-  ansible.builtin.file:
-    path: /etc/portikus/alerts.env
-    state: absent
-  when:
-    - portikus_alerts_job.stat.exists
-    - portikus_alerts_seed is succeeded
-
 # The API writes requests here, and the root job started by the path unit
 # reads them.
 - name: Create the alerts job directory
