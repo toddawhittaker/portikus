@@ -241,6 +241,13 @@ export function Composer({
 	// The editor's key handler is set up once, so it reads the panel's state through a ref.
 	const optionsOpenNow = useRef(optionsOpen);
 	optionsOpenNow.current = optionsOpen;
+	/** A picker's menu is open; the pickers report it, and Escape and the arrows are the menu's. */
+	const pickerMenuOpen = useRef(false);
+	/** The MCP list belongs to the options panel, so it closes with it. */
+	const changeOptionsOpen = useCallback((open: boolean) => {
+		setOptionsOpen(open);
+		if (!open) setMcpOpen(false);
+	}, []);
 	/** The student has moved through the open menu's list with the arrow keys. */
 	const arrowed = useRef(false);
 	/** Long pastes so far, so each gets its own file and chip name. */
@@ -545,14 +552,20 @@ export function Composer({
 			plain &&
 			event.key === "Escape" &&
 			optionsOpenNow.current &&
-			!pickerMenuOpen() &&
+			!pickerMenuOpen.current &&
 			menu === null
 		) {
 			event.preventDefault();
-			setOptionsOpen(false);
+			changeOptionsOpen(false);
 			return true;
 		}
-		if (plain && event.key === "Escape" && running && !menuOpen() && menu === null) {
+		if (
+			plain &&
+			event.key === "Escape" &&
+			running &&
+			!pickerMenuOpen.current &&
+			menu === null
+		) {
 			event.preventDefault();
 			store.getState().interrupt();
 			return true;
@@ -561,7 +574,14 @@ export function Composer({
 		const arrow =
 			event.key === "ArrowUp" ? "up" : event.key === "ArrowDown" ? "down" : null;
 		// An open menu keeps the arrows: its list moves, the history stays.
-		if (plain && arrow && box && !event.isComposing && menu === null && !menuOpen()) {
+		if (
+			plain &&
+			arrow &&
+			box &&
+			!event.isComposing &&
+			menu === null &&
+			!pickerMenuOpen.current
+		) {
 			if (history.recall(box, arrow, sending?.text ?? null)) {
 				event.preventDefault();
 				return true;
@@ -571,21 +591,6 @@ export function Composer({
 		event.preventDefault();
 		if (!event.repeat) speech.start();
 		return true;
-	}
-
-	/** A picker's menu is open, and Escape is its to close. */
-	function menuOpen(): boolean {
-		return (
-			host.current?.closest("form")?.querySelector('[aria-expanded="true"]') != null
-		);
-	}
-
-	function pickerMenuOpen(): boolean {
-		return (
-			host.current
-				?.closest("form")
-				?.querySelector('.pk-picker[aria-expanded="true"]') != null
-		);
 	}
 
 	function onKeyUp(event: KeyboardEvent) {
@@ -761,9 +766,12 @@ export function Composer({
 						onAnnounce={announce}
 						readAloud={readAloud}
 						open={optionsOpen}
-						onOpenChange={setOptionsOpen}
+						onOpenChange={changeOptionsOpen}
 						mcpOpen={mcpOpen}
 						onMcpOpenChange={setMcpOpen}
+						onMenuOpenChange={(menuOpen) => {
+							pickerMenuOpen.current = menuOpen;
+						}}
 						onSwitchAgent={onSwitchAgent}
 					/>
 					<div className="pk-composer-actions">
