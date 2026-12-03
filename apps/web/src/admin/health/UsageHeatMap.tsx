@@ -191,7 +191,7 @@ export function UsageHeatMap({
 					))}
 				</fieldset>
 			</div>
-			<p className="pk-text-body pk-muted m-0 mt-1 text-[12px]">
+			<p className="pk-text-body pk-muted m-0 mt-1 text-xs">
 				Only running and recently running workspaces appear; a stopped workspace's
 				figures are removed.
 				{rangeMinutes > usage.retentionMinutes ? (
@@ -217,7 +217,7 @@ export function UsageHeatMap({
 					<div className="mt-1 overflow-x-auto p-1">
 						{/* One tab stop for the whole map; a screen reader still walks it as a table. */}
 						<table
-							className="pk-focus-ring w-full table-fixed border-collapse rounded-sm text-[12px]"
+							className="pk-focus-ring w-full table-fixed border-collapse rounded-sm text-xs"
 							// biome-ignore lint/a11y/noNoninteractiveTabindex: one tab stop for the keyboard cursor, as the charts have
 							tabIndex={0}
 							onKeyDown={onKeyDown}
@@ -264,7 +264,7 @@ export function UsageHeatMap({
 					</div>
 					{/* Always one line high, so the legend does not jump as the cursor comes and goes. */}
 					<p
-						className="pk-text-body m-0 mt-1 min-h-4 text-[12px] tabular-nums"
+						className="pk-text-body m-0 mt-1 min-h-4 text-xs tabular-nums"
 						aria-hidden="true"
 						data-testid="health-heat-map-readout"
 					>
@@ -345,7 +345,7 @@ function HeatLegend() {
 	const swatch = "inline-block h-3 w-3 rounded-[2px] border border-line";
 	return (
 		<ul
-			className="m-0 mt-2 flex list-none flex-wrap gap-4 p-0 text-[12px]"
+			className="m-0 mt-2 flex list-none flex-wrap gap-4 p-0 text-xs"
 			aria-hidden="true"
 		>
 			<li className="flex items-center gap-1.5">

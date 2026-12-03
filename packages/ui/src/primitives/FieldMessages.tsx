@@ -1,10 +1,10 @@
 import type * as React from "react";
 import { Icon } from "./Icon.js";
 
-export const HINT_CLASS = "pk-hint m-0 text-[12px] leading-4 text-ink-muted";
+export const HINT_CLASS = "pk-hint m-0 text-xs leading-4 text-ink-muted";
 
 const MESSAGE_CLASS =
-	"m-0 flex items-center gap-1 text-[12px] leading-4 [overflow-wrap:anywhere]";
+	"m-0 flex items-center gap-1 text-xs leading-4 [overflow-wrap:anywhere]";
 
 export interface FieldMessagesProps {
 	/** The control's id; each message's id is derived from it. */

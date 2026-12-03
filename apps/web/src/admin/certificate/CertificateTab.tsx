@@ -159,7 +159,7 @@ function CertificateSections({
 						{busy ? (
 							<p
 								id="cert-busy-note"
-								className="pk-muted m-0 max-w-[40ch] text-end text-[13px]"
+								className="pk-muted m-0 max-w-[40ch] text-end text-sm"
 							>
 								{BUSY_REASON}
 							</p>
@@ -167,7 +167,7 @@ function CertificateSections({
 						{noPrevious ? (
 							<p
 								id="cert-rollback-note"
-								className="pk-muted m-0 max-w-[40ch] text-end text-[13px]"
+								className="pk-muted m-0 max-w-[40ch] text-end text-sm"
 							>
 								There are no earlier settings to roll back to.
 							</p>
@@ -341,7 +341,7 @@ function CurrentPart({ data }: { data: AdminCertificate }) {
 					</table>
 				</TableBox>
 			) : (
-				<p className="pk-muted m-0 text-[13px]" data-testid="cert-not-checked">
+				<p className="pk-muted m-0 text-sm" data-testid="cert-not-checked">
 					The certificate has not been checked yet. The check runs every hour and after
 					each change.
 				</p>
@@ -478,7 +478,7 @@ function RootGroup() {
 	return (
 		<Group id="cert-root-title" title="Internal root certificate" testId="cert-root">
 			<div className="flex flex-wrap items-center gap-x-6 gap-y-3">
-				<p className="m-0 min-w-0 max-w-[72ch] flex-1 basis-80 text-[13px]">
+				<p className="m-0 min-w-0 max-w-[72ch] flex-1 basis-80 text-sm">
 					A browser trusts a certificate from the internal authority only once this root
 					certificate is installed on its computer. Install it on each computer that
 					opens this site, then restart the browser.

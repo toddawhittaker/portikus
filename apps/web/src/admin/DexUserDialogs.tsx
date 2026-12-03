@@ -593,13 +593,13 @@ export function DexUserActions({ user, isSelf }: { user: AdminUser; isSelf: bool
 			</Button>
 			{isSelf ? (
 				<>
-					<p id={selfResetNoteId} className="pk-muted m-0 w-full text-[13px]">
+					<p id={selfResetNoteId} className="pk-muted m-0 w-full text-sm">
 						You cannot reset your own password here.
 					</p>
-					<p id={selfFactorNoteId} className="pk-muted m-0 w-full text-[13px]">
+					<p id={selfFactorNoteId} className="pk-muted m-0 w-full text-sm">
 						Change your own two-factor sign-in in Settings.
 					</p>
-					<p id={selfNoteId} className="pk-muted m-0 w-full text-[13px]">
+					<p id={selfNoteId} className="pk-muted m-0 w-full text-sm">
 						You cannot remove your own account.
 					</p>
 				</>

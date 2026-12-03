@@ -235,7 +235,7 @@ function BackupsView({
 				{runOffReason ? (
 					<p
 						id="backup-run-note"
-						className="pk-muted m-0 text-[13px]"
+						className="pk-muted m-0 text-sm"
 						data-testid="backup-run-note"
 					>
 						{runOffReason}

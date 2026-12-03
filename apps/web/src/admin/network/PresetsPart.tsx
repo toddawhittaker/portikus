@@ -35,7 +35,7 @@ export function PresetsPart({ view }: { view: AdminEgressView }) {
 			description="Turn on the services your courses use. Each covers the listed sites and every name under them."
 		>
 			{write.isError ? (
-				<p className="m-0 text-[13px] text-status-error" role="alert">
+				<p className="m-0 text-sm text-status-error" role="alert">
 					{egressErrorText(write.error)}
 				</p>
 			) : null}
@@ -58,7 +58,7 @@ export function PresetsPart({ view }: { view: AdminEgressView }) {
 									toggle(preset.id, preset.label, event.target.checked)
 								}
 							/>
-							<details className="group text-right text-[12px]">
+							<details className="group text-right text-xs">
 								<summary className="pk-preset-sites pk-focus-ring ml-auto flex w-fit cursor-pointer list-none items-center gap-1 [&::-webkit-details-marker]:hidden rounded-xs text-ink-muted">
 									<Icon
 										name="chevron-right"

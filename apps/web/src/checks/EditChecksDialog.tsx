@@ -187,7 +187,7 @@ export function EditChecksDialog({
 				</form>
 				{save.error && (
 					<p
-						className="pk-error mt-3 text-[12px] leading-4 text-status-error"
+						className="pk-error mt-3 text-xs leading-4 text-status-error"
 						role="alert"
 						data-testid="checks-save-error"
 					>

@@ -229,7 +229,7 @@ export function GuardSection() {
 function AdvancedRules({ children }: { children: ReactNode }) {
 	return (
 		<details className="group grid gap-3" data-testid="guard-advanced">
-			<summary className="pk-focus-ring inline-flex min-h-8 w-fit cursor-pointer list-none items-center gap-1.5 rounded-xs text-[14px] font-semibold text-ink [&::-webkit-details-marker]:hidden @max-[30rem]/card:min-h-11">
+			<summary className="pk-focus-ring inline-flex min-h-8 w-fit cursor-pointer list-none items-center gap-1.5 rounded-xs text-md font-semibold text-ink [&::-webkit-details-marker]:hidden @max-[30rem]/card:min-h-11">
 				<Icon
 					name="chevron-right"
 					size="sm"

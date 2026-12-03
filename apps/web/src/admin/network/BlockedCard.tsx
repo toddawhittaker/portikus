@@ -79,9 +79,9 @@ export function BlockedCard({
 										</td>
 										<td className="text-right whitespace-nowrap">
 											{!isEgressHostName(row.name) ? null : blockedSite ? (
-												<span className="text-[12px] text-ink-muted">Blocked site</span>
+												<span className="text-xs text-ink-muted">Blocked site</span>
 											) : listed ? (
-												<span className="text-[12px] text-ink-muted">Listed now</span>
+												<span className="text-xs text-ink-muted">Listed now</span>
 											) : (
 												<Button
 													size="sm"

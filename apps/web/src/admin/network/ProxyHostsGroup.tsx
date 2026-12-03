@@ -151,7 +151,7 @@ export function ProxyHostsGroup() {
 					<h4 className="pk-group-label">Set by the operator</h4>
 					<ul className="m-0 grid gap-1 pl-5" data-testid="proxy-hosts-operator">
 						{data.operatorHosts.map((host) => (
-							<li key={host} className="font-mono text-[13px]">
+							<li key={host} className="font-mono text-sm">
 								{host}
 							</li>
 						))}

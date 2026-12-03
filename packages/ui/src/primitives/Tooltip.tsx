@@ -57,7 +57,7 @@ export function Tooltip({
 						// Radix links the trigger to the tooltip as its description; a blank
 						// label makes that description empty.
 						{...(decorative ? { "aria-label": " ", "aria-hidden": true } : null)}
-						className="pk-tooltip z-[var(--z-menu)] inline-flex items-center gap-2 whitespace-nowrap rounded-sm bg-surface-inverse px-2 py-1 text-[12px] font-medium leading-4 text-ink-inverse shadow-md"
+						className="pk-tooltip z-[var(--z-menu)] inline-flex items-center gap-2 whitespace-nowrap rounded-sm bg-surface-inverse px-2 py-1 text-xs font-medium leading-4 text-ink-inverse shadow-md"
 					>
 						{content}
 					</RadixTooltip.Content>

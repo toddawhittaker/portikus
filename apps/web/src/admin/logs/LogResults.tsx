@@ -320,12 +320,12 @@ function LogNotes({
 	return (
 		<>
 			{partial ? (
-				<p className="pk-text-body pk-muted m-0 text-[13px]" data-testid="logs-partial">
+				<p className="pk-text-body pk-muted m-0 text-sm" data-testid="logs-partial">
 					{partialText(canContinue)}
 				</p>
 			) : null}
 			{skipped > 0 ? (
-				<p className="pk-text-body pk-muted m-0 text-[13px]" data-testid="logs-skipped">
+				<p className="pk-text-body pk-muted m-0 text-sm" data-testid="logs-skipped">
 					{skipped} journal {skipped === 1 ? "entry was" : "entries were"} not a
 					Portikus log line, such as systemd's start and stop messages. Use journalctl
 					on the VM to read them.
@@ -541,7 +541,7 @@ function LogInspector({ line, onClose }: { line: LogLine; onClose: () => void })
 					</div>
 					<IconButton icon="x" label="Close log line" size="sm" onClick={onClose} />
 				</div>
-				<p className="pk-muted m-0 text-[13px]">
+				<p className="pk-muted m-0 text-sm">
 					<time dateTime={line.at}>{new Date(line.at).toLocaleString()}</time>
 				</p>
 			</div>

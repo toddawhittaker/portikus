@@ -144,7 +144,7 @@ function SharedProject() {
 				{problem ? NOTICE_TITLE[problem] : ""}
 			</p>
 			{listed ? (
-				<p className="pk-muted mt-1 text-[13px]" data-testid="shared-byline">
+				<p className="pk-muted mt-1 text-sm" data-testid="shared-byline">
 					Shared by {listed.displayName} until {dateTimeText(listed.endsAt)}. Read only;
 					it refreshes every {SHARE_POLL_MS / 1000} seconds.
 				</p>
@@ -225,7 +225,7 @@ function SharedBody({
 						label="Show hidden and generated files"
 						checked={showHidden}
 						onChange={(event) => setShowHidden(event.target.checked)}
-						className="mb-2 text-[13px]"
+						className="mb-2 text-sm"
 					/>
 					<SharedTree
 						share={share}

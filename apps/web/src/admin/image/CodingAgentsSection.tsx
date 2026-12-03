@@ -66,7 +66,7 @@ export function CodingAgentsSection({
 		>
 			{agents ? autoUpdate : null}
 			{agents && busy ? (
-				<p id={BUSY_NOTE} className="pk-muted m-0 text-[13px]">
+				<p id={BUSY_NOTE} className="pk-muted m-0 text-sm">
 					{IMAGE_BUSY_REASON}
 				</p>
 			) : null}
@@ -131,7 +131,7 @@ export function CodingAgentsSection({
 					</table>
 				</TableBox>
 			) : (
-				<p className="pk-muted m-0 text-[13px]" data-testid="image-agents-none">
+				<p className="pk-muted m-0 text-sm" data-testid="image-agents-none">
 					Claude Code and Codex are not set up on this host yet. Run{" "}
 					<code className="pk-mono-small">sudo portikus setup</code> on the host to
 					install them.

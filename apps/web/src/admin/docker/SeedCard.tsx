@@ -123,7 +123,7 @@ export function SeedCard({ data }: { data: DockerAdminResponse }) {
 					{off ? (
 						<p
 							id="docker-seed-rebuild-note"
-							className="pk-muted m-0 max-w-[40ch] text-end text-[13px]"
+							className="pk-muted m-0 max-w-[40ch] text-end text-sm"
 						>
 							{off}
 						</p>
@@ -139,11 +139,11 @@ export function SeedCard({ data }: { data: DockerAdminResponse }) {
 				{latest ? (
 					<LatestRebuild job={latest} />
 				) : jobs.data === undefined ? null : data.seed ? (
-					<p className="pk-muted m-0 text-[13px]" data-testid="docker-seed-job-none">
+					<p className="pk-muted m-0 text-sm" data-testid="docker-seed-job-none">
 						The seed has not been rebuilt yet.
 					</p>
 				) : (
-					<p className="pk-muted m-0 text-[13px]" data-testid="docker-seed-none">
+					<p className="pk-muted m-0 text-sm" data-testid="docker-seed-none">
 						No seed yet, so new Docker storage starts empty.
 					</p>
 				)}
@@ -404,7 +404,7 @@ function ImageList({
 				<h4 className={SUB_HEADING} id="docker-seed-list-title" tabIndex={-1}>
 					Images for the next rebuild
 				</h4>
-				<span className="pk-muted text-[13px]" data-testid="docker-seed-list-count">
+				<span className="pk-muted text-sm" data-testid="docker-seed-list-count">
 					{list.length} of {SEED_IMAGES_MAX}
 				</span>
 			</div>
@@ -415,10 +415,10 @@ function ImageList({
 				</Notice>
 			) : null}
 			{list.length === 0 ? (
-				<p className="pk-muted m-0 text-[13px]">No images yet.</p>
+				<p className="pk-muted m-0 text-sm">No images yet.</p>
 			) : (
 				<>
-					<p className="pk-muted m-0 text-[13px]" data-testid="docker-seed-list-size">
+					<p className="pk-muted m-0 text-sm" data-testid="docker-seed-list-size">
 						{listSizeText(
 							list,
 							data.imageSizes,

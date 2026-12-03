@@ -25,7 +25,7 @@ function SwitchRow({
 	const hintId = useId();
 	return (
 		<div className="grid gap-1">
-			<label className="pk-switch text-[14px]">
+			<label className="pk-switch text-md">
 				<input
 					type="checkbox"
 					role="switch"
@@ -37,7 +37,7 @@ function SwitchRow({
 				/>
 				<span>{label}</span>
 			</label>
-			<p id={hintId} className="pk-muted m-0 text-[13px]">
+			<p id={hintId} className="pk-muted m-0 text-sm">
 				{hint}
 			</p>
 		</div>
@@ -57,7 +57,7 @@ function TestSiteAlert() {
 	const hintId = useId();
 	return (
 		<div className="grid gap-2" data-testid="ai-triage-test">
-			<p id={hintId} className="pk-muted m-0 max-w-[40rem] text-[13px]">
+			<p id={hintId} className="pk-muted m-0 max-w-[40rem] text-sm">
 				Adds a test warning to the notifications list. It is explained if Explain alerts
 				is on, and forwarded to the alert channels like a real alert. Each test counts
 				toward Most explanations a day.
@@ -72,7 +72,7 @@ function TestSiteAlert() {
 					Send a test site alert
 				</Button>
 			</div>
-			<p role="status" className="m-0 text-[13px]" data-testid="ai-triage-test-result">
+			<p role="status" className="m-0 text-sm" data-testid="ai-triage-test-result">
 				{send.isSuccess ? (
 					<>Sent. Look for “{send.data.title}” in the notifications list.</>
 				) : null}
@@ -180,7 +180,7 @@ export function TriageGroup({ view }: { view: AiSettingsView }) {
 			/>
 			<TestSiteAlert />
 			{save.isError ? (
-				<p className="m-0 text-[13px] text-status-error" role="alert">
+				<p className="m-0 text-sm text-status-error" role="alert">
 					{errorText(save.error)}
 				</p>
 			) : null}

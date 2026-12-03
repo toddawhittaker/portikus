@@ -103,7 +103,7 @@ export function RecoveryDialog({
 					</p>
 				) : null}
 				{points.length > 0 ? (
-					<table className="mt-4 w-full text-[13px]" data-testid="recovery-list">
+					<table className="mt-4 w-full text-sm" data-testid="recovery-list">
 						<thead>
 							<tr className="text-left text-ink-muted">
 								<th className="py-1 font-normal">Time</th>

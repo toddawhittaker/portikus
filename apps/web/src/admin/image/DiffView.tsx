@@ -16,14 +16,14 @@ export function DiffView({
 	const diff = useImageDiff(from, to);
 	if (diff.isError) {
 		return (
-			<p className="text-status-error m-0 text-[13px]" role="alert">
+			<p className="text-status-error m-0 text-sm" role="alert">
 				{errorText(diff.error)}
 			</p>
 		);
 	}
 	if (!diff.data) return <Skeleton variant="block" height={80} />;
 	return (
-		<div className="grid gap-4 text-[13px]" data-testid="image-diff">
+		<div className="grid gap-4 text-sm" data-testid="image-diff">
 			<DiffPart
 				title="Tools"
 				heading={heading}
@@ -54,7 +54,7 @@ function DiffPart({
 	const none = part.added.length + part.removed.length + part.changed.length === 0;
 	return (
 		<div data-testid={testId}>
-			<Heading className="m-0 mb-1 text-[13px] font-semibold">{title}</Heading>
+			<Heading className="m-0 mb-1 text-sm font-semibold">{title}</Heading>
 			{none ? (
 				<p className="pk-muted m-0">No changes.</p>
 			) : (
