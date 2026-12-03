@@ -2209,6 +2209,7 @@ packages:
     action: install
 
 actions:
+# Listed in the order distrobuilder runs them: post-unpack, post-packages, post-files.
 # Add third-party APT repositories and their signing keys.
 # Keys are fetched from canonical vendor URLs at build time and verified
 # by fingerprint. The fingerprints are documented at the top of this file.
@@ -2407,29 +2408,6 @@ actions:
     # section, which runs after post-packages, so it is enabled post-files.
     systemctl enable docker.service
 
-- trigger: post-files
-  action: |-
-    #!/bin/sh
-    set -eux
-
-    systemctl enable portikus-workspace-agent.service
-    systemctl enable portikus-home-init.service
-    systemctl enable portikus-terminals.service
-    systemctl enable portikus-shm-size.service
-
-    ln -sf xclip /usr/local/bin/xsel
-    ln -sf xclip /usr/local/bin/pbcopy
-
-# The image's own manual packages, which portikus-apt-packages leaves out.
-# Taken last, after every apt install in the build.
-- trigger: post-files
-  action: |-
-    #!/bin/sh
-    set -eux
-
-    mkdir -p /usr/share/portikus
-    apt-mark showmanual | LC_ALL=C sort -u > /usr/share/portikus/image-packages.txt
-
 # Write image version file.
 # The builder must export PORTIKUS_IMAGE_VERSION before invoking
 # distrobuilder. distrobuilder does not expose image.serial to action
@@ -2487,6 +2465,29 @@ actions:
     mount -o bind / /mnt
     rm -rf /mnt/run/*
     umount /mnt
+
+- trigger: post-files
+  action: |-
+    #!/bin/sh
+    set -eux
+
+    systemctl enable portikus-workspace-agent.service
+    systemctl enable portikus-home-init.service
+    systemctl enable portikus-terminals.service
+    systemctl enable portikus-shm-size.service
+
+    ln -sf xclip /usr/local/bin/xsel
+    ln -sf xclip /usr/local/bin/pbcopy
+
+# The image's own manual packages, which portikus-apt-packages leaves out.
+# Taken last, after every apt install in the build.
+- trigger: post-files
+  action: |-
+    #!/bin/sh
+    set -eux
+
+    mkdir -p /usr/share/portikus
+    apt-mark showmanual | LC_ALL=C sort -u > /usr/share/portikus/image-packages.txt
 
 mappings:
   architecture_map: debian

@@ -4,7 +4,8 @@
 # SSH key, Python, and a hostname. Full configuration is in Ansible.
 
 # Rendered by OpenTofu with templatefile(); the $${name} values come from
-# infra/tofu/environments/dev-libvirt/terraform.tfvars (git-ignored).
+# terraform.tfvars (git-ignored) of the environment under infra/tofu/environments/
+# that renders it: dev-libvirt or rehearsal-libvirt.
 hostname: ${hostname}
 
 # The deploy user Ansible connects as.
