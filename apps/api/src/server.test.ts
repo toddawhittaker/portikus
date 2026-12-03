@@ -1,6 +1,6 @@
 import * as http from "node:http";
 import type { AddressInfo } from "node:net";
-import { createOidcClient, OidcError, type OidcClient } from "@portikus/auth";
+import { createOidcClient, type OidcClient, OidcError } from "@portikus/auth";
 import {
 	CookieJar,
 	csrfHeaders,
