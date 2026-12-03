@@ -7,7 +7,7 @@ import {
 import { buttonClass, Icon, Skeleton, Toggletip } from "@portikus/ui";
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import { ApiError } from "../../api/request.js";
+import { ApiError, errorText } from "../../api/request.js";
 import { DiagnoseButton } from "../../assistant/DiagnoseButton.js";
 import { QuietState } from "../../common/QuietState.js";
 import { formatBytes, WARN_AT } from "../../monitor/format.js";
@@ -67,7 +67,7 @@ const COUNT_LABELS: Record<keyof HealthReport["last24h"], string> = {
 export function HealthTab() {
 	const health = useHealth();
 
-	if (health.isError) {
+	if (health.isError && !health.data) {
 		return (
 			<AdminSection
 				title="Health"
@@ -92,6 +92,11 @@ export function HealthTab() {
 				<DiagnoseButton context={{ kind: "health" }} name="Diagnose site health" />
 			}
 		>
+			{health.data && health.isError ? (
+				<p className="pk-error text-status-error" role="alert">
+					Could not refresh, so this may be out of date. {errorText(health.error)}
+				</p>
+			) : null}
 			{health.data ? (
 				<HealthView
 					report={health.data}

@@ -54,7 +54,7 @@ const BUSY_REASON = "A certificate job is waiting or running. Wait until it fini
 /** The Certificate tab of the admin page (docs/SPEC.md section 20.1; ADR 0046). */
 export function CertificateTab() {
 	const certificate = useAdminCertificate();
-	if (certificate.isError) {
+	if (certificate.isError && !certificate.data) {
 		const off =
 			certificate.error instanceof ApiError && certificate.error.status === 404;
 		return (
@@ -84,10 +84,21 @@ export function CertificateTab() {
 			</AdminSection>
 		);
 	}
-	return <CertificateSections data={certificate.data} />;
+	return (
+		<CertificateSections
+			data={certificate.data}
+			refreshError={certificate.isError ? certificate.error : null}
+		/>
+	);
 }
 
-function CertificateSections({ data }: { data: AdminCertificate }) {
+function CertificateSections({
+	data,
+	refreshError,
+}: {
+	data: AdminCertificate;
+	refreshError: Error | null;
+}) {
 	const toast = useToast();
 	const ask = useRequestCertificateJob();
 	const [rollingBack, setRollingBack] = useState(false);
@@ -114,6 +125,11 @@ function CertificateSections({ data }: { data: AdminCertificate }) {
 
 	return (
 		<AdminSection title={TITLE} intro={INTRO} measure="form">
+			{refreshError ? (
+				<p className="m-0 text-status-error" role="alert">
+					Could not refresh, so this may be out of date. {errorText(refreshError)}
+				</p>
+			) : null}
 			<Group
 				id="cert-current-title"
 				title="Certificate in use"

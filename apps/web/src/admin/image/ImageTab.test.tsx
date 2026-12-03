@@ -1,5 +1,12 @@
 import type { AdminImage, ImageJobView, ImageView } from "@portikus/contracts";
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+	act,
+	cleanup,
+	fireEvent,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { AssistantProvider, useAssistant } from "../../assistant/AssistantContext.js";
 import { json, renderWithQuery, stubFetch, USER } from "../../test-utils.js";
@@ -591,4 +598,52 @@ test("a failed job offers Diagnose on that job, and a finished one does not", as
 	renderWithQuery(ui);
 	await screen.findByTestId("image-job-state");
 	expect(screen.queryByTestId("diagnose-job")).toBeNull();
+});
+
+test("a refetch that fails keeps the sections and an open dialog, and says so", async () => {
+	let failing = false;
+	stubFetch((url) => {
+		if (url === "/admin/packages") return json(200, NO_SURVEY);
+		return failing
+			? json(500, { code: "INTERNAL", message: "Bad gateway." })
+			: json(200, data());
+	});
+	const client = renderWithQuery(<ImageTab />);
+	fireEvent.click(await screen.findByTestId("image-fetch"));
+	expect(await screen.findByTestId("image-confirm")).toBeTruthy();
+	failing = true;
+	await act(() =>
+		client.invalidateQueries({ queryKey: ["admin", "image"], exact: true }),
+	);
+	const alert = await screen.findByRole("alert", { hidden: true });
+	expect(alert.textContent).toContain("Bad gateway.");
+	expect(screen.getByTestId("image-default").textContent).toBe("2026.09.10");
+	expect(screen.getByTestId("image-confirm")).toBeTruthy();
+	failing = false;
+	await act(() =>
+		client.invalidateQueries({ queryKey: ["admin", "image"], exact: true }),
+	);
+	await waitFor(() => expect(screen.queryByRole("alert", { hidden: true })).toBeNull());
+});
+
+test("the job log keeps polling after a first failed detail while the job runs", async () => {
+	let detailCalls = 0;
+	stubFetch((url) => {
+		if (url === "/admin/packages") return json(200, NO_SURVEY);
+		if (url.startsWith("/admin/image/jobs/")) {
+			detailCalls += 1;
+			return detailCalls === 1
+				? json(404, { code: "NOT_FOUND", message: "Not found." })
+				: json(200, { job: job(), log: ["unpacking the image"] });
+		}
+		return json(200, data({ job: job() }));
+	});
+	renderWithQuery(<ImageTab />);
+	await waitFor(
+		() =>
+			expect(screen.getByTestId("image-job-log").textContent).toContain(
+				"unpacking the image",
+			),
+		{ timeout: 5_000 },
+	);
 });
