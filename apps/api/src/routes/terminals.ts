@@ -2,6 +2,7 @@ import type { WebSocket } from "@fastify/websocket";
 import { requireUser } from "@portikus/auth";
 import {
 	CloseCode,
+	type CodingAgent,
 	CreateTerminalRequest,
 	MAX_TERMINALS_PER_WORKSPACE,
 	type Terminal,
@@ -66,7 +67,7 @@ function toTerminal(row: {
 	position: number;
 	project_id: string | null;
 	theme: string;
-	agent: string | null;
+	agent: CodingAgent | null;
 	kind: string;
 	baseline_object_id: string | null;
 	baseline_head: string | null;
@@ -74,7 +75,6 @@ function toTerminal(row: {
 	created_at: Date;
 	ended_at: Date | null;
 }): Terminal {
-	const agent = row.agent === "claude" || row.agent === "codex" ? row.agent : null;
 	return {
 		id: row.id,
 		workspaceId: row.workspace_id,
@@ -87,7 +87,7 @@ function toTerminal(row: {
 		// A row written before migration 0010, or by hand, reads as dark.
 		theme: TerminalTheme.catch("dark").parse(row.theme),
 		kind: row.kind === "chat" ? "chat" : "terminal",
-		agent,
+		agent: row.agent,
 		baselineObjectId: gitObjectOrNull(row.baseline_object_id),
 		baselineHead: gitObjectOrNull(row.baseline_head),
 		recoveryPointId: row.recovery_point_id,

@@ -14,6 +14,7 @@
  */
 import type { ChatCommand } from "@portikus/contracts";
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { ComposerControl } from "./ComposerPickers.js";
 import { type ChatState, SIDE_COMMAND } from "./chatStore.js";
 import type { ComposerMenu } from "./composerEditor.js";
 import { searchFileNames } from "./fileNameSearch.js";
@@ -22,7 +23,7 @@ import { searchFileNames } from "./fileNameSearch.js";
 const SEARCH_DEBOUNCE_MS = 150;
 
 /** The Chat options control that does a command's job in the web, and the note that says so. */
-const CONTROLS: Record<string, { testId: string; note: string }> = {
+const CONTROLS: Record<string, { testId: ComposerControl; note: string }> = {
 	model: { testId: "composer-model", note: "Use the Model picker" },
 	effort: { testId: "composer-effort", note: "Use the Effort picker" },
 	permissions: { testId: "composer-mode", note: "Use the Permissions picker" },
@@ -30,7 +31,7 @@ const CONTROLS: Record<string, { testId: string; note: string }> = {
 };
 
 /** The control a bare `/model`, `/effort`, `/permissions` or `/mcp` opens; undefined for any other text. */
-export function controlFor(text: string): string | undefined {
+export function controlFor(text: string): ComposerControl | undefined {
 	if (!text.startsWith("/")) return undefined;
 	return Object.hasOwn(CONTROLS, text.slice(1))
 		? CONTROLS[text.slice(1)]?.testId
@@ -66,7 +67,7 @@ export interface MenuOption {
 	/** Why a command is not sent from here, shown on its row. */
 	note?: string;
 	/** The picker that does a terminal-only command's job. */
-	control?: string;
+	control?: ComposerControl;
 	/** `/btw`, which opens the side pane instead of going in the box. */
 	side?: true;
 }

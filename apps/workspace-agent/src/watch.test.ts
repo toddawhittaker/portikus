@@ -74,6 +74,16 @@ test("a written file arrives as one frame with its relative path", async () => {
 	expect(frames[0]?.type).toBe("fs");
 });
 
+test("a root file named with leading dots is reported", async () => {
+	const frames = await listen();
+	await writeFile(join(project, "..notes.md"), "hello");
+	await vi.waitFor(() => expect(frames.length).toBeGreaterThan(0), {
+		timeout: 5000,
+	});
+	const paths = events(frames).flatMap((frame) => frame.paths);
+	expect(paths).toContain("..notes.md");
+});
+
 test("many files at once produce a truncated frame of at most 200 paths", async () => {
 	// The batch timer is held until the watcher has seen more than 200 paths,
 	// so a busy machine spreading the writes over several windows cannot split

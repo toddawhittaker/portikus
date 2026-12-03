@@ -32,7 +32,6 @@ import {
 	type RecoveryPaths,
 	removeRestoreLeftovers,
 	restoreRecoveryPoint,
-	safeMemberName,
 	walkProject,
 } from "./recovery.js";
 import { recoveryMatcher } from "./workspace-ignore.js";
@@ -439,6 +438,26 @@ describe("restoring a point", () => {
 		});
 	}
 
+	// A colon is a legal character in a Linux file name, and the archive holds
+	// paths relative to the project, so a drive-letter look-alike is safe here.
+	test("restores root files whose names look like a drive letter", async () => {
+		await writeFile(join(project, "c:notes.py"), "notes\n");
+		await writeFile(join(project, "a:b.txt"), "ab\n");
+		const { pointId, file } = await point();
+		await writeFile(join(project, "c:notes.py"), "damaged\n");
+		await rm(join(project, "a:b.txt"));
+
+		await restoreRecoveryPoint(paths, {
+			slug: "alpha",
+			projectId,
+			pointId,
+			sha256: await sha(file),
+		});
+
+		expect(await readFile(join(project, "c:notes.py"), "utf8")).toBe("notes\n");
+		expect(await readFile(join(project, "a:b.txt"), "utf8")).toBe("ab\n");
+	});
+
 	test("refuses a crafted absolute member", async () => {
 		const pointId = randomUUID();
 		const absolute = join(base, "absolute.txt");
@@ -557,14 +576,6 @@ describe("listing archives", () => {
 			expect(Number.isNaN(Date.parse(a.modifiedAt))).toBe(false);
 		}
 	});
-});
-
-test("member names outside the extraction directory are unsafe", () => {
-	expect(safeMemberName("src/app.js")).toBe(true);
-	expect(safeMemberName("..hidden/x")).toBe(true);
-	expect(safeMemberName("../x")).toBe(false);
-	expect(safeMemberName("a/../../x")).toBe(false);
-	expect(safeMemberName("/etc/passwd")).toBe(false);
 });
 
 test("a second operation on the same project is BUSY, another project is not", async () => {

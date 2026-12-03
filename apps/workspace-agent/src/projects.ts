@@ -29,6 +29,7 @@ import { errorMessage } from "@portikus/observability";
 import { ZipFile } from "yazl";
 import { AgentFailure, saysNoSpace } from "./errors.js";
 import { runGit, STDERR_LIMIT } from "./git-runner.js";
+import { isInside } from "./inside.js";
 import {
 	excludePortikusFiles,
 	PORTIKUS_IGNORE_LINES,
@@ -413,15 +414,22 @@ export async function duplicateProject(
 	homeDir: string,
 ): Promise<AgentProject> {
 	const { source, target } = await sourceAndFreeTarget(slug, to, homeDir);
+	// Copy beside the target and rename when whole, so a listing during a
+	// long copy never finds a half-copied project under its final name.
+	const temporary = join(
+		projectsDir(homeDir),
+		`${TEMPORARY_PREFIX}${randomBytes(8).toString("hex")}`,
+	);
 	try {
 		// --no-dereference keeps symlinks as symlinks, so a link pointing
 		// outside the project is copied, never followed (SPEC.md §24.6).
-		await run("cp", ["-a", "--no-dereference", "--", source.path, target.path], {
+		await run("cp", ["-a", "--no-dereference", "--", source.path, temporary], {
 			maxBuffer: 1024 * 1024,
 			timeout: COPY_TIMEOUT_MS,
 		});
+		await rename(temporary, target.path);
 	} catch (error) {
-		await rm(target.path, { recursive: true, force: true });
+		await rm(temporary, { recursive: true, force: true });
 		if (saysNoSpace(errorMessage(error))) {
 			throw new AgentFailure("STORAGE_FULL", "no space left in the home folder");
 		}
@@ -479,7 +487,9 @@ export function archiveDir(dir: string, signal: AbortSignal): Promise<Readable> 
  */
 export function outermostPaths(paths: readonly string[]): string[] {
 	const unique = [...new Set(paths)].sort();
-	return unique.filter((path) => !unique.some((other) => path.startsWith(`${other}/`)));
+	return unique.filter(
+		(path) => !unique.some((other) => other !== path && isInside(other, path)),
+	);
 }
 
 /** The deepest directory that holds every path of a non-empty list. */

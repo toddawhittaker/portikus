@@ -1,4 +1,9 @@
-import { BACKUP_REPORT_MAX_BYTES, type HostBackupStatus } from "@portikus/contracts";
+import {
+	BACKUP_REPORT_MAX_BYTES,
+	type BackupRequestKind,
+	type BackupRequestState,
+	type HostBackupStatus,
+} from "@portikus/contracts";
 import {
 	createTestDb,
 	hasTestDb,
@@ -65,9 +70,9 @@ async function insertWorkspace(overrides: Record<string, unknown> = {}) {
 }
 
 async function insertRequest(values: {
-	kind: string;
+	kind: BackupRequestKind;
 	args?: Record<string, string>;
-	state?: string;
+	state?: BackupRequestState;
 	workspace_id?: string | null;
 	requested_at?: Date;
 	claimed_at?: Date | null;

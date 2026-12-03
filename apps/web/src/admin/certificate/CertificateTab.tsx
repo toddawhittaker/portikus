@@ -18,9 +18,8 @@ import { useState } from "react";
 import { ApiError, errorText } from "../../api/request.js";
 import { AdminSection, AdminGroup as Group } from "../AdminSection.js";
 import "../backups/backups.css";
-import { DiagnoseButton } from "../../assistant/DiagnoseButton.js";
 import { longTime } from "../backups/model.js";
-import { JobLog } from "../JobLog.js";
+import { isActive, JobPanel } from "../JobPanel.js";
 import { Notice } from "../Notice.js";
 import { TableBox } from "../TableBox.js";
 import {
@@ -32,7 +31,6 @@ import {
 	settingsText,
 } from "./form.js";
 import {
-	isActive,
 	ROOT_CERTIFICATE_URL,
 	useAdminCertificate,
 	useCertificateJob,
@@ -54,7 +52,7 @@ const BUSY_REASON = "A certificate job is waiting or running. Wait until it fini
 /** The Certificate tab of the admin page (docs/SPEC.md section 20.1; ADR 0046). */
 export function CertificateTab() {
 	const certificate = useAdminCertificate();
-	if (certificate.isError) {
+	if (certificate.isError && !certificate.data) {
 		const off =
 			certificate.error instanceof ApiError && certificate.error.status === 404;
 		return (
@@ -84,10 +82,21 @@ export function CertificateTab() {
 			</AdminSection>
 		);
 	}
-	return <CertificateSections data={certificate.data} />;
+	return (
+		<CertificateSections
+			data={certificate.data}
+			refreshError={certificate.isError ? certificate.error : null}
+		/>
+	);
 }
 
-function CertificateSections({ data }: { data: AdminCertificate }) {
+function CertificateSections({
+	data,
+	refreshError,
+}: {
+	data: AdminCertificate;
+	refreshError: Error | null;
+}) {
 	const toast = useToast();
 	const ask = useRequestCertificateJob();
 	const [rollingBack, setRollingBack] = useState(false);
@@ -114,6 +123,11 @@ function CertificateSections({ data }: { data: AdminCertificate }) {
 
 	return (
 		<AdminSection title={TITLE} intro={INTRO} measure="form">
+			{refreshError ? (
+				<p className="m-0 text-status-error" role="alert">
+					Could not refresh, so this may be out of date. {errorText(refreshError)}
+				</p>
+			) : null}
 			<Group
 				id="cert-current-title"
 				title="Certificate in use"
@@ -424,56 +438,34 @@ function JobGroup({ job }: { job: CertificateJobView }) {
 	const detail = useCertificateJob(job.id, job.state);
 	const shown = detail.data?.job ?? job;
 	const log = detail.data?.log ?? [];
-	const ended = shown.state === "failed" || shown.state === "refused";
-	const tone = ended
-		? "pk-tag pk-tag--error"
-		: shown.state === "succeeded"
-			? "pk-quiet-ok font-medium"
-			: "pk-tag border-transparent bg-status-starting-soft text-status-starting";
 	return (
 		<Group id="cert-job-title" title="Latest job" testId="cert-job">
-			<dl className="pk-kv">
-				<dt className="pk-muted">Job</dt>
-				<dd className="m-0 [overflow-wrap:anywhere]" data-testid="cert-job-kind">
-					{jobTitle(shown)}
-				</dd>
-				<dt className="pk-muted">State</dt>
-				<dd className="m-0">
-					<span data-testid="cert-job-state">
-						<span className={tone}>{STATE_LABEL[shown.state]}</span>
-						<span className="pk-muted"> {shown.step}</span>
-					</span>
-				</dd>
-				{shown.message ? (
-					<>
-						<dt className="pk-muted">Reason</dt>
-						<dd className="m-0 [overflow-wrap:anywhere]" data-testid="cert-job-message">
-							{shown.message}
-						</dd>
-					</>
-				) : null}
-				{shown.restored ? (
-					<>
-						<dt className="pk-muted">Result</dt>
-						<dd className="m-0" data-testid="cert-job-restored">
-							The previous certificate settings were put back and are still in use.
-						</dd>
-					</>
-				) : null}
-				{shown.startedAt ? (
-					<>
-						<dt className="pk-muted">Started</dt>
-						<dd className="m-0">{longTime(shown.startedAt)}</dd>
-					</>
-				) : null}
-			</dl>
-			{shown.state === "failed" ? (
-				<DiagnoseButton
-					context={{ kind: "job", id: `certificate:${shown.id}` }}
-					name="Diagnose the failed certificate job"
-				/>
-			) : null}
-			<JobLog idPrefix="cert" log={log} />
+			<JobPanel
+				prefix="cert"
+				kind={jobTitle(shown)}
+				wrapKind
+				state={shown.state}
+				stateLabel={STATE_LABEL[shown.state]}
+				step={<span className="pk-muted"> {shown.step}</span>}
+				message={shown.message}
+				messageLabel="Reason"
+				rows={
+					shown.restored ? (
+						<>
+							<dt className="pk-muted">Result</dt>
+							<dd className="m-0" data-testid="cert-job-restored">
+								The previous certificate settings were put back and are still in use.
+							</dd>
+						</>
+					) : null
+				}
+				times={[["Started", shown.startedAt]]}
+				diagnose={{
+					id: `certificate:${shown.id}`,
+					name: "Diagnose the failed certificate job",
+				}}
+				log={log}
+			/>
 		</Group>
 	);
 }

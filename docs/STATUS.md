@@ -102,6 +102,7 @@ that is not a gap in something built goes in a GitHub issue instead.
 - **Epic 78, fix batch after Epic 77.** Two-step setup goes straight on to the acceptable-use statement instead of hanging the page; the Dex sign-in page has a button that shows or hides the password; a fast repeat of "Make a recovery point" joins the first request; the security suite dials the Internet control target alone before its parallel sweep; and setup uses `postgresql_alter_system` instead of the deprecated `postgresql_set` (SPEC.md sections 5.1, 15.8, 24.13 and 25.8).
 - **Epic 79, fix batch after Epic 78.** Lab VM 140 replaces the retired pilot as the development and test target until the class starts (the `lab-deploy` skill, OPERATIONS.md "The lab VM"); the smoke and security suites run Incus and LVM through `sudo -n` and skip the public-site probe control when the host forwards the public port to another VM; `make rehearsal-snapshot` and `make rehearsal-rollback` let a rerun start at the smoke; a nightly rehearsal run on the developer host tests each new published release and reports failures by GitHub issue and Pushover; the preview bootstrap page's `frame-ancestors` follows the grant's presentation; and the preview gateway keeps every cookie a student's server sets host-only and never lets it set the Portikus preview cookie, WebSocket upgrades included, so a preview suffix that is not a public suffix is safe from server-set cookie tossing (SPEC.md sections 21 and 24.3; BROWSER-HANDLING.md 7.4 and 16.2; WORKFLOW.md, "Scheduled rehearsal run").
 - **Epic 80, fix batch from the lab VM chat check.** The empty work area opens each agent's GUI chat; a subagent row in the left pane and the chat's subagent panel stay working while the subagent waits on a background job it started, for Claude Code by tracking job ids from its hooks and the SDK's background task set, with Monitors excluded (ADR 0070 item 5; Codex measured and already correct); a closed preview tab stays closed across a reload; and read-aloud volume and speed are per-student settings (SPEC.md sections 8.3, 10.8, 13.5 and 25.10).
+- **Epic 81, fix batch from the 2 December 2026 code audit.** Ten defects fixed: in a Codex chat a typed deny reason or plan answer is sent as plain text instead of running as a command; a Claude chat's effort follows a model change; `/mcp` no longer leaves Escape and the history keys dead; the admin Image, Certificate and Health tabs keep their data when a poll fails; duplicating a project no longer shows a half-copied folder; the installer, setup and the certificate job share one email rule and setup's sign-in checks follow the site job; the infrastructure and packaging checks are one list that `make` and CI both run; the e2e site specs no longer race on a shared store and a database test skips without a database; a root file whose name starts with `..` is searched and watched; and a closed link-opened file tab stays closed after a reload. Twelve refactorings gave each duplicated rule or job one home: the routes only Caddy may call (refused on the public site and checked against every API route), who counts as staff, path containment in the workspace agent, a fake chat agent that follows the real host, fresh-chat growth counted only by the host, a split chat composer that no longer searches the page for its controls, a split work area, the admin job panel, the worker's running-to-stopping path and its retry gate, checked Incus replies, and the project slug rule (SPEC.md sections 5.2, 10.8, 24.6, 24.7 and 24.10).
 
 ## Open items
 
@@ -138,6 +139,7 @@ list was made and may already be fixed.
 - More than one Dex connector per site is not built (unverified).
 - Roster sync runs only when an instructor opens the Course page or presses Sync, and a memberships host that is not a keyset or token host must be added to the egress list by the operator.
 - Accepted: a course user who can edit their own LMS email can choose their workspace label through the email fallback.
+- Three role checks that grant no data access are still written as "not a student": `courses/profile.ts`, `auth/dex-import.ts`, `auth/sessions.ts`.
 
 ### Workspaces and resources
 
@@ -158,6 +160,7 @@ list was made and may already be fixed.
 - The language servers' output buffers in the agent are not bounded; the harm stays inside the student's container.
 - A named pipe at `/etc/hosts` or `/etc/docker/daemon.json` blocks the controller's read at start, for that workspace only (unverified).
 - Wanted: a bandwidth cap per workspace (#915), ZFS storage (#799), admin-chosen image packages (#627) and per-course tool versions (#1623).
+- The worker's grace and idle stops move a workspace with no instance name to stopping and then skip it, so it stays in stopping until the stop timeout (found in Epic 81).
 
 ### Files, editor and terminals
 
@@ -198,6 +201,7 @@ list was made and may already be fixed.
 - Accepted: Escape closes the subagent panel only when focus is inside it.
 - A model row from Claude Code whose value ends in `[1m]` would be listed as its own family and never highlight (only if Claude Code lists such rows).
 - Unread marks do not survive a reload, and usage warnings are remembered per browser, not per user.
+- The fake chat agent sends no `rules` after `/clear` or a handoff's fresh start, where the real host does (Epic 81 T4).
 
 ### Built-in AI
 
@@ -238,3 +242,6 @@ list was made and may already be fixed.
 - `install-test.sh`'s first sign-in now runs the shared `infra/tests/first-signin-remote.sh`, which has not yet been run against a VM; the scheduled rehearsal run cannot sign in to a release older than the first one that ships that file, and its GitHub report needs the desktop keyring unlocked at night (otherwise only Pushover is sent).
 - Nothing checks that the guides and the in-app Help agree, and the documentation images show scripted data.
 - The build script for `design/mockups/portikus-console.css` is not committed, so the file cannot be rebuilt from the repository (`design/README.md`).
+- `projects.state` and `projects.source` are still typed as strings in the database schema (Epic 81 T2 left them, because typing them touched another task's file).
+- Playwright runs on a host where other jobs start and stop Docker containers can fail with `net::ERR_NETWORK_CHANGED`.
+- The Vite dev proxy in `apps/web/vite.config.ts` lacks `/mcp`, `/openapi.json` and `/.well-known/portikus-preflight/*`, which Caddy proxies to the API (Epic 81 T1).

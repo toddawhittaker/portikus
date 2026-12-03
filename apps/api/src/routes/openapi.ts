@@ -1,4 +1,4 @@
-import { requireUser, sessionCookieName } from "@portikus/auth";
+import { isStaff, requireUser, sessionCookieName } from "@portikus/auth";
 import type { ApiError } from "@portikus/contracts";
 import type { FastifyInstance } from "fastify";
 import { toAuthOptions } from "../auth-options.js";
@@ -23,7 +23,7 @@ export function registerOpenApiRoute(
 	app.get("/openapi.json", async (request, reply) => {
 		const user = requireUser(request);
 		// A key always belongs to staff; a session must still be one.
-		if (!request.apiKey && user.role === "student") {
+		if (!request.apiKey && !isStaff(user.role)) {
 			const body: ApiError = { code: "FORBIDDEN", message: "insufficient role" };
 			return reply.code(403).send(body);
 		}

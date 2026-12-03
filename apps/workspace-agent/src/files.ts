@@ -29,6 +29,7 @@ import {
 	type WriteFileResponse,
 } from "@portikus/contracts";
 import { AgentFailure, errorCode, FileChanged } from "./errors.js";
+import { isInside } from "./inside.js";
 import { resolveProject } from "./projects.js";
 
 /** How much of a file is sniffed for a NUL byte before it is called binary. */
@@ -43,10 +44,6 @@ export interface ResolvedPath {
 	exists: boolean;
 	/** The final component is a symlink and was not followed. */
 	isSymlink: boolean;
-}
-
-function contains(root: string, path: string): boolean {
-	return path === root || path.startsWith(`${root}/`);
 }
 
 /**
@@ -121,7 +118,7 @@ async function realParentInside(root: string, requested: string): Promise<string
 		}
 		throw new AgentFailure("PATH_INVALID", "invalid path");
 	}
-	if (!contains(root, parent)) {
+	if (!isInside(root, parent)) {
 		throw new AgentFailure("PATH_INVALID", "path leaves the project");
 	}
 	return parent;
@@ -135,7 +132,7 @@ async function resolveFinal(
 ): Promise<ResolvedPath> {
 	try {
 		const real = await realpath(path);
-		if (!contains(root, real)) {
+		if (!isInside(root, real)) {
 			throw new AgentFailure("PATH_INVALID", "path leaves the project");
 		}
 		return { path, exists: true, isSymlink: false };
@@ -599,7 +596,7 @@ export async function move(
 			throw new AgentFailure("FILE_EXISTS", "that name is already taken");
 		}
 	}
-	if (contains(source.path, target.path)) {
+	if (isInside(source.path, target.path)) {
 		throw new AgentFailure("BAD_REQUEST", "a directory cannot be moved into itself");
 	}
 	try {

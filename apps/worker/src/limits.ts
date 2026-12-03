@@ -4,6 +4,7 @@ import { errorMessage, type Logger } from "@portikus/observability";
 import { type Kysely, sql } from "kysely";
 import { type ControllerClient, controllerErrorCode } from "./controller-client.js";
 import { startLoop } from "./loop.js";
+import { createRetryGate } from "./retry-gate.js";
 
 /** How often the worker looks for limits an administrator changed. */
 const LIMITS_SYNC_SECONDS = 10;
@@ -33,7 +34,7 @@ export interface LimitsSyncOptions {
 export function createLimitsSync(options: LimitsSyncOptions): () => Promise<void> {
 	const { db, controller, logger } = options;
 	const now = options.now ?? (() => new Date());
-	const failures = new Map<string, { wanted: string; at: number }>();
+	const gate = createRetryGate<string>({ now, restSeconds: LIMITS_RETRY_SECONDS });
 
 	return async function tick(): Promise<void> {
 		try {
@@ -51,13 +52,7 @@ export function createLimitsSync(options: LimitsSyncOptions): () => Promise<void
 				const parsed = WorkspaceLimits.safeParse(row.limits_config ?? {});
 				if (!parsed.success || !row.incus_instance_name) continue;
 				const key = JSON.stringify(parsed.data);
-				const failed = failures.get(row.id);
-				if (
-					failed?.wanted === key &&
-					now().getTime() - failed.at < LIMITS_RETRY_SECONDS * 1000
-				) {
-					continue;
-				}
+				if (gate.isResting(row.id, key)) continue;
 				await applyOne(
 					row.id,
 					row.incus_instance_name,
@@ -85,10 +80,9 @@ export function createLimitsSync(options: LimitsSyncOptions): () => Promise<void
 			});
 		} catch (e) {
 			const errorCode = controllerErrorCode(e);
-			const previous = failures.get(id);
-			failures.set(id, { wanted: key, at: now().getTime() });
+			const first = gate.recordFailure(id, key);
 			logger.warn({ workspaceId: id, errorCode }, "limits apply failed");
-			if (previous?.wanted !== key) {
+			if (first) {
 				await recordAudit(db, {
 					actor: "worker",
 					target: id,
@@ -102,7 +96,7 @@ export function createLimitsSync(options: LimitsSyncOptions): () => Promise<void
 			}
 			return;
 		}
-		failures.delete(id);
+		gate.clear(id);
 
 		// Only record what was applied if nobody changed the wanted limits meanwhile.
 		const updated = await db

@@ -14,6 +14,7 @@ import type { DexApi } from "./dex-api.js";
 import { DEX_ACCOUNT_ISSUER, dexLocalSubject } from "./dex-subject.js";
 import { precreateDexAccount } from "./links.js";
 import { grantAdministrator, grantInstructor } from "./roles.js";
+import type { Role } from "./types.js";
 
 export interface ImportedUser {
 	username: string;
@@ -21,7 +22,7 @@ export interface ImportedUser {
 	displayName: string;
 	userId: string;
 	passwordHash: string;
-	role: "student" | "instructor" | "administrator";
+	role: Role;
 }
 
 export type DexImportReport =

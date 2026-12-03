@@ -10,7 +10,7 @@ import {
 	type MockOidcProvider,
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
-import type { HostBackupStatus } from "@portikus/contracts";
+import type { BackupRequestState, HostBackupStatus } from "@portikus/contracts";
 import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
@@ -380,7 +380,7 @@ describe.skipIf(skip)("restoring a side copy", () => {
 });
 
 describe.skipIf(skip)("replacing a home", () => {
-	async function restoreId(state: string) {
+	async function restoreId(state: BackupRequestState) {
 		const res = await send(carol, "POST", "/admin/backups/restores", {
 			stamp: NEWEST,
 			workspaceId,
@@ -422,7 +422,7 @@ describe.skipIf(skip)("replacing a home", () => {
 	});
 
 	test("an unfinished or failed copy is refused", async () => {
-		for (const state of ["pending", "claimed", "failed"]) {
+		for (const state of ["pending", "claimed", "failed"] as const) {
 			const id = await restoreId(state);
 			const res = await send(
 				carol,

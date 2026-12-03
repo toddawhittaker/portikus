@@ -17,11 +17,11 @@ import { writeDockerConfig, writeGhcrHosts } from "./docker-config.js";
 import { ensureDockerVolume } from "./docker-volume.js";
 import { ensureVolume } from "./host.js";
 import { IncusError } from "./incus.js";
+import { Instance } from "./incus-shapes.js";
 import { writeCpuAllowance } from "./instance-usage.js";
 import {
 	dockerDevice,
 	enc,
-	type InstanceConfig,
 	instanceStatus,
 	type ProviderHost,
 	recoveryDevice,
@@ -72,13 +72,11 @@ export async function startInstance(
 	// Every write below deletes then pushes, which is only safe while no
 	// student process can put a named pipe back in between (SPEC.md §24).
 	if ((await instanceStatus(host, name, signal)) === "Running") {
-		await host.client.request(
-			"PUT",
-			`/1.0/instances/${enc(name)}/state`,
-			{ action: "stop", force: true },
+		await host.client.request("PUT", `/1.0/instances/${enc(name)}/state`, {
+			body: { action: "stop", force: true },
 			signal,
-			opts.timeoutSeconds,
-		);
+			waitSeconds: opts.timeoutSeconds,
+		});
 		host.log.info({ instance: name }, "running instance stopped before a start");
 	}
 
@@ -250,13 +248,11 @@ async function sendStart(
 	signal: AbortSignal,
 ): Promise<void> {
 	try {
-		await host.client.request(
-			"PUT",
-			`/1.0/instances/${enc(name)}/state`,
-			{ action: "start" },
+		await host.client.request("PUT", `/1.0/instances/${enc(name)}/state`, {
+			body: { action: "start" },
 			signal,
-			timeoutSeconds,
-		);
+			waitSeconds: timeoutSeconds,
+		});
 	} catch (err) {
 		if ((await instanceStatus(host, name, signal).catch(() => null)) !== "Running") {
 			throw err;
@@ -338,13 +334,11 @@ async function forceStopAfterFailedStart(
 	timeoutSeconds: number,
 ): Promise<void> {
 	try {
-		await host.client.request(
-			"PUT",
-			`/1.0/instances/${enc(name)}/state`,
-			{ action: "stop", force: true },
-			AbortSignal.timeout(timeoutSeconds * 1000),
-			timeoutSeconds,
-		);
+		await host.client.request("PUT", `/1.0/instances/${enc(name)}/state`, {
+			body: { action: "stop", force: true },
+			signal: AbortSignal.timeout(timeoutSeconds * 1000),
+			waitSeconds: timeoutSeconds,
+		});
 		host.log.info({ instance: name }, "instance stopped after a failed start");
 	} catch (err) {
 		host.log.warn(
@@ -385,23 +379,16 @@ async function ensureDockerDevice(
 	sizeGiB: number,
 	signal: AbortSignal,
 ): Promise<void> {
-	const inst = (await host.client.request(
-		"GET",
-		`/1.0/instances/${enc(name)}`,
-		undefined,
-		signal,
-	)) as InstanceConfig;
+	const inst = await host.client.get(`/1.0/instances/${enc(name)}`, Instance, signal);
 	if (inst.devices?.docker) {
 		return;
 	}
 	await ensureDockerVolume(host, name, sizeGiB, signal);
 	// PATCH merges devices, so it adds this one and cannot drop another.
-	await host.client.request(
-		"PATCH",
-		`/1.0/instances/${enc(name)}`,
-		{ devices: { docker: dockerDevice(host, name) } },
+	await host.client.request("PATCH", `/1.0/instances/${enc(name)}`, {
+		body: { devices: { docker: dockerDevice(host, name) } },
 		signal,
-	);
+	});
 	host.log.info({ instance: name }, "docker volume re-attached");
 }
 
@@ -417,23 +404,16 @@ async function ensureRecoveryDevice(
 	signal: AbortSignal,
 ): Promise<boolean> {
 	try {
-		const inst = (await host.client.request(
-			"GET",
-			`/1.0/instances/${enc(name)}`,
-			undefined,
-			signal,
-		)) as InstanceConfig;
+		const inst = await host.client.get(`/1.0/instances/${enc(name)}`, Instance, signal);
 		if (inst.devices?.recovery) {
 			return true;
 		}
 		await ensureVolume(host.client, host.pool, `${name}-recovery`, sizeGiB, {}, signal);
 		// PATCH merges devices, so it adds this one and cannot drop another.
-		await host.client.request(
-			"PATCH",
-			`/1.0/instances/${enc(name)}`,
-			{ devices: { recovery: recoveryDevice(host, name) } },
+		await host.client.request("PATCH", `/1.0/instances/${enc(name)}`, {
+			body: { devices: { recovery: recoveryDevice(host, name) } },
 			signal,
-		);
+		});
 		host.log.info({ instance: name }, "recovery volume attached");
 		return true;
 	} catch (err) {

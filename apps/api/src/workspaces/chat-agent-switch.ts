@@ -35,7 +35,7 @@ export async function switchChatAgent(
 	if (row?.kind !== "chat" || row.agent === null) {
 		return { status: 404, code: "TERMINAL_NOT_FOUND", message: "Terminal not found" };
 	}
-	const from = row.agent as CodingAgent;
+	const from = row.agent;
 	if (from === to) return null;
 	const agent = agentClientFor(workspace, config.AGENT_PORT);
 	if (workspace.state !== "running" || !agent) {

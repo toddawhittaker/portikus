@@ -3,7 +3,7 @@ import { type ApiError, parsePreviewHost } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Kysely } from "kysely";
-import { fromLoopback } from "../loopback.js";
+import { fromCaddy } from "../loopback.js";
 import { portAllowed } from "../preview/policy.js";
 import type { ListeningRegistry } from "../preview/registry.js";
 import { type Counter, check, createCounter } from "../rate-limit.js";
@@ -121,7 +121,7 @@ export function registerCertificateEdge(
 			return;
 		}
 		if (url !== CERTIFICATE_ASK_PATH) return;
-		if (!fromLoopback(request)) {
+		if (!fromCaddy(request)) {
 			const body: ApiError = { code: "FORBIDDEN", message: "Forbidden." };
 			await reply.status(403).send(body);
 			return;

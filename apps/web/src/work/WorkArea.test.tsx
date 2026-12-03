@@ -13,7 +13,8 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 import { createLayoutStore, LayoutStoreContext } from "../layout/store";
 import { meSettingsBody } from "../profile-test-utils";
-import { terminalTabText, WorkArea } from "./WorkArea";
+import { terminalTabText } from "./tabItems";
+import { WorkArea } from "./WorkArea";
 
 vi.mock("../terminal/TerminalPane", () => ({
 	TerminalPane: ({
@@ -176,7 +177,7 @@ function renderArea(
 			| "openPath"
 			| "openLine"
 			| "openPreviewPort"
-			| "onPreviewOpenedFromUrl"
+			| "onOpenedFromUrl"
 			| "selectTerminalId"
 			| "revealToolId"
 			| "onSelectedFromUrl"
@@ -564,12 +565,45 @@ test("a preview the URL asks for opens, then the route is told to clear it (SPEC
 	const opened = vi.fn();
 	const { store } = renderArea({
 		openPreviewPort: 3000,
-		onPreviewOpenedFromUrl: opened,
+		onOpenedFromUrl: opened,
 	});
 
 	await waitFor(() => expect(opened).toHaveBeenCalledTimes(1));
 	expect(store.getState().layout.tabs.map((tab) => tab.id)).toEqual(["preview:3000"]);
 	expect(store.getState().activeTabId).toBe("preview:3000");
+});
+
+test("a file the URL asks for opens, then the route is told to clear it (SPEC.md §14.9)", async () => {
+	// Left in the URL, the path would reopen the tab on every reload, even
+	// after the student closed it.
+	stubFetch({ layout: { tabs: [] }, terminals: [] });
+	const opened = vi.fn();
+	const { store } = renderArea({
+		openPath: "src/new.ts",
+		openLine: 4,
+		onOpenedFromUrl: opened,
+	});
+
+	await waitFor(() => expect(opened).toHaveBeenCalledTimes(1));
+	expect(store.getState().layout.tabs.map((tab) => tab.id)).toEqual([
+		"file:src/new.ts",
+	]);
+	expect(store.getState().activeTabId).toBe("file:src/new.ts");
+});
+
+test("a saved layout does not wipe out a file the URL asks for (SPEC.md §14.9)", async () => {
+	// The route is only told once the saved layout is in and the tab is open.
+	stubFetch({
+		layout: savedLayout,
+		terminals: [terminal(ONE, "zsh"), terminal(TWO, "npm")],
+	});
+	const opened = vi.fn();
+	const { store } = renderArea({ openPath: "src/new.ts", onOpenedFromUrl: opened });
+
+	await waitFor(() => expect(opened).toHaveBeenCalledTimes(1));
+	expect(store.getState().layout.tabs.some((tab) => tab.id === "file:src/new.ts")).toBe(
+		true,
+	);
 });
 
 test("a saved diff tab loads as the file's own tab", async () => {

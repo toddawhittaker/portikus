@@ -4,12 +4,12 @@ import {
 	DockerUsageResponse,
 	type HubCredentialRequest,
 	SeedJob,
-	type SeedJobState,
 	SeedJobsResponse,
 } from "@portikus/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { request, sendJson, toApiError } from "../../api/request.js";
+import { useJobDetail } from "../JobPanel.js";
 
 export const dockerKey = ["admin", "docker"] as const;
 const jobsKey = [...dockerKey, "seed-jobs"] as const;
@@ -17,13 +17,6 @@ const usageKey = [...dockerKey, "usage"] as const;
 
 /** The cache's helper writes its status once a minute, so the page rereads it. */
 const DOCKER_POLL_MS = 15_000;
-/** A queued or running seed rebuild is polled every two seconds, like image jobs. */
-const SEED_JOB_POLL_MS = 2000;
-
-export function isActive(state: SeedJobState | undefined): boolean {
-	return state === "queued" || state === "running";
-}
-
 export function useDockerAdmin() {
 	return useQuery({
 		queryKey: dockerKey,
@@ -34,11 +27,11 @@ export function useDockerAdmin() {
 }
 
 export function useSeedJobs() {
-	return useQuery({
+	return useJobDetail({
 		queryKey: jobsKey,
 		queryFn: () => request(SeedJobsResponse, "/admin/docker/seed/jobs"),
-		refetchInterval: (query) =>
-			isActive(query.state.data?.jobs[0]?.state) ? SEED_JOB_POLL_MS : false,
+		stateOf: (data) => data.jobs[0]?.state,
+		pageState: undefined,
 	});
 }
 

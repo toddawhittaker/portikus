@@ -49,6 +49,9 @@ export default defineConfig({
 		host: "127.0.0.1",
 		port: webPort,
 		strictPort: true,
+		// A hand copy of the paths Caddy passes to the API, for development
+		// only. Caddy's list is the one checked against the API's routes, in
+		// apps/api/src/caddy-routes.test.ts; this one is not.
 		proxy: {
 			"/health": api,
 			"/auth": api,

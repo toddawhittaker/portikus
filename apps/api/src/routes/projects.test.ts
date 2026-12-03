@@ -13,6 +13,7 @@ import {
 import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { AgentClient } from "../agent-client.js";
 import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
 import { settleOperation, waitForOperation } from "../testing/project-operation.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
@@ -625,6 +626,115 @@ test.skipIf(skip)("rename onto an existing slug is refused", async () => {
 	expect(agent.projects.has("one")).toBe(true);
 });
 
+// The three routes that take a new slug (create, rename, duplicate) refuse the
+// same two inputs the same way: a name with no letter or digit, and a slug any
+// row of the workspace holds, discovered rows included (SPEC.md §7.2, §7.3, §7.6).
+const RENAME_URL = (pid: string) => `/workspaces/${workspaceId}/projects/${pid}`;
+
+test.skipIf(skip)("rename to a name with no usable characters is refused", async () => {
+	const project = (
+		await createProject(alice, workspaceId, { name: "one", source: "new" })
+	).json();
+
+	const renamed = await app.inject({
+		method: "PATCH",
+		url: RENAME_URL(project.id),
+		headers: csrfHeaders(alice, PUBLIC_URL),
+		payload: { name: "!!!" },
+	});
+	expect(renamed.statusCode).toBe(400);
+	expect(renamed.json()).toMatchObject({
+		code: "INVALID_SLUG",
+		message: "The project name must contain a letter or a digit.",
+	});
+	expect(agent.projects.has("one")).toBe(true);
+});
+
+test.skipIf(skip)("rename onto a discovered row's slug is refused", async () => {
+	const project = (
+		await createProject(alice, workspaceId, { name: "one", source: "new" })
+	).json();
+	agent.projects.set("found", { isGitRepo: true });
+	await listProjects(alice, workspaceId);
+
+	const renamed = await app.inject({
+		method: "PATCH",
+		url: RENAME_URL(project.id),
+		headers: csrfHeaders(alice, PUBLIC_URL),
+		payload: { name: "Found" },
+	});
+	expect(renamed.statusCode).toBe(409);
+	expect(renamed.json()).toMatchObject({
+		code: "PROJECT_EXISTS",
+		message: "A project called found already exists.",
+	});
+	expect(agent.projects.has("one")).toBe(true);
+});
+
+test.skipIf(skip)("rename keeping the same slug changes only the name", async () => {
+	const project = (
+		await createProject(alice, workspaceId, { name: "one", source: "new" })
+	).json();
+
+	const renamed = await app.inject({
+		method: "PATCH",
+		url: RENAME_URL(project.id),
+		headers: csrfHeaders(alice, PUBLIC_URL),
+		payload: { name: "One!" },
+	});
+	expect(renamed.statusCode).toBe(200);
+	expect(renamed.json()).toMatchObject({ slug: "one", name: "One!" });
+});
+
+test.skipIf(skip)(
+	"duplicate to a name with no usable characters is refused",
+	async () => {
+		const project = (
+			await createProject(alice, workspaceId, { name: "lab", source: "new" })
+		).json();
+
+		const copy = await startDuplicate(alice, workspaceId, project.id, "!!!");
+		expect(copy.statusCode).toBe(400);
+		expect(copy.json()).toMatchObject({
+			code: "INVALID_SLUG",
+			message: "The project name must contain a letter or a digit.",
+		});
+	},
+);
+
+test.skipIf(skip)("duplicate onto a taken or discovered slug is refused", async () => {
+	const project = (
+		await createProject(alice, workspaceId, { name: "lab", source: "new" })
+	).json();
+	await createProject(alice, workspaceId, { name: "taken", source: "new" });
+	agent.projects.set("found", { isGitRepo: true });
+	await listProjects(alice, workspaceId);
+
+	for (const name of ["Taken", "Found"]) {
+		const copy = await startDuplicate(alice, workspaceId, project.id, name);
+		expect(copy.statusCode).toBe(409);
+		expect(copy.json()).toMatchObject({
+			code: "PROJECT_EXISTS",
+			message: `A project called ${name.toLowerCase()} already exists.`,
+		});
+	}
+});
+
+test.skipIf(skip)("create onto a discovered row's slug is refused", async () => {
+	agent.projects.set("found", { isGitRepo: true });
+	await listProjects(alice, workspaceId);
+
+	const created = await startCreate(alice, workspaceId, {
+		name: "Found",
+		source: "new",
+	});
+	expect(created.statusCode).toBe(409);
+	expect(created.json()).toMatchObject({
+		code: "PROJECT_EXISTS",
+		message: "A project called found already exists.",
+	});
+});
+
 test.skipIf(skip)("duplicate copies the directory into a new project", async () => {
 	const project = (
 		await createProject(alice, workspaceId, { name: "lab", source: "new" })
@@ -638,6 +748,43 @@ test.skipIf(skip)("duplicate copies the directory into a new project", async () 
 	const again = await duplicateProject(alice, workspaceId, project.id, "Lab copy");
 	expect(again.statusCode).toBe(409);
 });
+
+test.skipIf(skip)(
+	"a duplicate keeps the chosen name when a poll lists the copy mid-copy",
+	async () => {
+		const project = (
+			await createProject(alice, workspaceId, { name: "lab", source: "new" })
+		).json();
+		const spy = vi
+			.spyOn(AgentClient.prototype, "duplicateProject")
+			.mockImplementation(async (_slug: string, to: string) => {
+				// The project poll lists the half-copied folder and discovers it.
+				agent.projects.set(to, { isGitRepo: true, directoryId: "9001" });
+				const listed = await listProjects(alice, workspaceId);
+				expect(listed.json().projects.map((p: { slug: string }) => p.slug)).toContain(
+					to,
+				);
+			});
+		try {
+			const copy = await duplicateProject(alice, workspaceId, project.id, "Lab copy");
+			expect(copy.statusCode).toBe(201);
+			expect(copy.json()).toMatchObject({
+				slug: "lab-copy",
+				name: "Lab copy",
+				source: "new",
+			});
+		} finally {
+			spy.mockRestore();
+		}
+
+		const rows = await testDb.db
+			.selectFrom("projects")
+			.select(["slug", "name", "source"])
+			.where("slug", "=", "lab-copy")
+			.execute();
+		expect(rows).toEqual([{ slug: "lab-copy", name: "Lab copy", source: "new" }]);
+	},
+);
 
 test.skipIf(skip)(
 	"Initialize Git turns a plain directory into a repository",

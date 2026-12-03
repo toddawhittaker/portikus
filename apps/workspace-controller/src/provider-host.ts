@@ -1,7 +1,8 @@
 // What the provider's parts share: the host they run against and small Incus instance helpers.
 import { InstanceName } from "@portikus/contracts";
 import type { Logger } from "@portikus/observability";
-import { type IncusClient, IncusError } from "./incus.js";
+import { checked, type IncusClient, IncusError } from "./incus.js";
+import { type Instance, InstanceState, WritableInstance } from "./incus-shapes.js";
 import { RECOVERY_PATH } from "./start-setup.js";
 
 /** The host and paths every part of the provider works against. */
@@ -34,21 +35,12 @@ export class InstanceNotStoppedError extends IncusError {
 	}
 }
 
-/** The fields of an instance that Incus accepts back in a PUT. */
-export interface InstanceConfig {
-	architecture: string;
-	config: Record<string, string>;
-	devices: Record<string, Record<string, string>>;
-	ephemeral: boolean;
-	profiles: string[];
-	stateful: boolean;
-	description: string;
-	status?: string;
-}
-
-/** An instance as read, reduced to what Incus accepts back in a PUT. */
-export function writableFields(inst: InstanceConfig): InstanceConfig {
-	return {
+/**
+ * An instance as read, reduced to what Incus accepts back in a PUT. A read
+ * missing any of it is refused, since the PUT would wipe what is missing.
+ */
+export function writableFields(inst: Instance): WritableInstance {
+	return checked(WritableInstance, {
 		architecture: inst.architecture,
 		config: inst.config,
 		devices: inst.devices,
@@ -56,7 +48,7 @@ export function writableFields(inst: InstanceConfig): InstanceConfig {
 		profiles: inst.profiles,
 		stateful: inst.stateful,
 		description: inst.description,
-	};
+	});
 }
 
 export function assertStopped(name: string, status: string | undefined): void {
@@ -111,11 +103,10 @@ export async function instanceStatus(
 	name: string,
 	signal?: AbortSignal,
 ): Promise<string | undefined> {
-	const state = (await host.client.request(
-		"GET",
+	const state = await host.client.get(
 		`/1.0/instances/${enc(name)}/state`,
-		undefined,
+		InstanceState.optional(),
 		signal,
-	)) as { status?: string } | undefined;
+	);
 	return state?.status;
 }

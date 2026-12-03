@@ -696,6 +696,29 @@ describe("approvals", () => {
 		);
 	});
 
+	test.each(["/clear", "!ls"])(
+		"a Deny reason of %s is sent to Codex as plain text, not run as a command",
+		async (reason) => {
+			const { agent, server, got } = await setup();
+			await agent.send("run ls", []);
+			const traffic = segment("command-approval", "turn/start", 2, {
+				from: "00000000-0000-7000-8000-000000000010",
+				to: MAIN,
+			});
+			pushUntil(server(), traffic, "item/commandExecution/requestApproval");
+			await vi.waitFor(() => expect(got.cards.size).toBe(1));
+			const [open] = [...got.cards.values()];
+			await open?.settle({ type: "permission", optionId: "cancel", message: reason });
+			pushUntil(server(), traffic);
+			await vi.waitFor(() => expect(server().requests("turn/start")).toHaveLength(2));
+			expect(server().requests("turn/start")[1]?.params?.input).toEqual([
+				{ type: "text", text: reason, text_elements: [] },
+			]);
+			expect(server().requests("thread/start")).toHaveLength(1);
+			expect(server().requests("thread/shellCommand")).toHaveLength(0);
+		},
+	);
+
 	test("a Deny reason after decline steers the running turn", async () => {
 		const { agent, server, got } = await setup();
 		await agent.send("run ls", []);
@@ -1041,6 +1064,37 @@ describe("Plan mode and questions", () => {
 		expect(states.at(-1)).toBe("finished");
 		expect(got.settings.at(-1)?.mode).toBe("plan");
 	});
+
+	test.each(["/clear", "!ls"])(
+		"a plan answer of %s is sent to Codex as plain text, not run as a command",
+		async (message) => {
+			const { agent, server, got } = await setup();
+			await agent.set({ mode: "plan" });
+			await agent.send("plan", []);
+			server().push({
+				method: "turn/started",
+				params: { threadId: MAIN, turn: { id: "t", status: "inProgress" } },
+			});
+			server().push({
+				method: "item/completed",
+				params: { threadId: MAIN, item: { type: "plan", id: "p", text: "1. Go" } },
+			});
+			server().push({
+				method: "turn/completed",
+				params: { threadId: MAIN, turn: { id: "t", status: "completed" } },
+			});
+			await vi.waitFor(() => expect(got.cards.get("p")).toBeDefined());
+			await got.cards
+				.get("p")
+				?.settle({ type: "permission", optionId: "keep-planning", message });
+			await vi.waitFor(() => expect(server().requests("turn/start")).toHaveLength(2));
+			expect(server().requests("turn/start")[1]?.params?.input).toEqual([
+				{ type: "text", text: message, text_elements: [] },
+			]);
+			expect(server().requests("thread/start")).toHaveLength(1);
+			expect(server().requests("thread/shellCommand")).toHaveLength(0);
+		},
+	);
 
 	test("a completed context compaction item tells the core the conversation was compacted", async () => {
 		const { agent, server, got } = await setup();

@@ -925,7 +925,7 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 			await expect(
 				t.db
 					.insertInto("sessions")
-					.values({ ...row("a"), method: "password" })
+					.values({ ...row("a"), method: "password" as never })
 					.execute(),
 			).rejects.toThrow(/sessions_method_check/);
 			await expect(
@@ -975,7 +975,7 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 		await expect(
 			t.db
 				.updateTable("users")
-				.set({ provider_role: "owner" })
+				.set({ provider_role: "owner" as never })
 				.where("id", "=", id)
 				.execute(),
 		).rejects.toThrow(/users_provider_role_check/);
@@ -1102,7 +1102,7 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 			const id = await insertTestUser(t.db, { role: "instructor" });
 			expect(id).toBeTruthy();
 			// Since 0016 the copied provider_role check may fire first; either refuses.
-			await expect(insertTestUser(t.db, { role: "teacher" })).rejects.toThrow(
+			await expect(insertTestUser(t.db, { role: "teacher" as never })).rejects.toThrow(
 				/users_(provider_)?role_check/,
 			);
 		},

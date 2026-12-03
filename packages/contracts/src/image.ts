@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CodingAgent } from "./terminal.js";
 
 /**
  * The workspace image section and its root job (docs/SPEC.md section 22.4;
@@ -76,8 +77,8 @@ export const ImageJobKind = z.enum([
 ]);
 export type ImageJobKind = z.infer<typeof ImageJobKind>;
 
-export const CodingAgentTool = z.enum(["claude", "codex"]);
-export type CodingAgentTool = z.infer<typeof CodingAgentTool>;
+export const CodingAgentTool = CodingAgent;
+export type CodingAgentTool = CodingAgent;
 
 /** A Claude Code or Codex version in the shared folder; the job enforces the same pattern. */
 export const CODING_AGENT_VERSION_PATTERN = /^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,6}$/;

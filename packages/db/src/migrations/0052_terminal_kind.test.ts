@@ -74,7 +74,7 @@ describe.skipIf(!hasTestDb())("migration 0052_terminal_kind", () => {
 				workspace_id: await workspace(),
 				name: "x",
 				cwd: "/home/student",
-				kind: "other",
+				kind: "other" as never,
 			})
 			.execute()
 			.catch((e: { code?: string }) => e);

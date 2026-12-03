@@ -14,10 +14,10 @@ import { splitPane } from "./split-helpers";
 
 const PICKERS = [
 	["Agent", "composer-agent", "Claude Code"],
-	["Model", "composer-model", "Sonnet"],
+	["Model", "composer-model", "Opus"],
 	["Version", "composer-version", "Latest (5.5)"],
 	["Effort", "composer-effort", "Medium"],
-	["Permissions", "composer-mode", "Ask"],
+	["Permissions", "composer-mode", "Auto"],
 ] as const;
 
 interface Row {
@@ -79,6 +79,13 @@ async function openRow(
 	});
 	if (widest) {
 		await openChatOptions(chat.view);
+		// Sonnet is the longest model name; the chat has history, so the change asks first.
+		await chooseOption(page, chat.view, "composer-model", "Sonnet");
+		await page
+			.getByTestId("dialog-model-change")
+			.getByRole("button", { name: "Change model" })
+			.click();
+		await expect(chat.view.getByTestId("composer-model")).toHaveText("Model Sonnet");
 		await chooseOption(page, chat.view, "composer-effort", "Extra high");
 		await chooseOption(page, chat.view, "composer-mode", "Bypass permissions");
 		await page.keyboard.press("Escape");
@@ -103,7 +110,7 @@ for (const colorScheme of ["light", "dark"] as const) {
 			expectPinned(await rowOf(view.getByTestId("chat-composer")));
 
 			const options = view.getByTestId("composer-options");
-			await expect(options).toHaveAccessibleName("Chat options: Sonnet · Medium · Ask");
+			await expect(options).toHaveAccessibleName("Chat options: Opus · Medium · Auto");
 			await expect(options).toHaveAttribute("aria-expanded", "false");
 			await expect(view.getByTestId("composer-picks")).toBeHidden();
 			await expectNoViolations(page, '[data-testid="chat-composer"]');

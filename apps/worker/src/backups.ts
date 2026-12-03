@@ -4,6 +4,7 @@ import {
 	BackupChannelRequest,
 	BackupHostKind,
 	BackupRequestArgs,
+	type BackupRequestKind,
 	BackupVmListing,
 	HostBackupStatus,
 	type WorkspaceState,
@@ -35,7 +36,7 @@ const BACKUP_VM_LOOP_SECONDS = 30;
 /** How often the worker lists kept volumes, which costs Incus calls per workspace; also right after a delete. */
 const BACKUP_VM_LIST_SECONDS = 300;
 
-const HOST_KINDS: readonly string[] = BackupHostKind.options;
+const HOST_KINDS: readonly BackupRequestKind[] = BackupHostKind.options;
 const VM_KINDS = ["delete_snapshot", "delete_kept_home"] as const;
 
 type Db = Kysely<Database> | Transaction<Database>;

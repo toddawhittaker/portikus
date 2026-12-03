@@ -744,6 +744,74 @@ ui-host-full)
 	keys Enter
 	wait_for "admin@lab.example.edu"
 	;;
+ui-email)
+	# One email rule, zod's, which the certificate job and the admin page use:
+	# a doubled dot is refused and an apostrophe is allowed.
+	#
+	# Before python3 is unpacked on a first install, is_email falls back to
+	# case and grep; run the shipped function with python3 out of reach. grep
+	# matches line by line, so a value with a line break must be refused.
+	dpkg-deb -e /t/portikus.deb /tmp/control
+	sed -n '/^is_email() {/,/^}/p' /tmp/control/config >/tmp/is-email.sh
+	[ -s /tmp/is-email.sh ] || fail "is_email was not found in the shipped config script"
+	mkdir /tmp/no-python
+	ln -s "$(command -v grep)" /tmp/no-python/grep
+	fallback_email() {
+		PATH=/tmp/no-python /bin/sh -c '. /tmp/is-email.sh; is_email "$1"' sh "$1"
+	}
+	! PATH=/tmp/no-python command -v python3 >/dev/null || fail "python3 is still reachable"
+	fallback_email "ok@example.edu" || fail "the fallback refused a good email"
+	fallback_email "o'neil+certs@example.edu" || fail "the fallback refused an apostrophe"
+	! fallback_email "ops..team@example.edu" || fail "the fallback accepted a doubled dot"
+	! fallback_email "$(printf 'x\nok@example.edu')" || fail "the fallback accepted a line break after junk"
+	! fallback_email "$(printf 'ok@example.edu\nx')" || fail "the fallback accepted a line break before junk"
+	ui_start
+	wait_for "Welcome to Portikus"
+	keys Enter
+	wait_for "Web address of this server"
+	clear_field
+	typed portikus.example.edu
+	keys Enter
+	wait_for "Email of the Portikus administrator"
+	clear_field
+	typed ops..team@example.edu
+	keys Enter
+	wait_for "is not an email address"
+	keys Enter
+	wait_for "Email of the Portikus administrator"
+	clear_field
+	typed "o'neil@example.edu"
+	keys Enter
+	wait_for "HTTPS certificate"
+	keys Down Enter
+	wait_for "Email for Let's Encrypt"
+	clear_field
+	typed admin.@example.edu
+	keys Enter
+	wait_for "is not an email address"
+	keys Enter
+	wait_for "Email for Let's Encrypt"
+	clear_field
+	typed "o'neil+certs@example.edu"
+	keys Enter
+	wait_for "Cloudflare API token"
+	typed CF-TOKEN-ui-0123456789abcdef
+	keys Enter
+	wait_for "How people sign in"
+	keys Enter
+	wait_for "Size of the storage file"
+	clear_field
+	typed 1
+	keys Enter
+	wait_for "Size of the Docker image cache"
+	keys Enter
+	wait_for "Save these answers and start setup?"
+	keys Enter
+	ui_done
+	expect "$CONFIG" portikus_admin_email "\"o'neil@example.edu\""
+	expect "$CONFIG" portikus_acme_email "\"o'neil+certs@example.edu\""
+	check_started
+	;;
 ui-summary-no)
 	# No on the summary returns to the first question with every answer
 	# kept, the hidden token included.

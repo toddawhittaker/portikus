@@ -15,6 +15,7 @@ import {
 	MAX_CHAT_IMAGE_BYTES,
 } from "@portikus/contracts";
 import { AgentFailure, errorCode } from "./errors.js";
+import { isInside } from "./inside.js";
 import { resolveProject } from "./projects.js";
 
 /** The type the first bytes of a file show it to be, or null for anything else. */
@@ -29,10 +30,6 @@ export function sniffImageType(head: Uint8Array): string | null {
 		return "image/webp";
 	}
 	return null;
-}
-
-function contains(root: string, path: string): boolean {
-	return path === root || path.startsWith(`${root}/`);
 }
 
 export interface ChatImage {
@@ -97,7 +94,7 @@ async function realPathInHome(homeDir: string, requested: string): Promise<strin
 		}
 		throw new AgentFailure("PATH_INVALID", "invalid path");
 	}
-	if (!contains(await realpath(homeDir), real)) {
+	if (!isInside(await realpath(homeDir), real)) {
 		throw new AgentFailure("PATH_INVALID", "path leaves the home folder");
 	}
 	return real;

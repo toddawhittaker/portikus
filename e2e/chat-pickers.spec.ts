@@ -70,16 +70,16 @@ test("each picker sends its set and shows what the host reports", async ({
 	// Each is a button named by its visible label and the value shown.
 	for (const [label, value] of [
 		["Agent", "Claude Code"],
-		["Model", "Sonnet"],
+		["Model", "Opus"],
 		["Effort", "Medium"],
-		["Permissions", "Ask"],
+		["Permissions", "Auto"],
 	]) {
 		await expect(view.getByRole("button", { name: `${label} ${value}` })).toBeVisible();
 	}
 
-	await choose(page, view, "Model", "Opus");
+	await choose(page, view, "Model", "Sonnet");
 	await confirmModelChange(page);
-	await expect(picker(view, "Model")).toHaveText("Model Opus");
+	await expect(picker(view, "Model")).toHaveText("Model Sonnet");
 	await choose(page, view, "Effort", "Extra high");
 	await expect(picker(view, "Effort")).toHaveText("Effort Extra high");
 	await choose(page, view, "Permissions", "Bypass permissions");
@@ -95,13 +95,13 @@ test("each picker sends its set and shows what the host reports", async ({
 	await expect
 		.poll(async () => receivedFrames(id, "set"))
 		.toEqual([
-			{ type: "set", model: "opus" },
+			{ type: "set", model: "sonnet" },
 			{ type: "set", effort: "xhigh" },
 			{ type: "set", mode: "bypassPermissions" },
 		]);
 
 	// Choosing the value already shown sends nothing more.
-	await choose(page, view, "Model", "Opus");
+	await choose(page, view, "Model", "Sonnet");
 	await choose(page, view, "Permissions", "Plan");
 	await expect(picker(view, "Permissions")).toHaveText("Permissions Plan");
 	await expect(view.getByTestId("chat-bypass-warning")).toHaveCount(0);
@@ -117,12 +117,12 @@ test("each menu marks the current and the default value and says what every choi
 
 	await picker(view, "Permissions").click();
 	const modes = menu(page, "Permissions");
-	// The start value is marked "Default" in its description, not its name.
+	// Auto is both the current value and the start value, marked "Default" in its description, not its name.
 	const ask = modes.getByRole("menuitemradio", { name: "Ask", exact: true });
-	await expect(ask).toHaveAttribute("aria-checked", "true");
+	await expect(ask).toHaveAttribute("aria-checked", "false");
 	await expect(ask).toHaveAccessibleDescription(/^Asks before/);
 	const auto = modes.getByRole("menuitemradio", { name: "Auto", exact: true });
-	await expect(auto).toHaveAttribute("aria-checked", "false");
+	await expect(auto).toHaveAttribute("aria-checked", "true");
 	await expect(auto).toHaveAccessibleDescription(/^Default\. Runs what it judges safe/);
 	// The warning is in the menu before Bypass is chosen.
 	const bypass = modes.getByRole("menuitemradio", { name: "Bypass permissions" });
@@ -628,8 +628,8 @@ test("switching to a model that cannot run Auto while in Auto shows the chat in 
 }) => {
 	const student = await createStudent(context);
 	// The fake agent's own host, whose Haiku 4.5 cannot run Auto.
+	// A Claude chat starts in Auto.
 	const { id, view } = await withPickers(openChat(page, student.workspaceId, "To Ask"));
-	await choose(page, view, "Permissions", "Auto");
 	await expect(picker(view, "Permissions")).toHaveText("Permissions Auto");
 	await choose(page, view, "Model", "Haiku");
 	await confirmModelChange(page);
@@ -647,7 +647,6 @@ test("switching to a model that cannot run Auto while in Auto shows the chat in 
 	await expect
 		.poll(async () => receivedFrames(id, "set"))
 		.toEqual([
-			{ type: "set", mode: "auto" },
 			{ type: "set", model: "haiku" },
 			{ type: "set", model: "claude-haiku-4-5-20251001" },
 		]);

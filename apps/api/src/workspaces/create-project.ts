@@ -28,18 +28,41 @@ export function folderExistsMessage(slug: string): string {
 	return `A folder named ${slug} is already in ~/projects, so a new project cannot be made there. Rename or remove that folder, then try again.`;
 }
 
-async function slugTaken(
+/**
+ * The slug a project name takes, or null after answering a refusal: 400 when
+ * the name has no letter or digit, 409 when a row of the workspace (a
+ * discovered one too) already holds the slug. A rename passes its own slug as
+ * `current`, which it may keep (SPEC.md §7.2, §7.3, §7.6).
+ */
+export async function claimableSlug(
 	db: Kysely<Database>,
 	workspaceId: string,
-	slug: string,
-): Promise<boolean> {
+	name: string,
+	reply: FastifyReply,
+	current?: string,
+): Promise<string | null> {
+	const slug = slugify(name);
+	if (slug === "") {
+		sendError(
+			reply,
+			400,
+			"INVALID_SLUG",
+			"The project name must contain a letter or a digit.",
+		);
+		return null;
+	}
+	if (slug === current) return slug;
 	const existing = await db
 		.selectFrom("projects")
 		.select("id")
 		.where("workspace_id", "=", workspaceId)
 		.where("slug", "=", slug)
 		.executeTakeFirst();
-	return existing !== undefined;
+	if (existing) {
+		sendError(reply, 409, "PROJECT_EXISTS", `A project called ${slug} already exists.`);
+		return null;
+	}
+	return slug;
 }
 
 /** The agent's new project folder, or null after answering a refusal. */
@@ -71,8 +94,8 @@ export interface ProjectPlan {
 
 /**
  * The quick checks of a create (SPEC.md §7.2, §7.6): a running agent, a
- * usable slug, a known template, and no row that already holds the slug.
- * Null after answering a refusal.
+ * known template, and a usable slug no row already holds. Null after
+ * answering a refusal.
  */
 export async function planProject(
 	db: Kysely<Database>,
@@ -83,17 +106,6 @@ export async function planProject(
 ): Promise<ProjectPlan | null> {
 	const agent = requireAgent(scope, reply);
 	if (!agent) return null;
-
-	const slug = slugify(input.name);
-	if (slug === "") {
-		sendError(
-			reply,
-			400,
-			"INVALID_SLUG",
-			"The project name must contain a letter or a digit.",
-		);
-		return null;
-	}
 
 	let url = input.url;
 	if (input.source === "template") {
@@ -107,10 +119,8 @@ export async function planProject(
 		url = template.url;
 	}
 
-	if (await slugTaken(db, scope.workspaceId, slug)) {
-		sendError(reply, 409, "PROJECT_EXISTS", `A project called ${slug} already exists.`);
-		return null;
-	}
+	const slug = await claimableSlug(db, scope.workspaceId, input.name, reply);
+	if (slug === null) return null;
 	return { agent, slug, url, input };
 }
 

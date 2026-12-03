@@ -12,10 +12,10 @@ import {
 import { errorMessage } from "@portikus/observability";
 import { parseIncusSize, readInactiveFileBytes } from "./host.js";
 import { IncusError } from "./incus.js";
+import { Instance, InstanceList, InstanceState } from "./incus-shapes.js";
 import { parseIdmap, readInstanceProcesses } from "./processes.js";
 import {
 	enc,
-	type InstanceConfig,
 	type ProviderHost,
 	validateName,
 	writableFields,
@@ -60,8 +60,11 @@ export async function writeCpuAllowance(
 	signal?: AbortSignal,
 ): Promise<string | undefined> {
 	const path = `/1.0/instances/${enc(name)}`;
-	const { metadata, etag } = await host.client.getWithEtag(path, signal);
-	const inst = metadata as InstanceConfig;
+	const { metadata: inst, etag } = await host.client.getWithEtag(
+		path,
+		Instance,
+		signal,
+	);
 	const { [CPU_ALLOWANCE_KEY]: current, ...config } = inst.config ?? {};
 	if ((current ?? null) === allowance) {
 		return inst.status;
@@ -81,22 +84,11 @@ export async function instanceUsage(
 	host: ProviderHost,
 	signal?: AbortSignal,
 ): Promise<InstanceUsage[]> {
-	const instances = (await host.client.request(
-		"GET",
+	const instances = await host.client.get(
 		"/1.0/instances?recursion=2",
-		undefined,
+		InstanceList,
 		signal,
-	)) as Array<{
-		name: string;
-		status: string;
-		config?: Record<string, string>;
-		expanded_config?: Record<string, string>;
-		state?: {
-			pid?: number;
-			cpu?: { usage?: number };
-			memory?: { usage?: number; total?: number };
-		};
-	}>;
+	);
 
 	const result: InstanceUsage[] = [];
 	for (const inst of instances) {
@@ -135,18 +127,12 @@ export async function instanceProcesses(
 	signal?: AbortSignal,
 ): Promise<InstanceProcess[]> {
 	validateName(name);
-	const inst = (await host.client.request(
-		"GET",
-		`/1.0/instances/${enc(name)}`,
-		undefined,
-		signal,
-	)) as { config?: Record<string, string>; expanded_config?: Record<string, string> };
-	const state = (await host.client.request(
-		"GET",
+	const inst = await host.client.get(`/1.0/instances/${enc(name)}`, Instance, signal);
+	const state = await host.client.get(
 		`/1.0/instances/${enc(name)}/state`,
-		undefined,
+		InstanceState,
 		signal,
-	)) as { status?: string; pid?: number };
+	);
 	const initPid = state.pid ?? 0;
 	if (state.status !== "Running" || !(initPid > 0)) {
 		throw new IncusError("OPERATION_FAILED", `instance ${name} is not running`);
@@ -221,8 +207,11 @@ export async function setInstanceLimits(
 		"limits.processes": limits.processes === null ? null : String(limits.processes),
 	};
 	const path = `/1.0/instances/${enc(name)}`;
-	const { metadata, etag } = await host.client.getWithEtag(path, signal);
-	const inst = metadata as InstanceConfig;
+	const { metadata: inst, etag } = await host.client.getWithEtag(
+		path,
+		Instance,
+		signal,
+	);
 	const config = { ...(inst.config ?? {}) };
 	let changed = false;
 	for (const [key, value] of Object.entries(wanted)) {
