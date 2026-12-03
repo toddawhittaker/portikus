@@ -32,7 +32,6 @@ POOL=workspace-data
 PROJECT=portikus
 HOME_DIR=/home/student
 SET_PATTERN='^[0-9]{8}T[0-9]{6}Z$'
-INSTANCE_PATTERN='^ws-[0-9a-f]{24}$'
 RESTORE_DIR_PATTERN='^restored-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{4}$'
 HOSTNAME_PATTERN='^[a-z0-9][a-z0-9-]{0,62}$'
 USER_PATTERN='^[a-z_][a-z0-9_-]{0,31}$'

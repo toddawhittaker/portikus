@@ -12,11 +12,6 @@ ConditionPathExists=/etc/portikus-backup/recipients.txt
 [Service]
 Type=oneshot
 Environment=PORTIKUS_BACKUP_DIR=/var/backups/portikus
-# The retention floor, the same as the channel unit (ADR 0039).
-Environment=PORTIKUS_BACKUP_MIN_AGE_DAYS=14
-Environment=PORTIKUS_BACKUP_MIN_FREE_MB=1024
-Environment=PORTIKUS_BACKUP_MAX_INDEX_ENTRIES=1000000
-Environment=PORTIKUS_BACKUP_KEEP_COMPLETE=3
 ExecStart=/usr/lib/portikus/backup/portikus-backup --local
 # The incus command keeps its client settings here, since the home directories are hidden.
 StateDirectory=portikus-backup
