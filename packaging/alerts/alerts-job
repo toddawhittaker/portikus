@@ -44,14 +44,20 @@ import fcntl
 import grp
 import json
 import os
-import pwd
 import re
-import shutil
-import stat
 import subprocess
 import sys
 import time
 import urllib.parse
+
+# The shared queue module sits beside the installed job, and in packaging/rootjob in the repository.
+# No __pycache__ beside a packaged, root-run script.
+sys.dont_write_bytecode = True
+_HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, _HERE)
+sys.path.append(os.path.join(os.path.dirname(_HERE), "rootjob"))
+from portikus_rootjob import (  # noqa: E402
+    UUID_RE, api_uid, drain, drop_old_jobs, no_duplicates, read_at, remove_at, take, write_at)
 
 NOTIFY_FILE = "/etc/portikus/notify.json"
 NOTIFY_GROUP = "portikus-notify"
@@ -69,7 +75,6 @@ RELOAD_PENDING = "reload-pending"
 SQUID_CONF = "/etc/squid/squid.conf"
 SQUID_UNIT = "squid.service"
 JOBS_DIR = "/var/lib/portikus/alerts-jobs"
-API_USER = "portikus"
 PUSHOVER_HOST = "api.pushover.net"
 
 KINDS = ("email", "pushover", "webhook", "ntfy", "teams")
@@ -85,9 +90,7 @@ CODES = (
     "proxy_config_rejected", "proxy_reload_failed", "write_failed",
 )
 
-UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.ASCII)
 DATETIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z", re.ASCII)
-REQUEST_NAME_RE = re.compile(r"request-(.*)\.json", re.ASCII | re.DOTALL)
 # No leading or trailing dot, so a proxy entry never widens to every subdomain.
 HOST_RE = re.compile(r"(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
                      r"(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*", re.ASCII)
@@ -134,19 +137,10 @@ def journal(message):
 
 # ---- Validation (mirrors packages/contracts/src/notify.ts; trusts nothing the API checked) ----
 
-def _no_duplicates(pairs):
-    out = {}
-    for key, value in pairs:
-        if key in out:
-            raise ValueError("duplicate key")
-        out[key] = value
-    return out
-
-
 def parse_json(raw):
     try:
         text = raw.decode("utf-8") if isinstance(raw, bytes) else raw
-        return json.loads(text, object_pairs_hook=_no_duplicates)
+        return json.loads(text, object_pairs_hook=no_duplicates)
     except (UnicodeDecodeError, ValueError):
         raise Refused("invalid_request")
 
@@ -408,53 +402,6 @@ def run(argv, timeout=60):
 
 # ---- Files ----
 
-# jscpd:ignore-start -- each job is a standalone root script, so this stays a copy.
-def write_at(dir_fd, name, data, mode, uid, gid, own):
-    """Write name inside dir_fd atomically (temporary file, then rename), never following a link."""
-    temp = f".{name}.tmp"
-    try:
-        os.unlink(temp, dir_fd=dir_fd)
-    except FileNotFoundError:
-        pass
-    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode, dir_fd=dir_fd)
-    try:
-        if own:
-            os.fchown(fd, uid, gid)
-        os.fchmod(fd, mode)
-        os.write(fd, data.encode())
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    os.rename(temp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
-
-
-def read_at(dir_fd, name, limit):
-    """A regular file's bytes inside dir_fd, or None for anything else, a link included."""
-    try:
-        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
-    except OSError:
-        return None
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            return None
-        data = os.read(fd, limit + 1)
-        return data if len(data) <= limit else None
-    finally:
-        os.close(fd)
-
-
-def remove_at(dir_fd, name):
-    try:
-        st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
-    except FileNotFoundError:
-        return
-    if stat.S_ISDIR(st.st_mode):
-        shutil.rmtree(name, dir_fd=dir_fd)
-    else:
-        os.unlink(name, dir_fd=dir_fd)
-# jscpd:ignore-end
-
-
 def open_dir(path):
     return os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
 
@@ -613,45 +560,12 @@ class Runner:
 
     # -- requests --
 
-    def pending(self, jobs_fd):
-        names = []
-        for name in os.listdir(jobs_fd):
-            if REQUEST_NAME_RE.fullmatch(name):
-                try:
-                    st = os.stat(name, dir_fd=jobs_fd, follow_symlinks=False)
-                except FileNotFoundError:
-                    continue
-                names.append((st.st_mtime_ns, name))
-        return [name for _, name in sorted(names)]
-
     def api_uid(self):
-        if not self.own:
-            return os.geteuid()
-        try:
-            return pwd.getpwnam(API_USER).pw_uid
-        except KeyError:
-            return None
+        return api_uid()
 
     def take(self, jobs_fd, name):
-        """Read one request file and delete it at once, whatever it holds. Returns (id, raw or None)."""
-        raw = None
-        try:
-            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=jobs_fd)
-            try:
-                st = os.fstat(fd)
-                if stat.S_ISREG(st.st_mode) and st.st_uid == self.api_uid():
-                    raw = os.read(fd, MAX_REQUEST_BYTES + 1)
-            finally:
-                os.close(fd)
-        except OSError:
-            pass
-        # The request may hold secrets, so it leaves the job directory before anything else,
-        # and whatever it is, or the path unit would start this job again at once.
-        try:
-            remove_at(jobs_fd, name)
-        except OSError:
-            pass
-        return REQUEST_NAME_RE.fullmatch(name).group(1), raw
+        """Read one request and remove it at once, whatever it is. Returns (id, raw or None)."""
+        return take(jobs_fd, name, MAX_REQUEST_BYTES, self.api_uid())
 
     def status(self, job_fd, record):
         write_at(job_fd, "status.json", json.dumps(record, indent=2) + "\n", 0o640, 0, self.jobs_gid, self.own)
@@ -710,16 +624,6 @@ class Runner:
                 f"{', '.join(result['channels']) or 'none'}; hosts {', '.join(result['hosts']) or 'none'}")
         return {**result, "state": "succeeded"}
 
-    def prune(self, jobs_fd):
-        jobs = []
-        for name in os.listdir(jobs_fd):
-            if UUID_RE.fullmatch(name):
-                st = os.stat(name, dir_fd=jobs_fd, follow_symlinks=False)
-                if stat.S_ISDIR(st.st_mode):
-                    jobs.append((st.st_mtime_ns, name))
-        for _, name in sorted(jobs)[:-KEEP_JOBS]:
-            remove_at(jobs_fd, name)
-
     def run_pending(self):
         lock = self.locked()
         try:
@@ -732,13 +636,8 @@ class Runner:
             try:
                 self.jobs_gid = os.fstat(jobs_fd).st_gid
                 # Requests written while one runs are taken in the next pass.
-                while True:
-                    names = self.pending(jobs_fd)
-                    if not names:
-                        break
-                    for name in names:
-                        self.handle(jobs_fd, name)
-                self.prune(jobs_fd)
+                drain(jobs_fd, lambda name: self.handle(jobs_fd, name))
+                drop_old_jobs(jobs_fd, self.jobs_dir, KEEP_JOBS)
             finally:
                 os.close(jobs_fd)
         finally:

@@ -133,6 +133,22 @@ class Base(unittest.TestCase):
         return [c[1:] for c in self.host.calls if c[0] == "systemctl"]
 
 
+class AddressTest(unittest.TestCase):
+    """The caches' address and ports are the ones the API, the firewall and setup use."""
+
+    def test_the_gateway_and_ports_match_the_contracts_and_setup(self):
+        repo = _PATH.parents[2]
+        contracts = (repo / "packages/contracts/src/docker-cache.ts").read_text()
+        site = (repo / "infra/ansible/site.yml").read_text()
+        role = (repo / "infra/ansible/roles/registry_cache/defaults/main.yml").read_text()
+        self.assertIn(f'export const REGISTRY_GATEWAY_ADDR = "{rj.GATEWAY}";', contracts)
+        self.assertIn(f"export const HUB_CACHE_PORT = {rj.CACHES['hub']['port']};", contracts)
+        self.assertIn(f"export const GHCR_CACHE_PORT = {rj.CACHES['ghcr']['port']};", contracts)
+        self.assertIn(f"registry_cache_gateway: {rj.GATEWAY}\n", role)
+        self.assertIn(f"registry_cache_hub_port: {rj.CACHES['hub']['port']}\n", site)
+        self.assertIn(f"registry_cache_ghcr_port: {rj.CACHES['ghcr']['port']}\n", site)
+
+
 class ValidationTest(unittest.TestCase):
     def check(self, doc, file_id=ID):
         return rj.validate_request(json.dumps(doc).encode(), file_id)
@@ -251,6 +267,12 @@ class RequestAcceptanceTest(Base):
         self.assertIn(f"refused a request: the request {reason}", self.err.getvalue())
         self.assertEqual(self.mkfs_calls(), [])
 
+    def test_a_request_another_user_owns_is_refused_and_removed(self):
+        self.name.write_text(self.doc)
+        self.helper.api_uid = lambda: os.geteuid() + 1
+        self.run_pending()
+        self.assert_refused_and_removed()
+
     def test_a_hard_link_is_refused_and_removed(self):
         target = Path(self.tmp.name) / "target.json"
         target.write_text(self.doc)
@@ -266,6 +288,17 @@ class RequestAcceptanceTest(Base):
         self.run_pending()
         self.assert_refused_and_removed()
         self.assertEqual(target.read_text(), self.doc)
+
+    def test_a_directory_with_a_request_name_is_removed(self):
+        self.name.mkdir()
+        (self.name / "inside").write_text(self.doc)
+        self.run_pending()
+        self.assert_refused_and_removed()
+
+    def test_a_fifo_is_removed_without_hanging(self):
+        os.mkfifo(self.name, 0o600)
+        self.run_pending()
+        self.assert_refused_and_removed()
 
     def test_one_byte_over_the_limit_is_refused(self):
         self.name.write_text(self.doc + " " * (rj.MAX_REQUEST_BYTES + 1 - len(self.doc)))

@@ -429,6 +429,14 @@ class RequestAcceptance(Host):
         self.run_pending()
         self.assert_refused_and_removed()
 
+    def test_a_hard_link_is_refused_and_removed(self):
+        target = Path(self.root, "target.json")
+        target.write_text(self.doc)
+        os.link(target, self.name)
+        self.run_pending()
+        self.assert_refused_and_removed()
+        self.assertEqual(target.read_text(), self.doc)
+
     def test_a_symlink_is_refused_and_removed(self):
         target = Path(self.root, "target.json")
         target.write_text(self.doc)
@@ -457,6 +465,12 @@ class RequestAcceptance(Host):
         self.request("proxy-hosts", raw=self.doc.replace('{"version"', '{"kind": "x", "version"', 1))
         self.run_pending()
         self.assert_refused_and_removed()
+
+    def test_a_request_that_cannot_be_removed_is_taken_once(self):
+        self.request("proxy-hosts", raw=self.doc)
+        with _unlink_refused("request-"):
+            self.run_pending()
+        self.assertEqual(self.status()["state"], "done")
 
 
 class ProxyHosts(Host):

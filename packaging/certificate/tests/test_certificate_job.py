@@ -496,6 +496,14 @@ class RequestAcceptance(JobTest):
         self.run_pending()
         self.assert_refused_and_removed()
 
+    def test_a_hard_link_is_refused_and_removed(self):
+        target = Path(self.tree.root, "target.json")
+        target.write_text(self.doc)
+        os.link(target, self.name)
+        self.run_pending()
+        self.assert_refused_and_removed()
+        self.assertEqual(target.read_text(), self.doc)
+
     def test_a_symlink_is_refused_and_removed(self):
         target = Path(self.tree.root, "target.json")
         target.write_text(self.doc)
@@ -503,6 +511,17 @@ class RequestAcceptance(JobTest):
         self.run_pending()
         self.assert_refused_and_removed()
         self.assertEqual(target.read_text(), self.doc)
+
+    def test_a_directory_with_a_request_name_is_removed(self):
+        self.name.mkdir()
+        (self.name / "inside").write_text(self.doc)
+        self.run_pending()
+        self.assert_refused_and_removed()
+
+    def test_a_fifo_is_removed_without_hanging(self):
+        os.mkfifo(self.name, 0o600)
+        self.run_pending()
+        self.assert_refused_and_removed()
 
     def test_one_byte_over_the_limit_is_refused(self):
         self.name.write_text(self.doc + " " * (cj.MAX_REQUEST_BYTES + 1 - len(self.doc)))

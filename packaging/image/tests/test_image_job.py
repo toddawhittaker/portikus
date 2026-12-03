@@ -401,11 +401,10 @@ class RefusalTest(Base):
         self.assert_refused_and_nothing_ran()
         self.assertTrue(secret.exists())
 
-    def test_a_directory_named_like_a_request_is_ignored_without_looping(self):
+    def test_a_directory_named_like_a_request_is_removed_without_looping(self):
         (self.jobs / f"request-{ID}.json").mkdir()
         self.go()
-        self.assertFalse((self.jobs / ID).exists())
-        self.assertEqual(self.host.calls, [])
+        self.assert_refused_and_nothing_ran()
 
     def test_a_planted_job_directory_is_never_written_through(self):
         target = Path(self.tmp.name) / "elsewhere"
@@ -443,6 +442,20 @@ class RequestAcceptanceTest(Base):
         self.assertIn(reason, self.status()["message"])
         self.assertEqual(self.host.calls, [])
 
+    def test_a_request_another_user_owns_is_refused_and_removed(self):
+        self.raw_request(self.doc)
+        self.runner.api_uid = lambda: os.geteuid() + 1
+        self.go()
+        self.assert_refused_and_removed()
+
+    def test_a_hard_link_is_refused_and_removed(self):
+        target = Path(self.tmp.name) / "target.json"
+        target.write_text(self.doc)
+        os.link(target, self.name)
+        self.go()
+        self.assert_refused_and_removed()
+        self.assertEqual(target.read_text(), self.doc)
+
     def test_a_symlink_is_refused_and_removed(self):
         target = Path(self.tmp.name) / "target.json"
         target.write_text(self.doc)
@@ -450,6 +463,17 @@ class RequestAcceptanceTest(Base):
         self.go()
         self.assert_refused_and_removed()
         self.assertEqual(target.read_text(), self.doc)
+
+    def test_a_directory_with_a_request_name_is_removed(self):
+        self.name.mkdir()
+        (self.name / "inside").write_text(self.doc)
+        self.go()
+        self.assert_refused_and_removed()
+
+    def test_a_fifo_is_removed_without_hanging(self):
+        os.mkfifo(self.name, 0o600)
+        self.go()
+        self.assert_refused_and_removed()
 
     def test_one_byte_over_the_limit_is_refused(self):
         self.raw_request(self.doc + " " * (ij.MAX_REQUEST_BYTES + 1 - len(self.doc)))

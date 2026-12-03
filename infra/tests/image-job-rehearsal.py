@@ -38,6 +38,7 @@ import argparse
 import hashlib
 import json
 import os
+import pwd
 import secrets
 import shutil
 import subprocess
@@ -167,7 +168,8 @@ def hand_request(request, file_id=None, raw=None):
     temp = os.path.join(JOBS, f".request-{file_id}.tmp")
     with open(temp, "w") as f:
         f.write(body)
-    os.chown(temp, 0, os.stat(JOBS).st_gid)
+    # The job reads only a request the API's account owns.
+    os.chown(temp, pwd.getpwnam("portikus").pw_uid, os.stat(JOBS).st_gid)
     os.rename(temp, os.path.join(JOBS, f"request-{file_id}.json"))
     return file_id
 
