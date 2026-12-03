@@ -5,10 +5,13 @@ FakeHost, so no test touches the host.
 Run: python3 -m unittest discover -s packaging/registry/tests
 """
 
+import contextlib
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
+import signal
 import stat
 import sys
 import tempfile
@@ -27,6 +30,21 @@ ID = "0b8d7c1e-3f4a-4b5c-8d9e-0f1a2b3c4d5e"
 ID2 = "1b8d7c1e-3f4a-4b5c-8d9e-0f1a2b3c4d5e"
 USER = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
 TOKEN = "dckr_pat_Secret-Token_0123456789"
+
+
+def _too_slow(_signum, _frame):
+    raise AssertionError("the job did not finish")
+
+
+def _unlink_refused(prefix):
+    """os.unlink that fails for names starting with prefix, as on a request the job cannot remove."""
+    real = os.unlink
+
+    def unlink(path, *args, **kwargs):
+        if os.path.basename(str(path)).startswith(prefix):
+            raise PermissionError(1, "Operation not permitted", path)
+        return real(path, *args, **kwargs)
+    return mock.patch.object(os, "unlink", unlink)
 
 
 class FakeStatvfs:
@@ -113,6 +131,22 @@ class Base(unittest.TestCase):
 
     def systemctl_calls(self):
         return [c[1:] for c in self.host.calls if c[0] == "systemctl"]
+
+
+class AddressTest(unittest.TestCase):
+    """The caches' address and ports are the ones the API, the firewall and setup use."""
+
+    def test_the_gateway_and_ports_match_the_contracts_and_setup(self):
+        repo = _PATH.parents[2]
+        contracts = (repo / "packages/contracts/src/docker-cache.ts").read_text()
+        site = (repo / "infra/ansible/site.yml").read_text()
+        role = (repo / "infra/ansible/roles/registry_cache/defaults/main.yml").read_text()
+        self.assertIn(f'export const REGISTRY_GATEWAY_ADDR = "{rj.GATEWAY}";', contracts)
+        self.assertIn(f"export const HUB_CACHE_PORT = {rj.CACHES['hub']['port']};", contracts)
+        self.assertIn(f"export const GHCR_CACHE_PORT = {rj.CACHES['ghcr']['port']};", contracts)
+        self.assertIn(f"registry_cache_gateway: {rj.GATEWAY}\n", role)
+        self.assertIn(f"registry_cache_hub_port: {rj.CACHES['hub']['port']}\n", site)
+        self.assertIn(f"registry_cache_ghcr_port: {rj.CACHES['ghcr']['port']}\n", site)
 
 
 class ValidationTest(unittest.TestCase):
@@ -207,6 +241,80 @@ class RequestFileTest(Base):
         self.assertIn("applying set-hub-credential", err.getvalue())
         self.assertNotIn(TOKEN, err.getvalue())
         self.assertNotIn("portikus\"", err.getvalue())
+
+
+class RequestAcceptanceTest(Base):
+    """Only a regular file the API user owns, with one link, is read; every request name is removed."""
+
+    def setUp(self):
+        super().setUp()
+        self.name = self.jobs / f"request-{ID}.json"
+        self.doc = json.dumps(request_doc({"kind": "clear"}))
+        self.err = io.StringIO()
+        signal.signal(signal.SIGALRM, _too_slow)
+        signal.alarm(10)
+        self.addCleanup(signal.alarm, 0)
+
+    def run_pending(self):
+        with contextlib.redirect_stderr(self.err):
+            return self.helper.run_pending(self.lock)
+
+    def mkfs_calls(self):
+        return [c for c in self.host.calls if c[0] == "mkfs"]
+
+    def assert_refused_and_removed(self, reason="is not a regular file"):
+        self.assertFalse(os.path.lexists(self.name))
+        self.assertIn(f"refused a request: the request {reason}", self.err.getvalue())
+        self.assertEqual(self.mkfs_calls(), [])
+
+    def test_a_request_another_user_owns_is_refused_and_removed(self):
+        self.name.write_text(self.doc)
+        self.helper.api_uid = lambda: os.geteuid() + 1
+        self.run_pending()
+        self.assert_refused_and_removed()
+
+    def test_a_hard_link_is_refused_and_removed(self):
+        target = Path(self.tmp.name) / "target.json"
+        target.write_text(self.doc)
+        os.link(target, self.name)
+        self.run_pending()
+        self.assert_refused_and_removed()
+        self.assertEqual(target.read_text(), self.doc)
+
+    def test_a_symlink_is_refused_and_removed(self):
+        target = Path(self.tmp.name) / "target.json"
+        target.write_text(self.doc)
+        self.name.symlink_to(target)
+        self.run_pending()
+        self.assert_refused_and_removed()
+        self.assertEqual(target.read_text(), self.doc)
+
+    def test_a_directory_with_a_request_name_is_removed(self):
+        self.name.mkdir()
+        (self.name / "inside").write_text(self.doc)
+        self.run_pending()
+        self.assert_refused_and_removed()
+
+    def test_a_fifo_is_removed_without_hanging(self):
+        os.mkfifo(self.name, 0o600)
+        self.run_pending()
+        self.assert_refused_and_removed()
+
+    def test_one_byte_over_the_limit_is_refused(self):
+        self.name.write_text(self.doc + " " * (rj.MAX_REQUEST_BYTES + 1 - len(self.doc)))
+        self.run_pending()
+        self.assert_refused_and_removed("file is too large")
+
+    def test_a_duplicate_key_is_refused(self):
+        self.name.write_text(self.doc.replace('{"id"', '{"id": "x", "id"', 1))
+        self.run_pending()
+        self.assert_refused_and_removed("is not valid JSON")
+
+    def test_a_request_that_cannot_be_removed_is_taken_once(self):
+        self.name.write_text(self.doc)
+        with _unlink_refused("request-"):
+            self.run_pending()
+        self.assertEqual(len(self.mkfs_calls()), 1)
 
 
 class ClearTest(Base):

@@ -138,6 +138,13 @@ contents:
   - src: ./packaging/systemd/portikus-setup.service
     dst: /usr/lib/systemd/system/portikus-setup.service
     file_info: *unit_info
+  # The request queue every root job imports from beside it (SPEC.md section 24).
+  - src: ./packaging/rootjob/portikus_rootjob.py
+    dst: /usr/lib/portikus/portikus_rootjob.py
+    file_info:
+      owner: root
+      group: root
+      mode: 0644
   # The root workspace image job and its trigger (ADR 0030).
   # Enabled by Ansible, which creates the directories they need.
   - src: ./packaging/systemd/portikus-image-job.path

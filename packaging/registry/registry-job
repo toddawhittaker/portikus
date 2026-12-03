@@ -35,6 +35,14 @@ import time
 import urllib.error
 import urllib.request
 
+# The shared queue module sits beside the installed job, and in packaging/rootjob in the repository.
+# No __pycache__ beside a packaged, root-run script.
+sys.dont_write_bytecode = True
+_HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, _HERE)
+sys.path.append(os.path.join(os.path.dirname(_HERE), "rootjob"))
+import portikus_rootjob as rootjob  # noqa: E402
+
 JOBS_DIR = "/var/lib/portikus/registry-jobs"
 STATUS_NAME = "status.json"
 CONFIG_DIR = "/etc/portikus/registry"
@@ -52,7 +60,7 @@ MOUNT_POINT = "/var/lib/portikus-registry"
 MOUNT_UNIT = "var-lib-portikus\\x2dregistry.mount"
 REGISTRY_USER = "portikus-registry"
 
-# The contracts' REGISTRY_GATEWAY_ADDR, HUB_CACHE_PORT and GHCR_CACHE_PORT.
+# The contracts' REGISTRY_GATEWAY_ADDR, HUB_CACHE_PORT and GHCR_CACHE_PORT, which the tests compare.
 GATEWAY = "10.200.0.1"
 CACHES = {
     "hub": {"port": 5000, "remote": "https://registry-1.docker.io",
@@ -85,7 +93,6 @@ DIGEST_RE = re.compile(r"sha256:([a-f0-9]{64})")
 # What the page says when the cache-off marker gives no reason (older setups wrote only "off").
 CACHE_OFF_DEFAULT = "The main disk had no room for even a 1 GiB cache when setup last ran."
 CACHE_OFF_REASON_RE = re.compile(r"[\x20-\x7e]{1,300}")
-REQUEST_NAME_RE = re.compile(r"request-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.json")
 UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 DATETIME_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z")
 USERNAME_RE = re.compile(r"[a-z0-9]{4,30}")
@@ -102,6 +109,11 @@ class Refused(Exception):
     """A request file the helper will not act on."""
 
 
+def cache_address(name):
+    """Where a cache listens: the gateway and the cache's own port."""
+    return f"{GATEWAY}:{CACHES[name]['port']}"
+
+
 def journal(message):
     print(f"registry-job: {message}", file=sys.stderr, flush=True)
 
@@ -112,20 +124,11 @@ def now_iso():
 
 # ---- Validation ----
 
-def _no_duplicates(pairs):
-    out = {}
-    for key, value in pairs:
-        if key in out:
-            raise ValueError("duplicate key")
-        out[key] = value
-    return out
-
-
-# jscpd:ignore-start -- each job is a standalone root script, so this stays a copy.
+# jscpd:ignore-start -- the envelope checks match, but each job has its own requesters and kinds.
 def validate_request(raw, file_id):
     """Return the checked `request` object, or raise Refused. Mirrors RegistryJobRequestFile."""
     try:
-        doc = json.loads(raw.decode("utf-8"), object_pairs_hook=_no_duplicates)
+        doc = json.loads(raw.decode("utf-8"), object_pairs_hook=rootjob.no_duplicates)
     except (UnicodeDecodeError, ValueError):
         raise Refused("the request is not valid JSON")
     if not isinstance(doc, dict) or set(doc) != {"id", "requestedAt", "requestedBy", "request"}:
@@ -278,12 +281,11 @@ class Host:
 
     def answers(self, name):
         """Whether the cache answers GET /v2/ with 200."""
-        port = CACHES[name]["port"]
         scheme = "https" if name == "ghcr" else "http"
         # Liveness only: the certificate names ghcr.io, not the gateway address.
         context = ssl._create_unverified_context() if name == "ghcr" else None
         try:
-            with urllib.request.urlopen(f"{scheme}://{GATEWAY}:{port}/v2/", timeout=3, context=context) as r:
+            with urllib.request.urlopen(f"{scheme}://{cache_address(name)}/v2/", timeout=3, context=context) as r:
                 return r.status == 200
         except (urllib.error.URLError, OSError, ValueError):
             return False
@@ -358,7 +360,7 @@ class Helper:
                 "delete": {"enabled": True},
             },
             # No http.debug: the debug listener would expose metrics and pprof.
-            "http": {"addr": f"{GATEWAY}:{cache['port']}",
+            "http": {"addr": cache_address(name),
                      "headers": {"X-Content-Type-Options": ["nosniff"]}},
             "proxy": {"remoteurl": cache["remote"]},
         }
@@ -516,45 +518,20 @@ class Helper:
 
     # -- the queue --
 
-    def pending(self, jobs_fd):
-        names = []
-        for name in os.listdir(jobs_fd):
-            if not name.startswith("request-") or not name.endswith(".json"):
-                continue
-            try:
-                st = os.stat(name, dir_fd=jobs_fd, follow_symlinks=False)
-            except FileNotFoundError:
-                continue
-            if stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode):
-                names.append((st.st_mtime_ns, name))
-        return [name for _, name in sorted(names)]
+    def api_uid(self):
+        return rootjob.api_uid()
 
     def take(self, jobs_fd, name):
         """Read and delete one request file. Returns the checked request, or None."""
-        raw = None
+        file_id, raw = rootjob.take(jobs_fd, name, MAX_REQUEST_BYTES, self.api_uid())
         try:
-            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=jobs_fd)
-            try:
-                st = os.fstat(fd)
-                if stat.S_ISREG(st.st_mode) and st.st_nlink == 1:
-                    raw = os.read(fd, MAX_REQUEST_BYTES + 1)
-            finally:
-                os.close(fd)
-        except OSError:
-            pass
-        try:
-            os.unlink(name, dir_fd=jobs_fd)
-        except OSError:
-            pass
-        match = REQUEST_NAME_RE.fullmatch(name)
-        try:
-            if not match:
+            if not rootjob.UUID_RE.fullmatch(file_id):
                 raise Refused("the file name is not request-<id>.json")
             if raw is None:
                 raise Refused("the request is not a regular file")
             if len(raw) > MAX_REQUEST_BYTES:
                 raise Refused("the request file is too large")
-            return validate_request(raw, match.group(1))
+            return validate_request(raw, file_id)
         except Refused as err:
             journal(f"refused a request: {err}")
             return None
@@ -562,23 +539,21 @@ class Helper:
     def run_pending(self, lock_path=LOCK_FILE):
         with Lock(lock_path, wait=True):
             jobs_fd = os.open(self.jobs_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-            ok = True
+            results = []
             try:
-                taken = set()
-                while True:
-                    names = [n for n in self.pending(jobs_fd) if n not in taken]
-                    if not names:
-                        break
-                    taken.add(names[0])
-                    request = self.take(jobs_fd, names[0])
-                    if request is None:
-                        continue
-                    journal(f"applying {request['kind']}")
-                    ok = self.apply(request) and ok
+                rootjob.drain(jobs_fd, lambda name: results.append(self.apply_request(jobs_fd, name)))
             finally:
                 os.close(jobs_fd)
             self.write_status()
-            return 0 if ok else 1
+            return 0 if all(results) else 1
+
+    def apply_request(self, jobs_fd, name):
+        """Take one request and apply it. Returns False only when applying it failed."""
+        request = self.take(jobs_fd, name)
+        if request is None:
+            return True
+        journal(f"applying {request['kind']}")
+        return self.apply(request)
 
     # -- status --
 

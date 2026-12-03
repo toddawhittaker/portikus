@@ -7,14 +7,13 @@ one and deletes it at once, and keeps status/<id>.json and status/<id>.log for t
 import json
 import os
 import re
-import stat
 
+from portikus_rootjob import take
 from site_common import MAX_FILE_BYTES, RunnerBase, journal, make_dir, read_at, remove_at, write_at
 
 MAX_REQUEST_BYTES = 512 * 1024
 KEEP_JOBS = 50
 LOG_LINES = 2000
-REQUEST_NAME_RE = re.compile(r"request-(.*)\.json", re.ASCII | re.DOTALL)
 STATUS_NAME_RE = re.compile(r"([0-9a-f-]{36})\.(json|log)", re.ASCII)
 
 
@@ -70,39 +69,10 @@ class QueueFiles(RunnerBase):
 
     # -- requests --
 
-    # jscpd:ignore-start -- each root job is a standalone script, so this stays a copy of the alerts job's.
-    def pending(self, jobs_fd):
-        names = []
-        for name in os.listdir(jobs_fd):
-            if REQUEST_NAME_RE.fullmatch(name):
-                try:
-                    st = os.stat(name, dir_fd=jobs_fd, follow_symlinks=False)
-                except FileNotFoundError:
-                    continue
-                names.append((st.st_mtime_ns, name))
-        return [name for _, name in sorted(names)]
-
     def take(self, jobs_fd, name):
-        """Read one request file and delete it at once, whatever it holds. Returns (id, raw or None)."""
-        raw = None
-        try:
-            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=jobs_fd)
-            try:
-                st = os.fstat(fd)
-                if stat.S_ISREG(st.st_mode) and st.st_uid == self.api_uid():
-                    raw = os.read(fd, MAX_REQUEST_BYTES + 1)
-            finally:
-                os.close(fd)
-        except OSError:
-            pass
-        # A signin request may hold the client secret, so it leaves the job directory before anything
-        # else, and whatever it is, or the path unit would start this job again at once.
-        try:
-            remove_at(jobs_fd, name)
-        except OSError:
-            pass
-        return REQUEST_NAME_RE.fullmatch(name).group(1), raw
-    # jscpd:ignore-end
+        """Read one request file and delete it at once, whatever it is. Returns (id, raw or None)."""
+        # A signin request may hold the client secret, so it leaves the job directory before anything else.
+        return take(jobs_fd, name, MAX_REQUEST_BYTES, self.api_uid())
 
     def prune(self, keep_id):
         fd = self.status_fd()

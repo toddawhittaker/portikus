@@ -97,7 +97,7 @@
             spec = importlib.util.spec_from_loader("certificate_job", loader)
             job = importlib.util.module_from_spec(spec)
             loader.exec_module(job)
-            job.validate_settings(json.loads(sys.stdin.read(), object_pairs_hook=job._no_duplicates))
+            job.validate_settings(json.loads(sys.stdin.read(), object_pairs_hook=job.no_duplicates))
           - "{{ seed_test_job }}"
         stdin: "{{ item | to_json }}"
       loop:
