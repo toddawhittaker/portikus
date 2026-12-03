@@ -1,11 +1,5 @@
 import type { Database } from "@portikus/db";
-import {
-	createTestDb,
-	dbDescribe,
-	dbTest,
-	hasTestDb,
-	type TestDb,
-} from "@portikus/db/testing";
+import { createTestDb, dbDescribe, dbTest, type TestDb } from "@portikus/db/testing";
 import type { Logger } from "@portikus/observability";
 import Fastify from "fastify";
 import type { Kysely } from "kysely";
@@ -66,7 +60,7 @@ dbDescribe("registerRequestMetrics", () => {
 	});
 
 	beforeEach(async () => {
-		if (hasTestDb()) await t.truncate();
+		await t.truncate();
 	});
 
 	async function rows() {
