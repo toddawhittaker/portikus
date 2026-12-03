@@ -6,6 +6,7 @@ import {
 } from "@portikus/contracts";
 import { errorMessage } from "@portikus/observability";
 import { type IncusClient, IncusError } from "./incus.js";
+import { ROOT_DIR, ROOT_FILE } from "./root-files.js";
 import { STUDENT_UID } from "./start-setup.js";
 
 /**
@@ -178,9 +179,6 @@ export function codexManagedConfig(template: string): string {
 }
 
 type FilesClient = Pick<IncusClient, "pushFile" | "replaceFile">;
-
-const ROOT_DIR = { uid: 0, gid: 0, mode: "0755", type: "directory" } as const;
-const ROOT_FILE = { uid: 0, gid: 0, mode: "0644" } as const;
 
 /**
  * Write the system files from the template, undoing any edit or deletion.
