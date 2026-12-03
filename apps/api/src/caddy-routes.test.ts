@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { DEX_PASSWORD_ROUTE } from "@portikus/auth";
 import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, test } from "vitest";
@@ -21,6 +22,41 @@ const CADDY_ONLY = [
 	"/edge/certificate-ask",
 	"/edge/signin-throttle",
 ];
+
+/**
+ * Every source file that calls `fromCaddy`, with how many times and the
+ * route that call guards. A call in a new file, or a further call in one of
+ * these, fails the test below until it is listed here, and a route listed
+ * here must be on CADDY_ONLY: `fromCaddy` is also true for every request
+ * Caddy proxies, so a route guarded by it alone, under a path Caddy passes
+ * on, is open to the Internet. The Dex password relay is the one caller
+ * Caddy is meant to reach.
+ */
+const FROM_CADDY_CALLERS: Record<string, { calls: number; route: string }> = {
+	"certificate/edge.ts": { calls: 1, route: "/edge/certificate-ask" },
+	"routes/preview.ts": { calls: 1, route: "/preview/authorize" },
+	"signin-throttle.ts": { calls: 1, route: "/edge/signin-throttle" },
+	"dex-password-relay.ts": { calls: 1, route: DEX_PASSWORD_ROUTE },
+};
+const PASSED_ON_BY_CADDY = [DEX_PASSWORD_ROUTE];
+
+/** The `fromCaddy(` calls in each API source file, comments and tests left out. */
+function fromCaddyCalls(): Record<string, number> {
+	const root = new URL(".", import.meta.url);
+	const found: Record<string, number> = {};
+	for (const file of readdirSync(root, { recursive: true, encoding: "utf8" })) {
+		if (!file.endsWith(".ts") || file.endsWith(".test.ts") || file === "loopback.ts") {
+			continue;
+		}
+		const code = readFileSync(new URL(file, root), "utf8")
+			.split("\n")
+			.filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line))
+			.join("\n");
+		const calls = (code.match(/\bfromCaddy\(/g) ?? []).length;
+		if (calls > 0) found[file] = calls;
+	}
+	return found;
+}
 
 const CADDYFILE = readFileSync(
 	new URL("../../../infra/ansible/roles/caddy/templates/Caddyfile.j2", import.meta.url),
@@ -176,3 +212,25 @@ test.skipIf(skip)(
 		}
 	},
 );
+
+test("every route guarded by fromCaddy is one only Caddy calls, bar the Dex relay", () => {
+	const callers = Object.fromEntries(
+		Object.entries(FROM_CADDY_CALLERS).map(([file, { calls }]) => [file, calls]),
+	);
+	expect(
+		fromCaddyCalls(),
+		"a route guarded by fromCaddy must be listed in FROM_CADDY_CALLERS and CADDY_ONLY, and named in the Caddyfile's edge_only matcher",
+	).toEqual(callers);
+	const unlisted = Object.values(FROM_CADDY_CALLERS)
+		.map(({ route }) => route)
+		.filter(
+			(route) => !CADDY_ONLY.includes(route) && !PASSED_ON_BY_CADDY.includes(route),
+		);
+	expect(unlisted).toEqual([]);
+	expect([...CADDY_ONLY].sort()).toEqual(
+		Object.values(FROM_CADDY_CALLERS)
+			.map(({ route }) => route)
+			.filter((route) => !PASSED_ON_BY_CADDY.includes(route))
+			.sort(),
+	);
+});
