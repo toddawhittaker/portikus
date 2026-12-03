@@ -51,6 +51,12 @@ describe("parseTimings", () => {
 			"admin-docker.spec.ts": 2,
 		});
 	});
+
+	test("times the WebGL terminal project", () => {
+		const log =
+			"job\tstep\t2026Z   ✓    5 [terminal-webgl] › e2e/terminal-webgl.spec.ts:20:1 › draws on a canvas (1.5s)";
+		expect(parseTimings(log)).toEqual({ "terminal-webgl.spec.ts": 1.5 });
+	});
 });
 
 describe("ranAllShards", () => {
