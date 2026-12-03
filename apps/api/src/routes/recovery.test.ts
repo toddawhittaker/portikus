@@ -898,6 +898,40 @@ test.skipIf(skip)(
 	},
 );
 
+test.skipIf(skip)(
+	"a restore whose check fails clears the entry, so a later click runs its own check",
+	async () => {
+		const pointId = (await create(alice)).json().id;
+		const answers = await doubleClickDuringCheck(pointId, true);
+		expect(answers.map((answer) => answer.statusCode)).toEqual([500, 500]);
+		expect((await restore(alice, pointId)).statusCode).toBe(204);
+	},
+);
+
+test.skipIf(skip)(
+	"a restore sent while a create's checks run meets the held slot and does not wait",
+	async () => {
+		const pointId = (await create(alice)).json().id;
+		await sql`update recovery_points set created_at = now() - interval '60 seconds'`.execute(
+			testDb.db,
+		);
+		const held = holdPendingCheck();
+		try {
+			const first = startCreate(alice);
+			await held.waiting;
+			const other = await startRestore(alice, pointId);
+			expect(other.statusCode).toBe(409);
+			expect(other.json().code).toBe("OPERATION_IN_PROGRESS");
+			held.release();
+			const created = await first;
+			expect(created.statusCode).toBe(202);
+			await settleOperation(app, alice.cookieHeader(), workspaceId, created);
+		} finally {
+			held.restore();
+		}
+	},
+);
+
 test.skipIf(skip)("refusing for a pending operation gives the slot back", async () => {
 	const pointId = (await create(alice)).json().id;
 	await testDb.db
