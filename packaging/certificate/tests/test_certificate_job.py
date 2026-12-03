@@ -12,6 +12,7 @@ import io
 import json
 import os
 import shutil
+import signal
 import stat
 import time
 import unittest
@@ -32,6 +33,21 @@ STAGING = cj.LE_STAGING
 PRODUCTION = cj.LE_PRODUCTION
 
 CERTS = None
+
+
+def _too_slow(_signum, _frame):
+    raise AssertionError("the job did not finish")
+
+
+def _unlink_refused(prefix):
+    """os.unlink that fails for names starting with prefix, as on a request the job cannot remove."""
+    real = os.unlink
+
+    def unlink(path, *args, **kwargs):
+        if os.path.basename(str(path)).startswith(prefix):
+            raise PermissionError(1, "Operation not permitted", path)
+        return real(path, *args, **kwargs)
+    return mock.patch.object(os, "unlink", unlink)
 
 
 def setUpModule():
@@ -448,6 +464,61 @@ class Validation(JobTest):
         self.assertEqual(self.submit({"kind": "apply", "settings": {"source": "internal"}})["state"], "succeeded")
         self.assertEqual(self.status(ID2)["state"], "refused")
         self.assertIn("another certificate job", self.status(ID2)["message"])
+
+
+class RequestAcceptance(JobTest):
+    """Only a regular file the API user owns, with one link, is read; every request name is removed."""
+
+    def setUp(self):
+        super().setUp()
+        self.name = Path(self.runner.jobs_dir, f"request-{ID}.json")
+        self.doc = json.dumps({"id": ID, "requestedAt": "2026-09-30T10:00:00.000Z", "requestedBy": USER,
+                               "request": {"kind": "apply", "settings": {"source": "internal"}}})
+        self.before = Path(self.tree.state("tls.caddy")).read_text()
+        signal.signal(signal.SIGALRM, _too_slow)
+        signal.alarm(10)
+        self.addCleanup(signal.alarm, 0)
+
+    def run_pending(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.runner.run_pending()
+
+    def assert_refused_and_removed(self, reason="regular file the API wrote"):
+        self.assertFalse(os.path.lexists(self.name))
+        self.assertEqual(self.status()["state"], "refused")
+        self.assertIn(reason, self.status()["message"])
+        self.assertEqual(Path(self.tree.state("tls.caddy")).read_text(), self.before)
+        self.assertEqual(self.fake.ran("systemctl", "reload"), [])
+
+    def test_a_request_another_user_owns_is_refused_and_removed(self):
+        self.name.write_text(self.doc)
+        self.runner.host.api_uid = os.geteuid() + 1
+        self.run_pending()
+        self.assert_refused_and_removed()
+
+    def test_a_symlink_is_refused_and_removed(self):
+        target = Path(self.tree.root, "target.json")
+        target.write_text(self.doc)
+        self.name.symlink_to(target)
+        self.run_pending()
+        self.assert_refused_and_removed()
+        self.assertEqual(target.read_text(), self.doc)
+
+    def test_one_byte_over_the_limit_is_refused(self):
+        self.name.write_text(self.doc + " " * (cj.MAX_REQUEST_BYTES + 1 - len(self.doc)))
+        self.run_pending()
+        self.assert_refused_and_removed("too large")
+
+    def test_a_duplicate_key_is_refused(self):
+        self.name.write_text(self.doc.replace('{"id"', '{"id": "x", "id"', 1))
+        self.run_pending()
+        self.assert_refused_and_removed("not valid JSON")
+
+    def test_a_request_that_cannot_be_removed_is_taken_once(self):
+        self.name.write_text(self.doc)
+        with _unlink_refused("request-"):
+            self.run_pending()
+        self.assertEqual(self.status()["state"], "succeeded")
 
 
 class FirstInstall(JobTest):

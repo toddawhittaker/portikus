@@ -13,6 +13,7 @@ import importlib.util
 import io
 import json
 import os
+import signal
 import stat
 import sys
 import tempfile
@@ -45,6 +46,21 @@ def manifest_for(version, source="published", node="24", python="debian"):
         "tools": {t: f"{t} 1.0" for t in ij.TOOLS},
         "packages": {"curl": "8.14.1-2", "git": "1:2.47.3-0"},
     }
+
+
+def _too_slow(_signum, _frame):
+    raise AssertionError("the job did not finish")
+
+
+def _unlink_refused(prefix):
+    """os.unlink that fails for names starting with prefix, as on a request the job cannot remove."""
+    real = os.unlink
+
+    def unlink(path, *args, **kwargs):
+        if os.path.basename(str(path)).startswith(prefix):
+            raise PermissionError(1, "Operation not permitted", path)
+        return real(path, *args, **kwargs)
+    return mock.patch.object(os, "unlink", unlink)
 
 
 class FakeHost:
@@ -407,6 +423,49 @@ class RefusalTest(Base):
         for name in ("status.json", "log.txt"):
             self.assertEqual(stat.S_IMODE((self.jobs / ID / name).stat().st_mode), 0o640)
             self.assertEqual((self.jobs / ID / name).stat().st_gid, self.jobs.stat().st_gid)
+
+
+class RequestAcceptanceTest(Base):
+    """Only a regular file the API user owns, with one link, is read; every request name is removed."""
+
+    def setUp(self):
+        super().setUp()
+        self.name = self.jobs / f"request-{ID}.json"
+        self.doc = json.dumps({"id": ID, "requestedAt": "2026-09-28T12:00:00.000Z", "requestedBy": USER,
+                               "request": {"kind": "rollback"}})
+        signal.signal(signal.SIGALRM, _too_slow)
+        signal.alarm(10)
+        self.addCleanup(signal.alarm, 0)
+
+    def assert_refused_and_removed(self, reason="not a regular file"):
+        self.assertFalse(os.path.lexists(self.name))
+        self.assertEqual(self.status()["state"], "refused")
+        self.assertIn(reason, self.status()["message"])
+        self.assertEqual(self.host.calls, [])
+
+    def test_a_symlink_is_refused_and_removed(self):
+        target = Path(self.tmp.name) / "target.json"
+        target.write_text(self.doc)
+        self.name.symlink_to(target)
+        self.go()
+        self.assert_refused_and_removed()
+        self.assertEqual(target.read_text(), self.doc)
+
+    def test_one_byte_over_the_limit_is_refused(self):
+        self.raw_request(self.doc + " " * (ij.MAX_REQUEST_BYTES + 1 - len(self.doc)))
+        self.go()
+        self.assert_refused_and_removed("too large")
+
+    def test_a_duplicate_key_is_refused(self):
+        self.raw_request(self.doc.replace('{"id"', '{"id": "x", "id"', 1))
+        self.go()
+        self.assert_refused_and_removed("not valid JSON")
+
+    def test_a_request_that_cannot_be_removed_is_taken_once(self):
+        self.raw_request(self.doc)
+        with _unlink_refused("request-"):
+            self.go()
+        self.assertNotIn("not a regular file", self.status()["message"])
 
 
 class FetchTest(Base):
