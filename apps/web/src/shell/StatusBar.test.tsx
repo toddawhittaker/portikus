@@ -683,7 +683,9 @@ test("at 85% memory the meter warns, announces it, and opens Monitor by memory",
 
 	const meter = await screen.findByTestId("memory-meter");
 	await waitFor(() => expect(meter.dataset.level).toBe("warning"));
-	expect(meter.className).toContain("pk-meter--warning");
+	expect(meter.querySelector(".pk-meter-line")?.className).toContain(
+		"pk-meter--warning",
+	);
 	// The alert icon, and "nearly full" in the name, mark it as a warning, not colour
 	// alone; the name starts with the visible words.
 	expect(meter.querySelector("svg")).not.toBeNull();
@@ -729,7 +731,7 @@ test("a full home volume draws the disk meter in the error tone", async () => {
 
 	const disk = await screen.findByTestId("disk-meter");
 	await waitFor(() => expect(disk.dataset.level).toBe("full"));
-	expect(disk.className).toContain("pk-meter--full");
+	expect(disk.querySelector(".pk-meter-line")?.className).toContain("pk-meter--full");
 	expect(disk.getAttribute("aria-label")).toBe(
 		"Disk 97%, 97.0 GB of 100 GB, nearly full. Open workspace storage",
 	);

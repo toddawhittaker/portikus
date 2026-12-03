@@ -1,15 +1,9 @@
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import { AGENT_LOG_MAX_REPLY_BYTES } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { dbTest } from "@portikus/db/testing";
 import Fastify, { type FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { afterAll, beforeAll, beforeEach, expect } from "vitest";
+import { PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
 /**
  * The admin agent-log route against a hostile workspace agent. The agent runs
@@ -18,25 +12,18 @@ import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
  * control characters, and never crash.
  */
 
-const skip = !hasTestDb();
 const TOKEN = "hostile-log-token";
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
 let hostile: FastifyInstance;
 let hostilePort: number;
 /** The raw body the hostile agent answers `GET /log` with. */
 let reply: string;
-let app: FastifyInstance;
 let carol: CookieJar;
 let workspaceId: string;
 
+const world = useApiWorld({ config: () => ({ AGENT_PORT: hostilePort }) });
+
 beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		redirectUris: [`${PUBLIC_URL}/auth/callback`],
-	});
 	hostile = Fastify();
 	hostile.get("/log", async (_request, response) =>
 		response.header("content-type", "application/json").send(reply),
@@ -47,39 +34,30 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await hostile.close();
-	await testDb.close();
-	await mock.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
-	await testDb.truncate();
-	app = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: hostilePort });
 	const alice = new CookieJar();
-	await loginAs(app, "alice", alice);
+	await loginAs(world.app, "alice", alice);
 	carol = new CookieJar();
-	await loginAs(app, "carol", carol);
+	await loginAs(world.app, "carol", carol);
 	workspaceId = (
-		await app.inject({
+		await world.app.inject({
 			method: "POST",
 			url: "/workspaces",
 			headers: csrfHeaders(alice, PUBLIC_URL),
 		})
 	).json().id;
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({ state: "running", agent_address: "127.0.0.1", agent_token: TOKEN })
 		.where("id", "=", workspaceId)
 		.execute();
-	return async () => {
-		await app.close();
-	};
 });
 
 function readLog() {
-	return app.inject({
+	return world.app.inject({
 		method: "GET",
 		url: `/admin/workspaces/${workspaceId}/agent-log`,
 		headers: { cookie: carol.cookieHeader() },
@@ -92,7 +70,7 @@ const line = (msg: string) => ({
 	msg,
 });
 
-test.skipIf(skip)("an oversize reply is refused, not buffered", async () => {
+dbTest("an oversize reply is refused, not buffered", async () => {
 	reply = JSON.stringify({
 		lines: [line("x".repeat(AGENT_LOG_MAX_REPLY_BYTES + 10))],
 	});
@@ -102,7 +80,7 @@ test.skipIf(skip)("an oversize reply is refused, not buffered", async () => {
 	expect(res.json().message).toMatch(/too large/);
 });
 
-test.skipIf(skip)("a reply off the schema is refused with a clear error", async () => {
+dbTest("a reply off the schema is refused with a clear error", async () => {
 	for (const body of [
 		"not json",
 		"[]",
@@ -120,7 +98,7 @@ test.skipIf(skip)("a reply off the schema is refused with a clear error", async 
 	}
 });
 
-test.skipIf(skip)("control characters are stripped from every string", async () => {
+dbTest("control characters are stripped from every string", async () => {
 	reply = JSON.stringify({
 		lines: [
 			{
@@ -143,7 +121,7 @@ test.skipIf(skip)("control characters are stripped from every string", async () 
 	});
 });
 
-test.skipIf(skip)("the API still answers after a hostile reply", async () => {
+dbTest("the API still answers after a hostile reply", async () => {
 	reply = "{".repeat(1000);
 	expect((await readLog()).statusCode).toBe(503);
 	reply = JSON.stringify({ lines: [line("ok")] });

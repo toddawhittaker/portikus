@@ -103,9 +103,12 @@ if ssh_cmd sudo -n incus image info portikus --project portikus >/dev/null 2>&1;
   # Claude Code login must open nothing and offer the paste-code URL, even
   # with BROWSER set; this catches a new Claude Code that drifts
   # (BROWSER-HANDLING.md 19.2). It stops at the prompt and never logs in.
+  # Older releases print the full URL with the paste-code redirect, newer
+  # ones a short claude.ai authorize link whose details stay on the server;
+  # a localhost callback is never the paste-code flow.
   # shellcheck disable=SC2016 # the workspace shell expands it
   claude_login_flow() {
-    ws_student 'd=$(mktemp -d); echo "#!/bin/sh" > $d/o; echo "touch $d/opened" >> $d/o; chmod +x $d/o; BROWSER=$d/o CLAUDE_CONFIG_DIR=$d timeout 15 claude auth login </dev/null >$d/out 2>&1; if [ ! -e $d/opened ] && grep -q oauth%2Fcode%2Fcallback $d/out; then echo paste-code; fi; rm -rf $d'
+    ws_student 'd=$(mktemp -d); echo "#!/bin/sh" > $d/o; echo "touch $d/opened" >> $d/o; chmod +x $d/o; BROWSER=$d/o CLAUDE_CONFIG_DIR=$d timeout 15 claude auth login </dev/null >$d/out 2>&1; if [ ! -e $d/opened ] && grep -Eq "oauth%2Fcode%2Fcallback|https://claude\.ai/oauth/authorize\?z-" $d/out && ! grep -Eq "localhost(:|%3A)" $d/out; then echo paste-code; fi; rm -rf $d'
   }
   check_output "Claude Code login offers the paste-code flow and opens no browser" \
     "paste-code" claude_login_flow

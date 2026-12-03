@@ -138,7 +138,7 @@ export function SetsPart({
 			}
 		>
 			{!host.keyInstalled ? (
-				<p id="backups-key-note" className="pk-muted m-0 text-[13px]">
+				<p id="backups-key-note" className="pk-muted m-0 text-sm">
 					Restore is off until the restore key is installed on the host.
 				</p>
 			) : null}
@@ -323,7 +323,7 @@ function SetRow({
 				<div className="pk-backup-actions flex items-center justify-end gap-2">
 					{/* Always mounted, so the word is announced when a delete starts. */}
 					<span
-						className="inline-flex items-center gap-1.5 whitespace-nowrap text-[13px] text-ink-muted"
+						className="inline-flex items-center gap-1.5 whitespace-nowrap text-sm text-ink-muted"
 						aria-live="polite"
 						data-testid="backup-set-deleting"
 					>
@@ -392,7 +392,7 @@ function SetMenu({
 				>
 					{deleting ? "Deleting…" : "Delete set…"}
 					{keptReason && !deleting ? (
-						<span className="block text-[12px] font-normal leading-4 text-ink-muted">
+						<span className="block text-xs font-normal leading-4 text-ink-muted">
 							{` ${keptReason}.`}
 						</span>
 					) : null}

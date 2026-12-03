@@ -8,11 +8,11 @@
 #   restore.sh [--start-check] --target-name <vm-name> <vm-ip> <set-dir>
 #       load the database and import the workspace volumes onto a VM with no
 #       workspace volumes, workspaces or projects and no users but the local
-#       administrator, such as a freshly rebuilt pilot; the backup's database
+#       administrator, such as a freshly built rehearsal VM; the backup's database
 #       replaces that account; every restored workspace is left stopped
 #   restore.sh --remove --target-name <vm-name> <vm-ip> <set-dir>
 #       after a rehearsal: delete the set's instances and volumes from the
-#       VM and leave it an empty database; refuses the pilot
+#       VM and leave it an empty database; runs only on the rehearsal VM
 #   restore.sh --local [--start-check] <set-dir>
 #       the same restore onto the server this runs on, as root, with the
 #       key installed at /etc/portikus-backup/age-key.txt (`portikus
@@ -36,12 +36,12 @@ set -euo pipefail
 
 POOL=workspace-data
 PROJECT=portikus
-PILOT_NAME=portikus
+# The rehearsal VM's hostname (infra/tofu/environments/rehearsal-libvirt).
+REHEARSAL_NAME=portikus-rehearsal
 # Files per volume compared with the backup's index after the import.
 SAMPLE=20
 # dexLocalSubject("local-admin") in packages/auth: the local administrator's subject.
 LOCAL_ADMIN_SUBJECT=Cgtsb2NhbC1hZG1pbhIFbG9jYWw
-INSTANCE_PATTERN='^ws-[0-9a-f]{24}$'
 UUID_PATTERN='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 # backup.sh never writes a larger one.
 MANIFEST_MAX=4194304
@@ -227,7 +227,7 @@ start_services() {
 }
 
 if [ "$mode" = remove ]; then
-  [ "$actual_name" != "$PILOT_NAME" ] || die "--remove never runs on the pilot"
+  [ "$actual_name" = "$REHEARSAL_NAME" ] || die "--remove runs only on the rehearsal VM (${REHEARSAL_NAME}), not on ${actual_name}"
   vm sudo systemctl stop portikus-api portikus-worker
   # The set's volumes, and all three volumes of each of its instances.
   doomed=("${volumes[@]}")
@@ -265,7 +265,7 @@ vm "incus image show portikus --project ${PROJECT} >/dev/null" \
 # A restore replaces the whole database, so the target must hold nothing a
 # restore could destroy: a freshly configured VM has no workspace volumes, no
 # workspaces or projects, and no users but the local administrator the play
-# made.  This is what keeps it off a live pilot.
+# made.  This is what keeps it off a live server.
 existing=$(vm "incus storage volume list ${POOL} --project ${PROJECT} --format csv --columns n")
 if grep -qE '^ws-' <<<"$existing"; then
   die "${target_name} already has workspace volumes ($(grep -cE '^ws-' <<<"$existing")); restore only onto a VM without any. Nothing was changed"
@@ -364,15 +364,16 @@ step "volumes imported"
 # ── 6. Instances ─────────────────────────────────────────────────
 # The controller's create adopts volumes that already exist and makes only
 # the missing ones: a fresh Docker volume, and recovery where there was none.
-vm_in "sudo bash -s" <<'EOF'
+vm_in "sudo bash -s -- '${INSTANCE_PATTERN}'" <<'EOF'
 set -euo pipefail
+instance_pattern=$1
 token=$(cat /etc/portikus/controller.token)
 . <(grep -E '^WORKSPACE_(HOME|DOCKER|RECOVERY)_SIZE_GIB=[0-9]+$' /etc/portikus/worker.env)
 runuser -u postgres -- psql -X -q -t -A -F ' ' -d portikus -c \
   "SELECT incus_instance_name, COALESCE(quota_config->>'homeGiB', ''), COALESCE(quota_config->>'dockerGiB', ''), COALESCE(quota_config->>'recoveryGiB', '') FROM workspaces WHERE incus_instance_name IS NOT NULL ORDER BY 1" \
 | while read -r name home docker recovery; do
   home=${home:-$WORKSPACE_HOME_SIZE_GIB} docker=${docker:-$WORKSPACE_DOCKER_SIZE_GIB} recovery=${recovery:-$WORKSPACE_RECOVERY_SIZE_GIB}
-  if ! [[ "$name" =~ ^ws-[0-9a-f]{24}$ && "$home$docker$recovery" =~ ^[0-9]+$ ]]; then
+  if ! [[ "$name" =~ $instance_pattern && "$home$docker$recovery" =~ ^[0-9]+$ ]]; then
     echo "skipped a row that is not in the expected form: ${name}" >&2
     continue
   fi

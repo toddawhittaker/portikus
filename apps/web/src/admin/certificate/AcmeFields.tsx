@@ -107,7 +107,7 @@ export function AcmeFields({
 				}}
 			/>
 			<fieldset className="m-0 grid gap-3 border-0 p-0">
-				<legend className="mb-2 flex items-center gap-1 p-0 font-medium text-[13px] text-ink">
+				<legend className="mb-2 flex items-center gap-1 p-0 font-medium text-sm text-ink">
 					External account binding (optional)
 					<Toggletip label="external account binding">
 						Some authorities, such as ZeroSSL and campus authorities, tie the account to
@@ -238,7 +238,7 @@ function DnsAccountFields({
 		);
 	return (
 		<fieldset className="m-0 grid gap-3 border-0 p-0" data-testid={testId}>
-			<legend className="mb-2 p-0 font-medium text-[13px] text-ink">{legend}</legend>
+			<legend className="mb-2 p-0 font-medium text-sm text-ink">{legend}</legend>
 			<Select
 				id={selectId}
 				label={named("Provider")}

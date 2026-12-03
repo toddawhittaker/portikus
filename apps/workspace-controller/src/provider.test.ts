@@ -1940,6 +1940,50 @@ test("a retried start of a running instance stops it before any write, then star
 	expect(agentRequests).toBeGreaterThan(0);
 });
 
+// A start retried while the instance is shutting down: the force stop fails
+// in Incus with "Invalid PID -1", and the state then reads Stopped.
+test("a start whose force stop answers Invalid PID -1 and then reads Stopped goes on", async () => {
+	const state = fakeIncus();
+	state.status = "Running";
+	serveIncus(state);
+	const original = handler;
+	let stops = 0;
+	handler = async (req, res) => {
+		if (req.method === "PUT" && req.url?.startsWith("/1.0/instances/ws-test/state")) {
+			const body = await readBody(req);
+			if (JSON.parse(body).action === "stop") {
+				stops++;
+				respond(res, 202, {
+					type: "async",
+					status: "Operation created",
+					status_code: 100,
+					operation: "/1.0/operations/stop-1",
+				});
+				return;
+			}
+			state.status = "Running";
+			respond(res, 200, sync({}));
+			return;
+		}
+		if (req.url?.includes("/operations/stop-1/wait")) {
+			state.status = "Stopped";
+			respond(
+				res,
+				200,
+				sync({ status_code: 400, status: "Failure", err: "Invalid PID -1" }),
+			);
+			return;
+		}
+		original(req, res);
+	};
+
+	await provider.start("ws-test", START);
+
+	expect(stops).toBe(1);
+	expect(state.status).toBe("Running");
+	expect(agentRequests).toBeGreaterThan(0);
+});
+
 test("a start that Incus refuses because the instance is already running goes on", async () => {
 	const state = fakeIncus();
 	const seen = countStarts(state, "The instance is already running");
@@ -2208,19 +2252,25 @@ describe("admin operations", () => {
 	}
 
 	function serveOps(state: OpsState): void {
-		// The exec's sockets: stdout carries the read's output, then closes.
+		// The exec's sockets, as Incus 7.7 drives them: stdout carries the
+		// read's output, then stdout and stderr each get an end-of-stream text
+		// frame and stay open.
 		const wss = new WebSocketServer({ noServer: true });
 		let connected = 0;
 		let stdout: WebSocket | null = null;
+		let stderr: WebSocket | null = null;
 		upgrade = (req, socket, head) => {
 			const secret = new URL(req.url ?? "", "http://incus").searchParams.get("secret");
 			wss.handleUpgrade(req, socket, head, (ws) => {
 				if (secret === "s1") stdout = ws;
+				if (secret === "s2") stderr = ws;
 				connected++;
-				if (connected % 4 !== 0 || !stdout) return;
+				if (connected % 4 !== 0 || !stdout || !stderr) return;
 				stdout.send(Buffer.from(state.read.stdout));
-				stdout.close();
+				stdout.send("");
+				stderr.send("");
 				stdout = null;
+				stderr = null;
 			});
 		};
 		handler = async (req, res) => {

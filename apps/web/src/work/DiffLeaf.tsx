@@ -145,7 +145,7 @@ function RefDialog({
 					/>
 					{problem ? (
 						<p
-							className="pk-error m-0 text-[12px] text-status-error"
+							className="pk-error m-0 text-xs text-status-error"
 							id={errorId}
 							role="alert"
 						>
@@ -242,7 +242,7 @@ function PointDialog({
 						</div>
 					) : null}
 					{list.error ? (
-						<p className="pk-error m-0 text-[12px] text-status-error" role="alert">
+						<p className="pk-error m-0 text-xs text-status-error" role="alert">
 							{errorText(list.error, "The recovery points could not be loaded.")}
 						</p>
 					) : null}

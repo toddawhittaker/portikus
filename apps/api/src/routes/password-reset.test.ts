@@ -20,11 +20,11 @@ import {
 	startMockOidcProvider,
 	writeDexGrpcCerts,
 } from "@portikus/auth/testing";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import bcrypt from "bcryptjs";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { issueAccountEmailToken } from "../account-email/tokens.js";
 import { toAuthOptions } from "../auth-options.js";
 import { buildServer } from "../server.js";
@@ -36,7 +36,6 @@ import { PUBLIC_URL, testConfig } from "../testing/test-support.js";
  * left out, and every session ended by a completed reset.
  */
 
-const skip = !hasTestDb();
 const OLD = "the-old-password-here";
 const NEW = "a-brand-new-long-password";
 const ORIGIN = new URL(PUBLIC_URL).origin;
@@ -52,7 +51,6 @@ let mailFile: string;
 let lines: Record<string, unknown>[];
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
 	dir = mkdtempSync(join(tmpdir(), "password-reset-test-"));
@@ -67,7 +65,6 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-	if (skip) return;
 	dex.close();
 	await fake.close();
 	rmSync(dir, { recursive: true, force: true });
@@ -77,7 +74,6 @@ afterAll(async () => {
 
 let mailCount = 0;
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	fake.passwords.clear();
 	mailFile = join(dir, `mail-${++mailCount}.jsonl`);
@@ -184,7 +180,7 @@ function tokenFrom(text: string): string {
 	return match[1];
 }
 
-describe.skipIf(skip)("asking for a reset link", () => {
+dbDescribe("asking for a reset link", () => {
 	test("a known and an unknown login get the same answer; only the account is mailed", async () => {
 		await account("alice@example.edu");
 		const known = await requestReset("Alice@Example.edu ");
@@ -344,7 +340,7 @@ describe.skipIf(skip)("asking for a reset link", () => {
 	});
 });
 
-describe.skipIf(skip)("completing a reset", () => {
+dbDescribe("completing a reset", () => {
 	async function linkFor(email: string) {
 		const id = await account(email);
 		const issued = await issueAccountEmailToken(testDb.db, {

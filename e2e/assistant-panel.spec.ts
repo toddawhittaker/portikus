@@ -101,6 +101,7 @@ test("ask, see a reply and a read tool, approve a change, and keyboard focus mov
 test("a destructive card stays locked until typed, a denial is shown, and the history survives a reload", async ({
 	page,
 }) => {
+	await page.clock.install();
 	const tag = randomUUID().slice(0, 8);
 	await script(`e2e-destroy-${tag}`, [
 		{
@@ -151,7 +152,7 @@ test("a destructive card stays locked until typed, a denial is shown, and the hi
 		.click();
 	await expect(again.getByText(`Left alone ${tag}.`)).toBeVisible({ timeout: 15_000 });
 	// The replayed history is not news: nothing is announced on opening it.
-	await page.waitForTimeout(1_000);
+	await page.clock.runFor(1_000);
 	await expect(page.getByTestId("assistant-announcer")).toHaveText("");
 	await expect(again.getByTestId("chat-decision").first()).toHaveAttribute(
 		"data-decision",

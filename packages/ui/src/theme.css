@@ -137,22 +137,6 @@
 	--space-12: 48px;
 	--space-16: 64px;
 
-	/* Type steps: 12 metadata; 13 code quoted in chat and compact secondary text;
-	   14 the body, rows, tabs, labels and navigation, and the code in the editor
-	   and terminal; 16 pane titles; 20 dialog titles; 24 page titles. */
-	--text-xs: 12px;
-	--text-sm: 13px;
-	--text-md: 14px;
-	--text-lg: 16px;
-	--text-xl: 20px;
-	--text-2xl: 24px;
-	--leading-xs: 16px;
-	--leading-sm: 18px;
-	--leading-md: 20px;
-	--leading-lg: 24px;
-	--leading-xl: 28px;
-	--leading-2xl: 32px;
-
 	/* Fixed control and icon sizes. */
 	--size-control-sm: 28px;
 	--size-control-md: 36px;
@@ -412,6 +396,33 @@
 		--duration-fast: 0ms;
 		--duration-base: 0ms;
 	}
+}
+
+/* The type scale lives in Tailwind's theme so `text-sm` and the rest follow the
+   design rather than Tailwind's defaults; `static` keeps every step in :root
+   for the stylesheets that use var(--text-*). */
+@theme static {
+	/* Type steps: 12 metadata; 13 code quoted in chat and compact secondary text;
+	   14 the body, rows, tabs, labels and navigation, and the code in the editor
+	   and terminal; 16 pane titles; 20 dialog titles; 24 page titles. */
+	--text-xs: 12px;
+	--text-sm: 13px;
+	--text-md: 14px;
+	--text-lg: 16px;
+	--text-xl: 20px;
+	--text-2xl: 24px;
+	--text-xs--line-height: var(--leading-xs);
+	--text-sm--line-height: var(--leading-sm);
+	--text-md--line-height: var(--leading-md);
+	--text-lg--line-height: var(--leading-lg);
+	--text-xl--line-height: var(--leading-xl);
+	--text-2xl--line-height: var(--leading-2xl);
+	--leading-xs: 16px;
+	--leading-sm: 18px;
+	--leading-md: 20px;
+	--leading-lg: 24px;
+	--leading-xl: 28px;
+	--leading-2xl: 32px;
 }
 
 @theme {

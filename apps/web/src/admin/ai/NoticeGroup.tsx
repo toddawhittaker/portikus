@@ -10,7 +10,7 @@ const WHEN = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "sh
 /** The privacy notice text (SPEC.md sections 20.4 and 24). */
 function NoticeText() {
 	return (
-		<div className="grid max-w-[72ch] gap-3 text-[14px]" data-testid="ai-notice-text">
+		<div className="grid max-w-[72ch] gap-3 text-md" data-testid="ai-notice-text">
 			<section aria-labelledby="ai-notice-sent" className="grid gap-1">
 				<h4 id="ai-notice-sent" className="pk-group-label m-0">
 					What leaves this server
@@ -73,7 +73,7 @@ export function NoticeGroup({ view }: { view: AiSettingsView }) {
 		>
 			{accepted && view.noticeAcceptedAt ? (
 				<>
-					<p className="m-0 text-[14px]" data-testid="ai-notice-accepted">
+					<p className="m-0 text-md" data-testid="ai-notice-accepted">
 						Accepted by {view.noticeAcceptedBy ?? "an administrator"} on{" "}
 						<time dateTime={view.noticeAcceptedAt}>
 							{WHEN.format(new Date(view.noticeAcceptedAt))}
@@ -81,7 +81,7 @@ export function NoticeGroup({ view }: { view: AiSettingsView }) {
 						.
 					</p>
 					<details>
-						<summary className="pk-link w-fit cursor-pointer text-[13px]">
+						<summary className="pk-link w-fit cursor-pointer text-sm">
 							Read the notice again
 						</summary>
 						<div className="pt-3">
@@ -109,7 +109,7 @@ export function NoticeGroup({ view }: { view: AiSettingsView }) {
 						</Button>
 					</div>
 					{accept.isError ? (
-						<p className="m-0 text-[13px] text-status-error" role="alert">
+						<p className="m-0 text-sm text-status-error" role="alert">
 							{errorText(accept.error)}
 						</p>
 					) : null}

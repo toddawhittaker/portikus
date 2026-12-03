@@ -62,7 +62,7 @@ export function SectionIndex() {
 				{Object.values(SECTIONS).map((section) => (
 					<li key={section.id} className="max-[35rem]:snap-start">
 						<a
-							className="pk-focus-ring -ms-px inline-flex min-h-6 items-center rounded-sm border-s-2 border-transparent text-[13px] text-ink-muted no-underline hover:border-line-strong hover:text-ink aria-[current]:border-accent aria-[current]:font-semibold aria-[current]:text-ink @min-[62rem]/settings:min-h-8 @min-[62rem]/settings:rounded-none @min-[62rem]/settings:ps-3"
+							className="pk-focus-ring -ms-px inline-flex min-h-6 items-center rounded-sm border-s-2 border-transparent text-sm text-ink-muted no-underline hover:border-line-strong hover:text-ink aria-[current]:border-accent aria-[current]:font-semibold aria-[current]:text-ink @min-[62rem]/settings:min-h-8 @min-[62rem]/settings:rounded-none @min-[62rem]/settings:ps-3"
 							href={`#${section.id}`}
 							aria-current={current === section.id ? "location" : undefined}
 						>

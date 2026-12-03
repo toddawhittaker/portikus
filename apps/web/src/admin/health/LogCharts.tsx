@@ -72,7 +72,7 @@ export function LogCharts({ range }: { range: HealthRange }) {
 		return (
 			<figure className="m-0 min-w-0" data-testid="health-chart-logs">
 				<figcaption className="pk-text-label text-ink-muted">{label}</figcaption>
-				<p className="pk-text-body pk-muted m-0 mt-2 text-[13px]">
+				<p className="pk-text-body pk-muted m-0 mt-2 text-sm">
 					{counts.error instanceof ApiError
 						? counts.error.message
 						: "Log counts could not be loaded."}

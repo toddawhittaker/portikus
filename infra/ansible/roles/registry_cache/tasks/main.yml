@@ -162,6 +162,18 @@
     path: "{{ registry_cache_image }}"
   register: registry_cache_image_stat
 
+# Absent until the first run installs it, and then there is nothing to unmount.
+- name: Look for the cache's mount unit
+  ansible.builtin.stat:
+    path: "/etc/systemd/system/{{ registry_cache_mount_unit }}"
+  register: registry_cache_mount_unit_stat
+
+- name: List the units to stop before the cache's file changes
+  ansible.builtin.set_fact:
+    registry_cache_units: >-
+      {{ ['portikus-registry-ghcr.service', 'portikus-registry-hub.service']
+         + ([registry_cache_mount_unit] if registry_cache_mount_unit_stat.stat.exists else []) }}
+
 - name: Require a cache of 1 GiB or more
   ansible.builtin.assert:
     that:
@@ -224,16 +236,13 @@
         # The free space the size decision counted, the old cache file's included.
         registry_cache_off_free_gib: "{{ (registry_cache_room_bytes | int / 1073741824) | round(1, 'floor') }}"
 
+    # A failed unmount must stop the run, or the cache would stay mounted on a deleted file.
     - name: Stop and disable the caches and their filesystem
       ansible.builtin.systemd_service:
         name: "{{ item }}"
         state: stopped
         enabled: false
-      loop:
-        - portikus-registry-ghcr.service
-        - portikus-registry-hub.service
-        - "{{ registry_cache_mount_unit }}"
-      failed_when: false
+      loop: "{{ registry_cache_units }}"
 
     - name: Remove the cache's file
       ansible.builtin.file:
@@ -249,15 +258,12 @@
         not registry_cache_image_stat.stat.exists
         or registry_cache_image_stat.stat.size != registry_cache_bytes | int
       block:
+        # A failed unmount must stop the run, or the new file would never be mounted.
         - name: Stop the caches and unmount their filesystem
           ansible.builtin.systemd_service:
             name: "{{ item }}"
             state: stopped
-          loop:
-            - portikus-registry-ghcr.service
-            - portikus-registry-hub.service
-            - "{{ registry_cache_mount_unit }}"
-          failed_when: false
+          loop: "{{ registry_cache_units }}"
 
         - name: Remove the old cache file
           ansible.builtin.file:

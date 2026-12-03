@@ -40,15 +40,16 @@ export async function registerPasskey(): Promise<string[]> {
 	return done.recoveryCodes;
 }
 
-/** Pass the sign-in check with one of the account's passkeys. */
-export async function verifyWithPasskey(): Promise<void> {
-	const options = await sendJson(
-		PasskeyOptions,
-		"/me/second-factor/webauthn/verify/start",
-		{},
-	);
-	const credential = await startAuthentication({
+/** Ask the server for a challenge at `startPath` and answer it with one of the account's passkeys. */
+export async function passkeyAssertion(startPath: string) {
+	const options = await sendJson(PasskeyOptions, startPath, {});
+	return startAuthentication({
 		optionsJSON: options as unknown as PublicKeyCredentialRequestOptionsJSON,
 	});
+}
+
+/** Pass the sign-in check with one of the account's passkeys. */
+export async function verifyWithPasskey(): Promise<void> {
+	const credential = await passkeyAssertion("/me/second-factor/webauthn/verify/start");
 	await sendJson(z.undefined(), "/me/second-factor/webauthn/verify", { credential });
 }

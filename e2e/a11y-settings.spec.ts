@@ -489,6 +489,7 @@ test("holding an arrow key on a read-aloud slider saves once, with the last valu
 	page,
 	context,
 }) => {
+	await page.clock.install();
 	await createStudent(context);
 	await page.goto("/");
 	await expect(page.getByTestId("app-header")).toBeVisible({ timeout: 15_000 });
@@ -503,8 +504,8 @@ test("holding an arrow key on a read-aloud slider saves once, with the last valu
 	await page.keyboard.up("ArrowLeft");
 	await expect(volume).toHaveValue("50");
 	await expect(dialog.getByTestId("settings-saved")).toHaveText("Saved");
-	// Wait out the pause that would show a second save.
-	await page.waitForTimeout(1000);
+	// Run the page's clock past the pause that would show a second save.
+	await page.clock.runFor(1000);
 	expect(writes.bodies).toEqual([{ readAloudVolume: 50 }]);
 });
 

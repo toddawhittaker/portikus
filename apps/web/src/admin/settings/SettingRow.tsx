@@ -66,7 +66,7 @@ export function SettingRow({
 					{label}
 				</label>
 				<p
-					className="m-0 max-w-[60ch] text-[13px] leading-[18px] text-ink-muted"
+					className="m-0 max-w-[60ch] text-sm leading-[18px] text-ink-muted"
 					id={`${id}-desc`}
 				>
 					{description}
@@ -97,7 +97,7 @@ export function SettingRow({
 /** The full explanation of a setting or section, closed until asked for. */
 export function MoreAbout({ label, children }: { label: string; children: ReactNode }) {
 	return (
-		<details className="group text-[13px] leading-[18px]">
+		<details className="group text-sm leading-[18px]">
 			<summary className="pk-focus-ring inline-flex min-h-6 w-fit @max-[30rem]/card:min-h-11 cursor-pointer list-none items-center gap-1 rounded-xs text-ink-muted hover:text-ink [&::-webkit-details-marker]:hidden">
 				<Icon
 					name="chevron-right"
@@ -114,7 +114,7 @@ export function MoreAbout({ label, children }: { label: string; children: ReactN
 /** "Not saved. Was 60 minutes." under a changed field. */
 export function NotSaved({ id, was }: { id?: string; was: string | null }) {
 	return (
-		<span id={id} className="block text-[12px] font-semibold leading-4 text-ink">
+		<span id={id} className="block text-xs font-semibold leading-4 text-ink">
 			{/* The spaces keep it a sentence of its own in the text it is read with. */}{" "}
 			{was === null ? "Not saved." : `Not saved. Was ${was}.`}{" "}
 		</span>

@@ -113,7 +113,7 @@ function CourseCard({ course }: { course: CourseListItem }) {
 					>
 						{course.title}
 					</Link>
-					<span className="pk-muted text-[13px]">
+					<span className="pk-muted text-sm">
 						{course.platformName}
 						<span aria-hidden="true"> · </span>
 						<span className="sr-only">, </span>

@@ -14,14 +14,6 @@ Environment=PORTIKUS_BACKUP_DIR=@BACKUP_DIR@
 Environment=PORTIKUS_BACKUP_RECIPIENTS=@RECIPIENTS@
 Environment=PORTIKUS_BACKUP_MAC_KEY=@MAC_KEY@
 Environment=PORTIKUS_BACKUP_NIGHTLY=@NIGHTLY@
-# The window of the requested-backup cap and of backup.sh's retention floor,
-# which the VM cannot change (ADR 0039).
-Environment=PORTIKUS_BACKUP_MIN_AGE_DAYS=14
-Environment=PORTIKUS_BACKUP_MIN_FREE_MB=1024
-Environment=PORTIKUS_BACKUP_MAX_INDEX_ENTRIES=1000000
-Environment=PORTIKUS_BACKUP_KEEP_COMPLETE=3
-Environment=PORTIKUS_BACKUP_MIN_GAP_MINUTES=60
-Environment=PORTIKUS_BACKUP_MAX_REQUESTED=3
 StateDirectory=portikus-backup-channel
 StateDirectoryMode=0700
 ExecStart=/usr/local/sbin/portikus-backup-channel --operator @USER@ --vm-name @VM_NAME@ @VM_IP@

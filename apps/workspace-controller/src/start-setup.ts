@@ -3,6 +3,7 @@ import { errorMessage, type Logger } from "@portikus/observability";
 import type { z } from "zod";
 import { type IncusClient, IncusError } from "./incus.js";
 import { RunningState } from "./incus-shapes.js";
+import { ROOT_FILE } from "./root-files.js";
 
 // The in-container steps of a workspace start.
 
@@ -34,8 +35,6 @@ export function withCaller(caller: AbortSignal | undefined, ms: number): AbortSi
 	const own = AbortSignal.timeout(ms);
 	return caller ? AbortSignal.any([caller, own]) : own;
 }
-
-const ROOT_FILE = { uid: 0, gid: 0, mode: "0644" };
 
 /**
  * Write the hostname, timezone, shell profile, and agent token. The caller

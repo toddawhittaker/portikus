@@ -174,6 +174,17 @@ test("each step has its own look, and the top two carry the alert icon, not colo
 	expect(full.querySelector("svg")).not.toBeNull();
 });
 
+test("the top two steps give the Meter its warning and full level", () => {
+	const line = (used: number) => {
+		show(report(used, 1000, null));
+		return screen.getByTestId("composer-context").querySelector(".pk-meter-line")
+			?.className;
+	};
+	expect(line(500)).not.toMatch(/pk-meter--/);
+	expect(line(750)).toContain("pk-meter--warning");
+	expect(line(900)).toContain("pk-meter--full");
+});
+
 test("only crossing 75 and 90 percent is announced, once each", () => {
 	show(report(100, 1000, null));
 	show(report(260, 1000, null));

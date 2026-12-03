@@ -99,7 +99,7 @@ export function ReinstallNotice({
 					{packages.map((name, index) => (
 						<Fragment key={name}>
 							{index > 0 ? ", " : null}
-							<code className="font-mono text-[13px]">{name}</code>
+							<code className="font-mono text-sm">{name}</code>
 						</Fragment>
 					))}
 					.

@@ -1,18 +1,18 @@
 import * as crypto from "node:crypto";
 import { expect, type Page, test } from "@playwright/test";
-import { expectNoViolations, loginAs, query, WEB_ORIGIN } from "./helpers";
+import {
+	expectNoViolations,
+	openAdmin,
+	openDetail,
+	query,
+	WEB_ORIGIN,
+} from "./helpers";
 
 /**
  * Add, reset and remove Dex users from the Users view (ADR 0028), against
  * the fake Dex gRPC API the e2e environment
  * runs (e2e/fake-dex-grpc.mjs). Every test adds its own user.
  */
-
-async function openUsers(page: Page): Promise<void> {
-	await loginAs(page, "carol");
-	await page.goto("/admin");
-	await expect(page.getByTestId("admin-accounts")).toBeVisible({ timeout: 15_000 });
-}
 
 /** Add a user through the dialog; returns the name, the account id and the password. */
 async function addUser(
@@ -60,21 +60,10 @@ async function addUser(
 	return { name, username, email, password, id: row.id, row };
 }
 
-async function openDetail(page: Page, name: string) {
-	await page.getByTestId("admin-filter-text").fill(name);
-	await page.getByRole("button", { name: `Show details for ${name}` }).click();
-	const panel = page.getByRole("region", { name });
-	// The account's actions sit on the inspector's Account tab.
-	const account = panel.getByRole("tab", { name: "Account" });
-	await account.click();
-	await expect(account).toHaveAttribute("aria-selected", "true");
-	return panel;
-}
-
 test("Add user shows the password once and pre-creates the account", async ({
 	page,
 }) => {
-	await openUsers(page);
+	await openAdmin(page);
 	const add = page.getByRole("button", { name: "Add user…" });
 	const added = await addUser(page, "instructor", { checkA11y: true });
 	await expect(add).toBeFocused();
@@ -119,7 +108,7 @@ async function submitEmptyAdd(page: Page): Promise<void> {
 test("Add user field errors sit on their fields, in light and dark", async ({
 	page,
 }) => {
-	await openUsers(page);
+	await openAdmin(page);
 	await submitEmptyAdd(page);
 
 	// Reloaded rather than switched in place, so no colour transition is caught midway.
@@ -130,7 +119,7 @@ test("Add user field errors sit on their fields, in light and dark", async ({
 });
 
 test("a taken email is refused in the dialog", async ({ page }) => {
-	await openUsers(page);
+	await openAdmin(page);
 	const added = await addUser(page);
 	await page.getByRole("button", { name: "Add user…" }).click();
 	const form = page.getByRole("dialog", { name: "Add user" });
@@ -146,14 +135,14 @@ test("a taken email is refused in the dialog", async ({ page }) => {
 test("Reset password shows a new password once and signs the user out", async ({
 	page,
 }) => {
-	await openUsers(page);
+	await openAdmin(page);
 	const added = await addUser(page);
 	await query(
 		`insert into sessions (id, user_id, expires_at, method)
 		 values ($1, $2, now() + interval '1 hour', 'oidc')`,
 		[crypto.randomBytes(32).toString("hex"), added.id],
 	);
-	const panel = await openDetail(page, added.name);
+	const panel = await openDetail(page, added.name, { tab: "Account" });
 	const reset = panel.getByRole("button", {
 		name: `Reset password for ${added.name}`,
 	});
@@ -186,9 +175,9 @@ test("Reset password shows a new password once and signs the user out", async ({
 });
 
 test("Remove deletes the Dex user and disables the account", async ({ page }) => {
-	await openUsers(page);
+	await openAdmin(page);
 	const added = await addUser(page);
-	const panel = await openDetail(page, added.name);
+	const panel = await openDetail(page, added.name, { tab: "Account" });
 	await panel.getByRole("button", { name: `Remove user ${added.name}` }).click();
 	const dialog = page.getByRole("alertdialog", { name: `Remove ${added.name}?` });
 	await expect(dialog).toContainText("The workspace stays for you to archive.");
@@ -215,8 +204,8 @@ test("Remove deletes the Dex user and disables the account", async ({ page }) =>
 });
 
 test("an SSO account has no Dex buttons", async ({ page }) => {
-	await openUsers(page);
-	const carol = await openDetail(page, "Carol Admin");
+	await openAdmin(page);
+	const carol = await openDetail(page, "Carol Admin", { tab: "Account" });
 	await expect(carol.getByRole("button", { name: /^Reset password/ })).toHaveCount(0);
 	await expect(carol.getByRole("button", { name: /^Remove user/ })).toHaveCount(0);
 });

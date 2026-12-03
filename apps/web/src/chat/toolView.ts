@@ -190,11 +190,7 @@ function changeLines(kind: FileChangeKind, diff: string): DiffLine[] {
 	return lines;
 }
 
-function fileChangeKind(
-	value: unknown,
-	movePath: string | null,
-): FileChangeKind | null {
-	const kind = isRecord(value) ? value.type : value;
+function fileChangeKind(kind: unknown, movePath: string | null): FileChangeKind | null {
 	if (kind === "add" || kind === "delete") return kind;
 	if (kind !== "update") return null;
 	return movePath !== null ? "move" : "update";
@@ -206,9 +202,7 @@ function fileChanges(input: Record<string, unknown>): FileChangeView[] {
 	return input.changes.flatMap((change): FileChangeView[] => {
 		if (!isRecord(change)) return [];
 		const path = text(change, "path");
-		const movePath =
-			text(change, "movePath") ??
-			(isRecord(change.kind) ? text(change.kind, "move_path") : null);
+		const movePath = text(change, "movePath");
 		const kind = fileChangeKind(change.kind, movePath);
 		if (!path || kind === null) return [];
 		const lines = changeLines(kind, typeof change.diff === "string" ? change.diff : "");
@@ -365,79 +359,16 @@ function plural(count: number, one: string, many: string): string {
 /** The view of a tool this file knows, or null when its input lacks what that needs. */
 function knownView(name: string, input: unknown): ToolView | null {
 	if (!isRecord(input)) return null;
-	const path = filePath(name, input);
 	const mcp = mcpCall(name, input);
 	if (mcp) return mcpView(mcp);
-	switch (name) {
-		case "Bash":
-		case "commandExecution":
-			return commandView(input);
-		case "fileChange":
-			return fileChangeView(input);
-		case "imageView":
-			return path ? literalView(path) : null;
-		case "dynamicToolCall": {
-			const tool = text(input, "tool");
-			return tool
-				? { summary: tool, literal: false, detail: argumentsDetail(input.arguments) }
-				: null;
-		}
-		case "Skill": {
-			const skill = text(input, "skill");
-			return skill ? { summary: skill, literal: false, detail: null } : null;
-		}
-		case "plan":
-			return planCardView(input);
-		case "planSteps":
-			return planStepsView(input);
-		case "collabAgentToolCall":
-			return collabView(input);
-		case "Read":
-		case "NotebookEdit":
-			return path ? literalView(path) : null;
-		case "Edit":
-		case "MultiEdit":
-			return editView(input, path);
-		case "Write":
-			return writeView(input, path);
-		case "Grep":
-			return patternView(
-				text(input, "pattern"),
-				text(input, "path") ?? text(input, "glob"),
-			);
-		case "Glob":
-			return patternView(text(input, "pattern"), text(input, "path"));
-		case "WebFetch": {
-			const url = text(input, "url");
-			return url ? literalView(url) : null;
-		}
-		case "WebSearch":
-		case "webSearch": {
-			const query = text(input, "query");
-			return query ? { summary: query, literal: false, detail: null } : null;
-		}
-		default:
-			return null;
-	}
+	return ruleOf(name)?.view(input, filePath(name, input)) ?? null;
 }
-
-/** Codex's item types as a student reads them, for the list of tools a group of calls used. */
-const TOOL_LABEL: Record<string, string> = {
-	commandExecution: "Bash",
-	fileChange: "File change",
-	webSearch: "Web search",
-	imageView: "Image",
-	dynamicToolCall: "Tool",
-	collabAgentToolCall: "Subagent",
-	plan: "Plan",
-	planSteps: "Plan steps",
-};
 
 /** A tool's name for a list of the tools a run of calls used. */
 export function toolLabel(name: string, input: unknown): string {
 	const mcp = mcpCall(name, input);
 	if (mcp) return mcp.tool;
-	return TOOL_LABEL[name] ?? name;
+	return ruleOf(name)?.label ?? name;
 }
 
 /**
@@ -489,76 +420,24 @@ export interface ToolLine {
 	detail: ToolDetail | null;
 }
 
-const FILE_TOOLS = new Set([
-	"Read",
-	"Edit",
-	"MultiEdit",
-	"NotebookEdit",
-	"Write",
-	"imageView",
-]);
-
 function baseName(path: string): string {
 	return path.split("/").filter(Boolean).at(-1) ?? path;
 }
 
 const EDIT_VERB: Verb = { done: "Edited", doing: "Editing", pending: "Edit" };
 const RUN_VERB: Verb = { done: "Ran", doing: "Running", pending: "Run" };
+const READ_VERB: Verb = { done: "Read", doing: "Reading", pending: "Read" };
+const SEARCH_VERB: Verb = {
+	done: "Searched for",
+	doing: "Searching for",
+	pending: "Search for",
+};
 const WEB_SEARCH_VERB: Verb = {
 	done: "Searched the web for",
 	doing: "Searching the web for",
 	pending: "Search the web for",
 };
 const USE_VERB: Verb = { done: "Used", doing: "Using", pending: "Use" };
-
-const VERBS: Record<string, { icon: ToolLine["icon"]; verb: Verb }> = {
-	Bash: { icon: "terminal", verb: RUN_VERB },
-	commandExecution: { icon: "terminal", verb: RUN_VERB },
-	Read: { icon: "file", verb: { done: "Read", doing: "Reading", pending: "Read" } },
-	imageView: {
-		icon: "file-image",
-		verb: { done: "Viewed", doing: "Viewing", pending: "View" },
-	},
-	Edit: { icon: "file-code", verb: EDIT_VERB },
-	MultiEdit: { icon: "file-code", verb: EDIT_VERB },
-	NotebookEdit: { icon: "file-code", verb: EDIT_VERB },
-	Write: {
-		icon: "file-code",
-		verb: { done: "Wrote", doing: "Writing", pending: "Write" },
-	},
-	Grep: {
-		icon: "search",
-		verb: { done: "Searched for", doing: "Searching for", pending: "Search for" },
-	},
-	Glob: { icon: "list", verb: { done: "Listed", doing: "Listing", pending: "List" } },
-	WebFetch: {
-		icon: "globe",
-		verb: { done: "Fetched", doing: "Fetching", pending: "Fetch" },
-	},
-	WebSearch: { icon: "globe", verb: WEB_SEARCH_VERB },
-	webSearch: { icon: "globe", verb: WEB_SEARCH_VERB },
-	dynamicToolCall: { icon: "box", verb: USE_VERB },
-	Skill: {
-		icon: "box",
-		verb: { done: "Used skill", doing: "Using skill", pending: "Use skill" },
-	},
-	plan: {
-		icon: "clipboard-list",
-		verb: {
-			done: "Proposed a plan",
-			doing: "Proposing a plan",
-			pending: "Propose a plan",
-		},
-	},
-	planSteps: {
-		icon: "clipboard-list",
-		verb: {
-			done: "Updated the plan",
-			doing: "Updating the plan",
-			pending: "Update the plan",
-		},
-	},
-};
 
 const FILE_CHANGE_VERBS: Record<FileChangeKind, Verb> = {
 	add: { done: "Created", doing: "Creating", pending: "Create" },
@@ -577,7 +456,7 @@ function commandActionLine(action: unknown): Partial<ToolLine> | null {
 			if (!path) return null;
 			return {
 				icon: "file",
-				verb: { done: "Read", doing: "Reading", pending: "Read" },
+				verb: READ_VERB,
 				target: baseName(path),
 				literal: true,
 				path: baseName(path) === path ? null : path,
@@ -600,7 +479,7 @@ function commandActionLine(action: unknown): Partial<ToolLine> | null {
 			if (!query) return null;
 			return {
 				icon: "search",
-				verb: { done: "Searched for", doing: "Searching for", pending: "Search for" },
+				verb: SEARCH_VERB,
 				target: path ? `${query} in ${path}` : query,
 				literal: true,
 			};
@@ -645,12 +524,154 @@ function fileChangeLine(files: FileChangeView[]): Partial<ToolLine> {
 	};
 }
 
+/** What this file knows of one tool, by the name Claude or Codex gives it. */
+interface ToolRule {
+	/** The summary and detail; null when the input lacks what they need. */
+	view: (input: Record<string, unknown>, path: string | null) => ToolView | null;
+	/** The row's icon and verb; absent where the row works them out from the input. */
+	line?: { icon: ToolLine["icon"]; verb: Verb };
+	/** What the row says instead, read from the input. */
+	refine?: (input: Record<string, unknown>, view: ToolView) => Partial<ToolLine> | null;
+	/** A Codex item type as a student reads it, in the list of tools a run used. */
+	label?: string;
+	/** The input names a file, and the row shows only its last part. */
+	file?: true;
+}
+
+const pathView = (_input: Record<string, unknown>, path: string | null) =>
+	path ? literalView(path) : null;
+
+function queryView(input: Record<string, unknown>): ToolView | null {
+	const query = text(input, "query");
+	return query ? { summary: query, literal: false, detail: null } : null;
+}
+
+const TOOLS: Record<string, ToolRule> = {
+	Bash: { view: commandView, line: { icon: "terminal", verb: RUN_VERB } },
+	commandExecution: {
+		view: commandView,
+		line: { icon: "terminal", verb: RUN_VERB },
+		refine: commandExecutionLine,
+		label: "Bash",
+	},
+	fileChange: {
+		view: fileChangeView,
+		refine: (_input, view) =>
+			view.detail?.kind === "files" ? fileChangeLine(view.detail.files) : null,
+		label: "File change",
+	},
+	imageView: {
+		view: pathView,
+		line: {
+			icon: "file-image",
+			verb: { done: "Viewed", doing: "Viewing", pending: "View" },
+		},
+		label: "Image",
+		file: true,
+	},
+	dynamicToolCall: {
+		view: (input) => {
+			const tool = text(input, "tool");
+			return tool
+				? { summary: tool, literal: false, detail: argumentsDetail(input.arguments) }
+				: null;
+		},
+		line: { icon: "box", verb: USE_VERB },
+		label: "Tool",
+	},
+	Skill: {
+		view: (input) => {
+			const skill = text(input, "skill");
+			return skill ? { summary: skill, literal: false, detail: null } : null;
+		},
+		line: {
+			icon: "box",
+			verb: { done: "Used skill", doing: "Using skill", pending: "Use skill" },
+		},
+	},
+	plan: {
+		view: planCardView,
+		line: {
+			icon: "clipboard-list",
+			verb: {
+				done: "Proposed a plan",
+				doing: "Proposing a plan",
+				pending: "Propose a plan",
+			},
+		},
+		label: "Plan",
+	},
+	planSteps: {
+		view: planStepsView,
+		line: {
+			icon: "clipboard-list",
+			verb: {
+				done: "Updated the plan",
+				doing: "Updating the plan",
+				pending: "Update the plan",
+			},
+		},
+		label: "Plan steps",
+	},
+	collabAgentToolCall: { view: collabView, refine: collabLine, label: "Subagent" },
+	Read: { view: pathView, line: { icon: "file", verb: READ_VERB }, file: true },
+	NotebookEdit: {
+		view: pathView,
+		line: { icon: "file-code", verb: EDIT_VERB },
+		file: true,
+	},
+	Edit: { view: editView, line: { icon: "file-code", verb: EDIT_VERB }, file: true },
+	MultiEdit: {
+		view: editView,
+		line: { icon: "file-code", verb: EDIT_VERB },
+		file: true,
+	},
+	Write: {
+		view: writeView,
+		line: {
+			icon: "file-code",
+			verb: { done: "Wrote", doing: "Writing", pending: "Write" },
+		},
+		file: true,
+	},
+	Grep: {
+		view: (input) =>
+			patternView(text(input, "pattern"), text(input, "path") ?? text(input, "glob")),
+		line: { icon: "search", verb: SEARCH_VERB },
+	},
+	Glob: {
+		view: (input) => patternView(text(input, "pattern"), text(input, "path")),
+		line: { icon: "list", verb: { done: "Listed", doing: "Listing", pending: "List" } },
+	},
+	WebFetch: {
+		view: (input) => {
+			const url = text(input, "url");
+			return url ? literalView(url) : null;
+		},
+		line: {
+			icon: "globe",
+			verb: { done: "Fetched", doing: "Fetching", pending: "Fetch" },
+		},
+	},
+	WebSearch: { view: queryView, line: { icon: "globe", verb: WEB_SEARCH_VERB } },
+	webSearch: {
+		view: queryView,
+		line: { icon: "globe", verb: WEB_SEARCH_VERB },
+		label: "Web search",
+	},
+};
+
+/** A tool name is data from the agent, so only the table's own keys count. */
+function ruleOf(name: string): ToolRule | undefined {
+	return Object.hasOwn(TOOLS, name) ? TOOLS[name] : undefined;
+}
+
 export function toolLine(name: string, input: unknown, title: string): ToolLine {
 	const view = knownView(name, input);
-	const known = VERBS[name];
+	const rule = ruleOf(name);
 	const mcp = mcpCall(name, input);
 	const line: ToolLine = {
-		icon: mcp ? "layers" : (known?.icon ?? "box"),
+		icon: mcp ? "layers" : (rule?.line?.icon ?? "box"),
 		verb: null,
 		target: view?.summary ?? title,
 		literal: view?.literal ?? false,
@@ -664,20 +685,15 @@ export function toolLine(name: string, input: unknown, title: string): ToolLine 
 		line.verb = USE_VERB;
 		return line;
 	}
-	if (name === "fileChange" && view.detail?.kind === "files") {
-		return { ...line, ...fileChangeLine(view.detail.files) };
-	}
-	if (name === "collabAgentToolCall") {
-		return { ...line, ...collabLine(input, view) };
-	}
-	if (!known) return line;
-	line.verb = known.verb;
+	if (!rule) return line;
 	const detail = view.detail;
-	if (detail?.kind === "command" && !detail.command.includes("\n")) line.detail = null;
-	if (name === "commandExecution") {
-		Object.assign(line, commandExecutionLine(input, view));
+	if (rule.line) {
+		line.verb = rule.line.verb;
+		if (detail?.kind === "command" && !detail.command.includes("\n"))
+			line.detail = null;
 	}
-	const path = FILE_TOOLS.has(name) ? filePath(name, input) : null;
+	Object.assign(line, rule.refine?.(input, view));
+	const path = rule.file ? filePath(name, input) : null;
 	if (path) {
 		line.target = baseName(path);
 		line.path = line.target === path ? null : path;

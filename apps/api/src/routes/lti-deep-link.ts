@@ -1,4 +1,4 @@
-import { resolveIdentity, signDeepLinkingResponse } from "@portikus/auth";
+import { courseIssuer, resolveIdentity, signDeepLinkingResponse } from "@portikus/auth";
 import { type Database, recordAudit } from "@portikus/db";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import type { Kysely } from "kysely";
@@ -14,18 +14,13 @@ import {
 	takeDeepLinkRequest,
 	templateChoice,
 } from "../lti/deep-link.js";
+import { ltiCsp } from "../lti/page.js";
 import { parseStarterChoice, starterCustomParameters } from "../lti/starter.js";
 import { requestMetadata } from "../sessions/start-session.js";
 
 /** The CSP of a picker or return page; a form may post only to `formAction`. */
 function cspFor(formAction: string): string {
-	return [
-		"default-src 'none'",
-		"style-src 'unsafe-inline'",
-		`form-action ${formAction}`,
-		"base-uri 'none'",
-		"frame-ancestors 'none'",
-	].join("; ");
+	return ltiCsp({ formAction, frameAncestors: "'none'" });
 }
 
 /**
@@ -39,7 +34,7 @@ async function deepLinkActor(
 	subject: string | null,
 ): Promise<string> {
 	if (!subject) return "unknown";
-	const account = await resolveIdentity(db, `lti:${platformIssuer}`, subject);
+	const account = await resolveIdentity(db, courseIssuer(platformIssuer), subject);
 	return account ? `user:${account.userId}` : `subject:${subject}`;
 }
 

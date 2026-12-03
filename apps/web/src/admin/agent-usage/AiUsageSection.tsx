@@ -46,10 +46,7 @@ export function AiUsageSection({ days }: { days: AgentUsageWindow }) {
 			{data ? (
 				<>
 					<div className="grid max-w-[36rem] gap-1">
-						<span
-							id="ai-usage-month-label"
-							className="pk-label text-[14px] font-medium"
-						>
+						<span id="ai-usage-month-label" className="pk-label text-md font-medium">
 							Used this month
 						</span>
 						<Meter
@@ -112,7 +109,7 @@ export function AiUsageSection({ days }: { days: AgentUsageWindow }) {
 													{row.displayName}
 												</th>
 												<td className="pk-usage-agent">{PURPOSE_NAME[row.purpose]}</td>
-												<td className="break-all" data-label="Model">
+												<td className="pk-usage-model break-all" data-label="Model">
 													{row.model}
 												</td>
 												<td className="pk-num" data-label="Input">

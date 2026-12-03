@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
-import { expectNoViolations, loginAs } from "./helpers";
+import { expectNoViolations, gotoAdmin, loginAs, openAdmin } from "./helpers";
 
 /**
  * axe on Settings, API keys and the admin API keys tab, in dark and light
@@ -14,9 +14,7 @@ for (const colorScheme of ["dark", "light"] as const) {
 		page,
 	}) => {
 		await page.emulateMedia({ colorScheme });
-		await loginAs(page, "carol");
-		await page.goto("/admin");
-		await expect(page.getByTestId("admin-accounts")).toBeVisible({ timeout: 15_000 });
+		await openAdmin(page);
 		await page.getByTestId("me").click();
 		await page.getByRole("menuitem", { name: "Settings" }).click();
 		const dialog = page.getByTestId("dialog-editor-settings");
@@ -66,8 +64,7 @@ for (const colorScheme of ["dark", "light"] as const) {
 		await page.emulateMedia({ colorScheme });
 		await loginAs(page, "carol");
 		// A key of Carol's own, so the table has a row with its actions.
-		await page.goto("/admin");
-		await expect(page.getByTestId("admin-accounts")).toBeVisible({ timeout: 15_000 });
+		await gotoAdmin(page);
 		await page.evaluate(
 			(name) =>
 				fetch("/me/api-keys", {

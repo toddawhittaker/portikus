@@ -1,5 +1,5 @@
 import type { Database } from "@portikus/db";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
 import type { Kysely } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import {
@@ -69,7 +69,6 @@ describe("login state store", () => {
 	};
 
 	beforeAll(async () => {
-		if (!hasTestDb()) return;
 		t = await createTestDb();
 		db = t.db;
 	});
@@ -79,10 +78,10 @@ describe("login state store", () => {
 	});
 
 	beforeEach(async () => {
-		if (hasTestDb()) await db.deleteFrom("lti_login_states").execute();
+		await t.truncate();
 	});
 
-	test.skipIf(!hasTestDb())("stores the hash, not the state", async () => {
+	dbTest("stores the hash, not the state", async () => {
 		await saveLoginState(db, input, now);
 		const rows = await db.selectFrom("lti_login_states").selectAll().execute();
 		expect(rows).toEqual([
@@ -96,7 +95,7 @@ describe("login state store", () => {
 		]);
 	});
 
-	test.skipIf(!hasTestDb())("a state is consumed once", async () => {
+	dbTest("a state is consumed once", async () => {
 		await saveLoginState(db, input, now);
 		expect(await consumeLoginState(db, "state-1", now)).toEqual({
 			nonce: "nonce-1",
@@ -106,7 +105,7 @@ describe("login state store", () => {
 		expect(await consumeLoginState(db, "state-1", now)).toBeNull();
 	});
 
-	test.skipIf(!hasTestDb())("two concurrent launches: only one wins", async () => {
+	dbTest("two concurrent launches: only one wins", async () => {
 		await saveLoginState(db, input, now);
 		const results = await Promise.all([
 			consumeLoginState(db, "state-1", now),
@@ -115,14 +114,14 @@ describe("login state store", () => {
 		expect(results.filter((r) => r !== null)).toHaveLength(1);
 	});
 
-	test.skipIf(!hasTestDb())("an unknown or expired state is null", async () => {
+	dbTest("an unknown or expired state is null", async () => {
 		await saveLoginState(db, input, now);
 		expect(await consumeLoginState(db, "other", now)).toBeNull();
 		const later = new Date(now.getTime() + 600_000);
 		expect(await consumeLoginState(db, "state-1", later)).toBeNull();
 	});
 
-	test.skipIf(!hasTestDb())("saving clears expired rows", async () => {
+	dbTest("saving clears expired rows", async () => {
 		await saveLoginState(db, input, now);
 		const later = new Date(now.getTime() + 600_000);
 		await saveLoginState(db, { ...input, state: "state-2" }, later);

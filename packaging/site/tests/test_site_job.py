@@ -19,6 +19,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import stat
 import sys
 import tempfile
@@ -26,6 +27,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.dont_write_bytecode = True
 # The unit runs the job under UMask=0077; test under it too so no mode leans on the umask.
@@ -64,6 +66,21 @@ SECRET = "fake-new-client-secret-0123456789"
 STORED = "fake-stored-client-secret-0123456789"
 FIXTURE = json.loads((HERE / "fixtures/values.json").read_text())["fields"]
 START = 1_790_000_000.0
+
+
+def _too_slow(_signum, _frame):
+    raise AssertionError("the job did not finish")
+
+
+def _unlink_refused(prefix):
+    """os.unlink that fails for names starting with prefix, as on a request the job cannot remove."""
+    real = os.unlink
+
+    def unlink(path, *args, **kwargs):
+        if os.path.basename(str(path)).startswith(prefix):
+            raise PermissionError(1, "Operation not permitted", path)
+        return real(path, *args, **kwargs)
+    return mock.patch.object(os, "unlink", unlink)
 
 
 class FakeRun:
@@ -385,6 +402,75 @@ class Requests(Host):
     def test_status_matches_the_contract_shape(self):
         status = self.play("proxy-hosts", hosts=[])
         self.assertEqual(set(status), {"id", "kind", "state", "code", "startedAt", "finishedAt", "trialEndsAt"})
+
+
+class RequestAcceptance(Host):
+    """Only a regular file the API user owns, with one link, is read; every request name is removed."""
+
+    def setUp(self):
+        super().setUp()
+        self.name = os.path.join(self.path(site_common.JOBS_DIR), f"request-{JOB}.json")
+        self.doc = json.dumps({"version": 1, "id": JOB, "kind": "proxy-hosts",
+                               "requestedAt": "2026-10-10T12:00:00.000Z", "hosts": ["api.example.com"]})
+        signal.signal(signal.SIGALRM, _too_slow)
+        signal.alarm(10)
+        self.addCleanup(signal.alarm, 0)
+
+    def assert_refused_and_removed(self):
+        self.assertFalse(os.path.lexists(self.name))
+        # With no kind it can trust, the job tells only the journal.
+        self.assertIn(f"refused request {JOB}: invalid_request", self.journal.getvalue())
+        self.assertFalse(Path(self.path(site_common.JOBS_DIR), "status", f"{JOB}.json").exists())
+        self.assertFalse(os.path.exists(self.path(site_common.PROXY_HOSTS_FILE)))
+
+    def test_a_request_another_user_owns_is_refused_and_removed(self):
+        self.request("proxy-hosts", raw=self.doc)
+        self.runner.api_uid = lambda: os.geteuid() + 1
+        self.run_pending()
+        self.assert_refused_and_removed()
+
+    def test_a_hard_link_is_refused_and_removed(self):
+        target = Path(self.root, "target.json")
+        target.write_text(self.doc)
+        os.link(target, self.name)
+        self.run_pending()
+        self.assert_refused_and_removed()
+        self.assertEqual(target.read_text(), self.doc)
+
+    def test_a_symlink_is_refused_and_removed(self):
+        target = Path(self.root, "target.json")
+        target.write_text(self.doc)
+        os.symlink(target, self.name)
+        self.run_pending()
+        self.assert_refused_and_removed()
+        self.assertEqual(target.read_text(), self.doc)
+
+    def test_a_directory_with_a_request_name_is_removed(self):
+        os.mkdir(self.name)
+        Path(self.name, "inside").write_text(self.doc)
+        self.run_pending()
+        self.assert_refused_and_removed()
+
+    def test_a_fifo_is_removed_without_hanging(self):
+        os.mkfifo(self.name, 0o600)
+        self.run_pending()
+        self.assert_refused_and_removed()
+
+    def test_one_byte_over_the_limit_is_refused(self):
+        self.request("proxy-hosts", raw=self.doc + " " * (sj.MAX_REQUEST_BYTES + 1 - len(self.doc)))
+        self.run_pending()
+        self.assert_refused_and_removed()
+
+    def test_a_duplicate_key_is_refused(self):
+        self.request("proxy-hosts", raw=self.doc.replace('{"version"', '{"kind": "x", "version"', 1))
+        self.run_pending()
+        self.assert_refused_and_removed()
+
+    def test_a_request_that_cannot_be_removed_is_taken_once(self):
+        self.request("proxy-hosts", raw=self.doc)
+        with _unlink_refused("request-"):
+            self.run_pending()
+        self.assertEqual(self.status()["state"], "done")
 
 
 class ProxyHosts(Host):

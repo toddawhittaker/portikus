@@ -4,7 +4,8 @@ import {
 	createStudent,
 	DEX_ACCOUNT_ISSUER,
 	expectNoViolations,
-	loginAs,
+	openAdmin,
+	openDetail,
 	query,
 	WEB_ORIGIN,
 } from "./helpers";
@@ -13,23 +14,6 @@ import {
  * Make instructor and Remove instructor in the Users view (SPEC.md §5.2).
  * Every test acts on accounts of its own.
  */
-
-async function openUsers(page: Page): Promise<void> {
-	await loginAs(page, "carol");
-	await page.goto("/admin");
-	await expect(page.getByTestId("admin-accounts")).toBeVisible({ timeout: 15_000 });
-}
-
-async function openDetail(page: Page, name: string) {
-	await page.getByTestId("admin-filter-text").fill(name);
-	await page.getByRole("button", { name: `Show details for ${name}` }).click();
-	const panel = page.getByRole("region", { name });
-	// The account's actions sit on the inspector's Account tab.
-	const account = panel.getByRole("tab", { name: "Account" });
-	await account.click();
-	await expect(account).toHaveAttribute("aria-selected", "true");
-	return panel;
-}
 
 /** A signed-in student in a browser context of its own, with a readable name. */
 async function signedInStudent(browser: Browser, name: string) {
@@ -57,8 +41,8 @@ test("make instructor takes effect on the next request, and remove instructor un
 	try {
 		expect(await roleOf(studentPage)).toBe("student");
 
-		await openUsers(page);
-		const panel = await openDetail(page, name);
+		await openAdmin(page);
+		const panel = await openDetail(page, name, { tab: "Account" });
 		const make = panel.getByRole("button", { name: `Make instructor: ${name}` });
 		await make.click();
 		const dialog = page.getByRole("alertdialog", {
@@ -116,8 +100,8 @@ test("a course account cannot be made an instructor, in the page or by the route
 		["lti:https://lms-e2e.example.edu", `e2e-${crypto.randomUUID()}`, name],
 	);
 	const id = row?.id ?? "";
-	await openUsers(page);
-	const panel = await openDetail(page, name);
+	await openAdmin(page);
+	const panel = await openDetail(page, name, { tab: "Account" });
 	const make = panel.getByRole("button", { name: `Make instructor: ${name}` });
 	await expect(make).toHaveAttribute("aria-disabled", "true");
 	await expect(panel.getByText("Only SSO accounts can be instructors.")).toBeVisible();
@@ -144,8 +128,8 @@ test("a granted administrator must be demoted before being made an instructor", 
 		 values ($1, $2, null, $3, 'administrator', 'student', 'administrator')`,
 		[DEX_ACCOUNT_ISSUER, `e2e-${crypto.randomUUID()}`, name],
 	);
-	await openUsers(page);
-	const panel = await openDetail(page, name);
+	await openAdmin(page);
+	const panel = await openDetail(page, name, { tab: "Account" });
 	const make = panel.getByRole("button", { name: `Make instructor: ${name}` });
 	await expect(make).toHaveAttribute("aria-disabled", "true");
 	await expect(

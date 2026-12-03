@@ -14,9 +14,9 @@ import re
 import subprocess
 import time
 
+from portikus_rootjob import read_at, remove_at, write_at
 from site_common import (
-    MAX_FILE_BYTES, JobFailed, RunnerBase, iso_seconds, journal, make_dir, now_iso, open_dir, read_at, read_file,
-    remove_at, write_at,
+    MAX_FILE_BYTES, JobFailed, RunnerBase, iso_seconds, journal, make_dir, now_iso, open_dir, read_file,
 )
 from site_settings import SETUP_TIMEOUT
 from site_values import UUID_RE, Refused, identity

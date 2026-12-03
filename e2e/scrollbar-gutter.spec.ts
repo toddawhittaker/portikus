@@ -3,6 +3,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
 	createLocalPasswordAdmin,
 	expectNoViolations,
+	gotoAdmin,
 	loginAs,
 	routeApi,
 } from "./helpers";
@@ -121,8 +122,7 @@ test("Settings sections keep the same pane width whether or not they scroll", as
 		displayName: "Gutter Local",
 		mustChange: false,
 	});
-	await page.goto("/admin");
-	await expect(page.getByTestId("admin-accounts")).toBeVisible({ timeout: 15_000 });
+	await gotoAdmin(page);
 	const dialog = await openSettings(page);
 
 	const frames = [];

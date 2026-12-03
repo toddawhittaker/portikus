@@ -214,7 +214,7 @@ export function HealthView({
 						id="counts"
 						title="Failures, last 24 hours"
 						aside={
-							<span className="pk-num text-[13px] text-ink-muted">
+							<span className="pk-num text-sm text-ink-muted">
 								{failures === 1 ? "1 failure" : `${failures} failures`}
 							</span>
 						}
@@ -264,7 +264,7 @@ export function HealthView({
 						id="states"
 						title="Workspaces by state"
 						aside={
-							<span className="pk-num text-[13px] text-ink-muted">{total} in all</span>
+							<span className="pk-num text-sm text-ink-muted">{total} in all</span>
 						}
 					>
 						<StateBar rows={states} total={total} />
@@ -351,7 +351,7 @@ export function HealthView({
 								<dd className="min-w-0 break-words" data-testid="health-image">
 									{host.image.serial ?? "No version"}
 									{host.image.fingerprint ? (
-										<span className="pk-muted font-mono text-[12px]">
+										<span className="pk-muted font-mono text-xs">
 											{" "}
 											({host.image.fingerprint.slice(0, 12)})
 										</span>

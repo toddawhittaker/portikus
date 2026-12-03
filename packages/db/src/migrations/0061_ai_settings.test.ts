@@ -1,16 +1,12 @@
 import type { Kysely } from "kysely";
 import { sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { createTestDb, hasTestDb, insertTestUser, type TestDb } from "../testing.js";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { createTestDb, dbDescribe, insertTestUser, type TestDb } from "../testing.js";
 import { down as stepDown, up as stepUp } from "./0061_ai_settings.js";
 
 /** The built-in AI is one row, off by default, with the default limits (SPEC.md section 20.4). */
 
-if (!hasTestDb()) {
-	console.log("TEST_DATABASE_URL is not set — skipping migration 0061 tests.");
-}
-
-describe.skipIf(!hasTestDb())("migration 0061_ai_settings", () => {
+dbDescribe("migration 0061_ai_settings", () => {
 	let t: TestDb;
 	const up = () => stepUp(t.db as unknown as Kysely<unknown>);
 	const down = () => stepDown(t.db as unknown as Kysely<unknown>);
@@ -22,14 +18,13 @@ describe.skipIf(!hasTestDb())("migration 0061_ai_settings", () => {
 		await t?.close();
 	});
 	beforeEach(async () => {
-		// The settings row is not a per-test fixture: put it back as the migration left it.
-		await sql`update ai_settings set enabled = false, provider_kind = null, base_url = null,
-			model = null, key_sealed = null, key_hint = null, notice_version = null,
-			notice_accepted_by = null, notice_accepted_at = null`.execute(t.db);
 		await t.truncate();
 	});
 
 	test("the migration inserts one row that is off, empty and has the default limits", async () => {
+		// Truncate puts its own row back, so run the migration again to read the row it writes.
+		await down();
+		await up();
 		const rows = await t.db.selectFrom("ai_settings").selectAll().execute();
 		expect(rows).toHaveLength(1);
 		const row = rows[0];

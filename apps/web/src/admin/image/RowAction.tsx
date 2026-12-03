@@ -47,7 +47,7 @@ export function RowAction({
 				{label}
 			</Button>
 			{reason ? (
-				<span id={noteId} className="pk-muted text-[12px]">
+				<span id={noteId} className="pk-muted text-xs">
 					{reason}
 				</span>
 			) : null}

@@ -28,9 +28,8 @@ portikus-workspace-limits.service'
 SETUP_ALERT_DROPINS='caddy.service.d/20-portikus-alert.conf
 postgresql@.service.d/20-portikus-alert.conf'
 # Drop-ins on other packages' units that still work without Portikus:
-# deleted on purge.  20-portikus-dns.conf is only on hosts older releases set up.
+# deleted on purge.
 SETUP_DROPINS='caddy.service.d/10-portikus-oom.conf
-caddy.service.d/20-portikus-dns.conf
 postgresql@.service.d/10-portikus-oom.conf
 system-postgresql.slice.d/10-portikus.conf
 squid.service.d/10-portikus.conf

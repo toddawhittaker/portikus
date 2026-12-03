@@ -35,14 +35,12 @@ Usage:
 import argparse
 import contextlib
 import datetime
-import fcntl
 import hashlib
 import json
 import os
 import re
 import secrets
 import shutil
-import stat
 import subprocess
 import sys
 import tarfile
@@ -50,11 +48,16 @@ import tempfile
 import time
 import uuid
 
-# Its sibling module, found the same way when tests or the workflow load this file by path.
+# Its sibling module, found the same way when tests or the workflow load this file by path. The shared
+# queue module sits beside the installed job, and in packaging/rootjob in the repository.
 # No __pycache__ beside a packaged, root-run script.
 sys.dont_write_bytecode = True
-sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+_HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, _HERE)
+sys.path.append(os.path.join(os.path.dirname(_HERE), "rootjob"))
 import coding_agents  # noqa: E402
+from portikus_rootjob import (  # noqa: E402
+    UUID_RE, api_uid, drop_old_jobs, interrupted_jobs, locked, no_duplicates, run_one_at_a_time, take)
 
 JOBS_DIR = "/var/lib/portikus/image-jobs"
 IMAGES_DIR = "/var/lib/portikus/images"
@@ -80,9 +83,7 @@ VERSION_FETCH_MAX_TIME = 60
 # [0-9] and re.ASCII, because \d also matches other scripts' digits.
 VERSION_RE = re.compile(r"[0-9]{4}\.[0-9]{2}\.[0-9]+(-local\.[0-9]{12})?", re.ASCII)
 PUBLISHED_RE = re.compile(r"[0-9]{4}\.[0-9]{2}\.[0-9]+", re.ASCII)
-UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.ASCII)
 DATETIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z", re.ASCII)
-REQUEST_NAME_RE = re.compile(r"request-(.*)\.json", re.ASCII | re.DOTALL)
 FINGERPRINT_RE = re.compile(r"[0-9a-f]{12,64}", re.ASCII)
 # A Debian version as dpkg prints it, capped to what published.json allows.
 DEB_VERSION_RE = re.compile(r"[0-9][A-Za-z0-9.+~:-]{0,99}", re.ASCII)
@@ -137,20 +138,11 @@ def version_key(version):
 
 # ---- Validation ----
 
-def _no_duplicates(pairs):
-    out = {}
-    for key, value in pairs:
-        if key in out:
-            raise ValueError("duplicate key")
-        out[key] = value
-    return out
-
-
-# jscpd:ignore-start -- each job is a standalone root script, so this stays a copy.
+# jscpd:ignore-start -- the envelope checks match, but each job has its own requesters and kinds.
 def validate_request(raw, file_id):
     """Return the request's `request` object, or raise Refused. Trusts nothing beyond the enums."""
     try:
-        doc = json.loads(raw.decode("utf-8"), object_pairs_hook=_no_duplicates)
+        doc = json.loads(raw.decode("utf-8"), object_pairs_hook=no_duplicates)
     except (UnicodeDecodeError, ValueError):
         raise Refused("the request is not valid JSON")
     if not isinstance(doc, dict) or set(doc) != {"id", "requestedAt", "requestedBy", "request"}:
@@ -484,7 +476,10 @@ def health_passed(images_dir, version):
 CLAUDE_LOGIN_CHECK = (
     'd=$(mktemp -d); printf "#!/bin/sh\\ntouch %s/opened\\n" "$d" > "$d/o"; chmod +x "$d/o"; '
     'BROWSER="$d/o" CLAUDE_CONFIG_DIR="$d" timeout 15 claude auth login < /dev/null > "$d/out" 2>&1; '
-    'if [ ! -e "$d/opened" ] && grep -q oauth%2Fcode%2Fcallback "$d/out"; then echo paste-code; '
+    # Older releases print the full URL with the paste-code redirect, newer ones a short claude.ai
+    # authorize link whose details stay on the server; a localhost callback is never the paste-code flow.
+    'if [ ! -e "$d/opened" ] && grep -Eq "oauth%2Fcode%2Fcallback|https://claude\\.ai/oauth/authorize\\?z-" "$d/out" '
+    '&& ! grep -Eq "localhost(:|%3A)" "$d/out"; then echo paste-code; '
     'else echo "claude opened a browser or printed no paste-code URL"; fi; rm -rf "$d"'
 )
 
@@ -1247,36 +1242,12 @@ class Runner:
 
     # -- the queue --
 
-    def pending(self, jobs_fd):
-        names = []
-        for name in os.listdir(jobs_fd):
-            if REQUEST_NAME_RE.fullmatch(name):
-                try:
-                    st = os.stat(name, dir_fd=jobs_fd, follow_symlinks=False)
-                except FileNotFoundError:
-                    continue
-                # A directory by that name cannot be removed by unlink; leave it alone.
-                if stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode):
-                    names.append((st.st_mtime_ns, name))
-        return sorted(names)
+    def api_uid(self):
+        return api_uid()
 
     def take(self, jobs_fd, name, gid, refuse_reason=None):
         """Take one request file. Returns (job, doc) to run, or None when refused or dropped."""
-        file_id = REQUEST_NAME_RE.fullmatch(name).group(1)
-        raw = None
-        try:
-            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=jobs_fd)
-            try:
-                if stat.S_ISREG(os.fstat(fd).st_mode):
-                    raw = os.read(fd, MAX_REQUEST_BYTES + 1)
-            finally:
-                os.close(fd)
-        except OSError:
-            pass
-        try:
-            os.unlink(name, dir_fd=jobs_fd)
-        except OSError:
-            pass
+        file_id, raw = take(jobs_fd, name, MAX_REQUEST_BYTES, self.api_uid())
         if not UUID_RE.fullmatch(file_id):
             journal("dropped a request file whose name is not a job id")
             return None
@@ -1338,66 +1309,26 @@ class Runner:
             job.close()
         return "failed"
 
-    # jscpd:ignore-start -- each job is a standalone root script, so this stays a copy.
     def recover(self, jobs_fd, gid):
         """Mark a job that was running when the host or the unit stopped as failed, and drop old jobs."""
-        self.drop_old_jobs(jobs_fd)
-        for name in os.listdir(jobs_fd):
-            if not UUID_RE.fullmatch(name):
-                continue
-            try:
-                dir_fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=jobs_fd)
-            except OSError:
-                continue
-            try:
-                if os.fstat(dir_fd).st_uid != os.geteuid():
-                    continue
-                try:
-                    fd = os.open("status.json", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dir_fd)
-                    with os.fdopen(fd, encoding="utf-8") as f:
-                        status = json.load(f)
-                except (OSError, ValueError):
-                    continue
-                if not isinstance(status, dict) or status.get("state") != "running":
-                    continue
-                status.update(state="failed", step="Failed", finishedAt=now_iso(),
-                              message="The job stopped before it finished (the host restarted or the job was stopped).")
-                write_json_at(dir_fd, "status.json", status, 0o640, gid)
-                journal(f"marked interrupted job {name} as failed")
-            finally:
-                os.close(dir_fd)
+        drop_old_jobs(jobs_fd, self.jobs_dir, KEEP_JOBS)
+        for name, dir_fd, status in interrupted_jobs(jobs_fd):
+            status.update(state="failed", step="Failed", finishedAt=now_iso(),
+                          message="The job stopped before it finished (the host restarted or the job was stopped).")
+            write_json_at(dir_fd, "status.json", status, 0o640, gid)
+            journal(f"marked interrupted job {name} as failed")
         for name in os.listdir(self.images_dir):
             if name.startswith((".work-", ".manifest-", ".agents-check-")):
                 safe_rmtree(os.path.join(self.images_dir, name))
         coding_agents.remove_staging(self.agents_dir)
-    # jscpd:ignore-end
-
-    # jscpd:ignore-start -- each job is a standalone root script, so this stays a copy.
-    def drop_old_jobs(self, jobs_fd):
-        """Keep the newest KEEP_JOBS job directories, by when each last changed."""
-        jobs = []
-        for name in os.listdir(jobs_fd):
-            if not UUID_RE.fullmatch(name):
-                continue
-            try:
-                st = os.stat(name, dir_fd=jobs_fd, follow_symlinks=False)
-            except FileNotFoundError:
-                continue
-            if stat.S_ISDIR(st.st_mode) and st.st_uid == os.geteuid():
-                jobs.append((st.st_mtime_ns, name))
-        for _, name in sorted(jobs, reverse=True)[KEEP_JOBS:]:
-            shutil.rmtree(os.path.join(self.jobs_dir, name), ignore_errors=True)
-    # jscpd:ignore-end
 
     def run_pending(self, lock_path=LOCK_FILE):
-        lock_fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+        lock_fd = locked(lock_path, blocking=False)
+        if lock_fd is None:
+            # The job holding the lock refuses or runs whatever waits when it finishes.
+            journal("another image job is running")
+            return 0
         try:
-            try:
-                fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                # The job holding the lock refuses or runs whatever waits when it finishes.
-                journal("another image job is running")
-                return 0
             jobs_fd = os.open(self.jobs_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
             try:
                 gid = os.fstat(jobs_fd).st_gid
@@ -1406,31 +1337,24 @@ class Runner:
                 # lacks one, the run lists the aliases and queries Incus once per stored image.
                 if self.unmeasured():
                     self.record_sizes()
-                last_finish = 0
-                # A name is taken once, so a file that cannot be removed cannot loop.
-                taken_names = set()
-                while True:
-                    pending = [(mtime, n) for mtime, n in self.pending(jobs_fd) if n not in taken_names]
-                    if not pending:
-                        return 0
-                    # Anything written before the last job finished arrived while one ran.
-                    late = [n for mtime, n in pending if mtime < last_finish]
-                    for name in late:
-                        taken_names.add(name)
-                        self.take(jobs_fd, name, gid, refuse_reason="another image job was waiting or running")
-                    fresh = [n for mtime, n in pending if mtime >= last_finish]
-                    if not fresh:
-                        continue
-                    # The next pass refuses the rest, which waited while this one ran.
-                    taken_names.add(fresh[0])
-                    taken = self.take(jobs_fd, fresh[0], gid)
-                    if taken:
-                        self.execute(*taken)
-                        last_finish = time.time_ns()
+                self.run_requests(jobs_fd, gid)
+                return 0
             finally:
                 os.close(jobs_fd)
         finally:
             os.close(lock_fd)
+
+    def run_requests(self, jobs_fd, gid):
+        """Run the waiting requests one at a time; refuse those that waited while one ran."""
+        def refuse(name):
+            self.take(jobs_fd, name, gid, refuse_reason="another image job was waiting or running")
+
+        def run(name):
+            taken = self.take(jobs_fd, name, gid)
+            if taken:
+                self.execute(*taken)
+            return bool(taken)
+        run_one_at_a_time(jobs_fd, refuse, run)
 
     def command_line_job(self, jobs_fd, gid, request, who):
         """Run one job, listed on the admin page, from the command line. Returns its version, or None on failure."""
@@ -1482,9 +1406,8 @@ class Runner:
     @contextlib.contextmanager
     def job_lock(self, lock_path):
         """Wait for the job lock, so nothing here runs beside a job."""
-        lock_fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+        lock_fd = locked(lock_path, blocking=True)
         try:
-            fcntl.flock(lock_fd, fcntl.LOCK_EX)
             yield
         finally:
             os.close(lock_fd)

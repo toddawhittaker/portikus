@@ -13,6 +13,7 @@ import {
 	type KeptVolumesResponse,
 	PreChangeSnapshotName,
 	parseAptList,
+	QUOTA_SHRINK_MESSAGE,
 	type RebuildInstanceResponse,
 	type ReplaceHomeResponse,
 	type SeedInfo,
@@ -276,7 +277,7 @@ export class FakeWorkspaceProvider implements WorkspaceProvider, SeedBuildHost {
 			throw new IncusError("NOT_FOUND", `instance ${name} not found`);
 		}
 		if (sizes.homeGiB < inst.quota.homeGiB || sizes.dockerGiB < inst.quota.dockerGiB) {
-			throw new IncusError("BAD_REQUEST", "Storage can only be increased.");
+			throw new IncusError("BAD_REQUEST", QUOTA_SHRINK_MESSAGE);
 		}
 		inst.quota = { homeGiB: sizes.homeGiB, dockerGiB: sizes.dockerGiB };
 		return { ...inst.quota };

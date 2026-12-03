@@ -1,6 +1,6 @@
 import * as crypto from "node:crypto";
 import { expect, type Page, test } from "@playwright/test";
-import { DEX_ACCOUNT_ISSUER, loginAs, query, toast } from "./helpers";
+import { DEX_ACCOUNT_ISSUER, loginAs, openAdmin, query, toast } from "./helpers";
 
 /**
  * The admin tables (SPEC.md sections 20.1 and 25.8): sortable column
@@ -36,13 +36,6 @@ async function insertStudent(name: string, state: string | null): Promise<string
 	return row.id;
 }
 
-async function openUsers(page: Page, filter: string) {
-	await loginAs(page, "carol");
-	await page.goto("/admin");
-	await expect(page.getByTestId("admin-accounts")).toBeVisible({ timeout: 15_000 });
-	await page.getByTestId("admin-filter-text").fill(filter);
-}
-
 function names(page: Page) {
 	return page
 		.getByTestId("admin-accounts")
@@ -54,7 +47,8 @@ test("Users columns sort by mouse and by keyboard", async ({ page }) => {
 	await insertStudent(`Sort ${tag} Ann`, "running");
 	await insertStudent(`Sort ${tag} Bea`, null);
 	await insertStudent(`Sort ${tag} Cal`, "stopped");
-	await openUsers(page, `Sort ${tag}`);
+	await openAdmin(page);
+	await page.getByTestId("admin-filter-text").fill(`Sort ${tag}`);
 	const short = (list: string[]) => list.map((name) => name.split(" ").at(-1));
 	await expect(names(page)).toHaveCount(3);
 	await expect
@@ -126,7 +120,8 @@ test("the Users toolbar row says what it is for until accounts are ticked", asyn
 }) => {
 	const tag = crypto.randomUUID().slice(0, 8);
 	await insertStudent(`Hint ${tag} Ann`, null);
-	await openUsers(page, `Hint ${tag}`);
+	await openAdmin(page);
+	await page.getByTestId("admin-filter-text").fill(`Hint ${tag}`);
 	await expect(names(page)).toHaveCount(1);
 	const toolbar = page.getByTestId("admin-table-toolbar");
 	const hint = toolbar.getByTestId("bulk-hint");
@@ -150,7 +145,8 @@ test("a Users row menu opens, acts on that account, and gives focus back", async
 	const tag = crypto.randomUUID().slice(0, 8);
 	const name = `Menu ${tag} Dee`;
 	const id = await insertStudent(name, "stopped");
-	await openUsers(page, `Menu ${tag}`);
+	await openAdmin(page);
+	await page.getByTestId("admin-filter-text").fill(`Menu ${tag}`);
 	await expect(names(page)).toHaveCount(1);
 
 	// Mouse: open and close with Escape; focus goes back to the button.

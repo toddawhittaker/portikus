@@ -16,7 +16,12 @@ import {
 	serverUriOf,
 	watchLanguageServers,
 } from "./code-help-helpers";
-import { createStudent, readSeededFile, type TestStudent } from "./helpers";
+import {
+	createStudent,
+	installClockForEditor,
+	readSeededFile,
+	type TestStudent,
+} from "./helpers";
 
 /**
  * The six features of code help in the editor, through the real API relay to
@@ -150,13 +155,14 @@ test.describe("code help features", () => {
 				page,
 				context,
 			}) => {
+				await installClockForEditor(page);
 				const student = await createStudent(context);
 				const { project } = await open(page, sample, student);
 
 				await renameTo(page, "renamed");
 				await expect(editorMessage(page)).toHaveText("Renamed in 1 file.");
 				// One announcement: Monaco's own "Made 0 edits in 0 files" is not made.
-				await page.waitForTimeout(500);
+				await page.clock.runFor(500);
 				await expect(monacoAnnouncements(page)).not.toContainText("renamed");
 				await expect(monacoAnnouncements(page)).not.toContainText("Made");
 				// The scripted edit replaces the first character with the new name.

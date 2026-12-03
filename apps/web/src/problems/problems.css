@@ -6,7 +6,7 @@
 .pk-problems-summary {
 	margin: 0;
 	padding: var(--space-2);
-	font-size: 12px;
+	font-size: var(--text-xs);
 	line-height: 16px;
 	color: var(--ink-muted);
 }
@@ -30,7 +30,7 @@
 	padding: 0 var(--space-2) var(--space-1);
 	font-family: var(--font-mono);
 	font-variant-ligatures: none;
-	font-size: 12px;
+	font-size: var(--text-xs);
 	line-height: 16px;
 	font-weight: 500;
 	color: var(--ink-muted);
@@ -63,7 +63,7 @@
 	display: flex;
 	flex-wrap: wrap;
 	column-gap: var(--space-2);
-	font-size: 12px;
+	font-size: var(--text-xs);
 	line-height: 16px;
 }
 /* The word names the severity; its colour only repeats it. */

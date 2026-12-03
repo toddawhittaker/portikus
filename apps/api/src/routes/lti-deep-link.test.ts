@@ -2,14 +2,14 @@ import { createPublicKey, generateKeyPairSync, verify } from "node:crypto";
 import { createOidcClient } from "@portikus/auth";
 import {
 	createTestDb,
-	hasTestDb,
+	dbDescribe,
 	insertTestLtiUser,
 	insertTestUser,
 	type TestDb,
 } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { toAuthOptions } from "../auth-options.js";
 import { buildServer } from "../server.js";
 import {
@@ -32,7 +32,6 @@ import { PUBLIC_URL, testConfig } from "../testing/test-support.js";
  * starter launch (ADR 0058, SPEC.md §7.2, §24).
  */
 
-const skip = !hasTestDb();
 const RETURN_URL = `${LTI_ISSUER}/deeplink/return`;
 const TEMPLATE = { name: "Starter", url: "https://example.com/starter.git" };
 const toolKeyPem = generateKeyPairSync("rsa", { modulusLength: 2048 })
@@ -46,13 +45,11 @@ let lines: Record<string, unknown>[];
 
 beforeAll(async () => {
 	lms = await startFakeLms();
-	if (skip) return;
 	testDb = await createTestDb();
 });
 
 afterAll(async () => {
 	await lms.close();
-	if (skip) return;
 	await testDb.close();
 });
 
@@ -73,7 +70,6 @@ function build(keyPem: string | null): FastifyInstance {
 }
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	app = build(toolKeyPem);
 	await app.ready();
@@ -130,7 +126,7 @@ async function rows(
 	return testDb.db.selectFrom(table).selectAll().execute();
 }
 
-describe.skipIf(skip)("a Deep Linking request", () => {
+dbDescribe("a Deep Linking request", () => {
 	test("creates no session, no account and no membership", async () => {
 		const res = await ltiLaunch(app, lms, (nonce) =>
 			deepLinkingClaims({ sub: "ivy-1" }, nonce),
@@ -204,7 +200,7 @@ async function pickAndAudit() {
 		.executeTakeFirstOrThrow();
 }
 
-describe.skipIf(skip)("the Deep Linking audit actor", () => {
+dbDescribe("the Deep Linking audit actor", () => {
 	test("is the course account the instructor's LTI identity signs into", async () => {
 		const courseId = await insertTestLtiUser(testDb.db, LTI_ISSUER, {
 			oidc_subject: "ivy-1",
@@ -246,7 +242,7 @@ describe.skipIf(skip)("the Deep Linking audit actor", () => {
 	});
 });
 
-describe.skipIf(skip)("submitting the picker", () => {
+dbDescribe("submitting the picker", () => {
 	test("a template signs a response for the stored request and offers a button back", async () => {
 		const { handle } = await openPicker();
 		const res = await submit({
@@ -386,6 +382,20 @@ describe.skipIf(skip)("submitting the picker", () => {
 		expect((await submit({ choice: "template:Starter" })).statusCode).toBe(400);
 	});
 
+	test("the exact policy strings are pinned", async () => {
+		const start = "default-src 'none'; style-src 'unsafe-inline'";
+		const end = "base-uri 'none'; frame-ancestors 'none'";
+		const { handle } = await openPicker();
+		const returned = await submit({ handle, choice: "template:Starter" });
+		expect(returned.headers["content-security-policy"]).toBe(
+			`${start}; form-action ${new URL(RETURN_URL).origin}; ${end}`,
+		);
+		const expired = await submit({ handle, choice: "template:Starter" });
+		expect(expired.headers["content-security-policy"]).toBe(
+			`${start}; form-action 'self'; ${end}`,
+		);
+	});
+
 	test("the return URL is only ever the signed one, never a form field", async () => {
 		const { handle } = await openPicker();
 		const res = await submit({
@@ -426,7 +436,7 @@ describe.skipIf(skip)("submitting the picker", () => {
 	});
 });
 
-describe.skipIf(skip)("a student's starter launch", () => {
+dbDescribe("a student's starter launch", () => {
 	const starterCustom = {
 		portikus_project: "Lab One",
 		portikus_template: "Starter",

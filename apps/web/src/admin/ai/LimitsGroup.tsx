@@ -53,7 +53,7 @@ export function LimitsGroup({ view }: { view: AiSettingsView }) {
 			description="When the site reaches its monthly cap, the assistant stops until the next month."
 		>
 			<div className="grid max-w-[36rem] gap-1">
-				<span id="ai-used-label" className="pk-label text-[14px] font-medium">
+				<span id="ai-used-label" className="pk-label text-md font-medium">
 					Used this month
 				</span>
 				<Meter
@@ -84,7 +84,7 @@ export function LimitsGroup({ view }: { view: AiSettingsView }) {
 					onChange={(e) => setBudget(e.target.value)}
 				/>
 				{save.isError ? (
-					<p className="m-0 text-[13px] text-status-error" role="alert">
+					<p className="m-0 text-sm text-status-error" role="alert">
 						{errorText(save.error)}
 					</p>
 				) : null}

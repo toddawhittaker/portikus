@@ -46,6 +46,37 @@ while read -r key; do
 	grep -q "\"$key\":" "$config" || fail "$key is not read back by packaging/debian/config"
 done < <(awk '$3 == "setting" { print $2 }' <<<"$list")
 
+# The config script writes the secret questions out twice more: in the
+# screen that offers to keep a stored secret, and in secret_key(). Both must
+# be the list's secrets, and only they are password questions in the templates.
+secrets_in_list=$(awk '$3 == "secret" { print $1 }' <<<"$list" | sort)
+secret_keys_in_list=$(awk '$3 == "secret" { print $1, $2 }' <<<"$list" | sort)
+# shellcheck disable=SC2016  # the line as config holds it, not to expand
+secrets_in_screen=$(grep -B1 'if \[ "\$1" = cloudflare_api_token \]' "$config" | head -1 |
+	tr -d '\t)' | tr -s ' |' '\n' | grep . | sort)
+secret_keys_in_config=$(sed -n '/^secret_key() {/,/^}/p' "$config" |
+	sed -n 's/^\t\([a-z_]*\)) echo \(portikus_[a-z_]*\) ;;$/\1 \2/p' | sort)
+secrets_in_templates=$(awk '/^Template: portikus\// { sub("Template: portikus/", ""); name = $0 }
+	$1 == "Type:" && $2 == "password" { print name }' "$templates" | sort)
+[ -n "$secrets_in_list" ] || fail "settings-keys lists no secrets, so the checks below prove nothing"
+[ "$secrets_in_screen" = "$secrets_in_list" ] ||
+	fail "the config screen that keeps a stored secret names: $(tr "\n" " " <<<"$secrets_in_screen"), not the list's secrets: $(tr "\n" " " <<<"$secrets_in_list")"
+[ "$secret_keys_in_config" = "$secret_keys_in_list" ] ||
+	fail "config's secret_key() maps $(tr "\n" ";" <<<"$secret_keys_in_config"), not the list's: $(tr "\n" ";" <<<"$secret_keys_in_list")"
+[ "$secrets_in_templates" = "$secrets_in_list" ] ||
+	fail "the password templates are $(tr "\n" " " <<<"$secrets_in_templates"), not the list's secrets: $(tr "\n" " " <<<"$secrets_in_list")"
+
+# The registry cache's spare room is one number in two places: the config
+# script's largest answer and the play's rule that sets the cache's size.
+config_spare=$(sed -n '/^registry_max_gib() {/,/^}/p' "$config" | sed -n 's/.*- \([0-9][0-9]*\) \* 1073741824.*/\1/p')
+play_spare=$(sed -n 's/^registry_cache_spare_bytes: "{{ \([0-9][0-9]*\) \* 1073741824 }}"$/\1/p' \
+	"$repo_root/infra/ansible/roles/registry_cache/defaults/main.yml")
+if [ -z "$config_spare" ] || [ -z "$play_spare" ]; then
+	fail "cannot read the registry cache's spare GiB (config: '$config_spare', play: '$play_spare')"
+elif [ "$config_spare" != "$play_spare" ]; then
+	fail "packaging/debian/config leaves $config_spare GiB beside the registry cache, but registry_cache_spare_bytes leaves $play_spare"
+fi
+
 # Every key postinst and its settings writer name is in the list.
 # portikus_public_port is set only by the site job's --public-port,
 # portikus_allow_internal_ca_on_public_address

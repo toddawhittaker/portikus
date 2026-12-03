@@ -1318,6 +1318,20 @@ test("while a ! command runs, Stop interrupts it and goes with the command", () 
 	expect(screen.queryByTestId("chat-composer-stop")).toBeNull();
 });
 
+test("while a ! command runs and Chat options is open, the hint says Esc closes it first", async () => {
+	draw();
+	settings();
+	emit("shell", SHELL);
+	const hint = () => screen.getByTestId("chat-composer-hint").textContent;
+	await openMcp();
+	expect(hint()).toBe(
+		"The command is running. Esc closes Chat options, then stops it.",
+	);
+	fireEvent.keyDown(input(), { key: "Escape" });
+	expect(sent).toEqual([]);
+	expect(hint()).toBe("The command is running. Esc stops it.");
+});
+
 test("Escape stops a running ! command too", () => {
 	draw();
 	emit("shell", SHELL);

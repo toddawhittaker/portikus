@@ -1,14 +1,7 @@
-import {
-	mkdir,
-	readdir,
-	readFile,
-	rename,
-	rm,
-	stat,
-	writeFile,
-} from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { writeAtomic } from "./fake-host-files";
 import { API_PORT } from "./ports";
 
 /**
@@ -21,12 +14,6 @@ import { API_PORT } from "./ports";
 const CERTIFICATE_ROOT = join(tmpdir(), `portikus-e2e-certificate-${API_PORT}`);
 export const CERTIFICATE_JOBS_DIR = join(CERTIFICATE_ROOT, "certificate-jobs");
 export const CERTIFICATE_STATUS_DIR = join(CERTIFICATE_ROOT, "certificate");
-
-/** Write then rename, as the root job does, so the API never reads half a file. */
-async function writeAtomic(path: string, text: string): Promise<void> {
-	await writeFile(`${path}.tmp`, text);
-	await rename(`${path}.tmp`, path);
-}
 
 /** Empty both directories. */
 export async function resetCertificateStore(): Promise<void> {

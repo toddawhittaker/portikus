@@ -58,7 +58,7 @@ export function KeptFolders({
 				{folders.map((folder) => (
 					<li
 						key={folder.pointId}
-						className="flex flex-wrap items-center gap-3 py-1 text-[13px]"
+						className="flex flex-wrap items-center gap-3 py-1 text-sm"
 						data-testid={`recovery-kept-${folder.pointId}`}
 					>
 						<span className="min-w-0 flex-1">

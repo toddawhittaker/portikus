@@ -1,25 +1,21 @@
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
+import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 import { eventSeries } from "./events.js";
 import { seriesWindow } from "./range.js";
 
-const skip = !hasTestDb();
 const NOW = new Date("2026-09-26T14:07:30.000Z");
 let testDb: TestDb;
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
-	await testDb.db.deleteFrom("audit_events").execute();
+	await testDb.truncate();
 });
 
 async function audit(action: string, at: string, result = "ok"): Promise<void> {
@@ -36,7 +32,7 @@ async function audit(action: string, at: string, result = "ok"): Promise<void> {
 		.execute();
 }
 
-test.skipIf(skip)("counts each action per bucket as the charts name them", async () => {
+dbTest("counts each action per bucket as the charts name them", async () => {
 	await audit("workspace.cpu_throttled", "2026-09-26T14:01:00Z");
 	await audit("workspace.cpu_throttled", "2026-09-26T14:04:00Z");
 	await audit("workspace.memory_flagged", "2026-09-26T14:02:00Z");
@@ -81,7 +77,7 @@ test.skipIf(skip)("counts each action per bucket as the charts name them", async
 	]);
 });
 
-test.skipIf(skip)("a bucket with only failed sign-ins is left out", async () => {
+dbTest("a bucket with only failed sign-ins is left out", async () => {
 	await audit("auth.login", "2026-09-26T14:01:00Z", "failed");
 
 	expect(await eventSeries(testDb.db, seriesWindow("1h", NOW))).toEqual([]);

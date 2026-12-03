@@ -20,26 +20,12 @@ UMask=0077
 # last set it sent, since it cannot ask the write-only target.
 StateDirectory=portikus-backup-offsite
 StateDirectoryMode=0700
-NoNewPrivileges=yes
 # Sets an administrator copied in by hand may belong to another account.
 CapabilityBoundingSet=CAP_DAC_READ_SEARCH
 ProtectSystem=strict
-ProtectHome=yes
-PrivateTmp=yes
 PrivateDevices=yes
-ProtectKernelTunables=yes
-ProtectKernelModules=yes
-ProtectKernelLogs=yes
-ProtectControlGroups=yes
-ProtectClock=yes
-ProtectHostname=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
-RestrictNamespaces=yes
-RestrictRealtime=yes
-RestrictSUIDSGID=yes
-LockPersonality=yes
 MemoryDenyWriteExecute=yes
-SystemCallArchitectures=native
 SystemCallFilter=@system-service
 MemoryMax=512M
 # A first copy of a large set at a low bandwidth limit takes hours.

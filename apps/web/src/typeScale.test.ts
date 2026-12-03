@@ -1,0 +1,58 @@
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join, resolve } from "node:path";
+import { compile } from "tailwindcss";
+import { describe, expect, it } from "vitest";
+
+const require = createRequire(import.meta.url);
+const themeCss = join(import.meta.dirname, "../../../packages/ui/src/theme.css");
+
+/** The CSS Tailwind generates for these classes from the app's theme. */
+async function generate(classes: string[]): Promise<string> {
+	const compiler = await compile(`@import "tailwindcss";\n@import "${themeCss}";`, {
+		base: import.meta.dirname,
+		async loadStylesheet(id, base) {
+			const path =
+				id === "tailwindcss"
+					? require.resolve("tailwindcss/index.css")
+					: id.startsWith("tailwindcss/")
+						? require.resolve(`${id}.css`)
+						: resolve(base, id);
+			return { path, base: dirname(path), content: readFileSync(path, "utf8") };
+		},
+	});
+	return compiler.build(classes);
+}
+
+/** The declarations of one class's rule. */
+function rule(css: string, className: string): string {
+	const match = new RegExp(`\\.${className} \\{([^}]*)\\}`).exec(css);
+	if (!match?.[1]) throw new Error(`no .${className} rule`);
+	return match[1];
+}
+
+/** The value of a custom property in the generated theme layer. */
+function variable(css: string, name: string): string | undefined {
+	return new RegExp(`${name}: ([^;]+);`).exec(css)?.[1];
+}
+
+describe("Tailwind text sizes follow the design type scale (docs/DESIGN.md)", () => {
+	const steps = [
+		["xs", "12px", "16px"],
+		["sm", "13px", "18px"],
+		["md", "14px", "20px"],
+		["lg", "16px", "24px"],
+		["xl", "20px", "28px"],
+		["2xl", "24px", "32px"],
+	] as const;
+
+	it.each(steps)("text-%s is %s with a %s line height", async (step, size, leading) => {
+		const css = await generate([`text-${step}`]);
+		const declarations = rule(css, `text-${step}`);
+		expect(declarations).toContain(`font-size: var(--text-${step})`);
+		expect(declarations).toContain(`var(--text-${step}--line-height)`);
+		expect(variable(css, `--text-${step}`)).toBe(size);
+		expect(variable(css, `--text-${step}--line-height`)).toBe(`var(--leading-${step})`);
+		expect(variable(css, `--leading-${step}`)).toBe(leading);
+	});
+});

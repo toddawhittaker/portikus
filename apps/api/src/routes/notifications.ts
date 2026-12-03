@@ -14,16 +14,13 @@ import {
 } from "@portikus/db";
 import type { FastifyInstance } from "fastify";
 import type { Kysely, Selectable } from "kysely";
-import { z } from "zod";
 import type { ServerDeps } from "../deps.js";
-import { parseOr400, sendError } from "../http.js";
+import { parseOr400, sendError, UuidParam } from "../http.js";
 import { check, createCounter } from "../rate-limit.js";
 
 /** How many notifications one user may record per minute before 429. */
 export const NOTIFICATION_RECORDS_PER_MINUTE = 30;
 const WINDOW_MS = 60_000;
-
-const IdParam = z.object({ id: z.string().uuid() });
 
 function toNotification(row: Selectable<NotificationsTable>): Notification {
 	return {
@@ -103,7 +100,7 @@ export function registerNotificationRoutes(
 
 	app.patch("/me/notifications/:id", async (request, reply) => {
 		const user = requireUser(request);
-		const params = IdParam.safeParse(request.params);
+		const params = UuidParam.safeParse(request.params);
 		const body = UpdateNotificationRequest.safeParse(request.body ?? {});
 		if (!params.success || !body.success) {
 			return sendError(reply, 400, "VALIDATION_FAILED", "Invalid request");

@@ -14,17 +14,6 @@ RuntimeDirectory=portikus-alert
 RuntimeDirectoryMode=0700
 # Shared by every instance, and the stamps must outlive each run.
 RuntimeDirectoryPreserve=yes
-NoNewPrivileges=yes
-PrivateTmp=yes
 ProtectSystem=strict
-ProtectHome=yes
-ProtectKernelModules=yes
-ProtectKernelLogs=yes
-ProtectKernelTunables=yes
-ProtectControlGroups=yes
-ProtectClock=yes
-RestrictRealtime=yes
-LockPersonality=yes
-SystemCallArchitectures=native
 # curl reaches the egress proxy on loopback; systemctl needs its socket.
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX

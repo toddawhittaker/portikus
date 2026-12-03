@@ -12,23 +12,21 @@ import {
 	NotificationList,
 } from "@portikus/contracts";
 import { recordNotification } from "@portikus/db";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { notifyCredentialReset, RESET_NOTICE_TITLES } from "../admin/reset-notice.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 import { NOTIFICATION_RECORDS_PER_MINUTE } from "./notifications.js";
 
 // SPEC.md section 8.5 and ADR 0033: a user's own notification history.
-const skip = !hasTestDb();
 let testDb: TestDb;
 let mock: MockOidcProvider;
 let app: FastifyInstance;
 let logs: Record<string, unknown>[];
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({
 		redirectUris: [`${PUBLIC_URL}/auth/callback`],
@@ -36,13 +34,11 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	const collected = collectingLogger("debug");
 	logs = collected.lines;
@@ -78,7 +74,7 @@ async function list(jar: CookieJar, query = ""): Promise<NotificationList> {
 	return NotificationList.parse(res.json());
 }
 
-describe.skipIf(skip)("notifications API", () => {
+dbDescribe("notifications API", () => {
 	test("signed out, every route is 401", async () => {
 		const res = await app.inject({ method: "GET", url: "/me/notifications" });
 		expect(res.statusCode).toBe(401);

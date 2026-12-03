@@ -8,6 +8,7 @@
  * the application is rewritten, stripped or proxied here.
  */
 import {
+	Button,
 	ConfirmDialog,
 	ConfirmDialogRoot,
 	EmptyState,
@@ -577,14 +578,14 @@ export function PreviewLeaf({
 							icon="preview"
 							title={`Nothing is running on port ${port}`}
 							actions={
-								<button
-									type="button"
-									className="pk-preview-action"
+								<Button
+									size="sm"
+									variant="secondary"
 									data-testid="preview-retry"
 									onClick={() => void connect()}
 								>
 									Retry
-								</button>
+								</Button>
 							}
 						>
 							<span data-testid="preview-inactive">
@@ -614,14 +615,14 @@ export function PreviewLeaf({
 							icon="alert"
 							title={`Port ${port} cannot be previewed`}
 							actions={
-								<button
-									type="button"
-									className="pk-preview-action"
+								<Button
+									size="sm"
+									variant="secondary"
 									data-testid="preview-choose-port"
 									onClick={onChoosePort}
 								>
 									Choose another port…
-								</button>
+								</Button>
 							}
 						>
 							<span data-testid="preview-port-refused">{PORT_REFUSED_TEXT}</span>
@@ -635,14 +636,14 @@ export function PreviewLeaf({
 							icon="alert"
 							title="That preview did not open"
 							actions={
-								<button
-									type="button"
-									className="pk-preview-action"
+								<Button
+									size="sm"
+									variant="secondary"
 									data-testid="preview-retry"
 									onClick={() => void connect()}
 								>
 									Try again
-								</button>
+								</Button>
 							}
 						>
 							<span data-testid="preview-error">{state.message}</span>
@@ -659,22 +660,22 @@ export function PreviewLeaf({
 							title="Your dev server is refusing the preview host"
 							actions={
 								<>
-									<button
-										type="button"
-										className="pk-preview-action"
+									<Button
+										size="sm"
+										variant="secondary"
 										data-testid="preview-refused-copy"
 										onClick={() => void copyAllowedHosts()}
 									>
 										Copy
-									</button>
-									<button
-										type="button"
-										className="pk-preview-action"
+									</Button>
+									<Button
+										size="sm"
+										variant="secondary"
 										data-testid="preview-retry"
 										onClick={() => void connect()}
 									>
 										Retry
-									</button>
+									</Button>
 								</>
 							}
 						>
@@ -700,14 +701,14 @@ export function PreviewLeaf({
 								icon="alert"
 								title="This application cannot be embedded"
 								actions={
-									<button
-										type="button"
-										className="pk-preview-action"
+									<Button
+										size="sm"
+										variant="secondary"
 										data-testid="preview-blocked-new-tab"
 										onClick={() => void openInNewTab()}
 									>
 										Open in new tab
-									</button>
+									</Button>
 								}
 							>
 								<span data-testid="preview-blocked">

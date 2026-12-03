@@ -4,6 +4,7 @@ import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import { ApiError } from "../../api/request.js";
 import { UUID } from "../../links.js";
+import { focusField } from "../../second-factor/focusField.js";
 import { SortAnnouncement, useAnnouncedSort } from "../../table/announce.js";
 import { revealFocused } from "../../table/revealFocus.js";
 import { SortHeader } from "../../table/SortHeader.js";
@@ -87,10 +88,7 @@ export function AuditTab() {
 			personDraft === null ? { id: filters.user } : resolvePerson(personDraft, users);
 		if ("error" in person) {
 			setPersonError(person.error);
-			// Focus the field so a screen reader hears its error; refocusing says nothing, so leave first.
-			const field = document.getElementById("audit-person");
-			if (field && field === document.activeElement) field.blur();
-			field?.focus();
+			focusField("audit-person");
 			return;
 		}
 		setPersonError(null);
@@ -653,7 +651,7 @@ function AuditInspector({
 						onClick={onClose}
 					/>
 				</div>
-				<p className="pk-muted m-0 text-[13px]">
+				<p className="pk-muted m-0 text-sm">
 					<time dateTime={event.at}>{new Date(event.at).toLocaleString()}</time>
 				</p>
 			</div>

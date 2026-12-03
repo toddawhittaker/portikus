@@ -207,6 +207,7 @@ test("an answer that comes too late says so, clears the card, and the notice sta
 	page,
 	context,
 }) => {
+	await page.clock.install();
 	const { workspaceId, terminalId } = await openTerminal(page, context);
 	await answerTooLate(page, workspaceId, terminalId);
 
@@ -222,8 +223,8 @@ test("an answer that comes too late says so, clears the card, and the notice sta
 	await expect(card(page)).toHaveCount(0);
 	await expect(shell(page, terminalId)).toBeFocused();
 	expect(await forwarded(workspaceId)).toEqual([]);
-	// Well past the old four-second timer.
-	await page.waitForTimeout(6000);
+	// Well past the old four-second timer, on the page's clock.
+	await page.clock.runFor(6000);
 	await expect(gone).toBeVisible();
 });
 

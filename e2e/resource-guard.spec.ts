@@ -40,7 +40,7 @@ test("an administrator sets a workspace override and sees it", async ({
 }) => {
 	const student = await studentIn(browser, "Guard");
 	await openAdmin(page);
-	const panel = await openDetail(page, student.name, "Resource guard");
+	const panel = await openDetail(page, student.name, { readyRegion: "Resource guard" });
 
 	await panel
 		.getByRole("button", { name: `Guard settings for ${student.name}'s workspace` })
@@ -93,7 +93,7 @@ test("a throttle shows the student notice and the admin tag; Lift throttle clear
 	const row = page.getByTestId(`account-row-${student.userId}`);
 	await expect(row.getByText("Throttled", { exact: true })).toBeVisible();
 
-	const panel = await openDetail(page, name, "Resource guard");
+	const panel = await openDetail(page, name, { readyRegion: "Resource guard" });
 	await panel
 		.getByRole("button", { name: `Lift throttle on ${name}'s workspace` })
 		.click();

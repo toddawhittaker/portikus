@@ -152,8 +152,12 @@ test("a terminal in a hidden tab never sends a size", async ({
 		await expect(other.getByTestId(`terminal-pane-${hidden}`)).toBeHidden();
 
 		// A layout change in B while the tab is hidden still sends nothing for it.
+		// The shown terminal's new size marks the moment the hidden one's would go.
+		const shownBefore = sizes.filter((size) => size.terminalId === first).length;
 		await other.setViewportSize({ width: 800, height: 500 });
-		await other.waitForTimeout(500);
+		await expect
+			.poll(() => sizes.filter((size) => size.terminalId === first).length)
+			.toBeGreaterThan(shownBefore);
 		expect(sizes.filter((size) => size.terminalId === hidden)).toEqual([]);
 
 		// Showing it is using it: now it says its size.

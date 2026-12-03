@@ -1,6 +1,13 @@
 import * as crypto from "node:crypto";
 import { expect, type Page, test } from "@playwright/test";
-import { DEX_ACCOUNT_ISSUER, loginAs, query, settledAxe, WCAG_TAGS } from "./helpers";
+import {
+	DEX_ACCOUNT_ISSUER,
+	loginAs,
+	openAdmin,
+	query,
+	settledAxe,
+	WCAG_TAGS,
+} from "./helpers";
 
 /**
  * The Users view pages on the server (SPEC.md section 20.1): 50 rows a
@@ -21,13 +28,6 @@ async function seedStudents(tag: string): Promise<void> {
 	);
 }
 
-async function openUsers(page: Page, tag: string): Promise<void> {
-	await loginAs(page, "carol");
-	await page.goto("/admin");
-	await expect(page.getByTestId("admin-accounts")).toBeVisible({ timeout: 15_000 });
-	await page.getByTestId("admin-filter-text").fill(`Page ${tag}`);
-}
-
 function rowNames(page: Page) {
 	return page
 		.getByTestId("admin-accounts")
@@ -44,7 +44,8 @@ test("120 accounts page 50 at a time, and a page change is announced", async ({
 		const url = new URL(request.url());
 		if (url.pathname.endsWith("/admin/users")) asked.push(url.search);
 	});
-	await openUsers(page, tag);
+	await openAdmin(page);
+	await page.getByTestId("admin-filter-text").fill(`Page ${tag}`);
 
 	await expect(page.getByTestId("admin-account-count")).toHaveText("120 accounts");
 	await expect(rowNames(page)).toHaveCount(50);
@@ -79,7 +80,8 @@ test("120 accounts page 50 at a time, and a page change is announced", async ({
 test("the pager is accessible", async ({ page }) => {
 	const tag = crypto.randomUUID().slice(0, 8);
 	await seedStudents(tag);
-	await openUsers(page, tag);
+	await openAdmin(page);
+	await page.getByTestId("admin-filter-text").fill(`Page ${tag}`);
 	await expect(page.getByTestId("admin-page-label")).toHaveText("Page 1 of 3");
 	const results = await (await settledAxe(page)).withTags(WCAG_TAGS).analyze();
 	expect(results.violations).toEqual([]);
@@ -91,7 +93,8 @@ test("search, sort and filters run on the server and return to page one", async 
 }) => {
 	const tag = crypto.randomUUID().slice(0, 8);
 	await seedStudents(tag);
-	await openUsers(page, tag);
+	await openAdmin(page);
+	await page.getByTestId("admin-filter-text").fill(`Page ${tag}`);
 	await page.getByTestId("admin-page-next").click();
 	await expect(rowNames(page).first()).toHaveText(`Page ${tag} 051`);
 
@@ -120,7 +123,8 @@ test("bulk actions act on the ticked rows of the page in view only", async ({
 }) => {
 	const tag = crypto.randomUUID().slice(0, 8);
 	await seedStudents(tag);
-	await openUsers(page, tag);
+	await openAdmin(page);
+	await page.getByTestId("admin-filter-text").fill(`Page ${tag}`);
 	await page.getByRole("checkbox", { name: `Select Page ${tag} 001` }).check();
 	await expect(page.getByTestId("bulk-actions")).toContainText("1 selected");
 

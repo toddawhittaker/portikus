@@ -1,6 +1,7 @@
 import { stat } from "node:fs/promises";
 import { errorMessage } from "@portikus/observability";
 import type { IncusClient } from "./incus.js";
+import { ROOT_DIR } from "./root-files.js";
 
 /** The shared coding-agent tools on the platform VM (SPEC.md section 10). */
 export const CODING_AGENTS_HOST_BIN = "/var/lib/portikus/coding-agents/bin";
@@ -38,13 +39,7 @@ export async function writeCodingAgentLinks(
 		throw err;
 	}
 	// Incus answers success whatever already sits at the folder path.
-	await client.pushFile(
-		name,
-		"/usr/local/bin",
-		"",
-		{ uid: 0, gid: 0, mode: "0755", type: "directory" },
-		signal,
-	);
+	await client.pushFile(name, "/usr/local/bin", "", ROOT_DIR, signal);
 	const failures: string[] = [];
 	for (const { path, target } of CODING_AGENT_LINKS) {
 		try {

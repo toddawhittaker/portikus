@@ -231,13 +231,8 @@ export function WorkArea({
 	function closeTab(tabId: string) {
 		const tab = layout.tabs.find((item) => item.id === tabId);
 		if (!tab) return;
-		// A file, diff or preview tab holds no process, so closing it is just
-		// the tab.
-		if (
-			tab.root.type === "file" ||
-			tab.root.type === "diff" ||
-			tab.root.type === "preview"
-		) {
+		// A file or preview tab holds no process, so closing it is just the tab.
+		if (tab.root.type === "file" || tab.root.type === "preview") {
 			store.getState().closeTab(tabId);
 			setClosingTabId(null);
 			return;
@@ -257,6 +252,11 @@ export function WorkArea({
 		store.getState().closeFile(path);
 	}
 
+	/** Terminals in the tab that are still running; closing the tab ends only those. */
+	function liveTerminalCount(root: SplitNode): number {
+		return terminalIds(root).filter((id) => byId.get(id)?.endedAt == null).length;
+	}
+
 	/** Files in the tab with edits not on disk. */
 	function unsavedFiles(root: SplitNode): string[] {
 		return filePaths(root).filter((path) => unsavedTabs[fileTabId(path)] ?? false);
@@ -265,8 +265,7 @@ export function WorkArea({
 	function requestCloseTab(tabId: string) {
 		const tab = layout.tabs.find((item) => item.id === tabId);
 		if (!tab) return;
-		const live = terminalIds(tab.root).filter((id) => byId.get(id)?.endedAt == null);
-		if (live.length > 1 || unsavedFiles(tab.root).length > 0) {
+		if (liveTerminalCount(tab.root) > 1 || unsavedFiles(tab.root).length > 0) {
 			setClosingTabId(tabId);
 			return;
 		}
@@ -526,7 +525,7 @@ export function WorkArea({
 							closingTab
 								? closeTabWarning(
 										unsavedFiles(closingTab.root),
-										terminalIds(closingTab.root).length,
+										liveTerminalCount(closingTab.root),
 									)
 								: ""
 						}

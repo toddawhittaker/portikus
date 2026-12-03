@@ -90,6 +90,7 @@ test.describe("extract here", () => {
 		page,
 		context,
 	}) => {
+		await page.clock.install();
 		await withUploadedZip(page, context);
 		const release = await holdExtract(page);
 		await page.getByTestId("file-menu-starter.zip").click();
@@ -98,7 +99,7 @@ test.describe("extract here", () => {
 		const progress = toast(page, "Extracting starter.zip…");
 		await expect(progress).toBeVisible();
 		// Longer than a neutral toast's five seconds (SPEC.md section 8.5).
-		await page.waitForTimeout(6000);
+		await page.clock.runFor(6000);
 		await expect(progress).toBeVisible();
 
 		release();

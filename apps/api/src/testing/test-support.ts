@@ -4,16 +4,25 @@ import {
 	csrfHeaders,
 	loginAs,
 	MOCK_USERS,
+	type MockOidcProvider,
 	type MockUser,
+	startMockOidcProvider,
 } from "@portikus/auth/testing";
 import type { ApiConfig } from "@portikus/config";
 import type { Database } from "@portikus/db";
-import { insertTestLtiMembership } from "@portikus/db/testing";
+import {
+	createTestDb,
+	hasTestDb,
+	insertTestLtiMembership,
+	type TestDb,
+} from "@portikus/db/testing";
 import { type Logger, silentLogger } from "@portikus/observability";
 import type { FastifyInstance } from "fastify";
 import type { Kysely } from "kysely";
+import { afterAll, beforeAll, beforeEach } from "vitest";
 import { toAuthOptions } from "../auth-options.js";
 import { buildServer } from "../server.js";
+import type { FakeAgent } from "./fake-agent/index.js";
 
 export const PUBLIC_URL = "http://127.0.0.1:5173";
 
@@ -93,6 +102,103 @@ export function buildTestServer(
 		// The registry must notice a workspace within one test's patience.
 		previewPollIntervalMs: 50,
 	});
+}
+
+/** The issuer of a server whose tests sign in by session cookie and never reach a provider. */
+const UNUSED_ISSUER = "http://127.0.0.1:1/unused";
+
+export interface ApiWorldOptions {
+	/** Start a fake workspace agent with this token and point AGENT_PORT at it. */
+	agent?: string;
+	/** Overrides for the API config; a function runs before each test's server is built, for values known only by then. */
+	config?: Partial<ApiConfig> | (() => Partial<ApiConfig>);
+	/** The mock provider's people, when a test signs in more than alice, bob and carol. */
+	users?: Record<string, MockUser>;
+	/** `false` when tests sign in by session cookie and need no provider. */
+	mock?: false;
+}
+
+/** What `useApiWorld` hands a test file. Reads fail loudly when the part was not asked for. */
+export interface ApiWorld {
+	readonly testDb: TestDb;
+	readonly db: Kysely<Database>;
+	readonly mock: MockOidcProvider;
+	readonly agent: FakeAgent;
+	/** A fresh server for each test, closed after it. */
+	readonly app: FastifyInstance;
+}
+
+/**
+ * The setup most API test files repeat: a database of the file's own, the mock
+ * provider, optionally a fake agent, and before each test a truncated
+ * database and a new server. Call it once at the top of the file or group; a
+ * hook of the file's own registered after it runs after the server is built.
+ */
+export function useApiWorld(options: ApiWorldOptions = {}): ApiWorld {
+	let testDb: TestDb | undefined;
+	let mock: MockOidcProvider | undefined;
+	let agent: FakeAgent | undefined;
+	let app: FastifyInstance | undefined;
+	const part = <T>(value: T | undefined, name: string): T => {
+		if (value === undefined) throw new Error(`the API world has no ${name} here`);
+		return value;
+	};
+	const world: ApiWorld = {
+		get testDb() {
+			return part(testDb, "database");
+		},
+		get db() {
+			return part(testDb, "database").db;
+		},
+		get mock() {
+			return part(mock, "mock provider (mock: false, or the database is skipped)");
+		},
+		get agent() {
+			return part(agent, "fake agent (pass agent: token)");
+		},
+		get app() {
+			return part(app, "server");
+		},
+	};
+
+	beforeAll(async () => {
+		if (!hasTestDb()) return;
+		testDb = await createTestDb();
+		if (options.mock !== false) {
+			mock = await startMockOidcProvider({
+				...(options.users ? { users: options.users } : {}),
+				redirectUris: [`${PUBLIC_URL}/auth/callback`],
+			});
+		}
+		if (options.agent !== undefined) {
+			const { startFakeAgent } = await import("./fake-agent/index.js");
+			agent = await startFakeAgent(options.agent);
+		}
+	});
+
+	afterAll(async () => {
+		await testDb?.close();
+		await mock?.close();
+		await agent?.close();
+	});
+
+	beforeEach(async () => {
+		if (!testDb) return;
+		await testDb.truncate();
+		const config =
+			typeof options.config === "function" ? options.config() : options.config;
+		const server = buildTestServer(testDb.db, mock?.issuer ?? UNUSED_ISSUER, {
+			...(agent ? { AGENT_PORT: agent.port } : {}),
+			...config,
+		});
+		app = server;
+		await server.ready();
+		return async () => {
+			await server.close();
+		};
+	});
+
+	return world;
 }
 
 /** What one student owns in the authorization matrix world. */

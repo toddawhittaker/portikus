@@ -1,5 +1,11 @@
 import { expect, type Page, test } from "@playwright/test";
-import { createStudent, openFileTab, readSeededFile, seedFile } from "./helpers";
+import {
+	createStudent,
+	installClockForEditor,
+	openFileTab,
+	readSeededFile,
+	seedFile,
+} from "./helpers";
 
 /**
  * The file editor: autosave, external refresh, conflicts and the viewer for
@@ -411,6 +417,7 @@ test.describe("file editor", () => {
 		page,
 		context,
 	}) => {
+		await installClockForEditor(page);
 		const student = await createStudent(context);
 		const project = await openFileTab(page, student, "Settings", PATH, CONTENT);
 		await expect(lines(page)).toContainText("const answer = 42;", {
@@ -422,8 +429,8 @@ test.describe("file editor", () => {
 		await lines(page).click();
 		await page.keyboard.press("End");
 		await page.keyboard.type(" // by hand");
-		// Nothing is written while auto-save is off, however long we wait.
-		await page.waitForTimeout(8000);
+		// Nothing is written while auto-save is off, however long the page's clock runs.
+		await page.clock.runFor(8000);
 		await expect(status(page)).toHaveText("Unsaved");
 		expect(await readSeededFile(student.workspaceId, project.slug, PATH)).not.toContain(
 			"// by hand",

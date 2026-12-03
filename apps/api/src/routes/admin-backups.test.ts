@@ -3,18 +3,11 @@
  * records requests for the host channel and the worker; every write is
  * administrator-only and audited, and each refusal runs nothing.
  */
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import type { BackupRequestState, HostBackupStatus } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
-import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { dbDescribe, hasTestDb } from "@portikus/db/testing";
+import { beforeEach, expect, test } from "vitest";
+import { PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
 const skip = !hasTestDb();
 
@@ -23,9 +16,6 @@ const NEWEST = "20260926T023000Z";
 const PARTIAL = "20260927T023000Z";
 const DUMP = "portikus-pre-upgrade.dump";
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let app: FastifyInstance;
 let alice: CookieJar;
 let carol: CookieJar;
 let workspaceId: string;
@@ -64,7 +54,7 @@ function hostStatus(over: Partial<HostBackupStatus> = {}): HostBackupStatus {
 }
 
 async function report(status: HostBackupStatus | null, ageSeconds = 0) {
-	await testDb.db
+	await world.db
 		.updateTable("backup_status")
 		.set({
 			host: status ? JSON.stringify(status) : null,
@@ -81,67 +71,56 @@ function send(
 	url: string,
 	payload?: Record<string, unknown>,
 ) {
-	return app.inject({ method, url, headers: csrfHeaders(jar, PUBLIC_URL), payload });
+	return world.app.inject({
+		method,
+		url,
+		headers: csrfHeaders(jar, PUBLIC_URL),
+		payload,
+	});
 }
 
 async function requests() {
-	return testDb.db.selectFrom("backup_requests").selectAll().execute();
+	return world.db.selectFrom("backup_requests").selectAll().execute();
 }
 
 async function audits(action: string) {
-	return testDb.db
+	return world.db
 		.selectFrom("audit_events")
 		.selectAll()
 		.where("action", "=", action)
 		.execute();
 }
 
-beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await testDb.close();
-	await mock.close();
-});
+const world = useApiWorld();
 
 beforeEach(async () => {
-	if (skip) return;
-	await testDb.truncate();
-	app = buildTestServer(testDb.db, mock.issuer);
-	await app.listen({ port: 0, host: "127.0.0.1" });
+	await world.app.listen({ port: 0, host: "127.0.0.1" });
 	alice = new CookieJar();
 	carol = new CookieJar();
-	await loginAs(app, "alice", alice);
-	await loginAs(app, "carol", carol);
+	await loginAs(world.app, "alice", alice);
+	await loginAs(world.app, "carol", carol);
 	workspaceId = (
-		await app.inject({
+		await world.app.inject({
 			method: "POST",
 			url: "/workspaces",
 			headers: csrfHeaders(alice, PUBLIC_URL),
 		})
 	).json().id;
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({ state: "running" })
 		.where("id", "=", workspaceId)
 		.execute();
-	const row = await testDb.db
+	const row = await world.db
 		.selectFrom("workspaces")
 		.select("incus_instance_name")
 		.where("id", "=", workspaceId)
 		.executeTakeFirstOrThrow();
 	instance = row.incus_instance_name as string;
 	await report(hostStatus());
-	return async () => {
-		await app.close();
-	};
 });
 
-describe.skipIf(skip)("reading", () => {
+dbDescribe("reading", () => {
 	test("a site whose host never reported shows no host and is stale", async () => {
 		await report(null);
 		const res = await send(carol, "GET", "/admin/backups");
@@ -174,7 +153,7 @@ describe.skipIf(skip)("reading", () => {
 	});
 
 	test("a malformed stored document counts as no report", async () => {
-		await testDb.db
+		await world.db
 			.updateTable("backup_status")
 			.set({
 				host: JSON.stringify({ vm: "../x" }),
@@ -191,7 +170,7 @@ describe.skipIf(skip)("reading", () => {
 	});
 });
 
-describe.skipIf(skip)("Back up now", () => {
+dbDescribe("Back up now", () => {
 	test("records a backup request and audits it", async () => {
 		const res = await send(carol, "POST", "/admin/backups/run");
 		expect(res.statusCode).toBe(202);
@@ -208,7 +187,7 @@ describe.skipIf(skip)("Back up now", () => {
 		const res = await send(carol, "POST", "/admin/backups/run");
 		expect(res.statusCode).toBe(409);
 		expect(res.json().code).toBe("BACKUP_RUNNING");
-		await testDb.db.updateTable("backup_requests").set({ state: "claimed" }).execute();
+		await world.db.updateTable("backup_requests").set({ state: "claimed" }).execute();
 		expect((await send(carol, "POST", "/admin/backups/run")).statusCode).toBe(409);
 		expect(await requests()).toHaveLength(1);
 		expect(await audits("backup.requested")).toHaveLength(1);
@@ -216,7 +195,7 @@ describe.skipIf(skip)("Back up now", () => {
 
 	test("a finished backup does not block the next", async () => {
 		await send(carol, "POST", "/admin/backups/run");
-		await testDb.db.updateTable("backup_requests").set({ state: "done" }).execute();
+		await world.db.updateTable("backup_requests").set({ state: "done" }).execute();
 		expect((await send(carol, "POST", "/admin/backups/run")).statusCode).toBe(202);
 	});
 
@@ -244,7 +223,7 @@ describe.skipIf(skip)("Back up now", () => {
 	});
 });
 
-describe.skipIf(skip)("deleting a set", () => {
+dbDescribe("deleting a set", () => {
 	test("records the request and audits it", async () => {
 		const res = await send(carol, "DELETE", `/admin/backups/sets/${OLD}`);
 		expect(res.statusCode).toBe(202);
@@ -300,7 +279,7 @@ describe.skipIf(skip)("deleting a set", () => {
 	});
 });
 
-describe.skipIf(skip)("deleting a dump", () => {
+dbDescribe("deleting a dump", () => {
 	test("records the request and audits it", async () => {
 		const res = await send(carol, "DELETE", `/admin/backups/dumps/${DUMP}`);
 		expect(res.statusCode).toBe(202);
@@ -323,7 +302,7 @@ describe.skipIf(skip)("deleting a dump", () => {
 	});
 });
 
-describe.skipIf(skip)("restoring a side copy", () => {
+dbDescribe("restoring a side copy", () => {
 	test("records the request with the derived folder and audits it", async () => {
 		const res = await send(carol, "POST", "/admin/backups/restores", {
 			stamp: NEWEST,
@@ -341,7 +320,7 @@ describe.skipIf(skip)("restoring a side copy", () => {
 	});
 
 	test("a stopped workspace is refused", async () => {
-		await testDb.db.updateTable("workspaces").set({ state: "stopped" }).execute();
+		await world.db.updateTable("workspaces").set({ state: "stopped" }).execute();
 		const res = await send(carol, "POST", "/admin/backups/restores", {
 			stamp: NEWEST,
 			workspaceId,
@@ -379,14 +358,14 @@ describe.skipIf(skip)("restoring a side copy", () => {
 	});
 });
 
-describe.skipIf(skip)("replacing a home", () => {
+dbDescribe("replacing a home", () => {
 	async function restoreId(state: BackupRequestState) {
 		const res = await send(carol, "POST", "/admin/backups/restores", {
 			stamp: NEWEST,
 			workspaceId,
 		});
 		const id = res.json().id as string;
-		await testDb.db
+		await world.db
 			.updateTable("backup_requests")
 			.set({ state })
 			.where("id", "=", id)
@@ -398,7 +377,7 @@ describe.skipIf(skip)("replacing a home", () => {
 		const id = await restoreId("done");
 		const res = await send(carol, "POST", `/admin/backups/restores/${id}/replace-home`);
 		expect(res.statusCode).toBe(202);
-		const ws = await testDb.db
+		const ws = await world.db
 			.selectFrom("workspaces")
 			.select(["pending_operation", "pending_operation_args"])
 			.where("id", "=", workspaceId)
@@ -431,14 +410,14 @@ describe.skipIf(skip)("replacing a home", () => {
 			);
 			expect(res.statusCode, state).toBe(409);
 			expect(res.json().code).toBe("RESTORE_NOT_FINISHED");
-			await testDb.db.deleteFrom("backup_requests").execute();
+			await world.db.deleteFrom("backup_requests").execute();
 		}
 		expect(await audits("workspace.home_replace_requested")).toEqual([]);
 	});
 
 	test("a request that is not a restore is refused", async () => {
 		const id = (await send(carol, "POST", "/admin/backups/run")).json().id;
-		await testDb.db.updateTable("backup_requests").set({ state: "done" }).execute();
+		await world.db.updateTable("backup_requests").set({ state: "done" }).execute();
 		const res = await send(carol, "POST", `/admin/backups/restores/${id}/replace-home`);
 		expect(res.statusCode).toBe(404);
 		expect(
@@ -448,13 +427,13 @@ describe.skipIf(skip)("replacing a home", () => {
 	});
 });
 
-describe.skipIf(skip)("VM deletes", () => {
+dbDescribe("VM deletes", () => {
 	const snapVolume = () => `${instance}-home`;
 	const kept = () => `${instance}-home-replaced-1790000000`;
 
 	beforeEach(async () => {
 		if (skip) return;
-		await testDb.db
+		await world.db
 			.updateTable("backup_status")
 			.set({
 				vm: JSON.stringify({

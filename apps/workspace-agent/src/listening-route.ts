@@ -12,10 +12,20 @@ import {
 	PortNumber,
 } from "@portikus/contracts";
 import type { FastifyInstance } from "fastify";
+import { z } from "zod";
 import type { CodingAgentBoard } from "./coding-agent-status.js";
 import { sendError } from "./errors.js";
 import type { Forwards } from "./forwards.js";
 import type { ListeningMonitor } from "./listening.js";
+
+/** A port in the path: plain decimal digits only, so `80abc` is not port 80. */
+const PortParam = z.object({
+	port: z
+		.string()
+		.regex(/^[1-9][0-9]{0,4}$/)
+		.transform(Number)
+		.pipe(PortNumber),
+});
 
 export interface ListeningRouteOptions {
 	monitor: ListeningMonitor;
@@ -58,34 +68,31 @@ export async function listeningRoutes(
 
 	/** Stop what holds a port (SPEC.md §18.2). */
 	instance.post("/listening/:port/stop", async (request, reply) => {
-		const { port } = request.params as { port: string };
-		const parsed = PortNumber.safeParse(Number.parseInt(port, 10));
+		const parsed = PortParam.safeParse(request.params);
 		if (!parsed.success) {
 			return reply
 				.code(400)
 				.send({ error: { code: "BAD_REQUEST", message: "invalid port" } });
 		}
 		try {
-			await monitor.stopListener(parsed.data);
+			await monitor.stopListener(parsed.data.port);
 		} catch (error) {
 			return sendError(request, reply, error, "INTERNAL");
 		}
 		// The next scan drops the row; report what was asked and done.
 		await monitor.refresh();
-		return { port: parsed.data, stopped: true };
+		return { port: parsed.data.port, stopped: true };
 	});
 
 	/** Settle a port's protocol when a preview first asks. */
-	// jscpd:ignore-start -- each route spells out its own checks, in order.
 	instance.post("/listening/:port/probe", async (request, reply) => {
-		const { port } = request.params as { port: string };
-		const parsed = PortNumber.safeParse(Number.parseInt(port, 10));
+		const parsed = PortParam.safeParse(request.params);
 		if (!parsed.success) {
 			return reply
 				.code(400)
 				.send({ error: { code: "BAD_REQUEST", message: "invalid port" } });
 		}
-		const service = await monitor.probeProtocol(parsed.data);
+		const service = await monitor.probeProtocol(parsed.data.port);
 		if (!service) {
 			return reply.code(404).send({
 				error: {
@@ -96,7 +103,6 @@ export async function listeningRoutes(
 		}
 		return { service };
 	});
-	// jscpd:ignore-end
 
 	instance.get("/forwards", async () => ({ forwards: forwards.list() }));
 
@@ -115,9 +121,8 @@ export async function listeningRoutes(
 	});
 
 	instance.delete("/forwards/:port", async (request, reply) => {
-		const { port } = request.params as { port: string };
-		const parsed = PortNumber.safeParse(Number.parseInt(port, 10));
-		if (!parsed.success || !forwards.close(parsed.data)) {
+		const parsed = PortParam.safeParse(request.params);
+		if (!parsed.success || !forwards.close(parsed.data.port)) {
 			return reply
 				.code(404)
 				.send({ error: { code: "FORWARD_NOT_FOUND", message: "no such forward" } });

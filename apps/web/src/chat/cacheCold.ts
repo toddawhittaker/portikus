@@ -8,7 +8,7 @@ import { useStore } from "zustand";
 import type { ChatState, ChatStore } from "./chatStore.js";
 
 /** When the cache goes cold, on the browser clock; null when no cache is reported. */
-function selectCacheColdAt(state: ChatState): number | null {
+export function selectCacheColdAt(state: ChatState): number | null {
 	const context = state.context;
 	if (!context?.cache) return null;
 	return context.cache.at + context.cache.ttlSeconds * 1000 + context.clockOffsetMs;

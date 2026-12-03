@@ -4,6 +4,7 @@ import { MAX_PROJECT_NAME_LENGTH, type ProjectTemplate } from "@portikus/contrac
 import type { Database } from "@portikus/db";
 import type { Kysely, Selectable } from "kysely";
 import { escapeHtml } from "../http.js";
+import { ltiPageShell } from "./page.js";
 import type { StarterProblem } from "./starter.js";
 
 /** How long a picker page stays usable (ADR 0058). */
@@ -79,17 +80,12 @@ export function takeDeepLinkRequest(
  * error says so first in its title, which is read before anything else.
  */
 export function deepLinkPage(heading: string, body: string, error = false): string {
-	return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${error ? "Error: " : ""}${escapeHtml(heading)} - Portikus</title>
-<style>
-:root { color-scheme: light dark; --surface: #f6f4ef; --raised: #fdfcfa; --line: #dcd7cc; --ink: #23211d; --muted: #5a554c; --accent: #2c6a66; --accent-hover: #22524f; --on-accent: #ffffff; --danger: #a3341f; }
-@media (prefers-color-scheme: dark) { :root { --surface: #171614; --raised: #211f1c; --line: #35322d; --ink: #ece8df; --muted: #aba498; --accent: #7cc2b9; --accent-hover: #9bd3cb; --on-accent: #0f201e; --danger: #f0a08f; } }
-body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--surface); color: var(--ink); font: 16px/1.5 "Public Sans", system-ui, sans-serif; }
-main { max-width: 36rem; margin: 1.5rem; padding: 1.5rem; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; }
+	return ltiPageShell({
+		heading,
+		content: body,
+		error,
+		danger: true,
+		css: `main { max-width: 36rem; margin: 1.5rem; padding: 1.5rem; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; }
 h1 { margin: 0 0 0.5rem; font-size: 1.25rem; }
 p { margin: 0 0 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
 .error { color: var(--danger); font-weight: 600; }
@@ -103,16 +99,8 @@ input[type="text"], input[type="url"] { font: inherit; padding: 0.4rem 0.5rem; b
 .hint { font-size: 0.875rem; margin: 0 0 0.5rem; }
 button { justify-self: start; font: inherit; font-weight: 600; padding: 0.5rem 1rem; border: 0; border-radius: 6px; background: var(--accent); color: var(--on-accent); cursor: pointer; }
 button:hover { background: var(--accent-hover); }
-:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-</style>
-</head>
-<body>
-<main>
-<h1>${escapeHtml(heading)}</h1>
-${body}</main>
-</body>
-</html>
-`;
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }`,
+	});
 }
 
 const PROBLEMS: Record<StarterProblem, string> = {

@@ -1,5 +1,5 @@
 import { type Browser, expect, type Page, test } from "@playwright/test";
-import { createStudent, expectNoViolations, loginAs, query } from "./helpers";
+import { createStudent, expectNoViolations, openAdmin, query } from "./helpers";
 
 /**
  * The workspace agent's own recent warnings on the admin workspace panel
@@ -20,9 +20,7 @@ async function namedStudent(browser: Browser, state = "running"): Promise<string
 }
 
 async function openSection(page: Page, name: string) {
-	await loginAs(page, "carol");
-	await page.goto("/admin");
-	await expect(page.getByTestId("admin-accounts")).toBeVisible({ timeout: 15_000 });
+	await openAdmin(page);
 	await page.getByTestId("admin-filter-text").fill(name);
 	await page.getByRole("button", { name: `Show details for ${name}` }).click();
 	const panel = page.getByRole("region", { name });

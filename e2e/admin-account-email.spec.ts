@@ -3,7 +3,8 @@ import { expect, type Page, test } from "@playwright/test";
 import {
 	expectNoViolations,
 	lockSharedState,
-	loginAs,
+	openAdmin,
+	openDetail,
 	query,
 	SETTINGS_ROW_LOCK,
 	toast,
@@ -35,12 +36,6 @@ test.afterAll(async () => {
 	await setAccountEmail(false);
 	await release?.();
 });
-
-async function openUsers(page: Page): Promise<void> {
-	await loginAs(page, "carol");
-	await page.goto("/admin");
-	await expect(page.getByTestId("admin-accounts")).toBeVisible({ timeout: 15_000 });
-}
 
 function person() {
 	const suffix = crypto.randomUUID().slice(0, 8);
@@ -76,21 +71,10 @@ async function addWithLink(page: Page, options: { checkA11y?: boolean } = {}) {
 	return { ...who, id: row.id, subject: row.oidc_subject };
 }
 
-async function openDetail(page: Page, name: string) {
-	await page.getByTestId("admin-filter-text").fill(name);
-	await page.getByRole("button", { name: `Show details for ${name}` }).click();
-	const panel = page.getByRole("region", { name });
-	// The account's actions sit on the inspector's Account tab.
-	const account = panel.getByRole("tab", { name: "Account" });
-	await account.click();
-	await expect(account).toHaveAttribute("aria-selected", "true");
-	return panel;
-}
-
 test("Add user emails a link to choose a password instead of showing one", async ({
 	page,
 }) => {
-	await openUsers(page);
+	await openAdmin(page);
 	const added = await addWithLink(page, { checkA11y: true });
 	const link = await findMailLink(added.email);
 	expect(link).toMatch(/\/reset-password#[A-Za-z0-9_-]{43}$/);
@@ -102,10 +86,10 @@ test("Add user emails a link to choose a password instead of showing one", async
 });
 
 test("Send reset link asks first, then emails a new link", async ({ page }) => {
-	await openUsers(page);
+	await openAdmin(page);
 	const added = await addWithLink(page);
 	const invite = await findMailLink(added.email);
-	const panel = await openDetail(page, added.name);
+	const panel = await openDetail(page, added.name, { tab: "Account" });
 	await panel.getByRole("button", { name: `Send reset link to ${added.name}` }).click();
 	const dialog = page.getByRole("alertdialog", {
 		name: `Email ${added.name} a reset link?`,
@@ -120,9 +104,9 @@ test("Send reset link asks first, then emails a new link", async ({ page }) => {
 test("a new email keeps the account, emails the new address, and tells the old one", async ({
 	page,
 }) => {
-	await openUsers(page);
+	await openAdmin(page);
 	const added = await addWithLink(page);
-	const panel = await openDetail(page, added.name);
+	const panel = await openDetail(page, added.name, { tab: "Account" });
 	await panel
 		.getByRole("button", { name: `Edit email or username for ${added.name}` })
 		.click();
@@ -150,9 +134,9 @@ test("a new email keeps the account, emails the new address, and tells the old o
 });
 
 test("a new username alone keeps the password and needs no email", async ({ page }) => {
-	await openUsers(page);
+	await openAdmin(page);
 	const added = await addWithLink(page);
-	const panel = await openDetail(page, added.name);
+	const panel = await openDetail(page, added.name, { tab: "Account" });
 	await panel
 		.getByRole("button", { name: `Edit email or username for ${added.name}` })
 		.click();
@@ -173,13 +157,13 @@ test("a new username alone keeps the password and needs no email", async ({ page
 test("with account email off, a new email shows the new password once", async ({
 	page,
 }) => {
-	await openUsers(page);
+	await openAdmin(page);
 	const added = await addWithLink(page);
 	await setAccountEmail(false);
 	try {
 		await page.reload();
 		await expect(page.getByTestId("admin-accounts")).toBeVisible({ timeout: 15_000 });
-		const panel = await openDetail(page, added.name);
+		const panel = await openDetail(page, added.name, { tab: "Account" });
 		await expect(
 			panel.getByRole("button", { name: `Send reset link to ${added.name}` }),
 		).toHaveCount(0);
@@ -200,7 +184,7 @@ test("with account email off, a new email shows the new password once", async ({
 test("Invite emails the invitation when ticked, and Resend sends it again", async ({
 	page,
 }) => {
-	await openUsers(page);
+	await openAdmin(page);
 	const who = person();
 	// Invite and Import sit in the More menu beside "Add user…".
 	await page.getByRole("button", { name: "More", exact: true }).click();
@@ -226,7 +210,7 @@ test("Invite emails the invitation when ticked, and Resend sends it again", asyn
 });
 
 test("CSV import emails each person when ticked", async ({ page }) => {
-	await openUsers(page);
+	await openAdmin(page);
 	const pat = person();
 	const quinn = person();
 	const csv = [

@@ -13,6 +13,7 @@ import {
 	CODE_HELP_ALL_LANGUAGES,
 	createProject,
 	createStudent,
+	installClockForEditor,
 	query,
 	readSeededFile,
 	routeApi,
@@ -66,7 +67,10 @@ async function typeAndSave(
 		.toContain(text);
 }
 
-/** Long enough for the client's first retry (one second) to have happened. */
+/**
+ * Long enough for the client's first retry (one second) to have happened. The
+ * retry is a page timer, so tests run the page's clock past it instead of waiting.
+ */
 const RETRY_WINDOW_MS = 2500;
 
 async function windowFocus(page: Page) {
@@ -121,6 +125,7 @@ test.describe("code help when the server stops", () => {
 		page,
 		context,
 	}) => {
+		await installClockForEditor(page);
 		const student = await createStudent(context);
 		const { wire, project } = await openPython(page, student);
 		await ready(page);
@@ -132,10 +137,10 @@ test.describe("code help when the server stops", () => {
 		await expect(button(page, "Restart code help")).toHaveCount(0);
 
 		// Waiting, editing and refocusing the window do not take the server back.
-		await page.waitForTimeout(RETRY_WINDOW_MS);
+		await page.clock.runFor(RETRY_WINDOW_MS);
 		await typeAndSave(page, student, project.slug, "x");
 		await windowFocus(page);
-		await page.waitForTimeout(RETRY_WINDOW_MS);
+		await page.clock.runFor(RETRY_WINDOW_MS);
 		expect(wire.opened("python")).toBe(1);
 		await expect(status).toHaveText("Code help is on in another window");
 
@@ -152,6 +157,7 @@ test.describe("code help when the server stops", () => {
 	});
 
 	test("idle shows nothing and the next edit reconnects", async ({ page, context }) => {
+		await installClockForEditor(page);
 		const student = await createStudent(context);
 		const { wire, project } = await openPython(page, student);
 		await ready(page);
@@ -160,7 +166,7 @@ test.describe("code help when the server stops", () => {
 		await expect(codeHelpStatus(page, PATH)).toHaveText("");
 		await expect(button(page, "Restart code help")).toHaveCount(0);
 		await expect(button(page, "Use here")).toHaveCount(0);
-		await page.waitForTimeout(RETRY_WINDOW_MS);
+		await page.clock.runFor(RETRY_WINDOW_MS);
 		expect(wire.opened("python")).toBe(1);
 
 		await typeAndSave(page, student, project.slug, "y");
@@ -184,6 +190,7 @@ test.describe("code help when the server stops", () => {
 		page,
 		context,
 	}) => {
+		await installClockForEditor(page);
 		const student = await createStudent(context);
 		const { wire } = await openPython(page, student);
 		await ready(page);
@@ -193,7 +200,7 @@ test.describe("code help when the server stops", () => {
 		await expect(status).toHaveText("Code help stopped");
 		await expect(status).not.toContainText("memory");
 		await expect(button(page, "Restart code help")).toBeVisible();
-		await page.waitForTimeout(RETRY_WINDOW_MS);
+		await page.clock.runFor(RETRY_WINDOW_MS);
 		expect(wire.opened("python")).toBe(1);
 
 		await button(page, "Restart code help").click();
@@ -240,6 +247,7 @@ test.describe("code help when the server stops", () => {
 		page,
 		context,
 	}) => {
+		await installClockForEditor(page);
 		const student = await createStudent(context);
 		const { wire, project } = await openPython(page, student);
 		await ready(page);
@@ -251,20 +259,20 @@ test.describe("code help when the server stops", () => {
 		await editorLines(page, PATH).click();
 		await page.keyboard.press("Control+Home");
 		await page.keyboard.press("Control+Space");
-		await page.waitForTimeout(1000);
+		await page.clock.runFor(1000);
 		await expect(page.locator(".suggest-widget")).not.toContainText("portikus_example");
 		await page
 			.getByTestId(`editor-${PATH}`)
 			.locator(".view-line")
 			.first()
 			.hover({ position: { x: 2, y: 6 } });
-		await page.waitForTimeout(1000);
+		await page.clock.runFor(1000);
 		await expect(page.locator(".monaco-hover:not(.hidden)")).toHaveCount(0);
 		expect(wire.sentWith("textDocument/completion", "python")).toHaveLength(0);
 		expect(wire.sentWith("textDocument/hover", "python")).toHaveLength(0);
 
 		await typeAndSave(page, student, project.slug, "z");
-		await page.waitForTimeout(RETRY_WINDOW_MS);
+		await page.clock.runFor(RETRY_WINDOW_MS);
 		expect(wire.opened("python")).toBe(1);
 
 		await button(page, "Restart code help").click();
@@ -353,6 +361,7 @@ test.describe("code help when the server stops", () => {
 	});
 
 	test("disabled shows nothing and is never retried", async ({ page, context }) => {
+		await installClockForEditor(page);
 		const student = await createStudent(context);
 		const { wire, project } = await openPython(page, student);
 		await ready(page);
@@ -366,7 +375,7 @@ test.describe("code help when the server stops", () => {
 		// Not on a timer, not on an edit, and not when the window is focused.
 		await typeAndSave(page, student, project.slug, "q");
 		await windowFocus(page);
-		await page.waitForTimeout(RETRY_WINDOW_MS + 1000);
+		await page.clock.runFor(RETRY_WINDOW_MS + 1000);
 		expect(wire.opened("python")).toBe(1);
 		expect(wire.opened("ruff")).toBe(1);
 		await expect(status).toHaveCount(0);
@@ -431,11 +440,12 @@ test.describe("code help switched off for the site", () => {
 		page,
 		context,
 	}) => {
+		await installClockForEditor(page);
 		const student = await createStudent(context);
 		await stubLanguages(page, []);
 		const { wire, project } = await openPython(page, student);
 
-		await page.waitForTimeout(RETRY_WINDOW_MS + 1000);
+		await page.clock.runFor(RETRY_WINDOW_MS + 1000);
 		expect(wire.opened("python")).toBe(0);
 		expect(wire.opened("ruff")).toBe(0);
 		await expect(page.getByTestId(`editor-code-help-${PATH}`)).toHaveCount(0);
@@ -444,7 +454,7 @@ test.describe("code help switched off for the site", () => {
 		// The plain editor still edits and saves, and offers no server suggestions.
 		await typeAndSave(page, student, project.slug, "p");
 		await page.keyboard.press("Control+Space");
-		await page.waitForTimeout(1000);
+		await page.clock.runFor(1000);
 		await expect(page.locator(".suggest-widget")).not.toContainText("portikus_example");
 		expect(wire.sent).toHaveLength(0);
 
@@ -473,6 +483,7 @@ test.describe("code help and the site switch", () => {
 		page,
 		context,
 	}) => {
+		await installClockForEditor(page);
 		const student = await createStudent(context);
 		await setLanguages("{}");
 		// The real settings say the switch is off.
@@ -505,7 +516,7 @@ test.describe("code help and the site switch", () => {
 
 		await typeAndSave(page, student, project.slug, "w");
 		await windowFocus(page);
-		await page.waitForTimeout(RETRY_WINDOW_MS + 1000);
+		await page.clock.runFor(RETRY_WINDOW_MS + 1000);
 		expect(wire.opened("python")).toBe(1);
 		expect(wire.opened("ruff")).toBe(1);
 		await expect(status).toHaveCount(0);
@@ -607,6 +618,7 @@ test.describe("code help and the site switch", () => {
 		page,
 		context,
 	}) => {
+		await installClockForEditor(page);
 		const student = await createStudent(context);
 		await setLanguages("{typescript}");
 		// The page believes both languages are on, as one loaded before the change would.
@@ -642,7 +654,7 @@ test.describe("code help and the site switch", () => {
 
 		// The refused language is not tried again.
 		await windowFocus(page);
-		await page.waitForTimeout(RETRY_WINDOW_MS);
+		await page.clock.runFor(RETRY_WINDOW_MS);
 		expect(wire.opened("python")).toBe(1);
 		expect(wire.opened("ruff")).toBe(1);
 		expect(wire.opened("typescript")).toBe(1);

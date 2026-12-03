@@ -187,22 +187,3 @@
           certificate.{% else %}Run `sudo portikus reset-certificate` to put
           the site back on the internal authority, then fix the settings on
           the Certificate page.{% endif %}
-
-# ── What releases before the certificate page left behind ────────
-# Caddy read the token from its environment then.  The Caddyfile above no
-# longer does, so the running Caddy needs no restart.
-- name: Remove the old token file, its drop-in and the old certificate copy
-  ansible.builtin.file:
-    path: "{{ item }}"
-    state: absent
-  loop:
-    - /etc/portikus/caddy-dns.env
-    - /etc/systemd/system/caddy.service.d/20-portikus-dns.conf
-    - /etc/caddy/portikus-tls
-  register: caddy_old_tls
-
-# Now, not at the end of the play, so no restart before then reads the gone file.
-- name: Forget the old drop-in  # noqa: no-handler
-  ansible.builtin.systemd:
-    daemon_reload: true
-  when: caddy_old_tls is changed

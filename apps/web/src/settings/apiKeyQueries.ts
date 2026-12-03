@@ -4,14 +4,10 @@ import {
 	ApiKeyList,
 	type CreateApiKeyRequest,
 	CreatedApiKey,
-	PasskeyOptions,
 } from "@portikus/contracts";
-import {
-	type PublicKeyCredentialRequestOptionsJSON,
-	startAuthentication,
-} from "@simplewebauthn/browser";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request, sendJson } from "../api/request.js";
+import { passkeyAssertion } from "../second-factor/passkey.js";
 
 /** The owner's own API keys (SPEC.md sections 24.8 and 24.13). */
 
@@ -43,20 +39,12 @@ export function useCreateApiKey() {
 	);
 }
 
-/** Answer a passkey challenge made for the key actions (SPEC.md section 24.13). */
-async function passkeyProof() {
-	const options = await sendJson(PasskeyOptions, "/me/api-keys/passkey/start", {});
-	return startAuthentication({
-		optionsJSON: options as unknown as PublicKeyCredentialRequestOptionsJSON,
-	});
-}
-
-/** Create after proving one of the account's passkeys. */
+/** Create after proving one of the account's passkeys (SPEC.md section 24.13). */
 export function useCreateApiKeyWithPasskey() {
 	return useKeyMutation(async (fields: NewApiKey) =>
 		sendJson(CreatedApiKey, "/me/api-keys", {
 			...fields,
-			credential: await passkeyProof(),
+			credential: await passkeyAssertion("/me/api-keys/passkey/start"),
 		}),
 	);
 }
@@ -77,7 +65,8 @@ export function useRotateApiKey() {
 	return useKeyMutation(
 		async ({ id, code, passkey }: { id: string; code?: string; passkey?: boolean }) => {
 			let proof = {};
-			if (passkey) proof = { credential: await passkeyProof() };
+			if (passkey)
+				proof = { credential: await passkeyAssertion("/me/api-keys/passkey/start") };
 			else if (code !== undefined) proof = { code };
 			return sendJson(CreatedApiKey, `/me/api-keys/${id}/rotate`, proof);
 		},

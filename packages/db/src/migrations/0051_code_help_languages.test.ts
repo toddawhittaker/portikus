@@ -1,15 +1,11 @@
 import { type Kysely, sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { createTestDb, hasTestDb, type TestDb } from "../testing.js";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { createTestDb, dbDescribe, type TestDb } from "../testing.js";
 import { down as stepDown, up as stepUp } from "./0051_code_help_languages.js";
 
 /** Code help is a set of languages; the old switch carries over both ways (SPEC.md section 13.6, ADR 0067). */
 
-if (!hasTestDb()) {
-	console.log("TEST_DATABASE_URL is not set — skipping migration 0051 tests.");
-}
-
-describe.skipIf(!hasTestDb())("migration 0051_code_help_languages", () => {
+dbDescribe("migration 0051_code_help_languages", () => {
 	let t: TestDb;
 	const up = () => stepUp(t.db as unknown as Kysely<unknown>);
 	const down = () => stepDown(t.db as unknown as Kysely<unknown>);

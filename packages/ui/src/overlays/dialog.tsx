@@ -4,7 +4,6 @@ import { IconButton } from "../primitives/index.js";
 import { hideLateContent } from "./hide-late-content.js";
 
 export const DialogRoot = RadixDialog.Root;
-export const DialogTrigger = RadixDialog.Trigger;
 
 export interface DialogProps {
 	id?: string;

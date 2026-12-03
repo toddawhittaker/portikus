@@ -13,10 +13,6 @@ set -euo pipefail
 # ---------------------------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------------------------
-POOL="workspace-data"
-PROJECT="portikus"
-PROFILE="workspace"
-IMAGE="portikus"
 HOME_SIZE="25GB"
 DOCKER_SIZE="20GB"
 RECOVERY_SIZE="3GiB"
@@ -26,6 +22,23 @@ RECOVERY_PATH="/var/lib/portikus/recovery"
 # Helpers
 # ---------------------------------------------------------------------------
 die() { echo "error: $*" >&2; exit 1; }
+
+# The pool, project, profile and image are the controller's own, so this
+# script always works on the instances the platform made.  Only these lines
+# are read: the file also holds the controller's token.
+CONTROLLER_ENV="/etc/portikus/controller.env"
+controller_names=$(sudo -n grep -E '^INCUS_(POOL|PROJECT|PROFILE|IMAGE_ALIAS)=' "$CONTROLLER_ENV") \
+    || die "cannot read the Incus names from ${CONTROLLER_ENV}"
+controller_name() {
+    local value
+    value=$(sed -n "s/^$1=//p" <<<"$controller_names" | tail -1)
+    [[ "$value" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || die "${CONTROLLER_ENV} has no valid $1"
+    printf '%s' "$value"
+}
+POOL=$(controller_name INCUS_POOL)
+PROJECT=$(controller_name INCUS_PROJECT)
+PROFILE=$(controller_name INCUS_PROFILE)
+IMAGE=$(controller_name INCUS_IMAGE_ALIAS)
 
 # The incus CLI reads a YAML config from standard input whenever standard
 # input is not a terminal, so a command run over ssh from an interactive

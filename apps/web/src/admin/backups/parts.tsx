@@ -70,7 +70,7 @@ export function Table({
 }) {
 	if (empty !== null) {
 		return (
-			<p className="pk-muted m-0 text-[13px]" data-testid={`${testId}-empty`}>
+			<p className="pk-muted m-0 text-sm" data-testid={`${testId}-empty`}>
 				{empty}
 			</p>
 		);

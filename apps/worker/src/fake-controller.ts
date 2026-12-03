@@ -117,8 +117,8 @@ export class FakeControllerClient implements ControllerClient {
 		rates: null,
 	};
 
-	async hostSnapshot(signal?: AbortSignal): Promise<HostSnapshot> {
-		this.calls.push({ method: "hostSnapshot", args: [signal] });
+	async hostSnapshot(budgetMs?: number): Promise<HostSnapshot> {
+		this.calls.push({ method: "hostSnapshot", args: [budgetMs] });
 		if (this.hostResult instanceof Error) throw this.hostResult;
 		return this.hostResult;
 	}
@@ -137,8 +137,8 @@ export class FakeControllerClient implements ControllerClient {
 
 	usageResult: InstanceUsage[] | Error = [];
 
-	async usage(signal?: AbortSignal): Promise<InstanceUsage[]> {
-		this.calls.push({ method: "usage", args: [signal] });
+	async usage(budgetMs?: number): Promise<InstanceUsage[]> {
+		this.calls.push({ method: "usage", args: [budgetMs] });
 		if (this.usageResult instanceof Error) throw this.usageResult;
 		return this.usageResult;
 	}
@@ -153,8 +153,8 @@ export class FakeControllerClient implements ControllerClient {
 
 	processesResult: InstanceProcess[] | Error = [];
 
-	async processes(name: string, signal?: AbortSignal): Promise<InstanceProcess[]> {
-		this.calls.push({ method: "processes", args: [name, signal] });
+	async processes(name: string, budgetMs?: number): Promise<InstanceProcess[]> {
+		this.calls.push({ method: "processes", args: [name, budgetMs] });
 		if (this.processesResult instanceof Error) throw this.processesResult;
 		return this.processesResult;
 	}

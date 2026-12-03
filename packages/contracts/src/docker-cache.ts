@@ -313,6 +313,9 @@ export const OTHER_IMAGES_LABEL = "(other images)";
 export const SEED_VOLUME_NAME = "portikus-docker-seed";
 /** Largest seed an administrator may allow. */
 export const SEED_MAX_GIB_LIMIT = 64;
+/** The seed size cap and GHCR switch when the settings row is missing; match the column defaults. */
+export const SEED_MAX_GIB_DEFAULT = 8;
+export const DOCKER_GHCR_ENABLED_DEFAULT = true;
 
 /** The cache clears itself past this share of its filesystem. */
 export const REGISTRY_AUTO_CLEAR_PERCENT = 90;

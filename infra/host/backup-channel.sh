@@ -52,17 +52,8 @@ BACKUP_CMD="${PORTIKUS_BACKUP_CMD:-${here}/portikus-backup}"
 RESTORE_COPY_CMD="${PORTIKUS_RESTORE_COPY_CMD:-${here}/portikus-restore-copy}"
 MAC_KEY="${PORTIKUS_BACKUP_MAC_KEY:-}"
 MAC_CMD="${here}/portikus-backup-mac"
-# The retention floor comes from the unit, never from a request (ADR 0039).
-MIN_AGE_DAYS="${PORTIKUS_BACKUP_MIN_AGE_DAYS:-14}"
-MIN_FREE_MB="${PORTIKUS_BACKUP_MIN_FREE_MB:-1024}"
-MAX_REQUESTED="${PORTIKUS_BACKUP_MAX_REQUESTED:-3}"
-[[ "$MIN_FREE_MB" =~ ^[0-9]{1,9}$ ]] || MIN_FREE_MB=1024
-[[ "$MAX_REQUESTED" =~ ^[0-9]{1,3}$ ]] || MAX_REQUESTED=3
-KEEP_COMPLETE="${PORTIKUS_BACKUP_KEEP_COMPLETE:-3}"
-[[ "$MIN_AGE_DAYS" =~ ^[0-9]{1,4}$ ]] || MIN_AGE_DAYS=14
-[[ "$KEEP_COMPLETE" =~ ^[0-9]{1,3}$ ]] || KEEP_COMPLETE=3
-MIN_GAP_MINUTES="${PORTIKUS_BACKUP_MIN_GAP_MINUTES:-60}"
-[[ "$MIN_GAP_MINUTES" =~ ^[0-9]{1,4}$ ]] || MIN_GAP_MINUTES=60
+# The limits come from portikus-backup-lib.sh (a unit may override them),
+# never from a request (ADR 0039).
 # A real request line is under 300 bytes.
 PULL_MAX_BYTES=4096
 HEARTBEAT_SECONDS=30
@@ -73,7 +64,6 @@ MAX_DRAIN_SECONDS=25
 # The same forms as packages/contracts/src/backups.ts.
 SET_PATTERN='^[0-9]{8}T[0-9]{6}Z$'
 DUMP_PATTERN='^portikus-pre-[a-z0-9][a-z0-9-]{0,62}\.dump$'
-INSTANCE_PATTERN='^ws-[0-9a-f]{24}$'
 RESTORE_DIR_PATTERN='^restored-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{4}$'
 UUID_PATTERN='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
 HOSTNAME_PATTERN='^[a-z0-9][a-z0-9-]{0,62}$'
@@ -90,7 +80,7 @@ UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-
 PAT = {
     "stamp": re.compile(r"[0-9]{8}T[0-9]{6}Z"),
     "file": re.compile(r"portikus-pre-[a-z0-9][a-z0-9-]{0,62}\.dump"),
-    "instance": re.compile(r"ws-[0-9a-f]{24}"),
+    "instance": re.compile(sys.argv[3]),
     "dir": re.compile(r"restored-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{4}"),
 }
 ARGS = {
@@ -150,14 +140,14 @@ print("\t".join(["ok", kind, rid] + [args.get(n, "-") for n in ("stamp", "instan
 '
 
 # Prints the report document (BackupChannelReport) to stdout.
-#   argv: host_dir vm state_dir running nightly_file request_file max_bytes
+#   argv: host_dir vm state_dir running nightly_file request_file max_bytes ws_name
 BUILD_REPORT='
 import json, os, re, stat, subprocess, sys, time
 from datetime import datetime, timezone
-host_dir, vm, state, running, nightly_file, request_file, max_bytes = sys.argv[1:8]
+host_dir, vm, state, running, nightly_file, request_file, max_bytes, ws_name = sys.argv[1:9]
 SET = re.compile(r"[0-9]{8}T[0-9]{6}Z")
 DUMP = re.compile(r"portikus-pre-[a-z0-9][a-z0-9-]{0,62}\.dump")
-VOLFILE = re.compile(r"(ws-[0-9a-f]{24})-(home|recovery)\.age")
+VOLFILE = re.compile(f"({ws_name})-(home|recovery)\\.age")
 FAILED = re.compile(r"[a-z0-9][a-z0-9-]{0,80}")
 def iso(t):
     return datetime.fromtimestamp(int(t), timezone.utc).isoformat(timespec="seconds")
@@ -367,7 +357,7 @@ report() {
   local out="${scratch}/report.$$.${RANDOM}.json"
   if key_installed; then export CH_KEY_INSTALLED=yes; else export CH_KEY_INSTALLED=no; fi
   export CH_KEY="$KEY" CH_MAC_CMD="$MAC_CMD" CH_KEEP_COMPLETE="$KEEP_COMPLETE"
-  python3 -c "$BUILD_REPORT" "$HOST_DIR" "$VM_NAME" "$STATE" "$1" "${scratch}/nightly" "${2:-}" 262144 >"$out"
+  python3 -c "$BUILD_REPORT" "$HOST_DIR" "$VM_NAME" "$STATE" "$1" "${scratch}/nightly" "${2:-}" 262144 "$WS_NAME" >"$out"
   vm_in sudo portikus backup-channel report <"$out" >/dev/null
 }
 
@@ -572,7 +562,7 @@ handle_request() {
   fi
 
   local verdict f1 f2 f3 f4 f5 f6
-  IFS=$'\t' read -r verdict f1 f2 f3 f4 f5 f6 < <(python3 -c "$PARSE_REQUEST" "${scratch}/pull" "$PULL_MAX_BYTES")
+  IFS=$'\t' read -r verdict f1 f2 f3 f4 f5 f6 < <(python3 -c "$PARSE_REQUEST" "${scratch}/pull" "$PULL_MAX_BYTES" "$WS_NAME")
   case "$verdict" in
     none)
       # After a delete, finish has just sent a fresh status.

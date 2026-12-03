@@ -9,6 +9,7 @@ import { useState } from "react";
 import { flushSync } from "react-dom";
 import { z } from "zod";
 import { ApiError, errorText, sendJson } from "../api/request.js";
+import { focusField } from "../second-factor/focusField.js";
 
 /** The server's minimum (contracts ChangePasswordRequest). */
 const MIN_PASSWORD_LENGTH = 15;
@@ -81,10 +82,7 @@ export function ChangePasswordForm({
 		flushSync(() => setErrors(found));
 		const first = FIELDS.find((field) => found[field]);
 		if (!first) return;
-		// Blur first so focusing an already-focused field reads its error again.
-		const input = document.getElementById(`${idPrefix}-${first}`);
-		input?.blur();
-		input?.focus();
+		focusField(`${idPrefix}-${first}`);
 	}
 
 	async function submit() {

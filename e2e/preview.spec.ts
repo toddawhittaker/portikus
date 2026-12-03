@@ -232,6 +232,33 @@ test.describe("application preview", () => {
 		await expect(page.getByTestId("running-open-5432")).toHaveCount(0);
 	});
 
+	test("the Retry button on an inactive preview is a small secondary button", async ({
+		page,
+		context,
+	}) => {
+		const student = await createStudent(context);
+		await seedListening(student.workspaceId, []);
+		const project = await createProject(student.workspaceId, { name: "retry-look" });
+		await savePreviewTab(project.id, 5355);
+
+		await page.goto(workspacePath(student.workspaceId, project.id));
+		const retry = page.getByTestId("preview-retry");
+		await expect(retry).toBeVisible({ timeout: 20_000 });
+
+		await expect(retry).toHaveClass(/pk-btn/);
+		await expect(retry).toHaveCSS("font-size", "13px");
+		const height = await retry.evaluate(
+			(el) =>
+				[
+					getComputedStyle(el).height,
+					getComputedStyle(document.documentElement).getPropertyValue(
+						"--size-control-sm",
+					),
+				] as const,
+		);
+		expect(height[0]).toBe(height[1].trim());
+	});
+
 	test("a saved preview reconnects when the application starts again", async ({
 		page,
 		context,

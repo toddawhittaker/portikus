@@ -214,13 +214,19 @@ test("each call has its budget and sends it to the controller", async () => {
 	}
 });
 
-test("a caller's own abort reads as unreachable, not TIMEOUT", async () => {
-	vi.stubGlobal("fetch", hangingFetch());
+test("a caller's own budget is sent and enforced", async () => {
+	vi.useFakeTimers();
+	const headers: unknown[] = [];
+	vi.stubGlobal("fetch", hangingFetch(headers));
 	const client = new HttpControllerClient("http://controller", "tok");
-	const ac = new AbortController();
-	const caught = client.usage(ac.signal).catch((e: unknown) => e);
-	ac.abort();
-	expect(((await caught) as ControllerClientError).code).toBe("INCUS_UNAVAILABLE");
+	const caught = client.usage(20_000).catch((e: unknown) => e);
+	expect(headers).toEqual([
+		expect.objectContaining({ [CONTROLLER_BUDGET_HEADER]: "20000" }),
+	]);
+	await vi.advanceTimersByTimeAsync(19_999);
+	expect(await Promise.race([caught, Promise.resolve("pending")])).toBe("pending");
+	await vi.advanceTimersByTimeAsync(1);
+	expect(((await caught) as ControllerClientError).code).toBe("TIMEOUT");
 });
 
 const WS = "ws-0123456789abcdef01234567";

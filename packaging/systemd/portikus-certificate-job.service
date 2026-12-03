@@ -20,21 +20,10 @@ ExecStopPost=/usr/lib/portikus/certificate-job recover
 # A test and a production issuance, each stopped at 5 minutes, and the checks.
 TimeoutStartSec=30min
 UMask=0077
-NoNewPrivileges=yes
-PrivateTmp=yes
 ProtectSystem=strict
 # The state directory and the API's trust bundle, the job and status
 # directories, and Caddy's storage, which new certificates are copied into.
 ReadWritePaths=/etc/portikus /var/lib/portikus/certificate-jobs /var/lib/portikus/certificate /var/lib/caddy
-ProtectHome=yes
-ProtectKernelModules=yes
-ProtectKernelLogs=yes
-ProtectKernelTunables=yes
-ProtectControlGroups=yes
-ProtectClock=yes
-RestrictRealtime=yes
-LockPersonality=yes
-SystemCallArchitectures=native
 # The throwaway Caddy talks to the ACME service; systemctl and the journal need local sockets.
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 

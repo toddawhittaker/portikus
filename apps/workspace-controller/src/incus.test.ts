@@ -615,10 +615,17 @@ interface ExecSeen {
 /**
  * A fake exec endpoint. The command is an operation that ends with `ret`
  * (or a wait that times out when `ret` is "timeout"). With websockets asked
- * for, stdout carries `stdout` and closes, or floods without end when
- * `stdout` is "flood", as a student's command can.
+ * for, stdout carries `stdout` as binary frames, then stdout and stderr each
+ * get the empty text frame Incus sends at the end of a stream. Incus 7.6 then
+ * closes both sockets; Incus 7.7 leaves them open for the client to close.
+ * Stdout floods without end when `stdout` is "flood", as a student's command can.
  */
-function execServer(ret: number | "timeout", stdout: string, seen: ExecSeen) {
+function execServer(
+	ret: number | "timeout",
+	stdout: string,
+	seen: ExecSeen,
+	incus: "7.6" | "7.7" = "7.6",
+) {
 	const wss = new WebSocketServer({ noServer: true });
 	const connected = new Map<string, WebSocket>();
 	upgrade = (req, socket, head) => {
@@ -648,8 +655,14 @@ function execServer(ret: number | "timeout", stdout: string, seen: ExecSeen) {
 				};
 				pump();
 			} else {
-				out.send(Buffer.from(stdout));
-				out.close();
+				const err = connected.get("s2");
+				if (stdout) out.send(Buffer.from(stdout));
+				out.send("");
+				err?.send("");
+				if (incus === "7.6") {
+					out.close();
+					err?.close();
+				}
 			}
 		});
 	};
@@ -708,7 +721,7 @@ test("exec runs a command and reports its exit status, with no output kept", asy
 	]);
 });
 
-test("exec reads stdout over the exec websocket as the user given, never from a host log", async () => {
+test("exec reads stdout over the exec websocket as the user given, never from a host log, and ends when Incus 7.6 closes the sockets", async () => {
 	const seen = execSeen();
 	handler = execServer(0, "htop\n", seen);
 	const client = new IncusClient({ socketPath, project: "testproj" });
@@ -731,6 +744,22 @@ test("exec reads stdout over the exec websocket as the user given, never from a 
 		"WS sc",
 	]);
 	expect(seen.requests.some((r) => r.includes("/logs/"))).toBe(false);
+});
+
+test("exec ends on the end-of-stream frames when Incus 7.7 leaves the output sockets open", async () => {
+	const seen = execSeen();
+	handler = execServer(0, "htop\n", seen, "7.7");
+	const client = new IncusClient({ socketPath, project: "testproj" });
+	const started = Date.now();
+	const result = await client.exec("ws-a", ["cat", "x"], {
+		timeoutSeconds: 5,
+		outputMaxBytes: 100,
+	});
+	expect(result).toEqual({ status: 0, stdout: Buffer.from("htop\n"), tooLarge: false });
+	expect(Date.now() - started).toBeLessThan(2_000);
+	// The client closes the sockets Incus 7.7 leaves open.
+	await vi.waitFor(() => expect(seen.closed).toBe(4));
+	expect(seen.control).toEqual([]);
 });
 
 test("exec stops a flood of output at the limit: kills the command and closes every socket", async () => {

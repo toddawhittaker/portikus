@@ -9,6 +9,7 @@ import { join } from "node:path";
 import type { PublishedReleasesFile } from "@portikus/contracts";
 import {
 	createTestDb,
+	dbTest,
 	hasTestDb,
 	insertTestUser,
 	type TestDb,
@@ -69,7 +70,7 @@ test("readPublished is null when the check never ran or wrote nonsense", async (
 	expect(await readPublished(imagesDir)).toBeNull();
 });
 
-test.skipIf(skip)(
+dbTest(
 	"notifies each enabled administrator once per version, and no one else",
 	async () => {
 		const admin = await insertTestUser(tdb.db, { role: "administrator" });
@@ -95,7 +96,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("a later version gets its own notification", async () => {
+dbTest("a later version gets its own notification", async () => {
 	const admin = await insertTestUser(tdb.db, { role: "administrator" });
 	await putPublished({ image: "2026.09.13" });
 	await noticeReleases(tdb.db, imagesDir);
@@ -107,14 +108,14 @@ test.skipIf(skip)("a later version gets its own notification", async () => {
 	]);
 });
 
-test.skipIf(skip)("stays quiet when the newest image is on the server", async () => {
+dbTest("stays quiet when the newest image is on the server", async () => {
 	const admin = await insertTestUser(tdb.db, { role: "administrator" });
 	await putPublished({ image: "2026.09.12" });
 	await noticeReleases(tdb.db, imagesDir);
 	expect(await titlesFor(admin)).toEqual([]);
 });
 
-test.skipIf(skip)("two checks at once still send one notification", async () => {
+dbTest("two checks at once still send one notification", async () => {
 	const admin = await insertTestUser(tdb.db, { role: "administrator" });
 	await putPublished({ image: "2026.09.13" });
 	await Promise.all([

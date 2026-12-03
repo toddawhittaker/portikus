@@ -1,15 +1,7 @@
 import { execFile } from "node:child_process";
-import {
-	mkdir,
-	readdir,
-	readFile,
-	rename,
-	rm,
-	stat,
-	writeFile,
-} from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type {
@@ -17,6 +9,7 @@ import type {
 	SiteJobRequest,
 	SiteJobStatusFile,
 } from "../packages/contracts/dist/site.js";
+import { writeAtomic } from "./fake-host-files";
 import { API_PORT } from "./ports";
 
 /**
@@ -113,13 +106,6 @@ function runJob(outcome: SiteJobOutcome, expire?: string): Promise<unknown> {
 		JSON.stringify(outcome),
 	];
 	return promisify(execFile)("python3", expire ? [...args, expire] : args);
-}
-
-/** Write then rename, as setup does, so the API never reads half a file. */
-async function writeAtomic(path: string, text: string): Promise<void> {
-	await mkdir(dirname(path), { recursive: true });
-	await writeFile(`${path}.tmp`, text);
-	await rename(`${path}.tmp`, path);
 }
 
 /**

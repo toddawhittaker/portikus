@@ -141,6 +141,7 @@ test.describe("accessible overlays", () => {
 		page,
 		context,
 	}) => {
+		await page.clock.install();
 		const student = await createStudent(context);
 		const first = await createProject(student.workspaceId, { name: "Aa Neighbour" });
 		const second = await createProject(student.workspaceId, { name: "Ab Neighbour" });
@@ -175,7 +176,8 @@ test.describe("accessible overlays", () => {
 		const box = await page.locator(".pk-tooltip").boundingBox();
 		if (!box) throw new Error("tooltip has no box");
 		await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 5 });
-		await page.waitForTimeout(300);
+		// Past any close delay the tooltip runs on the page's clock.
+		await page.clock.runFor(300);
 		await expect(page.locator(".pk-tooltip")).toBeVisible();
 	});
 

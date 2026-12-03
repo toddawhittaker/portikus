@@ -72,6 +72,7 @@ test("column headers sort a view of the table and the file keeps its order", asy
 	page,
 	context,
 }) => {
+	await page.clock.install();
 	test.setTimeout(90_000);
 	const student = await createStudent(context);
 	await query(
@@ -114,7 +115,7 @@ test("column headers sort a view of the table and the file keeps its order", asy
 		"data-status",
 		"saved",
 	);
-	await page.waitForTimeout(AUTOSAVE_DELAY_SECONDS * 1000 + 1000);
+	await page.clock.runFor(AUTOSAVE_DELAY_SECONDS * 1000 + 1000);
 	await expect(page.getByTestId(`file-status-${path}`)).toHaveAttribute(
 		"data-status",
 		"saved",

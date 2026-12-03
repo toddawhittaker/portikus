@@ -117,6 +117,7 @@ test.describe("file tree accessibility", () => {
 
 	/** The APG tree view keys: Home, End and type-ahead (SPEC.md §25.8). */
 	test("jumps with Home, End and typed letters", async ({ page, context }) => {
+		await page.clock.install();
 		const student = await createStudent(context);
 		await openProject(page, student.workspaceId, "Keys Jump");
 		await expect(page.getByRole("tree")).toHaveAttribute(
@@ -137,7 +138,7 @@ test.describe("file tree accessibility", () => {
 		await page.keyboard.type("re");
 		await expect(row(page, "README.md")).toBeFocused();
 		// After a pause the typed text starts again (TYPE_AHEAD_RESET_MS).
-		await page.waitForTimeout(700);
+		await page.clock.runFor(700);
 		await page.keyboard.type(".");
 		await expect(row(page, ".env")).toBeFocused();
 	});

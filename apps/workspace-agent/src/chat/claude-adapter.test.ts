@@ -5,7 +5,6 @@ import {
 	ChatOpenCard,
 	ChatServerEvent,
 	MAX_CHAT_COMMANDS,
-	MAX_CHAT_IMAGE_BYTES,
 	MAX_CHAT_MODES,
 	MAX_CHAT_PLAN_CHARS,
 	MAX_CHAT_SERVER_FRAME_BYTES,
@@ -18,16 +17,14 @@ import {
 	cardForTool,
 	chatCommands,
 	decisionForOption,
-	imagePart,
 	limitsFromUsage,
-	MAX_CARD_INPUT_BYTES,
 	mergeRateLimits,
 	PERMISSION_OPTION,
 	permissionResult,
 	questionResult,
-	shortenedInput,
 	toolResultParts,
 } from "./claude-adapter.js";
+import { MAX_CARD_INPUT_BYTES } from "./tool-rows.js";
 
 /**
  * Frames recorded from Claude Code 2.1.319 through the Agent SDK with
@@ -117,25 +114,6 @@ describe("mapping recorded SDK frames", () => {
 });
 
 describe("tool output parts", () => {
-	test("SVG is never shown as an image", () => {
-		expect(
-			imagePart({
-				type: "image",
-				source: { type: "base64", media_type: "image/svg+xml", data: "PHN2Zz4=" },
-			}),
-		).toEqual({ type: "text", text: "[image in a format the chat does not show]" });
-	});
-
-	test("an image over the cap is omitted", () => {
-		const data = "A".repeat(Math.ceil((MAX_CHAT_IMAGE_BYTES + 3) / 3) * 4);
-		expect(
-			imagePart({
-				type: "image",
-				source: { type: "base64", media_type: "image/png", data },
-			}),
-		).toEqual({ type: "imageOmitted", mediaType: "image/png" });
-	});
-
 	test("a plain string result is one text part", () => {
 		expect(toolResultParts("ok")).toEqual([{ type: "text", text: "ok" }]);
 	});
@@ -331,14 +309,6 @@ describe("cards", () => {
 				"… (shortened)",
 			),
 		).toBe(true);
-	});
-
-	test("a small input is shown whole, and many short strings still fit", () => {
-		expect(shortenedInput({ command: "ls" })).toEqual({ command: "ls" });
-		const many = { items: Array.from({ length: 2000 }, () => "y".repeat(200)) };
-		expect(
-			Buffer.byteLength(JSON.stringify(shortenedInput(many, 64 * 1024))),
-		).toBeLessThanOrEqual(64 * 1024);
 	});
 
 	test("AskUserQuestion becomes a question card keyed by the tool call", () => {

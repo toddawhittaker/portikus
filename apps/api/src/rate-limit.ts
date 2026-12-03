@@ -3,6 +3,7 @@ import { isIPv4, isIPv6 } from "node:net";
 import type { ApiConfig } from "@portikus/config";
 import type { ApiError } from "@portikus/contracts";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { ROUTE_POLICY } from "./route-policy.js";
 
 /**
  * Fixed-window request counters kept in this process, which the pilot runs
@@ -223,39 +224,25 @@ export function liveHelpSocketLimit(): UserLimit {
 	);
 }
 
+/** Routes the anonymous limit leaves to their own throttles; see `ANONYMOUS_ROUTES`. */
+const NOT_ANONYMOUS_LIMITED = [" /edge/certificate-ask", " /preview/authorize"];
+
 /**
  * Routes that need no session, as `"<METHOD> <url pattern>"`. The limit
- * cannot read the session, so it matches this fixed list (SPEC.md section
- * 24.13). `/edge/certificate-ask` is left out because Caddy asks it with no
- * client address, and `/preview/authorize` because it has its own count of
- * made-up cookies.
+ * cannot read the session, so it matches the public and preview-edge routes
+ * of `ROUTE_POLICY` (SPEC.md section 24.13). `/edge/certificate-ask` is left
+ * out because Caddy asks it with no client address, and `/preview/authorize`
+ * because it has its own count of made-up cookies.
  */
-export const ANONYMOUS_ROUTES: ReadonlySet<string> = new Set([
-	"GET /health",
-	"GET /auth/login",
-	"HEAD /auth/login",
-	"GET /auth/callback",
-	"HEAD /auth/callback",
-	"POST /auth/logout",
-	"POST /auth/password-reset",
-	"POST /auth/password-reset/complete",
-	"GET /edge/signin-throttle",
-	"HEAD /edge/signin-throttle",
-	"POST /dex/auth/*",
-	"GET /.well-known/portikus-preflight/:nonce",
-	"HEAD /.well-known/portikus-preflight/:nonce",
-	"GET /lti/login",
-	"HEAD /lti/login",
-	"POST /lti/login",
-	"POST /lti/launch",
-	"POST /lti/deep-link",
-	"GET /lti/jwks",
-	"HEAD /lti/jwks",
-	"GET /__portikus/bootstrap",
-	"HEAD /__portikus/bootstrap",
-	"GET /__portikus/reset",
-	"HEAD /__portikus/reset",
-]);
+export const ANONYMOUS_ROUTES: ReadonlySet<string> = new Set(
+	Object.entries(ROUTE_POLICY)
+		.filter(
+			([route, { access }]) =>
+				(access === "public" || access === "preview-edge") &&
+				!NOT_ANONYMOUS_LIMITED.some((left) => route.endsWith(left)),
+		)
+		.map(([route]) => route),
+);
 
 /** The answer the anonymous request limit refuses with. */
 const ANONYMOUS_LIMIT_BODY: ApiError = {

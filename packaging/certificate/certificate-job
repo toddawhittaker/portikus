@@ -35,7 +35,6 @@ Usage:
 """
 
 import datetime
-import fcntl
 import glob
 import grp
 import ipaddress
@@ -52,6 +51,16 @@ import tempfile
 import time
 import urllib.parse
 import uuid
+
+# The shared queue module sits beside the installed job, and in packaging/rootjob in the repository.
+# No __pycache__ beside a packaged, root-run script.
+sys.dont_write_bytecode = True
+_HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, _HERE)
+sys.path.append(os.path.join(os.path.dirname(_HERE), "rootjob"))
+from portikus_rootjob import (  # noqa: E402
+    UUID_RE, api_uid, drop_old_jobs, interrupted_jobs, locked, no_duplicates, read_at, remove_at,
+    run_one_at_a_time, take)
 
 JOBS_DIR = "/var/lib/portikus/certificate-jobs"
 STATE_DIR = "/etc/portikus/certificate"
@@ -128,13 +137,13 @@ KEEP_JOBS = 20
 # In the status directory: when Renew now last succeeded, so older journal results are not shown.
 RENEWED = "renewed.json"
 MAX_REQUEST_BYTES = 512 * 1024
+# The most the job reads of any other file.
+MAX_FILE_BYTES = 1024 * 1024
 MAX_PEM_LENGTH = 64 * 1024
 MAX_SECRET_LENGTH = 1024
 MAX_SERVICE_ACCOUNT_JSON = 16 * 1024
 
-UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.ASCII)
 DATETIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z", re.ASCII)
-REQUEST_NAME_RE = re.compile(r"request-(.*)\.json", re.ASCII | re.DOTALL)
 # Narrower than zod's URL check: nothing that could break out of a Caddyfile token.
 HTTPS_URL_RE = re.compile(r"https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~%/+=-]*)?", re.ASCII)
 # zod's email pattern.
@@ -208,15 +217,6 @@ def secret_words(value):
 
 # ---- Validation (mirrors the zod schemas in packages/contracts/src/certificate.ts) ----
 
-def _no_duplicates(pairs):
-    out = {}
-    for key, value in pairs:
-        if key in out:
-            raise ValueError("duplicate key")
-        out[key] = value
-    return out
-
-
 def _keys(obj, required, optional=(), what="the request"):
     if not isinstance(obj, dict):
         raise Refused(f"{what} is not an object")
@@ -252,7 +252,7 @@ OVH_ENDPOINTS = {"ovh-eu", "ovh-ca", "ovh-us", "kimsufi-eu", "kimsufi-ca", "soyo
 
 def _service_account(text):
     try:
-        doc = json.loads(text, object_pairs_hook=_no_duplicates)
+        doc = json.loads(text, object_pairs_hook=no_duplicates)
     except ValueError:
         return False
     # Google's library posts a signed assertion to token_uri, so only Google's own is allowed.
@@ -344,11 +344,11 @@ def validate_settings(settings, acme_only=False):
     return settings
 
 
-# jscpd:ignore-start -- each job is a standalone root script, so this stays a copy.
+# jscpd:ignore-start -- the envelope checks match, but each job has its own requesters and kinds.
 def validate_request(raw, file_id):
     """Return the request file's document, or raise Refused. Trusts nothing the API checked."""
     try:
-        doc = json.loads(raw.decode("utf-8"), object_pairs_hook=_no_duplicates)
+        doc = json.loads(raw.decode("utf-8"), object_pairs_hook=no_duplicates)
     except (UnicodeDecodeError, ValueError):
         raise Refused("the request is not valid JSON")
     _keys(doc, ["id", "requestedAt", "requestedBy", "request"], what="the request file")
@@ -577,11 +577,8 @@ class Host:
             self.caddy_uid = pwd.getpwnam("caddy").pw_uid
         except KeyError:
             self.caddy_gid = self.caddy_uid = -1
-        try:
-            # Only the API writes requests; in tests, the user running them.
-            self.api_uid = pwd.getpwnam("portikus").pw_uid if self.root else os.geteuid()
-        except KeyError:
-            self.api_uid = None
+        # Only the API writes requests; in tests, the user running them.
+        self.api_uid = api_uid()
 
     def own(self, fd, uid, gid):
         if self.root:
@@ -676,22 +673,7 @@ def open_nofollow(path, flags=os.O_RDONLY, directory=False):
         raise
 
 
-def read_at(dir_fd, name, limit=1024 * 1024):
-    """A regular file's bytes inside dir_fd, or None for anything else, a link included."""
-    try:
-        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
-    except OSError:
-        return None
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            return None
-        data = os.read(fd, limit + 1)
-        return data if len(data) <= limit else None
-    finally:
-        os.close(fd)
-
-
-def read_nofollow(path, limit=1024 * 1024):
+def read_nofollow(path, limit=MAX_FILE_BYTES):
     try:
         fd = open_nofollow(os.path.dirname(path), directory=True)
     except OSError:
@@ -700,18 +682,6 @@ def read_nofollow(path, limit=1024 * 1024):
         return read_at(fd, os.path.basename(path), limit)
     finally:
         os.close(fd)
-
-
-def remove_at(dir_fd, name):
-    """Remove name inside dir_fd without following a link."""
-    try:
-        st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
-    except FileNotFoundError:
-        return
-    if stat.S_ISDIR(st.st_mode):
-        shutil.rmtree(name, dir_fd=dir_fd)
-    else:
-        os.unlink(name, dir_fd=dir_fd)
 
 
 def read_certificates(storage, names):
@@ -739,7 +709,7 @@ def read_certificates(storage, names):
                     try:
                         with os.scandir(name_fd) as entries:
                             files = [e.name for e in entries if e.is_file(follow_symlinks=False)]
-                        contents = {f: read_at(name_fd, f) for f in files}
+                        contents = {f: read_at(name_fd, f, MAX_FILE_BYTES) for f in files}
                         out[(ca, folder)] = {f: data for f, data in contents.items() if data is not None}
                     finally:
                         os.close(name_fd)
@@ -766,7 +736,7 @@ def copy_tree_at(src_fd, dst):
             finally:
                 os.close(fd)
         elif is_file:
-            data = read_at(src_fd, name)
+            data = read_at(src_fd, name, MAX_FILE_BYTES)
             if data is not None:
                 with os.fdopen(os.open(os.path.join(dst, name), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600),
                                "wb") as f:
@@ -1983,37 +1953,9 @@ class Runner:
 
     # -- the queue (as the image job) --
 
-    def pending(self, jobs_fd):
-        names = []
-        for name in os.listdir(jobs_fd):
-            if REQUEST_NAME_RE.fullmatch(name):
-                try:
-                    st = os.stat(name, dir_fd=jobs_fd, follow_symlinks=False)
-                except FileNotFoundError:
-                    continue
-                if stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode):
-                    names.append((st.st_mtime_ns, name))
-        return sorted(names)
-
     def take(self, jobs_fd, name, gid, refuse_reason=None):
         """Read one request file and delete it at once. Returns (job, doc) to run, or None."""
-        file_id = REQUEST_NAME_RE.fullmatch(name).group(1)
-        raw = None
-        try:
-            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=jobs_fd)
-            try:
-                st = os.fstat(fd)
-                if stat.S_ISREG(st.st_mode) and st.st_uid == self.host.api_uid:
-                    raw = os.read(fd, MAX_REQUEST_BYTES + 1)
-            finally:
-                os.close(fd)
-        except OSError:
-            pass
-        # The request may hold secrets, so it leaves the job directory before anything else.
-        try:
-            os.unlink(name, dir_fd=jobs_fd)
-        except OSError:
-            pass
+        file_id, raw = take(jobs_fd, name, MAX_REQUEST_BYTES, self.host.api_uid)
         if not UUID_RE.fullmatch(file_id):
             journal("dropped a request file whose name is not a job id")
             return None
@@ -2079,10 +2021,9 @@ class Runner:
                 journal(f"could not make the waiting local administrator: {type(err).__name__}")
         return state
 
-    # jscpd:ignore-start -- each job is a standalone root script, so this stays a copy.
     def recover(self, jobs_fd, gid):
         """Mark a job the host lost as failed, put back a half-applied change, drop old jobs."""
-        self.drop_old_jobs(jobs_fd)
+        drop_old_jobs(jobs_fd, self.jobs_dir, KEEP_JOBS)
         restored = False
         if os.path.isfile(self.state(".rollback/settings.json")) and not os.path.lexists(self.state("previous")):
             os.rename(self.state(".rollback"), self.state("previous"))
@@ -2093,58 +2034,16 @@ class Runner:
             remove(self.state(name))
         for path in glob.glob(self.state(".throwaway-*")) + glob.glob(self.state(".upload-*")) + glob.glob(self.state(".verify-*")):
             remove(path)
-        for name in os.listdir(jobs_fd):
-            if not UUID_RE.fullmatch(name):
-                continue
-            try:
-                dir_fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=jobs_fd)
-            except OSError:
-                continue
-            try:
-                if os.fstat(dir_fd).st_uid != os.geteuid():
-                    continue
-                try:
-                    fd = os.open("status.json", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dir_fd)
-                    with os.fdopen(fd, encoding="utf-8") as f:
-                        status = json.load(f)
-                except (OSError, ValueError):
-                    continue
-                if not isinstance(status, dict) or status.get("state") != "running":
-                    continue
-                status.update(state="failed", step="Failed", finishedAt=now_iso(self.clock), restored=restored,
-                              message="The job stopped before it finished (the host restarted or the job was "
-                                      "stopped)." + (" The previous certificate is back in use." if restored else ""))
-                write_at(dir_fd, "status.json", json.dumps(status, indent=2) + "\n", 0o640, self.host, 0, gid)
-                journal(f"marked interrupted job {name} as failed")
-            finally:
-                os.close(dir_fd)
-    # jscpd:ignore-end
-
-    # jscpd:ignore-start -- each job is a standalone root script, so this stays a copy.
-    def drop_old_jobs(self, jobs_fd):
-        jobs = []
-        for name in os.listdir(jobs_fd):
-            if not UUID_RE.fullmatch(name):
-                continue
-            try:
-                st = os.stat(name, dir_fd=jobs_fd, follow_symlinks=False)
-            except FileNotFoundError:
-                continue
-            if stat.S_ISDIR(st.st_mode) and st.st_uid == os.geteuid():
-                jobs.append((st.st_mtime_ns, name))
-        for _, name in sorted(jobs, reverse=True)[KEEP_JOBS:]:
-            shutil.rmtree(os.path.join(self.jobs_dir, name), ignore_errors=True)
-    # jscpd:ignore-end
+        for name, dir_fd, status in interrupted_jobs(jobs_fd):
+            status.update(state="failed", step="Failed", finishedAt=now_iso(self.clock), restored=restored,
+                          message="The job stopped before it finished (the host restarted or the job was "
+                                  "stopped)." + (" The previous certificate is back in use." if restored else ""))
+            write_at(dir_fd, "status.json", json.dumps(status, indent=2) + "\n", 0o640, self.host, 0, gid)
+            journal(f"marked interrupted job {name} as failed")
 
     def locked(self, blocking):
         """The lock's descriptor, or None when another job holds it and blocking is False."""
-        fd = os.open(self.lock_path, os.O_RDWR | os.O_CREAT, 0o600)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
-        except BlockingIOError:
-            os.close(fd)
-            return None
-        return fd
+        return locked(self.lock_path, blocking)
 
     def run_pending(self):
         lock_fd = self.locked(blocking=False)
@@ -2157,32 +2056,26 @@ class Runner:
             try:
                 gid = os.fstat(jobs_fd).st_gid
                 self.recover(jobs_fd, gid)
-                last_finish = 0
-                taken_names = set()
-                while True:
-                    pending = [(mtime, n) for mtime, n in self.pending(jobs_fd) if n not in taken_names]
-                    if not pending:
-                        return 0
-                    # Anything written before the last job finished arrived while one ran.
-                    for mtime, name in pending:
-                        if mtime < last_finish:
-                            taken_names.add(name)
-                            self.take(jobs_fd, name, gid,
-                                      refuse_reason="another certificate job was waiting or running")
-                    fresh = [n for mtime, n in pending if mtime >= last_finish]
-                    if not fresh:
-                        continue
-                    taken_names.add(fresh[0])
-                    taken = self.take(jobs_fd, fresh[0], gid)
-                    if taken:
-                        job, doc = taken
-                        journal(f"running {job.kind} job {job.id} requested by {doc['requestedBy']}")
-                        self.perform(job, doc["request"])
-                        last_finish = time.time_ns()
+                self.run_requests(jobs_fd, gid)
+                return 0
             finally:
                 os.close(jobs_fd)
         finally:
             os.close(lock_fd)
+
+    def run_requests(self, jobs_fd, gid):
+        """Run the waiting requests one at a time; refuse those that waited while one ran."""
+        def refuse(name):
+            self.take(jobs_fd, name, gid, refuse_reason="another certificate job was waiting or running")
+
+        def run(name):
+            taken = self.take(jobs_fd, name, gid)
+            if taken:
+                job, doc = taken
+                journal(f"running {job.kind} job {job.id} requested by {doc['requestedBy']}")
+                self.perform(job, doc["request"])
+            return bool(taken)
+        run_one_at_a_time(jobs_fd, refuse, run)
 
     def with_jobs_dir(self, blocking, action):
         lock_fd = self.locked(blocking)
@@ -2306,7 +2199,7 @@ class Runner:
     def first_install_settings(self, stdin):
         """The checked settings on stdin, or None after journaling why they are refused."""
         try:
-            settings = validate_settings(json.loads(stdin.read(), object_pairs_hook=_no_duplicates))
+            settings = validate_settings(json.loads(stdin.read(), object_pairs_hook=no_duplicates))
         except ValueError:
             journal("first-install: the settings are not JSON")
             return None

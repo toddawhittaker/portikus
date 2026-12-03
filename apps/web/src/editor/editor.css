@@ -129,7 +129,7 @@
 	padding: 0 0 0 var(--space-10);
 	list-style: none;
 	font-family: var(--font-mono);
-	font-size: 14px;
+	font-size: var(--text-md);
 	counter-reset: pk-opening;
 }
 .pk-file-opening-lines > li {

@@ -82,7 +82,7 @@ export function ServiceLogLevel() {
 			</div>
 			{error ? (
 				<p
-					className="pk-error m-0 text-[12px] leading-4 text-status-error"
+					className="pk-error m-0 text-xs leading-4 text-status-error"
 					id="log-level-err"
 					role="alert"
 				>

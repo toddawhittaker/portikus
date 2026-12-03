@@ -131,6 +131,14 @@ interface Flight {
 	settled: Promise<void>;
 }
 
+/** What a per-instance route knows once its operation has finished. */
+interface RouteDone<B> {
+	name: string;
+	body: B;
+	log: FastifyBaseLogger;
+	durationMs: number;
+}
+
 interface ServerOptions {
 	provider: WorkspaceProvider;
 	token: string;
@@ -235,6 +243,47 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
 		});
 	}
 
+	/**
+	 * The shape every per-instance route shares: check the name, then the body,
+	 * run under the caller's budget (ADR 0034), and answer any error. With a
+	 * `flight` key, concurrent callers for one instance share a single run.
+	 */
+	function instanceRoute<B, R>(spec: {
+		body?: Schema<B>;
+		budgetMs: number | ((body: B) => number);
+		flight?: string;
+		run: (name: string, body: B, signal: AbortSignal) => Promise<R>;
+		send: (reply: FastifyReply, result: R, done: RouteDone<B>) => FastifyReply;
+	}) {
+		return async (request: FastifyRequest, reply: FastifyReply) => {
+			const { name } = request.params as { name: string };
+			if (!validName(name, reply)) return reply;
+			const body = spec.body
+				? parseOr400(spec.body, request.body ?? {}, reply)
+				: (undefined as B);
+			if (body === null) return reply;
+			const started = Date.now();
+			const budgetMs =
+				typeof spec.budgetMs === "number" ? spec.budgetMs : spec.budgetMs(body);
+			const signal = callerSignal(request, reply, budgetMs);
+			try {
+				const result = spec.flight
+					? await singleFlight(`${spec.flight}:${name}`, signal, (shared) =>
+							spec.run(name, body, shared),
+						)
+					: await spec.run(name, body, signal);
+				return spec.send(reply, result, {
+					name,
+					body,
+					log: request.log,
+					durationMs: Date.now() - started,
+				});
+			} catch (err) {
+				return sendError(reply, err, signal);
+			}
+		};
+	}
+
 	app.get("/health", async () => {
 		const incusOk = await provider.healthy();
 		return {
@@ -293,17 +342,15 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
 		}
 	});
 
-	app.post("/instances/:name/start", async (request, reply) => {
-		const params = request.params as { name: string };
-		if (!validName(params.name, reply)) return reply;
-		const body = parseOr400(StartInstanceRequest, request.body ?? {}, reply);
-		if (body === null) return reply;
-		const started = Date.now();
-		const signal = callerSignal(request, reply, startBudgetMs(body.timeoutSeconds));
-		try {
-			const result = await singleFlight(`start:${params.name}`, signal, (shared) =>
+	app.post(
+		"/instances/:name/start",
+		instanceRoute({
+			body: StartInstanceRequest,
+			budgetMs: (body) => startBudgetMs(body.timeoutSeconds),
+			flight: "start",
+			run: (name, body, signal) =>
 				provider.start(
-					params.name,
+					name,
 					{
 						timeoutSeconds: body.timeoutSeconds,
 						agentToken: body.agentToken,
@@ -315,91 +362,66 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
 						cpuAllowance: body.cpuAllowance,
 						docker: body.docker,
 					},
-					shared,
+					signal,
 				),
-			);
-			request.log.info(
-				{ instance: params.name, durationMs: Date.now() - started },
-				"instance started",
-			);
-			return reply.code(200).send(result);
-		} catch (err) {
-			return sendError(reply, err, signal);
-		}
-	});
+			send: (reply, result, { name, log, durationMs }) => {
+				log.info({ instance: name, durationMs }, "instance started");
+				return reply.code(200).send(result);
+			},
+		}),
+	);
 
-	app.post("/instances/:name/stop", async (request, reply) => {
-		const params = request.params as { name: string };
-		if (!validName(params.name, reply)) return reply;
-		const body = parseOr400(StopInstanceRequest, request.body ?? {}, reply);
-		if (body === null) return reply;
-		const started = Date.now();
-		const signal = callerSignal(request, reply, stopBudgetMs(body.timeoutSeconds));
-		try {
-			const result = await singleFlight(`stop:${params.name}`, signal, (shared) =>
-				provider.stop(params.name, { timeoutSeconds: body.timeoutSeconds }, shared),
-			);
-			request.log.info(
-				{
-					instance: params.name,
-					forced: result.forced,
-					durationMs: Date.now() - started,
-				},
-				"instance stopped",
-			);
-			return reply.code(200).send(result);
-		} catch (err) {
-			return sendError(reply, err, signal);
-		}
-	});
+	app.post(
+		"/instances/:name/stop",
+		instanceRoute({
+			body: StopInstanceRequest,
+			budgetMs: (body) => stopBudgetMs(body.timeoutSeconds),
+			flight: "stop",
+			run: (name, body, signal) =>
+				provider.stop(name, { timeoutSeconds: body.timeoutSeconds }, signal),
+			send: (reply, result, { name, log, durationMs }) => {
+				log.info(
+					{ instance: name, forced: result.forced, durationMs },
+					"instance stopped",
+				);
+				return reply.code(200).send(result);
+			},
+		}),
+	);
 
 	// Maintenance operations (ADR 0021). The worker stops the instance first;
 	// the provider refuses a running one and this answers 409.
-	app.post("/instances/:name/reset-docker", async (request, reply) => {
-		const params = request.params as { name: string };
-		if (!validName(params.name, reply)) return reply;
-		const body = parseOr400(ResetDockerRequest, request.body ?? {}, reply);
-		if (body === null) return reply;
-		const started = Date.now();
-		const signal = callerSignal(request, reply, MAINTENANCE_BUDGET_MS);
-		try {
-			await singleFlight(`reset-docker:${params.name}`, signal, (shared) =>
-				provider.resetDocker(params.name, { dockerGiB: body.dockerGiB }, shared),
-			);
-			request.log.info(
-				{ instance: params.name, durationMs: Date.now() - started },
-				"docker reset",
-			);
-			return reply.code(204).send();
-		} catch (err) {
-			return sendError(reply, err, signal);
-		}
-	});
+	app.post(
+		"/instances/:name/reset-docker",
+		instanceRoute({
+			body: ResetDockerRequest,
+			budgetMs: MAINTENANCE_BUDGET_MS,
+			flight: "reset-docker",
+			run: (name, body, signal) =>
+				provider.resetDocker(name, { dockerGiB: body.dockerGiB }, signal),
+			send: (reply, _result, { name, log, durationMs }) => {
+				log.info({ instance: name, durationMs }, "docker reset");
+				return reply.code(204).send();
+			},
+		}),
+	);
 
-	app.post("/instances/:name/rebuild", async (request, reply) => {
-		const params = request.params as { name: string };
-		if (!validName(params.name, reply)) return reply;
-		const body = parseOr400(RebuildInstanceRequest, request.body ?? {}, reply);
-		if (body === null) return reply;
-		const started = Date.now();
-		const signal = callerSignal(request, reply, MAINTENANCE_BUDGET_MS);
-		try {
-			const result = await singleFlight(`rebuild:${params.name}`, signal, (shared) =>
-				provider.rebuild(params.name, body, shared),
-			);
-			request.log.info(
-				{
-					instance: params.name,
-					resetDocker: body.resetDocker,
-					durationMs: Date.now() - started,
-				},
-				"instance rebuilt",
-			);
-			return reply.code(200).send(result);
-		} catch (err) {
-			return sendError(reply, err, signal);
-		}
-	});
+	app.post(
+		"/instances/:name/rebuild",
+		instanceRoute({
+			body: RebuildInstanceRequest,
+			budgetMs: MAINTENANCE_BUDGET_MS,
+			flight: "rebuild",
+			run: (name, body, signal) => provider.rebuild(name, body, signal),
+			send: (reply, result, { name, body, log, durationMs }) => {
+				log.info(
+					{ instance: name, resetDocker: body.resetDocker, durationMs },
+					"instance rebuilt",
+				);
+				return reply.code(200).send(result);
+			},
+		}),
+	);
 
 	app.get("/instances", async (request, reply) => {
 		const signal = callerSignal(request, reply, CONTROLLER_SHORT_BUDGET_MS);
@@ -432,84 +454,61 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
 	});
 
 	// The worker asks for this when an administrator presses Refresh (ADR 0037).
-	app.get("/instances/:name/processes", async (request, reply) => {
-		const params = request.params as { name: string };
-		if (!validName(params.name, reply)) return reply;
-		const signal = callerSignal(request, reply, CONTROLLER_SHORT_BUDGET_MS);
-		try {
-			const processes = await singleFlight(
-				`processes:${params.name}`,
-				signal,
-				(shared) => provider.processes(params.name, shared),
-			);
-			return reply.code(200).send({ processes });
-		} catch (err) {
-			return sendError(reply, err, signal);
-		}
-	});
+	app.get(
+		"/instances/:name/processes",
+		instanceRoute({
+			budgetMs: CONTROLLER_SHORT_BUDGET_MS,
+			flight: "processes",
+			run: (name, _body, signal) => provider.processes(name, signal),
+			send: (reply, processes) => reply.code(200).send({ processes }),
+		}),
+	);
 
-	app.put("/instances/:name/cpu-allowance", async (request, reply) => {
-		const params = request.params as { name: string };
-		if (!validName(params.name, reply)) return reply;
-		const body = parseOr400(SetCpuAllowanceRequest, request.body ?? {}, reply);
-		if (body === null) return reply;
-		const signal = callerSignal(request, reply, CONTROLLER_SHORT_BUDGET_MS);
-		try {
-			await provider.setCpuAllowance(params.name, body.allowance, signal);
-			return reply.code(204).send();
-		} catch (err) {
-			return sendError(reply, err, signal);
-		}
-	});
+	app.put(
+		"/instances/:name/cpu-allowance",
+		instanceRoute({
+			body: SetCpuAllowanceRequest,
+			budgetMs: CONTROLLER_SHORT_BUDGET_MS,
+			run: (name, body, signal) =>
+				provider.setCpuAllowance(name, body.allowance, signal),
+			send: (reply) => reply.code(204).send(),
+		}),
+	);
 
 	// Per-workspace limits on the instance, never the profile (SPEC.md §19.3).
-	app.put("/instances/:name/limits", async (request, reply) => {
-		const params = request.params as { name: string };
-		if (!validName(params.name, reply)) return reply;
-		const body = parseOr400(SetInstanceLimitsRequest, request.body ?? {}, reply);
-		if (body === null) return reply;
-		const signal = callerSignal(request, reply, CONTROLLER_SHORT_BUDGET_MS);
-		try {
-			await provider.setLimits(params.name, body, signal);
-			return reply.code(204).send();
-		} catch (err) {
-			return sendError(reply, err, signal);
-		}
-	});
+	app.put(
+		"/instances/:name/limits",
+		instanceRoute({
+			body: SetInstanceLimitsRequest,
+			budgetMs: CONTROLLER_SHORT_BUDGET_MS,
+			run: (name, body, signal) => provider.setLimits(name, body, signal),
+			send: (reply) => reply.code(204).send(),
+		}),
+	);
 
 	// The worker's daily package survey reads the apt hook's list (SPEC.md §20.1).
-	app.get("/instances/:name/added-packages", async (request, reply) => {
-		const params = request.params as { name: string };
-		if (!validName(params.name, reply)) return reply;
-		const signal = callerSignal(request, reply, CONTROLLER_SHORT_BUDGET_MS);
-		try {
-			return reply.code(200).send(await provider.addedPackages(params.name, signal));
-		} catch (err) {
-			return sendError(reply, err, signal);
-		}
-	});
+	app.get(
+		"/instances/:name/added-packages",
+		instanceRoute({
+			budgetMs: CONTROLLER_SHORT_BUDGET_MS,
+			run: (name, _body, signal) => provider.addedPackages(name, signal),
+			send: (reply, result) => reply.code(200).send(result),
+		}),
+	);
 
 	// Swap an imported home in, keeping the old one (ADR 0021's pattern).
-	app.post("/instances/:name/replace-home", async (request, reply) => {
-		const params = request.params as { name: string };
-		if (!validName(params.name, reply)) return reply;
-		const started = Date.now();
-		const signal = callerSignal(request, reply, MAINTENANCE_BUDGET_MS);
-		try {
-			const result = await singleFlight(
-				`replace-home:${params.name}`,
-				signal,
-				(shared) => provider.replaceHome(params.name, shared),
-			);
-			request.log.info(
-				{ instance: params.name, kept: result.kept, durationMs: Date.now() - started },
-				"home replaced",
-			);
-			return reply.code(200).send(result);
-		} catch (err) {
-			return sendError(reply, err, signal);
-		}
-	});
+	app.post(
+		"/instances/:name/replace-home",
+		instanceRoute({
+			budgetMs: MAINTENANCE_BUDGET_MS,
+			flight: "replace-home",
+			run: (name, _body, signal) => provider.replaceHome(name, signal),
+			send: (reply, result, { name, log, durationMs }) => {
+				log.info({ instance: name, kept: result.kept, durationMs }, "home replaced");
+				return reply.code(200).send(result);
+			},
+		}),
+	);
 
 	app.get("/volumes/kept", async (request, reply) => {
 		const signal = callerSignal(request, reply, CONTROLLER_SHORT_BUDGET_MS);
@@ -558,20 +557,18 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
 		}
 	});
 
-	app.post("/instances/:name/volumes", async (request, reply) => {
-		const params = request.params as { name: string };
-		if (!validName(params.name, reply)) return reply;
-		const body = parseOr400(GrowVolumesRequest, request.body ?? {}, reply);
-		if (body === null) return reply;
-		const signal = callerSignal(request, reply, GROW_BUDGET_MS);
-		try {
-			const result = await provider.growVolumes(params.name, body, signal);
-			request.log.info({ instance: params.name, ...result }, "volumes grown");
-			return reply.code(200).send(result);
-		} catch (err) {
-			return sendError(reply, err, signal);
-		}
-	});
+	app.post(
+		"/instances/:name/volumes",
+		instanceRoute({
+			body: GrowVolumesRequest,
+			budgetMs: GROW_BUDGET_MS,
+			run: (name, body, signal) => provider.growVolumes(name, body, signal),
+			send: (reply, result, { name, log }) => {
+				log.info({ instance: name, ...result }, "volumes grown");
+				return reply.code(200).send(result);
+			},
+		}),
+	);
 
 	// The Docker seed: one build at a time, polled by the worker.
 	const seedBuilds = new SeedBuilds(opts.seedHost, rootLogger);

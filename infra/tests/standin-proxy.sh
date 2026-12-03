@@ -21,8 +21,10 @@ NET=portikus-standin
 SUBNET=172.31.76.0/24
 STANDIN_IP=172.31.76.10
 CONTAINER=portikus-standin
-# An exact tag, like every other pinned version here.
-IMAGE=caddy:2.11.4
+# The Caddy version the VM runs, as an exact tag.
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+CADDY_VERSION=$(sed -n "s/^ *caddy_version: v//p" "${ROOT}/infra/ansible/site.yml")
+IMAGE="caddy:${CADDY_VERSION:?no caddy_version in infra/ansible/site.yml}"
 
 up() {
   local vm_ip="$1" root="$2" dir names

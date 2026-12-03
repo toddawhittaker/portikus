@@ -286,6 +286,26 @@ test("a name that matches nobody is refused at the field, before any request", a
 	expect((field as HTMLInputElement).value).toBe("Alice Student");
 });
 
+test("applying again with the bad name still in the focused field refocuses it, so the error is read again", async () => {
+	stubAudit(() => json(200, { events: [], nextBefore: null }));
+
+	renderTab("/admin/audit");
+	await screen.findByText("No audit events match.");
+	await waitFor(() =>
+		expect(document.querySelectorAll("#audit-people option")).toHaveLength(2),
+	);
+	const field = screen.getByRole("combobox", { name: "Person" });
+	fireEvent.change(field, { target: { value: "Bob" } });
+	fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+	await waitFor(() => expect(document.activeElement).toBe(field));
+
+	const focused = vi.fn();
+	field.addEventListener("focus", focused);
+	fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+	await waitFor(() => expect(focused).toHaveBeenCalledTimes(1));
+	expect(document.activeElement).toBe(field);
+});
+
 test("Clear empties an action typed but not yet applied", async () => {
 	stubAudit(() => json(200, { events: [], nextBefore: null }));
 	renderTab("/admin/audit");

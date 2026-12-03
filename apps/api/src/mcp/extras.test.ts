@@ -7,9 +7,9 @@ import {
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
 import type { ApiKeyScope } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { GUIDE_FILES } from "../assistant/guides.js";
 import {
 	buildTestServer,
@@ -24,15 +24,12 @@ import { RESULTS_ARE_DATA } from "./server.js";
  * `health.get`, and the prompts whose operations it may run.
  */
 
-const skip = !hasTestDb();
-
 let testDb: TestDb;
 let mock: MockOidcProvider;
 let app: FastifyInstance;
 let base: string;
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({
 		users: MATRIX_MOCK_USERS,
@@ -41,13 +38,11 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	await testDb.db
 		.insertInto("settings")
@@ -107,7 +102,7 @@ function promptText(prompt: { messages: { content: unknown }[] }): string {
 const WORKSPACE = "11111111-1111-4111-8111-111111111111";
 const COURSE = "22222222-2222-4222-8222-222222222222";
 
-describe.skipIf(skip)("resources", () => {
+dbDescribe("resources", () => {
 	test("an administrator lists every guide and health, and reads them", async () => {
 		const secret = await keyFor("carol");
 		await withClient(secret, async (client) => {
@@ -220,7 +215,7 @@ describe.skipIf(skip)("resources", () => {
 	});
 });
 
-describe.skipIf(skip)("prompts", () => {
+dbDescribe("prompts", () => {
 	test("an administrator lists the two diagnose prompts and renders them", async () => {
 		const secret = await keyFor("carol");
 		await withClient(secret, async (client) => {

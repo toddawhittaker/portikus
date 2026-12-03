@@ -31,7 +31,7 @@ body {
 	background: var(--surface);
 	color: var(--ink);
 	font-family: var(--font-sans);
-	font-size: 14px;
+	font-size: var(--text-md);
 	line-height: 20px;
 }
 
@@ -128,13 +128,13 @@ body {
 .pk-mono-body {
 	font-family: var(--font-mono);
 	font-variant-ligatures: none;
-	font-size: 13px;
+	font-size: var(--text-sm);
 	line-height: 20px;
 }
 .pk-mono-small {
 	font-family: var(--font-mono);
 	font-variant-ligatures: none;
-	font-size: 12px;
+	font-size: var(--text-xs);
 	line-height: 16px;
 }
 .pk-muted {
@@ -192,7 +192,7 @@ body {
 	margin-top: auto;
 	display: flex;
 	gap: var(--space-4);
-	font-size: 12px;
+	font-size: var(--text-xs);
 	line-height: 16px;
 	color: var(--ink-muted);
 }
@@ -445,7 +445,7 @@ body {
 }
 .pk-list-meta {
 	flex: none;
-	font-size: 12px;
+	font-size: var(--text-xs);
 	line-height: 16px;
 	color: var(--ink-muted);
 	font-variant-numeric: tabular-nums;
@@ -567,13 +567,13 @@ body {
 }
 .pk-notice-title {
 	margin: 0;
-	font-size: 14px;
+	font-size: var(--text-md);
 	line-height: 20px;
 	font-weight: 600;
 }
 .pk-notice-body {
 	margin: 0;
-	font-size: 14px;
+	font-size: var(--text-md);
 	line-height: 20px;
 }
 .pk-notice-actions {
@@ -618,13 +618,13 @@ body {
 	align-items: center;
 	gap: var(--space-2);
 	margin: 0;
-	font-size: 14px;
+	font-size: var(--text-md);
 	line-height: 20px;
 	font-weight: 600;
 }
 .pk-livehelp-body {
 	margin: 0;
-	font-size: 14px;
+	font-size: var(--text-md);
 	line-height: 20px;
 }
 .pk-livehelp-actions {
@@ -673,7 +673,7 @@ body {
 	display: flex;
 	align-items: center;
 	gap: var(--space-3);
-	font-size: 14px;
+	font-size: var(--text-md);
 	line-height: 20px;
 	color: var(--ink-muted);
 }
@@ -719,7 +719,7 @@ body {
 	background: var(--surface-sunken);
 	font-family: var(--font-mono);
 	font-variant-ligatures: none;
-	font-size: 12px;
+	font-size: var(--text-xs);
 	line-height: 16px;
 	color: var(--ink);
 }
@@ -743,26 +743,6 @@ body {
 	gap: var(--space-1);
 	color: var(--ink-muted);
 	font-variant-numeric: tabular-nums;
-}
-/* The ui Meter in the storage and status bar meters: bold warning text, and the error colour at the critical level. */
-.pk-meter--warning .pk-meter-figure,
-.pk-meter--full .pk-meter-figure {
-	font-weight: 600;
-}
-.pk-meter--warning .pk-meter-figure {
-	color: var(--status-warning);
-}
-.pk-meter--full .pk-meter-figure,
-.pk-meter--full .pk-meter-alert {
-	color: var(--status-error);
-}
-.pk-meter--full .pk-meter-bar::-webkit-meter-suboptimum-value,
-.pk-meter--full .pk-meter-bar::-webkit-meter-even-less-good-value {
-	background: var(--status-error);
-}
-.pk-meter--full .pk-meter-bar:-moz-meter-sub-optimum::-moz-meter-bar,
-.pk-meter--full .pk-meter-bar:-moz-meter-sub-sub-optimum::-moz-meter-bar {
-	background: var(--status-error);
 }
 .pk-meters .pk-meter-wrap {
 	max-width: none;

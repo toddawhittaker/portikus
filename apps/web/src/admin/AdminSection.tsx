@@ -60,7 +60,7 @@ export function AdminSection({
 							{title}
 						</h2>
 						{count !== undefined ? (
-							<span className="pk-num text-[13px] text-ink-muted">{count}</span>
+							<span className="pk-num text-sm text-ink-muted">{count}</span>
 						) : null}
 					</div>
 					{actions !== undefined ? (
@@ -135,9 +135,7 @@ export function AdminGroup({
 						</Heading>
 						{help}
 					</div>
-					{description ? (
-						<p className="pk-muted m-0 text-[13px]">{description}</p>
-					) : null}
+					{description ? <p className="pk-muted m-0 text-sm">{description}</p> : null}
 				</div>
 				{actions}
 			</div>

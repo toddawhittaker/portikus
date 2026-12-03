@@ -20,7 +20,7 @@ import { Button, Icon, Meter } from "@portikus/ui";
 import { useEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { stopTime } from "../shell/useCountdown.js";
-import { useCacheCold } from "./cacheCold.js";
+import { selectCacheColdAt, useCacheCold } from "./cacheCold.js";
 import type { ChatState, ChatStore } from "./chatStore.js";
 import {
 	estimateRestart,
@@ -28,8 +28,6 @@ import {
 	priceRatios,
 	pricingModel,
 } from "./restartEstimate.js";
-
-type Cache = NonNullable<NonNullable<ChatState["context"]>["cache"]>;
 
 /** The looks the meter steps through, from this share of the window up. */
 const STEPS = [
@@ -133,7 +131,7 @@ function ContextUse({
 	const alarm = level === "warning" || level === "full";
 	return (
 		<span
-			className={`pk-ctx pk-ctx-meter${alarm ? ` pk-meter--${level}` : ""}`}
+			className="pk-ctx pk-ctx-meter"
 			data-level={level}
 			title={COMPACT_HINT}
 			data-testid="composer-context"
@@ -146,6 +144,7 @@ function ContextUse({
 				label="Context"
 				value={percent}
 				max={100}
+				level={alarm ? level : undefined}
 				// The Meter warns strictly past `high`, so this warns from the top step itself.
 				high={WARN_AT_PERCENT - 1}
 				valueText={`about ${spokenTokens(usedTokens)} of ${spokenTokens(windowTokens)} tokens`}
@@ -178,16 +177,13 @@ function ContextCount({ usedTokens }: { usedTokens: number }) {
 }
 
 function CacheClock({
-	cache,
-	clockOffsetMs,
+	coldAt,
 	onAnnounce,
 }: {
-	cache: Cache;
-	/** Added to the host's times to read them on the browser clock. */
-	clockOffsetMs: number;
+	/** When the cache goes cold, on the browser clock. */
+	coldAt: number;
 	onAnnounce: (text: string) => void;
 }) {
-	const coldAt = cache.at + cache.ttlSeconds * 1000 + clockOffsetMs;
 	const now = useNow(coldAt);
 	const cold = now >= coldAt;
 	const seconds = Math.ceil((coldAt - now) / 1000);
@@ -244,7 +240,7 @@ export function restartText(messagesLeft: number): string {
 
 /** Messages left before a fresh chat saves usage; null until there is enough to say. */
 function selectMessagesLeft(state: ChatState, cold: boolean): number | null {
-	const { context, growth, settings } = state;
+	const { context, growth, settings, models } = state;
 	if (!context || context.windowTokens === null || !settings) return null;
 	// An older host sends no counts, so there is nothing to estimate from.
 	if (!growth || growth.startTokens === 0) return null;
@@ -262,7 +258,7 @@ function selectMessagesLeft(state: ChatState, cold: boolean): number | null {
 		cold,
 		prices: priceRatios(
 			settings.agent,
-			pricingModel(context.model, settings.model),
+			pricingModel(context.model, settings.model, models),
 			context.cache?.ttlSeconds ?? null,
 		),
 	});
@@ -337,6 +333,7 @@ export function ContextMeter({ store, onAnnounce }: Props) {
 		void loadPriceTable().then(() => setPricesRead(true));
 	}, []);
 	const context = useStore(store, (state) => state.context);
+	const coldAt = useStore(store, selectCacheColdAt);
 	const cold = useCacheCold(store);
 	const messagesLeft = useStore(store, (state) => selectMessagesLeft(state, cold));
 	// Always rendered, so its place is a line of the composer's bar only while it holds something.
@@ -353,12 +350,11 @@ export function ContextMeter({ store, onAnnounce }: Props) {
 							onAnnounce={onAnnounce}
 						/>
 					)}
-					{context.cache ? (
+					{context.cache && coldAt !== null ? (
 						<CacheClock
 							// A new cache write restarts the clock with its own state.
 							key={context.cache.at}
-							cache={context.cache}
-							clockOffsetMs={context.clockOffsetMs}
+							coldAt={coldAt}
 							onAnnounce={onAnnounce}
 						/>
 					) : null}

@@ -7,12 +7,11 @@ Python standard library only, as the other root jobs (ADR 0030).
 import datetime
 import grp
 import os
-import pwd
-import shutil
-import stat
 import subprocess
 import sys
 import time
+
+from portikus_rootjob import api_uid, read_at
 
 ETC = "/etc/portikus"
 # Setup writes the API's settings here; PORT is the loopback port it listens on.
@@ -28,7 +27,6 @@ SQUID_CONF = "/etc/squid/squid.conf"
 JOBS_DIR = "/var/lib/portikus/site-jobs"
 # Root only: the open trial and the settings files it would put back, secrets.yaml included.
 STATE_DIR = "/var/lib/portikus/site-state"
-API_USER = "portikus"
 API_GROUP = "portikus"
 # infra/ansible/roles/dex/defaults/main.yml dex_google_key_path; a test keeps the two equal.
 DEX_KEY_FILE = "/etc/portikus-dex/google-service-account.json"
@@ -90,53 +88,6 @@ def run(argv, timeout=60, stdin=None):
 
 
 # ---- Files ----
-
-# jscpd:ignore-start -- each job is a standalone root script, so this stays a copy.
-def write_at(dir_fd, name, data, mode, uid, gid, own):
-    """Write name inside dir_fd atomically (temporary file, then rename), never following a link."""
-    temp = f".{name}.tmp"
-    try:
-        os.unlink(temp, dir_fd=dir_fd)
-    except FileNotFoundError:
-        pass
-    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode, dir_fd=dir_fd)
-    try:
-        if own:
-            os.fchown(fd, uid, gid)
-        os.fchmod(fd, mode)
-        os.write(fd, data.encode() if isinstance(data, str) else data)
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    os.rename(temp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
-
-
-def read_at(dir_fd, name, limit):
-    """A regular file's bytes inside dir_fd, or None for anything else, a link included."""
-    try:
-        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
-    except OSError:
-        return None
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            return None
-        data = os.read(fd, limit + 1)
-        return data if len(data) <= limit else None
-    finally:
-        os.close(fd)
-
-
-def remove_at(dir_fd, name):
-    try:
-        st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
-    except FileNotFoundError:
-        return
-    if stat.S_ISDIR(st.st_mode):
-        shutil.rmtree(name, dir_fd=dir_fd)
-    else:
-        os.unlink(name, dir_fd=dir_fd)
-# jscpd:ignore-end
-
 
 def open_dir(path):
     return os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -203,9 +154,4 @@ class RunnerBase:
             raise JobFailed("write_failed")
 
     def api_uid(self):
-        if not self.own:
-            return os.geteuid()
-        try:
-            return pwd.getpwnam(API_USER).pw_uid
-        except KeyError:
-            return None
+        return api_uid()

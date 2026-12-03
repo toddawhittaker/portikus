@@ -4,6 +4,7 @@ import type { FastifyBaseLogger } from "fastify";
 import { afterEach, expect, test, vi } from "vitest";
 import { sendError } from "../http.js";
 import {
+	claimCheckedOperation,
 	claimOperation,
 	currentOperation,
 	FINISHED_OPERATION_KEEP_MS,
@@ -213,4 +214,112 @@ test("a claim records the operation at once, so a repeat joins it before the wor
 	expect(claimOperation(input(workspaceId, "restore:b"), other.reply)).toBeNull();
 	expect(other.sent.status).toBe(409);
 	claimed?.start(async () => null);
+});
+
+/** A checked claim with a repeat sent while its checks are held open. */
+async function claimTwiceDuringChecks(
+	workspaceId: string,
+	checks: () => Promise<null>,
+	work: Parameters<typeof claimCheckedOperation>[3],
+) {
+	const held = gate<void>();
+	const claiming = claimCheckedOperation(
+		input(workspaceId),
+		fakeReply().reply,
+		async () => {
+			await held.promise;
+			return checks();
+		},
+		work,
+	);
+	const repeat = fakeReply();
+	const repeating = claimCheckedOperation(
+		input(workspaceId),
+		repeat.reply,
+		checks,
+		work,
+	);
+	held.resolve();
+	const [claimed] = await Promise.allSettled([claiming, repeating]);
+	return { claimed, repeat: repeat.sent };
+}
+
+const INTERNAL = {
+	status: 500,
+	body: { code: "INTERNAL", message: "Something went wrong. Please try again." },
+};
+
+test("a checked claim whose checks throw answers a waiting repeat with a 500, records nothing and gives the slot back", async () => {
+	const workspaceId = randomUUID();
+	const { claimed, repeat } = await claimTwiceDuringChecks(
+		workspaceId,
+		async () => {
+			throw new Error("the check failed");
+		},
+		async () => null,
+	);
+	expect(claimed.status).toBe("rejected");
+	expect(repeat).toEqual(INTERNAL);
+	expect(currentOperation(workspaceId)).toBeNull();
+	expect(holdLongOperation(workspaceId)).toBe(true);
+	releaseLongOperation(workspaceId);
+	// The entry is cleared: a later claim runs its own checks and starts.
+	const later = fakeReply();
+	await claimCheckedOperation(
+		input(workspaceId),
+		later.reply,
+		async () => null,
+		async () => null,
+	);
+	expect(later.sent.status).toBe(202);
+	expect(later.sent.body).toEqual(expect.objectContaining({ kind: "restore" }));
+});
+
+test("a checked claim whose work cannot start answers a waiting repeat with a 500 and gives the slot back", async () => {
+	const workspaceId = randomUUID();
+	const { claimed, repeat } = await claimTwiceDuringChecks(
+		workspaceId,
+		async () => null,
+		() => {
+			throw new Error("the operation could not start");
+		},
+	);
+	expect(claimed.status).toBe("rejected");
+	expect(repeat).toEqual(INTERNAL);
+	expect(holdLongOperation(workspaceId)).toBe(true);
+	releaseLongOperation(workspaceId);
+});
+
+test("a checked claim's refusal answers a waiting repeat the same way and gives the slot back", async () => {
+	const workspaceId = randomUUID();
+	const held = gate<void>();
+	const refusal = { status: 409, code: "OPERATION_PENDING", message: "Wait." } as const;
+	const first = fakeReply();
+	const claiming = claimCheckedOperation(
+		input(workspaceId),
+		first.reply,
+		async () => {
+			await held.promise;
+			return refusal;
+		},
+		async () => null,
+	);
+	const repeat = fakeReply();
+	const repeating = claimCheckedOperation(
+		input(workspaceId),
+		repeat.reply,
+		async () => null,
+		async () => null,
+	);
+	held.resolve();
+	await Promise.all([claiming, repeating]);
+	const refused = {
+		status: 409,
+		body: { code: refusal.code, message: refusal.message },
+	};
+	expect(first.sent).toEqual(refused);
+	expect(repeat.sent).toEqual(refused);
+	expect(currentOperation(workspaceId)).toBeNull();
+	expect(holdLongOperation(workspaceId)).toBe(true);
+	releaseLongOperation(workspaceId);
 });

@@ -16,7 +16,13 @@ import {
 	dexLocalSubject,
 } from "../packages/auth/dist/dex-subject.js";
 import { base32Decode, totpCode, totpStep } from "../packages/auth/dist/totp.js";
-import { API_ORIGIN, FAKE_AGENT_URL, MOCK_ISSUER, WEB_ORIGIN } from "./ports";
+import {
+	API_ORIGIN,
+	FAKE_AGENT_URL,
+	MOCK_ISSUER,
+	TEST_DATABASE_URL,
+	WEB_ORIGIN,
+} from "./ports";
 
 /**
  * The visible toast carrying this text. Radix Toast also renders a hidden
@@ -90,12 +96,6 @@ export const E2E_ANONYMOUS_LIMIT = 5000;
 /** The one password e2e/fake-dex-login.mjs accepts. */
 export const FAKE_DEX_RIGHT_PASSWORD = "the-right-password-1234";
 
-// `pnpm test:e2e` points this at a database created for the run, not the
-// shared server database the URL named when the process started.
-const DATABASE_URL =
-	process.env.TEST_DATABASE_URL ??
-	"postgres://postgres:portikus@127.0.0.1:55432/portikus_test";
-
 /** The lock for specs that change the one row in the settings table. */
 export const SETTINGS_ROW_LOCK = "e2e-settings-row";
 
@@ -123,7 +123,7 @@ export async function lockSharedState(
 	name: string,
 	{ shared = false }: { shared?: boolean } = {},
 ): Promise<() => Promise<void>> {
-	const client = new pg.Client({ connectionString: DATABASE_URL });
+	const client = new pg.Client({ connectionString: TEST_DATABASE_URL });
 	await client.connect();
 	// Shared holders run alongside each other; an exclusive holder waits for them all.
 	const lock = shared ? "pg_advisory_lock_shared" : "pg_advisory_lock";
@@ -138,7 +138,7 @@ export async function query<T extends pg.QueryResultRow = pg.QueryResultRow>(
 	text: string,
 	values: unknown[] = [],
 ): Promise<T[]> {
-	const client = new pg.Client({ connectionString: DATABASE_URL });
+	const client = new pg.Client({ connectionString: TEST_DATABASE_URL });
 	await client.connect();
 	try {
 		const result = await client.query<T>(text, values);
@@ -368,6 +368,39 @@ export async function setAgents(
 	});
 	if (!response.ok)
 		throw new Error(`the fake agent refused the states: ${response.status}`);
+}
+
+/**
+ * Install the page's fake clock for a test that types into Monaco. The fake
+ * `performance` keeps no entries, and Monaco's input-latency sampler reads back
+ * the measure it has just made after each keystroke.
+ */
+export async function installClockForEditor(page: Page): Promise<void> {
+	await page.clock.install();
+	await page.addInitScript(() => {
+		const read = performance.getEntriesByName.bind(performance);
+		performance.getEntriesByName = (name: string, type?: string) => {
+			const found = read(name, type);
+			return found.length > 0 ? found : [{ duration: 0 } as PerformanceEntry];
+		};
+	});
+}
+
+/**
+ * Resolves when the page's workspace socket brings a coding-agents list with
+ * an agent working. The connection's first list is its baseline, so a later
+ * change is news (SPEC.md §8.5). Call it before the page opens the socket.
+ */
+export function agentsSeenWorking(page: Page): Promise<void> {
+	return new Promise((resolve) => {
+		page.on("websocket", (socket) => {
+			if (!/\/workspaces\/[^/]+\/ws$/.test(socket.url())) return;
+			socket.on("framereceived", ({ payload }) => {
+				const text = String(payload);
+				if (text.includes('"coding-agents"') && text.includes('"working"')) resolve();
+			});
+		});
+	});
 }
 
 export async function terminalIds(
@@ -853,11 +886,16 @@ export async function routeApi(
 	});
 }
 
+/** Open the admin page for a session already signed in, and wait for the accounts table. */
+export async function gotoAdmin(page: Page): Promise<void> {
+	await page.goto("/admin");
+	await expect(page.getByTestId("admin-accounts")).toBeVisible({ timeout: 15_000 });
+}
+
 /** Carol, the mock provider's administrator, on the admin page. */
 export async function openAdmin(page: Page): Promise<void> {
 	await loginAs(page, "carol");
-	await page.goto("/admin");
-	await expect(page.getByTestId("admin-accounts")).toBeVisible({ timeout: 15_000 });
+	await gotoAdmin(page);
 }
 
 /** A student with a workspace, made in a context of its own so carol keeps her session. */
@@ -927,12 +965,29 @@ export async function recordToasts(page: Page): Promise<() => Promise<string[]>>
 		page.evaluate(() => (window as unknown as { shownToasts: string[] }).shownToasts);
 }
 
-/** Filter the admin table to a user and open their detail panel once a region shows. */
-export async function openDetail(page: Page, name: string, readyRegion: string) {
-	await page.getByTestId("admin-filter-text").fill(name);
+/**
+ * Filter the admin table to a user and open their detail panel. `tab` opens
+ * that inspector tab, `readyRegion` waits for a region of the panel to show,
+ * and `filter` is what to type when it differs from the user's name.
+ */
+export async function openDetail(
+	page: Page,
+	name: string,
+	options: { tab?: string; readyRegion?: string; filter?: string } = {},
+) {
+	await page.getByTestId("admin-filter-text").fill(options.filter ?? name);
 	await page.getByRole("button", { name: `Show details for ${name}` }).click();
 	const panel = page.getByRole("region", { name });
-	await expect(panel.getByRole("region", { name: readyRegion })).toBeVisible();
+	if (options.tab) {
+		const tab = panel.getByRole("tab", { name: options.tab });
+		await tab.click();
+		await expect(tab).toHaveAttribute("aria-selected", "true");
+	}
+	if (options.readyRegion) {
+		await expect(
+			panel.getByRole("region", { name: options.readyRegion }),
+		).toBeVisible();
+	}
 	return panel;
 }
 

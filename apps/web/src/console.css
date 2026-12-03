@@ -319,20 +319,23 @@
 	font-size: var(--text-xs);
 	line-height: var(--leading-xs);
 	font-weight: 600;
-	letter-spacing: 0.04em;
+	letter-spacing: 0.06em;
 	text-transform: uppercase;
 	color: var(--ink-muted);
 }
+/* The figure is in the terminal's face and its unit in the interface face, so a reading looks like a reading. */
 .pk-stat-value {
+	font-family: var(--font-mono);
 	font-size: 28px;
 	line-height: 36px;
-	font-weight: 600;
-	letter-spacing: -0.01em;
+	font-weight: 500;
+	letter-spacing: -0.02em;
 	font-variant-numeric: tabular-nums;
 	color: var(--ink);
 }
 .pk-stat-of {
 	margin-inline-start: 2px;
+	font-family: var(--font-sans);
 	font-size: var(--text-md);
 	font-weight: 500;
 	letter-spacing: 0;
@@ -599,23 +602,6 @@
 	.pk-inspector {
 		animation: none;
 	}
-}
-
-/*
- * Instrument figures: the number in the terminal's face, its unit small in
- * the interface face, so a reading looks like a reading.
- */
-.pk-stat-value {
-	font-family: var(--font-mono);
-	font-weight: 500;
-	letter-spacing: -0.02em;
-}
-.pk-stat-of {
-	font-family: var(--font-sans);
-}
-.pk-stat-label {
-	font-size: 11px;
-	letter-spacing: 0.06em;
 }
 
 /* The vitals as one strip: equal cells divided by hairlines, not four floating cards. */

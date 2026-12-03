@@ -33,7 +33,7 @@
 	color: var(--ink-muted);
 	font-family: var(--font-mono);
 	font-variant-ligatures: none;
-	font-size: 12px;
+	font-size: var(--text-xs);
 	line-height: 16px;
 	overflow-wrap: anywhere;
 }
@@ -47,7 +47,7 @@
 	color: var(--ink);
 	font-family: var(--font-mono);
 	font-variant-ligatures: none;
-	font-size: 12px;
+	font-size: var(--text-xs);
 	line-height: 18px;
 	text-align: left;
 	white-space: pre;
@@ -88,7 +88,7 @@
 	margin: 0;
 	padding: var(--space-1) var(--space-2);
 	color: var(--ink-muted);
-	font-size: 12px;
+	font-size: var(--text-xs);
 	line-height: 16px;
 }
 
@@ -111,5 +111,5 @@
 /* Independent switches that only borrow the segmented look; several may be on. */
 .pk-search-options {
 	justify-self: start;
-	font-size: 12px;
+	font-size: var(--text-xs);
 }

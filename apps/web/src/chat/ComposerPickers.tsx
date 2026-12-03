@@ -220,6 +220,8 @@ interface PickProps {
 	start?: string;
 	onChoose: (value: string) => void;
 	onMenuOpenChange: (open: boolean) => void;
+	/** The picker went while its menu was open, so the keyboard needs somewhere to go. */
+	onGoneWhileOpen: () => void;
 	describedBy?: string;
 	/** Not the start value, so it is set apart. */
 	changed?: boolean;
@@ -237,6 +239,7 @@ function Pick({
 	start,
 	onChoose,
 	onMenuOpenChange,
+	onGoneWhileOpen,
 	describedBy,
 	changed = false,
 	warning = false,
@@ -247,10 +250,14 @@ function Pick({
 	const menuOpen = useRef(false);
 	const reportNow = useRef(onMenuOpenChange);
 	reportNow.current = onMenuOpenChange;
+	const goneNow = useRef(onGoneWhileOpen);
+	goneNow.current = onGoneWhileOpen;
 	// A picker that goes with its menu open, as Version does when the list loses its versions, says the menu closed.
 	useEffect(
 		() => () => {
-			if (menuOpen.current) reportNow.current(false);
+			if (!menuOpen.current) return;
+			reportNow.current(false);
+			goneNow.current();
 		},
 		[],
 	);
@@ -432,6 +439,7 @@ export function ComposerPickers({
 	const hintId = useId();
 	const panelId = useId();
 	const panel = useRef<HTMLFieldSetElement>(null);
+	const legend = useRef<HTMLLegendElement>(null);
 	const button = useRef<HTMLButtonElement>(null);
 	const modelButton = useRef<HTMLButtonElement>(null);
 	const versionButton = useRef<HTMLButtonElement>(null);
@@ -443,6 +451,12 @@ export function ComposerPickers({
 	function menuOpenChange(open: boolean) {
 		menuOpen.current = open;
 		onMenuOpenChange(open);
+	}
+	/** Its menu held the keyboard, which would fall to the page; the nearest control takes it (SPEC.md §25.8). */
+	function pickerGone() {
+		const active = document.activeElement;
+		if (active !== null && active !== document.body) return;
+		(modelButton.current ?? legend.current)?.focus();
 	}
 
 	useImperativeHandle(handle, () => ({
@@ -601,11 +615,15 @@ export function ComposerPickers({
 					button.current?.focus();
 				}}
 			>
-				<legend className="pk-composer-picks-title">Chat options</legend>
+				{/* Focusable only from code, for when the picker that held the keyboard goes. */}
+				<legend ref={legend} tabIndex={-1} className="pk-composer-picks-title">
+					Chat options
+				</legend>
 				{isSpeechSupported() ? <ReadAloudSwitch readAloud={readAloud} /> : null}
 				<div className="pk-composer-picks-fields">
 					<Pick
 						onMenuOpenChange={menuOpenChange}
+						onGoneWhileOpen={pickerGone}
 						label="Agent"
 						testId="composer-agent"
 						value={agent}
@@ -624,6 +642,7 @@ export function ComposerPickers({
 							<div className="pk-picker-pair">
 								<Pick
 									onMenuOpenChange={menuOpenChange}
+									onGoneWhileOpen={pickerGone}
 									ref={modelButton}
 									label="Model"
 									testId="composer-model"
@@ -635,6 +654,7 @@ export function ComposerPickers({
 									<Pick
 										ref={versionButton}
 										onMenuOpenChange={menuOpenChange}
+										onGoneWhileOpen={pickerGone}
 										label="Version"
 										testId="composer-version"
 										value={current?.pinned ?? current?.family ?? shown.model}
@@ -645,6 +665,7 @@ export function ComposerPickers({
 							</div>
 							<Pick
 								onMenuOpenChange={menuOpenChange}
+								onGoneWhileOpen={pickerGone}
 								ref={effortButton}
 								label="Effort"
 								testId="composer-effort"
@@ -656,6 +677,7 @@ export function ComposerPickers({
 							/>
 							<Pick
 								onMenuOpenChange={menuOpenChange}
+								onGoneWhileOpen={pickerGone}
 								ref={modeButton}
 								label="Permissions"
 								testId="composer-mode"

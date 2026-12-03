@@ -2,7 +2,10 @@ import { existsSync } from "node:fs";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MAX_CHAT_SHELL_OUTPUT_CHARS } from "@portikus/contracts";
+import {
+	MAX_CHAT_SHELL_COMMAND_CHARS,
+	MAX_CHAT_SHELL_OUTPUT_CHARS,
+} from "@portikus/contracts";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import {
 	bashInputText,
@@ -12,6 +15,7 @@ import {
 	parseBashInput,
 	parseBashOutput,
 	runShellCommand,
+	shellRefusal,
 	shellTranscript,
 } from "./shell-command.js";
 
@@ -96,12 +100,12 @@ describe("running a command", () => {
 	}, 20_000);
 
 	test("a command killed by a signal is recorded as stopped by it", async () => {
-		const run = await runShellCommand("kill -SEGV $$", {
+		const run = await runShellCommand("kill -USR1 $$", {
 			cwd: dir,
 			shell: "/bin/bash",
 		});
-		expect(run).toMatchObject({ exitCode: null, signal: "SIGSEGV", stopped: false });
-		expect(bashOutputText(run)).toContain("Stopped by signal SIGSEGV");
+		expect(run).toMatchObject({ exitCode: null, signal: "SIGUSR1", stopped: false });
+		expect(bashOutputText(run)).toContain("Stopped by signal SIGUSR1");
 		expect(parseBashOutput(bashOutputText(run))).toMatchObject({ exitCode: null });
 	});
 
@@ -285,5 +289,25 @@ describe("the output Claude reads", () => {
 		expect(text).toContain("lines cut ...]");
 		expect(text.length).toBeLessThan(30_300);
 		expect(run.output).toHaveLength(MAX_CHAT_SHELL_OUTPUT_CHARS);
+	});
+});
+
+describe("when a command is refused", () => {
+	test("the busy message names the agent, and the other refusals are the same for both", () => {
+		expect(shellRefusal("Claude", "ls", 0, true)).toBe(
+			"A shell command cannot run while Claude is working. Wait, or stop it first.",
+		);
+		expect(shellRefusal("Codex", "ls", 0, true)).toBe(
+			"A shell command cannot run while Codex is working. Wait, or stop it first.",
+		);
+		for (const name of ["Claude", "Codex"]) {
+			expect(shellRefusal(name, "ls", 1, false)).toBe(
+				"A shell command cannot carry attachments.",
+			);
+			expect(
+				shellRefusal(name, "x".repeat(MAX_CHAT_SHELL_COMMAND_CHARS + 1), 0, false),
+			).toBe("That shell command is too long.");
+			expect(shellRefusal(name, "ls", 0, false)).toBeNull();
+		}
 	});
 });

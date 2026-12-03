@@ -534,6 +534,20 @@ test("Edit with nothing changed says so and sends nothing", async () => {
 	expect(writes).toEqual([]);
 });
 
+test("Edit with nothing changed puts focus on the email field", async () => {
+	stub();
+	const panel = await openRow("dana");
+	fireEvent.click(
+		within(panel).getByRole("button", { name: "Edit email or username for dana" }),
+	);
+	const dialog = await screen.findByRole("dialog", { name: "Edit dana" });
+	fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+	await within(dialog).findByText("Change the email or the username first.");
+	await waitFor(() =>
+		expect(document.activeElement).toBe(within(dialog).getByLabelText("Email")),
+	);
+});
+
 test("Edit is not offered on a disabled account", async () => {
 	stub({ dana: { disabledAt: "2026-09-24T00:00:00.000Z" } });
 	const panel = await openRow("dana");

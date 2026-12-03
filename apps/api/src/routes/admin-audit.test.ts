@@ -1,52 +1,23 @@
 import { randomUUID } from "node:crypto";
-import {
-	CookieJar,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, loginAs } from "@portikus/auth/testing";
 import { AuditPage } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
-import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { dbTest } from "@portikus/db/testing";
+import { beforeEach, expect } from "vitest";
+import { useApiWorld } from "../testing/test-support.js";
 
-const skip = !hasTestDb();
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let app: FastifyInstance;
 let carol: CookieJar;
 
-beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		redirectUris: [`${PUBLIC_URL}/auth/callback`],
-	});
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await testDb.close();
-	await mock.close();
-});
+const world = useApiWorld();
 
 beforeEach(async () => {
-	if (skip) return;
-	await testDb.truncate();
-	app = buildTestServer(testDb.db, mock.issuer);
-	await app.ready();
 	carol = new CookieJar();
-	await loginAs(app, "carol", carol);
+	await loginAs(world.app, "carol", carol);
 	// Only the rows each test seeds.
-	await testDb.db.deleteFrom("audit_events").execute();
-	return async () => {
-		await app.close();
-	};
+	await world.db.deleteFrom("audit_events").execute();
 });
 
 async function userId(subject: string): Promise<string> {
-	const row = await testDb.db
+	const row = await world.db
 		.selectFrom("users")
 		.select("id")
 		.where("oidc_subject", "=", subject)
@@ -57,31 +28,31 @@ async function userId(subject: string): Promise<string> {
 async function seed(
 	rows: { actor: string; target: string; action: string; result?: string }[],
 ): Promise<void> {
-	await testDb.db
+	await world.db
 		.insertInto("audit_events")
 		.values(rows.map((row) => ({ result: "ok", metadata: null, ...row })))
 		.execute();
 }
 
 async function getAudit(query: string, jar: CookieJar = carol) {
-	return app.inject({
+	return world.app.inject({
 		method: "GET",
 		url: `/admin/audit${query}`,
 		headers: { cookie: jar.cookieHeader() },
 	});
 }
 
-test.skipIf(skip)("only an administrator may read the audit log", async () => {
-	expect((await app.inject({ method: "GET", url: "/admin/audit" })).statusCode).toBe(
-		401,
-	);
+dbTest("only an administrator may read the audit log", async () => {
+	expect(
+		(await world.app.inject({ method: "GET", url: "/admin/audit" })).statusCode,
+	).toBe(401);
 	const alice = new CookieJar();
-	await loginAs(app, "alice", alice);
+	await loginAs(world.app, "alice", alice);
 	expect((await getAudit("", alice)).statusCode).toBe(403);
 	expect((await getAudit("")).statusCode).toBe(200);
 });
 
-test.skipIf(skip)("pages newest first in fifties through before=<id>", async () => {
+dbTest("pages newest first in fifties through before=<id>", async () => {
 	const target = randomUUID();
 	await seed(
 		Array.from({ length: 120 }, (_, i) => ({
@@ -109,10 +80,10 @@ test.skipIf(skip)("pages newest first in fifties through before=<id>", async () 
 	expect(new Set(seen).size).toBe(120);
 });
 
-test.skipIf(skip)("filters by workspace, user and action prefix", async () => {
+dbTest("filters by workspace, user and action prefix", async () => {
 	const alice = new CookieJar();
-	await loginAs(app, "alice", alice);
-	await testDb.db.deleteFrom("audit_events").execute();
+	await loginAs(world.app, "alice", alice);
+	await world.db.deleteFrom("audit_events").execute();
 	const aliceId = await userId("alice");
 	const carolId = await userId("carol");
 	const workspace = randomUUID();
@@ -164,19 +135,19 @@ test.skipIf(skip)("filters by workspace, user and action prefix", async () => {
 	expect(combined.nextBefore).toBeNull();
 });
 
-test.skipIf(skip)("a malformed query is 400", async () => {
+dbTest("a malformed query is 400", async () => {
 	expect((await getAudit("?workspace=nope")).statusCode).toBe(400);
 	expect((await getAudit("?before=-1")).statusCode).toBe(400);
 	expect((await getAudit("?unknown=1")).statusCode).toBe(400);
 });
 
-test.skipIf(skip)(
+dbTest(
 	"every user actor the code writes resolves to a name (#600 item 7)",
 	async () => {
 		// Real sign-ins write their own audit rows through the production code.
 		const alice = new CookieJar();
-		await loginAs(app, "alice", alice);
-		await loginAs(app, "carol", carol);
+		await loginAs(world.app, "alice", alice);
+		await loginAs(world.app, "carol", carol);
 		const events = AuditPage.parse((await getAudit("")).json()).events;
 		const userActors = events.filter((event) => event.actor.startsWith("user:"));
 		expect(userActors.length).toBeGreaterThan(0);
@@ -187,7 +158,7 @@ test.skipIf(skip)(
 );
 
 async function seedWorkspace(ownerId: string): Promise<string> {
-	const row = await testDb.db
+	const row = await world.db
 		.insertInto("workspaces")
 		.values({
 			owner_user_id: ownerId,
@@ -202,12 +173,12 @@ async function seedWorkspace(ownerId: string): Promise<string> {
 	return row.id;
 }
 
-test.skipIf(skip)(
+dbTest(
 	"a user or workspace target carries the person's name, any other target none",
 	async () => {
 		const alice = new CookieJar();
-		await loginAs(app, "alice", alice);
-		await testDb.db.deleteFrom("audit_events").execute();
+		await loginAs(world.app, "alice", alice);
+		await world.db.deleteFrom("audit_events").execute();
 		const aliceId = await userId("alice");
 		const carolId = await userId("carol");
 		const workspace = await seedWorkspace(aliceId);
@@ -236,12 +207,12 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"a person filter also finds rows about the workspace they own, like the detail panel",
 	async () => {
 		const alice = new CookieJar();
-		await loginAs(app, "alice", alice);
-		await testDb.db.deleteFrom("audit_events").execute();
+		await loginAs(world.app, "alice", alice);
+		await world.db.deleteFrom("audit_events").execute();
 		const aliceId = await userId("alice");
 		const carolId = await userId("carol");
 		const aliceWorkspace = await seedWorkspace(aliceId);

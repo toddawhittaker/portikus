@@ -22,6 +22,7 @@ import {
 } from "./host.js";
 import { type IncusClient, IncusError } from "./incus.js";
 import { StorageVolume, VolumeState } from "./incus-shapes.js";
+import { forceStop } from "./provider-host.js";
 import { waitForAddress } from "./start-setup.js";
 
 /** The seed builder container and its Docker volume, while a build runs. */
@@ -232,16 +233,13 @@ export class IncusSeedBuilder implements SeedBuildHost {
 
 	async discardSeedBuild(): Promise<void> {
 		try {
-			await this.client.request("PUT", `/1.0/instances/${SEED_BUILDER}/state`, {
-				body: { action: "stop", force: true, timeout: 30 },
-				waitSeconds: 60,
-			});
+			await forceStop({ client: this.client }, SEED_BUILDER, 60);
 		} catch (err) {
 			if (err instanceof IncusError && err.code === "NOT_FOUND") {
 				await deleteVolumeIfPresent(this.client, this.pool, SEED_BUILD_VOLUME);
 				return;
 			}
-			// Already stopped: Incus refuses to stop it again; the delete decides.
+			// Still running after the stop: the delete decides.
 		}
 		try {
 			await this.client.request("DELETE", `/1.0/instances/${SEED_BUILDER}`);

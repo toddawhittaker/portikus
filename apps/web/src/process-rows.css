@@ -39,7 +39,7 @@
 .pk-full-command {
 	font-family: var(--font-mono);
 	font-variant-ligatures: none;
-	font-size: 12px;
+	font-size: var(--text-xs);
 	line-height: 16px;
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;

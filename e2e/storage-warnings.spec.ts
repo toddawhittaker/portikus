@@ -74,7 +74,9 @@ test("the dialog's actions come first, and the technical details are folded away
 
 	await page.getByTestId("workspace-status").click();
 	const dialog = page.getByTestId("dialog-workspace-status");
-	await expect(dialog.getByTestId("storage-meter-home")).toHaveClass(/pk-meter--full/);
+	await expect(
+		dialog.getByTestId("storage-meter-home").locator(".pk-meter-line"),
+	).toHaveClass(/pk-meter--full/);
 	await expect(dialog.getByTestId("workspace-restart")).toBeVisible();
 	const restart = await dialog.getByTestId("workspace-restart").boundingBox();
 	const storage = await dialog.getByRole("heading", { name: "Storage" }).boundingBox();

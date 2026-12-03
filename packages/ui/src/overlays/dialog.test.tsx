@@ -1,8 +1,12 @@
+import * as RadixDialog from "@radix-ui/react-dialog";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import * as React from "react";
 import { describe, expect, it, vi } from "vitest";
-import { Dialog, DialogRoot, DialogTrigger } from "./dialog";
+import { Dialog, DialogRoot } from "./dialog";
 import { Menu, MenuItem, MenuRoot, MenuTrigger } from "./menu";
+
+// The app opens its dialogs from state; the trigger is only the test's way in, with Radix's focus return.
+const DialogTrigger = RadixDialog.Trigger;
 
 function Fixture() {
 	return (

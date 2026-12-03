@@ -8,14 +8,14 @@ import {
 } from "@portikus/auth/testing";
 import {
 	createTestDb,
-	hasTestDb,
+	dbDescribe,
 	insertTestLtiMembership,
 	insertTestLtiUser,
 	type TestDb,
 } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { toAuthOptions } from "../auth-options.js";
 import { buildServer } from "../server.js";
 import { PUBLIC_URL, testConfig } from "../testing/test-support.js";
@@ -25,7 +25,6 @@ import { PUBLIC_URL, testConfig } from "../testing/test-support.js";
  * sections 5.2, 20.1, 24.11; ADR 0026).
  */
 
-const skip = !hasTestDb();
 const LMS = "https://lms.test.invalid";
 const platform: LtiPlatform = {
 	name: "Test LMS",
@@ -42,19 +41,16 @@ let mock: MockOidcProvider;
 let app: FastifyInstance;
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	const config = testConfig(mock.issuer);
 	app = buildServer({
@@ -132,7 +128,7 @@ async function notices(userId: string) {
 		.execute();
 }
 
-describe.skipIf(skip)("Administrator linking", () => {
+dbDescribe("Administrator linking", () => {
 	test("links, archives, ends sessions, audits with the administrator, and tells the holder", async () => {
 		const carol = await signIn("carol");
 		const alice = await signIn("alice");

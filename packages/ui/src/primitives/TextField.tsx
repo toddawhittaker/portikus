@@ -4,7 +4,7 @@ import { FieldMessages, fieldDescribedBy } from "./FieldMessages.js";
 
 export { HINT_CLASS } from "./FieldMessages.js";
 export const FIELD_CLASS = "pk-field grid gap-1.5";
-export const LABEL_CLASS = "pk-label text-[14px] font-medium leading-[20px] text-ink";
+export const LABEL_CLASS = "pk-label text-md font-medium leading-[20px] text-ink";
 /** A control's look without its width, for a control that sets its own. */
 const CONTROL_SURFACE_CLASS =
 	"pk-focus-ring box-border h-[var(--pk-control)] rounded-sm border border-line-strong bg-surface-raised px-[var(--pk-pad)] text-[length:var(--pk-font)] text-ink hover:border-ink-muted";

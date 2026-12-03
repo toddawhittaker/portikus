@@ -35,7 +35,7 @@ jobs:
     outputs:
       skip: ${{ steps.lookup.outputs.skip }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         if: github.event_name == 'push'
         with:
           sparse-checkout: scripts/ci-reuse-pass.mjs
@@ -55,10 +55,10 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
-      - uses: gitleaks/gitleaks-action@v3
+      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -69,7 +69,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Check Markdown links and images
         run: python3 scripts/check-docs-links.py
 
@@ -85,7 +85,7 @@ jobs:
     steps:
       # Full history is needed to diff against the base branch or the
       # previous push; nothing else in this job needs a checkout.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
       - name: Detect changed files
@@ -149,14 +149,14 @@ jobs:
     timeout-minutes: 15
     needs: changes
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Detect application code
         id: detect
         run: |
           if [ -f pnpm-workspace.yaml ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "No pnpm workspace yet; skipping."; fi
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
         if: steps.detect.outputs.present == 'true' && needs.changes.outputs.app == 'true'
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         if: steps.detect.outputs.present == 'true' && needs.changes.outputs.app == 'true'
         with:
           node-version-file: .nvmrc
@@ -171,7 +171,7 @@ jobs:
         run: pnpm build
       - name: Cache nfpm
         if: steps.detect.outputs.present == 'true' && needs.changes.outputs.app == 'true'
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/portikus/nfpm
           key: nfpm-${{ runner.os }}-${{ hashFiles('scripts/build-deb.sh') }}
@@ -214,7 +214,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Detect application code
         id: detect
         run: |
@@ -228,9 +228,9 @@ jobs:
         uses: ./.github/actions/apt-install
         with:
           packages: tmux zip unzip ripgrep
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
         if: steps.detect.outputs.present == 'true' && needs.changes.outputs.app == 'true'
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         if: steps.detect.outputs.present == 'true' && needs.changes.outputs.app == 'true'
         with:
           node-version-file: .nvmrc
@@ -247,7 +247,7 @@ jobs:
           TEST_DATABASE_URL: postgres://postgres:portikus@127.0.0.1:5432/portikus_test
       - name: Upload the shard's test report
         if: steps.detect.outputs.present == 'true' && needs.changes.outputs.app == 'true'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: vitest-blob-${{ matrix.shard }}
           path: .vitest/blob/
@@ -273,20 +273,20 @@ jobs:
       # A pull request run checks out the merge commit, whose first parent is
       # the base tip; two commits are enough for the changed-line coverage
       # check. Push runs never run that check.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         if: needs.changes.outputs.app == 'true'
         with:
           fetch-depth: ${{ github.event_name == 'pull_request' && '2' || '1' }}
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
         if: needs.changes.outputs.app == 'true'
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         if: needs.changes.outputs.app == 'true'
         with:
           node-version-file: .nvmrc
           cache: pnpm
       - if: needs.changes.outputs.app == 'true'
         run: pnpm install --frozen-lockfile
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         if: needs.changes.outputs.app == 'true'
         with:
           pattern: vitest-blob-*
@@ -302,7 +302,7 @@ jobs:
         run: node scripts/check-changed-coverage.mjs HEAD^1
       - name: Upload coverage report
         if: always() && needs.changes.outputs.app == 'true'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: coverage-lcov
           path: coverage/lcov.info
@@ -334,14 +334,14 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Detect end-to-end tests
         id: detect
         run: |
           if [ -f pnpm-workspace.yaml ] && grep -q '"test:e2e"' package.json; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "No test:e2e script yet; skipping."; fi
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
         if: steps.detect.outputs.present == 'true' && needs.changes.outputs.app == 'true'
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         if: steps.detect.outputs.present == 'true' && needs.changes.outputs.app == 'true'
         with:
           node-version-file: .nvmrc
@@ -350,7 +350,7 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Cache Playwright browsers
         if: steps.detect.outputs.present == 'true' && needs.changes.outputs.app == 'true'
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
@@ -389,7 +389,7 @@ jobs:
           TMPDIR: ${{ runner.temp }}
       - name: Upload the Playwright report
         if: failure() && steps.run.outcome == 'failure'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: playwright-report-${{ matrix.shard }}
           path: test-results/
@@ -437,7 +437,7 @@ jobs:
     env:
       DEX_DIR: /tmp/dex
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Read the pinned Dex version and commit
         id: pin
         run: |
@@ -450,7 +450,7 @@ jobs:
       # The binary and the pages it serves, from the pinned source.
       - name: Cache the Dex build
         id: dex-cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ env.DEX_DIR }}/out
           key: dex-${{ runner.os }}-${{ steps.pin.outputs.commit }}
@@ -463,7 +463,7 @@ jobs:
           git fetch -q --depth 1 https://github.com/dexidp/dex.git "${{ steps.pin.outputs.commit }}"
           git checkout -q FETCH_HEAD
           test "$(git rev-parse HEAD)" = "${{ steps.pin.outputs.commit }}"
-      - uses: actions/setup-go@v7.1.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.dex-cache.outputs.cache-hit != 'true'
         with:
           go-version-file: ${{ env.DEX_DIR }}/src/go.mod
@@ -493,8 +493,8 @@ jobs:
           ansible-playbook infra/tests/dex-render-test.yml \
             -e dex_render_dest="$DEX_DIR/config.yaml" \
             -e dex_web_dir="$DEX_DIR/web" -e dex_render_web=true
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7.1.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -691,10 +691,10 @@ jobs:
     needs: changes
     if: needs.changes.outputs.infra == 'true'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Cache the test image
         id: image
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/portikus/debconf-test-image.tar
           key: debconf-test-image-${{ hashFiles('packaging/tests/debconf-test.sh') }}
@@ -716,7 +716,7 @@ jobs:
     timeout-minutes: 15
     needs: changes
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Detect infrastructure code
         id: detect
         run: |
@@ -724,14 +724,14 @@ jobs:
           [ -d infra/ansible ] && echo "ansible=true" >> "$GITHUB_OUTPUT"
           find . -name '*.sh' -not -path './node_modules/*' -not -path './dist/*' -not -path './.claude/*' | grep -q . && echo "shell=true" >> "$GITHUB_OUTPUT"
           true
-      - uses: opentofu/setup-opentofu@v2
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2
         if: steps.detect.outputs.tofu == 'true' && needs.changes.outputs.infra == 'true'
       - if: steps.detect.outputs.tofu == 'true' && needs.changes.outputs.infra == 'true'
         run: bash infra/tests/run-checks.sh tofu
       - name: Cache Ansible collections
         id: collections
         if: steps.detect.outputs.ansible == 'true' && needs.changes.outputs.infra == 'true'
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.ansible/collections
           key: ansible-collections-${{ hashFiles('infra/ansible/requirements.yml') }}
@@ -760,23 +760,37 @@ jobs:
       - name: Python tests
         if: needs.changes.outputs.infra == 'true'
         run: bash infra/tests/run-checks.sh python
-      # The pilot's Caddy version, so the live preview checks run what the pilot runs.
+      # The Caddy version the platform VM runs and its tarball checksum, read
+      # from the Ansible variables so the live preview checks run what the VM runs.
+      - name: Read the Caddy version
+        id: caddy-version
+        if: steps.detect.outputs.shell == 'true' && needs.changes.outputs.infra == 'true'
+        run: |
+          version=$(sed -n 's/^ *caddy_version: v//p' infra/ansible/site.yml)
+          test -n "$version"
+          sha512=$(sed -n 's/^ *caddy_tarball_sha512: "\(.*\)"/\1/p' infra/ansible/site.yml)
+          test -n "$sha512"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "sha512=$sha512" >> "$GITHUB_OUTPUT"
       - name: Cache Caddy
         id: caddy
         if: steps.detect.outputs.shell == 'true' && needs.changes.outputs.infra == 'true'
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          path: ~/.cache/caddy-2.11.4
-          key: caddy-2.11.4-linux-amd64
+          path: ~/.cache/caddy-${{ steps.caddy-version.outputs.version }}
+          key: caddy-${{ steps.caddy-version.outputs.version }}-linux-amd64
       - name: Caddy preview routes
         if: steps.detect.outputs.shell == 'true' && needs.changes.outputs.infra == 'true'
+        env:
+          CADDY_VERSION: ${{ steps.caddy-version.outputs.version }}
+          CADDY_SHA512: ${{ steps.caddy-version.outputs.sha512 }}
         run: |
           set -euo pipefail
-          export CADDY="$HOME/.cache/caddy-2.11.4/caddy"
+          export CADDY="$HOME/.cache/caddy-${CADDY_VERSION}/caddy"
           if [ "${{ steps.caddy.outputs.cache-hit }}" != 'true' ]; then
             mkdir -p "$(dirname "$CADDY")"
-            curl -fsSL -o /tmp/caddy.tar.gz https://github.com/caddyserver/caddy/releases/download/v2.11.4/caddy_2.11.4_linux_amd64.tar.gz
-            echo "8220d1f013b6f27510247b2360c9e0ca9f018feebd82515f07635318b34ff9777ccc8fd0b6e6f2486ce3a33fe389fbb7db12d05baa474f4587509fb4f5ebf1c9  /tmp/caddy.tar.gz" | sha512sum -c -
+            curl -fsSL -o /tmp/caddy.tar.gz "https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}/caddy_${CADDY_VERSION}_linux_amd64.tar.gz"
+            echo "${CADDY_SHA512}  /tmp/caddy.tar.gz" | sha512sum -c -
             tar -xzf /tmp/caddy.tar.gz -C "$(dirname "$CADDY")" caddy
           fi
           "$CADDY" version
@@ -785,7 +799,7 @@ jobs:
       - name: Cache Pebble
         id: pebble
         if: steps.detect.outputs.shell == 'true' && needs.changes.outputs.infra == 'true'
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/pebble-2.10.1
           key: pebble-2.10.1-linux-amd64
@@ -793,6 +807,8 @@ jobs:
       # and EAB against Pebble with the cached Caddy (ADR 0046).
       - name: Certificate job
         if: steps.detect.outputs.shell == 'true' && needs.changes.outputs.infra == 'true'
+        env:
+          CADDY_VERSION: ${{ steps.caddy-version.outputs.version }}
         run: |
           set -euo pipefail
           dir="$HOME/.cache/pebble-2.10.1"
@@ -808,7 +824,7 @@ jobs:
               pebble-challtestsrv-linux-amd64/linux/amd64/pebble-challtestsrv
             chmod +x "$dir/pebble" "$dir/pebble-challtestsrv"
           fi
-          PEBBLE="$dir/pebble" PEBBLE_CHALLTESTSRV="$dir/pebble-challtestsrv" CADDY="$HOME/.cache/caddy-2.11.4/caddy" \
+          PEBBLE="$dir/pebble" PEBBLE_CHALLTESTSRV="$dir/pebble-challtestsrv" CADDY="$HOME/.cache/caddy-${CADDY_VERSION}/caddy" \
             bash infra/tests/run-checks.sh certificate
       - name: LTI platforms file, backups and the scheduled rehearsal run, with fakes
         if: steps.detect.outputs.shell == 'true' && needs.changes.outputs.infra == 'true'
@@ -831,7 +847,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - name: Install apt-ftparchive
@@ -856,7 +872,7 @@ jobs:
       always() && github.event_name == 'pull_request' &&
       !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - name: Name the record after the tested tree
@@ -865,7 +881,7 @@ jobs:
           tree=$(git rev-parse 'HEAD^{tree}')
           echo "tree=$tree" >> "$GITHUB_OUTPUT"
           echo "$tree" > ci-pass.txt
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ci-pass-${{ steps.tree.outputs.tree }}
           path: ci-pass.txt

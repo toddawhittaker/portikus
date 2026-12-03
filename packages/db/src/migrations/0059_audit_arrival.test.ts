@@ -1,14 +1,10 @@
 import { sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { createTestDb, hasTestDb, type TestDb } from "../testing.js";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { createTestDb, dbDescribe, type TestDb } from "../testing.js";
 
 /** Audit rows record how a request arrived, and an older row has neither field (SPEC.md section 24.11). */
 
-if (!hasTestDb()) {
-	console.log("TEST_DATABASE_URL is not set — skipping migration 0059 tests.");
-}
-
-describe.skipIf(!hasTestDb())("migration 0059_audit_arrival", () => {
+dbDescribe("migration 0059_audit_arrival", () => {
 	let t: TestDb;
 
 	beforeAll(async () => {

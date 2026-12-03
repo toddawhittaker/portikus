@@ -6,6 +6,7 @@ import {
 } from "@portikus/contracts";
 import { errorMessage } from "@portikus/observability";
 import { type IncusClient, IncusError } from "./incus.js";
+import { ROOT_DIR, ROOT_FILE } from "./root-files.js";
 import { STUDENT_UID } from "./start-setup.js";
 
 /**
@@ -179,9 +180,6 @@ export function codexManagedConfig(template: string): string {
 
 type FilesClient = Pick<IncusClient, "pushFile" | "replaceFile">;
 
-const ROOT_DIR = { uid: 0, gid: 0, mode: "0755", type: "directory" } as const;
-const ROOT_FILE = { uid: 0, gid: 0, mode: "0644" } as const;
-
 /**
  * Write the system files from the template, undoing any edit or deletion.
  * Does nothing when the host has no template. Each file is tried on its own,
@@ -289,7 +287,12 @@ export async function yieldExploreToStudent(
 		{ timeoutSeconds: SEED_SECONDS + 5, user: STUDENT_UID, outputMaxBytes: 1024 },
 		signal,
 	);
-	if (check.status !== 0) return false;
+	if (check.status === 1) return false;
+	if (check.status !== 0) {
+		throw new Error(
+			`the check for the student's Explore agent exited with ${check.status}`,
+		);
+	}
 	try {
 		await client.deleteFile(name, CLAUDE_EXPLORE_AGENT_PATH, signal);
 	} catch (err) {
@@ -388,7 +391,11 @@ export async function seedClaudeUserSettings(
 		},
 		signal,
 	);
-	if (read.tooLarge || (read.status !== 0 && read.status !== 3)) return false;
+	// 4: already seeded; 5: not a regular file; too large: left alone on purpose.
+	if (read.tooLarge || read.status === 4 || read.status === 5) return false;
+	if (read.status !== 0 && read.status !== 3) {
+		throw new Error(`reading Claude Code's settings exited with ${read.status}`);
+	}
 	const text = read.status === 3 ? null : read.stdout.toString("utf8");
 	const seeded = seedClaudeSettings(text);
 	if (seeded === null) return false;

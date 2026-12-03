@@ -1,8 +1,8 @@
 import { Writable } from "node:stream";
 import { type MockOidcProvider, startMockOidcProvider } from "@portikus/auth/testing";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import { createLogger } from "@portikus/observability";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, test } from "vitest";
 import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
 import {
 	buildMatrixWorld,
@@ -12,7 +12,6 @@ import {
 
 /** HEAD on a browser socket route is a clean 4xx, never a 500. */
 
-const skip = !hasTestDb();
 const AGENT_TOKEN = "socket-head-agent-token";
 
 let testDb: TestDb;
@@ -20,7 +19,6 @@ let mock: MockOidcProvider;
 let agent: FakeAgent;
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({
 		users: MATRIX_MOCK_USERS,
@@ -29,13 +27,12 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 	await agent.close();
 });
 
-describe.skipIf(skip)("HEAD on a socket route", () => {
+dbDescribe("HEAD on a socket route", () => {
 	test("answers a 4xx with the error shape and logs no error", async () => {
 		const lines: string[] = [];
 		const logger = createLogger({

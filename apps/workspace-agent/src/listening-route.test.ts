@@ -345,3 +345,29 @@ test("a request without a valid port is refused", async () => {
 	});
 	expect(bad.statusCode).toBe(404);
 });
+
+test("a port path parameter with trailing text is refused, not truncated", async () => {
+	for (const bad of [
+		`${echoPort}abc`,
+		`0${echoPort}`,
+		`${echoPort}.0`,
+		"1e3",
+		"0x50",
+	]) {
+		for (const action of ["stop", "probe"]) {
+			const response = await app.inject({
+				method: "POST",
+				url: `/listening/${bad}/${action}`,
+				headers: auth(),
+			});
+			expect(response.statusCode, `${action} ${bad}`).toBe(400);
+			expect(response.json().error.code).toBe("BAD_REQUEST");
+		}
+		const forward = await app.inject({
+			method: "DELETE",
+			url: `/forwards/${bad}`,
+			headers: auth(),
+		});
+		expect(forward.statusCode, `forward ${bad}`).toBe(404);
+	}
+});

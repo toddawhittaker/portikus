@@ -10,7 +10,7 @@ import {
 	recordAuditReturningId,
 	recordNotification,
 } from "./index.js";
-import { createTestDb, hasTestDb, insertTestUser, type TestDb } from "./testing.js";
+import { createTestDb, dbTest, insertTestUser, type TestDb } from "./testing.js";
 
 describe("isUniqueViolation", () => {
 	const violation = (constraint?: string) =>
@@ -41,102 +41,96 @@ describe("recordAudit", () => {
 	let t: TestDb;
 
 	beforeAll(async () => {
-		if (hasTestDb()) t = await createTestDb();
+		t = await createTestDb();
 	});
 
 	afterAll(async () => {
 		await t?.close();
 	});
 
-	test.skipIf(!hasTestDb())(
-		"writes the row with metadata as JSON, or null without it",
-		async () => {
-			await recordAudit(t.db, {
+	dbTest("writes the row with metadata as JSON, or null without it", async () => {
+		await recordAudit(t.db, {
+			actor: "user:a",
+			target: "workspace:w",
+			action: "test.audit_one",
+			result: "ok",
+			metadata: { reason: "idle", n: 2 },
+		});
+		await recordAudit(t.db, {
+			actor: "system",
+			target: "workspace:w",
+			action: "test.audit_two",
+			result: "failed",
+		});
+		const rows = await t.db
+			.selectFrom("audit_events")
+			.select(["actor", "target", "action", "result", "metadata", "at"])
+			.where("action", "in", ["test.audit_one", "test.audit_two"])
+			.orderBy("id")
+			.execute();
+		expect(rows.map(({ at: _at, ...rest }) => rest)).toEqual([
+			{
 				actor: "user:a",
 				target: "workspace:w",
 				action: "test.audit_one",
 				result: "ok",
 				metadata: { reason: "idle", n: 2 },
-			});
-			await recordAudit(t.db, {
+			},
+			{
 				actor: "system",
 				target: "workspace:w",
 				action: "test.audit_two",
 				result: "failed",
-			});
-			const rows = await t.db
-				.selectFrom("audit_events")
-				.select(["actor", "target", "action", "result", "metadata", "at"])
-				.where("action", "in", ["test.audit_one", "test.audit_two"])
-				.orderBy("id")
-				.execute();
-			expect(rows.map(({ at: _at, ...rest }) => rest)).toEqual([
-				{
-					actor: "user:a",
-					target: "workspace:w",
-					action: "test.audit_one",
-					result: "ok",
-					metadata: { reason: "idle", n: 2 },
-				},
-				{
-					actor: "system",
-					target: "workspace:w",
-					action: "test.audit_two",
-					result: "failed",
-					metadata: null,
-				},
-			]);
-			expect(rows[0]?.at).toBeInstanceOf(Date);
-		},
-	);
+				metadata: null,
+			},
+		]);
+		expect(rows[0]?.at).toBeInstanceOf(Date);
+	});
 
-	test.skipIf(!hasTestDb())(
-		"writes inside a transaction and rolls back with it",
-		async () => {
-			const rollback = new Error("rollback");
-			await expect(
-				t.db.transaction().execute(async (trx) => {
-					await recordAudit(trx, {
-						actor: "system",
-						target: "x",
-						action: "test.audit_rolled_back",
-						result: "ok",
-						metadata: {},
-					});
-					throw rollback;
-				}),
-			).rejects.toBe(rollback);
-			await t.db.transaction().execute(async (trx) => {
+	dbTest("writes inside a transaction and rolls back with it", async () => {
+		const rollback = new Error("rollback");
+		await expect(
+			t.db.transaction().execute(async (trx) => {
 				await recordAudit(trx, {
 					actor: "system",
 					target: "x",
-					action: "test.audit_committed",
+					action: "test.audit_rolled_back",
 					result: "ok",
 					metadata: {},
 				});
+				throw rollback;
+			}),
+		).rejects.toBe(rollback);
+		await t.db.transaction().execute(async (trx) => {
+			await recordAudit(trx, {
+				actor: "system",
+				target: "x",
+				action: "test.audit_committed",
+				result: "ok",
+				metadata: {},
 			});
-			const rows = await t.db
-				.selectFrom("audit_events")
-				.select(["action", "metadata"])
-				.where("action", "in", ["test.audit_rolled_back", "test.audit_committed"])
-				.execute();
-			expect(rows).toEqual([{ action: "test.audit_committed", metadata: {} }]);
-		},
-	);
+		});
+		const rows = await t.db
+			.selectFrom("audit_events")
+			.select(["action", "metadata"])
+			.where("action", "in", ["test.audit_rolled_back", "test.audit_committed"])
+			.execute();
+		expect(rows).toEqual([{ action: "test.audit_committed", metadata: {} }]);
+	});
 });
 
 describe("recordAuditReturningId and notifications", () => {
 	let t: TestDb;
 
 	beforeAll(async () => {
-		if (hasTestDb()) t = await createTestDb();
+		t = await createTestDb();
 	});
 
 	afterAll(async () => {
 		await t?.close();
 	});
 
-	test.skipIf(!hasTestDb())("returns the id of the row it wrote", async () => {
+	dbTest("returns the id of the row it wrote", async () => {
 		const id = await recordAuditReturningId(t.db, {
 			actor: "system",
 			target: "x",
@@ -151,72 +145,63 @@ describe("recordAuditReturningId and notifications", () => {
 		expect(row.action).toBe("test.audit_returning");
 	});
 
-	test.skipIf(!hasTestDb())(
-		"recordNotification keeps only a user's newest rows (ADR 0033)",
-		async () => {
-			const userId = await insertTestUser(t.db);
-			for (let i = 0; i <= MAX_NOTIFICATIONS_PER_USER; i++) {
-				await recordNotification(t.db, userId, {
-					tone: "neutral",
-					title: `n${i}`,
-					body: "b",
-				});
-			}
-			const rows = await t.db
-				.selectFrom("notifications")
-				.select("title")
-				.where("user_id", "=", userId)
-				.execute();
-			expect(rows).toHaveLength(MAX_NOTIFICATIONS_PER_USER);
-			expect(rows.map((r) => r.title)).not.toContain("n0");
-		},
-	);
-
-	test.skipIf(!hasTestDb())(
-		"recordNotification keeps only a user's newest kept notices",
-		async () => {
-			const userId = await insertTestUser(t.db);
+	dbTest("recordNotification keeps only a user's newest rows (ADR 0033)", async () => {
+		const userId = await insertTestUser(t.db);
+		for (let i = 0; i <= MAX_NOTIFICATIONS_PER_USER; i++) {
 			await recordNotification(t.db, userId, {
 				tone: "neutral",
-				title: "plain",
+				title: `n${i}`,
 				body: "b",
 			});
-			for (let i = 0; i <= MAX_KEPT_NOTIFICATIONS_PER_USER; i++) {
-				await recordNotification(
-					t.db,
-					userId,
-					{ tone: "warning", title: `k${i}`, body: "b" },
-					{ kept: true },
-				);
-			}
-			const rows = await t.db
-				.selectFrom("notifications")
-				.select(["title", "kept"])
-				.where("user_id", "=", userId)
-				.execute();
-			const kept = rows.filter((r) => r.kept).map((r) => r.title);
-			expect(kept).toHaveLength(MAX_KEPT_NOTIFICATIONS_PER_USER);
-			expect(kept).not.toContain("k0");
-			expect(rows.map((r) => r.title)).toContain("plain");
-		},
-	);
+		}
+		const rows = await t.db
+			.selectFrom("notifications")
+			.select("title")
+			.where("user_id", "=", userId)
+			.execute();
+		expect(rows).toHaveLength(MAX_NOTIFICATIONS_PER_USER);
+		expect(rows.map((r) => r.title)).not.toContain("n0");
+	});
 
-	test.skipIf(!hasTestDb())(
-		"notifyAdministrators reaches enabled administrators only",
-		async () => {
-			const admin = await insertTestUser(t.db, { role: "administrator" });
-			const disabled = await insertTestUser(t.db, {
-				role: "administrator",
-				disabled_at: new Date().toISOString(),
-			});
-			const student = await insertTestUser(t.db);
-			await notifyAdministrators(t.db, { tone: "warning", title: "t", body: "b" });
-			const rows = await t.db
-				.selectFrom("notifications")
-				.select("user_id")
-				.where("user_id", "in", [admin, disabled, student])
-				.execute();
-			expect(rows.map((r) => r.user_id)).toEqual([admin]);
-		},
-	);
+	dbTest("recordNotification keeps only a user's newest kept notices", async () => {
+		const userId = await insertTestUser(t.db);
+		await recordNotification(t.db, userId, {
+			tone: "neutral",
+			title: "plain",
+			body: "b",
+		});
+		for (let i = 0; i <= MAX_KEPT_NOTIFICATIONS_PER_USER; i++) {
+			await recordNotification(
+				t.db,
+				userId,
+				{ tone: "warning", title: `k${i}`, body: "b" },
+				{ kept: true },
+			);
+		}
+		const rows = await t.db
+			.selectFrom("notifications")
+			.select(["title", "kept"])
+			.where("user_id", "=", userId)
+			.execute();
+		const kept = rows.filter((r) => r.kept).map((r) => r.title);
+		expect(kept).toHaveLength(MAX_KEPT_NOTIFICATIONS_PER_USER);
+		expect(kept).not.toContain("k0");
+		expect(rows.map((r) => r.title)).toContain("plain");
+	});
+
+	dbTest("notifyAdministrators reaches enabled administrators only", async () => {
+		const admin = await insertTestUser(t.db, { role: "administrator" });
+		const disabled = await insertTestUser(t.db, {
+			role: "administrator",
+			disabled_at: new Date().toISOString(),
+		});
+		const student = await insertTestUser(t.db);
+		await notifyAdministrators(t.db, { tone: "warning", title: "t", body: "b" });
+		const rows = await t.db
+			.selectFrom("notifications")
+			.select("user_id")
+			.where("user_id", "in", [admin, disabled, student])
+			.execute();
+		expect(rows.map((r) => r.user_id)).toEqual([admin]);
+	});
 });

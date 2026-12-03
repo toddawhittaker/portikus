@@ -39,7 +39,7 @@ test("Re-provision sends a workspace in error back to provisioning, audited", as
 }) => {
 	const student = await failedStudent(browser);
 	await openAdmin(page);
-	const panel = await openDetail(page, student.name, "Error");
+	const panel = await openDetail(page, student.name, { readyRegion: "Error" });
 	const error = panel.getByRole("region", { name: "Error" });
 	// What Re-provision does is one click away, in its toggletip.
 	await error.getByRole("button", { name: "About Re-provision" }).click();
@@ -80,7 +80,7 @@ test("a workspace not in error has no Re-provision button", async ({
 		[student.workspaceId],
 	);
 	await openAdmin(page);
-	const panel = await openDetail(page, student.name, "Error");
+	const panel = await openDetail(page, student.name, { readyRegion: "Error" });
 	await expect(panel.getByTestId("detail-reprovision")).toHaveCount(0);
 });
 
@@ -92,7 +92,7 @@ for (const scheme of ["light", "dark"] as const) {
 		await page.emulateMedia({ colorScheme: scheme });
 		const student = await failedStudent(browser);
 		await openAdmin(page);
-		const panel = await openDetail(page, student.name, "Error");
+		const panel = await openDetail(page, student.name, { readyRegion: "Error" });
 		await expect(panel.getByTestId("detail-reprovision")).toBeVisible();
 		const results = await (await settledAxe(page)).withTags(WCAG_TAGS).analyze();
 		expect(results.violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);

@@ -660,6 +660,12 @@ def upstream(name, port):
                 self.send_response(302)
                 self.send_header("Location", "http://localhost:%s/landed" % port)
                 self.send_header("Content-Length", "0"); self.end_headers(); return
+            if self.path in ("/redirect-query", "/redirect-fragment"):
+                # A redirect to the application's own origin with no path.
+                tail = "?next=/x" if self.path == "/redirect-query" else "#top"
+                self.send_response(302)
+                self.send_header("Location", "http://localhost:%s%s" % (port, tail))
+                self.send_header("Content-Length", "0"); self.end_headers(); return
             if self.path == "/cookies":
                 # Cookies a hostile application tries to share with every
                 # other preview host, and to plant as the Portikus session.
@@ -820,6 +826,12 @@ print(*(s.getsockname()[1] for s in held))')
   expect "a redirect over the TLS hop is rewritten to the preview origin" \
     "location: https://tls-5173.${PREVIEW_SUFFIX}:${live_public}/landed" \
     "$(get tls /redirect -D - -o /dev/null | tr -d '\r' | tr '[:upper:]' '[:lower:]')"
+  expect "a redirect with a query and no path is rewritten to the preview origin" \
+    "location: https://tls-5173.${PREVIEW_SUFFIX}:${live_public}?next=/x" \
+    "$(get tls /redirect-query -D - -o /dev/null | tr -d '\r' | tr '[:upper:]' '[:lower:]')"
+  expect "a redirect with a fragment and no path is rewritten to the preview origin" \
+    "location: https://tls-5173.${PREVIEW_SUFFIX}:${live_public}#top" \
+    "$(get tls /redirect-fragment -D - -o /dev/null | tr -d '\r' | tr '[:upper:]' '[:lower:]')"
 
   # A forged header changes nothing: the plain upstream would fail a TLS
   # handshake and the TLS upstream a plain request, so either leak would

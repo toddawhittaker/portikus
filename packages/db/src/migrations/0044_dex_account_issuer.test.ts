@@ -1,8 +1,8 @@
 import type { Kysely } from "kysely";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import {
 	createTestDb,
-	hasTestDb,
+	dbDescribe,
 	insertTestLtiUser,
 	insertTestUser,
 	type TestDb,
@@ -19,11 +19,7 @@ const DEX = "urn:portikus:dex";
 const OLD = "https://old.example.edu/dex";
 const NEW = "https://new.example.edu:8443/dex";
 
-if (!hasTestDb()) {
-	console.log("TEST_DATABASE_URL is not set — skipping migration 0044 tests.");
-}
-
-describe.skipIf(!hasTestDb())("migration 0044_dex_account_issuer", () => {
+dbDescribe("migration 0044_dex_account_issuer", () => {
 	let t: TestDb;
 
 	beforeAll(async () => {

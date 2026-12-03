@@ -135,7 +135,7 @@
     portikus_database_url: "postgresql://portikus@/portikus?host=/var/run/postgresql"
     # The worker's own role, a member of portikus (the postgresql role).
     portikus_worker_database_url: "postgresql://portikus-worker@/portikus?host=/var/run/postgresql"
-    portikus_controller_url: "http://127.0.0.1:3001"
+    portikus_controller_url: "http://127.0.0.1:{{ portikus_controller_port }}"
     # Seeds the grace period on the worker's first start; the /admin page
     # owns it afterwards, so changing this later has no effect (ADR 0011).
     portikus_shutdown_grace_seconds: 600
@@ -278,7 +278,9 @@
     # `host` or `host:port`, separated by commas or spaces.
     portikus_egress_extra_hosts: >-
       {{ lookup('env', 'PORTIKUS_EGRESS_EXTRA_HOSTS') | replace(',', ' ') | split | select | list }}
-    portikus_outbound_proxy_url: "http://127.0.0.1:3128"
+    # The egress proxy's loopback port, which the role listens on.
+    egress_proxy_port: 3128
+    portikus_outbound_proxy_url: "http://127.0.0.1:{{ egress_proxy_port }}"
 
     # ── Administrator alerts (STACK.md section 15) ─────────────────
     # Where warning and danger alerts, and a control-plane service dying,
@@ -361,8 +363,11 @@
     portikus_tls_key: ""
     # Caddy is always built with xcaddy and the DNS plugins the admin page
     # offers (packages/contracts/src/certificate.ts, DNS_PROVIDER_FIELDS).
-    # CI's Caddy tests run this version too (.github/workflows/ci.yml); change both together.
+    # CI's Caddy tests run this version too and read it and the tarball checksum below
+    # from here (.github/workflows/ci.yml).
     caddy_version: v2.11.4
+    # caddy_2.11.4_linux_amd64.tar.gz, from the same checksums file; only CI uses it.
+    caddy_tarball_sha512: "8220d1f013b6f27510247b2360c9e0ca9f018feebd82515f07635318b34ff9777ccc8fd0b6e6f2486ce3a33fe389fbb7db12d05baa474f4587509fb4f5ebf1c9"
     # caddy_2.11.4_linux_amd64.deb, from the release's caddy_2.11.4_checksums.txt.
     caddy_deb_sha512: "1c6f5404f3622e46d401d81f4af59677d46b886229c6694d60fd936b87c72d3bb5d1fcf42b55c8d555769fa75acf434ab618fc7e0df2c79cf8512ee580d38d06"
     caddy_xcaddy_version: v0.4.7

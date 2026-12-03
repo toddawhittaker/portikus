@@ -20,6 +20,7 @@ import {
 import { useState } from "react";
 import { flushSync } from "react-dom";
 import { errorText } from "../api/request.js";
+import { focusField } from "../second-factor/focusField.js";
 import {
 	useAccountEmail,
 	useAddDexUser,
@@ -148,11 +149,8 @@ export function AddDexUser() {
 			}
 			// Render the invalid state before focus lands, so it is announced.
 			flushSync(() => setErrors(found));
-			// Blur first so focusing an already-focused field reads its error again.
 			const first = (["name", "email", "username"] as const).find((f) => found[f]);
-			const input = document.getElementById(`dex-add-${first}`);
-			input?.blur();
-			input?.focus();
+			focusField(`dex-add-${first}`);
 			return;
 		}
 		setErrors({});
@@ -328,9 +326,7 @@ function EditDexUser({ user }: { user: AdminUser }) {
 			}
 			flushSync(() => setErrors(found));
 			const first = (["email", "username"] as const).find((f) => found[f]);
-			const input = document.getElementById(`dex-edit-${first}-${user.id}`);
-			input?.blur();
-			input?.focus();
+			focusField(`dex-edit-${first}-${user.id}`);
 			return;
 		}
 		setErrors({});
@@ -597,13 +593,13 @@ export function DexUserActions({ user, isSelf }: { user: AdminUser; isSelf: bool
 			</Button>
 			{isSelf ? (
 				<>
-					<p id={selfResetNoteId} className="pk-muted m-0 w-full text-[13px]">
+					<p id={selfResetNoteId} className="pk-muted m-0 w-full text-sm">
 						You cannot reset your own password here.
 					</p>
-					<p id={selfFactorNoteId} className="pk-muted m-0 w-full text-[13px]">
+					<p id={selfFactorNoteId} className="pk-muted m-0 w-full text-sm">
 						Change your own two-factor sign-in in Settings.
 					</p>
-					<p id={selfNoteId} className="pk-muted m-0 w-full text-[13px]">
+					<p id={selfNoteId} className="pk-muted m-0 w-full text-sm">
 						You cannot remove your own account.
 					</p>
 				</>

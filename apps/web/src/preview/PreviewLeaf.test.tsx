@@ -329,6 +329,31 @@ test("a dev server refusing the preview host gets the line to paste", async () =
 	expect(screen.getByTestId("preview-retry")).toBeTruthy();
 });
 
+test("the action buttons in a preview state are small secondary buttons, in the order Copy, Retry", async () => {
+	stubFetch((url) =>
+		url.includes("/preview/embeddable")
+			? json(200, {
+					embeddable: false,
+					reason: "host-refused",
+					refusedHost: "alice-5173.preview.portikus.example.edu",
+					refusedServer: "vite",
+				})
+			: json(200, GRANT),
+	);
+	show({});
+
+	const copy = await screen.findByTestId("preview-refused-copy");
+	const retry = screen.getByTestId("preview-retry");
+	for (const button of [copy, retry]) {
+		expect(button.className).toContain("pk-btn");
+		expect(button.className).toContain("h-[var(--size-control-sm)]");
+		expect(button.className).toContain("bg-surface-raised");
+		expect(button.getAttribute("type")).toBe("button");
+	}
+	expect(copy.nextElementSibling).toBe(retry);
+	expect([copy.textContent, retry.textContent]).toEqual(["Copy", "Retry"]);
+});
+
 test("webpack-dev-server gets its own setting", async () => {
 	stubFetch((url) =>
 		url.includes("/preview/embeddable")

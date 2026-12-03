@@ -8,6 +8,7 @@ import type {
 	HostBackupStatus,
 } from "../packages/contracts/src/backups";
 import { query } from "./helpers";
+import { TEST_DATABASE_URL } from "./ports";
 
 /** Held by any spec that reads or writes the backup channel: it has one status row and one queue. */
 export const BACKUP_CHANNEL_LOCK = "e2e-backup-channel";
@@ -18,15 +19,12 @@ export const BACKUP_CHANNEL_LOCK = "e2e-backup-channel";
  * worker does not run end to end, so the VM listing is written directly.
  */
 
-const DATABASE_URL =
-	process.env.TEST_DATABASE_URL ??
-	"postgres://postgres:portikus@127.0.0.1:55432/portikus_test";
 const MAIN = join(process.cwd(), "apps/worker/dist/backup-channel-main.js");
 
 function channel(command: "pull" | "report", input = ""): string {
 	const run = spawnSync(process.execPath, [MAIN, command], {
 		input,
-		env: { PATH: process.env.PATH ?? "", DATABASE_URL },
+		env: { PATH: process.env.PATH ?? "", DATABASE_URL: TEST_DATABASE_URL },
 		encoding: "utf8",
 	});
 	if (run.status !== 0) {

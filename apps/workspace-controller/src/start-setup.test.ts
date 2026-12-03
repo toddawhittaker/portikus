@@ -20,7 +20,9 @@ import {
  * state at that moment, and fails the test outright on a write while it
  * runs: a student's named pipe could race the delete-then-push then.
  */
-function fakeClient(opts: { hostnameStatus?: number; lnStatus?: number } = {}) {
+function fakeClient(
+	opts: { hostnameStatus?: number; lnStatus?: number; timedOutExecs?: boolean } = {},
+) {
 	const state = { status: "Stopped" };
 	const writes: Array<{ path: string; status: string }> = [];
 	const client = {
@@ -62,6 +64,10 @@ function fakeClient(opts: { hostnameStatus?: number; lnStatus?: number } = {}) {
 			writes.push({ path, status: state.status });
 		},
 		async exec(_name: string, command: string[]) {
+			// The start's checks in the student's home all run under timeout(1).
+			if (opts.timedOutExecs && command[0] === "timeout") {
+				throw new IncusError("TIMEOUT", "exec timed out");
+			}
 			let status = 0;
 			if (command[0] === "hostname") status = opts.hostnameStatus ?? 0;
 			if (command[0] === "ln") status = opts.lnStatus ?? 0;
@@ -137,6 +143,22 @@ describe("workspace start", () => {
 		);
 		// ADR 0012: the agent token never reaches a log line.
 		expect(JSON.stringify(warn.mock.calls)).not.toContain(START.agentToken);
+	});
+
+	test("a timed-out starting model seed or Explore check warns with its error code", async () => {
+		const fake = fakeClient({ timedOutExecs: true });
+		const logger = silentLogger();
+		const warn = vi.spyOn(logger, "warn");
+
+		const result = await provider(fake.client, logger).start("ws-test", START);
+
+		expect(result).toEqual({ ipv4: "127.0.0.1" });
+		for (const words of ["starting model", "Explore agent"]) {
+			expect(warn).toHaveBeenCalledWith(
+				{ instance: "ws-test", code: "TIMEOUT", err: "exec timed out" },
+				expect.stringContaining(words),
+			);
+		}
 	});
 
 	test("a missing timezone file fails the start", async () => {

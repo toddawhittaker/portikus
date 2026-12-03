@@ -9,21 +9,24 @@ import type {
 import {
 	type ChatCardDecision,
 	ChatCommand,
-	ChatImageMediaType,
 	type ChatModeInfo,
 	type ChatOpenCard,
 	ChatQuestion,
 	type ChatToolOutputPart,
-	decodedBase64Bytes,
 	MAX_CHAT_COMMANDS,
-	MAX_CHAT_IMAGE_BYTES,
 	MAX_CHAT_PLAN_CHARS,
 	MAX_CHAT_QUESTIONS,
-	MAX_CHAT_SERVER_FRAME_BYTES,
 } from "@portikus/contracts";
 import { z } from "zod";
 import type { ChatEventBody } from "./agent.js";
 import { alwaysAllowLabel, splitSuggestions } from "./permission-rules.js";
+import {
+	type Block,
+	imagePart,
+	shortenedInput,
+	shortTitle,
+	stringOf,
+} from "./tool-rows.js";
 
 /**
  * Claude's side of the chat contract (SPEC.md §10.8): SDK messages in,
@@ -33,32 +36,12 @@ import { alwaysAllowLabel, splitSuggestions } from "./permission-rules.js";
 
 export type { ChatEventBody };
 
-type Block = Record<string, unknown>;
-
 function blocksOf(content: unknown): Block[] {
 	if (typeof content === "string") return [{ type: "text", text: content }];
 	if (!Array.isArray(content)) return [];
 	return content.filter(
 		(block): block is Block => typeof block === "object" && block !== null,
 	);
-}
-
-function stringOf(value: unknown): string | undefined {
-	return typeof value === "string" ? value : undefined;
-}
-
-/** One image block as a tool output part; anything SVG or unknown is text. */
-export function imagePart(block: Block): ChatToolOutputPart {
-	const source = (block.source ?? {}) as Block;
-	const mediaType = ChatImageMediaType.safeParse(source.media_type);
-	const data = stringOf(source.data);
-	if (!mediaType.success || source.type !== "base64" || data === undefined) {
-		return { type: "text", text: "[image in a format the chat does not show]" };
-	}
-	if (decodedBase64Bytes(data) > MAX_CHAT_IMAGE_BYTES) {
-		return { type: "imageOmitted", mediaType: mediaType.data };
-	}
-	return { type: "image", mediaType: mediaType.data, data };
 }
 
 /** A tool result's content as output parts, in order. */
@@ -85,7 +68,7 @@ function toolTitle(name: string, input: unknown): string {
 		"command",
 	]) {
 		const value = stringOf(fields[key]);
-		if (value) return value.length > 200 ? `${value.slice(0, 199)}…` : value;
+		if (value) return shortTitle(value);
 	}
 	return name;
 }
@@ -96,13 +79,6 @@ function textOf(content: unknown): string {
 		.filter((block) => block.type === "text")
 		.map((block) => stringOf(block.text) ?? "")
 		.join("");
-}
-
-/** Anything JSON can carry, as the contract's `z.json()` fields expect. */
-type Json = z.infer<ReturnType<typeof z.json>>;
-
-function asJson(value: unknown): Json {
-	return JSON.parse(JSON.stringify(value ?? null)) as Json;
 }
 
 /**
@@ -308,43 +284,6 @@ export function chatCommands(
 		if (listed.length === MAX_CHAT_COMMANDS) break;
 	}
 	return listed;
-}
-
-/**
- * Most bytes a card's input may take, so a snapshot holding many open
- * cards still fits one server frame.
- */
-export const MAX_CARD_INPUT_BYTES = MAX_CHAT_SERVER_FRAME_BYTES / 32;
-const SHORTENED = "… (shortened)";
-
-function jsonBytes(value: unknown): number {
-	return Buffer.byteLength(JSON.stringify(value), "utf8");
-}
-
-function shortenStrings(value: Json, limit: number): Json {
-	if (typeof value === "string") {
-		return value.length > limit ? `${value.slice(0, limit)}${SHORTENED}` : value;
-	}
-	if (Array.isArray(value)) return value.map((item) => shortenStrings(item, limit));
-	if (value === null || typeof value !== "object") return value;
-	return Object.fromEntries(
-		Object.entries(value).map(([key, item]) => [key, shortenStrings(item, limit)]),
-	);
-}
-
-/**
- * A card's input for display, its long strings cut, with a visible marker,
- * until it fits MAX_CARD_INPUT_BYTES. The tool still runs on the full input.
- */
-export function shortenedInput(input: unknown, maxBytes = MAX_CARD_INPUT_BYTES): Json {
-	const full = asJson(input);
-	let limit = Math.floor(maxBytes / 2);
-	let shown = full;
-	while (jsonBytes(shown) > maxBytes && limit >= 1) {
-		shown = shortenStrings(full, limit);
-		limit = Math.floor(limit / 2);
-	}
-	return shown;
 }
 
 /** The ids the permission card's buttons carry. */

@@ -33,14 +33,13 @@ import {
 	USAGE_WINDOW_DAYS,
 } from "@portikus/contracts";
 import { recordAudit } from "@portikus/db";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { applyDefaultSeed } from "../docker/default-seed.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 import { usageReport, usageWindowStart } from "./admin-docker.js";
 
-const skip = !hasTestDb();
 const TOKEN = "dckr_pat_SECRET-token-123";
 
 let testDb: TestDb;
@@ -100,19 +99,16 @@ function status(over: Partial<RegistryStatusFile> = {}): RegistryStatusFile {
 }
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	await testDb.db
 		.insertInto("settings")
@@ -131,7 +127,7 @@ beforeEach(async () => {
 	};
 });
 
-describe.skipIf(skip)("access", () => {
+dbDescribe("access", () => {
 	test("a student is refused every Docker route", async () => {
 		for (const [method, url] of [
 			["GET", "/admin/docker"],
@@ -152,7 +148,7 @@ describe.skipIf(skip)("access", () => {
 	});
 });
 
-describe.skipIf(skip)("GET /admin/docker", () => {
+dbDescribe("GET /admin/docker", () => {
 	test("with no status file: no cache, credential not set, defaults", async () => {
 		const res = await send(carol, "GET", "/admin/docker");
 		expect(res.statusCode).toBe(200);
@@ -216,7 +212,7 @@ describe.skipIf(skip)("GET /admin/docker", () => {
 	});
 });
 
-describe.skipIf(skip)("sizes and the cache-off line (issue #931)", () => {
+dbDescribe("sizes and the cache-off line (issue #931)", () => {
 	const SIZES = {
 		"docker.io/library/python:3.12": {
 			bytes: 50_000_000,
@@ -359,7 +355,7 @@ describe.skipIf(skip)("sizes and the cache-off line (issue #931)", () => {
 	});
 });
 
-describe.skipIf(skip)("PUT /admin/docker/settings", () => {
+dbDescribe("PUT /admin/docker/settings", () => {
 	test("refuses extra keys and out-of-range sizes", async () => {
 		for (const body of [
 			{ ghcrEnabled: true, seedMaxGiB: 0 },
@@ -434,7 +430,7 @@ describe.skipIf(skip)("PUT /admin/docker/settings", () => {
 	});
 });
 
-describe.skipIf(skip)("the Hub credential (ruling S5)", () => {
+dbDescribe("the Hub credential (ruling S5)", () => {
 	test("PUT writes a 0600 request file atomically, audits only 'set', answers 204", async () => {
 		const res = await send(carol, "PUT", "/admin/docker/hub-credential", {
 			username: "portikuslab",
@@ -493,7 +489,7 @@ describe.skipIf(skip)("the Hub credential (ruling S5)", () => {
 	});
 });
 
-describe.skipIf(skip)("POST /admin/docker/cache/clear", () => {
+dbDescribe("POST /admin/docker/cache/clear", () => {
 	test("writes a clear request and answers 202", async () => {
 		const res = await send(carol, "POST", "/admin/docker/cache/clear");
 		expect(res.statusCode).toBe(202);
@@ -505,7 +501,7 @@ describe.skipIf(skip)("POST /admin/docker/cache/clear", () => {
 	});
 });
 
-describe.skipIf(skip)("the seed list and jobs (ruling S8)", () => {
+dbDescribe("the seed list and jobs (ruling S8)", () => {
 	test("refuses bad names, duplicates, more than 30, and ghcr.io while ghcr is off", async () => {
 		await send(carol, "PUT", "/admin/docker/settings", { ghcrEnabled: false });
 		for (const images of [
@@ -590,7 +586,7 @@ describe.skipIf(skip)("the seed list and jobs (ruling S8)", () => {
 	});
 });
 
-describe.skipIf(skip)("GET /admin/docker/usage (ruling S7)", () => {
+dbDescribe("GET /admin/docker/usage (ruling S7)", () => {
 	// One workspace per user: alice's and carol's.
 	async function workspace(label: string, offset: number): Promise<string> {
 		const user = await testDb.db
@@ -796,7 +792,7 @@ describe.skipIf(skip)("GET /admin/docker/usage (ruling S7)", () => {
 	});
 });
 
-describe.skipIf(skip)("seed images matching the workspace image (issue #932)", () => {
+dbDescribe("seed images matching the workspace image (issue #932)", () => {
 	let imageRoot: string;
 
 	/** Makes `version` the default image, with the given tool versions. */
@@ -849,8 +845,6 @@ describe.skipIf(skip)("seed images matching the workspace image (issue #932)", (
 	let samples = 0;
 
 	beforeEach(async () => {
-		// The shared truncate leaves host samples behind.
-		await testDb.db.deleteFrom("health_samples").execute();
 		imageRoot = await mkdtemp(join(tmpdir(), "portikus-images-"));
 		await mkdir(join(imageRoot, "image-jobs"));
 		await app.close();

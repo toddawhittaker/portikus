@@ -147,7 +147,7 @@ function ProviderStatus({
 		<>
 			<button
 				type="button"
-				className={`pk-statusbar-item pk-statusbar-meter pk-meter ${level === "warning" ? "pk-meter--warning" : ""}`}
+				className="pk-statusbar-item pk-statusbar-meter pk-meter"
 				popoverTarget={popoverId}
 				data-testid={`agent-meter-${entry.id}`}
 				data-kind="plan"
@@ -161,6 +161,7 @@ function ProviderStatus({
 					max={100}
 					high={100 * warnAt - 1}
 					valueText={`${shortText} of the 7-day limit`}
+					level={level}
 					shortText={shortText}
 					className="pk-meter-line--slim"
 				/>

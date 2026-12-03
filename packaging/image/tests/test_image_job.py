@@ -13,7 +13,9 @@ import importlib.util
 import io
 import json
 import os
+import signal
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -45,6 +47,21 @@ def manifest_for(version, source="published", node="24", python="debian"):
         "tools": {t: f"{t} 1.0" for t in ij.TOOLS},
         "packages": {"curl": "8.14.1-2", "git": "1:2.47.3-0"},
     }
+
+
+def _too_slow(_signum, _frame):
+    raise AssertionError("the job did not finish")
+
+
+def _unlink_refused(prefix):
+    """os.unlink that fails for names starting with prefix, as on a request the job cannot remove."""
+    real = os.unlink
+
+    def unlink(path, *args, **kwargs):
+        if os.path.basename(str(path)).startswith(prefix):
+            raise PermissionError(1, "Operation not permitted", path)
+        return real(path, *args, **kwargs)
+    return mock.patch.object(os, "unlink", unlink)
 
 
 class FakeHost:
@@ -385,11 +402,10 @@ class RefusalTest(Base):
         self.assert_refused_and_nothing_ran()
         self.assertTrue(secret.exists())
 
-    def test_a_directory_named_like_a_request_is_ignored_without_looping(self):
+    def test_a_directory_named_like_a_request_is_removed_without_looping(self):
         (self.jobs / f"request-{ID}.json").mkdir()
         self.go()
-        self.assertFalse((self.jobs / ID).exists())
-        self.assertEqual(self.host.calls, [])
+        self.assert_refused_and_nothing_ran()
 
     def test_a_planted_job_directory_is_never_written_through(self):
         target = Path(self.tmp.name) / "elsewhere"
@@ -407,6 +423,111 @@ class RefusalTest(Base):
         for name in ("status.json", "log.txt"):
             self.assertEqual(stat.S_IMODE((self.jobs / ID / name).stat().st_mode), 0o640)
             self.assertEqual((self.jobs / ID / name).stat().st_gid, self.jobs.stat().st_gid)
+
+
+class RequestAcceptanceTest(Base):
+    """Only a regular file the API user owns, with one link, is read; every request name is removed."""
+
+    def setUp(self):
+        super().setUp()
+        self.name = self.jobs / f"request-{ID}.json"
+        self.doc = json.dumps({"id": ID, "requestedAt": "2026-09-28T12:00:00.000Z", "requestedBy": USER,
+                               "request": {"kind": "rollback"}})
+        signal.signal(signal.SIGALRM, _too_slow)
+        signal.alarm(10)
+        self.addCleanup(signal.alarm, 0)
+
+    def assert_refused_and_removed(self, reason="not a regular file"):
+        self.assertFalse(os.path.lexists(self.name))
+        self.assertEqual(self.status()["state"], "refused")
+        self.assertIn(reason, self.status()["message"])
+        self.assertEqual(self.host.calls, [])
+
+    def test_a_request_another_user_owns_is_refused_and_removed(self):
+        self.raw_request(self.doc)
+        self.runner.api_uid = lambda: os.geteuid() + 1
+        self.go()
+        self.assert_refused_and_removed()
+
+    def test_a_hard_link_is_refused_and_removed(self):
+        target = Path(self.tmp.name) / "target.json"
+        target.write_text(self.doc)
+        os.link(target, self.name)
+        self.go()
+        self.assert_refused_and_removed()
+        self.assertEqual(target.read_text(), self.doc)
+
+    def test_a_symlink_is_refused_and_removed(self):
+        target = Path(self.tmp.name) / "target.json"
+        target.write_text(self.doc)
+        self.name.symlink_to(target)
+        self.go()
+        self.assert_refused_and_removed()
+        self.assertEqual(target.read_text(), self.doc)
+
+    def test_a_directory_with_a_request_name_is_removed(self):
+        self.name.mkdir()
+        (self.name / "inside").write_text(self.doc)
+        self.go()
+        self.assert_refused_and_removed()
+
+    def test_a_fifo_is_removed_without_hanging(self):
+        os.mkfifo(self.name, 0o600)
+        self.go()
+        self.assert_refused_and_removed()
+
+    def test_one_byte_over_the_limit_is_refused(self):
+        self.raw_request(self.doc + " " * (ij.MAX_REQUEST_BYTES + 1 - len(self.doc)))
+        self.go()
+        self.assert_refused_and_removed("too large")
+
+    def test_a_duplicate_key_is_refused(self):
+        self.raw_request(self.doc.replace('{"id"', '{"id": "x", "id"', 1))
+        self.go()
+        self.assert_refused_and_removed("not valid JSON")
+
+    def test_a_request_that_cannot_be_removed_is_taken_once(self):
+        self.raw_request(self.doc)
+        with _unlink_refused("request-"):
+            self.go()
+        self.assertNotIn("not a regular file", self.status()["message"])
+
+
+class ClaudeLoginCheckTest(unittest.TestCase):
+    """The image health check runs CLAUDE_LOGIN_CHECK against each form of claude auth login's output."""
+
+    OLD_URL = ("https://claude.ai/oauth/authorize?code=true&client_id=x&response_type=code"
+               "&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&state=s")
+    SHORT_URL = "https://claude.ai/oauth/authorize?z-0123456789abcdef"
+
+    def check(self, body):
+        with tempfile.TemporaryDirectory() as tmp:
+            claude = Path(tmp) / "claude"
+            claude.write_text("#!/bin/sh\n" + body)
+            claude.chmod(0o755)
+            env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}"}
+            done = subprocess.run(["sh", "-c", ij.CLAUDE_LOGIN_CHECK], env=env, capture_output=True, text=True,
+                                  timeout=30, check=True)
+            return done.stdout.strip()
+
+    def test_the_full_paste_code_url_passes(self):
+        self.assertEqual(self.check(f"echo 'Visit: {self.OLD_URL}'; echo 'Paste code here'\n"), "paste-code")
+
+    def test_the_short_authorize_link_passes(self):
+        self.assertEqual(self.check(f"echo 'Visit: {self.SHORT_URL}'; echo 'Paste code here'\n"), "paste-code")
+
+    def test_a_localhost_callback_fails(self):
+        for url in (self.SHORT_URL + " http://localhost:54545/callback",
+                    self.OLD_URL.replace("https%3A%2F%2Fplatform.claude.com", "http%3A%2F%2Flocalhost%3A54545")):
+            with self.subTest(url=url):
+                self.assertNotEqual(self.check(f"echo 'Visit: {url}'\n"), "paste-code")
+
+    def test_opening_a_browser_fails(self):
+        self.assertNotEqual(self.check(f'"$BROWSER" {self.SHORT_URL}; echo "Visit: {self.SHORT_URL}"\n'),
+                            "paste-code")
+
+    def test_no_url_fails(self):
+        self.assertNotEqual(self.check("echo 'Something went wrong'\n"), "paste-code")
 
 
 class FetchTest(Base):

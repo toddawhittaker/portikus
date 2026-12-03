@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { defineConfig, devices } from "@playwright/test";
 import { BACKUP_KEY_SOCKET, BACKUP_KEY_STATE } from "./e2e/backup-key";
 import { CERTIFICATE_JOBS_DIR, CERTIFICATE_STATUS_DIR } from "./e2e/certificate-jobs";
+import { FAKE_DEX_CERT_DIR } from "./e2e/fake-host-files";
 import {
 	E2E_ANONYMOUS_LIMIT,
 	FAKE_AGENT_TOKEN,
@@ -25,6 +26,7 @@ import {
 	MOCK_LMS_PORT,
 	MOCK_ISSUER as MOCK_OIDC_ISSUER,
 	OIDC_PORT,
+	TEST_DATABASE_URL,
 	WEB_PORT,
 	WEB_ORIGIN as WEB_URL,
 } from "./e2e/ports";
@@ -38,15 +40,6 @@ import {
 	SITE_VIEW_FILE,
 } from "./e2e/site-jobs";
 import { writeDexGrpcCerts } from "./packages/auth/dist/testing/fake-dex-grpc.js";
-
-// The throwaway PostgreSQL from docs/WORKFLOW.md, "Local PostgreSQL for
-// database tests"; CI points TEST_DATABASE_URL at its service container.
-// `pnpm test:e2e` points this at a database created for the run. A direct
-// `playwright test` uses the shared database, which can refuse to migrate
-// when its history names a migration this checkout does not contain.
-const databaseUrl =
-	process.env.TEST_DATABASE_URL ??
-	"postgres://postgres:portikus@127.0.0.1:55432/portikus_test";
 
 // The mock LMS registration and the tool key for this run (ADR 0025).
 // Keyed by the mock's port so runs never share them; the
@@ -82,8 +75,7 @@ if (!existsSync(ltiToolKeyFile)) {
 
 // The fake Dex gRPC API's certificates for this run (ADR 0028);
 // kept when present, so the config loading more than once changes nothing.
-const dexCertDir = join(tmpdir(), `portikus-e2e-dex-${FAKE_DEX_GRPC_PORT}`);
-const dexCerts = writeDexGrpcCerts(dexCertDir, "e2e");
+const dexCerts = writeDexGrpcCerts(FAKE_DEX_CERT_DIR, "e2e");
 
 // The Workspace image section's job directory and image store (e2e/image-jobs.ts).
 mkdirSync(IMAGE_JOBS_DIR, { recursive: true });
@@ -221,7 +213,7 @@ export default defineConfig({
 			port: FAKE_DEX_GRPC_PORT,
 			env: {
 				FAKE_DEX_GRPC_PORT: String(FAKE_DEX_GRPC_PORT),
-				FAKE_DEX_GRPC_CERT_DIR: dexCertDir,
+				FAKE_DEX_GRPC_CERT_DIR: FAKE_DEX_CERT_DIR,
 			},
 			timeout: 120_000,
 		},
@@ -245,7 +237,7 @@ export default defineConfig({
 				// Model requests go to the fake model server instead of the saved address.
 				AI_TEST_BASE_URL: `http://127.0.0.1:${FAKE_MODEL_PORT}/v1`,
 				AGENT_PORT: String(FAKE_AGENT_PORT),
-				DATABASE_URL: databaseUrl,
+				DATABASE_URL: TEST_DATABASE_URL,
 				PUBLIC_URL: WEB_URL,
 				OIDC_ISSUER_URL: MOCK_OIDC_ISSUER,
 				OIDC_CLIENT_ID: "portikus-dev",

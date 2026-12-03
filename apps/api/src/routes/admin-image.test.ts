@@ -19,7 +19,7 @@ import {
 	type ImageJobStatusFile,
 	type ImageManifest,
 } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, hasTestDb, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { tailLines } from "../job-files.js";
@@ -183,7 +183,7 @@ beforeEach(async () => {
 	};
 });
 
-describe.skipIf(skip)("GET /admin/image", () => {
+dbDescribe("GET /admin/image", () => {
 	test("lists default, previous and candidates with health and workspace counts", async () => {
 		const ws = (await send(alice, "POST", "/workspaces")).json().id as string;
 		await testDb.db
@@ -270,7 +270,7 @@ describe.skipIf(skip)("GET /admin/image", () => {
 	});
 });
 
-describe.skipIf(skip)("GET /admin/image, a newer published image (issue #861)", () => {
+dbDescribe("GET /admin/image, a newer published image (issue #861)", () => {
 	async function putPublished(image: string | null) {
 		await writeFile(
 			join(imagesDir, "published.json"),
@@ -313,7 +313,7 @@ describe.skipIf(skip)("GET /admin/image, a newer published image (issue #861)", 
 	});
 });
 
-describe.skipIf(skip)("GET /admin/image, newer coding agents", () => {
+dbDescribe("GET /admin/image, newer coding agents", () => {
 	async function putAgentsInUse(claude: string, codex: string) {
 		const state = (current: string) => ({ current, previous: null, kept: [current] });
 		await writeFile(
@@ -365,7 +365,7 @@ describe.skipIf(skip)("GET /admin/image, newer coding agents", () => {
 	});
 });
 
-describe.skipIf(skip)("GET /admin/image, jobs the root job wrote", () => {
+dbDescribe("GET /admin/image, jobs the root job wrote", () => {
 	test("shows a request refused before its kind was known", async () => {
 		await putJob(
 			jobStatus({
@@ -422,7 +422,7 @@ describe.skipIf(skip)("GET /admin/image, jobs the root job wrote", () => {
 	});
 });
 
-describe.skipIf(skip)("POST /admin/image/jobs", () => {
+dbDescribe("POST /admin/image/jobs", () => {
 	test("writes one request file and audits it", async () => {
 		const res = await send(carol, "POST", "/admin/image/jobs", {
 			kind: "build",
@@ -660,7 +660,7 @@ describe("tailLines", () => {
 	});
 });
 
-describe.skipIf(skip)("GET /admin/image/jobs/:id", () => {
+dbDescribe("GET /admin/image/jobs/:id", () => {
 	test("answers the status and the last 500 log lines", async () => {
 		const lines = Array.from({ length: 700 }, (_, i) => `line ${i}`).join("\n");
 		await putJob(jobStatus(), `${lines}\n`);
@@ -696,7 +696,7 @@ describe.skipIf(skip)("GET /admin/image/jobs/:id", () => {
 	});
 });
 
-describe.skipIf(skip)("GET /admin/image/diff", () => {
+dbDescribe("GET /admin/image/diff", () => {
 	test("lists added, removed and changed packages and tools", async () => {
 		const res = await send(
 			carol,

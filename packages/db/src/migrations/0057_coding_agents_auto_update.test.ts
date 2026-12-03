@@ -1,15 +1,11 @@
 import type { Kysely } from "kysely";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { createTestDb, hasTestDb, type TestDb } from "../testing.js";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { createTestDb, dbDescribe, type TestDb } from "../testing.js";
 import { down as stepDown, up as stepUp } from "./0057_coding_agents_auto_update.js";
 
 /** The nightly coding-agents update is off until an administrator turns it on (SPEC.md section 22.6). */
 
-if (!hasTestDb()) {
-	console.log("TEST_DATABASE_URL is not set — skipping migration 0057 tests.");
-}
-
-describe.skipIf(!hasTestDb())("migration 0057_coding_agents_auto_update", () => {
+dbDescribe("migration 0057_coding_agents_auto_update", () => {
 	let t: TestDb;
 	const up = () => stepUp(t.db as unknown as Kysely<unknown>);
 	const down = () => stepDown(t.db as unknown as Kysely<unknown>);

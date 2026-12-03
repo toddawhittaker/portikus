@@ -3,6 +3,11 @@ import type { FastifyReply } from "fastify";
 import { type ZodType, z } from "zod";
 
 export const UuidParam = z.object({ id: z.string().uuid() });
+/** The workspace id and terminal id of a terminal route. */
+export const TerminalParam = z.object({
+	id: z.string().uuid(),
+	tid: z.string().uuid(),
+});
 export const ProjectParam = z.object({ id: z.string().uuid(), pid: z.string().uuid() });
 
 // Path parameters of the course routes; the routes and the catalog both use these.

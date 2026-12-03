@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { createRunDatabase, dropRunDatabase } from "../packages/db/dist/testing.js";
+import { TEST_DATABASE_URL } from "./ports.ts";
 
 /**
  * Create this run's database and pick its ports before Playwright starts, and drop it only
@@ -9,9 +10,7 @@ import { createRunDatabase, dropRunDatabase } from "../packages/db/dist/testing.
  * more than once, and the second run drops the database the API is still
  * connected to.
  */
-const sharedUrl =
-	process.env.TEST_DATABASE_URL ??
-	"postgres://postgres:portikus@127.0.0.1:55432/portikus_test";
+const sharedUrl = TEST_DATABASE_URL;
 
 /**
  * Pick `count` free ports by holding them all open at once, so no two are

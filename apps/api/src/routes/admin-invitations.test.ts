@@ -1,25 +1,13 @@
 import { DEX_ACCOUNT_ISSUER, dexLocalSubject } from "@portikus/auth";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	type MockUser,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs, type MockUser } from "@portikus/auth/testing";
 import { NOT_INVITED_PATH } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
-import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { dbTest } from "@portikus/db/testing";
+import { beforeAll, beforeEach, expect } from "vitest";
 import { claimInvitation } from "../sessions/invitations.js";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
 /** Only an administrator's invitation creates an SSO account (SPEC.md section 24.13). */
 
-const skip = !hasTestDb();
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let app: FastifyInstance;
 let admin: CookieJar;
 
 /** A Dex subject from an upstream connector, as Dex encodes it (ADR 0023). */
@@ -65,35 +53,19 @@ const NEWCOMERS: Record<string, MockUser> = {
 	},
 };
 
-beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		redirectUris: [`${PUBLIC_URL}/auth/callback`],
-	});
-	Object.assign(mock.users, NEWCOMERS);
-});
+const world = useApiWorld();
 
-afterAll(async () => {
-	if (skip) return;
-	await testDb.close();
-	await mock.close();
+beforeAll(async () => {
+	Object.assign(world.mock.users, NEWCOMERS);
 });
 
 beforeEach(async () => {
-	if (skip) return;
-	await testDb.truncate();
-	app = buildTestServer(testDb.db, mock.issuer);
-	await app.ready();
 	admin = new CookieJar();
-	await loginAs(app, "carol", admin);
-	return async () => {
-		await app.close();
-	};
+	await loginAs(world.app, "carol", admin);
 });
 
 function invite(body: Record<string, unknown>, jar = admin) {
-	return app.inject({
+	return world.app.inject({
 		method: "POST",
 		url: "/admin/invitations",
 		headers: csrfHeaders(jar, PUBLIC_URL),
@@ -103,8 +75,8 @@ function invite(body: Record<string, unknown>, jar = admin) {
 
 async function signIn(key: string) {
 	const jar = new CookieJar();
-	const result = await loginAs(app, key, jar);
-	const me = await app.inject({
+	const result = await loginAs(world.app, key, jar);
+	const me = await world.app.inject({
 		method: "GET",
 		url: "/auth/me",
 		headers: { cookie: jar.cookieHeader() },
@@ -113,14 +85,14 @@ async function signIn(key: string) {
 }
 
 function usersWithSubject(subject: string) {
-	return testDb.db
+	return world.db
 		.selectFrom("users")
 		.select(["id", "role", "granted_role"])
 		.where("oidc_subject", "=", subject)
 		.execute();
 }
 
-test.skipIf(skip)("an invited person signs in with the invited role", async () => {
+dbTest("an invited person signs in with the invited role", async () => {
 	const created = await invite({
 		email: "nina@example.edu",
 		name: "Nina",
@@ -135,14 +107,14 @@ test.skipIf(skip)("an invited person signs in with the invited role", async () =
 
 	const [user] = await usersWithSubject("nina-sub");
 	expect(user?.granted_role).toBe("instructor");
-	const invitation = await testDb.db
+	const invitation = await world.db
 		.selectFrom("account_invitations")
 		.select(["claimed_by", "claimed_at"])
 		.where("id", "=", id)
 		.executeTakeFirstOrThrow();
 	expect(invitation.claimed_by).toBe(user?.id);
 	expect(invitation.claimed_at).not.toBeNull();
-	const claimed = await testDb.db
+	const claimed = await world.db
 		.selectFrom("audit_events")
 		.select("metadata")
 		.where("action", "=", "auth.invitation_claimed")
@@ -153,7 +125,7 @@ test.skipIf(skip)("an invited person signs in with the invited role", async () =
 	]);
 
 	// Claimed: gone from the waiting list, and a second sign-in still works.
-	const list = await app.inject({
+	const list = await world.app.inject({
 		method: "GET",
 		url: "/admin/invitations",
 		headers: { cookie: admin.cookieHeader() },
@@ -162,45 +134,42 @@ test.skipIf(skip)("an invited person signs in with the invited role", async () =
 	expect((await signIn("nina")).me.statusCode).toBe(200);
 });
 
-test.skipIf(skip)(
-	"someone uninvited is refused, audited and never created",
-	async () => {
-		const result = await signIn("nina");
-		expect(result.status).toBe(302);
-		expect(result.location).toBe(NOT_INVITED_PATH);
-		expect(result.me.statusCode).toBe(401);
-		expect(await usersWithSubject("nina-sub")).toHaveLength(0);
-		const denied = await testDb.db
-			.selectFrom("audit_events")
-			.select(["actor", "result", "metadata"])
-			.where("action", "=", "auth.login")
-			.where("target", "=", "nina-sub")
-			.execute();
-		expect(denied).toHaveLength(1);
-		expect(denied[0]?.actor).toBe("subject:nina-sub");
-		expect(denied[0]?.result).toBe("denied");
-		expect(denied[0]?.metadata).toMatchObject({ reason: "not_invited" });
-	},
-);
+dbTest("someone uninvited is refused, audited and never created", async () => {
+	const result = await signIn("nina");
+	expect(result.status).toBe(302);
+	expect(result.location).toBe(NOT_INVITED_PATH);
+	expect(result.me.statusCode).toBe(401);
+	expect(await usersWithSubject("nina-sub")).toHaveLength(0);
+	const denied = await world.db
+		.selectFrom("audit_events")
+		.select(["actor", "result", "metadata"])
+		.where("action", "=", "auth.login")
+		.where("target", "=", "nina-sub")
+		.execute();
+	expect(denied).toHaveLength(1);
+	expect(denied[0]?.actor).toBe("subject:nina-sub");
+	expect(denied[0]?.result).toBe("denied");
+	expect(denied[0]?.metadata).toMatchObject({ reason: "not_invited" });
+});
 
-test.skipIf(skip)("a revoked invitation admits nobody", async () => {
+dbTest("a revoked invitation admits nobody", async () => {
 	const id = (
 		await invite({ email: "nina@example.edu", name: "Nina", role: "student" })
 	).json().id;
-	const revoked = await app.inject({
+	const revoked = await world.app.inject({
 		method: "POST",
 		url: `/admin/invitations/${id}/revoke`,
 		headers: csrfHeaders(admin, PUBLIC_URL),
 	});
 	expect(revoked.statusCode).toBe(200);
-	const again = await app.inject({
+	const again = await world.app.inject({
 		method: "POST",
 		url: `/admin/invitations/${id}/revoke`,
 		headers: csrfHeaders(admin, PUBLIC_URL),
 	});
 	expect(again.statusCode).toBe(404);
 	expect((await signIn("nina")).location).toBe(NOT_INVITED_PATH);
-	const actions = await testDb.db
+	const actions = await world.db
 		.selectFrom("audit_events")
 		.select("action")
 		.where("action", "like", "admin.invitation_%")
@@ -212,12 +181,12 @@ test.skipIf(skip)("a revoked invitation admits nobody", async () => {
 	]);
 });
 
-test.skipIf(skip)("an unverified email matches no invitation", async () => {
+dbTest("an unverified email matches no invitation", async () => {
 	await invite({ email: "uri@example.edu", name: "Uri", role: "student" });
 	expect((await signIn("uri")).location).toBe(NOT_INVITED_PATH);
 });
 
-test.skipIf(skip)("an Entra sign-in matches the UPN, never the email", async () => {
+dbTest("an Entra sign-in matches the UPN, never the email", async () => {
 	// The email claim names the invited address, but Entra's email is unverified.
 	await invite({
 		email: "someone.else@example.edu",
@@ -237,7 +206,7 @@ test.skipIf(skip)("an Entra sign-in matches the UPN, never the email", async () 
 	expect(result.me.json().role).toBe("student");
 });
 
-test.skipIf(skip)(
+dbTest(
 	"an Entra invitation without a username matches its email as the UPN",
 	async () => {
 		await invite({ email: "ezra@tenant.example", name: "Ezra", role: "student" });
@@ -245,13 +214,13 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("a Dex local password needs no invitation", async () => {
+dbTest("a Dex local password needs no invitation", async () => {
 	const result = await signIn("lou");
 	expect(result.location).toBe("/");
 });
 
-test.skipIf(skip)("an existing account needs no invitation", async () => {
-	await testDb.db
+dbTest("an existing account needs no invitation", async () => {
+	await world.db
 		.insertInto("users")
 		.values({
 			oidc_issuer: DEX_ACCOUNT_ISSUER,
@@ -265,7 +234,7 @@ test.skipIf(skip)("an existing account needs no invitation", async () => {
 	expect((await signIn("nina")).location).toBe("/");
 });
 
-test.skipIf(skip)("two sign-ins cannot both claim one invitation", async () => {
+dbTest("two sign-ins cannot both claim one invitation", async () => {
 	await invite({ email: "nina@example.edu", name: "Nina", role: "student" });
 	const identity = (subject: string) => ({
 		issuer: DEX_ACCOUNT_ISSUER,
@@ -276,7 +245,7 @@ test.skipIf(skip)("two sign-ins cannot both claim one invitation", async () => {
 	});
 	const results = await Promise.all(
 		["first", "second", "third"].map((subject) =>
-			claimInvitation(testDb.db, {
+			claimInvitation(world.db, {
 				identity: identity(subject),
 				providerRole: "student",
 				emailVerified: true,
@@ -284,7 +253,7 @@ test.skipIf(skip)("two sign-ins cannot both claim one invitation", async () => {
 		),
 	);
 	expect(results.filter((r) => r !== null)).toHaveLength(1);
-	const users = await testDb.db
+	const users = await world.db
 		.selectFrom("users")
 		.select("id")
 		.where("email", "=", "nina@example.edu")
@@ -292,7 +261,7 @@ test.skipIf(skip)("two sign-ins cannot both claim one invitation", async () => {
 	expect(users).toHaveLength(1);
 });
 
-test.skipIf(skip)("one waiting invitation per email", async () => {
+dbTest("one waiting invitation per email", async () => {
 	expect(
 		(await invite({ email: "nina@example.edu", name: "Nina", role: "student" }))
 			.statusCode,
@@ -306,9 +275,9 @@ test.skipIf(skip)("one waiting invitation per email", async () => {
 	expect(twice.json().code).toBe("INVITATION_EXISTS");
 });
 
-test.skipIf(skip)("the list shows waiting invitations only", async () => {
+dbTest("the list shows waiting invitations only", async () => {
 	await invite({ email: "nina@example.edu", name: "Nina", role: "administrator" });
-	const list = await app.inject({
+	const list = await world.app.inject({
 		method: "GET",
 		url: "/admin/invitations",
 		headers: { cookie: admin.cookieHeader() },
@@ -324,9 +293,9 @@ test.skipIf(skip)("the list shows waiting invitations only", async () => {
 	});
 });
 
-test.skipIf(skip)("a student cannot invite", async () => {
+dbTest("a student cannot invite", async () => {
 	const alice = new CookieJar();
-	await loginAs(app, "alice", alice);
+	await loginAs(world.app, "alice", alice);
 	const res = await invite(
 		{ email: "x@example.edu", name: "X", role: "student" },
 		alice,
@@ -334,7 +303,7 @@ test.skipIf(skip)("a student cannot invite", async () => {
 	expect(res.statusCode).toBe(403);
 });
 
-test.skipIf(skip)("a bad invitation is a validation error", async () => {
+dbTest("a bad invitation is a validation error", async () => {
 	const res = await invite({ email: "not an email", name: "", role: "student" });
 	expect(res.statusCode).toBe(400);
 });

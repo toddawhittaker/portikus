@@ -13,27 +13,30 @@ cd "$repo_root"
 
 version="${PORTIKUS_VERSION:-0.1.$(git rev-list --count HEAD)+g$(git rev-parse --short HEAD)}"
 
+# Downloads URL to ARCHIVE unless the file there already has the pinned
+# SHA256, then checks it again, so the cached file is re-checked on every run.
+fetch_pinned() { # LABEL URL SHA256 ARCHIVE
+	local label="$1" url="$2" sha="$3" archive="$4"
+	if ! echo "${sha}  ${archive}" | sha256sum -c --status - >/dev/null 2>&1; then
+		echo "Downloading ${label}..." >&2
+		mkdir -p "$(dirname "$archive")"
+		rm -f "$archive"
+		curl -fsSL "$url" -o "$archive"
+		echo "${sha}  ${archive}" | sha256sum -c - >&2
+	fi
+}
+
 # Always use the pinned release, never whatever nfpm happens to be on PATH, so
-# the package is reproducible. The cached tarball is re-checked on every run.
+# the package is reproducible.
 find_nfpm() {
 	local cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/portikus/nfpm/$NFPM_VERSION"
 	local tarball="nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz"
-	local archive="$cache_dir/$tarball"
-	local binary="$cache_dir/nfpm"
-
-	if ! echo "${NFPM_SHA256}  $archive" | sha256sum -c --status - >/dev/null 2>&1; then
-		local url="https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/${tarball}"
-		echo "Downloading nfpm ${NFPM_VERSION}..." >&2
-		mkdir -p "$cache_dir"
-		rm -f "$archive" "$binary"
-		curl -fsSL "$url" -o "$archive"
-		echo "${NFPM_SHA256}  $archive" | sha256sum -c - >&2
-	fi
-
-	if [ ! -x "$binary" ]; then
-		tar -xzf "$archive" -C "$cache_dir" nfpm
-	fi
-	echo "$binary"
+	fetch_pinned "nfpm ${NFPM_VERSION}" \
+		"https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/${tarball}" \
+		"$NFPM_SHA256" "$cache_dir/$tarball"
+	# Extracted every run, so the binary always comes from the verified archive.
+	tar -xzf "$cache_dir/$tarball" -C "$cache_dir" nfpm
+	echo "$cache_dir/nfpm"
 }
 
 nfpm_bin="$(find_nfpm)"
@@ -48,38 +51,10 @@ if [ "${NODE_VERSION%%.*}" != "$(tr -d '[:space:]v' < .nvmrc)" ]; then
 	exit 1
 fi
 
-fetch_node() {
-	local cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/portikus/node"
-	local tarball="node-v${NODE_VERSION}-linux-x64.tar.xz"
-	local archive="$cache_dir/$tarball"
-	if ! echo "${NODE_SHA256}  $archive" | sha256sum -c --status - >/dev/null 2>&1; then
-		echo "Downloading Node ${NODE_VERSION}..." >&2
-		mkdir -p "$cache_dir"
-		rm -f "$archive"
-		curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/${tarball}" -o "$archive"
-		echo "${NODE_SHA256}  $archive" | sha256sum -c - >&2
-	fi
-	echo "$archive"
-}
-
 # Python Format's language server (docs/SPEC.md section 13.6). The gnu build
 # needs only glibc 2.17, which every workspace image has.
 RUFF_VERSION="0.16.10"
 RUFF_SHA256="9567ff1201e2fb3da31ff04c35587d768c66d6cb42dfa84de474e2bfe360b608"
-
-fetch_ruff() {
-	local cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/portikus/ruff/$RUFF_VERSION"
-	local tarball="ruff-x86_64-unknown-linux-gnu.tar.gz"
-	local archive="$cache_dir/$tarball"
-	if ! echo "${RUFF_SHA256}  $archive" | sha256sum -c --status - >/dev/null 2>&1; then
-		echo "Downloading ruff ${RUFF_VERSION}..." >&2
-		mkdir -p "$cache_dir"
-		rm -f "$archive"
-		curl -fsSL "https://github.com/astral-sh/ruff/releases/download/${RUFF_VERSION}/${tarball}" -o "$archive"
-		echo "${RUFF_SHA256}  $archive" | sha256sum -c - >&2
-	fi
-	echo "$archive"
-}
 
 # The collections setup needs, downloaded at build time so the host never
 # fetches them (ADR 0029). Cached by the requirements file's hash.
@@ -98,8 +73,14 @@ fetch_collections() {
 	echo "$cache_dir"
 }
 
-node_archive="$(fetch_node)"
-ruff_archive="$(fetch_ruff)"
+node_tarball="node-v${NODE_VERSION}-linux-x64.tar.xz"
+node_archive="${XDG_CACHE_HOME:-$HOME/.cache}/portikus/node/$node_tarball"
+fetch_pinned "Node ${NODE_VERSION}" "https://nodejs.org/dist/v${NODE_VERSION}/${node_tarball}" \
+	"$NODE_SHA256" "$node_archive"
+ruff_tarball="ruff-x86_64-unknown-linux-gnu.tar.gz"
+ruff_archive="${XDG_CACHE_HOME:-$HOME/.cache}/portikus/ruff/$RUFF_VERSION/$ruff_tarball"
+fetch_pinned "ruff ${RUFF_VERSION}" "https://github.com/astral-sh/ruff/releases/download/${RUFF_VERSION}/${ruff_tarball}" \
+	"$RUFF_SHA256" "$ruff_archive"
 collections_dir="$(fetch_collections)"
 
 pnpm install --frozen-lockfile

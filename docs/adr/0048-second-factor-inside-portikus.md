@@ -18,9 +18,10 @@ Todd ruled on 2026-10-04 that Portikus builds the second factor itself.
 After Dex accepts the password, Portikus asks for a time-based code
 (TOTP), a passkey (WebAuthn), or one of ten single-use recovery codes.
 It is a session gate on the same list as "must change password". TOTP
-secrets and recovery codes are sealed with their own key,
-`/etc/portikus/second-factor.key`, which backups carry, so factors
-survive a rebuild and do not depend on the session secret. Wrong codes
+secrets are sealed with their own key, `/etc/portikus/second-factor.key`,
+which backups carry, so factors survive a rebuild and do not depend on the
+session secret. Recovery codes are long and random, so only a SHA-256 hash
+of each is stored, with no key. Wrong codes
 count per account, with one counter for sign-in and linking. An
 administrator may reset a person's factor, and the holder is always told.
 

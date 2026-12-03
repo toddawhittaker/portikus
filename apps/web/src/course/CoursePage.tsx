@@ -217,7 +217,7 @@ function MemberRow({
 				aria-labelledby={`member-name-${rowId}`}
 			>
 				<span id={`member-name-${rowId}`}>{member.displayName}</span>
-				<span className={`${NARROW_ONLY} pk-cell-muted text-[12px] font-normal`}>
+				<span className={`${NARROW_ONLY} pk-cell-muted text-xs font-normal`}>
 					{ROLE_LABEL[member.role]}
 					<span aria-hidden="true"> · </span>
 					<span className="sr-only">, </span>
