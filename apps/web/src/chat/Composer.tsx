@@ -113,11 +113,13 @@ const tips = (agent: CodingAgent) =>
 		: "Type / for commands or @ for files. Paste or drop images to attach them.";
 const KEY_HINT =
 	"Enter sends, Shift+Enter adds a line, Up and Down step through your sent messages.";
+/** The first Escape closes an open options panel, so the hint says so. */
+const escapeHint = (optionsOpen: boolean) =>
+	optionsOpen ? "Esc closes Chat options, then stops it." : "Esc stops it.";
 const runningHint = (name: string, optionsOpen: boolean) =>
-	`Enter sends without stopping ${name}. ${
-		optionsOpen ? "Esc closes Chat options, then stops it." : "Esc stops it."
-	}`;
-const SHELL_RUNNING_HINT = "The command is running. Esc stops it.";
+	`Enter sends without stopping ${name}. ${escapeHint(optionsOpen)}`;
+const shellRunningHint = (optionsOpen: boolean) =>
+	`The command is running. ${escapeHint(optionsOpen)}`;
 const SAVING = "Wait for the files to finish saving.";
 const sendingText = (name: string) => `Wait for your last message to reach ${name}.`;
 const NOTHING_TO_SEND = "Type a message or attach a file first.";
@@ -136,7 +138,7 @@ function footHint(now: {
 }): string {
 	if (now.shell) return shellHint(now.name);
 	if (now.inCode) return CODE_HINT;
-	if (now.shellRunning) return SHELL_RUNNING_HINT;
+	if (now.shellRunning) return shellRunningHint(now.optionsOpen);
 	return now.turnRunning ? runningHint(now.name, now.optionsOpen) : KEY_HINT;
 }
 
