@@ -1203,6 +1203,18 @@ describe.skipIf(skip)("login initiation", () => {
 		}
 	});
 
+	test("the exact policy strings are pinned", async () => {
+		const start = "default-src 'none'; style-src 'unsafe-inline'";
+		const login = await app.inject({ url: `/lti/login?${loginQuery}` });
+		expect(login.headers["content-security-policy"]).toBe(
+			`${start}; form-action 'self' ${ISSUER}; base-uri 'none'; frame-ancestors *`,
+		);
+		const keys = await app.inject({ url: "/lti/jwks" });
+		expect(keys.headers["content-security-policy"]).toBe(
+			`${start}; form-action 'self' ${ISSUER}; base-uri 'none'; frame-ancestors 'none'`,
+		);
+	});
+
 	test("login and launch may be framed by anyone; the keyset by no one", async () => {
 		const login = await app.inject({ url: `/lti/login?${loginQuery}` });
 		expect(login.headers["content-security-policy"]).toContain("frame-ancestors *");

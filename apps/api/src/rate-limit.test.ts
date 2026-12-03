@@ -104,6 +104,37 @@ describe("addressKey (SPEC.md section 24.13)", () => {
 });
 
 describe("the anonymous request limit (SPEC.md section 24.13)", () => {
+	test("exempts exactly the routes it always has", () => {
+		expect([...ANONYMOUS_ROUTES].sort()).toEqual(
+			[
+				"GET /health",
+				"GET /auth/login",
+				"HEAD /auth/login",
+				"GET /auth/callback",
+				"HEAD /auth/callback",
+				"POST /auth/logout",
+				"POST /auth/password-reset",
+				"POST /auth/password-reset/complete",
+				"GET /edge/signin-throttle",
+				"HEAD /edge/signin-throttle",
+				"POST /dex/auth/*",
+				"GET /.well-known/portikus-preflight/:nonce",
+				"HEAD /.well-known/portikus-preflight/:nonce",
+				"GET /lti/login",
+				"HEAD /lti/login",
+				"POST /lti/login",
+				"POST /lti/launch",
+				"POST /lti/deep-link",
+				"GET /lti/jwks",
+				"HEAD /lti/jwks",
+				"GET /__portikus/bootstrap",
+				"HEAD /__portikus/bootstrap",
+				"GET /__portikus/reset",
+				"HEAD /__portikus/reset",
+			].sort(),
+		);
+	});
+
 	test("covers every public and preview-edge route except the certificate ask and preview authorize", () => {
 		const publicRoutes = Object.entries(ROUTE_POLICY)
 			.filter(

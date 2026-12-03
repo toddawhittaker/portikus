@@ -386,6 +386,20 @@ describe.skipIf(skip)("submitting the picker", () => {
 		expect((await submit({ choice: "template:Starter" })).statusCode).toBe(400);
 	});
 
+	test("the exact policy strings are pinned", async () => {
+		const start = "default-src 'none'; style-src 'unsafe-inline'";
+		const end = "base-uri 'none'; frame-ancestors 'none'";
+		const { handle } = await openPicker();
+		const returned = await submit({ handle, choice: "template:Starter" });
+		expect(returned.headers["content-security-policy"]).toBe(
+			`${start}; form-action ${new URL(RETURN_URL).origin}; ${end}`,
+		);
+		const expired = await submit({ handle, choice: "template:Starter" });
+		expect(expired.headers["content-security-policy"]).toBe(
+			`${start}; form-action 'self'; ${end}`,
+		);
+	});
+
 	test("the return URL is only ever the signed one, never a form field", async () => {
 		const { handle } = await openPicker();
 		const res = await submit({
