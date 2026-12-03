@@ -13,7 +13,8 @@ Prerequisites:
 - For `make infra-check`, the same tools CI uses on `infra/`: OpenTofu
   (`make bootstrap-host` installs it), ansible-lint and Ansible
   (`pipx install --include-deps ansible-lint`), and shellcheck from your
-  package manager.
+  package manager. It also needs Docker, because the debconf test builds
+  a Docker image.
 
 Then:
 
