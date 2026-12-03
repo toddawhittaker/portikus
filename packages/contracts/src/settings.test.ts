@@ -10,12 +10,19 @@ import {
 	EditorSettings,
 	githubHref,
 	MAX_ACCEPTABLE_USE_LENGTH,
+	MAX_AUTO_SAVE_DELAY_SECONDS,
 	MAX_PANE_ZOOM,
 	MAX_PANE_ZOOM_KEY_LENGTH,
 	MAX_PANE_ZOOMS,
+	MAX_READ_ALOUD_RATE,
+	MAX_READ_ALOUD_VOLUME,
 	MeSettings,
+	MIN_AUTO_SAVE_DELAY_SECONDS,
 	MIN_PANE_ZOOM,
+	MIN_READ_ALOUD_RATE,
+	MIN_READ_ALOUD_VOLUME,
 	PlatformSettings,
+	READ_ALOUD_RATE_STEP,
 	SetLogLevelRequest,
 	systemTimezones,
 	UpdateAdminUserSettingsRequest,
@@ -378,6 +385,42 @@ test("read-aloud volume is a whole percent and speed a quarter step from 0.5 to 
 	}
 	for (const readAloudRate of [0, 0.25, 0.6, 2.25, 3, "1", null]) {
 		expect(ok({ readAloudRate }), String(readAloudRate)).toBe(false);
+	}
+});
+
+/** The dialog reads these ranges, so the schema and the exported numbers must agree. */
+test("the exported ranges are the edges the schema accepts", () => {
+	const ok = (body: unknown) => UpdateEditorSettingsRequest.safeParse(body).success;
+	for (const autoSaveDelaySeconds of [
+		MIN_AUTO_SAVE_DELAY_SECONDS,
+		MAX_AUTO_SAVE_DELAY_SECONDS,
+	]) {
+		expect(ok({ autoSaveDelaySeconds })).toBe(true);
+	}
+	for (const autoSaveDelaySeconds of [
+		MIN_AUTO_SAVE_DELAY_SECONDS - 1,
+		MAX_AUTO_SAVE_DELAY_SECONDS + 1,
+	]) {
+		expect(ok({ autoSaveDelaySeconds })).toBe(false);
+	}
+	for (const readAloudVolume of [MIN_READ_ALOUD_VOLUME, MAX_READ_ALOUD_VOLUME]) {
+		expect(ok({ readAloudVolume })).toBe(true);
+	}
+	for (const readAloudVolume of [
+		MIN_READ_ALOUD_VOLUME - 1,
+		MAX_READ_ALOUD_VOLUME + 1,
+	]) {
+		expect(ok({ readAloudVolume })).toBe(false);
+	}
+	for (const readAloudRate of [MIN_READ_ALOUD_RATE, MAX_READ_ALOUD_RATE]) {
+		expect(ok({ readAloudRate })).toBe(true);
+	}
+	for (const readAloudRate of [
+		MIN_READ_ALOUD_RATE - READ_ALOUD_RATE_STEP,
+		MAX_READ_ALOUD_RATE + READ_ALOUD_RATE_STEP,
+		MIN_READ_ALOUD_RATE + READ_ALOUD_RATE_STEP / 2,
+	]) {
+		expect(ok({ readAloudRate })).toBe(false);
 	}
 });
 

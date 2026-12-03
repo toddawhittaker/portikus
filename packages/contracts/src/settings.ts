@@ -281,13 +281,30 @@ export const EDITOR_SCHEMES = [
 export const EditorScheme = z.enum(EDITOR_SCHEMES);
 export type EditorScheme = z.infer<typeof EditorScheme>;
 
+/** The auto-save delay a student may ask for, in seconds. */
+export const MIN_AUTO_SAVE_DELAY_SECONDS = 1;
+export const MAX_AUTO_SAVE_DELAY_SECONDS = 60;
+
+/** The read-aloud volume range, as a percentage of the device volume. */
+export const MIN_READ_ALOUD_VOLUME = 0;
+export const MAX_READ_ALOUD_VOLUME = 100;
+
+/** The read-aloud speed range and the step it moves in; 1 is the voice's normal speed. */
+export const MIN_READ_ALOUD_RATE = 0.5;
+export const MAX_READ_ALOUD_RATE = 2;
+export const READ_ALOUD_RATE_STEP = 0.25;
+
 /**
  * One user's editor and terminal preferences. Every field has a default, so a
  * user who has never changed anything still gets a complete object.
  */
 export const EditorSettings = z.object({
 	autoSave: z.boolean(),
-	autoSaveDelaySeconds: z.number().int().min(1).max(60),
+	autoSaveDelaySeconds: z
+		.number()
+		.int()
+		.min(MIN_AUTO_SAVE_DELAY_SECONDS)
+		.max(MAX_AUTO_SAVE_DELAY_SECONDS),
 	wordWrap: z.boolean(),
 	terminalTheme: TerminalTheme,
 	/**
@@ -306,9 +323,17 @@ export const EditorSettings = z.object({
 	/** The editor's syntax and background colours; light or dark still follows the page. */
 	editorScheme: EditorScheme,
 	/** How loud chat replies are read aloud, as a percentage of the device volume. */
-	readAloudVolume: z.number().int().min(0).max(100),
+	readAloudVolume: z
+		.number()
+		.int()
+		.min(MIN_READ_ALOUD_VOLUME)
+		.max(MAX_READ_ALOUD_VOLUME),
 	/** How fast chat replies are read aloud; 1 is the voice's normal speed. */
-	readAloudRate: z.number().min(0.5).max(2).multipleOf(0.25),
+	readAloudRate: z
+		.number()
+		.min(MIN_READ_ALOUD_RATE)
+		.max(MAX_READ_ALOUD_RATE)
+		.multipleOf(READ_ALOUD_RATE_STEP),
 });
 export type EditorSettings = z.infer<typeof EditorSettings>;
 
