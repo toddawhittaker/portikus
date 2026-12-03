@@ -693,6 +693,8 @@ export function registerProjectRoutes(
 					return null;
 				}
 				// The copy is a project the student made here, not a discovered one.
+				// A poll that listed the folder mid-copy has already inserted a
+				// discovered row for the slug; it becomes the student's project.
 				const copy = await db
 					.insertInto("projects")
 					.values({
@@ -702,6 +704,12 @@ export function registerProjectRoutes(
 						path: projectPath(slug),
 						source: "new",
 					})
+					.onConflict((oc) =>
+						oc
+							.columns(["workspace_id", "slug"])
+							.doUpdateSet({ name: body.name, source: "new" })
+							.where("projects.source", "=", "discovered"),
+					)
 					.returningAll()
 					.executeTakeFirstOrThrow();
 				return toProject(copy, null, false);

@@ -13,6 +13,7 @@ import {
 import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { AgentClient } from "../agent-client.js";
 import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
 import { settleOperation, waitForOperation } from "../testing/project-operation.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
@@ -638,6 +639,43 @@ test.skipIf(skip)("duplicate copies the directory into a new project", async () 
 	const again = await duplicateProject(alice, workspaceId, project.id, "Lab copy");
 	expect(again.statusCode).toBe(409);
 });
+
+test.skipIf(skip)(
+	"a duplicate keeps the chosen name when a poll lists the copy mid-copy",
+	async () => {
+		const project = (
+			await createProject(alice, workspaceId, { name: "lab", source: "new" })
+		).json();
+		const spy = vi
+			.spyOn(AgentClient.prototype, "duplicateProject")
+			.mockImplementation(async (_slug: string, to: string) => {
+				// The project poll lists the half-copied folder and discovers it.
+				agent.projects.set(to, { isGitRepo: true, directoryId: "9001" });
+				const listed = await listProjects(alice, workspaceId);
+				expect(listed.json().projects.map((p: { slug: string }) => p.slug)).toContain(
+					to,
+				);
+			});
+		try {
+			const copy = await duplicateProject(alice, workspaceId, project.id, "Lab copy");
+			expect(copy.statusCode).toBe(201);
+			expect(copy.json()).toMatchObject({
+				slug: "lab-copy",
+				name: "Lab copy",
+				source: "new",
+			});
+		} finally {
+			spy.mockRestore();
+		}
+
+		const rows = await testDb.db
+			.selectFrom("projects")
+			.select(["slug", "name", "source"])
+			.where("slug", "=", "lab-copy")
+			.execute();
+		expect(rows).toEqual([{ slug: "lab-copy", name: "Lab copy", source: "new" }]);
+	},
+);
 
 test.skipIf(skip)(
 	"Initialize Git turns a plain directory into a repository",
