@@ -5,7 +5,7 @@
  */
 import { aiKeySealKey, openSecret, secondFactorKey } from "@portikus/auth";
 import { AI_NOTICE_VERSION, AssistantUnavailableReason } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, hasTestDb, type TestDb } from "@portikus/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import type { ModelSettings } from "./model.js";
 
@@ -64,23 +64,7 @@ beforeEach(async () => {
 	made.calls.length = 0;
 	made.proxyUrls.length = 0;
 	if (skip) return;
-	await testDb.db.deleteFrom("ai_usage_days").execute();
-	await testDb.db
-		.updateTable("ai_settings")
-		.set({
-			enabled: false,
-			provider_kind: null,
-			base_url: null,
-			model: null,
-			key_sealed: null,
-			key_hint: null,
-			monthly_token_cap: 5_000_000,
-			notice_version: null,
-			notice_accepted_by: null,
-			notice_accepted_at: null,
-			price_sources: [],
-		})
-		.execute();
+	await testDb.truncate();
 });
 
 /** A fully set up, switched-on row. */
@@ -100,7 +84,7 @@ async function ready(over: Record<string, unknown> = {}): Promise<void> {
 		.execute();
 }
 
-describe.skipIf(skip)("loadAiSettings", () => {
+dbDescribe("loadAiSettings", () => {
 	test("reads the row migration 0061 inserts: off, no key, the default limits", async () => {
 		expect(await loadAiSettings(testDb.db)).toEqual({
 			enabled: false,
@@ -122,7 +106,7 @@ describe.skipIf(skip)("loadAiSettings", () => {
 	});
 });
 
-describe.skipIf(skip)("openModelClient", () => {
+dbDescribe("openModelClient", () => {
 	test("is off until switched on, whatever else is set", async () => {
 		await ready({ enabled: false });
 		expect(await openModelClient(testDb.db, CONFIG)).toEqual({ unavailable: "off" });
@@ -232,7 +216,7 @@ describe.skipIf(skip)("openModelClient", () => {
 	});
 });
 
-describe.skipIf(skip)("modelClientFor", () => {
+dbDescribe("modelClientFor", () => {
 	test("works while the feature is off, so the page can test before switching on", async () => {
 		await ready({ enabled: false, notice_version: null });
 		expect(modelClientFor(await loadAiSettings(testDb.db), CONFIG)).not.toBeNull();
