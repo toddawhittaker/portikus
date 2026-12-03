@@ -18,14 +18,13 @@ dbDescribe("migration 0061_ai_settings", () => {
 		await t?.close();
 	});
 	beforeEach(async () => {
-		// The settings row is not a per-test fixture: put it back as the migration left it.
-		await sql`update ai_settings set enabled = false, provider_kind = null, base_url = null,
-			model = null, key_sealed = null, key_hint = null, notice_version = null,
-			notice_accepted_by = null, notice_accepted_at = null`.execute(t.db);
 		await t.truncate();
 	});
 
 	test("the migration inserts one row that is off, empty and has the default limits", async () => {
+		// Truncate puts its own row back, so run the migration again to read the row it writes.
+		await down();
+		await up();
 		const rows = await t.db.selectFrom("ai_settings").selectAll().execute();
 		expect(rows).toHaveLength(1);
 		const row = rows[0];
