@@ -38,14 +38,19 @@ variable "data_disk_size_bytes" {
   default     = 107374182400 # 100 GiB
 }
 
+# A dated build, not trixie/latest: Debian replaces latest at every refresh,
+# which would break the pinned checksum. Bump both together from that
+# build's SHA512SUMS when the download starts to fail (infra/README.md).
 variable "base_image_url" {
   description = "URL of the Debian cloud image (qcow2)"
   type        = string
+  default     = "https://cloud.debian.org/images/cloud/trixie/20261130-2678/debian-13-generic-amd64-20261130-2678.qcow2"
 }
 
 variable "base_image_sha512" {
   description = "SHA-512 checksum of the base image file"
   type        = string
+  default     = "34df5beb4e112480ee30c205083cc0890ca2b9f27471b15dcf183799c3c5a547ce0b5fa75fcf1447a353ba077a9da1fee2820ef147027a977c57ffc3f8fe7af0"
 }
 
 variable "base_image_cache_path" {
