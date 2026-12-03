@@ -109,6 +109,32 @@ contents:
       owner: root
       group: root
       mode: 0644
+  # The sandbox every portikus-*.service takes, and the units that replace
+  # it with their own (SPEC.md section 24); the last two are Ansible's.
+  - src: ./packaging/systemd/dropins/portikus-.service.d/hardening.conf
+    dst: /usr/lib/systemd/system/portikus-.service.d/hardening.conf
+    file_info: *unit_info
+  - src: ./packaging/systemd/dropins/portikus-backup.service.d/hardening.conf
+    dst: /usr/lib/systemd/system/portikus-backup.service.d/hardening.conf
+    file_info: *unit_info
+  - src: ./packaging/systemd/dropins/portikus-backup-channel.service.d/hardening.conf
+    dst: /usr/lib/systemd/system/portikus-backup-channel.service.d/hardening.conf
+    file_info: *unit_info
+  - src: ./packaging/systemd/dropins/portikus-image-job.service.d/hardening.conf
+    dst: /usr/lib/systemd/system/portikus-image-job.service.d/hardening.conf
+    file_info: *unit_info
+  - src: ./packaging/systemd/dropins/portikus-root-shell@.service.d/hardening.conf
+    dst: /usr/lib/systemd/system/portikus-root-shell@.service.d/hardening.conf
+    file_info: *unit_info
+  - src: ./packaging/systemd/dropins/portikus-setup.service.d/hardening.conf
+    dst: /usr/lib/systemd/system/portikus-setup.service.d/hardening.conf
+    file_info: *unit_info
+  - src: ./packaging/systemd/dropins/portikus-storage-attach.service.d/hardening.conf
+    dst: /usr/lib/systemd/system/portikus-storage-attach.service.d/hardening.conf
+    file_info: *unit_info
+  - src: ./packaging/systemd/dropins/portikus-thinpool-status.service.d/hardening.conf
+    dst: /usr/lib/systemd/system/portikus-thinpool-status.service.d/hardening.conf
+    file_info: *unit_info
   - src: ./packaging/systemd/portikus-worker.service
     dst: /usr/lib/systemd/system/portikus-worker.service
     file_info: *unit_info

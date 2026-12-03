@@ -20,7 +20,7 @@ fail() {
 	failures=$((failures + 1))
 }
 
-shipped=$(sed -n 's|^ *dst: /usr/lib/systemd/system/\(portikus-[^ ]*\)$|\1|p' "$nfpm")
+shipped=$(sed -n 's|^ *dst: /usr/lib/systemd/system/\(portikus-[^ /]*\)$|\1|p' "$nfpm")
 [ "$(grep -c . <<<"$shipped")" -ge 30 ] || fail "nfpm.yaml names under 30 units, so the match is untested"
 grep -q '@\.service$' <<<"$shipped" || fail "nfpm.yaml ships no template unit, so the skip is untested"
 
