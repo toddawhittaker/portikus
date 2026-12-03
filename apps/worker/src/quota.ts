@@ -4,6 +4,7 @@ import { errorMessage, type Logger } from "@portikus/observability";
 import { type Kysely, sql } from "kysely";
 import { type ControllerClient, controllerErrorCode } from "./controller-client.js";
 import { startLoop } from "./loop.js";
+import { createRetryGate } from "./retry-gate.js";
 
 /** How often the worker looks for a quota an administrator changed. */
 const QUOTA_SYNC_SECONDS = 10;
@@ -24,7 +25,6 @@ export interface QuotaSyncOptions {
 	now?: () => Date;
 }
 
-// jscpd:ignore-start -- the limits and quota syncs share a shape but not their columns.
 /**
  * Build the tick that grows workspace volumes to the size an administrator
  * asked for (SPEC.md §20.1, ADR 0006). The API writes `quota_config`; this
@@ -40,7 +40,7 @@ export interface QuotaSyncOptions {
 export function createQuotaSync(options: QuotaSyncOptions): () => Promise<void> {
 	const { db, controller, logger } = options;
 	const now = options.now ?? (() => new Date());
-	const failures = new Map<string, { wanted: string; at: number }>();
+	const gate = createRetryGate<string>({ now, restSeconds: QUOTA_RETRY_SECONDS });
 
 	return async function tick(): Promise<void> {
 		try {
@@ -64,13 +64,7 @@ export function createQuotaSync(options: QuotaSyncOptions): () => Promise<void> 
 					dockerGiB: parsed.data.dockerGiB,
 				};
 				const key = JSON.stringify(wanted);
-				const failed = failures.get(row.id);
-				if (
-					failed?.wanted === key &&
-					now().getTime() - failed.at < QUOTA_RETRY_SECONDS * 1000
-				) {
-					continue;
-				}
+				if (gate.isResting(row.id, key)) continue;
 				await applyOne(row.id, row.incus_instance_name, wanted, row.quota_applied);
 			}
 		} catch (e) {
@@ -89,10 +83,9 @@ export function createQuotaSync(options: QuotaSyncOptions): () => Promise<void> 
 			await controller.growVolumes(instance, wanted);
 		} catch (e) {
 			const errorCode = controllerErrorCode(e);
-			const previous = failures.get(id);
-			failures.set(id, { wanted: key, at: now().getTime() });
+			const first = gate.recordFailure(id, key);
 			logger.warn({ workspaceId: id, errorCode }, "quota apply failed");
-			if (previous?.wanted !== key) {
+			if (first) {
 				await recordAudit(db, {
 					actor: "worker",
 					target: id,
@@ -106,7 +99,7 @@ export function createQuotaSync(options: QuotaSyncOptions): () => Promise<void> 
 			}
 			return;
 		}
-		failures.delete(id);
+		gate.clear(id);
 
 		// Only record what was applied if nobody changed the wanted size meanwhile.
 		const updated = await db
@@ -127,7 +120,6 @@ export function createQuotaSync(options: QuotaSyncOptions): () => Promise<void> 
 		});
 	}
 }
-// jscpd:ignore-end
 
 /** Run the quota sync now and then every QUOTA_SYNC_SECONDS; returns a stop function. */
 export function startQuotaSync(options: QuotaSyncOptions): () => void {

@@ -315,7 +315,10 @@ test.skipIf(skip)(
 		const ws = await insertWorkspace({ config: { cpu: 8 }, applied: null });
 		let clock = new Date("2026-09-27T10:00:00Z");
 		const { controller, tick, sets } = build(() => clock);
-		controller.setLimitsError = new ControllerClientError("BAD_REQUEST", "too many CPUs");
+		controller.setLimitsError = new ControllerClientError(
+			"BAD_REQUEST",
+			"too many CPUs",
+		);
 
 		await tick();
 		expect(sets()).toHaveLength(1);
