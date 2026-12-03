@@ -904,6 +904,31 @@ test("a missing image alias reports IMAGE_NOT_FOUND", async () => {
 	).rejects.toMatchObject({ code: "IMAGE_NOT_FOUND" });
 });
 
+// A reply in a shape the controller does not know must not become the workspace's image.
+test("an alias reply without target fails with OPERATION_FAILED", async () => {
+	const requests: string[] = [];
+	handler = async (req, res) => {
+		await readBody(req);
+		requests.push(`${req.method} ${req.url}`);
+		if (req.method === "GET" && req.url?.startsWith("/1.0/instances/")) {
+			incusError(res, 404, "Instance not found");
+		} else if (req.url?.includes("/storage-pools/mypool/resources")) {
+			respond(res, 200, sync({ space: { used: 10, total: 100 } }));
+		} else if (req.url?.includes("/images/aliases/")) {
+			respond(res, 200, sync({ name: "portikus" }));
+		} else {
+			respond(res, 200, sync({}));
+		}
+	};
+
+	await expect(provider.create("ws-test", SIZES)).rejects.toMatchObject({
+		name: "IncusError",
+		code: "OPERATION_FAILED",
+		message: "unexpected Incus reply",
+	});
+	expect(requests).not.toContain("POST /1.0/instances?project=testproj");
+});
+
 test("list maps statuses correctly", async () => {
 	handler = async (_req, res) => {
 		respond(
