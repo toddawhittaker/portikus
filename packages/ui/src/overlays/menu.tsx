@@ -309,6 +309,9 @@ export function MenuSub({
 	const P = parts(React.useContext(MenuKindContext));
 	const [open, setOpen] = React.useState(false);
 	const trigger = React.useRef<HTMLDivElement | null>(null);
+	// Set by Escape and cleared when the pointer leaves the item: Radix reopens
+	// a submenu on any pointer move over its item, even one resting there.
+	const closedByEscape = React.useRef(false);
 	return (
 		<P.Sub open={open} onOpenChange={setOpen}>
 			<P.SubTrigger
@@ -316,6 +319,12 @@ export function MenuSub({
 				className={`${itemClass(false)} pk-menu-subtrigger`}
 				disabled={disabled}
 				data-testid={testId}
+				onPointerMove={(event) => {
+					if (closedByEscape.current) event.preventDefault();
+				}}
+				onPointerLeave={() => {
+					closedByEscape.current = false;
+				}}
 			>
 				<span className="pk-menu-item-label flex-1">{label}</span>
 				{/* Wrapped, so the menu's icon gutter still applies to this item. */}
@@ -332,6 +341,7 @@ export function MenuSub({
 					// Escape steps back to the parent menu rather than closing both.
 					onEscapeKeyDown={(event) => {
 						event.preventDefault();
+						closedByEscape.current = true;
 						setOpen(false);
 						trigger.current?.focus();
 					}}
