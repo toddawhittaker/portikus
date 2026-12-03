@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
 	ApiError as ApiErrorBody,
+	type ApiErrorCode,
 	type Project,
 	type ProjectOperation,
 	type ProjectOperationKind,
@@ -136,6 +137,65 @@ export function claimOperation(
 	return recordOperation(input);
 }
 
+/** Why a checked claim's checks refused the request. */
+export type CheckRefusal = { status: number; code: ApiErrorCode; message: string };
+
+/** How a checked claim's checks ended, for a repeat that arrived while they ran. */
+type CheckOutcome = { operation: ProjectOperation } | CheckRefusal;
+
+/** Claims holding the slot before their checks end, by workspace and key. */
+const checkingClaims = new Map<string, Promise<CheckOutcome>>();
+
+/**
+ * Join the running operation `key` names, or the checks a repeat of it is
+ * running; otherwise claim the slot, run `checks` while holding it so
+ * maintenance cannot slip in between, then start `work` (see
+ * startOperation) and answer 202. A refusal from `checks` is a plain error,
+ * not a recorded operation: recording it would replace the workspace's last
+ * finished one and show the student a second failure toast on reload. A
+ * refusal or a throw gives the slot back and answers any waiting repeat the
+ * same way, a throw as a 500.
+ */
+export async function claimCheckedOperation(
+	input: OperationInput,
+	reply: FastifyReply,
+	checks: () => Promise<CheckRefusal | null>,
+	work: (reply: FastifyReply) => Promise<Project | null>,
+): Promise<FastifyReply> {
+	const same = runningOperation(input.workspaceId, input.key);
+	if (same) return reply.status(202).send(same);
+	const checkKey = `${input.workspaceId}:${input.key}`;
+	const checking = checkingClaims.get(checkKey);
+	if (checking) return answer(reply, await checking);
+	if (!claimLongOperation(input.workspaceId, reply)) return reply;
+	let settle: (outcome: CheckOutcome) => void = () => {};
+	checkingClaims.set(
+		checkKey,
+		new Promise((resolve) => {
+			settle = resolve;
+		}),
+	);
+	let outcome: CheckOutcome;
+	try {
+		const refused = await checks();
+		if (refused) releaseLongOperation(input.workspaceId);
+		outcome = refused ?? { operation: startOperation(input, work) };
+	} catch (error) {
+		releaseLongOperation(input.workspaceId);
+		checkingClaims.delete(checkKey);
+		settle({ status: 500, ...UNEXPECTED });
+		throw error;
+	}
+	checkingClaims.delete(checkKey);
+	settle(outcome);
+	return answer(reply, outcome);
+}
+
+function answer(reply: FastifyReply, outcome: CheckOutcome): FastifyReply {
+	if ("operation" in outcome) return reply.status(202).send(outcome.operation);
+	return sendError(reply, outcome.status, outcome.code, outcome.message);
+}
+
 /**
  * Run `work` in the background. The caller already holds the workspace's
  * long-operation slot; it is released when the work ends. `work` answers on
@@ -202,7 +262,7 @@ function recordOperation(input: OperationInput): ClaimedOperation {
 	};
 }
 
-export const UNEXPECTED = {
+const UNEXPECTED = {
 	code: "INTERNAL",
 	message: "Something went wrong. Please try again.",
 } as const;
