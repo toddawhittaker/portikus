@@ -108,7 +108,8 @@ jobs:
 
   build:
     name: Build the Debian package
-    runs-on: ubuntu-24.04
+    # The image every CI job runs on, so the package is built where its checks pass.
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     needs: gate
     if: needs.gate.outputs.release == 'true'
