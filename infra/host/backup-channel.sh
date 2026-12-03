@@ -52,8 +52,8 @@ BACKUP_CMD="${PORTIKUS_BACKUP_CMD:-${here}/portikus-backup}"
 RESTORE_COPY_CMD="${PORTIKUS_RESTORE_COPY_CMD:-${here}/portikus-restore-copy}"
 MAC_KEY="${PORTIKUS_BACKUP_MAC_KEY:-}"
 MAC_CMD="${here}/portikus-backup-mac"
-# The limits come from portikus-backup-lib.sh and the unit, never from a
-# request (ADR 0039).
+# The limits come from portikus-backup-lib.sh (a unit may override them),
+# never from a request (ADR 0039).
 # A real request line is under 300 bytes.
 PULL_MAX_BYTES=4096
 HEARTBEAT_SECONDS=30
