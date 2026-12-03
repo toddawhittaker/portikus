@@ -60,15 +60,28 @@
 	.pk-usage-table tbody th {
 		font-weight: 600;
 	}
+	/* A long name or model ID wraps in its cell rather than running into the next; figures and labels never break. */
+	.pk-usage-table tbody th,
+	.pk-usage-table tbody .pk-usage-model {
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+	/* A model ID is the longest value in a row, so it gets the row's whole width and wraps against its label. */
+	.pk-usage-table tbody .pk-usage-model {
+		grid-column: 1 / -1;
+		text-align: end;
+	}
 	.pk-usage-table tbody .pk-usage-agent {
 		justify-content: flex-end;
 		color: var(--ink-muted);
 	}
 	.pk-usage-table tbody td[data-label]::before {
 		content: attr(data-label);
+		flex: none;
 		color: var(--ink-muted);
 		font-size: var(--text-sm);
 		text-align: start;
+		white-space: nowrap;
 	}
 	/* The first line is the person or day and the agent; the cost reads first among the figures. */
 	.pk-usage-table tbody th,
@@ -82,6 +95,13 @@
 	}
 	.pk-usage-table tbody tr:hover td {
 		background: none;
+	}
+}
+
+/* In a phone-width pane two figures no longer fit side by side, so each takes a line. */
+@container (width < 24rem) {
+	.pk-usage-table tbody td:not(.pk-usage-agent) {
+		grid-column: 1 / -1;
 	}
 }
 

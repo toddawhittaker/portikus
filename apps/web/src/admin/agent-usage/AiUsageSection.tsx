@@ -109,7 +109,7 @@ export function AiUsageSection({ days }: { days: AgentUsageWindow }) {
 													{row.displayName}
 												</th>
 												<td className="pk-usage-agent">{PURPOSE_NAME[row.purpose]}</td>
-												<td className="break-all" data-label="Model">
+												<td className="pk-usage-model break-all" data-label="Model">
 													{row.model}
 												</td>
 												<td className="pk-num" data-label="Input">
