@@ -273,12 +273,6 @@ export function StatusBar({
 	);
 }
 
-const METER_CLASS: Record<UsageMeter["level"], string> = {
-	ok: "",
-	warning: "pk-meter--warning",
-	full: "pk-meter--full",
-};
-
 /**
  * An always-visible meter (SPEC.md §19.2) on the ui Meter. It shows the
  * label and a percentage; its name starts with those visible words, then
@@ -309,7 +303,7 @@ function MeterButton({
 	return (
 		<button
 			type="button"
-			className={`pk-statusbar-item pk-statusbar-meter pk-meter ${METER_CLASS[meter.level]}`}
+			className="pk-statusbar-item pk-statusbar-meter pk-meter"
 			data-testid={testId}
 			data-level={meter.level}
 			aria-haspopup={dialog ? "dialog" : undefined}
@@ -320,6 +314,7 @@ function MeterButton({
 			<Meter
 				label={label}
 				{...shown}
+				level={meter.level}
 				shortText={meter.shortText}
 				className="pk-meter-line--slim"
 			/>

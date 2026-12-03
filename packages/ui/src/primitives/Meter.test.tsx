@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { Meter, meterText } from "./Meter.js";
@@ -167,5 +169,61 @@ describe("Meter", () => {
 		expect(container.querySelector(".pk-meter-figure")?.textContent).toBe(
 			meterText({ value: 9, max: 10, high: 8, valueText: "9 of 10" }),
 		);
+	});
+
+	it.each([
+		["warning", "pk-meter--warning"],
+		["full", "pk-meter--full"],
+	] as const)("level %s puts %s on the meter's own line", (level, expected) => {
+		const { container } = render(
+			<Meter label="Disk" value={5} max={10} valueText="5 of 10" level={level} />,
+		);
+		const line = container.querySelector(".pk-meter-line");
+		expect(line?.classList.contains(expected)).toBe(true);
+		// The figure and the alert icon are inside it, so the level's styles reach them.
+		expect(line?.querySelector(".pk-meter-figure")).not.toBeNull();
+	});
+
+	it("level ok, and no level, add no modifier class", () => {
+		const { container, rerender } = render(
+			<Meter label="Disk" value={5} max={10} valueText="5 of 10" level="ok" />,
+		);
+		expect(container.querySelector(".pk-meter-line")?.className).toBe("pk-meter-line");
+		rerender(<Meter label="Disk" value={5} max={10} valueText="5 of 10" />);
+		expect(container.querySelector(".pk-meter-line")?.className).toBe("pk-meter-line");
+	});
+
+	it("keeps the level class beside a caller's own class", () => {
+		const { container } = render(
+			<Meter
+				label="Disk"
+				value={5}
+				max={10}
+				valueText="5 of 10"
+				level="full"
+				className="grid!"
+			/>,
+		);
+		const classes = container.querySelector(".pk-meter-line")?.classList;
+		expect(classes?.contains("pk-meter--full")).toBe(true);
+		expect(classes?.contains("grid!")).toBe(true);
+	});
+
+	it("does not change what the meter says: the level is the caller's, the words follow high", () => {
+		render(<Meter label="Disk" value={5} max={10} valueText="5 of 10" level="full" />);
+		expect(screen.getByRole("meter").getAttribute("aria-valuetext")).toBe("5 of 10");
+	});
+
+	// No pixel test runs in Firefox, so its full-state selectors are pinned in the stylesheet.
+	it("the stylesheet draws the full state in every engine", () => {
+		const css = readFileSync(join(import.meta.dirname, "primitives.css"), "utf8");
+		for (const selector of [
+			".pk-meter--full .pk-meter-bar::-webkit-meter-suboptimum-value",
+			".pk-meter--full .pk-meter-bar::-webkit-meter-even-less-good-value",
+			".pk-meter--full .pk-meter-bar:-moz-meter-sub-optimum::-moz-meter-bar",
+			".pk-meter--full .pk-meter-bar:-moz-meter-sub-sub-optimum::-moz-meter-bar",
+		]) {
+			expect(css).toContain(selector);
+		}
 	});
 });

@@ -98,9 +98,9 @@ test("a STORAGE_FULL error with Docker full says so with figures and leads with 
 
 	const progress = page.getByTestId("workspace-progress");
 	await expect(progress).toHaveAttribute("data-phase", "error", { timeout: 15_000 });
-	await expect(progress.getByTestId("storage-meter-docker")).toHaveClass(
-		/pk-meter--full/,
-	);
+	await expect(
+		progress.getByTestId("storage-meter-docker").locator(".pk-meter-line"),
+	).toHaveClass(/pk-meter--full/);
 	await expect(progress.getByTestId("progress-sub")).toHaveText(
 		"Its storage is full. Docker is using 99.0 GB of 100 GB. Reset Docker to free that space; your projects and home folder are kept.",
 	);

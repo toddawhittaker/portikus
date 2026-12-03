@@ -147,6 +147,9 @@ test("crossing the warning share shows one warning toast per provider and reset 
 	const button = screen.getByTestId("agent-meter-claude");
 	expect(button.getAttribute("data-level")).toBe("warning");
 	expect(button.getAttribute("aria-label")).toContain("nearly full");
+	expect(button.querySelector(".pk-meter-line")?.className).toContain(
+		"pk-meter--warning",
+	);
 	await client.invalidateQueries();
 	await waitFor(() =>
 		expect(screen.getAllByText("Claude usage is at 91%")).toHaveLength(1),
