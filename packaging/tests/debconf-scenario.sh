@@ -744,6 +744,56 @@ ui-host-full)
 	keys Enter
 	wait_for "admin@lab.example.edu"
 	;;
+ui-email)
+	# One email rule, zod's, which the certificate job and the admin page use:
+	# a doubled dot is refused and an apostrophe is allowed.
+	ui_start
+	wait_for "Welcome to Portikus"
+	keys Enter
+	wait_for "Web address of this server"
+	clear_field
+	typed portikus.example.edu
+	keys Enter
+	wait_for "Email of the Portikus administrator"
+	clear_field
+	typed ops..team@example.edu
+	keys Enter
+	wait_for "is not an email address"
+	keys Enter
+	wait_for "Email of the Portikus administrator"
+	clear_field
+	typed "o'neil@example.edu"
+	keys Enter
+	wait_for "HTTPS certificate"
+	keys Down Enter
+	wait_for "Email for Let's Encrypt"
+	clear_field
+	typed admin.@example.edu
+	keys Enter
+	wait_for "is not an email address"
+	keys Enter
+	wait_for "Email for Let's Encrypt"
+	clear_field
+	typed "o'neil+certs@example.edu"
+	keys Enter
+	wait_for "Cloudflare API token"
+	typed CF-TOKEN-ui-0123456789abcdef
+	keys Enter
+	wait_for "How people sign in"
+	keys Enter
+	wait_for "Size of the storage file"
+	clear_field
+	typed 1
+	keys Enter
+	wait_for "Size of the Docker image cache"
+	keys Enter
+	wait_for "Save these answers and start setup?"
+	keys Enter
+	ui_done
+	expect "$CONFIG" portikus_admin_email "\"o'neil@example.edu\""
+	expect "$CONFIG" portikus_acme_email "\"o'neil+certs@example.edu\""
+	check_started
+	;;
 ui-summary-no)
 	# No on the summary returns to the first question with every answer
 	# kept, the hidden token included.
