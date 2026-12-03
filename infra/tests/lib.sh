@@ -9,6 +9,10 @@
 #   check_output LABEL EXPECTED CMD...  PASS when CMD prints EXPECTED
 #   expect_eq LABEL EXPECTED ACTUAL   PASS when the two are equal, else both shown
 #   image_file PATH                   a file's content from the workspace image definition
+#   vm_ssh DEST CMD...                CMD on DEST over the shared connection
+#   vm_ssh_stdin DEST CMD...          the same, with this script's standard input
+#   workspace_address RUN INSTANCE PROJECT  a workspace's bridge address, RUN being an ssh helper
+#   mint_session_sql ISSUER SUBJECT DISPLAY ROLE [HOURS]  sets minted_token and minted_sql
 # Callers print their own summary from $pass and $fail.
 # shellcheck disable=SC2034  # the counters are read by the scripts that source this
 
@@ -56,4 +60,35 @@ image_file() {
     body && /^    / { sub(/^    /, ""); print; next }
     body { exit }
   ' "$(dirname "${BASH_SOURCE[0]}")/../workspace-image/portikus.yaml"
+}
+
+# -n keeps the remote command away from this script's standard input. Without
+# it, ssh forwards a terminal as a pipe that never ends, and a remote incus
+# command waits forever for a YAML config on it.
+vm_ssh() {
+  ssh -n "${ssh_mux_opts[@]}" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 "$@"
+}
+
+# For the calls that deliberately feed the remote command on standard input.
+vm_ssh_stdin() {
+  ssh "${ssh_mux_opts[@]}" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 "$@"
+}
+
+# A running workspace also holds a docker0 address, so the bridge NIC is
+# picked by name.
+workspace_address() { # RUN INSTANCE PROJECT
+  "$1" "sudo -n incus list $2 --project $3 -c4 --format csv" \
+    | tr -d '"' | awk '/eth0/ { print $1; exit }'
+}
+
+# A test user who has accepted the current acceptable-use statement, and a
+# session for it.  The session rule is the API's: the cookie holds a random
+# token and the sessions table only its SHA-256.  Sets minted_token (the
+# cookie value) and minted_sql (one statement printing the new user's id),
+# so the token never passes through a command line.
+mint_session_sql() { # ISSUER SUBJECT DISPLAY ROLE [HOURS]
+  local hash
+  minted_token=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
+  hash=$(printf '%s' "$minted_token" | sha256sum | awk '{ print $1 }')
+  minted_sql="WITH u AS (INSERT INTO users (oidc_issuer, oidc_subject, display_name, preferred_username, role, acceptable_use_version, acceptable_use_accepted_at) VALUES ('$1', '$2', '$3', '$2', '$4', (SELECT COALESCE((SELECT acceptable_use_version FROM settings WHERE id = 1), 1)), now()) RETURNING id), s AS (INSERT INTO sessions (id, user_id, expires_at) SELECT '${hash}', id, now() + interval '${5:-1} hours' FROM u) SELECT id FROM u"
 }

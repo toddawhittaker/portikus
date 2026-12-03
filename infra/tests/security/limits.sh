@@ -396,7 +396,7 @@ if [ "$SEC_HEAVY" = "1" ]; then
   # b fill every CPU they have and write to disk, /health through the edge
   # and a terminal echo in b through the API must stay quick.  This only
   # contends the platform when the workspaces' CPUs cover the VM's, as on
-  # the pilot's 4 vCPUs; on a bigger VM it measures the quiet case.
+  # a 4 vCPU VM; on a bigger VM it measures the quiet case.
   lim_bound_ms=1000
   lim_burn_s=45
   echo "VM CPUs: $(sec_ssh nproc); CPUs a and b burn: $((2 * lim_cpu)); bound for /health and a terminal echo: ${lim_bound_ms} ms"

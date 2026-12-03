@@ -185,7 +185,7 @@ import {{ caddy_certificate_dir }}/tls.caddy
 			# The old Location split into the part that decides
 			# (scheme-less authority) and the part that is carried over.
 			map {rp.header.Location} {portikus_redirect_origin} {portikus_redirect_tail} {
-				~^[a-zA-Z][a-zA-Z0-9+.-]*://([^/]*)(/.*)?$ "${1}" "${2}"
+				~^[a-zA-Z][a-zA-Z0-9+.-]*://([^/?#]*)([/?#].*)?$ "${1}" "${2}"
 				default "" ""
 			}
 			# A response matcher cannot read the port out of a placeholder,

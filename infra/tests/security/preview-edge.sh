@@ -242,6 +242,20 @@ else
   check_output "/preview/authorize on the main site is a 404 from Caddy" "404 (edge headers: 0)" \
     pe_main_denied /preview/authorize -H "@${SEC_REMOTE_DIR}/pe-a.cookie" \
     -H "X-Forwarded-Host: ${pe_a_host}:${SEC_PUBLIC_PORT}"
+  # The routes only Caddy may call get Caddy's own empty 404: the API would
+  # answer with a content type, and the throttle with a retry time.
+  pe_edge_denied() { # METHOD PATH -- the status, body size and API header count
+    local status up
+    status=$(sec_http - "$1" "${SEC_API}$2" -D "${SEC_REMOTE_DIR}/pe-main-headers")
+    up=$(sec_ssh "grep -ci -e '^content-type' -e '^retry-after' -e '^set-cookie' -e '^x-portikus' ${SEC_REMOTE_DIR}/pe-main-headers; rm -f ${SEC_REMOTE_DIR}/pe-main-headers")
+    echo "${status} (body bytes: $(wc -c <"$SEC_LAST_BODY"), upstream headers: ${up})"
+  }
+  for pe_edge in "GET /edge/certificate-ask?domain=${pe_a_host}" "POST /edge/certificate-ask" \
+    "GET /edge/signin-throttle?scope=start" "POST /edge/signin-throttle?scope=start"; do
+    # shellcheck disable=SC2086  # METHOD PATH split on purpose
+    check_output "public ${pe_edge%%\?*} on the main site is a 404 from Caddy" \
+      "404 (body bytes: 0, upstream headers: 0)" pe_edge_denied ${pe_edge}
+  done
   check_output "a grant for the next check (control)" "201" pe_grant a "$pe_port"
   pe_a_boot2=$(jq -r '.bootstrapUrl // empty' "$SEC_LAST_BODY" 2>/dev/null)
   check_output "/__portikus/bootstrap on the main site is only the front page" "same" \
