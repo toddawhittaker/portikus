@@ -299,3 +299,25 @@ test.skipIf(skip)("a database failure is logged and does not throw", async () =>
 	})();
 	expect(lines.some((l) => l.msg === "quota sync failed")).toBe(true);
 });
+
+test.skipIf(skip)(
+	"a second failure of the same size inside the rest makes no call and no audit row",
+	async () => {
+		const ws = await insertWorkspace({
+			config: { homeGiB: 30, dockerGiB: 20 },
+			applied: { homeGiB: 25, dockerGiB: 20 },
+		});
+		let now = new Date("2026-09-22T12:00:00Z");
+		const { controller, tick, grows } = build(() => now);
+		controller.growError = new ControllerClientError("STORAGE_FULL", "pool full");
+
+		await tick();
+		expect(grows()).toHaveLength(1);
+		expect(await audits(ws.id)).toHaveLength(1);
+
+		now = new Date(now.getTime() + (QUOTA_RETRY_SECONDS * 1000 - 1));
+		await tick();
+		expect(grows()).toHaveLength(1);
+		expect(await audits(ws.id)).toHaveLength(1);
+	},
+);
