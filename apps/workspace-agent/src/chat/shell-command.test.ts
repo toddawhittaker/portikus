@@ -100,12 +100,12 @@ describe("running a command", () => {
 	}, 20_000);
 
 	test("a command killed by a signal is recorded as stopped by it", async () => {
-		const run = await runShellCommand("kill -SEGV $$", {
+		const run = await runShellCommand("kill -USR1 $$", {
 			cwd: dir,
 			shell: "/bin/bash",
 		});
-		expect(run).toMatchObject({ exitCode: null, signal: "SIGSEGV", stopped: false });
-		expect(bashOutputText(run)).toContain("Stopped by signal SIGSEGV");
+		expect(run).toMatchObject({ exitCode: null, signal: "SIGUSR1", stopped: false });
+		expect(bashOutputText(run)).toContain("Stopped by signal SIGUSR1");
 		expect(parseBashOutput(bashOutputText(run))).toMatchObject({ exitCode: null });
 	});
 
