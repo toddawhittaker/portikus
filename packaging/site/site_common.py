@@ -11,8 +11,7 @@ import subprocess
 import sys
 import time
 
-# The site modules import these from here.
-from portikus_rootjob import api_uid, read_at, remove_at, write_at  # noqa: F401
+from portikus_rootjob import api_uid, read_at
 
 ETC = "/etc/portikus"
 # Setup writes the API's settings here; PORT is the loopback port it listens on.

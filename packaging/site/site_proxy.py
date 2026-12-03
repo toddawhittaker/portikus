@@ -9,9 +9,10 @@ import fcntl
 import json
 import os
 
+from portikus_rootjob import read_at, remove_at, write_at
 from site_common import (
     LTI_ADMIN_FILE, MAX_FILE_BYTES, PROXY_HOSTS_FILE, SQUID_CONF, JobFailed, RunnerBase, journal, make_dir, open_dir,
-    read_at, read_file, remove_at, write_at,
+    read_file,
 )
 from site_values import Refused, keys, check_hosts, check_platforms, keyset_clash, parse_json, url_host
 

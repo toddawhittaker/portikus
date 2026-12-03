@@ -70,8 +70,8 @@ sys.dont_write_bytecode = True
 _HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, _HERE)
 sys.path.append(os.path.join(os.path.dirname(_HERE), "rootjob"))
-from portikus_rootjob import drain  # noqa: E402
-from site_common import MAX_FILE_BYTES, JobFailed, journal, now_iso, open_dir, read_at  # noqa: E402
+from portikus_rootjob import drain, read_at  # noqa: E402
+from site_common import MAX_FILE_BYTES, JobFailed, journal, now_iso, open_dir  # noqa: E402
 from site_proxy import ProxyJobs  # noqa: E402
 from site_queue import MAX_REQUEST_BYTES, QueueFiles  # noqa: E402
 from site_settings import SETTINGS_KEYS, WRITE_SETTINGS, SettingsJobs, probe_health  # noqa: E402

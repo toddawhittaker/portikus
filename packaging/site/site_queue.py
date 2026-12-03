@@ -8,8 +8,8 @@ import json
 import os
 import re
 
-from portikus_rootjob import take
-from site_common import MAX_FILE_BYTES, RunnerBase, journal, make_dir, read_at, remove_at, write_at
+from portikus_rootjob import read_at, remove_at, take, write_at
+from site_common import MAX_FILE_BYTES, RunnerBase, journal, make_dir
 
 MAX_REQUEST_BYTES = 512 * 1024
 KEEP_JOBS = 50
