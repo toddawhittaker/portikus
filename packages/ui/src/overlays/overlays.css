@@ -79,14 +79,14 @@
 }
 .pk-menu-item-description {
 	color: var(--ink-muted);
-	font-size: 12px;
+	font-size: var(--text-xs);
 }
 .pk-menu-item[aria-disabled="true"] .pk-menu-item-description {
 	color: inherit;
 }
 .pk-menu-item-shortcut {
 	color: var(--ink-muted);
-	font-size: 12px;
+	font-size: var(--text-xs);
 }
 .pk-menu-sep {
 	height: 1px;

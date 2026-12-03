@@ -31,7 +31,7 @@ body {
 	background: var(--surface);
 	color: var(--ink);
 	font-family: var(--font-sans);
-	font-size: 14px;
+	font-size: var(--text-md);
 	line-height: 20px;
 }
 
@@ -128,13 +128,13 @@ body {
 .pk-mono-body {
 	font-family: var(--font-mono);
 	font-variant-ligatures: none;
-	font-size: 13px;
+	font-size: var(--text-sm);
 	line-height: 20px;
 }
 .pk-mono-small {
 	font-family: var(--font-mono);
 	font-variant-ligatures: none;
-	font-size: 12px;
+	font-size: var(--text-xs);
 	line-height: 16px;
 }
 .pk-muted {
@@ -192,7 +192,7 @@ body {
 	margin-top: auto;
 	display: flex;
 	gap: var(--space-4);
-	font-size: 12px;
+	font-size: var(--text-xs);
 	line-height: 16px;
 	color: var(--ink-muted);
 }
@@ -445,7 +445,7 @@ body {
 }
 .pk-list-meta {
 	flex: none;
-	font-size: 12px;
+	font-size: var(--text-xs);
 	line-height: 16px;
 	color: var(--ink-muted);
 	font-variant-numeric: tabular-nums;
@@ -567,13 +567,13 @@ body {
 }
 .pk-notice-title {
 	margin: 0;
-	font-size: 14px;
+	font-size: var(--text-md);
 	line-height: 20px;
 	font-weight: 600;
 }
 .pk-notice-body {
 	margin: 0;
-	font-size: 14px;
+	font-size: var(--text-md);
 	line-height: 20px;
 }
 .pk-notice-actions {
@@ -618,13 +618,13 @@ body {
 	align-items: center;
 	gap: var(--space-2);
 	margin: 0;
-	font-size: 14px;
+	font-size: var(--text-md);
 	line-height: 20px;
 	font-weight: 600;
 }
 .pk-livehelp-body {
 	margin: 0;
-	font-size: 14px;
+	font-size: var(--text-md);
 	line-height: 20px;
 }
 .pk-livehelp-actions {
@@ -673,7 +673,7 @@ body {
 	display: flex;
 	align-items: center;
 	gap: var(--space-3);
-	font-size: 14px;
+	font-size: var(--text-md);
 	line-height: 20px;
 	color: var(--ink-muted);
 }
@@ -719,7 +719,7 @@ body {
 	background: var(--surface-sunken);
 	font-family: var(--font-mono);
 	font-variant-ligatures: none;
-	font-size: 12px;
+	font-size: var(--text-xs);
 	line-height: 16px;
 	color: var(--ink);
 }
