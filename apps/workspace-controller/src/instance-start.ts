@@ -22,6 +22,7 @@ import { writeCpuAllowance } from "./instance-usage.js";
 import {
 	dockerDevice,
 	enc,
+	forceStop,
 	instanceStatus,
 	type ProviderHost,
 	recoveryDevice,
@@ -72,11 +73,7 @@ export async function startInstance(
 	// Every write below deletes then pushes, which is only safe while no
 	// student process can put a named pipe back in between (SPEC.md §24).
 	if ((await instanceStatus(host, name, signal)) === "Running") {
-		await host.client.request("PUT", `/1.0/instances/${enc(name)}/state`, {
-			body: { action: "stop", force: true },
-			signal,
-			waitSeconds: opts.timeoutSeconds,
-		});
+		await forceStop(host, name, opts.timeoutSeconds, signal);
 		host.log.info({ instance: name }, "running instance stopped before a start");
 	}
 
@@ -334,11 +331,7 @@ async function forceStopAfterFailedStart(
 	timeoutSeconds: number,
 ): Promise<void> {
 	try {
-		await host.client.request("PUT", `/1.0/instances/${enc(name)}/state`, {
-			body: { action: "stop", force: true },
-			signal: AbortSignal.timeout(timeoutSeconds * 1000),
-			waitSeconds: timeoutSeconds,
-		});
+		await forceStop(host, name, timeoutSeconds);
 		host.log.info({ instance: name }, "instance stopped after a failed start");
 	} catch (err) {
 		host.log.warn(

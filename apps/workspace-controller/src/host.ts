@@ -3,6 +3,7 @@ import {
 	type GrowVolumesRequest,
 	type GrowVolumesResponse,
 	type HostSnapshot,
+	QUOTA_SHRINK_MESSAGE,
 	VOLUME_CREATE_TIMEOUT_MS,
 } from "@portikus/contracts";
 import { createHostRateReader } from "./host-rates.js";
@@ -252,7 +253,7 @@ export async function growVolumes(
 			);
 		}
 		if (bytes !== null && gib * 2 ** 30 < bytes) {
-			throw new IncusError("BAD_REQUEST", "Storage can only be increased.");
+			throw new IncusError("BAD_REQUEST", QUOTA_SHRINK_MESSAGE);
 		}
 		current.push(bytes);
 	}
