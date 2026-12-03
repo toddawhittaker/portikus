@@ -14,18 +14,13 @@ import {
 	takeDeepLinkRequest,
 	templateChoice,
 } from "../lti/deep-link.js";
+import { ltiCsp } from "../lti/page.js";
 import { parseStarterChoice, starterCustomParameters } from "../lti/starter.js";
 import { requestMetadata } from "../sessions/start-session.js";
 
 /** The CSP of a picker or return page; a form may post only to `formAction`. */
 function cspFor(formAction: string): string {
-	return [
-		"default-src 'none'",
-		"style-src 'unsafe-inline'",
-		`form-action ${formAction}`,
-		"base-uri 'none'",
-		"frame-ancestors 'none'",
-	].join("; ");
+	return ltiCsp({ formAction, frameAncestors: "'none'" });
 }
 
 /**
