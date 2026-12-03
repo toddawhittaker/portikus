@@ -1,4 +1,4 @@
-import type { EgressApplyPolicy } from "@portikus/contracts";
+import type { EgressApplyPolicy, EgressMode } from "@portikus/contracts";
 import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
@@ -28,7 +28,7 @@ beforeEach(async () => {
 });
 
 async function setPolicy(values: {
-	mode?: string;
+	mode?: EgressMode;
 	presets?: string[];
 	ports?: number[];
 	version: number;
@@ -229,5 +229,28 @@ describe.skipIf(skip)("the egress apply loop (ADR 0038)", () => {
 			logger: collectingLogger().logger,
 		})();
 		expect((await settings()).egress_applied_version).toBe(9);
+	});
+});
+
+describe.skipIf(skip)("the egress apply loop rest", () => {
+	test("a second failure of the same version inside the rest makes no call and no audit row", async () => {
+		await setPolicy({ version: 5, applied: 4 });
+		const controller = new FakeControllerClient();
+		controller.egressResult = FakeControllerClient.error("TIMEOUT");
+		let t = new Date("2026-09-27T12:00:00Z").getTime();
+		const tick = createEgressSync({
+			db: tdb.db,
+			controller,
+			logger: collectingLogger().logger,
+			now: () => new Date(t),
+		});
+		await tick();
+		expect(controller.calls).toHaveLength(1);
+		expect(await audits()).toHaveLength(1);
+
+		t += EGRESS_RETRY_SECONDS * 1000 - 1;
+		await tick();
+		expect(controller.calls).toHaveLength(1);
+		expect(await audits()).toHaveLength(1);
 	});
 });

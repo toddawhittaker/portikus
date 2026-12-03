@@ -4,7 +4,7 @@ import type { ApiConfig } from "@portikus/config";
 import { type Database, recordAudit } from "@portikus/db";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { type Kysely, sql } from "kysely";
-import { fromLoopback } from "./loopback.js";
+import { fromCaddy } from "./loopback.js";
 import { PAGE_POLICY } from "./page-policy.js";
 import { accountKey, type SigninThrottle } from "./signin-throttle.js";
 import { type CounterReceipt, CounterUnavailable } from "./stored-counter.js";
@@ -317,7 +317,7 @@ export function registerDexPasswordRelay(
 
 	async function relay(request: FastifyRequest, reply: FastifyReply) {
 		// Only Caddy on this machine sends these; it is the front door's rate limit.
-		if (!fromLoopback(request) || !dexUrl) {
+		if (!fromCaddy(request) || !dexUrl) {
 			return reply.status(404).send({ code: "NOT_FOUND", message: "Not found." });
 		}
 		const form =

@@ -1,5 +1,5 @@
 import type { WebSocket } from "@fastify/websocket";
-import { loadSession, sessionGate } from "@portikus/auth";
+import { isStaff, loadSession, sessionGate } from "@portikus/auth";
 import {
 	type ApiError,
 	AssistantClientMessage,
@@ -23,7 +23,6 @@ import {
 	ownConversation,
 	toSummary,
 } from "../assistant/store.js";
-import type { AssistantRole } from "../assistant/tools.js";
 import { teachesCourse } from "../courses/membership.js";
 import type { ServerDeps } from "../deps.js";
 import { parseFieldsOr400, sendError, UuidParam } from "../http.js";
@@ -31,10 +30,6 @@ import { createSocketSlots } from "../workspaces/socket-slots.js";
 
 /** Open assistant sockets per person, across every tab and conversation. */
 const MAX_SOCKETS_PER_USER = 10;
-
-function isStaff(role: string | undefined): role is AssistantRole {
-	return role === "administrator" || role === "instructor";
-}
 
 /**
  * Administrators and instructors in a signed-in browser only (SPEC.md

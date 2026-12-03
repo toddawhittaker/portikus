@@ -11,6 +11,10 @@ export const DEX_ACCOUNT_ISSUER = "urn:portikus:dex";
 export const Role = z.enum(["student", "instructor", "administrator"]);
 export type Role = z.infer<typeof Role>;
 
+/** How a session started (ADR 0026). */
+export const SessionMethod = z.enum(["oidc", "lti", "link"]);
+export type SessionMethod = z.infer<typeof SessionMethod>;
+
 /** The signed-in user as the API describes them (SPEC.md §5.1, §5.2). */
 export const AuthUser = z.object({
 	id: z.string().uuid(),

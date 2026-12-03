@@ -1,5 +1,5 @@
 import type { AuthInfo } from "@modelcontextprotocol/server";
-import type { Role } from "@portikus/auth";
+import { isStaff, type Role } from "@portikus/auth";
 import type { ApiKeyScope } from "@portikus/contracts";
 import { riskWithinScope } from "../api-keys/scope.js";
 import type { Operation } from "../catalog/index.js";
@@ -59,8 +59,7 @@ export function fromAuthInfo(authInfo: AuthInfo | undefined): McpCaller {
 
 /** Whether the operation's audience takes in this role. */
 function inAudience(operation: Operation, role: Role): boolean {
-	if (operation.audience === "staff")
-		return role === "administrator" || role === "instructor";
+	if (operation.audience === "staff") return isStaff(role);
 	return operation.audience === role;
 }
 

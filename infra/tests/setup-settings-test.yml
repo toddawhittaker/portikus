@@ -24,6 +24,15 @@
         role: caddy
         accept: false
         vars: { portikus_tls: letsencrypt, portikus_acme_email: "", portikus_cloudflare_api_token: "{{ setup_test_token }}" }
+      # zod's email rule, which the certificate job applies to the same address.
+      - name: letsencrypt with an apostrophe in the email
+        role: caddy
+        accept: true
+        vars: { portikus_tls: letsencrypt, portikus_acme_email: "o'neil@example.edu", portikus_cloudflare_api_token: "{{ setup_test_token }}" }
+      - name: letsencrypt with a doubled dot in the email
+        role: caddy
+        accept: false
+        vars: { portikus_tls: letsencrypt, portikus_acme_email: ops..team@example.edu, portikus_cloudflare_api_token: "{{ setup_test_token }}" }
       - name: letsencrypt without a token
         role: caddy
         accept: false

@@ -191,7 +191,8 @@ if [ -z "${caddy_bin}" ]; then
   exit
 fi
 
-# The stand-in API echoes the forwarded headers it was sent, on any path and
+# The stand-in API logs every path it is asked for and echoes the forwarded
+# headers it was sent, on any path and
 # over a WebSocket, and authorizes every preview to the stand-in
 # application.  The application echoes the same headers and sends the
 # Cache-Control its path names.
@@ -214,6 +215,9 @@ def handler(name):
     class H(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
         def do_GET(self):
+            if name == "api":
+                with open(sys.argv[4], "a") as f:
+                    f.write(self.path + "\n")
             if self.headers.get("Upgrade", "").lower() == "websocket":
                 return self.websocket()
             if name == "api" and self.path.startswith("/preview/authorize"):
@@ -274,7 +278,7 @@ held = [socket.socket() for _ in range(4)]
 for s in held:
     s.bind(("127.0.0.1", 0))
 print(*(s.getsockname()[1] for s in held))')
-python3 "${work}/stubs.py" "${api_port}" "${app_port}" "${work}/authorize-seen" >"${work}/stubs.log" 2>&1 &
+python3 "${work}/stubs.py" "${api_port}" "${app_port}" "${work}/authorize-seen" "${work}/api-paths" >"${work}/stubs.log" 2>&1 &
 stubs_pid=$!
 
 # A stand-in for the browser bundle the Caddyfile serves from /usr/lib/portikus/web.
@@ -357,6 +361,33 @@ for mode in off untrusted trusted; do
   out="$(python3 "${work}/ws.py" "web-5173.${PREVIEW_SUFFIX}" "${public}" /socket \
     "CF-Connecting-IP: ${REAL}" "X-Forwarded-For: ${FORGED}" 2>&1)"
   expect_eq "${mode}: a preview WebSocket keeps the client address" "${want}" "$(xff "${out}")"
+done
+
+echo ""
+echo "--- Live: no outside request reaches the routes only Caddy may call ---"
+
+# The API trusts these routes to any loopback peer, and every request Caddy
+# proxies comes from loopback (SPEC.md sections 24.7 and 24.10).
+edge_only=(/preview/authorize /edge/certificate-ask?domain=evil.example /edge/signin-throttle?scope=start)
+for p in "${edge_only[@]}"; do
+  : >"${work}/api-paths"
+  expect_eq "the site answers ${p%%\?*} with 404" 404 "$(app "${p}" -o /dev/null -w '%{http_code}')"
+  expect_eq "the site answers a page request for ${p%%\?*} with 404" 404 \
+    "$(app "${p}" -o /dev/null -w '%{http_code}' -H 'Accept: text/html')"
+  app "/workspaces/..${p}" --path-as-is -o /dev/null
+  if grep -q "^${p%%\?*}" "${work}/api-paths"; then
+    bad "a request for ${p%%\?*} on the site never reaches the API"
+  else
+    ok "a request for ${p%%\?*} on the site never reaches the API"
+  fi
+  : >"${work}/api-paths"
+  out="$(preview "${p}")"
+  expect_eq "a request for ${p%%\?*} on a preview host goes to the student application" app "${out%% *}"
+  if grep -v '^/preview/authorize$' "${work}/api-paths" | grep -q "^${p%%\?*}"; then
+    bad "a request for ${p%%\?*} on a preview host never reaches the API"
+  else
+    ok "a request for ${p%%\?*} on a preview host never reaches the API"
+  fi
 done
 
 echo ""

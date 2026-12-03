@@ -1,4 +1,4 @@
-import { relative, sep } from "node:path";
+import { join, sep } from "node:path";
 import {
 	FS_EVENT_BATCH_MS,
 	type FsEvent,
@@ -10,6 +10,7 @@ import { errorMessage } from "@portikus/observability";
 import { type FSWatcher, watch } from "chokidar";
 import type { FastifyBaseLogger } from "fastify";
 import { AgentFailure } from "./errors.js";
+import { isInside, relativeInside } from "./inside.js";
 import { resolveProject } from "./projects.js";
 
 /**
@@ -32,8 +33,8 @@ const READY_TIMEOUT_MS = 10_000;
  * `.git/index`, `.git/HEAD`, and `.git/refs` still arrive.
  */
 function isIgnored(root: string, path: string): boolean {
-	const rel = relative(root, path);
-	if (rel === "" || rel.startsWith("..")) return false;
+	const rel = relativeInside(root, path);
+	if (!rel) return false;
 	const segments = rel.split(sep);
 	for (const [index, segment] of segments.entries()) {
 		if (SKIPPED.has(segment)) return true;
@@ -49,8 +50,8 @@ function isIgnored(root: string, path: string): boolean {
  * covers the rest, so this one adds only those folders.
  */
 function isOutsideGenerated(root: string, path: string): boolean {
-	const rel = relative(root, path);
-	if (rel === "" || rel.startsWith("..")) return false;
+	const rel = relativeInside(root, path);
+	if (!rel) return false;
 	const first = rel.split(sep)[0] ?? "";
 	return !SKIPPED.has(first);
 }
@@ -274,9 +275,9 @@ export class ProjectWatchers {
 	}
 
 	private record(entry: Entry, path: string): void {
-		const rel = relative(entry.root, path);
-		if (rel === "" || rel.startsWith("..")) return;
-		if (rel === ".git" || rel.startsWith(`.git${sep}`)) {
+		const rel = relativeInside(entry.root, path);
+		if (!rel) return;
+		if (isInside(join(entry.root, ".git"), path)) {
 			// The client refetches Git status, so the path itself adds nothing.
 			entry.git = true;
 		} else if (entry.paths.size >= MAX_FS_EVENT_PATHS) {

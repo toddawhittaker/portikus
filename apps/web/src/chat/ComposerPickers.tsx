@@ -36,7 +36,17 @@ import {
 	MenuTrigger,
 	Skeleton,
 } from "@portikus/ui";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import {
+	type ReactNode,
+	type Ref,
+	type RefObject,
+	useEffect,
+	useId,
+	useImperativeHandle,
+	useRef,
+	useState,
+} from "react";
+import { flushSync } from "react-dom";
 import { useStore } from "zustand";
 import { CODING_AGENT_NAME } from "../agents/codingAgentName.js";
 import { isSpeechSupported } from "../voice/speak.js";
@@ -183,7 +193,25 @@ const LABEL: Record<keyof Change, string> = {
 	mode: "permissions",
 };
 
+/** A Chat options control that a typed command opens, named by its test id. */
+export type ComposerControl =
+	| "composer-model"
+	| "composer-effort"
+	| "composer-mode"
+	| "composer-mcp";
+
+/** What the composer asks of the pickers. */
+export interface ComposerPickersHandle {
+	/**
+	 * Show the options panel and put the keyboard on this control, its menu
+	 * open; false, with nothing changed, while the control is not shown, as
+	 * before the host reports its settings.
+	 */
+	open: (control: ComposerControl) => boolean;
+}
+
 interface PickProps {
+	ref?: Ref<HTMLButtonElement>;
 	label: string;
 	testId: string;
 	value: string;
@@ -191,6 +219,7 @@ interface PickProps {
 	/** The value a chat starts with, marked "Default" in the menu. */
 	start?: string;
 	onChoose: (value: string) => void;
+	onMenuOpenChange: (open: boolean) => void;
 	describedBy?: string;
 	/** Not the start value, so it is set apart. */
 	changed?: boolean;
@@ -200,12 +229,14 @@ interface PickProps {
 }
 
 function Pick({
+	ref,
 	label,
 	testId,
 	value,
 	choices,
 	start,
 	onChoose,
+	onMenuOpenChange,
 	describedBy,
 	changed = false,
 	warning = false,
@@ -213,10 +244,26 @@ function Pick({
 }: PickProps) {
 	const current = choices.find((choice) => choice.value === value);
 	const shown = current?.label ?? value;
+	const menuOpen = useRef(false);
+	const reportNow = useRef(onMenuOpenChange);
+	reportNow.current = onMenuOpenChange;
+	// A picker that goes with its menu open, as Version does when the list loses its versions, says the menu closed.
+	useEffect(
+		() => () => {
+			if (menuOpen.current) reportNow.current(false);
+		},
+		[],
+	);
 	return (
-		<MenuRoot>
+		<MenuRoot
+			onOpenChange={(open) => {
+				menuOpen.current = open;
+				onMenuOpenChange(open);
+			}}
+		>
 			<MenuTrigger asChild={true}>
 				<button
+					ref={ref}
 					type="button"
 					className={`pk-picker${changed ? " is-changed" : ""}${warning ? " is-warning" : ""}`}
 					aria-describedby={describedBy}
@@ -323,6 +370,9 @@ interface PickersProps {
 	/** Whether the MCP server list is showing; the composer opens it for `/mcp`. */
 	mcpOpen: boolean;
 	onMcpOpenChange: (open: boolean) => void;
+	/** A picker's menu opened or closed; a picker that goes while its menu is open says it closed. */
+	onMenuOpenChange: (open: boolean) => void;
+	handle?: RefObject<ComposerPickersHandle | null>;
 	/**
 	 * Put the other agent in this chat's place; absent where the chat has no
 	 * work area to swap it in. It settles when the swap is asked for, and a
@@ -352,7 +402,9 @@ export function ComposerPickers({
 	onOpenChange,
 	mcpOpen,
 	onMcpOpenChange,
+	onMenuOpenChange,
 	onSwitchAgent,
+	handle,
 }: PickersProps) {
 	const settings = useStore(store, (state) => state.settings);
 	const models = useStore(store, (state) => state.models);
@@ -367,9 +419,10 @@ export function ComposerPickers({
 	const rulesActive = useStore(store, selectSessionRulesActive);
 	const usedTokens = useStore(store, (state) => state.context?.usedTokens ?? null);
 	/** A model the student chose in a chat with history, waiting for their word, and the picker it came from. */
-	const [confirming, setConfirming] = useState<{ model: string; from: string } | null>(
-		null,
-	);
+	const [confirming, setConfirming] = useState<{
+		model: string;
+		from: "model" | "version";
+	} | null>(null);
 	const confirmingNow = useRef(confirming);
 	confirmingNow.current = confirming;
 	/** The agent asked for, shown until the host reports it runs. */
@@ -380,6 +433,42 @@ export function ComposerPickers({
 	const panelId = useId();
 	const panel = useRef<HTMLFieldSetElement>(null);
 	const button = useRef<HTMLButtonElement>(null);
+	const modelButton = useRef<HTMLButtonElement>(null);
+	const versionButton = useRef<HTMLButtonElement>(null);
+	const effortButton = useRef<HTMLButtonElement>(null);
+	const modeButton = useRef<HTMLButtonElement>(null);
+	const mcpButton = useRef<HTMLButtonElement>(null);
+	/** A picker's menu is open; its menu portals out of the panel. */
+	const menuOpen = useRef(false);
+	function menuOpenChange(open: boolean) {
+		menuOpen.current = open;
+		onMenuOpenChange(open);
+	}
+
+	useImperativeHandle(handle, () => ({
+		open(control) {
+			const target = {
+				"composer-model": modelButton,
+				"composer-effort": effortButton,
+				"composer-mode": modeButton,
+				"composer-mcp": mcpButton,
+			}[control].current;
+			if (!target) return false;
+			const mcp = control === "composer-mcp";
+			// The controls live in the panel, which must show before one can take focus.
+			flushSync(() => {
+				onOpenChange(true);
+				if (mcp) onMcpOpenChange(true);
+			});
+			target.focus();
+			if (!mcp) {
+				target.dispatchEvent(
+					new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
+				);
+			}
+			return true;
+		},
+	}));
 
 	// The host's report is the truth; it ends any wait.
 	useEffect(() => {
@@ -426,7 +515,7 @@ export function ComposerPickers({
 			const target = event.target;
 			if (!(target instanceof Node)) return;
 			if (panel.current?.contains(target) || button.current?.contains(target)) return;
-			if (document.querySelector('[role="menu"].pk-picker-menu')) return;
+			if (menuOpen.current) return;
 			if (confirmingNow.current !== null) return;
 			onOpenChange(false);
 		}
@@ -462,7 +551,7 @@ export function ComposerPickers({
 	}
 
 	/** A new model costs the whole conversation's cache, so a chat with history asks first (SPEC.md §10.2). */
-	function chooseModel(model: string, from: string) {
+	function chooseModel(model: string, from: "model" | "version") {
 		if (empty) ask({ model });
 		else setConfirming({ model, from });
 	}
@@ -516,6 +605,7 @@ export function ComposerPickers({
 				{isSpeechSupported() ? <ReadAloudSwitch readAloud={readAloud} /> : null}
 				<div className="pk-composer-picks-fields">
 					<Pick
+						onMenuOpenChange={menuOpenChange}
 						label="Agent"
 						testId="composer-agent"
 						value={agent}
@@ -533,23 +623,29 @@ export function ComposerPickers({
 							{/* One unit, so Version never wraps away from Model. */}
 							<div className="pk-picker-pair">
 								<Pick
+									onMenuOpenChange={menuOpenChange}
+									ref={modelButton}
 									label="Model"
 									testId="composer-model"
 									value={current?.family ?? shown.model}
 									choices={familyChoices(models, shown.model, agent)}
-									onChoose={(model) => chooseModel(model, "composer-model")}
+									onChoose={(model) => chooseModel(model, "model")}
 								/>
 								{versions.length > 0 ? (
 									<Pick
+										ref={versionButton}
+										onMenuOpenChange={menuOpenChange}
 										label="Version"
 										testId="composer-version"
 										value={current?.pinned ?? current?.family ?? shown.model}
 										choices={versions}
-										onChoose={(model) => chooseModel(model, "composer-version")}
+										onChoose={(model) => chooseModel(model, "version")}
 									/>
 								) : null}
 							</div>
 							<Pick
+								onMenuOpenChange={menuOpenChange}
+								ref={effortButton}
 								label="Effort"
 								testId="composer-effort"
 								value={shown.effort}
@@ -559,6 +655,8 @@ export function ComposerPickers({
 								onChoose={(effort) => ask({ effort: ChatEffort.parse(effort) })}
 							/>
 							<Pick
+								onMenuOpenChange={menuOpenChange}
+								ref={modeButton}
 								label="Permissions"
 								testId="composer-mode"
 								value={shown.mode}
@@ -578,9 +676,10 @@ export function ComposerPickers({
 						</>
 					)}
 					<McpServers
+						ref={mcpButton}
 						servers={mcp}
 						agent={agent}
-						expanded={mcpOpen}
+						expanded={open && mcpOpen}
 						onExpandedChange={onMcpOpenChange}
 					/>
 				</div>
@@ -605,8 +704,8 @@ export function ComposerPickers({
 					}}
 					onCancel={() => setConfirming(null)}
 					returnFocusTo={() =>
-						document.querySelector<HTMLElement>(`[data-testid="${confirming.from}"]`) ??
-						document.querySelector<HTMLElement>('[data-testid="composer-model"]')
+						(confirming.from === "version" ? versionButton.current : null) ??
+						modelButton.current
 					}
 				/>
 			)}

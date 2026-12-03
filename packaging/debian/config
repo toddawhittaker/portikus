@@ -514,8 +514,22 @@ is_everyone() {
 	case "$1" in */0 | */00 | */000) return 0 ;; *) return 1 ;; esac
 }
 
+# zod's email pattern, the one the certificate job and the admin page apply
+# (packaging/certificate/certificate-job), so setup never refuses an address
+# accepted here.  Before python3 is unpacked on a first install, case and grep
+# apply the same rule.
 is_email() {
-	echo "$1" | grep -Eq '^[A-Za-z0-9._%+-]+@([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z0-9-]+$'
+	if command -v python3 >/dev/null 2>&1; then
+		python3 -c 'import re, sys; sys.exit(not re.fullmatch(sys.argv[2], sys.argv[1], re.ASCII))' "$1" \
+			"(?!\\.)(?!.*\\.\\.)[A-Za-z0-9_'+.-]*[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9-]*\\.)+[A-Za-z]{2,}"
+	else
+		# grep matches line by line, so a line break would let one good line
+		# vouch for the whole value; python's fullmatch refuses it.
+		newline=$(printf '\n_')
+		newline=${newline%_}
+		case "$1" in .* | *..* | *"$newline"*) return 1 ;; esac
+		echo "$1" | grep -Eq "^[A-Za-z0-9_'+.-]*[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9-]*\\.)+[A-Za-z]{2,}\$"
+	fi
 }
 
 # A role group in the form the provider names groups: an Entra object ID or a

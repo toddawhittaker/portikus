@@ -222,7 +222,8 @@ else
     pe-a.cookie "${pe_a_origin}/" -H "Host: ${pe_a_label}-$((pe_port + 1)).${pe_suffix}:${SEC_PUBLIC_PORT}"
 
   # The edge-only paths do not reach the API through the main site: the main
-  # site answers them exactly as it answers its own front page.
+  # site answers the /__portikus paths exactly as it answers its own front
+  # page, and Caddy refuses /preview/authorize itself.
   sec_http - GET "${SEC_API}/" >/dev/null
   pe_front=$(sha256sum <"$SEC_LAST_BODY" | cut -d' ' -f1)
   pe_main_site() { # PATH [curl args] -- "same" when the main site served its front page
@@ -232,8 +233,14 @@ else
     up=$(sec_ssh "grep -ci -e '^x-portikus-upstream' -e '^set-cookie: __Host-portikus-preview' ${SEC_REMOTE_DIR}/pe-main-headers; rm -f ${SEC_REMOTE_DIR}/pe-main-headers")
     if [ "$sum" = "$pe_front" ] && [ "$up" = "0" ]; then echo same; else echo "different (edge headers: ${up})"; fi
   }
-  check_output "/preview/authorize on the main site is only the front page" "same" \
-    pe_main_site /preview/authorize -H "@${SEC_REMOTE_DIR}/pe-a.cookie" \
+  pe_main_denied() { # PATH [curl args] -- the main site's status and edge header count
+    local path="$1" status up; shift
+    status=$(sec_http - GET "${SEC_API}${path}" -D "${SEC_REMOTE_DIR}/pe-main-headers" "$@")
+    up=$(sec_ssh "grep -ci -e '^x-portikus-upstream' -e '^set-cookie: __Host-portikus-preview' ${SEC_REMOTE_DIR}/pe-main-headers; rm -f ${SEC_REMOTE_DIR}/pe-main-headers")
+    echo "${status} (edge headers: ${up})"
+  }
+  check_output "/preview/authorize on the main site is a 404 from Caddy" "404 (edge headers: 0)" \
+    pe_main_denied /preview/authorize -H "@${SEC_REMOTE_DIR}/pe-a.cookie" \
     -H "X-Forwarded-Host: ${pe_a_host}:${SEC_PUBLIC_PORT}"
   check_output "a grant for the next check (control)" "201" pe_grant a "$pe_port"
   pe_a_boot2=$(jq -r '.bootstrapUrl // empty' "$SEC_LAST_BODY" 2>/dev/null)

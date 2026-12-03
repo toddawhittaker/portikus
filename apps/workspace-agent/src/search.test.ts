@@ -102,6 +102,11 @@ beforeAll(async () => {
 		"needle\n",
 	);
 
+	// A root file whose name starts with two dots is still inside the project.
+	const dotdot = join(homeDir, "projects", "dotdot");
+	await mkdir(dotdot, { recursive: true });
+	await writeFile(join(dotdot, "..notes.md"), "dotdotterm\n");
+
 	// A symlinked directory pointing outside the project.
 	const outside = join(homeDir, "outside");
 	await mkdir(outside, { recursive: true });
@@ -174,6 +179,13 @@ test.skipIf(!haveRg)("the column counts characters, not bytes", async () => {
 	const result = await searchProject(homeDir, "demo", "needle", { hidden: false });
 	const match = result.matches.find((hit) => hit.path === "utf8.txt");
 	expect(match?.column).toBe(6);
+});
+
+test.skipIf(!haveRg)("a root file named with leading dots is searched", async () => {
+	const result = await searchProject(homeDir, "dotdot", "dotdotterm", {
+		hidden: true,
+	});
+	expect(result.matches.map((match) => match.path)).toEqual(["..notes.md"]);
 });
 
 test.skipIf(!haveRg)("aborting the signal kills ripgrep", async () => {

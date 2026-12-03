@@ -57,18 +57,23 @@
           the groups' object IDs, such as 12345678-90ab-cdef-1234-567890abcdef.
       when: portikus_dex_upstream == 'entra' and portikus_entra_role_source == 'groups'
 
+    # The site job's rule for a Google domain (packaging/site/site_values.py,
+    # check_site_host), so setup takes whatever the Sign-in page saved.
     - name: Require the Google Workspace domains
       ansible.builtin.assert:
         that:
           - portikus_google_domains | length > 0
-          - portikus_google_domains | reject('match', '^([a-z0-9-]+[.])+[a-z]{2,}$') | list | length == 0
+          - portikus_google_domains | reject('match', dex_domain_pattern) | list | length == 0
         fail_msg: >-
           PORTIKUS_DEX_UPSTREAM=google needs PORTIKUS_GOOGLE_DOMAINS, the site's
           Google Workspace domains, such as example.edu, separated by commas.
       when: portikus_dex_upstream == 'google'
+      vars:
+        dex_domain_pattern: '^(?=.{1,253}\Z)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?[.])+(?![0-9]+\Z)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\Z'
 
     # Google's Admin SDK returns group emails in lowercase, and Dex matches
-    # them exactly.
+    # them exactly.  The email rule is zod's, as the site job checks it
+    # (packaging/site/site_values.py, check_email).
     - name: Require the Google administrator and role groups by email
       ansible.builtin.assert:
         that:
@@ -82,7 +87,7 @@
           group email addresses in lowercase, such as portikus-students@example.edu.
       when: portikus_google_groups_enabled | bool
       vars:
-        dex_email_pattern: '^[A-Za-z0-9._%+-]+@([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?[.])+[A-Za-z]{2,}$'
+        dex_email_pattern: '^(?=.{1,200}\Z)(?!\.)(?!.*\.\.)[A-Za-z0-9_''+.-]*[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9-]*\.)+[A-Za-z]{2,}\Z'
 
     - name: Require the OIDC provider's issuer and groups claim
       ansible.builtin.assert:

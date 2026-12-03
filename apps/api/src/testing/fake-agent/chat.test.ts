@@ -1,59 +1,25 @@
-import { ChatServerEvent } from "@portikus/contracts";
-import { afterAll, beforeAll, expect, test } from "vitest";
-import WebSocket from "ws";
-import { type FakeAgent, startFakeAgent } from "./index.js";
+import { CHAT_START_SETTINGS, ChatServerEvent } from "@portikus/contracts";
+import { beforeAll, describe, expect, test } from "vitest";
+import type WebSocket from "ws";
+import { types, untilAttached, useFakeChatAgent } from "./chat-test-client.js";
 
 /** Every frame the fake chat sends must be one the contract accepts (SPEC.md §9.7). */
 
-const TOKEN = "fake-chat-token";
 const ID = "550e8400-e29b-41d4-a716-446655440000";
-let agent: FakeAgent;
-
-/** A fresh chat of its own, so a test that answers its cards leaves the others alone. */
-async function newChat(
-	id: string,
-	codingAgent: "claude" | "codex" = "claude",
-): Promise<void> {
-	await fetch(`http://127.0.0.1:${agent.port}/terminals`, {
-		method: "POST",
-		headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
-		body: JSON.stringify({
-			id,
-			cwd: "/home/student",
-			theme: "dark",
-			timezone: "UTC",
-			agent: codingAgent,
-			kind: "chat",
-		}),
-	});
-}
+const agent = useFakeChatAgent();
+const { newChat } = agent;
+const connect = (id = ID) => agent.connect(id);
 
 beforeAll(async () => {
-	agent = await startFakeAgent(TOKEN);
 	await newChat(ID);
 });
-
-afterAll(async () => {
-	await agent.close();
-});
-
-function connect(id = ID): Promise<{ ws: WebSocket; frames: string[] }> {
-	const ws = new WebSocket(`ws://127.0.0.1:${agent.port}/terminals/${id}/chat`, {
-		headers: { authorization: `Bearer ${TOKEN}` },
-	});
-	const frames: string[] = [];
-	ws.on("message", (data) => frames.push(data.toString()));
-	return new Promise((resolve) => ws.once("open", () => resolve({ ws, frames })));
-}
-
-const types = (frames: string[]) => frames.map((one) => JSON.parse(one).type as string);
 
 const send = (ws: WebSocket, text: string) =>
 	ws.send(JSON.stringify({ type: "send", text, attachments: [] }));
 
-test("an attach replays the earlier turn and ends with settings, and starts nothing", async () => {
+test("an attach replays the earlier turn, then the latest state in the host's order, and starts nothing", async () => {
 	const first = await connect();
-	await expect.poll(() => types(first.frames).includes("settings")).toBe(true);
+	await untilAttached(first);
 	first.ws.close();
 	expect(types(first.frames)).toEqual([
 		"snapshot",
@@ -61,17 +27,88 @@ test("an attach replays the earlier turn and ends with settings, and starts noth
 		"message",
 		"message",
 		"turn.finished",
-		"commands",
-		"mcp",
 		"models",
 		"modes",
 		"settings",
+		"rules",
+		"commands",
+		"mcp",
 	]);
-	const snapshot = JSON.parse(first.frames[0] ?? "");
-	expect(snapshot).not.toHaveProperty("messages");
-	const turn = first.frames.map((one) => JSON.parse(one));
-	expect(turn[1].at).toBeLessThan(turn[4].at);
-	expect(turn[4].status).toBe("done");
+	const frames = first.frames.map((one) => JSON.parse(one));
+	expect(frames[0]).not.toHaveProperty("messages");
+	expect(frames[0].turnRunning).toBe(false);
+	expect(frames.find((one) => one.type === "rules").rules).toEqual([]);
+	expect(frames[1].at).toBeLessThan(frames[4].at);
+	expect(frames[4].status).toBe("done");
+});
+
+test("an attach sends history, decisions, the side conversation, then the state in the order the host core sends it", async () => {
+	const id = "550e8400-e29b-41d4-a716-4466554400a1";
+	await newChat(id);
+	const post = (path: string, body: object) =>
+		fetch(`http://127.0.0.1:${agent.port}/__test/chats/${id}/${path}`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify(body),
+		});
+	const first = await connect(id);
+	await untilAttached(first);
+	send(first.ws, "start");
+	await expect.poll(() => types(first.frames).at(-1)).toBe("turn.finished");
+	first.ws.send(
+		JSON.stringify({
+			type: "permission.answer",
+			id: "card-permission",
+			optionId: "allow",
+		}),
+	);
+	await expect.poll(() => types(first.frames)).toContain("card.resolved");
+	await post("side", { offered: true, delayMs: 0 });
+	first.ws.send(JSON.stringify({ type: "side.ask", text: "why?" }));
+	await expect
+		.poll(() => types(first.frames).filter((one) => one === "side").length)
+		.toBe(5);
+	await post("sign-in", { state: "signedIn" });
+	await post("context", { usedTokens: 1000, windowTokens: 200000, cache: null });
+	await post("main-turn", { action: "start" });
+
+	const late = await connect(id);
+	await expect.poll(() => types(late.frames)).toContain("context");
+	const order = types(late.frames);
+	const sides = order.filter((one) => one === "side").length;
+	expect(order.slice(order.indexOf("card.resolved"))).toEqual([
+		"card.resolved",
+		...Array<string>(sides).fill("side"),
+		"models",
+		"modes",
+		"settings",
+		"rules",
+		"commands",
+		"mcp",
+		"signIn",
+		"context",
+	]);
+	expect(sides).toBeGreaterThan(0);
+	// The main turn started and has not finished.
+	expect(JSON.parse(late.frames[0] ?? "")).toMatchObject({
+		type: "snapshot",
+		turnRunning: true,
+	});
+	// Every numbered frame follows the snapshot with no gap.
+	const seqs = late.frames
+		.map((one) => JSON.parse(one))
+		.filter((one) => one.type !== "side")
+		.map((one) => one.seq as number);
+	expect(seqs).toEqual(seqs.map((_, i) => (seqs[0] ?? 0) + i));
+	late.ws.close();
+
+	await post("main-turn", { action: "finish" });
+	const after = await connect(id);
+	await expect.poll(() => types(after.frames)).toContain("context");
+	expect(JSON.parse(after.frames[0] ?? "").turnRunning).toBe(false);
+	after.ws.close();
+	first.ws.send(JSON.stringify({ type: "side.end" }));
+	first.ws.close();
 });
 
 test("the command list is sent on attach and a test can replace it for every attachment", async () => {
@@ -117,7 +154,7 @@ test("the command list is sent on attach and a test can replace it for every att
 test("the first send runs the scripted turn; later attachments replay it", async () => {
 	const first = await connect();
 	const second = await connect();
-	await expect.poll(() => types(second.frames).includes("settings")).toBe(true);
+	await untilAttached(second);
 	send(first.ws, "start");
 	await expect
 		.poll(() => types(first.frames).includes("permission.requested"))
@@ -125,11 +162,11 @@ test("the first send runs the scripted turn; later attachments replay it", async
 	await expect.poll(() => types(first.frames).at(-1)).toBe("turn.finished");
 
 	const late = await connect();
-	await expect.poll(() => types(late.frames).includes("settings")).toBe(true);
+	await untilAttached(late);
 	const lateTypes = types(late.frames);
 	expect(lateTypes).toContain("tool.started");
 	expect(lateTypes).not.toContain("permission.requested");
-	expect(lateTypes.at(-1)).toBe("settings");
+	expect(lateTypes.at(-1)).toBe("mcp");
 	const snapshot = JSON.parse(late.frames[0] ?? "");
 	expect(snapshot.cards.map((card: { id: string }) => card.id)).toEqual([
 		"card-question",
@@ -143,7 +180,7 @@ test("the first send runs the scripted turn; later attachments replay it", async
 test("an answer, a send, set and interrupt all validate", async () => {
 	const first = await connect();
 	const second = await connect();
-	await expect.poll(() => types(second.frames).includes("settings")).toBe(true);
+	await untilAttached(second);
 	first.ws.send(
 		JSON.stringify({
 			type: "question.answer",
@@ -190,7 +227,7 @@ test("an answer, a send, set and interrupt all validate", async () => {
 
 test("a test can set the context figures; every attachment and later ones get them", async () => {
 	const first = await connect();
-	await expect.poll(() => types(first.frames).includes("settings")).toBe(true);
+	await untilAttached(first);
 	expect(types(first.frames)).not.toContain("context");
 	const figures = {
 		usedTokens: 144000,
@@ -209,7 +246,7 @@ test("a test can set the context figures; every attachment and later ones get th
 	await expect.poll(() => types(first.frames).includes("context")).toBe(true);
 	expect(JSON.parse(first.frames.at(-1) ?? "")).toMatchObject(figures);
 	const late = await connect();
-	await expect.poll(() => types(late.frames).includes("settings")).toBe(true);
+	await expect.poll(() => types(late.frames)).toContain("context");
 	expect(
 		JSON.parse(late.frames.find((f) => JSON.parse(f).type === "context") ?? ""),
 	).toMatchObject(figures);
@@ -219,7 +256,7 @@ test("a test can set the context figures; every attachment and later ones get th
 
 test("the model list is sent before the settings, and a test can replace it for every attachment", async () => {
 	const first = await connect();
-	await expect.poll(() => types(first.frames).includes("settings")).toBe(true);
+	await untilAttached(first);
 	const listed = first.frames
 		.map((one) => JSON.parse(one))
 		.find((e) => e.type === "models");
@@ -266,7 +303,7 @@ for (const [optionId, decision] of [
 		await newChat(chatId);
 		const first = await connect(chatId);
 		const second = await connect(chatId);
-		await expect.poll(() => types(second.frames).includes("settings")).toBe(true);
+		await untilAttached(second);
 		send(first.ws, "start");
 		await expect.poll(() => types(first.frames).at(-1)).toBe("turn.finished");
 		first.ws.send(
@@ -281,7 +318,7 @@ for (const [optionId, decision] of [
 		expect(resolved).toMatchObject({ id: "card-permission", decision });
 
 		const late = await connect(chatId);
-		await expect.poll(() => types(late.frames).includes("settings")).toBe(true);
+		await untilAttached(late);
 		const lateTypes = types(late.frames);
 		expect(lateTypes.filter((one) => one === "card.resolved")).toHaveLength(1);
 		expect(lateTypes.indexOf("card.resolved")).toBeGreaterThan(
@@ -301,7 +338,7 @@ test("a question answer carries no decision, and /clear forgets them", async () 
 	const chatId = "550e8400-e29b-41d4-a716-446655440004";
 	await newChat(chatId);
 	const first = await connect(chatId);
-	await expect.poll(() => types(first.frames).includes("settings")).toBe(true);
+	await untilAttached(first);
 	send(first.ws, "start");
 	await expect.poll(() => types(first.frames).at(-1)).toBe("turn.finished");
 	first.ws.send(
@@ -332,7 +369,7 @@ test("a question answer carries no decision, and /clear forgets them", async () 
 		.poll(() => types(first.frames).filter((one) => one === "snapshot").length)
 		.toBe(2);
 	const late = await connect(chatId);
-	await expect.poll(() => types(late.frames).includes("settings")).toBe(true);
+	await untilAttached(late);
 	expect(types(late.frames)).not.toContain("card.resolved");
 	first.ws.close();
 	late.ws.close();
@@ -342,7 +379,7 @@ test("the permission card offers Allow once, Always allow and Deny, and an unkno
 	const chatId = "550e8400-e29b-41d4-a716-446655440005";
 	await newChat(chatId);
 	const first = await connect(chatId);
-	await expect.poll(() => types(first.frames).includes("settings")).toBe(true);
+	await untilAttached(first);
 	send(first.ws, "start");
 	await expect.poll(() => types(first.frames).at(-1)).toBe("turn.finished");
 	const permission = first.frames
@@ -402,7 +439,7 @@ function all_<T extends Event["type"]>(events: Event[], type: T): Of<T>[] {
 async function attached(id: string, codingAgent: "claude" | "codex") {
 	await newChat(id, codingAgent);
 	const chat = await connect(id);
-	await expect.poll(() => types(chat.frames).includes("settings")).toBe(true);
+	await untilAttached(chat);
 	return chat;
 }
 
@@ -450,10 +487,9 @@ test("a Claude chat sends its five modes, its skills, and its MCP servers before
 	const order = types(chat.frames);
 	expect(order.indexOf("commands")).toBeLessThan(order.indexOf("mcp"));
 	expect(order.indexOf("modes")).toBeLessThan(order.indexOf("settings"));
-	expect(first_(events, "settings")).toMatchObject({
-		agent: "claude",
-		mode: "default",
-	});
+	expect(first_(events, "settings")).toEqual(
+		expect.objectContaining({ agent: "claude", ...CHAT_START_SETTINGS }),
+	);
 	chat.ws.close();
 });
 
@@ -634,7 +670,7 @@ test("a Codex chat's first turn uses the Codex tool shapes and opens every kind 
 
 	// A later attachment sees all three cards open.
 	const late = await connect(id);
-	await expect.poll(() => types(late.frames).includes("settings")).toBe(true);
+	await untilAttached(late);
 	expect(first_(parsed(late.frames), "snapshot").cards.map((card) => card.id)).toEqual(
 		expect.arrayContaining([mcp.id, plan.id, question.id]),
 	);
@@ -721,7 +757,7 @@ test("a test can replace the MCP list for every attachment", async () => {
 		.toBe(2);
 	expect(JSON.parse(chat.frames.at(-1) ?? "").servers).toEqual(servers);
 	const late = await connect(id);
-	await expect.poll(() => types(late.frames).includes("settings")).toBe(true);
+	await untilAttached(late);
 	expect(first_(parsed(late.frames), "mcp").servers).toEqual(servers);
 	late.ws.close();
 	chat.ws.close();
@@ -731,7 +767,7 @@ test("a test sets the sign-in state; attaches carry it and Check again finds wha
 	const id = "550e8400-e29b-41d4-a716-4466554400f1";
 	await newChat(id, "codex");
 	const before = await connect(id);
-	await expect.poll(() => types(before.frames).includes("settings")).toBe(true);
+	await untilAttached(before);
 	expect(types(before.frames)).not.toContain("signIn");
 	const response = await fetch(
 		`http://127.0.0.1:${agent.port}/__test/chats/${id}/sign-in`,
@@ -745,7 +781,7 @@ test("a test sets the sign-in state; attaches carry it and Check again finds wha
 	await expect.poll(() => types(before.frames).includes("signIn")).toBe(true);
 	before.ws.close();
 	const late = await connect(id);
-	await expect.poll(() => types(late.frames).includes("settings")).toBe(true);
+	await expect.poll(() => types(late.frames)).toContain("signIn");
 	const states = () =>
 		late.frames
 			.map((one) => JSON.parse(one))
@@ -757,128 +793,120 @@ test("a test sets the sign-in state; attaches carry it and Check again finds wha
 	late.ws.close();
 });
 
-/** The side frames a socket has received, parsed, in order. */
-const sideEvents = (frames: string[]) =>
-	frames
-		.map((one) => JSON.parse(one))
-		.filter((frame) => frame.type === "side")
-		.map((frame) => frame.event);
+describe("growth counts, as the host's chat core keeps them (SPEC.md section 10.8)", () => {
+	const post = (id: string, body: object) =>
+		fetch(`http://127.0.0.1:${agent.port}/__test/chats/${id}/context`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify(body),
+		});
+	const contexts = (frames: string[]) =>
+		frames.map((one) => JSON.parse(one)).filter((one) => one.type === "context");
+	const growthOf = (frames: string[]) => contexts(frames).at(-1)?.growth;
+	const figures = (usedTokens: number) => ({
+		usedTokens,
+		windowTokens: 200000,
+		cache: null,
+	});
+	const none = {
+		startTokens: 0,
+		messages: 0,
+		requests: 0,
+		firstMessageTokens: 0,
+		firstMessageRequests: 0,
+		doneMessages: 0,
+		doneTokens: 0,
+		doneRequests: 0,
+	};
 
-const configureSide = (id: string, body: object) =>
-	fetch(`http://127.0.0.1:${agent.port}/__test/chats/${id}/side`, {
-		method: "POST",
-		headers: { "content-type": "application/json" },
-		body: JSON.stringify(body),
+	test("messages and requests rise, a turn's end keeps the warm-up and the finished counts, and a later attach gets them", async () => {
+		const id = "550e8400-e29b-41d4-a716-4466554400c1";
+		await newChat(id);
+		const client = await connect(id);
+		await untilAttached(client);
+		await post(id, figures(0));
+		await post(id, figures(300));
+		await expect
+			.poll(() => growthOf(client.frames))
+			.toEqual({ ...none, startTokens: 300, requests: 1 });
+		send(client.ws, "hi");
+		// The host re-sends its figures once the finished turn is counted.
+		await expect.poll(() => contexts(client.frames)).toHaveLength(3);
+		expect(growthOf(client.frames)).toEqual({
+			...none,
+			startTokens: 300,
+			messages: 1,
+			requests: 1,
+			firstMessageTokens: 300,
+			firstMessageRequests: 1,
+			doneMessages: 1,
+			doneTokens: 300,
+			doneRequests: 1,
+		});
+		await post(id, figures(900));
+		send(client.ws, "more");
+		await expect.poll(() => contexts(client.frames)).toHaveLength(5);
+		const done = {
+			startTokens: 300,
+			messages: 2,
+			requests: 2,
+			firstMessageTokens: 300,
+			firstMessageRequests: 1,
+			doneMessages: 2,
+			doneTokens: 900,
+			doneRequests: 2,
+		};
+		expect(growthOf(client.frames)).toEqual(done);
+		const late = await connect(id);
+		await expect.poll(() => types(late.frames)).toContain("context");
+		expect(growthOf(late.frames)).toEqual(done);
+		late.ws.close();
+		client.ws.close();
 	});
 
-test("btw is listed only when a test offers it, and a host that does not offer it ignores side frames (SPEC.md §10.2)", async () => {
-	const id = "550e8400-e29b-41d4-a716-4466554400f2";
-	await newChat(id);
-	const first = await connect(id);
-	await expect.poll(() => types(first.frames).includes("settings")).toBe(true);
-	const names = () =>
-		JSON.parse(
-			first.frames.filter((f) => JSON.parse(f).type === "commands").at(-1) ?? "",
-		).commands.map((c: { name: string }) => c.name);
-	expect(names()).not.toContain("btw");
-	first.ws.send(JSON.stringify({ type: "side.ask", text: "ignored?" }));
-	await configureSide(id, { offered: true });
-	await expect.poll(() => names()).toContain("btw");
-	expect(sideEvents(first.frames)).toEqual([]);
-	await configureSide(id, { offered: false });
-	await expect.poll(() => names()).not.toContain("btw");
-	first.ws.close();
-});
-
-test("a side question is numbered from a snapshot at seq 0, answered after the delay, stopped, replayed and ended", async () => {
-	const id = "550e8400-e29b-41d4-a716-4466554400f3";
-	await newChat(id);
-	await configureSide(id, { offered: true, delayMs: 60_000 });
-	const first = await connect(id);
-	await expect.poll(() => types(first.frames).includes("settings")).toBe(true);
-	first.ws.send(JSON.stringify({ type: "side.ask", text: "why?" }));
-	await expect.poll(() => sideEvents(first.frames).length).toBe(3);
-	expect(sideEvents(first.frames).map((e) => [e.type, e.seq])).toEqual([
-		["snapshot", 0],
-		["turn.started", 1],
-		["message", 2],
-	]);
-	// As the host does, the first ask's snapshot comes before its turn starts.
-	expect(sideEvents(first.frames)[0].turnRunning).toBe(false);
-	// One at a time: a second question while one runs is refused in the side conversation.
-	first.ws.send(JSON.stringify({ type: "side.ask", text: "again?" }));
-	await expect.poll(() => sideEvents(first.frames).length).toBe(4);
-	expect(sideEvents(first.frames)[3]).toMatchObject({
-		type: "message",
-		seq: 3,
-		role: "assistant",
-		markdown: "Wait for the side answer before asking another side question.",
+	test("/clear starts the counts again, and a drop of more than half restarts them from the figure after it", async () => {
+		const id = "550e8400-e29b-41d4-a716-4466554400c2";
+		await newChat(id);
+		const client = await connect(id);
+		await untilAttached(client);
+		await post(id, figures(300));
+		await post(id, figures(1000));
+		await post(id, figures(600));
+		await expect
+			.poll(() => growthOf(client.frames))
+			.toMatchObject({ startTokens: 300, requests: 3 });
+		await post(id, figures(250));
+		await expect
+			.poll(() => growthOf(client.frames))
+			.toEqual({ ...none, startTokens: 250 });
+		send(client.ws, "/clear");
+		await expect.poll(() => types(client.frames).at(-1)).toBe("settings");
+		await post(id, figures(400));
+		await expect
+			.poll(() => growthOf(client.frames))
+			.toEqual({ ...none, startTokens: 400, requests: 1 });
+		client.ws.close();
 	});
-	// An attach replays the conversation: a snapshot, then every event.
-	const late = await connect(id);
-	await expect.poll(() => types(late.frames).includes("settings")).toBe(true);
-	expect(sideEvents(late.frames).map((e) => [e.type, e.seq])).toEqual([
-		["snapshot", 0],
-		["turn.started", 1],
-		["message", 2],
-		["message", 3],
-	]);
-	expect(sideEvents(late.frames)[0].turnRunning).toBe(true);
-	first.ws.send(JSON.stringify({ type: "side.stop" }));
-	await expect.poll(() => sideEvents(first.frames).at(-1)?.type).toBe("turn.finished");
-	expect(sideEvents(first.frames).at(-1).status).toBe("interrupted");
-	expect(sideEvents(first.frames)).toHaveLength(5);
-	// End ends it with an empty snapshot at seq 0 marked ended, and a later attach replays nothing.
-	first.ws.send(JSON.stringify({ type: "side.end" }));
-	await expect.poll(() => sideEvents(first.frames).at(-1)?.type).toBe("snapshot");
-	expect(sideEvents(first.frames).at(-1)).toMatchObject({ seq: 0, turnRunning: false });
-	const sides = first.frames
-		.map((one) => JSON.parse(one))
-		.filter((f) => f.type === "side");
-	expect(sides.at(-1).ended).toBe(true);
-	expect(sides.slice(0, -1).some((f) => "ended" in f)).toBe(false);
-	const after = await connect(id);
-	await expect.poll(() => types(after.frames).includes("settings")).toBe(true);
-	expect(sideEvents(after.frames)).toEqual([]);
-	// The next conversation starts over at seq 0.
-	await configureSide(id, { delayMs: 0 });
-	first.ws.send(JSON.stringify({ type: "side.ask", text: "next?" }));
-	await expect
-		.poll(
-			() => sideEvents(first.frames).filter((e) => e.type === "turn.finished").length,
-		)
-		.toBe(2);
-	const answer = sideEvents(first.frames)
-		.filter((e) => e.type === "message" && e.role === "assistant")
-		.at(-1);
-	expect(answer.markdown).toBe("Side answer to: next?");
-	for (const one of [first, late, after]) one.ws.close();
-});
 
-test("a side question the agent cannot answer is refused as an assistant message outside any turn", async () => {
-	const id = "550e8400-e29b-41d4-a716-4466554400f4";
-	await newChat(id);
-	await configureSide(id, { offered: true, answers: false });
-	const first = await connect(id);
-	await expect.poll(() => types(first.frames).includes("settings")).toBe(true);
-	first.ws.send(JSON.stringify({ type: "side.ask", text: "why?" }));
-	await expect.poll(() => sideEvents(first.frames).length).toBe(2);
-	expect(sideEvents(first.frames)).toMatchObject([
-		{ type: "snapshot", seq: 0, turnRunning: false },
-		{
-			type: "message",
-			seq: 1,
-			role: "assistant",
-			markdown: "This chat cannot take side questions.",
-		},
-	]);
-	// The main conversation gains nothing.
-	expect(types(first.frames)).not.toContain("error");
-	await configureSide(id, { answers: true });
-	first.ws.send(JSON.stringify({ type: "side.ask", text: "x".repeat(4001) }));
-	await expect.poll(() => sideEvents(first.frames).length).toBe(3);
-	expect(sideEvents(first.frames)[2].markdown).toBe(
-		"A side question can be at most 4000 characters.",
-	);
-	first.ws.close();
+	test("counts a test sends replace the fake's own, and later figures count on from them", async () => {
+		const id = "550e8400-e29b-41d4-a716-4466554400c3";
+		await newChat(id);
+		const client = await connect(id);
+		await untilAttached(client);
+		await post(id, {
+			...figures(70000),
+			growth: { startTokens: 30000, messages: 2, requests: 4 },
+		});
+		await expect
+			.poll(() => growthOf(client.frames))
+			.toEqual({
+				...none,
+				startTokens: 30000,
+				messages: 2,
+				requests: 4,
+			});
+		await post(id, figures(80000));
+		await expect.poll(() => growthOf(client.frames)).toMatchObject({ requests: 5 });
+		client.ws.close();
+	});
 });

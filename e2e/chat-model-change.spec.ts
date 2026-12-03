@@ -8,7 +8,7 @@ import { FAKE_AGENT_URL } from "./ports";
  * §10.2): the new model reads the whole conversation again at the cache-write
  * price. Change model goes ahead, Start fresh chat with handoff asks for a
  * handoff note, and Cancel leaves the picker on the old model. The fake
- * agent's chats start with one earlier turn.
+ * agent's chats start with one earlier turn, on Opus.
  */
 
 const WARNING =
@@ -58,7 +58,7 @@ for (const colorScheme of ["dark", "light"] as const) {
 	}) => {
 		await page.emulateMedia({ colorScheme });
 		const { id, view } = await open(page, context);
-		await pick(page, view, "composer-model", "Opus");
+		await pick(page, view, "composer-model", "Sonnet");
 
 		const ask = dialog(page);
 		await expect(ask).toBeVisible();
@@ -73,7 +73,7 @@ for (const colorScheme of ["dark", "light"] as const) {
 
 		await ask.getByRole("button", { name: "Cancel" }).click();
 		await expect(ask).toHaveCount(0);
-		await expect(view.getByTestId("composer-model")).toHaveText("Model Sonnet");
+		await expect(view.getByTestId("composer-model")).toHaveText("Model Opus");
 		expect(await receivedFrames(id, "set")).toEqual([]);
 	});
 }
@@ -83,7 +83,7 @@ test("Tab goes from Cancel to Change model, and Shift+Tab reaches the handoff fi
 	context,
 }) => {
 	const { view } = await open(page, context);
-	await pick(page, view, "composer-model", "Opus");
+	await pick(page, view, "composer-model", "Sonnet");
 	const ask = dialog(page);
 	const handoff = ask.getByRole("button", { name: "Start fresh chat with handoff" });
 	const cancel = ask.getByRole("button", { name: "Cancel" });
@@ -116,14 +116,14 @@ test("Escape cancels and focus returns to the Model picker", async ({
 	context,
 }) => {
 	const { id, view } = await open(page, context);
-	await pick(page, view, "composer-model", "Opus");
+	await pick(page, view, "composer-model", "Sonnet");
 	await expect(dialog(page)).toBeVisible();
 	// Focus moves into the dialog and stays there.
 	await expect(dialog(page).locator(":focus")).toHaveCount(1);
 	await page.keyboard.press("Escape");
 	await expect(dialog(page)).toHaveCount(0);
 	await expect(view.getByTestId("composer-model")).toBeFocused();
-	await expect(view.getByTestId("composer-model")).toHaveText("Model Sonnet");
+	await expect(view.getByTestId("composer-model")).toHaveText("Model Opus");
 	expect(await receivedFrames(id, "set")).toEqual([]);
 });
 
@@ -132,20 +132,17 @@ test("Change model sends the change and the picker shows the new model", async (
 	context,
 }) => {
 	const { id, view } = await open(page, context);
-	await pick(page, view, "composer-model", "Opus");
+	await pick(page, view, "composer-model", "Sonnet");
 	await dialog(page).getByRole("button", { name: "Change model" }).click();
 	await expect(dialog(page)).toHaveCount(0);
-	await expect(view.getByTestId("composer-model")).toHaveText("Model Opus");
+	await expect(view.getByTestId("composer-model")).toHaveText("Model Sonnet");
 	await expect
 		.poll(async () => receivedFrames(id, "set"))
-		.toEqual([{ type: "set", model: "opus" }]);
+		.toEqual([{ type: "set", model: "sonnet" }]);
 });
 
 test("a version change asks too", async ({ page, context }) => {
 	const { id, view } = await open(page, context);
-	await pick(page, view, "composer-model", "Opus");
-	await dialog(page).getByRole("button", { name: "Change model" }).click();
-	await expect(view.getByTestId("composer-model")).toHaveText("Model Opus");
 	await pick(page, view, "composer-version", "4.8");
 	await expect(dialog(page)).toBeVisible();
 	await dialog(page).getByRole("button", { name: "Change model" }).click();
@@ -154,10 +151,7 @@ test("a version change asks too", async ({ page, context }) => {
 	await expect(view.getByTestId("composer-version")).toBeFocused();
 	await expect
 		.poll(async () => receivedFrames(id, "set"))
-		.toEqual([
-			{ type: "set", model: "opus" },
-			{ type: "set", model: "claude-opus-4-8" },
-		]);
+		.toEqual([{ type: "set", model: "claude-opus-4-8" }]);
 });
 
 test("Start fresh chat with handoff asks for the note and changes no model", async ({
@@ -165,7 +159,7 @@ test("Start fresh chat with handoff asks for the note and changes no model", asy
 	context,
 }) => {
 	const { id, view } = await open(page, context);
-	await pick(page, view, "composer-model", "Opus");
+	await pick(page, view, "composer-model", "Sonnet");
 	await dialog(page)
 		.getByRole("button", { name: "Start fresh chat with handoff" })
 		.click();
@@ -173,7 +167,7 @@ test("Start fresh chat with handoff asks for the note and changes no model", asy
 	await expect(
 		view.getByRole("region", { name: "Review the handoff note" }),
 	).toBeVisible();
-	await expect(view.getByTestId("composer-model")).toHaveText("Model Sonnet");
+	await expect(view.getByTestId("composer-model")).toHaveText("Model Opus");
 	expect(await receivedFrames(id, "set")).toEqual([]);
 });
 
@@ -213,10 +207,10 @@ test("an empty chat changes model with no question", async ({ page, context }) =
 	await box.fill("/clear");
 	await box.press("Enter");
 	await expect(view.getByText("Earlier answer")).toHaveCount(0);
-	await pick(page, view, "composer-model", "Opus");
-	await expect(view.getByTestId("composer-model")).toHaveText("Model Opus");
+	await pick(page, view, "composer-model", "Sonnet");
+	await expect(view.getByTestId("composer-model")).toHaveText("Model Sonnet");
 	await expect(dialog(page)).toHaveCount(0);
 	await expect
 		.poll(async () => receivedFrames(id, "set"))
-		.toEqual([{ type: "set", model: "opus" }]);
+		.toEqual([{ type: "set", model: "sonnet" }]);
 });

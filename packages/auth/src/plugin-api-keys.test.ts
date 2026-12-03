@@ -11,7 +11,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vit
 import { createApiKey, expireApiKeys, revokeApiKeys } from "./api-keys.js";
 import { type ApiKeyHooks, authPlugin } from "./plugin.js";
 import { createSession, upsertUser } from "./sessions.js";
-import { type AuthOptions, SESSION_COOKIE } from "./types.js";
+import { type AuthOptions, type Role, SESSION_COOKIE } from "./types.js";
 
 /** Key sign-in in the auth plugin (SPEC.md sections 24.8, 24.11 and 24.13). */
 
@@ -98,7 +98,7 @@ describe.skipIf(!hasTestDb())("API keys in the auth plugin", () => {
 		unknownKey.mockReset().mockResolvedValue(true);
 	});
 
-	async function keyFor(role = "instructor", scope: "read" | "write" = "read") {
+	async function keyFor(role: Role = "instructor", scope: "read" | "write" = "read") {
 		const userId = await insertTestUser(t.db, { role });
 		const made = await createApiKey(t.db, userId, { name: "k", scope, periodDays: 30 });
 		if (!made.ok) throw new Error(made.reason);

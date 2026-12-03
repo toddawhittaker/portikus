@@ -18,6 +18,7 @@ import {
 	RECOVERY_ASIDE_PREFIX,
 } from "@portikus/contracts";
 import { AgentFailure, isNoSpace } from "./errors.js";
+import { safeArchiveName } from "./inside.js";
 import { projectsDir, resolveProject } from "./projects.js";
 import { readArchive, writeArchive } from "./recovery-archive.js";
 import { loadRecoveryMatcher, type RecoveryMatcher } from "./workspace-ignore.js";
@@ -225,8 +226,11 @@ export async function restoreRecoveryPoint(
 			"the recovery point does not match its record",
 		);
 	}
-	for (const name of listed.stdout.toString("utf8").split("\n")) {
-		if (name !== "" && !safeMemberName(name)) {
+	const names = listed.stdout.toString("utf8").split("\n");
+	// tar ends each name with a newline, so the last piece of the split is blank.
+	if (names.at(-1) === "") names.pop();
+	for (const name of names) {
+		if (!safeArchiveName(name)) {
 			throw new AgentFailure(
 				"RECOVERY_POINT_INVALID",
 				"the recovery point holds an unsafe path",
@@ -378,11 +382,6 @@ export async function removeRestoreLeftovers(homeDir: string): Promise<number> {
 		removed += 1;
 	}
 	return removed;
-}
-
-/** A member name that stays inside the extraction directory. */
-export function safeMemberName(name: string): boolean {
-	return !name.startsWith("/") && !name.split("/").includes("..");
 }
 
 export function assertId(id: string): void {

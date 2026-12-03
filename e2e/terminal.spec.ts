@@ -636,14 +636,15 @@ test("a file reference in the output opens the file route", async ({
 	await clickTerminalText(page, "src/auth.ts:73");
 
 	// The files route hands over to the project screen, which opens the tab
-	// (SPEC.md §14.9).
+	// (SPEC.md §14.9). The file then leaves the address, so a reload does not
+	// reopen a tab closed since.
 	const [fileProject] = await projectIds(student.workspaceId);
-	await expect(page).toHaveURL(
-		`/workspaces/${student.workspaceId}/projects/${fileProject}?open=src%2Fauth.ts&line=73`,
-	);
 	await expect(page.getByTestId("file-pane-src/auth.ts")).toBeVisible({
 		timeout: 30_000,
 	});
+	await expect(page).toHaveURL(
+		`/workspaces/${student.workspaceId}/projects/${fileProject}`,
+	);
 });
 
 test("a localhost URL in the output opens the preview route", async ({

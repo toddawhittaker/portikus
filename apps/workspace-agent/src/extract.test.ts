@@ -31,8 +31,8 @@ import {
 	extractZip,
 	folderNameFor,
 	readZipEntries,
-	safeEntryName,
 } from "./extract.js";
+import { safeArchiveName } from "./inside.js";
 import { buildServer } from "./server.js";
 
 // A small cap, so a zip that unpacks past it (plus the agent's margin)
@@ -382,11 +382,11 @@ describe("the walk after extraction", () => {
 });
 
 describe("the pure checks", () => {
-	test("safeEntryName", () => {
-		expect(safeEntryName("src/app.js")).toBe(true);
-		expect(safeEntryName("a..b/c")).toBe(true);
-		for (const name of ["", "/etc/passwd", "../x", "a/../../x", "C:/x", "a\0b"]) {
-			expect(safeEntryName(name)).toBe(false);
+	test("safeArchiveName is the shared rule", () => {
+		expect(safeArchiveName("src/app.js")).toBe(true);
+		expect(safeArchiveName("a..b/c")).toBe(true);
+		for (const name of ["", "/etc/passwd", "../x", "a/../../x", "a\0b"]) {
+			expect(safeArchiveName(name)).toBe(false);
 		}
 	});
 

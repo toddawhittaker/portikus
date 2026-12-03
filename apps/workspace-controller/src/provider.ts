@@ -39,6 +39,7 @@ import {
 	volumePath,
 } from "./host.js";
 import { type IncusClient, IncusError } from "./incus.js";
+import { ImageAlias, Instance, InstanceList } from "./incus-shapes.js";
 import { type StartOptions, startInstance } from "./instance-start.js";
 import {
 	instanceProcesses,
@@ -59,7 +60,6 @@ import {
 	dockerDevice,
 	enc,
 	homeDevice,
-	type InstanceConfig,
 	instanceStatus,
 	type ProviderHost,
 	recoveryDevice,
@@ -245,10 +245,8 @@ export class IncusWorkspaceProvider implements WorkspaceProvider {
 		const quota = { homeGiB: sizes.homeGiB, dockerGiB: sizes.dockerGiB };
 
 		try {
-			await this.host.client.request(
-				"POST",
-				"/1.0/instances",
-				{
+			await this.host.client.request("POST", "/1.0/instances", {
+				body: {
 					name,
 					source: { type: "image", alias: this.host.imageAlias },
 					profiles: [this.host.profile],
@@ -259,8 +257,8 @@ export class IncusWorkspaceProvider implements WorkspaceProvider {
 					},
 				},
 				signal,
-				INSTANCE_CREATE_WAIT_SECONDS,
-			);
+				waitSeconds: INSTANCE_CREATE_WAIT_SECONDS,
+			});
 		} catch (err) {
 			if (err instanceof IncusError && err.code === "ALREADY_EXISTS") {
 				return { created: false, imageFingerprint, quota };
@@ -273,12 +271,7 @@ export class IncusWorkspaceProvider implements WorkspaceProvider {
 
 	private async instanceExists(name: string, signal?: AbortSignal): Promise<boolean> {
 		try {
-			await this.host.client.request(
-				"GET",
-				`/1.0/instances/${enc(name)}`,
-				undefined,
-				signal,
-			);
+			await this.host.client.request("GET", `/1.0/instances/${enc(name)}`, { signal });
 			return true;
 		} catch (err) {
 			if (err instanceof IncusError && err.code === "NOT_FOUND") return false;
@@ -288,12 +281,11 @@ export class IncusWorkspaceProvider implements WorkspaceProvider {
 
 	private async imageFingerprint(signal?: AbortSignal): Promise<string> {
 		try {
-			const alias = (await this.host.client.request(
-				"GET",
+			const alias = await this.host.client.get(
 				`/1.0/images/aliases/${enc(this.host.imageAlias)}`,
-				undefined,
+				ImageAlias,
 				signal,
-			)) as { target: string };
+			);
 			return alias.target;
 		} catch (err) {
 			if (err instanceof IncusError && err.code === "NOT_FOUND") {
@@ -340,32 +332,28 @@ export class IncusWorkspaceProvider implements WorkspaceProvider {
 		caller?.throwIfAborted();
 		const ownLimit = (opts.timeoutSeconds + 5) * 1000;
 		try {
-			await this.host.client.request(
-				"PUT",
-				`/1.0/instances/${enc(name)}/state`,
-				{
+			await this.host.client.request("PUT", `/1.0/instances/${enc(name)}/state`, {
+				body: {
 					action: "stop",
 					timeout: opts.timeoutSeconds,
 					force: false,
 				},
-				AbortSignal.timeout(ownLimit),
-				opts.timeoutSeconds,
-			);
+				signal: AbortSignal.timeout(ownLimit),
+				waitSeconds: opts.timeoutSeconds,
+			});
 			this.logIfCallerLeft(name, caller);
 			return { forced: false };
 		} catch {
 			try {
-				await this.host.client.request(
-					"PUT",
-					`/1.0/instances/${enc(name)}/state`,
-					{
+				await this.host.client.request("PUT", `/1.0/instances/${enc(name)}/state`, {
+					body: {
 						action: "stop",
 						timeout: opts.timeoutSeconds,
 						force: true,
 					},
-					AbortSignal.timeout(ownLimit),
-					opts.timeoutSeconds,
-				);
+					signal: AbortSignal.timeout(ownLimit),
+					waitSeconds: opts.timeoutSeconds,
+				});
 			} catch (err) {
 				// The instance may already be stopping (Incus then fails with
 				// "Invalid PID -1"), so trust the state, not the error.
@@ -406,27 +394,11 @@ export class IncusWorkspaceProvider implements WorkspaceProvider {
 	}
 
 	async list(signal?: AbortSignal): Promise<InstanceStatus[]> {
-		const instances = (await this.host.client.request(
-			"GET",
+		const instances = await this.host.client.get(
 			"/1.0/instances?recursion=2",
-			undefined,
+			InstanceList,
 			signal,
-		)) as Array<{
-			name: string;
-			status: string;
-			state?: {
-				network?: Record<
-					string,
-					{
-						addresses?: Array<{
-							family: string;
-							address: string;
-							scope: string;
-						}>;
-					}
-				>;
-			};
-		}>;
+		);
 
 		return instances.map((inst) => {
 			let status: "Running" | "Stopped" | "Other";
@@ -471,8 +443,11 @@ export class IncusWorkspaceProvider implements WorkspaceProvider {
 		validateName(name);
 		const path = `/1.0/instances/${enc(name)}`;
 		const dockerVolume = `${name}-docker`;
-		const { metadata, etag } = await this.host.client.getWithEtag(path, signal);
-		const inst = metadata as InstanceConfig;
+		const { metadata: inst, etag } = await this.host.client.getWithEtag(
+			path,
+			Instance,
+			signal,
+		);
 		assertStopped(name, inst.status);
 
 		// The PUT below writes back what was read; if home is not in it, what
@@ -507,8 +482,7 @@ export class IncusWorkspaceProvider implements WorkspaceProvider {
 			await this.host.client.request(
 				"DELETE",
 				volumePath(this.host.pool, dockerVolume),
-				undefined,
-				signal,
+				{ signal },
 			);
 		} catch (err) {
 			if (!(err instanceof IncusError && err.code === "NOT_FOUND")) {
@@ -518,12 +492,10 @@ export class IncusWorkspaceProvider implements WorkspaceProvider {
 
 		await ensureDockerVolume(this.host, name, opts.dockerGiB, signal);
 
-		await this.host.client.request(
-			"PATCH",
-			path,
-			{ devices: { docker: dockerDevice(this.host, name) } },
+		await this.host.client.request("PATCH", path, {
+			body: { devices: { docker: dockerDevice(this.host, name) } },
 			signal,
-		);
+		});
 		this.host.log.info({ instance: name }, "docker volume replaced");
 	}
 
@@ -538,12 +510,11 @@ export class IncusWorkspaceProvider implements WorkspaceProvider {
 		signal?: AbortSignal,
 	): Promise<RebuildInstanceResponse> {
 		validateName(name);
-		const inst = (await this.host.client.request(
-			"GET",
+		const inst = await this.host.client.get(
 			`/1.0/instances/${enc(name)}`,
-			undefined,
+			Instance,
 			signal,
-		)) as InstanceConfig;
+		);
 		assertStopped(name, inst.status);
 
 		const imageFingerprint = await this.imageFingerprint(signal);
@@ -552,13 +523,11 @@ export class IncusWorkspaceProvider implements WorkspaceProvider {
 			await this.resetDocker(name, { dockerGiB: opts.dockerGiB }, signal);
 		}
 
-		await this.host.client.request(
-			"POST",
-			`/1.0/instances/${enc(name)}/rebuild`,
-			{ source: { type: "image", alias: this.host.imageAlias } },
+		await this.host.client.request("POST", `/1.0/instances/${enc(name)}/rebuild`, {
+			body: { source: { type: "image", alias: this.host.imageAlias } },
 			signal,
-			REBUILD_TIMEOUT_SECONDS,
-		);
+			waitSeconds: REBUILD_TIMEOUT_SECONDS,
+		});
 		this.host.log.info({ instance: name, imageFingerprint }, "instance rebuilt");
 
 		return { imageFingerprint };
@@ -666,10 +635,10 @@ export class IncusWorkspaceProvider implements WorkspaceProvider {
 	 * both read on the host.
 	 */
 	async runningAgents(): Promise<RunningAgent[]> {
-		const instances = (await this.host.client.request(
-			"GET",
+		const instances = await this.host.client.get(
 			"/1.0/instances?recursion=1",
-		)) as Array<{ name: string; status: string; config?: Record<string, string> }>;
+			InstanceList,
+		);
 		const agents: RunningAgent[] = [];
 		for (const inst of instances) {
 			if (inst.status !== "Running") continue;

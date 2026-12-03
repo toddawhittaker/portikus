@@ -1,20 +1,18 @@
-import {
-	type EgressEntryKind,
-	type EgressMode,
-	EgressPresetId,
-	expandEgressPolicy,
-} from "@portikus/contracts";
+import { EgressPresetId, expandEgressPolicy } from "@portikus/contracts";
 import { type Database, recordAudit } from "@portikus/db";
 import { errorMessage, type Logger } from "@portikus/observability";
 import type { Kysely } from "kysely";
 import { type ControllerClient, controllerErrorCode } from "./controller-client.js";
 import { startLoop } from "./loop.js";
+import { createRetryGate } from "./retry-gate.js";
 
 /** How often the worker looks for a policy an administrator changed. */
 const EGRESS_SYNC_SECONDS = 2;
 
 /** How long a failed apply rests before the worker tries it again. */
 export const EGRESS_RETRY_SECONDS = 30;
+
+const GATE_KEY = "egress";
 
 export interface EgressSyncOptions {
 	db: Kysely<Database>;
@@ -35,7 +33,8 @@ export interface EgressSyncOptions {
 export function createEgressSync(options: EgressSyncOptions): () => Promise<void> {
 	const { db, controller, logger } = options;
 	const now = options.now ?? (() => new Date());
-	let failed: { version: number; at: number } | null = null;
+	// One policy for the whole site, so one key.
+	const gate = createRetryGate<number>({ now, restSeconds: EGRESS_RETRY_SECONDS });
 
 	return async function tick(): Promise<void> {
 		try {
@@ -52,12 +51,7 @@ export function createEgressSync(options: EgressSyncOptions): () => Promise<void
 				.executeTakeFirst();
 			if (!s || s.egress_version <= (s.egress_applied_version ?? 0)) return;
 			const version = s.egress_version;
-			if (
-				failed?.version === version &&
-				now().getTime() - failed.at < EGRESS_RETRY_SECONDS * 1000
-			) {
-				return;
-			}
+			if (gate.isResting(GATE_KEY, version)) return;
 
 			const entries = await db
 				.selectFrom("egress_entries")
@@ -68,12 +62,12 @@ export function createEgressSync(options: EgressSyncOptions): () => Promise<void
 				.select(["value", "label"])
 				.execute();
 			const expanded = expandEgressPolicy({
-				mode: s.egress_mode as EgressMode,
+				mode: s.egress_mode,
 				presets: s.egress_presets.filter(
 					(p): p is EgressPresetId => EgressPresetId.safeParse(p).success,
 				),
 				ports: s.egress_ports,
-				entries: entries.map((e) => ({ ...e, kind: e.kind as EgressEntryKind })),
+				entries,
 				blockedSites,
 			});
 			await applyOne(version, expanded);
@@ -99,8 +93,7 @@ export function createEgressSync(options: EgressSyncOptions): () => Promise<void
 		} catch (e) {
 			const errorCode = controllerErrorCode(e);
 			const message = errorMessage(e);
-			const firstForVersion = failed?.version !== version;
-			failed = { version, at: now().getTime() };
+			const firstForVersion = gate.recordFailure(GATE_KEY, version);
 			logger.warn({ version, errorCode }, "egress apply failed");
 			await db
 				.updateTable("settings")
@@ -118,7 +111,7 @@ export function createEgressSync(options: EgressSyncOptions): () => Promise<void
 			}
 			return;
 		}
-		failed = null;
+		gate.clear(GATE_KEY);
 
 		// Never move the applied version backwards if a newer apply raced this one.
 		await db

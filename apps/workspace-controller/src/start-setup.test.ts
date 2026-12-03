@@ -25,7 +25,15 @@ function fakeClient(opts: { hostnameStatus?: number; lnStatus?: number } = {}) {
 	const writes: Array<{ path: string; status: string }> = [];
 	const client = {
 		project: "portikus",
-		async request(method: string, path: string, body?: unknown): Promise<unknown> {
+		async get(path: string): Promise<unknown> {
+			return client.request("GET", path);
+		},
+		async request(
+			method: string,
+			path: string,
+			opts?: { body?: unknown },
+		): Promise<unknown> {
+			const body = opts?.body;
 			if (method === "GET" && path.endsWith("/state")) {
 				return {
 					status: state.status,
@@ -222,10 +230,10 @@ describe("waitForAgent and the caller's signal", () => {
 // The start's own limit ending mid-wait is a TIMEOUT the worker answers with 504, not a 500.
 describe("waitForAddress and its signal", () => {
 	const neverRunning = {
-		async request(): Promise<unknown> {
+		async get(): Promise<unknown> {
 			return { status: "Starting" };
 		},
-	} as unknown as Pick<IncusClient, "request">;
+	} as unknown as Pick<IncusClient, "get">;
 
 	test("its own limit running out mid-sleep is a TIMEOUT", async () => {
 		const err = await waitForAddress(

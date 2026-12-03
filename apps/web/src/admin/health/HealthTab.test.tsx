@@ -5,7 +5,7 @@ import {
 	createRouter,
 	RouterProvider,
 } from "@tanstack/react-router";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { json, renderApp, renderWithQuery, stubFetch } from "../../test-utils.js";
@@ -88,7 +88,7 @@ function renderTab() {
 		history: createMemoryHistory({ initialEntries: ["/admin/health"] }),
 	});
 	// biome-ignore lint/suspicious/noExplicitAny: the test router is not the registered one
-	renderWithQuery(<RouterProvider router={router as any} />);
+	return renderWithQuery(<RouterProvider router={router as any} />);
 }
 
 test("sample ages read as plain words", () => {
@@ -358,6 +358,29 @@ test("a failed load is announced", async () => {
 	renderTab();
 
 	expect((await screen.findByRole("alert")).textContent).toBe("Administrators only.");
+});
+
+test("a refetch that fails keeps the report on screen and says so", async () => {
+	let failing = false;
+	stubFetch((url) => {
+		if (url.startsWith("/admin/health/series")) return json(200, SERIES);
+		return failing
+			? json(500, { code: "INTERNAL", message: "Bad gateway." })
+			: json(200, report());
+	});
+	const client = renderTab();
+	await screen.findByTestId("health-agents");
+	failing = true;
+	await act(() =>
+		client.invalidateQueries({ queryKey: ["admin", "health"], exact: true }),
+	);
+	expect((await screen.findByRole("alert")).textContent).toContain("Bad gateway.");
+	expect(screen.getByTestId("health-agents").textContent).toBe("1 of 2 running");
+	failing = false;
+	await act(() =>
+		client.invalidateQueries({ queryKey: ["admin", "health"], exact: true }),
+	);
+	await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
 });
 
 test("states follow the Workspaces tab's order with zero counts, then newer ones", () => {

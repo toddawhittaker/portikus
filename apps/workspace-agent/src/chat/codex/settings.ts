@@ -1,5 +1,6 @@
 import { ChatEffort, ChatModelInfo, MAX_CHAT_MODELS } from "@portikus/contracts";
 import type { ChatSettingsChange } from "../agent.js";
+import { effortForModel } from "../model-effort.js";
 import type { CodexInput } from "./input.js";
 import {
 	type CodexModeId,
@@ -50,10 +51,10 @@ export function changedSettings(
 	const next = { ...settings };
 	if (change.model !== undefined) {
 		next.model = change.model;
-		const info = models.find((row) => row.value === change.model);
-		if (info?.efforts && !info.efforts.includes(next.effort)) {
-			next.effort = info.defaultEffort ?? info.efforts[0] ?? next.effort;
-		}
+		next.effort = effortForModel(
+			next.effort,
+			models.find((row) => row.value === change.model),
+		);
 	}
 	if (change.effort !== undefined) {
 		const efforts = models.find((row) => row.value === next.model)?.efforts;

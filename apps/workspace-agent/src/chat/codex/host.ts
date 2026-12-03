@@ -163,7 +163,7 @@ export class CodexAgent implements ChatAgent {
 			mapperOf: (threadId) => this.mapperOf(threadId),
 			isSide: (threadId) => this.side.owns(threadId),
 			deliver: (message, steerable) => this.deliver(message, steerable),
-			send: (message) => this.send(message, []),
+			send: (message) => this.startOrQueue(message),
 			setMode: (mode) => {
 				this.settings.mode = mode;
 				this.broadcastSettings();
@@ -538,7 +538,7 @@ export class CodexAgent implements ChatAgent {
 		this.plan = null;
 		if (plan && status === "done") this.requests.askAboutPlan(plan);
 		for (const message of this.afterTurn.splice(0)) {
-			void this.send(message, []).catch(() => undefined);
+			void this.startOrQueue(message).catch(() => undefined);
 		}
 	}
 
@@ -567,7 +567,7 @@ export class CodexAgent implements ChatAgent {
 			}
 		}
 		if (this.turnRunning) this.afterTurn.push(message);
-		else await this.send(message, []).catch(() => undefined);
+		else await this.startOrQueue(message).catch(() => undefined);
 	}
 
 	async history(_turnRunning: boolean): ReturnType<ChatAgent["history"]> {
@@ -648,6 +648,18 @@ export class CodexAgent implements ChatAgent {
 		if (isShellCommand(text)) return this.runShell(shellCommandText(text), attachments);
 		const command = attachments.length === 0 ? slashCommand(text) : null;
 		if (command) return this.runCommand(command.name, command.rest, text);
+		return this.startOrQueue(text, attachments);
+	}
+
+	/**
+	 * Send text as the student's message, never as a `!` or `/` command: the
+	 * text is a deny reason or a plan answer, not something typed in the box.
+	 */
+	private async startOrQueue(
+		text: string,
+		attachments: ChatAttachment[] = [],
+	): Promise<void> {
+		if (this.shell.running) throw new Error("Wait for the shell command to finish.");
 		if (this.turnRunning) return this.steer(text, attachments);
 		while (this.sending) {
 			// An earlier send is still starting its turn; this one joins it.

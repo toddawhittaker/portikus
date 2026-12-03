@@ -8,11 +8,11 @@ import {
 } from "@portikus/contracts";
 import { VolumeInUseError, volumeExists, volumePath } from "./host.js";
 import { IncusError } from "./incus.js";
+import { Instance, StorageVolume, VolumeList } from "./incus-shapes.js";
 import {
 	assertStopped,
 	enc,
 	homeDevice,
-	type InstanceConfig,
 	type ProviderHost,
 	validateName,
 	writableFields,
@@ -22,12 +22,11 @@ export async function listKeptVolumes(
 	host: ProviderHost,
 	signal?: AbortSignal,
 ): Promise<KeptVolumesResponse> {
-	const volumes = (await host.client.request(
-		"GET",
+	const volumes = await host.client.get(
 		`/1.0/storage-pools/${enc(host.pool)}/volumes/custom?recursion=1`,
-		undefined,
+		VolumeList,
 		signal,
-	)) as Array<{ name: string; created_at?: string }>;
+	);
 	const result: KeptVolumesResponse = { snapshots: [], keptHomes: [] };
 	for (const volume of volumes) {
 		if (KeptHomeVolumeName.safeParse(volume.name).success) {
@@ -39,12 +38,11 @@ export async function listKeptVolumes(
 			continue;
 		}
 		if (!WorkspaceVolumeName.safeParse(volume.name).success) continue;
-		const snapshots = (await host.client.request(
-			"GET",
+		const snapshots = await host.client.get(
 			`${volumePath(host.pool, volume.name)}/snapshots?recursion=1`,
-			undefined,
+			VolumeList,
 			signal,
-		)) as Array<{ name: string; created_at?: string }>;
+		);
 		for (const snapshot of snapshots) {
 			// Incus may name a snapshot `<volume>/<snapshot>`.
 			const name = snapshot.name.slice(snapshot.name.lastIndexOf("/") + 1);
@@ -75,8 +73,7 @@ export async function deletePreChangeSnapshot(
 	await host.client.request(
 		"DELETE",
 		`${volumePath(host.pool, volume)}/snapshots/${enc(snapshot)}`,
-		undefined,
-		signal,
+		{ signal },
 	);
 	host.log.info({ volume, snapshot }, "snapshot deleted");
 }
@@ -89,18 +86,15 @@ export async function deleteKeptHome(
 	if (!KeptHomeVolumeName.safeParse(volume).success) {
 		throw new IncusError("BAD_REQUEST", "only kept homes can be deleted");
 	}
-	const info = (await host.client.request(
-		"GET",
+	const info = await host.client.get(
 		volumePath(host.pool, volume),
-		undefined,
+		StorageVolume,
 		signal,
-	)) as {
-		used_by?: string[];
-	};
+	);
 	if ((info.used_by ?? []).length > 0) {
 		throw new VolumeInUseError(volume);
 	}
-	await host.client.request("DELETE", volumePath(host.pool, volume), undefined, signal);
+	await host.client.request("DELETE", volumePath(host.pool, volume), { signal });
 	host.log.info({ volume }, "kept home deleted");
 }
 
@@ -118,8 +112,11 @@ export async function replaceHome(
 	const path = `/1.0/instances/${enc(name)}`;
 	const homeVolume = `${name}-home`;
 	const importVolume = `${name}-home-import`;
-	const { metadata, etag } = await host.client.getWithEtag(path, signal);
-	const inst = metadata as InstanceConfig;
+	const { metadata: inst, etag } = await host.client.getWithEtag(
+		path,
+		Instance,
+		signal,
+	);
 	assertStopped(name, inst.status);
 
 	const home = inst.devices?.home;
@@ -135,7 +132,7 @@ export async function replaceHome(
 	}
 
 	if (home) {
-		const { home: _removed, ...devices } = inst.devices;
+		const { home: _removed, ...devices } = inst.devices ?? {};
 		await host.client.putIfMatch(
 			path,
 			{ ...writableFields(inst), devices },
@@ -149,28 +146,22 @@ export async function replaceHome(
 		(await volumeExists(host.client, host.pool, homeVolume, signal))
 	) {
 		const keptName = `${name}-home-replaced-${Math.floor(Date.now() / 1000)}`;
-		await host.client.request(
-			"POST",
-			volumePath(host.pool, homeVolume),
-			{ name: keptName },
+		await host.client.request("POST", volumePath(host.pool, homeVolume), {
+			body: { name: keptName },
 			signal,
-		);
+		});
 	}
 	if (importExists) {
-		await host.client.request(
-			"POST",
-			volumePath(host.pool, importVolume),
-			{ name: homeVolume },
+		await host.client.request("POST", volumePath(host.pool, importVolume), {
+			body: { name: homeVolume },
 			signal,
-		);
+		});
 	}
 
-	await host.client.request(
-		"PATCH",
-		path,
-		{ devices: { home: homeDevice(host, name) } },
+	await host.client.request("PATCH", path, {
+		body: { devices: { home: homeDevice(host, name) } },
 		signal,
-	);
+	});
 
 	const kept = await newestKeptHome(host, name, signal);
 	if (!kept) {
@@ -185,12 +176,11 @@ async function newestKeptHome(
 	name: string,
 	signal?: AbortSignal,
 ): Promise<string | null> {
-	const volumes = (await host.client.request(
-		"GET",
+	const volumes = await host.client.get(
 		`/1.0/storage-pools/${enc(host.pool)}/volumes/custom?recursion=1`,
-		undefined,
+		VolumeList,
 		signal,
-	)) as Array<{ name: string }>;
+	);
 	const prefix = `${name}-home-replaced-`;
 	let newest: { name: string; at: number } | null = null;
 	for (const { name: volume } of volumes) {

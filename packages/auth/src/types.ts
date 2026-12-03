@@ -1,5 +1,18 @@
-/** Platform roles (SPEC.md section 5.2). */
-export type Role = "student" | "instructor" | "administrator";
+import type { Role } from "@portikus/contracts";
+
+export type { Role };
+
+/** The roles that count as staff (SPEC.md section 5.2). */
+export const STAFF_ROLES = [
+	"administrator",
+	"instructor",
+] as const satisfies readonly Role[];
+export type StaffRole = (typeof STAFF_ROLES)[number];
+
+/** Whether this role is an administrator or an instructor. */
+export function isStaff(role: Role | undefined): role is StaffRole {
+	return role === "administrator" || role === "instructor";
+}
 
 export interface AuthUser {
 	id: string;

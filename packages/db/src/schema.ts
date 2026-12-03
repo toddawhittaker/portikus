@@ -1,7 +1,17 @@
 import type {
+	ApiKeyScope,
+	BackupRequestKind,
+	BackupRequestState,
+	CodingAgent,
 	DesiredState,
+	EgressEntryKind,
+	EgressMode,
+	FinishedCheckState,
 	NotificationTone,
 	PendingOperation,
+	Role,
+	SessionMethod,
+	TerminalKind,
 	WorkspaceState,
 } from "@portikus/contracts";
 import type { ColumnType, Generated } from "kysely";
@@ -94,9 +104,9 @@ interface UsersTable {
 	email: string | null;
 	display_name: string;
 	/** The effective role every check reads: the higher of the two below. */
-	role: string;
+	role: Role;
 	/** The role this account's own sign-in gave last time; defaults to `role` on insert. */
-	provider_role: ColumnType<string, string | undefined, string>;
+	provider_role: ColumnType<Role, Role | undefined, Role>;
 	/** Null, instructor or administrator, stored by Portikus; never on an `lti:` account. */
 	granted_role: ColumnType<string | null, string | null | undefined, string | null>;
 	/** The `preferred_username` claim; the workspace label comes from it. */
@@ -137,7 +147,7 @@ interface SessionsTable {
 	created_at: ColumnType<Date, string | undefined, never>;
 	expires_at: ColumnType<Date, string, string>;
 	/** How the session started: 'oidc', 'lti' or 'link'. */
-	method: ColumnType<string, string | undefined, never>;
+	method: ColumnType<SessionMethod, SessionMethod | undefined, never>;
 	/** The linked course identity that launched this session; only for 'lti'. */
 	course_user_id: ColumnType<string | null, string | null | undefined, never>;
 	/** When this session passed the second-factor check (SPEC.md section 24.13). */
@@ -166,7 +176,7 @@ interface AccountInvitationsTable {
 	/** An Entra user principal name or LDAP username; matched instead of email when set. */
 	username: string | null;
 	display_name: string;
-	role: string;
+	role: Role;
 	created_by: string | null;
 	created_at: ColumnType<Date, string | undefined, never>;
 	claimed_by: string | null;
@@ -300,9 +310,9 @@ interface TerminalsTable {
 	/** This terminal's own colour scheme, "dark" or "light". */
 	theme: Generated<string>;
 	/** "claude" or "codex" when a launcher started it; null for a shell. */
-	agent: string | null;
+	agent: CodingAgent | null;
 	/** "terminal" or "chat" (SPEC.md §10.8); older rows are "terminal". */
-	kind: Generated<string>;
+	kind: Generated<TerminalKind>;
 	/** `git stash create` object for this agent session (SPEC.md §10.9). */
 	baseline_object_id: string | null;
 	/** HEAD at the moment that baseline was taken (SPEC.md §10.9, §12.7). */
@@ -384,7 +394,7 @@ interface SettingsTable {
 	acceptable_use_text: string | null;
 	acceptable_use_version: Generated<number>;
 	/** Workspace egress policy; the version rises with every write. */
-	egress_mode: Generated<string>;
+	egress_mode: Generated<EgressMode>;
 	egress_presets: Generated<string[]>;
 	egress_ports: Generated<number[]>;
 	egress_version: Generated<number>;
@@ -545,7 +555,7 @@ interface AgentUsageDaysTable {
 	boot_id: string;
 	/** The UTC day, as YYYY-MM-DD on insert. */
 	day: ColumnType<Date, string, string>;
-	agent: "claude" | "codex";
+	agent: CodingAgent;
 	model: string;
 	sessions: ColumnType<string, number | undefined, number>;
 	input_tokens: ColumnType<string, number | undefined, number>;
@@ -565,7 +575,7 @@ interface CheckRunsTable {
 	check_id: string;
 	/** The workspace agent's own id for the run, so a run is stored once. */
 	agent_run_id: string;
-	state: "passed" | "failed" | "error" | "stopped";
+	state: FinishedCheckState;
 	started_at: ColumnType<Date, string, never>;
 	ended_at: ColumnType<Date, string, never>;
 	exit_code: number | null;
@@ -618,7 +628,7 @@ interface ApiRequestSamplesTable {
 /** One administrator egress entry: a host name or an IPv4 range. */
 interface EgressEntriesTable {
 	id: Generated<string>;
-	kind: string;
+	kind: EgressEntryKind;
 	value: string;
 	label: string;
 	created_by: string | null;
@@ -647,9 +657,13 @@ interface EgressBlockedNamesTable {
 /** Backup work the admin page asked for (SPEC.md section 24.9, ADR 0024). */
 interface BackupRequestsTable {
 	id: Generated<string>;
-	kind: string;
+	kind: BackupRequestKind;
 	args: ColumnType<unknown, string | undefined, string>;
-	state: ColumnType<string, string | undefined, string>;
+	state: ColumnType<
+		BackupRequestState,
+		BackupRequestState | undefined,
+		BackupRequestState
+	>;
 	requested_by: string | null;
 	requested_at: ColumnType<Date, string | undefined, string>;
 	claimed_at: ColumnType<Date | null, string | null | undefined, string | null>;
@@ -774,7 +788,7 @@ interface ApiKeysTable {
 	token_hash: string;
 	/** The start of the key, shown so its owner can tell their keys apart. */
 	display_prefix: string;
-	scope: ColumnType<"read" | "write" | "destructive", string | undefined, string>;
+	scope: ColumnType<ApiKeyScope, ApiKeyScope | undefined, ApiKeyScope>;
 	/** Days a renewal restarts the key with; null means it never expires. */
 	period_days: number | null;
 	created_at: Generated<Date>;
