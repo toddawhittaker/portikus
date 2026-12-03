@@ -99,10 +99,7 @@ export function TerminalGroup(props: TerminalGroupProps) {
 				/>
 			);
 		}
-		// A diff is a view of the file's tab, not a tab of its own;
-		// a layout saved before that still names one, and it opens as
-		// the file it shows.
-		if (node.type === "file" || node.type === "diff") {
+		if (node.type === "file") {
 			const path = node.path;
 			const id = fileTabId(path);
 			return (
@@ -133,6 +130,9 @@ export function TerminalGroup(props: TerminalGroupProps) {
 				</FilePane>
 			);
 		}
+		// The layout store turns a saved diff tab into a file tab on every load
+		// (SPEC.md §8.3), so none reaches a pane; the guard only narrows the type.
+		if (node.type !== "preview") return null;
 		return (
 			<PreviewLeaf
 				key={node.port}

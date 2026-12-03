@@ -606,6 +606,100 @@ describe("the file tree", () => {
 		expect(deleted[0]).toContain("path=src");
 	});
 
+	/**
+	 * SPEC.md §11.2: a delete or move that fails part-way keeps only what is left in
+	 * its dialog, so confirming again tries the rest. The stub answers like the agent,
+	 * which refuses a path that is already gone.
+	 */
+	function stubFlakyBatch(method: "DELETE" | "POST", endpoint: string, failAt: number) {
+		const requests: string[] = [];
+		const gone = new Set<string>();
+		let failed = false;
+		stubFetch((url, init) => {
+			const isBatch =
+				method === "DELETE" ? init?.method === "DELETE" : url.endsWith(endpoint);
+			if (isBatch) {
+				const path =
+					method === "DELETE"
+						? decodeURIComponent(/path=([^&]*)/.exec(url)?.[1] ?? "")
+						: (JSON.parse(String(init?.body)) as { from: string }).from;
+				requests.push(path);
+				if (gone.has(path)) {
+					return json(404, { error: { code: "NOT_FOUND", message: "gone" } });
+				}
+				if (requests.length === failAt && !failed) {
+					failed = true;
+					return json(500, { error: { code: "INTERNAL", message: "no" } });
+				}
+				gone.add(path);
+				return json(204, null);
+			}
+			if (url.includes("/terminals")) return json(200, { terminals: [] });
+			if (url.includes("/git/status")) return json(200, gitStatus);
+			if (url.includes("/tree?path=src")) return json(200, SRC);
+			if (url.includes("/tree?path=")) return json(200, ROOT);
+			throw new Error(`unexpected request: ${url}`);
+		});
+		return requests;
+	}
+
+	/** Select README.md, .env and node_modules, then open the menu on the first. */
+	async function selectThreeRows() {
+		fireEvent.click(await screen.findByText("README.md"));
+		fireEvent.click(screen.getByText(".env"), { ctrlKey: true });
+		fireEvent.click(screen.getByText("node_modules"), { ctrlKey: true });
+		await waitFor(() =>
+			expect(
+				screen.getByTestId("file-row-node_modules").getAttribute("data-selected"),
+			).toBe("true"),
+		);
+		fireEvent.keyDown(screen.getByTestId("file-menu-README.md"), { key: "Enter" });
+	}
+
+	it("tries only what is left when a multi-file delete fails part-way", async () => {
+		const requests = stubFlakyBatch("DELETE", "", 2);
+		renderPane();
+		await selectThreeRows();
+		fireEvent.click(await screen.findByText("Delete 3 items…"));
+		fireEvent.click(await screen.findByTestId("dialog-confirm"));
+
+		await waitFor(() => expect(requests).toHaveLength(2));
+		// The one that went is no longer in the dialog.
+		const dialog = await screen.findByTestId("dialog-delete-file");
+		await waitFor(() => expect(dialog.textContent).toContain("Delete 2 items"));
+		const [first, second] = requests;
+		fireEvent.click(screen.getByTestId("dialog-confirm"));
+
+		await waitFor(() => expect(requests).toHaveLength(4));
+		const third = ["README.md", ".env", "node_modules"].find(
+			(path) => path !== first && path !== second,
+		);
+		expect(requests.slice(2)).toEqual([second, third]);
+		await waitFor(() => expect(screen.queryByTestId("dialog-delete-file")).toBeNull());
+	});
+
+	it("tries only what is left when a multi-file move fails part-way", async () => {
+		const requests = stubFlakyBatch("POST", "/move", 2);
+		renderPane();
+		await selectThreeRows();
+		fireEvent.click(await screen.findByText("Move 3 items to…"));
+		const dialog = await screen.findByTestId("dialog-move-file");
+		fireEvent.click(await within(dialog).findByTestId("move-folder-src"));
+		fireEvent.click(within(dialog).getByTestId("dialog-confirm"));
+
+		await waitFor(() => expect(requests).toHaveLength(2));
+		await waitFor(() => expect(dialog.textContent).toContain("Move 2 items"));
+		const [first, second] = requests;
+		fireEvent.click(within(dialog).getByTestId("dialog-confirm"));
+
+		await waitFor(() => expect(requests).toHaveLength(4));
+		const third = ["README.md", ".env", "node_modules"].find(
+			(path) => path !== first && path !== second,
+		);
+		expect(requests.slice(2)).toEqual([second, third]);
+		await waitFor(() => expect(screen.queryByTestId("dialog-move-file")).toBeNull());
+	});
+
 	/** A Ctrl-click changes the selection without opening the file. */
 	it("does not open a file that is Ctrl-clicked", async () => {
 		const store = renderPane();

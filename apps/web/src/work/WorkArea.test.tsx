@@ -523,6 +523,43 @@ test("closing a tab with two live terminals asks first", async () => {
 	expect(screen.getByTestId("terminal-group-tab1")).toBeTruthy();
 });
 
+/** SPEC.md §8.3: the warning counts the terminals the close would end. */
+test("the close-tab warning counts live terminals, not ended ones", async () => {
+	const THREE = "77777777-7777-4777-8777-777777777777";
+	stubFetch({
+		layout: {
+			tabs: [
+				{
+					id: "tab1",
+					root: {
+						type: "split",
+						direction: "row",
+						sizes: [34, 33, 33],
+						children: [
+							{ type: "leaf", terminalId: ONE },
+							{ type: "leaf", terminalId: TWO },
+							{ type: "leaf", terminalId: THREE },
+						],
+					},
+				},
+			],
+		},
+		terminals: [
+			terminal(ONE, "zsh"),
+			terminal(TWO, "npm"),
+			terminal(THREE, "vim", "2026-01-02T00:00:00.000Z"),
+		],
+	});
+	renderArea();
+
+	await waitFor(() => expect(screen.getByTestId("tab-tab1-close")).toBeTruthy());
+	fireEvent.click(screen.getByTestId("tab-tab1-close"));
+
+	const text = screen.getByRole("alertdialog").textContent ?? "";
+	expect(text).toContain("It has 2 terminals.");
+	expect(text).not.toContain("3 terminals");
+});
+
 test("confirming a tab close returns the keyboard to the tab now shown", async () => {
 	const THREE = "77777777-7777-4777-8777-777777777777";
 	stubFetch({
