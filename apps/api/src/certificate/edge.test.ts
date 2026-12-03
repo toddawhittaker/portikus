@@ -7,11 +7,11 @@ import type { ApiConfig } from "@portikus/config";
 import type { ListeningService } from "@portikus/contracts";
 import {
 	createTestDb,
-	hasTestDb,
+	dbDescribe,
 	insertTestUser,
 	type TestDb,
 } from "@portikus/db/testing";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { testConfig } from "../testing/test-support.js";
 import {
 	askAllows,
@@ -19,7 +19,6 @@ import {
 	PreviewApprovals,
 } from "./edge.js";
 
-const skip = !hasTestDb();
 let testDb: TestDb;
 let config: ApiConfig;
 
@@ -43,22 +42,19 @@ async function workspace(label: string, state: "running" | "stopped") {
 }
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	config = testConfig("https://issuer.invalid");
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 });
 
-describe.skipIf(skip)("askAllows", () => {
+dbDescribe("askAllows", () => {
 	const preview = (label: string, port: number) =>
 		`${label}-${port}.${config.PREVIEW_SUFFIX}`;
 

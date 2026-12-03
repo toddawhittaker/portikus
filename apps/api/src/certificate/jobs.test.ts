@@ -3,8 +3,8 @@
  * when a page load and the hourly tick see the same job at once.
  */
 import type { CertificateJobView } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { createTestDb, dbDescribe, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { auditSummary, noteFinished, queuedView } from "./jobs.js";
 
 const skip = !hasTestDb();
@@ -25,7 +25,7 @@ beforeEach(async () => {
 	await testDb.truncate();
 });
 
-describe.skipIf(skip)("noteFinished", () => {
+dbDescribe("noteFinished", () => {
 	test("concurrent callers write one audit row per finished job", async () => {
 		const job: CertificateJobView = {
 			...queuedView("11111111-2222-4333-8444-555555555555", null, "renew"),
