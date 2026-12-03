@@ -335,14 +335,94 @@ test("Escape in the box stops a running turn, and does nothing when none runs", 
 	expect(sent).toEqual([{ type: "interrupt" }]);
 });
 
-test("Escape leaves an open picker menu to close itself and does not stop the turn", () => {
+test("Escape leaves an open picker menu to close itself and does not stop the turn", async () => {
 	draw();
 	settings();
 	emit("turn.started", { at: 0 });
-	const trigger = screen.getAllByRole("button", { expanded: false })[0] as HTMLElement;
-	trigger.setAttribute("aria-expanded", "true");
+	fireEvent.click(screen.getByTestId("composer-options"));
+	const trigger = screen.getByTestId("composer-model");
+	trigger.focus();
+	fireEvent.keyDown(trigger, { key: "ArrowDown" });
+	await screen.findByRole("menu", { name: /^Model / });
 	fireEvent.keyDown(input(), { key: "Escape" });
 	expect(sent).toEqual([]);
+});
+
+/** The student types /mcp and Enter, which opens Chat options with the MCP list showing. */
+async function openMcp() {
+	act(() =>
+		store.setState({
+			commands: [
+				{ name: "mcp", description: "Show your MCP servers", terminalOnly: false },
+			],
+			mcp: [{ name: "github", status: "connected" }],
+		}),
+	);
+	act(() => input().focus());
+	typeInto(input(), "/mc");
+	await screen.findByRole("listbox");
+	fireEvent.keyDown(input(), { key: "Enter" });
+	expect(screen.getByTestId("composer-mcp").getAttribute("aria-expanded")).toBe("true");
+}
+
+test("after /mcp and closing the options, Escape stops a running turn", async () => {
+	draw();
+	settings();
+	await openMcp();
+	fireEvent.click(screen.getByTestId("composer-options"));
+	emit("turn.started", { at: 0 });
+	fireEvent.keyDown(input(), { key: "Escape" });
+	expect(sent).toEqual([{ type: "interrupt" }]);
+});
+
+test("after /mcp and closing the options, Up and Down step through history again", async () => {
+	draw();
+	settings();
+	sendEach("one", "two");
+	await openMcp();
+	fireEvent.click(screen.getByTestId("composer-options"));
+	up();
+	expect(value()).toBe("two");
+	up();
+	expect(value()).toBe("one");
+	down();
+	expect(value()).toBe("two");
+});
+
+test("the MCP disclosure reads as collapsed once its panel is hidden", async () => {
+	draw();
+	settings();
+	await openMcp();
+	fireEvent.click(screen.getByTestId("composer-options"));
+	expect(screen.getByTestId("composer-options").getAttribute("aria-expanded")).toBe(
+		"false",
+	);
+	const field = screen.getByTestId("composer-mcp");
+	expect(field.getAttribute("aria-expanded")).toBe("false");
+	expect(screen.getByTestId("composer-mcp-list").hidden).toBe(true);
+});
+
+test("Escape in the box closes Chat options opened by /mcp, then stops the turn", async () => {
+	draw();
+	settings();
+	emit("turn.started", { at: 0 });
+	await openMcp();
+	fireEvent.keyDown(input(), { key: "Escape" });
+	expect(screen.getByTestId("composer-options").getAttribute("aria-expanded")).toBe(
+		"false",
+	);
+	expect(sent).toEqual([]);
+	fireEvent.keyDown(input(), { key: "Escape" });
+	expect(sent).toEqual([{ type: "interrupt" }]);
+});
+
+test("Up and Down keep the history while Chat options are open", async () => {
+	draw();
+	settings();
+	sendEach("one");
+	await openMcp();
+	up();
+	expect(value()).toBe("one");
 });
 
 test("Up in an empty box brings back the last message sent, formatting and all", () => {

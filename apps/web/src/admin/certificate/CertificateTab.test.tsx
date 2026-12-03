@@ -6,7 +6,14 @@ import {
 	type CertificateSettingsView,
 	type CertificateStatusFile,
 } from "@portikus/contracts";
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+	act,
+	cleanup,
+	fireEvent,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { AssistantProvider, useAssistant } from "../../assistant/AssistantContext.js";
 import { json, renderWithQuery, stubFetch, USER } from "../../test-utils.js";
@@ -992,4 +999,26 @@ test("a failed job offers Diagnose on that job, and a running one does not", asy
 	renderWithQuery(ui);
 	await screen.findByTestId("cert-job-state");
 	expect(screen.queryByTestId("diagnose-job")).toBeNull();
+});
+
+test("a refetch that fails keeps the sections and an open dialog, and says so", async () => {
+	let failing = false;
+	stubFetch(() =>
+		failing
+			? json(500, { code: "INTERNAL", message: "Bad gateway." })
+			: json(200, data()),
+	);
+	const client = renderWithQuery(<CertificateTab />);
+	fireEvent.click(await screen.findByTestId("cert-rollback"));
+	expect(await screen.findByTestId("cert-rollback-confirm")).toBeTruthy();
+	failing = true;
+	await act(() => client.invalidateQueries({ queryKey: certificateKey, exact: true }));
+	expect((await screen.findByRole("alert", { hidden: true })).textContent).toContain(
+		"Bad gateway.",
+	);
+	expect(screen.getByTestId("cert-current")).toBeTruthy();
+	expect(screen.getByTestId("cert-rollback-confirm")).toBeTruthy();
+	failing = false;
+	await act(() => client.invalidateQueries({ queryKey: certificateKey, exact: true }));
+	await waitFor(() => expect(screen.queryByRole("alert", { hidden: true })).toBeNull());
 });
