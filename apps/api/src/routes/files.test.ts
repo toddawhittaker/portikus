@@ -14,7 +14,7 @@ import {
 	MAX_TREE_ENTRIES,
 	MAX_UPLOAD_BYTES,
 } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbTest, hasTestDb, type TestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
@@ -160,7 +160,7 @@ beforeEach(async () => {
 	};
 });
 
-test.skipIf(skip)("the owner reads a tree and a file with its etag", async () => {
+dbTest("the owner reads a tree and a file with its etag", async () => {
 	seed("lab", "README.md", "# lab\n");
 	seed("lab", "src/main.ts", "export {};\n");
 
@@ -191,7 +191,7 @@ test.skipIf(skip)("the owner reads a tree and a file with its etag", async () =>
 	expect(file.headers["content-length"]).toBe("6");
 });
 
-test.skipIf(skip)("a long listing continues from the token it ends with", async () => {
+dbTest("a long listing continues from the token it ends with", async () => {
 	for (let index = 0; index <= MAX_TREE_ENTRIES; index++) {
 		seed("lab", `f${String(index).padStart(5, "0")}.txt`, "");
 	}
@@ -210,7 +210,7 @@ test.skipIf(skip)("a long listing continues from the token it ends with", async 
 	expect(bad.statusCode).toBe(400);
 });
 
-test.skipIf(skip)("a missing file is a 404 and a directory is a 400", async () => {
+dbTest("a missing file is a 404 and a directory is a 400", async () => {
 	seed("lab", "src/main.ts", "export {};\n");
 	const missing = await get(alice, "file", "?path=nope.txt");
 	expect(missing.statusCode).toBe(404);
@@ -221,157 +221,145 @@ test.skipIf(skip)("a missing file is a 404 and a directory is a 400", async () =
 	expect(directory.json().code).toBe("NOT_A_DIRECTORY");
 });
 
-test.skipIf(skip)(
-	"another student and an administrator get 404 on every file route",
-	async () => {
-		seed("lab", "README.md", "# lab\n");
-		const bob = new CookieJar();
-		await loginAs(app, "bob", bob);
-		const carol = new CookieJar();
-		await loginAs(app, "carol", carol);
+dbTest("another student and an administrator get 404 on every file route", async () => {
+	seed("lab", "README.md", "# lab\n");
+	const bob = new CookieJar();
+	await loginAs(app, "bob", bob);
+	const carol = new CookieJar();
+	await loginAs(app, "carol", carol);
 
-		for (const jar of [bob, carol]) {
-			expect((await get(jar, "tree")).statusCode).toBe(404);
-			expect((await get(jar, "file", "?path=README.md")).statusCode).toBe(404);
-			expect((await get(jar, "image", "?path=shot.png")).statusCode).toBe(404);
-			const written = await app.inject({
-				method: "PUT",
-				url: url("file", "?path=README.md"),
-				headers: {
-					...csrfHeaders(jar, PUBLIC_URL),
-					"content-type": "text/plain",
-					"if-none-match": "*",
-				},
-				payload: "theirs",
-			});
-			expect(written.statusCode).toBe(404);
-			const removed = await app.inject({
-				method: "DELETE",
-				url: url("file", "?path=README.md"),
-				headers: csrfHeaders(jar, PUBLIC_URL),
-			});
-			expect(removed.statusCode).toBe(404);
-			const made = await app.inject({
+	for (const jar of [bob, carol]) {
+		expect((await get(jar, "tree")).statusCode).toBe(404);
+		expect((await get(jar, "file", "?path=README.md")).statusCode).toBe(404);
+		expect((await get(jar, "image", "?path=shot.png")).statusCode).toBe(404);
+		const written = await app.inject({
+			method: "PUT",
+			url: url("file", "?path=README.md"),
+			headers: {
+				...csrfHeaders(jar, PUBLIC_URL),
+				"content-type": "text/plain",
+				"if-none-match": "*",
+			},
+			payload: "theirs",
+		});
+		expect(written.statusCode).toBe(404);
+		const removed = await app.inject({
+			method: "DELETE",
+			url: url("file", "?path=README.md"),
+			headers: csrfHeaders(jar, PUBLIC_URL),
+		});
+		expect(removed.statusCode).toBe(404);
+		const made = await app.inject({
+			method: "POST",
+			url: url("mkdir"),
+			headers: csrfHeaders(jar, PUBLIC_URL),
+			payload: { path: "theirs" },
+		});
+		expect(made.statusCode).toBe(404);
+		const moved = await app.inject({
+			method: "POST",
+			url: url("move"),
+			headers: csrfHeaders(jar, PUBLIC_URL),
+			payload: { from: "README.md", to: "stolen.md" },
+		});
+		expect(moved.statusCode).toBe(404);
+	}
+	// Nothing they tried changed the file.
+	expect(agent.files.get("lab/README.md")).toBeDefined();
+});
+
+dbTest("a stopped workspace answers 409 rather than calling out", async () => {
+	await testDb.db
+		.updateTable("workspaces")
+		.set({ state: "stopped" })
+		.where("id", "=", workspaceId)
+		.execute();
+
+	const tree = await get(alice, "tree");
+	expect(tree.statusCode).toBe(409);
+	expect(tree.json().code).toBe("AGENT_UNAVAILABLE");
+	const file = await get(alice, "file", "?path=README.md");
+	expect(file.statusCode).toBe(409);
+});
+
+dbTest("a pasted picture is written without its bytes reaching the log", async () => {
+	// STACK.md §15.
+	const { logger, lines } = collectingLogger("debug");
+	const logged = buildTestServer(
+		testDb.db,
+		mock.issuer,
+		{ AGENT_PORT: agent.port },
+		logger,
+	);
+	try {
+		for (const dir of [".portikus", ".portikus/pastes"]) {
+			const made = await logged.inject({
 				method: "POST",
 				url: url("mkdir"),
-				headers: csrfHeaders(jar, PUBLIC_URL),
-				payload: { path: "theirs" },
+				headers: csrfHeaders(alice, PUBLIC_URL),
+				payload: { path: dir },
 			});
-			expect(made.statusCode).toBe(404);
-			const moved = await app.inject({
-				method: "POST",
-				url: url("move"),
-				headers: csrfHeaders(jar, PUBLIC_URL),
-				payload: { from: "README.md", to: "stolen.md" },
-			});
-			expect(moved.statusCode).toBe(404);
+			expect(made.statusCode).toBeLessThan(300);
 		}
-		// Nothing they tried changed the file.
-		expect(agent.files.get("lab/README.md")).toBeDefined();
-	},
-);
-
-test.skipIf(skip)(
-	"a stopped workspace answers 409 rather than calling out",
-	async () => {
-		await testDb.db
-			.updateTable("workspaces")
-			.set({ state: "stopped" })
-			.where("id", "=", workspaceId)
-			.execute();
-
-		const tree = await get(alice, "tree");
-		expect(tree.statusCode).toBe(409);
-		expect(tree.json().code).toBe("AGENT_UNAVAILABLE");
-		const file = await get(alice, "file", "?path=README.md");
-		expect(file.statusCode).toBe(409);
-	},
-);
-
-test.skipIf(skip)(
-	"a pasted picture is written without its bytes reaching the log",
-	async () => {
-		// STACK.md §15.
-		const { logger, lines } = collectingLogger("debug");
-		const logged = buildTestServer(
-			testDb.db,
-			mock.issuer,
-			{ AGENT_PORT: agent.port },
-			logger,
-		);
-		try {
-			for (const dir of [".portikus", ".portikus/pastes"]) {
-				const made = await logged.inject({
-					method: "POST",
-					url: url("mkdir"),
-					headers: csrfHeaders(alice, PUBLIC_URL),
-					payload: { path: dir },
-				});
-				expect(made.statusCode).toBeLessThan(300);
-			}
-			const bytes = Buffer.from("\u0089PNG image-bytes-marker");
-			const written = await logged.inject({
-				method: "PUT",
-				url: url("file", "?path=.portikus/pastes/2026-09-22T13-40-00.png"),
-				headers: {
-					...csrfHeaders(alice, PUBLIC_URL),
-					"content-type": "application/octet-stream",
-					"if-none-match": "*",
-				},
-				payload: bytes,
-			});
-			expect(written.statusCode).toBe(200);
-			expect(agent.files.get("lab/.portikus/pastes/2026-09-22T13-40-00.png")).toEqual({
-				type: "file",
-				content: bytes,
-			});
-			expect(lines.length).toBeGreaterThan(0);
-			expect(JSON.stringify(lines)).not.toContain("image-bytes-marker");
-		} finally {
-			await logged.close();
-		}
-	},
-);
-
-test.skipIf(skip)(
-	"If-None-Match creates a file and refuses a second time",
-	async () => {
-		const created = await app.inject({
+		const bytes = Buffer.from("\u0089PNG image-bytes-marker");
+		const written = await logged.inject({
 			method: "PUT",
-			url: url("file", "?path=notes.md"),
+			url: url("file", "?path=.portikus/pastes/2026-09-22T13-40-00.png"),
 			headers: {
 				...csrfHeaders(alice, PUBLIC_URL),
-				"content-type": "text/plain",
+				"content-type": "application/octet-stream",
 				"if-none-match": "*",
 			},
-			payload: "first\n",
+			payload: bytes,
 		});
-		expect(created.statusCode).toBe(200);
-		expect(created.json()).toEqual({ etag: await etagOf("first\n"), size: 6 });
-		expect(created.headers.etag).toBe(await etagOf("first\n"));
-		// The next save is conditional on this etag too.
-		expect(created.headers["cache-control"]).toBe("private, no-store, no-transform");
-		expect(agent.files.get("lab/notes.md")).toEqual({
+		expect(written.statusCode).toBe(200);
+		expect(agent.files.get("lab/.portikus/pastes/2026-09-22T13-40-00.png")).toEqual({
 			type: "file",
-			content: Buffer.from("first\n"),
+			content: bytes,
 		});
+		expect(lines.length).toBeGreaterThan(0);
+		expect(JSON.stringify(lines)).not.toContain("image-bytes-marker");
+	} finally {
+		await logged.close();
+	}
+});
 
-		const again = await app.inject({
-			method: "PUT",
-			url: url("file", "?path=notes.md"),
-			headers: {
-				...csrfHeaders(alice, PUBLIC_URL),
-				"content-type": "text/plain",
-				"if-none-match": "*",
-			},
-			payload: "second\n",
-		});
-		expect(again.statusCode).toBe(409);
-		expect(again.json().code).toBe("FILE_EXISTS");
-	},
-);
+dbTest("If-None-Match creates a file and refuses a second time", async () => {
+	const created = await app.inject({
+		method: "PUT",
+		url: url("file", "?path=notes.md"),
+		headers: {
+			...csrfHeaders(alice, PUBLIC_URL),
+			"content-type": "text/plain",
+			"if-none-match": "*",
+		},
+		payload: "first\n",
+	});
+	expect(created.statusCode).toBe(200);
+	expect(created.json()).toEqual({ etag: await etagOf("first\n"), size: 6 });
+	expect(created.headers.etag).toBe(await etagOf("first\n"));
+	// The next save is conditional on this etag too.
+	expect(created.headers["cache-control"]).toBe("private, no-store, no-transform");
+	expect(agent.files.get("lab/notes.md")).toEqual({
+		type: "file",
+		content: Buffer.from("first\n"),
+	});
 
-test.skipIf(skip)("a stale If-Match is refused with the current etag", async () => {
+	const again = await app.inject({
+		method: "PUT",
+		url: url("file", "?path=notes.md"),
+		headers: {
+			...csrfHeaders(alice, PUBLIC_URL),
+			"content-type": "text/plain",
+			"if-none-match": "*",
+		},
+		payload: "second\n",
+	});
+	expect(again.statusCode).toBe(409);
+	expect(again.json().code).toBe("FILE_EXISTS");
+});
+
+dbTest("a stale If-Match is refused with the current etag", async () => {
 	seed("lab", "notes.md", "on disk\n");
 	const current = await etagOf("on disk\n");
 
@@ -411,7 +399,7 @@ test.skipIf(skip)("a stale If-Match is refused with the current etag", async () 
 	});
 });
 
-test.skipIf(skip)("a write past the editor cap is refused", async () => {
+dbTest("a write past the editor cap is refused", async () => {
 	const tooBig = "x".repeat(MAX_EDITOR_FILE_BYTES + 1);
 	const written = await app.inject({
 		method: "PUT",
@@ -427,7 +415,7 @@ test.skipIf(skip)("a write past the editor cap is refused", async () => {
 	expect(written.json().code).toBe("FILE_TOO_LARGE");
 });
 
-test.skipIf(skip)("delete, mkdir and move work on the project tree", async () => {
+dbTest("delete, mkdir and move work on the project tree", async () => {
 	seed("lab", "old.md", "text\n");
 
 	const made = await app.inject({
@@ -471,7 +459,7 @@ test.skipIf(skip)("delete, mkdir and move work on the project tree", async () =>
 	expect(agent.files.has("lab/docs/new.md")).toBe(false);
 });
 
-test.skipIf(skip)("a move replaces a file only when asked to", async () => {
+dbTest("a move replaces a file only when asked to", async () => {
 	seed("lab", "a.md", "new\n");
 	seed("lab", "b.md", "old\n");
 	const move = (payload: object) =>
@@ -501,7 +489,7 @@ test.skipIf(skip)("a move replaces a file only when asked to", async () => {
 	expect(onFolder.json().code).toBe("DIRECTORY_EXISTS");
 });
 
-test.skipIf(skip)("extract progress is relayed from the agent", async () => {
+dbTest("extract progress is relayed from the agent", async () => {
 	const progress = await app.inject({
 		method: "GET",
 		url: url("extract/progress"),
@@ -511,49 +499,46 @@ test.skipIf(skip)("extract progress is relayed from the agent", async () => {
 	expect(progress.json()).toEqual({ done: 0, total: 0 });
 });
 
-test.skipIf(skip)(
-	"extract unpacks a zip into a new folder and relays a refusal",
-	async () => {
-		agent.files.set("lab/starter.zip", {
-			type: "file",
-			content: oneFileZip("src/app.js", "console.log(1);\n"),
-		});
-		agent.files.set("lab/starter", { type: "dir" });
-		const extracted = await app.inject({
-			method: "POST",
-			url: url("extract"),
-			headers: csrfHeaders(alice, PUBLIC_URL),
-			payload: { path: "starter.zip" },
-		});
-		expect(extracted.statusCode).toBe(201);
-		// The taken name gets a number rather than a merge.
-		expect(extracted.json()).toEqual({ path: "starter-2" });
-		expect(agent.files.get("lab/starter-2/src/app.js")).toEqual({
-			type: "file",
-			content: Buffer.from("console.log(1);\n"),
-		});
+dbTest("extract unpacks a zip into a new folder and relays a refusal", async () => {
+	agent.files.set("lab/starter.zip", {
+		type: "file",
+		content: oneFileZip("src/app.js", "console.log(1);\n"),
+	});
+	agent.files.set("lab/starter", { type: "dir" });
+	const extracted = await app.inject({
+		method: "POST",
+		url: url("extract"),
+		headers: csrfHeaders(alice, PUBLIC_URL),
+		payload: { path: "starter.zip" },
+	});
+	expect(extracted.statusCode).toBe(201);
+	// The taken name gets a number rather than a merge.
+	expect(extracted.json()).toEqual({ path: "starter-2" });
+	expect(agent.files.get("lab/starter-2/src/app.js")).toEqual({
+		type: "file",
+		content: Buffer.from("console.log(1);\n"),
+	});
 
-		agent.files.set("lab/evil.zip", { type: "file", content: oneFileZip("../x", "x") });
-		const refused = await app.inject({
-			method: "POST",
-			url: url("extract"),
-			headers: csrfHeaders(alice, PUBLIC_URL),
-			payload: { path: "evil.zip" },
-		});
-		expect(refused.statusCode).toBe(422);
-		expect(refused.json().code).toBe("ARCHIVE_INVALID");
+	agent.files.set("lab/evil.zip", { type: "file", content: oneFileZip("../x", "x") });
+	const refused = await app.inject({
+		method: "POST",
+		url: url("extract"),
+		headers: csrfHeaders(alice, PUBLIC_URL),
+		payload: { path: "evil.zip" },
+	});
+	expect(refused.statusCode).toBe(422);
+	expect(refused.json().code).toBe("ARCHIVE_INVALID");
 
-		const invalid = await app.inject({
-			method: "POST",
-			url: url("extract"),
-			headers: csrfHeaders(alice, PUBLIC_URL),
-			payload: { path: "../outside.zip" },
-		});
-		expect(invalid.statusCode).toBe(400);
-	},
-);
+	const invalid = await app.inject({
+		method: "POST",
+		url: url("extract"),
+		headers: csrfHeaders(alice, PUBLIC_URL),
+		payload: { path: "../outside.zip" },
+	});
+	expect(invalid.statusCode).toBe(400);
+});
 
-test.skipIf(skip)("a file download is named after its basename", async () => {
+dbTest("a file download is named after its basename", async () => {
 	seed("lab", "docs/report.txt", "content\n");
 	const downloaded = await get(alice, "file", "?path=docs/report.txt&download=1");
 	expect(downloaded.statusCode).toBe(200);
@@ -563,7 +548,7 @@ test.skipIf(skip)("a file download is named after its basename", async () => {
 	expect(downloaded.body).toBe("content\n");
 });
 
-test.skipIf(skip)(
+dbTest(
 	"an inline image is served with its real type and a sandbox policy (#816)",
 	async () => {
 		seed(
@@ -585,63 +570,51 @@ test.skipIf(skip)(
 
 // SPEC.md §24.1: an assistant reply may show the owner's own images, and
 // the control plane refuses anything that is not an image path first.
-test.skipIf(skip)(
-	"a chat image is served to the owner with a pinned type",
-	async () => {
-		agent.files.set("lab/shot.png", {
-			type: "file",
-			content: Buffer.from("png-bytes"),
-		});
-		const shown = await get(alice, "image", "?path=shot.png");
-		expect(shown.statusCode).toBe(200);
-		expect(shown.headers["content-type"]).toBe("image/png");
-		expect(shown.headers["x-content-type-options"]).toBe("nosniff");
-		expect(shown.headers["content-security-policy"]).toBe(INLINE_CSP);
-		expect(shown.body).toBe("png-bytes");
-		expect((await get(alice, "image", "?path=missing.png")).statusCode).toBe(404);
-	},
-);
+dbTest("a chat image is served to the owner with a pinned type", async () => {
+	agent.files.set("lab/shot.png", {
+		type: "file",
+		content: Buffer.from("png-bytes"),
+	});
+	const shown = await get(alice, "image", "?path=shot.png");
+	expect(shown.statusCode).toBe(200);
+	expect(shown.headers["content-type"]).toBe("image/png");
+	expect(shown.headers["x-content-type-options"]).toBe("nosniff");
+	expect(shown.headers["content-security-policy"]).toBe(INLINE_CSP);
+	expect(shown.body).toBe("png-bytes");
+	expect((await get(alice, "image", "?path=missing.png")).statusCode).toBe(404);
+});
 
-test.skipIf(skip)(
-	"a chat image path that is not an image or traverses is refused",
-	async () => {
-		for (const path of [
-			"logo.svg",
-			"page.html",
-			"../other/shot.png",
-			"/home/student/../x.png",
-			"",
-		]) {
-			const refused = await get(alice, "image", `?path=${encodeURIComponent(path)}`);
-			expect(refused.statusCode, path).toBe(400);
-		}
-	},
-);
+dbTest("a chat image path that is not an image or traverses is refused", async () => {
+	for (const path of [
+		"logo.svg",
+		"page.html",
+		"../other/shot.png",
+		"/home/student/../x.png",
+		"",
+	]) {
+		const refused = await get(alice, "image", `?path=${encodeURIComponent(path)}`);
+		expect(refused.statusCode, path).toBe(400);
+	}
+});
 
-test.skipIf(skip)(
-	"an inline PDF past the editor limit still streams (#816)",
-	async () => {
-		seed("lab", "brief.pdf", `%PDF-1.4\n${"x".repeat(MAX_EDITOR_FILE_BYTES + 1)}`);
-		const shown = await get(alice, "file", "?path=brief.pdf&inline=1");
-		expect(shown.statusCode).toBe(200);
-		expect(shown.headers["content-type"]).toBe("application/pdf");
-		expect(shown.headers["content-security-policy"]).toBe(INLINE_CSP);
-	},
-);
+dbTest("an inline PDF past the editor limit still streams (#816)", async () => {
+	seed("lab", "brief.pdf", `%PDF-1.4\n${"x".repeat(MAX_EDITOR_FILE_BYTES + 1)}`);
+	const shown = await get(alice, "file", "?path=brief.pdf&inline=1");
+	expect(shown.statusCode).toBe(200);
+	expect(shown.headers["content-type"]).toBe("application/pdf");
+	expect(shown.headers["content-security-policy"]).toBe(INLINE_CSP);
+});
 
-test.skipIf(skip)(
-	"only images and PDFs are served inline, never HTML (#816)",
-	async () => {
-		seed("lab", "page.html", "<script>alert(1)</script>");
-		const refused = await get(alice, "file", "?path=page.html&inline=1");
-		expect(refused.statusCode).toBe(415);
-		expect(refused.headers["content-type"]).toMatch(/^application\/json/);
-		// The ordinary read of the same file is still plain text.
-		const read = await get(alice, "file", "?path=page.html");
-		expect(read.headers["content-type"]).toBe("text/plain; charset=utf-8");
-		expect(read.headers["content-security-policy"]).toBeUndefined();
-	},
-);
+dbTest("only images and PDFs are served inline, never HTML (#816)", async () => {
+	seed("lab", "page.html", "<script>alert(1)</script>");
+	const refused = await get(alice, "file", "?path=page.html&inline=1");
+	expect(refused.statusCode).toBe(415);
+	expect(refused.headers["content-type"]).toMatch(/^application\/json/);
+	// The ordinary read of the same file is still plain text.
+	const read = await get(alice, "file", "?path=page.html");
+	expect(read.headers["content-type"]).toBe("text/plain; charset=utf-8");
+	expect(read.headers["content-security-policy"]).toBeUndefined();
+});
 
 test("the inline type comes from the file name, and only for known types", () => {
 	expect(inlineType("a/b/Shot.PNG")).toBe("image/png");
@@ -657,7 +630,7 @@ test("the inline type comes from the file name, and only for known types", () =>
 	expect(inlineType("dir.png/file")).toBeNull();
 });
 
-test.skipIf(skip)("a non-ASCII filename also gets an RFC 5987 name", async () => {
+dbTest("a non-ASCII filename also gets an RFC 5987 name", async () => {
 	seed("lab", "résumé.txt", "content\n");
 	const downloaded = await get(alice, "file", "?path=r%C3%A9sum%C3%A9.txt&download=1");
 	expect(downloaded.statusCode).toBe(200);
@@ -666,7 +639,7 @@ test.skipIf(skip)("a non-ASCII filename also gets an RFC 5987 name", async () =>
 	);
 });
 
-test.skipIf(skip)("a directory download streams a zip named after it", async () => {
+dbTest("a directory download streams a zip named after it", async () => {
 	seed("lab", "docs/report.txt", "content\n");
 	const downloaded = await get(alice, "download", "?path=docs");
 	expect(downloaded.statusCode).toBe(200);
@@ -678,54 +651,44 @@ test.skipIf(skip)("a directory download streams a zip named after it", async () 
 	expect(downloaded.rawPayload.subarray(0, 2).toString()).toBe("PK");
 });
 
-test.skipIf(skip)(
-	"a path that leaves the project never reaches the agent",
-	async () => {
-		seed("lab", "README.md", "# lab\n");
-		for (const path of ["../secrets", "/etc/passwd", "a/../../b"]) {
-			const tree = await get(alice, "tree", `?path=${encodeURIComponent(path)}`);
-			expect(tree.statusCode).toBe(400);
-			expect(tree.json().code).toBe("VALIDATION_FAILED");
+dbTest("a path that leaves the project never reaches the agent", async () => {
+	seed("lab", "README.md", "# lab\n");
+	for (const path of ["../secrets", "/etc/passwd", "a/../../b"]) {
+		const tree = await get(alice, "tree", `?path=${encodeURIComponent(path)}`);
+		expect(tree.statusCode).toBe(400);
+		expect(tree.json().code).toBe("VALIDATION_FAILED");
 
-			const file = await get(alice, "file", `?path=${encodeURIComponent(path)}`);
-			expect(file.statusCode).toBe(400);
-			expect(file.json().code).toBe("VALIDATION_FAILED");
+		const file = await get(alice, "file", `?path=${encodeURIComponent(path)}`);
+		expect(file.statusCode).toBe(400);
+		expect(file.json().code).toBe("VALIDATION_FAILED");
 
-			const made = await app.inject({
-				method: "POST",
-				url: url("mkdir"),
-				headers: csrfHeaders(alice, PUBLIC_URL),
-				payload: { path },
-			});
-			expect(made.statusCode).toBe(400);
+		const made = await app.inject({
+			method: "POST",
+			url: url("mkdir"),
+			headers: csrfHeaders(alice, PUBLIC_URL),
+			payload: { path },
+		});
+		expect(made.statusCode).toBe(400);
 
-			const archived = await get(
-				alice,
-				"download",
-				`?path=${encodeURIComponent(path)}`,
-			);
-			expect(archived.statusCode).toBe(400);
-		}
-	},
-);
+		const archived = await get(alice, "download", `?path=${encodeURIComponent(path)}`);
+		expect(archived.statusCode).toBe(400);
+	}
+});
 
-test.skipIf(skip)(
-	"the agent's own refusal of a bad path becomes a 400 PATH_INVALID",
-	async () => {
-		// The contract stops a `..` before the agent sees it, so ask the fake
-		// directly for the answer the real agent would give (SPEC.md §11.1).
-		const refused = await fetch(
-			`http://127.0.0.1:${agent.port}/projects/lab/tree?path=${encodeURIComponent("../etc")}`,
-			{ headers: { authorization: `Bearer ${AGENT_TOKEN}` } },
-		);
-		expect(refused.status).toBe(400);
-		expect(((await refused.json()) as { error: { code: string } }).error.code).toBe(
-			"PATH_INVALID",
-		);
-	},
-);
+dbTest("the agent's own refusal of a bad path becomes a 400 PATH_INVALID", async () => {
+	// The contract stops a `..` before the agent sees it, so ask the fake
+	// directly for the answer the real agent would give (SPEC.md §11.1).
+	const refused = await fetch(
+		`http://127.0.0.1:${agent.port}/projects/lab/tree?path=${encodeURIComponent("../etc")}`,
+		{ headers: { authorization: `Bearer ${AGENT_TOKEN}` } },
+	);
+	expect(refused.status).toBe(400);
+	expect(((await refused.json()) as { error: { code: string } }).error.code).toBe(
+		"PATH_INVALID",
+	);
+});
 
-test.skipIf(skip)("a binary file is served as octet-stream", async () => {
+dbTest("a binary file is served as octet-stream", async () => {
 	agent.files.set("lab/logo.png", {
 		type: "file",
 		content: Buffer.from([0x89, 0x50, 0x00, 0x01]),
@@ -736,7 +699,7 @@ test.skipIf(skip)("a binary file is served as octet-stream", async () => {
 	expect(file.rawPayload).toEqual(Buffer.from([0x89, 0x50, 0x00, 0x01]));
 });
 
-test.skipIf(skip)("a file past the editor cap is not opened", async () => {
+dbTest("a file past the editor cap is not opened", async () => {
 	agent.files.set("lab/huge.txt", {
 		type: "file",
 		content: Buffer.alloc(MAX_EDITOR_FILE_BYTES + 1, 0x61),
@@ -751,7 +714,7 @@ test.skipIf(skip)("a file past the editor cap is not opened", async () => {
 	expect(downloaded.rawPayload.length).toBe(MAX_EDITOR_FILE_BYTES + 1);
 });
 
-test.skipIf(skip)("the fake agent's test hooks seed and read a file back", async () => {
+dbTest("the fake agent's test hooks seed and read a file back", async () => {
 	const seeded = await fetch(`http://127.0.0.1:${agent.port}/__test/files`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
@@ -774,7 +737,7 @@ test.skipIf(skip)("the fake agent's test hooks seed and read a file back", async
 	expect(agent.files.has("lab/docs/notes.md")).toBe(false);
 });
 
-test.skipIf(skip)("the fake agent needs exactly one write condition", async () => {
+dbTest("the fake agent needs exactly one write condition", async () => {
 	const neither = await fetch(
 		`http://127.0.0.1:${agent.port}/projects/lab/file?path=notes.md`,
 		{
@@ -806,7 +769,7 @@ test.skipIf(skip)("the fake agent needs exactly one write condition", async () =
 
 // --- Agent failures, caps and content types -------------------------------
 
-test.skipIf(skip)("an unreachable agent is a 503, not a 500", async () => {
+dbTest("an unreachable agent is a 503, not a 500", async () => {
 	// A port that was listening and is now closed refuses at once.
 	const dead = await startStub(() => {});
 	const port = (dead.address() as AddressInfo).port;
@@ -828,14 +791,14 @@ test.skipIf(skip)("an unreachable agent is a 503, not a 500", async () => {
 	}
 });
 
-test.skipIf(skip)("reading a directory as a file is a 400, not a 503", async () => {
+dbTest("reading a directory as a file is a 400, not a 503", async () => {
 	seed("lab", "src/main.ts", "export {};\n");
 	const response = await get(alice, "file", "?path=src");
 	expect(response.statusCode).toBe(400);
 	expect(response.json().code).toBe("VALIDATION_FAILED");
 });
 
-test.skipIf(skip)(
+dbTest(
 	"an agent that never answers gives up rather than holding the connection",
 	async () => {
 		// Accept the connection and say nothing at all.
@@ -871,7 +834,7 @@ test.skipIf(skip)(
 	30000,
 );
 
-test.skipIf(skip)(
+dbTest(
 	"the control plane stops an upload past the cap itself",
 	async () => {
 		const chunk = Buffer.alloc(4 * 1024 * 1024, 0x61);
@@ -902,7 +865,7 @@ test.skipIf(skip)(
 	30000,
 );
 
-test.skipIf(skip)("an agent's HTML content type is never relayed", async () => {
+dbTest("an agent's HTML content type is never relayed", async () => {
 	const rude = await startStub((_request, response) => {
 		response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
 		response.end("<script>alert(1)</script>");
@@ -924,7 +887,7 @@ test.skipIf(skip)("an agent's HTML content type is never relayed", async () => {
 
 // SPEC.md §24.1: the agent's reply is untrusted, so an endless image body
 // is cut off at the cap instead of being buffered whole.
-test.skipIf(skip)(
+dbTest(
 	"an agent's endless image reply is refused without reading it all",
 	async () => {
 		const chunk = Buffer.alloc(64 * 1024, 0x61);
@@ -961,7 +924,7 @@ test.skipIf(skip)(
 	30000,
 );
 
-test.skipIf(skip)(
+dbTest(
 	"two downloads of the same file can stream at once",
 	async () => {
 		// Headers come back, then the body hangs. A single file takes no
@@ -994,73 +957,64 @@ test.skipIf(skip)(
 
 // --- The fake agent's own behaviour ---------------------------------------
 
-test.skipIf(skip)(
-	"the fake agent takes only a literal * as If-None-Match",
-	async () => {
-		const response = await fetch(
-			`http://127.0.0.1:${agent.port}/projects/lab/file?path=notes.md`,
-			{
-				method: "PUT",
-				headers: {
-					authorization: `Bearer ${AGENT_TOKEN}`,
-					"content-type": "text/plain",
-					"if-none-match": '"abc"',
-				},
-				body: "text",
-			},
-		);
-		expect(response.status).toBe(400);
-		expect(agent.files.has("lab/notes.md")).toBe(false);
-	},
-);
-
-test.skipIf(skip)(
-	"the fake agent keeps its files in step with its projects",
-	async () => {
-		agent.projects.set("lab", { isGitRepo: false });
-		seed("lab", "docs/notes.md", "text\n");
-
-		const renamed = await fetch(`http://127.0.0.1:${agent.port}/projects/lab/rename`, {
-			method: "POST",
+dbTest("the fake agent takes only a literal * as If-None-Match", async () => {
+	const response = await fetch(
+		`http://127.0.0.1:${agent.port}/projects/lab/file?path=notes.md`,
+		{
+			method: "PUT",
 			headers: {
 				authorization: `Bearer ${AGENT_TOKEN}`,
-				"content-type": "application/json",
+				"content-type": "text/plain",
+				"if-none-match": '"abc"',
 			},
-			body: JSON.stringify({ to: "lab2" }),
-		});
-		expect(renamed.status).toBe(204);
-		expect(agent.files.has("lab/docs/notes.md")).toBe(false);
-		expect(agent.files.get("lab2/docs/notes.md")).toEqual({
-			type: "file",
-			content: Buffer.from("text\n"),
-		});
+			body: "text",
+		},
+	);
+	expect(response.status).toBe(400);
+	expect(agent.files.has("lab/notes.md")).toBe(false);
+});
 
-		const copied = await fetch(
-			`http://127.0.0.1:${agent.port}/projects/lab2/duplicate`,
-			{
-				method: "POST",
-				headers: {
-					authorization: `Bearer ${AGENT_TOKEN}`,
-					"content-type": "application/json",
-				},
-				body: JSON.stringify({ to: "lab3" }),
-			},
-		);
-		expect(copied.status).toBe(201);
-		expect(agent.files.get("lab3/docs/notes.md")).toEqual({
-			type: "file",
-			content: Buffer.from("text\n"),
-		});
+dbTest("the fake agent keeps its files in step with its projects", async () => {
+	agent.projects.set("lab", { isGitRepo: false });
+	seed("lab", "docs/notes.md", "text\n");
 
-		const removed = await fetch(`http://127.0.0.1:${agent.port}/projects/lab2`, {
-			method: "DELETE",
-			headers: { authorization: `Bearer ${AGENT_TOKEN}` },
-		});
-		expect(removed.status).toBe(204);
-		expect(agent.files.has("lab2/docs/notes.md")).toBe(false);
-		expect(agent.files.has("lab3/docs/notes.md")).toBe(true);
-	},
-);
+	const renamed = await fetch(`http://127.0.0.1:${agent.port}/projects/lab/rename`, {
+		method: "POST",
+		headers: {
+			authorization: `Bearer ${AGENT_TOKEN}`,
+			"content-type": "application/json",
+		},
+		body: JSON.stringify({ to: "lab2" }),
+	});
+	expect(renamed.status).toBe(204);
+	expect(agent.files.has("lab/docs/notes.md")).toBe(false);
+	expect(agent.files.get("lab2/docs/notes.md")).toEqual({
+		type: "file",
+		content: Buffer.from("text\n"),
+	});
+
+	const copied = await fetch(`http://127.0.0.1:${agent.port}/projects/lab2/duplicate`, {
+		method: "POST",
+		headers: {
+			authorization: `Bearer ${AGENT_TOKEN}`,
+			"content-type": "application/json",
+		},
+		body: JSON.stringify({ to: "lab3" }),
+	});
+	expect(copied.status).toBe(201);
+	expect(agent.files.get("lab3/docs/notes.md")).toEqual({
+		type: "file",
+		content: Buffer.from("text\n"),
+	});
+
+	const removed = await fetch(`http://127.0.0.1:${agent.port}/projects/lab2`, {
+		method: "DELETE",
+		headers: { authorization: `Bearer ${AGENT_TOKEN}` },
+	});
+	expect(removed.status).toBe(204);
+	expect(agent.files.has("lab2/docs/notes.md")).toBe(false);
+	expect(agent.files.has("lab3/docs/notes.md")).toBe(true);
+});
 
 // --- Activity for idle stop (ADR 0032) ---
 
@@ -1086,7 +1040,7 @@ async function pendingIdleStop(): Promise<void> {
 		.execute();
 }
 
-test.skipIf(skip)("every file write by the owner is activity", async () => {
+dbTest("every file write by the owner is activity", async () => {
 	seed("lab", "old.md", "text\n");
 	// Only Date is faked, so each write can be a minute after the last.
 	vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
@@ -1138,7 +1092,7 @@ test.skipIf(skip)("every file write by the owner is activity", async () => {
 	}
 });
 
-test.skipIf(skip)("a second write inside the minute writes no activity", async () => {
+dbTest("a second write inside the minute writes no activity", async () => {
 	const save = () =>
 		app.inject({
 			method: "POST",
@@ -1155,7 +1109,7 @@ test.skipIf(skip)("a second write inside the minute writes no activity", async (
 	expect(row.idle_stop_at).not.toBeNull();
 });
 
-test.skipIf(skip)("reading files is not activity", async () => {
+dbTest("reading files is not activity", async () => {
 	seed("lab", "notes.md", "hi\n");
 	await pendingIdleStop();
 	expect((await get(alice, "file", "?path=notes.md")).statusCode).toBe(200);
@@ -1165,30 +1119,27 @@ test.skipIf(skip)("reading files is not activity", async () => {
 	expect(row.idle_stop_at).not.toBeNull();
 });
 
-test.skipIf(skip)(
-	"an administrator's file request is not the student's activity",
-	async () => {
-		seed("lab", "notes.md", "hi\n");
-		await pendingIdleStop();
-		const carol = new CookieJar();
-		await loginAs(app, "carol", carol);
-		expect((await get(carol, "file", "?path=notes.md")).statusCode).toBe(404);
-		const write = await app.inject({
-			method: "POST",
-			url: url("mkdir"),
-			headers: csrfHeaders(carol, PUBLIC_URL),
-			payload: { path: "docs" },
-		});
-		expect(write.statusCode).toBe(404);
-		const row = await activityRow();
-		expect(row.last_activity_at).toBeNull();
-		expect(row.idle_stop_at).not.toBeNull();
-	},
-);
+dbTest("an administrator's file request is not the student's activity", async () => {
+	seed("lab", "notes.md", "hi\n");
+	await pendingIdleStop();
+	const carol = new CookieJar();
+	await loginAs(app, "carol", carol);
+	expect((await get(carol, "file", "?path=notes.md")).statusCode).toBe(404);
+	const write = await app.inject({
+		method: "POST",
+		url: url("mkdir"),
+		headers: csrfHeaders(carol, PUBLIC_URL),
+		payload: { path: "docs" },
+	});
+	expect(write.statusCode).toBe(404);
+	const row = await activityRow();
+	expect(row.last_activity_at).toBeNull();
+	expect(row.idle_stop_at).not.toBeNull();
+});
 
 // ── The per-user write limit (ADR 0034 rulings 16 and 17) ──
 
-test.skipIf(skip)(
+dbTest(
 	"file and project writes share one per-user limit; reads and other users are not held",
 	async () => {
 		const limited = buildTestServer(testDb.db, mock.issuer, {

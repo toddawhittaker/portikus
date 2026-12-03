@@ -7,9 +7,9 @@ import {
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
 import { MAX_FILE_NAME_MATCHES } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 
@@ -19,7 +19,6 @@ import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
  * a 409, and a request the contract refuses never leaves the control plane.
  */
 
-const skip = !hasTestDb();
 const AGENT_TOKEN = "fake-agent-token";
 
 let testDb: TestDb;
@@ -65,7 +64,6 @@ function search(jar: CookieJar, id: string, pid: string, body: unknown) {
 }
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({
 		redirectUris: [`${PUBLIC_URL}/auth/callback`],
@@ -74,14 +72,12 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 	await agent.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	agent.projects.clear();
 	agent.files.clear();
@@ -118,7 +114,7 @@ beforeEach(async () => {
 	};
 });
 
-test.skipIf(skip)("the owner gets matching paths from the agent", async () => {
+dbTest("the owner gets matching paths from the agent", async () => {
 	const response = await search(alice, workspaceId, projectId, { query: "COMPOSER" });
 	expect(response.statusCode).toBe(200);
 	expect(response.json()).toEqual({
@@ -127,7 +123,7 @@ test.skipIf(skip)("the owner gets matching paths from the agent", async () => {
 	});
 });
 
-test.skipIf(skip)("the limit reaches the agent, and defaults to twenty", async () => {
+dbTest("the limit reaches the agent, and defaults to twenty", async () => {
 	const cut = await search(alice, workspaceId, projectId, {
 		query: "composer",
 		limit: 1,
@@ -142,7 +138,7 @@ test.skipIf(skip)("the limit reaches the agent, and defaults to twenty", async (
 	expect(defaulted.json().truncated).toBe(true);
 });
 
-test.skipIf(skip)(
+dbTest(
 	"a request the contract refuses is a 400 and never reaches the agent",
 	async () => {
 		const before = searchCalls().length;
@@ -161,26 +157,23 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("the query travels in the body, never in the URL", async () => {
+dbTest("the query travels in the body, never in the URL", async () => {
 	await search(alice, workspaceId, projectId, { query: "secret-plan" });
 	const call = searchCalls().at(-1);
 	expect(call).toEqual({ method: "POST", url: "/projects/essay/file-search" });
 });
 
-test.skipIf(skip)(
-	"another student gets a 404 and the agent is never called",
-	async () => {
-		const bob = new CookieJar();
-		await loginAs(app, "bob", bob);
-		const before = searchCalls().length;
-		const response = await search(bob, workspaceId, projectId, { query: "composer" });
-		expect(response.statusCode).toBe(404);
-		expect(response.json().code).toBe("WORKSPACE_NOT_FOUND");
-		expect(searchCalls().length).toBe(before);
-	},
-);
+dbTest("another student gets a 404 and the agent is never called", async () => {
+	const bob = new CookieJar();
+	await loginAs(app, "bob", bob);
+	const before = searchCalls().length;
+	const response = await search(bob, workspaceId, projectId, { query: "composer" });
+	expect(response.statusCode).toBe(404);
+	expect(response.json().code).toBe("WORKSPACE_NOT_FOUND");
+	expect(searchCalls().length).toBe(before);
+});
 
-test.skipIf(skip)("someone not signed in is refused", async () => {
+dbTest("someone not signed in is refused", async () => {
 	const before = searchCalls().length;
 	const response = await search(new CookieJar(), workspaceId, projectId, {
 		query: "x",
@@ -189,14 +182,14 @@ test.skipIf(skip)("someone not signed in is refused", async () => {
 	expect(searchCalls()).toHaveLength(before);
 });
 
-test.skipIf(skip)("a project that is not in this workspace is a 404", async () => {
+dbTest("a project that is not in this workspace is a 404", async () => {
 	const response = await search(alice, workspaceId, crypto.randomUUID(), {
 		query: "composer",
 	});
 	expect(response.statusCode).toBe(404);
 });
 
-test.skipIf(skip)("a stopped workspace answers 409", async () => {
+dbTest("a stopped workspace answers 409", async () => {
 	await testDb.db
 		.updateTable("workspaces")
 		.set({ state: "stopped", updated_at: new Date().toISOString() })
@@ -223,7 +216,7 @@ function searchOverHttp(body: unknown, signal?: AbortSignal) {
 	);
 }
 
-test.skipIf(skip)(
+dbTest(
 	"a search the browser waits for is not cancelled once its body is read",
 	async () => {
 		const before = agent.searchAborted;
@@ -233,7 +226,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("a hung-up search is cancelled at the agent too", async () => {
+dbTest("a hung-up search is cancelled at the agent too", async () => {
 	const before = agent.searchAborted;
 	const controller = new AbortController();
 	const pending = searchOverHttp({ query: "slow" }, controller.signal);

@@ -7,15 +7,14 @@ import {
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
 import { AgentMeter } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 
 /** The status bar's agent meter (SPEC.md §25.10). */
 
-const skip = !hasTestDb();
 const AGENT_TOKEN = "agent-meter-token";
 
 let testDb: TestDb;
@@ -29,7 +28,6 @@ let workspaceId: string;
 let aliceId: string;
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({
 		redirectUris: [`${PUBLIC_URL}/auth/callback`],
@@ -38,7 +36,6 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 	await agent.close();
@@ -77,7 +74,6 @@ async function start(overrides: { AGENT_PORT?: number } = {}): Promise<void> {
 }
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	return async () => {
 		await app?.close();
@@ -139,34 +135,31 @@ async function addUsage(
 		.execute();
 }
 
-test.skipIf(skip)(
-	"the owner gets limits from the agent and today's counts",
-	async () => {
-		await start();
-		await setLimits({ providers: [plan("claude", "Claude", 42, inDays(3))] });
-		await addUsage(aliceId, 0, { input: 10, cost: 0.5 });
-		await addUsage(aliceId, 0, { model: "sonnet", input: 20, cost: 0.25 });
-		await addUsage(aliceId, 1, { input: 999 });
+dbTest("the owner gets limits from the agent and today's counts", async () => {
+	await start();
+	await setLimits({ providers: [plan("claude", "Claude", 42, inDays(3))] });
+	await addUsage(aliceId, 0, { input: 10, cost: 0.5 });
+	await addUsage(aliceId, 0, { model: "sonnet", input: 20, cost: 0.25 });
+	await addUsage(aliceId, 1, { input: 999 });
 
-		const response = await meter(alice);
-		expect(response.statusCode).toBe(200);
-		const body = AgentMeter.parse(response.json());
-		const claude = body.providers.find((one) => one.id === "claude");
-		const codex = body.providers.find((one) => one.id === "codex");
-		expect(claude?.label).toBe("Claude");
-		expect(claude?.plan).toMatchObject({ id: "claude", usedPercent: 42 });
-		expect(claude?.today).toMatchObject({
-			sessions: 2,
-			inputTokens: 30,
-			outputTokens: 10,
-			costUsd: 0.75,
-			linesAdded: 6,
-		});
-		expect(codex).toEqual({ id: "codex", label: "Codex", plan: null, today: null });
-	},
-);
+	const response = await meter(alice);
+	expect(response.statusCode).toBe(200);
+	const body = AgentMeter.parse(response.json());
+	const claude = body.providers.find((one) => one.id === "claude");
+	const codex = body.providers.find((one) => one.id === "codex");
+	expect(claude?.label).toBe("Claude");
+	expect(claude?.plan).toMatchObject({ id: "claude", usedPercent: 42 });
+	expect(claude?.today).toMatchObject({
+		sessions: 2,
+		inputTokens: 30,
+		outputTokens: 10,
+		costUsd: 0.75,
+		linesAdded: 6,
+	});
+	expect(codex).toEqual({ id: "codex", label: "Codex", plan: null, today: null });
+});
 
-test.skipIf(skip)(
+dbTest(
 	"a provider the agent reports beyond the known agents is listed with its plan",
 	async () => {
 		await start();
@@ -177,7 +170,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("an administrator and other students get 404", async () => {
+dbTest("an administrator and other students get 404", async () => {
 	await start();
 	expect((await meter(carol)).statusCode).toBe(404);
 	expect((await meter(bob)).statusCode).toBe(404);
@@ -187,7 +180,7 @@ test.skipIf(skip)("an administrator and other students get 404", async () => {
 	).toBe(401);
 });
 
-test.skipIf(skip)("another user's counts never appear", async () => {
+dbTest("another user's counts never appear", async () => {
 	await start();
 	const bobId = (
 		await testDb.db
@@ -201,7 +194,7 @@ test.skipIf(skip)("another user's counts never appear", async () => {
 	expect(body.providers.every((one) => one.today === null)).toBe(true);
 });
 
-test.skipIf(skip)("an agent that cannot be reached leaves the plan null", async () => {
+dbTest("an agent that cannot be reached leaves the plan null", async () => {
 	await start({ AGENT_PORT: 1 });
 	await addUsage(aliceId, 0, { input: 7 });
 	const response = await meter(alice);
@@ -211,7 +204,7 @@ test.skipIf(skip)("an agent that cannot be reached leaves the plan null", async 
 	expect(body.providers.find((one) => one.id === "claude")?.today?.inputTokens).toBe(7);
 });
 
-test.skipIf(skip)("limits the contract rejects are left out", async () => {
+dbTest("limits the contract rejects are left out", async () => {
 	await start();
 	// 200% used and a reset far in the future are both out of range.
 	await setLimits({
@@ -226,7 +219,7 @@ test.skipIf(skip)("limits the contract rejects are left out", async () => {
 	expect(body.providers.every((one) => one.plan === null)).toBe(true);
 });
 
-test.skipIf(skip)("a stopped workspace still answers, with no limits", async () => {
+dbTest("a stopped workspace still answers, with no limits", async () => {
 	await start();
 	await testDb.db
 		.updateTable("workspaces")

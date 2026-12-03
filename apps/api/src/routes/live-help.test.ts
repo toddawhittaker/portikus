@@ -16,13 +16,13 @@ import {
 import { createDb } from "@portikus/db";
 import {
 	createTestDb,
-	hasTestDb,
+	dbDescribe,
 	insertTestLtiMembership,
 	type TestDb,
 } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
 import { sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import WebSocket from "ws";
 import { liveHelpSockets } from "../live-help/registry.js";
 import { endProjectLiveHelp, LIVE_HELP_STARTED_TITLE } from "../live-help/sessions.js";
@@ -42,7 +42,6 @@ import { terminalSockets } from "../workspaces/terminal-sockets.js";
  * world the instructor teaches the course A belongs to; B is in no course.
  */
 
-const skip = !hasTestDb();
 const AGENT_TOKEN = "live-help-agent-token";
 const ORIGIN = new URL(PUBLIC_URL).origin;
 
@@ -62,7 +61,6 @@ let world: MatrixWorld;
 let helperId: string;
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({
 		users: {
@@ -74,14 +72,12 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 	await agent.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	app = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
 	await app.listen({ port: 0, host: "127.0.0.1" });
@@ -199,7 +195,7 @@ function receivedSince(mark: number): string[] {
 	return agent.received.slice(mark);
 }
 
-describe.skipIf(skip)("starting live help", () => {
+dbDescribe("starting live help", () => {
 	test("opens a session with typing off, audits ids only, and tells the helper", async () => {
 		const res = await start();
 		expect(res.statusCode, res.body).toBe(200);
@@ -291,7 +287,7 @@ describe.skipIf(skip)("starting live help", () => {
 	});
 });
 
-describe.skipIf(skip)("the gate", () => {
+dbDescribe("the gate", () => {
 	async function detail(sid: string, cookie: string, courseId = world.courseId) {
 		return app.inject({ url: detailUrl(sid, courseId), headers: { cookie } });
 	}
@@ -453,7 +449,7 @@ describe.skipIf(skip)("the gate", () => {
 	});
 });
 
-describe.skipIf(skip)("the helper's terminal socket", () => {
+dbDescribe("the helper's terminal socket", () => {
 	test("in view mode carries output but no input, no resize, and no history", async () => {
 		// Earlier output the student saw, which the helper must not get (D3).
 		const seeded = await fetch(
@@ -655,7 +651,7 @@ describe.skipIf(skip)("the helper's terminal socket", () => {
 	});
 });
 
-describe.skipIf(skip)("expiry", () => {
+dbDescribe("expiry", () => {
 	test("an expired session closes without an audit row and frees the workspace", async () => {
 		const sid = await startedId();
 		await testDb.db
@@ -713,7 +709,7 @@ async function endReason(sid: string) {
 	).end_reason;
 }
 
-describe.skipIf(skip)("the student's status", () => {
+dbDescribe("the student's status", () => {
 	test("names the instructors to ask only when the dialog asks for them", async () => {
 		expect((await status()).audience).toEqual([]);
 		expect((await status("?audience=1")).audience).toEqual([
@@ -783,7 +779,7 @@ describe.skipIf(skip)("the student's status", () => {
 	});
 });
 
-describe.skipIf(skip)("archiving and live help", () => {
+dbDescribe("archiving and live help", () => {
 	test("an archive that rolls back leaves the session and its sockets open", async () => {
 		const sid = await startedId();
 		await studentConnected();
@@ -826,7 +822,7 @@ describe.skipIf(skip)("archiving and live help", () => {
 	});
 });
 
-describe.skipIf(skip)("helper socket races", () => {
+dbDescribe("helper socket races", () => {
 	test("a second socket on the same terminal closes the first, and only the second carries input", async () => {
 		const sid = await startedId();
 		await studentConnected();
@@ -923,7 +919,7 @@ describe.skipIf(skip)("helper socket races", () => {
 	});
 });
 
-describe.skipIf(skip)("the start route's write limit", () => {
+dbDescribe("the start route's write limit", () => {
 	test("shares the per-user write limit", async () => {
 		const limited = buildTestServer(testDb.db, mock.issuer, {
 			AGENT_PORT: agent.port,
@@ -974,7 +970,7 @@ describe.skipIf(skip)("the start route's write limit", () => {
 	});
 });
 
-describe.skipIf(skip)("the helper's socket open limit", () => {
+dbDescribe("the helper's socket open limit", () => {
 	function attachCount(): number {
 		return agent.requests.filter((one) =>
 			one.url.includes(`/terminals/${world.a.terminalId}/attach`),

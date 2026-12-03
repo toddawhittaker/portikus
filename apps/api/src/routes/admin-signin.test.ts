@@ -17,20 +17,11 @@ import {
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
 import { AdminSignin, type SiteView } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import {
-	afterAll,
-	afterEach,
-	beforeAll,
-	beforeEach,
-	describe,
-	expect,
-	test,
-} from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "vitest";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 
-const skip = !hasTestDb();
 let testDb: TestDb;
 let mock: MockOidcProvider;
 let dir = "";
@@ -105,19 +96,16 @@ const ENTRA_GROUPS = {
 };
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	dir = await mkdtemp(join(tmpdir(), "admin-signin-"));
 	jobsDir = join(dir, "site-jobs");
@@ -229,7 +217,7 @@ async function testRows() {
 		.execute();
 }
 
-describe.skipIf(skip)("access", () => {
+dbDescribe("access", () => {
 	test("the routes are 404 with no site job directory", async () => {
 		const app = server({ SITE_JOBS_DIR: undefined });
 		const { send } = await signIn(app, "carol");
@@ -258,7 +246,7 @@ describe.skipIf(skip)("access", () => {
 	});
 });
 
-describe.skipIf(skip)("GET /admin/signin", () => {
+dbDescribe("GET /admin/signin", () => {
 	test("shows the provider with only a flag for the secret, the trial and no test yet", async () => {
 		await putView();
 		await openTrial();
@@ -304,7 +292,7 @@ describe.skipIf(skip)("GET /admin/signin", () => {
 	});
 });
 
-describe.skipIf(skip)("POST /admin/signin", () => {
+dbDescribe("POST /admin/signin", () => {
 	test("writes an owner-only signin request and an audit row without the secret", async () => {
 		await putView({ clientSecretSet: false });
 		const app = server();
@@ -383,7 +371,7 @@ describe.skipIf(skip)("POST /admin/signin", () => {
 	});
 });
 
-describe.skipIf(skip)("missing_secret, checked before the root job sees it", () => {
+dbDescribe("missing_secret, checked before the root job sees it", () => {
 	const cases: Array<[string, Partial<SiteView>, Record<string, unknown>, boolean]> = [
 		["same provider and client, secret kept", {}, {}, false],
 		["no secret stored", { clientSecretSet: false }, {}, true],
@@ -449,7 +437,7 @@ describe.skipIf(skip)("missing_secret, checked before the root job sees it", () 
 	});
 });
 
-describe.skipIf(skip)("validation agrees with the root job's shared values", () => {
+dbDescribe("validation agrees with the root job's shared values", () => {
 	const fixture = JSON.parse(
 		// The values the root job's own tests use (ADR 0059).
 		readFileSync(
@@ -517,7 +505,7 @@ describe.skipIf(skip)("validation agrees with the root job's shared values", () 
 	});
 });
 
-describe.skipIf(skip)("the test sign-in", () => {
+dbDescribe("the test sign-in", () => {
 	test("starts at the provider's own connector, asking to sign in again", async () => {
 		await putView();
 		const app = server();
@@ -734,7 +722,7 @@ describe.skipIf(skip)("the test sign-in", () => {
 	});
 });
 
-describe.skipIf(skip)("keep and roll back", () => {
+dbDescribe("keep and roll back", () => {
 	test("Keep waits for a passing test of the open trial", async () => {
 		await putView();
 		await openTrial();
@@ -815,7 +803,7 @@ describe.skipIf(skip)("keep and roll back", () => {
 	});
 });
 
-describe.skipIf(skip)("roles from provider groups (SPEC.md 5.1, 24.8)", () => {
+dbDescribe("roles from provider groups (SPEC.md 5.1, 24.8)", () => {
 	test("the view's group settings reach the page, never the key", async () => {
 		await putView({
 			provider: "google",

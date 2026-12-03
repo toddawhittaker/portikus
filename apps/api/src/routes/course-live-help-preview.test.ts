@@ -7,12 +7,12 @@ import {
 import { LiveHelpStatus } from "@portikus/contracts";
 import {
 	createTestDb,
-	hasTestDb,
+	dbDescribe,
 	insertTestLtiMembership,
 	type TestDb,
 } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { clearPreviewLookups, createPreviewSession } from "../preview/store.js";
 import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
 import {
@@ -29,7 +29,6 @@ import {
  * on, and the helper never keeps the workspace awake.
  */
 
-const skip = !hasTestDb();
 const AGENT_TOKEN = "live-help-preview-agent-token";
 const SUFFIX = "preview.localhost";
 const COOKIE = "portikus-preview";
@@ -43,21 +42,18 @@ let world: MatrixWorld;
 let helperId: string;
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({ users: MATRIX_MOCK_USERS });
 	agent = await startFakeAgent(AGENT_TOKEN);
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 	await agent.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	app = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
 	await app.listen({ port: 0, host: "127.0.0.1" });
@@ -227,7 +223,7 @@ async function forgedSession(
 	});
 }
 
-describe.skipIf(skip)("the helper's listening list", () => {
+dbDescribe("the helper's listening list", () => {
 	test("lists A's ports with no process or container details", async () => {
 		const sid = await startedId();
 		const res = await app.inject({
@@ -257,7 +253,7 @@ describe.skipIf(skip)("the helper's listening list", () => {
 	});
 });
 
-describe.skipIf(skip)("the helper's preview grants", () => {
+dbDescribe("the helper's preview grants", () => {
 	test("open a preview in view mode, audited with ids and the port", async () => {
 		const sid = await startedId();
 		const token = await helperPreview(sid);
@@ -288,7 +284,7 @@ describe.skipIf(skip)("the helper's preview grants", () => {
 	});
 });
 
-describe.skipIf(skip)("the gateway's owner check", () => {
+dbDescribe("the gateway's owner check", () => {
 	test("never records activity for the helper's navigations", async () => {
 		const sid = await startedId();
 		const token = await helperPreview(sid);
@@ -347,7 +343,7 @@ describe.skipIf(skip)("the gateway's owner check", () => {
 	});
 });
 
-describe.skipIf(skip)("the gateway's live checks on the helper", () => {
+dbDescribe("the gateway's live checks on the helper", () => {
 	test("refuses the helper once the student closes their workspace", async () => {
 		const sid = await startedId();
 		const token = await helperPreview(sid);

@@ -7,9 +7,9 @@ import {
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
 import type { GitDiff, GitStatus } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 
@@ -19,7 +19,6 @@ import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
  * path leaves the control plane without being checked (SPEC.md §5.2, §24.6).
  */
 
-const skip = !hasTestDb();
 const AGENT_TOKEN = "fake-agent-token";
 
 let testDb: TestDb;
@@ -98,7 +97,6 @@ function get(jar: CookieJar, id: string, pid: string, route: string, query = "")
 }
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({
 		redirectUris: [`${PUBLIC_URL}/auth/callback`],
@@ -107,14 +105,12 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 	await agent.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	agent.projects.clear();
 	agent.files.clear();
@@ -137,7 +133,7 @@ beforeEach(async () => {
 	};
 });
 
-test.skipIf(skip)("git status comes back for the owner", async () => {
+dbTest("git status comes back for the owner", async () => {
 	const response = await get(alice, workspaceId, projectId, "git/status");
 	expect(response.statusCode).toBe(200);
 	// Ignored paths only when hidden files are shown (SPEC.md §12.1).
@@ -147,7 +143,7 @@ test.skipIf(skip)("git status comes back for the owner", async () => {
 	expect(hidden.json().ignored).toEqual(["node_modules/"]);
 });
 
-test.skipIf(skip)("a hidden flag the contract rejects is a 400", async () => {
+dbTest("a hidden flag the contract rejects is a 400", async () => {
 	const response = await get(
 		alice,
 		workspaceId,
@@ -159,7 +155,7 @@ test.skipIf(skip)("a hidden flag the contract rejects is a 400", async () => {
 	expect(response.json().code).toBe("VALIDATION_FAILED");
 });
 
-test.skipIf(skip)("baseline status and diff come back for the owner", async () => {
+dbTest("baseline status and diff come back for the owner", async () => {
 	const object = "c".repeat(40);
 	const status = await get(
 		alice,
@@ -193,7 +189,7 @@ test.skipIf(skip)("baseline status and diff come back for the owner", async () =
 	expect(escaped.statusCode).toBe(400);
 });
 
-test.skipIf(skip)("git diff comes back for the owner", async () => {
+dbTest("git diff comes back for the owner", async () => {
 	const response = await get(
 		alice,
 		workspaceId,
@@ -205,7 +201,7 @@ test.skipIf(skip)("git diff comes back for the owner", async () => {
 	expect(response.json()).toEqual(DIFF);
 });
 
-test.skipIf(skip)("a diff of an unknown path is an empty addition", async () => {
+dbTest("a diff of an unknown path is an empty addition", async () => {
 	const response = await get(
 		alice,
 		workspaceId,
@@ -223,7 +219,7 @@ test.skipIf(skip)("a diff of an unknown path is an empty addition", async () => 
 	});
 });
 
-test.skipIf(skip)("search comes back for the owner", async () => {
+dbTest("search comes back for the owner", async () => {
 	const response = await get(alice, workspaceId, projectId, "search", "?q=hello");
 	expect(response.statusCode).toBe(200);
 	expect(response.json()).toEqual({
@@ -234,7 +230,7 @@ test.skipIf(skip)("search comes back for the owner", async () => {
 	});
 });
 
-test.skipIf(skip)("an empty or control-character query is a 400", async () => {
+dbTest("an empty or control-character query is a 400", async () => {
 	expect((await get(alice, workspaceId, projectId, "search", "?q=")).statusCode).toBe(
 		400,
 	);
@@ -242,7 +238,7 @@ test.skipIf(skip)("an empty or control-character query is a 400", async () => {
 	expect(control.statusCode).toBe(400);
 });
 
-test.skipIf(skip)("a traversal path is refused before the request leaves", async () => {
+dbTest("a traversal path is refused before the request leaves", async () => {
 	// The fake agent would have to be asked for it to have seen anything.
 	const response = await get(
 		alice,
@@ -255,7 +251,7 @@ test.skipIf(skip)("a traversal path is refused before the request leaves", async
 	expect(response.json().code).toBe("VALIDATION_FAILED");
 });
 
-test.skipIf(skip)("another student gets a 404 on all three", async () => {
+dbTest("another student gets a 404 on all three", async () => {
 	const bob = new CookieJar();
 	await loginAs(app, "bob", bob);
 	const object = "a".repeat(40);
@@ -272,7 +268,7 @@ test.skipIf(skip)("another student gets a 404 on all three", async () => {
 	}
 });
 
-test.skipIf(skip)("a stopped workspace answers 409 on all three", async () => {
+dbTest("a stopped workspace answers 409 on all three", async () => {
 	// A student has one workspace, so this is the same one, stopped.
 	await testDb.db
 		.updateTable("workspaces")
@@ -294,7 +290,7 @@ test.skipIf(skip)("a stopped workspace answers 409 on all three", async () => {
 	}
 });
 
-test.skipIf(skip)(
+dbTest(
 	"a git command that takes most of the agent's budget still answers",
 	async () => {
 		// The agent allows GIT_TIMEOUT_MS per command, so the control plane must
@@ -318,7 +314,7 @@ test.skipIf(skip)(
 	30_000,
 );
 
-test.skipIf(skip)("an answer the contract rejects is a 503", async () => {
+dbTest("an answer the contract rejects is a 503", async () => {
 	// The agent sent something that is not a GitStatus at all.
 	agent.git.set(`/${slug}`, {
 		status: { repo: "yes" } as unknown as GitStatus,
@@ -328,7 +324,7 @@ test.skipIf(skip)("an answer the contract rejects is a 503", async () => {
 	expect(response.json().code).toBe("AGENT_UNAVAILABLE");
 });
 
-test.skipIf(skip)("a cancelled search cancels it at the agent too", async () => {
+dbTest("a cancelled search cancels it at the agent too", async () => {
 	const before = agent.searchAborted;
 	const address = app.server.address() as AddressInfo;
 	const controller = new AbortController();
@@ -346,7 +342,7 @@ test.skipIf(skip)("a cancelled search cancels it at the agent too", async () => 
 		.toBeGreaterThan(before);
 });
 
-test.skipIf(skip)("the search options reach the agent", async () => {
+dbTest("the search options reach the agent", async () => {
 	const response = await get(
 		alice,
 		workspaceId,
@@ -366,55 +362,49 @@ test.skipIf(skip)("the search options reach the agent", async () => {
 	});
 });
 
-test.skipIf(skip)(
-	"a pattern the agent refuses is a 400 the panel can name",
-	async () => {
-		const response = await get(
-			alice,
-			workspaceId,
-			projectId,
-			"search",
-			"?q=(&regex=true",
-		);
-		expect(response.statusCode).toBe(400);
-		expect(response.json()).toMatchObject({
-			code: "PATTERN_INVALID",
-			message: "That regular expression is not valid.",
-		});
-	},
-);
+dbTest("a pattern the agent refuses is a 400 the panel can name", async () => {
+	const response = await get(
+		alice,
+		workspaceId,
+		projectId,
+		"search",
+		"?q=(&regex=true",
+	);
+	expect(response.statusCode).toBe(400);
+	expect(response.json()).toMatchObject({
+		code: "PATTERN_INVALID",
+		message: "That regular expression is not valid.",
+	});
+});
 
-test.skipIf(skip)(
-	"a diff against a ref is relayed, and an unknown ref is a 400",
-	async () => {
-		const atRef: GitDiff = { ...DIFF, before: "older\n" };
-		agent.git.set(`/${slug}`, {
-			status: STATUS,
-			diffs: { "README.md": DIFF, "v1:README.md": atRef },
-		});
-		const ok = await get(
-			alice,
-			workspaceId,
-			projectId,
-			"git/diff",
-			"?path=README.md&ref=v1",
-		);
-		expect(ok.statusCode).toBe(200);
-		expect(ok.json()).toEqual(atRef);
+dbTest("a diff against a ref is relayed, and an unknown ref is a 400", async () => {
+	const atRef: GitDiff = { ...DIFF, before: "older\n" };
+	agent.git.set(`/${slug}`, {
+		status: STATUS,
+		diffs: { "README.md": DIFF, "v1:README.md": atRef },
+	});
+	const ok = await get(
+		alice,
+		workspaceId,
+		projectId,
+		"git/diff",
+		"?path=README.md&ref=v1",
+	);
+	expect(ok.statusCode).toBe(200);
+	expect(ok.json()).toEqual(atRef);
 
-		const unknown = await get(
-			alice,
-			workspaceId,
-			projectId,
-			"git/diff",
-			"?path=README.md&ref=nope",
-		);
-		expect(unknown.statusCode).toBe(400);
-		expect(unknown.json().message).toBe("That Git ref does not name a commit.");
-	},
-);
+	const unknown = await get(
+		alice,
+		workspaceId,
+		projectId,
+		"git/diff",
+		"?path=README.md&ref=nope",
+	);
+	expect(unknown.statusCode).toBe(400);
+	expect(unknown.json().message).toBe("That Git ref does not name a commit.");
+});
 
-test.skipIf(skip)("a ref that could read as an option never leaves", async () => {
+dbTest("a ref that could read as an option never leaves", async () => {
 	for (const ref of ["-x", "--output=/tmp/x", "a..b", "a\nb", "x".repeat(257)]) {
 		const response = await get(
 			alice,

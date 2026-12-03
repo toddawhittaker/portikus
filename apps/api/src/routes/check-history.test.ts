@@ -15,14 +15,13 @@ import {
 	CHECKS_FILE_PATH,
 	MAX_STORED_RUNS_PER_PROJECT,
 } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 import { pruneCheckRuns, pruneProjectRuns } from "./check-history.js";
 
-const skip = !hasTestDb();
 const AGENT_TOKEN = "fake-agent-token";
 const CHECKS = {
 	checks: [
@@ -102,14 +101,12 @@ async function storedFor(pid: string) {
 }
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
 	agent = await startFakeAgent(AGENT_TOKEN);
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 	await agent.close();
@@ -122,7 +119,6 @@ let aliceWs: string;
 let aliceProject: string;
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	agent.projects.clear();
 	agent.files.clear();
@@ -146,47 +142,44 @@ beforeEach(async () => {
 	};
 });
 
-test.skipIf(skip)(
-	"each finished run is kept with its result, timing and output",
-	async () => {
-		await run(alice, aliceWs, aliceProject);
-		await run(alice, aliceWs, aliceProject);
-		await run(alice, aliceWs, aliceProject, "lint");
+dbTest("each finished run is kept with its result, timing and output", async () => {
+	await run(alice, aliceWs, aliceProject);
+	await run(alice, aliceWs, aliceProject);
+	await run(alice, aliceWs, aliceProject, "lint");
 
-		const response = await history(alice, aliceWs, aliceProject);
-		expect(response.statusCode).toBe(200);
-		const runs = response.json().runs;
-		expect(runs).toHaveLength(2);
-		expect(runs[0]).toMatchObject({ checkId: "tests", state: "passed", exitCode: 0 });
-		expect(runs[0].durationMs).toBeGreaterThanOrEqual(0);
-		// Newest first.
-		expect(Date.parse(runs[0].startedAt)).toBeGreaterThanOrEqual(
-			Date.parse(runs[1].startedAt),
-		);
+	const response = await history(alice, aliceWs, aliceProject);
+	expect(response.statusCode).toBe(200);
+	const runs = response.json().runs;
+	expect(runs).toHaveLength(2);
+	expect(runs[0]).toMatchObject({ checkId: "tests", state: "passed", exitCode: 0 });
+	expect(runs[0].durationMs).toBeGreaterThanOrEqual(0);
+	// Newest first.
+	expect(Date.parse(runs[0].startedAt)).toBeGreaterThanOrEqual(
+		Date.parse(runs[1].startedAt),
+	);
 
-		const lint = (await history(alice, aliceWs, aliceProject, "lint")).json().runs;
-		expect(lint).toMatchObject([{ state: "failed", exitCode: 1 }]);
+	const lint = (await history(alice, aliceWs, aliceProject, "lint")).json().runs;
+	expect(lint).toMatchObject([{ state: "failed", exitCode: 1 }]);
 
-		const output = await app.inject({
-			method: "GET",
-			url: `${base(aliceWs, aliceProject)}/lint/history/${lint[0].id}/output`,
-			headers: { cookie: alice.cookieHeader() },
-		});
-		expect(output.statusCode).toBe(200);
-		expect(Buffer.from(output.json().output, "base64").toString()).toContain(
-			"1 test failed",
-		);
-	},
-);
+	const output = await app.inject({
+		method: "GET",
+		url: `${base(aliceWs, aliceProject)}/lint/history/${lint[0].id}/output`,
+		headers: { cookie: alice.cookieHeader() },
+	});
+	expect(output.statusCode).toBe(200);
+	expect(Buffer.from(output.json().output, "base64").toString()).toContain(
+		"1 test failed",
+	);
+});
 
-test.skipIf(skip)("reading twice stores each run once", async () => {
+dbTest("reading twice stores each run once", async () => {
 	await run(alice, aliceWs, aliceProject);
 	await history(alice, aliceWs, aliceProject);
 	await history(alice, aliceWs, aliceProject);
 	expect(await storedFor(aliceProject)).toHaveLength(1);
 });
 
-test.skipIf(skip)("history survives a stopped workspace", async () => {
+dbTest("history survives a stopped workspace", async () => {
 	await run(alice, aliceWs, aliceProject);
 	await history(alice, aliceWs, aliceProject);
 	await testDb.db.updateTable("workspaces").set({ state: "stopped" }).execute();
@@ -195,7 +188,7 @@ test.skipIf(skip)("history survives a stopped workspace", async () => {
 	expect(response.json().runs).toHaveLength(1);
 });
 
-test.skipIf(skip)(
+dbTest(
 	"a workspace's runs are kept only under its own project, never another's",
 	async () => {
 		const bobWs = await workspaceOf(bob);
@@ -227,21 +220,18 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
-	"a signed-out caller gets a 401 and a bad check id a 400",
-	async () => {
-		const out = await app.inject({
-			method: "GET",
-			url: `${base(aliceWs, aliceProject)}/tests/history`,
-		});
-		expect(out.statusCode).toBe(401);
-		expect((await history(alice, aliceWs, aliceProject, "Not_An_Id")).statusCode).toBe(
-			400,
-		);
-	},
-);
+dbTest("a signed-out caller gets a 401 and a bad check id a 400", async () => {
+	const out = await app.inject({
+		method: "GET",
+		url: `${base(aliceWs, aliceProject)}/tests/history`,
+	});
+	expect(out.statusCode).toBe(401);
+	expect((await history(alice, aliceWs, aliceProject, "Not_An_Id")).statusCode).toBe(
+		400,
+	);
+});
 
-test.skipIf(skip)("only the newest runs of each check are kept", async () => {
+dbTest("only the newest runs of each check are kept", async () => {
 	const values = Array.from({ length: CHECK_HISTORY_PER_CHECK + 5 }, (_, i) => ({
 		project_id: aliceProject,
 		check_id: "tests",
@@ -274,7 +264,7 @@ test.skipIf(skip)("only the newest runs of each check are kept", async () => {
 	expect(await storedFor(aliceProject)).toHaveLength(CHECK_HISTORY_PER_CHECK + 1);
 });
 
-test.skipIf(skip)(
+dbTest(
 	"an agent that cannot answer still leaves the stored runs readable",
 	async () => {
 		await run(alice, aliceWs, aliceProject);
@@ -290,7 +280,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"a hostile agent's made-up check ids cannot grow a project past its cap (SPEC.md §24.1, §25)",
 	async () => {
 		const values = Array.from({ length: 100 }, (_, check) =>
@@ -329,7 +319,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("a sync asks the agent only for the check's new runs", async () => {
+dbTest("a sync asks the agent only for the check's new runs", async () => {
 	await run(alice, aliceWs, aliceProject);
 	await run(alice, aliceWs, aliceProject, "lint");
 	await history(alice, aliceWs, aliceProject);
@@ -361,7 +351,7 @@ test.skipIf(skip)("a sync asks the agent only for the check's new runs", async (
 	expect(await storedFor(aliceProject)).toHaveLength(2);
 });
 
-test.skipIf(skip)("an older agent that ignores the query still works", async () => {
+dbTest("an older agent that ignores the query still works", async () => {
 	agent.ignoreFinishedQuery = true;
 	try {
 		await run(alice, aliceWs, aliceProject);

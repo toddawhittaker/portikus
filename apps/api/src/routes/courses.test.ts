@@ -1,43 +1,20 @@
 import { createSession } from "@portikus/auth";
 import { CourseMembersResponse, CoursesResponse } from "@portikus/contracts";
 import {
-	createTestDb,
-	hasTestDb,
+	dbTest,
 	insertTestLtiMembership,
 	insertTestLtiUser,
 	insertTestUser,
-	type TestDb,
 } from "@portikus/db/testing";
-import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { expect } from "vitest";
+import { PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
 /** The Course page API. */
 
-const skip = !hasTestDb();
-let testDb: TestDb;
-let app: FastifyInstance;
-
-beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await testDb.close();
-});
-
-beforeEach(async () => {
-	if (skip) return;
-	await testDb.truncate();
-	app = buildTestServer(testDb.db, "http://127.0.0.1:1/unused");
-	await app.ready();
-	return () => app.close();
-});
+const world = useApiWorld({ mock: false });
 
 async function cookieFor(userId: string): Promise<string> {
-	const session = await createSession(testDb.db, userId, 3600, {
+	const session = await createSession(world.db, userId, 3600, {
 		method: "oidc",
 		courseUserId: null,
 	});
@@ -45,11 +22,11 @@ async function cookieFor(userId: string): Promise<string> {
 }
 
 function get(url: string, cookie?: string) {
-	return app.inject({ url, headers: cookie ? { cookie } : {} });
+	return world.app.inject({ url, headers: cookie ? { cookie } : {} });
 }
 
 function remove(courseId: string, userId: string, cookie: string, origin = PUBLIC_URL) {
-	return app.inject({
+	return world.app.inject({
 		method: "POST",
 		url: `/courses/${courseId}/members/${userId}/remove`,
 		headers: { cookie, origin },
@@ -57,7 +34,7 @@ function remove(courseId: string, userId: string, cookie: string, origin = PUBLI
 }
 
 async function memberIds(contextId: string): Promise<string[]> {
-	const rows = await testDb.db
+	const rows = await world.db
 		.selectFrom("lti_memberships")
 		.select("user_id")
 		.where("context_id", "=", contextId)
@@ -67,47 +44,47 @@ async function memberIds(contextId: string): Promise<string[]> {
 
 /** Ivy teaches CS 101 (with Sam and Tom) and is a student in CS 240. */
 async function seed() {
-	const ivy = await insertTestLtiUser(testDb.db, undefined, {
+	const ivy = await insertTestLtiUser(world.db, undefined, {
 		display_name: "Ivy Instructor",
 		email: "ivy@example.edu",
 		role: "instructor",
 	});
-	const sam = await insertTestLtiUser(testDb.db, undefined, {
+	const sam = await insertTestLtiUser(world.db, undefined, {
 		display_name: "Sam Student",
 		email: "sam@example.edu",
 	});
-	const tom = await insertTestLtiUser(testDb.db, undefined, {
+	const tom = await insertTestLtiUser(world.db, undefined, {
 		display_name: "Tom Assistant",
 		role: "instructor",
 	});
-	const lee = await insertTestLtiUser(testDb.db, undefined, {
+	const lee = await insertTestLtiUser(world.db, undefined, {
 		display_name: "Lee Learner",
 	});
-	const admin = await insertTestUser(testDb.db, { role: "administrator" });
-	const cs101 = await insertTestLtiMembership(testDb.db, ivy, {
+	const admin = await insertTestUser(world.db, { role: "administrator" });
+	const cs101 = await insertTestLtiMembership(world.db, ivy, {
 		contextId: "cs101",
 		title: "CS 101",
 		role: "instructor",
 	});
-	await insertTestLtiMembership(testDb.db, sam, {
+	await insertTestLtiMembership(world.db, sam, {
 		contextId: "cs101",
 		title: "CS 101",
 	});
-	await insertTestLtiMembership(testDb.db, tom, {
+	await insertTestLtiMembership(world.db, tom, {
 		contextId: "cs101",
 		title: "CS 101",
 		role: "instructor",
 	});
-	const cs240 = await insertTestLtiMembership(testDb.db, lee, {
+	const cs240 = await insertTestLtiMembership(world.db, lee, {
 		contextId: "cs240",
 		title: "CS 240",
 		role: "instructor",
 	});
-	await insertTestLtiMembership(testDb.db, ivy, {
+	await insertTestLtiMembership(world.db, ivy, {
 		contextId: "cs240",
 		title: "CS 240",
 	});
-	await testDb.db
+	await world.db
 		.insertInto("workspaces")
 		.values({
 			owner_user_id: sam,
@@ -121,25 +98,22 @@ async function seed() {
 	return { ivy, sam, tom, lee, admin, cs101, cs240 };
 }
 
-test.skipIf(skip)(
-	"GET /courses lists only the courses the caller teaches",
-	async () => {
-		const { ivy, sam, admin, cs101 } = await seed();
-		const mine = await get("/courses", await cookieFor(ivy));
-		expect(mine.statusCode).toBe(200);
-		expect(CoursesResponse.parse(mine.json())).toEqual([
-			{ id: cs101, title: "CS 101", platformName: "Test LMS", profile: "agentic" },
-		]);
-		for (const other of [sam, admin]) {
-			const res = await get("/courses", await cookieFor(other));
-			expect(res.statusCode).toBe(200);
-			expect(res.json()).toEqual([]);
-		}
-		expect((await get("/courses")).statusCode).toBe(401);
-	},
-);
+dbTest("GET /courses lists only the courses the caller teaches", async () => {
+	const { ivy, sam, admin, cs101 } = await seed();
+	const mine = await get("/courses", await cookieFor(ivy));
+	expect(mine.statusCode).toBe(200);
+	expect(CoursesResponse.parse(mine.json())).toEqual([
+		{ id: cs101, title: "CS 101", platformName: "Test LMS", profile: "agentic" },
+	]);
+	for (const other of [sam, admin]) {
+		const res = await get("/courses", await cookieFor(other));
+		expect(res.statusCode).toBe(200);
+		expect(res.json()).toEqual([]);
+	}
+	expect((await get("/courses")).statusCode).toBe(401);
+});
 
-test.skipIf(skip)(
+dbTest(
 	"members are sorted by role then name, with user ids but no emails",
 	async () => {
 		const { ivy, sam, cs101 } = await seed();
@@ -172,72 +146,66 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
-	"members answer 404 to anyone but an instructor of that course",
-	async () => {
-		const { sam, admin, ivy, cs101, cs240 } = await seed();
-		const cases: Array<[string, string]> = [
-			// A student of the course.
-			[`/courses/${cs101}/members`, await cookieFor(sam)],
-			// An administrator.
-			[`/courses/${cs101}/members`, await cookieFor(admin)],
-			// Ivy is only a student in CS 240.
-			[`/courses/${cs240}/members`, await cookieFor(ivy)],
-			[`/courses/${crypto.randomUUID()}/members`, await cookieFor(ivy)],
-			["/courses/not-a-uuid/members", await cookieFor(ivy)],
-		];
-		for (const [url, cookie] of cases) {
-			const res = await get(url, cookie);
-			expect(res.statusCode, url).toBe(404);
-			expect(res.body).not.toContain("Sam Student");
-		}
-		expect((await get(`/courses/${cs101}/members`)).statusCode).toBe(401);
-	},
-);
+dbTest("members answer 404 to anyone but an instructor of that course", async () => {
+	const { sam, admin, ivy, cs101, cs240 } = await seed();
+	const cases: Array<[string, string]> = [
+		// A student of the course.
+		[`/courses/${cs101}/members`, await cookieFor(sam)],
+		// An administrator.
+		[`/courses/${cs101}/members`, await cookieFor(admin)],
+		// Ivy is only a student in CS 240.
+		[`/courses/${cs240}/members`, await cookieFor(ivy)],
+		[`/courses/${crypto.randomUUID()}/members`, await cookieFor(ivy)],
+		["/courses/not-a-uuid/members", await cookieFor(ivy)],
+	];
+	for (const [url, cookie] of cases) {
+		const res = await get(url, cookie);
+		expect(res.statusCode, url).toBe(404);
+		expect(res.body).not.toContain("Sam Student");
+	}
+	expect((await get(`/courses/${cs101}/members`)).statusCode).toBe(401);
+});
 
-test.skipIf(skip)(
-	"an instructor removes one student's membership and nothing else",
-	async () => {
-		const { ivy, sam, tom, cs101 } = await seed();
-		const res = await remove(cs101, sam, await cookieFor(ivy));
-		expect(res.statusCode).toBe(200);
-		expect(await memberIds(cs101)).toEqual([ivy, tom].sort());
-		// The account and the workspace stay.
-		const user = await testDb.db
-			.selectFrom("users")
-			.select("id")
-			.where("id", "=", sam)
-			.executeTakeFirst();
-		expect(user).toBeDefined();
-		const ws = await testDb.db
-			.selectFrom("workspaces")
-			.select("state")
-			.where("owner_user_id", "=", sam)
-			.executeTakeFirstOrThrow();
-		expect(ws.state).toBe("running");
+dbTest("an instructor removes one student's membership and nothing else", async () => {
+	const { ivy, sam, tom, cs101 } = await seed();
+	const res = await remove(cs101, sam, await cookieFor(ivy));
+	expect(res.statusCode).toBe(200);
+	expect(await memberIds(cs101)).toEqual([ivy, tom].sort());
+	// The account and the workspace stay.
+	const user = await world.db
+		.selectFrom("users")
+		.select("id")
+		.where("id", "=", sam)
+		.executeTakeFirst();
+	expect(user).toBeDefined();
+	const ws = await world.db
+		.selectFrom("workspaces")
+		.select("state")
+		.where("owner_user_id", "=", sam)
+		.executeTakeFirstOrThrow();
+	expect(ws.state).toBe("running");
 
-		const events = await testDb.db
-			.selectFrom("audit_events")
-			.selectAll()
-			.where("action", "=", "course.member_removed")
-			.execute();
-		expect(events).toHaveLength(1);
-		const event = events[0];
-		expect(event?.actor).toBe(`user:${ivy}`);
-		expect(event?.target).toBe(sam);
-		expect(event?.result).toBe("ok");
-		const text = JSON.stringify(event);
-		expect(text).toContain(cs101);
-		for (const pii of ["Sam", "Ivy", "@example.edu", "subject-"]) {
-			expect(text).not.toContain(pii);
-		}
+	const events = await world.db
+		.selectFrom("audit_events")
+		.selectAll()
+		.where("action", "=", "course.member_removed")
+		.execute();
+	expect(events).toHaveLength(1);
+	const event = events[0];
+	expect(event?.actor).toBe(`user:${ivy}`);
+	expect(event?.target).toBe(sam);
+	expect(event?.result).toBe("ok");
+	const text = JSON.stringify(event);
+	expect(text).toContain(cs101);
+	for (const pii of ["Sam", "Ivy", "@example.edu", "subject-"]) {
+		expect(text).not.toContain(pii);
+	}
 
-		// Gone now, so a second remove is a 404.
-		expect((await remove(cs101, sam, await cookieFor(ivy))).statusCode).toBe(404);
-	},
-);
+	// Gone now, so a second remove is a 404.
+	expect((await remove(cs101, sam, await cookieFor(ivy))).statusCode).toBe(404);
+});
 
-test.skipIf(skip)(
+dbTest(
 	"removing is refused for students, other courses, yourself, instructors, non-members and without CSRF",
 	async () => {
 		const { ivy, sam, tom, lee, admin, cs101, cs240 } = await seed();
@@ -277,7 +245,7 @@ test.skipIf(skip)(
 		expect(instructor?.json().message).toBe(
 			"Only students can be removed from a course. Instructors are managed in the LMS.",
 		);
-		const anonymous = await app.inject({
+		const anonymous = await world.app.inject({
 			method: "POST",
 			url: `/courses/${cs101}/members/${sam}/remove`,
 			headers: { origin: PUBLIC_URL },
@@ -285,7 +253,7 @@ test.skipIf(skip)(
 		expect(anonymous.statusCode).toBe(401);
 		expect(await memberIds(cs101)).toEqual(before101);
 		expect(await memberIds(cs240)).toEqual(before240);
-		const events = await testDb.db
+		const events = await world.db
 			.selectFrom("audit_events")
 			.select("id")
 			.where("action", "=", "course.member_removed")
@@ -300,7 +268,7 @@ function setProfile(
 	payload: unknown = { profile: "traditional" },
 	origin = PUBLIC_URL,
 ) {
-	return app.inject({
+	return world.app.inject({
 		method: "PUT",
 		url: `/courses/${courseId}/profile`,
 		headers: { cookie, origin },
@@ -309,7 +277,7 @@ function setProfile(
 }
 
 async function profileOf(courseId: string): Promise<string> {
-	const row = await testDb.db
+	const row = await world.db
 		.selectFrom("lti_contexts")
 		.select("profile")
 		.where("id", "=", courseId)
@@ -318,7 +286,7 @@ async function profileOf(courseId: string): Promise<string> {
 }
 
 // SPEC.md 8.7: the course's instructor sets the profile, and the change is audited.
-test.skipIf(skip)(
+dbTest(
 	"an instructor sets the profile of a course they teach, with an audit row",
 	async () => {
 		const { ivy, tom, cs101 } = await seed();
@@ -330,7 +298,7 @@ test.skipIf(skip)(
 		const listed = await get("/courses", await cookieFor(tom));
 		expect(CoursesResponse.parse(listed.json())[0]?.profile).toBe("traditional");
 
-		const events = await testDb.db
+		const events = await world.db
 			.selectFrom("audit_events")
 			.selectAll()
 			.where("action", "=", "course.profile_changed")
@@ -350,7 +318,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"the profile is refused for a student, another course's instructor, an administrator, a stranger, bad input and no CSRF",
 	async () => {
 		const { ivy, sam, lee, admin, cs101, cs240 } = await seed();
@@ -399,7 +367,7 @@ test.skipIf(skip)(
 		for (const [name, res, status] of cases) {
 			expect(res.statusCode, name).toBe(status);
 		}
-		const anonymous = await app.inject({
+		const anonymous = await world.app.inject({
 			method: "PUT",
 			url: `/courses/${cs101}/profile`,
 			headers: { origin: PUBLIC_URL },
@@ -408,7 +376,7 @@ test.skipIf(skip)(
 		expect(anonymous.statusCode).toBe(401);
 		expect(await profileOf(cs101)).toBe("agentic");
 		expect(await profileOf(cs240)).toBe("agentic");
-		const events = await testDb.db
+		const events = await world.db
 			.selectFrom("audit_events")
 			.select("id")
 			.where("action", "=", "course.profile_changed")

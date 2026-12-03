@@ -1,8 +1,4 @@
-import {
-	csrfHeaders,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { csrfHeaders } from "@portikus/auth/testing";
 import {
 	CourseSharesResponse,
 	type GitStatus,
@@ -11,21 +7,14 @@ import {
 	SharedGitStatusResponse,
 	SharedTreeResponse,
 } from "@portikus/contracts";
-import {
-	createTestDb,
-	hasTestDb,
-	insertTestLtiMembership,
-	type TestDb,
-} from "@portikus/db/testing";
-import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
+import { dbDescribe, insertTestLtiMembership } from "@portikus/db/testing";
+import { beforeEach, expect, test } from "vitest";
 import {
 	buildMatrixWorld,
-	buildTestServer,
 	MATRIX_MOCK_USERS,
 	type MatrixWorld,
 	PUBLIC_URL,
+	useApiWorld,
 } from "../testing/test-support.js";
 import { SHARE_VIEWED_TITLE } from "../workspaces/shared-scope.js";
 
@@ -35,51 +24,29 @@ import { SHARE_VIEWED_TITLE } from "../workspaces/shared-scope.js";
  * A is a member of; B is in no course the instructor teaches.
  */
 
-const skip = !hasTestDb();
 const AGENT_TOKEN = "course-shares-agent-token";
 const HOUR_MS = 3_600_000;
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let agent: FakeAgent;
-let app: FastifyInstance;
 let world: MatrixWorld;
 let instructorId: string;
 
-beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ users: MATRIX_MOCK_USERS });
-	agent = await startFakeAgent(AGENT_TOKEN);
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await testDb.close();
-	await mock.close();
-	await agent.close();
-});
+const apiWorld = useApiWorld({ agent: AGENT_TOKEN, users: MATRIX_MOCK_USERS });
 
 beforeEach(async () => {
-	if (skip) return;
-	await testDb.truncate();
-	app = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
-	await app.ready();
-	world = await buildMatrixWorld(app, testDb.db, AGENT_TOKEN);
+	world = await buildMatrixWorld(apiWorld.app, apiWorld.db, AGENT_TOKEN);
 	instructorId = (
-		await testDb.db
+		await apiWorld.db
 			.selectFrom("users")
 			.select("id")
 			.where("oidc_subject", "=", "ivy")
 			.executeTakeFirstOrThrow()
 	).id;
-	return () => app.close();
 });
 
 /** Open a 24-hour share of a project directly; a negative end has expired. */
 async function share(projectId: string, endsInHours = 23): Promise<string> {
 	const endsAt = Date.now() + endsInHours * HOUR_MS;
-	const row = await testDb.db
+	const row = await apiWorld.db
 		.insertInto("project_shares")
 		.values({
 			project_id: projectId,
@@ -96,7 +63,7 @@ function keyOf(student: MatrixWorld["a"]): string {
 }
 
 async function seedFile(student: MatrixWorld["a"], path: string, content = "x") {
-	const res = await fetch(`http://127.0.0.1:${agent.port}/__test/files`, {
+	const res = await fetch(`http://127.0.0.1:${apiWorld.agent.port}/__test/files`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({
@@ -113,7 +80,7 @@ async function seedGit(
 	status: GitStatus,
 	diffs: Record<string, unknown>,
 ) {
-	const res = await fetch(`http://127.0.0.1:${agent.port}/__test/git`, {
+	const res = await fetch(`http://127.0.0.1:${apiWorld.agent.port}/__test/git`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({
@@ -135,12 +102,16 @@ function sharedUrl(
 }
 
 function asInstructor(url: string) {
-	return app.inject({ url, headers: { cookie: world.instructor.cookieHeader() } });
+	return apiWorld.app.inject({
+		url,
+		headers: { cookie: world.instructor.cookieHeader() },
+	});
 }
 
 function agentCalls(): number {
-	return agent.requests.filter((one) => !one.url.startsWith("/listening/events"))
-		.length;
+	return apiWorld.agent.requests.filter(
+		(one) => !one.url.startsWith("/listening/events"),
+	).length;
 }
 
 const READS = [
@@ -151,7 +122,7 @@ const READS = [
 	"checks",
 ];
 
-describe.skipIf(skip)("the course's share list", () => {
+dbDescribe("the course's share list", () => {
 	test("lists open shares of course members, for the course's instructors only", async () => {
 		await share(world.a.projectId);
 		const res = await asInstructor(`/courses/${world.courseId}/shares`);
@@ -168,7 +139,7 @@ describe.skipIf(skip)("the course's share list", () => {
 		]);
 
 		for (const jar of [world.a.jar, world.b.jar, world.admin]) {
-			const other = await app.inject({
+			const other = await apiWorld.app.inject({
 				url: `/courses/${world.courseId}/shares`,
 				headers: { cookie: jar.cookieHeader() },
 			});
@@ -178,7 +149,7 @@ describe.skipIf(skip)("the course's share list", () => {
 
 	test("leaves out ended, expired, archived and non-member shares", async () => {
 		const ended = await share(world.a.projectId);
-		await testDb.db
+		await apiWorld.db
 			.updateTable("project_shares")
 			.set({ ended_at: new Date().toISOString() })
 			.where("id", "=", ended)
@@ -193,7 +164,7 @@ describe.skipIf(skip)("the course's share list", () => {
 	});
 });
 
-describe.skipIf(skip)("shared reads", () => {
+dbDescribe("shared reads", () => {
 	test("each read answers in the owner's shapes, no-store", async () => {
 		await share(world.a.projectId);
 		await seedFile(world.a, "notes.txt", "hello");
@@ -234,7 +205,7 @@ describe.skipIf(skip)("shared reads", () => {
 			}),
 		);
 		// The owner runs one, so a latest run is there to relay.
-		const run = await app.inject({
+		const run = await apiWorld.app.inject({
 			method: "POST",
 			url: `/workspaces/${world.a.workspaceId}/projects/${world.a.projectId}/checks/tests/runs`,
 			headers: csrfHeaders(world.a.jar, PUBLIC_URL),
@@ -258,9 +229,9 @@ describe.skipIf(skip)("shared reads", () => {
 	test("every tree, file and Git read asks the agent to refuse symlinks", async () => {
 		await share(world.a.projectId);
 		await seedFile(world.a, "notes.txt", "hello");
-		const start = agent.requests.length;
+		const start = apiWorld.agent.requests.length;
 		for (const route of READS) await asInstructor(sharedUrl(route));
-		const urls = agent.requests
+		const urls = apiWorld.agent.requests
 			.slice(start)
 			.map((one) => one.url)
 			.filter((url) => !url.startsWith("/listening/events"));
@@ -293,7 +264,7 @@ describe.skipIf(skip)("shared reads", () => {
 
 	test("a share reached through a course the instructor does not teach: 404", async () => {
 		// B shares in a course of its own; the instructor teaches only A's.
-		const otherCourse = await insertTestLtiMembership(testDb.db, world.b.userId, {
+		const otherCourse = await insertTestLtiMembership(apiWorld.db, world.b.userId, {
 			contextId: "course-2",
 		});
 		await share(world.a.projectId);
@@ -313,7 +284,7 @@ describe.skipIf(skip)("shared reads", () => {
 			expect((await asInstructor(sharedUrl(route))).statusCode, route).toBe(404);
 		}
 		const id = await share(world.a.projectId);
-		await testDb.db
+		await apiWorld.db
 			.updateTable("project_shares")
 			.set({ ended_at: new Date().toISOString() })
 			.where("id", "=", id)
@@ -325,9 +296,9 @@ describe.skipIf(skip)("shared reads", () => {
 		for (const route of READS) {
 			expect((await asInstructor(sharedUrl(route))).statusCode, route).toBe(404);
 		}
-		await testDb.db.deleteFrom("project_shares").execute();
+		await apiWorld.db.deleteFrom("project_shares").execute();
 		await share(world.a.projectId);
-		await testDb.db
+		await apiWorld.db
 			.updateTable("projects")
 			.set({ state: "archived", archived_at: new Date().toISOString() })
 			.where("id", "=", world.a.projectId)
@@ -341,7 +312,7 @@ describe.skipIf(skip)("shared reads", () => {
 		await share(world.a.projectId);
 		for (const jar of [world.a.jar, world.b.jar, world.admin]) {
 			for (const route of READS) {
-				const res = await app.inject({
+				const res = await apiWorld.app.inject({
 					url: sharedUrl(route),
 					headers: { cookie: jar.cookieHeader() },
 				});
@@ -351,7 +322,7 @@ describe.skipIf(skip)("shared reads", () => {
 	});
 });
 
-describe.skipIf(skip)("the secret filter", () => {
+dbDescribe("the secret filter", () => {
 	const SECRETS = [
 		".env",
 		".env.local",
@@ -487,10 +458,10 @@ describe.skipIf(skip)("the secret filter", () => {
 	});
 });
 
-describe.skipIf(skip)("the view and the student's workspace", () => {
+dbDescribe("the view and the student's workspace", () => {
 	test("a stopped workspace answers 409 and is never started", async () => {
 		await share(world.a.projectId);
-		await testDb.db
+		await apiWorld.db
 			.updateTable("workspaces")
 			.set({ state: "stopped", desired_state: "stopped" })
 			.where("id", "=", world.a.workspaceId)
@@ -502,7 +473,7 @@ describe.skipIf(skip)("the view and the student's workspace", () => {
 			expect(res.json().message).toBe("The workspace is stopped");
 		}
 		expect(agentCalls()).toBe(before);
-		const row = await testDb.db
+		const row = await apiWorld.db
 			.selectFrom("workspaces")
 			.select(["desired_state", "state"])
 			.where("id", "=", world.a.workspaceId)
@@ -516,19 +487,19 @@ describe.skipIf(skip)("the view and the student's workspace", () => {
 
 	test("a view never counts as presence for the idle timer", async () => {
 		await share(world.a.projectId);
-		const before = await testDb.db
+		const before = await apiWorld.db
 			.selectFrom("workspaces")
 			.select(["last_active_connection_at", "desired_state", "updated_at"])
 			.where("id", "=", world.a.workspaceId)
 			.executeTakeFirstOrThrow();
 		for (const route of READS) await asInstructor(sharedUrl(route));
-		const after = await testDb.db
+		const after = await apiWorld.db
 			.selectFrom("workspaces")
 			.select(["last_active_connection_at", "desired_state", "updated_at"])
 			.where("id", "=", world.a.workspaceId)
 			.executeTakeFirstOrThrow();
 		expect(after).toEqual(before);
-		const connections = await testDb.db
+		const connections = await apiWorld.db
 			.selectFrom("workspace_connections")
 			.select("id")
 			.where("workspace_id", "=", world.a.workspaceId)
@@ -541,7 +512,7 @@ describe.skipIf(skip)("the view and the student's workspace", () => {
 		for (const route of READS) await asInstructor(sharedUrl(route));
 		await asInstructor(sharedUrl("tree"));
 
-		const audits = await testDb.db
+		const audits = await apiWorld.db
 			.selectFrom("audit_events")
 			.selectAll()
 			.where("action", "=", "project.share_viewed")
@@ -551,7 +522,7 @@ describe.skipIf(skip)("the view and the student's workspace", () => {
 		expect(audits[0]?.target).toBe(world.a.projectId);
 		expect(audits[0]?.metadata).toEqual({ shareId, contextId: world.courseId });
 
-		const notices = await testDb.db
+		const notices = await apiWorld.db
 			.selectFrom("notifications")
 			.select(["user_id", "title", "body"])
 			.where("title", "=", SHARE_VIEWED_TITLE)
@@ -564,7 +535,7 @@ describe.skipIf(skip)("the view and the student's workspace", () => {
 			},
 		]);
 
-		const views = await testDb.db
+		const views = await apiWorld.db
 			.selectFrom("project_share_views")
 			.selectAll()
 			.where("share_id", "=", shareId)
@@ -576,14 +547,14 @@ describe.skipIf(skip)("the view and the student's workspace", () => {
 		);
 
 		// A new share is a new first view.
-		await testDb.db
+		await apiWorld.db
 			.updateTable("project_shares")
 			.set({ ended_at: new Date().toISOString() })
 			.where("id", "=", shareId)
 			.execute();
 		await share(world.a.projectId);
 		await asInstructor(sharedUrl("tree"));
-		const again = await testDb.db
+		const again = await apiWorld.db
 			.selectFrom("audit_events")
 			.select("id")
 			.where("action", "=", "project.share_viewed")
@@ -596,7 +567,7 @@ describe.skipIf(skip)("the view and the student's workspace", () => {
 		await asInstructor(sharedUrl("tree"));
 		async function setLastViewed(msAgo: number): Promise<string> {
 			const at = new Date(Date.now() - msAgo).toISOString();
-			await testDb.db
+			await apiWorld.db
 				.updateTable("project_share_views")
 				.set({ last_viewed_at: at })
 				.where("share_id", "=", shareId)
@@ -604,7 +575,7 @@ describe.skipIf(skip)("the view and the student's workspace", () => {
 			return at;
 		}
 		async function lastViewed(): Promise<number> {
-			const row = await testDb.db
+			const row = await apiWorld.db
 				.selectFrom("project_share_views")
 				.select("last_viewed_at")
 				.where("share_id", "=", shareId)
@@ -624,7 +595,7 @@ describe.skipIf(skip)("the view and the student's workspace", () => {
 	test("the share list alone is not a view", async () => {
 		await share(world.a.projectId);
 		await asInstructor(`/courses/${world.courseId}/shares`);
-		const views = await testDb.db
+		const views = await apiWorld.db
 			.selectFrom("project_share_views")
 			.select("share_id")
 			.execute();
@@ -641,7 +612,7 @@ describe.skipIf(skip)("the view and the student's workspace", () => {
 		]) {
 			await asInstructor(sharedUrl(route));
 		}
-		const views = await testDb.db
+		const views = await apiWorld.db
 			.selectFrom("project_share_views")
 			.select("share_id")
 			.execute();
