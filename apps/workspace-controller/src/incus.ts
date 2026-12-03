@@ -308,7 +308,10 @@ export class IncusClient {
 
 	/**
 	 * Connect the exec's sockets (Incus starts the command only once all are
-	 * connected), end stdin, and collect stdout until it closes. Over
+	 * connected), end stdin, and collect stdout until stdout and stderr have
+	 * both ended. Output arrives as binary frames; a text frame, or a close,
+	 * ends a stream. Incus 7.6 closes the sockets after that frame, while
+	 * Incus 7.7 leaves them for the client to close. Over
 	 * `maxBytes` on stdout or stderr, or past `timeoutSeconds`, the command is
 	 * sent SIGKILL through the control socket; every socket is then closed,
 	 * which on its own also makes Incus kill the command.
@@ -364,19 +367,28 @@ export class IncusClient {
 						);
 				});
 			}
+			let streamsOpen = 2;
+			const streamEnded = (ws: WebSocket): void => {
+				ws.removeAllListeners("message");
+				ws.removeAllListeners("close");
+				streamsOpen -= 1;
+				if (streamsOpen === 0)
+					finish(false, { stdout: Buffer.concat(chunks), tooLarge: false });
+			};
 			stdin.on("open", () => stdin.close());
-			stdout.on("message", (data: Buffer) => {
+			stdout.on("message", (data: Buffer, isBinary: boolean) => {
+				if (!isBinary) return streamEnded(stdout);
 				outBytes += data.length;
 				if (outBytes > maxBytes) tooLarge();
 				else chunks.push(Buffer.from(data));
 			});
-			stderr.on("message", (data: Buffer) => {
+			stderr.on("message", (data: Buffer, isBinary: boolean) => {
+				if (!isBinary) return streamEnded(stderr);
 				errBytes += data.length;
 				if (errBytes > maxBytes) tooLarge();
 			});
-			stdout.on("close", () =>
-				finish(false, { stdout: Buffer.concat(chunks), tooLarge: false }),
-			);
+			stdout.on("close", () => streamEnded(stdout));
+			stderr.on("close", () => streamEnded(stderr));
 		});
 	}
 

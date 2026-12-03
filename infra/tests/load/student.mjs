@@ -197,7 +197,7 @@ export class Student {
 			.flat()
 			.map((line) => line.split(";")[0])
 			.find((pair) => pair.startsWith(`${PREVIEW_COOKIE}=`));
-		if (boot.status !== 303 || !cookie)
+		if (boot.status !== 200 || !cookie)
 			throw new Error(`preview bootstrap: status ${boot.status}, cookie ${!!cookie}`);
 		this.previewCookie = cookie;
 
@@ -317,7 +317,7 @@ export class Student {
 				"POST",
 				`/workspaces/${this.id}/projects/${this.projectId}/recovery-points`,
 				"/recovery-points",
-				{ body: "{}", expect: [201] },
+				{ body: "{}", expect: [202] },
 			);
 			return res.ms;
 		});

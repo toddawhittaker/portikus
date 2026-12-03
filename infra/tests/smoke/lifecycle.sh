@@ -177,8 +177,20 @@ check "audit_events has workspace.stop" \
 # 12. Explicit start then stop through the API.
 echo ""
 echo "Testing explicit start/stop..."
+# A start's duration, from the request to "running", catches a start step
+# that waits out a timeout; a healthy start takes a few seconds here. Timing
+# the start, not searching the controller log for timeouts, also catches a
+# slow step that logs nothing.
+start_limit=20
+start_began=$SECONDS
 http_status alice "${API}/workspaces/${ws_id}/start" "-X POST -H 'Origin: ${API}'" >/dev/null
 check_output "explicit start reaches running" "running" echo "$(wait_for_state running 60)"
+start_took=$((SECONDS - start_began))
+if [ "$start_took" -lt "$start_limit" ]; then
+  ok "explicit start took ${start_took} s (limit ${start_limit} s)"
+else
+  bad "explicit start took ${start_took} s (limit ${start_limit} s)"
+fi
 
 http_status alice "${API}/workspaces/${ws_id}/stop" "-X POST -H 'Origin: ${API}'" >/dev/null
 check_output "explicit stop reaches stopped" "stopped" echo "$(wait_for_state stopped 60)"

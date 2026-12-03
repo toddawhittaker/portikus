@@ -2252,19 +2252,25 @@ describe("admin operations", () => {
 	}
 
 	function serveOps(state: OpsState): void {
-		// The exec's sockets: stdout carries the read's output, then closes.
+		// The exec's sockets, as Incus 7.7 drives them: stdout carries the
+		// read's output, then stdout and stderr each get an end-of-stream text
+		// frame and stay open.
 		const wss = new WebSocketServer({ noServer: true });
 		let connected = 0;
 		let stdout: WebSocket | null = null;
+		let stderr: WebSocket | null = null;
 		upgrade = (req, socket, head) => {
 			const secret = new URL(req.url ?? "", "http://incus").searchParams.get("secret");
 			wss.handleUpgrade(req, socket, head, (ws) => {
 				if (secret === "s1") stdout = ws;
+				if (secret === "s2") stderr = ws;
 				connected++;
-				if (connected % 4 !== 0 || !stdout) return;
+				if (connected % 4 !== 0 || !stdout || !stderr) return;
 				stdout.send(Buffer.from(state.read.stdout));
-				stdout.close();
+				stdout.send("");
+				stderr.send("");
 				stdout = null;
+				stderr = null;
 			});
 		};
 		handler = async (req, res) => {
