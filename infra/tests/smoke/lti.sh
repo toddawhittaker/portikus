@@ -206,7 +206,7 @@ print(next((p["issuer"] for p in json.load(sys.stdin)["platforms"] if p.get("moc
   # Caddy's root on the VM signs the mock a certificate only on the rehearsal
   # VM, as its own OpenTofu state names it (make smoke-test passes it).
   on_rehearsal=no
-  if [ -n "${PORTIKUS_REHEARSAL_VM_IP:-}" ] && [ "$VM" = "$PORTIKUS_REHEARSAL_VM_IP" ]; then on_rehearsal=yes; fi
+  if on_rehearsal_vm; then on_rehearsal=yes; fi
   # The issuer is quoted for the remote shell; the probe prints the HTTP status.
   mock_keyset_url=$(printf %q "${mock_issuer}/.well-known/jwks.json")
   mock_probe() {

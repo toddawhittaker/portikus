@@ -10,8 +10,8 @@ PUBLIC_HOST="${PORTIKUS_PUBLIC_HOST:-portikus.${VM}.nip.io}"
 if [ -z "${PORTIKUS_PUBLIC_HOST:-}" ]; then
   printf '\033[1;33mWARN\033[0m  PORTIKUS_PUBLIC_HOST is unset: the HTTPS checks will use %s. If Caddy on this VM serves a different name, set PORTIKUS_PUBLIC_HOST and run again.\n' "${PUBLIC_HOST}"
 fi
-# The port Caddy serves the site on. It is 8443 on the pilot host, because
-# another service there owns 443.
+# The port Caddy serves the site on. It differs from 443 only where another
+# service on the host owns that port.
 PUBLIC_PORT="${PORTIKUS_PUBLIC_PORT:-443}"
 if [ "${PUBLIC_PORT}" = "443" ]; then
   PUBLIC_AUTHORITY="${PUBLIC_HOST}"
