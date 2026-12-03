@@ -916,10 +916,10 @@ project's layout has a version (`projects.layout_version`, migration
 0048): GET returns it as `ETag: "<n>"`, on a 204 too, and PUT needs a
 matching `If-Match`; a missing or stale one gets 412 `LAYOUT_CHANGED` and
 the browser loads the server's layout. The version travels in the ETag,
-and the browser reads the number from it even when a proxy that compresses
-the response has appended `-<encoding>` (Caddy sends `"5-gzip"`); unlike the
-file routes, which send `Cache-Control: no-transform`, the layout route is
-compressed. The write is one update guarded by the version, which it
+and the layout read sends `Cache-Control: private, no-store, no-transform`,
+as the file routes do, so neither Caddy nor a proxy in front of it
+compresses the read or rewrites the tag (ADR 0063). The browser still reads
+the number when a `-<encoding>` suffix is present. The write is one update guarded by the version, which it
 increments. After a save the API sends
 `{"type":"layout","projectId","version"}` to the owner's workspace
 sockets only, never an administrator's, and a newly opened owner socket
