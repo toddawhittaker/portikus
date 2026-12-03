@@ -1,4 +1,4 @@
-import { isAbsolute, relative, sep } from "node:path";
+import { join, sep } from "node:path";
 import {
 	FS_EVENT_BATCH_MS,
 	type FsEvent,
@@ -10,6 +10,7 @@ import { errorMessage } from "@portikus/observability";
 import { type FSWatcher, watch } from "chokidar";
 import type { FastifyBaseLogger } from "fastify";
 import { AgentFailure } from "./errors.js";
+import { isInside, relativeInside } from "./inside.js";
 import { resolveProject } from "./projects.js";
 
 /**
@@ -26,19 +27,14 @@ const SKIPPED: ReadonlySet<string> = new Set<string>(
 /** How long a watcher may take to become ready before we give up. */
 const READY_TIMEOUT_MS = 10_000;
 
-/** True when a relative path leaves the root; a name like `..notes.md` does not. */
-function isOutsideRoot(rel: string): boolean {
-	return rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel);
-}
-
 /**
  * True for paths the watcher should not follow: anything inside a generated
  * directory, and inside `.git` everything below `objects`, so that changes to
  * `.git/index`, `.git/HEAD`, and `.git/refs` still arrive.
  */
 function isIgnored(root: string, path: string): boolean {
-	const rel = relative(root, path);
-	if (rel === "" || isOutsideRoot(rel)) return false;
+	const rel = relativeInside(root, path);
+	if (!rel) return false;
 	const segments = rel.split(sep);
 	for (const [index, segment] of segments.entries()) {
 		if (SKIPPED.has(segment)) return true;
@@ -54,8 +50,8 @@ function isIgnored(root: string, path: string): boolean {
  * covers the rest, so this one adds only those folders.
  */
 function isOutsideGenerated(root: string, path: string): boolean {
-	const rel = relative(root, path);
-	if (rel === "" || isOutsideRoot(rel)) return false;
+	const rel = relativeInside(root, path);
+	if (!rel) return false;
 	const first = rel.split(sep)[0] ?? "";
 	return !SKIPPED.has(first);
 }
@@ -279,9 +275,9 @@ export class ProjectWatchers {
 	}
 
 	private record(entry: Entry, path: string): void {
-		const rel = relative(entry.root, path);
-		if (rel === "" || isOutsideRoot(rel)) return;
-		if (rel === ".git" || rel.startsWith(`.git${sep}`)) {
+		const rel = relativeInside(entry.root, path);
+		if (!rel) return;
+		if (isInside(join(entry.root, ".git"), path)) {
 			// The client refetches Git status, so the path itself adds nothing.
 			entry.git = true;
 		} else if (entry.paths.size >= MAX_FS_EVENT_PATHS) {

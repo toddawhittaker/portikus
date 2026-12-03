@@ -32,7 +32,6 @@ import {
 	type RecoveryPaths,
 	removeRestoreLeftovers,
 	restoreRecoveryPoint,
-	safeMemberName,
 	walkProject,
 } from "./recovery.js";
 import { recoveryMatcher } from "./workspace-ignore.js";
@@ -404,6 +403,7 @@ describe("restoring a point", () => {
 		["../../etc/passwd", "s,^.*$,../../etc/passwd,"],
 		["a traversal after a real folder", "s,^.*$,src/../../../escape.txt,"],
 		["a ./ prefix before the traversal", "s,^.*$,./../escape.txt,"],
+		["C: drive prefix", "s,^.*$,C:/windows/x.txt,"],
 	] as const) {
 		test(`refuses a crafted ${label} member`, async () => {
 			const pointId = randomUUID();
@@ -557,14 +557,6 @@ describe("listing archives", () => {
 			expect(Number.isNaN(Date.parse(a.modifiedAt))).toBe(false);
 		}
 	});
-});
-
-test("member names outside the extraction directory are unsafe", () => {
-	expect(safeMemberName("src/app.js")).toBe(true);
-	expect(safeMemberName("..hidden/x")).toBe(true);
-	expect(safeMemberName("../x")).toBe(false);
-	expect(safeMemberName("a/../../x")).toBe(false);
-	expect(safeMemberName("/etc/passwd")).toBe(false);
 });
 
 test("a second operation on the same project is BUSY, another project is not", async () => {

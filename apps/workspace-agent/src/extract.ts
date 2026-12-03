@@ -28,6 +28,7 @@ import {
 } from "@portikus/contracts";
 import { AgentFailure, errorCode, isNoSpace, saysNoSpace } from "./errors.js";
 import { resolveInProject } from "./files.js";
+import { safeArchiveName } from "./inside.js";
 import { resolveProject } from "./projects.js";
 
 export interface ZipEntry {
@@ -192,13 +193,6 @@ function readCentralEntry(
 	};
 }
 
-/** A name that stays inside the folder it is extracted into. */
-export function safeEntryName(name: string): boolean {
-	if (name === "" || name.includes("\0")) return false;
-	if (name.startsWith("/") || /^[A-Za-z]:/.test(name)) return false;
-	return !name.split("/").includes("..");
-}
-
 /**
  * Refuse the whole zip unless every entry is safe and it fits the caps.
  * Starter zips need no links, so every symbolic link is refused, and so is
@@ -210,7 +204,7 @@ export function checkEntries(entries: readonly ZipEntry[]): void {
 	}
 	let total = 0;
 	for (const entry of entries) {
-		if (!safeEntryName(entry.name)) throw invalid("the zip holds an unsafe path");
+		if (!safeArchiveName(entry.name)) throw invalid("the zip holds an unsafe path");
 		if (entry.encrypted) throw invalid("the zip is password-protected");
 		if (entry.isSymlink) throw invalid("the zip holds a symbolic link");
 		if (entry.name.split("/").some((part) => part.toLowerCase() === ".git")) {
