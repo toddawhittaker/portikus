@@ -416,6 +416,10 @@ test("Escape in the message box stops a running turn, but first closes an open p
 	const student = await createStudent(context);
 	const { id, view, box } = await startHeldTurn(page, student);
 	await openChatOptions(view);
+	// The hint tells the order the keys act in while the panel is open.
+	await expect(view.getByTestId("chat-composer-hint")).toHaveText(
+		"Enter sends without stopping Claude. Esc closes Chat options, then stops it.",
+	);
 	await view.getByRole("button", { name: /^Model/ }).click();
 	await expect(page.getByRole("menu")).toBeVisible();
 	await page.keyboard.press("Escape");
@@ -424,6 +428,9 @@ test("Escape in the message box stops a running turn, but first closes an open p
 	await box.focus();
 	await box.press("Escape");
 	await expect(view.getByTestId("composer-picks")).toBeHidden();
+	await expect(view.getByTestId("chat-composer-hint")).toHaveText(
+		"Enter sends without stopping Claude. Esc stops it.",
+	);
 	expect(await receivedFrames(id, "interrupt")).toEqual([]);
 	await box.press("Escape");
 	await expect

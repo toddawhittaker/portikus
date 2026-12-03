@@ -113,8 +113,10 @@ const tips = (agent: CodingAgent) =>
 		: "Type / for commands or @ for files. Paste or drop images to attach them.";
 const KEY_HINT =
 	"Enter sends, Shift+Enter adds a line, Up and Down step through your sent messages.";
-const runningHint = (name: string) =>
-	`Enter sends without stopping ${name}. Esc stops it.`;
+const runningHint = (name: string, optionsOpen: boolean) =>
+	`Enter sends without stopping ${name}. ${
+		optionsOpen ? "Esc closes Chat options, then stops it." : "Esc stops it."
+	}`;
 const SHELL_RUNNING_HINT = "The command is running. Esc stops it.";
 const SAVING = "Wait for the files to finish saving.";
 const sendingText = (name: string) => `Wait for your last message to reach ${name}.`;
@@ -130,11 +132,12 @@ function footHint(now: {
 	inCode: boolean;
 	shellRunning: boolean;
 	turnRunning: boolean;
+	optionsOpen: boolean;
 }): string {
 	if (now.shell) return shellHint(now.name);
 	if (now.inCode) return CODE_HINT;
 	if (now.shellRunning) return SHELL_RUNNING_HINT;
-	return now.turnRunning ? runningHint(now.name) : KEY_HINT;
+	return now.turnRunning ? runningHint(now.name, now.optionsOpen) : KEY_HINT;
 }
 
 /** What ChatView asks of the box. */
@@ -797,7 +800,7 @@ export function Composer({
 					className="pk-composer-foot"
 					data-testid="chat-composer-hint"
 				>
-					{footHint({ name, shell, inCode, shellRunning, turnRunning })}
+					{footHint({ name, shell, inCode, shellRunning, turnRunning, optionsOpen })}
 				</p>
 			)}
 			<span id={`${ids}-tips`} hidden={true}>

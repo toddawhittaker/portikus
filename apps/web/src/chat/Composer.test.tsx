@@ -416,6 +416,19 @@ test("Escape in the box closes Chat options opened by /mcp, then stops the turn"
 	expect(sent).toEqual([{ type: "interrupt" }]);
 });
 
+test("while a turn runs and Chat options is open, the hint says Esc closes it first", async () => {
+	draw();
+	settings();
+	emit("turn.started", { at: 0 });
+	const hint = () => screen.getByTestId("chat-composer-hint").textContent;
+	await openMcp();
+	expect(hint()).toBe(
+		"Enter sends without stopping Claude. Esc closes Chat options, then stops it.",
+	);
+	fireEvent.keyDown(input(), { key: "Escape" });
+	expect(hint()).toBe("Enter sends without stopping Claude. Esc stops it.");
+});
+
 test("Up and Down keep the history while Chat options are open", async () => {
 	draw();
 	settings();
