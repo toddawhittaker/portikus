@@ -1,14 +1,10 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { auditArrival, recordAudit, recordAuditReturningId } from "./index.js";
-import { createTestDb, hasTestDb, type TestDb } from "./testing.js";
+import { createTestDb, dbDescribe, type TestDb } from "./testing.js";
 
 /** A request's arrival reaches its audit rows without any call site passing it (SPEC.md section 24.11). */
 
-if (!hasTestDb()) {
-	console.log("TEST_DATABASE_URL is not set — skipping audit context tests.");
-}
-
-describe.skipIf(!hasTestDb())("audit arrival", () => {
+dbDescribe("audit arrival", () => {
 	let t: TestDb;
 	const KEY = "00000000-0000-4000-8000-000000000002";
 	const event = { actor: "user:1", target: "t", action: "a", result: "ok" };

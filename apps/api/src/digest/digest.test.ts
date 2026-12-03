@@ -1,5 +1,11 @@
 import { MAX_NOTIFICATION_BODY_LENGTH } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import {
+	createTestDb,
+	dbDescribe,
+	dbTest,
+	hasTestDb,
+	type TestDb,
+} from "@portikus/db/testing";
 import { sql } from "kysely";
 import {
 	afterAll,
@@ -36,16 +42,6 @@ afterAll(async () => {
 beforeEach(async () => {
 	if (skip) return;
 	await testDb.truncate();
-	for (const table of [
-		"health_samples",
-		"api_request_samples",
-		"ai_usage_days",
-		"agent_usage_days",
-		"model_prices",
-		"audit_events",
-		"notifications",
-	] as const)
-		await testDb.db.deleteFrom(table).execute();
 	await testDb.db
 		.insertInto("settings")
 		.values({ id: 1, shutdown_grace_seconds: 900 })
@@ -143,7 +139,7 @@ async function seedHealth() {
 		.execute();
 }
 
-describe.skipIf(skip)("the digest's figures", () => {
+dbDescribe("the digest's figures", () => {
 	test("health: reachability, peak CPU, API counts and guard events", async () => {
 		await seedHealth();
 		await audit("workspace.cpu_throttled", { actor: "worker" });
@@ -313,7 +309,7 @@ describe.skipIf(skip)("the digest's figures", () => {
 	});
 });
 
-describe.skipIf(skip)("the odd audit entries", () => {
+dbDescribe("the odd audit entries", () => {
 	const week = () => oddAuditLines(testDb.db, ago(7 * DAY), NOW);
 
 	test("says nothing odd when nothing matches", async () => {
@@ -412,7 +408,7 @@ describe("fitBody", () => {
 	});
 });
 
-describe.skipIf(skip)("a full digest", () => {
+dbDescribe("a full digest", () => {
 	test("fits 2,000 characters with every section populated", async () => {
 		await seedHealth();
 		const a = await user("student");
@@ -437,7 +433,7 @@ describe.skipIf(skip)("a full digest", () => {
 	});
 });
 
-describe.skipIf(skip)("digestTick", () => {
+dbDescribe("digestTick", () => {
 	async function sentAt() {
 		const row = await testDb.db
 			.selectFrom("settings")
@@ -580,7 +576,7 @@ describe("startDigestTimer", () => {
 		expect(error).toHaveBeenCalledTimes(1);
 	});
 
-	test.skipIf(skip)("sends the digest when a tick finds it due", async () => {
+	dbTest("sends the digest when a tick finds it due", async () => {
 		vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
 		await user("administrator");
 		const stop = startDigestTimer(testDb.db, { error: vi.fn() } as never);

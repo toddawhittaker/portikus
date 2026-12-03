@@ -13,10 +13,10 @@ import {
 	type MockOidcProvider,
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import {
 	consumeAccountEmailToken,
 	issueAccountEmailToken,
@@ -34,27 +34,22 @@ import { PUBLIC_URL, testConfig } from "../testing/test-support.js";
  * (SPEC.md sections 5.1 and 24.13).
  */
 
-const skip = !hasTestDb();
-
 let testDb: TestDb;
 let mock: MockOidcProvider;
 let app: FastifyInstance;
 let stub: ReturnType<typeof stubDex>;
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	stub = stubDex();
 	const config = testConfig(mock.issuer);
@@ -125,7 +120,7 @@ async function auditRows(action: string) {
 		.execute();
 }
 
-describe.skipIf(skip)("Reset two-factor sign-in", () => {
+dbDescribe("Reset two-factor sign-in", () => {
 	test("clears the factors, ends sessions, audits, and tells the holder", async () => {
 		const carol = await adminJar();
 		const hal = await dexAccount(crypto.randomUUID(), "hal@example.edu", "student");
@@ -183,7 +178,7 @@ describe.skipIf(skip)("Reset two-factor sign-in", () => {
 	});
 });
 
-describe.skipIf(skip)("The holder is told", () => {
+dbDescribe("The holder is told", () => {
 	test("a password reset writes a notice", async () => {
 		const carol = await adminJar();
 		const hal = await dexAccount(crypto.randomUUID(), "hal@example.edu", "student");
@@ -208,7 +203,7 @@ describe.skipIf(skip)("The holder is told", () => {
 	});
 });
 
-describe.skipIf(skip)("Install administrator protection", () => {
+dbDescribe("Install administrator protection", () => {
 	const actions: [string, (id: string) => string, string][] = [
 		[
 			"reset password",

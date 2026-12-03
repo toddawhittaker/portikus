@@ -8,7 +8,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ImageJobView } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, hasTestDb, type TestDb } from "@portikus/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import {
 	AUTO_UPDATE_HOUR,
@@ -110,7 +110,7 @@ describe("decideAgentsAutoUpdate", () => {
 const skip = !hasTestDb();
 if (skip) console.log("TEST_DATABASE_URL is not set — skipping auto-update run tests.");
 
-describe.skipIf(skip)("runAgentsAutoUpdate", () => {
+dbDescribe("runAgentsAutoUpdate", () => {
 	let t: TestDb;
 	let root: string;
 	let jobsDir: string;

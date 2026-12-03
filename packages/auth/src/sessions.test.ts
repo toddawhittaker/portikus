@@ -1,4 +1,4 @@
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbTest, hasTestDb, type TestDb } from "@portikus/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { DEX_ACCOUNT_ISSUER, dexLocalSubject } from "./dex-subject.js";
 import { precreateDexAccount } from "./links.js";
@@ -13,13 +13,6 @@ import {
 	sessionOrigin,
 	upsertUser,
 } from "./sessions.js";
-
-if (!hasTestDb()) {
-	console.log(
-		"TEST_DATABASE_URL is not set — skipping session tests. " +
-			"See docs/WORKFLOW.md for how to run a local Postgres.",
-	);
-}
 
 const identity: OidcIdentity = {
 	issuer: "https://idp.example.edu",
@@ -67,33 +60,30 @@ describe("users and sessions", () => {
 			.execute();
 	}
 
-	test.skipIf(!hasTestDb())(
-		"upsertUser creates then updates the same user",
-		async () => {
-			const created = await upsertUser(t.db, identity, "student");
-			expect(created.displayName).toBe("Alice Student");
-			expect(created.role).toBe("student");
-			expect(created.previousRole).toBeNull();
+	dbTest("upsertUser creates then updates the same user", async () => {
+		const created = await upsertUser(t.db, identity, "student");
+		expect(created.displayName).toBe("Alice Student");
+		expect(created.role).toBe("student");
+		expect(created.previousRole).toBeNull();
 
-			const updated = await upsertUser(
-				t.db,
-				{ ...identity, displayName: "Alice Admin", email: "alice@new.example.edu" },
-				"administrator",
-			);
-			expect(updated.id).toBe(created.id);
-			expect(updated.displayName).toBe("Alice Admin");
-			expect(updated.email).toBe("alice@new.example.edu");
-			expect(updated.role).toBe("administrator");
-			expect(updated.previousRole).toBe("student");
+		const updated = await upsertUser(
+			t.db,
+			{ ...identity, displayName: "Alice Admin", email: "alice@new.example.edu" },
+			"administrator",
+		);
+		expect(updated.id).toBe(created.id);
+		expect(updated.displayName).toBe("Alice Admin");
+		expect(updated.email).toBe("alice@new.example.edu");
+		expect(updated.role).toBe("administrator");
+		expect(updated.previousRole).toBe("student");
 
-			const rows = await t.db
-				.selectFrom("users")
-				.select(["id", "last_login_at"])
-				.execute();
-			expect(rows).toHaveLength(1);
-			expect(rows[0]?.last_login_at).toBeInstanceOf(Date);
-		},
-	);
+		const rows = await t.db
+			.selectFrom("users")
+			.select(["id", "last_login_at"])
+			.execute();
+		expect(rows).toHaveLength(1);
+		expect(rows[0]?.last_login_at).toBeInstanceOf(Date);
+	});
 
 	async function usernameOf(id: string) {
 		const row = await t.db
@@ -104,20 +94,17 @@ describe("users and sessions", () => {
 		return row.preferred_username;
 	}
 
-	test.skipIf(!hasTestDb())(
-		"a sign-in without a username keeps the stored one",
-		async () => {
-			const user = await upsertUser(
-				t.db,
-				{ ...identity, preferredUsername: "alice" },
-				"student",
-			);
-			await upsertUser(t.db, { ...identity, preferredUsername: null }, "student");
-			expect(await usernameOf(user.id)).toBe("alice");
-		},
-	);
+	dbTest("a sign-in without a username keeps the stored one", async () => {
+		const user = await upsertUser(
+			t.db,
+			{ ...identity, preferredUsername: "alice" },
+			"student",
+		);
+		await upsertUser(t.db, { ...identity, preferredUsername: null }, "student");
+		expect(await usernameOf(user.id)).toBe("alice");
+	});
 
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"the first Dex sign-in keeps the name Add user stored (SPEC.md section 5.1)",
 		async () => {
 			const userId = "2f6c1f0e-5b1a-4c55-9d11-000000000547";
@@ -146,7 +133,7 @@ describe("users and sessions", () => {
 		},
 	);
 
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"a sign-in whose name is only the stored username keeps the stored display name",
 		async () => {
 			// A Dex password sign-in: name is the username, no preferred_username.
@@ -161,66 +148,53 @@ describe("users and sessions", () => {
 		},
 	);
 
-	test.skipIf(!hasTestDb())(
-		"a sign-in with a username replaces the stored one",
-		async () => {
-			const user = await upsertUser(
-				t.db,
-				{ ...identity, preferredUsername: "alice" },
-				"student",
-			);
-			await upsertUser(t.db, { ...identity, preferredUsername: "alice2" }, "student");
-			expect(await usernameOf(user.id)).toBe("alice2");
-		},
-	);
+	dbTest("a sign-in with a username replaces the stored one", async () => {
+		const user = await upsertUser(
+			t.db,
+			{ ...identity, preferredUsername: "alice" },
+			"student",
+		);
+		await upsertUser(t.db, { ...identity, preferredUsername: "alice2" }, "student");
+		expect(await usernameOf(user.id)).toBe("alice2");
+	});
 
-	test.skipIf(!hasTestDb())(
-		"the same subject at another issuer is another user",
-		async () => {
-			const first = await upsertUser(t.db, identity, "student");
-			const second = await upsertUser(
-				t.db,
-				{ ...identity, issuer: "https://other.example.edu" },
-				"student",
-			);
-			expect(second.id).not.toBe(first.id);
-		},
-	);
+	dbTest("the same subject at another issuer is another user", async () => {
+		const first = await upsertUser(t.db, identity, "student");
+		const second = await upsertUser(
+			t.db,
+			{ ...identity, issuer: "https://other.example.edu" },
+			"student",
+		);
+		expect(second.id).not.toBe(first.id);
+	});
 
-	test.skipIf(!hasTestDb())(
-		"a session round trips and stores only a hash",
-		async () => {
-			const user = await upsertUser(t.db, identity, "student");
-			const { token, expiresAt } = await createSession(t.db, user.id, 3600, {
-				method: "oidc",
-				courseUserId: null,
-			});
+	dbTest("a session round trips and stores only a hash", async () => {
+		const user = await upsertUser(t.db, identity, "student");
+		const { token, expiresAt } = await createSession(t.db, user.id, 3600, {
+			method: "oidc",
+			courseUserId: null,
+		});
 
-			expect(expiresAt.getTime()).toBeGreaterThan(Date.now());
-			const stored = await t.db
-				.selectFrom("sessions")
-				.select("id")
-				.executeTakeFirstOrThrow();
-			expect(stored.id).not.toBe(token);
-			expect(stored.id).toMatch(/^[0-9a-f]{64}$/);
+		expect(expiresAt.getTime()).toBeGreaterThan(Date.now());
+		const stored = await t.db
+			.selectFrom("sessions")
+			.select("id")
+			.executeTakeFirstOrThrow();
+		expect(stored.id).not.toBe(token);
+		expect(stored.id).toMatch(/^[0-9a-f]{64}$/);
 
-			const {
-				disabledAt: _disabledAt,
-				previousRole: _previousRole,
-				...expected
-			} = user;
-			const loaded = await loadSession(t.db, token);
-			// Test users have accepted (packages/db testing).
-			expect(loaded).toEqual({
-				...expected,
-				mustAcceptUse: false,
-				secondFactor: null,
-				secondFactorApplies: false,
-			});
-		},
-	);
+		const { disabledAt: _disabledAt, previousRole: _previousRole, ...expected } = user;
+		const loaded = await loadSession(t.db, token);
+		// Test users have accepted (packages/db testing).
+		expect(loaded).toEqual({
+			...expected,
+			mustAcceptUse: false,
+			secondFactor: null,
+			secondFactorApplies: false,
+		});
+	});
 
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"mustAcceptUse compares the accepted version with the current one (SPEC.md section 5.1)",
 		async () => {
 			const user = await upsertUser(t.db, identity, "student");
@@ -253,11 +227,11 @@ describe("users and sessions", () => {
 		},
 	);
 
-	test.skipIf(!hasTestDb())("an unknown token loads nothing", async () => {
+	dbTest("an unknown token loads nothing", async () => {
 		expect(await loadSession(t.db, "not-a-token")).toBeNull();
 	});
 
-	test.skipIf(!hasTestDb())("an expired session is refused and removed", async () => {
+	dbTest("an expired session is refused and removed", async () => {
 		const user = await upsertUser(t.db, identity, "student");
 		const { token } = await createSession(t.db, user.id, -1, {
 			method: "oidc",
@@ -269,7 +243,7 @@ describe("users and sessions", () => {
 		expect(rows).toHaveLength(0);
 	});
 
-	test.skipIf(!hasTestDb())("a disabled user is refused immediately", async () => {
+	dbTest("a disabled user is refused immediately", async () => {
 		const user = await upsertUser(t.db, identity, "student");
 		const { token } = await createSession(t.db, user.id, 3600, {
 			method: "oidc",
@@ -286,7 +260,7 @@ describe("users and sessions", () => {
 		expect(await loadSession(t.db, token)).toBeNull();
 	});
 
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"sign-in with no grant: role and provider_role are the provider's role",
 		async () => {
 			const user = await upsertUser(t.db, identity, "instructor");
@@ -302,31 +276,28 @@ describe("users and sessions", () => {
 		},
 	);
 
-	test.skipIf(!hasTestDb())(
-		"an instructor grant lifts a student but not an administrator",
-		async () => {
-			const user = await upsertUser(t.db, identity, "student");
-			await grant(user.id, "instructor");
+	dbTest("an instructor grant lifts a student but not an administrator", async () => {
+		const user = await upsertUser(t.db, identity, "student");
+		await grant(user.id, "instructor");
 
-			const asStudent = await upsertUser(t.db, identity, "student");
-			expect(asStudent.role).toBe("instructor");
-			expect(await roles(user.id)).toEqual({
-				role: "instructor",
-				provider_role: "student",
-				granted_role: "instructor",
-			});
+		const asStudent = await upsertUser(t.db, identity, "student");
+		expect(asStudent.role).toBe("instructor");
+		expect(await roles(user.id)).toEqual({
+			role: "instructor",
+			provider_role: "student",
+			granted_role: "instructor",
+		});
 
-			const asAdmin = await upsertUser(t.db, identity, "administrator");
-			expect(asAdmin.role).toBe("administrator");
-			expect(await roles(user.id)).toEqual({
-				role: "administrator",
-				provider_role: "administrator",
-				granted_role: "instructor",
-			});
-		},
-	);
+		const asAdmin = await upsertUser(t.db, identity, "administrator");
+		expect(asAdmin.role).toBe("administrator");
+		expect(await roles(user.id)).toEqual({
+			role: "administrator",
+			provider_role: "administrator",
+			granted_role: "instructor",
+		});
+	});
 
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"an administrator grant survives a sign-in whose groups say student",
 		async () => {
 			const user = await upsertUser(t.db, identity, "student");
@@ -342,39 +313,36 @@ describe("users and sessions", () => {
 		},
 	);
 
-	test.skipIf(!hasTestDb())(
-		"a course account retired by a link cannot load a session",
-		async () => {
-			const sso = await upsertUser(t.db, identity, "student");
-			const course = await upsertUser(
-				t.db,
-				{ ...identity, issuer: "lti:https://lms.example.edu", subject: "c-1" },
-				"student",
-			);
-			const { token } = await createSession(t.db, course.id, 3600, {
-				method: "oidc",
-				courseUserId: null,
-			});
-			const { token: ssoToken } = await createSession(t.db, sso.id, 3600, {
-				method: "oidc",
-				courseUserId: null,
-			});
-			expect(await loadSession(t.db, token)).not.toBeNull();
+	dbTest("a course account retired by a link cannot load a session", async () => {
+		const sso = await upsertUser(t.db, identity, "student");
+		const course = await upsertUser(
+			t.db,
+			{ ...identity, issuer: "lti:https://lms.example.edu", subject: "c-1" },
+			"student",
+		);
+		const { token } = await createSession(t.db, course.id, 3600, {
+			method: "oidc",
+			courseUserId: null,
+		});
+		const { token: ssoToken } = await createSession(t.db, sso.id, 3600, {
+			method: "oidc",
+			courseUserId: null,
+		});
+		expect(await loadSession(t.db, token)).not.toBeNull();
 
-			await t.db
-				.insertInto("account_links")
-				.values({
-					course_user_id: course.id,
-					user_id: sso.id,
-					platform_issuer: "https://lms.example.edu",
-					archived_at: null,
-				})
-				.execute();
+		await t.db
+			.insertInto("account_links")
+			.values({
+				course_user_id: course.id,
+				user_id: sso.id,
+				platform_issuer: "https://lms.example.edu",
+				archived_at: null,
+			})
+			.execute();
 
-			expect(await loadSession(t.db, token)).toBeNull();
-			expect((await loadSession(t.db, ssoToken))?.id).toBe(sso.id);
-		},
-	);
+		expect(await loadSession(t.db, token)).toBeNull();
+		expect((await loadSession(t.db, ssoToken))?.id).toBe(sso.id);
+	});
 
 	test("hashSessionToken gives the stored session id", () => {
 		expect(hashSessionToken("abc")).toBe(
@@ -382,28 +350,25 @@ describe("users and sessions", () => {
 		);
 	});
 
-	test.skipIf(!hasTestDb())(
-		"createSession records how the session started",
-		async () => {
-			const sso = await upsertUser(t.db, identity, "student");
-			const course = await upsertUser(
-				t.db,
-				{ ...identity, issuer: "lti:https://lms.example.edu", subject: "c-1" },
-				"student",
-			);
-			const { token } = await createSession(t.db, sso.id, 3600, {
-				method: "lti",
-				courseUserId: course.id,
-			});
-			expect(await sessionOrigin(t.db, hashSessionToken(token))).toEqual({
-				method: "lti",
-				courseUserId: course.id,
-			});
-			expect(await sessionOrigin(t.db, "missing")).toBeNull();
-		},
-	);
+	dbTest("createSession records how the session started", async () => {
+		const sso = await upsertUser(t.db, identity, "student");
+		const course = await upsertUser(
+			t.db,
+			{ ...identity, issuer: "lti:https://lms.example.edu", subject: "c-1" },
+			"student",
+		);
+		const { token } = await createSession(t.db, sso.id, 3600, {
+			method: "lti",
+			courseUserId: course.id,
+		});
+		expect(await sessionOrigin(t.db, hashSessionToken(token))).toEqual({
+			method: "lti",
+			courseUserId: course.id,
+		});
+		expect(await sessionOrigin(t.db, "missing")).toBeNull();
+	});
 
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"a launch session dies once its account is promoted to administrator",
 		async () => {
 			const user = await upsertUser(t.db, identity, "student");
@@ -422,7 +387,7 @@ describe("users and sessions", () => {
 		},
 	);
 
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"a provider-group promotion at sign-in also kills launch sessions",
 		async () => {
 			const user = await upsertUser(t.db, identity, "student");
@@ -440,7 +405,7 @@ describe("users and sessions", () => {
 		},
 	);
 
-	test.skipIf(!hasTestDb())("deleteSession logs the user out", async () => {
+	dbTest("deleteSession logs the user out", async () => {
 		const user = await upsertUser(t.db, identity, "student");
 		const { token } = await createSession(t.db, user.id, 3600, {
 			method: "oidc",
@@ -453,7 +418,7 @@ describe("users and sessions", () => {
 		expect(await t.db.selectFrom("sessions").select("id").execute()).toHaveLength(0);
 	});
 
-	test.skipIf(!hasTestDb())("creating a session sweeps expired rows", async () => {
+	dbTest("creating a session sweeps expired rows", async () => {
 		const user = await upsertUser(t.db, identity, "student");
 		const { token: stale } = await createSession(t.db, user.id, -1, {
 			method: "oidc",
@@ -481,7 +446,7 @@ describe("users and sessions", () => {
 			return token;
 		}
 
-		test.skipIf(!hasTestDb())(
+		dbTest(
 			"a provider administrator's session ends at the limit and is removed",
 			async () => {
 				const user = await upsertUser(t.db, identity, "administrator");
@@ -494,31 +459,28 @@ describe("users and sessions", () => {
 			},
 		);
 
-		test.skipIf(!hasTestDb())("a provider instructor's session ends too", async () => {
+		dbTest("a provider instructor's session ends too", async () => {
 			const user = await upsertUser(t.db, identity, "instructor");
 			const old = await sessionAged(user.id, ELEVATED_SESSION_MAX_SECONDS + 1);
 			expect(await loadSession(t.db, old)).toBeNull();
 		});
 
-		test.skipIf(!hasTestDb())(
-			"granted administrators and students keep the full session",
-			async () => {
-				const admin = await upsertUser(t.db, identity, "student");
-				await grant(admin.id, "administrator");
-				const student = await upsertUser(
-					t.db,
-					{ ...identity, subject: "bob", email: "bob@example.edu" },
-					"student",
-				);
-				const age = ELEVATED_SESSION_MAX_SECONDS * 5;
-				expect((await loadSession(t.db, await sessionAged(admin.id, age)))?.role).toBe(
-					"administrator",
-				);
-				expect(
-					(await loadSession(t.db, await sessionAged(student.id, age)))?.role,
-				).toBe("student");
-			},
-		);
+		dbTest("granted administrators and students keep the full session", async () => {
+			const admin = await upsertUser(t.db, identity, "student");
+			await grant(admin.id, "administrator");
+			const student = await upsertUser(
+				t.db,
+				{ ...identity, subject: "bob", email: "bob@example.edu" },
+				"student",
+			);
+			const age = ELEVATED_SESSION_MAX_SECONDS * 5;
+			expect((await loadSession(t.db, await sessionAged(admin.id, age)))?.role).toBe(
+				"administrator",
+			);
+			expect((await loadSession(t.db, await sessionAged(student.id, age)))?.role).toBe(
+				"student",
+			);
+		});
 
 		test("roleFromProvider covers only provider-given elevated roles", () => {
 			const base = {

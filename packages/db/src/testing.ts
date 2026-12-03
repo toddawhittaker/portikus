@@ -1,24 +1,40 @@
 import { createHash } from "node:crypto";
 import { hostname } from "node:os";
 import type { Role } from "@portikus/contracts";
-import type { Kysely } from "kysely";
+import { type Kysely, sql } from "kysely";
 import pg from "pg";
-import { expect } from "vitest";
+import { describe, expect, test } from "vitest";
 import { createDb } from "./index.js";
 import { migrateToLatest } from "./migrate.js";
 import type { Database } from "./schema.js";
 
 /**
  * Returns true when TEST_DATABASE_URL is set and a test database is
- * available. Use with `test.skipIf(!hasTestDb())`.
+ * available. Prefer `dbTest` and `dbDescribe`; this is for the rare file
+ * that mixes tests which need no database into a group that has hooks.
  */
 export function hasTestDb(): boolean {
 	return !!process.env.TEST_DATABASE_URL;
 }
 
+if (!hasTestDb()) {
+	console.log("TEST_DATABASE_URL is not set — database tests are skipped.");
+}
+
+/** `test` for a test that needs the database: it skips when none is configured. */
+export const dbTest: ReturnType<typeof test.skipIf> = test.skipIf(!hasTestDb());
+
+/**
+ * `describe` for a group that needs the database. The group's hooks do not
+ * run when it skips, so they need no guard of their own.
+ */
+export const dbDescribe: ReturnType<typeof describe.skipIf> = describe.skipIf(
+	!hasTestDb(),
+);
+
 export interface TestDb {
 	db: Kysely<Database>;
-	/** Delete all rows from every application table. */
+	/** Empty every table, then put back the rows a fresh database starts with. */
 	truncate: () => Promise<void>;
 	/** Destroy the connection pool. Call in afterAll. */
 	close: () => Promise<void>;
@@ -154,44 +170,9 @@ export async function createTestDb(): Promise<TestDb> {
 	await runOnServer(ownUrl, ACCEPT_USE_FOR_TEST_USERS);
 
 	const truncate = async () => {
-		await db.deleteFrom("notifications").execute();
-		await db.deleteFrom("signin_counters").execute();
-		await db.deleteFrom("account_email_tokens").execute();
-		await db.deleteFrom("docker_image_presence").execute();
-		await db.deleteFrom("docker_image_pulls").execute();
-		await db.deleteFrom("docker_seed_jobs").execute();
-		await db.deleteFrom("docker_seed").execute();
-		await db.deleteFrom("package_survey_counts").execute();
-		await db.deleteFrom("package_survey_days").execute();
-		await db.deleteFrom("api_request_samples").execute();
-		await db.deleteFrom("backup_requests").execute();
-		await db.deleteFrom("egress_entries").execute();
-		await db.deleteFrom("egress_blocked_names").execute();
-		await db.deleteFrom("egress_blocked_entries").execute();
-		await db
-			.updateTable("backup_status")
-			.set({ host: null, host_reported_at: null, vm: null, vm_listed_at: null })
-			.execute();
-		await db.deleteFrom("account_link_intents").execute();
-		await db.deleteFrom("account_links").execute();
-		await db.deleteFrom("lti_memberships").execute();
-		await db.deleteFrom("lti_contexts").execute();
-		await db.deleteFrom("lti_login_states").execute();
-		// The other new tables go with their user, project or course.
-		await db.deleteFrom("lti_deep_link_requests").execute();
-		await db.deleteFrom("preview_sessions").execute();
-		await db.deleteFrom("preview_grants").execute();
-		await db.deleteFrom("check_runs").execute();
-		await db.deleteFrom("terminals").execute();
-		await db.deleteFrom("projects").execute();
-		await db.deleteFrom("workspace_connections").execute();
-		await db.deleteFrom("audit_events").execute();
-		await db.deleteFrom("workspaces").execute();
-		await db.deleteFrom("settings").execute();
-		await db.deleteFrom("sessions").execute();
-		await db.deleteFrom("account_invitations").execute();
-		await db.deleteFrom("users").execute();
-		await inviteMockUsers(db);
+		const order = await deletionOrder(db);
+		await sql.raw(order.map((name) => `delete from "${name}"`).join(";\n")).execute(db);
+		await seedSingletons(db);
 	};
 	await inviteMockUsers(db);
 
@@ -251,6 +232,55 @@ async function runOnServer(url: string, statements: string[]): Promise<void> {
 	} finally {
 		await client.end();
 	}
+}
+
+/**
+ * Every table, each one before the tables it references, so that deleting in
+ * this order never meets a foreign key and a "set null" reference leaves no
+ * stray row behind. Read from the database on each call: a migration test can
+ * add or drop tables between calls. Deleting this way takes about 8 ms where
+ * TRUNCATE takes about 55, because TRUNCATE makes new files for every table
+ * and index, and it runs before every test.
+ */
+async function deletionOrder(db: Kysely<Database>): Promise<string[]> {
+	const tables = await sql<{ name: string }>`
+		select table_name as name from information_schema.tables
+		where table_schema = current_schema() and table_type = 'BASE TABLE'
+			and table_name not in ('kysely_migration', 'kysely_migration_lock')`.execute(db);
+	const links = await sql<{ child: string; parent: string }>`
+		select child.relname as child, parent.relname as parent
+		from pg_constraint c
+		join pg_class child on child.oid = c.conrelid
+		join pg_class parent on parent.oid = c.confrelid
+		where c.contype = 'f' and c.connamespace = current_schema()::regnamespace
+			and c.conrelid <> c.confrelid`.execute(db);
+	const children = new Map<string, string[]>();
+	for (const { child, parent } of links.rows) {
+		children.set(parent, [...(children.get(parent) ?? []), child]);
+	}
+	// Depth first through the tables that reference each one; they come out first.
+	const ordered: string[] = [];
+	const done = new Set<string>();
+	const visit = (name: string): void => {
+		if (done.has(name)) return;
+		done.add(name);
+		for (const child of children.get(name) ?? []) visit(child);
+		ordered.push(name);
+	};
+	for (const { name } of tables.rows) visit(name);
+	return ordered;
+}
+
+/**
+ * The rows a migrated, empty database holds: the two single-row tables the
+ * migrations insert (a worker or host job would fill them in production)
+ * and the mock people's invitations. `truncate` puts these back, so a test
+ * starts from the same database whatever ran before it.
+ */
+async function seedSingletons(db: Kysely<Database>): Promise<void> {
+	await sql`insert into ai_settings default values`.execute(db);
+	await sql`insert into backup_status (id) values (1)`.execute(db);
+	await inviteMockUsers(db);
 }
 
 /**

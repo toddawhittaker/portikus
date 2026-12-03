@@ -1,29 +1,25 @@
 import {
 	createTestDb,
-	hasTestDb,
+	dbTest,
 	insertTestUser,
 	type TestDb,
 } from "@portikus/db/testing";
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, vi } from "vitest";
 import { ACTIVITY_WRITE_INTERVAL_MS, recordActivity } from "./activity.js";
 
 /** The once-a-minute activity writer behind idle stop (ADR 0032). */
 
-const skip = !hasTestDb();
 let testDb: TestDb;
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-09-25T12:00:00.000Z") });
 });
@@ -62,39 +58,33 @@ async function setIdleStop(id: string): Promise<void> {
 		.execute();
 }
 
-test.skipIf(skip)(
-	"the first activity sets the time and clears Still working",
-	async () => {
-		const id = await makeWorkspace();
-		await recordActivity(testDb.db, id);
-		const row = await readRow(id);
-		expect(row.last_activity_at?.toISOString()).toBe("2026-09-25T12:00:00.000Z");
-		expect(row.idle_stop_at).toBeNull();
-	},
-);
+dbTest("the first activity sets the time and clears Still working", async () => {
+	const id = await makeWorkspace();
+	await recordActivity(testDb.db, id);
+	const row = await readRow(id);
+	expect(row.last_activity_at?.toISOString()).toBe("2026-09-25T12:00:00.000Z");
+	expect(row.idle_stop_at).toBeNull();
+});
 
-test.skipIf(skip)(
-	"activity inside the minute writes nothing; after it, it writes",
-	async () => {
-		const id = await makeWorkspace();
-		await recordActivity(testDb.db, id);
+dbTest("activity inside the minute writes nothing; after it, it writes", async () => {
+	const id = await makeWorkspace();
+	await recordActivity(testDb.db, id);
 
-		vi.setSystemTime(Date.now() + ACTIVITY_WRITE_INTERVAL_MS - 1);
-		await setIdleStop(id);
-		await recordActivity(testDb.db, id);
-		let row = await readRow(id);
-		expect(row.last_activity_at?.toISOString()).toBe("2026-09-25T12:00:00.000Z");
-		expect(row.idle_stop_at).not.toBeNull();
+	vi.setSystemTime(Date.now() + ACTIVITY_WRITE_INTERVAL_MS - 1);
+	await setIdleStop(id);
+	await recordActivity(testDb.db, id);
+	let row = await readRow(id);
+	expect(row.last_activity_at?.toISOString()).toBe("2026-09-25T12:00:00.000Z");
+	expect(row.idle_stop_at).not.toBeNull();
 
-		vi.setSystemTime(Date.now() + 1);
-		await recordActivity(testDb.db, id);
-		row = await readRow(id);
-		expect(row.last_activity_at?.toISOString()).toBe("2026-09-25T12:01:00.000Z");
-		expect(row.idle_stop_at).toBeNull();
-	},
-);
+	vi.setSystemTime(Date.now() + 1);
+	await recordActivity(testDb.db, id);
+	row = await readRow(id);
+	expect(row.last_activity_at?.toISOString()).toBe("2026-09-25T12:01:00.000Z");
+	expect(row.idle_stop_at).toBeNull();
+});
 
-test.skipIf(skip)("each workspace has its own minute", async () => {
+dbTest("each workspace has its own minute", async () => {
 	const first = await makeWorkspace();
 	const second = await makeWorkspace();
 	await recordActivity(testDb.db, first);
@@ -103,7 +93,7 @@ test.skipIf(skip)("each workspace has its own minute", async () => {
 	expect((await readRow(second)).idle_stop_at).toBeNull();
 });
 
-test.skipIf(skip)("two activities at once make one write", async () => {
+dbTest("two activities at once make one write", async () => {
 	const id = await makeWorkspace();
 	const spy = vi.spyOn(testDb.db, "updateTable");
 	try {

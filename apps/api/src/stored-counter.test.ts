@@ -1,5 +1,5 @@
 import type { Database } from "@portikus/db";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import Fastify from "fastify";
 import { Kysely, PostgresDialect } from "kysely";
@@ -101,9 +101,7 @@ describe("the hourly prune", () => {
 	});
 });
 
-const skip = !hasTestDb();
-
-describe.skipIf(skip)("the stored counter", () => {
+dbDescribe("the stored counter", () => {
 	let t: TestDb;
 	let clock: number;
 

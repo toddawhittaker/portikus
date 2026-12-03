@@ -1,29 +1,25 @@
 import { randomUUID } from "node:crypto";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
+import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 import {
 	createPreviewDeniedAudit,
 	PREVIEW_DENIED_WINDOW_MS,
 } from "./audit-throttle.js";
 
-const skip = !hasTestDb();
 let testDb: TestDb;
 
 /** The only keys a preview.denied row may carry (STACK.md §15, ADR 0012). */
 const ALLOWED_METADATA_KEYS = ["count", "reason", "workspaceId"];
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 });
 
@@ -36,7 +32,7 @@ async function deniedRows() {
 		.execute();
 }
 
-test.skipIf(skip)("ten refusals in a minute give one row with count 10", async () => {
+dbTest("ten refusals in a minute give one row with count 10", async () => {
 	let now = 1_000_000;
 	const audit = createPreviewDeniedAudit(testDb.db, () => now);
 	const workspaceId = randomUUID();
@@ -64,7 +60,7 @@ test.skipIf(skip)("ten refusals in a minute give one row with count 10", async (
 	expect(Object.keys(rows[0]?.metadata ?? {}).sort()).toEqual(ALLOWED_METADATA_KEYS);
 });
 
-test.skipIf(skip)("a new minute, reason or workspace starts a new row", async () => {
+dbTest("a new minute, reason or workspace starts a new row", async () => {
 	let now = 1_000_000;
 	const audit = createPreviewDeniedAudit(testDb.db, () => now);
 	const first = randomUUID();
@@ -88,7 +84,7 @@ test.skipIf(skip)("a new minute, reason or workspace starts a new row", async ()
 	]);
 });
 
-test.skipIf(skip)("another user's refusal gets its own row and actor", async () => {
+dbTest("another user's refusal gets its own row and actor", async () => {
 	const audit = createPreviewDeniedAudit(testDb.db, () => 1_000_000);
 	const workspaceId = randomUUID();
 	const alice = randomUUID();

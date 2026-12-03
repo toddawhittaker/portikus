@@ -1,60 +1,25 @@
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import {
 	HealthReport,
 	type HealthSample,
 	HealthSeries,
 	type WorkspaceState,
 } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
-import type { FastifyInstance } from "fastify";
+import { dbTest } from "@portikus/db/testing";
 import { sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
-import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { beforeEach, expect } from "vitest";
+import { PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 import { healthCountsQuery } from "./admin-health.js";
 
-const skip = !hasTestDb();
 const AGENT_TOKEN = "health-agent-token";
 const GiB = 1024 ** 3;
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let agent: FakeAgent;
-let app: FastifyInstance;
 let carol: CookieJar;
 
-beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		redirectUris: [`${PUBLIC_URL}/auth/callback`],
-	});
-	agent = await startFakeAgent(AGENT_TOKEN);
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await testDb.close();
-	await mock.close();
-	await agent.close();
-});
+const world = useApiWorld({ agent: AGENT_TOKEN });
 
 beforeEach(async () => {
-	if (skip) return;
-	await testDb.truncate();
-	await testDb.db.deleteFrom("health_samples").execute();
-	app = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
-	await app.ready();
 	carol = new CookieJar();
-	await loginAs(app, "carol", carol);
-	return async () => {
-		await app.close();
-	};
+	await loginAs(world.app, "carol", carol);
 });
 
 function sample(
@@ -87,7 +52,7 @@ function sample(
 }
 
 async function seedSample(value: HealthSample, minutesAgo: number): Promise<void> {
-	await testDb.db
+	await world.db
 		.insertInto("health_samples")
 		.values({
 			sample: JSON.stringify(value),
@@ -97,7 +62,7 @@ async function seedSample(value: HealthSample, minutesAgo: number): Promise<void
 }
 
 async function getHealth(jar: CookieJar = carol) {
-	return app.inject({
+	return world.app.inject({
 		method: "GET",
 		url: "/admin/health",
 		headers: { cookie: jar.cookieHeader() },
@@ -111,15 +76,15 @@ async function workspace(
 	agentAddress: string | null,
 ): Promise<void> {
 	const jar = new CookieJar();
-	await loginAs(app, subject, jar);
+	await loginAs(world.app, subject, jar);
 	const id = (
-		await app.inject({
+		await world.app.inject({
 			method: "POST",
 			url: "/workspaces",
 			headers: csrfHeaders(jar, PUBLIC_URL),
 		})
 	).json().id;
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({
 			state,
@@ -131,28 +96,25 @@ async function workspace(
 		.execute();
 }
 
-test.skipIf(skip)("only an administrator may read health", async () => {
-	expect((await app.inject({ method: "GET", url: "/admin/health" })).statusCode).toBe(
-		401,
-	);
+dbTest("only an administrator may read health", async () => {
+	expect(
+		(await world.app.inject({ method: "GET", url: "/admin/health" })).statusCode,
+	).toBe(401);
 	const alice = new CookieJar();
-	await loginAs(app, "alice", alice);
+	await loginAs(world.app, "alice", alice);
 	expect((await getHealth(alice)).statusCode).toBe(403);
 });
 
-test.skipIf(skip)(
-	"with no sample the worker is stale and the controller unknown",
-	async () => {
-		const report = HealthReport.parse((await getHealth()).json());
-		expect(report.sampledAt).toBeNull();
-		expect(report.workerStale).toBe(true);
-		expect(report.host).toBeNull();
-		// No sample means the controller's state is unknown, not down (SPEC.md §25.6).
-		expect(report.controller).toBeNull();
-	},
-);
+dbTest("with no sample the worker is stale and the controller unknown", async () => {
+	const report = HealthReport.parse((await getHealth()).json());
+	expect(report.sampledAt).toBeNull();
+	expect(report.workerStale).toBe(true);
+	expect(report.host).toBeNull();
+	// No sample means the controller's state is unknown, not down (SPEC.md §25.6).
+	expect(report.controller).toBeNull();
+});
 
-test.skipIf(skip)("reports the newest sample and no series", async () => {
+dbTest("reports the newest sample and no series", async () => {
 	await seedSample(sample(300, 20, 3), 181);
 	await seedSample(sample(410, 12, 2), 0);
 
@@ -175,7 +137,7 @@ test.skipIf(skip)("reports the newest sample and no series", async () => {
 	expect(res.json()).not.toHaveProperty("series");
 });
 
-test.skipIf(skip)("a sample from before metadata was reported gives null", async () => {
+dbTest("a sample from before metadata was reported gives null", async () => {
 	const old = sample(10, 1, 0.1);
 	if (old.host)
 		delete (old.host.pool as { metadataPercent?: number | null }).metadataPercent;
@@ -184,14 +146,14 @@ test.skipIf(skip)("a sample from before metadata was reported gives null", async
 	expect(report.host?.pool.metadataPercent).toBeNull();
 });
 
-test.skipIf(skip)("a sample older than two minutes flags the worker", async () => {
+dbTest("a sample older than two minutes flags the worker", async () => {
 	await seedSample(sample(10, 1, 0.1), 3);
 	const report = HealthReport.parse((await getHealth()).json());
 	expect(report.workerStale).toBe(true);
 	expect(report.host).not.toBeNull();
 });
 
-test.skipIf(skip)("an unreachable controller sample has no host facts", async () => {
+dbTest("an unreachable controller sample has no host facts", async () => {
 	await seedSample(
 		{
 			controller: { reachable: false, errorCode: "CONTROLLER_UNREACHABLE" },
@@ -209,7 +171,7 @@ test.skipIf(skip)("an unreachable controller sample has no host facts", async ()
 	expect(report.host).toBeNull();
 });
 
-test.skipIf(skip)("counts workspaces by state and probes running agents", async () => {
+dbTest("counts workspaces by state and probes running agents", async () => {
 	await workspace("alice", "running", "127.0.0.1");
 	// Nothing listens on this address, so this agent does not answer.
 	await workspace("bob", "running", "127.0.0.2");
@@ -220,7 +182,7 @@ test.skipIf(skip)("counts workspaces by state and probes running agents", async 
 	expect(report.agents).toEqual({ answering: 1, running: 2 });
 });
 
-test.skipIf(skip)("counts the last day's failures from the audit log", async () => {
+dbTest("counts the last day's failures from the audit log", async () => {
 	const recent = new Date().toISOString();
 	const old = new Date(Date.now() - 25 * 3600_000).toISOString();
 	const rows = [
@@ -235,7 +197,7 @@ test.skipIf(skip)("counts the last day's failures from the audit log", async () 
 		["auth.login", "denied", recent],
 		["auth.login", "ok", recent],
 	] as const;
-	await testDb.db
+	await world.db
 		.insertInto("audit_events")
 		.values([
 			...rows.map(([action, result, at]) => ({
@@ -282,10 +244,10 @@ test.skipIf(skip)("counts the last day's failures from the audit log", async () 
 	});
 });
 
-test.skipIf(skip)("the health counts can use the (action, at) index", async () => {
-	const compiled = healthCountsQuery().compile(testDb.db);
+dbTest("the health counts can use the (action, at) index", async () => {
+	const compiled = healthCountsQuery().compile(world.db);
 	// A tiny table favours a sequential scan, so rule that out to see the choice.
-	const plan = await testDb.db.transaction().execute(async (trx) => {
+	const plan = await world.db.transaction().execute(async (trx) => {
 		await sql`set local enable_seqscan = off`.execute(trx);
 		const result = await trx.executeQuery<{ "QUERY PLAN": string }>({
 			...compiled,
@@ -299,65 +261,62 @@ test.skipIf(skip)("the health counts can use the (action, at) index", async () =
 	expect(indexCond).toContain("action = ANY");
 });
 
-test.skipIf(skip)(
-	"lists throttled and memory-flagged workspaces with their owners",
-	async () => {
-		const throttle = {
-			at: "2026-09-25T12:00:00.000Z",
-			averagePercent: 98,
-			thresholdPercent: 80,
-			windowMinutes: 30,
-			sharePercent: 25,
-			allowance: "100ms/100ms",
-		};
-		const flag = {
-			at: "2026-09-25T12:05:00.000Z",
-			averagePercent: 92,
-			thresholdPercent: 90,
-			windowMinutes: 30,
-		};
-		const ids: Record<string, string> = {};
-		for (const name of ["alice", "bob", "dave"]) {
-			const jar = new CookieJar();
-			await loginAs(app, name, jar);
-			ids[name] = (
-				await app.inject({
-					method: "POST",
-					url: "/workspaces",
-					headers: csrfHeaders(jar, PUBLIC_URL),
-				})
-			).json().id;
-		}
-		await testDb.db
-			.updateTable("workspaces")
-			.set({ cpu_throttle: JSON.stringify(throttle) })
-			.where("id", "=", ids.alice as string)
-			.execute();
-		await testDb.db
-			.updateTable("workspaces")
-			.set({ memory_flag: JSON.stringify(flag) })
-			.where("id", "=", ids.bob as string)
-			.execute();
+dbTest("lists throttled and memory-flagged workspaces with their owners", async () => {
+	const throttle = {
+		at: "2026-09-25T12:00:00.000Z",
+		averagePercent: 98,
+		thresholdPercent: 80,
+		windowMinutes: 30,
+		sharePercent: 25,
+		allowance: "100ms/100ms",
+	};
+	const flag = {
+		at: "2026-09-25T12:05:00.000Z",
+		averagePercent: 92,
+		thresholdPercent: 90,
+		windowMinutes: 30,
+	};
+	const ids: Record<string, string> = {};
+	for (const name of ["alice", "bob", "dave"]) {
+		const jar = new CookieJar();
+		await loginAs(world.app, name, jar);
+		ids[name] = (
+			await world.app.inject({
+				method: "POST",
+				url: "/workspaces",
+				headers: csrfHeaders(jar, PUBLIC_URL),
+			})
+		).json().id;
+	}
+	await world.db
+		.updateTable("workspaces")
+		.set({ cpu_throttle: JSON.stringify(throttle) })
+		.where("id", "=", ids.alice as string)
+		.execute();
+	await world.db
+		.updateTable("workspaces")
+		.set({ memory_flag: JSON.stringify(flag) })
+		.where("id", "=", ids.bob as string)
+		.execute();
 
-		const res = await app.inject({
-			method: "GET",
-			url: "/admin/health",
-			headers: { cookie: carol.cookieHeader() },
-		});
-		expect(res.statusCode).toBe(200);
-		const body = HealthReport.parse(res.json());
-		expect(body.guard).toHaveLength(2);
-		const alice = body.guard.find((row) => row.workspaceId === ids.alice);
-		const bob = body.guard.find((row) => row.workspaceId === ids.bob);
-		expect(alice).toMatchObject({ cpuThrottle: throttle, memoryFlag: null });
-		expect(alice?.owner.displayName).toMatch(/Alice/);
-		expect(bob).toMatchObject({ cpuThrottle: null, memoryFlag: flag });
-		expect(body.guard.some((row) => row.workspaceId === ids.dave)).toBe(false);
-	},
-);
+	const res = await world.app.inject({
+		method: "GET",
+		url: "/admin/health",
+		headers: { cookie: carol.cookieHeader() },
+	});
+	expect(res.statusCode).toBe(200);
+	const body = HealthReport.parse(res.json());
+	expect(body.guard).toHaveLength(2);
+	const alice = body.guard.find((row) => row.workspaceId === ids.alice);
+	const bob = body.guard.find((row) => row.workspaceId === ids.bob);
+	expect(alice).toMatchObject({ cpuThrottle: throttle, memoryFlag: null });
+	expect(alice?.owner.displayName).toMatch(/Alice/);
+	expect(bob).toMatchObject({ cpuThrottle: null, memoryFlag: flag });
+	expect(body.guard.some((row) => row.workspaceId === ids.dave)).toBe(false);
+});
 
-test.skipIf(skip)("the guard list is empty when nothing is marked", async () => {
-	const res = await app.inject({
+dbTest("the guard list is empty when nothing is marked", async () => {
+	const res = await world.app.inject({
 		method: "GET",
 		url: "/admin/health",
 		headers: { cookie: carol.cookieHeader() },
@@ -366,26 +325,26 @@ test.skipIf(skip)("the guard list is empty when nothing is marked", async () => 
 });
 
 async function getSeries(query: string, jar: CookieJar | null = carol) {
-	return app.inject({
+	return world.app.inject({
 		method: "GET",
 		url: `/admin/health/series${query}`,
 		headers: jar ? { cookie: jar.cookieHeader() } : {},
 	});
 }
 
-test.skipIf(skip)("only an administrator may read the series", async () => {
+dbTest("only an administrator may read the series", async () => {
 	expect((await getSeries("?range=1h", null)).statusCode).toBe(401);
 	const alice = new CookieJar();
-	await loginAs(app, "alice", alice);
+	await loginAs(world.app, "alice", alice);
 	expect((await getSeries("?range=1h", alice)).statusCode).toBe(403);
 });
 
-test.skipIf(skip)("the series refuses an unknown or missing range", async () => {
+dbTest("the series refuses an unknown or missing range", async () => {
 	expect((await getSeries("?range=2h")).statusCode).toBe(400);
 	expect((await getSeries("")).statusCode).toBe(400);
 });
 
-test.skipIf(skip)("the series buckets host maxima for the range", async () => {
+dbTest("the series buckets host maxima for the range", async () => {
 	// Two samples 3 hours ago in one fifteen-minute bucket, one a day and a
 	// half ago, outside the day, and the newest now.
 	await seedSample(sample(100, 10, 1), 180);

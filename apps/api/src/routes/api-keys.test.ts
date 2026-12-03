@@ -10,10 +10,10 @@ import {
 	totpCode,
 	totpStep,
 } from "@portikus/auth/testing";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { z } from "zod";
 import { toAuthOptions } from "../auth-options.js";
 import type { Operation } from "../catalog/index.js";
@@ -47,15 +47,12 @@ vi.mock("../catalog/index.js", async (importOriginal) => {
 	};
 });
 
-const skip = !hasTestDb();
-
 let testDb: TestDb;
 let mock: MockOidcProvider;
 let app: FastifyInstance;
 let stub: ReturnType<typeof stubDex>;
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({
 		users: MATRIX_MOCK_USERS,
@@ -64,13 +61,11 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	stub = stubDex();
 	const config = testConfig(mock.issuer);
@@ -158,7 +153,7 @@ const OWNER_ROUTES = (id: string) => [
 	["POST", `/me/api-keys/${id}/revoke`],
 ];
 
-describe.skipIf(skip)("who may hold a key", () => {
+dbDescribe("who may hold a key", () => {
 	test("a student gets 403 on every key route and cannot create a key", async () => {
 		const alice = await signIn("alice");
 		for (const [method, url] of OWNER_ROUTES(crypto.randomUUID())) {
@@ -222,7 +217,7 @@ describe.skipIf(skip)("who may hold a key", () => {
 	});
 });
 
-describe.skipIf(skip)("a Dex local-password account proves its second factor", () => {
+dbDescribe("a Dex local-password account proves its second factor", () => {
 	async function localAdmin() {
 		const { jar, id } = await signIn("admin");
 		const start = await post(jar, "/me/second-factor/totp/start");
@@ -345,7 +340,7 @@ describe.skipIf(skip)("a Dex local-password account proves its second factor", (
 	});
 });
 
-describe.skipIf(skip)("renewal and revocation by the owner", () => {
+dbDescribe("renewal and revocation by the owner", () => {
 	test("an expired key renewed by its owner works again with the same secret", async () => {
 		const ivy = await signIn("ivy");
 		const carol = await signIn("carol");
@@ -421,7 +416,7 @@ describe.skipIf(skip)("renewal and revocation by the owner", () => {
 	});
 });
 
-describe.skipIf(skip)("administrators", () => {
+dbDescribe("administrators", () => {
 	test("list every key or one person's, and revoke one person's keys", async () => {
 		const carol = await signIn("carol");
 		const ivy = await signIn("ivy");

@@ -1,5 +1,5 @@
 import type { Database } from "@portikus/db";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, dbTest, type TestDb } from "@portikus/db/testing";
 import type { Logger } from "@portikus/observability";
 import Fastify from "fastify";
 import type { Kysely } from "kysely";
@@ -48,7 +48,7 @@ function testApp(
 	return app;
 }
 
-describe("registerRequestMetrics", () => {
+dbDescribe("registerRequestMetrics", () => {
 	let t: TestDb;
 
 	beforeAll(async () => {
@@ -60,7 +60,7 @@ describe("registerRequestMetrics", () => {
 	});
 
 	beforeEach(async () => {
-		if (hasTestDb()) await t.truncate();
+		await t.truncate();
 	});
 
 	async function rows() {
@@ -71,7 +71,7 @@ describe("registerRequestMetrics", () => {
 			.execute();
 	}
 
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"counts 2xx, 4xx and 5xx, keeps upgrades apart, skips /health, and writes on close",
 		async () => {
 			const clock = { at: new Date("2026-09-26T10:00:10Z") };
@@ -97,7 +97,7 @@ describe("registerRequestMetrics", () => {
 		},
 	);
 
-	test.skipIf(!hasTestDb())("a new minute starts a new row", async () => {
+	dbTest("a new minute starts a new row", async () => {
 		const clock = { at: new Date("2026-09-26T10:00:59Z") };
 		const { logger } = fakeLogger();
 		const app = testApp(t.db, logger, clock);
@@ -115,28 +115,25 @@ describe("registerRequestMetrics", () => {
 		]);
 	});
 
-	test.skipIf(!hasTestDb())(
-		"adds to a minute a previous process already wrote",
-		async () => {
-			const clock = { at: new Date("2026-09-26T10:00:10Z") };
-			const { logger } = fakeLogger();
-			const first = testApp(t.db, logger, clock);
-			await first.inject("/ok");
-			await first.close();
-			const second = testApp(t.db, logger, clock);
-			await second.inject("/ok");
-			await second.inject("/missing");
-			await second.close();
+	dbTest("adds to a minute a previous process already wrote", async () => {
+		const clock = { at: new Date("2026-09-26T10:00:10Z") };
+		const { logger } = fakeLogger();
+		const first = testApp(t.db, logger, clock);
+		await first.inject("/ok");
+		await first.close();
+		const second = testApp(t.db, logger, clock);
+		await second.inject("/ok");
+		await second.inject("/missing");
+		await second.close();
 
-			const [row, ...rest] = await rows();
-			expect(rest).toEqual([]);
-			expect(row?.requests).toBe(3);
-			expect(row?.client_errors).toBe(1);
-			expect(row?.latency_buckets.reduce((a, b) => a + b, 0)).toBe(3);
-		},
-	);
+		const [row, ...rest] = await rows();
+		expect(rest).toEqual([]);
+		expect(row?.requests).toBe(3);
+		expect(row?.client_errors).toBe(1);
+		expect(row?.latency_buckets.reduce((a, b) => a + b, 0)).toBe(3);
+	});
 
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"the timer writes finished minutes and prunes rows older than 7 days at most hourly",
 		async () => {
 			const clock = { at: new Date("2026-09-26T10:00:10Z") };

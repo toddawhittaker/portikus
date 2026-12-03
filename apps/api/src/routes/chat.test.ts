@@ -1,9 +1,5 @@
 import type { AddressInfo } from "node:net";
-import {
-	csrfHeaders,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { csrfHeaders } from "@portikus/auth/testing";
 import {
 	CreateTerminalRequest,
 	MAX_ATTACHMENTS_PER_TERMINAL,
@@ -11,18 +7,18 @@ import {
 	MAX_CHAT_SERVER_FRAME_BYTES,
 	MAX_TERMINAL_SOCKETS_PER_USER,
 } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { dbTest, hasTestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import WebSocket from "ws";
-import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
 import {
 	buildMatrixWorld,
 	buildTestServer,
 	MATRIX_MOCK_USERS,
 	type MatrixWorld,
 	PUBLIC_URL,
+	useApiWorld,
 } from "../testing/test-support.js";
 import { terminalSockets } from "../workspaces/terminal-sockets.js";
 
@@ -36,26 +32,10 @@ const skip = !hasTestDb();
 const AGENT_TOKEN = "chat-agent-token";
 const ORIGIN = new URL(PUBLIC_URL).origin;
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let agent: FakeAgent;
-let app: FastifyInstance;
 let world: MatrixWorld;
 let chatId: string;
 
-beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ users: MATRIX_MOCK_USERS });
-	agent = await startFakeAgent(AGENT_TOKEN);
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await testDb.close();
-	await mock.close();
-	await agent.close();
-});
+const apiWorld = useApiWorld({ agent: AGENT_TOKEN, users: MATRIX_MOCK_USERS });
 
 async function createChat(
 	server: FastifyInstance,
@@ -73,18 +53,13 @@ async function createChat(
 
 beforeEach(async () => {
 	if (skip) return;
-	await testDb.truncate();
-	agent.requests.length = 0;
-	agent.creates.length = 0;
+	apiWorld.agent.requests.length = 0;
+	apiWorld.agent.creates.length = 0;
 	presence.touched = 0;
 	presence.dropped = 0;
-	app = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
-	await app.listen({ port: 0, host: "127.0.0.1" });
-	world = await buildMatrixWorld(app, testDb.db, AGENT_TOKEN);
-	chatId = await createChat(app, world.a);
-	return async () => {
-		await app.close();
-	};
+	await apiWorld.app.listen({ port: 0, host: "127.0.0.1" });
+	world = await buildMatrixWorld(apiWorld.app, apiWorld.db, AGENT_TOKEN);
+	chatId = await createChat(apiWorld.app, world.a);
 });
 
 function path(terminalId = chatId, workspaceId = world.a.workspaceId): string {
@@ -104,7 +79,7 @@ function open(
 		origin: ORIGIN,
 		cookie: world.a.jar.cookieHeader(),
 	},
-	server: FastifyInstance = app,
+	server: FastifyInstance = apiWorld.app,
 ): Promise<Socket> {
 	const { port } = server.server.address() as AddressInfo;
 	const ws = new WebSocket(`ws://127.0.0.1:${port}${target}`, { headers });
@@ -150,46 +125,43 @@ async function drainScript(socket: Socket): Promise<void> {
 
 async function fakeReceived(id = chatId): Promise<string[]> {
 	const reply = await fetch(
-		`http://127.0.0.1:${agent.port}/__test/chats/${id}/received`,
+		`http://127.0.0.1:${apiWorld.agent.port}/__test/chats/${id}/received`,
 	);
 	return ((await reply.json()) as { received: string[] }).received;
 }
 
 async function fakeSendRaw(bytes: number): Promise<void> {
-	await fetch(`http://127.0.0.1:${agent.port}/__test/chats/${chatId}/raw`, {
+	await fetch(`http://127.0.0.1:${apiWorld.agent.port}/__test/chats/${chatId}/raw`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ bytes }),
 	});
 }
 
-test.skipIf(skip)(
-	"the owner gets a snapshot and frames reach the agent unchanged",
-	async () => {
-		const socket = await open(path());
-		expect(JSON.parse(await socket.next()).type).toBe("snapshot");
-		// Odd spacing proves the relay never re-serializes.
-		const frame = '{ "type" :  "interrupt" }';
-		socket.ws.send(frame);
-		await expect.poll(() => fakeReceived()).toEqual([frame]);
-		socket.ws.close();
-	},
-);
+dbTest("the owner gets a snapshot and frames reach the agent unchanged", async () => {
+	const socket = await open(path());
+	expect(JSON.parse(await socket.next()).type).toBe("snapshot");
+	// Odd spacing proves the relay never re-serializes.
+	const frame = '{ "type" :  "interrupt" }';
+	socket.ws.send(frame);
+	await expect.poll(() => fakeReceived()).toEqual([frame]);
+	socket.ws.close();
+});
 
-test.skipIf(skip)("only the owner may open the socket", async () => {
-	await testDb.db
+dbTest("only the owner may open the socket", async () => {
+	await apiWorld.db
 		.insertInto("project_shares")
 		.values({
 			project_id: world.a.projectId,
 			ends_at: new Date(Date.now() + 3_600_000).toISOString(),
 		})
 		.execute();
-	const helper = await testDb.db
+	const helper = await apiWorld.db
 		.selectFrom("users")
 		.select("id")
 		.where("oidc_subject", "=", "ivy")
 		.executeTakeFirstOrThrow();
-	await testDb.db
+	await apiWorld.db
 		.insertInto("live_help_sessions")
 		.values({
 			workspace_id: world.a.workspaceId,
@@ -217,13 +189,15 @@ test.skipIf(skip)("only the owner may open the socket", async () => {
 	for (const [who, headers, status] of refusals) {
 		await expect(open(path(), headers), who).rejects.toMatchObject({ status });
 	}
-	expect(agent.requests.filter((one) => one.url.endsWith("/chat"))).toEqual([]);
+	expect(apiWorld.agent.requests.filter((one) => one.url.endsWith("/chat"))).toEqual(
+		[],
+	);
 });
 
-test.skipIf(skip)(
+dbTest(
 	"a terminal, another workspace's chat, or a missing id is a 404 before the upgrade",
 	async () => {
-		const bobChat = await createChat(app, world.b);
+		const bobChat = await createChat(apiWorld.app, world.b);
 		for (const target of [
 			path(world.a.terminalId),
 			path(bobChat),
@@ -231,11 +205,13 @@ test.skipIf(skip)(
 		]) {
 			await expect(open(target)).rejects.toMatchObject({ status: 404 });
 		}
-		expect(agent.requests.filter((one) => one.url.endsWith("/chat"))).toEqual([]);
+		expect(apiWorld.agent.requests.filter((one) => one.url.endsWith("/chat"))).toEqual(
+			[],
+		);
 	},
 );
 
-test.skipIf(skip)("a fifth attachment to one chat is refused", async () => {
+dbTest("a fifth attachment to one chat is refused", async () => {
 	const held: Socket[] = [];
 	for (let i = 0; i < MAX_ATTACHMENTS_PER_TERMINAL; i += 1)
 		held.push(await open(path()));
@@ -244,22 +220,19 @@ test.skipIf(skip)("a fifth attachment to one chat is refused", async () => {
 	for (const one of held) one.ws.close();
 });
 
-test.skipIf(skip)(
-	"a browser frame is accepted at the cap and refused one byte over",
-	async () => {
-		const atCap = await open(path());
-		await atCap.next();
-		atCap.ws.send("a".repeat(MAX_CHAT_CLIENT_FRAME_BYTES));
-		await expect.poll(async () => (await fakeReceived()).length).toBe(1);
-		atCap.ws.close();
+dbTest("a browser frame is accepted at the cap and refused one byte over", async () => {
+	const atCap = await open(path());
+	await atCap.next();
+	atCap.ws.send("a".repeat(MAX_CHAT_CLIENT_FRAME_BYTES));
+	await expect.poll(async () => (await fakeReceived()).length).toBe(1);
+	atCap.ws.close();
 
-		const over = await open(path());
-		over.ws.send("a".repeat(MAX_CHAT_CLIENT_FRAME_BYTES + 1));
-		expect((await over.closed).code).toBe(1009);
-	},
-);
+	const over = await open(path());
+	over.ws.send("a".repeat(MAX_CHAT_CLIENT_FRAME_BYTES + 1));
+	expect((await over.closed).code).toBe(1009);
+});
 
-test.skipIf(skip)(
+dbTest(
 	"an agent frame is relayed at the cap and closes 1009 one byte over",
 	async () => {
 		const atCap = await open(path());
@@ -271,7 +244,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("a binary frame from the browser is refused", async () => {
+dbTest("a binary frame from the browser is refused", async () => {
 	const socket = await open(path());
 	await socket.next();
 	socket.ws.send(Buffer.from([1, 2, 3]));
@@ -279,13 +252,13 @@ test.skipIf(skip)("a binary frame from the browser is refused", async () => {
 	expect(await fakeReceived()).toEqual([]);
 });
 
-test.skipIf(skip)("frame content never reaches the logs", async () => {
+dbTest("frame content never reaches the logs", async () => {
 	const marker = "PRIVATE-PROMPT-MARKER";
 	const { logger, lines } = collectingLogger();
 	const logged = buildTestServer(
-		testDb.db,
-		mock.issuer,
-		{ AGENT_PORT: agent.port },
+		apiWorld.db,
+		apiWorld.mock.issuer,
+		{ AGENT_PORT: apiWorld.agent.port },
 		logger,
 	);
 	await logged.listen({ port: 0, host: "127.0.0.1" });
@@ -310,49 +283,46 @@ test.skipIf(skip)("frame content never reaches the logs", async () => {
 	expect(JSON.stringify(lines)).not.toContain(marker);
 });
 
-test.skipIf(skip)(
-	"creating a chat stores its kind, forwards it, and lists it",
-	async () => {
-		expect(agent.creates.at(-1)).toMatchObject({
-			id: chatId,
-			kind: "chat",
-			agent: "claude",
-		});
-		const row = await testDb.db
-			.selectFrom("terminals")
-			.select("kind")
-			.where("id", "=", chatId)
-			.executeTakeFirstOrThrow();
-		expect(row.kind).toBe("chat");
+dbTest("creating a chat stores its kind, forwards it, and lists it", async () => {
+	expect(apiWorld.agent.creates.at(-1)).toMatchObject({
+		id: chatId,
+		kind: "chat",
+		agent: "claude",
+	});
+	const row = await apiWorld.db
+		.selectFrom("terminals")
+		.select("kind")
+		.where("id", "=", chatId)
+		.executeTakeFirstOrThrow();
+	expect(row.kind).toBe("chat");
 
-		const listed = await app.inject({
-			method: "GET",
-			url: `/workspaces/${world.a.workspaceId}/terminals`,
-			headers: { cookie: world.a.jar.cookieHeader() },
-		});
-		const kinds = Object.fromEntries(
-			(listed.json().terminals as Array<{ id: string; kind: string }>).map((one) => [
-				one.id,
-				one.kind,
-			]),
-		);
-		expect(kinds[chatId]).toBe("chat");
-		expect(kinds[world.a.terminalId]).toBe("terminal");
-	},
-);
+	const listed = await apiWorld.app.inject({
+		method: "GET",
+		url: `/workspaces/${world.a.workspaceId}/terminals`,
+		headers: { cookie: world.a.jar.cookieHeader() },
+	});
+	const kinds = Object.fromEntries(
+		(listed.json().terminals as Array<{ id: string; kind: string }>).map((one) => [
+			one.id,
+			one.kind,
+		]),
+	);
+	expect(kinds[chatId]).toBe("chat");
+	expect(kinds[world.a.terminalId]).toBe("terminal");
+});
 
-test.skipIf(skip)("a plain terminal create forwards no kind", async () => {
-	agent.creates.length = 0;
+dbTest("a plain terminal create forwards no kind", async () => {
+	apiWorld.agent.creates.length = 0;
 	presence.touched = 0;
 	presence.dropped = 0;
-	const created = await app.inject({
+	const created = await apiWorld.app.inject({
 		method: "POST",
 		url: `/workspaces/${world.a.workspaceId}/terminals`,
 		headers: csrfHeaders(world.a.jar, PUBLIC_URL),
 		payload: {},
 	});
 	expect(created.statusCode).toBe(201);
-	expect(agent.creates[0]).not.toHaveProperty("kind");
+	expect(apiWorld.agent.creates[0]).not.toHaveProperty("kind");
 });
 
 test("the create request takes a chat for either agent but refuses one with no agent", () => {
@@ -391,14 +361,14 @@ vi.mock("../workspaces/presence.js", async (importOriginal) => {
 });
 
 async function agentCloses(code: number, reason: string): Promise<void> {
-	await fetch(`http://127.0.0.1:${agent.port}/__test/chats/${chatId}/close`, {
+	await fetch(`http://127.0.0.1:${apiWorld.agent.port}/__test/chats/${chatId}/close`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ code, reason }),
 	});
 }
 
-test.skipIf(skip)("the browser hears fixed words when the agent closes", async () => {
+dbTest("the browser hears fixed words when the agent closes", async () => {
 	const cases: Array<[number, string]> = [
 		[4404, "chat not found"],
 		[1009, "frame too large"],
@@ -412,24 +382,21 @@ test.skipIf(skip)("the browser hears fixed words when the agent closes", async (
 	}
 });
 
-test.skipIf(skip)(
-	"a user at the terminal socket cap is refused with 4429",
-	async () => {
+dbTest("a user at the terminal socket cap is refused with 4429", async () => {
+	for (let i = 0; i < MAX_TERMINAL_SOCKETS_PER_USER; i += 1) {
+		terminalSockets.take(world.a.userId);
+	}
+	try {
+		const socket = await open(path());
+		expect((await socket.closed).code).toBe(4429);
+	} finally {
 		for (let i = 0; i < MAX_TERMINAL_SOCKETS_PER_USER; i += 1) {
-			terminalSockets.take(world.a.userId);
+			terminalSockets.release(world.a.userId);
 		}
-		try {
-			const socket = await open(path());
-			expect((await socket.closed).code).toBe(4429);
-		} finally {
-			for (let i = 0; i < MAX_TERMINAL_SOCKETS_PER_USER; i += 1) {
-				terminalSockets.release(world.a.userId);
-			}
-		}
-	},
-);
+	}
+});
 
-test.skipIf(skip)(
+dbTest(
 	"a presence write that fails closes the socket and frees its slots",
 	async () => {
 		presence.open = () => Promise.reject(new Error("database down"));
@@ -443,54 +410,48 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
-	"a browser that leaves during the presence write is cleaned up",
-	async () => {
-		presence.open = async () => {
-			await new Promise((resolve) => setTimeout(resolve, 300));
-		};
-		const socket = await open(path());
-		socket.ws.terminate();
-		await socket.closed;
-		await expect.poll(() => presence.dropped).toBe(1);
-		expect(terminalSockets.open(world.a.userId)).toBe(0);
-		presence.open = null;
-	},
-);
+dbTest("a browser that leaves during the presence write is cleaned up", async () => {
+	presence.open = async () => {
+		await new Promise((resolve) => setTimeout(resolve, 300));
+	};
+	const socket = await open(path());
+	socket.ws.terminate();
+	await socket.closed;
+	await expect.poll(() => presence.dropped).toBe(1);
+	expect(terminalSockets.open(world.a.userId)).toBe(0);
+	presence.open = null;
+});
 
-test.skipIf(skip)(
-	"a failed presence delete is logged without frame content",
-	async () => {
-		const { logger, lines } = collectingLogger();
-		const logged = buildTestServer(
-			testDb.db,
-			mock.issuer,
-			{ AGENT_PORT: agent.port },
-			logger,
+dbTest("a failed presence delete is logged without frame content", async () => {
+	const { logger, lines } = collectingLogger();
+	const logged = buildTestServer(
+		apiWorld.db,
+		apiWorld.mock.issuer,
+		{ AGENT_PORT: apiWorld.agent.port },
+		logger,
+	);
+	await logged.listen({ port: 0, host: "127.0.0.1" });
+	try {
+		presence.drop = () => Promise.reject(new Error("database down"));
+		const socket = await open(
+			path(),
+			{ origin: ORIGIN, cookie: world.a.jar.cookieHeader() },
+			logged,
 		);
-		await logged.listen({ port: 0, host: "127.0.0.1" });
-		try {
-			presence.drop = () => Promise.reject(new Error("database down"));
-			const socket = await open(
-				path(),
-				{ origin: ORIGIN, cookie: world.a.jar.cookieHeader() },
-				logged,
-			);
-			await socket.next();
-			socket.ws.close();
-			await socket.closed;
-			await expect
-				.poll(() => JSON.stringify(lines))
-				.toContain("failed to delete workspace connection");
-		} finally {
-			presence.drop = null;
-			await logged.close();
-		}
-	},
-);
+		await socket.next();
+		socket.ws.close();
+		await socket.closed;
+		await expect
+			.poll(() => JSON.stringify(lines))
+			.toContain("failed to delete workspace connection");
+	} finally {
+		presence.drop = null;
+		await logged.close();
+	}
+});
 
-test.skipIf(skip)("a workspace with no agent address closes 1011", async () => {
-	await testDb.db
+dbTest("a workspace with no agent address closes 1011", async () => {
+	await apiWorld.db
 		.updateTable("workspaces")
 		.set({ agent_address: null })
 		.where("id", "=", world.a.workspaceId)
@@ -499,7 +460,7 @@ test.skipIf(skip)("a workspace with no agent address closes 1011", async () => {
 	expect(await socket.closed).toEqual({ code: 1011, reason: "agent unavailable" });
 });
 
-test.skipIf(skip)("an open chat refreshes its presence every 15 seconds", async () => {
+dbTest("an open chat refreshes its presence every 15 seconds", async () => {
 	vi.useFakeTimers({ toFake: ["setInterval"] });
 	try {
 		const socket = await open(path());

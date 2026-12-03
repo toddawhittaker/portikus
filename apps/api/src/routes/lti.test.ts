@@ -14,6 +14,7 @@ import {
 } from "@portikus/auth";
 import {
 	createTestDb,
+	dbDescribe,
 	hasTestDb,
 	insertTestUser,
 	type TestDb,
@@ -229,7 +230,7 @@ async function loginAudits() {
 		.execute();
 }
 
-describe.skipIf(skip)("a good launch", () => {
+dbDescribe("a good launch", () => {
 	test("creates the user under lti:<issuer>, a session, a membership and an audit row, and 303s", async () => {
 		const { res, token, state, nonce } = await launch({ sub: "student-1" });
 		expect(res.statusCode).toBe(303);
@@ -660,7 +661,7 @@ describe.skipIf(skip)("a good launch", () => {
 	});
 });
 
-describe.skipIf(skip)("a launch from a linked course identity", () => {
+dbDescribe("a launch from a linked course identity", () => {
 	/** A course account from a first launch, linked to a new SSO account. */
 	async function linked(ssoRole: "student" | "instructor" | "administrator") {
 		await launch({ sub: "student-1" });
@@ -938,7 +939,7 @@ describe.skipIf(skip)("a launch from a linked course identity", () => {
 	});
 });
 
-describe.skipIf(skip)("refused launches", () => {
+dbDescribe("refused launches", () => {
 	async function expectRefused(
 		res: LightMyRequestResponse,
 		reason: string,
@@ -1070,7 +1071,7 @@ describe.skipIf(skip)("refused launches", () => {
 	});
 });
 
-describe.skipIf(skip)("login initiation", () => {
+dbDescribe("login initiation", () => {
 	test("inside a frame it answers the new-tab page and starts nothing", async () => {
 		const res = await app.inject({
 			url: `/lti/login?${loginQuery}&lti_message_hint=a%22b`,
@@ -1225,7 +1226,7 @@ describe.skipIf(skip)("login initiation", () => {
 	});
 });
 
-describe.skipIf(skip)("the tool keyset", () => {
+dbDescribe("the tool keyset", () => {
 	test("serves only the public key, with its thumbprint as kid", async () => {
 		const res = await app.inject({ url: "/lti/jwks" });
 		expect(res.statusCode).toBe(200);
@@ -1238,7 +1239,7 @@ describe.skipIf(skip)("the tool keyset", () => {
 	});
 });
 
-describe.skipIf(skip)("with LTI off", () => {
+dbDescribe("with LTI off", () => {
 	test("every /lti route answers 404", async () => {
 		const off = build(false);
 		await off.ready();

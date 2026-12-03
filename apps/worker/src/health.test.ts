@@ -33,7 +33,6 @@ afterAll(async () => {
 beforeEach(async () => {
 	if (skip) return;
 	await tdb.truncate();
-	await tdb.db.deleteFrom("health_samples").execute();
 });
 
 afterEach(() => {

@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { DEX_PASSWORD_ROUTE } from "@portikus/auth";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbTest, hasTestDb, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { buildTestServer } from "./testing/test-support.js";
@@ -188,30 +188,24 @@ test("Caddy's API paths were found on both sites", () => {
 	}
 });
 
-test.skipIf(skip)(
-	"every API route is one Caddy passes on, or one only Caddy calls",
-	() => {
-		const paths = caddyApiPaths();
-		const unreached = routes.filter(
-			(url) =>
-				!CADDY_ONLY.includes(url) && !paths.some((pattern) => reaches(pattern, url)),
-		);
-		expect(unreached).toEqual([]);
-	},
-);
+dbTest("every API route is one Caddy passes on, or one only Caddy calls", () => {
+	const paths = caddyApiPaths();
+	const unreached = routes.filter(
+		(url) =>
+			!CADDY_ONLY.includes(url) && !paths.some((pattern) => reaches(pattern, url)),
+	);
+	expect(unreached).toEqual([]);
+});
 
-test.skipIf(skip)(
-	"Caddy passes on no route that only Caddy calls, and refuses each",
-	() => {
-		const paths = caddyApiPaths();
-		const deny = namedMatchers(CADDYFILE.split("\n")).get("edge_only") ?? [];
-		for (const url of CADDY_ONLY) {
-			expect(routes).toContain(url);
-			expect(paths.filter((pattern) => caddyMatches(pattern, url))).toEqual([]);
-			expect(deny.some((pattern) => caddyMatches(pattern, url))).toBe(true);
-		}
-	},
-);
+dbTest("Caddy passes on no route that only Caddy calls, and refuses each", () => {
+	const paths = caddyApiPaths();
+	const deny = namedMatchers(CADDYFILE.split("\n")).get("edge_only") ?? [];
+	for (const url of CADDY_ONLY) {
+		expect(routes).toContain(url);
+		expect(paths.filter((pattern) => caddyMatches(pattern, url))).toEqual([]);
+		expect(deny.some((pattern) => caddyMatches(pattern, url))).toBe(true);
+	}
+});
 
 test("every route guarded by fromCaddy is one only Caddy calls, bar the Dex relay", () => {
 	const callers = Object.fromEntries(

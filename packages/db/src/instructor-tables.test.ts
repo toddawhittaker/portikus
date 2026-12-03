@@ -1,10 +1,10 @@
 import { type Kysely, sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect } from "vitest";
 import { migrateDownTo } from "./migrate-testing.js";
 import type { Database } from "./schema.js";
 import {
 	createTestDb,
-	hasTestDb,
+	dbTest,
 	insertTestLtiMembership,
 	insertTestUser,
 	type TestDb,
@@ -55,7 +55,7 @@ describe("instructor feature tables", () => {
 		await t.truncate();
 	});
 
-	test.skipIf(!hasTestDb())("0041 to 0043 roll back and reapply", async () => {
+	dbTest("0041 to 0043 roll back and reapply", async () => {
 		const { Migrator } = await import("kysely/migration");
 		const { migrations } = await import("./migrations/index.js");
 		const rollback = new Error("rollback");
@@ -123,7 +123,7 @@ describe("instructor feature tables", () => {
 		).rejects.toBe(rollback);
 	});
 
-	test.skipIf(!hasTestDb())("a project has at most one open share", async () => {
+	dbTest("a project has at most one open share", async () => {
 		const projectId = await insertProject(t.db);
 		const first = await t.db
 			.insertInto("project_shares")
@@ -156,7 +156,7 @@ describe("instructor feature tables", () => {
 		expect(rows).toHaveLength(2);
 	});
 
-	test.skipIf(!hasTestDb())("a share must end after it starts", async () => {
+	dbTest("a share must end after it starts", async () => {
 		const projectId = await insertProject(t.db);
 		await expect(
 			t.db
@@ -166,7 +166,7 @@ describe("instructor feature tables", () => {
 		).rejects.toThrow(/project_shares_ends_after_start/);
 	});
 
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"a share and its views go with the project, and a view with its viewer",
 		async () => {
 			const projectId = await insertProject(t.db);
@@ -208,7 +208,7 @@ describe("instructor feature tables", () => {
 		},
 	);
 
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"a starter launch names exactly one of a template and a repository",
 		async () => {
 			const userId = await insertTestUser(t.db);
@@ -248,7 +248,7 @@ describe("instructor feature tables", () => {
 		},
 	);
 
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"roster members are keyed by course and subject and go with the course",
 		async () => {
 			const instructor = await insertTestUser(t.db);
@@ -297,31 +297,28 @@ describe("instructor feature tables", () => {
 		},
 	);
 
-	test.skipIf(!hasTestDb())(
-		"a Deep Linking request keeps its handle hash once",
-		async () => {
-			const row = {
-				state_hash: "a".repeat(64),
-				platform_issuer: "https://lms.test.invalid",
-				subject: "instructor-1",
-				client_id: "client-1",
-				deployment_id: "deployment-1",
-				return_url: "https://lms.test.invalid/deep-link/return",
-				data: null,
-				expires_at: new Date(Date.now() + 10 * 60_000).toISOString(),
-			};
-			await t.db.insertInto("lti_deep_link_requests").values(row).execute();
-			// The instructor's subject is kept for the audit actor.
-			expect(
-				await t.db.selectFrom("lti_deep_link_requests").select("subject").execute(),
-			).toEqual([{ subject: "instructor-1" }]);
-			await expect(
-				t.db.insertInto("lti_deep_link_requests").values(row).execute(),
-			).rejects.toThrow(/lti_deep_link_requests_pkey/);
-		},
-	);
+	dbTest("a Deep Linking request keeps its handle hash once", async () => {
+		const row = {
+			state_hash: "a".repeat(64),
+			platform_issuer: "https://lms.test.invalid",
+			subject: "instructor-1",
+			client_id: "client-1",
+			deployment_id: "deployment-1",
+			return_url: "https://lms.test.invalid/deep-link/return",
+			data: null,
+			expires_at: new Date(Date.now() + 10 * 60_000).toISOString(),
+		};
+		await t.db.insertInto("lti_deep_link_requests").values(row).execute();
+		// The instructor's subject is kept for the audit actor.
+		expect(
+			await t.db.selectFrom("lti_deep_link_requests").select("subject").execute(),
+		).toEqual([{ subject: "instructor-1" }]);
+		await expect(
+			t.db.insertInto("lti_deep_link_requests").values(row).execute(),
+		).rejects.toThrow(/lti_deep_link_requests_pkey/);
+	});
 
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"agent usage upserts by boot, day, agent and model and checks its values",
 		async () => {
 			const userId = await insertTestUser(t.db);

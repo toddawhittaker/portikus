@@ -1,11 +1,5 @@
 import type { AddressInfo } from "node:net";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import {
 	CloseCode,
 	CourseLiveHelpDetail,
@@ -14,26 +8,20 @@ import {
 	MAX_TERMINAL_SOCKETS_PER_USER,
 } from "@portikus/contracts";
 import { createDb } from "@portikus/db";
-import {
-	createTestDb,
-	hasTestDb,
-	insertTestLtiMembership,
-	type TestDb,
-} from "@portikus/db/testing";
-import type { FastifyInstance } from "fastify";
+import { dbDescribe, insertTestLtiMembership } from "@portikus/db/testing";
 import { sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, expect, test } from "vitest";
 import WebSocket from "ws";
 import { liveHelpSockets } from "../live-help/registry.js";
 import { endProjectLiveHelp, LIVE_HELP_STARTED_TITLE } from "../live-help/sessions.js";
 import { LIVE_HELP_SOCKETS_PER_MINUTE } from "../rate-limit.js";
-import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
 import {
 	buildMatrixWorld,
 	buildTestServer,
 	MATRIX_MOCK_USERS,
 	type MatrixWorld,
 	PUBLIC_URL,
+	useApiWorld,
 } from "../testing/test-support.js";
 import { terminalSockets } from "../workspaces/terminal-sockets.js";
 
@@ -42,7 +30,6 @@ import { terminalSockets } from "../workspaces/terminal-sockets.js";
  * world the instructor teaches the course A belongs to; B is in no course.
  */
 
-const skip = !hasTestDb();
 const AGENT_TOKEN = "live-help-agent-token";
 const ORIGIN = new URL(PUBLIC_URL).origin;
 
@@ -54,50 +41,31 @@ const SECOND_INSTRUCTOR = {
 	groups: ["portikus-instructors"],
 };
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let agent: FakeAgent;
-let app: FastifyInstance;
 let world: MatrixWorld;
 let helperId: string;
 
-beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		users: {
-			...MATRIX_MOCK_USERS,
-			[SECOND_INSTRUCTOR.sub]: SECOND_INSTRUCTOR,
-		},
-	});
-	agent = await startFakeAgent(AGENT_TOKEN);
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await testDb.close();
-	await mock.close();
-	await agent.close();
+const apiWorld = useApiWorld({
+	agent: AGENT_TOKEN,
+	users: {
+		...MATRIX_MOCK_USERS,
+		[SECOND_INSTRUCTOR.sub]: SECOND_INSTRUCTOR,
+	},
 });
 
 beforeEach(async () => {
-	if (skip) return;
-	await testDb.truncate();
-	app = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
-	await app.listen({ port: 0, host: "127.0.0.1" });
-	world = await buildMatrixWorld(app, testDb.db, AGENT_TOKEN);
+	await apiWorld.app.listen({ port: 0, host: "127.0.0.1" });
+	world = await buildMatrixWorld(apiWorld.app, apiWorld.db, AGENT_TOKEN);
 	helperId = (
-		await testDb.db
+		await apiWorld.db
 			.selectFrom("users")
 			.select("id")
 			.where("oidc_subject", "=", "ivy")
 			.executeTakeFirstOrThrow()
 	).id;
-	return () => app.close();
 });
 
 function post(jar: CookieJar, url: string, payload?: object) {
-	return app.inject({
+	return apiWorld.app.inject({
 		method: "POST",
 		url,
 		headers: csrfHeaders(jar, PUBLIC_URL),
@@ -124,14 +92,14 @@ async function startedId(): Promise<string> {
 
 /** A's browser counts as open while this row is fresh (SPEC.md §6.4). */
 async function studentConnected(): Promise<void> {
-	await testDb.db
+	await apiWorld.db
 		.insertInto("workspace_connections")
 		.values({ workspace_id: world.a.workspaceId })
 		.execute();
 }
 
 async function audits(action: string) {
-	return testDb.db
+	return apiWorld.db
 		.selectFrom("audit_events")
 		.selectAll()
 		.where("action", "=", action)
@@ -149,7 +117,7 @@ function socketPath(sid: string, terminalId = world.a.terminalId) {
 
 /** The HTTP status an upgrade was refused with, or 101. */
 async function upgradeStatus(path: string, cookie: string): Promise<number> {
-	const { port } = app.server.address() as AddressInfo;
+	const { port } = apiWorld.app.server.address() as AddressInfo;
 	const socket = new WebSocket(`ws://127.0.0.1:${port}${path}`, {
 		headers: { cookie, origin: ORIGIN },
 	});
@@ -173,7 +141,7 @@ interface Attached {
 }
 
 async function attach(sid: string, cookie = world.instructor.cookieHeader()) {
-	const { port } = app.server.address() as AddressInfo;
+	const { port } = apiWorld.app.server.address() as AddressInfo;
 	const socket = new WebSocket(
 		`ws://127.0.0.1:${port}${socketPath(sid)}?cols=100&rows=30`,
 		{
@@ -196,10 +164,10 @@ async function attach(sid: string, cookie = world.instructor.cookieHeader()) {
 
 /** Frames the fake agent received since `mark`, a length of its list. */
 function receivedSince(mark: number): string[] {
-	return agent.received.slice(mark);
+	return apiWorld.agent.received.slice(mark);
 }
 
-describe.skipIf(skip)("starting live help", () => {
+dbDescribe("starting live help", () => {
 	test("opens a session with typing off, audits ids only, and tells the helper", async () => {
 		const res = await start();
 		expect(res.statusCode, res.body).toBe(200);
@@ -231,7 +199,7 @@ describe.skipIf(skip)("starting live help", () => {
 			endsAt: status.session?.endsAt,
 		});
 
-		const notices = await testDb.db
+		const notices = await apiWorld.db
 			.selectFrom("notifications")
 			.selectAll()
 			.where("user_id", "=", helperId)
@@ -246,7 +214,7 @@ describe.skipIf(skip)("starting live help", () => {
 				.statusCode,
 		).toBe(400);
 		// The student cannot name themself.
-		await insertTestLtiMembership(testDb.db, world.a.userId, {
+		await insertTestLtiMembership(apiWorld.db, world.a.userId, {
 			contextId: "course-a-teaches",
 			role: "instructor",
 		});
@@ -255,7 +223,7 @@ describe.skipIf(skip)("starting live help", () => {
 				.statusCode,
 		).toBe(400);
 		// The instructor teaches a second course A is not in.
-		const other = await insertTestLtiMembership(testDb.db, helperId, {
+		const other = await insertTestLtiMembership(apiWorld.db, helperId, {
 			contextId: "course-2",
 			role: "instructor",
 		});
@@ -273,7 +241,7 @@ describe.skipIf(skip)("starting live help", () => {
 	});
 
 	test("refuses an archived project", async () => {
-		await testDb.db
+		await apiWorld.db
 			.updateTable("projects")
 			.set({ state: "archived" })
 			.where("id", "=", world.a.projectId)
@@ -291,9 +259,9 @@ describe.skipIf(skip)("starting live help", () => {
 	});
 });
 
-describe.skipIf(skip)("the gate", () => {
+dbDescribe("the gate", () => {
 	async function detail(sid: string, cookie: string, courseId = world.courseId) {
-		return app.inject({ url: detailUrl(sid, courseId), headers: { cookie } });
+		return apiWorld.app.inject({ url: detailUrl(sid, courseId), headers: { cookie } });
 	}
 
 	test("never shows or attaches a helper to the student's chat tab", async () => {
@@ -333,7 +301,7 @@ describe.skipIf(skip)("the gate", () => {
 		);
 		expect(after.studentConnected).toBe(true);
 
-		const list = await app.inject({
+		const list = await apiWorld.app.inject({
 			url: `/courses/${world.courseId}/live-help`,
 			headers: { cookie: world.instructor.cookieHeader() },
 		});
@@ -344,7 +312,7 @@ describe.skipIf(skip)("the gate", () => {
 
 	test("is 404 for another instructor of the course, the owner and an administrator", async () => {
 		const sid = await startedId();
-		await insertTestLtiMembership(testDb.db, world.b.userId, { role: "instructor" });
+		await insertTestLtiMembership(apiWorld.db, world.b.userId, { role: "instructor" });
 		for (const cookie of [
 			world.b.jar.cookieHeader(),
 			world.a.jar.cookieHeader(),
@@ -354,7 +322,7 @@ describe.skipIf(skip)("the gate", () => {
 			expect(await upgradeStatus(socketPath(sid), cookie)).toBe(404);
 		}
 		// The other instructor's own list does not show it either.
-		const list = await app.inject({
+		const list = await apiWorld.app.inject({
 			url: `/courses/${world.courseId}/live-help`,
 			headers: { cookie: world.b.jar.cookieHeader() },
 		});
@@ -363,7 +331,7 @@ describe.skipIf(skip)("the gate", () => {
 
 	test("is 404 under another course id", async () => {
 		const sid = await startedId();
-		const other = await insertTestLtiMembership(testDb.db, helperId, {
+		const other = await insertTestLtiMembership(apiWorld.db, helperId, {
 			contextId: "course-2",
 			role: "instructor",
 		});
@@ -379,7 +347,7 @@ describe.skipIf(skip)("the gate", () => {
 		expect((await detail(ended, helper)).statusCode).toBe(404);
 
 		const expired = await startedId();
-		await testDb.db
+		await apiWorld.db
 			.updateTable("live_help_sessions")
 			.set({
 				started_at: new Date(Date.now() - 7_200_000).toISOString(),
@@ -389,13 +357,13 @@ describe.skipIf(skip)("the gate", () => {
 			.execute();
 		expect((await detail(expired, helper)).statusCode).toBe(404);
 
-		await testDb.db
+		await apiWorld.db
 			.updateTable("live_help_sessions")
 			.set({ ended_at: new Date().toISOString() })
 			.where("id", "=", expired)
 			.execute();
 		const archived = await startedId();
-		await testDb.db
+		await apiWorld.db
 			.updateTable("projects")
 			.set({ state: "archived" })
 			.where("id", "=", world.a.projectId)
@@ -419,7 +387,7 @@ describe.skipIf(skip)("the gate", () => {
 		expect(await upgradeStatus(socketPath(sid, loose.json().id), helper)).toBe(404);
 		expect(await upgradeStatus(socketPath(sid, world.b.terminalId), helper)).toBe(404);
 
-		await testDb.db
+		await apiWorld.db
 			.updateTable("terminals")
 			.set({ ended_at: new Date().toISOString() })
 			.where("id", "=", world.a.terminalId)
@@ -429,7 +397,7 @@ describe.skipIf(skip)("the gate", () => {
 
 	test("ends the session once the helper no longer teaches the course", async () => {
 		const sid = await startedId();
-		await testDb.db
+		await apiWorld.db
 			.deleteFrom("lti_memberships")
 			.where("user_id", "=", helperId)
 			.execute();
@@ -444,7 +412,7 @@ describe.skipIf(skip)("the gate", () => {
 		const helper = world.instructor.cookieHeader();
 		expect(await upgradeStatus(socketPath(sid), helper)).toBe(409);
 		await studentConnected();
-		await testDb.db
+		await apiWorld.db
 			.updateTable("workspaces")
 			.set({ state: "stopped" })
 			.where("id", "=", world.a.workspaceId)
@@ -453,11 +421,11 @@ describe.skipIf(skip)("the gate", () => {
 	});
 });
 
-describe.skipIf(skip)("the helper's terminal socket", () => {
+dbDescribe("the helper's terminal socket", () => {
 	test("in view mode carries output but no input, no resize, and no history", async () => {
 		// Earlier output the student saw, which the helper must not get (D3).
 		const seeded = await fetch(
-			`http://127.0.0.1:${agent.port}/__test/terminals/${world.a.terminalId}/output`,
+			`http://127.0.0.1:${apiWorld.agent.port}/__test/terminals/${world.a.terminalId}/output`,
 			{
 				method: "POST",
 				headers: { "content-type": "application/json" },
@@ -467,17 +435,17 @@ describe.skipIf(skip)("the helper's terminal socket", () => {
 		expect(seeded.status).toBe(204);
 		const sid = await startedId();
 		await studentConnected();
-		const before = await testDb.db
+		const before = await apiWorld.db
 			.selectFrom("workspace_connections")
 			.select("id")
 			.execute();
-		const mark = agent.received.length;
+		const mark = apiWorld.agent.received.length;
 		const helper = await attach(sid);
 		expect(helper.frames.join("")).not.toContain("earlier-secret-line");
 		// The pane's size reaches the helper as numbers the browser can use.
 		const size = helper.frames.find((one) => one.includes('"size"'));
 		expect(JSON.parse(size ?? "{}")).toEqual({ type: "size", cols: 100, rows: 30 });
-		const attachUrl = agent.requests
+		const attachUrl = apiWorld.agent.requests
 			.filter((one) => one.url.includes(`/terminals/${world.a.terminalId}/attach`))
 			.at(-1)?.url;
 		expect(attachUrl).toContain("mode=view");
@@ -488,7 +456,7 @@ describe.skipIf(skip)("the helper's terminal socket", () => {
 		expect(receivedSince(mark)).toEqual([]);
 
 		// The helper writes no presence, so it never keeps the workspace awake.
-		const after = await testDb.db
+		const after = await apiWorld.db
 			.selectFrom("workspace_connections")
 			.select("id")
 			.execute();
@@ -524,7 +492,7 @@ describe.skipIf(skip)("the helper's terminal socket", () => {
 		const [changed] = await audits("project.live_help_typing_changed");
 		expect(changed?.metadata).toEqual({ sessionId: sid, typing: true });
 
-		const mark = agent.received.length;
+		const mark = apiWorld.agent.received.length;
 		const typing = await attach(sid);
 		typing.socket.send(JSON.stringify({ type: "resize", cols: 10, rows: 5 }));
 		typing.socket.send("not json");
@@ -576,7 +544,7 @@ describe.skipIf(skip)("the helper's terminal socket", () => {
 		const [row] = await audits("project.live_help_ended");
 		expect(row).toMatchObject({ actor: `user:${helperId}` });
 		expect(row?.metadata).toMatchObject({ reason: "helper_left" });
-		const status = await app.inject({
+		const status = await apiWorld.app.inject({
 			url: `/workspaces/${world.a.workspaceId}/live-help`,
 			headers: { cookie: world.a.jar.cookieHeader() },
 		});
@@ -587,7 +555,7 @@ describe.skipIf(skip)("the helper's terminal socket", () => {
 		const sid = await startedId();
 		await studentConnected();
 		const helper = await attach(sid);
-		const res = await app.inject({
+		const res = await apiWorld.app.inject({
 			method: "PATCH",
 			url: `/workspaces/${world.a.workspaceId}/projects/${world.a.projectId}`,
 			headers: csrfHeaders(world.a.jar, PUBLIC_URL),
@@ -603,7 +571,7 @@ describe.skipIf(skip)("the helper's terminal socket", () => {
 		const sid = await startedId();
 		await studentConnected();
 		const helper = await attach(sid);
-		await testDb.db
+		await apiWorld.db
 			.deleteFrom("lti_memberships")
 			.where("user_id", "=", world.a.userId)
 			.execute();
@@ -619,12 +587,12 @@ describe.skipIf(skip)("the helper's terminal socket", () => {
 		const sid = await startedId();
 		await studentConnected();
 		const helper = await attach(sid);
-		await testDb.db.deleteFrom("workspace_connections").execute();
+		await apiWorld.db.deleteFrom("workspace_connections").execute();
 		expect(await helper.closed).toBe(CloseCode.POLICY);
 		expect(await audits("project.live_help_ended")).toEqual([]);
 		expect(
 			(
-				await app.inject({
+				await apiWorld.app.inject({
 					url: detailUrl(sid),
 					headers: { cookie: world.instructor.cookieHeader() },
 				})
@@ -638,7 +606,7 @@ describe.skipIf(skip)("the helper's terminal socket", () => {
 		for (let i = 0; i < MAX_TERMINAL_SOCKETS_PER_USER; i++)
 			terminalSockets.take(helperId);
 		try {
-			const { port } = app.server.address() as AddressInfo;
+			const { port } = apiWorld.app.server.address() as AddressInfo;
 			const socket = new WebSocket(`ws://127.0.0.1:${port}${socketPath(sid)}`, {
 				headers: { cookie: world.instructor.cookieHeader(), origin: ORIGIN },
 			});
@@ -655,10 +623,10 @@ describe.skipIf(skip)("the helper's terminal socket", () => {
 	});
 });
 
-describe.skipIf(skip)("expiry", () => {
+dbDescribe("expiry", () => {
 	test("an expired session closes without an audit row and frees the workspace", async () => {
 		const sid = await startedId();
-		await testDb.db
+		await apiWorld.db
 			.updateTable("live_help_sessions")
 			.set({
 				started_at: new Date(Date.now() - 7_200_000).toISOString(),
@@ -666,13 +634,13 @@ describe.skipIf(skip)("expiry", () => {
 			} as never)
 			.where("id", "=", sid)
 			.execute();
-		const status = await app.inject({
+		const status = await apiWorld.app.inject({
 			url: `/workspaces/${world.a.workspaceId}/live-help`,
 			headers: { cookie: world.a.jar.cookieHeader() },
 		});
 		expect(LiveHelpStatus.parse(status.json()).session).toBeNull();
 		expect(await audits("project.live_help_ended")).toEqual([]);
-		const row = await testDb.db
+		const row = await apiWorld.db
 			.selectFrom("live_help_sessions")
 			.select("ended_at")
 			.where("id", "=", sid)
@@ -695,7 +663,7 @@ describe.skipIf(skip)("expiry", () => {
 
 /** The student's status, as the bar's poll or the start dialog asks for it. */
 async function status(query = "") {
-	const res = await app.inject({
+	const res = await apiWorld.app.inject({
 		url: `/workspaces/${world.a.workspaceId}/live-help${query}`,
 		headers: { cookie: world.a.jar.cookieHeader() },
 	});
@@ -705,7 +673,7 @@ async function status(query = "") {
 
 async function endReason(sid: string) {
 	return (
-		await testDb.db
+		await apiWorld.db
 			.selectFrom("live_help_sessions")
 			.select("end_reason")
 			.where("id", "=", sid)
@@ -713,7 +681,7 @@ async function endReason(sid: string) {
 	).end_reason;
 }
 
-describe.skipIf(skip)("the student's status", () => {
+dbDescribe("the student's status", () => {
 	test("names the instructors to ask only when the dialog asks for them", async () => {
 		expect((await status()).audience).toEqual([]);
 		expect((await status("?audience=1")).audience).toEqual([
@@ -751,7 +719,7 @@ describe.skipIf(skip)("the student's status", () => {
 		});
 		expect(await endReason(sid)).toBe("stopped");
 
-		await testDb.db
+		await apiWorld.db
 			.updateTable("live_help_sessions")
 			.set({ ended_at: new Date(Date.now() - 61_000).toISOString() })
 			.where("id", "=", sid)
@@ -761,7 +729,7 @@ describe.skipIf(skip)("the student's status", () => {
 
 	test("records an expiry as the reason", async () => {
 		const sid = await startedId();
-		await testDb.db
+		await apiWorld.db
 			.updateTable("live_help_sessions")
 			.set({
 				started_at: new Date(Date.now() - 3_600_000).toISOString(),
@@ -783,13 +751,13 @@ describe.skipIf(skip)("the student's status", () => {
 	});
 });
 
-describe.skipIf(skip)("archiving and live help", () => {
+dbDescribe("archiving and live help", () => {
 	test("an archive that rolls back leaves the session and its sockets open", async () => {
 		const sid = await startedId();
 		await studentConnected();
 		const helper = await attach(sid);
 		await expect(
-			testDb.db.transaction().execute(async (trx) => {
+			apiWorld.db.transaction().execute(async (trx) => {
 				await endProjectLiveHelp(trx, {
 					projectId: world.a.projectId,
 					actor: `user:${world.a.userId}`,
@@ -806,7 +774,7 @@ describe.skipIf(skip)("archiving and live help", () => {
 
 	test("an archive leaves an already expired session to its expiry", async () => {
 		const sid = await startedId();
-		await testDb.db
+		await apiWorld.db
 			.updateTable("live_help_sessions")
 			.set({
 				started_at: new Date(Date.now() - 3_600_000).toISOString(),
@@ -814,7 +782,7 @@ describe.skipIf(skip)("archiving and live help", () => {
 			} as never)
 			.where("id", "=", sid)
 			.execute();
-		const res = await app.inject({
+		const res = await apiWorld.app.inject({
 			method: "PATCH",
 			url: `/workspaces/${world.a.workspaceId}/projects/${world.a.projectId}`,
 			headers: csrfHeaders(world.a.jar, PUBLIC_URL),
@@ -826,7 +794,7 @@ describe.skipIf(skip)("archiving and live help", () => {
 	});
 });
 
-describe.skipIf(skip)("helper socket races", () => {
+dbDescribe("helper socket races", () => {
 	test("a second socket on the same terminal closes the first, and only the second carries input", async () => {
 		const sid = await startedId();
 		await studentConnected();
@@ -837,7 +805,7 @@ describe.skipIf(skip)("helper socket races", () => {
 		const second = await attach(sid);
 		expect(await first.closed).toBe(CloseCode.LIVE_HELP_REPLACED);
 		expect(await audits("project.live_help_terminal_opened")).toHaveLength(2);
-		const mark = agent.received.length;
+		const mark = apiWorld.agent.received.length;
 		second.socket.send(JSON.stringify({ type: "input", data: "x" }));
 		await expect.poll(() => receivedSince(mark).length).toBe(1);
 		expect(second.socket.readyState).toBe(WebSocket.OPEN);
@@ -874,14 +842,14 @@ describe.skipIf(skip)("helper socket races", () => {
 	}
 
 	function attachCount(): number {
-		return agent.requests.filter((one) =>
+		return apiWorld.agent.requests.filter((one) =>
 			one.url.includes(`/terminals/${world.a.terminalId}/attach`),
 		).length;
 	}
 
 	/** Open a helper socket whose attach is still waiting on its audit. */
 	async function openWhileAuditing(sid: string): Promise<{ closed: Promise<number> }> {
-		const { port } = app.server.address() as AddressInfo;
+		const { port } = apiWorld.app.server.address() as AddressInfo;
 		const socket = new WebSocket(`ws://127.0.0.1:${port}${socketPath(sid)}`, {
 			headers: { cookie: world.instructor.cookieHeader(), origin: ORIGIN },
 		});
@@ -908,7 +876,7 @@ describe.skipIf(skip)("helper socket races", () => {
 		const sid = await startedId();
 		await studentConnected();
 		// Open for the gate, over by the time the audit is written.
-		await testDb.db
+		await apiWorld.db
 			.updateTable("live_help_sessions")
 			.set({ ends_at: new Date(Date.now() + 1500).toISOString() })
 			.where("id", "=", sid)
@@ -923,10 +891,10 @@ describe.skipIf(skip)("helper socket races", () => {
 	});
 });
 
-describe.skipIf(skip)("the start route's write limit", () => {
+dbDescribe("the start route's write limit", () => {
 	test("shares the per-user write limit", async () => {
-		const limited = buildTestServer(testDb.db, mock.issuer, {
-			AGENT_PORT: agent.port,
+		const limited = buildTestServer(apiWorld.db, apiWorld.mock.issuer, {
+			AGENT_PORT: apiWorld.agent.port,
 			FILE_WRITE_LIMIT_PER_MINUTE: 1,
 		});
 		await limited.ready();
@@ -945,8 +913,8 @@ describe.skipIf(skip)("the start route's write limit", () => {
 
 	test("typing changes share the per-user write limit", async () => {
 		await start();
-		const limited = buildTestServer(testDb.db, mock.issuer, {
-			AGENT_PORT: agent.port,
+		const limited = buildTestServer(apiWorld.db, apiWorld.mock.issuer, {
+			AGENT_PORT: apiWorld.agent.port,
 			FILE_WRITE_LIMIT_PER_MINUTE: 1,
 		});
 		await limited.ready();
@@ -974,9 +942,9 @@ describe.skipIf(skip)("the start route's write limit", () => {
 	});
 });
 
-describe.skipIf(skip)("the helper's socket open limit", () => {
+dbDescribe("the helper's socket open limit", () => {
 	function attachCount(): number {
-		return agent.requests.filter((one) =>
+		return apiWorld.agent.requests.filter((one) =>
 			one.url.includes(`/terminals/${world.a.terminalId}/attach`),
 		).length;
 	}
@@ -989,7 +957,7 @@ describe.skipIf(skip)("the helper's socket open limit", () => {
 
 	/** The upgrade's refusal: its status and Retry-After header, or null if it opened. */
 	async function refusal(sid: string, cookie: string) {
-		const { port } = app.server.address() as AddressInfo;
+		const { port } = apiWorld.app.server.address() as AddressInfo;
 		const socket = new WebSocket(`ws://127.0.0.1:${port}${socketPath(sid)}`, {
 			headers: { cookie, origin: ORIGIN },
 		});
@@ -1051,7 +1019,7 @@ describe.skipIf(skip)("the helper's socket open limit", () => {
 		expect(await refusal(sid, cookie)).toMatchObject({ status: 429 });
 
 		// Only an invitation creates an account (SPEC.md section 24.13).
-		await testDb.db
+		await apiWorld.db
 			.insertInto("account_invitations")
 			.values({
 				email: SECOND_INSTRUCTOR.email,
@@ -1060,15 +1028,15 @@ describe.skipIf(skip)("the helper's socket open limit", () => {
 			})
 			.execute();
 		const ned = new CookieJar();
-		await loginAs(app, SECOND_INSTRUCTOR.sub, ned);
+		await loginAs(apiWorld.app, SECOND_INSTRUCTOR.sub, ned);
 		const nedId = (
-			await testDb.db
+			await apiWorld.db
 				.selectFrom("users")
 				.select("id")
 				.where("oidc_subject", "=", SECOND_INSTRUCTOR.sub)
 				.executeTakeFirstOrThrow()
 		).id;
-		await insertTestLtiMembership(testDb.db, nedId, { role: "instructor" });
+		await insertTestLtiMembership(apiWorld.db, nedId, { role: "instructor" });
 		// One session is open per workspace, so the student swaps helpers.
 		const stopped = await post(
 			world.a.jar,

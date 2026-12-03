@@ -32,7 +32,7 @@ import {
 	type CertificateSettingsView,
 	type CertificateStatusFile,
 } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, hasTestDb, type TestDb } from "@portikus/db/testing";
 import { createLogger } from "@portikus/observability";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
@@ -214,7 +214,7 @@ beforeEach(async () => {
 	};
 });
 
-describe.skipIf(skip)("GET /admin/certificate", () => {
+dbDescribe("GET /admin/certificate", () => {
 	test("shows the settings, status and job the root job wrote", async () => {
 		await putStatus({
 			settings: storedCloudflare,
@@ -274,7 +274,7 @@ describe.skipIf(skip)("GET /admin/certificate", () => {
 	});
 });
 
-describe.skipIf(skip)("GET /admin/certificate/jobs/:id", () => {
+dbDescribe("GET /admin/certificate/jobs/:id", () => {
 	test("returns the job and its log", async () => {
 		await putJob(jobStatus(), { kind: "apply", settings: { source: "internal" } });
 		const res = await send(carol, "GET", `/admin/certificate/jobs/${JOB}`);
@@ -296,7 +296,7 @@ describe.skipIf(skip)("GET /admin/certificate/jobs/:id", () => {
 	});
 });
 
-describe.skipIf(skip)("POST /admin/certificate/jobs", () => {
+dbDescribe("POST /admin/certificate/jobs", () => {
 	test("writes one owner-only request file by rename and audits it", async () => {
 		const res = await send(carol, "POST", "/admin/certificate/jobs", {
 			kind: "apply",
@@ -579,7 +579,7 @@ describe.skipIf(skip)("POST /admin/certificate/jobs", () => {
 	});
 });
 
-describe.skipIf(skip)("POST /admin/certificate/preflight", () => {
+dbDescribe("POST /admin/certificate/preflight", () => {
 	test("each name passes when DNS resolves and the nonce comes back", async () => {
 		const res = await send(carol, "POST", "/admin/certificate/preflight", {
 			mode: "http01",
@@ -605,7 +605,7 @@ describe.skipIf(skip)("POST /admin/certificate/preflight", () => {
 	});
 });
 
-describe.skipIf(skip)("GET /admin/certificate/root.crt", () => {
+dbDescribe("GET /admin/certificate/root.crt", () => {
 	test("serves the internal root to administrators only", async () => {
 		expect((await send(carol, "GET", "/admin/certificate/root.crt")).statusCode).toBe(
 			404,
@@ -624,7 +624,7 @@ describe.skipIf(skip)("GET /admin/certificate/root.crt", () => {
 	});
 });
 
-describe.skipIf(skip)("GET /edge/certificate-ask", () => {
+dbDescribe("GET /edge/certificate-ask", () => {
 	const ask = (domain: string, remoteAddress = "127.0.0.1") =>
 		app.inject({
 			method: "GET",

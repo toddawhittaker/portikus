@@ -1,6 +1,6 @@
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import {
 	createSecondFactorCounts,
 	SECOND_FACTOR_DAILY_LIMIT,
@@ -9,9 +9,8 @@ import {
 // SPEC.md section 24.13: ten wrong codes per account in ten minutes, and a
 // daily cap, across every route that checks a code, kept in PostgreSQL
 // (ADR 0053).
-const skip = !hasTestDb();
 
-describe.skipIf(skip)("createSecondFactorCounts", () => {
+dbDescribe("createSecondFactorCounts", () => {
 	const MINUTE = 60_000;
 	let t: TestDb;
 	let clock: number;

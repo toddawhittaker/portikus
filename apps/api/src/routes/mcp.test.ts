@@ -1,18 +1,8 @@
 import { createApiKey } from "@portikus/auth";
-import {
-	CookieJar,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
-import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
-import {
-	buildTestServer,
-	MATRIX_MOCK_USERS,
-	PUBLIC_URL,
-} from "../testing/test-support.js";
+import { CookieJar, loginAs } from "@portikus/auth/testing";
+import { dbDescribe } from "@portikus/db/testing";
+import { expect, test } from "vitest";
+import { MATRIX_MOCK_USERS, PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
 /**
  * The `/mcp` door (SPEC.md sections 24.1 and 24.8): only an API key gets in,
@@ -20,36 +10,7 @@ import {
  * another origin can drive it.
  */
 
-const skip = !hasTestDb();
-
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let app: FastifyInstance;
-
-beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		users: MATRIX_MOCK_USERS,
-		redirectUris: [`${PUBLIC_URL}/auth/callback`],
-	});
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await testDb.close();
-	await mock.close();
-});
-
-beforeEach(async () => {
-	if (skip) return;
-	await testDb.truncate();
-	app = buildTestServer(testDb.db, mock.issuer);
-	await app.ready();
-	return async () => {
-		await app.close();
-	};
-});
+const world = useApiWorld({ users: MATRIX_MOCK_USERS });
 
 const INITIALIZE = {
 	jsonrpc: "2.0",
@@ -69,13 +30,13 @@ const MCP_HEADERS = {
 
 async function adminKey(): Promise<{ secret: string; jar: CookieJar }> {
 	const jar = new CookieJar();
-	await loginAs(app, "carol", jar);
-	const me = await app.inject({
+	await loginAs(world.app, "carol", jar);
+	const me = await world.app.inject({
 		method: "GET",
 		url: "/auth/me",
 		headers: { cookie: jar.cookieHeader() },
 	});
-	const made = await createApiKey(testDb.db, me.json().id, {
+	const made = await createApiKey(world.db, me.json().id, {
 		name: "mcp",
 		scope: "read",
 		periodDays: 30,
@@ -85,7 +46,7 @@ async function adminKey(): Promise<{ secret: string; jar: CookieJar }> {
 }
 
 function post(headers: Record<string, string>) {
-	return app.inject({
+	return world.app.inject({
 		method: "POST",
 		url: "/mcp",
 		headers: { ...MCP_HEADERS, ...headers },
@@ -93,7 +54,7 @@ function post(headers: Record<string, string>) {
 	});
 }
 
-describe.skipIf(skip)("/mcp", () => {
+dbDescribe("/mcp", () => {
 	test("a key initializes", async () => {
 		const { secret } = await adminKey();
 		const res = await post({ authorization: `Bearer ${secret}` });
@@ -125,7 +86,7 @@ describe.skipIf(skip)("/mcp", () => {
 		"%s with a browser session cookie gets 401 naming the Bearer scheme",
 		async (method) => {
 			const { jar } = await adminKey();
-			const res = await app.inject({
+			const res = await world.app.inject({
 				method,
 				url: "/mcp",
 				headers: {
@@ -153,7 +114,7 @@ describe.skipIf(skip)("/mcp", () => {
 
 	test("GET with a key is answered by the MCP handler, not refused", async () => {
 		const { secret } = await adminKey();
-		const res = await app.inject({
+		const res = await world.app.inject({
 			method: "GET",
 			url: "/mcp",
 			headers: { authorization: `Bearer ${secret}`, accept: "text/event-stream" },
@@ -168,8 +129,8 @@ describe.skipIf(skip)("/mcp", () => {
 			"/.well-known/oauth-protected-resource/mcp",
 			"/.well-known/oauth-authorization-server",
 		]) {
-			expect(app.hasRoute({ method: "GET", url }), url).toBe(false);
-			const res = await app.inject({
+			expect(world.app.hasRoute({ method: "GET", url }), url).toBe(false);
+			const res = await world.app.inject({
 				method: "GET",
 				url,
 				headers: { authorization: `Bearer ${secret}` },

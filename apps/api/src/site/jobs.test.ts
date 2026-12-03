@@ -19,7 +19,7 @@ import {
 	SiteJobRequest,
 	type SiteJobView,
 } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, hasTestDb, type TestDb } from "@portikus/db/testing";
 import {
 	afterAll,
 	afterEach,
@@ -210,7 +210,7 @@ afterAll(async () => {
 	await testDb.close();
 });
 
-describe.skipIf(skip)("with the database", () => {
+dbDescribe("with the database", () => {
 	beforeEach(async () => {
 		await testDb.truncate();
 	});

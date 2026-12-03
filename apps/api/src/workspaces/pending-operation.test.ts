@@ -1,30 +1,26 @@
 import {
 	createTestDb,
-	hasTestDb,
+	dbTest,
 	insertTestUser,
 	type TestDb,
 } from "@portikus/db/testing";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 import { holdLongOperation, releaseLongOperation } from "./long-operation.js";
 import { requestPendingOperation } from "./pending-operation.js";
 
-const skip = !hasTestDb();
 let tdb: TestDb;
 let userId: string;
 let workspaceId: string;
 
 beforeAll(async () => {
-	if (skip) return;
 	tdb = await createTestDb();
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await tdb.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await tdb.truncate();
 	userId = await insertTestUser(tdb.db);
 	const row = await tdb.db
@@ -59,59 +55,50 @@ async function audits() {
 		.execute();
 }
 
-test.skipIf(skip)(
-	"records the operation and its audit row (SPEC.md §17.2)",
-	async () => {
-		expect(await rebuild({ restoreRequestId: "r1" })).toBe("ok");
-		const row = await tdb.db
-			.selectFrom("workspaces")
-			.select(["pending_operation", "pending_operation_args", "pending_operation_by"])
-			.where("id", "=", workspaceId)
-			.executeTakeFirstOrThrow();
-		expect(row).toMatchObject({
-			pending_operation: "rebuild",
-			pending_operation_args: { restoreRequestId: "r1" },
-			pending_operation_by: userId,
-		});
-		expect(await audits()).toEqual([
-			{
-				actor: `user:${userId}`,
-				target: workspaceId,
-				action: "workspace.rebuild_requested",
-				result: "ok",
-				metadata: { resetDocker: false },
-			},
-		]);
-		// The slot is given back once the row is written.
-		expect(holdLongOperation(workspaceId)).toBe(true);
+dbTest("records the operation and its audit row (SPEC.md §17.2)", async () => {
+	expect(await rebuild({ restoreRequestId: "r1" })).toBe("ok");
+	const row = await tdb.db
+		.selectFrom("workspaces")
+		.select(["pending_operation", "pending_operation_args", "pending_operation_by"])
+		.where("id", "=", workspaceId)
+		.executeTakeFirstOrThrow();
+	expect(row).toMatchObject({
+		pending_operation: "rebuild",
+		pending_operation_args: { restoreRequestId: "r1" },
+		pending_operation_by: userId,
+	});
+	expect(await audits()).toEqual([
+		{
+			actor: `user:${userId}`,
+			target: workspaceId,
+			action: "workspace.rebuild_requested",
+			result: "ok",
+			metadata: { resetDocker: false },
+		},
+	]);
+	// The slot is given back once the row is written.
+	expect(holdLongOperation(workspaceId)).toBe(true);
+	releaseLongOperation(workspaceId);
+});
+
+dbTest("a second request while one waits is pending and not audited", async () => {
+	expect(await rebuild()).toBe("ok");
+	expect(await rebuild()).toBe("pending");
+	expect(await audits()).toHaveLength(1);
+});
+
+dbTest("a running restore or copy makes it busy and writes nothing", async () => {
+	holdLongOperation(workspaceId);
+	try {
+		expect(await rebuild()).toBe("busy");
+	} finally {
 		releaseLongOperation(workspaceId);
-	},
-);
-
-test.skipIf(skip)(
-	"a second request while one waits is pending and not audited",
-	async () => {
-		expect(await rebuild()).toBe("ok");
-		expect(await rebuild()).toBe("pending");
-		expect(await audits()).toHaveLength(1);
-	},
-);
-
-test.skipIf(skip)(
-	"a running restore or copy makes it busy and writes nothing",
-	async () => {
-		holdLongOperation(workspaceId);
-		try {
-			expect(await rebuild()).toBe("busy");
-		} finally {
-			releaseLongOperation(workspaceId);
-		}
-		const row = await tdb.db
-			.selectFrom("workspaces")
-			.select("pending_operation")
-			.where("id", "=", workspaceId)
-			.executeTakeFirstOrThrow();
-		expect(row.pending_operation).toBeNull();
-		expect(await audits()).toEqual([]);
-	},
-);
+	}
+	const row = await tdb.db
+		.selectFrom("workspaces")
+		.select("pending_operation")
+		.where("id", "=", workspaceId)
+		.executeTakeFirstOrThrow();
+	expect(row.pending_operation).toBeNull();
+	expect(await audits()).toEqual([]);
+});

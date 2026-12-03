@@ -1,12 +1,13 @@
 import { createSession, hashSessionToken } from "@portikus/auth";
 import {
 	createTestDb,
+	dbDescribe,
 	hasTestDb,
 	insertTestLtiUser,
 	insertTestUser,
 	type TestDb,
 } from "@portikus/db/testing";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import {
 	createPreviewLookupCache,
 	createPreviewSession,
@@ -19,7 +20,6 @@ const PRESENCE = { PRESENCE_TTL_SECONDS: 60 };
 let testDb: TestDb;
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 });
 
@@ -44,7 +44,7 @@ async function sessionId(
 }
 
 // The preview gateway applies the same rules as loadSession.
-describe.skipIf(skip)("loadMainSessionUser", () => {
+dbDescribe("loadMainSessionUser", () => {
 	test("returns the user of a live session", async () => {
 		const user = await insertTestUser(testDb.db);
 		expect(
@@ -78,7 +78,7 @@ describe.skipIf(skip)("loadMainSessionUser", () => {
 
 // ── The authorize lookup cache (ADR 0034 rulings 10 and 11) ──
 
-describe.skipIf(skip)("createPreviewLookupCache", () => {
+dbDescribe("createPreviewLookupCache", () => {
 	async function world() {
 		const user = await insertTestUser(testDb.db);
 		const { token: mainToken } = await createSession(testDb.db, user, 600, {

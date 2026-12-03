@@ -1,16 +1,12 @@
 import type { Kysely } from "kysely";
 import { sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { createTestDb, hasTestDb, type TestDb } from "../testing.js";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { createTestDb, dbDescribe, type TestDb } from "../testing.js";
 import { down as stepDown, up as stepUp } from "./0065_model_output_price.js";
 
 /** Prices and proposals carry an output price, empty on older rows (SPEC.md section 20.5). */
 
-if (!hasTestDb()) {
-	console.log("TEST_DATABASE_URL is not set — skipping migration 0065 tests.");
-}
-
-describe.skipIf(!hasTestDb())("migration 0065_model_output_price", () => {
+dbDescribe("migration 0065_model_output_price", () => {
 	let t: TestDb;
 	const up = () => stepUp(t.db as unknown as Kysely<unknown>);
 	const down = () => stepDown(t.db as unknown as Kysely<unknown>);
@@ -22,8 +18,7 @@ describe.skipIf(!hasTestDb())("migration 0065_model_output_price", () => {
 		await t?.close();
 	});
 	beforeEach(async () => {
-		await t.db.deleteFrom("model_prices").execute();
-		await t.db.deleteFrom("price_runs").execute();
+		await t.truncate();
 	});
 
 	const figures = {

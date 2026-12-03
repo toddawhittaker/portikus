@@ -11,7 +11,7 @@ import {
 } from "@portikus/auth/testing";
 import {
 	createTestDb,
-	hasTestDb,
+	dbDescribe,
 	insertTestLtiMembership,
 	insertTestLtiUser,
 	type TestDb,
@@ -19,7 +19,7 @@ import {
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
 import { sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { toAuthOptions } from "../auth-options.js";
 import { buildServer } from "../server.js";
 import { PUBLIC_URL, testConfig } from "../testing/test-support.js";
@@ -28,7 +28,6 @@ import { PUBLIC_URL, testConfig } from "../testing/test-support.js";
  * Linking a course account to an SSO account (ADR 0026).
  */
 
-const skip = !hasTestDb();
 const LMS = "https://lms.test.invalid";
 const platform: LtiPlatform = {
 	name: "Test LMS",
@@ -47,19 +46,16 @@ let app: FastifyInstance;
 let lines: Record<string, unknown>[];
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	const config = testConfig(mock.issuer);
 	const collected = collectingLogger("debug");
@@ -170,7 +166,7 @@ async function audits(action: string) {
 		.execute();
 }
 
-describe.skipIf(skip)("GET /me/links", () => {
+dbDescribe("GET /me/links", () => {
 	test("a course session sees its link window", async () => {
 		const course = await courseAccount();
 		const res = await get("/me/links", course.jar);
@@ -199,7 +195,7 @@ describe.skipIf(skip)("GET /me/links", () => {
 	});
 });
 
-describe.skipIf(skip)("the whole link, then unlink", () => {
+dbDescribe("the whole link, then unlink", () => {
 	test("links, retires the course account, lands in the SSO account, and unlinks", async () => {
 		const alice = await ssoAccount("alice");
 		const course = await courseAccount();
@@ -328,7 +324,7 @@ describe.skipIf(skip)("the whole link, then unlink", () => {
 	});
 });
 
-describe.skipIf(skip)("starting a link", () => {
+dbDescribe("starting a link", () => {
 	test("an SSO session cannot start one", async () => {
 		const alice = await ssoAccount("alice");
 		const res = await post("/me/links/start", alice.jar);
@@ -354,7 +350,7 @@ describe.skipIf(skip)("starting a link", () => {
 	});
 });
 
-describe.skipIf(skip)("the callback's refusals go to /link", () => {
+dbDescribe("the callback's refusals go to /link", () => {
 	test("no_account: an SSO identity with no account is refused and not created", async () => {
 		const course = await courseAccount();
 		const before = await userCount();
@@ -489,7 +485,7 @@ describe.skipIf(skip)("the callback's refusals go to /link", () => {
 	});
 });
 
-describe.skipIf(skip)("confirming", () => {
+dbDescribe("confirming", () => {
 	test("with nothing pending is 404, and a pending intent is used once", async () => {
 		const course = await courseAccount();
 		expect((await post("/me/links/confirm", course.jar)).statusCode).toBe(404);
@@ -561,7 +557,7 @@ describe.skipIf(skip)("confirming", () => {
  * local-password account must itself pass the second factor (SPEC.md
  * section 24.13). The mock's "lena" has a Dex local password.
  */
-describe.skipIf(skip)("linking a local-password account", () => {
+dbDescribe("linking a local-password account", () => {
 	function postBody(url: string, jar: CookieJar, payload: object) {
 		return app.inject({
 			method: "POST",
@@ -707,7 +703,7 @@ describe.skipIf(skip)("linking a local-password account", () => {
  * A passkey at link confirm (SPEC.md section 24.13): its challenge is bound
  * to the course session and the waiting link's SSO account, and used once.
  */
-describe.skipIf(skip)("linking with a passkey", () => {
+dbDescribe("linking with a passkey", () => {
 	function postBody(url: string, jar: CookieJar, payload: object) {
 		return app.inject({
 			method: "POST",
