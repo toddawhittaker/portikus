@@ -1,16 +1,12 @@
 import type { Kysely } from "kysely";
 import { sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { createTestDb, hasTestDb, insertTestUser, type TestDb } from "../testing.js";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { createTestDb, dbDescribe, insertTestUser, type TestDb } from "../testing.js";
 import { down as stepDown } from "./0064_model_prices.js";
 
 /** Prices carry sources and checked figures, and a run's proposals wait for an administrator (SPEC.md sections 10.8, 20.4). */
 
-if (!hasTestDb()) {
-	console.log("TEST_DATABASE_URL is not set — skipping migration 0064 tests.");
-}
-
-describe.skipIf(!hasTestDb())("migration 0064_model_prices", () => {
+dbDescribe("migration 0064_model_prices", () => {
 	let t: TestDb;
 
 	beforeAll(async () => {
@@ -21,8 +17,6 @@ describe.skipIf(!hasTestDb())("migration 0064_model_prices", () => {
 	});
 	beforeEach(async () => {
 		await t.truncate();
-		await t.db.deleteFrom("model_prices").execute();
-		await t.db.deleteFrom("price_runs").execute();
 	});
 
 	const figures = {

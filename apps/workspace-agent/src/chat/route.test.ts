@@ -211,6 +211,55 @@ test("a slow browser pauses the host until it drains", async () => {
 	await sock.closed;
 });
 
+/** Open the chat upgrade over raw TCP, so a test can stop reading the browser side. */
+async function openRaw(): Promise<import("node:net").Socket> {
+	const { request } = await import("node:http");
+	return new Promise((resolve, reject) => {
+		const req = request({
+			host: "127.0.0.1",
+			port,
+			path: `/terminals/${ID}/chat`,
+			headers: {
+				authorization: `Bearer ${TOKEN}`,
+				connection: "Upgrade",
+				upgrade: "websocket",
+				"sec-websocket-version": "13",
+				"sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+			},
+		});
+		req.on("upgrade", (_response, socket) => resolve(socket));
+		req.on("error", reject);
+		req.end();
+	});
+}
+
+test("a browser that stops reading holds the host back, and reading again lets it finish (SPEC.md 9.7)", async () => {
+	await startFakeHost();
+	const raw = await openRaw();
+	let received = 0;
+	raw.on("data", (chunk: Buffer) => {
+		received += chunk.byteLength;
+	});
+	raw.pause();
+	await vi.waitFor(() => expect(hostSockets).toHaveLength(1));
+	const host = hostSockets[0] as Socket;
+	const line = `${JSON.stringify({ type: "error", sessionId: ID, seq: 2, message: "x".repeat(1024 * 1024) })}\n`;
+	const frames = 64;
+	for (let i = 0; i < frames; i++) host.write(line);
+
+	// More than any kernel buffer plus the agent's mark: the rest stays with the host.
+	await new Promise((resolve) => setTimeout(resolve, 500));
+	expect(host.writableLength).toBeGreaterThan(16 * 1024 * 1024);
+	expect(received).toBe(0);
+
+	raw.resume();
+	await vi.waitFor(() => expect(host.writableLength).toBe(0), { timeout: 20_000 });
+	await vi.waitFor(() => expect(received).toBeGreaterThan(frames * line.length), {
+		timeout: 20_000,
+	});
+	raw.destroy();
+});
+
 describe("waiting for a new chat host's socket", () => {
 	const UPGRADE_HEADERS = {
 		connection: "Upgrade",

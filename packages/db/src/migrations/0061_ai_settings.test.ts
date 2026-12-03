@@ -1,16 +1,12 @@
 import type { Kysely } from "kysely";
 import { sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { createTestDb, hasTestDb, insertTestUser, type TestDb } from "../testing.js";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { createTestDb, dbDescribe, insertTestUser, type TestDb } from "../testing.js";
 import { down as stepDown, up as stepUp } from "./0061_ai_settings.js";
 
 /** The built-in AI is one row, off by default, with the default limits (SPEC.md section 20.4). */
 
-if (!hasTestDb()) {
-	console.log("TEST_DATABASE_URL is not set — skipping migration 0061 tests.");
-}
-
-describe.skipIf(!hasTestDb())("migration 0061_ai_settings", () => {
+dbDescribe("migration 0061_ai_settings", () => {
 	let t: TestDb;
 	const up = () => stepUp(t.db as unknown as Kysely<unknown>);
 	const down = () => stepDown(t.db as unknown as Kysely<unknown>);

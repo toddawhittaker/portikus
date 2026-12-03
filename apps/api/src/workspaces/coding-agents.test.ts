@@ -1,28 +1,24 @@
 import type { AgentCodingAgentStatus } from "@portikus/contracts";
 import {
 	createTestDb,
-	hasTestDb,
+	dbTest,
 	insertTestUser,
 	type TestDb,
 } from "@portikus/db/testing";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 import { withProjects } from "./coding-agents.js";
 
-const skip = !hasTestDb();
 let tdb: TestDb;
 
 beforeAll(async () => {
-	if (skip) return;
 	tdb = await createTestDb();
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await tdb.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await tdb.truncate();
 });
 
@@ -86,24 +82,21 @@ function state(terminalId: string): AgentCodingAgentStatus {
 	};
 }
 
-test.skipIf(skip)(
-	"each terminal gets the project the database holds for it",
-	async () => {
-		const ws = await workspace("one");
-		const a = await project(ws, "alpha");
-		const b = await project(ws, "beta");
-		const ta = await terminal(ws, a);
-		const tb = await terminal(ws, b, "chat");
+dbTest("each terminal gets the project the database holds for it", async () => {
+	const ws = await workspace("one");
+	const a = await project(ws, "alpha");
+	const b = await project(ws, "beta");
+	const ta = await terminal(ws, a);
+	const tb = await terminal(ws, b, "chat");
 
-		const joined = await withProjects(tdb.db, ws, [state(ta), state(tb)]);
-		expect(joined).toEqual([
-			{ ...state(ta), projectId: a, name: "Terminal", kind: "terminal" },
-			{ ...state(tb), projectId: b, name: "Terminal", kind: "chat" },
-		]);
-	},
-);
+	const joined = await withProjects(tdb.db, ws, [state(ta), state(tb)]);
+	expect(joined).toEqual([
+		{ ...state(ta), projectId: a, name: "Terminal", kind: "terminal" },
+		{ ...state(tb), projectId: b, name: "Terminal", kind: "chat" },
+	]);
+});
 
-test.skipIf(skip)(
+dbTest(
 	"a terminal id the database does not hold for this workspace is dropped",
 	async () => {
 		const mine = await workspace("mine");
@@ -123,35 +116,32 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("a terminal outside any project is dropped", async () => {
+dbTest("a terminal outside any project is dropped", async () => {
 	const ws = await workspace("loose");
 	const loose = await terminal(ws, null);
 	expect(await withProjects(tdb.db, ws, [state(loose)])).toEqual([]);
 });
 
-test.skipIf(skip)("an empty list needs no query", async () => {
+dbTest("an empty list needs no query", async () => {
 	expect(await withProjects(tdb.db, crypto.randomUUID(), [])).toEqual([]);
 });
 
-test.skipIf(skip)(
-	"a terminal's subagent rows reach the browser unchanged",
-	async () => {
-		const ws = await workspace("subagents");
-		const p = await project(ws, "alpha");
-		const t = await terminal(ws, p);
-		const subagents: AgentCodingAgentStatus["subagents"] = [
-			{
-				id: "toolu_01ABC",
-				type: "Explore",
-				description: "Find the parser",
-				state: "finished",
-				since: "2026-11-01T12:00:01.000Z",
-			},
-		];
-		const joined = await withProjects(tdb.db, ws, [{ ...state(t), subagents }]);
-		expect(joined[0]?.subagents).toEqual(subagents);
-	},
-);
+dbTest("a terminal's subagent rows reach the browser unchanged", async () => {
+	const ws = await workspace("subagents");
+	const p = await project(ws, "alpha");
+	const t = await terminal(ws, p);
+	const subagents: AgentCodingAgentStatus["subagents"] = [
+		{
+			id: "toolu_01ABC",
+			type: "Explore",
+			description: "Find the parser",
+			state: "finished",
+			since: "2026-11-01T12:00:01.000Z",
+		},
+	];
+	const joined = await withProjects(tdb.db, ws, [{ ...state(t), subagents }]);
+	expect(joined[0]?.subagents).toEqual(subagents);
+});
 
 const question = {
 	id: "toolu_01Q",
@@ -168,20 +158,17 @@ const question = {
 	],
 } satisfies NonNullable<AgentCodingAgentStatus["question"]>;
 
-test.skipIf(skip)("a terminal tab's question reaches its owner", async () => {
+dbTest("a terminal tab's question reaches its owner", async () => {
 	const ws = await workspace("question-owner");
 	const t = await terminal(ws, await project(ws, "alpha"));
 	const joined = await withProjects(tdb.db, ws, [{ ...state(t), question }]);
 	expect(joined[0]?.question).toEqual(question);
 });
 
-test.skipIf(skip)(
-	"a question is dropped for a chat tab, even for the owner",
-	async () => {
-		const ws = await workspace("question-chat");
-		const chat = await terminal(ws, await project(ws, "alpha"), "chat");
-		const joined = await withProjects(tdb.db, ws, [{ ...state(chat), question }]);
-		expect(joined).toHaveLength(1);
-		expect(joined[0]).not.toHaveProperty("question");
-	},
-);
+dbTest("a question is dropped for a chat tab, even for the owner", async () => {
+	const ws = await workspace("question-chat");
+	const chat = await terminal(ws, await project(ws, "alpha"), "chat");
+	const joined = await withProjects(tdb.db, ws, [{ ...state(chat), question }]);
+	expect(joined).toHaveLength(1);
+	expect(joined[0]).not.toHaveProperty("question");
+});

@@ -3,7 +3,7 @@ import { createSession } from "@portikus/auth";
 import type { Database } from "@portikus/db";
 import {
 	createTestDb,
-	hasTestDb,
+	dbDescribe,
 	insertTestUser,
 	type TestDb,
 } from "@portikus/db/testing";
@@ -247,7 +247,7 @@ describe("recent made-up cookies per address (SPEC.md section 24.13)", () => {
 	});
 });
 
-describe.skipIf(!hasTestDb())("made-up session cookies (SPEC.md section 24.13)", () => {
+dbDescribe("made-up session cookies (SPEC.md section 24.13)", () => {
 	let testDb: TestDb;
 
 	beforeAll(async () => {
@@ -294,92 +294,87 @@ describe.skipIf(!hasTestDb())("made-up session cookies (SPEC.md section 24.13)",
 	});
 });
 
-describe.skipIf(!hasTestDb())(
-	"a repeated made-up cookie past the limit (SPEC.md section 24.13)",
-	() => {
-		let testDb: TestDb;
+dbDescribe("a repeated made-up cookie past the limit (SPEC.md section 24.13)", () => {
+	let testDb: TestDb;
 
-		beforeAll(async () => {
-			testDb = await createTestDb();
-		});
+	beforeAll(async () => {
+		testDb = await createTestDb();
+	});
 
-		afterAll(async () => {
-			await testDb.close();
-		});
+	afterAll(async () => {
+		await testDb.close();
+	});
 
-		function sessionQueries() {
-			const spy = vi.spyOn(testDb.db, "selectFrom");
-			return {
-				count: () => spy.mock.calls.filter(([table]) => table === "sessions").length,
-				restore: () => spy.mockRestore(),
-			};
-		}
+	function sessionQueries() {
+		const spy = vi.spyOn(testDb.db, "selectFrom");
+		return {
+			count: () => spy.mock.calls.filter(([table]) => table === "sessions").length,
+			restore: () => spy.mockRestore(),
+		};
+	}
 
-		test("is refused before any query once the address is over the limit", async () => {
-			const { logger, lines } = collectingLogger("debug");
-			const app = buildTestServer(
-				testDb.db,
-				"http://issuer.invalid",
-				{ ANONYMOUS_REQUEST_LIMIT_PER_MINUTE: 3 },
-				logger,
-			);
-			await app.ready();
-			const queries = sessionQueries();
-			try {
-				const token = randomBytes(32).toString("base64url");
-				const send = (cookie: string) =>
-					app.inject({
-						url: "/auth/me",
-						remoteAddress: "203.0.113.50",
-						headers: { cookie: `portikus_session=${cookie}` },
-					});
-				// Under the limit nothing changes: every repeat is still looked up.
-				for (let i = 0; i < 3; i += 1) expect((await send(token)).statusCode).toBe(401);
-				expect(queries.count()).toBe(3);
-
-				for (let i = 0; i < 5; i += 1) expect((await send(token)).statusCode).toBe(429);
-				expect(queries.count()).toBe(3);
-
-				// A cookie this address never missed with is still looked up.
-				expect((await send(randomBytes(32).toString("base64url"))).statusCode).toBe(
-					429,
-				);
-				expect(queries.count()).toBe(4);
-
-				expect(JSON.stringify(lines)).not.toContain(token);
-			} finally {
-				queries.restore();
-				await app.close();
-			}
-		});
-
-		test("never refuses a real session on an address over the limit", async () => {
-			const app = buildTestServer(testDb.db, "http://issuer.invalid", {
-				ANONYMOUS_REQUEST_LIMIT_PER_MINUTE: 2,
-			});
-			await app.ready();
-			try {
-				const userId = await insertTestUser(testDb.db);
-				const session = await createSession(testDb.db, userId, 3600, {
-					method: "oidc",
-					courseUserId: null,
+	test("is refused before any query once the address is over the limit", async () => {
+		const { logger, lines } = collectingLogger("debug");
+		const app = buildTestServer(
+			testDb.db,
+			"http://issuer.invalid",
+			{ ANONYMOUS_REQUEST_LIMIT_PER_MINUTE: 3 },
+			logger,
+		);
+		await app.ready();
+		const queries = sessionQueries();
+		try {
+			const token = randomBytes(32).toString("base64url");
+			const send = (cookie: string) =>
+				app.inject({
+					url: "/auth/me",
+					remoteAddress: "203.0.113.50",
+					headers: { cookie: `portikus_session=${cookie}` },
 				});
-				const send = (cookie: string) =>
-					app.inject({
-						url: "/auth/me",
-						remoteAddress: "203.0.113.51",
-						headers: { cookie: `portikus_session=${cookie}` },
-					});
-				const guess = randomBytes(32).toString("base64url");
-				for (let i = 0; i < 4; i += 1) await send(guess);
-				for (let i = 0; i < 3; i += 1)
-					expect((await send(session.token)).statusCode).toBe(200);
-			} finally {
-				await app.close();
-			}
+			// Under the limit nothing changes: every repeat is still looked up.
+			for (let i = 0; i < 3; i += 1) expect((await send(token)).statusCode).toBe(401);
+			expect(queries.count()).toBe(3);
+
+			for (let i = 0; i < 5; i += 1) expect((await send(token)).statusCode).toBe(429);
+			expect(queries.count()).toBe(3);
+
+			// A cookie this address never missed with is still looked up.
+			expect((await send(randomBytes(32).toString("base64url"))).statusCode).toBe(429);
+			expect(queries.count()).toBe(4);
+
+			expect(JSON.stringify(lines)).not.toContain(token);
+		} finally {
+			queries.restore();
+			await app.close();
+		}
+	});
+
+	test("never refuses a real session on an address over the limit", async () => {
+		const app = buildTestServer(testDb.db, "http://issuer.invalid", {
+			ANONYMOUS_REQUEST_LIMIT_PER_MINUTE: 2,
 		});
-	},
-);
+		await app.ready();
+		try {
+			const userId = await insertTestUser(testDb.db);
+			const session = await createSession(testDb.db, userId, 3600, {
+				method: "oidc",
+				courseUserId: null,
+			});
+			const send = (cookie: string) =>
+				app.inject({
+					url: "/auth/me",
+					remoteAddress: "203.0.113.51",
+					headers: { cookie: `portikus_session=${cookie}` },
+				});
+			const guess = randomBytes(32).toString("base64url");
+			for (let i = 0; i < 4; i += 1) await send(guess);
+			for (let i = 0; i < 3; i += 1)
+				expect((await send(session.token)).statusCode).toBe(200);
+		} finally {
+			await app.close();
+		}
+	});
+});
 
 describe("the per-key limit (SPEC.md section 24.13)", () => {
 	test("warns once per window, naming the key and calling it per-key, and answers 429", async () => {

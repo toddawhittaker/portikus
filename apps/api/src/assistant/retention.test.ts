@@ -1,11 +1,11 @@
 import {
 	createTestDb,
-	hasTestDb,
+	dbDescribe,
 	insertTestUser,
 	type TestDb,
 } from "@portikus/db/testing";
 import { silentLogger } from "@portikus/observability";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { createAssistantHub } from "./hub.js";
 import {
 	closeLeftOpenTurns,
@@ -21,18 +21,15 @@ import {
 
 /** Conversations go 30 days after last use, and unanswered cards expire in a day (SPEC.md section 20.4). */
 
-const skip = !hasTestDb();
 let t: TestDb;
 
 beforeAll(async () => {
-	if (skip) return;
 	t = await createTestDb();
 });
 afterAll(async () => {
 	await t?.close();
 });
 beforeEach(async () => {
-	if (skip) return;
 	await t.truncate();
 });
 
@@ -53,7 +50,7 @@ async function conversation(userId: string, lastActive: Date): Promise<string> {
 	return row.id;
 }
 
-describe.skipIf(skip)("assistant retention", () => {
+dbDescribe("assistant retention", () => {
 	test("deletes only conversations last used more than 30 days ago", async () => {
 		const user = await insertTestUser(t.db);
 		const now = new Date("2026-11-15T12:00:00Z");

@@ -11,15 +11,14 @@ import {
 	type MockOidcProvider,
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 import { ADMIN_STOP_NOTIFICATION_TITLE } from "./admin-processes.js";
 
-const skip = !hasTestDb();
 const AGENT_TOKEN = "fake-agent-token";
 const SECRET_LINE = "node server.js --token=zzsecret";
 
@@ -77,21 +76,18 @@ async function audits() {
 }
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
 	agent = await startFakeAgent(AGENT_TOKEN);
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 	await agent.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	agent.processes.set("", [
 		{
@@ -177,7 +173,7 @@ async function notificationsFor(userId: string) {
 		.execute();
 }
 
-test.skipIf(skip)("with no snapshot yet the read is empty", async () => {
+dbTest("with no snapshot yet the read is empty", async () => {
 	const response = await read(carol);
 	expect(response.statusCode).toBe(200);
 	expect(response.json()).toEqual({
@@ -188,41 +184,38 @@ test.skipIf(skip)("with no snapshot yet the read is empty", async () => {
 	});
 });
 
-test.skipIf(skip)(
-	"Refresh writes a request row and answers 202 without calling out",
-	async () => {
-		const response = await refresh(carol);
-		expect(response.statusCode).toBe(202);
-		const { requestedAt } = response.json();
-		const row = await testDb.db
-			.selectFrom("workspace_process_snapshots")
-			.selectAll()
-			.where("workspace_id", "=", workspaceId)
-			.executeTakeFirstOrThrow();
-		expect(row.requested_at.toISOString()).toBe(requestedAt);
-		expect(row.taken_at).toBeNull();
-		const reads = await testDb.db
-			.selectFrom("audit_events")
-			.selectAll()
-			.where("action", "=", "workspace.processes_read")
-			.execute();
-		expect(reads).toHaveLength(1);
-		expect(reads[0]).toMatchObject({
-			target: workspaceId,
-			result: "ok",
-			metadata: null,
-		});
-		expect(reads[0]?.actor).not.toBe(`user:${await ownerOf(workspaceId)}`);
-		expect(agent.processes.get("")?.map((p) => p.pid)).toEqual([1, 7, 8]);
-		const again = await refresh(carol);
-		expect(again.statusCode).toBe(202);
-		const after = await read(carol);
-		expect(after.json().requestedAt).toBe(again.json().requestedAt);
-		expect(after.json().takenAt).toBeNull();
-	},
-);
+dbTest("Refresh writes a request row and answers 202 without calling out", async () => {
+	const response = await refresh(carol);
+	expect(response.statusCode).toBe(202);
+	const { requestedAt } = response.json();
+	const row = await testDb.db
+		.selectFrom("workspace_process_snapshots")
+		.selectAll()
+		.where("workspace_id", "=", workspaceId)
+		.executeTakeFirstOrThrow();
+	expect(row.requested_at.toISOString()).toBe(requestedAt);
+	expect(row.taken_at).toBeNull();
+	const reads = await testDb.db
+		.selectFrom("audit_events")
+		.selectAll()
+		.where("action", "=", "workspace.processes_read")
+		.execute();
+	expect(reads).toHaveLength(1);
+	expect(reads[0]).toMatchObject({
+		target: workspaceId,
+		result: "ok",
+		metadata: null,
+	});
+	expect(reads[0]?.actor).not.toBe(`user:${await ownerOf(workspaceId)}`);
+	expect(agent.processes.get("")?.map((p) => p.pid)).toEqual([1, 7, 8]);
+	const again = await refresh(carol);
+	expect(again.statusCode).toBe(202);
+	const after = await read(carol);
+	expect(after.json().requestedAt).toBe(again.json().requestedAt);
+	expect(after.json().takenAt).toBeNull();
+});
 
-test.skipIf(skip)("the read returns what the worker wrote", async () => {
+dbTest("the read returns what the worker wrote", async () => {
 	const rows = [
 		{
 			pid: 7,
@@ -251,7 +244,7 @@ test.skipIf(skip)("the read returns what the worker wrote", async () => {
 	});
 });
 
-test.skipIf(skip)("a stored row carrying a command line is not passed on", async () => {
+dbTest("a stored row carrying a command line is not passed on", async () => {
 	await testDb.db
 		.insertInto("workspace_process_snapshots")
 		.values({
@@ -278,7 +271,7 @@ test.skipIf(skip)("a stored row carrying a command line is not passed on", async
 	expect(JSON.stringify(body)).not.toContain("zzsecret");
 });
 
-test.skipIf(skip)("students get 403 on every admin process route", async () => {
+dbTest("students get 403 on every admin process route", async () => {
 	for (const jar of [alice, bob]) {
 		expect((await read(jar)).statusCode).toBe(403);
 		expect((await refresh(jar)).statusCode).toBe(403);
@@ -287,7 +280,7 @@ test.skipIf(skip)("students get 403 on every admin process route", async () => {
 	expect(agent.processes.get("")?.map((p) => p.pid)).toEqual([1, 7, 8]);
 });
 
-test.skipIf(skip)("a missing workspace is 404 and a stopped one 409", async () => {
+dbTest("a missing workspace is 404 and a stopped one 409", async () => {
 	const missing = "00000000-0000-4000-8000-000000000000";
 	expect((await read(carol, missing)).statusCode).toBe(404);
 	expect((await refresh(carol, missing)).statusCode).toBe(404);
@@ -299,7 +292,7 @@ test.skipIf(skip)("a missing workspace is 404 and a stopped one 409", async () =
 	expect((await stop(carol, 7, { startTicks: 100 }, stopped)).statusCode).toBe(409);
 });
 
-test.skipIf(skip)(
+dbTest(
 	"an administrator's stop audits, tells the student, and names no process",
 	async () => {
 		const response = await stop(carol, 7);
@@ -321,7 +314,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("Force stop goes through the agent with SIGKILL", async () => {
+dbTest("Force stop goes through the agent with SIGKILL", async () => {
 	expect((await stop(carol, 8, { startTicks: 200 })).json()).toEqual({
 		pid: 8,
 		exited: false,
@@ -340,47 +333,41 @@ test.skipIf(skip)("Force stop goes through the agent with SIGKILL", async () => 
 	expect(await notificationsFor(await ownerOf(workspaceId))).toHaveLength(1);
 });
 
-test.skipIf(skip)("a stop that did not end the process tells nobody", async () => {
+dbTest("a stop that did not end the process tells nobody", async () => {
 	expect((await stop(carol, 8, { startTicks: 200 })).json().exited).toBe(false);
 	expect(await audits()).toHaveLength(1);
 	expect(await notificationsFor(await ownerOf(workspaceId))).toEqual([]);
 });
 
-test.skipIf(skip)(
-	"a student's and an administrator's stop share one lock",
-	async () => {
-		const hold = agent.holdNextStop();
-		const first = app.inject({
-			method: "POST",
-			url: `/workspaces/${workspaceId}/processes/7/stop`,
-			headers: csrfHeaders(alice, PUBLIC_URL),
-			payload: { startTicks: 100 },
-		});
-		await hold.reached;
-		const second = await stop(carol, 8, { startTicks: 200 });
-		expect(second.statusCode).toBe(409);
-		expect(second.json().code).toBe("STOP_IN_PROGRESS");
-		hold.release();
-		expect((await first).statusCode).toBe(200);
-	},
-);
+dbTest("a student's and an administrator's stop share one lock", async () => {
+	const hold = agent.holdNextStop();
+	const first = app.inject({
+		method: "POST",
+		url: `/workspaces/${workspaceId}/processes/7/stop`,
+		headers: csrfHeaders(alice, PUBLIC_URL),
+		payload: { startTicks: 100 },
+	});
+	await hold.reached;
+	const second = await stop(carol, 8, { startTicks: 200 });
+	expect(second.statusCode).toBe(409);
+	expect(second.json().code).toBe("STOP_IN_PROGRESS");
+	hold.release();
+	expect((await first).statusCode).toBe(200);
+});
 
-test.skipIf(skip)(
-	"the agent's refusals pass through with no audit or notification",
-	async () => {
-		expect((await stop(carol, 99)).json().code).toBe("PROCESS_NOT_FOUND");
-		expect((await stop(carol, 7, { startTicks: 101 })).json().code).toBe(
-			"PROCESS_CHANGED",
-		);
-		const guarded = await stop(carol, 1, { startTicks: 1 });
-		expect(guarded.statusCode).toBe(403);
-		expect(guarded.json().code).toBe("PROCESS_PROTECTED");
-		expect(await audits()).toEqual([]);
-		expect(await notificationsFor(await ownerOf(workspaceId))).toEqual([]);
-	},
-);
+dbTest("the agent's refusals pass through with no audit or notification", async () => {
+	expect((await stop(carol, 99)).json().code).toBe("PROCESS_NOT_FOUND");
+	expect((await stop(carol, 7, { startTicks: 101 })).json().code).toBe(
+		"PROCESS_CHANGED",
+	);
+	const guarded = await stop(carol, 1, { startTicks: 1 });
+	expect(guarded.statusCode).toBe(403);
+	expect(guarded.json().code).toBe("PROCESS_PROTECTED");
+	expect(await audits()).toEqual([]);
+	expect(await notificationsFor(await ownerOf(workspaceId))).toEqual([]);
+});
 
-test.skipIf(skip)("a bad pid or body is refused before the agent", async () => {
+dbTest("a bad pid or body is refused before the agent", async () => {
 	for (const pid of ["0", "-1", "abc", "99999999999"]) {
 		expect((await stop(carol, pid)).statusCode, pid).toBe(400);
 	}

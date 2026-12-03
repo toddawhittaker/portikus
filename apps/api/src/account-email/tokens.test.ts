@@ -1,5 +1,5 @@
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import {
 	consumeAccountEmailToken,
 	hashAccountEmailToken,
@@ -13,14 +13,12 @@ import {
 
 /** Emailed links work once, expire, and are stored only as hashes (SPEC.md section 5.3). */
 
-const skip = !hasTestDb();
-
 test("a reset link lasts 30 minutes and an invitation 7 days", () => {
 	expect(TOKEN_LIFETIME_MS.reset).toBe(30 * 60_000);
 	expect(TOKEN_LIFETIME_MS.invite).toBe(7 * 24 * 60 * 60_000);
 });
 
-describe.skipIf(skip)("account email tokens", () => {
+dbDescribe("account email tokens", () => {
 	let t: TestDb;
 	let userId: string;
 	const now = new Date("2026-10-12T12:00:00Z");

@@ -1,31 +1,27 @@
 import {
 	createTestDb,
-	hasTestDb,
+	dbTest,
 	insertTestLtiMembership,
 	insertTestLtiUser,
 	insertTestUser,
 	type TestDb,
 } from "@portikus/db/testing";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect } from "vitest";
 import { effectiveProfile, setCourseProfile } from "./profile.js";
 
 /** Which profile a person gets, and the audited change of a course's profile (SPEC.md §8.7). */
 
-const skip = !hasTestDb();
 let testDb: TestDb;
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 });
 
@@ -54,21 +50,21 @@ async function student(...courses: Array<{ contextId: string }>) {
 }
 
 describe("effectiveProfile", () => {
-	test.skipIf(skip)("a user in no course gets the whole interface", async () => {
+	dbTest("a user in no course gets the whole interface", async () => {
 		expect(await effectiveProfile(testDb.db, await student())).toBe("agentic");
 	});
 
-	test.skipIf(skip)("a student of a Traditional course gets Traditional", async () => {
+	dbTest("a student of a Traditional course gets Traditional", async () => {
 		const cs = await course("cs", "traditional");
 		expect(await effectiveProfile(testDb.db, await student(cs))).toBe("traditional");
 	});
 
-	test.skipIf(skip)("a student of an Agentic course gets Agentic", async () => {
+	dbTest("a student of an Agentic course gets Agentic", async () => {
 		const cs = await course("cs", "agentic");
 		expect(await effectiveProfile(testDb.db, await student(cs))).toBe("agentic");
 	});
 
-	test.skipIf(skip)("the fullest profile among several courses wins", async () => {
+	dbTest("the fullest profile among several courses wins", async () => {
 		const plain = await course("plain", "traditional");
 		const rich = await course("rich", "agentic");
 		const other = await course("other", "traditional");
@@ -80,7 +76,7 @@ describe("effectiveProfile", () => {
 		);
 	});
 
-	test.skipIf(skip)(
+	dbTest(
 		"only student memberships count: teaching an Agentic course does not lift a student seat",
 		async () => {
 			const taught = await course("taught", "agentic");
@@ -97,7 +93,7 @@ describe("effectiveProfile", () => {
 		},
 	);
 
-	test.skipIf(skip)(
+	dbTest(
 		"an instructor or administrator always gets Agentic, even with a student seat",
 		async () => {
 			const cs = await course("cs", "traditional");
@@ -111,7 +107,7 @@ describe("effectiveProfile", () => {
 });
 
 describe("setCourseProfile", () => {
-	test.skipIf(skip)("changes the profile and audits from and to", async () => {
+	dbTest("changes the profile and audits from and to", async () => {
 		const cs = await course("cs", "agentic");
 		const actor = await insertTestUser(testDb.db, { role: "administrator" });
 		const result = await setCourseProfile(testDb.db, {
@@ -142,59 +138,50 @@ describe("setCourseProfile", () => {
 		});
 	});
 
-	test.skipIf(skip)(
-		"setting the profile it already has writes no audit row",
-		async () => {
-			const cs = await course("cs", "traditional");
-			const actor = await insertTestUser(testDb.db, { role: "administrator" });
-			const result = await setCourseProfile(testDb.db, {
+	dbTest("setting the profile it already has writes no audit row", async () => {
+		const cs = await course("cs", "traditional");
+		const actor = await insertTestUser(testDb.db, { role: "administrator" });
+		const result = await setCourseProfile(testDb.db, {
+			courseId: cs.id,
+			profile: "traditional",
+			actorUserId: actor,
+		});
+		expect(result).toEqual({ id: cs.id, profile: "traditional" });
+		const rows = await testDb.db
+			.selectFrom("audit_events")
+			.select("id")
+			.where("action", "=", "course.profile_changed")
+			.execute();
+		expect(rows).toEqual([]);
+	});
+
+	dbTest("a course that does not exist is null and writes nothing", async () => {
+		const actor = await insertTestUser(testDb.db, { role: "administrator" });
+		const result = await setCourseProfile(testDb.db, {
+			courseId: crypto.randomUUID(),
+			profile: "traditional",
+			actorUserId: actor,
+		});
+		expect(result).toBeNull();
+		const rows = await testDb.db.selectFrom("audit_events").select("id").execute();
+		expect(rows).toEqual([]);
+	});
+
+	dbTest("the change rolls back when the audit row cannot be written", async () => {
+		const cs = await course("cs", "agentic");
+		// PostgreSQL text cannot hold a NUL byte, so the audit insert fails.
+		await expect(
+			setCourseProfile(testDb.db, {
 				courseId: cs.id,
 				profile: "traditional",
-				actorUserId: actor,
-			});
-			expect(result).toEqual({ id: cs.id, profile: "traditional" });
-			const rows = await testDb.db
-				.selectFrom("audit_events")
-				.select("id")
-				.where("action", "=", "course.profile_changed")
-				.execute();
-			expect(rows).toEqual([]);
-		},
-	);
-
-	test.skipIf(skip)(
-		"a course that does not exist is null and writes nothing",
-		async () => {
-			const actor = await insertTestUser(testDb.db, { role: "administrator" });
-			const result = await setCourseProfile(testDb.db, {
-				courseId: crypto.randomUUID(),
-				profile: "traditional",
-				actorUserId: actor,
-			});
-			expect(result).toBeNull();
-			const rows = await testDb.db.selectFrom("audit_events").select("id").execute();
-			expect(rows).toEqual([]);
-		},
-	);
-
-	test.skipIf(skip)(
-		"the change rolls back when the audit row cannot be written",
-		async () => {
-			const cs = await course("cs", "agentic");
-			// PostgreSQL text cannot hold a NUL byte, so the audit insert fails.
-			await expect(
-				setCourseProfile(testDb.db, {
-					courseId: cs.id,
-					profile: "traditional",
-					actorUserId: "bad\u0000actor",
-				}),
-			).rejects.toThrow();
-			const stored = await testDb.db
-				.selectFrom("lti_contexts")
-				.select("profile")
-				.where("id", "=", cs.id)
-				.executeTakeFirstOrThrow();
-			expect(stored.profile).toBe("agentic");
-		},
-	);
+				actorUserId: "bad\u0000actor",
+			}),
+		).rejects.toThrow();
+		const stored = await testDb.db
+			.selectFrom("lti_contexts")
+			.select("profile")
+			.where("id", "=", cs.id)
+			.executeTakeFirstOrThrow();
+		expect(stored.profile).toBe("agentic");
+	});
 });

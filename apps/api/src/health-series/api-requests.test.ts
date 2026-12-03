@@ -1,4 +1,4 @@
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { API_LATENCY_BOUNDS_MS } from "../request-metrics.js";
 import { apiRequestSeries, latencyPercentile } from "./api-requests.js";
@@ -38,11 +38,10 @@ describe("latencyPercentile", () => {
 });
 
 describe("apiRequestSeries", () => {
-	const skip = !hasTestDb();
 	let t: TestDb;
 
 	beforeAll(async () => {
-		if (!skip) t = await createTestDb();
+		t = await createTestDb();
 	});
 
 	afterAll(async () => {
@@ -50,7 +49,7 @@ describe("apiRequestSeries", () => {
 	});
 
 	beforeEach(async () => {
-		if (!skip) await t.db.deleteFrom("api_request_samples").execute();
+		await t.truncate();
 	});
 
 	async function seed(
@@ -72,7 +71,7 @@ describe("apiRequestSeries", () => {
 			.execute();
 	}
 
-	test.skipIf(skip)(
+	dbTest(
 		"sums each bucket's minutes and computes percentiles from the summed histogram",
 		async () => {
 			// Several minutes share one bucket in the 6h range.
@@ -104,7 +103,7 @@ describe("apiRequestSeries", () => {
 		},
 	);
 
-	test.skipIf(skip)("a range with no rows is empty", async () => {
+	dbTest("a range with no rows is empty", async () => {
 		expect(await apiRequestSeries(t.db, seriesWindow("1h", new Date()))).toEqual([]);
 	});
 });

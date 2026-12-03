@@ -13,13 +13,13 @@ import {
 	type ProcessTreeStopResponse,
 } from "@portikus/contracts";
 import { AgentFailure } from "./errors.js";
+import { readText } from "./fs-helpers.js";
 import { collectProcessTree } from "./process-tree.js";
 import {
 	gone,
 	isProtected,
 	parseStatLine,
 	readProcess,
-	readText,
 	type SignalOptions,
 	STOP_GRACE_MS,
 	type StopOptions,

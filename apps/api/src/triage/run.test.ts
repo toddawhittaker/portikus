@@ -9,6 +9,7 @@
 import { AI_NOTICE_VERSION } from "@portikus/contracts";
 import {
 	createTestDb,
+	dbDescribe,
 	hasTestDb,
 	insertTestUser,
 	type TestDb,
@@ -150,11 +151,6 @@ afterAll(async () => {
 beforeEach(async () => {
 	if (skip) return;
 	await testDb.truncate();
-	await testDb.db.deleteFrom("ai_usage_days").execute();
-	await testDb.db.deleteFrom("health_samples").execute();
-	await sql`insert into ai_settings default values on conflict do nothing`.execute(
-		testDb.db,
-	);
 	await settings();
 	admins = [
 		await insertTestUser(testDb.db, { role: "administrator" }),
@@ -233,7 +229,7 @@ describe("journalErrorLines", () => {
 	});
 });
 
-describe.skipIf(skip)("collectSnapshot", () => {
+dbDescribe("collectSnapshot", () => {
 	test("holds the alert, fixed health figures and the error lines, and no names or keys", async () => {
 		await testDb.db
 			.insertInto("health_samples")
@@ -289,7 +285,7 @@ describe.skipIf(skip)("collectSnapshot", () => {
 	});
 });
 
-describe.skipIf(skip)("triageTick", () => {
+dbDescribe("triageTick", () => {
 	test("explains a new alert once: every administrator's row, usage and one audit row", async () => {
 		await raise("Pool almost full");
 		const { client, deps } = depsWith([

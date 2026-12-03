@@ -1,15 +1,11 @@
 import type { Kysely } from "kysely";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { createTestDb, hasTestDb, type TestDb } from "../testing.js";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { createTestDb, dbDescribe, type TestDb } from "../testing.js";
 import { down as stepDown, up as stepUp } from "./0054_alert_state.js";
 
 /** The settings row remembers which administrator alerts are raised (SPEC.md sections 24.4 and 24.13). */
 
-if (!hasTestDb()) {
-	console.log("TEST_DATABASE_URL is not set — skipping migration 0054 tests.");
-}
-
-describe.skipIf(!hasTestDb())("migration 0054_alert_state", () => {
+dbDescribe("migration 0054_alert_state", () => {
 	let t: TestDb;
 	const up = () => stepUp(t.db as unknown as Kysely<unknown>);
 	const down = () => stepDown(t.db as unknown as Kysely<unknown>);

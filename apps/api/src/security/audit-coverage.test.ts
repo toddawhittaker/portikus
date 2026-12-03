@@ -7,7 +7,7 @@ import {
 	type MockOidcProvider,
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, hasTestDb, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
@@ -235,7 +235,7 @@ async function clearPending(workspaceId: string): Promise<void> {
 		.execute();
 }
 
-describe.skipIf(skip)("authentication success and failure", () => {
+dbDescribe("authentication success and failure", () => {
 	it("a sign-in writes auth.login ok", async () => {
 		await expectAudit(
 			() => loginAs(app, "alice", new CookieJar()).then(() => undefined),
@@ -306,7 +306,7 @@ describe.skipIf(skip)("authentication success and failure", () => {
 	});
 });
 
-describe.skipIf(skip)("authorization changes and admin actions", () => {
+dbDescribe("authorization changes and admin actions", () => {
 	it("promotion and demotion write user.role_changed, and a demoted session loses admin access at once", async () => {
 		const alice = world.a.jar;
 		await expectAudit(
@@ -416,7 +416,7 @@ describe.skipIf(skip)("authorization changes and admin actions", () => {
 	});
 });
 
-describe.skipIf(skip)("workspace lifecycle, quota and maintenance", () => {
+dbDescribe("workspace lifecycle, quota and maintenance", () => {
 	it("creating a workspace wrote workspace.provision_requested", async () => {
 		const rows = await testDb.db
 			.selectFrom("audit_events")
@@ -490,7 +490,7 @@ describe.skipIf(skip)("workspace lifecycle, quota and maintenance", () => {
 	});
 });
 
-describe.skipIf(skip)("projects and recovery", () => {
+dbDescribe("projects and recovery", () => {
 	it("archiving a project writes project.archived", async () => {
 		const { workspaceId, projectId, jar, userId } = world.a;
 		await expectAudit(
@@ -576,7 +576,7 @@ function shape(response: LightMyRequestResponse) {
 	};
 }
 
-describe.skipIf(skip)("preview authorization failures", () => {
+dbDescribe("preview authorization failures", () => {
 	let token = "";
 
 	beforeAll(async () => {
@@ -623,7 +623,7 @@ describe.skipIf(skip)("preview authorization failures", () => {
 	});
 });
 
-describe.skipIf(skip)("error responses never echo a token", () => {
+dbDescribe("error responses never echo a token", () => {
 	function expectNoEcho(response: LightMyRequestResponse) {
 		expect(response.statusCode).toBeGreaterThanOrEqual(400);
 		expect(response.body).not.toContain(PROBE);

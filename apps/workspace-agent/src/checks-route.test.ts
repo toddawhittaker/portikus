@@ -10,9 +10,9 @@ import { join } from "node:path";
 import { MAX_CHECK_OUTPUT_BYTES } from "@portikus/contracts";
 import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { HIGH_WATER_BYTES, LOW_WATER_BYTES } from "./backpressure.js";
 import { CheckRunner, readChecksFile } from "./checks-route.js";
 import { buildServer } from "./server.js";
-import { HIGH_WATER_BYTES, LOW_WATER_BYTES } from "./terminals.js";
 import { userTaskCount } from "./test-support/user-tasks.js";
 
 const TOKEN = "d".repeat(64);

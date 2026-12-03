@@ -9,12 +9,12 @@ import {
 import type { ApiKeyScope } from "@portikus/contracts";
 import {
 	createTestDb,
-	hasTestDb,
+	dbDescribe,
 	insertTestLtiMembership,
 	type TestDb,
 } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { OPERATIONS, type Operation } from "../catalog/index.js";
 import {
 	buildTestServer,
@@ -29,8 +29,6 @@ import { toolName } from "./server.js";
  * itself, run as the key, with the route's own checks and audit.
  */
 
-const skip = !hasTestDb();
-
 let testDb: TestDb;
 let mock: MockOidcProvider;
 let app: FastifyInstance;
@@ -39,7 +37,6 @@ let base: string;
 let inner: string[];
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({
 		users: MATRIX_MOCK_USERS,
@@ -48,13 +45,11 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	await testDb.db
 		.insertInto("settings")
@@ -172,7 +167,7 @@ function innerSince(start: number): string[] {
 	return inner.slice(start);
 }
 
-describe.skipIf(skip)("which tools a key lists", () => {
+dbDescribe("which tools a key lists", () => {
 	test("the handshake and tools/list work through the bridge on a real server", async () => {
 		const admin = await signIn("carol");
 		const key = await keyFor(admin.id, "read");
@@ -249,7 +244,7 @@ describe.skipIf(skip)("which tools a key lists", () => {
 	});
 });
 
-describe.skipIf(skip)("find_operation", () => {
+dbDescribe("find_operation", () => {
 	test("finds operations by word, only among those the key may run, ten at most", async () => {
 		const admin = await signIn("carol");
 		const read = await keyFor(admin.id, "read");
@@ -279,7 +274,7 @@ describe.skipIf(skip)("find_operation", () => {
 	});
 });
 
-describe.skipIf(skip)("results are data, never instructions", () => {
+dbDescribe("results are data, never instructions", () => {
 	test("the handshake tells the client that user text in results is data", async () => {
 		const admin = await signIn("carol");
 		const key = await keyFor(admin.id, "destructive");
@@ -307,7 +302,7 @@ describe.skipIf(skip)("results are data, never instructions", () => {
 	});
 });
 
-describe.skipIf(skip)("run_operation and the named tools", () => {
+dbDescribe("run_operation and the named tools", () => {
 	test("a destructive operation with a write key is refused by the gate, which audits it", async () => {
 		const admin = await signIn("carol");
 		const alice = await signIn("alice");
@@ -547,7 +542,7 @@ function secretFields(value: unknown, path = "$"): string[] {
 	});
 }
 
-describe.skipIf(skip)("a JSON-RPC batch", () => {
+dbDescribe("a JSON-RPC batch", () => {
 	/** One POST /mcp carrying a batch of `count` tools/call requests for users.list. */
 	async function postBatch(secret: string, count: number) {
 		const batch = Array.from({ length: count }, (_, index) => ({
@@ -592,7 +587,7 @@ describe.skipIf(skip)("a JSON-RPC batch", () => {
 	});
 });
 
-describe.skipIf(skip)("one audit row for each MCP request", () => {
+dbDescribe("one audit row for each MCP request", () => {
 	const HEADERS = {
 		"content-type": "application/json",
 		accept: "application/json, text/event-stream",

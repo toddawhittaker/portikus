@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import type { DexApi, DexPassword } from "./dex-api.js";
 import {
@@ -130,11 +130,7 @@ test("the command refuses bad arguments and missing settings", async () => {
 	expect(bogus.status).toBe(2);
 }, 30_000);
 
-if (!hasTestDb()) {
-	console.log("TEST_DATABASE_URL is not set — skipping dex-import database tests.");
-}
-
-describe.skipIf(!hasTestDb())("importUsersFile", () => {
+dbDescribe("importUsersFile", () => {
 	let t: TestDb;
 
 	// A new database and the full migration chain.

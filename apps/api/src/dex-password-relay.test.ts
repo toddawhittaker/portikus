@@ -2,11 +2,11 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { DEX_ACCOUNT_ISSUER } from "@portikus/auth";
 import { type MockOidcProvider, startMockOidcProvider } from "@portikus/auth/testing";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
 import { sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { dexOutcome } from "./dex-password-relay.js";
 import { PAGE_POLICY } from "./page-policy.js";
 import { ACCOUNT_FAILURE_LIMIT } from "./signin-throttle.js";
@@ -26,9 +26,7 @@ test("a redirect from Dex is a success and a re-rendered form a failure", () => 
 	expect(dexOutcome(400)).toBe("other");
 });
 
-const skip = !hasTestDb();
-
-describe.skipIf(skip)("the Dex password relay", () => {
+dbDescribe("the Dex password relay", () => {
 	let testDb: TestDb;
 	let mock: MockOidcProvider;
 	let dex: Server;

@@ -28,7 +28,7 @@ import {
 	treeAfter,
 	type WriteFileResponse,
 } from "@portikus/contracts";
-import { AgentFailure, errorCode, FileChanged } from "./errors.js";
+import { AgentFailure, errorCode, FileChanged, isMissing } from "./errors.js";
 import { isInside } from "./inside.js";
 import { resolveProject } from "./projects.js";
 
@@ -160,8 +160,7 @@ async function refuseLinkedComponents(root: string, relPath: string): Promise<vo
 	for (const segment of relPath.split("/")) {
 		current = join(current, segment);
 		const info = await lstat(current).catch((error: unknown) => {
-			const code = errorCode(error);
-			if (code === "ENOENT" || code === "ENOTDIR") return null;
+			if (isMissing(error)) return null;
 			throw new AgentFailure("PATH_INVALID", "invalid path");
 		});
 		if (!info) return;

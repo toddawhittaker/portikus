@@ -32,22 +32,12 @@ import {
 	TestAlertResponse,
 	TestSiteAlertResponse,
 } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import {
-	afterAll,
-	afterEach,
-	beforeAll,
-	beforeEach,
-	describe,
-	expect,
-	test,
-	vi,
-} from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { TEST_ALERTS_PER_MINUTE, TEST_SITE_ALERTS_PER_HOUR } from "../rate-limit.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 
-const skip = !hasTestDb();
 let testDb: TestDb;
 let mock: MockOidcProvider;
 let proxy: Server;
@@ -88,7 +78,6 @@ const stored: NotifyFile = {
 };
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
 	// A fake egress proxy: plain requests (the mock sign-in provider) pass
@@ -113,14 +102,12 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 	await new Promise((r) => proxy.close(r));
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	tunnels.length = 0;
 	dir = await mkdtemp(join(tmpdir(), "admin-alerts-"));
@@ -218,7 +205,7 @@ function expectNoSecret(text: string): void {
 	}
 }
 
-describe.skipIf(skip)("admin alert and notification routes (ADR 0052)", () => {
+dbDescribe("admin alert and notification routes (ADR 0052)", () => {
 	test("only an administrator may use them", async () => {
 		const app = server();
 		await app.ready();

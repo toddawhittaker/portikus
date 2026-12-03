@@ -181,7 +181,7 @@ describe("createOidcClient against the mock provider", () => {
 		expect((error as Error).message).not.toContain("forged");
 	});
 
-	test("a failed grant keeps the library's error as the cause and exposes only its name and code", async () => {
+	test("a failed grant exposes only the library error's name and code, and keeps no cause", async () => {
 		const oidc = createOidcClient(authOptions(mock.issuer));
 		const { url, state } = await oidc.buildLoginRedirect();
 		const callbackUrl = await pickUser(url, "alice");
@@ -190,8 +190,8 @@ describe("createOidcClient against the mock provider", () => {
 		const error = (await oidc
 			.completeLogin(callbackUrl, state)
 			.catch((e: unknown) => e)) as OidcError;
-		expect(error.cause).toBeInstanceOf(Error);
-		expect(error.causeName).toBe((error.cause as Error).name);
+		expect(error.cause).toBeUndefined();
+		expect(error.causeName).toBeTypeOf("string");
 		expect(error.causeCode ?? "").toMatch(/^[A-Z][A-Z0-9_]*$|^$/);
 		expect(JSON.stringify([error.causeName, error.causeCode])).not.toContain("forged");
 	});

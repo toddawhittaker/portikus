@@ -20,20 +20,11 @@ import {
 	MAX_ADMIN_LTI_PLATFORMS,
 	SiteJobRequest,
 } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import {
-	afterAll,
-	afterEach,
-	beforeAll,
-	beforeEach,
-	describe,
-	expect,
-	test,
-} from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "vitest";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 
-const skip = !hasTestDb();
 let testDb: TestDb;
 let mock: MockOidcProvider;
 let dir = "";
@@ -72,19 +63,16 @@ const operatorPlatform = {
 };
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	dir = await mkdtemp(join(tmpdir(), "admin-lms-"));
 	jobsDir = join(dir, "site-jobs");
@@ -140,7 +128,7 @@ async function withApp(check: (call: Awaited<ReturnType<typeof as>>) => Promise<
 	}
 }
 
-describe.skipIf(skip)("admin LMS routes (ADR 0059)", () => {
+dbDescribe("admin LMS routes (ADR 0059)", () => {
 	test("only an administrator may use them", async () => {
 		const app = server();
 		await app.ready();

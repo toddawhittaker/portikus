@@ -1,48 +1,27 @@
 import { createSession } from "@portikus/auth";
 import { AiUsageResponse } from "@portikus/contracts";
-import {
-	createTestDb,
-	hasTestDb,
-	insertTestUser,
-	type TestDb,
-} from "@portikus/db/testing";
-import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { dbTest, insertTestUser } from "@portikus/db/testing";
+import { beforeEach, expect } from "vitest";
 import { recordUsage } from "../ai/usage.js";
-import { buildTestServer } from "../testing/test-support.js";
+import { useApiWorld } from "../testing/test-support.js";
 
 /** The built-in AI usage view for administrators (SPEC.md section 20.4). */
 
-const skip = !hasTestDb();
-let testDb: TestDb;
-let app: FastifyInstance;
-
-beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await testDb.close();
-});
+const world = useApiWorld({ mock: false });
 
 beforeEach(async () => {
-	if (skip) return;
-	await testDb.truncate();
-	await testDb.db.deleteFrom("ai_usage_days").execute();
-	await testDb.db.updateTable("ai_settings").set({ monthly_token_cap: 1000 }).execute();
-	app = buildTestServer(testDb.db, "http://127.0.0.1:1/unused");
-	await app.ready();
-	return () => app.close();
+	await world.db.updateTable("ai_settings").set({ monthly_token_cap: 1000 }).execute();
 });
 
 async function get(url: string, userId: string) {
-	const session = await createSession(testDb.db, userId, 3600, {
+	const session = await createSession(world.db, userId, 3600, {
 		method: "oidc",
 		courseUserId: null,
 	});
-	return app.inject({ url, headers: { cookie: `portikus_session=${session.token}` } });
+	return world.app.inject({
+		url,
+		headers: { cookie: `portikus_session=${session.token}` },
+	});
 }
 
 const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000);
@@ -51,42 +30,42 @@ function step(input: number, output = 5, cacheRead = 7, cacheWrite = 3) {
 	return { input, output, cacheRead, cacheWrite };
 }
 
-test.skipIf(skip)("only an administrator may read it", async () => {
-	const student = await insertTestUser(testDb.db);
-	const admin = await insertTestUser(testDb.db, { role: "administrator" });
+dbTest("only an administrator may read it", async () => {
+	const student = await insertTestUser(world.db);
+	const admin = await insertTestUser(world.db, { role: "administrator" });
 	expect((await get("/admin/ai-usage", student)).statusCode).toBe(403);
 	expect((await get("/admin/ai-usage", admin)).statusCode).toBe(200);
 });
 
-test.skipIf(skip)("rejects a window that is not 7, 30 or 90", async () => {
-	const admin = await insertTestUser(testDb.db, { role: "administrator" });
+dbTest("rejects a window that is not 7, 30 or 90", async () => {
+	const admin = await insertTestUser(world.db, { role: "administrator" });
 	expect((await get("/admin/ai-usage?days=5", admin)).statusCode).toBe(400);
 });
 
-test.skipIf(skip)(
+dbTest(
 	"sums by person, purpose and model, names the price check, and totals the window",
 	async () => {
-		const admin = await insertTestUser(testDb.db, { role: "administrator" });
-		const sam = await insertTestUser(testDb.db, { display_name: "Sam" });
+		const admin = await insertTestUser(world.db, { role: "administrator" });
+		const sam = await insertTestUser(world.db, { display_name: "Sam" });
 		const now = new Date();
 		await recordUsage(
-			testDb.db,
+			world.db,
 			{ userId: sam, purpose: "assistant", model: "m1", usage: step(100) },
 			now,
 		);
 		await recordUsage(
-			testDb.db,
+			world.db,
 			{ userId: sam, purpose: "assistant", model: "m1", usage: step(50) },
 			daysAgo(1),
 		);
 		await recordUsage(
-			testDb.db,
+			world.db,
 			{ userId: null, purpose: "pricing", model: "m1", usage: step(10) },
 			now,
 		);
 		// Outside the 7 day window, inside 30.
 		await recordUsage(
-			testDb.db,
+			world.db,
 			{ userId: sam, purpose: "assistant", model: "m1", usage: step(1000) },
 			daysAgo(20),
 		);
@@ -138,37 +117,34 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
-	"reports this month's use against the cap, over every purpose",
-	async () => {
-		const admin = await insertTestUser(testDb.db, { role: "administrator" });
-		await recordUsage(testDb.db, {
-			userId: admin,
-			purpose: "assistant",
-			model: "m",
-			usage: step(300, 100),
-		});
-		await recordUsage(testDb.db, {
-			userId: null,
-			purpose: "pricing",
-			model: "m",
-			usage: step(50, 20),
-		});
-		const body = AiUsageResponse.parse((await get("/admin/ai-usage", admin)).json());
-		expect(body.month).toEqual({ usedTokens: 470, capTokens: 1000 });
-	},
-);
+dbTest("reports this month's use against the cap, over every purpose", async () => {
+	const admin = await insertTestUser(world.db, { role: "administrator" });
+	await recordUsage(world.db, {
+		userId: admin,
+		purpose: "assistant",
+		model: "m",
+		usage: step(300, 100),
+	});
+	await recordUsage(world.db, {
+		userId: null,
+		purpose: "pricing",
+		model: "m",
+		usage: step(50, 20),
+	});
+	const body = AiUsageResponse.parse((await get("/admin/ai-usage", admin)).json());
+	expect(body.month).toEqual({ usedTokens: 470, capTokens: 1000 });
+});
 
-test.skipIf(skip)("a deleted person's rows stay, named as such", async () => {
-	const admin = await insertTestUser(testDb.db, { role: "administrator" });
-	const gone = await insertTestUser(testDb.db, { display_name: "Gone" });
-	await recordUsage(testDb.db, {
+dbTest("a deleted person's rows stay, named as such", async () => {
+	const admin = await insertTestUser(world.db, { role: "administrator" });
+	const gone = await insertTestUser(world.db, { display_name: "Gone" });
+	await recordUsage(world.db, {
 		userId: gone,
 		purpose: "assistant",
 		model: "m",
 		usage: step(5),
 	});
-	await testDb.db.deleteFrom("users").where("id", "=", gone).execute();
+	await world.db.deleteFrom("users").where("id", "=", gone).execute();
 	const body = AiUsageResponse.parse((await get("/admin/ai-usage", admin)).json());
 	expect(body.users.map((u) => [u.userId, u.displayName])).toEqual([
 		[null, "Deleted user"],
@@ -176,7 +152,7 @@ test.skipIf(skip)("a deleted person's rows stay, named as such", async () => {
 });
 
 async function addPrice(model: string, output: number | null) {
-	await testDb.db
+	await world.db
 		.insertInto("model_prices")
 		.values({
 			provider: "anthropic",
@@ -192,14 +168,14 @@ async function addPrice(model: string, output: number | null) {
 		.execute();
 }
 
-test.skipIf(skip)(
+dbTest(
 	"prices each model's row at its table price and totals only what could be priced",
 	async () => {
-		const admin = await insertTestUser(testDb.db, { role: "administrator" });
+		const admin = await insertTestUser(world.db, { role: "administrator" });
 		await addPrice("claude-opus-5-5", 15);
 		await addPrice("claude-old-1", null);
 		const use = (model: string) =>
-			recordUsage(testDb.db, {
+			recordUsage(world.db, {
 				userId: admin,
 				purpose: "assistant",
 				model,
@@ -227,12 +203,9 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
-	"with nothing used there is no estimate and nothing missing",
-	async () => {
-		const admin = await insertTestUser(testDb.db, { role: "administrator" });
-		const body = AiUsageResponse.parse((await get("/admin/ai-usage", admin)).json());
-		expect(body.dollars).toBeNull();
-		expect(body.dollarsPartial).toBe(false);
-	},
-);
+dbTest("with nothing used there is no estimate and nothing missing", async () => {
+	const admin = await insertTestUser(world.db, { role: "administrator" });
+	const body = AiUsageResponse.parse((await get("/admin/ai-usage", admin)).json());
+	expect(body.dollars).toBeNull();
+	expect(body.dollarsPartial).toBe(false);
+});

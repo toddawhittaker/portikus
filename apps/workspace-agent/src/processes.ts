@@ -5,10 +5,11 @@
  * the tmux server and its pane shells from being signalled by accident.
  * Command lines are returned to the student only and never logged.
  */
-import { readdir, readFile } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { PROCESS_COMMAND_LINE_LIMIT } from "@portikus/contracts";
 import { AgentFailure } from "./errors.js";
+import { readText } from "./fs-helpers.js";
 
 /** How long a stopped process has to exit before the answer is "still running". */
 export const STOP_GRACE_MS = 3000;
@@ -299,12 +300,4 @@ export async function gone(
 ): Promise<boolean> {
 	const facts = await readProcess(procRoot, pid);
 	return !facts || facts.state === "Z" || facts.startTicks !== startTicks;
-}
-
-export async function readText(path: string): Promise<string | null> {
-	try {
-		return await readFile(path, "utf8");
-	} catch {
-		return null;
-	}
 }

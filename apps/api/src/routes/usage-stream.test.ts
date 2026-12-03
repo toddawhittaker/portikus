@@ -11,12 +11,11 @@ import {
 	type MockOidcProvider,
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect } from "vitest";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 
-const skip = !hasTestDb();
 const AGENT_TOKEN = "broken-agent-token";
 
 let testDb: TestDb;
@@ -25,7 +24,6 @@ let agent: http.Server;
 let app: FastifyInstance;
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({
 		redirectUris: [`${PUBLIC_URL}/auth/callback`],
@@ -47,7 +45,6 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await app.close();
 	agent.closeAllConnections();
 	await new Promise((resolve) => agent.close(resolve));
@@ -55,38 +52,35 @@ afterAll(async () => {
 	await mock.close();
 });
 
-test.skipIf(skip)(
-	"a usage reply that breaks mid-body answers 503, not 500",
-	async () => {
-		const alice = new CookieJar();
-		await loginAs(app, "alice", alice);
-		const id = (
-			await app.inject({
-				method: "POST",
-				url: "/workspaces",
-				headers: csrfHeaders(alice, PUBLIC_URL),
-			})
-		).json().id;
-		await testDb.db
-			.updateTable("workspaces")
-			.set({
-				state: "running",
-				agent_address: "127.0.0.1",
-				agent_token: AGENT_TOKEN,
-				updated_at: new Date().toISOString(),
-			})
-			.where("id", "=", id)
-			.execute();
+dbTest("a usage reply that breaks mid-body answers 503, not 500", async () => {
+	const alice = new CookieJar();
+	await loginAs(app, "alice", alice);
+	const id = (
+		await app.inject({
+			method: "POST",
+			url: "/workspaces",
+			headers: csrfHeaders(alice, PUBLIC_URL),
+		})
+	).json().id;
+	await testDb.db
+		.updateTable("workspaces")
+		.set({
+			state: "running",
+			agent_address: "127.0.0.1",
+			agent_token: AGENT_TOKEN,
+			updated_at: new Date().toISOString(),
+		})
+		.where("id", "=", id)
+		.execute();
 
-		const response = await app.inject({
-			method: "GET",
-			url: `/workspaces/${id}/usage`,
-			headers: { cookie: alice.cookieHeader() },
-		});
-		expect(response.statusCode).toBe(503);
-		expect(response.json()).toEqual({
-			code: "AGENT_UNAVAILABLE",
-			message: "The workspace agent sent an answer we could not read.",
-		});
-	},
-);
+	const response = await app.inject({
+		method: "GET",
+		url: `/workspaces/${id}/usage`,
+		headers: { cookie: alice.cookieHeader() },
+	});
+	expect(response.statusCode).toBe(503);
+	expect(response.json()).toEqual({
+		code: "AGENT_UNAVAILABLE",
+		message: "The workspace agent sent an answer we could not read.",
+	});
+});

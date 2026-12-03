@@ -1,6 +1,6 @@
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import Fastify, { type FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { authPlugin, requireRole } from "./plugin.js";
 import { createSession, upsertUser } from "./sessions.js";
 import { type AuthOptions, SESSION_COOKIE } from "./types.js";
@@ -21,7 +21,7 @@ const auth: AuthOptions = {
 	sessionTtlSeconds: 3600,
 };
 
-describe.skipIf(!hasTestDb())("authPlugin", () => {
+dbDescribe("authPlugin", () => {
 	let t: TestDb;
 	let app: FastifyInstance;
 

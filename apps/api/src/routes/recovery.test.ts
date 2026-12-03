@@ -7,11 +7,11 @@ import {
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
 import { MAX_TERMINALS_PER_WORKSPACE, type WorkspaceState } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
 import { createLogger } from "@portikus/observability";
 import type { FastifyInstance } from "fastify";
 import { sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, vi } from "vitest";
 import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
 import { settleOperation } from "../testing/project-operation.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
@@ -27,7 +27,6 @@ import {
  * a coding agent's session.
  */
 
-const skip = !hasTestDb();
 const AGENT_TOKEN = "fake-agent-token";
 const SLUG = "secret-plans";
 const FILE = `${SLUG}/notes-about-exam.txt`;
@@ -42,7 +41,6 @@ let projectId: string;
 let logLines: string[];
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({
 		redirectUris: [`${PUBLIC_URL}/auth/callback`],
@@ -51,14 +49,12 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 	await agent.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	agent.projects.clear();
 	agent.files.clear();
@@ -197,7 +193,7 @@ function pointRows() {
 		.execute();
 }
 
-test.skipIf(skip)("the owner creates a point and lists it with the usage", async () => {
+dbTest("the owner creates a point and lists it with the usage", async () => {
 	const created = await create(alice);
 	expect(created.statusCode).toBe(201);
 	const point = created.json();
@@ -222,7 +218,7 @@ test.skipIf(skip)("the owner creates a point and lists it with the usage", async
 	});
 });
 
-test.skipIf(skip)("another student and an administrator get 404", async () => {
+dbTest("another student and an administrator get 404", async () => {
 	const pointId = (await create(alice)).json().id;
 	for (const name of ["bob", "carol"]) {
 		const jar = new CookieJar();
@@ -239,19 +235,16 @@ test.skipIf(skip)("another student and an administrator get 404", async () => {
 	expect(await pointRows()).toHaveLength(1);
 });
 
-test.skipIf(skip)(
-	"a stopped workspace lists its points but cannot make one",
-	async () => {
-		await create(alice);
-		await setState("stopped");
-		expect((await list(alice)).json().points).toHaveLength(1);
-		const refused = await create(alice);
-		expect(refused.statusCode).toBe(409);
-		expect(refused.json().code).toBe("AGENT_UNAVAILABLE");
-	},
-);
+dbTest("a stopped workspace lists its points but cannot make one", async () => {
+	await create(alice);
+	await setState("stopped");
+	expect((await list(alice)).json().points).toHaveLength(1);
+	const refused = await create(alice);
+	expect(refused.statusCode).toBe(409);
+	expect(refused.json().code).toBe("AGENT_UNAVAILABLE");
+});
 
-test.skipIf(skip)("restore puts the files back after a safety point", async () => {
+dbTest("restore puts the files back after a safety point", async () => {
 	const pointId = (await create(alice)).json().id;
 	writeFile("ruined by an agent");
 
@@ -277,7 +270,7 @@ test.skipIf(skip)("restore puts the files back after a safety point", async () =
 	expect(text).not.toContain(SLUG);
 });
 
-test.skipIf(skip)("a double-clicked restore joins the first one", async () => {
+dbTest("a double-clicked restore joins the first one", async () => {
 	const pointId = (await create(alice)).json().id;
 	writeFile("ruined by an agent");
 	const [first, second] = await Promise.all([
@@ -295,7 +288,7 @@ test.skipIf(skip)("a double-clicked restore joins the first one", async () => {
 	]);
 });
 
-test.skipIf(skip)("restore is refused when the safety point fails", async () => {
+dbTest("restore is refused when the safety point fails", async () => {
 	const pointId = (await create(alice)).json().id;
 	writeFile("current work");
 	agent.recoveryFull.add("");
@@ -318,61 +311,55 @@ test.skipIf(skip)("restore is refused when the safety point fails", async () => 
 	expect(audit.metadata).toMatchObject({ safetyPointId: null });
 });
 
-test.skipIf(skip)(
-	"skipSafetyPoint does not skip any failure but a full allowance",
-	async () => {
-		const pointId = (await create(alice)).json().id;
-		writeFile("current work");
-		// The directory has gone, so the safety point fails for another reason.
-		agent.projects.delete(SLUG);
+dbTest("skipSafetyPoint does not skip any failure but a full allowance", async () => {
+	const pointId = (await create(alice)).json().id;
+	writeFile("current work");
+	// The directory has gone, so the safety point fails for another reason.
+	agent.projects.delete(SLUG);
 
-		const refused = await restore(alice, pointId, { skipSafetyPoint: true });
-		expect(refused.statusCode).toBe(404);
-		expect(refused.json().code).toBe("PROJECT_NOT_FOUND");
-		expect(readFile()).toBe("current work");
-	},
-);
+	const refused = await restore(alice, pointId, { skipSafetyPoint: true });
+	expect(refused.statusCode).toBe(404);
+	expect(refused.json().code).toBe("PROJECT_NOT_FOUND");
+	expect(readFile()).toBe("current work");
+});
 
-test.skipIf(skip)(
-	"a point of another project, or a tampered one, is refused",
-	async () => {
-		const pointId = (await create(alice)).json().id;
-		const other = (
-			await app.inject({
-				method: "POST",
-				url: `/workspaces/${workspaceId}/projects`,
-				headers: csrfHeaders(alice, PUBLIC_URL),
-				payload: { name: "other", source: "new" },
-			})
-		).json().id;
-		const wrongProject = await app.inject({
+dbTest("a point of another project, or a tampered one, is refused", async () => {
+	const pointId = (await create(alice)).json().id;
+	const other = (
+		await app.inject({
 			method: "POST",
-			url: `/workspaces/${workspaceId}/projects/${other}/recovery-points/${pointId}/restore`,
+			url: `/workspaces/${workspaceId}/projects`,
 			headers: csrfHeaders(alice, PUBLIC_URL),
-			payload: {},
-		});
-		expect(wrongProject.statusCode).toBe(404);
-		expect(wrongProject.json().code).toBe("NOT_FOUND");
+			payload: { name: "other", source: "new" },
+		})
+	).json().id;
+	const wrongProject = await app.inject({
+		method: "POST",
+		url: `/workspaces/${workspaceId}/projects/${other}/recovery-points/${pointId}/restore`,
+		headers: csrfHeaders(alice, PUBLIC_URL),
+		payload: {},
+	});
+	expect(wrongProject.statusCode).toBe(404);
+	expect(wrongProject.json().code).toBe("NOT_FOUND");
 
-		await testDb.db
-			.updateTable("recovery_points")
-			.set({ sha256: "0".repeat(64) })
-			.where("id", "=", pointId)
-			.execute();
-		writeFile("current work");
-		const tampered = await restore(alice, pointId);
-		expect(tampered.statusCode).toBe(422);
-		expect(readFile()).toBe("current work");
-		const audit = await testDb.db
-			.selectFrom("audit_events")
-			.select("result")
-			.where("action", "=", "recovery.restored")
-			.executeTakeFirstOrThrow();
-		expect(audit.result).toBe("failed");
-	},
-);
+	await testDb.db
+		.updateTable("recovery_points")
+		.set({ sha256: "0".repeat(64) })
+		.where("id", "=", pointId)
+		.execute();
+	writeFile("current work");
+	const tampered = await restore(alice, pointId);
+	expect(tampered.statusCode).toBe(422);
+	expect(readFile()).toBe("current work");
+	const audit = await testDb.db
+		.selectFrom("audit_events")
+		.select("result")
+		.where("action", "=", "recovery.restored")
+		.executeTakeFirstOrThrow();
+	expect(audit.result).toBe("failed");
+});
 
-test.skipIf(skip)("an unknown field in the restore body is refused", async () => {
+dbTest("an unknown field in the restore body is refused", async () => {
 	const pointId = (await create(alice)).json().id;
 	const response = await restore(alice, pointId, { force: true });
 	expect(response.statusCode).toBe(400);
@@ -387,12 +374,12 @@ function archive() {
 	});
 }
 
-test.skipIf(skip)("archiving makes a before-archive point first", async () => {
+dbTest("archiving makes a before-archive point first", async () => {
 	expect((await archive()).statusCode).toBe(200);
 	expect((await pointRows()).map((row) => row.reason)).toEqual(["before-archive"]);
 });
 
-test.skipIf(skip)("archiving still succeeds when its point fails", async () => {
+dbTest("archiving still succeeds when its point fails", async () => {
 	agent.recoveryFull.add("");
 	const archived = await archive();
 	expect(archived.statusCode).toBe(200);
@@ -400,22 +387,19 @@ test.skipIf(skip)("archiving still succeeds when its point fails", async () => {
 	expect(await pointRows()).toHaveLength(0);
 });
 
-test.skipIf(skip)(
-	"deleting a project removes its points and asks the agent to",
-	async () => {
-		await create(alice);
-		const deleted = await app.inject({
-			method: "DELETE",
-			url: `/workspaces/${workspaceId}/projects/${projectId}`,
-			headers: csrfHeaders(alice, PUBLIC_URL),
-			payload: { slug: SLUG },
-		});
-		expect(deleted.statusCode).toBe(204);
-		expect(agent.recoveryDeletes).toEqual([projectId]);
-		expect(agent.recoveryPoints.size).toBe(0);
-		expect(await pointRows()).toHaveLength(0);
-	},
-);
+dbTest("deleting a project removes its points and asks the agent to", async () => {
+	await create(alice);
+	const deleted = await app.inject({
+		method: "DELETE",
+		url: `/workspaces/${workspaceId}/projects/${projectId}`,
+		headers: csrfHeaders(alice, PUBLIC_URL),
+		payload: { slug: SLUG },
+	});
+	expect(deleted.statusCode).toBe(204);
+	expect(agent.recoveryDeletes).toEqual([projectId]);
+	expect(agent.recoveryPoints.size).toBe(0);
+	expect(await pointRows()).toHaveLength(0);
+});
 
 function createTerminal(payload: Record<string, unknown>) {
 	return app.inject({
@@ -426,7 +410,7 @@ function createTerminal(payload: Record<string, unknown>) {
 	});
 }
 
-test.skipIf(skip)(
+dbTest(
 	"swapping a chat's agent makes an agent-session point before the other agent starts",
 	async () => {
 		const before = agent.requests.length;
@@ -453,64 +437,58 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
-	"a coding agent's terminal carries its agent-session point",
-	async () => {
-		const created = await createTerminal({ projectId, agent: "claude" });
-		expect(created.statusCode).toBe(201);
-		const [point] = await pointRows();
-		if (!point) throw new Error("no point row");
-		expect(point.reason).toBe("agent-session");
-		expect(created.json().recoveryPointId).toBe(point.id);
-		const terminal = await testDb.db
-			.selectFrom("terminals")
-			.select("recovery_point_id")
-			.where("id", "=", created.json().id)
-			.executeTakeFirstOrThrow();
-		expect(terminal.recovery_point_id).toBe(point.id);
+dbTest("a coding agent's terminal carries its agent-session point", async () => {
+	const created = await createTerminal({ projectId, agent: "claude" });
+	expect(created.statusCode).toBe(201);
+	const [point] = await pointRows();
+	if (!point) throw new Error("no point row");
+	expect(point.reason).toBe("agent-session");
+	expect(created.json().recoveryPointId).toBe(point.id);
+	const terminal = await testDb.db
+		.selectFrom("terminals")
+		.select("recovery_point_id")
+		.where("id", "=", created.json().id)
+		.executeTakeFirstOrThrow();
+	expect(terminal.recovery_point_id).toBe(point.id);
 
-		// The point is what "Restore to before this session" restores.
-		writeFile("the agent's changes");
-		expect((await restore(alice, point.id)).statusCode).toBe(204);
-		expect(readFile()).toBe("first draft");
-	},
-);
+	// The point is what "Restore to before this session" restores.
+	writeFile("the agent's changes");
+	expect((await restore(alice, point.id)).statusCode).toBe(204);
+	expect(readFile()).toBe("first draft");
+});
 
-test.skipIf(skip)("the agent session still launches when its point fails", async () => {
+dbTest("the agent session still launches when its point fails", async () => {
 	agent.recoveryFull.add("");
 	const created = await createTerminal({ projectId, agent: "codex" });
 	expect(created.statusCode).toBe(201);
 	expect(created.json().recoveryPointId).toBe(null);
 });
 
-test.skipIf(skip)(
-	"an agent terminal refused at the terminal cap leaves no point",
-	async () => {
-		for (let i = 0; i < MAX_TERMINALS_PER_WORKSPACE - 1; i += 1) {
-			expect((await createTerminal({ projectId })).statusCode).toBe(201);
-		}
-		// Both pass the early count; only the locked insert refuses one.
-		const results = await Promise.all([
-			createTerminal({ projectId, agent: "claude" }),
-			createTerminal({ projectId, agent: "claude" }),
-		]);
-		const codes = results.map((r) => r.statusCode).sort();
-		expect(codes).toEqual([201, 409]);
-		const kept = results.find((r) => r.statusCode === 201)?.json().recoveryPointId;
-		const points = await pointRows();
-		expect(points.map((p) => p.id)).toEqual([kept]);
-		expect(agent.recoveryPoints.size).toBe(1);
-	},
-);
+dbTest("an agent terminal refused at the terminal cap leaves no point", async () => {
+	for (let i = 0; i < MAX_TERMINALS_PER_WORKSPACE - 1; i += 1) {
+		expect((await createTerminal({ projectId })).statusCode).toBe(201);
+	}
+	// Both pass the early count; only the locked insert refuses one.
+	const results = await Promise.all([
+		createTerminal({ projectId, agent: "claude" }),
+		createTerminal({ projectId, agent: "claude" }),
+	]);
+	const codes = results.map((r) => r.statusCode).sort();
+	expect(codes).toEqual([201, 409]);
+	const kept = results.find((r) => r.statusCode === 201)?.json().recoveryPointId;
+	const points = await pointRows();
+	expect(points.map((p) => p.id)).toEqual([kept]);
+	expect(agent.recoveryPoints.size).toBe(1);
+});
 
-test.skipIf(skip)("a plain terminal makes no point", async () => {
+dbTest("a plain terminal makes no point", async () => {
 	const created = await createTerminal({ projectId });
 	expect(created.statusCode).toBe(201);
 	expect(created.json().recoveryPointId).toBe(null);
 	expect(await pointRows()).toHaveLength(0);
 });
 
-test.skipIf(skip)("a second manual point within 30 seconds is refused", async () => {
+dbTest("a second manual point within 30 seconds is refused", async () => {
 	expect((await create(alice)).statusCode).toBe(201);
 	const refused = await create(alice);
 	expect(refused.statusCode).toBe(429);
@@ -541,7 +519,7 @@ async function fillPoints(count: number) {
 		.execute();
 }
 
-test.skipIf(skip)("a project at 200 points refuses a manual point", async () => {
+dbTest("a project at 200 points refuses a manual point", async () => {
 	await fillPoints(200);
 	const refused = await create(alice);
 	expect(refused.statusCode).toBe(409);
@@ -549,7 +527,7 @@ test.skipIf(skip)("a project at 200 points refuses a manual point", async () => 
 	expect(agent.recoveryPoints.size).toBe(0);
 });
 
-test.skipIf(skip)("a project at 200 points skips the agent-session point", async () => {
+dbTest("a project at 200 points skips the agent-session point", async () => {
 	await fillPoints(200);
 	const created = await createTerminal({ projectId, agent: "claude" });
 	expect(created.statusCode).toBe(201);
@@ -563,7 +541,7 @@ test.skipIf(skip)("a project at 200 points skips the agent-session point", async
 	expect(JSON.stringify(warning)).not.toContain(SLUG);
 });
 
-test.skipIf(skip)("create and restore wait out a pending operation", async () => {
+dbTest("create and restore wait out a pending operation", async () => {
 	const pointId = (await create(alice)).json().id;
 	await testDb.db
 		.updateTable("workspaces")
@@ -580,7 +558,7 @@ test.skipIf(skip)("create and restore wait out a pending operation", async () =>
 	expect(await pointRows()).toHaveLength(1);
 });
 
-test.skipIf(skip)(
+dbTest(
 	"a refused create records no operation and keeps the last finished one",
 	async () => {
 		// The first create finishes and is the workspace's record.
@@ -622,7 +600,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"a restore refused for a pending operation records no operation and keeps the last finished one",
 	async () => {
 		const pointId = (await create(alice)).json().id;
@@ -734,7 +712,7 @@ function createTwiceDuringCheck(fail = false) {
 	return clickTwiceDuringCheck(() => startCreate(alice), fail);
 }
 
-test.skipIf(skip)(
+dbTest(
 	"a repeat sent while the pending check runs joins the restore that follows",
 	async () => {
 		const pointId = (await create(alice)).json().id;
@@ -745,7 +723,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"a repeat sent while the pending check runs gets the same refusal and no record",
 	async () => {
 		const pointId = (await create(alice)).json().id;
@@ -769,7 +747,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"a pending check that fails answers a repeat with an error and gives the slot back",
 	async () => {
 		const pointId = (await create(alice)).json().id;
@@ -782,7 +760,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"a repeat sent while a create's checks run joins the point that follows",
 	async () => {
 		const [first, second] = await createTwiceDuringCheck();
@@ -793,7 +771,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"a repeat sent while a create's checks run gets the same pending refusal and no record",
 	async () => {
 		const finished = currentOperation(workspaceId);
@@ -816,7 +794,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"a repeat sent while a create's checks run gets the same rate limit refusal",
 	async () => {
 		expect((await create(alice)).statusCode).toBe(201);
@@ -831,7 +809,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"a repeat sent while a create's checks run gets the same point cap refusal",
 	async () => {
 		await fillPoints(200);
@@ -845,7 +823,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"a create whose check fails answers a repeat with an error, gives the slot back and clears the entry",
 	async () => {
 		const finished = currentOperation(workspaceId);
@@ -859,7 +837,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"a restore whose check fails clears the entry, so a later click runs its own check",
 	async () => {
 		const pointId = (await create(alice)).json().id;
@@ -869,7 +847,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"a restore sent while a create's checks run meets the held slot and does not wait",
 	async () => {
 		const pointId = (await create(alice)).json().id;
@@ -893,7 +871,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("refusing for a pending operation gives the slot back", async () => {
+dbTest("refusing for a pending operation gives the slot back", async () => {
 	const pointId = (await create(alice)).json().id;
 	await testDb.db
 		.updateTable("workspaces")
@@ -911,48 +889,45 @@ test.skipIf(skip)("refusing for a pending operation gives the slot back", async 
 	releaseLongOperation(workspaceId);
 });
 
-test.skipIf(skip)(
-	"a restore and a maintenance request never both go ahead",
-	async () => {
-		const pointId = (await create(alice)).json().id;
-		for (let i = 0; i < 20; i++) {
-			await testDb.db
-				.updateTable("workspaces")
-				.set({ pending_operation: null, pending_operation_at: null })
-				.where("id", "=", workspaceId)
-				.execute();
-			const [restored, reset] = await Promise.all([
-				restore(alice, pointId),
-				app.inject({
-					method: "POST",
-					url: `/workspaces/${workspaceId}/reset-docker`,
-					headers: csrfHeaders(alice, PUBLIC_URL),
-				}),
-			]);
-			expect(restored.statusCode === 204 || reset.statusCode === 202).toBe(true);
-			if (restored.statusCode === 204 && reset.statusCode === 202) {
-				// Both is fine only when the restore had finished before the
-				// reset was requested; the unsafe order audits the reset first.
-				const rows = await testDb.db
-					.selectFrom("audit_events")
-					.select("action")
-					.where("action", "in", [
-						"recovery.restored",
-						"workspace.docker_reset_requested",
-					])
-					.orderBy("id", "desc")
-					.limit(2)
-					.execute();
-				expect(rows.map((row) => row.action)).toEqual([
-					"workspace.docker_reset_requested",
+dbTest("a restore and a maintenance request never both go ahead", async () => {
+	const pointId = (await create(alice)).json().id;
+	for (let i = 0; i < 20; i++) {
+		await testDb.db
+			.updateTable("workspaces")
+			.set({ pending_operation: null, pending_operation_at: null })
+			.where("id", "=", workspaceId)
+			.execute();
+		const [restored, reset] = await Promise.all([
+			restore(alice, pointId),
+			app.inject({
+				method: "POST",
+				url: `/workspaces/${workspaceId}/reset-docker`,
+				headers: csrfHeaders(alice, PUBLIC_URL),
+			}),
+		]);
+		expect(restored.statusCode === 204 || reset.statusCode === 202).toBe(true);
+		if (restored.statusCode === 204 && reset.statusCode === 202) {
+			// Both is fine only when the restore had finished before the
+			// reset was requested; the unsafe order audits the reset first.
+			const rows = await testDb.db
+				.selectFrom("audit_events")
+				.select("action")
+				.where("action", "in", [
 					"recovery.restored",
-				]);
-			}
+					"workspace.docker_reset_requested",
+				])
+				.orderBy("id", "desc")
+				.limit(2)
+				.execute();
+			expect(rows.map((row) => row.action)).toEqual([
+				"workspace.docker_reset_requested",
+				"recovery.restored",
+			]);
 		}
-	},
-);
+	}
+});
 
-test.skipIf(skip)("a partial restore tells the student how to undo it", async () => {
+dbTest("a partial restore tells the student how to undo it", async () => {
 	const pointId = (await create(alice)).json().id;
 	agent.restoreIncomplete.add("");
 	const failed = await restore(alice, pointId);
@@ -962,36 +937,30 @@ test.skipIf(skip)("a partial restore tells the student how to undo it", async ()
 	);
 });
 
-test.skipIf(skip)(
-	"a full home folder during the restore step is a plain failure",
-	async () => {
-		const pointId = (await create(alice)).json().id;
-		agent.restoreFailure.set("", [507, "STORAGE_FULL"]);
-		const failed = await restore(alice, pointId);
-		expect(failed.statusCode).toBe(500);
-		expect(failed.json()).toEqual({
-			code: "INTERNAL",
-			message:
-				"Your home folder is full, so nothing was restored. Free some space and try again.",
-		});
-	},
-);
+dbTest("a full home folder during the restore step is a plain failure", async () => {
+	const pointId = (await create(alice)).json().id;
+	agent.restoreFailure.set("", [507, "STORAGE_FULL"]);
+	const failed = await restore(alice, pointId);
+	expect(failed.statusCode).toBe(500);
+	expect(failed.json()).toEqual({
+		code: "INTERNAL",
+		message:
+			"Your home folder is full, so nothing was restored. Free some space and try again.",
+	});
+});
 
-test.skipIf(skip)(
-	"a partial restore without a safety point names the aside folder",
-	async () => {
-		const pointId = (await create(alice)).json().id;
-		agent.recoveryFull.add("");
-		agent.restoreIncomplete.add("");
-		const failed = await restore(alice, pointId, { skipSafetyPoint: true });
-		expect(failed.statusCode).toBe(500);
-		expect(failed.json().message).toBe(
-			`The project may be partly restored. Your earlier files are kept in a folder named .portikus-aside-${pointId} in the projects folder. Copy back what you need, then delete it under Kept folders in the Recovery points dialog.`,
-		);
-	},
-);
+dbTest("a partial restore without a safety point names the aside folder", async () => {
+	const pointId = (await create(alice)).json().id;
+	agent.recoveryFull.add("");
+	agent.restoreIncomplete.add("");
+	const failed = await restore(alice, pointId, { skipSafetyPoint: true });
+	expect(failed.statusCode).toBe(500);
+	expect(failed.json().message).toBe(
+		`The project may be partly restored. Your earlier files are kept in a folder named .portikus-aside-${pointId} in the projects folder. Copy back what you need, then delete it under Kept folders in the Recovery points dialog.`,
+	);
+});
 
-test.skipIf(skip)("a leftover rollback copy refuses the restore", async () => {
+dbTest("a leftover rollback copy refuses the restore", async () => {
 	const pointId = (await create(alice)).json().id;
 	agent.restoreFailure.set("", [409, "ROLLBACK_COPY_EXISTS"]);
 	const refused = await restore(alice, pointId);
@@ -1032,7 +1001,7 @@ function seedAside(pointId: string) {
 	agent.recoveryAsides.set("", kept);
 }
 
-test.skipIf(skip)(
+dbTest(
 	"a partial restore's kept folder is listed, then deleted with an audit row",
 	async () => {
 		const point = (await create(alice)).json();
@@ -1074,7 +1043,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"only folders this project's points or restores name are listed or deleted",
 	async () => {
 		const other = (
@@ -1126,7 +1095,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"another student and an administrator cannot see or delete kept folders",
 	async () => {
 		const pointId = (await create(alice)).json().id;
@@ -1142,7 +1111,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("kept folders need a running workspace", async () => {
+dbTest("kept folders need a running workspace", async () => {
 	await setState("stopped");
 	const refused = await listAsides(alice);
 	expect(refused.statusCode).toBe(409);
@@ -1157,7 +1126,7 @@ function diff(jar: CookieJar, pointId: string, path = "notes-about-exam.txt") {
 	});
 }
 
-test.skipIf(skip)("the owner compares a file with a point's version", async () => {
+dbTest("the owner compares a file with a point's version", async () => {
 	const pointId = (await create(alice)).json().id;
 	writeFile("second draft");
 	const compared = await diff(alice, pointId);
@@ -1171,69 +1140,63 @@ test.skipIf(skip)("the owner compares a file with a point's version", async () =
 	});
 });
 
-test.skipIf(skip)(
-	"another student's point id is 404 in the owner's project",
-	async () => {
-		const bob = new CookieJar();
-		await loginAs(app, "bob", bob);
-		const bobWorkspace = (
-			await app.inject({
-				method: "POST",
-				url: "/workspaces",
-				headers: csrfHeaders(bob, PUBLIC_URL),
-			})
-		).json().id;
-		await testDb.db
-			.updateTable("workspaces")
-			.set({ state: "running", agent_address: "127.0.0.1", agent_token: AGENT_TOKEN })
-			.where("id", "=", bobWorkspace)
-			.execute();
-		const bobProject = (
-			await app.inject({
-				method: "POST",
-				url: `/workspaces/${bobWorkspace}/projects`,
-				headers: csrfHeaders(bob, PUBLIC_URL),
-				payload: { name: "bobs-work", source: "new" },
-			})
-		).json().id;
-		const bobPoint = (
-			await app.inject({
-				method: "POST",
-				url: `/workspaces/${bobWorkspace}/projects/${bobProject}/recovery-points`,
-				headers: csrfHeaders(bob, PUBLIC_URL),
-			})
-		).json().id;
-		expect(bobPoint).toMatch(/^[0-9a-f-]{36}$/);
+dbTest("another student's point id is 404 in the owner's project", async () => {
+	const bob = new CookieJar();
+	await loginAs(app, "bob", bob);
+	const bobWorkspace = (
+		await app.inject({
+			method: "POST",
+			url: "/workspaces",
+			headers: csrfHeaders(bob, PUBLIC_URL),
+		})
+	).json().id;
+	await testDb.db
+		.updateTable("workspaces")
+		.set({ state: "running", agent_address: "127.0.0.1", agent_token: AGENT_TOKEN })
+		.where("id", "=", bobWorkspace)
+		.execute();
+	const bobProject = (
+		await app.inject({
+			method: "POST",
+			url: `/workspaces/${bobWorkspace}/projects`,
+			headers: csrfHeaders(bob, PUBLIC_URL),
+			payload: { name: "bobs-work", source: "new" },
+		})
+	).json().id;
+	const bobPoint = (
+		await app.inject({
+			method: "POST",
+			url: `/workspaces/${bobWorkspace}/projects/${bobProject}/recovery-points`,
+			headers: csrfHeaders(bob, PUBLIC_URL),
+		})
+	).json().id;
+	expect(bobPoint).toMatch(/^[0-9a-f-]{36}$/);
 
-		const refused = await diff(alice, bobPoint);
-		expect(refused.statusCode).toBe(404);
-		expect(refused.json().code).toBe("NOT_FOUND");
+	const refused = await diff(alice, bobPoint);
+	expect(refused.statusCode).toBe(404);
+	expect(refused.json().code).toBe("NOT_FOUND");
 
-		// Alice's own point is 404 to another student and to an administrator.
-		const alicePoint = (await create(alice)).json().id;
-		for (const name of ["bob", "carol"]) {
-			const jar = new CookieJar();
-			await loginAs(app, name, jar);
-			const response = await diff(jar, alicePoint);
-			expect(response.statusCode).toBe(404);
-			expect(response.json().code).toBe("WORKSPACE_NOT_FOUND");
-		}
-	},
-);
+	// Alice's own point is 404 to another student and to an administrator.
+	const alicePoint = (await create(alice)).json().id;
+	for (const name of ["bob", "carol"]) {
+		const jar = new CookieJar();
+		await loginAs(app, name, jar);
+		const response = await diff(jar, alicePoint);
+		expect(response.statusCode).toBe(404);
+		expect(response.json().code).toBe("WORKSPACE_NOT_FOUND");
+	}
+});
 
-test.skipIf(skip)(
-	"a path that leaves the project is refused before the agent",
-	async () => {
-		const pointId = (await create(alice)).json().id;
-		for (const path of ["../other/x", "/etc/passwd", "a/./b", ""]) {
-			const refused = await diff(alice, pointId, path);
-			expect(refused.statusCode).toBe(400);
-			expect(refused.json().code).toBe("VALIDATION_FAILED");
-		}
-	},
-);
+dbTest("a path that leaves the project is refused before the agent", async () => {
+	const pointId = (await create(alice)).json().id;
+	for (const path of ["../other/x", "/etc/passwd", "a/./b", ""]) {
+		const refused = await diff(alice, pointId, path);
+		expect(refused.statusCode).toBe(400);
+		expect(refused.json().code).toBe("VALIDATION_FAILED");
+	}
+});
 
-test.skipIf(skip)("the recorded hash is the one the agent checks", async () => {
+dbTest("the recorded hash is the one the agent checks", async () => {
 	const pointId = (await create(alice)).json().id;
 	await testDb.db
 		.updateTable("recovery_points")
@@ -1244,7 +1207,7 @@ test.skipIf(skip)("the recorded hash is the one the agent checks", async () => {
 	expect(refused.statusCode).toBe(422);
 });
 
-test.skipIf(skip)("a slow read becomes a timeout the browser can explain", async () => {
+dbTest("a slow read becomes a timeout the browser can explain", async () => {
 	const pointId = (await create(alice)).json().id;
 	agent.diffFailure.set("", [504, "RECOVERY_READ_TIMEOUT"]);
 	const slow = await diff(alice, pointId);
@@ -1252,7 +1215,7 @@ test.skipIf(skip)("a slow read becomes a timeout the browser can explain", async
 	expect(slow.json().code).toBe("RECOVERY_READ_TIMEOUT");
 });
 
-test.skipIf(skip)(
+dbTest(
 	"a second point diff while one runs is refused, then allowed once it ends",
 	async () => {
 		const pointId = (await create(alice)).json().id;
@@ -1268,14 +1231,14 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("a file in neither the point nor the project is 404", async () => {
+dbTest("a file in neither the point nor the project is 404", async () => {
 	const pointId = (await create(alice)).json().id;
 	const missing = await diff(alice, pointId, "never-there.txt");
 	expect(missing.statusCode).toBe(404);
 	expect(missing.json().code).toBe("FILE_NOT_FOUND");
 });
 
-test.skipIf(skip)(
+dbTest(
 	"making a point answers 202 at once and finishes in the background (SPEC.md 15.6)",
 	async () => {
 		const started = await startCreate(alice);
@@ -1292,7 +1255,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("a point the agent cannot make fails its operation", async () => {
+dbTest("a point the agent cannot make fails its operation", async () => {
 	agent.recoveryFull.add("");
 	const response = await create(alice);
 	expect(response.statusCode).toBe(507);
@@ -1302,19 +1265,16 @@ test.skipIf(skip)("a point the agent cannot make fails its operation", async () 
 	releaseLongOperation(workspaceId);
 });
 
-test.skipIf(skip)(
-	"a restore answers 202 with an operation naming the point",
-	async () => {
-		const pointId = (await create(alice)).json().id;
-		const started = await startRestore(alice, pointId);
-		expect(started.statusCode).toBe(202);
-		expect(started.json()).toMatchObject({
-			kind: "restore",
-			state: "running",
-			projectId,
-			pointId,
-		});
-		const done = await settleOperation(app, alice.cookieHeader(), workspaceId, started);
-		expect(done.statusCode).toBe(204);
-	},
-);
+dbTest("a restore answers 202 with an operation naming the point", async () => {
+	const pointId = (await create(alice)).json().id;
+	const started = await startRestore(alice, pointId);
+	expect(started.statusCode).toBe(202);
+	expect(started.json()).toMatchObject({
+		kind: "restore",
+		state: "running",
+		projectId,
+		pointId,
+	});
+	const done = await settleOperation(app, alice.cookieHeader(), workspaceId, started);
+	expect(done.statusCode).toBe(204);
+});

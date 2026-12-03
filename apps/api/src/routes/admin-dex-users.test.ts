@@ -13,12 +13,12 @@ import {
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
 import type { AdminUser, AdminUserList } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import bcrypt from "bcryptjs";
 import type { FastifyInstance } from "fastify";
 import { sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { toAuthOptions } from "../auth-options.js";
 import { buildServer } from "../server.js";
 import { stubDex } from "../testing/stub-dex.js";
@@ -30,8 +30,6 @@ import { buildTestServer, PUBLIC_URL, testConfig } from "../testing/test-support
  * against a gRPC server in packages/auth.
  */
 
-const skip = !hasTestDb();
-
 let testDb: TestDb;
 let mock: MockOidcProvider;
 let app: FastifyInstance;
@@ -39,7 +37,6 @@ let stub: ReturnType<typeof stubDex>;
 let lines: Record<string, unknown>[];
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({
 		redirectUris: [`${PUBLIC_URL}/auth/callback`],
@@ -47,13 +44,11 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	stub = stubDex();
 	const collected = collectingLogger("debug");
@@ -197,7 +192,7 @@ async function failDisableCommitFor(email: string): Promise<() => Promise<void>>
 	};
 }
 
-describe.skipIf(skip)("Add user", () => {
+dbDescribe("Add user", () => {
 	test("creates the Dex password and pre-creates the account under Dex's subject", async () => {
 		const carol = await adminJar();
 		const { user, password } = await addUser(carol, {
@@ -420,7 +415,7 @@ describe.skipIf(skip)("Add user", () => {
 	});
 });
 
-describe.skipIf(skip)("the account list", () => {
+dbDescribe("the account list", () => {
 	test("marks Dex local passwords and says the site manages them", async () => {
 		const carol = await adminJar();
 		const { user } = await addUser(carol, {
@@ -471,7 +466,7 @@ describe.skipIf(skip)("the account list", () => {
 	});
 });
 
-describe.skipIf(skip)("Reset password", () => {
+dbDescribe("Reset password", () => {
 	test("sets a new password, shown once, and ends the account's sessions", async () => {
 		const carol = await adminJar();
 		const { user, password: first } = await addUser(carol, {
@@ -601,7 +596,7 @@ describe.skipIf(skip)("Reset password", () => {
 	});
 });
 
-describe.skipIf(skip)("Remove", () => {
+dbDescribe("Remove", () => {
 	test("deletes the Dex password and disables the account, ending its sessions", async () => {
 		const carol = await adminJar();
 		const { user } = await addUser(carol, {
@@ -740,7 +735,7 @@ describe.skipIf(skip)("Remove", () => {
 	});
 });
 
-describe.skipIf(skip)("a site without Dex's gRPC API", () => {
+dbDescribe("a site without Dex's gRPC API", () => {
 	test("answers 404 to an administrator and lists no Dex users", async () => {
 		const plain = buildTestServer(testDb.db, mock.issuer);
 		await plain.ready();

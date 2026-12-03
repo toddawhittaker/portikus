@@ -12,7 +12,7 @@ import {
 	THROTTLE_LIFTED_TITLE,
 	type WorkspaceState,
 } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbTest, hasTestDb, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
 import { sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
@@ -191,7 +191,7 @@ describe("toImageVersion", () => {
 	});
 });
 
-test.skipIf(skip)("a stopped workspace shows Stopped and no live usage", async () => {
+dbTest("a stopped workspace shows Stopped and no live usage", async () => {
 	await start();
 	const res = await detail();
 	expect(res.statusCode).toBe(200);
@@ -206,39 +206,36 @@ test.skipIf(skip)("a stopped workspace shows Stopped and no live usage", async (
 	expect(body.capabilities).toEqual({ rebuild: true, resetDocker: true });
 });
 
-test.skipIf(skip)(
-	"the detail fills storage from the agent's per-class figures",
-	async () => {
-		await start();
-		await markRunning();
-		const gib = 1024 ** 3;
+dbTest("the detail fills storage from the agent's per-class figures", async () => {
+	await start();
+	await markRunning();
+	const gib = 1024 ** 3;
+	agent.storage.set(workspaceId, {
+		home: { usedBytes: 5 * gib, totalBytes: 25 * gib },
+		docker: { usedBytes: 2 * gib, totalBytes: 20 * gib },
+		recovery: { usedBytes: gib, totalBytes: 3 * gib },
+	});
+	try {
+		const body = (await detail()).json();
+		expect(body.storage).toEqual({
+			home: { usedBytes: 5 * gib, limitBytes: 25 * gib },
+			docker: { usedBytes: 2 * gib, limitBytes: 20 * gib },
+			recovery: { usedBytes: gib, limitBytes: 3 * gib },
+		});
+
+		// A class the agent could not measure leaves the whole figure null.
 		agent.storage.set(workspaceId, {
 			home: { usedBytes: 5 * gib, totalBytes: 25 * gib },
-			docker: { usedBytes: 2 * gib, totalBytes: 20 * gib },
+			docker: null,
 			recovery: { usedBytes: gib, totalBytes: 3 * gib },
 		});
-		try {
-			const body = (await detail()).json();
-			expect(body.storage).toEqual({
-				home: { usedBytes: 5 * gib, limitBytes: 25 * gib },
-				docker: { usedBytes: 2 * gib, limitBytes: 20 * gib },
-				recovery: { usedBytes: gib, limitBytes: 3 * gib },
-			});
+		expect((await detail()).json().storage).toBeNull();
+	} finally {
+		agent.storage.delete(workspaceId);
+	}
+});
 
-			// A class the agent could not measure leaves the whole figure null.
-			agent.storage.set(workspaceId, {
-				home: { usedBytes: 5 * gib, totalBytes: 25 * gib },
-				docker: null,
-				recovery: { usedBytes: gib, totalBytes: 3 * gib },
-			});
-			expect((await detail()).json().storage).toBeNull();
-		} finally {
-			agent.storage.delete(workspaceId);
-		}
-	},
-);
-
-test.skipIf(skip)(
+dbTest(
 	"an administrator's rebuild shows as the detail's pending operation",
 	async () => {
 		await start();
@@ -256,21 +253,18 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
-	"the detail is 404, not 500, before platform settings exist",
-	async () => {
-		await start();
-		await testDb.db.deleteFrom("settings").execute();
-		const res = await detail();
-		expect(res.statusCode).toBe(404);
-		expect(res.json()).toMatchObject({
-			code: "NOT_FOUND",
-			message: "Platform settings are not set yet",
-		});
-	},
-);
+dbTest("the detail is 404, not 500, before platform settings exist", async () => {
+	await start();
+	await testDb.db.deleteFrom("settings").execute();
+	const res = await detail();
+	expect(res.statusCode).toBe(404);
+	expect(res.json()).toMatchObject({
+		code: "NOT_FOUND",
+		message: "Platform settings are not set yet",
+	});
+});
 
-test.skipIf(skip)("an unknown workspace is 404", async () => {
+dbTest("an unknown workspace is 404", async () => {
 	await start();
 	const res = await app.inject({
 		method: "GET",
@@ -281,7 +275,7 @@ test.skipIf(skip)("an unknown workspace is 404", async () => {
 	expect(res.json().code).toBe("WORKSPACE_NOT_FOUND");
 });
 
-test.skipIf(skip)(
+dbTest(
 	"a running workspace shows live usage, ports and preview sessions, and nothing secret",
 	async () => {
 		await start();
@@ -351,7 +345,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"an administrator's workspace socket never carries listening services",
 	async () => {
 		await start();
@@ -393,7 +387,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"a layout save is announced to the owner's sockets and never an administrator's",
 	async () => {
 		await start();
@@ -444,7 +438,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("a running workspace whose agent is down says so", async () => {
+dbTest("a running workspace whose agent is down says so", async () => {
 	await start({ AGENT_PORT: 1 });
 	await markRunning();
 	const body = (await detail()).json();
@@ -452,7 +446,7 @@ test.skipIf(skip)("a running workspace whose agent is down says so", async () =>
 	expect(body.usage).toBeNull();
 });
 
-test.skipIf(skip)("the detail asks the agent once, through /usage only", async () => {
+dbTest("the detail asks the agent once, through /usage only", async () => {
 	await start();
 	await markRunning();
 	const before = agent.healthHits;
@@ -462,7 +456,7 @@ test.skipIf(skip)("the detail asks the agent once, through /usage only", async (
 	expect(agent.healthHits).toBe(before);
 });
 
-test.skipIf(skip)("the image version comes from the newest health sample", async () => {
+dbTest("the image version comes from the newest health sample", async () => {
 	await start();
 	const row = await testDb.db
 		.selectFrom("workspaces")
@@ -493,7 +487,7 @@ test.skipIf(skip)("the image version comes from the newest health sample", async
 	});
 });
 
-test.skipIf(skip)(
+dbTest(
 	"an administrator stops another user's workspace and the audit names them",
 	async () => {
 		await start();
@@ -512,7 +506,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"the recent audit leaves out API key use, which the Audit list still shows",
 	async () => {
 		await start();
@@ -556,54 +550,49 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
-	"archive stops the workspace and refuses start and restart",
-	async () => {
-		await start();
-		await testDb.db
-			.updateTable("workspaces")
-			.set({ desired_state: "running" })
-			.where("id", "=", workspaceId)
-			.execute();
+dbTest("archive stops the workspace and refuses start and restart", async () => {
+	await start();
+	await testDb.db
+		.updateTable("workspaces")
+		.set({ desired_state: "running" })
+		.where("id", "=", workspaceId)
+		.execute();
 
-		const archived = await post(carol, `/admin/workspaces/${workspaceId}/archive`);
-		expect(archived.statusCode).toBe(200);
-		expect(archived.json().archivedAt).not.toBeNull();
-		expect(archived.json().desiredState).toBe("stopped");
+	const archived = await post(carol, `/admin/workspaces/${workspaceId}/archive`);
+	expect(archived.statusCode).toBe(200);
+	expect(archived.json().archivedAt).not.toBeNull();
+	expect(archived.json().desiredState).toBe("stopped");
 
-		for (const jar of [alice, carol]) {
-			for (const action of ["start", "restart"]) {
-				const res = await post(jar, `/workspaces/${workspaceId}/${action}`);
-				expect(res.statusCode).toBe(409);
-				expect(res.json()).toEqual({
-					code: "WORKSPACE_ARCHIVED",
-					message: "This workspace was archived by an administrator.",
-				});
-			}
+	for (const jar of [alice, carol]) {
+		for (const action of ["start", "restart"]) {
+			const res = await post(jar, `/workspaces/${workspaceId}/${action}`);
+			expect(res.statusCode).toBe(409);
+			expect(res.json()).toEqual({
+				code: "WORKSPACE_ARCHIVED",
+				message: "This workspace was archived by an administrator.",
+			});
 		}
-		expect((await post(alice, `/workspaces/${workspaceId}/stop`)).statusCode).toBe(202);
+	}
+	expect((await post(alice, `/workspaces/${workspaceId}/stop`)).statusCode).toBe(202);
 
-		// Archiving twice writes one audit row.
-		await post(carol, `/admin/workspaces/${workspaceId}/archive`);
+	// Archiving twice writes one audit row.
+	await post(carol, `/admin/workspaces/${workspaceId}/archive`);
 
-		const unarchived = await post(carol, `/admin/workspaces/${workspaceId}/unarchive`);
-		expect(unarchived.statusCode).toBe(200);
-		expect(unarchived.json().archivedAt).toBeNull();
-		expect((await post(alice, `/workspaces/${workspaceId}/start`)).statusCode).toBe(
-			202,
-		);
+	const unarchived = await post(carol, `/admin/workspaces/${workspaceId}/unarchive`);
+	expect(unarchived.statusCode).toBe(200);
+	expect(unarchived.json().archivedAt).toBeNull();
+	expect((await post(alice, `/workspaces/${workspaceId}/start`)).statusCode).toBe(202);
 
-		const actions = (await auditActions()).map((row) => row.action);
-		expect(actions.filter((a) => a === "workspace.archived")).toHaveLength(1);
-		expect(actions.filter((a) => a === "workspace.unarchived")).toHaveLength(1);
-		const archiveRow = (await auditActions()).find(
-			(r) => r.action === "workspace.archived",
-		);
-		expect(archiveRow?.actor).toBe(`user:${await carolId()}`);
-	},
-);
+	const actions = (await auditActions()).map((row) => row.action);
+	expect(actions.filter((a) => a === "workspace.archived")).toHaveLength(1);
+	expect(actions.filter((a) => a === "workspace.unarchived")).toHaveLength(1);
+	const archiveRow = (await auditActions()).find(
+		(r) => r.action === "workspace.archived",
+	);
+	expect(archiveRow?.actor).toBe(`user:${await carolId()}`);
+});
 
-test.skipIf(skip)("archive and unarchive of an unknown workspace are 404", async () => {
+dbTest("archive and unarchive of an unknown workspace are 404", async () => {
 	await start();
 	for (const action of ["archive", "unarchive"]) {
 		const res = await post(carol, `/admin/workspaces/${crypto.randomUUID()}/${action}`);
@@ -614,7 +603,7 @@ test.skipIf(skip)("archive and unarchive of an unknown workspace are 404", async
 	);
 });
 
-test.skipIf(skip)("storage grows, is audited, and shows as pending", async () => {
+dbTest("storage grows, is audited, and shows as pending", async () => {
 	await start();
 	// As the worker records it once the volumes exist.
 	await testDb.db
@@ -678,7 +667,7 @@ async function storedQuota(): Promise<unknown> {
 	return row.quota_config;
 }
 
-test.skipIf(skip)("a quota change keeps recoveryGiB", async () => {
+dbTest("a quota change keeps recoveryGiB", async () => {
 	await start();
 	await setStoredQuota({ homeGiB: 25, dockerGiB: 20, recoveryGiB: 10 });
 	const res = await putQuota({ homeGiB: 40, dockerGiB: 20 });
@@ -686,58 +675,52 @@ test.skipIf(skip)("a quota change keeps recoveryGiB", async () => {
 	expect(await storedQuota()).toEqual({ homeGiB: 40, dockerGiB: 20, recoveryGiB: 10 });
 });
 
-test.skipIf(skip)(
-	"a quota change is refused while the workspace is provisioning",
-	async () => {
-		await start();
-		const res = await putQuota({ homeGiB: 40, dockerGiB: 20 });
-		expect(res.statusCode).toBe(409);
-		expect(res.json().code).toBe("OPERATION_IN_PROGRESS");
-	},
-);
+dbTest("a quota change is refused while the workspace is provisioning", async () => {
+	await start();
+	const res = await putQuota({ homeGiB: 40, dockerGiB: 20 });
+	expect(res.statusCode).toBe(409);
+	expect(res.json().code).toBe("OPERATION_IN_PROGRESS");
+});
 
-test.skipIf(skip)(
-	"two administrators changing a quota at once: only one lands",
-	async () => {
-		await start();
-		await setStoredQuota({ homeGiB: 25, dockerGiB: 20 });
-		// Hold the row so both requests read the old sizes and queue on the update.
-		let pending: Promise<Awaited<ReturnType<typeof putQuota>>[]> | undefined;
-		let waited = 0;
-		await testDb.db.transaction().execute(async (trx) => {
-			await sql`select 1 from workspaces where id = ${workspaceId} for update`.execute(
-				trx,
-			);
-			pending = Promise.all([
-				putQuota({ homeGiB: 40, dockerGiB: 20 }),
-				putQuota({ homeGiB: 30, dockerGiB: 20 }),
-			]);
-			for (let i = 0; i < 200; i++) {
-				const waiting = await sql<{ n: number }>`
+dbTest("two administrators changing a quota at once: only one lands", async () => {
+	await start();
+	await setStoredQuota({ homeGiB: 25, dockerGiB: 20 });
+	// Hold the row so both requests read the old sizes and queue on the update.
+	let pending: Promise<Awaited<ReturnType<typeof putQuota>>[]> | undefined;
+	let waited = 0;
+	await testDb.db.transaction().execute(async (trx) => {
+		await sql`select 1 from workspaces where id = ${workspaceId} for update`.execute(
+			trx,
+		);
+		pending = Promise.all([
+			putQuota({ homeGiB: 40, dockerGiB: 20 }),
+			putQuota({ homeGiB: 30, dockerGiB: 20 }),
+		]);
+		for (let i = 0; i < 200; i++) {
+			const waiting = await sql<{ n: number }>`
 					select count(*)::int as n from pg_stat_activity
 					where wait_event_type = 'Lock' and datname = current_database()`.execute(
-					testDb.db,
-				);
-				waited = waiting.rows[0]?.n ?? 0;
-				if (waited === 2) break;
-				await new Promise((resolve) => setTimeout(resolve, 10));
-			}
-		});
-		expect(waited).toBe(2);
-		const results = await (pending as NonNullable<typeof pending>);
-		expect(results.map((r) => r.statusCode).sort()).toEqual([200, 409]);
-		const loser = results.find((r) => r.statusCode === 409);
-		expect(loser?.json().code).toBe("OPERATION_IN_PROGRESS");
-		const rows = (await auditActions()).filter(
-			(r) => r.action === "workspace.quota_updated",
-		);
-		expect(rows).toHaveLength(1);
-		const winner = rows[0]?.metadata as { to: unknown } | undefined;
-		expect(await storedQuota()).toEqual(winner?.to);
-	},
-);
+				testDb.db,
+			);
+			waited = waiting.rows[0]?.n ?? 0;
+			if (waited === 2) break;
+			await new Promise((resolve) => setTimeout(resolve, 10));
+		}
+	});
+	expect(waited).toBe(2);
+	const results = await (pending as NonNullable<typeof pending>);
+	expect(results.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+	const loser = results.find((r) => r.statusCode === 409);
+	expect(loser?.json().code).toBe("OPERATION_IN_PROGRESS");
+	const rows = (await auditActions()).filter(
+		(r) => r.action === "workspace.quota_updated",
+	);
+	expect(rows).toHaveLength(1);
+	const winner = rows[0]?.metadata as { to: unknown } | undefined;
+	expect(await storedQuota()).toEqual(winner?.to);
+});
 
-test.skipIf(skip)("storage cannot shrink or pass the cap", async () => {
+dbTest("storage cannot shrink or pass the cap", async () => {
 	await start();
 	await setStoredQuota({ homeGiB: 25, dockerGiB: 20 });
 	const shrink = await putQuota({ homeGiB: 10, dockerGiB: 20 });
@@ -821,55 +804,48 @@ async function sampleCount(id: string): Promise<number> {
 
 describe("guard overrides", () => {
 	beforeEach(async () => {
-		if (skip) return;
 		await start();
 	});
 
-	test.skipIf(skip)(
-		"overrides merge, show in the detail, and audit from and to",
-		async () => {
-			expect((await putGuard({ cpuThresholdPercent: 95 })).statusCode).toBe(204);
-			expect((await putGuard({ idleStopMinutes: 0 })).statusCode).toBe(204);
-			expect(await storedGuard()).toEqual({
-				cpuThresholdPercent: 95,
-				idleStopMinutes: 0,
-			});
+	dbTest("overrides merge, show in the detail, and audit from and to", async () => {
+		expect((await putGuard({ cpuThresholdPercent: 95 })).statusCode).toBe(204);
+		expect((await putGuard({ idleStopMinutes: 0 })).statusCode).toBe(204);
+		expect(await storedGuard()).toEqual({
+			cpuThresholdPercent: 95,
+			idleStopMinutes: 0,
+		});
 
-			const body = (await detail()).json();
-			expect(body.guardConfig).toEqual({ cpuThresholdPercent: 95, idleStopMinutes: 0 });
-			expect(body.effectiveGuard).toEqual({
-				cpuThresholdPercent: 95,
-				memoryThresholdPercent: 90,
-				windowMinutes: 30,
-				throttleSharePercent: 25,
-				idleStopMinutes: 0,
-			});
+		const body = (await detail()).json();
+		expect(body.guardConfig).toEqual({ cpuThresholdPercent: 95, idleStopMinutes: 0 });
+		expect(body.effectiveGuard).toEqual({
+			cpuThresholdPercent: 95,
+			memoryThresholdPercent: 90,
+			windowMinutes: 30,
+			throttleSharePercent: 25,
+			idleStopMinutes: 0,
+		});
 
-			const audits = (await auditActions()).filter(
-				(row) => row.action === "workspace.guard_updated",
-			);
-			expect(audits).toHaveLength(2);
-			expect(audits[0]?.actor).toBe(`user:${await carolId()}`);
-			expect(audits[1]?.metadata).toEqual({
-				from: { cpuThresholdPercent: 95 },
-				to: { cpuThresholdPercent: 95, idleStopMinutes: 0 },
-			});
-		},
-	);
+		const audits = (await auditActions()).filter(
+			(row) => row.action === "workspace.guard_updated",
+		);
+		expect(audits).toHaveLength(2);
+		expect(audits[0]?.actor).toBe(`user:${await carolId()}`);
+		expect(audits[1]?.metadata).toEqual({
+			from: { cpuThresholdPercent: 95 },
+			to: { cpuThresholdPercent: 95, idleStopMinutes: 0 },
+		});
+	});
 
-	test.skipIf(skip)(
-		"null clears one key, and clearing the last leaves no overrides",
-		async () => {
-			await putGuard({ windowMinutes: 10, throttleSharePercent: 50 });
-			await putGuard({ windowMinutes: null });
-			expect(await storedGuard()).toEqual({ throttleSharePercent: 50 });
-			await putGuard({ throttleSharePercent: null });
-			expect(await storedGuard()).toBeNull();
-			expect((await detail()).json().effectiveGuard.windowMinutes).toBe(30);
-		},
-	);
+	dbTest("null clears one key, and clearing the last leaves no overrides", async () => {
+		await putGuard({ windowMinutes: 10, throttleSharePercent: 50 });
+		await putGuard({ windowMinutes: null });
+		expect(await storedGuard()).toEqual({ throttleSharePercent: 50 });
+		await putGuard({ throttleSharePercent: null });
+		expect(await storedGuard()).toBeNull();
+		expect((await detail()).json().effectiveGuard.windowMinutes).toBe(30);
+	});
 
-	test.skipIf(skip)("a request that changes nothing writes no audit row", async () => {
+	dbTest("a request that changes nothing writes no audit row", async () => {
 		await putGuard({ memoryThresholdPercent: 99 });
 		await putGuard({ memoryThresholdPercent: 99 });
 		await putGuard({ idleStopMinutes: null });
@@ -879,7 +855,7 @@ describe("guard overrides", () => {
 		expect(audits).toHaveLength(1);
 	});
 
-	test.skipIf(skip)("out-of-range and unknown overrides are refused", async () => {
+	dbTest("out-of-range and unknown overrides are refused", async () => {
 		for (const payload of [
 			{},
 			{ cpuThresholdPercent: 0 },
@@ -899,7 +875,7 @@ describe("guard overrides", () => {
 		expect(await storedGuard()).toBeNull();
 	});
 
-	test.skipIf(skip)(
+	dbTest(
 		"a student cannot set overrides, and an unknown workspace is 404",
 		async () => {
 			expect((await putGuard({ idleStopMinutes: 0 }, alice)).statusCode).toBe(403);
@@ -917,73 +893,69 @@ describe("guard overrides", () => {
 
 describe("lift throttle and clear memory flag", () => {
 	beforeEach(async () => {
-		if (skip) return;
 		await start();
 	});
 
-	test.skipIf(skip)(
-		"lifting clears the throttle, deletes samples, and audits",
-		async () => {
-			await testDb.db
-				.updateTable("workspaces")
-				.set({
-					cpu_throttle: JSON.stringify(THROTTLE),
-					memory_flag: JSON.stringify(MEMORY_FLAG),
-				})
-				.where("id", "=", workspaceId)
-				.execute();
-			await addSamples(workspaceId, 5);
-			expect((await detail()).json().cpuThrottle).toEqual(THROTTLE);
+	dbTest("lifting clears the throttle, deletes samples, and audits", async () => {
+		await testDb.db
+			.updateTable("workspaces")
+			.set({
+				cpu_throttle: JSON.stringify(THROTTLE),
+				memory_flag: JSON.stringify(MEMORY_FLAG),
+			})
+			.where("id", "=", workspaceId)
+			.execute();
+		await addSamples(workspaceId, 5);
+		expect((await detail()).json().cpuThrottle).toEqual(THROTTLE);
 
-			const res = await post(carol, `/admin/workspaces/${workspaceId}/lift-throttle`);
-			expect(res.statusCode).toBe(204);
+		const res = await post(carol, `/admin/workspaces/${workspaceId}/lift-throttle`);
+		expect(res.statusCode).toBe(204);
 
-			const row = await testDb.db
-				.selectFrom("workspaces")
-				.select(["cpu_throttle", "memory_flag"])
-				.where("id", "=", workspaceId)
-				.executeTakeFirstOrThrow();
-			expect(row.cpu_throttle).toBeNull();
-			// The memory flag is its own mark and stays.
-			expect(row.memory_flag).toEqual(MEMORY_FLAG);
-			expect(await sampleCount(workspaceId)).toBe(0);
-			const audits = (await auditActions()).filter(
-				(a) => a.action === "workspace.cpu_throttle_lifted",
-			);
-			expect(audits).toEqual([
-				{
-					action: "workspace.cpu_throttle_lifted",
-					actor: `user:${await carolId()}`,
-					metadata: { reason: "administrator" },
-				},
-			]);
-			// The owner learns of the lift even with no page open (SPEC.md 19.4).
-			const owner = await testDb.db
-				.selectFrom("workspaces")
-				.select("owner_user_id")
-				.where("id", "=", workspaceId)
-				.executeTakeFirstOrThrow();
-			const notes = await testDb.db
-				.selectFrom("notifications")
-				.select(["user_id", "tone", "title", "body"])
-				.execute();
-			expect(notes).toEqual([
-				{
-					user_id: owner.owner_user_id,
-					tone: "success",
-					title: THROTTLE_LIFTED_TITLE,
-					body: "An administrator lifted its processor limit.",
-				},
-			]);
+		const row = await testDb.db
+			.selectFrom("workspaces")
+			.select(["cpu_throttle", "memory_flag"])
+			.where("id", "=", workspaceId)
+			.executeTakeFirstOrThrow();
+		expect(row.cpu_throttle).toBeNull();
+		// The memory flag is its own mark and stays.
+		expect(row.memory_flag).toEqual(MEMORY_FLAG);
+		expect(await sampleCount(workspaceId)).toBe(0);
+		const audits = (await auditActions()).filter(
+			(a) => a.action === "workspace.cpu_throttle_lifted",
+		);
+		expect(audits).toEqual([
+			{
+				action: "workspace.cpu_throttle_lifted",
+				actor: `user:${await carolId()}`,
+				metadata: { reason: "administrator" },
+			},
+		]);
+		// The owner learns of the lift even with no page open (SPEC.md 19.4).
+		const owner = await testDb.db
+			.selectFrom("workspaces")
+			.select("owner_user_id")
+			.where("id", "=", workspaceId)
+			.executeTakeFirstOrThrow();
+		const notes = await testDb.db
+			.selectFrom("notifications")
+			.select(["user_id", "tone", "title", "body"])
+			.execute();
+		expect(notes).toEqual([
+			{
+				user_id: owner.owner_user_id,
+				tone: "success",
+				title: THROTTLE_LIFTED_TITLE,
+				body: "An administrator lifted its processor limit.",
+			},
+		]);
 
-			// Nothing left to lift.
-			const again = await post(carol, `/admin/workspaces/${workspaceId}/lift-throttle`);
-			expect(again.statusCode).toBe(409);
-			expect(again.json().code).toBe("NOT_THROTTLED");
-		},
-	);
+		// Nothing left to lift.
+		const again = await post(carol, `/admin/workspaces/${workspaceId}/lift-throttle`);
+		expect(again.statusCode).toBe(409);
+		expect(again.json().code).toBe("NOT_THROTTLED");
+	});
 
-	test.skipIf(skip)(
+	dbTest(
 		"clearing the memory flag clears it, deletes samples, and audits",
 		async () => {
 			await testDb.db
@@ -1015,7 +987,7 @@ describe("lift throttle and clear memory flag", () => {
 		},
 	);
 
-	test.skipIf(skip)("nothing to lift is 409 and keeps the samples", async () => {
+	dbTest("nothing to lift is 409 and keeps the samples", async () => {
 		await addSamples(workspaceId, 2);
 		const lift = await post(carol, `/admin/workspaces/${workspaceId}/lift-throttle`);
 		expect(lift.statusCode).toBe(409);
@@ -1031,7 +1003,7 @@ describe("lift throttle and clear memory flag", () => {
 		expect(guardAudits.map((a) => a.action)).toEqual(["workspace.provision_requested"]);
 	});
 
-	test.skipIf(skip)("another workspace's samples are untouched", async () => {
+	dbTest("another workspace's samples are untouched", async () => {
 		const bob = new CookieJar();
 		await loginAs(app, "bob", bob);
 		const other = (
@@ -1051,28 +1023,24 @@ describe("lift throttle and clear memory flag", () => {
 		expect(await sampleCount(other)).toBe(4);
 	});
 
-	test.skipIf(skip)(
-		"a student cannot lift, and an unknown workspace is 404",
-		async () => {
-			await testDb.db
-				.updateTable("workspaces")
-				.set({ cpu_throttle: JSON.stringify(THROTTLE) })
-				.where("id", "=", workspaceId)
-				.execute();
-			expect(
-				(await post(alice, `/admin/workspaces/${workspaceId}/lift-throttle`))
-					.statusCode,
-			).toBe(403);
-			expect((await detail()).json().cpuThrottle).toEqual(THROTTLE);
-			for (const action of ["lift-throttle", "clear-memory-flag"]) {
-				const res = await post(
-					carol,
-					`/admin/workspaces/${crypto.randomUUID()}/${action}`,
-				);
-				expect(res.statusCode).toBe(404);
-			}
-		},
-	);
+	dbTest("a student cannot lift, and an unknown workspace is 404", async () => {
+		await testDb.db
+			.updateTable("workspaces")
+			.set({ cpu_throttle: JSON.stringify(THROTTLE) })
+			.where("id", "=", workspaceId)
+			.execute();
+		expect(
+			(await post(alice, `/admin/workspaces/${workspaceId}/lift-throttle`)).statusCode,
+		).toBe(403);
+		expect((await detail()).json().cpuThrottle).toEqual(THROTTLE);
+		for (const action of ["lift-throttle", "clear-memory-flag"]) {
+			const res = await post(
+				carol,
+				`/admin/workspaces/${crypto.randomUUID()}/${action}`,
+			);
+			expect(res.statusCode).toBe(404);
+		}
+	});
 });
 
 // --- Per-workspace limits and re-provision (SPEC.md section 20.1, section 24.11) ---
@@ -1098,11 +1066,10 @@ const NO_LIMITS = { cpu: null, memoryMiB: null, processes: null };
 
 describe("per-workspace limits", () => {
 	beforeEach(async () => {
-		if (skip) return;
 		await start();
 	});
 
-	test.skipIf(skip)(
+	dbTest(
 		"limits are stored, shown pending in the detail, and audited from and to",
 		async () => {
 			const res = await putLimits({ cpu: 2, memoryMiB: 4096, processes: null });
@@ -1132,39 +1099,33 @@ describe("per-workspace limits", () => {
 		},
 	);
 
-	test.skipIf(skip)(
-		"all null stores no limits; an unchanged set is not audited",
-		async () => {
-			await putLimits({ ...NO_LIMITS, cpu: 2 });
-			expect((await putLimits(NO_LIMITS)).statusCode).toBe(204);
-			expect((await storedLimits()).limits_config).toBeNull();
-			expect((await putLimits(NO_LIMITS)).statusCode).toBe(204);
-			const audits = (await auditActions()).filter(
-				(row) => row.action === "workspace.limits_updated",
-			);
-			expect(audits).toHaveLength(2);
-		},
-	);
+	dbTest("all null stores no limits; an unchanged set is not audited", async () => {
+		await putLimits({ ...NO_LIMITS, cpu: 2 });
+		expect((await putLimits(NO_LIMITS)).statusCode).toBe(204);
+		expect((await storedLimits()).limits_config).toBeNull();
+		expect((await putLimits(NO_LIMITS)).statusCode).toBe(204);
+		const audits = (await auditActions()).filter(
+			(row) => row.action === "workspace.limits_updated",
+		);
+		expect(audits).toHaveLength(2);
+	});
 
-	test.skipIf(skip)(
-		"out-of-range, partial and unknown bodies are refused",
-		async () => {
-			for (const bad of [
-				{ ...NO_LIMITS, cpu: 0 },
-				{ ...NO_LIMITS, memoryMiB: 100 },
-				{ ...NO_LIMITS, processes: 40000 },
-				{ cpu: 2 },
-				{ ...NO_LIMITS, disk: 1 },
-			]) {
-				const res = await putLimits(bad);
-				expect(res.statusCode).toBe(400);
-				expect(res.json().code).toBe("VALIDATION_FAILED");
-			}
-			expect((await storedLimits()).limits_config).toBeNull();
-		},
-	);
+	dbTest("out-of-range, partial and unknown bodies are refused", async () => {
+		for (const bad of [
+			{ ...NO_LIMITS, cpu: 0 },
+			{ ...NO_LIMITS, memoryMiB: 100 },
+			{ ...NO_LIMITS, processes: 40000 },
+			{ cpu: 2 },
+			{ ...NO_LIMITS, disk: 1 },
+		]) {
+			const res = await putLimits(bad);
+			expect(res.statusCode).toBe(400);
+			expect(res.json().code).toBe("VALIDATION_FAILED");
+		}
+		expect((await storedLimits()).limits_config).toBeNull();
+	});
 
-	test.skipIf(skip)("more CPUs than the host has are refused", async () => {
+	dbTest("more CPUs than the host has are refused", async () => {
 		await testDb.db
 			.insertInto("health_samples")
 			.values({ sample: JSON.stringify(sample({ cpuCount: 4 })) })
@@ -1175,7 +1136,7 @@ describe("per-workspace limits", () => {
 		expect((await putLimits({ ...NO_LIMITS, cpu: 4 })).statusCode).toBe(204);
 	});
 
-	test.skipIf(skip)(
+	dbTest(
 		"a CPU change while throttled rewrites the allowance from its share",
 		async () => {
 			await testDb.db
@@ -1205,7 +1166,7 @@ describe("per-workspace limits", () => {
 		},
 	);
 
-	test.skipIf(skip)(
+	dbTest(
 		"clearing the CPU override under a profile without a count uses the host's CPUs, as the guard does",
 		async () => {
 			for (const [profileCpu, expected] of [
@@ -1237,23 +1198,19 @@ describe("per-workspace limits", () => {
 		},
 	);
 
-	test.skipIf(skip)(
-		"a student cannot set limits, and an unknown workspace is 404",
-		async () => {
-			const forbidden = await putLimits({ ...NO_LIMITS, cpu: 2 }, alice);
-			expect(forbidden.statusCode).toBe(403);
-			expect((await storedLimits()).limits_config).toBeNull();
-			const missing = await putLimits(NO_LIMITS, carol, crypto.randomUUID());
-			expect(missing.statusCode).toBe(404);
-			expect(missing.json().code).toBe("WORKSPACE_NOT_FOUND");
-			expect((await putLimits(NO_LIMITS, carol, "not-a-uuid")).statusCode).toBe(400);
-		},
-	);
+	dbTest("a student cannot set limits, and an unknown workspace is 404", async () => {
+		const forbidden = await putLimits({ ...NO_LIMITS, cpu: 2 }, alice);
+		expect(forbidden.statusCode).toBe(403);
+		expect((await storedLimits()).limits_config).toBeNull();
+		const missing = await putLimits(NO_LIMITS, carol, crypto.randomUUID());
+		expect(missing.statusCode).toBe(404);
+		expect(missing.json().code).toBe("WORKSPACE_NOT_FOUND");
+		expect((await putLimits(NO_LIMITS, carol, "not-a-uuid")).statusCode).toBe(400);
+	});
 });
 
 describe("re-provision", () => {
 	beforeEach(async () => {
-		if (skip) return;
 		await start();
 	});
 
@@ -1271,7 +1228,7 @@ describe("re-provision", () => {
 			.execute();
 	}
 
-	test.skipIf(skip)(
+	dbTest(
 		"a workspace in error goes back to provisioning, cleared, and is audited",
 		async () => {
 			await setState("error");
@@ -1316,56 +1273,50 @@ describe("re-provision", () => {
 		},
 	);
 
-	test.skipIf(skip)(
-		"every state but error is refused and nothing changes",
-		async () => {
-			for (const state of [
-				"running",
-				"stopped",
-				"starting",
-				"stopping",
-				"provisioning",
-			] as const) {
-				await setState(state);
-				const res = await post(carol, `/admin/workspaces/${workspaceId}/reprovision`);
-				expect(res.statusCode).toBe(409);
-				expect(res.json().code).toBe("NOT_IN_ERROR");
-				const row = await testDb.db
-					.selectFrom("workspaces")
-					.select(["state", "error_code"])
-					.where("id", "=", workspaceId)
-					.executeTakeFirstOrThrow();
-				expect(row).toEqual({ state, error_code: "OPERATION_FAILED" });
-			}
-			expect(
-				(await auditActions()).filter(
-					(a) => a.action === "workspace.reprovision_requested",
-				),
-			).toEqual([]);
-		},
-	);
-
-	test.skipIf(skip)(
-		"a student cannot re-provision, and an unknown workspace is 404",
-		async () => {
-			await setState("error");
-			expect(
-				(await post(alice, `/admin/workspaces/${workspaceId}/reprovision`)).statusCode,
-			).toBe(403);
-			const missing = await post(
-				carol,
-				`/admin/workspaces/${crypto.randomUUID()}/reprovision`,
-			);
-			expect(missing.statusCode).toBe(404);
-			expect((await post(carol, "/admin/workspaces/nope/reprovision")).statusCode).toBe(
-				400,
-			);
+	dbTest("every state but error is refused and nothing changes", async () => {
+		for (const state of [
+			"running",
+			"stopped",
+			"starting",
+			"stopping",
+			"provisioning",
+		] as const) {
+			await setState(state);
+			const res = await post(carol, `/admin/workspaces/${workspaceId}/reprovision`);
+			expect(res.statusCode).toBe(409);
+			expect(res.json().code).toBe("NOT_IN_ERROR");
 			const row = await testDb.db
 				.selectFrom("workspaces")
-				.select("state")
+				.select(["state", "error_code"])
 				.where("id", "=", workspaceId)
 				.executeTakeFirstOrThrow();
-			expect(row.state).toBe("error");
-		},
-	);
+			expect(row).toEqual({ state, error_code: "OPERATION_FAILED" });
+		}
+		expect(
+			(await auditActions()).filter(
+				(a) => a.action === "workspace.reprovision_requested",
+			),
+		).toEqual([]);
+	});
+
+	dbTest("a student cannot re-provision, and an unknown workspace is 404", async () => {
+		await setState("error");
+		expect(
+			(await post(alice, `/admin/workspaces/${workspaceId}/reprovision`)).statusCode,
+		).toBe(403);
+		const missing = await post(
+			carol,
+			`/admin/workspaces/${crypto.randomUUID()}/reprovision`,
+		);
+		expect(missing.statusCode).toBe(404);
+		expect((await post(carol, "/admin/workspaces/nope/reprovision")).statusCode).toBe(
+			400,
+		);
+		const row = await testDb.db
+			.selectFrom("workspaces")
+			.select("state")
+			.where("id", "=", workspaceId)
+			.executeTakeFirstOrThrow();
+		expect(row.state).toBe("error");
+	});
 });

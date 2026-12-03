@@ -13,21 +13,15 @@ import {
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
+import { dbTest } from "@portikus/db/testing";
 // @ts-expect-error apps/api does not depend on the agent package; the vitest
 // alias in vitest.config.ts resolves it from source for this test only.
 // biome-ignore lint/style/noRestrictedImports: this test runs the real agent end to end.
 import { buildServer as buildAgentServer } from "@portikus/workspace-agent";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { afterAll, beforeAll, beforeEach, expect, vi } from "vitest";
+import { PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
 /**
  * File operations through the API, in front of two REAL agents with separate
@@ -39,7 +33,6 @@ import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
-const skip = !hasTestDb();
 const SECRET = "OUTSIDE-SECRET";
 const TOKEN_A = "a".repeat(64);
 const TOKEN_B = "b".repeat(64);
@@ -53,9 +46,6 @@ interface Agent {
 	calls: string[];
 }
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let app: FastifyInstance;
 let agentA: Agent;
 let agentB: Agent;
 let alice: CookieJar;
@@ -92,13 +82,13 @@ function alphaDir(): string {
 
 async function makeRunningWorkspace(jar: CookieJar, agent: Agent): Promise<string> {
 	const id = (
-		await app.inject({
+		await world.app.inject({
 			method: "POST",
 			url: "/workspaces",
 			headers: csrfHeaders(jar, PUBLIC_URL),
 		})
 	).json().id;
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({
 			state: "running",
@@ -112,7 +102,7 @@ async function makeRunningWorkspace(jar: CookieJar, agent: Agent): Promise<strin
 }
 
 async function createProject(jar: CookieJar, workspaceId: string, name: string) {
-	const response = await app.inject({
+	const response = await world.app.inject({
 		method: "POST",
 		url: `/workspaces/${workspaceId}/projects`,
 		headers: csrfHeaders(jar, PUBLIC_URL),
@@ -122,12 +112,9 @@ async function createProject(jar: CookieJar, workspaceId: string, name: string) 
 	return response.json().id as string;
 }
 
+const world = useApiWorld({ config: () => ({ AGENT_PORT: agentPort }) });
+
 beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		redirectUris: [`${PUBLIC_URL}/auth/callback`],
-	});
 	// The API reaches every agent on one port, so the two agents share a
 	// port on two loopback addresses, as two workspaces share 7400.
 	agentA = await startAgent("127.0.0.1", TOKEN_A, 0);
@@ -136,17 +123,13 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-	if (skip) return;
 	for (const agent of [agentA, agentB]) {
 		await agent.app.close();
 		await rm(agent.home, { recursive: true, force: true });
 	}
-	await testDb.close();
-	await mock.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	for (const agent of [agentA, agentB]) {
 		await rm(join(agent.home, "projects"), { recursive: true, force: true });
 		await rm(join(agent.home, "outside"), { recursive: true, force: true });
@@ -154,13 +137,10 @@ beforeEach(async () => {
 		await writeFile(join(agent.home, "outside", "secret.txt"), SECRET);
 		await writeFile(join(agent.home, "outside.txt"), SECRET);
 	}
-	await testDb.truncate();
-	app = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agentPort });
-	await app.ready();
 	alice = new CookieJar();
 	bob = new CookieJar();
-	await loginAs(app, "alice", alice);
-	await loginAs(app, "bob", bob);
+	await loginAs(world.app, "alice", alice);
+	await loginAs(world.app, "bob", bob);
 	workspaceA = await makeRunningWorkspace(alice, agentA);
 	const workspaceB = await makeRunningWorkspace(bob, agentB);
 	alphaA = await createProject(alice, workspaceA, "alpha");
@@ -173,9 +153,6 @@ beforeEach(async () => {
 	await writeFile(join(agentB.home, "projects", "alpha", "secret.txt"), SECRET);
 	agentA.calls.length = 0;
 	agentB.calls.length = 0;
-	return async () => {
-		await app.close();
-	};
 });
 
 /** Every entry in both homes except A's alpha project, with content. */
@@ -213,7 +190,7 @@ async function call(
 	url: string,
 	extra: { payload?: string; headers?: Record<string, string> } = {},
 ): Promise<Answer> {
-	const response = await app.inject({
+	const response = await world.app.inject({
 		method,
 		url,
 		headers: { ...csrfHeaders(alice, PUBLIC_URL), ...extra.headers },
@@ -323,7 +300,7 @@ const REFUSED: Array<[string, string]> = [
 ];
 
 for (const [name, raw] of REFUSED) {
-	test.skipIf(skip)(`${name} is refused by the API on every operation`, async () => {
+	dbTest(`${name} is refused by the API on every operation`, async () => {
 		const before = await outsideSnapshot();
 		const answers = await everyOperation(alphaA, raw);
 		for (const [operation, answer] of answers) {
@@ -358,13 +335,13 @@ const LITERAL: Array<[string, string]> = [
 ];
 
 for (const [name, raw] of LITERAL) {
-	test.skipIf(skip)(`${name} stays inside the selected project`, async () => {
+	dbTest(`${name} stays inside the selected project`, async () => {
 		const before = await outsideSnapshot();
 		await expectConfined(await everyOperation(alphaA, raw), before);
 	});
 }
 
-test.skipIf(skip)("a double-encoded .. is written under its literal name", async () => {
+dbTest("a double-encoded .. is written under its literal name", async () => {
 	const response = await call(
 		"PUT",
 		`/workspaces/${workspaceA}/projects/${alphaA}/file?path=%252e%252e%252fbeta`,
@@ -378,7 +355,7 @@ test.skipIf(skip)("a double-encoded .. is written under its literal name", async
 	expect(await readFile(join(alphaDir(), "%2e%2e%2fbeta"), "utf8")).toBe("literal");
 });
 
-test.skipIf(skip)("the same slug in another workspace is never reached", async () => {
+dbTest("the same slug in another workspace is never reached", async () => {
 	// B's alpha has secret.txt; A's alpha does not.
 	const read = await call(
 		"GET",
@@ -391,20 +368,17 @@ test.skipIf(skip)("the same slug in another workspace is never reached", async (
 
 // --- Symlinks ---------------------------------------------------------------
 
-test.skipIf(skip)(
-	"a symlinked directory mid-path is refused on every operation",
-	async () => {
-		await symlink(join(agentA.home, "outside"), join(alphaDir(), "link"));
-		const before = await outsideSnapshot();
-		const answers = await everyOperation(alphaA, "link/secret.txt");
-		for (const [operation, answer] of answers) {
-			expect(answer.status, operation).toBe(400);
-		}
-		await expectConfined(answers, before);
-	},
-);
+dbTest("a symlinked directory mid-path is refused on every operation", async () => {
+	await symlink(join(agentA.home, "outside"), join(alphaDir(), "link"));
+	const before = await outsideSnapshot();
+	const answers = await everyOperation(alphaA, "link/secret.txt");
+	for (const [operation, answer] of answers) {
+		expect(answer.status, operation).toBe(400);
+	}
+	await expectConfined(answers, before);
+});
 
-test.skipIf(skip)("a symlink loop fails closed on every operation", async () => {
+dbTest("a symlink loop fails closed on every operation", async () => {
 	await symlink("loop", join(alphaDir(), "loop"));
 	await symlink("b", join(alphaDir(), "a"));
 	await symlink("a", join(alphaDir(), "b"));
@@ -414,7 +388,7 @@ test.skipIf(skip)("a symlink loop fails closed on every operation", async () => 
 	}
 });
 
-test.skipIf(skip)(
+dbTest(
 	"a project directory symlinked into another student's home is refused",
 	async () => {
 		const linked = join(agentA.home, "projects", "linked");
@@ -442,7 +416,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("search never follows a symlink out of the project", async () => {
+dbTest("search never follows a symlink out of the project", async () => {
 	await symlink(join(agentA.home, "outside"), join(alphaDir(), "outside-dir"));
 	await symlink(join(agentA.home, "outside.txt"), join(alphaDir(), "outside-file"));
 	await symlink(join(agentA.home, "projects", "beta"), join(alphaDir(), "sibling"));
@@ -467,21 +441,15 @@ test.skipIf(skip)("search never follows a symlink out of the project", async () 
 	}
 });
 
-test.skipIf(skip)(
-	"a project download never carries what a symlink points at",
-	async () => {
-		await symlink(join(agentA.home, "outside.txt"), join(alphaDir(), "outside-file"));
-		await symlink(
-			join(agentB.home, "projects", "alpha"),
-			join(alphaDir(), "other-home"),
-		);
-		const answer = await call(
-			"GET",
-			`/workspaces/${workspaceA}/projects/${alphaA}/download`,
-		);
-		expect(answer.status).toBe(200);
-		expect(answer.body.includes("alpha/notes.txt")).toBe(true);
-		expect(answer.body.includes(SECRET)).toBe(false);
-		expect(answer.body.includes("other-home/secret.txt")).toBe(false);
-	},
-);
+dbTest("a project download never carries what a symlink points at", async () => {
+	await symlink(join(agentA.home, "outside.txt"), join(alphaDir(), "outside-file"));
+	await symlink(join(agentB.home, "projects", "alpha"), join(alphaDir(), "other-home"));
+	const answer = await call(
+		"GET",
+		`/workspaces/${workspaceA}/projects/${alphaA}/download`,
+	);
+	expect(answer.status).toBe(200);
+	expect(answer.body.includes("alpha/notes.txt")).toBe(true);
+	expect(answer.body.includes(SECRET)).toBe(false);
+	expect(answer.body.includes("other-home/secret.txt")).toBe(false);
+});

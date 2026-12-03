@@ -5,7 +5,7 @@ import { createOidcClient, createSession, type LtiPlatform } from "@portikus/aut
 import { CourseMembersResponse, RosterSyncResponse } from "@portikus/contracts";
 import {
 	createTestDb,
-	hasTestDb,
+	dbTest,
 	insertTestLtiMembership,
 	insertTestLtiUser,
 	insertTestUser,
@@ -13,7 +13,7 @@ import {
 } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 import { toAuthOptions } from "../auth-options.js";
 import { UNNAMED_MEMBER } from "../courses/roster.js";
 import { buildServer } from "../server.js";
@@ -24,7 +24,6 @@ import { PUBLIC_URL, testConfig } from "../testing/test-support.js";
  * token and memberships endpoints (ADR 0058, SPEC.md section 24.11).
  */
 
-const skip = !hasTestDb();
 const ISSUER = "https://lms.test.invalid";
 const CLIENT_ID = "client-1";
 const ACCESS_TOKEN = "lms-access-token-7f3a";
@@ -112,19 +111,16 @@ async function build(withTokenUrl = true): Promise<FastifyInstance> {
 beforeAll(async () => {
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	lmsUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-	if (skip) return;
 	testDb = await createTestDb();
 });
 
 afterAll(async () => {
 	server.closeAllConnections();
 	await new Promise((resolve) => server.close(resolve));
-	if (skip) return;
 	await testDb.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	Object.assign(lms, {
 		tokenStatus: 200,
 		membersStatus: 200,
@@ -248,7 +244,7 @@ const ivyEntry: RosterEntry = {
 	roles: [INSTRUCTOR],
 };
 
-test.skipIf(skip)(
+dbTest(
 	"a sync adds not-started people, removes those gone (instructors too) and changes only course roles",
 	async () => {
 		const { ivy, tom, sam, lee, cs101 } = await seed();
@@ -331,7 +327,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("each sync replaces the not-started rows", async () => {
+dbTest("each sync replaces the not-started rows", async () => {
 	const { ivy, cs101 } = await seed();
 	const cookie = await cookieFor(ivy);
 	lms.members = [
@@ -353,7 +349,7 @@ test.skipIf(skip)("each sync replaces the not-started rows", async () => {
 	expect(rows.map((row) => row.subject)).toEqual(["sub-drew"]);
 });
 
-test.skipIf(skip)(
+dbTest(
 	"a not-started person who launches since the sync is listed once, as a member",
 	async () => {
 		const { ivy, cs101 } = await seed();
@@ -377,7 +373,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"a membership held by a linked SSO account matches its course identity's subject",
 	async () => {
 		const { ivy, sam, cs101 } = await seed();
@@ -468,37 +464,37 @@ async function expectNothingApplied(result: string, setUp: () => void) {
 	expect(synced[0]?.metadata).toMatchObject({ result });
 }
 
-test.skipIf(skip)("an empty roster applies nothing", () =>
+dbTest("an empty roster applies nothing", () =>
 	expectNothingApplied("empty", () => {
 		lms.members = [];
 	}),
 );
 
-test.skipIf(skip)("a roster with no active member applies nothing", () =>
+dbTest("a roster with no active member applies nothing", () =>
 	expectNothingApplied("empty", () => {
 		lms.members = [{ ...ivyEntry, status: "Inactive" }];
 	}),
 );
 
-test.skipIf(skip)("a refused token request applies nothing", () =>
+dbTest("a refused token request applies nothing", () =>
 	expectNothingApplied("token_failed", () => {
 		lms.tokenStatus = 401;
 	}),
 );
 
-test.skipIf(skip)("a failed memberships fetch applies nothing", () =>
+dbTest("a failed memberships fetch applies nothing", () =>
 	expectNothingApplied("fetch_failed", () => {
 		lms.membersStatus = 500;
 	}),
 );
 
-test.skipIf(skip)("a memberships page of the wrong shape applies nothing", () =>
+dbTest("a memberships page of the wrong shape applies nothing", () =>
 	expectNothingApplied("invalid", () => {
 		lms.membersBody = { members: "everyone" };
 	}),
 );
 
-test.skipIf(skip)("a roster with no instructor who launched applies nothing", () =>
+dbTest("a roster with no instructor who launched applies nothing", () =>
 	expectNothingApplied("no_instructor", () => {
 		lms.members = [
 			{ user_id: "sub-sam", name: "Sam Student", roles: [LEARNER] },
@@ -509,7 +505,7 @@ test.skipIf(skip)("a roster with no instructor who launched applies nothing", ()
 	}),
 );
 
-test.skipIf(skip)("a roster that demotes every instructor applies nothing", () =>
+dbTest("a roster that demotes every instructor applies nothing", () =>
 	expectNothingApplied("no_instructor", () => {
 		lms.members = [
 			{ ...ivyEntry, roles: [LEARNER] },
@@ -519,48 +515,42 @@ test.skipIf(skip)("a roster that demotes every instructor applies nothing", () =
 	}),
 );
 
-test.skipIf(skip)(
-	"a platform without a token URL offers no sync and calls nothing",
-	async () => {
-		await app.close();
-		app = await build(false);
-		const { ivy, cs101 } = await seed();
-		const cookie = await cookieFor(ivy);
-		const res = await sync(cs101, cookie);
-		expect(res.statusCode).toBe(200);
-		expect(RosterSyncResponse.parse(res.json())).toEqual({
-			roster: { available: false, syncedAt: null, result: null },
-			matched: 0,
-			notStarted: 0,
-			removed: 0,
-			roleChanged: 0,
-		});
-		const page = CourseMembersResponse.parse((await members(cs101, cookie)).json());
-		expect(page.roster).toEqual({ available: false, syncedAt: null, result: null });
-		expect(page.members).toHaveLength(4);
-		expect(lms.tokenHits + lms.memberHits).toBe(0);
-		expect(await audits("course.roster_synced")).toEqual([]);
-	},
-);
+dbTest("a platform without a token URL offers no sync and calls nothing", async () => {
+	await app.close();
+	app = await build(false);
+	const { ivy, cs101 } = await seed();
+	const cookie = await cookieFor(ivy);
+	const res = await sync(cs101, cookie);
+	expect(res.statusCode).toBe(200);
+	expect(RosterSyncResponse.parse(res.json())).toEqual({
+		roster: { available: false, syncedAt: null, result: null },
+		matched: 0,
+		notStarted: 0,
+		removed: 0,
+		roleChanged: 0,
+	});
+	const page = CourseMembersResponse.parse((await members(cs101, cookie)).json());
+	expect(page.roster).toEqual({ available: false, syncedAt: null, result: null });
+	expect(page.members).toHaveLength(4);
+	expect(lms.tokenHits + lms.memberHits).toBe(0);
+	expect(await audits("course.roster_synced")).toEqual([]);
+});
 
-test.skipIf(skip)(
-	"a course no launch has given a memberships URL offers no sync",
-	async () => {
-		const { ivy, cs101 } = await seed();
-		await testDb.db
-			.updateTable("lti_contexts")
-			.set({ nrps_url: null })
-			.where("id", "=", cs101)
-			.execute();
-		const body = RosterSyncResponse.parse(
-			(await sync(cs101, await cookieFor(ivy))).json(),
-		);
-		expect(body.roster.available).toBe(false);
-		expect(lms.tokenHits).toBe(0);
-	},
-);
+dbTest("a course no launch has given a memberships URL offers no sync", async () => {
+	const { ivy, cs101 } = await seed();
+	await testDb.db
+		.updateTable("lti_contexts")
+		.set({ nrps_url: null })
+		.where("id", "=", cs101)
+		.execute();
+	const body = RosterSyncResponse.parse(
+		(await sync(cs101, await cookieFor(ivy))).json(),
+	);
+	expect(body.roster.available).toBe(false);
+	expect(lms.tokenHits).toBe(0);
+});
 
-test.skipIf(skip)("only one sync of a course runs at a time", async () => {
+dbTest("only one sync of a course runs at a time", async () => {
 	const { ivy, tom, cs101 } = await seed();
 	lms.members = [ivyEntry];
 	lms.delayMs = 200;
@@ -574,7 +564,7 @@ test.skipIf(skip)("only one sync of a course runs at a time", async () => {
 	expect(await audits("course.roster_synced")).toHaveLength(1);
 });
 
-test.skipIf(skip)(
+dbTest(
 	"opening the Course page never calls the LMS; the page asks for a sync itself",
 	async () => {
 		const { ivy, cs101 } = await seed();
@@ -590,83 +580,77 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
-	"sync answers 404 to anyone but an instructor of that course",
-	async () => {
-		const { sam, cs101 } = await seed();
-		const admin = await insertTestUser(testDb.db, { role: "administrator" });
-		const other = await insertTestLtiUser(testDb.db, ISSUER, { role: "instructor" });
-		const cs240 = await insertTestLtiMembership(testDb.db, other, {
-			issuer: ISSUER,
-			contextId: "cs240",
-			role: "instructor",
-		});
-		const cases: Array<[string, string, string]> = [
-			["a student of the course", cs101, await cookieFor(sam)],
-			["an administrator", cs101, await cookieFor(admin)],
-			["another course's instructor", cs101, await cookieFor(other)],
-			["an unknown course", crypto.randomUUID(), await cookieFor(other)],
-			["a bad id", "not-a-uuid", await cookieFor(other)],
-		];
-		for (const [name, courseId, cookie] of cases) {
-			expect((await sync(courseId, cookie)).statusCode, name).toBe(404);
-		}
-		expect(cs240).not.toBe(cs101);
-		const anonymous = await app.inject({
-			method: "POST",
-			url: `/courses/${cs101}/roster/sync`,
-			headers: { origin: PUBLIC_URL },
-		});
-		expect(anonymous.statusCode).toBe(401);
-		expect(lms.tokenHits).toBe(0);
-	},
-);
+dbTest("sync answers 404 to anyone but an instructor of that course", async () => {
+	const { sam, cs101 } = await seed();
+	const admin = await insertTestUser(testDb.db, { role: "administrator" });
+	const other = await insertTestLtiUser(testDb.db, ISSUER, { role: "instructor" });
+	const cs240 = await insertTestLtiMembership(testDb.db, other, {
+		issuer: ISSUER,
+		contextId: "cs240",
+		role: "instructor",
+	});
+	const cases: Array<[string, string, string]> = [
+		["a student of the course", cs101, await cookieFor(sam)],
+		["an administrator", cs101, await cookieFor(admin)],
+		["another course's instructor", cs101, await cookieFor(other)],
+		["an unknown course", crypto.randomUUID(), await cookieFor(other)],
+		["a bad id", "not-a-uuid", await cookieFor(other)],
+	];
+	for (const [name, courseId, cookie] of cases) {
+		expect((await sync(courseId, cookie)).statusCode, name).toBe(404);
+	}
+	expect(cs240).not.toBe(cs101);
+	const anonymous = await app.inject({
+		method: "POST",
+		url: `/courses/${cs101}/roster/sync`,
+		headers: { origin: PUBLIC_URL },
+	});
+	expect(anonymous.statusCode).toBe(401);
+	expect(lms.tokenHits).toBe(0);
+});
 
-test.skipIf(skip)(
-	"no name, subject or token reaches the logs or the audit rows",
-	async () => {
-		const { ivy, cs101 } = await seed();
-		const cookie = await cookieFor(ivy);
-		lms.members = [
-			ivyEntry,
-			{ user_id: "sub-rosa", name: "Rosa Roster", roles: [LEARNER] },
-		];
-		await sync(cs101, cookie);
-		lms.membersStatus = 500;
-		await sync(cs101, cookie);
-		lms.tokenStatus = 403;
-		await sync(cs101, cookie);
-		await members(cs101, cookie);
+dbTest("no name, subject or token reaches the logs or the audit rows", async () => {
+	const { ivy, cs101 } = await seed();
+	const cookie = await cookieFor(ivy);
+	lms.members = [
+		ivyEntry,
+		{ user_id: "sub-rosa", name: "Rosa Roster", roles: [LEARNER] },
+	];
+	await sync(cs101, cookie);
+	lms.membersStatus = 500;
+	await sync(cs101, cookie);
+	lms.tokenStatus = 403;
+	await sync(cs101, cookie);
+	await members(cs101, cookie);
 
-		const synced = await audits("course.roster_synced");
-		expect(synced.map((row) => row.result)).toEqual(["ok", "failed", "failed"]);
-		expect(synced[0]?.metadata).toEqual({
-			result: "ok",
-			matched: 1,
-			notStarted: 1,
-			removed: 3,
-			roleChanged: 0,
-		});
-		expect(synced[1]?.metadata).toEqual({ result: "fetch_failed", status: 500 });
-		expect(synced[2]?.metadata).toEqual({ result: "token_failed", status: 403 });
+	const synced = await audits("course.roster_synced");
+	expect(synced.map((row) => row.result)).toEqual(["ok", "failed", "failed"]);
+	expect(synced[0]?.metadata).toEqual({
+		result: "ok",
+		matched: 1,
+		notStarted: 1,
+		removed: 3,
+		roleChanged: 0,
+	});
+	expect(synced[1]?.metadata).toEqual({ result: "fetch_failed", status: 500 });
+	expect(synced[2]?.metadata).toEqual({ result: "token_failed", status: 403 });
 
-		const auditText = JSON.stringify(
-			await testDb.db.selectFrom("audit_events").selectAll().execute(),
-		);
-		const logText = JSON.stringify(lines);
-		expect(logText).toContain("roster sync failed");
-		for (const secret of [
-			"Rosa",
-			"Ivy",
-			"Tom",
-			"Sam",
-			"Lee",
-			"sub-",
-			ACCESS_TOKEN,
-			"BEGIN PRIVATE KEY",
-		]) {
-			expect(auditText, secret).not.toContain(secret);
-			expect(logText, secret).not.toContain(secret);
-		}
-	},
-);
+	const auditText = JSON.stringify(
+		await testDb.db.selectFrom("audit_events").selectAll().execute(),
+	);
+	const logText = JSON.stringify(lines);
+	expect(logText).toContain("roster sync failed");
+	for (const secret of [
+		"Rosa",
+		"Ivy",
+		"Tom",
+		"Sam",
+		"Lee",
+		"sub-",
+		ACCESS_TOKEN,
+		"BEGIN PRIVATE KEY",
+	]) {
+		expect(auditText, secret).not.toContain(secret);
+		expect(logText, secret).not.toContain(secret);
+	}
+});

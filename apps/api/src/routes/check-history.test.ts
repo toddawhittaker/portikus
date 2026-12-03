@@ -3,26 +3,17 @@
  * the workspace agent holds are kept under the caller's own project, the
  * newest 20 per check, and only the owner can read them (SPEC.md §24.1, §24.6).
  */
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import {
 	CHECK_HISTORY_PER_CHECK,
 	CHECKS_FILE_PATH,
 	MAX_STORED_RUNS_PER_PROJECT,
 } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
-import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
-import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { dbTest } from "@portikus/db/testing";
+import { beforeEach, expect } from "vitest";
+import { PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 import { pruneCheckRuns, pruneProjectRuns } from "./check-history.js";
 
-const skip = !hasTestDb();
 const AGENT_TOKEN = "fake-agent-token";
 const CHECKS = {
 	checks: [
@@ -31,22 +22,18 @@ const CHECKS = {
 	],
 };
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let agent: FakeAgent;
-let app: FastifyInstance;
 let alice: CookieJar;
 let bob: CookieJar;
 
 async function workspaceOf(jar: CookieJar, running = true): Promise<string> {
 	const id = (
-		await app.inject({
+		await world.app.inject({
 			method: "POST",
 			url: "/workspaces",
 			headers: csrfHeaders(jar, PUBLIC_URL),
 		})
 	).json().id;
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({
 			state: running ? "running" : "stopped",
@@ -59,7 +46,7 @@ async function workspaceOf(jar: CookieJar, running = true): Promise<string> {
 }
 
 async function projectIn(workspaceId: string): Promise<string> {
-	const row = await testDb.db
+	const row = await world.db
 		.insertInto("projects")
 		.values({
 			workspace_id: workspaceId,
@@ -78,7 +65,7 @@ function base(ws: string, pid: string) {
 }
 
 function history(jar: CookieJar, ws: string, pid: string, checkId = "tests") {
-	return app.inject({
+	return world.app.inject({
 		method: "GET",
 		url: `${base(ws, pid)}/${checkId}/history`,
 		headers: { cookie: jar.cookieHeader() },
@@ -86,7 +73,7 @@ function history(jar: CookieJar, ws: string, pid: string, checkId = "tests") {
 }
 
 function run(jar: CookieJar, ws: string, pid: string, checkId = "tests") {
-	return app.inject({
+	return world.app.inject({
 		method: "POST",
 		url: `${base(ws, pid)}/${checkId}/runs`,
 		headers: csrfHeaders(jar, PUBLIC_URL),
@@ -94,26 +81,14 @@ function run(jar: CookieJar, ws: string, pid: string, checkId = "tests") {
 }
 
 async function storedFor(pid: string) {
-	return testDb.db
+	return world.db
 		.selectFrom("check_runs")
 		.selectAll()
 		.where("project_id", "=", pid)
 		.execute();
 }
 
-beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
-	agent = await startFakeAgent(AGENT_TOKEN);
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await testDb.close();
-	await mock.close();
-	await agent.close();
-});
+const world = useApiWorld({ agent: AGENT_TOKEN });
 
 // The fake agent outlives each test, so every test gets a project of its own.
 let slug = "";
@@ -122,80 +97,71 @@ let aliceWs: string;
 let aliceProject: string;
 
 beforeEach(async () => {
-	if (skip) return;
-	await testDb.truncate();
-	agent.projects.clear();
-	agent.files.clear();
-	app = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
-	await app.listen({ port: 0, host: "127.0.0.1" });
+	world.agent.projects.clear();
+	world.agent.files.clear();
+	await world.app.listen({ port: 0, host: "127.0.0.1" });
 	alice = new CookieJar();
 	bob = new CookieJar();
-	await loginAs(app, "alice", alice);
-	await loginAs(app, "bob", bob);
+	await loginAs(world.app, "alice", alice);
+	await loginAs(world.app, "bob", bob);
 	slugCounter += 1;
 	slug = `essay${slugCounter}`;
 	aliceWs = await workspaceOf(alice);
 	aliceProject = await projectIn(aliceWs);
-	agent.projects.set(slug, { isGitRepo: false });
-	agent.files.set(`${slug}/${CHECKS_FILE_PATH}`, {
+	world.agent.projects.set(slug, { isGitRepo: false });
+	world.agent.files.set(`${slug}/${CHECKS_FILE_PATH}`, {
 		type: "file",
 		content: Buffer.from(JSON.stringify(CHECKS), "utf8"),
 	});
-	return async () => {
-		await app.close();
-	};
 });
 
-test.skipIf(skip)(
-	"each finished run is kept with its result, timing and output",
-	async () => {
-		await run(alice, aliceWs, aliceProject);
-		await run(alice, aliceWs, aliceProject);
-		await run(alice, aliceWs, aliceProject, "lint");
+dbTest("each finished run is kept with its result, timing and output", async () => {
+	await run(alice, aliceWs, aliceProject);
+	await run(alice, aliceWs, aliceProject);
+	await run(alice, aliceWs, aliceProject, "lint");
 
-		const response = await history(alice, aliceWs, aliceProject);
-		expect(response.statusCode).toBe(200);
-		const runs = response.json().runs;
-		expect(runs).toHaveLength(2);
-		expect(runs[0]).toMatchObject({ checkId: "tests", state: "passed", exitCode: 0 });
-		expect(runs[0].durationMs).toBeGreaterThanOrEqual(0);
-		// Newest first.
-		expect(Date.parse(runs[0].startedAt)).toBeGreaterThanOrEqual(
-			Date.parse(runs[1].startedAt),
-		);
+	const response = await history(alice, aliceWs, aliceProject);
+	expect(response.statusCode).toBe(200);
+	const runs = response.json().runs;
+	expect(runs).toHaveLength(2);
+	expect(runs[0]).toMatchObject({ checkId: "tests", state: "passed", exitCode: 0 });
+	expect(runs[0].durationMs).toBeGreaterThanOrEqual(0);
+	// Newest first.
+	expect(Date.parse(runs[0].startedAt)).toBeGreaterThanOrEqual(
+		Date.parse(runs[1].startedAt),
+	);
 
-		const lint = (await history(alice, aliceWs, aliceProject, "lint")).json().runs;
-		expect(lint).toMatchObject([{ state: "failed", exitCode: 1 }]);
+	const lint = (await history(alice, aliceWs, aliceProject, "lint")).json().runs;
+	expect(lint).toMatchObject([{ state: "failed", exitCode: 1 }]);
 
-		const output = await app.inject({
-			method: "GET",
-			url: `${base(aliceWs, aliceProject)}/lint/history/${lint[0].id}/output`,
-			headers: { cookie: alice.cookieHeader() },
-		});
-		expect(output.statusCode).toBe(200);
-		expect(Buffer.from(output.json().output, "base64").toString()).toContain(
-			"1 test failed",
-		);
-	},
-);
+	const output = await world.app.inject({
+		method: "GET",
+		url: `${base(aliceWs, aliceProject)}/lint/history/${lint[0].id}/output`,
+		headers: { cookie: alice.cookieHeader() },
+	});
+	expect(output.statusCode).toBe(200);
+	expect(Buffer.from(output.json().output, "base64").toString()).toContain(
+		"1 test failed",
+	);
+});
 
-test.skipIf(skip)("reading twice stores each run once", async () => {
+dbTest("reading twice stores each run once", async () => {
 	await run(alice, aliceWs, aliceProject);
 	await history(alice, aliceWs, aliceProject);
 	await history(alice, aliceWs, aliceProject);
 	expect(await storedFor(aliceProject)).toHaveLength(1);
 });
 
-test.skipIf(skip)("history survives a stopped workspace", async () => {
+dbTest("history survives a stopped workspace", async () => {
 	await run(alice, aliceWs, aliceProject);
 	await history(alice, aliceWs, aliceProject);
-	await testDb.db.updateTable("workspaces").set({ state: "stopped" }).execute();
+	await world.db.updateTable("workspaces").set({ state: "stopped" }).execute();
 	const response = await history(alice, aliceWs, aliceProject);
 	expect(response.statusCode).toBe(200);
 	expect(response.json().runs).toHaveLength(1);
 });
 
-test.skipIf(skip)(
+dbTest(
 	"a workspace's runs are kept only under its own project, never another's",
 	async () => {
 		const bobWs = await workspaceOf(bob);
@@ -211,14 +177,14 @@ test.skipIf(skip)(
 		expect((await history(bob, bobWs, aliceProject)).statusCode).toBe(404);
 		expect(await storedFor(aliceProject)).toHaveLength(0);
 		const stored = (await storedFor(bobProject))[0];
-		const output = await app.inject({
+		const output = await world.app.inject({
 			method: "GET",
 			url: `${base(aliceWs, aliceProject)}/tests/history/${stored?.id}/output`,
 			headers: { cookie: bob.cookieHeader() },
 		});
 		expect(output.statusCode).toBe(404);
 		// Nor can Alice read Bob's run through her own project.
-		const crossed = await app.inject({
+		const crossed = await world.app.inject({
 			method: "GET",
 			url: `${base(aliceWs, aliceProject)}/tests/history/${stored?.id}/output`,
 			headers: { cookie: alice.cookieHeader() },
@@ -227,21 +193,18 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
-	"a signed-out caller gets a 401 and a bad check id a 400",
-	async () => {
-		const out = await app.inject({
-			method: "GET",
-			url: `${base(aliceWs, aliceProject)}/tests/history`,
-		});
-		expect(out.statusCode).toBe(401);
-		expect((await history(alice, aliceWs, aliceProject, "Not_An_Id")).statusCode).toBe(
-			400,
-		);
-	},
-);
+dbTest("a signed-out caller gets a 401 and a bad check id a 400", async () => {
+	const out = await world.app.inject({
+		method: "GET",
+		url: `${base(aliceWs, aliceProject)}/tests/history`,
+	});
+	expect(out.statusCode).toBe(401);
+	expect((await history(alice, aliceWs, aliceProject, "Not_An_Id")).statusCode).toBe(
+		400,
+	);
+});
 
-test.skipIf(skip)("only the newest runs of each check are kept", async () => {
+dbTest("only the newest runs of each check are kept", async () => {
 	const values = Array.from({ length: CHECK_HISTORY_PER_CHECK + 5 }, (_, i) => ({
 		project_id: aliceProject,
 		check_id: "tests",
@@ -251,12 +214,12 @@ test.skipIf(skip)("only the newest runs of each check are kept", async () => {
 		ended_at: new Date(Date.UTC(2026, 10, 1, 0, i, 5)).toISOString(),
 		exit_code: 0,
 	}));
-	await testDb.db.insertInto("check_runs").values(values).execute();
-	await testDb.db
+	await world.db.insertInto("check_runs").values(values).execute();
+	await world.db
 		.insertInto("check_runs")
 		.values({ ...values[0], check_id: "lint" } as (typeof values)[number])
 		.execute();
-	await pruneCheckRuns(testDb.db, aliceProject, ["tests"]);
+	await pruneCheckRuns(world.db, aliceProject, ["tests"]);
 	const kept = await storedFor(aliceProject);
 	const tests = kept
 		.filter((row) => row.check_id === "tests")
@@ -274,12 +237,12 @@ test.skipIf(skip)("only the newest runs of each check are kept", async () => {
 	expect(await storedFor(aliceProject)).toHaveLength(CHECK_HISTORY_PER_CHECK + 1);
 });
 
-test.skipIf(skip)(
+dbTest(
 	"an agent that cannot answer still leaves the stored runs readable",
 	async () => {
 		await run(alice, aliceWs, aliceProject);
 		await history(alice, aliceWs, aliceProject);
-		await testDb.db
+		await world.db
 			.updateTable("workspaces")
 			.set({ agent_token: "wrong-token" })
 			.where("id", "=", aliceWs)
@@ -290,7 +253,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"a hostile agent's made-up check ids cannot grow a project past its cap (SPEC.md §24.1, §25)",
 	async () => {
 		const values = Array.from({ length: 100 }, (_, check) =>
@@ -305,11 +268,11 @@ test.skipIf(skip)(
 			})),
 		);
 		for (let sync = 0; sync < 10; sync += 1) {
-			await testDb.db
+			await world.db
 				.insertInto("check_runs")
 				.values(values.map((runs) => runs[sync] as (typeof runs)[number]))
 				.execute();
-			await pruneProjectRuns(testDb.db, aliceProject);
+			await pruneProjectRuns(world.db, aliceProject);
 			expect((await storedFor(aliceProject)).length).toBeLessThanOrEqual(
 				MAX_STORED_RUNS_PER_PROJECT,
 			);
@@ -329,12 +292,14 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("a sync asks the agent only for the check's new runs", async () => {
+dbTest("a sync asks the agent only for the check's new runs", async () => {
 	await run(alice, aliceWs, aliceProject);
 	await run(alice, aliceWs, aliceProject, "lint");
 	await history(alice, aliceWs, aliceProject);
 	const reads = () =>
-		agent.requests.filter((r) => r.url.startsWith(`/projects/${slug}/checks/finished`));
+		world.agent.requests.filter((r) =>
+			r.url.startsWith(`/projects/${slug}/checks/finished`),
+		);
 	expect(reads().at(-1)?.url).toBe(`/projects/${slug}/checks/finished?checkId=tests`);
 	const stored = await storedFor(aliceProject);
 	expect(stored.map((row) => row.check_id)).toEqual(["tests"]);
@@ -347,7 +312,7 @@ test.skipIf(skip)("a sync asks the agent only for the check's new runs", async (
 	// What the agent sends for that query is the new run, and the boundary one
 	// at most; the lint run never travels.
 	const sent = await fetch(
-		`http://127.0.0.1:${agent.port}${url.pathname}${url.search}`,
+		`http://127.0.0.1:${world.agent.port}${url.pathname}${url.search}`,
 		{
 			headers: { authorization: `Bearer ${AGENT_TOKEN}` },
 		},
@@ -361,8 +326,8 @@ test.skipIf(skip)("a sync asks the agent only for the check's new runs", async (
 	expect(await storedFor(aliceProject)).toHaveLength(2);
 });
 
-test.skipIf(skip)("an older agent that ignores the query still works", async () => {
-	agent.ignoreFinishedQuery = true;
+dbTest("an older agent that ignores the query still works", async () => {
+	world.agent.ignoreFinishedQuery = true;
 	try {
 		await run(alice, aliceWs, aliceProject);
 		await run(alice, aliceWs, aliceProject, "lint");
@@ -373,6 +338,6 @@ test.skipIf(skip)("an older agent that ignores the query still works", async () 
 		// Both checks arrived on the first read, and rereads stored nothing twice.
 		expect(await storedFor(aliceProject)).toHaveLength(2);
 	} finally {
-		agent.ignoreFinishedQuery = false;
+		world.agent.ignoreFinishedQuery = false;
 	}
 });

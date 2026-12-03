@@ -32,24 +32,15 @@ import {
 	type SiteJobStatusFile,
 	type SiteView,
 } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import { silentLogger } from "@portikus/observability";
 import type { FastifyInstance } from "fastify";
-import {
-	afterAll,
-	afterEach,
-	beforeAll,
-	beforeEach,
-	describe,
-	expect,
-	test,
-} from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "vitest";
 import { toAuthOptions } from "../auth-options.js";
 import type { PreflightNet } from "../certificate/preflight.js";
 import { buildServer } from "../server.js";
 import { PUBLIC_URL, testConfig } from "../testing/test-support.js";
 
-const skip = !hasTestDb();
 let testDb: TestDb;
 let mock: MockOidcProvider;
 let dir = "";
@@ -78,19 +69,16 @@ const NEW = { host: "code.example.edu", port: 443 };
 const THIS_SERVER = "192.0.2.10";
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	dir = await mkdtemp(join(tmpdir(), "admin-address-"));
 	jobsDir = join(dir, "site-jobs");
@@ -216,7 +204,7 @@ async function writeUploadedCertificate(names: string[]): Promise<void> {
 	await writeFile(join(statusDir, "status.json"), JSON.stringify(status));
 }
 
-describe.skipIf(skip)("admin address routes", () => {
+dbDescribe("admin address routes", () => {
 	test("are 404 without SITE_JOBS_DIR", async () => {
 		const app = server({ SITE_JOBS_DIR: undefined });
 		const call = await as(app, "carol");

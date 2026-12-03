@@ -7,9 +7,10 @@
  * loopback left out. Nothing here is logged: the short command is a name,
  * not a command line (STACK.md §15).
  */
-import { readdir, readFile, statfs } from "node:fs/promises";
+import { readdir, statfs } from "node:fs/promises";
 import { join } from "node:path";
 import type { UsageProcess, WorkspaceUsage } from "@portikus/contracts";
+import { readText } from "./fs-helpers.js";
 import {
 	isProtected,
 	ownedByStudent,
@@ -485,14 +486,6 @@ export class UsageSampler {
 	private async network(): Promise<{ receive: number; transmit: number } | null> {
 		const text = await readText(join(this.procRoot, "net", "dev"));
 		return text === null ? null : parseNetDev(text);
-	}
-}
-
-async function readText(path: string): Promise<string | null> {
-	try {
-		return await readFile(path, "utf8");
-	} catch {
-		return null;
 	}
 }
 

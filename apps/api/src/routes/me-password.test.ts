@@ -24,14 +24,14 @@ import {
 } from "@portikus/auth/testing";
 import {
 	createTestDb,
-	hasTestDb,
+	dbDescribe,
 	insertTestLtiUser,
 	type TestDb,
 } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import bcrypt from "bcryptjs";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { issueAccountEmailToken } from "../account-email/tokens.js";
 import { toAuthOptions } from "../auth-options.js";
 import { buildServer } from "../server.js";
@@ -44,7 +44,6 @@ import { buildTestServer, PUBLIC_URL, testConfig } from "../testing/test-support
  * real bcrypt comparison.
  */
 
-const skip = !hasTestDb();
 const CURRENT = "the-current-password";
 const NEW = "a-brand-new-long-password";
 
@@ -58,7 +57,6 @@ let app: FastifyInstance;
 let lines: Record<string, unknown>[];
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
 	dir = mkdtempSync(join(tmpdir(), "me-password-test-"));
@@ -73,7 +71,6 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-	if (skip) return;
 	dex.close();
 	await fake.close();
 	rmSync(dir, { recursive: true, force: true });
@@ -82,7 +79,6 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	fake.passwords.clear();
 	const collected = collectingLogger("debug");
@@ -212,7 +208,7 @@ async function revoked(previewId: string): Promise<boolean> {
 	return !row || row.revoked_at !== null;
 }
 
-describe.skipIf(skip)("POST /me/password", () => {
+dbDescribe("POST /me/password", () => {
 	test("changes the Dex hash, clears the flag, and ends only the other sessions", async () => {
 		const jar = new CookieJar();
 		const id = await localAccount("alice", jar);
@@ -578,7 +574,7 @@ describe.skipIf(skip)("POST /me/password", () => {
 	});
 });
 
-describe.skipIf(skip)("the must-change-password gate", () => {
+dbDescribe("the must-change-password gate", () => {
 	async function flagged(): Promise<{ jar: CookieJar; id: string }> {
 		const jar = new CookieJar();
 		const id = await localAccount("carol", jar);
@@ -675,7 +671,7 @@ describe.skipIf(skip)("the must-change-password gate", () => {
 	});
 });
 
-describe.skipIf(skip)("the setup code is gone", () => {
+dbDescribe("the setup code is gone", () => {
 	test("/setup, /setup/state, /setup/claim and /setup/first-account answer 404", async () => {
 		const jar = new CookieJar();
 		await loginAs(app, "alice", jar);

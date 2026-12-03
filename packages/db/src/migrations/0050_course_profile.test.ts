@@ -1,13 +1,9 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { createTestDb, hasTestDb, type TestDb } from "../testing.js";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { createTestDb, dbDescribe, type TestDb } from "../testing.js";
 
 /** A course starts agentic and only the two profiles are stored (SPEC.md section 8.7). */
 
-if (!hasTestDb()) {
-	console.log("TEST_DATABASE_URL is not set — skipping migration 0050 tests.");
-}
-
-describe.skipIf(!hasTestDb())("migration 0050_course_profile", () => {
+dbDescribe("migration 0050_course_profile", () => {
 	let t: TestDb;
 
 	beforeAll(async () => {

@@ -5,9 +5,9 @@ import {
 	type MockOidcProvider,
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, vi } from "vitest";
 import WebSocketClient from "ws";
 import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
@@ -20,7 +20,6 @@ import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 
 vi.setConfig({ testTimeout: 20_000, hookTimeout: 20_000 });
 
-const skip = !hasTestDb();
 const AGENT_TOKEN = "limits-agent-token";
 const MIB = 1024 * 1024;
 
@@ -37,7 +36,6 @@ let terminalId: string;
 let routes: { method: string; url: string }[];
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({
 		redirectUris: [`${PUBLIC_URL}/auth/callback`],
@@ -46,14 +44,12 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 	await agent.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	app = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
 	routes = [];
@@ -146,7 +142,7 @@ const SOCKETS = [
 ];
 
 for (const pattern of SOCKETS) {
-	test.skipIf(skip)(`a frame over 1 MiB closes ${pattern} with 1009`, async () => {
+	dbTest(`a frame over 1 MiB closes ${pattern} with 1009`, async () => {
 		const socket = await open(fill(pattern));
 		socket.ws.send("x".repeat(MIB + 1));
 		expect(await socket.closed).toBe(1009);
@@ -174,41 +170,35 @@ async function sendOversized(route: { method: string; url: string }) {
 	});
 }
 
-test.skipIf(skip)(
-	"a JSON body over 1 MiB is refused on every route that takes one",
-	async () => {
-		const withBody = jsonBodyRoutes();
-		expect(withBody.length).toBeGreaterThan(10);
-		const accepted: string[] = [];
-		const agentRequestsBefore = agent.requests.length;
-		for (const route of withBody) {
-			const response = await sendOversized(route);
-			if (response.statusCode < 400) accepted.push(`${route.method} ${route.url}`);
-		}
-		expect(accepted).toEqual([]);
-		// A refused body never reaches the workspace agent. The listening
-		// registry's own socket to the agent is not a relayed request.
-		const relayed = agent.requests
-			.slice(agentRequestsBefore)
-			.filter((request) => request.url !== "/listening/events");
-		expect(relayed).toEqual([]);
-		expect((await app.inject({ method: "GET", url: "/health" })).statusCode).toBe(200);
-	},
-);
+dbTest("a JSON body over 1 MiB is refused on every route that takes one", async () => {
+	const withBody = jsonBodyRoutes();
+	expect(withBody.length).toBeGreaterThan(10);
+	const accepted: string[] = [];
+	const agentRequestsBefore = agent.requests.length;
+	for (const route of withBody) {
+		const response = await sendOversized(route);
+		if (response.statusCode < 400) accepted.push(`${route.method} ${route.url}`);
+	}
+	expect(accepted).toEqual([]);
+	// A refused body never reaches the workspace agent. The listening
+	// registry's own socket to the agent is not a relayed request.
+	const relayed = agent.requests
+		.slice(agentRequestsBefore)
+		.filter((request) => request.url !== "/listening/events");
+	expect(relayed).toEqual([]);
+	expect((await app.inject({ method: "GET", url: "/health" })).statusCode).toBe(200);
+});
 
-test.skipIf(skip)(
-	"an oversized JSON body is answered 413, not 500 (SPEC.md §27)",
-	async () => {
-		const wrong: string[] = [];
-		for (const route of jsonBodyRoutes()) {
-			const response = await sendOversized(route);
-			if (response.statusCode !== 413) wrong.push(`${route.method} ${route.url}`);
-		}
-		expect(wrong).toEqual([]);
-	},
-);
+dbTest("an oversized JSON body is answered 413, not 500 (SPEC.md §27)", async () => {
+	const wrong: string[] = [];
+	for (const route of jsonBodyRoutes()) {
+		const response = await sendOversized(route);
+		if (response.statusCode !== 413) wrong.push(`${route.method} ${route.url}`);
+	}
+	expect(wrong).toEqual([]);
+});
 
-test.skipIf(skip)(
+dbTest(
 	"other body errors keep their 4xx status and error shape (SPEC.md §27)",
 	async () => {
 		const route = jsonBodyRoutes()[0];
@@ -230,7 +220,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"repeated sign-in attempts from one address are rate limited (SPEC.md §24)",
 	async () => {
 		const statuses = new Set<number>();
