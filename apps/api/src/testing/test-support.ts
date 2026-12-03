@@ -110,8 +110,8 @@ const UNUSED_ISSUER = "http://127.0.0.1:1/unused";
 export interface ApiWorldOptions {
 	/** Start a fake workspace agent with this token and point AGENT_PORT at it. */
 	agent?: string;
-	/** Overrides for the API config; a function sees the world, for the agent's port. */
-	config?: Partial<ApiConfig> | ((world: ApiWorld) => Partial<ApiConfig>);
+	/** Overrides for the API config; a function runs before each test's server is built, for values known only by then. */
+	config?: Partial<ApiConfig> | (() => Partial<ApiConfig>);
 	/** The mock provider's people, when a test signs in more than alice, bob and carol. */
 	users?: Record<string, MockUser>;
 	/** `false` when tests sign in by session cookie and need no provider. */
@@ -186,7 +186,7 @@ export function useApiWorld(options: ApiWorldOptions = {}): ApiWorld {
 		if (!testDb) return;
 		await testDb.truncate();
 		const config =
-			typeof options.config === "function" ? options.config(world) : options.config;
+			typeof options.config === "function" ? options.config() : options.config;
 		const server = buildTestServer(testDb.db, mock?.issuer ?? UNUSED_ISSUER, {
 			...(agent ? { AGENT_PORT: agent.port } : {}),
 			...config,

@@ -39,17 +39,12 @@ export function useCreateApiKey() {
 	);
 }
 
-/** Answer a passkey challenge made for the key actions (SPEC.md section 24.13). */
-function passkeyProof() {
-	return passkeyAssertion("/me/api-keys/passkey/start");
-}
-
-/** Create after proving one of the account's passkeys. */
+/** Create after proving one of the account's passkeys (SPEC.md section 24.13). */
 export function useCreateApiKeyWithPasskey() {
 	return useKeyMutation(async (fields: NewApiKey) =>
 		sendJson(CreatedApiKey, "/me/api-keys", {
 			...fields,
-			credential: await passkeyProof(),
+			credential: await passkeyAssertion("/me/api-keys/passkey/start"),
 		}),
 	);
 }
@@ -70,7 +65,8 @@ export function useRotateApiKey() {
 	return useKeyMutation(
 		async ({ id, code, passkey }: { id: string; code?: string; passkey?: boolean }) => {
 			let proof = {};
-			if (passkey) proof = { credential: await passkeyProof() };
+			if (passkey)
+				proof = { credential: await passkeyAssertion("/me/api-keys/passkey/start") };
 			else if (code !== undefined) proof = { code };
 			return sendJson(CreatedApiKey, `/me/api-keys/${id}/rotate`, proof);
 		},

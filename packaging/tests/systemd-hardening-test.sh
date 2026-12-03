@@ -256,6 +256,22 @@ while read -r unit; do
 	grep -q '✓ RestrictNamespaces=' <<<"$shown" || fail "$unit does not take the shared drop-in"
 done <<<"$services"
 
+# An opt-out really drops the shared baseline: each one ships its replacing drop-in, and a unit
+# the package ships scores as not restricting namespaces. The root shell, which runs sudo, also
+# scores as allowing new privileges. The storage units are written by Ansible, so only their
+# drop-in ships and there is nothing to score.
+while read -r unit; do
+	[ -e "$root$unit_dir/$unit.d/hardening.conf" ] || { fail "$unit is on the opt-out list but ships no drop-in replacing the shared one"; continue; }
+	grep -qxF -- "$unit" <<<"$services" || continue
+	shown=$(systemd-analyze security --offline=true --root="$root" "$(instance "$unit")" 2>&1)
+	grep -q '✗ RestrictNamespaces=' <<<"$shown" || fail "$unit opts out but still restricts namespaces"
+	case "$unit" in
+	portikus-root-shell@.service)
+		grep -q '✗ NoNewPrivileges=' <<<"$shown" || fail "$unit opts out but still sets NoNewPrivileges"
+		;;
+	esac
+done <<<"$opt_outs"
+
 # The shared drop-in holds the baseline and nothing else.
 shared=$(grep -vE '^[[:space:]]*(#|$|\[Service\])' "$root$unit_dir/portikus-.service.d/hardening.conf" | sort)
 [ "$shared" = "$(sort <<<"$baseline")" ] ||

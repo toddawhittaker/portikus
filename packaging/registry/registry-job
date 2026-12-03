@@ -21,7 +21,6 @@ Standard library only; the configs are JSON, which the registry reads as YAML.
 """
 
 import datetime
-import fcntl
 import json
 import os
 import platform
@@ -537,7 +536,8 @@ class Helper:
             return None
 
     def run_pending(self, lock_path=LOCK_FILE):
-        with Lock(lock_path, wait=True):
+        lock_fd = rootjob.locked(lock_path, blocking=True)
+        try:
             jobs_fd = os.open(self.jobs_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
             results = []
             try:
@@ -546,6 +546,8 @@ class Helper:
                 os.close(jobs_fd)
             self.write_status()
             return 0 if all(results) else 1
+        finally:
+            os.close(lock_fd)
 
     def apply_request(self, jobs_fd, name):
         """Take one request and apply it. Returns False only when applying it failed."""
@@ -739,35 +741,17 @@ class Helper:
         return status
 
     def run_status(self, lock_path=LOCK_FILE):
-        with Lock(lock_path, wait=False) as lock:
-            if not lock.held:
-                return 0
+        lock_fd = rootjob.locked(lock_path, blocking=False)
+        if lock_fd is None:
+            return 0
+        try:
             size, used = self.usage()
             if size > 0 and used * 100 > size * AUTO_CLEAR_PERCENT:
                 self.clear("full")
             self.write_status()
             return 0
-
-
-class Lock:
-    def __init__(self, path, wait):
-        self.path = path
-        self.wait = wait
-        self.fd = None
-        self.held = False
-
-    def __enter__(self):
-        self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
-        try:
-            fcntl.flock(self.fd, fcntl.LOCK_EX | (0 if self.wait else fcntl.LOCK_NB))
-            self.held = True
-        except BlockingIOError:
-            pass
-        return self
-
-    def __exit__(self, *_exc):
-        os.close(self.fd)
-        return False
+        finally:
+            os.close(lock_fd)
 
 
 def main(argv):
