@@ -18,8 +18,7 @@ dbDescribe("migration 0065_model_output_price", () => {
 		await t?.close();
 	});
 	beforeEach(async () => {
-		await t.db.deleteFrom("model_prices").execute();
-		await t.db.deleteFrom("price_runs").execute();
+		await t.truncate();
 	});
 
 	const figures = {

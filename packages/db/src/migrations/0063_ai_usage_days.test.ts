@@ -16,8 +16,6 @@ dbDescribe("migration 0063_ai_usage_days", () => {
 		await t?.close();
 	});
 	beforeEach(async () => {
-		// Cleared first: deleting users would otherwise turn leftover rows into duplicate null-person rows.
-		await t.db.deleteFrom("ai_usage_days").execute();
 		await t.truncate();
 	});
 

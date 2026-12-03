@@ -18,7 +18,6 @@ dbDescribe("migration 0066_alert_triage", () => {
 		await t?.close();
 	});
 	beforeEach(async () => {
-		await t.db.deleteFrom("ai_usage_days").execute();
 		await t.truncate();
 	});
 
