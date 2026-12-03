@@ -5,32 +5,20 @@
  * (SPEC.md §5.2, §24.1, §24.6).
  */
 import type { AddressInfo } from "node:net";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import {
 	CHECKS_FILE_PATH,
 	CloseCode,
 	MAX_CHECK_SOCKETS_PER_USER,
 } from "@portikus/contracts";
-import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
-import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect } from "vitest";
+import { dbTest } from "@portikus/db/testing";
+import { beforeEach, expect } from "vitest";
 import WebSocketClient from "ws";
-import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 import { checkSockets } from "./checks.js";
 
 const AGENT_TOKEN = "fake-agent-token";
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let agent: FakeAgent;
-let app: FastifyInstance;
 let alice: CookieJar;
 let bob: CookieJar;
 let workspaceId: string;
@@ -47,13 +35,13 @@ const CHECKS = {
 
 async function makeWorkspace(jar: CookieJar, running: boolean): Promise<string> {
 	const id = (
-		await app.inject({
+		await world.app.inject({
 			method: "POST",
 			url: "/workspaces",
 			headers: csrfHeaders(jar, PUBLIC_URL),
 		})
 	).json().id;
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({
 			state: running ? "running" : "stopped",
@@ -67,7 +55,7 @@ async function makeWorkspace(jar: CookieJar, running: boolean): Promise<string> 
 }
 
 async function makeProject(id: string, name: string): Promise<string> {
-	const row = await testDb.db
+	const row = await world.db
 		.insertInto("projects")
 		.values({
 			workspace_id: id,
@@ -86,7 +74,7 @@ function url(id: string, pid: string, rest: string): string {
 }
 
 function get(jar: CookieJar, id: string, pid: string, rest = "") {
-	return app.inject({
+	return world.app.inject({
 		method: "GET",
 		url: url(id, pid, rest),
 		headers: { cookie: jar.cookieHeader() },
@@ -94,7 +82,7 @@ function get(jar: CookieJar, id: string, pid: string, rest = "") {
 }
 
 function post(jar: CookieJar, id: string, pid: string, rest: string) {
-	return app.inject({
+	return world.app.inject({
 		method: "POST",
 		url: url(id, pid, rest),
 		headers: csrfHeaders(jar, PUBLIC_URL),
@@ -102,48 +90,31 @@ function post(jar: CookieJar, id: string, pid: string, rest: string) {
 }
 
 function remove(jar: CookieJar, id: string, pid: string, rest: string) {
-	return app.inject({
+	return world.app.inject({
 		method: "DELETE",
 		url: url(id, pid, rest),
 		headers: csrfHeaders(jar, PUBLIC_URL),
 	});
 }
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		redirectUris: [`${PUBLIC_URL}/auth/callback`],
-	});
-	agent = await startFakeAgent(AGENT_TOKEN);
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-	await agent.close();
-});
+const world = useApiWorld({ agent: AGENT_TOKEN });
 
 beforeEach(async () => {
-	await testDb.truncate();
-	agent.projects.clear();
-	agent.files.clear();
-	app = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
-	await app.listen({ port: 0, host: "127.0.0.1" });
+	world.agent.projects.clear();
+	world.agent.files.clear();
+	await world.app.listen({ port: 0, host: "127.0.0.1" });
 	alice = new CookieJar();
 	bob = new CookieJar();
-	await loginAs(app, "alice", alice);
-	await loginAs(app, "bob", bob);
+	await loginAs(world.app, "alice", alice);
+	await loginAs(world.app, "bob", bob);
 	workspaceId = await makeWorkspace(alice, true);
 	slug = "essay";
 	projectId = await makeProject(workspaceId, slug);
-	agent.projects.set(slug, { isGitRepo: false });
-	agent.files.set(`${slug}/${CHECKS_FILE_PATH}`, {
+	world.agent.projects.set(slug, { isGitRepo: false });
+	world.agent.files.set(`${slug}/${CHECKS_FILE_PATH}`, {
 		type: "file",
 		content: Buffer.from(JSON.stringify(CHECKS), "utf8"),
 	});
-	return async () => {
-		await app.close();
-	};
 });
 
 dbTest("the owner sees the project's checks", async () => {
@@ -154,7 +125,7 @@ dbTest("the owner sees the project's checks", async () => {
 });
 
 dbTest("a project with no checks file still answers", async () => {
-	agent.files.clear();
+	world.agent.files.clear();
 	const response = await get(alice, workspaceId, projectId);
 	expect(response.statusCode).toBe(200);
 	expect(response.json()).toEqual({ checks: [], error: null, runs: [] });
@@ -169,7 +140,7 @@ dbTest("someone who is not the owner gets a 404", async () => {
 });
 
 dbTest("a signed-out caller gets a 401", async () => {
-	const response = await app.inject({
+	const response = await world.app.inject({
 		method: "GET",
 		url: url(workspaceId, projectId, ""),
 	});
@@ -226,7 +197,7 @@ dbTest("a second run of a live check is a 409, and stopping it works", async () 
 
 dbTest("the output socket carries the run's output to its owner", async () => {
 	await post(alice, workspaceId, projectId, "/tests/runs");
-	const port = (app.server.address() as AddressInfo).port;
+	const port = (world.app.server.address() as AddressInfo).port;
 	const socket = new WebSocketClient(
 		`ws://127.0.0.1:${port}${url(workspaceId, projectId, "/tests/runs/current")}`,
 		{
@@ -250,7 +221,7 @@ dbTest("the output socket carries the run's output to its owner", async () => {
 
 dbTest("the output socket is refused to someone who is not the owner", async () => {
 	await post(alice, workspaceId, projectId, "/tests/runs");
-	const port = (app.server.address() as AddressInfo).port;
+	const port = (world.app.server.address() as AddressInfo).port;
 	const socket = new WebSocketClient(
 		`ws://127.0.0.1:${port}${url(workspaceId, projectId, "/tests/runs/current")}`,
 		{
@@ -268,7 +239,7 @@ dbTest("the output socket is refused to someone who is not the owner", async () 
 
 /** Open the output socket and resolve with its close code and reason. */
 function watchOutput(checkId: string): Promise<{ code: number; reason: string }> {
-	const port = (app.server.address() as AddressInfo).port;
+	const port = (world.app.server.address() as AddressInfo).port;
 	const socket = new WebSocketClient(
 		`ws://127.0.0.1:${port}${url(workspaceId, projectId, `/${checkId}/runs/current`)}`,
 		{ headers: { origin: new URL(PUBLIC_URL).origin, cookie: alice.cookieHeader() } },
@@ -279,7 +250,7 @@ function watchOutput(checkId: string): Promise<{ code: number; reason: string }>
 }
 
 async function ownerId(): Promise<string> {
-	const row = await testDb.db
+	const row = await world.db
 		.selectFrom("workspaces")
 		.select("owner_user_id")
 		.where("id", "=", workspaceId)
@@ -317,7 +288,7 @@ dbTest("a finished run gives its socket slot back", async () => {
 
 dbTest("a socket the agent refuses gives its slot back", async () => {
 	const userId = await ownerId();
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({ agent_address: "127.0.0.127", updated_at: new Date().toISOString() })
 		.where("id", "=", workspaceId)

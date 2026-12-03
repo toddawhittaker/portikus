@@ -1,15 +1,7 @@
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
-import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
-import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect } from "vitest";
-import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
+import { dbTest } from "@portikus/db/testing";
+import { beforeEach, expect } from "vitest";
+import { PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
 /**
  * A new chat starts with the picker values the owner last used in that
@@ -19,40 +11,24 @@ import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 
 const AGENT_TOKEN = "fake-agent-token";
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let agent: FakeAgent;
-let app: FastifyInstance;
 let alice: CookieJar;
 let workspaceId: string;
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
-	agent = await startFakeAgent(AGENT_TOKEN);
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-	await agent.close();
-});
+const world = useApiWorld({ agent: AGENT_TOKEN });
 
 beforeEach(async () => {
-	await testDb.truncate();
-	agent.projects.clear();
-	app = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
-	await app.listen({ port: 0, host: "127.0.0.1" });
+	world.agent.projects.clear();
+	await world.app.listen({ port: 0, host: "127.0.0.1" });
 	alice = new CookieJar();
-	await loginAs(app, "alice", alice);
+	await loginAs(world.app, "alice", alice);
 	workspaceId = (
-		await app.inject({
+		await world.app.inject({
 			method: "POST",
 			url: "/workspaces",
 			headers: csrfHeaders(alice, PUBLIC_URL),
 		})
 	).json().id;
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({
 			state: "running",
@@ -62,13 +38,10 @@ beforeEach(async () => {
 		})
 		.where("id", "=", workspaceId)
 		.execute();
-	return async () => {
-		await app.close();
-	};
 });
 
 async function newProject(name: string): Promise<string> {
-	const created = await app.inject({
+	const created = await world.app.inject({
 		method: "POST",
 		url: `/workspaces/${workspaceId}/projects`,
 		headers: csrfHeaders(alice, PUBLIC_URL),
@@ -82,7 +55,7 @@ function url(projectId: string): string {
 }
 
 function read(jar: CookieJar, projectId: string) {
-	return app.inject({
+	return world.app.inject({
 		method: "GET",
 		url: url(projectId),
 		headers: { cookie: jar.cookieHeader() },
@@ -90,7 +63,7 @@ function read(jar: CookieJar, projectId: string) {
 }
 
 function save(jar: CookieJar, projectId: string, payload: unknown) {
-	return app.inject({
+	return world.app.inject({
 		method: "PUT",
 		url: url(projectId),
 		headers: csrfHeaders(jar, PUBLIC_URL),
@@ -131,7 +104,7 @@ dbTest("a last-used Bypass comes back as Auto", async () => {
 		mode: "auto",
 		readAloud: false,
 	});
-	const row = await testDb.db
+	const row = await world.db
 		.selectFrom("projects")
 		.select("chat_settings")
 		.where("id", "=", one)
@@ -148,7 +121,7 @@ dbTest(
 	"a stored value that cannot be read comes back as the value a new chat starts with",
 	async () => {
 		const one = await newProject("one");
-		await testDb.db
+		await world.db
 			.updateTable("projects")
 			.set({
 				chat_settings: JSON.stringify({
@@ -183,7 +156,7 @@ dbTest("anything but the three values is refused", async () => {
 dbTest("another student gets 404 and changes nothing", async () => {
 	const one = await newProject("one");
 	const bob = new CookieJar();
-	await loginAs(app, "bob", bob);
+	await loginAs(world.app, "bob", bob);
 	expect((await read(bob, one)).statusCode).toBe(404);
 	expect(
 		(await save(bob, one, { model: "opus", effort: "low", mode: "auto" })).statusCode,
@@ -335,7 +308,7 @@ dbTest("a Codex save keeps read aloud, and read aloud keeps both agents", async 
 dbTest("a last-used Codex Full access comes back as Auto", async () => {
 	const one = await newProject("one");
 	await save(alice, one, codexSave({ ...CODEX_ON_REQUEST, mode: "fullAccess" }));
-	const row = await testDb.db
+	const row = await world.db
 		.selectFrom("projects")
 		.select("chat_settings")
 		.where("id", "=", one)
@@ -346,7 +319,7 @@ dbTest("a last-used Codex Full access comes back as Auto", async () => {
 	expect((await read(alice, one)).json().codex.mode).toBe("onRequest");
 
 	// A row written some other way is reset on the way out as well.
-	await testDb.db
+	await world.db
 		.updateTable("projects")
 		.set({
 			chat_settings: JSON.stringify({
@@ -377,7 +350,7 @@ dbTest(
 	"a stored Codex object that cannot be read, or an unknown agent, reads as absent",
 	async () => {
 		const one = await newProject("one");
-		await testDb.db
+		await world.db
 			.updateTable("projects")
 			.set({
 				chat_settings: JSON.stringify({
@@ -413,7 +386,7 @@ dbTest("a Codex save needs its codex values, and only well-formed ones", async (
 dbTest("another student cannot change a project's Codex values", async () => {
 	const one = await newProject("one");
 	const bob = new CookieJar();
-	await loginAs(app, "bob", bob);
+	await loginAs(world.app, "bob", bob);
 	expect((await save(bob, one, codexSave(CODEX_ON_REQUEST))).statusCode).toBe(404);
 	expect((await read(alice, one)).statusCode).toBe(204);
 });

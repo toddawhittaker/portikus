@@ -1,47 +1,25 @@
-import {
-	CookieJar,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, loginAs } from "@portikus/auth/testing";
 import { ADMIN_PACKAGES_LIMIT } from "@portikus/contracts";
-import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
-import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect } from "vitest";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { dbTest } from "@portikus/db/testing";
+import { beforeEach, expect } from "vitest";
+import { useApiWorld } from "../testing/test-support.js";
 
 /** The package survey's admin table (SPEC.md §20.1, ADR 0042). */
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let app: FastifyInstance;
 let alice: CookieJar;
 let carol: CookieJar;
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-});
+const world = useApiWorld();
 
 beforeEach(async () => {
-	await testDb.truncate();
-	app = buildTestServer(testDb.db, mock.issuer);
 	alice = new CookieJar();
-	await loginAs(app, "alice", alice);
+	await loginAs(world.app, "alice", alice);
 	carol = new CookieJar();
-	await loginAs(app, "carol", carol);
-	return async () => {
-		await app.close();
-	};
+	await loginAs(world.app, "carol", carol);
 });
 
 function get(jar: CookieJar) {
-	return app.inject({
+	return world.app.inject({
 		method: "GET",
 		url: "/admin/packages",
 		headers: { cookie: jar.cookieHeader() },
@@ -49,14 +27,14 @@ function get(jar: CookieJar) {
 }
 
 async function seedDay(day: string, surveyed: number, counts: Record<string, number>) {
-	await testDb.db.insertInto("package_survey_days").values({ day, surveyed }).execute();
+	await world.db.insertInto("package_survey_days").values({ day, surveyed }).execute();
 	const rows = Object.entries(counts).map(([name, workspaces]) => ({
 		day,
 		package: name,
 		workspaces,
 	}));
 	if (rows.length > 0)
-		await testDb.db.insertInto("package_survey_counts").values(rows).execute();
+		await world.db.insertInto("package_survey_counts").values(rows).execute();
 }
 
 dbTest("students are refused", async () => {

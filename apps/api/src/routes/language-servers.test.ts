@@ -1,26 +1,20 @@
 import type { AddressInfo } from "node:net";
-import {
-	csrfHeaders,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { csrfHeaders } from "@portikus/auth/testing";
 import {
 	CloseCode,
 	LANGUAGE_SERVER_CLOSE_REASONS,
 	LANGUAGE_SERVER_MAX_FRAME_BYTES,
 	MAX_LANGUAGE_SERVER_SOCKETS,
 } from "@portikus/contracts";
-import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
-import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, vi } from "vitest";
+import { dbTest } from "@portikus/db/testing";
+import { beforeEach, expect, vi } from "vitest";
 import WebSocket from "ws";
-import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
 import {
 	buildMatrixWorld,
-	buildTestServer,
 	MATRIX_MOCK_USERS,
 	type MatrixWorld,
 	PUBLIC_URL,
+	useApiWorld,
 } from "../testing/test-support.js";
 
 /**
@@ -33,36 +27,17 @@ const AGENT_TOKEN = "language-server-agent-token";
 const ORIGIN = new URL(PUBLIC_URL).origin;
 const MIB = 1024 * 1024;
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let agent: FakeAgent;
-let app: FastifyInstance;
 let world: MatrixWorld;
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ users: MATRIX_MOCK_USERS });
-	agent = await startFakeAgent(AGENT_TOKEN);
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-	await agent.close();
-});
+const apiWorld = useApiWorld({ agent: AGENT_TOKEN, users: MATRIX_MOCK_USERS });
 
 beforeEach(async () => {
-	await testDb.truncate();
-	agent.languageServers.received.length = 0;
-	agent.languageServers.closes.length = 0;
-	agent.languageServers.routeMissing = false;
-	agent.requests.length = 0;
-	app = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
-	await app.listen({ port: 0, host: "127.0.0.1" });
-	world = await buildMatrixWorld(app, testDb.db, AGENT_TOKEN);
-	return async () => {
-		await app.close();
-	};
+	apiWorld.agent.languageServers.received.length = 0;
+	apiWorld.agent.languageServers.closes.length = 0;
+	apiWorld.agent.languageServers.routeMissing = false;
+	apiWorld.agent.requests.length = 0;
+	await apiWorld.app.listen({ port: 0, host: "127.0.0.1" });
+	world = await buildMatrixWorld(apiWorld.app, apiWorld.db, AGENT_TOKEN);
 });
 
 function path(server = "python", projectId = world.a.projectId): string {
@@ -84,7 +59,7 @@ function open(
 		cookie: world.a.jar.cookieHeader(),
 	},
 ): Promise<Socket> {
-	const { port } = app.server.address() as AddressInfo;
+	const { port } = apiWorld.app.server.address() as AddressInfo;
 	const ws = new WebSocket(`ws://127.0.0.1:${port}${target}`, { headers });
 	const frames: string[] = [];
 	const waiting: Array<(frame: string) => void> = [];
@@ -120,7 +95,7 @@ function open(
 }
 
 function languageServerCalls(): string[] {
-	return agent.requests
+	return apiWorld.agent.requests
 		.filter((one) => one.url.includes("/language-servers/"))
 		.map((one) => one.url);
 }
@@ -139,13 +114,13 @@ dbTest("frames reach the agent unread and its answers come back", async () => {
 	expect(reply.id).toBe(1);
 	expect(reply.result.serverInfo.name).toBe("fake-python");
 	// The agent heard the exact text, byte for byte.
-	expect(agent.languageServers.received).toEqual([INITIALIZE]);
+	expect(apiWorld.agent.languageServers.received).toEqual([INITIALIZE]);
 
 	// Text that is not JSON at all travels too: the API never parses a frame.
 	const odd = "not json {{";
 	socket.ws.send(odd);
-	await expect.poll(() => agent.languageServers.received.length).toBe(2);
-	expect(agent.languageServers.received[1]).toBe(odd);
+	await expect.poll(() => apiWorld.agent.languageServers.received.length).toBe(2);
+	expect(apiWorld.agent.languageServers.received[1]).toBe(odd);
 	expect(socket.ws.readyState).toBe(WebSocket.OPEN);
 	socket.ws.close();
 });
@@ -171,11 +146,13 @@ dbTest("an agent frame up to 4 MiB passes and a larger one ends the pipe", async
 
 	// Past the 1 MiB that other pipes allow, so this pipe's own cap is in force.
 	const big = "x".repeat(3 * MIB);
-	expect(agent.languageServers.push(big)).toBe(1);
+	expect(apiWorld.agent.languageServers.push(big)).toBe(1);
 	expect((await socket.next()).length).toBe(big.length);
 
 	expect(
-		agent.languageServers.push("y".repeat(LANGUAGE_SERVER_MAX_FRAME_BYTES + 1)),
+		apiWorld.agent.languageServers.push(
+			"y".repeat(LANGUAGE_SERVER_MAX_FRAME_BYTES + 1),
+		),
 	).toBe(1);
 	const closed = await socket.closed;
 	expect(closed).toEqual({
@@ -194,7 +171,7 @@ dbTest("a binary frame from the browser is refused", async () => {
 	const socket = await open(path("python"));
 	socket.ws.send(Buffer.from([1, 2, 3]));
 	expect((await socket.closed).code).toBe(1003);
-	expect(agent.languageServers.received).toEqual([]);
+	expect(apiWorld.agent.languageServers.received).toEqual([]);
 });
 
 dbTest("the fifth socket of a workspace is refused until one closes", async () => {
@@ -240,7 +217,7 @@ dbTest("the agent's close codes reach the browser with fixed reasons", async () 
 		const socket = await open(path("python"));
 		socket.ws.send(INITIALIZE);
 		await socket.next();
-		expect(agent.languageServers.closeAll(code, secret)).toBe(1);
+		expect(apiWorld.agent.languageServers.closeAll(code, secret)).toBe(1);
 		expect(await socket.closed).toEqual({ code, reason });
 	}
 });
@@ -263,7 +240,7 @@ dbTest("only the fixed crash reasons pass through verbatim", async () => {
 		const socket = await open(path("python"));
 		socket.ws.send(INITIALIZE);
 		await socket.next();
-		expect(agent.languageServers.closeAll(4414, sent)).toBe(1);
+		expect(apiWorld.agent.languageServers.closeAll(4414, sent)).toBe(1);
 		expect(await socket.closed).toEqual({ code: 4414, reason: heard });
 	}
 });
@@ -273,12 +250,12 @@ dbTest("the browser's close reason never reaches the agent", async () => {
 	socket.ws.send(INITIALIZE);
 	await socket.next();
 	socket.ws.close(4000, "secret-browser-bytes");
-	await expect.poll(() => agent.languageServers.closes.length).toBe(1);
-	expect(agent.languageServers.closes[0]?.reason).toBe("browser closed");
+	await expect.poll(() => apiWorld.agent.languageServers.closes.length).toBe(1);
+	expect(apiWorld.agent.languageServers.closes[0]?.reason).toBe("browser closed");
 });
 
 dbTest("an agent without the route is reported as unavailable (4415)", async () => {
-	agent.languageServers.routeMissing = true;
+	apiWorld.agent.languageServers.routeMissing = true;
 	const socket = await open(path("typescript"));
 	expect(await socket.closed).toEqual({
 		code: CloseCode.LANGUAGE_SERVER_UNAVAILABLE,
@@ -288,7 +265,7 @@ dbTest("an agent without the route is reported as unavailable (4415)", async () 
 
 dbTest("another agent failure is a plain agent-unavailable close", async () => {
 	// The agent refuses the token, which is a failure and not a missing route.
-	await testDb.db
+	await apiWorld.db
 		.updateTable("workspaces")
 		.set({ agent_token: "wrong-token" })
 		.where("id", "=", world.a.workspaceId)
@@ -301,7 +278,7 @@ dbTest("another agent failure is a plain agent-unavailable close", async () => {
 });
 
 const setLanguages = (code_help_languages: string[]) =>
-	testDb.db
+	apiWorld.db
 		.updateTable("settings")
 		.set({ code_help_languages })
 		.where("id", "=", 1)
@@ -320,7 +297,7 @@ dbTest(
 			});
 		}
 		expect(languageServerCalls()).toEqual([]);
-		expect(agent.languageServers.received).toEqual([]);
+		expect(apiWorld.agent.languageServers.received).toEqual([]);
 
 		// Turned back on, the next socket opens.
 		await setLanguages(["python", "typescript"]);
@@ -365,7 +342,7 @@ dbTest(
 
 /** The administrator turns code help off or on through the settings route. */
 async function putLanguages(codeHelpLanguages: string[]) {
-	const res = await app.inject({
+	const res = await apiWorld.app.inject({
 		method: "PUT",
 		url: "/admin/settings",
 		headers: csrfHeaders(world.admin, PUBLIC_URL),
@@ -393,7 +370,7 @@ dbTest(
 		expect(await python.closed).toEqual(expected);
 		expect(await ruff.closed).toEqual(expected);
 		// The agent side of each pipe ended too.
-		await expect.poll(() => agent.languageServers.closes.length).toBe(2);
+		await expect.poll(() => apiWorld.agent.languageServers.closes.length).toBe(2);
 		expect(typescript.ws.readyState).toBe(WebSocket.OPEN);
 		typescript.ws.send(INITIALIZE);
 		expect(JSON.parse(await typescript.next()).id).toBe(1);
@@ -451,7 +428,7 @@ dbTest(
 		const held = new Promise<void>((resolve) => {
 			release = resolve;
 		});
-		const real = testDb.db.selectFrom.bind(testDb.db);
+		const real = apiWorld.db.selectFrom.bind(apiWorld.db);
 		let once = true;
 		/** The same query, but its answer (the old row) arrives only after `held`. */
 		const late = <T extends object>(builder: T): T =>
@@ -469,7 +446,7 @@ dbTest(
 					return (...args: unknown[]) => late(value.apply(target, args));
 				},
 			});
-		const spy = vi.spyOn(testDb.db, "selectFrom").mockImplementation(((
+		const spy = vi.spyOn(apiWorld.db, "selectFrom").mockImplementation(((
 			table: Parameters<typeof real>[0],
 		) => {
 			if (table === "settings" && once) {
@@ -512,8 +489,8 @@ dbTest(
 dbTest(
 	"a failed read of the language set closes the socket with a server error and frees the slot",
 	async () => {
-		const real = testDb.db.selectFrom.bind(testDb.db);
-		const spy = vi.spyOn(testDb.db, "selectFrom").mockImplementation(((
+		const real = apiWorld.db.selectFrom.bind(apiWorld.db);
+		const spy = vi.spyOn(apiWorld.db, "selectFrom").mockImplementation(((
 			table: Parameters<typeof real>[0],
 		) => {
 			if (table === "settings") throw new Error("database unavailable");
@@ -545,7 +522,7 @@ dbTest("a revoked session closes the socket within a second or two", async () =>
 	const socket = await open(path("python"));
 	socket.ws.send(INITIALIZE);
 	await socket.next();
-	await testDb.db.deleteFrom("sessions").execute();
+	await apiWorld.db.deleteFrom("sessions").execute();
 	expect(await socket.closed).toEqual({
 		code: CloseCode.SESSION_ENDED,
 		reason: "session revoked",
@@ -555,19 +532,19 @@ dbTest("a revoked session closes the socket within a second or two", async () =>
 /** The owner alone: nobody else gets a socket, however they are related to the workspace. */
 dbTest("only the owner may open the socket", async () => {
 	// A has shared the project and has live help open with the instructor.
-	await testDb.db
+	await apiWorld.db
 		.insertInto("project_shares")
 		.values({
 			project_id: world.a.projectId,
 			ends_at: new Date(Date.now() + 3_600_000).toISOString(),
 		})
 		.execute();
-	const helper = await testDb.db
+	const helper = await apiWorld.db
 		.selectFrom("users")
 		.select("id")
 		.where("oidc_subject", "=", "ivy")
 		.executeTakeFirstOrThrow();
-	await testDb.db
+	await apiWorld.db
 		.insertInto("live_help_sessions")
 		.values({
 			workspace_id: world.a.workspaceId,

@@ -1,9 +1,5 @@
 import type { AddressInfo } from "node:net";
-import {
-	csrfHeaders,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { csrfHeaders } from "@portikus/auth/testing";
 import {
 	CreateTerminalRequest,
 	MAX_ATTACHMENTS_PER_TERMINAL,
@@ -11,18 +7,18 @@ import {
 	MAX_CHAT_SERVER_FRAME_BYTES,
 	MAX_TERMINAL_SOCKETS_PER_USER,
 } from "@portikus/contracts";
-import { createTestDb, dbTest, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { dbTest, hasTestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import WebSocket from "ws";
-import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
 import {
 	buildMatrixWorld,
 	buildTestServer,
 	MATRIX_MOCK_USERS,
 	type MatrixWorld,
 	PUBLIC_URL,
+	useApiWorld,
 } from "../testing/test-support.js";
 import { terminalSockets } from "../workspaces/terminal-sockets.js";
 
@@ -36,26 +32,10 @@ const skip = !hasTestDb();
 const AGENT_TOKEN = "chat-agent-token";
 const ORIGIN = new URL(PUBLIC_URL).origin;
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let agent: FakeAgent;
-let app: FastifyInstance;
 let world: MatrixWorld;
 let chatId: string;
 
-beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ users: MATRIX_MOCK_USERS });
-	agent = await startFakeAgent(AGENT_TOKEN);
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await testDb.close();
-	await mock.close();
-	await agent.close();
-});
+const apiWorld = useApiWorld({ agent: AGENT_TOKEN, users: MATRIX_MOCK_USERS });
 
 async function createChat(
 	server: FastifyInstance,
@@ -73,18 +53,13 @@ async function createChat(
 
 beforeEach(async () => {
 	if (skip) return;
-	await testDb.truncate();
-	agent.requests.length = 0;
-	agent.creates.length = 0;
+	apiWorld.agent.requests.length = 0;
+	apiWorld.agent.creates.length = 0;
 	presence.touched = 0;
 	presence.dropped = 0;
-	app = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
-	await app.listen({ port: 0, host: "127.0.0.1" });
-	world = await buildMatrixWorld(app, testDb.db, AGENT_TOKEN);
-	chatId = await createChat(app, world.a);
-	return async () => {
-		await app.close();
-	};
+	await apiWorld.app.listen({ port: 0, host: "127.0.0.1" });
+	world = await buildMatrixWorld(apiWorld.app, apiWorld.db, AGENT_TOKEN);
+	chatId = await createChat(apiWorld.app, world.a);
 });
 
 function path(terminalId = chatId, workspaceId = world.a.workspaceId): string {
@@ -104,7 +79,7 @@ function open(
 		origin: ORIGIN,
 		cookie: world.a.jar.cookieHeader(),
 	},
-	server: FastifyInstance = app,
+	server: FastifyInstance = apiWorld.app,
 ): Promise<Socket> {
 	const { port } = server.server.address() as AddressInfo;
 	const ws = new WebSocket(`ws://127.0.0.1:${port}${target}`, { headers });
@@ -150,13 +125,13 @@ async function drainScript(socket: Socket): Promise<void> {
 
 async function fakeReceived(id = chatId): Promise<string[]> {
 	const reply = await fetch(
-		`http://127.0.0.1:${agent.port}/__test/chats/${id}/received`,
+		`http://127.0.0.1:${apiWorld.agent.port}/__test/chats/${id}/received`,
 	);
 	return ((await reply.json()) as { received: string[] }).received;
 }
 
 async function fakeSendRaw(bytes: number): Promise<void> {
-	await fetch(`http://127.0.0.1:${agent.port}/__test/chats/${chatId}/raw`, {
+	await fetch(`http://127.0.0.1:${apiWorld.agent.port}/__test/chats/${chatId}/raw`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ bytes }),
@@ -174,19 +149,19 @@ dbTest("the owner gets a snapshot and frames reach the agent unchanged", async (
 });
 
 dbTest("only the owner may open the socket", async () => {
-	await testDb.db
+	await apiWorld.db
 		.insertInto("project_shares")
 		.values({
 			project_id: world.a.projectId,
 			ends_at: new Date(Date.now() + 3_600_000).toISOString(),
 		})
 		.execute();
-	const helper = await testDb.db
+	const helper = await apiWorld.db
 		.selectFrom("users")
 		.select("id")
 		.where("oidc_subject", "=", "ivy")
 		.executeTakeFirstOrThrow();
-	await testDb.db
+	await apiWorld.db
 		.insertInto("live_help_sessions")
 		.values({
 			workspace_id: world.a.workspaceId,
@@ -214,13 +189,15 @@ dbTest("only the owner may open the socket", async () => {
 	for (const [who, headers, status] of refusals) {
 		await expect(open(path(), headers), who).rejects.toMatchObject({ status });
 	}
-	expect(agent.requests.filter((one) => one.url.endsWith("/chat"))).toEqual([]);
+	expect(apiWorld.agent.requests.filter((one) => one.url.endsWith("/chat"))).toEqual(
+		[],
+	);
 });
 
 dbTest(
 	"a terminal, another workspace's chat, or a missing id is a 404 before the upgrade",
 	async () => {
-		const bobChat = await createChat(app, world.b);
+		const bobChat = await createChat(apiWorld.app, world.b);
 		for (const target of [
 			path(world.a.terminalId),
 			path(bobChat),
@@ -228,7 +205,9 @@ dbTest(
 		]) {
 			await expect(open(target)).rejects.toMatchObject({ status: 404 });
 		}
-		expect(agent.requests.filter((one) => one.url.endsWith("/chat"))).toEqual([]);
+		expect(apiWorld.agent.requests.filter((one) => one.url.endsWith("/chat"))).toEqual(
+			[],
+		);
 	},
 );
 
@@ -277,9 +256,9 @@ dbTest("frame content never reaches the logs", async () => {
 	const marker = "PRIVATE-PROMPT-MARKER";
 	const { logger, lines } = collectingLogger();
 	const logged = buildTestServer(
-		testDb.db,
-		mock.issuer,
-		{ AGENT_PORT: agent.port },
+		apiWorld.db,
+		apiWorld.mock.issuer,
+		{ AGENT_PORT: apiWorld.agent.port },
 		logger,
 	);
 	await logged.listen({ port: 0, host: "127.0.0.1" });
@@ -305,19 +284,19 @@ dbTest("frame content never reaches the logs", async () => {
 });
 
 dbTest("creating a chat stores its kind, forwards it, and lists it", async () => {
-	expect(agent.creates.at(-1)).toMatchObject({
+	expect(apiWorld.agent.creates.at(-1)).toMatchObject({
 		id: chatId,
 		kind: "chat",
 		agent: "claude",
 	});
-	const row = await testDb.db
+	const row = await apiWorld.db
 		.selectFrom("terminals")
 		.select("kind")
 		.where("id", "=", chatId)
 		.executeTakeFirstOrThrow();
 	expect(row.kind).toBe("chat");
 
-	const listed = await app.inject({
+	const listed = await apiWorld.app.inject({
 		method: "GET",
 		url: `/workspaces/${world.a.workspaceId}/terminals`,
 		headers: { cookie: world.a.jar.cookieHeader() },
@@ -333,17 +312,17 @@ dbTest("creating a chat stores its kind, forwards it, and lists it", async () =>
 });
 
 dbTest("a plain terminal create forwards no kind", async () => {
-	agent.creates.length = 0;
+	apiWorld.agent.creates.length = 0;
 	presence.touched = 0;
 	presence.dropped = 0;
-	const created = await app.inject({
+	const created = await apiWorld.app.inject({
 		method: "POST",
 		url: `/workspaces/${world.a.workspaceId}/terminals`,
 		headers: csrfHeaders(world.a.jar, PUBLIC_URL),
 		payload: {},
 	});
 	expect(created.statusCode).toBe(201);
-	expect(agent.creates[0]).not.toHaveProperty("kind");
+	expect(apiWorld.agent.creates[0]).not.toHaveProperty("kind");
 });
 
 test("the create request takes a chat for either agent but refuses one with no agent", () => {
@@ -382,7 +361,7 @@ vi.mock("../workspaces/presence.js", async (importOriginal) => {
 });
 
 async function agentCloses(code: number, reason: string): Promise<void> {
-	await fetch(`http://127.0.0.1:${agent.port}/__test/chats/${chatId}/close`, {
+	await fetch(`http://127.0.0.1:${apiWorld.agent.port}/__test/chats/${chatId}/close`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ code, reason }),
@@ -446,9 +425,9 @@ dbTest("a browser that leaves during the presence write is cleaned up", async ()
 dbTest("a failed presence delete is logged without frame content", async () => {
 	const { logger, lines } = collectingLogger();
 	const logged = buildTestServer(
-		testDb.db,
-		mock.issuer,
-		{ AGENT_PORT: agent.port },
+		apiWorld.db,
+		apiWorld.mock.issuer,
+		{ AGENT_PORT: apiWorld.agent.port },
 		logger,
 	);
 	await logged.listen({ port: 0, host: "127.0.0.1" });
@@ -472,7 +451,7 @@ dbTest("a failed presence delete is logged without frame content", async () => {
 });
 
 dbTest("a workspace with no agent address closes 1011", async () => {
-	await testDb.db
+	await apiWorld.db
 		.updateTable("workspaces")
 		.set({ agent_address: null })
 		.where("id", "=", world.a.workspaceId)

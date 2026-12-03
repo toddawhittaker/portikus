@@ -4,56 +4,31 @@
  * raises the version, a stale version gets 409, invalid entries are refused,
  * and each write leaves one audit row.
  */
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import type { AdminEgressView } from "@portikus/contracts";
-import { createTestDb, dbTest, hasTestDb, type TestDb } from "@portikus/db/testing";
-import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, describe, expect } from "vitest";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { dbTest, hasTestDb } from "@portikus/db/testing";
+import { beforeEach, describe, expect } from "vitest";
+import { PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
 const skip = !hasTestDb();
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let app: FastifyInstance;
 let alice: CookieJar;
 let carol: CookieJar;
 
-beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await testDb.close();
-	await mock.close();
-});
+const world = useApiWorld();
 
 beforeEach(async () => {
 	if (skip) return;
-	await testDb.truncate();
 	// The worker seeds this row; truncate removed it.
-	await testDb.db
+	await world.db
 		.insertInto("settings")
 		.values({ id: 1, shutdown_grace_seconds: 600 })
 		.execute();
-	app = buildTestServer(testDb.db, mock.issuer);
-	await app.listen({ port: 0, host: "127.0.0.1" });
+	await world.app.listen({ port: 0, host: "127.0.0.1" });
 	alice = new CookieJar();
 	carol = new CookieJar();
-	await loginAs(app, "alice", alice);
-	await loginAs(app, "carol", carol);
-	return async () => {
-		await app.close();
-	};
+	await loginAs(world.app, "alice", alice);
+	await loginAs(world.app, "carol", carol);
 });
 
 function send(
@@ -62,7 +37,7 @@ function send(
 	url: string,
 	payload?: object,
 ) {
-	return app.inject({
+	return world.app.inject({
 		method,
 		url,
 		headers: csrfHeaders(jar, PUBLIC_URL),
@@ -75,7 +50,7 @@ async function view(): Promise<AdminEgressView> {
 }
 
 async function audits(action: string) {
-	return testDb.db
+	return world.db
 		.selectFrom("audit_events")
 		.selectAll()
 		.where("action", "=", action)
@@ -125,7 +100,7 @@ dbTest("a student gets 403 on every route and changes nothing", async () => {
 });
 
 dbTest("a write without the CSRF header is refused", async () => {
-	const response = await app.inject({
+	const response = await world.app.inject({
 		method: "PUT",
 		url: "/admin/egress/mode",
 		headers: { cookie: carol.cookieHeader() },
@@ -286,7 +261,7 @@ dbTest("a duplicate entry is 409 and rolls the version back", async () => {
 });
 
 dbTest("at most 500 host names and 100 ranges", async () => {
-	await testDb.db
+	await world.db
 		.insertInto("egress_entries")
 		.values(
 			Array.from({ length: 500 }, (_, i) => ({
@@ -296,7 +271,7 @@ dbTest("at most 500 host names and 100 ranges", async () => {
 			})),
 		)
 		.execute();
-	await testDb.db
+	await world.db
 		.insertInto("egress_entries")
 		.values(
 			Array.from({ length: 100 }, (_, i) => ({
@@ -316,7 +291,7 @@ dbTest("at most 500 host names and 100 ranges", async () => {
 		label: "",
 	});
 	expect(r.statusCode).toBe(409);
-	const range = await testDb.db
+	const range = await world.db
 		.selectFrom("egress_entries")
 		.select("id")
 		.where("kind", "=", "range")
@@ -335,7 +310,7 @@ dbTest("the blocked list is the site-wide top 20 over 7 days", async () => {
 	const today = new Date();
 	const day = (n: number) =>
 		new Date(today.getTime() - n * 86_400_000).toISOString().slice(0, 10);
-	await testDb.db
+	await world.db
 		.insertInto("egress_blocked_names")
 		.values([
 			{ day: day(0), name: "a.example", source: "dns", count: 3 },
@@ -360,7 +335,7 @@ dbTest("the blocked list is the site-wide top 20 over 7 days", async () => {
 });
 
 dbTest("before the worker seeds settings, reads and writes are 404", async () => {
-	await testDb.db.deleteFrom("settings").execute();
+	await world.db.deleteFrom("settings").execute();
 	expect((await send(carol, "GET", "/admin/egress")).statusCode).toBe(404);
 	expect(
 		(
@@ -373,7 +348,7 @@ dbTest("before the worker seeds settings, reads and writes are 404", async () =>
 });
 
 dbTest("the apply status comes from the worker's columns", async () => {
-	await testDb.db
+	await world.db
 		.updateTable("settings")
 		.set({
 			egress_applied_version: 4,
@@ -493,7 +468,7 @@ describe("blocked sites (ADR 0043)", () => {
 	});
 
 	dbTest("at most 500 blocked sites", async () => {
-		await testDb.db
+		await world.db
 			.insertInto("egress_blocked_entries")
 			.values(
 				Array.from({ length: 500 }, (_, i) => ({

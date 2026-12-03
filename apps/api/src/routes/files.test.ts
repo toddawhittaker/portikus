@@ -1,29 +1,18 @@
 import { createServer, type RequestListener, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Readable } from "node:stream";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import {
 	MAX_CHAT_IMAGE_BYTES,
 	MAX_EDITOR_FILE_BYTES,
 	MAX_TREE_ENTRIES,
 	MAX_UPLOAD_BYTES,
 } from "@portikus/contracts";
-import { createTestDb, dbTest, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { dbTest, hasTestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
-import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
-import {
-	type FakeAgent,
-	oneFileZip,
-	startFakeAgent,
-} from "../testing/fake-agent/index.js";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { beforeEach, expect, test, vi } from "vitest";
+import { oneFileZip } from "../testing/fake-agent/index.js";
+import { buildTestServer, PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 import { INLINE_CSP, inlineType } from "../workspaces/file-relay.js";
 
 /**
@@ -35,10 +24,6 @@ import { INLINE_CSP, inlineType } from "../workspaces/file-relay.js";
 const skip = !hasTestDb();
 const AGENT_TOKEN = "fake-agent-token";
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let agent: FakeAgent;
-let app: FastifyInstance;
 let alice: CookieJar;
 let workspaceId: string;
 let projectId: string;
@@ -56,13 +41,13 @@ async function etagOf(content: string): Promise<string> {
 
 async function makeRunningWorkspace(jar: CookieJar): Promise<string> {
 	const id = (
-		await app.inject({
+		await world.app.inject({
 			method: "POST",
 			url: "/workspaces",
 			headers: csrfHeaders(jar, PUBLIC_URL),
 		})
 	).json().id;
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({
 			state: "running",
@@ -80,9 +65,9 @@ function seed(slug: string, path: string, content: string) {
 	let walked = "";
 	for (const part of path.split("/").slice(0, -1)) {
 		walked = walked === "" ? part : `${walked}/${part}`;
-		agent.files.set(`${slug}/${walked}`, { type: "dir" });
+		world.agent.files.set(`${slug}/${walked}`, { type: "dir" });
 	}
-	agent.files.set(`${slug}/${path}`, {
+	world.agent.files.set(`${slug}/${path}`, {
 		type: "file",
 		content: Buffer.from(content, "utf8"),
 	});
@@ -93,7 +78,7 @@ function url(route: string, query = ""): string {
 }
 
 function get(jar: CookieJar, route: string, query = "") {
-	return app.inject({
+	return world.app.inject({
 		method: "GET",
 		url: url(route, query),
 		headers: { cookie: jar.cookieHeader() },
@@ -115,49 +100,30 @@ async function appAgainst(agentPort: number): Promise<{
 	origin: string;
 	close: () => Promise<void>;
 }> {
-	const other = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agentPort });
+	const other = buildTestServer(world.db, world.mock.issuer, { AGENT_PORT: agentPort });
 	await other.listen({ port: 0, host: "127.0.0.1" });
 	const port = (other.server.address() as AddressInfo).port;
 	return { origin: `http://127.0.0.1:${port}`, close: () => other.close() };
 }
 
-beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		redirectUris: [`${PUBLIC_URL}/auth/callback`],
-	});
-	agent = await startFakeAgent(AGENT_TOKEN);
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await testDb.close();
-	await mock.close();
-	await agent.close();
-});
+const world = useApiWorld({ agent: AGENT_TOKEN });
 
 beforeEach(async () => {
 	if (skip) return;
-	await testDb.truncate();
-	agent.projects.clear();
-	agent.files.clear();
-	app = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
-	await app.listen({ port: 0, host: "127.0.0.1" });
+	world.agent.projects.clear();
+	world.agent.files.clear();
+	await world.app.listen({ port: 0, host: "127.0.0.1" });
 	alice = new CookieJar();
-	await loginAs(app, "alice", alice);
+	await loginAs(world.app, "alice", alice);
 	workspaceId = await makeRunningWorkspace(alice);
 	projectId = (
-		await app.inject({
+		await world.app.inject({
 			method: "POST",
 			url: `/workspaces/${workspaceId}/projects`,
 			headers: csrfHeaders(alice, PUBLIC_URL),
 			payload: { name: "lab", source: "new" },
 		})
 	).json().id;
-	return async () => {
-		await app.close();
-	};
 });
 
 dbTest("the owner reads a tree and a file with its etag", async () => {
@@ -224,15 +190,15 @@ dbTest("a missing file is a 404 and a directory is a 400", async () => {
 dbTest("another student and an administrator get 404 on every file route", async () => {
 	seed("lab", "README.md", "# lab\n");
 	const bob = new CookieJar();
-	await loginAs(app, "bob", bob);
+	await loginAs(world.app, "bob", bob);
 	const carol = new CookieJar();
-	await loginAs(app, "carol", carol);
+	await loginAs(world.app, "carol", carol);
 
 	for (const jar of [bob, carol]) {
 		expect((await get(jar, "tree")).statusCode).toBe(404);
 		expect((await get(jar, "file", "?path=README.md")).statusCode).toBe(404);
 		expect((await get(jar, "image", "?path=shot.png")).statusCode).toBe(404);
-		const written = await app.inject({
+		const written = await world.app.inject({
 			method: "PUT",
 			url: url("file", "?path=README.md"),
 			headers: {
@@ -243,20 +209,20 @@ dbTest("another student and an administrator get 404 on every file route", async
 			payload: "theirs",
 		});
 		expect(written.statusCode).toBe(404);
-		const removed = await app.inject({
+		const removed = await world.app.inject({
 			method: "DELETE",
 			url: url("file", "?path=README.md"),
 			headers: csrfHeaders(jar, PUBLIC_URL),
 		});
 		expect(removed.statusCode).toBe(404);
-		const made = await app.inject({
+		const made = await world.app.inject({
 			method: "POST",
 			url: url("mkdir"),
 			headers: csrfHeaders(jar, PUBLIC_URL),
 			payload: { path: "theirs" },
 		});
 		expect(made.statusCode).toBe(404);
-		const moved = await app.inject({
+		const moved = await world.app.inject({
 			method: "POST",
 			url: url("move"),
 			headers: csrfHeaders(jar, PUBLIC_URL),
@@ -265,11 +231,11 @@ dbTest("another student and an administrator get 404 on every file route", async
 		expect(moved.statusCode).toBe(404);
 	}
 	// Nothing they tried changed the file.
-	expect(agent.files.get("lab/README.md")).toBeDefined();
+	expect(world.agent.files.get("lab/README.md")).toBeDefined();
 });
 
 dbTest("a stopped workspace answers 409 rather than calling out", async () => {
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({ state: "stopped" })
 		.where("id", "=", workspaceId)
@@ -286,9 +252,9 @@ dbTest("a pasted picture is written without its bytes reaching the log", async (
 	// STACK.md §15.
 	const { logger, lines } = collectingLogger("debug");
 	const logged = buildTestServer(
-		testDb.db,
-		mock.issuer,
-		{ AGENT_PORT: agent.port },
+		world.db,
+		world.mock.issuer,
+		{ AGENT_PORT: world.agent.port },
 		logger,
 	);
 	try {
@@ -313,7 +279,9 @@ dbTest("a pasted picture is written without its bytes reaching the log", async (
 			payload: bytes,
 		});
 		expect(written.statusCode).toBe(200);
-		expect(agent.files.get("lab/.portikus/pastes/2026-09-22T13-40-00.png")).toEqual({
+		expect(
+			world.agent.files.get("lab/.portikus/pastes/2026-09-22T13-40-00.png"),
+		).toEqual({
 			type: "file",
 			content: bytes,
 		});
@@ -325,7 +293,7 @@ dbTest("a pasted picture is written without its bytes reaching the log", async (
 });
 
 dbTest("If-None-Match creates a file and refuses a second time", async () => {
-	const created = await app.inject({
+	const created = await world.app.inject({
 		method: "PUT",
 		url: url("file", "?path=notes.md"),
 		headers: {
@@ -340,12 +308,12 @@ dbTest("If-None-Match creates a file and refuses a second time", async () => {
 	expect(created.headers.etag).toBe(await etagOf("first\n"));
 	// The next save is conditional on this etag too.
 	expect(created.headers["cache-control"]).toBe("private, no-store, no-transform");
-	expect(agent.files.get("lab/notes.md")).toEqual({
+	expect(world.agent.files.get("lab/notes.md")).toEqual({
 		type: "file",
 		content: Buffer.from("first\n"),
 	});
 
-	const again = await app.inject({
+	const again = await world.app.inject({
 		method: "PUT",
 		url: url("file", "?path=notes.md"),
 		headers: {
@@ -363,7 +331,7 @@ dbTest("a stale If-Match is refused with the current etag", async () => {
 	seed("lab", "notes.md", "on disk\n");
 	const current = await etagOf("on disk\n");
 
-	const stale = await app.inject({
+	const stale = await world.app.inject({
 		method: "PUT",
 		url: url("file", "?path=notes.md"),
 		headers: {
@@ -377,12 +345,12 @@ dbTest("a stale If-Match is refused with the current etag", async () => {
 	expect(stale.json().code).toBe("FILE_CHANGED");
 	expect(stale.headers.etag).toBe(current);
 	// The write did not happen.
-	expect(agent.files.get("lab/notes.md")).toEqual({
+	expect(world.agent.files.get("lab/notes.md")).toEqual({
 		type: "file",
 		content: Buffer.from("on disk\n"),
 	});
 
-	const fresh = await app.inject({
+	const fresh = await world.app.inject({
 		method: "PUT",
 		url: url("file", "?path=notes.md"),
 		headers: {
@@ -393,7 +361,7 @@ dbTest("a stale If-Match is refused with the current etag", async () => {
 		payload: "kept\n",
 	});
 	expect(fresh.statusCode).toBe(200);
-	expect(agent.files.get("lab/notes.md")).toEqual({
+	expect(world.agent.files.get("lab/notes.md")).toEqual({
 		type: "file",
 		content: Buffer.from("kept\n"),
 	});
@@ -401,7 +369,7 @@ dbTest("a stale If-Match is refused with the current etag", async () => {
 
 dbTest("a write past the editor cap is refused", async () => {
 	const tooBig = "x".repeat(MAX_EDITOR_FILE_BYTES + 1);
-	const written = await app.inject({
+	const written = await world.app.inject({
 		method: "PUT",
 		url: url("file", "?path=huge.txt"),
 		headers: {
@@ -418,29 +386,29 @@ dbTest("a write past the editor cap is refused", async () => {
 dbTest("delete, mkdir and move work on the project tree", async () => {
 	seed("lab", "old.md", "text\n");
 
-	const made = await app.inject({
+	const made = await world.app.inject({
 		method: "POST",
 		url: url("mkdir"),
 		headers: csrfHeaders(alice, PUBLIC_URL),
 		payload: { path: "docs" },
 	});
 	expect(made.statusCode).toBe(201);
-	expect(agent.files.get("lab/docs")).toEqual({ type: "dir" });
+	expect(world.agent.files.get("lab/docs")).toEqual({ type: "dir" });
 
-	const moved = await app.inject({
+	const moved = await world.app.inject({
 		method: "POST",
 		url: url("move"),
 		headers: csrfHeaders(alice, PUBLIC_URL),
 		payload: { from: "old.md", to: "docs/new.md" },
 	});
 	expect(moved.statusCode).toBe(204);
-	expect(agent.files.has("lab/old.md")).toBe(false);
-	expect(agent.files.get("lab/docs/new.md")).toEqual({
+	expect(world.agent.files.has("lab/old.md")).toBe(false);
+	expect(world.agent.files.get("lab/docs/new.md")).toEqual({
 		type: "file",
 		content: Buffer.from("text\n"),
 	});
 
-	const clash = await app.inject({
+	const clash = await world.app.inject({
 		method: "POST",
 		url: url("mkdir"),
 		headers: csrfHeaders(alice, PUBLIC_URL),
@@ -449,21 +417,21 @@ dbTest("delete, mkdir and move work on the project tree", async () => {
 	expect(clash.statusCode).toBe(409);
 	expect(clash.json().code).toBe("FILE_EXISTS");
 
-	const removed = await app.inject({
+	const removed = await world.app.inject({
 		method: "DELETE",
 		url: url("file", "?path=docs"),
 		headers: csrfHeaders(alice, PUBLIC_URL),
 	});
 	expect(removed.statusCode).toBe(204);
-	expect(agent.files.has("lab/docs")).toBe(false);
-	expect(agent.files.has("lab/docs/new.md")).toBe(false);
+	expect(world.agent.files.has("lab/docs")).toBe(false);
+	expect(world.agent.files.has("lab/docs/new.md")).toBe(false);
 });
 
 dbTest("a move replaces a file only when asked to", async () => {
 	seed("lab", "a.md", "new\n");
 	seed("lab", "b.md", "old\n");
 	const move = (payload: object) =>
-		app.inject({
+		world.app.inject({
 			method: "POST",
 			url: url("move"),
 			headers: csrfHeaders(alice, PUBLIC_URL),
@@ -476,21 +444,21 @@ dbTest("a move replaces a file only when asked to", async () => {
 
 	const replaced = await move({ from: "a.md", to: "b.md", replace: true });
 	expect(replaced.statusCode).toBe(204);
-	expect(agent.files.has("lab/a.md")).toBe(false);
-	expect(agent.files.get("lab/b.md")).toEqual({
+	expect(world.agent.files.has("lab/a.md")).toBe(false);
+	expect(world.agent.files.get("lab/b.md")).toEqual({
 		type: "file",
 		content: Buffer.from("new\n"),
 	});
 
 	// A folder in the way has its own code, so no replace is offered.
-	agent.files.set("lab/docs", { type: "dir" });
+	world.agent.files.set("lab/docs", { type: "dir" });
 	const onFolder = await move({ from: "b.md", to: "docs", replace: true });
 	expect(onFolder.statusCode).toBe(409);
 	expect(onFolder.json().code).toBe("DIRECTORY_EXISTS");
 });
 
 dbTest("extract progress is relayed from the agent", async () => {
-	const progress = await app.inject({
+	const progress = await world.app.inject({
 		method: "GET",
 		url: url("extract/progress"),
 		headers: { cookie: alice.cookieHeader() },
@@ -500,12 +468,12 @@ dbTest("extract progress is relayed from the agent", async () => {
 });
 
 dbTest("extract unpacks a zip into a new folder and relays a refusal", async () => {
-	agent.files.set("lab/starter.zip", {
+	world.agent.files.set("lab/starter.zip", {
 		type: "file",
 		content: oneFileZip("src/app.js", "console.log(1);\n"),
 	});
-	agent.files.set("lab/starter", { type: "dir" });
-	const extracted = await app.inject({
+	world.agent.files.set("lab/starter", { type: "dir" });
+	const extracted = await world.app.inject({
 		method: "POST",
 		url: url("extract"),
 		headers: csrfHeaders(alice, PUBLIC_URL),
@@ -514,13 +482,16 @@ dbTest("extract unpacks a zip into a new folder and relays a refusal", async () 
 	expect(extracted.statusCode).toBe(201);
 	// The taken name gets a number rather than a merge.
 	expect(extracted.json()).toEqual({ path: "starter-2" });
-	expect(agent.files.get("lab/starter-2/src/app.js")).toEqual({
+	expect(world.agent.files.get("lab/starter-2/src/app.js")).toEqual({
 		type: "file",
 		content: Buffer.from("console.log(1);\n"),
 	});
 
-	agent.files.set("lab/evil.zip", { type: "file", content: oneFileZip("../x", "x") });
-	const refused = await app.inject({
+	world.agent.files.set("lab/evil.zip", {
+		type: "file",
+		content: oneFileZip("../x", "x"),
+	});
+	const refused = await world.app.inject({
 		method: "POST",
 		url: url("extract"),
 		headers: csrfHeaders(alice, PUBLIC_URL),
@@ -529,7 +500,7 @@ dbTest("extract unpacks a zip into a new folder and relays a refusal", async () 
 	expect(refused.statusCode).toBe(422);
 	expect(refused.json().code).toBe("ARCHIVE_INVALID");
 
-	const invalid = await app.inject({
+	const invalid = await world.app.inject({
 		method: "POST",
 		url: url("extract"),
 		headers: csrfHeaders(alice, PUBLIC_URL),
@@ -571,7 +542,7 @@ dbTest(
 // SPEC.md §24.1: an assistant reply may show the owner's own images, and
 // the control plane refuses anything that is not an image path first.
 dbTest("a chat image is served to the owner with a pinned type", async () => {
-	agent.files.set("lab/shot.png", {
+	world.agent.files.set("lab/shot.png", {
 		type: "file",
 		content: Buffer.from("png-bytes"),
 	});
@@ -662,7 +633,7 @@ dbTest("a path that leaves the project never reaches the agent", async () => {
 		expect(file.statusCode).toBe(400);
 		expect(file.json().code).toBe("VALIDATION_FAILED");
 
-		const made = await app.inject({
+		const made = await world.app.inject({
 			method: "POST",
 			url: url("mkdir"),
 			headers: csrfHeaders(alice, PUBLIC_URL),
@@ -679,7 +650,7 @@ dbTest("the agent's own refusal of a bad path becomes a 400 PATH_INVALID", async
 	// The contract stops a `..` before the agent sees it, so ask the fake
 	// directly for the answer the real agent would give (SPEC.md §11.1).
 	const refused = await fetch(
-		`http://127.0.0.1:${agent.port}/projects/lab/tree?path=${encodeURIComponent("../etc")}`,
+		`http://127.0.0.1:${world.agent.port}/projects/lab/tree?path=${encodeURIComponent("../etc")}`,
 		{ headers: { authorization: `Bearer ${AGENT_TOKEN}` } },
 	);
 	expect(refused.status).toBe(400);
@@ -689,7 +660,7 @@ dbTest("the agent's own refusal of a bad path becomes a 400 PATH_INVALID", async
 });
 
 dbTest("a binary file is served as octet-stream", async () => {
-	agent.files.set("lab/logo.png", {
+	world.agent.files.set("lab/logo.png", {
 		type: "file",
 		content: Buffer.from([0x89, 0x50, 0x00, 0x01]),
 	});
@@ -700,7 +671,7 @@ dbTest("a binary file is served as octet-stream", async () => {
 });
 
 dbTest("a file past the editor cap is not opened", async () => {
-	agent.files.set("lab/huge.txt", {
+	world.agent.files.set("lab/huge.txt", {
 		type: "file",
 		content: Buffer.alloc(MAX_EDITOR_FILE_BYTES + 1, 0x61),
 	});
@@ -715,31 +686,31 @@ dbTest("a file past the editor cap is not opened", async () => {
 });
 
 dbTest("the fake agent's test hooks seed and read a file back", async () => {
-	const seeded = await fetch(`http://127.0.0.1:${agent.port}/__test/files`, {
+	const seeded = await fetch(`http://127.0.0.1:${world.agent.port}/__test/files`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ path: "lab/docs/notes.md", content: "seeded\n" }),
 	});
 	expect(seeded.status).toBe(204);
 	// The parent directory was created along the way.
-	expect(agent.files.get("lab/docs")).toEqual({ type: "dir" });
+	expect(world.agent.files.get("lab/docs")).toEqual({ type: "dir" });
 
 	const read = await fetch(
-		`http://127.0.0.1:${agent.port}/__test/files?path=lab/docs/notes.md`,
+		`http://127.0.0.1:${world.agent.port}/__test/files?path=lab/docs/notes.md`,
 	);
 	expect(((await read.json()) as { content: string }).content).toBe("seeded\n");
 
 	const removed = await fetch(
-		`http://127.0.0.1:${agent.port}/__test/files?path=lab/docs/notes.md`,
+		`http://127.0.0.1:${world.agent.port}/__test/files?path=lab/docs/notes.md`,
 		{ method: "DELETE" },
 	);
 	expect(removed.status).toBe(204);
-	expect(agent.files.has("lab/docs/notes.md")).toBe(false);
+	expect(world.agent.files.has("lab/docs/notes.md")).toBe(false);
 });
 
 dbTest("the fake agent needs exactly one write condition", async () => {
 	const neither = await fetch(
-		`http://127.0.0.1:${agent.port}/projects/lab/file?path=notes.md`,
+		`http://127.0.0.1:${world.agent.port}/projects/lab/file?path=notes.md`,
 		{
 			method: "PUT",
 			headers: {
@@ -752,7 +723,7 @@ dbTest("the fake agent needs exactly one write condition", async () => {
 	expect(neither.status).toBe(400);
 
 	const both = await fetch(
-		`http://127.0.0.1:${agent.port}/projects/lab/file?path=notes.md`,
+		`http://127.0.0.1:${world.agent.port}/projects/lab/file?path=notes.md`,
 		{
 			method: "PUT",
 			headers: {
@@ -846,7 +817,7 @@ dbTest(
 				left -= 1;
 			},
 		});
-		const written = await app.inject({
+		const written = await world.app.inject({
 			method: "PUT",
 			url: url("file", "?path=huge.bin"),
 			headers: {
@@ -860,7 +831,7 @@ dbTest(
 		expect(written.json().code).toBe("FILE_TOO_LARGE");
 		// The refusal is the control plane's own, not one relayed from the agent.
 		expect(written.json().message).toBe("That file is larger than the upload limit.");
-		expect(agent.files.has("lab/huge.bin")).toBe(false);
+		expect(world.agent.files.has("lab/huge.bin")).toBe(false);
 	},
 	30000,
 );
@@ -959,7 +930,7 @@ dbTest(
 
 dbTest("the fake agent takes only a literal * as If-None-Match", async () => {
 	const response = await fetch(
-		`http://127.0.0.1:${agent.port}/projects/lab/file?path=notes.md`,
+		`http://127.0.0.1:${world.agent.port}/projects/lab/file?path=notes.md`,
 		{
 			method: "PUT",
 			headers: {
@@ -971,49 +942,55 @@ dbTest("the fake agent takes only a literal * as If-None-Match", async () => {
 		},
 	);
 	expect(response.status).toBe(400);
-	expect(agent.files.has("lab/notes.md")).toBe(false);
+	expect(world.agent.files.has("lab/notes.md")).toBe(false);
 });
 
 dbTest("the fake agent keeps its files in step with its projects", async () => {
-	agent.projects.set("lab", { isGitRepo: false });
+	world.agent.projects.set("lab", { isGitRepo: false });
 	seed("lab", "docs/notes.md", "text\n");
 
-	const renamed = await fetch(`http://127.0.0.1:${agent.port}/projects/lab/rename`, {
-		method: "POST",
-		headers: {
-			authorization: `Bearer ${AGENT_TOKEN}`,
-			"content-type": "application/json",
+	const renamed = await fetch(
+		`http://127.0.0.1:${world.agent.port}/projects/lab/rename`,
+		{
+			method: "POST",
+			headers: {
+				authorization: `Bearer ${AGENT_TOKEN}`,
+				"content-type": "application/json",
+			},
+			body: JSON.stringify({ to: "lab2" }),
 		},
-		body: JSON.stringify({ to: "lab2" }),
-	});
+	);
 	expect(renamed.status).toBe(204);
-	expect(agent.files.has("lab/docs/notes.md")).toBe(false);
-	expect(agent.files.get("lab2/docs/notes.md")).toEqual({
+	expect(world.agent.files.has("lab/docs/notes.md")).toBe(false);
+	expect(world.agent.files.get("lab2/docs/notes.md")).toEqual({
 		type: "file",
 		content: Buffer.from("text\n"),
 	});
 
-	const copied = await fetch(`http://127.0.0.1:${agent.port}/projects/lab2/duplicate`, {
-		method: "POST",
-		headers: {
-			authorization: `Bearer ${AGENT_TOKEN}`,
-			"content-type": "application/json",
+	const copied = await fetch(
+		`http://127.0.0.1:${world.agent.port}/projects/lab2/duplicate`,
+		{
+			method: "POST",
+			headers: {
+				authorization: `Bearer ${AGENT_TOKEN}`,
+				"content-type": "application/json",
+			},
+			body: JSON.stringify({ to: "lab3" }),
 		},
-		body: JSON.stringify({ to: "lab3" }),
-	});
+	);
 	expect(copied.status).toBe(201);
-	expect(agent.files.get("lab3/docs/notes.md")).toEqual({
+	expect(world.agent.files.get("lab3/docs/notes.md")).toEqual({
 		type: "file",
 		content: Buffer.from("text\n"),
 	});
 
-	const removed = await fetch(`http://127.0.0.1:${agent.port}/projects/lab2`, {
+	const removed = await fetch(`http://127.0.0.1:${world.agent.port}/projects/lab2`, {
 		method: "DELETE",
 		headers: { authorization: `Bearer ${AGENT_TOKEN}` },
 	});
 	expect(removed.status).toBe(204);
-	expect(agent.files.has("lab2/docs/notes.md")).toBe(false);
-	expect(agent.files.has("lab3/docs/notes.md")).toBe(true);
+	expect(world.agent.files.has("lab2/docs/notes.md")).toBe(false);
+	expect(world.agent.files.has("lab3/docs/notes.md")).toBe(true);
 });
 
 // --- Activity for idle stop (ADR 0032) ---
@@ -1022,7 +999,7 @@ async function activityRow(): Promise<{
 	last_activity_at: Date | null;
 	idle_stop_at: Date | null;
 }> {
-	return testDb.db
+	return world.db
 		.selectFrom("workspaces")
 		.select(["last_activity_at", "idle_stop_at"])
 		.where("id", "=", workspaceId)
@@ -1030,7 +1007,7 @@ async function activityRow(): Promise<{
 }
 
 async function pendingIdleStop(): Promise<void> {
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({
 			last_activity_at: null,
@@ -1047,7 +1024,7 @@ dbTest("every file write by the owner is activity", async () => {
 	try {
 		const writes = [
 			() =>
-				app.inject({
+				world.app.inject({
 					method: "PUT",
 					url: url("file", "?path=new.md"),
 					headers: {
@@ -1058,21 +1035,21 @@ dbTest("every file write by the owner is activity", async () => {
 					payload: "hello\n",
 				}),
 			() =>
-				app.inject({
+				world.app.inject({
 					method: "POST",
 					url: url("mkdir"),
 					headers: csrfHeaders(alice, PUBLIC_URL),
 					payload: { path: "docs" },
 				}),
 			() =>
-				app.inject({
+				world.app.inject({
 					method: "POST",
 					url: url("move"),
 					headers: csrfHeaders(alice, PUBLIC_URL),
 					payload: { from: "old.md", to: "docs/old.md" },
 				}),
 			() =>
-				app.inject({
+				world.app.inject({
 					method: "DELETE",
 					url: url("file", "?path=new.md"),
 					headers: csrfHeaders(alice, PUBLIC_URL),
@@ -1094,7 +1071,7 @@ dbTest("every file write by the owner is activity", async () => {
 
 dbTest("a second write inside the minute writes no activity", async () => {
 	const save = () =>
-		app.inject({
+		world.app.inject({
 			method: "POST",
 			url: url("mkdir"),
 			headers: csrfHeaders(alice, PUBLIC_URL),
@@ -1123,9 +1100,9 @@ dbTest("an administrator's file request is not the student's activity", async ()
 	seed("lab", "notes.md", "hi\n");
 	await pendingIdleStop();
 	const carol = new CookieJar();
-	await loginAs(app, "carol", carol);
+	await loginAs(world.app, "carol", carol);
 	expect((await get(carol, "file", "?path=notes.md")).statusCode).toBe(404);
-	const write = await app.inject({
+	const write = await world.app.inject({
 		method: "POST",
 		url: url("mkdir"),
 		headers: csrfHeaders(carol, PUBLIC_URL),
@@ -1142,8 +1119,8 @@ dbTest("an administrator's file request is not the student's activity", async ()
 dbTest(
 	"file and project writes share one per-user limit; reads and other users are not held",
 	async () => {
-		const limited = buildTestServer(testDb.db, mock.issuer, {
-			AGENT_PORT: agent.port,
+		const limited = buildTestServer(world.db, world.mock.issuer, {
+			AGENT_PORT: world.agent.port,
 			FILE_WRITE_LIMIT_PER_MINUTE: 3,
 		});
 		await limited.ready();

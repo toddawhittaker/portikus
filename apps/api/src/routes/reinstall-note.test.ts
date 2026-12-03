@@ -1,65 +1,38 @@
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
-import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
-import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect } from "vitest";
-import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
+import { dbTest } from "@portikus/db/testing";
+import { beforeEach, expect } from "vitest";
+import { PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
 /** The student's reinstall note, passed through to the agent (SPEC.md §22.3, ADR 0042). */
 
 const AGENT_TOKEN = "reinstall-note-token";
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let agent: FakeAgent;
-let app: FastifyInstance;
 let alice: CookieJar;
 let bob: CookieJar;
 let carol: CookieJar;
 let workspaceId: string;
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
-	agent = await startFakeAgent(AGENT_TOKEN);
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-	await agent.close();
-});
+const world = useApiWorld({ agent: AGENT_TOKEN });
 
 beforeEach(async () => {
-	await testDb.truncate();
-	app = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
-	await app.listen({ port: 0, host: "127.0.0.1" });
+	await world.app.listen({ port: 0, host: "127.0.0.1" });
 	alice = new CookieJar();
-	await loginAs(app, "alice", alice);
+	await loginAs(world.app, "alice", alice);
 	bob = new CookieJar();
-	await loginAs(app, "bob", bob);
+	await loginAs(world.app, "bob", bob);
 	carol = new CookieJar();
-	await loginAs(app, "carol", carol);
+	await loginAs(world.app, "carol", carol);
 	workspaceId = (
-		await app.inject({
+		await world.app.inject({
 			method: "POST",
 			url: "/workspaces",
 			headers: csrfHeaders(alice, PUBLIC_URL),
 		})
 	).json().id;
-	return async () => {
-		await app.close();
-	};
 });
 
 async function markRunning(): Promise<void> {
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({
 			state: "running",
@@ -71,7 +44,7 @@ async function markRunning(): Promise<void> {
 }
 
 async function seed(packages: string[]): Promise<void> {
-	await fetch(`http://127.0.0.1:${agent.port}/__test/reinstall-note`, {
+	await fetch(`http://127.0.0.1:${world.agent.port}/__test/reinstall-note`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ key: workspaceId, packages }),
@@ -79,7 +52,7 @@ async function seed(packages: string[]): Promise<void> {
 }
 
 function getNote(jar: CookieJar) {
-	return app.inject({
+	return world.app.inject({
 		method: "GET",
 		url: `/workspaces/${workspaceId}/reinstall-note`,
 		headers: { cookie: jar.cookieHeader() },
@@ -117,7 +90,7 @@ dbTest("a name that is not a package name is refused, not shown", async () => {
 dbTest("dismiss is passed to the agent", async () => {
 	await markRunning();
 	await seed(["htop"]);
-	const response = await app.inject({
+	const response = await world.app.inject({
 		method: "POST",
 		url: `/workspaces/${workspaceId}/reinstall-note/dismiss`,
 		headers: csrfHeaders(alice, PUBLIC_URL),
@@ -129,7 +102,7 @@ dbTest("dismiss is passed to the agent", async () => {
 dbTest("dismiss by anyone else is a 404 and leaves the note", async () => {
 	await markRunning();
 	await seed(["htop"]);
-	const response = await app.inject({
+	const response = await world.app.inject({
 		method: "POST",
 		url: `/workspaces/${workspaceId}/reinstall-note/dismiss`,
 		headers: csrfHeaders(carol, PUBLIC_URL),

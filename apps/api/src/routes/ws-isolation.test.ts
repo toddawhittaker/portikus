@@ -2,14 +2,11 @@ import {
 	CookieJar,
 	csrfHeaders,
 	loginAs,
-	type MockOidcProvider,
 	openWorkspaceSocket,
-	startMockOidcProvider,
 } from "@portikus/auth/testing";
-import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
-import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, vi } from "vitest";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { dbTest } from "@portikus/db/testing";
+import { beforeEach, expect, vi } from "vitest";
+import { PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 import { PING_INTERVAL_MS } from "../ws-keepalive.js";
 
 /**
@@ -18,17 +15,13 @@ import { PING_INTERVAL_MS } from "../ws-keepalive.js";
  * the server must not leak watchers or rows when sockets go away.
  */
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let app: FastifyInstance;
-
 async function sessionFor(
 	user: string,
 ): Promise<{ jar: CookieJar; workspaceId: string }> {
 	const jar = new CookieJar();
-	await loginAs(app, user, jar);
+	await loginAs(world.app, user, jar);
 	const workspaceId = (
-		await app.inject({
+		await world.app.inject({
 			method: "POST",
 			url: "/workspaces",
 			headers: csrfHeaders(jar, PUBLIC_URL),
@@ -37,36 +30,23 @@ async function sessionFor(
 	return { jar, workspaceId };
 }
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({});
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-});
+const world = useApiWorld();
 
 beforeEach(async () => {
-	await testDb.truncate();
-	app = buildTestServer(testDb.db, mock.issuer);
-	await app.listen({ port: 0, host: "127.0.0.1" });
-	return async () => {
-		await app.close();
-	};
+	await world.app.listen({ port: 0, host: "127.0.0.1" });
 });
 
 dbTest("an upgrade to a workspace id that is not a uuid is 400", async () => {
 	const { jar } = await sessionFor("alice");
 	await expect(
-		openWorkspaceSocket(app, "not-a-uuid", jar, PUBLIC_URL),
+		openWorkspaceSocket(world.app, "not-a-uuid", jar, PUBLIC_URL),
 	).rejects.toMatchObject({ status: 400 });
 });
 
 dbTest("an upgrade with no Origin header at all is refused", async () => {
 	const { jar, workspaceId } = await sessionFor("alice");
 	await expect(
-		openWorkspaceSocket(app, workspaceId, jar, PUBLIC_URL, { origin: "" }),
+		openWorkspaceSocket(world.app, workspaceId, jar, PUBLIC_URL, { origin: "" }),
 	).rejects.toMatchObject({ status: 403 });
 });
 
@@ -75,11 +55,11 @@ dbTest(
 	async () => {
 		const { jar, workspaceId } = await sessionFor("alice");
 		await expect(
-			openWorkspaceSocket(app, workspaceId, jar, PUBLIC_URL, {
+			openWorkspaceSocket(world.app, workspaceId, jar, PUBLIC_URL, {
 				origin: "https://evil.example.com",
 			}),
 		).rejects.toMatchObject({ status: 403 });
-		const rows = await testDb.db
+		const rows = await world.db
 			.selectFrom("workspace_connections")
 			.selectAll()
 			.execute();
@@ -94,13 +74,13 @@ dbTest(
 		const bob = await sessionFor("bob");
 
 		const aliceSocket = await openWorkspaceSocket(
-			app,
+			world.app,
 			alice.workspaceId,
 			alice.jar,
 			PUBLIC_URL,
 		);
 		const bobSocket = await openWorkspaceSocket(
-			app,
+			world.app,
 			bob.workspaceId,
 			bob.jar,
 			PUBLIC_URL,
@@ -114,7 +94,7 @@ dbTest(
 		expect(bobFirst.workspace.id).toBe(bob.workspaceId);
 
 		const aliceUpdate = aliceSocket.nextOf("workspace");
-		await testDb.db
+		await world.db
 			.updateTable("workspaces")
 			.set({ state: "running", updated_at: new Date().toISOString() })
 			.where("id", "=", alice.workspaceId)
@@ -139,10 +119,10 @@ dbTest(
 	"a revoked session closes the socket and removes its connection row",
 	async () => {
 		const { jar, workspaceId } = await sessionFor("alice");
-		const socket = await openWorkspaceSocket(app, workspaceId, jar, PUBLIC_URL);
+		const socket = await openWorkspaceSocket(world.app, workspaceId, jar, PUBLIC_URL);
 		await socket.next();
 
-		await testDb.db.deleteFrom("sessions").execute();
+		await world.db.deleteFrom("sessions").execute();
 
 		const closed = new Promise<number>((resolve) => {
 			socket.ws.addEventListener("close", (event) => resolve(event.code), {
@@ -156,7 +136,7 @@ dbTest(
 		// deleted by a later database call, so poll for it.
 		await vi.waitFor(
 			async () => {
-				const rows = await testDb.db
+				const rows = await world.db
 					.selectFrom("workspace_connections")
 					.selectAll()
 					.execute();
@@ -171,7 +151,7 @@ dbTest(
 	"a socket survives malformed and unknown messages but still heartbeats",
 	async () => {
 		const { jar, workspaceId } = await sessionFor("alice");
-		const socket = await openWorkspaceSocket(app, workspaceId, jar, PUBLIC_URL);
+		const socket = await openWorkspaceSocket(world.app, workspaceId, jar, PUBLIC_URL);
 		await socket.next();
 
 		for (const junk of [
@@ -186,14 +166,14 @@ dbTest(
 		await new Promise((resolve) => setTimeout(resolve, 200));
 		expect(socket.ws.readyState).toBe(WebSocket.OPEN);
 
-		const before = await testDb.db
+		const before = await world.db
 			.selectFrom("workspace_connections")
 			.selectAll()
 			.executeTakeFirstOrThrow();
 		await new Promise((resolve) => setTimeout(resolve, 50));
 		socket.ws.send(JSON.stringify({ type: "heartbeat" }));
 		await new Promise((resolve) => setTimeout(resolve, 300));
-		const after = await testDb.db
+		const after = await world.db
 			.selectFrom("workspace_connections")
 			.selectAll()
 			.executeTakeFirstOrThrow();
@@ -212,7 +192,7 @@ dbTest(
  */
 async function joinedWatcher(ws: { send: (data: string) => void }): Promise<void> {
 	const latest = async () => {
-		const rows = await testDb.db
+		const rows = await world.db
 			.selectFrom("workspace_connections")
 			.select("last_seen_at")
 			.execute();
@@ -230,9 +210,9 @@ dbTest("two sockets share one watcher and closing the last one clears it", async
 	const started = vi.spyOn(globalThis, "setInterval");
 	const cleared = vi.spyOn(globalThis, "clearInterval");
 	try {
-		const first = await openWorkspaceSocket(app, workspaceId, jar, PUBLIC_URL);
+		const first = await openWorkspaceSocket(world.app, workspaceId, jar, PUBLIC_URL);
 		await first.next();
-		const second = await openWorkspaceSocket(app, workspaceId, jar, PUBLIC_URL);
+		const second = await openWorkspaceSocket(world.app, workspaceId, jar, PUBLIC_URL);
 		await second.next();
 		await joinedWatcher(second.ws);
 
@@ -252,7 +232,7 @@ dbTest("two sockets share one watcher and closing the last one clears it", async
 		await new Promise((resolve) => setTimeout(resolve, 300));
 		expect(cleared).toHaveBeenCalledWith(handle);
 
-		const rows = await testDb.db
+		const rows = await world.db
 			.selectFrom("workspace_connections")
 			.selectAll()
 			.execute();
@@ -265,10 +245,10 @@ dbTest("two sockets share one watcher and closing the last one clears it", async
 
 dbTest("the server shuts down promptly with a socket open", async () => {
 	const { jar, workspaceId } = await sessionFor("alice");
-	const socket = await openWorkspaceSocket(app, workspaceId, jar, PUBLIC_URL);
+	const socket = await openWorkspaceSocket(world.app, workspaceId, jar, PUBLIC_URL);
 	await socket.next();
 
 	const started = Date.now();
-	await app.close();
+	await world.app.close();
 	expect(Date.now() - started).toBeLessThan(3000);
 });

@@ -1,17 +1,9 @@
 import type { AddressInfo } from "node:net";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import { MAX_FILE_NAME_MATCHES } from "@portikus/contracts";
-import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
-import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect } from "vitest";
-import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { dbTest } from "@portikus/db/testing";
+import { beforeEach, expect } from "vitest";
+import { PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
 /**
  * The brokered file-name search behind the composer's `@` menu (SPEC.md §11.1,
@@ -21,23 +13,19 @@ import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 
 const AGENT_TOKEN = "fake-agent-token";
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let agent: FakeAgent;
-let app: FastifyInstance;
 let alice: CookieJar;
 let workspaceId: string;
 let projectId: string;
 
 async function makeWorkspace(jar: CookieJar): Promise<string> {
 	const id = (
-		await app.inject({
+		await world.app.inject({
 			method: "POST",
 			url: "/workspaces",
 			headers: csrfHeaders(jar, PUBLIC_URL),
 		})
 	).json().id;
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({
 			state: "running",
@@ -52,10 +40,10 @@ async function makeWorkspace(jar: CookieJar): Promise<string> {
 
 /** Calls that reached the agent's file search; its background sockets do not count. */
 const searchCalls = () =>
-	agent.requests.filter((one) => one.url.includes("file-search"));
+	world.agent.requests.filter((one) => one.url.includes("file-search"));
 
 function search(jar: CookieJar, id: string, pid: string, body: unknown) {
-	return app.inject({
+	return world.app.inject({
 		method: "POST",
 		url: `/workspaces/${id}/projects/${pid}/file-search`,
 		headers: csrfHeaders(jar, PUBLIC_URL),
@@ -63,30 +51,16 @@ function search(jar: CookieJar, id: string, pid: string, body: unknown) {
 	});
 }
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		redirectUris: [`${PUBLIC_URL}/auth/callback`],
-	});
-	agent = await startFakeAgent(AGENT_TOKEN);
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-	await agent.close();
-});
+const world = useApiWorld({ agent: AGENT_TOKEN });
 
 beforeEach(async () => {
-	await testDb.truncate();
-	agent.projects.clear();
-	agent.files.clear();
-	app = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
-	await app.listen({ port: 0, host: "127.0.0.1" });
+	world.agent.projects.clear();
+	world.agent.files.clear();
+	await world.app.listen({ port: 0, host: "127.0.0.1" });
 	alice = new CookieJar();
-	await loginAs(app, "alice", alice);
+	await loginAs(world.app, "alice", alice);
 	workspaceId = await makeWorkspace(alice);
-	const row = await testDb.db
+	const row = await world.db
 		.insertInto("projects")
 		.values({
 			workspace_id: workspaceId,
@@ -98,20 +72,17 @@ beforeEach(async () => {
 		.returningAll()
 		.executeTakeFirstOrThrow();
 	projectId = row.id;
-	agent.projects.set("essay", { isGitRepo: false });
-	agent.files.set("essay/README.md", { type: "file", content: Buffer.from("x") });
-	agent.files.set("essay/src", { type: "dir" });
-	agent.files.set("essay/src/Composer.tsx", {
+	world.agent.projects.set("essay", { isGitRepo: false });
+	world.agent.files.set("essay/README.md", { type: "file", content: Buffer.from("x") });
+	world.agent.files.set("essay/src", { type: "dir" });
+	world.agent.files.set("essay/src/Composer.tsx", {
 		type: "file",
 		content: Buffer.from("x"),
 	});
-	agent.files.set("essay/src/composer.css", {
+	world.agent.files.set("essay/src/composer.css", {
 		type: "file",
 		content: Buffer.from("x"),
 	});
-	return async () => {
-		await app.close();
-	};
 });
 
 dbTest("the owner gets matching paths from the agent", async () => {
@@ -131,7 +102,10 @@ dbTest("the limit reaches the agent, and defaults to twenty", async () => {
 	expect(cut.json()).toEqual({ paths: ["src/Composer.tsx"], truncated: true });
 
 	for (let i = 0; i < 25; i += 1) {
-		agent.files.set(`essay/f${i}.txt`, { type: "file", content: Buffer.from("x") });
+		world.agent.files.set(`essay/f${i}.txt`, {
+			type: "file",
+			content: Buffer.from("x"),
+		});
 	}
 	const defaulted = await search(alice, workspaceId, projectId, { query: ".txt" });
 	expect(defaulted.json().paths).toHaveLength(20);
@@ -165,7 +139,7 @@ dbTest("the query travels in the body, never in the URL", async () => {
 
 dbTest("another student gets a 404 and the agent is never called", async () => {
 	const bob = new CookieJar();
-	await loginAs(app, "bob", bob);
+	await loginAs(world.app, "bob", bob);
 	const before = searchCalls().length;
 	const response = await search(bob, workspaceId, projectId, { query: "composer" });
 	expect(response.statusCode).toBe(404);
@@ -190,7 +164,7 @@ dbTest("a project that is not in this workspace is a 404", async () => {
 });
 
 dbTest("a stopped workspace answers 409", async () => {
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({ state: "stopped", updated_at: new Date().toISOString() })
 		.where("id", "=", workspaceId)
@@ -201,7 +175,7 @@ dbTest("a stopped workspace answers 409", async () => {
 });
 
 function searchOverHttp(body: unknown, signal?: AbortSignal) {
-	const address = app.server.address() as AddressInfo;
+	const address = world.app.server.address() as AddressInfo;
 	return fetch(
 		`http://127.0.0.1:${address.port}/workspaces/${workspaceId}/projects/${projectId}/file-search`,
 		{
@@ -219,15 +193,15 @@ function searchOverHttp(body: unknown, signal?: AbortSignal) {
 dbTest(
 	"a search the browser waits for is not cancelled once its body is read",
 	async () => {
-		const before = agent.searchAborted;
+		const before = world.agent.searchAborted;
 		const response = await searchOverHttp({ query: "slow" });
 		expect(response.status).toBe(200);
-		expect(agent.searchAborted).toBe(before);
+		expect(world.agent.searchAborted).toBe(before);
 	},
 );
 
 dbTest("a hung-up search is cancelled at the agent too", async () => {
-	const before = agent.searchAborted;
+	const before = world.agent.searchAborted;
 	const controller = new AbortController();
 	const pending = searchOverHttp({ query: "slow" }, controller.signal);
 	// Give the request time to reach the fake agent before hanging up.
@@ -236,6 +210,6 @@ dbTest("a hung-up search is cancelled at the agent too", async () => {
 	await expect(pending).rejects.toThrow();
 
 	await expect
-		.poll(() => agent.searchAborted, { timeout: 5000 })
+		.poll(() => world.agent.searchAborted, { timeout: 5000 })
 		.toBeGreaterThan(before);
 });

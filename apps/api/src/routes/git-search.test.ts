@@ -1,17 +1,9 @@
 import type { AddressInfo } from "node:net";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import type { GitDiff, GitStatus } from "@portikus/contracts";
-import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
-import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect } from "vitest";
-import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { dbTest } from "@portikus/db/testing";
+import { beforeEach, expect } from "vitest";
+import { PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
 /**
  * The brokered Git and search routes (SPEC.md §11.5, §12.1, §12.6). Only the
@@ -21,10 +13,6 @@ import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 
 const AGENT_TOKEN = "fake-agent-token";
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let agent: FakeAgent;
-let app: FastifyInstance;
 let alice: CookieJar;
 let workspaceId: string;
 let projectId: string;
@@ -53,13 +41,13 @@ const DIFF: GitDiff = {
 
 async function makeWorkspace(jar: CookieJar, running: boolean): Promise<string> {
 	const id = (
-		await app.inject({
+		await world.app.inject({
 			method: "POST",
 			url: "/workspaces",
 			headers: csrfHeaders(jar, PUBLIC_URL),
 		})
 	).json().id;
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({
 			state: running ? "running" : "stopped",
@@ -74,7 +62,7 @@ async function makeWorkspace(jar: CookieJar, running: boolean): Promise<string> 
 
 /** One project row, without needing a running workspace to make it. */
 async function makeProject(id: string, name: string): Promise<string> {
-	const row = await testDb.db
+	const row = await world.db
 		.insertInto("projects")
 		.values({
 			workspace_id: id,
@@ -89,48 +77,31 @@ async function makeProject(id: string, name: string): Promise<string> {
 }
 
 function get(jar: CookieJar, id: string, pid: string, route: string, query = "") {
-	return app.inject({
+	return world.app.inject({
 		method: "GET",
 		url: `/workspaces/${id}/projects/${pid}/${route}${query}`,
 		headers: { cookie: jar.cookieHeader() },
 	});
 }
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		redirectUris: [`${PUBLIC_URL}/auth/callback`],
-	});
-	agent = await startFakeAgent(AGENT_TOKEN);
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-	await agent.close();
-});
+const world = useApiWorld({ agent: AGENT_TOKEN });
 
 beforeEach(async () => {
-	await testDb.truncate();
-	agent.projects.clear();
-	agent.files.clear();
-	agent.git.clear();
-	agent.search.clear();
-	app = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
-	await app.listen({ port: 0, host: "127.0.0.1" });
+	world.agent.projects.clear();
+	world.agent.files.clear();
+	world.agent.git.clear();
+	world.agent.search.clear();
+	await world.app.listen({ port: 0, host: "127.0.0.1" });
 	alice = new CookieJar();
-	await loginAs(app, "alice", alice);
+	await loginAs(world.app, "alice", alice);
 	workspaceId = await makeWorkspace(alice, true);
 	slug = "essay";
 	projectId = await makeProject(workspaceId, slug);
-	agent.projects.set(slug, { isGitRepo: true });
-	agent.git.set(`/${slug}`, { status: STATUS, diffs: { "README.md": DIFF } });
-	agent.search.set(`/${slug}`, [
+	world.agent.projects.set(slug, { isGitRepo: true });
+	world.agent.git.set(`/${slug}`, { status: STATUS, diffs: { "README.md": DIFF } });
+	world.agent.search.set(`/${slug}`, [
 		{ path: "README.md", line: 3, column: 5, text: "hello", before: [], after: [] },
 	]);
-	return async () => {
-		await app.close();
-	};
 });
 
 dbTest("git status comes back for the owner", async () => {
@@ -253,7 +224,7 @@ dbTest("a traversal path is refused before the request leaves", async () => {
 
 dbTest("another student gets a 404 on all three", async () => {
 	const bob = new CookieJar();
-	await loginAs(app, "bob", bob);
+	await loginAs(world.app, "bob", bob);
 	const object = "a".repeat(40);
 	for (const route of [
 		"git/status",
@@ -270,7 +241,7 @@ dbTest("another student gets a 404 on all three", async () => {
 
 dbTest("a stopped workspace answers 409 on all three", async () => {
 	// A student has one workspace, so this is the same one, stopped.
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({ state: "stopped", updated_at: new Date().toISOString() })
 		.where("id", "=", workspaceId)
@@ -297,8 +268,8 @@ dbTest(
 		// wait at least that long rather than giving up at its own 5 s.
 		const slowSlug = "slow-essay";
 		const slowId = await makeProject(workspaceId, slowSlug);
-		agent.projects.set(slowSlug, { isGitRepo: true });
-		agent.git.set(`/${slowSlug}`, {
+		world.agent.projects.set(slowSlug, { isGitRepo: true });
+		world.agent.git.set(`/${slowSlug}`, {
 			status: STATUS,
 			diffs: { "README.md": DIFF },
 		});
@@ -316,7 +287,7 @@ dbTest(
 
 dbTest("an answer the contract rejects is a 503", async () => {
 	// The agent sent something that is not a GitStatus at all.
-	agent.git.set(`/${slug}`, {
+	world.agent.git.set(`/${slug}`, {
 		status: { repo: "yes" } as unknown as GitStatus,
 	});
 	const response = await get(alice, workspaceId, projectId, "git/status");
@@ -325,8 +296,8 @@ dbTest("an answer the contract rejects is a 503", async () => {
 });
 
 dbTest("a cancelled search cancels it at the agent too", async () => {
-	const before = agent.searchAborted;
-	const address = app.server.address() as AddressInfo;
+	const before = world.agent.searchAborted;
+	const address = world.app.server.address() as AddressInfo;
 	const controller = new AbortController();
 	const pending = fetch(
 		`http://127.0.0.1:${address.port}/workspaces/${workspaceId}/projects/${projectId}/search?q=slow`,
@@ -338,7 +309,7 @@ dbTest("a cancelled search cancels it at the agent too", async () => {
 	await expect(pending).rejects.toThrow();
 
 	await expect
-		.poll(() => agent.searchAborted, { timeout: 5000 })
+		.poll(() => world.agent.searchAborted, { timeout: 5000 })
 		.toBeGreaterThan(before);
 });
 
@@ -352,7 +323,7 @@ dbTest("the search options reach the agent", async () => {
 	);
 	expect(response.statusCode).toBe(200);
 	const last = await fetch(
-		`http://127.0.0.1:${agent.port}/__test/search/last?slug=${slug}`,
+		`http://127.0.0.1:${world.agent.port}/__test/search/last?slug=${slug}`,
 	);
 	expect(await last.json()).toMatchObject({
 		q: "hel+o",
@@ -379,7 +350,7 @@ dbTest("a pattern the agent refuses is a 400 the panel can name", async () => {
 
 dbTest("a diff against a ref is relayed, and an unknown ref is a 400", async () => {
 	const atRef: GitDiff = { ...DIFF, before: "older\n" };
-	agent.git.set(`/${slug}`, {
+	world.agent.git.set(`/${slug}`, {
 		status: STATUS,
 		diffs: { "README.md": DIFF, "v1:README.md": atRef },
 	});
