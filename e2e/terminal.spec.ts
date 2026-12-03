@@ -64,7 +64,12 @@ async function typeAndExpectEcho(
 				const seen = (await rows.textContent()) ?? "";
 				if (seen.includes(text)) return seen;
 				await typeInTerminal(page, text);
-				await page.waitForTimeout(500);
+				// Up to half a second for the echo, then read the rows again.
+				await rows
+					.getByText(text)
+					.first()
+					.waitFor({ timeout: 500 })
+					.catch(() => undefined);
 				return (await rows.textContent()) ?? "";
 			},
 			{ timeout: 20_000, intervals: [200, 500, 1000, 2000] },
@@ -94,6 +99,7 @@ test("a window dragged through many widths sends the terminal one settled size",
 	page,
 	context,
 }) => {
+	await page.clock.install();
 	// Every size sent makes tmux reflow and Claude Code redraw; redraws for
 	// sizes already gone overlap on screen.
 	const resizes: { cols: number; rows: number }[] = [];
@@ -106,14 +112,15 @@ test("a window dragged through many widths sends the terminal one settled size",
 	await page.setViewportSize({ width: 1280, height: 800 });
 	const student = await createStudent(context);
 	await openWithTerminal(page, student.workspaceId);
-	await page.waitForTimeout(1000);
+	// The settle delay is a page timer: run the clock past the opening sizes.
+	await page.clock.runFor(1000);
 	const before = resizes.length;
 
 	for (let width = 1250; width >= 950; width -= 30) {
 		await page.setViewportSize({ width, height: 800 });
 	}
 	await expect.poll(() => resizes.length).toBeGreaterThan(before);
-	await page.waitForTimeout(1000);
+	await page.clock.runFor(1000);
 	// Eleven widths without the settle would send about eleven; a slow runner
 	// may pause long enough mid-drag for one extra settled size.
 	expect(resizes.length - before).toBeGreaterThanOrEqual(1);
@@ -342,7 +349,12 @@ test("New terminal here leaves the keyboard in the new terminal", async ({
 				if (seen.includes("straight-in")) return seen;
 				await page.keyboard.insertText("straight-in");
 				await page.keyboard.press("Enter");
-				await page.waitForTimeout(500);
+				// Up to half a second for the echo, then read the rows again.
+				await rows
+					.getByText("straight-in")
+					.first()
+					.waitFor({ timeout: 500 })
+					.catch(() => undefined);
 				return (await rows.textContent()) ?? "";
 			},
 			{ timeout: 20_000, intervals: [200, 500, 1000, 2000] },

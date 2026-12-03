@@ -65,6 +65,14 @@ async function splitSaved(projectId: string): Promise<boolean> {
 	return rows[0]?.layout?.tabs.some((tab) => tab.root.type === "split") ?? false;
 }
 
+async function savedTabs(projectId: string): Promise<number> {
+	const rows = await query<{ layout: { tabs: unknown[] } | null }>(
+		"select layout from projects where id = $1",
+		[projectId],
+	);
+	return rows[0]?.layout?.tabs.length ?? 0;
+}
+
 for (const path of ["README.md", "notes.txt"]) {
 	test(`opening ${path} keeps the terminal split`, async ({ page, context }) => {
 		const student = await createStudent(context);
@@ -83,8 +91,8 @@ for (const path of ["README.md", "notes.txt"]) {
 		await page.getByTestId(`tab-${first}`).click();
 		await expect(pane(page, first)).toBeVisible();
 		await expect(pane(page, second)).toBeVisible();
-		// Wait out the delayed save, then check the stored layout as well.
-		await page.waitForTimeout(2_000);
+		// The delayed save stores the file's tab, and the split beside it.
+		await expect.poll(() => savedTabs(project.id)).toBe(2);
 		expect(await splitSaved(project.id)).toBe(true);
 		await expect(workTabs(page).getByRole("tab")).toHaveCount(2);
 	});
@@ -182,7 +190,9 @@ test("a file opened in the browser that received the split keeps it", async ({
 	const student = await createStudent(context);
 	const project = await createProject(student.workspaceId, { name: "Keep received" });
 	await seedFile(student.workspaceId, project.slug, "README.md", "# readme\n");
+	await page.clock.install();
 	const b = await secondPage(browser, student);
+	await b.clock.install();
 	try {
 		await page.goto(workspacePath(student.workspaceId, project.id));
 		await b.goto(workspacePath(student.workspaceId, project.id));
@@ -210,8 +220,9 @@ test("a file opened in the browser that received the split keeps it", async ({
 		await expect(page.getByTestId("tab-file:README.md")).toBeVisible({
 			timeout: 5_000,
 		});
-		// Wait out the delayed save before checking both browsers and the server.
-		await page.waitForTimeout(2_000);
+		// Run both browsers' clocks past the delayed save before checking them and the server.
+		await page.clock.runFor(2_000);
+		await b.clock.runFor(2_000);
 		for (const each of [page, b]) {
 			await expect(workTabs(each).getByRole("tab")).toHaveCount(2);
 			await each.getByTestId(`tab-${first}`).click();

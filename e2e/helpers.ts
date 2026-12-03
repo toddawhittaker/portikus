@@ -370,6 +370,39 @@ export async function setAgents(
 		throw new Error(`the fake agent refused the states: ${response.status}`);
 }
 
+/**
+ * Install the page's fake clock for a test that types into Monaco. The fake
+ * `performance` keeps no entries, and Monaco's input-latency sampler reads back
+ * the measure it has just made after each keystroke.
+ */
+export async function installClockForEditor(page: Page): Promise<void> {
+	await page.clock.install();
+	await page.addInitScript(() => {
+		const read = performance.getEntriesByName.bind(performance);
+		performance.getEntriesByName = (name: string, type?: string) => {
+			const found = read(name, type);
+			return found.length > 0 ? found : [{ duration: 0 } as PerformanceEntry];
+		};
+	});
+}
+
+/**
+ * Resolves when the page's workspace socket brings a coding-agents list with
+ * an agent working. The connection's first list is its baseline, so a later
+ * change is news (SPEC.md §8.5). Call it before the page opens the socket.
+ */
+export function agentsSeenWorking(page: Page): Promise<void> {
+	return new Promise((resolve) => {
+		page.on("websocket", (socket) => {
+			if (!/\/workspaces\/[^/]+\/ws$/.test(socket.url())) return;
+			socket.on("framereceived", ({ payload }) => {
+				const text = String(payload);
+				if (text.includes('"coding-agents"') && text.includes('"working"')) resolve();
+			});
+		});
+	});
+}
+
 export async function terminalIds(
 	workspaceId: string,
 	projectId?: string,

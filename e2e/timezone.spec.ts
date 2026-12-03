@@ -77,7 +77,12 @@ test("a student can change the workspace timezone and a new terminal uses it", a
 				const seen = (await rows.textContent()) ?? "";
 				if (seen.includes(expected)) return seen;
 				await typeInTerminal(page, "date");
-				await page.waitForTimeout(500);
+				// Up to half a second for the echo, then read the rows again.
+				await rows
+					.getByText(expected)
+					.first()
+					.waitFor({ timeout: 500 })
+					.catch(() => undefined);
 				return (await rows.textContent()) ?? "";
 			},
 			{ timeout: 20_000, intervals: [200, 500, 1000, 2000] },

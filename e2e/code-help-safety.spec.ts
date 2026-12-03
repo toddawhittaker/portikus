@@ -400,6 +400,7 @@ test.describe("code help and text that is not a project file", () => {
 	holdCodeHelpSwitch(test);
 
 	test("a diff tab opens no language-server socket", async ({ page, context }) => {
+		await page.clock.install();
 		const student = await createStudent(context);
 		const wire = await watchLanguageServers(page);
 		const path = "src/app.ts";
@@ -429,7 +430,7 @@ test.describe("code help and text that is not a project file", () => {
 			"const answer = 42;",
 		);
 
-		await page.waitForTimeout(3000);
+		await page.clock.runFor(3000);
 		for (const id of ["python", "typescript", "ruff"] as const) {
 			expect(wire.opened(id), id).toBe(0);
 		}

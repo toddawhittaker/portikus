@@ -113,7 +113,12 @@ test.describe("terminal clipboard", () => {
 						.click();
 					await page.keyboard.insertText(text);
 					await page.keyboard.press("Enter");
-					await page.waitForTimeout(500);
+					// Up to half a second for the echo, then read the rows again.
+					await rows
+						.getByText(text)
+						.first()
+						.waitFor({ timeout: 500 })
+						.catch(() => undefined);
 					return (await rows.textContent()) ?? "";
 				},
 				{ timeout: 20_000, intervals: [200, 500, 1000, 2000] },

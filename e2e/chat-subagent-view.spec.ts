@@ -343,6 +343,7 @@ for (const colorScheme of ["dark", "light"] as const) {
 			page,
 			context,
 		}) => {
+			await page.clock.install();
 			const { student, id } = await makeChatTab(page, context);
 			const host = await scriptSubagentChat(page);
 			await page.reload();
@@ -374,8 +375,8 @@ for (const colorScheme of ["dark", "light"] as const) {
 				"The subagent is working.",
 			);
 			await expect(status).toHaveText("Started in the background · working");
-			// Still running a moment later: nothing ended it.
-			await page.waitForTimeout(1_000);
+			// Still running a moment later on the page's clock: nothing ended it.
+			await page.clock.runFor(1_000);
 			await expect(panel.getByTestId("chat-working")).toBeVisible();
 
 			// The job ends, the subagent resumes, and then it really finishes.

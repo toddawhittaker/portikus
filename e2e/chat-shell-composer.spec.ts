@@ -83,13 +83,15 @@ test("the / and @ menus stay shut in a shell command, and open again outside one
 	page,
 	context,
 }) => {
+	await page.clock.install();
 	const { view, box } = await openShell(page, context);
 	await page.route("**/file-search", (route) =>
 		route.fulfill({ json: { paths: ["src/app.ts"], truncated: false } }),
 	);
 	await page.keyboard.type("!cat @src");
 	await expect(box).toHaveText("!cat @src");
-	await page.waitForTimeout(600);
+	// Past the file search's debounce on the page's clock.
+	await page.clock.runFor(600);
 	await expect(view.getByRole("listbox")).toHaveCount(0);
 	await expect(box).toHaveAttribute("aria-expanded", "false");
 

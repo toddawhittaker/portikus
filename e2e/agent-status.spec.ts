@@ -1,5 +1,6 @@
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 import {
+	agentsSeenWorking,
 	createProject,
 	createStudent,
 	expectConnected,
@@ -227,7 +228,10 @@ for (const colorScheme of ["light", "dark"] as const) {
 	});
 }
 
-/** Longer than the normal toast duration of ten seconds at most (SPEC.md §8.5). */
+/**
+ * Longer than the normal toast duration of ten seconds at most (SPEC.md §8.5).
+ * The duration is a page timer, so the tests run the page's clock past it.
+ */
 const TOAST_WAIT_MS = 11_000;
 
 /** The setting the account has saved for desktop notifications. */
@@ -253,6 +257,7 @@ test.describe("the desktop notification offer", () => {
 		page,
 		context,
 	}) => {
+		await page.clock.install();
 		await context.grantPermissions(["notifications"], { origin: WEB_ORIGIN });
 		// Headless Chromium reports "denied" for the property even when granted, so
 		// show an undecided browser; the click's request is answered by the grant.
@@ -272,7 +277,7 @@ test.describe("the desktop notification offer", () => {
 		await expect(first.getByRole("button", { name: "No thanks" })).toBeVisible();
 		await expectNoViolations(page, ".pk-toast");
 		// It waits for an answer.
-		await page.waitForTimeout(6000);
+		await page.clock.runFor(6000);
 		await expect(first).toBeVisible();
 
 		await first.getByRole("button", { name: "Turn on desktop notifications" }).click();
@@ -289,7 +294,7 @@ test.describe("the desktop notification offer", () => {
 		await expect(second.getByRole("button", { name: "Dismiss" })).toHaveCount(1);
 		await expect(second.getByRole("button", { name: "No thanks" })).toHaveCount(0);
 		// Past the normal toast duration, it is still there.
-		await page.waitForTimeout(TOAST_WAIT_MS);
+		await page.clock.runFor(TOAST_WAIT_MS);
 		await expect(second).toBeVisible();
 	});
 
@@ -323,6 +328,7 @@ test.describe("the desktop notification offer", () => {
 		page,
 		context,
 	}) => {
+		await page.clock.install();
 		// Headless Chromium blocks notifications, so there is nothing to offer.
 		const { student, agent } = await readyForAlert(page, context);
 		await setAgents(student.workspaceId, [
@@ -331,7 +337,7 @@ test.describe("the desktop notification offer", () => {
 		const message = toast(page, "Claude Code needs your input");
 		await expect(message).toBeVisible();
 		await expect(message.getByRole("button", { name: "No thanks" })).toHaveCount(0);
-		await page.waitForTimeout(TOAST_WAIT_MS);
+		await page.clock.runFor(TOAST_WAIT_MS);
 		await expect(message).toBeVisible();
 		await message.getByRole("button", { name: "Dismiss" }).click();
 		await expect(message).toHaveCount(0);
@@ -341,12 +347,13 @@ test.describe("the desktop notification offer", () => {
 		page,
 		context,
 	}) => {
+		await page.clock.install();
 		const { student, agent } = await readyForAlert(page, context);
 		await setAgents(student.workspaceId, [
 			{ terminalId: agent, agent: "claude", state: "finished" },
 		]);
 		const message = toast(page, "Claude Code finished");
-		await page.waitForTimeout(TOAST_WAIT_MS);
+		await page.clock.runFor(TOAST_WAIT_MS);
 		await expect(message).toBeVisible();
 		await page.getByRole("tab", { name: /^Claude Code/ }).click();
 		await expect(message).toHaveCount(0);
@@ -360,6 +367,7 @@ test.describe("several agent toasts", () => {
 		page,
 		context,
 	}) => {
+		await page.clock.install();
 		await page.setViewportSize({ width: 360, height: 640 });
 		const student = await createStudent(context);
 		const here = await createProject(student.workspaceId, { name: "Here" });
@@ -380,17 +388,18 @@ test.describe("several agent toasts", () => {
 			if (!id) throw new Error("the terminal row was not created");
 			agents.push(id);
 		}
+		const baseline = agentsSeenWorking(page);
 		await page.goto(workspacePath(student.workspaceId, here.id));
 		await expect(workTabs(page)).toBeVisible({ timeout: 15_000 });
 		const list = (state: "working" | "finished") =>
 			agents.map((terminalId) => ({ terminalId, agent: "claude" as const, state }));
 		await setAgents(student.workspaceId, list("working"));
-		// Wait for the baseline to be taken before the news arrives.
-		await page.waitForTimeout(1000);
+		// The baseline is taken before the news arrives.
+		await baseline;
 		await setAgents(student.workspaceId, list("finished"));
 		const toasts = page.locator(".pk-toast", { hasText: "Claude Code finished" });
 		await expect(toasts).toHaveCount(3);
-		await page.waitForTimeout(TOAST_WAIT_MS);
+		await page.clock.runFor(TOAST_WAIT_MS);
 		await expect(toasts).toHaveCount(3);
 
 		const viewport = page.viewportSize();

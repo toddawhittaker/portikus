@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { makeChatTab, scriptedChat } from "./chat-helpers";
 import {
+	agentsSeenWorking,
 	createProject,
 	createStudent,
 	expectNoViolations,
@@ -409,13 +410,14 @@ for (const colorScheme of ["light", "dark"] as const) {
 				.toBe(1);
 			const [terminalId] = await terminalIds(student.workspaceId, other.id);
 			if (!terminalId) throw new Error("the terminal row was not created");
+			const baseline = agentsSeenWorking(page);
 			await page.goto(workspacePath(student.workspaceId, here.id));
 			await expect(workTabs(page)).toBeVisible({ timeout: 15_000 });
 			await setAgents(student.workspaceId, [
 				{ terminalId, agent: "claude", state: "working" },
 			]);
-			// Wait for the baseline to be taken before the news arrives.
-			await page.waitForTimeout(1000);
+			// The baseline is taken before the news arrives.
+			await baseline;
 
 			const d = drawers(page);
 			await d.filesButton.click();
