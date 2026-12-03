@@ -747,6 +747,24 @@ ui-host-full)
 ui-email)
 	# One email rule, zod's, which the certificate job and the admin page use:
 	# a doubled dot is refused and an apostrophe is allowed.
+	#
+	# Before python3 is unpacked on a first install, is_email falls back to
+	# case and grep; run the shipped function with python3 out of reach. grep
+	# matches line by line, so a value with a line break must be refused.
+	dpkg-deb -e /t/portikus.deb /tmp/control
+	sed -n '/^is_email() {/,/^}/p' /tmp/control/config >/tmp/is-email.sh
+	[ -s /tmp/is-email.sh ] || fail "is_email was not found in the shipped config script"
+	mkdir /tmp/no-python
+	ln -s "$(command -v grep)" /tmp/no-python/grep
+	fallback_email() {
+		PATH=/tmp/no-python /bin/sh -c '. /tmp/is-email.sh; is_email "$1"' sh "$1"
+	}
+	! PATH=/tmp/no-python command -v python3 >/dev/null || fail "python3 is still reachable"
+	fallback_email "ok@example.edu" || fail "the fallback refused a good email"
+	fallback_email "o'neil+certs@example.edu" || fail "the fallback refused an apostrophe"
+	! fallback_email "ops..team@example.edu" || fail "the fallback accepted a doubled dot"
+	! fallback_email "$(printf 'x\nok@example.edu')" || fail "the fallback accepted a line break after junk"
+	! fallback_email "$(printf 'ok@example.edu\nx')" || fail "the fallback accepted a line break before junk"
 	ui_start
 	wait_for "Welcome to Portikus"
 	keys Enter

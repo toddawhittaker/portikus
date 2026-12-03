@@ -523,7 +523,11 @@ is_email() {
 		python3 -c 'import re, sys; sys.exit(not re.fullmatch(sys.argv[2], sys.argv[1], re.ASCII))' "$1" \
 			"(?!\\.)(?!.*\\.\\.)[A-Za-z0-9_'+.-]*[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9-]*\\.)+[A-Za-z]{2,}"
 	else
-		case "$1" in .* | *..*) return 1 ;; esac
+		# grep matches line by line, so a line break would let one good line
+		# vouch for the whole value; python's fullmatch refuses it.
+		newline=$(printf '\n_')
+		newline=${newline%_}
+		case "$1" in .* | *..* | *"$newline"*) return 1 ;; esac
 		echo "$1" | grep -Eq "^[A-Za-z0-9_'+.-]*[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9-]*\\.)+[A-Za-z]{2,}\$"
 	fi
 }
