@@ -48,8 +48,11 @@ MAX_POOL_META_PERCENT=80
 created_subjects=()
 driver_pid=""
 
-ssh_vm() { ssh -n -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 "deploy@${VM}" "$@"; }
-ssh_vm_stdin() { ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 "deploy@${VM}" "$@"; }
+# shellcheck source=infra/tests/lib.sh
+. "${HERE}/lib.sh"
+
+ssh_vm() { vm_ssh "deploy@${VM}" "$@"; }
+ssh_vm_stdin() { vm_ssh_stdin "deploy@${VM}" "$@"; }
 psql_vm() { printf '%s\n' "$1" | ssh_vm_stdin "sudo -u postgres psql -X -q -t -A -v ON_ERROR_STOP=1 -d portikus"; }
 
 sql_list() {
@@ -138,17 +141,16 @@ preflight() {
 
 # Users are recorded before they exist, so a run that dies still removes them.
 mint_users() {
-  local i key subject token hash values="" tokens=()
+  local i key subject sql="" tokens=()
   for ((i = 1; i <= N; i++)); do
     key=$(printf '%02d' "$i")
     subject="loadtest-${RUN_ID}-${key}"
     created_subjects+=("$subject")
-    token=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
-    hash=$(printf '%s' "$token" | sha256sum | awk '{print $1}')
-    values="${values}${values:+,}('${subject}', '${hash}')"
-    tokens+=("{\"key\":\"${key}\",\"token\":\"${token}\"}")
+    mint_session_sql "$ISSUER" "$subject" "Load test ${subject}" student 3
+    sql="${sql}${minted_sql};"
+    tokens+=("{\"key\":\"${key}\",\"token\":\"${minted_token}\"}")
   done
-  psql_vm "WITH v(subject, hash) AS (VALUES ${values}), u AS (INSERT INTO users (oidc_issuer, oidc_subject, display_name, preferred_username, role, acceptable_use_version, acceptable_use_accepted_at) SELECT '${ISSUER}', subject, 'Load test ' || subject, subject, 'student', (SELECT COALESCE((SELECT acceptable_use_version FROM settings WHERE id = 1), 1)), now() FROM v RETURNING id, oidc_subject) INSERT INTO sessions (id, user_id, expires_at) SELECT v.hash, u.id, now() + interval '3 hours' FROM u JOIN v ON v.subject = u.oidc_subject" >/dev/null \
+  psql_vm "$sql" >/dev/null \
     || { echo "Could not create the load-test users." >&2; return 1; }
   echo "Created ${N} student users under ${ISSUER}."
   STUDENTS_JSON="[$(IFS=,; echo "${tokens[*]}")]"

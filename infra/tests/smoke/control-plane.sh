@@ -44,18 +44,17 @@ SMOKE_RUN_ID="$(date -u +%m%d%H%M%S)"
 # with the cookie written to NAME's jar as a browser sign-in would.  The token goes
 # over ssh standard input, never in a command line.
 mint_user() {
-  local name="$1" display="$2" role="$3" subject token hash uid
+  local name="$1" display="$2" role="$3" subject uid
   subject="smoke-${SMOKE_RUN_ID}-${name}"
   created_user_subjects+=("$subject")
-  token=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
-  hash=$(printf '%s' "$token" | sha256sum | awk '{ print $1 }')
-  uid=$(printf '%s\n' "WITH u AS (INSERT INTO users (oidc_issuer, oidc_subject, display_name, preferred_username, role, acceptable_use_version, acceptable_use_accepted_at) VALUES ('${SMOKE_ISSUER}', '${subject}', '${display}', '${name}', '${role}', (SELECT COALESCE((SELECT acceptable_use_version FROM settings WHERE id = 1), 1)), now()) RETURNING id), s AS (INSERT INTO sessions (id, user_id, expires_at) SELECT '${hash}', id, now() + interval '1 hour' FROM u) SELECT id FROM u" \
-    | ssh_cmd_stdin "sudo -u postgres psql -X -q -t -A -v ON_ERROR_STOP=1 -d portikus" 2>/dev/null)
+  mint_session_sql "$SMOKE_ISSUER" "$subject" "$display" "$role"
+  uid=$(printf '%s\n' "$minted_sql" \
+    | ssh_cmd_stdin "sudo -u postgres psql -X -q -t -A -v ON_ERROR_STOP=1 -d portikus")
   if [ -z "$uid" ]; then
     bad "make ${role} ${subject} in PostgreSQL"
     return 1
   fi
-  printf '#HttpOnly_%s\tFALSE\t/\tTRUE\t0\t%s\t%s\n' "$PUBLIC_HOST" "$SESSION_COOKIE_NAME" "$token" \
+  printf '#HttpOnly_%s\tFALSE\t/\tTRUE\t0\t%s\t%s\n' "$PUBLIC_HOST" "$SESSION_COOKIE_NAME" "$minted_token" \
     | ssh_cmd_stdin "umask 077; cat > /tmp/portikus-smoke-${name}.jar"
 }
 
