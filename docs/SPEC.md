@@ -5335,8 +5335,9 @@ and the job answers it with a refused status. Each job keeps a set of the names
 it has taken, so a name it cannot remove is handled once and cannot loop.
 
 Added by Epic 82: every `portikus-*.service` takes the shared sandbox in
-`portikus-.service.d/hardening.conf`, including the units the lvm Ansible role
-installs in `/etc/systemd/system`. A unit leaves it only with a `hardening.conf`
+`portikus-.service.d/hardening.conf`, including the units setup installs in
+`/etc/systemd/system` (Dex, the workspace limits, egress DNS, the workspace
+proxy, storage-attach and thinpool-status). A unit leaves it only with a `hardening.conf`
 of its own in its own `.d` directory, and only seven units may: the root shell,
 setup, the image job, the two local backup units, storage-attach and
 thinpool-status. `packaging/tests/systemd-hardening-test.sh` pins each unit's

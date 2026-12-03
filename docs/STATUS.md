@@ -243,7 +243,7 @@ list was made and may already be fixed.
 - `e2e/chat-context-meter.spec.ts` "the readouts fit the row and pass axe at 420 px" fails about half the time, on the base too.
 - No browser test covers a side conversation ending on `/clear` or an agent swap, or Codex's read-only command rows in the side pane.
 - Under heavy machine load some chat Playwright specs time out; each passes when run alone; two chat composer specs are #1887. The workspace-agent unit suite has order dependence under `--sequence.shuffle`.
-- Two browser tests, `e2e/editor-schemes.spec.ts` (line 193) and `e2e/guard-settings.spec.ts` (line 125), failed even on retry in one run and passed when CI was rerun.
+- `e2e/guard-settings.spec.ts` (line 125) failed even on retry in one run and passed when CI was rerun.
 - An MCP tool call whose inner request is refused by the key's rate limit (429) writes no audit row, matching direct rate-limited requests (accepted).
 - The rehearsal smoke still skips one check: a packaged host has no `workspace.sh`.
 - `install-test.sh`'s first sign-in now runs the shared `infra/tests/first-signin-remote.sh`, which has not yet been run against a VM; the scheduled rehearsal run cannot sign in to a release older than the first one that ships that file, and its GitHub report needs the desktop keyring unlocked at night (otherwise only Pushover is sent).
@@ -255,5 +255,5 @@ list was made and may already be fixed.
 - `assistant-admin` e2e: an approval card sometimes never appears (#2397, found before Epic 82).
 - About 52 API test files build their own server instead of `useApiWorld`, and `site/signin.ts` swallows `OidcError` without a log line.
 - Docs still say "pilot" in places, and `docs/OPERATIONS.md`, `infra/README.md` and `docs/WORKFLOW.md` still pass `TOFU_ENV=rehearsal-libvirt` and `PORTIKUS_PUBLIC_PORT=443` in commands where they are now the defaults.
+- The rehearsal VM cannot exercise a real ACME certificate issue (it needs a public name that reaches the VM) or an offsite backup (it needs a second machine); Epic 82's rehearsal ran every other path.
 - `design/system/components/index.d.ts` still declares `DialogTrigger`, which was deleted from `packages/ui`.
-- `work/tabItems.ts` still has dead `"diff"` handling, because the saved-layout contract still accepts a `diff` node.
