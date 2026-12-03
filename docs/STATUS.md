@@ -103,6 +103,7 @@ that is not a gap in something built goes in a GitHub issue instead.
 - **Epic 79, fix batch after Epic 78.** Lab VM 140 replaces the retired pilot as the development and test target until the class starts (the `lab-deploy` skill, OPERATIONS.md "The lab VM"); the smoke and security suites run Incus and LVM through `sudo -n` and skip the public-site probe control when the host forwards the public port to another VM; `make rehearsal-snapshot` and `make rehearsal-rollback` let a rerun start at the smoke; a nightly rehearsal run on the developer host tests each new published release and reports failures by GitHub issue and Pushover; the preview bootstrap page's `frame-ancestors` follows the grant's presentation; and the preview gateway keeps every cookie a student's server sets host-only and never lets it set the Portikus preview cookie, WebSocket upgrades included, so a preview suffix that is not a public suffix is safe from server-set cookie tossing (SPEC.md sections 21 and 24.3; BROWSER-HANDLING.md 7.4 and 16.2; WORKFLOW.md, "Scheduled rehearsal run").
 - **Epic 80, fix batch from the lab VM chat check.** The empty work area opens each agent's GUI chat; a subagent row in the left pane and the chat's subagent panel stay working while the subagent waits on a background job it started, for Claude Code by tracking job ids from its hooks and the SDK's background task set, with Monitors excluded (ADR 0070 item 5; Codex measured and already correct); a closed preview tab stays closed across a reload; and read-aloud volume and speed are per-student settings (SPEC.md sections 8.3, 10.8, 13.5 and 25.10).
 - **Epic 81, fix batch from the 2 December 2026 code audit.** Ten defects fixed: in a Codex chat a typed deny reason or plan answer is sent as plain text instead of running as a command; a Claude chat's effort follows a model change; `/mcp` no longer leaves Escape and the history keys dead; the admin Image, Certificate and Health tabs keep their data when a poll fails; duplicating a project no longer shows a half-copied folder; the installer, setup and the certificate job share one email rule and setup's sign-in checks follow the site job; the infrastructure and packaging checks are one list that `make` and CI both run; the e2e site specs no longer race on a shared store and a database test skips without a database; a root file whose name starts with `..` is searched and watched; and a closed link-opened file tab stays closed after a reload. Twelve refactorings gave each duplicated rule or job one home: the routes only Caddy may call (refused on the public site and checked against every API route), who counts as staff, path containment in the workspace agent, a fake chat agent that follows the real host, fresh-chat growth counted only by the host, a split chat composer that no longer searches the page for its controls, a split work area, the admin job panel, the worker's running-to-stopping path and its retry gate, checked Incus replies, and the project slug rule (SPEC.md sections 5.2, 10.8, 24.6, 24.7 and 24.10).
+- **Epic 82, second fix batch from the 2 December 2026 code audit.** The audit's remaining issues as one batch. Eleven defects fixed: a multi-file delete or move that fails part-way can be retried; the close-tab warning counts only live terminals; a preview redirect with a query and no path is rewritten; the installed backup `--check-state` no longer sources a test library; a workspace start retried during a stop carries on instead of failing on "Invalid PID -1"; Claude's session record is written in order after two quick `/clear` commands; the Claude login check passes on developer machines, and so does the real-CLI chat test when the account has claude.ai connectors; focus moves to Model when an open chat picker goes away; Escape in a submenu stays closed under a resting pointer; and a failed Dex sign-in no longer puts the identity library's message in the log. Refactorings and test-code cleanups across the web app, API, worker, controller, workspace agent, packaging, infrastructure and e2e suites gave each repeated rule one home, among them the Meter's level, the split settings dialog and preview routes, one WebSocket backpressure helper, and one test database and API test world. The unifications Todd ruled are built: the design type scale is Tailwind's text scale with the design's line heights, the admin stat label, preview buttons and Docker seed card match their neighbours, and the rehearsal VM is the Makefile's default target. The five root jobs share one request queue with one acceptance rule (#2312), and every service takes a shared systemd hardening baseline (#2335) (SPEC.md sections 21.12, 24.1, 24.13 and 25.8).
 
 ## Open items
 
@@ -161,6 +162,7 @@ list was made and may already be fixed.
 - A named pipe at `/etc/hosts` or `/etc/docker/daemon.json` blocks the controller's read at start, for that workspace only (unverified).
 - Wanted: a bandwidth cap per workspace (#915), ZFS storage (#799), admin-chosen image packages (#627) and per-course tool versions (#1623).
 - The worker's grace and idle stops move a workspace with no instance name to stopping and then skip it, so it stays in stopping until the stop timeout (found in Epic 81).
+- Recovery storage is measured two ways: the API sums raw bytes, and the worker's retention counts block-rounded sizes. Both are left as they are.
 
 ### Files, editor and terminals
 
@@ -202,6 +204,7 @@ list was made and may already be fixed.
 - A model row from Claude Code whose value ends in `[1m]` would be listed as its own family and never highlight (only if Claude Code lists such rows).
 - Unread marks do not survive a reload, and usage warnings are remembered per browser, not per user.
 - The fake chat agent sends no `rules` after `/clear` or a handoff's fresh start, where the real host does (Epic 81 T4).
+- Codex caps a tool's output in the chat and Claude does not.
 
 ### Built-in AI
 
@@ -217,6 +220,7 @@ list was made and may already be fixed.
 - A course profile change picked up when the window regains focus can remove the control that has focus.
 - Audit has no date-range or result filter; both need an API change.
 - Each course card on the instructor's course list asks for its own members and live help counts; the course list response could carry them in one request.
+- `useFocusFirstError` does not blur before focusing, unlike `focusField`.
 
 ### Infrastructure, packaging and backups
 
@@ -230,6 +234,9 @@ list was made and may already be fixed.
 - The shared coding-agent tools arrive only when setup runs, about two minutes after an upgrade restart.
 - Certificates: only Cloudflare DNS-01 is tested end to end, re-applying the same settings leaves Caddy serving its old certificate until renewal, split-horizon DNS can make a public name read as private, and the internal authority's 12-hour certificates show the red expiry notice.
 - Wanted: the libvirt provider 0.9 (#767).
+- The debconf scenario `ui-cache-existing-file` (`packaging/tests/debconf-test.sh`) fails on a development host, depending on its free disk.
+- The alerts job and `postinst` still read an old `alerts.env` on upgrade, though no install has one.
+- The local backup units, the image job and the lvm role's two units keep their own weaker sandboxes (SPEC.md section 24.1) until a rehearsal tests them under the shared baseline.
 
 ### Tests and docs
 
@@ -245,3 +252,8 @@ list was made and may already be fixed.
 - `projects.state` and `projects.source` are still typed as strings in the database schema (Epic 81 T2 left them, because typing them touched another task's file).
 - Playwright runs on a host where other jobs start and stop Docker containers can fail with `net::ERR_NETWORK_CHANGED`.
 - The Vite dev proxy in `apps/web/vite.config.ts` lacks `/mcp`, `/openapi.json` and `/.well-known/portikus-preflight/*`, which Caddy proxies to the API (Epic 81 T1).
+- `assistant-admin` e2e: an approval card sometimes never appears (#2397, found before Epic 82).
+- About 52 API test files build their own server instead of `useApiWorld`, and `site/signin.ts` swallows `OidcError` without a log line.
+- Docs still say "pilot" in places, and `docs/OPERATIONS.md`, `infra/README.md` and `docs/WORKFLOW.md` still pass `TOFU_ENV=rehearsal-libvirt` and `PORTIKUS_PUBLIC_PORT=443` in commands where they are now the defaults.
+- `design/system/components/index.d.ts` still declares `DialogTrigger`, which was deleted from `packages/ui`.
+- `work/tabItems.ts` still has dead `"diff"` handling, because the saved-layout contract still accepts a `diff` node.
