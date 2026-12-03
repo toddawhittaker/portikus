@@ -10,7 +10,7 @@ import {
 } from "@portikus/auth/testing";
 import { HealthResponse } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbTest, hasTestDb, type TestDb } from "@portikus/db/testing";
 import { type LogLevel, silentLogger } from "@portikus/observability";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { Kysely } from "kysely";
@@ -300,7 +300,7 @@ beforeEach(async () => {
 	await testDb.truncate();
 });
 
-test.skipIf(skip)("a request with a session names the user on its line", async () => {
+dbTest("a request with a session names the user on its line", async () => {
 	const { logger, lines } = collectingLogger();
 	const config = testConfig(mock.issuer);
 	const app = buildServer({

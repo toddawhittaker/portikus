@@ -1,8 +1,8 @@
 import type { WorkspaceState } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
 import type { Logger, LogLevel } from "@portikus/observability";
 import { collectingLogger } from "@portikus/observability/testing";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 import { startLogLevelSync } from "./log-level.js";
 import { type FakeAgent, startFakeAgent } from "./testing/fake-agent/index.js";
 
@@ -17,7 +17,6 @@ function testLabel(): string {
  * workspace's agent (ADR 0012, SPEC.md §25.6).
  */
 
-const skip = !hasTestDb();
 const AGENT_TOKEN = "log-level-test-token";
 
 let testDb: TestDb;
@@ -76,19 +75,16 @@ function startSync(logger: Logger) {
 }
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	agent = await startFakeAgent(AGENT_TOKEN);
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await agent.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	agent.logLevels.length = 0;
 	agent.failLogLevel = false;
@@ -98,7 +94,7 @@ beforeEach(async () => {
 		.execute();
 });
 
-test.skipIf(skip)("an override is applied and then cleared", async () => {
+dbTest("an override is applied and then cleared", async () => {
 	const { logger, lines } = collectingLogger();
 	const sync = startSync(logger);
 	try {
@@ -117,7 +113,7 @@ test.skipIf(skip)("an override is applied and then cleared", async () => {
 	}
 });
 
-test.skipIf(skip)(
+dbTest(
 	"clearing the override pushes null, so each agent keeps its own level",
 	async () => {
 		const { logger } = collectingLogger();
@@ -137,7 +133,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("each running workspace is pushed once, not every tick", async () => {
+dbTest("each running workspace is pushed once, not every tick", async () => {
 	const { logger } = collectingLogger();
 	const sync = startSync(logger);
 	try {
@@ -156,39 +152,36 @@ test.skipIf(skip)("each running workspace is pushed once, not every tick", async
 	}
 });
 
-test.skipIf(skip)(
-	"a workspace that stops and starts again is pushed again",
-	async () => {
-		const { logger } = collectingLogger();
-		const sync = startSync(logger);
-		try {
-			const id = await makeWorkspace("running");
-			await setOverride("debug");
-			await sync.tick();
-			expect(agent.logLevels).toHaveLength(1);
+dbTest("a workspace that stops and starts again is pushed again", async () => {
+	const { logger } = collectingLogger();
+	const sync = startSync(logger);
+	try {
+		const id = await makeWorkspace("running");
+		await setOverride("debug");
+		await sync.tick();
+		expect(agent.logLevels).toHaveLength(1);
 
-			await testDb.db
-				.updateTable("workspaces")
-				.set({ state: "stopped", updated_at: new Date().toISOString() })
-				.where("id", "=", id)
-				.execute();
-			await sync.tick();
-			expect(agent.logLevels).toHaveLength(1);
+		await testDb.db
+			.updateTable("workspaces")
+			.set({ state: "stopped", updated_at: new Date().toISOString() })
+			.where("id", "=", id)
+			.execute();
+		await sync.tick();
+		expect(agent.logLevels).toHaveLength(1);
 
-			await testDb.db
-				.updateTable("workspaces")
-				.set({ state: "running", updated_at: new Date().toISOString() })
-				.where("id", "=", id)
-				.execute();
-			await sync.tick();
-			expect(agent.logLevels).toEqual(["debug", "debug"]);
-		} finally {
-			sync.stop();
-		}
-	},
-);
+		await testDb.db
+			.updateTable("workspaces")
+			.set({ state: "running", updated_at: new Date().toISOString() })
+			.where("id", "=", id)
+			.execute();
+		await sync.tick();
+		expect(agent.logLevels).toEqual(["debug", "debug"]);
+	} finally {
+		sync.stop();
+	}
+});
 
-test.skipIf(skip)("a failed push is logged at debug and tried again", async () => {
+dbTest("a failed push is logged at debug and tried again", async () => {
 	const { logger, lines } = collectingLogger("debug");
 	const sync = startSync(logger);
 	try {
@@ -215,7 +208,7 @@ test.skipIf(skip)("a failed push is logged at debug and tried again", async () =
 	}
 });
 
-test.skipIf(skip)("a second sweep started while one runs does nothing", async () => {
+dbTest("a second sweep started while one runs does nothing", async () => {
 	const { logger } = collectingLogger();
 	const sync = startSync(logger);
 	try {
