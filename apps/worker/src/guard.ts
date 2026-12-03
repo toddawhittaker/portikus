@@ -21,6 +21,7 @@ import { errorMessage, type Logger } from "@portikus/observability";
 import { type Kysely, sql } from "kysely";
 import { type ControllerClient, controllerErrorCode } from "./controller-client.js";
 import { startLoop } from "./loop.js";
+import { createRetryGate } from "./retry-gate.js";
 
 /** How long one usage listing may take before the tick gives up. */
 const USAGE_TIMEOUT_MS = 20_000;
@@ -91,8 +92,8 @@ function round1(value: number): number {
 export function createGuard(options: GuardOptions): () => Promise<void> {
 	const { db, controller, logger } = options;
 	const now = options.now ?? (() => new Date());
-	// Workspace id to the allowance whose write failed, so each failure is audited once.
-	const failures = new Map<string, string | null>();
+	// No rest: a failed allowance write is tried again on the next tick, and audited once.
+	const gate = createRetryGate<string | null>({ now });
 
 	return async function tick(): Promise<void> {
 		try {
@@ -497,17 +498,16 @@ export function createGuard(options: GuardOptions): () => Promise<void> {
 		wanted: string | null,
 	): Promise<void> {
 		if (inst.cpuAllowance === wanted) {
-			failures.delete(id);
+			gate.clear(id);
 			return;
 		}
 		try {
 			await controller.setCpuAllowance(inst.name, wanted);
-			failures.delete(id);
+			gate.clear(id);
 		} catch (e) {
 			const errorCode = controllerErrorCode(e);
 			logger.warn({ workspaceId: id, errorCode }, "cpu allowance write failed");
-			if (!(failures.has(id) && failures.get(id) === wanted)) {
-				failures.set(id, wanted);
+			if (gate.recordFailure(id, wanted)) {
 				await recordAudit(db, {
 					actor: "worker",
 					target: id,

@@ -957,3 +957,25 @@ test.skipIf(skip)(
 		expect(h.allowance).toBeNull();
 	},
 );
+
+test.skipIf(skip)(
+	"a second failure of the same allowance writes no audit row, and the write is tried again",
+	async () => {
+		const ws = await insertWorkspace();
+		const h = harness({ instance: ws.instance, busy: () => 1 });
+		h.controller.setCpuAllowanceError = FakeControllerClient.error("INCUS_UNAVAILABLE");
+		await h.tick();
+		await h.steps(33);
+		const calls = h.allowanceCalls().length;
+		const failed = () =>
+			audits(ws.id).then((rows) =>
+				rows.filter((a) => a.action === "workspace.cpu_throttle_failed"),
+			);
+		expect(await failed()).toHaveLength(1);
+
+		h.controller.setCpuAllowanceError = FakeControllerClient.error("TIMEOUT");
+		await h.step();
+		expect(h.allowanceCalls()).toHaveLength(calls + 1);
+		expect(await failed()).toHaveLength(1);
+	},
+);

@@ -308,3 +308,25 @@ test.skipIf(skip)("the timer runs a tick at once and stops", async () => {
 		vi.useRealTimers();
 	}
 });
+
+test.skipIf(skip)(
+	"a second failure of the same limits inside the rest makes no call and no audit row",
+	async () => {
+		const ws = await insertWorkspace({ config: { cpu: 8 }, applied: null });
+		let clock = new Date("2026-09-27T10:00:00Z");
+		const { controller, tick, sets } = build(() => clock);
+		controller.setLimitsError = new ControllerClientError(
+			"BAD_REQUEST",
+			"too many CPUs",
+		);
+
+		await tick();
+		expect(sets()).toHaveLength(1);
+		expect(await audits(ws.id)).toHaveLength(1);
+
+		clock = new Date(clock.getTime() + (LIMITS_RETRY_SECONDS * 1000 - 1));
+		await tick();
+		expect(sets()).toHaveLength(1);
+		expect(await audits(ws.id)).toHaveLength(1);
+	},
+);

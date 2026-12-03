@@ -231,3 +231,26 @@ describe.skipIf(skip)("the egress apply loop (ADR 0038)", () => {
 		expect((await settings()).egress_applied_version).toBe(9);
 	});
 });
+
+describe.skipIf(skip)("the egress apply loop rest", () => {
+	test("a second failure of the same version inside the rest makes no call and no audit row", async () => {
+		await setPolicy({ version: 5, applied: 4 });
+		const controller = new FakeControllerClient();
+		controller.egressResult = FakeControllerClient.error("TIMEOUT");
+		let t = new Date("2026-09-27T12:00:00Z").getTime();
+		const tick = createEgressSync({
+			db: tdb.db,
+			controller,
+			logger: collectingLogger().logger,
+			now: () => new Date(t),
+		});
+		await tick();
+		expect(controller.calls).toHaveLength(1);
+		expect(await audits()).toHaveLength(1);
+
+		t += EGRESS_RETRY_SECONDS * 1000 - 1;
+		await tick();
+		expect(controller.calls).toHaveLength(1);
+		expect(await audits()).toHaveLength(1);
+	});
+});
