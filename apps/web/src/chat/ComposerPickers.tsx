@@ -191,6 +191,7 @@ interface PickProps {
 	/** The value a chat starts with, marked "Default" in the menu. */
 	start?: string;
 	onChoose: (value: string) => void;
+	onMenuOpenChange: (open: boolean) => void;
 	describedBy?: string;
 	/** Not the start value, so it is set apart. */
 	changed?: boolean;
@@ -206,6 +207,7 @@ function Pick({
 	choices,
 	start,
 	onChoose,
+	onMenuOpenChange,
 	describedBy,
 	changed = false,
 	warning = false,
@@ -214,7 +216,7 @@ function Pick({
 	const current = choices.find((choice) => choice.value === value);
 	const shown = current?.label ?? value;
 	return (
-		<MenuRoot>
+		<MenuRoot onOpenChange={onMenuOpenChange}>
 			<MenuTrigger asChild={true}>
 				<button
 					type="button"
@@ -323,6 +325,8 @@ interface PickersProps {
 	/** Whether the MCP server list is showing; the composer opens it for `/mcp`. */
 	mcpOpen: boolean;
 	onMcpOpenChange: (open: boolean) => void;
+	/** A picker's menu opened or closed. */
+	onMenuOpenChange: (open: boolean) => void;
 	/**
 	 * Put the other agent in this chat's place; absent where the chat has no
 	 * work area to swap it in. It settles when the swap is asked for, and a
@@ -352,6 +356,7 @@ export function ComposerPickers({
 	onOpenChange,
 	mcpOpen,
 	onMcpOpenChange,
+	onMenuOpenChange,
 	onSwitchAgent,
 }: PickersProps) {
 	const settings = useStore(store, (state) => state.settings);
@@ -516,6 +521,7 @@ export function ComposerPickers({
 				{isSpeechSupported() ? <ReadAloudSwitch readAloud={readAloud} /> : null}
 				<div className="pk-composer-picks-fields">
 					<Pick
+						onMenuOpenChange={onMenuOpenChange}
 						label="Agent"
 						testId="composer-agent"
 						value={agent}
@@ -533,6 +539,7 @@ export function ComposerPickers({
 							{/* One unit, so Version never wraps away from Model. */}
 							<div className="pk-picker-pair">
 								<Pick
+									onMenuOpenChange={onMenuOpenChange}
 									label="Model"
 									testId="composer-model"
 									value={current?.family ?? shown.model}
@@ -541,6 +548,7 @@ export function ComposerPickers({
 								/>
 								{versions.length > 0 ? (
 									<Pick
+										onMenuOpenChange={onMenuOpenChange}
 										label="Version"
 										testId="composer-version"
 										value={current?.pinned ?? current?.family ?? shown.model}
@@ -550,6 +558,7 @@ export function ComposerPickers({
 								) : null}
 							</div>
 							<Pick
+								onMenuOpenChange={onMenuOpenChange}
 								label="Effort"
 								testId="composer-effort"
 								value={shown.effort}
@@ -559,6 +568,7 @@ export function ComposerPickers({
 								onChoose={(effort) => ask({ effort: ChatEffort.parse(effort) })}
 							/>
 							<Pick
+								onMenuOpenChange={onMenuOpenChange}
 								label="Permissions"
 								testId="composer-mode"
 								value={shown.mode}
@@ -580,7 +590,7 @@ export function ComposerPickers({
 					<McpServers
 						servers={mcp}
 						agent={agent}
-						expanded={mcpOpen}
+						expanded={open && mcpOpen}
 						onExpandedChange={onMcpOpenChange}
 					/>
 				</div>

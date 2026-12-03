@@ -431,6 +431,34 @@ test("Escape in the message box stops a running turn, but first closes an open p
 		.toEqual([{ type: "interrupt" }]);
 });
 
+test("after /mcp is run and the options are closed, Escape in the message box still stops the turn", async ({
+	page,
+	context,
+}) => {
+	const student = await createStudent(context);
+	const { id, view, box } = await startHeldTurn(page, student);
+	await box.click();
+	await page.keyboard.type("/mc");
+	await expect(view.getByRole("option", { name: /\/mcp/ })).toBeVisible();
+	await page.keyboard.press("Enter");
+	await expect(view.getByTestId("composer-mcp")).toHaveAttribute(
+		"aria-expanded",
+		"true",
+	);
+	// Closing the panel with its button takes the MCP list with it.
+	await view.getByTestId("composer-options").click();
+	await expect(view.getByTestId("composer-picks")).toBeHidden();
+	await expect(view.getByTestId("composer-mcp")).toHaveAttribute(
+		"aria-expanded",
+		"false",
+	);
+	await box.focus();
+	await box.press("Escape");
+	await expect
+		.poll(async () => receivedFrames(id, "interrupt"))
+		.toEqual([{ type: "interrupt" }]);
+});
+
 test("Stop pressed from the keyboard ends the turn and leaves the keyboard in the message box", async ({
 	page,
 	context,

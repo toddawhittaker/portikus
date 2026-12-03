@@ -60,6 +60,7 @@ let panelOpen: boolean;
 let toggled: boolean[];
 let mcpOpen: boolean;
 let mcpToggled: boolean[];
+let menuToggled: boolean[];
 let agentsAsked: string[];
 /** What the next agent swap answers; null leaves the picker without a swap. */
 let swapAnswer: (() => Promise<void>) | null;
@@ -89,6 +90,7 @@ function draw(
 				onOpenChange={(next) => toggled.push(next)}
 				mcpOpen={mcpOpen}
 				onMcpOpenChange={(next) => mcpToggled.push(next)}
+				onMenuOpenChange={(next) => menuToggled.push(next)}
 				onSwitchAgent={
 					swapAnswer === null
 						? undefined
@@ -133,6 +135,7 @@ beforeEach(() => {
 	toggled = [];
 	mcpOpen = false;
 	mcpToggled = [];
+	menuToggled = [];
 	agentsAsked = [];
 	swapAnswer = () => Promise.resolve();
 });
@@ -1025,4 +1028,22 @@ test("answering the question does not close the options panel", () => {
 	expect(toggled).toEqual([]);
 	fireEvent.click(change);
 	expect(toggled).toEqual([]);
+});
+
+test("a picker's menu reports that it opened and that it closed", () => {
+	panelOpen = true;
+	draw();
+	const menu = open("Effort");
+	expect(menuToggled).toEqual([true]);
+	fireEvent.keyDown(menu, { key: "Escape" });
+	expect(menuToggled).toEqual([true, false]);
+});
+
+test("the MCP field reads as collapsed while the options panel is hidden", () => {
+	panelOpen = false;
+	mcpOpen = true;
+	draw();
+	expect(screen.getByTestId("composer-mcp").getAttribute("aria-expanded")).toBe(
+		"false",
+	);
 });
