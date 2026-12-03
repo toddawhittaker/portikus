@@ -465,7 +465,7 @@ backup: backup-setup ## Pull an encrypted backup of the VM to the host (CHECK_ST
 	@test -n "$(TOFU_VM_NAME)" || { echo "backup: no VM name in $(TOFU_STATE); run make infra-apply first"; exit 1; }
 	@echo "backup: reading from VM '$(TOFU_VM_NAME)' at $(VM_IP)"
 	PORTIKUS_BACKUP_DIR=$(PORTIKUS_BACKUP_DIR) PORTIKUS_BACKUP_RECIPIENTS=$(PORTIKUS_BACKUP_RECIPIENTS) \
-		PORTIKUS_BACKUP_MAC_KEY=$(PORTIKUS_BACKUP_MAC_KEY) bash infra/host/backup.sh $(if $(CHECK_STATE),--check-state,) --vm-name "$(TOFU_VM_NAME)" $(VM_IP)
+		PORTIKUS_BACKUP_MAC_KEY=$(PORTIKUS_BACKUP_MAC_KEY) bash infra/$(if $(CHECK_STATE),tests/backup-check-state.sh,host/backup.sh) --vm-name "$(TOFU_VM_NAME)" $(VM_IP)
 
 # Fills in the @...@ values of the host backup units under infra/host/systemd.
 BACKUP_UNIT_SED = sed -e "s|@USER@|$$(id -un)|" -e "s|@BACKUP_DIR@|$(PORTIKUS_BACKUP_DIR)|" \
