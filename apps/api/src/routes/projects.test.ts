@@ -13,7 +13,7 @@ import {
 import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
-import { AgentClient } from "../agent-client.js";
+import { AgentCallError, AgentClient } from "../agent-client.js";
 import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
 import { settleOperation, waitForOperation } from "../testing/project-operation.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
@@ -1075,6 +1075,62 @@ test.skipIf(skip)("the listing still works when the agent is down", async () => 
 	expect(listed.json().projects[0].missing).toBeNull();
 	await lonely.close();
 });
+
+test.skipIf(skip)(
+	"the listing still works when the agent's reply cannot be read",
+	async () => {
+		await createProject(alice, workspaceId, { name: "garbled", source: "new" });
+		const listProjects = vi
+			.spyOn(AgentClient.prototype, "listProjects")
+			.mockRejectedValue(new AgentCallError("AGENT_UNAVAILABLE", "bad answer"));
+		const listed = await getListing();
+		listProjects.mockRestore();
+		expect(listed.statusCode).toBe(200);
+		expect(listed.json().projects).toHaveLength(1);
+		expect(listed.json().projects[0].isGitRepo).toBeNull();
+	},
+);
+
+test.skipIf(skip)(
+	"a listing failure that is not an agent failure is not hidden",
+	async () => {
+		const listProjects = vi
+			.spyOn(AgentClient.prototype, "listProjects")
+			.mockRejectedValue(new TypeError("a bug"));
+		const listed = await getListing();
+		listProjects.mockRestore();
+		expect(listed.statusCode).toBe(500);
+	},
+);
+
+test.skipIf(skip)(
+	"a create whose agent answer cannot be read is a 503, not a 500",
+	async () => {
+		const realFetch = globalThis.fetch;
+		const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+			const target = input instanceof Request ? input.url : String(input);
+			if (init?.method === "POST" && target.endsWith(`:${agent.port}/projects`)) {
+				return Promise.resolve(Response.json({ unexpected: true }));
+			}
+			return realFetch(input, init);
+		});
+		const created = await startCreate(alice, workspaceId, {
+			name: "garbled",
+			source: "new",
+		});
+		fetchSpy.mockRestore();
+		expect(created.statusCode).toBe(503);
+		expect(created.json().code).toBe("AGENT_UNAVAILABLE");
+	},
+);
+
+function getListing() {
+	return app.inject({
+		method: "GET",
+		url: `/workspaces/${workspaceId}/projects`,
+		headers: { cookie: alice.cookieHeader() },
+	});
+}
 
 test.skipIf(skip)(
 	"another student and an administrator get 404 on every project route",
