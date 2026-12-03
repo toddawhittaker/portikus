@@ -321,14 +321,14 @@
 .pk-ctx-meter .pk-meter-bar::-moz-meter-bar {
 	background: var(--agent);
 }
-.pk-ctx-meter .pk-meter-bar:-moz-meter-sub-optimum::-moz-meter-bar,
-.pk-ctx-meter .pk-meter-bar:-moz-meter-sub-sub-optimum::-moz-meter-bar {
+/* Not when full, so the Meter's own full fill shows. */
+.pk-ctx-meter
+	.pk-meter-line:not(.pk-meter--full)
+	.pk-meter-bar:-moz-meter-sub-optimum::-moz-meter-bar,
+.pk-ctx-meter
+	.pk-meter-line:not(.pk-meter--full)
+	.pk-meter-bar:-moz-meter-sub-sub-optimum::-moz-meter-bar {
 	background: var(--status-warning);
-}
-/* Full outranks the warning above whatever order the stylesheets load in. */
-.pk-ctx-meter.pk-meter--full .pk-meter-bar:-moz-meter-sub-optimum::-moz-meter-bar,
-.pk-ctx-meter.pk-meter--full .pk-meter-bar:-moz-meter-sub-sub-optimum::-moz-meter-bar {
-	background: var(--status-error);
 }
 
 /* The look steps up as the window fills: plain, then ink at 25%, the agent tint at 50%,
@@ -379,7 +379,7 @@
 
 .pk-picker-default {
 	color: var(--ink-muted);
-	font-size: 12px;
+	font-size: var(--text-xs);
 }
 
 .pk-picker-warning {
@@ -403,7 +403,7 @@
 .pk-picker-hint {
 	margin: 0;
 	color: var(--ink-muted);
-	font-size: 12px;
+	font-size: var(--text-xs);
 }
 
 /* The MCP server list: its own line of the panel under the fields, names at the start

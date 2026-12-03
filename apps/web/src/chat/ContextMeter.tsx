@@ -131,7 +131,7 @@ function ContextUse({
 	const alarm = level === "warning" || level === "full";
 	return (
 		<span
-			className={`pk-ctx pk-ctx-meter${alarm ? ` pk-meter--${level}` : ""}`}
+			className="pk-ctx pk-ctx-meter"
 			data-level={level}
 			title={COMPACT_HINT}
 			data-testid="composer-context"
@@ -144,6 +144,7 @@ function ContextUse({
 				label="Context"
 				value={percent}
 				max={100}
+				level={alarm ? level : undefined}
 				// The Meter warns strictly past `high`, so this warns from the top step itself.
 				high={WARN_AT_PERCENT - 1}
 				valueText={`about ${spokenTokens(usedTokens)} of ${spokenTokens(windowTokens)} tokens`}

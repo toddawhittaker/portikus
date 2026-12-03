@@ -52,6 +52,7 @@ describe("Tailwind text sizes follow the design type scale (docs/DESIGN.md)", ()
 		expect(declarations).toContain(`font-size: var(--text-${step})`);
 		expect(declarations).toContain(`var(--text-${step}--line-height)`);
 		expect(variable(css, `--text-${step}`)).toBe(size);
-		expect(variable(css, `--text-${step}--line-height`)).toBe(leading);
+		expect(variable(css, `--text-${step}--line-height`)).toBe(`var(--leading-${step})`);
+		expect(variable(css, `--leading-${step}`)).toBe(leading);
 	});
 });
