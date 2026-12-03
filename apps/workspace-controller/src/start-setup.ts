@@ -1,6 +1,8 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { errorMessage, type Logger } from "@portikus/observability";
+import type { z } from "zod";
 import { type IncusClient, IncusError } from "./incus.js";
+import { RunningState } from "./incus-shapes.js";
 
 // The in-container steps of a workspace start.
 
@@ -87,17 +89,9 @@ export async function writeStartFiles(
 	);
 }
 
-interface InstanceNetworkState {
-	status: string;
-	network?: Record<
-		string,
-		{ addresses?: Array<{ family: string; address: string; scope: string }> }
-	>;
-}
-
 /** The eth0 global IPv4 entry of a running instance, if it has one yet. */
 function runningGlobalIpv4(
-	state: InstanceNetworkState,
+	state: z.infer<typeof RunningState>,
 ): { family: string; address: string; scope: string } | undefined {
 	if (state.status !== "Running" || !state.network?.eth0) return undefined;
 	return state.network.eth0.addresses?.find(
@@ -107,18 +101,17 @@ function runningGlobalIpv4(
 
 /** Poll the instance state until it is Running with a global IPv4 address. */
 export async function waitForAddress(
-	client: Pick<IncusClient, "request">,
+	client: Pick<IncusClient, "get">,
 	name: string,
 	deadline: number,
 	signal?: AbortSignal,
 ): Promise<string> {
 	while (Date.now() < deadline) {
-		const state = (await client.request(
-			"GET",
+		const state = await client.get(
 			`/1.0/instances/${encodeURIComponent(name)}/state`,
-			undefined,
+			RunningState,
 			signal,
-		)) as InstanceNetworkState;
+		);
 		const addr = runningGlobalIpv4(state);
 		if (addr) return addr.address;
 

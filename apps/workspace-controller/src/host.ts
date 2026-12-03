@@ -7,6 +7,15 @@ import {
 } from "@portikus/contracts";
 import { createHostRateReader } from "./host-rates.js";
 import { type IncusClient, IncusError } from "./incus.js";
+import {
+	HostResources,
+	Image,
+	ImageAliasMaybe,
+	InstanceList,
+	PoolResources,
+	Profile,
+	StorageVolume,
+} from "./incus-shapes.js";
 
 // One reader per controller process, so each snapshot is a delta against the last.
 const readHostRates = createHostRateReader();
@@ -57,15 +66,7 @@ export async function readHostSnapshot(
 	const loadAverage = await (opts.loadAverage ?? readLoadAverage)();
 	const now = (opts.now ?? (() => new Date()))();
 
-	const resources = (await client.request(
-		"GET",
-		"/1.0/resources",
-		undefined,
-		signal,
-	)) as {
-		cpu?: { total?: number };
-		memory?: { used?: number; total?: number };
-	};
+	const resources = await client.get("/1.0/resources", HostResources, signal);
 	const pool = await readPoolUse(
 		client,
 		opts.pool,
@@ -73,22 +74,17 @@ export async function readHostSnapshot(
 		opts.thinPoolStatusPath,
 		signal,
 	);
-	const profile = (await client.request(
-		"GET",
+	const profile = await client.get(
 		`/1.0/profiles/${enc(opts.profile)}`,
-		undefined,
+		Profile,
 		signal,
-	)) as { config?: Record<string, unknown> };
+	);
 	const image = await readCurrentImage(client, opts.imageAlias, signal);
-	const instances = (await client.request(
-		"GET",
+	const instances = await client.get(
 		"/1.0/instances?recursion=1",
-		undefined,
+		InstanceList,
 		signal,
-	)) as Array<{
-		name: string;
-		config?: Record<string, unknown>;
-	}>;
+	);
 
 	return {
 		observedAt: now.toISOString(),
@@ -153,12 +149,11 @@ export async function readPoolUse(
 	statusPath?: string,
 	signal?: AbortSignal,
 ): Promise<Omit<HostSnapshot["pool"], "name">> {
-	const resources = (await client.request(
-		"GET",
+	const resources = await client.get(
 		`/1.0/storage-pools/${enc(pool)}/resources`,
-		undefined,
+		PoolResources,
 		signal,
-	)) as { space?: { used?: number; total?: number } };
+	);
 	return {
 		usedBytes: num(resources.space?.used),
 		totalBytes: num(resources.space?.total),
@@ -174,14 +169,11 @@ export async function readCurrentImage(
 ): Promise<HostSnapshot["image"]> {
 	let fingerprint: string;
 	try {
-		const target = (await client.request(
-			"GET",
+		const target = await client.get(
 			`/1.0/images/aliases/${enc(alias)}`,
-			undefined,
+			ImageAliasMaybe,
 			signal,
-		)) as {
-			target?: unknown;
-		};
+		);
 		const value = str(target.target);
 		if (value === null) return { fingerprint: null, serial: null };
 		fingerprint = value;
@@ -191,14 +183,7 @@ export async function readCurrentImage(
 		}
 		throw err;
 	}
-	const details = (await client.request(
-		"GET",
-		`/1.0/images/${enc(fingerprint)}`,
-		undefined,
-		signal,
-	)) as {
-		properties?: Record<string, unknown>;
-	};
+	const details = await client.get(`/1.0/images/${enc(fingerprint)}`, Image, signal);
 	return { fingerprint, serial: str(details.properties?.serial) };
 }
 
@@ -253,14 +238,7 @@ export async function growVolumes(
 	const current: Array<number | null> = [];
 	for (const want of wanted) {
 		const { volume } = want;
-		const info = (await client.request(
-			"GET",
-			volumePath(pool, volume),
-			undefined,
-			signal,
-		)) as {
-			config?: Record<string, unknown>;
-		};
+		const info = await client.get(volumePath(pool, volume), StorageVolume, signal);
 		const share = Number(info.config?.[SEED_SHARE_KEY] ?? 0);
 		if (Number.isInteger(share) && share > 0) want.gib += share;
 		const { gib } = want;
@@ -282,12 +260,10 @@ export async function growVolumes(
 	for (const [i, { volume, gib }] of wanted.entries()) {
 		if (current[i] === gib * 2 ** 30) continue;
 		// PATCH merges into the volume's config, so its volatile keys survive.
-		await client.request(
-			"PATCH",
-			volumePath(pool, volume),
-			{ config: { size: `${gib}GiB` } },
+		await client.request("PATCH", volumePath(pool, volume), {
+			body: { config: { size: `${gib}GiB` } },
 			signal,
-		);
+		});
 	}
 
 	return { homeGiB: sizes.homeGiB, dockerGiB: sizes.dockerGiB };
@@ -315,17 +291,14 @@ export async function ensureVolume(
 	signal?: AbortSignal,
 ): Promise<void> {
 	try {
-		await client.request(
-			"POST",
-			`/1.0/storage-pools/${enc(pool)}/volumes/custom`,
-			{
+		await client.request("POST", `/1.0/storage-pools/${enc(pool)}/volumes/custom`, {
+			body: {
 				name: volName,
 				config: { size: `${sizeGiB}GiB`, ...extraConfig },
 			},
 			signal,
-			undefined,
-			VOLUME_CREATE_TIMEOUT_MS,
-		);
+			timeoutMs: VOLUME_CREATE_TIMEOUT_MS,
+		});
 	} catch (err) {
 		if (err instanceof IncusError && err.code === "ALREADY_EXISTS") {
 			return;
@@ -341,7 +314,7 @@ export async function volumeExists(
 	signal?: AbortSignal,
 ): Promise<boolean> {
 	try {
-		await client.request("GET", volumePath(pool, volume), undefined, signal);
+		await client.request("GET", volumePath(pool, volume), { signal });
 		return true;
 	} catch (err) {
 		if (err instanceof IncusError && err.code === "NOT_FOUND") return false;
