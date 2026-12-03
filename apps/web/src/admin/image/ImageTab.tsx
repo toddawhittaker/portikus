@@ -75,7 +75,7 @@ const STATE_LABEL: Record<ImageJobView["state"], string> = {
 /** The Workspace image tab of the admin page (docs/SPEC.md section 22.4; ADR 0030). */
 export function ImageTab() {
 	const image = useAdminImage();
-	if (image.isError) {
+	if (image.isError && !image.data) {
 		const off = image.error instanceof ApiError && image.error.status === 404;
 		return (
 			<AdminSection title="Workspace image" intro={INTRO}>
@@ -107,7 +107,12 @@ export function ImageTab() {
 			</AdminSection>
 		);
 	}
-	return <ImageSections data={image.data} />;
+	return (
+		<ImageSections
+			data={image.data}
+			refreshError={image.isError ? image.error : null}
+		/>
+	);
 }
 
 type Confirming =
@@ -116,7 +121,13 @@ type Confirming =
 	| { kind: "fetch" }
 	| { kind: "delete"; version: string; workspaces: number; sizeBytes: number | null };
 
-function ImageSections({ data }: { data: AdminImage }) {
+function ImageSections({
+	data,
+	refreshError,
+}: {
+	data: AdminImage;
+	refreshError: Error | null;
+}) {
 	const toast = useToast();
 	const ask = useRequestImageJob();
 	const [confirming, setConfirming] = useState<Confirming | null>(null);
@@ -144,6 +155,11 @@ function ImageSections({ data }: { data: AdminImage }) {
 
 	return (
 		<AdminSection title="Workspace image" intro={INTRO}>
+			{refreshError ? (
+				<p className="m-0 text-status-error" role="alert">
+					Could not refresh, so this may be out of date. {errorText(refreshError)}
+				</p>
+			) : null}
 			{data.newerPublished ? (
 				// The daily check found it; it clears once that version is on the server.
 				<div
@@ -431,7 +447,7 @@ function JobGroup({
 	busy: boolean;
 	onMakeDefault: (version: string) => void;
 }) {
-	const detail = useImageJob(job.id);
+	const detail = useImageJob(job.id, job.state);
 	const shown = detail.data?.job ?? job;
 	const log = detail.data?.log ?? [];
 	// A finished fetch or build leaves a new candidate: show its changes and offer Make default.

@@ -29,15 +29,19 @@ export function useAdminImage() {
 	});
 }
 
-/** One job's status and the tail of its log. */
-export function useImageJob(id: string | null) {
+/**
+ * One job's status and the tail of its log. Until the first answer arrives,
+ * `pageState` (the job's state on the page) decides the polling, so a first
+ * failed fetch does not freeze the log of a job that is still running.
+ */
+export function useImageJob(id: string | null, pageState: ImageJobState) {
 	return useQuery({
 		queryKey: [...imageKey, "job", id],
 		queryFn: () =>
 			request(ImageJobDetail, `/admin/image/jobs/${encodeURIComponent(id ?? "")}`),
 		enabled: id !== null,
 		refetchInterval: (query) =>
-			isActive(query.state.data?.job.state) ? IMAGE_POLL_MS : false,
+			isActive(query.state.data?.job.state ?? pageState) ? IMAGE_POLL_MS : false,
 	});
 }
 

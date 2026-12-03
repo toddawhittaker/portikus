@@ -797,3 +797,36 @@ test("comparing an older image with one that has no claude or codex leaves the a
 	await expect(diff).not.toContainText("claude");
 	await expect(diff).not.toContainText("codex");
 });
+
+test("one failed poll keeps the page and says so, then the next poll clears it", async ({
+	page,
+}) => {
+	await open(page);
+	await page.getByRole("button", { name: "Update to latest published" }).click();
+	await confirmDialog(page).getByRole("button", { name: "Update" }).click();
+	const { id } = await takeRequest();
+	await writeStatus(id, "fetch", "running", "Downloading", null);
+	await writeLog(id, ["fetching image-2026.09.10"]);
+	const job = page.getByTestId("image-job");
+	await expect(job.getByTestId("image-job-log")).toContainText("fetching image");
+
+	let failing = true;
+	await routeApi(page, "**/admin/image", (route) =>
+		failing
+			? route.fulfill({
+					status: 502,
+					contentType: "application/json",
+					body: JSON.stringify({ code: "BAD_GATEWAY", message: "Bad gateway." }),
+				})
+			: route.fallback(),
+	);
+	const alert = page.getByRole("alert").filter({ hasText: "Could not refresh" });
+	await expect(alert).toBeVisible({ timeout: 10_000 });
+	// The sections stay, instead of the page turning into an error line.
+	await expect(page.getByTestId("image-default")).toHaveText(CURRENT);
+	await expect(job).toBeVisible();
+
+	failing = false;
+	await expect(alert).toHaveCount(0, { timeout: 10_000 });
+	await expect(page.getByTestId("image-default")).toHaveText(CURRENT);
+});
