@@ -16,13 +16,13 @@
 #                               rebuild exercise sets it).  Adds the
 #                               restored-data and Incus script checks, and
 #                               lets the lifecycle block run beside the
-#                               restored workspaces.  Refused on the pilot.
+#                               restored workspaces.  Only on the rehearsal VM.
 #   PORTIKUS_BACKUP_IDENTITY    the age key that opens that set
 #                               (default ~/.config/portikus/backup-age-key.txt).
 #   PORTIKUS_REHEARSAL_VM_IP    the rehearsal VM's address from its own
 #                               OpenTofu state (make smoke-test sets it).
 #                               Only that VM signs an https mock LMS a
-#                               certificate.
+#                               certificate or has its API restarted.
 #   PORTIKUS_SSH_USER           the account to SSH in as (default deploy).  It
 #                               needs passwordless sudo, which every Incus
 #                               and LVM call here goes through (sudo -n); it
@@ -66,18 +66,15 @@ fi
 . "${TESTS_DIR}/lib.sh"
 . "${TESTS_DIR}/smoke/helpers.sh"
 
-echo "--- Portikus pilot smoke test ---"
+echo "--- Portikus smoke test ---"
 echo "Target: ${VM}"
 echo ""
 
 # The restored-data run also lets the lifecycle block work beside other
-# people's workspaces, which is only safe on a copy, never on the pilot.
-if [ -n "$RESTORED_SET" ]; then
-  vm_hostname=$(ssh_cmd hostname 2>/dev/null || true)
-  if [ -z "$vm_hostname" ] || [ "$vm_hostname" = portikus ]; then
-    echo "smoke-test: PORTIKUS_SMOKE_RESTORED_SET is for a rehearsal copy; ${VM} is '${vm_hostname:-unreachable}'" >&2
-    exit 2
-  fi
+# people's workspaces, which is only safe on a copy, never on a live server.
+if [ -n "$RESTORED_SET" ] && ! on_rehearsal_vm; then
+  echo "smoke-test: PORTIKUS_SMOKE_RESTORED_SET is for the rehearsal VM (${PORTIKUS_REHEARSAL_VM_IP:-none in its state}); ${VM} is not it" >&2
+  exit 2
 fi
 
 # One trap for the whole run: the control plane checks' cleanup when they

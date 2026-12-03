@@ -5,8 +5,8 @@
 # Then the same for a Codex chat tab, with no Codex login: attach and receive
 # the snapshot, the models, the five modes and settings naming codex
 # (SPEC.md 10.8).
-# No prompt is sent, so no account is needed; a real turn belongs to the
-# pilot.
+# No prompt is sent, so no account is needed; a real turn is a manual check
+# on a live server.
 # Sourced by terminals.sh while alice's workspace is running.
 # shellcheck disable=SC2154  # set by smoke-test.sh and the files sourced before this one
 

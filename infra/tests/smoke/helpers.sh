@@ -4,17 +4,14 @@
 # Sourced by infra/tests/smoke-test.sh, which sets the globals and helpers used here.
 # shellcheck disable=SC2154  # set by smoke-test.sh
 
-# -n keeps the remote command away from this script's standard input. Without
-# it, ssh forwards our terminal as a pipe that never ends, and a remote incus
-# command waits forever for a YAML config on it.
-ssh_cmd() {
-  ssh -n "${ssh_mux_opts[@]}" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 "${SSH_USER}@${VM}" "$@"
-}
+ssh_cmd() { vm_ssh "${SSH_USER}@${VM}" "$@"; }
+ssh_cmd_stdin() { vm_ssh_stdin "${SSH_USER}@${VM}" "$@"; }
 
-# Same connection, but for the calls that deliberately feed the remote
-# command on standard input.
-ssh_cmd_stdin() {
-  ssh "${ssh_mux_opts[@]}" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 "${SSH_USER}@${VM}" "$@"
+# True only when the target is the rehearsal VM its own OpenTofu state names
+# (make smoke-test passes PORTIKUS_REHEARSAL_VM_IP).  Anything else may be a
+# live server.
+on_rehearsal_vm() {
+  [ -n "${PORTIKUS_REHEARSAL_VM_IP:-}" ] && [ "$VM" = "$PORTIKUS_REHEARSAL_VM_IP" ]
 }
 
 # check_gt LABEL THRESHOLD CMD [ARGS...]
@@ -49,10 +46,6 @@ check_zero_lines() {
 skipped=0
 skip() { printf '\033[1;33mSKIP\033[0m  %s\n' "$1"; skipped=$((skipped + 1)); }
 
-# workspace_ip INSTANCE — the address on the workspace bridge.  A running
-# workspace also holds a docker0 address, so pick the bridge NIC by name.
-# Callers have set PROJECT.
-workspace_ip() {
-  ssh_cmd "sudo -n incus list $1 --project ${PROJECT} -c4 --format csv" \
-    | tr -d '"' | awk '/eth0/ { print $1; exit }'
-}
+# workspace_ip INSTANCE -- the address on the workspace bridge.  Callers
+# have set PROJECT.
+workspace_ip() { workspace_address ssh_cmd "$1" "$PROJECT"; }
