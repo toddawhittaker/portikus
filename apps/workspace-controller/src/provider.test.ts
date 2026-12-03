@@ -184,7 +184,7 @@ test("the instance create waits long enough for a slow first create, inside the 
 	const create = spy.mock.calls.find(
 		(c) => c[0] === "POST" && c[1] === "/1.0/instances",
 	);
-	expect(create?.[4]).toBe(INSTANCE_CREATE_WAIT_SECONDS);
+	expect(create?.[2]?.waitSeconds).toBe(INSTANCE_CREATE_WAIT_SECONDS);
 });
 
 test("volume creates get their own longer bound than the 30 s default", async () => {
@@ -205,7 +205,8 @@ test("volume creates get their own longer bound than the 30 s default", async ()
 		(c) => c[0] === "POST" && String(c[1]).includes("/volumes/custom"),
 	);
 	expect(volumeCalls).toHaveLength(3);
-	for (const call of volumeCalls) expect(call[5]).toBe(VOLUME_CREATE_TIMEOUT_MS);
+	for (const call of volumeCalls)
+		expect(call[2]?.timeoutMs).toBe(VOLUME_CREATE_TIMEOUT_MS);
 });
 
 test("create is refused when metadata use reaches 90%, even with data room", async () => {
@@ -2802,7 +2803,7 @@ describe("the Docker seed", () => {
 		await provider.create("ws-test", SIZES, ac.signal);
 		expect(spy.mock.calls.length).toBeGreaterThan(5);
 		for (const call of spy.mock.calls) {
-			expect(call[3], `${call[0]} ${call[1]}`).toBe(ac.signal);
+			expect(call[2]?.signal, `${call[0]} ${call[1]}`).toBe(ac.signal);
 		}
 		spy.mockRestore();
 	});
@@ -2816,7 +2817,7 @@ describe("the Docker seed", () => {
 			this: IncusClient,
 			...args
 		) {
-			if (match(args[2])) ac.abort(CREATE_LEFT);
+			if (match(args[2]?.body)) ac.abort(CREATE_LEFT);
 			return real.apply(this, args);
 		});
 	}
@@ -3250,13 +3251,13 @@ describe("the caller's deadline on lifecycle calls", () => {
 		await provider.rebuild("ws-test", { resetDocker: true, dockerGiB: 20 }, ac.signal);
 		expect(spy.mock.calls.length).toBeGreaterThan(3);
 		for (const call of spy.mock.calls) {
-			expect(call[3], `${call[0]} ${call[1]}`).toBe(ac.signal);
+			expect(call[2]?.signal, `${call[0]} ${call[1]}`).toBe(ac.signal);
 		}
 		// The Docker device detach reads and writes the instance by ETag.
 		expect(get).toHaveBeenCalled();
 		expect(put).toHaveBeenCalled();
 		for (const call of get.mock.calls)
-			expect(call[1], `GET ${call[0]}`).toBe(ac.signal);
+			expect(call[2], `GET ${call[0]}`).toBe(ac.signal);
 		for (const call of put.mock.calls)
 			expect(call[3], `PUT ${call[0]}`).toBe(ac.signal);
 		spy.mockRestore();
