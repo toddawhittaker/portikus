@@ -19,7 +19,7 @@ import {
 } from "@portikus/contracts";
 import { type Database, recordAudit } from "@portikus/db";
 import type { FastifyInstance } from "fastify";
-import type { Kysely, Updateable } from "kysely";
+import type { Kysely, Selectable, Updateable } from "kysely";
 import { revokeAccountEmailTokens } from "../account-email/tokens.js";
 import { refuseInstallAdminChange } from "../admin/install-admin.js";
 import {
@@ -72,27 +72,10 @@ const SETTINGS_COLUMNS = [
 ] as const;
 
 /** A settings row as `SETTINGS_COLUMNS` reads it. */
-type SettingsRow = {
-	shutdown_grace_seconds: number;
-	log_level: string | null;
-	cpu_guard_threshold_percent: number;
-	memory_guard_threshold_percent: number;
-	guard_window_minutes: number;
-	cpu_throttle_share_percent: number;
-	cpu_idle_lift_minutes: number;
-	cpu_idle_lift_percent: number;
-	cpu_throttle_hold_after: number;
-	cpu_throttle_hold_hours: number;
-	idle_stop_minutes: number;
-	keep_running_max_hours: number;
-	voice_input_enabled: boolean;
-	code_help_languages: string[];
-	account_email_enabled: boolean;
-	coding_agents_auto_update: boolean;
-	acceptable_use_text: string | null;
-	acceptable_use_version: number;
-	updated_at: Date | null;
-};
+type SettingsRow = Pick<
+	Selectable<Database["settings"]>,
+	(typeof SETTINGS_COLUMNS)[number]
+>;
 
 /** One audit row a settings change writes, before the request's own fields. */
 type SettingsAudit = { action: string; details: Record<string, unknown> };
@@ -117,7 +100,7 @@ function toPlatformSettings(row: SettingsRow): PlatformSettings {
 		codingAgentsAutoUpdate: row.coding_agents_auto_update,
 		acceptableUseText: row.acceptable_use_text,
 		acceptableUseVersion: row.acceptable_use_version,
-		updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : null,
+		updatedAt: row.updated_at.toISOString(),
 	};
 }
 
