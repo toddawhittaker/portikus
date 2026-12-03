@@ -1,12 +1,13 @@
 import {
 	createTestDb,
+	dbTest,
 	hasTestDb,
 	insertTestLtiMembership,
 	insertTestUser,
 	type TestDb,
 } from "@portikus/db/testing";
 import type { FastifyRequest } from "fastify";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect } from "vitest";
 import {
 	shareAudience,
 	sharesCourseWith,
@@ -53,7 +54,7 @@ async function seed() {
 }
 
 describe("teachesCourse", () => {
-	test.skipIf(skip)("is true only for an instructor of that course", async () => {
+	dbTest("is true only for an instructor of that course", async () => {
 		const { ivy, sam, olga, cs101 } = await seed();
 		const db = testDb.db;
 		expect(await teachesCourse(db, { userId: ivy, courseId: cs101 })).toBe(true);
@@ -68,34 +69,28 @@ describe("teachesCourse", () => {
 		).toBe(false);
 	});
 
-	test.skipIf(skip)(
-		"ignores the account role; only the membership counts",
-		async () => {
-			const { cs101 } = await seed();
-			const admin = await insertTestUser(testDb.db, { role: "administrator" });
-			expect(await teachesCourse(testDb.db, { userId: admin, courseId: cs101 })).toBe(
-				false,
-			);
-		},
-	);
+	dbTest("ignores the account role; only the membership counts", async () => {
+		const { cs101 } = await seed();
+		const admin = await insertTestUser(testDb.db, { role: "administrator" });
+		expect(await teachesCourse(testDb.db, { userId: admin, courseId: cs101 })).toBe(
+			false,
+		);
+	});
 });
 
 describe("sharesCourseWith", () => {
-	test.skipIf(skip)(
-		"is true for a member of a course the instructor teaches",
-		async () => {
-			const { ivy, sam, cs101 } = await seed();
-			expect(
-				await sharesCourseWith(testDb.db, {
-					instructorId: ivy,
-					memberId: sam,
-					courseId: cs101,
-				}),
-			).toBe(true);
-		},
-	);
+	dbTest("is true for a member of a course the instructor teaches", async () => {
+		const { ivy, sam, cs101 } = await seed();
+		expect(
+			await sharesCourseWith(testDb.db, {
+				instructorId: ivy,
+				memberId: sam,
+				courseId: cs101,
+			}),
+		).toBe(true);
+	});
 
-	test.skipIf(skip)("is false across courses", async () => {
+	dbTest("is false across courses", async () => {
 		const { ivy, sam, olga, pat, cs101, cs202 } = await seed();
 		const db = testDb.db;
 		// Pat is not in Ivy's course.
@@ -124,7 +119,7 @@ describe("sharesCourseWith", () => {
 		).toBe(false);
 	});
 
-	test.skipIf(skip)("is false for a student looking at a classmate", async () => {
+	dbTest("is false for a student looking at a classmate", async () => {
 		const { sam, cs101 } = await seed();
 		const classmate = await insertTestUser(testDb.db);
 		await insertTestLtiMembership(testDb.db, classmate, { contextId: "cs101" });
@@ -137,7 +132,7 @@ describe("sharesCourseWith", () => {
 		).toBe(false);
 	});
 
-	test.skipIf(skip)("is false once the member's membership is removed", async () => {
+	dbTest("is false once the member's membership is removed", async () => {
 		const { ivy, sam, cs101 } = await seed();
 		await testDb.db
 			.deleteFrom("lti_memberships")
@@ -155,7 +150,7 @@ describe("sharesCourseWith", () => {
 });
 
 describe("shareAudience", () => {
-	test.skipIf(skip)(
+	dbTest(
 		"lists each of the user's courses with its other instructors, by name",
 		async () => {
 			const db = testDb.db;
@@ -203,7 +198,7 @@ describe("taughtCourseId", () => {
 	const asRequest = (userId: string, params: unknown) =>
 		({ user: { id: userId }, params }) as unknown as FastifyRequest;
 
-	test.skipIf(skip)("gives the course id only to its instructor", async () => {
+	dbTest("gives the course id only to its instructor", async () => {
 		const { ivy, sam, cs101 } = await seed();
 		const db = testDb.db;
 		expect(await taughtCourseId(db, asRequest(ivy, { courseId: cs101 }))).toBe(cs101);
