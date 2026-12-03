@@ -1980,6 +1980,63 @@ describe("models", () => {
 		});
 	});
 
+	describe("the effort follows the model", () => {
+		const twoModels = () => [
+			row("opus", { supportedEffortLevels: ["low", "medium", "max"] }),
+			row("sonnet", { supportedEffortLevels: ["low", "medium", "high"] }),
+		];
+
+		test("a model that does not offer the effort takes the chat to its default", async () => {
+			const fake = await startWith(twoModels());
+			const a = await attach();
+			await vi.waitFor(() => expect(ofType(a, "models")).toHaveLength(1));
+			a.send({ type: "set", effort: "max" });
+			await vi.waitFor(() => expect(ofType(a, "settings").at(-1)?.effort).toBe("max"));
+			a.send({ type: "set", model: "sonnet" });
+			await vi.waitFor(() =>
+				expect(ofType(a, "settings").at(-1)).toMatchObject({
+					model: "sonnet",
+					effort: "medium",
+				}),
+			);
+			expect(fake.calls).toContain("effort:medium");
+			// The next effort is checked against the new value, not the stale one.
+			a.send({ type: "set", effort: "high" });
+			await vi.waitFor(() => expect(ofType(a, "settings").at(-1)?.effort).toBe("high"));
+		});
+
+		test("a model that offers the effort keeps it", async () => {
+			const fake = await startWith([
+				...twoModels(),
+				row("haiku", { supportedEffortLevels: ["low", "medium", "max"] }),
+			]);
+			const a = await attach();
+			await vi.waitFor(() => expect(ofType(a, "models")).toHaveLength(1));
+			a.send({ type: "set", effort: "max" });
+			await vi.waitFor(() => expect(ofType(a, "settings").at(-1)?.effort).toBe("max"));
+			const before = fake.calls.filter((call) => call.startsWith("effort:"));
+			a.send({ type: "set", model: "haiku" });
+			await vi.waitFor(() => expect(ofType(a, "settings").at(-1)?.model).toBe("haiku"));
+			expect(ofType(a, "settings").at(-1)?.effort).toBe("max");
+			expect(fake.calls.filter((call) => call.startsWith("effort:"))).toEqual(before);
+		});
+
+		test("a change that names the effort too keeps the named effort", async () => {
+			await startWith(twoModels());
+			const a = await attach();
+			await vi.waitFor(() => expect(ofType(a, "models")).toHaveLength(1));
+			a.send({ type: "set", effort: "max" });
+			await vi.waitFor(() => expect(ofType(a, "settings").at(-1)?.effort).toBe("max"));
+			a.send({ type: "set", model: "sonnet", effort: "high" });
+			await vi.waitFor(() =>
+				expect(ofType(a, "settings").at(-1)).toMatchObject({
+					model: "sonnet",
+					effort: "high",
+				}),
+			);
+		});
+	});
+
 	test("choosing a pinned version sets that exact value", async () => {
 		const a = await attach();
 		a.send({ type: "set", model: "claude-opus-4-8" });
