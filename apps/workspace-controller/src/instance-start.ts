@@ -356,7 +356,8 @@ async function optionalStep<T>(
 		return await step();
 	} catch (err) {
 		if (signal.aborted) throw err;
-		host.log.warn({ instance: name, err: errorMessage(err) }, message);
+		const code = err instanceof IncusError ? err.code : undefined;
+		host.log.warn({ instance: name, code, err: errorMessage(err) }, message);
 		return undefined;
 	}
 }

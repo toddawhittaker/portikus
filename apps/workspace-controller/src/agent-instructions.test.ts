@@ -731,6 +731,22 @@ describe("seedClaudeUserSettings", () => {
 		expect(await seedClaudeUserSettings(big, "ws-a")).toBe(false);
 	});
 
+	test("a failed or timed-out read is an error and writes nothing", async () => {
+		for (const status of [124, null]) {
+			const calls: string[][] = [];
+			const failing = {
+				exec: async (_name: string, command: string[]) => {
+					calls.push(command);
+					return { status, stdout: Buffer.from(""), tooLarge: false };
+				},
+			};
+			await expect(seedClaudeUserSettings(failing, "ws-a")).rejects.toThrow(
+				`exited with ${status}`,
+			);
+			expect(calls).toHaveLength(1);
+		}
+	});
+
 	test("a failed write is an error", async () => {
 		let n = 0;
 		const failing = {
@@ -787,9 +803,11 @@ describe("yieldExploreToStudent", () => {
 		);
 	});
 
-	test("a failed or timed-out check keeps the platform's copy", async () => {
+	test("a failed or timed-out check is an error and keeps the platform's copy", async () => {
 		for (const status of [124, null]) {
-			expect(await yieldExploreToStudent(client(status), "ws-a")).toBe(false);
+			await expect(yieldExploreToStudent(client(status), "ws-a")).rejects.toThrow(
+				`exited with ${status}`,
+			);
 			expect(files.files.has(CLAUDE_EXPLORE_AGENT_PATH)).toBe(true);
 		}
 	});
