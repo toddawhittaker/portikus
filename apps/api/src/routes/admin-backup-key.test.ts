@@ -16,10 +16,10 @@ import {
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
 import { BACKUP_KEY_MAX_BYTES } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import {
 	type FakeBackupKey,
 	fakeKey,
@@ -27,8 +27,6 @@ import {
 } from "../testing/fake-backup-key.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 import { askKeyHelper } from "./admin-backup-key.js";
-
-const skip = !hasTestDb();
 
 const SERVER_KEY = fakeKey("made by setup");
 const OFFSITE_KEY = fakeKey("kept off site");
@@ -75,7 +73,6 @@ async function expectNoSecretOutsideTheDownload(identity: string) {
 }
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
 	dir = mkdtempSync(join(tmpdir(), "backup-key-test-"));
@@ -86,7 +83,6 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await helper.close();
 	rmSync(dir, { recursive: true, force: true });
 	await testDb.close();
@@ -94,7 +90,6 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	helper.setState({ identity: SERVER_KEY.identity, handedOut: null });
 	helper.verbs.length = 0;
@@ -116,7 +111,7 @@ beforeEach(async () => {
 	};
 });
 
-describe.skipIf(skip)("who may use the key routes", () => {
+dbDescribe("who may use the key routes", () => {
 	test("every route answers 404 on a site whose backups a separate host takes", async () => {
 		const off = buildTestServer(testDb.db, mock.issuer);
 		await off.ready();
@@ -180,7 +175,7 @@ describe.skipIf(skip)("who may use the key routes", () => {
 	});
 });
 
-describe.skipIf(skip)("status and download", () => {
+dbDescribe("status and download", () => {
 	test("a key setup made is installed and not yet downloaded", async () => {
 		const res = await send(carol, "GET", "/admin/backups/key");
 		expect(res.statusCode).toBe(200);
@@ -281,7 +276,7 @@ describe.skipIf(skip)("status and download", () => {
 	});
 });
 
-describe.skipIf(skip)("upload", () => {
+dbDescribe("upload", () => {
 	test("the same key is accepted as unchanged, and an upload is not a download", async () => {
 		const res = await send(carol, "POST", "/admin/backups/key", {
 			key: SERVER_KEY.file,
@@ -406,7 +401,7 @@ describe.skipIf(skip)("upload", () => {
 	});
 });
 
-describe.skipIf(skip)("the helper client", () => {
+dbDescribe("the helper client", () => {
 	test("an answer larger than any key is refused", async () => {
 		const flood = await startFakeBackupKey(join(dir, "flood.sock"), {
 			identity: `${SERVER_KEY.identity}\n${"#".repeat(20_000)}`,

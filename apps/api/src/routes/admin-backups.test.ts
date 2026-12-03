@@ -11,9 +11,9 @@ import {
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
 import type { BackupRequestState, HostBackupStatus } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, hasTestDb, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 
 const skip = !hasTestDb();
@@ -97,19 +97,16 @@ async function audits(action: string) {
 }
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	app = buildTestServer(testDb.db, mock.issuer);
 	await app.listen({ port: 0, host: "127.0.0.1" });
@@ -141,7 +138,7 @@ beforeEach(async () => {
 	};
 });
 
-describe.skipIf(skip)("reading", () => {
+dbDescribe("reading", () => {
 	test("a site whose host never reported shows no host and is stale", async () => {
 		await report(null);
 		const res = await send(carol, "GET", "/admin/backups");
@@ -191,7 +188,7 @@ describe.skipIf(skip)("reading", () => {
 	});
 });
 
-describe.skipIf(skip)("Back up now", () => {
+dbDescribe("Back up now", () => {
 	test("records a backup request and audits it", async () => {
 		const res = await send(carol, "POST", "/admin/backups/run");
 		expect(res.statusCode).toBe(202);
@@ -244,7 +241,7 @@ describe.skipIf(skip)("Back up now", () => {
 	});
 });
 
-describe.skipIf(skip)("deleting a set", () => {
+dbDescribe("deleting a set", () => {
 	test("records the request and audits it", async () => {
 		const res = await send(carol, "DELETE", `/admin/backups/sets/${OLD}`);
 		expect(res.statusCode).toBe(202);
@@ -300,7 +297,7 @@ describe.skipIf(skip)("deleting a set", () => {
 	});
 });
 
-describe.skipIf(skip)("deleting a dump", () => {
+dbDescribe("deleting a dump", () => {
 	test("records the request and audits it", async () => {
 		const res = await send(carol, "DELETE", `/admin/backups/dumps/${DUMP}`);
 		expect(res.statusCode).toBe(202);
@@ -323,7 +320,7 @@ describe.skipIf(skip)("deleting a dump", () => {
 	});
 });
 
-describe.skipIf(skip)("restoring a side copy", () => {
+dbDescribe("restoring a side copy", () => {
 	test("records the request with the derived folder and audits it", async () => {
 		const res = await send(carol, "POST", "/admin/backups/restores", {
 			stamp: NEWEST,
@@ -379,7 +376,7 @@ describe.skipIf(skip)("restoring a side copy", () => {
 	});
 });
 
-describe.skipIf(skip)("replacing a home", () => {
+dbDescribe("replacing a home", () => {
 	async function restoreId(state: BackupRequestState) {
 		const res = await send(carol, "POST", "/admin/backups/restores", {
 			stamp: NEWEST,
@@ -448,7 +445,7 @@ describe.skipIf(skip)("replacing a home", () => {
 	});
 });
 
-describe.skipIf(skip)("VM deletes", () => {
+dbDescribe("VM deletes", () => {
 	const snapVolume = () => `${instance}-home`;
 	const kept = () => `${instance}-home-replaced-1790000000`;
 

@@ -5,9 +5,9 @@ import {
 	type MockOidcProvider,
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 import {
 	FAKE_AGENT_LOG,
 	type FakeAgent,
@@ -17,7 +17,6 @@ import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 
 /** `GET /admin/workspaces/:id/agent-log` (SPEC.md 20.1, ADR 0060). */
 
-const skip = !hasTestDb();
 const AGENT_TOKEN = "agent-log-token";
 
 let testDb: TestDb;
@@ -29,7 +28,6 @@ let carol: CookieJar;
 let workspaceId: string;
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({
 		redirectUris: [`${PUBLIC_URL}/auth/callback`],
@@ -38,14 +36,12 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 	await agent.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	app = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
 	alice = new CookieJar();
@@ -84,31 +80,31 @@ function readLog(jar: CookieJar, id = workspaceId) {
 	});
 }
 
-test.skipIf(skip)("an administrator reads a running agent's log", async () => {
+dbTest("an administrator reads a running agent's log", async () => {
 	await markRunning();
 	const res = await readLog(carol);
 	expect(res.statusCode).toBe(200);
 	expect(res.json()).toEqual({ lines: FAKE_AGENT_LOG });
 });
 
-test.skipIf(skip)("a workspace that is not running is 409", async () => {
+dbTest("a workspace that is not running is 409", async () => {
 	const res = await readLog(carol);
 	expect(res.statusCode).toBe(409);
 	expect(res.json().code).toBe("WORKSPACE_NOT_RUNNING");
 });
 
-test.skipIf(skip)("a student, even the owner, is 403", async () => {
+dbTest("a student, even the owner, is 403", async () => {
 	await markRunning();
 	const res = await readLog(alice);
 	expect(res.statusCode).toBe(403);
 });
 
-test.skipIf(skip)("an unknown workspace is 404", async () => {
+dbTest("an unknown workspace is 404", async () => {
 	const res = await readLog(carol, "00000000-0000-4000-8000-000000000000");
 	expect(res.statusCode).toBe(404);
 });
 
-test.skipIf(skip)("an unreachable agent is 503", async () => {
+dbTest("an unreachable agent is 503", async () => {
 	await markRunning();
 	await testDb.db
 		.updateTable("workspaces")

@@ -28,20 +28,11 @@ import {
 	SiteJobRequest,
 	SiteJobView,
 } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import {
-	afterAll,
-	afterEach,
-	beforeAll,
-	beforeEach,
-	describe,
-	expect,
-	test,
-} from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "vitest";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 
-const skip = !hasTestDb();
 let testDb: TestDb;
 let mock: MockOidcProvider;
 let dir = "";
@@ -58,19 +49,16 @@ const fixture = JSON.parse(
 const proxyHost = fixture.fields.proxyHost as { good: string[]; bad: string[] };
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	dir = await mkdtemp(join(tmpdir(), "admin-proxy-hosts-"));
 	jobsDir = join(dir, "site-jobs");
@@ -108,7 +96,7 @@ async function requests(): Promise<string[]> {
 	return (await readdir(jobsDir)).filter((n) => n.startsWith("request-"));
 }
 
-describe.skipIf(skip)("admin proxy host routes (ADR 0059)", () => {
+dbDescribe("admin proxy host routes (ADR 0059)", () => {
 	test("only an administrator may use them", async () => {
 		const app = server();
 		await app.ready();

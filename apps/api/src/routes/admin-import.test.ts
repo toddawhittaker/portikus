@@ -10,10 +10,10 @@ import type {
 	AccountImportPreviewRow,
 	AccountImportResultRow,
 } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 import { ADMIN_ROW_REASON } from "../admin/account-import.js";
 import { toAuthOptions } from "../auth-options.js";
 import { buildServer } from "../server.js";
@@ -27,7 +27,6 @@ import { buildTestServer, PUBLIC_URL, testConfig } from "../testing/test-support
  * response, never in the audit log or the server log.
  */
 
-const skip = !hasTestDb();
 let testDb: TestDb;
 let mock: MockOidcProvider;
 let app: FastifyInstance;
@@ -36,19 +35,16 @@ let lines: Record<string, unknown>[];
 let admin: CookieJar;
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	stub = stubDex();
 	const collected = collectingLogger("debug");
@@ -103,7 +99,7 @@ const MIXED = `${HEADER}${[
 	"Carol Exists,carol@example.edu,carol2,student,password",
 ].join("\r\n")}\r\n`;
 
-test.skipIf(skip)("the preview marks valid, invalid and duplicate rows", async () => {
+dbTest("the preview marks valid, invalid and duplicate rows", async () => {
 	const rows = await preview(MIXED);
 	expect(rows.map((r) => [r.line, r.status])).toEqual([
 		[2, "valid"],
@@ -130,7 +126,7 @@ test.skipIf(skip)("the preview marks valid, invalid and duplicate rows", async (
 	expect(invites).toHaveLength(0);
 });
 
-test.skipIf(skip)(
+dbTest(
 	"confirm creates the valid rows, returns each password once, and audits counts only",
 	async () => {
 		const rows = await confirm(MIXED);
@@ -200,7 +196,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("a re-upload skips everyone it already added", async () => {
+dbTest("a re-upload skips everyone it already added", async () => {
 	await confirm(MIXED);
 	const again = await confirm(MIXED);
 	expect(
@@ -217,7 +213,7 @@ test.skipIf(skip)("a re-upload skips everyone it already added", async () => {
 	expect(stub.passwords.size).toBe(1);
 });
 
-test.skipIf(skip)("confirm checks again instead of trusting the preview", async () => {
+dbTest("confirm checks again instead of trusting the preview", async () => {
 	const csv = `${HEADER}Nell New,nell@example.edu,nell,student,password\n`;
 	expect((await preview(csv))[0]?.status).toBe("valid");
 	// Someone adds her between preview and confirm.
@@ -238,7 +234,7 @@ test.skipIf(skip)("confirm checks again instead of trusting the preview", async 
 	expect(rows[0]?.password).toBeUndefined();
 });
 
-test.skipIf(skip)("a row Dex cannot take is reported failed, not lost", async () => {
+dbTest("a row Dex cannot take is reported failed, not lost", async () => {
 	stub.state.failing = true;
 	const rows = await confirm(
 		`${HEADER}Fay Fail,fay@example.edu,fay,student,password\n`,
@@ -255,7 +251,7 @@ test.skipIf(skip)("a row Dex cannot take is reported failed, not lost", async ()
 	expect(fay).toHaveLength(0);
 });
 
-test.skipIf(skip)("a bad file is refused whole", async () => {
+dbTest("a bad file is refused whole", async () => {
 	const missing = await post(
 		"/admin/accounts/import/preview",
 		"name,email\nA,a@x.edu\n",
@@ -277,7 +273,7 @@ test.skipIf(skip)("a bad file is refused whole", async () => {
 	expect(audit).toHaveLength(0);
 });
 
-test.skipIf(skip)("non-administrators are refused", async () => {
+dbTest("non-administrators are refused", async () => {
 	const student = new CookieJar();
 	await loginAs(app, "alice", student);
 	const csv = `${HEADER}A,a@example.edu,a,student,invite\n`;
@@ -287,7 +283,7 @@ test.skipIf(skip)("non-administrators are refused", async () => {
 	expect((await post("/admin/accounts/import", csv, student)).statusCode).toBe(403);
 });
 
-test.skipIf(skip)("a site without Dex passwords takes only invite rows", async () => {
+dbTest("a site without Dex passwords takes only invite rows", async () => {
 	const plain = buildTestServer(testDb.db, mock.issuer);
 	await plain.ready();
 	try {

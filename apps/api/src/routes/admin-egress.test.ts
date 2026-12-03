@@ -12,9 +12,9 @@ import {
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
 import type { AdminEgressView } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbTest, hasTestDb, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect } from "vitest";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 
 const skip = !hasTestDb();
@@ -40,8 +40,6 @@ afterAll(async () => {
 beforeEach(async () => {
 	if (skip) return;
 	await testDb.truncate();
-	await testDb.db.deleteFrom("egress_entries").execute();
-	await testDb.db.deleteFrom("egress_blocked_names").execute();
 	// The worker seeds this row; truncate removed it.
 	await testDb.db
 		.insertInto("settings")
@@ -93,7 +91,7 @@ async function addHost(value: string, version: number, label = "") {
 	});
 }
 
-test.skipIf(skip)("the default policy is open with ports 22, 80 and 443", async () => {
+dbTest("the default policy is open with ports 22, 80 and 443", async () => {
 	const v = await view();
 	expect(v).toMatchObject({
 		version: 0,
@@ -108,7 +106,7 @@ test.skipIf(skip)("the default policy is open with ports 22, 80 and 443", async 
 	expect(v.presetCatalog.find((p) => p.id === "github")?.hosts).toContain("github.com");
 });
 
-test.skipIf(skip)("a student gets 403 on every route and changes nothing", async () => {
+dbTest("a student gets 403 on every route and changes nothing", async () => {
 	const calls: [Parameters<typeof send>[1], string, object?][] = [
 		["GET", "/admin/egress"],
 		["PUT", "/admin/egress/mode", { version: 0, mode: "allow-list" }],
@@ -126,7 +124,7 @@ test.skipIf(skip)("a student gets 403 on every route and changes nothing", async
 	expect((await view()).version).toBe(0);
 });
 
-test.skipIf(skip)("a write without the CSRF header is refused", async () => {
+dbTest("a write without the CSRF header is refused", async () => {
 	const response = await app.inject({
 		method: "PUT",
 		url: "/admin/egress/mode",
@@ -137,39 +135,36 @@ test.skipIf(skip)("a write without the CSRF header is refused", async () => {
 	expect((await view()).mode).toBe("open");
 });
 
-test.skipIf(skip)(
-	"mode, presets and ports each raise the version and audit",
-	async () => {
-		let r = await send(carol, "PUT", "/admin/egress/mode", {
-			version: 0,
-			mode: "allow-list",
-		});
-		expect(r.statusCode).toBe(200);
-		expect(r.json()).toMatchObject({ version: 1, mode: "allow-list" });
-		r = await send(carol, "PUT", "/admin/egress/presets", {
-			version: 1,
-			presets: ["github", "npm"],
-		});
-		expect(r.json()).toMatchObject({ version: 2, presets: ["github", "npm"] });
-		r = await send(carol, "PUT", "/admin/egress/ports", {
-			version: 2,
-			ports: [443, 22],
-		});
-		expect(r.json()).toMatchObject({ version: 3, ports: [22, 443] });
+dbTest("mode, presets and ports each raise the version and audit", async () => {
+	let r = await send(carol, "PUT", "/admin/egress/mode", {
+		version: 0,
+		mode: "allow-list",
+	});
+	expect(r.statusCode).toBe(200);
+	expect(r.json()).toMatchObject({ version: 1, mode: "allow-list" });
+	r = await send(carol, "PUT", "/admin/egress/presets", {
+		version: 1,
+		presets: ["github", "npm"],
+	});
+	expect(r.json()).toMatchObject({ version: 2, presets: ["github", "npm"] });
+	r = await send(carol, "PUT", "/admin/egress/ports", {
+		version: 2,
+		ports: [443, 22],
+	});
+	expect(r.json()).toMatchObject({ version: 3, ports: [22, 443] });
 
-		const [mode] = await audits("egress.mode_changed");
-		expect(mode?.metadata).toEqual({ from: "open", to: "allow-list" });
-		expect(mode?.actor).toMatch(/^user:/);
-		expect((await audits("egress.presets_changed"))[0]?.metadata).toEqual({
-			presets: ["github", "npm"],
-		});
-		expect((await audits("egress.ports_changed"))[0]?.metadata).toEqual({
-			ports: [22, 443],
-		});
-	},
-);
+	const [mode] = await audits("egress.mode_changed");
+	expect(mode?.metadata).toEqual({ from: "open", to: "allow-list" });
+	expect(mode?.actor).toMatch(/^user:/);
+	expect((await audits("egress.presets_changed"))[0]?.metadata).toEqual({
+		presets: ["github", "npm"],
+	});
+	expect((await audits("egress.ports_changed"))[0]?.metadata).toEqual({
+		ports: [22, 443],
+	});
+});
 
-test.skipIf(skip)("a stale version gets 409 and changes nothing", async () => {
+dbTest("a stale version gets 409 and changes nothing", async () => {
 	await send(carol, "PUT", "/admin/egress/mode", { version: 0, mode: "allow-list" });
 	const stale = [
 		() => send(carol, "PUT", "/admin/egress/mode", { version: 0, mode: "open" }),
@@ -189,55 +184,52 @@ test.skipIf(skip)("a stale version gets 409 and changes nothing", async () => {
 	expect(await audits("egress.entry_added")).toEqual([]);
 });
 
-test.skipIf(skip)(
-	"entries are added, updated and removed with audit rows",
-	async () => {
-		let r = await addHost("Example.EDU", 0, "Campus");
-		expect(r.statusCode).toBe(200);
-		const entry = r.json().entries[0];
-		expect(entry).toMatchObject({
-			kind: "host",
-			value: "example.edu",
-			label: "Campus",
-		});
-		const [added] = await audits("egress.entry_added");
-		expect(added?.target).toBe(entry.id);
-		expect(added?.metadata).toEqual({
-			kind: "host",
-			value: "example.edu",
-			label: "Campus",
-		});
+dbTest("entries are added, updated and removed with audit rows", async () => {
+	let r = await addHost("Example.EDU", 0, "Campus");
+	expect(r.statusCode).toBe(200);
+	const entry = r.json().entries[0];
+	expect(entry).toMatchObject({
+		kind: "host",
+		value: "example.edu",
+		label: "Campus",
+	});
+	const [added] = await audits("egress.entry_added");
+	expect(added?.target).toBe(entry.id);
+	expect(added?.metadata).toEqual({
+		kind: "host",
+		value: "example.edu",
+		label: "Campus",
+	});
 
-		r = await send(carol, "PUT", `/admin/egress/entries/${entry.id}`, {
-			version: 1,
-			kind: "range",
-			value: "203.0.113.0/24",
-			label: "Lab",
-		});
-		expect(r.statusCode).toBe(200);
-		expect(r.json().entries[0]).toMatchObject({
-			kind: "range",
-			value: "203.0.113.0/24",
-		});
-		expect((await audits("egress.entry_updated"))[0]?.metadata).toEqual({
-			from: { kind: "host", value: "example.edu", label: "Campus" },
-			to: { kind: "range", value: "203.0.113.0/24", label: "Lab" },
-		});
+	r = await send(carol, "PUT", `/admin/egress/entries/${entry.id}`, {
+		version: 1,
+		kind: "range",
+		value: "203.0.113.0/24",
+		label: "Lab",
+	});
+	expect(r.statusCode).toBe(200);
+	expect(r.json().entries[0]).toMatchObject({
+		kind: "range",
+		value: "203.0.113.0/24",
+	});
+	expect((await audits("egress.entry_updated"))[0]?.metadata).toEqual({
+		from: { kind: "host", value: "example.edu", label: "Campus" },
+		to: { kind: "range", value: "203.0.113.0/24", label: "Lab" },
+	});
 
-		r = await send(carol, "DELETE", `/admin/egress/entries/${entry.id}?version=1`);
-		expect(r.statusCode).toBe(409);
-		r = await send(carol, "DELETE", `/admin/egress/entries/${entry.id}?version=2`);
-		expect(r.statusCode).toBe(200);
-		expect(r.json()).toMatchObject({ version: 3, entries: [] });
-		expect((await audits("egress.entry_removed"))[0]?.metadata).toEqual({
-			kind: "range",
-			value: "203.0.113.0/24",
-			label: "Lab",
-		});
-	},
-);
+	r = await send(carol, "DELETE", `/admin/egress/entries/${entry.id}?version=1`);
+	expect(r.statusCode).toBe(409);
+	r = await send(carol, "DELETE", `/admin/egress/entries/${entry.id}?version=2`);
+	expect(r.statusCode).toBe(200);
+	expect(r.json()).toMatchObject({ version: 3, entries: [] });
+	expect((await audits("egress.entry_removed"))[0]?.metadata).toEqual({
+		kind: "range",
+		value: "203.0.113.0/24",
+		label: "Lab",
+	});
+});
 
-test.skipIf(skip)("a missing entry is 404 and does not raise the version", async () => {
+dbTest("a missing entry is 404 and does not raise the version", async () => {
 	const id = crypto.randomUUID();
 	let r = await send(carol, "PUT", `/admin/egress/entries/${id}`, {
 		version: 0,
@@ -255,40 +247,37 @@ test.skipIf(skip)("a missing entry is 404 and does not raise the version", async
 	expect((await view()).version).toBe(0);
 });
 
-test.skipIf(skip)(
-	"a URL, wildcard, address as host or denied range is refused",
-	async () => {
-		const bad = [
-			{ kind: "host", value: "https://github.com" },
-			{ kind: "host", value: "*.github.com" },
-			{ kind: "host", value: "203.0.113.5" },
-			{ kind: "host", value: "localhost" },
-			{ kind: "range", value: "10.0.0.0/8" },
-			{ kind: "range", value: "169.254.169.254/32" },
-			{ kind: "range", value: "0.0.0.0/0" },
-			{ kind: "range", value: "github.com" },
-		];
-		for (const b of bad) {
-			const r = await send(carol, "POST", "/admin/egress/entries", {
-				version: 0,
-				label: "",
-				...b,
-			});
-			expect(r.statusCode, b.value).toBe(400);
-			expect(r.json().code).toBe("VALIDATION_FAILED");
-		}
+dbTest("a URL, wildcard, address as host or denied range is refused", async () => {
+	const bad = [
+		{ kind: "host", value: "https://github.com" },
+		{ kind: "host", value: "*.github.com" },
+		{ kind: "host", value: "203.0.113.5" },
+		{ kind: "host", value: "localhost" },
+		{ kind: "range", value: "10.0.0.0/8" },
+		{ kind: "range", value: "169.254.169.254/32" },
+		{ kind: "range", value: "0.0.0.0/0" },
+		{ kind: "range", value: "github.com" },
+	];
+	for (const b of bad) {
 		const r = await send(carol, "POST", "/admin/egress/entries", {
 			version: 0,
-			kind: "range",
-			value: "10.0.0.0/8",
 			label: "",
+			...b,
 		});
-		expect(r.json().message).toMatch(/private range 10\.0\.0\.0\/8/);
-		expect((await view()).version).toBe(0);
-	},
-);
+		expect(r.statusCode, b.value).toBe(400);
+		expect(r.json().code).toBe("VALIDATION_FAILED");
+	}
+	const r = await send(carol, "POST", "/admin/egress/entries", {
+		version: 0,
+		kind: "range",
+		value: "10.0.0.0/8",
+		label: "",
+	});
+	expect(r.json().message).toMatch(/private range 10\.0\.0\.0\/8/);
+	expect((await view()).version).toBe(0);
+});
 
-test.skipIf(skip)("a duplicate entry is 409 and rolls the version back", async () => {
+dbTest("a duplicate entry is 409 and rolls the version back", async () => {
 	await addHost("example.edu", 0);
 	const r = await addHost("example.edu", 1);
 	expect(r.statusCode).toBe(409);
@@ -296,7 +285,7 @@ test.skipIf(skip)("a duplicate entry is 409 and rolls the version back", async (
 	expect((await view()).version).toBe(1);
 });
 
-test.skipIf(skip)("at most 500 host names and 100 ranges", async () => {
+dbTest("at most 500 host names and 100 ranges", async () => {
 	await testDb.db
 		.insertInto("egress_entries")
 		.values(
@@ -342,7 +331,7 @@ test.skipIf(skip)("at most 500 host names and 100 ranges", async () => {
 	expect((await view()).version).toBe(0);
 });
 
-test.skipIf(skip)("the blocked list is the site-wide top 20 over 7 days", async () => {
+dbTest("the blocked list is the site-wide top 20 over 7 days", async () => {
 	const today = new Date();
 	const day = (n: number) =>
 		new Date(today.getTime() - n * 86_400_000).toISOString().slice(0, 10);
@@ -370,23 +359,20 @@ test.skipIf(skip)("the blocked list is the site-wide top 20 over 7 days", async 
 	expect(blocked.some((b) => b.name === "old.example")).toBe(false);
 });
 
-test.skipIf(skip)(
-	"before the worker seeds settings, reads and writes are 404",
-	async () => {
-		await testDb.db.deleteFrom("settings").execute();
-		expect((await send(carol, "GET", "/admin/egress")).statusCode).toBe(404);
-		expect(
-			(
-				await send(carol, "PUT", "/admin/egress/mode", {
-					version: 0,
-					mode: "allow-list",
-				})
-			).statusCode,
-		).toBe(404);
-	},
-);
+dbTest("before the worker seeds settings, reads and writes are 404", async () => {
+	await testDb.db.deleteFrom("settings").execute();
+	expect((await send(carol, "GET", "/admin/egress")).statusCode).toBe(404);
+	expect(
+		(
+			await send(carol, "PUT", "/admin/egress/mode", {
+				version: 0,
+				mode: "allow-list",
+			})
+		).statusCode,
+	).toBe(404);
+});
 
-test.skipIf(skip)("the apply status comes from the worker's columns", async () => {
+dbTest("the apply status comes from the worker's columns", async () => {
 	await testDb.db
 		.updateTable("settings")
 		.set({
@@ -412,7 +398,7 @@ describe("blocked sites (ADR 0043)", () => {
 		});
 	}
 
-	test.skipIf(skip)(
+	dbTest(
 		"add, edit and remove each raise the version and leave one audit row",
 		async () => {
 			let r = await addBlock("  Games.Example.COM ", 0, "Games");
@@ -451,19 +437,16 @@ describe("blocked sites (ADR 0043)", () => {
 		},
 	);
 
-	test.skipIf(skip)(
-		"a URL, wildcard or address is refused like an allow entry",
-		async () => {
-			for (const value of ["https://a.com/x", "*.a.com", "8.8.8.8", "localhost"]) {
-				const r = await addBlock(value, 0);
-				expect(r.statusCode).toBe(400);
-				expect(r.json().code).toBe("VALIDATION_FAILED");
-			}
-			expect((await view()).version).toBe(0);
-		},
-	);
+	dbTest("a URL, wildcard or address is refused like an allow entry", async () => {
+		for (const value of ["https://a.com/x", "*.a.com", "8.8.8.8", "localhost"]) {
+			const r = await addBlock(value, 0);
+			expect(r.statusCode).toBe(400);
+			expect(r.json().code).toBe("VALIDATION_FAILED");
+		}
+		expect((await view()).version).toBe(0);
+	});
 
-	test.skipIf(skip)("a student gets 403; a stale version gets 409", async () => {
+	dbTest("a student gets 403; a stale version gets 409", async () => {
 		const r = await send(alice, "POST", "/admin/egress/blocked-sites", {
 			version: 0,
 			value: "a.com",
@@ -477,7 +460,7 @@ describe("blocked sites (ADR 0043)", () => {
 		expect((await view()).blockedSites.map((b) => b.value)).toEqual(["a.com"]);
 	});
 
-	test.skipIf(skip)(
+	dbTest(
 		"a duplicate is 409, a missing one 404, and neither raises the version",
 		async () => {
 			await addBlock("a.com", 0);
@@ -504,12 +487,12 @@ describe("blocked sites (ADR 0043)", () => {
 		},
 	);
 
-	test.skipIf(skip)("the same name may be allowed and blocked at once", async () => {
+	dbTest("the same name may be allowed and blocked at once", async () => {
 		expect((await addHost("example.edu", 0)).statusCode).toBe(200);
 		expect((await addBlock("example.edu", 1)).statusCode).toBe(200);
 	});
 
-	test.skipIf(skip)("at most 500 blocked sites", async () => {
+	dbTest("at most 500 blocked sites", async () => {
 		await testDb.db
 			.insertInto("egress_blocked_entries")
 			.values(

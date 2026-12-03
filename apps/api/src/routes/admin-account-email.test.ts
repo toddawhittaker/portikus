@@ -16,10 +16,10 @@ import {
 	type MockOidcProvider,
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import {
 	hashAccountEmailToken,
 	issueAccountEmailToken,
@@ -35,8 +35,6 @@ import { PUBLIC_URL, testConfig } from "../testing/test-support.js";
  * username (SPEC.md sections 5.1 and 5.3). Mail goes to MAIL_CAPTURE_FILE.
  */
 
-const skip = !hasTestDb();
-
 let testDb: TestDb;
 let mock: MockOidcProvider;
 let app: FastifyInstance;
@@ -46,7 +44,6 @@ let mailFile: string;
 let lines: Record<string, unknown>[];
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
 	mailDir = await mkdtemp(join(tmpdir(), "portikus-admin-mail-"));
@@ -54,14 +51,12 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 	await rm(mailDir, { recursive: true, force: true });
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	await rm(mailFile, { force: true });
 	stub = stubDex();
@@ -171,7 +166,7 @@ async function audit(action: string) {
 		.execute();
 }
 
-describe.skipIf(skip)("Add user with an emailed link", () => {
+dbDescribe("Add user with an emailed link", () => {
 	test("emails a 7-day invite link and shows no password", async () => {
 		await switchOn();
 		const jar = await adminJar();
@@ -216,7 +211,7 @@ describe.skipIf(skip)("Add user with an emailed link", () => {
 	});
 });
 
-describe.skipIf(skip)("Send reset link", () => {
+dbDescribe("Send reset link", () => {
 	test("emails a 30-minute reset link to the address Dex holds", async () => {
 		await switchOn();
 		const jar = await adminJar();
@@ -335,7 +330,7 @@ describe.skipIf(skip)("Send reset link", () => {
 	});
 });
 
-describe.skipIf(skip)("Editing a Dex user", () => {
+dbDescribe("Editing a Dex user", () => {
 	test("a new username changes in place and keeps the password and sessions", async () => {
 		const jar = await adminJar();
 		const { user } = await addDana(jar);
@@ -654,7 +649,7 @@ describe.skipIf(skip)("Editing a Dex user", () => {
 	});
 });
 
-describe.skipIf(skip)("Emailed links end on every credential change", () => {
+dbDescribe("Emailed links end on every credential change", () => {
 	async function liveLinks(userId: string) {
 		return (await tokenRows(userId)).filter((r) => r.revoked_at === null);
 	}
@@ -707,7 +702,7 @@ describe.skipIf(skip)("Emailed links end on every credential change", () => {
 	});
 });
 
-describe.skipIf(skip)("SSO invitations by email", () => {
+dbDescribe("SSO invitations by email", () => {
 	const NINA = { name: "Nina", email: "nina@example.edu", role: "student" };
 
 	test("Invite with sendEmail emails a sign-in pointer with no token", async () => {
@@ -754,7 +749,7 @@ describe.skipIf(skip)("SSO invitations by email", () => {
 	});
 });
 
-describe.skipIf(skip)("CSV import with email", () => {
+dbDescribe("CSV import with email", () => {
 	const CSV = [
 		"name,email,username,role,kind",
 		"Pat,pat@example.edu,pat,student,password",
