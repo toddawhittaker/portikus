@@ -371,8 +371,9 @@ echo "--- Live: no outside request reaches the routes only Caddy may call ---"
 edge_only=(/preview/authorize /edge/certificate-ask?domain=evil.example /edge/signin-throttle?scope=start)
 for p in "${edge_only[@]}"; do
   : >"${work}/api-paths"
-  app "${p}" -o /dev/null
-  app "${p}" -o /dev/null -H 'Accept: text/html'
+  expect_eq "the site answers ${p%%\?*} with 404" 404 "$(app "${p}" -o /dev/null -w '%{http_code}')"
+  expect_eq "the site answers a page request for ${p%%\?*} with 404" 404 \
+    "$(app "${p}" -o /dev/null -w '%{http_code}' -H 'Accept: text/html')"
   app "/workspaces/..${p}" --path-as-is -o /dev/null
   if grep -q "^${p%%\?*}" "${work}/api-paths"; then
     bad "a request for ${p%%\?*} on the site never reaches the API"

@@ -4,7 +4,7 @@ import { type Database, recordAudit } from "@portikus/db";
 import type { Logger } from "@portikus/observability";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Kysely } from "kysely";
-import { fromLoopback } from "./loopback.js";
+import { fromCaddy } from "./loopback.js";
 import { addressKey, check, createCounter, type LimitDecision } from "./rate-limit.js";
 import {
 	type CounterReceipt,
@@ -173,7 +173,7 @@ export function registerSigninThrottle(
 	): Promise<void> {
 		// Only Caddy on this machine may ask. The peer address is checked, not
 		// request.ip, which trustProxy lets X-Forwarded-For move.
-		if (!fromLoopback(request)) {
+		if (!fromCaddy(request)) {
 			const body: ApiError = { code: "FORBIDDEN", message: "Forbidden." };
 			await reply.status(403).send(body);
 			return;
