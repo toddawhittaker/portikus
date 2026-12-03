@@ -10,6 +10,9 @@ type MeterName =
 	| { label: string; "aria-labelledby"?: never }
 	| { label?: never; "aria-labelledby": string };
 
+/** How full the thing measured is, as the caller decides it: plain, nearly full, or full. */
+export type MeterLevel = "ok" | "warning" | "full";
+
 export type MeterProps = MeterName & {
 	value: number;
 	max: number;
@@ -21,6 +24,13 @@ export type MeterProps = MeterName & {
 	high?: number;
 	/** A value to mark with a tick, such as an automatic clear point; nearby text says what it is. */
 	mark?: number;
+	/**
+	 * The look of the figure and the fill: `warning` draws the figure bold in the
+	 * warning colour, `full` bold in the error colour with the error fill. It is
+	 * the caller's rule, apart from `high`, which drives the native fill, the alert
+	 * icon and the words. Left out, or `ok`, the meter is plain.
+	 */
+	level?: MeterLevel;
 	/**
 	 * Shown beside the bar instead of the full words where room is short, such
 	 * as "85%". The meter still reads the full words, and past `high` the alert
@@ -62,6 +72,7 @@ export function Meter({
 	valueText,
 	high,
 	mark,
+	level,
 	shortText,
 	className,
 }: MeterProps): React.ReactElement {
@@ -70,7 +81,14 @@ export function Meter({
 	const markAt =
 		mark !== undefined && max > 0 ? Math.min(Math.max(mark / max, 0), 1) * 100 : null;
 	return (
-		<span className={cx("pk-meter-line", className)}>
+		<span
+			className={cx(
+				"pk-meter-line",
+				level === "warning" && "pk-meter--warning",
+				level === "full" && "pk-meter--full",
+				className,
+			)}
+		>
 			<span className="pk-meter-wrap">
 				<meter
 					className="pk-meter-bar"

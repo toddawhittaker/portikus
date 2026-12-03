@@ -744,26 +744,6 @@ body {
 	color: var(--ink-muted);
 	font-variant-numeric: tabular-nums;
 }
-/* The ui Meter in the storage and status bar meters: bold warning text, and the error colour at the critical level. */
-.pk-meter--warning .pk-meter-figure,
-.pk-meter--full .pk-meter-figure {
-	font-weight: 600;
-}
-.pk-meter--warning .pk-meter-figure {
-	color: var(--status-warning);
-}
-.pk-meter--full .pk-meter-figure,
-.pk-meter--full .pk-meter-alert {
-	color: var(--status-error);
-}
-.pk-meter--full .pk-meter-bar::-webkit-meter-suboptimum-value,
-.pk-meter--full .pk-meter-bar::-webkit-meter-even-less-good-value {
-	background: var(--status-error);
-}
-.pk-meter--full .pk-meter-bar:-moz-meter-sub-optimum::-moz-meter-bar,
-.pk-meter--full .pk-meter-bar:-moz-meter-sub-sub-optimum::-moz-meter-bar {
-	background: var(--status-error);
-}
 .pk-meters .pk-meter-wrap {
 	max-width: none;
 }

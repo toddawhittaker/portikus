@@ -1,5 +1,5 @@
 import type { StorageFigure, WorkspaceUsage } from "@portikus/contracts";
-import { Meter, Toggletip } from "@portikus/ui";
+import { Meter, type MeterLevel, Toggletip } from "@portikus/ui";
 import { type ReactNode, useId } from "react";
 import { formatBytes } from "../monitor/format.js";
 import {
@@ -12,12 +12,12 @@ import {
 	storageLevel,
 } from "../recovery/storage.js";
 
-/** The meter modifier for a level; the thresholds are storageLevel's (SPEC.md §19.2). */
-export function meterLevelClass(level: StorageLevel | null): string {
-	if (level === "critical") return "pk-meter--full";
-	if (level === "warning") return "pk-meter--warning";
-	return "";
-}
+/** The Meter's name for each storage level; the thresholds are storageLevel's (SPEC.md §19.2). */
+const METER_LEVEL: Record<StorageLevel, MeterLevel> = {
+	ok: "ok",
+	warning: "warning",
+	critical: "full",
+};
 
 /**
  * One storage class's meter, named by its visible label. At the critical
@@ -42,7 +42,7 @@ export function StorageMeterRow({
 	const critical = level === "critical";
 	return (
 		<div
-			className={`pk-meter ${meterLevelClass(level)}`}
+			className="pk-meter"
 			data-testid={`storage-meter-${storageClass}`}
 			data-level={level ?? undefined}
 		>
@@ -59,6 +59,7 @@ export function StorageMeterRow({
 						aria-describedby={critical ? stepId : undefined}
 						valueText={`${formatBytes(figure.usedBytes)} of ${formatBytes(figure.totalBytes)}`}
 						high={nearlyFullAbove(figure.totalBytes)}
+						level={level ? METER_LEVEL[level] : undefined}
 						// One column puts the value under the bar, so every bar spans the same width whatever its text.
 						className="grid! grid-cols-1"
 					/>
