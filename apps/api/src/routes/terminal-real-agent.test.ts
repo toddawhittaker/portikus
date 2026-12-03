@@ -13,7 +13,7 @@ import {
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
 import { AgentTerminalList, MAX_INPUT_FRAME_BYTES } from "@portikus/contracts";
-import { createTestDb, dbTest, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
 import { TerminalServerMessage } from "@portikus/events";
 import { createLogger } from "@portikus/observability";
 import { collectingLogger } from "@portikus/observability/testing";
@@ -22,7 +22,7 @@ import { collectingLogger } from "@portikus/observability/testing";
 // biome-ignore lint/style/noRestrictedImports: this test runs the real agent end to end.
 import { buildServer as buildAgentServer } from "@portikus/workspace-agent";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import WebSocketClient, { type WebSocket as WsSocket } from "ws";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 
@@ -246,6 +246,7 @@ function type(browser: Browser, data: string): void {
 }
 
 beforeAll(async () => {
+	if (skip) return;
 	homeDir = await mkdtemp(join(tmpdir(), "portikus-real-home-"));
 	tokenPath = join(homeDir, "agent.token");
 	await writeFile(tokenPath, `${TOKEN}\n`, { mode: 0o600 });
@@ -257,6 +258,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+	if (skip) return;
 	await agentApp.close();
 	try {
 		await tmux(["kill-server"]);
@@ -268,6 +270,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
+	if (skip) return;
 	// The token may have been rotated by a previous test.
 	await writeFile(tokenPath, `${TOKEN}\n`, { mode: 0o600 });
 	await testDb.truncate();
@@ -299,19 +302,22 @@ beforeEach(async () => {
 
 // --- the chain end to end (SPEC.md §9.1, §9.2, §9.5) ---
 
-dbTest("a command typed in the browser runs in the workspace shell", async () => {
-	const created = await createTerminal();
-	expect(created.statusCode).toBe(201);
-	const browser = await openBrowser(created.json().id);
-	const marker = `MARK-${Math.random().toString(36).slice(2, 10)}`;
+test.skipIf(skip)(
+	"a command typed in the browser runs in the workspace shell",
+	async () => {
+		const created = await createTerminal();
+		expect(created.statusCode).toBe(201);
+		const browser = await openBrowser(created.json().id);
+		const marker = `MARK-${Math.random().toString(36).slice(2, 10)}`;
 
-	type(browser, `echo ${marker}\r`);
-	await browser.waitFor(marker);
+		type(browser, `echo ${marker}\r`);
+		await browser.waitFor(marker);
 
-	await browser.close();
-});
+		await browser.close();
+	},
+);
 
-dbTest(
+test.skipIf(skip)(
 	"a terminal outlives its browser socket and the screen is redrawn on reconnect",
 	async () => {
 		const id = (await createTerminal()).json().id;
@@ -333,7 +339,7 @@ dbTest(
 	},
 );
 
-dbTest(
+test.skipIf(skip)(
 	"two browsers share one terminal and one shell process (SPEC.md §9.5)",
 	async () => {
 		const id = (await createTerminal()).json().id;
@@ -363,7 +369,7 @@ dbTest(
 	},
 );
 
-dbTest("DELETE through the API kills the tmux session", async () => {
+test.skipIf(skip)("DELETE through the API kills the tmux session", async () => {
 	const id = (await createTerminal()).json().id;
 	expect(await sessionExists(id)).toBe(true);
 
@@ -384,7 +390,7 @@ dbTest("DELETE through the API kills the tmux session", async () => {
 	expect(row).toBeUndefined();
 });
 
-dbTest(
+test.skipIf(skip)(
 	"a working directory outside the workspace home is a 400 with no row and no session",
 	async () => {
 		const response = await createTerminal("/etc");
@@ -401,7 +407,7 @@ dbTest(
 	},
 );
 
-dbTest(
+test.skipIf(skip)(
 	"rotating the token file locks the control plane out of the agent (ADR 0009)",
 	async () => {
 		expect((await createTerminal()).statusCode).toBe(201);
@@ -418,7 +424,7 @@ dbTest(
 
 // --- adversarial frames (SPEC.md §9.7 limits, §24.2) ---
 
-dbTest("an input frame of exactly 64 KiB is accepted", async () => {
+test.skipIf(skip)("an input frame of exactly 64 KiB is accepted", async () => {
 	const id = (await createTerminal()).json().id;
 	const browser = await openBrowser(id);
 	const marker = `MARK-${Math.random().toString(36).slice(2, 10)}`;
@@ -433,15 +439,18 @@ dbTest("an input frame of exactly 64 KiB is accepted", async () => {
 	await browser.close();
 });
 
-dbTest("an input frame one byte over the limit closes with 1009", async () => {
-	const id = (await createTerminal()).json().id;
-	const browser = await openBrowser(id);
+test.skipIf(skip)(
+	"an input frame one byte over the limit closes with 1009",
+	async () => {
+		const id = (await createTerminal()).json().id;
+		const browser = await openBrowser(id);
 
-	type(browser, "x".repeat(MAX_INPUT_FRAME_BYTES + 1));
-	expect((await browser.closed).code).toBe(1009);
-});
+		type(browser, "x".repeat(MAX_INPUT_FRAME_BYTES + 1));
+		expect((await browser.closed).code).toBe(1009);
+	},
+);
 
-dbTest(
+test.skipIf(skip)(
 	"a text frame that is valid JSON of the wrong shape closes with 1008",
 	async () => {
 		const id = (await createTerminal()).json().id;
@@ -452,7 +461,7 @@ dbTest(
 	},
 );
 
-dbTest("a resize outside the allowed range closes with 1008", async () => {
+test.skipIf(skip)("a resize outside the allowed range closes with 1008", async () => {
 	for (const size of [
 		{ cols: 0, rows: 24 },
 		{ cols: 5000, rows: 24 },
@@ -464,7 +473,7 @@ dbTest("a resize outside the allowed range closes with 1008", async () => {
 	}
 });
 
-dbTest(
+test.skipIf(skip)(
 	"a binary frame from the browser is treated as its UTF-8 text, not as raw input",
 	async () => {
 		const id = (await createTerminal()).json().id;
@@ -487,7 +496,7 @@ dbTest(
 	},
 );
 
-dbTest("a tmux-hostile terminal id never reaches tmux", async () => {
+test.skipIf(skip)("a tmux-hostile terminal id never reaches tmux", async () => {
 	const hostile = "pk-x; kill-server";
 
 	// Through the API: the route validates the id as a UUID before any work.
@@ -525,7 +534,7 @@ dbTest("a tmux-hostile terminal id never reaches tmux", async () => {
 
 // --- error frames must match the published protocol (SPEC.md §9.7) ---
 
-dbTest("a malformed frame gets an error the contract allows", async () => {
+test.skipIf(skip)("a malformed frame gets an error the contract allows", async () => {
 	const id = (await createTerminal()).json().id;
 	const browser = await openBrowser(id);
 
@@ -540,58 +549,61 @@ dbTest("a malformed frame gets an error the contract allows", async () => {
 
 // --- backpressure (SPEC.md §9.7) ---
 
-dbTest("a runaway process does not fill the API while the browser stalls", async () => {
-	const id = (await createTerminal()).json().id;
+test.skipIf(skip)(
+	"a runaway process does not fill the API while the browser stalls",
+	async () => {
+		const id = (await createTerminal()).json().id;
 
-	// The `ws` client is used here, not the global WebSocket, because only it
-	// exposes the TCP socket this test has to stall.
-	const { port } = app.server.address() as AddressInfo;
-	const browser = new WebSocketClient(
-		`ws://127.0.0.1:${port}/workspaces/${workspaceId}/terminals/${id}/ws?cols=200&rows=50`,
-		{ headers: { origin: new URL(PUBLIC_URL).origin, cookie: alice.cookieHeader() } },
-	);
-	let seen = "";
-	browser.on("message", (data: Buffer) => {
-		seen += data.toString();
-	});
-	await new Promise<void>((resolve) => browser.once("open", resolve));
-	await waitUntil(() => seen.includes("$"), 15_000, "shell prompt");
+		// The `ws` client is used here, not the global WebSocket, because only it
+		// exposes the TCP socket this test has to stall.
+		const { port } = app.server.address() as AddressInfo;
+		const browser = new WebSocketClient(
+			`ws://127.0.0.1:${port}/workspaces/${workspaceId}/terminals/${id}/ws?cols=200&rows=50`,
+			{ headers: { origin: new URL(PUBLIC_URL).origin, cookie: alice.cookieHeader() } },
+		);
+		let seen = "";
+		browser.on("message", (data: Buffer) => {
+			seen += data.toString();
+		});
+		await new Promise<void>((resolve) => browser.once("open", resolve));
+		await waitUntil(() => seen.includes("$"), 15_000, "shell prompt");
 
-	// Stop reading. From here the only thing that can hold the flow back is
-	// backpressure, and SPEC.md §9.7 puts a 1 MiB ceiling on buffered output.
-	const raw = browser as unknown as {
-		_socket: { pause: () => void; resume: () => void };
-	};
-	raw._socket.pause();
+		// Stop reading. From here the only thing that can hold the flow back is
+		// backpressure, and SPEC.md §9.7 puts a 1 MiB ceiling on buffered output.
+		const raw = browser as unknown as {
+			_socket: { pause: () => void; resume: () => void };
+		};
+		raw._socket.pause();
 
-	const before = process.memoryUsage().rss;
-	browser.send(JSON.stringify({ type: "input", data: "yes | head -c 20000000\r" }));
+		const before = process.memoryUsage().rss;
+		browser.send(JSON.stringify({ type: "input", data: "yes | head -c 20000000\r" }));
 
-	let peakBuffered = 0;
-	const deadline = Date.now() + 15_000;
-	while (Date.now() < deadline) {
-		for (const client of apiClients()) {
-			peakBuffered = Math.max(peakBuffered, client.bufferedAmount);
+		let peakBuffered = 0;
+		const deadline = Date.now() + 15_000;
+		while (Date.now() < deadline) {
+			for (const client of apiClients()) {
+				peakBuffered = Math.max(peakBuffered, client.bufferedAmount);
+			}
+			await new Promise((resolve) => setTimeout(resolve, 50));
 		}
-		await new Promise((resolve) => setTimeout(resolve, 50));
-	}
-	const grew = process.memoryUsage().rss - before;
-	const stalledLength = seen.length;
+		const grew = process.memoryUsage().rss - before;
+		const stalledLength = seen.length;
 
-	expect(apiClients()).toHaveLength(1);
-	// SPEC.md §9.7 caps buffered terminal output at 1 MiB. Well under that
-	// here, because tmux is a screen and not a pipe: 20 MB of `yes` becomes a
-	// few redraws of a 200x50 window, whatever the shell produced.
-	expect(peakBuffered).toBeLessThan(2 * 1024 * 1024);
-	// A loose bound on process memory, since API, agent, and client all share
-	// this process.
-	expect(grew).toBeLessThan(200 * 1024 * 1024);
+		expect(apiClients()).toHaveLength(1);
+		// SPEC.md §9.7 caps buffered terminal output at 1 MiB. Well under that
+		// here, because tmux is a screen and not a pipe: 20 MB of `yes` becomes a
+		// few redraws of a 200x50 window, whatever the shell produced.
+		expect(peakBuffered).toBeLessThan(2 * 1024 * 1024);
+		// A loose bound on process memory, since API, agent, and client all share
+		// this process.
+		expect(grew).toBeLessThan(200 * 1024 * 1024);
 
-	// The shell really did run: output resumes once the browser reads again.
-	raw._socket.resume();
-	await waitUntil(() => seen.length > stalledLength, 15_000, "output after resume");
-	browser.terminate();
-});
+		// The shell really did run: output resumes once the browser reads again.
+		raw._socket.resume();
+		await waitUntil(() => seen.length > stalledLength, 15_000, "output after resume");
+		browser.terminate();
+	},
+);
 
 /** Poll until a condition holds, so a test does not race a real shell. */
 async function waitUntil(
@@ -616,45 +628,48 @@ function apiClients(): WsSocket[] {
 
 // --- secrets (SPEC.md §24.8) ---
 
-dbTest("neither the agent nor the API ever logs the agent token", async () => {
-	// Both services log through pino into arrays here: the agent into
-	// agentLogLines, the API into apiLines. The console spies stay as a
-	// backstop for anything that bypasses the loggers.
-	const logged: string[] = [];
-	agentLogLines.length = 0;
-	apiLines.length = 0;
-	const record = (...args: unknown[]) => {
-		logged.push(args.map(String).join(" "));
-	};
-	const spies = [
-		vi.spyOn(console, "log").mockImplementation(record),
-		vi.spyOn(console, "error").mockImplementation(record),
-		vi.spyOn(console, "warn").mockImplementation(record),
-	];
+test.skipIf(skip)(
+	"neither the agent nor the API ever logs the agent token",
+	async () => {
+		// Both services log through pino into arrays here: the agent into
+		// agentLogLines, the API into apiLines. The console spies stay as a
+		// backstop for anything that bypasses the loggers.
+		const logged: string[] = [];
+		agentLogLines.length = 0;
+		apiLines.length = 0;
+		const record = (...args: unknown[]) => {
+			logged.push(args.map(String).join(" "));
+		};
+		const spies = [
+			vi.spyOn(console, "log").mockImplementation(record),
+			vi.spyOn(console, "error").mockImplementation(record),
+			vi.spyOn(console, "warn").mockImplementation(record),
+		];
 
-	const id = (await createTerminal()).json().id;
-	const browser = await openBrowser(id);
-	type(browser, "echo hello\r");
-	await browser.waitFor("hello");
+		const id = (await createTerminal()).json().id;
+		const browser = await openBrowser(id);
+		type(browser, "echo hello\r");
+		await browser.waitFor("hello");
 
-	// Provoke the error paths too: a bad frame, a refused create, and a
-	// rejected upgrade all log.
-	browser.ws.send("not json");
-	await browser.closed;
-	await createTerminal("/etc");
-	await fetch(`http://127.0.0.1:${agentPort}/terminals`, {
-		headers: { authorization: "Bearer wrong" },
-	});
+		// Provoke the error paths too: a bad frame, a refused create, and a
+		// rejected upgrade all log.
+		browser.ws.send("not json");
+		await browser.closed;
+		await createTerminal("/etc");
+		await fetch(`http://127.0.0.1:${agentPort}/terminals`, {
+			headers: { authorization: "Bearer wrong" },
+		});
 
-	await new Promise((resolve) => setTimeout(resolve, 300));
-	for (const spy of spies) spy.mockRestore();
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		for (const spy of spies) spy.mockRestore();
 
-	logged.push(...agentLogLines);
-	logged.push(...apiLines.map((line) => JSON.stringify(line)));
-	for (const line of logged) {
-		expect(line).not.toContain(TOKEN);
-	}
-	// A vacuous pass would be worse than a failure: prove both logged.
-	expect(agentLogLines.length).toBeGreaterThan(0);
-	expect(apiLines.length).toBeGreaterThan(0);
-});
+		logged.push(...agentLogLines);
+		logged.push(...apiLines.map((line) => JSON.stringify(line)));
+		for (const line of logged) {
+			expect(line).not.toContain(TOKEN);
+		}
+		// A vacuous pass would be worse than a failure: prove both logged.
+		expect(agentLogLines.length).toBeGreaterThan(0);
+		expect(apiLines.length).toBeGreaterThan(0);
+	},
+);

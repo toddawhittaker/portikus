@@ -7,7 +7,7 @@ import {
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
 import { MAX_TERMINALS_PER_WORKSPACE, type WorkspaceState } from "@portikus/contracts";
-import { createTestDb, dbTest, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
 import { createLogger } from "@portikus/observability";
 import type { FastifyInstance } from "fastify";
 import { sql } from "kysely";
@@ -27,7 +27,6 @@ import {
  * a coding agent's session.
  */
 
-const skip = !hasTestDb();
 const AGENT_TOKEN = "fake-agent-token";
 const SLUG = "secret-plans";
 const FILE = `${SLUG}/notes-about-exam.txt`;
