@@ -34,6 +34,14 @@ import { finishSigninTest, signinTestOf } from "../site/signin.js";
 
 const DENIED_MESSAGE = "Your account is not authorized to use Portikus";
 
+/** Log the library's error name and code, never its message, which can carry a code or token (STACK.md section 15). */
+function logOidcFailure(request: FastifyRequest, error: OidcError): void {
+	request.log.warn(
+		{ reason: "oidc_failed", errorName: error.causeName, errorCode: error.causeCode },
+		"sign-in with the identity provider failed",
+	);
+}
+
 /** Login, logout, and the current-user route (SPEC.md §5.1, §5.2, §5.3). */
 export function registerAuthRoutes(
 	app: FastifyInstance,
@@ -171,6 +179,7 @@ export function registerAuthRoutes(
 			completed = await client.completeLogin(callbackUrl, loginState);
 		} catch (error) {
 			if (error instanceof OidcError) {
+				logOidcFailure(request, error);
 				await audit(request, "auth.login", "unknown", "unknown", "failed");
 				return fail(reply, 401, "UNAUTHORIZED", "Sign-in failed. Please try again.");
 			}
@@ -266,7 +275,10 @@ export function registerAuthRoutes(
 		try {
 			completed = await oidc.completeLogin(callbackUrl, loginState);
 		} catch (error) {
-			if (error instanceof OidcError) return refuse("failed", "failed", null);
+			if (error instanceof OidcError) {
+				logOidcFailure(request, error);
+				return refuse("failed", "failed", null);
+			}
 			throw error;
 		}
 		if (!mapRole(completed.claims, auth)) {

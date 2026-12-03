@@ -4,15 +4,30 @@ import { DEX_ACCOUNT_ISSUER } from "./dex-subject.js";
 import type { OidcIdentity } from "./sessions.js";
 import type { AuthOptions } from "./types.js";
 
+/** A library error code is a short constant such as `OAUTH_INVALID_RESPONSE`; anything else is not logged. */
+const SAFE_CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
+
 /**
  * Anything that went wrong talking to the identity provider. The message
  * is deliberately coarse: it must never contain tokens, codes, or the
- * client secret, because it is logged and may reach the browser.
+ * client secret, because it is logged and may reach the browser. The
+ * library's own error is kept as `cause` for a debugger, but its message
+ * can carry a code or token, so only `causeName` and `causeCode` are for
+ * logging (STACK.md section 15).
  */
 export class OidcError extends Error {
-	constructor(message: string) {
-		super(message);
+	readonly causeName: string | undefined;
+	readonly causeCode: string | undefined;
+
+	constructor(message: string, options?: { cause: unknown }) {
+		super(message, options);
 		this.name = "OidcError";
+		const cause = options?.cause;
+		if (cause instanceof Error) {
+			this.causeName = cause.name;
+			const code = (cause as { code?: unknown }).code;
+			this.causeCode = typeof code === "string" && SAFE_CODE.test(code) ? code : undefined;
+		}
 	}
 }
 
@@ -76,8 +91,8 @@ export function createOidcClient(opts: AuthOptions): OidcClient {
 		}
 		try {
 			return await discovery;
-		} catch {
-			throw new OidcError("identity provider discovery failed");
+		} catch (cause) {
+			throw new OidcError("identity provider discovery failed", { cause });
 		}
 	};
 
@@ -113,8 +128,8 @@ export function createOidcClient(opts: AuthOptions): OidcClient {
 					expectedState: state.state,
 					expectedNonce: state.nonce,
 				});
-			} catch {
-				throw new OidcError("the login could not be completed");
+			} catch (cause) {
+				throw new OidcError("the login could not be completed", { cause });
 			}
 
 			const idClaims = tokens.claims();
@@ -132,8 +147,8 @@ export function createOidcClient(opts: AuthOptions): OidcClient {
 				);
 				// Userinfo is the fresher source, so it wins on conflict.
 				claims = { ...idClaims, ...userinfo };
-			} catch {
-				throw new OidcError("the userinfo request failed");
+			} catch (cause) {
+				throw new OidcError("the userinfo request failed", { cause });
 			}
 
 			const subject = pickString(claims, "sub");
