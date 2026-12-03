@@ -690,6 +690,37 @@ test.describe("work area layout", () => {
 		expect(new Set(ids).size).toBe(ids.length);
 	});
 
+	test("a file tab opened from a link stays closed after a reload", async ({
+		page,
+		context,
+	}) => {
+		// The link's instruction is done once the tab is open, so it leaves the
+		// address; a reload must not repeat it (SPEC.md §14.9, §7.5).
+		const student = await createStudent(context);
+		const project = await createProject(student.workspaceId, { name: "Linked file" });
+		await seedFile(student.workspaceId, project.slug, "src/app.ts", "// app\n");
+
+		await page.goto(
+			`${workspacePath(student.workspaceId, project.id)}?open=src%2Fapp.ts&line=3`,
+		);
+		const tab = page.getByTestId("tab-file:src/app.ts");
+		await expect(tab).toBeVisible({ timeout: 15_000 });
+		await expect(page).not.toHaveURL(/open=/);
+		await expect(page).not.toHaveURL(/line=/);
+
+		await page.getByTestId("tab-file:src/app.ts-close").click();
+		await expect(tab).toHaveCount(0);
+		await page.reload();
+		await expect(page.getByTestId("work-tabs")).toBeVisible({ timeout: 15_000 });
+		await expect(tab).toHaveCount(0);
+
+		// Following the same link again opens the tab again.
+		await page.goto(
+			`${workspacePath(student.workspaceId, project.id)}?open=src%2Fapp.ts`,
+		);
+		await expect(tab).toBeVisible({ timeout: 15_000 });
+	});
+
 	test("a saved file tab survives a reload and closing removes it", async ({
 		page,
 		context,
