@@ -12,11 +12,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest"
 import {
 	bindLinkIntent,
 	consumeLinkIntent,
+	courseIssuer,
 	courseLinkWindow,
 	findLinkIntent,
+	isCourseIssuer,
 	linkAccounts,
 	listLinks,
 	pendingLinkIntent,
+	platformIssuerOf,
 	resolveIdentity,
 	saveLinkIntent,
 	unlinkAccount,
@@ -31,6 +34,16 @@ import { createSession, hashSessionToken, loadSession } from "./sessions.js";
 
 const LMS = "https://lms.test.invalid";
 const MINUTE = 60_000;
+
+describe("the course issuer prefix", () => {
+	test("is built, recognised and removed in one place", () => {
+		const platform = "https://lms.example.edu";
+		expect(courseIssuer(platform)).toBe("lti:https://lms.example.edu");
+		expect(isCourseIssuer(courseIssuer(platform))).toBe(true);
+		expect(platformIssuerOf(courseIssuer(platform))).toBe(platform);
+		expect(isCourseIssuer("dex")).toBe(false);
+	});
+});
 
 describe.skipIf(!hasTestDb())("account links and the role grant", () => {
 	let t: TestDb;

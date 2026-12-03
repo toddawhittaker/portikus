@@ -1,6 +1,7 @@
 import {
 	checkLaunchState,
 	consumeLoginState,
+	courseIssuer,
 	createKeySetSource,
 	isOnOrigin,
 	type LtiLaunch,
@@ -354,7 +355,7 @@ export function registerLtiRoutes(
 		}
 		const identity = await resolveIdentity(
 			db,
-			`lti:${launch.platform.issuer}`,
+			courseIssuer(launch.platform.issuer),
 			launch.subject,
 		);
 		if (identity?.courseUserId)
@@ -394,7 +395,7 @@ export function registerLtiRoutes(
 	) {
 		const signedIn = await completeSignIn(db, auth, reply, {
 			identity: {
-				issuer: `lti:${launch.platform.issuer}`,
+				issuer: courseIssuer(launch.platform.issuer),
 				subject: launch.subject,
 				email: launch.email,
 				displayName: launch.displayName,

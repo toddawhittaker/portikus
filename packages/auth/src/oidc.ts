@@ -26,7 +26,8 @@ export class OidcError extends Error {
 		if (cause instanceof Error) {
 			this.causeName = cause.name;
 			const code = (cause as { code?: unknown }).code;
-			this.causeCode = typeof code === "string" && SAFE_CODE.test(code) ? code : undefined;
+			this.causeCode =
+				typeof code === "string" && SAFE_CODE.test(code) ? code : undefined;
 		}
 	}
 }

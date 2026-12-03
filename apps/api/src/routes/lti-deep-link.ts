@@ -1,4 +1,4 @@
-import { resolveIdentity, signDeepLinkingResponse } from "@portikus/auth";
+import { courseIssuer, resolveIdentity, signDeepLinkingResponse } from "@portikus/auth";
 import { type Database, recordAudit } from "@portikus/db";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import type { Kysely } from "kysely";
@@ -39,7 +39,7 @@ async function deepLinkActor(
 	subject: string | null,
 ): Promise<string> {
 	if (!subject) return "unknown";
-	const account = await resolveIdentity(db, `lti:${platformIssuer}`, subject);
+	const account = await resolveIdentity(db, courseIssuer(platformIssuer), subject);
 	return account ? `user:${account.userId}` : `subject:${subject}`;
 }
 
