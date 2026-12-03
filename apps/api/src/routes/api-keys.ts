@@ -1,6 +1,7 @@
 import {
 	allowedKeyPeriods,
 	createApiKey,
+	isStaff,
 	type KeyTarget,
 	listApiKeys,
 	listApiKeysForAdmin,
@@ -44,7 +45,7 @@ async function staffSession(request: FastifyRequest, reply: FastifyReply) {
 		};
 		return reply.status(403).send(body);
 	}
-	if (request.user?.role !== "administrator" && request.user?.role !== "instructor") {
+	if (!isStaff(request.user?.role)) {
 		return sendError(
 			reply,
 			403,

@@ -148,7 +148,11 @@ describe.skipIf(!hasTestDb())("importUsersFile", () => {
 		await t.truncate();
 	});
 
-	async function account(u: ImportedUser, role = "student", provider = role) {
+	async function account(
+		u: ImportedUser,
+		role: ImportedUser["role"] = "student",
+		provider: ImportedUser["role"] = role,
+	) {
 		return t.db
 			.insertInto("users")
 			.values({

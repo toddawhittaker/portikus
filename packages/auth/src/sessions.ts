@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import type { SessionMethod } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
 import { type Kysely, sql } from "kysely";
 import { dexLocalUserId } from "./dex-subject.js";
@@ -20,8 +21,7 @@ export function hashSessionToken(token: string): string {
 	return sha256Hex(token);
 }
 
-/** How a session started (ADR 0026). */
-export type SessionMethod = "oidc" | "lti" | "link";
+export type { SessionMethod };
 
 export interface SessionOrigin {
 	method: SessionMethod;
@@ -80,7 +80,7 @@ export async function upsertUser(
 				>`coalesce(excluded.preferred_username, users.preferred_username)`,
 				provider_role: role,
 				// In SQL so a grant written concurrently is never overwritten by a stale read.
-				role: sql<string>`case
+				role: sql<Role>`case
 					when users.granted_role = 'administrator' or excluded.provider_role = 'administrator' then 'administrator'
 					when users.granted_role = 'instructor' or excluded.provider_role = 'instructor' then 'instructor'
 					else 'student' end`,
@@ -102,11 +102,11 @@ export async function upsertUser(
 		id: row.id,
 		email: row.email,
 		displayName: row.display_name,
-		role: row.role as Role,
+		role: row.role,
 		mustChangePassword: row.must_change_password,
 		disabledAt:
 			row.disabled_at === null ? null : new Date(row.disabled_at).toISOString(),
-		previousRole: previous ? (previous.role as Role) : null,
+		previousRole: previous ? previous.role : null,
 	};
 }
 
@@ -273,7 +273,7 @@ export async function loadSessionById(
 		id: row.user_id,
 		email: row.email,
 		displayName: row.display_name,
-		role: row.role as Role,
+		role: row.role,
 		mustChangePassword: row.must_change_password,
 		// No settings row yet means version 1, the column default.
 		mustAcceptUse: row.accepted_use_version !== (row.current_use_version ?? 1),
@@ -305,5 +305,5 @@ export async function sessionOrigin(
 		.where("id", "=", sessionId)
 		.executeTakeFirst();
 	if (!row) return null;
-	return { method: row.method as SessionMethod, courseUserId: row.course_user_id };
+	return { method: row.method, courseUserId: row.course_user_id };
 }

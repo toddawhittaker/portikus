@@ -177,4 +177,10 @@ export {
 	upsertUser,
 } from "./sessions.js";
 export { base32Encode, generateTotpSecret, matchTotp, otpauthUri } from "./totp.js";
-export { type AuthOptions, mapRole, type Role } from "./types.js";
+export {
+	type AuthOptions,
+	isStaff,
+	mapRole,
+	type Role,
+	type StaffRole,
+} from "./types.js";

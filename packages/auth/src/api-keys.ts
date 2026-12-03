@@ -20,7 +20,7 @@ import {
 } from "kysely";
 import { sha256Hex } from "./hash.js";
 import { accountNeedsSecondFactor } from "./second-factor.js";
-import type { AuthUser, Role } from "./types.js";
+import { type AuthUser, isStaff, STAFF_ROLES } from "./types.js";
 
 /**
  * API keys (SPEC.md sections 24.8 and 24.13). Only a key's SHA-256 is
@@ -140,7 +140,7 @@ export async function resolveApiKey(
 			]),
 		)
 		.where("users.disabled_at", "is", null)
-		.where("users.role", "<>", "student")
+		.where("users.role", "in", STAFF_ROLES)
 		.where(({ not, exists, selectFrom }) =>
 			not(
 				exists(
@@ -157,7 +157,7 @@ export async function resolveApiKey(
 			id: row.user_id,
 			email: row.email,
 			displayName: row.display_name,
-			role: row.role as Role,
+			role: row.role,
 			mustChangePassword: row.must_change_password,
 			mustAcceptUse: row.accepted_use_version !== (row.current_use_version ?? 1),
 			secondFactor: null,
@@ -209,7 +209,7 @@ export async function createApiKey(
 		.where("id", "=", userId)
 		.where("disabled_at", "is", null)
 		.executeTakeFirst();
-	if (!owner || owner.role === "student") return { ok: false, reason: "not_staff" };
+	if (!owner || !isStaff(owner.role)) return { ok: false, reason: "not_staff" };
 	if (!allowedKeyPeriods(owner).includes(input.periodDays)) {
 		return { ok: false, reason: "period_not_allowed" };
 	}
@@ -377,7 +377,7 @@ export async function listApiKeysForAdmin(
 		owner: {
 			id: row.user_id,
 			displayName: row.owner_name,
-			role: row.owner_role as Role,
+			role: row.owner_role,
 		},
 	}));
 }

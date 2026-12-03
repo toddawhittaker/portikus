@@ -1,9 +1,4 @@
-import {
-	type EgressEntryKind,
-	type EgressMode,
-	EgressPresetId,
-	expandEgressPolicy,
-} from "@portikus/contracts";
+import { EgressPresetId, expandEgressPolicy } from "@portikus/contracts";
 import { type Database, recordAudit } from "@portikus/db";
 import { errorMessage, type Logger } from "@portikus/observability";
 import type { Kysely } from "kysely";
@@ -68,12 +63,12 @@ export function createEgressSync(options: EgressSyncOptions): () => Promise<void
 				.select(["value", "label"])
 				.execute();
 			const expanded = expandEgressPolicy({
-				mode: s.egress_mode as EgressMode,
+				mode: s.egress_mode,
 				presets: s.egress_presets.filter(
 					(p): p is EgressPresetId => EgressPresetId.safeParse(p).success,
 				),
 				ports: s.egress_ports,
-				entries: entries.map((e) => ({ ...e, kind: e.kind as EgressEntryKind })),
+				entries,
 				blockedSites,
 			});
 			await applyOne(version, expanded);

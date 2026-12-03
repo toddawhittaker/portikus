@@ -33,9 +33,9 @@ type RequestRow = Selectable<Database["backup_requests"]>;
 function toView(row: RequestRow): BackupRequestView {
 	return {
 		id: row.id,
-		kind: row.kind as BackupRequestKind,
+		kind: row.kind,
 		args: (row.args ?? {}) as Record<string, string>,
-		state: row.state as BackupRequestView["state"],
+		state: row.state,
 		requestedAt: row.requested_at.toISOString(),
 		claimedAt: row.claimed_at?.toISOString() ?? null,
 		finishedAt: row.finished_at?.toISOString() ?? null,

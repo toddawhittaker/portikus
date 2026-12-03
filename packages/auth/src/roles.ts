@@ -31,7 +31,7 @@ export async function grantAdministrator(
 	if (!target) return { ok: false, reason: "not_found" };
 	if (isCourseIssuer(target.oidc_issuer))
 		return { ok: false, reason: "course_account" };
-	const from = target.role as Role;
+	const from = target.role;
 	if (from === "administrator") return { ok: true, from, to: from };
 	const to: Role = "administrator";
 	await trx
@@ -91,13 +91,13 @@ export async function revokeAdministrator(
 			u.id !== input.targetId && u.role === "administrator" && u.disabled_at === null,
 	);
 	if (others.length === 0) return { ok: false, reason: "last_administrator" };
-	const to = target.provider_role as Role;
+	const to = target.provider_role;
 	await trx
 		.updateTable("users")
 		.set({ granted_role: null, role: to, updated_at: new Date().toISOString() })
 		.where("id", "=", input.targetId)
 		.execute();
-	return { ok: true, from: target.role as Role, to };
+	return { ok: true, from: target.role, to };
 }
 
 /**
@@ -123,7 +123,7 @@ export async function grantInstructor(
 		return { ok: false, reason: "course_account" };
 	if (target.granted_role === "administrator")
 		return { ok: false, reason: "granted_administrator" };
-	const from = target.role as Role;
+	const from = target.role;
 	if (from !== "student") return { ok: true, from, to: from };
 	const to: Role = "instructor";
 	await trx
@@ -152,11 +152,11 @@ export async function revokeInstructor(
 		.executeTakeFirst();
 	if (!target) return { ok: false, reason: "not_found" };
 	if (target.granted_role !== "instructor") return { ok: false, reason: "not_granted" };
-	const to = target.provider_role as Role;
+	const to = target.provider_role;
 	await trx
 		.updateTable("users")
 		.set({ granted_role: null, role: to, updated_at: new Date().toISOString() })
 		.where("id", "=", targetId)
 		.execute();
-	return { ok: true, from: target.role as Role, to };
+	return { ok: true, from: target.role, to };
 }
