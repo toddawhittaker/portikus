@@ -8,6 +8,7 @@ import {
 	type HandoffNotice,
 	handoffFirstMessage,
 } from "@portikus/contracts";
+import { noGrowth } from "./chat-growth.js";
 import type { FakeChat, Send } from "./chat-state.js";
 import { addParents, type FakeNode, nodeKey } from "./fs-model.js";
 
@@ -130,6 +131,7 @@ export function fakeHandoff(deps: FakeHandoffDeps) {
 		notices.delete(id);
 		chat.history = [];
 		chat.decisions.clear();
+		chat.growth = noGrowth();
 		deps.emit(id, chat.sockets, {
 			type: "snapshot",
 			cards: chat.openCards,

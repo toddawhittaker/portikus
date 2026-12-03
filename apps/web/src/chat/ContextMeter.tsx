@@ -246,18 +246,19 @@ export function restartText(messagesLeft: number): string {
 function selectMessagesLeft(state: ChatState, cold: boolean): number | null {
 	const { context, growth, settings } = state;
 	if (!context || context.windowTokens === null || !settings) return null;
-	if (growth.firstUsedTokens === null) return null;
+	// An older host sends no counts, so there is nothing to estimate from.
+	if (!growth || growth.startTokens === 0) return null;
 	const estimate = estimateRestart({
 		usedTokens: context.usedTokens,
 		windowTokens: context.windowTokens,
-		firstUsedTokens: growth.firstUsedTokens,
-		messagesSent: growth.messagesSent,
-		contextEvents: growth.contextEvents,
-		usedAfterFirstMessage: growth.usedAfterFirstMessage,
-		firstMessageEvents: growth.firstMessageEvents,
-		messagesDone: growth.messagesDone,
-		usedAtLastDone: growth.usedAtLastDone,
-		eventsAtLastDone: growth.eventsAtLastDone,
+		firstUsedTokens: growth.startTokens,
+		messagesSent: growth.messages,
+		contextEvents: growth.requests,
+		usedAfterFirstMessage: growth.firstMessageTokens || null,
+		firstMessageEvents: growth.firstMessageRequests ?? 0,
+		messagesDone: growth.doneMessages ?? 0,
+		usedAtLastDone: growth.doneTokens ?? 0,
+		eventsAtLastDone: growth.doneRequests ?? 0,
 		cold,
 		prices: priceRatios(
 			settings.agent,

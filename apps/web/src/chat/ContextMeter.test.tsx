@@ -350,14 +350,14 @@ test("an older host that sends no time gets no correction", () => {
 /** Two finished messages: a warm-up of 18k in 14 requests, then 18k in 14 requests, from a 58k start. */
 function finishedTwice() {
 	return {
-		firstUsedTokens: 58_000,
-		messagesSent: 2,
-		contextEvents: 28,
-		usedAfterFirstMessage: 76_000,
-		firstMessageEvents: 14,
-		messagesDone: 2,
-		usedAtLastDone: 94_000,
-		eventsAtLastDone: 28,
+		startTokens: 58_000,
+		messages: 2,
+		requests: 28,
+		firstMessageTokens: 76_000,
+		firstMessageRequests: 14,
+		doneMessages: 2,
+		doneTokens: 94_000,
+		doneRequests: 28,
 	};
 }
 
@@ -382,19 +382,33 @@ test("the fresh-chat hint is hidden on an empty chat", () => {
 	expect(screen.queryByTestId("composer-restart")).toBeNull();
 });
 
+test("no hint until the host sends its counts, its first figure and the first message's warm-up", () => {
+	growing(300_000);
+	expect(screen.getByTestId("composer-restart")).toBeTruthy();
+	const hidden = (growth: ChatState["growth"]) => {
+		act(() => store.setState({ growth }));
+		expect(screen.queryByTestId("composer-restart")).toBeNull();
+	};
+	// An older host sends no counts at all.
+	hidden(null);
+	hidden({ ...finishedTwice(), startTokens: 0 });
+	// A host from before the warm-up was counted sends only the first three.
+	hidden({ startTokens: 58_000, messages: 2, requests: 28 });
+});
+
 test("no hint, and no handoff button, before the gate: the pilot's one-message chat at 28k", () => {
 	act(() =>
 		store.setState({
 			settings: { agent: "claude", model: "opus", effort: "medium", mode: "default" },
 			growth: {
-				firstUsedTokens: 26_313,
-				messagesSent: 1,
-				contextEvents: 3,
-				usedAfterFirstMessage: 28_328,
-				firstMessageEvents: 3,
-				messagesDone: 1,
-				usedAtLastDone: 28_328,
-				eventsAtLastDone: 3,
+				startTokens: 26_313,
+				messages: 1,
+				requests: 3,
+				firstMessageTokens: 28_328,
+				firstMessageRequests: 3,
+				doneMessages: 1,
+				doneTokens: 28_328,
+				doneRequests: 3,
 			},
 			context: report(28_328, 1_000_000, { agoSeconds: 0, ttlSeconds: 3600 }),
 		}),

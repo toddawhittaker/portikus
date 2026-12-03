@@ -566,6 +566,7 @@ export const ChatGrowthCounts = z.object({
 	/** Requests to the model by the end of the last finished turn. */
 	doneRequests: z.number().int().nonnegative().optional(),
 });
+export type ChatGrowthCounts = z.infer<typeof ChatGrowthCounts>;
 
 export const ChatServerEvent = z.discriminatedUnion("type", [
 	SnapshotEvent,

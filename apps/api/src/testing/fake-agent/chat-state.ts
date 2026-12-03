@@ -5,6 +5,7 @@ import {
 	type ChatClientMessage,
 	type ChatCommand,
 	type ChatEffort,
+	ChatGrowthCounts,
 	type ChatMcpServer,
 	type ChatModeInfo,
 	type ChatModelInfo,
@@ -27,6 +28,13 @@ import {
 	DEFAULT_MODELS,
 	EARLIER_TURN_AT,
 } from "./chat-fixtures.js";
+import {
+	countRequest,
+	countTurnEnd,
+	type FakeGrowth,
+	noGrowth,
+	takeCounts,
+} from "./chat-growth.js";
 import type { FakeAgentState } from "./state.js";
 
 /** What a test reads back: one answer, as the browser sent it. */
@@ -61,8 +69,10 @@ export interface FakeChat {
 	signIn: ChatSignIn | null;
 	/** What a Check again finds, as a test set it; null finds the same again. */
 	signInAfterCheck: ChatSignIn | null;
-	/** The last `context` event body a test set; sent on attach. */
+	/** The last context figures a test set, without the growth counts; sent on attach. */
 	context: Record<string, unknown> | null;
+	/** The fresh-chat growth counts, kept as the host keeps them (SPEC.md §10.8). */
+	growth: FakeGrowth;
 	sockets: Set<WebSocket>;
 	/** How the next agent swap goes, as a test set it. */
 	/** `refuse` true answers CHAT_BUSY; a string answers with that code. */
@@ -134,6 +144,7 @@ export function fakeChatState(s: FakeAgentState) {
 				signIn: null,
 				signInAfterCheck: null,
 				context: null,
+				growth: noGrowth(),
 				sockets: new Set(),
 				swap: { droppedTurns: 0, delayMs: 0, refuse: false },
 				review: null,
@@ -161,11 +172,35 @@ export function fakeChatState(s: FakeAgentState) {
 		// As the host does, a turn runs from its start to its finish.
 		if (event.type === "turn.started") chat.turnRunning = true;
 		if (event.type === "turn.finished") chat.turnRunning = false;
+		if (event.type === "message" && event.role === "user")
+			chat.growth.counts.messages += 1;
 		chat.history.push(event);
 		emit(id, to, event);
+		// The host re-sends its figures once a finished turn is counted.
+		if (event.type === "turn.finished" && countTurnEnd(chat.growth) && chat.context)
+			emit(id, chat.sockets, contextEvent(chat));
 	};
 
-	return { chats, chatOf, emit, record };
+	/** The context event the host sends: the figures with the growth counts. */
+	function contextEvent(chat: FakeChat): Record<string, unknown> {
+		return { ...chat.context, type: "context", growth: { ...chat.growth.counts } };
+	}
+
+	/**
+	 * New figures from a request, sent to every attachment. Counts in the
+	 * body replace the fake's own, so a test can set any state.
+	 */
+	function setContext(id: string, body: Record<string, unknown>): void {
+		const chat = chatOf(id);
+		const { growth, ...figures } = body;
+		const used = typeof figures.usedTokens === "number" ? figures.usedTokens : 0;
+		if (growth) takeCounts(chat.growth, ChatGrowthCounts.parse(growth), used);
+		else countRequest(chat.growth, used);
+		chat.context = figures;
+		emit(id, chat.sockets, contextEvent(chat));
+	}
+
+	return { chats, chatOf, emit, record, contextEvent, setContext };
 }
 
 export type FakeChatState = ReturnType<typeof fakeChatState>;
