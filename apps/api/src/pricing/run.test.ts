@@ -6,7 +6,7 @@
  */
 
 import { DEFAULT_PRICE_SOURCES } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, hasTestDb, type TestDb } from "@portikus/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import {
 	createFakeModelClient,
@@ -89,13 +89,6 @@ afterAll(async () => {
 beforeEach(async () => {
 	if (skip) return;
 	await testDb.truncate();
-	for (const t of [
-		"price_proposals",
-		"price_runs",
-		"model_prices",
-		"ai_usage_days",
-	] as const)
-		await testDb.db.deleteFrom(t).execute();
 	await testDb.db
 		.updateTable("ai_settings")
 		.set({ price_sources: [OPENAI] })
@@ -138,7 +131,7 @@ async function addPrice(input: number) {
 		.execute();
 }
 
-describe.skipIf(skip)("a price run", () => {
+dbDescribe("a price run", () => {
 	test("proposes a new row, records usage as pricing, and gives the model only submit_rows", async () => {
 		const { client, outcome, runRow, proposals, started } = await run([submit([ROW])]);
 		expect(started.run.status).toBe("running");
@@ -377,7 +370,7 @@ describe("weeklyDue", () => {
 	});
 });
 
-describe.skipIf(skip)("the weekly tick", () => {
+dbDescribe("the weekly tick", () => {
 	async function admins() {
 		await testDb.db
 			.insertInto("users")

@@ -22,19 +22,10 @@ import {
 	SiteJobRequest,
 	TestAiResult,
 } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import { createLogger } from "@portikus/observability";
 import type { FastifyInstance } from "fastify";
-import {
-	afterAll,
-	afterEach,
-	beforeAll,
-	beforeEach,
-	describe,
-	expect,
-	test,
-	vi,
-} from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { createFakeModelClient, type FakeStep } from "../ai/fake-model.js";
 import type { ModelClient, ModelPart, ModelSettings } from "../ai/model.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
@@ -52,7 +43,6 @@ vi.mock("../ai/model.js", async (importOriginal) => ({
 	},
 }));
 
-const skip = !hasTestDb();
 let testDb: TestDb;
 let mock: MockOidcProvider;
 let dir = "";
@@ -65,38 +55,17 @@ const KEY = "fake-provider-key-for-tests-WXYZ";
 const BASE = "https://api.openai.com/v1";
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
-	await testDb.db.deleteFrom("ai_usage_days").execute();
-	await testDb.db
-		.updateTable("ai_settings")
-		.set({
-			enabled: false,
-			provider_kind: null,
-			base_url: null,
-			model: null,
-			key_sealed: null,
-			key_hint: null,
-			monthly_token_cap: 5_000_000,
-			conversation_token_budget: 200_000,
-			notice_version: null,
-			notice_accepted_by: null,
-			notice_accepted_at: null,
-			price_sources: [],
-		})
-		.execute();
 	dir = await mkdtemp(join(tmpdir(), "admin-ai-"));
 	jobsDir = join(dir, "site-jobs");
 	hostsFile = join(dir, "proxy-hosts.json");
@@ -192,7 +161,7 @@ const FULL = {
 	key: KEY,
 } as const;
 
-describe.skipIf(skip)("who may use the AI settings routes", () => {
+dbDescribe("who may use the AI settings routes", () => {
 	test("an administrator only: no session 401, student and instructor 403", async () => {
 		const app = server();
 		await app.ready();
@@ -233,7 +202,7 @@ describe.skipIf(skip)("who may use the AI settings routes", () => {
 	});
 });
 
-describe.skipIf(skip)("GET /admin/ai", () => {
+dbDescribe("GET /admin/ai", () => {
 	test("a fresh site: off, no key, the default limits", async () => {
 		await withApp(async (call) => {
 			const res = await call("GET", "/admin/ai");
@@ -295,7 +264,7 @@ describe.skipIf(skip)("GET /admin/ai", () => {
 	});
 });
 
-describe.skipIf(skip)("PUT /admin/ai", () => {
+dbDescribe("PUT /admin/ai", () => {
 	test("saves the settings, seals the key, shows only its last four characters", async () => {
 		await withApp(async (call) => {
 			const res = await call("PUT", "/admin/ai", {
@@ -504,7 +473,7 @@ describe.skipIf(skip)("PUT /admin/ai", () => {
 	});
 });
 
-describe.skipIf(skip)("the proxy host offered with the address", () => {
+dbDescribe("the proxy host offered with the address", () => {
 	test("addProxyHost writes the proxy host request and its own audit row, in the same request", async () => {
 		await withApp(async (call) => {
 			const res = await call("PUT", "/admin/ai", {
@@ -635,7 +604,7 @@ describe.skipIf(skip)("the proxy host offered with the address", () => {
 	});
 });
 
-describe.skipIf(skip)("POST /admin/ai/notice", () => {
+dbDescribe("POST /admin/ai/notice", () => {
 	test("records the version, who accepted and when, and audits it", async () => {
 		await withApp(async (call) => {
 			const res = await call("POST", "/admin/ai/notice", {
@@ -667,7 +636,7 @@ describe.skipIf(skip)("POST /admin/ai/notice", () => {
 	});
 });
 
-describe.skipIf(skip)("POST /admin/ai/test", () => {
+dbDescribe("POST /admin/ai/test", () => {
 	async function saved(call: Call): Promise<void> {
 		expect((await call("PUT", "/admin/ai", FULL)).statusCode).toBe(200);
 	}
@@ -923,7 +892,7 @@ describe.skipIf(skip)("POST /admin/ai/test", () => {
 	});
 });
 
-describe.skipIf(skip)("GET /admin/ai/models", () => {
+dbDescribe("GET /admin/ai/models", () => {
 	test("lists the server's models, or null with none saved or when the server has no list", async () => {
 		await withApp(async (call) => {
 			model.client = createFakeModelClient([], ["gpt-x", "gpt-y"]);
@@ -941,7 +910,7 @@ describe.skipIf(skip)("GET /admin/ai/models", () => {
 	});
 });
 
-describe.skipIf(skip)("the key stays secret", () => {
+dbDescribe("the key stays secret", () => {
 	test("it is in no answer, audit row or log line, through a whole session of use", async () => {
 		model.client = createFakeModelClient(
 			[[PING, FINISH()], [{ type: "text", text: "pong" }, FINISH()], { error: "auth" }],

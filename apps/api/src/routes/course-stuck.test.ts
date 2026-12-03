@@ -2,57 +2,38 @@ import { randomUUID } from "node:crypto";
 import { createSession } from "@portikus/auth";
 import { CourseStuckResponse } from "@portikus/contracts";
 import {
-	createTestDb,
-	hasTestDb,
+	dbTest,
 	insertTestLtiMembership,
 	insertTestLtiUser,
 	insertTestUser,
-	type TestDb,
 } from "@portikus/db/testing";
-import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
-import { buildTestServer } from "../testing/test-support.js";
+import { expect } from "vitest";
+import { useApiWorld } from "../testing/test-support.js";
 import { courseStuck } from "./course-stuck.js";
 
 /** "Who is stuck?" for a course (SPEC.md section 20.5). */
 
-const skip = !hasTestDb();
-let testDb: TestDb;
-let app: FastifyInstance;
 const NOW = new Date("2026-11-16T12:00:00.000Z");
 const HOUR = 3_600_000;
 const ago = (hours: number) => new Date(NOW.getTime() - hours * HOUR).toISOString();
 
-beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await testDb.close();
-});
-
-beforeEach(async () => {
-	if (skip) return;
-	await testDb.truncate();
-	app = buildTestServer(testDb.db, "http://127.0.0.1:1/unused");
-	await app.ready();
-	return () => app.close();
-});
+const world = useApiWorld({ mock: false });
 
 async function get(url: string, userId: string) {
-	const session = await createSession(testDb.db, userId, 3600, {
+	const session = await createSession(world.db, userId, 3600, {
 		method: "oidc",
 		courseUserId: null,
 	});
-	return app.inject({ url, headers: { cookie: `portikus_session=${session.token}` } });
+	return world.app.inject({
+		url,
+		headers: { cookie: `portikus_session=${session.token}` },
+	});
 }
 
 async function projectOf(
 	userId: string,
 ): Promise<{ workspace: string; project: string }> {
-	const ws = await testDb.db
+	const ws = await world.db
 		.insertInto("workspaces")
 		.values({
 			owner_user_id: userId,
@@ -61,7 +42,7 @@ async function projectOf(
 		})
 		.returning("id")
 		.executeTakeFirstOrThrow();
-	const project = await testDb.db
+	const project = await world.db
 		.insertInto("projects")
 		.values({
 			workspace_id: ws.id,
@@ -77,7 +58,7 @@ async function projectOf(
 
 /** Share the project with the student's courses, open for another day unless `ended`. */
 async function share(projectId: string, ended = false) {
-	await testDb.db
+	await world.db
 		.insertInto("project_shares")
 		.values({
 			project_id: projectId,
@@ -94,7 +75,7 @@ async function runs(
 	list: [state: "passed" | "failed" | "error" | "stopped", hoursAgo: number][],
 ) {
 	for (const [state, hours] of list) {
-		await testDb.db
+		await world.db
 			.insertInto("check_runs")
 			.values({
 				project_id: projectId,
@@ -116,7 +97,7 @@ async function help(
 	startedHoursAgo: number,
 	open: boolean,
 ) {
-	await testDb.db
+	await world.db
 		.insertInto("live_help_sessions")
 		.values({
 			workspace_id: owner.workspace,
@@ -131,7 +112,7 @@ async function help(
 }
 
 async function usage(userId: string, daysAgo: number) {
-	await testDb.db
+	await world.db
 		.insertInto("agent_usage_days")
 		.values({
 			user_id: userId,
@@ -149,39 +130,39 @@ async function usage(userId: string, daysAgo: number) {
 
 /** Ivy teaches CS 101 to Sam, Pat and Quinn; Ned teaches CS 240, where Sam also is. */
 async function seed() {
-	const ivy = await insertTestLtiUser(testDb.db, undefined, {
+	const ivy = await insertTestLtiUser(world.db, undefined, {
 		display_name: "Ivy",
 		role: "instructor",
 	});
-	const ned = await insertTestLtiUser(testDb.db, undefined, {
+	const ned = await insertTestLtiUser(world.db, undefined, {
 		display_name: "Ned",
 		role: "instructor",
 	});
 	const [sam, pat, quinn] = await Promise.all(
 		["Sam", "Pat", "Quinn"].map((name) =>
-			insertTestLtiUser(testDb.db, undefined, { display_name: name }),
+			insertTestLtiUser(world.db, undefined, { display_name: name }),
 		),
 	);
-	const admin = await insertTestUser(testDb.db, { role: "administrator" });
-	const cs101 = await insertTestLtiMembership(testDb.db, ivy, {
+	const admin = await insertTestUser(world.db, { role: "administrator" });
+	const cs101 = await insertTestLtiMembership(world.db, ivy, {
 		contextId: "cs101",
 		role: "instructor",
 	});
 	for (const student of [sam, pat, quinn] as string[])
-		await insertTestLtiMembership(testDb.db, student, { contextId: "cs101" });
-	const cs240 = await insertTestLtiMembership(testDb.db, ned, {
+		await insertTestLtiMembership(world.db, student, { contextId: "cs101" });
+	const cs240 = await insertTestLtiMembership(world.db, ned, {
 		contextId: "cs240",
 		role: "instructor",
 	});
-	await insertTestLtiMembership(testDb.db, sam as string, { contextId: "cs240" });
-	await testDb.db
+	await insertTestLtiMembership(world.db, sam as string, { contextId: "cs240" });
+	await world.db
 		.updateTable("lti_memberships")
 		.set({ last_launch_at: ago(24 * 10) })
 		.execute();
 	return { ivy, ned, sam, pat, quinn, admin, cs101, cs240 } as Record<string, string>;
 }
 
-test.skipIf(skip)(
+dbTest(
 	"ranks the most likely stuck first, from checks, live help and agent use",
 	async () => {
 		const { ivy, ned, sam, pat, quinn, cs101, cs240 } = await seed();
@@ -211,7 +192,7 @@ test.skipIf(skip)(
 		await usage(pat as string, 8);
 
 		const result = CourseStuckResponse.parse(
-			await courseStuck(testDb.db, cs101 as string, NOW),
+			await courseStuck(world.db, cs101 as string, NOW),
 		);
 		expect(result.students.map((s) => s.displayName)).toEqual(["Sam", "Quinn", "Pat"]);
 		const [first, second, third] = result.students;
@@ -246,7 +227,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"checks count only on projects shared with the course; agent use is overall",
 	async () => {
 		const { sam, pat, cs101 } = await seed();
@@ -266,7 +247,7 @@ test.skipIf(skip)(
 		]);
 		await usage(sam as string, 0);
 
-		const { students } = await courseStuck(testDb.db, cs101 as string, NOW);
+		const { students } = await courseStuck(world.db, cs101 as string, NOW);
 		for (const userId of [sam, pat]) {
 			expect(students.find((s) => s.userId === userId)).toMatchObject({
 				failingStreak: 0,
@@ -277,7 +258,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("only the course's instructors get it", async () => {
+dbTest("only the course's instructors get it", async () => {
 	const { ivy, ned, sam, admin, cs101 } = await seed();
 	const url = `/courses/${cs101}/stuck`;
 	const ok = await get(url, ivy as string);
@@ -289,8 +270,8 @@ test.skipIf(skip)("only the course's instructors get it", async () => {
 	expect((await get("/courses/not-a-uuid/stuck", ivy as string)).statusCode).toBe(404);
 });
 
-test.skipIf(skip)("a course with no students answers an empty list", async () => {
-	const ivy = await insertTestUser(testDb.db, { role: "instructor" });
-	const course = await insertTestLtiMembership(testDb.db, ivy, { role: "instructor" });
-	expect(await courseStuck(testDb.db, course, NOW)).toEqual({ days: 7, students: [] });
+dbTest("a course with no students answers an empty list", async () => {
+	const ivy = await insertTestUser(world.db, { role: "instructor" });
+	const course = await insertTestLtiMembership(world.db, ivy, { role: "instructor" });
+	expect(await courseStuck(world.db, course, NOW)).toEqual({ days: 7, students: [] });
 });

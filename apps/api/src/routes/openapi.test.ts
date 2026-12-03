@@ -1,71 +1,36 @@
 import { createApiKey } from "@portikus/auth";
-import {
-	CookieJar,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
-import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
-import {
-	buildTestServer,
-	MATRIX_MOCK_USERS,
-	PUBLIC_URL,
-} from "../testing/test-support.js";
+import { CookieJar, loginAs } from "@portikus/auth/testing";
+import { dbDescribe } from "@portikus/db/testing";
+import { expect, test } from "vitest";
+import { MATRIX_MOCK_USERS, useApiWorld } from "../testing/test-support.js";
 
 /**
  * `GET /openapi.json` (SPEC.md section 27): the exposed operations, for any
  * valid key or a signed-in administrator or instructor, never a student.
  */
 
-const skip = !hasTestDb();
-
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let app: FastifyInstance;
-
-beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		users: MATRIX_MOCK_USERS,
-		redirectUris: [`${PUBLIC_URL}/auth/callback`],
-	});
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await testDb.close();
-	await mock.close();
-});
-
-beforeEach(async () => {
-	if (skip) return;
-	await testDb.truncate();
-	app = buildTestServer(testDb.db, mock.issuer);
-	await app.ready();
-	return async () => {
-		await app.close();
-	};
-});
+const world = useApiWorld({ users: MATRIX_MOCK_USERS });
 
 async function session(user: string): Promise<{ cookie: string; id: string }> {
 	const jar = new CookieJar();
-	await loginAs(app, user, jar);
+	await loginAs(world.app, user, jar);
 	const cookie = jar.cookieHeader();
-	const me = await app.inject({ method: "GET", url: "/auth/me", headers: { cookie } });
+	const me = await world.app.inject({
+		method: "GET",
+		url: "/auth/me",
+		headers: { cookie },
+	});
 	return { cookie, id: me.json().id };
 }
 
 function get(headers: Record<string, string>) {
-	return app.inject({ method: "GET", url: "/openapi.json", headers });
+	return world.app.inject({ method: "GET", url: "/openapi.json", headers });
 }
 
-describe.skipIf(skip)("GET /openapi.json", () => {
+dbDescribe("GET /openapi.json", () => {
 	test("a key of any scope gets the document, the same each time", async () => {
 		const ivy = await session("ivy");
-		const made = await createApiKey(testDb.db, ivy.id, {
+		const made = await createApiKey(world.db, ivy.id, {
 			name: "docs",
 			scope: "read",
 			periodDays: 30,

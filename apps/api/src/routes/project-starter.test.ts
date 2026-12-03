@@ -1,17 +1,9 @@
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import { StarterProjectResponse } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
-import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
+import { dbDescribe } from "@portikus/db/testing";
+import { beforeEach, expect, test } from "vitest";
 import { settleOperation, waitForOperation } from "../testing/project-operation.js";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 import { folderExistsMessage } from "../workspaces/create-project.js";
 
 /**
@@ -19,34 +11,23 @@ import { folderExistsMessage } from "../workspaces/create-project.js";
  * creates the project once, opens it after that, and never overwrites.
  */
 
-const skip = !hasTestDb();
 const AGENT_TOKEN = "fake-agent-token";
 const TEMPLATE = { name: "Starter", url: "https://example.com/starter.git" };
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let agent: FakeAgent;
-let app: FastifyInstance;
 let alice: CookieJar;
 let aliceId: string;
 let workspaceId: string;
 
-beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
-	agent = await startFakeAgent(AGENT_TOKEN);
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await testDb.close();
-	await mock.close();
-	await agent.close();
+const world = useApiWorld({
+	agent: AGENT_TOKEN,
+	config: {
+		PROJECT_TEMPLATES: `${TEMPLATE.name}=${TEMPLATE.url}`,
+		projectTemplates: [TEMPLATE],
+	},
 });
 
 async function userId(sub: string): Promise<string> {
-	const row = await testDb.db
+	const row = await world.db
 		.selectFrom("users")
 		.select("id")
 		.where("oidc_subject", "=", sub)
@@ -59,13 +40,13 @@ async function makeWorkspace(
 	state: "running" | "stopped",
 ): Promise<string> {
 	const id = (
-		await app.inject({
+		await world.app.inject({
 			method: "POST",
 			url: "/workspaces",
 			headers: csrfHeaders(jar, PUBLIC_URL),
 		})
 	).json().id;
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({
 			state,
@@ -79,22 +60,12 @@ async function makeWorkspace(
 }
 
 beforeEach(async () => {
-	if (skip) return;
-	await testDb.truncate();
-	agent.projects.clear();
-	app = buildTestServer(testDb.db, mock.issuer, {
-		AGENT_PORT: agent.port,
-		PROJECT_TEMPLATES: `${TEMPLATE.name}=${TEMPLATE.url}`,
-		projectTemplates: [TEMPLATE],
-	});
-	await app.listen({ port: 0, host: "127.0.0.1" });
+	world.agent.projects.clear();
+	await world.app.listen({ port: 0, host: "127.0.0.1" });
 	alice = new CookieJar();
-	await loginAs(app, "alice", alice);
+	await loginAs(world.app, "alice", alice);
 	aliceId = await userId("alice");
 	workspaceId = await makeWorkspace(alice, "running");
-	return async () => {
-		await app.close();
-	};
 });
 
 async function addStarter(
@@ -102,7 +73,7 @@ async function addStarter(
 	source: { template: string } | { repository_url: string },
 	options: { name?: string; expiresInMs?: number } = {},
 ): Promise<string> {
-	const row = await testDb.db
+	const row = await world.db
 		.insertInto("lti_starter_launches")
 		.values({
 			user_id: owner,
@@ -117,7 +88,7 @@ async function addStarter(
 }
 
 function startStarter(starterId: unknown, jar = alice, id = workspaceId) {
-	return app.inject({
+	return world.app.inject({
 		method: "POST",
 		url: `/workspaces/${id}/projects/starter`,
 		headers: csrfHeaders(jar, PUBLIC_URL),
@@ -131,7 +102,7 @@ function startStarter(starterId: unknown, jar = alice, id = workspaceId) {
  */
 async function useStarter(starterId: unknown, jar = alice, id = workspaceId) {
 	const settled = await settleOperation(
-		app,
+		world.app,
 		jar.cookieHeader(),
 		id,
 		await startStarter(starterId, jar, id),
@@ -142,11 +113,11 @@ async function useStarter(starterId: unknown, jar = alice, id = workspaceId) {
 }
 
 async function starterCount(): Promise<number> {
-	return (await testDb.db.selectFrom("lti_starter_launches").selectAll().execute())
+	return (await world.db.selectFrom("lti_starter_launches").selectAll().execute())
 		.length;
 }
 
-describe.skipIf(skip)("POST /workspaces/:id/projects/starter", () => {
+dbDescribe("POST /workspaces/:id/projects/starter", () => {
 	test("creates the template project once, then the starter is used up", async () => {
 		const id = await addStarter(aliceId, { template: "Starter" });
 		const res = await useStarter(id);
@@ -158,7 +129,7 @@ describe.skipIf(skip)("POST /workspaces/:id/projects/starter", () => {
 			name: "Lab One",
 			source: "template",
 		});
-		expect(agent.projects.has("lab-one")).toBe(true);
+		expect(world.agent.projects.has("lab-one")).toBe(true);
 		expect(await starterCount()).toBe(0);
 		expect((await useStarter(id)).statusCode).toBe(404);
 	});
@@ -173,14 +144,14 @@ describe.skipIf(skip)("POST /workspaces/:id/projects/starter", () => {
 	});
 
 	test("an existing project of that slug is opened as it is, never overwritten", async () => {
-		const made = await app.inject({
+		const made = await world.app.inject({
 			method: "POST",
 			url: `/workspaces/${workspaceId}/projects`,
 			headers: csrfHeaders(alice, PUBLIC_URL),
 			payload: { name: "Lab One", source: "new" },
 		});
 		expect(made.statusCode).toBe(201);
-		const before = agent.projects.get("lab-one");
+		const before = world.agent.projects.get("lab-one");
 
 		const res = await useStarter(await addStarter(aliceId, { template: "Starter" }));
 		expect(res.statusCode).toBe(200);
@@ -189,18 +160,18 @@ describe.skipIf(skip)("POST /workspaces/:id/projects/starter", () => {
 			created: false,
 			project: { id: made.json().id, source: "new", state: "active" },
 		});
-		expect(agent.projects.get("lab-one")).toBe(before);
+		expect(world.agent.projects.get("lab-one")).toBe(before);
 		expect(await starterCount()).toBe(0);
 	});
 
 	test("an archived project of that slug comes back archived, not recreated", async () => {
-		const made = await app.inject({
+		const made = await world.app.inject({
 			method: "POST",
 			url: `/workspaces/${workspaceId}/projects`,
 			headers: csrfHeaders(alice, PUBLIC_URL),
 			payload: { name: "Lab One", source: "new" },
 		});
-		await testDb.db
+		await world.db
 			.updateTable("projects")
 			.set({ state: "archived", archived_at: new Date().toISOString() })
 			.where("id", "=", made.json().id)
@@ -214,24 +185,24 @@ describe.skipIf(skip)("POST /workspaces/:id/projects/starter", () => {
 	});
 
 	test("a folder already on disk with no row is refused by the agent and the starter is kept", async () => {
-		agent.projects.set("lab-one", { isGitRepo: false });
+		world.agent.projects.set("lab-one", { isGitRepo: false });
 		const res = await useStarter(await addStarter(aliceId, { template: "Starter" }));
 		expect(res.statusCode).toBe(409);
 		expect(res.json().code).toBe("PROJECT_EXISTS");
 		// Says why: the folder is there, so nothing new can be made over it.
 		expect(res.json().message).toBe(folderExistsMessage("lab-one"));
-		expect(agent.projects.get("lab-one")).toEqual({ isGitRepo: false });
+		expect(world.agent.projects.get("lab-one")).toEqual({ isGitRepo: false });
 		expect(await starterCount()).toBe(1);
 	});
 
 	test("another user's starter is 404 and stays theirs", async () => {
 		const bob = new CookieJar();
-		await loginAs(app, "bob", bob);
+		await loginAs(world.app, "bob", bob);
 		const id = await addStarter(await userId("bob"), { template: "Starter" });
 		const res = await useStarter(id);
 		expect(res.statusCode).toBe(404);
 		expect(await starterCount()).toBe(1);
-		expect(agent.projects.size).toBe(0);
+		expect(world.agent.projects.size).toBe(0);
 	});
 
 	test("an expired starter is 404", async () => {
@@ -241,7 +212,7 @@ describe.skipIf(skip)("POST /workspaces/:id/projects/starter", () => {
 			{ expiresInMs: -1000 },
 		);
 		expect((await useStarter(id)).statusCode).toBe(404);
-		expect(agent.projects.size).toBe(0);
+		expect(world.agent.projects.size).toBe(0);
 	});
 
 	test("an unknown id is 404 and a malformed one 400", async () => {
@@ -253,7 +224,7 @@ describe.skipIf(skip)("POST /workspaces/:id/projects/starter", () => {
 
 	test("another student's workspace is 404", async () => {
 		const bob = new CookieJar();
-		await loginAs(app, "bob", bob);
+		await loginAs(world.app, "bob", bob);
 		const bobWorkspace = await makeWorkspace(bob, "running");
 		const id = await addStarter(aliceId, { template: "Starter" });
 		expect((await useStarter(id, alice, bobWorkspace)).statusCode).toBe(404);
@@ -261,7 +232,7 @@ describe.skipIf(skip)("POST /workspaces/:id/projects/starter", () => {
 	});
 
 	test("a stopped workspace is 409 and keeps the starter for later", async () => {
-		await testDb.db
+		await world.db
 			.updateTable("workspaces")
 			.set({ state: "stopped" })
 			.where("id", "=", workspaceId)
@@ -272,7 +243,7 @@ describe.skipIf(skip)("POST /workspaces/:id/projects/starter", () => {
 	});
 });
 
-describe.skipIf(skip)("a starter that clones slowly", () => {
+dbDescribe("a starter that clones slowly", () => {
 	test("answers 202 at once, a repeat joins it, and it finishes as before", async () => {
 		const id = await addStarter(aliceId, {
 			repository_url: "https://example.com/slow.git",
@@ -289,7 +260,7 @@ describe.skipIf(skip)("a starter that clones slowly", () => {
 		expect(await starterCount()).toBe(1);
 
 		const done = await waitForOperation(
-			app,
+			world.app,
 			alice.cookieHeader(),
 			workspaceId,
 			operation.id,

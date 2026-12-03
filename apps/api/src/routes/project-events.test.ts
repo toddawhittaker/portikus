@@ -8,9 +8,9 @@ import {
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
 import { MAX_EVENT_SOCKETS_PER_WORKSPACE } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, vi } from "vitest";
 import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 
@@ -20,7 +20,6 @@ import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
  * socket per browser socket, and nothing travels the other way.
  */
 
-const skip = !hasTestDb();
 const AGENT_TOKEN = "fake-agent-token";
 const READY = { type: "fs", paths: [], git: true, truncated: true };
 
@@ -162,7 +161,6 @@ async function makeProject(id: string, name: string): Promise<string> {
 }
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({
 		redirectUris: [`${PUBLIC_URL}/auth/callback`],
@@ -171,14 +169,12 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 	await agent.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	agent.projects.clear();
 	agent.eventLimit = false;
@@ -196,7 +192,7 @@ beforeEach(async () => {
 	};
 });
 
-test.skipIf(skip)("the ready frame comes first, then agent frames", async () => {
+dbTest("the ready frame comes first, then agent frames", async () => {
 	const socket = await openEvents(workspaceId, projectId, alice);
 	// The watcher is live before anything else (SPEC.md §11.4).
 	expect(JSON.parse(await socket.next())).toEqual(READY);
@@ -209,7 +205,7 @@ test.skipIf(skip)("the ready frame comes first, then agent frames", async () => 
 });
 
 // SPEC.md 11.4: a change on disk, however it was made, reaches the browser.
-test.skipIf(skip)("a file written on the agent sends an fs frame", async () => {
+dbTest("a file written on the agent sends an fs frame", async () => {
 	const socket = await openEvents(workspaceId, projectId, alice);
 	expect(JSON.parse(await socket.next())).toEqual(READY);
 
@@ -230,7 +226,7 @@ test.skipIf(skip)("a file written on the agent sends an fs frame", async () => {
 	await socket.close();
 });
 
-test.skipIf(skip)("a frame from the browser is not forwarded", async () => {
+dbTest("a frame from the browser is not forwarded", async () => {
 	const socket = await openEvents(workspaceId, projectId, alice);
 	expect(JSON.parse(await socket.next())).toEqual(READY);
 
@@ -249,7 +245,7 @@ test.skipIf(skip)("a frame from the browser is not forwarded", async () => {
 	await socket.close();
 });
 
-test.skipIf(skip)("an oversized agent frame closes the pipe", async () => {
+dbTest("an oversized agent frame closes the pipe", async () => {
 	const socket = await openEvents(workspaceId, projectId, alice);
 	expect(JSON.parse(await socket.next())).toEqual(READY);
 
@@ -261,7 +257,7 @@ test.skipIf(skip)("an oversized agent frame closes the pipe", async () => {
 	expect(closed.reason).toBe("agent unavailable");
 });
 
-test.skipIf(skip)("the ninth events socket on a workspace is refused", async () => {
+dbTest("the ninth events socket on a workspace is refused", async () => {
 	const open: Frames[] = [];
 	for (let i = 0; i < MAX_EVENT_SOCKETS_PER_WORKSPACE; i += 1) {
 		const socket = await openEvents(workspaceId, projectId, alice);
@@ -282,23 +278,20 @@ test.skipIf(skip)("the ninth events socket on a workspace is refused", async () 
 	await again.close();
 });
 
-test.skipIf(skip)(
-	"a failed watcher reaches the browser as a fixed reason",
-	async () => {
-		agent.watchFailures.add(`/${slug}`);
-		const socket = await openEvents(workspaceId, projectId, alice);
-		// The agent's error frame comes through first, then the mapped close.
-		expect(JSON.parse(await socket.next())).toEqual({
-			type: "error",
-			code: "WATCH_FAILED",
-		});
-		const closed = await socket.closed;
-		expect(closed.code).toBe(1011);
-		expect(closed.reason).toBe("watcher failed");
-	},
-);
+dbTest("a failed watcher reaches the browser as a fixed reason", async () => {
+	agent.watchFailures.add(`/${slug}`);
+	const socket = await openEvents(workspaceId, projectId, alice);
+	// The agent's error frame comes through first, then the mapped close.
+	expect(JSON.parse(await socket.next())).toEqual({
+		type: "error",
+		code: "WATCH_FAILED",
+	});
+	const closed = await socket.closed;
+	expect(closed.code).toBe(1011);
+	expect(closed.reason).toBe("watcher failed");
+});
 
-test.skipIf(skip)("the browser's close reason never reaches the agent", async () => {
+dbTest("the browser's close reason never reaches the agent", async () => {
 	const socket = await openEvents(workspaceId, projectId, alice);
 	expect(JSON.parse(await socket.next())).toEqual(READY);
 
@@ -309,7 +302,7 @@ test.skipIf(skip)("the browser's close reason never reaches the agent", async ()
 	expect(seen?.reason).toBe("browser closed");
 });
 
-test.skipIf(skip)("another student cannot open the socket", async () => {
+dbTest("another student cannot open the socket", async () => {
 	const bob = new CookieJar();
 	await loginAs(app, "bob", bob);
 	await expect(openEvents(workspaceId, projectId, bob)).rejects.toMatchObject({
@@ -317,7 +310,7 @@ test.skipIf(skip)("another student cannot open the socket", async () => {
 	});
 });
 
-test.skipIf(skip)("a stopped workspace is refused with 409", async () => {
+dbTest("a stopped workspace is refused with 409", async () => {
 	// A student has one workspace, so this is the same one, stopped.
 	await testDb.db
 		.updateTable("workspaces")
@@ -329,13 +322,13 @@ test.skipIf(skip)("a stopped workspace is refused with 409", async () => {
 	});
 });
 
-test.skipIf(skip)("a project that is not this workspace's is refused", async () => {
+dbTest("a project that is not this workspace's is refused", async () => {
 	await expect(
 		openEvents(workspaceId, crypto.randomUUID(), alice),
 	).rejects.toMatchObject({ status: 404 });
 });
 
-test.skipIf(skip)("the agent's close code reaches the browser", async () => {
+dbTest("the agent's close code reaches the browser", async () => {
 	// The directory is gone, so the agent closes with 4404 (SPEC.md §11.4).
 	agent.projects.delete(slug);
 	const socket = await openEvents(workspaceId, projectId, alice);
@@ -349,7 +342,7 @@ test.skipIf(skip)("the agent's close code reaches the browser", async () => {
 	expect(closed.reason).toBe("project not found");
 });
 
-test.skipIf(skip)("the agent's socket cap reaches the browser", async () => {
+dbTest("the agent's socket cap reaches the browser", async () => {
 	agent.eventLimit = true;
 	const socket = await openEvents(workspaceId, projectId, alice);
 	const closed = await socket.closed;
@@ -358,7 +351,7 @@ test.skipIf(skip)("the agent's socket cap reaches the browser", async () => {
 	expect(closed.reason).toBe("too many watchers");
 });
 
-test.skipIf(skip)("the agent socket closes when the browser does", async () => {
+dbTest("the agent socket closes when the browser does", async () => {
 	const socket = await openEvents(workspaceId, projectId, alice);
 	expect(JSON.parse(await socket.next())).toEqual(READY);
 	expect(agent.pushEvent("", slug, READY)).toBe(1);
@@ -367,7 +360,7 @@ test.skipIf(skip)("the agent socket closes when the browser does", async () => {
 	await expect.poll(() => agent.pushEvent("", slug, READY)).toBe(0);
 });
 
-test.skipIf(skip)("a revoked session closes the socket with 4401", async () => {
+dbTest("a revoked session closes the socket with 4401", async () => {
 	// Only intervals are faked, so the sockets and the database keep real IO.
 	vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setInterval"] });
 	const fresh = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
@@ -392,7 +385,7 @@ test.skipIf(skip)("a revoked session closes the socket with 4401", async () => {
 	}
 });
 
-test.skipIf(skip)(
+dbTest(
 	"a new acceptable-use statement closes the socket at the next re-check",
 	async () => {
 		// Only intervals are faked, so the sockets and the database keep real IO.

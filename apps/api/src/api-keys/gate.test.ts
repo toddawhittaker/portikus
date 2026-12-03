@@ -1,23 +1,12 @@
 import { createApiKey } from "@portikus/auth";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import type { ApiKeyScope } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
-import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { dbDescribe } from "@portikus/db/testing";
+import { expect, test, vi } from "vitest";
 import { z } from "zod";
 import type { Operation } from "../catalog/index.js";
 import { API_KEY_REQUESTS_PER_MINUTE } from "../rate-limit.js";
-import {
-	buildTestServer,
-	MATRIX_MOCK_USERS,
-	PUBLIC_URL,
-} from "../testing/test-support.js";
+import { MATRIX_MOCK_USERS, PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
 /**
  * The scope gate (SPEC.md sections 24.8, 24.11 and 24.13): a key reaches only
@@ -54,43 +43,15 @@ vi.mock("../catalog/index.js", async (importOriginal) => {
 	};
 });
 
-const skip = !hasTestDb();
-
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let app: FastifyInstance;
-
-beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		users: MATRIX_MOCK_USERS,
-		redirectUris: [`${PUBLIC_URL}/auth/callback`],
-	});
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await testDb.close();
-	await mock.close();
-});
-
-beforeEach(async () => {
-	if (skip) return;
-	await testDb.truncate();
-	app = buildTestServer(testDb.db, mock.issuer, {
-		ANONYMOUS_REQUEST_LIMIT_PER_MINUTE: 5,
-	});
-	await app.ready();
-	return async () => {
-		await app.close();
-	};
+const world = useApiWorld({
+	users: MATRIX_MOCK_USERS,
+	config: { ANONYMOUS_REQUEST_LIMIT_PER_MINUTE: 5 },
 });
 
 async function signIn(user: string): Promise<{ jar: CookieJar; id: string }> {
 	const jar = new CookieJar();
-	await loginAs(app, user, jar);
-	const me = await app.inject({
+	await loginAs(world.app, user, jar);
+	const me = await world.app.inject({
 		method: "GET",
 		url: "/auth/me",
 		headers: { cookie: jar.cookieHeader() },
@@ -102,7 +63,7 @@ async function keyFor(
 	userId: string,
 	scope: ApiKeyScope,
 ): Promise<{ secret: string; id: string }> {
-	const made = await createApiKey(testDb.db, userId, {
+	const made = await createApiKey(world.db, userId, {
 		name: `${scope} key`,
 		scope,
 		periodDays: 30,
@@ -118,7 +79,7 @@ function withKey(
 	payload?: object,
 	extra: Record<string, string> = {},
 ) {
-	return app.inject({
+	return world.app.inject({
 		method,
 		url,
 		headers: { authorization: `Bearer ${secret}`, ...extra },
@@ -127,7 +88,7 @@ function withKey(
 }
 
 async function usedRows() {
-	return testDb.db
+	return world.db
 		.selectFrom("audit_events")
 		.selectAll()
 		.where("action", "=", "api_key.used")
@@ -135,7 +96,7 @@ async function usedRows() {
 		.execute();
 }
 
-describe.skipIf(skip)("the scope gate", () => {
+dbDescribe("the scope gate", () => {
 	test("a read key may read an exposed operation, and HEAD counts as its GET", async () => {
 		const admin = await signIn("carol");
 		const key = await keyFor(admin.id, "read");
@@ -164,7 +125,7 @@ describe.skipIf(skip)("the scope gate", () => {
 		);
 		expect(res.statusCode).toBe(403);
 		expect(res.json().code).toBe("SCOPE_REQUIRED");
-		const row = await testDb.db
+		const row = await world.db
 			.selectFrom("users")
 			.select("disabled_at")
 			.where("id", "=", alice.id)
@@ -183,7 +144,7 @@ describe.skipIf(skip)("the scope gate", () => {
 			{},
 		);
 		expect(res.statusCode).toBe(200);
-		const row = await testDb.db
+		const row = await world.db
 			.selectFrom("audit_events")
 			.select(["actor", "via", "api_key_id"])
 			.where("action", "=", "user.disabled")
@@ -227,7 +188,7 @@ describe.skipIf(skip)("the scope gate", () => {
 	});
 });
 
-describe.skipIf(skip)("limits", () => {
+dbDescribe("limits", () => {
 	test("the request after the per-key limit in a minute gets 429 with Retry-After", async () => {
 		const admin = await signIn("carol");
 		const key = await keyFor(admin.id, "read");
@@ -262,7 +223,7 @@ describe.skipIf(skip)("limits", () => {
 	});
 });
 
-describe.skipIf(skip)("audit and last use", () => {
+dbDescribe("audit and last use", () => {
 	test("each key request writes one api_key.used row with the operation, status and key", async () => {
 		const admin = await signIn("carol");
 		const key = await keyFor(admin.id, "read");
@@ -305,13 +266,13 @@ describe.skipIf(skip)("audit and last use", () => {
 	test("a session request's audit rows say session and name no key", async () => {
 		const admin = await signIn("carol");
 		const alice = await signIn("alice");
-		const res = await app.inject({
+		const res = await world.app.inject({
 			method: "POST",
 			url: `/admin/users/${alice.id}/disable`,
 			headers: csrfHeaders(admin.jar, PUBLIC_URL),
 		});
 		expect(res.statusCode).toBe(200);
-		const row = await testDb.db
+		const row = await world.db
 			.selectFrom("audit_events")
 			.select(["via", "api_key_id"])
 			.where("action", "=", "user.disabled")
@@ -324,7 +285,7 @@ describe.skipIf(skip)("audit and last use", () => {
 		const admin = await signIn("carol");
 		const key = await keyFor(admin.id, "read");
 		await withKey(key.secret, "GET", "/me/settings");
-		const row = await testDb.db
+		const row = await world.db
 			.selectFrom("api_keys")
 			.select("last_used_at")
 			.where("id", "=", key.id)
@@ -337,7 +298,7 @@ describe.skipIf(skip)("audit and last use", () => {
 		const key = await keyFor(admin.id, "read");
 		await withKey(key.secret, "GET", "/admin/users");
 		await expect.poll(async () => (await usedRows()).length).toBe(1);
-		const page = await app.inject({
+		const page = await world.app.inject({
 			method: "GET",
 			url: "/admin/audit?action=api_key.used",
 			headers: { cookie: admin.jar.cookieHeader() },
@@ -347,7 +308,7 @@ describe.skipIf(skip)("audit and last use", () => {
 	});
 });
 
-describe.skipIf(skip)("invitations by key", () => {
+dbDescribe("invitations by key", () => {
 	const invite = (role: string, n: number) => ({
 		name: `Invited ${n}`,
 		email: `invited${n}@example.edu`,
@@ -374,7 +335,7 @@ describe.skipIf(skip)("invitations by key", () => {
 			expect(res.statusCode, role).toBe(403);
 			expect(res.json().code).toBe("SCOPE_REQUIRED");
 		}
-		const made = await testDb.db
+		const made = await world.db
 			.selectFrom("account_invitations")
 			.select("role")
 			.where("email", "like", "invited%")

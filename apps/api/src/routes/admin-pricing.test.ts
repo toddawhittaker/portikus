@@ -16,9 +16,9 @@ import {
 	PriceRun,
 	PricingTable,
 } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { createFakeModelClient } from "../ai/fake-model.js";
 import type { SourcePage } from "../pricing/fetch.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
@@ -34,7 +34,6 @@ vi.mock("../pricing/fetch.js", async (importOriginal) => ({
 	fetchSource: async () => state.page as SourcePage,
 }));
 
-const skip = !hasTestDb();
 let testDb: TestDb;
 let mock: MockOidcProvider;
 const SOURCE = "https://openai.com/api/pricing";
@@ -56,25 +55,15 @@ const ROW = {
 };
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
 });
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 });
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
-	for (const t of [
-		"price_proposals",
-		"price_runs",
-		"model_prices",
-		"ai_usage_days",
-	] as const)
-		await testDb.db.deleteFrom(t).execute();
 	await testDb.db
 		.updateTable("ai_settings")
 		.set({
@@ -160,7 +149,7 @@ async function audit(action: string) {
 		.execute();
 }
 
-describe.skipIf(skip)("who may use the price routes", () => {
+dbDescribe("who may use the price routes", () => {
 	test("students and instructors get 403 on every admin route; anyone signed in reads /pricing", async () => {
 		await withApp(async (_admin, app) => {
 			const alice = await as(app, "alice");
@@ -213,7 +202,7 @@ function figures() {
 	};
 }
 
-describe.skipIf(skip)("a price check from the page", () => {
+dbDescribe("a price check from the page", () => {
 	test("refresh is refused while the AI is unavailable", async () => {
 		await withApp(async (admin) => {
 			const res = await admin("POST", "/admin/pricing/refresh");
@@ -394,7 +383,7 @@ describe.skipIf(skip)("a price check from the page", () => {
 	});
 });
 
-describe.skipIf(skip)("manual edits", () => {
+dbDescribe("manual edits", () => {
 	test("a hand-added or edited Anthropic row is stored under its API id", async () => {
 		await withApp(async (admin) => {
 			const anthropic = { ...ROW, provider: "anthropic" };

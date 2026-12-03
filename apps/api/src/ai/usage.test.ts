@@ -1,24 +1,20 @@
 /** Built-in AI token counts (SPEC.md section 20.4): per UTC day, and the monthly total the cap reads. */
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { recordUsage, usedThisMonth } from "./usage.js";
 
-const skip = !hasTestDb();
 let testDb: TestDb;
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
-	await testDb.db.deleteFrom("ai_usage_days").execute();
+	await testDb.truncate();
 });
 
 const USAGE = { input: 100, output: 20, cacheRead: 5, cacheWrite: 7 };
@@ -33,7 +29,7 @@ async function rows() {
 		.execute();
 }
 
-describe.skipIf(skip)("recordUsage", () => {
+dbDescribe("recordUsage", () => {
 	test("adds to the same day, person, purpose and model", async () => {
 		const entry = {
 			userId: null,
@@ -90,7 +86,7 @@ describe.skipIf(skip)("recordUsage", () => {
 	});
 });
 
-describe.skipIf(skip)("usedThisMonth", () => {
+dbDescribe("usedThisMonth", () => {
 	test("sums input and output tokens of this calendar month only, for everyone", async () => {
 		const at = (day: string) => new Date(`${day}T10:00:00Z`);
 		const entry = {

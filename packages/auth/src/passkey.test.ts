@@ -1,4 +1,4 @@
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { dexLocalSubject } from "./dex-subject.js";
 import {
@@ -108,7 +108,7 @@ describe("challenges", () => {
 	});
 });
 
-describe.skipIf(!hasTestDb())("signing in with a passkey", () => {
+dbDescribe("signing in with a passkey", () => {
 	let t: TestDb;
 	let userId: string;
 

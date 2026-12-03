@@ -760,16 +760,18 @@ jobs:
       - name: Python tests
         if: needs.changes.outputs.infra == 'true'
         run: bash infra/tests/run-checks.sh python
-      # The Caddy version the platform VM runs, read from the Ansible variables so
-      # the live preview checks run what the VM runs. Only the checksum below is
-      # pinned here: change it with the version.
+      # The Caddy version the platform VM runs and its tarball checksum, read
+      # from the Ansible variables so the live preview checks run what the VM runs.
       - name: Read the Caddy version
         id: caddy-version
         if: steps.detect.outputs.shell == 'true' && needs.changes.outputs.infra == 'true'
         run: |
           version=$(sed -n 's/^ *caddy_version: v//p' infra/ansible/site.yml)
           test -n "$version"
+          sha512=$(sed -n 's/^ *caddy_tarball_sha512: "\(.*\)"/\1/p' infra/ansible/site.yml)
+          test -n "$sha512"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "sha512=$sha512" >> "$GITHUB_OUTPUT"
       - name: Cache Caddy
         id: caddy
         if: steps.detect.outputs.shell == 'true' && needs.changes.outputs.infra == 'true'
@@ -781,13 +783,14 @@ jobs:
         if: steps.detect.outputs.shell == 'true' && needs.changes.outputs.infra == 'true'
         env:
           CADDY_VERSION: ${{ steps.caddy-version.outputs.version }}
+          CADDY_SHA512: ${{ steps.caddy-version.outputs.sha512 }}
         run: |
           set -euo pipefail
           export CADDY="$HOME/.cache/caddy-${CADDY_VERSION}/caddy"
           if [ "${{ steps.caddy.outputs.cache-hit }}" != 'true' ]; then
             mkdir -p "$(dirname "$CADDY")"
             curl -fsSL -o /tmp/caddy.tar.gz "https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}/caddy_${CADDY_VERSION}_linux_amd64.tar.gz"
-            echo "8220d1f013b6f27510247b2360c9e0ca9f018feebd82515f07635318b34ff9777ccc8fd0b6e6f2486ce3a33fe389fbb7db12d05baa474f4587509fb4f5ebf1c9  /tmp/caddy.tar.gz" | sha512sum -c -
+            echo "${CADDY_SHA512}  /tmp/caddy.tar.gz" | sha512sum -c -
             tar -xzf /tmp/caddy.tar.gz -C "$(dirname "$CADDY")" caddy
           fi
           "$CADDY" version

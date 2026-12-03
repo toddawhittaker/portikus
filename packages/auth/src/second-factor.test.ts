@@ -1,4 +1,4 @@
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbTest, hasTestDb, type TestDb } from "@portikus/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { dexLocalSubject } from "./dex-subject.js";
 import {
@@ -206,7 +206,7 @@ describe("second factors in the database", () => {
 		return { secret, codes };
 	}
 
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"a local-password session must enrol, then verify in each new session",
 		async () => {
 			const userId = await localUser();
@@ -230,51 +230,45 @@ describe("second factors in the database", () => {
 		},
 	);
 
-	test.skipIf(!hasTestDb())(
-		"other accounts and course launches owe nothing",
-		async () => {
-			const userId = await localUser("not-a-dex-subject");
-			const session = await createSession(t.db, userId, 3600, {
-				method: "oidc",
-				courseUserId: null,
-			});
-			expect((await loadSession(t.db, session.token))?.secondFactor).toBeNull();
-			expect((await loadSession(t.db, session.token))?.secondFactorApplies).toBe(false);
-			const local = await localUser();
-			const launch = await createSession(t.db, local, 3600, {
-				method: "lti",
-				courseUserId: null,
-			});
-			expect((await loadSession(t.db, launch.token))?.secondFactor).toBeNull();
-			expect((await loadSession(t.db, launch.token))?.secondFactorApplies).toBe(false);
-		},
-	);
+	dbTest("other accounts and course launches owe nothing", async () => {
+		const userId = await localUser("not-a-dex-subject");
+		const session = await createSession(t.db, userId, 3600, {
+			method: "oidc",
+			courseUserId: null,
+		});
+		expect((await loadSession(t.db, session.token))?.secondFactor).toBeNull();
+		expect((await loadSession(t.db, session.token))?.secondFactorApplies).toBe(false);
+		const local = await localUser();
+		const launch = await createSession(t.db, local, 3600, {
+			method: "lti",
+			courseUserId: null,
+		});
+		expect((await loadSession(t.db, launch.token))?.secondFactor).toBeNull();
+		expect((await loadSession(t.db, launch.token))?.secondFactorApplies).toBe(false);
+	});
 
-	test.skipIf(!hasTestDb())(
-		"the secret is stored sealed and enrolment is audited",
-		async () => {
-			const userId = await localUser();
-			const session = await createSession(t.db, userId, 3600, {
-				method: "oidc",
-				courseUserId: null,
-			});
-			const { secret } = await enrol(userId, session.token);
-			const row = await t.db
-				.selectFrom("user_second_factors")
-				.select("secret")
-				.executeTakeFirstOrThrow();
-			expect(row.secret).not.toContain(secret.toString("hex"));
-			expect(row.secret.startsWith("v1:")).toBe(true);
-			const audit = await t.db
-				.selectFrom("audit_events")
-				.select(["action", "metadata"])
-				.execute();
-			expect(audit.map((a) => a.action)).toContain("auth.second_factor_enrolled");
-			expect(JSON.stringify(audit)).not.toContain(secret.toString("base64url"));
-		},
-	);
+	dbTest("the secret is stored sealed and enrolment is audited", async () => {
+		const userId = await localUser();
+		const session = await createSession(t.db, userId, 3600, {
+			method: "oidc",
+			courseUserId: null,
+		});
+		const { secret } = await enrol(userId, session.token);
+		const row = await t.db
+			.selectFrom("user_second_factors")
+			.select("secret")
+			.executeTakeFirstOrThrow();
+		expect(row.secret).not.toContain(secret.toString("hex"));
+		expect(row.secret.startsWith("v1:")).toBe(true);
+		const audit = await t.db
+			.selectFrom("audit_events")
+			.select(["action", "metadata"])
+			.execute();
+		expect(audit.map((a) => a.action)).toContain("auth.second_factor_enrolled");
+		expect(JSON.stringify(audit)).not.toContain(secret.toString("base64url"));
+	});
 
-	test.skipIf(!hasTestDb())("a TOTP code works once", async () => {
+	dbTest("a TOTP code works once", async () => {
 		const userId = await localUser();
 		const session = await createSession(t.db, userId, 3600, {
 			method: "oidc",
@@ -297,7 +291,7 @@ describe("second factors in the database", () => {
 		});
 	});
 
-	test.skipIf(!hasTestDb())("parallel tries of one code succeed once", async () => {
+	dbTest("parallel tries of one code succeed once", async () => {
 		const userId = await localUser();
 		const session = await createSession(t.db, userId, 3600, {
 			method: "oidc",
@@ -312,63 +306,55 @@ describe("second factors in the database", () => {
 		expect(results.filter((r) => r.ok)).toHaveLength(1);
 	});
 
-	test.skipIf(!hasTestDb())(
-		"a recovery code works once, a wrong one never",
-		async () => {
-			const userId = await localUser();
-			const session = await createSession(t.db, userId, 3600, {
-				method: "oidc",
-				courseUserId: null,
-			});
-			const { codes } = await enrol(userId, session.token);
-			const code = (codes[3] as string).toLowerCase();
-			expect(await checkSecondFactor(t.db, key, userId, code)).toEqual({
-				ok: true,
-				method: "recovery_code",
-			});
-			expect(await checkSecondFactor(t.db, key, userId, code)).toEqual({ ok: false });
-			expect(await checkSecondFactor(t.db, key, userId, "AAAA-BBBB-CCCC-DDDD")).toEqual(
-				{
-					ok: false,
-				},
-			);
-			const stored = await t.db
-				.selectFrom("user_recovery_codes")
-				.select("code_hash")
-				.execute();
-			expect(stored).toHaveLength(RECOVERY_CODE_COUNT);
-			expect(JSON.stringify(stored)).not.toContain(codes[0]);
-		},
-	);
+	dbTest("a recovery code works once, a wrong one never", async () => {
+		const userId = await localUser();
+		const session = await createSession(t.db, userId, 3600, {
+			method: "oidc",
+			courseUserId: null,
+		});
+		const { codes } = await enrol(userId, session.token);
+		const code = (codes[3] as string).toLowerCase();
+		expect(await checkSecondFactor(t.db, key, userId, code)).toEqual({
+			ok: true,
+			method: "recovery_code",
+		});
+		expect(await checkSecondFactor(t.db, key, userId, code)).toEqual({ ok: false });
+		expect(await checkSecondFactor(t.db, key, userId, "AAAA-BBBB-CCCC-DDDD")).toEqual({
+			ok: false,
+		});
+		const stored = await t.db
+			.selectFrom("user_recovery_codes")
+			.select("code_hash")
+			.execute();
+		expect(stored).toHaveLength(RECOVERY_CODE_COUNT);
+		expect(JSON.stringify(stored)).not.toContain(codes[0]);
+	});
 
-	test.skipIf(!hasTestDb())(
-		"the recovery-code-only check never takes an app code",
-		async () => {
-			const userId = await localUser();
-			const session = await createSession(t.db, userId, 3600, {
-				method: "oidc",
-				courseUserId: null,
-			});
-			const now = Date.now();
-			const { secret, codes } = await enrol(userId, session.token, now);
-			const appCode = totpCode(secret, totpStep(now));
-			expect(await useRecoveryCode(t.db, userId, appCode, now)).toEqual({ ok: false });
-			expect(await useRecoveryCode(t.db, userId, codes[1] as string)).toEqual({
-				ok: true,
-				method: "recovery_code",
-			});
-			expect(await useRecoveryCode(t.db, userId, codes[1] as string)).toEqual({
-				ok: false,
-			});
-			// The app code was never spent, so the full check still takes it.
-			expect(await checkSecondFactor(t.db, key, userId, appCode, now)).toEqual({
-				ok: true,
-				method: "totp",
-			});
-		},
-	);
+	dbTest("the recovery-code-only check never takes an app code", async () => {
+		const userId = await localUser();
+		const session = await createSession(t.db, userId, 3600, {
+			method: "oidc",
+			courseUserId: null,
+		});
+		const now = Date.now();
+		const { secret, codes } = await enrol(userId, session.token, now);
+		const appCode = totpCode(secret, totpStep(now));
+		expect(await useRecoveryCode(t.db, userId, appCode, now)).toEqual({ ok: false });
+		expect(await useRecoveryCode(t.db, userId, codes[1] as string)).toEqual({
+			ok: true,
+			method: "recovery_code",
+		});
+		expect(await useRecoveryCode(t.db, userId, codes[1] as string)).toEqual({
+			ok: false,
+		});
+		// The app code was never spent, so the full check still takes it.
+		expect(await checkSecondFactor(t.db, key, userId, appCode, now)).toEqual({
+			ok: true,
+			method: "totp",
+		});
+	});
 
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"a reset removes factors and codes, sends sessions back to enrolment and is audited",
 		async () => {
 			const userId = await localUser();

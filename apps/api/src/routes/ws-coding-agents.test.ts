@@ -6,10 +6,10 @@ import {
 	openWorkspaceSocket,
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
 import type { KyselyPlugin } from "kysely";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 
@@ -18,7 +18,6 @@ import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
  * rule as the layout message).
  */
 
-const skip = !hasTestDb();
 const AGENT_TOKEN = "ws-coding-agents-token";
 
 /**
@@ -63,7 +62,6 @@ let projectId: string;
 let terminalId: string;
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({
 		redirectUris: [`${PUBLIC_URL}/auth/callback`],
@@ -72,14 +70,12 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 	await agent.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	probe.delayMs = 0;
 	probe.queries = 0;
@@ -167,7 +163,7 @@ async function until(check: () => boolean, attempts = 200): Promise<void> {
 	}
 }
 
-test.skipIf(skip)(
+dbTest(
 	"the owner is sent the list with project ids, an administrator never is",
 	async () => {
 		const admin = await openWorkspaceSocket(app, workspaceId, carol, PUBLIC_URL);
@@ -212,7 +208,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("a new owner socket is sent the list already held", async () => {
+dbTest("a new owner socket is sent the list already held", async () => {
 	await setAgents([{ terminalId, agent: "claude", state: "finished" }]);
 	// Wait until the registry has it: a first owner socket sees it.
 	const first = await openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL);
@@ -245,7 +241,7 @@ function stateAt(i: number): unknown {
 	};
 }
 
-test.skipIf(skip)(
+dbTest(
 	"a socket opened before the agent's first frame is never sent an empty baseline",
 	async () => {
 		// Start the registry's connection over with the agent's first frame held
@@ -275,7 +271,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"a flood of differing frames costs a handful of reads and ends on the newest list",
 	async () => {
 		const owner = await openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL);
@@ -296,32 +292,26 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
-	"a slow database leaves at most one read running and one waiting",
-	async () => {
-		const owner = await openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL);
-		await until(() => agentsMessages(owner).length > 0);
-		probe.queries = 0;
-		probe.delayMs = 800;
+dbTest("a slow database leaves at most one read running and one waiting", async () => {
+	const owner = await openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL);
+	await until(() => agentsMessages(owner).length > 0);
+	probe.queries = 0;
+	probe.delayMs = 800;
 
-		// About 2.4 s of changes, so the registry announces nine or ten of them
-		// while the first read is still running.
-		const started = Date.now();
-		for (let i = 1; i <= 20; i++) {
-			await setAgents([stateAt(i)]);
-			await sleep(120);
-		}
-		const elapsed = Date.now() - started;
-		const newest = new Date(1_000_000 + 20).toISOString();
-		await until(
-			() => agentsMessages(owner).at(-1)?.terminals[0]?.since === newest,
-			400,
-		);
+	// About 2.4 s of changes, so the registry announces nine or ten of them
+	// while the first read is still running.
+	const started = Date.now();
+	for (let i = 1; i <= 20; i++) {
+		await setAgents([stateAt(i)]);
+		await sleep(120);
+	}
+	const elapsed = Date.now() - started;
+	const newest = new Date(1_000_000 + 20).toISOString();
+	await until(() => agentsMessages(owner).at(-1)?.terminals[0]?.since === newest, 400);
 
-		expect(agentsMessages(owner).at(-1)?.terminals[0]?.since).toBe(newest);
-		expect(probe.maxActive).toBe(1);
-		// A chain of sends would have run one read per announcement.
-		expect(probe.queries).toBeLessThanOrEqual(Math.ceil(elapsed / 800) + 2);
-		await owner.close();
-	},
-);
+	expect(agentsMessages(owner).at(-1)?.terminals[0]?.since).toBe(newest);
+	expect(probe.maxActive).toBe(1);
+	// A chain of sends would have run one read per announcement.
+	expect(probe.queries).toBeLessThanOrEqual(Math.ceil(elapsed / 800) + 2);
+	await owner.close();
+});

@@ -1,11 +1,11 @@
 import type { ApiConfig } from "@portikus/config";
 import {
 	createTestDb,
-	hasTestDb,
+	dbTest,
 	insertTestUser,
 	type TestDb,
 } from "@portikus/db/testing";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 import {
 	loadWorkspaceSettings,
 	toWorkspace,
@@ -13,7 +13,6 @@ import {
 	workspaceViews,
 } from "./workspace-view.js";
 
-const skip = !hasTestDb();
 let tdb: TestDb;
 
 // The views read only the quota sizes and the presence TTL from the config.
@@ -36,17 +35,14 @@ const throttle = {
 const flag = { at, averagePercent: 93.2, thresholdPercent: 90, windowMinutes: 30 };
 
 beforeAll(async () => {
-	if (skip) return;
 	tdb = await createTestDb();
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await tdb.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await tdb.truncate();
 	await tdb.db
 		.insertInto("settings")
@@ -69,7 +65,7 @@ async function workspaceRow(values: Record<string, unknown>) {
 	return row;
 }
 
-test.skipIf(skip)(
+dbTest(
 	"a throttle shows when it lifts, never the average or the allowance",
 	async () => {
 		const row = await workspaceRow({ cpu_throttle: JSON.stringify(throttle) });
@@ -85,33 +81,30 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
-	"the lift facts follow the settings, and are null when off",
-	async () => {
-		const row = await workspaceRow({ cpu_throttle: JSON.stringify(throttle) });
-		await tdb.db
-			.updateTable("settings")
-			.set({ cpu_idle_lift_minutes: 12, cpu_idle_lift_percent: 3 })
-			.execute();
-		expect(
-			(await toWorkspace(row, 0, config, await loadWorkspaceSettings(tdb.db)))
-				.cpuThrottle,
-		).toMatchObject({
-			idleLiftMinutes: 12,
-			idleLiftPercent: 3,
-		});
-		await tdb.db.updateTable("settings").set({ cpu_idle_lift_percent: 0 }).execute();
-		expect(
-			(await toWorkspace(row, 0, config, await loadWorkspaceSettings(tdb.db)))
-				.cpuThrottle,
-		).toMatchObject({
-			idleLiftMinutes: null,
-			idleLiftPercent: null,
-		});
-	},
-);
+dbTest("the lift facts follow the settings, and are null when off", async () => {
+	const row = await workspaceRow({ cpu_throttle: JSON.stringify(throttle) });
+	await tdb.db
+		.updateTable("settings")
+		.set({ cpu_idle_lift_minutes: 12, cpu_idle_lift_percent: 3 })
+		.execute();
+	expect(
+		(await toWorkspace(row, 0, config, await loadWorkspaceSettings(tdb.db)))
+			.cpuThrottle,
+	).toMatchObject({
+		idleLiftMinutes: 12,
+		idleLiftPercent: 3,
+	});
+	await tdb.db.updateTable("settings").set({ cpu_idle_lift_percent: 0 }).execute();
+	expect(
+		(await toWorkspace(row, 0, config, await loadWorkspaceSettings(tdb.db)))
+			.cpuThrottle,
+	).toMatchObject({
+		idleLiftMinutes: null,
+		idleLiftPercent: null,
+	});
+});
 
-test.skipIf(skip)("a small share lowers the quiet percent to half of it", async () => {
+dbTest("a small share lowers the quiet percent to half of it", async () => {
 	const row = await workspaceRow({
 		cpu_throttle: JSON.stringify({ ...throttle, sharePercent: 5 }),
 	});
@@ -123,7 +116,7 @@ test.skipIf(skip)("a small share lowers the quiet percent to half of it", async 
 	});
 });
 
-test.skipIf(skip)(
+dbTest(
 	"a held throttle tells the owner why a restart keeps it (SPEC.md §19.4)",
 	async () => {
 		const row = await workspaceRow({
@@ -135,21 +128,21 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("the memory flag reaches the owner's view", async () => {
+dbTest("the memory flag reaches the owner's view", async () => {
 	const row = await workspaceRow({ memory_flag: JSON.stringify(flag) });
 	const view = await toWorkspace(row, 0, config, await loadWorkspaceSettings(tdb.db));
 	expect(view.memoryFlag).toEqual(flag);
 	expect(view.cpuThrottle).toBeNull();
 });
 
-test.skipIf(skip)("with neither set, both are null", async () => {
+dbTest("with neither set, both are null", async () => {
 	const row = await workspaceRow({});
 	const view = await toWorkspace(row, 0, config, await loadWorkspaceSettings(tdb.db));
 	expect(view.cpuThrottle).toBeNull();
 	expect(view.memoryFlag).toBeNull();
 });
 
-test.skipIf(skip)(
+dbTest(
 	"the list view counts each workspace's live connections, as the single view does (SPEC.md §6.4)",
 	async () => {
 		const busy = await workspaceRow({});
@@ -173,7 +166,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"state is verified only while the controller answered within two minutes (SPEC.md §18.3)",
 	async () => {
 		const row = await workspaceRow({});

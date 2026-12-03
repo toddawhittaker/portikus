@@ -4,28 +4,19 @@ import {
 	CookieJar,
 	csrfHeaders,
 	loginAs,
-	type MockOidcProvider,
 	openWorkspaceSocket,
-	startMockOidcProvider,
 } from "@portikus/auth/testing";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { dbTest } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
-import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { beforeEach, expect } from "vitest";
 import { createPreviewSession, PREVIEW_LOOKUP_TTL_MS } from "../preview/store.js";
-import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { buildTestServer, PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 import { PREVIEW_SESSION_CAP } from "./preview-edge.js";
 
-const skip = !hasTestDb();
 const AGENT_TOKEN = "preview-agent-token";
 const SUFFIX = "preview.localhost";
 const COOKIE = "portikus-preview";
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let agent: FakeAgent;
-let app: FastifyInstance;
 let alice: CookieJar;
 let bob: CookieJar;
 let workspaceId: string;
@@ -57,11 +48,14 @@ async function seedListening(
 		process?: { pid?: number; command?: string };
 	}[],
 ): Promise<void> {
-	const response = await fetch(`http://127.0.0.1:${agent.port}/__test/listening`, {
-		method: "POST",
-		headers: { "content-type": "application/json" },
-		body: JSON.stringify({ key: workspaceId, services }),
-	});
+	const response = await fetch(
+		`http://127.0.0.1:${world.agent.port}/__test/listening`,
+		{
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ key: workspaceId, services }),
+		},
+	);
 	expect(response.status).toBe(204);
 }
 
@@ -85,7 +79,7 @@ async function grant(
 	extra: Record<string, string> = {},
 	presentation: "embedded" | "top-level" = "embedded",
 ) {
-	return app.inject({
+	return world.app.inject({
 		method: "POST",
 		url: `/workspaces/${id}/preview-grants`,
 		headers: { ...csrfHeaders(jar, PUBLIC_URL), ...extra },
@@ -103,7 +97,7 @@ async function bootstrap(
 	ticket: string,
 	extra: Record<string, string> = {},
 ) {
-	return app.inject({
+	return world.app.inject({
 		method: "GET",
 		url: `/__portikus/bootstrap?t=${encodeURIComponent(ticket)}`,
 		headers: { "x-forwarded-host": host, ...extra },
@@ -124,7 +118,7 @@ async function authorize(
 	host: string,
 	options: { remoteAddress?: string; extra?: Record<string, string> } = {},
 ) {
-	return app.inject({
+	return world.app.inject({
 		method: "GET",
 		url: "/preview/authorize",
 		remoteAddress: options.remoteAddress ?? "127.0.0.1",
@@ -159,13 +153,13 @@ async function openPreview(
 /** A second running workspace, Bob's, with the fake agent behind it. */
 async function bobsWorkspace(): Promise<{ id: string; label: string }> {
 	const id = (
-		await app.inject({
+		await world.app.inject({
 			method: "POST",
 			url: "/workspaces",
 			headers: csrfHeaders(bob, PUBLIC_URL),
 		})
 	).json().id;
-	const row = await testDb.db
+	const row = await world.db
 		.updateTable("workspaces")
 		.set({
 			state: "running",
@@ -179,43 +173,26 @@ async function bobsWorkspace(): Promise<{ id: string; label: string }> {
 	return { id, label: row.label };
 }
 
-beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		redirectUris: [`${PUBLIC_URL}/auth/callback`],
-	});
-	agent = await startFakeAgent(AGENT_TOKEN);
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await testDb.close();
-	await mock.close();
-	await agent.close();
-});
+const world = useApiWorld({ agent: AGENT_TOKEN });
 
 beforeEach(async () => {
-	if (skip) return;
-	await testDb.truncate();
-	agent.listening.clear();
-	agent.forwards.clear();
-	agent.probes.clear();
-	agent.failForward = false;
-	app = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
-	await app.listen({ port: 0, host: "127.0.0.1" });
+	world.agent.listening.clear();
+	world.agent.forwards.clear();
+	world.agent.probes.clear();
+	world.agent.failForward = false;
+	await world.app.listen({ port: 0, host: "127.0.0.1" });
 	alice = new CookieJar();
 	bob = new CookieJar();
-	await loginAs(app, "alice", alice);
-	await loginAs(app, "bob", bob);
+	await loginAs(world.app, "alice", alice);
+	await loginAs(world.app, "bob", bob);
 	workspaceId = (
-		await app.inject({
+		await world.app.inject({
 			method: "POST",
 			url: "/workspaces",
 			headers: csrfHeaders(alice, PUBLIC_URL),
 		})
 	).json().id;
-	const row = await testDb.db
+	const row = await world.db
 		.updateTable("workspaces")
 		.set({
 			state: "running",
@@ -232,52 +209,46 @@ beforeEach(async () => {
 	await seedListening([{ port: 5173 }]);
 	// The registry needs one tick to open its socket to the agent.
 	await until(async () => {
-		const seen = await app.inject({
+		const seen = await world.app.inject({
 			method: "GET",
 			url: `/workspaces/${workspaceId}/listening`,
 			headers: { cookie: alice.cookieHeader() },
 		});
 		return seen.json().services.length === 1;
 	});
-	return async () => {
-		await app.close();
-	};
 });
 
 // ── The listening registry (BROWSER-HANDLING.md §11.1, §17) ──
 
-test.skipIf(skip)(
-	"usage is proxied for the owner and hidden from everyone else",
-	async () => {
-		const response = await app.inject({
-			method: "GET",
-			url: `/workspaces/${workspaceId}/usage`,
-			headers: { cookie: alice.cookieHeader() },
-		});
-		expect(response.statusCode).toBe(200);
-		expect(response.json()).toMatchObject({
-			cpuPercent: 1.5,
-			processes: [{ pid: 7, command: "node" }],
-		});
+dbTest("usage is proxied for the owner and hidden from everyone else", async () => {
+	const response = await world.app.inject({
+		method: "GET",
+		url: `/workspaces/${workspaceId}/usage`,
+		headers: { cookie: alice.cookieHeader() },
+	});
+	expect(response.statusCode).toBe(200);
+	expect(response.json()).toMatchObject({
+		cpuPercent: 1.5,
+		processes: [{ pid: 7, command: "node" }],
+	});
 
-		const denied = await app.inject({
-			method: "GET",
-			url: `/workspaces/${workspaceId}/usage`,
-			headers: { cookie: bob.cookieHeader() },
-		});
-		expect(denied.statusCode).toBe(404);
-	},
-);
+	const denied = await world.app.inject({
+		method: "GET",
+		url: `/workspaces/${workspaceId}/usage`,
+		headers: { cookie: bob.cookieHeader() },
+	});
+	expect(denied.statusCode).toBe(404);
+});
 
-test.skipIf(skip)(
+dbTest(
 	"usage is served in the error state while the agent still answers (SPEC.md §28)",
 	async () => {
-		await testDb.db
+		await world.db
 			.updateTable("workspaces")
 			.set({ state: "error", error_code: "STORAGE_FULL" })
 			.where("id", "=", workspaceId)
 			.execute();
-		const response = await app.inject({
+		const response = await world.app.inject({
 			method: "GET",
 			url: `/workspaces/${workspaceId}/usage`,
 			headers: { cookie: alice.cookieHeader() },
@@ -287,92 +258,91 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"usage never calls the recorded agent of a workspace whose instance is missing (SPEC.md §24)",
 	async () => {
-		await testDb.db
+		await world.db
 			.updateTable("workspaces")
 			.set({ state: "error", error_code: "INSTANCE_MISSING" })
 			.where("id", "=", workspaceId)
 			.execute();
-		const before = agent.requests.length;
-		const response = await app.inject({
+		const before = world.agent.requests.length;
+		const response = await world.app.inject({
 			method: "GET",
 			url: `/workspaces/${workspaceId}/usage`,
 			headers: { cookie: alice.cookieHeader() },
 		});
 		expect(response.statusCode).toBe(409);
 		expect(response.json().code).toBe("AGENT_UNAVAILABLE");
-		expect(agent.requests.length).toBe(before);
+		expect(world.agent.requests.length).toBe(before);
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"usage answers 409 for an error workspace whose instance has no address (SPEC.md §24, §28)",
 	async () => {
-		await testDb.db
+		await world.db
 			.updateTable("workspaces")
 			.set({ state: "error", error_code: "START_FAILED", agent_address: null })
 			.where("id", "=", workspaceId)
 			.execute();
-		const before = agent.requests.length;
-		const response = await app.inject({
+		const before = world.agent.requests.length;
+		const response = await world.app.inject({
 			method: "GET",
 			url: `/workspaces/${workspaceId}/usage`,
 			headers: { cookie: alice.cookieHeader() },
 		});
 		expect(response.statusCode).toBe(409);
 		expect(response.json().code).toBe("AGENT_UNAVAILABLE");
-		expect(agent.requests.length).toBe(before);
+		expect(world.agent.requests.length).toBe(before);
 	},
 );
 
-test.skipIf(skip)(
-	"usage fails in the error state when the agent does not answer",
-	async () => {
-		await testDb.db
-			.updateTable("workspaces")
-			.set({ state: "error", agent_address: "127.0.0.1", agent_token: "wrong" })
-			.where("id", "=", workspaceId)
-			.execute();
-		const refused = await app.inject({
+dbTest("usage fails in the error state when the agent does not answer", async () => {
+	await world.db
+		.updateTable("workspaces")
+		.set({ state: "error", agent_address: "127.0.0.1", agent_token: "wrong" })
+		.where("id", "=", workspaceId)
+		.execute();
+	const refused = await world.app.inject({
+		method: "GET",
+		url: `/workspaces/${workspaceId}/usage`,
+		headers: { cookie: alice.cookieHeader() },
+	});
+	expect(refused.statusCode).toBe(503);
+	expect(refused.json().code).toBe("AGENT_UNAVAILABLE");
+
+	const port = await closedPort();
+	const unreachable = buildTestServer(world.db, world.mock.issuer, {
+		AGENT_PORT: port,
+	});
+	try {
+		const response = await unreachable.inject({
 			method: "GET",
 			url: `/workspaces/${workspaceId}/usage`,
 			headers: { cookie: alice.cookieHeader() },
 		});
-		expect(refused.statusCode).toBe(503);
-		expect(refused.json().code).toBe("AGENT_UNAVAILABLE");
+		expect(response.statusCode).toBe(503);
+		expect(response.json().code).toBe("AGENT_UNAVAILABLE");
+	} finally {
+		await unreachable.close();
+	}
 
-		const port = await closedPort();
-		const unreachable = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: port });
-		try {
-			const response = await unreachable.inject({
-				method: "GET",
-				url: `/workspaces/${workspaceId}/usage`,
-				headers: { cookie: alice.cookieHeader() },
-			});
-			expect(response.statusCode).toBe(503);
-			expect(response.json().code).toBe("AGENT_UNAVAILABLE");
-		} finally {
-			await unreachable.close();
-		}
+	await world.db
+		.updateTable("workspaces")
+		.set({ agent_address: null, agent_token: null })
+		.where("id", "=", workspaceId)
+		.execute();
+	const noAgent = await world.app.inject({
+		method: "GET",
+		url: `/workspaces/${workspaceId}/usage`,
+		headers: { cookie: alice.cookieHeader() },
+	});
+	expect(noAgent.statusCode).toBe(409);
+});
 
-		await testDb.db
-			.updateTable("workspaces")
-			.set({ agent_address: null, agent_token: null })
-			.where("id", "=", workspaceId)
-			.execute();
-		const noAgent = await app.inject({
-			method: "GET",
-			url: `/workspaces/${workspaceId}/usage`,
-			headers: { cookie: alice.cookieHeader() },
-		});
-		expect(noAgent.statusCode).toBe(409);
-	},
-);
-
-test.skipIf(skip)("the registry stamps the workspace id on every service", async () => {
-	const response = await app.inject({
+dbTest("the registry stamps the workspace id on every service", async () => {
+	const response = await world.app.inject({
 		method: "GET",
 		url: `/workspaces/${workspaceId}/listening`,
 		headers: { cookie: alice.cookieHeader() },
@@ -387,47 +357,44 @@ test.skipIf(skip)("the registry stamps the workspace id on every service", async
 	]);
 });
 
-test.skipIf(skip)(
-	"a denied port is marked denied however the agent reports it",
-	async () => {
-		await seedListening([
-			{ port: 22, previewReachability: "reachable" },
-			{ port: 5432, previewReachability: "reachable" },
-			{ port: 5173 },
-		]);
-		await until(async () => {
-			const seen = await app.inject({
-				method: "GET",
-				url: `/workspaces/${workspaceId}/listening`,
-				headers: { cookie: alice.cookieHeader() },
-			});
-			return seen.json().services.length === 3;
-		});
-		const response = await app.inject({
+dbTest("a denied port is marked denied however the agent reports it", async () => {
+	await seedListening([
+		{ port: 22, previewReachability: "reachable" },
+		{ port: 5432, previewReachability: "reachable" },
+		{ port: 5173 },
+	]);
+	await until(async () => {
+		const seen = await world.app.inject({
 			method: "GET",
 			url: `/workspaces/${workspaceId}/listening`,
 			headers: { cookie: alice.cookieHeader() },
 		});
-		const byPort = new Map<number, string>(
-			response
-				.json()
-				.services.map((one: { port: number; previewReachability: string }) => [
-					one.port,
-					one.previewReachability,
-				]),
-		);
-		expect(byPort.get(22)).toBe("denied");
-		expect(byPort.get(5432)).toBe("denied");
-		expect(byPort.get(5173)).toBe("reachable");
-	},
-);
+		return seen.json().services.length === 3;
+	});
+	const response = await world.app.inject({
+		method: "GET",
+		url: `/workspaces/${workspaceId}/listening`,
+		headers: { cookie: alice.cookieHeader() },
+	});
+	const byPort = new Map<number, string>(
+		response
+			.json()
+			.services.map((one: { port: number; previewReachability: string }) => [
+				one.port,
+				one.previewReachability,
+			]),
+	);
+	expect(byPort.get(22)).toBe("denied");
+	expect(byPort.get(5432)).toBe("denied");
+	expect(byPort.get(5173)).toBe("reachable");
+});
 
 // ── Stopping a listener (SPEC.md 18.2) ──
 
 /** Wait until the API reports exactly these ports for the workspace. */
 async function untilPorts(ports: number[]): Promise<void> {
 	await until(async () => {
-		const seen = await app.inject({
+		const seen = await world.app.inject({
 			method: "GET",
 			url: `/workspaces/${workspaceId}/listening`,
 			headers: { cookie: alice.cookieHeader() },
@@ -438,14 +405,14 @@ async function untilPorts(ports: number[]): Promise<void> {
 }
 
 async function stop(jar: CookieJar, id: string, port: number) {
-	return app.inject({
+	return world.app.inject({
 		method: "POST",
 		url: `/workspaces/${id}/listening/${port}/stop`,
 		headers: csrfHeaders(jar, PUBLIC_URL),
 	});
 }
 
-test.skipIf(skip)("the owner can stop a listener and the row goes away", async () => {
+dbTest("the owner can stop a listener and the row goes away", async () => {
 	await seedListening([{ port: 5173, process: { pid: 4242, command: "node" } }]);
 	await untilPorts([5173]);
 	const response = await stop(alice, workspaceId, 5173);
@@ -454,7 +421,7 @@ test.skipIf(skip)("the owner can stop a listener and the row goes away", async (
 	await untilPorts([]);
 });
 
-test.skipIf(skip)("another user cannot stop a listener", async () => {
+dbTest("another user cannot stop a listener", async () => {
 	await seedListening([{ port: 5173 }]);
 	await untilPorts([5173]);
 	const response = await stop(bob, workspaceId, 5173);
@@ -463,7 +430,7 @@ test.skipIf(skip)("another user cannot stop a listener", async () => {
 	await untilPorts([5173]);
 });
 
-test.skipIf(skip)("a system listener is refused", async () => {
+dbTest("a system listener is refused", async () => {
 	await seedListening([{ port: 5355, system: true }, { port: 5173 }]);
 	await untilPorts([5355, 5173]);
 	const response = await stop(alice, workspaceId, 5355);
@@ -471,8 +438,8 @@ test.skipIf(skip)("a system listener is refused", async () => {
 	expect(response.json().code).toBe("LISTENER_IS_SYSTEM");
 });
 
-test.skipIf(skip)("a listener owned by a protected process is refused", async () => {
-	agent.processes.set(workspaceId, [
+dbTest("a listener owned by a protected process is refused", async () => {
+	world.agent.processes.set(workspaceId, [
 		{
 			pid: 4242,
 			command: "node",
@@ -495,7 +462,7 @@ test.skipIf(skip)("a listener owned by a protected process is refused", async ()
  * Stopping makes the control plane work for the student, so it shares the
  * grant and probe budget rather than being free.
  */
-test.skipIf(skip)(
+dbTest(
 	"stops come out of the same per-minute budget as grants and probes",
 	async () => {
 		await seedListening([{ port: 5173 }]);
@@ -513,11 +480,11 @@ test.skipIf(skip)(
 );
 
 /** One stop at a time per workspace. */
-test.skipIf(skip)("a second stop while one is running is refused", async () => {
+dbTest("a second stop while one is running is refused", async () => {
 	await seedListening([{ port: 5173 }, { port: 5174 }]);
 	await untilPorts([5173, 5174]);
 	// The fake agent holds the first stop, so the second arrives while it runs.
-	const hold = agent.holdNextStop();
+	const hold = world.agent.holdNextStop();
 	const firstStop = stop(alice, workspaceId, 5173);
 	await hold.reached;
 	const second = await stop(alice, workspaceId, 5174);
@@ -530,7 +497,7 @@ test.skipIf(skip)("a second stop while one is running is refused", async () => {
 	expect(again.statusCode).toBe(200);
 });
 
-test.skipIf(skip)("stopping a port nothing is listening on is a 404", async () => {
+dbTest("stopping a port nothing is listening on is a 404", async () => {
 	await seedListening([{ port: 5173 }]);
 	await untilPorts([5173]);
 	const response = await stop(alice, workspaceId, 4321);
@@ -538,55 +505,49 @@ test.skipIf(skip)("stopping a port nothing is listening on is a 404", async () =
 	expect(response.json().code).toBe("LISTENER_NOT_FOUND");
 });
 
-test.skipIf(skip)(
-	"another user cannot read a workspace's listening ports",
-	async () => {
-		const response = await app.inject({
-			method: "GET",
-			url: `/workspaces/${workspaceId}/listening`,
-			headers: { cookie: bob.cookieHeader() },
-		});
-		expect(response.statusCode).toBe(404);
-	},
-);
+dbTest("another user cannot read a workspace's listening ports", async () => {
+	const response = await world.app.inject({
+		method: "GET",
+		url: `/workspaces/${workspaceId}/listening`,
+		headers: { cookie: bob.cookieHeader() },
+	});
+	expect(response.statusCode).toBe(404);
+});
 
-test.skipIf(skip)(
-	"the workspace socket carries the listening list and its changes",
-	async () => {
-		const socket = await openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL);
-		try {
-			await until(() =>
-				socket.messages.some(
-					(message) =>
-						message.type === "listening-services" &&
-						message.services.some((one) => one.port === 5173),
-				),
-			);
-			await seedListening([{ port: 5173 }, { port: 22 }]);
-			await until(() =>
-				socket.messages.some(
-					(message) =>
-						message.type === "listening-services" &&
-						message.services.some((one) => one.previewReachability === "denied"),
-				),
-			);
-			const frames = socket.messages.filter(
-				(message) => message.type === "listening-services",
-			);
-			for (const frame of frames) {
-				for (const service of frame.services) {
-					expect(service.workspaceId).toBe(workspaceId);
-				}
+dbTest("the workspace socket carries the listening list and its changes", async () => {
+	const socket = await openWorkspaceSocket(world.app, workspaceId, alice, PUBLIC_URL);
+	try {
+		await until(() =>
+			socket.messages.some(
+				(message) =>
+					message.type === "listening-services" &&
+					message.services.some((one) => one.port === 5173),
+			),
+		);
+		await seedListening([{ port: 5173 }, { port: 22 }]);
+		await until(() =>
+			socket.messages.some(
+				(message) =>
+					message.type === "listening-services" &&
+					message.services.some((one) => one.previewReachability === "denied"),
+			),
+		);
+		const frames = socket.messages.filter(
+			(message) => message.type === "listening-services",
+		);
+		for (const frame of frames) {
+			for (const service of frame.services) {
+				expect(service.workspaceId).toBe(workspaceId);
 			}
-		} finally {
-			socket.ws.close();
 		}
-	},
-);
+	} finally {
+		socket.ws.close();
+	}
+});
 
 // ── Grants (BROWSER-HANDLING.md §9.1) ──
 
-test.skipIf(skip)("a grant names the preview host the server computed", async () => {
+dbTest("a grant names the preview host the server computed", async () => {
 	const response = await grant(alice, workspaceId, 5173);
 	expect(response.statusCode).toBe(201);
 	const body = response.json();
@@ -598,7 +559,7 @@ test.skipIf(skip)("a grant names the preview host the server computed", async ()
 	expect(response.headers["cache-control"]).toBe("no-store");
 });
 
-test.skipIf(skip)("a student cannot ask for grants without end", async () => {
+dbTest("a student cannot ask for grants without end", async () => {
 	for (let asked = 0; asked < 30; asked += 1) {
 		expect((await grant(alice, workspaceId, 5173)).statusCode).toBe(201);
 	}
@@ -611,59 +572,56 @@ test.skipIf(skip)("a student cannot ask for grants without end", async () => {
 	expect((await grant(bob, bobs.id, 5173)).statusCode).toBe(201);
 });
 
-test.skipIf(skip)(
-	"asking for a grant clears preview sessions nobody can use",
-	async () => {
-		const bobs = await bobsWorkspace();
-		await fetch(`http://127.0.0.1:${agent.port}/__test/listening`, {
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ key: bobs.id, services: [{ port: 5173 }] }),
-		});
-		const live = await openPreview(5173, bob, bobs.id, bobs.label);
+dbTest("asking for a grant clears preview sessions nobody can use", async () => {
+	const bobs = await bobsWorkspace();
+	await fetch(`http://127.0.0.1:${world.agent.port}/__test/listening`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ key: bobs.id, services: [{ port: 5173 }] }),
+	});
+	const live = await openPreview(5173, bob, bobs.id, bobs.label);
 
-		// One of Alice's was revoked two days ago; the other is still open but
-		// her main session has run out.
-		const revoked = await openPreview(5173);
-		await testDb.db
-			.updateTable("preview_sessions")
-			.set({ revoked_at: new Date(Date.now() - 2 * 86_400_000).toISOString() })
-			.where("token_hash", "=", hashSessionToken(revoked))
-			.execute();
-		const orphan = await openPreview(5173);
-		const aliceId = (
-			await testDb.db
-				.selectFrom("preview_sessions")
-				.select("user_id")
-				.where("token_hash", "=", hashSessionToken(orphan))
-				.executeTakeFirstOrThrow()
-		).user_id;
-		await testDb.db
-			.updateTable("sessions")
-			.set({ expires_at: new Date(Date.now() - 1000).toISOString() })
-			.where("user_id", "=", aliceId)
-			.execute();
+	// One of Alice's was revoked two days ago; the other is still open but
+	// her main session has run out.
+	const revoked = await openPreview(5173);
+	await world.db
+		.updateTable("preview_sessions")
+		.set({ revoked_at: new Date(Date.now() - 2 * 86_400_000).toISOString() })
+		.where("token_hash", "=", hashSessionToken(revoked))
+		.execute();
+	const orphan = await openPreview(5173);
+	const aliceId = (
+		await world.db
+			.selectFrom("preview_sessions")
+			.select("user_id")
+			.where("token_hash", "=", hashSessionToken(orphan))
+			.executeTakeFirstOrThrow()
+	).user_id;
+	await world.db
+		.updateTable("sessions")
+		.set({ expires_at: new Date(Date.now() - 1000).toISOString() })
+		.where("user_id", "=", aliceId)
+		.execute();
 
-		expect((await grant(bob, bobs.id, 5173)).statusCode).toBe(201);
+	expect((await grant(bob, bobs.id, 5173)).statusCode).toBe(201);
 
-		const hashes = (
-			await testDb.db.selectFrom("preview_sessions").select("token_hash").execute()
-		).map((row) => row.token_hash);
-		expect(hashes).not.toContain(hashSessionToken(revoked));
-		expect(hashes).not.toContain(hashSessionToken(orphan));
-		expect(hashes).toContain(hashSessionToken(live));
-	},
-);
+	const hashes = (
+		await world.db.selectFrom("preview_sessions").select("token_hash").execute()
+	).map((row) => row.token_hash);
+	expect(hashes).not.toContain(hashSessionToken(revoked));
+	expect(hashes).not.toContain(hashSessionToken(orphan));
+	expect(hashes).toContain(hashSessionToken(live));
+});
 
-test.skipIf(skip)("a denied or out-of-range port gets no grant", async () => {
+dbTest("a denied or out-of-range port gets no grant", async () => {
 	expect((await grant(alice, workspaceId, 22)).statusCode).toBe(403);
 	expect((await grant(alice, workspaceId, 80)).statusCode).toBe(403);
 	expect((await grant(alice, workspaceId, 7400)).statusCode).toBe(403);
 	expect((await grant(alice, workspaceId, 0)).statusCode).toBe(400);
 });
 
-test.skipIf(skip)("a stopped workspace gets no grant", async () => {
-	await testDb.db
+dbTest("a stopped workspace gets no grant", async () => {
+	await world.db
 		.updateTable("workspaces")
 		.set({ state: "stopped", updated_at: new Date().toISOString() })
 		.where("id", "=", workspaceId)
@@ -673,34 +631,31 @@ test.skipIf(skip)("a stopped workspace gets no grant", async () => {
 	expect(response.json().code).toBe("WORKSPACE_NOT_RUNNING");
 });
 
-test.skipIf(skip)("another user gets no grant for this workspace", async () => {
+dbTest("another user gets no grant for this workspace", async () => {
 	expect((await grant(bob, workspaceId, 5173)).statusCode).toBe(404);
 });
 
-test.skipIf(skip)(
-	"a loopback-only port gets a forward before the grant is issued",
-	async () => {
-		await seedListening([{ port: 3000, previewReachability: "unknown" }]);
-		await until(() => agent.listening.get(workspaceId)?.length === 1);
-		const response = await grant(alice, workspaceId, 3000);
-		expect(response.statusCode).toBe(201);
-		expect([...(agent.forwards.get(workspaceId) ?? [])]).toEqual([3000]);
-	},
-);
-
-test.skipIf(skip)("a forward the agent refuses answers 409", async () => {
+dbTest("a loopback-only port gets a forward before the grant is issued", async () => {
 	await seedListening([{ port: 3000, previewReachability: "unknown" }]);
-	await until(() => agent.listening.get(workspaceId)?.length === 1);
-	agent.failForward = true;
+	await until(() => world.agent.listening.get(workspaceId)?.length === 1);
+	const response = await grant(alice, workspaceId, 3000);
+	expect(response.statusCode).toBe(201);
+	expect([...(world.agent.forwards.get(workspaceId) ?? [])]).toEqual([3000]);
+});
+
+dbTest("a forward the agent refuses answers 409", async () => {
+	await seedListening([{ port: 3000, previewReachability: "unknown" }]);
+	await until(() => world.agent.listening.get(workspaceId)?.length === 1);
+	world.agent.failForward = true;
 	const response = await grant(alice, workspaceId, 3000);
 	expect(response.statusCode).toBe(409);
 	expect(response.json().code).toBe("PREVIEW_FORWARD_FAILED");
 });
 
-test.skipIf(skip)(
+dbTest(
 	"a grant asked for from a preview origin is refused (BROWSER-HANDLING 16.1)",
 	async () => {
-		const response = await app.inject({
+		const response = await world.app.inject({
 			method: "POST",
 			url: `/workspaces/${workspaceId}/preview-grants`,
 			headers: {
@@ -724,7 +679,7 @@ function targetOf(response: { body: string }): string | null {
 	);
 }
 
-test.skipIf(skip)("bootstrap sets a host-only cookie and moves on", async () => {
+dbTest("bootstrap sets a host-only cookie and moves on", async () => {
 	const created = await grant(alice, workspaceId, 5173);
 	const response = await bootstrap(
 		previewHostFor(5173),
@@ -749,26 +704,23 @@ test.skipIf(skip)("bootstrap sets a host-only cookie and moves on", async () => 
 	expect(response.body).not.toContain(ticketOf(created.json().bootstrapUrl));
 });
 
-test.skipIf(skip)(
-	"a preview opened in its own tab goes straight to the app",
-	async () => {
-		const tab = await grant(alice, workspaceId, 5173, {}, "top-level");
-		const response = await bootstrap(
-			previewHostFor(5173),
-			ticketOf(tab.json().bootstrapUrl),
-			{ "sec-fetch-dest": "document" },
-		);
-		expect(response.statusCode).toBe(200);
-		expect(targetOf(response)).toBe("/");
-		expect(response.headers["referrer-policy"]).toBe("no-referrer");
-		expect(response.headers["cache-control"]).toBe("no-store");
-		expect(String(response.headers["set-cookie"])).toContain("SameSite=Strict");
-	},
-);
+dbTest("a preview opened in its own tab goes straight to the app", async () => {
+	const tab = await grant(alice, workspaceId, 5173, {}, "top-level");
+	const response = await bootstrap(
+		previewHostFor(5173),
+		ticketOf(tab.json().bootstrapUrl),
+		{ "sec-fetch-dest": "document" },
+	);
+	expect(response.statusCode).toBe(200);
+	expect(targetOf(response)).toBe("/");
+	expect(response.headers["referrer-policy"]).toBe("no-referrer");
+	expect(response.headers["cache-control"]).toBe("no-store");
+	expect(String(response.headers["set-cookie"])).toContain("SameSite=Strict");
+});
 
 // ── Embedded previews on another site (BROWSER-HANDLING.md §7.2) ──
 
-test.skipIf(skip)(
+dbTest(
 	"an embedded bootstrap from another site gets a partitioned cookie",
 	async () => {
 		const framed = await grant(alice, workspaceId, 5173);
@@ -790,38 +742,35 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
-	"every other bootstrap keeps its strict, unpartitioned cookie",
-	async () => {
-		const cases: {
-			presentation: "embedded" | "top-level";
-			headers: Record<string, string>;
-		}[] = [
-			{ presentation: "embedded", headers: { "sec-fetch-site": "same-site" } },
-			{ presentation: "embedded", headers: { "sec-fetch-site": "same-origin" } },
-			{ presentation: "embedded", headers: {} },
-			{ presentation: "top-level", headers: { "sec-fetch-site": "cross-site" } },
-			{ presentation: "top-level", headers: {} },
-		];
-		for (const one of cases) {
-			const created =
-				one.presentation === "embedded"
-					? await grant(alice, workspaceId, 5173)
-					: await grant(alice, workspaceId, 5173, {}, "top-level");
-			const response = await bootstrap(
-				previewHostFor(5173),
-				ticketOf(created.json().bootstrapUrl),
-				one.headers,
-			);
-			expect(response.statusCode).toBe(200);
-			const header = String(response.headers["set-cookie"]);
-			expect(header).toContain("SameSite=Strict");
-			expect(header).not.toContain("Partitioned");
-		}
-	},
-);
+dbTest("every other bootstrap keeps its strict, unpartitioned cookie", async () => {
+	const cases: {
+		presentation: "embedded" | "top-level";
+		headers: Record<string, string>;
+	}[] = [
+		{ presentation: "embedded", headers: { "sec-fetch-site": "same-site" } },
+		{ presentation: "embedded", headers: { "sec-fetch-site": "same-origin" } },
+		{ presentation: "embedded", headers: {} },
+		{ presentation: "top-level", headers: { "sec-fetch-site": "cross-site" } },
+		{ presentation: "top-level", headers: {} },
+	];
+	for (const one of cases) {
+		const created =
+			one.presentation === "embedded"
+				? await grant(alice, workspaceId, 5173)
+				: await grant(alice, workspaceId, 5173, {}, "top-level");
+		const response = await bootstrap(
+			previewHostFor(5173),
+			ticketOf(created.json().bootstrapUrl),
+			one.headers,
+		);
+		expect(response.statusCode).toBe(200);
+		const header = String(response.headers["set-cookie"]);
+		expect(header).toContain("SameSite=Strict");
+		expect(header).not.toContain("Partitioned");
+	}
+});
 
-test.skipIf(skip)("a ticket is only good where it was meant to open", async () => {
+dbTest("a ticket is only good where it was meant to open", async () => {
 	// A ticket for the preview frame, opened as a top-level page.
 	const framed = await grant(alice, workspaceId, 5173);
 	const refusedTop = await bootstrap(
@@ -843,11 +792,11 @@ test.skipIf(skip)("a ticket is only good where it was meant to open", async () =
 	expect(refusedFrame.headers["set-cookie"]).toBeUndefined();
 
 	expect(
-		await testDb.db.selectFrom("preview_sessions").selectAll().execute(),
+		await world.db.selectFrom("preview_sessions").selectAll().execute(),
 	).toHaveLength(0);
 });
 
-test.skipIf(skip)(
+dbTest(
 	"the bootstrap page may be framed only as its grant was made (SPEC.md section 24.3)",
 	async () => {
 		const tab = await grant(alice, workspaceId, 5173, {}, "top-level");
@@ -874,7 +823,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("a refused bootstrap keeps the preview page policy", async () => {
+dbTest("a refused bootstrap keeps the preview page policy", async () => {
 	const refused = await bootstrap(previewHostFor(5173), "not-a-ticket");
 	expect(refused.statusCode).toBe(403);
 	expect(refused.headers["content-security-policy"]).toContain(
@@ -882,7 +831,7 @@ test.skipIf(skip)("a refused bootstrap keeps the preview page policy", async () 
 	);
 });
 
-test.skipIf(skip)("a ticket opened the way it asked for is accepted", async () => {
+dbTest("a ticket opened the way it asked for is accepted", async () => {
 	const framed = await grant(alice, workspaceId, 5173);
 	expect(
 		(
@@ -909,7 +858,7 @@ test.skipIf(skip)("a ticket opened the way it asked for is accepted", async () =
 	).toBe(200);
 });
 
-test.skipIf(skip)("an unknown ticket is refused", async () => {
+dbTest("an unknown ticket is refused", async () => {
 	const response = await bootstrap(previewHostFor(5173), "not-a-ticket");
 	expect(response.statusCode).toBe(403);
 	expect(response.headers["content-type"]).toContain("text/html");
@@ -919,24 +868,21 @@ test.skipIf(skip)("an unknown ticket is refused", async () => {
 // The refusal matrix a hostile request meets lives in threat-model.test.ts;
 // what a student sees when a preview is simply not there lives here.
 
-test.skipIf(skip)(
-	"an authorized request names the workspace's own upstream",
-	async () => {
-		const token = await openPreview(5173);
-		const response = await authorize(token, previewHostFor(5173));
-		expect(response.statusCode).toBe(200);
-		expect(response.headers["x-portikus-upstream"]).toBe("127.0.0.1:5173");
-		expect(response.body).toBe("");
-	},
-);
+dbTest("an authorized request names the workspace's own upstream", async () => {
+	const token = await openPreview(5173);
+	const response = await authorize(token, previewHostFor(5173));
+	expect(response.statusCode).toBe(200);
+	expect(response.headers["x-portikus-upstream"]).toBe("127.0.0.1:5173");
+	expect(response.body).toBe("");
+});
 
-test.skipIf(skip)("no preview cookie is 401", async () => {
+dbTest("no preview cookie is 401", async () => {
 	const response = await authorize(null, previewHostFor(5173));
 	expect(response.statusCode).toBe(401);
 	expect(response.headers["x-portikus-upstream"]).toBeUndefined();
 });
 
-test.skipIf(skip)(
+dbTest(
 	"made-up preview cookies are limited per address, on their own count",
 	async () => {
 		const host = previewHostFor(5173);
@@ -952,7 +898,7 @@ test.skipIf(skip)(
 		expect((await authorize("made-up", host, from("198.51.100.41"))).statusCode).toBe(
 			401,
 		);
-		const jwks = await app.inject({
+		const jwks = await world.app.inject({
 			url: "/lti/jwks",
 			headers: { "x-forwarded-for": "198.51.100.40" },
 		});
@@ -960,11 +906,11 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("a revoked preview cookie is not counted as made up", async () => {
+dbTest("a revoked preview cookie is not counted as made up", async () => {
 	const host = previewHostFor(5173);
 	const from = { extra: { "x-forwarded-for": "198.51.100.42" } };
 	const token = await openPreview(5173);
-	await testDb.db
+	await world.db
 		.updateTable("preview_sessions")
 		.set({ revoked_at: new Date().toISOString() })
 		.execute();
@@ -974,7 +920,7 @@ test.skipIf(skip)("a revoked preview cookie is not counted as made up", async ()
 	expect((await authorize("made-up", host, from)).statusCode).toBe(401);
 });
 
-test.skipIf(skip)(
+dbTest(
 	"past the miss limit, any real cookie still works and a made-up one gets the network page",
 	async () => {
 		const host = previewHostFor(5173);
@@ -997,11 +943,11 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("an unknown or revoked preview session is 401", async () => {
+dbTest("an unknown or revoked preview session is 401", async () => {
 	expect((await authorize("nonsense", previewHostFor(5173))).statusCode).toBe(401);
 
 	const token = await openPreview(5173);
-	await testDb.db
+	await world.db
 		.updateTable("preview_sessions")
 		.set({ revoked_at: new Date().toISOString() })
 		.execute();
@@ -1010,11 +956,11 @@ test.skipIf(skip)("an unknown or revoked preview session is 401", async () => {
 	expect(response.headers["x-portikus-upstream"]).toBeUndefined();
 });
 
-test.skipIf(skip)("a preview session dies with its main session", async () => {
+dbTest("a preview session dies with its main session", async () => {
 	const token = await openPreview(5173);
 	expect((await authorize(token, previewHostFor(5173))).statusCode).toBe(200);
 
-	await app.inject({
+	await world.app.inject({
 		method: "POST",
 		url: "/auth/logout",
 		headers: csrfHeaders(alice, PUBLIC_URL),
@@ -1026,13 +972,13 @@ test.skipIf(skip)("a preview session dies with its main session", async () => {
 	expect(response.statusCode).toBe(401);
 });
 
-test.skipIf(skip)(
+dbTest(
 	"an account that must change its password gets no preview (SPEC.md section 5.3)",
 	async () => {
 		const token = await openPreview(5173);
 		expect((await authorize(token, previewHostFor(5173))).statusCode).toBe(200);
 
-		await testDb.db
+		await world.db
 			.updateTable("users")
 			.set({ must_change_password: true })
 			.where("oidc_subject", "=", "alice")
@@ -1043,13 +989,13 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"an account that has not accepted the current statement gets no preview (SPEC.md section 5.1)",
 	async () => {
 		const token = await openPreview(5173);
 		expect((await authorize(token, previewHostFor(5173))).statusCode).toBe(200);
 
-		await testDb.db
+		await world.db
 			.updateTable("users")
 			.set({ acceptable_use_version: null })
 			.where("oidc_subject", "=", "alice")
@@ -1060,7 +1006,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("a preview cookie is worthless on another host", async () => {
+dbTest("a preview cookie is worthless on another host", async () => {
 	const token = await openPreview(5173);
 	// Another port of the same workspace, and another workspace's label.
 	expect((await authorize(token, previewHostFor(3000))).statusCode).toBe(403);
@@ -1069,51 +1015,48 @@ test.skipIf(skip)("a preview cookie is worthless on another host", async () => {
 	expect((await authorize(token, `${label}-5173.evil.example`)).statusCode).toBe(403);
 });
 
-test.skipIf(skip)(
-	"a 403 refusal is audited as preview.denied, once a minute",
-	async () => {
-		const token = await openPreview(5173);
-		for (let i = 0; i < 3; i++) {
-			expect((await authorize(token, previewHostFor(3000))).statusCode).toBe(403);
-		}
-		// A refusal for a second reason gets its own row.
-		const bridged = await authorize(token, previewHostFor(5173), {
-			extra: { "x-forwarded-uri": "/__portikus/ports/nope/" },
-		});
-		expect(bridged.statusCode).toBe(403);
-		// 401 answers are the ordinary "sign in first" and are not audited.
-		expect((await authorize(null, previewHostFor(5173))).statusCode).toBe(401);
+dbTest("a 403 refusal is audited as preview.denied, once a minute", async () => {
+	const token = await openPreview(5173);
+	for (let i = 0; i < 3; i++) {
+		expect((await authorize(token, previewHostFor(3000))).statusCode).toBe(403);
+	}
+	// A refusal for a second reason gets its own row.
+	const bridged = await authorize(token, previewHostFor(5173), {
+		extra: { "x-forwarded-uri": "/__portikus/ports/nope/" },
+	});
+	expect(bridged.statusCode).toBe(403);
+	// 401 answers are the ordinary "sign in first" and are not audited.
+	expect((await authorize(null, previewHostFor(5173))).statusCode).toBe(401);
 
-		const rows = await testDb.db
-			.selectFrom("audit_events")
-			.selectAll()
-			.where("action", "=", "preview.denied")
-			.orderBy("id")
-			.execute();
-		expect(rows.map((row) => row.metadata)).toEqual([
-			{ reason: "host_mismatch", workspaceId, count: 3 },
-			{ reason: "invalid_bridge_path", workspaceId, count: 1 },
-		]);
-		expect(rows.every((row) => row.target === workspaceId)).toBe(true);
-		expect(rows.every((row) => row.result === "denied")).toBe(true);
-		// No cookie, ticket, host or path reaches the audit row (STACK.md §15).
-		const serialized = JSON.stringify(rows.map((row) => row.metadata));
-		expect(serialized).not.toContain(token);
-		expect(serialized).not.toContain(SUFFIX);
-	},
-);
+	const rows = await world.db
+		.selectFrom("audit_events")
+		.selectAll()
+		.where("action", "=", "preview.denied")
+		.orderBy("id")
+		.execute();
+	expect(rows.map((row) => row.metadata)).toEqual([
+		{ reason: "host_mismatch", workspaceId, count: 3 },
+		{ reason: "invalid_bridge_path", workspaceId, count: 1 },
+	]);
+	expect(rows.every((row) => row.target === workspaceId)).toBe(true);
+	expect(rows.every((row) => row.result === "denied")).toBe(true);
+	// No cookie, ticket, host or path reaches the audit row (STACK.md §15).
+	const serialized = JSON.stringify(rows.map((row) => row.metadata));
+	expect(serialized).not.toContain(token);
+	expect(serialized).not.toContain(SUFFIX);
+});
 
-test.skipIf(skip)("a workspace that changed hands stops authorizing", async () => {
+dbTest("a workspace that changed hands stops authorizing", async () => {
 	const token = await openPreview(5173);
 	const bobId = (
-		await testDb.db
+		await world.db
 			.selectFrom("users")
 			.select("id")
 			.where("display_name", "!=", "")
 			.orderBy("created_at")
 			.execute()
 	).at(-1)?.id;
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({ owner_user_id: bobId ?? "", updated_at: new Date().toISOString() })
 		.where("id", "=", workspaceId)
@@ -1121,9 +1064,9 @@ test.skipIf(skip)("a workspace that changed hands stops authorizing", async () =
 	expect((await authorize(token, previewHostFor(5173))).statusCode).toBe(403);
 });
 
-test.skipIf(skip)("a stopped workspace explains itself", async () => {
+dbTest("a stopped workspace explains itself", async () => {
 	const token = await openPreview(5173);
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({ state: "stopped", updated_at: new Date().toISOString() })
 		.where("id", "=", workspaceId)
@@ -1134,17 +1077,17 @@ test.skipIf(skip)("a stopped workspace explains itself", async () => {
 	expect(response.body).toContain("not running");
 });
 
-test.skipIf(skip)(
+dbTest(
 	"a stopped workspace explains itself after its sessions are revoked",
 	async () => {
 		// Stopping revokes the preview sessions too; the more specific cause wins.
 		const token = await openPreview(5173);
-		await testDb.db
+		await world.db
 			.updateTable("workspaces")
 			.set({ state: "stopped", updated_at: new Date().toISOString() })
 			.where("id", "=", workspaceId)
 			.execute();
-		await testDb.db
+		await world.db
 			.updateTable("preview_sessions")
 			.set({ revoked_at: new Date().toISOString() })
 			.execute();
@@ -1157,7 +1100,7 @@ test.skipIf(skip)(
 		expect((await authorize(token, previewHostFor(3000))).statusCode).toBe(401);
 
 		// A student who signed out is told to sign in, not about the workspace.
-		await app.inject({
+		await world.app.inject({
 			method: "POST",
 			url: "/auth/logout",
 			headers: csrfHeaders(alice, PUBLIC_URL),
@@ -1166,7 +1109,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("a port with nothing listening explains itself", async () => {
+dbTest("a port with nothing listening explains itself", async () => {
 	const token = await openPreview(5173);
 	await seedListening([]);
 	await until(async () => {
@@ -1182,23 +1125,20 @@ test.skipIf(skip)("a port with nothing listening explains itself", async () => {
 
 const SCHEME = "x-portikus-upstream-scheme";
 
-test.skipIf(skip)(
-	"a port speaking HTTPS is authorized with the https scheme",
-	async () => {
-		const token = await openPreview(5173);
-		await seedListening([{ port: 5173, protocolHint: "https" }]);
-		await until(
-			async () =>
-				(await authorize(token, previewHostFor(5173))).headers[SCHEME] === "https",
-		);
-		const response = await authorize(token, previewHostFor(5173));
-		expect(response.statusCode).toBe(200);
-		expect(response.headers["x-portikus-upstream"]).toBe("127.0.0.1:5173");
-		expect(response.body).toBe("");
-	},
-);
+dbTest("a port speaking HTTPS is authorized with the https scheme", async () => {
+	const token = await openPreview(5173);
+	await seedListening([{ port: 5173, protocolHint: "https" }]);
+	await until(
+		async () =>
+			(await authorize(token, previewHostFor(5173))).headers[SCHEME] === "https",
+	);
+	const response = await authorize(token, previewHostFor(5173));
+	expect(response.statusCode).toBe(200);
+	expect(response.headers["x-portikus-upstream"]).toBe("127.0.0.1:5173");
+	expect(response.body).toBe("");
+});
 
-test.skipIf(skip)("a plain HTTP port is authorized with the http scheme", async () => {
+dbTest("a plain HTTP port is authorized with the http scheme", async () => {
 	const token = await openPreview(5173);
 	await seedListening([{ port: 5173, protocolHint: "http" }]);
 	await until(
@@ -1208,7 +1148,7 @@ test.skipIf(skip)("a plain HTTP port is authorized with the http scheme", async 
 	expect(response.headers[SCHEME]).toBe("http");
 });
 
-test.skipIf(skip)("an unknown protocol hint previews over http", async () => {
+dbTest("an unknown protocol hint previews over http", async () => {
 	const token = await openPreview(5173);
 	await seedListening([{ port: 5173, protocolHint: "unknown" }]);
 	await until(
@@ -1217,7 +1157,7 @@ test.skipIf(skip)("an unknown protocol hint previews over http", async () => {
 	expect((await authorize(token, previewHostFor(5173))).headers[SCHEME]).toBe("http");
 });
 
-test.skipIf(skip)("the scheme follows the listener as it changes", async () => {
+dbTest("the scheme follows the listener as it changes", async () => {
 	const token = await openPreview(5173);
 	await seedListening([{ port: 5173, protocolHint: "https" }]);
 	await until(
@@ -1231,7 +1171,7 @@ test.skipIf(skip)("the scheme follows the listener as it changes", async () => {
 	);
 });
 
-test.skipIf(skip)("a client-sent scheme header is never trusted", async () => {
+dbTest("a client-sent scheme header is never trusted", async () => {
 	const token = await openPreview(5173);
 	await seedListening([{ port: 5173, protocolHint: "http" }]);
 	await until(
@@ -1244,49 +1184,43 @@ test.skipIf(skip)("a client-sent scheme header is never trusted", async () => {
 	expect(forged.headers["x-portikus-upstream"]).toBe("127.0.0.1:5173");
 });
 
-test.skipIf(skip)(
-	"a bridge to a port speaking HTTPS names the https scheme",
-	async () => {
-		await seedListening([
-			{ port: 5173 },
-			{ port: 3000, protocolHint: "https", previewReachability: "unknown" },
-		]);
-		await listeningPorts(2);
-		const token = await openPreview(5173);
-		const response = await authorize(token, previewHostFor(5173), {
-			extra: { "x-forwarded-uri": "/__portikus/ports/3000/api" },
-		});
-		expect(response.statusCode).toBe(200);
-		expect(response.headers["x-portikus-upstream"]).toBe("127.0.0.1:3000");
-		expect(response.headers[SCHEME]).toBe("https");
-		expect(agent.forwards.get(workspaceId)).toContain(3000);
-	},
-);
+dbTest("a bridge to a port speaking HTTPS names the https scheme", async () => {
+	await seedListening([
+		{ port: 5173 },
+		{ port: 3000, protocolHint: "https", previewReachability: "unknown" },
+	]);
+	await listeningPorts(2);
+	const token = await openPreview(5173);
+	const response = await authorize(token, previewHostFor(5173), {
+		extra: { "x-forwarded-uri": "/__portikus/ports/3000/api" },
+	});
+	expect(response.statusCode).toBe(200);
+	expect(response.headers["x-portikus-upstream"]).toBe("127.0.0.1:3000");
+	expect(response.headers[SCHEME]).toBe("https");
+	expect(world.agent.forwards.get(workspaceId)).toContain(3000);
+});
 
-test.skipIf(skip)(
-	"an HTTPS port is never authorized for the wrong caller",
-	async () => {
-		const token = await openPreview(5173);
-		await seedListening([{ port: 5173, protocolHint: "https" }]);
-		await until(
-			async () =>
-				(await authorize(token, previewHostFor(5173))).headers[SCHEME] === "https",
-		);
-		// No cookie, a forged cookie, another port's host, and a remote caller.
-		for (const response of [
-			await authorize(null, previewHostFor(5173)),
-			await authorize("nonsense", previewHostFor(5173)),
-			await authorize(token, previewHostFor(3000)),
-			await authorize(token, previewHostFor(5173), { remoteAddress: "10.1.2.3" }),
-		]) {
-			expect(response.statusCode).toBeGreaterThanOrEqual(400);
-			expect(response.headers["x-portikus-upstream"]).toBeUndefined();
-			expect(response.headers[SCHEME]).toBeUndefined();
-		}
-	},
-);
+dbTest("an HTTPS port is never authorized for the wrong caller", async () => {
+	const token = await openPreview(5173);
+	await seedListening([{ port: 5173, protocolHint: "https" }]);
+	await until(
+		async () =>
+			(await authorize(token, previewHostFor(5173))).headers[SCHEME] === "https",
+	);
+	// No cookie, a forged cookie, another port's host, and a remote caller.
+	for (const response of [
+		await authorize(null, previewHostFor(5173)),
+		await authorize("nonsense", previewHostFor(5173)),
+		await authorize(token, previewHostFor(3000)),
+		await authorize(token, previewHostFor(5173), { remoteAddress: "10.1.2.3" }),
+	]) {
+		expect(response.statusCode).toBeGreaterThanOrEqual(400);
+		expect(response.headers["x-portikus-upstream"]).toBeUndefined();
+		expect(response.headers[SCHEME]).toBeUndefined();
+	}
+});
 
-test.skipIf(skip)("only loopback may ask for an authorization", async () => {
+dbTest("only loopback may ask for an authorization", async () => {
 	const token = await openPreview(5173);
 	const response = await authorize(token, previewHostFor(5173), {
 		remoteAddress: "10.1.2.3",
@@ -1295,16 +1229,16 @@ test.skipIf(skip)("only loopback may ask for an authorization", async () => {
 	expect(response.headers["x-portikus-upstream"]).toBeUndefined();
 });
 
-test.skipIf(skip)("a preview session of one user never serves another", async () => {
+dbTest("a preview session of one user never serves another", async () => {
 	// Bob gets his own running workspace and preview.
 	const bobWorkspace = (
-		await app.inject({
+		await world.app.inject({
 			method: "POST",
 			url: "/workspaces",
 			headers: csrfHeaders(bob, PUBLIC_URL),
 		})
 	).json().id;
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({
 			state: "running",
@@ -1317,7 +1251,7 @@ test.skipIf(skip)("a preview session of one user never serves another", async ()
 
 	const aliceToken = await openPreview(5173);
 	const bobLabel = (
-		await testDb.db
+		await world.db
 			.selectFrom("workspaces")
 			.select("label")
 			.where("id", "=", bobWorkspace)
@@ -1338,7 +1272,7 @@ async function startApp(
 	delayMs = 0,
 	https = false,
 ): Promise<number> {
-	const created = await fetch(`http://127.0.0.1:${agent.port}/__test/app`, {
+	const created = await fetch(`http://127.0.0.1:${world.agent.port}/__test/app`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({
@@ -1352,7 +1286,7 @@ async function startApp(
 	expect(created.status).toBe(201);
 	const { port } = (await created.json()) as { port: number };
 	await until(async () => {
-		const seen = await app.inject({
+		const seen = await world.app.inject({
 			method: "GET",
 			url: `/workspaces/${workspaceId}/listening`,
 			headers: { cookie: alice.cookieHeader() },
@@ -1369,7 +1303,7 @@ async function embeddable(
 	id: string = workspaceId,
 	jar: CookieJar = alice,
 ) {
-	return app.inject({
+	return world.app.inject({
 		method: "GET",
 		url: `/workspaces/${id}/preview/embeddable?port=${port}`,
 		headers: { cookie: jar.cookieHeader() },
@@ -1378,15 +1312,15 @@ async function embeddable(
 
 // ── The TLS probe runs only when a preview asks ──
 
-test.skipIf(skip)("discovering a port does not probe it", async () => {
+dbTest("discovering a port does not probe it", async () => {
 	const port = await startApp(undefined, 0, true);
-	const listed = await app.inject({
+	const listed = await world.app.inject({
 		method: "GET",
 		url: `/workspaces/${workspaceId}/listening`,
 		headers: { cookie: alice.cookieHeader() },
 	});
 	expect(listed.statusCode).toBe(200);
-	expect(agent.probes.get(workspaceId)).toBeUndefined();
+	expect(world.agent.probes.get(workspaceId)).toBeUndefined();
 	expect(
 		(listed.json().services as { port: number; protocolHint: string }[]).find(
 			(one) => one.port === port,
@@ -1394,47 +1328,47 @@ test.skipIf(skip)("discovering a port does not probe it", async () => {
 	).toBe("unknown");
 });
 
-test.skipIf(skip)(
+dbTest(
 	"the gateway's first request probes the port once and later ones reuse it",
 	async () => {
 		const port = await startApp(undefined, 0, true);
 		const token = await openPreview(port);
-		expect(agent.probes.get(workspaceId)).toBeUndefined();
+		expect(world.agent.probes.get(workspaceId)).toBeUndefined();
 		const first = await authorize(token, previewHostFor(port));
 		expect(first.statusCode).toBe(200);
 		expect(first.headers[SCHEME]).toBe("https");
 		const second = await authorize(token, previewHostFor(port));
 		expect(second.headers[SCHEME]).toBe("https");
-		expect(agent.probes.get(workspaceId)).toEqual([port]);
+		expect(world.agent.probes.get(workspaceId)).toEqual([port]);
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"the Preview tab's first look probes the port and reaches it over TLS",
 	async () => {
 		const port = await startApp(undefined, 0, true);
 		const response = await embeddable(port);
 		expect(response.json()).toEqual({ embeddable: true });
 		await embeddable(port);
-		expect(agent.probes.get(workspaceId)).toEqual([port]);
+		expect(world.agent.probes.get(workspaceId)).toEqual([port]);
 	},
 );
 
-test.skipIf(skip)("an ordinary application is reported as embeddable", async () => {
+dbTest("an ordinary application is reported as embeddable", async () => {
 	const port = await startApp();
 	const response = await embeddable(port);
 	expect(response.statusCode).toBe(200);
 	expect(response.json()).toEqual({ embeddable: true });
 });
 
-test.skipIf(skip)("an HTTPS application is probed over HTTPS", async () => {
+dbTest("an HTTPS application is probed over HTTPS", async () => {
 	const port = await startApp("DENY", 0, true);
 	const response = await embeddable(port);
 	expect(response.statusCode).toBe(200);
 	expect(response.json()).toEqual({ embeddable: false, reason: "x-frame-options" });
 });
 
-test.skipIf(skip)(
+dbTest(
 	"an application that refuses framing is reported as not embeddable",
 	async () => {
 		const port = await startApp("DENY");
@@ -1447,18 +1381,15 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
-	"the probe never returns anything the application served",
-	async () => {
-		const port = await startApp();
-		const response = await embeddable(port);
-		// The test app's page says "Framing"; only the verdict comes back.
-		expect(response.body).not.toContain("Framing");
-		expect(Object.keys(response.json())).toEqual(["embeddable"]);
-	},
-);
+dbTest("the probe never returns anything the application served", async () => {
+	const port = await startApp();
+	const response = await embeddable(port);
+	// The test app's page says "Framing"; only the verdict comes back.
+	expect(response.body).not.toContain("Framing");
+	expect(Object.keys(response.json())).toEqual(["embeddable"]);
+});
 
-test.skipIf(skip)(
+dbTest(
 	"a port the registry does not vouch for is unreachable, not probed",
 	async () => {
 		// 5174 is not in the registry at all, so no upstream can be named.
@@ -1468,12 +1399,12 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("an application that does not answer is unreachable", async () => {
+dbTest("an application that does not answer is unreachable", async () => {
 	// A port this test bound and closed, so nothing else on the machine answers it.
 	const port = await closedPort();
 	await seedListening([{ port }]);
 	await until(async () => {
-		const seen = await app.inject({
+		const seen = await world.app.inject({
 			method: "GET",
 			url: `/workspaces/${workspaceId}/listening`,
 			headers: { cookie: alice.cookieHeader() },
@@ -1485,18 +1416,18 @@ test.skipIf(skip)("an application that does not answer is unreachable", async ()
 	expect(response.json()).toEqual({ embeddable: false, reason: "unreachable" });
 });
 
-test.skipIf(skip)("the probe refuses a port policy does not allow", async () => {
+dbTest("the probe refuses a port policy does not allow", async () => {
 	const response = await embeddable(22);
 	expect(response.statusCode).toBe(403);
 });
 
-test.skipIf(skip)("one student cannot probe another's workspace", async () => {
+dbTest("one student cannot probe another's workspace", async () => {
 	const bobs = await bobsWorkspace();
 	const response = await embeddable(5173, bobs.id);
 	expect(response.statusCode).toBe(404);
 });
 
-test.skipIf(skip)(
+dbTest(
 	"grants and probes share one per-minute budget",
 	async () => {
 		// The probe does real work on the student's behalf — it holds an
@@ -1519,28 +1450,28 @@ test.skipIf(skip)(
 	20_000,
 );
 
-test.skipIf(skip)(
+dbTest(
 	"two probes of the same port at once ask the application once",
 	async () => {
 		const port = await startApp(undefined, 300);
-		agent.appHits.set(port, 0);
+		world.agent.appHits.set(port, 0);
 		const [first, second] = await Promise.all([embeddable(port), embeddable(port)]);
 		expect(first.statusCode).toBe(200);
 		expect(second.statusCode).toBe(200);
 		expect(first.json()).toEqual({ embeddable: true });
 		expect(second.json()).toEqual(first.json());
-		expect(agent.appHits.get(port)).toBe(1);
+		expect(world.agent.appHits.get(port)).toBe(1);
 	},
 	20_000,
 );
 
-test.skipIf(skip)(
+dbTest(
 	"two probes of different ports at once are answered one at a time",
 	async () => {
 		const open = await startApp(undefined, 300);
 		const refusing = await startApp("DENY", 300);
-		agent.appHits.set(open, 0);
-		agent.appHits.set(refusing, 0);
+		world.agent.appHits.set(open, 0);
+		world.agent.appHits.set(refusing, 0);
 		const [first, second] = await Promise.all([embeddable(open), embeddable(refusing)]);
 		// Each port gets its own answer; neither reuses the other's.
 		expect(first.json()).toEqual({ embeddable: true });
@@ -1548,21 +1479,21 @@ test.skipIf(skip)(
 			embeddable: false,
 			reason: "x-frame-options",
 		});
-		expect(agent.appHits.get(open)).toBe(1);
-		expect(agent.appHits.get(refusing)).toBe(1);
+		expect(world.agent.appHits.get(open)).toBe(1);
+		expect(world.agent.appHits.get(refusing)).toBe(1);
 	},
 	20_000,
 );
 
-test.skipIf(skip)("the probe needs a session", async () => {
-	const response = await app.inject({
+dbTest("the probe needs a session", async () => {
+	const response = await world.app.inject({
 		method: "GET",
 		url: `/workspaces/${workspaceId}/preview/embeddable?port=5173`,
 	});
 	expect(response.statusCode).toBe(401);
 });
 
-test.skipIf(skip)(
+dbTest(
 	"a student holds at most fifty live preview sessions",
 	async () => {
 		// Nothing else bounds how many previews one main session can open, so
@@ -1570,7 +1501,7 @@ test.skipIf(skip)(
 		// The sessions are made through the store so the grant rate limit,
 		// which is a separate guard, does not decide this test.
 		const first = await openPreview(5173);
-		const row = await testDb.db
+		const row = await world.db
 			.selectFrom("preview_sessions")
 			.select(["user_id", "session_id"])
 			.executeTakeFirstOrThrow();
@@ -1578,7 +1509,7 @@ test.skipIf(skip)(
 		const tokens = [first];
 		for (let opened = 0; opened < 51; opened += 1) {
 			tokens.push(
-				await createPreviewSession(testDb.db, {
+				await createPreviewSession(world.db, {
 					userId: row.user_id,
 					sessionId: row.session_id,
 					workspaceId,
@@ -1588,7 +1519,7 @@ test.skipIf(skip)(
 			);
 		}
 
-		const live = await testDb.db
+		const live = await world.db
 			.selectFrom("preview_sessions")
 			.select("id")
 			.where("revoked_at", "is", null)
@@ -1608,41 +1539,38 @@ test.skipIf(skip)(
 
 // ── Reset (BROWSER-HANDLING.md §16.4) ──
 
-test.skipIf(skip)(
-	"reset expires the application's own cookies as well as ours",
-	async () => {
-		const token = await openPreview(5173);
-		const response = await app.inject({
-			method: "GET",
-			url: "/__portikus/reset",
-			headers: {
-				"x-forwarded-host": previewHostFor(5173),
-				cookie: `${COOKIE}=${token}; session=abc; cart=42`,
-			},
-		});
-		expect(response.statusCode).toBe(200);
-		// Clear-Site-Data cannot clear cookies without signing the student out
-		// of Portikus, so each name that arrived is sent back expired.
-		expect(response.headers["clear-site-data"]).toBe('"storage"');
-		const names = (response.cookies as { name: string; value: string }[]).map(
-			(one) => one.name,
-		);
-		expect(names).toContain("session");
-		expect(names).toContain("cart");
-		expect(names).toContain(COOKIE);
-		for (const cookie of response.cookies as { value: string }[]) {
-			expect(cookie.value).toBe("");
-		}
-		const raw = response.headers["set-cookie"] as string[];
-		expect(raw.some((one) => one.startsWith("session=; Path=/; Max-Age=0"))).toBe(true);
-	},
-);
+dbTest("reset expires the application's own cookies as well as ours", async () => {
+	const token = await openPreview(5173);
+	const response = await world.app.inject({
+		method: "GET",
+		url: "/__portikus/reset",
+		headers: {
+			"x-forwarded-host": previewHostFor(5173),
+			cookie: `${COOKIE}=${token}; session=abc; cart=42`,
+		},
+	});
+	expect(response.statusCode).toBe(200);
+	// Clear-Site-Data cannot clear cookies without signing the student out
+	// of Portikus, so each name that arrived is sent back expired.
+	expect(response.headers["clear-site-data"]).toBe('"storage"');
+	const names = (response.cookies as { name: string; value: string }[]).map(
+		(one) => one.name,
+	);
+	expect(names).toContain("session");
+	expect(names).toContain("cart");
+	expect(names).toContain(COOKIE);
+	for (const cookie of response.cookies as { value: string }[]) {
+		expect(cookie.value).toBe("");
+	}
+	const raw = response.headers["set-cookie"] as string[];
+	expect(raw.some((one) => one.startsWith("session=; Path=/; Max-Age=0"))).toBe(true);
+});
 
-test.skipIf(skip)(
+dbTest(
 	"a reset from another site expires the application's partitioned cookies",
 	async () => {
 		const expiries = async (site: string) => {
-			const response = await app.inject({
+			const response = await world.app.inject({
 				method: "GET",
 				url: "/__portikus/reset",
 				headers: {
@@ -1670,9 +1598,9 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("resetting a workspace's previews revokes its sessions", async () => {
+dbTest("resetting a workspace's previews revokes its sessions", async () => {
 	const token = await openPreview(5173);
-	const response = await app.inject({
+	const response = await world.app.inject({
 		method: "POST",
 		url: `/workspaces/${workspaceId}/preview/reset`,
 		headers: csrfHeaders(alice, PUBLIC_URL),
@@ -1681,14 +1609,14 @@ test.skipIf(skip)("resetting a workspace's previews revokes its sessions", async
 	expect((await authorize(token, previewHostFor(5173))).statusCode).toBe(401);
 });
 
-test.skipIf(skip)("reset closes the workspace's loopback forwards", async () => {
+dbTest("reset closes the workspace's loopback forwards", async () => {
 	await seedListening([{ port: 3000, previewReachability: "unknown" }]);
-	await until(() => agent.listening.get(workspaceId)?.length === 1);
+	await until(() => world.agent.listening.get(workspaceId)?.length === 1);
 	expect((await grant(alice, workspaceId, 3000)).statusCode).toBe(201);
-	expect([...(agent.forwards.get(workspaceId) ?? [])]).toEqual([3000]);
+	expect([...(world.agent.forwards.get(workspaceId) ?? [])]).toEqual([3000]);
 
 	await until(async () => {
-		const seen = await app.inject({
+		const seen = await world.app.inject({
 			method: "GET",
 			url: `/workspaces/${workspaceId}/listening`,
 			headers: { cookie: alice.cookieHeader() },
@@ -1696,17 +1624,17 @@ test.skipIf(skip)("reset closes the workspace's loopback forwards", async () => 
 		return seen.json().services[0]?.previewReachability === "forwarded";
 	});
 
-	await app.inject({
+	await world.app.inject({
 		method: "POST",
 		url: `/workspaces/${workspaceId}/preview/reset`,
 		headers: csrfHeaders(alice, PUBLIC_URL),
 	});
-	expect([...(agent.forwards.get(workspaceId) ?? [])]).toEqual([]);
+	expect([...(world.agent.forwards.get(workspaceId) ?? [])]).toEqual([]);
 });
 
-test.skipIf(skip)("the reset page clears the cookie and stored data", async () => {
+dbTest("the reset page clears the cookie and stored data", async () => {
 	const token = await openPreview(5173);
-	const response = await app.inject({
+	const response = await world.app.inject({
 		method: "GET",
 		url: "/__portikus/reset",
 		headers: {
@@ -1720,78 +1648,69 @@ test.skipIf(skip)("the reset page clears the cookie and stored data", async () =
 	expect((await authorize(token, previewHostFor(5173))).statusCode).toBe(401);
 });
 
-test.skipIf(skip)(
-	"a reset from another site clears the partitioned cookie",
-	async () => {
-		const response = await app.inject({
-			method: "GET",
-			url: "/__portikus/reset",
-			headers: {
-				"x-forwarded-host": previewHostFor(5173),
-				"sec-fetch-site": "cross-site",
-			},
-		});
-		const header = String(response.headers["set-cookie"]);
-		expect(header).toContain(`${COOKIE}=`);
-		expect(header).toContain("SameSite=None");
-		expect(header).toContain("Partitioned");
+dbTest("a reset from another site clears the partitioned cookie", async () => {
+	const response = await world.app.inject({
+		method: "GET",
+		url: "/__portikus/reset",
+		headers: {
+			"x-forwarded-host": previewHostFor(5173),
+			"sec-fetch-site": "cross-site",
+		},
+	});
+	const header = String(response.headers["set-cookie"]);
+	expect(header).toContain(`${COOKIE}=`);
+	expect(header).toContain("SameSite=None");
+	expect(header).toContain("Partitioned");
 
-		const sameSite = await app.inject({
-			method: "GET",
-			url: "/__portikus/reset",
-			headers: {
-				"x-forwarded-host": previewHostFor(5173),
-				"sec-fetch-site": "same-site",
-			},
-		});
-		expect(String(sameSite.headers["set-cookie"])).toContain("SameSite=Strict");
-		expect(String(sameSite.headers["set-cookie"])).not.toContain("Partitioned");
-	},
-);
+	const sameSite = await world.app.inject({
+		method: "GET",
+		url: "/__portikus/reset",
+		headers: {
+			"x-forwarded-host": previewHostFor(5173),
+			"sec-fetch-site": "same-site",
+		},
+	});
+	expect(String(sameSite.headers["set-cookie"])).toContain("SameSite=Strict");
+	expect(String(sameSite.headers["set-cookie"])).not.toContain("Partitioned");
+});
 
-test.skipIf(skip)(
-	"the reset page clears browser data even with no preview cookie",
-	async () => {
-		// An unauthenticated caller gets the same answer, so the most it can do
-		// is clear its own browser's data for this origin
-		// (BROWSER-HANDLING.md §16.4).
-		const response = await app.inject({
-			method: "GET",
-			url: "/__portikus/reset",
-			headers: { "x-forwarded-host": previewHostFor(5173) },
-		});
-		expect(response.statusCode).toBe(200);
-		expect(response.headers["clear-site-data"]).toBe('"storage"');
-		expect(String(response.headers["set-cookie"])).toContain(`${COOKIE}=`);
-		expect(response.headers["cache-control"]).toBe("no-store");
-		expect(response.headers["referrer-policy"]).toBe("no-referrer");
-	},
-);
+dbTest("the reset page clears browser data even with no preview cookie", async () => {
+	// An unauthenticated caller gets the same answer, so the most it can do
+	// is clear its own browser's data for this origin
+	// (BROWSER-HANDLING.md §16.4).
+	const response = await world.app.inject({
+		method: "GET",
+		url: "/__portikus/reset",
+		headers: { "x-forwarded-host": previewHostFor(5173) },
+	});
+	expect(response.statusCode).toBe(200);
+	expect(response.headers["clear-site-data"]).toBe('"storage"');
+	expect(String(response.headers["set-cookie"])).toContain(`${COOKIE}=`);
+	expect(response.headers["cache-control"]).toBe("no-store");
+	expect(response.headers["referrer-policy"]).toBe("no-referrer");
+});
 
-test.skipIf(skip)(
-	"a reset with no cookie leaves another browser's session alone",
-	async () => {
-		const token = await openPreview(5173);
-		await app.inject({
-			method: "GET",
-			url: "/__portikus/reset",
-			headers: { "x-forwarded-host": previewHostFor(5173) },
-		});
-		expect((await authorize(token, previewHostFor(5173))).statusCode).toBe(200);
-	},
-);
+dbTest("a reset with no cookie leaves another browser's session alone", async () => {
+	const token = await openPreview(5173);
+	await world.app.inject({
+		method: "GET",
+		url: "/__portikus/reset",
+		headers: { "x-forwarded-host": previewHostFor(5173) },
+	});
+	expect((await authorize(token, previewHostFor(5173))).statusCode).toBe(200);
+});
 
 // ── Lifecycle (BROWSER-HANDLING.md §9.2) ──
 
-test.skipIf(skip)("a workspace leaving running revokes its previews", async () => {
+dbTest("a workspace leaving running revokes its previews", async () => {
 	const token = await openPreview(5173);
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({ state: "stopped", updated_at: new Date().toISOString() })
 		.where("id", "=", workspaceId)
 		.execute();
 	await until(async () => {
-		const rows = await testDb.db
+		const rows = await world.db
 			.selectFrom("preview_sessions")
 			.select("revoked_at")
 			.execute();
@@ -1807,7 +1726,7 @@ test.skipIf(skip)("a workspace leaving running revokes its previews", async () =
 	);
 
 	// Starting the workspace again does not bring the revoked session back.
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({ state: "running", updated_at: new Date().toISOString() })
 		.where("id", "=", workspaceId)
@@ -1815,9 +1734,9 @@ test.skipIf(skip)("a workspace leaving running revokes its previews", async () =
 	expect((await authorize(token, previewHostFor(5173))).statusCode).toBe(401);
 });
 
-test.skipIf(skip)("the grant is bound to the session that asked for it", async () => {
+dbTest("the grant is bound to the session that asked for it", async () => {
 	const created = await grant(alice, workspaceId, 5173);
-	const grants = await testDb.db
+	const grants = await world.db
 		.selectFrom("preview_grants")
 		.select(["session_id", "user_id", "preview_host", "port"])
 		.execute();
@@ -1829,68 +1748,65 @@ test.skipIf(skip)("the grant is bound to the session that asked for it", async (
 	expect(grants[0]?.session_id).not.toBe(ticketOf(created.json().bootstrapUrl));
 });
 
-test.skipIf(skip)(
-	"no request line carries a bootstrap ticket or a preview cookie",
-	async () => {
-		// A logger of its own, so only this app's lines are read.
-		const { logger, lines } = collectingLogger();
-		const logged = buildTestServer(
-			testDb.db,
-			mock.issuer,
-			{ AGENT_PORT: agent.port },
-			logger,
-		);
-		await logged.listen({ port: 0, host: "127.0.0.1" });
-		try {
-			const jar = new CookieJar();
-			await loginAs(logged, "alice", jar);
-			const created = await logged.inject({
-				method: "POST",
-				url: `/workspaces/${workspaceId}/preview-grants`,
-				headers: csrfHeaders(jar, PUBLIC_URL),
-				payload: { port: 5173, presentation: "embedded" },
-			});
-			const ticket = ticketOf(created.json().bootstrapUrl);
-			const done = await logged.inject({
-				method: "GET",
-				url: `/__portikus/bootstrap?t=${encodeURIComponent(ticket)}`,
-				headers: { "x-forwarded-host": previewHostFor(5173) },
-			});
-			const token = previewCookie(done);
-			await logged.inject({
-				method: "GET",
-				url: "/preview/authorize",
-				remoteAddress: "127.0.0.1",
-				headers: {
-					"x-forwarded-host": previewHostFor(5173),
-					cookie: `${COOKIE}=${token}`,
-				},
-			});
+dbTest("no request line carries a bootstrap ticket or a preview cookie", async () => {
+	// A logger of its own, so only this app's lines are read.
+	const { logger, lines } = collectingLogger();
+	const logged = buildTestServer(
+		world.db,
+		world.mock.issuer,
+		{ AGENT_PORT: world.agent.port },
+		logger,
+	);
+	await logged.listen({ port: 0, host: "127.0.0.1" });
+	try {
+		const jar = new CookieJar();
+		await loginAs(logged, "alice", jar);
+		const created = await logged.inject({
+			method: "POST",
+			url: `/workspaces/${workspaceId}/preview-grants`,
+			headers: csrfHeaders(jar, PUBLIC_URL),
+			payload: { port: 5173, presentation: "embedded" },
+		});
+		const ticket = ticketOf(created.json().bootstrapUrl);
+		const done = await logged.inject({
+			method: "GET",
+			url: `/__portikus/bootstrap?t=${encodeURIComponent(ticket)}`,
+			headers: { "x-forwarded-host": previewHostFor(5173) },
+		});
+		const token = previewCookie(done);
+		await logged.inject({
+			method: "GET",
+			url: "/preview/authorize",
+			remoteAddress: "127.0.0.1",
+			headers: {
+				"x-forwarded-host": previewHostFor(5173),
+				cookie: `${COOKIE}=${token}`,
+			},
+		});
 
-			const text = JSON.stringify(lines);
-			expect(text).not.toContain(ticket);
-			expect(text).not.toContain(token);
-			expect(text).not.toContain("?t=");
-		} finally {
-			await logged.close();
-		}
-	},
-);
+		const text = JSON.stringify(lines);
+		expect(text).not.toContain(ticket);
+		expect(text).not.toContain(token);
+		expect(text).not.toContain("?t=");
+	} finally {
+		await logged.close();
+	}
+});
 
-test.skipIf(skip)("only the hash of a ticket and a token is stored", async () => {
+dbTest("only the hash of a ticket and a token is stored", async () => {
 	const created = await grant(alice, workspaceId, 5173);
 	const ticket = ticketOf(created.json().bootstrapUrl);
 	const done = await bootstrap(previewHostFor(5173), ticket);
 	const token = previewCookie(done);
 
-	const storedTicket = await testDb.db
+	const storedTicket = await world.db
 		.selectFrom("preview_grants")
 		.select("ticket_hash")
 		.executeTakeFirstOrThrow();
 	expect(storedTicket.ticket_hash).toBe(hashSessionToken(ticket));
 	expect(storedTicket.ticket_hash).not.toBe(ticket);
 
-	const storedToken = await testDb.db
+	const storedToken = await world.db
 		.selectFrom("preview_sessions")
 		.select("token_hash")
 		.executeTakeFirstOrThrow();
@@ -1910,7 +1826,7 @@ async function bridge(token: string, uri: string) {
 /** Wait until the registry lists this many ports for the workspace. */
 async function listeningPorts(count: number): Promise<void> {
 	await until(async () => {
-		const seen = await app.inject({
+		const seen = await world.app.inject({
 			method: "GET",
 			url: `/workspaces/${workspaceId}/listening`,
 			headers: { cookie: alice.cookieHeader() },
@@ -1919,33 +1835,27 @@ async function listeningPorts(count: number): Promise<void> {
 	});
 }
 
-test.skipIf(skip)(
-	"the bridge authorizes another port of the same workspace",
-	async () => {
-		await seedListening([{ port: 5173 }, { port: 8000 }]);
-		await listeningPorts(2);
-		const token = await openPreview(5173);
+dbTest("the bridge authorizes another port of the same workspace", async () => {
+	await seedListening([{ port: 5173 }, { port: 8000 }]);
+	await listeningPorts(2);
+	const token = await openPreview(5173);
 
-		const response = await bridge(token, "/__portikus/ports/8000/api/users?q=1");
-		expect(response.statusCode).toBe(200);
-		expect(response.headers["x-portikus-upstream"]).toBe("127.0.0.1:8000");
-	},
-);
+	const response = await bridge(token, "/__portikus/ports/8000/api/users?q=1");
+	expect(response.statusCode).toBe(200);
+	expect(response.headers["x-portikus-upstream"]).toBe("127.0.0.1:8000");
+});
 
-test.skipIf(skip)(
-	"a request without the prefix still serves the session's own port",
-	async () => {
-		await seedListening([{ port: 5173 }, { port: 8000 }]);
-		await listeningPorts(2);
-		const token = await openPreview(5173);
+dbTest("a request without the prefix still serves the session's own port", async () => {
+	await seedListening([{ port: 5173 }, { port: 8000 }]);
+	await listeningPorts(2);
+	const token = await openPreview(5173);
 
-		const response = await bridge(token, "/api/users");
-		expect(response.statusCode).toBe(200);
-		expect(response.headers["x-portikus-upstream"]).toBe("127.0.0.1:5173");
-	},
-);
+	const response = await bridge(token, "/api/users");
+	expect(response.statusCode).toBe(200);
+	expect(response.headers["x-portikus-upstream"]).toBe("127.0.0.1:5173");
+});
 
-test.skipIf(skip)("the bridge refuses a denied port", async () => {
+dbTest("the bridge refuses a denied port", async () => {
 	await seedListening([{ port: 5173 }, { port: 22 }]);
 	await listeningPorts(2);
 	const token = await openPreview(5173);
@@ -1955,7 +1865,7 @@ test.skipIf(skip)("the bridge refuses a denied port", async () => {
 	expect(response.headers["x-portikus-upstream"]).toBeUndefined();
 });
 
-test.skipIf(skip)("the bridge explains a port with nothing listening", async () => {
+dbTest("the bridge explains a port with nothing listening", async () => {
 	const token = await openPreview(5173);
 	const response = await bridge(token, "/__portikus/ports/4000/api");
 	expect(response.statusCode).toBe(503);
@@ -1963,15 +1873,15 @@ test.skipIf(skip)("the bridge explains a port with nothing listening", async () 
 	expect(response.headers["x-portikus-upstream"]).toBeUndefined();
 });
 
-test.skipIf(skip)("the bridge never reaches another workspace's port", async () => {
+dbTest("the bridge never reaches another workspace's port", async () => {
 	const bobWorkspace = (
-		await app.inject({
+		await world.app.inject({
 			method: "POST",
 			url: "/workspaces",
 			headers: csrfHeaders(bob, PUBLIC_URL),
 		})
 	).json().id;
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({
 			state: "running",
@@ -1981,13 +1891,13 @@ test.skipIf(skip)("the bridge never reaches another workspace's port", async () 
 		})
 		.where("id", "=", bobWorkspace)
 		.execute();
-	await fetch(`http://127.0.0.1:${agent.port}/__test/listening`, {
+	await fetch(`http://127.0.0.1:${world.agent.port}/__test/listening`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ key: bobWorkspace, services: [{ port: 9000 }] }),
 	});
 	await until(async () => {
-		const seen = await app.inject({
+		const seen = await world.app.inject({
 			method: "GET",
 			url: `/workspaces/${bobWorkspace}/listening`,
 			headers: { cookie: bob.cookieHeader() },
@@ -2001,7 +1911,7 @@ test.skipIf(skip)("the bridge never reaches another workspace's port", async () 
 	expect(response.headers["x-portikus-upstream"]).toBeUndefined();
 });
 
-test.skipIf(skip)("a malformed bridge path is refused", async () => {
+dbTest("a malformed bridge path is refused", async () => {
 	await seedListening([{ port: 5173 }, { port: 8000 }]);
 	await listeningPorts(2);
 	const token = await openPreview(5173);
@@ -2023,7 +1933,7 @@ test.skipIf(skip)("a malformed bridge path is refused", async () => {
 	}
 });
 
-test.skipIf(skip)(
+dbTest(
 	"the bridge upstream still comes only from the workspace row (SPEC 24.7)",
 	async () => {
 		await seedListening([{ port: 5173 }, { port: 8000 }]);
@@ -2043,7 +1953,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("a loopback-only bridge port gets a forward", async () => {
+dbTest("a loopback-only bridge port gets a forward", async () => {
 	await seedListening([{ port: 5173 }, { port: 3000, previewReachability: "unknown" }]);
 	await listeningPorts(2);
 	const token = await openPreview(5173);
@@ -2051,10 +1961,10 @@ test.skipIf(skip)("a loopback-only bridge port gets a forward", async () => {
 	const response = await bridge(token, "/__portikus/ports/3000/api");
 	expect(response.statusCode).toBe(200);
 	expect(response.headers["x-portikus-upstream"]).toBe("127.0.0.1:3000");
-	expect([...(agent.forwards.get(workspaceId) ?? [])]).toEqual([3000]);
+	expect([...(world.agent.forwards.get(workspaceId) ?? [])]).toEqual([3000]);
 });
 
-test.skipIf(skip)("a workspace may not hold open forwards without end", async () => {
+dbTest("a workspace may not hold open forwards without end", async () => {
 	const ports = [3001, 3002, 3003, 3004, 3005, 3006, 3007, 3008, 3009];
 	await seedListening([
 		{ port: 5173 },
@@ -2066,7 +1976,7 @@ test.skipIf(skip)("a workspace may not hold open forwards without end", async ()
 	for (const port of ports.slice(0, 8)) {
 		expect((await bridge(token, `/__portikus/ports/${port}/api`)).statusCode).toBe(200);
 	}
-	expect([...(agent.forwards.get(workspaceId) ?? [])]).toHaveLength(8);
+	expect([...(world.agent.forwards.get(workspaceId) ?? [])]).toHaveLength(8);
 
 	// The ninth is refused, and the student is told rather than proxied.
 	const refused = await bridge(token, "/__portikus/ports/3009/api");
@@ -2077,57 +1987,51 @@ test.skipIf(skip)("a workspace may not hold open forwards without end", async ()
 	const denied = await grant(alice, workspaceId, 3009);
 	expect(denied.statusCode).toBe(409);
 	expect(denied.json().code).toBe("PREVIEW_FORWARD_FAILED");
-	expect([...(agent.forwards.get(workspaceId) ?? [])]).toHaveLength(8);
+	expect([...(world.agent.forwards.get(workspaceId) ?? [])]).toHaveLength(8);
 });
 
-test.skipIf(skip)("a bridge forward closes when the port stops listening", async () => {
+dbTest("a bridge forward closes when the port stops listening", async () => {
 	await seedListening([{ port: 5173 }, { port: 3000, previewReachability: "unknown" }]);
 	await listeningPorts(2);
 	const token = await openPreview(5173);
 	expect((await bridge(token, "/__portikus/ports/3000/api")).statusCode).toBe(200);
-	expect([...(agent.forwards.get(workspaceId) ?? [])]).toEqual([3000]);
+	expect([...(world.agent.forwards.get(workspaceId) ?? [])]).toEqual([3000]);
 
 	await seedListening([{ port: 5173 }]);
-	await until(() => (agent.forwards.get(workspaceId)?.size ?? 0) === 0);
+	await until(() => (world.agent.forwards.get(workspaceId)?.size ?? 0) === 0);
 });
 
-test.skipIf(skip)(
-	"a bridge forward stays open while another session is using it",
-	async () => {
-		await seedListening([
-			{ port: 5173 },
-			{ port: 3000, previewReachability: "unknown" },
-		]);
-		await listeningPorts(2);
-		const first = await openPreview(5173);
-		const second = await openPreview(5173);
-		expect((await bridge(first, "/__portikus/ports/3000/api")).statusCode).toBe(200);
-		expect((await bridge(second, "/__portikus/ports/3000/api")).statusCode).toBe(200);
-		expect([...(agent.forwards.get(workspaceId) ?? [])]).toEqual([3000]);
+dbTest("a bridge forward stays open while another session is using it", async () => {
+	await seedListening([{ port: 5173 }, { port: 3000, previewReachability: "unknown" }]);
+	await listeningPorts(2);
+	const first = await openPreview(5173);
+	const second = await openPreview(5173);
+	expect((await bridge(first, "/__portikus/ports/3000/api")).statusCode).toBe(200);
+	expect((await bridge(second, "/__portikus/ports/3000/api")).statusCode).toBe(200);
+	expect([...(world.agent.forwards.get(workspaceId) ?? [])]).toEqual([3000]);
 
-		// The first session ends; the second is still bridging that port.
-		const reset = await app.inject({
-			method: "GET",
-			url: "/__portikus/reset",
-			headers: {
-				"x-forwarded-host": previewHostFor(5173),
-				cookie: `${COOKIE}=${first}`,
-			},
-		});
-		expect(reset.statusCode).toBe(200);
-		expect([...(agent.forwards.get(workspaceId) ?? [])]).toEqual([3000]);
-		expect((await bridge(second, "/__portikus/ports/3000/api")).statusCode).toBe(200);
-	},
-);
+	// The first session ends; the second is still bridging that port.
+	const reset = await world.app.inject({
+		method: "GET",
+		url: "/__portikus/reset",
+		headers: {
+			"x-forwarded-host": previewHostFor(5173),
+			cookie: `${COOKIE}=${first}`,
+		},
+	});
+	expect(reset.statusCode).toBe(200);
+	expect([...(world.agent.forwards.get(workspaceId) ?? [])]).toEqual([3000]);
+	expect((await bridge(second, "/__portikus/ports/3000/api")).statusCode).toBe(200);
+});
 
-test.skipIf(skip)("a bridge forward closes when the preview session ends", async () => {
+dbTest("a bridge forward closes when the preview session ends", async () => {
 	await seedListening([{ port: 5173 }, { port: 3000, previewReachability: "unknown" }]);
 	await listeningPorts(2);
 	const token = await openPreview(5173);
 	expect((await bridge(token, "/__portikus/ports/3000/api")).statusCode).toBe(200);
-	expect([...(agent.forwards.get(workspaceId) ?? [])]).toEqual([3000]);
+	expect([...(world.agent.forwards.get(workspaceId) ?? [])]).toEqual([3000]);
 
-	const reset = await app.inject({
+	const reset = await world.app.inject({
 		method: "GET",
 		url: "/__portikus/reset",
 		headers: {
@@ -2136,7 +2040,7 @@ test.skipIf(skip)("a bridge forward closes when the preview session ends", async
 		},
 	});
 	expect(reset.statusCode).toBe(200);
-	expect([...(agent.forwards.get(workspaceId) ?? [])]).toEqual([]);
+	expect([...(world.agent.forwards.get(workspaceId) ?? [])]).toEqual([]);
 	expect((await bridge(token, "/__portikus/ports/3000/api")).statusCode).toBe(401);
 });
 
@@ -2146,7 +2050,7 @@ async function activityRow(): Promise<{
 	last_activity_at: Date | null;
 	idle_stop_at: Date | null;
 }> {
-	return testDb.db
+	return world.db
 		.selectFrom("workspaces")
 		.select(["last_activity_at", "idle_stop_at"])
 		.where("id", "=", workspaceId)
@@ -2154,7 +2058,7 @@ async function activityRow(): Promise<{
 }
 
 async function pendingIdleStop(): Promise<void> {
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({
 			last_activity_at: null,
@@ -2164,7 +2068,7 @@ async function pendingIdleStop(): Promise<void> {
 		.execute();
 }
 
-test.skipIf(skip)(
+dbTest(
 	"assets, fetches, sockets and script reloads in a preview are not activity",
 	async () => {
 		const token = await openPreview(5173);
@@ -2190,7 +2094,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("a refused page load is not activity", async () => {
+dbTest("a refused page load is not activity", async () => {
 	const token = await openPreview(5173);
 	await pendingIdleStop();
 	const response = await authorize(token, previewHostFor(3000), {
@@ -2200,7 +2104,7 @@ test.skipIf(skip)("a refused page load is not activity", async () => {
 	expect((await activityRow()).last_activity_at).toBeNull();
 });
 
-test.skipIf(skip)(
+dbTest(
 	"a user-started page load in a preview is activity, at most once a minute",
 	async () => {
 		const token = await openPreview(5173);
@@ -2224,22 +2128,19 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
-	"a user-started load in the Preview tab iframe is activity",
-	async () => {
-		const token = await openPreview(5173);
-		await pendingIdleStop();
-		const response = await authorize(token, previewHostFor(5173), {
-			extra: { "sec-fetch-dest": "iframe", "sec-fetch-user": "?1" },
-		});
-		expect(response.statusCode).toBe(200);
-		const row = await activityRow();
-		expect(row.last_activity_at).not.toBeNull();
-		expect(row.idle_stop_at).toBeNull();
-	},
-);
+dbTest("a user-started load in the Preview tab iframe is activity", async () => {
+	const token = await openPreview(5173);
+	await pendingIdleStop();
+	const response = await authorize(token, previewHostFor(5173), {
+		extra: { "sec-fetch-dest": "iframe", "sec-fetch-user": "?1" },
+	});
+	expect(response.statusCode).toBe(200);
+	const row = await activityRow();
+	expect(row.last_activity_at).not.toBeNull();
+	expect(row.idle_stop_at).toBeNull();
+});
 
-test.skipIf(skip)(
+dbTest(
 	"the wrapper page's request is the activity, and the app frame inside it adds none",
 	async () => {
 		const token = await openPreview(5173);
@@ -2271,13 +2172,13 @@ test.skipIf(skip)(
 
 // ── Load limits (ADR 0034 rulings 10 to 12) ──
 
-test.skipIf(skip)(
+dbTest(
 	"a stopped workspace is refused once the lookup cache window passes",
 	async () => {
 		const token = await openPreview(5173);
 		// Fills the cache with the running workspace.
 		expect((await authorize(token, previewHostFor(5173))).statusCode).toBe(200);
-		await testDb.db
+		await world.db
 			.updateTable("workspaces")
 			.set({ state: "stopped", updated_at: new Date().toISOString() })
 			.where("id", "=", workspaceId)
@@ -2289,7 +2190,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"cached rows still get every request check: another host is refused",
 	async () => {
 		const token = await openPreview(5173);
@@ -2302,7 +2203,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"one preview session gets 2,000 requests per 10 seconds, then a 429 page",
 	async () => {
 		const token = await openPreview(5173);
@@ -2324,7 +2225,7 @@ test.skipIf(skip)(
 
 // ── A browser that blocks the embedded cookie (BROWSER-HANDLING.md §7.2) ──
 
-test.skipIf(skip)(
+dbTest(
 	"a framed request with no cookie right after an embedded bootstrap says the browser blocked it",
 	async () => {
 		const created = await grant(alice, workspaceId, 5173);
@@ -2347,7 +2248,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"a missing cookie with no recent bootstrap still says the session ended",
 	async () => {
 		const created = await grant(alice, workspaceId, 5173);
@@ -2368,18 +2269,15 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
-	"a tab bootstrap does not count as a blocked embedded cookie",
-	async () => {
-		const from = { "x-forwarded-for": "198.51.100.91" };
-		const tab = await grant(alice, workspaceId, 5173, {}, "top-level");
-		await bootstrap(previewHostFor(5173), ticketOf(tab.json().bootstrapUrl), {
-			"sec-fetch-dest": "document",
-			...from,
-		});
-		const response = await authorize(null, previewHostFor(5173), {
-			extra: { "sec-fetch-dest": "iframe", ...from },
-		});
-		expect(response.body).toContain("Preview session ended");
-	},
-);
+dbTest("a tab bootstrap does not count as a blocked embedded cookie", async () => {
+	const from = { "x-forwarded-for": "198.51.100.91" };
+	const tab = await grant(alice, workspaceId, 5173, {}, "top-level");
+	await bootstrap(previewHostFor(5173), ticketOf(tab.json().bootstrapUrl), {
+		"sec-fetch-dest": "document",
+		...from,
+	});
+	const response = await authorize(null, previewHostFor(5173), {
+		extra: { "sec-fetch-dest": "iframe", ...from },
+	});
+	expect(response.body).toContain("Preview session ended");
+});

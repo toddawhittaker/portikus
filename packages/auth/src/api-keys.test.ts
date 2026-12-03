@@ -1,7 +1,7 @@
 import { API_KEY_PREFIX, type Role } from "@portikus/contracts";
 import {
 	createTestDb,
-	hasTestDb,
+	dbDescribe,
 	insertTestUser,
 	type TestDb,
 } from "@portikus/db/testing";
@@ -70,7 +70,7 @@ describe("allowedKeyPeriods (decision D5)", () => {
 	});
 });
 
-describe.skipIf(!hasTestDb())("API key state", () => {
+dbDescribe("API key state", () => {
 	let t: TestDb;
 
 	beforeAll(async () => {

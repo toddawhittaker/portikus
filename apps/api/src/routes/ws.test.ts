@@ -2,16 +2,13 @@ import {
 	CookieJar,
 	csrfHeaders,
 	loginAs,
-	type MockOidcProvider,
 	type OpenSocket,
 	openWorkspaceSocket,
-	startMockOidcProvider,
 } from "@portikus/auth/testing";
 import type { WorkspaceState } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
-import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { dbTest } from "@portikus/db/testing";
+import { beforeEach, expect, vi } from "vitest";
+import { PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 import { MAX_WORKSPACE_SOCKETS_PER_USER } from "./ws.js";
 
 // Lets one test make the socket's first workspace read throw.
@@ -27,10 +24,6 @@ vi.mock("../workspaces/workspace-view.js", async (importOriginal) => {
 	};
 });
 
-const skip = !hasTestDb();
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let app: FastifyInstance;
 let alice: CookieJar;
 let workspaceId: string;
 
@@ -50,82 +43,58 @@ function nextClose(socket: OpenSocket): Promise<number> {
 }
 
 async function countConnections(): Promise<number> {
-	const rows = await testDb.db
-		.selectFrom("workspace_connections")
-		.selectAll()
-		.execute();
+	const rows = await world.db.selectFrom("workspace_connections").selectAll().execute();
 	return rows.length;
 }
 
-beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		redirectUris: [`${PUBLIC_URL}/auth/callback`],
-	});
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await testDb.close();
-	await mock.close();
-});
+const world = useApiWorld();
 
 beforeEach(async () => {
-	if (skip) return;
-	await testDb.truncate();
-	app = buildTestServer(testDb.db, mock.issuer);
-	await app.listen({ port: 0, host: "127.0.0.1" });
+	await world.app.listen({ port: 0, host: "127.0.0.1" });
 	alice = new CookieJar();
-	await loginAs(app, "alice", alice);
+	await loginAs(world.app, "alice", alice);
 	workspaceId = (
-		await app.inject({
+		await world.app.inject({
 			method: "POST",
 			url: "/workspaces",
 			headers: csrfHeaders(alice, PUBLIC_URL),
 		})
 	).json().id;
-	return async () => {
-		await app.close();
-	};
 });
 
-test.skipIf(skip)(
-	"the owner receives a workspace message and is counted present",
-	async () => {
-		const socket = await openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL);
-		const message = (await socket.next()) as Record<string, unknown>;
+dbTest("the owner receives a workspace message and is counted present", async () => {
+	const socket = await openWorkspaceSocket(world.app, workspaceId, alice, PUBLIC_URL);
+	const message = (await socket.next()) as Record<string, unknown>;
 
-		expect(message.type).toBe("workspace");
-		expect((message.workspace as { id: string }).id).toBe(workspaceId);
-		expect(await countConnections()).toBe(1);
+	expect(message.type).toBe("workspace");
+	expect((message.workspace as { id: string }).id).toBe(workspaceId);
+	expect(await countConnections()).toBe(1);
 
-		const row = await testDb.db
-			.selectFrom("workspaces")
-			.selectAll()
-			.where("id", "=", workspaceId)
-			.executeTakeFirstOrThrow();
-		expect(row.desired_state).toBe("running");
-		expect(row.last_active_connection_at).not.toBeNull();
+	const row = await world.db
+		.selectFrom("workspaces")
+		.selectAll()
+		.where("id", "=", workspaceId)
+		.executeTakeFirstOrThrow();
+	expect(row.desired_state).toBe("running");
+	expect(row.last_active_connection_at).not.toBeNull();
 
-		await socket.close();
-	},
-);
+	await socket.close();
+});
 
-test.skipIf(skip)("a heartbeat refreshes last_seen_at", async () => {
-	const socket = await openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL);
+dbTest("a heartbeat refreshes last_seen_at", async () => {
+	const socket = await openWorkspaceSocket(world.app, workspaceId, alice, PUBLIC_URL);
 	await socket.next();
 
 	// Seed an hour back so a heartbeat in the same millisecond cannot tie.
 	const past = new Date(Date.now() - 60 * 60 * 1000);
-	await testDb.db
+	await world.db
 		.updateTable("workspace_connections")
 		.set({ last_seen_at: past.toISOString() })
 		.execute();
 
 	socket.ws.send(JSON.stringify({ type: "heartbeat" }));
 	await vi.waitFor(async () => {
-		const after = await testDb.db
+		const after = await world.db
 			.selectFrom("workspace_connections")
 			.selectAll()
 			.executeTakeFirstOrThrow();
@@ -135,8 +104,8 @@ test.skipIf(skip)("a heartbeat refreshes last_seen_at", async () => {
 	await socket.close();
 });
 
-test.skipIf(skip)("a malformed frame is ignored", async () => {
-	const socket = await openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL);
+dbTest("a malformed frame is ignored", async () => {
+	const socket = await openWorkspaceSocket(world.app, workspaceId, alice, PUBLIC_URL);
 	await socket.next();
 
 	socket.ws.send("not json at all");
@@ -146,19 +115,19 @@ test.skipIf(skip)("a malformed frame is ignored", async () => {
 	await socket.close();
 });
 
-test.skipIf(skip)("a revoked session closes the socket with 4401", async () => {
-	const socket = await openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL);
+dbTest("a revoked session closes the socket with 4401", async () => {
+	const socket = await openWorkspaceSocket(world.app, workspaceId, alice, PUBLIC_URL);
 	await socket.next();
 
-	await testDb.db.deleteFrom("sessions").execute();
+	await world.db.deleteFrom("sessions").execute();
 	const closed = nextClose(socket);
 	socket.ws.send(JSON.stringify({ type: "heartbeat" }));
 
 	expect(await closed).toBe(4401);
 });
 
-test.skipIf(skip)("closing the socket removes the connection row", async () => {
-	const socket = await openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL);
+dbTest("closing the socket removes the connection row", async () => {
+	const socket = await openWorkspaceSocket(world.app, workspaceId, alice, PUBLIC_URL);
 	await socket.next();
 	expect(await countConnections()).toBe(1);
 
@@ -167,38 +136,38 @@ test.skipIf(skip)("closing the socket removes the connection row", async () => {
 	expect(await countConnections()).toBe(0);
 });
 
-test.skipIf(skip)("another student cannot open the socket", async () => {
+dbTest("another student cannot open the socket", async () => {
 	const bob = new CookieJar();
-	await loginAs(app, "bob", bob);
+	await loginAs(world.app, "bob", bob);
 
 	await expect(
-		openWorkspaceSocket(app, workspaceId, bob, PUBLIC_URL),
+		openWorkspaceSocket(world.app, workspaceId, bob, PUBLIC_URL),
 	).rejects.toMatchObject({ status: 404 });
 	expect(await countConnections()).toBe(0);
 });
 
-test.skipIf(skip)("an unauthenticated upgrade is refused", async () => {
+dbTest("an unauthenticated upgrade is refused", async () => {
 	await expect(
-		openWorkspaceSocket(app, workspaceId, new CookieJar(), PUBLIC_URL),
+		openWorkspaceSocket(world.app, workspaceId, new CookieJar(), PUBLIC_URL),
 	).rejects.toMatchObject({ status: 401 });
 	expect(await countConnections()).toBe(0);
 });
 
-test.skipIf(skip)("an upgrade from another origin is refused", async () => {
+dbTest("an upgrade from another origin is refused", async () => {
 	await expect(
-		openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL, {
+		openWorkspaceSocket(world.app, workspaceId, alice, PUBLIC_URL, {
 			origin: "https://evil.example.com",
 		}),
 	).rejects.toMatchObject({ status: 403 });
 	expect(await countConnections()).toBe(0);
 });
 
-test.skipIf(skip)("a state change is broadcast to open sockets", async () => {
-	const socket = await openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL);
+dbTest("a state change is broadcast to open sockets", async () => {
+	const socket = await openWorkspaceSocket(world.app, workspaceId, alice, PUBLIC_URL);
 	await socket.next();
 
 	const update = socket.nextOf("workspace");
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({ state: "running", updated_at: new Date().toISOString() })
 		.where("id", "=", workspaceId)
@@ -210,14 +179,14 @@ test.skipIf(skip)("a state change is broadcast to open sockets", async () => {
 	await socket.close();
 });
 
-test.skipIf(skip)("archiving and unarchiving reach an open socket", async () => {
-	const socket = await openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL);
+dbTest("archiving and unarchiving reach an open socket", async () => {
+	const socket = await openWorkspaceSocket(world.app, workspaceId, alice, PUBLIC_URL);
 	await socket.next();
 
 	for (const archivedAt of [new Date().toISOString(), null]) {
 		const update = socket.nextOf("workspace");
 		// Only archived_at changes, so nothing else could trigger the push.
-		await testDb.db
+		await world.db
 			.updateTable("workspaces")
 			.set({ archived_at: archivedAt })
 			.where("id", "=", workspaceId)
@@ -229,23 +198,23 @@ test.skipIf(skip)("archiving and unarchiving reach an open socket", async () => 
 	await socket.close();
 });
 
-test.skipIf(skip)("shutting the server down closes sockets with 1001", async () => {
-	const socket = await openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL);
+dbTest("shutting the server down closes sockets with 1001", async () => {
+	const socket = await openWorkspaceSocket(world.app, workspaceId, alice, PUBLIC_URL);
 	await socket.next();
 
 	const closed = nextClose(socket);
-	await app.close();
+	await world.app.close();
 	expect(await closed).toBe(1001);
 });
 
-test.skipIf(skip)(
+dbTest(
 	"deleting the session closes an idle socket with 4401 within a second",
 	async () => {
-		const socket = await openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL);
+		const socket = await openWorkspaceSocket(world.app, workspaceId, alice, PUBLIC_URL);
 		await socket.next();
 
 		const closed = nextClose(socket);
-		await testDb.db.deleteFrom("sessions").execute();
+		await world.db.deleteFrom("sessions").execute();
 
 		// No heartbeat is sent; the watcher tick has to notice on its own.
 		expect(await closed).toBe(4401);
@@ -254,18 +223,23 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("a workspace refuses more than sixteen connections", async () => {
+dbTest("a workspace refuses more than sixteen connections", async () => {
 	const open: Array<Awaited<ReturnType<typeof openWorkspaceSocket>>> = [];
 	try {
 		for (let i = 0; i < 16; i += 1) {
-			const socket = await openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL);
+			const socket = await openWorkspaceSocket(
+				world.app,
+				workspaceId,
+				alice,
+				PUBLIC_URL,
+			);
 			await socket.next();
 			open.push(socket);
 		}
 		expect(await countConnections()).toBe(16);
 
 		await expect(
-			openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL),
+			openWorkspaceSocket(world.app, workspaceId, alice, PUBLIC_URL),
 		).rejects.toMatchObject({ status: 429 });
 	} finally {
 		for (const socket of open) {
@@ -274,19 +248,19 @@ test.skipIf(skip)("a workspace refuses more than sixteen connections", async () 
 	}
 });
 
-test.skipIf(skip)(
+dbTest(
 	"an administrator's socket on a student's workspace is not presence",
 	async () => {
 		const carol = new CookieJar();
-		await loginAs(app, "carol", carol);
-		const socket = await openWorkspaceSocket(app, workspaceId, carol, PUBLIC_URL);
+		await loginAs(world.app, "carol", carol);
+		const socket = await openWorkspaceSocket(world.app, workspaceId, carol, PUBLIC_URL);
 		const message = (await socket.next()) as Record<string, unknown>;
 		expect(message.type).toBe("workspace");
 		socket.ws.send(JSON.stringify({ type: "heartbeat" }));
 		await new Promise((resolve) => setTimeout(resolve, 200));
 
 		expect(await countConnections()).toBe(0);
-		const row = await testDb.db
+		const row = await world.db
 			.selectFrom("workspaces")
 			.select(["desired_state", "last_active_connection_at"])
 			.where("id", "=", workspaceId)
@@ -298,24 +272,29 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("an administrator is capped at sixteen sockets too", async () => {
+dbTest("an administrator is capped at sixteen sockets too", async () => {
 	const carol = new CookieJar();
-	await loginAs(app, "carol", carol);
+	await loginAs(world.app, "carol", carol);
 	const open: OpenSocket[] = [];
 	try {
 		for (let i = 0; i < 16; i += 1) {
-			const socket = await openWorkspaceSocket(app, workspaceId, carol, PUBLIC_URL);
+			const socket = await openWorkspaceSocket(
+				world.app,
+				workspaceId,
+				carol,
+				PUBLIC_URL,
+			);
 			await socket.next();
 			open.push(socket);
 		}
 		await expect(
-			openWorkspaceSocket(app, workspaceId, carol, PUBLIC_URL),
+			openWorkspaceSocket(world.app, workspaceId, carol, PUBLIC_URL),
 		).rejects.toMatchObject({ status: 429 });
 
 		// Closing one frees a slot.
 		await open.pop()?.close();
 		await new Promise((resolve) => setTimeout(resolve, 100));
-		const again = await openWorkspaceSocket(app, workspaceId, carol, PUBLIC_URL);
+		const again = await openWorkspaceSocket(world.app, workspaceId, carol, PUBLIC_URL);
 		await again.next();
 		open.push(again);
 	} finally {
@@ -325,15 +304,20 @@ test.skipIf(skip)("an administrator is capped at sixteen sockets too", async () 
 	}
 });
 
-test.skipIf(skip)(
+dbTest(
 	"an administrator socket whose first read throws still releases its slot",
 	async () => {
 		const carol = new CookieJar();
-		await loginAs(app, "carol", carol);
+		await loginAs(world.app, "carol", carol);
 		failRead.on = true;
 		try {
 			for (let i = 0; i < 16; i += 1) {
-				const socket = await openWorkspaceSocket(app, workspaceId, carol, PUBLIC_URL);
+				const socket = await openWorkspaceSocket(
+					world.app,
+					workspaceId,
+					carol,
+					PUBLIC_URL,
+				);
 				expect(await nextClose(socket)).toBe(1011);
 			}
 		} finally {
@@ -341,23 +325,23 @@ test.skipIf(skip)(
 		}
 		await new Promise((resolve) => setTimeout(resolve, 100));
 		// Had any slot leaked, sixteen leaks would refuse this with 429.
-		const socket = await openWorkspaceSocket(app, workspaceId, carol, PUBLIC_URL);
+		const socket = await openWorkspaceSocket(world.app, workspaceId, carol, PUBLIC_URL);
 		await socket.next();
 		await socket.close();
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"a user at the event socket cap across workspaces is refused with 4429, and closing frees a slot (SPEC.md 24.13)",
 	async () => {
 		const carol = new CookieJar();
-		await loginAs(app, "carol", carol);
+		await loginAs(world.app, "carol", carol);
 		const bob = new CookieJar();
-		await loginAs(app, "bob", bob);
+		await loginAs(world.app, "bob", bob);
 		// Carol's own workspace is the third, so her count spans owner and admin sockets.
 		const workspaces = [workspaceId];
 		for (const jar of [bob, carol]) {
-			const res = await app.inject({
+			const res = await world.app.inject({
 				method: "POST",
 				url: "/workspaces",
 				headers: csrfHeaders(jar, PUBLIC_URL),
@@ -368,21 +352,26 @@ test.skipIf(skip)(
 		try {
 			for (let i = 0; i < MAX_WORKSPACE_SOCKETS_PER_USER; i += 1) {
 				const id = workspaces[Math.floor(i / 16)] as string;
-				const socket = await openWorkspaceSocket(app, id, carol, PUBLIC_URL);
+				const socket = await openWorkspaceSocket(world.app, id, carol, PUBLIC_URL);
 				await socket.next();
 				open.push(socket);
 			}
 			const third = workspaces[2] as string;
-			const refused = await openWorkspaceSocket(app, third, carol, PUBLIC_URL);
+			const refused = await openWorkspaceSocket(world.app, third, carol, PUBLIC_URL);
 			expect(await nextClose(refused)).toBe(4429);
 			// Alice is not held to carol's count.
-			const alices = await openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL);
+			const alices = await openWorkspaceSocket(
+				world.app,
+				workspaceId,
+				alice,
+				PUBLIC_URL,
+			);
 			await alices.next();
 			open.push(alices);
 
 			await open.shift()?.close();
 			await new Promise((resolve) => setTimeout(resolve, 100));
-			const again = await openWorkspaceSocket(app, third, carol, PUBLIC_URL);
+			const again = await openWorkspaceSocket(world.app, third, carol, PUBLIC_URL);
 			await again.next();
 			open.push(again);
 		} finally {
@@ -392,7 +381,7 @@ test.skipIf(skip)(
 );
 
 async function archive(state: WorkspaceState): Promise<void> {
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({ state, desired_state: "stopped", archived_at: new Date().toISOString() })
 		.where("id", "=", workspaceId)
@@ -400,7 +389,7 @@ async function archive(state: WorkspaceState): Promise<void> {
 }
 
 async function desiredState(): Promise<string> {
-	const row = await testDb.db
+	const row = await world.db
 		.selectFrom("workspaces")
 		.select("desired_state")
 		.where("id", "=", workspaceId)
@@ -408,27 +397,21 @@ async function desiredState(): Promise<string> {
 	return row.desired_state;
 }
 
-test.skipIf(skip)(
-	"a reconnect right after archive does not undo the stop",
-	async () => {
-		await archive("running");
-		const socket = await openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL);
-		await socket.next();
-		expect(await desiredState()).toBe("stopped");
-		await socket.close();
-	},
-);
+dbTest("a reconnect right after archive does not undo the stop", async () => {
+	await archive("running");
+	const socket = await openWorkspaceSocket(world.app, workspaceId, alice, PUBLIC_URL);
+	await socket.next();
+	expect(await desiredState()).toBe("stopped");
+	await socket.close();
+});
 
-test.skipIf(skip)(
-	"opening a stopped archived workspace does not start it",
-	async () => {
-		await archive("stopped");
-		const socket = await openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL);
-		await socket.next();
-		expect(await desiredState()).toBe("stopped");
-		await socket.close();
-	},
-);
+dbTest("opening a stopped archived workspace does not start it", async () => {
+	await archive("stopped");
+	const socket = await openWorkspaceSocket(world.app, workspaceId, alice, PUBLIC_URL);
+	await socket.next();
+	expect(await desiredState()).toBe("stopped");
+	await socket.close();
+});
 
 // --- Activity and the resource guard fields (ADR 0032) ---
 
@@ -436,23 +419,23 @@ async function activityRow(): Promise<{
 	last_activity_at: Date | null;
 	idle_stop_at: Date | null;
 }> {
-	return testDb.db
+	return world.db
 		.selectFrom("workspaces")
 		.select(["last_activity_at", "idle_stop_at"])
 		.where("id", "=", workspaceId)
 		.executeTakeFirstOrThrow();
 }
 
-test.skipIf(skip)(
+dbTest(
 	"the owner's activity message records activity and answers Still working",
 	async () => {
 		const idleStopAt = new Date(Date.now() + 5 * 60_000).toISOString();
-		await testDb.db
+		await world.db
 			.updateTable("workspaces")
 			.set({ idle_stop_at: idleStopAt })
 			.where("id", "=", workspaceId)
 			.execute();
-		const socket = await openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL);
+		const socket = await openWorkspaceSocket(world.app, workspaceId, alice, PUBLIC_URL);
 		await socket.next();
 
 		socket.ws.send(JSON.stringify({ type: "activity" }));
@@ -464,7 +447,7 @@ test.skipIf(skip)(
 
 		// A second message inside the minute writes nothing.
 		const seeded = new Date(Date.now() - 30_000).toISOString();
-		await testDb.db
+		await world.db
 			.updateTable("workspaces")
 			.set({ last_activity_at: seeded, idle_stop_at: idleStopAt })
 			.where("id", "=", workspaceId)
@@ -480,8 +463,8 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("a heartbeat is not activity", async () => {
-	const socket = await openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL);
+dbTest("a heartbeat is not activity", async () => {
+	const socket = await openWorkspaceSocket(world.app, workspaceId, alice, PUBLIC_URL);
 	await socket.next();
 	socket.ws.send(JSON.stringify({ type: "heartbeat" }));
 	await new Promise((resolve) => setTimeout(resolve, 300));
@@ -489,18 +472,18 @@ test.skipIf(skip)("a heartbeat is not activity", async () => {
 	await socket.close();
 });
 
-test.skipIf(skip)(
+dbTest(
 	"an administrator's activity message is not the student's activity",
 	async () => {
 		const idleStopAt = new Date(Date.now() + 5 * 60_000).toISOString();
-		await testDb.db
+		await world.db
 			.updateTable("workspaces")
 			.set({ idle_stop_at: idleStopAt })
 			.where("id", "=", workspaceId)
 			.execute();
 		const carol = new CookieJar();
-		await loginAs(app, "carol", carol);
-		const socket = await openWorkspaceSocket(app, workspaceId, carol, PUBLIC_URL);
+		await loginAs(world.app, "carol", carol);
+		const socket = await openWorkspaceSocket(world.app, workspaceId, carol, PUBLIC_URL);
 		await socket.next();
 
 		socket.ws.send(JSON.stringify({ type: "activity" }));
@@ -514,10 +497,10 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"throttle and idle-stop changes reach an open socket",
 	async () => {
-		const socket = await openWorkspaceSocket(app, workspaceId, alice, PUBLIC_URL);
+		const socket = await openWorkspaceSocket(world.app, workspaceId, alice, PUBLIC_URL);
 		await socket.next();
 
 		const throttle = {
@@ -530,7 +513,7 @@ test.skipIf(skip)(
 		};
 		let update = socket.nextOf("workspace");
 		// Only cpu_throttle changes, so nothing else could trigger the push.
-		await testDb.db
+		await world.db
 			.updateTable("workspaces")
 			.set({ cpu_throttle: JSON.stringify(throttle) })
 			.where("id", "=", workspaceId)
@@ -549,7 +532,7 @@ test.skipIf(skip)(
 
 		const idleStopAt = new Date(Date.now() + 5 * 60_000).toISOString();
 		update = socket.nextOf("workspace");
-		await testDb.db
+		await world.db
 			.updateTable("workspaces")
 			.set({ idle_stop_at: idleStopAt })
 			.where("id", "=", workspaceId)
@@ -558,7 +541,7 @@ test.skipIf(skip)(
 		expect(message.workspace.idleStopAt).toBe(idleStopAt);
 
 		update = socket.nextOf("workspace");
-		await testDb.db
+		await world.db
 			.updateTable("workspaces")
 			.set({ idle_stop_at: null, cpu_throttle: null })
 			.where("id", "=", workspaceId)
@@ -575,7 +558,7 @@ test.skipIf(skip)(
 			windowMinutes: 30,
 		};
 		update = socket.nextOf("workspace");
-		await testDb.db
+		await world.db
 			.updateTable("workspaces")
 			.set({ memory_flag: JSON.stringify(flag) })
 			.where("id", "=", workspaceId)
@@ -583,7 +566,7 @@ test.skipIf(skip)(
 		message = await update;
 		expect(message.workspace.memoryFlag).toEqual(flag);
 		update = socket.nextOf("workspace");
-		await testDb.db
+		await world.db
 			.updateTable("workspaces")
 			.set({ memory_flag: null })
 			.where("id", "=", workspaceId)

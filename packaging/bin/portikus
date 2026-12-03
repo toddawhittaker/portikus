@@ -22,6 +22,8 @@ CONFIG_FILE=/etc/portikus/portikus.yaml
 SECRETS_FILE=/etc/portikus/secrets.yaml
 SETUP_UNIT=portikus-setup.service
 UNIT_DIR=/usr/lib/systemd/system
+# Where setup installs the units the package does not ship.
+SETUP_UNIT_DIR=/etc/systemd/system
 READ_LINE="Read the local administrator's one-time password with: sudo cat ${PASSWORD_FILE}"
 
 usage() {
@@ -41,7 +43,7 @@ setup        Apply ${CONFIG_FILE} to this host with the shipped Ansible
                        ${SETUP_UNIT} until it ends; exit 0 if it
                        succeeded, 1 otherwise
 status       Show the package version and the state of each unit the
-             package ships.
+             package ships or setup installs.
 
 reset-admin  Give the local administrator a new one-time password, the
              administrator role, and a working account, and end its
@@ -168,8 +170,8 @@ setup() {
 status() {
   echo "portikus $(dpkg-query -W -f '${Version}' portikus 2>/dev/null || echo unknown)"
   echo "node $("${NODE}" --version 2>/dev/null || echo missing)"
-  # Every unit the package ships; a template (name@.service) has no state of its own.
-  for file in "${UNIT_DIR}"/portikus-*; do
+  # Every unit the package ships or setup installs; a template (name@.service) has no state of its own.
+  for file in "${UNIT_DIR}"/portikus-* "${SETUP_UNIT_DIR}"/portikus-*; do
     unit="${file##*/}"
     case "${unit}" in
       *@.*) continue ;;

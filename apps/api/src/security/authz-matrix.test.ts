@@ -9,9 +9,15 @@ import {
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
 import type { ApiKeyScope } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import {
+	createTestDb,
+	dbDescribe,
+	dbTest,
+	hasTestDb,
+	type TestDb,
+} from "@portikus/db/testing";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, test } from "vitest";
 import { type AccessClass, ROUTE_POLICY, splitKey } from "../route-policy.js";
 import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
 import {
@@ -600,7 +606,7 @@ function printedRoutes(app: FastifyInstance): string[] {
 
 // --- Every route is classified, every class names a route ----
 
-test.skipIf(skip)("every registered route has an access class, and back", async () => {
+dbTest("every registered route has an access class, and back", async () => {
 	const app = buildTestServer(testDb.db, mock.issuer, {
 		AGENT_PORT: agent.port,
 		BACKUP_KEY_SOCKET: keyHelper.socketPath,
@@ -663,7 +669,7 @@ const signedInOnly: AccessClass[] = [
 /** The LMS posts these cross-site; the token, state and nonce guard them. */
 const CSRF_EXEMPT = new Set(["POST /lti/login", "POST /lti/launch"]);
 
-describe.skipIf(skip)("refused callers get the class's refusal", () => {
+dbDescribe("refused callers get the class's refusal", () => {
 	for (const key of httpKeys) {
 		const access = ROUTE_POLICY[key]?.access as AccessClass;
 
@@ -792,7 +798,7 @@ const allowedKeys = httpKeys.filter((key) => {
 	return access !== "public" && access !== "preview-edge";
 });
 
-describe.skipIf(skip)("allowed callers get through", () => {
+dbDescribe("allowed callers get through", () => {
 	for (const key of allowedKeys) {
 		const access = ROUTE_POLICY[key]?.access as AccessClass;
 		const known = KNOWN_VULN[key];
@@ -889,7 +895,7 @@ test("the key routes are all on the staff class", () => {
 	for (const key of ownKeyRoutes) expect(ROUTE_POLICY[key]?.access, key).toBe("staff");
 });
 
-test.skipIf(skip)("a student session gets 403 on every /me/api-keys route", () =>
+dbTest("a student session gets 403 on every /me/api-keys route", () =>
 	withWorld(async (app, world) => {
 		const a = actorsOf(world).a;
 		for (const key of ownKeyRoutes) {
@@ -910,7 +916,7 @@ const childKeys = httpKeys.filter(
 	(key) => /:(pid|tid|checkId|rpid)/.test(key) && !key.includes("/processes/"),
 );
 
-describe.skipIf(skip)("A's workspace id with B's child id is a 404", () => {
+dbDescribe("A's workspace id with B's child id is a 404", () => {
 	for (const key of childKeys) {
 		test(key, () =>
 			withWorld(async (app, world) => {

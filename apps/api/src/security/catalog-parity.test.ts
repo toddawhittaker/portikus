@@ -9,9 +9,15 @@ import {
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
 import type { ApiKeyScope } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import {
+	createTestDb,
+	dbDescribe,
+	dbTest,
+	hasTestDb,
+	type TestDb,
+} from "@portikus/db/testing";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, test } from "vitest";
 import WebSocket from "ws";
 import { OPERATIONS, operationByKey } from "../catalog/index.js";
 import { type RunResult, runOperation } from "../catalog/run.js";
@@ -226,7 +232,7 @@ test("the catalog has operations of each risk to compare", () => {
 	expect(changeKeys.length).toBeGreaterThan(20);
 });
 
-describe.skipIf(skip)("a read gets the session's answer, with either scope", () => {
+dbDescribe("a read gets the session's answer, with either scope", () => {
 	for (const key of readKeys) {
 		test(
 			key,
@@ -259,51 +265,45 @@ describe.skipIf(skip)("a read gets the session's answer, with either scope", () 
 	}
 });
 
-describe.skipIf(skip)(
-	"a change gets the session's answer with a destructive key",
-	() => {
-		for (const key of changeKeys) {
-			for (const holder of holdersFor(key)) {
-				test(
-					`${key} (${holder.name})`,
-					async () => {
-						// Each channel starts from an equal, fresh world, so a change one
-						// made cannot alter what the next is told.
-						const answers: Partial<Record<Channel, Answer>> = {};
-						for (const channel of ["session", "key", "runner"] as const) {
-							await withWorld(async (app, world) => {
-								const secret =
-									channel === "session"
-										? ""
-										: await keyOf(holder.subject, "destructive");
-								answers[channel] = await ask(
-									app,
-									world,
-									key,
-									holder.course(world),
-									channel,
-									{ jar: holder.jar(world), secret },
-								);
-							});
-						}
-						expect(
-							answers.session?.status,
-							`${key}: ${holder.name}'s session`,
-						).not.toBe(401);
-						for (const channel of ["key", "runner"] as const) {
-							const why = `${key}: ${holder.name}, ${channel}`;
-							expectPastTheGate(answers[channel] as Answer, why);
-							expect(answers[channel], why).toEqual(answers.session);
-						}
-					},
-					TIMEOUT,
-				);
-			}
+dbDescribe("a change gets the session's answer with a destructive key", () => {
+	for (const key of changeKeys) {
+		for (const holder of holdersFor(key)) {
+			test(
+				`${key} (${holder.name})`,
+				async () => {
+					// Each channel starts from an equal, fresh world, so a change one
+					// made cannot alter what the next is told.
+					const answers: Partial<Record<Channel, Answer>> = {};
+					for (const channel of ["session", "key", "runner"] as const) {
+						await withWorld(async (app, world) => {
+							const secret =
+								channel === "session" ? "" : await keyOf(holder.subject, "destructive");
+							answers[channel] = await ask(
+								app,
+								world,
+								key,
+								holder.course(world),
+								channel,
+								{ jar: holder.jar(world), secret },
+							);
+						});
+					}
+					expect(answers.session?.status, `${key}: ${holder.name}'s session`).not.toBe(
+						401,
+					);
+					for (const channel of ["key", "runner"] as const) {
+						const why = `${key}: ${holder.name}, ${channel}`;
+						expectPastTheGate(answers[channel] as Answer, why);
+						expect(answers[channel], why).toEqual(answers.session);
+					}
+				},
+				TIMEOUT,
+			);
 		}
-	},
-);
+	}
+});
 
-describe.skipIf(skip)("a read key is refused every change", () => {
+dbDescribe("a read key is refused every change", () => {
 	for (const key of changeKeys) {
 		test(
 			key,
@@ -400,68 +400,65 @@ async function keyAnswerOutside(
 
 const REFUSED_TO_KEYS: Answer = { status: 403, code: "NOT_AVAILABLE_TO_API_KEYS" };
 
-describe.skipIf(skip)(
-	"a destructive key is refused every route outside the catalog",
-	() => {
+dbDescribe("a destructive key is refused every route outside the catalog", () => {
+	test(
+		"every unexposed route answers 403 NOT_AVAILABLE_TO_API_KEYS",
+		() =>
+			withWorld(
+				async (app, world) => {
+					const wrong: string[] = [];
+					let secret = "";
+					const checked = unexposedKeys.filter(
+						(key) => !ANSWERED_BEFORE_SIGN_IN.has(key),
+					);
+					for (const [index, key] of checked.entries()) {
+						// Stay well inside one key's per-minute limit.
+						if (index % 100 === 0) secret = await keyOf(ADMIN, "destructive");
+						const answer = await keyAnswerOutside(app, world, key, secret);
+						if (answer.status !== 403 || answer.code !== REFUSED_TO_KEYS.code) {
+							wrong.push(`${key} answered ${answer.status} ${answer.code}`);
+						}
+					}
+					secret = await keyOf(INSTRUCTOR, "destructive");
+					for (const key of socketKeys) {
+						const path = fillPath(key, pathValues(key, world, world.own));
+						const status = await upgradeStatus(app, path, secret);
+						if (status !== 403) wrong.push(`${key} upgrade answered ${status}`);
+					}
+					expect(wrong).toEqual([]);
+				},
+				{ listen: true },
+			),
+		TIMEOUT * 2,
+	);
+
+	// These answer before sign-in, so a key gains nothing there: it is told
+	// exactly what an anonymous caller is told (SPEC.md section 24.8).
+	for (const key of ANSWERED_BEFORE_SIGN_IN) {
 		test(
-			"every unexposed route answers 403 NOT_AVAILABLE_TO_API_KEYS",
+			`${key} gives a key exactly the anonymous answer`,
 			() =>
-				withWorld(
-					async (app, world) => {
-						const wrong: string[] = [];
-						let secret = "";
-						const checked = unexposedKeys.filter(
-							(key) => !ANSWERED_BEFORE_SIGN_IN.has(key),
-						);
-						for (const [index, key] of checked.entries()) {
-							// Stay well inside one key's per-minute limit.
-							if (index % 100 === 0) secret = await keyOf(ADMIN, "destructive");
-							const answer = await keyAnswerOutside(app, world, key, secret);
-							if (answer.status !== 403 || answer.code !== REFUSED_TO_KEYS.code) {
-								wrong.push(`${key} answered ${answer.status} ${answer.code}`);
-							}
-						}
-						secret = await keyOf(INSTRUCTOR, "destructive");
-						for (const key of socketKeys) {
-							const path = fillPath(key, pathValues(key, world, world.own));
-							const status = await upgradeStatus(app, path, secret);
-							if (status !== 403) wrong.push(`${key} upgrade answered ${status}`);
-						}
-						expect(wrong).toEqual([]);
-					},
-					{ listen: true },
-				),
-			TIMEOUT * 2,
+				withWorld(async (app, world) => {
+					const secret = await keyOf(ADMIN, "destructive");
+					const { method } = splitKey(key);
+					const url = `${fillPath(key, pathValues(key, world, world.own))}?domain=example.org`;
+					for (const remoteAddress of ["127.0.0.1", "203.0.113.9"]) {
+						const ask = (headers: Record<string, string>) =>
+							app.inject({ method: method as "GET", url, remoteAddress, headers });
+						const anonymous = await ask({});
+						const keyed = await ask({ authorization: `Bearer ${secret}` });
+						expect(
+							{ status: keyed.statusCode, body: keyed.body },
+							`${key} from ${remoteAddress}`,
+						).toEqual({ status: anonymous.statusCode, body: anonymous.body });
+					}
+				}),
+			TIMEOUT,
 		);
+	}
+});
 
-		// These answer before sign-in, so a key gains nothing there: it is told
-		// exactly what an anonymous caller is told (SPEC.md section 24.8).
-		for (const key of ANSWERED_BEFORE_SIGN_IN) {
-			test(
-				`${key} gives a key exactly the anonymous answer`,
-				() =>
-					withWorld(async (app, world) => {
-						const secret = await keyOf(ADMIN, "destructive");
-						const { method } = splitKey(key);
-						const url = `${fillPath(key, pathValues(key, world, world.own))}?domain=example.org`;
-						for (const remoteAddress of ["127.0.0.1", "203.0.113.9"]) {
-							const ask = (headers: Record<string, string>) =>
-								app.inject({ method: method as "GET", url, remoteAddress, headers });
-							const anonymous = await ask({});
-							const keyed = await ask({ authorization: `Bearer ${secret}` });
-							expect(
-								{ status: keyed.statusCode, body: keyed.body },
-								`${key} from ${remoteAddress}`,
-							).toEqual({ status: anonymous.statusCode, body: anonymous.body });
-						}
-					}),
-				TIMEOUT,
-			);
-		}
-	},
-);
-
-test.skipIf(skip)("a student cannot hold a key", () =>
+dbTest("a student cannot hold a key", () =>
 	withWorld(async (_app, world) => {
 		const made = await createApiKey(testDb.db, world.a.userId, {
 			name: "Student key",

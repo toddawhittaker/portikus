@@ -7,9 +7,9 @@ import {
 	type MockOidcProvider,
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, hasTestDb, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, test } from "vitest";
 import WebSocket from "ws";
 import { ROUTE_POLICY, splitKey } from "../route-policy.js";
 import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
@@ -139,7 +139,7 @@ test("the nine browser sockets are all in the matrix", () => {
 	expect(adminSocketKeys).toEqual(["GET /admin/root-shell/ws"]);
 });
 
-describe.skipIf(skip)("every browser socket refuses the wrong caller", () => {
+dbDescribe("every browser socket refuses the wrong caller", () => {
 	for (const key of workspaceSocketKeys) {
 		const { url: pattern } = splitKey(key);
 		const access = ROUTE_POLICY[key]?.access;
@@ -224,7 +224,7 @@ describe.skipIf(skip)("every browser socket refuses the wrong caller", () => {
 	}
 });
 
-describe.skipIf(skip)("an administrator socket refuses everyone else", () => {
+dbDescribe("an administrator socket refuses everyone else", () => {
 	for (const key of adminSocketKeys) {
 		test(key, async () => {
 			await testDb.truncate();
@@ -290,7 +290,7 @@ describe.skipIf(skip)("an administrator socket refuses everyone else", () => {
 	}
 });
 
-describe.skipIf(skip)("a staff socket opens only for its owner", () => {
+dbDescribe("a staff socket opens only for its owner", () => {
 	for (const key of staffSocketKeys) {
 		test(key, () =>
 			withWorld(async (app, world) => {
@@ -353,7 +353,7 @@ describe.skipIf(skip)("a staff socket opens only for its owner", () => {
 	}
 });
 
-describe.skipIf(skip)("a socket with A's workspace and B's child id is a 404", () => {
+dbDescribe("a socket with A's workspace and B's child id is a 404", () => {
 	// The live help socket's own test checks its mixed terminal.
 	for (const key of workspaceSocketKeys.filter((one) => /:(pid|tid)/.test(one))) {
 		test(key, () =>
@@ -402,7 +402,7 @@ async function openLiveHelp(world: MatrixWorld, terminalId: string): Promise<str
 	return `/courses/${world.courseId}/live-help/${session.id}/terminals/${terminalId}/ws`;
 }
 
-describe.skipIf(skip)("a live help socket refuses everyone but the helper", () => {
+dbDescribe("a live help socket refuses everyone but the helper", () => {
 	for (const key of courseSocketKeys) {
 		test(key, () =>
 			withWorld(async (app, world) => {

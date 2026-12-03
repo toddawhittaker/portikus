@@ -10,15 +10,14 @@ import {
 	type MockOidcProvider,
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 import { PROCESS_STOPS_PER_MINUTE } from "../workspaces/process-stop.js";
 
-const skip = !hasTestDb();
 const AGENT_TOKEN = "fake-agent-token";
 const SECRET_LINE = "node server.js --token=zzsecret";
 
@@ -76,21 +75,18 @@ async function audits() {
 }
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
 	agent = await startFakeAgent(AGENT_TOKEN);
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 	await agent.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	agent.processes.set("", [
 		{
@@ -143,41 +139,35 @@ beforeEach(async () => {
 	};
 });
 
-test.skipIf(skip)(
-	"the owner stops a process and one audit row records it",
-	async () => {
-		const response = await stop(alice, 7);
-		expect(response.statusCode).toBe(200);
-		expect(response.json()).toEqual({ pid: 7, exited: true });
-		const rows = await audits();
-		expect(rows).toHaveLength(1);
-		expect(rows[0]?.target).toBe(workspaceId);
-		expect(rows[0]?.actor).toMatch(/^user:/);
-		expect(rows[0]?.metadata).toEqual({ pid: 7, signal: "SIGTERM", exited: true });
-		// Neither the audit row nor any log line names the process.
-		const everything = JSON.stringify(rows) + JSON.stringify(lines);
-		expect(everything).not.toContain("zzname");
-		expect(everything).not.toContain("zzsecret");
-	},
-);
+dbTest("the owner stops a process and one audit row records it", async () => {
+	const response = await stop(alice, 7);
+	expect(response.statusCode).toBe(200);
+	expect(response.json()).toEqual({ pid: 7, exited: true });
+	const rows = await audits();
+	expect(rows).toHaveLength(1);
+	expect(rows[0]?.target).toBe(workspaceId);
+	expect(rows[0]?.actor).toMatch(/^user:/);
+	expect(rows[0]?.metadata).toEqual({ pid: 7, signal: "SIGTERM", exited: true });
+	// Neither the audit row nor any log line names the process.
+	const everything = JSON.stringify(rows) + JSON.stringify(lines);
+	expect(everything).not.toContain("zzname");
+	expect(everything).not.toContain("zzsecret");
+});
 
-test.skipIf(skip)(
-	"a process that outlives SIGTERM is reported, and force kills it",
-	async () => {
-		const soft = await stop(alice, 8, { startTicks: 200 });
-		expect(soft.json()).toEqual({ pid: 8, exited: false });
-		const hard = await stop(alice, 8, { startTicks: 200, force: true });
-		expect(hard.json()).toEqual({ pid: 8, exited: true });
-		expect((await audits()).map((row) => row.metadata)).toEqual(
-			expect.arrayContaining([
-				{ pid: 8, signal: "SIGTERM", exited: false },
-				{ pid: 8, signal: "SIGKILL", exited: true },
-			]),
-		);
-	},
-);
+dbTest("a process that outlives SIGTERM is reported, and force kills it", async () => {
+	const soft = await stop(alice, 8, { startTicks: 200 });
+	expect(soft.json()).toEqual({ pid: 8, exited: false });
+	const hard = await stop(alice, 8, { startTicks: 200, force: true });
+	expect(hard.json()).toEqual({ pid: 8, exited: true });
+	expect((await audits()).map((row) => row.metadata)).toEqual(
+		expect.arrayContaining([
+			{ pid: 8, signal: "SIGTERM", exited: false },
+			{ pid: 8, signal: "SIGKILL", exited: true },
+		]),
+	);
+});
 
-test.skipIf(skip)("the agent's refusals pass through and are not audited", async () => {
+dbTest("the agent's refusals pass through and are not audited", async () => {
 	const gone = await stop(alice, 99);
 	expect(gone.statusCode).toBe(404);
 	expect(gone.json().code).toBe("PROCESS_NOT_FOUND");
@@ -190,7 +180,7 @@ test.skipIf(skip)("the agent's refusals pass through and are not audited", async
 	expect(await audits()).toEqual([]);
 });
 
-test.skipIf(skip)(
+dbTest(
 	"another student, an administrator, and a missing workspace get 404",
 	async () => {
 		expect((await stop(bob, 7)).statusCode).toBe(404);
@@ -209,14 +199,14 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("a stopped workspace answers 409", async () => {
+dbTest("a stopped workspace answers 409", async () => {
 	const stopped = await makeWorkspace(bob, false);
 	const response = await stop(bob, 7, { startTicks: 100 }, stopped);
 	expect(response.statusCode).toBe(409);
 	expect(response.json().code).toBe("WORKSPACE_NOT_RUNNING");
 });
 
-test.skipIf(skip)("a bad pid or body is refused before the agent", async () => {
+dbTest("a bad pid or body is refused before the agent", async () => {
 	for (const pid of ["0", "-1", "1.5", "abc", "99999999999"]) {
 		expect((await stop(alice, pid)).statusCode, pid).toBe(400);
 	}
@@ -224,7 +214,7 @@ test.skipIf(skip)("a bad pid or body is refused before the agent", async () => {
 	expect((await stop(alice, 7, { startTicks: 100, extra: 1 })).statusCode).toBe(400);
 });
 
-test.skipIf(skip)("one stop at a time per workspace", async () => {
+dbTest("one stop at a time per workspace", async () => {
 	const hold = agent.holdNextStop();
 	const first = stop(alice, 7);
 	await hold.reached;
@@ -235,7 +225,7 @@ test.skipIf(skip)("one stop at a time per workspace", async () => {
 	expect((await first).statusCode).toBe(200);
 });
 
-test.skipIf(skip)("stops are rate limited per student", async () => {
+dbTest("stops are rate limited per student", async () => {
 	for (let i = 0; i < PROCESS_STOPS_PER_MINUTE; i++) {
 		expect((await stop(alice, 99)).statusCode).toBe(404);
 	}
@@ -276,7 +266,7 @@ function seedTree() {
 	]);
 }
 
-test.skipIf(skip)(
+dbTest(
 	"the owner stops a process with its children, and Force stop ends the survivors",
 	async () => {
 		seedTree();
@@ -307,7 +297,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("the owner lowers a process tree's priority, audited", async () => {
+dbTest("the owner lowers a process tree's priority, audited", async () => {
 	seedTree();
 	const first = await treeAction(alice, "lower-priority", 7, { startTicks: 100 });
 	expect(first.statusCode).toBe(200);
@@ -326,7 +316,7 @@ test.skipIf(skip)("the owner lowers a process tree's priority, audited", async (
 	expect(asked.statusCode).toBe(400);
 });
 
-test.skipIf(skip)(
+dbTest(
 	"tree actions keep the owner rule and pass the agent's refusals on",
 	async () => {
 		seedTree();

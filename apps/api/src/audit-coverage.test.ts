@@ -11,7 +11,7 @@ import {
 	type MockOidcProvider,
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, hasTestDb, type TestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
@@ -209,7 +209,7 @@ async function addDana(jar: CookieJar): Promise<string> {
 	return (res.json() as { user: { id: string } }).user.id;
 }
 
-describe.skipIf(skip)(`${RESET_LINK_SENT} (SPEC.md section 24.11)`, () => {
+dbDescribe(`${RESET_LINK_SENT} (SPEC.md section 24.11)`, () => {
 	test("a reset link the administrator sends writes an ok row with the token row id only", async () => {
 		await startApp(mailFile);
 		await switchOn();
@@ -260,7 +260,7 @@ describe.skipIf(skip)(`${RESET_LINK_SENT} (SPEC.md section 24.11)`, () => {
 	});
 });
 
-describe.skipIf(skip)(`${INVITATION_EMAILED} (SPEC.md section 24.11)`, () => {
+dbDescribe(`${INVITATION_EMAILED} (SPEC.md section 24.11)`, () => {
 	const NINA = { name: "Nina", email: "nina@example.edu", role: "student" };
 
 	test("creating an invitation with sendEmail writes an ok row with no address", async () => {

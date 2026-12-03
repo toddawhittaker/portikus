@@ -112,15 +112,9 @@ export class CodingAgentBoard {
 	title(terminalId: string, title: string | null): void {
 		if (this.firedAt.get(terminalId)?.removed) return;
 		if ((this.titles.get(terminalId) ?? null) === title) return;
-		this.titles.delete(terminalId);
-		if (title !== null) {
-			this.titles.set(terminalId, title);
-			while (this.titles.size > 2 * MAX_CODING_AGENT_TERMINALS) {
-				const oldest = this.titles.keys().next().value;
-				if (oldest === undefined) break;
-				this.titles.delete(oldest);
-			}
-		}
+		if (title === null) this.titles.delete(terminalId);
+		else
+			rememberBounded(this.titles, terminalId, title, 2 * MAX_CODING_AGENT_TERMINALS);
 		if (this.entries.has(terminalId)) this.changed();
 	}
 
@@ -147,19 +141,18 @@ export class CodingAgentBoard {
 		if (!this.accept(terminalId, at)) return;
 		const existing = this.entries.get(terminalId);
 		if (existing?.agent === agent && existing.state === state) return;
-		this.entries.delete(terminalId);
-		while (this.entries.size >= MAX_CODING_AGENT_TERMINALS) {
-			const oldest = this.entries.keys().next().value;
-			if (oldest === undefined) break;
-			this.entries.delete(oldest);
-		}
-		this.entries.set(terminalId, {
+		rememberBounded(
+			this.entries,
 			terminalId,
-			agent,
-			state,
-			since: this.now().toISOString(),
-			subagents: [],
-		});
+			{
+				terminalId,
+				agent,
+				state,
+				since: this.now().toISOString(),
+				subagents: [],
+			},
+			MAX_CODING_AGENT_TERMINALS,
+		);
 		this.changed();
 	}
 
@@ -480,14 +473,13 @@ export class CodingAgentBoard {
 		removed: boolean,
 		clearedAt = this.firedAt.get(terminalId)?.clearedAt,
 	): void {
-		this.firedAt.delete(terminalId);
-		this.firedAt.set(terminalId, { at, removed, clearedAt });
 		// Cleared and removed terminals leave a time behind; keep that bounded too.
-		while (this.firedAt.size > 2 * MAX_CODING_AGENT_TERMINALS) {
-			const oldest = this.firedAt.keys().next().value;
-			if (oldest === undefined) break;
-			this.firedAt.delete(oldest);
-		}
+		rememberBounded(
+			this.firedAt,
+			terminalId,
+			{ at, removed, clearedAt },
+			2 * MAX_CODING_AGENT_TERMINALS,
+		);
 	}
 
 	subscribe(listener: Listener): () => void {
@@ -503,7 +495,7 @@ export class CodingAgentBoard {
 	}
 }
 
-/** Set a key as the newest, keeping at most a few rows' worth of history. */
+/** Set a key as the newest, dropping the oldest keys beyond `max`. */
 function rememberBounded<T>(
 	map: Map<string, T>,
 	key: string,

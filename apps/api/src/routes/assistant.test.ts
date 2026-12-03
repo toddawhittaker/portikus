@@ -20,13 +20,13 @@ import {
 } from "@portikus/contracts";
 import {
 	createTestDb,
-	hasTestDb,
+	dbDescribe,
 	insertTestLtiMembership,
 	type TestDb,
 } from "@portikus/db/testing";
 import { createLogger } from "@portikus/observability";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import WebSocket from "ws";
 import { createFakeModelClient, type FakeStep } from "../ai/fake-model.js";
 import {
@@ -55,14 +55,12 @@ vi.mock("../ai/model.js", async (importOriginal) => ({
 	createModelClient: () => model.client,
 }));
 
-const skip = !hasTestDb();
 let testDb: TestDb;
 let mock: MockOidcProvider;
 let logLines: string[] = [];
 const ORIGIN = new URL(PUBLIC_URL).origin;
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({
 		users: MATRIX_MOCK_USERS,
@@ -71,7 +69,6 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 });
@@ -95,9 +92,6 @@ async function enableAssistant(extra: Record<string, unknown> = {}): Promise<voi
 }
 
 beforeEach(async () => {
-	if (skip) return;
-	// First: deleting two users would null both users' usage rows into a duplicate.
-	await testDb.db.deleteFrom("ai_usage_days").execute();
 	await testDb.truncate();
 	await enableAssistant();
 	model.client = null;
@@ -341,7 +335,7 @@ function lastToolResults(request: StepRequest) {
 	return last?.role === "tool" ? last.results : [];
 }
 
-describe.skipIf(skip)("who may use the assistant", () => {
+dbDescribe("who may use the assistant", () => {
 	test("a student gets 403 on every route and on the socket upgrade", () =>
 		withApp(async (app) => {
 			const carol = await signIn(app, "carol");
@@ -456,7 +450,7 @@ describe.skipIf(skip)("who may use the assistant", () => {
 		}));
 });
 
-describe.skipIf(skip)("the loop", () => {
+dbDescribe("the loop", () => {
 	test("the system prompt tells the model the site's account email is on", () =>
 		withApp(async (app) => {
 			await testDb.db
@@ -1088,6 +1082,7 @@ describe.skipIf(skip)("the loop", () => {
 
 	test("a pending approval survives a restart and is answered on the new server", async () => {
 		await testDb.truncate();
+		await enableAssistant();
 		const first = await server();
 		let conv: ConversationSummary;
 		let carolJar: CookieJar;
@@ -1219,7 +1214,7 @@ describe.skipIf(skip)("the loop", () => {
 		}));
 });
 
-describe.skipIf(skip)("bulk work through run_batch", () => {
+dbDescribe("bulk work through run_batch", () => {
 	const invite = (email: string) => ({
 		body: { email, name: "Student", role: "student" },
 	});
@@ -1421,7 +1416,7 @@ describe.skipIf(skip)("bulk work through run_batch", () => {
 		}));
 });
 
-describe.skipIf(skip)("Diagnose", () => {
+dbDescribe("Diagnose", () => {
 	/** A stopped workspace with no agent, so its agent reads answer with errors the model still sees. */
 	async function makeWorkspace(): Promise<string> {
 		const owner = await testDb.db

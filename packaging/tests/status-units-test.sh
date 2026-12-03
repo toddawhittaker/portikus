@@ -4,7 +4,8 @@
 # editing the command (docs/SPEC.md section 5.1). Runs the real command with
 # a fake systemctl against a directory holding an empty file for each unit
 # nfpm.yaml installs. Template units (name@.service) have no state of their
-# own, so they are not listed.
+# own, so they are not listed. The units setup installs in /etc/systemd/system
+# are listed too.
 # Usage: packaging/tests/status-units-test.sh
 set -euo pipefail
 
@@ -24,10 +25,15 @@ shipped=$(sed -n 's|^ *dst: /usr/lib/systemd/system/\(portikus-[^ /]*\)$|\1|p' "
 [ "$(grep -c . <<<"$shipped")" -ge 30 ] || fail "nfpm.yaml names under 30 units, so the match is untested"
 grep -q '@\.service$' <<<"$shipped" || fail "nfpm.yaml ships no template unit, so the skip is untested"
 
-mkdir "$work/units" "$work/bin"
+setup_units="portikus-dex.service portikus-thinpool-status.timer portikus-storage-attach.service portikus-workspace-limits.service"
+
+mkdir "$work/units" "$work/etc-units" "$work/bin"
 while read -r unit; do
 	: >"$work/units/$unit"
 done <<<"$shipped"
+for unit in $setup_units; do
+	: >"$work/etc-units/$unit"
+done
 # A drop-in directory and a file that is no unit sit beside the units.
 mkdir "$work/units/portikus-api.service.d"
 : >"$work/units/portikus-notes.txt"
@@ -43,9 +49,10 @@ esac
 SH2
 chmod 0755 "$work/bin/systemctl"
 
-# The command as installed, but reading the fake unit directory.
-sed "s|^UNIT_DIR=.*|UNIT_DIR=$work/units|" "$command_file" >"$work/portikus"
+# The command as installed, but reading the fake unit directories.
+sed -e "s|^UNIT_DIR=.*|UNIT_DIR=$work/units|" -e "s|^SETUP_UNIT_DIR=.*|SETUP_UNIT_DIR=$work/etc-units|" "$command_file" >"$work/portikus"
 grep -q "^UNIT_DIR=$work/units\$" "$work/portikus" || fail "the command has no UNIT_DIR line to point at the fake directory"
+grep -q "^SETUP_UNIT_DIR=$work/etc-units\$" "$work/portikus" || fail "the command has no SETUP_UNIT_DIR line to point at the fake directory"
 
 report=$(PATH="$work/bin:$PATH" sh "$work/portikus" status)
 
@@ -59,6 +66,10 @@ while read -r unit; do
 		;;
 	esac
 done <<<"$shipped"
+
+for unit in $setup_units; do
+	grep -q "^$unit " <<<"$report" || fail "status does not list $unit, which setup installs"
+done
 
 grep -qx 'portikus-api.service *active' <<<"$report" || fail "status does not show the API as active"
 grep -qx 'portikus-worker.service *failed' <<<"$report" || fail "status does not show the worker's failed state"

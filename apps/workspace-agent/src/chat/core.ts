@@ -560,6 +560,7 @@ export class ChatCore {
 				client.socket,
 				JSON.stringify(this.snapshot(this.cards.current, this.turnRunning, false)),
 			);
+			// No lists: an attached tab already has them, since a change is broadcast.
 			this.writeState(client.socket, [], context);
 			// A note under review outlives a /clear the student typed meanwhile.
 			const review = this.fresh.reviewEvent();

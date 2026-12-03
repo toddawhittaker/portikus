@@ -1,15 +1,15 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import {
 	countProjectPoints,
 	MAX_POINTS_PER_PROJECT,
 	recordRecoveryPoint,
 } from "./recovery-points.js";
-import { createTestDb, hasTestDb, insertTestUser, type TestDb } from "./testing.js";
+import { createTestDb, dbDescribe, insertTestUser, type TestDb } from "./testing.js";
 
 const SHA = "a".repeat(64);
 const FP = "b".repeat(64);
 
-describe.skipIf(!hasTestDb())("recordRecoveryPoint", () => {
+dbDescribe("recordRecoveryPoint", () => {
 	let t: TestDb;
 	let workspaceId: string;
 	let projectId: string;

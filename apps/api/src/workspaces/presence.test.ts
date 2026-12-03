@@ -1,11 +1,11 @@
 import { PassThrough } from "node:stream";
 import {
 	createTestDb,
-	hasTestDb,
+	dbTest,
 	insertTestUser,
 	type TestDb,
 } from "@portikus/db/testing";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 import { holdPresenceWhile } from "./presence.js";
 
 /**
@@ -13,21 +13,17 @@ import { holdPresenceWhile } from "./presence.js";
  * idle stop does not cut it off when no page is open (SPEC.md §6.4, §11.2).
  */
 
-const skip = !hasTestDb();
 let testDb: TestDb;
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 });
 
@@ -61,7 +57,7 @@ async function until(check: () => Promise<boolean>): Promise<void> {
 	}
 }
 
-test.skipIf(skip)("a stream holds presence until it ends", async () => {
+dbTest("a stream holds presence until it ends", async () => {
 	const workspaceId = await makeWorkspace();
 	const stream = new PassThrough();
 	await holdPresenceWhile(testDb.db, workspaceId, stream);
@@ -71,7 +67,7 @@ test.skipIf(skip)("a stream holds presence until it ends", async () => {
 	await until(async () => (await connections(workspaceId)) === 0);
 });
 
-test.skipIf(skip)("an aborted stream gives presence back", async () => {
+dbTest("an aborted stream gives presence back", async () => {
 	const workspaceId = await makeWorkspace();
 	const stream = new PassThrough();
 	await holdPresenceWhile(testDb.db, workspaceId, stream);
@@ -80,7 +76,7 @@ test.skipIf(skip)("an aborted stream gives presence back", async () => {
 	await until(async () => (await connections(workspaceId)) === 0);
 });
 
-test.skipIf(skip)("a stream that ends while presence opens leaves no row", async () => {
+dbTest("a stream that ends while presence opens leaves no row", async () => {
 	const workspaceId = await makeWorkspace();
 	const stream = new PassThrough();
 	const held = holdPresenceWhile(testDb.db, workspaceId, stream);

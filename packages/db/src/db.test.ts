@@ -13,8 +13,8 @@ import { migrateDownTo } from "./migrate-testing.js";
 import {
 	basePrefix,
 	createTestDb,
+	dbTest,
 	dropOrphanedDbs,
-	hasTestDb,
 	hostId,
 	insertTestLtiMembership,
 	insertTestLtiUser,
@@ -29,13 +29,6 @@ vi.setConfig({ hookTimeout: 30_000 });
 let labelCounter = 0;
 function testLabel(): string {
 	return `ws-test-${++labelCounter}`;
-}
-
-if (!hasTestDb()) {
-	console.log(
-		"TEST_DATABASE_URL is not set — skipping database tests. " +
-			"See docs/WORKFLOW.md for how to run a local Postgres.",
-	);
 }
 
 // Migration tests run real migrations down and back up against PostgreSQL,
@@ -57,13 +50,13 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 		await t.truncate();
 	});
 
-	test.skipIf(!hasTestDb())("migrate twice is idempotent", async () => {
+	dbTest("migrate twice is idempotent", async () => {
 		const { migrateToLatest } = await import("./migrate.js");
 		const applied = await migrateToLatest(t.db);
 		expect(applied).toEqual([]);
 	});
 
-	test.skipIf(!hasTestDb())("workspaces table accepts a valid row", async () => {
+	dbTest("workspaces table accepts a valid row", async () => {
 		const userId = await insertTestUser(t.db);
 		const row = await t.db
 			.insertInto("workspaces")
@@ -82,7 +75,7 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 		expect(row.created_at).toBeInstanceOf(Date);
 	});
 
-	test.skipIf(!hasTestDb())("workspaces rejects duplicate owner_user_id", async () => {
+	dbTest("workspaces rejects duplicate owner_user_id", async () => {
 		const userId = await insertTestUser(t.db);
 		await t.db
 			.insertInto("workspaces")
@@ -101,7 +94,7 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 		).rejects.toThrow(/unique|duplicate/i);
 	});
 
-	test.skipIf(!hasTestDb())("workspaces rejects an invalid state", async () => {
+	dbTest("workspaces rejects an invalid state", async () => {
 		const userId = await insertTestUser(t.db);
 		await expect(
 			t.db
@@ -116,7 +109,7 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 		).rejects.toThrow(/check|violates/i);
 	});
 
-	test.skipIf(!hasTestDb())("workspace_connections accepts a valid row", async () => {
+	dbTest("workspace_connections accepts a valid row", async () => {
 		const ws = await t.db
 			.insertInto("workspaces")
 			.values({
@@ -137,37 +130,34 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 		expect(conn.connected_at).toBeInstanceOf(Date);
 	});
 
-	test.skipIf(!hasTestDb())(
-		"cascade delete removes connections when workspace is deleted",
-		async () => {
-			const ws = await t.db
-				.insertInto("workspaces")
-				.values({
-					label: testLabel(),
-					owner_user_id: await insertTestUser(t.db),
-					state: "running",
-				})
-				.returning("id")
-				.executeTakeFirstOrThrow();
+	dbTest("cascade delete removes connections when workspace is deleted", async () => {
+		const ws = await t.db
+			.insertInto("workspaces")
+			.values({
+				label: testLabel(),
+				owner_user_id: await insertTestUser(t.db),
+				state: "running",
+			})
+			.returning("id")
+			.executeTakeFirstOrThrow();
 
-			await t.db
-				.insertInto("workspace_connections")
-				.values({ workspace_id: ws.id })
-				.execute();
+		await t.db
+			.insertInto("workspace_connections")
+			.values({ workspace_id: ws.id })
+			.execute();
 
-			await t.db.deleteFrom("workspaces").where("id", "=", ws.id).execute();
+		await t.db.deleteFrom("workspaces").where("id", "=", ws.id).execute();
 
-			const remaining = await t.db
-				.selectFrom("workspace_connections")
-				.where("workspace_id", "=", ws.id)
-				.selectAll()
-				.execute();
+		const remaining = await t.db
+			.selectFrom("workspace_connections")
+			.where("workspace_id", "=", ws.id)
+			.selectAll()
+			.execute();
 
-			expect(remaining).toHaveLength(0);
-		},
-	);
+		expect(remaining).toHaveLength(0);
+	});
 
-	test.skipIf(!hasTestDb())("audit_events table accepts a valid row", async () => {
+	dbTest("audit_events table accepts a valid row", async () => {
 		const row = await t.db
 			.insertInto("audit_events")
 			.values({
@@ -185,27 +175,24 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 		expect(row.at).toBeInstanceOf(Date);
 	});
 
-	test.skipIf(!hasTestDb())(
-		"users rejects a duplicate issuer and subject pair",
-		async () => {
-			await insertTestUser(t.db, { oidc_subject: "subject-dup" });
+	dbTest("users rejects a duplicate issuer and subject pair", async () => {
+		await insertTestUser(t.db, { oidc_subject: "subject-dup" });
 
-			const err = await t.db
-				.insertInto("users")
-				.values({
-					oidc_issuer: "https://test.invalid",
-					oidc_subject: "subject-dup",
-					display_name: "Test User",
-					role: "student",
-				})
-				.execute()
-				.catch((e: { code?: string }) => e);
+		const err = await t.db
+			.insertInto("users")
+			.values({
+				oidc_issuer: "https://test.invalid",
+				oidc_subject: "subject-dup",
+				display_name: "Test User",
+				role: "student",
+			})
+			.execute()
+			.catch((e: { code?: string }) => e);
 
-			expect((err as { code?: string }).code).toBe("23505");
-		},
-	);
+		expect((err as { code?: string }).code).toBe("23505");
+	});
 
-	test.skipIf(!hasTestDb())("deleting a user cascades to its sessions", async () => {
+	dbTest("deleting a user cascades to its sessions", async () => {
 		const userId = await insertTestUser(t.db);
 		await t.db
 			.insertInto("sessions")
@@ -226,7 +213,7 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 		expect(remaining).toHaveLength(0);
 	});
 
-	test.skipIf(!hasTestDb())("workspaces rejects an unknown owner", async () => {
+	dbTest("workspaces rejects an unknown owner", async () => {
 		const err = await t.db
 			.insertInto("workspaces")
 			.values({
@@ -240,7 +227,7 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 		expect((err as { code?: string }).code).toBe("23503");
 	});
 
-	test.skipIf(!hasTestDb())("terminals table accepts a valid row", async () => {
+	dbTest("terminals table accepts a valid row", async () => {
 		const ws = await t.db
 			.insertInto("workspaces")
 			.values({
@@ -271,124 +258,112 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 		expect(row.baseline_head).toBeNull();
 	});
 
-	test.skipIf(!hasTestDb())(
-		"a terminal can record a launcher and its baseline",
-		async () => {
-			const ws = await t.db
-				.insertInto("workspaces")
-				.values({
-					label: testLabel(),
-					owner_user_id: await insertTestUser(t.db),
-					state: "running",
-				})
-				.returning("id")
-				.executeTakeFirstOrThrow();
-			const sha = "a".repeat(40);
-			const head = "b".repeat(64);
-			const row = await t.db
-				.insertInto("terminals")
-				.values({
-					workspace_id: ws.id,
-					name: "claude",
-					cwd: "/home/student/projects/essay",
-					agent: "claude",
-					baseline_object_id: sha,
-					baseline_head: head,
-				})
-				.returning(["agent", "baseline_object_id", "baseline_head"])
-				.executeTakeFirstOrThrow();
-			expect(row.agent).toBe("claude");
-			expect(row.baseline_object_id).toBe(sha);
-			expect(row.baseline_head).toBe(head);
-		},
-	);
+	dbTest("a terminal can record a launcher and its baseline", async () => {
+		const ws = await t.db
+			.insertInto("workspaces")
+			.values({
+				label: testLabel(),
+				owner_user_id: await insertTestUser(t.db),
+				state: "running",
+			})
+			.returning("id")
+			.executeTakeFirstOrThrow();
+		const sha = "a".repeat(40);
+		const head = "b".repeat(64);
+		const row = await t.db
+			.insertInto("terminals")
+			.values({
+				workspace_id: ws.id,
+				name: "claude",
+				cwd: "/home/student/projects/essay",
+				agent: "claude",
+				baseline_object_id: sha,
+				baseline_head: head,
+			})
+			.returning(["agent", "baseline_object_id", "baseline_head"])
+			.executeTakeFirstOrThrow();
+		expect(row.agent).toBe("claude");
+		expect(row.baseline_object_id).toBe(sha);
+		expect(row.baseline_head).toBe(head);
+	});
 
 	// --- migration 0010: the terminal's own colour scheme ---
 
-	test.skipIf(!hasTestDb())(
-		"a terminal is dark unless the row says light",
-		async () => {
-			const ws = await t.db
-				.insertInto("workspaces")
-				.values({
-					label: testLabel(),
-					owner_user_id: await insertTestUser(t.db),
-					state: "running",
-				})
-				.returning("id")
-				.executeTakeFirstOrThrow();
+	dbTest("a terminal is dark unless the row says light", async () => {
+		const ws = await t.db
+			.insertInto("workspaces")
+			.values({
+				label: testLabel(),
+				owner_user_id: await insertTestUser(t.db),
+				state: "running",
+			})
+			.returning("id")
+			.executeTakeFirstOrThrow();
 
-			const fallback = await t.db
-				.insertInto("terminals")
-				.values({ workspace_id: ws.id, name: "shell", cwd: "/home/student" })
-				.returning("theme")
-				.executeTakeFirstOrThrow();
-			expect(fallback.theme).toBe("dark");
+		const fallback = await t.db
+			.insertInto("terminals")
+			.values({ workspace_id: ws.id, name: "shell", cwd: "/home/student" })
+			.returning("theme")
+			.executeTakeFirstOrThrow();
+		expect(fallback.theme).toBe("dark");
 
-			const chosen = await t.db
-				.insertInto("terminals")
-				.values({
-					workspace_id: ws.id,
-					name: "bright",
-					cwd: "/home/student",
-					theme: "light",
-				})
-				.returning("theme")
-				.executeTakeFirstOrThrow();
-			expect(chosen.theme).toBe("light");
-		},
-	);
+		const chosen = await t.db
+			.insertInto("terminals")
+			.values({
+				workspace_id: ws.id,
+				name: "bright",
+				cwd: "/home/student",
+				theme: "light",
+			})
+			.returning("theme")
+			.executeTakeFirstOrThrow();
+		expect(chosen.theme).toBe("light");
+	});
 
-	test.skipIf(!hasTestDb())(
-		"deleting a workspace cascades to its terminals",
-		async () => {
-			const ws = await t.db
-				.insertInto("workspaces")
-				.values({
-					label: testLabel(),
-					owner_user_id: await insertTestUser(t.db),
-					state: "running",
-				})
-				.returning("id")
-				.executeTakeFirstOrThrow();
+	dbTest("deleting a workspace cascades to its terminals", async () => {
+		const ws = await t.db
+			.insertInto("workspaces")
+			.values({
+				label: testLabel(),
+				owner_user_id: await insertTestUser(t.db),
+				state: "running",
+			})
+			.returning("id")
+			.executeTakeFirstOrThrow();
 
-			await t.db
-				.insertInto("terminals")
-				.values({ workspace_id: ws.id, name: "shell", cwd: "/home/student" })
-				.execute();
+		await t.db
+			.insertInto("terminals")
+			.values({ workspace_id: ws.id, name: "shell", cwd: "/home/student" })
+			.execute();
 
-			await t.db.deleteFrom("workspaces").where("id", "=", ws.id).execute();
+		await t.db.deleteFrom("workspaces").where("id", "=", ws.id).execute();
 
-			const remaining = await t.db
-				.selectFrom("terminals")
-				.where("workspace_id", "=", ws.id)
-				.selectAll()
-				.execute();
-			expect(remaining).toHaveLength(0);
-		},
-	);
+		const remaining = await t.db
+			.selectFrom("terminals")
+			.where("workspace_id", "=", ws.id)
+			.selectAll()
+			.execute();
+		expect(remaining).toHaveLength(0);
+	});
 
-	test.skipIf(!hasTestDb())(
-		"workspaces stores the agent token and address",
-		async () => {
-			const row = await t.db
-				.insertInto("workspaces")
-				.values({
-					label: testLabel(),
-					owner_user_id: await insertTestUser(t.db),
-					state: "running",
-					agent_token: "a".repeat(64),
-					agent_address: "10.99.0.5",
-				})
-				.returningAll()
-				.executeTakeFirstOrThrow();
+	dbTest("workspaces stores the agent token and address", async () => {
+		const row = await t.db
+			.insertInto("workspaces")
+			.values({
+				label: testLabel(),
+				owner_user_id: await insertTestUser(t.db),
+				state: "running",
+				agent_token: "a".repeat(64),
+				agent_address: "10.99.0.5",
+			})
+			.returningAll()
+			.executeTakeFirstOrThrow();
 
-			expect(row.agent_token).toBe("a".repeat(64));
-			expect(row.agent_address).toBe("10.99.0.5");
-		},
-	);
+		expect(row.agent_token).toBe("a".repeat(64));
+		expect(row.agent_address).toBe("10.99.0.5");
+	});
 
-	test.skipIf(!hasTestDb())("projects table accepts a valid row", async () => {
+	dbTest("projects table accepts a valid row", async () => {
 		const ws = await t.db
 			.insertInto("workspaces")
 			.values({
@@ -417,7 +392,7 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 		expect(row.created_at).toBeInstanceOf(Date);
 	});
 
-	test.skipIf(!hasTestDb())("projects rejects a bad state or source", async () => {
+	dbTest("projects rejects a bad state or source", async () => {
 		const ws = await t.db
 			.insertInto("workspaces")
 			.values({
@@ -449,81 +424,75 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 		).rejects.toThrow();
 	});
 
-	test.skipIf(!hasTestDb())(
-		"projects rejects a duplicate slug per workspace",
-		async () => {
-			const ws = await t.db
-				.insertInto("workspaces")
-				.values({
-					label: testLabel(),
-					owner_user_id: await insertTestUser(t.db),
-					state: "running",
-				})
-				.returning("id")
-				.executeTakeFirstOrThrow();
+	dbTest("projects rejects a duplicate slug per workspace", async () => {
+		const ws = await t.db
+			.insertInto("workspaces")
+			.values({
+				label: testLabel(),
+				owner_user_id: await insertTestUser(t.db),
+				state: "running",
+			})
+			.returning("id")
+			.executeTakeFirstOrThrow();
 
-			const values = {
+		const values = {
+			workspace_id: ws.id,
+			slug: "demo",
+			name: "Demo",
+			path: "/home/student/projects/demo",
+			source: "new",
+		};
+		await t.db.insertInto("projects").values(values).execute();
+		await expect(
+			t.db.insertInto("projects").values(values).execute(),
+		).rejects.toThrow();
+	});
+
+	dbTest("deleting a project leaves its terminals with a null project_id", async () => {
+		const ws = await t.db
+			.insertInto("workspaces")
+			.values({
+				label: testLabel(),
+				owner_user_id: await insertTestUser(t.db),
+				state: "running",
+			})
+			.returning("id")
+			.executeTakeFirstOrThrow();
+
+		const project = await t.db
+			.insertInto("projects")
+			.values({
 				workspace_id: ws.id,
 				slug: "demo",
 				name: "Demo",
 				path: "/home/student/projects/demo",
 				source: "new",
-			};
-			await t.db.insertInto("projects").values(values).execute();
-			await expect(
-				t.db.insertInto("projects").values(values).execute(),
-			).rejects.toThrow();
-		},
-	);
+			})
+			.returning("id")
+			.executeTakeFirstOrThrow();
 
-	test.skipIf(!hasTestDb())(
-		"deleting a project leaves its terminals with a null project_id",
-		async () => {
-			const ws = await t.db
-				.insertInto("workspaces")
-				.values({
-					label: testLabel(),
-					owner_user_id: await insertTestUser(t.db),
-					state: "running",
-				})
-				.returning("id")
-				.executeTakeFirstOrThrow();
+		const terminal = await t.db
+			.insertInto("terminals")
+			.values({
+				workspace_id: ws.id,
+				name: "shell",
+				cwd: "/home/student/projects/demo",
+				project_id: project.id,
+			})
+			.returning("id")
+			.executeTakeFirstOrThrow();
 
-			const project = await t.db
-				.insertInto("projects")
-				.values({
-					workspace_id: ws.id,
-					slug: "demo",
-					name: "Demo",
-					path: "/home/student/projects/demo",
-					source: "new",
-				})
-				.returning("id")
-				.executeTakeFirstOrThrow();
+		await t.db.deleteFrom("projects").where("id", "=", project.id).execute();
 
-			const terminal = await t.db
-				.insertInto("terminals")
-				.values({
-					workspace_id: ws.id,
-					name: "shell",
-					cwd: "/home/student/projects/demo",
-					project_id: project.id,
-				})
-				.returning("id")
-				.executeTakeFirstOrThrow();
+		const row = await t.db
+			.selectFrom("terminals")
+			.where("id", "=", terminal.id)
+			.selectAll()
+			.executeTakeFirstOrThrow();
+		expect(row.project_id).toBeNull();
+	});
 
-			await t.db.deleteFrom("projects").where("id", "=", project.id).execute();
-
-			const row = await t.db
-				.selectFrom("terminals")
-				.where("id", "=", terminal.id)
-				.selectAll()
-				.executeTakeFirstOrThrow();
-			expect(row.project_id).toBeNull();
-		},
-	);
-
-	test.skipIf(!hasTestDb())("settings holds exactly one row, with id 1", async () => {
+	dbTest("settings holds exactly one row, with id 1", async () => {
 		await t.db
 			.insertInto("settings")
 			.values({ id: 1, shutdown_grace_seconds: 600 })
@@ -540,7 +509,7 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 		).rejects.toThrow();
 	});
 
-	test.skipIf(!hasTestDb())("settings rejects a negative grace period", async () => {
+	dbTest("settings rejects a negative grace period", async () => {
 		await expect(
 			t.db
 				.insertInto("settings")
@@ -549,28 +518,25 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 		).rejects.toThrow();
 	});
 
-	test.skipIf(!hasTestDb())(
-		"a user grace override defaults to null and rejects negatives",
-		async () => {
-			const userId = await insertTestUser(t.db);
-			const row = await t.db
-				.selectFrom("users")
-				.select("shutdown_grace_seconds")
+	dbTest("a user grace override defaults to null and rejects negatives", async () => {
+		const userId = await insertTestUser(t.db);
+		const row = await t.db
+			.selectFrom("users")
+			.select("shutdown_grace_seconds")
+			.where("id", "=", userId)
+			.executeTakeFirstOrThrow();
+		expect(row.shutdown_grace_seconds).toBeNull();
+
+		await expect(
+			t.db
+				.updateTable("users")
+				.set({ shutdown_grace_seconds: -1 })
 				.where("id", "=", userId)
-				.executeTakeFirstOrThrow();
-			expect(row.shutdown_grace_seconds).toBeNull();
+				.execute(),
+		).rejects.toThrow();
+	});
 
-			await expect(
-				t.db
-					.updateTable("users")
-					.set({ shutdown_grace_seconds: -1 })
-					.where("id", "=", userId)
-					.execute(),
-			).rejects.toThrow();
-		},
-	);
-
-	test.skipIf(!hasTestDb())("workspaces record a disconnect time", async () => {
+	dbTest("workspaces record a disconnect time", async () => {
 		const userId = await insertTestUser(t.db);
 		const row = await t.db
 			.insertInto("workspaces")
@@ -585,20 +551,17 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 		expect(row.disconnected_at).toBeInstanceOf(Date);
 	});
 
-	test.skipIf(!hasTestDb())(
-		"a new user starts with empty editor settings",
-		async () => {
-			const userId = await insertTestUser(t.db);
-			const row = await t.db
-				.selectFrom("users")
-				.select("editor_settings")
-				.where("id", "=", userId)
-				.executeTakeFirstOrThrow();
-			expect(row.editor_settings).toEqual({});
-		},
-	);
+	dbTest("a new user starts with empty editor settings", async () => {
+		const userId = await insertTestUser(t.db);
+		const row = await t.db
+			.selectFrom("users")
+			.select("editor_settings")
+			.where("id", "=", userId)
+			.executeTakeFirstOrThrow();
+		expect(row.editor_settings).toEqual({});
+	});
 
-	test.skipIf(!hasTestDb())("migrations roll back and reapply", async () => {
+	dbTest("migrations roll back and reapply", async () => {
 		const { Migrator } = await import("kysely/migration");
 		const { migrations } = await import("./migrations/index.js");
 		const rollback = new Error("rollback");
@@ -688,7 +651,7 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 		).rejects.toBe(rollback);
 	});
 
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"migrateDownTo stops at the named migration and rejects a bad name",
 		async () => {
 			const { Migrator } = await import("kysely/migration");
@@ -724,66 +687,63 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 
 	// --- migration 0016: account links and the role grant ---
 
-	test.skipIf(!hasTestDb())(
-		"0016 backfills provider_role from role and rolls back cleanly",
-		async () => {
-			const { Migrator } = await import("kysely/migration");
-			const { migrations } = await import("./migrations/index.js");
-			const rollback = new Error("rollback");
+	dbTest("0016 backfills provider_role from role and rolls back cleanly", async () => {
+		const { Migrator } = await import("kysely/migration");
+		const { migrations } = await import("./migrations/index.js");
+		const rollback = new Error("rollback");
 
-			await expect(
-				t.db.transaction().execute(async (trx) => {
-					const migrator = new Migrator({
-						db: trx,
-						provider: { getMigrations: async () => migrations },
-					});
-					await migrateDownTo(migrator, "0016_account_links");
-					const down = await migrator.migrateDown();
-					expect(down.error).toBeUndefined();
-					expect(down.results?.[0]?.migrationName).toBe("0016_account_links");
-					const gone = await sql<{ n: number }>`
+		await expect(
+			t.db.transaction().execute(async (trx) => {
+				const migrator = new Migrator({
+					db: trx,
+					provider: { getMigrations: async () => migrations },
+				});
+				await migrateDownTo(migrator, "0016_account_links");
+				const down = await migrator.migrateDown();
+				expect(down.error).toBeUndefined();
+				expect(down.results?.[0]?.migrationName).toBe("0016_account_links");
+				const gone = await sql<{ n: number }>`
 					select count(*)::int as n from information_schema.tables
 					where table_name in ('account_links', 'account_link_intents')`.execute(trx);
-					expect(gone.rows[0]?.n).toBe(0);
-					const columns = await sql<{ n: number }>`
+				expect(gone.rows[0]?.n).toBe(0);
+				const columns = await sql<{ n: number }>`
 					select count(*)::int as n from information_schema.columns
 					where table_name = 'users' and column_name in ('provider_role', 'granted_role')`.execute(
-						trx,
-					);
-					expect(columns.rows[0]?.n).toBe(0);
+					trx,
+				);
+				expect(columns.rows[0]?.n).toBe(0);
 
-					const ids: Record<string, string> = {};
-					for (const role of ["student", "instructor", "administrator"]) {
-						const { rows } = await sql<{ id: string }>`
+				const ids: Record<string, string> = {};
+				for (const role of ["student", "instructor", "administrator"]) {
+					const { rows } = await sql<{ id: string }>`
 						insert into users (oidc_issuer, oidc_subject, display_name, role)
 						values ('https://idp.test', ${role}, 'Someone', ${role}) returning id`.execute(
-							trx,
-						);
-						ids[role] = rows[0]?.id as string;
-					}
+						trx,
+					);
+					ids[role] = rows[0]?.id as string;
+				}
 
-					const up = await migrator.migrateToLatest();
-					expect(up.error).toBeUndefined();
-					const rows = await trx
-						.selectFrom("users")
-						.select(["id", "role", "provider_role", "granted_role"])
-						.execute();
-					for (const role of ["student", "instructor", "administrator"]) {
-						expect(rows.find((r) => r.id === ids[role])).toMatchObject({
-							role,
-							provider_role: role,
-							granted_role: null,
-						});
-					}
-					throw rollback;
-				}),
-			).rejects.toBe(rollback);
-		},
-	);
+				const up = await migrator.migrateToLatest();
+				expect(up.error).toBeUndefined();
+				const rows = await trx
+					.selectFrom("users")
+					.select(["id", "role", "provider_role", "granted_role"])
+					.execute();
+				for (const role of ["student", "instructor", "administrator"]) {
+					expect(rows.find((r) => r.id === ids[role])).toMatchObject({
+						role,
+						provider_role: role,
+						granted_role: null,
+					});
+				}
+				throw rollback;
+			}),
+		).rejects.toBe(rollback);
+	});
 
 	// --- migration 0019: the local administrator ---
 
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"0019 adds must_change_password, drops setup_codes, and rolls back cleanly",
 		async () => {
 			const { Migrator } = await import("kysely/migration");
@@ -831,7 +791,7 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 
 	// --- migration 0017: session method and the link's archive stamp ---
 
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"0017 backfills session methods and the link's archive stamp, and rolls back",
 		async () => {
 			const { Migrator } = await import("kysely/migration");
@@ -912,7 +872,7 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 		},
 	);
 
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"sessions refuse an unknown method and a course user on a non-launch session",
 		async () => {
 			const user = await insertTestUser(t.db);
@@ -941,20 +901,17 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 		},
 	);
 
-	test.skipIf(!hasTestDb())(
-		"a user inserted with only a role gets it as provider_role",
-		async () => {
-			const id = await insertTestUser(t.db, { role: "administrator" });
-			const row = await t.db
-				.selectFrom("users")
-				.select(["provider_role", "granted_role"])
-				.where("id", "=", id)
-				.executeTakeFirstOrThrow();
-			expect(row).toEqual({ provider_role: "administrator", granted_role: null });
-		},
-	);
+	dbTest("a user inserted with only a role gets it as provider_role", async () => {
+		const id = await insertTestUser(t.db, { role: "administrator" });
+		const row = await t.db
+			.selectFrom("users")
+			.select(["provider_role", "granted_role"])
+			.where("id", "=", id)
+			.executeTakeFirstOrThrow();
+		expect(row).toEqual({ provider_role: "administrator", granted_role: null });
+	});
 
-	test.skipIf(!hasTestDb())("granted_role accepts only the two grants", async () => {
+	dbTest("granted_role accepts only the two grants", async () => {
 		const id = await insertTestUser(t.db);
 		for (const grant of ["instructor", "administrator", null]) {
 			await t.db
@@ -981,7 +938,7 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 		).rejects.toThrow(/users_provider_role_check/);
 	});
 
-	test.skipIf(!hasTestDb())("a course account can never hold a grant", async () => {
+	dbTest("a course account can never hold a grant", async () => {
 		const id = await insertTestLtiUser(t.db);
 		for (const grant of ["instructor", "administrator"]) {
 			await expect(
@@ -999,7 +956,7 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 		).rejects.toThrow(/users_granted_role_sso_check/);
 	});
 
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"account_links: one per platform per SSO account, one per course account",
 		async () => {
 			const sso = await insertTestUser(t.db);
@@ -1050,7 +1007,7 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 		},
 	);
 
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"account_link_intents: one per session, removed with the session",
 		async () => {
 			const course = await insertTestLtiUser(t.db);
@@ -1082,7 +1039,7 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 		},
 	);
 
-	test.skipIf(!hasTestDb())("the new tables carry their indexes", async () => {
+	dbTest("the new tables carry their indexes", async () => {
 		const { rows } = await sql<{ indexname: string; indexdef: string }>`
 			SELECT indexname, indexdef FROM pg_indexes
 			WHERE indexname IN ('account_links_user_id_idx', 'account_link_intents_expires_at_idx')
@@ -1096,72 +1053,58 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 
 	// --- migration 0015: LTI launch and the instructor role ---
 
-	test.skipIf(!hasTestDb())(
-		"the role check accepts instructor and refuses others",
-		async () => {
-			const id = await insertTestUser(t.db, { role: "instructor" });
-			expect(id).toBeTruthy();
-			// Since 0016 the copied provider_role check may fire first; either refuses.
-			await expect(insertTestUser(t.db, { role: "teacher" as never })).rejects.toThrow(
-				/users_(provider_)?role_check/,
-			);
-		},
-	);
+	dbTest("the role check accepts instructor and refuses others", async () => {
+		const id = await insertTestUser(t.db, { role: "instructor" });
+		expect(id).toBeTruthy();
+		// Since 0016 the copied provider_role check may fire first; either refuses.
+		await expect(insertTestUser(t.db, { role: "teacher" as never })).rejects.toThrow(
+			/users_(provider_)?role_check/,
+		);
+	});
 
-	test.skipIf(!hasTestDb())(
-		"a membership role is student or instructor only",
-		async () => {
-			const userId = await insertTestLtiUser(t.db);
-			await expect(
-				insertTestLtiMembership(t.db, userId, { role: "administrator" as never }),
-			).rejects.toThrow(/check constraint/);
-		},
-	);
+	dbTest("a membership role is student or instructor only", async () => {
+		const userId = await insertTestLtiUser(t.db);
+		await expect(
+			insertTestLtiMembership(t.db, userId, { role: "administrator" as never }),
+		).rejects.toThrow(/check constraint/);
+	});
 
-	test.skipIf(!hasTestDb())(
-		"a course is unique per platform and context id",
-		async () => {
-			const values = {
-				platform_issuer: "https://lms.x",
-				context_id: "c1",
-				platform_name: "X",
-			};
-			const row = await t.db
-				.insertInto("lti_contexts")
-				.values(values)
-				.returningAll()
-				.executeTakeFirstOrThrow();
-			expect(row.title).toBe("");
-			await expect(
-				t.db.insertInto("lti_contexts").values(values).execute(),
-			).rejects.toThrow(/lti_contexts_platform_context_key/);
-			await t.db
-				.insertInto("lti_contexts")
-				.values({ ...values, platform_issuer: "https://lms.y" })
-				.execute();
-		},
-	);
+	dbTest("a course is unique per platform and context id", async () => {
+		const values = {
+			platform_issuer: "https://lms.x",
+			context_id: "c1",
+			platform_name: "X",
+		};
+		const row = await t.db
+			.insertInto("lti_contexts")
+			.values(values)
+			.returningAll()
+			.executeTakeFirstOrThrow();
+		expect(row.title).toBe("");
+		await expect(
+			t.db.insertInto("lti_contexts").values(values).execute(),
+		).rejects.toThrow(/lti_contexts_platform_context_key/);
+		await t.db
+			.insertInto("lti_contexts")
+			.values({ ...values, platform_issuer: "https://lms.y" })
+			.execute();
+	});
 
-	test.skipIf(!hasTestDb())(
-		"deleting a user or a course removes its memberships",
-		async () => {
-			const a = await insertTestLtiUser(t.db);
-			const b = await insertTestLtiUser(t.db);
-			const courseId = await insertTestLtiMembership(t.db, a, { role: "instructor" });
-			expect(await insertTestLtiMembership(t.db, b)).toBe(courseId);
+	dbTest("deleting a user or a course removes its memberships", async () => {
+		const a = await insertTestLtiUser(t.db);
+		const b = await insertTestLtiUser(t.db);
+		const courseId = await insertTestLtiMembership(t.db, a, { role: "instructor" });
+		expect(await insertTestLtiMembership(t.db, b)).toBe(courseId);
 
-			await t.db.deleteFrom("users").where("id", "=", a).execute();
-			const left = await t.db.selectFrom("lti_memberships").select("user_id").execute();
-			expect(left).toEqual([{ user_id: b }]);
+		await t.db.deleteFrom("users").where("id", "=", a).execute();
+		const left = await t.db.selectFrom("lti_memberships").select("user_id").execute();
+		expect(left).toEqual([{ user_id: b }]);
 
-			await t.db.deleteFrom("lti_contexts").where("id", "=", courseId).execute();
-			expect(await t.db.selectFrom("lti_memberships").selectAll().execute()).toEqual(
-				[],
-			);
-		},
-	);
+		await t.db.deleteFrom("lti_contexts").where("id", "=", courseId).execute();
+		expect(await t.db.selectFrom("lti_memberships").selectAll().execute()).toEqual([]);
+	});
 
-	test.skipIf(!hasTestDb())("lti_login_states stores a pending login", async () => {
+	dbTest("lti_login_states stores a pending login", async () => {
 		await t.db
 			.insertInto("lti_login_states")
 			.values({
@@ -1186,7 +1129,7 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 		).rejects.toThrow(/duplicate key/);
 	});
 
-	test.skipIf(!hasTestDb())("lti_login_states is indexed by expiry", async () => {
+	dbTest("lti_login_states is indexed by expiry", async () => {
 		const { rows } = await sql<{ indexdef: string }>`
 			SELECT indexdef FROM pg_indexes
 			WHERE tablename = 'lti_login_states' AND indexname = 'lti_login_states_expires_at_idx'
@@ -1194,7 +1137,7 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 		expect(rows[0]?.indexdef).toMatch(/\(expires_at\)/);
 	});
 
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"0015 down drops the LTI tables and turns instructors into students",
 		async () => {
 			const { Migrator } = await import("kysely/migration");
@@ -1238,7 +1181,7 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 
 	// --- migration 0014: admin columns, health samples, audit indexes ---
 
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"0014 backfills quota_applied with only home and docker and rolls back",
 		async () => {
 			const { Migrator } = await import("kysely/migration");
@@ -1289,21 +1232,17 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 		},
 	);
 
-	test.skipIf(!hasTestDb())(
-		"health_samples stores a sample with a default time",
-		async () => {
-			const row = await t.db
-				.insertInto("health_samples")
-				.values({ sample: JSON.stringify({ controller: { reachable: false } }) })
-				.returningAll()
-				.executeTakeFirstOrThrow();
-			expect(row.observed_at).toBeInstanceOf(Date);
-			expect(row.sample).toEqual({ controller: { reachable: false } });
-			await t.db.deleteFrom("health_samples").execute();
-		},
-	);
+	dbTest("health_samples stores a sample with a default time", async () => {
+		const row = await t.db
+			.insertInto("health_samples")
+			.values({ sample: JSON.stringify({ controller: { reachable: false } }) })
+			.returningAll()
+			.executeTakeFirstOrThrow();
+		expect(row.observed_at).toBeInstanceOf(Date);
+		expect(row.sample).toEqual({ controller: { reachable: false } });
+	});
 
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"a migration that arrives after a later one has applied still runs",
 		async () => {
 			const { migrateToLatest } = await import("./migrate.js");
@@ -1338,7 +1277,7 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 	// --- migration 0008: workspace label and preview tables ---
 	// SPEC.md section 14.3; BROWSER-HANDLING.md sections 8 and 17.
 
-	test.skipIf(!hasTestDb())("two workspaces cannot share a label", async () => {
+	dbTest("two workspaces cannot share a label", async () => {
 		await t.db
 			.insertInto("workspaces")
 			.values({
@@ -1360,7 +1299,7 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 		).rejects.toThrow(/unique|duplicate/i);
 	});
 
-	test.skipIf(!hasTestDb())("a workspace must have a label", async () => {
+	dbTest("a workspace must have a label", async () => {
 		await expect(
 			t.db
 				.insertInto("workspaces")
@@ -1373,7 +1312,7 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 		).rejects.toThrow(/null/i);
 	});
 
-	test.skipIf(!hasTestDb())("the users table stores preferred_username", async () => {
+	dbTest("the users table stores preferred_username", async () => {
 		const userId = await insertTestUser(t.db);
 		await t.db
 			.updateTable("users")
@@ -1389,7 +1328,7 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 		expect(row.preferred_username).toBe("tw7");
 	});
 
-	test.skipIf(!hasTestDb())("a preview grant round-trips", async () => {
+	dbTest("a preview grant round-trips", async () => {
 		const userId = await insertTestUser(t.db);
 		const ws = await t.db
 			.insertInto("workspaces")
@@ -1440,113 +1379,104 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 		).rejects.toThrow(/unique|duplicate/i);
 	});
 
-	test.skipIf(!hasTestDb())(
-		"a preview grant rejects an unknown presentation",
-		async () => {
-			const userId = await insertTestUser(t.db);
-			const ws = await t.db
-				.insertInto("workspaces")
-				.values({ label: "tw7", owner_user_id: userId, state: "running" })
-				.returning("id")
-				.executeTakeFirstOrThrow();
-			await t.db
-				.insertInto("sessions")
-				.values({
-					id: "grant-session",
-					user_id: userId,
-					expires_at: new Date(Date.now() + 60_000).toISOString(),
-				})
-				.execute();
+	dbTest("a preview grant rejects an unknown presentation", async () => {
+		const userId = await insertTestUser(t.db);
+		const ws = await t.db
+			.insertInto("workspaces")
+			.values({ label: "tw7", owner_user_id: userId, state: "running" })
+			.returning("id")
+			.executeTakeFirstOrThrow();
+		await t.db
+			.insertInto("sessions")
+			.values({
+				id: "grant-session",
+				user_id: userId,
+				expires_at: new Date(Date.now() + 60_000).toISOString(),
+			})
+			.execute();
 
-			await expect(
-				t.db
-					.insertInto("preview_grants")
-					.values({
-						user_id: userId,
-						session_id: "grant-session",
-						workspace_id: ws.id,
-						port: 5173,
-						preview_host: "tw7-5173.preview.localhost",
-						presentation: "popup",
-						ticket_hash: "b".repeat(64),
-						expires_at: new Date().toISOString(),
-					})
-					.execute(),
-			).rejects.toThrow(/check|violates/i);
-		},
-	);
-
-	test.skipIf(!hasTestDb())(
-		"deleting the workspace removes its preview sessions",
-		async () => {
-			const userId = await insertTestUser(t.db);
-			const ws = await t.db
-				.insertInto("workspaces")
-				.values({ label: "tw7", owner_user_id: userId, state: "running" })
-				.returning("id")
-				.executeTakeFirstOrThrow();
-			await t.db
-				.insertInto("sessions")
+		await expect(
+			t.db
+				.insertInto("preview_grants")
 				.values({
-					id: "session-hash",
 					user_id: userId,
-					expires_at: new Date(Date.now() + 60_000).toISOString(),
-				})
-				.execute();
-			await t.db
-				.insertInto("preview_sessions")
-				.values({
-					token_hash: "c".repeat(64),
-					user_id: userId,
-					session_id: "session-hash",
+					session_id: "grant-session",
 					workspace_id: ws.id,
 					port: 5173,
 					preview_host: "tw7-5173.preview.localhost",
+					presentation: "popup",
+					ticket_hash: "b".repeat(64),
+					expires_at: new Date().toISOString(),
 				})
-				.execute();
+				.execute(),
+		).rejects.toThrow(/check|violates/i);
+	});
 
-			await t.db.deleteFrom("workspaces").where("id", "=", ws.id).execute();
+	dbTest("deleting the workspace removes its preview sessions", async () => {
+		const userId = await insertTestUser(t.db);
+		const ws = await t.db
+			.insertInto("workspaces")
+			.values({ label: "tw7", owner_user_id: userId, state: "running" })
+			.returning("id")
+			.executeTakeFirstOrThrow();
+		await t.db
+			.insertInto("sessions")
+			.values({
+				id: "session-hash",
+				user_id: userId,
+				expires_at: new Date(Date.now() + 60_000).toISOString(),
+			})
+			.execute();
+		await t.db
+			.insertInto("preview_sessions")
+			.values({
+				token_hash: "c".repeat(64),
+				user_id: userId,
+				session_id: "session-hash",
+				workspace_id: ws.id,
+				port: 5173,
+				preview_host: "tw7-5173.preview.localhost",
+			})
+			.execute();
 
-			const left = await t.db.selectFrom("preview_sessions").selectAll().execute();
-			expect(left).toHaveLength(0);
-		},
-	);
+		await t.db.deleteFrom("workspaces").where("id", "=", ws.id).execute();
 
-	test.skipIf(!hasTestDb())(
-		"ending the main session ends the preview session with it",
-		async () => {
-			const userId = await insertTestUser(t.db);
-			const ws = await t.db
-				.insertInto("workspaces")
-				.values({ label: "tw7", owner_user_id: userId, state: "running" })
-				.returning("id")
-				.executeTakeFirstOrThrow();
-			await t.db
-				.insertInto("sessions")
-				.values({
-					id: "session-hash",
-					user_id: userId,
-					expires_at: new Date(Date.now() + 60_000).toISOString(),
-				})
-				.execute();
-			await t.db
-				.insertInto("preview_sessions")
-				.values({
-					token_hash: "d".repeat(64),
-					user_id: userId,
-					session_id: "session-hash",
-					workspace_id: ws.id,
-					port: 5173,
-					preview_host: "tw7-5173.preview.localhost",
-				})
-				.execute();
+		const left = await t.db.selectFrom("preview_sessions").selectAll().execute();
+		expect(left).toHaveLength(0);
+	});
 
-			await t.db.deleteFrom("sessions").where("id", "=", "session-hash").execute();
+	dbTest("ending the main session ends the preview session with it", async () => {
+		const userId = await insertTestUser(t.db);
+		const ws = await t.db
+			.insertInto("workspaces")
+			.values({ label: "tw7", owner_user_id: userId, state: "running" })
+			.returning("id")
+			.executeTakeFirstOrThrow();
+		await t.db
+			.insertInto("sessions")
+			.values({
+				id: "session-hash",
+				user_id: userId,
+				expires_at: new Date(Date.now() + 60_000).toISOString(),
+			})
+			.execute();
+		await t.db
+			.insertInto("preview_sessions")
+			.values({
+				token_hash: "d".repeat(64),
+				user_id: userId,
+				session_id: "session-hash",
+				workspace_id: ws.id,
+				port: 5173,
+				preview_host: "tw7-5173.preview.localhost",
+			})
+			.execute();
 
-			const left = await t.db.selectFrom("preview_sessions").selectAll().execute();
-			expect(left).toHaveLength(0);
-		},
-	);
+		await t.db.deleteFrom("sessions").where("id", "=", "session-hash").execute();
+
+		const left = await t.db.selectFrom("preview_sessions").selectAll().execute();
+		expect(left).toHaveLength(0);
+	});
 
 	// --- migration 0013: recovery points and maintenance operations ---
 	// SPEC.md sections 15, 16.4, 17.2; ADR 0020 and 0021.
@@ -1586,7 +1516,7 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 		};
 	}
 
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"deleting a project removes its recovery points and clears the terminal link",
 		async () => {
 			const { workspaceId, projectId } = await insertProject();
@@ -1622,7 +1552,7 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 		},
 	);
 
-	test.skipIf(!hasTestDb())("a recovery point rejects an unknown reason", async () => {
+	dbTest("a recovery point rejects an unknown reason", async () => {
 		const { workspaceId, projectId } = await insertProject();
 		await expect(
 			t.db
@@ -1632,7 +1562,7 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 		).rejects.toThrow(/check|violates/i);
 	});
 
-	test.skipIf(!hasTestDb())("recovery points are indexed by workspace", async () => {
+	dbTest("recovery points are indexed by workspace", async () => {
 		const { rows } = await sql<{ indexdef: string }>`
 			SELECT indexdef FROM pg_indexes
 			WHERE tablename = 'recovery_points' AND indexname = 'recovery_points_workspace_idx'
@@ -1640,71 +1570,65 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 		expect(rows[0]?.indexdef).toMatch(/\(workspace_id\)/);
 	});
 
-	test.skipIf(!hasTestDb())(
-		"a workspace accepts only the three pending operations",
-		async () => {
-			const { workspaceId } = await insertProject();
-			for (const op of ["reset-docker", "rebuild", "rebuild-reset-docker"] as const) {
-				await t.db
-					.updateTable("workspaces")
-					.set({ pending_operation: op })
-					.where("id", "=", workspaceId)
+	dbTest("a workspace accepts only the three pending operations", async () => {
+		const { workspaceId } = await insertProject();
+		for (const op of ["reset-docker", "rebuild", "rebuild-reset-docker"] as const) {
+			await t.db
+				.updateTable("workspaces")
+				.set({ pending_operation: op })
+				.where("id", "=", workspaceId)
+				.execute();
+		}
+		await expect(
+			t.db
+				.updateTable("workspaces")
+				// Past the type on purpose: the CHECK constraint is under test.
+				.set({ pending_operation: "reinstall" as PendingOperation })
+				.where("id", "=", workspaceId)
+				.execute(),
+		).rejects.toThrow(/check|violates/i);
+	});
+
+	dbTest("migration 0013 adds recoveryGiB to quotas that lack it", async () => {
+		const { Migrator } = await import("kysely/migration");
+		const { migrations } = await import("./migrations/index.js");
+		const rollback = new Error("rollback");
+		const userId = await insertTestUser(t.db);
+
+		await expect(
+			t.db.transaction().execute(async (trx) => {
+				const migrator = new Migrator({
+					db: trx,
+					provider: { getMigrations: async () => migrations },
+				});
+				await migrateDownTo(migrator, "0012_profile");
+				await trx
+					.insertInto("workspaces")
+					.values({
+						label: testLabel(),
+						owner_user_id: userId,
+						state: "stopped",
+						quota_config: JSON.stringify({ homeGiB: 25, dockerGiB: 20 }),
+					})
 					.execute();
-			}
-			await expect(
-				t.db
-					.updateTable("workspaces")
-					// Past the type on purpose: the CHECK constraint is under test.
-					.set({ pending_operation: "reinstall" as PendingOperation })
-					.where("id", "=", workspaceId)
-					.execute(),
-			).rejects.toThrow(/check|violates/i);
-		},
-	);
-
-	test.skipIf(!hasTestDb())(
-		"migration 0013 adds recoveryGiB to quotas that lack it",
-		async () => {
-			const { Migrator } = await import("kysely/migration");
-			const { migrations } = await import("./migrations/index.js");
-			const rollback = new Error("rollback");
-			const userId = await insertTestUser(t.db);
-
-			await expect(
-				t.db.transaction().execute(async (trx) => {
-					const migrator = new Migrator({
-						db: trx,
-						provider: { getMigrations: async () => migrations },
-					});
-					await migrateDownTo(migrator, "0012_profile");
-					await trx
-						.insertInto("workspaces")
-						.values({
-							label: testLabel(),
-							owner_user_id: userId,
-							state: "stopped",
-							quota_config: JSON.stringify({ homeGiB: 25, dockerGiB: 20 }),
-						})
-						.execute();
-					expect((await migrator.migrateToLatest()).error).toBeUndefined();
-					const row = await trx
-						.selectFrom("workspaces")
-						.select("quota_config")
-						.executeTakeFirstOrThrow();
-					expect(row.quota_config).toEqual({
-						homeGiB: 25,
-						dockerGiB: 20,
-						recoveryGiB: 3,
-					});
-					throw rollback;
-				}),
-			).rejects.toBe(rollback);
-		},
-	);
+				expect((await migrator.migrateToLatest()).error).toBeUndefined();
+				const row = await trx
+					.selectFrom("workspaces")
+					.select("quota_config")
+					.executeTakeFirstOrThrow();
+				expect(row.quota_config).toEqual({
+					homeGiB: 25,
+					dockerGiB: 20,
+					recoveryGiB: 3,
+				});
+				throw rollback;
+			}),
+		).rejects.toBe(rollback);
+	});
 });
 
 describe("orphaned test database sweep", () => {
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"drops this host's dead orphans but leaves another host's alone",
 		async () => {
 			const sharedUrl = process.env.TEST_DATABASE_URL as string;
@@ -1763,7 +1687,7 @@ describe("resource guard migration", MIGRATION_TEST_TIMEOUT, () => {
 		await t.truncate();
 	});
 
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"0023 adds the idle-lift settings with their defaults and bounds, and rolls back",
 		async () => {
 			const { Migrator } = await import("kysely/migration");
@@ -1819,7 +1743,7 @@ describe("resource guard migration", MIGRATION_TEST_TIMEOUT, () => {
 		},
 	);
 
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"0020 fills settings defaults, gives grace-0 owners an idle override of 0, and rolls back",
 		async () => {
 			const { Migrator } = await import("kysely/migration");
@@ -1925,38 +1849,35 @@ describe("resource guard migration", MIGRATION_TEST_TIMEOUT, () => {
 		},
 	);
 
-	test.skipIf(!hasTestDb())(
-		"0020's backfill keeps other guard keys already set",
-		async () => {
-			// The column is new in 0020, so no row can hold keys before it runs;
-			// this pins the backfill statement for a row that already has some.
-			const { backfillIdleOverride } = await import(
-				"./migrations/0020_resource_guard.js"
-			);
-			const owner = await insertTestUser(t.db, { shutdown_grace_seconds: 0 });
-			await t.db
-				.insertInto("workspaces")
-				.values({
-					label: testLabel(),
-					owner_user_id: owner,
-					state: "stopped",
-					guard_config: JSON.stringify({
-						cpuThresholdPercent: 95,
-						idleStopMinutes: 30,
-					}),
-				})
-				.execute();
-			await backfillIdleOverride(t.db as Kysely<unknown>);
-			const row = await t.db
-				.selectFrom("workspaces")
-				.select("guard_config")
-				.where("owner_user_id", "=", owner)
-				.executeTakeFirstOrThrow();
-			expect(row.guard_config).toEqual({ cpuThresholdPercent: 95, idleStopMinutes: 0 });
-		},
-	);
+	dbTest("0020's backfill keeps other guard keys already set", async () => {
+		// The column is new in 0020, so no row can hold keys before it runs;
+		// this pins the backfill statement for a row that already has some.
+		const { backfillIdleOverride } = await import(
+			"./migrations/0020_resource_guard.js"
+		);
+		const owner = await insertTestUser(t.db, { shutdown_grace_seconds: 0 });
+		await t.db
+			.insertInto("workspaces")
+			.values({
+				label: testLabel(),
+				owner_user_id: owner,
+				state: "stopped",
+				guard_config: JSON.stringify({
+					cpuThresholdPercent: 95,
+					idleStopMinutes: 30,
+				}),
+			})
+			.execute();
+		await backfillIdleOverride(t.db as Kysely<unknown>);
+		const row = await t.db
+			.selectFrom("workspaces")
+			.select("guard_config")
+			.where("owner_user_id", "=", owner)
+			.executeTakeFirstOrThrow();
+		expect(row.guard_config).toEqual({ cpuThresholdPercent: 95, idleStopMinutes: 0 });
+	});
 
-	test.skipIf(!hasTestDb())("settings refuse guard values out of range", async () => {
+	dbTest("settings refuse guard values out of range", async () => {
 		await t.db
 			.insertInto("settings")
 			.values({ id: 1, shutdown_grace_seconds: 600 })
@@ -2007,7 +1928,7 @@ describe("resource guard migration", MIGRATION_TEST_TIMEOUT, () => {
 		}
 	});
 
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"workspace_usage_samples stores a reading and goes with its workspace",
 		async () => {
 			const owner = await insertTestUser(t.db);
@@ -2047,7 +1968,7 @@ describe("resource guard migration", MIGRATION_TEST_TIMEOUT, () => {
 		},
 	);
 
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"Epic 14.2's 0019 applies after 0020 and orders before it on a fresh run",
 		async () => {
 			const { migrateToLatest } = await import("./migrate.js");
@@ -2221,44 +2142,41 @@ describe("resource guard migration", MIGRATION_TEST_TIMEOUT, () => {
 			).rejects.toBe(rollback);
 		},
 	);
-	test.skipIf(!hasTestDb())(
-		"0027 adds the nullable limits columns and rolls back",
-		async () => {
-			const { Migrator } = await import("kysely/migration");
-			const { migrations } = await import("./migrations/index.js");
-			const rollback = new Error("rollback");
-			const columns = sql<{ n: number }>`
+	dbTest("0027 adds the nullable limits columns and rolls back", async () => {
+		const { Migrator } = await import("kysely/migration");
+		const { migrations } = await import("./migrations/index.js");
+		const rollback = new Error("rollback");
+		const columns = sql<{ n: number }>`
 				select count(*)::int as n from information_schema.columns
 				where table_name = 'workspaces'
 				and column_name in ('limits_config', 'limits_applied')`;
 
-			await expect(
-				t.db.transaction().execute(async (trx) => {
-					const owner = await insertTestUser(trx);
-					const ws = await trx
-						.insertInto("workspaces")
-						.values({ label: testLabel(), owner_user_id: owner, state: "stopped" })
-						.returning(["limits_config", "limits_applied"])
-						.executeTakeFirstOrThrow();
-					expect(ws).toEqual({ limits_config: null, limits_applied: null });
-					expect((await columns.execute(trx)).rows[0]?.n).toBe(2);
+		await expect(
+			t.db.transaction().execute(async (trx) => {
+				const owner = await insertTestUser(trx);
+				const ws = await trx
+					.insertInto("workspaces")
+					.values({ label: testLabel(), owner_user_id: owner, state: "stopped" })
+					.returning(["limits_config", "limits_applied"])
+					.executeTakeFirstOrThrow();
+				expect(ws).toEqual({ limits_config: null, limits_applied: null });
+				expect((await columns.execute(trx)).rows[0]?.n).toBe(2);
 
-					const migrator = new Migrator({
-						db: trx,
-						provider: { getMigrations: async () => migrations },
-					});
-					await migrateDownTo(migrator, "0027_workspace_limits");
-					const down = await migrator.migrateDown();
-					expect(down.results?.[0]?.migrationName).toBe("0027_workspace_limits");
-					expect((await columns.execute(trx)).rows[0]?.n).toBe(0);
-					expect((await migrator.migrateToLatest()).error).toBeUndefined();
-					expect((await columns.execute(trx)).rows[0]?.n).toBe(2);
-					throw rollback;
-				}),
-			).rejects.toBe(rollback);
-		},
-	);
-	test.skipIf(!hasTestDb())(
+				const migrator = new Migrator({
+					db: trx,
+					provider: { getMigrations: async () => migrations },
+				});
+				await migrateDownTo(migrator, "0027_workspace_limits");
+				const down = await migrator.migrateDown();
+				expect(down.results?.[0]?.migrationName).toBe("0027_workspace_limits");
+				expect((await columns.execute(trx)).rows[0]?.n).toBe(0);
+				expect((await migrator.migrateToLatest()).error).toBeUndefined();
+				expect((await columns.execute(trx)).rows[0]?.n).toBe(2);
+				throw rollback;
+			}),
+		).rejects.toBe(rollback);
+	});
+	dbTest(
 		"0024 adds the process snapshot table, cascades with the workspace, and rolls back",
 		async () => {
 			const { Migrator } = await import("kysely/migration");
@@ -2305,7 +2223,7 @@ describe("resource guard migration", MIGRATION_TEST_TIMEOUT, () => {
 			).rejects.toBe(rollback);
 		},
 	);
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"0029 adds the package survey tables and the surveyed date, and rolls back",
 		async () => {
 			const { Migrator } = await import("kysely/migration");
@@ -2336,7 +2254,7 @@ describe("resource guard migration", MIGRATION_TEST_TIMEOUT, () => {
 			).rejects.toBe(rollback);
 		},
 	);
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"0030 adds an empty blocked sites table with unique names, and rolls back",
 		async () => {
 			const { Migrator } = await import("kysely/migration");
@@ -2378,7 +2296,7 @@ describe("resource guard migration", MIGRATION_TEST_TIMEOUT, () => {
 			).rejects.toBe(rollback);
 		},
 	);
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"0031 adds the Docker settings with defaults, one active seed job, and rolls back",
 		async () => {
 			const { Migrator } = await import("kysely/migration");
@@ -2440,7 +2358,7 @@ describe("resource guard migration", MIGRATION_TEST_TIMEOUT, () => {
 			).rejects.toBe(rollback);
 		},
 	);
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"0035 counts a seed list as set when it has images or was ever saved",
 		async () => {
 			const { Migrator } = await import("kysely/migration");
@@ -2484,7 +2402,7 @@ describe("resource guard migration", MIGRATION_TEST_TIMEOUT, () => {
 			).rejects.toBe(rollback);
 		},
 	);
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"0032 keys pulls by day, keeps old rows on their last day, and folds them back",
 		async () => {
 			const { Migrator } = await import("kysely/migration");
@@ -2541,7 +2459,7 @@ describe("resource guard migration", MIGRATION_TEST_TIMEOUT, () => {
 			).rejects.toBe(rollback);
 		},
 	);
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"0033 turns the ghcr.io cache on for the existing row and for new rows",
 		async () => {
 			const { Migrator } = await import("kysely/migration");
@@ -2587,7 +2505,7 @@ describe("backups migration", MIGRATION_TEST_TIMEOUT, () => {
 		await t?.close();
 	});
 
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"0026 allows one waiting backup, one status row, replace-home, and rolls back",
 		async () => {
 			const { Migrator } = await import("kysely/migration");
@@ -2664,7 +2582,7 @@ describe("backups migration", MIGRATION_TEST_TIMEOUT, () => {
 			).rejects.toBe(rollback);
 		},
 	);
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"0025 adds the egress policy with open defaults, checks its values, and rolls back",
 		async () => {
 			const { Migrator } = await import("kysely/migration");
@@ -2760,45 +2678,42 @@ describe("api request samples migration", MIGRATION_TEST_TIMEOUT, () => {
 		await t?.close();
 	});
 
-	test.skipIf(!hasTestDb())(
-		"0022 creates api_request_samples and rolls back",
-		async () => {
-			const { Migrator } = await import("kysely/migration");
-			const { migrations } = await import("./migrations/index.js");
-			const rollback = new Error("rollback");
-			const exists = sql<{ n: number }>`
+	dbTest("0022 creates api_request_samples and rolls back", async () => {
+		const { Migrator } = await import("kysely/migration");
+		const { migrations } = await import("./migrations/index.js");
+		const rollback = new Error("rollback");
+		const exists = sql<{ n: number }>`
 				select count(*)::int as n from information_schema.tables
 				where table_name = 'api_request_samples'`;
 
-			await expect(
-				t.db.transaction().execute(async (trx) => {
-					const minute = new Date("2026-09-26T10:00:00Z");
-					const row = {
-						minute,
-						requests: 1,
-						client_errors: 0,
-						server_errors: 0,
-						websocket_upgrades: 0,
-						latency_buckets: [1, 0],
-					};
-					await trx.insertInto("api_request_samples").values(row).execute();
-					const migrator = new Migrator({
-						db: trx,
-						provider: { getMigrations: async () => migrations },
-					});
-					await migrateDownTo(migrator, "0022_api_request_samples");
-					const down = await migrator.migrateDown();
-					expect(down.error).toBeUndefined();
-					expect(down.results?.[0]?.migrationName).toBe("0022_api_request_samples");
-					expect((await exists.execute(trx)).rows[0]?.n).toBe(0);
-					const up = await migrator.migrateToLatest();
-					expect(up.error).toBeUndefined();
-					expect((await exists.execute(trx)).rows[0]?.n).toBe(1);
-					throw rollback;
-				}),
-			).rejects.toBe(rollback);
-		},
-	);
+		await expect(
+			t.db.transaction().execute(async (trx) => {
+				const minute = new Date("2026-09-26T10:00:00Z");
+				const row = {
+					minute,
+					requests: 1,
+					client_errors: 0,
+					server_errors: 0,
+					websocket_upgrades: 0,
+					latency_buckets: [1, 0],
+				};
+				await trx.insertInto("api_request_samples").values(row).execute();
+				const migrator = new Migrator({
+					db: trx,
+					provider: { getMigrations: async () => migrations },
+				});
+				await migrateDownTo(migrator, "0022_api_request_samples");
+				const down = await migrator.migrateDown();
+				expect(down.error).toBeUndefined();
+				expect(down.results?.[0]?.migrationName).toBe("0022_api_request_samples");
+				expect((await exists.execute(trx)).rows[0]?.n).toBe(0);
+				const up = await migrator.migrateToLatest();
+				expect(up.error).toBeUndefined();
+				expect((await exists.execute(trx)).rows[0]?.n).toBe(1);
+				throw rollback;
+			}),
+		).rejects.toBe(rollback);
+	});
 });
 
 // ── Pool guard rails (ADR 0034) ──
@@ -2831,21 +2746,18 @@ describe("pool options", () => {
 		await pool.end();
 	});
 
-	test.skipIf(!hasTestDb())(
-		"a checked-out connection dying does not throw",
-		async () => {
-			// Kysely holds a client outside pg-pool's idle listener for every
-			// query; PostgreSQL dying mid-query emits "error" on that client.
-			const pool = createPool(process.env.TEST_DATABASE_URL as string, 1, () => {});
-			const client = await pool.connect();
-			try {
-				expect(() => client.emit("error", new Error("terminated"))).not.toThrow();
-			} finally {
-				client.release(true);
-				await pool.end();
-			}
-		},
-	);
+	dbTest("a checked-out connection dying does not throw", async () => {
+		// Kysely holds a client outside pg-pool's idle listener for every
+		// query; PostgreSQL dying mid-query emits "error" on that client.
+		const pool = createPool(process.env.TEST_DATABASE_URL as string, 1, () => {});
+		const client = await pool.connect();
+		try {
+			expect(() => client.emit("error", new Error("terminated"))).not.toThrow();
+		} finally {
+			client.release(true);
+			await pool.end();
+		}
+	});
 
 	test("an unreachable database counts as unavailable; query errors do not", () => {
 		const coded = (message: string, code: string) =>
@@ -2869,7 +2781,7 @@ describe("pool options", () => {
 		expect(isDatabaseUnavailable("ECONNREFUSED")).toBe(false);
 	});
 
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"a full pool fails the next query in about five seconds",
 		async () => {
 			const db = createDb(process.env.TEST_DATABASE_URL as string, 1);
@@ -2905,7 +2817,7 @@ describe("throttle hold migration", MIGRATION_TEST_TIMEOUT, () => {
 		await t?.close();
 	});
 
-	test.skipIf(!hasTestDb())(
+	dbTest(
 		"0028 adds the hold settings with their defaults and bounds, the recent list, and rolls back",
 		async () => {
 			const { Migrator } = await import("kysely/migration");

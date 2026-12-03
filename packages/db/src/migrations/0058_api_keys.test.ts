@@ -1,14 +1,10 @@
 import { sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { createTestDb, hasTestDb, insertTestUser, type TestDb } from "../testing.js";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { createTestDb, dbDescribe, insertTestUser, type TestDb } from "../testing.js";
 
 /** A key row holds only a unique hash, a checked scope, and may never expire (SPEC.md section 24.13). */
 
-if (!hasTestDb()) {
-	console.log("TEST_DATABASE_URL is not set — skipping migration 0058 tests.");
-}
-
-describe.skipIf(!hasTestDb())("migration 0058_api_keys", () => {
+dbDescribe("migration 0058_api_keys", () => {
 	let t: TestDb;
 
 	beforeAll(async () => {

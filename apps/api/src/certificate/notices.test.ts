@@ -9,11 +9,12 @@ import { join } from "node:path";
 import type { CertificateInfo, CertificateStatusFile } from "@portikus/contracts";
 import {
 	createTestDb,
+	dbDescribe,
 	hasTestDb,
 	insertTestUser,
 	type TestDb,
 } from "@portikus/db/testing";
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import {
 	certificateStatusDirOf,
 	noticeCertificates,
@@ -86,7 +87,7 @@ test("the status directory sits beside the job directory", () => {
 	);
 });
 
-describe.skipIf(skip)("noticeCertificates", () => {
+dbDescribe("noticeCertificates", () => {
 	test("warns each administrator once when a certificate expires within 14 days", async () => {
 		await putStatus({ site: info("2026-10-10T00:00:00.000Z") });
 		await noticeCertificates(testDb.db, dir, NOW);
@@ -219,7 +220,7 @@ describe.skipIf(skip)("noticeCertificates", () => {
 	});
 });
 
-describe.skipIf(skip)("startCertificateNotices", () => {
+dbDescribe("startCertificateNotices", () => {
 	test("audits a job that finished while nobody had the page open", async () => {
 		const jobsDir = join(dir, "certificate-jobs");
 		const id = "11111111-2222-4333-8444-555555555555";

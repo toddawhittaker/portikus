@@ -10,11 +10,11 @@ import {
 	totpCode,
 	totpStep,
 } from "@portikus/auth/testing";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
 import { sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 
 /**
@@ -24,27 +24,22 @@ import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
  * provider and is never asked.
  */
 
-const skip = !hasTestDb();
-
 let testDb: TestDb;
 let mock: MockOidcProvider;
 let app: FastifyInstance;
 let lines: Record<string, unknown>[];
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 	await mock.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await testDb.truncate();
 	const collected = collectingLogger("debug");
 	lines = collected.lines;
@@ -115,7 +110,7 @@ async function auditActions(): Promise<string[]> {
 	return rows.map((r) => r.action);
 }
 
-describe.skipIf(skip)("the second-factor gate", () => {
+dbDescribe("the second-factor gate", () => {
 	test("a local-password account must enrol before anything else", async () => {
 		const jar = await signIn("admin");
 		expect((await get(jar, "/auth/me")).json()).toMatchObject({
@@ -447,7 +442,7 @@ async function auditRows(action: string) {
 		.execute();
 }
 
-describe.skipIf(skip)("passkeys", () => {
+dbDescribe("passkeys", () => {
 	test("a refused code offers a passkey to someone who has one", async () => {
 		const key = new SoftPasskey(PUBLIC_URL);
 		await enrolPasskey(await signIn("admin"), key);
@@ -560,7 +555,7 @@ describe.skipIf(skip)("passkeys", () => {
 	});
 });
 
-describe.skipIf(skip)("managing factors", () => {
+dbDescribe("managing factors", () => {
 	test("a factor can be renamed by its owner only", async () => {
 		const jar = await signIn("admin");
 		await enrol(jar);
@@ -627,7 +622,7 @@ describe.skipIf(skip)("managing factors", () => {
 	});
 });
 
-describe.skipIf(skip)("a course launch into a local-password account", () => {
+dbDescribe("a course launch into a local-password account", () => {
 	/** Lena enrolled, plus a launch session into her account as a linked course identity starts. */
 	async function launched(): Promise<{ jar: CookieJar; factorId: string }> {
 		const own = await signIn("lena");
@@ -691,7 +686,7 @@ describe.skipIf(skip)("a course launch into a local-password account", () => {
  * Once the account's count refuses, a recovery code or a passkey still gets
  * through, counted per session in memory, with no receipt (ADR 0053).
  */
-describe.skipIf(skip)("past a refused count", () => {
+dbDescribe("past a refused count", () => {
 	const RECOVERY_SHAPED = "AAAA-BBBB-CCCC-DDDD";
 
 	test("after thirty wrong codes in a day, a recovery code still signs in and gives nothing back", async () => {

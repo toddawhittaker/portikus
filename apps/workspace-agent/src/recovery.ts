@@ -17,7 +17,7 @@ import {
 	type AgentRecoveryArchiveList,
 	RECOVERY_ASIDE_PREFIX,
 } from "@portikus/contracts";
-import { AgentFailure, isNoSpace } from "./errors.js";
+import { AgentFailure, isMissing, isNoSpace } from "./errors.js";
 import { safeArchiveName } from "./inside.js";
 import { projectsDir, resolveProject } from "./projects.js";
 import { readArchive, writeArchive } from "./recovery-archive.js";
@@ -616,9 +616,4 @@ async function readdirOrNull(path: string): Promise<string[] | null> {
 function isDenied(error: unknown): boolean {
 	const code = (error as NodeJS.ErrnoException).code;
 	return code === "EACCES" || code === "EPERM";
-}
-
-export function isMissing(error: unknown): boolean {
-	const code = (error as NodeJS.ErrnoException).code;
-	return code === "ENOENT" || code === "ENOTDIR";
 }

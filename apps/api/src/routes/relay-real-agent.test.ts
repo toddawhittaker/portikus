@@ -2,22 +2,16 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
+import { dbDescribe } from "@portikus/db/testing";
 // @ts-expect-error apps/api does not depend on the agent package; the vitest
 // alias in vitest.config.ts resolves it from source for this test only.
 // biome-ignore lint/style/noRestrictedImports: this test runs the real agent end to end.
 import { buildServer as buildAgentServer } from "@portikus/workspace-agent";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { settleOperation } from "../testing/project-operation.js";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 import { userTaskCount } from "../testing/user-tasks.js";
 
 /**
@@ -30,12 +24,8 @@ import { userTaskCount } from "../testing/user-tasks.js";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
-const skip = !hasTestDb();
 const TOKEN = "r".repeat(64);
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let app: FastifyInstance;
 let agentApp: FastifyInstance;
 let home: string;
 let agentPort: number;
@@ -43,12 +33,9 @@ let alice: CookieJar;
 let workspaceId: string;
 let projectId: string;
 
+const world = useApiWorld({ config: () => ({ AGENT_PORT: agentPort }) });
+
 beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		redirectUris: [`${PUBLIC_URL}/auth/callback`],
-	});
 	home = await mkdtemp(join(tmpdir(), "portikus-relay-home-"));
 	const tokenPath = join(home, "agent.token");
 	await writeFile(tokenPath, `${TOKEN}\n`, { mode: 0o600 });
@@ -62,29 +49,22 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await agentApp.close();
 	await rm(home, { recursive: true, force: true });
-	await testDb.close();
-	await mock.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
 	await rm(join(home, "projects"), { recursive: true, force: true });
-	await testDb.truncate();
-	app = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agentPort });
-	await app.ready();
 	alice = new CookieJar();
-	await loginAs(app, "alice", alice);
+	await loginAs(world.app, "alice", alice);
 	workspaceId = (
-		await app.inject({
+		await world.app.inject({
 			method: "POST",
 			url: "/workspaces",
 			headers: csrfHeaders(alice, PUBLIC_URL),
 		})
 	).json().id;
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({
 			state: "running",
@@ -97,9 +77,6 @@ beforeEach(async () => {
 	const created = await send("POST", "", { name: "lab", source: "new", gitInit: true });
 	expect(created.statusCode).toBe(201);
 	projectId = created.json().id;
-	return async () => {
-		await app.close();
-	};
 });
 
 function projectUrl(rest: string): string {
@@ -107,7 +84,7 @@ function projectUrl(rest: string): string {
 }
 
 function send(method: "POST" | "PATCH" | "DELETE", rest: string, payload?: unknown) {
-	return app.inject({
+	return world.app.inject({
 		method,
 		url: projectUrl(rest),
 		headers: csrfHeaders(alice, PUBLIC_URL),
@@ -116,7 +93,7 @@ function send(method: "POST" | "PATCH" | "DELETE", rest: string, payload?: unkno
 }
 
 function get(rest: string) {
-	return app.inject({
+	return world.app.inject({
 		method: "GET",
 		url: projectUrl(rest),
 		headers: { cookie: alice.cookieHeader() },
@@ -124,7 +101,7 @@ function get(rest: string) {
 }
 
 function writeText(path: string, body: string, condition: Record<string, string>) {
-	return app.inject({
+	return world.app.inject({
 		method: "PUT",
 		url: projectUrl(`/${projectId}/file?path=${encodeURIComponent(path)}`),
 		headers: {
@@ -140,7 +117,7 @@ function labDir(): string {
 	return join(home, "projects", "lab");
 }
 
-describe.skipIf(skip)("projects", () => {
+dbDescribe("projects", () => {
 	test("create, list, rename and duplicate reach the real directories", async () => {
 		const listed = await get("");
 		expect(listed.statusCode).toBe(200);
@@ -157,7 +134,7 @@ describe.skipIf(skip)("projects", () => {
 		).resolves.toContain("ref:");
 
 		const copy = await settleOperation(
-			app,
+			world.app,
 			alice.cookieHeader(),
 			workspaceId,
 			await send("POST", `/${projectId}/duplicate`, { name: "copy" }),
@@ -174,7 +151,7 @@ describe.skipIf(skip)("projects", () => {
 		// so only the agent can refuse.
 		await mkdir(join(home, "projects", "taken"), { recursive: true });
 		const response = await settleOperation(
-			app,
+			world.app,
 			alice.cookieHeader(),
 			workspaceId,
 			await send("POST", `/${projectId}/duplicate`, { name: "taken" }),
@@ -184,7 +161,7 @@ describe.skipIf(skip)("projects", () => {
 	});
 });
 
-describe.skipIf(skip)("files", () => {
+dbDescribe("files", () => {
 	test("write, read, list, make a folder, move, download and delete", async () => {
 		const written = await writeText("notes.md", "# Notes\n", { "if-none-match": "*" });
 		expect(written.statusCode).toBe(200);
@@ -236,7 +213,7 @@ describe.skipIf(skip)("files", () => {
 	});
 });
 
-describe.skipIf(skip)("git", () => {
+dbDescribe("git", () => {
 	test("status and diff of a new file in a real repository", async () => {
 		await writeText("hello.txt", "hello\n", { "if-none-match": "*" });
 		const status = await get(`/${projectId}/git/status`);
@@ -279,7 +256,7 @@ describe.skipIf(skip)("git", () => {
 	});
 });
 
-describe.skipIf(skip)("search", () => {
+dbDescribe("search", () => {
 	test("a literal query finds the line through ripgrep", async () => {
 		await writeText("src.txt", "first\nneedle here\nlast\n", { "if-none-match": "*" });
 		const response = await get(`/${projectId}/search?q=needle`);
@@ -308,7 +285,7 @@ describe.skipIf(skip)("search", () => {
 	});
 });
 
-describe.skipIf(skip)("checks", () => {
+dbDescribe("checks", () => {
 	const CHECKS = {
 		checks: [{ id: "tests", name: "Tests", command: "echo all good" }],
 	};

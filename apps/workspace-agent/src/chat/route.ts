@@ -8,7 +8,7 @@ import {
 	TerminalId,
 } from "@portikus/contracts";
 import type { FastifyInstance } from "fastify";
-import { DRAIN_POLL_MS, HIGH_WATER_BYTES, LOW_WATER_BYTES } from "../terminals.js";
+import { type Hold, holdWhileBackedUp } from "../backpressure.js";
 import { hasSession, type TmuxServer } from "../tmux.js";
 import { chatSocketPath, FrameTooLarge, readLines, writeLine } from "./wire.js";
 
@@ -90,11 +90,10 @@ function relay(socket: WebSocket, path: string): void {
 	socket.pause();
 	const host = connect(path);
 	let connected = false;
-	let drain: NodeJS.Timeout | null = null;
+	let hold: Hold | null = null;
 
 	const close = (code: number, reason: string) => {
-		if (drain) clearInterval(drain);
-		drain = null;
+		hold?.release();
 		host.destroy();
 		// A paused socket would never read the browser's closing handshake.
 		socket.resume();
@@ -117,14 +116,7 @@ function relay(socket: WebSocket, path: string): void {
 	readLines(host, MAX_CHAT_SERVER_FRAME_BYTES, (line) => {
 		socket.send(line);
 		// A slow browser must not make the agent hold a host's whole output.
-		if (drain || socket.bufferedAmount <= HIGH_WATER_BYTES) return;
-		host.pause();
-		drain = setInterval(() => {
-			if (socket.bufferedAmount >= LOW_WATER_BYTES) return;
-			if (drain) clearInterval(drain);
-			drain = null;
-			host.resume();
-		}, DRAIN_POLL_MS);
+		if (!hold?.active) hold = holdWhileBackedUp(host, [socket]);
 	});
 
 	socket.on("message", (raw: Buffer, isBinary: boolean) => {
@@ -145,8 +137,7 @@ function relay(socket: WebSocket, path: string): void {
 		writeLine(host, JSON.stringify(parsed));
 	});
 	socket.on("close", () => {
-		if (drain) clearInterval(drain);
-		drain = null;
+		hold?.release();
 		host.end();
 	});
 }

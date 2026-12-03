@@ -15,7 +15,7 @@ import {
 	MAX_TERMINAL_SOCKETS_PER_USER,
 	NOTIFY_FILE_OFF,
 } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbTest, hasTestDb, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import WebSocket from "ws";
@@ -143,7 +143,7 @@ async function auditRows(action: string) {
 		.execute();
 }
 
-test.skipIf(skip)("GET /admin/root-shell says whether root shells are on", async () => {
+dbTest("GET /admin/root-shell says whether root shells are on", async () => {
 	const on = await app.inject({
 		method: "GET",
 		url: "/admin/root-shell",
@@ -161,7 +161,7 @@ test.skipIf(skip)("GET /admin/root-shell says whether root shells are on", async
 	expect(off.json()).toEqual({ enabled: false });
 });
 
-test.skipIf(skip)("a student and an instructor get 403 on both routes", async () => {
+dbTest("a student and an instructor get 403 on both routes", async () => {
 	const alice = new CookieJar();
 	await loginAs(app, "alice", alice);
 	for (const role of ["student", "instructor"] as const) {
@@ -181,7 +181,7 @@ test.skipIf(skip)("a student and an instructor get 403 on both routes", async ()
 	expect(fake.connections).toHaveLength(0);
 });
 
-test.skipIf(skip)(
+dbTest(
 	"with root shells off the socket is a 404 and the helper is never asked",
 	async () => {
 		await app.close();
@@ -191,7 +191,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"an open shell is audited, sends the helper an open frame and echoes input",
 	async () => {
 		const shell = await openShell(carol);
@@ -225,21 +225,18 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
-	"closing the pane is audited as client and only hangs up",
-	async () => {
-		const shell = await openShell(carol);
-		await until(() => shell.output().includes(FAKE_ROOT_PROMPT));
-		shell.ws.close(1000);
-		await until(async () => (await auditRows("admin.root_shell_closed")).length === 1);
-		const [closed] = await auditRows("admin.root_shell_closed");
-		expect(closed?.metadata).toMatchObject({ reason: "client" });
-		expect(fake.connections[0]?.endReason).toBeNull();
-		expect(terminalSockets.open(carolId)).toBe(0);
-	},
-);
+dbTest("closing the pane is audited as client and only hangs up", async () => {
+	const shell = await openShell(carol);
+	await until(() => shell.output().includes(FAKE_ROOT_PROMPT));
+	shell.ws.close(1000);
+	await until(async () => (await auditRows("admin.root_shell_closed")).length === 1);
+	const [closed] = await auditRows("admin.root_shell_closed");
+	expect(closed?.metadata).toMatchObject({ reason: "client" });
+	expect(fake.connections[0]?.endReason).toBeNull();
+	expect(terminalSockets.open(carolId)).toBe(0);
+});
 
-test.skipIf(skip)("stopping the API ends each shell as api_stopped", async () => {
+dbTest("stopping the API ends each shell as api_stopped", async () => {
 	const shell = await openShell(carol);
 	await until(() => shell.output().includes(FAKE_ROOT_PROMPT));
 	await app.close();
@@ -257,7 +254,7 @@ async function notices(): Promise<string[]> {
 	return rows.map((row) => `${row.tone}: ${row.title}`);
 }
 
-test.skipIf(skip)("with the open alert off, no administrator is notified", async () => {
+dbTest("with the open alert off, no administrator is notified", async () => {
 	const shell = await openShell(carol);
 	await until(() => shell.output().includes(FAKE_ROOT_PROMPT));
 	await new Promise((resolve) => setTimeout(resolve, 100));
@@ -265,7 +262,7 @@ test.skipIf(skip)("with the open alert off, no administrator is notified", async
 	shell.ws.close();
 });
 
-test.skipIf(skip)(
+dbTest(
 	"with the open alert on, each open warns every administrator, naming the opener and the shell",
 	async () => {
 		writeFileSync(
@@ -301,22 +298,19 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
-	"root shells count toward the per-user terminal socket cap",
-	async () => {
+dbTest("root shells count toward the per-user terminal socket cap", async () => {
+	for (let i = 0; i < MAX_TERMINAL_SOCKETS_PER_USER; i += 1)
+		terminalSockets.take(carolId);
+	try {
+		const shell = await openShell(carol);
+		expect(await shell.closed).toBe(CloseCode.TOO_MANY_SOCKETS);
+		expect(fake.connections).toHaveLength(0);
+		expect(await auditRows("admin.root_shell_opened")).toEqual([]);
+	} finally {
 		for (let i = 0; i < MAX_TERMINAL_SOCKETS_PER_USER; i += 1)
-			terminalSockets.take(carolId);
-		try {
-			const shell = await openShell(carol);
-			expect(await shell.closed).toBe(CloseCode.TOO_MANY_SOCKETS);
-			expect(fake.connections).toHaveLength(0);
-			expect(await auditRows("admin.root_shell_opened")).toEqual([]);
-		} finally {
-			for (let i = 0; i < MAX_TERMINAL_SOCKETS_PER_USER; i += 1)
-				terminalSockets.release(carolId);
-		}
-	},
-);
+			terminalSockets.release(carolId);
+	}
+});
 
 const revocations: Array<[string, () => Promise<unknown>]> = [
 	["sign-out", () => testDb.db.deleteFrom("sessions").execute()],
@@ -359,27 +353,22 @@ const revocations: Array<[string, () => Promise<unknown>]> = [
 ];
 
 for (const [why, revoke] of revocations) {
-	test.skipIf(skip)(
-		`${why} ends the shell's sign-in session and closes with 4401`,
-		async () => {
-			vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setInterval"] });
-			const shell = await openShell(carol);
-			await until(() => shell.output().includes(FAKE_ROOT_PROMPT));
-			await revoke();
-			vi.advanceTimersByTime(1500);
-			expect(await shell.closed).toBe(CloseCode.SESSION_ENDED);
-			await until(() => fake.connections[0]?.closed === true);
-			expect(fake.connections[0]?.endReason).toBe("session_ended");
-			await until(
-				async () => (await auditRows("admin.root_shell_closed")).length === 1,
-			);
-			const [closed] = await auditRows("admin.root_shell_closed");
-			expect(closed?.metadata).toMatchObject({ reason: "session_ended" });
-		},
-	);
+	dbTest(`${why} ends the shell's sign-in session and closes with 4401`, async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setInterval"] });
+		const shell = await openShell(carol);
+		await until(() => shell.output().includes(FAKE_ROOT_PROMPT));
+		await revoke();
+		vi.advanceTimersByTime(1500);
+		expect(await shell.closed).toBe(CloseCode.SESSION_ENDED);
+		await until(() => fake.connections[0]?.closed === true);
+		expect(fake.connections[0]?.endReason).toBe("session_ended");
+		await until(async () => (await auditRows("admin.root_shell_closed")).length === 1);
+		const [closed] = await auditRows("admin.root_shell_closed");
+		expect(closed?.metadata).toMatchObject({ reason: "session_ended" });
+	});
 }
 
-test.skipIf(skip)(
+dbTest(
 	"a shell whose helper is down is refused, and still audited as closed",
 	async () => {
 		await app.close();
@@ -391,19 +380,16 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
-	"a POST with the CSRF header still cannot reach the socket path",
-	async () => {
-		const response = await app.inject({
-			method: "POST",
-			url: "/admin/root-shell/ws",
-			headers: csrfHeaders(carol, PUBLIC_URL),
-		});
-		expect(response.statusCode).toBe(404);
-	},
-);
+dbTest("a POST with the CSRF header still cannot reach the socket path", async () => {
+	const response = await app.inject({
+		method: "POST",
+		url: "/admin/root-shell/ws",
+		headers: csrfHeaders(carol, PUBLIC_URL),
+	});
+	expect(response.statusCode).toBe(404);
+});
 
-test.skipIf(skip)(
+dbTest(
 	"a browser that leaves during setup gets no shell, and the rows still pair up",
 	async () => {
 		const { port } = app.server.address() as AddressInfo;

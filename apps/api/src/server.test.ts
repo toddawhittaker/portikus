@@ -1,6 +1,6 @@
 import * as http from "node:http";
 import type { AddressInfo } from "node:net";
-import { createOidcClient, type OidcClient } from "@portikus/auth";
+import { createOidcClient, type OidcClient, OidcError } from "@portikus/auth";
 import {
 	CookieJar,
 	csrfHeaders,
@@ -10,7 +10,7 @@ import {
 } from "@portikus/auth/testing";
 import { HealthResponse } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbTest, hasTestDb, type TestDb } from "@portikus/db/testing";
 import { type LogLevel, silentLogger } from "@portikus/observability";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { Kysely } from "kysely";
@@ -263,6 +263,34 @@ test("a signed-out 401 is logged at info with its status and error code (SPEC.md
 	await app.close();
 });
 
+test("a failed identity provider discovery logs only the cause's name and code (ADR 0012, STACK.md section 15)", async () => {
+	const secret = "code=SECRET-AUTH-CODE token=eyJhbGciOi.SECRET";
+	const libraryError = Object.assign(new Error(`discovery said ${secret}`), {
+		code: "OAUTH_INVALID_RESPONSE",
+	});
+	const oidc = {
+		buildLoginRedirect: () =>
+			Promise.reject(
+				new OidcError("identity provider discovery failed", { cause: libraryError }),
+			),
+		completeLogin: () => Promise.reject(new Error("unused")),
+	} as OidcClient;
+	const { logger, lines } = collectingLogger();
+	const app = buildServer({
+		db: {} as unknown as Kysely<Database>,
+		config: testConfig("http://127.0.0.1:3002"),
+		logger,
+		oidc,
+	});
+	const response = await app.inject({ method: "GET", url: "/auth/login" });
+	expect(response.statusCode).toBe(500);
+
+	const text = JSON.stringify(lines);
+	expect(text).not.toContain("SECRET");
+	expect(text).toContain("identity provider discovery failed");
+	await app.close();
+});
+
 test("a health poll writes no line at info and one at debug", async () => {
 	const quiet = makeLoggingApp("info");
 	await quiet.app.inject({ method: "GET", url: "/health" });
@@ -300,7 +328,7 @@ beforeEach(async () => {
 	await testDb.truncate();
 });
 
-test.skipIf(skip)("a request with a session names the user on its line", async () => {
+dbTest("a request with a session names the user on its line", async () => {
 	const { logger, lines } = collectingLogger();
 	const config = testConfig(mock.issuer);
 	const app = buildServer({

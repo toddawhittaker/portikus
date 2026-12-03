@@ -1,13 +1,9 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { createTestDb, hasTestDb, type TestDb } from "../testing.js";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { createTestDb, dbDescribe, type TestDb } from "../testing.js";
 
 /** Voice input stays on for a site until an administrator turns it off (SPEC.md section 25.10). */
 
-if (!hasTestDb()) {
-	console.log("TEST_DATABASE_URL is not set — skipping migration 0047 tests.");
-}
-
-describe.skipIf(!hasTestDb())("migration 0047_voice_input_switch", () => {
+dbDescribe("migration 0047_voice_input_switch", () => {
 	let t: TestDb;
 
 	beforeAll(async () => {

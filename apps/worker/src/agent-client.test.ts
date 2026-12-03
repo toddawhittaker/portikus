@@ -1,7 +1,12 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { fetchDockerInventory, HttpRecoveryAgent } from "./agent-client.js";
+import {
+	AgentCallError,
+	agentErrorCode,
+	fetchDockerInventory,
+	HttpRecoveryAgent,
+} from "./agent-client.js";
 
 let handler: http.RequestListener = () => {};
 let server: http.Server;
@@ -160,4 +165,17 @@ test("the archive listing is fetched with GET and checked against the contract",
 		);
 	};
 	await expect(agent().listRecoveryArchives()).rejects.toThrow();
+});
+
+test("a failed call's code is logged: the agent's own, else a string code such as a Postgres one", () => {
+	expect(agentErrorCode(new AgentCallError("AGENT_UNAVAILABLE", "down"))).toBe(
+		"AGENT_UNAVAILABLE",
+	);
+	expect(agentErrorCode(Object.assign(new Error("deadlock"), { code: "40P01" }))).toBe(
+		"40P01",
+	);
+	expect(agentErrorCode(Object.assign(new Error("x"), { code: 42 }))).toBe("UNKNOWN");
+	expect(agentErrorCode(new Error("plain"))).toBe("UNKNOWN");
+	expect(agentErrorCode("nope")).toBe("UNKNOWN");
+	expect(agentErrorCode(null)).toBe("UNKNOWN");
 });

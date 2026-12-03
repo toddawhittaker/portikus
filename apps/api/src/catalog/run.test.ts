@@ -5,7 +5,7 @@ import {
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
 import { ASSISTANT_MARK, type Database } from "@portikus/db";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import Fastify, { type FastifyInstance } from "fastify";
 import type { Kysely } from "kysely";
 import {
@@ -247,7 +247,7 @@ const AGENT_TOKEN = "run-assistant-agent-token";
  * browser would get, it gets, and the route's own audit rows say they came
  * through the assistant.
  */
-describe.skipIf(!hasTestDb())("runOperation as a signed-in person", () => {
+dbDescribe("runOperation as a signed-in person", () => {
 	let testDb: TestDb;
 	let mock: MockOidcProvider;
 	let agent: FakeAgent;

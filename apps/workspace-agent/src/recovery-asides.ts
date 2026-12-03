@@ -9,9 +9,9 @@ import type { Dirent } from "node:fs";
 import { lstat, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { type AgentRecoveryAside, RECOVERY_ASIDE_PREFIX } from "@portikus/contracts";
-import { AgentFailure } from "./errors.js";
+import { AgentFailure, isMissing } from "./errors.js";
 import { projectsDir } from "./projects.js";
-import { assertId, isMissing, UUID } from "./recovery.js";
+import { assertId, UUID } from "./recovery.js";
 
 /** Entries the size walk visits per folder before it stops and says so. */
 export const ASIDE_WALK_LIMIT = 10_000;

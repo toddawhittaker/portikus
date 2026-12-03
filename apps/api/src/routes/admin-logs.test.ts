@@ -2,19 +2,12 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-	CookieJar,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, loginAs } from "@portikus/auth/testing";
 import { LogCounts, LogPage } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
-import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { dbTest } from "@portikus/db/testing";
+import { beforeEach, expect } from "vitest";
+import { buildTestServer, useApiWorld } from "../testing/test-support.js";
 
-const skip = !hasTestDb();
 // The e2e fake reads FAKE_JOURNAL_FILE as the API's journal. journalctl gets
 // only PATH and LANG, so a wrapper names the file and the node binary.
 const dir = mkdtempSync(join(tmpdir(), "portikus-logs-"));
@@ -28,34 +21,14 @@ writeFileSync(
 	{ mode: 0o755 },
 );
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let app: FastifyInstance;
 let carol: CookieJar;
 
-beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await testDb.close();
-	await mock.close();
-});
+const world = useApiWorld({ config: { JOURNALCTL_PATH: FAKE } });
 
 beforeEach(async () => {
-	if (skip) return;
-	await testDb.truncate();
 	writeFileSync(journalFile, "");
-	app = buildTestServer(testDb.db, mock.issuer, { JOURNALCTL_PATH: FAKE });
-	await app.ready();
 	carol = new CookieJar();
-	await loginAs(app, "carol", carol);
-	return async () => {
-		await app.close();
-	};
+	await loginAs(world.app, "carol", carol);
 });
 
 function journal(lines: Record<string, unknown>[]): void {
@@ -79,109 +52,96 @@ function journal(lines: Record<string, unknown>[]): void {
 }
 
 function get(url: string, jar: CookieJar | null = carol) {
-	return app.inject({
+	return world.app.inject({
 		method: "GET",
 		url,
 		headers: jar ? { cookie: jar.cookieHeader() } : {},
 	});
 }
 
-test.skipIf(skip)(
-	"only an administrator may read the logs or their counts",
-	async () => {
-		const alice = new CookieJar();
-		await loginAs(app, "alice", alice);
-		for (const url of ["/admin/logs", "/admin/logs/counts?range=1h"]) {
-			expect((await get(url, null)).statusCode, url).toBe(401);
-			expect((await get(url, alice)).statusCode, url).toBe(403);
-			expect((await get(url)).statusCode, url).toBe(200);
-		}
-	},
-);
+dbTest("only an administrator may read the logs or their counts", async () => {
+	const alice = new CookieJar();
+	await loginAs(world.app, "alice", alice);
+	for (const url of ["/admin/logs", "/admin/logs/counts?range=1h"]) {
+		expect((await get(url, null)).statusCode, url).toBe(401);
+		expect((await get(url, alice)).statusCode, url).toBe(403);
+		expect((await get(url)).statusCode, url).toBe(200);
+	}
+});
 
-test.skipIf(skip)(
-	"lines come newest first, redacted, with the user's name",
-	async () => {
-		const carolId = (
-			await testDb.db
-				.selectFrom("users")
-				.select("id")
-				.where("oidc_subject", "=", "carol")
-				.executeTakeFirstOrThrow()
-		).id;
-		journal([
-			{ msg: "older", code: "TERMINAL_LIMIT", userId: carolId, token: "secret-token" },
-			{ raw: "Started Portikus API." },
-			{ level: "debug", msg: "debug" },
-			{ level: "error", msg: "newer", req: { headers: { cookie: "sid=abc" } } },
-		]);
-		const defaults = LogPage.parse((await get("/admin/logs")).json());
-		// Error and warn by default; journalctl's --grep drops the rest.
-		expect(defaults.lines.map((line) => line.line.msg)).toEqual(["newer", "older"]);
-		const res = await get("/admin/logs?level=error,warn,info,debug");
-		expect(res.statusCode).toBe(200);
-		expect(res.headers["cache-control"]).toBe("no-store");
-		const page = LogPage.parse(res.json());
-		expect(page.lines.map((line) => line.line.msg)).toEqual([
-			"newer",
-			"debug",
-			"older",
-		]);
-		expect(page.lines[2]?.userName).toBe("Carol Admin");
-		expect(page.skippedLines).toBe(1);
-		expect(page.nextCursor).toBeNull();
-		expect(res.body).not.toContain("secret-token");
-		expect(res.body).not.toContain("sid=abc");
-	},
-);
+dbTest("lines come newest first, redacted, with the user's name", async () => {
+	const carolId = (
+		await world.db
+			.selectFrom("users")
+			.select("id")
+			.where("oidc_subject", "=", "carol")
+			.executeTakeFirstOrThrow()
+	).id;
+	journal([
+		{ msg: "older", code: "TERMINAL_LIMIT", userId: carolId, token: "secret-token" },
+		{ raw: "Started Portikus API." },
+		{ level: "debug", msg: "debug" },
+		{ level: "error", msg: "newer", req: { headers: { cookie: "sid=abc" } } },
+	]);
+	const defaults = LogPage.parse((await get("/admin/logs")).json());
+	// Error and warn by default; journalctl's --grep drops the rest.
+	expect(defaults.lines.map((line) => line.line.msg)).toEqual(["newer", "older"]);
+	const res = await get("/admin/logs?level=error,warn,info,debug");
+	expect(res.statusCode).toBe(200);
+	expect(res.headers["cache-control"]).toBe("no-store");
+	const page = LogPage.parse(res.json());
+	expect(page.lines.map((line) => line.line.msg)).toEqual(["newer", "debug", "older"]);
+	expect(page.lines[2]?.userName).toBe("Carol Admin");
+	expect(page.skippedLines).toBe(1);
+	expect(page.nextCursor).toBeNull();
+	expect(res.body).not.toContain("secret-token");
+	expect(res.body).not.toContain("sid=abc");
+});
 
-test.skipIf(skip)(
-	"an older page keeps the since and until window (issue #703)",
-	async () => {
-		const now = Date.now();
-		const since = new Date(now - 3_600_000);
-		// A millisecond part, so journalctl's whole-second --until lets a later line through.
-		const until = new Date(Math.floor((now - 30_000) / 1000) * 1000 + 200);
-		const base = now - 200_000;
-		journal([
-			...Array.from({ length: 5 }, (_, i) => ({
-				msg: `old ${i}`,
-				time: new Date(since.getTime() - 60_000 + i).toISOString(),
-			})),
-			...Array.from({ length: 120 }, (_, i) => ({
-				msg: `line ${i}`,
-				time: new Date(base + i * 1000).toISOString(),
-			})),
-			{ msg: "too late", time: new Date(until.getTime() + 300).toISOString() },
-		]);
-		const window = `since=${encodeURIComponent(since.toISOString())}&until=${encodeURIComponent(until.toISOString())}`;
-		const first = LogPage.parse((await get(`/admin/logs?${window}`)).json());
-		expect(first.lines).toHaveLength(100);
-		expect(first.lines[0]?.line.msg).toBe("line 119");
-		const res = await get(
-			`/admin/logs?${window}&cursor=${encodeURIComponent(first.nextCursor ?? "")}`,
-		);
-		expect(res.statusCode).toBe(200);
-		const next = LogPage.parse(res.json());
-		expect(next.lines.map((line) => line.line.msg)).toEqual(
-			Array.from({ length: 20 }, (_, i) => `line ${19 - i}`),
-		);
-		expect(next.nextCursor).toBeNull();
-	},
-);
+dbTest("an older page keeps the since and until window (issue #703)", async () => {
+	const now = Date.now();
+	const since = new Date(now - 3_600_000);
+	// A millisecond part, so journalctl's whole-second --until lets a later line through.
+	const until = new Date(Math.floor((now - 30_000) / 1000) * 1000 + 200);
+	const base = now - 200_000;
+	journal([
+		...Array.from({ length: 5 }, (_, i) => ({
+			msg: `old ${i}`,
+			time: new Date(since.getTime() - 60_000 + i).toISOString(),
+		})),
+		...Array.from({ length: 120 }, (_, i) => ({
+			msg: `line ${i}`,
+			time: new Date(base + i * 1000).toISOString(),
+		})),
+		{ msg: "too late", time: new Date(until.getTime() + 300).toISOString() },
+	]);
+	const window = `since=${encodeURIComponent(since.toISOString())}&until=${encodeURIComponent(until.toISOString())}`;
+	const first = LogPage.parse((await get(`/admin/logs?${window}`)).json());
+	expect(first.lines).toHaveLength(100);
+	expect(first.lines[0]?.line.msg).toBe("line 119");
+	const res = await get(
+		`/admin/logs?${window}&cursor=${encodeURIComponent(first.nextCursor ?? "")}`,
+	);
+	expect(res.statusCode).toBe(200);
+	const next = LogPage.parse(res.json());
+	expect(next.lines.map((line) => line.line.msg)).toEqual(
+		Array.from({ length: 20 }, (_, i) => `line ${19 - i}`),
+	);
+	expect(next.nextCursor).toBeNull();
+});
 
-test.skipIf(skip)(
+dbTest(
 	"outbound-limit kernel lines show as network warnings naming the workspace",
 	async () => {
 		const carolId = (
-			await testDb.db
+			await world.db
 				.selectFrom("users")
 				.select("id")
 				.where("oidc_subject", "=", "carol")
 				.executeTakeFirstOrThrow()
 		).id;
 		const workspaceId = crypto.randomUUID();
-		await testDb.db
+		await world.db
 			.insertInto("workspaces")
 			.values({
 				id: workspaceId,
@@ -235,7 +195,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("filters by text and user, and pages by cursor", async () => {
+dbTest("filters by text and user, and pages by cursor", async () => {
 	journal(Array.from({ length: 120 }, (_, i) => ({ msg: `line ${i}` })));
 	const first = LogPage.parse((await get("/admin/logs")).json());
 	expect(first.lines).toHaveLength(100);
@@ -264,24 +224,21 @@ test.skipIf(skip)("filters by text and user, and pages by cursor", async () => {
 	]);
 });
 
-test.skipIf(skip)(
-	"a malformed cursor or unknown field is refused with 400",
-	async () => {
-		for (const query of [
-			"?cursor=abc",
-			"?cursor=--unit%3Dsshd.service",
-			"?unit=sshd.service",
-		]) {
-			const res = await get(`/admin/logs${query}`);
-			expect(res.statusCode, query).toBe(400);
-			expect(res.json().code).toBe("VALIDATION_FAILED");
-		}
-		expect((await get("/admin/logs/counts?range=2h")).statusCode).toBe(400);
-	},
-);
+dbTest("a malformed cursor or unknown field is refused with 400", async () => {
+	for (const query of [
+		"?cursor=abc",
+		"?cursor=--unit%3Dsshd.service",
+		"?unit=sshd.service",
+	]) {
+		const res = await get(`/admin/logs${query}`);
+		expect(res.statusCode, query).toBe(400);
+		expect(res.json().code).toBe("VALIDATION_FAILED");
+	}
+	expect((await get("/admin/logs/counts?range=2h")).statusCode).toBe(400);
+});
 
-test.skipIf(skip)("a missing journalctl is 503 LOGS_UNAVAILABLE", async () => {
-	const other = buildTestServer(testDb.db, mock.issuer);
+dbTest("a missing journalctl is 503 LOGS_UNAVAILABLE", async () => {
+	const other = buildTestServer(world.db, world.mock.issuer);
 	await other.ready();
 	const jar = new CookieJar();
 	await loginAs(other, "carol", jar);
@@ -297,7 +254,7 @@ test.skipIf(skip)("a missing journalctl is 503 LOGS_UNAVAILABLE", async () => {
 	await other.close();
 });
 
-test.skipIf(skip)("counts error and warn lines per bucket", async () => {
+dbTest("counts error and warn lines per bucket", async () => {
 	journal([
 		{ level: "error" },
 		{ level: "fatal" },

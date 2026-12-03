@@ -1,16 +1,12 @@
-import { type MockOidcProvider, startMockOidcProvider } from "@portikus/auth/testing";
 import type { Database } from "@portikus/db";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
-import type { FastifyInstance } from "fastify";
 import type { Kysely } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { createSigninThrottle, isDexConnectorStart } from "./signin-throttle.js";
-import { buildTestServer, PUBLIC_URL } from "./testing/test-support.js";
+import { useApiWorld } from "./testing/test-support.js";
 
 /** The sign-in rate limit (SPEC.md section 5.3). */
-
-const skip = !hasTestDb();
 
 function fixture(db: Kysely<Database>) {
 	let clock = 1_000_000;
@@ -88,7 +84,7 @@ describe("sign-in starts", () => {
 	});
 });
 
-describe.skipIf(skip)("password guesses, counted in PostgreSQL", () => {
+dbDescribe("password guesses, counted in PostgreSQL", () => {
 	let t: TestDb;
 
 	beforeAll(async () => {
@@ -223,32 +219,11 @@ describe.skipIf(skip)("password guesses, counted in PostgreSQL", () => {
 	});
 });
 
-describe.skipIf(skip)("the API's sign-in throttle", () => {
-	let testDb: TestDb;
-	let mock: MockOidcProvider;
-	let app: FastifyInstance;
-
-	beforeAll(async () => {
-		testDb = await createTestDb();
-		mock = await startMockOidcProvider({
-			redirectUris: [`${PUBLIC_URL}/auth/callback`],
-		});
-	});
-
-	afterAll(async () => {
-		await testDb.close();
-		await mock.close();
-	});
-
-	beforeEach(async () => {
-		await testDb.truncate();
-		app = buildTestServer(testDb.db, mock.issuer);
-		await app.ready();
-		return () => app.close();
-	});
+dbDescribe("the API's sign-in throttle", () => {
+	const world = useApiWorld();
 
 	async function throttledRows() {
-		return testDb.db
+		return world.db
 			.selectFrom("audit_events")
 			.selectAll()
 			.where("action", "=", "auth.throttled")
@@ -257,21 +232,21 @@ describe.skipIf(skip)("the API's sign-in throttle", () => {
 
 	test("the 151st GET /auth/login in a minute is 429 RATE_LIMITED; another address is unaffected", async () => {
 		for (let i = 0; i < 150; i += 1) {
-			const res = await app.inject({
+			const res = await world.app.inject({
 				url: "/auth/login",
 				remoteAddress: "203.0.113.7",
 			});
 			expect(res.statusCode).toBe(302);
 		}
-		const refused = await app.inject({
+		const refused = await world.app.inject({
 			url: "/auth/login",
 			remoteAddress: "203.0.113.7",
 		});
 		expect(refused.statusCode).toBe(429);
 		expect(refused.json()).toMatchObject({ code: "RATE_LIMITED" });
-		await app.inject({ url: "/auth/login", remoteAddress: "203.0.113.7" });
+		await world.app.inject({ url: "/auth/login", remoteAddress: "203.0.113.7" });
 
-		const other = await app.inject({
+		const other = await world.app.inject({
 			url: "/auth/login",
 			remoteAddress: "203.0.113.8",
 		});
@@ -288,29 +263,32 @@ describe.skipIf(skip)("the API's sign-in throttle", () => {
 
 	test("only /auth/login and /lti/login count as sign-in starts", async () => {
 		for (let i = 0; i < 149; i += 1) {
-			await app.inject({ url: "/auth/login", remoteAddress: "203.0.113.9" });
+			await world.app.inject({ url: "/auth/login", remoteAddress: "203.0.113.9" });
 		}
 		// The callback, the LTI launch and Dex's page asks are not starts.
-		const callback = await app.inject({
+		const callback = await world.app.inject({
 			url: "/auth/callback",
 			remoteAddress: "203.0.113.9",
 		});
 		expect(callback.statusCode).not.toBe(429);
-		const launch = await app.inject({
+		const launch = await world.app.inject({
 			method: "POST",
 			url: "/lti/launch",
 			remoteAddress: "203.0.113.9",
 		});
 		expect(launch.statusCode).not.toBe(429);
-		const ask = await app.inject({
+		const ask = await world.app.inject({
 			url: "/edge/signin-throttle?scope=start",
 			headers: { "x-forwarded-for": "203.0.113.9" },
 		});
 		expect(ask.statusCode).toBe(204);
 
-		const login = await app.inject({ url: "/lti/login", remoteAddress: "203.0.113.9" });
+		const login = await world.app.inject({
+			url: "/lti/login",
+			remoteAddress: "203.0.113.9",
+		});
 		expect(login.statusCode).not.toBe(429);
-		const refused = await app.inject({
+		const refused = await world.app.inject({
 			url: "/auth/login",
 			remoteAddress: "203.0.113.9",
 		});
@@ -318,7 +296,7 @@ describe.skipIf(skip)("the API's sign-in throttle", () => {
 	});
 
 	function dexAsk(address: string, uri: string) {
-		return app.inject({
+		return world.app.inject({
 			url: "/edge/signin-throttle?scope=start",
 			headers: { "x-forwarded-for": address, "x-forwarded-uri": uri },
 		});
@@ -347,7 +325,7 @@ describe.skipIf(skip)("the API's sign-in throttle", () => {
 	});
 
 	test("/edge/signin-throttle answers only a loopback peer", async () => {
-		const res = await app.inject({
+		const res = await world.app.inject({
 			url: "/edge/signin-throttle",
 			remoteAddress: "203.0.113.7",
 			headers: { "x-forwarded-uri": "/dex/auth/local/login" },

@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { DEX_ACCOUNT_ISSUER, dexLocalSubject } from "./dex-subject.js";
 import { createOidcClient, OidcError } from "./oidc.js";
@@ -128,7 +128,7 @@ describe.skipIf(!ISSUER)("sign-in through a real Dex", () => {
 		await expect(oidc.completeLogin(forged, state)).rejects.toBeInstanceOf(OidcError);
 	});
 
-	describe.skipIf(!hasTestDb())("with the Portikus database", () => {
+	dbDescribe("with the Portikus database", () => {
 		let t: TestDb;
 
 		beforeAll(async () => {
