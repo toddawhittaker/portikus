@@ -13,7 +13,7 @@ import { recordActivity } from "../activity.js";
 import { AgentCallError } from "../agent-client.js";
 import type { ServerDeps } from "../deps.js";
 import { parseOr400, sendError, sendWorkspaceNotFound } from "../http.js";
-import { fromLoopback } from "../loopback.js";
+import { fromCaddy } from "../loopback.js";
 import { bootstrapPagePolicy, previewPagePolicy } from "../page-policy.js";
 import {
 	createPreviewDeniedAudit,
@@ -607,7 +607,7 @@ export function registerPreviewRoutes(
 	): Promise<AuthorizeStep<SignedInPreview>> {
 		// Only Caddy on this machine may ask. The peer address is used, not
 		// request.ip, which trustProxy would let a forwarded header move.
-		if (!fromLoopback(request)) {
+		if (!fromCaddy(request)) {
 			return { refused: page(reply, 403, refusedPage()) };
 		}
 

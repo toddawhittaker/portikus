@@ -331,6 +331,13 @@ https://{{ portikus_public_host }}:{{ portikus_public_port }} {
 			stream_close_delay 1h
 		}
 	}
+	# Only Caddy itself may call the API's /edge and /preview routes, and the
+	# API can tell that only by the loopback peer every proxied request also
+	# has, so the site never passes them on (docs/SPEC.md sections 24.7, 24.10).
+	@edge_only path /edge/* /preview/*
+	handle @edge_only {
+		respond 404
+	}
 	# The rest of the control-plane API.  /lti/* is the LTI launch from an
 	# LMS, answered 404 when no platform is registered.  /courses* is an
 	# instructor's course data; the pages live at /course, served by the
