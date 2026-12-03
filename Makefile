@@ -47,9 +47,10 @@ clean: ## Remove build output
 
 # ── Infrastructure targets (STACK.md section 31) ─────────────────
 
-# TOFU_ENV picks the OpenTofu environment: dev-libvirt is the retired pilot VM
-# (kept shut down), rehearsal-libvirt the throwaway VM beside it.
-TOFU_ENV ?= dev-libvirt
+# TOFU_ENV picks the OpenTofu environment: rehearsal-libvirt, the default, is
+# the throwaway rehearsal VM; dev-libvirt is the retired pilot VM (kept shut
+# down), which only destroy-pilot, rebuild-pilot and publish-vm act on.
+TOFU_ENV ?= rehearsal-libvirt
 TOFU_DIR := infra/tofu/environments/$(TOFU_ENV)
 
 # The rehearsal state lives outside the repository so every worktree shares it.
@@ -110,11 +111,11 @@ TOFU_VM_NAME = $(call tofu_attr,libvirt_domain,vm,name)
 TOFU_IN_WORKTREE := $(and $(filter-out $(TOFU_STATE),$(TOFU_READ_STATE)),$(filter-out $(MAIN_CHECKOUT),$(CURDIR)))
 
 # First recipe line of every OpenTofu target: name the VM, refuse in a
-# worktree that has no state, and never let a non-pilot environment act on a
-# state file that holds the pilot.
+# worktree that has no state, and never let the rehearsal environment act on
+# a state file that holds a live server's VM.
 TOFU_BANNER = @echo "$@: OpenTofu environment $(TOFU_ENV), state $(TOFU_STATE), VM '$(or $(TOFU_VM_NAME),<none yet>)'"; \
 	test -z "$(TOFU_IN_WORKTREE)" || { echo "$@: run OpenTofu from the main checkout: this worktree has no state of its own"; exit 1; }; \
-	test "$(TOFU_ENV)" = dev-libvirt || test "$(TOFU_VM_NAME)" != portikus || { echo "$@: that state holds the pilot VM; refusing"; exit 1; }
+	test "$(TOFU_ENV)" = dev-libvirt || test "$(TOFU_VM_NAME)" != portikus || { echo "$@: that state holds a live server's VM, not the rehearsal VM; refusing"; exit 1; }
 
 # Recipe line for targets that need the VM; $(call REQUIRE_VM_IP,<target>)
 # names a different make target to run first than infra-apply.
@@ -251,18 +252,13 @@ SSH_USER ?= deploy
 # Non-empty when VM_IP names a host other than this state's libvirt VM.
 FOREIGN_HOST = $(and $(filter command line environment,$(origin VM_IP)),$(filter-out $(call tofu_output,vm_ip),$(VM_IP)))
 
-# The site name the VM's Caddy serves. The retired pilot VM (kept shut down)
-# has a real DNS name on the LAN resolver.  Other libvirt VMs from a state here are named after the
-# host's address through nip.io, because LAN browsers reach them through the
-# host port forward.  Any other host is named after its own address, as the
-# play itself would name it.
-PILOT_PUBLIC_HOST := pilot.portikus.thewhittakers.org
-PORTIKUS_PUBLIC_HOST ?= $(if $(FOREIGN_HOST),portikus.$(VM_IP).nip.io,$(if $(filter dev-libvirt,$(TOFU_ENV)),$(PILOT_PUBLIC_HOST),portikus.$(HOST_IP).nip.io))
+# The site name the VM's Caddy serves. A libvirt VM from a state here is
+# named after the host's address through nip.io; any other host is named
+# after its own address, as the play itself would name it.
+PORTIKUS_PUBLIC_HOST ?= $(if $(FOREIGN_HOST),portikus.$(VM_IP).nip.io,portikus.$(HOST_IP).nip.io)
 
-# The port browsers connect to. The host keeps 80 and 443 for another
-# service, so Caddy on the VM serves the site on 8443 and the host forwards
-# that port straight through.
-PORTIKUS_PUBLIC_PORT ?= 8443
+# The port browsers connect to.
+PORTIKUS_PUBLIC_PORT ?= 443
 
 # Workspace storage (docs/SPEC.md section 21.12). OpenTofu gives each libvirt VM
 # an empty second disk for it, so erasing that disk is confirmed here.  Any
@@ -407,20 +403,20 @@ external-port-check: ## From another machine, fail if anything but SSH, HTTP and
 	@test -n "$(HOST)" || { echo "external-port-check: pass HOST=<name or address>"; exit 2; }
 	ALLOWED_PORTS="$(or $(ALLOWED_PORTS),22 80 443)" bash scripts/external-port-check.sh $(HOST)
 
-destroy-pilot: ## Retired pilot VM (kept shut down): destroy it (irreversible), and forget its SSH host key in ~/.ssh/known_hosts
-	@test "$(TOFU_ENV)" = dev-libvirt || { echo "destroy-pilot: acts on the pilot only; use make rehearsal-destroy for the rehearsal VM"; exit 1; }
+destroy-pilot: ## Retired pilot VM (kept shut down; TOFU_ENV=dev-libvirt): destroy it (irreversible), and forget its SSH host key in ~/.ssh/known_hosts
+	@test "$(TOFU_ENV)" = dev-libvirt || { echo "destroy-pilot: acts on the retired pilot only, so pass TOFU_ENV=dev-libvirt; use make rehearsal-destroy for the rehearsal VM"; exit 1; }
 	@$(MAKE) --no-print-directory TOFU_ENV=dev-libvirt TOFU_DESTROY_CALLER=destroy-pilot tofu-destroy
 
 # Sub-makes, not prerequisites, so make -j cannot destroy the VM while the
 # apply is still running.
 # The retired pilot VM was apt-installed, so the rest of a rebuild is manual.
-rebuild-pilot: ## Retired pilot VM (kept shut down): destroy and recreate it, then install it by hand from docs/INSTALL.md
+rebuild-pilot: ## Retired pilot VM (kept shut down; TOFU_ENV=dev-libvirt): destroy and recreate it, then install it by hand from docs/INSTALL.md
 	@$(MAKE) --no-print-directory destroy-pilot
 	@$(MAKE) --no-print-directory infra-apply
 	@$(MAKE) --no-print-directory publish-vm
 	@echo "rebuild-pilot: the VM is empty; install Portikus on it with apt as docs/INSTALL.md describes"
 
-publish-vm: ## Retired pilot VM only: forward port 8443 from the host's LAN address to it (rerun after a rebuild)
+publish-vm: ## Retired pilot VM only (TOFU_ENV=dev-libvirt): forward port 8443 from the host's LAN address to it (rerun after a rebuild)
 	@test "$(TOFU_ENV)" = dev-libvirt || { echo "publish-vm: only the pilot is published; port 8443 belongs to it, not to $(TOFU_ENV)"; exit 1; }
 	$(REQUIRE_VM_IP)
 	bash infra/host/publish-vm.sh $(VM_IP)
@@ -530,11 +526,11 @@ backup-install-key: ## Install the private backup key root-only at /etc/portikus
 	(umask 077 && python3 infra/host/portikus-backup-mac derive "$(KEY)" >"$(PORTIKUS_BACKUP_MAC_KEY).new") && mv "$(PORTIKUS_BACKUP_MAC_KEY).new" "$(PORTIKUS_BACKUP_MAC_KEY)"
 	@echo "backup-install-key: installed /etc/portikus-backup/age-key.txt (root, 0600). Keep your password-manager copy and delete $(KEY) if it is in your home directory."
 
-# Replaces the target's database, so it refuses the retired pilot VM's environment, and
-# restore.sh refuses any VM whose hostname is not the one in the state.
+# Replaces the target's database, so it runs only in the rehearsal environment,
+# and restore.sh refuses any VM whose hostname is not the one in the state.
 restore: ## Restore a backup set onto the rehearsal VM (TOFU_ENV=rehearsal-libvirt BACKUP=/var/backups/portikus/<vm name>/<timestamp>; START_CHECK=1 starts one workspace and checks it; REMOVE=1 deletes the restored data afterwards)
 	$(TOFU_BANNER)
-	@test "$(TOFU_ENV)" != dev-libvirt || { echo "restore: refuses the pilot environment; pass TOFU_ENV=rehearsal-libvirt"; exit 1; }
+	@test "$(TOFU_ENV)" = rehearsal-libvirt || { echo "restore: runs only on the rehearsal VM (TOFU_ENV=rehearsal-libvirt), never on a live server"; exit 1; }
 	@test -n "$(BACKUP)" || { echo "restore: BACKUP=<set dir> is required, e.g. $(PORTIKUS_BACKUP_DIR)/<vm name>/<timestamp>"; exit 1; }
 	$(call REQUIRE_VM_IP,rehearsal-up)
 	PORTIKUS_BACKUP_IDENTITY=$(PORTIKUS_BACKUP_IDENTITY) \

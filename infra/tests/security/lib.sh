@@ -4,7 +4,7 @@
 # Sourcing this file defines functions and nothing else, so the cleanup scope
 # test can load it with a stubbed ssh and no VM.
 #
-# The suite runs on a live pilot, so every helper that acts keeps to what the
+# The suite may run on a live server, so every helper that acts keeps to what the
 # run itself created: users under the sectest issuer, and the two workspaces
 # those users own.  Everything is recorded before it exists, so a run that
 # dies half way still cleans up.
@@ -126,12 +126,12 @@ sec_ssh() {
   # An explicit status: a bare return in the cleanup's EXIT trap reports the
   # command before the trap.
   if [ "${SEC_MODE:-vm}" = host ]; then bash -c "$*" </dev/null; return $?; fi
-  ssh -n "${ssh_mux_opts[@]}" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 "${PORTIKUS_SSH_USER:-deploy}@${SEC_VM}" "$@"
+  vm_ssh "${PORTIKUS_SSH_USER:-deploy}@${SEC_VM}" "$@"
 }
 
 sec_ssh_stdin() {
   if [ "${SEC_MODE:-vm}" = host ]; then bash -c "$*"; return $?; fi
-  ssh "${ssh_mux_opts[@]}" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 "${PORTIKUS_SSH_USER:-deploy}@${SEC_VM}" "$@"
+  vm_ssh_stdin "${PORTIKUS_SSH_USER:-deploy}@${SEC_VM}" "$@"
 }
 
 # SQL goes on standard input, so tokens never show in a process list.
@@ -382,20 +382,19 @@ sec_snapshot_others() {
 
 # sec_mint_user KEY ROLE -- ROLE is student or administrator.
 sec_mint_user() {
-  local key="$1" role="$2" subject token hash uid
+  local key="$1" role="$2" subject uid
   subject="sectest-${SEC_RUN_ID}-${key}"
   sec_created_subjects+=("$subject")
-  token=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
-  hash=$(printf '%s' "$token" | sha256sum | awk '{print $1}')
-  uid=$(sec_psql "WITH u AS (INSERT INTO users (oidc_issuer, oidc_subject, display_name, preferred_username, role, acceptable_use_version, acceptable_use_accepted_at) VALUES ('${SEC_ISSUER}', '${subject}', 'Security test ${key}', '${subject}', '${role}', (SELECT COALESCE((SELECT acceptable_use_version FROM settings WHERE id = 1), 1)), now()) RETURNING id), s AS (INSERT INTO sessions (id, user_id, expires_at) SELECT '${hash}', id, now() + interval '1 hour' FROM u) SELECT id FROM u")
+  mint_session_sql "$SEC_ISSUER" "$subject" "Security test ${key}" "$role"
+  uid=$(sec_psql "$minted_sql")
   if [ -z "$uid" ]; then
     bad "mint ${role} user ${subject}"
     return 1
   fi
   SEC_USER_ID[$key]="$uid"
-  printf 'Cookie: %s=%s\n' "$SEC_SESSION_COOKIE" "$token" \
+  printf 'Cookie: %s=%s\n' "$SEC_SESSION_COOKIE" "$minted_token" \
     | sec_ssh_stdin "umask 077; cat > ${SEC_REMOTE_DIR}/${key}.cookie"
-  printf '%s=%s' "$SEC_SESSION_COOKIE" "$token" >"${SEC_LOCAL_DIR}/${key}.cookie"
+  printf '%s=%s' "$SEC_SESSION_COOKIE" "$minted_token" >"${SEC_LOCAL_DIR}/${key}.cookie"
   echo "Minted ${role} ${subject} (${uid})"
 }
 
@@ -485,10 +484,7 @@ sec_agent_token() {
 }
 
 # The address on the workspace bridge; a running workspace also has docker0.
-sec_ws_ip() {
-  sec_ssh "sudo -n incus list $(sec_instance "$1") --project ${SEC_PROJECT} -c4 --format csv" \
-    | tr -d '"' | awk '/eth0/ { print $1; exit }'
-}
+sec_ws_ip() { workspace_address sec_ssh "$(sec_instance "$1")" "$SEC_PROJECT"; }
 
 # ── Requests through the real edge ───────────────────────────────
 

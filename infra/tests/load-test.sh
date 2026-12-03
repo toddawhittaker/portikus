@@ -8,14 +8,16 @@
 # within the ramp and hold steady activity, and the driver reports latency
 # percentiles, the footprint per workspace, and a pass or fail per criterion.
 #
-# It runs on the rehearsal VM only. It refuses the pilot, refuses while
+# It runs on the rehearsal VM only: the target must be the address
+# PORTIKUS_REHEARSAL_VM_IP names (make load-test sets it). It refuses while
 # Ansible is converging the VM, and refuses when the VM cannot take N more
 # workspaces. It deletes only the users it recorded and the workspaces they
 # own, on any exit.
 #
 # Environment: LOAD_STEADY_SECONDS (900), LOAD_RAMP_SECONDS (48),
 # LOAD_TICK_SECONDS (5), LOAD_RECOVERY_SECONDS (300), LOAD_OUT (directory for
-# the results JSON), PORTIKUS_PUBLIC_HOST and PORTIKUS_PUBLIC_PORT.
+# the results JSON), PORTIKUS_PUBLIC_HOST, PORTIKUS_PUBLIC_PORT and
+# PORTIKUS_REHEARSAL_VM_IP.
 set -uo pipefail
 
 VM="${1:?Usage: load-test.sh <vm-ip> [N] [--sweep]}"
@@ -27,7 +29,6 @@ SWEEP=no
 ISSUER="urn:portikus:loadtest"
 WORKSPACE_SCRIPT="/var/lib/portikus/incus/workspace.sh"
 CA="/etc/portikus/caddy-root.crt"
-PILOT_HOSTNAME="portikus"
 RUN_ID="$(date -u +%m%d%H%M%S)"
 REMOTE_DIR="/tmp/portikus-loadtest-${RUN_ID}"
 LOCAL_OUT="${LOAD_OUT:-${TMPDIR:-/tmp}}"
@@ -48,8 +49,11 @@ MAX_POOL_META_PERCENT=80
 created_subjects=()
 driver_pid=""
 
-ssh_vm() { ssh -n -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 "deploy@${VM}" "$@"; }
-ssh_vm_stdin() { ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 "deploy@${VM}" "$@"; }
+# shellcheck source=infra/tests/lib.sh
+. "${HERE}/lib.sh"
+
+ssh_vm() { vm_ssh "deploy@${VM}" "$@"; }
+ssh_vm_stdin() { vm_ssh_stdin "deploy@${VM}" "$@"; }
 psql_vm() { printf '%s\n' "$1" | ssh_vm_stdin "sudo -u postgres psql -X -q -t -A -v ON_ERROR_STOP=1 -d portikus"; }
 
 sql_list() {
@@ -78,11 +82,11 @@ preflight() {
   exec {LOCK_FD}>>"${TMPDIR:-/tmp}/portikus-loadtest-${VM}.lock"
   flock -n "$LOCK_FD" || { echo "preflight: another load run against ${VM} is live; nothing was created." >&2; return 1; }
 
-  host=$(ssh_vm hostname) || { echo "preflight: ${VM} does not answer SSH." >&2; return 1; }
-  if [ "$host" = "$PILOT_HOSTNAME" ]; then
-    echo "preflight: ${VM} is the pilot (${host}); the load test runs on the rehearsal VM only." >&2
+  if [ -z "${PORTIKUS_REHEARSAL_VM_IP:-}" ] || [ "$VM" != "$PORTIKUS_REHEARSAL_VM_IP" ]; then
+    echo "preflight: ${VM} is not the rehearsal VM (${PORTIKUS_REHEARSAL_VM_IP:-none in its state}); the load test runs there only." >&2
     return 1
   fi
+  host=$(ssh_vm hostname) || { echo "preflight: ${VM} does not answer SSH." >&2; return 1; }
   if pgrep -af ansible-playbook | grep -q "PORTIKUS_VM_IP=${VM} " || [ -n "$(ssh_vm "pgrep -f '[a]nsible' ; true")" ]; then
     echo "preflight: Ansible is converging ${VM}; try again when it has finished." >&2
     return 1
@@ -138,17 +142,16 @@ preflight() {
 
 # Users are recorded before they exist, so a run that dies still removes them.
 mint_users() {
-  local i key subject token hash values="" tokens=()
+  local i key subject sql="" tokens=()
   for ((i = 1; i <= N; i++)); do
     key=$(printf '%02d' "$i")
     subject="loadtest-${RUN_ID}-${key}"
     created_subjects+=("$subject")
-    token=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
-    hash=$(printf '%s' "$token" | sha256sum | awk '{print $1}')
-    values="${values}${values:+,}('${subject}', '${hash}')"
-    tokens+=("{\"key\":\"${key}\",\"token\":\"${token}\"}")
+    mint_session_sql "$ISSUER" "$subject" "Load test ${subject}" student 3
+    sql="${sql}${minted_sql};"
+    tokens+=("{\"key\":\"${key}\",\"token\":\"${minted_token}\"}")
   done
-  psql_vm "WITH v(subject, hash) AS (VALUES ${values}), u AS (INSERT INTO users (oidc_issuer, oidc_subject, display_name, preferred_username, role, acceptable_use_version, acceptable_use_accepted_at) SELECT '${ISSUER}', subject, 'Load test ' || subject, subject, 'student', (SELECT COALESCE((SELECT acceptable_use_version FROM settings WHERE id = 1), 1)), now() FROM v RETURNING id, oidc_subject) INSERT INTO sessions (id, user_id, expires_at) SELECT v.hash, u.id, now() + interval '3 hours' FROM u JOIN v ON v.subject = u.oidc_subject" >/dev/null \
+  psql_vm "$sql" >/dev/null \
     || { echo "Could not create the load-test users." >&2; return 1; }
   echo "Created ${N} student users under ${ISSUER}."
   STUDENTS_JSON="[$(IFS=,; echo "${tokens[*]}")]"

@@ -804,12 +804,13 @@ expect "and says why, having asked the VM nothing" "grep -q 'not for the recipie
 echo "--- restore --remove ---"
 : >"$log"
 if run_restore --remove --target-name portikus 10.101.0.210 "$newest" >/dev/null 2>&1 \
-  || FAKE_HOSTNAME=portikus run_restore --remove --target-name portikus 10.101.0.210 "$newest" >/dev/null 2>&1; then
-  bad "--remove refuses the pilot"
+  || FAKE_HOSTNAME=portikus run_restore --remove --target-name portikus 10.101.0.210 "$newest" >/dev/null 2>&1 \
+  || FAKE_HOSTNAME=lab run_restore --remove --target-name lab 10.101.0.210 "$newest" >/dev/null 2>&1; then
+  bad "--remove refuses any VM but the rehearsal VM"
 elif grep -qE 'delete|dropdb|systemctl' "$log"; then
-  bad "--remove refuses the pilot (it acted first)"
+  bad "--remove refuses any VM but the rehearsal VM (it acted first)"
 else
-  ok "--remove refuses the pilot"
+  ok "--remove refuses any VM but the rehearsal VM"
 fi
 : >"$log"
 if run_restore --remove --target-name portikus-rehearsal 10.101.0.210 "$newest" >/dev/null 2>&1; then

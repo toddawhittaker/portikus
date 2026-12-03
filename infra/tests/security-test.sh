@@ -2,7 +2,7 @@
 # shellcheck disable=SC2154  # pass, fail and the SEC_ globals come from lib.sh
 # VM security suite (SPEC.md sections 23, 24 and 30 Gate C).
 #
-# Safe to run on the live pilot.  It makes its own users in PostgreSQL and
+# Safe to run on a live server.  It makes its own users in PostgreSQL and
 # two workspaces through the API, probes only those, and removes only them.
 # Before and after, it snapshots every other workspace and the settings; any
 # difference fails the run.  See infra/README.md, "Security test".

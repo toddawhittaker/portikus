@@ -5,7 +5,7 @@
 # shellcheck disable=SC2034  # read by the files sourced after this one
 
 # docs/CAPACITY.md.
-# Read-only, so safe on the pilot.  The security suite's heavy tests kill
+# Read-only, so safe on a live server.  The security suite's heavy tests kill
 # Caddy and PostgreSQL and load two workspaces to see these settings work.
 echo "--- Platform resilience ---"
 echo ""
