@@ -20,6 +20,19 @@ import { installFakeSpeech, removeFakeSpeech } from "./speechTesting.js";
 
 vi.mock("../api/sessionEnded.js", () => ({ sessionEnded: vi.fn() }));
 
+/** How often the composer drew, counted at its pickers: they draw whenever the composer does. */
+const composerRenders = vi.hoisted(() => ({ count: 0 }));
+vi.mock("./ComposerPickers.js", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("./ComposerPickers.js")>();
+	return {
+		...actual,
+		ComposerPickers: (props: Parameters<typeof actual.ComposerPickers>[0]) => {
+			composerRenders.count++;
+			return actual.ComposerPickers(props);
+		},
+	};
+});
+
 const WORKSPACE = "22222222-2222-4222-8222-222222222222";
 const PROJECT = "33333333-3333-4333-8333-333333333333";
 const TERMINAL = "11111111-1111-4111-8111-111111111111";
@@ -1249,4 +1262,37 @@ test("the sign-in button selects the agent's open terminal tab rather than openi
 	expect(state.setActive).toHaveBeenCalledWith("tab-2");
 	expect(state.addTab).not.toHaveBeenCalled();
 	expect(calls.filter((call) => call.startsWith("POST"))).toEqual([]);
+});
+
+test("a streamed reply does not draw the composer again", () => {
+	const layout = { getState: () => ({}) } as unknown as LayoutStore;
+	render(
+		<QueryClientProvider
+			client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+		>
+			<LayoutStoreContext.Provider value={layout}>
+				<ToastProvider>
+					<ChatView
+						workspaceId={WORKSPACE}
+						projectId={PROJECT}
+						terminalId={TERMINAL}
+						visible={true}
+						focused={false}
+						onLeave={vi.fn()}
+					/>
+				</ToastProvider>
+			</LayoutStoreContext.Provider>
+		</QueryClientProvider>,
+	);
+	open();
+	snapshot();
+	emit("message", { id: "u1", role: "user", markdown: "Fix the bug" });
+	emit("turn.started", { at: Date.now() });
+	emit("text.delta", { messageId: "a1", text: "Looking" });
+	const before = composerRenders.count;
+	for (let at = 0; at < 5; at++) emit("text.delta", { messageId: "a1", text: " more" });
+	expect(screen.getByTestId("chat-view-" + TERMINAL).textContent).toContain(
+		"Looking more more more more more",
+	);
+	expect(composerRenders.count).toBe(before);
 });

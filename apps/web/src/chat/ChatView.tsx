@@ -28,6 +28,7 @@ import {
 } from "react";
 import { Group, Panel } from "react-resizable-panels";
 import { useStore } from "zustand";
+import { useShallow } from "zustand/react/shallow";
 import { agentTabName, CODING_AGENT_NAME } from "../agents/codingAgentName.js";
 import { sendJson } from "../api/request.js";
 import { useGitStatus } from "../files/useGitStatus.js";
@@ -89,12 +90,46 @@ export interface ChatViewProps {
 	onLeave: () => void;
 }
 
+/** The parts of the chat this view draws; any other change, as to the composer's, leaves it alone. */
+type ViewState = Pick<
+	ChatState,
+	| "items"
+	| "turns"
+	| "currentTurnId"
+	| "truncated"
+	| "loaded"
+	| "cards"
+	| "handoffReview"
+	| "snapshotAt"
+	| "connection"
+	| "settings"
+	| "signIn"
+	| "sideOpen"
+>;
+
+function selectView(state: ChatState): ViewState {
+	return {
+		items: state.items,
+		turns: state.turns,
+		currentTurnId: state.currentTurnId,
+		truncated: state.truncated,
+		loaded: state.loaded,
+		cards: state.cards,
+		handoffReview: state.handoffReview,
+		snapshotAt: state.snapshotAt,
+		connection: state.connection,
+		settings: state.settings,
+		signIn: state.signIn,
+		sideOpen: state.sideOpen,
+	};
+}
+
 /** The chat's agent as a speaker: "Claude", "Codex"; Claude until the host says. */
-function agentOf(state: ChatState): CodingAgent {
+function agentOf(state: Pick<ChatState, "settings">): CodingAgent {
 	return state.settings?.agent ?? "claude";
 }
 
-function announcement(state: ChatState): string {
+function announcement(state: ViewState): string {
 	const name = CODING_AGENT_LABEL[agentOf(state)];
 	const card = state.cards[0];
 	if (card) {
@@ -221,7 +256,7 @@ function CardDock({
 	onFocus,
 }: {
 	store: ReturnType<typeof useChatSession>;
-	state: ChatState;
+	state: ViewState;
 	takeFocus: () => boolean;
 	takeReviewFocus: () => boolean;
 	onFocus: () => void;
@@ -307,29 +342,34 @@ function useAgentSwitch(
 	const layout = useContext(LayoutStoreContext);
 	// The work area polls the list; this only creates, changes and closes.
 	const terminals = useTerminals(workspaceId, projectId, false);
-	if (layout === null) return null;
-	if (!empty) {
-		return async (agent) => {
-			await sendJson(
-				Terminal,
-				`/workspaces/${workspaceId}/terminals/${terminalId}`,
-				{ agent },
-				"PATCH",
-			);
-			// The left pane and a reload follow the tab's new agent.
-			terminals.refetch();
+	// Read through a ref so the swap keeps its identity, and the composer is not drawn again, as the list changes.
+	const terminalsNow = useRef(terminals);
+	terminalsNow.current = terminals;
+	return useMemo(() => {
+		if (layout === null) return null;
+		if (!empty) {
+			return async (agent: CodingAgent) => {
+				await sendJson(
+					Terminal,
+					`/workspaces/${workspaceId}/terminals/${terminalId}`,
+					{ agent },
+					"PATCH",
+				);
+				// The left pane and a reload follow the tab's new agent.
+				terminalsNow.current.refetch();
+			};
+		}
+		return async (agent: CodingAgent) => {
+			// A failed create is the hook's toast; this chat stays, and says no more.
+			const created = await terminalsNow.current
+				.create({ kind: "chat", agent })
+				.catch(() => Promise.reject(new AgentSwitchReported()));
+			layout.getState().replaceLeaf(terminalId, created.id);
+			layout.getState().setFocused(created.id);
+			void terminalsNow.current.close(terminalId).catch(() => {});
+			terminalsNow.current.refetch();
 		};
-	}
-	return async (agent) => {
-		// A failed create is the hook's toast; this chat stays, and says no more.
-		const created = await terminals
-			.create({ kind: "chat", agent })
-			.catch(() => Promise.reject(new AgentSwitchReported()));
-		layout.getState().replaceLeaf(terminalId, created.id);
-		layout.getState().setFocused(created.id);
-		void terminals.close(terminalId).catch(() => {});
-		terminals.refetch();
-	};
+	}, [layout, empty, workspaceId, terminalId]);
 }
 
 /**
@@ -378,16 +418,17 @@ function ChatViewBody({
 	onLeave,
 }: ChatViewProps) {
 	const store = useChatSession(workspaceId, projectId, terminalId);
-	const state = useStore(store);
-	const readAloud = useReadAloud(workspaceId, projectId);
+	const state = useStore(store, useShallow(selectView));
+	const { on: readingAloud, set: setReadAloud } = useReadAloud(workspaceId, projectId);
+	// One object while the setting holds, so the composer is not drawn again for it.
+	const readAloud = useMemo(
+		() => ({ on: readingAloud, set: setReadAloud }),
+		[readingAloud, setReadAloud],
+	);
 	const opener = useFileOpener(workspaceId, projectId);
 	const freshStart = useFreshStartActions(store);
-	const switchAgent = useAgentSwitch(
-		workspaceId,
-		projectId,
-		terminalId,
-		isEmptyChat(state),
-	);
+	const empty = useStore(store, isEmptyChat);
+	const switchAgent = useAgentSwitch(workspaceId, projectId, terminalId, empty);
 	const openAgentTerminal = useAgentTerminal(workspaceId, projectId);
 	const program = CODING_AGENT_NAME[agentOf(state)];
 	useReadNewReplies(store, readAloud.on, visible);
@@ -480,15 +521,19 @@ function ChatViewBody({
 	}, [state.sideOpen, sideAsked]);
 
 	/** `/btw` from the composer: open the side pane, asking its question if there is one. */
-	function openSide(question: string): string | null {
-		const now = store.getState();
-		if (question.length > MAX_CHAT_SIDE_TEXT_CHARS) return sideTooLong(question.length);
-		if (question !== "" && sideBusy(now)) return SIDE_BUSY;
-		if (question !== "" && !now.askSide(question)) return SIDE_NOT_SENT;
-		if (!now.openSide()) return SIDE_NOT_SENT;
-		setSideAsked((times) => times + 1);
-		return null;
-	}
+	const openSide = useCallback(
+		(question: string): string | null => {
+			const now = store.getState();
+			if (question.length > MAX_CHAT_SIDE_TEXT_CHARS)
+				return sideTooLong(question.length);
+			if (question !== "" && sideBusy(now)) return SIDE_BUSY;
+			if (question !== "" && !now.askSide(question)) return SIDE_NOT_SENT;
+			if (!now.openSide()) return SIDE_NOT_SENT;
+			setSideAsked((times) => times + 1);
+			return null;
+		},
+		[store],
+	);
 
 	function closeSide() {
 		store.getState().endSide();

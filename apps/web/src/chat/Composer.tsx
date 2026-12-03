@@ -31,6 +31,7 @@ import type { Editor } from "@tiptap/core";
 import {
 	type DragEvent,
 	type FormEvent,
+	memo,
 	type RefObject,
 	useCallback,
 	useEffect,
@@ -169,7 +170,10 @@ function selectWarningMode(state: ChatState): ChatModeInfo | null {
 	return mode?.warning ? mode : null;
 }
 
-export function Composer({
+/** The chat view draws on every streamed word; the box, with its own subscriptions, need not. */
+export const Composer = memo(ComposerBox);
+
+function ComposerBox({
 	store,
 	readAloud,
 	workspaceId,
