@@ -181,6 +181,27 @@ describe("createOidcClient against the mock provider", () => {
 		expect((error as Error).message).not.toContain("forged");
 	});
 
+	test("a failed grant keeps the library's error as the cause and exposes only its name and code", async () => {
+		const oidc = createOidcClient(authOptions(mock.issuer));
+		const { url, state } = await oidc.buildLoginRedirect();
+		const callbackUrl = await pickUser(url, "alice");
+		callbackUrl.searchParams.set("code", "forged");
+
+		const error = (await oidc
+			.completeLogin(callbackUrl, state)
+			.catch((e: unknown) => e)) as OidcError;
+		expect(error.cause).toBeInstanceOf(Error);
+		expect(error.causeName).toBe((error.cause as Error).name);
+		expect(error.causeCode ?? "").toMatch(/^[A-Z][A-Z0-9_]*$|^$/);
+		expect(JSON.stringify([error.causeName, error.causeCode])).not.toContain("forged");
+	});
+
+	test("an error code that is not a plain constant is not exposed", () => {
+		const cause = Object.assign(new Error("boom"), { code: "has a token: abc.def" });
+		expect(new OidcError("x", { cause }).causeCode).toBeUndefined();
+		expect(new OidcError("x").causeName).toBeUndefined();
+	});
+
 	test("discovery failure is reported and retried later", async () => {
 		const oidc = createOidcClient(authOptions("http://127.0.0.1:1/dead-idp"));
 		await expect(oidc.buildLoginRedirect()).rejects.toBeInstanceOf(OidcError);

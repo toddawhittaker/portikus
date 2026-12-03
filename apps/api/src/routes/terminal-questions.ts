@@ -1,7 +1,6 @@
 import { requireUser } from "@portikus/auth";
 import { TerminalQuestionAnswer } from "@portikus/contracts";
 import type { FastifyInstance } from "fastify";
-import { z } from "zod";
 import { agentClientFor } from "../agent-client.js";
 import type { ServerDeps } from "../deps.js";
 import {
@@ -9,11 +8,10 @@ import {
 	parseOr400,
 	sendError,
 	sendWorkspaceNotFound,
+	TerminalParam,
 } from "../http.js";
 import { sendAgentError } from "../workspaces/project-scope.js";
 import { findWorkspaceOwnedBy } from "../workspaces/workspace-view.js";
-
-const TerminalParam = z.object({ id: z.string().uuid(), tid: z.string().uuid() });
 
 /**
  * The student's answer to the question their terminal's Claude Code is

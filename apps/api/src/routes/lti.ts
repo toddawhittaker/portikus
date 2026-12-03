@@ -1,6 +1,7 @@
 import {
 	checkLaunchState,
 	consumeLoginState,
+	courseIssuer,
 	createKeySetSource,
 	isOnOrigin,
 	type LtiLaunch,
@@ -22,6 +23,7 @@ import { toAuthOptions } from "../auth-options.js";
 import type { ServerDeps } from "../deps.js";
 import { escapeHtml, sendError } from "../http.js";
 import { pickerPage, saveDeepLinkRequest } from "../lti/deep-link.js";
+import { ltiCsp, ltiPageShell } from "../lti/page.js";
 import { saveStarterLaunch, starterFromCustom } from "../lti/starter.js";
 import {
 	completeSignIn,
@@ -48,38 +50,19 @@ const ADMIN_BY_SSO =
 const BAD_LOGIN =
 	"Portikus did not recognise this link from your course. Ask your instructor to check how Portikus is set up.";
 
-/**
- * A small server-rendered page that works inside an LMS frame: no script,
- * the design tokens' colours inline, light and dark.
- */
+/** A small LTI page for a refusal or the new-tab step. */
 function page(heading: string, sentence: string, form = ""): string {
-	return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(heading)} - Portikus</title>
-<style>
-:root { color-scheme: light dark; --surface: #f6f4ef; --raised: #fdfcfa; --line: #dcd7cc; --ink: #23211d; --muted: #5a554c; --accent: #2c6a66; --accent-hover: #22524f; --on-accent: #ffffff; }
-@media (prefers-color-scheme: dark) { :root { --surface: #171614; --raised: #211f1c; --line: #35322d; --ink: #ece8df; --muted: #aba498; --accent: #7cc2b9; --accent-hover: #9bd3cb; --on-accent: #0f201e; } }
-body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--surface); color: var(--ink); font: 16px/1.5 "Public Sans", system-ui, sans-serif; }
-main { max-width: 32rem; margin: 1.5rem; padding: 1.5rem; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; }
+	return ltiPageShell({
+		heading,
+		content: `<p>${escapeHtml(sentence)}</p>\n${form}`,
+		css: `main { max-width: 32rem; margin: 1.5rem; padding: 1.5rem; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; }
 h1 { margin: 0 0 0.5rem; font-size: 1.25rem; }
 p { margin: 0; color: var(--muted); }
 form { margin-top: 1rem; }
 button { font: inherit; font-weight: 600; padding: 0.5rem 1rem; border: 0; border-radius: 6px; background: var(--accent); color: var(--on-accent); cursor: pointer; }
 button:hover { background: var(--accent-hover); }
-button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-</style>
-</head>
-<body>
-<main>
-<h1>${escapeHtml(heading)}</h1>
-<p>${escapeHtml(sentence)}</p>
-${form}</main>
-</body>
-</html>
-`;
+button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }`,
+	});
 }
 
 /** Re-submit the login initiation as a top-level request in a new tab. */
@@ -161,14 +144,11 @@ export function registerLtiRoutes(
 	const origins = [
 		...new Set(lti?.platforms.map((p) => new URL(p.authLoginUrl).origin)),
 	];
-	const cspFor = (ancestors: string) =>
-		[
-			"default-src 'none'",
-			"style-src 'unsafe-inline'",
-			`form-action 'self' ${origins.join(" ")}`.trim(),
-			"base-uri 'none'",
-			`frame-ancestors ${ancestors}`,
-		].join("; ");
+	const cspFor = (frameAncestors: string) =>
+		ltiCsp({
+			formAction: `'self' ${origins.join(" ")}`.trim(),
+			frameAncestors,
+		});
 	const csp = cspFor("*");
 	const jwksCsp = cspFor("'none'");
 
@@ -354,7 +334,7 @@ export function registerLtiRoutes(
 		}
 		const identity = await resolveIdentity(
 			db,
-			`lti:${launch.platform.issuer}`,
+			courseIssuer(launch.platform.issuer),
 			launch.subject,
 		);
 		if (identity?.courseUserId)
@@ -394,7 +374,7 @@ export function registerLtiRoutes(
 	) {
 		const signedIn = await completeSignIn(db, auth, reply, {
 			identity: {
-				issuer: `lti:${launch.platform.issuer}`,
+				issuer: courseIssuer(launch.platform.issuer),
 				subject: launch.subject,
 				email: launch.email,
 				displayName: launch.displayName,

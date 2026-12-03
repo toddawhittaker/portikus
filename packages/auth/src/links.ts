@@ -19,6 +19,11 @@ export const LINK_INTENT_TTL_SECONDS = 10 * 60;
 
 const LTI_PREFIX = "lti:";
 
+/** The issuer a course account is stored under, `lti:<platform issuer>` (ADR 0025). */
+export function courseIssuer(platformIssuer: string): string {
+	return `${LTI_PREFIX}${platformIssuer}`;
+}
+
 /** True for a course account's issuer, `lti:<platform issuer>` (ADR 0025). */
 export function isCourseIssuer(issuer: string): boolean {
 	return issuer.startsWith(LTI_PREFIX);

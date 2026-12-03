@@ -1,3 +1,4 @@
+import { isCourseIssuer, platformIssuerOf } from "@portikus/auth";
 import {
 	type AdminUser,
 	type AdminUsersQuery,
@@ -6,12 +7,10 @@ import {
 	sortRows,
 } from "@portikus/contracts";
 
-const LTI_PREFIX = "lti:";
-
 /** "SSO", or "Course: <platform host>", as the Users table's search reads it. */
 function sourceText(issuer: string | null): string {
-	if (!issuer?.startsWith(LTI_PREFIX)) return "SSO";
-	const platform = issuer.slice(LTI_PREFIX.length);
+	if (!issuer || !isCourseIssuer(issuer)) return "SSO";
+	const platform = platformIssuerOf(issuer);
 	try {
 		return `Course: ${new URL(platform).host}`;
 	} catch {
@@ -20,7 +19,7 @@ function sourceText(issuer: string | null): string {
 }
 
 function isCourseAccount(user: AdminUser): boolean {
-	return user.issuer?.startsWith(LTI_PREFIX) ?? false;
+	return user.issuer ? isCourseIssuer(user.issuer) : false;
 }
 
 function matchesText(user: AdminUser, needle: string): boolean {

@@ -43,6 +43,7 @@ export {
 export {
 	bindLinkIntent,
 	consumeLinkIntent,
+	courseIssuer,
 	courseLinkWindow,
 	findLinkIntent,
 	isCourseIssuer,

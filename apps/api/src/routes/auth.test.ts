@@ -14,6 +14,7 @@ import {
 import type { ApiConfig } from "@portikus/config";
 import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
 import { silentLogger } from "@portikus/observability";
+import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { toAuthOptions } from "../auth-options.js";
@@ -687,3 +688,39 @@ test.skipIf(skip)("an unsigned connector cookie is ignored", async () => {
 	const url = await loginRedirectAfter("portikus_connector=evil");
 	expect(url.searchParams.has("connector_id")).toBe(false);
 });
+
+test.skipIf(skip)(
+	"a failed Dex sign-in logs the library's error code and name and nothing it received",
+	async () => {
+		const { logger, lines } = collectingLogger("debug");
+		const logged = buildTestServer(testDb.db, mock.issuer, {}, logger);
+		try {
+			await logged.ready();
+			const start = await logged.inject({ method: "GET", url: "/auth/login" });
+			const cookie = String(start.headers["set-cookie"]).split(";")[0] ?? "";
+			const state = new URL(String(start.headers.location)).searchParams.get("state");
+			const secretCode = "code-that-must-not-be-logged";
+			const res = await logged.inject({
+				method: "GET",
+				url: `/auth/callback?code=${secretCode}&state=${state}`,
+				headers: { cookie },
+			});
+			expect(res.statusCode).toBe(401);
+
+			const refused = lines.find((line) => line.reason === "oidc_failed");
+			expect(refused).toMatchObject({
+				level: "warn",
+				errorName: "ResponseBodyError",
+				errorCode: "OAUTH_RESPONSE_BODY_ERROR",
+			});
+			const everything = JSON.stringify(lines);
+			expect(everything).not.toContain(secretCode);
+			expect(everything).not.toContain(String(state));
+			expect(everything).not.toContain(testConfig(mock.issuer).OIDC_CLIENT_SECRET);
+			expect(everything).not.toContain('"cause"');
+			expect(everything).not.toContain('"stack"');
+		} finally {
+			await logged.close();
+		}
+	},
+);

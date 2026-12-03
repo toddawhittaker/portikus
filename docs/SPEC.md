@@ -6231,9 +6231,11 @@ built them (ADRs 0048 to 0050, 0053 and 0054).
   ten minutes and 30 in 24 hours, after which the holder gets a kept
   notice. Linking an LMS account to a Dex-password account needs a passed
   second factor (a code or a recovery code). A session that came from an
-  LMS launch cannot add or remove factors. TOTP secrets and recovery codes
-  are sealed with `/etc/portikus/second-factor.key` (root, 0600), which
-  backups carry and restore writes back before the API starts.
+  LMS launch cannot add or remove factors. TOTP secrets are sealed with
+  `/etc/portikus/second-factor.key` (root, 0600), which backups carry and
+  restore writes back before the API starts. Recovery codes are not
+  sealed: they are long and random, so only a SHA-256 hash of each is
+  stored.
 - **Invitations only (ADR 0049).** The site admits only accounts an
   administrator created: Add user, an invitation, CSV bulk upload, or an
   LTI enrolment. For SSO providers, only a Portikus invitation creates an

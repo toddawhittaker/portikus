@@ -1,4 +1,5 @@
 import {
+	courseIssuer,
 	fetchNrpsMembers,
 	NrpsError,
 	type NrpsMember,
@@ -116,7 +117,7 @@ export async function membershipSubjects(
 	courseId: string,
 	platformIssuer: string,
 ): Promise<MembershipSubjects[]> {
-	const ltiIssuer = `lti:${platformIssuer}`;
+	const ltiIssuer = courseIssuer(platformIssuer);
 	const rows = await db
 		.selectFrom("lti_memberships as m")
 		.innerJoin("users as u", "u.id", "m.user_id")

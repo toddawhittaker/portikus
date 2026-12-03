@@ -4,8 +4,7 @@ import type { ApiConfig } from "@portikus/config";
 import type { Database } from "@portikus/db";
 import type { preHandlerAsyncHookHandler } from "fastify";
 import type { Kysely } from "kysely";
-import { z } from "zod";
-import { sendWorkspaceNotFound } from "../http.js";
+import { sendWorkspaceNotFound, UuidParam } from "../http.js";
 import {
 	countActive,
 	findOwnedWorkspace,
@@ -111,8 +110,6 @@ declare module "fastify" {
 	}
 }
 
-const UpgradeParams = z.object({ id: z.string().uuid() });
-
 /**
  * The shared preHandler for a workspace WebSocket upgrade: validate the id,
  * load the workspace the caller may see, and refuse a workspace that already
@@ -129,7 +126,7 @@ export function workspaceUpgradeGuard(
 ): preHandlerAsyncHookHandler {
 	return async (request, reply) => {
 		const user = requireUser(request);
-		const params = UpgradeParams.safeParse(request.params);
+		const params = UuidParam.safeParse(request.params);
 		if (!params.success) {
 			return reply
 				.status(400)
