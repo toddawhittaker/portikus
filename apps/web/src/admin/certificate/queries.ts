@@ -2,24 +2,17 @@ import {
 	AdminCertificate,
 	CertificateJobDetail,
 	type CertificateJobRequest,
-	type CertificateJobState,
 	CertificateJobView,
 	CertificatePreflight,
 } from "@portikus/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request, sendJson } from "../../api/request.js";
+import { isActive, JOB_POLL_MS, useJobDetail } from "../JobPanel.js";
 
 export const certificateKey = ["admin", "certificate"] as const;
 
 /** The admin download of Caddy's internal root certificate. */
 export const ROOT_CERTIFICATE_URL = "/admin/certificate/root.crt";
-
-/** The page polls a queued or running job every two seconds, as the image page does. */
-const CERTIFICATE_POLL_MS = 2000;
-
-export function isActive(state: CertificateJobState | undefined): boolean {
-	return state === "queued" || state === "running";
-}
 
 /** What is in force, the certificate's status and the current job; polled while a job is active. */
 export function useAdminCertificate() {
@@ -27,26 +20,22 @@ export function useAdminCertificate() {
 		queryKey: certificateKey,
 		queryFn: () => request(AdminCertificate, "/admin/certificate"),
 		refetchInterval: (query) =>
-			isActive(query.state.data?.job?.state) ? CERTIFICATE_POLL_MS : false,
+			isActive(query.state.data?.job?.state) ? JOB_POLL_MS : false,
 		retry: false,
 	});
 }
 
-/**
- * One job's status and the tail of its log. Until the first answer arrives,
- * `pageState` (the job's state on the page) decides the polling, so a first
- * 404 does not freeze the log of a job that is still running.
- */
-export function useCertificateJob(id: string, pageState: CertificateJobState) {
-	return useQuery({
+/** One job's status and the tail of its log; `pageState` decides the polling until the first answer. */
+export function useCertificateJob(id: string, pageState: CertificateJobView["state"]) {
+	return useJobDetail({
 		queryKey: [...certificateKey, "job", id],
 		queryFn: () =>
 			request(
 				CertificateJobDetail,
 				`/admin/certificate/jobs/${encodeURIComponent(id)}`,
 			),
-		refetchInterval: (query) =>
-			isActive(query.state.data?.job.state ?? pageState) ? CERTIFICATE_POLL_MS : false,
+		stateOf: (data) => data.job.state,
+		pageState,
 	});
 }
 

@@ -23,16 +23,15 @@ import {
 import { useRef, useState } from "react";
 import { CODING_AGENT_NAME } from "../../agents/codingAgentName.js";
 import { ApiError, errorText } from "../../api/request.js";
-import { DiagnoseButton } from "../../assistant/DiagnoseButton.js";
 import { formatBytes, WARN_AT } from "../../monitor/format.js";
 import { AdminSection, AdminGroup as Group } from "../AdminSection.js";
 import { longTime } from "../backups/model.js";
-import { JobLog } from "../JobLog.js";
+import { isActive, JobPanel } from "../JobPanel.js";
 import { AgentsAutoUpdateSwitch } from "./AgentsAutoUpdateSwitch.js";
 import { CodingAgentsSection } from "./CodingAgentsSection.js";
 import { DiffView } from "./DiffView.js";
 import { PackagesSection } from "./PackagesSection.js";
-import { isActive, useAdminImage, useImageJob, useRequestImageJob } from "./queries.js";
+import { useAdminImage, useImageJob, useRequestImageJob } from "./queries.js";
 import "../backups/backups.css";
 import { TableBox } from "../TableBox.js";
 import { IMAGE_BUSY_REASON, RowAction } from "./RowAction.js";
@@ -455,69 +454,40 @@ function JobGroup({
 		shown.state === "succeeded" && (shown.kind === "fetch" || shown.kind === "build")
 			? images.find((i) => i.version === shown.version && i.role === "candidate")
 			: undefined;
-	const tone =
-		shown.state === "failed" || shown.state === "refused"
-			? "pk-tag pk-tag--error"
-			: shown.state === "succeeded"
-				? "pk-quiet-ok font-medium"
-				: "pk-tag border-transparent bg-status-starting-soft text-status-starting";
 	return (
 		<Group id="image-job-title" title="Latest job" testId="image-job">
-			<dl className="pk-kv">
-				<dt className="pk-muted">Job</dt>
-				<dd className="m-0" data-testid="image-job-kind">
-					{jobTitle(shown)}
-				</dd>
-				<dt className="pk-muted">State</dt>
-				<dd className="m-0">
-					<span role="status" data-testid="image-job-state">
-						<span className={tone}>{STATE_LABEL[shown.state]}</span>
-						<span className="pk-muted"> {shown.step}</span>
-						{shown.message && !isActive(shown.state) ? (
-							<span className="sr-only">. {shown.message}</span>
-						) : null}
-					</span>
-				</dd>
-				{shown.message ? (
-					<>
-						<dt className="pk-muted">
-							{shown.state === "succeeded" ? "Result" : "Reason"}
-						</dt>
-						<dd
-							className="m-0 [overflow-wrap:anywhere]"
-							data-testid="image-job-message"
-						>
-							{shown.message}
-						</dd>
-					</>
-				) : null}
-				{/* jscpd:ignore-start -- the certificate and image job panels list different facts. */}
-				{shown.startedAt ? (
-					<>
-						<dt className="pk-muted">Started</dt>
-						<dd className="m-0">{longTime(shown.startedAt)}</dd>
-					</>
-				) : null}
-				{/* jscpd:ignore-end */}
-			</dl>
-			{shown.state === "failed" ? (
-				<DiagnoseButton
-					context={{ kind: "job", id: `image:${shown.id}` }}
-					name="Diagnose the failed image job"
-				/>
-			) : null}
-			<JobLog idPrefix="image" log={log} />
-			{made && defaultVersion ? (
-				<div className="grid gap-3" data-testid="image-job-result">
-					<h4 className="pk-group-label">
-						Changes in {made.version} against {defaultVersion}
-					</h4>
-					<DiffView from={defaultVersion} to={made.version} heading="h5" />
-					<div>
-						<MakeDefaultButton image={made} busy={busy} onMakeDefault={onMakeDefault} />
+			<JobPanel
+				prefix="image"
+				kind={jobTitle(shown)}
+				state={shown.state}
+				stateLabel={STATE_LABEL[shown.state]}
+				step={<span className="pk-muted"> {shown.step}</span>}
+				message={shown.message}
+				messageLabel={shown.state === "succeeded" ? "Result" : "Reason"}
+				statusRegion
+				times={[["Started", shown.startedAt]]}
+				diagnose={{
+					id: `image:${shown.id}`,
+					name: "Diagnose the failed image job",
+				}}
+				log={log}
+			>
+				{made && defaultVersion ? (
+					<div className="grid gap-3" data-testid="image-job-result">
+						<h4 className="pk-group-label">
+							Changes in {made.version} against {defaultVersion}
+						</h4>
+						<DiffView from={defaultVersion} to={made.version} heading="h5" />
+						<div>
+							<MakeDefaultButton
+								image={made}
+								busy={busy}
+								onMakeDefault={onMakeDefault}
+							/>
+						</div>
 					</div>
-				</div>
-			) : null}
+				) : null}
+			</JobPanel>
 		</Group>
 	);
 }
