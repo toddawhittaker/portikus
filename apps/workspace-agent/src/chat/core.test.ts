@@ -169,6 +169,25 @@ describe("attach order", () => {
 		expect(seqs).toEqual(seqs.map((_, i) => (seqs[0] ?? 0) + i));
 	});
 
+	test("the per-tab state follows in one fixed order, sign-in and context last", async () => {
+		agent.sink.commands([
+			{ name: "help", description: "", argumentHint: "", terminalOnly: false },
+		]);
+		agent.sink.mcp([{ name: "docs", status: "connected" }]);
+		agent.sink.signIn("signedOut");
+		agent.historyContext = FIGURES;
+		const client = await attached();
+		expect(types(client)).toEqual([
+			"snapshot",
+			"settings",
+			"rules",
+			"commands",
+			"mcp",
+			"signIn",
+			"context",
+		]);
+	});
+
 	test("models or context that arrived during the read are not sent twice", async () => {
 		agent.historyContext = FIGURES;
 		let release!: () => void;
@@ -591,6 +610,26 @@ describe("conversation reset", () => {
 		function openCard() {
 			agent.sink.openCard(permissionCard("toolu_1"), () => ({ decision: "allowed" }));
 		}
+	});
+
+	test("the state follows the snapshot in the same order as on attach, minus the lists", async () => {
+		const client = await attached();
+		agent.sink.commands([
+			{ name: "help", description: "", argumentHint: "", terminalOnly: false },
+		]);
+		agent.sink.mcp([{ name: "docs", status: "connected" }]);
+		agent.sink.signIn("signedOut");
+		await vi.waitFor(() => expect(types(client)).toContain("signIn"));
+		const before = client.events.length;
+		agent.sink.conversationReset(FIGURES);
+		await vi.waitFor(() => expect(client.events.length).toBe(before + 5));
+		expect(types(client).slice(before)).toEqual([
+			"snapshot",
+			"settings",
+			"rules",
+			"signIn",
+			"context",
+		]);
 	});
 
 	test("an attachment still reading its replay is closed so it reattaches", async () => {

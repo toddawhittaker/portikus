@@ -560,12 +560,7 @@ export class ChatCore {
 				client.socket,
 				JSON.stringify(this.snapshot(this.cards.current, this.turnRunning, false)),
 			);
-			if (this.settings)
-				writeLine(client.socket, this.frame(this.settingsEvent(this.settings)));
-			writeLine(client.socket, this.frame({ type: "rules", rules: this.rules }));
-			if (this.signIn)
-				writeLine(client.socket, this.frame({ type: "signIn", state: this.signIn }));
-			if (context) writeLine(client.socket, this.frame(this.contextEvent(context)));
+			this.writeState(client.socket, [], context);
 			// A note under review outlives a /clear the student typed meanwhile.
 			const review = this.fresh.reviewEvent();
 			if (review) writeLine(client.socket, this.frame(review));
@@ -623,11 +618,28 @@ export class ChatCore {
 		if (modes && !held.some((event) => event.type === "modes")) {
 			writeLine(socket, this.frame({ type: "modes", modes }));
 		}
+		this.writeState(socket, held, history.context, {
+			commands: this.commands,
+			mcp: this.mcp,
+		});
+	}
+
+	/**
+	 * The per-tab state after a snapshot, in this order: settings, rules,
+	 * the lists an attach adds, sign-in, context. A figure or list that
+	 * arrived while the replay was read was already sent, held.
+	 */
+	private writeState(
+		socket: Socket,
+		held: ChatEventBody[],
+		context: ContextFigures | null | undefined,
+		lists?: { commands: ChatCommand[] | null; mcp: ChatMcpServer[] | null },
+	): void {
 		if (this.settings) writeLine(socket, this.frame(this.settingsEvent(this.settings)));
 		writeLine(socket, this.frame({ type: "rules", rules: this.rules }));
-		const commands = this.commands;
+		const commands = lists?.commands;
 		if (commands) writeLine(socket, this.frame({ type: "commands", commands }));
-		const servers = this.mcp;
+		const servers = lists?.mcp;
 		if (servers && !held.some((event) => event.type === "mcp")) {
 			writeLine(socket, this.frame({ type: "mcp", servers }));
 		}
@@ -635,8 +647,6 @@ export class ChatCore {
 		if (signIn && !held.some((event) => event.type === "signIn")) {
 			writeLine(socket, this.frame({ type: "signIn", state: signIn }));
 		}
-		// A figure that arrived during the read was already sent, held.
-		const context = history.context;
 		if (context && !held.some((event) => event.type === "context")) {
 			writeLine(socket, this.frame(this.contextEvent(context)));
 		}
