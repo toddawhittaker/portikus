@@ -57,21 +57,24 @@
 	padding: var(--space-5) var(--pk-chat-gutter) var(--space-6);
 }
 
-.pk-chat-log,
-.pk-chat-steps {
+.pk-chat-log {
 	display: flex;
 	flex-direction: column;
+	gap: var(--space-4);
 	margin: 0;
 	padding: 0;
 	list-style: none;
 }
 
-.pk-chat-log {
-	gap: var(--space-4);
-}
-
-.pk-chat-steps {
-	gap: var(--space-2);
+/* A turn's steps, and a plan's steps inside a tool call. */
+.pk-chat-steps,
+.pk-chat-plan-steps {
+	display: grid;
+	gap: var(--space-1);
+	margin: 0;
+	padding: 0;
+	padding-inline-start: var(--space-5);
+	list-style: none;
 }
 
 .pk-chat-entry,
@@ -357,8 +360,6 @@ details[open] > summary > .pk-chat-chevron {
 }
 
 .pk-chat-worked-log {
-	margin-block-start: var(--space-2);
-	padding-inline-start: var(--space-4);
 	border-inline-start: 1px solid var(--line);
 }
 
@@ -454,14 +455,7 @@ details[open] > summary > .pk-chat-chevron {
 	overflow-wrap: anywhere;
 }
 
-/* A plan's steps: each says its state in a word, never by mark or colour alone. */
-.pk-chat-steps {
-	display: grid;
-	gap: var(--space-1);
-	margin: 0;
-	padding-inline-start: var(--space-5);
-}
-
+/* A plan's steps each say their state in a word, never by mark or colour alone. */
 .pk-chat-step-state {
 	color: var(--ink-muted);
 	font-size: 12px;
