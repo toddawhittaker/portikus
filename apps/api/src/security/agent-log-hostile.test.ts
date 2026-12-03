@@ -1,15 +1,9 @@
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import { AGENT_LOG_MAX_REPLY_BYTES } from "@portikus/contracts";
-import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
+import { dbTest } from "@portikus/db/testing";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect } from "vitest";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
 /**
  * The admin agent-log route against a hostile workspace agent. The agent runs
@@ -20,21 +14,16 @@ import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 
 const TOKEN = "hostile-log-token";
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
 let hostile: FastifyInstance;
 let hostilePort: number;
 /** The raw body the hostile agent answers `GET /log` with. */
 let reply: string;
-let app: FastifyInstance;
 let carol: CookieJar;
 let workspaceId: string;
 
+const world = useApiWorld({ config: () => ({ AGENT_PORT: hostilePort }) });
+
 beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		redirectUris: [`${PUBLIC_URL}/auth/callback`],
-	});
 	hostile = Fastify();
 	hostile.get("/log", async (_request, response) =>
 		response.header("content-type", "application/json").send(reply),
@@ -46,36 +35,29 @@ beforeAll(async () => {
 
 afterAll(async () => {
 	await hostile.close();
-	await testDb.close();
-	await mock.close();
 });
 
 beforeEach(async () => {
-	await testDb.truncate();
-	app = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: hostilePort });
 	const alice = new CookieJar();
-	await loginAs(app, "alice", alice);
+	await loginAs(world.app, "alice", alice);
 	carol = new CookieJar();
-	await loginAs(app, "carol", carol);
+	await loginAs(world.app, "carol", carol);
 	workspaceId = (
-		await app.inject({
+		await world.app.inject({
 			method: "POST",
 			url: "/workspaces",
 			headers: csrfHeaders(alice, PUBLIC_URL),
 		})
 	).json().id;
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({ state: "running", agent_address: "127.0.0.1", agent_token: TOKEN })
 		.where("id", "=", workspaceId)
 		.execute();
-	return async () => {
-		await app.close();
-	};
 });
 
 function readLog() {
-	return app.inject({
+	return world.app.inject({
 		method: "GET",
 		url: `/admin/workspaces/${workspaceId}/agent-log`,
 		headers: { cookie: carol.cookieHeader() },

@@ -1,19 +1,13 @@
 import { Readable } from "node:stream";
 import websocket from "@fastify/websocket";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import {
 	MAX_CHECKS_PER_PROJECT,
 	MAX_DOWNLOAD_BYTES,
 	MAX_SEARCH_MATCHES,
 	ZIP_OVERHEAD_BYTES,
 } from "@portikus/contracts";
-import { createTestDb, dbDescribe, dbTest, type TestDb } from "@portikus/db/testing";
+import { dbDescribe, dbTest } from "@portikus/db/testing";
 import Fastify, { type FastifyInstance } from "fastify";
 import {
 	afterAll,
@@ -26,7 +20,7 @@ import {
 } from "vitest";
 import WebSocketClient from "ws";
 import { AGENT_TIMEOUT_MS } from "../agent-client.js";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
 /**
  * The API against a hostile workspace agent. The agent runs as the student
@@ -188,10 +182,7 @@ async function startHostileAgent(host: string, port = 0): Promise<HostileAgent> 
 	return agent;
 }
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
 let hostile: HostileAgent;
-let app: FastifyInstance;
 let alice: CookieJar;
 let bob: CookieJar;
 let workspaceId: string;
@@ -199,13 +190,13 @@ let projectId: string;
 
 async function createWorkspace(jar: CookieJar, address: string): Promise<string> {
 	const id = (
-		await app.inject({
+		await world.app.inject({
 			method: "POST",
 			url: "/workspaces",
 			headers: csrfHeaders(jar, PUBLIC_URL),
 		})
 	).json().id as string;
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({
 			state: "running",
@@ -219,7 +210,7 @@ async function createWorkspace(jar: CookieJar, address: string): Promise<string>
 }
 
 async function createProject(id: string, slug: string): Promise<string> {
-	const row = await testDb.db
+	const row = await world.db
 		.insertInto("projects")
 		.values({
 			workspace_id: id,
@@ -235,7 +226,7 @@ async function createProject(id: string, slug: string): Promise<string> {
 
 /** A terminal row the API believes in, without asking the agent. */
 async function createTerminalRow(id: string): Promise<string> {
-	const row = await testDb.db
+	const row = await world.db
 		.insertInto("terminals")
 		.values({ workspace_id: id, name: "Terminal", cwd: "/home/student" })
 		.returning("id")
@@ -244,7 +235,7 @@ async function createTerminalRow(id: string): Promise<string> {
 }
 
 async function healthy(): Promise<void> {
-	const response = await app.inject({ method: "GET", url: "/health" });
+	const response = await world.app.inject({ method: "GET", url: "/health" });
 	expect(response.statusCode).toBe(200);
 }
 
@@ -256,7 +247,7 @@ interface BrowserSocket {
 
 /** A browser socket through the API. Resolves once open, or with its close. */
 async function browserSocket(path: string, jar: CookieJar): Promise<BrowserSocket> {
-	const address = app.server.address();
+	const address = world.app.server.address();
 	const port = typeof address === "object" && address ? address.port : 0;
 	const ws = new WebSocketClient(`ws://127.0.0.1:${port}${path}`, {
 		headers: { origin: new URL(PUBLIC_URL).origin, cookie: jar.cookieHeader() },
@@ -273,39 +264,30 @@ async function browserSocket(path: string, jar: CookieJar): Promise<BrowserSocke
 	return { frames, closed, ws };
 }
 
+const world = useApiWorld({ config: () => ({ AGENT_PORT: hostile.port }) });
+
 beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		redirectUris: [`${PUBLIC_URL}/auth/callback`],
-	});
 	hostile = await startHostileAgent("127.0.0.1");
 });
 
 afterAll(async () => {
 	await hostile.app.close();
-	await testDb.close();
-	await mock.close();
 });
 
 beforeEach(async () => {
-	await testDb.truncate();
 	hostile.behaviour = calm();
 	hostile.calls.length = 0;
-	app = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: hostile.port });
-	await app.listen({ port: 0, host: "127.0.0.1" });
+	await world.app.listen({ port: 0, host: "127.0.0.1" });
 	alice = new CookieJar();
 	bob = new CookieJar();
-	await loginAs(app, "alice", alice);
-	await loginAs(app, "bob", bob);
+	await loginAs(world.app, "alice", alice);
+	await loginAs(world.app, "bob", bob);
 	workspaceId = await createWorkspace(alice, "127.0.0.1");
 	projectId = await createProject(workspaceId, "essay");
-	return async () => {
-		await app.close();
-	};
 });
 
 function createTerminal() {
-	return app.inject({
+	return world.app.inject({
 		method: "POST",
 		url: `/workspaces/${workspaceId}/terminals`,
 		headers: csrfHeaders(alice, PUBLIC_URL),
@@ -323,7 +305,7 @@ dbTest("an oversized agent answer is refused, not buffered", async () => {
 
 dbTest("a malformed agent answer is refused", async () => {
 	hostile.behaviour.checks = "{not json";
-	const response = await app.inject({
+	const response = await world.app.inject({
 		method: "GET",
 		url: `/workspaces/${workspaceId}/projects/${projectId}/checks`,
 		headers: { cookie: alice.cookieHeader() },
@@ -346,7 +328,7 @@ dbTest("a silent agent is given up on after the call timeout", async () => {
 
 dbTest("checks the contract refuses become a 503", async () => {
 	hostile.behaviour.checks = { checks: "all of them", error: null, runs: [] };
-	const response = await app.inject({
+	const response = await world.app.inject({
 		method: "GET",
 		url: `/workspaces/${workspaceId}/projects/${projectId}/checks`,
 		headers: { cookie: alice.cookieHeader() },
@@ -364,7 +346,7 @@ dbTest(
 			error: null,
 			runs: [],
 		};
-		const response = await app.inject({
+		const response = await world.app.inject({
 			method: "GET",
 			url: `/workspaces/${workspaceId}/projects/${projectId}/checks`,
 			headers: { cookie: alice.cookieHeader() },
@@ -390,7 +372,7 @@ dbTest(
 			matches: Array.from({ length: 2000 }, (_, n) => match(n)),
 			truncated: false,
 		};
-		const response = await app.inject({
+		const response = await world.app.inject({
 			method: "GET",
 			url: `/workspaces/${workspaceId}/projects/${projectId}/search?q=x`,
 			headers: { cookie: alice.cookieHeader() },
@@ -405,7 +387,7 @@ dbTest(
 	"the API refuses file-search paths that leave the project or pile up (SPEC.md §24.1)",
 	async () => {
 		const ask = () =>
-			app.inject({
+			world.app.inject({
 				method: "POST",
 				url: `/workspaces/${workspaceId}/projects/${projectId}/file-search`,
 				headers: csrfHeaders(alice, PUBLIC_URL),
@@ -467,7 +449,7 @@ dbTest("a listening list cannot name another workspace or address", async () => 
 	});
 	const listed = async (jar: CookieJar, id: string) =>
 		(
-			await app.inject({
+			await world.app.inject({
 				method: "GET",
 				url: `/workspaces/${id}/listening`,
 				headers: { cookie: jar.cookieHeader() },
@@ -489,12 +471,12 @@ dbTest("a listening list cannot name another workspace or address", async () => 
 
 	// Alice's preview, opened through the grant and bootstrap, has the
 	// workspace row's address as its upstream, whatever the agent claimed.
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({ label: "tw7" })
 		.where("id", "=", workspaceId)
 		.execute();
-	const grant = await app.inject({
+	const grant = await world.app.inject({
 		method: "POST",
 		url: `/workspaces/${workspaceId}/preview-grants`,
 		headers: csrfHeaders(alice, PUBLIC_URL),
@@ -503,7 +485,7 @@ dbTest("a listening list cannot name another workspace or address", async () => 
 	expect(grant.statusCode).toBe(201);
 	const ticket = new URL(grant.json().bootstrapUrl).searchParams.get("t") ?? "";
 	const host = `tw7-5173.${SUFFIX}`;
-	const booted = await app.inject({
+	const booted = await world.app.inject({
 		method: "GET",
 		url: `/__portikus/bootstrap?t=${encodeURIComponent(ticket)}`,
 		headers: { "x-forwarded-host": host },
@@ -512,7 +494,7 @@ dbTest("a listening list cannot name another workspace or address", async () => 
 	const cookie = (booted.cookies as { name: string; value: string }[]).find(
 		(one) => one.name === "portikus-preview",
 	);
-	const authorized = await app.inject({
+	const authorized = await world.app.inject({
 		method: "GET",
 		url: "/preview/authorize",
 		remoteAddress: "127.0.0.1",
@@ -546,7 +528,7 @@ dbTest(
 				},
 			],
 		});
-		await testDb.db
+		await world.db
 			.updateTable("workspaces")
 			.set({ label: "tw7" })
 			.where("id", "=", workspaceId)
@@ -555,7 +537,7 @@ dbTest(
 			.poll(
 				async () =>
 					(
-						await app.inject({
+						await world.app.inject({
 							method: "GET",
 							url: `/workspaces/${workspaceId}/listening`,
 							headers: { cookie: alice.cookieHeader() },
@@ -564,7 +546,7 @@ dbTest(
 				{ timeout: 5000 },
 			)
 			.toBe(1);
-		const grant = await app.inject({
+		const grant = await world.app.inject({
 			method: "POST",
 			url: `/workspaces/${workspaceId}/preview-grants`,
 			headers: csrfHeaders(alice, PUBLIC_URL),
@@ -574,7 +556,7 @@ dbTest(
 		expect(grant.statusCode).toBe(201);
 		const host = `tw7-3000.${SUFFIX}`;
 		const ticket = new URL(grant.json().bootstrapUrl).searchParams.get("t") ?? "";
-		const booted = await app.inject({
+		const booted = await world.app.inject({
 			method: "GET",
 			url: `/__portikus/bootstrap?t=${encodeURIComponent(ticket)}`,
 			headers: { "x-forwarded-host": host },
@@ -583,7 +565,7 @@ dbTest(
 			(one) => one.name === "portikus-preview",
 		);
 		const authorize = () =>
-			app.inject({
+			world.app.inject({
 				method: "GET",
 				url: "/preview/authorize",
 				remoteAddress: "127.0.0.1",
@@ -640,7 +622,7 @@ dbTest(
 	"a download is cut off at the size cap whatever the agent sends (#399, SPEC.md §24.1)",
 	{ timeout: 120_000 },
 	async () => {
-		const address = app.server.address();
+		const address = world.app.server.address();
 		const port = typeof address === "object" && address ? address.port : 0;
 		const response = await fetch(
 			`http://127.0.0.1:${port}/workspaces/${workspaceId}/projects/${projectId}/download`,
@@ -675,7 +657,7 @@ dbDescribe("a lying process stop answer", () => {
 	for (const [name, answer] of cases) {
 		test(name, async () => {
 			hostile.behaviour.processStop = answer;
-			const response = await app.inject({
+			const response = await world.app.inject({
 				method: "POST",
 				url: `/workspaces/${workspaceId}/processes/7/stop`,
 				headers: csrfHeaders(alice, PUBLIC_URL),
@@ -683,7 +665,7 @@ dbDescribe("a lying process stop answer", () => {
 			});
 			expect(response.statusCode).toBe(502);
 			expect(response.body).not.toContain("zzsecret");
-			const audits = await testDb.db
+			const audits = await world.db
 				.selectFrom("audit_events")
 				.selectAll()
 				.where("action", "=", "workspace.process_stopped")
@@ -715,7 +697,7 @@ dbDescribe("a lying tree stop or priority answer", () => {
 	for (const [route, name, answer] of cases) {
 		test(`${route}: ${name}`, async () => {
 			hostile.behaviour.processTree = [200, answer];
-			const response = await app.inject({
+			const response = await world.app.inject({
 				method: "POST",
 				url: `/workspaces/${workspaceId}/processes/7/${route}`,
 				headers: csrfHeaders(alice, PUBLIC_URL),
@@ -723,7 +705,7 @@ dbDescribe("a lying tree stop or priority answer", () => {
 			});
 			expect(response.statusCode).toBe(502);
 			expect(response.body).not.toContain("zzsecret");
-			const audits = await testDb.db.selectFrom("audit_events").selectAll().execute();
+			const audits = await world.db.selectFrom("audit_events").selectAll().execute();
 			expect(
 				audits.filter((row) => row.action.startsWith("workspace.process")),
 			).toEqual([]);
@@ -737,7 +719,7 @@ dbTest("an agent refusal's own message never reaches the browser", async () => {
 		403,
 		{ error: { code: "PROCESS_PROTECTED", message: "zzsecret" } },
 	];
-	const response = await app.inject({
+	const response = await world.app.inject({
 		method: "POST",
 		url: `/workspaces/${workspaceId}/processes/7/stop`,
 		headers: csrfHeaders(alice, PUBLIC_URL),
@@ -767,13 +749,13 @@ dbDescribe("a lying kept-folder list (SPEC.md §15.10, §24.6)", () => {
 		test(`${name} is a 503 and deletes nothing`, async () => {
 			hostile.behaviour.asides = asides;
 			const base = `/workspaces/${workspaceId}/projects/${projectId}/recovery-asides`;
-			const listed = await app.inject({
+			const listed = await world.app.inject({
 				method: "GET",
 				url: base,
 				headers: { cookie: alice.cookieHeader() },
 			});
 			expect(listed.statusCode).toBe(503);
-			const deleted = await app.inject({
+			const deleted = await world.app.inject({
 				method: "DELETE",
 				url: `${base}/${pointId}`,
 				headers: csrfHeaders(alice, PUBLIC_URL),
@@ -788,7 +770,7 @@ dbDescribe("a lying kept-folder list (SPEC.md §15.10, §24.6)", () => {
 
 	test("a folder no point or restore of this project names is not deleted", async () => {
 		hostile.behaviour.asides = { folders: [{ ...folder, pointId }] };
-		const response = await app.inject({
+		const response = await world.app.inject({
 			method: "DELETE",
 			url: `/workspaces/${workspaceId}/projects/${projectId}/recovery-asides/${pointId}`,
 			headers: csrfHeaders(alice, PUBLIC_URL),
