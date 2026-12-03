@@ -441,18 +441,19 @@ test("every method checks a reply against its schema and fails as an unavailable
 	});
 	const client = new AgentClient("127.0.0.1", port, "token");
 
+	// Each call starts only when the one before has settled, so no rejection is left unhandled.
 	const attempts = [
-		client.listProjects(),
-		client.createProject({ slug: "alpha", source: "new", gitInit: false }),
-		client.terminalsExit(),
-		client.openForward(3000),
-		client.createRecoveryPoint("alpha", { projectId: UUID, pointId: UUID }),
-		client.probeProtocol(5173),
-		client.stopProcess(10, { startTicks: 1, force: false }),
-		client.listRecoveryAsides(),
+		() => client.listProjects(),
+		() => client.createProject({ slug: "alpha", source: "new", gitInit: false }),
+		() => client.terminalsExit(),
+		() => client.openForward(3000),
+		() => client.createRecoveryPoint("alpha", { projectId: UUID, pointId: UUID }),
+		() => client.probeProtocol(5173),
+		() => client.stopProcess(10, { startTicks: 1, force: false }),
+		() => client.listRecoveryAsides(),
 	];
 	for (const attempt of attempts) {
-		const error = await attempt.catch((caught: unknown) => caught);
+		const error = await attempt().catch((caught: unknown) => caught);
 		expect(error).toBeInstanceOf(AgentCallError);
 		expect((error as AgentCallError).code).toBe("AGENT_UNAVAILABLE");
 	}
