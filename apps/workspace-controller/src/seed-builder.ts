@@ -21,6 +21,7 @@ import {
 	volumePath,
 } from "./host.js";
 import { type IncusClient, IncusError } from "./incus.js";
+import { StorageVolume, VolumeState } from "./incus-shapes.js";
 import { waitForAddress } from "./start-setup.js";
 
 /** The seed builder container and its Docker volume, while a build runs. */
@@ -77,10 +78,8 @@ export class IncusSeedBuilder implements SeedBuildHost {
 		);
 		// An ordinary workspace container: the workspace profile (network, ACL,
 		// unprivileged, isolated idmap) and nothing that loosens it.
-		await this.client.request(
-			"POST",
-			"/1.0/instances",
-			{
+		await this.client.request("POST", "/1.0/instances", {
+			body: {
 				name: SEED_BUILDER,
 				source: { type: "image", alias: this.imageAlias },
 				profiles: [this.profile],
@@ -93,22 +92,18 @@ export class IncusSeedBuilder implements SeedBuildHost {
 					},
 				},
 			},
-			undefined,
-			INSTANCE_CREATE_WAIT_SECONDS,
-		);
+			waitSeconds: INSTANCE_CREATE_WAIT_SECONDS,
+		});
 		const seedGhcr = await writeDockerConfig(
 			this.client,
 			SEED_BUILDER,
 			{ hubMirror: true, ghcr: opts.ghcr },
 			{ caPath: GHCR_CA_HOST_PATH, cacheOffPath: CACHE_OFF_HOST_PATH, log: this.log },
 		);
-		await this.client.request(
-			"PUT",
-			`/1.0/instances/${SEED_BUILDER}/state`,
-			{ action: "start" },
-			undefined,
-			SEED_BUILDER_START_SECONDS,
-		);
+		await this.client.request("PUT", `/1.0/instances/${SEED_BUILDER}/state`, {
+			body: { action: "start" },
+			waitSeconds: SEED_BUILDER_START_SECONDS,
+		});
 		const deadline = Date.now() + SEED_BUILDER_START_SECONDS * 1000;
 		await waitForAddress(
 			this.client,
@@ -159,10 +154,10 @@ export class IncusSeedBuilder implements SeedBuildHost {
 	}
 
 	async finishSeedBuilder(): Promise<number> {
-		const state = (await this.client.request(
-			"GET",
+		const state = await this.client.get(
 			`${volumePath(this.pool, SEED_BUILD_VOLUME)}/state`,
-		)) as { usage?: { used?: number } } | undefined;
+			VolumeState,
+		);
 		const used = state?.usage?.used;
 		if (typeof used !== "number" || !(used >= 0)) {
 			throw new IncusError("OPERATION_FAILED", "Incus did not report the seed's size");
@@ -176,34 +171,42 @@ export class IncusSeedBuilder implements SeedBuildHost {
 	async installSeed(info: SeedInfo): Promise<void> {
 		// A shifted volume must never be attached to two instances; the
 		// builder is gone, so nothing may still use the build volume.
-		const build = (await this.client.request(
-			"GET",
+		const build = await this.client.get(
 			volumePath(this.pool, SEED_BUILD_VOLUME),
-		)) as { used_by?: string[] };
+			StorageVolume,
+		);
 		if ((build.used_by ?? []).length > 0) {
 			throw new VolumeInUseError(SEED_BUILD_VOLUME);
 		}
 		await this.client.request("PATCH", volumePath(this.pool, SEED_BUILD_VOLUME), {
-			config: { [SEED_INFO_KEY]: JSON.stringify(info) },
+			body: {
+				config: { [SEED_INFO_KEY]: JSON.stringify(info) },
+			},
 		});
 		// Copies already made are independent of the old seed.
 		await deleteVolumeIfPresent(this.client, this.pool, SEED_OLD_VOLUME);
 		const hadSeed = await volumeExists(this.client, this.pool, SEED_VOLUME_NAME);
 		if (hadSeed) {
 			await this.client.request("POST", volumePath(this.pool, SEED_VOLUME_NAME), {
-				name: SEED_OLD_VOLUME,
+				body: {
+					name: SEED_OLD_VOLUME,
+				},
 			});
 		}
 		try {
 			await this.client.request("POST", volumePath(this.pool, SEED_BUILD_VOLUME), {
-				name: SEED_VOLUME_NAME,
+				body: {
+					name: SEED_VOLUME_NAME,
+				},
 			});
 		} catch (err) {
 			// Put the old seed back, so new workspaces still get one.
 			if (hadSeed) {
 				await this.client
 					.request("POST", volumePath(this.pool, SEED_OLD_VOLUME), {
-						name: SEED_VOLUME_NAME,
+						body: {
+							name: SEED_VOLUME_NAME,
+						},
 					})
 					.catch((restoreErr: unknown) =>
 						this.log.warn(
@@ -229,13 +232,10 @@ export class IncusSeedBuilder implements SeedBuildHost {
 
 	async discardSeedBuild(): Promise<void> {
 		try {
-			await this.client.request(
-				"PUT",
-				`/1.0/instances/${SEED_BUILDER}/state`,
-				{ action: "stop", force: true, timeout: 30 },
-				undefined,
-				60,
-			);
+			await this.client.request("PUT", `/1.0/instances/${SEED_BUILDER}/state`, {
+				body: { action: "stop", force: true, timeout: 30 },
+				waitSeconds: 60,
+			});
 		} catch (err) {
 			if (err instanceof IncusError && err.code === "NOT_FOUND") {
 				await deleteVolumeIfPresent(this.client, this.pool, SEED_BUILD_VOLUME);

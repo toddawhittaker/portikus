@@ -207,58 +207,14 @@ tofu-destroy:
 	cd $(TOFU_DIR) && tofu init -input=false $(TOFU_INIT_ARGS) && tofu destroy
 	@ip='$(VM_IP)'; if [ -n "$$ip" ]; then ssh-keygen -R "$$ip" >/dev/null 2>&1 || true; echo "tofu-destroy: forgot $$ip's SSH host key in ~/.ssh/known_hosts"; fi
 
-# Mirrors the "Infrastructure checks" job in .github/workflows/ci.yml.
-infra-check: ## Run the infrastructure checks CI runs: tofu fmt/validate, ansible-lint, shellcheck
-	@for t in tofu ansible-lint ansible-galaxy shellcheck; do \
+# infra/tests/run-checks.sh is the one list of checks; CI's jobs call the
+# same script, one group per step.
+infra-check: ## Run every infrastructure and packaging check CI runs (infra/tests/run-checks.sh)
+	@for t in tofu ansible-lint ansible-galaxy shellcheck docker; do \
 		command -v $$t >/dev/null || { echo "infra-check: $$t is not installed (see docs/WORKFLOW.md, Local development)"; exit 1; }; \
 	done
-	tofu fmt -check -recursive infra/tofu
-	for env in dev-libvirt rehearsal-libvirt; do \
-		(cd infra/tofu/environments/$$env && tofu init -backend=false -input=false >/dev/null && tofu validate) || exit 1; \
-	done
-	bash infra/tests/vm-mac-test.sh
 	ansible-galaxy collection install --force -r infra/ansible/requirements.yml
-	ansible-lint infra/ansible
-	cmp packages/ui/src/fonts/PublicSans-Variable.woff2 infra/ansible/roles/dex/files/theme/PublicSans-Variable.woff2 \
-		|| { echo "infra-check: Dex's theme font differs from packages/ui/src/fonts; copy it over"; exit 1; }
-	find . -name '*.sh' -not -path './node_modules/*' -not -path './dist/*' -not -path './.claude/*' -print0 | xargs -0 shellcheck && shellcheck packaging/scripts/* packaging/bin/portikus packaging/backup/backup-key infra/host/portikus-backup-export
-	bash infra/tests/cleanup-scope-test.sh
-	bash infra/tests/security-cleanup-scope-test.sh
-	bash infra/tests/security/forward-target-test.sh
-	bash infra/tests/security-mode-test.sh
-	bash packaging/tests/settings-keys-test.sh
-	bash packaging/tests/secrets-yaml-test.sh
-	bash packaging/tests/enable-units-test.sh
-	bash packaging/tests/prerm-units-test.sh
-	bash packaging/tests/agents-links-order-test.sh
-	bash packaging/tests/agent-tree-check-test.sh
-	bash infra/tests/clipboard-shim-test.sh
-	bash infra/tests/claude-login-test.sh
-	bash infra/tests/agent-clear-test.sh
-	bash infra/tests/chat-probe-test.sh
-	bash infra/tests/playwright-link-test.sh
-	bash infra/tests/host-hardening-test.sh
-	bash infra/tests/alert-command-test.sh
-	python3 -B infra/tests/totp_test.py
-	bash infra/tests/caddy-preview-test.sh
-	bash infra/tests/caddy-proxy-test.sh
-	bash infra/tests/lti-platforms-test.sh
-	ansible-playbook infra/tests/dex-render-test.yml
-	ansible-playbook infra/tests/egress-proxy-render-test.yml
-	ansible-playbook infra/tests/workspace-egress-render-test.yml
-	ansible-playbook infra/tests/setup-settings-test.yml
-	ansible-playbook infra/tests/certificate-seed-test.yml
-	ansible-playbook infra/tests/alerts-render-test.yml
-	ansible-playbook infra/tests/site-view-render-test.yml
-	ansible-playbook infra/tests/apt-failures-test.yml
-	ansible-playbook infra/tests/workspace-image-test.yml
-	ansible-playbook infra/tests/registry-cache-size-test.yml
-	@$(MAKE) --no-print-directory backup-scope-test
-	bash infra/tests/backup-channel-test.sh
-	bash scripts/tests/publish-apt-repo-test.sh
-	bash infra/tests/backup-local-test.sh
-	bash infra/tests/backup-offsite-test.sh
-	bash infra/tests/rehearsal-nightly-test.sh
+	bash infra/tests/run-checks.sh
 
 backup-scope-test: ## Check what the backup and restore scripts may touch, with fakes for ssh and Incus (no VM)
 	bash infra/tests/backup-scope-test.sh

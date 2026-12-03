@@ -622,6 +622,105 @@ test("a duplicate that fails part way leaves no half-copied project", async () =
 	expect(await readdir(projectsRoot)).not.toContain("beta");
 });
 
+/**
+ * A cp that makes its target, writes a `.git` into it, and then waits until
+ * the test releases it, so the test can look at the folders mid-copy. With
+ * `fail` set it exits non-zero on release instead of finishing.
+ */
+async function pausedCp(fakeBin: string, gate: string, fail: boolean) {
+	await writeFile(
+		join(fakeBin, "cp"),
+		`#!/bin/sh
+for target in "$@"; do :; done
+mkdir -p "$target/.git"
+echo partial > "$target/partial.txt"
+touch "${gate}.started"
+while [ ! -e "${gate}.release" ]; do sleep 0.02; done
+${fail ? "exit 1" : "exit 0"}
+`,
+		{ mode: 0o755 },
+	);
+}
+
+async function waitForFile(path: string) {
+	for (let attempt = 0; attempt < 500; attempt += 1) {
+		try {
+			await readFile(path);
+			return;
+		} catch {
+			await new Promise((resolve) => setTimeout(resolve, 10));
+		}
+	}
+	throw new Error(`${path} never appeared`);
+}
+
+async function listedSlugs(): Promise<string[]> {
+	const listed = await app.inject({ method: "GET", url: "/projects", headers: auth() });
+	return (listed.json().projects as { slug: string }[]).map((p) => p.slug);
+}
+
+test("a project listing never shows a duplicate's target while it is copying", async () => {
+	const fakeBin = await mkdtemp(join(tmpdir(), "portikus-fakebin-"));
+	const gate = join(fakeBin, "gate");
+	await pausedCp(fakeBin, gate, false);
+	await mkdir(join(projectsRoot, "alpha", ".git"), { recursive: true });
+
+	const realPath = process.env.PATH;
+	process.env.PATH = `${fakeBin}:${realPath}`;
+	try {
+		const copying = app.inject({
+			method: "POST",
+			url: "/projects/alpha/duplicate",
+			headers: auth(),
+			payload: { to: "beta" },
+		});
+		await waitForFile(`${gate}.started`);
+
+		// The copy already holds a .git, which is what discovery looks for.
+		expect(await listedSlugs()).toEqual(["alpha"]);
+		expect(await readdir(projectsRoot)).not.toContain("beta");
+
+		await writeFile(`${gate}.release`, "");
+		const response = await copying;
+		expect(response.json()).toEqual({ slug: "beta", isGitRepo: true });
+	} finally {
+		process.env.PATH = realPath;
+		await rm(fakeBin, { recursive: true, force: true });
+	}
+
+	expect(await listedSlugs()).toEqual(["alpha", "beta"]);
+	// The temporary folder is gone: it was renamed into place.
+	expect((await readdir(projectsRoot)).sort()).toEqual(["alpha", "beta"]);
+});
+
+test("a duplicate that fails mid-copy leaves neither the target nor a temporary folder", async () => {
+	const fakeBin = await mkdtemp(join(tmpdir(), "portikus-fakebin-"));
+	const gate = join(fakeBin, "gate");
+	await pausedCp(fakeBin, gate, true);
+	await mkdir(join(projectsRoot, "alpha", ".git"), { recursive: true });
+
+	const realPath = process.env.PATH;
+	process.env.PATH = `${fakeBin}:${realPath}`;
+	try {
+		const copying = app.inject({
+			method: "POST",
+			url: "/projects/alpha/duplicate",
+			headers: auth(),
+			payload: { to: "beta" },
+		});
+		await waitForFile(`${gate}.started`);
+		expect(await listedSlugs()).toEqual(["alpha"]);
+
+		await writeFile(`${gate}.release`, "");
+		expect((await copying).statusCode).toBe(500);
+	} finally {
+		process.env.PATH = realPath;
+		await rm(fakeBin, { recursive: true, force: true });
+	}
+
+	expect(await readdir(projectsRoot)).toEqual(["alpha"]);
+});
+
 test("every project route needs the bearer token", async () => {
 	const requests: InjectOptions[] = [
 		{ method: "GET", url: "/projects" },
