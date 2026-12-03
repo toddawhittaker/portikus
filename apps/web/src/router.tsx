@@ -425,11 +425,16 @@ function ProjectScreen() {
 			openPath={open}
 			openLine={line}
 			openPreviewPort={preview}
-			onPreviewOpenedFromUrl={() =>
+			onOpenedFromUrl={() =>
 				void navigate({
 					to: "/workspaces/$id/projects/$projectId",
 					params: { id, projectId },
-					search: (previous) => ({ ...previous, preview: undefined }),
+					search: (previous) => ({
+						...previous,
+						open: undefined,
+						line: undefined,
+						preview: undefined,
+					}),
 					replace: true,
 				})
 			}

@@ -15,10 +15,11 @@ export interface UrlIntents {
 	/** A port the URL asked to preview. */
 	openPreviewPort?: number;
 	/**
-	 * That preview's tab is open; the route clears the port from the URL, so a
-	 * reload does not reopen a tab the student has since closed.
+	 * The file or preview the URL named is open; the route clears the
+	 * instruction from the URL, so a reload does not reopen a tab the student
+	 * has since closed.
 	 */
-	onPreviewOpenedFromUrl?: () => void;
+	onOpenedFromUrl?: () => void;
 	/** A terminal whose tab the URL asked to select, from the project list. */
 	selectTerminalId?: string;
 	/** In that terminal's chat, the tool row to show. */
@@ -36,27 +37,28 @@ export function useUrlIntents(
 		openPath,
 		openLine,
 		openPreviewPort,
-		onPreviewOpenedFromUrl,
+		onOpenedFromUrl,
 		selectTerminalId,
 		revealToolId,
 		onSelectedFromUrl,
 	}: UrlIntents,
 ) {
+	const onOpenedRef = useRef(onOpenedFromUrl);
+	onOpenedRef.current = onOpenedFromUrl;
 	// A file the URL named opens once the saved layout is in, because loading
 	// it would otherwise replace the tab this just opened.
 	useEffect(() => {
 		if (!loaded || !openPath) return;
 		store.getState().openFile(openPath, { line: openLine });
+		onOpenedRef.current?.();
 	}, [loaded, openPath, openLine, store]);
 
 	// A preview the URL named opens once the saved layout is in, for the same
 	// reason a file does.
-	const onPreviewOpenedRef = useRef(onPreviewOpenedFromUrl);
-	onPreviewOpenedRef.current = onPreviewOpenedFromUrl;
 	useEffect(() => {
 		if (!loaded || openPreviewPort === undefined) return;
 		store.getState().openPreview(openPreviewPort);
-		onPreviewOpenedRef.current?.();
+		onOpenedRef.current?.();
 	}, [loaded, openPreviewPort, store]);
 
 	const onSelectedFromUrlRef = useRef(onSelectedFromUrl);
