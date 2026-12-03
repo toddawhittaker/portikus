@@ -19,7 +19,9 @@
     - name: Require the Let's Encrypt settings
       ansible.builtin.assert:
         that:
-          - portikus_acme_email is match('^[^@\s]+@[^@\s]+\.[^@\s]+$')
+          # zod's email pattern, which the certificate job applies to the
+          # same address (packaging/certificate/certificate-job).
+          - portikus_acme_email is match('^(?!\.)(?!.*\.\.)[A-Za-z0-9_\'+.-]*[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9-]*\.)+[A-Za-z]{2,}\Z')
           - portikus_acme_ca is match('^https://[^\s"{}]+$')
         fail_msg: >-
           A letsencrypt site needs portikus_acme_email, the address Let's Encrypt

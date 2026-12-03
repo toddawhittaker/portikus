@@ -165,6 +165,18 @@
          change: "{{ dex_render_google_groups | combine({'dex_google_key_path': dex_render_workdir.path ~ '/not-json.json'}) }}"}
       - {name: Google without groups needs no key, accept: true, upstream: google,
          change: {dex_google_key_path: "{{ dex_render_workdir.path }}/no-key.json"}}
+      - {name: a Google domain under an internationalised top-level domain, accept: true, upstream: google,
+         change: {portikus_google_domains: [school.xn--p1ai]}}
+      - {name: a Google domain with a doubled dot, accept: false, upstream: google, change: {portikus_google_domains: [school..edu]}}
+      - {name: a Google administrator with an apostrophe, accept: true, upstream: google,
+         change: "{{ dex_render_google_groups | combine({'portikus_google_admin_email': \"o'brien@school.edu\"}) }}"}
+      - {name: a Google administrator with a doubled dot, accept: false, upstream: google,
+         change: "{{ dex_render_google_groups | combine({'portikus_google_admin_email': 'ops..team@example.edu'}) }}"}
+      - {name: a Google group with a doubled dot, accept: false, upstream: google,
+         change: "{{ dex_render_google_groups | combine({'portikus_oidc_admin_group': 'it..staff@example.edu'}) }}"}
+    # The values the admin page and the site job agree on (ADR 0059), so these
+    # guards cannot refuse what the Sign-in page saved.
+    dex_render_site_values: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../../packaging/site/tests/fixtures/values.json') | from_json }}"
     dex_render_instructor:
       username: ivy
       email: ivy@example.edu
@@ -660,6 +672,51 @@
       loop_control:
         loop_var: dex_guard
         label: "{{ dex_guard.name }}"
+
+    - name: Check the guards on Google domains against the site job's values
+      ansible.builtin.include_tasks: dex-render-guard.yml
+      loop: "{{ v.good | product([true]) | list + v.bad | product([false]) | list }}"
+      loop_control:
+        loop_var: site_case
+        label: "{{ site_case[0] | to_json }}"
+      vars:
+        v: "{{ dex_render_site_values.fields.siteHost }}"
+        dex_guard:
+          name: the Google domain {{ site_case[0] | to_json }}
+          accept: "{{ site_case[1] }}"
+          upstream: google
+          change: {portikus_google_domains: ["{{ site_case[0] }}"]}
+
+    # An empty administrator here means no group checks, which the site job
+    # writes for a request without one; the page's empty value is not it.
+    - name: Check the guards on the Google administrator against the site job's values
+      ansible.builtin.include_tasks: dex-render-guard.yml
+      loop: "{{ v.good | product([true]) | list + v.bad | reject('equalto', '') | product([false]) | list }}"
+      loop_control:
+        loop_var: site_case
+        label: "{{ site_case[0] | to_json }}"
+      vars:
+        v: "{{ dex_render_site_values.fields.googleAdminEmail }}"
+        dex_guard:
+          name: the Google administrator {{ site_case[0] | to_json }}
+          accept: "{{ site_case[1] }}"
+          upstream: google
+          change: "{{ dex_render_google_groups | combine({'portikus_google_admin_email': site_case[0]}) }}"
+
+    # The site job writes group emails in lowercase, which is what setup reads.
+    - name: Check the guards on Google group emails against the site job's values
+      ansible.builtin.include_tasks: dex-render-guard.yml
+      loop: "{{ v.good | map('lower') | product([true]) | list + v.bad | product([false]) | list }}"
+      loop_control:
+        loop_var: site_case
+        label: "{{ site_case[0] | to_json }}"
+      vars:
+        v: "{{ dex_render_site_values.fields.googleGroup }}"
+        dex_guard:
+          name: the Google group {{ site_case[0] | to_json }}
+          accept: "{{ site_case[1] }}"
+          upstream: google
+          change: "{{ dex_render_google_groups | combine({'portikus_oidc_student_group': site_case[0]}) }}"
 
     - name: Remove the working directory
       ansible.builtin.file:
