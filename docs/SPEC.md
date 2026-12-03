@@ -364,6 +364,11 @@ P0 roles:
 - `instructor` (added by Epic 13: a student's rights plus a read-only Course page; never any administrator route);
 - `administrator`.
 
+Added by Epic 81: staff means an administrator or an instructor, and code
+says so by name (`isStaff` in `packages/auth`, or `role in
+('administrator','instructor')` in SQL). It is never written as "not a
+student", which would let a role added later through by default.
+
 Added by Epic 13.1: a course account (created by an LTI launch) can be
 linked to a single-sign-on (SSO) account, so one person launching from a
 course and signing in through SSO reaches the same account and workspace.
@@ -5522,6 +5527,14 @@ any component (answered as missing), opens files with `O_NOFOLLOW`, and
 leaves symlinks out of listings and Git status. Shared check results
 carry no command.
 
+Added by Epic 81: the workspace agent decides whether a path is inside a
+folder in one place, `apps/workspace-agent/src/inside.ts`, and every file,
+search, watch, recovery and extraction path uses it. A name that only starts
+with `..`, such as `..notes.md`, is inside; `root2` is not inside `root`.
+One archive-name rule refuses an empty name, a NUL byte, an absolute name and
+any `..` segment, and zip extraction also refuses a drive prefix such as
+`C:`.
+
 ### 24.7 Preview gateway security
 
 The preview gateway must:
@@ -5569,6 +5582,14 @@ Caddy drops `CDN-Cache-Control`, `Cloudflare-CDN-Cache-Control` and
 app's `Cache-Control`, and puts a plain `private` first, or sets `private` when the app sent
 none. Vite's `max-age=31536000,immutable` therefore arrives as `private,
 max-age=31536000, immutable`.
+
+Added by Epic 81: the three routes only Caddy may call, `/preview/authorize`,
+`/edge/certificate-ask` and `/edge/signin-throttle`, are guarded by a loopback
+check that every proxied public request also passes, so Caddy refuses
+`/edge/*` and `/preview/*` with a 404 on the main site. A test checks every
+API route against the paths Caddy proxies and every `fromCaddy` caller
+against that list; a new root path, such as one for OAuth, must be added to
+Caddy's API paths in the same change.
 
 ### 24.8 Secrets
 
@@ -5850,6 +5871,12 @@ no-transform`. Files under `/assets/` are hashed and get `public,
 max-age=31536000, immutable`; the entry page and the single-page fallback,
 including a missing `/assets/` file, get `no-cache`. Preview responses are
 covered by §24.7.
+
+Added by Epic 81: an email address is valid by one rule, the pattern zod
+uses for `z.string().email()`, in the installer's questions, in setup's
+checks of the administrator, ACME and Google sign-in addresses, and in the
+certificate job, so an address the installer accepts is never refused by
+setup minutes later.
 
 ### 24.11 Audit logging
 
