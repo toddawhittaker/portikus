@@ -1,26 +1,22 @@
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
+import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 import { hostSeries, newestCpuCount } from "./host.js";
 import { seriesWindow } from "./range.js";
 
-const skip = !hasTestDb();
 const GiB = 1024 ** 3;
 const NOW = new Date("2026-09-26T14:07:30.000Z");
 let testDb: TestDb;
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
-	await testDb.db.deleteFrom("health_samples").execute();
+	await testDb.truncate();
 });
 
 function host(poolUsedGiB: number, load: [number, number, number], cpuCount = 4) {
@@ -45,7 +41,7 @@ async function seed(at: string, value: unknown): Promise<void> {
 
 const reachable = { reachable: true, errorCode: null };
 
-test.skipIf(skip)("each bucket holds the maxima of its samples", async () => {
+dbTest("each bucket holds the maxima of its samples", async () => {
 	await seed("2026-09-26T14:01:10Z", {
 		controller: reachable,
 		host: host(20, [1, 3, 1]),
@@ -82,7 +78,7 @@ test.skipIf(skip)("each bucket holds the maxima of its samples", async () => {
 	]);
 });
 
-test.skipIf(skip)("samples without host figures leave a gap", async () => {
+dbTest("samples without host figures leave a gap", async () => {
 	await seed("2026-09-26T13:50:00Z", {
 		controller: reachable,
 		host: host(20, [1, 1, 1]),
@@ -97,7 +93,7 @@ test.skipIf(skip)("samples without host figures leave a gap", async () => {
 	expect(points.map((point) => point.at)).toEqual(["2026-09-26T13:50:00.000Z"]);
 });
 
-test.skipIf(skip)("samples outside the window are left out", async () => {
+dbTest("samples outside the window are left out", async () => {
 	await seed("2026-09-26T12:00:00Z", {
 		controller: reachable,
 		host: host(20, [1, 1, 1]),
@@ -105,19 +101,16 @@ test.skipIf(skip)("samples outside the window are left out", async () => {
 	expect(await hostSeries(testDb.db, seriesWindow("1h", NOW))).toEqual([]);
 });
 
-test.skipIf(skip)(
-	"the CPU count comes from the newest sample with a host",
-	async () => {
-		expect(await newestCpuCount(testDb.db)).toBeNull();
-		await seed("2026-09-26T13:00:00Z", {
-			controller: reachable,
-			host: host(1, [0, 0, 0], 2),
-		});
-		await seed("2026-09-26T13:30:00Z", {
-			controller: reachable,
-			host: host(1, [0, 0, 0], 6),
-		});
-		await seed("2026-09-26T14:00:00Z", { controller: reachable, host: null });
-		expect(await newestCpuCount(testDb.db)).toBe(6);
-	},
-);
+dbTest("the CPU count comes from the newest sample with a host", async () => {
+	expect(await newestCpuCount(testDb.db)).toBeNull();
+	await seed("2026-09-26T13:00:00Z", {
+		controller: reachable,
+		host: host(1, [0, 0, 0], 2),
+	});
+	await seed("2026-09-26T13:30:00Z", {
+		controller: reachable,
+		host: host(1, [0, 0, 0], 6),
+	});
+	await seed("2026-09-26T14:00:00Z", { controller: reachable, host: null });
+	expect(await newestCpuCount(testDb.db)).toBe(6);
+});

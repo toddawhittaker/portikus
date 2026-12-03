@@ -1,4 +1,4 @@
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { createTestDb, dbTest, hasTestDb, type TestDb } from "@portikus/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { seriesWindow } from "./range.js";
 import { pairCpuPercent, USAGE_MAX_ROWS, usageFrom, usageSeries } from "./usage.js";
@@ -92,8 +92,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
 	if (skip) return;
-	await testDb.db.deleteFrom("workspace_usage_samples").execute();
-	await testDb.db.deleteFrom("workspaces").execute();
+	await testDb.truncate();
 	await testDb.db
 		.insertInto("settings")
 		.values({ id: 1, shutdown_grace_seconds: 900 })
@@ -151,7 +150,7 @@ async function usage(
 		.execute();
 }
 
-test.skipIf(skip)(
+dbTest(
 	"cells hold the highest CPU and memory per bucket, with each workspace's thresholds",
 	async () => {
 		const ann = await workspace("Ann", { cpuThresholdPercent: 60 });
@@ -192,7 +191,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("samples older than the retention window are not shown", async () => {
+dbTest("samples older than the retention window are not shown", async () => {
 	const ann = await workspace("Ann");
 	await usage(ann.id, "2026-09-26T09:00:00Z", 0, 1);
 	await usage(ann.id, "2026-09-26T09:59:00Z", 0, 1);
@@ -206,7 +205,7 @@ test.skipIf(skip)("samples older than the retention window are not shown", async
 	]);
 });
 
-test.skipIf(skip)("keeps the 50 highest peaks, sorted by owner name", async () => {
+dbTest("keeps the 50 highest peaks, sorted by owner name", async () => {
 	const ids: string[] = [];
 	for (let i = 0; i < USAGE_MAX_ROWS + 2; i++) {
 		// Names run backwards so the owner sort is visible; memory rises with i.
@@ -225,7 +224,7 @@ test.skipIf(skip)("keeps the 50 highest peaks, sorted by owner name", async () =
 	expect(names).toEqual([...names].sort());
 });
 
-test.skipIf(skip)("no samples gives no rows", async () => {
+dbTest("no samples gives no rows", async () => {
 	const body = await usageSeries(testDb.db, seriesWindow("1h", NOW));
 	expect(body.workspaces).toEqual([]);
 });

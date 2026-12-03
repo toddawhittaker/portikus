@@ -1,25 +1,21 @@
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
+import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 import { platformSeries } from "./platform.js";
 import { seriesWindow } from "./range.js";
 
-const skip = !hasTestDb();
 const NOW = new Date("2026-09-26T14:07:30.000Z");
 let testDb: TestDb;
 
 beforeAll(async () => {
-	if (skip) return;
 	testDb = await createTestDb();
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await testDb.close();
 });
 
 beforeEach(async () => {
-	if (skip) return;
-	await testDb.db.deleteFrom("health_samples").execute();
+	await testDb.truncate();
 });
 
 function up(cpuPercent: number, rx: number, running: number) {
@@ -59,7 +55,7 @@ async function seed(at: string, value: unknown): Promise<void> {
 		.execute();
 }
 
-test.skipIf(skip)(
+dbTest(
 	"buckets hold maxima for CPU and running, averages for throughput, and minute counts",
 	async () => {
 		await seed("2026-09-26T14:00:10Z", up(20, 1000, 2));
@@ -99,7 +95,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"a bucket with no samples is absent, and old samples give null figures",
 	async () => {
 		const old = up(0, 0, 0);
@@ -124,7 +120,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("samples outside the window are left out", async () => {
+dbTest("samples outside the window are left out", async () => {
 	await seed("2026-09-26T13:00:00Z", up(50, 0, 1));
 	expect(await platformSeries(testDb.db, seriesWindow("1h", NOW))).toEqual([]);
 });
