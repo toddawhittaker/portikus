@@ -180,7 +180,9 @@ case "\$cmd" in
     [ -n "\${FAKE_VOLUMES_FAIL:-}" ] && exit 255
     [ -n "\${FAKE_VOLUMES_EMPTY:-}" ] && exit 0
     printf '%s\n' ${HOME_VOL} ${REC_VOL} \${FAKE_EXTRA_VOLUME:-} ;;
-  *"\$X db") [ -n "\${FAKE_DB_FAILS:-}" ] && exit 1; printf 'PGDMP fake dump' ;;
+  *"\$X db") [ -n "\${FAKE_DB_FAILS:-}" ] && exit 1
+    [ -z "\${FAKE_STATE_CHANGES:-}" ] || echo "workspace changed during the backup" >>"\$FAKE_STATE_FILE"
+    printf 'PGDMP fake dump' ;;
   *"\$X has-dex") echo "\${FAKE_HAS_DEX:-1}" ;;
   *"\$X dex-db") printf 'PGDMP fake dex dump' ;;
   *"\$X has-second-factor-key") echo "\${FAKE_HAS_SFK:-1}" ;;
@@ -213,6 +215,7 @@ case "\$cmd" in
     sql=\$(cat)
     printf 'sql %s\n' "\$sql" >>"\$FAKE_LOG"
     case "\$sql" in
+      *"'workspace '"*) cat "\${FAKE_STATE_FILE:-/dev/null}" ;;
       *"'users '"*) echo "users 3 workspaces 1 projects 6" ;;
       *"FROM users WHERE"*) echo "\${FAKE_ROWS:-0}" ;;
       *"column_name = 'must_change_password'"*) echo 1 ;;
@@ -833,6 +836,39 @@ sleep 1
 PORTIKUS_BACKUP_REQUESTED=1 run_backup >/dev/null 2>&1
 asked=$(find "$mine" -mindepth 1 -maxdepth 1 -type d -name '2*' | sort | tail -1)
 expect "a requested run's set carries the REQUESTED marker" "[ -n '$asked' ] && [ '$asked' != '$orphan' ] && [ -f '${asked}/REQUESTED' ]"
+
+echo "--- the state check (make backup CHECK_STATE=1) ---"
+# Installed as the package lays it out, with no infra/tests beside it.
+shipped="${work}/shipped"
+mkdir "$shipped"
+cp "${repo}/infra/host/backup.sh" "${shipped}/portikus-backup"
+cp "${repo}/infra/host/portikus-backup-lib.sh" "${repo}/infra/host/portikus-backup-export" \
+  "${repo}/infra/host/portikus-backup-mac" "$shipped"
+before=$(all_sets)
+: >"$log"
+PATH="${work}/bin:${PATH}" PORTIKUS_BACKUP_DIR="$sets" PORTIKUS_BACKUP_RECIPIENTS="${work}/recipients.txt" \
+  bash "${shipped}/portikus-backup" --check-state --vm-name portikus-rehearsal 10.101.0.210 >"${work}/refusal" 2>&1
+expect "the shipped backup refuses --check-state as an unknown option, before calling the VM" \
+  "grep -q 'unknown option --check-state' '${work}/refusal' && [ ! -s '$log' ] && [ \"\$(all_sets)\" = '$before' ]"
+
+check_state() {
+  sleep 1
+  env "$@" PATH="${work}/bin:${PATH}" PORTIKUS_BACKUP_DIR="$sets" PORTIKUS_BACKUP_RECIPIENTS="${work}/recipients.txt" \
+    FAKE_STATE_FILE="${work}/state" bash "${repo}/infra/tests/backup-check-state.sh" --vm-name portikus-rehearsal 10.101.0.210 \
+    >"${work}/check.out" 2>&1
+}
+echo "workspace 1 ws-0123456789abcdef01234567 state=running" >"${work}/state"
+newest_before=$(find "$mine" -mindepth 1 -maxdepth 1 -type d -name '2*' | sort | tail -1)
+if check_state; then ok "the state check passes when nothing changed"; else bad "the state check passes when nothing changed"; cat "${work}/check.out"; fi
+expect "the state check makes a set" \
+  "[ \"\$(find '$mine' -mindepth 1 -maxdepth 1 -type d -name '2*' | sort | tail -1)\" != '$newest_before' ]"
+expect "the state check compares a snapshot taken before and after" "[ \$(grep -c \"^sql SELECT 'workspace '\" '$log') -ge 2 ]"
+if check_state FAKE_STATE_CHANGES=1; then
+  bad "the state check fails when a workspace changed during the backup"
+else
+  expect "the state check fails when a workspace changed during the backup" \
+    "grep -q 'changed during the backup' '${work}/check.out' && grep -q '^+workspace changed during the backup' '${work}/check.out'"
+fi
 
 echo ""
 echo "--- backup scope: ${pass} passed, ${fail} failed ---"
