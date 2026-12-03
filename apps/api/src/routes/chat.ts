@@ -5,9 +5,9 @@ import {
 	MAX_CHAT_SERVER_FRAME_BYTES,
 } from "@portikus/contracts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { z } from "zod";
 import { agentClientFor } from "../agent-client.js";
 import type { ServerDeps } from "../deps.js";
+import { TerminalParam } from "../http.js";
 import { pipeMessages } from "../workspaces/message-pipe.js";
 import {
 	createPendingWork,
@@ -19,8 +19,6 @@ import {
 } from "../workspaces/presence.js";
 import { createSocketSlots } from "../workspaces/socket-slots.js";
 import { terminalSockets } from "../workspaces/terminal-sockets.js";
-
-const TerminalParam = z.object({ id: z.string().uuid(), tid: z.string().uuid() });
 
 /** Browser attachments per chat tab, as for a terminal (SPEC.md §9.7). */
 const chatAttachments = createSocketSlots(MAX_ATTACHMENTS_PER_TERMINAL);

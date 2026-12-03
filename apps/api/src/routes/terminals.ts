@@ -21,7 +21,13 @@ import { type Kysely, sql } from "kysely";
 import { z } from "zod";
 import { AgentCallError, type AgentClient, agentClientFor } from "../agent-client.js";
 import type { ServerDeps } from "../deps.js";
-import { parseOr400, sendError, sendWorkspaceNotFound } from "../http.js";
+import {
+	parseOr400,
+	sendError,
+	sendWorkspaceNotFound,
+	TerminalParam,
+	UuidParam,
+} from "../http.js";
 import { toEditorSettings } from "../users/editor-settings.js";
 import { switchChatAgent } from "../workspaces/chat-agent-switch.js";
 import { launcherFields } from "../workspaces/launcher-env.js";
@@ -35,9 +41,6 @@ import { makeRecoveryPoint } from "../workspaces/recovery-points.js";
 import { pipeTerminal } from "../workspaces/terminal-pipe.js";
 import { terminalSockets } from "../workspaces/terminal-sockets.js";
 import { findWorkspaceOwnedBy } from "../workspaces/workspace-view.js";
-
-const WorkspaceParam = z.object({ id: z.string().uuid() });
-const TerminalParam = z.object({ id: z.string().uuid(), tid: z.string().uuid() });
 
 /** Optional project filter on the terminal listing (SPEC.md §7.5). */
 const ListQuery = z.object({ projectId: z.string().uuid().optional() });
@@ -336,7 +339,7 @@ export function registerTerminalRoutes(
 	// Durable metadata only; the agent is not asked.
 	app.get("/workspaces/:id/terminals", async (request, reply) => {
 		const user = requireUser(request);
-		const params = parseOr400(WorkspaceParam, request.params, reply);
+		const params = parseOr400(UuidParam, request.params, reply);
 		if (!params) return;
 		const workspace = await findWorkspaceOwnedBy(db, params.id, user.id);
 		if (!workspace) {
@@ -428,7 +431,7 @@ export function registerTerminalRoutes(
 
 	app.post("/workspaces/:id/terminals", async (request, reply) => {
 		const user = requireUser(request);
-		const params = parseOr400(WorkspaceParam, request.params, reply);
+		const params = parseOr400(UuidParam, request.params, reply);
 		if (!params) return;
 		const body = parseOr400(CreateTerminalRequest, request.body ?? {}, reply);
 		if (!body) return reply;
