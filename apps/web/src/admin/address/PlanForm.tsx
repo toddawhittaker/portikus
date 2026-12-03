@@ -143,14 +143,14 @@ export function PlanForm({ current, blocked }: { current: Current; blocked: bool
 					</Button>
 				</div>
 				{why ? (
-					<p id="address-apply-note" className="pk-muted m-0 text-[13px]">
+					<p id="address-apply-note" className="pk-muted m-0 text-sm">
 						{why}
 					</p>
 				) : null}
 			</div>
 			{failure ? (
 				<p
-					className="m-0 text-[13px] text-status-error [overflow-wrap:anywhere]"
+					className="m-0 text-sm text-status-error [overflow-wrap:anywhere]"
 					role="alert"
 					data-testid="address-error"
 				>
@@ -209,7 +209,7 @@ function Checks({ result }: { result: CertificatePreflight }) {
 						? `The DNS checks passed. ${warned === 1 ? "One check" : `${warned} checks`} could not be confirmed from this server; the trial and Keep from the new address prove ${warned === 1 ? "it" : "them"}.`
 						: "All DNS checks passed."}
 			</h4>
-			<ul className="m-0 grid list-none gap-2 p-0 text-[13px]">
+			<ul className="m-0 grid list-none gap-2 p-0 text-sm">
 				{result.checks.map((check) => (
 					<li
 						key={check.name}
@@ -267,7 +267,7 @@ function PlanPart({ plan }: { plan: AddressPlan }) {
 					The preview suffix was set by hand in portikus.yaml, so it stays as it is.
 				</Notice>
 			) : null}
-			<p className="m-0 text-[13px]" data-testid="address-plan-certificate">
+			<p className="m-0 text-sm" data-testid="address-plan-certificate">
 				{plan.certificateNote}
 			</p>
 			{plan.certificate.allowed ? null : (
@@ -276,7 +276,7 @@ function PlanPart({ plan }: { plan: AddressPlan }) {
 				</Notice>
 			)}
 			<h5 className="pk-text-compact m-0 font-semibold">Checklist</h5>
-			<ol className="m-0 grid gap-1 ps-5 text-[13px]" data-testid="address-checklist">
+			<ol className="m-0 grid gap-1 ps-5 text-sm" data-testid="address-checklist">
 				{plan.checklist.map((step) => (
 					<li key={step} className="[overflow-wrap:anywhere]">
 						{step}
@@ -285,17 +285,17 @@ function PlanPart({ plan }: { plan: AddressPlan }) {
 			</ol>
 			<h5 className="pk-text-compact m-0 font-semibold">Running workspaces</h5>
 			{plan.workspacesKeepingOldSuffix.length === 0 ? (
-				<p className="pk-muted m-0 text-[13px]" data-testid="address-plan-workspaces">
+				<p className="pk-muted m-0 text-sm" data-testid="address-plan-workspaces">
 					None keep an old preview address.
 				</p>
 			) : (
 				<>
-					<p className="m-0 text-[13px]">
+					<p className="m-0 text-sm">
 						These keep the old preview names until they next start. Nothing is
 						restarted.
 					</p>
 					<ul
-						className="m-0 grid gap-1 ps-5 text-[13px]"
+						className="m-0 grid gap-1 ps-5 text-sm"
 						data-testid="address-plan-workspaces"
 					>
 						{plan.workspacesKeepingOldSuffix.map((w) => (

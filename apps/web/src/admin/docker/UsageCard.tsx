@@ -61,19 +61,19 @@ export function UsageCard({ data }: { data: DockerAdminResponse }) {
 			}
 		>
 			{usage.isError ? (
-				<p className="m-0 text-[13px] text-status-error" role="alert">
+				<p className="m-0 text-sm text-status-error" role="alert">
 					{errorText(usage.error)}
 				</p>
 			) : !usage.data ? (
 				<Skeleton variant="block" height={120} />
 			) : !data.seed && usage.data.notInSeed.length === 0 ? (
 				// With no seed every used image is outside it, so nothing was used at all.
-				<p className="pk-muted m-0 text-[13px]" data-testid="docker-usage-none">
+				<p className="pk-muted m-0 text-sm" data-testid="docker-usage-none">
 					No images used in the last {usage.data.windowDays} days.
 				</p>
 			) : (
 				<>
-					<p className="pk-muted m-0 text-[13px]" data-testid="docker-usage-window">
+					<p className="pk-muted m-0 text-sm" data-testid="docker-usage-window">
 						Over the last {usage.data.windowDays} days. Download sizes come from the
 						pull cache; a dash means it has not held the image.
 					</p>
@@ -82,10 +82,7 @@ export function UsageCard({ data }: { data: DockerAdminResponse }) {
 							Used but not in the seed
 						</h4>
 						{usage.data.notInSeed.length === 0 ? (
-							<p
-								className="pk-muted m-0 text-[13px]"
-								data-testid="docker-usage-extra-none"
-							>
+							<p className="pk-muted m-0 text-sm" data-testid="docker-usage-extra-none">
 								No workspace used an image outside the seed.
 							</p>
 						) : (
@@ -121,7 +118,7 @@ export function UsageCard({ data }: { data: DockerAdminResponse }) {
 						</h4>
 						{usage.data.unusedSeed.length === 0 ? (
 							<p
-								className="pk-muted m-0 text-[13px]"
+								className="pk-muted m-0 text-sm"
 								data-testid="docker-usage-unused-none"
 							>
 								{data.seed
@@ -185,7 +182,7 @@ function UsageTable({
 	return (
 		<>
 			{shown ? (
-				<p className="pk-muted m-0 text-[13px]" data-testid={`${testId}-shown`}>
+				<p className="pk-muted m-0 text-sm" data-testid={`${testId}-shown`}>
 					{shown}
 				</p>
 			) : null}

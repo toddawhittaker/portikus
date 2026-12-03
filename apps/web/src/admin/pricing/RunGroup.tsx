@@ -57,21 +57,21 @@ export function RunGroup({
 				{blocked ? (
 					<p
 						id={REASON}
-						className="pk-muted m-0 text-[13px]"
+						className="pk-muted m-0 text-sm"
 						data-testid="pricing-refresh-reason"
 					>
 						{blocked}
 					</p>
 				) : null}
 				{refresh.isError ? (
-					<p className="m-0 text-[13px] text-status-error" role="alert">
+					<p className="m-0 text-sm text-status-error" role="alert">
 						{errorText(refresh.error)}
 					</p>
 				) : null}
 			</div>
 			{run ? (
 				<div className="grid gap-3" data-testid="pricing-last-run">
-					<dl className="pk-dl m-0 grid gap-x-6 gap-y-1 [grid-template-columns:max-content_1fr] text-[14px]">
+					<dl className="pk-dl m-0 grid gap-x-6 gap-y-1 [grid-template-columns:max-content_1fr] text-md">
 						<dt className="text-ink-muted">Last check</dt>
 						<dd className="m-0">
 							<time dateTime={run.startedAt}>{when(run.startedAt)}</time>
@@ -99,11 +99,7 @@ export function RunGroup({
 							data-testid="pricing-run-failures"
 						>
 							{failures.map((f) => (
-								<li
-									key={`${f.host} ${f.code}`}
-									className="text-[14px]"
-									data-code={f.code}
-								>
+								<li key={`${f.host} ${f.code}`} className="text-md" data-code={f.code}>
 									{f.host ? (
 										<code className="pk-mono-body font-medium [overflow-wrap:anywhere]">
 											{f.host}
@@ -125,7 +121,7 @@ export function RunGroup({
 					) : null}
 				</div>
 			) : (
-				<p className="pk-muted m-0 text-[14px]">No check has run yet.</p>
+				<p className="pk-muted m-0 text-md">No check has run yet.</p>
 			)}
 		</AdminGroup>
 	);

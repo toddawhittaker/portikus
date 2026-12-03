@@ -21,6 +21,7 @@ import {
 	expectConnected,
 	expectNoViolations,
 	loginAs,
+	query,
 	seedFile,
 	terminalIds,
 	workspacePath,
@@ -411,39 +412,78 @@ const ADMIN_TABS = [
 ];
 
 /**
- * Everything in the admin content fits its width, and anything wider (a wide
- * table, the Settings index's strip on a phone) scrolls in its own box. The
- * box itself must still fit.
+ * Everything the admin content draws fits the window's width, and anything
+ * wider (a wide table, the Settings index's strip on a phone) scrolls in its
+ * own box. The box itself must still fit.
+ *
+ * This measures what is drawn: the bounding box of each element and of its own
+ * text, cut down to the boxes that clip it, and skipping screen-reader-only
+ * content (clipped to nothing, so it draws nothing). It does not read
+ * scrollWidth, which counts that hidden content too.
  */
 async function expectAdminContentFits(page: Page): Promise<void> {
 	const overflow = await page.evaluate(() => {
 		const main = document.querySelector("[data-testid=page-admin]") as HTMLElement;
-		const right = main.getBoundingClientRect().left + main.clientWidth + 1;
-		const inOwnScroller = (el: Element): boolean => {
+		const right = document.documentElement.clientWidth + 1;
+		const clips = (node: Element) => getComputedStyle(node).overflowX !== "visible";
+		/** Clipped to nothing, hidden, or empty: it draws no pixels. */
+		const drawsNothing = (el: Element): boolean => {
 			for (
-				let node = el.parentElement;
+				let node: Element | null = el;
 				node && node !== main;
 				node = node.parentElement
 			) {
-				const x = getComputedStyle(node).overflowX;
-				if (x === "auto" || x === "scroll") return true;
+				const style = getComputedStyle(node);
+				if (style.display === "none" || style.visibility === "hidden") return true;
+				if (style.clipPath !== "none") return true;
+				if (style.position === "absolute" && style.clip !== "auto") return true;
+				const box = node.getBoundingClientRect();
+				if (clips(node) && box.width <= 1 && box.height <= 1) return true;
 			}
 			return false;
 		};
+		/** Each rect this element draws: its box, and the lines of its own text. */
+		const drawnRects = (el: Element): { rect: DOMRect; own: boolean }[] => {
+			const rects = [{ rect: el.getBoundingClientRect(), own: false }];
+			for (const child of el.childNodes) {
+				if (child.nodeType !== Node.TEXT_NODE || !child.textContent?.trim()) continue;
+				const range = document.createRange();
+				range.selectNodeContents(child);
+				for (const rect of range.getClientRects()) rects.push({ rect, own: true });
+			}
+			return rects.filter(({ rect }) => rect.width > 0 && rect.height > 0);
+		};
+		/** The right edge that shows: the rect's, cut by every box inside the admin content that clips it. */
+		const visibleRight = (el: Element, rect: DOMRect, own: boolean): number => {
+			let edge = rect.right;
+			for (
+				let node: Element | null = own ? el : el.parentElement;
+				node && node !== main;
+				node = node.parentElement
+			) {
+				if (clips(node)) edge = Math.min(edge, node.getBoundingClientRect().right);
+			}
+			return edge;
+		};
 		const spill = [...main.querySelectorAll("*")]
-			.filter((el) => !el.closest(".pk-table-wrap") && !inOwnScroller(el))
-			.filter((el) => {
-				const box = el.getBoundingClientRect();
-				return box.width > 0 && box.right > right;
-			})
+			.filter((el) => !drawsNothing(el))
+			.filter((el) =>
+				drawnRects(el).some(({ rect, own }) => visibleRight(el, rect, own) > right),
+			)
 			.map((el) => el.outerHTML.slice(0, 120));
+		// A table box that clips instead of scrolling hides what lies beyond its edge.
 		const clipped = [...main.querySelectorAll<HTMLElement>(".pk-table-wrap")]
-			.filter((wrap) => wrap.scrollWidth > wrap.clientWidth + 1)
-			.filter((wrap) => getComputedStyle(wrap).overflowX !== "auto")
+			.filter((wrap) => !["auto", "scroll"].includes(getComputedStyle(wrap).overflowX))
+			.filter((wrap) => {
+				const edge = wrap.getBoundingClientRect().right + 1;
+				return [...wrap.querySelectorAll("*")]
+					.filter((el) => !drawsNothing(el))
+					.some((el) => drawnRects(el).some(({ rect }) => rect.right > edge));
+			})
 			.map((wrap) => wrap.outerHTML.slice(0, 120));
-		return { mainScrolls: main.scrollWidth > main.clientWidth, spill, clipped };
+		return { spill, clipped };
 	});
-	expect(overflow, page.url()).toEqual({ mainScrolls: false, spill: [], clipped: [] });
+	expect(overflow, page.url()).toEqual({ spill: [], clipped: [] });
 }
 
 /**
@@ -468,6 +508,21 @@ function logLineWithFullIds(): void {
 	);
 }
 
+/**
+ * One day of built-in assistant use under a model ID with no spaces, so the
+ * Agent usage tab's assistant table has a row whose longest value is the
+ * hardest one to fit in a phone-width pane.
+ */
+async function seedAssistantUseWithLongModel(): Promise<void> {
+	await query(
+		`insert into ai_usage_days
+		   (day, user_id, purpose, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)
+		 select current_date, id, 'assistant', 'claude-sonnet-5-5-20261001-narrow-layout', 4321000, 1234567, 600, 400
+		 from users limit 1
+		 on conflict do nothing`,
+	);
+}
+
 // 320 px is the WCAG 1.4.10 reflow width; 375 px is a common phone.
 for (const width of [NARROW.width, 375, 320]) {
 	test.describe(`the admin area at ${width} px`, () => {
@@ -478,6 +533,7 @@ for (const width of [NARROW.width, 375, 320]) {
 		}) => {
 			test.setTimeout(120_000);
 			logLineWithFullIds();
+			await seedAssistantUseWithLongModel();
 			await apiLoginAs(page.request, "carol");
 			for (const tab of ADMIN_TABS) {
 				await page.goto(`/admin/${tab}`);

@@ -75,7 +75,7 @@ export function BlockedSitesCard({ view }: { view: AdminEgressView }) {
 			}
 		>
 			{view.mode === "allow-list" || sites.length === 0 ? (
-				<p className="m-0 text-[13px] text-ink-muted" data-testid="egress-block-note">
+				<p className="m-0 text-sm text-ink-muted" data-testid="egress-block-note">
 					{view.mode === "allow-list"
 						? "Allow-list mode is on, so this list is not used until you switch to open mode."
 						: "Nothing is blocked, so workspaces reach every public site. Blocking a site, such as games.example.com, puts workspace DNS and web traffic through the platform's resolver and proxy."}
@@ -170,7 +170,7 @@ export function BlockedSitesCard({ view }: { view: AdminEgressView }) {
 						}}
 					>
 						{write.isError ? (
-							<p className="m-0 text-[13px] text-status-error" role="alert">
+							<p className="m-0 text-sm text-status-error" role="alert">
 								{egressErrorText(write.error)}
 							</p>
 						) : null}

@@ -30,7 +30,7 @@ export function Notice({
 		<p
 			id={id}
 			data-testid={testId}
-			className={`m-0 flex max-w-none items-start gap-2 rounded-sm px-3 py-2 text-[13px] text-ink ${fill}`}
+			className={`m-0 flex max-w-none items-start gap-2 rounded-sm px-3 py-2 text-sm text-ink ${fill}`}
 		>
 			<span className={`mt-0.5 flex-none ${ICON_CLASS[tone]}`}>
 				{tone === "pending" ? (

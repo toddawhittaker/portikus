@@ -67,10 +67,7 @@ export function CleanUpGroup({
 						/>
 						Clean up
 					</h3>{" "}
-					<span
-						className="text-[13px] text-ink-muted"
-						data-testid="backups-cleanup-count"
-					>
+					<span className="text-sm text-ink-muted" data-testid="backups-cleanup-count">
 						{summary}
 					</span>
 				</summary>
@@ -222,9 +219,7 @@ function VmParts({
 								<th scope="row">
 									<span className="pk-cell-stack">
 										<span>{name}</span>
-										<span className="pk-muted font-mono text-[12px]">
-											{kept.volume}
-										</span>
+										<span className="pk-muted font-mono text-xs">{kept.volume}</span>
 									</span>
 								</th>
 								<td>{backupTime(kept.createdAt)}</td>

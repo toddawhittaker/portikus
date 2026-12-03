@@ -225,7 +225,7 @@ export function WorkspaceDetail({
 						</>
 					) : (
 						<div className="pk-detail-section">
-							<p className="pk-muted m-0 text-[13px]">
+							<p className="pk-muted m-0 text-sm">
 								No workspace, so nothing runs for this account.
 							</p>
 						</div>

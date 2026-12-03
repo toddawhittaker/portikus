@@ -152,7 +152,7 @@ function JobGroup({ data, job }: { data: AdminAddress; job: SiteJobView }) {
 			title={job.state === "trial" ? "Trial in progress" : "Latest change"}
 			testId="address-job"
 		>
-			<p className="m-0 text-[13px]" data-testid="address-job-text">
+			<p className="m-0 text-sm" data-testid="address-job-text">
 				{jobText(job, target)}
 			</p>
 			{job.state === "trial" && target ? (
@@ -189,7 +189,7 @@ function TrialPart({
 	return (
 		<>
 			{clock ? (
-				<p className="m-0 text-[13px]">
+				<p className="m-0 text-sm">
 					The old address comes back in{" "}
 					<span role="timer" className="font-semibold" data-testid="address-countdown">
 						{clock}
@@ -237,7 +237,7 @@ function RecoveryGroup() {
 			title="If the new address stops working"
 			testId="address-recovery"
 		>
-			<p className="m-0 max-w-[72ch] text-[13px]">
+			<p className="m-0 max-w-[72ch] text-sm">
 				Before you press Keep, waiting 15 minutes or pressing Roll back puts the old
 				address back. After Keep, sign in to the server instead. If the port changed,
 				first set{" "}

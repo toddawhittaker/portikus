@@ -125,7 +125,7 @@ export function RowDialog({
 						{text("cacheTtlSeconds", "Cache lifetime", { unit: "seconds" })}
 					</div>
 					<fieldset className="m-0 grid min-w-0 gap-3 border-0 p-0">
-						<legend className="pk-label mb-1 p-0 text-[14px] font-medium">
+						<legend className="pk-label mb-1 p-0 text-md font-medium">
 							Long-context surcharge (optional)
 						</legend>
 						<div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(11rem,1fr))]">
@@ -145,7 +145,7 @@ export function RowDialog({
 					/>
 					{save.isError ? (
 						<p
-							className="m-0 text-[13px] text-status-error"
+							className="m-0 text-sm text-status-error"
 							role="alert"
 							data-testid="price-row-error"
 						>

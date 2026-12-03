@@ -37,7 +37,7 @@ export function TestGroup() {
 			<div role="status" className="grid gap-3" data-testid="ai-test-result">
 				{result && states ? (
 					<>
-						<ol className="m-0 grid list-none gap-1.5 p-0 text-[14px]">
+						<ol className="m-0 grid list-none gap-1.5 p-0 text-md">
 							{TEST_STAGES.map((s, i) => (
 								<li
 									key={s.stage}
@@ -56,7 +56,7 @@ export function TestGroup() {
 							))}
 						</ol>
 						<p
-							className={`m-0 text-[14px] ${result.ok ? "" : "text-status-error"}`}
+							className={`m-0 text-md ${result.ok ? "" : "text-status-error"}`}
 							data-testid="ai-test-message"
 						>
 							{result.ok
@@ -66,7 +66,7 @@ export function TestGroup() {
 					</>
 				) : null}
 				{test.isError ? (
-					<p className="m-0 text-[13px] text-status-error">{errorText(test.error)}</p>
+					<p className="m-0 text-sm text-status-error">{errorText(test.error)}</p>
 				) : null}
 			</div>
 		</Group>

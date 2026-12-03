@@ -13,7 +13,7 @@ export function CheckResult({ result }: { result: string }) {
 					? "pk-tag pk-tag--error"
 					: result === "warning"
 						? "pk-tag pk-tag--warning"
-						: "inline-flex items-center gap-1 text-[12px] font-semibold leading-[22px] text-status-running"
+						: "inline-flex items-center gap-1 text-xs font-semibold leading-[22px] text-status-running"
 			}`}
 		>
 			{result === "failed" ? (

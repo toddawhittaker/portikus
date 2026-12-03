@@ -177,7 +177,7 @@ export function ChartShell({
 			<figure className="m-0 min-w-0" data-testid={testId}>
 				<figcaption className="pk-text-label text-ink-muted">{label}</figcaption>
 				<p
-					className="pk-text-body pk-muted m-0 mt-2 text-[13px]"
+					className="pk-text-body pk-muted m-0 mt-2 text-sm"
 					data-testid={`${testId}-summary`}
 				>
 					{summary}
@@ -304,7 +304,7 @@ export function ChartShell({
 				{readout === null || cursorX === null ? null : (
 					<div
 						aria-hidden="true"
-						className="pk-text-body pointer-events-none absolute top-0 -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-sm border border-line bg-surface-raised px-2 py-1 text-[12px] shadow-md tabular-nums"
+						className="pk-text-body pointer-events-none absolute top-0 -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-sm border border-line bg-surface-raised px-2 py-1 text-xs shadow-md tabular-nums"
 						style={{ left: `${(cursorX / plot.width) * 100}%` }}
 						data-testid={`${testId}-readout`}
 					>
@@ -318,7 +318,7 @@ export function ChartShell({
 			{legend && legend.length > 1 ? <Legend entries={legend} /> : null}
 			{/* Read through the plot's description, so not read twice. */}
 			<p
-				className="pk-text-body pk-muted m-0 mt-1 text-[12px]"
+				className="pk-text-body pk-muted m-0 mt-1 text-xs"
 				aria-hidden="true"
 				id={summaryId}
 				data-testid={`${testId}-summary`}
@@ -327,7 +327,7 @@ export function ChartShell({
 			</p>
 			{keysHint ? (
 				<p
-					className="pk-text-body pk-muted m-0 mt-1 text-[12px]"
+					className="pk-text-body pk-muted m-0 mt-1 text-xs"
 					aria-hidden="true"
 					data-testid={`${testId}-keys`}
 				>
@@ -340,7 +340,7 @@ export function ChartShell({
 
 function Legend({ entries }: { entries: readonly LegendEntry[] }) {
 	return (
-		<ul className="m-0 mt-2 flex list-none flex-wrap gap-4 p-0 text-[12px]">
+		<ul className="m-0 mt-2 flex list-none flex-wrap gap-4 p-0 text-xs">
 			{entries.map((entry) => (
 				<li key={entry.name} className="flex items-center gap-1.5">
 					<svg width="24" height="10" aria-hidden="true">

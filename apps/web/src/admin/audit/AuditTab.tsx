@@ -651,7 +651,7 @@ function AuditInspector({
 						onClick={onClose}
 					/>
 				</div>
-				<p className="pk-muted m-0 text-[13px]">
+				<p className="pk-muted m-0 text-sm">
 					<time dateTime={event.at}>{new Date(event.at).toLocaleString()}</time>
 				</p>
 			</div>

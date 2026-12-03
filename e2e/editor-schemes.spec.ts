@@ -268,6 +268,40 @@ test.describe("editor colour scheme", () => {
 		).toHaveAttribute("aria-checked", "true");
 	});
 
+	test("Escape closes a submenu opened by click and stays closed under the resting pointer, then closes the menu", async ({
+		page,
+		context,
+	}) => {
+		const student = await createStudent(context);
+		await openFileTab(page, student, "Scheme escape", PATH, CONTENT);
+		await expect(
+			page.getByTestId(`editor-${PATH}`).locator(".view-lines"),
+		).toContainText("def total", { timeout: 60_000 });
+
+		const opener = page.getByTestId(`file-frame-actions-${PATH}`);
+		await openSchemeMenu(page);
+		const submenu = page.getByRole("menu", { name: "Color scheme" });
+		const trigger = page.getByTestId("editor-scheme-menu");
+		// Past the 100 ms hover delay, so the hover that led to the click is spent.
+		await page.waitForTimeout(250);
+
+		await page.keyboard.press("Escape");
+		await expect(submenu).toHaveCount(0);
+		await expect(trigger).toBeFocused();
+		// The pointer still rests on the item; a nudge there must not bring the
+		// submenu back (SPEC.md 25.8: Escape steps back).
+		const box = await trigger.boundingBox();
+		if (!box) throw new Error("the Color scheme item has no box");
+		await page.mouse.move(box.x + box.width / 2 + 2, box.y + box.height / 2);
+		await page.waitForTimeout(400);
+		await expect(submenu).toHaveCount(0);
+
+		// So the second Escape closes the parent menu, and focus returns to its opener.
+		await page.keyboard.press("Escape");
+		await expect(page.getByRole("menu")).toHaveCount(0);
+		await expect(opener).toBeFocused();
+	});
+
 	test("the keyboard alone opens the submenu, picks a scheme and steps back with Escape", async ({
 		page,
 		context,

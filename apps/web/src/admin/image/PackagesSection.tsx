@@ -52,7 +52,7 @@ export function PackagesSection() {
 export function PackagesTable({ survey }: { survey: AdminPackagesResponse }) {
 	if (survey.day === null || survey.packages.length === 0) {
 		return (
-			<p className="pk-muted m-0 text-[13px]" data-testid="packages-empty">
+			<p className="pk-muted m-0 text-sm" data-testid="packages-empty">
 				{survey.day === null
 					? "No workspace has been surveyed yet."
 					: survey.surveyed < PACKAGE_SURVEY_MIN_SURVEYED

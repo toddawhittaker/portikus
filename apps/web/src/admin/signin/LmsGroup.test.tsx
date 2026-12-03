@@ -23,3 +23,28 @@ test("Add platform opens the platform dialog when no change is running", async (
 	fireEvent.click(await screen.findByTestId("lms-add"));
 	expect(await screen.findByTestId("lms-save")).toBeTruthy();
 });
+
+test("the operator's platforms are listed read-only, a mock marked as a test platform", async () => {
+	stubFetch(() =>
+		json(200, {
+			...PAGE,
+			operatorPlatforms: [
+				{
+					name: "Campus Canvas",
+					issuer: "https://canvas.example.edu",
+					clientId: "1001",
+					authLoginUrl: "https://canvas.example.edu/auth",
+					keysetUrl: "https://canvas.example.edu/jwks",
+					deploymentIds: ["1"],
+					mock: true,
+				},
+			],
+		}),
+	);
+	renderWithQuery(<LmsGroup />);
+	const list = await screen.findByTestId("lms-operator");
+	expect(list.textContent).toBe(
+		"Campus Canvas https://canvas.example.edu (test platform)",
+	);
+	expect(list.querySelector("button")).toBeNull();
+});

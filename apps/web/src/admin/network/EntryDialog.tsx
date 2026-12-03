@@ -109,8 +109,8 @@ export function EntryDialog({
 			>
 				<div className="grid gap-4">
 					<fieldset className="m-0 grid gap-2 border-0 p-0">
-						<legend className="mb-2 p-0 font-medium text-[13px] text-ink">Kind</legend>
-						<label className="flex items-start gap-2 text-[13px]">
+						<legend className="mb-2 p-0 font-medium text-sm text-ink">Kind</legend>
+						<label className="flex items-start gap-2 text-sm">
 							<input
 								type="radio"
 								name="egress-kind"
@@ -126,7 +126,7 @@ export function EntryDialog({
 								</span>
 							</span>
 						</label>
-						<label className="flex items-start gap-2 text-[13px]">
+						<label className="flex items-start gap-2 text-sm">
 							<input
 								type="radio"
 								name="egress-kind"
@@ -168,7 +168,7 @@ export function EntryDialog({
 				</div>
 				{write.isError ? (
 					<p
-						className="m-0 mt-3 text-[13px] text-status-error"
+						className="m-0 mt-3 text-sm text-status-error"
 						role="alert"
 						data-testid="egress-entry-error"
 					>

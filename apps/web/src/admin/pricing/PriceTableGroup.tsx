@@ -103,7 +103,7 @@ export function PriceTableGroup({ prices }: { prices: AdminModelPrice[] }) {
 										<span className="block pk-mono-body [overflow-wrap:anywhere]">
 											{row.model}
 										</span>
-										<span className="block text-[12px] text-ink-muted">
+										<span className="block text-xs text-ink-muted">
 											{PROVIDER_LABEL[row.provider]}
 										</span>
 									</th>
@@ -115,7 +115,7 @@ export function PriceTableGroup({ prices }: { prices: AdminModelPrice[] }) {
 									<td className="tabular-nums">
 										{ratio(row.cacheWriteRatio)}
 										{row.cacheWriteOneHourRatio !== null ? (
-											<span className="block text-[12px] text-ink-muted">
+											<span className="block text-xs text-ink-muted">
 												{ratio(row.cacheWriteOneHourRatio)} for one hour
 											</span>
 										) : null}
@@ -201,7 +201,7 @@ export function SourceCell({ url, quote }: { url: string; quote: string }) {
 			>
 				{hostOf(url)}
 			</a>
-			<details className="text-[12px]">
+			<details className="text-xs">
 				<summary className="pk-link inline-flex min-h-6 w-fit cursor-pointer items-center">
 					Quote
 				</summary>

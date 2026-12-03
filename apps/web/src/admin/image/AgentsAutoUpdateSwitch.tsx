@@ -15,7 +15,7 @@ export function AgentsAutoUpdateSwitch() {
 	if (settings.isPending) return null;
 	if (!settings.data) {
 		return (
-			<p className="pk-muted m-0 text-[13px]" data-testid="image-agents-auto-unread">
+			<p className="pk-muted m-0 text-sm" data-testid="image-agents-auto-unread">
 				The nightly update setting could not be read.
 			</p>
 		);
@@ -40,7 +40,7 @@ export function AgentsAutoUpdateSwitch() {
 
 	return (
 		<div className="grid gap-1">
-			<label className="pk-switch text-[13px]">
+			<label className="pk-switch text-sm">
 				<input
 					type="checkbox"
 					role="switch"
@@ -53,12 +53,12 @@ export function AgentsAutoUpdateSwitch() {
 				/>
 				<span>Update automatically each night</span>
 			</label>
-			<p id={NOTE} className="pk-muted m-0 text-[13px]">
+			<p id={NOTE} className="pk-muted m-0 text-sm">
 				When the daily check finds a newer version, the host runs this update once
 				between 08:00 and 09:00 UTC, unless another image job is running.
 			</p>
 			{save.isError ? (
-				<p className="m-0 text-[13px] text-status-error" role="alert">
+				<p className="m-0 text-sm text-status-error" role="alert">
 					{errorText(save.error)}
 				</p>
 			) : null}

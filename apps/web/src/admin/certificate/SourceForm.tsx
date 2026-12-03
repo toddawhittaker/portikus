@@ -300,7 +300,7 @@ export function SourceForm({ data, busy }: { data: AdminCertificate; busy: boole
 				</div>
 				{failure ? (
 					<p
-						className="m-0 flex items-start gap-1 text-[13px] text-status-error [overflow-wrap:anywhere]"
+						className="m-0 flex items-start gap-1 text-sm text-status-error [overflow-wrap:anywhere]"
 						role="alert"
 						data-testid="cert-form-error"
 					>
@@ -379,7 +379,7 @@ function PreflightList({ checks }: { checks: CertificatePreflight }) {
 			>
 				{summary}
 			</h4>
-			<ul className="m-0 grid list-none gap-2 p-0 text-[13px]">
+			<ul className="m-0 grid list-none gap-2 p-0 text-sm">
 				{checks.checks.map((check) => (
 					<li
 						key={check.name}

@@ -147,7 +147,7 @@ export function LmsDialog({
 				</div>
 				{error ? (
 					<p
-						className="m-0 mt-3 text-[13px] text-status-error"
+						className="m-0 mt-3 text-sm text-status-error"
 						role="alert"
 						data-testid="lms-error"
 					>

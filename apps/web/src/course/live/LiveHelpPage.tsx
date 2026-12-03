@@ -149,7 +149,7 @@ function LiveHelpList() {
 														name
 													)}
 													<span
-														className={`${NARROW_ONLY} pk-cell-muted text-[12px] font-normal`}
+														className={`${NARROW_ONLY} pk-cell-muted text-xs font-normal`}
 													>
 														{modeText(session.typing)}
 														<span aria-hidden="true"> · </span>

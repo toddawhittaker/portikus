@@ -63,7 +63,7 @@ export function TestHostCard({
 			>
 				{host !== null && answer ? (
 					<div
-						className={`flex items-start gap-3 rounded-md border border-line border-s-[3px] bg-surface-sunken px-3 py-2.5 text-[14px] ${
+						className={`flex items-start gap-3 rounded-md border border-line border-s-[3px] bg-surface-sunken px-3 py-2.5 text-md ${
 							answer.allowed ? "border-s-status-running" : "border-s-status-error"
 						}`}
 						data-testid="egress-test-result"

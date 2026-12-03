@@ -125,6 +125,81 @@ test("the Built-in assistant section shows the month against the cap and each pe
 	await expect(row.getByRole("cell").last()).toHaveText("—no estimate");
 });
 
+/**
+ * A reflowed assistant row at a phone width (SPEC.md section 25.8, WCAG 1.4.10):
+ * what each cell draws, its box and its text, stays out of every other
+ * cell's, and a long model ID wraps inside its own cell instead of running on.
+ */
+for (const width of [320, 375, 560]) {
+	for (const colorScheme of ["dark", "light"] as const) {
+		test(`a long model ID wraps inside its cell at ${width} px (${colorScheme})`, async ({
+			page,
+			browser,
+		}) => {
+			const context = await browser.newContext();
+			const student = await createStudent(context);
+			await context.close();
+			const name = `Reflow ${randomUUID().slice(0, 8)}`;
+			await query("update users set display_name = $2 where id = $1", [
+				student.userId,
+				name,
+			]);
+			const model = `claude-sonnet-5-5-${randomUUID().slice(0, 8)}-20261001`;
+			await query(
+				`insert into ai_usage_days
+				   (day, user_id, purpose, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)
+				 values (current_date, $1, 'assistant', $2, 4321000, 1234567, 600, 400)`,
+				[student.userId, model],
+			);
+			await page.setViewportSize({ width, height: 800 });
+			await page.emulateMedia({ colorScheme });
+			await loginAs(page, "carol");
+			await page.goto("/admin/agents");
+			const row = page
+				.getByTestId("ai-usage-users")
+				.getByRole("row", { name: new RegExp(`${name} Assistant`) });
+			await expect(row).toContainText(model);
+			await row.scrollIntoViewIfNeeded();
+			await row.screenshot({
+				path: `screenshots/agent-usage-reflow-${width}-${colorScheme}.png`,
+			});
+
+			const drawn = await row.locator("th, td").evaluateAll((cells) =>
+				cells.map((cell) => {
+					const box = cell.getBoundingClientRect();
+					const range = document.createRange();
+					range.selectNodeContents(cell);
+					const rects = [...range.getClientRects(), box].filter(
+						(rect) => rect.width > 0 && rect.height > 0,
+					);
+					return {
+						text: (cell.textContent ?? "").slice(0, 40),
+						left: Math.min(...rects.map((rect) => rect.left)),
+						right: Math.max(...rects.map((rect) => rect.right)),
+						top: Math.min(...rects.map((rect) => rect.top)),
+						bottom: Math.max(...rects.map((rect) => rect.bottom)),
+					};
+				}),
+			);
+			expect(drawn.length).toBeGreaterThan(5);
+			for (const [i, a] of drawn.entries()) {
+				for (const b of drawn.slice(i + 1)) {
+					const apart =
+						a.right <= b.left + 1 ||
+						b.right <= a.left + 1 ||
+						a.bottom <= b.top + 1 ||
+						b.bottom <= a.top + 1;
+					expect(apart, `"${a.text}" and "${b.text}" overlap`).toBe(true);
+				}
+				expect(a.right, `"${a.text}" runs past the window`).toBeLessThanOrEqual(width);
+				expect(a.left, `"${a.text}" starts before the window`).toBeGreaterThanOrEqual(
+					0,
+				);
+			}
+		});
+	}
+}
+
 /** The price table is the AI settings specs' shared state, so this one waits its turn. */
 const AI_SETTINGS_LOCK = "e2e-ai-settings";
 
