@@ -3,11 +3,12 @@
  * (SPEC.md §13.6). Adding a server is one entry here plus the contract value.
  */
 import { constants } from "node:fs";
-import { access, stat } from "node:fs/promises";
+import { access } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { LanguageServerId } from "@portikus/contracts";
+import { isDirectory } from "./fs-helpers.js";
 
 /** How to start one server for one project. */
 interface ServerCommand {
@@ -41,14 +42,6 @@ async function executable(path: string): Promise<boolean> {
 	try {
 		await access(path, constants.X_OK);
 		return true;
-	} catch {
-		return false;
-	}
-}
-
-async function isDirectory(path: string): Promise<boolean> {
-	try {
-		return (await stat(path)).isDirectory();
 	} catch {
 		return false;
 	}

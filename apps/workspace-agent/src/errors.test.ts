@@ -1,6 +1,6 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { expect, test } from "vitest";
-import { AgentFailure, ERROR_STATUS, sendError } from "./errors.js";
+import { AgentFailure, ERROR_STATUS, isMissing, sendError } from "./errors.js";
 
 function stubs() {
 	const logged: unknown[] = [];
@@ -104,4 +104,12 @@ test.each(["ENOSPC", "EDQUOT"])("%s is 507 STORAGE_FULL on any route", (code) =>
 	const other = stubs();
 	sendError(other.request, other.reply, error);
 	expect(other.sent.code).toBe(507);
+});
+
+test("a missing entry or a file where a folder should be is missing; nothing else is", () => {
+	expect(isMissing({ code: "ENOENT" })).toBe(true);
+	expect(isMissing({ code: "ENOTDIR" })).toBe(true);
+	expect(isMissing({ code: "EACCES" })).toBe(false);
+	expect(isMissing(new Error("plain"))).toBe(false);
+	expect(isMissing(null)).toBe(false);
 });

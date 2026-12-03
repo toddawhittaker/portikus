@@ -11,6 +11,7 @@ import { TerminalClientMessage, type TerminalServerMessage } from "@portikus/eve
 import { errorMessage } from "@portikus/observability";
 import type { FastifyBaseLogger } from "fastify";
 import { type IPty, spawn } from "node-pty";
+import { type Hold, holdWhileBackedUp } from "./backpressure.js";
 import { type PaneWatcher, watchPanes } from "./cwd.js";
 import { AgentFailure } from "./errors.js";
 import {
@@ -21,15 +22,6 @@ import {
 	type TmuxServer,
 	tmuxServerGone,
 } from "./tmux.js";
-
-/** Pause the PTY once this much output is waiting on the socket (SPEC.md §9.7). */
-export const HIGH_WATER_BYTES = 1024 * 1024;
-
-/** Resume once the socket has drained back below this (SPEC.md §9.7). */
-export const LOW_WATER_BYTES = 256 * 1024;
-
-/** How often a paused attachment checks whether its socket has drained. */
-export const DRAIN_POLL_MS = 50;
 
 /**
  * How long a new attachment holds input while its `tmux attach-session`
@@ -70,7 +62,7 @@ interface Attachment {
 	socket: WebSocket;
 	/** Null only while the slot is reserved and the PTY is starting. */
 	pty: IPty | null;
-	drainTimer: NodeJS.Timeout | null;
+	hold: Hold | null;
 	/** Input held until tmux is ready; null once the queue has been flushed. */
 	pendingInput: string[] | null;
 	pendingBytes: number;
@@ -190,7 +182,7 @@ export class TerminalRegistry {
 			terminalId: id,
 			socket,
 			pty: null,
-			drainTimer: null,
+			hold: null,
 			pendingInput: [],
 			pendingBytes: 0,
 			pendingTimer: null,
@@ -393,10 +385,8 @@ export class TerminalRegistry {
 			clearTimeout(attachment.pendingTimer);
 			attachment.pendingTimer = null;
 		}
-		if (attachment.drainTimer) {
-			clearInterval(attachment.drainTimer);
-			attachment.drainTimer = null;
-		}
+		attachment.hold?.release();
+		attachment.hold = null;
 		if (this.claimers.get(id) === attachment) this.claimers.delete(id);
 		const set = this.attachments.get(id);
 		if (!set) return;
@@ -404,23 +394,10 @@ export class TerminalRegistry {
 		if (set.size === 0) this.attachments.delete(id);
 	}
 
-	/**
-	 * Stop reading the PTY while the socket is backed up, so a runaway process
-	 * cannot fill the agent's memory (SPEC.md §9.7).
-	 */
 	private applyBackpressure(attachment: Attachment): void {
-		if (attachment.drainTimer) return;
-		if (attachment.socket.bufferedAmount <= HIGH_WATER_BYTES) return;
 		const pty = attachment.pty;
-		if (!pty) return;
-
-		pty.pause();
-		attachment.drainTimer = setInterval(() => {
-			if (attachment.socket.bufferedAmount >= LOW_WATER_BYTES) return;
-			if (attachment.drainTimer) clearInterval(attachment.drainTimer);
-			attachment.drainTimer = null;
-			pty.resume();
-		}, DRAIN_POLL_MS);
+		if (attachment.hold?.active || !pty) return;
+		attachment.hold = holdWhileBackedUp(pty, [attachment.socket]);
 	}
 
 	private onMessage(attachment: Attachment, raw: Buffer | string): void {

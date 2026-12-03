@@ -27,10 +27,10 @@ import {
 import { errorMessage } from "@portikus/observability";
 import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import { type IPty, spawn } from "node-pty";
-import { AgentFailure, sendError } from "./errors.js";
+import { type Hold, holdWhileBackedUp } from "./backpressure.js";
+import { AgentFailure, errorCode, isMissing, sendError } from "./errors.js";
 import { killProcessTree, readStartTime } from "./process-tree.js";
 import { resolveProject } from "./projects.js";
-import { DRAIN_POLL_MS, HIGH_WATER_BYTES, LOW_WATER_BYTES } from "./terminals.js";
 
 /** Close code for a socket asking about a run that does not exist. */
 const NOT_FOUND_CLOSE = 4404;
@@ -69,7 +69,7 @@ interface LiveRun {
 	/** Set by a Stop request, so the exit is told apart from a stray signal. */
 	stopRequested: boolean;
 	/** Set while the PTY is paused for a slow watcher (SPEC.md §18.1). */
-	drainTimer: NodeJS.Timeout | null;
+	hold: Hold | null;
 }
 
 function key(slug: string, checkId: string): string {
@@ -147,7 +147,7 @@ export class CheckRunner {
 			watchers: new Set(),
 			final: null,
 			stopRequested: false,
-			drainTimer: null,
+			hold: null,
 		};
 		// Re-inserting puts this check at the newest end of the map, which is
 		// the order eviction walks.
@@ -277,31 +277,10 @@ export class CheckRunner {
 		}
 	}
 
-	/**
-	 * Pause the PTY while any watcher's socket is backed up, as a terminal
-	 * does (SPEC.md §9.7), and resume once every one has drained.
-	 */
+	/** Pause the PTY while any watcher's socket is backed up, as a terminal does. */
 	private applyBackpressure(run: LiveRun): void {
-		const pty = run.pty;
-		if (run.drainTimer || !pty) return;
-		const backedUp = [...run.watchers].some(
-			(socket) => socket.bufferedAmount > HIGH_WATER_BYTES,
-		);
-		if (!backedUp) return;
-		pty.pause();
-		run.drainTimer = setInterval(() => {
-			const draining = [...run.watchers].some(
-				(socket) => socket.bufferedAmount >= LOW_WATER_BYTES,
-			);
-			if (draining && run.pty) return;
-			this.stopDrain(run);
-			run.pty?.resume();
-		}, DRAIN_POLL_MS);
-	}
-
-	private stopDrain(run: LiveRun): void {
-		if (run.drainTimer) clearInterval(run.drainTimer);
-		run.drainTimer = null;
+		if (run.hold?.active || !run.pty) return;
+		run.hold = holdWhileBackedUp(run.pty, run.watchers);
 	}
 
 	/**
@@ -358,7 +337,7 @@ export class CheckRunner {
 		frame: CheckOutputFrame,
 		state: Exclude<CheckRun["state"], "running">,
 	): void {
-		this.stopDrain(run);
+		run.hold?.release();
 		run.meta.state = state;
 		const endedAt = new Date().toISOString();
 		run.meta.endedAt = endedAt;
@@ -403,9 +382,8 @@ export async function readChecksFile(
 	try {
 		text = await readFile(join(project.path, CHECKS_FILE_PATH), "utf8");
 	} catch (error) {
-		const code = (error as NodeJS.ErrnoException).code;
-		if (code === "ENOENT" || code === "ENOTDIR") return { checks: [], error: null };
-		if (code === "EISDIR") {
+		if (isMissing(error)) return { checks: [], error: null };
+		if (errorCode(error) === "EISDIR") {
 			return { checks: [], error: `${CHECKS_FILE_PATH} is a folder, not a file.` };
 		}
 		return { checks: [], error: `${CHECKS_FILE_PATH} could not be read.` };
