@@ -21,24 +21,11 @@ ExecStopPost=/usr/lib/portikus/egress-guard.sh
 # Root with only what it needs: nftables, reading the controller's request
 # file, and systemctl, which PID 1 allows to root without a capability.
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_READ_SEARCH
-NoNewPrivileges=yes
 ProtectSystem=strict
 # One mount for both of its directories: it renames the request from one
 # into the other, which fails across two separate ReadWritePaths mounts.
 ReadWritePaths=/var/lib/portikus
-ProtectHome=yes
-PrivateTmp=yes
 PrivateDevices=yes
-ProtectKernelModules=yes
-ProtectKernelLogs=yes
-ProtectControlGroups=yes
-ProtectClock=yes
-ProtectHostname=yes
-RestrictNamespaces=yes
-RestrictRealtime=yes
-RestrictSUIDSGID=yes
-LockPersonality=yes
-SystemCallArchitectures=native
 RestrictAddressFamilies=AF_UNIX AF_NETLINK
 IPAddressDeny=any
 MemoryMax=256M

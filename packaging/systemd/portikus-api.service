@@ -33,8 +33,12 @@ OOMScoreAdjust=-900
 MemoryMax=1G
 MemoryLow=256M
 
-# Hardening (SPEC section 24)
-NoNewPrivileges=yes
+# Hardening (SPEC section 24), on top of portikus-.service.d/hardening.conf.
+# Node's JIT needs writable executable memory, so no MemoryDenyWriteExecute.
+CapabilityBoundingSet=
+PrivateDevices=yes
+# Netlink for glibc's address lookups and Node's interface list.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 ProtectSystem=strict
 # Its only writes outside its own state: image job, Docker cache,
 # certificate, notification settings and site requests (ADRs 0030, 0046,
@@ -45,8 +49,6 @@ ReadWritePaths=-/var/lib/portikus/registry-jobs
 ReadWritePaths=-/var/lib/portikus/certificate-jobs
 ReadWritePaths=-/var/lib/portikus/alerts-jobs
 ReadWritePaths=-/var/lib/portikus/site-jobs
-ProtectHome=yes
-PrivateTmp=yes
 # Loopback includes the egress proxy on 127.0.0.1:3128, the API's only way
 # to a sign-in provider or LMS keyset; nothing else outside is allowed (ADR 0027).
 IPAddressAllow=127.0.0.0/8

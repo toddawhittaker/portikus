@@ -14,21 +14,10 @@ Type=oneshot
 ExecStart=/usr/lib/portikus/alerts-job
 TimeoutStartSec=2min
 UMask=0077
-NoNewPrivileges=yes
-PrivateTmp=yes
 PrivateNetwork=yes
 ProtectSystem=strict
 # notify.json and the include folder in /etc/portikus, and the job directory.
 ReadWritePaths=/etc/portikus /var/lib/portikus/alerts-jobs
-ProtectHome=yes
-ProtectKernelModules=yes
-ProtectKernelLogs=yes
-ProtectKernelTunables=yes
-ProtectControlGroups=yes
-ProtectClock=yes
-RestrictRealtime=yes
-LockPersonality=yes
-SystemCallArchitectures=native
 # systemctl and the journal use local sockets; squid's parse opens an
 # IPv6 socket to see whether the host has IPv6. Nothing leaves the host.
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

@@ -107,6 +107,7 @@ run_group() {
       check bash packaging/tests/enable-units-test.sh
       check bash packaging/tests/prerm-units-test.sh
       check bash packaging/tests/status-units-test.sh
+      check bash packaging/tests/systemd-hardening-test.sh
       check bash packaging/tests/agents-links-order-test.sh
       check bash packaging/tests/agent-tree-check-test.sh
       ;;

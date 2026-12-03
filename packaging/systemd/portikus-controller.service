@@ -21,11 +21,13 @@ RestartSec=5
 OOMScoreAdjust=-900
 MemoryMax=512M
 
-# Hardening (SPEC section 24)
-NoNewPrivileges=yes
+# Hardening (SPEC section 24), on top of portikus-.service.d/hardening.conf.
+# Node's JIT needs writable executable memory, so no MemoryDenyWriteExecute.
+CapabilityBoundingSet=
+PrivateDevices=yes
+# Netlink for glibc's address lookups and Node's interface list.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 ProtectSystem=strict
-ProtectHome=yes
-PrivateTmp=yes
 # The egress helper's request directory (ADR 0038), made by Ansible.
 ReadWritePaths=-/var/lib/portikus/egress-request
 IPAddressAllow=127.0.0.0/8
