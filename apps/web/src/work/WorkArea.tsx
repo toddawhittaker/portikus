@@ -9,7 +9,7 @@ import {
 	MeasuringStrategy,
 	pointerWithin,
 } from "@dnd-kit/core";
-import type { CodingAgent, SplitNode, Terminal } from "@portikus/contracts";
+import type { SplitNode } from "@portikus/contracts";
 import {
 	Button,
 	ConfirmDialog,
@@ -25,37 +25,33 @@ import {
 	Tabs,
 } from "@portikus/ui";
 import { useEffect, useRef, useState } from "react";
-import { requestToolReveal } from "../chat/revealTool.js";
 import { useCourseProfile } from "../editor/settingsQueries.js";
 import { baseName, displayName } from "../files/paths.js";
 import { useLayoutPersistence } from "../layout/persist.js";
 import { useRemoteFocusFallback } from "../layout/remoteFocus.js";
 import { useLayout, useLayoutStore } from "../layout/store.js";
-import {
-	filePaths,
-	fileTabId,
-	type SplitDirection,
-	tabOfPane,
-	terminalIds,
-} from "../layout/tree.js";
+import { filePaths, fileTabId, terminalIds } from "../layout/tree.js";
 import { PreviewPicker } from "../preview/PreviewPicker.js";
 import { useShowRightPane } from "../shell/rightPane.js";
-import { agentLabel } from "../terminal/agentLabel.js";
 import {
 	marksByTerminal,
-	mostUrgent,
 	useAgentStatus,
 	useAgentStatusStore,
 } from "../terminal/codingAgentStatus.js";
 import { TerminalGroup } from "../terminal/TerminalGroup.js";
-import { type Terminals, useTerminals } from "../terminal/useTerminals.js";
-import { type Launch, LauncherItems, launchInit } from "./LauncherItems.js";
+import { useTerminals } from "../terminal/useTerminals.js";
+import { LauncherItems } from "./LauncherItems.js";
 import { dropTreeFiles, type MoveIntoTarget } from "./moveInto.js";
 import { usePointerDismiss } from "./pointerDismiss.js";
 import { TreeFileDrop } from "./TreeFileDrop.js";
+import { tabItem } from "./tabItems.js";
+import { type UrlIntents, useUrlIntents } from "./urlIntents.js";
 import { usePaneActions } from "./usePaneActions.js";
 import { TabStripDrop, usePaneDrag } from "./usePaneDrag.js";
+import { useTerminalPlacement } from "./useTerminalPlacement.js";
 import "./work.css";
+
+export { terminalTabText } from "./tabItems.js";
 
 /**
  * Radix focuses a menu trigger when the menu closes, and that programmatic
@@ -108,40 +104,10 @@ function closeTabWarning(unsaved: string[], terminals: number): string {
 	return `${files} Closing the tab discards them and ${ends}.`;
 }
 
-export interface WorkAreaProps {
+export interface WorkAreaProps extends UrlIntents {
 	workspaceId: string;
 	projectId: string;
 	projectPath: string;
-	/** A file the URL asked to open, and the line to jump to (SPEC.md §14.9). */
-	openPath?: string;
-	openLine?: number;
-	/** A port the URL asked to preview (SPEC.md §14.6, §14.9). */
-	openPreviewPort?: number;
-	/**
-	 * That preview's tab is open; the route clears the port from the URL, so a
-	 * reload does not reopen a tab the student has since closed.
-	 */
-	onPreviewOpenedFromUrl?: () => void;
-	/** A terminal whose tab the URL asked to select, from the project list (SPEC.md §8.2). */
-	selectTerminalId?: string;
-	/** In that terminal's chat, the tool row to show. */
-	revealToolId?: string;
-	/** The selection above is done; the route clears it from the URL. */
-	onSelectedFromUrl?: () => void;
-}
-
-/**
- * A terminal tab's label and hover text: a chat's conversation title once it
- * has one (ADR 0074), else the agent's name or the terminal's.
- */
-export function terminalTabText(
-	terminal: Terminal | undefined,
-	named: string | null,
-	chatTitles: ReadonlyMap<string, string>,
-): { label: string; title?: string } {
-	const label = named ?? terminal?.name ?? "Terminal";
-	const chatTitle = terminal?.kind === "chat" ? chatTitles.get(terminal.id) : undefined;
-	return chatTitle ? { label: chatTitle, title: `${label}: ${chatTitle}` } : { label };
 }
 
 /** The empty screen's buttons, so the one pressed can show it is working. */
@@ -151,13 +117,7 @@ export function WorkArea({
 	workspaceId,
 	projectId,
 	projectPath,
-	openPath,
-	openLine,
-	openPreviewPort,
-	onPreviewOpenedFromUrl,
-	selectTerminalId,
-	revealToolId,
-	onSelectedFromUrl,
+	...urlIntents
 }: WorkAreaProps) {
 	const store = useLayoutStore(projectId);
 	const layout = useLayout(store, (state) => state.layout);
@@ -227,69 +187,10 @@ export function WorkArea({
 		store.getState().reconcile(ids, ended);
 	}, [loaded, terminals.loaded, terminalIdKey, endedTerminalIds, store]);
 
-	// A file the URL named opens once the saved layout is in, because loading
-	// it would otherwise replace the tab this just opened.
-	useEffect(() => {
-		if (!loaded || !openPath) return;
-		store.getState().openFile(openPath, { line: openLine });
-	}, [loaded, openPath, openLine, store]);
+	useUrlIntents(store, loaded, terminals, urlIntents);
 
-	// A preview the URL named opens once the saved layout is in, for the same
-	// reason a file does.
-	const onPreviewOpenedRef = useRef(onPreviewOpenedFromUrl);
-	onPreviewOpenedRef.current = onPreviewOpenedFromUrl;
-	useEffect(() => {
-		if (!loaded || openPreviewPort === undefined) return;
-		store.getState().openPreview(openPreviewPort);
-		onPreviewOpenedRef.current?.();
-	}, [loaded, openPreviewPort, store]);
-
-	const onSelectedFromUrlRef = useRef(onSelectedFromUrl);
-	onSelectedFromUrlRef.current = onSelectedFromUrl;
-	// A tab the URL named is selected once both lists are in, after the
-	// reconcile above has given every terminal its pane. The parameters are
-	// then cleared, so following the same link again selects the tab again.
-	const terminalKinds = new Map(terminals.terminals.map((one) => [one.id, one.kind]));
-	const selectKind = selectTerminalId ? terminalKinds.get(selectTerminalId) : undefined;
-	useEffect(() => {
-		if (!selectTerminalId || !loaded || !terminals.loaded) return;
-		const tabId = tabOfPane(store.getState().layout, selectTerminalId);
-		if (tabId) {
-			store.getState().setActive(tabId);
-			store.getState().setFocused(selectTerminalId);
-			if (revealToolId && selectKind === "chat") {
-				requestToolReveal(selectTerminalId, revealToolId);
-			}
-		}
-		onSelectedFromUrlRef.current?.();
-	}, [selectTerminalId, revealToolId, selectKind, loaded, terminals.loaded, store]);
-
-	// Place the new terminal before the list is refetched, so no reconcile ever
-	// sees a terminal that has no pane yet and gives it a tab of its own.
-	async function createAndPlace(
-		place: (created: Terminal) => void,
-		init?: Parameters<Terminals["create"]>[0],
-	) {
-		let created: Terminal | null;
-		try {
-			created = await terminals.create(init);
-		} catch {
-			created = null;
-		}
-		if (!created) return;
-		place(created);
-		terminals.refetch();
-	}
-
-	/** A new tab, with the keyboard in that terminal's pane (SPEC.md §10.2). */
-	function placeFocusedTab(created: Terminal) {
-		store.getState().addTab(created.id);
-		store.getState().setFocused(created.id);
-	}
-
-	async function openTerminalTab() {
-		await createAndPlace(placeFocusedTab);
-	}
+	const { openTerminalTab, openTab, split, resume, newChat, replace, closeTerminal } =
+		useTerminalPlacement(store, terminals, byId);
 
 	/**
 	 * The empty screen's buttons stay off while their tab is being made, so a
@@ -303,67 +204,6 @@ export function WorkArea({
 		} finally {
 			setEmptyCreating(null);
 		}
-	}
-
-	async function openTab(launch: Launch) {
-		await createAndPlace(placeFocusedTab, launchInit(launch));
-	}
-
-	/** The new pane takes the keyboard; a chat's composer then focuses itself. */
-	async function split(terminalId: string, direction: SplitDirection, launch: Launch) {
-		await createAndPlace((created) => {
-			store.getState().splitLeaf(terminalId, direction, created.id);
-			store.getState().setFocused(created.id);
-		}, launchInit(launch));
-	}
-
-	/**
-	 * An ended chat goes on in a new chat of the same agent in its place; the
-	 * ended record is then closed, as the new one carries its session (SPEC.md §10.8).
-	 */
-	async function resume(terminalId: string) {
-		await createAndPlace(
-			(created) => {
-				store.getState().replaceLeaf(terminalId, created.id);
-				store.getState().setFocused(created.id);
-				closeTerminal(terminalId);
-			},
-			{ kind: "chat", agent: chatAgentOf(terminalId), resumeChatOf: terminalId },
-		);
-	}
-
-	/** A fresh chat in an ended chat's place; the ended record stays in the history. */
-	async function newChat(terminalId: string) {
-		await createAndPlace(
-			(created) => {
-				store.getState().replaceLeaf(terminalId, created.id);
-				store.getState().setFocused(created.id);
-			},
-			{ kind: "chat", agent: chatAgentOf(terminalId) },
-		);
-	}
-
-	/** The agent an ended chat ran, which its resume or new chat runs too. */
-	function chatAgentOf(terminalId: string): CodingAgent {
-		return byId.get(terminalId)?.agent === "codex" ? "codex" : "claude";
-	}
-
-	async function replace(terminalId: string) {
-		await createAndPlace((created) => {
-			store.getState().replaceLeaf(terminalId, created.id);
-			// The button the student clicked is gone with the ended pane, so
-			// the keyboard would land on nothing. Make the new terminal the
-			// focused one and its pane takes the keyboard.
-			store.getState().setFocused(created.id);
-		});
-	}
-
-	/**
-	 * Delete the terminal and let the refreshed list remove the pane. The pane
-	 * may stay for one round trip; a failure shows a toast.
-	 */
-	function closeTerminal(terminalId: string) {
-		void terminals.close(terminalId).catch(() => {});
 	}
 
 	function launcher(): HTMLElement | null {
@@ -468,61 +308,15 @@ export function WorkArea({
 		return () => agentStatus.setViewing([]);
 	}, [agentStatus, viewingKey]);
 
-	const items: TabItem[] = layout.tabs.map((tab) => {
-		if (tab.root.type === "preview") {
-			const port = tab.root.port;
-			return {
-				id: tab.id,
-				kind: "preview" as const,
-				label: `Preview ${port}`,
-				title: `Preview of port ${port}`,
-				testId: `tab-${tab.id}`,
-			};
-		}
-		// A tab shows the unsaved dot when any file in it has edits not on disk.
-		const files = filePaths(tab.root);
-		const dirty = files.some((path) => unsavedTabs[fileTabId(path)] ?? false);
-		const ids = terminalIds(tab.root);
-		if (tab.root.type === "file" || tab.root.type === "diff" || ids.length === 0) {
-			const path = tab.root.type === "diff" ? tab.root.path : (files[0] ?? "");
-			return {
-				id: tab.id,
-				kind: tab.root.type === "diff" ? ("diff" as const) : ("file" as const),
-				// The strip has no room for a path, so the file name is the label.
-				label: displayName(baseName(path)),
-				title: displayName(path),
-				dirty,
-				testId: `tab-${tab.id}`,
-			};
-		}
-		// A split tab is named for its focused pane, so a tab never names one
-		// pane while the keyboard is in another; otherwise for its first pane.
-		const shownId =
-			focusedPaneId !== null && ids.includes(focusedPaneId) ? focusedPaneId : ids[0];
-		const first = shownId ? byId.get(shownId) : undefined;
-		// Claude Code and Codex share the agent icon and are named apart from a
-		// shell (design system, Iconography). The terminal record is the source.
-		const agent =
-			first?.agent === "claude" || first?.agent === "codex" ? first.agent : null;
-		const named = first ? agentLabel(first) : null;
-		// A split tab shows its most urgent pane.
-		const mark = mostUrgent(
-			ids.flatMap((id) => {
-				const found = agentMarks.get(id);
-				return found ? [found] : [];
-			}),
-		);
-		return {
-			id: tab.id,
-			kind: agent ?? "terminal",
-			agentState: mark?.state,
-			unread: mark?.unread,
-			...terminalTabText(first, named, chatTitles),
-			testId: `tab-${tab.id}`,
-			ended: ids.length > 0 && ids.every((id) => byId.get(id)?.endedAt != null),
-			dirty,
-		};
-	});
+	const items: TabItem[] = layout.tabs.map((tab) =>
+		tabItem(tab, {
+			focusedPaneId,
+			unsavedTabs,
+			terminals: byId,
+			agentMarks,
+			chatTitles,
+		}),
+	);
 
 	const panes = usePaneActions({
 		store,
