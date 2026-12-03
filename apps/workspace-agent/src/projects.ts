@@ -29,6 +29,7 @@ import { errorMessage } from "@portikus/observability";
 import { ZipFile } from "yazl";
 import { AgentFailure, saysNoSpace } from "./errors.js";
 import { runGit, STDERR_LIMIT } from "./git-runner.js";
+import { isInside } from "./inside.js";
 import {
 	excludePortikusFiles,
 	PORTIKUS_IGNORE_LINES,
@@ -486,7 +487,9 @@ export function archiveDir(dir: string, signal: AbortSignal): Promise<Readable> 
  */
 export function outermostPaths(paths: readonly string[]): string[] {
 	const unique = [...new Set(paths)].sort();
-	return unique.filter((path) => !unique.some((other) => path.startsWith(`${other}/`)));
+	return unique.filter(
+		(path) => !unique.some((other) => other !== path && isInside(other, path)),
+	);
 }
 
 /** The deepest directory that holds every path of a non-empty list. */

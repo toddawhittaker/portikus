@@ -18,11 +18,12 @@ export function isInside(root: string, path: string): boolean {
 
 /**
  * True for an archive member name that stays inside the folder it is
- * extracted into: not empty, no NUL byte, not absolute, no drive prefix and
- * no `..` segment (SPEC.md §24.6).
+ * extracted into: not empty, no NUL byte, not absolute and no `..` segment
+ * (SPEC.md §24.6). A colon is a legal character in a Linux file name, so a
+ * drive prefix is not refused here; the zip extractor adds that check.
  */
 export function safeArchiveName(name: string): boolean {
 	if (name === "" || name.includes("\0")) return false;
-	if (name.startsWith("/") || /^[A-Za-z]:/.test(name)) return false;
+	if (name.startsWith("/")) return false;
 	return !name.split("/").includes("..");
 }

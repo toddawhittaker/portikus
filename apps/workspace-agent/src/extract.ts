@@ -50,6 +50,8 @@ const UNICODE_PATH_EXTRA = 0x7075;
 /** How far past the cap free space may fall before unzip is stopped. */
 const SPACE_MARGIN_BYTES = 16 * 1024 * 1024;
 const SPACE_POLL_MS = 1000;
+/** A Windows drive letter such as `C:`; refused in zip entry names only. */
+const DRIVE_PREFIX = /^[A-Za-z]:/;
 const S_IFMT = 0o170000;
 const S_IFLNK = 0o120000;
 
@@ -204,7 +206,10 @@ export function checkEntries(entries: readonly ZipEntry[]): void {
 	}
 	let total = 0;
 	for (const entry of entries) {
-		if (!safeArchiveName(entry.name)) throw invalid("the zip holds an unsafe path");
+		// A zip may come from Windows, where a drive prefix names another root.
+		if (!safeArchiveName(entry.name) || DRIVE_PREFIX.test(entry.name)) {
+			throw invalid("the zip holds an unsafe path");
+		}
 		if (entry.encrypted) throw invalid("the zip is password-protected");
 		if (entry.isSymlink) throw invalid("the zip holds a symbolic link");
 		if (entry.name.split("/").some((part) => part.toLowerCase() === ".git")) {

@@ -403,7 +403,6 @@ describe("restoring a point", () => {
 		["../../etc/passwd", "s,^.*$,../../etc/passwd,"],
 		["a traversal after a real folder", "s,^.*$,src/../../../escape.txt,"],
 		["a ./ prefix before the traversal", "s,^.*$,./../escape.txt,"],
-		["C: drive prefix", "s,^.*$,C:/windows/x.txt,"],
 	] as const) {
 		test(`refuses a crafted ${label} member`, async () => {
 			const pointId = randomUUID();
@@ -438,6 +437,26 @@ describe("restoring a point", () => {
 			);
 		});
 	}
+
+	// A colon is a legal character in a Linux file name, and the archive holds
+	// paths relative to the project, so a drive-letter look-alike is safe here.
+	test("restores root files whose names look like a drive letter", async () => {
+		await writeFile(join(project, "c:notes.py"), "notes\n");
+		await writeFile(join(project, "a:b.txt"), "ab\n");
+		const { pointId, file } = await point();
+		await writeFile(join(project, "c:notes.py"), "damaged\n");
+		await rm(join(project, "a:b.txt"));
+
+		await restoreRecoveryPoint(paths, {
+			slug: "alpha",
+			projectId,
+			pointId,
+			sha256: await sha(file),
+		});
+
+		expect(await readFile(join(project, "c:notes.py"), "utf8")).toBe("notes\n");
+		expect(await readFile(join(project, "a:b.txt"), "utf8")).toBe("ab\n");
+	});
 
 	test("refuses a crafted absolute member", async () => {
 		const pointId = randomUUID();
