@@ -59,6 +59,15 @@ make infra-apply
 OpenTofu creates the Debian VM with two virtual disks (OS and data),
 a libvirt NAT network, and a cloud-init ISO for first boot.
 
+The VM boots from a dated Debian cloud image pinned with its SHA-512 in
+`infra/tofu/modules/platform-vm/variables.tf`. To take a newer Debian
+build, or when the download fails, bump the pin: pick the newest
+`<YYYYMMDD-NNNN>/` directory under
+https://cloud.debian.org/images/cloud/trixie/, then set `base_image_url`
+to its `debian-13-generic-amd64-<YYYYMMDD-NNNN>.qcow2` and
+`base_image_sha512` to that file's line in the directory's `SHA512SUMS`.
+A cached image whose checksum no longer matches is downloaded again.
+
 ## 4. Wait for cloud-init
 
 The VM boots and runs cloud-init, which installs Python and creates the

@@ -44,20 +44,6 @@ variable "data_disk_size_bytes" {
   default     = 107374182400 # 100 GiB
 }
 
-variable "base_image_url" {
-  description = "URL or local path of the Debian 13 cloud image (qcow2)"
-  type        = string
-  default     = "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2"
-}
-
-variable "base_image_sha512" {
-  description = "SHA-512 checksum of the Debian cloud image"
-  type        = string
-  # Fetched from https://cloud.debian.org/images/cloud/trixie/latest/SHA512SUMS
-  # on 2026-09-16.
-  default = "a733e7d49442a03e70d03e4eb5aaf3967f3efc69ef70952f9bb10fc1ee2c4876eb95956b5ad2d31350e5fada768feb651352535fb8cd1233f61998a5a7d2e93c"
-}
-
 variable "mac_address" {
   description = "MAC address of the VM's network interface. Fixed, so a destroyed and recreated VM gets the same DHCP address."
   type        = string
