@@ -7,7 +7,6 @@ import {
 	type ProjectList,
 	ProjectState,
 	type ProjectTemplateList,
-	slugify,
 	UpdateProjectRequest,
 } from "@portikus/contracts";
 import { type Database, isUniqueViolation, recordAudit } from "@portikus/db";
@@ -21,7 +20,7 @@ import type { Kysely } from "kysely";
 import { z } from "zod";
 import { AgentCallError, type AgentClient } from "../agent-client.js";
 import type { ServerDeps } from "../deps.js";
-import { ProjectParam, parseOr400, sendError } from "../http.js";
+import { ProjectParam, parseOr400 } from "../http.js";
 import {
 	closeEndedLiveHelp,
 	type EndedLiveHelp,
@@ -30,6 +29,7 @@ import {
 import type { BridgeForwards } from "../preview/bridge.js";
 import type { UserLimit } from "../rate-limit.js";
 import {
+	claimableSlug,
 	createProject,
 	isSlowCreate,
 	planProject,
@@ -437,21 +437,6 @@ export function registerProjectRoutes(
 	): Promise<boolean> {
 		const agent = requireAgent(scope, reply);
 		if (!agent) return false;
-		const taken = await db
-			.selectFrom("projects")
-			.select("id")
-			.where("workspace_id", "=", scope.workspaceId)
-			.where("slug", "=", slug)
-			.executeTakeFirst();
-		if (taken) {
-			sendError(
-				reply,
-				409,
-				"PROJECT_EXISTS",
-				`A project called ${slug} already exists.`,
-			);
-			return false;
-		}
 		// Record the folder's identity before moving it, so a crash between
 		// the move and the row update is healed by the next listing instead
 		// of the moved folder being discovered as a new project.
@@ -486,16 +471,8 @@ export function registerProjectRoutes(
 		name: string,
 		reply: FastifyReply,
 	): Promise<ProjectRow | null> {
-		const slug = slugify(name);
-		if (slug === "") {
-			sendError(
-				reply,
-				400,
-				"INVALID_SLUG",
-				"The project name must contain a letter or a digit.",
-			);
-			return null;
-		}
+		const slug = await claimableSlug(db, scope.workspaceId, name, reply, row.slug);
+		if (slug === null) return null;
 		if (slug !== row.slug && !(await moveFolder(scope, row, slug, reply))) return null;
 
 		const oldPath = row.path;
@@ -648,29 +625,8 @@ export function registerProjectRoutes(
 			const agent = requireAgent(scope, reply);
 			if (!agent) return;
 
-			const slug = slugify(body.name);
-			if (slug === "") {
-				return sendError(
-					reply,
-					400,
-					"INVALID_SLUG",
-					"The project name must contain a letter or a digit.",
-				);
-			}
-			const taken = await db
-				.selectFrom("projects")
-				.select("id")
-				.where("workspace_id", "=", scope.workspaceId)
-				.where("slug", "=", slug)
-				.executeTakeFirst();
-			if (taken) {
-				return sendError(
-					reply,
-					409,
-					"PROJECT_EXISTS",
-					`A project called ${slug} already exists.`,
-				);
-			}
+			const slug = await claimableSlug(db, scope.workspaceId, body.name, reply);
+			if (slug === null) return reply;
 
 			const key = `duplicate:${row.id}:${slug}`;
 			const claimed = claimOperation(
