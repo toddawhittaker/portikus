@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { createSession } from "@portikus/auth";
+import { type AuthOptions, createSession } from "@portikus/auth";
 import type { Database } from "@portikus/db";
 import {
 	createTestDb,
@@ -8,7 +8,7 @@ import {
 	type TestDb,
 } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
-import Fastify from "fastify";
+import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import type { Kysely } from "kysely";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import {
@@ -25,8 +25,9 @@ import {
 	RECENT_MISSES_PER_ADDRESS,
 	registerAnonymousLimit,
 } from "./rate-limit.js";
+import { rotateSession } from "./sessions/rotate.js";
 import { registerSigninThrottle } from "./signin-throttle.js";
-import { buildTestServer, testConfig } from "./testing/test-support.js";
+import { buildTestServer, PUBLIC_URL, testConfig } from "./testing/test-support.js";
 
 describe("the fixed-window counter (ADR 0034 ruling 15)", () => {
 	function fixture(limit = 3, windowMs = 60_000) {
@@ -288,6 +289,42 @@ dbDescribe("made-up session cookies (SPEC.md section 24.13)", () => {
 				headers: { cookie: `portikus_session=${session.token}` },
 			});
 			expect(real.statusCode).toBe(200);
+		} finally {
+			await app.close();
+		}
+	});
+	test("a cookie replaced moments ago by a new session ID is not counted and not deleted", async () => {
+		const app = buildTestServer(testDb.db, "http://issuer.invalid", {
+			ANONYMOUS_REQUEST_LIMIT_PER_MINUTE: 3,
+		});
+		await app.ready();
+		try {
+			const userId = await insertTestUser(testDb.db);
+			const { token: old } = await createSession(testDb.db, userId, 3600, {
+				method: "oidc",
+				courseUserId: null,
+			});
+			const reply = { setCookie: () => reply } as unknown as FastifyReply;
+			const auth = { publicUrl: PUBLIC_URL, sessionTtlSeconds: 3600 } as AuthOptions;
+			const request = { sessionToken: old } as FastifyRequest;
+			expect(await rotateSession(testDb.db, auth, request, reply)).toBe(true);
+
+			// Requests the browser sent before the new cookie arrived.
+			for (let i = 0; i < 5; i += 1) {
+				const late = await app.inject({
+					url: "/auth/me",
+					remoteAddress: "203.0.113.41",
+					headers: { cookie: `portikus_session=${old}` },
+				});
+				expect(late.statusCode).toBe(401);
+				expect(late.headers["set-cookie"]).toBeUndefined();
+			}
+			const fresh = await app.inject({
+				url: "/auth/me",
+				remoteAddress: "203.0.113.41",
+				headers: { cookie: `portikus_session=${request.sessionToken}` },
+			});
+			expect(fresh.statusCode).toBe(200);
 		} finally {
 			await app.close();
 		}

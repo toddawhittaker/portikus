@@ -238,8 +238,8 @@ async function lockAccount(trx: Kysely<Database>, userId: string): Promise<void>
 }
 
 /**
- * Store a confirmed factor and a fresh set of recovery codes, mark the
- * session as checked, and audit it, in one transaction. Returns the codes,
+ * Store a confirmed factor and a fresh set of recovery codes, mark a
+ * session still at the enrolment gate as checked, and audit it, in one transaction. Returns the codes,
  * the only time they exist in plain text. Accepts the db or a transaction.
  */
 export async function storeFactor(
@@ -268,6 +268,8 @@ export async function storeFactor(
 		.updateTable("sessions")
 		.set({ second_factor_at: now })
 		.where("id", "=", input.sessionId)
+		// Only the enrolment gate counts as a proof; adding a factor later proves nothing.
+		.where("second_factor_at", "is", null)
 		.execute();
 	await recordAudit(db, {
 		actor: input.actor,

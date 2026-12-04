@@ -16,6 +16,7 @@ import { collectingLogger } from "@portikus/observability/testing";
 import type { Kysely } from "kysely";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { toAuthOptions } from "./auth-options.js";
+import { ROUTE_POLICY } from "./route-policy.js";
 import { buildServer } from "./server.js";
 import { PUBLIC_URL, testConfig } from "./testing/test-support.js";
 
@@ -33,6 +34,20 @@ function makeApp(oidc?: OidcClient) {
 function requestLines(lines: Record<string, unknown>[]): Record<string, unknown>[] {
 	return lines.filter((line) => line.msg === "request");
 }
+
+test("startup fails when a step-up route never got the step-up check", async () => {
+	const whole = makeApp();
+	await whole.ready();
+	await whole.close();
+	ROUTE_POLICY["POST /never-registered"] = { access: "admin", stepUp: "window" };
+	const missing = makeApp();
+	try {
+		await expect(missing.ready()).rejects.toThrow("POST /never-registered");
+	} finally {
+		delete ROUTE_POLICY["POST /never-registered"];
+		await missing.close();
+	}
+});
 
 test("GET /health returns a valid HealthResponse", async () => {
 	const app = makeApp();

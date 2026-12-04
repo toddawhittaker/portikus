@@ -143,17 +143,25 @@ function newSessionToken(): string {
 
 /**
  * Give the session a new ID in place, so its rows follow it and the old
- * token finds nothing (SPEC.md section 5.3). Returns the new token, or null
+ * token finds nothing (SPEC.md section 5.3). With `secondFactorPassed` the
+ * same statement records the proof, so a proof never lands on a session
+ * that lost its ID to another request. Returns the new token, or null
  * when the old one names no session.
  */
 export async function replaceSessionToken(
 	db: Kysely<Database>,
 	token: string,
+	options: { secondFactorPassed?: boolean } = {},
 ): Promise<{ token: string; expiresAt: Date } | null> {
 	const next = newSessionToken();
 	const row = await db
 		.updateTable("sessions")
-		.set({ id: hashSessionToken(next) })
+		.set({
+			id: hashSessionToken(next),
+			...(options.secondFactorPassed
+				? { second_factor_at: new Date().toISOString() }
+				: {}),
+		})
 		.where("id", "=", hashSessionToken(token))
 		.returning("expires_at")
 		.executeTakeFirst();

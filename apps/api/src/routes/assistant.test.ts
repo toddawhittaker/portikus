@@ -1657,7 +1657,7 @@ dbDescribe("listed actions and the step-up proof (SPEC.md section 5.3)", () => {
 		return row.role;
 	}
 
-	test("a lapsed window holds the approval open; after a fresh proof the same socket approves it", () =>
+	test("a lapsed window holds the approval open; after a fresh proof a reconnected socket approves it", () =>
 		withApp(async (app) => {
 			const admin = await localAdministrator(app, testDb.db);
 			const alice = await signIn(app, "alice");
@@ -1694,13 +1694,54 @@ dbDescribe("listed actions and the step-up proof (SPEC.md section 5.3)", () => {
 			expect(pending?.status).toBe("pending");
 			expect(await role(alice.id)).toBe("student");
 
-			// The proof gives the session a new ID; the open socket follows it.
+			// The proof gives the session a new ID and closes the socket opened
+			// under the old one; the browser reconnects and the card is still open.
 			await proveStepUp(app, admin);
-			socket.send(approve);
-			await socket.waitFor((f) => f.type === "card.resolved", "the card resolved");
-			await turnsFinished(socket, 2);
+			expect(await socket.closed).toBe(CloseCode.SESSION_REPLACED);
+			const again = await connect(app, admin, conv.id);
+			const snapshot = await again.waitFor((f) => f.type === "snapshot");
+			expect(snapshot).toMatchObject({ cards: [{ id: "call-s1", stepUp: "window" }] });
+			again.send(approve);
+			await again.waitFor((f) => f.type === "card.resolved", "the card resolved");
+			await turnsFinished(again, 2);
 			expect(await role(alice.id)).toBe("instructor");
-			socket.socket.close();
+			again.socket.close();
+		}));
+
+	test("a socket opened with the old session ID is closed by a proof and never acts in its window", () =>
+		withApp(async (app) => {
+			const admin = await localAdministrator(app, testDb.db);
+			const alice = await signIn(app, "alice");
+			await ageProof(testDb.db, admin.id);
+			const conv = await newConversation(app, admin);
+			fake([
+				toolCall("call-s4", "run_operation", {
+					operation: "users.grant_instructor",
+					input: { path: { id: alice.id } },
+				}),
+			]);
+			// Someone holding a copy of the cookie opens their own socket.
+			const stolen = new CookieJar();
+			stolen.capture(admin.jar.cookieHeader().split("; "));
+			const thief = await connect(app, { jar: stolen, id: admin.id }, conv.id);
+			thief.send({ type: "send", text: "make alice an instructor", attachments: [] });
+			await thief.waitFor((f) => f.type === "permission.requested");
+			await thief.waitFor(turnDone());
+
+			await proveStepUp(app, admin);
+			expect(await thief.closed).toBe(CloseCode.SESSION_REPLACED);
+			expect(
+				await upgradeStatus(app, `/assistant/conversations/${conv.id}/socket`, {
+					origin: ORIGIN,
+					cookie: stolen.cookieHeader(),
+				}),
+			).toBe(401);
+			expect(await role(alice.id)).toBe("student");
+			const [pending] = await testDb.db
+				.selectFrom("assistant_approvals")
+				.select("status")
+				.execute();
+			expect(pending?.status).toBe("pending");
 		}));
 
 	test("an SSO administrator's card carries no step-up flag", () =>
