@@ -46,6 +46,19 @@ check_zero_lines() {
 skipped=0
 skip() { printf '\033[1;33mSKIP\033[0m  %s\n' "$1"; skipped=$((skipped + 1)); }
 
+# edge_answer_is_not_cached URL [CURL_ARGS] -- two requests in a row through
+# the public address (SPEC.md section 24.10).  Passes when neither answer says
+# the edge served it from its cache (cf-cache-status HIT) and both say private
+# or no-store.  CURL_ARGS is one string, quoted for the remote shell.
+edge_answer_is_not_cached() {
+  local url="$1" extra="${2:-}" headers _
+  for _ in 1 2; do
+    headers=$(ssh_cmd "${CURL} ${extra} -D - -o /dev/null '${url}'" | tr -d '\r' | tr '[:upper:]' '[:lower:]') || return 1
+    if printf '%s\n' "$headers" | grep -qE '^cf-cache-status: *hit'; then return 1; fi
+    printf '%s\n' "$headers" | grep -E '^cache-control:' | grep -qE 'private|no-store' || return 1
+  done
+}
+
 # workspace_ip INSTANCE -- the address on the workspace bridge.  Callers
 # have set PROJECT.
 workspace_ip() { workspace_address ssh_cmd "$1" "$PROJECT"; }

@@ -49,6 +49,9 @@ cat >"${work}/certificate/tls.caddy" <<'EOF'
 }
 EOF
 
+# The role's own defaults, as an install gets them.
+role_default() { sed -n "s/^$1: *//p" "${REPO_ROOT}/infra/ansible/roles/caddy/defaults/main.yml"; }
+
 # render DEST PUBLIC_PORT API_PORT TRUSTED_JSON
 render() {
   ansible localhost -c local -m ansible.builtin.template \
@@ -59,6 +62,8 @@ render() {
     -e "portikus_api_port=${3}" \
     -e "caddy_admin_socket=/var/lib/caddy/admin.sock" \
     -e "dex_port=5556" \
+    -e "caddy_preview_max_body=$(role_default caddy_preview_max_body)" \
+    -e "caddy_preview_response_header_timeout=$(role_default caddy_preview_response_header_timeout)" \
     -e "caddy_certificate_dir=${work}/certificate" \
     -e "caddy_challenge_port=8796" \
     -e "{\"portikus_trusted_proxies\": ${4}}" >"${work}/render.log" 2>&1 || {
@@ -411,7 +416,9 @@ echo ""
 echo "--- Live: API responses are never stored by a shared cache ---"
 # acc PATH — the Cache-Control an application-host response arrived with.
 acc() { app "$1" -D - -o /dev/null | tr -d '\r' | sed -n 's/^cache-control: //Ip'; }
-for p in /health /me/settings /workspaces/w1/files/a.txt /admin/settings /courses; do
+# One path for each way a request reaches the API on the application host.
+for p in /health /auth/me /me/settings /workspaces/w1/files/a.txt /admin/settings /courses /lti/launch /mcp \
+  /openapi.json /assistant/conversations /pricing /.well-known/portikus-preflight/abc123; do
   expect_eq "an API response to ${p} without Cache-Control is private, no-store" "private, no-store" "$(acc "${p}")"
 done
 expect_eq "an API response's own Cache-Control is kept" "max-age=5" "$(acc /me/cached)"

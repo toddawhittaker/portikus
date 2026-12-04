@@ -38,6 +38,12 @@ unauthorized_preview_is_refused() {
   [ "$(preview_status /)" != "200" ]
 }
 check "an unauthorized preview request is never served" unauthorized_preview_is_refused
+# A preview response is one student's page, so no shared cache between the
+# browser and Caddy may keep it, even a file type Cloudflare caches by default
+# (SPEC.md section 24.10).  The path has no grant, so the API's refusal is
+# what comes back; it must not be stored either.
+check "a preview .js file is never served from a shared cache" \
+  edge_answer_is_not_cached "https://${PREVIEW_AUTHORITY}/portikus-smoke-edge-cache.js" "${PREVIEW_RESOLVE}"
 # Caddy's admin interface can load any configuration, so only root and the
 # caddy user may reach it: a socket, and no loopback port.
 CADDY_ADMIN="--max-time 5 -o /dev/null --unix-socket /var/lib/caddy/admin.sock http://localhost/config/"
