@@ -4,6 +4,7 @@ import {
 	createLocalPasswordAdmin,
 	createStudent,
 	gotoAdmin,
+	lapseStepUp,
 	openAdmin,
 	query,
 	TestAuthenticator,
@@ -198,7 +199,7 @@ test("a Dex local-password account chooses a period and proves its second factor
 	// Three one-time codes: the third cannot reuse a 30-second step, so it may
 	// wait up to a whole step for the clock to move on.
 	test.setTimeout(60_000);
-	await createLocalPasswordAdmin(context, {
+	const userId = await createLocalPasswordAdmin(context, {
 		prefix: "api-keys-local",
 		displayName: "Local Key Maker",
 		mustChange: false,
@@ -216,6 +217,8 @@ test("a Dex local-password account chooses a period and proves its second factor
 	await dialog.getByLabel("Code from your app").fill(await app.nextCode());
 	await dialog.getByRole("button", { name: "Turn on two-step sign-in" }).click();
 	await dialog.getByRole("button", { name: "I have saved them, continue" }).click();
+	// A proof from the last 30 minutes would skip the form's own (SPEC.md 5.3).
+	await lapseStepUp(userId);
 
 	await dialog.getByRole("button", { name: "API keys", exact: true }).click();
 	await dialog.getByRole("button", { name: "Create an API key" }).click();
