@@ -1,5 +1,6 @@
 import {
 	type AuthOptions,
+	DEX_ACCOUNT_ISSUER,
 	dexConnectorId,
 	type LoginState,
 	mapRole,
@@ -61,6 +62,121 @@ export function signinTestOf(state: LoginState): SigninTestMarker | "invalid" | 
 /** Dex's connector ID for each provider; "dex" means only local passwords. */
 export function providerConnector(provider: SiteView["provider"]): string {
 	return provider === "dex" ? "local" : provider;
+}
+
+/**
+ * The upstream identity namespace the site's provider signs people in
+ * under: the provider with its issuer or tenant. Dex keeps a connector's ID
+ * when the upstream issuer changes, so a subject alone cannot tell two
+ * issuers' people apart. Portikus's own address is not part of it, so a
+ * hostname change keeps every account (SPEC.md sections 5.1, 24.13).
+ */
+function providerNamespace(view: SiteView): string {
+	if (view.provider === "oidc") return `oidc:${view.oidcIssuer ?? ""}`;
+	if (view.provider === "entra") return `entra:${view.entraTenantId ?? ""}`;
+	return providerConnector(view.provider);
+}
+
+/**
+ * The namespace a Dex identity signs in under, or null when there is none
+ * to check: not a Dex subject, or no install settings to read (a
+ * development install). A local password is always `local`, whatever the
+ * upstream provider.
+ */
+export function upstreamIssuerOf(
+	view: SiteView | null,
+	identity: { issuer: string; subject: string },
+): string | null {
+	if (!view || identity.issuer !== DEX_ACCOUNT_ISSUER) return null;
+	const connector = dexConnectorId(identity.subject);
+	if (connector === null) return null;
+	if (connector === providerConnector(view.provider)) return providerNamespace(view);
+	return connector;
+}
+
+/** The ids of Dex accounts on a connector whose namespace differs from `namespace`. */
+async function accountsToBind(
+	db: Kysely<Database>,
+	connector: string,
+	namespace: string,
+	onlyUnbound: boolean,
+): Promise<string[]> {
+	const rows = await db
+		.selectFrom("users")
+		.select(["id", "oidc_subject"])
+		.where("oidc_issuer", "=", DEX_ACCOUNT_ISSUER)
+		.where((eb) =>
+			onlyUnbound
+				? eb("upstream_issuer", "is", null)
+				: eb.or([
+						eb("upstream_issuer", "is", null),
+						eb("upstream_issuer", "!=", namespace),
+					]),
+		)
+		.execute();
+	// The connector is inside the encoded subject, so SQL cannot filter on it.
+	return rows
+		.filter((r) => dexConnectorId(r.oidc_subject) === connector)
+		.map((r) => r.id);
+}
+
+/**
+ * Before a sign-in change goes on trial, bind every account on the current
+ * provider that has not signed in since namespaces were recorded to the
+ * current namespace, so a new issuer's identity with the same subject
+ * cannot adopt it.
+ */
+export async function bindUnboundAccounts(
+	db: Kysely<Database>,
+	view: SiteView,
+): Promise<void> {
+	const namespace = providerNamespace(view);
+	const ids = await accountsToBind(
+		db,
+		providerConnector(view.provider),
+		namespace,
+		true,
+	);
+	if (ids.length === 0) return;
+	await db
+		.updateTable("users")
+		.set({ upstream_issuer: namespace })
+		.where("id", "in", ids)
+		.where("upstream_issuer", "is", null)
+		.execute();
+}
+
+/**
+ * The administrator said the new issuer's people are the old one's: every
+ * account on the provider's connector takes the trial's namespace, audited
+ * as one row (ADR 0059). Returns how many accounts moved.
+ */
+export async function carryOverAccounts(
+	db: Kysely<Database>,
+	view: SiteView,
+	adminId: string,
+	trialId: string,
+): Promise<number> {
+	const namespace = providerNamespace(view);
+	const connector = providerConnector(view.provider);
+	return db.transaction().execute(async (trx) => {
+		const ids = await accountsToBind(trx, connector, namespace, false);
+		if (ids.length > 0) {
+			await trx
+				.updateTable("users")
+				.set({ upstream_issuer: namespace })
+				.where("id", "in", ids)
+				.execute();
+		}
+		await recordAudit(trx, {
+			actor: `user:${adminId}`,
+			target: trialId,
+			action: "settings.signin_accounts_carried",
+			result: "ok",
+			metadata: { connector, upstreamIssuer: namespace, accounts: ids.length },
+		});
+		return ids.length;
+	});
 }
 
 /** What a client secret was issued for, as the root job compares it. */

@@ -8,6 +8,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { DEX_ACCOUNT_ISSUER } from "@portikus/auth";
 import {
 	CookieJar,
 	csrfHeaders,
@@ -872,6 +873,133 @@ dbDescribe("roles from provider groups (SPEC.md 5.1, 24.8)", () => {
 		await clearRequests();
 		const named = { ...ENTRA_GROUPS, groups: OIDC.groups };
 		expect((await send("POST", "/admin/signin", named)).statusCode).toBe(400);
+		await app.close();
+	});
+});
+
+dbDescribe("accounts across an upstream issuer change (SPEC.md 5.1, 24.13)", () => {
+	const OLD_NS = "oidc:https://login.example.edu";
+	const NEW_NS = "oidc:https://idp.other.example.org";
+	const olgaSubject = MOCK_USERS.olga?.sub ?? "";
+
+	/** Olga's account under the earlier issuer, with an instructor grant. */
+	async function olgaAccount(upstreamIssuer: string | null) {
+		await testDb.db
+			.insertInto("users")
+			.values({
+				oidc_issuer: DEX_ACCOUNT_ISSUER,
+				oidc_subject: olgaSubject,
+				email: "olga@example.edu",
+				display_name: "Olga",
+				role: "instructor",
+				granted_role: "instructor",
+				upstream_issuer: upstreamIssuer,
+			})
+			.execute();
+	}
+
+	async function olga() {
+		return testDb.db
+			.selectFrom("users")
+			.select(["id", "role", "upstream_issuer"])
+			.where("oidc_subject", "=", olgaSubject)
+			.executeTakeFirstOrThrow();
+	}
+
+	/** An open trial of a new issuer that a test sign-in passed. */
+	async function passedTrial(app: FastifyInstance, jar: CookieJar) {
+		await openTrial();
+		await putView({ oidcIssuer: "https://idp.other.example.org" });
+		await testSignIn(app, jar, "olga");
+	}
+
+	test("the keep step's same-people box carries every account on the connector over", async () => {
+		await putView();
+		await olgaAccount(OLD_NS);
+		const app = server();
+		const { jar, send } = await signIn(app, "carol");
+		await passedTrial(app, jar);
+
+		const kept = await send("POST", "/admin/signin/keep", {
+			trialId: TRIAL,
+			samePeople: true,
+		});
+		expect(kept.statusCode).toBe(202);
+		// The root job's request is unchanged: the carry-over is the API's.
+		expect(await requests()).toEqual([
+			expect.objectContaining({ kind: "keep", trialId: TRIAL }),
+		]);
+		expect(JSON.stringify(await requests())).not.toContain("samePeople");
+		expect((await olga()).upstream_issuer).toBe(NEW_NS);
+		const carried = await testDb.db
+			.selectFrom("audit_events")
+			.selectAll()
+			.where("action", "=", "settings.signin_accounts_carried")
+			.execute();
+		expect(carried).toEqual([
+			expect.objectContaining({
+				target: TRIAL,
+				result: "ok",
+				metadata: { connector: "oidc", upstreamIssuer: NEW_NS, accounts: 1 },
+			}),
+		]);
+
+		const signedIn = await loginAs(app, "olga", new CookieJar());
+		expect(signedIn).toEqual({ status: 302, location: "/" });
+		expect((await olga()).role).toBe("instructor");
+		await app.close();
+	});
+
+	test("left unticked, accounts stay with the earlier issuer and its people are refused", async () => {
+		await putView();
+		await olgaAccount(OLD_NS);
+		const app = server();
+		const { jar, send } = await signIn(app, "carol");
+		await passedTrial(app, jar);
+
+		const kept = await send("POST", "/admin/signin/keep", { trialId: TRIAL });
+		expect(kept.statusCode).toBe(202);
+		expect((await olga()).upstream_issuer).toBe(OLD_NS);
+
+		const jarOlga = new CookieJar();
+		const refused = await loginAs(app, "olga", jarOlga);
+		expect(refused.status).toBe(403);
+		expect(jarOlga.cookieHeader()).not.toContain("portikus_session=");
+		await app.close();
+	});
+
+	test("a refused keep carries no one over", async () => {
+		await putView();
+		await olgaAccount(OLD_NS);
+		await openTrial();
+		await putView({ oidcIssuer: "https://idp.other.example.org" });
+		const app = server();
+		const { send } = await signIn(app, "carol");
+		const early = await send("POST", "/admin/signin/keep", {
+			trialId: TRIAL,
+			samePeople: true,
+		});
+		expect(early.json().code).toBe("SIGNIN_TEST_REQUIRED");
+		expect((await olga()).upstream_issuer).toBe(OLD_NS);
+		const bad = await send("POST", "/admin/signin/keep", {
+			trialId: TRIAL,
+			samePeople: "yes",
+		});
+		expect(bad.statusCode).toBe(400);
+		await app.close();
+	});
+
+	test("starting a change binds accounts not yet bound to the provider in force", async () => {
+		await putView();
+		await olgaAccount(null);
+		const app = server();
+		const { send } = await signIn(app, "carol");
+		const res = await send("POST", "/admin/signin", {
+			...OIDC,
+			oidcIssuer: "https://idp.other.example.org",
+		});
+		expect(res.statusCode).toBe(202);
+		expect((await olga()).upstream_issuer).toBe(OLD_NS);
 		await app.close();
 	});
 });
