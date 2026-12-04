@@ -69,13 +69,13 @@ export function startWrapper(win: Window, options: WrapperOptions = {}): void {
 	}
 
 	const draw = options.draw ?? drawElement;
-	// Until the configuration says where Portikus is, the wrapper hears and
-	// says nothing; if it cannot be read, picking stays off for this page.
+	// Until the configuration says where Portikus is, the wrapper answers
+	// nothing; if it cannot be read, picking stays off for this page.
 	let portikusOrigin: string | null = null;
-	void loadPortikusOrigin(options.fetch ?? win.fetch.bind(win)).then((origin) => {
-		portikusOrigin = origin;
-	});
-
+	let configured = false;
+	// The latest start that came before the configuration, kept so a Pick
+	// pressed early is not lost; it counts only if its origin is Portikus's.
+	let early: { origin: string; pickId: string } | null = null;
 	// The pick mode session the Portikus page asked for, if one is under way.
 	// A reply for any other is dropped, so a late capture cannot finish a later pick.
 	let activePick: string | null = null;
@@ -155,11 +155,28 @@ export function startWrapper(win: Window, options: WrapperOptions = {}): void {
 		});
 	};
 
+	const begin = (pickId: string) => {
+		if (pickId === activePick || !frame.contentDocument) return;
+		startPick(pickId);
+	};
+
+	void loadPortikusOrigin(options.fetch ?? win.fetch.bind(win)).then((origin) => {
+		portikusOrigin = origin;
+		configured = true;
+		if (origin && early?.origin === origin) begin(early.pickId);
+		early = null;
+	});
+
 	win.addEventListener("message", (event) => {
-		if (!portikusOrigin || event.origin !== portikusOrigin) return;
 		if (event.source !== win.parent) return;
 		const message = parseParentMessage(event.data);
 		if (!message) return;
+		if (!configured) {
+			if (message.type === "start")
+				early = { origin: event.origin, pickId: message.pickId };
+			return;
+		}
+		if (!portikusOrigin || event.origin !== portikusOrigin) return;
 		if (message.type === "stop") {
 			if (message.pickId !== activePick) return;
 			leave?.();
@@ -167,7 +184,6 @@ export function startWrapper(win: Window, options: WrapperOptions = {}): void {
 			activePick = null;
 			return;
 		}
-		if (message.pickId === activePick || !frame.contentDocument) return;
-		startPick(message.pickId);
+		begin(message.pickId);
 	});
 }

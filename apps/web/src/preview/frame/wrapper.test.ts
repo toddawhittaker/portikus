@@ -290,16 +290,68 @@ describe("the wrapper's configuration", () => {
 		expect(WRAPPER_CONFIG_PATH).toBe("/__portikus/frame/config.json");
 	});
 
-	it("is waited for: every message before it arrives is ignored", async () => {
+	/** A wrapper whose configuration has not answered yet, and the way to answer it. */
+	async function mountWaiting() {
 		let answer: (response: Response) => void = () => {};
 		const fetch = vi.fn(() => new Promise<Response>((done) => (answer = done)));
-		const { win, send } = await mount({ fetch });
+		const mounted = await mount({ fetch });
+		const settle = async (response: Response) => {
+			answer(response);
+			await new Promise((done) => setTimeout(done, 0));
+		};
+		const ok = (origin: string) =>
+			({ ok: true, json: async () => ({ portikusOrigin: origin }) }) as Response;
+		return { ...mounted, settle, ok };
+	}
+
+	it("keeps a start that came before it and begins the pick once it arrives", async () => {
+		const { win, send, settle, ok } = await mountWaiting();
 		send(start());
 		expect(win.document.querySelector(".pick-layer")).toBeNull();
-		answer({ ok: true, json: async () => ({ portikusOrigin: PORTIKUS }) } as Response);
-		await new Promise((done) => setTimeout(done, 0));
-		send(start());
+		await settle(ok(PORTIKUS));
 		expect(win.document.querySelector(".pick-layer")).not.toBeNull();
+	});
+
+	it("keeps only the latest start that came before it", async () => {
+		const { win, send, posted, settle, ok } = await mountWaiting();
+		send(start(A));
+		send(start(B));
+		await settle(ok(PORTIKUS));
+		const layer = win.document.querySelector(".pick-layer") as HTMLElement;
+		layer.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+		expect(posted).toEqual([expect.objectContaining({ type: "cancelled", pickId: B })]);
+	});
+
+	it("refuses an early start whose origin is not the configured one", async () => {
+		const { win, send, posted, settle, ok } = await mountWaiting();
+		send(start(), win.parent, "https://evil.example");
+		await settle(ok(PORTIKUS));
+		expect(win.document.querySelector(".pick-layer")).toBeNull();
+		expect(posted).toEqual([]);
+	});
+
+	it("keeps no early start from a window that is not its parent", async () => {
+		const { win, send, settle, ok } = await mountWaiting();
+		send(start(), win);
+		await settle(ok(PORTIKUS));
+		expect(win.document.querySelector(".pick-layer")).toBeNull();
+	});
+
+	it("drops an early start when it cannot be read", async () => {
+		const { win, send, posted, settle } = await mountWaiting();
+		send(start());
+		await settle({ ok: false } as Response);
+		expect(win.document.querySelector(".pick-layer")).toBeNull();
+		expect(posted).toEqual([]);
+	});
+
+	it("lets the Portikus page stop an early start like any other", async () => {
+		const { win, send, settle, ok } = await mountWaiting();
+		send(start());
+		await settle(ok(PORTIKUS));
+		expect(win.document.querySelector(".pick-layer")).not.toBeNull();
+		send(stop());
+		expect(win.document.querySelector(".pick-layer")).toBeNull();
 	});
 
 	it.each([

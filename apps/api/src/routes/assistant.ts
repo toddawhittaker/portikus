@@ -202,6 +202,8 @@ export function registerAssistantRoutes(app: FastifyInstance, deps: ServerDeps):
 				socket.close(CloseCode.NOT_FOUND, "conversation not found");
 				return;
 			}
+			// The client may have left during the lookup, and no close event comes after it.
+			if (socket.readyState !== socket.OPEN) return;
 			if (!sockets.take(user.id)) {
 				socket.close(CloseCode.TOO_MANY_SOCKETS, "too many connections");
 				return;
@@ -288,6 +290,10 @@ export function registerAssistantRoutes(app: FastifyInstance, deps: ServerDeps):
 			// A socket that sends nothing still stops with the caller's access.
 			let checking = false;
 			const recheck = setInterval(() => {
+				if (socket.readyState !== socket.OPEN) {
+					clearInterval(recheck);
+					return;
+				}
 				if (checking) return;
 				checking = true;
 				void callerNow()

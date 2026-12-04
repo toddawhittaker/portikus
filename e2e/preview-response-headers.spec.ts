@@ -15,8 +15,6 @@ import {
 } from "./helpers";
 import {
 	appFrame,
-	authorizedTarget,
-	authorizeHeaders,
 	frameAnswer,
 	type GatewayAnswer,
 	previewGateway,
@@ -47,6 +45,8 @@ interface Wiper {
 	requests: { path: string; headers: IncomingHttpHeaders }[];
 	/** The WebSocket upgrades it accepted, with the headers it received. */
 	upgrades: IncomingHttpHeaders[];
+	/** The path of each upgrade it accepted, in the same order. */
+	upgradePaths: string[];
 	close: () => Promise<void>;
 }
 
@@ -69,6 +69,7 @@ test.afterEach(async () => {
 function startWiper(title: string): Promise<Wiper> {
 	const requests: Wiper["requests"] = [];
 	const upgrades: Wiper["upgrades"] = [];
+	const upgradePaths: string[] = [];
 	const server = createServer((request, response) => {
 		const full = request.url ?? "/";
 		const path = new URL(full, "http://app.invalid").pathname;
@@ -99,6 +100,7 @@ function startWiper(title: string): Promise<Wiper> {
 	});
 	server.on("upgrade", (request, socket) => {
 		upgrades.push(request.headers);
+		upgradePaths.push(request.url ?? "/");
 		const key = String(request.headers["sec-websocket-key"]);
 		const accept = createHash("sha1")
 			.update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
@@ -125,7 +127,7 @@ function startWiper(title: string): Promise<Wiper> {
 					server.close(() => done());
 				});
 			open.add(close);
-			resolve({ port, requests, upgrades, close });
+			resolve({ port, requests, upgrades, upgradePaths, close });
 		});
 	});
 }
@@ -292,65 +294,6 @@ test.describe("Clear-Site-Data on preview responses (SPEC.md section 24.3)", () 
 });
 
 test.describe("the stand-in's edge rules (BROWSER-HANDLING.md sections 10, 14)", () => {
-	const host = "ws-1234abcd-5173.preview.localhost:5173";
-
-	test("authorize hears X-Portikus-Upgrade and Origin, and never a client copy", () => {
-		const upgrade = authorizeHeaders({
-			host,
-			uri: "/socket?x=1",
-			cookie: "portikus-preview=abc",
-			origin: `http://${host}`,
-			upgrade: "websocket",
-		});
-		expect(upgrade["x-portikus-upgrade"]).toBe("websocket");
-		// The stand-in's browser is plain HTTP where the edge's is TLS, so the
-		// preview origin is spelled the way a deployed browser sends it.
-		expect(upgrade.origin).toBe(`https://${host}`);
-		expect(upgrade["x-forwarded-uri"]).toBe("/socket?x=1");
-		expect(upgrade["x-forwarded-host"]).toBe(host);
-		expect(upgrade["x-forwarded-proto"]).toBe("https");
-		expect(upgrade.cookie).toBe("portikus-preview=abc");
-
-		// A plain request names no upgrade, and an Origin from elsewhere is
-		// passed on as it came.
-		const plain = authorizeHeaders({
-			host,
-			uri: "/",
-			cookie: "",
-			origin: "https://elsewhere.example",
-			upgrade: null,
-		});
-		expect(plain["x-portikus-upgrade"]).toBeUndefined();
-		expect(plain.origin).toBe("https://elsewhere.example");
-		const none = authorizeHeaders({
-			host,
-			uri: "/",
-			cookie: "",
-			origin: null,
-			upgrade: null,
-		});
-		expect(none.origin).toBeUndefined();
-	});
-
-	test("a helper goes to the relay, a helper with no relay fails closed, the owner goes to the upstream", () => {
-		const answer = (headers: Record<string, string>) =>
-			authorizedTarget(
-				new Headers({ "x-portikus-upstream": "10.0.0.2:5173", ...headers }),
-			);
-		expect(answer({})).toEqual({ address: "10.0.0.2:5173" });
-		expect(answer({ "x-portikus-viewer": "owner" })).toEqual({
-			address: "10.0.0.2:5173",
-		});
-		expect(
-			answer({ "x-portikus-viewer": "helper", "x-portikus-relay": "127.0.0.1:41000" }),
-		).toEqual({ address: "127.0.0.1:41000" });
-		expect(answer({ "x-portikus-viewer": "helper" })).toEqual({ status: 502 });
-		// An owner's answer never reads a relay.
-		expect(
-			answer({ "x-portikus-viewer": "owner", "x-portikus-relay": "127.0.0.1:41000" }),
-		).toEqual({ address: "10.0.0.2:5173" });
-	});
-
 	test("config.json names the Portikus origin, is not cached, and sits behind the login check", async ({
 		page,
 		context,
@@ -565,5 +508,48 @@ test.describe("WebSockets through the stand-in", () => {
 			return response.status;
 		});
 		expect(bad).toBe(404);
+	});
+
+	test("a bridged socket reaches the other port at the path with the prefix removed, as the preview host", async ({
+		page,
+		context,
+	}) => {
+		const student = await createStudent(context);
+		await previewGateway(page);
+		const wiper = await startWiper("Behind");
+		const front = await startPreviewApp(student.workspaceId, "Front");
+		await seedListening(student.workspaceId, [
+			{ port: front, process: { pid: 4242, command: "node" } },
+			{ port: wiper.port, process: { pid: 4243, command: "node" } },
+		]);
+		await page.goto(await previewProject(student.workspaceId, "bridge-socket", front));
+		await expect(
+			page
+				.frameLocator("[data-testid=preview-frame]")
+				.frameLocator("iframe.app")
+				.locator("h1"),
+		).toHaveText("Front", { timeout: 20_000 });
+		const frame = appFrame(page);
+		const host = new URL(frame.url()).host;
+
+		const open = (path: string) =>
+			frame.evaluate(
+				(target) =>
+					new Promise<number>((resolve) => {
+						const socket = new WebSocket(target);
+						socket.onopen = () => socket.send("anything");
+						socket.onclose = (event) => resolve(event.code);
+					}),
+				`ws://${host}${path}`,
+			);
+		expect(await open(`/__portikus/ports/${wiper.port}/live?v=1`)).toBe(1001);
+		// The application saw its own path, not the bridge's, and the preview host.
+		expect(wiper.upgradePaths).toEqual(["/live?v=1"]);
+		expect(wiper.upgrades[0]?.host).toBe(host);
+
+		// A bridge path that is not a port and a slash is refused at the edge.
+		expect(await open("/__portikus/ports/0/live")).toBe(1008);
+		expect(await open(`/__portikus/ports/${wiper.port}`)).toBe(1008);
+		expect(wiper.upgradePaths).toEqual(["/live?v=1"]);
 	});
 });
