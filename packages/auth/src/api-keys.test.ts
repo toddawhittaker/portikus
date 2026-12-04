@@ -153,6 +153,30 @@ dbDescribe("API key state", () => {
 			}
 		});
 
+		test("a destructive key expires within 30 days, even for a Dex local account (SPEC.md section 20.4)", async () => {
+			const local = await dexLocal("administrator");
+			for (const periodDays of [90, null] as const) {
+				expect(
+					await createApiKey(t.db, local, {
+						...input,
+						scope: "destructive",
+						periodDays,
+					}),
+				).toEqual({ ok: false, reason: "period_not_allowed" });
+			}
+			for (const periodDays of [7, 30] as const) {
+				expect(
+					(
+						await createApiKey(t.db, local, {
+							...input,
+							scope: "destructive",
+							periodDays,
+						})
+					).ok,
+				).toBe(true);
+			}
+		});
+
 		test("a student, a disabled account and an unknown id are refused", async () => {
 			const student = await insertTestUser(t.db);
 			expect(await createApiKey(t.db, student, input)).toEqual({

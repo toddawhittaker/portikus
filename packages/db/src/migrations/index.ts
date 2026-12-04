@@ -68,6 +68,7 @@ import { down as down0065, up as up0065 } from "./0065_model_output_price.js";
 import { down as down0066, up as up0066 } from "./0066_alert_triage.js";
 import { down as down0067, up as up0067 } from "./0067_weekly_digest.js";
 import { down as down0068, up as up0068 } from "./0068_session_lifecycle.js";
+import { down as down0069, up as up0069 } from "./0069_destructive_key_expiry.js";
 import { down as down0070, up as up0070 } from "./0070_upstream_issuer.js";
 
 /**
@@ -141,5 +142,6 @@ export const migrations: Record<string, Migration> = {
 	"0066_alert_triage": { up: up0066, down: down0066 },
 	"0067_weekly_digest": { up: up0067, down: down0067 },
 	"0068_session_lifecycle": { up: up0068, down: down0068 },
+	"0069_destructive_key_expiry": { up: up0069, down: down0069 },
 	"0070_upstream_issuer": { up: up0070, down: down0070 },
 };

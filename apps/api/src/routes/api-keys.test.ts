@@ -279,6 +279,32 @@ dbDescribe("a Dex local-password account proves its second factor", () => {
 		expect(verified.at(-1)?.metadata).toMatchObject({ flow: "api_key" });
 	});
 
+	test("a destructive key cannot be made with no expiry, or longer than 30 days (SPEC.md section 20.4)", async () => {
+		const { jar } = await localAdmin();
+		for (const periodDays of [null, 90]) {
+			const refused = await post(jar, "/me/api-keys", {
+				name: "Robot",
+				scope: "destructive",
+				periodDays,
+			});
+			expect(refused.statusCode, String(periodDays)).toBe(400);
+			expect(refused.json().code).toBe("VALIDATION_FAILED");
+		}
+		expect(await testDb.db.selectFrom("api_keys").selectAll().execute()).toEqual([]);
+		const made = await post(jar, "/me/api-keys", {
+			name: "Robot",
+			scope: "destructive",
+			periodDays: 7,
+		});
+		expect(made.statusCode, made.body).toBe(201);
+		const never = await post(jar, "/me/api-keys", {
+			name: "Reader",
+			scope: "read",
+			periodDays: null,
+		});
+		expect(never.statusCode, never.body).toBe(201);
+	});
+
 	test("a proof from the last 30 minutes makes, renews and rotates a key with no code", async () => {
 		const { jar, id } = await localAdmin();
 		// Enrolling just now proved the factor in this session.
@@ -383,7 +409,7 @@ dbDescribe("renewal and revocation by the owner", () => {
 		const carol = await signIn("carol");
 		const key = await makeKey(ivy.id);
 		const expired = await post(carol.jar, `/admin/api-keys/${key.id}/expire`);
-		expect(expired.json()).toEqual({ affected: 1 });
+		expect(expired.json()).toEqual({ affected: 1, undone: [], notUndone: [] });
 		expect(await auditRows("api_key.expired")).toHaveLength(1);
 		expect(await keyStatus(key.secret)).toBe(401);
 		expect(await notices(ivy.id)).toEqual([
@@ -416,6 +442,8 @@ dbDescribe("renewal and revocation by the owner", () => {
 		const key = await makeKey(ivy.id);
 		expect((await post(ivy.jar, `/me/api-keys/${key.id}/revoke`)).json()).toEqual({
 			affected: 1,
+			undone: [],
+			notUndone: [],
 		});
 		expect(await keyStatus(key.secret)).toBe(401);
 		for (const verb of ["renew", "rotate"]) {
@@ -466,7 +494,7 @@ dbDescribe("administrators", () => {
 		expect((await get(ivy.jar, "/admin/api-keys")).statusCode).toBe(403);
 
 		const res = await post(carol.jar, `/admin/users/${ivy.id}/api-keys/revoke`);
-		expect(res.json()).toEqual({ affected: 2 });
+		expect(res.json()).toEqual({ affected: 2, undone: [], notUndone: [] });
 		expect(await keyStatus(two.secret)).toBe(401);
 		// One row per key, one notice for the owner.
 		expect(await auditRows("api_key.revoked")).toHaveLength(2);
@@ -485,6 +513,8 @@ dbDescribe("administrators", () => {
 		const b = await makeKey(carol.id);
 		expect((await post(carol.jar, "/admin/api-keys/expire-all")).json()).toEqual({
 			affected: 2,
+			undone: [],
+			notUndone: [],
 		});
 		expect(await keyStatus(a.secret)).toBe(401);
 		expect(await keyStatus(b.secret)).toBe(401);
@@ -492,6 +522,8 @@ dbDescribe("administrators", () => {
 		expect(await notices(carol.id)).toEqual([]);
 		expect((await post(carol.jar, "/admin/api-keys/revoke-all")).json()).toEqual({
 			affected: 2,
+			undone: [],
+			notUndone: [],
 		});
 		expect((await post(ivy.jar, `/me/api-keys/${a.id}/renew`)).statusCode).toBe(409);
 	});

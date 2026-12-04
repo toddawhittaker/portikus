@@ -403,6 +403,51 @@ describe.skipIf(skip)("alert explanations", () => {
 		expect(rest.webhookUrl).toBe(all.webhookUrl);
 	});
 
+	// SPEC.md sections 20.3 and 20.4: a staff change made with a key is a kept
+	// site alert, and no administrator setting holds it back or keeps it in.
+	describe("a kept site alert", () => {
+		const keyAlert = (body: string) =>
+			notifyAdministrators(
+				tdb.db,
+				{ tone: "danger", title: "A staff change was made with an API key", body },
+				{ kept: true },
+			);
+
+		test("goes to every channel at once, with no wait, while explanations are switched on", async () => {
+			await switches(true, true);
+			const f = forwarder(all);
+			await keyAlert("granted administrator");
+			await f.tick();
+			expect(f.waited()).toBe(0);
+			expect(f.sent).toHaveLength(1);
+			const [[alert, to]] = f.sent as [[Alert, AlertChannels]];
+			expect(alert).toMatchObject({ tone: "danger", text: "granted administrator" });
+			expect(alert.explanation).toBeUndefined();
+			expect(to).toEqual(all);
+		});
+
+		test("flood control never holds it back", async () => {
+			const f = forwarder(all);
+			for (let i = 0; i < ALERTS_PER_HOUR; i++) {
+				await notifyAdministrators(tdb.db, {
+					tone: "warning",
+					title: `Flood ${i}`,
+					body: "b",
+				});
+			}
+			await f.tick();
+			expect(f.sent).toHaveLength(ALERTS_PER_HOUR);
+			await keyAlert("first");
+			await f.tick();
+			await keyAlert("second");
+			await f.tick();
+			expect(f.sent.slice(ALERTS_PER_HOUR).map(([a]) => a.text)).toEqual([
+				"first",
+				"second",
+			]);
+		});
+	});
+
 	test("waits for an explanation written after the alert", async () => {
 		await switches(true, true);
 		const f = forwarder(all, async (waited) => {

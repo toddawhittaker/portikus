@@ -1116,6 +1116,12 @@ you correct or remove `portikus_alert_webhook_url` in
 `/etc/portikus/secrets.yaml` and run `sudo portikus setup`. The upgrade
 also turns the root shell on; see "Alerts" and "The root shell" above.
 
+A destructive-scope API key now expires within 30 days. An upgrade gives
+each existing destructive key that never expired, or had a 90-day period,
+an expiry 30 days after the upgrade and a 30-day period from then on. Its
+owner renews it while signed in, as for any key. Read and write keys keep
+their periods.
+
 An upgrade installs the new Portikus release, restarts its services, and
 starts setup again in the background, so any change a release makes to the
 server is applied too. Follow it with `sudo portikus setup --follow`.

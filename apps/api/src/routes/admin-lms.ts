@@ -5,6 +5,7 @@ import {
 	SITE_JOB_STALE_MS,
 } from "@portikus/contracts";
 import type { FastifyInstance } from "fastify";
+import { alertKeyStaffChange } from "../api-keys/staff-changes.js";
 import type { ServerDeps } from "../deps.js";
 import { parseFieldsOr400, sendError } from "../http.js";
 import { currentJob } from "../job-files.js";
@@ -77,6 +78,11 @@ export function registerAdminLmsRoutes(
 			platforms: body.platforms,
 		});
 		if (!job) return reply;
+		const names = body.platforms.map((p) => p.name).join(", ");
+		await alertKeyStaffChange(db, request, {
+			action: "changed the LMS platforms the site trusts to",
+			target: names === "" ? "none" : names,
+		});
 		return reply.status(202).send(job);
 	});
 }

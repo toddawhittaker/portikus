@@ -181,10 +181,15 @@ export async function recordNotification(
 	return row;
 }
 
-/** One notification for every enabled administrator (ADR 0033). */
+/**
+ * One site alert for every enabled administrator (ADR 0033). A kept one is
+ * also forwarded at once, past flood control and the wait for an
+ * explanation (SPEC.md section 20.3).
+ */
 export async function notifyAdministrators(
 	db: Kysely<Database>,
 	notice: Notice,
+	flags: Pick<NoticeFlags, "kept"> = {},
 ): Promise<void> {
 	const admins = await db
 		.selectFrom("users")
@@ -193,5 +198,5 @@ export async function notifyAdministrators(
 		.where("disabled_at", "is", null)
 		.execute();
 	for (const admin of admins)
-		await recordNotification(db, admin.id, notice, { siteAlert: true });
+		await recordNotification(db, admin.id, notice, { ...flags, siteAlert: true });
 }
