@@ -473,7 +473,14 @@ dbDescribe("repeated reset requests (SPEC.md section 5.3)", () => {
 		await Promise.all(
 			[1, 2].map((i) => requestReset("alice@example.edu", `198.51.100.${i}`)),
 		);
-		await vi.waitFor(() => expect(listCalls).toBe(3));
+		// Both answer at once, as reuses of the link being sent, while its send is still held.
+		await settled(2);
+		expect(listCalls).toBe(3);
+		const early = await auditRows("user.password_reset_requested");
+		expect(early.map((r) => r.metadata)).toEqual([
+			expect.objectContaining({ reused: true, stillSending: true }),
+			expect.objectContaining({ reused: true, stillSending: true }),
+		]);
 		finish(true);
 		await settled(3);
 		expect(mails()).toHaveLength(1);
@@ -608,7 +615,7 @@ dbDescribe("repeated reset requests (SPEC.md section 5.3)", () => {
 		expect(sent[0]?.text).toContain("/reset-password#");
 	});
 
-	test("a send that fails after a second request ran still leaves the person a link", async () => {
+	test("a request during a send that then fails sends nothing; asking again sends a link", async () => {
 		const id = await account("alice@example.edu");
 		let entered = () => {};
 		const atSend = new Promise<void>((resolve) => {
@@ -625,14 +632,18 @@ dbDescribe("repeated reset requests (SPEC.md section 5.3)", () => {
 		// The first link is issued and its send is under way.
 		await atSend;
 		await requestReset("alice@example.edu", "198.51.100.1");
-		// The second request has read Dex, so it decides on the link being sent.
-		await vi.waitFor(() => expect(listCalls).toBe(2));
+		// The second request answers at once as a reuse of the link being sent, without waiting.
+		await settled(1);
 		finish(false);
 		await settled(2);
-		// The second request did not rely on a link nobody received.
 		const audits = await auditRows("user.password_reset_requested");
-		expect(audits.map((r) => r.result).sort()).toEqual(["failed", "ok"]);
-		expect(audits.some((r) => (r.metadata as { reused?: boolean }).reused)).toBe(false);
+		expect(audits.map((r) => r.result)).toEqual(["ok", "failed"]);
+		expect(audits[0]?.metadata).toMatchObject({ reused: true, stillSending: true });
+		expect(mails()).toHaveLength(0);
+		expect(await liveResetLinks(id)).toEqual([]);
+		// The accepted cost: the person asks again, and this time a link goes out.
+		await requestReset("alice@example.edu", "198.51.100.2");
+		await settled(3);
 		const sent = mails();
 		expect(sent).toHaveLength(1);
 		expect(await liveResetLinks(id)).toHaveLength(1);

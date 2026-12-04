@@ -71,6 +71,7 @@ import { down as down0068, up as up0068 } from "./0068_session_lifecycle.js";
 import { down as down0069, up as up0069 } from "./0069_destructive_key_expiry.js";
 import { down as down0070, up as up0070 } from "./0070_upstream_issuer.js";
 import { down as down0071, up as up0071 } from "./0071_audit_request_id.js";
+import { down as down0072, up as up0072 } from "./0072_account_email_sent_at.js";
 
 /**
  * Static migration map. Avoids a filesystem provider so the migrator works
@@ -146,4 +147,5 @@ export const migrations: Record<string, Migration> = {
 	"0069_destructive_key_expiry": { up: up0069, down: down0069 },
 	"0070_upstream_issuer": { up: up0070, down: down0070 },
 	"0071_audit_request_id": { up: up0071, down: down0071 },
+	"0072_account_email_sent_at": { up: up0072, down: down0072 },
 };

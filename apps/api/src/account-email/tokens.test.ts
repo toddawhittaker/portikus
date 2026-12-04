@@ -243,13 +243,14 @@ dbDescribe("account email tokens", () => {
 			id: issued.id,
 			sent: true,
 		});
-		// A sent link lasts its full lifetime.
+		// A sent link records when, and lasts its full lifetime.
 		const row = await t.db
 			.selectFrom("account_email_tokens")
-			.select("expires_at")
+			.select(["expires_at", "sent_at"])
 			.where("id", "=", issued.id)
 			.executeTakeFirstOrThrow();
 		expect(row.expires_at).toEqual(issued.expiresAt);
+		expect(row.sent_at).not.toBeNull();
 	});
 
 	test("an unsent link ends with the send window; a link issued without the flag counts as sent", async () => {

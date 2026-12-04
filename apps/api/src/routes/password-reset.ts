@@ -25,7 +25,6 @@ import {
 	markAccountEmailTokenSent,
 	releaseAccountEmailToken,
 	revokeAccountEmailToken,
-	SEND_WINDOW_MS,
 	supersedeAccountEmailTokens,
 	unendedAccountEmailToken,
 } from "../account-email/tokens.js";
@@ -41,8 +40,6 @@ import { createStoredCounter } from "../stored-counter.js";
 
 const HOUR_MS = 60 * 60_000;
 const TEN_MINUTES_MS = 10 * 60_000;
-/** How often a request waiting on another's send looks again. */
-const SENDING_POLL_MS = 100;
 
 /** The audit action of a completed emailed reset; passwordStamp ends known-device cookies on it. */
 const RESET_DONE_ACTION = "user.password_reset_by_email";
@@ -149,8 +146,6 @@ export function registerPasswordResetRoutes(
 	type Issue =
 		| { kind: "none" }
 		| { kind: "audit"; target: string; result: "ok" | "denied"; metadata: object }
-		/** Another request's link is still being sent; look again once that send ends. */
-		| { kind: "sending"; target: string }
 		| { kind: "send"; target: string; email: string; issued: IssuedAccountEmailToken };
 
 	/** Decide under the account's lock whether to send a new link, and issue it. */
@@ -167,18 +162,22 @@ export function registerPasswordResetRoutes(
 					metadata: { reason: "install_administrator" },
 				};
 			}
-			// A live link already went to this address: no new mail, and nothing counted.
+			// A live link already went, or is going, to this address: no new mail,
+			// and nothing counted. If a send still under way then fails, the
+			// person asks again, as the form tells them to.
 			const existing = await unendedAccountEmailToken(trx, found.id, "reset");
-			if (existing?.sent) {
+			if (existing) {
 				return {
 					kind: "audit",
 					target: found.id,
 					result: "ok",
-					metadata: { tokenId: existing.id, reused: true },
+					metadata: {
+						tokenId: existing.id,
+						reused: true,
+						...(existing.sent ? {} : { stillSending: true }),
+					},
 				};
 			}
-			// A link whose mail may yet fail is no reason to send nothing: wait to see.
-			if (existing) return { kind: "sending", target: found.id };
 			const account = await perAccount.attempt(key);
 			if (!account.allowed) return { kind: "none" };
 			// Counted only for a real account, so made-up logins cannot use up the site's mail.
@@ -206,20 +205,8 @@ export function registerPasswordResetRoutes(
 		if (!(await accountEmailEnabled(db))) return;
 		const key = loginKey(login);
 		if (key === null) return;
-		let decided = await issueReset(dex, key);
-		// Only a sent link is reused, so wait for another request's send to end, then decide again.
-		const giveUp = Date.now() + SEND_WINDOW_MS;
-		while (decided.kind === "sending" && Date.now() < giveUp) {
-			while (
-				Date.now() < giveUp &&
-				(await unendedAccountEmailToken(db, decided.target, "reset"))?.sent === false
-			) {
-				await new Promise((resolve) => setTimeout(resolve, SENDING_POLL_MS));
-			}
-			decided = await issueReset(dex, key);
-		}
-		// Still sending after the whole window cannot be: that link has run out.
-		if (decided.kind === "none" || decided.kind === "sending") return;
+		const decided = await issueReset(dex, key);
+		if (decided.kind === "none") return;
 		if (decided.kind === "audit") {
 			await recordAudit(db, {
 				actor: "unknown",

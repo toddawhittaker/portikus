@@ -77,6 +77,23 @@ async function grantStands(
 	return user?.granted_role === role && !(await roleChangedSince(db, userId, rowId));
 }
 
+/** How many times `userId` was disabled after row `afterId`. */
+async function disablesSince(
+	db: Kysely<Database>,
+	userId: string,
+	afterId: number,
+): Promise<number> {
+	const row = await db
+		.selectFrom("audit_events")
+		.select((eb) => eb.fn.countAll<string>().as("n"))
+		.where("action", "=", "user.disabled")
+		.where("result", "=", "ok")
+		.where("target", "=", userId)
+		.where("id", ">", afterId)
+		.executeTakeFirstOrThrow();
+	return Number(row.n);
+}
+
 async function account(db: Kysely<Database>, userId: string) {
 	return db
 		.selectFrom("users")
@@ -184,15 +201,7 @@ async function standingReenable(
 	if (!role || row.metadata?.staffReenable !== true) return null;
 	const user = await account(db, row.target);
 	if (!user || user.disabled_at !== null) return null;
-	const disabledSince = await db
-		.selectFrom("audit_events")
-		.select("id")
-		.where("action", "=", "user.disabled")
-		.where("result", "=", "ok")
-		.where("target", "=", row.target)
-		.where("id", ">", row.id)
-		.executeTakeFirst();
-	if (disabledSince) return null;
+	if ((await disablesSince(db, row.target, row.id)) > 0) return null;
 	return {
 		...base,
 		kind: "reenable",
@@ -212,6 +221,45 @@ const STANDING: Record<
 	[INVITED]: standingInvitation,
 	[ENABLED]: standingReenable,
 };
+
+/**
+ * Whether the change in audit row `id`, made by key `keyId`, is still in
+ * effect. Run inside the undo's transaction once the account is locked, so a
+ * browser change made since the list was read is not undone by mistake.
+ */
+async function stillStands(
+	trx: Kysely<Database>,
+	change: KeyStaffChange,
+): Promise<boolean> {
+	const row = await trx
+		.selectFrom("audit_events")
+		.select(["id", "api_key_id", "action", "target", "metadata", "at"])
+		.where("id", "=", change.id)
+		.where("api_key_id", "=", change.keyId)
+		.where("result", "=", "ok")
+		.executeTakeFirst();
+	return row !== undefined && (await stillInEffect(trx, row)) !== null;
+}
+
+/**
+ * Lock the account and every enabled administrator, in id order, as
+ * revokeAdministrator and disableUser do, so the re-check and the undo see
+ * the same state and the locks are taken in the same order everywhere.
+ */
+async function lockAccount(trx: Kysely<Database>, userId: string): Promise<void> {
+	await trx
+		.selectFrom("users")
+		.select("id")
+		.where((eb) =>
+			eb.or([
+				eb("id", "=", userId),
+				eb.and([eb("role", "=", "administrator"), eb("disabled_at", "is", null)]),
+			]),
+		)
+		.orderBy("id")
+		.forUpdate()
+		.execute();
+}
 
 /** The change a row records, if it is a staff change still in effect. */
 async function stillInEffect(
@@ -247,11 +295,13 @@ const NO_LONGER = "This change is no longer in effect.";
 async function removeGrant(
 	db: Kysely<Database>,
 	actorId: string,
-	userId: string,
-	role: StaffRole,
+	change: KeyStaffChange & { userId: string },
 	metadata: Record<string, unknown>,
 ): Promise<string | null> {
+	const { userId, role } = change;
 	return db.transaction().execute(async (trx) => {
+		await lockAccount(trx, userId);
+		if (!(await stillStands(trx, change))) return NO_LONGER;
 		const result: ({ ok: true } & RoleChange) | { ok: false; reason: string } =
 			role === "administrator"
 				? await revokeAdministrator(trx, { actorId, targetId: userId })
@@ -302,24 +352,40 @@ async function revokeInvitation(
 	});
 }
 
+/** Thrown inside a disable to roll it back: the re-enable no longer stands. */
+class NoLongerInEffect extends Error {}
+
 async function disableAgain(
 	db: Kysely<Database>,
 	actorId: string,
-	userId: string,
+	change: KeyStaffChange & { userId: string },
 	metadata: Record<string, unknown>,
 ): Promise<string | null> {
-	const result = await disableUser(db, {
-		actorId,
-		targetId: userId,
-		metadata,
-		// As on the disable route: a disabled person's keys never work again.
-		alsoInTransaction: async (trx) => {
-			await revokeKeys(trx, { userId }, actorId, {
-				reason: "user_disabled",
-				...metadata,
-			});
-		},
-	});
+	const { userId } = change;
+	let result: Awaited<ReturnType<typeof disableUser>>;
+	try {
+		result = await disableUser(db, {
+			actorId,
+			targetId: userId,
+			metadata,
+			alsoInTransaction: async (trx) => {
+				// The account is locked by now. A disable made since the list was
+				// read wrote its own row, so any beyond this one means the re-enable
+				// was already ended, and perhaps enabled again since.
+				if ((await disablesSince(trx, userId, change.id)) !== 1) {
+					throw new NoLongerInEffect();
+				}
+				// As on the disable route: a disabled person's keys never work again.
+				await revokeKeys(trx, { userId }, actorId, {
+					reason: "user_disabled",
+					...metadata,
+				});
+			},
+		});
+	} catch (err) {
+		if (err instanceof NoLongerInEffect) return NO_LONGER;
+		throw err;
+	}
 	return result.ok ? null : (DISABLE_REFUSALS[result.reason] ?? NO_LONGER);
 }
 
@@ -339,13 +405,13 @@ async function undoOne(
 		return INSTALL_ADMIN_REFUSAL;
 	}
 	if (change.kind === "reenable" && change.userId) {
-		return disableAgain(db, actorId, change.userId, tagged);
+		return disableAgain(db, actorId, { ...change, userId: change.userId }, tagged);
 	}
 	if (change.kind === "invitation" && change.userId === null && change.invitationId) {
 		return revokeInvitation(db, actorId, change.invitationId, tagged);
 	}
 	if (change.userId)
-		return removeGrant(db, actorId, change.userId, change.role, tagged);
+		return removeGrant(db, actorId, { ...change, userId: change.userId }, tagged);
 	return NO_LONGER;
 }
 
@@ -357,7 +423,8 @@ export interface UndoOutcome {
 /**
  * Undo the named changes among the ones the target's keys made that are
  * still in effect. Each undo commits on its own with its audit rows, so one
- * refusal leaves the others done; an id not on the list is reported, not
+ * refusal leaves the others done; an id not on the list, or a change undone
+ * or replaced in the browser since the list was read, is reported, not
  * undone.
  */
 export async function undoKeyStaffChanges(
