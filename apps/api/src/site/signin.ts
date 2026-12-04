@@ -71,7 +71,7 @@ export function providerConnector(provider: SiteView["provider"]): string {
  * issuers' people apart. Portikus's own address is not part of it, so a
  * hostname change keeps every account (SPEC.md sections 5.1, 24.13).
  */
-export function providerNamespace(view: SiteView): string {
+function providerNamespace(view: SiteView): string {
 	if (view.provider === "oidc") return `oidc:${view.oidcIssuer ?? ""}`;
 	if (view.provider === "entra") return `entra:${view.entraTenantId ?? ""}`;
 	return providerConnector(view.provider);
