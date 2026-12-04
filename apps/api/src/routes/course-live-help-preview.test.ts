@@ -1,7 +1,16 @@
+import { once } from "node:events";
+import {
+	type AddressInfo,
+	connect,
+	createServer,
+	type Server,
+	type Socket,
+} from "node:net";
+import { hashSessionToken } from "@portikus/auth";
 import { type CookieJar, csrfHeaders } from "@portikus/auth/testing";
 import { LiveHelpStatus } from "@portikus/contracts";
 import { dbDescribe, insertTestLtiMembership } from "@portikus/db/testing";
-import { beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test } from "vitest";
 import { clearPreviewLookups, createPreviewSession } from "../preview/store.js";
 import {
 	buildMatrixWorld,
@@ -350,5 +359,142 @@ dbDescribe("the gateway's live checks on the helper", () => {
 		expect([...(apiWorld.agent.forwards.get(key) ?? [])]).toEqual([3000]);
 		await studentStops();
 		await expect.poll(() => apiWorld.agent.forwards.get(key)?.size ?? 0).toBe(0);
+	});
+});
+
+// ── The helper relay (SPEC.md §14.4, §24.7; BROWSER-HANDLING.md §10) ──
+
+/** A port of A's workspace that echoes bytes back, listed as listening. */
+async function echoingPort(): Promise<number> {
+	const server = createServer((socket) => socket.pipe(socket));
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	servers.push(server);
+	const port = (server.address() as AddressInfo).port;
+	await seedListener([{ port }]);
+	return port;
+}
+
+const servers: Server[] = [];
+const clients: Socket[] = [];
+afterEach(async () => {
+	for (const one of clients.splice(0)) one.destroy();
+	for (const one of servers.splice(0)) await new Promise((done) => one.close(done));
+});
+
+/** Connect to the relay an authorize answer named, the way Caddy would. */
+async function throughRelay(relay: unknown): Promise<Socket> {
+	expect(relay).toMatch(/^127\.0\.0\.1:[1-9][0-9]*$/);
+	const [address, port] = String(relay).split(":");
+	const socket = connect(Number(port), address);
+	clients.push(socket);
+	await once(socket, "connect");
+	await echoes(socket);
+	return socket;
+}
+
+async function echoes(socket: Socket): Promise<void> {
+	const word = `ping-${Math.random()}`;
+	await new Promise<void>((resolve, reject) => {
+		let seen = "";
+		const onData = (chunk: Buffer) => {
+			seen += String(chunk);
+			if (seen !== word) return;
+			socket.off("data", onData).off("close", onClose);
+			resolve();
+		};
+		const onClose = () =>
+			reject(new Error(`the socket closed after ${JSON.stringify(seen)}`));
+		socket.on("data", onData).once("close", onClose);
+		socket.write(word);
+	});
+}
+
+function closesWithin(socket: Socket, ms: number): Promise<void> {
+	if (socket.closed) return Promise.resolve();
+	return new Promise((resolve, reject) => {
+		const timer = setTimeout(() => reject(new Error(`still open after ${ms} ms`)), ms);
+		socket.once("close", () => {
+			clearTimeout(timer);
+			resolve();
+		});
+	});
+}
+
+dbDescribe("the helper relay", () => {
+	test("the helper's answer says helper and names a loopback relay", async () => {
+		const sid = await startedId();
+		const token = await helperPreview(sid);
+		const res = await authorize(token);
+		expect(res.statusCode, res.body).toBe(200);
+		expect(res.headers["x-portikus-viewer"]).toBe("helper");
+		expect(res.headers["x-portikus-relay"]).toMatch(/^127\.0\.0\.1:[1-9][0-9]*$/);
+		// The upstream still drives Caddy's rewrites.
+		expect(res.headers["x-portikus-upstream"]).toBe(`127.0.0.1:${PORT}`);
+	});
+
+	test("ending live help closes the helper's streams within 2 seconds", async () => {
+		const port = await echoingPort();
+		const sid = await startedId();
+		const token = await helperPreview(sid);
+		const bridged = await authorize(
+			token,
+			host(),
+			false,
+			`/__portikus/ports/${port}/ws`,
+		);
+		expect(bridged.statusCode, bridged.body).toBe(200);
+		const stream = await throughRelay(bridged.headers["x-portikus-relay"]);
+		await studentStops();
+		await closesWithin(stream, 2000);
+		// The relay is gone for good, even while the lookup cache could still answer.
+		const again = await authorize(token, host(), false, `/__portikus/ports/${port}/ws`);
+		expect(again.statusCode).not.toBe(200);
+	});
+
+	test("revoking one helper session closes only its relays", async () => {
+		const port = await echoingPort();
+		const sid = await startedId();
+		const first = await helperPreview(sid);
+		const second = await helperPreview(sid);
+		const uri = `/__portikus/ports/${port}/ws`;
+		const a = await authorize(first, host(), false, uri);
+		const b = await authorize(second, host(), false, uri);
+		expect(a.headers["x-portikus-relay"]).not.toBe(b.headers["x-portikus-relay"]);
+		const revoked = await throughRelay(a.headers["x-portikus-relay"]);
+		const kept = await throughRelay(b.headers["x-portikus-relay"]);
+		// Straight in the database, with no event: the re-check alone finds it.
+		await apiWorld.db
+			.updateTable("preview_sessions")
+			.set({ revoked_at: new Date().toISOString() })
+			.where("token_hash", "=", hashSessionToken(first))
+			.execute();
+		await closesWithin(revoked, 2000);
+		await echoes(kept);
+	});
+
+	test("the student's own preview stays direct and open after live help ends", async () => {
+		const sid = await startedId();
+		await helperPreview(sid);
+		const created = await apiWorld.app.inject({
+			method: "POST",
+			url: `/workspaces/${world.a.workspaceId}/preview-grants`,
+			headers: csrfHeaders(world.a.jar, PUBLIC_URL),
+			payload: { port: PORT, presentation: "embedded" },
+		});
+		expect(created.statusCode, created.body).toBe(201);
+		const ticket = new URL(created.json().bootstrapUrl).searchParams.get("t") ?? "";
+		const done = await apiWorld.app.inject({
+			url: `/__portikus/bootstrap?t=${encodeURIComponent(ticket)}`,
+			headers: { "x-forwarded-host": host() },
+		});
+		const own =
+			(done.cookies as { name: string; value: string }[]).find(
+				(one) => one.name === COOKIE,
+			)?.value ?? "";
+		await studentStops();
+		const res = await authorize(own);
+		expect(res.statusCode, res.body).toBe(200);
+		expect(res.headers["x-portikus-viewer"]).toBe("owner");
+		expect(res.headers["x-portikus-relay"]).toBeUndefined();
 	});
 });

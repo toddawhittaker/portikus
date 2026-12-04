@@ -1,7 +1,9 @@
 import { sessionGate } from "@portikus/auth";
 import type { ApiConfig } from "@portikus/config";
 import { type ListeningService, parsePreviewHost } from "@portikus/contracts";
+import type { Database } from "@portikus/db";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { Kysely } from "kysely";
 import { z } from "zod";
 import { recordActivity } from "../activity.js";
 import { AgentCallError } from "../agent-client.js";
@@ -26,12 +28,13 @@ import {
 	stoppedWorkspacePage,
 	tooManyRequestsPage,
 } from "../preview/pages.js";
-import { portAllowed, requestHost } from "../preview/policy.js";
+import { portAllowed, previewOriginFor, requestHost } from "../preview/policy.js";
 import type { ListeningRegistry } from "../preview/registry.js";
 import {
 	consumeGrant,
 	type createPreviewLookupCache,
 	createPreviewSession,
+	loadPreviewLookupById,
 	loadPreviewSession,
 	type PreviewLookup,
 	type PreviewSessionRow,
@@ -160,7 +163,7 @@ export function registerPreviewEdgeRoutes(
 	// ── Preview host: Caddy proxies these two paths straight to the API ──
 
 	app.get("/__portikus/bootstrap", async (request, reply) => {
-		const host = requestHost(request.headers as Record<string, unknown>);
+		const host = requestHost(config, request.headers as Record<string, unknown>);
 		const query = TicketQuery.safeParse(request.query);
 		if (!host || !query.success) return page(reply, 403, refusedPage());
 		// A host that does not parse cannot match a grant either, but checking
@@ -315,7 +318,7 @@ export function registerPreviewEdgeRoutes(
 			return { refused: page(reply, 403, refusedPage()) };
 		}
 
-		const host = requestHost(request.headers as Record<string, unknown>);
+		const host = requestHost(config, request.headers as Record<string, unknown>);
 		if (!host) return { refused: page(reply, 403, refusedPage()) };
 		const parsed = parsePreviewHost(host, config.PREVIEW_SUFFIX);
 		if (!parsed) return { refused: page(reply, 403, refusedPage()) };
@@ -515,6 +518,18 @@ export function registerPreviewEdgeRoutes(
 		const { workspace, agentAddress, access, port, bridged } = found.ok;
 		const headers = request.headers as Record<string, unknown>;
 
+		// A preview WebSocket must come from its own preview's page, so a sibling
+		// preview cannot ride this host's cookie into it (SPEC.md §24.3,
+		// BROWSER-HANDLING.md §16.1). Same-origin HMR and bridged sockets pass.
+		const upgrade = headerValue(headers["x-portikus-upgrade"]);
+		if (
+			upgrade !== undefined &&
+			upgrade !== "" &&
+			headerValue(headers.origin) !== previewOriginFor(config, signedIn.ok.host)
+		) {
+			return denied(request, reply, session, "origin_mismatch");
+		}
+
 		const reached = await reachableService(request, reply, session, port, bridged);
 		if ("refused" in reached) return reached.refused;
 		const service = reached.ok;
@@ -532,11 +547,30 @@ export function registerPreviewEdgeRoutes(
 		const settled =
 			(await registry.serviceWithProtocol(session.workspace_id, port)) ?? service;
 
+		// A helper's traffic goes through a relay this process can close when
+		// the helper's access ends (SPEC.md §14.4, BROWSER-HANDLING.md §10).
+		if (access === "helper") {
+			let relay: string;
+			try {
+				relay = await bridge.relay({
+					sessionId: session.id,
+					workspaceId: workspace.id,
+					port,
+					upstream: { host: agentAddress, port },
+				});
+			} catch {
+				// Only a session whose relays were already closed lands here.
+				return page(reply, 401, signInPage());
+			}
+			reply.header("x-portikus-relay", relay);
+		}
+
 		// The upstream comes from the workspace row and a port the registry
 		// vouched for, never from anything the request carries (SPEC.md §24.7).
 		return (
 			reply
 				.header("x-portikus-upstream", `${agentAddress}:${port}`)
+				.header("x-portikus-viewer", access)
 				// Caddy speaks TLS to the upstream only when this says https (ADR 0041).
 				.header("x-portikus-upstream-scheme", upstreamScheme(settled.protocolHint))
 				.header("cache-control", "no-store")
@@ -559,6 +593,32 @@ type SignedInPreview = {
 	workspace: PreviewLookup["workspace"];
 	liveHelp: PreviewLookup["liveHelp"];
 };
+
+/** A header's single value; a repeated header counts as its first. */
+function headerValue(raw: unknown): string | undefined {
+	const value = Array.isArray(raw) ? raw[0] : raw;
+	return typeof value === "string" ? value : undefined;
+}
+
+/**
+ * Whether a helper preview session may still reach its workspace, read from
+ * the database uncached: the same checks `/preview/authorize` makes, so the
+ * bridge's once-a-second re-check closes a helper's relays within 2 seconds
+ * of any of them failing (SPEC.md §24.7).
+ */
+export function helperRelayCheck(
+	db: Kysely<Database>,
+	config: ApiConfig,
+): (previewSessionId: string) => Promise<boolean> {
+	return async (previewSessionId) => {
+		const lookup = await loadPreviewLookupById(db, config, previewSessionId);
+		const { session, user, workspace } = lookup;
+		if (!session || !user || user.id !== session.user_id) return false;
+		if (sessionGate(user)) return false;
+		if (workspace?.state !== "running") return false;
+		return previewAccess(lookup) === "helper";
+	};
+}
 
 /** A page or Preview-iframe navigation the user started. */
 function userNavigation(headers: Record<string, unknown>): boolean {

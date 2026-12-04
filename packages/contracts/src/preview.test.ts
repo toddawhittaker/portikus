@@ -34,6 +34,8 @@ describe("parsePreviewHost accepts", () => {
 		// Host names are case-insensitive on the wire.
 		["TW7-5173.PREVIEW.PORTIKUS.SCHOOL.EDU", "tw7", 5173],
 		["ws-0a1b2c3d-8080.preview.portikus.school.edu", "ws-0a1b2c3d", 8080],
+		// Punycode is matched as the literal ASCII text, never decoded.
+		["xn--tw7-5173.preview.portikus.school.edu", "xn--tw7", 5173],
 	])("%s", (host, label, port) => {
 		expect(parsePreviewHost(host, SUFFIX)).toEqual({ label, port });
 	});
@@ -83,8 +85,25 @@ describe("parsePreviewHost rejects", () => {
 			"xn--tw7.1-5173.preview.portikus.school.edu",
 		],
 		["a label longer than a DNS label", `${"a".repeat(60)}-5173.${SUFFIX}`],
+		// Lowercasing these would turn them into ASCII names that do parse.
+		["a Kelvin sign in the label", "\u212Aw7-5173.preview.portikus.school.edu"],
+		["a Kelvin sign in the suffix", "kw7-5173.preview.porti\u212Aus.school.edu"],
+		["a dotless capital I", "\u0130w7-5173.preview.portikus.school.edu"],
 	])("%s", (_name, host) => {
 		expect(parsePreviewHost(host, SUFFIX)).toBeNull();
+	});
+
+	test("a trailing dot, even when the suffix carries one too", () => {
+		expect(
+			parsePreviewHost("tw7-5173.preview.portikus.school.edu.", `${SUFFIX}.`),
+		).toBeNull();
+	});
+
+	test("a Unicode spelling of the punycode name", () => {
+		// No IDNA conversion: the Unicode form is not the xn-- label.
+		expect(
+			parsePreviewHost("tw\u00e9-5173.preview.portikus.school.edu", SUFFIX),
+		).toBeNull();
 	});
 
 	test("a host longer than a DNS name", () => {

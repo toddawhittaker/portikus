@@ -44,18 +44,26 @@ export function previewOriginFor(config: ApiConfig, host: string): string {
 
 /**
  * The host a request is for, from Caddy's X-Forwarded-Host or the Host
- * header, with any `:port` removed. Returns null when there is none, or when
- * the value is not a plain host name.
+ * header, or null (BROWSER-HANDLING.md §8). The whole authority must be ASCII
+ * before it is lowercased, a port may only be the public one, and a trailing
+ * dot is refused, so every authority accepted names one preview host.
  */
-export function requestHost(headers: Record<string, unknown>): string | null {
+export function requestHost(
+	config: ApiConfig,
+	headers: Record<string, unknown>,
+): string | null {
 	const raw = headers["x-forwarded-host"] ?? headers.host;
 	const value = Array.isArray(raw) ? raw[0] : raw;
-	if (typeof value !== "string" || value === "") return null;
-	// An IPv6 literal is never a preview host, and neither is a userinfo part.
-	if (value.includes("[") || value.includes("@")) return null;
-	const colon = value.indexOf(":");
-	const host = colon === -1 ? value : value.slice(0, colon);
-	return host === "" ? null : host.toLowerCase();
+	if (typeof value !== "string") return null;
+	// An IPv6 literal or a userinfo part fails here too.
+	const match = /^([A-Za-z0-9.-]+)(?::([0-9]+))?$/.exec(value);
+	if (!match) return null;
+	const [, host = "", port] = match;
+	if (host.endsWith(".")) return null;
+	if (port !== undefined && port !== String(previewPublicPort(config) ?? 443)) {
+		return null;
+	}
+	return host.toLowerCase();
 }
 
 /** The answer to a preview grant: where to open it and its bootstrap URL. */
