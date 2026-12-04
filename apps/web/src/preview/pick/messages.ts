@@ -135,8 +135,7 @@ export const PickedMessage = z.strictObject({
 export type PickedMessage = z.infer<typeof PickedMessage>;
 
 /** What the wrapper posts: the captured pick, tagged with the pick it answers. */
-export const PickedReply = PickedMessage.extend({ pickId });
-export type PickedReply = z.infer<typeof PickedReply>;
+const PickedReply = PickedMessage.extend({ pickId });
 
 const StartMessage = z.strictObject({ v: version, type: z.literal("start"), pickId });
 const StopMessage = z.strictObject({ v: version, type: z.literal("stop"), pickId });
