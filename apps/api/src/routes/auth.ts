@@ -223,6 +223,8 @@ export function registerAuthRoutes(
 			return fail(reply, 403, "FORBIDDEN", ISSUER_CHANGED_MESSAGE);
 		}
 		if (!signedIn.ok) return fail(reply, 403, "FORBIDDEN", DENIED_MESSAGE);
+		// Sign-in replaces any session this browser already had (SPEC.md section 5.3).
+		if (request.sessionToken) await endSession(request.sessionToken);
 		rememberConnector(reply, identity);
 		return reply.redirect("/", 302);
 	}
@@ -328,16 +330,18 @@ export function registerAuthRoutes(
 		return reply.redirect("/link", 302);
 	}
 
+	async function endSession(token: string): Promise<void> {
+		// A preview session lives with the main one, so ending it ends that
+		// too (BROWSER-HANDLING.md §9.2). The row would go with the cascade
+		// below anyway; revoking first makes the intent explicit and leaves
+		// no window where the preview still authorizes.
+		await revokeSessionPreviewSessions(db, token);
+		await deleteSession(db, token);
+	}
+
 	app.post("/auth/logout", async (request, reply) => {
 		const user = request.user;
-		if (request.sessionToken) {
-			// A preview session lives with the main one, so signing out ends it
-			// too (BROWSER-HANDLING.md §9.2). The row would go with the cascade
-			// below anyway; revoking first makes the intent explicit and leaves
-			// no window where the preview still authorizes.
-			await revokeSessionPreviewSessions(db, request.sessionToken);
-			await deleteSession(db, request.sessionToken);
-		}
+		if (request.sessionToken) await endSession(request.sessionToken);
 		if (user) {
 			await audit(request, "auth.logout", `user:${user.id}`, user.id, "ok");
 		}

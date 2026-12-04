@@ -1558,13 +1558,17 @@ dbTest("a changed statement bumps the version and audits versions only", async (
 			payload: { acceptableUseText },
 		});
 	// The administrator who saved a new text accepts it too (SPEC.md section 5.1).
-	const accept = (version: number) =>
-		world.app.inject({
+	const accept = async (version: number) => {
+		const res = await world.app.inject({
 			method: "POST",
 			url: "/me/acceptable-use",
 			headers: csrfHeaders(jar, PUBLIC_URL),
 			payload: { version },
 		});
+		// Passing the gate gives the session a new ID (SPEC.md section 5.3).
+		jar.capture(res);
+		return res;
+	};
 
 	const first = await save("Be kind to the servers.");
 	expect(first.statusCode).toBe(200);

@@ -130,13 +130,20 @@ async function localAccount(
 	return row.id;
 }
 
-function change(jar: CookieJar, body: object, headers: Record<string, string> = {}) {
-	return app.inject({
+async function change(
+	jar: CookieJar,
+	body: object,
+	headers: Record<string, string> = {},
+) {
+	const res = await app.inject({
 		method: "POST",
 		url: "/me/password",
 		headers: { ...csrfHeaders(jar, PUBLIC_URL), ...headers },
 		payload: body,
 	});
+	// Like a browser, keep the new cookie a gate or step-up sets (SPEC.md section 5.3).
+	jar.capture(res);
+	return res;
 }
 
 function storedHash(email: string): string {
@@ -243,12 +250,17 @@ dbDescribe("POST /me/password", () => {
 		expect(await bcrypt.compare(CURRENT, hash)).toBe(false);
 		expect(await flagOf(id)).toBe(false);
 
+		// This session lives on under a new ID; its preview follows it.
+		const renamed = hashSessionToken(
+			jar.cookieHeader().replace(/^.*portikus_session=([^;]+).*$/, "$1"),
+		);
+		expect(renamed).not.toBe(current);
 		const sessions = await testDb.db
 			.selectFrom("sessions")
 			.select("id")
 			.where("user_id", "=", id)
 			.execute();
-		expect(sessions).toEqual([{ id: current }]);
+		expect(sessions).toEqual([{ id: renamed }]);
 		expect(await revoked(otherPreview)).toBe(true);
 		expect(await revoked(ownPreview)).toBe(false);
 		const me = await app.inject({
@@ -660,6 +672,7 @@ dbDescribe("the must-change-password gate", () => {
 
 	test("lifts once the password is changed", async () => {
 		const { jar } = await flagged();
+		const before = jar.cookieHeader();
 		const res = await change(jar, { currentPassword: CURRENT, newPassword: NEW });
 		expect(res.statusCode).toBe(204);
 		const settings = await app.inject({
@@ -668,6 +681,14 @@ dbDescribe("the must-change-password gate", () => {
 			headers: { cookie: jar.cookieHeader() },
 		});
 		expect(settings.statusCode).toBe(200);
+		// Passing the gate gave the session a new ID; the old cookie is dead (SPEC.md section 5.3).
+		expect(jar.cookieHeader()).not.toBe(before);
+		const old = await app.inject({
+			method: "GET",
+			url: "/me/settings",
+			headers: { cookie: before },
+		});
+		expect(old.statusCode).toBe(401);
 	});
 });
 

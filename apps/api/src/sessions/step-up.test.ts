@@ -11,13 +11,16 @@ import { PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
 const world = useApiWorld();
 
-function post(jar: CookieJar, url: string, payload: object = {}) {
-	return world.app.inject({
+async function post(jar: CookieJar, url: string, payload: object = {}) {
+	const res = await world.app.inject({
 		method: "POST",
 		url,
 		headers: csrfHeaders(jar, PUBLIC_URL),
 		payload,
 	});
+	// Like a browser, keep the new cookie a gate or step-up sets (SPEC.md section 5.3).
+	jar.capture(res);
+	return res;
 }
 
 /** The Dex local-password administrator, enrolled with a software passkey. */

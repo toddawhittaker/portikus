@@ -41,12 +41,14 @@ import { recordAudit } from "@portikus/db";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import qrcode from "qrcode-generator";
 import type { ZodType } from "zod";
+import { toAuthOptions } from "../auth-options.js";
 import type { ServerDeps } from "../deps.js";
 import { parseOr400, sendError, UuidParam } from "../http.js";
 import type {
 	SecondFactorAllowance,
 	SecondFactorThrottle,
 } from "../second-factor-throttle.js";
+import { rotateSession, stableSessionKey } from "../sessions/rotate.js";
 import { requestMetadata } from "../sessions/start-session.js";
 
 const ISSUER_NAME = "Portikus";
@@ -89,6 +91,7 @@ export function registerMeSecondFactorRoutes(
 	throttle: SecondFactorThrottle,
 ): void {
 	const { db, config } = deps;
+	const auth = toAuthOptions(config);
 	const key = secondFactorKey(config.SECOND_FACTOR_KEY);
 	const host = new URL(config.PUBLIC_URL).hostname;
 	const rp = relyingParty(config.PUBLIC_URL);
@@ -97,6 +100,11 @@ export function registerMeSecondFactorRoutes(
 	/** The session id, the token's hash; every route here runs signed in. */
 	function sessionId(request: FastifyRequest): string {
 		return hashSessionToken(request.sessionToken as string);
+	}
+
+	/** In-memory state for this session, kept across a new session ID. */
+	function sessionKey(request: FastifyRequest): string {
+		return stableSessionKey(sessionId(request));
 	}
 
 	/**
@@ -196,6 +204,19 @@ export function registerMeSecondFactorRoutes(
 		return reply.header("cache-control", "no-store").send(body);
 	});
 
+	/** Answer a new factor's recovery codes. A first factor at sign-in passes the gate (SPEC.md section 5.3). */
+	async function enrolled(
+		request: FastifyRequest,
+		reply: FastifyReply,
+		recoveryCodes: string[],
+	) {
+		if (requireUser(request).secondFactor === "enrol") {
+			await rotateSession(db, auth, request, reply);
+		}
+		const body: TotpEnrolDone = { recoveryCodes };
+		return reply.header("cache-control", "no-store").send(body);
+	}
+
 	app.post("/me/second-factor/totp", async (request, reply) => {
 		const user = requireUser(request);
 		if (!(await mayManage(request, reply))) return reply;
@@ -230,8 +251,7 @@ export function registerMeSecondFactorRoutes(
 			actor: `user:${user.id}`,
 			metadata: requestMetadata(request),
 		});
-		const body: TotpEnrolDone = { recoveryCodes };
-		return reply.header("cache-control", "no-store").send(body);
+		return enrolled(request, reply, recoveryCodes);
 	});
 
 	async function auditFailure(
@@ -253,8 +273,10 @@ export function registerMeSecondFactorRoutes(
 		return allowance.kind === "bypass" ? { bypass: true } : {};
 	}
 
+	/** Record the pass and give the session a new ID (SPEC.md section 5.3). */
 	async function passed(
 		request: FastifyRequest,
+		reply: FastifyReply,
 		userId: string,
 		allowance: SecondFactorAllowance,
 		extra: Record<string, unknown>,
@@ -276,6 +298,7 @@ export function registerMeSecondFactorRoutes(
 				metadata,
 			});
 		});
+		await rotateSession(db, auth, request, reply);
 	}
 
 	function setUpFirst(reply: FastifyReply) {
@@ -289,7 +312,7 @@ export function registerMeSecondFactorRoutes(
 		const input = parseBody(SecondFactorVerify, request.body, reply);
 		if (!input) return reply;
 		const allowance = await throttle.allow(request, reply, user.id, {
-			sessionId: sessionId(request),
+			sessionId: sessionKey(request),
 			eligible: isRecoveryCodeShape(input.code),
 			// Offer a passkey only to someone who has one (SPEC.md section 25.8).
 			passkeys: async () => (await listPasskeys(db, user.id)).length > 0,
@@ -310,7 +333,7 @@ export function registerMeSecondFactorRoutes(
 				"That code is not right. Try the newest code from your app, or a recovery code.",
 			);
 		}
-		await passed(request, user.id, allowance, { method: result.method });
+		await passed(request, reply, user.id, allowance, { method: result.method });
 		return reply.status(204).send();
 	});
 
@@ -319,7 +342,7 @@ export function registerMeSecondFactorRoutes(
 		request: FastifyRequest,
 		purpose: "register" | "verify",
 	): string {
-		return `${sessionId(request)}:${purpose}`;
+		return `${sessionKey(request)}:${purpose}`;
 	}
 
 	function expired(reply: FastifyReply) {
@@ -381,8 +404,7 @@ export function registerMeSecondFactorRoutes(
 			actor: `user:${user.id}`,
 			metadata: requestMetadata(request),
 		});
-		const body: TotpEnrolDone = { recoveryCodes };
-		return reply.header("cache-control", "no-store").send(body);
+		return enrolled(request, reply, recoveryCodes);
 	});
 
 	app.post("/me/second-factor/webauthn/verify/start", async (request, reply) => {
@@ -413,7 +435,7 @@ export function registerMeSecondFactorRoutes(
 		const input = parseBody(PasskeyVerify, request.body, reply);
 		if (!input) return reply;
 		const allowance = await throttle.allow(request, reply, user.id, {
-			sessionId: sessionId(request),
+			sessionId: sessionKey(request),
 			eligible: true,
 			passkeys: async () => true,
 		});
@@ -445,7 +467,7 @@ export function registerMeSecondFactorRoutes(
 				"That passkey did not work. Try again, or use your authenticator app or a recovery code.",
 			);
 		}
-		await passed(request, user.id, allowance, {
+		await passed(request, reply, user.id, allowance, {
 			method: "webauthn",
 			kind: "webauthn",
 			factorId: result.factorId,

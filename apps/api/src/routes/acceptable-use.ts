@@ -7,8 +7,10 @@ import {
 import { recordAudit } from "@portikus/db";
 import type { FastifyInstance } from "fastify";
 import { sql } from "kysely";
+import { toAuthOptions } from "../auth-options.js";
 import type { ServerDeps } from "../deps.js";
 import { sendError } from "../http.js";
+import { rotateSession } from "../sessions/rotate.js";
 
 /** The settings row's version; with no row yet it is the column default, 1. */
 const CURRENT_VERSION = sql<number>`coalesce((select acceptable_use_version from settings where id = 1), 1)`;
@@ -22,6 +24,7 @@ export function registerAcceptableUseRoutes(
 	deps: ServerDeps,
 ): void {
 	const { db } = deps;
+	const auth = toAuthOptions(deps.config);
 
 	app.get("/me/acceptable-use", async (_request, reply) => {
 		const row = await db
@@ -79,6 +82,8 @@ export function registerAcceptableUseRoutes(
 				"The statement has changed. Read the new one before you accept.",
 			);
 		}
+		// Passing the gate gives the session a new ID (SPEC.md section 5.3).
+		if (user.mustAcceptUse) await rotateSession(db, auth, request, reply);
 		return reply.status(204).send();
 	});
 }
