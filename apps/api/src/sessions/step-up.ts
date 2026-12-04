@@ -9,16 +9,25 @@ import {
 	listPasskeys,
 	passkeyAuthenticationOptions,
 	relyingParty,
+	secondFactorApplies,
 	secondFactorKey,
 	useRecoveryCode,
 } from "@portikus/auth";
 import type { ApiConfig } from "@portikus/config";
-import type { ApiError, PasskeyCredential, PasskeyOptions } from "@portikus/contracts";
+import type {
+	ApiError,
+	PasskeyCredential,
+	PasskeyOptions,
+	StepUpNeed,
+	StepUpPurpose,
+	StepUpRequiredError,
+} from "@portikus/contracts";
 import { type Database, recordAudit } from "@portikus/db";
-import type { FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyReply, FastifyRequest, preHandlerAsyncHookHandler } from "fastify";
 import type { Kysely } from "kysely";
 import type { z } from "zod";
 import type { SecondFactorThrottle } from "../second-factor-throttle.js";
+import { stableSessionKey } from "./rotate.js";
 import { requestMetadata } from "./start-session.js";
 
 /**
@@ -30,7 +39,7 @@ import { requestMetadata } from "./start-session.js";
  */
 
 /** Which action the check guards; recorded on its audit rows. */
-export type StepUpFlow = "link" | "api_key";
+export type StepUpFlow = "link" | "api_key" | "step_up";
 
 interface StepUpProof {
 	code?: string | undefined;
@@ -71,6 +80,146 @@ export function sessionIdOf(request: FastifyRequest): string {
 	return hashSessionToken(request.sessionToken ?? "");
 }
 
+/**
+ * A step-up proof holds for 30 minutes from when it was made, never
+ * extended by activity (SPEC.md section 5.3, after NIST SP 800-63B).
+ */
+export const STEP_UP_WINDOW_MS = 30 * 60 * 1000;
+/** How long a single-use proof for an every-time action waits to be used. */
+const EVERY_TIME_PROOF_MS = 60 * 1000;
+
+export interface StepUpState {
+	/** This session must prove its factor before a listed action. */
+	owed: boolean;
+	/** When the open window closes; null when none is open. */
+	windowExpiresAt: Date | null;
+}
+
+/**
+ * Whether a session owes step-up proofs, and its window. Only a session the
+ * second-factor check covers, that has passed it, owes them: SSO and course
+ * launches rely on their provider, and a session still at the sign-in gate
+ * is held there. The gate's own proof opens the first window.
+ */
+export async function stepUpState(
+	db: Kysely<Database>,
+	sessionId: string,
+): Promise<StepUpState> {
+	const row = await db
+		.selectFrom("sessions")
+		.innerJoin("users", "users.id", "sessions.user_id")
+		.select([
+			"sessions.second_factor_at",
+			"sessions.method",
+			"users.oidc_issuer",
+			"users.oidc_subject",
+		])
+		.select((eb) =>
+			eb
+				.exists(
+					eb
+						.selectFrom("user_second_factors")
+						.select("user_second_factors.id")
+						.whereRef("user_second_factors.user_id", "=", "users.id"),
+				)
+				.as("has_factor"),
+		)
+		.where("sessions.id", "=", sessionId)
+		.executeTakeFirst();
+	if (
+		!row ||
+		row.second_factor_at === null ||
+		!row.has_factor ||
+		!secondFactorApplies(row)
+	) {
+		return { owed: false, windowExpiresAt: null };
+	}
+	const closes = new Date(row.second_factor_at).getTime() + STEP_UP_WINDOW_MS;
+	return { owed: true, windowExpiresAt: closes > Date.now() ? new Date(closes) : null };
+}
+
+/**
+ * Single-use proofs for the every-time actions, by session and purpose: one
+ * lapse time per proof, oldest first, so two proofs made before either is
+ * used unlock two uses rather than one.
+ */
+const everyTimeProofs = new Map<string, number[]>();
+
+function proofKey(sessionId: string, purpose: StepUpPurpose): string {
+	return `${stableSessionKey(sessionId)}:${purpose}`;
+}
+
+/** The proofs of `key` that have not lapsed. */
+function liveProofs(key: string, now: number): number[] {
+	return (everyTimeProofs.get(key) ?? []).filter((lapses) => lapses > now);
+}
+
+/** Unlock one more use of an every-time action for this session. */
+export function grantEveryTimeProof(sessionId: string, purpose: StepUpPurpose): void {
+	const now = Date.now();
+	for (const key of everyTimeProofs.keys()) {
+		if (liveProofs(key, now).length === 0) everyTimeProofs.delete(key);
+	}
+	const key = proofKey(sessionId, purpose);
+	everyTimeProofs.set(key, [...liveProofs(key, now), now + EVERY_TIME_PROOF_MS]);
+}
+
+/** Use up one of this session's proofs for the action; false when none is in time. */
+function takeEveryTimeProof(sessionId: string, purpose: StepUpPurpose): boolean {
+	const key = proofKey(sessionId, purpose);
+	const [oldest, ...rest] = liveProofs(key, Date.now());
+	if (rest.length > 0) everyTimeProofs.set(key, rest);
+	else everyTimeProofs.delete(key);
+	return oldest !== undefined;
+}
+
+/** Answer a refusal that the web turns into the step-up dialog. */
+function refuseStepUp(reply: FastifyReply, need: StepUpNeed) {
+	const body: StepUpRequiredError = {
+		code: "STEP_UP_REQUIRED",
+		message:
+			need.kind === "window"
+				? "Confirm it is you with your second factor to continue."
+				: "Confirm it is you with your second factor each time you do this.",
+		stepUp: need,
+	};
+	return reply.status(403).header("cache-control", "no-store").send(body);
+}
+
+/**
+ * Check a listed action's step-up proof (SPEC.md section 5.3). API keys
+ * proved the factor when they were made, so they pass. Returns whether
+ * the action may go on; on a refusal the reply is already sent.
+ */
+export async function requireStepUp(
+	db: Kysely<Database>,
+	request: FastifyRequest,
+	reply: FastifyReply,
+	need: StepUpNeed,
+): Promise<boolean> {
+	if (request.apiKey || !request.user || !request.sessionToken) return true;
+	const sessionId = sessionIdOf(request);
+	const state = await stepUpState(db, sessionId);
+	if (!state.owed) return true;
+	const proved =
+		need.kind === "window"
+			? state.windowExpiresAt !== null
+			: takeEveryTimeProof(sessionId, need.purpose);
+	if (proved) return true;
+	refuseStepUp(reply, need);
+	return false;
+}
+
+/** The route policy's step-up check as a preHandler. */
+export function stepUpPreHandler(
+	db: Kysely<Database>,
+	need: StepUpNeed,
+): preHandlerAsyncHookHandler {
+	return async function checkStepUp(request, reply) {
+		await requireStepUp(db, request, reply, need);
+	};
+}
+
 export function createStepUp(
 	deps: { db: Kysely<Database>; config: ApiConfig },
 	throttle: SecondFactorThrottle,
@@ -78,6 +227,8 @@ export function createStepUp(
 		flow: StepUpFlow;
 		/** Shown to an account that must set up a second factor before this action. */
 		enrolMessage: string;
+		/** A request with no code or passkey passes on this session's open step-up window. */
+		acceptsWindow?: boolean;
 	},
 ): StepUp {
 	const { db, config } = deps;
@@ -88,7 +239,7 @@ export function createStepUp(
 
 	/** One challenge per session, flow and account, so it answers only that action. */
 	function challengeKey(request: FastifyRequest, userId: string): string {
-		return `${sessionIdOf(request)}:${flow}:${userId}`;
+		return `${stableSessionKey(sessionIdOf(request))}:${flow}:${userId}`;
 	}
 
 	async function hasPasskey(userId: string): Promise<boolean> {
@@ -123,7 +274,7 @@ export function createStepUp(
 		code: string,
 	): Promise<"passed" | "refused"> {
 		const allowance = await throttle.allow(request, reply, userId, {
-			sessionId: sessionIdOf(request),
+			sessionId: stableSessionKey(sessionIdOf(request)),
 			eligible: isRecoveryCodeShape(code),
 			passkeys: () => hasPasskey(userId),
 		});
@@ -167,7 +318,7 @@ export function createStepUp(
 	): Promise<"passed" | "refused"> {
 		// As at the gate, a passkey may pass a refused count (ADR 0053).
 		const allowance = await throttle.allow(request, reply, userId, {
-			sessionId: sessionIdOf(request),
+			sessionId: stableSessionKey(sessionIdOf(request)),
 			eligible: true,
 			passkeys: async () => true,
 		});
@@ -231,6 +382,12 @@ export function createStepUp(
 			}
 			if (proof.credential !== undefined) {
 				return passPasskey(request, reply, userId, proof.credential);
+			}
+			if (proof.code === undefined && options.acceptsWindow) {
+				const state = await stepUpState(db, sessionIdOf(request));
+				if (state.owed && state.windowExpiresAt !== null) return "passed";
+				refuseStepUp(reply, { kind: "window" });
+				return "refused";
 			}
 			if (proof.code === undefined) {
 				fail(

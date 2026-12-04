@@ -71,74 +71,88 @@ export function openRootShellSocket(
 ): RootShellSocket {
 	let stopped = false;
 	let outputSeen = false;
-	const socket = new WebSocket(
-		wsUrl(`/admin/root-shell/ws?cols=${size.cols}&rows=${size.rows}`),
-	);
-	socket.binaryType = "arraybuffer";
+	let socket: WebSocket | null = null;
+	// Connect on the next task: a mount undone at once, as React's development
+	// double mount does, must not spend the shell's single-use proof (SPEC.md 5.3).
+	const connecting = setTimeout(() => {
+		if (!stopped) socket = connect();
+	});
 
-	socket.onopen = () => events.onOpen();
+	function connect(): WebSocket {
+		const socket = new WebSocket(
+			wsUrl(`/admin/root-shell/ws?cols=${size.cols}&rows=${size.rows}`),
+		);
+		socket.binaryType = "arraybuffer";
 
-	socket.onmessage = (event: MessageEvent) => {
-		const frame = decodeTerminalFrame(event.data);
-		if (frame.kind === "output") {
-			events.onOutput(frame.bytes);
-			if (!outputSeen) {
-				outputSeen = true;
-				events.onFirstOutput();
+		socket.onopen = () => events.onOpen();
+
+		socket.onmessage = (event: MessageEvent) => {
+			const frame = decodeTerminalFrame(event.data);
+			if (frame.kind === "output") {
+				events.onOutput(frame.bytes);
+				if (!outputSeen) {
+					outputSeen = true;
+					events.onFirstOutput();
+				}
+				return;
 			}
-			return;
-		}
-		if (frame.kind === "exit") {
-			stopped = true;
-			socket.close();
-			events.onExit();
-			return;
-		}
-		if (frame.kind === "error") events.onError(frame.code);
-	};
+			if (frame.kind === "exit") {
+				stopped = true;
+				socket.close();
+				events.onExit();
+				return;
+			}
+			if (frame.kind === "error") events.onError(frame.code);
+		};
 
-	socket.onclose = (event: CloseEvent) => {
-		if (stopped) return;
-		stopped = true;
-		if (event.code === CloseCode.SESSION_ENDED) {
-			// A demotion ends the shell with this code while the session lives
-			// on, so only a session the server no longer knows goes to sign-in.
+		socket.onclose = (event: CloseEvent) => {
+			if (stopped) return;
+			stopped = true;
+			if (event.code === CloseCode.SESSION_ENDED) {
+				// A demotion ends the shell with this code while the session lives
+				// on, so only a session the server no longer knows goes to sign-in.
+				void rootShellAccess().then((access) => {
+					if (access === "ended") sessionEnded();
+					else events.onLost(access === "forbidden" ? "forbidden" : "unchecked");
+				});
+				return;
+			}
+			if (event.code === CloseCode.TOO_MANY_SOCKETS) {
+				events.onLost("too_many");
+				return;
+			}
+			if (event.code === SERVER_STOPPING) {
+				events.onLost("server_stopped");
+				return;
+			}
+			if (outputSeen) {
+				// After the shell started, the API sends a server error only when it
+				// has lost its database for too long to keep checking the session.
+				events.onLost(
+					event.code === CloseCode.SERVER_ERROR ? "database_lost" : "closed",
+				);
+				return;
+			}
+			// The API closes a shell the host refused just as it closes one that
+			// ended, and refuses a lost session before the socket opens; with no
+			// output yet, the shell never started, and the session says why.
 			void rootShellAccess().then((access) => {
 				if (access === "ended") sessionEnded();
-				else events.onLost(access === "forbidden" ? "forbidden" : "unchecked");
+				else events.onLost(access === "forbidden" ? "forbidden" : "refused");
 			});
-			return;
-		}
-		if (event.code === CloseCode.TOO_MANY_SOCKETS) {
-			events.onLost("too_many");
-			return;
-		}
-		if (event.code === SERVER_STOPPING) {
-			events.onLost("server_stopped");
-			return;
-		}
-		if (outputSeen) {
-			// After the shell started, the API sends a server error only when it
-			// has lost its database for too long to keep checking the session.
-			events.onLost(event.code === CloseCode.SERVER_ERROR ? "database_lost" : "closed");
-			return;
-		}
-		// The API closes a shell the host refused just as it closes one that
-		// ended, and refuses a lost session before the socket opens; with no
-		// output yet, the shell never started, and the session says why.
-		void rootShellAccess().then((access) => {
-			if (access === "ended") sessionEnded();
-			else events.onLost(access === "forbidden" ? "forbidden" : "refused");
-		});
-	};
+		};
+
+		return socket;
+	}
 
 	return {
 		send(message) {
-			if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+			if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
 		},
 		stop() {
 			stopped = true;
-			socket.close();
+			clearTimeout(connecting);
+			socket?.close();
 		},
 	};
 }

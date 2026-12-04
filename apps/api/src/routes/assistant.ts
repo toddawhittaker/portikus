@@ -26,6 +26,7 @@ import {
 import { teachesCourse } from "../courses/membership.js";
 import type { ServerDeps } from "../deps.js";
 import { parseFieldsOr400, sendError, UuidParam } from "../http.js";
+import { whenReplaced } from "../sessions/rotate.js";
 import { createSocketSlots } from "../workspaces/socket-slots.js";
 
 /** Open assistant sockets per person, across every tab and conversation. */
@@ -207,7 +208,12 @@ export function registerAssistantRoutes(app: FastifyInstance, deps: ServerDeps):
 			const token: string = sessionToken;
 			const userAgent = request.headers["user-agent"];
 
-			/** The caller for this frame, or null when the session no longer may use the assistant. */
+			/**
+			 * The caller for this frame, or null when the session no longer may
+			 * use the assistant. The token is looked up as it is: a socket never
+			 * follows a new session ID, so an old token cannot act in a window
+			 * a later proof opened (SPEC.md section 5.3).
+			 */
 			async function callerNow(): Promise<TurnCaller | null> {
 				const now = await loadSession(db, token);
 				if (!now || now.id !== conversation?.user_id || !isStaff(now.role)) return null;
@@ -272,7 +278,12 @@ export function registerAssistantRoutes(app: FastifyInstance, deps: ServerDeps):
 					);
 				});
 			});
+			// The browser reconnects with the new cookie.
+			const forget = whenReplaced(token, () =>
+				socket.close(CloseCode.SESSION_REPLACED, "session ID changed"),
+			);
 			socket.on("close", () => {
+				forget();
 				hub.detach(id, socket);
 				sockets.release(user.id);
 			});

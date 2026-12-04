@@ -9,11 +9,16 @@ import { request as httpRequest } from "node:http";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
 	API_ORIGIN,
+	addAuthenticatorApp,
+	createLocalPasswordAdmin,
 	createSignedInUser,
 	createStudent,
 	deleteSessions,
+	gotoAdmin,
+	proveStepUp,
 	query,
 	routeApi,
+	stepUpDialog,
 	WEB_ORIGIN,
 } from "./helpers";
 
@@ -350,4 +355,44 @@ test("with root shells off the tab is hidden and its address says so", async ({
 	await expect(page.getByTestId("root-shell-off")).toContainText(
 		"Root shells are turned off on this server",
 	);
+});
+
+test("a local-password administrator proves the second factor before every shell", async ({
+	page,
+}) => {
+	test.setTimeout(90_000);
+	await createLocalPasswordAdmin(page.context(), {
+		prefix: "root-shell-step-up",
+		displayName: "Root Shell Step Up",
+		mustChange: false,
+	});
+	await gotoAdmin(page);
+	const app = await addAuthenticatorApp(page);
+	await page.goto("/admin/shell");
+	const dialog = stepUpDialog(page);
+
+	// Cancel opens nothing.
+	await page.getByRole("button", { name: "Open a root shell" }).click();
+	await expect(dialog).toContainText(
+		"For your security, confirm it's you before opening a root shell.",
+	);
+	await dialog.getByRole("button", { name: "Cancel" }).click();
+	await expect(dialog).toBeHidden();
+	await expect(page.getByRole("button", { name: "Open a root shell" })).toBeFocused();
+	await expect(page.getByRole("tab")).toHaveCount(0);
+
+	// The proof comes before the socket, and the shell then connects.
+	await page.getByRole("button", { name: "Open a root shell" }).click();
+	await proveStepUp(page, app);
+	await expect(page.getByRole("tab", { name: "Root shell 1" })).toBeVisible();
+	const [id] = await paneIds(page);
+	await expect(rowsOf(page, id ?? "")).toContainText(PROMPT, { timeout: 15_000 });
+
+	// Straight after a proof, another shell asks again.
+	await page.getByTestId("root-shell-new").click();
+	await expect(dialog).toBeVisible();
+	await proveStepUp(page, app);
+	await expect(page.getByRole("tab", { name: "Root shell 2" })).toBeVisible();
+	const ids = await paneIds(page);
+	await expect(rowsOf(page, ids[0] ?? "")).toContainText(PROMPT, { timeout: 15_000 });
 });

@@ -6,6 +6,7 @@
  * audit row.
  */
 import {
+	chmod,
 	mkdir,
 	mkdtemp,
 	readdir,
@@ -39,6 +40,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest"
 import { toAuthOptions } from "../auth-options.js";
 import type { PreflightNet } from "../certificate/preflight.js";
 import { buildServer } from "../server.js";
+import { failAuditFor } from "../testing/fail-audit.js";
 import { PUBLIC_URL, testConfig } from "../testing/test-support.js";
 import { uploadsToCheck } from "./admin-certificate.js";
 
@@ -320,6 +322,60 @@ dbDescribe("POST /admin/certificate/jobs", () => {
 			provider: null,
 		});
 	});
+
+	test("the audit row carries the request ID its journal lines carry", async () => {
+		const res = await send(carol, "POST", "/admin/certificate/jobs", { kind: "check" });
+		expect(res.statusCode).toBe(202);
+		const [row] = await audits("certificate.job_requested");
+		expect(row?.request_id).toEqual(expect.any(String));
+		const line = logLines
+			.map((l) => JSON.parse(l) as Record<string, unknown>)
+			.find((l) => l.msg === "request" && l.route === "/admin/certificate/jobs");
+		expect(line?.reqId).toBe(row?.request_id);
+		// Another request's rows carry another ID.
+		const [login] = await audits("auth.login");
+		expect(login?.request_id).toEqual(expect.any(String));
+		expect(login?.request_id).not.toBe(row?.request_id);
+	});
+
+	test("certificate_audit_failure_does_not_enqueue", async () => {
+		const restore = await failAuditFor(testDb.db, "certificate.job_requested");
+		try {
+			const res = await send(carol, "POST", "/admin/certificate/jobs", {
+				kind: "apply",
+				settings: { source: "internal" },
+			});
+			expect(res.statusCode).toBe(500);
+			expect(await readdir(jobsDir)).toEqual([]);
+		} finally {
+			await restore();
+		}
+		// The busy flag was released, so the next request goes through.
+		const again = await send(carol, "POST", "/admin/certificate/jobs", {
+			kind: "check",
+		});
+		expect(again.statusCode).toBe(202);
+	});
+
+	// Root writes through the mode, so the failure cannot be staged as root.
+	test.skipIf(process.getuid?.() === 0)(
+		"a request file that cannot be written is audited as failed under the same job",
+		async () => {
+			await chmod(jobsDir, 0o500);
+			try {
+				const res = await send(carol, "POST", "/admin/certificate/jobs", {
+					kind: "check",
+				});
+				expect(res.statusCode).toBe(500);
+			} finally {
+				await chmod(jobsDir, 0o700);
+			}
+			const rows = await audits("certificate.job_requested");
+			expect(rows.map((r) => r.result)).toEqual(["ok", "failed"]);
+			expect(rows[1]?.target).toBe(rows[0]?.target);
+			expect(await requestFiles()).toEqual([]);
+		},
+	);
 
 	test("sweeps a stale temp request file before writing, since it may hold secrets", async () => {
 		await mkdir(jobsDir, { recursive: true });

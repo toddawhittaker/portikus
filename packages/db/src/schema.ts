@@ -97,6 +97,12 @@ interface UsersTable {
 	 */
 	oidc_issuer: string;
 	oidc_subject: string;
+	/**
+	 * A Dex account's upstream identity namespace, the provider and its
+	 * issuer or tenant (since 0070_upstream_issuer); null until its next
+	 * sign-in, and always null on an `lti:` account.
+	 */
+	upstream_issuer: ColumnType<string | null, string | null | undefined, string | null>;
 	email: string | null;
 	display_name: string;
 	/** The effective role every check reads: the higher of the two below. */
@@ -148,6 +154,8 @@ interface SessionsTable {
 	course_user_id: ColumnType<string | null, string | null | undefined, never>;
 	/** When this session passed the second-factor check (SPEC.md section 24.13). */
 	second_factor_at: ColumnType<Date | null, string | null | undefined, string | null>;
+	/** The last request on this session, for the idle limit; written at most once a minute. */
+	last_seen_at: ColumnType<Date, string | undefined, string>;
 }
 
 /** A second factor of a Dex local-password account (SPEC.md section 24.13). */
@@ -431,6 +439,8 @@ interface AuditEventsTable {
 	>;
 	/** The key behind a `via` of `api_key`; no foreign key, so the row outlives the key. */
 	api_key_id: ColumnType<string | null, string | null | undefined, never>;
+	/** The request's log ID, joining the row to its journal lines; null outside a request. */
+	request_id: ColumnType<string | null, string | null | undefined, never>;
 }
 
 interface PreviewGrantsTable {
@@ -764,6 +774,12 @@ interface AccountEmailTokensTable {
 	created_by: string | null;
 	created_at: Generated<Date>;
 	expires_at: ColumnType<Date, Date | string, Date | string>;
+	/** When its mail went out; null while the send is under way. */
+	sent_at: ColumnType<
+		Date | null,
+		Date | string | null | undefined,
+		Date | string | null
+	>;
 	used_at: ColumnType<
 		Date | null,
 		Date | string | null | undefined,

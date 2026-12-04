@@ -27,6 +27,7 @@ import {
 import { RESET_NOTICE_TITLES } from "../admin/reset-notice.js";
 import { toAuthOptions } from "../auth-options.js";
 import { buildServer } from "../server.js";
+import { failAuditFor } from "../testing/fail-audit.js";
 import { stubDex } from "../testing/stub-dex.js";
 import { PUBLIC_URL, testConfig } from "../testing/test-support.js";
 
@@ -233,6 +234,26 @@ dbDescribe("Send reset link", () => {
 		);
 	});
 
+	test("a link whose audit row cannot be written does not work, and earlier links stay", async () => {
+		await switchOn();
+		const jar = await adminJar();
+		const { user } = await addDana(jar);
+		await send(jar, "POST", `/admin/dex-users/${user.id}/send-reset-link`);
+		const restore = await failAuditFor(testDb.db, "dex_user.reset_link_sent");
+		try {
+			const res = await send(
+				jar,
+				"POST",
+				`/admin/dex-users/${user.id}/send-reset-link`,
+			);
+			expect(res.statusCode).toBe(500);
+		} finally {
+			await restore();
+		}
+		const rows = await tokenRows(user.id);
+		expect(rows.map((r) => r.revoked_at === null)).toEqual([true, false]);
+	});
+
 	test("a second link revokes the first", async () => {
 		await switchOn();
 		const jar = await adminJar();
@@ -396,6 +417,47 @@ dbDescribe("Editing a Dex user", () => {
 		const rows = await audit("dex_user.updated");
 		expect(rows[0]?.metadata).toMatchObject({ fields: ["email"] });
 		expect(JSON.stringify(rows)).not.toContain("example.edu");
+	});
+
+	test("an email change whose audit row cannot be written leaves Dex and the sessions alone", async () => {
+		const jar = await adminJar();
+		const { user } = await addDana(jar);
+		const before = stub.passwords.get("dana@example.edu");
+		await createSession(testDb.db, user.id, 3600, {
+			method: "oidc",
+			courseUserId: null,
+		});
+		const restore = await failAuditFor(testDb.db, "dex_user.password_reset");
+		try {
+			const res = await send(jar, "PATCH", `/admin/dex-users/${user.id}`, {
+				email: "Dana.New@Example.edu",
+			});
+			expect(res.statusCode).toBe(500);
+		} finally {
+			await restore();
+		}
+		expect(stub.passwords.get("dana@example.edu")).toEqual(before);
+		expect(stub.passwords.has("dana.new@example.edu")).toBe(false);
+		const sessions = await testDb.db
+			.selectFrom("sessions")
+			.select("id")
+			.where("user_id", "=", user.id)
+			.execute();
+		expect(sessions).toHaveLength(1);
+	});
+
+	test("an email change is recorded as a password reset before Dex is touched", async () => {
+		const jar = await adminJar();
+		const { user } = await addDana(jar);
+		await send(jar, "PATCH", `/admin/dex-users/${user.id}`, {
+			email: "dana.new@example.edu",
+		});
+		const rows = await audit("dex_user.password_reset");
+		expect(rows).toHaveLength(1);
+		expect(rows[0]).toMatchObject({
+			result: "requested",
+			metadata: expect.objectContaining({ reason: "email_changed" }),
+		});
 	});
 
 	test("with account email on, the new address gets a link and the old one a notice", async () => {

@@ -365,9 +365,8 @@ export function registerAdminCertificateRoutes(
 				requestedBy: admin.id,
 				request: wanted,
 			};
-			// Owner-only, because it may hold secrets.
-			await sweepTempRequests(jobsDir);
-			await writeRequestFile(jobsDir, file, 0o600);
+			// The row comes first: the root job may pick the file up at once, so
+			// no request it can run is ever without one (SPEC.md section 24.11).
 			await recordAudit(db, {
 				actor: `user:${admin.id}`,
 				target: id,
@@ -378,6 +377,23 @@ export function registerAdminCertificateRoutes(
 					...auditSummary("settings" in wanted ? wanted.settings : null),
 				},
 			});
+			// Owner-only, because it may hold secrets.
+			try {
+				await sweepTempRequests(jobsDir);
+				await writeRequestFile(jobsDir, file, 0o600);
+			} catch (error) {
+				// Under the same job ID, so the row above is not read as a job that ran.
+				await recordAudit(db, {
+					actor: `user:${admin.id}`,
+					target: id,
+					action: "certificate.job_requested",
+					result: "failed",
+					metadata: { kind: wanted.kind },
+				}).catch((e) =>
+					request.log.error({ err: e }, "could not audit a failed certificate request"),
+				);
+				throw error;
+			}
 			return reply.status(202).send(queuedView(id, requestedAt, wanted.kind));
 		} finally {
 			writing = false;

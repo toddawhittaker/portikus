@@ -40,17 +40,20 @@ function get(jar: CookieJar, url: string) {
 	});
 }
 
-function accept(
+async function accept(
 	jar: CookieJar,
 	version: unknown,
 	headers = csrfHeaders(jar, PUBLIC_URL),
 ) {
-	return world.app.inject({
+	const res = await world.app.inject({
 		method: "POST",
 		url: "/me/acceptable-use",
 		headers,
 		payload: { version },
 	});
+	// Like a browser, keep the new cookie a gate or step-up sets (SPEC.md section 5.3).
+	jar.capture(res);
+	return res;
 }
 
 /** A sample of routes from the API's router files, for the refusal checks. */
@@ -121,11 +124,16 @@ dbDescribe("the acceptable-use gate", () => {
 	test("accepting the current version clears the gate and is audited with the version only", async () => {
 		const jar = new CookieJar();
 		const id = await unaccepted("alice", jar);
+		const before = new CookieJar();
+		before.capture(jar.cookieHeader().split("; "));
 		const res = await accept(jar, 1);
 		expect(res.statusCode).toBe(204);
 
 		expect((await get(jar, "/auth/me")).json()).toMatchObject({ mustAcceptUse: false });
 		expect((await get(jar, "/me/settings")).statusCode).toBe(200);
+		// Passing the gate gave the session a new ID; the old cookie is dead (SPEC.md section 5.3).
+		expect(jar.cookieHeader()).not.toBe(before.cookieHeader());
+		expect((await get(before, "/auth/me")).statusCode).toBe(401);
 		const user = await world.db
 			.selectFrom("users")
 			.select(["acceptable_use_version", "acceptable_use_accepted_at"])

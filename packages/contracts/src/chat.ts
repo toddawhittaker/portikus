@@ -7,6 +7,7 @@ import {
 	HandoffNotice,
 	HandoffReview,
 } from "./handoff-note.js";
+import { StepUpKind } from "./step-up.js";
 import { CodingAgent, TerminalId } from "./terminal.js";
 
 export * from "./chat-side.js";
@@ -304,6 +305,12 @@ const PermissionCardFields = {
 	/** Set only by the admin assistant; the student chat never sends them. */
 	risk: z.enum(["change", "destructive"]).optional(),
 	confirmText: z.string().min(1).max(200).optional(),
+	/**
+	 * Set only by the admin assistant, on an action that needs a step-up
+	 * proof (SPEC.md section 5.3): approving it is refused while the
+	 * session's 30-minute window is closed.
+	 */
+	stepUp: StepUpKind.optional(),
 };
 
 const QuestionCardFields = {

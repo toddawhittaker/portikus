@@ -3,7 +3,13 @@ import { Badge, Button, ConfirmDialog, ConfirmDialogRoot } from "@portikus/ui";
 import { useState } from "react";
 import { flushSync } from "react-dom";
 import { errorText } from "../api/request.js";
-import { useMyApiKeys, useRenewApiKey, useRevokeApiKey } from "./apiKeyQueries.js";
+import { useStepUpStatus, windowOpen } from "../step-up/stepUpStatus.js";
+import {
+	useMyApiKeys,
+	useMyKeyStaffChanges,
+	useRenewApiKey,
+	useRevokeApiKey,
+} from "./apiKeyQueries.js";
 import {
 	canRenew,
 	expiryText,
@@ -14,6 +20,14 @@ import {
 } from "./apiKeyText.js";
 import { CreateApiKeyForm } from "./CreateApiKeyForm.js";
 import { useShowSetting } from "./controls.js";
+import {
+	KeyUndoSection,
+	problemsOf,
+	UndoProblems,
+	undoneText,
+	useUndoChoices,
+	withUndo,
+} from "./KeyUndo.js";
 import { NEW_SECRET_HEADING_ID, NewApiKeySecret } from "./NewApiKeySecret.js";
 import { RotateApiKeyDialog } from "./RotateApiKeyDialog.js";
 import "./apiKeys.css";
@@ -36,6 +50,8 @@ interface Shown {
 	renewed: boolean;
 }
 
+type Problems = Parameters<typeof UndoProblems>[0]["items"];
+
 /**
  * Settings, API keys, for administrators and instructors only (SPEC.md
  * sections 24.8 and 24.13): the owner's keys with renew, renew with a new
@@ -43,16 +59,23 @@ interface Shown {
  */
 export function ApiKeysPane({
 	highlightId,
-	needsSecondFactor,
+	needsSecondFactor: localPassword,
+	canUndo = false,
 }: {
 	highlightId: string | null;
 	/** A Dex local-password account proves its second factor to create a key. */
 	needsSecondFactor: boolean;
+	/** Only an administrator can undo a staff change, so only they are offered the list (SPEC.md section 20.4). */
+	canUndo?: boolean;
 }) {
 	const keys = useMyApiKeys();
+	// A proof from the last 30 minutes covers key changes, so the forms skip their own (SPEC.md 5.3).
+	const stepUp = useStepUpStatus(localPassword);
+	const needsSecondFactor = localPassword && !windowOpen(stepUp.data);
 	const [creating, setCreating] = useState(false);
 	const [shown, setShown] = useState<Shown | null>(null);
 	const [status, setStatus] = useState("");
+	const [problems, setProblems] = useState<Problems>([]);
 	useShowSetting(highlightId, keys.isSuccess);
 
 	function show(created: CreatedApiKey, renewed: boolean) {
@@ -123,20 +146,26 @@ export function ApiKeysPane({
 								key={key.id}
 								apiKey={key}
 								needsSecondFactor={needsSecondFactor}
-								onStatus={setStatus}
+								canUndo={canUndo}
+								onStatus={(text, left = []) => {
+									setStatus(text);
+									setProblems(left);
+								}}
 								onNewSecret={(created) => show(created, true)}
 							/>
 						))}
 					</ul>
 				)}
 				{/* Always mounted, so a screen reader hears each renewal and revocation. */}
-				<p
-					role="status"
-					className="pk-text-compact m-0 text-ink-muted"
-					data-testid="api-keys-status"
-				>
-					{status}
-				</p>
+				<div role="status" aria-live="polite">
+					<p
+						className="pk-text-compact m-0 text-ink-muted"
+						data-testid="api-keys-status"
+					>
+						{status}
+					</p>
+				</div>
+				<UndoProblems items={problems} />
 			</div>
 
 			<div
@@ -170,6 +199,7 @@ export function ApiKeysPane({
 							disabled={!keys.isSuccess}
 							onClick={() => {
 								setStatus("");
+								setProblems([]);
 								// The button goes away; the heading keeps focus in place.
 								flushSync(() => setCreating(true));
 								focusById(CREATE_TITLE_ID);
@@ -188,17 +218,24 @@ export function ApiKeysPane({
 function KeyRow({
 	apiKey: key,
 	needsSecondFactor,
+	canUndo,
 	onStatus,
 	onNewSecret,
 }: {
 	apiKey: ApiKey;
 	needsSecondFactor: boolean;
-	onStatus: (text: string) => void;
+	canUndo: boolean;
+	onStatus: (text: string, problems?: Problems) => void;
 	onNewSecret: (created: CreatedApiKey) => void;
 }) {
 	const renew = useRenewApiKey();
 	const revoke = useRevokeApiKey();
 	const [confirm, setConfirm] = useState<"rotate" | "revoke" | null>(null);
+	const staff = useMyKeyStaffChanges(key.id, canUndo && confirm === "revoke");
+	const choices = useUndoChoices();
+	const changes = canUndo && !staff.isError ? (staff.data?.changes ?? []) : [];
+	const checking = canUndo && confirm === "revoke" && staff.isFetching;
+	const undoing = choices.chosen(changes);
 	const state = STATE_TEXT[key.state];
 	const lastUsed = lastUsedText(key.lastUsedAt, Date.now());
 	const headingId = rowHeadingId(key);
@@ -217,12 +254,18 @@ function KeyRow({
 	}
 
 	function runRevoke() {
-		revoke.mutate(key.id, {
-			onSuccess: () => {
-				setConfirm(null);
-				onStatus(`${key.name} revoked.`);
+		revoke.mutate(
+			{ id: key.id, undo: undoing },
+			{
+				onSuccess: (result) => {
+					setConfirm(null);
+					onStatus(
+						`${key.name} revoked.${undoneText(result.undone.length)}`,
+						problemsOf(result, changes),
+					);
+				},
 			},
-		});
+		);
 	}
 
 	return (
@@ -298,6 +341,7 @@ function KeyRow({
 						aria-describedby={headingId}
 						onClick={() => {
 							revoke.reset();
+							choices.reset();
 							setConfirm("revoke");
 						}}
 					>
@@ -341,11 +385,22 @@ function KeyRow({
 							A revoked key can never be renewed. This cannot be undone.
 						</>
 					}
-					confirmLabel="Revoke key"
+					confirmLabel={withUndo("Revoke key", undoing.length)}
+					disabled={checking}
+					disabledReason={checking ? "Checking what this key changed…" : undefined}
 					pending={revoke.isPending}
 					onConfirm={runRevoke}
 					returnFocusTo={() => document.getElementById(headingId)}
 				>
+					{canUndo ? (
+						<KeyUndoSection
+							changes={changes}
+							loading={checking}
+							error={staff.error}
+							choices={choices}
+							many={false}
+						/>
+					) : null}
 					{revoke.error ? (
 						<p className="pk-text-body m-0 text-status-error" role="alert">
 							{errorText(revoke.error, "The key was not revoked. Try again.")}

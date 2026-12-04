@@ -92,21 +92,28 @@ export function createAdminSender(deps: ServerDeps): AdminSender {
 			});
 			const build = purpose === "invite" ? inviteMessage : resetMessage;
 			const result = await send(to, build(config.PUBLIC_URL, issued.token));
+			try {
+				// The row id only, never the token or the address (SPEC.md section 24.8).
+				await recordAudit(db, {
+					actor: `user:${actorId}`,
+					target: userId,
+					action:
+						purpose === "invite" ? "dex_user.invite_sent" : "dex_user.reset_link_sent",
+					result: result === "sent" ? "ok" : "failed",
+					metadata: { tokenId: issued.id },
+				});
+			} catch (error) {
+				// No row, no working link (SPEC.md section 24.11): the mail may be out,
+				// so the link it carries is ended.
+				await revokeAccountEmailToken(db, issued.id);
+				throw error;
+			}
 			// A link nobody received is not left valid; older links stay as they were.
 			if (result === "sent") {
 				await supersedeAccountEmailTokens(db, { userId, purpose, keepId: issued.id });
 			} else {
 				await revokeAccountEmailToken(db, issued.id);
 			}
-			// The row id only, never the token or the address (SPEC.md section 24.8).
-			await recordAudit(db, {
-				actor: `user:${actorId}`,
-				target: userId,
-				action:
-					purpose === "invite" ? "dex_user.invite_sent" : "dex_user.reset_link_sent",
-				result: result === "sent" ? "ok" : "failed",
-				metadata: { tokenId: issued.id },
-			});
 			return result;
 		},
 		async invitation({ invitationId, actorId, to }) {

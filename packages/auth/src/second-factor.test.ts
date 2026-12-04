@@ -203,6 +203,7 @@ describe("second factors in the database", () => {
 			actor: `user:${userId}`,
 			metadata: {},
 		});
+		if (!codes) throw new Error("the enrolment was refused");
 		return { secret, codes };
 	}
 
@@ -268,6 +269,32 @@ describe("second factors in the database", () => {
 		expect(JSON.stringify(audit)).not.toContain(secret.toString("base64url"));
 	});
 
+	dbTest(
+		"adding a factor later does not restart the session's proof window",
+		async () => {
+			const userId = await localUser();
+			const session = await createSession(t.db, userId, 3600, {
+				method: "oidc",
+				courseUserId: null,
+			});
+			const proofAt = async () =>
+				(
+					await t.db
+						.selectFrom("sessions")
+						.select("second_factor_at")
+						.where("id", "=", hashSessionToken(session.token))
+						.executeTakeFirstOrThrow()
+				).second_factor_at;
+			await enrol(userId, session.token);
+			// The enrolment gate counts as the session's proof.
+			expect(await proofAt()).not.toBeNull();
+			const longAgo = new Date(Date.now() - 3600_000).toISOString();
+			await t.db.updateTable("sessions").set({ second_factor_at: longAgo }).execute();
+			await enrol(userId, session.token);
+			expect((await proofAt())?.toISOString()).toBe(longAgo);
+		},
+	);
+
 	dbTest("a TOTP code works once", async () => {
 		const userId = await localUser();
 		const session = await createSession(t.db, userId, 3600, {
@@ -305,6 +332,42 @@ describe("second factors in the database", () => {
 		);
 		expect(results.filter((r) => r.ok)).toHaveLength(1);
 	});
+
+	dbTest(
+		"parallel enrolments of one secret store one factor and one code set",
+		async () => {
+			const userId = await localUser();
+			const session = await createSession(t.db, userId, 3600, {
+				method: "oidc",
+				courseUserId: null,
+			});
+			const secret = generateTotpSecret();
+			const results = await Promise.all(
+				Array.from({ length: 3 }, () =>
+					enrolTotp(t.db, key, {
+						userId,
+						secret,
+						label: "Phone",
+						step: totpStep(Date.now()),
+						sessionId: hashSessionToken(session.token),
+						actor: `user:${userId}`,
+						metadata: {},
+					}),
+				),
+			);
+			expect(results.filter((r) => r !== null)).toHaveLength(1);
+			const factors = await t.db
+				.selectFrom("user_second_factors")
+				.select("id")
+				.execute();
+			const codes = await t.db
+				.selectFrom("user_recovery_codes")
+				.select("code_hash")
+				.execute();
+			expect(factors).toHaveLength(1);
+			expect(codes).toHaveLength(10);
+		},
+	);
 
 	dbTest("a recovery code works once, a wrong one never", async () => {
 		const userId = await localUser();

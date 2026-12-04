@@ -312,6 +312,8 @@ export const ApiErrorCode = z.enum([
 	"WRONG_PASSKEY",
 	"PASSKEY_EXPIRED",
 	"NO_PASSKEY",
+	// A sensitive action needs a fresh step-up proof (SPEC.md section 5.3); not the sign-in gate.
+	"STEP_UP_REQUIRED",
 	// API keys (SPEC.md section 24.13): a route no key may run, a key whose
 	// scope is too low, and a revoked key, which can never be renewed.
 	"NOT_AVAILABLE_TO_API_KEYS",

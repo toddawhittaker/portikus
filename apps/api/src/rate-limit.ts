@@ -4,6 +4,7 @@ import type { ApiConfig } from "@portikus/config";
 import type { ApiError } from "@portikus/contracts";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { ROUTE_POLICY } from "./route-policy.js";
+import { isReplacedToken } from "./sessions/rotate.js";
 
 /**
  * Fixed-window request counters kept in this process, which the pilot runs
@@ -328,6 +329,7 @@ export interface SessionGuard {
 		reply: FastifyReply,
 		token: string,
 	): Promise<boolean>;
+	replacedToken(token: string): boolean;
 	unknownSession(
 		request: FastifyRequest,
 		reply: FastifyReply,
@@ -342,7 +344,8 @@ export interface SessionGuard {
  *
  * Returns the checks the auth plugin calls on a session cookie: guessing
  * cookies is anonymous work too (SPEC.md section 24.13). A cookie that
- * matches no session counts against the address. Once the address is over
+ * matches no session counts against the address, unless the server
+ * replaced it lately with a new session ID. Once the address is over
  * the limit, a cookie that already missed lately is refused before any
  * query. Both answer 429 and return false when they refuse.
  */
@@ -380,6 +383,7 @@ export function registerAnonymousLimit(
 			// An anonymous route was counted above already, so it is refused there.
 			return isAnonymousRoute(request) || allow(request, reply);
 		},
+		replacedToken: isReplacedToken,
 		async unknownSession(request, reply, token) {
 			misses.add(addressKey(request.ip), token);
 			// An anonymous route was counted above already.

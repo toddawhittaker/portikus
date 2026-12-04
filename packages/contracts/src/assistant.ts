@@ -23,7 +23,13 @@ export const AssistantServerEvent = z.discriminatedUnion("type", [
 	ChatEventSchemas.CardResolvedEvent,
 	ChatEventSchemas.TurnFinishedEvent,
 	/** A plain refusal or failure, such as a message sent while a turn runs; the chat's own `error`. */
-	z.object({ type: z.literal("error"), ...Envelope, message: z.string() }),
+	z.object({
+		type: z.literal("error"),
+		...Envelope,
+		message: z.string(),
+		/** Set when a card's approval was refused for want of a step-up proof; the card stays open. */
+		code: z.literal("STEP_UP_REQUIRED").optional(),
+	}),
 ]);
 export type AssistantServerEvent = z.infer<typeof AssistantServerEvent>;
 

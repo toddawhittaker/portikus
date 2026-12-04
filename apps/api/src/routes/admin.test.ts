@@ -4,6 +4,7 @@ import type { AdminUser } from "@portikus/contracts";
 import { dbTest, insertTestLtiUser } from "@portikus/db/testing";
 import { type KyselyPlugin, sql } from "kysely";
 import { expect } from "vitest";
+import { failAuditFor } from "../testing/fail-audit.js";
 import { buildTestServer, PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
 const world = useApiWorld();
@@ -835,6 +836,26 @@ async function roleAudits() {
 		.execute();
 }
 
+dbTest("a role grant whose audit row cannot be written does not happen", async () => {
+	const carol = await adminJar();
+	await studentJar();
+	const aliceId = await userId("Alice");
+	const restore = await failAuditFor(world.db, "user.role_changed");
+	try {
+		const res = await adminPost(carol, `/admin/users/${aliceId}/promote`);
+		expect(res.statusCode).toBe(500);
+	} finally {
+		await restore();
+	}
+	const alice = await world.db
+		.selectFrom("users")
+		.select(["role", "granted_role"])
+		.where("id", "=", aliceId)
+		.executeTakeFirstOrThrow();
+	expect(alice).toEqual({ role: "student", granted_role: null });
+	expect(await roleAudits()).toEqual([]);
+});
+
 dbTest("promote grants administrator once, audited with the actor", async () => {
 	const carol = await adminJar();
 	await studentJar();
@@ -1558,13 +1579,17 @@ dbTest("a changed statement bumps the version and audits versions only", async (
 			payload: { acceptableUseText },
 		});
 	// The administrator who saved a new text accepts it too (SPEC.md section 5.1).
-	const accept = (version: number) =>
-		world.app.inject({
+	const accept = async (version: number) => {
+		const res = await world.app.inject({
 			method: "POST",
 			url: "/me/acceptable-use",
 			headers: csrfHeaders(jar, PUBLIC_URL),
 			payload: { version },
 		});
+		// Passing the gate gives the session a new ID (SPEC.md section 5.3).
+		jar.capture(res);
+		return res;
+	};
 
 	const first = await save("Be kind to the servers.");
 	expect(first.statusCode).toBe(200);

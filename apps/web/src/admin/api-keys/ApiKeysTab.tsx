@@ -16,6 +16,14 @@ import {
 	SCOPE_TEXT,
 	STATE_TEXT,
 } from "../../settings/apiKeyText.js";
+import {
+	KeyUndoSection,
+	problemsOf,
+	UndoProblems,
+	undoneText,
+	useUndoChoices,
+	withUndo,
+} from "../../settings/KeyUndo.js";
 import { revealFocused } from "../../table/revealFocus.js";
 import { plural } from "../../text.js";
 import { AdminSection, focusAdminHeading } from "../AdminSection.js";
@@ -27,6 +35,7 @@ import {
 	keysOf,
 	useAdminApiKeys,
 	useKeyAction,
+	useStaffChanges,
 } from "./queries.js";
 import "./api-keys.css";
 
@@ -62,6 +71,14 @@ export function ApiKeysTab() {
 	const toast = useToast();
 	const [person, setPerson] = useState(EVERYONE);
 	const [pending, setPending] = useState<Pending | null>(null);
+	const [problems, setProblems] = useState<Parameters<typeof UndoProblems>[0]["items"]>(
+		[],
+	);
+	const staff = useStaffChanges(pending?.target ?? null);
+	const choices = useUndoChoices();
+	const changes = staff.isError ? [] : (staff.data?.changes ?? []);
+	const checking = pending !== null && staff.isFetching;
+	const undoing = choices.chosen(changes);
 	const all = keys.data?.keys ?? [];
 	const owners = keyOwners(all);
 	const ownerName = owners.find((owner) => owner.value === person)?.label;
@@ -75,6 +92,8 @@ export function ApiKeysTab() {
 
 	function ask(verb: KeyVerb, target: KeyTarget, returnTo: string | null) {
 		action.reset();
+		choices.reset();
+		setProblems([]);
 		setPending({ verb, target, returnTo });
 	}
 
@@ -85,13 +104,14 @@ export function ApiKeysTab() {
 		if (!pending || action.isPending) return;
 		const { verb, target } = pending;
 		action.mutate(
-			{ verb, target },
+			{ verb, target, undo: undoing },
 			{
-				onSuccess: ({ affected }) => {
+				onSuccess: (result) => {
 					setPending(null);
+					setProblems(problemsOf(result, changes));
 					toast.show({
 						tone: "success",
-						title: `${plural(affected, "key")} ${verb === "expire" ? "expired" : "revoked"}`,
+						title: `${plural(result.affected, "key")} ${verb === "expire" ? "expired" : "revoked"}.${undoneText(result.undone.length)}`,
 					});
 				},
 			},
@@ -137,6 +157,7 @@ export function ApiKeysTab() {
 					{errorText(keys.error, "API keys could not be loaded.")}
 				</p>
 			) : null}
+			<UndoProblems items={problems} />
 			{keys.isSuccess && all.length === 0 ? (
 				<EmptyState icon="lock" title="No API keys yet">
 					Keys appear here when an administrator or instructor creates one in Settings.
@@ -217,10 +238,16 @@ export function ApiKeysTab() {
 						testId="api-keys-confirm"
 						title={words.title}
 						description={words.description}
-						confirmLabel={words.confirmLabel}
+						confirmLabel={withUndo(words.confirmLabel, undoing.length)}
 						destructive={pending.verb === "revoke"}
-						disabled={count === 0}
-						disabledReason={count === 0 ? "Nothing to change." : undefined}
+						disabled={count === 0 || checking}
+						disabledReason={
+							count === 0
+								? "Nothing to change."
+								: checking
+									? "Checking what the keys changed…"
+									: undefined
+						}
 						pending={action.isPending}
 						onConfirm={run}
 						returnFocusTo={() => {
@@ -232,6 +259,14 @@ export function ApiKeysTab() {
 							return document.querySelector<HTMLElement>("[data-admin-heading]");
 						}}
 					>
+						<KeyUndoSection
+							changes={changes}
+							loading={checking}
+							error={staff.error}
+							choices={choices}
+							many={pending.target.kind !== "key"}
+							keyName={(keyId) => all.find((key) => key.id === keyId)?.name}
+						/>
 						{action.error ? (
 							<p className="pk-text-body m-0 text-status-error" role="alert">
 								{errorText(action.error, "Nothing was changed. Try again.")}

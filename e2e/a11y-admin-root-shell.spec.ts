@@ -115,6 +115,12 @@ for (const scheme of ["light", "dark"] as const) {
 		code = 1001;
 		await page.getByTestId("root-shell-new").click();
 		await page.getByTestId("root-shell-new").click();
+		// Each new shell opens after a step-up check, so wait for its tab
+		// before reading the shown panes.
+		await expect(page.getByRole("tab", { name: "Root shell 3" })).toHaveAttribute(
+			"aria-selected",
+			"true",
+		);
 		const [restarted] = await paneIds(page);
 		await expect(page.getByTestId(`root-shell-lost-${restarted}`)).toContainText(
 			"Portikus restarted",

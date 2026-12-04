@@ -180,3 +180,94 @@ dbDescribe("authPlugin", () => {
 		expect(allowed.statusCode).toBe(200);
 	});
 });
+
+/**
+ * Over HTTPS the session cookie is `__Host-` prefixed and Secure. A browser
+ * ignores a deletion that lacks those attributes, so an ended session's
+ * cookie must be cleared with them (SPEC.md section 5.3).
+ */
+dbDescribe("authPlugin over HTTPS", () => {
+	const HTTPS_URL = "https://portikus.example.edu";
+	const COOKIE = `__Host-${SESSION_COOKIE}`;
+	let t: TestDb;
+	let app: FastifyInstance;
+
+	beforeAll(async () => {
+		t = await createTestDb();
+		app = Fastify({ logger: false });
+		await app.register(authPlugin, {
+			db: t.db,
+			auth: { ...auth, publicUrl: HTTPS_URL },
+		});
+		app.get("/workspaces", async (request) => ({ owner: request.user?.id }));
+		await app.ready();
+	});
+
+	afterAll(async () => {
+		await app?.close();
+		await t?.close();
+	});
+
+	beforeEach(async () => {
+		await t.truncate();
+	});
+
+	/** The one Set-Cookie header for the session cookie, split into its attributes. */
+	function sessionDeletion(header: string | string[] | number | undefined): string[] {
+		const all = Array.isArray(header) ? header : [String(header)];
+		const ours = all.filter((line) => line.startsWith(`${COOKIE}=`));
+		expect(ours).toHaveLength(1);
+		return (ours[0] as string).split(";").map((part) => part.trim().toLowerCase());
+	}
+
+	function expectProductionDeletion(header: string | string[] | number | undefined) {
+		const parts = sessionDeletion(header);
+		expect(parts[0]).toBe(`${COOKIE.toLowerCase()}=`);
+		expect(parts).toContain("secure");
+		expect(parts).toContain("path=/");
+		expect(parts).toContain("httponly");
+		expect(parts).toContain("samesite=lax");
+		expect(parts).toContain("max-age=0");
+		expect(parts).toContain("expires=thu, 01 jan 1970 00:00:00 gmt");
+		expect(parts.some((part) => part.startsWith("domain="))).toBe(false);
+	}
+
+	test("an unknown session cookie is cleared with the production attributes", async () => {
+		const res = await app.inject({
+			method: "GET",
+			url: "/workspaces",
+			headers: { cookie: `${COOKIE}=nonsense` },
+		});
+		expect(res.statusCode).toBe(401);
+		expectProductionDeletion(res.headers["set-cookie"]);
+	});
+
+	test("an expired session's cookie is cleared the same way", async () => {
+		const user = await upsertUser(
+			t.db,
+			{
+				issuer: "https://idp.example.edu",
+				subject: "https-user",
+				email: null,
+				displayName: "Test User",
+				preferredUsername: "https-user",
+			},
+			"student",
+		);
+		const { token } = await createSession(t.db, user.id, 3600, {
+			method: "oidc",
+			courseUserId: null,
+		});
+		await t.db
+			.updateTable("sessions")
+			.set({ expires_at: new Date(Date.now() - 1000).toISOString() })
+			.execute();
+		const res = await app.inject({
+			method: "GET",
+			url: "/workspaces",
+			headers: { cookie: `${COOKIE}=${token}` },
+		});
+		expect(res.statusCode).toBe(401);
+		expectProductionDeletion(res.headers["set-cookie"]);
+	});
+});

@@ -400,6 +400,17 @@ export type SiteJobKind = z.infer<typeof SiteJobKind>;
 export const TrialRef = z.object({ trialId: SiteJobId }).strict();
 export type TrialRef = z.infer<typeof TrialRef>;
 
+/**
+ * `POST /admin/signin/keep`. `samePeople` says the new provider's people are
+ * the earlier issuer's, so every account on its connector carries over; left
+ * false, accounts stay with the earlier issuer and new people need
+ * invitations (SPEC.md section 24.13).
+ */
+export const SigninKeep = z
+	.object({ trialId: SiteJobId, samePeople: z.boolean().default(false) })
+	.strict();
+export type SigninKeep = z.infer<typeof SigninKeep>;
+
 const RequestHead = {
 	version: z.literal(1),
 	id: SiteJobId,
@@ -575,6 +586,8 @@ export const SiteView = z
 			.object({ student: z.string(), instructor: z.string(), admin: z.string() })
 			.strict(),
 		ldapHost: z.string().optional(),
+		/** The LDAP user search base; with the host it names the directory people sign in from. */
+		ldapUserBaseDn: z.string().optional(),
 		// Optional, as view files written before these existed lack them.
 		entraRoleSource: EntraRoleSource.optional(),
 		googleAdminEmail: z.string().nullable().optional(),

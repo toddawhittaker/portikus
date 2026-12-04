@@ -4,11 +4,16 @@ import {
 	type NotificationTone,
 } from "@portikus/contracts";
 import type { Kysely, Selectable } from "kysely";
-import { auditArrival } from "./audit-context.js";
+import { auditArrival, auditRequestId } from "./audit-context.js";
 import { POOL_TIMEOUT_MESSAGE } from "./connection.js";
 import type { Database, NotificationsTable } from "./schema.js";
 
-export { ASSISTANT_MARK, type AuditArrival, auditArrival } from "./audit-context.js";
+export {
+	ASSISTANT_MARK,
+	type AuditArrival,
+	auditArrival,
+	auditRequestId,
+} from "./audit-context.js";
 export {
 	createDb,
 	createPool,
@@ -84,6 +89,7 @@ function auditInsert(db: Kysely<Database>, event: AuditEvent) {
 		metadata: metadata == null ? null : JSON.stringify(metadata),
 		via: arrival?.via ?? null,
 		api_key_id: arrival?.apiKeyId ?? null,
+		request_id: auditRequestId.getStore() ?? null,
 	});
 }
 
@@ -181,10 +187,15 @@ export async function recordNotification(
 	return row;
 }
 
-/** One notification for every enabled administrator (ADR 0033). */
+/**
+ * One site alert for every enabled administrator (ADR 0033). A kept one is
+ * also forwarded at once, past flood control and the wait for an
+ * explanation (SPEC.md section 20.3).
+ */
 export async function notifyAdministrators(
 	db: Kysely<Database>,
 	notice: Notice,
+	flags: Pick<NoticeFlags, "kept"> = {},
 ): Promise<void> {
 	const admins = await db
 		.selectFrom("users")
@@ -193,5 +204,5 @@ export async function notifyAdministrators(
 		.where("disabled_at", "is", null)
 		.execute();
 	for (const admin of admins)
-		await recordNotification(db, admin.id, notice, { siteAlert: true });
+		await recordNotification(db, admin.id, notice, { ...flags, siteAlert: true });
 }

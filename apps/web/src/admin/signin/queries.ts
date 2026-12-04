@@ -103,10 +103,18 @@ export function useEndTrial() {
 		mutationFn: ({
 			action,
 			trialId,
+			samePeople,
 		}: {
 			action: "keep" | "rollback";
 			trialId: string;
-		}) => sendJson(SiteJobView, `/admin/signin/${action}`, { trialId }),
+			/** Keep only: carry every account on the provider over to the new issuer. */
+			samePeople?: boolean;
+		}) =>
+			sendJson(
+				SiteJobView,
+				`/admin/signin/${action}`,
+				samePeople ? { trialId, samePeople } : { trialId },
+			),
 		onSuccess: () => client.invalidateQueries({ queryKey: signinKey }),
 	});
 }

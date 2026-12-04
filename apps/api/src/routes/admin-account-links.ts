@@ -11,6 +11,7 @@ import type { FastifyInstance } from "fastify";
 import type { Kysely } from "kysely";
 import { z } from "zod";
 import { notifyLinkChange } from "../admin/link-notice.js";
+import { accountLabel, alertKeyStaffChange } from "../api-keys/staff-changes.js";
 import type { ServerDeps } from "../deps.js";
 import { parseOr400, sendError, UuidParam } from "../http.js";
 import { platformNameOf } from "../lti/platform-name.js";
@@ -137,6 +138,10 @@ export function registerAdminAccountLinkRoutes(
 				});
 			}
 			await notifyLinkChange(trx, params.id, "linked", { ...course, platformName });
+			await alertKeyStaffChange(trx, request, {
+				action: `linked the course account ${course.displayName} from ${platformName} to`,
+				target: await accountLabel(trx, params.id),
+			});
 			return linked;
 		});
 
@@ -202,6 +207,10 @@ export function registerAdminAccountLinkRoutes(
 				await notifyLinkChange(trx, params.id, "unlinked", {
 					displayName: courseName,
 					platformName,
+				});
+				await alertKeyStaffChange(trx, request, {
+					action: `unlinked the course account ${courseName} from ${platformName} from`,
+					target: await accountLabel(trx, params.id),
 				});
 				return true;
 			});

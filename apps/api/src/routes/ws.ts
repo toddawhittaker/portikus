@@ -1,11 +1,12 @@
 import type { WebSocket } from "@fastify/websocket";
-import { loadSession, sessionGate } from "@portikus/auth";
+import { sessionGate } from "@portikus/auth";
 import { CloseCode, type ListeningService, type Workspace } from "@portikus/contracts";
 import { ClientMessage, type ServerMessage } from "@portikus/events";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { recordActivity } from "../activity.js";
 import type { ServerDeps } from "../deps.js";
 import type { ListeningRegistry } from "../preview/registry.js";
+import { loadOpenSession } from "../sessions/rotate.js";
 import { withProjects } from "../workspaces/coding-agents.js";
 import {
 	createPendingWork,
@@ -200,7 +201,7 @@ export function registerWorkspaceSocket(
 
 	/** Whether the session behind a socket is still signed in and let through. */
 	async function sessionLive(token: string | null): Promise<boolean> {
-		const user = token ? await loadSession(db, token) : null;
+		const user = token ? await loadOpenSession(db, token) : null;
 		return user !== null && sessionGate(user) === null;
 	}
 

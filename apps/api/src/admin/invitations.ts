@@ -35,12 +35,14 @@ export function toInvitation(row: InvitationRow): Invitation {
 /**
  * Write one invitation and its audit row (SPEC.md section 24.13). A second
  * waiting invitation for the email fails with a unique violation.
+ * `alsoInTransaction` runs last, inside the same transaction.
  */
 export async function createInvitation(
 	db: Kysely<Database>,
 	actorId: string,
 	body: CreateInvitationRequest,
 	metadata: Record<string, unknown>,
+	alsoInTransaction?: (trx: Kysely<Database>) => Promise<void>,
 ): Promise<Invitation> {
 	const row = await db.transaction().execute(async (trx) => {
 		const created = await trx
@@ -61,6 +63,7 @@ export async function createInvitation(
 			result: "ok",
 			metadata: { role: body.role, ...metadata },
 		});
+		await alsoInTransaction?.(trx);
 		return created;
 	});
 	return toInvitation(row);

@@ -125,6 +125,25 @@ class Api:
         return data
 
 
+def step_up(api, purpose=None):
+    """A fresh step-up proof (SPEC.md 5.3) with the administrator's second
+    factor, which install-test.sh's first sign-in left in DIR/totp: the key
+    download needs one each time (purpose backup_key_export), replacing the
+    key a recent one.  A code the sign-in just spent is refused as reused,
+    so a refusal waits for the next code once."""
+    # totp.py sits beside this script on the VM (install-test.sh copies both to /tmp).
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import totp
+    body = {} if purpose is None else {"purpose": purpose}
+    for attempt in range(2):
+        with open(f"{DIR}/totp") as f:
+            code, data = api.call("POST", "/me/step-up", {**body, "code": totp.code(f.read())})
+        if code == 200 or attempt:
+            break
+        time.sleep(31 - time.time() % 30)
+    must(f"a step-up proof{' for ' + purpose if purpose else ''} passes", code == 200, f"{code} {data}")
+
+
 def audit_count(action, result="ok"):
     return int(psql(f"SELECT count(*) FROM audit_events WHERE action = '{action}' AND result = '{result}'"))
 
@@ -335,6 +354,7 @@ def download_key(args):
     os.makedirs(DIR, mode=0o700, exist_ok=True)
     headers = f"{DIR}/download-headers"
     old = os.umask(0o077)
+    step_up(api, "backup_key_export")
     try:
         code, _ = api.call("POST", "/admin/backups/key/download", headers_file=headers, out_file=KEY_FILE)
     finally:
@@ -362,6 +382,7 @@ def upload_key(args):
     check("which is not the old server's", status["recipient"] != uploaded)
     check("and has not been downloaded", not status["downloaded"])
     key = open(KEY_FILE).read()
+    step_up(api)
     code, data = api.call("POST", "/admin/backups/key", {"key": "not a key", "replace": True})
     check("a file that is not a key is refused", code == 400, f"{code} {data}")
     code, data = api.call("POST", "/admin/backups/key", {"key": key, "replace": False})

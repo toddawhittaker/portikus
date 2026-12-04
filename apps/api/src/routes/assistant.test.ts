@@ -41,6 +41,7 @@ import { LIMIT_TEXT } from "../assistant/budget.js";
 import { REFUSED_TEXT } from "../assistant/cards.js";
 import { SECRET_TEXT } from "../assistant/loop.js";
 import { systemPrompt } from "../assistant/tools.js";
+import { ageProof, localAdministrator, proveStepUp } from "../testing/step-up.js";
 import {
 	buildTestServer,
 	MATRIX_MOCK_USERS,
@@ -1643,5 +1644,140 @@ dbDescribe("Diagnose", () => {
 			);
 			expect(upgrade).not.toBe(101);
 			expect(await storedTypes(conv.id)).toEqual([]);
+		}));
+});
+
+dbDescribe("listed actions and the step-up proof (SPEC.md section 5.3)", () => {
+	async function role(id: string) {
+		const row = await testDb.db
+			.selectFrom("users")
+			.select("role")
+			.where("id", "=", id)
+			.executeTakeFirstOrThrow();
+		return row.role;
+	}
+
+	test("a lapsed window holds the approval open; after a fresh proof a reconnected socket approves it", () =>
+		withApp(async (app) => {
+			const admin = await localAdministrator(app, testDb.db);
+			const alice = await signIn(app, "alice");
+			await ageProof(testDb.db, admin.id);
+			const conv = await newConversation(app, admin);
+			fake([
+				toolCall("call-s1", "run_operation", {
+					operation: "users.grant_instructor",
+					input: { path: { id: alice.id } },
+				}),
+				reply("Done."),
+			]);
+			const socket = await connect(app, admin, conv.id);
+			socket.send({ type: "send", text: "make alice an instructor", attachments: [] });
+			const card = await socket.waitFor((f) => f.type === "permission.requested");
+			await socket.waitFor(turnDone());
+			expect(card).toMatchObject({ id: "call-s1", stepUp: "window" });
+
+			const approve = {
+				type: "permission.answer",
+				id: "call-s1",
+				optionId: "approve",
+				confirmation: "users.grant_instructor",
+			};
+			socket.send(approve);
+			const refused = await socket.waitFor(
+				(f) => f.type === "error" && "code" in f && f.code === "STEP_UP_REQUIRED",
+			);
+			expect(refused).toMatchObject({ type: "error", code: "STEP_UP_REQUIRED" });
+			const [pending] = await testDb.db
+				.selectFrom("assistant_approvals")
+				.select("status")
+				.execute();
+			expect(pending?.status).toBe("pending");
+			expect(await role(alice.id)).toBe("student");
+
+			// The proof gives the session a new ID and closes the socket opened
+			// under the old one; the browser reconnects and the card is still open.
+			await proveStepUp(app, admin);
+			expect(await socket.closed).toBe(CloseCode.SESSION_REPLACED);
+			const again = await connect(app, admin, conv.id);
+			const snapshot = await again.waitFor((f) => f.type === "snapshot");
+			expect(snapshot).toMatchObject({ cards: [{ id: "call-s1", stepUp: "window" }] });
+			again.send(approve);
+			await again.waitFor((f) => f.type === "card.resolved", "the card resolved");
+			await turnsFinished(again, 2);
+			expect(await role(alice.id)).toBe("instructor");
+			again.socket.close();
+		}));
+
+	test("a socket opened with the old session ID is closed by a proof and never acts in its window", () =>
+		withApp(async (app) => {
+			const admin = await localAdministrator(app, testDb.db);
+			const alice = await signIn(app, "alice");
+			await ageProof(testDb.db, admin.id);
+			const conv = await newConversation(app, admin);
+			fake([
+				toolCall("call-s4", "run_operation", {
+					operation: "users.grant_instructor",
+					input: { path: { id: alice.id } },
+				}),
+			]);
+			// Someone holding a copy of the cookie opens their own socket.
+			const stolen = new CookieJar();
+			stolen.capture(admin.jar.cookieHeader().split("; "));
+			const thief = await connect(app, { jar: stolen, id: admin.id }, conv.id);
+			thief.send({ type: "send", text: "make alice an instructor", attachments: [] });
+			await thief.waitFor((f) => f.type === "permission.requested");
+			await thief.waitFor(turnDone());
+
+			await proveStepUp(app, admin);
+			expect(await thief.closed).toBe(CloseCode.SESSION_REPLACED);
+			expect(
+				await upgradeStatus(app, `/assistant/conversations/${conv.id}/socket`, {
+					origin: ORIGIN,
+					cookie: stolen.cookieHeader(),
+				}),
+			).toBe(401);
+			expect(await role(alice.id)).toBe("student");
+			const [pending] = await testDb.db
+				.selectFrom("assistant_approvals")
+				.select("status")
+				.execute();
+			expect(pending?.status).toBe("pending");
+		}));
+
+	test("an SSO administrator's card carries no step-up flag", () =>
+		withApp(async (app) => {
+			const carol = await signIn(app, "carol");
+			const alice = await signIn(app, "alice");
+			const conv = await newConversation(app, carol);
+			fake([
+				toolCall("call-s2", "run_operation", {
+					operation: "users.grant_instructor",
+					input: { path: { id: alice.id } },
+				}),
+			]);
+			const socket = await connect(app, carol, conv.id);
+			socket.send({ type: "send", text: "make alice an instructor", attachments: [] });
+			const card = await socket.waitFor((f) => f.type === "permission.requested");
+			expect(card).not.toHaveProperty("stepUp");
+			socket.socket.close();
+		}));
+
+	test("a card for an action off the list carries no flag, even for a local-password administrator", () =>
+		withApp(async (app) => {
+			const admin = await localAdministrator(app, testDb.db);
+			const alice = await signIn(app, "alice");
+			await ageProof(testDb.db, admin.id);
+			const conv = await newConversation(app, admin);
+			fake([
+				toolCall("call-s3", "run_operation", {
+					operation: "users.update_settings",
+					input: { path: { id: alice.id }, body: { shutdownGraceSeconds: null } },
+				}),
+			]);
+			const socket = await connect(app, admin, conv.id);
+			socket.send({ type: "send", text: "clear it", attachments: [] });
+			const card = await socket.waitFor((f) => f.type === "permission.requested");
+			expect(card).not.toHaveProperty("stepUp");
+			socket.socket.close();
 		}));
 });

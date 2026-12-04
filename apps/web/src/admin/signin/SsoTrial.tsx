@@ -1,5 +1,5 @@
 import type { SigninTestResult, SigninView, SiteJobView } from "@portikus/contracts";
-import { Button, HINT_CLASS, useToast } from "@portikus/ui";
+import { Button, Checkbox, HINT_CLASS, useToast } from "@portikus/ui";
 import { useEffect, useRef, useState } from "react";
 import { errorText } from "../../api/request.js";
 import { longTime } from "../backups/model.js";
@@ -43,6 +43,7 @@ export function SsoTrial({
 	const test = lastTest?.trialId === job.id ? lastTest : null;
 	const dexOnly = view?.provider === "dex";
 	const canKeep = dexOnly || test?.result === "passed";
+	const [samePeople, setSamePeople] = useState(false);
 
 	// Back from a test sign-in: put focus on its result, then drop the marker from the address.
 	useEffect(() => {
@@ -61,7 +62,9 @@ export function SsoTrial({
 	function finish(action: "keep" | "rollback") {
 		if (action === "keep" && !canKeep) return;
 		end.mutate(
-			{ action, trialId: job.id },
+			action === "keep" && !dexOnly
+				? { action, trialId: job.id, samePeople }
+				: { action, trialId: job.id },
 			{
 				onSuccess: () =>
 					toast.show({
@@ -103,6 +106,20 @@ export function SsoTrial({
 						? "Local accounts need no test sign-in. Keep the change when you are ready."
 						: "No test sign-in of this trial yet. Sign in as someone from the provider; you stay signed in as yourself."}
 			</p>
+			{dexOnly ? null : (
+				<div data-testid="sso-same-people">
+					<Checkbox
+						label="These are the same people"
+						description={
+							samePeople
+								? "Keep moves every account made through the earlier issuer or tenant to this one, so the same IDs sign in to the same accounts."
+								: "Accounts stay with the earlier issuer or tenant. Someone from this provider whose ID matches one of them is refused, and new people need an invitation."
+						}
+						checked={samePeople}
+						onChange={(event) => setSamePeople(event.target.checked)}
+					/>
+				</div>
+			)}
 			<div className="grid gap-2">
 				<div className="pk-actions">
 					{dexOnly ? null : (

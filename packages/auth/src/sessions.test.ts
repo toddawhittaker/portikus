@@ -1,5 +1,14 @@
 import { createTestDb, dbTest, hasTestDb, type TestDb } from "@portikus/db/testing";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import {
+	afterAll,
+	afterEach,
+	beforeAll,
+	beforeEach,
+	describe,
+	expect,
+	test,
+	vi,
+} from "vitest";
 import { DEX_ACCOUNT_ISSUER, dexLocalSubject } from "./dex-subject.js";
 import { precreateDexAccount } from "./links.js";
 import {
@@ -9,7 +18,9 @@ import {
 	hashSessionToken,
 	loadSession,
 	type OidcIdentity,
+	replaceSessionToken,
 	roleFromProvider,
+	SESSION_IDLE_SECONDS,
 	sessionOrigin,
 	upsertUser,
 } from "./sessions.js";
@@ -504,5 +515,169 @@ describe("users and sessions", () => {
 				roleFromProvider({ ...base, oidc_subject: dexLocalSubject("local-admin") }),
 			).toBe(false);
 		});
+	});
+	describe("the idle and absolute limits (SPEC.md section 5.3)", () => {
+		const oidc = { method: "oidc" as const, courseUserId: null };
+		const start = new Date("2026-12-03T09:00:00.000Z").getTime();
+		const minutes = (n: number) => n * 60_000;
+
+		beforeEach(() => {
+			vi.useFakeTimers({ toFake: ["Date"] });
+			vi.setSystemTime(start);
+		});
+		afterEach(() => {
+			vi.useRealTimers();
+		});
+
+		async function lastSeen(token: string): Promise<number> {
+			const row = await t.db
+				.selectFrom("sessions")
+				.select("last_seen_at")
+				.where("id", "=", hashSessionToken(token))
+				.executeTakeFirstOrThrow();
+			return new Date(row.last_seen_at).getTime();
+		}
+
+		async function newSession(): Promise<string> {
+			const user = await upsertUser(t.db, identity, "student");
+			return (await createSession(t.db, user.id, 12 * 3600, oidc)).token;
+		}
+
+		test("the idle limit is thirty minutes", () => {
+			expect(SESSION_IDLE_SECONDS).toBe(30 * 60);
+		});
+
+		dbTest(
+			"a session with no request for thirty minutes ends and is removed",
+			async () => {
+				const token = await newSession();
+				// A request just inside the limit counts, so the limit starts again from it.
+				const seen = start + minutes(30) - 1000;
+				vi.setSystemTime(seen);
+				expect(await loadSession(t.db, token)).not.toBeNull();
+				vi.setSystemTime(seen + minutes(30) - 1000);
+				expect(await loadSession(t.db, token)).not.toBeNull();
+				vi.setSystemTime(seen + minutes(30) - 1000 + minutes(30));
+				expect(await loadSession(t.db, token)).toBeNull();
+				const ids = await t.db.selectFrom("sessions").select("id").execute();
+				expect(ids).toHaveLength(0);
+			},
+		);
+
+		dbTest("the first idle request after thirty minutes is refused", async () => {
+			const token = await newSession();
+			vi.setSystemTime(start + minutes(30));
+			expect(await loadSession(t.db, token)).toBeNull();
+		});
+
+		dbTest("a request is recorded at most once a minute", async () => {
+			const token = await newSession();
+			expect(await lastSeen(token)).toBe(start);
+			vi.setSystemTime(start + 59_000);
+			await loadSession(t.db, token);
+			expect(await lastSeen(token)).toBe(start);
+			vi.setSystemTime(start + 60_000);
+			await loadSession(t.db, token);
+			expect(await lastSeen(token)).toBe(start + 60_000);
+			vi.setSystemTime(start + 90_000);
+			await loadSession(t.db, token);
+			expect(await lastSeen(token)).toBe(start + 60_000);
+		});
+
+		dbTest(
+			"steady traffic keeps a session alive until twelve hours after sign-in",
+			async () => {
+				const token = await newSession();
+				// One request inside every 30-minute idle window is enough.
+				for (let at = minutes(29); at < minutes(12 * 60); at += minutes(29)) {
+					vi.setSystemTime(start + at);
+					expect(await loadSession(t.db, token)).not.toBeNull();
+				}
+				vi.setSystemTime(start + minutes(12 * 60 - 1));
+				expect(await loadSession(t.db, token)).not.toBeNull();
+				vi.setSystemTime(start + minutes(12 * 60));
+				expect(await loadSession(t.db, token)).toBeNull();
+			},
+		);
+
+		dbTest("a disabled account's lookup does not count as activity", async () => {
+			const user = await upsertUser(t.db, identity, "student");
+			const { token } = await createSession(t.db, user.id, 3600, oidc);
+			await t.db
+				.updateTable("users")
+				.set({ disabled_at: new Date().toISOString() })
+				.where("id", "=", user.id)
+				.execute();
+			vi.setSystemTime(start + minutes(5));
+			expect(await loadSession(t.db, token)).toBeNull();
+			expect(await lastSeen(token)).toBe(start);
+		});
+	});
+
+	describe("replacing a session's token (SPEC.md section 5.3)", () => {
+		dbTest(
+			"the new token finds the same session and the old finds nothing",
+			async () => {
+				const user = await upsertUser(t.db, identity, "student");
+				const old = await createSession(t.db, user.id, 3600, {
+					method: "link",
+					courseUserId: null,
+				});
+				await t.db
+					.updateTable("sessions")
+					.set({ second_factor_at: new Date().toISOString() })
+					.execute();
+				const replaced = await replaceSessionToken(t.db, old.token);
+				expect(replaced).not.toBeNull();
+				const next = replaced?.token as string;
+				expect(next).not.toBe(old.token);
+				expect(replaced?.expiresAt.getTime()).toBe(old.expiresAt.getTime());
+				expect(await loadSession(t.db, old.token)).toBeNull();
+				expect((await loadSession(t.db, next))?.id).toBe(user.id);
+				expect(await sessionOrigin(t.db, hashSessionToken(next))).toEqual({
+					method: "link",
+					courseUserId: null,
+				});
+				const row = await t.db
+					.selectFrom("sessions")
+					.select("second_factor_at")
+					.executeTakeFirstOrThrow();
+				expect(row.second_factor_at).not.toBeNull();
+			},
+		);
+
+		dbTest("an unknown token is not replaced", async () => {
+			expect(await replaceSessionToken(t.db, "nope")).toBeNull();
+		});
+
+		dbTest(
+			"a proof is recorded with the new ID, and not at all when another request took the ID first",
+			async () => {
+				const user = await upsertUser(t.db, identity, "student");
+				const old = await createSession(t.db, user.id, 3600, {
+					method: "oidc",
+					courseUserId: null,
+				});
+				const proofAt = async () =>
+					(
+						await t.db
+							.selectFrom("sessions")
+							.select("second_factor_at")
+							.executeTakeFirstOrThrow()
+					).second_factor_at;
+				const [first, second] = await Promise.all([
+					replaceSessionToken(t.db, old.token, { secondFactorPassed: true }),
+					replaceSessionToken(t.db, old.token, { secondFactorPassed: true }),
+				]);
+				expect([first, second].filter((one) => one === null)).toHaveLength(1);
+				expect(await proofAt()).not.toBeNull();
+
+				await t.db.updateTable("sessions").set({ second_factor_at: null }).execute();
+				expect(
+					await replaceSessionToken(t.db, old.token, { secondFactorPassed: true }),
+				).toBeNull();
+				expect(await proofAt()).toBeNull();
+			},
+		);
 	});
 });
