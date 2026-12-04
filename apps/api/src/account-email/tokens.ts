@@ -50,7 +50,7 @@ export interface IssuedAccountEmailToken {
  * is not left valid.
  *
  * With `unsent`, the link is stored as not yet sent: it expires in
- * SEND_WINDOW_MS and liveAccountEmailToken does not count it, until the
+ * SEND_WINDOW_MS and unendedAccountEmailToken reports it as not sent, until the
  * caller records the send with markAccountEmailTokenSent. Without it the
  * link counts as sent from the start. `expiresAt` is always the full lifetime.
  */
@@ -175,48 +175,31 @@ export async function consumeAccountEmailToken(
 	return row ? { id: row.id, userId: row.user_id } : null;
 }
 
-/** The account's links of this purpose that are neither used, revoked nor expired. */
-function unendedLinks(
+/**
+ * The account's link of this purpose that is neither used, revoked nor
+ * expired, or null: a sent one if there is one, else one still being sent.
+ * One statement, so a send finishing meanwhile cannot show as neither: a
+ * caller that asked "sent?" and then "sending?" in two queries could see an
+ * unsent link first and the same link sent second, and conclude there is none.
+ */
+export async function unendedAccountEmailToken(
 	db: Kysely<Database>,
 	userId: string,
 	purpose: AccountEmailPurpose,
-	now: Date,
-) {
-	return db
+	now: Date = new Date(),
+): Promise<{ id: string; sent: boolean } | null> {
+	const row = await db
 		.selectFrom("account_email_tokens")
-		.select("id")
+		.select(["id", sql<boolean>`expires_at > ${sendWindowEnd}`.as("sent")])
 		.where("user_id", "=", userId)
 		.where("purpose", "=", purpose)
 		.where("used_at", "is", null)
 		.where("revoked_at", "is", null)
-		.where("expires_at", ">", now);
-}
-
-/** The id of a live link of this purpose, whose mail was sent, for the account; or null. */
-export async function liveAccountEmailToken(
-	db: Kysely<Database>,
-	userId: string,
-	purpose: AccountEmailPurpose,
-	now: Date = new Date(),
-): Promise<string | null> {
-	const row = await unendedLinks(db, userId, purpose, now)
-		.where("expires_at", ">", sendWindowEnd)
+		.where("expires_at", ">", now)
+		.orderBy(sql`expires_at > ${sendWindowEnd}`, "desc")
 		.orderBy("expires_at", "desc")
 		.executeTakeFirst();
-	return row?.id ?? null;
-}
-
-/** Whether a link of this purpose is still being sent: issued unsent, not yet revoked or run out. */
-export async function sendingAccountEmailToken(
-	db: Kysely<Database>,
-	userId: string,
-	purpose: AccountEmailPurpose,
-	now: Date = new Date(),
-): Promise<boolean> {
-	const row = await unendedLinks(db, userId, purpose, now)
-		.where("expires_at", "<=", sendWindowEnd)
-		.executeTakeFirst();
-	return row !== undefined;
+	return row ? { id: row.id, sent: row.sent } : null;
 }
 
 /**

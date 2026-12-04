@@ -433,6 +433,32 @@ dbDescribe("repeated reset requests (SPEC.md section 5.3)", () => {
 
 	test("requests at the same moment send one link", async () => {
 		await account("alice@example.edu");
+		let entered = () => {};
+		const atSend = new Promise<void>((resolve) => {
+			entered = resolve;
+		});
+		let finish: (ok: boolean) => void = () => {};
+		sendHold.next = {
+			entered,
+			release: new Promise<boolean>((resolve) => {
+				finish = resolve;
+			}),
+		};
+		// The first request's link is made and its send held; the others then read Dex and decide.
+		await requestReset("alice@example.edu");
+		await atSend;
+		await Promise.all(
+			[1, 2].map((i) => requestReset("alice@example.edu", `198.51.100.${i}`)),
+		);
+		await vi.waitFor(() => expect(listCalls).toBe(3));
+		finish(true);
+		await settled(3);
+		expect(mails()).toHaveLength(1);
+		expect(await accountCount("alice@example.edu")).toBe(1);
+	});
+
+	test("requests sent together send one link", async () => {
+		await account("alice@example.edu");
 		await Promise.all(
 			[0, 1, 2].map((i) => requestReset("alice@example.edu", `198.51.100.${i}`)),
 		);
@@ -576,8 +602,8 @@ dbDescribe("repeated reset requests (SPEC.md section 5.3)", () => {
 		// The first link is issued and its send is under way.
 		await atSend;
 		await requestReset("alice@example.edu", "198.51.100.1");
-		// Give the second request time to look at the account.
-		await new Promise((resolve) => setTimeout(resolve, 400));
+		// The second request has read Dex, so it decides on the link being sent.
+		await vi.waitFor(() => expect(listCalls).toBe(2));
 		finish(false);
 		await settled(2);
 		// The second request did not rely on a link nobody received.
@@ -606,7 +632,7 @@ dbDescribe("repeated reset requests (SPEC.md section 5.3)", () => {
 		await requestReset("alice@example.edu");
 		await atSend;
 		await requestReset("alice@example.edu", "198.51.100.1");
-		await new Promise((resolve) => setTimeout(resolve, 400));
+		await vi.waitFor(() => expect(listCalls).toBe(2));
 		finish(true);
 		await settled(2);
 		expect(mails()).toHaveLength(1);

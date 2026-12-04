@@ -22,13 +22,12 @@ import {
 	consumeAccountEmailToken,
 	type IssuedAccountEmailToken,
 	issueAccountEmailToken,
-	liveAccountEmailToken,
 	markAccountEmailTokenSent,
 	releaseAccountEmailToken,
 	revokeAccountEmailToken,
 	SEND_WINDOW_MS,
-	sendingAccountEmailToken,
 	supersedeAccountEmailTokens,
+	unendedAccountEmailToken,
 } from "../account-email/tokens.js";
 import { DexCallFailed, viaDex } from "../admin/dex-accounts.js";
 import { revokeKeys } from "../api-keys/actions.js";
@@ -169,19 +168,17 @@ export function registerPasswordResetRoutes(
 				};
 			}
 			// A live link already went to this address: no new mail, and nothing counted.
-			const live = await liveAccountEmailToken(trx, found.id, "reset");
-			if (live !== null) {
+			const existing = await unendedAccountEmailToken(trx, found.id, "reset");
+			if (existing?.sent) {
 				return {
 					kind: "audit",
 					target: found.id,
 					result: "ok",
-					metadata: { tokenId: live, reused: true },
+					metadata: { tokenId: existing.id, reused: true },
 				};
 			}
 			// A link whose mail may yet fail is no reason to send nothing: wait to see.
-			if (await sendingAccountEmailToken(trx, found.id, "reset")) {
-				return { kind: "sending", target: found.id };
-			}
+			if (existing) return { kind: "sending", target: found.id };
 			const account = await perAccount.attempt(key);
 			if (!account.allowed) return { kind: "none" };
 			// Counted only for a real account, so made-up logins cannot use up the site's mail.
@@ -215,7 +212,7 @@ export function registerPasswordResetRoutes(
 		while (decided.kind === "sending" && Date.now() < giveUp) {
 			while (
 				Date.now() < giveUp &&
-				(await sendingAccountEmailToken(db, decided.target, "reset"))
+				(await unendedAccountEmailToken(db, decided.target, "reset"))?.sent === false
 			) {
 				await new Promise((resolve) => setTimeout(resolve, SENDING_POLL_MS));
 			}
