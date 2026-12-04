@@ -558,3 +558,214 @@ dbDescribe("a live help socket refuses everyone but the helper", () => {
 		);
 	}
 });
+
+/** How long an access change has to reach an open socket (SPEC.md sections 5.3, 24.7). */
+const CLOSE_WITHIN_MS = 2000;
+
+interface HeldSocket {
+	ws: WebSocket;
+	closeCode: number | null;
+}
+
+/** Open a socket and keep watching it; rejects with the HTTP status of a refusal. */
+function hold(
+	app: FastifyInstance,
+	path: string,
+	headers: Record<string, string>,
+): Promise<HeldSocket> {
+	const { port } = app.server.address() as AddressInfo;
+	const ws = new WebSocket(`ws://127.0.0.1:${port}${path}`, { headers });
+	const held: HeldSocket = { ws, closeCode: null };
+	ws.on("close", (code) => {
+		held.closeCode = code;
+	});
+	return new Promise((resolve, reject) => {
+		ws.once("open", () => resolve(held));
+		ws.once("unexpected-response", (_request, response) => {
+			reject(new Error(`${path} answered ${response.statusCode}`));
+			ws.terminate();
+		});
+		ws.once("error", reject);
+	});
+}
+
+type SocketName =
+	| "the owner's workspace socket"
+	| "the owner's terminal"
+	| "another student's workspace socket"
+	| "an administrator on that student's workspace"
+	| "the administrator's root shell"
+	| "the administrator's assistant"
+	| "the instructor's assistant"
+	| "the instructor's live help terminal";
+
+type Change = (app: FastifyInstance, world: MatrixWorld) => Promise<unknown>;
+
+const setUserColumn = (subject: string, values: Record<string, unknown>) =>
+	testDb.db
+		.updateTable("users")
+		.set(values)
+		.where("oidc_subject", "=", subject)
+		.execute();
+
+const subjectsId = async (subject: string): Promise<string> =>
+	(
+		await testDb.db
+			.selectFrom("users")
+			.select("id")
+			.where("oidc_subject", "=", subject)
+			.executeTakeFirstOrThrow()
+	).id;
+
+const accessChanges: Array<[string, Change, SocketName[]]> = [
+	[
+		"the administrator signs out",
+		(app, world) =>
+			app.inject({
+				method: "POST",
+				url: "/auth/logout",
+				headers: csrfHeaders(world.admin, PUBLIC_URL),
+			}),
+		[
+			"an administrator on that student's workspace",
+			"the administrator's root shell",
+			"the administrator's assistant",
+		],
+	],
+	[
+		"the student's session runs out",
+		async (_app, world) =>
+			testDb.db
+				.updateTable("sessions")
+				.set({ expires_at: new Date(Date.now() - 5000).toISOString() })
+				.where("user_id", "=", world.a.userId)
+				.execute(),
+		["the owner's workspace socket", "the owner's terminal"],
+	],
+	[
+		"the instructor's account is disabled",
+		() => setUserColumn("ivy", { disabled_at: new Date().toISOString() }),
+		["the instructor's assistant", "the instructor's live help terminal"],
+	],
+	[
+		"the administrator is demoted, straight in the database",
+		() => setUserColumn("carol", { role: "student" }),
+		[
+			"an administrator on that student's workspace",
+			"the administrator's root shell",
+			"the administrator's assistant",
+		],
+	],
+	[
+		"the instructor is removed from the course",
+		async () =>
+			testDb.db
+				.deleteFrom("lti_memberships")
+				.where("user_id", "=", await subjectsId("ivy"))
+				.execute(),
+		["the instructor's live help terminal"],
+	],
+	[
+		"live help ends",
+		() =>
+			testDb.db
+				.updateTable("live_help_sessions")
+				.set({ ended_at: new Date().toISOString(), end_reason: "stopped" })
+				.execute(),
+		["the instructor's live help terminal"],
+	],
+];
+
+dbDescribe("open sockets follow the access they were opened under", () => {
+	for (const [event, change, closes] of accessChanges) {
+		test(`${event}: the affected sockets close within 2 seconds, the rest stay open`, async () => {
+			await testDb.truncate();
+			const dir = mkdtempSync(join(tmpdir(), "portikus-ws-matrix-"));
+			const helper = await startFakeRootShell(join(dir, "root-shell.sock"));
+			const app = buildTestServer(testDb.db, mock.issuer, {
+				AGENT_PORT: agent.port,
+				ROOT_SHELL_SOCKET: helper.socketPath,
+			});
+			await app.listen({ port: 0, host: "127.0.0.1" });
+			const open: Record<string, HeldSocket> = {};
+			try {
+				const world = await buildMatrixWorld(app, testDb.db, AGENT_TOKEN);
+				const adminConversation = await testDb.db
+					.insertInto("assistant_conversations")
+					.values({ user_id: await subjectsId("carol") })
+					.returning("id")
+					.executeTakeFirstOrThrow();
+				const instructorConversation = await testDb.db
+					.insertInto("assistant_conversations")
+					.values({ user_id: await subjectsId("ivy") })
+					.returning("id")
+					.executeTakeFirstOrThrow();
+				const liveHelpPath = await openLiveHelp(world, world.a.terminalId);
+				const as = (jar: { cookieHeader(): string }) => ({
+					origin: PUBLIC_ORIGIN,
+					cookie: jar.cookieHeader(),
+				});
+				const plan: Array<[SocketName, string, { cookieHeader(): string }]> = [
+					[
+						"the owner's workspace socket",
+						`/workspaces/${world.a.workspaceId}/ws`,
+						world.a.jar,
+					],
+					[
+						"the owner's terminal",
+						`/workspaces/${world.a.workspaceId}/terminals/${world.a.terminalId}/ws`,
+						world.a.jar,
+					],
+					[
+						"another student's workspace socket",
+						`/workspaces/${world.b.workspaceId}/ws`,
+						world.b.jar,
+					],
+					[
+						"an administrator on that student's workspace",
+						`/workspaces/${world.a.workspaceId}/ws`,
+						world.admin,
+					],
+					["the administrator's root shell", "/admin/root-shell/ws", world.admin],
+					[
+						"the administrator's assistant",
+						`/assistant/conversations/${adminConversation.id}/socket`,
+						world.admin,
+					],
+					[
+						"the instructor's assistant",
+						`/assistant/conversations/${instructorConversation.id}/socket`,
+						world.instructor,
+					],
+					["the instructor's live help terminal", liveHelpPath, world.instructor],
+				];
+				for (const [name, path, jar] of plan) {
+					open[name] = await hold(app, path, as(jar));
+				}
+				// Give the terminal pipes a moment to prove they stay up unprompted.
+				await new Promise((resolve) => setTimeout(resolve, 300));
+				for (const [name, held] of Object.entries(open)) {
+					expect(held.ws.readyState, `${name} before the change`).toBe(WebSocket.OPEN);
+				}
+
+				const started = Date.now();
+				await change(app, world);
+				await new Promise((resolve) =>
+					setTimeout(resolve, Math.max(0, started + CLOSE_WITHIN_MS - Date.now())),
+				);
+
+				for (const [name, held] of Object.entries(open)) {
+					const shouldClose = (closes as string[]).includes(name);
+					expect(
+						held.closeCode !== null,
+						`${name} ${shouldClose ? "closed" : "stayed open"} (${event})`,
+					).toBe(shouldClose);
+				}
+			} finally {
+				for (const held of Object.values(open)) held.ws.terminate();
+				await app.close();
+				await helper.close();
+			}
+		});
+	}
+});
