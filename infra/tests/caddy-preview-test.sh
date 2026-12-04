@@ -388,6 +388,16 @@ has "a /dex/auth request asks the throttle as a sign-in start" \
   "forward_auth @dex_signin_start 127\.0\.0\.1:${API_PORT} \{" "${app}"
 has "the sign-in start is asked at /edge/signin-throttle?scope=start" \
   '^[[:space:]]+uri /edge/signin-throttle\?scope=start$' "${app}"
+# The public callback and token endpoints count against the anonymous limit
+# (SPEC.md section 24.13); the API's own code exchange arrives from loopback.
+has "the public Dex callback and token are matched for the throttle" \
+  '^[[:space:]]+path /dex/callback\* /dex/token$' "${app}"
+has "the API's own token exchange, from loopback, is left out" \
+  '^[[:space:]]+not client_ip 127\.0\.0\.1/8 ::1$' "${app}"
+has "the callback and token ask the throttle" \
+  "forward_auth @dex_protocol 127\.0\.0\.1:${API_PORT} \{" "${app}"
+has "the callback and token are asked at /edge/signin-throttle?scope=protocol" \
+  '^[[:space:]]+uri /edge/signin-throttle\?scope=protocol$' "${app}"
 has "a Dex URI longer than 1024 bytes is refused" \
   '^[[:space:]]+@dex_long_uri expression \{http\.request\.uri\}\.size\(\) > 1024$' "${app}"
 has "the long-URI refusal is a 414" '^[[:space:]]+respond @dex_long_uri 414$' "${app}"
@@ -417,7 +427,8 @@ esac
 line_of() { grep -n -- "$1" "${app}" | head -1 | cut -d: -f1; }
 dex_proxy_line="$(line_of 'reverse_proxy 127.0.0.1:5556')"
 for step in 'respond @dex_unused' 'respond @dex_long_uri' 'respond @dex_auth_other_method' \
-  'max_size 16KB' 'reverse_proxy @dex_password_post' 'forward_auth @dex_signin_start'; do
+  'max_size 16KB' 'reverse_proxy @dex_password_post' 'forward_auth @dex_signin_start' \
+  'forward_auth @dex_protocol'; do
   step_line="$(line_of "${step}")"
   if [ -n "${step_line}" ] && [ -n "${dex_proxy_line}" ] && [ "${step_line}" -lt "${dex_proxy_line}" ]; then
     ok "${step} runs before the request reaches Dex"
@@ -466,7 +477,7 @@ fi
 # /__portikus/ports/* reaches the API only through forward_auth, whose fixed
 # uri replaces the client's path; so does every other forward_auth.
 if [ "$(grep -cE '^[[:space:]]+forward_auth .*127\.0\.0\.1:'"${API_PORT}"' \{$' "${rendered}")" = \
-  "$(grep -cE '^[[:space:]]+uri /(preview/authorize|edge/signin-throttle\?scope=(password|start))$' "${rendered}")" ]; then
+  "$(grep -cE '^[[:space:]]+uri /(preview/authorize|edge/signin-throttle\?scope=(password|start|protocol))$' "${rendered}")" ]; then
   ok "every authorization subrequest to the API names its own fixed path"
 else
   bad "every authorization subrequest to the API names its own fixed path"
@@ -620,7 +631,11 @@ else
   cat >"${work}/stubs.py" <<'PY'
 import base64, hashlib, http.server, ssl, sys, threading
 
-api_port, plain_port, tls_port, cert, key, seen, challenge_port = sys.argv[1:8]
+api_port, plain_port, tls_port, cert, key, seen, challenge_port, dex_port = sys.argv[1:9]
+# The stand-in for the API's anonymous limit: each client's first three
+# throttle asks pass, later ones are refused.
+ASK_BUDGET = 3
+asks = {}
 UPSTREAMS = {"tls": (tls_port, "https"), "plain": (plain_port, "http"), "old": (plain_port, None)}
 
 class Api(http.server.BaseHTTPRequestHandler):
@@ -630,6 +645,8 @@ class Api(http.server.BaseHTTPRequestHandler):
             f.write(self.path + "\n")
         with open(seen + ".uri", "a") as f:
             f.write(self.headers.get("X-Forwarded-Uri", "") + "\n")
+        if self.path.startswith("/edge/signin-throttle"):
+            return self.throttle()
         label = self.headers.get("X-Forwarded-Host", "").split("-")[0]
         if label == "deny":
             body = b"api-refused"
@@ -643,6 +660,30 @@ class Api(http.server.BaseHTTPRequestHandler):
         if scheme:
             self.send_header("x-portikus-upstream-scheme", scheme)
         self.send_header("Content-Length", "0"); self.end_headers()
+    def throttle(self):
+        client = self.headers.get("X-Forwarded-For", "")
+        with open(seen + ".asks", "a") as f:
+            f.write("%s client=%s uri=%s\n" % (self.path, client, self.headers.get("X-Forwarded-Uri", "")))
+        asks[client] = asks.get(client, 0) + 1
+        if asks[client] <= ASK_BUDGET:
+            self.send_response(204); self.end_headers(); return
+        body = b"api-throttled"
+        self.send_response(429); self.send_header("Content-Length", str(len(body))); self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *a): pass
+
+class Dex(http.server.BaseHTTPRequestHandler):
+    """Echoes what reached it, so a test sees whether a request got through whole."""
+    def do_POST(self):
+        self.do_GET()
+    def do_GET(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", "0") or 0)).decode()
+        line = "dex method=%s path=%s body=%s" % (self.command, self.path, body)
+        with open(seen + ".dex", "a") as f:
+            f.write(line + "\n")
+        reply = (line + "\n").encode()
+        self.send_response(200); self.send_header("Content-Length", str(len(reply))); self.end_headers()
+        self.wfile.write(reply)
     def log_message(self, *a): pass
 
 def upstream(name, port):
@@ -718,6 +759,7 @@ def upstream(name, port):
 servers = [http.server.ThreadingHTTPServer(("127.0.0.1", int(api_port)), Api),
            http.server.ThreadingHTTPServer(("127.0.0.1", int(plain_port)), upstream("plain", plain_port)),
            http.server.ThreadingHTTPServer(("127.0.0.1", int(tls_port)), upstream("tls", tls_port)),
+           http.server.ThreadingHTTPServer(("127.0.0.1", int(dex_port)), Dex),
            http.server.ThreadingHTTPServer(("127.0.0.1", int(challenge_port)), upstream("challenge", challenge_port))]
 ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(cert, key)
 servers[2].socket = ctx.wrap_socket(servers[2].socket, server_side=True)
@@ -751,10 +793,10 @@ s.sendall(bytes([0x81, 0x80 | len(payload)]) + mask + bytes(b ^ mask[i % 4] for 
 frame = s.recv(2); print(s.recv(frame[1] & 0x7F).decode())
 PY
 
-  # All six sockets stay open until all are chosen: the kernel may hand a just-closed port straight back.
-  read -r live_public live_http live_api live_plain live_tls live_challenge < <(python3 -c '
+  # All seven sockets stay open until all are chosen: the kernel may hand a just-closed port straight back.
+  read -r live_public live_http live_api live_plain live_tls live_challenge live_dex < <(python3 -c '
 import socket
-held = [socket.socket() for _ in range(6)]
+held = [socket.socket() for _ in range(7)]
 for s in held:
     s.bind(("127.0.0.1", 0))
 print(*(s.getsockname()[1] for s in held))')
@@ -762,7 +804,7 @@ print(*(s.getsockname()[1] for s in held))')
   openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
     -keyout "${work}/up.key" -out "${work}/up.crt" >/dev/null 2>&1
   python3 "${work}/stubs.py" "${live_api}" "${live_plain}" "${live_tls}" \
-    "${work}/up.crt" "${work}/up.key" "${work}/api-paths" "${live_challenge}" >"${work}/stubs.log" 2>&1 &
+    "${work}/up.crt" "${work}/up.key" "${work}/api-paths" "${live_challenge}" "${live_dex}" >"${work}/stubs.log" 2>&1 &
   stubs_pid=$!
 
   ansible localhost -c local -m ansible.builtin.template \
@@ -772,7 +814,8 @@ print(*(s.getsockname()[1] for s in held))')
     -e "portikus_public_port=${live_public}" \
     -e "portikus_api_port=${live_api}" \
     -e "caddy_admin_socket=${ADMIN_SOCKET}" \
-    -e "dex_port=5556" \
+    -e "dex_port=${live_dex}" \
+    -e '{"portikus_trusted_proxies": ["127.0.0.1/32"]}' \
     -e "caddy_certificate_dir=${work}/certificate" \
     -e "caddy_challenge_port=${live_challenge}" >"${work}/render.log" 2>&1
   # Keep the test Caddy's admin, certificates and ports out of the host's
@@ -1055,6 +1098,53 @@ print(*(s.getsockname()[1] for s in held))')
     bad "no plain HTTP request reaches the API's /edge routes"
   else
     ok "no plain HTTP request reaches the API's /edge routes"
+  fi
+
+  echo ""
+  echo "--- Live: the public Dex endpoints count against the anonymous limit (SPEC.md 24.13) ---"
+
+  # These run after the /edge checks above, because the throttle asks they
+  # cause are /edge requests too.  The test Caddy trusts loopback as a proxy,
+  # so a request naming CF-Connecting-IP comes from that outside client, and
+  # one without it is this machine, as the API's own code exchange is.
+  # dex PATH CLIENT [CURL ARGS...]; an empty CLIENT is this machine.
+  dex() {
+    local p="$1" client="$2"
+    shift 2
+    curl -sk --max-time 5 --resolve "${PUBLIC_HOST}:${live_public}:127.0.0.1" \
+      ${client:+-H "CF-Connecting-IP: ${client}"} "$@" "https://${PUBLIC_HOST}:${live_public}${p}"
+  }
+  token_form='grant_type=authorization_code&code=c1&redirect_uri=x'
+  lab=203.0.113.5
+  # A sign-in from the lab's address: the start, the upstream connector's
+  # callback, and the code exchange, each within the address's budget.
+  expect "a sign-in start reaches Dex" "dex method=GET path=/dex/auth?client_id=portikus" \
+    "$(dex '/dex/auth?client_id=portikus' "${lab}")"
+  expect "a callback within the budget reaches Dex" "dex method=GET path=/dex/callback?code=c1&state=s1" \
+    "$(dex '/dex/callback?code=c1&state=s1' "${lab}")"
+  expect "the API's own code exchange reaches Dex with its form whole" \
+    "dex method=POST path=/dex/token body=${token_form}" "$(dex /dex/token '' --data "${token_form}")"
+  expect "a token request within the budget reaches Dex with its form whole" \
+    "dex method=POST path=/dex/token body=${token_form}" "$(dex /dex/token "${lab}" --data "${token_form}")"
+  # The lab's three asks are spent.
+  reached_before="$(wc -l <"${work}/api-paths.dex")"
+  expect "a callback past the budget gets the API's 429" "429 api-throttled" \
+    "$(dex '/dex/callback?code=c2&state=s2' "${lab}" -w ' %{http_code}' | awk '{ print $NF, $1 }')"
+  expect "a token request past the budget gets the API's 429" "429 api-throttled" \
+    "$(dex /dex/token "${lab}" --data "${token_form}" -w ' %{http_code}' | awk '{ print $NF, $1 }')"
+  expect "a refused request never reaches Dex" "${reached_before}" "$(wc -l <"${work}/api-paths.dex")"
+  expect "the API's own code exchange still reaches Dex" \
+    "dex method=POST path=/dex/token body=${token_form}" "$(dex /dex/token '' --data "${token_form}")"
+  expect "another address's callback still reaches Dex" "dex method=GET path=/dex/callback?code=c3" \
+    "$(dex '/dex/callback?code=c3' 203.0.113.6)"
+  expect "the callback and token asks name the protocol scope and the request" \
+    "/edge/signin-throttle?scope=protocol client=${lab} uri=/dex/token" "$(cat "${work}/api-paths.asks")"
+  expect "the sign-in start still asks as a start" \
+    "/edge/signin-throttle?scope=start client=${lab} uri=/dex/auth?client_id=portikus" "$(cat "${work}/api-paths.asks")"
+  if grep -qE 'client=(127\.|::1)' "${work}/api-paths.asks"; then
+    bad "the API's own code exchange is never counted"
+  else
+    ok "the API's own code exchange is never counted"
   fi
 
   if [ "${fail}" -gt 0 ]; then
