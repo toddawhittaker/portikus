@@ -1,7 +1,7 @@
 import { type StepUpNeed, StepUpResult } from "@portikus/contracts";
 import { ConfirmDialog, ConfirmDialogRoot } from "@portikus/ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { errorText, sendJson } from "../api/request.js";
 import { setStepUpPrompt } from "../api/stepUpPrompt.js";
@@ -41,7 +41,26 @@ export function StepUpDialog({
 	const [code, setCode] = useState("");
 	const [codeError, setCodeError] = useState<string | undefined>();
 	const [pending, setPending] = useState(false);
+	const pendingNow = useRef(false);
+	const closed = useRef(false);
+	pendingNow.current = pending;
 	const purpose = need.kind === "every_time" ? { purpose: need.purpose } : {};
+
+	// The dialog's own Escape handling starts in an effect, after the dialog is
+	// already on the page, so an early Escape would reach the dialog beneath it
+	// (SPEC.md section 25.8). Listening from the layout phase closes that gap.
+	useLayoutEffect(() => {
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key !== "Escape") return;
+			event.stopImmediatePropagation();
+			event.preventDefault();
+			if (pendingNow.current || closed.current) return;
+			closed.current = true;
+			onDone(false);
+		};
+		window.addEventListener("keydown", onKeyDown, true);
+		return () => window.removeEventListener("keydown", onKeyDown, true);
+	}, [onDone]);
 
 	// The alert dialog focuses Cancel as it opens; the code is what most people type next.
 	useEffect(() => {
@@ -73,6 +92,17 @@ export function StepUpDialog({
 		}
 	}
 
+	async function passkey() {
+		if (pending) return;
+		setPending(true);
+		try {
+			await prove({ credential: await passkeyAssertion("/me/step-up/passkey/start") });
+		} catch (failure) {
+			setPending(false);
+			throw failure;
+		}
+	}
+
 	return (
 		<ConfirmDialogRoot open onOpenChange={(open) => !open && !pending && onDone(false)}>
 			<ConfirmDialog
@@ -83,6 +113,8 @@ export function StepUpDialog({
 				confirmLabel="Confirm"
 				destructive={false}
 				pending={pending}
+				cancelDisabled={pending}
+				cancelDisabledReason="Checking your code…"
 				onConfirm={() => void confirm()}
 			>
 				<StepUpFields
@@ -94,9 +126,7 @@ export function StepUpDialog({
 					legendHidden
 					passkeyLabel="Confirm with a passkey"
 					passkeyTestId="step-up-passkey"
-					onPasskey={async () =>
-						prove({ credential: await passkeyAssertion("/me/step-up/passkey/start") })
-					}
+					onPasskey={passkey}
 				/>
 			</ConfirmDialog>
 		</ConfirmDialogRoot>

@@ -35,7 +35,13 @@ import type { ChatState } from "../chat/chatStore.js";
 import { MessageList } from "../chat/MessageList.js";
 import { useMediaQuery } from "../common/useMediaQuery.js";
 import { useMe } from "../useMe.js";
-import { ApprovalCard, type ApprovalCardData, approvalTitle } from "./ApprovalCard.js";
+import {
+	ApprovalCard,
+	type ApprovalCardData,
+	approvalTitle,
+	NOT_APPROVED_TEXT,
+	NOT_SENT_TEXT,
+} from "./ApprovalCard.js";
 import { AssistantComposer } from "./AssistantComposer.js";
 import { useAssistant } from "./AssistantContext.js";
 import {
@@ -554,9 +560,12 @@ function ConversationView({
 }) {
 	// A refused approval that was not sent again gives its card fresh buttons.
 	const [answerResets, setAnswerResets] = useState(0);
-	const { store, answer } = useAssistantConversation(summary.id, () =>
-		setAnswerResets((count) => count + 1),
-	);
+	// The card is remounted on a reset, so the panel says what its own alert cannot (SPEC.md section 25.8).
+	const [notApproved, setNotApproved] = useState("");
+	const { store, answer } = useAssistantConversation(summary.id, (reason) => {
+		setAnswerResets((count) => count + 1);
+		setNotApproved(reason === "lost" ? NOT_SENT_TEXT : NOT_APPROVED_TEXT);
+	});
 	const state = useStore(store);
 	const resolved = useResolvedCard(store);
 	const cards = state.cards.filter(isPermission);
@@ -661,9 +670,11 @@ function ConversationView({
 								card={card}
 								autoFocus
 								waiting={cards.length - 1}
-								onAnswer={(optionId, confirmation) =>
-									answer(card.id, optionId, confirmation)
-								}
+								notice={notApproved}
+								onAnswer={(optionId, confirmation) => {
+									setNotApproved("");
+									return answer(card.id, optionId, confirmation);
+								}}
 							/>
 						) : resolved ? (
 							<ApprovalCard
@@ -688,7 +699,7 @@ function ConversationView({
 				</div>
 			</div>
 			<p className="sr-only" aria-live="polite" data-testid="assistant-announcer">
-				{announcement}
+				{notApproved || announcement}
 			</p>
 		</section>
 	);

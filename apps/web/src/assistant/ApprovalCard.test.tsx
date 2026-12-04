@@ -314,6 +314,13 @@ describe("a card for an action that needs a step-up proof (SPEC.md section 5.3)"
 		expect(prompt).not.toHaveBeenCalled();
 	});
 
+	test("the error region is an assertive live region, mounted before it has text", () => {
+		render(<ApprovalCard card={GUARDED} onAnswer={() => true} />);
+		const region = screen.getByRole("alert");
+		expect(region.getAttribute("aria-live")).toBe("assertive");
+		expect(region.textContent).toBe("");
+	});
+
 	test("Cancel sends nothing and says the card is still waiting", async () => {
 		setStepUpPrompt(async () => false);
 		const onAnswer = vi.fn(() => true);

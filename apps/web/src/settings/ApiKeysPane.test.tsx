@@ -612,13 +612,30 @@ describe("undoing what a key changed (SPEC.md section 20.4)", () => {
 		expect(confirm.textContent).not.toContain("Checking");
 	});
 
+	test("the status line that carries the outcome is an explicit polite live region", async () => {
+		await openRevoke();
+		const line = screen.getByTestId("api-keys-status").parentElement;
+		expect(line?.getAttribute("role")).toBe("status");
+		expect(line?.getAttribute("aria-live")).toBe("polite");
+	});
+
 	test("Revoke waits for the list, so an undo is never skipped by a fast click", async () => {
 		staffChanges = [GRANT];
 		const confirm = await openRevoke();
 		const button = within(confirm).getByRole("button", { name: "Revoke key" });
 		expect(button.getAttribute("aria-disabled")).toBe("true");
 		expect(confirm.textContent).toContain("Checking what this key changed");
+		// The loading sentence is read out once.
+		const said = () =>
+			within(confirm)
+				.getAllByRole("status")
+				.map((region) => region.textContent)
+				.join("|");
+		expect(said()).not.toContain("Checking what the key changed");
+		// The dialog's reason line says it; the list's own status region does not say it again.
+		expect(said().match(/Checking what/g)).toHaveLength(1);
 		await within(confirm).findByRole("checkbox");
+		expect(said()).toContain("1 staff change can be undone.");
 	});
 
 	test("what was undone is announced, and what was not is listed with the reason", async () => {
@@ -639,7 +656,10 @@ describe("undoing what a key changed (SPEC.md section 20.4)", () => {
 			),
 		);
 		const problem = screen.getByTestId("api-keys-not-undone");
-		expect(problem.getAttribute("role")).toBe("alert");
+		const region = screen.getByTestId("api-keys-not-undone-region");
+		expect(region.getAttribute("role")).toBe("alert");
+		expect(region.getAttribute("aria-live")).toBe("assertive");
+		expect(region.contains(problem)).toBe(true);
 		expect(problem.textContent).toContain("1 change could not be undone.");
 		expect(problem.textContent).toContain("Made Ada Lovelace an administrator.");
 		expect(problem.textContent).toContain("Ada Lovelace is the last administrator.");
