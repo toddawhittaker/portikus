@@ -588,11 +588,13 @@ describe("users and sessions", () => {
 			"steady traffic keeps a session alive until twelve hours after sign-in",
 			async () => {
 				const token = await newSession();
-				// Presence and socket re-checks look the session up at least every minute.
-				for (let at = minutes(1); at < minutes(12 * 60); at += minutes(1)) {
+				// One request inside every 30-minute idle window is enough.
+				for (let at = minutes(29); at < minutes(12 * 60); at += minutes(29)) {
 					vi.setSystemTime(start + at);
 					expect(await loadSession(t.db, token)).not.toBeNull();
 				}
+				vi.setSystemTime(start + minutes(12 * 60 - 1));
+				expect(await loadSession(t.db, token)).not.toBeNull();
 				vi.setSystemTime(start + minutes(12 * 60));
 				expect(await loadSession(t.db, token)).toBeNull();
 			},
