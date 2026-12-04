@@ -71,3 +71,5 @@ file or run anything that does.
   student questions and answers on disk.
 - **Codex with no shell tool.** It changes the tool list, which loses the
   prompt cache.
+
+**Amended 2026-12-03 by #2468:** a side conversation promises that it cannot change files. MCP tools that their own server marks read-only still run there, as in the main chat, and the interface and Help say so instead of calling it simply read-only (SPEC.md section 10.2).

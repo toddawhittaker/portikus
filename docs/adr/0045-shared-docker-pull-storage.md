@@ -88,3 +88,5 @@ shared-cache availability note (SEC5) are in SPEC.md section 24.5.
   seconds first.
 - The seed records the image version it was built on, because its
   Docker data must suit the workspace image's Docker version.
+
+**Amended 2026-12-03 by #2421:** the Docker Hub credential, if set, must be a public-read-only token, and configuration refuses a token that can read a private repository. The cache serves public repositories only (SPEC.md sections 16.6 and 24.5).

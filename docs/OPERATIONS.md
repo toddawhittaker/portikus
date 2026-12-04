@@ -1465,7 +1465,9 @@ what is where.
   It pauses both timers while it runs, and removes the set's `REQUESTED`
   marker, so a set copied back in does not count against the limit on
   requested backups.
-- **Off-server copies are the real backup.** With
+- **Off-server copies of the sets are optional.** Recovery from losing the
+  server is the operator's job, through whole-server backups at the
+  hypervisor (docs/SPEC.md section 24.9). With
   `portikus_backup_offsite` set, `portikus-backup-offsite.timer` pushes
   the newest verified set every hour with a write-only key: the target
   runs it through `rrsync -wo` into `incoming`, and the target's own
@@ -1663,6 +1665,21 @@ then `make rehearsal-destroy`.
 apt-installed server is lost, follow docs/INSTALL.md, "Rebuilding from an
 off-site backup", on a new server with the same web address and port, so
 the database's recorded Dex issuer still matches.
+
+**After a restore.** A restore voids every API key and cancels every
+pending invitation, password-reset link, account-link request and assistant
+approval before any service starts. The first administrator view then shows
+a notice with the backup's date and the staff and disabled accounts. If the
+old server still exists, re-apply later changes from its audit log, by hand
+or with an MCP client using a fresh key made in the browser. docs/INSTALL.md,
+"Rebuilding from an off-site backup", has the steps.
+
+**After a hypervisor rollback.** Putting the whole server back from a
+hypervisor backup (for example Proxmox Backup Server) is accepted, with no
+extra tool. It brings back revoked API keys, old invitations and reset links,
+and removed roles, because Portikus's own restore clean-up does not run.
+Review the API keys, the invitations and the staff roles afterwards
+(docs/SPEC.md section 24.9).
 
 ## The rehearsal VM
 
@@ -1939,6 +1956,16 @@ and prices for this size, dated 2026-09-23.
   the retired pilot VM, a VM Ansible or a restore is using, and a VM without memory
   or disk room for N workspaces. It removes only the users and workspaces
   it made. Destroy the rehearsal VM afterwards if it held restored data.
+- **Before a class starts** (docs/SPEC.md sections 25.2 and 30), on the
+  production VM while it is still empty: run `make security-test`, then the
+  full load test, which is the class size plus one abusive workspace (24
+  plus 1 for the Kitestring class). The rehearsal VM is small on purpose
+  (about 8 cores and 8 GB) and cannot say whether the production VM holds
+  the class; only a run on the production VM can. The load-test script
+  refuses any target but the rehearsal VM until a documented one-time
+  override for the production VM exists, and the abusive-workspace phase
+  and a noisy-neighbour run in each release's nightly rehearsal are still
+  to be built (#2470).
 
 ## The site certificate
 

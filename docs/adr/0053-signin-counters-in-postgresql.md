@@ -70,3 +70,5 @@ password, because whoever spent the codes knows it.
   left out.
 - Counting from `audit_events` was rejected: audit rows are written
   after Dex answers, and sign-in starts are not audited.
+
+**Amended 2026-12-03 by #2507:** sign-in limits apply per account, per address and site-wide, and clients sharing an address can slow each other's password sign-ins, though never an existing session or an LMS launch. The public Dex callback and token endpoints count against the anonymous request budget (SPEC.md sections 5.3 and 24.13).

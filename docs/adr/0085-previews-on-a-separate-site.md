@@ -72,3 +72,5 @@ test only some of them.
   cookies drop it in a frame; that is the failure this decision works around.
 - **Add WebKit to CI.** It cannot test the case that matters (decision 5), so
   it would add run time and pass without proving anything.
+
+**Amended 2026-12-03 by #2466:** the Public Suffix List is not available for Portikus preview domains, whose guidelines decline lab and single-organisation use (checked 2026-12-03), so previews stay one site to browsers. The decided mitigation is clearing the preview domain's cookies in a helper's browser when the helper opens a different student's preview (SPEC.md section 24.3, BROWSER-HANDLING.md sections 7.4 and 16.4). Decision 4 and the rejected alternative above still hold: Portikus reads `Sec-Fetch-Site`, not the list.

@@ -154,6 +154,8 @@ Top-level preview tabs may use an unpartitioned host-only cookie. The embedded a
 
 The embedded preview tells a blocked cookie from an ended session by timing. A session revoked, or a user signed out, within 60 seconds of the embedded preview opening shows "Preview blocked by your browser" instead of the sign-in page. A cookie the browser blocks after those 60 seconds, for example when the frame is reloaded later, shows the sign-in page.
 
+Added by the 2026-12 security review (#2466): an internet-facing production install puts previews on a registrable domain separate from the application's and used for nothing else, and setup warns when it is not. The same-site layout of section 7.1 stays supported for installs that cannot issue a second domain.
+
 ### 7.3 Prohibited deployment shape
 
 Student applications must not be mounted below the trusted application host as paths:
@@ -166,11 +168,20 @@ Cookie `Path` is not a security boundary, and student scripts served from the sa
 
 ### 7.4 Remaining risks
 
-These are accepted and not fixed by the gateway. A student's preview page is hostile code (section 16.2), and a browser treats every preview under a suffix that is not on the Public Suffix List as one site.
+These are accepted and not fixed by the gateway. A student's preview page is hostile code (section 16.2), and a browser treats every preview under one preview suffix as one site. The Public Suffix List cannot change that (see below).
 
-- **Script-set cookies.** A page can run `document.cookie = "x=1; Domain=<suffix>; Path=/"`. The browser stores that cookie for the whole suffix and sends it to every other preview it opens, framed or in a tab. The gateway removes `Domain` only from cookies a server sets with `Set-Cookie`; it cannot see script. Only a browser that loads that student's preview is exposed, chiefly an instructor in live help. The Portikus session is not at risk: its `__Host-` prefix forbids `Domain`, and `HttpOnly` stops script overwriting it. A student application that trusts a cookie another preview could have planted is exposed to it.
+- **Script-set cookies.** A page can run `document.cookie = "x=1; Domain=<suffix>; Path=/"`. The browser stores that cookie for the whole suffix and sends it to every other preview it opens, framed or in a tab. The gateway removes `Domain` only from cookies a server sets with `Set-Cookie`; it cannot see script. Only a browser that loads that student's preview is exposed, chiefly an instructor in live help, and Portikus clears the preview domain's cookies in a helper's browser before it opens a different student's preview (below). The Portikus session is not at risk: its `__Host-` prefix forbids `Domain`, and `HttpOnly` stops script overwriting it. A student application that trusts a cookie another preview could have planted is exposed to it.
 - **Cookie-jar pressure.** A browser caps cookies per registrable domain, so one preview's page can fill the jar and push out other previews' cookies, including another preview's `__Host-portikus-preview`. The victim's preview then asks for a fresh bootstrap. This is a nuisance, not a leak.
-- **The full fix** is a preview suffix on the Public Suffix List's private section, or a registrable domain per workspace. A separate registrable preview domain (section 7.2) keeps both risks among previews, away from the Portikus application's own domain, but does not remove them.
+- **A separate registrable preview domain** (section 7.2) keeps both risks among previews, away from the Portikus application's own domain, but does not remove them.
+- **The Public Suffix List is not available.** Its guidelines decline projects serving fewer than thousands of users, and single-organisation or lab use (publicsuffix/list wiki, Guidelines, https://github.com/publicsuffix/list/wiki/Guidelines, checked 2026-12-03). Do not propose it. A registrable domain for each workspace was considered and not chosen.
+
+Added by the 2026-12 security review (#2466). Previews under one preview domain are one site to browsers, so Portikus mitigates that in the helper's browser:
+
+- a helper opening a different student's preview first has every cookie on the preview domain cleared in their browser (section 16.4);
+- preview WebSocket upgrades must come from the destination preview's own origin (#2411), which is permanent work and not a stopgap; and
+- preview tickets never appear in Caddy, tunnel or CDN logs (section 16.5).
+
+Cross-student cookie sharing can only happen in a browser that opens several students' previews, which means an instructor or a live-help helper. A student only ever views their own previews. The accepted costs are that a helper switching students loses the previous student's preview session, including any sign-in inside that student's app, which is set up again when reopened, and that two students' previews cannot stay open side by side in one browser. The application's own cookies are on a different registrable domain and are not affected.
 
 ## 8. Hostname format and routing identity
 
@@ -291,6 +302,8 @@ The preview session must:
 - be revocable independently of the main Portikus session (reset preview data, workspace deletion); and
 - contain no username, internal address, or provider token.
 
+Added by the 2026-12 security review (#2423): "immediately" above covers new requests and a helper's streams, which close within 2 seconds through the session-tracked bridge (section 10). A student's own preview connections to their own app are not re-checked once open; they end when the page closes.
+
 ### 9.3 Main Portikus session cookie
 
 The main Portikus session must use a host-only cookie on the exact application host:
@@ -344,6 +357,8 @@ takes effect up to 2 seconds late; a preview reset takes effect at once. A cooki
 that matches no live session is never kept. One preview session may make
 2,000 authorized requests per 10 seconds; past that it gets a 429 "Too many
 requests" page with `Retry-After` (SPEC.md section 24.7).
+
+Added by the 2026-12 security review (#2423): the authorization answer says whether the viewer is the owner or a helper (live help, instructors). A helper's traffic, both requests and WebSocket upgrades, is always routed through the session-tracked bridge (`apps/api/src/preview/bridge.ts`), which tracks helper connections by preview session and closes only those, within 2 seconds, when that access ends; other authorized streams to the same port stay open. A student's own preview streams are not cut once open: development servers such as Vite reload the whole page when their socket drops, and cutting them on a timer would interrupt the student's work while protecting the owner only from their own data.
 
 The authorization endpoint must be reachable only from the edge/service network. It must not accept a client-supplied identity header as proof of authentication.
 
@@ -559,8 +574,8 @@ Student preview code must be treated as hostile. It must not receive:
 - control-plane internal headers; or
 - API responses through permissive CORS.
 
-Cookies are not isolated by site. A preview suffix that is not on the Public
-Suffix List makes every preview host one site for cookies, so a student's
+Cookies are not isolated by site. Every preview host under one preview suffix
+is one site for cookies, so a student's
 application could otherwise send `Domain=` the suffix and every other
 student's preview would receive the cookie ("cookie tossing"). The gateway
 therefore keeps a cookie that a student's server sets in a `Set-Cookie`
@@ -582,9 +597,12 @@ This is not complete isolation. Script on a preview page can run
 `document.cookie = "x=1; Domain=<suffix>"` and the browser keeps that cookie
 for every preview under the suffix; one preview's page can also fill the
 browser's cookie jar and crowd out others' cookies. The gateway cannot
-prevent either, so they are listed as remaining risks (section 7.4), and
-only a preview suffix on the Public Suffix List, or a registrable domain per
-workspace, removes them.
+prevent either, so they are listed as remaining risks (section 7.4). The
+Public Suffix List is not available for Portikus preview domains, so a
+helper's browser is protected another way: before a helper opens a different
+student's preview, the preview domain's cookies are cleared (section 16.4).
+Preview WebSocket upgrades must come from the destination preview's own
+origin (SPEC.md section 24.3, #2411).
 
 Nothing more is filtered inbound. A `Cookie` header does not say which host
 set each cookie, so the gateway cannot tell a planted one from the host's
@@ -620,7 +638,9 @@ What the reset answer clears, exactly:
 - A `Set-Cookie` expires the Portikus preview cookie for that origin.
 - One further `Set-Cookie` per cookie name the request carried expires that name with `Path=/`, `Max-Age=0`, and `Secure` where the site is https. The fetch is made with credentials, so in the same-site deployment it carries the preview origin's cookies; Caddy strips only the Portikus preview cookie before the API sees the request, so what is left is the student application's own cookies. A cookie the application set on a narrower path, or for a parent domain, is not cleared: nothing in the request says which it was.
 
-The `"cookies"` directive must never be sent: browsers apply it to the whole registrable domain, which in a same-site deployment the Portikus host shares with the preview hosts, so it would delete the student's Portikus session cookie and sign them out. The reset response is the same whether or not a preview cookie came with the request, so an unauthenticated caller can at most clear its own browser's data for that one origin.
+The reset answer never sends the `"cookies"` directive: browsers apply it to the whole registrable domain, which in a same-site deployment the Portikus host shares with the preview hosts, so it would delete the student's Portikus session cookie and sign them out. Only the helper-switch answer below sends it, and only on a preview domain that is a registrable domain separate from the Portikus host. The reset response is the same whether or not a preview cookie came with the request, so an unauthenticated caller can at most clear its own browser's data for that one origin.
+
+Added by the 2026-12 security review (#2466): when a helper (an instructor in live help) opens a preview for a different student than the last one, the web app first calls a small gateway endpoint on the preview domain. It answers from a page Portikus controls with `Clear-Site-Data: "cookies"`, which browsers apply to the whole preview domain. This is exactly why student apps may not send that header themselves (#2435), so anything one student's app planted is gone before the next student's app loads. The Portikus application's own cookies are on a different registrable domain and are not affected. The endpoint is separate from the reset above, which clears storage only. A student's own previews are not reset when they move between their own projects. Where the preview suffix is not a registrable domain separate from the application's, the endpoint is not used, because the same answer would sign the helper out of Portikus. Linked: #2463 keeps the preview ticket away from a preview's service worker.
 
 ### 16.5 Logging
 
@@ -633,6 +653,8 @@ Preview logs may include user ID, workspace ID, port, request method, normalized
 - authorization headers;
 - student application cookies; or
 - full URLs known to contain provider authentication data.
+
+Added by the 2026-12 security review (#2466): a preview ticket never appears in Caddy's logs, a tunnel's logs or a CDN's logs. docs/INSTALL.md lists the tunnel and Cloudflare log settings that keep query strings out of logs.
 
 ## 17. Preview data model and contracts
 
@@ -743,6 +765,8 @@ Only `http:` and `https:` URLs may be brokered. Reject `javascript:`, `data:`, `
 
 Browser popup blockers make silent tab creation unreliable and surprising. The UI should require a user click unless a direct user action in Portikus initiated the CLI launch and the browser permits the resulting navigation.
 
+Added by the 2026-12 security review (#2468): the broker shows the destination, requires the owner's click, and never stores or logs sign-in URLs, codes or tokens.
+
 ## 19. Authentication strategy
 
 Use this order for coding-agent and developer-tool authentication:
@@ -788,6 +812,8 @@ type BrowserAuthAdapter = {
 
 Unknown tools use the generic URL broker and require the student to choose. Provider-specific adapters must remain small and version-tested; the terminal system must not depend on undocumented agent internals.
 
+Added by the 2026-12 security review (#2468, ADR 0079): MCP servers used inside a workspace sign in through the CLI there, which keeps the token in the workspace. The URL broker shows the destination, requires the owner's click, and never stores or logs sign-in URLs, codes or tokens. Portikus's own MCP server accepts only scoped Portikus API keys until #2070 adds sign-in (SPEC.md section 20.4).
+
 ## 20. Why external browsers cannot satisfy every loopback flow
 
 If a CLI in the workspace listens on:
@@ -826,7 +852,7 @@ An `open-url` event is a request, not permission. Portikus must show the destina
 
 ### 21.3 Secrets and telemetry
 
-At all boundaries, redact URL query strings and fragments unless the protocol needs them in transit. Metrics should name the provider adapter and outcome, not the full URL. Errors shown to the student may include the public origin and a correlation ID but must not echo tokens.
+At all boundaries, redact URL query strings and fragments unless the protocol needs them in transit. Metrics should name the provider adapter and outcome, not the full URL. Errors shown to the student may include the public origin and a correlation ID but must not echo tokens. Sign-in URLs, codes and tokens, including those of MCP servers that sign in through a CLI in the workspace, are never stored or logged (section 19.3).
 
 ## 22. Suggested service boundaries
 

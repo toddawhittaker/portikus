@@ -344,6 +344,8 @@ Added by Epic 14.3 (ADR 0032): every account accepts the acceptable-use statemen
 - `POST /me/acceptable-use {version}` is CSRF-checked. It is one conditional update of the account plus the audit row `user.acceptable_use_accepted` with `{version}`, in one transaction. When `version` is not the current one it answers 409 `ACCEPTABLE_USE_CHANGED` and records nothing, so nobody accepts a text they did not see.
 - The gate is checked on every request, so a text change reaches people already signed in at their next request. Their workspaces keep running. An administrator who saves a new text meets the gate too.
 
+Added by the 2026-12 security review (#2410): Portikus serves one institution. A site may register more than one LMS platform only if their issuers differ. Setup and the admin LMS page refuse a second registration with an issuer already registered. Within one registration, launches from different deployments that carry the same context ID are the same course. An account keyed by issuer and `sub` is safe under this rule, because LTI Core requires `sub` to be unique within an issuer. Scoping courses and accounts by registration and deployment is the upgrade path if Portikus ever serves more than one school. The LMS key-set and roster calls follow the outbound-request rules of section 24.1 (#2417).
+
 ### 5.2 Authorization
 
 Access must be denied by default.
@@ -390,10 +392,12 @@ flag until it does.
 
 Added by Epic 42 (ADR 0057): an instructor sees a student's project only
 while the student shares it, and only read-only. A share covers one
-project, reaches the instructors of every course the student belongs to,
-and ends after 24 hours, when the student stops it, or when the project
+project, goes to one course (changed by the 2026-12 security review,
+#2467, below), and ends after 24 hours, when the student stops it, or when the project
 is archived. An instructor never opens a student's files on their own
 initiative, and an administrator still gets 404 on a student's files.
+
+Changed by the 2026-12 security review (#2467, ADR 0057): a share names one course; only that course's current instructors can open it, and every read re-checks that the viewer is still an instructor of that course. This replaces the audience in the Epic 42 paragraph above. The share dialog picks the course automatically when the student has only one, and asks when they have several. Instructors are trusted staff, so a failure of that trust is a matter for the institution's HR process, not something Portikus guards against technically (the same reasoning kept live-help typing as designed, ADR 0063). The dialog tells the student that instructors will see every file, Git change and check output in the project, so passwords do not belong in project files. Ending a share stops further reads at once.
 
 Added by Epic 48 (ADR 0063): live help. A student may invite one
 instructor, who must teach one of the student's courses, to watch one
@@ -424,6 +428,16 @@ first write an instructor has on the Course page. An administrator may set
 any course's profile. The language-server socket (section 13.6) is owner
 only: no administrator, instructor, share viewer or live-help helper may
 open it.
+
+Added by the 2026-12 security review (#2415, ADR 0058): roster sync, removals and closing a course.
+
+- **Daily roster sync.** For each course with roster sync (NRPS, the LTI Names and Role Provisioning Service) configured, the worker syncs the roster once a day in the early morning, site local time, without waiting for page visits. The school's Canvas updates from its student information system overnight, so a more frequent sync adds nothing. A failed or partial sync changes nothing, and raises an administrator alert after two consecutive failed days. A roster that would remove the last instructor is still refused, and raises an administrator alert naming the course.
+- **Removals stay.** A member removed inside Portikus stays removed through later launches until an instructor or administrator lifts the removal.
+- **Keys follow the current role.** An API key owned by an account whose staff authority comes from LMS course roles works only while that role is current at the time of use (sections 20.4 and 24.13).
+- **Closing a course.** An instructor of the course or an administrator can close it at the end of term, and can reopen it, which restores students' normal access. Closing and reopening are both audited. Closing freezes the course for students: launches from the LMS open the post-course view instead of the workspace, the daily sync stops for the course, live help for the course ends (section 14.4), and students can no longer create new shares to the course's instructors. It does not freeze instructors: they keep their own workspaces and full access to the closed course's roster, history and existing shares.
+- **The post-course view.** A student whose only course memberships are closed courses gets a separate, limited interface. The only thing it does is list their projects and download each one as a zip, using the existing project download. It has no terminal, editor, coding agent, chat or preview. The API enforces this, not just the page: workspace routes other than the project list and the download are refused for such a student. Portikus may start the workspace in the background to serve a download, without exposing any other feature.
+- **Assumptions.** (a) A student who is also in another open course keeps normal access; the post-course view applies only when every course they belong to is closed. (b) The post-course view lets them download all their projects, not only the ones started from that course, because the workspace is theirs. (c) Accounts that do not come from an LMS (local accounts, staff) are never put in the post-course view.
+- **Retention.** A course's close date starts the retention clock for its students' data (section 25.10).
 
 P2 roles may include:
 
@@ -495,6 +509,28 @@ Added by Epic 50 (ADR 0064): emailed password reset and invitations.
 - Limits: 5 reset requests an hour per client address (429); 3 an hour per account and 100 an hour for the site, both silent, where the site cap counts only real eligible accounts; 5 sends an hour per account that an administrator triggers; 20 wrong or expired tokens per 10 minutes per address at completion.
 - Completing a link sets the password (the rules above), clears "must change password", ends every session, preview session and known-device cookie, and emails a confirmation. It starts no session and never counts as a passed second factor.
 - A new link revokes only older links for the same account and purpose. Every credential or access change revokes all of an account's links: the holder's own password change, an administrator's password reset or second-factor reset, disable, enable, and an email change. A link whose mail failed to send is revoked at once, so no live link exists that nobody received, and older links for the account stay as they were; this holds for an administrator's send and for the self-service reset. The API deletes ended rows hourly.
+
+Added by the 2026-12 security review (#2465, ADRs 0008, 0048, 0049 and 0064): one lifecycle for sessions, resets and invitations.
+
+- A web session ends after 12 hours from sign-in, or after 30 minutes with no request from any open tab, whichever comes first. An open tab's normal background traffic counts as activity, so a student working in an open tab is never signed out for idleness: the workspace's presence updates, sent every 60 seconds, keep a working tab's session alive. Only closed or sleeping tabs time out, which covers a shared lab computer. The 30 minutes is the inactivity figure of NIST SP 800-63B (revision 3, authenticator assurance level 2), the same one behind the step-up window below.
+- The session ID is replaced on sign-in, on passing any gate (second factor, forced password change, acceptable use) and on every step-up proof, and the old ID stops working.
+- Any change to an account's password, second factor or email address cancels its outstanding reset links and ends its other sessions. A reset request never cancels a pending invitation, and repeated reset requests reuse a live link instead of sending new ones.
+- Every one-time token (invitation, reset link, enrollment) is claimed atomically and works exactly once.
+- If a reset completes in Portikus but fails in Dex, the account stays behind the password gate and the reset can be retried safely.
+
+Added by the 2026-12 security review (#2414, ADRs 0026 and 0048): one step-up rule for a named list of sensitive actions. These actions require a second-factor proof made in the same session within the last 30 minutes:
+
+- granting a staff role, inviting staff or re-enabling a staff account;
+- resetting another user's password or second factor;
+- replacing the backup key;
+- changing sign-in, LMS, account-link or alert-channel settings, which includes changing or turning off an alert destination (#2473);
+- creating, renewing or rotating an API key.
+
+The window counts from the proof, not from activity, so a busy hijacked session cannot extend it, and a proof unlocks actions only in the session that made it. Two actions ask for their own proof every time, with no window: exporting the backup key, which unlocks every student's backups and is rare, and opening the root shell (section 20.3). Accounts without a Portikus second factor (SSO, LMS launch) are exempt and rely on their provider; this is an assumption of the rule. API keys and MCP are not affected: a key proved the factor when it was created, and staff changes made with a key raise an alert (section 20.4). The built-in assistant acts as the signed-in person, so its approval card for a listed action asks for the proof when the window has lapsed. The 30-minute window follows NIST SP 800-63B (revision 3), which at authenticator assurance level 2 requires a session to re-authenticate after 30 minutes of inactivity; one prompt covers a normal stretch of administrative work. Adding proof of upstream multi-factor for SSO staff was not chosen; revisit it if SSO staff are added.
+
+Added by the 2026-12 security review (#2423): every socket the API holds is tied to its session and the authority it was opened under (role, course membership, live-help grant). Logout, session expiry, account disable, role change, course removal and the end of live help close the affected sockets within 2 seconds, and a periodic re-check closes any the events missed. A helper's preview traffic (live help, instructors) always goes through the session-tracked bridge, which closes it within 2 seconds when that access ends. A student's own preview connections to their own app are not re-checked once open; they end when the page closes. Cutting a student's own streams on a timer was rejected: development servers such as Vite reload the whole page when their socket drops, and the cut would protect the owner only from their own data (sections 14.4 and 24.7).
+
+Added by the 2026-12 security review (#2507, ADR 0053): sign-in limits apply per account, per address and site-wide. Clients sharing an address can slow each other's password sign-ins, but never affect an existing signed-in session or an LMS launch. Section 24.13 lists exactly which limits a known device and a passkey or recovery-code holder bypass. The public Dex endpoints (`/dex/callback`, `/dex/token`) count against the anonymous request budget, while Portikus's own server-to-server token exchange does not.
 
 ### 5.4 Multiple browser connections
 
@@ -1492,7 +1528,9 @@ Added by Epic 66: the sign-in check. The chat host asks the agent whether the st
 
 Added by Epic 67: choosing a different model or version in a chat that has history, for either agent, first asks in a confirmation dialog, because the prompt cache belongs to one model and the new model reads the whole conversation again at the cache-write price. The dialog says so with the context meter's figure to the nearest thousand tokens ("about 30k tokens", left out until the meter has one) and offers "Change model", "Start fresh chat with handoff" (the handoff of section 10.8) and "Cancel", which leaves the picker on the old model. An empty chat, and effort and permission changes, switch with no question.
 
-Added by Epic 74 (ADR 0083): side conversations. Typing `/btw` in a chat tab opens a side conversation in a split inside the chat pane, titled "Side: <chat name>"; it is not part of the saved layout (section 7.6). It sees the main conversation as it stands, and its questions and answers never enter the main conversation or steer the running turn. It is read-only, and the chat host enforces that: Claude's side question runs with no tools, and Codex's runs in an ephemeral fork of the thread, made again for each question, with a read-only sandbox and approval policy `never`, where read-only commands are allowed. A chat has one side conversation and it takes one question at a time, on the main chat's model. The host keeps it in memory, so it survives a reload, and it ends when the student closes the pane, on `/clear`, on an agent swap, on a host restart or when the workspace stops. It is never written to disk or logged (ADR 0012). The `/btw` command is offered only when the host lists it. In a Codex side conversation, Codex itself refuses an MCP (Model Context Protocol) tool call that needs approval, because the fork runs with approval policy `never`, while a tool whose server marks it read-only (`readOnlyHint`) runs without asking, as it does in the main chat; MCP servers are not turned off for the fork, because that changes the tool list and loses the prompt cache. Threads that a side fork spawns are side threads too: their requests are refused and their events stay out of the main conversation.
+Added by Epic 74 (ADR 0083): side conversations. Typing `/btw` in a chat tab opens a side conversation in a split inside the chat pane, titled "Side: <chat name>"; it is not part of the saved layout (section 7.6). It sees the main conversation as it stands, and its questions and answers never enter the main conversation or steer the running turn. It cannot change files, and the chat host enforces that: Claude's side question runs with no tools, and Codex's runs in an ephemeral fork of the thread, made again for each question, with a read-only sandbox and approval policy `never`, where read-only commands are allowed. A chat has one side conversation and it takes one question at a time, on the main chat's model. The host keeps it in memory, so it survives a reload, and it ends when the student closes the pane, on `/clear`, on an agent swap, on a host restart or when the workspace stops. It is never written to disk or logged (ADR 0012). The `/btw` command is offered only when the host lists it. In a Codex side conversation, Codex itself refuses an MCP (Model Context Protocol) tool call that needs approval, because the fork runs with approval policy `never`, while a tool whose server marks it read-only (`readOnlyHint`) runs without asking, as it does in the main chat; MCP servers are not turned off for the fork, because that changes the tool list and loses the prompt cache. Threads that a side fork spawns are side threads too: their requests are refused and their events stay out of the main conversation.
+
+Added by the 2026-12 security review (#2468, ADRs 0079 and 0083): what a side conversation promises is that it cannot change files. Claude's side questions run with no tools, and Codex's run in a read-only sandbox where anything needing approval is refused. MCP tools that their own server marks read-only still run there, as in the main chat. MCP servers stay on in Codex side conversations, because turning them off changes the tool list and loses the prompt cache, which would cost students their cache discount on every side question. The interface and Help say "can't change your files" and add a sentence about tools marked read-only by their own server; they do not call a side conversation simply "read-only".
 
 ### 10.3 Direct CLI use
 
@@ -1511,6 +1549,8 @@ The system must support both:
 
 P0 does not require a general-purpose secrets-management UI.
 
+Added by the 2026-12 security review (#2419): in production the institution-provided model follows the rule in section 10.6, which allows only a key issued to one student.
+
 ### 10.5 Student-owned credentials
 
 Student-owned agent configuration may persist in the user's home directory.
@@ -1523,7 +1563,7 @@ The platform must not expose another student's credentials.
 
 Institution-provided credentials must not be written into project files automatically.
 
-Where feasible, they should be supplied to the agent process using environment variables, provider-specific credential mechanisms, or a future credential broker.
+Added by the 2026-12 security review (#2419): in production, Portikus refuses to place a shared institutional provider key in any workspace. Institution-paid coding-agent access works only with a provider key issued to one student, and each such key has its own provider-side spending cap. A site that cannot issue such keys disables institution-provided access. The launcher does not forward the API's own provider keys into workspace launches or chat-switch contracts in production, and refuses a launch that would. A per-student key may be supplied to that student's agent process using environment variables or a provider-specific credential mechanism, and it reaches only that student's workspace; how such a key is issued, stored and delivered is settled when it is built. Provider keys stay out of platform logs and exported environment snapshots. The reason is that a student controls the workspace's environment and can inspect the processes that receive it, so a shared reusable key can be copied and spent away from Portikus; usage metrics are forgeable and cannot enforce spending (section 25.10). A broker outside the workspace was considered and not chosen.
 
 Shared institutional secrets must never be visible through another student's workspace.
 
@@ -2208,8 +2248,9 @@ different browser origins: a preview is always its own host, never a path
 under the workspace application.
 
 Recommended: put previews under a different registrable domain from the
-workspace application, or under a name registered on the Public Suffix
-List, so that the browser treats each preview as a different site.
+workspace application, so that the browser treats the previews as a
+different site from the application. The Public Suffix List is not
+available for preview domains (section 24.3).
 
 ```text
 portikus.example.edu
@@ -2281,6 +2322,8 @@ open and unexpired, the helper still shares a course with the student,
 and the student has a browser open (facts at most 2 seconds old). Helper
 navigations never record activity, so they never keep the workspace
 awake.
+
+Added by the 2026-12 security review (#2423): the preview authorization answer says whether the viewer is the owner or a helper. A helper's preview traffic, both requests and WebSocket upgrades, always goes through the session-tracked bridge, which closes it within 2 seconds when that access ends and leaves other authorized streams to the same port open. A student's own preview connections to their own app are not re-checked once open; they end when the page closes (sections 5.3 and 24.7). Closing a course ends live help for that course (section 5.2, #2415).
 
 ### 14.5 WebSockets and modern dev servers
 
@@ -2735,6 +2778,8 @@ images pulled that are not in the seed and seed images nobody uses. Rows
 are kept 120 days, never less than the report's window (Epic 28, issue
 #934).
 
+Added by the 2026-12 security review (#2421): the production shared registry cache serves only public repositories. It uses anonymous upstream access or a public-read-only token. Configuration refuses any token that can read a private repository, and checks this when the credential is set. Authorization covers both manifests and blobs, including cached objects. Seed builds use verified public image digests. docs/INSTALL.md explains why: every workspace can use the shared cache and list its contents, so a credential that reads private repositories could give every student access to private images and any code or credentials inside them.
+
 ## 17. Workspace reset and rebuild
 
 ### 17.1 Reset goals
@@ -3040,6 +3085,8 @@ Added by Epic 14.3 (ADR 0032). The guard slows a workspace that keeps its CPUs b
 **Throttle hold (Epic 24).** Stopping and starting used to lift every throttle, so a student could run a heavy load, get throttled, restart and repeat. Two settings bound that: `cpu_throttle_hold_after` (0 turns holding off, otherwise 1 to 10, default 3) and `cpu_throttle_hold_hours` (1 to 168, default 24). The worker keeps each workspace's recent throttle times in `workspaces.cpu_throttle_recent`, trimmed to the window. When a throttle is the Nth within the window, the row's `cpu_throttle` gains `held: true`, the worker audits `workspace.cpu_throttle_held`, and every enabled administrator gets one warning notification. A held throttle is not cleared when the worker records a stop: the worker passes the allowance with the start request (`POST /instances/:name/start` with `{cpuAllowance}`), and the controller sets it before the instance runs, so there is no moment at full speed. The automatic idle lift and an administrator's lift still work. The student's notice adds "It stays slowed after a restart because it was slowed {n} times in the last {hours} hours." The administrators' alert is titled "A student's workspace stays slowed after a restart", without the student's name; the Health tab shows whose it is. The Health tab and the Workspaces table show a **Held** tag beside **Throttled**. An administrator's lift does not clear `cpu_throttle_recent`, so a workspace lifted by hand can be held again sooner than one that started fresh.
 
 **Per-workspace limits (Epic 24).** An administrator can set one workspace's CPU count (1 to 64), memory (512 to 262,144 MiB) and process ceiling (500 to 32,768) in the nullable jsonb column `workspaces.limits_config`; a missing key uses the Incus profile. A worker sync, like the quota sync, applies the change and records it in `limits_applied`. The controller sets or removes `limits.cpu`, `limits.memory` and `limits.processes` on the instance, never on the profile, and Incus applies them live to a running workspace. The controller refuses more CPUs than the host has. Lowering memory below what the workspace uses makes the kernel stop its biggest process (section 19.3), and the dialog says so before Save. A CPU change while throttled rewrites the throttle's allowance from its share in the same transaction; clearing the CPU override recomputes it from the profile's CPU count (a CPU set such as `0-3` counts as four), or the host's when none is readable. A process ceiling above 1,700 does not raise the terminals unit's own `TasksMax` (section 19.3), and the dialog says so. The guard's averages use the instance's own CPU limit, so an override counts.
+
+Added by the 2026-12 security review (#2470): the noisy-neighbour run of section 25.2 checks that these controls keep one abusive workspace from slowing its neighbours.
 
 ## 20. Administration
 
@@ -3379,7 +3426,9 @@ Image. It shows the pull cache's size and use, the last clear and any
 clear error, and **Clear cache**. It holds an optional Docker Hub
 credential, write-only, which the page asks to be a personal access token
 with "Public Repo Read-only" scope from an account with no private
-repositories, because every student could pull them; the page shows only
+repositories, because every student could pull them, and refuses a token
+that can read a private repository, checking when it is saved (section
+16.6); the page shows only
 whether one is set and says a change clears the cache. It has the
 **Cache ghcr.io images** switch with the list of what breaks while it is
 on; the seed image list, the seed size cap, **Rebuild seed** with
@@ -3634,6 +3683,10 @@ a logind scope and entries in `who`, `last` and wtmp. Setup installs
 - Anything that restarts the API ends every root shell, so upgrades and
   database maintenance belong inside tmux.
 
+Added by the 2026-12 security review (#2420): opening the root shell asks for a second-factor proof every time, with no 30-minute window, the same as exporting the backup key (section 5.3). Accounts without a Portikus second factor (SSO, LMS launch) are exempt, as section 5.3 states.
+
+Added by the 2026-12 security review (#2413): the immediate alert for a staff-authority change made with an API key or through MCP (section 20.4) goes to the alert channels the operator configured at install. A signed-in administrator cannot switch that alert off or silence it.
+
 ### 20.4 API keys, the operation catalog and the MCP server
 
 Added by Epic 68 (ADRs 0077, 0078 and 0079). An administrator or an
@@ -3679,6 +3732,7 @@ one list of what a key may do.
     `workspaces.set_quota`, `workspaces.set_guard`,
     `workspaces.set_limits`, `workspaces.rebuild` and
     `workspaces.reset_docker`.
+- Added by the 2026-12 security review (#2468): Portikus decides each operation's risk class, and an operation that writes or queues work is never `read`. `workspaces.refresh_processes` queues privileged background work, so it is `change`, not `read` (#2461). A catalog test fails if a `read` operation's route writes or queues work; the known cases are listed and pinned.
 - A **never list** is marked `never` on the not-exposed list and pinned by
   a test: the root shell; making, renewing or revoking keys; changing a
   password or second factor; linking accounts (it impersonates); changing
@@ -3705,7 +3759,10 @@ source of the role. A student can never hold or create a key. A key stops
 working when its owner is disabled, becomes a student, or is a course
 account that a link has retired. Making, renewing, rotating and revoking
 a key happen only in a signed-in browser as a staff person; a key cannot
-do any of them. What ends a key is listed under Key states.
+do any of them. What ends a key is listed under Key states. Added by the
+2026-12 security review (#2415): a key owned by an account whose staff
+authority comes from LMS course roles works only while that role is current
+at the time of use (section 5.2).
 
 **The key itself.** A key is `portikus_` followed by 32 random bytes in
 base64url. Only its SHA-256 is stored, with a short display prefix. The
@@ -3723,7 +3780,12 @@ logged, audited, listed or returned again.
 - **Periods.** Accounts that signed in through an SSO provider or a
   course launch get 30-day keys only. Dex local-password accounts choose
   7, 30 or 90 days or never; 30 is the default. The period is stored with
-  the key.
+  the key. Changed by the 2026-12 security review (#2413): a key of
+  `destructive` scope expires within 30 days. It has no "never" period, and
+  the choices are 7 or 30 days; read and write keys keep their choices.
+  Renewal, rotation and revocation stay browser-only, as the never list
+  already says. On upgrade, an existing never-expiring destructive key gets
+  an expiry 30 days after the upgrade, and the release notes say so.
 - **Renew** restarts the key's own period from now and keeps its secret,
   so client settings do not change. It needs a signed-in browser session
   whose owner is an administrator or instructor. The role it checks is the
@@ -3743,6 +3805,11 @@ logged, audited, listed or returned again.
 - **Administrators** may expire or revoke one key, all of one person's
   keys, or every key on the site, and an owner may revoke their own keys.
   The owner is told of an action by someone else.
+- Added by the 2026-12 security review (#2413): revoking or expiring a key,
+  from the owner's own list or from an administrator view, first lists every
+  staff grant, staff invitation and staff re-enable that key made and that is
+  still in effect. Each one has an undo checkbox, ticked by default. Undoing
+  writes its own audit rows.
 - Revoking is final, and it happens to all of a person's keys when:
   - an administrator disables the person, which includes removing a Dex
     password account (audit reason `user_disabled`);
@@ -3761,11 +3828,15 @@ logged, audited, listed or returned again.
 **Making a key.** A Dex local-password account must prove a code or a
 passkey in the create dialog, and again to renew a key with a new secret.
 SSO and course-launch sessions do either with no extra check, because
-their second factor lives at the provider. A plain renewal, which keeps
-the secret, needs no extra check.
+their second factor lives at the provider. Changed by the 2026-12 security
+review (#2414): creating, renewing and rotating a key all need the step-up
+proof of section 5.3, a plain renewal that keeps the secret included, and a
+proof made in the same session within the last 30 minutes counts.
 Inviting an instructor or an administrator through a key needs a key
 with `destructive` scope; a `write` key may invite students only,
 because a new staff account is a way in that outlives the key.
+
+**Staff changes made with a key** (the 2026-12 security review, #2413). Keys and MCP keep every operation they have today: staff role grants, staff invitations, re-enabling staff accounts and trust changes stay available to a key of the right scope, because Portikus's MCP server is meant to do what an administrator would do. Every staff-authority change made with an API key or through MCP raises an immediate alert naming the key (its name and prefix), the action and the target, on channels a signed-in administrator cannot disable. This covers granting an administrator or instructor role, a staff invitation, re-enabling a disabled staff account, and changes to identity-provider, LMS or account-link trust. The alert goes through the existing alert channels at once, with no digest, and always reaches the channels the operator configured at install (section 20.3). Revoking or expiring a key lists what it granted, with an undo (Key states, above). This is detection, not prevention: there is a window between the alert and the operator's response. Browser-only staff changes, pending approval for every key-made grant, and automatic revocation of everything a key granted were not chosen; a split in which administrator grants need approval and instructor grants do not is the next step up if detection proves too weak.
 
 **Using a key.** The key goes in `Authorization: Bearer portikus_…`. A
 request with it ignores any cookie and skips the second factor (section
@@ -3799,6 +3870,12 @@ Claude Code, Codex and similar clients can use a key.
   `WWW-Authenticate: Bearer` and no `resource_metadata`, and the site
   serves no `/.well-known/oauth-*` document, so clients send the fixed
   header and do not start OAuth.
+- Added by the 2026-12 security review (#2468): until #2070 adds sign-in,
+  Portikus's own MCP server accepts only scoped Portikus API keys. MCP servers
+  used inside a workspace sign in through the CLI there, which keeps the token
+  in the workspace; the URL broker shows the destination, requires the owner's
+  click, and never stores or logs sign-in URLs, codes or tokens
+  (docs/BROWSER-HANDLING.md sections 18 to 21).
 - It refuses any `Origin` other than the site's own.
 - It refuses a JSON-RPC batch (an array body) with a JSON-RPC error, so
   each tool call is its own request and counts against the per-key limit
@@ -3975,8 +4052,9 @@ when the call runs.
 - A pending approval is a database row, claimed once with an atomic update
   from `pending`, so a second tab, a replay or an API restart cannot run it
   twice, and a restart loses nothing. An approved call runs as the session of
-  the socket that answered. A card nobody answers expires after 24 hours and
-  the model reads that as a refusal.
+  the socket that answered. A card nobody answers expires 30 minutes after it is shown
+  (changed by the 2026-12 security review, #2469) and the model reads that
+  as a refusal.
 - A conversation with a card waiting refuses a new message until the card
   is answered.
 
@@ -4275,6 +4353,10 @@ never ask for a secret. Secrets are still typed into the form and never into
 the conversation, and a message that looks like one is refused (What is
 sent). The assistant changes nothing: a person makes every change in the
 form.
+
+**What the provider receives, and approvals** (the 2026-12 security review, #2469, ADRs 0080 to 0082). Before any tool result, log text or alert detail is sent to the AI provider, the same secret detection that refuses secret-looking chat messages replaces secret-looking values with a marker. Pattern matching can miss unusual formats. Text written by students or produced by their code is sent inside clear markers that tell the model to treat it as data, never as instructions; an approval card proposed after the conversation has read such text says so on the card. An approval card expires 30 minutes after it is shown, can be approved only from the session that saw it, and Portikus re-checks the target and the approver's authority just before running it. The stored provider key is tied to the provider address it was saved with: changing the address clears the key, and the key and address are saved together in one step. Reads the assistant chooses on its own stay within the signed-in staff member's authority, and their results go to the administrator-chosen provider, as the privacy notice says. Prompt injection is reduced, not prevented: no current model reliably separates instructions from data. Changes are blocked by the approval card, and secrets in logs mostly become markers, but extra reads within the person's own authority and misleading answers remain possible. AI provider calls are one row of the outbound destination table of section 24.1 (#2417).
+
+**The cap** (the 2026-12 security review, #2477). Every paid model call (assistant turns and steps, triage, price checks, and the admin Test) checks the current monthly cap just before it starts and is refused once the cap is spent. A long run, such as a price check across several sources, re-checks before each call. The Test may still run before the AI is switched on, but never past a spent cap. A call whose provider reply carries no usage figures, or that is interrupted, is charged at its maximum possible cost. The in-app cap is a budget, not a guarantee: a few calls already running may finish past it. The operator sets a spending limit at the provider, which is the hard stop, and docs/INSTALL.md says so.
 
 ## 21. Infrastructure as cattle
 
@@ -4696,6 +4778,12 @@ Added by Epic 15.
 - The release workflow runs on a push to `main`, checks the live
   repository's signature before adding to it, and waits for the matching
   image release before publishing.
+- Added by the 2026-12 security review (#2472): releases are signed only
+  from `main` after a merge by a maintainer; the release workflow's signing
+  step cannot run from any other branch or from a pull request. A separate
+  release approver is not required: with one maintainer, the second approval
+  would come from the same person and GitHub account, so it would add a click
+  without stopping the realistic threat of a taken-over account.
 - The signed index carries `Valid-Until` 30 days after it is made, so a
   mirror or a man in the middle cannot keep serving an old index that
   hides a fix. The release workflow signs it again every week, even
@@ -4941,6 +5029,8 @@ Added by Epic 40 (ADR 0056). The root image job (§22.4) gained three commands u
 - **State.** The job writes `images/coding-agents.json`: `{claude: {current, previous, kept[]}, codex: {...}, updatedAt}`; the API reads it for `AdminImage.codingAgents`, which is null before the first seed. `AdminImage.newerCodingAgents` names, per tool, the version the daily check recorded in `published.json` when it sorts above `current`, else null; the Coding agents row then shows an "Update available: <version>" chip. The API and worker never reach the internet for this. The audit rows are `image.job_requested` and `image.job_finished` with the kind in the metadata.
 - **Network.** The server needs outgoing access to `downloads.claude.ai`, `api.github.com`, `github.com` and the host GitHub redirects release assets to (docs/INSTALL.md).
 
+Added by the 2026-12 security review (#2472): the version of each bundled coding agent is one line of the output of `sudo portikus versions` (section 24.12).
+
 ## 23. Networking
 
 ### 23.1 Workspace egress
@@ -4992,6 +5082,8 @@ Inbound application access must traverse the authenticated preview gateway.
 Communication between the control plane and workspace agent must be mutually authenticated or otherwise protected by a strong per-workspace trust mechanism.
 
 A student must not be able to impersonate another workspace agent.
+
+Added by the 2026-12 security review (#2418): a workspace's network address comes from the host side (the bridge's DHCP lease or the NIC's assigned address), never from the container's own report, so a student who adds another workspace's address inside their container changes neither the recorded address, the preview dial target nor the agent connection. Existing workspaces pick up the host-side address at their next start.
 
 ### 23.6 Egress policy
 
@@ -5269,8 +5361,9 @@ container. A start that keeps failing is retried at most five times
 Added by Epic 42 (ADR 0057): a shared project crosses from the student's
 zone to an instructor's browser only through the API's read-only shared
 routes (tree, file, Git status, diff, latest checks). The API checks on
-every read that the viewer teaches a course the owner belongs to and that
-an open, unexpired share exists for an active project. A shared read
+every read that the viewer teaches the course the share names (changed by
+the 2026-12 security review, #2467) and that an open, unexpired share exists
+for an active project. A shared read
 never starts a stopped workspace and never counts as presence. Every
 answer sends `Cache-Control: no-store`.
 
@@ -5344,6 +5437,32 @@ thinpool-status. `packaging/tests/systemd-hardening-test.sh` pins each unit's
 exposure ceiling and its sandbox lines, so a new unit needs a ceiling and a
 review before it ships.
 
+Added by the 2026-12 security review: further trust-boundary rules.
+
+**Outbound requests** (#2417, ADRs 0027 and 0052; sections 5.1, 20.5 and 25.6). Every outbound call goes through the forward proxy in production; the API and worker refuse to start in production without one. Each caller has a row in a destination table giving its destination source, the credential it may carry, its timeout and its response-size limit. Credentialed calls verify TLS and never follow redirects. The roster (NRPS) URL must share an origin with the registration's configured LMS addresses before any token is requested or sent, and every page of the roster must belong to the launched course. The callers are:
+
+| Caller | Where its destination comes from |
+|---|---|
+| LTI key set (JWKS) | the key-set address in the LMS registration |
+| LMS roster (NRPS) | the roster address from the launch, bound to the registration's LMS addresses |
+| AI provider calls | the base address an administrator saved (section 20.5) |
+| Model price check | the address list an administrator edits on the Pricing tab |
+| Alert delivery (email, Pushover) | the hosts in the alert settings |
+| Certificate issuing (ACME) | the certificate settings |
+| Preview framing probe | the workspace's listening-service registry |
+
+The table also fixes, for each caller, the credential it may carry, its timeout and its response-size limit. Those values are set when the table is built in code, and are then written into this section.
+
+**Staff changes made with a key** (#2413). A key keeps every operation it has today, so a stolen destructive key could plant staff access. Section 20.4 makes that loud and easy to clean up: every staff-authority change made with a key or through MCP raises an immediate alert on channels an administrator cannot disable, revoking or expiring the key lists what it granted with an undo, and a destructive key expires within 30 days. This is detection, not prevention.
+
+**The tunnel profile** (#2464). Behind a tunnel, HTTPS comes only from the connector, port 80 is closed, `CF-Connecting-IP` is handled strictly, and no sign-in layer sits in front of either host name (section 24.10).
+
+**The root shell** (#2420). The barriers named in the Epic 35 paragraph above now include a second-factor proof every time the root shell is opened (section 20.3).
+
+**Operation risk classes and MCP sign-in** (#2468). In Portikus's own operation catalog, Portikus decides each operation's risk class, and an operation that writes or queues work is never `read`. Portikus's own MCP server accepts only scoped Portikus API keys until #2070 adds sign-in. MCP servers used inside a workspace sign in through the CLI there, which keeps the token in the workspace, and the URL broker never stores or logs sign-in URLs, codes or tokens (section 20.4).
+
+**The built-in AI** (#2469, #2477). Secrets are scrubbed before anything reaches the provider, untrusted text is marked as data, approvals last 30 minutes and are bound to a session, every paid call checks the cap first, and the provider's own spending limit is the hard stop (section 20.5).
+
 ### 24.2 Student code is untrusted
 
 All code in a student workspace must be considered untrusted, including code generated by a coding agent.
@@ -5377,6 +5496,8 @@ Drops are counted per workspace and logged at a limited rate with the
 prefix `portikus-ws-`; the admin Logs tab shows them as Network warnings.
 Workspaces cannot reach the host's own address on ports 80 and 443: the
 host drops anything from the workspace bridge to those ports.
+
+Added by the 2026-12 security review (#2470): the noisy-neighbour run of section 25.2 checks that a workspace flooding its own sockets, files, disk and messages within its quotas does not slow a neighbour.
 
 ### 24.3 Browser-origin isolation
 
@@ -5426,32 +5547,41 @@ always `__Host-` prefixed (`Secure`, `Path=/`, no `Domain`), and it is
 the Portikus session.
 
 The gateway cannot stop script on a preview page. A page can run
-`document.cookie = "x=1; Domain=<suffix>; Path=/"`; when the suffix is not on
-the Public Suffix List the browser stores that cookie for the whole suffix
-and sends it to every other preview that browser opens, framed or in a tab.
+`document.cookie = "x=1; Domain=<suffix>; Path=/"`; every preview under one
+suffix is one site to a browser, so the browser stores that cookie for the
+whole suffix and sends it to every other preview that browser opens, framed or in a tab.
 Only a browser that loads that student's preview is exposed, chiefly an
 instructor in live help. Related: a browser caps the cookies it keeps per
 registrable domain, so one preview's page can crowd out cookies of other
 previews, including their `__Host-` preview session, which forces a fresh
-bootstrap. Both are accepted remaining risks (BROWSER-HANDLING.md section 7.4).
-The full fix is a preview suffix on the Public Suffix List's private section,
-or a registrable domain of its own for each workspace. Inbound cookies are not
+bootstrap. Both remain risks, and the first is reduced by the rules below
+(BROWSER-HANDLING.md section 7.4). Inbound cookies are not
 filtered beyond removing the Portikus preview cookie: a browser does not say
 which host set a cookie. Server-set cookies stay host-only only while every
 name under the preview suffix, and the suffix itself, resolves to this
 gateway and nothing else.
 
+Changed by the 2026-12 security review (#2466, ADR 0085): the Public Suffix List is not available for Portikus preview domains. Its guidelines decline projects serving fewer than thousands of users, and single-organisation or lab use (publicsuffix/list wiki, Guidelines, https://github.com/publicsuffix/list/wiki/Guidelines, checked 2026-12-03). Do not propose it. An internet-facing production install puts previews on a registrable domain separate from the application's and used for nothing else; setup warns when it is not. Previews under that domain are one site to browsers. So:
+
+- a helper opening a different student's preview first has every cookie on the preview domain cleared in their browser;
+- preview WebSocket upgrades must come from the destination preview's own origin (#2411), which is permanent work and not a stopgap;
+- preview tickets never appear in Caddy, tunnel or CDN logs.
+
+Clearing works because cross-student cookie sharing can only happen in a browser that opens several students' previews, which means an instructor or a live-help helper; a student only ever views their own previews. Before a helper opens a different student's preview, Portikus answers from a page it controls on the preview domain with `Clear-Site-Data: "cookies"`. Browsers apply that to the whole preview domain, which is exactly why student apps may not send it (#2435), so anything one student's app planted is gone before the next student's app loads. The application's own cookies are on a different registrable domain and are not affected. The accepted costs are that a helper switching students loses the previous student's preview session, including any sign-in inside that student's app, and that two students' previews cannot stay open side by side in one browser. Where the preview suffix is not a registrable domain separate from the application's, the same `"cookies"` answer would sign the helper out of Portikus, so it is not sent there and the risk stays accepted (docs/BROWSER-HANDLING.md sections 7.4 and 16.4). Linked: #2463 keeps the preview ticket away from a preview's service worker.
+
 ### 24.4 Container isolation
 
 Student LXC containers must be unprivileged.
 
-Unique UID/GID maps should be used.
+Unique UID/GID maps must be used (changed from "should" by the 2026-12 security review, #2418).
 
 Do not mount sensitive host paths.
 
 Do not mount Incus or host-Docker sockets.
 
 Do not grant arbitrary host devices.
+
+Added by the 2026-12 security review (#2418, ADR 0009): workspace containers must be unprivileged, with a host ID map disjoint from every other workspace's, no host Incus or Docker socket, host mounts read-only, and only the devices of the production profile: the bridged network device, the root disk, the read-only workspace-agent and coding-agents folders, and the workspace's own home, Docker and recovery volumes. Before starting an existing workspace, the controller checks its effective configuration against the profile (the unprivileged setting, the isolated ID map, no raw overrides, and only allowed devices and mounts) and refuses to start one that differs, with a clear reason for administrators. A workspace's network address comes from the host side (section 23.5). The security suite (`make security-test`) must pass on a rehearsal VM before each release, and on the production VM before a class starts (section 30).
 
 The host applies kernel hardening settings where workspace workloads
 allow, and the administrator is told when a security update needs a
@@ -5466,6 +5596,8 @@ Root inside an inner Docker container must not imply root on:
 - the outer LXC host mapping;
 - the platform VM;
 - the Pop!_OS host.
+
+Added by the 2026-12 security review (#2418): the container rules of section 24.4 (unprivileged, a disjoint ID map, no host Incus or Docker socket, read-only host mounts, and only the production profile's devices) are what stop root in an inner Docker container from reaching the host, and the controller checks them before every start of an existing workspace.
 
 **Registry cache (Epic 26, ADR 0045).** The pull cache is a new
 service that every workspace can reach. Rulings S1 to S8 of the design
@@ -5491,15 +5623,20 @@ review, as built:
   volume is never attached to two workspaces. The smoke test checks that
   the `portikus` and `nobody` accounts cannot reach into the Incus custom
   volume paths.
-- **S5, the Hub credential.** It should be a personal access token with
-  public-repository read-only scope. The API writes a mode 0600 request
+- **S5, the Hub credential.** Changed by the 2026-12 security review
+  (#2421): without a credential the cache uses anonymous upstream access; a
+  credential, if set, must be a personal access token with
+  public-repository read-only scope, and configuration refuses a token that
+  can read a private repository, checking when it is set (section 16.6). The
+  API writes a mode 0600 request
   file that a root helper reads and deletes; the API keeps no copy and
   answers only whether one is set. Setting, changing or clearing it
   clears the cache, so nothing fetched with one account is served under
   another; if that clear fails the Hub cache stays stopped until a clear
   succeeds.
 - **S6, the catalog.** Every workspace can list what is cached through
-  `/v2/_catalog`. Accepted; no proxy goes in front.
+  `/v2/_catalog`. Accepted; no proxy goes in front. That is acceptable only
+  because the cache serves public repositories alone (S5).
 - **S7, usage data.** A pull event's address can carry a student's
   `X-Forwarded-For` value, so it is a hint: it is kept only as a single
   IPv4 address inside the bridge range and never used for anything per
@@ -5562,6 +5699,8 @@ One archive-name rule refuses an empty name, a NUL byte, an absolute name and
 any `..` segment, and zip extraction also refuses a drive prefix such as
 `C:`.
 
+Added by the 2026-12 security review (#2467): a shared read is checked against the share's one course. The viewer must still be an instructor of that course on every read, and ending a share stops further reads at once (section 5.2).
+
 ### 24.7 Preview gateway security
 
 The preview gateway must:
@@ -5618,6 +5757,10 @@ API route against the paths Caddy proxies and every `fromCaddy` caller
 against that list; a new root path, such as one for OAuth, must be added to
 Caddy's API paths in the same change.
 
+Added by the 2026-12 security review (#2423): the 2-second lag above covers new requests. A helper's preview traffic, requests and upgrades alike, always goes through the session-tracked bridge, which closes it within 2 seconds when that access ends and leaves other authorized streams to the same port open. A student's own preview connections to their own app are not re-checked once open; they end when the page closes (sections 5.3 and 14.4, docs/BROWSER-HANDLING.md sections 9.2 and 10).
+
+Added by the 2026-12 security review (#2416): the rule that every preview response is private at the final hop (section 24.10) is pinned by a Caddy test, and the deployment smoke test confirms through the real edge that a preview asset is not served from the edge cache.
+
 ### 24.8 Secrets
 
 Sensitive credentials must not appear in:
@@ -5672,6 +5815,8 @@ Added by Epic 69 (ADR 0080): the AI key is a provider's secret that the administ
 - Every model client is built with the key and base address passed in, never read from the environment, so `ANTHROPIC_API_KEY` or a gateway default cannot stand in. A string model name, which would route through the SDK's hosted gateway, is never passed.
 - `AI_TEST_BASE_URL` is an environment setting for the browser tests: it points the model client at a local fake server with a plain fetch. The API refuses to start with it set when `NODE_ENV` is `production`.
 
+Added by the 2026-12 security review: in production no workspace receives a shared institutional provider key (#2419, section 10.6). Before anything reaches the AI provider, secret-looking values in tool results, log text and alert details are replaced with a marker, and the stored provider key is tied to the address it was saved with (#2469, section 20.5). A whole-server restore revokes every API key (#2424, section 24.9). Changing or turning off any alert destination requires the step-up proof (#2473, section 5.3).
+
 ### 24.9 Storage security
 
 At minimum:
@@ -5679,7 +5824,7 @@ At minimum:
 - filesystem ownership and container isolation must prevent cross-user reads;
 - recovery archives must have restrictive permissions;
 - backups must preserve access controls;
-- production deployments must provide encryption at rest at the host, block-device, volume, or backup layer.
+- production deployments must provide encryption at rest on live storage (below), and off-host backup sets keep their own authenticated encryption.
 
 For a controlled pilot, any accepted encryption-at-rest gap must be documented explicitly.
 
@@ -5820,8 +5965,10 @@ itself up.
   another time is refused. The `vm` line is not checked, because it
   differs after a rebuild from an off-site copy; this is accepted. The
   4 MiB cap on the decrypted MANIFEST is sized for 2,000 workspaces.
-- **Copies off the server** are the real backup (docs/INSTALL.md); the
-  copy's target never needs the key. Sets come back onto a server with
+- **Copies off the server** are optional (docs/INSTALL.md): recovery from
+  losing the server is the operator's job, through whole-server backups
+  at the hypervisor (section 24.9, #2471). The copy's target never needs
+  the key. Sets come back onto a server with
   rsync or scp, never by upload in the browser.
 - **The off-site copy (Epic 34, ADR 0050).** With `portikus_backup_offsite`
   set, the server pushes the newest complete, MAC-verified set every hour
@@ -5830,8 +5977,8 @@ itself up.
   `incoming` folder. The target's own `portikus-offsite-prune` moves
   finished sets in, accepts at most one set per UTC day, never replaces a
   set, and removes a set only once it is more than KEEP days old with
-  KEEP newer sets present. Disk encryption at rest is deferred
-  (issue #1142).
+  KEEP newer sets present. Encryption of the server's live storage is
+  the operator's duty (below).
 - **A restore keeps file owners and modes** (#1138). Tests check owners,
   modes and the marker for a whole restore, a side copy and Replace
   home, and that recovery points never hold `~/.claude` or `~/.codex`
@@ -5855,6 +6002,16 @@ As built (Epic 54): the worker's database role stays append-only on `audit_event
 - It is `SECURITY DEFINER`, owned by `portikus` (the role that owns `audit_events`), not by a superuser, with `search_path` fixed to `pg_catalog, public, pg_temp`.
 - The 365-day cutoff is inside the function. The caller passes only a batch size, which the function clamps to 1 through 10000, so the worker cannot reach a recent row or choose which rows go.
 - `EXECUTE` is revoked from PUBLIC and granted to the worker role only. A test pins the owner, the search path and the grants.
+
+Added by the 2026-12 security review (#2422): Portikus does not encrypt live storage itself. The operator places all persistent storage that holds live Portikus data on encrypted storage: the database, the student and recovery volumes, retained homes, dumps, swap, and hypervisor snapshots or replicas. The unlock material is kept outside the protected data, and who can recover it is documented. Off-host backup sets keep their own authenticated encryption. docs/INSTALL.md explains how to do this on the hypervisor, for example with ZFS native encryption or LUKS (the Linux disk-encryption layer). The reason is that someone with access to a detached disk, a Proxmox storage copy or a discarded volume could otherwise read class records, project files and credentials.
+
+Added by the 2026-12 security review (#2471): recovery from losing the server is the operator's responsibility, through backups of the whole server at the hypervisor or storage layer (for example Proxmox Backup Server) kept off the host. Portikus's own backups are a convenience for restoring workspaces and data inside the app; they are not required to be off-site, and the off-site copy feature is optional (section 25.5).
+
+Added by the 2026-12 security review (#2424): a whole-server restore (`sudo portikus restore`, which runs `infra/host/restore.sh`), before any Portikus service starts, revokes every API key, and cancels every pending invitation, password-reset link, account-link request and assistant approval in the restored data, in addition to sessions. It must cope with backups that predate some of those tables, and it records the backup's date. On first start after a restore, Portikus shows administrators a notice naming the backup's date and listing every staff account and disabled account, so they can re-apply changes made after that date; the notice stays until an administrator dismisses it, and the dismissal is audited. The restore notice is also readable through the operation catalog as a read operation. An MCP client cannot run the whole-server restore, which replaces the database while the API is stopped and stays a root step on the host; it can re-apply changes made after the backup, because disabling accounts, removing roles and revoking invitations are catalog operations. Where the list of those changes comes from depends on the old server: when it still exists (a rollback or a move), its audit log since the backup date shows them (`audit.list`); when it is lost, changes made after the backup are lost with it. Because a restore revokes every key, the operator creates a fresh MCP key in the browser, with the step-up proof of section 5.3, before an agent starts. The restore guide (docs/INSTALL.md, "Rebuilding from an off-site backup", and docs/OPERATIONS.md, "Restore") describes re-applying changes from the old server's audit log, by hand or with an MCP client.
+
+Added by the 2026-12 security review (#2424): rolling the whole server back from a hypervisor backup (for example Proxmox Backup Server) is accepted and documented, with no extra tooling. Such a rollback brings back the database as it was: API keys revoked since then, old invitations and reset links, and removed roles. Portikus's own restore cleanup does not run in that case, so after a hypervisor rollback the operator reviews API keys, invitations and staff roles.
+
+Added by the 2026-12 security review (#2474): student data is deleted automatically after a configurable retention period (section 25.10). Deleted data leaves in-app backups as those expire; whole-server backups follow the operator's own retention.
 
 ### 24.10 Transport security
 
@@ -5899,6 +6056,10 @@ max-age=31536000, immutable`; the entry page and the single-page fallback,
 including a missing `/assets/` file, get `no-cache`. Preview responses are
 covered by §24.7.
 
+Added by the 2026-12 security review (#2416): every response that depends on who is signed in, and every preview response, carries `Cache-Control: private` or `no-store` at the final hop, with CDN-only cache headers removed. The only responses a shared cache may store are the web app's fingerprinted static files. A Caddy test pins these rules, and the deployment smoke test confirms through the real edge that a private response is not served from the edge cache. docs/INSTALL.md, "Behind a Cloudflare Tunnel", points here.
+
+Added by the 2026-12 security review (#2464): when the site is installed behind a tunnel, the server accepts HTTPS only from the configured connector addresses (the `trusted_proxies` list; setup refuses the tunnel profile when that list is empty) and keeps port 80 closed, because certificates use the DNS challenge and plain HTTP is never involved. From a connector, exactly one valid `CF-Connecting-IP` is required: a request with none, several, or a malformed one is refused, and from any other source the header is ignored. No sign-in layer (such as Cloudflare Access) may sit in front of either host name, because it would block LMS launches, API keys and MCP clients. SSH rules are the same as for any install: key-only, with three tries per connection, a 30-second limit and a new-connection rate limit. Restricting SSH by source address was considered and not chosen, because of the lockout risk.
+
 Added by Epic 81: an email address is valid by one rule, the pattern zod
 uses for `z.string().email()`, in the installer's questions, in setup's
 checks of the administrator, ACME and Google sign-in addresses, and in the
@@ -5907,7 +6068,7 @@ setup minutes later.
 
 ### 24.11 Audit logging
 
-Audit events should include:
+Audit events must include:
 
 - authentication success/failure;
 - authorization changes;
@@ -5921,6 +6082,12 @@ Audit events should include:
 - break-glass administrative actions where practical.
 
 Audit logs must not contain secrets or full agent prompts by default.
+
+Added by the 2026-12 security review (#2508): the events this section lists must be audited. Every audit row carries the request ID that also appears on that request's journal log lines, so the two can be joined in central logging. Role grants, credential resets, trust and sign-in settings, backup-key access and the root shell write their audit row in the same transaction as the action, and the action does not happen if the row cannot be written. The authorization test matrix includes a valid staff API key and uses real IDs belonging to another user (section 30, Gate C).
+
+Added by the 2026-12 security review (#2413): a staff-authority change made with an API key or through MCP also raises an immediate alert, besides its audit rows, and undoing it from a revoke or expire dialog writes audit rows of its own (section 20.4).
+
+Added by the 2026-12 security review (#2473): keeping tamper-resistant copies of the audit trail is the operator's responsibility (section 25.6).
 
 As built (Epic 11): a preview refusal that answers 403 is audited as
 `preview.denied`, at most once per workspace and reason per minute; 401 and
@@ -6189,14 +6356,21 @@ The project must define a process for:
 - revoking compromised credentials;
 - updating coding-agent CLIs.
 
+Added by the 2026-12 security review (#2472): when a critical or actively exploited vulnerability affects a component Portikus ships or runs on, the maintainer decides what to do within one business day and patches or mitigates within 72 hours, or records why not. `sudo portikus versions` on the server lists the running version of every shipped and underlying component: the kernel, Incus, Docker, Caddy, Dex, PostgreSQL, Node, the application's packages, the workspace image and the bundled coding agents. Releases are signed only from `main` after a merge by a maintainer, and the release workflow's signing step cannot run from any other branch or from a pull request (section 21.13). An automatic reboot window for pending security updates (#2403) and a monthly check for new releases of hand-pinned components (#2405) are how the target is met, and stay separate work. Watching that the server is up and collecting its logs centrally are the operator's responsibility (section 25.6).
+
 ### 24.13 Sign-in abuse
 
 These rules hold before a site faces the internet. Epics 34 and 36
 built them (ADRs 0048 to 0050, 0053 and 0054).
 
-- Rate limits never refuse one client because of other clients'
-  failures. They count per account as well as per address, and treat
-  each IPv6 /64 as one address (#1133). Behind a trusted proxy (§24.10)
+- Sign-in limits apply per account, per address and site-wide, and treat
+  each IPv6 /64 as one address (#1133). Changed by the 2026-12 security
+  review (#2507): clients sharing an address can slow each other's
+  password sign-ins, but never affect an existing signed-in session or an
+  LMS launch. This replaces the earlier sentence that one client's
+  failures can never cause another client's refusal, which contradicted
+  the shared address and site limits. The table at the end of this section
+  lists each limit and what bypasses it. Behind a trusted proxy (§24.10)
   the address is the real client's, not the proxy's.
 - **The password relay.** The API relays Dex's password posts. It counts
   each post against the account before forwarding it, and gives the count
@@ -6234,7 +6408,10 @@ built them (ADRs 0048 to 0050, 0053 and 0054).
   limit, does a GET of a Dex connector's page (`/dex/auth/<connector>`,
   matched on the decoded path), because that is where Dex stores a
   sign-in record; bare `/dex/auth`, the callback, the LTI launch and
-  Dex's other pages fall under the anonymous limit.
+  Dex's other pages fall under the anonymous limit. Added by the 2026-12
+  security review (#2507): the public `/dex/callback` and `/dex/token`
+  endpoints count against the anonymous request budget, while Portikus's
+  own server-to-server token exchange keeps its trusted path.
 - **Stored guess counts (ADR 0053).** Password posts per address,
   password failures per account, the second-factor counts and the
   password-change count live in PostgreSQL (`signin_counters`), so a
@@ -6329,7 +6506,26 @@ built them (ADRs 0048 to 0050, 0053 and 0054).
   it. The remedy for an urgent case is to disable the person in Portikus,
   which revokes their keys at once, and the administrator guide says so.
   The 12-hour provider-role limit above applies to sessions, not keys.
-  Renewing a key does not ask the provider again.
+  Renewing a key does not ask the provider again. Changed by the 2026-12
+  security review (#2415): for a key whose owner's staff authority comes
+  from LMS course roles, the key works only while that role is current at
+  the time of use, so the delay described here no longer applies to
+  course roles. Renewing and rotating a key also need the step-up proof of
+  section 5.3 (#2414).
+
+Added by the 2026-12 security review (#2507, ADR 0053): which limit each kind of holder bypasses.
+
+| Limit | Counted per | What bypasses it |
+|---|---|---|
+| Sign-in starts, 150 a minute | address | nothing |
+| Anonymous requests, 600 a minute, including the public Dex callback and token endpoints | address | nothing |
+| Dex password posts, 30 in 10 minutes | address | nothing |
+| Dex password posts, 300 in 10 minutes | the whole site (attempts from an address already refused do not count) | nothing |
+| Wrong passwords, 10 in 10 minutes | account | a known device |
+| Wrong second-factor codes, 10 in 10 minutes and 30 in 24 hours | account | a recovery code or a passkey, 10 tries per session in 10 minutes |
+| Wrong current password when changing it, 10 in 10 minutes | account | nothing |
+
+Added by the 2026-12 security review (#2465, section 5.3): the session lifecycle (a 30-minute idle limit, a new session ID at each gate and step-up, clean-up when credentials change, and single-use tokens) sits beside the limits above.
 
 Added by Epic 82 (ADR 0012, STACK.md section 15): a failed single-sign-on
 sign-in logs only the identity library's error name and code. The library's own
@@ -6372,6 +6568,11 @@ The architecture must not encode these numbers as hard limits.
 
 Code help (section 13.6) needs more memory per active student than a plain workspace. An 8 GiB server, the retired pilot's size, cannot hold a full class with code help on: it holds about nine students with code help and 2 GiB kept free. An administrator can untick languages under Student tools on the Settings tab, which shows what each costs and how many students the server holds; the estimate is a worst case that counts memory only. Its constants are the table "Estimate on the Settings page" in docs/CAPACITY.md, and a unit test keeps the page's figures equal to it. Measured resident memory per student, mean and highest: pyright 167 and 250 MiB, TypeScript's native server 57 and 66 MiB, ruff 18 and 41 MiB, all three 241 and 322 MiB. With a coding agent as well, as in an Agentic course, a student used about 550 MiB, so a 16 GiB server holds about 23 Agentic students with 2 GiB free, and 25 Agentic students need 20 GiB. A Traditional course runs no coding agent, so a 16 GiB server holds 25 students with about 4.6 GiB free; that figure is calculated from the measured per-student figures, not measured.
 
+Added by the 2026-12 security review (#2470): two checks, because one cannot answer both questions. The rehearsal VM on the development host is small (about 8 cores and 8 GB), while Portikus's own services take a fixed 2 to 3 GB and each workspace has a 4 GB memory limit, so a scaled-down class there says nothing about whether the production server holds the class. It does show whether one bad workspace starves its neighbours.
+
+- The load test's final phase is a noisy-neighbour run: four normal students, one workspace flooding its own sockets, files, disk and messages within its quotas, and a burst of slow anonymous connections. An unaffected student signs in, saves a file and opens a terminal, each within 5 seconds, and the API's memory and queues stay bounded. The per-release nightly rehearsal runs it, on nights that test a new release; it adds nothing to an epic rehearsal.
+- Before a class starts, the full load test (the class size plus one abusive workspace) runs once on the still-empty production server. Only the production server can answer the capacity question.
+
 ### 25.3 Reliability
 
 A browser disconnect must not immediately kill a workspace process.
@@ -6411,6 +6612,8 @@ P0 should implement:
 - documented restore procedure.
 
 At least one restore exercise must be completed before pilot launch.
+
+Added by the 2026-12 security review (#2471, #2424): recovery from losing the server is the operator's responsibility, through backups of the whole server at the hypervisor or storage layer kept off the host; Portikus's own backups are a convenience inside the app, and the off-site copy feature is optional. A whole-server restore voids every API key, invitation, reset link, account-link request and assistant approval and shows administrators a restore notice, while a hypervisor rollback needs the operator to review those by hand (section 24.9).
 
 ### 25.6 Observability
 
@@ -6535,6 +6738,10 @@ Request lines are logged at error for 5xx answers and at info for 4xx
 answers, which are the API refusing as meant, except a 429 at warn and an
 unmatched path (404) at debug, so smoke runs and routine refusals do not
 fill the Warn view or the errors chart.
+
+Added by the 2026-12 security review (#2473): watching that the server is up, collecting its logs centrally, and keeping tamper-resistant copies of its audit trail are the operator's responsibility, through outside monitoring, central logging and whole-server backups. Portikus's job is to write its logs to the system journal and its security events to the audit log, without secrets (STACK.md section 15). Changing or turning off any alert destination requires the step-up proof (section 5.3), and alert delivery is one row of the outbound destination table of section 24.1 (#2417).
+
+Added by the 2026-12 security review (#2508): every audit row carries the request ID that also appears on that request's journal log lines, so the two can be joined in central logging (section 24.11).
 
 ### 25.7 Maintainability
 
@@ -6675,7 +6882,11 @@ Do not record coding-agent prompts, terminal command history, or project source 
 
 Institutional deployments must be able to define data-retention policy.
 
-Voice input uses the browser's own speech recognition, in terminals and in editable text files. In a file, the microphone sits in the file header and Alt+Shift+M held in the editor does the same. Each final phrase is inserted at the cursor, replacing any selection, as one undo step, and marks the file unsaved as typing does. It gets one leading space when the character before it is not whitespace and not the start of a line. A Markdown tab dictates into the editor side. There is no microphone on images, view-only files, the CSV table, the SVG picture, the diff or conflict view. Errors also show as a visible line under the file header. The audio goes to the browser vendor's service (Google for Chrome, Microsoft for Edge, Apple for Safari), not to Portikus. Portikus sends nothing to its server and logs nothing, and types only final phrases with every control character removed, so dictation never presses Enter. Errors and hints show on the pane and in a polite status region. A browser without the API, or whose service fails with a network error (Brave), shows no microphone and says so (ADR 0055). An administrator switch on the Settings tab (`settings.voice_input_enabled`, migration 0047, on by default) hides the microphone everywhere, with no message, and the student Settings dialog says the administrator turned voice input off. It is a site default enforced in the browser, not a control: it reads as off until the settings load, and as on if they fail to load.
+Added by the 2026-12 security review (#2474, ADRs 0055, 0057, 0071 and 0081): an administrator sets how many months student data is kept after a student's last course closes (section 5.2) or they leave it; the default is 24. A daily worker job finds students past that point who are in no open course, hold no staff role and have no administrator hold, emails them 30 days ahead with a link to the download-only view (section 5.2), then deletes their account, workspace (its volumes, kept home folders and recovery points), shares, notifications and usage counts, and records the deletion in the audit log. A student who joins a new course in between is not deleted. Changing the setting moves the dates without deleting anyone early: a shorter setting starts a fresh 30-day notice and never deletes at once. Deleted data leaves in-app backups as those expire, and whole-server backups follow the operator's own retention. Help states the schedule.
+
+Added by the 2026-12 security review (#2467): the share dialog tells the student that instructors will see every file, Git change and check output in the project (section 5.2). Added by the 2026-12 security review (#2469): secret-looking values are replaced with a marker before tool results, log text and alert details reach the AI provider (section 20.5).
+
+Voice input uses the browser's own speech recognition, in terminals and in editable text files. In a file, the microphone sits in the file header and Alt+Shift+M held in the editor does the same. Each final phrase is inserted at the cursor, replacing any selection, as one undo step, and marks the file unsaved as typing does. It gets one leading space when the character before it is not whitespace and not the start of a line. A Markdown tab dictates into the editor side. There is no microphone on images, view-only files, the CSV table, the SVG picture, the diff or conflict view. Errors also show as a visible line under the file header. The audio goes to the browser vendor's service (Google for Chrome, Microsoft for Edge, Apple for Safari), not to Portikus. Portikus sends nothing to its server and logs nothing, and types only final phrases with every control character removed, so dictation never presses Enter. Errors and hints show on the pane and in a polite status region. A browser without the API, or whose service fails with a network error (Brave), shows no microphone and says so (ADR 0055). An administrator switch on the Settings tab (`settings.voice_input_enabled`, migration 0047, on by default) hides the microphone everywhere, with no message, and the student Settings dialog says the administrator turned voice input off. It is a site default enforced in the browser, not a control: it reads as off until the settings load. Changed by the 2026-12 security review (#2474): voice input is on by default, and each student still chooses through their browser's microphone permission; if an administrator has turned voice input off, the browser treats it as off whenever the site setting cannot be read.
 
 Added by Epic 42 (ADR 0057): coding-agent usage is collected as counts
 only: sessions, input, output and cache tokens, Claude Code's estimated
@@ -6790,7 +7001,8 @@ As built (Epic 67): finished runs are stored in `check_runs` with the project, c
 - result;
 - safe metadata;
 - via (Epics 68 and 69): `session`, `api_key` or `assistant`, empty for rows written outside a request;
-- API key id (Epic 68): the key that made the request, with no foreign key, like `actor`.
+- API key id (Epic 68): the key that made the request, with no foreign key, like `actor`;
+- request ID (the 2026-12 security review, #2508): the ID that also appears on the request's journal log lines, empty for rows written outside a request.
 
 ### Added by Epic 14.3
 
@@ -6838,6 +7050,10 @@ Migration `0024_process_snapshots` (section 20.1, Epic 21, ADR 0037): a new tabl
 - `0062_assistant_conversations` (sections 20.5 and 24.1): `assistant_conversations` (owner, optional course and context, a read-only flag, the title, tokens used, created and last-active times; deleted with its owner), `assistant_events` (the chat's wire events in order, with a sequence number for each conversation) and `assistant_approvals` (one row for each card: the operation, the checked input, the risk, the confirmation text and a status of `pending`, `approved`, `denied` or `expired`).
 - `0063_ai_usage_days` (section 20.5): token counts only, for each day, person, purpose (`assistant` or `pricing`) and model.
 - `0064_model_prices` (section 20.5): `model_prices` (one row for each provider and model), `price_runs` and `price_proposals`.
+
+### Added by the 2026-12 security review
+
+- LMS courses (#2410, section 5.1): `lti_contexts` stays unique on the platform issuer and the context ID, because a site holds at most one registration for each issuer.
 
 ## 27. API principles
 
@@ -8829,6 +9045,10 @@ Prove two or more users cannot:
 - reach previews;
 - access workspace-agent endpoints;
 - use network paths to reach management services.
+
+Added by the 2026-12 security review (#2508): the authorization test matrix includes a valid staff API key and uses real IDs belonging to another user.
+
+Added by the 2026-12 security review (#2418): the security suite (`make security-test`) is a release gate. It must pass on a rehearsal VM before each release, and on the production VM before a class starts. The full load test of section 25.2 (#2470) also runs once on the still-empty production server before a class starts.
 
 ### Gate D — Student alpha
 

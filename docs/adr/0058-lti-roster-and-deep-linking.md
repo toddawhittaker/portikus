@@ -81,3 +81,5 @@ for links.
 - Roster sync on a worker schedule, and NRPS without a token URL.
 - Private repositories or ssh clones through Deep Linking; per-course
   templates.
+
+**Amended 2026-12-03 by #2415:** the roster sync is a daily worker job in the early morning, site local time, not a refresh tied to the Course page. A failed or partial sync changes nothing and raises an administrator alert after two failed days. A member removed inside Portikus stays removed through later launches until an instructor or administrator lifts the removal. An instructor or administrator can close a course, which freezes it for students and puts them in a download-only view (SPEC.md section 5.2).
