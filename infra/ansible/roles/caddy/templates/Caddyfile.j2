@@ -364,7 +364,15 @@ https://{{ portikus_public_host }}:{{ portikus_public_port }} {
 	# minute per address. A GET of a connector's page, such as
 	# /dex/auth/local, once per sign-in, is also counted against a limit of
 	# 150 a minute per address, because that is where Dex stores a sign-in
-	# record in PostgreSQL for ten minutes.
+	# record in PostgreSQL for ten minutes. The public callback and token
+	# endpoints ask the same throttle, so they count against the anonymous
+	# limit too. The API's own code exchange is not counted: it reaches
+	# /dex/token by the public name, which resolves to loopback on this
+	# machine, through the egress proxy here, so its client is loopback,
+	# which no outside client can be. Workspaces cannot be either: their
+	# ports 80 and 443 on this machine are dropped, the API's egress proxy
+	# takes only loopback clients, and their own proxy splices to the
+	# address the workspace dialled, never to loopback (SPEC 23, 24.13).
 	# A 429 goes back to the browser unchanged.
 	handle /dex/* {
 		# Only the paths the sign-in flow and the API use reach Dex; the rest,
@@ -395,6 +403,10 @@ https://{{ portikus_public_host }}:{{ portikus_public_port }} {
 			method GET
 			path /dex/auth*
 		}
+		@dex_protocol {
+			path /dex/callback* /dex/token
+			not client_ip 127.0.0.1/8 ::1
+		}
 		# The theme files keep their URLs from one release to the next and Dex
 		# sends no Cache-Control, so a browser would reuse an old logo for days.
 		# no-cache makes it ask each time; Last-Modified turns that into a cheap 304.
@@ -417,6 +429,10 @@ https://{{ portikus_public_host }}:{{ portikus_public_port }} {
 			forward_auth @dex_signin_start 127.0.0.1:{{ portikus_api_port }} {
 				import portikus_client_address
 				uri /edge/signin-throttle?scope=start
+			}
+			forward_auth @dex_protocol 127.0.0.1:{{ portikus_api_port }} {
+				import portikus_client_address
+				uri /edge/signin-throttle?scope=protocol
 			}
 			reverse_proxy 127.0.0.1:{{ dex_port }} {
 				import portikus_client_address
