@@ -20,6 +20,7 @@ import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { failAuditFor } from "../testing/fail-audit.js";
 import {
 	type FakeBackupKey,
 	fakeKey,
@@ -243,6 +244,18 @@ dbDescribe("status and download", () => {
 		expect(await audits("backup.key_downloaded")).toHaveLength(2);
 	});
 
+	test("a download whose audit row cannot be written sends no key", async () => {
+		const restore = await failAuditFor(testDb.db, "backup.key_downloaded");
+		try {
+			const res = await send(carol, "POST", "/admin/backups/key/download");
+			expect(res.statusCode).toBe(500);
+			expect(res.body).not.toContain(SERVER_KEY.identity);
+		} finally {
+			await restore();
+		}
+		expect(helper.verbs).not.toContainEqual(expect.stringMatching(/^mark-downloaded/));
+	});
+
 	test("a server with no key answers 404 and audits nothing", async () => {
 		helper.setState({ identity: null, handedOut: null });
 		const res = await send(carol, "POST", "/admin/backups/key/download");
@@ -307,6 +320,40 @@ dbDescribe("upload", () => {
 			],
 		]);
 		await expectNoSecretOutsideTheDownload(SERVER_KEY.identity);
+	});
+
+	test("an upload whose request row cannot be written never reaches the helper", async () => {
+		const restore = await failAuditFor(testDb.db, "backup.key_upload_requested");
+		try {
+			const res = await send(carol, "POST", "/admin/backups/key", {
+				key: OFFSITE_KEY.file,
+				replace: true,
+			});
+			expect(res.statusCode).toBe(500);
+		} finally {
+			await restore();
+		}
+		expect(helper.verbs).toEqual([]);
+		expect(helper.state().identity).toBe(SERVER_KEY.identity);
+		expect(await audits("backup.key_uploaded")).toEqual([]);
+	});
+
+	test("an upload is recorded as requested before the helper is asked", async () => {
+		await send(carol, "POST", "/admin/backups/key", {
+			key: OFFSITE_KEY.file,
+			replace: true,
+		});
+		const rows = await testDb.db
+			.selectFrom("audit_events")
+			.select(["action", "result", "metadata"])
+			.where("action", "like", "backup.key_upload%")
+			.orderBy("id")
+			.execute();
+		expect(rows.map((r) => [r.action, r.result])).toEqual([
+			["backup.key_upload_requested", "ok"],
+			["backup.key_uploaded", "ok"],
+		]);
+		expect(rows[0]?.metadata).toEqual({ replace: true });
 	});
 
 	test("a different key is refused without consent, and the old key stays", async () => {

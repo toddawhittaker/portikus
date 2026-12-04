@@ -241,6 +241,10 @@ test.describe("admin logs", () => {
 		await warningBar.scrollIntoViewIfNeeded();
 		const bar = await warningBar.boundingBox();
 		if (!bar) throw new Error("the warning bar has no box");
+		// The hover cursor is drawn at the bar's centre first, as a person's
+		// pointer draws it; a click through it still opens the bar.
+		await page.mouse.move(bar.x + bar.width / 2, bar.y + bar.height / 2);
+		await expect(page.getByTestId("health-chart-logs-cursor")).toBeAttached();
 		await page.mouse.click(bar.x + bar.width / 2, bar.y + bar.height / 2);
 		await expect(page).toHaveURL(/\/admin\/logs\?.*level=warn.*since=.*until=/);
 		await expect(page.getByRole("checkbox", { name: "Warn" })).toBeChecked();
