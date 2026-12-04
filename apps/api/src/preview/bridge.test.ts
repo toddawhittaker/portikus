@@ -315,14 +315,31 @@ describe("the helper relay", () => {
 		const target = await upstream();
 		const input = { sessionId: "s1", workspaceId: "w1", port: 5173, upstream: target };
 		const socket = client(await connectThrough(await bridge.relay(input)));
-		// Asked at the first tick, found stale at the third.
-		await closesWithin(socket, 3500);
+		await closesWithin(socket, 2000);
 
 		answering = true;
 		client(await connectThrough(await bridge.relay(input)));
 	});
 
-	test("a session whose check is still running is not asked again before the cut-off", async () => {
+	test("a late answer from a check that missed its deadline is ignored", async () => {
+		let asked = 0;
+		const bridge = bridgeWith(async () => {
+			asked += 1;
+			if (asked > 1) return true;
+			// Misses the deadline, then says no after the relay has reopened.
+			await new Promise((resolve) => setTimeout(resolve, 1300));
+			return false;
+		});
+		const target = await upstream();
+		const input = { sessionId: "s1", workspaceId: "w1", port: 5173, upstream: target };
+		const first = client(await connectThrough(await bridge.relay(input)));
+		await closesWithin(first, 2000);
+		const reopened = client(await connectThrough(await bridge.relay(input)));
+		await new Promise((resolve) => setTimeout(resolve, 1000));
+		await echoes(reopened);
+	});
+
+	test("a session whose check is still running is not asked again before its deadline", async () => {
 		let asked = 0;
 		const bridge = bridgeWith(async () => {
 			asked += 1;
@@ -335,7 +352,7 @@ describe("the helper relay", () => {
 			port: 5173,
 			upstream: target,
 		});
-		await new Promise((resolve) => setTimeout(resolve, 1400));
+		await new Promise((resolve) => setTimeout(resolve, 1500));
 		expect(asked).toBe(1);
 	});
 

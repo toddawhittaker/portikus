@@ -54,8 +54,12 @@ const RELAY_RECHECK_MS = 1000;
 /** A re-check slower than this is logged, since 2 seconds is the budget. */
 const SLOW_CHECK_MS = 500;
 
-/** A re-check still unanswered after this long closes its session's relays. */
-const STALE_CHECK_MS = 1500;
+/**
+ * A re-check still unanswered after this long closes its session's relays.
+ * With the tick above, the 2-second budget holds: at most one tick to start
+ * the check, then this long to answer.
+ */
+const CHECK_DEADLINE_MS = 900;
 
 /** Bound on remembered closed sessions, so the set cannot grow without end. */
 const CLOSED_SESSIONS_MAX = 10_000;
@@ -128,7 +132,7 @@ export function createBridgeForwards(deps: {
 	const closedSessions = new Set<string>();
 	let recheck: NodeJS.Timeout | null = null;
 	// Sessions with a re-check still running; each is asked once at a time.
-	const checking = new Map<string, { startedAt: number }>();
+	const checking = new Map<string, { expired: boolean }>();
 
 	const keyOf = (workspaceId: string, port: number) => `${workspaceId}|${port}`;
 	const relayKeyOf = (sessionId: string, port: number) => `${sessionId}|${port}`;
@@ -210,42 +214,50 @@ export function createBridgeForwards(deps: {
 		upstream.pipe(client);
 	}
 
-	/** Re-check one session; one that may no longer reach its workspace loses its relays. */
-	async function recheckSession(sessionId: string): Promise<void> {
+	/** Whether one session may still reach its workspace; a check that cannot be made says no. */
+	async function sessionStillAllowed(sessionId: string): Promise<boolean> {
 		const started = Date.now();
-		// Fail closed: a check that cannot be made ends the helper's streams.
 		const allowed = await stillAllowed(sessionId).catch((error) => {
 			logger.warn({ err: error }, "helper relay check failed");
 			return false;
 		});
-		if (!allowed) closeSessionRelays(sessionId);
 		const durationMs = Date.now() - started;
 		if (durationMs > SLOW_CHECK_MS) {
 			logger.warn({ durationMs }, "helper relay check was slow");
 		}
+		return allowed;
 	}
 
 	/**
 	 * Re-check every session with an open relay, all at once, so a slow one
-	 * delays no other. A check that has not answered in time closes the
-	 * session's relays too, and the next tick asks again.
+	 * delays no other. Fail closed: a session that is not allowed, or whose
+	 * check has not answered by the deadline, loses its relays. A late answer
+	 * is ignored, and the next tick asks again.
 	 */
 	function recheckRelays(): void {
 		const sessions = new Set([...relays.values()].map((one) => one.sessionId));
 		for (const sessionId of sessions) {
-			const running = checking.get(sessionId);
-			if (running) {
-				if (Date.now() - running.startedAt <= STALE_CHECK_MS) continue;
+			if (checking.has(sessionId)) continue;
+			const mine = { expired: false };
+			checking.set(sessionId, mine);
+			const release = () => {
+				if (checking.get(sessionId) === mine) checking.delete(sessionId);
+			};
+			const deadline = setTimeout(() => {
+				mine.expired = true;
 				logger.warn("helper relay check did not answer in time");
 				closeSessionRelays(sessionId);
-				checking.delete(sessionId);
-				continue;
-			}
-			const mine = { startedAt: Date.now() };
-			checking.set(sessionId, mine);
-			void recheckSession(sessionId).finally(() => {
-				if (checking.get(sessionId) === mine) checking.delete(sessionId);
-			});
+				release();
+			}, CHECK_DEADLINE_MS);
+			deadline.unref();
+			void sessionStillAllowed(sessionId)
+				.then((allowed) => {
+					if (!mine.expired && !allowed) closeSessionRelays(sessionId);
+				})
+				.finally(() => {
+					clearTimeout(deadline);
+					release();
+				});
 		}
 	}
 
