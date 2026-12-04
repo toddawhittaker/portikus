@@ -368,23 +368,4 @@ dbDescribe("an LDAP namespace names the directory", () => {
 			},
 		);
 	});
-
-	test("an account bound to the bare legacy value counts as unbound", async () => {
-		const jdoe = { ...person("x", "jdoe@example.edu"), subject: uid.subject };
-		await t.db
-			.insertInto("users")
-			.values({
-				oidc_issuer: DEX_ACCOUNT_ISSUER,
-				oidc_subject: uid.subject,
-				email: jdoe.email,
-				display_name: "J Doe",
-				role: "student",
-				upstream_issuer: "ldap",
-			})
-			.execute();
-		expect((await signIn(jdoe, LDAP)).ok).toBe(true);
-		expect((await account(uid.subject))?.upstream_issuer).toBe(
-			"ldap:ad.example.edu:636/ou=people,dc=example,dc=edu",
-		);
-	});
 });

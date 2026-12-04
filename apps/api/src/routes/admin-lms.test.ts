@@ -23,6 +23,7 @@ import {
 } from "@portikus/contracts";
 import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
+import { sql } from "kysely";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "vitest";
 import { KEY_STAFF_CHANGE_TITLE } from "../api-keys/staff-changes.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
@@ -231,6 +232,48 @@ dbDescribe("admin LMS routes (ADR 0059)", () => {
 		expect(bodies).toHaveLength(1);
 		expect(bodies[0]).toContain('"Robot"');
 		expect(bodies[0]).toContain("changed the LMS platforms the site trusts to none");
+	});
+
+	// SPEC.md section 20.4: no key-made trust change goes ahead without its alert.
+	test("a key save whose alert cannot be written queues no job", async () => {
+		await sql`create function refuse_alert() returns trigger language plpgsql as $$
+			begin raise exception 'alert refused'; end $$`.execute(testDb.db);
+		await sql`create trigger refuse_alert before insert on notifications
+			for each row execute function refuse_alert()`.execute(testDb.db);
+		const app = server();
+		await app.ready();
+		try {
+			await as(app, "carol");
+			const carol = await testDb.db
+				.selectFrom("users")
+				.select("id")
+				.where("role", "=", "administrator")
+				.executeTakeFirstOrThrow();
+			const key = await createApiKey(testDb.db, carol.id, {
+				name: "Robot",
+				scope: "destructive",
+				periodDays: 30,
+			});
+			if (!key.ok) throw new Error(key.reason);
+			const res = await app.inject({
+				method: "PUT",
+				url: "/admin/lms",
+				headers: { authorization: `Bearer ${key.secret}` },
+				payload: { platforms: [canvas] },
+			});
+			expect(res.statusCode).toBe(500);
+			expect(await requests()).toEqual([]);
+			const rows = await testDb.db
+				.selectFrom("audit_events")
+				.select("id")
+				.where("action", "=", "site.job_requested")
+				.execute();
+			expect(rows).toEqual([]);
+		} finally {
+			await app.close();
+			await sql`drop trigger refuse_alert on notifications`.execute(testDb.db);
+			await sql`drop function refuse_alert()`.execute(testDb.db);
+		}
 	});
 
 	test("a mock platform and an http address are refused", async () => {
