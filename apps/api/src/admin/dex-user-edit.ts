@@ -194,6 +194,15 @@ export async function editDexUser(
 				.where("id", "=", id)
 				.forUpdate()
 				.execute();
+			// Moving the password makes a new one, a credential reset: no row, no
+			// change in Dex (SPEC.md section 24.11).
+			await recordAudit(trx, {
+				actor: `user:${input.actorId}`,
+				target: id,
+				action: "dex_user.password_reset",
+				result: "requested",
+				metadata: { reason: "email_changed", ...input.metadata },
+			});
 			await credentialsChanged(trx, id);
 			// The new address starts a new credential, so the old one's keys go too.
 			await revokeKeys(trx, { userId: id }, input.actorId, {

@@ -4,6 +4,7 @@
  * the audit rows never carry a secret (SPEC.md 24.8, 24.11).
  */
 import {
+	chmod,
 	mkdir,
 	mkdtemp,
 	readdir,
@@ -29,6 +30,7 @@ import {
 	expect,
 	test,
 } from "vitest";
+import { failAuditFor } from "../testing/fail-audit.js";
 import {
 	allSiteJobs,
 	noteSiteJobsFinished,
@@ -241,6 +243,48 @@ dbDescribe("with the database", () => {
 		expect(JSON.stringify(rows[0])).not.toContain(SECRET);
 		expect((await allSiteJobs(dir)).map((j) => j.id)).toEqual([queued.id]);
 	});
+
+	test("a sign-in, trust or address request whose audit row fails publishes no file", async () => {
+		const restore = await failAuditFor(testDb.db, "site.job_requested");
+		try {
+			await expect(
+				requestSiteJob(testDb.db, dir, "user:admin", {
+					kind: "signin",
+					provider: "dex",
+					clientSecret: null,
+				}),
+			).rejects.toThrow(/audit refused/);
+		} finally {
+			await restore();
+		}
+		expect((await readdir(dir)).filter((n) => n !== "status")).toEqual([]);
+	});
+
+	// Root writes through the mode, so the failure cannot be staged as root.
+	test.skipIf(process.getuid?.() === 0)(
+		"a request file that cannot be written is audited as failed under the same job",
+		async () => {
+			await chmod(dir, 0o500);
+			try {
+				await expect(
+					requestSiteJob(testDb.db, dir, "user:admin", {
+						kind: "rollback",
+						trialId: ID,
+					}),
+				).rejects.toThrow();
+			} finally {
+				await chmod(dir, 0o700);
+			}
+			const rows = await testDb.db
+				.selectFrom("audit_events")
+				.select(["target", "result"])
+				.where("action", "=", "site.job_requested")
+				.orderBy("id")
+				.execute();
+			expect(rows.map((r) => r.result)).toEqual(["ok", "failed"]);
+			expect(rows[1]?.target).toBe(rows[0]?.target);
+		},
+	);
 
 	test("site.job_finished is written once per ended job, even for concurrent callers", async () => {
 		const ended = job({ kind: "address", state: "reverted", code: "trial_expired" });

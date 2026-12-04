@@ -275,6 +275,9 @@ export function registerAdminBackupKeyRoutes(
 		if (replace && !(await requireStepUp(db, request, reply, { kind: "window" }))) {
 			return reply;
 		}
+		// No row, no key change (SPEC.md section 24.11): the helper installs the
+		// key before it answers, so the row is written before it is asked.
+		await audit(admin.id, "backup.key_upload_requested", "ok", { replace });
 		let words: string[];
 		try {
 			({ words } = splitAnswer(

@@ -4,6 +4,7 @@ import type { AdminUser } from "@portikus/contracts";
 import { dbTest, insertTestLtiUser } from "@portikus/db/testing";
 import { type KyselyPlugin, sql } from "kysely";
 import { expect } from "vitest";
+import { failAuditFor } from "../testing/fail-audit.js";
 import { buildTestServer, PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
 const world = useApiWorld();
@@ -834,6 +835,26 @@ async function roleAudits() {
 		.orderBy("id")
 		.execute();
 }
+
+dbTest("a role grant whose audit row cannot be written does not happen", async () => {
+	const carol = await adminJar();
+	await studentJar();
+	const aliceId = await userId("Alice");
+	const restore = await failAuditFor(world.db, "user.role_changed");
+	try {
+		const res = await adminPost(carol, `/admin/users/${aliceId}/promote`);
+		expect(res.statusCode).toBe(500);
+	} finally {
+		await restore();
+	}
+	const alice = await world.db
+		.selectFrom("users")
+		.select(["role", "granted_role"])
+		.where("id", "=", aliceId)
+		.executeTakeFirstOrThrow();
+	expect(alice).toEqual({ role: "student", granted_role: null });
+	expect(await roleAudits()).toEqual([]);
+});
 
 dbTest("promote grants administrator once, audited with the actor", async () => {
 	const carol = await adminJar();

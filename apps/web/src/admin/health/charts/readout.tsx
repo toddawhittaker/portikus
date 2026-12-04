@@ -295,7 +295,9 @@ export function ChartShell({
 							x2={cursorX}
 							y1={BOX.top}
 							y2={BOX.top + PLOT_HEIGHT}
-							className="stroke-ink"
+							// Drawn at the bucket's centre, over a bar chart's click columns:
+							// a click there must reach the column beneath.
+							className="stroke-ink pointer-events-none"
 							strokeWidth="1"
 							data-testid={`${testId}-cursor`}
 						/>

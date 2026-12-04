@@ -237,6 +237,24 @@ export function registerPasswordResetRoutes(
 			decided.email,
 			resetMessage(config.PUBLIC_URL, issued.token),
 		);
+		try {
+			await recordAudit(db, {
+				actor: "unknown",
+				target: decided.target,
+				action: REQUESTED_ACTION,
+				result: sent.ok ? "ok" : "failed",
+				metadata: {
+					tokenId: issued.id,
+					...(sent.ok ? {} : { reason: sent.reason }),
+					...metadata,
+				},
+			});
+		} catch (error) {
+			// No row, no working link (SPEC.md section 24.11): the mail may be out,
+			// so the link it carries is ended.
+			await revokeAccountEmailToken(db, issued.id);
+			throw error;
+		}
 		if (sent.ok) {
 			await markAccountEmailTokenSent(db, issued);
 			await supersedeAccountEmailTokens(db, {
@@ -248,17 +266,6 @@ export function registerPasswordResetRoutes(
 			// A link nobody received is not left valid; other links stay as they were.
 			await revokeAccountEmailToken(db, issued.id);
 		}
-		await recordAudit(db, {
-			actor: "unknown",
-			target: decided.target,
-			action: REQUESTED_ACTION,
-			result: sent.ok ? "ok" : "failed",
-			metadata: {
-				tokenId: issued.id,
-				...(sent.ok ? {} : { reason: sent.reason }),
-				...metadata,
-			},
-		});
 	}
 
 	app.post("/auth/password-reset", async (request, reply) => {
