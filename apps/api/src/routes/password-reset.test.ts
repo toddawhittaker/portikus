@@ -30,6 +30,7 @@ import { issueAccountEmailToken } from "../account-email/tokens.js";
 import { editDexUser } from "../admin/dex-user-edit.js";
 import { toAuthOptions } from "../auth-options.js";
 import { buildServer } from "../server.js";
+import { failAuditFor } from "../testing/fail-audit.js";
 import { PUBLIC_URL, testConfig } from "../testing/test-support.js";
 
 /**
@@ -403,6 +404,28 @@ dbDescribe("repeated reset requests (SPEC.md section 5.3)", () => {
 		expect((await completeReset(tokenFrom(mails()[0]?.text ?? ""))).statusCode).toBe(
 			204,
 		);
+	});
+
+	test("a link whose audit row cannot be written does not work", async () => {
+		const id = await account("alice@example.edu");
+		const restore = await failAuditFor(testDb.db, "user.password_reset_requested");
+		try {
+			expect((await requestReset("alice@example.edu")).statusCode).toBe(202);
+			await vi.waitFor(async () => {
+				const revoked = await testDb.db
+					.selectFrom("account_email_tokens")
+					.select("id")
+					.where("user_id", "=", id)
+					.where("revoked_at", "is not", null)
+					.execute();
+				expect(revoked).toHaveLength(1);
+			});
+		} finally {
+			await restore();
+		}
+		expect(await liveResetLinks(id)).toEqual([]);
+		const token = tokenFrom(mails()[0]?.text ?? "");
+		expect((await completeReset(token)).statusCode).toBe(400);
 	});
 
 	test("requests at the same moment send one link", async () => {

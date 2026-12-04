@@ -439,6 +439,8 @@ interface AuditEventsTable {
 	>;
 	/** The key behind a `via` of `api_key`; no foreign key, so the row outlives the key. */
 	api_key_id: ColumnType<string | null, string | null | undefined, never>;
+	/** The request's log ID, joining the row to its journal lines; null outside a request. */
+	request_id: ColumnType<string | null, string | null | undefined, never>;
 }
 
 interface PreviewGrantsTable {

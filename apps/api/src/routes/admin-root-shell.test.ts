@@ -21,6 +21,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vi
 import WebSocket from "ws";
 import { HELPER_CLOSE_TIMEOUT_MS } from "../root-shell/pipe.js";
 import { SHUTDOWN_GRACE_MS } from "../shutdown.js";
+import { failAuditFor } from "../testing/fail-audit.js";
 import {
 	FAKE_ROOT_PROMPT,
 	type FakeRootShell,
@@ -380,6 +381,34 @@ dbTest(
 		expect(terminalSockets.open(carolId)).toBe(0);
 	},
 );
+
+dbTest(
+	"a shell whose opened row cannot be written never reaches the helper",
+	async () => {
+		const restore = await failAuditFor(testDb.db, "admin.root_shell_opened");
+		try {
+			const shell = await openShell(carol);
+			expect(await shell.closed).toBe(CloseCode.SERVER_ERROR);
+		} finally {
+			await restore();
+		}
+		expect(fake.connections).toEqual([]);
+		expect(terminalSockets.open(carolId)).toBe(0);
+	},
+);
+
+dbTest("the opened row carries the upgrade request's ID", async () => {
+	const shell = await openShell(carol);
+	await until(async () => (await auditRows("admin.root_shell_opened")).length === 1);
+	const [opened] = await testDb.db
+		.selectFrom("audit_events")
+		.select("request_id")
+		.where("action", "=", "admin.root_shell_opened")
+		.execute();
+	expect(opened?.request_id).toEqual(expect.any(String));
+	shell.ws.close();
+	await shell.closed;
+});
 
 dbTest("a POST with the CSRF header still cannot reach the socket path", async () => {
 	const response = await app.inject({

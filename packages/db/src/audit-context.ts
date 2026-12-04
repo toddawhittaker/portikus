@@ -15,6 +15,14 @@ export interface AuditArrival {
 export const auditArrival = new AsyncLocalStorage<AuditArrival>();
 
 /**
+ * The ID of the request being served, the same one its journal log lines
+ * carry as `reqId` (SPEC.md section 24.11, STACK.md section 15), so an audit
+ * row joins to its log lines. Kept apart from `auditArrival` so code that
+ * replaces the arrival inside a request keeps the ID. Empty outside a request.
+ */
+export const auditRequestId = new AsyncLocalStorage<string>();
+
+/**
  * Marks a request the in-process runner sends for the built-in assistant.
  * Fastify's inject does not carry an AsyncLocalStorage store into the
  * request, so the mark is a header whose name and value are drawn at random

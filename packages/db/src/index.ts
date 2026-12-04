@@ -4,11 +4,16 @@ import {
 	type NotificationTone,
 } from "@portikus/contracts";
 import type { Kysely, Selectable } from "kysely";
-import { auditArrival } from "./audit-context.js";
+import { auditArrival, auditRequestId } from "./audit-context.js";
 import { POOL_TIMEOUT_MESSAGE } from "./connection.js";
 import type { Database, NotificationsTable } from "./schema.js";
 
-export { ASSISTANT_MARK, type AuditArrival, auditArrival } from "./audit-context.js";
+export {
+	ASSISTANT_MARK,
+	type AuditArrival,
+	auditArrival,
+	auditRequestId,
+} from "./audit-context.js";
 export {
 	createDb,
 	createPool,
@@ -84,6 +89,7 @@ function auditInsert(db: Kysely<Database>, event: AuditEvent) {
 		metadata: metadata == null ? null : JSON.stringify(metadata),
 		via: arrival?.via ?? null,
 		api_key_id: arrival?.apiKeyId ?? null,
+		request_id: auditRequestId.getStore() ?? null,
 	});
 }
 
