@@ -118,7 +118,15 @@ export interface AssistantConversation {
 	proofMade: () => void;
 	/** A socket's snapshot arrived: send the answer held since a proof, if any. */
 	snapshotArrived: () => void;
+	/**
+	 * The connection was given up on, so no snapshot is coming: stop holding
+	 * answers. True when an answer was being held, which was never sent.
+	 */
+	connectionLost: () => boolean;
 }
+
+/** Why a card was given fresh buttons: its answer was not sent again, or was never sent. */
+export type AnswerResetReason = "cancelled" | "lost";
 
 /** An approval the server refused because the 30-minute window is closed. */
 export function isStepUpRefusal(data: unknown): boolean {
@@ -201,16 +209,23 @@ export function assistantSession(
 			held = false;
 			deliver(lastAnswer);
 		},
+		connectionLost: () => {
+			reopening = false;
+			const unsent = held;
+			held = false;
+			return unsent;
+		},
 	};
 }
 
 /**
  * One conversation's store, connected for as long as the view is mounted.
- * `onAnswerReset` runs when a refused approval was not sent again.
+ * `onAnswerReset` runs when an approval was not sent: refused and not
+ * confirmed again, or held for a snapshot that the lost connection never gave.
  */
 export function useAssistantConversation(
 	id: string,
-	onAnswerReset: () => void = () => {},
+	onAnswerReset: (reason: AnswerResetReason) => void = () => {},
 ): AssistantConversation {
 	const [session] = useState(() => {
 		const link: { send: ChatTransport; reconnect: () => void } = {
@@ -236,7 +251,7 @@ export function useAssistantConversation(
 				if (isSnapshot(data)) session.snapshotArrived();
 				if (!isStepUpRefusal(data)) return;
 				void session.answerAfterStepUp().then((sent) => {
-					if (!sent) reset.current();
+					if (!sent) reset.current("cancelled");
 				});
 			});
 			link.send = socket.send;
@@ -246,9 +261,15 @@ export function useAssistantConversation(
 			open();
 		};
 		open();
-		const unsubscribe = onStepUpProof(() => session.proofMade());
+		const stopProofs = onStepUpProof(() => session.proofMade());
+		// A proof made elsewhere leaves the retry on the old cookie; once the socket gives up, no snapshot will free a held answer.
+		const stopWatching = store.subscribe((state, previous) => {
+			if (state.connection !== "lost" || previous.connection === "lost") return;
+			if (session.connectionLost()) reset.current("lost");
+		});
 		return () => {
-			unsubscribe();
+			stopProofs();
+			stopWatching();
 			link.send = () => false;
 			link.reconnect = () => {};
 			socket.stop();

@@ -17,10 +17,25 @@ import { expectUsageColumnsAligned } from "./usage-tables";
  * agent_usage_days. The person has a made-up name so other tests' rows
  * never match.
  */
+/** The people whose usage rows a test seeded, removed after it whether it passed or not. */
+const seeded: string[] = [];
+
+/**
+ * Assistant tokens count against the site's monthly cap and the other
+ * specs' pricing and assistant checks, so none may outlive the test.
+ */
+test.afterEach(async () => {
+	const ids = seeded.splice(0);
+	if (ids.length === 0) return;
+	await query("delete from ai_usage_days where user_id = any($1::uuid[])", [ids]);
+	await query("delete from agent_usage_days where user_id = any($1::uuid[])", [ids]);
+});
+
 async function seedUsage(browser: Browser) {
 	// Its own context, so the student's session cookie stays out of the admin's page.
 	const context = await browser.newContext();
 	const student = await createStudent(context);
+	seeded.push(student.userId);
 	await context.close();
 	const name = `Usage ${randomUUID().slice(0, 8)}`;
 	await query("update users set display_name = $2 where id = $1", [
@@ -94,6 +109,7 @@ test("the Built-in assistant section shows the month against the cap and each pe
 }) => {
 	const context = await browser.newContext();
 	const student = await createStudent(context);
+	seeded.push(student.userId);
 	await context.close();
 	const name = `Assistant ${randomUUID().slice(0, 8)}`;
 	await query("update users set display_name = $2 where id = $1", [
@@ -138,6 +154,7 @@ for (const width of [320, 375, 560]) {
 		}) => {
 			const context = await browser.newContext();
 			const student = await createStudent(context);
+			seeded.push(student.userId);
 			await context.close();
 			const name = `Reflow ${randomUUID().slice(0, 8)}`;
 			await query("update users set display_name = $2 where id = $1", [

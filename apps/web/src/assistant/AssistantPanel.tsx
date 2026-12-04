@@ -40,6 +40,7 @@ import {
 	type ApprovalCardData,
 	approvalTitle,
 	NOT_APPROVED_TEXT,
+	NOT_SENT_TEXT,
 } from "./ApprovalCard.js";
 import { AssistantComposer } from "./AssistantComposer.js";
 import { useAssistant } from "./AssistantContext.js";
@@ -561,9 +562,9 @@ function ConversationView({
 	const [answerResets, setAnswerResets] = useState(0);
 	// The card is remounted on a reset, so the panel says what its own alert cannot (SPEC.md section 25.8).
 	const [notApproved, setNotApproved] = useState("");
-	const { store, answer } = useAssistantConversation(summary.id, () => {
+	const { store, answer } = useAssistantConversation(summary.id, (reason) => {
 		setAnswerResets((count) => count + 1);
-		setNotApproved(NOT_APPROVED_TEXT);
+		setNotApproved(reason === "lost" ? NOT_SENT_TEXT : NOT_APPROVED_TEXT);
 	});
 	const state = useStore(store);
 	const resolved = useResolvedCard(store);
@@ -669,6 +670,7 @@ function ConversationView({
 								card={card}
 								autoFocus
 								waiting={cards.length - 1}
+								notice={notApproved}
 								onAnswer={(optionId, confirmation) => {
 									setNotApproved("");
 									return answer(card.id, optionId, confirmation);
