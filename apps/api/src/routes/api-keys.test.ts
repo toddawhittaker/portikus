@@ -98,13 +98,16 @@ function get(jar: CookieJar, url: string) {
 	return app.inject({ method: "GET", url, headers: { cookie: jar.cookieHeader() } });
 }
 
-function post(jar: CookieJar, url: string, payload: object = {}) {
-	return app.inject({
+async function post(jar: CookieJar, url: string, payload: object = {}) {
+	const res = await app.inject({
 		method: "POST",
 		url,
 		headers: csrfHeaders(jar, PUBLIC_URL),
 		payload,
 	});
+	// Like a browser, keep the new cookie a gate or step-up sets (SPEC.md section 5.3).
+	jar.capture(res);
+	return res;
 }
 
 /** Whether a key works: 200 on a read it may run, 401 when it no longer signs in. */
