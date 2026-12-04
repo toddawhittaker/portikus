@@ -369,7 +369,10 @@ https://{{ portikus_public_host }}:{{ portikus_public_port }} {
 	# limit too. The API's own code exchange is not counted: it reaches
 	# /dex/token by the public name, which resolves to loopback on this
 	# machine, through the egress proxy here, so its client is loopback,
-	# which no outside client can be.
+	# which no outside client can be. Workspaces cannot be either: their
+	# ports 80 and 443 on this machine are dropped, the API's egress proxy
+	# takes only loopback clients, and their own proxy splices to the
+	# address the workspace dialled, never to loopback (SPEC 23, 24.13).
 	# A 429 goes back to the browser unchanged.
 	handle /dex/* {
 		# Only the paths the sign-in flow and the API use reach Dex; the rest,
