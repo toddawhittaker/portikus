@@ -98,33 +98,50 @@ export interface ConsumedGrant {
 }
 
 /**
- * Consume a ticket for exactly this host. The update is the check: a replay,
- * an expired ticket, or a ticket presented on another host matches no row,
- * so two racing requests cannot both win.
+ * Spend a ticket for exactly this host and one of these presentations, and
+ * start its preview session, in one transaction (BROWSER-HANDLING.md §9.1).
+ * The update is the check: a replay, an expired ticket, or a ticket presented
+ * on another host or in another way matches no row, so a refused attempt
+ * leaves the ticket for the right one, and two racing requests cannot both
+ * win. A session that fails to start leaves the ticket unspent.
  */
-export async function consumeGrant(
+export async function exchangeGrant(
 	db: Kysely<Database>,
 	ticket: string,
 	previewHost: string,
-): Promise<ConsumedGrant | null> {
-	const row = await db
-		.updateTable("preview_grants")
-		.set({ consumed_at: new Date().toISOString() })
-		.where("ticket_hash", "=", hashSessionToken(ticket))
-		.where("consumed_at", "is", null)
-		.where("expires_at", ">", sql<Date>`now()`)
-		.where("preview_host", "=", previewHost)
-		.returning([
-			"user_id",
-			"session_id",
-			"workspace_id",
-			"port",
-			"preview_host",
-			"presentation",
-			"live_help_session_id",
-		])
-		.executeTakeFirst();
-	return row ?? null;
+	presentations: readonly PreviewPresentation[],
+): Promise<{ grant: ConsumedGrant; token: string } | null> {
+	if (presentations.length === 0) return null;
+	return db.transaction().execute(async (trx) => {
+		const grant = await trx
+			.updateTable("preview_grants")
+			.set({ consumed_at: new Date().toISOString() })
+			.where("ticket_hash", "=", hashSessionToken(ticket))
+			.where("consumed_at", "is", null)
+			.where("expires_at", ">", sql<Date>`now()`)
+			.where("preview_host", "=", previewHost)
+			.where("presentation", "in", presentations)
+			.returning([
+				"user_id",
+				"session_id",
+				"workspace_id",
+				"port",
+				"preview_host",
+				"presentation",
+				"live_help_session_id",
+			])
+			.executeTakeFirst();
+		if (!grant) return null;
+		const token = await createPreviewSession(trx, {
+			userId: grant.user_id,
+			sessionId: grant.session_id,
+			workspaceId: grant.workspace_id,
+			port: grant.port,
+			previewHost: grant.preview_host,
+			liveHelpSessionId: grant.live_help_session_id,
+		});
+		return { grant, token };
+	});
 }
 
 export interface PreviewSessionInput {

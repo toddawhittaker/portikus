@@ -12,6 +12,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { z } from "zod";
 import { request, sendJson } from "../../api/request.js";
+import { checkedGrant } from "../../preview/grants.js";
 import { LIVE_POLL_MS, type LiveRef, liveBase } from "./queries.js";
 
 /** One listener as the helper sees it. */
@@ -46,17 +47,16 @@ export function useLiveListening(ref: LiveRef, enabled: boolean) {
  * Open one port's preview in a new tab. The blank tab is opened inside the
  * click, because a browser blocks a window opened after an await, and its
  * opener is cut so the student's code cannot reach this page. Returns false
- * when the grant failed and the caller should say so.
+ * when the grant failed, or named an address a grant may not send the
+ * browser to, and the caller should say so.
  */
 export async function openLivePreview(ref: LiveRef, port: number): Promise<boolean> {
 	const opened = window.open("about:blank", "_blank");
 	if (opened) opened.opener = null;
 	try {
 		const body: PreviewGrantRequest = { port, presentation: "top-level" };
-		const grant = await sendJson(
-			PreviewGrantResponse,
-			`${liveBase(ref)}/preview-grants`,
-			body,
+		const grant = checkedGrant(
+			await sendJson(PreviewGrantResponse, `${liveBase(ref)}/preview-grants`, body),
 		);
 		if (opened) opened.location.replace(grant.bootstrapUrl);
 		else window.open(grant.bootstrapUrl, "_blank", "noopener,noreferrer");

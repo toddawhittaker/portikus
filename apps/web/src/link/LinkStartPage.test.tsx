@@ -24,7 +24,10 @@ function stubStart(answer: () => Response) {
 
 test("loading the page posts nothing; Continue starts the link and goes to the SSO sign-in", async () => {
 	const { posts, replace } = stubStart(() =>
-		json(200, { redirectUrl: "https://sso.example.edu/authorize?x=1" }),
+		json(200, {
+			redirectUrl: "https://sso.example.edu/authorize?x=1",
+			providerOrigin: "https://sso.example.edu",
+		}),
 	);
 	renderApp("/link/start");
 
@@ -39,6 +42,23 @@ test("loading the page posts nothing; Continue starts the link and goes to the S
 	);
 	expect(posts).toEqual(["/me/links/start"]);
 	expect(screen.getByRole("status").textContent).toBe("Opening the SSO sign-in…");
+});
+
+test("a sign-in address off the provider's origin is announced and not opened", async () => {
+	const { replace } = stubStart(() =>
+		json(200, {
+			redirectUrl: "https://sso.example.edu.evil.example/authorize",
+			providerOrigin: "https://sso.example.edu",
+		}),
+	);
+	renderApp("/link/start");
+	fireEvent.click(
+		await screen.findByRole("button", { name: "Continue to SSO sign-in" }),
+	);
+	expect((await screen.findByRole("alert")).textContent).toBe(
+		"Portikus was sent a sign-in address it does not trust, so it did not open it.",
+	);
+	expect(replace).not.toHaveBeenCalled();
 });
 
 test("a refused start is announced on the page", async () => {

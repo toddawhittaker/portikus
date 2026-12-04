@@ -93,7 +93,10 @@ export const stub = {
 	profileWrites: [] as Sent[],
 	/** What GET /me/links answers; an SSO account with no links unless a test says otherwise. */
 	myLinks: NO_LINKS,
-	startAnswer: json(200, { redirectUrl: "https://sso.example.edu/authorize?x=1" }),
+	startAnswer: json(200, {
+		redirectUrl: "https://sso.example.edu/authorize?x=1",
+		providerOrigin: "https://sso.example.edu",
+	}),
 	linkWrites: [] as string[],
 	unlinkSignsOut: false,
 };
@@ -110,6 +113,7 @@ export function resetStubs() {
 	stub.myLinks = NO_LINKS;
 	stub.startAnswer = json(200, {
 		redirectUrl: "https://sso.example.edu/authorize?x=1",
+		providerOrigin: "https://sso.example.edu",
 	});
 	stub.linkWrites = [];
 	stub.unlinkSignsOut = false;

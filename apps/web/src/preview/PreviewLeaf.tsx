@@ -1,11 +1,11 @@
 /**
  * One Preview tab (SPEC.md §14.6, §14.8, BROWSER-HANDLING.md §12).
  *
- * The frame is pointed at a bootstrap URL the API mints; that URL sets the
- * preview session cookie on the preview host and its page moves the frame on
- * to the wrapper page, so the student's application is what the frame ends up
- * showing. Nothing about
- * the application is rewritten, stripped or proxied here.
+ * This page spends the bootstrap ticket the API mints with a fetch of its
+ * own, which sets the preview session cookie on the preview host, and then
+ * points the frame at the ticket-free wrapper page, so the student's
+ * application is what the frame ends up showing. Nothing about the
+ * application is rewritten, stripped or proxied here.
  */
 import {
 	Button,
@@ -30,12 +30,14 @@ import { ApiError, errorText } from "../api/request.js";
 import { PORT_REFUSED_TEXT } from "../links.js";
 import { useListening } from "../running/services.js";
 import {
+	bootstrapEmbedded,
 	clearPreviewOriginData,
 	type Grant,
 	openPreviewInNewTab,
 	probeEmbeddable,
 	requestGrant,
 	resetPreviewData,
+	UntrustedPreviewError,
 } from "./grants.js";
 import { attachPreviewHistory, type PreviewHistory } from "./history.js";
 import { focusAgentInput } from "./pick/focusAgent.js";
@@ -66,9 +68,12 @@ const LISTENING_GRACE_MS = 3_000;
 const WIDTHS = ["fit", "375", "768", "1024", "1440"] as const;
 type Width = (typeof WIDTHS)[number];
 
+/** A spent embedded grant and the ticket-free address its frame opens. */
+type FramedGrant = Grant & { frameUrl: string };
+
 type State =
 	| { status: "connecting" }
-	| { status: "available"; grant: Grant }
+	| { status: "available"; grant: FramedGrant }
 	| { status: "inactive" }
 	| { status: "unauthorized" }
 	/**
@@ -76,14 +81,14 @@ type State =
 	 * refused framing. A load event must not clear that: the browser fires one
 	 * for a refused navigation too.
 	 */
-	| { status: "blocked"; grant: Grant; probed: boolean }
+	| { status: "blocked"; grant: FramedGrant; probed: boolean }
 	/**
 	 * The application answered, but its development server refuses the
 	 * preview host and says which setting would allow it.
 	 */
 	| {
 			status: "host-refused";
-			grant: Grant;
+			grant: FramedGrant;
 			refusedHost: string;
 			server: RefusedServer;
 	  }
@@ -112,7 +117,7 @@ const ALLOWED_HOSTS_SETTING: Record<
 };
 
 /** The grant a state is showing, if it has one. */
-function grantOf(state: State): Grant | null {
+function grantOf(state: State): FramedGrant | null {
 	switch (state.status) {
 		case "available":
 		case "blocked":
@@ -180,10 +185,8 @@ export function PreviewLeaf({
 	const listening = useListening();
 	const [state, setState] = useState<State>({ status: "connecting" });
 	const [width, setWidth] = useState<Width>("fit");
-	/** The bootstrap URL of the frame that has reported a load, if any. */
+	/** The frame address that has reported a load, if any. */
 	const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
-	/** The bootstrap URL whose own page has loaded in the frame. */
-	const bootstrapLoaded = useRef<string | null>(null);
 	const frame = useRef<HTMLIFrameElement | null>(null);
 	const statusRef = useRef<State["status"]>("connecting");
 	/** True while a grant request is out, so a flickering list cannot start a second. */
@@ -219,9 +222,10 @@ export function PreviewLeaf({
 		setState({ status: "connecting" });
 		try {
 			granting.current = true;
-			let grant: Awaited<ReturnType<typeof requestGrant>>;
+			let grant: FramedGrant;
 			try {
-				grant = await requestGrant(workspaceId, port, "embedded");
+				const granted = await requestGrant(workspaceId, port, "embedded");
+				grant = { ...granted, frameUrl: await bootstrapEmbedded(granted) };
 			} finally {
 				granting.current = false;
 			}
@@ -275,7 +279,9 @@ export function PreviewLeaf({
 			}
 			setState({
 				status: "error",
-				message: errorText(error),
+				// An address that failed the destination check is never opened.
+				message:
+					error instanceof UntrustedPreviewError ? error.message : errorText(error),
 			});
 		}
 	}, [workspaceId, port]);
@@ -324,7 +330,7 @@ export function PreviewLeaf({
 	useEffect(() => {
 		if (state.status !== "available") return;
 		const grant = state.grant;
-		if (loadedUrl === grant.bootstrapUrl) return;
+		if (loadedUrl === grant.frameUrl) return;
 		const timer = setTimeout(() => {
 			setState({ status: "blocked", grant, probed: false });
 		}, LOAD_TIMEOUT_MS);
@@ -341,13 +347,7 @@ export function PreviewLeaf({
 		// this event means the app loaded whether or not it is shown through
 		// the wrapper.
 		if (state.status !== "available" && state.status !== "blocked") return;
-		// The first load is the bootstrap's own page, which then moves the
-		// frame on; only a later load says the application arrived.
-		if (bootstrapLoaded.current !== state.grant.bootstrapUrl) {
-			bootstrapLoaded.current = state.grant.bootstrapUrl;
-			return;
-		}
-		setLoadedUrl(state.grant.bootstrapUrl);
+		setLoadedUrl(state.grant.frameUrl);
 		// A slow application that finally loaded was not refusing to be
 		// embedded after all. An application the control plane asked directly
 		// is another matter: the browser fires this event for the refused
@@ -433,7 +433,7 @@ export function PreviewLeaf({
 	const pick = usePickMode({
 		frame,
 		previewOrigin: framed ? state.grant.previewOrigin : null,
-		frameKey: framed ? state.grant.bootstrapUrl : null,
+		frameKey: framed ? state.grant.frameUrl : null,
 		port,
 		// Show the agent that got the pick, the way its row in the left pane
 		// does, and give it the keyboard. The toast is announced outside this
@@ -723,11 +723,11 @@ export function PreviewLeaf({
 				{state.status === "available" || state.status === "blocked" ? (
 					<iframe
 						ref={frame}
-						key={state.grant.bootstrapUrl}
+						key={state.grant.frameUrl}
 						className="pk-preview-frame"
 						data-testid="preview-frame"
 						title={`Preview of port ${port}`}
-						src={state.grant.bootstrapUrl}
+						src={state.grant.frameUrl}
 						style={width === "fit" ? undefined : { maxWidth: `${width}px` }}
 						onLoad={onFrameLoad}
 						onError={onFrameError}
