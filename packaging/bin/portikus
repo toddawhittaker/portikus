@@ -135,6 +135,63 @@ check_yaml_mapping() {
   fi
 }
 
+# The last two dot-separated labels of $1, or all of it when it has fewer.
+last_two_labels() {
+  case "$1" in
+    *.*.*) printf '%s.%s' "$(printf '%s' "${1%.*}" | sed 's/.*\.//')" "${1##*.}" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+# Whether $1 is an IP address, which is a site of its own.
+is_ip_address() {
+  case "$1" in
+    *:*) return 0 ;;
+    "" | *[!0-9.]*) return 1 ;;
+    *) return 0 ;;
+  esac
+}
+
+# Warns, and carries on, when browsers would treat the preview suffix $2 and
+# the public host $1 as one site: the same name, the suffix below the host,
+# or the same last two labels. A student's preview page is hostile code, so
+# keeping previews on another registrable domain separates them best
+# (docs/SPEC.md section 24.3, docs/BROWSER-HANDLING.md section 7.2). Two
+# labels is a rule of thumb that errs toward warning, for suffixes such as
+# ac.uk.
+warn_preview_site() {
+  host="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+  suffix="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
+  [ -n "${host}" ] || return 0
+  [ -n "${suffix}" ] || suffix="preview.${host}"
+  same=no
+  if [ "${suffix}" = "${host}" ]; then
+    same=yes
+  elif is_ip_address "${host}" || is_ip_address "${suffix}"; then
+    :
+  elif [ "$(last_two_labels "${host}")" = "$(last_two_labels "${suffix}")" ]; then
+    same=yes
+  else
+    case "${suffix}" in
+      *."${host}") same=yes ;;
+    esac
+  fi
+  [ "${same}" = yes ] || return 0
+  cat >&2 <<EOF
+portikus: warning: the preview suffix ${suffix} is on the same site as the web address ${host}, so browsers treat student previews and Portikus as one site.
+portikus: warning: an internet-facing install should put previews on a registrable domain of its own, used for nothing else; see "Behind a Cloudflare Tunnel" in INSTALL.md. Setup carries on.
+EOF
+}
+
+# Reads the two settings from the settings file $1 and warns if need be.
+warn_preview_site_from() {
+  settings="$(python3 -c 'import sys, yaml
+data = yaml.safe_load(open(sys.argv[1]))
+for key in ("portikus_public_host", "portikus_preview_suffix"):
+    print(data.get(key) or "")' "$1" 2>/dev/null)" || return 0
+  warn_preview_site "$(printf '%s\n' "${settings}" | sed -n 1p)" "$(printf '%s\n' "${settings}" | sed -n 2p)"
+}
+
 # Runs the play against this host (docs/SPEC.md section 21.12, ADR 0029).
 setup() {
   case "${1:-}" in
@@ -156,6 +213,7 @@ setup() {
     exit 1
   fi
   check_yaml_mapping "${CONFIG_FILE}" || exit 1
+  warn_preview_site_from "${CONFIG_FILE}"
   set -- -e "@${CONFIG_FILE}"
   if [ -r "${SECRETS_FILE}" ]; then
     check_yaml_mapping "${SECRETS_FILE}" || exit 1
