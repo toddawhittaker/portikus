@@ -81,24 +81,22 @@ export async function revokeAccountEmailToken(
 }
 
 /**
- * Revoke the older live links a newly sent one replaces: a reset link
- * replaces older reset and invitation links, an invitation older invitations.
- * Only links created before the kept one go, and of links created in the
- * same instant only the one with the lower id, so two overlapping sends
- * cannot revoke each other's links and leave none working, and exactly one
- * of any tied links stays.
+ * Revoke the older live links a newly sent one replaces: links of the same
+ * purpose only, so a reset request never cancels a pending invitation
+ * (SPEC.md section 5.3). Only links created before the kept one go, and of
+ * links created in the same instant only the one with the lower id, so two
+ * overlapping sends cannot revoke each other's links and leave none
+ * working, and exactly one of any tied links stays.
  */
 export async function supersedeAccountEmailTokens(
 	db: Kysely<Database>,
 	input: { userId: string; purpose: AccountEmailPurpose; keepId: string; now?: Date },
 ): Promise<void> {
-	const purposes: AccountEmailPurpose[] =
-		input.purpose === "reset" ? ["reset", "invite"] : ["invite"];
 	await db
 		.updateTable("account_email_tokens")
 		.set({ revoked_at: input.now ?? new Date() })
 		.where("user_id", "=", input.userId)
-		.where("purpose", "in", purposes)
+		.where("purpose", "=", input.purpose)
 		.where("id", "<>", input.keepId)
 		.where((eb) => {
 			const keptRow = () =>
@@ -142,6 +140,41 @@ export async function consumeAccountEmailToken(
 		.returning(["id", "user_id"])
 		.executeTakeFirst();
 	return row ? { id: row.id, userId: row.user_id } : null;
+}
+
+/** The id of a live link of this purpose for the account, or null. */
+export async function liveAccountEmailToken(
+	db: Kysely<Database>,
+	userId: string,
+	purpose: AccountEmailPurpose,
+	now: Date = new Date(),
+): Promise<string | null> {
+	const row = await db
+		.selectFrom("account_email_tokens")
+		.select("id")
+		.where("user_id", "=", userId)
+		.where("purpose", "=", purpose)
+		.where("used_at", "is", null)
+		.where("revoked_at", "is", null)
+		.where("expires_at", ">", now)
+		.orderBy("expires_at", "desc")
+		.executeTakeFirst();
+	return row?.id ?? null;
+}
+
+/**
+ * Make a used link usable again, for a completion that could not finish,
+ * so the holder can retry it. Must run in the transaction that used it.
+ */
+export async function releaseAccountEmailToken(
+	trx: Kysely<Database>,
+	id: string,
+): Promise<void> {
+	await trx
+		.updateTable("account_email_tokens")
+		.set({ used_at: null })
+		.where("id", "=", id)
+		.execute();
 }
 
 /** Revoke every live link of an account: on a password change, removal, disable or email change. */

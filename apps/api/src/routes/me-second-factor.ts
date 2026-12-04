@@ -48,6 +48,7 @@ import type {
 	SecondFactorAllowance,
 	SecondFactorThrottle,
 } from "../second-factor-throttle.js";
+import { credentialsChanged } from "../sessions/end-sessions.js";
 import { rotateSession, stableSessionKey } from "../sessions/rotate.js";
 import { requestMetadata } from "../sessions/start-session.js";
 
@@ -217,6 +218,15 @@ export function registerMeSecondFactorRoutes(
 		return reply.header("cache-control", "no-store").send(body);
 	}
 
+	function setupEnded(reply: FastifyReply) {
+		return sendError(
+			reply,
+			400,
+			"VALIDATION_FAILED",
+			"This setup has expired. Start again to get a new code.",
+		);
+	}
+
 	app.post("/me/second-factor/totp", async (request, reply) => {
 		const user = requireUser(request);
 		if (!(await mayManage(request, reply))) return reply;
@@ -225,14 +235,7 @@ export function registerMeSecondFactorRoutes(
 		if (!input) return reply;
 		const now = Date.now();
 		const secret = openPendingTotp(key, user.id, input.token, now);
-		if (!secret) {
-			return sendError(
-				reply,
-				400,
-				"VALIDATION_FAILED",
-				"This setup has expired. Start again to get a new code.",
-			);
-		}
+		if (!secret) return setupEnded(reply);
 		const step = matchTotp(secret, input.code, now, null);
 		if (step === null) {
 			return sendError(
@@ -242,15 +245,21 @@ export function registerMeSecondFactorRoutes(
 				"That code is not right. Check that your phone's clock is set automatically, then try the newest code.",
 			);
 		}
-		const recoveryCodes = await enrolTotp(db, key, {
-			userId: user.id,
-			secret,
-			label: input.label,
-			step,
-			sessionId: sessionId(request),
-			actor: `user:${user.id}`,
-			metadata: requestMetadata(request),
+		const recoveryCodes = await db.transaction().execute(async (trx) => {
+			const codes = await enrolTotp(trx, key, {
+				userId: user.id,
+				secret,
+				label: input.label,
+				step,
+				sessionId: sessionId(request),
+				actor: `user:${user.id}`,
+				metadata: requestMetadata(request),
+			});
+			if (codes) await credentialsChanged(trx, user.id, sessionId(request));
+			return codes;
 		});
+		// This setup already made its factor.
+		if (!recoveryCodes) return setupEnded(reply);
 		return enrolled(request, reply, recoveryCodes);
 	});
 
@@ -394,15 +403,19 @@ export function registerMeSecondFactorRoutes(
 				"The passkey could not be checked. Try again.",
 			);
 		}
-		const recoveryCodes = await storeFactor(db, {
-			userId: user.id,
-			kind: "webauthn",
-			secret: JSON.stringify(result.passkey),
-			label: input.label,
-			lastStep: result.counter,
-			sessionId: sessionId(request),
-			actor: `user:${user.id}`,
-			metadata: requestMetadata(request),
+		const recoveryCodes = await db.transaction().execute(async (trx) => {
+			const codes = await storeFactor(trx, {
+				userId: user.id,
+				kind: "webauthn",
+				secret: JSON.stringify(result.passkey),
+				label: input.label,
+				lastStep: result.counter,
+				sessionId: sessionId(request),
+				actor: `user:${user.id}`,
+				metadata: requestMetadata(request),
+			});
+			await credentialsChanged(trx, user.id, sessionId(request));
+			return codes;
 		});
 		return enrolled(request, reply, recoveryCodes);
 	});
@@ -497,12 +510,16 @@ export function registerMeSecondFactorRoutes(
 	app.post("/me/second-factor/recovery-codes", async (request, reply) => {
 		const user = requireUser(request);
 		if (!(await mayManage(request, reply))) return reply;
-		const recoveryCodes = await replaceRecoveryCodes(
-			db,
-			user.id,
-			`user:${user.id}`,
-			requestMetadata(request),
-		);
+		const recoveryCodes = await db.transaction().execute(async (trx) => {
+			const codes = await replaceRecoveryCodes(
+				trx,
+				user.id,
+				`user:${user.id}`,
+				requestMetadata(request),
+			);
+			if (codes) await credentialsChanged(trx, user.id, sessionId(request));
+			return codes;
+		});
 		if (recoveryCodes === null) return setUpFirst(reply);
 		const body: TotpEnrolDone = { recoveryCodes };
 		return reply.header("cache-control", "no-store").send(body);
@@ -537,6 +554,7 @@ export function registerMeSecondFactorRoutes(
 					kind: factor.kind,
 				},
 			});
+			await credentialsChanged(trx, user.id, sessionId(request));
 			return "removed" as const;
 		});
 		if (removed === "missing") return sendError(reply, 404, "NOT_FOUND", "Not found.");

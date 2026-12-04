@@ -87,7 +87,7 @@ dbDescribe("account email tokens", () => {
 		expect(await consumeAccountEmailToken(t.db, token, "invite", now)).not.toBeNull();
 	});
 
-	test("issuing alone revokes nothing; superseding a reset ends older resets and invitations", async () => {
+	test("issuing alone revokes nothing; superseding a reset ends older resets and keeps invitations", async () => {
 		const firstReset = await issue("reset");
 		const invite = await issue("invite", later(1));
 		const secondReset = await issue("reset", later(2));
@@ -106,14 +106,25 @@ dbDescribe("account email tokens", () => {
 			now,
 		});
 		expect(
-			await consumeAccountEmailToken(t.db, invite.token, "invite", now),
-		).toBeNull();
-		expect(
 			await consumeAccountEmailToken(t.db, firstReset.token, "reset", now),
 		).toBeNull();
+		// A reset request never cancels a pending invitation (SPEC.md section 5.3).
+		expect(
+			await consumeAccountEmailToken(t.db, invite.token, "invite", now),
+		).not.toBeNull();
 		expect(
 			await consumeAccountEmailToken(t.db, secondReset.token, "reset", now),
 		).not.toBeNull();
+	});
+
+	test("racing uses of one link: exactly one wins", async () => {
+		const issued = await issue("reset");
+		const results = await Promise.all(
+			Array.from({ length: 5 }, () =>
+				consumeAccountEmailToken(t.db, issued.token, "reset", now),
+			),
+		);
+		expect(results.filter((r) => r !== null)).toHaveLength(1);
 	});
 
 	test("revoking an issued link ends that one only, and leaves older and used links as they were", async () => {

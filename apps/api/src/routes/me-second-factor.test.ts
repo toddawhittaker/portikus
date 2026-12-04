@@ -877,3 +877,138 @@ dbDescribe("a new session ID at the second-factor gate", () => {
 		expect((await get(before, "/auth/me")).statusCode).toBe(200);
 	});
 });
+
+dbDescribe("one enrolment makes one factor (SPEC.md sections 5.3 and 24.13)", () => {
+	async function started(jar: CookieJar) {
+		const { token, secret } = (await post(jar, "/me/second-factor/totp/start")).json();
+		return { token: token as string, secret: base32Decode(secret) };
+	}
+
+	async function storedCounts() {
+		const factors = await testDb.db
+			.selectFrom("user_second_factors")
+			.select("id")
+			.execute();
+		const codes = await testDb.db
+			.selectFrom("user_recovery_codes")
+			.select("code_hash")
+			.execute();
+		return { factors: factors.length, codes: codes.length };
+	}
+
+	test("parallel TOTP confirmations enroll exactly one factor", async () => {
+		const jar = await signIn("admin");
+		const { token, secret } = await started(jar);
+		const payload = { token, code: totpCode(secret, totpStep(Date.now())) };
+		const headers = csrfHeaders(jar, PUBLIC_URL);
+		const results = await Promise.all(
+			[0, 1, 2].map(() =>
+				app.inject({ method: "POST", url: "/me/second-factor/totp", headers, payload }),
+			),
+		);
+		const won = results.filter((r) => r.statusCode === 200);
+		expect(won).toHaveLength(1);
+		expect(await storedCounts()).toEqual({ factors: 1, codes: 10 });
+		// The winner's codes are the ones stored.
+		const ok = await post(await signIn("admin"), "/me/second-factor/verify", {
+			code: won[0]?.json().recoveryCodes[0],
+		});
+		expect(ok.statusCode).toBe(204);
+	});
+
+	test("a confirmed enrollment token cannot be reused", async () => {
+		const jar = await signIn("admin");
+		const { token, secret } = await started(jar);
+		const step = totpStep(Date.now());
+		const first = await post(jar, "/me/second-factor/totp", {
+			token,
+			code: totpCode(secret, step),
+		});
+		expect(first.statusCode).toBe(200);
+		const again = await post(jar, "/me/second-factor/totp", {
+			token,
+			code: totpCode(secret, step + 1),
+		});
+		expect(again.statusCode).toBe(400);
+		expect(await storedCounts()).toEqual({ factors: 1, codes: 10 });
+	});
+});
+
+dbDescribe("a second-factor change cleans up the account (SPEC.md section 5.3)", () => {
+	async function userId(jar: CookieJar): Promise<string> {
+		return (await get(jar, "/auth/me")).json().id;
+	}
+
+	/** Another signed-in session and a live reset link, which the change must end. */
+	async function bystanders(id: string) {
+		const other = await signIn("admin");
+		const link = await testDb.db
+			.insertInto("account_email_tokens")
+			.values({
+				user_id: id,
+				purpose: "reset",
+				token_hash: crypto.randomUUID(),
+				created_by: null,
+				expires_at: new Date(Date.now() + 30 * 60_000),
+			})
+			.returning("id")
+			.executeTakeFirstOrThrow();
+		return { other, linkId: link.id };
+	}
+
+	async function expectCleaned(jar: CookieJar, other: CookieJar, linkId: string) {
+		expect((await get(jar, "/auth/me")).statusCode).toBe(200);
+		expect((await get(other, "/auth/me")).statusCode).toBe(401);
+		const link = await testDb.db
+			.selectFrom("account_email_tokens")
+			.select("revoked_at")
+			.where("id", "=", linkId)
+			.executeTakeFirstOrThrow();
+		expect(link.revoked_at).not.toBeNull();
+	}
+
+	test("adding a factor", async () => {
+		const jar = await signIn("admin");
+		await enrol(jar);
+		const { other, linkId } = await bystanders(await userId(jar));
+		await enrolPasskey(jar, new SoftPasskey(PUBLIC_URL));
+		await expectCleaned(jar, other, linkId);
+	});
+
+	test("removing a factor", async () => {
+		const jar = await signIn("admin");
+		await enrol(jar);
+		await enrolPasskey(jar, new SoftPasskey(PUBLIC_URL));
+		const [first] = (await get(jar, "/me/second-factor")).json().factors;
+		const { other, linkId } = await bystanders(await userId(jar));
+		const res = await app.inject({
+			method: "DELETE",
+			url: `/me/second-factor/${first.id}`,
+			headers: csrfHeaders(jar, PUBLIC_URL),
+		});
+		expect(res.statusCode).toBe(204);
+		await expectCleaned(jar, other, linkId);
+	});
+
+	test("replacing the recovery codes", async () => {
+		const jar = await signIn("admin");
+		await enrol(jar);
+		const { other, linkId } = await bystanders(await userId(jar));
+		expect((await post(jar, "/me/second-factor/recovery-codes")).statusCode).toBe(200);
+		await expectCleaned(jar, other, linkId);
+	});
+
+	test("a refused removal ends nothing", async () => {
+		const jar = await signIn("admin");
+		await enrol(jar);
+		const [only] = (await get(jar, "/me/second-factor")).json().factors;
+		const { other } = await bystanders(await userId(jar));
+		const res = await app.inject({
+			method: "DELETE",
+			url: `/me/second-factor/${only.id}`,
+			headers: csrfHeaders(jar, PUBLIC_URL),
+		});
+		expect(res.statusCode).toBe(409);
+		expect((await get(other, "/auth/me")).statusCode).toBe(200);
+	});
+});
