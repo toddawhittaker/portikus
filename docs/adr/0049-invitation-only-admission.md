@@ -35,3 +35,5 @@ were already made by administrators and are unchanged.
 - The provider's name replaces the invited name at first sign-in.
 - Under Google or generic OIDC, admission is only as strong as the
   provider's own email verification.
+
+**Amended 2026-12-03 by #2465:** a web session ends after 12 hours from sign-in or 30 minutes with no request from any open tab. The session ID is replaced at each gate and step-up proof. A change to an account's password, second factor or email cancels its reset links and ends its other sessions, and every one-time token is claimed atomically and works once (SPEC.md section 5.3).

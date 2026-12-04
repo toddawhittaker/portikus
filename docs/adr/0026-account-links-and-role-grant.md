@@ -104,3 +104,5 @@ effect (archive, unarchive, ending sessions) is the same. The audit rows
 on any link, even when the SSO account is now disabled or an administrator,
 so a link made before a promotion can still be removed. Link still refuses
 an administrator or a disabled SSO account.
+
+**Amended 2026-12-03 by #2414:** granting a staff role and changing account-link settings need the step-up proof of SPEC.md section 5.3.

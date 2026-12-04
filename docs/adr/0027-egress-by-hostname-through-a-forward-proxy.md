@@ -57,3 +57,5 @@ addresses. The site job and the alerts job share one lock before changing
 any include. Hosts read from an OIDC discovery document are allowed only as
 host names on port 443; other endpoints must be listed in
 `egress_proxy_hosts`.
+
+**Amended 2026-12-03 by #2417:** in production every outbound call goes through the forward proxy, and the API and worker refuse to start without one. Each caller has a row in a destination table, credentialed calls never follow redirects, and the roster address must share an origin with the registration's LMS addresses (SPEC.md section 24.1).

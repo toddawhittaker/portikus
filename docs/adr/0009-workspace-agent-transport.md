@@ -96,3 +96,5 @@ two containers on the same bridge; the `incus_network` role now sets both
 persistently. One residual risk: the token file sits in a directory the
 `student` user owns inside the container, so containment rests on the Incus
 files API resolving paths inside the instance.
+
+**Amended 2026-12-03 by #2418:** a workspace's network address comes from the host side (the bridge's DHCP lease or the NIC's assigned address), never from the container's own report. Before starting an existing workspace, the controller checks its effective configuration against the production profile and refuses one that differs (SPEC.md sections 23.5 and 24.4).

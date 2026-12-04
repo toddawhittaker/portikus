@@ -94,3 +94,5 @@ still built fresh for each request.
   token refresh) than a handful of staff need, for no extra safety over a
   revocable, expiring, scoped key.
 - **Version 1 of the SDK.** It would add Express and an older API.
+
+**Amended 2026-12-03 by #2468:** until #2070 adds sign-in, Portikus's own MCP server accepts only scoped Portikus API keys. MCP servers used in a workspace sign in through the CLI there, and the URL broker never stores or logs sign-in URLs, codes or tokens (SPEC.md section 20.4).

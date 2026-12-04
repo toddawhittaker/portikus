@@ -73,3 +73,5 @@ about every six months.
   header does the job.
 - **Moving the student chat onto the SDK.** That chat drives two complete
   coding agents with their own loops and sign-ins.
+
+**Amended 2026-12-03 by #2469:** secret-looking values are replaced with a marker before tool results, log text or alert details reach the provider, and student-written text is sent inside data markers. Approval cards expire 30 minutes after they are shown and are bound to the session that saw them. The provider key is tied to the address it was saved with (SPEC.md section 20.5).

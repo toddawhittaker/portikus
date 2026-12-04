@@ -58,3 +58,5 @@ people's names and log lines.
   about students into a record the others could read.
 - **Longer retention.** Nobody needs a month-old conversation to act now, and
   every added day is more student data held.
+
+**Amended 2026-12-03 by #2469:** secret-looking values are replaced with a marker before tool results, log text or alert details reach the provider, and student-written text is sent inside data markers. Approval cards expire 30 minutes after they are shown and are bound to the session that saw them. The provider key is tied to the address it was saved with (SPEC.md section 20.5).

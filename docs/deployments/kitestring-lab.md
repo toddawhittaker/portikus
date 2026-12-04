@@ -23,13 +23,14 @@ student browser
   | `portikus.kitestringlabs.org` | The application host |
   | `*.kitestringlabs.dev` | Student previews; preview suffix `kitestringlabs.dev` (for example `alice-5173.kitestringlabs.dev`) |
 
-  `kitestringlabs.dev` is used for nothing but Portikus previews. The lab will apply to add it to the Public Suffix List (private section), so browsers treat each preview host as its own site.
+  `kitestringlabs.dev` is used for nothing but Portikus previews. The Public Suffix List is not available for it (its guidelines decline lab and single-organisation use; SPEC.md section 24.3), so browsers treat every preview host as one site, and Portikus clears the preview domain's cookies when an instructor opens a different student's preview.
 - **DNS** for both zones is at Cloudflare, **proxied** (orange cloud) to the tunnel. The VM has no public address and no inbound port from the internet.
 - **TLS** is in two legs:
   - Browsers get Cloudflare's free edge certificate, which covers both names because each is one level below its zone.
   - `cloudflared` then connects to the VM over HTTPS, sending the request's own host name as SNI (`matchSNItoHost`) and verifying the certificate. So Portikus still needs real certificates: Let's Encrypt through the Cloudflare DNS-01 challenge, a single name for the app host and a wildcard for the previews.
 - **Host header:** `cloudflared` passes the browser's `Host` unchanged.
-- **Sign-in:** Microsoft Entra ID through Portikus's own OpenID Connect sign-in. The lab may add Cloudflare Access (franklin.edu email) on `portikus.kitestringlabs.org`, but never on the preview names.
+- **Sign-in:** LTI launches from the course system first, Portikus local accounts second. There is no Microsoft Entra ID sign-in and no Cloudflare Access on either name (SPEC.md section 24.10).
+- **Firewall and headers (SPEC.md section 24.10):** in the tunnel profile the server accepts HTTPS only from `cloudflared` (10.20.20.10) and keeps port 80 closed. From that address exactly one valid `CF-Connecting-IP` is required, and the header is ignored from any other source. SSH rules are unchanged.
 - **Outbound:** the LAB VLAN has full internet access. It cannot reach the lab's internal networks.
 
 ## 2. Requirements

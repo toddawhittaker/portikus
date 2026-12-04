@@ -90,3 +90,5 @@ token budget. Epic 70 adds this call. This record says how it is kept small.
   the month's tokens and send the provider a stream of log lines.
 - **A model-written weekly digest.** More cost and more room for error than
   the plain numbers need.
+
+**Amended 2026-12-03 by #2469:** secret-looking values are replaced with a marker before tool results, log text or alert details reach the provider, and student-written text is sent inside data markers. Approval cards expire 30 minutes after they are shown and are bound to the session that saw them. The provider key is tied to the address it was saved with (SPEC.md section 20.5).

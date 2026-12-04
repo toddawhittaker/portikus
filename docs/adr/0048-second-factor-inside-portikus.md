@@ -33,3 +33,7 @@ administrator may reset a person's factor, and the holder is always told.
   assume one API process and reset on restart.
 - Moving to Dex's own multi-factor later would mean everyone enrols
   again, because Dex cannot read Portikus's sealed secrets.
+
+**Amended 2026-12-03 by #2465:** the session lifecycle rules of SPEC.md section 5.3 apply (30-minute idle limit, a new session ID at each gate, single-use tokens).
+
+**Amended 2026-12-03 by #2414:** a named list of sensitive staff actions needs a second-factor proof made in the same session within 30 minutes, and exporting the backup key or opening the root shell needs a proof every time. Accounts without a Portikus second factor rely on their provider (SPEC.md section 5.3).

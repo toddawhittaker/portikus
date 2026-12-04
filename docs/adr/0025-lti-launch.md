@@ -130,3 +130,5 @@ platforms are HTTPS only, never `mock`, at most 20, and may not reuse an
 operator issuer and client ID pair or an already registered issuer with a
 different `keysetUrl`. The operator's file wins on a clash, and a page file
 that does not parse is logged and skipped. Page platforms alone turn LTI on.
+
+**Amended 2026-12-03 by #2410:** Portikus serves one institution, so a site registers at most one LMS platform for each issuer. Setup and the admin LMS page refuse a second registration with an issuer that is already registered, and launches from different deployments that carry the same context ID within one registration are the same course. Scoping courses and accounts by registration and deployment is the upgrade path if Portikus ever serves more than one school (SPEC.md section 5.1).

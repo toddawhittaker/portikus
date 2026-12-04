@@ -112,7 +112,7 @@ list was made and may already be fixed.
 
 ### Security
 
-- When the preview suffix is not a public suffix, script on a student's preview page can still set a cookie for the whole suffix that reaches every preview opened in the same browser (an instructor in live help, chiefly); the gateway cannot see it, and only a Public Suffix List entry or a registrable domain per workspace closes it (BROWSER-HANDLING.md 7.4).
+- Script on a student's preview page can still set a cookie for the whole preview suffix that reaches every preview opened in the same browser (an instructor in live help, chiefly); the gateway cannot see it. The Public Suffix List is ruled out (SPEC.md 24.3); the decided mitigation clears the preview domain's cookies when a helper switches students, and is not built yet (BROWSER-HANDLING.md 7.4).
 - Previews of a default install are served under the site's own registrable domain; a separate preview domain is now supported (Epic 76, ADR 0085). Administrators who sign in through Google or LTI should teach from a separate instructor-only account unless the install uses a separate preview domain.
 - Real Safari refuses the partitioned embedded-preview cookie, so on Safari the embedded preview shows "Preview blocked by your browser" and its Open in new tab link opens the preview in its own tab (checked on an iPad, 2026-11-30).
 - A cross-site preview reset clears only partitioned storage, so a tab's service worker survives it, and cookies a student's own app sets inside a cross-site preview frame work only if the app sets `SameSite=None; Partitioned` itself.

@@ -299,6 +299,11 @@ to register, `https://<web address>/dex/callback`. docs/OPERATIONS.md,
 "Sign-in providers", has the steps for each provider. If you are not
 ready, choose Local accounts only now and add the provider later.
 
+Portikus serves one institution. Register more than one learning system
+(LMS) platform only if their issuers differ. Planned (#2410): setup and the
+admin LMS page will refuse a second registration with an issuer that is
+already registered (docs/SPEC.md section 5.1).
+
 ### 6. Where to keep student files
 
 Lists what this server has: each empty disk, each LVM volume group with
@@ -501,6 +506,10 @@ makes a new one (docs/OPERATIONS.md, "The local administrator").
   same key file as the rest of the install. Conversations are stored for
   30 days and are in the nightly backups until each backup expires.
   A model on your own network cannot be reached yet.
+  **Set a spending limit at the provider** (Anthropic and OpenAI both offer
+  one in their consoles). The monthly cap inside Portikus is a budget, not a
+  guarantee: a few calls already running may finish past it. The provider's
+  own limit is the hard stop (docs/SPEC.md section 20.5).
 - **The root shell.** The admin page has a **Root shell** tab that opens
   a root shell on the server for any administrator. It is on by
   default, and an upgrade turns it on for an existing site. Nothing
@@ -548,6 +557,15 @@ limited to signing `ghcr.io`, in `/etc/portikus/registry/`. Its key is
 readable by root alone. Only Docker inside workspaces trusts it; the
 server, browsers and other tools do not.
 
+**The cache serves public images only.** Leave the Docker Hub credential
+empty, which uses anonymous access, or give a token with the "Public Repo
+Read-only" scope from an account that has no private repositories. Every
+workspace can use the cache and list what it holds, so a token that can read
+private repositories could show every student those images and any code or
+credentials inside them. Planned (#2421): Portikus will check the token
+when you set it and refuse one that can read a private repository
+(docs/SPEC.md section 16.6). Until then, check the token's scope yourself.
+
 ### What saves disk and what saves bandwidth
 
 The cache saves download bandwidth, pull time and the shared Docker Hub
@@ -562,7 +580,61 @@ shows popular pulled images to move into the seed. Existing workspaces take
 a new seed only when the student uses Reset Docker. The net disk cost of
 the cache is its one capped file.
 
+## Encrypting the server's storage
+
+Portikus does not encrypt its live storage itself. Placing it on encrypted
+storage is your job, and it matters: someone with a detached disk, a copy of
+the virtual machine's storage made by the hypervisor, or a discarded volume
+could otherwise read class records, project files and credentials
+(docs/SPEC.md section 24.9). Everything that holds live Portikus data must
+sit on encrypted storage:
+
+- the database;
+- the student and recovery volumes;
+- retained homes (the kept copies from Replace home);
+- database dumps and other temporary files;
+- swap; and
+- the hypervisor's snapshots and replicas of the server's disks.
+
+Two ways to do it, both below the server's own operating system, on the
+hypervisor:
+
+- **ZFS native encryption**, when the virtual machine's disks live on ZFS
+  (as on Proxmox). Create the dataset that holds them with encryption on, for
+  example `zfs create -o encryption=on -o keyformat=passphrase
+  <pool>/portikus`. Snapshots and replicas of an encrypted dataset stay
+  encrypted when they are sent raw (`zfs send --raw`).
+- **LUKS**, Linux's disk encryption, on the block device that holds the
+  disks, for example `cryptsetup luksFormat <device>` and `cryptsetup open
+  <device> <name>`.
+
+On a rented server with no hypervisor, choose encrypted volumes in Debian's
+installer instead.
+
+Whichever you use:
+
+- Keep the unlock material (the passphrase or key file) outside the data it
+  protects, and write down who can recover it. A key that lives only on the
+  encrypted disk cannot unlock it after a failure.
+- Backups made by the hypervisor must also leave the host encrypted. Proxmox
+  Backup Server, for example, can encrypt on the client with a key you keep
+  elsewhere.
+- Portikus's own backup sets keep their own authenticated encryption
+  (see "Backups: copying them off the server"); that is separate.
+
+To check your work, list each persistent mount and each hypervisor storage
+target and name the encryption that covers it. Then, on a disposable
+replica, confirm that an offline copy cannot be read without the key, and
+that the person who is meant to recover it can read it.
+
 ## Backups: copying them off the server
+
+Recovering from the loss of the server is your responsibility, through
+backups of the whole server at the hypervisor or storage layer (for example
+Proxmox Backup Server), kept off the host. Portikus's own backups, described
+here, are a convenience for restoring a workspace or going back a day
+inside the app. They are not required to be off-site, and the off-site copy
+below is optional (docs/SPEC.md sections 24.9 and 25.5).
 
 Setup turns on two timers. `portikus-backup.timer` takes a backup at 02:30
 each night. `portikus-backup-channel.timer` runs what the admin page's
@@ -592,9 +664,10 @@ a USB disk or object storage. Download the key once from the Backups tab
 off the server and apart from the copies, for example in a password
 manager. Without it, the copies cannot be restored if the server is lost.
 
-**The copy is the real backup.** The sets on the server protect against a
-mistake or a broken workspace, not against losing the disk or the server.
-Copy them elsewhere regularly, at least weekly. The target never needs the
+**A copy off the server is optional.** The sets on the server protect
+against a mistake or a broken workspace, not against losing the disk or the
+server; whole-server backups, above, cover that loss. If you also want the
+sets elsewhere, copy them regularly, at least weekly. The target never needs the
 key and never needs to trust the server. From another Linux machine,
 signing in as an account on the server that may run `sudo` without a
 password (the sets are readable only by root):
@@ -755,6 +828,33 @@ When the server is lost, or you move to a new one:
 8. Check the **Workspaces** tab, then tell the students their workspaces
    are back. They start them as usual.
 
+Changes made after the backup are not in the restored data. If the old
+server still exists (a rollback or a move), read its audit log since the
+backup's date to see what was changed, and re-apply it by hand: disable
+accounts, remove roles and revoke invitations again. If the old server is
+lost, those changes are lost with it. Review the API keys, the invitations
+and the staff roles after any restore.
+
+**Planned changes (#2424).** A restore will void every outstanding credential
+before any Portikus service starts: every API key stops working, and every
+pending invitation, password-reset link, account-link request and assistant
+approval in the restored data is cancelled, as the sessions are. The first
+time an administrator opens Portikus afterwards, a notice will name the
+backup's date and list every staff account and every disabled account, stay
+until an administrator dismisses it, and be readable by an MCP client, which
+can then help re-apply changes. A restore will still be a root step on the
+host that no client can run, because it replaces the database while the API
+is stopped (docs/SPEC.md section 24.9). After it, make a fresh API key in the
+browser before an agent starts.
+
+**Rolling back from a hypervisor backup.** Putting the whole server back
+from a hypervisor backup (for example Proxmox Backup Server) is accepted and
+needs no extra tool. It brings the database back exactly as it was: API keys
+you revoked since then, old invitations and reset links, and roles you
+removed all return, and Portikus does not clean up after it. After such a
+rollback, review the API keys, the invitations and the staff roles
+(docs/SPEC.md section 24.9).
+
 Docker data inside workspaces is not in a backup; students rebuild it by
 running their projects again.
 
@@ -821,6 +921,13 @@ cookie for the whole preview domain; that is a remaining risk, the more
 so the more people browse previews (docs/BROWSER-HANDLING.md, sections 7.4
 and 16.2).
 
+An internet-facing install should keep previews on a registrable domain
+separate from the web address, used for nothing else, as in this example.
+The Public Suffix List is not available for preview domains. Planned (#2466):
+setup will warn when the preview domain is not separate, and Portikus will
+clear the preview domain's cookies in a helper's browser before an instructor
+opens a different student's preview (docs/SPEC.md section 24.3).
+
 ### What to set up at Cloudflare
 
 - **DNS.** Both names proxied (orange cloud) to the tunnel. Cloudflare's
@@ -833,13 +940,29 @@ and 16.2).
   Cloudflare caches `.js`, `.css` and images by default. Portikus marks
   its authenticated answers and previews as private as a second guard
   (see the reply for what each response sends), but do not rely on it alone.
+  Planned (#2416): a Caddy test will pin that rule, and the smoke test will
+  check through the real edge that a private response is not served from
+  Cloudflare's cache (docs/SPEC.md section 24.10).
+- **Keep query strings out of logs.** A preview ticket travels in the address of
+  the first request, so it must not reach any log. Do not turn on request
+  logging at the tunnel or at Cloudflare (for example Logpush or
+  `cloudflared`'s access logs) that records full addresses with their query
+  strings on the preview domain, or keep the query string out of what it
+  records.
 - **Turn off Web Analytics** on both names. It injects a script that
   Portikus's Content Security Policy blocks, so it only fills browser
   consoles with errors.
 - **No Cloudflare Access** on either name: it blocks LTI launches and
   API-key clients. Leave bot-blocking features off on the preview domain.
 - **Firewall.** The server needs port 443 open to the `cloudflared`
-  machine only. Port 80 is not needed.
+  machine only. Port 80 is not needed, because certificates come through DNS
+  and plain HTTP is never involved. SSH is the same as for any install:
+  key-only, with limits on tries and on new connections. Planned (#2464):
+  in this layout the firewall will accept HTTPS only from the addresses in
+  `trusted_proxies` and keep port 80 closed, setup will refuse the layout
+  when `trusted_proxies` is empty, and Caddy will refuse a request from a
+  connector unless it carries exactly one valid `CF-Connecting-IP`
+  (docs/SPEC.md section 24.10).
 
 ### Before you install: the backup disk
 

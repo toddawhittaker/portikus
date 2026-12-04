@@ -121,3 +121,7 @@ Epic 56 (ADR 0068) changes three statements above.
   `POST /claude-limits` from the agents' hooks and status line. Both are
   JSON only, at most 4 KiB, strictly checked and not logged. They carry
   state words and limit numbers and store nothing in the database.
+
+**Amended 2026-12-03 by #2467:** a share names one course. Only that course's current instructors can open it, every read re-checks that, and the share dialog warns the student that instructors will see every file, Git change and check output in the project (SPEC.md sections 5.2 and 24.6).
+
+**Amended 2026-12-03 by #2474:** a student's shares and usage counts are deleted with the rest of their data after the configurable retention period, with 30 days' notice (SPEC.md section 25.10).

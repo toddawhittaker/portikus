@@ -87,3 +87,5 @@ through the Admin SDK. Dex cannot change a password's email in place.
   mail failed stays in the table until it expires.
 - A user in very many Entra groups needs option B before group mode can
   be used without "groups assigned to the application".
+
+**Amended 2026-12-03 by #2465:** a web session ends after 12 hours from sign-in or 30 minutes with no request from any open tab. The session ID is replaced at each gate and step-up proof. A change to an account's password, second factor or email cancels its reset links and ends its other sessions, and every one-time token is claimed atomically and works once (SPEC.md section 5.3).

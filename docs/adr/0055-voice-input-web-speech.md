@@ -49,3 +49,5 @@ Alt+Shift+M. Decisions 4 and 5 apply unchanged: hold to talk only, and
 final phrases only. In a file the text is inserted at the cursor, replacing
 any selection, as one undo step, with a leading space when needed. The microphone is hidden for images,
 view-only files, the CSV table, the diff and the conflict view.
+
+**Amended 2026-12-03 by #2474:** voice input stays on by default and each student still chooses through the browser's microphone permission. If an administrator has turned it off, the browser treats it as off whenever the site setting cannot be read (SPEC.md section 25.10).

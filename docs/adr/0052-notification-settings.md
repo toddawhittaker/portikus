@@ -133,3 +133,5 @@ Ansible and without restarting services.
 - Gotify (wants a `message` field) and Matrix (needs a token and a
   PUT).
 - Several channels of one kind, and per-channel tone filters.
+
+**Amended 2026-12-03 by #2417:** alert delivery is one row in the outbound destination table of SPEC.md section 24.1, and changing or turning off an alert destination needs the step-up proof of section 5.3 (#2473).
