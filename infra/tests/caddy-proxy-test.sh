@@ -87,10 +87,11 @@ check "a trusted proxy's ranges are listed" \
 check "only CF-Connecting-IP is read for the client address" \
   grep -qE '^[[:space:]]+client_ip_headers CF-Connecting-IP$' "${work}/on"
 # Every proxy but the ACME challenge's sends the client address and drops
-# the proxy's header.  The two student application proxies share one import.
+# the proxy's header.  The four student application proxies (plain, TLS and
+# the two relay ones) share one import.
 proxies="$(grep -cE '^[[:space:]]*(reverse_proxy|forward_auth) ' "${work}/on")"
 imports="$(grep -c 'import portikus_client_address' "${work}/on")"
-expect_eq "every proxy but the challenge's sends only the client address" "$((proxies - 2))" "${imports}"
+expect_eq "every proxy but the challenge's sends only the client address" "$((proxies - 4))" "${imports}"
 
 echo ""
 echo "--- The host firewall exempts only a trusted proxy from the per-source cap ---"
