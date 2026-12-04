@@ -5,8 +5,10 @@
  * whatever it sends is untrusted. A message counts only when it comes from
  * the grant's preview origin, from the preview frame's own window, and fits
  * the message schema. A pick counts only while the student has pick mode on,
- * and only the first one per start. Nothing in a pick chooses the agent, the
- * file names or the port; the student and this page do.
+ * and only the first one per start. Each start makes a new pick ID, which the
+ * wrapper echoes; a message with any other is a late reply from a pick that
+ * has ended, and is dropped. Nothing in a pick chooses the agent, the file
+ * names or the port; the student and this page do.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -107,6 +109,8 @@ export function usePickMode({
 	// as a renamed tab or a switched agent does, is still the agent chosen.
 	const chosenId = useRef<string | null>(null);
 	const chosenLabel = useRef("");
+	// The pick mode session the wrapper's replies must name; null when idle.
+	const activePickId = useRef<string | null>(null);
 	const callbacks = useRef({ onDelivered, onError });
 	callbacks.current = { onDelivered, onError };
 	const targets = useAgentDropTargets();
@@ -125,13 +129,16 @@ export function usePickMode({
 	const enter = useCallback((next: PickState) => {
 		stateRef.current = next;
 		setState(next);
-		if (next === "idle") chosenId.current = null;
+		if (next === "idle") {
+			chosenId.current = null;
+			activePickId.current = null;
+		}
 		if (next !== "picking") setHoverLabel("");
 	}, []);
 
 	const stop = useCallback(() => {
-		if (stateRef.current !== "picking") return;
-		post({ v: 1, type: "stop" });
+		if (stateRef.current !== "picking" || !activePickId.current) return;
+		post({ v: 1, type: "stop", pickId: activePickId.current });
 		enter("idle");
 	}, [post, enter]);
 
@@ -145,34 +152,19 @@ export function usePickMode({
 				return;
 			chosenId.current = chosen.terminalId;
 			chosenLabel.current = label;
+			const pickId = crypto.randomUUID();
+			activePickId.current = pickId;
 			enter("picking");
 			// The frame takes the keyboard, so the wrapper's layer can have it.
 			frame.current.focus();
-			post({ v: 1, type: "start" });
+			post({ v: 1, type: "start", pickId });
 		},
 		[previewOrigin, frame, post, enter],
 	);
 
-	// Listen only while there is a frame to hear from.
-	useEffect(() => {
-		if (!previewOrigin) return;
-		const origin = previewOrigin;
-		function onMessage(event: MessageEvent) {
-			if (event.origin !== origin) return;
-			const own = frame.current?.contentWindow;
-			if (!own || event.source !== own) return;
-			const message = parseWrapperMessage(event.data);
-			if (!message) return;
-			if (stateRef.current !== "picking") return;
-			if (message.type === "hover") {
-				setHoverLabel(message.label);
-				return;
-			}
-			if (message.type === "cancelled") {
-				enter("idle");
-				if (!message.focusInApp) leaveFrame(frame.current);
-				return;
-			}
+	/** Hand a pick to the agent chosen at the start, once. */
+	const deliverPick = useCallback(
+		(message: PickedMessage) => {
 			// The agent's pane may have closed since the pick started.
 			const chosen = getAgentDropTargets().find(
 				(listed) => listed.terminalId === chosenId.current,
@@ -203,10 +195,36 @@ export function usePickMode({
 					callbacks.current.onError(error);
 				},
 			);
+		},
+		[enter],
+	);
+
+	// Listen only while there is a frame to hear from.
+	useEffect(() => {
+		if (!previewOrigin) return;
+		const origin = previewOrigin;
+		function onMessage(event: MessageEvent) {
+			if (event.origin !== origin) return;
+			const own = frame.current?.contentWindow;
+			if (!own || event.source !== own) return;
+			const message = parseWrapperMessage(event.data);
+			if (!message) return;
+			if (message.pickId !== activePickId.current) return;
+			if (stateRef.current !== "picking") return;
+			if (message.type === "hover") {
+				setHoverLabel(message.label);
+				return;
+			}
+			if (message.type === "cancelled") {
+				enter("idle");
+				if (!message.focusInApp) leaveFrame(frame.current);
+				return;
+			}
+			deliverPick(message);
 		}
 		window.addEventListener("message", onMessage);
 		return () => window.removeEventListener("message", onMessage);
-	}, [previewOrigin, frame, enter]);
+	}, [previewOrigin, frame, enter, deliverPick]);
 
 	// Escape in the preview pane, or with nothing focused, leaves pick mode.
 	// Elsewhere it belongs to what has focus, such as an agent's running turn.

@@ -16,10 +16,12 @@ import { appFrame, appFrameLocator, previewGateway } from "./preview-gateway";
 import {
 	closePickApps,
 	INJECTED_TEXT,
+	SLOW_IMAGE_PATH,
 	startPickApp,
 	WORKER_PONG,
 } from "./preview-pick-app";
 import {
+	currentPickId,
 	FORGED_MARKER,
 	PICK_BUTTON,
 	type PickFolder,
@@ -29,6 +31,7 @@ import {
 	postFromPopup,
 	postFromWrapper,
 	previewOriginOf,
+	recordPickIds,
 	sendFetchMetadata,
 	settle,
 	splitFences,
@@ -66,6 +69,11 @@ const PICKING_TEXT = "Picking an element. Press Escape to stop.";
 test.describe.configure({ timeout: 120_000 });
 
 test.afterEach(closePickApps);
+
+// Forged replies must name the pick under way, or they would be refused for lacking one.
+test.beforeEach(async ({ context }) => {
+	await recordPickIds(context);
+});
 
 test.describe("the pick button", () => {
 	test("is a toggle: a second press stops picking and sends nothing", async ({
@@ -461,7 +469,7 @@ test.describe("forged messages", () => {
 		]);
 		await popup.waitForLoadState();
 		await startPicking(page);
-		await postFromPopup(popup);
+		await postFromPopup(popup, await currentPickId(page));
 		await expectOnlyGenuine(page, scene);
 	});
 
@@ -508,6 +516,7 @@ test.describe("forged messages", () => {
 		// This page posts a well-formed pick the moment it loads, then keeps
 		// loading so that pick mode has not yet ended when it arrives.
 		let release: (() => Promise<void>) | undefined;
+		let pickId = "";
 		await context.route(
 			(url) => url.host === host,
 			async (route) => {
@@ -519,7 +528,7 @@ test.describe("forged messages", () => {
 					contentType: "text/html",
 					body:
 						'<!doctype html><title>other</title><img src="/hold.png" alt="">' +
-						"<script>parent.postMessage({v:1,type:'picked',pagePath:'/'," +
+						`<script>parent.postMessage({v:1,type:'picked',pickId:'${pickId}',pagePath:'/',` +
 						"selector:'#forged-selector',tag:'div',html:'<div>FORGED-BY-TEST</div>'," +
 						"rules:[],computed:{},trimmed:{html:false,rules:false}},'*')</script>",
 				});
@@ -527,6 +536,7 @@ test.describe("forged messages", () => {
 		);
 
 		await startPicking(page);
+		pickId = await currentPickId(page);
 		await wrapperFrame(page).evaluate((next) => {
 			window.location.href = `https://${next}/page`;
 		}, host);
@@ -592,6 +602,152 @@ test.describe("forged messages", () => {
 			.toContain("picked-element.md");
 		expect(await typedInto(scene.terminalId ?? "")).not.toContain("picked-element.png");
 	});
+});
+
+test.describe("pick IDs", () => {
+	test("a reply from a pick that was cancelled is refused and does not end the next pick", async ({
+		page,
+		context,
+	}) => {
+		const scene = await openScene(page, context);
+		await startPicking(page);
+		const cancelled = await currentPickId(page);
+		await page.keyboard.press("Escape");
+		await expect(pickButton(page)).toHaveAttribute("aria-pressed", "false");
+		await startPicking(page);
+		expect(await currentPickId(page)).not.toBe(cancelled);
+
+		await postFromWrapper(page, { pickId: cancelled, html: "<div>STALE-PICK</div>" });
+		await settle(page);
+		await expect(pickButton(page)).toHaveAttribute("aria-pressed", "true");
+		await expectNothingSent(page, scene);
+
+		await clickOn(page, "#counter");
+		const [folder] = await folders(scene, 1);
+		expect(selectorOf(folder as PickFolder)).toContain("counter");
+		expect(pickText(folder as PickFolder)).not.toContain("STALE-PICK");
+	});
+
+	test("a picture still being drawn when the pick is cancelled and another started never arrives", async ({
+		page,
+		context,
+	}) => {
+		const scene = await openScene(page, context, { terminal: true, chat: true });
+		const terminalId = scene.terminalId ?? "";
+		const chatId = scene.chatId ?? "";
+		// The screenshot waits for the application's picture, which this holds.
+		let held = 0;
+		let release: () => void = () => {};
+		const gate = new Promise<void>((done) => {
+			release = done;
+		});
+		await context.route(
+			(url) => url.pathname === SLOW_IMAGE_PATH,
+			async (route) => {
+				held += 1;
+				await gate;
+				await route.fallback();
+			},
+		);
+		await appFrame(page).evaluate((path) => {
+			const style = document.createElement("style");
+			style.textContent = `#slow-box { width: 60px; height: 60px; background-image: url("${path}?held"); }`;
+			document.head.append(style);
+		}, SLOW_IMAGE_PATH);
+
+		// The first pick is for the terminal, and its capture stalls on the picture.
+		await startPicking(page, "Claude Code (TUI)");
+		await clickOn(page, "#slow-box");
+		await expect.poll(() => held, { timeout: 20_000 }).toBeGreaterThanOrEqual(2);
+
+		// The student gives up and picks again, for the chat.
+		await pickButton(page).click();
+		await expect(pickButton(page)).toHaveAttribute("aria-pressed", "false");
+		await startPicking(page, "Claude Code (GUI)");
+
+		// The first capture now finishes. It must neither be delivered nor end the new pick.
+		release();
+		await settle(page);
+		await expect(pickButton(page)).toHaveAttribute("aria-pressed", "true");
+		await expectNothingSent(page, scene);
+
+		await clickOn(page, "#counter");
+		const [folder] = await folders(scene, 1);
+		expect(selectorOf(folder as PickFolder)).toContain("counter");
+		expect(pickText(folder as PickFolder)).not.toContain("slow-box");
+		await expect(
+			page.getByTestId(`chat-view-${chatId}`).getByTestId("composer-chip"),
+		).not.toHaveCount(0);
+		expect(await typedInto(terminalId)).toBe("");
+	});
+});
+
+test.describe("the wrapper's configuration", () => {
+	/** Answer the wrapper's configuration request as given, and load the wrapper again. */
+	async function reconfigure(
+		page: Page,
+		context: Parameters<typeof sendFetchMetadata>[0],
+		answer: { status?: number; body: string },
+	): Promise<void> {
+		await context.route(
+			(url) => url.pathname === "/__portikus/frame/config.json",
+			(route) =>
+				route.fulfill({
+					status: answer.status ?? 200,
+					contentType: "application/json",
+					body: answer.body,
+				}),
+		);
+		await wrapperFrame(page).evaluate(() => window.location.reload());
+		await expect(appFrameLocator(page).locator("#title")).toHaveText("Pick test app", {
+			timeout: 20_000,
+		});
+	}
+
+	test("is fetched from the preview host, and picking works with it", async ({
+		page,
+		context,
+	}) => {
+		const requests: string[] = [];
+		context.on("request", (request) => {
+			if (request.url().endsWith("/__portikus/frame/config.json")) {
+				requests.push(request.url());
+			}
+		});
+		const scene = await openScene(page, context);
+		expect(requests.length).toBeGreaterThan(0);
+		expect(new URL(requests[0] ?? "").hostname.endsWith(".preview.localhost")).toBe(
+			true,
+		);
+		await startPicking(page);
+		await clickOn(page, "#card");
+		await folders(scene, 1);
+	});
+
+	const refused: Array<[string, { status?: number; body: string }]> = [
+		[
+			"a parent at another origin",
+			{ body: '{"portikusOrigin":"https://portikus.invalid"}' },
+		],
+		["no configuration", { status: 404, body: "not found" }],
+		["a configuration that is not JSON", { body: "<html>" }],
+		["an origin with a path", { body: `{"portikusOrigin":"${WEB_ORIGIN}/app"}` }],
+	];
+	for (const [name, answer] of refused) {
+		test(`the wrapper gives ${name} no pick`, async ({ page, context }) => {
+			const scene = await openScene(page, context);
+			await reconfigure(page, context, answer);
+
+			await pickButton(page).click();
+			await expect(pickButton(page)).toHaveAttribute("aria-pressed", "true");
+			await settle(page);
+			// The wrapper heard nothing, so it drew no layer and clicks reach the app.
+			await expect(layer(page)).toHaveCount(0);
+			await appFrameLocator(page).locator("#counter").click();
+			await expect(appFrameLocator(page).locator("#counter")).toHaveText("Count: 1");
+			await expectNothingSent(page, scene);
+		});
+	}
 });
 
 test.describe("the wrapper page", () => {
