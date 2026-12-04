@@ -19,12 +19,18 @@ import { BACKUP_KEY_MAX_BYTES } from "@portikus/contracts";
 import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import {
 	type FakeBackupKey,
 	fakeKey,
 	startFakeBackupKey,
 } from "../testing/fake-backup-key.js";
+import {
+	ageProof,
+	localAdministrator,
+	proveStepUp,
+	sendAs,
+} from "../testing/step-up.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 import { askKeyHelper } from "./admin-backup-key.js";
 
@@ -414,5 +420,70 @@ dbDescribe("the helper client", () => {
 		} finally {
 			await flood.close();
 		}
+	});
+});
+
+dbDescribe("the step-up proof (SPEC.md section 5.3)", () => {
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	const download = "/admin/backups/key/download";
+
+	test("each export needs its own proof, made for the export, and a proof works once", async () => {
+		const admin = await localAdministrator(app, testDb.db);
+		// Enrolling just now opened a window, which is not enough for an export.
+		const refused = await sendAs(app, admin.jar, "POST", download);
+		expect(refused.statusCode).toBe(403);
+		expect(refused.json()).toMatchObject({
+			code: "STEP_UP_REQUIRED",
+			stepUp: { kind: "every_time", purpose: "backup_key_export" },
+		});
+		await proveStepUp(app, admin);
+		expect((await sendAs(app, admin.jar, "POST", download)).statusCode).toBe(403);
+		await proveStepUp(app, admin, "root_shell");
+		expect((await sendAs(app, admin.jar, "POST", download)).statusCode).toBe(403);
+		expect(helper.verbs).not.toContain("export");
+
+		await proveStepUp(app, admin, "backup_key_export");
+		const done = await sendAs(app, admin.jar, "POST", download);
+		expect(done.statusCode, done.body).toBe(200);
+		expect(done.body).toContain(SERVER_KEY.identity);
+		// Right after one export, the next asks again.
+		const again = await sendAs(app, admin.jar, "POST", download);
+		expect(again.statusCode).toBe(403);
+		expect(again.json().code).toBe("STEP_UP_REQUIRED");
+	});
+
+	test("an export proof lapses after about a minute", async () => {
+		const admin = await localAdministrator(app, testDb.db);
+		await proveStepUp(app, admin, "backup_key_export");
+		vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 61_000 });
+		expect((await sendAs(app, admin.jar, "POST", download)).statusCode).toBe(403);
+	});
+
+	test("an SSO administrator exports with no proof", async () => {
+		expect((await send(carol, "POST", download)).statusCode).toBe(200);
+	});
+
+	test("replacing the key needs a proof from the last 30 minutes", async () => {
+		const admin = await localAdministrator(app, testDb.db);
+		await ageProof(testDb.db, admin.id);
+		const body = { key: OFFSITE_KEY.file, replace: true };
+		const refused = await sendAs(app, admin.jar, "POST", "/admin/backups/key", body);
+		expect(refused.statusCode).toBe(403);
+		expect(refused.json().stepUp).toEqual({ kind: "window" });
+		expect(helper.state().identity).toBe(SERVER_KEY.identity);
+		// Uploading without replacing asks for nothing; the helper refuses a different key.
+		const plain = await sendAs(app, admin.jar, "POST", "/admin/backups/key", {
+			key: OFFSITE_KEY.file,
+			replace: false,
+		});
+		expect(plain.json().code).toBe("BACKUP_KEY_EXISTS");
+
+		await proveStepUp(app, admin);
+		const replaced = await sendAs(app, admin.jar, "POST", "/admin/backups/key", body);
+		expect(replaced.statusCode, replaced.body).toBe(200);
+		expect(helper.state().identity).toBe(OFFSITE_KEY.identity);
 	});
 });

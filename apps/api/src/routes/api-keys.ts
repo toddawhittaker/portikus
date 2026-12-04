@@ -70,6 +70,8 @@ export function registerApiKeyRoutes(
 	const stepUp = createStepUp(deps, throttle, {
 		flow: "api_key",
 		enrolMessage: "Set up two-step sign-in before you make an API key.",
+		// Create and rotate take a code or passkey, or a proof made in the last 30 minutes (SPEC.md section 5.3).
+		acceptsWindow: true,
 	});
 	const staffOnly = { preHandler: staffSession };
 	const adminOnly = { preHandler: requireRole("administrator") };

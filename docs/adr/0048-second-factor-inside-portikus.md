@@ -37,3 +37,5 @@ administrator may reset a person's factor, and the holder is always told.
 **Amended 2026-12-03 by #2465:** the session lifecycle rules of SPEC.md section 5.3 apply (30-minute idle limit, a new session ID at each gate, single-use tokens).
 
 **Amended 2026-12-03 by #2414:** a named list of sensitive staff actions needs a second-factor proof made in the same session within 30 minutes, and exporting the backup key or opening the root shell needs a proof every time. Accounts without a Portikus second factor rely on their provider (SPEC.md section 5.3).
+
+**Amended 2026-12-04 by #2428:** once an account has a factor, adding another or replacing its recovery codes needs the step-up proof from an existing factor; the first enrolment stays open. The sign-in gate counts as a proof, and the single-use proofs for the every-time actions live in the API's memory for about a minute, like the challenges above.

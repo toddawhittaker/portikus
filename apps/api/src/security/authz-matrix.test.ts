@@ -118,6 +118,9 @@ const REFUSED_BY_STATE: Record<string, number> = {
 	"POST /me/second-factor/recovery-codes": 400,
 	"PATCH /me/second-factor/:id": 400,
 	"DELETE /me/second-factor/:id": 404,
+	// SSO matrix accounts owe no step-up; the body sample is empty.
+	"POST /me/step-up": 400,
+	"POST /me/step-up/passkey/start": 400,
 	// Tests have no journal (test-support.ts points JOURNALCTL_PATH nowhere).
 	"GET /admin/logs": 503,
 	"HEAD /admin/logs": 503,

@@ -1,6 +1,7 @@
 import {
 	grantAdministrator,
 	grantInstructor,
+	isStaff,
 	type RoleChange,
 	requireRole,
 	requireUser,
@@ -34,6 +35,7 @@ import { revokeKeys } from "../api-keys/actions.js";
 import type { ServerDeps } from "../deps.js";
 import { parseOr400, sendError, UuidParam } from "../http.js";
 import { requestMetadata } from "../sessions/start-session.js";
+import { requireStepUp } from "../sessions/step-up.js";
 import { knownCodeHelpLanguages } from "../site/switches.js";
 import { workspaceViews } from "../workspaces/workspace-view.js";
 import { closeLanguageServerSockets } from "./language-servers.js";
@@ -487,6 +489,18 @@ export function registerAdminRoutes(app: FastifyInstance, deps: ServerDeps): voi
 		const params = parseOr400(UuidParam, request.params, reply);
 		if (!params) return;
 		const id = params.id;
+		const target = await db
+			.selectFrom("users")
+			.select("role")
+			.where("id", "=", id)
+			.executeTakeFirst();
+		// Re-enabling a staff account is a listed sensitive action (SPEC.md section 5.3).
+		if (
+			isStaff(target?.role) &&
+			!(await requireStepUp(db, request, reply, { kind: "window" }))
+		) {
+			return reply;
+		}
 		const updated = await db.transaction().execute(async (trx) => {
 			const now = new Date().toISOString();
 			const row = await trx

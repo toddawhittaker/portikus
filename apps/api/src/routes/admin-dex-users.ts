@@ -2,6 +2,7 @@ import {
 	type DexApi,
 	generateDexPassword,
 	hashDexPassword,
+	isStaff,
 	requireRole,
 	requireUser,
 	resetSecondFactor,
@@ -30,6 +31,7 @@ import type { ServerDeps } from "../deps.js";
 import { parseOr400, sendError, UuidParam } from "../http.js";
 import { endSessions } from "../sessions/end-sessions.js";
 import { requestMetadata } from "../sessions/start-session.js";
+import { requireStepUp } from "../sessions/step-up.js";
 
 /**
  * Add, reset the password of, and remove standalone Dex users
@@ -119,6 +121,13 @@ export function registerAdminDexUserRoutes(
 		const body = parseOr400(CreateDexUserRequest, request.body ?? {}, reply);
 		if (!body) return reply;
 		const { sendLink, ...fields } = body;
+		// A new staff account is a listed sensitive action (SPEC.md section 5.3).
+		if (
+			isStaff(fields.role) &&
+			!(await requireStepUp(db, request, reply, { kind: "window" }))
+		) {
+			return reply;
+		}
 		if (sendLink && !(await accountEmailEnabled(db)))
 			return sendAdminSendFailure(reply, "disabled");
 		let created: Awaited<ReturnType<typeof createDexAccount>>;
