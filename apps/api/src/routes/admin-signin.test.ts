@@ -8,7 +8,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DEX_ACCOUNT_ISSUER, dexSubject } from "@portikus/auth";
+import { DEX_ACCOUNT_ISSUER } from "@portikus/auth";
 import {
 	CookieJar,
 	csrfHeaders,
