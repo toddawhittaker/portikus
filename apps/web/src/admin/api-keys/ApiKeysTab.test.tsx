@@ -35,13 +35,30 @@ const KEYS = [
 ];
 
 let posts: string[];
+let bodies: unknown[];
+let lists: string[];
+let staffChanges: object[];
+let answer: object;
+let staffFails: boolean;
 
 beforeEach(() => {
 	posts = [];
+	bodies = [];
+	lists = [];
+	staffChanges = [];
+	answer = { affected: 2 };
+	staffFails = false;
 	stubFetch((url, init) => {
 		if (init?.method === "POST") {
 			posts.push(url);
-			return json(200, { affected: 2 });
+			bodies.push(JSON.parse(String(init.body)));
+			return json(200, answer);
+		}
+		if (url.startsWith("/admin/api-keys/staff-changes")) {
+			lists.push(url);
+			return staffFails
+				? json(500, { code: "INTERNAL", message: "Could not check." })
+				: json(200, { changes: staffChanges });
 		}
 		if (url === "/admin/api-keys") return json(200, { keys: KEYS });
 		throw new Error(`unexpected request to ${url}`);
@@ -49,6 +66,15 @@ beforeEach(() => {
 });
 
 afterEach(() => vi.unstubAllGlobals());
+
+/** Wait until the confirm has its list and the button is live. */
+async function ready(confirm: HTMLElement, name: string) {
+	await waitFor(() =>
+		expect(
+			within(confirm).getByRole("button", { name }).getAttribute("aria-disabled"),
+		).toBeNull(),
+	);
+}
 
 test("the owners are listed once each, by name", () => {
 	expect(keyOwners(KEYS as never)).toEqual([
@@ -85,6 +111,7 @@ test("expire one key confirms with its count and posts to that key", async () =>
 	const confirm = await screen.findByTestId("api-keys-confirm");
 	expect(confirm.textContent).toContain("This affects 1 key");
 	expect(confirm.textContent).toContain("can be renewed by its owner");
+	await ready(confirm, "Expire key");
 	fireEvent.click(within(confirm).getByRole("button", { name: "Expire key" }));
 	await waitFor(() =>
 		expect(posts).toEqual([`/admin/api-keys/${key(1, "active", ADA).id}/expire`]),
@@ -99,6 +126,7 @@ test("revoke every key counts active and expired keys and says revoked ones neve
 	expect(confirm.textContent).toContain("Revoke every API key on the site?");
 	expect(confirm.textContent).toContain("This affects 3 keys");
 	expect(confirm.textContent).toContain("can never be renewed");
+	await ready(confirm, "Revoke 3 keys");
 	fireEvent.click(within(confirm).getByRole("button", { name: "Revoke 3 keys" }));
 	await waitFor(() => expect(posts).toEqual(["/admin/api-keys/revoke-all"]));
 });
@@ -134,4 +162,156 @@ test("the tab's intro links to its administrator help topic", async () => {
 	expect(intro.querySelector("a")?.getAttribute("href")).toBe(
 		"/admin/help#admin-api-keys",
 	);
+});
+
+const GRANT = {
+	id: 51,
+	keyId: key(1, "active", ADA).id,
+	kind: "role_grant",
+	role: "instructor",
+	userId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+	invitationId: null,
+	displayName: "Cy Student",
+	email: "cy@example.edu",
+	at: "2026-11-20T10:00:00.000Z",
+};
+const REENABLE = {
+	...GRANT,
+	id: 52,
+	kind: "reenable",
+	role: "administrator",
+	displayName: "Dee Admin",
+	email: null,
+	keyId: key(4, "active", BEN).id,
+};
+
+function askRevoke(prefix: string) {
+	fireEvent.click(
+		within(screen.getByTestId(`admin-api-key-${prefix}`)).getByRole("button", {
+			name: "Revoke…",
+		}),
+	);
+	return screen.findByTestId("api-keys-confirm");
+}
+
+test("revoking one key lists what that key changed, ticked, and sends the ticked ones", async () => {
+	staffChanges = [GRANT];
+	answer = { affected: 1, undone: [51], notUndone: [] };
+	renderWithQuery(<ApiKeysTab />);
+	await screen.findByTestId("api-keys-table");
+	const confirm = await askRevoke("portikus_k1");
+	const box = (await within(confirm).findByRole("checkbox", {
+		name: "Made Cy Student an instructor",
+	})) as HTMLInputElement;
+	expect(box.checked).toBe(true);
+	expect(lists).toEqual([
+		`/admin/api-keys/staff-changes?keyId=${key(1, "active", ADA).id}`,
+	]);
+	fireEvent.click(
+		within(confirm).getByRole("button", { name: "Revoke key and undo 1 change" }),
+	);
+	await waitFor(() => expect(bodies).toEqual([{ undo: [51] }]));
+	await screen.findByText("1 key revoked. Undid 1 change.");
+	expect(screen.queryByTestId("api-keys-not-undone")).toBeNull();
+});
+
+test("an unticked change stays in effect: it is not sent", async () => {
+	staffChanges = [GRANT];
+	renderWithQuery(<ApiKeysTab />);
+	await screen.findByTestId("api-keys-table");
+	const confirm = await askRevoke("portikus_k1");
+	fireEvent.click(await within(confirm).findByRole("checkbox"));
+	await ready(confirm, "Revoke key");
+	fireEvent.click(within(confirm).getByRole("button", { name: "Revoke key" }));
+	await waitFor(() => expect(bodies).toEqual([{ undo: [] }]));
+});
+
+test("a person's or the whole site's action asks for those keys' changes and names the key", async () => {
+	staffChanges = [GRANT, REENABLE];
+	renderWithQuery(<ApiKeysTab />);
+	await screen.findByTestId("api-keys-table");
+	fireEvent.click(screen.getByTestId("api-keys-revoke-all"));
+	const confirm = await screen.findByTestId("api-keys-confirm");
+	const group = await within(confirm).findByRole("group", {
+		name: /Staff changes made with these keys/,
+	});
+	expect(lists).toEqual(["/admin/api-keys/staff-changes"]);
+	expect(group.textContent).toContain("with Key 1");
+	expect(group.textContent).toContain("with Key 4");
+	expect(
+		within(group).getByRole("checkbox", {
+			name: "Turned Dee Admin's administrator account back on",
+		}),
+	).toBeDefined();
+});
+
+test("filtering to a person asks for that person's keys", async () => {
+	staffChanges = [GRANT];
+	renderWithQuery(<ApiKeysTab />);
+	await screen.findByTestId("api-keys-table");
+	fireEvent.click(screen.getByRole("combobox", { name: "Person" }));
+	fireEvent.click(await screen.findByRole("option", { name: "Ada Admin" }));
+	fireEvent.click(
+		await screen.findByRole("button", { name: "Revoke all of Ada Admin's keys…" }),
+	);
+	await screen.findByTestId("api-keys-confirm");
+	await waitFor(() =>
+		expect(lists).toEqual([`/admin/api-keys/staff-changes?userId=${ADA}`]),
+	);
+});
+
+test("Expire lists the changes too", async () => {
+	staffChanges = [GRANT];
+	renderWithQuery(<ApiKeysTab />);
+	await screen.findByTestId("api-keys-table");
+	fireEvent.click(
+		within(screen.getByTestId("admin-api-key-portikus_k1")).getByRole("button", {
+			name: "Expire…",
+		}),
+	);
+	const confirm = await screen.findByTestId("api-keys-confirm");
+	await within(confirm).findByRole("checkbox");
+	expect(
+		within(confirm).getByRole("button", { name: "Expire key and undo 1 change" }),
+	).toBeDefined();
+});
+
+test("with nothing to undo the confirm says nothing extra", async () => {
+	renderWithQuery(<ApiKeysTab />);
+	await screen.findByTestId("api-keys-table");
+	const confirm = await askRevoke("portikus_k1");
+	await ready(confirm, "Revoke key");
+	expect(within(confirm).queryByRole("group")).toBeNull();
+	expect(confirm.textContent).not.toContain("Checking");
+});
+
+test("what could not be undone stays on the page with its reason", async () => {
+	staffChanges = [GRANT];
+	answer = {
+		affected: 1,
+		undone: [],
+		notUndone: [{ id: 51, message: "Cy Student is the last administrator." }],
+	};
+	renderWithQuery(<ApiKeysTab />);
+	await screen.findByTestId("api-keys-table");
+	const confirm = await askRevoke("portikus_k1");
+	await within(confirm).findByRole("checkbox");
+	fireEvent.click(
+		within(confirm).getByRole("button", { name: "Revoke key and undo 1 change" }),
+	);
+	const problem = await screen.findByTestId("api-keys-not-undone");
+	expect(problem.textContent).toContain("1 change could not be undone.");
+	expect(problem.textContent).toContain("Made Cy Student an instructor.");
+	expect(problem.textContent).toContain("Cy Student is the last administrator.");
+});
+
+test("a failed list does not stop the action", async () => {
+	staffFails = true;
+	renderWithQuery(<ApiKeysTab />);
+	await screen.findByTestId("api-keys-table");
+	const confirm = await askRevoke("portikus_k1");
+	await within(confirm).findByText(/Could not check/);
+	await ready(confirm, "Revoke key");
+	fireEvent.click(within(confirm).getByRole("button", { name: "Revoke key" }));
+	await waitFor(() => expect(bodies).toEqual([{ undo: [] }]));
 });

@@ -40,6 +40,10 @@ const SECRET = "portikus_cccc_the-secret-shown-once";
 let keys: object[];
 let periods: (number | null)[];
 let calls: { url: string; method: string; body: unknown }[];
+/** What GET /me/api-keys/:id/staff-changes lists, and what a revoke answers. */
+let staffChanges: object[];
+let revokeAnswer: object;
+let staffFails: boolean;
 /** GET /me/step-up; null answers 404, as before the route existed. */
 let stepUpWindow: string | null;
 
@@ -47,6 +51,9 @@ beforeEach(() => {
 	keys = [ACTIVE, REVOKED];
 	periods = [30];
 	calls = [];
+	staffChanges = [];
+	revokeAnswer = { affected: 1 };
+	staffFails = false;
 	stepUpWindow = null;
 	stubFetch((url, init) => {
 		const method = init?.method ?? "GET";
@@ -91,12 +98,17 @@ beforeEach(() => {
 				key: { ...ACTIVE, prefix: "portikus_dddd" },
 				secret: "portikus_dddd_new",
 			});
+		if (url === `/me/api-keys/${ACTIVE.id}/staff-changes`) {
+			return staffFails
+				? json(500, { code: "INTERNAL", message: "Could not check." })
+				: json(200, { changes: staffChanges });
+		}
 		if (url === `/me/api-keys/${ACTIVE.id}/revoke`) {
 			keys = [
 				{ ...ACTIVE, state: "revoked", revokedAt: "2026-11-15T10:00:00.000Z" },
 				REVOKED,
 			];
-			return json(200, { affected: 1 });
+			return json(200, revokeAnswer);
 		}
 		throw new Error(`unexpected request to ${method} ${url}`);
 	});
@@ -297,6 +309,11 @@ test("Revoke confirms that it cannot be undone, and the key loses its actions", 
 			"Revoked",
 		),
 	);
+	// An administrator-less pane asks for no list and sends nothing to undo.
+	expect(calls.some((call) => call.url.endsWith("/staff-changes"))).toBe(false);
+	expect(calls.find((call) => call.url.endsWith("/revoke"))?.body).toEqual({
+		undo: [],
+	});
 	expect(row("portikus_aaaa").queryAllByRole("button")).toHaveLength(0);
 	expect(screen.getByTestId("api-keys-status").textContent).toBe(
 		"Claude on my laptop revoked.",
@@ -479,5 +496,252 @@ describe("a proof from the last 30 minutes (SPEC.md section 5.3)", () => {
 		);
 		await openCreate();
 		expect(screen.getByTestId("api-key-second-factor")).toBeTruthy();
+	});
+});
+
+const GRANT = {
+	id: 41,
+	keyId: ACTIVE.id,
+	kind: "role_grant",
+	role: "administrator",
+	userId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+	invitationId: null,
+	displayName: "Ada Lovelace",
+	email: "ada@example.edu",
+	at: "2026-11-20T10:00:00.000Z",
+};
+const INVITE = {
+	...GRANT,
+	id: 42,
+	kind: "invitation",
+	role: "instructor",
+	userId: null,
+	invitationId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+	displayName: "Grace Hopper",
+	email: "grace@example.edu",
+};
+
+async function openRevoke(canUndo = true) {
+	renderWithQuery(
+		<ApiKeysPane highlightId={null} needsSecondFactor={false} canUndo={canUndo} />,
+	);
+	await screen.findByTestId("api-key-portikus_aaaa");
+	fireEvent.click(row("portikus_aaaa").getByRole("button", { name: "Revoke…" }));
+	return await screen.findByTestId("api-key-revoke-confirm");
+}
+
+describe("undoing what a key changed (SPEC.md section 20.4)", () => {
+	test("each change still in effect is listed with a ticked box, and Revoke sends them all", async () => {
+		staffChanges = [GRANT, INVITE];
+		const confirm = await openRevoke();
+		const group = await within(confirm).findByRole("group", {
+			name: /Staff changes made with this key/,
+		});
+		const boxes = within(group).getAllByRole("checkbox") as HTMLInputElement[];
+		expect(boxes.map((box) => box.checked)).toEqual([true, true]);
+		expect(
+			within(group).getByRole("checkbox", {
+				name: "Made Ada Lovelace an administrator",
+			}),
+		).toBeDefined();
+		expect(
+			within(group).getByRole("checkbox", {
+				name: "Invited Grace Hopper as an instructor",
+			}),
+		).toBeDefined();
+		// The email sits in the box's description, not its name.
+		expect(
+			within(group)
+				.getByRole("checkbox", { name: "Made Ada Lovelace an administrator" })
+				.getAttribute("aria-describedby"),
+		).toBeTruthy();
+		expect(group.textContent).toContain("ada@example.edu");
+		fireEvent.click(
+			within(confirm).getByRole("button", { name: "Revoke key and undo 2 changes" }),
+		);
+		await waitFor(() =>
+			expect(calls.find((call) => call.url.endsWith("/revoke"))?.body).toEqual({
+				undo: [41, 42],
+			}),
+		);
+	});
+
+	test("unticking a change sends fewer, and the button says how many", async () => {
+		staffChanges = [GRANT, INVITE];
+		const confirm = await openRevoke();
+		fireEvent.click(
+			await within(confirm).findByRole("checkbox", {
+				name: "Invited Grace Hopper as an instructor",
+			}),
+		);
+		fireEvent.click(
+			within(confirm).getByRole("button", { name: "Revoke key and undo 1 change" }),
+		);
+		await waitFor(() =>
+			expect(calls.find((call) => call.url.endsWith("/revoke"))?.body).toEqual({
+				undo: [41],
+			}),
+		);
+	});
+
+	test("unticking everything revokes the key and undoes nothing", async () => {
+		staffChanges = [GRANT];
+		const confirm = await openRevoke();
+		fireEvent.click(
+			await within(confirm).findByRole("checkbox", { name: /Made Ada Lovelace/ }),
+		);
+		fireEvent.click(within(confirm).getByRole("button", { name: "Revoke key" }));
+		await waitFor(() =>
+			expect(calls.find((call) => call.url.endsWith("/revoke"))?.body).toEqual({
+				undo: [],
+			}),
+		);
+	});
+
+	test("with nothing to undo the dialog says nothing extra", async () => {
+		const confirm = await openRevoke();
+		await waitFor(() =>
+			expect(
+				within(confirm)
+					.getByRole("button", { name: "Revoke key" })
+					.getAttribute("aria-disabled"),
+			).toBeNull(),
+		);
+		expect(within(confirm).queryByRole("group")).toBeNull();
+		expect(within(confirm).queryByRole("checkbox")).toBeNull();
+		expect(confirm.textContent).not.toContain("Checking");
+	});
+
+	test("Revoke waits for the list, so an undo is never skipped by a fast click", async () => {
+		staffChanges = [GRANT];
+		const confirm = await openRevoke();
+		const button = within(confirm).getByRole("button", { name: "Revoke key" });
+		expect(button.getAttribute("aria-disabled")).toBe("true");
+		expect(confirm.textContent).toContain("Checking what this key changed");
+		await within(confirm).findByRole("checkbox");
+	});
+
+	test("what was undone is announced, and what was not is listed with the reason", async () => {
+		staffChanges = [GRANT, INVITE];
+		revokeAnswer = {
+			affected: 1,
+			undone: [42],
+			notUndone: [{ id: 41, message: "Ada Lovelace is the last administrator." }],
+		};
+		const confirm = await openRevoke();
+		await within(confirm).findByRole("checkbox", { name: /Made Ada Lovelace/ });
+		fireEvent.click(
+			within(confirm).getByRole("button", { name: "Revoke key and undo 2 changes" }),
+		);
+		await waitFor(() =>
+			expect(screen.getByTestId("api-keys-status").textContent).toBe(
+				"Claude on my laptop revoked. Undid 1 change.",
+			),
+		);
+		const problem = screen.getByTestId("api-keys-not-undone");
+		expect(problem.getAttribute("role")).toBe("alert");
+		expect(problem.textContent).toContain("1 change could not be undone.");
+		expect(problem.textContent).toContain("Made Ada Lovelace an administrator.");
+		expect(problem.textContent).toContain("Ada Lovelace is the last administrator.");
+	});
+
+	test("a failed list does not stop the revoke: it says so and sends nothing to undo", async () => {
+		staffFails = true;
+		const confirm = await openRevoke();
+		const alert = await within(confirm).findByText(/Could not check/);
+		expect(alert.getAttribute("role")).toBe("alert");
+		fireEvent.click(within(confirm).getByRole("button", { name: "Revoke key" }));
+		await waitFor(() =>
+			expect(calls.find((call) => call.url.endsWith("/revoke"))?.body).toEqual({
+				undo: [],
+			}),
+		);
+	});
+
+	test("an owner who is not an administrator is never offered the list", async () => {
+		staffChanges = [GRANT];
+		const confirm = await openRevoke(false);
+		expect(within(confirm).queryByRole("checkbox")).toBeNull();
+		expect(calls.some((call) => call.url.endsWith("/staff-changes"))).toBe(false);
+	});
+
+	test("reopening the dialog asks again and starts with every box ticked", async () => {
+		staffChanges = [GRANT];
+		const confirm = await openRevoke();
+		fireEvent.click(await within(confirm).findByRole("checkbox"));
+		fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
+		await waitFor(() =>
+			expect(screen.queryByTestId("api-key-revoke-confirm")).toBeNull(),
+		);
+		fireEvent.click(row("portikus_aaaa").getByRole("button", { name: "Revoke…" }));
+		const again = await screen.findByTestId("api-key-revoke-confirm");
+		const box = (await within(again).findByRole("checkbox")) as HTMLInputElement;
+		expect(box.checked).toBe(true);
+		expect(calls.filter((call) => call.url.endsWith("/staff-changes"))).toHaveLength(2);
+	});
+});
+
+describe("the create form's period choices follow the access (SPEC.md section 20.4)", () => {
+	beforeEach(() => {
+		periods = [7, 30, 90, null];
+	});
+
+	function offered(): (string | null | undefined)[] {
+		const group = screen.getByRole("group", { name: "Expires after" });
+		return within(group)
+			.getAllByRole("radio")
+			.map((radio) => (radio as HTMLInputElement).labels?.[0]?.textContent);
+	}
+
+	test("read and write keep every choice", async () => {
+		renderWithQuery(<ApiKeysPane highlightId={null} needsSecondFactor={false} />);
+		await openCreate();
+		expect(offered()).toEqual(["7 days", "30 days", "90 days", "Never"]);
+		fireEvent.click(screen.getByRole("radio", { name: /^Write/ }));
+		expect(offered()).toEqual(["7 days", "30 days", "90 days", "Never"]);
+	});
+
+	test("a destructive key offers only 7 and 30 days", async () => {
+		renderWithQuery(<ApiKeysPane highlightId={null} needsSecondFactor={false} />);
+		await openCreate();
+		fireEvent.click(screen.getByRole("radio", { name: /^Destructive/ }));
+		expect(offered()).toEqual(["7 days", "30 days"]);
+		expect(screen.getByText(/lasts 30 days at most/)).toBeDefined();
+	});
+
+	test("choosing destructive with Never selected moves the choice to 30 days", async () => {
+		renderWithQuery(<ApiKeysPane highlightId={null} needsSecondFactor={false} />);
+		await openCreate();
+		fireEvent.click(screen.getByRole("radio", { name: "Never" }));
+		fireEvent.click(screen.getByRole("radio", { name: /^Destructive/ }));
+		expect(
+			(screen.getByRole("radio", { name: "30 days" }) as HTMLInputElement).checked,
+		).toBe(true);
+		fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Ops" } });
+		fireEvent.click(screen.getByTestId("api-key-create-submit"));
+		await waitFor(() =>
+			expect(
+				calls.find((call) => call.url === "/me/api-keys" && call.method === "POST")
+					?.body,
+			).toEqual({ name: "Ops", scope: "destructive", periodDays: 30 }),
+		);
+	});
+
+	test("a 7-day choice survives the switch to destructive", async () => {
+		renderWithQuery(<ApiKeysPane highlightId={null} needsSecondFactor={false} />);
+		await openCreate();
+		fireEvent.click(screen.getByRole("radio", { name: "7 days" }));
+		fireEvent.click(screen.getByRole("radio", { name: /^Destructive/ }));
+		expect(
+			(screen.getByRole("radio", { name: "7 days" }) as HTMLInputElement).checked,
+		).toBe(true);
+	});
+
+	test("an account with one period is told it for a destructive key too", async () => {
+		periods = [30];
+		renderWithQuery(<ApiKeysPane highlightId={null} needsSecondFactor={false} />);
+		await openCreate();
+		fireEvent.click(screen.getByRole("radio", { name: /^Destructive/ }));
+		expect(screen.getByTestId("api-key-period-fixed").textContent).toContain("30 days");
 	});
 });

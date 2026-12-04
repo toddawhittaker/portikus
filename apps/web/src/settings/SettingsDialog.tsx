@@ -184,7 +184,11 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
 		}
 		if (sectionId === API_KEYS?.id && keyHolder) {
 			return (
-				<ApiKeysPane highlightId={highlightId} needsSecondFactor={localPassword} />
+				<ApiKeysPane
+					highlightId={highlightId}
+					needsSecondFactor={localPassword}
+					canUndo={me.status === "authenticated" && me.user.role === "administrator"}
+				/>
 			);
 		}
 		if (sectionId === PASSWORD?.id && localPassword) {
