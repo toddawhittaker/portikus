@@ -11,6 +11,8 @@
 # before use, so the import comes first; Caddy still reads the next block
 # as the global options.
 import {{ caddy_certificate_dir }}/tls.caddy
+{# The address a browser uses for the application host, with the port only when it is not 443. #}
+{% set portikus_public_origin = 'https://' ~ portikus_public_host ~ ('' if portikus_public_port | int == 443 else ':' ~ portikus_public_port) %}
 
 # The admin interface can load any configuration, so it is a socket only
 # the caddy user and root can open, never a loopback port every local
@@ -70,10 +72,15 @@ import {{ caddy_certificate_dir }}/tls.caddy
 # client copy of either header goes too.  Every route on the preview host imports this
 # first, including the two that only talk to the API: the API reads
 # X-Forwarded-Host to decide which preview host a request is for.  The
-# application host imports it once for the whole site.
+# application host imports it once for the whole site.  The viewer, the
+# relay and the upgrade are the edge's too: the first two come only from the
+# authorization answer, the third only from the request's own Upgrade header.
 (portikus_forget_forwarded) {
 	request_header -X-Portikus-Upstream
 	request_header -X-Portikus-Upstream-Scheme
+	request_header -X-Portikus-Viewer
+	request_header -X-Portikus-Relay
+	request_header -X-Portikus-Upgrade
 	request_header -X-Forwarded-For
 	request_header -X-Forwarded-Proto
 	request_header -X-Forwarded-Host
@@ -100,21 +107,36 @@ import {{ caddy_certificate_dir }}/tls.caddy
 	# element picker's wrapper page is asked about as / instead, so the
 	# login rules are exactly the application's and the request itself is
 	# never rewritten (ADR 0084).
-	map {path} {portikus_authorize_uri} {
-		~(?i)^/__portikus/frame/ "/"
+	# The wrapper's query string is kept, so the API sees what the page was
+	# opened with; the path is still asked about as /.  A map's regular
+	# expression answer is written out as it is and its placeholders are not
+	# filled in, so the capture group carries the query across.
+	map {path} {portikus_is_frame} {
+		~(?i)^/__portikus/frame/ "yes"
+		default "no"
+	}
+	map "{portikus_is_frame}?{query}" {portikus_authorize_uri} {
+		~^yes\?$ "/"
+		~^yes\?(.+)$ "/?${1}"
 		default {uri}
 	}
+	# The subrequest is a plain GET, so the API cannot see an upgrade in it.
+	# The request's own Upgrade value rides along in a header of ours, which the
+	# API reads to tell a WebSocket from a page; Origin goes through unchanged.
+	@portikus_upgrade header Upgrade *
+	request_header @portikus_upgrade X-Portikus-Upgrade "{http.request.header.Upgrade}"
 	forward_auth 127.0.0.1:{{ portikus_api_port }} {
 		uri /preview/authorize
 		import portikus_client_address
 		header_up X-Forwarded-Uri {portikus_authorize_uri}
-		copy_headers X-Portikus-Upstream X-Portikus-Upstream-Scheme
-		# The subrequest is a plain GET.  Without these two lines an upgrade
-		# request would ask the API for a WebSocket it never opens, and the
-		# authorization would hang.
+		copy_headers X-Portikus-Upstream X-Portikus-Upstream-Scheme X-Portikus-Viewer X-Portikus-Relay
+		# Without these two lines an upgrade request would ask the API for a
+		# WebSocket it never opens, and the authorization would hang.
 		header_up -Connection
 		header_up -Upgrade
 	}
+	# The application never sees it, and neither does a relay.
+	request_header -X-Portikus-Upgrade
 
 	# The compatibility rewrites below need the workspace address and its
 	# port apart.  They come from the authorization answer, never from the
@@ -147,6 +169,8 @@ import {{ caddy_certificate_dir }}/tls.caddy
 	# The student application never sees the internal address or scheme.
 	header_up -X-Portikus-Upstream
 	header_up -X-Portikus-Upstream-Scheme
+	header_up -X-Portikus-Viewer
+	header_up -X-Portikus-Relay
 	import portikus_client_address
 
 	# A shared cache between the browser and Portikus, such as a proxy's,
@@ -223,10 +247,66 @@ import {{ caddy_certificate_dir }}/tls.caddy
 	# proxies below.  Script on a preview page can still set a cookie for the
 	# whole suffix with document.cookie; no gateway rule can stop that
 	# (BROWSER-HANDLING 7).
+	# Clear-Site-Data goes the same way, on every response and a 101 too: a
+	# browser applies its "cookies" directive across the registrable domain,
+	# so an application could sign a viewer out of Portikus and of every
+	# sibling preview (BROWSER-HANDLING 16.4).  The edge-owned reset page is
+	# answered by the API outside this snippet and keeps its "storage".
 	header {
 		defer
 		Set-Cookie "(?i);\s*domain\s*=[^;]*" ""
 		Set-Cookie "(?i)^\s*(__Host-)?portikus-preview\s*=.*$" ""
+		-Clear-Site-Data
+	}
+
+	# A body over the cap is a 413 before it is streamed on (SPEC 24.7).
+	request_body {
+		max_size {{ caddy_preview_max_body }}
+	}
+
+	# The authorization answer names who is looking (X-Portikus-Viewer) and,
+	# for a helper, the loopback relay the API opened for that helper
+	# (X-Portikus-Relay), which is the only place a helper's request goes.
+	# A helper with no usable relay, or a viewer this edge does not know,
+	# fails closed rather than falling through to the student's own
+	# application.  An answer with no viewer is an owner's.
+	@portikus_viewer_unknown {
+		header X-Portikus-Viewer *
+		not {
+			header X-Portikus-Viewer owner
+			header X-Portikus-Viewer helper
+		}
+	}
+	respond @portikus_viewer_unknown 502
+	@portikus_helper header X-Portikus-Viewer helper
+	@portikus_helper_without_relay {
+		header X-Portikus-Viewer helper
+		not header_regexp X-Portikus-Relay ^127\.0\.0\.1:[0-9]{1,5}$
+	}
+	respond @portikus_helper_without_relay 502
+	# The relay is a plain TCP pipe to the workspace, so an application that
+	# speaks TLS is still spoken to in TLS across it, under the workspace's
+	# own name rather than the relay's address (the same unchecked
+	# certificate as below).
+	@portikus_helper_tls {
+		header X-Portikus-Viewer helper
+		header X-Portikus-Upstream-Scheme https
+	}
+	reverse_proxy @portikus_helper_tls {http.request.header.X-Portikus-Relay} {
+		import portikus_preview_proxy_rules {args[0]}
+		transport http {
+			tls
+			tls_insecure_skip_verify
+			tls_server_name {portikus_upstream_host}
+			versions 1.1
+			response_header_timeout {{ caddy_preview_response_header_timeout }}
+		}
+	}
+	reverse_proxy @portikus_helper {http.request.header.X-Portikus-Relay} {
+		import portikus_preview_proxy_rules {args[0]}
+		transport http {
+			response_header_timeout {{ caddy_preview_response_header_timeout }}
+		}
 	}
 
 	@portikus_tls_upstream header X-Portikus-Upstream-Scheme https
@@ -236,14 +316,20 @@ import {{ caddy_certificate_dir }}/tls.caddy
 		# not checked on this hop only; the target is the registry's, and the
 		# browser still sees only the platform's certificate.  HTTP/1.1, as on
 		# the plain hop, keeps WebSocket upgrades on the same path.
+		# An upstream that sends no response headers for this long is a 504;
+		# a stream that has begun is not timed (SPEC 24.7).
 		transport http {
 			tls
 			tls_insecure_skip_verify
 			versions 1.1
+			response_header_timeout {{ caddy_preview_response_header_timeout }}
 		}
 	}
 	reverse_proxy {http.request.header.X-Portikus-Upstream} {
 		import portikus_preview_proxy_rules {args[0]}
+		transport http {
+			response_header_timeout {{ caddy_preview_response_header_timeout }}
+		}
 	}
 }
 
@@ -518,6 +604,16 @@ https://*.{{ portikus_preview_suffix }}:{{ portikus_public_port }} {
 			}
 		}
 	}
+	# The helper's switch between students: a page the API answers, outside
+	# the student-response header policy like reset.
+	handle /__portikus/clear-cookies {
+		route {
+			import portikus_forget_forwarded
+			reverse_proxy 127.0.0.1:{{ portikus_api_port }} {
+				import portikus_client_address
+			}
+		}
+	}
 	# The certificate pre-flight's nonce, answered before any authorization,
 	# so it proves a preview name reaches this server.
 	handle /.well-known/portikus-preflight/* {
@@ -564,21 +660,29 @@ https://*.{{ portikus_preview_suffix }}:{{ portikus_public_port }} {
 			# Only the page must be a frame.  Its own scripts and styles
 			# arrive as script and style requests, and still pass the login
 			# check below.
+			# config.json is the wrapper's own fetch, so its destination is
+			# empty.
 			@portikus_frame_not_iframe {
 				header Sec-Fetch-Dest *
 				not header Sec-Fetch-Dest iframe
-				not path /__portikus/frame/assets/*
+				not path /__portikus/frame/assets/* /__portikus/frame/config.json
 			}
 			respond @portikus_frame_not_iframe 403
 
 			import portikus_preview_authorize
 			uri strip_prefix /__portikus/frame
 
-			header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; frame-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors https://{{ portikus_public_host }}{{ '' if portikus_public_port | int == 443 else ':' ~ portikus_public_port }}"
+			header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; frame-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors {{ portikus_public_origin }}"
 			@portikus_frame_assets path /assets/*
 			header @portikus_frame_assets Cache-Control "public, max-age=31536000, immutable"
 			@portikus_frame_page not path /assets/*
 			header @portikus_frame_page Cache-Control no-cache
+			# The one origin the wrapper may talk to besides its own.  It is
+			# a page by the rule above, so it is checked on every load and a
+			# changed public address shows at once.
+			@portikus_frame_config path /config.json
+			header @portikus_frame_config Content-Type application/json
+			respond @portikus_frame_config `\{"portikusOrigin":"{{ portikus_public_origin }}"\}` 200
 			root * /usr/lib/portikus/preview-frame
 			file_server
 		}
