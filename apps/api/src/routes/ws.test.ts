@@ -578,3 +578,93 @@ dbTest(
 	},
 	15_000,
 );
+
+// --- Sockets follow the role they were opened under (SPEC.md sections 5.3, 24.7) ---
+
+async function carolWithOwnWorkspace(): Promise<{ carol: CookieJar; ownId: string }> {
+	const carol = new CookieJar();
+	await loginAs(world.app, "carol", carol);
+	const created = await world.app.inject({
+		method: "POST",
+		url: "/workspaces",
+		headers: csrfHeaders(carol, PUBLIC_URL),
+	});
+	return { carol, ownId: created.json().id };
+}
+
+function demoteCarol(): Promise<unknown> {
+	return world.db
+		.updateTable("users")
+		.set({ role: "student" })
+		.where("oidc_subject", "=", "carol")
+		.execute();
+}
+
+function touchWorkspace(id: string, state: WorkspaceState): Promise<unknown> {
+	return world.db
+		.updateTable("workspaces")
+		.set({ state, updated_at: new Date().toISOString() })
+		.where("id", "=", id)
+		.execute();
+}
+
+dbTest(
+	"a demoted administrator's socket on another student's workspace closes with 4404 before the next update, and their own stays open",
+	async () => {
+		const { carol, ownId } = await carolWithOwnWorkspace();
+		const theirs = await openWorkspaceSocket(world.app, workspaceId, carol, PUBLIC_URL);
+		const mine = await openWorkspaceSocket(world.app, ownId, carol, PUBLIC_URL);
+		await theirs.next();
+		await mine.next();
+		const seen: string[] = [];
+		theirs.ws.addEventListener("message", (event) => seen.push(String(event.data)));
+
+		const closed = nextClose(theirs);
+		const started = Date.now();
+		// A role changed straight in the database: no event announces it.
+		await demoteCarol();
+		await touchWorkspace(workspaceId, "running");
+
+		expect(await closed).toBe(4404);
+		expect(Date.now() - started).toBeLessThan(2000);
+		expect(seen).toEqual([]);
+
+		// The same account's own workspace keeps working.
+		const update = mine.nextOf("workspace");
+		await touchWorkspace(ownId, "running");
+		expect((await update).workspace.state).toBe("running");
+		expect(mine.ws.readyState).toBe(WebSocket.OPEN);
+
+		await mine.close();
+	},
+);
+
+dbTest(
+	"a demoted administrator's heartbeat on another student's workspace closes the socket with 4404",
+	async () => {
+		const { carol } = await carolWithOwnWorkspace();
+		const theirs = await openWorkspaceSocket(world.app, workspaceId, carol, PUBLIC_URL);
+		await theirs.next();
+
+		const closed = nextClose(theirs);
+		await demoteCarol();
+		theirs.ws.send(JSON.stringify({ type: "heartbeat" }));
+
+		expect(await closed).toBe(4404);
+	},
+);
+
+dbTest("a student's own socket stays open when their role is lowered", async () => {
+	const socket = await openWorkspaceSocket(world.app, workspaceId, alice, PUBLIC_URL);
+	await socket.next();
+
+	await world.db
+		.updateTable("users")
+		.set({ role: "instructor" })
+		.where("oidc_subject", "=", "alice")
+		.execute();
+	await new Promise((resolve) => setTimeout(resolve, 1500));
+
+	expect(socket.ws.readyState).toBe(WebSocket.OPEN);
+	await socket.close();
+});
