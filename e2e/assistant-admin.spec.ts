@@ -14,13 +14,19 @@ import {
 	resetBackups,
 } from "./backup-channel";
 import {
+	addAuthenticatorApp,
 	addSession,
+	createLocalPasswordAdmin,
 	DEX_ACCOUNT_ISSUER,
 	expectNoViolations,
+	gotoAdmin,
+	lapseStepUp,
 	lockSharedState,
 	openAdmin,
+	proveStepUp,
 	query,
 	SETTINGS_ROW_LOCK,
+	stepUpDialog,
 	studentIn,
 	WEB_ORIGIN,
 } from "./helpers";
@@ -424,4 +430,75 @@ test("an instructor's assistant refuses an administrator's operation and draws n
 	await expect(
 		page.getByRole("button", { name: "Assistant", exact: true }),
 	).toBeVisible();
+});
+
+test("a card for a listed sensitive action asks for the second factor once the window lapses, then approves", async ({
+	browser,
+}) => {
+	test.setTimeout(120_000);
+	const tag = randomUUID().slice(0, 8);
+	const [target] = await query<{ id: string }>(
+		`insert into users (oidc_issuer, oidc_subject, email, display_name, role)
+		 values ($1, $2, $3, $4, 'student') returning id`,
+		[DEX_ACCOUNT_ISSUER, `e2e-${tag}`, `${tag}@e2e-assistant.test`, `Card ${tag}`],
+	);
+	if (!target) throw new Error("could not create the target");
+	await script(`e2e-step-up-${tag}`, [
+		{
+			toolCalls: [
+				{
+					name: "run_operation",
+					arguments: {
+						operation: "users.grant_instructor",
+						input: { path: { id: target.id } },
+					},
+				},
+			],
+		},
+		{ text: `Granted ${tag}.` },
+	]);
+	const context = await browser.newContext({ baseURL: WEB_ORIGIN });
+	try {
+		const page = await context.newPage();
+		await page.emulateMedia({ colorScheme: "dark" });
+		const userId = await createLocalPasswordAdmin(context, {
+			prefix: "assistant-step-up",
+			displayName: "Assistant Step Up",
+			mustChange: false,
+		});
+		await gotoAdmin(page);
+		const app = await addAuthenticatorApp(page);
+		await lapseStepUp(userId);
+		const { panel, card } = await askForCard(page, `e2e-step-up-${tag}`);
+		const box = typeBox(card);
+		if ((await box.count()) > 0) await box.fill("users.grant_instructor");
+		const approve = card.getByRole("button", { name: "Approve" });
+
+		// Cancel sends nothing; the card waits with its buttons.
+		await approve.click();
+		const dialog = stepUpDialog(page);
+		await expect(dialog).toContainText("before making this change");
+		await page.keyboard.press("Escape");
+		await expect(dialog).toBeHidden();
+		await expect(card.getByRole("alert")).toContainText("Not approved.");
+		await expect(card.getByTestId("approval-outcome")).toHaveCount(0);
+		const [still] = await query<{ role: string }>(
+			"select role from users where id = $1",
+			[target.id],
+		);
+		expect(still?.role).toBe("student");
+
+		await approve.click();
+		await proveStepUp(page, app);
+		await expect(card.getByTestId("approval-outcome")).toHaveText("Approved");
+		await expect(panel.getByText(`Granted ${tag}.`)).toBeVisible(SOON);
+		const [after] = await query<{ role: string }>(
+			"select role from users where id = $1",
+			[target.id],
+		);
+		expect(after?.role).toBe("instructor");
+	} finally {
+		await context.close();
+		await query("delete from users where id = $1", [target.id]);
+	}
 });

@@ -34,7 +34,9 @@ class FakeSocket {
 	}
 }
 
+/** The newest socket, once the deferred connect has run. */
 function last(): FakeSocket {
+	vi.advanceTimersByTime(0);
 	const socket = FakeSocket.all.at(-1);
 	if (!socket) throw new Error("no socket");
 	return socket;
@@ -234,4 +236,11 @@ test("input goes out only on an open socket, and stop reports no loss", () => {
 	expect(last().closed).toBe(true);
 	last().drop(1000);
 	expect(handlers.onLost).not.toHaveBeenCalled();
+});
+
+test("a socket stopped before the next task never connects, so it spends no proof", () => {
+	const socket = openRootShellSocket({ cols: 80, rows: 24 }, events());
+	socket.stop();
+	vi.advanceTimersByTime(0);
+	expect(FakeSocket.all).toHaveLength(0);
 });

@@ -20,7 +20,13 @@ export function windowOpen(
 }
 
 export function useStepUpStatus(enabled: boolean) {
-	return useQuery({ queryKey: STEP_UP_STATUS_KEY, queryFn: fetchStatus, enabled });
+	// The window closes with time, not with any change here, so never trust a cached answer.
+	return useQuery({
+		queryKey: STEP_UP_STATUS_KEY,
+		queryFn: fetchStatus,
+		enabled,
+		staleTime: 0,
+	});
 }
 
 /**
