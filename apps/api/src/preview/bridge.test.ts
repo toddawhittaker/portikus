@@ -232,22 +232,151 @@ describe("the helper relay", () => {
 		await echoes(kept);
 	});
 
-	test("a failing re-check closes the relay rather than keeping it", async () => {
+	test("a failing re-check closes the relay but does not ban the session", async () => {
+		let failing = true;
 		const bridge = bridgeWith(async () => {
-			throw new Error("database unavailable");
+			if (failing) throw new Error("database unavailable");
+			return true;
 		});
 		const target = await upstream();
-		const socket = client(
+		const input = { sessionId: "s1", workspaceId: "w1", port: 5173, upstream: target };
+		const socket = client(await connectThrough(await bridge.relay(input)));
+		await closesWithin(socket, 2000);
+
+		failing = false;
+		client(await connectThrough(await bridge.relay(input)));
+	});
+
+	test("a re-check that says no closes the relay but does not ban the session", async () => {
+		let allowed = false;
+		const bridge = bridgeWith(async () => allowed);
+		const target = await upstream();
+		const input = { sessionId: "s1", workspaceId: "w1", port: 5173, upstream: target };
+		const socket = client(await connectThrough(await bridge.relay(input)));
+		await closesWithin(socket, 2000);
+
+		allowed = true;
+		client(await connectThrough(await bridge.relay(input)));
+	});
+
+	test("closing the relay before it is listening rejects the caller", async () => {
+		const bridge = bridgeWith(async () => true);
+		const target = await upstream();
+		const pending = bridge.relay({
+			sessionId: "s1",
+			workspaceId: "w1",
+			port: 5173,
+			upstream: target,
+		});
+		const outcome = Promise.race([
+			pending.then(
+				() => "resolved",
+				() => "rejected",
+			),
+			new Promise<string>((resolve) => setTimeout(() => resolve("hung"), 1000)),
+		]);
+		await bridge.closeForSession("s1");
+		expect(await outcome).toBe("rejected");
+	});
+
+	test("one slow check does not delay another session's close", async () => {
+		const allowed = new Set(["s1", "s2"]);
+		const bridge = bridgeWith(async (id) => {
+			if (id === "s1") return new Promise<boolean>(() => undefined);
+			return allowed.has(id);
+		});
+		const target = await upstream();
+		await bridge.relay({
+			sessionId: "s1",
+			workspaceId: "w1",
+			port: 5173,
+			upstream: target,
+		});
+		const revoked = client(
 			await connectThrough(
 				await bridge.relay({
-					sessionId: "s1",
+					sessionId: "s2",
 					workspaceId: "w1",
 					port: 5173,
 					upstream: target,
 				}),
 			),
 		);
+		allowed.delete("s2");
+		await closesWithin(revoked, 2000);
+	});
+
+	test("a check that never answers closes the session's relays without a ban", async () => {
+		let answering = false;
+		const bridge = bridgeWith(async () => {
+			if (answering) return true;
+			return new Promise<boolean>(() => undefined);
+		});
+		const target = await upstream();
+		const input = { sessionId: "s1", workspaceId: "w1", port: 5173, upstream: target };
+		const socket = client(await connectThrough(await bridge.relay(input)));
 		await closesWithin(socket, 2000);
+
+		answering = true;
+		client(await connectThrough(await bridge.relay(input)));
+	});
+
+	test("a late answer from a check that missed its deadline is ignored", async () => {
+		let asked = 0;
+		const bridge = bridgeWith(async () => {
+			asked += 1;
+			if (asked > 1) return true;
+			// Misses the deadline, then says no after the relay has reopened.
+			await new Promise((resolve) => setTimeout(resolve, 1300));
+			return false;
+		});
+		const target = await upstream();
+		const input = { sessionId: "s1", workspaceId: "w1", port: 5173, upstream: target };
+		const first = client(await connectThrough(await bridge.relay(input)));
+		await closesWithin(first, 2000);
+		const reopened = client(await connectThrough(await bridge.relay(input)));
+		await new Promise((resolve) => setTimeout(resolve, 1000));
+		await echoes(reopened);
+	});
+
+	test("a session whose check is still running is not asked again before its deadline", async () => {
+		let asked = 0;
+		const bridge = bridgeWith(async () => {
+			asked += 1;
+			return new Promise<boolean>(() => undefined);
+		});
+		const target = await upstream();
+		await bridge.relay({
+			sessionId: "s1",
+			workspaceId: "w1",
+			port: 5173,
+			upstream: target,
+		});
+		await new Promise((resolve) => setTimeout(resolve, 1500));
+		expect(asked).toBe(1);
+	});
+
+	test("a check that takes over half a second is logged", async () => {
+		const { logger, lines } = collectingLogger();
+		const bridge = createBridgeForwards({
+			registry: {} as ListeningRegistry,
+			logger,
+			stillAllowed: () =>
+				new Promise((resolve) => setTimeout(() => resolve(true), 600)),
+		});
+		opened.push(bridge);
+		const target = await upstream();
+		await bridge.relay({
+			sessionId: "s1",
+			workspaceId: "w1",
+			port: 5173,
+			upstream: target,
+		});
+		await new Promise((resolve) => setTimeout(resolve, 2000));
+		const slow = lines.find((line) => line.msg === "helper relay check was slow");
+		expect(slow).toBeDefined();
+		expect(slow?.durationMs).toBeGreaterThanOrEqual(500);
+		expect(JSON.stringify(slow)).not.toContain("s1");
 	});
 
 	test("stopping a workspace closes its relays and leaves others", async () => {
