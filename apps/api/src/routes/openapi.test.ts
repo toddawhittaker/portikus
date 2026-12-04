@@ -1,15 +1,26 @@
 import { createApiKey } from "@portikus/auth";
 import { CookieJar, loginAs } from "@portikus/auth/testing";
+import type { ApiKeyScope } from "@portikus/contracts";
 import { dbDescribe } from "@portikus/db/testing";
 import { expect, test } from "vitest";
+import { OPERATIONS, operationByKey } from "../catalog/index.js";
+import { ROUTE_POLICY } from "../route-policy.js";
 import { MATRIX_MOCK_USERS, useApiWorld } from "../testing/test-support.js";
 
 /**
- * `GET /openapi.json` (SPEC.md section 27): the exposed operations, for any
- * valid key or a signed-in administrator or instructor, never a student.
+ * `GET /openapi.json` and its HEAD twin (SPEC.md sections 24.13 and 27): the
+ * exposed operations, for any valid key of either staff role and every
+ * scope, or a signed-in administrator or instructor; never a student.
  */
 
 const world = useApiWorld({ users: MATRIX_MOCK_USERS });
+
+const STAFF = [
+	["administrator", "carol"],
+	["instructor", "ivy"],
+] as const;
+const SCOPES: readonly ApiKeyScope[] = ["read", "write", "destructive"];
+const METHODS = ["GET", "HEAD"] as const;
 
 async function session(user: string): Promise<{ cookie: string; id: string }> {
 	const jar = new CookieJar();
@@ -23,47 +34,109 @@ async function session(user: string): Promise<{ cookie: string; id: string }> {
 	return { cookie, id: me.json().id };
 }
 
-function get(headers: Record<string, string>) {
-	return world.app.inject({ method: "GET", url: "/openapi.json", headers });
+function ask(method: (typeof METHODS)[number], headers: Record<string, string>) {
+	return world.app.inject({ method, url: "/openapi.json", headers });
 }
 
-dbDescribe("GET /openapi.json", () => {
-	test("a key of any scope gets the document, the same each time", async () => {
-		const ivy = await session("ivy");
-		const made = await createApiKey(world.db, ivy.id, {
-			name: "docs",
-			scope: "read",
-			periodDays: 30,
-		});
-		if (!made.ok) throw new Error(made.reason);
-		const first = await get({ authorization: `Bearer ${made.secret}` });
-		expect(first.statusCode).toBe(200);
-		const doc = first.json();
-		expect(doc.openapi).toBe("3.1.0");
-		expect(Object.keys(doc.paths).length).toBeGreaterThan(0);
-		expect(doc.components.securitySchemes.cookieAuth.name).toBeTruthy();
-		const second = await get({ authorization: `Bearer ${made.secret}` });
-		expect(second.body).toBe(first.body);
+async function keyFor(user: string, scope: ApiKeyScope): Promise<string> {
+	const holder = await session(user);
+	const made = await createApiKey(world.db, holder.id, {
+		name: "docs",
+		scope,
+		periodDays: 30,
 	});
+	if (!made.ok) throw new Error(made.reason);
+	return made.secret;
+}
 
-	test.each(["carol", "ivy"])(
-		"a signed-in staff session (%s) gets the document",
-		async (user) => {
-			const { cookie } = await session(user);
-			const res = await get({ cookie });
-			expect(res.statusCode).toBe(200);
-			expect(res.json().openapi).toBe("3.1.0");
+test("the document is a door for keys and a staff route, not a catalog operation", () => {
+	for (const method of METHODS) {
+		expect(ROUTE_POLICY[`${method} /openapi.json`]?.access).toBe("staff");
+		// Not an operation, so a key reaches it by being a key, whatever its scope.
+		expect(operationByKey(`${method} /openapi.json`)).toBeUndefined();
+	}
+	expect(Object.keys(OPERATIONS)).not.toContain("GET /openapi.json");
+});
+
+dbDescribe("GET and HEAD /openapi.json", () => {
+	test.each(
+		STAFF.flatMap(([role, user]) =>
+			SCOPES.map((scope) => [role, user, scope] as const),
+		),
+	)(
+		"the %s's %s-scope key gets the document with GET and HEAD",
+		async (_role, user, scope) => {
+			const authorization = `Bearer ${await keyFor(user, scope)}`;
+			const got = await ask("GET", { authorization });
+			expect(got.statusCode).toBe(200);
+			expect(got.json().openapi).toBe("3.1.0");
+			expect(Object.keys(got.json().paths).length).toBeGreaterThan(0);
+			expect(got.json().components.securitySchemes.cookieAuth.name).toBeTruthy();
+			// The same document each time.
+			expect((await ask("GET", { authorization })).body).toBe(got.body);
+			const head = await ask("HEAD", { authorization });
+			expect(head.statusCode).toBe(200);
+			expect(head.body).toBe("");
 		},
 	);
 
-	test("a student session gets 403", async () => {
-		const { cookie } = await session("alice");
-		const res = await get({ cookie });
-		expect(res.statusCode).toBe(403);
-		expect(res.json().code).toBe("FORBIDDEN");
+	test.each(METHODS)(
+		"a key is not turned away by a student's cookie (%s)",
+		async (method) => {
+			const student = await session("alice");
+			const authorization = `Bearer ${await keyFor("carol", "read")}`;
+			const res = await ask(method, { authorization, cookie: student.cookie });
+			expect(res.statusCode).toBe(200);
+		},
+	);
+
+	test.each(METHODS)(
+		"a revoked key gets 401, whatever cookie comes with it (%s)",
+		async (method) => {
+			const admin = await session("carol");
+			const authorization = `Bearer ${await keyFor("carol", "read")}`;
+			await world.db
+				.updateTable("api_keys")
+				.set({ revoked_at: new Date().toISOString() })
+				.where("user_id", "=", admin.id)
+				.execute();
+			expect((await ask(method, { authorization })).statusCode).toBe(401);
+			expect(
+				(await ask(method, { authorization, cookie: admin.cookie })).statusCode,
+			).toBe(401);
+		},
+	);
+
+	test.each(METHODS)("an expired key gets 401 (%s)", async (method) => {
+		const authorization = `Bearer ${await keyFor("ivy", "write")}`;
+		const holder = await session("ivy");
+		await world.db
+			.updateTable("api_keys")
+			.set({ expires_at: new Date(Date.now() - 60_000).toISOString() })
+			.where("user_id", "=", holder.id)
+			.execute();
+		expect((await ask(method, { authorization })).statusCode).toBe(401);
 	});
 
-	test("nobody signed in gets 401", async () => {
-		expect((await get({})).statusCode).toBe(401);
+	test.each(
+		STAFF.flatMap(([role, user]) =>
+			METHODS.map((method) => [role, user, method] as const),
+		),
+	)("a signed-in %s session gets the document (%s)", async (_role, user, method) => {
+		const { cookie } = await session(user);
+		const res = await ask(method, { cookie });
+		expect(res.statusCode).toBe(200);
+		if (method === "GET") expect(res.json().openapi).toBe("3.1.0");
+	});
+
+	test.each(METHODS)("a student session gets 403 (%s)", async (method) => {
+		const { cookie } = await session("alice");
+		const res = await ask(method, { cookie });
+		expect(res.statusCode).toBe(403);
+		if (method === "GET") expect(res.json().code).toBe("FORBIDDEN");
+	});
+
+	test.each(METHODS)("nobody signed in gets 401 (%s)", async (method) => {
+		expect((await ask(method, {})).statusCode).toBe(401);
 	});
 });

@@ -32,8 +32,11 @@ import {
 	approvalCard,
 	batchCard,
 	cardDecision,
+	cardNeedsStepUp,
 	decide,
 	REFUSED_TEXT,
+	STEP_UP_TEXT,
+	socketStepUp,
 } from "./cards.js";
 import type { AssistantHub } from "./hub.js";
 import {
@@ -282,7 +285,12 @@ export function createAssistantLoop(deps: LoopDeps) {
 				BATCH_TOOL,
 				resolved.batch,
 				risky.risk,
-				batchCard(call.id, risky, resolved.batch),
+				batchCard(
+					call.id,
+					risky,
+					resolved.batch,
+					await asksStepUp(caller, BATCH_TOOL, resolved.batch),
+				),
 			);
 			return;
 		}
@@ -297,7 +305,37 @@ export function createAssistantLoop(deps: LoopDeps) {
 			operation.name,
 			input,
 			risky.risk,
-			approvalCard(call.id, risky, input),
+			approvalCard(
+				call.id,
+				risky,
+				input,
+				await asksStepUp(caller, operation.name, input),
+			),
+		);
+	}
+
+	/** Whether the card must say a step-up proof is needed: a listed action, for a session that owes proofs (SPEC.md section 5.3). */
+	async function asksStepUp(
+		caller: TurnCaller,
+		operation: string,
+		input: unknown,
+	): Promise<boolean> {
+		return (
+			(await socketStepUp(db, caller.run.sessionToken)).owed &&
+			(await cardNeedsStepUp(db, operation, input))
+		);
+	}
+
+	/** An approval of a listed action while the session's window is closed; the card stays open. */
+	async function stepUpLapsed(
+		caller: TurnCaller,
+		row: { operation: string; input: unknown },
+	): Promise<boolean> {
+		const state = await socketStepUp(db, caller.run.sessionToken);
+		return (
+			state.owed &&
+			state.windowExpiresAt === null &&
+			(await cardNeedsStepUp(db, row.operation, row.input))
 		);
 	}
 
@@ -565,6 +603,14 @@ export function createAssistantLoop(deps: LoopDeps) {
 				const row = await pendingApproval(db, id, answer.id);
 				if (!row) return;
 				const status = decide(answer, row.confirm_text);
+				if (status === "approved" && (await stepUpLapsed(caller, row))) {
+					await hub.tell(id, caller.socket, {
+						type: "error",
+						message: STEP_UP_TEXT,
+						code: "STEP_UP_REQUIRED",
+					});
+					return;
+				}
 				const claimed = await claimApproval(db, id, answer.id, status);
 				if (!claimed) return;
 				await touchConversation(db, id);

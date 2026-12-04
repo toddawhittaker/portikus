@@ -1,10 +1,22 @@
+import { createOidcClient } from "@portikus/auth";
 import type { Database } from "@portikus/db";
 import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
+import { silentLogger } from "@portikus/observability";
 import { collectingLogger } from "@portikus/observability/testing";
+import type { FastifyInstance } from "fastify";
 import type { Kysely } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { toAuthOptions } from "./auth-options.js";
+import { buildServer } from "./server.js";
 import { createSigninThrottle, isDexConnectorStart } from "./signin-throttle.js";
-import { useApiWorld } from "./testing/test-support.js";
+import {
+	type FakeLms,
+	ltiLaunch,
+	resourceLinkClaims,
+	sessionCookieOf,
+	startFakeLms,
+} from "./testing/lti-launch.js";
+import { PUBLIC_URL, testConfig, useApiWorld } from "./testing/test-support.js";
 
 /** The sign-in rate limit (SPEC.md section 5.3). */
 
@@ -324,6 +336,31 @@ dbDescribe("the API's sign-in throttle", () => {
 		expect((await dexAsk("203.0.113.22", "/dex/auth/loc%61l")).statusCode).toBe(429);
 	});
 
+	function protocolAsk(address: string, uri: string) {
+		return world.app.inject({
+			url: "/edge/signin-throttle?scope=protocol",
+			headers: { "x-forwarded-for": address, "x-forwarded-uri": uri },
+		});
+	}
+
+	test("the public Dex callback and token count against the anonymous limit of 600 a minute (SPEC.md 24.13)", async () => {
+		for (let i = 0; i < 300; i += 1) {
+			expect(
+				(await protocolAsk("203.0.113.30", `/dex/callback?code=${i}`)).statusCode,
+			).toBe(204);
+			expect((await protocolAsk("203.0.113.30", "/dex/token")).statusCode).toBe(204);
+		}
+		const token = await protocolAsk("203.0.113.30", "/dex/token");
+		expect(token.statusCode).toBe(429);
+		expect(token.json()).toMatchObject({ code: "RATE_LIMITED" });
+		expect((await protocolAsk("203.0.113.30", "/dex/callback?code=x")).statusCode).toBe(
+			429,
+		);
+		expect((await protocolAsk("203.0.113.31", "/dex/token")).statusCode).toBe(204);
+		// The anonymous limit writes no audit row (SPEC.md 24.13).
+		expect(await throttledRows()).toEqual([]);
+	});
+
 	test("/edge/signin-throttle answers only a loopback peer", async () => {
 		const res = await world.app.inject({
 			url: "/edge/signin-throttle",
@@ -331,5 +368,91 @@ dbDescribe("the API's sign-in throttle", () => {
 			headers: { "x-forwarded-uri": "/dex/auth/local/login" },
 		});
 		expect(res.statusCode).toBe(403);
+	});
+});
+
+/**
+ * Clients behind one address can slow each other's password sign-ins, but
+ * never an existing session or an LMS launch (SPEC.md sections 5.3, 24.13).
+ */
+dbDescribe("a shared address with its password budget spent", () => {
+	let testDb: TestDb;
+	let lms: FakeLms;
+	let app: FastifyInstance;
+
+	beforeAll(async () => {
+		lms = await startFakeLms();
+		testDb = await createTestDb();
+	});
+
+	afterAll(async () => {
+		await lms.close();
+		await testDb.close();
+	});
+
+	beforeEach(async () => {
+		await testDb.truncate();
+		// No Dex answers here: a refused post never reaches it.
+		const config = testConfig("http://127.0.0.1:1/unused", {
+			DEX_HTTP_URL: "http://127.0.0.1:1",
+		});
+		app = buildServer({
+			db: testDb.db,
+			config,
+			logger: silentLogger(),
+			oidc: createOidcClient(toAuthOptions(config)),
+			lti: { platforms: [lms.platform], toolKeyPem: null },
+		});
+		await app.ready();
+		return () => app.close();
+	});
+
+	// Every request here comes from the injected peer, 127.0.0.1, with no
+	// forwarded address, so all of them share that one address.
+	const SHARED = "127.0.0.1";
+
+	function passwordPost() {
+		return app.inject({
+			method: "POST",
+			url: "/dex/auth/local/login?back=&state=s1",
+			headers: {
+				origin: PUBLIC_URL,
+				"content-type": "application/x-www-form-urlencoded",
+			},
+			payload: new URLSearchParams({
+				login: "someone@example.edu",
+				password: "wrong",
+			}).toString(),
+		});
+	}
+
+	test("an existing session and an LMS launch from that address still work", async () => {
+		const first = await ltiLaunch(app, lms, (nonce) =>
+			resourceLinkClaims({ sub: "sam-1" }, nonce),
+		);
+		expect(first.statusCode).toBe(303);
+		const session = sessionCookieOf(first);
+		expect(session).toBeDefined();
+
+		const spender = createSigninThrottle({
+			db: testDb.db,
+			logger: silentLogger(),
+			startLimitPerMinute: 150,
+			passwordLimitPer10Minutes: 30,
+		});
+		for (let i = 0; i < 30; i += 1) await spender.passwordAttempt(SHARED);
+		expect((await passwordPost()).statusCode).toBe(429);
+
+		const me = await app.inject({
+			url: "/auth/me",
+			cookies: { portikus_session: session ?? "" },
+		});
+		expect(me.statusCode).toBe(200);
+
+		const launch = await ltiLaunch(app, lms, (nonce) =>
+			resourceLinkClaims({ sub: "sam-2" }, nonce),
+		);
+		expect(launch.statusCode).toBe(303);
+		expect(sessionCookieOf(launch)).toBeDefined();
 	});
 });

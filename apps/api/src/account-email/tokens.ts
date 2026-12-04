@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { Database } from "@portikus/db";
-import type { Kysely } from "kysely";
+import { type Kysely, sql } from "kysely";
 
 /**
  * Single-use links for emailed password reset and invitations (SPEC.md
@@ -15,6 +15,14 @@ export const TOKEN_LIFETIME_MS: Record<AccountEmailPurpose, number> = {
 	reset: 30 * 60_000,
 	invite: 7 * 24 * 60 * 60_000,
 };
+
+/**
+ * How long a link made for a send still under way stays valid until
+ * markAccountEmailTokenSent records the send and gives it the full lifetime.
+ * A send that never finishes, because the process stopped mid-send, then
+ * holds back new reset requests for this long at most, not a whole lifetime.
+ */
+export const SEND_WINDOW_MS = 5 * 60_000;
 
 /** 32 bytes in base64url without padding is always 43 characters. */
 const TOKEN_SHAPE = /^[A-Za-z0-9_-]{43}$/;
@@ -36,6 +44,11 @@ export interface IssuedAccountEmailToken {
  * reached the mailbox, then calls supersedeAccountEmailTokens; when the send
  * fails the caller calls revokeAccountEmailToken, so a link nobody received
  * is not left valid.
+ *
+ * With `unsent`, the link is stored as not yet sent (no sent_at) and
+ * expires in SEND_WINDOW_MS, until the caller records the send with
+ * markAccountEmailTokenSent. Without it the link counts as sent from the
+ * start. `expiresAt` is always the full lifetime.
  */
 export async function issueAccountEmailToken(
 	db: Kysely<Database>,
@@ -44,6 +57,8 @@ export async function issueAccountEmailToken(
 		purpose: AccountEmailPurpose;
 		/** The administrator who sent it; null when the account holder asked. */
 		createdBy: string | null;
+		/** Not yet sent; see above. */
+		unsent?: boolean;
 		now?: Date;
 	},
 ): Promise<IssuedAccountEmailToken> {
@@ -58,11 +73,27 @@ export async function issueAccountEmailToken(
 			token_hash: hashAccountEmailToken(token),
 			created_by: input.createdBy,
 			created_at: now,
-			expires_at: expiresAt,
+			sent_at: input.unsent ? null : now,
+			expires_at: input.unsent ? new Date(now.getTime() + SEND_WINDOW_MS) : expiresAt,
 		})
 		.returning("id")
 		.executeTakeFirstOrThrow();
 	return { id: row.id, token, expiresAt };
+}
+
+/** Record that an unsent link's mail went out, giving it its full lifetime. */
+export async function markAccountEmailTokenSent(
+	db: Kysely<Database>,
+	issued: IssuedAccountEmailToken,
+	now: Date = new Date(),
+): Promise<void> {
+	await db
+		.updateTable("account_email_tokens")
+		.set({ sent_at: now, expires_at: issued.expiresAt })
+		.where("id", "=", issued.id)
+		.where("used_at", "is", null)
+		.where("revoked_at", "is", null)
+		.execute();
 }
 
 /** Revoke one link, still live, that was issued for a send that failed. */
@@ -81,24 +112,22 @@ export async function revokeAccountEmailToken(
 }
 
 /**
- * Revoke the older live links a newly sent one replaces: a reset link
- * replaces older reset and invitation links, an invitation older invitations.
- * Only links created before the kept one go, and of links created in the
- * same instant only the one with the lower id, so two overlapping sends
- * cannot revoke each other's links and leave none working, and exactly one
- * of any tied links stays.
+ * Revoke the older live links a newly sent one replaces: links of the same
+ * purpose only, so a reset request never cancels a pending invitation
+ * (SPEC.md section 5.3). Only links created before the kept one go, and of
+ * links created in the same instant only the one with the lower id, so two
+ * overlapping sends cannot revoke each other's links and leave none
+ * working, and exactly one of any tied links stays.
  */
 export async function supersedeAccountEmailTokens(
 	db: Kysely<Database>,
 	input: { userId: string; purpose: AccountEmailPurpose; keepId: string; now?: Date },
 ): Promise<void> {
-	const purposes: AccountEmailPurpose[] =
-		input.purpose === "reset" ? ["reset", "invite"] : ["invite"];
 	await db
 		.updateTable("account_email_tokens")
 		.set({ revoked_at: input.now ?? new Date() })
 		.where("user_id", "=", input.userId)
-		.where("purpose", "in", purposes)
+		.where("purpose", "=", input.purpose)
 		.where("id", "<>", input.keepId)
 		.where((eb) => {
 			const keptRow = () =>
@@ -142,6 +171,48 @@ export async function consumeAccountEmailToken(
 		.returning(["id", "user_id"])
 		.executeTakeFirst();
 	return row ? { id: row.id, userId: row.user_id } : null;
+}
+
+/**
+ * The account's link of this purpose that is neither used, revoked nor
+ * expired, or null: a sent one if there is one, else one still being sent.
+ * One statement, so a send finishing meanwhile cannot show as neither: a
+ * caller that asked "sent?" and then "sending?" in two queries could see an
+ * unsent link first and the same link sent second, and conclude there is none.
+ */
+export async function unendedAccountEmailToken(
+	db: Kysely<Database>,
+	userId: string,
+	purpose: AccountEmailPurpose,
+	now: Date = new Date(),
+): Promise<{ id: string; sent: boolean } | null> {
+	const row = await db
+		.selectFrom("account_email_tokens")
+		.select(["id", sql<boolean>`sent_at is not null`.as("sent")])
+		.where("user_id", "=", userId)
+		.where("purpose", "=", purpose)
+		.where("used_at", "is", null)
+		.where("revoked_at", "is", null)
+		.where("expires_at", ">", now)
+		.orderBy(sql`sent_at is not null`, "desc")
+		.orderBy("expires_at", "desc")
+		.executeTakeFirst();
+	return row ? { id: row.id, sent: row.sent } : null;
+}
+
+/**
+ * Make a used link usable again, for a completion that could not finish,
+ * so the holder can retry it. Must run in the transaction that used it.
+ */
+export async function releaseAccountEmailToken(
+	trx: Kysely<Database>,
+	id: string,
+): Promise<void> {
+	await trx
+		.updateTable("account_email_tokens")
+		.set({ used_at: null })
+		.where("id", "=", id)
+		.execute();
 }
 
 /** Revoke every live link of an account: on a password change, removal, disable or email change. */

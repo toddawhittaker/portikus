@@ -115,6 +115,11 @@ describe("instructor feature tables", () => {
 					"0065_model_output_price",
 					"0066_alert_triage",
 					"0067_weekly_digest",
+					"0068_session_lifecycle",
+					"0069_destructive_key_expiry",
+					"0070_upstream_issuer",
+					"0071_audit_request_id",
+					"0072_account_email_sent_at",
 				]);
 				expect((await tables.execute(trx)).rows[0]?.n).toBe(6);
 				expect((await contextColumns.execute(trx)).rows[0]?.n).toBe(4);

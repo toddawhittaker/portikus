@@ -1,6 +1,6 @@
 import { type ApiKeyHooks, touchApiKey } from "@portikus/auth";
 import type { ApiError } from "@portikus/contracts";
-import { auditArrival, type Database, recordAudit } from "@portikus/db";
+import { auditArrival, auditRequestId, type Database, recordAudit } from "@portikus/db";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Kysely } from "kysely";
 import { operationByKey } from "../catalog/index.js";
@@ -85,23 +85,26 @@ export function registerApiKeyGate(
 		if (reply.statusCode === 429) return;
 		if (request.ranOperation) return;
 		try {
-			await auditArrival.run({ via: "api_key", apiKeyId: key.id }, () =>
-				recordAudit(db, {
-					actor: `user:${user.id}`,
-					target: user.id,
-					action: "api_key.used",
-					result:
-						reply.statusCode < 400
-							? "ok"
-							: reply.statusCode < 500
-								? "denied"
-								: "failed",
-					metadata: {
-						operation: operationNameOf(request),
-						status: reply.statusCode,
-						...requestMetadata(request),
-					},
-				}),
+			// The response may finish outside the request's context, so both are set again.
+			await auditRequestId.run(request.id, () =>
+				auditArrival.run({ via: "api_key", apiKeyId: key.id }, () =>
+					recordAudit(db, {
+						actor: `user:${user.id}`,
+						target: user.id,
+						action: "api_key.used",
+						result:
+							reply.statusCode < 400
+								? "ok"
+								: reply.statusCode < 500
+									? "denied"
+									: "failed",
+						metadata: {
+							operation: operationNameOf(request),
+							status: reply.statusCode,
+							...requestMetadata(request),
+						},
+					}),
+				),
 			);
 		} catch (error) {
 			request.log.error({ err: error }, "could not audit an API key request");

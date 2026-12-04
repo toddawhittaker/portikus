@@ -12,6 +12,7 @@ import {
 import { dexLocalSubject } from "./dex-subject.js";
 import { createOidcClient } from "./oidc.js";
 import { submitDexPasswordForm } from "./testing/dex-signin.js";
+import { CookieJar } from "./testing/helpers.js";
 import { base32Decode, totpCode, totpStep } from "./totp.js";
 import type { AuthOptions } from "./types.js";
 
@@ -179,8 +180,16 @@ describe.skipIf(!ISSUER || !GRPC.DEX_GRPC_ADDR || !API || !API_DATABASE_URL)(
 				.join("; ");
 		}
 
-		/** The API's sign-in, as a browser does it: the session cookie, or null. */
-		async function apiSignIn(login: string, password: string): Promise<string | null> {
+		/**
+		 * The API's sign-in, as a browser does it: a jar holding the session
+		 * cookie, or null. Every request below keeps the cookies its answer
+		 * sets, because passing a gate gives the session a new ID (SPEC.md
+		 * section 5.3).
+		 */
+		async function apiSignIn(
+			login: string,
+			password: string,
+		): Promise<CookieJar | null> {
 			const start = await fetch(`${API}/auth/login`, { redirect: "manual" });
 			const location = start.headers.get("location");
 			if (start.status !== 302 || !location) throw new Error("no redirect to Dex");
@@ -198,26 +207,40 @@ describe.skipIf(!ISSUER || !GRPC.DEX_GRPC_ADDR || !API || !API_DATABASE_URL)(
 			if (done.status !== 302 || done.headers.get("location") !== "/") {
 				throw new Error(`the callback answered ${done.status}`);
 			}
-			return cookiesOf(done);
+			const jar = new CookieJar();
+			jar.capture(done);
+			return jar;
 		}
 
-		async function me(cookie: string | null) {
-			const res = await fetch(`${API}/auth/me`, { headers: { cookie: cookie ?? "" } });
+		async function get(jar: CookieJar | null, path: string): Promise<Response> {
+			if (!jar) throw new Error("not signed in");
+			const res = await fetch(`${API}${path}`, {
+				headers: { cookie: jar.cookieHeader() },
+			});
+			jar.capture(res);
+			return res;
+		}
+
+		async function me(jar: CookieJar | null) {
+			const res = await get(jar, "/auth/me");
 			expect(res.status).toBe(200);
 			return (await res.json()) as Record<string, unknown>;
 		}
 
-		function post(cookie: string | null, path: string, body: unknown) {
-			return fetch(`${API}${path}`, {
+		async function post(jar: CookieJar | null, path: string, body: unknown) {
+			if (!jar) throw new Error("not signed in");
+			const res = await fetch(`${API}${path}`, {
 				method: "POST",
 				// The browser's own origin, which the API requires on a change.
 				headers: {
-					cookie: cookie ?? "",
+					cookie: jar.cookieHeader(),
 					"content-type": "application/json",
 					origin: API,
 				},
 				body: JSON.stringify(body),
 			});
+			jar.capture(res);
+			return res;
 		}
 
 		/** The built command, as `portikus reset-admin` runs it on the VM. */
@@ -252,9 +275,7 @@ describe.skipIf(!ISSUER || !GRPC.DEX_GRPC_ADDR || !API || !API_DATABASE_URL)(
 				localPassword: true,
 			});
 			// Everything but the change is closed while the flag is set.
-			const blocked = await fetch(`${API}/admin/users`, {
-				headers: { cookie: cookie ?? "" },
-			});
+			const blocked = await get(cookie, "/admin/users");
 			expect(blocked.status).toBe(403);
 			expect(await blocked.json()).toMatchObject({ code: "PASSWORD_CHANGE_REQUIRED" });
 
@@ -278,9 +299,7 @@ describe.skipIf(!ISSUER || !GRPC.DEX_GRPC_ADDR || !API || !API_DATABASE_URL)(
 			const again = await apiSignIn(adminEmail, second);
 			expect(again).not.toBeNull();
 			// With no factor yet, the next gate is setting one up (SPEC.md section 24.13).
-			const enrolGate = await fetch(`${API}/admin/users`, {
-				headers: { cookie: again ?? "" },
-			});
+			const enrolGate = await get(again, "/admin/users");
 			expect(enrolGate.status).toBe(403);
 			expect(await enrolGate.json()).toMatchObject({ code: "SECOND_FACTOR_REQUIRED" });
 			const started = await post(again, "/me/second-factor/totp/start", {});
@@ -302,14 +321,10 @@ describe.skipIf(!ISSUER || !GRPC.DEX_GRPC_ADDR || !API || !API_DATABASE_URL)(
 				mustChangePassword: false,
 				mustAcceptUse: true,
 			});
-			const gated = await fetch(`${API}/admin/users`, {
-				headers: { cookie: again ?? "" },
-			});
+			const gated = await get(again, "/admin/users");
 			expect(gated.status).toBe(403);
 			expect(await gated.json()).toMatchObject({ code: "ACCEPTABLE_USE_REQUIRED" });
-			const statement = await fetch(`${API}/me/acceptable-use`, {
-				headers: { cookie: again ?? "" },
-			});
+			const statement = await get(again, "/me/acceptable-use");
 			const { version } = (await statement.json()) as { version: number };
 			const accepted = await post(again, "/me/acceptable-use", { version });
 			expect(accepted.status, await accepted.text()).toBe(204);

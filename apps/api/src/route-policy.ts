@@ -9,6 +9,8 @@
  * including the automatic HEAD twin of every GET.
  */
 
+import type { StepUpNeed, StepUpPurpose } from "@portikus/contracts";
+
 export type AccessClass =
 	/** Anyone, signed in or not. */
 	| "public"
@@ -29,11 +31,38 @@ export type AccessClass =
 	/** An administrator's or instructor's API key only; a browser session gets 401. */
 	| "api-key";
 
-export interface RoutePolicy {
+export type RoutePolicy = {
 	access: AccessClass;
 	/** A browser socket; `ws-authz-matrix.test.ts` probes its upgrade. */
 	websocket?: boolean;
+} & (
+	| {
+			/**
+			 * A listed sensitive action (SPEC.md section 5.3): a second-factor
+			 * proof made in this session within 30 minutes, checked by the
+			 * preHandler `server.ts` adds after the route's own.
+			 */
+			stepUp?: "window";
+	  }
+	| {
+			/** A proof made for this purpose just before, used up by the action. */
+			stepUp: "every_time";
+			stepUpPurpose: StepUpPurpose;
+	  }
+);
+
+/** What a route's policy asks of the session's step-up proof, or null for nothing. */
+export function stepUpNeedOf(policy: RoutePolicy | undefined): StepUpNeed | null {
+	if (policy?.stepUp === "window") return { kind: "window" };
+	if (policy?.stepUp === "every_time") {
+		return { kind: "every_time", purpose: policy.stepUpPurpose };
+	}
+	return null;
 }
+
+const stepUpWindow = { stepUp: "window" } as const;
+const adminStepUp: RoutePolicy = { access: "admin", ...stepUpWindow };
+const selfStepUp: RoutePolicy = { access: "self", ...stepUpWindow };
 
 const owner: RoutePolicy = { access: "owner" };
 const ownerSocket: RoutePolicy = { access: "owner", websocket: true };
@@ -114,25 +143,35 @@ export const ROUTE_POLICY: Record<string, RoutePolicy> = {
 	// Two-step sign-in for Dex local passwords (SPEC.md section 24.13).
 	"GET /me/second-factor": { access: "self" },
 	"HEAD /me/second-factor": { access: "self" },
-	"POST /me/second-factor/totp/start": { access: "self" },
-	"POST /me/second-factor/totp": { access: "self" },
+	// Adding a factor or new recovery codes needs a recent proof from an
+	// existing factor; a first enrolment owes none (SPEC.md section 24.13).
+	"POST /me/second-factor/totp/start": selfStepUp,
+	"POST /me/second-factor/totp": selfStepUp,
 	"POST /me/second-factor/verify": { access: "self" },
-	"POST /me/second-factor/webauthn/start": { access: "self" },
-	"POST /me/second-factor/webauthn": { access: "self" },
+	"POST /me/second-factor/webauthn/start": selfStepUp,
+	"POST /me/second-factor/webauthn": selfStepUp,
 	"POST /me/second-factor/webauthn/verify/start": { access: "self" },
 	"POST /me/second-factor/webauthn/verify": { access: "self" },
-	"POST /me/second-factor/recovery-codes": { access: "self" },
+	"POST /me/second-factor/recovery-codes": selfStepUp,
+	// The step-up proof for sensitive actions (SPEC.md section 5.3).
+	"GET /me/step-up": { access: "self" },
+	"HEAD /me/step-up": { access: "self" },
+	"POST /me/step-up": { access: "self" },
+	"POST /me/step-up/passkey/start": { access: "self" },
 	"PATCH /me/second-factor/:id": { access: "self" },
 	"DELETE /me/second-factor/:id": { access: "self" },
 
 	// API keys (SPEC.md section 24.13): the owner's own, in a signed-in browser.
 	"GET /me/api-keys": { access: "staff" },
 	"HEAD /me/api-keys": { access: "staff" },
+	// Create and rotate check the step-up in the handler, which also takes a code in the body.
 	"POST /me/api-keys": { access: "staff" },
 	"POST /me/api-keys/passkey/start": { access: "staff" },
-	"POST /me/api-keys/:id/renew": { access: "staff" },
+	"POST /me/api-keys/:id/renew": { access: "staff", ...stepUpWindow },
 	"POST /me/api-keys/:id/rotate": { access: "staff" },
 	"POST /me/api-keys/:id/revoke": { access: "staff" },
+	"GET /me/api-keys/:id/staff-changes": { access: "staff" },
+	"HEAD /me/api-keys/:id/staff-changes": { access: "staff" },
 	// The MCP server signs in by key alone (SPEC.md section 24.8).
 	"GET /mcp": { access: "api-key" },
 	"POST /mcp": { access: "api-key" },
@@ -141,6 +180,8 @@ export const ROUTE_POLICY: Record<string, RoutePolicy> = {
 	"HEAD /openapi.json": { access: "staff" },
 	"GET /admin/api-keys": { access: "admin" },
 	"HEAD /admin/api-keys": { access: "admin" },
+	"GET /admin/api-keys/staff-changes": { access: "admin" },
+	"HEAD /admin/api-keys/staff-changes": { access: "admin" },
 	"POST /admin/api-keys/:id/expire": { access: "admin" },
 	"POST /admin/api-keys/:id/revoke": { access: "admin" },
 	"POST /admin/users/:id/api-keys/expire": { access: "admin" },
@@ -311,7 +352,12 @@ export const ROUTE_POLICY: Record<string, RoutePolicy> = {
 	// Root shells (ADR 0051); the socket has no HEAD twin.
 	"GET /admin/root-shell": { access: "admin" },
 	"HEAD /admin/root-shell": { access: "admin" },
-	"GET /admin/root-shell/ws": { access: "admin", websocket: true },
+	"GET /admin/root-shell/ws": {
+		access: "admin",
+		websocket: true,
+		stepUp: "every_time",
+		stepUpPurpose: "root_shell",
+	},
 	"HEAD /admin/workspaces": { access: "admin" },
 	"GET /admin/settings": { access: "admin" },
 	"HEAD /admin/settings": { access: "admin" },
@@ -320,29 +366,32 @@ export const ROUTE_POLICY: Record<string, RoutePolicy> = {
 	"HEAD /admin/users": { access: "admin" },
 	"PUT /admin/users/:id/settings": { access: "admin" },
 	"POST /admin/users/:id/disable": { access: "admin" },
+	// Re-enabling a staff account checks the step-up in the route.
 	"POST /admin/users/:id/enable": { access: "admin" },
-	"POST /admin/users/:id/promote": { access: "admin" },
+	"POST /admin/users/:id/promote": adminStepUp,
 	"POST /admin/users/:id/demote": { access: "admin" },
-	"POST /admin/users/:id/make-instructor": { access: "admin" },
+	"POST /admin/users/:id/make-instructor": adminStepUp,
 	"POST /admin/users/:id/remove-instructor": { access: "admin" },
 	"GET /admin/users/:id/links": { access: "admin" },
 	"HEAD /admin/users/:id/links": { access: "admin" },
-	"POST /admin/users/:id/links": { access: "admin" },
-	"DELETE /admin/users/:id/links/:courseUserId": { access: "admin" },
+	"POST /admin/users/:id/links": adminStepUp,
+	"DELETE /admin/users/:id/links/:courseUserId": adminStepUp,
+	// Creating a staff account checks the step-up in the route.
 	"POST /admin/dex-users": { access: "admin" },
-	"POST /admin/dex-users/:id/reset-password": { access: "admin" },
-	"POST /admin/dex-users/:id/reset-second-factor": { access: "admin" },
+	"POST /admin/dex-users/:id/reset-password": adminStepUp,
+	"POST /admin/dex-users/:id/reset-second-factor": adminStepUp,
 	"POST /admin/dex-users/:id/remove": { access: "admin" },
-	"POST /admin/dex-users/:id/send-reset-link": { access: "admin" },
-	"PATCH /admin/dex-users/:id": { access: "admin" },
+	"POST /admin/dex-users/:id/send-reset-link": adminStepUp,
+	"PATCH /admin/dex-users/:id": adminStepUp,
 	"GET /admin/signin": { access: "admin" },
 	"HEAD /admin/signin": { access: "admin" },
-	"POST /admin/signin": { access: "admin" },
-	"POST /admin/signin/keep": { access: "admin" },
-	"POST /admin/signin/rollback": { access: "admin" },
+	"POST /admin/signin": adminStepUp,
+	"POST /admin/signin/keep": adminStepUp,
+	"POST /admin/signin/rollback": adminStepUp,
 	"POST /admin/signin/test": { access: "admin" },
 	"GET /admin/invitations": { access: "admin" },
 	"HEAD /admin/invitations": { access: "admin" },
+	// A staff invitation checks the step-up in the route; so does an import with staff rows.
 	"POST /admin/invitations": { access: "admin" },
 	"POST /admin/invitations/:id/revoke": { access: "admin" },
 	"POST /admin/invitations/:id/send": { access: "admin" },
@@ -416,7 +465,7 @@ export const ROUTE_POLICY: Record<string, RoutePolicy> = {
 	"PUT /admin/courses/:courseId/profile": { access: "admin" },
 	"GET /admin/lms": { access: "admin" },
 	"HEAD /admin/lms": { access: "admin" },
-	"PUT /admin/lms": { access: "admin" },
+	"PUT /admin/lms": adminStepUp,
 	"GET /admin/audit": { access: "admin" },
 	"HEAD /admin/audit": { access: "admin" },
 	"GET /admin/logs": { access: "admin" },
@@ -427,7 +476,7 @@ export const ROUTE_POLICY: Record<string, RoutePolicy> = {
 	"POST /admin/alerts/test-site-alert": { access: "admin" },
 	"GET /admin/notifications": { access: "admin" },
 	"HEAD /admin/notifications": { access: "admin" },
-	"PUT /admin/notifications": { access: "admin" },
+	"PUT /admin/notifications": adminStepUp,
 	"GET /admin/health": { access: "admin" },
 	"HEAD /admin/health": { access: "admin" },
 	"GET /admin/health/series": { access: "admin" },
@@ -445,8 +494,13 @@ export const ROUTE_POLICY: Record<string, RoutePolicy> = {
 	// The server-held backup key on an apt-installed host (ADR 0044).
 	"GET /admin/backups/key": { access: "admin" },
 	"HEAD /admin/backups/key": { access: "admin" },
+	// Replacing the key checks the step-up in the route.
 	"POST /admin/backups/key": { access: "admin" },
-	"POST /admin/backups/key/download": { access: "admin" },
+	"POST /admin/backups/key/download": {
+		access: "admin",
+		stepUp: "every_time",
+		stepUpPurpose: "backup_key_export",
+	},
 	// The Workspace image section (docs/SPEC.md section 22.4, ADR 0030).
 	"GET /admin/image": { access: "admin" },
 	"HEAD /admin/image": { access: "admin" },

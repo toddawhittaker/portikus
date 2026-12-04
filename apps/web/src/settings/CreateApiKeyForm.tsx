@@ -1,4 +1,11 @@
-import type { ApiKeyPeriod, ApiKeyScope, CreatedApiKey } from "@portikus/contracts";
+import {
+	type ApiKeyPeriod,
+	type ApiKeyScope,
+	type CreatedApiKey,
+	DESTRUCTIVE_KEY_MAX_DAYS,
+	keyPeriodsForScope,
+	periodAllowsScope,
+} from "@portikus/contracts";
 import { Button, HINT_CLASS, LABEL_CLASS, TextField } from "@portikus/ui";
 import { useState } from "react";
 import { flushSync } from "react-dom";
@@ -25,8 +32,9 @@ function periodValue(period: ApiKeyPeriod): string {
 }
 
 /**
- * The create form (SPEC.md section 24.13). It offers the periods the API
- * says this account may choose. A Dex local-password account proves a code
+ * The create form (SPEC.md sections 24.13 and 20.4). It offers the periods
+ * the API says this account may choose, and for a destructive key only those
+ * of 30 days or less. A Dex local-password account proves a code
  * or a passkey here; other accounts owe no check.
  */
 export function CreateApiKeyForm({
@@ -43,11 +51,21 @@ export function CreateApiKeyForm({
 	const create = useCreateApiKey();
 	const createWithPasskey = useCreateApiKeyWithPasskey();
 	const [name, setName] = useState("");
-	const [scope, setScope] = useState<ApiKeyScope>("read");
+	const [scope, setScopeChoice] = useState<ApiKeyScope>("read");
 	const [period, setPeriod] = useState<ApiKeyPeriod>(() => defaultPeriod(periods));
 	const [code, setCode] = useState("");
 	const [nameError, setNameError] = useState<string | undefined>();
 	const [codeError, setCodeError] = useState<string | undefined>();
+
+	const offered = keyPeriodsForScope(periods, scope);
+
+	/** A scope that cannot have the chosen period, such as "never" on a destructive key, moves it to 30 days. */
+	function setScope(next: ApiKeyScope) {
+		setScopeChoice(next);
+		if (!periodAllowsScope(period, next)) {
+			setPeriod(defaultPeriod(keyPeriodsForScope(periods, next)));
+		}
+	}
 
 	/** The form's fields, or null after moving focus to the field that needs fixing. */
 	function fields(): NewApiKey | null {
@@ -125,7 +143,7 @@ export function CreateApiKeyForm({
 					</label>
 				))}
 			</fieldset>
-			{periods.length > 1 ? (
+			{offered.length > 1 ? (
 				<fieldset
 					className="pk-key-options"
 					data-inline=""
@@ -133,7 +151,7 @@ export function CreateApiKeyForm({
 				>
 					<legend className={`${LABEL_CLASS} mb-1.5 p-0`}>Expires after</legend>
 					<div className="pk-key-choices">
-						{periods.map((value) => (
+						{offered.map((value) => (
 							<label key={periodValue(value)} className="pk-key-option">
 								<input
 									type="radio"
@@ -149,6 +167,9 @@ export function CreateApiKeyForm({
 						))}
 					</div>
 					<p id="api-key-period-hint" className={`${HINT_CLASS} m-0`}>
+						{scope === "destructive"
+							? `A destructive key lasts ${DESTRUCTIVE_KEY_MAX_DAYS} days at most, so a leaked one stops soon. `
+							: ""}
 						You can renew a key before or after it expires, and it keeps its secret.
 					</p>
 				</fieldset>

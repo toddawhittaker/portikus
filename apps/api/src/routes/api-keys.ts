@@ -13,10 +13,13 @@ import {
 	type AdminApiKeyList,
 	type ApiError,
 	type ApiKey,
+	ApiKeyActionRequest,
 	type ApiKeyActionResult,
 	type ApiKeyList,
 	CreateApiKeyRequest,
 	type CreatedApiKey,
+	type KeyStaffChangeList,
+	KeyStaffChangeQuery,
 	type PasskeyOptions,
 	RotateApiKeyRequest,
 } from "@portikus/contracts";
@@ -24,6 +27,7 @@ import { recordAudit } from "@portikus/db";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { expireKeys, revokeKeys } from "../api-keys/actions.js";
+import { listKeyStaffChanges, undoKeyStaffChanges } from "../api-keys/staff-undo.js";
 import type { ServerDeps } from "../deps.js";
 import { parseFieldsOr400, parseOr400, sendError, UuidParam } from "../http.js";
 import type { SecondFactorThrottle } from "../second-factor-throttle.js";
@@ -70,6 +74,8 @@ export function registerApiKeyRoutes(
 	const stepUp = createStepUp(deps, throttle, {
 		flow: "api_key",
 		enrolMessage: "Set up two-step sign-in before you make an API key.",
+		// Create and rotate take a code or passkey, or a proof made in the last 30 minutes (SPEC.md section 5.3).
+		acceptsWindow: true,
 	});
 	const staffOnly = { preHandler: staffSession };
 	const adminOnly = { preHandler: requireRole("administrator") };
@@ -224,7 +230,13 @@ export function registerApiKeyRoutes(
 		return (await query.executeTakeFirst()) !== undefined;
 	}
 
-	/** Run an expire or revoke on `target`; a one-key target that names no key is a 404. */
+	/**
+	 * Run an expire or revoke on `target`, then undo the staff changes the body
+	 * names (SPEC.md section 20.4). The key stops first, so a refused undo
+	 * never keeps it working. Undoing a staff change is an administrator's
+	 * act, so an owner who is not one may only stop the key. A one-key target
+	 * that names no key is a 404.
+	 */
 	async function act(
 		request: FastifyRequest,
 		reply: FastifyReply,
@@ -232,9 +244,20 @@ export function registerApiKeyRoutes(
 		target: KeyTarget,
 	) {
 		const actor = requireUser(request);
+		const input = parseOr400(ApiKeyActionRequest, request.body ?? {}, reply);
+		if (!input) return reply;
+		if (input.undo.length > 0 && actor.role !== "administrator") {
+			return sendError(
+				reply,
+				403,
+				"FORBIDDEN",
+				"Only an administrator can undo a staff change.",
+			);
+		}
+		const metadata = requestMetadata(request);
 		const changed = await db
 			.transaction()
-			.execute((trx) => run(trx, target, actor.id, requestMetadata(request)));
+			.execute((trx) => run(trx, target, actor.id, metadata));
 		if (
 			changed.length === 0 &&
 			"keyId" in target &&
@@ -242,9 +265,45 @@ export function registerApiKeyRoutes(
 		) {
 			return sendError(reply, 404, "NOT_FOUND", "Key not found");
 		}
-		const body: ApiKeyActionResult = { affected: changed.length };
+		const outcome = await undoKeyStaffChanges(
+			db,
+			target,
+			input.undo,
+			actor.id,
+			metadata,
+		);
+		const body: ApiKeyActionResult = { affected: changed.length, ...outcome };
 		return body;
 	}
+
+	/** What an expire or revoke of `target` would offer to undo. */
+	async function staffChanges(target: KeyTarget): Promise<KeyStaffChangeList> {
+		return { changes: await listKeyStaffChanges(db, target) };
+	}
+
+	app.get("/me/api-keys/:id/staff-changes", staffOnly, async (request, reply) => {
+		const user = requireUser(request);
+		const params = parseOr400(UuidParam, request.params, reply);
+		if (!params) return reply;
+		if (!(await keyExists(params.id, user.id))) {
+			return sendError(reply, 404, "NOT_FOUND", "Key not found");
+		}
+		return staffChanges({ keyId: params.id, ownerId: user.id });
+	});
+
+	app.get("/admin/api-keys/staff-changes", adminOnly, async (request, reply) => {
+		const query = parseOr400(KeyStaffChangeQuery, request.query ?? {}, reply);
+		if (!query) return reply;
+		if (query.keyId !== undefined) {
+			if (!(await keyExists(query.keyId))) {
+				return sendError(reply, 404, "NOT_FOUND", "Key not found");
+			}
+			return staffChanges({ keyId: query.keyId });
+		}
+		return staffChanges(
+			query.userId === undefined ? { all: true } : { userId: query.userId },
+		);
+	});
 
 	app.post("/me/api-keys/:id/revoke", staffOnly, async (request, reply) => {
 		const user = requireUser(request);

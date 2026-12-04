@@ -3,7 +3,9 @@ import { AuditEvent } from "./admin.js";
 import {
 	API_KEY_PERIOD_DEFAULT,
 	ApiKey,
+	ApiKeyActionRequest,
 	CreateApiKeyRequest,
+	keyPeriodsForScope,
 	RotateApiKeyRequest,
 } from "./api-keys.js";
 
@@ -36,10 +38,60 @@ describe("CreateApiKeyRequest", () => {
 		expect(CreateApiKeyRequest.safeParse(body).success).toBe(false);
 	});
 
+	test.each([null, 90])(
+		"a destructive key cannot have period %s: it expires within 30 days",
+		(periodDays) => {
+			const parsed = CreateApiKeyRequest.safeParse({
+				name: "k",
+				scope: "destructive",
+				periodDays,
+			});
+			expect(parsed.success).toBe(false);
+			expect(parsed.error?.issues[0]?.path).toEqual(["periodDays"]);
+		},
+	);
+
+	test.each([7, 30])("a destructive key may have period %s", (periodDays) => {
+		expect(
+			CreateApiKeyRequest.parse({ name: "k", scope: "destructive", periodDays })
+				.periodDays,
+		).toBe(periodDays);
+	});
+
+	test.each(["read", "write"] as const)("a %s key keeps every period", (scope) => {
+		for (const periodDays of [7, 30, 90, null]) {
+			expect(
+				CreateApiKeyRequest.safeParse({ name: "k", scope, periodDays }).success,
+			).toBe(true);
+		}
+	});
+
 	test("a code alone is accepted", () => {
 		expect(CreateApiKeyRequest.parse({ name: "k", code: "123456" }).code).toBe(
 			"123456",
 		);
+	});
+});
+
+describe("keyPeriodsForScope", () => {
+	test("drops never and 90 days for a destructive key only", () => {
+		const all = [7, 30, 90, null] as const;
+		expect(keyPeriodsForScope(all, "destructive")).toEqual([7, 30]);
+		expect(keyPeriodsForScope(all, "write")).toEqual(all);
+		expect(keyPeriodsForScope([30], "destructive")).toEqual([30]);
+	});
+});
+
+describe("ApiKeyActionRequest", () => {
+	test("no body undoes nothing", () => {
+		expect(ApiKeyActionRequest.parse({})).toEqual({ undo: [] });
+	});
+
+	test("takes the ids of the changes to undo, and nothing else", () => {
+		expect(ApiKeyActionRequest.parse({ undo: [3, 9] })).toEqual({ undo: [3, 9] });
+		expect(ApiKeyActionRequest.safeParse({ undo: ["x"] }).success).toBe(false);
+		expect(ApiKeyActionRequest.safeParse({ undo: [0] }).success).toBe(false);
+		expect(ApiKeyActionRequest.safeParse({ all: true }).success).toBe(false);
 	});
 });
 

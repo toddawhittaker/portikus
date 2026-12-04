@@ -5,6 +5,7 @@ import {
 	SITE_JOB_STALE_MS,
 } from "@portikus/contracts";
 import type { FastifyInstance } from "fastify";
+import { alertKeyStaffChange } from "../api-keys/staff-changes.js";
 import type { ServerDeps } from "../deps.js";
 import { parseFieldsOr400, sendError } from "../http.js";
 import { currentJob } from "../job-files.js";
@@ -72,10 +73,19 @@ export function registerAdminLmsRoutes(
 				`${keyset.name}: this issuer is already registered with another key set URL. One issuer has one key set.`,
 			);
 		}
-		const job = await submitSiteJob(reply, db, jobsDir, `user:${admin.id}`, {
-			kind: "lti-platforms",
-			platforms: body.platforms,
-		});
+		const names = body.platforms.map((p) => p.name).join(", ");
+		const job = await submitSiteJob(
+			reply,
+			db,
+			jobsDir,
+			`user:${admin.id}`,
+			{ kind: "lti-platforms", platforms: body.platforms },
+			() =>
+				alertKeyStaffChange(db, request, {
+					action: "changed the LMS platforms the site trusts to",
+					target: names === "" ? "none" : names,
+				}),
+		);
 		if (!job) return reply;
 		return reply.status(202).send(job);
 	});

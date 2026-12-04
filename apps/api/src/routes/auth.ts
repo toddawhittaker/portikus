@@ -30,9 +30,12 @@ import { toAuthOptions } from "../auth-options.js";
 import type { ServerDeps } from "../deps.js";
 import { revokeSessionPreviewSessions } from "../preview/store.js";
 import { completeSignIn, requestMetadata } from "../sessions/start-session.js";
-import { finishSigninTest, signinTestOf } from "../site/signin.js";
+import { finishSigninTest, signinTestOf, upstreamIssuerOf } from "../site/signin.js";
+import { readSiteView } from "../site/view.js";
 
 const DENIED_MESSAGE = "Your account is not authorized to use Portikus";
+const ISSUER_CHANGED_MESSAGE =
+	"Portikus's sign-in provider changed, and your account belongs to the earlier one. Ask your administrator to confirm it is still you, or for an invitation.";
 
 /** Log the library's error name and code, never its message, which can carry a code or token (STACK.md section 15). */
 function logOidcFailure(request: FastifyRequest, error: OidcError): void {
@@ -207,12 +210,21 @@ export function registerAuthRoutes(
 			loginMetadata: requestMetadata(request),
 			roleChangeMetadata: { source: "oidc" },
 			emailVerified: claims.email_verified === true,
+			upstreamIssuer: upstreamIssuerOf(
+				await readSiteView(config.SITE_VIEW_FILE),
+				identity,
+			),
 		});
 		// The web app's page tells them to ask for an invitation (SPEC.md §24.13).
 		if (!signedIn.ok && signedIn.reason === "not_invited") {
 			return reply.redirect(NOT_INVITED_PATH, 302);
 		}
+		if (!signedIn.ok && signedIn.reason === "issuer_changed") {
+			return fail(reply, 403, "FORBIDDEN", ISSUER_CHANGED_MESSAGE);
+		}
 		if (!signedIn.ok) return fail(reply, 403, "FORBIDDEN", DENIED_MESSAGE);
+		// Sign-in replaces any session this browser already had (SPEC.md section 5.3).
+		if (request.sessionToken) await endSession(request.sessionToken);
 		rememberConnector(reply, identity);
 		return reply.redirect("/", 302);
 	}
@@ -318,16 +330,18 @@ export function registerAuthRoutes(
 		return reply.redirect("/link", 302);
 	}
 
+	async function endSession(token: string): Promise<void> {
+		// A preview session lives with the main one, so ending it ends that
+		// too (BROWSER-HANDLING.md §9.2). The row would go with the cascade
+		// below anyway; revoking first makes the intent explicit and leaves
+		// no window where the preview still authorizes.
+		await revokeSessionPreviewSessions(db, token);
+		await deleteSession(db, token);
+	}
+
 	app.post("/auth/logout", async (request, reply) => {
 		const user = request.user;
-		if (request.sessionToken) {
-			// A preview session lives with the main one, so signing out ends it
-			// too (BROWSER-HANDLING.md §9.2). The row would go with the cascade
-			// below anyway; revoking first makes the intent explicit and leaves
-			// no window where the preview still authorizes.
-			await revokeSessionPreviewSessions(db, request.sessionToken);
-			await deleteSession(db, request.sessionToken);
-		}
+		if (request.sessionToken) await endSession(request.sessionToken);
 		if (user) {
 			await audit(request, "auth.logout", `user:${user.id}`, user.id, "ok");
 		}

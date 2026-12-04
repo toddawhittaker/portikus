@@ -1,5 +1,10 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
-import { auditArrival, recordAudit, recordAuditReturningId } from "./index.js";
+import {
+	auditArrival,
+	auditRequestId,
+	recordAudit,
+	recordAuditReturningId,
+} from "./index.js";
 import { createTestDb, dbDescribe, type TestDb } from "./testing.js";
 
 /** A request's arrival reaches its audit rows without any call site passing it (SPEC.md section 24.11). */
@@ -57,6 +62,25 @@ dbDescribe("audit arrival", () => {
 		expect(await rows()).toEqual([
 			{ action: "b", via: "api_key", api_key_id: KEY },
 			{ action: "c", via: null, api_key_id: null },
+		]);
+	});
+	test("the request ID reaches every row of the request, even under a replaced arrival", async () => {
+		await auditRequestId.run("req-7", async () => {
+			await recordAudit(t.db, { ...event, action: "b" });
+			await auditArrival.run({ via: "api_key", apiKeyId: KEY }, () =>
+				recordAudit(t.db, { ...event, action: "c" }),
+			);
+		});
+		await recordAudit(t.db, { ...event, action: "d" });
+		const ids = await t.db
+			.selectFrom("audit_events")
+			.select(["action", "request_id"])
+			.orderBy("id")
+			.execute();
+		expect(ids).toEqual([
+			{ action: "b", request_id: "req-7" },
+			{ action: "c", request_id: "req-7" },
+			{ action: "d", request_id: null },
 		]);
 	});
 });

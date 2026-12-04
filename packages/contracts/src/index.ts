@@ -64,6 +64,7 @@ export * from "./search.js";
 export * from "./settings.js";
 export * from "./shares.js";
 export * from "./site.js";
+export * from "./step-up.js";
 export * from "./terminal.js";
 export * from "./usage.js";
 export * from "./workspace.js";

@@ -119,7 +119,7 @@ export async function createSession(
 	// No sweeper process: every new session clears the expired rows.
 	await db.deleteFrom("sessions").where("expires_at", "<", new Date()).execute();
 
-	const token = randomBytes(32).toString("base64url");
+	const token = newSessionToken();
 	const expiresAt = new Date(Date.now() + ttlSeconds * 1000);
 
 	await db
@@ -130,11 +130,53 @@ export async function createSession(
 			expires_at: expiresAt.toISOString(),
 			method: origin.method,
 			course_user_id: origin.courseUserId,
+			last_seen_at: new Date().toISOString(),
 		})
 		.execute();
 
 	return { token, expiresAt };
 }
+
+function newSessionToken(): string {
+	return randomBytes(32).toString("base64url");
+}
+
+/**
+ * Give the session a new ID in place, so its rows follow it and the old
+ * token finds nothing (SPEC.md section 5.3). With `secondFactorPassed` the
+ * same statement records the proof, so a proof never lands on a session
+ * that lost its ID to another request. Returns the new token, or null
+ * when the old one names no session.
+ */
+export async function replaceSessionToken(
+	db: Kysely<Database>,
+	token: string,
+	options: { secondFactorPassed?: boolean } = {},
+): Promise<{ token: string; expiresAt: Date } | null> {
+	const next = newSessionToken();
+	const row = await db
+		.updateTable("sessions")
+		.set({
+			id: hashSessionToken(next),
+			...(options.secondFactorPassed
+				? { second_factor_at: new Date().toISOString() }
+				: {}),
+		})
+		.where("id", "=", hashSessionToken(token))
+		.returning("expires_at")
+		.executeTakeFirst();
+	return row ? { token: next, expiresAt: new Date(row.expires_at) } : null;
+}
+
+/**
+ * A session with no request for this long ends (SPEC.md section 5.3). An
+ * open tab's background traffic counts, so only closed or sleeping tabs
+ * reach it. Fixed: NIST SP 800-63B's inactivity figure, not a setting.
+ */
+export const SESSION_IDLE_SECONDS = 30 * 60;
+
+/** `last_seen_at` is written at most this often, so busy tabs cost few writes. */
+const SESSION_SEEN_WRITE_SECONDS = 60;
 
 /**
  * How long a session may rely on an administrator or instructor role that
@@ -165,8 +207,8 @@ export function roleFromProvider(row: {
 }
 
 /**
- * Resolve a session token to its user. Returns null when the session is
- * unknown or expired, when the account has been disabled, or when it is a
+ * Resolve a session token to its user, counting the lookup as activity.
+ * Returns null when the session is unknown, expired or idle too long, when the account has been disabled, or when it is a
  * course account retired by a link (ADR 0026), so that
  * revoking access takes effect on the next request (SPEC.md section 5.3).
  * A launch session also dies once its account is an administrator, however
@@ -207,6 +249,7 @@ export async function loadSessionById(
 			"users.oidc_subject",
 			"sessions.method",
 			"sessions.second_factor_at",
+			"sessions.last_seen_at",
 		])
 		.select((eb) =>
 			eb
@@ -254,11 +297,13 @@ export async function loadSessionById(
 		return null;
 	}
 
+	const now = Date.now();
+	const idleMs = now - new Date(row.last_seen_at).getTime();
 	const ended =
-		new Date(row.expires_at).getTime() <= Date.now() ||
+		new Date(row.expires_at).getTime() <= now ||
+		idleMs >= SESSION_IDLE_SECONDS * 1000 ||
 		(roleFromProvider(row) &&
-			Date.now() - new Date(row.created_at).getTime() >=
-				ELEVATED_SESSION_MAX_SECONDS * 1000);
+			now - new Date(row.created_at).getTime() >= ELEVATED_SESSION_MAX_SECONDS * 1000);
 	if (ended) {
 		await db.deleteFrom("sessions").where("id", "=", id).execute();
 		return null;
@@ -266,6 +311,14 @@ export async function loadSessionById(
 
 	if (row.disabled_at !== null) {
 		return null;
+	}
+
+	if (idleMs >= SESSION_SEEN_WRITE_SECONDS * 1000) {
+		await db
+			.updateTable("sessions")
+			.set({ last_seen_at: new Date(now).toISOString() })
+			.where("id", "=", id)
+			.execute();
 	}
 
 	const applies = secondFactorApplies(row);

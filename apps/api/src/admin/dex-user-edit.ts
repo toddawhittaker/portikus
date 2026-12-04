@@ -12,9 +12,8 @@ import type { Kysely } from "kysely";
 import type { AdminSender } from "../account-email/admin-send.js";
 import { emailChangedMessage } from "../account-email/messages.js";
 import { accountEmailEnabled } from "../account-email/send.js";
-import { revokeAccountEmailTokens } from "../account-email/tokens.js";
 import { revokeKeys } from "../api-keys/actions.js";
-import { endSessions } from "../sessions/end-sessions.js";
+import { credentialsChanged } from "../sessions/end-sessions.js";
 import { viaDex } from "./dex-accounts.js";
 import { notifyCredentialReset } from "./reset-notice.js";
 
@@ -186,17 +185,41 @@ export async function editDexUser(
 
 	let password: string | null = null;
 	if (emailChanged) {
-		// Access ends before Dex is touched, so a Dex failure leaves no session or link alive.
-		await db.transaction().execute(async (trx) => {
-			await endSessions(trx, id);
-			await revokeAccountEmailTokens(trx, id);
+		const moved = await db.transaction().execute(async (trx) => {
+			// The reset request takes this lock to read the address, so no
+			// link is issued for the old one while it moves (SPEC.md section 5.3).
+			await trx
+				.selectFrom("users")
+				.select("id")
+				.where("id", "=", id)
+				.forUpdate()
+				.execute();
+			// Moving the password makes a new one, a credential reset: no row, no
+			// change in Dex (SPEC.md section 24.11).
+			await recordAudit(trx, {
+				actor: `user:${input.actorId}`,
+				target: id,
+				action: "dex_user.password_reset",
+				result: "requested",
+				metadata: { reason: "email_changed", ...input.metadata },
+			});
+			await credentialsChanged(trx, id);
 			// The new address starts a new credential, so the old one's keys go too.
 			await revokeKeys(trx, { userId: id }, input.actorId, {
 				reason: "email_changed",
 				...input.metadata,
 			});
+			// Access ends whether or not Dex then fails, so a failure leaves no session or link alive.
+			try {
+				return {
+					password: await moveDexPassword(dex, { mine, userId, email, username }),
+				};
+			} catch (failure) {
+				return { failure };
+			}
 		});
-		password = await moveDexPassword(dex, { mine, userId, email, username });
+		if ("failure" in moved) throw moved.failure;
+		password = moved.password;
 		if (password === null) return "exists";
 	} else if (current && current.username !== username) {
 		await viaDex(dex.updateUsername(current.email, username));

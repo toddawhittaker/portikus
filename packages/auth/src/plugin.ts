@@ -4,6 +4,7 @@ import {
 	ASSISTANT_MARK,
 	type AuditArrival,
 	auditArrival,
+	auditRequestId,
 	type Database,
 } from "@portikus/db";
 import type { FastifyReply, FastifyRequest, preHandlerAsyncHookHandler } from "fastify";
@@ -279,6 +280,12 @@ export interface AuthPluginOptions {
 		token: string,
 	) => Promise<boolean>;
 	/**
+	 * True for a cookie the server replaced lately with a newer session ID.
+	 * It matches no session, but the browser already holds the new cookie,
+	 * so it is not counted as unknown and not deleted.
+	 */
+	replacedToken?: (token: string) => boolean;
+	/**
 	 * Called when a session cookie matches no session. Answering and
 	 * returning false ends the request.
 	 */
@@ -311,7 +318,8 @@ export const authPlugin = fp<AuthPluginOptions>(
 		app.decorateRequest("apiKey", null);
 		app.decorate("sessionCookieName", sessionCookie);
 
-		// Every audit row written while serving the request records how it arrived.
+		// Every audit row written while serving the request records how it arrived
+		// and the request's ID, the `reqId` on its log lines.
 		// Callback style, so the store covers the later hooks and the handler.
 		app.addHook("onRequest", (request, _reply, done) => {
 			// Checked first and removed, so no route or later hook ever sees the mark.
@@ -325,7 +333,7 @@ export const authPlugin = fp<AuthPluginOptions>(
 						: "api_key",
 				apiKeyId: null,
 			};
-			auditArrival.run(arrival, done);
+			auditRequestId.run(request.id, () => auditArrival.run(arrival, done));
 		});
 
 		/** Set the request's user from its cookie; false when the request was answered. */
@@ -347,10 +355,12 @@ export const authPlugin = fp<AuthPluginOptions>(
 				}
 				return true;
 			}
+			if (opts.replacedToken?.(token)) return true;
 			if (opts.unknownSession && !(await opts.unknownSession(request, reply, token))) {
 				return false;
 			}
-			reply.clearCookie(sessionCookie, { path: "/" });
+			// The cookie's own attributes, or an HTTPS browser ignores the deletion (SPEC.md section 5.3).
+			reply.clearCookie(sessionCookie, sessionCookieOptions(auth));
 			return true;
 		}
 

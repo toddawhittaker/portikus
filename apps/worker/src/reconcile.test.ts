@@ -158,6 +158,7 @@ async function getAudits(target: string) {
 		.selectFrom("audit_events")
 		.selectAll()
 		.where("target", "=", target)
+		.orderBy("id")
 		.execute();
 }
 

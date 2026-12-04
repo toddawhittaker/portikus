@@ -23,6 +23,10 @@ const SITE_TRIAL_MESSAGE = "A trial is open. Keep it or put it back first.";
  *
  * Dead queued requests are removed first: the root job takes requests
  * oldest first, so one left in place would run instead of this one.
+ *
+ * `beforeWrite` runs once the job is allowed and before anything is
+ * written, so a key staff-change alert that fails stops the job (SPEC.md
+ * section 20.4).
  */
 export async function submitSiteJob(
 	reply: FastifyReply,
@@ -30,6 +34,7 @@ export async function submitSiteJob(
 	dir: string,
 	actor: string,
 	body: SiteJobBody,
+	beforeWrite?: () => Promise<void>,
 ): Promise<SiteJobView | null> {
 	const refused = (message: string) => {
 		sendError(reply, 409, "SITE_JOB_BUSY", message);
@@ -44,7 +49,8 @@ export async function submitSiteJob(
 			return refused(block === "trial_open" ? SITE_TRIAL_MESSAGE : SITE_BUSY_MESSAGE);
 		}
 		await removeStaleRequests(dir, jobs, SITE_JOB_STALE_MS);
-		return await requestSiteJob(db, dir, actor, body);
+		await beforeWrite?.();
+		return await requestSiteJob(db, dir, actor, reply.log, body);
 	} finally {
 		writing = false;
 	}

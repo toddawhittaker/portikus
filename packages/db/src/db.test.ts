@@ -645,6 +645,11 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 					"0065_model_output_price",
 					"0066_alert_triage",
 					"0067_weekly_digest",
+					"0068_session_lifecycle",
+					"0069_destructive_key_expiry",
+					"0070_upstream_issuer",
+					"0071_audit_request_id",
+					"0072_account_email_sent_at",
 				]);
 				throw rollback;
 			}),
@@ -2032,10 +2037,20 @@ describe("resource guard migration", MIGRATION_TEST_TIMEOUT, () => {
 						"0065_model_output_price",
 						"0066_alert_triage",
 						"0067_weekly_digest",
+						"0068_session_lifecycle",
+						"0069_destructive_key_expiry",
+						"0070_upstream_issuer",
+						"0071_audit_request_id",
+						"0072_account_email_sent_at",
 					]);
 					// It takes 0019 when it arrives.
 					expect(await migrateToLatest(trx, migrations)).toEqual(["0019_local_admin"]);
-					// Undo 0019, 0067 down to 0020, and 0018 (applied 0018, 0020 to 0067, 0019).
+					// Undo 0019, 0072 down to 0020, and 0018 (applied 0018, 0020 to 0072, 0019).
+					expect((await migrator.migrateDown()).error).toBeUndefined();
+					expect((await migrator.migrateDown()).error).toBeUndefined();
+					expect((await migrator.migrateDown()).error).toBeUndefined();
+					expect((await migrator.migrateDown()).error).toBeUndefined();
+					expect((await migrator.migrateDown()).error).toBeUndefined();
 					expect((await migrator.migrateDown()).error).toBeUndefined();
 					expect((await migrator.migrateDown()).error).toBeUndefined();
 					expect((await migrator.migrateDown()).error).toBeUndefined();
@@ -2136,6 +2151,11 @@ describe("resource guard migration", MIGRATION_TEST_TIMEOUT, () => {
 						"0065_model_output_price",
 						"0066_alert_triage",
 						"0067_weekly_digest",
+						"0068_session_lifecycle",
+						"0069_destructive_key_expiry",
+						"0070_upstream_issuer",
+						"0071_audit_request_id",
+						"0072_account_email_sent_at",
 					]);
 					throw rollback;
 				}),

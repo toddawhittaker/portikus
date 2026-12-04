@@ -10,9 +10,11 @@ import {
 import { ChangePasswordRequest } from "@portikus/contracts";
 import { recordAudit } from "@portikus/db";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { revokeAccountEmailTokens } from "../account-email/tokens.js";
+import { toAuthOptions } from "../auth-options.js";
 import type { ServerDeps } from "../deps.js";
 import { sendError } from "../http.js";
+import { credentialsChanged } from "../sessions/end-sessions.js";
+import { rotateSession } from "../sessions/rotate.js";
 import { requestMetadata } from "../sessions/start-session.js";
 import { createAccountThrottle } from "../signin-throttle.js";
 
@@ -39,6 +41,7 @@ function newPasswordProblem(
  */
 export function registerMePasswordRoutes(app: FastifyInstance, deps: ServerDeps): void {
 	const { db } = deps;
+	const auth = toAuthOptions(deps.config);
 	const throttle = createAccountThrottle({ db, logger: deps.logger });
 
 	function notLocal(reply: FastifyReply) {
@@ -101,19 +104,7 @@ export function registerMePasswordRoutes(app: FastifyInstance, deps: ServerDeps)
 				.set({ must_change_password: false, updated_at: now })
 				.where("id", "=", userId)
 				.execute();
-			await trx
-				.deleteFrom("sessions")
-				.where("user_id", "=", userId)
-				.where("id", "<>", currentSession)
-				.execute();
-			await trx
-				.updateTable("preview_sessions")
-				.set({ revoked_at: now })
-				.where("user_id", "=", userId)
-				.where("session_id", "<>", currentSession)
-				.where("revoked_at", "is", null)
-				.execute();
-			await revokeAccountEmailTokens(trx, userId);
+			await credentialsChanged(trx, userId, currentSession);
 			await recordAudit(trx, {
 				actor: `user:${userId}`,
 				target: userId,
@@ -200,6 +191,8 @@ export function registerMePasswordRoutes(app: FastifyInstance, deps: ServerDeps)
 		} finally {
 			if (!wrong) await throttle.giveBack(decision.receipt);
 		}
+		// Passing the forced change is a gate, so the session gets a new ID (SPEC.md section 5.3).
+		if (user.mustChangePassword) await rotateSession(db, auth, request, reply);
 		return reply.status(204).send();
 	});
 }

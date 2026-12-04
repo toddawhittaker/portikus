@@ -1,7 +1,18 @@
 import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
 import { OFFSITE_KEY, resetKey, SERVER_KEY } from "./backup-key";
-import { expectNoViolations, loginAs, query, toast } from "./helpers";
+import {
+	addAuthenticatorApp,
+	createLocalPasswordAdmin,
+	expectNoViolations,
+	gotoAdmin,
+	lapseStepUp,
+	loginAs,
+	proveStepUp,
+	query,
+	stepUpDialog,
+	toast,
+} from "./helpers";
 
 /**
  * The backup key on a server that backs itself up (ADR 0044): the reminder
@@ -296,3 +307,77 @@ for (const colorScheme of ["light", "dark"] as const) {
 		await expect(page.getByTestId("backup-key-replace-dialog")).toHaveCount(0);
 	});
 }
+
+test("a local-password administrator proves the second factor for every export, and to replace the key", async ({
+	page,
+}) => {
+	// Several one-time codes, each of which may wait for the next 30-second step.
+	test.setTimeout(120_000);
+	const userId = await createLocalPasswordAdmin(page.context(), {
+		prefix: "backup-key-step-up",
+		displayName: "Backup Key Step Up",
+		mustChange: false,
+	});
+	await gotoAdmin(page);
+	const app = await addAuthenticatorApp(page);
+	await page.goto("/admin/backups");
+	await expect(page.getByTestId("backups-key-group")).toBeVisible();
+	const confirm = page.getByTestId("backup-key-download-dialog");
+	const before = (await keyAudits("backup.key_downloaded")).length;
+
+	// The window is open, yet the export asks, and says why.
+	await page.getByTestId("backup-key-download").click();
+	await confirm.getByTestId("dialog-confirm").click();
+	const dialog = stepUpDialog(page);
+	await expect(dialog).toContainText(
+		"For your security, confirm it's you before exporting the backup key.",
+	);
+	const downloading = page.waitForEvent("download");
+	await proveStepUp(page, app);
+	expect((await downloading).suggestedFilename()).toBe("portikus-backup-key.txt");
+	await expect(confirm).toHaveCount(0);
+
+	// Straight after a proof it asks again; Cancel exports nothing and keeps the confirm.
+	await page.getByTestId("backup-key-download").first().click();
+	// Escape is pressed from inside the DOM change that adds the dialog, before its
+	// effects have run: it must cancel the proof, not reach the confirm beneath.
+	await page.evaluate(() => {
+		const watch = new MutationObserver(() => {
+			if (!document.getElementById("pk-step-up")) return;
+			watch.disconnect();
+			document.documentElement.dataset.earlyEscape = "sent";
+			document.dispatchEvent(
+				new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+			);
+		});
+		watch.observe(document.body, { childList: true, subtree: true });
+	});
+	await confirm.getByTestId("dialog-confirm").click();
+	await expect(page.locator("html")).toHaveAttribute("data-early-escape", "sent");
+	await expect(dialog).toBeHidden();
+	await expect(confirm).toBeVisible();
+	await expect(toast(page, "Could not download the backup key")).toHaveCount(0);
+	expect(await keyAudits("backup.key_downloaded")).toHaveLength(before + 1);
+	await confirm.getByRole("button", { name: "Cancel" }).click();
+
+	// Replacing the key asks once the 30-minute window has lapsed.
+	await lapseStepUp(userId);
+	await page.getByTestId("backup-key-upload").click();
+	const upload = page.getByTestId("backup-key-upload-dialog");
+	await upload.getByLabel("Backup key file").setInputFiles({
+		name: "portikus-backup-key.txt",
+		mimeType: "text/plain",
+		buffer: Buffer.from(OFFSITE_KEY.file),
+	});
+	await upload.getByTestId("dialog-confirm").click();
+	await page
+		.getByTestId("backup-key-replace-dialog")
+		.getByTestId("dialog-confirm")
+		.click();
+	await expect(dialog).toContainText("before making this change");
+	await proveStepUp(page, app);
+	await expect(toast(page, "Backup key replaced")).toBeVisible();
+	await expect(page.getByTestId("backup-key-recipient")).toHaveText(
+		OFFSITE_KEY.recipient,
+	);
+});

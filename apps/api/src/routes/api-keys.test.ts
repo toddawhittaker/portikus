@@ -98,13 +98,16 @@ function get(jar: CookieJar, url: string) {
 	return app.inject({ method: "GET", url, headers: { cookie: jar.cookieHeader() } });
 }
 
-function post(jar: CookieJar, url: string, payload: object = {}) {
-	return app.inject({
+async function post(jar: CookieJar, url: string, payload: object = {}) {
+	const res = await app.inject({
 		method: "POST",
 		url,
 		headers: csrfHeaders(jar, PUBLIC_URL),
 		payload,
 	});
+	// Like a browser, keep the new cookie a gate or step-up sets (SPEC.md section 5.3).
+	jar.capture(res);
+	return res;
 }
 
 /** Whether a key works: 200 on a read it may run, 401 when it no longer signs in. */
@@ -236,8 +239,18 @@ dbDescribe("a Dex local-password account proves its second factor", () => {
 		return { jar, id, codes: done.json().recoveryCodes as string[] };
 	}
 
+	/** Age the sessions' last proof past the 30-minute step-up window (SPEC.md section 5.3). */
+	async function lapseWindow(userId: string) {
+		await testDb.db
+			.updateTable("sessions")
+			.set({ second_factor_at: new Date(Date.now() - 31 * 60_000).toISOString() })
+			.where("user_id", "=", userId)
+			.execute();
+	}
+
 	test("with no code it is refused; a wrong code is refused; a recovery code makes the key", async () => {
-		const { jar, codes } = await localAdmin();
+		const { jar, id, codes } = await localAdmin();
+		await lapseWindow(id);
 		const listed = await get(jar, "/me/api-keys");
 		expect(listed.statusCode, listed.body).toBe(200);
 		const periods = listed.json().periods;
@@ -245,7 +258,10 @@ dbDescribe("a Dex local-password account proves its second factor", () => {
 
 		const none = await post(jar, "/me/api-keys", { name: "Laptop" });
 		expect(none.statusCode).toBe(403);
-		expect(none.json().code).toBe("SECOND_FACTOR_REQUIRED");
+		expect(none.json()).toMatchObject({
+			code: "STEP_UP_REQUIRED",
+			stepUp: { kind: "window" },
+		});
 		const wrong = await post(jar, "/me/api-keys", { name: "Laptop", code: "000000" });
 		expect(wrong.statusCode).toBe(403);
 		expect(wrong.json().code).toBe("WRONG_CODE");
@@ -261,6 +277,52 @@ dbDescribe("a Dex local-password account proves its second factor", () => {
 		expect(made.json().key).toMatchObject({ periodDays: null, expiresAt: null });
 		const verified = await auditRows("auth.second_factor_verified");
 		expect(verified.at(-1)?.metadata).toMatchObject({ flow: "api_key" });
+	});
+
+	test("a destructive key cannot be made with no expiry, or longer than 30 days (SPEC.md section 20.4)", async () => {
+		const { jar } = await localAdmin();
+		for (const periodDays of [null, 90]) {
+			const refused = await post(jar, "/me/api-keys", {
+				name: "Robot",
+				scope: "destructive",
+				periodDays,
+			});
+			expect(refused.statusCode, String(periodDays)).toBe(400);
+			expect(refused.json().code).toBe("VALIDATION_FAILED");
+		}
+		expect(await testDb.db.selectFrom("api_keys").selectAll().execute()).toEqual([]);
+		const made = await post(jar, "/me/api-keys", {
+			name: "Robot",
+			scope: "destructive",
+			periodDays: 7,
+		});
+		expect(made.statusCode, made.body).toBe(201);
+		const never = await post(jar, "/me/api-keys", {
+			name: "Reader",
+			scope: "read",
+			periodDays: null,
+		});
+		expect(never.statusCode, never.body).toBe(201);
+	});
+
+	test("a proof from the last 30 minutes makes, renews and rotates a key with no code", async () => {
+		const { jar, id } = await localAdmin();
+		// Enrolling just now proved the factor in this session.
+		const made = await post(jar, "/me/api-keys", { name: "Laptop" });
+		expect(made.statusCode, made.body).toBe(201);
+		const key = await makeKey(id);
+		expect((await post(jar, `/me/api-keys/${key.id}/renew`)).statusCode).toBe(200);
+		const rotated = await post(jar, `/me/api-keys/${key.id}/rotate`);
+		expect(rotated.statusCode, rotated.body).toBe(200);
+
+		await lapseWindow(id);
+		const renewed = await post(jar, `/me/api-keys/${key.id}/renew`);
+		expect(renewed.statusCode).toBe(403);
+		expect(renewed.json()).toMatchObject({
+			code: "STEP_UP_REQUIRED",
+			stepUp: { kind: "window" },
+		});
+		expect(await auditRows("api_key.renewed")).toHaveLength(1);
 	});
 
 	test("a passkey answers the create dialog's own challenge", async () => {
@@ -288,9 +350,10 @@ dbDescribe("a Dex local-password account proves its second factor", () => {
 	test("renewing with a new secret needs the same proof, and an unproven try issues no secret", async () => {
 		const { jar, id, codes } = await localAdmin();
 		const key = await makeKey(id);
+		await lapseWindow(id);
 		const none = await post(jar, `/me/api-keys/${key.id}/rotate`);
 		expect(none.statusCode).toBe(403);
-		expect(none.json().code).toBe("SECOND_FACTOR_REQUIRED");
+		expect(none.json().code).toBe("STEP_UP_REQUIRED");
 		const wrong = await post(jar, `/me/api-keys/${key.id}/rotate`, { code: "000000" });
 		expect(wrong.statusCode).toBe(403);
 		expect(wrong.json().code).toBe("WRONG_CODE");
@@ -346,7 +409,7 @@ dbDescribe("renewal and revocation by the owner", () => {
 		const carol = await signIn("carol");
 		const key = await makeKey(ivy.id);
 		const expired = await post(carol.jar, `/admin/api-keys/${key.id}/expire`);
-		expect(expired.json()).toEqual({ affected: 1 });
+		expect(expired.json()).toEqual({ affected: 1, undone: [], notUndone: [] });
 		expect(await auditRows("api_key.expired")).toHaveLength(1);
 		expect(await keyStatus(key.secret)).toBe(401);
 		expect(await notices(ivy.id)).toEqual([
@@ -379,6 +442,8 @@ dbDescribe("renewal and revocation by the owner", () => {
 		const key = await makeKey(ivy.id);
 		expect((await post(ivy.jar, `/me/api-keys/${key.id}/revoke`)).json()).toEqual({
 			affected: 1,
+			undone: [],
+			notUndone: [],
 		});
 		expect(await keyStatus(key.secret)).toBe(401);
 		for (const verb of ["renew", "rotate"]) {
@@ -429,7 +494,7 @@ dbDescribe("administrators", () => {
 		expect((await get(ivy.jar, "/admin/api-keys")).statusCode).toBe(403);
 
 		const res = await post(carol.jar, `/admin/users/${ivy.id}/api-keys/revoke`);
-		expect(res.json()).toEqual({ affected: 2 });
+		expect(res.json()).toEqual({ affected: 2, undone: [], notUndone: [] });
 		expect(await keyStatus(two.secret)).toBe(401);
 		// One row per key, one notice for the owner.
 		expect(await auditRows("api_key.revoked")).toHaveLength(2);
@@ -448,6 +513,8 @@ dbDescribe("administrators", () => {
 		const b = await makeKey(carol.id);
 		expect((await post(carol.jar, "/admin/api-keys/expire-all")).json()).toEqual({
 			affected: 2,
+			undone: [],
+			notUndone: [],
 		});
 		expect(await keyStatus(a.secret)).toBe(401);
 		expect(await keyStatus(b.secret)).toBe(401);
@@ -455,6 +522,8 @@ dbDescribe("administrators", () => {
 		expect(await notices(carol.id)).toEqual([]);
 		expect((await post(carol.jar, "/admin/api-keys/revoke-all")).json()).toEqual({
 			affected: 2,
+			undone: [],
+			notUndone: [],
 		});
 		expect((await post(ivy.jar, `/me/api-keys/${a.id}/renew`)).statusCode).toBe(409);
 	});

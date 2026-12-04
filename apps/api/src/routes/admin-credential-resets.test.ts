@@ -25,6 +25,7 @@ import { INSTALL_ADMIN_REFUSAL } from "../admin/install-admin.js";
 import { RESET_NOTICE_TITLES } from "../admin/reset-notice.js";
 import { toAuthOptions } from "../auth-options.js";
 import { buildServer } from "../server.js";
+import { failAuditFor } from "../testing/fail-audit.js";
 import { stubDex } from "../testing/stub-dex.js";
 import { PUBLIC_URL, testConfig } from "../testing/test-support.js";
 
@@ -175,6 +176,56 @@ dbDescribe("Reset two-factor sign-in", () => {
 			`/admin/dex-users/${await idOf("alice")}/reset-second-factor`,
 		);
 		expect(sso.statusCode).toBe(400);
+	});
+});
+
+dbDescribe("A reset whose audit row cannot be written does not happen", () => {
+	async function sessionsOf(userId: string) {
+		return testDb.db
+			.selectFrom("sessions")
+			.select("id")
+			.where("user_id", "=", userId)
+			.execute();
+	}
+
+	test("the password stays, and so do the sessions", async () => {
+		const carol = await adminJar();
+		const hal = await dexAccount(crypto.randomUUID(), "hal@example.edu", "student");
+		await createSession(testDb.db, hal, 3600, { method: "oidc", courseUserId: null });
+		const restore = await failAuditFor(testDb.db, "dex_user.password_reset");
+		try {
+			const res = await post(carol, `/admin/dex-users/${hal}/reset-password`);
+			expect(res.statusCode).toBeGreaterThanOrEqual(500);
+		} finally {
+			await restore();
+		}
+		expect(stub.passwords.get("hal@example.edu")?.hash).toBe("h");
+		expect(await sessionsOf(hal)).toHaveLength(1);
+		expect(await notices(hal)).toEqual([]);
+	});
+
+	test("the second factor stays, and so do the sessions", async () => {
+		const carol = await adminJar();
+		const hal = await dexAccount(crypto.randomUUID(), "hal@example.edu", "student");
+		await testDb.db
+			.insertInto("user_second_factors")
+			.values({ user_id: hal, kind: "totp", secret: "s", label: "phone" })
+			.execute();
+		await createSession(testDb.db, hal, 3600, { method: "oidc", courseUserId: null });
+		const restore = await failAuditFor(testDb.db, "auth.second_factor_reset");
+		try {
+			const res = await post(carol, `/admin/dex-users/${hal}/reset-second-factor`);
+			expect(res.statusCode).toBe(500);
+		} finally {
+			await restore();
+		}
+		const factors = await testDb.db
+			.selectFrom("user_second_factors")
+			.select("id")
+			.where("user_id", "=", hal)
+			.execute();
+		expect(factors).toHaveLength(1);
+		expect(await sessionsOf(hal)).toHaveLength(1);
 	});
 });
 

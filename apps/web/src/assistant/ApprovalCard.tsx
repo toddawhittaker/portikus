@@ -12,10 +12,20 @@ import {
 } from "@portikus/contracts";
 import { Badge, Button, TextField } from "@portikus/ui";
 import { useEffect, useId, useRef, useState } from "react";
+import { errorText, StepUpCancelledError } from "../api/request.js";
+import { confirmFirst } from "../step-up/stepUpStatus.js";
 import "./assistant.css";
 
 export type ApprovalCardData = Extract<ChatOpenCard, { type: "permission" }>;
 type Option = ApprovalCardData["options"][number];
+
+/** Said when a sensitive approval was not sent because the person did not confirm it's them. */
+export const NOT_APPROVED_TEXT =
+	"Not approved. Approve again when you are ready to confirm it's you.";
+
+/** Said when an answer was held for a reconnect that never came. */
+export const NOT_SENT_TEXT =
+	"Your answer was not sent because the assistant lost its connection. Reload the page, then answer again.";
 
 /** The card's two answers; an option that would last beyond this call is never offered. */
 function approvalOptions(card: ApprovalCardData): {
@@ -194,6 +204,8 @@ export interface ApprovalCardProps {
 	autoFocus?: boolean;
 	/** Cards waiting behind this one. */
 	waiting?: number;
+	/** Why the card has fresh buttons, shown where its errors go (the panel announces it). */
+	notice?: string;
 }
 
 export function ApprovalCard({
@@ -202,6 +214,7 @@ export function ApprovalCard({
 	decision,
 	autoFocus = false,
 	waiting = 0,
+	notice = "",
 }: ApprovalCardProps) {
 	const titleId = useId();
 	const typedId = useId();
@@ -209,7 +222,8 @@ export function ApprovalCard({
 	const heading = useRef<HTMLHeadingElement | null>(null);
 	const [typed, setTyped] = useState("");
 	const [chosen, setChosen] = useState<string | null>(null);
-	const [error, setError] = useState("");
+	const [error, setError] = useState(notice);
+	const [checking, setChecking] = useState(false);
 	const destructive = card.risk === "destructive";
 	const batch = batchOf(card);
 	// A change batch carries its row count and a destructive batch the operation name as confirmText; a destructive card always asks.
@@ -224,6 +238,31 @@ export function ApprovalCard({
 		if (!autoFocus || resolved) return;
 		heading.current?.focus();
 	}, []);
+
+	/**
+	 * A listed sensitive action asks for the second-factor proof first while
+	 * the session's 30-minute window is closed (SPEC.md 5.3).
+	 */
+	async function approveCard() {
+		if (!approve || chosen !== null || checking) return;
+		const confirmation = confirmText === undefined ? undefined : typed;
+		if (card.stepUp) {
+			setChecking(true);
+			try {
+				await confirmFirst();
+			} catch (failure) {
+				setChecking(false);
+				setError(
+					failure instanceof StepUpCancelledError
+						? NOT_APPROVED_TEXT
+						: errorText(failure, "Your answer was not sent. Try again."),
+				);
+				return;
+			}
+			setChecking(false);
+		}
+		send(approve, confirmation);
+	}
 
 	function send(option: Option | undefined, confirmation?: string) {
 		if (!option || chosen !== null) return;
@@ -275,7 +314,7 @@ export function ApprovalCard({
 					className="pk-assistant-card-form"
 					onSubmit={(event) => {
 						event.preventDefault();
-						if (!locked) send(approve, confirmText === undefined ? undefined : typed);
+						if (!locked) void approveCard();
 					}}
 				>
 					{mustType ? (
@@ -295,7 +334,7 @@ export function ApprovalCard({
 							onChange={(event) => setTyped(event.target.value)}
 						/>
 					) : null}
-					<p className="pk-assistant-card-error" role="alert">
+					<p className="pk-assistant-card-error" role="alert" aria-live="assertive">
 						{error}
 					</p>
 					<div className="pk-assistant-card-actions">
@@ -306,7 +345,7 @@ export function ApprovalCard({
 							disabled={!approve}
 							aria-disabled={locked || undefined}
 							aria-describedby={locked ? askId : undefined}
-							loading={chosen !== null && chosen === approve?.id}
+							loading={checking || (chosen !== null && chosen === approve?.id)}
 							data-testid="approval-approve"
 						>
 							Approve

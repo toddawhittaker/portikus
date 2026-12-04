@@ -6,6 +6,7 @@ import { createTestDb, dbDescribe, hasTestDb, type TestDb } from "@portikus/db/t
 import bcrypt from "bcryptjs";
 import { sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { createApiKey, renewApiKey, resolveApiKey } from "./api-keys.js";
 import { createDexApi, type DexApi } from "./dex-api.js";
 import { DEX_ACCOUNT_ISSUER, dexLocalSubject } from "./dex-subject.js";
 import { LOCAL_ADMIN_USER_ID, runResetAdmin } from "./local-admin.js";
@@ -394,6 +395,75 @@ dbDescribe("reset-admin", () => {
 			["auth.second_factor_reset", "host:root"],
 			["local_admin.reset", "host:root"],
 		]);
+	});
+
+	/** A key the administrator made before the reset, as `createApiKey` gives it. */
+	async function makeKey(userId: string, name: string, periodDays: 30 | null) {
+		const made = await createApiKey(t.db, userId, { name, scope: "write", periodDays });
+		if (!made.ok) throw new Error(`createApiKey refused: ${made.reason}`);
+		return made;
+	}
+
+	test("reset-admin permanently revokes existing keys", async () => {
+		await run();
+		const { id } = await account();
+		await t.db
+			.updateTable("users")
+			.set({ must_change_password: false })
+			.where("id", "=", id)
+			.execute();
+		const lasting = await makeKey(id, "deploy", null);
+		const monthly = await makeKey(id, "ci", 30);
+		expect(await resolveApiKey(t.db, lasting.secret)).not.toBeNull();
+
+		const reset = await run();
+		expect(reset.code).toBe(0);
+		// The administrator sets a new password, which clears the flag.
+		await t.db
+			.updateTable("users")
+			.set({ must_change_password: false })
+			.where("id", "=", id)
+			.execute();
+
+		expect(await resolveApiKey(t.db, lasting.secret)).toBeNull();
+		expect(await resolveApiKey(t.db, monthly.secret)).toBeNull();
+		for (const key of [lasting, monthly]) {
+			expect(await renewApiKey(t.db, id, key.key.id, { newSecret: true })).toEqual({
+				ok: false,
+				reason: "revoked",
+			});
+		}
+		const revoked = (await auditRows()).filter((r) => r.action === "api_key.revoked");
+		expect(revoked).toEqual(
+			[lasting, monthly].map((key) =>
+				expect.objectContaining({
+					actor: "host:root",
+					target: id,
+					result: "ok",
+					metadata: {
+						reason: "local_admin_reset",
+						keyId: key.key.id,
+						name: key.key.name,
+					},
+				}),
+			),
+		);
+	});
+
+	test("reset-admin --if-missing preserves existing keys", async () => {
+		await run();
+		const { id } = await account();
+		await t.db
+			.updateTable("users")
+			.set({ must_change_password: false })
+			.where("id", "=", id)
+			.execute();
+		const key = await makeKey(id, "deploy", null);
+
+		const again = await run("--if-missing");
+		expect(again.code).toBe(11);
+		expect(await resolveApiKey(t.db, key.secret)).not.toBeNull();
+		expect((await auditRows()).map((r) => r.action)).not.toContain("api_key.revoked");
 	});
 
 	test("recreates a deleted Dex password under the same subject and account", async () => {

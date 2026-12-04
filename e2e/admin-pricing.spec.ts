@@ -94,6 +94,9 @@ async function turnOn(page: Page): Promise<void> {
 			baseUrl: "https://api.openai.com/v1",
 			model: "fake-model-1",
 			key: "sk-e2e-not-a-secret",
+			// The highest cap the API takes, so usage rows other specs seed
+			// cannot spend this month's allowance; afterAll restores it.
+			monthlyTokenCap: 10_000_000_000,
 		},
 	});
 	expect(put.ok(), await put.text()).toBe(true);

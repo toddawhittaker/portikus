@@ -7,19 +7,23 @@ import {
 import {
 	type AdminSignin,
 	SITE_JOB_STALE_MS,
+	SigninKeep,
 	SigninSettings,
-	type SiteJobBody,
 	type SiteJobView,
 	TrialRef,
 } from "@portikus/contracts";
 import type { FastifyInstance, FastifyReply } from "fastify";
+import { alertKeyStaffChange } from "../api-keys/staff-changes.js";
 import { toAuthOptions } from "../auth-options.js";
 import type { ServerDeps } from "../deps.js";
 import { parseFieldsOr400, sendError, sendNoStoreError } from "../http.js";
 import { currentJob } from "../job-files.js";
 import { allSiteJobs, noteSiteJobsFinished } from "../site/jobs.js";
 import {
+	bindUnboundAccounts,
+	carryOverAccounts,
 	latestSigninTest,
+	namespaceUnknown,
 	needsGoogleKey,
 	needsNewSecret,
 	providerConnector,
@@ -32,6 +36,8 @@ const adminOnly = { preHandler: requireRole("administrator") };
 
 const UNAVAILABLE =
 	"The sign-in provider can be changed here only on a server installed with apt.";
+const SETUP_FIRST =
+	"The directory settings predate this version. Run sudo portikus setup on the server first, then change the sign-in provider.";
 const NO_TRIAL = "That sign-in trial is no longer open.";
 const SECRET_REQUIRED =
 	"Enter the client secret: a changed provider, tenant, issuer or client ID never gets the old one.";
@@ -87,8 +93,13 @@ export function registerAdminSigninRoutes(
 	});
 
 	/** The open sign-in trial named by the body, or null after answering. */
-	async function openTrial(dir: string, body: unknown, reply: FastifyReply) {
-		const ref = TrialRef.safeParse(body ?? {});
+	async function openTrial(
+		dir: string,
+		body: unknown,
+		reply: FastifyReply,
+		schema: typeof TrialRef | typeof SigninKeep = TrialRef,
+	) {
+		const ref = schema.safeParse(body ?? {});
 		if (!ref.success) {
 			sendError(reply, 400, "VALIDATION_FAILED", "Name the trial to end.");
 			return null;
@@ -101,18 +112,6 @@ export function registerAdminSigninRoutes(
 		return trial ?? null;
 	}
 
-	/** Write the request unless a job is waiting, running or, for a change, on trial. */
-	async function submit(
-		reply: FastifyReply,
-		dir: string,
-		adminId: string,
-		body: SiteJobBody,
-	) {
-		const job = await submitSiteJob(reply, db, dir, `user:${adminId}`, body);
-		if (!job) return reply;
-		return reply.status(202).send(job);
-	}
-
 	app.post("/admin/signin", adminOnly, async (request, reply) => {
 		if (!jobsDir) return sendError(reply, 404, "NOT_FOUND", "Not found.");
 		const admin = requireUser(request);
@@ -120,19 +119,38 @@ export function registerAdminSigninRoutes(
 		if (!settings) return reply;
 		const view = await readSiteView(config.SITE_VIEW_FILE);
 		if (!view?.apt) return sendError(reply, 409, "SITE_UNAVAILABLE", UNAVAILABLE);
+		if (namespaceUnknown(view)) {
+			return sendError(reply, 409, "SITE_UNAVAILABLE", SETUP_FIRST);
+		}
 		if (needsNewSecret(view, settings)) {
 			return sendError(reply, 400, "SIGNIN_SECRET_REQUIRED", SECRET_REQUIRED);
 		}
 		if (needsGoogleKey(view, settings)) {
 			return sendError(reply, 400, "SIGNIN_KEY_REQUIRED", KEY_REQUIRED);
 		}
-		return submit(reply, jobsDir, admin.id, { kind: "signin", ...settings });
+		// Accounts not yet bound stay with the provider in force before the
+		// trial, bound before the root job can start Dex on the new one.
+		await bindUnboundAccounts(db, view);
+		const job = await submitSiteJob(
+			reply,
+			db,
+			jobsDir,
+			`user:${admin.id}`,
+			{ kind: "signin", ...settings },
+			() =>
+				alertKeyStaffChange(db, request, {
+					action: "started a trial of the sign-in provider",
+					target: settings.provider,
+				}),
+		);
+		if (!job) return reply;
+		return reply.status(202).send(job);
 	});
 
 	app.post("/admin/signin/keep", adminOnly, async (request, reply) => {
 		if (!jobsDir) return sendError(reply, 404, "NOT_FOUND", "Not found.");
 		const admin = requireUser(request);
-		const trial = await openTrial(jobsDir, request.body, reply);
+		const trial = await openTrial(jobsDir, request.body, reply, SigninKeep);
 		if (!trial) return reply;
 		// The view shows the trial's settings once its setup ran.
 		const view = await readSiteView(config.SITE_VIEW_FILE);
@@ -142,7 +160,24 @@ export function registerAdminSigninRoutes(
 				return sendError(reply, 409, "SIGNIN_TEST_REQUIRED", TEST_REQUIRED);
 			}
 		}
-		return submit(reply, jobsDir, admin.id, { kind: "keep", trialId: trial.id });
+		const job = await submitSiteJob(
+			reply,
+			db,
+			jobsDir,
+			`user:${admin.id}`,
+			{ kind: "keep", trialId: trial.id },
+			() =>
+				alertKeyStaffChange(db, request, {
+					action: "kept the trial of the sign-in provider",
+					target: view?.provider ?? "on trial",
+				}),
+		);
+		if (!job) return reply;
+		const { samePeople } = SigninKeep.parse(request.body);
+		if (samePeople && view && view.provider !== "dex") {
+			await carryOverAccounts(db, view, admin.id, trial.id);
+		}
+		return reply.status(202).send(job);
 	});
 
 	app.post("/admin/signin/rollback", adminOnly, async (request, reply) => {
@@ -150,7 +185,20 @@ export function registerAdminSigninRoutes(
 		const admin = requireUser(request);
 		const trial = await openTrial(jobsDir, request.body, reply);
 		if (!trial) return reply;
-		return submit(reply, jobsDir, admin.id, { kind: "rollback", trialId: trial.id });
+		const job = await submitSiteJob(
+			reply,
+			db,
+			jobsDir,
+			`user:${admin.id}`,
+			{ kind: "rollback", trialId: trial.id },
+			() =>
+				alertKeyStaffChange(db, request, {
+					action: "rolled back the trial of the sign-in provider",
+					target: "on trial",
+				}),
+		);
+		if (!job) return reply;
+		return reply.status(202).send(job);
 	});
 
 	/**

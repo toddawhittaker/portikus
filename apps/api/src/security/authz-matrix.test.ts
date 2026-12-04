@@ -9,6 +9,7 @@ import {
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
 import type { ApiKeyScope } from "@portikus/contracts";
+import { recordNotification } from "@portikus/db";
 import {
 	createTestDb,
 	dbDescribe,
@@ -18,6 +19,7 @@ import {
 } from "@portikus/db/testing";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, expect, test } from "vitest";
+import { operationByKey, type Risk } from "../catalog/index.js";
 import { type AccessClass, ROUTE_POLICY, splitKey } from "../route-policy.js";
 import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
 import {
@@ -89,9 +91,8 @@ const REFUSED_BY_STATE: Record<string, number> = {
 	"POST /admin/dex-users/:id/remove": 404,
 	"POST /admin/dex-users/:id/send-reset-link": 404,
 	"PATCH /admin/dex-users/:id": 404,
-	// The built-in AI is off in the matrix world, and it holds no conversation.
+	// The built-in AI is off in the matrix world.
 	"POST /assistant/conversations": 409,
-	"DELETE /assistant/conversations/:id": 404,
 	// The matrix world has no waiting invitation.
 	"POST /admin/invitations/:id/revoke": 404,
 	"POST /admin/invitations/:id/send": 404,
@@ -100,8 +101,6 @@ const REFUSED_BY_STATE: Record<string, number> = {
 	"POST /admin/workspaces/:id/clear-memory-flag": 409,
 	// The matrix workspace is not in error.
 	"POST /admin/workspaces/:id/reprovision": 409,
-	// The matrix world records no notifications; each is its owner's alone.
-	"PATCH /me/notifications/:id": 404,
 	// The matrix world lists no egress entries.
 	"PUT /admin/egress/entries/:id": 404,
 	"DELETE /admin/egress/entries/:id": 404,
@@ -119,6 +118,9 @@ const REFUSED_BY_STATE: Record<string, number> = {
 	"POST /me/second-factor/recovery-codes": 400,
 	"PATCH /me/second-factor/:id": 400,
 	"DELETE /me/second-factor/:id": 404,
+	// SSO matrix accounts owe no step-up; the body sample is empty.
+	"POST /me/step-up": 400,
+	"POST /me/step-up/passkey/start": 400,
 	// Tests have no journal (test-support.ts points JOURNALCTL_PATH nowhere).
 	"GET /admin/logs": 503,
 	"HEAD /admin/logs": 503,
@@ -188,12 +190,11 @@ const REFUSED_BY_STATE: Record<string, number> = {
 	"POST /admin/signin/keep": 404,
 	"POST /admin/signin/rollback": 404,
 	"POST /admin/signin/test": 404,
-	// The matrix world has no API keys; the sample names a key id that is nobody's.
-	"POST /me/api-keys/:id/renew": 404,
-	"POST /me/api-keys/:id/rotate": 404,
-	"POST /me/api-keys/:id/revoke": 404,
+	// The sample names a key id that is nobody's; the staff-owned key routes use real keys below.
 	"POST /admin/api-keys/:id/expire": 404,
 	"POST /admin/api-keys/:id/revoke": 404,
+	"GET /me/api-keys/:id/staff-changes": 404,
+	"HEAD /me/api-keys/:id/staff-changes": 404,
 	// The matrix staff sign in through SSO, which owes no passkey to make a key.
 	"POST /me/api-keys/passkey/start": 400,
 	// The MCP server serves each request on its own, so it has no stream to resume.
@@ -221,6 +222,17 @@ let pointId: string;
 let checkRunId: string;
 /** A's open live help session with the instructor, made fresh with each world. */
 let liveHelpId: string;
+
+/** The people who each own rows of their own in the matrix world. */
+type Person = "a" | "b" | "admin" | "instructor";
+type Staff = "admin" | "instructor";
+/** One row per owner, made fresh with each world, so a 404 means "not yours", never "no such row". */
+interface OwnedRows {
+	notification: Record<Person, string>;
+	conversation: Record<Staff, string>;
+	apiKey: Record<Staff, string>;
+}
+let rows: OwnedRows;
 
 beforeAll(async () => {
 	if (skip) return;
@@ -271,6 +283,58 @@ function passesUseGate(key: string): boolean {
 		key === "GET /me/acceptable-use" ||
 		key === "POST /me/acceptable-use"
 	);
+}
+
+async function userIdOf(subject: string): Promise<string> {
+	return (
+		await testDb.db
+			.selectFrom("users")
+			.select("id")
+			.where("oidc_subject", "=", subject)
+			.executeTakeFirstOrThrow()
+	).id;
+}
+
+/** The staff accounts of the matrix world, by the sign-in subject of each. */
+const STAFF_SUBJECT: Record<Staff, string> = { admin: "carol", instructor: "ivy" };
+const SCOPES: readonly ApiKeyScope[] = ["read", "write", "destructive"];
+
+/** A notification, and for staff a conversation and an API key, belonging to each person. */
+async function seedOwnedRows(world: MatrixWorld): Promise<OwnedRows> {
+	const owners: Record<Person, string> = {
+		a: world.a.userId,
+		b: world.b.userId,
+		admin: await userIdOf(STAFF_SUBJECT.admin),
+		instructor: await userIdOf(STAFF_SUBJECT.instructor),
+	};
+	const notification = {} as Record<Person, string>;
+	for (const person of Object.keys(owners) as Person[]) {
+		const made = await recordNotification(testDb.db, owners[person], {
+			tone: "neutral",
+			title: `Matrix notice of ${person}`,
+			body: "Seeded for the ownership checks.",
+		});
+		notification[person] = made.id;
+	}
+	const conversation = {} as Record<Staff, string>;
+	const apiKey = {} as Record<Staff, string>;
+	for (const person of ["admin", "instructor"] as const) {
+		conversation[person] = (
+			await testDb.db
+				.insertInto("assistant_conversations")
+				.values({ user_id: owners[person] })
+				.returning("id")
+				.executeTakeFirstOrThrow()
+		).id;
+		const made = await createApiKey(testDb.db, owners[person], {
+			name: `Owned key of ${person}`,
+			scope: "read",
+			periodDays: 30,
+		});
+		if (!made.ok) throw new Error(`no key for ${person}: ${made.reason}`);
+		apiKey[person] = made.key.id;
+	}
+	return { notification, conversation, apiKey };
 }
 
 /** A fresh server and world, so one route's writes cannot reach the next. */
@@ -369,6 +433,7 @@ async function withWorld(
 				.returning("id")
 				.executeTakeFirstOrThrow()
 		).id;
+		rows = await seedOwnedRows(world);
 		await run(app, world);
 	} finally {
 		await app.close();
@@ -380,6 +445,58 @@ function agentCalls(): string[] {
 	return agent.requests
 		.filter((one) => !one.url.startsWith("/listening/events"))
 		.map((one) => `${one.method} ${one.url}`);
+}
+
+/**
+ * Routes whose `:id` names a row that belongs to one person (SPEC.md sections
+ * 20.4, 24.1 and 24.13). Anyone else's request for that row is a 404, and the
+ * row stays as it was. `success` is what the owner gets.
+ */
+interface OwnedRoute {
+	owners: readonly Person[];
+	table: "notifications" | "assistant_conversations" | "api_keys";
+	rowOf: (rows: OwnedRows, who: Person) => string;
+	success: number;
+	/** The row is gone after the owner's request; otherwise it changed. */
+	removes: boolean;
+}
+
+const OWNED_ROUTES: Record<string, OwnedRoute> = {
+	"PATCH /me/notifications/:id": {
+		owners: ["a", "b", "admin", "instructor"],
+		table: "notifications",
+		rowOf: (all, who) => all.notification[who],
+		success: 200,
+		removes: false,
+	},
+	"DELETE /assistant/conversations/:id": {
+		owners: ["admin", "instructor"],
+		table: "assistant_conversations",
+		rowOf: (all, who) => all.conversation[who as Staff],
+		success: 204,
+		removes: true,
+	},
+	"POST /me/api-keys/:id/renew": keyRoute(200),
+	"POST /me/api-keys/:id/rotate": keyRoute(200),
+	"POST /me/api-keys/:id/revoke": keyRoute(200),
+};
+
+function keyRoute(success: number): OwnedRoute {
+	return {
+		owners: ["admin", "instructor"],
+		table: "api_keys",
+		rowOf: (all, who) => all.apiKey[who as Staff],
+		success,
+		removes: false,
+	};
+}
+
+/** The owned route a URL pattern belongs to, with the owner the sample names. */
+function ownedRowOf(pattern: string): { id: string } | undefined {
+	const key = Object.keys(OWNED_ROUTES).find((one) => splitKey(one).url === pattern);
+	if (!key) return undefined;
+	const route = OWNED_ROUTES[key] as OwnedRoute;
+	return { id: route.rowOf(rows, route.owners[0] as Person) };
 }
 
 interface Sample {
@@ -413,10 +530,11 @@ function sampleFor(
 		.replace(":sid", liveHelpId)
 		.replace(":port", "5173")
 		.replace("*", "index.html");
+	const row = ownedRowOf(pattern);
 	url =
 		pattern.startsWith("/admin/users/:id") || pattern.startsWith("/admin/dex-users/:id")
 			? url.replace(":id", world.a.userId)
-			: url.replace(":id", ids.workspaceId);
+			: url.replace(":id", row?.id ?? ids.workspaceId);
 
 	const sample: Sample = { url: `${url}${QUERIES[pattern] ?? ""}`, headers: {} };
 	if (pattern.startsWith("/__portikus/") || pattern === "/preview/authorize") {
@@ -490,6 +608,29 @@ async function keyOf(subject: string, scope: ApiKeyScope): Promise<string> {
 	return made.secret;
 }
 
+interface StaffKey {
+	holder: Staff;
+	scope: ApiKeyScope;
+	secret: string;
+	label: string;
+}
+
+/** A valid key of every scope for the administrator and for the instructor. */
+async function staffKeys(): Promise<StaffKey[]> {
+	const keys: StaffKey[] = [];
+	for (const holder of ["admin", "instructor"] as const) {
+		for (const scope of SCOPES) {
+			keys.push({
+				holder,
+				scope,
+				secret: await keyOf(STAFF_SUBJECT[holder], scope),
+				label: `the ${holder}'s ${scope} key`,
+			});
+		}
+	}
+	return keys;
+}
+
 /**
  * A state-changing request carries a matching Origin, so the only thing
  * that can refuse it is who sent it.
@@ -561,6 +702,27 @@ async function expectRefused(
 	expect(res.statusCode, `${key} for ${actor.name}`).toBe(status);
 	expect(calls, `${key} for ${actor.name} reached the agent`).toEqual([]);
 	expectNoTraceOfA(world, res.body, actor.name);
+}
+
+/** A request sent with a key must be answered `status`, never reach the agent, and name nothing of A. */
+async function expectKeyAnswer(
+	app: FastifyInstance,
+	world: MatrixWorld,
+	key: string,
+	sample: Sample,
+	headers: Record<string, string>,
+	who: string,
+	expected: { status: number; code?: string },
+): Promise<void> {
+	const { res, calls } = await send(app, key, sample, headers);
+	const why = `${key} for ${who} answered ${res.statusCode} ${res.body.slice(0, 120)}`;
+	expect(res.statusCode, why).toBe(expected.status);
+	// A HEAD answer has no body to read a code from.
+	if (expected.code !== undefined && splitKey(key).method !== "HEAD") {
+		expect(res.json().code, why).toBe(expected.code);
+	}
+	expect(calls, `${why}, and reached the agent`).toEqual([]);
+	expectNoTraceOfA(world, res.body, who);
 }
 
 /**
@@ -648,6 +810,134 @@ dbTest("every registered route has an access class, and back", async () => {
 		await app.close();
 	}
 });
+
+// --- A valid staff API key never reaches a browser-only route ---------------
+
+/** Routes any valid key may reach whatever its scope: the MCP server and the OpenAPI document. */
+const KEY_DOORS = new Set([
+	"GET /mcp",
+	"POST /mcp",
+	"GET /openapi.json",
+	"HEAD /openapi.json",
+]);
+
+/** Caddy's loopback questions, answered before sign-in, so a key gets the anonymous answer (SPEC.md section 24.8). */
+const ANSWERED_BEFORE_SIGN_IN = new Set([
+	"GET /edge/signin-throttle",
+	"HEAD /edge/signin-throttle",
+	"GET /edge/certificate-ask",
+	"HEAD /edge/certificate-ask",
+	"GET /.well-known/portikus-preflight/:nonce",
+	"HEAD /.well-known/portikus-preflight/:nonce",
+]);
+
+/** What each key scope may run (SPEC.md section 24.13): a scope covers its own risk and the ones below. */
+const RISKS_OF_SCOPE: Record<ApiKeyScope, readonly Risk[]> = {
+	read: ["read"],
+	write: ["read", "change"],
+	destructive: ["read", "change", "destructive"],
+};
+
+type KeyUse = "skip" | "door" | "browser-only" | "exposed";
+
+function keyUseOf(key: string): KeyUse {
+	if (ANSWERED_BEFORE_SIGN_IN.has(key)) return "skip";
+	if (KEY_DOORS.has(key)) return "door";
+	return operationByKey(key) === undefined ? "browser-only" : "exposed";
+}
+
+/** What a valid key gets on an exposed route, or null when the route's own answer is free. */
+function exposedKeyAnswer(
+	key: string,
+	holder: Staff,
+	scope: ApiKeyScope,
+): { status: number; code?: string } | null {
+	const operation = operationByKey(key);
+	if (!operation) throw new Error(`${key} is not exposed`);
+	if (!RISKS_OF_SCOPE[scope].includes(operation.risk)) {
+		return { status: 403, code: "SCOPE_REQUIRED" };
+	}
+	const access = ROUTE_POLICY[key]?.access;
+	// A key acts as its holder and no more: the holder's own role and ownership still apply.
+	if (access === "admin" && holder === "instructor") {
+		return { status: 403, code: "FORBIDDEN" };
+	}
+	if (access === "owner") return { status: 404 };
+	return null;
+}
+
+test("every route is sorted for the valid-key checks", () => {
+	const uses = new Map<KeyUse, number>();
+	for (const key of httpKeys)
+		uses.set(keyUseOf(key), (uses.get(keyUseOf(key)) ?? 0) + 1);
+	expect(uses.get("skip")).toBe(6);
+	expect(uses.get("door")).toBe(4);
+	expect(uses.get("browser-only")).toBeGreaterThan(150);
+	expect(uses.get("exposed")).toBeGreaterThan(50);
+});
+
+/**
+ * Every kind of valid staff key against one route: browser-only routes
+ * refuse it alone and with a valid cookie; exposed routes apply the
+ * holder's role and the key's scope.
+ */
+async function expectKeysAnswered(
+	app: FastifyInstance,
+	world: World,
+	key: string,
+	own: Sample,
+): Promise<void> {
+	const use = keyUseOf(key);
+	if (use === "skip" || use === "door") return;
+	const keys = await staffKeys();
+	const actors = actorsOf(world);
+	const cookies = [actors.a, actors.b, actors.admin, actors.instructor];
+
+	if (use === "browser-only") {
+		const refused = { status: 403, code: "NOT_AVAILABLE_TO_API_KEYS" };
+		for (const one of keys) {
+			const headers = { authorization: `Bearer ${one.secret}` };
+			await expectKeyAnswer(app, world, key, own, headers, one.label, refused);
+		}
+		// The key wins over a cookie that would have been let in: the cookie is ignored.
+		for (const one of keys.filter((k) => k.scope === "destructive")) {
+			for (const cookie of cookies) {
+				const sent = withOrigin(key, cookie);
+				const headers = { ...sent.headers, authorization: `Bearer ${one.secret}` };
+				await expectKeyAnswer(
+					app,
+					world,
+					key,
+					own,
+					headers,
+					`${one.label} with ${cookie.name}'s cookie`,
+					refused,
+				);
+			}
+		}
+		return;
+	}
+
+	for (const one of keys) {
+		const expected = exposedKeyAnswer(key, one.holder, one.scope);
+		if (!expected) continue;
+		const headers = { authorization: `Bearer ${one.secret}` };
+		await expectKeyAnswer(app, world, key, own, headers, one.label, expected);
+		if (expected.code === "SCOPE_REQUIRED") {
+			// A cookie that would be let in is no way round the key's scope.
+			const sent = withOrigin(key, actors.admin);
+			await expectKeyAnswer(
+				app,
+				world,
+				key,
+				own,
+				{ ...sent.headers, authorization: `Bearer ${one.secret}` },
+				`${one.label} with the administrator's cookie`,
+				expected,
+			);
+		}
+	}
+}
 
 // --- Every caller gets its class's answer --------------
 
@@ -789,13 +1079,16 @@ dbDescribe("refused callers get the class's refusal", () => {
 						expect(calls).toEqual([]);
 					}
 				}
+
+				await expectKeysAnswered(app, world, key, own);
 			}));
 	}
 });
 
+// The routes on a person's own rows have their own test below, with real rows.
 const allowedKeys = httpKeys.filter((key) => {
 	const access = ROUTE_POLICY[key]?.access;
-	return access !== "public" && access !== "preview-edge";
+	return access !== "public" && access !== "preview-edge" && !(key in OWNED_ROUTES);
 });
 
 dbDescribe("allowed callers get through", () => {
@@ -864,17 +1157,15 @@ dbDescribe("allowed callers get through", () => {
 							await expectAllowed(app, key, own, instructor);
 							break;
 						case "api-key": {
-							// Both kinds of key holder get in, whatever the key's scope.
-							for (const [subject, scope] of [
-								["carol", "read"],
-								["ivy", "read"],
-							] as const) {
-								const secret = await keyOf(subject, scope);
-								const holder = {
-									name: `${subject}'s key`,
-									headers: { authorization: `Bearer ${secret}` },
-								};
-								await expectAllowed(app, key, own, holder);
+							// Both kinds of key holder get in, whatever the key's scope, and a
+							// cookie sent along changes nothing.
+							for (const one of await staffKeys()) {
+								const headers = { authorization: `Bearer ${one.secret}` };
+								await expectAllowed(app, key, own, { name: one.label, headers });
+								await expectAllowed(app, key, own, {
+									name: `${one.label} with a student's cookie`,
+									headers: { ...headers, cookie: world.a.jar.cookieHeader() },
+								});
 							}
 							break;
 						}
@@ -903,8 +1194,157 @@ dbTest("a student session gets 403 on every /me/api-keys route", () =>
 			const { res } = await send(app, key, own, withOrigin(key, a).headers);
 			expect(res.statusCode, key).toBe(403);
 		}
-		const keys = await testDb.db.selectFrom("api_keys").select("id").execute();
+		const keys = await testDb.db
+			.selectFrom("api_keys")
+			.select("id")
+			.where("user_id", "in", [world.a.userId, world.b.userId])
+			.execute();
 		expect(keys).toEqual([]);
+	}),
+);
+
+// --- A row that belongs to someone else is a 404 -----------------
+
+/** The whole row as the database holds it, or undefined when it is gone. */
+async function snapshot(table: OwnedRoute["table"], id: string): Promise<unknown> {
+	return testDb.db
+		.selectFrom(table)
+		.selectAll()
+		.where("id", "=", id)
+		.executeTakeFirst();
+}
+
+test("every route whose :id names a person's own row is in the table below", () => {
+	// The ids of these routes stood in as a workspace id before real rows were seeded.
+	for (const key of Object.keys(OWNED_ROUTES)) {
+		expect(ROUTE_POLICY[key], key).toBeDefined();
+	}
+	expect(Object.keys(OWNED_ROUTES).sort()).toEqual([
+		"DELETE /assistant/conversations/:id",
+		"PATCH /me/notifications/:id",
+		"POST /me/api-keys/:id/renew",
+		"POST /me/api-keys/:id/revoke",
+		"POST /me/api-keys/:id/rotate",
+	]);
+});
+
+dbDescribe("someone else's real row is a 404 and stays as it was", () => {
+	for (const [key, route] of Object.entries(OWNED_ROUTES)) {
+		test(key, () =>
+			withWorld(async (app, world) => {
+				const actors = actorsOf(world);
+				const pattern = splitKey(key).url;
+				const first = sampleFor(key, world, world.a);
+				const defaultId = ownedRowOf(pattern)?.id as string;
+				for (const owner of route.owners) {
+					const id = route.rowOf(rows, owner);
+					const sample = { ...first, url: first.url.replace(defaultId, id) };
+					const before = await snapshot(route.table, id);
+					expect(before, `${owner}'s row is real`).toBeDefined();
+
+					for (const other of route.owners.filter((one) => one !== owner)) {
+						const refused = withOrigin(key, actors[other]);
+						const { res, calls } = await send(app, key, sample, refused.headers);
+						expect(res.statusCode, `${key}: ${other} on ${owner}'s row`).toBe(404);
+						expect(calls).toEqual([]);
+					}
+					expect(
+						await snapshot(route.table, id),
+						"a refused request left a mark",
+					).toEqual(before);
+
+					const mine = withOrigin(key, actors[owner]);
+					const { res } = await send(app, key, sample, mine.headers);
+					expect(res.statusCode, `${key}: ${owner} on their own row`).toBe(
+						route.success,
+					);
+					const after = await snapshot(route.table, id);
+					if (route.removes) expect(after, "the row is gone").toBeUndefined();
+					else expect(after, "the owner's request changed the row").not.toEqual(before);
+				}
+			}),
+		);
+	}
+});
+
+// --- A key is the only door a key opens -----------------------
+
+dbTest(
+	"every assistant route refuses a valid staff key, even with its owner's cookie",
+	() =>
+		withWorld(async (app, world) => {
+			const assistantKeys = Object.keys(ROUTE_POLICY).filter(
+				(key) =>
+					splitKey(key).url.startsWith("/assistant/") &&
+					!(ROUTE_POLICY[key]?.websocket && key.startsWith("GET ")),
+			);
+			// The socket's upgrade is refused in ws-authz-matrix.test.ts.
+			expect(assistantKeys.sort()).toEqual([
+				"DELETE /assistant/conversations/:id",
+				"GET /assistant/conversations",
+				"GET /assistant/status",
+				"HEAD /assistant/conversations",
+				"HEAD /assistant/status",
+				"POST /assistant/conversations",
+			]);
+			const actors = actorsOf(world);
+			const refused = { status: 403, code: "NOT_AVAILABLE_TO_API_KEYS" };
+			const cookieOf: Record<Staff, Actor> = {
+				admin: actors.admin,
+				instructor: actors.instructor,
+			};
+			for (const key of assistantKeys) {
+				for (const one of await staffKeys()) {
+					// The holder's own conversation: the strongest case for a request that must fail.
+					const sample = sampleFor(key, world, world.a);
+					sample.url = sample.url.replace(
+						rows.conversation.admin,
+						rows.conversation[one.holder],
+					);
+					const own = withOrigin(key, cookieOf[one.holder]);
+					for (const headers of [
+						{ authorization: `Bearer ${one.secret}` },
+						{ ...own.headers, authorization: `Bearer ${one.secret}` },
+					]) {
+						await expectKeyAnswer(app, world, key, sample, headers, one.label, refused);
+					}
+				}
+			}
+			for (const holder of ["admin", "instructor"] as const) {
+				expect(
+					await snapshot("assistant_conversations", rows.conversation[holder]),
+					"a refused key deleted the holder's conversation",
+				).toBeDefined();
+			}
+			const all = await testDb.db
+				.selectFrom("assistant_conversations")
+				.select("id")
+				.execute();
+			expect(all, "a refused key made a conversation").toHaveLength(2);
+		}),
+);
+
+// An unknown or revoked key is a 401; the administrator's valid cookie is not a fallback.
+dbTest("a key that is no good is never rescued by a valid cookie", () =>
+	withWorld(async (app, world) => {
+		const actors = actorsOf(world);
+		const [good] = await staffKeys();
+		if (!good) throw new Error("no key");
+		// The administrator's keys are all revoked, the owned one included.
+		await testDb.db
+			.updateTable("api_keys")
+			.set({ revoked_at: new Date().toISOString() })
+			.where("user_id", "=", await userIdOf(STAFF_SUBJECT.admin))
+			.execute();
+		const key = "GET /me/settings";
+		const sample = sampleFor(key, world, world.a);
+		for (const bearer of [`portikus_${"x".repeat(40)}`, good.secret]) {
+			const { res } = await send(app, key, sample, {
+				...actors.admin.headers,
+				authorization: `Bearer ${bearer}`,
+			});
+			expect(res.statusCode, "an unusable key fell back to the cookie").toBe(401);
+		}
 	}),
 );
 

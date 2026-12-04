@@ -256,6 +256,50 @@ export class TestAuthenticator {
 }
 
 /**
+ * Give the signed-in account an authenticator app in Settings, Two-factor
+ * sign-in, and close Settings again. The page must already show the app.
+ */
+export async function addAuthenticatorApp(page: Page): Promise<TestAuthenticator> {
+	await page.getByTestId("me").click();
+	await page.getByRole("menuitem", { name: "Settings" }).click();
+	const dialog = page.getByTestId("dialog-editor-settings");
+	await dialog.getByRole("button", { name: "Two-factor sign-in" }).click();
+	await dialog.getByRole("button", { name: "Add an authenticator app" }).click();
+	const key = (await dialog.getByTestId("totp-secret").textContent()) ?? "";
+	const app = TestAuthenticator.fromKey(key);
+	await dialog.getByLabel("Code from your app").fill(await app.nextCode());
+	await dialog.getByRole("button", { name: "Turn on two-step sign-in" }).click();
+	await dialog.getByRole("button", { name: "I have saved them, continue" }).click();
+	await page.keyboard.press("Escape");
+	await expect(dialog).toBeHidden();
+	return app;
+}
+
+/**
+ * Close the account's 30-minute step-up window, as if its last proof were
+ * made 31 minutes ago (SPEC.md section 5.3).
+ */
+export async function lapseStepUp(userId: string): Promise<void> {
+	await query(
+		"update sessions set second_factor_at = now() - interval '31 minutes' where user_id = $1",
+		[userId],
+	);
+}
+
+/** The step-up dialog: "Confirm it's you". */
+export function stepUpDialog(page: Page): Locator {
+	return page.getByRole("alertdialog", { name: "Confirm it's you" });
+}
+
+/** Answer the step-up dialog with the app's next code; it closes on success. */
+export async function proveStepUp(page: Page, app: TestAuthenticator): Promise<void> {
+	const dialog = stepUpDialog(page);
+	await dialog.getByLabel("Two-step sign-in code").fill(await app.nextCode());
+	await dialog.getByRole("button", { name: "Confirm" }).click();
+	await expect(dialog).toBeHidden();
+}
+
+/**
  * Finish the setup page with a test authenticator and continue past the
  * recovery codes. Returns the authenticator and the codes it showed.
  */

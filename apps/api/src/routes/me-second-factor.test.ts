@@ -54,13 +54,16 @@ function get(jar: CookieJar, url: string) {
 	return app.inject({ method: "GET", url, headers: { cookie: jar.cookieHeader() } });
 }
 
-function post(jar: CookieJar, url: string, payload: object = {}) {
-	return app.inject({
+async function post(jar: CookieJar, url: string, payload: object = {}) {
+	const res = await app.inject({
 		method: "POST",
 		url,
 		headers: csrfHeaders(jar, PUBLIC_URL),
 		payload,
 	});
+	// Like a browser, keep the new cookie a gate or step-up sets (SPEC.md section 5.3).
+	jar.capture(res);
+	return res;
 }
 
 async function signIn(user: string): Promise<CookieJar> {
@@ -88,10 +91,17 @@ async function enrol(jar: CookieJar): Promise<{ secret: Buffer; codes: string[] 
 /**
  * Thirty wrong codes, ten in each of three ten-minute windows, so the
  * account's daily cap refuses. Leaves the clock in a fresh ten-minute window.
+ * `waiting` sessions make a request in each window, as an open tab does, so
+ * the idle limit does not end them meanwhile.
  */
-async function spendTheDay(jar: CookieJar, start: number): Promise<void> {
+async function spendTheDay(
+	jar: CookieJar,
+	start: number,
+	waiting: CookieJar[] = [],
+): Promise<void> {
 	for (let window = 0; window < 3; window++) {
 		vi.setSystemTime(start + window * 11 * 60_000);
+		for (const tab of waiting) await get(tab, "/auth/me");
 		for (let i = 0; i < 10; i++) {
 			const res = await post(jar, "/me/second-factor/verify", { code: "WRONG-CODE" });
 			expect(res.statusCode).toBe(403);
@@ -697,7 +707,7 @@ dbDescribe("past a refused count", () => {
 		const start = Date.now();
 		vi.useFakeTimers({ toFake: ["Date"], now: start });
 		try {
-			await spendTheDay(attacker, start);
+			await spendTheDay(attacker, start, [holder]);
 			const refused = await post(holder, "/me/second-factor/verify", {
 				code: totpCode(secret, totpStep(Date.now())),
 			});
@@ -777,7 +787,7 @@ dbDescribe("past a refused count", () => {
 		const start = Date.now();
 		vi.useFakeTimers({ toFake: ["Date"], now: start });
 		try {
-			await spendTheDay(attacker, start);
+			await spendTheDay(attacker, start, [holder]);
 			expect((await passkeySignIn(holder, key)).statusCode).toBe(204);
 		} finally {
 			vi.useRealTimers();
@@ -808,5 +818,197 @@ dbDescribe("past a refused count", () => {
 		}
 		expect((await get(jar, "/auth/me")).json().secondFactor).toBe("verify");
 		expect(lines.some((l) => l.msg === "sign-in counter store failed")).toBe(true);
+	});
+});
+
+/**
+ * Passing the second-factor gate gives the session a new ID, and the cookie
+ * from before stops working (SPEC.md section 5.3).
+ */
+dbDescribe("a new session ID at the second-factor gate", () => {
+	/** A jar holding the same cookies as this one does now. */
+	function copyOf(jar: CookieJar): CookieJar {
+		const copy = new CookieJar();
+		copy.capture(jar.cookieHeader().split("; "));
+		return copy;
+	}
+
+	async function expectReplaced(before: CookieJar, after: CookieJar): Promise<void> {
+		expect(after.cookieHeader()).not.toBe(before.cookieHeader());
+		expect((await get(before, "/auth/me")).statusCode).toBe(401);
+		const me = await get(after, "/auth/me");
+		expect(me.statusCode).toBe(200);
+		expect(me.json().secondFactor).toBeNull();
+	}
+
+	test("enrolling at the gate replaces the session ID", async () => {
+		const jar = await signIn("admin");
+		const before = copyOf(jar);
+		await enrol(jar);
+		await expectReplaced(before, jar);
+	});
+
+	test("a code at the gate replaces the session ID", async () => {
+		const { secret } = await enrol(await signIn("admin"));
+		const jar = await signIn("admin");
+		const before = copyOf(jar);
+		const res = await post(jar, "/me/second-factor/verify", {
+			code: totpCode(secret, totpStep(Date.now()) + 1),
+		});
+		expect(res.statusCode).toBe(204);
+		await expectReplaced(before, jar);
+	});
+
+	test("a passkey at the gate replaces the session ID", async () => {
+		const key = new SoftPasskey(PUBLIC_URL);
+		await enrolPasskey(await signIn("admin"), key);
+		const jar = await signIn("admin");
+		const before = copyOf(jar);
+		expect((await passkeySignIn(jar, key)).statusCode).toBe(204);
+		await expectReplaced(before, jar);
+	});
+
+	test("a factor added after the gate keeps the session ID", async () => {
+		const jar = await signIn("admin");
+		await enrol(jar);
+		const before = copyOf(jar);
+		await enrolPasskey(jar, new SoftPasskey(PUBLIC_URL));
+		expect(jar.cookieHeader()).toBe(before.cookieHeader());
+		expect((await get(before, "/auth/me")).statusCode).toBe(200);
+	});
+});
+
+dbDescribe("one enrolment makes one factor (SPEC.md sections 5.3 and 24.13)", () => {
+	async function started(jar: CookieJar) {
+		const { token, secret } = (await post(jar, "/me/second-factor/totp/start")).json();
+		return { token: token as string, secret: base32Decode(secret) };
+	}
+
+	async function storedCounts() {
+		const factors = await testDb.db
+			.selectFrom("user_second_factors")
+			.select("id")
+			.execute();
+		const codes = await testDb.db
+			.selectFrom("user_recovery_codes")
+			.select("code_hash")
+			.execute();
+		return { factors: factors.length, codes: codes.length };
+	}
+
+	test("parallel TOTP confirmations enroll exactly one factor", async () => {
+		const jar = await signIn("admin");
+		const { token, secret } = await started(jar);
+		const payload = { token, code: totpCode(secret, totpStep(Date.now())) };
+		const headers = csrfHeaders(jar, PUBLIC_URL);
+		const results = await Promise.all(
+			[0, 1, 2].map(() =>
+				app.inject({ method: "POST", url: "/me/second-factor/totp", headers, payload }),
+			),
+		);
+		const won = results.filter((r) => r.statusCode === 200);
+		expect(won).toHaveLength(1);
+		expect(await storedCounts()).toEqual({ factors: 1, codes: 10 });
+		// The winner's codes are the ones stored.
+		const ok = await post(await signIn("admin"), "/me/second-factor/verify", {
+			code: won[0]?.json().recoveryCodes[0],
+		});
+		expect(ok.statusCode).toBe(204);
+	});
+
+	test("a confirmed enrollment token cannot be reused", async () => {
+		const jar = await signIn("admin");
+		const { token, secret } = await started(jar);
+		const step = totpStep(Date.now());
+		const first = await post(jar, "/me/second-factor/totp", {
+			token,
+			code: totpCode(secret, step),
+		});
+		expect(first.statusCode).toBe(200);
+		const again = await post(jar, "/me/second-factor/totp", {
+			token,
+			code: totpCode(secret, step + 1),
+		});
+		expect(again.statusCode).toBe(400);
+		expect(await storedCounts()).toEqual({ factors: 1, codes: 10 });
+	});
+});
+
+dbDescribe("a second-factor change cleans up the account (SPEC.md section 5.3)", () => {
+	async function userId(jar: CookieJar): Promise<string> {
+		return (await get(jar, "/auth/me")).json().id;
+	}
+
+	/** Another signed-in session and a live reset link, which the change must end. */
+	async function bystanders(id: string) {
+		const other = await signIn("admin");
+		const link = await testDb.db
+			.insertInto("account_email_tokens")
+			.values({
+				user_id: id,
+				purpose: "reset",
+				token_hash: crypto.randomUUID(),
+				created_by: null,
+				expires_at: new Date(Date.now() + 30 * 60_000),
+			})
+			.returning("id")
+			.executeTakeFirstOrThrow();
+		return { other, linkId: link.id };
+	}
+
+	async function expectCleaned(jar: CookieJar, other: CookieJar, linkId: string) {
+		expect((await get(jar, "/auth/me")).statusCode).toBe(200);
+		expect((await get(other, "/auth/me")).statusCode).toBe(401);
+		const link = await testDb.db
+			.selectFrom("account_email_tokens")
+			.select("revoked_at")
+			.where("id", "=", linkId)
+			.executeTakeFirstOrThrow();
+		expect(link.revoked_at).not.toBeNull();
+	}
+
+	test("adding a factor", async () => {
+		const jar = await signIn("admin");
+		await enrol(jar);
+		const { other, linkId } = await bystanders(await userId(jar));
+		await enrolPasskey(jar, new SoftPasskey(PUBLIC_URL));
+		await expectCleaned(jar, other, linkId);
+	});
+
+	test("removing a factor", async () => {
+		const jar = await signIn("admin");
+		await enrol(jar);
+		await enrolPasskey(jar, new SoftPasskey(PUBLIC_URL));
+		const [first] = (await get(jar, "/me/second-factor")).json().factors;
+		const { other, linkId } = await bystanders(await userId(jar));
+		const res = await app.inject({
+			method: "DELETE",
+			url: `/me/second-factor/${first.id}`,
+			headers: csrfHeaders(jar, PUBLIC_URL),
+		});
+		expect(res.statusCode).toBe(204);
+		await expectCleaned(jar, other, linkId);
+	});
+
+	test("replacing the recovery codes", async () => {
+		const jar = await signIn("admin");
+		await enrol(jar);
+		const { other, linkId } = await bystanders(await userId(jar));
+		expect((await post(jar, "/me/second-factor/recovery-codes")).statusCode).toBe(200);
+		await expectCleaned(jar, other, linkId);
+	});
+
+	test("a refused removal ends nothing", async () => {
+		const jar = await signIn("admin");
+		await enrol(jar);
+		const [only] = (await get(jar, "/me/second-factor")).json().factors;
+		const { other } = await bystanders(await userId(jar));
+		const res = await app.inject({
+			method: "DELETE",
+			url: `/me/second-factor/${only.id}`,
+			headers: csrfHeaders(jar, PUBLIC_URL),
+		});
+		expect(res.statusCode).toBe(409);
+		expect((await get(other, "/auth/me")).statusCode).toBe(200);
 	});
 });

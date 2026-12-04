@@ -1,4 +1,4 @@
-import { requireRole, requireUser } from "@portikus/auth";
+import { isStaff, requireRole, requireUser } from "@portikus/auth";
 import {
 	CreateInvitationRequest,
 	type CreateInvitationResponse,
@@ -16,9 +16,11 @@ import {
 	INVITATION_COLUMNS,
 	toInvitation,
 } from "../admin/invitations.js";
+import { alertKeyStaffChange } from "../api-keys/staff-changes.js";
 import type { ServerDeps } from "../deps.js";
 import { parseOr400, sendError, UuidParam } from "../http.js";
 import { requestMetadata } from "../sessions/start-session.js";
+import { requireStepUp } from "../sessions/step-up.js";
 
 /**
  * Invite, list and revoke invitations; a first sign-in from an upstream
@@ -63,12 +65,31 @@ export function registerAdminInvitationRoutes(
 				"Inviting an instructor or administrator needs a key with destructive scope.",
 			);
 		}
+		// Inviting staff is a listed sensitive action (SPEC.md section 5.3).
+		if (
+			isStaff(fields.role) &&
+			!(await requireStepUp(db, request, reply, { kind: "window" }))
+		) {
+			return reply;
+		}
 		if (sendEmail && !(await accountEmailEnabled(db))) {
 			return sendAdminSendFailure(reply, "disabled");
 		}
 		let created: Awaited<ReturnType<typeof createInvitation>>;
 		try {
-			created = await createInvitation(db, actor.id, fields, requestMetadata(request));
+			created = await createInvitation(
+				db,
+				actor.id,
+				fields,
+				requestMetadata(request),
+				async (trx) => {
+					if (!isStaff(fields.role)) return;
+					await alertKeyStaffChange(trx, request, {
+						action: `invited ${fields.email} to join as`,
+						target: `an ${fields.role}`,
+					});
+				},
+			);
 		} catch (err) {
 			if (!isUniqueViolation(err)) throw err;
 			return sendError(
@@ -97,13 +118,20 @@ export function registerAdminInvitationRoutes(
 		if (!params) return;
 		const row = await db
 			.selectFrom("account_invitations")
-			.select(["id", "email"])
+			.select(["id", "email", "role"])
 			.where("id", "=", params.id)
 			.where("claimed_at", "is", null)
 			.where("revoked_at", "is", null)
 			.executeTakeFirst();
 		if (!row) {
 			return sendError(reply, 404, "NOT_FOUND", "No waiting invitation with this ID.");
+		}
+		// Sending a staff invitation is inviting staff (SPEC.md section 5.3).
+		if (
+			isStaff(row.role) &&
+			!(await requireStepUp(db, request, reply, { kind: "window" }))
+		) {
+			return reply;
 		}
 		if (!(await accountEmailEnabled(db)))
 			return sendAdminSendFailure(reply, "disabled");

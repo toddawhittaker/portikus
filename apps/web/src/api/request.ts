@@ -1,5 +1,10 @@
-import { ApiError as ApiErrorBody } from "@portikus/contracts";
+import {
+	ApiError as ApiErrorBody,
+	type StepUpNeed,
+	StepUpRequiredError,
+} from "@portikus/contracts";
 import type { ZodType } from "zod";
+import { promptStepUp } from "./stepUpPrompt.js";
 
 /** The fallback sentence when an error carries no message of its own (SPEC.md §28). */
 export const SOMETHING_WENT_WRONG = "Something went wrong. Please try again.";
@@ -16,12 +21,23 @@ export class SessionEndedError extends Error {
 export class ApiError extends Error {
 	readonly status: number;
 	readonly code: string | undefined;
+	/** What a `STEP_UP_REQUIRED` refusal asks for (SPEC.md section 5.3). */
+	readonly stepUp: StepUpNeed | undefined;
 
-	constructor(status: number, message: string, code?: string) {
+	constructor(status: number, message: string, code?: string, stepUp?: StepUpNeed) {
 		super(message);
 		this.name = "ApiError";
 		this.status = status;
 		this.code = code;
+		this.stepUp = stepUp;
+	}
+}
+
+/** The person closed the step-up dialog, so the action was not sent again. */
+export class StepUpCancelledError extends ApiError {
+	constructor() {
+		super(403, "Cancelled. Nothing was changed.", "STEP_UP_CANCELLED");
+		this.name = "StepUpCancelledError";
 	}
 }
 
@@ -30,27 +46,45 @@ export async function toApiError(response: Response): Promise<Error> {
 	if (response.status === 401) return new SessionEndedError();
 	const body = await response.json().catch(() => null);
 	const parsed = ApiErrorBody.safeParse(body);
+	const stepUp = StepUpRequiredError.safeParse(body);
 	return new ApiError(
 		response.status,
 		parsed.success ? parsed.data.message : SOMETHING_WENT_WRONG,
 		parsed.success ? parsed.data.code : undefined,
+		stepUp.success ? stepUp.data.stepUp : undefined,
 	);
+}
+
+/**
+ * Ask for the proof a refusal names. Resolves once it is made; throws the
+ * refusal when nothing can ask, and StepUpCancelledError on Cancel.
+ */
+async function proveFor(refusal: ApiError): Promise<void> {
+	const asked = refusal.stepUp ? promptStepUp(refusal.stepUp) : null;
+	if (asked === null) throw refusal;
+	if (!(await asked)) throw new StepUpCancelledError();
 }
 
 /**
  * Fetch `input` and parse the response through `schema`. A 204 resolves to
  * undefined, which is why callers of a no-content route pass a schema that
- * accepts it.
+ * accepts it. An action refused for want of a step-up proof asks for one
+ * and is sent once more (SPEC.md section 5.3); the refusal came before the
+ * action ran, so sending it again does it once.
  */
 export async function request<T>(
 	schema: ZodType<T>,
 	input: string,
 	init?: RequestInit,
 ): Promise<T> {
-	const response = await fetch(input, { credentials: "same-origin", ...init });
+	let response = await fetch(input, { credentials: "same-origin", ...init });
 
 	if (!response.ok) {
-		throw await toApiError(response);
+		const error = await toApiError(response);
+		if (!(error instanceof ApiError) || error.code !== "STEP_UP_REQUIRED") throw error;
+		await proveFor(error);
+		response = await fetch(input, { credentials: "same-origin", ...init });
+		if (!response.ok) throw await toApiError(response);
 	}
 
 	if (response.status === 204) {

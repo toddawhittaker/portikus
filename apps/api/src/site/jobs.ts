@@ -12,6 +12,7 @@ import {
 	type SiteJobView,
 } from "@portikus/contracts";
 import { type Database, recordAudit } from "@portikus/db";
+import type { FastifyBaseLogger } from "fastify";
 import type { Kysely } from "kysely";
 import { recordAuditOnce } from "../audit-once.js";
 import {
@@ -161,13 +162,14 @@ export async function requestSiteJob(
 	db: Kysely<Database>,
 	dir: string,
 	actor: string,
+	log: Pick<FastifyBaseLogger, "error">,
 	body: SiteJobBody,
 ): Promise<SiteJobView> {
 	const id = randomUUID();
 	const requestedAt = new Date().toISOString();
 	const file = { ...body, version: 1, id, requestedAt } as SiteJobRequest;
-	await sweepTempRequests(dir);
-	await writeRequestFile(dir, file, REQUEST_MODE);
+	// The row comes first: the root job may pick the file up at once, so no
+	// request it can run is ever without one (SPEC.md section 24.11).
 	await recordAudit(db, {
 		actor,
 		target: id,
@@ -175,6 +177,20 @@ export async function requestSiteJob(
 		result: "ok",
 		metadata: requestSummary(body),
 	});
+	try {
+		await sweepTempRequests(dir);
+		await writeRequestFile(dir, file, REQUEST_MODE);
+	} catch (error) {
+		// Under the same job ID, so the row above is not read as a job that ran.
+		await recordAudit(db, {
+			actor,
+			target: id,
+			action: "site.job_requested",
+			result: "failed",
+			metadata: { kind: body.kind },
+		}).catch((e) => log.error({ err: e }, "could not audit a failed site job request"));
+		throw error;
+	}
 	return queuedView(id, requestedAt);
 }
 

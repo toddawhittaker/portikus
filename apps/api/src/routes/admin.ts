@@ -1,6 +1,7 @@
 import {
 	grantAdministrator,
 	grantInstructor,
+	isStaff,
 	type RoleChange,
 	requireRole,
 	requireUser,
@@ -31,9 +32,11 @@ import {
 } from "../admin/users.js";
 import { queryAdminUsers } from "../admin/users-query.js";
 import { revokeKeys } from "../api-keys/actions.js";
+import { accountLabel, alertKeyStaffChange } from "../api-keys/staff-changes.js";
 import type { ServerDeps } from "../deps.js";
 import { parseOr400, sendError, UuidParam } from "../http.js";
 import { requestMetadata } from "../sessions/start-session.js";
+import { requireStepUp } from "../sessions/step-up.js";
 import { knownCodeHelpLanguages } from "../site/switches.js";
 import { workspaceViews } from "../workspaces/workspace-view.js";
 import { closeLanguageServerSockets } from "./language-servers.js";
@@ -291,6 +294,15 @@ export function registerAdminRoutes(app: FastifyInstance, deps: ServerDeps): voi
 		if (!before) {
 			return sendError(reply, 404, "NOT_FOUND", "Platform settings are not set yet");
 		}
+		// Account email carries sign-in links, so switching it is a listed
+		// sign-in change (SPEC.md section 5.3); the other settings are not.
+		if (
+			body.accountEmailEnabled !== undefined &&
+			body.accountEmailEnabled !== before.account_email_enabled &&
+			!(await requireStepUp(db, request, reply, { kind: "window" }))
+		) {
+			return reply;
+		}
 
 		// Only the fields the request names are written; the rest keep their value.
 		const changes: SettingsUpdate = {
@@ -389,7 +401,9 @@ export function registerAdminRoutes(app: FastifyInstance, deps: ServerDeps): voi
 	/**
 	 * One role route: run the grant or revoke in a transaction, audit
 	 * `user.role_changed` only when the role actually changed, and answer a
-	 * refusal with its message.
+	 * refusal with its message. A route that grants a staff role names it in
+	 * `granted`, so a key that makes the grant raises the alert (SPEC.md
+	 * section 20.4).
 	 */
 	function roleRoute<R extends string>(
 		path: string,
@@ -399,6 +413,7 @@ export function registerAdminRoutes(app: FastifyInstance, deps: ServerDeps): voi
 			targetId: string,
 		) => Promise<({ ok: true } & RoleChange) | { ok: false; reason: R | "not_found" }>,
 		refusals: Record<R, string>,
+		granted?: "administrator" | "instructor",
 	): void {
 		app.post(path, adminOnly, async (request, reply) => {
 			const actor = requireUser(request);
@@ -428,6 +443,12 @@ export function registerAdminRoutes(app: FastifyInstance, deps: ServerDeps): voi
 							...requestMetadata(request),
 						},
 					});
+					if (granted) {
+						await alertKeyStaffChange(trx, request, {
+							action: `granted the ${granted} role to`,
+							target: await accountLabel(trx, id),
+						});
+					}
 				}
 				// A key is staff-only; once the person is a student it must not come back on a later promotion.
 				if (changed.ok && changed.to === "student" && changed.from !== "student") {
@@ -452,6 +473,7 @@ export function registerAdminRoutes(app: FastifyInstance, deps: ServerDeps): voi
 		"/admin/users/:id/promote",
 		(trx, _actorId, targetId) => grantAdministrator(trx, targetId),
 		{ course_account: "Only SSO accounts can be administrators." },
+		"administrator",
 	);
 
 	roleRoute(
@@ -473,6 +495,7 @@ export function registerAdminRoutes(app: FastifyInstance, deps: ServerDeps): voi
 			course_account: "Only SSO accounts can be instructors.",
 			granted_administrator: "Demote first.",
 		},
+		"instructor",
 	);
 
 	roleRoute(
@@ -487,6 +510,19 @@ export function registerAdminRoutes(app: FastifyInstance, deps: ServerDeps): voi
 		const params = parseOr400(UuidParam, request.params, reply);
 		if (!params) return;
 		const id = params.id;
+		const target = await db
+			.selectFrom("users")
+			.select(["role", "disabled_at"])
+			.where("id", "=", id)
+			.executeTakeFirst();
+		const staffReenable = isStaff(target?.role) && target?.disabled_at != null;
+		// Re-enabling a staff account is a listed sensitive action (SPEC.md section 5.3).
+		if (
+			isStaff(target?.role) &&
+			!(await requireStepUp(db, request, reply, { kind: "window" }))
+		) {
+			return reply;
+		}
 		const updated = await db.transaction().execute(async (trx) => {
 			const now = new Date().toISOString();
 			const row = await trx
@@ -503,8 +539,18 @@ export function registerAdminRoutes(app: FastifyInstance, deps: ServerDeps): voi
 				target: id,
 				action: "user.enabled",
 				result: "ok",
-				metadata: requestMetadata(request),
+				// A staff re-enable is one a key's revoke or expire can list and undo (SPEC.md section 20.4).
+				metadata: {
+					...requestMetadata(request),
+					...(staffReenable ? { staffReenable: true, role: row.role } : {}),
+				},
 			});
+			if (staffReenable) {
+				await alertKeyStaffChange(trx, request, {
+					action: "re-enabled the staff account of",
+					target: await accountLabel(trx, id),
+				});
+			}
 			return row;
 		});
 		if (!updated) {

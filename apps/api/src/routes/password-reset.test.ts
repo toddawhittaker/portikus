@@ -25,10 +25,34 @@ import { collectingLogger } from "@portikus/observability/testing";
 import bcrypt from "bcryptjs";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { createAdminSender } from "../account-email/admin-send.js";
 import { issueAccountEmailToken } from "../account-email/tokens.js";
+import { editDexUser } from "../admin/dex-user-edit.js";
 import { toAuthOptions } from "../auth-options.js";
 import { buildServer } from "../server.js";
+import { failAuditFor } from "../testing/fail-audit.js";
 import { PUBLIC_URL, testConfig } from "../testing/test-support.js";
+
+/** A send the next reset email waits in, then succeeds or fails as `release` says. */
+const sendHold = vi.hoisted(() => ({
+	next: null as null | { entered: () => void; release: Promise<boolean> },
+}));
+vi.mock("../account-email/send.js", async (importOriginal) => {
+	const real = await importOriginal<typeof import("../account-email/send.js")>();
+	return {
+		...real,
+		sendAccountEmail: async (...args: Parameters<typeof real.sendAccountEmail>) => {
+			const hold = sendHold.next;
+			sendHold.next = null;
+			if (hold) {
+				hold.entered();
+				if (!(await hold.release))
+					return { ok: false as const, reason: "failed" as const };
+			}
+			return real.sendAccountEmail(...args);
+		},
+	};
+});
 
 /**
  * Forgotten password by email (SPEC.md sections 5.3 and 24.13): one answer
@@ -49,6 +73,35 @@ let dex: DexApi;
 let app: FastifyInstance;
 let mailFile: string;
 let lines: Record<string, unknown>[];
+
+/** A pause the API's next Dex listing waits in, after Dex has answered. */
+let pauseAfterList: { reached: () => void; release: Promise<void> } | null = null;
+/** Makes the API's Dex password updates fail as an unreachable Dex does. */
+let failUpdates = false;
+/** How many times the API listed Dex's passwords. */
+let listCalls = 0;
+
+/** The API's Dex client, with the test's pause and failure points. */
+function hookedDex(base: DexApi): DexApi {
+	return {
+		...base,
+		async listPasswords() {
+			listCalls++;
+			const listed = await base.listPasswords();
+			const pause = pauseAfterList;
+			pauseAfterList = null;
+			if (pause) {
+				pause.reached();
+				await pause.release;
+			}
+			return listed;
+		},
+		async updatePassword(email, hash) {
+			if (failUpdates) throw Object.assign(new Error("unavailable"), { code: 14 });
+			return base.updatePassword(email, hash);
+		},
+	};
+}
 
 beforeAll(async () => {
 	testDb = await createTestDb();
@@ -76,6 +129,10 @@ let mailCount = 0;
 beforeEach(async () => {
 	await testDb.truncate();
 	fake.passwords.clear();
+	pauseAfterList = null;
+	failUpdates = false;
+	listCalls = 0;
+	sendHold.next = null;
 	mailFile = join(dir, `mail-${++mailCount}.jsonl`);
 	await switchOn(true);
 	const collected = collectingLogger("debug");
@@ -86,7 +143,7 @@ beforeEach(async () => {
 		config,
 		logger: collected.logger,
 		oidc: createOidcClient(toAuthOptions(config)),
-		dex,
+		dex: hookedDex(dex),
 	});
 	await app.ready();
 	return async () => {
@@ -249,7 +306,7 @@ dbDescribe("asking for a reset link", () => {
 		expect(mails()).toEqual([]);
 	});
 
-	test("a new reset link revokes older reset and invitation links only once it is sent", async () => {
+	test("an anonymous reset preserves a pending invitation", async () => {
 		const id = await account("alice@example.edu");
 		const invite = await issueAccountEmailToken(testDb.db, {
 			userId: id,
@@ -258,45 +315,41 @@ dbDescribe("asking for a reset link", () => {
 		});
 		await requestReset("alice@example.edu");
 		await settled(1);
-		const rows = await testDb.db
+		expect(mails()).toHaveLength(1);
+		const live = await testDb.db
 			.selectFrom("account_email_tokens")
-			.select(["id", "revoked_at"])
+			.select("purpose")
 			.where("user_id", "=", id)
-			.orderBy("created_at")
+			.where("revoked_at", "is", null)
+			.orderBy("purpose")
 			.execute();
-		expect(rows.map((r) => [r.id === invite.id, r.revoked_at !== null])).toEqual([
-			[true, true],
-			[false, false],
-		]);
+		expect(live.map((r) => r.purpose)).toEqual(["invite", "reset"]);
+		expect((await completeReset(invite.token)).statusCode).toBe(204);
 	});
 
-	test("a reset link that could not be sent is revoked and the older link stays live", async () => {
+	test("a reset link that could not be sent is revoked and the invitation stays live", async () => {
 		const id = await account("alice@example.edu");
-		await requestReset("alice@example.edu");
-		await settled(1);
-		// Mail now fails: no capture file, and no SMTP server is set.
-		await app.close();
-		const config = testConfig(mock.issuer);
-		app = buildServer({
-			db: testDb.db,
-			config,
-			logger: collectingLogger("debug").logger,
-			oidc: createOidcClient(toAuthOptions(config)),
-			dex,
+		const invite = await issueAccountEmailToken(testDb.db, {
+			userId: id,
+			purpose: "invite",
+			createdBy: null,
 		});
-		await app.ready();
+		// Mail fails: no capture file, and no SMTP server is set.
+		await app.close();
+		await rebuild(testConfig(mock.issuer));
 		expect((await requestReset("alice@example.edu")).statusCode).toBe(202);
-		await settled(2);
+		await settled(1);
 		const rows = await testDb.db
 			.selectFrom("account_email_tokens")
 			.select(["id", "revoked_at"])
 			.where("user_id", "=", id)
-			.orderBy("created_at")
+			.where("purpose", "=", "reset")
 			.execute();
-		expect(rows.map((r) => r.revoked_at !== null)).toEqual([false, true]);
+		expect(rows.map((r) => r.revoked_at !== null)).toEqual([true]);
 		const audits = await auditRows("user.password_reset_requested");
-		expect(audits.map((r) => r.result)).toEqual(["ok", "failed"]);
-		expect(audits[1]?.metadata).toMatchObject({ tokenId: rows[1]?.id });
+		expect(audits.map((r) => r.result)).toEqual(["failed"]);
+		expect(audits[0]?.metadata).toMatchObject({ tokenId: rows[0]?.id });
+		expect((await completeReset(invite.token)).statusCode).toBe(204);
 	});
 
 	test("a request without the site's origin is refused", async () => {
@@ -326,17 +379,303 @@ dbDescribe("asking for a reset link", () => {
 		// Another address is not held back.
 		expect((await requestReset("x6@example.edu", "198.51.100.1")).statusCode).toBe(202);
 	});
+});
 
-	test("one account gets three emails an hour, and the fourth request still answers 202", async () => {
-		await account("alice@example.edu");
-		for (let i = 0; i < 4; i++) {
-			const res = await requestReset("alice@example.edu", `198.51.100.${i}`);
-			expect(res.statusCode).toBe(202);
+/** Rebuild the API with another configuration, as the mail tests need. */
+async function rebuild(config: ReturnType<typeof testConfig>) {
+	app = buildServer({
+		db: testDb.db,
+		config,
+		logger: collectingLogger("debug").logger,
+		oidc: createOidcClient(toAuthOptions(config)),
+		dex: hookedDex(dex),
+	});
+	await app.ready();
+}
+
+async function accountCount(key: string): Promise<number> {
+	const row = await testDb.db
+		.selectFrom("signin_counters")
+		.select("count")
+		.where("scope", "=", "reset-account")
+		.where("key", "=", key)
+		.executeTakeFirst();
+	return row?.count ?? 0;
+}
+
+async function liveResetLinks(userId: string) {
+	return testDb.db
+		.selectFrom("account_email_tokens")
+		.select("id")
+		.where("user_id", "=", userId)
+		.where("purpose", "=", "reset")
+		.where("used_at", "is", null)
+		.where("revoked_at", "is", null)
+		.where("expires_at", ">", new Date())
+		.execute();
+}
+
+dbDescribe("repeated reset requests (SPEC.md section 5.3)", () => {
+	test("reuse a live link: one email, and the allowance is not spent", async () => {
+		const id = await account("alice@example.edu");
+		for (let i = 0; i < 5; i++) {
+			expect(
+				(await requestReset("alice@example.edu", `198.51.100.${i}`)).statusCode,
+			).toBe(202);
+			await settled(i + 1);
 		}
+		expect(mails()).toHaveLength(1);
+		expect(await accountCount("alice@example.edu")).toBe(1);
+		expect(await liveResetLinks(id)).toHaveLength(1);
+		expect((await completeReset(tokenFrom(mails()[0]?.text ?? ""))).statusCode).toBe(
+			204,
+		);
+	});
+
+	test("a link whose audit row cannot be written does not work", async () => {
+		const id = await account("alice@example.edu");
+		const restore = await failAuditFor(testDb.db, "user.password_reset_requested");
+		try {
+			expect((await requestReset("alice@example.edu")).statusCode).toBe(202);
+			await vi.waitFor(async () => {
+				const revoked = await testDb.db
+					.selectFrom("account_email_tokens")
+					.select("id")
+					.where("user_id", "=", id)
+					.where("revoked_at", "is not", null)
+					.execute();
+				expect(revoked).toHaveLength(1);
+			});
+		} finally {
+			await restore();
+		}
+		expect(await liveResetLinks(id)).toEqual([]);
+		const token = tokenFrom(mails()[0]?.text ?? "");
+		expect((await completeReset(token)).statusCode).toBe(400);
+	});
+
+	test("requests at the same moment send one link", async () => {
+		await account("alice@example.edu");
+		let entered = () => {};
+		const atSend = new Promise<void>((resolve) => {
+			entered = resolve;
+		});
+		let finish: (ok: boolean) => void = () => {};
+		sendHold.next = {
+			entered,
+			release: new Promise<boolean>((resolve) => {
+				finish = resolve;
+			}),
+		};
+		// The first request's link is made and its send held; the others then read Dex and decide.
+		await requestReset("alice@example.edu");
+		await atSend;
+		await Promise.all(
+			[1, 2].map((i) => requestReset("alice@example.edu", `198.51.100.${i}`)),
+		);
+		// Both answer at once, as reuses of the link being sent, while its send is still held.
+		await settled(2);
+		expect(listCalls).toBe(3);
+		const early = await auditRows("user.password_reset_requested");
+		expect(early.map((r) => r.metadata)).toEqual([
+			expect.objectContaining({ reused: true, stillSending: true }),
+			expect.objectContaining({ reused: true, stillSending: true }),
+		]);
+		finish(true);
 		await settled(3);
-		// Let the fourth, throttled task finish too.
-		await new Promise((r) => setTimeout(r, 200));
-		expect(mails()).toHaveLength(3);
+		expect(mails()).toHaveLength(1);
+		expect(await accountCount("alice@example.edu")).toBe(1);
+	});
+
+	test("requests sent together send one link", async () => {
+		await account("alice@example.edu");
+		await Promise.all(
+			[0, 1, 2].map((i) => requestReset("alice@example.edu", `198.51.100.${i}`)),
+		);
+		await settled(3);
+		expect(mails()).toHaveLength(1);
+		expect(await accountCount("alice@example.edu")).toBe(1);
+	});
+
+	test("at the send cap a live link keeps working", async () => {
+		const id = await account("alice@example.edu");
+		await requestReset("alice@example.edu");
+		await settled(1);
+		await testDb.db
+			.updateTable("signin_counters")
+			.set({ count: 3 })
+			.where("scope", "=", "reset-account")
+			.execute();
+		for (let i = 0; i < 3; i++) {
+			await requestReset("alice@example.edu", `198.51.100.${i}`);
+			await settled(i + 2);
+		}
+		expect(mails()).toHaveLength(1);
+		expect(await liveResetLinks(id)).toHaveLength(1);
+		expect((await completeReset(tokenFrom(mails()[0]?.text ?? ""))).statusCode).toBe(
+			204,
+		);
+	});
+
+	test("once the link expires, the next request sends one new link", async () => {
+		const start = Date.now();
+		vi.useFakeTimers({ toFake: ["Date"] });
+		try {
+			vi.setSystemTime(start);
+			await account("alice@example.edu");
+			await requestReset("alice@example.edu");
+			await settled(1);
+			vi.setSystemTime(start + 31 * 60_000);
+			for (let i = 0; i < 3; i++) {
+				await requestReset("alice@example.edu", `198.51.100.${i}`);
+				await settled(i + 2);
+			}
+			const sent = mails();
+			expect(sent).toHaveLength(2);
+			expect(await accountCount("alice@example.edu")).toBe(2);
+			expect((await completeReset(tokenFrom(sent[0]?.text ?? ""))).statusCode).toBe(
+				400,
+			);
+			expect((await completeReset(tokenFrom(sent[1]?.text ?? ""))).statusCode).toBe(
+				204,
+			);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test("one Dex lookup per issuance, made under the account's lock", async () => {
+		await account("alice@example.edu");
+		await requestReset("alice@example.edu");
+		await settled(1);
+		expect(listCalls).toBe(1);
+		// A reused link needs the lookup too, to know the address is still current.
+		await requestReset("alice@example.edu", "198.51.100.1");
+		await settled(2);
+		expect(listCalls).toBe(2);
+	});
+
+	test("an email change that lands while a request reads Dex leaves no live link", async () => {
+		const id = await account("old@example.edu");
+		let reached = () => {};
+		const atPause = new Promise<void>((resolve) => {
+			reached = resolve;
+		});
+		let release = () => {};
+		pauseAfterList = {
+			reached,
+			release: new Promise<void>((resolve) => {
+				release = resolve;
+			}),
+		};
+		await requestReset("old@example.edu");
+		// The task has read the old address from Dex under the account's lock.
+		await atPause;
+		const config = testConfig(mock.issuer, { MAIL_CAPTURE_FILE: mailFile });
+		const logger = collectingLogger("debug").logger;
+		// The change waits for that lock, then ends every link the request made.
+		const edited = editDexUser(
+			{
+				db: testDb.db,
+				dex,
+				sender: createAdminSender({ db: testDb.db, config, logger }),
+				publicUrl: PUBLIC_URL,
+			},
+			{ id, actorId: id, body: { email: "new@example.edu" }, metadata: {} },
+		);
+		release();
+		expect(await edited).toMatchObject({ emailed: true });
+		// Closing waits for the detached task.
+		await app.close();
+		expect(await liveResetLinks(id)).toEqual([]);
+	});
+
+	test("after an email change only the new address can ask for a link", async () => {
+		const id = await account("old@example.edu");
+		const config = testConfig(mock.issuer, { MAIL_CAPTURE_FILE: mailFile });
+		await editDexUser(
+			{
+				db: testDb.db,
+				dex,
+				sender: createAdminSender({
+					db: testDb.db,
+					config,
+					logger: collectingLogger("debug").logger,
+				}),
+				publicUrl: PUBLIC_URL,
+			},
+			{ id, actorId: id, body: { email: "new@example.edu" }, metadata: {} },
+		);
+		const before = mails().length;
+		await requestReset("old@example.edu");
+		await requestReset("new@example.edu", "198.51.100.1");
+		await settled(1);
+		const sent = mails().slice(before);
+		expect(sent.map((m) => m.to[0]?.address)).toEqual(["new@example.edu"]);
+		expect(sent[0]?.text).toContain("/reset-password#");
+	});
+
+	test("a request during a send that then fails sends nothing; asking again sends a link", async () => {
+		const id = await account("alice@example.edu");
+		let entered = () => {};
+		const atSend = new Promise<void>((resolve) => {
+			entered = resolve;
+		});
+		let finish: (ok: boolean) => void = () => {};
+		sendHold.next = {
+			entered,
+			release: new Promise<boolean>((resolve) => {
+				finish = resolve;
+			}),
+		};
+		await requestReset("alice@example.edu");
+		// The first link is issued and its send is under way.
+		await atSend;
+		await requestReset("alice@example.edu", "198.51.100.1");
+		// The second request answers at once as a reuse of the link being sent, without waiting.
+		await settled(1);
+		finish(false);
+		await settled(2);
+		const audits = await auditRows("user.password_reset_requested");
+		expect(audits.map((r) => r.result)).toEqual(["ok", "failed"]);
+		expect(audits[0]?.metadata).toMatchObject({ reused: true, stillSending: true });
+		expect(mails()).toHaveLength(0);
+		expect(await liveResetLinks(id)).toEqual([]);
+		// The accepted cost: the person asks again, and this time a link goes out.
+		await requestReset("alice@example.edu", "198.51.100.2");
+		await settled(3);
+		const sent = mails();
+		expect(sent).toHaveLength(1);
+		expect(await liveResetLinks(id)).toHaveLength(1);
+		expect((await completeReset(tokenFrom(sent[0]?.text ?? ""))).statusCode).toBe(204);
+	});
+
+	test("a request during a send that succeeds reuses that link and sends nothing", async () => {
+		const id = await account("alice@example.edu");
+		let entered = () => {};
+		const atSend = new Promise<void>((resolve) => {
+			entered = resolve;
+		});
+		let finish: (ok: boolean) => void = () => {};
+		sendHold.next = {
+			entered,
+			release: new Promise<boolean>((resolve) => {
+				finish = resolve;
+			}),
+		};
+		await requestReset("alice@example.edu");
+		await atSend;
+		await requestReset("alice@example.edu", "198.51.100.1");
+		await vi.waitFor(() => expect(listCalls).toBe(2));
+		finish(true);
+		await settled(2);
+		expect(mails()).toHaveLength(1);
+		expect(await accountCount("alice@example.edu")).toBe(1);
+		expect(await liveResetLinks(id)).toHaveLength(1);
+		const audits = await auditRows("user.password_reset_requested");
+		expect(
+			audits.filter((r) => (r.metadata as { reused?: boolean }).reused),
+		).toHaveLength(1);
 	});
 });
 
@@ -433,6 +772,70 @@ dbDescribe("completing a reset", () => {
 				}),
 			}),
 		]);
+	});
+
+	test.each(["reset", "invite"] as const)(
+		"racing completions of one %s link: exactly one succeeds",
+		async (purpose) => {
+			const id = await account("alice@example.edu");
+			const issued = await issueAccountEmailToken(testDb.db, {
+				userId: id,
+				purpose,
+				createdBy: null,
+			});
+			const results = await Promise.all(
+				[0, 1, 2, 3].map((i) =>
+					completeReset(issued.token, `racing-password-number-${i}`, `198.51.100.${i}`),
+				),
+			);
+			expect(results.map((r) => r.statusCode).sort()).toEqual([204, 400, 400, 400]);
+			expect(await auditRows("user.password_reset_by_email")).toHaveLength(1);
+		},
+	);
+
+	test("a forced Dex failure leaves the account gated and a retry completes", async () => {
+		const { id, token } = await linkFor("alice@example.edu");
+		await testDb.db
+			.updateTable("users")
+			.set({ must_change_password: false })
+			.where("id", "=", id)
+			.execute();
+		await createSession(testDb.db, id, 3600, { method: "oidc", courseUserId: null });
+		const other = await issueAccountEmailToken(testDb.db, {
+			userId: id,
+			purpose: "invite",
+			createdBy: null,
+		});
+		const gated = async () =>
+			(
+				await testDb.db
+					.selectFrom("users")
+					.select("must_change_password")
+					.where("id", "=", id)
+					.executeTakeFirstOrThrow()
+			).must_change_password;
+
+		failUpdates = true;
+		const failed = await completeReset(token);
+		expect(failed.statusCode).toBe(503);
+		expect(failed.json().code).toBe("DEX_UNAVAILABLE");
+		expect(await gated()).toBe(true);
+		const sessions = await testDb.db
+			.selectFrom("sessions")
+			.select("id")
+			.where("user_id", "=", id)
+			.execute();
+		expect(sessions).toEqual([]);
+		expect(await auditRows("user.password_reset_by_email")).toEqual([]);
+
+		failUpdates = false;
+		expect((await completeReset(token)).statusCode).toBe(204);
+		expect(await gated()).toBe(false);
+		const hash = fake.passwords.get("alice@example.edu")?.hash.toString("utf8") ?? "";
+		expect(await bcrypt.compare(NEW, hash)).toBe(true);
+		expect(await auditRows("user.password_reset_by_email")).toHaveLength(1);
+		// The other link ended with the first try and stays ended.
+		expect((await completeReset(other.token)).statusCode).toBe(400);
 	});
 
 	test("a link works once", async () => {

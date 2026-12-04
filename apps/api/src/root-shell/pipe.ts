@@ -1,6 +1,6 @@
 import type { Socket } from "node:net";
 import type { WebSocket } from "@fastify/websocket";
-import { loadSession, sessionGate } from "@portikus/auth";
+import { sessionGate } from "@portikus/auth";
 import {
 	CloseCode,
 	MAX_INPUT_FRAME_BYTES,
@@ -11,6 +11,7 @@ import { TerminalClientMessage, type TerminalServerMessage } from "@portikus/eve
 import type { FastifyBaseLogger } from "fastify";
 import type { Kysely } from "kysely";
 import type { RawData } from "ws";
+import { loadOpenSession } from "../sessions/rotate.js";
 import { pipeBackpressure } from "../workspaces/terminal-pipe.js";
 import {
 	encodeFrame,
@@ -61,7 +62,7 @@ export async function rootShellSessionValid(
 	db: Kysely<Database>,
 	sessionToken: string | null,
 ): Promise<boolean> {
-	const user = sessionToken ? await loadSession(db, sessionToken) : null;
+	const user = sessionToken ? await loadOpenSession(db, sessionToken) : null;
 	return user !== null && !sessionGate(user) && user.role === "administrator";
 }
 

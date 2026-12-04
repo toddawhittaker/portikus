@@ -129,6 +129,18 @@ function post(url: string, jar: CookieJar) {
 	});
 }
 
+async function postBody(url: string, jar: CookieJar, payload: object) {
+	const res = await app.inject({
+		method: "POST",
+		url,
+		headers: { cookie: jar.cookieHeader(), origin: ORIGIN },
+		payload,
+	});
+	// Like a browser, keep the new cookie a gate sets (SPEC.md section 5.3).
+	jar.capture(res);
+	return res;
+}
+
 function get(url: string, jar: CookieJar) {
 	return app.inject({ url, headers: { cookie: jar.cookieHeader() } });
 }
@@ -558,15 +570,6 @@ dbDescribe("confirming", () => {
  * section 24.13). The mock's "lena" has a Dex local password.
  */
 dbDescribe("linking a local-password account", () => {
-	function postBody(url: string, jar: CookieJar, payload: object) {
-		return app.inject({
-			method: "POST",
-			url,
-			headers: { cookie: jar.cookieHeader(), origin: ORIGIN },
-			payload,
-		});
-	}
-
 	/** Lena signs in and enrols an authenticator app; returns its secret and recovery codes. */
 	async function enrolledLena(): Promise<{ secret: Buffer; codes: string[] }> {
 		const lena = new CookieJar();
@@ -704,15 +707,6 @@ dbDescribe("linking a local-password account", () => {
  * to the course session and the waiting link's SSO account, and used once.
  */
 dbDescribe("linking with a passkey", () => {
-	function postBody(url: string, jar: CookieJar, payload: object) {
-		return app.inject({
-			method: "POST",
-			url,
-			headers: { cookie: jar.cookieHeader(), origin: ORIGIN },
-			payload,
-		});
-	}
-
 	/** Sign in and enrol an authenticator app; returns the passed session. */
 	async function withApp(user: string): Promise<CookieJar> {
 		const jar = new CookieJar();

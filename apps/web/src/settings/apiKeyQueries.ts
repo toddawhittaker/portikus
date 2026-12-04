@@ -4,6 +4,7 @@ import {
 	ApiKeyList,
 	type CreateApiKeyRequest,
 	CreatedApiKey,
+	KeyStaffChangeList,
 } from "@portikus/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request, sendJson } from "../api/request.js";
@@ -73,8 +74,25 @@ export function useRotateApiKey() {
 	);
 }
 
+/**
+ * The staff changes this key made that are still in effect, for the revoke
+ * confirm to offer to undo (SPEC.md section 20.4). Asked fresh each time the
+ * confirm opens, because the list changes while the key is in use.
+ */
+export function useMyKeyStaffChanges(id: string, enabled: boolean) {
+	return useQuery({
+		queryKey: [...MY_API_KEYS, id, "staff-changes"],
+		queryFn: () => request(KeyStaffChangeList, `/me/api-keys/${id}/staff-changes`),
+		enabled,
+		staleTime: 0,
+		gcTime: 0,
+		retry: false,
+	});
+}
+
+/** Revoke, and undo the staff changes named in `undo` (an administrator's own keys only). */
 export function useRevokeApiKey() {
-	return useKeyMutation((id: string) =>
-		sendJson(ApiKeyActionResult, `/me/api-keys/${id}/revoke`, {}),
+	return useKeyMutation(({ id, undo }: { id: string; undo: number[] }) =>
+		sendJson(ApiKeyActionResult, `/me/api-keys/${id}/revoke`, { undo }),
 	);
 }
