@@ -134,3 +134,23 @@ test("a too-many-sockets close is explained in the output (SPEC.md §24.13)", as
 		expect.stringContaining("too many check panels"),
 	);
 });
+
+test("an OSC 8 hyperlink in the output opens nothing", async () => {
+	const open = vi.fn();
+	vi.stubGlobal("open", open);
+	renderOutput(false);
+	await waitFor(() => expect(opened.terminals).toHaveLength(1));
+	const handler = opened.terminals[0]?.options.linkHandler;
+	// Without a handler xterm.js asks the student to confirm and then opens the URL.
+	if (!handler)
+		throw new Error("no link handler: xterm's confirm-and-open default is live");
+	const range = { start: { x: 1, y: 1 }, end: { x: 5, y: 1 } };
+	for (const url of [
+		"https://example.invalid/a",
+		"http://localhost:3000/",
+		`${window.location.origin}/admin`,
+	]) {
+		handler.activate(new MouseEvent("click"), url, range);
+	}
+	expect(open).not.toHaveBeenCalled();
+});

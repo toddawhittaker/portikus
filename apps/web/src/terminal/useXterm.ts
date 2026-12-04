@@ -373,6 +373,12 @@ export function useXterm({
 			// Programs pick their own colours too; lift any that miss WCAG AA.
 			minimumContrastRatio: 4.5,
 			screenReaderMode: screenReaderRef.current,
+			// OSC 8 hyperlinks take the same route as detected ones. xterm's own
+			// handler would open any http(s) address after a confirm, skipping the
+			// pane's link policy (SPEC.md §14.9).
+			linkHandler: {
+				activate: (_event, uri) => handlers.current.openUrl(uri),
+			},
 		});
 		const dropFace = applyCodeFace(term, fontSizeRef.current, () => fitIfMeasurable());
 		const openUrl = (uri: string) => handlers.current.openUrl(uri);

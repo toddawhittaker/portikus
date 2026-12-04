@@ -329,6 +329,76 @@ test.describe("markdown tab", () => {
 		await expect(page.getByTestId("markdown-split")).toBeVisible();
 		await expect(page.getByTestId("markdown-preview")).toBeVisible();
 	});
+
+	test("links follow their resolved destination and remote images load by policy", async ({
+		page,
+		context,
+	}) => {
+		const requested: string[] = [];
+		await context.route("**://*.invalid/**", (route) => {
+			requested.push(route.request().url());
+			return route.fulfill({
+				status: 200,
+				contentType:
+					route.request().resourceType() === "image" ? "image/svg+xml" : "text/html",
+				body:
+					route.request().resourceType() === "image"
+						? '<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>'
+						: "<p>ok</p>",
+			});
+		});
+		const student = await createStudent(context);
+		const content = [
+			"[web](https://example.invalid/docs)",
+			"",
+			"[proto](//example.invalid/proto)",
+			"",
+			"[mail](mailto:a@example.invalid)",
+			"",
+			"[chat](irc://irc.example.invalid/room)",
+			"",
+			"[top](#top)",
+			"",
+			"![badge](https://img.example.invalid/badge.svg)",
+			"",
+		].join("\n");
+		await openFileTab(page, student, "Links", "LINKS.md", content);
+		const preview = page.getByTestId("markdown-preview");
+		await expect(preview).toBeVisible({ timeout: 30_000 });
+		const workspaceUrl = page.url();
+
+		// mailto: and irc: are text; nothing can hand the student to a handler.
+		await expect(preview).toContainText("mail");
+		await expect(preview.getByRole("link", { name: "mail" })).toHaveCount(0);
+		await expect(preview.getByRole("link", { name: "chat" })).toHaveCount(0);
+
+		// The remote https image keeps loading on its own.
+		await expect
+			.poll(() => requested.some((url) => url.includes("badge.svg")))
+			.toBe(true);
+
+		const web = preview.getByRole("link", { name: "web" });
+		await expect(web).toHaveAttribute("target", "_blank");
+		await expect(web).toHaveAttribute("rel", "noopener noreferrer");
+		const popup = context.waitForEvent("page");
+		await web.click();
+		expect((await popup).url()).toBe("https://example.invalid/docs");
+		await (await popup).close();
+
+		const proto = preview.getByRole("link", { name: "proto" });
+		await expect(proto).toHaveAttribute("href", "https://example.invalid/proto");
+		const protoPopup = context.waitForEvent("page");
+		await proto.click();
+		expect((await protoPopup).url()).toBe("https://example.invalid/proto");
+		await (await protoPopup).close();
+
+		// The workspace tab never moved, and a fragment stays on the page.
+		expect(page.url()).toBe(workspaceUrl);
+		await expect(preview.getByRole("link", { name: "top" })).not.toHaveAttribute(
+			"target",
+			"_blank",
+		);
+	});
 });
 
 /** Where the preview is scrolled to, in pixels. */

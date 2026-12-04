@@ -1,4 +1,4 @@
-import { deflateSync } from "node:zlib";
+import { deflateSync, gzipSync } from "node:zlib";
 import { expect, test } from "@playwright/test";
 import { MAX_EDITOR_FILE_BYTES } from "../packages/contracts/src/files.ts";
 import {
@@ -214,6 +214,38 @@ test.describe("file viewer", () => {
 		await expect(
 			page.getByRole("button", { name: "Download brief.pdf" }),
 		).toBeVisible();
+	});
+
+	test("a compressed PDF that decodes past the read budget falls back, with no frame", async ({
+		page,
+		context,
+	}) => {
+		const student = await createStudent(context);
+		// 51 MiB of zeros: a few tens of kilobytes on the wire, so Content-Length
+		// passes, and more than the 50 MiB budget once the browser decodes it.
+		const wire = gzipSync(Buffer.alloc(51 * 1024 * 1024));
+		expect(wire.length).toBeLessThan(1024 * 1024);
+		await page.route(
+			(url) =>
+				url.searchParams.get("path") === "huge.pdf" &&
+				url.searchParams.get("inline") === "1",
+			(route) =>
+				route.fulfill({
+					status: 200,
+					headers: {
+						"content-type": "application/pdf",
+						"content-encoding": "gzip",
+					},
+					body: wire,
+				}),
+		);
+		await openFileTab(page, student, "Huge pdf", "huge.pdf", pdf());
+
+		await expect(page.getByText("This PDF is too large to show here")).toBeVisible({
+			timeout: 30_000,
+		});
+		await expect(page.getByTitle("huge.pdf, PDF")).toHaveCount(0);
+		await expect(page.getByRole("button", { name: "Download huge.pdf" })).toBeVisible();
 	});
 
 	test("a Markdown image in a nested folder resolves against that folder", async ({

@@ -120,6 +120,9 @@ export function CheckOutput({
 			cursorStyle: "bar",
 			cursorInactiveStyle: "none",
 			screenReaderMode: screenReaderRef.current,
+			// Output opens nothing: without a handler xterm.js would open an OSC 8
+			// address after a confirm (SPEC.md §14.9).
+			linkHandler: { activate: () => {} },
 		});
 		term.current = xterm;
 		const fit = new FitAddon();

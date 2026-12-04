@@ -239,3 +239,18 @@ test("a new text size reaches the terminal and its new grid is sent on", () => {
 	expect(resized).toHaveBeenCalledTimes(1);
 	expect(options.attach).toHaveBeenCalledTimes(1);
 });
+
+test("an OSC 8 hyperlink goes to openUrl, the same path detected links take", () => {
+	const attach = vi.fn((term) => {
+		attached.term = term;
+		return { resized: vi.fn(), dispose: vi.fn() };
+	});
+	const attached: { term?: import("@xterm/xterm").Terminal } = {};
+	const { options } = renderHost({ attach: attach as never });
+	const handler = attached.term?.options.linkHandler;
+	if (!handler)
+		throw new Error("no link handler: xterm's confirm-and-open default is live");
+	const range = { start: { x: 1, y: 1 }, end: { x: 5, y: 1 } };
+	handler.activate(new MouseEvent("click"), "https://example.invalid/a", range);
+	expect(options.openUrl).toHaveBeenCalledWith("https://example.invalid/a");
+});

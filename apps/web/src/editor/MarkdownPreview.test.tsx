@@ -61,13 +61,12 @@ test("raw HTML shows as text instead of being run", () => {
 	expect(container.textContent).toContain("<script>alert(1)</script>");
 });
 
-test("a javascript: link loses its href", () => {
+test("a javascript: link renders as its text, with no anchor", () => {
 	const { container } = render(
 		<MarkdownPreview text={"[click](javascript:alert(1))\n"} />,
 	);
-	const link = container.querySelector("a");
-	expect(link).not.toBeNull();
-	expect(link?.getAttribute("href")).toBeFalsy();
+	expect(container.querySelector("a")).toBeNull();
+	expect(container.querySelector("p")?.textContent).toBe("click");
 });
 
 test("an ordinary link opens in a new tab safely", () => {
@@ -149,7 +148,8 @@ test("a reference-style link keeps the same scheme rules as an inline one", () =
 	const { container } = render(
 		<MarkdownPreview text={"[click][bad]\n\n[bad]: javascript:alert(1)\n"} />,
 	);
-	expect(container.querySelector("a")?.getAttribute("href")).toBeFalsy();
+	expect(container.querySelector("a")).toBeNull();
+	expect(container.querySelector("p")?.textContent).toBe("click");
 });
 
 test("a link is not rewritten to the file route, only an image", () => {
@@ -310,5 +310,57 @@ test("source lines count the frontmatter the preview cut off", () => {
 	// The frontmatter block itself stands for the top of the file.
 	expect(screen.getByTestId("markdown-frontmatter").getAttribute("data-line")).toBe(
 		"1",
+	);
+});
+
+test("a fragment link stays in the page with no new tab", () => {
+	const { container } = render(<MarkdownPreview text={"[top](#top)\n"} />);
+	const link = container.querySelector("a");
+	expect(link?.getAttribute("href")).toBe("#top");
+	expect(link?.getAttribute("target")).toBeNull();
+});
+
+test("a protocol-relative link opens in a new tab as an https address", () => {
+	const { container } = render(
+		<MarkdownPreview text={"[cdn](//example.invalid/a)\n"} />,
+	);
+	const link = container.querySelector("a");
+	expect(link?.getAttribute("href")).toBe("https://example.invalid/a");
+	expect(link?.getAttribute("target")).toBe("_blank");
+	expect(link?.getAttribute("rel")).toBe("noopener noreferrer");
+});
+
+test("a backslash after a slash is a project path, never another host", () => {
+	// The Markdown parser encodes the backslash, so the browser cannot read it
+	// as a second slash.
+	const { container } = render(
+		<MarkdownPreview text={"[x](/\\example.invalid/a)\n"} />,
+	);
+	const link = container.querySelector("a");
+	expect(link?.getAttribute("href")).toBe("/%5Cexample.invalid/a");
+	expect(link?.getAttribute("target")).toBeNull();
+});
+
+test.each([
+	["mailto", "[mail](mailto:a@example.invalid)", "mail"],
+	["irc", "[chat](irc://irc.example.invalid/room)", "chat"],
+	["data", "[d](data:text/html,x)", "d"],
+	[
+		"a bare autolinked mailto",
+		"<mailto:a@example.invalid>",
+		"mailto:a@example.invalid",
+	],
+])("a %s link renders as text, with no anchor", (_name, source, shown) => {
+	const { container } = render(<MarkdownPreview text={`${source}\n`} />);
+	expect(container.querySelector("a")).toBeNull();
+	expect(container.querySelector("p")?.textContent).toBe(shown);
+});
+
+test("a remote https image keeps its address", () => {
+	const { container } = render(
+		<MarkdownPreview text={"![badge](https://img.example.invalid/b.svg)\n"} />,
+	);
+	expect(container.querySelector("img")?.getAttribute("src")).toBe(
+		"https://img.example.invalid/b.svg",
 	);
 });

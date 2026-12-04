@@ -11,6 +11,7 @@ import Markdown, { defaultUrlTransform, type UrlTransform } from "react-markdown
 import remarkFrontmatter from "remark-frontmatter";
 import remarkGfm from "remark-gfm";
 import { projectImagePath } from "../files/viewable.js";
+import { markdownLinkTarget } from "../links.js";
 import { splitFrontmatter } from "./frontmatter.js";
 import { useHighlight } from "./highlight.js";
 import "./markdown.css";
@@ -88,8 +89,13 @@ export function MarkdownPreview({
 	// body, and the body starts on the line after the closing fence.
 	const offset = frontmatter === null ? 0 : countLines(frontmatter) + 2;
 	// A relative image is a file in this project, so it comes through the
-	// file route; any other address keeps react-markdown's own check.
+	// file route; any other image address keeps react-markdown's own check.
+	// A link is judged by markdownLinkTarget alone, so the library's scheme
+	// list, which allows mailto: and irc:, never decides one.
 	const urlTransform: UrlTransform = (url, key, node) => {
+		if (key === "href" && node.tagName === "a") {
+			return markdownLinkTarget(url).kind === "text" ? "" : url;
+		}
 		if (key === "src" && node.tagName === "img" && path !== undefined && imageUrl) {
 			const target = projectImagePath(url, path);
 			if (target !== null) return imageUrl(target);
@@ -196,23 +202,27 @@ function FencedCode({
 	);
 }
 
-/** Only a real web link leaves the workspace UI, so only it gets a new tab. */
+/**
+ * A web link gets a new tab, a fragment or project path stays in this one,
+ * and any other destination is shown as plain text (SPEC.md §13.4).
+ */
 function Link({
 	node: _node,
 	children,
 	href,
 	...props
 }: ComponentPropsWithoutRef<"a"> & { node?: unknown }) {
-	const external = href !== undefined && /^https?:\/\//i.test(href);
-	if (!external) {
+	const target = markdownLinkTarget(href);
+	if (target.kind === "text") return <span>{children}</span>;
+	if (target.kind !== "external") {
 		return (
-			<a {...props} href={href}>
+			<a {...props} href={target.href}>
 				{children}
 			</a>
 		);
 	}
 	return (
-		<a {...props} href={href} target="_blank" rel="noopener noreferrer">
+		<a {...props} href={target.href} target="_blank" rel="noopener noreferrer">
 			{children}
 		</a>
 	);
