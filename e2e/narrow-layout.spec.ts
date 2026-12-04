@@ -508,19 +508,28 @@ function logLineWithFullIds(): void {
 	);
 }
 
+const longModel = (width: number) =>
+	`claude-sonnet-5-5-20261001-narrow-layout-${width}`;
+
 /**
  * One day of built-in assistant use under a model ID with no spaces, so the
  * Agent usage tab's assistant table has a row whose longest value is the
  * hardest one to fit in a phone-width pane.
  */
-async function seedAssistantUseWithLongModel(): Promise<void> {
+async function seedAssistantUseWithLongModel(width: number): Promise<void> {
 	await query(
 		`insert into ai_usage_days
 		   (day, user_id, purpose, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)
-		 select current_date, id, 'assistant', 'claude-sonnet-5-5-20261001-narrow-layout', 4321000, 1234567, 600, 400
+		 select current_date, id, 'assistant', $1, 4321000, 1234567, 600, 400
 		 from users limit 1
 		 on conflict do nothing`,
+		[longModel(width)],
 	);
+}
+
+/** The seeded day is over the default monthly token cap, so it must not outlive the test. */
+async function removeAssistantUseWithLongModel(width: number): Promise<void> {
+	await query("delete from ai_usage_days where model = $1", [longModel(width)]);
 }
 
 // 320 px is the WCAG 1.4.10 reflow width; 375 px is a common phone.
@@ -533,27 +542,31 @@ for (const width of [NARROW.width, 375, 320]) {
 		}) => {
 			test.setTimeout(120_000);
 			logLineWithFullIds();
-			await seedAssistantUseWithLongModel();
-			await apiLoginAs(page.request, "carol");
-			for (const tab of ADMIN_TABS) {
-				await page.goto(`/admin/${tab}`);
-				await expect(page.getByTestId(`admin-tab-${tab}`)).toHaveAttribute(
-					"aria-current",
-					"page",
-					{ timeout: 15_000 },
-				);
-				await expect(page.getByRole("heading", { level: 2 }).first()).toBeVisible();
-				await expect(
-					page.getByTestId("page-admin").locator("[aria-busy=true]"),
-				).toHaveCount(0);
-				await expectNoPageScrollSideways(page);
-				await expectAdminContentFits(page);
-				if (width === 320 && ["users", "address", "docker"].includes(tab)) {
-					await page.screenshot({
-						path: `screenshots/narrow-admin-${tab}-320.png`,
-						fullPage: true,
-					});
+			await seedAssistantUseWithLongModel(width);
+			try {
+				await apiLoginAs(page.request, "carol");
+				for (const tab of ADMIN_TABS) {
+					await page.goto(`/admin/${tab}`);
+					await expect(page.getByTestId(`admin-tab-${tab}`)).toHaveAttribute(
+						"aria-current",
+						"page",
+						{ timeout: 15_000 },
+					);
+					await expect(page.getByRole("heading", { level: 2 }).first()).toBeVisible();
+					await expect(
+						page.getByTestId("page-admin").locator("[aria-busy=true]"),
+					).toHaveCount(0);
+					await expectNoPageScrollSideways(page);
+					await expectAdminContentFits(page);
+					if (width === 320 && ["users", "address", "docker"].includes(tab)) {
+						await page.screenshot({
+							path: `screenshots/narrow-admin-${tab}-320.png`,
+							fullPage: true,
+						});
+					}
 				}
+			} finally {
+				await removeAssistantUseWithLongModel(width);
 			}
 		});
 	});

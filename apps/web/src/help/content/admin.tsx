@@ -685,6 +685,12 @@ export const ADMIN_HELP: HelpPart = {
 						many keys it will change.
 					</p>
 					<p>
+						If a key was used to give someone the administrator or instructor role, to
+						invite staff, or to turn a staff account back on, the confirm lists each of
+						those changes that still stands, with a box ticked to undo it. Untick the
+						ones to keep. A destructive key lasts 7 or 30 days at most.
+					</p>
+					<p>
 						When someone leaves, disable their account from the <strong>Users</strong>{" "}
 						tab. That revokes all of their keys at once, and a key whose owner is
 						disabled is refused if it is used. Resetting a person's password or two-step

@@ -2,6 +2,7 @@ import {
 	type AdminApiKey,
 	AdminApiKeyList,
 	ApiKeyActionResult,
+	KeyStaffChangeList,
 } from "@portikus/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request, sendJson } from "../../api/request.js";
@@ -38,11 +39,43 @@ export function keyActionUrl(verb: KeyVerb, target: KeyTarget): string {
 	}
 }
 
+/** The request that lists what an action on this target would offer to undo. */
+function staffChangesUrl(target: KeyTarget): string {
+	switch (target.kind) {
+		case "key":
+			return `/admin/api-keys/staff-changes?keyId=${target.key.id}`;
+		case "person":
+			return `/admin/api-keys/staff-changes?userId=${target.userId}`;
+		case "all":
+			return "/admin/api-keys/staff-changes";
+	}
+}
+
+/** The staff changes the target's keys made that are still in effect (SPEC.md section 20.4). */
+export function useStaffChanges(target: KeyTarget | null) {
+	const url = target ? staffChangesUrl(target) : null;
+	return useQuery({
+		queryKey: [...ADMIN_API_KEYS, "staff-changes", url],
+		queryFn: () => request(KeyStaffChangeList, url ?? ""),
+		enabled: url !== null,
+		staleTime: 0,
+		gcTime: 0,
+		retry: false,
+	});
+}
+
 export function useKeyAction() {
 	const client = useQueryClient();
 	return useMutation({
-		mutationFn: ({ verb, target }: { verb: KeyVerb; target: KeyTarget }) =>
-			sendJson(ApiKeyActionResult, keyActionUrl(verb, target), {}),
+		mutationFn: ({
+			verb,
+			target,
+			undo,
+		}: {
+			verb: KeyVerb;
+			target: KeyTarget;
+			undo: number[];
+		}) => sendJson(ApiKeyActionResult, keyActionUrl(verb, target), { undo }),
 		onSettled: () =>
 			client.invalidateQueries({ queryKey: ADMIN_API_KEYS, exact: true }),
 	});
