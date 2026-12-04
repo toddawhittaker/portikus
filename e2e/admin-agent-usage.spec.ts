@@ -207,12 +207,16 @@ test("the Built-in assistant section estimates dollars from the price table and 
 	page,
 	browser,
 }) => {
+	// The wait for another spec holding the settings row counts against this test.
+	test.setTimeout(600_000);
 	const release = await lockSharedState(AI_SETTINGS_LOCK);
 	const priced = `e2e-priced-${randomUUID().slice(0, 8)}`;
 	const unpriced = `e2e-unpriced-${randomUUID().slice(0, 8)}`;
+	let studentId: string | undefined;
 	try {
 		const context = await browser.newContext();
 		const student = await createStudent(context);
+		studentId = student.userId;
 		await context.close();
 		const name = `Estimate ${randomUUID().slice(0, 8)}`;
 		await query("update users set display_name = $2 where id = $1", [
@@ -261,6 +265,8 @@ test("the Built-in assistant section estimates dollars from the price table and 
 		await scan();
 	} finally {
 		await query("delete from model_prices where model = $1", [priced]);
+		// Over a million assistant tokens would count against the site's monthly cap.
+		await query("delete from ai_usage_days where user_id = $1", [studentId]);
 		await release();
 	}
 });
