@@ -67,6 +67,7 @@ import { down as down0064, up as up0064 } from "./0064_model_prices.js";
 import { down as down0065, up as up0065 } from "./0065_model_output_price.js";
 import { down as down0066, up as up0066 } from "./0066_alert_triage.js";
 import { down as down0067, up as up0067 } from "./0067_weekly_digest.js";
+import { down as down0068, up as up0068 } from "./0068_session_lifecycle.js";
 
 /**
  * Static migration map. Avoids a filesystem provider so the migrator works
@@ -138,4 +139,5 @@ export const migrations: Record<string, Migration> = {
 	"0065_model_output_price": { up: up0065, down: down0065 },
 	"0066_alert_triage": { up: up0066, down: down0066 },
 	"0067_weekly_digest": { up: up0067, down: down0067 },
+	"0068_session_lifecycle": { up: up0068, down: down0068 },
 };

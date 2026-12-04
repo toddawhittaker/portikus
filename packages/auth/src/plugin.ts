@@ -350,7 +350,8 @@ export const authPlugin = fp<AuthPluginOptions>(
 			if (opts.unknownSession && !(await opts.unknownSession(request, reply, token))) {
 				return false;
 			}
-			reply.clearCookie(sessionCookie, { path: "/" });
+			// The cookie's own attributes, or an HTTPS browser ignores the deletion (SPEC.md section 5.3).
+			reply.clearCookie(sessionCookie, sessionCookieOptions(auth));
 			return true;
 		}
 

@@ -54,13 +54,16 @@ function get(jar: CookieJar, url: string) {
 	return app.inject({ method: "GET", url, headers: { cookie: jar.cookieHeader() } });
 }
 
-function post(jar: CookieJar, url: string, payload: object = {}) {
-	return app.inject({
+async function post(jar: CookieJar, url: string, payload: object = {}) {
+	const res = await app.inject({
 		method: "POST",
 		url,
 		headers: csrfHeaders(jar, PUBLIC_URL),
 		payload,
 	});
+	// Like a browser, keep the new cookie a gate or step-up sets (SPEC.md section 5.3).
+	jar.capture(res);
+	return res;
 }
 
 async function signIn(user: string): Promise<CookieJar> {
@@ -88,10 +91,17 @@ async function enrol(jar: CookieJar): Promise<{ secret: Buffer; codes: string[] 
 /**
  * Thirty wrong codes, ten in each of three ten-minute windows, so the
  * account's daily cap refuses. Leaves the clock in a fresh ten-minute window.
+ * `waiting` sessions make a request in each window, as an open tab does, so
+ * the idle limit does not end them meanwhile.
  */
-async function spendTheDay(jar: CookieJar, start: number): Promise<void> {
+async function spendTheDay(
+	jar: CookieJar,
+	start: number,
+	waiting: CookieJar[] = [],
+): Promise<void> {
 	for (let window = 0; window < 3; window++) {
 		vi.setSystemTime(start + window * 11 * 60_000);
+		for (const tab of waiting) await get(tab, "/auth/me");
 		for (let i = 0; i < 10; i++) {
 			const res = await post(jar, "/me/second-factor/verify", { code: "WRONG-CODE" });
 			expect(res.statusCode).toBe(403);
@@ -697,7 +707,7 @@ dbDescribe("past a refused count", () => {
 		const start = Date.now();
 		vi.useFakeTimers({ toFake: ["Date"], now: start });
 		try {
-			await spendTheDay(attacker, start);
+			await spendTheDay(attacker, start, [holder]);
 			const refused = await post(holder, "/me/second-factor/verify", {
 				code: totpCode(secret, totpStep(Date.now())),
 			});
@@ -777,7 +787,7 @@ dbDescribe("past a refused count", () => {
 		const start = Date.now();
 		vi.useFakeTimers({ toFake: ["Date"], now: start });
 		try {
-			await spendTheDay(attacker, start);
+			await spendTheDay(attacker, start, [holder]);
 			expect((await passkeySignIn(holder, key)).statusCode).toBe(204);
 		} finally {
 			vi.useRealTimers();
@@ -808,5 +818,62 @@ dbDescribe("past a refused count", () => {
 		}
 		expect((await get(jar, "/auth/me")).json().secondFactor).toBe("verify");
 		expect(lines.some((l) => l.msg === "sign-in counter store failed")).toBe(true);
+	});
+});
+
+/**
+ * Passing the second-factor gate gives the session a new ID, and the cookie
+ * from before stops working (SPEC.md section 5.3).
+ */
+dbDescribe("a new session ID at the second-factor gate", () => {
+	/** A jar holding the same cookies as this one does now. */
+	function copyOf(jar: CookieJar): CookieJar {
+		const copy = new CookieJar();
+		copy.capture(jar.cookieHeader().split("; "));
+		return copy;
+	}
+
+	async function expectReplaced(before: CookieJar, after: CookieJar): Promise<void> {
+		expect(after.cookieHeader()).not.toBe(before.cookieHeader());
+		expect((await get(before, "/auth/me")).statusCode).toBe(401);
+		const me = await get(after, "/auth/me");
+		expect(me.statusCode).toBe(200);
+		expect(me.json().secondFactor).toBeNull();
+	}
+
+	test("enrolling at the gate replaces the session ID", async () => {
+		const jar = await signIn("admin");
+		const before = copyOf(jar);
+		await enrol(jar);
+		await expectReplaced(before, jar);
+	});
+
+	test("a code at the gate replaces the session ID", async () => {
+		const { secret } = await enrol(await signIn("admin"));
+		const jar = await signIn("admin");
+		const before = copyOf(jar);
+		const res = await post(jar, "/me/second-factor/verify", {
+			code: totpCode(secret, totpStep(Date.now()) + 1),
+		});
+		expect(res.statusCode).toBe(204);
+		await expectReplaced(before, jar);
+	});
+
+	test("a passkey at the gate replaces the session ID", async () => {
+		const key = new SoftPasskey(PUBLIC_URL);
+		await enrolPasskey(await signIn("admin"), key);
+		const jar = await signIn("admin");
+		const before = copyOf(jar);
+		expect((await passkeySignIn(jar, key)).statusCode).toBe(204);
+		await expectReplaced(before, jar);
+	});
+
+	test("a factor added after the gate keeps the session ID", async () => {
+		const jar = await signIn("admin");
+		await enrol(jar);
+		const before = copyOf(jar);
+		await enrolPasskey(jar, new SoftPasskey(PUBLIC_URL));
+		expect(jar.cookieHeader()).toBe(before.cookieHeader());
+		expect((await get(before, "/auth/me")).statusCode).toBe(200);
 	});
 });

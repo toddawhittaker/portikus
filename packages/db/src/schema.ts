@@ -148,6 +148,8 @@ interface SessionsTable {
 	course_user_id: ColumnType<string | null, string | null | undefined, never>;
 	/** When this session passed the second-factor check (SPEC.md section 24.13). */
 	second_factor_at: ColumnType<Date | null, string | null | undefined, string | null>;
+	/** The last request on this session, for the idle limit; written at most once a minute. */
+	last_seen_at: ColumnType<Date, string | undefined, string>;
 }
 
 /** A second factor of a Dex local-password account (SPEC.md section 24.13). */

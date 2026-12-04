@@ -1,5 +1,5 @@
 import type { WebSocket } from "@fastify/websocket";
-import { loadSession, sessionGate } from "@portikus/auth";
+import { sessionGate } from "@portikus/auth";
 import { CloseCode, type TerminalAttachMode } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
 import type { TerminalGoneReason, TerminalServerMessage } from "@portikus/events";
@@ -7,6 +7,7 @@ import type { FastifyBaseLogger } from "fastify";
 import type { Kysely } from "kysely";
 import WebSocketClient, { type RawData } from "ws";
 import type { AgentClient } from "../agent-client.js";
+import { loadOpenSession } from "../sessions/rotate.js";
 import { dropPresence, PRESENCE_INTERVAL_MS, touchPresence } from "./presence.js";
 
 /** How often an attached socket re-checks that its session still exists (SPEC.md §5.3). */
@@ -282,7 +283,7 @@ export async function pipeTerminal(options: PipeOptions): Promise<void> {
 
 	async function sessionStillValid(): Promise<boolean> {
 		lastSessionCheck = Date.now();
-		const user = sessionToken ? await loadSession(db, sessionToken) : null;
+		const user = sessionToken ? await loadOpenSession(db, sessionToken) : null;
 		if (!user || sessionGate(user)) {
 			endBrowser(CloseCode.SESSION_ENDED, "session revoked");
 			return false;

@@ -1,10 +1,11 @@
 import type { WebSocket } from "@fastify/websocket";
-import { loadSession, sessionGate } from "@portikus/auth";
+import { sessionGate } from "@portikus/auth";
 import { CloseCode } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
 import type { FastifyBaseLogger } from "fastify";
 import type { Kysely } from "kysely";
 import WebSocketClient, { type RawData } from "ws";
+import { loadOpenSession } from "../sessions/rotate.js";
 import {
 	AGENT_HANDSHAKE_TIMEOUT_MS,
 	MAX_AGENT_FRAME_BYTES,
@@ -99,7 +100,7 @@ export async function pipeMessages(options: MessagePipeOptions): Promise<void> {
 	}
 
 	async function sessionStillValid(): Promise<void> {
-		const user = sessionToken ? await loadSession(db, sessionToken) : null;
+		const user = sessionToken ? await loadOpenSession(db, sessionToken) : null;
 		if (user && !sessionGate(user)) return;
 		if (!inputStopped) endBrowser(CloseCode.SESSION_ENDED, "session revoked");
 	}

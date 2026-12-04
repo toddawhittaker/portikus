@@ -1,5 +1,5 @@
 import type { WebSocket } from "@fastify/websocket";
-import { isStaff, loadSession, sessionGate } from "@portikus/auth";
+import { isStaff, sessionGate } from "@portikus/auth";
 import {
 	type ApiError,
 	AssistantClientMessage,
@@ -26,6 +26,7 @@ import {
 import { teachesCourse } from "../courses/membership.js";
 import type { ServerDeps } from "../deps.js";
 import { parseFieldsOr400, sendError, UuidParam } from "../http.js";
+import { loadOpenSession } from "../sessions/rotate.js";
 import { createSocketSlots } from "../workspaces/socket-slots.js";
 
 /** Open assistant sockets per person, across every tab and conversation. */
@@ -209,7 +210,7 @@ export function registerAssistantRoutes(app: FastifyInstance, deps: ServerDeps):
 
 			/** The caller for this frame, or null when the session no longer may use the assistant. */
 			async function callerNow(): Promise<TurnCaller | null> {
-				const now = await loadSession(db, token);
+				const now = await loadOpenSession(db, token);
 				if (!now || now.id !== conversation?.user_id || !isStaff(now.role)) return null;
 				if (sessionGate(now)) return null;
 				return {

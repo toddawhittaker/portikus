@@ -19,6 +19,7 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import type { Kysely } from "kysely";
 import type { z } from "zod";
 import type { SecondFactorThrottle } from "../second-factor-throttle.js";
+import { stableSessionKey } from "./rotate.js";
 import { requestMetadata } from "./start-session.js";
 
 /**
@@ -88,7 +89,7 @@ export function createStepUp(
 
 	/** One challenge per session, flow and account, so it answers only that action. */
 	function challengeKey(request: FastifyRequest, userId: string): string {
-		return `${sessionIdOf(request)}:${flow}:${userId}`;
+		return `${stableSessionKey(sessionIdOf(request))}:${flow}:${userId}`;
 	}
 
 	async function hasPasskey(userId: string): Promise<boolean> {
@@ -123,7 +124,7 @@ export function createStepUp(
 		code: string,
 	): Promise<"passed" | "refused"> {
 		const allowance = await throttle.allow(request, reply, userId, {
-			sessionId: sessionIdOf(request),
+			sessionId: stableSessionKey(sessionIdOf(request)),
 			eligible: isRecoveryCodeShape(code),
 			passkeys: () => hasPasskey(userId),
 		});
@@ -167,7 +168,7 @@ export function createStepUp(
 	): Promise<"passed" | "refused"> {
 		// As at the gate, a passkey may pass a refused count (ADR 0053).
 		const allowance = await throttle.allow(request, reply, userId, {
-			sessionId: sessionIdOf(request),
+			sessionId: stableSessionKey(sessionIdOf(request)),
 			eligible: true,
 			passkeys: async () => true,
 		});
