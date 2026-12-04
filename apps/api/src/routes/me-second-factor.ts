@@ -300,7 +300,9 @@ export function registerMeSecondFactorRoutes(
 			...extra,
 			...bypassMark(allowance),
 		};
-		if (!(await rotateSession(db, auth, request, reply, { secondFactorPassed: true }))) {
+		if (
+			!(await rotateSession(db, auth, request, reply, { secondFactorPassed: true }))
+		) {
 			return false;
 		}
 		await recordAudit(db, {
@@ -349,7 +351,9 @@ export function registerMeSecondFactorRoutes(
 				"That code is not right. Try the newest code from your app, or a recovery code.",
 			);
 		}
-		if (!(await passed(request, reply, user.id, allowance, { method: result.method }))) {
+		if (
+			!(await passed(request, reply, user.id, allowance, { method: result.method }))
+		) {
 			return sessionGone(reply);
 		}
 		return reply.status(204).send();

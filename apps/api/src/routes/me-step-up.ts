@@ -82,7 +82,9 @@ export function registerMeStepUpRoutes(
 		if (checked === "refused") return reply;
 		if (checked === "not_needed") return notNeeded(reply);
 		// Signed out, or another proof took the ID, while this one was checked.
-		if (!(await rotateSession(db, auth, request, reply, { secondFactorPassed: true }))) {
+		if (
+			!(await rotateSession(db, auth, request, reply, { secondFactorPassed: true }))
+		) {
 			return sendError(reply, 401, "UNAUTHORIZED", "authentication required");
 		}
 		const sessionId = sessionIdOf(request);

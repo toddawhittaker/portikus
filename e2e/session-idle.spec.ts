@@ -71,9 +71,11 @@ test("an open workspace tab keeps its session alive", async ({ context, page }) 
 		.poll(() => secondsSinceSeen(student.userId), { timeout: 10_000 })
 		.toBeLessThan(60);
 
-	// Well past where the backdated time would have run out.
-	await page.waitForTimeout(12_000);
-	expect(await secondsSinceSeen(student.userId)).toBeLessThan(60);
+	// Again: the tab's traffic keeps going, not one request after loading.
+	await backdateLastSeen(student.userId, 30 * 60 - 10);
+	await expect
+		.poll(() => secondsSinceSeen(student.userId), { timeout: 10_000 })
+		.toBeLessThan(60);
 	await expect(page.getByTestId("signin")).toHaveCount(0);
 	await expect(page.getByRole("button", { name: "E2E Student" })).toBeVisible();
 	expect(await openSockets(student.workspaceId)).toBeGreaterThan(0);

@@ -5,6 +5,7 @@ import { setStepUpPrompt } from "../api/stepUpPrompt.js";
 import {
 	assistantSession,
 	isNotEnabled,
+	isSnapshot,
 	isStepUpRefusal,
 	notEnabledText,
 } from "./useAssistant.js";
@@ -44,15 +45,36 @@ test("only an error frame with STEP_UP_REQUIRED is a step-up refusal", () => {
 	expect(isStepUpRefusal(new ArrayBuffer(2))).toBe(false);
 });
 
+test("only a snapshot frame is a snapshot", () => {
+	expect(isSnapshot(JSON.stringify({ type: "snapshot", seq: 0, cards: [] }))).toBe(
+		true,
+	);
+	expect(isSnapshot(JSON.stringify({ type: "text", text: "snapshot" }))).toBe(false);
+	expect(isSnapshot('"snapshot" {')).toBe(false);
+	expect(isSnapshot(new ArrayBuffer(2))).toBe(false);
+});
+
 describe("a refused approval (SPEC.md section 5.3)", () => {
 	afterEach(() => setStepUpPrompt(null));
 
-	test("is sent again, unchanged, after the proof", async () => {
+	test("is sent again, unchanged, on the socket opened after the proof", async () => {
 		const sent: unknown[] = [];
-		const session = assistantSession((message) => sent.push(message) > 0);
+		let reconnects = 0;
+		const session = assistantSession(
+			(message) => sent.push(message) > 0,
+			() => {
+				reconnects += 1;
+			},
+		);
 		setStepUpPrompt(async () => true);
+		session.snapshotArrived();
 		session.answer("call-1", "approve", "users_delete");
 		await expect(session.answerAfterStepUp()).resolves.toBe(true);
+		// The proof closed the old socket; the answer waits for the new one's snapshot.
+		expect(reconnects).toBe(1);
+		expect(sent).toHaveLength(1);
+		session.snapshotArrived();
+		session.snapshotArrived();
 		expect(sent).toHaveLength(2);
 		expect(sent[1]).toEqual(sent[0]);
 		expect(sent[0]).toEqual({
@@ -69,6 +91,7 @@ describe("a refused approval (SPEC.md section 5.3)", () => {
 		setStepUpPrompt(async () => false);
 		session.answer("call-1", "approve");
 		await expect(session.answerAfterStepUp()).resolves.toBe(false);
+		session.snapshotArrived();
 		expect(sent).toHaveLength(1);
 	});
 

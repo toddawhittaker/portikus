@@ -327,7 +327,9 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
 				(key) => stepUpNeedOf(ROUTE_POLICY[key]) !== null && !stepUpChecked.has(key),
 			);
 			if (missing.length > 0) {
-				throw new Error(`step-up routes without the step-up check: ${missing.join(", ")}`);
+				throw new Error(
+					`step-up routes without the step-up check: ${missing.join(", ")}`,
+				);
 			}
 		});
 		instance.get("/health", () => {
