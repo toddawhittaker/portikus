@@ -1215,6 +1215,65 @@ dbDescribe("the loop", () => {
 		}));
 });
 
+dbDescribe(
+	"an idle socket follows the caller within two seconds (SPEC.md sections 5.3, 24.7)",
+	() => {
+		const events: Array<
+			[string, (app: FastifyInstance, carol: Person) => Promise<unknown>]
+		> = [
+			["sign-out", (app, carol) => call(app, carol, "POST", "/auth/logout")],
+			[
+				"an account disabled",
+				(_app, carol) =>
+					testDb.db
+						.updateTable("users")
+						.set({ disabled_at: new Date().toISOString() })
+						.where("id", "=", carol.id)
+						.execute(),
+			],
+			[
+				"a role lowered straight in the database",
+				(_app, carol) =>
+					testDb.db
+						.updateTable("users")
+						.set({ role: "student" })
+						.where("id", "=", carol.id)
+						.execute(),
+			],
+			[
+				"a session that ran out",
+				(_app, carol) =>
+					testDb.db
+						.updateTable("sessions")
+						.set({ expires_at: new Date(Date.now() - 1000).toISOString() })
+						.where("user_id", "=", carol.id)
+						.execute(),
+			],
+		];
+		for (const [why, happen] of events) {
+			test(`${why} closes a socket that sends nothing, and leaves another person's open`, () =>
+				withApp(async (app) => {
+					const carol = await signIn(app, "carol");
+					const ivy = await signIn(app, "ivy");
+					const mine = await connect(
+						app,
+						carol,
+						(await newConversation(app, carol)).id,
+					);
+					const theirs = await connect(app, ivy, (await newConversation(app, ivy)).id);
+
+					const started = Date.now();
+					await happen(app, carol);
+
+					expect(await mine.closed).toBe(CloseCode.SESSION_ENDED);
+					expect(Date.now() - started).toBeLessThan(2000);
+					expect(theirs.socket.readyState).toBe(WebSocket.OPEN);
+					theirs.socket.close();
+				}));
+		}
+	},
+);
+
 dbDescribe("bulk work through run_batch", () => {
 	const invite = (email: string) => ({
 		body: { email, name: "Student", role: "student" },
