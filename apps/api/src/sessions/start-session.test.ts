@@ -9,7 +9,7 @@ import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import type { FastifyReply } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { toAuthOptions } from "../auth-options.js";
-import { upstreamIssuerOf } from "../site/signin.js";
+import { carryOverAccounts, upstreamIssuerOf } from "../site/signin.js";
 import { testConfig } from "../testing/test-support.js";
 import { completeSignIn } from "./start-session.js";
 
@@ -239,5 +239,152 @@ dbDescribe("upstream issuer at sign-in", () => {
 		});
 		expect(result.ok).toBe(true);
 		expect((await account("learner-1"))?.upstream_issuer).toBeNull();
+	});
+});
+
+async function alertCount() {
+	const row = await t.db
+		.selectFrom("notifications")
+		.select((eb) => eb.fn.countAll<string>().as("n"))
+		.executeTakeFirstOrThrow();
+	return Number(row.n);
+}
+
+dbDescribe("the refused-sign-in alert", () => {
+	test("is raised once per account until the account is carried over", async () => {
+		const old = await seed();
+		const other = person("u-1002", "bob@example.edu");
+		expect((await signIn(old, VIEW)).ok).toBe(true);
+		expect((await signIn(other, VIEW)).ok).toBe(true);
+
+		// The same person trying again and again raises one alert.
+		for (let i = 0; i < 3; i++) {
+			expect(await signIn(old, NEW_ISSUER)).toEqual({
+				ok: false,
+				reason: "issuer_changed",
+			});
+		}
+		expect(await alertCount()).toBe(1);
+		// Each refusal is still audited.
+		const denied = await t.db
+			.selectFrom("audit_events")
+			.select("id")
+			.where("action", "=", "auth.login")
+			.where("result", "=", "denied")
+			.execute();
+		expect(denied).toHaveLength(3);
+
+		// Another account raises its own.
+		expect((await signIn(other, NEW_ISSUER)).ok).toBe(false);
+		expect(await alertCount()).toBe(2);
+
+		// Carried over to the new issuer, then the issuer changes back: alert again.
+		const admin = await account(dexLocalSubject("local-admin"));
+		await carryOverAccounts(t.db, NEW_ISSUER, admin?.id ?? "", "trial-1");
+		expect((await signIn(old, VIEW)).ok).toBe(false);
+		expect(await alertCount()).toBe(3);
+		expect((await signIn(old, VIEW)).ok).toBe(false);
+		expect(await alertCount()).toBe(3);
+	});
+});
+
+dbDescribe("the namespace is normalized", () => {
+	test("a trailing slash or a capitalized scheme or host is the same issuer", () => {
+		const identity = { issuer: DEX_ACCOUNT_ISSUER, subject: dexSubject("u-1", "oidc") };
+		const ns = upstreamIssuerOf(VIEW, identity);
+		expect(ns).toBe("oidc:https://login.example.edu");
+		for (const issuer of [
+			"https://login.example.edu/",
+			"HTTPS://Login.Example.EDU",
+			" https://login.example.edu// ",
+		]) {
+			expect(upstreamIssuerOf({ ...VIEW, oidcIssuer: issuer }, identity), issuer).toBe(
+				ns,
+			);
+		}
+		// The path is the issuer's own and keeps its case.
+		const realm = { ...VIEW, oidcIssuer: "https://login.example.edu/realms/Main/" };
+		expect(upstreamIssuerOf(realm, identity)).toBe(
+			"oidc:https://login.example.edu/realms/Main",
+		);
+	});
+
+	test("an issuer edited only cosmetically keeps everyone signed in", async () => {
+		const old = await seed();
+		expect((await signIn(old, VIEW)).ok).toBe(true);
+		const edited = { ...VIEW, oidcIssuer: "https://Login.example.edu/" };
+		expect((await signIn(old, edited)).ok).toBe(true);
+	});
+});
+
+dbDescribe("an LDAP namespace names the directory", () => {
+	const LDAP: SiteView = {
+		...VIEW,
+		provider: "ldap",
+		oidcIssuer: null,
+		clientId: null,
+		clientSecretSet: false,
+		ldapHost: "ad.example.edu",
+		ldapUserBaseDn: "OU=People, DC=example,DC=edu",
+	};
+	const uid = { issuer: DEX_ACCOUNT_ISSUER, subject: dexSubject("jdoe", "ldap") };
+
+	test("its host, with the default port made explicit, and its user base DN", () => {
+		const ns = upstreamIssuerOf(LDAP, uid);
+		expect(ns).toBe("ldap:ad.example.edu:636/ou=people,dc=example,dc=edu");
+		expect(upstreamIssuerOf({ ...LDAP, ldapHost: "AD.Example.edu:636" }, uid)).toBe(ns);
+		expect(upstreamIssuerOf({ ...LDAP, ldapHost: "ad.other.edu" }, uid)).not.toBe(ns);
+		expect(
+			upstreamIssuerOf({ ...LDAP, ldapHost: "ad.example.edu:3269" }, uid),
+		).not.toBe(ns);
+		expect(
+			upstreamIssuerOf({ ...LDAP, ldapUserBaseDn: "ou=staff,dc=example,dc=edu" }, uid),
+		).not.toBe(ns);
+	});
+
+	test("a view written before the base DN was recorded checks nothing yet", () => {
+		const { ldapUserBaseDn: _, ...older } = LDAP;
+		expect(upstreamIssuerOf(older, uid)).toBeNull();
+	});
+
+	test("another directory's same uid does not reach the account", async () => {
+		await seed();
+		const jdoe = { ...person("x", "jdoe@example.edu"), subject: uid.subject };
+		await t.db
+			.insertInto("users")
+			.values({
+				oidc_issuer: DEX_ACCOUNT_ISSUER,
+				oidc_subject: uid.subject,
+				email: jdoe.email,
+				display_name: "J Doe",
+				role: "student",
+			})
+			.execute();
+		expect((await signIn(jdoe, LDAP)).ok).toBe(true);
+		expect(await signIn(jdoe, { ...LDAP, ldapHost: "ldap.other.example.org" })).toEqual(
+			{
+				ok: false,
+				reason: "issuer_changed",
+			},
+		);
+	});
+
+	test("an account bound to the bare legacy value counts as unbound", async () => {
+		const jdoe = { ...person("x", "jdoe@example.edu"), subject: uid.subject };
+		await t.db
+			.insertInto("users")
+			.values({
+				oidc_issuer: DEX_ACCOUNT_ISSUER,
+				oidc_subject: uid.subject,
+				email: jdoe.email,
+				display_name: "J Doe",
+				role: "student",
+				upstream_issuer: "ldap",
+			})
+			.execute();
+		expect((await signIn(jdoe, LDAP)).ok).toBe(true);
+		expect((await account(uid.subject))?.upstream_issuer).toBe(
+			"ldap:ad.example.edu:636/ou=people,dc=example,dc=edu",
+		);
 	});
 });

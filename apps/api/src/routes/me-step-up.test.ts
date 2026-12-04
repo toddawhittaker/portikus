@@ -92,6 +92,19 @@ async function staffTarget(role: "instructor" | "student" = "instructor") {
 	return row.id;
 }
 
+async function waitingInvitation(role: "instructor" | "student" = "instructor") {
+	const row = await testDb.db
+		.insertInto("account_invitations")
+		.values({
+			email: `${randomUUID()}@example.edu`,
+			display_name: "Invited",
+			role,
+		})
+		.returning("id")
+		.executeTakeFirstOrThrow();
+	return row.id;
+}
+
 interface Guarded {
 	name: string;
 	/** The route as `ROUTE_POLICY` names it. */
@@ -124,6 +137,17 @@ const WINDOW_ACTIONS: Guarded[] = [
 		key: "POST /admin/invitations",
 		url: () => "/admin/invitations",
 		body: { email: "ian@example.edu", name: "Ian Teacher", role: "instructor" },
+	},
+	{
+		name: "email a staff invitation",
+		key: "POST /admin/invitations/:id/send",
+		url: async () => `/admin/invitations/${await waitingInvitation()}/send`,
+	},
+	{
+		name: "turn account email on",
+		key: "PUT /admin/settings",
+		url: () => "/admin/settings",
+		body: { accountEmailEnabled: true },
 	},
 	{
 		name: "create a staff Dex account",
@@ -246,6 +270,9 @@ async function attempt(admin: LocalAdministrator, action: Guarded) {
 
 dbDescribe("each listed action asks for a proof from the last 30 minutes", () => {
 	test("the table covers every window route in the policy", () => {
+		// Checked inside their routes, as only some requests need the proof.
+		expect(ROUTE_POLICY["PUT /admin/settings"]?.stepUp).toBeUndefined();
+		expect(ROUTE_POLICY["POST /admin/invitations/:id/send"]?.stepUp).toBeUndefined();
 		const covered = new Set(WINDOW_ACTIONS.map((a) => a.key));
 		const listed = Object.entries(ROUTE_POLICY)
 			.filter(([, policy]) => policy.stepUp === "window")
@@ -299,6 +326,52 @@ dbDescribe("what is exempt", () => {
 			csv: "name,email,username,role,kind\nSam Two,sam2@example.edu,sam2,student,invite\n",
 		});
 		expect(imported.statusCode, imported.body).toBe(200);
+	});
+
+	test("other platform settings, and an unchanged account-email switch, need no proof", async () => {
+		const admin = await localAdministrator(app, testDb.db);
+		await ageProof(testDb.db, admin.id);
+		const grace = await sendAs(app, admin.jar, "PUT", "/admin/settings", {
+			shutdownGraceSeconds: 600,
+		});
+		expect(grace.statusCode, grace.body).toBe(200);
+		const same = await sendAs(app, admin.jar, "PUT", "/admin/settings", {
+			accountEmailEnabled: false,
+		});
+		expect(same.statusCode, same.body).toBe(200);
+		const off = await sendAs(app, admin.jar, "PUT", "/admin/settings", {
+			accountEmailEnabled: true,
+		});
+		expect(off.json().code).toBe("STEP_UP_REQUIRED");
+	});
+
+	test("emailing a student invitation needs no proof", async () => {
+		const admin = await localAdministrator(app, testDb.db);
+		await ageProof(testDb.db, admin.id);
+		const res = await sendAs(
+			app,
+			admin.jar,
+			"POST",
+			`/admin/invitations/${await waitingInvitation("student")}/send`,
+		);
+		// Account email is off here, so the send itself fails after the check.
+		expect(res.json()?.code, res.body).not.toBe("STEP_UP_REQUIRED");
+	});
+
+	test("an SSO administrator is never asked for the settings or a staff invitation", async () => {
+		const carol = new CookieJar();
+		await loginAs(app, "carol", carol);
+		const settings = await sendAs(app, carol, "PUT", "/admin/settings", {
+			accountEmailEnabled: true,
+		});
+		expect(settings.statusCode, settings.body).toBe(200);
+		const send = await sendAs(
+			app,
+			carol,
+			"POST",
+			`/admin/invitations/${await waitingInvitation()}/send`,
+		);
+		expect(send.json()?.code, send.body).not.toBe("STEP_UP_REQUIRED");
 	});
 
 	test("an SSO administrator is never asked", async () => {
