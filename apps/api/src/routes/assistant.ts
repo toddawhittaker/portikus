@@ -210,7 +210,12 @@ export function registerAssistantRoutes(app: FastifyInstance, deps: ServerDeps):
 
 			/** The caller for this frame, or null when the session no longer may use the assistant. */
 			async function callerNow(): Promise<TurnCaller | null> {
+				request.log.warn({ dbg: "1a-load-session" }, "DBG assistant");
 				const now = await loadOpenSession(db, token);
+				request.log.warn(
+					{ dbg: "1b-session-loaded", ok: now !== null },
+					"DBG assistant",
+				);
 				if (!now || now.id !== conversation?.user_id || !isStaff(now.role)) return null;
 				if (sessionGate(now)) return null;
 				return {
@@ -241,8 +246,10 @@ export function registerAssistantRoutes(app: FastifyInstance, deps: ServerDeps):
 					return;
 				}
 				const message = AssistantClientMessage.safeParse(json);
+				request.log.warn({ dbg: "1-parsed", ok: message.success }, "DBG assistant");
 				if (!message.success) return;
 				const caller = await callerNow();
+				request.log.warn({ dbg: "2-caller", ok: caller !== null }, "DBG assistant");
 				if (!caller) {
 					socket.close(CloseCode.SESSION_ENDED, "session ended");
 					return;
@@ -254,6 +261,7 @@ export function registerAssistantRoutes(app: FastifyInstance, deps: ServerDeps):
 			}
 
 			socket.on("message", (data, isBinary) => {
+				request.log.warn({ dbg: "0-frame" }, "DBG assistant");
 				if (isBinary) {
 					socket.close(1003, "text frames only");
 					return;

@@ -523,7 +523,12 @@ export function createAssistantLoop(deps: LoopDeps) {
 		work: (signal: AbortSignal) => Promise<void>,
 	): Promise<void> {
 		const id = caller.conversationId;
+		log.warn({ dbg: "3-asTurn" }, "DBG assistant");
 		const turn = hub.beginTurn(id);
+		log.warn(
+			{ dbg: "4-beginTurn", ok: turn !== null && turn !== undefined },
+			"DBG assistant",
+		);
 		if (!turn) {
 			await refuse(caller, BUSY_TEXT);
 			return;
@@ -559,13 +564,17 @@ export function createAssistantLoop(deps: LoopDeps) {
 			if (looksLikeSecret(text)) return refuse(caller, SECRET_TEXT);
 			return asTurn(caller, async (signal) => {
 				const id = caller.conversationId;
-				if ((await countPending(db, id)) > 0) {
+				const pending = await countPending(db, id);
+				log.warn({ dbg: "5-countPending", pending }, "DBG assistant");
+				if (pending > 0) {
 					await refuse(caller, ANSWER_FIRST_TEXT);
 					return;
 				}
 				const opened = await openOrRefuse(caller);
+				log.warn({ dbg: "6-opened", ok: opened !== null }, "DBG assistant");
 				if (!opened) return;
 				await emit(id, { type: "turn.started", at: Date.now() });
+				log.warn({ dbg: "7-emitted" }, "DBG assistant");
 				await emit(id, {
 					type: "message",
 					id: randomUUID(),
