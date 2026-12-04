@@ -21,6 +21,7 @@ import {
 	type SiteJobView,
 } from "@portikus/contracts";
 import { createTestDb, dbDescribe, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { sql } from "kysely";
 import {
 	afterAll,
 	afterEach,
@@ -29,6 +30,7 @@ import {
 	describe,
 	expect,
 	test,
+	vi,
 } from "vitest";
 import { failAuditFor } from "../testing/fail-audit.js";
 import {
@@ -45,6 +47,7 @@ import { readSiteView } from "./view.js";
 
 const ID = "11111111-2222-4333-8444-555555555555";
 const SECRET = "s".repeat(24);
+const silent = { error: () => {} };
 
 let dir: string;
 
@@ -218,7 +221,7 @@ dbDescribe("with the database", () => {
 	});
 
 	test("requestSiteJob writes one 0600 request the job's schema accepts, and a secret-free audit row", async () => {
-		const queued = await requestSiteJob(testDb.db, dir, "user:admin", {
+		const queued = await requestSiteJob(testDb.db, dir, "user:admin", silent, {
 			kind: "signin",
 			provider: "oidc",
 			oidcIssuer: "https://login.example.edu/realms/main",
@@ -248,7 +251,7 @@ dbDescribe("with the database", () => {
 		const restore = await failAuditFor(testDb.db, "site.job_requested");
 		try {
 			await expect(
-				requestSiteJob(testDb.db, dir, "user:admin", {
+				requestSiteJob(testDb.db, dir, "user:admin", silent, {
 					kind: "signin",
 					provider: "dex",
 					clientSecret: null,
@@ -267,7 +270,7 @@ dbDescribe("with the database", () => {
 			await chmod(dir, 0o500);
 			try {
 				await expect(
-					requestSiteJob(testDb.db, dir, "user:admin", {
+					requestSiteJob(testDb.db, dir, "user:admin", silent, {
 						kind: "rollback",
 						trialId: ID,
 					}),
@@ -283,6 +286,36 @@ dbDescribe("with the database", () => {
 				.execute();
 			expect(rows.map((r) => r.result)).toEqual(["ok", "failed"]);
 			expect(rows[1]?.target).toBe(rows[0]?.target);
+		},
+	);
+
+	// The job never ran, but its failed row is lost too: say so in the log.
+	test.skipIf(process.getuid?.() === 0)(
+		"a failed row that cannot be written either is logged, never thrown",
+		async () => {
+			await sql`create function refuse_failed() returns trigger language plpgsql as $$
+				begin raise exception 'audit refused'; end $$`.execute(testDb.db);
+			await sql`create trigger refuse_failed before insert on audit_events
+				for each row when (new.result = 'failed')
+				execute function refuse_failed()`.execute(testDb.db);
+			await chmod(dir, 0o500);
+			const log = { error: vi.fn() };
+			try {
+				await expect(
+					requestSiteJob(testDb.db, dir, "user:admin", log, {
+						kind: "rollback",
+						trialId: ID,
+					}),
+				).rejects.toThrow(/EACCES/);
+			} finally {
+				await chmod(dir, 0o700);
+				await sql`drop trigger refuse_failed on audit_events`.execute(testDb.db);
+				await sql`drop function refuse_failed()`.execute(testDb.db);
+			}
+			expect(log.error).toHaveBeenCalledOnce();
+			expect(log.error.mock.calls[0]?.[1]).toBe(
+				"could not audit a failed site job request",
+			);
 		},
 	);
 

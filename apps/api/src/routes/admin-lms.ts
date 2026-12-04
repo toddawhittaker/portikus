@@ -73,16 +73,20 @@ export function registerAdminLmsRoutes(
 				`${keyset.name}: this issuer is already registered with another key set URL. One issuer has one key set.`,
 			);
 		}
-		const job = await submitSiteJob(reply, db, jobsDir, `user:${admin.id}`, {
-			kind: "lti-platforms",
-			platforms: body.platforms,
-		});
-		if (!job) return reply;
 		const names = body.platforms.map((p) => p.name).join(", ");
-		await alertKeyStaffChange(db, request, {
-			action: "changed the LMS platforms the site trusts to",
-			target: names === "" ? "none" : names,
-		});
+		const job = await submitSiteJob(
+			reply,
+			db,
+			jobsDir,
+			`user:${admin.id}`,
+			{ kind: "lti-platforms", platforms: body.platforms },
+			() =>
+				alertKeyStaffChange(db, request, {
+					action: "changed the LMS platforms the site trusts to",
+					target: names === "" ? "none" : names,
+				}),
+		);
+		if (!job) return reply;
 		return reply.status(202).send(job);
 	});
 }

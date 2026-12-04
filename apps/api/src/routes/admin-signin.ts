@@ -23,6 +23,7 @@ import {
 	bindUnboundAccounts,
 	carryOverAccounts,
 	latestSigninTest,
+	namespaceUnknown,
 	needsGoogleKey,
 	needsNewSecret,
 	providerConnector,
@@ -35,6 +36,8 @@ const adminOnly = { preHandler: requireRole("administrator") };
 
 const UNAVAILABLE =
 	"The sign-in provider can be changed here only on a server installed with apt.";
+const SETUP_FIRST =
+	"The directory settings predate this version. Run sudo portikus setup on the server first, then change the sign-in provider.";
 const NO_TRIAL = "That sign-in trial is no longer open.";
 const SECRET_REQUIRED =
 	"Enter the client secret: a changed provider, tenant, issuer or client ID never gets the old one.";
@@ -116,6 +119,9 @@ export function registerAdminSigninRoutes(
 		if (!settings) return reply;
 		const view = await readSiteView(config.SITE_VIEW_FILE);
 		if (!view?.apt) return sendError(reply, 409, "SITE_UNAVAILABLE", UNAVAILABLE);
+		if (namespaceUnknown(view)) {
+			return sendError(reply, 409, "SITE_UNAVAILABLE", SETUP_FIRST);
+		}
 		if (needsNewSecret(view, settings)) {
 			return sendError(reply, 400, "SIGNIN_SECRET_REQUIRED", SECRET_REQUIRED);
 		}
@@ -125,15 +131,19 @@ export function registerAdminSigninRoutes(
 		// Accounts not yet bound stay with the provider in force before the
 		// trial, bound before the root job can start Dex on the new one.
 		await bindUnboundAccounts(db, view);
-		const job = await submitSiteJob(reply, db, jobsDir, `user:${admin.id}`, {
-			kind: "signin",
-			...settings,
-		});
+		const job = await submitSiteJob(
+			reply,
+			db,
+			jobsDir,
+			`user:${admin.id}`,
+			{ kind: "signin", ...settings },
+			() =>
+				alertKeyStaffChange(db, request, {
+					action: "started a trial of the sign-in provider",
+					target: settings.provider,
+				}),
+		);
 		if (!job) return reply;
-		await alertKeyStaffChange(db, request, {
-			action: "started a trial of the sign-in provider",
-			target: settings.provider,
-		});
 		return reply.status(202).send(job);
 	});
 
@@ -150,19 +160,23 @@ export function registerAdminSigninRoutes(
 				return sendError(reply, 409, "SIGNIN_TEST_REQUIRED", TEST_REQUIRED);
 			}
 		}
-		const job = await submitSiteJob(reply, db, jobsDir, `user:${admin.id}`, {
-			kind: "keep",
-			trialId: trial.id,
-		});
+		const job = await submitSiteJob(
+			reply,
+			db,
+			jobsDir,
+			`user:${admin.id}`,
+			{ kind: "keep", trialId: trial.id },
+			() =>
+				alertKeyStaffChange(db, request, {
+					action: "kept the trial of the sign-in provider",
+					target: view?.provider ?? "on trial",
+				}),
+		);
 		if (!job) return reply;
 		const { samePeople } = SigninKeep.parse(request.body);
 		if (samePeople && view && view.provider !== "dex") {
 			await carryOverAccounts(db, view, admin.id, trial.id);
 		}
-		await alertKeyStaffChange(db, request, {
-			action: "kept the trial of the sign-in provider",
-			target: view?.provider ?? "on trial",
-		});
 		return reply.status(202).send(job);
 	});
 
@@ -171,15 +185,19 @@ export function registerAdminSigninRoutes(
 		const admin = requireUser(request);
 		const trial = await openTrial(jobsDir, request.body, reply);
 		if (!trial) return reply;
-		const job = await submitSiteJob(reply, db, jobsDir, `user:${admin.id}`, {
-			kind: "rollback",
-			trialId: trial.id,
-		});
+		const job = await submitSiteJob(
+			reply,
+			db,
+			jobsDir,
+			`user:${admin.id}`,
+			{ kind: "rollback", trialId: trial.id },
+			() =>
+				alertKeyStaffChange(db, request, {
+					action: "rolled back the trial of the sign-in provider",
+					target: "on trial",
+				}),
+		);
 		if (!job) return reply;
-		await alertKeyStaffChange(db, request, {
-			action: "rolled back the trial of the sign-in provider",
-			target: "on trial",
-		});
 		return reply.status(202).send(job);
 	});
 

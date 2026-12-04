@@ -12,6 +12,7 @@ import {
 	type SiteJobView,
 } from "@portikus/contracts";
 import { type Database, recordAudit } from "@portikus/db";
+import type { FastifyBaseLogger } from "fastify";
 import type { Kysely } from "kysely";
 import { recordAuditOnce } from "../audit-once.js";
 import {
@@ -161,6 +162,7 @@ export async function requestSiteJob(
 	db: Kysely<Database>,
 	dir: string,
 	actor: string,
+	log: Pick<FastifyBaseLogger, "error">,
 	body: SiteJobBody,
 ): Promise<SiteJobView> {
 	const id = randomUUID();
@@ -186,7 +188,7 @@ export async function requestSiteJob(
 			action: "site.job_requested",
 			result: "failed",
 			metadata: { kind: body.kind },
-		}).catch(() => {});
+		}).catch((e) => log.error({ err: e }, "could not audit a failed site job request"));
 		throw error;
 	}
 	return queuedView(id, requestedAt);

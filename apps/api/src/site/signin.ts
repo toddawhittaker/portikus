@@ -16,9 +16,9 @@ import {
 } from "@portikus/contracts";
 import { type Database, recordAudit } from "@portikus/db";
 import type { FastifyRequest } from "fastify";
-import type { ExpressionBuilder, Kysely } from "kysely";
+import type { Kysely } from "kysely";
 import { z } from "zod";
-import { LEGACY_LDAP_NAMESPACE, requestMetadata } from "../sessions/start-session.js";
+import { requestMetadata } from "../sessions/start-session.js";
 
 /**
  * The sign-in provider's trial check (ADR 0059): a test
@@ -142,15 +142,13 @@ export function upstreamIssuerOf(
 }
 
 /**
- * Not yet bound: no namespace, or the bare `ldap` that LDAP accounts were
- * bound to before the namespace named the directory. Either takes the
- * current namespace at the next sign-in.
+ * Whether the view cannot yet name the provider's namespace: an LDAP view
+ * written before setup recorded the base DN. Until setup runs again no
+ * account can be bound to the directory, so no sign-in change may start
+ * (SPEC.md section 24.13).
  */
-function unbound(eb: ExpressionBuilder<Database, "users">) {
-	return eb.or([
-		eb("upstream_issuer", "is", null),
-		eb("upstream_issuer", "=", LEGACY_LDAP_NAMESPACE),
-	]);
+export function namespaceUnknown(view: SiteView): boolean {
+	return providerNamespace(view) === null;
 }
 
 /** The ids of Dex accounts on a connector whose namespace differs from `namespace`. */
@@ -166,7 +164,7 @@ async function accountsToBind(
 		.where("oidc_issuer", "=", DEX_ACCOUNT_ISSUER)
 		.where((eb) =>
 			onlyUnbound
-				? unbound(eb)
+				? eb("upstream_issuer", "is", null)
 				: eb.or([
 						eb("upstream_issuer", "is", null),
 						eb("upstream_issuer", "!=", namespace),
@@ -202,7 +200,7 @@ export async function bindUnboundAccounts(
 		.updateTable("users")
 		.set({ upstream_issuer: namespace })
 		.where("id", "in", ids)
-		.where(unbound)
+		.where("upstream_issuer", "is", null)
 		.execute();
 }
 
