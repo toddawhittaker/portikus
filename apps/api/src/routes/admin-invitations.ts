@@ -1,4 +1,4 @@
-import { requireRole, requireUser } from "@portikus/auth";
+import { isStaff, requireRole, requireUser } from "@portikus/auth";
 import {
 	CreateInvitationRequest,
 	type CreateInvitationResponse,
@@ -19,6 +19,7 @@ import {
 import type { ServerDeps } from "../deps.js";
 import { parseOr400, sendError, UuidParam } from "../http.js";
 import { requestMetadata } from "../sessions/start-session.js";
+import { requireStepUp } from "../sessions/step-up.js";
 
 /**
  * Invite, list and revoke invitations; a first sign-in from an upstream
@@ -62,6 +63,13 @@ export function registerAdminInvitationRoutes(
 				"SCOPE_REQUIRED",
 				"Inviting an instructor or administrator needs a key with destructive scope.",
 			);
+		}
+		// Inviting staff is a listed sensitive action (SPEC.md section 5.3).
+		if (
+			isStaff(fields.role) &&
+			!(await requireStepUp(db, request, reply, { kind: "window" }))
+		) {
+			return reply;
 		}
 		if (sendEmail && !(await accountEmailEnabled(db))) {
 			return sendAdminSendFailure(reply, "disabled");

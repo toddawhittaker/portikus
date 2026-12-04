@@ -12,6 +12,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import type { ServerDeps } from "../deps.js";
 import { sendError } from "../http.js";
+import { requireStepUp } from "../sessions/step-up.js";
 
 const adminOnly = { preHandler: requireRole("administrator") };
 const HELPER_TIMEOUT_MS = 10_000;
@@ -270,6 +271,10 @@ export function registerAdminBackupKeyRoutes(
 			);
 		}
 		const { key, replace } = body.data;
+		// Replacing the key is a listed sensitive action (SPEC.md section 5.3).
+		if (replace && !(await requireStepUp(db, request, reply, { kind: "window" }))) {
+			return reply;
+		}
 		let words: string[];
 		try {
 			({ words } = splitAnswer(

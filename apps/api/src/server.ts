@@ -22,6 +22,7 @@ import { createPreviewLookupCache } from "./preview/store.js";
 import { fileWriteLimit, registerAnonymousLimit } from "./rate-limit.js";
 import { registerRequestMetrics } from "./request-metrics.js";
 import type { RootShellPipe } from "./root-shell/pipe.js";
+import { ROUTE_POLICY, stepUpNeedOf } from "./route-policy.js";
 import { registerAcceptableUseRoutes } from "./routes/acceptable-use.js";
 import { registerAdminRoutes } from "./routes/admin.js";
 import { registerAdminAccountLinkRoutes } from "./routes/admin-account-links.js";
@@ -77,6 +78,7 @@ import { registerMcpRoutes } from "./routes/mcp.js";
 import { registerMeRoutes } from "./routes/me.js";
 import { registerMePasswordRoutes } from "./routes/me-password.js";
 import { registerMeSecondFactorRoutes } from "./routes/me-second-factor.js";
+import { registerMeStepUpRoutes } from "./routes/me-step-up.js";
 import { registerNotificationRoutes } from "./routes/notifications.js";
 import { registerOpenApiRoute } from "./routes/openapi.js";
 import { registerPasswordResetRoutes } from "./routes/password-reset.js";
@@ -94,6 +96,7 @@ import { registerUsageRoutes } from "./routes/usage.js";
 import { registerWorkspaceRoutes } from "./routes/workspaces.js";
 import { registerWorkspaceSocket } from "./routes/ws.js";
 import { createSecondFactorThrottle } from "./second-factor-throttle.js";
+import { stepUpPreHandler } from "./sessions/step-up.js";
 import {
 	registerSigninThrottle,
 	registerSigninThrottleRoute,
@@ -303,6 +306,18 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
 	// One wrong-code count for every route that checks a second factor.
 	const secondFactorThrottle = createSecondFactorThrottle(deps.db, deps.logger);
 	app.register(async (instance) => {
+		// A listed sensitive action's step-up check runs after the route's own
+		// preHandlers, so a role or a missing workspace is refused first (SPEC.md section 5.3).
+		instance.addHook("onRoute", (route) => {
+			const methods = Array.isArray(route.method) ? route.method : [route.method];
+			const need = stepUpNeedOf(ROUTE_POLICY[`${methods[0]} ${route.url}`]);
+			if (methods.length !== 1 || need === null) return;
+			const own = route.preHandler ?? [];
+			route.preHandler = [
+				...(Array.isArray(own) ? own : [own]),
+				stepUpPreHandler(deps.db, need),
+			];
+		});
 		instance.get("/health", () => {
 			const body: HealthResponse = {
 				status: "ok",
@@ -353,6 +368,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
 		registerMePasswordRoutes(instance, deps);
 		registerPasswordResetRoutes(instance, deps);
 		registerMeSecondFactorRoutes(instance, deps, secondFactorThrottle);
+		registerMeStepUpRoutes(instance, deps, secondFactorThrottle);
 		registerAcceptableUseRoutes(instance, deps);
 		registerNotificationRoutes(instance, deps);
 		registerLinkRoutes(instance, deps, secondFactorThrottle);

@@ -239,8 +239,18 @@ dbDescribe("a Dex local-password account proves its second factor", () => {
 		return { jar, id, codes: done.json().recoveryCodes as string[] };
 	}
 
+	/** Age the sessions' last proof past the 30-minute step-up window (SPEC.md section 5.3). */
+	async function lapseWindow(userId: string) {
+		await testDb.db
+			.updateTable("sessions")
+			.set({ second_factor_at: new Date(Date.now() - 31 * 60_000).toISOString() })
+			.where("user_id", "=", userId)
+			.execute();
+	}
+
 	test("with no code it is refused; a wrong code is refused; a recovery code makes the key", async () => {
-		const { jar, codes } = await localAdmin();
+		const { jar, id, codes } = await localAdmin();
+		await lapseWindow(id);
 		const listed = await get(jar, "/me/api-keys");
 		expect(listed.statusCode, listed.body).toBe(200);
 		const periods = listed.json().periods;
@@ -248,7 +258,10 @@ dbDescribe("a Dex local-password account proves its second factor", () => {
 
 		const none = await post(jar, "/me/api-keys", { name: "Laptop" });
 		expect(none.statusCode).toBe(403);
-		expect(none.json().code).toBe("SECOND_FACTOR_REQUIRED");
+		expect(none.json()).toMatchObject({
+			code: "STEP_UP_REQUIRED",
+			stepUp: { kind: "window" },
+		});
 		const wrong = await post(jar, "/me/api-keys", { name: "Laptop", code: "000000" });
 		expect(wrong.statusCode).toBe(403);
 		expect(wrong.json().code).toBe("WRONG_CODE");
@@ -264,6 +277,26 @@ dbDescribe("a Dex local-password account proves its second factor", () => {
 		expect(made.json().key).toMatchObject({ periodDays: null, expiresAt: null });
 		const verified = await auditRows("auth.second_factor_verified");
 		expect(verified.at(-1)?.metadata).toMatchObject({ flow: "api_key" });
+	});
+
+	test("a proof from the last 30 minutes makes, renews and rotates a key with no code", async () => {
+		const { jar, id } = await localAdmin();
+		// Enrolling just now proved the factor in this session.
+		const made = await post(jar, "/me/api-keys", { name: "Laptop" });
+		expect(made.statusCode, made.body).toBe(201);
+		const key = await makeKey(id);
+		expect((await post(jar, `/me/api-keys/${key.id}/renew`)).statusCode).toBe(200);
+		const rotated = await post(jar, `/me/api-keys/${key.id}/rotate`);
+		expect(rotated.statusCode, rotated.body).toBe(200);
+
+		await lapseWindow(id);
+		const renewed = await post(jar, `/me/api-keys/${key.id}/renew`);
+		expect(renewed.statusCode).toBe(403);
+		expect(renewed.json()).toMatchObject({
+			code: "STEP_UP_REQUIRED",
+			stepUp: { kind: "window" },
+		});
+		expect(await auditRows("api_key.renewed")).toHaveLength(1);
 	});
 
 	test("a passkey answers the create dialog's own challenge", async () => {
@@ -291,9 +324,10 @@ dbDescribe("a Dex local-password account proves its second factor", () => {
 	test("renewing with a new secret needs the same proof, and an unproven try issues no secret", async () => {
 		const { jar, id, codes } = await localAdmin();
 		const key = await makeKey(id);
+		await lapseWindow(id);
 		const none = await post(jar, `/me/api-keys/${key.id}/rotate`);
 		expect(none.statusCode).toBe(403);
-		expect(none.json().code).toBe("SECOND_FACTOR_REQUIRED");
+		expect(none.json().code).toBe("STEP_UP_REQUIRED");
 		const wrong = await post(jar, `/me/api-keys/${key.id}/rotate`, { code: "000000" });
 		expect(wrong.statusCode).toBe(403);
 		expect(wrong.json().code).toBe("WRONG_CODE");

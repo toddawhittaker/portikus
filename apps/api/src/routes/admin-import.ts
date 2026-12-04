@@ -1,4 +1,4 @@
-import { requireRole, requireUser } from "@portikus/auth";
+import { isStaff, requireRole, requireUser } from "@portikus/auth";
 import {
 	type AccountImportPreview,
 	AccountImportRequest,
@@ -25,6 +25,7 @@ import { createInvitation } from "../admin/invitations.js";
 import type { ServerDeps } from "../deps.js";
 import { parseOr400, sendError } from "../http.js";
 import { requestMetadata } from "../sessions/start-session.js";
+import { requireStepUp } from "../sessions/step-up.js";
 
 /**
  * Bulk-add accounts from a CSV file (SPEC.md section 5.1, "Add user";
@@ -70,6 +71,13 @@ export function registerAdminImportRoutes(
 		const actor = requireUser(request);
 		const rows = await classify(request.body, reply);
 		if (!rows) return reply;
+		// Staff rows invite or create staff, a listed sensitive action (SPEC.md section 5.3).
+		if (
+			rows.some((row) => isStaff(row.valid?.body.role)) &&
+			!(await requireStepUp(db, request, reply, { kind: "window" }))
+		) {
+			return reply;
+		}
 		// classify has checked the body against AccountImportRequest.
 		const sendEmail = (request.body as AccountImportRequest).sendEmail === true;
 		if (sendEmail && !(await accountEmailEnabled(db))) {
