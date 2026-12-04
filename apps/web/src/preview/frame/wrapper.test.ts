@@ -417,6 +417,23 @@ describe("the pick's ID", () => {
 		).toMatchObject({ pickId: A });
 	});
 
+	it("is on every hover label, which goes to the configured origin", async () => {
+		const { win, app, send, posted, targets } = await mount();
+		const appDoc = app.contentDocument as Document;
+		appDoc.body.innerHTML = `<h1 id="h">Hi</h1>`;
+		appDoc.elementFromPoint = () => appDoc.querySelector("h1");
+		send(start(A));
+		(win.document.querySelector(".pick-layer") as HTMLElement).dispatchEvent(
+			new MouseEvent("mousemove", { clientX: 5, clientY: 5 }),
+		);
+		await vi.waitFor(() => expect(types(posted)).toContain("hover"), { timeout: 3000 });
+		expect(parseWrapperMessage(posted.at(-1))).toMatchObject({
+			type: "hover",
+			pickId: A,
+		});
+		expect(targets.at(-1)).toBe(PORTIKUS);
+	});
+
 	it("ignores a stop that names another pick", async () => {
 		const { win, send } = await mount();
 		send(start(A));
