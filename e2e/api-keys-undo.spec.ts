@@ -14,7 +14,7 @@ import {
 
 /**
  * What a key changed, and undoing it (SPEC.md section 20.4, "Staff changes
- * made with a key"; issue 2413): a destructive key grants a person the
+ * made with a key"): a destructive key grants a person the
  * instructor role over HTTP, and revoking or expiring the key lists the grant
  * with an undo box ticked by default. Each test makes its own key and its own
  * students, so parallel tests never see each other's changes. Carol signs in
