@@ -308,15 +308,27 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
 	app.register(async (instance) => {
 		// A listed sensitive action's step-up check runs after the route's own
 		// preHandlers, so a role or a missing workspace is refused first (SPEC.md section 5.3).
+		const stepUpChecked = new Set<string>();
 		instance.addHook("onRoute", (route) => {
 			const methods = Array.isArray(route.method) ? route.method : [route.method];
-			const need = stepUpNeedOf(ROUTE_POLICY[`${methods[0]} ${route.url}`]);
+			const key = `${methods[0]} ${route.url}`;
+			const need = stepUpNeedOf(ROUTE_POLICY[key]);
 			if (methods.length !== 1 || need === null) return;
 			const own = route.preHandler ?? [];
 			route.preHandler = [
 				...(Array.isArray(own) ? own : [own]),
 				stepUpPreHandler(deps.db, need),
 			];
+			stepUpChecked.add(key);
+		});
+		// A listed action whose route the check never saw would run unguarded.
+		instance.addHook("onReady", async () => {
+			const missing = Object.keys(ROUTE_POLICY).filter(
+				(key) => stepUpNeedOf(ROUTE_POLICY[key]) !== null && !stepUpChecked.has(key),
+			);
+			if (missing.length > 0) {
+				throw new Error(`step-up routes without the step-up check: ${missing.join(", ")}`);
+			}
 		});
 		instance.get("/health", () => {
 			const body: HealthResponse = {

@@ -3,7 +3,6 @@ import { ASSISTANT_MARK, auditArrival, type Database, recordAudit } from "@porti
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import type { Kysely } from "kysely";
 import { splitKey } from "../route-policy.js";
-import { currentToken } from "../sessions/rotate.js";
 import { operationByName } from "./index.js";
 
 /** What a caller sends for one operation; the path comes from the catalog, never the caller. */
@@ -200,7 +199,7 @@ export async function runOperation(
 			...(hasBody ? { "content-type": "application/json" } : {}),
 		},
 		...(caller.kind === "assistant"
-			? { cookies: { [app.sessionCookieName]: currentToken(caller.sessionToken) } }
+			? { cookies: { [app.sessionCookieName]: caller.sessionToken } }
 			: {}),
 		...(hasBody ? { payload: JSON.stringify(input.body) } : {}),
 	});

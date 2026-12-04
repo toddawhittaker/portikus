@@ -499,6 +499,37 @@ dbDescribe("the proof itself", () => {
 		expect(later.json().code).toBe("STEP_UP_REQUIRED");
 	});
 
+	test("two proofs racing in one session: one opens the window, the other is refused without an error", async () => {
+		const admin = await localAdministrator(app, testDb.db);
+		await ageProof(testDb.db, admin.id);
+		const copy = () => {
+			const jar = new CookieJar();
+			jar.capture(admin.jar.cookieHeader().split("; "));
+			return jar;
+		};
+		const [a, b] = await Promise.all([
+			sendAs(app, copy(), "POST", "/me/step-up", { code: admin.codes[0] }),
+			sendAs(app, copy(), "POST", "/me/step-up", { code: admin.codes[1] }),
+		]);
+		expect([a.statusCode, b.statusCode].sort()).toEqual([200, 401]);
+	});
+
+	test("a second-factor check racing another in one session is refused without an error", async () => {
+		const admin = await localAdministrator(app, testDb.db);
+		const jar = new CookieJar();
+		await loginAs(app, "admin", jar);
+		const copy = () => {
+			const one = new CookieJar();
+			one.capture(jar.cookieHeader().split("; "));
+			return one;
+		};
+		const [a, b] = await Promise.all([
+			sendAs(app, copy(), "POST", "/me/second-factor/verify", { code: admin.codes[0] }),
+			sendAs(app, copy(), "POST", "/me/second-factor/verify", { code: admin.codes[1] }),
+		]);
+		expect([a.statusCode, b.statusCode].sort()).toEqual([204, 401]);
+	});
+
 	test("a session still at the sign-in gate cannot step up", async () => {
 		const first = await localAdministrator(app, testDb.db);
 		const jar = new CookieJar();

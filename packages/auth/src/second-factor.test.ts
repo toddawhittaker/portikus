@@ -269,6 +269,32 @@ describe("second factors in the database", () => {
 		expect(JSON.stringify(audit)).not.toContain(secret.toString("base64url"));
 	});
 
+	dbTest(
+		"adding a factor later does not restart the session's proof window",
+		async () => {
+			const userId = await localUser();
+			const session = await createSession(t.db, userId, 3600, {
+				method: "oidc",
+				courseUserId: null,
+			});
+			const proofAt = async () =>
+				(
+					await t.db
+						.selectFrom("sessions")
+						.select("second_factor_at")
+						.where("id", "=", hashSessionToken(session.token))
+						.executeTakeFirstOrThrow()
+				).second_factor_at;
+			await enrol(userId, session.token);
+			// The enrolment gate counts as the session's proof.
+			expect(await proofAt()).not.toBeNull();
+			const longAgo = new Date(Date.now() - 3600_000).toISOString();
+			await t.db.updateTable("sessions").set({ second_factor_at: longAgo }).execute();
+			await enrol(userId, session.token);
+			expect((await proofAt())?.toISOString()).toBe(longAgo);
+		},
+	);
+
 	dbTest("a TOTP code works once", async () => {
 		const userId = await localUser();
 		const session = await createSession(t.db, userId, 3600, {

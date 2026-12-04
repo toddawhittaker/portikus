@@ -647,5 +647,35 @@ describe("users and sessions", () => {
 		dbTest("an unknown token is not replaced", async () => {
 			expect(await replaceSessionToken(t.db, "nope")).toBeNull();
 		});
+
+		dbTest(
+			"a proof is recorded with the new ID, and not at all when another request took the ID first",
+			async () => {
+				const user = await upsertUser(t.db, identity, "student");
+				const old = await createSession(t.db, user.id, 3600, {
+					method: "oidc",
+					courseUserId: null,
+				});
+				const proofAt = async () =>
+					(
+						await t.db
+							.selectFrom("sessions")
+							.select("second_factor_at")
+							.executeTakeFirstOrThrow()
+					).second_factor_at;
+				const [first, second] = await Promise.all([
+					replaceSessionToken(t.db, old.token, { secondFactorPassed: true }),
+					replaceSessionToken(t.db, old.token, { secondFactorPassed: true }),
+				]);
+				expect([first, second].filter((one) => one === null)).toHaveLength(1);
+				expect(await proofAt()).not.toBeNull();
+
+				await t.db.updateTable("sessions").set({ second_factor_at: null }).execute();
+				expect(
+					await replaceSessionToken(t.db, old.token, { secondFactorPassed: true }),
+				).toBeNull();
+				expect(await proofAt()).toBeNull();
+			},
+		);
 	});
 });
