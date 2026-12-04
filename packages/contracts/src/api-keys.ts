@@ -28,6 +28,24 @@ export const API_KEY_PERIODS_LOCAL: readonly ApiKeyPeriod[] = [7, 30, 90, null];
 /** SSO and course-launch accounts get this one only. */
 export const API_KEY_PERIOD_DEFAULT = 30;
 
+/** The longest a destructive key may last: it never goes without an expiry (SPEC.md section 20.4). */
+export const DESTRUCTIVE_KEY_MAX_DAYS = 30;
+
+/** Whether a key of this scope may have this period. */
+export function periodAllowsScope(period: ApiKeyPeriod, scope: ApiKeyScope): boolean {
+	return (
+		scope !== "destructive" || (period !== null && period <= DESTRUCTIVE_KEY_MAX_DAYS)
+	);
+}
+
+/** The periods an account may choose for a key of this scope. */
+export function keyPeriodsForScope(
+	periods: readonly ApiKeyPeriod[],
+	scope: ApiKeyScope,
+): ApiKeyPeriod[] {
+	return periods.filter((period) => periodAllowsScope(period, scope));
+}
+
 /** Expired keys can be renewed; revoked keys never. */
 export const ApiKeyState = z.enum(["active", "expired", "revoked"]);
 export type ApiKeyState = z.infer<typeof ApiKeyState>;
@@ -97,7 +115,11 @@ export const CreateApiKeyRequest = z
 		...secondFactorProof,
 	})
 	.strict()
-	.refine(oneProofOnly, ONE_PROOF_MESSAGE);
+	.refine(oneProofOnly, ONE_PROOF_MESSAGE)
+	.refine((body) => periodAllowsScope(body.periodDays, body.scope), {
+		message: `A destructive key expires within ${DESTRUCTIVE_KEY_MAX_DAYS} days.`,
+		path: ["periodDays"],
+	});
 export type CreateApiKeyRequest = z.infer<typeof CreateApiKeyRequest>;
 
 /**
@@ -110,8 +132,63 @@ export const RotateApiKeyRequest = z
 	.refine(oneProofOnly, ONE_PROOF_MESSAGE);
 export type RotateApiKeyRequest = z.infer<typeof RotateApiKeyRequest>;
 
-/** How many keys an expire or revoke action changed. */
+/**
+ * One staff change a key made that is still in effect (SPEC.md section 20.4):
+ * a staff role grant, a staff invitation, or a staff account re-enabled. `id`
+ * is the change's audit row, which an expire or revoke names to undo it.
+ */
+export const KeyStaffChange = z.object({
+	id: z.number().int().positive(),
+	keyId: z.string().uuid(),
+	kind: z.enum(["role_grant", "invitation", "reenable"]),
+	/** The role granted or invited, or the re-enabled account's role then. */
+	role: z.enum(["administrator", "instructor"]),
+	/** The account changed; null for an invitation nobody has claimed. */
+	userId: z.string().uuid().nullable(),
+	/** The invitation, for an invitation. */
+	invitationId: z.string().uuid().nullable(),
+	/** Who the change reached: the account's or the invitation's name and email. */
+	displayName: z.string(),
+	email: z.string().nullable(),
+	at: z.string().datetime(),
+});
+export type KeyStaffChange = z.infer<typeof KeyStaffChange>;
+
+/**
+ * `GET /me/api-keys/:id/staff-changes` and `GET /admin/api-keys/staff-changes`:
+ * what an expire or revoke would offer to undo, newest first.
+ */
+export const KeyStaffChangeList = z.object({ changes: z.array(KeyStaffChange) });
+export type KeyStaffChangeList = z.infer<typeof KeyStaffChangeList>;
+
+/** `GET /admin/api-keys/staff-changes`: one key, one person's keys, or every key. */
+export const KeyStaffChangeQuery = z
+	.object({
+		keyId: z.string().uuid().optional(),
+		userId: z.string().uuid().optional(),
+	})
+	.strict()
+	.refine((query) => query.keyId === undefined || query.userId === undefined, {
+		message: "Name a key or a person, not both.",
+	});
+export type KeyStaffChangeQuery = z.infer<typeof KeyStaffChangeQuery>;
+
+/** The body of an expire or revoke: the staff changes to undo, by `KeyStaffChange.id`. */
+export const ApiKeyActionRequest = z
+	.object({
+		undo: z.array(z.number().int().positive()).max(1000).default([]),
+	})
+	.strict();
+export type ApiKeyActionRequest = z.infer<typeof ApiKeyActionRequest>;
+
+/** How many keys an expire or revoke action changed, and what it undid. */
 export const ApiKeyActionResult = z.object({
 	affected: z.number().int().nonnegative(),
+	/** The ids of the staff changes undone. */
+	undone: z.array(z.number().int().positive()).default([]),
+	/** The ones asked for that were not undone, each with why. */
+	notUndone: z
+		.array(z.object({ id: z.number().int().positive(), message: z.string() }))
+		.default([]),
 });
 export type ApiKeyActionResult = z.infer<typeof ApiKeyActionResult>;

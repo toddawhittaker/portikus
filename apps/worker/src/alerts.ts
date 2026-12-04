@@ -109,6 +109,13 @@ export function createAlertForwarder(
 		}
 	}
 
+	/** Whether flood control lets the alert out; a kept site alert it never holds back. */
+	function admitted(row: AlertRow): boolean {
+		if (row.kept || gate.admit(row.title, now())) return true;
+		logger.info({ title: row.title }, "alert held back by flood control");
+		return false;
+	}
+
 	return async function tick(): Promise<void> {
 		let channels: AlertChannels;
 		try {
@@ -131,13 +138,10 @@ export function createAlertForwarder(
 		for (const row of rows) {
 			const at = new Date(row.at);
 			if (at > since) since = at;
-			if (!live) continue;
-			if (!gate.admit(row.title, now())) {
-				logger.info({ title: row.title }, "alert held back by flood control");
-				continue;
-			}
+			if (!live || !admitted(row)) continue;
 			const alert = alertOf(row, at);
-			if (waitFor === null) {
+			// A kept site alert is one no administrator setting may delay (SPEC.md section 20.3).
+			if (waitFor === null || row.kept) {
 				await sendOnce(send, alert, live, logger);
 				continue;
 			}
@@ -226,11 +230,12 @@ function plainChannels(channels: AlertChannels): AlertChannels {
 
 /**
  * Warning and danger site alerts for administrators created after `since`,
- * one row per distinct alert, oldest first.
+ * one row per distinct alert, oldest first, with whether it is kept.
  */
 function adminAlertsSince(db: Kysely<Database>, since: Date) {
 	return (
 		adminAlertGroups(db)
+			.select(sql<boolean>`bool_or(notifications.kept)`.as("kept"))
 			// At the Date's precision, or the newest row stays newer than `since`.
 			.where(
 				sql<Date>`date_trunc('milliseconds', notifications.created_at)`,

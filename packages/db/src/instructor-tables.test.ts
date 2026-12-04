@@ -116,6 +116,7 @@ describe("instructor feature tables", () => {
 					"0066_alert_triage",
 					"0067_weekly_digest",
 					"0068_session_lifecycle",
+					"0069_destructive_key_expiry",
 					"0070_upstream_issuer",
 				]);
 				expect((await tables.execute(trx)).rows[0]?.n).toBe(6);

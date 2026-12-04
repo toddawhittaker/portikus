@@ -8,6 +8,7 @@ import {
 	type ApiKeyPeriod,
 	type ApiKeyScope,
 	type ApiKeyState,
+	periodAllowsScope,
 } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
 import {
@@ -192,7 +193,8 @@ export interface CreateKeyInput {
 
 /**
  * Make a key for an administrator or instructor. A student, or a period
- * the account may not have, is refused (SPEC.md section 24.13). The
+ * the account or the scope may not have, is refused (SPEC.md sections 20.4
+ * and 24.13). The
  * caller has already proved a second factor where one is owed.
  */
 export async function createApiKey(
@@ -210,7 +212,10 @@ export async function createApiKey(
 		.where("disabled_at", "is", null)
 		.executeTakeFirst();
 	if (!owner || !isStaff(owner.role)) return { ok: false, reason: "not_staff" };
-	if (!allowedKeyPeriods(owner).includes(input.periodDays)) {
+	if (
+		!allowedKeyPeriods(owner).includes(input.periodDays) ||
+		!periodAllowsScope(input.periodDays, input.scope)
+	) {
 		return { ok: false, reason: "period_not_allowed" };
 	}
 	const made = generateSecret();

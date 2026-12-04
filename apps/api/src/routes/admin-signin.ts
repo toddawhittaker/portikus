@@ -9,11 +9,11 @@ import {
 	SITE_JOB_STALE_MS,
 	SigninKeep,
 	SigninSettings,
-	type SiteJobBody,
 	type SiteJobView,
 	TrialRef,
 } from "@portikus/contracts";
 import type { FastifyInstance, FastifyReply } from "fastify";
+import { alertKeyStaffChange } from "../api-keys/staff-changes.js";
 import { toAuthOptions } from "../auth-options.js";
 import type { ServerDeps } from "../deps.js";
 import { parseFieldsOr400, sendError, sendNoStoreError } from "../http.js";
@@ -109,18 +109,6 @@ export function registerAdminSigninRoutes(
 		return trial ?? null;
 	}
 
-	/** Write the request unless a job is waiting, running or, for a change, on trial. */
-	async function submit(
-		reply: FastifyReply,
-		dir: string,
-		adminId: string,
-		body: SiteJobBody,
-	) {
-		const job = await submitSiteJob(reply, db, dir, `user:${adminId}`, body);
-		if (!job) return reply;
-		return reply.status(202).send(job);
-	}
-
 	app.post("/admin/signin", adminOnly, async (request, reply) => {
 		if (!jobsDir) return sendError(reply, 404, "NOT_FOUND", "Not found.");
 		const admin = requireUser(request);
@@ -141,6 +129,10 @@ export function registerAdminSigninRoutes(
 		if (!job) return reply;
 		// Accounts not yet bound stay with the provider in force before the trial.
 		await bindUnboundAccounts(db, view);
+		await alertKeyStaffChange(db, request, {
+			action: "started a trial of the sign-in provider",
+			target: settings.provider,
+		});
 		return reply.status(202).send(job);
 	});
 
@@ -166,6 +158,10 @@ export function registerAdminSigninRoutes(
 		if (samePeople && view && view.provider !== "dex") {
 			await carryOverAccounts(db, view, admin.id, trial.id);
 		}
+		await alertKeyStaffChange(db, request, {
+			action: "kept the trial of the sign-in provider",
+			target: view?.provider ?? "on trial",
+		});
 		return reply.status(202).send(job);
 	});
 
@@ -174,7 +170,16 @@ export function registerAdminSigninRoutes(
 		const admin = requireUser(request);
 		const trial = await openTrial(jobsDir, request.body, reply);
 		if (!trial) return reply;
-		return submit(reply, jobsDir, admin.id, { kind: "rollback", trialId: trial.id });
+		const job = await submitSiteJob(reply, db, jobsDir, `user:${admin.id}`, {
+			kind: "rollback",
+			trialId: trial.id,
+		});
+		if (!job) return reply;
+		await alertKeyStaffChange(db, request, {
+			action: "rolled back the trial of the sign-in provider",
+			target: "on trial",
+		});
+		return reply.status(202).send(job);
 	});
 
 	/**
