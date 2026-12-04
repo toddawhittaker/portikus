@@ -12,9 +12,10 @@ import {
 	type CreateConversationRequest,
 } from "@portikus/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { ApiError, request, sendJson } from "../api/request.js";
+import { promptStepUp } from "../api/stepUpPrompt.js";
 import {
 	type ChatStore,
 	type ChatTransport,
@@ -102,39 +103,84 @@ export interface AssistantConversation {
 	store: ChatStore;
 	/** Answers an approval card, with the typed confirmation a destructive one asks for. */
 	answer: (id: string, optionId: string, confirmation?: string) => boolean;
+	/**
+	 * The server refused an approval for want of a step-up proof (SPEC.md
+	 * 5.3): ask for one and send the same answer again. Resolves false when
+	 * the answer was not sent again, so the card can be answered afresh.
+	 */
+	answerAfterStepUp: () => Promise<boolean>;
+}
+
+/** An approval the server refused because the 30-minute window is closed. */
+export function isStepUpRefusal(data: unknown): boolean {
+	if (typeof data !== "string" || !data.includes("STEP_UP_REQUIRED")) return false;
+	try {
+		const frame: unknown = JSON.parse(data);
+		return (
+			typeof frame === "object" &&
+			frame !== null &&
+			"type" in frame &&
+			frame.type === "error" &&
+			"code" in frame &&
+			frame.code === "STEP_UP_REQUIRED"
+		);
+	} catch {
+		return false;
+	}
 }
 
 /**
  * Wrap a transport so the store's own actions and the approval answer both
  * reach it checked against the assistant's narrower message set.
  */
-function assistantSession(transport: ChatTransport): AssistantConversation {
+export function assistantSession(transport: ChatTransport): AssistantConversation {
 	const deliver = (message: unknown) => {
 		const parsed = AssistantClientMessage.safeParse(message);
 		return parsed.success ? transport(parsed.data) : false;
 	};
+	let lastAnswer: unknown = null;
 	return {
 		store: createChatStore(deliver),
-		answer: (id, optionId, confirmation) =>
-			deliver({
+		answer: (id, optionId, confirmation) => {
+			lastAnswer = {
 				type: "permission.answer",
 				id,
 				optionId,
 				...(confirmation === undefined ? {} : { confirmation }),
-			}),
+			};
+			return deliver(lastAnswer);
+		},
+		answerAfterStepUp: async () => {
+			const asked = promptStepUp({ kind: "window" });
+			if (lastAnswer === null || asked === null || !(await asked)) return false;
+			return deliver(lastAnswer);
+		},
 	};
 }
 
-/** One conversation's store, connected for as long as the view is mounted. */
-export function useAssistantConversation(id: string): AssistantConversation {
+/**
+ * One conversation's store, connected for as long as the view is mounted.
+ * `onAnswerReset` runs when a refused approval was not sent again.
+ */
+export function useAssistantConversation(
+	id: string,
+	onAnswerReset: () => void = () => {},
+): AssistantConversation {
 	const [session] = useState(() => {
 		const link: { send: ChatTransport } = { send: () => false };
 		return { link, ...assistantSession((message) => link.send(message)) };
 	});
+	const reset = useRef(onAnswerReset);
+	reset.current = onAnswerReset;
 
 	useEffect(() => {
 		const { link, store } = session;
-		const socket = connectChatStore(conversationSocketPath(id), store);
+		const socket = connectChatStore(conversationSocketPath(id), store, (data) => {
+			if (!isStepUpRefusal(data)) return;
+			void session.answerAfterStepUp().then((sent) => {
+				if (!sent) reset.current();
+			});
+		});
 		link.send = socket.send;
 		return () => {
 			link.send = () => false;

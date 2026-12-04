@@ -552,7 +552,11 @@ function ConversationView({
 	/** The connection's state in words, for the panel's status region. */
 	onNotice: (text: string) => void;
 }) {
-	const { store, answer } = useAssistantConversation(summary.id);
+	// A refused approval that was not sent again gives its card fresh buttons.
+	const [answerResets, setAnswerResets] = useState(0);
+	const { store, answer } = useAssistantConversation(summary.id, () =>
+		setAnswerResets((count) => count + 1),
+	);
 	const state = useStore(store);
 	const resolved = useResolvedCard(store);
 	const cards = state.cards.filter(isPermission);
@@ -653,7 +657,7 @@ function ConversationView({
 					<div className="pk-chat-cards" data-testid="assistant-cards">
 						{card ? (
 							<ApprovalCard
-								key={`${card.id}:${state.snapshotAt}`}
+								key={`${card.id}:${state.snapshotAt}:${answerResets}`}
 								card={card}
 								autoFocus
 								waiting={cards.length - 1}

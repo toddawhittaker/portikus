@@ -1,5 +1,14 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import {
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { setStepUpPrompt } from "../api/stepUpPrompt.js";
+import { json, stubFetch } from "../test-utils.js";
 import { ApprovalCard, type ApprovalCardData } from "./ApprovalCard";
 
 afterEach(cleanup);
@@ -266,4 +275,78 @@ test("a resolved batch shows its outcome and no box", () => {
 	render(<ApprovalCard card={BATCH} decision="allowed" onAnswer={() => true} />);
 	expect(screen.getByTestId("approval-outcome").textContent).toBe("Approved");
 	expect(screen.queryByRole("textbox")).toBeNull();
+});
+
+describe("a card for an action that needs a step-up proof (SPEC.md section 5.3)", () => {
+	const GUARDED: ApprovalCardData = { ...CHANGE, id: "call-9", stepUp: "window" };
+	let status: { needed: boolean; windowExpiresAt: string | null; passkey: boolean };
+
+	beforeEach(() => {
+		status = { needed: true, windowExpiresAt: null, passkey: false };
+		stubFetch((url) => {
+			if (url === "/me/step-up") return json(200, status);
+			throw new Error(`unexpected ${url}`);
+		});
+	});
+	afterEach(() => {
+		setStepUpPrompt(null);
+		vi.unstubAllGlobals();
+	});
+
+	test("asks for the proof while the window is closed, then approves", async () => {
+		const prompt = vi.fn(async () => true);
+		setStepUpPrompt(prompt);
+		const onAnswer = vi.fn(() => true);
+		render(<ApprovalCard card={GUARDED} onAnswer={onAnswer} />);
+		fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+		await waitFor(() => expect(onAnswer).toHaveBeenCalledWith("approve", undefined));
+		expect(prompt).toHaveBeenCalledWith({ kind: "window" });
+	});
+
+	test("an open window approves without asking", async () => {
+		status.windowExpiresAt = new Date(Date.now() + 60_000).toISOString();
+		const prompt = vi.fn(async () => true);
+		setStepUpPrompt(prompt);
+		const onAnswer = vi.fn(() => true);
+		render(<ApprovalCard card={GUARDED} onAnswer={onAnswer} />);
+		fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+		await waitFor(() => expect(onAnswer).toHaveBeenCalled());
+		expect(prompt).not.toHaveBeenCalled();
+	});
+
+	test("Cancel sends nothing and says the card is still waiting", async () => {
+		setStepUpPrompt(async () => false);
+		const onAnswer = vi.fn(() => true);
+		render(<ApprovalCard card={GUARDED} onAnswer={onAnswer} />);
+		fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+		await waitFor(() =>
+			expect(screen.getByRole("alert").textContent).toContain("Not approved."),
+		);
+		expect(onAnswer).not.toHaveBeenCalled();
+		// The buttons work again.
+		setStepUpPrompt(async () => true);
+		fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+		await waitFor(() => expect(onAnswer).toHaveBeenCalledTimes(1));
+	});
+
+	test("a failed check says so and sends nothing", async () => {
+		stubFetch(() => json(500, { code: "INTERNAL", message: "Something broke." }));
+		const onAnswer = vi.fn(() => true);
+		render(<ApprovalCard card={GUARDED} onAnswer={onAnswer} />);
+		fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+		await waitFor(() =>
+			expect(screen.getByRole("alert").textContent).toBe("Something broke."),
+		);
+		expect(onAnswer).not.toHaveBeenCalled();
+	});
+
+	test("Deny never asks", () => {
+		const prompt = vi.fn(async () => true);
+		setStepUpPrompt(prompt);
+		const onAnswer = vi.fn(() => true);
+		render(<ApprovalCard card={GUARDED} onAnswer={onAnswer} />);
+		fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+		expect(onAnswer).toHaveBeenCalledWith("reject", undefined);
+		expect(prompt).not.toHaveBeenCalled();
+	});
 });

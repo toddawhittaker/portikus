@@ -1,4 +1,4 @@
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { z } from "zod";
 import {
 	ApiError,
@@ -6,8 +6,10 @@ import {
 	request,
 	SessionEndedError,
 	SOMETHING_WENT_WRONG,
+	StepUpCancelledError,
 	sendJson,
 } from "./request.js";
+import { setStepUpPrompt } from "./stepUpPrompt.js";
 
 const schema = z.object({ ok: z.boolean() });
 
@@ -129,4 +131,72 @@ test("errorText never shows a raw exception message, only the caller's fallback"
 	expect(errorText(new ApiError(403, "Not yours.", "FORBIDDEN"), fallback)).toBe(
 		"Not yours.",
 	);
+});
+
+describe("a refusal for want of a step-up proof (SPEC.md section 5.3)", () => {
+	const refusal = (stepUp: unknown) =>
+		json({ code: "STEP_UP_REQUIRED", message: "Confirm it's you first.", stepUp }, 403);
+
+	afterEach(() => setStepUpPrompt(null));
+
+	test("asks for the proof the refusal names, then sends the action once more", async () => {
+		const prompt = vi.fn(async () => true);
+		setStepUpPrompt(prompt);
+		const fetchStub = vi
+			.fn()
+			.mockResolvedValueOnce(refusal({ kind: "window" }))
+			.mockResolvedValueOnce(json({ ok: true }, 200));
+		vi.stubGlobal("fetch", fetchStub);
+
+		await expect(
+			sendJson(schema, "/admin/users/u1/promote", { reason: "x" }),
+		).resolves.toEqual({ ok: true });
+		expect(prompt).toHaveBeenCalledWith({ kind: "window" });
+		expect(fetchStub).toHaveBeenCalledTimes(2);
+		expect(fetchStub.mock.calls[1]?.[1]).toMatchObject({
+			method: "POST",
+			body: JSON.stringify({ reason: "x" }),
+		});
+	});
+
+	test("a second refusal after the proof is not retried again", async () => {
+		setStepUpPrompt(async () => true);
+		const fetchStub = vi.fn(async () => refusal({ kind: "window" }));
+		vi.stubGlobal("fetch", fetchStub);
+
+		const error = await request(schema, "/x", { method: "POST" }).catch((e) => e);
+		expect(error).toBeInstanceOf(ApiError);
+		expect(error.code).toBe("STEP_UP_REQUIRED");
+		expect(fetchStub).toHaveBeenCalledTimes(2);
+	});
+
+	test("Cancel sends nothing more and says nothing changed", async () => {
+		setStepUpPrompt(async () => false);
+		const fetchStub = stubFetch(
+			refusal({ kind: "every_time", purpose: "backup_key_export" }),
+		);
+
+		const error = await request(schema, "/x", { method: "POST" }).catch((e) => e);
+		expect(error).toBeInstanceOf(StepUpCancelledError);
+		expect(errorText(error)).toBe("Cancelled. Nothing was changed.");
+		expect(fetchStub).toHaveBeenCalledTimes(1);
+	});
+
+	test("with nothing to ask, the refusal is thrown as it came, with its need", async () => {
+		stubFetch(refusal({ kind: "every_time", purpose: "root_shell" }));
+
+		const error = await request(schema, "/x").catch((e) => e);
+		expect(error).toBeInstanceOf(ApiError);
+		expect(error).not.toBeInstanceOf(StepUpCancelledError);
+		expect(error.stepUp).toEqual({ kind: "every_time", purpose: "root_shell" });
+	});
+
+	test("other 403s never ask", async () => {
+		const prompt = vi.fn(async () => true);
+		setStepUpPrompt(prompt);
+		stubFetch(json({ code: "FORBIDDEN", message: "No." }, 403));
+
+		await expect(request(schema, "/x")).rejects.toThrow("No.");
+		expect(prompt).not.toHaveBeenCalled();
+	});
 });

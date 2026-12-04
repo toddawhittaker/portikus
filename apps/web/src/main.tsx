@@ -17,6 +17,7 @@ import {
 	installStaleChunkReload,
 } from "./shell/reloadOnStaleChunk.js";
 import { applyThemePreference, readThemePreference } from "./shell/theme.js";
+import { StepUpProvider } from "./step-up/StepUpDialog.js";
 
 const container = document.getElementById("root");
 if (!container) {
@@ -40,7 +41,9 @@ createRoot(container).render(
 	<StrictMode>
 		<QueryClientProvider client={queryClient}>
 			<ToastProvider onShow={(toast) => void recordNotification(queryClient, toast)}>
-				<RouterProvider router={router} />
+				<StepUpProvider>
+					<RouterProvider router={router} />
+				</StepUpProvider>
 			</ToastProvider>
 		</QueryClientProvider>
 	</StrictMode>,

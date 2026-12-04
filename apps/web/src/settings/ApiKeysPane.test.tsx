@@ -1,6 +1,6 @@
 /** Settings, API keys (SPEC.md sections 24.8 and 24.13). */
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { json, renderWithQuery, stubFetch } from "../test-utils.js";
 import { ApiKeysPane } from "./ApiKeysPane.js";
 import { defaultPeriod } from "./CreateApiKeyForm.js";
@@ -40,16 +40,21 @@ const SECRET = "portikus_cccc_the-secret-shown-once";
 let keys: object[];
 let periods: (number | null)[];
 let calls: { url: string; method: string; body: unknown }[];
+/** GET /me/step-up; null answers 404, as before the route existed. */
+let stepUpWindow: string | null;
 
 beforeEach(() => {
 	keys = [ACTIVE, REVOKED];
 	periods = [30];
 	calls = [];
+	stepUpWindow = null;
 	stubFetch((url, init) => {
 		const method = init?.method ?? "GET";
 		const body = init?.body ? JSON.parse(String(init.body)) : null;
 		calls.push({ url, method, body });
 		if (url === "/me/api-keys" && method === "GET") return json(200, { keys, periods });
+		if (url === "/me/step-up")
+			return json(200, { needed: true, windowExpiresAt: stepUpWindow, passkey: false });
 		if (url === "/me/api-keys" && method === "POST") {
 			if (body.code === "000000")
 				return json(403, { code: "WRONG_CODE", message: "That code is not right." });
@@ -420,4 +425,59 @@ test("Enter in the renew code field submits it", async () => {
 	fireEvent.keyDown(code, { key: "Enter" });
 	await screen.findByTestId("api-key-secret");
 	expect(rotateCalls().at(-1)?.body).toEqual({ code: "123456" });
+});
+
+describe("a proof from the last 30 minutes (SPEC.md section 5.3)", () => {
+	test("skips the create form's own proof", async () => {
+		stepUpWindow = new Date(Date.now() + 600_000).toISOString();
+		renderWithQuery(<ApiKeysPane highlightId={null} needsSecondFactor />);
+		await waitFor(() =>
+			expect(calls.some((call) => call.url === "/me/step-up")).toBe(true),
+		);
+		await openCreate();
+		await waitFor(() =>
+			expect(screen.queryByTestId("api-key-second-factor")).toBeNull(),
+		);
+		fireEvent.change(screen.getByLabelText("Name"), { target: { value: "CI" } });
+		fireEvent.click(screen.getByTestId("api-key-create-submit"));
+		await screen.findByTestId("api-key-secret");
+		expect(calls.filter((call) => call.method === "POST").at(-1)?.body).toEqual({
+			name: "CI",
+			scope: "read",
+			periodDays: 30,
+		});
+	});
+
+	test("skips the renew-with-a-new-secret proof", async () => {
+		stepUpWindow = new Date(Date.now() + 600_000).toISOString();
+		renderWithQuery(<ApiKeysPane highlightId={null} needsSecondFactor />);
+		await screen.findByTestId("api-key-portikus_aaaa");
+		await waitFor(() =>
+			expect(calls.some((call) => call.url === "/me/step-up")).toBe(true),
+		);
+		fireEvent.click(
+			row("portikus_aaaa").getByRole("button", { name: "Renew with a new secret…" }),
+		);
+		const confirm = await screen.findByTestId("api-key-rotate-confirm");
+		await waitFor(() =>
+			expect(within(confirm).queryByTestId("api-key-second-factor")).toBeNull(),
+		);
+		fireEvent.click(
+			within(confirm).getByRole("button", { name: "Renew with a new secret" }),
+		);
+		await screen.findByTestId("api-key-secret");
+		expect(
+			calls.find((call) => call.url === `/me/api-keys/${ACTIVE.id}/rotate`)?.body,
+		).toEqual({});
+	});
+
+	test("a lapsed window keeps the in-form proof", async () => {
+		stepUpWindow = new Date(Date.now() - 1000).toISOString();
+		renderWithQuery(<ApiKeysPane highlightId={null} needsSecondFactor />);
+		await waitFor(() =>
+			expect(calls.some((call) => call.url === "/me/step-up")).toBe(true),
+		);
+		await openCreate();
+		expect(screen.getByTestId("api-key-second-factor")).toBeTruthy();
+	});
 });

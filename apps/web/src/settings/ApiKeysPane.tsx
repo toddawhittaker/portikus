@@ -3,6 +3,7 @@ import { Badge, Button, ConfirmDialog, ConfirmDialogRoot } from "@portikus/ui";
 import { useState } from "react";
 import { flushSync } from "react-dom";
 import { errorText } from "../api/request.js";
+import { useStepUpStatus, windowOpen } from "../step-up/stepUpStatus.js";
 import { useMyApiKeys, useRenewApiKey, useRevokeApiKey } from "./apiKeyQueries.js";
 import {
 	canRenew,
@@ -43,13 +44,16 @@ interface Shown {
  */
 export function ApiKeysPane({
 	highlightId,
-	needsSecondFactor,
+	needsSecondFactor: localPassword,
 }: {
 	highlightId: string | null;
 	/** A Dex local-password account proves its second factor to create a key. */
 	needsSecondFactor: boolean;
 }) {
 	const keys = useMyApiKeys();
+	// A proof from the last 30 minutes covers key changes, so the forms skip their own (SPEC.md 5.3).
+	const stepUp = useStepUpStatus(localPassword);
+	const needsSecondFactor = localPassword && !windowOpen(stepUp.data);
 	const [creating, setCreating] = useState(false);
 	const [shown, setShown] = useState<Shown | null>(null);
 	const [status, setStatus] = useState("");
