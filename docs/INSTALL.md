@@ -299,10 +299,10 @@ to register, `https://<web address>/dex/callback`. docs/OPERATIONS.md,
 "Sign-in providers", has the steps for each provider. If you are not
 ready, choose Local accounts only now and add the provider later.
 
-Portikus serves one institution. You may register more than one learning
-system (LMS) platform only if their issuers differ. Setup and the admin
-LMS page refuse a second registration with an issuer that is already
-registered (docs/SPEC.md section 5.1).
+Portikus serves one institution. Register more than one learning system
+(LMS) platform only if their issuers differ. Planned (#2410): setup and the
+admin LMS page will refuse a second registration with an issuer that is
+already registered (docs/SPEC.md section 5.1).
 
 ### 6. Where to keep student files
 
@@ -562,8 +562,9 @@ empty, which uses anonymous access, or give a token with the "Public Repo
 Read-only" scope from an account that has no private repositories. Every
 workspace can use the cache and list what it holds, so a token that can read
 private repositories could show every student those images and any code or
-credentials inside them. Portikus checks the token when you set it and
-refuses one that can read a private repository (docs/SPEC.md section 16.6).
+credentials inside them. Planned (#2421): Portikus will check the token
+when you set it and refuse one that can read a private repository
+(docs/SPEC.md section 16.6). Until then, check the token's scope yourself.
 
 ### What saves disk and what saves bandwidth
 
@@ -827,34 +828,32 @@ When the server is lost, or you move to a new one:
 8. Check the **Workspaces** tab, then tell the students their workspaces
    are back. They start them as usual.
 
-A restore voids every outstanding credential before any Portikus service
-starts. Every API key stops working, and every pending invitation,
-password-reset link, account-link request and assistant approval in the
-restored data is cancelled, as the sessions are. The first time an
-administrator opens Portikus afterwards, a notice names the backup's date and
-lists every staff account and every disabled account, so you can re-apply
-changes made after that date. It stays until an administrator dismisses it,
-and an MCP client can read it too. Changes made after the backup have to be
-re-applied by hand or with an MCP client:
+Changes made after the backup are not in the restored data. If the old
+server still exists (a rollback or a move), read its audit log since the
+backup's date to see what was changed, and re-apply it by hand: disable
+accounts, remove roles and revoke invitations again. If the old server is
+lost, those changes are lost with it. Review the API keys, the invitations
+and the staff roles after any restore.
 
-- If the old server still exists (a rollback or a move), read its audit log
-  since the backup's date to see what was changed. An administrator or an MCP
-  client can then disable accounts, remove roles and revoke invitations
-  again.
-- If the old server is lost, changes made after the backup are lost with it.
-- Make a fresh API key in the browser before an agent starts, because the
-  restore revoked the old ones. Making a key asks for your second factor
-  when your account has one in Portikus.
-- A client cannot run the restore itself. It replaces the database while
-  the API is stopped, so it stays a root step on the host.
+**Planned changes (#2424).** A restore will void every outstanding credential
+before any Portikus service starts: every API key stops working, and every
+pending invitation, password-reset link, account-link request and assistant
+approval in the restored data is cancelled, as the sessions are. The first
+time an administrator opens Portikus afterwards, a notice will name the
+backup's date and list every staff account and every disabled account, stay
+until an administrator dismisses it, and be readable by an MCP client, which
+can then help re-apply changes. A restore will still be a root step on the
+host that no client can run, because it replaces the database while the API
+is stopped (docs/SPEC.md section 24.9). After it, make a fresh API key in the
+browser before an agent starts.
 
 **Rolling back from a hypervisor backup.** Putting the whole server back
 from a hypervisor backup (for example Proxmox Backup Server) is accepted and
 needs no extra tool. It brings the database back exactly as it was: API keys
 you revoked since then, old invitations and reset links, and roles you
-removed all return. Portikus's own restore clean-up does not run in that
-case, so after such a rollback review the API keys, the invitations and the
-staff roles (docs/SPEC.md section 24.9).
+removed all return, and Portikus does not clean up after it. After such a
+rollback, review the API keys, the invitations and the staff roles
+(docs/SPEC.md section 24.9).
 
 Docker data inside workspaces is not in a backup; students rebuild it by
 running their projects again.
@@ -923,11 +922,11 @@ so the more people browse previews (docs/BROWSER-HANDLING.md, sections 7.4
 and 16.2).
 
 An internet-facing install should keep previews on a registrable domain
-separate from the web address, used for nothing else, as in this example;
-setup warns when it is not. The Public Suffix List is not available for
-preview domains, so Portikus protects a helper's browser another way: it
-clears the preview domain's cookies before an instructor opens a different
-student's preview (docs/SPEC.md section 24.3).
+separate from the web address, used for nothing else, as in this example.
+The Public Suffix List is not available for preview domains. Planned (#2466):
+setup will warn when the preview domain is not separate, and Portikus will
+clear the preview domain's cookies in a helper's browser before an instructor
+opens a different student's preview (docs/SPEC.md section 24.3).
 
 ### What to set up at Cloudflare
 
@@ -941,9 +940,9 @@ student's preview (docs/SPEC.md section 24.3).
   Cloudflare caches `.js`, `.css` and images by default. Portikus marks
   its authenticated answers and previews as private as a second guard
   (see the reply for what each response sends), but do not rely on it alone.
-  A Caddy test pins that rule, and the smoke test checks through the real
-  edge that a private response is not served from Cloudflare's cache
-  (docs/SPEC.md section 24.10).
+  Planned (#2416): a Caddy test will pin that rule, and the smoke test will
+  check through the real edge that a private response is not served from
+  Cloudflare's cache (docs/SPEC.md section 24.10).
 - **Keep query strings out of logs.** A preview ticket travels in the address of
   the first request, so it must not reach any log. Do not turn on request
   logging at the tunnel or at Cloudflare (for example Logpush or
@@ -956,14 +955,14 @@ student's preview (docs/SPEC.md section 24.3).
 - **No Cloudflare Access** on either name: it blocks LTI launches and
   API-key clients. Leave bot-blocking features off on the preview domain.
 - **Firewall.** The server needs port 443 open to the `cloudflared`
-  machine only. Port 80 is not needed. In this layout the firewall accepts
-  HTTPS only from the addresses in `trusted_proxies` and keeps port 80
-  closed; certificates come through DNS, so plain HTTP is never involved.
-  Setup refuses this layout when `trusted_proxies` is empty. SSH is the same
-  as for any install: key-only, with limits on tries and on new connections.
-  Caddy believes `CF-Connecting-IP` only from a listed address, and from
-  there it requires exactly one valid copy: a request with none, several or a
-  malformed one is refused (docs/SPEC.md section 24.10).
+  machine only. Port 80 is not needed, because certificates come through DNS
+  and plain HTTP is never involved. SSH is the same as for any install:
+  key-only, with limits on tries and on new connections. Planned (#2464):
+  in this layout the firewall will accept HTTPS only from the addresses in
+  `trusted_proxies` and keep port 80 closed, setup will refuse the layout
+  when `trusted_proxies` is empty, and Caddy will refuse a request from a
+  connector unless it carries exactly one valid `CF-Connecting-IP`
+  (docs/SPEC.md section 24.10).
 
 ### Before you install: the backup disk
 
