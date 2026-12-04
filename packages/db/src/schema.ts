@@ -774,6 +774,12 @@ interface AccountEmailTokensTable {
 	created_by: string | null;
 	created_at: Generated<Date>;
 	expires_at: ColumnType<Date, Date | string, Date | string>;
+	/** When its mail went out; null while the send is under way. */
+	sent_at: ColumnType<
+		Date | null,
+		Date | string | null | undefined,
+		Date | string | null
+	>;
 	used_at: ColumnType<
 		Date | null,
 		Date | string | null | undefined,

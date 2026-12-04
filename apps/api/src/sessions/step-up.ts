@@ -138,28 +138,39 @@ export async function stepUpState(
 	return { owed: true, windowExpiresAt: closes > Date.now() ? new Date(closes) : null };
 }
 
-/** Single-use proofs for the every-time actions, by session and purpose, to when they lapse. */
-const everyTimeProofs = new Map<string, number>();
+/**
+ * Single-use proofs for the every-time actions, by session and purpose: one
+ * lapse time per proof, oldest first, so two proofs made before either is
+ * used unlock two uses rather than one.
+ */
+const everyTimeProofs = new Map<string, number[]>();
 
 function proofKey(sessionId: string, purpose: StepUpPurpose): string {
 	return `${stableSessionKey(sessionId)}:${purpose}`;
 }
 
-/** Unlock one every-time action, once, for this session. */
-export function grantEveryTimeProof(sessionId: string, purpose: StepUpPurpose): void {
-	const now = Date.now();
-	for (const [key, lapses] of everyTimeProofs) {
-		if (lapses <= now) everyTimeProofs.delete(key);
-	}
-	everyTimeProofs.set(proofKey(sessionId, purpose), now + EVERY_TIME_PROOF_MS);
+/** The proofs of `key` that have not lapsed. */
+function liveProofs(key: string, now: number): number[] {
+	return (everyTimeProofs.get(key) ?? []).filter((lapses) => lapses > now);
 }
 
-/** Use up this session's proof for the action; false when there is none in time. */
+/** Unlock one more use of an every-time action for this session. */
+export function grantEveryTimeProof(sessionId: string, purpose: StepUpPurpose): void {
+	const now = Date.now();
+	for (const key of everyTimeProofs.keys()) {
+		if (liveProofs(key, now).length === 0) everyTimeProofs.delete(key);
+	}
+	const key = proofKey(sessionId, purpose);
+	everyTimeProofs.set(key, [...liveProofs(key, now), now + EVERY_TIME_PROOF_MS]);
+}
+
+/** Use up one of this session's proofs for the action; false when none is in time. */
 function takeEveryTimeProof(sessionId: string, purpose: StepUpPurpose): boolean {
 	const key = proofKey(sessionId, purpose);
-	const lapses = everyTimeProofs.get(key);
-	everyTimeProofs.delete(key);
-	return lapses !== undefined && lapses > Date.now();
+	const [oldest, ...rest] = liveProofs(key, Date.now());
+	if (rest.length > 0) everyTimeProofs.set(key, rest);
+	else everyTimeProofs.delete(key);
+	return oldest !== undefined;
 }
 
 /** Answer a refusal that the web turns into the step-up dialog. */

@@ -17,16 +17,12 @@ export const TOKEN_LIFETIME_MS: Record<AccountEmailPurpose, number> = {
 };
 
 /**
- * How long a link made for a send still under way stays valid, without a
- * column to say it was sent: until the send is recorded its expiry is this
- * far from creation, then markAccountEmailTokenSent moves it to the full
- * lifetime. A link that expires this early was never sent, so it can neither
- * be reused for a later request nor outlive a send that never finished.
+ * How long a link made for a send still under way stays valid until
+ * markAccountEmailTokenSent records the send and gives it the full lifetime.
+ * A send that never finishes, because the process stopped mid-send, then
+ * holds back new reset requests for this long at most, not a whole lifetime.
  */
 export const SEND_WINDOW_MS = 5 * 60_000;
-
-/** The earliest expiry a sent link can have: creation plus the send window. */
-const sendWindowEnd = sql<Date>`created_at + make_interval(secs => ${sql.lit(SEND_WINDOW_MS / 1000)})`;
 
 /** 32 bytes in base64url without padding is always 43 characters. */
 const TOKEN_SHAPE = /^[A-Za-z0-9_-]{43}$/;
@@ -49,10 +45,10 @@ export interface IssuedAccountEmailToken {
  * fails the caller calls revokeAccountEmailToken, so a link nobody received
  * is not left valid.
  *
- * With `unsent`, the link is stored as not yet sent: it expires in
- * SEND_WINDOW_MS and unendedAccountEmailToken reports it as not sent, until the
- * caller records the send with markAccountEmailTokenSent. Without it the
- * link counts as sent from the start. `expiresAt` is always the full lifetime.
+ * With `unsent`, the link is stored as not yet sent (no sent_at) and
+ * expires in SEND_WINDOW_MS, until the caller records the send with
+ * markAccountEmailTokenSent. Without it the link counts as sent from the
+ * start. `expiresAt` is always the full lifetime.
  */
 export async function issueAccountEmailToken(
 	db: Kysely<Database>,
@@ -77,6 +73,7 @@ export async function issueAccountEmailToken(
 			token_hash: hashAccountEmailToken(token),
 			created_by: input.createdBy,
 			created_at: now,
+			sent_at: input.unsent ? null : now,
 			expires_at: input.unsent ? new Date(now.getTime() + SEND_WINDOW_MS) : expiresAt,
 		})
 		.returning("id")
@@ -88,10 +85,11 @@ export async function issueAccountEmailToken(
 export async function markAccountEmailTokenSent(
 	db: Kysely<Database>,
 	issued: IssuedAccountEmailToken,
+	now: Date = new Date(),
 ): Promise<void> {
 	await db
 		.updateTable("account_email_tokens")
-		.set({ expires_at: issued.expiresAt })
+		.set({ sent_at: now, expires_at: issued.expiresAt })
 		.where("id", "=", issued.id)
 		.where("used_at", "is", null)
 		.where("revoked_at", "is", null)
@@ -190,13 +188,13 @@ export async function unendedAccountEmailToken(
 ): Promise<{ id: string; sent: boolean } | null> {
 	const row = await db
 		.selectFrom("account_email_tokens")
-		.select(["id", sql<boolean>`expires_at > ${sendWindowEnd}`.as("sent")])
+		.select(["id", sql<boolean>`sent_at is not null`.as("sent")])
 		.where("user_id", "=", userId)
 		.where("purpose", "=", purpose)
 		.where("used_at", "is", null)
 		.where("revoked_at", "is", null)
 		.where("expires_at", ">", now)
-		.orderBy(sql`expires_at > ${sendWindowEnd}`, "desc")
+		.orderBy(sql`sent_at is not null`, "desc")
 		.orderBy("expires_at", "desc")
 		.executeTakeFirst();
 	return row ? { id: row.id, sent: row.sent } : null;

@@ -6,16 +6,18 @@ import {
 	type MockOidcProvider,
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
+import type { Database } from "@portikus/db";
 import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
-import { sql } from "kysely";
+import { type Kysely, sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { toAuthOptions } from "../auth-options.js";
 import { buildServer } from "../server.js";
 import { stubDex } from "../testing/stub-dex.js";
 import { MATRIX_MOCK_USERS, PUBLIC_URL, testConfig } from "../testing/test-support.js";
 import { KEY_STAFF_CHANGE_TITLE } from "./staff-changes.js";
+import { listKeyStaffChanges, undoKeyStaffChanges } from "./staff-undo.js";
 
 /**
  * Staff changes made with a key (SPEC.md sections 20.3, 20.4 and 24.11):
@@ -348,6 +350,63 @@ dbDescribe("revoking or expiring a key lists and undoes its staff changes", () =
 		});
 		expect((await roleOf(alice.id)).role).toBe("student");
 		expect((await roleOf(bob.id)).role).toBe("instructor");
+	});
+
+	test("a change undone and made again in a browser after the list was read is not undone", async () => {
+		const { carol, alice, ivy, key } = await world();
+		const listed = await listKeyStaffChanges(testDb.db, { keyId: key.id });
+		const aliceGrant = listed.find((c) => c.userId === alice.id);
+		const ivyReenable = listed.find((c) => c.kind === "reenable");
+		if (!aliceGrant || !ivyReenable) throw new Error("world changed");
+		// The browser changes land after the undo has read its list, before its first transaction.
+		let raced = false;
+		const racing = new Proxy(testDb.db, {
+			get(target, prop) {
+				if (prop !== "transaction") {
+					const value = Reflect.get(target, prop, target);
+					return typeof value === "function" ? value.bind(target) : value;
+				}
+				return () => ({
+					execute: async <T>(fn: (trx: Kysely<Database>) => Promise<T>) => {
+						if (!raced) {
+							raced = true;
+							await post(carol.jar, `/admin/users/${alice.id}/demote`);
+							await post(carol.jar, `/admin/users/${alice.id}/promote`);
+							await post(carol.jar, `/admin/users/${ivy.id}/disable`);
+							await post(carol.jar, `/admin/users/${ivy.id}/enable`);
+						}
+						return target.transaction().execute(fn);
+					},
+				});
+			},
+		});
+		const outcome = await undoKeyStaffChanges(
+			racing,
+			{ keyId: key.id },
+			[ivyReenable.id, aliceGrant.id],
+			carol.id,
+			{},
+		);
+		expect(raced).toBe(true);
+		expect(outcome).toEqual({
+			undone: [],
+			notUndone: [
+				{ id: ivyReenable.id, message: "This change is no longer in effect." },
+				{ id: aliceGrant.id, message: "This change is no longer in effect." },
+			],
+		});
+		// The browser's grant and re-enable stand, and no undo was audited.
+		expect(await roleOf(alice.id)).toMatchObject({
+			role: "administrator",
+			granted_role: "administrator",
+		});
+		expect((await roleOf(ivy.id)).disabled_at).toBeNull();
+		const undoRows = await testDb.db
+			.selectFrom("audit_events")
+			.select("id")
+			.where(sql<string>`metadata->>'undoes'`, "is not", null)
+			.execute();
+		expect(undoRows).toEqual([]);
 	});
 
 	test("a revoke with no undo list leaves every change in place", async () => {

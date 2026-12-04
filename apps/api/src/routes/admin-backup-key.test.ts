@@ -509,6 +509,27 @@ dbDescribe("the step-up proof (SPEC.md section 5.3)", () => {
 		expect((await sendAs(app, admin.jar, "POST", download)).statusCode).toBe(403);
 	});
 
+	test("two proofs made before either is used unlock two exports, each once", async () => {
+		const admin = await localAdministrator(app, testDb.db);
+		await proveStepUp(app, admin, "backup_key_export");
+		await proveStepUp(app, admin, "backup_key_export");
+		expect((await sendAs(app, admin.jar, "POST", download)).statusCode).toBe(200);
+		expect((await sendAs(app, admin.jar, "POST", download)).statusCode).toBe(200);
+		expect((await sendAs(app, admin.jar, "POST", download)).statusCode).toBe(403);
+	});
+
+	test("each proof lapses about a minute after it was made, not after the newest", async () => {
+		const start = Date.now();
+		const admin = await localAdministrator(app, testDb.db);
+		await proveStepUp(app, admin, "backup_key_export");
+		vi.useFakeTimers({ toFake: ["Date"], now: start + 30_000 });
+		await proveStepUp(app, admin, "backup_key_export");
+		// The first has lapsed; the second still unlocks one export.
+		vi.setSystemTime(start + 70_000);
+		expect((await sendAs(app, admin.jar, "POST", download)).statusCode).toBe(200);
+		expect((await sendAs(app, admin.jar, "POST", download)).statusCode).toBe(403);
+	});
+
 	test("an SSO administrator exports with no proof", async () => {
 		expect((await send(carol, "POST", download)).statusCode).toBe(200);
 	});
