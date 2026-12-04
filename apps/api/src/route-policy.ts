@@ -170,6 +170,8 @@ export const ROUTE_POLICY: Record<string, RoutePolicy> = {
 	"POST /me/api-keys/:id/renew": { access: "staff", ...stepUpWindow },
 	"POST /me/api-keys/:id/rotate": { access: "staff" },
 	"POST /me/api-keys/:id/revoke": { access: "staff" },
+	"GET /me/api-keys/:id/staff-changes": { access: "staff" },
+	"HEAD /me/api-keys/:id/staff-changes": { access: "staff" },
 	// The MCP server signs in by key alone (SPEC.md section 24.8).
 	"GET /mcp": { access: "api-key" },
 	"POST /mcp": { access: "api-key" },
@@ -178,6 +180,8 @@ export const ROUTE_POLICY: Record<string, RoutePolicy> = {
 	"HEAD /openapi.json": { access: "staff" },
 	"GET /admin/api-keys": { access: "admin" },
 	"HEAD /admin/api-keys": { access: "admin" },
+	"GET /admin/api-keys/staff-changes": { access: "admin" },
+	"HEAD /admin/api-keys/staff-changes": { access: "admin" },
 	"POST /admin/api-keys/:id/expire": { access: "admin" },
 	"POST /admin/api-keys/:id/revoke": { access: "admin" },
 	"POST /admin/users/:id/api-keys/expire": { access: "admin" },

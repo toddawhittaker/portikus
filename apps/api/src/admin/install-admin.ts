@@ -13,7 +13,10 @@ export const INSTALL_ADMIN_REFUSAL =
 	"Only the install administrator can change the install administrator account. Recover it on the host with portikus reset-admin.";
 
 /** Whether `userId` is the install administrator (SPEC.md section 5.1). */
-async function isInstallAdmin(db: Kysely<Database>, userId: string): Promise<boolean> {
+export async function isInstallAdmin(
+	db: Kysely<Database>,
+	userId: string,
+): Promise<boolean> {
 	const row = await db
 		.selectFrom("users")
 		.select("id")

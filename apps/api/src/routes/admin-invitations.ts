@@ -16,6 +16,7 @@ import {
 	INVITATION_COLUMNS,
 	toInvitation,
 } from "../admin/invitations.js";
+import { alertKeyStaffChange } from "../api-keys/staff-changes.js";
 import type { ServerDeps } from "../deps.js";
 import { parseOr400, sendError, UuidParam } from "../http.js";
 import { requestMetadata } from "../sessions/start-session.js";
@@ -76,7 +77,19 @@ export function registerAdminInvitationRoutes(
 		}
 		let created: Awaited<ReturnType<typeof createInvitation>>;
 		try {
-			created = await createInvitation(db, actor.id, fields, requestMetadata(request));
+			created = await createInvitation(
+				db,
+				actor.id,
+				fields,
+				requestMetadata(request),
+				async (trx) => {
+					if (!isStaff(fields.role)) return;
+					await alertKeyStaffChange(trx, request, {
+						action: `invited ${fields.email} to join as`,
+						target: `an ${fields.role}`,
+					});
+				},
+			);
 		} catch (err) {
 			if (!isUniqueViolation(err)) throw err;
 			return sendError(
