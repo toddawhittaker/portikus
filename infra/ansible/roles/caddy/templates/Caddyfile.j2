@@ -123,8 +123,13 @@ import {{ caddy_certificate_dir }}/tls.caddy
 	# The subrequest is a plain GET, so the API cannot see an upgrade in it.
 	# The request's own Upgrade value rides along in a header of ours, which the
 	# API reads to tell a WebSocket from a page; Origin goes through unchanged.
+	# Over HTTP/2 and HTTP/3 a WebSocket is a CONNECT with no Upgrade header,
+	# which the proxy below still opens as an HTTP/1.1 upgrade, so any CONNECT
+	# is named a WebSocket here (SPEC 24.3).
 	@portikus_upgrade header Upgrade *
 	request_header @portikus_upgrade X-Portikus-Upgrade "{http.request.header.Upgrade}"
+	@portikus_connect method CONNECT
+	request_header @portikus_connect X-Portikus-Upgrade websocket
 	forward_auth 127.0.0.1:{{ portikus_api_port }} {
 		uri /preview/authorize
 		import portikus_client_address
@@ -267,11 +272,10 @@ import {{ caddy_certificate_dir }}/tls.caddy
 	# The authorization answer names who is looking (X-Portikus-Viewer) and,
 	# for a helper, the loopback relay the API opened for that helper
 	# (X-Portikus-Relay), which is the only place a helper's request goes.
-	# A helper with no usable relay, or a viewer this edge does not know,
-	# fails closed rather than falling through to the student's own
-	# application.  An answer with no viewer is an owner's.
+	# A helper with no usable relay, or an answer whose viewer is missing or
+	# one this edge does not know, fails closed rather than falling through
+	# to the student's own application.
 	@portikus_viewer_unknown {
-		header X-Portikus-Viewer *
 		not {
 			header X-Portikus-Viewer owner
 			header X-Portikus-Viewer helper

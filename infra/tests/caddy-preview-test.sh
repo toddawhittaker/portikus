@@ -694,8 +694,9 @@ RELAY_TLS = "127.0.0.1:" + relay_tls_port
 # The workspace's own name, which only the relay path ever dials.
 WORKSPACE_NAME = "ws-test.internal"
 UPSTREAMS = {
-    "tls": (tls_port, "https", None, None), "plain": (plain_port, "http", None, None),
-    "old": (plain_port, None, None, None), "owner": (plain_port, "http", "owner", None),
+    "tls": (tls_port, "https", "owner", None), "plain": (plain_port, "http", "owner", None),
+    "old": (plain_port, None, "owner", None), "owner": (plain_port, "http", "owner", None),
+    "noviewer": (plain_port, "http", None, None),
     "helper": (plain_port, "http", "helper", RELAY), "helpertls": (tls_port, "https", "helper", RELAY_TLS),
     "norelay": (plain_port, "http", "helper", None), "badrelay": (plain_port, "http", "helper", "10.0.0.5:80"),
     "oddviewer": (plain_port, "http", "Helper", RELAY),
@@ -981,6 +982,78 @@ s.sendall(bytes([0x81, 0x80 | len(payload)]) + mask + bytes(b ^ mask[i % 4] for 
 frame = s.recv(2); print(s.recv(frame[1] & 0x7F).decode())
 PY
 
+  # xconnect.py HOST PORT PATH [HEADER...] — a WebSocket opened the HTTP/2
+  # way (RFC 8441): a CONNECT carrying :protocol websocket, which Caddy turns
+  # into an HTTP/1.1 upgrade on its way to the application.  Standard
+  # library only, so it runs wherever the test does.  It prints whether the
+  # server offered extended CONNECT, the answer, and the echoed message.
+  cat >"${work}/xconnect.py" <<'PY'
+import os, socket, ssl, struct, sys
+# An RFC 8441 WebSocket over HTTP/2: CONNECT with :protocol websocket, the
+# way a browser opens one when the server offers extended CONNECT.
+host, port, path = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+extra = [h.split(": ", 1) for h in sys.argv[4:]]
+ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
+ctx.set_alpn_protocols(["h2"])
+s = ctx.wrap_socket(socket.create_connection(("127.0.0.1", port), timeout=5), server_hostname=host)
+if s.selected_alpn_protocol() != "h2": sys.exit("no h2")
+def frame(kind, flags, stream, payload=b""):
+    return struct.pack(">I", len(payload))[1:] + bytes([kind, flags]) + struct.pack(">I", stream) + payload
+def read_frame():
+    head = b""
+    while len(head) < 9:
+        chunk = s.recv(9 - len(head))
+        if not chunk: sys.exit("closed")
+        head += chunk
+    length = int.from_bytes(head[:3], "big"); body = b""
+    while len(body) < length:
+        chunk = s.recv(length - len(body))
+        if not chunk: sys.exit("closed")
+        body += chunk
+    return head[3], head[4], int.from_bytes(head[5:9], "big") & 0x7FFFFFFF, body
+def literal(name, value):
+    # HPACK literal without indexing, new name, no Huffman (RFC 7541 6.2.2).
+    out = b"\x00"
+    for t in (name.encode(), value.encode()):
+        assert len(t) < 127
+        out += bytes([len(t)]) + t
+    return out
+s.sendall(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" + frame(4, 0, 0))
+offered = False
+while True:
+    kind, flags, _, body = read_frame()
+    if kind == 4 and not flags & 1:
+        for i in range(0, len(body), 6):
+            ident, value = struct.unpack(">HI", body[i:i + 6])
+            if ident == 8 and value == 1: offered = True
+        s.sendall(frame(4, 1, 0))
+        break
+print("extended-connect=%s" % ("offered" if offered else "not-offered"))
+if not offered: sys.exit(0)
+fields = [(":method", "CONNECT"), (":protocol", "websocket"), (":scheme", "https"),
+          (":path", path), (":authority", "%s:%d" % (host, port)), ("sec-websocket-version", "13")] + extra
+s.sendall(frame(1, 4, 1, b"".join(literal(n.lower(), v) for n, v in fields)))
+while True:
+    kind, flags, stream, body = read_frame()
+    if kind == 1 and stream == 1:
+        # Caddy's encoder sends 200 as the static table's entry 8; anything
+        # else is reported as a refusal without decoding it.
+        print("status=%s" % ("200" if body[:1] == b"\x88" else "refused"))
+        if body[:1] != b"\x88": sys.exit(0)
+        break
+    if kind == 3 and stream == 1: print("status=reset"); sys.exit(0)
+    if kind == 7: print("status=goaway"); sys.exit(0)
+mask = os.urandom(4); payload = b"ping"
+ws = bytes([0x81, 0x80 | len(payload)]) + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+s.sendall(frame(0, 0, 1, ws))
+got = b""
+while len(got) < 2 or len(got) < 2 + (got[1] & 0x7F):
+    kind, flags, stream, body = read_frame()
+    if kind == 0 and stream == 1: got += body
+    if kind == 3 and stream == 1: sys.exit("reset before the echo")
+print("echo=%s" % got[2:2 + (got[1] & 0x7F)].decode())
+PY
+
   # All nine sockets stay open until all are chosen: the kernel may hand a just-closed port straight back.
   read -r live_public live_http live_api live_plain live_tls live_challenge live_dex live_relay live_relay_tls < <(python3 -c '
 import socket
@@ -1024,7 +1097,10 @@ print(*(s.getsockname()[1] for s in held))')
     }
     { print }
   ' "${work}/Caddyfile.live" >"${work}/Caddyfile.run"
-  "${caddy_bin}" run --adapter caddyfile --config "${work}/Caddyfile.run" >"${work}/caddy.log" 2>&1 &
+  # HTTP/3 always offers extended CONNECT; Go's HTTP/2 server offers it only
+  # with this setting.  It is on here so the WebSocket-over-CONNECT path can
+  # be driven over HTTP/2, which needs no QUIC client.
+  GODEBUG=http2xconnect=1 "${caddy_bin}" run --adapter caddyfile --config "${work}/Caddyfile.run" >"${work}/caddy.log" 2>&1 &
   caddy_pid=$!
   trap 'kill "${caddy_pid}" "${stubs_pid}" 2>/dev/null; rm -rf "${work}"' EXIT
 
@@ -1366,6 +1442,31 @@ print(*(s.getsockname()[1] for s in held))')
   expect "a plain request with a forged X-Portikus-Upgrade asks authorize with none" "upgrade=none" \
     "$(tail -1 "${work}/api-paths.authz")"
   expect "the application never sees X-Portikus-Upgrade on a plain request" "upgrade-header=none" "${page}"
+
+  # A WebSocket over HTTP/2 or HTTP/3 is a CONNECT with :protocol websocket and
+  # no Upgrade header, yet Caddy hands it to the application as an HTTP/1.1
+  # upgrade, so authorize must be told it is one (SPEC 24.3).
+  : >"${work}/api-paths.authz"
+  xconnect="$(python3 "${work}/xconnect.py" "plain-5173.${S}" "${live_public}" /socket \
+    "Origin: https://other-5173.${S}:${live_public}" "X-Portikus-Upgrade: forged" 2>&1)"
+  expect "the preview host offers extended CONNECT over HTTP/2" "extended-connect=offered" "${xconnect}"
+  expect "a CONNECT WebSocket is answered" "status=200" "${xconnect}"
+  expect "a CONNECT WebSocket reaches the application as an upgrade" "echo=plain:ping" "${xconnect}"
+  expect "authorize is told a CONNECT is a WebSocket upgrade" "upgrade=websocket" "$(tail -1 "${work}/api-paths.authz")"
+  expect "authorize sees a CONNECT's Origin unchanged" "origin=https://other-5173.${S}:${live_public}" \
+    "$(tail -1 "${work}/api-paths.authz")"
+  case "$(tail -1 "${work}/api-paths.authz")" in
+    *forged*) bad "a client copy of X-Portikus-Upgrade on a CONNECT never reaches authorize" ;;
+    *) ok "a client copy of X-Portikus-Upgrade on a CONNECT never reaches authorize" ;;
+  esac
+  : >"${work}/api-paths.app"
+  expect "a CONNECT WebSocket authorize refuses is not opened" "status=refused" \
+    "$(python3 "${work}/xconnect.py" "deny-5173.${S}" "${live_public}" /socket 2>&1)"
+  if [ -s "${work}/api-paths.app" ]; then
+    bad "a refused CONNECT never reaches the application (got: $(tr '\n' ' ' <"${work}/api-paths.app"))"
+  else
+    ok "a refused CONNECT never reaches the application"
+  fi
   : >"${work}/api-paths.authz"
   get plain /page -H "Origin: https://other-5173.${S}:${live_public}" -o /dev/null
   expect "authorize sees a plain request's Origin unchanged" "origin=https://other-5173.${S}:${live_public}" \
@@ -1408,9 +1509,9 @@ print(*(s.getsockname()[1] for s in held))')
   expect "a client-sent viewer does not stop a helper reaching the relay" "upstream=relay path=/page" \
     "$(get helper /page -H 'X-Portikus-Viewer: owner' -H "X-Portikus-Relay: 127.0.0.1:${live_plain}")"
   # Fail closed: a helper with no usable relay, or a viewer the edge does not know.
-  for label in norelay badrelay oddviewer; do
+  for label in norelay badrelay oddviewer noviewer; do
     : >"${work}/api-paths.app"
-    expect "${label}: a helper with no usable relay, or an unknown viewer, gets 502" "502" \
+    expect "${label}: a helper with no usable relay, or a missing or unknown viewer, gets 502" "502" \
       "$(get "${label}" /page -o /dev/null -w '%{http_code}')"
     none_seen "${label}"
   done
