@@ -14,6 +14,9 @@ import { z } from "zod";
 
 export const PICK_MESSAGE_VERSION = 1;
 
+/** The most characters of a pick's ID. The Portikus page makes it; the wrapper echoes it. */
+export const PICK_ID_MAX_CHARS = 64;
+
 /** The most outer HTML the wrapper may send, not counting the marker. */
 export const PICK_HTML_MAX_CHARS = 20_000;
 /** Appended to HTML that was cut short. */
@@ -74,6 +77,12 @@ const computedProperty = z.enum(PICK_COMPUTED_PROPERTIES);
 
 const version = z.literal(PICK_MESSAGE_VERSION);
 
+/**
+ * Names one pick mode session. The Portikus page makes a new one at each
+ * start and both sides drop a message that carries any other.
+ */
+const pickId = z.string().min(1).max(PICK_ID_MAX_CHARS);
+
 const cssRule = z.strictObject({
 	kind: z.literal("rule"),
 	selector: z.string().max(PICK_SELECTOR_MAX_CHARS),
@@ -125,16 +134,22 @@ export const PickedMessage = z.strictObject({
 });
 export type PickedMessage = z.infer<typeof PickedMessage>;
 
-const StartMessage = z.strictObject({ v: version, type: z.literal("start") });
-const StopMessage = z.strictObject({ v: version, type: z.literal("stop") });
+/** What the wrapper posts: the captured pick, tagged with the pick it answers. */
+export const PickedReply = PickedMessage.extend({ pickId });
+export type PickedReply = z.infer<typeof PickedReply>;
+
+const StartMessage = z.strictObject({ v: version, type: z.literal("start"), pickId });
+const StopMessage = z.strictObject({ v: version, type: z.literal("stop"), pickId });
 const HoverMessage = z.strictObject({
 	v: version,
 	type: z.literal("hover"),
+	pickId,
 	label: z.string().max(PICK_HOVER_LABEL_MAX_CHARS),
 });
 const CancelledMessage = z.strictObject({
 	v: version,
 	type: z.literal("cancelled"),
+	pickId,
 	/** The wrapper gave the keyboard back to the app element that had it. */
 	focusInApp: z.boolean().optional(),
 });
@@ -145,7 +160,7 @@ export type ParentMessage = z.infer<typeof ParentMessage>;
 export const WrapperMessage = z.discriminatedUnion("type", [
 	HoverMessage,
 	CancelledMessage,
-	PickedMessage,
+	PickedReply,
 ]);
 export type WrapperMessage = z.infer<typeof WrapperMessage>;
 

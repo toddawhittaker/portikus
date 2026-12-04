@@ -5,6 +5,7 @@ import {
 	PICK_HOVER_LABEL_MAX_CHARS,
 	PICK_HTML_MAX_CHARS,
 	PICK_HTML_TRIMMED_MARKER,
+	PICK_ID_MAX_CHARS,
 	PICK_PNG_MAX_BYTES,
 	PICK_RULES_MAX_CHARS,
 	PICK_RULES_MAX_COUNT,
@@ -18,6 +19,7 @@ function goodPick(overrides: Record<string, unknown> = {}) {
 	return {
 		v: 1,
 		type: "picked",
+		pickId: "pick-1",
 		pagePath: "/index.html",
 		selector: "main > button.save",
 		tag: "button",
@@ -45,20 +47,26 @@ describe("wrapper messages", () => {
 	});
 
 	it("accepts the short messages", () => {
-		expect(parseWrapperMessage({ v: 1, type: "cancelled" })).toEqual({
+		expect(parseWrapperMessage({ v: 1, type: "cancelled", pickId: "pick-1" })).toEqual({
 			v: 1,
 			type: "cancelled",
+			pickId: "pick-1",
 		});
-		expect(parseWrapperMessage({ v: 1, type: "hover", label: "button Save" })).toEqual({
-			v: 1,
-			type: "hover",
-			label: "button Save",
-		});
+		expect(
+			parseWrapperMessage({
+				v: 1,
+				type: "hover",
+				pickId: "pick-1",
+				label: "button Save",
+			}),
+		).toEqual({ v: 1, type: "hover", pickId: "pick-1", label: "button Save" });
 	});
 
 	it("refuses a wrong or missing version", () => {
-		expect(parseWrapperMessage({ v: 2, type: "cancelled" })).toBeNull();
-		expect(parseWrapperMessage({ type: "cancelled" })).toBeNull();
+		expect(
+			parseWrapperMessage({ v: 2, type: "cancelled", pickId: "pick-1" }),
+		).toBeNull();
+		expect(parseWrapperMessage({ type: "cancelled", pickId: "pick-1" })).toBeNull();
 		expect(parseWrapperMessage(goodPick({ v: 2 }))).toBeNull();
 	});
 
@@ -67,19 +75,22 @@ describe("wrapper messages", () => {
 	});
 
 	it("refuses messages meant for the other direction", () => {
-		expect(parseWrapperMessage({ v: 1, type: "start" })).toBeNull();
-		expect(parseParentMessage({ v: 1, type: "picked" })).toBeNull();
+		expect(parseWrapperMessage({ v: 1, type: "start", pickId: "pick-1" })).toBeNull();
+		expect(parseParentMessage({ v: 1, type: "picked", pickId: "pick-1" })).toBeNull();
 	});
 
 	it("refuses extra fields on every message", () => {
-		expect(parseWrapperMessage({ v: 1, type: "cancelled", extra: 1 })).toBeNull();
+		expect(
+			parseWrapperMessage({ v: 1, type: "cancelled", pickId: "pick-1", extra: 1 }),
+		).toBeNull();
 		expect(parseWrapperMessage(goodPick({ extra: 1 }))).toBeNull();
 	});
 
 	it("refuses a hover label over the limit and takes one at the limit", () => {
 		const label = "a".repeat(PICK_HOVER_LABEL_MAX_CHARS);
-		expect(parseWrapperMessage({ v: 1, type: "hover", label })).not.toBeNull();
-		expect(parseWrapperMessage({ v: 1, type: "hover", label: `${label}a` })).toBeNull();
+		const hover = { v: 1, type: "hover", pickId: "pick-1" };
+		expect(parseWrapperMessage({ ...hover, label })).not.toBeNull();
+		expect(parseWrapperMessage({ ...hover, label: `${label}a` })).toBeNull();
 	});
 
 	it("limits the HTML to its cap plus the trimmed marker", () => {
@@ -225,17 +236,59 @@ describe("wrapper messages", () => {
 	});
 });
 
+describe("pick IDs", () => {
+	const shorts = [
+		{ v: 1, type: "cancelled" },
+		{ v: 1, type: "hover", label: "x" },
+	];
+
+	it.each(shorts)("are required on the wrapper's $type message", (message) => {
+		expect(parseWrapperMessage(message)).toBeNull();
+		expect(parseWrapperMessage({ ...message, pickId: "pick-1" })).not.toBeNull();
+	});
+
+	it("are required on a pick", () => {
+		expect(parseWrapperMessage(goodPick({ pickId: undefined }))).toBeNull();
+	});
+
+	it.each(["start", "stop"])("are required on the page's %s message", (type) => {
+		expect(parseParentMessage({ v: 1, type })).toBeNull();
+		expect(parseParentMessage({ v: 1, type, pickId: "pick-1" })).not.toBeNull();
+	});
+
+	it.each(["", "a".repeat(PICK_ID_MAX_CHARS + 1), 1, null, {}])(
+		"refuse %j as an ID",
+		(pickId) => {
+			expect(parseWrapperMessage(goodPick({ pickId }))).toBeNull();
+			expect(parseParentMessage({ v: 1, type: "start", pickId })).toBeNull();
+		},
+	);
+
+	it("take one at the limit", () => {
+		const pickId = "a".repeat(PICK_ID_MAX_CHARS);
+		expect(parseWrapperMessage(goodPick({ pickId }))).not.toBeNull();
+		expect(parseParentMessage({ v: 1, type: "stop", pickId })).not.toBeNull();
+	});
+});
+
 describe("parent messages", () => {
 	it("accepts start and stop", () => {
-		expect(parseParentMessage({ v: 1, type: "start" })).toEqual({
+		expect(parseParentMessage({ v: 1, type: "start", pickId: "pick-1" })).toEqual({
 			v: 1,
 			type: "start",
+			pickId: "pick-1",
 		});
-		expect(parseParentMessage({ v: 1, type: "stop" })).toEqual({ v: 1, type: "stop" });
+		expect(parseParentMessage({ v: 1, type: "stop", pickId: "pick-1" })).toEqual({
+			v: 1,
+			type: "stop",
+			pickId: "pick-1",
+		});
 	});
 
 	it("refuses a wrong version and extra fields", () => {
-		expect(parseParentMessage({ v: 0, type: "start" })).toBeNull();
-		expect(parseParentMessage({ v: 1, type: "start", target: "x" })).toBeNull();
+		expect(parseParentMessage({ v: 0, type: "start", pickId: "pick-1" })).toBeNull();
+		expect(
+			parseParentMessage({ v: 1, type: "start", pickId: "pick-1", target: "x" }),
+		).toBeNull();
 	});
 });

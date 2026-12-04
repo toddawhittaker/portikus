@@ -23,6 +23,11 @@ let pickButton: HTMLButtonElement;
 let elsewhere: HTMLTextAreaElement;
 
 beforeEach(() => {
+	// Each test's first pick is "pick-1", its second "pick-2".
+	let made = 0;
+	vi.spyOn(crypto, "randomUUID").mockImplementation(
+		() => `pick-${++made}` as ReturnType<typeof crypto.randomUUID>,
+	);
 	// The preview pane as PreviewLeaf draws it: the pick button and the frame.
 	pane = document.createElement("div");
 	pane.className = "pk-preview";
@@ -44,6 +49,7 @@ afterEach(() => {
 	other.remove();
 	elsewhere.remove();
 	vi.useRealTimers();
+	vi.restoreAllMocks();
 });
 
 /** An open agent pane, listed as a drop target. */
@@ -63,6 +69,7 @@ function picked(overrides: Record<string, unknown> = {}) {
 	return {
 		v: 1,
 		type: "picked",
+		pickId: "pick-1",
 		pagePath: "/about",
 		selector: "main > h1",
 		tag: "h1",
@@ -115,7 +122,94 @@ test("start posts start to the frame with the preview origin as target", () => {
 	const { result } = setup();
 	act(() => result.current.start(target(), "Menu label"));
 	expect(result.current.state).toBe("picking");
-	expect(post).toHaveBeenCalledWith({ v: 1, type: "start" }, ORIGIN);
+	expect(post).toHaveBeenCalledWith({ v: 1, type: "start", pickId: "pick-1" }, ORIGIN);
+});
+
+test("each start makes a new pick ID, and stop names the one it ends", () => {
+	const post = vi.spyOn(iframe.contentWindow as Window, "postMessage");
+	const { result } = setup();
+	act(() => result.current.start(target(), "Menu label"));
+	act(() => result.current.stop());
+	act(() => result.current.start(target("t2"), "Other"));
+	act(() => result.current.stop());
+	expect(post.mock.calls.map(([message]) => message)).toEqual([
+		{ v: 1, type: "start", pickId: "pick-1" },
+		{ v: 1, type: "stop", pickId: "pick-1" },
+		{ v: 1, type: "start", pickId: "pick-2" },
+		{ v: 1, type: "stop", pickId: "pick-2" },
+	]);
+});
+
+test("a late pick from a cancelled pick does not reach the agent of the next one", async () => {
+	const first = target("t1");
+	const second = target("t2");
+	const { result } = setup();
+	act(() => result.current.start(first, "First"));
+	act(() => result.current.stop());
+	act(() => result.current.start(second, "Second"));
+	// The capture of the first pick finishes now.
+	send(picked({ pickId: "pick-1", html: "<p>STALE</p>" }));
+	await settle();
+	expect(first.deliver).not.toHaveBeenCalled();
+	expect(second.deliver).not.toHaveBeenCalled();
+	expect(result.current.state).toBe("picking");
+
+	send(picked({ pickId: "pick-2", html: "<p>CURRENT</p>" }));
+	await settle();
+	expect(first.deliver).not.toHaveBeenCalled();
+	expect(second.deliver).toHaveBeenCalledOnce();
+	const text = await delivered(second)[0]?.text();
+	expect(text).toContain("CURRENT");
+	expect(text).not.toContain("STALE");
+});
+
+test("a late cancel or hover from an ended pick leaves the next one alone", async () => {
+	const { result } = setup();
+	act(() => result.current.start(target(), "First"));
+	act(() => result.current.stop());
+	act(() => result.current.start(target("t2"), "Second"));
+	send({ v: 1, type: "cancelled", pickId: "pick-1" });
+	send({ v: 1, type: "hover", pickId: "pick-1", label: "stale label" });
+	await settle();
+	expect(result.current.state).toBe("picking");
+	expect(result.current.hoverLabel).toBe("");
+	send({ v: 1, type: "hover", pickId: "pick-2", label: "current label" });
+	expect(result.current.hoverLabel).toBe("current label");
+});
+
+test("a pick whose ID is not the active one is refused, and so is one with none", async () => {
+	const t = target();
+	const { result } = setup();
+	act(() => result.current.start(t, "Menu label"));
+	send(picked({ pickId: "pick-9" }));
+	send(picked({ pickId: undefined }));
+	send(picked({ pickId: "" }));
+	await settle();
+	expect(t.deliver).not.toHaveBeenCalled();
+	expect(result.current.state).toBe("picking");
+});
+
+test("a reply that names a pick that finished is refused", async () => {
+	const t = target();
+	const { result } = setup();
+	act(() => result.current.start(t, "Menu label"));
+	send(picked());
+	await settle();
+	expect(t.deliver).toHaveBeenCalledOnce();
+	send(picked());
+	await settle();
+	expect(t.deliver).toHaveBeenCalledOnce();
+});
+
+test("a pick ends with the frame, so a late reply after a frame change is dropped", async () => {
+	const t = target();
+	const { result, rerender, options } = setup();
+	act(() => result.current.start(t, "Menu label"));
+	rerender({ ...options, frameKey: "grant-2" });
+	expect(result.current.state).toBe("idle");
+	send(picked());
+	await settle();
+	expect(t.deliver).not.toHaveBeenCalled();
 });
 
 test("a pick from another origin is refused", async () => {
@@ -151,8 +245,8 @@ test("a message that does not fit the schema is refused", async () => {
 
 test("hover, picked and cancelled are ignored outside pick mode", async () => {
 	const { result, options } = setup();
-	send({ v: 1, type: "hover", label: "h1" });
-	send({ v: 1, type: "cancelled" });
+	send({ v: 1, type: "hover", pickId: "pick-1", label: "h1" });
+	send({ v: 1, type: "cancelled", pickId: "pick-1" });
 	send(picked());
 	await settle();
 	expect(result.current.state).toBe("idle");
@@ -163,9 +257,9 @@ test("hover, picked and cancelled are ignored outside pick mode", async () => {
 test("hover labels show while picking and cancelled leaves pick mode", () => {
 	const { result } = setup();
 	act(() => result.current.start(target(), "Menu label"));
-	send({ v: 1, type: "hover", label: "heading Welcome" });
+	send({ v: 1, type: "hover", pickId: "pick-1", label: "heading Welcome" });
 	expect(result.current.hoverLabel).toBe("heading Welcome");
-	send({ v: 1, type: "cancelled" });
+	send({ v: 1, type: "cancelled", pickId: "pick-1" });
 	expect(result.current.state).toBe("idle");
 	expect(result.current.hoverLabel).toBe("");
 });
@@ -194,7 +288,10 @@ test("Escape in the Portikus page stops picking, and a later pick is refused", a
 		document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
 	});
 	expect(result.current.state).toBe("idle");
-	expect(post).toHaveBeenLastCalledWith({ v: 1, type: "stop" }, ORIGIN);
+	expect(post).toHaveBeenLastCalledWith(
+		{ v: 1, type: "stop", pickId: "pick-1" },
+		ORIGIN,
+	);
 	send(picked());
 	await settle();
 	expect(t.deliver).not.toHaveBeenCalled();
@@ -240,14 +337,14 @@ test("Escape in the frame puts the keyboard on the pick button", () => {
 	const { result } = setup();
 	act(() => result.current.start(target(), "Menu label"));
 	expect(document.activeElement).toBe(iframe);
-	send({ v: 1, type: "cancelled", focusInApp: false });
+	send({ v: 1, type: "cancelled", pickId: "pick-1", focusInApp: false });
 	expect(document.activeElement).toBe(pickButton);
 });
 
 test("Escape in the frame leaves the keyboard in the app when the wrapper gave it back", () => {
 	const { result } = setup();
 	act(() => result.current.start(target(), "Menu label"));
-	send({ v: 1, type: "cancelled", focusInApp: true });
+	send({ v: 1, type: "cancelled", pickId: "pick-1", focusInApp: true });
 	expect(result.current.state).toBe("idle");
 	expect(document.activeElement).toBe(iframe);
 });
@@ -256,7 +353,7 @@ test("a cancel leaves the keyboard alone when it is not in the frame", () => {
 	const { result } = setup();
 	act(() => result.current.start(target(), "Menu label"));
 	elsewhere.focus();
-	send({ v: 1, type: "cancelled" });
+	send({ v: 1, type: "cancelled", pickId: "pick-1" });
 	expect(document.activeElement).toBe(elsewhere);
 });
 
@@ -300,7 +397,10 @@ test("unmounting stops picking", () => {
 	const { result, unmount } = setup();
 	act(() => result.current.start(target(), "Menu label"));
 	unmount();
-	expect(post).toHaveBeenLastCalledWith({ v: 1, type: "stop" }, ORIGIN);
+	expect(post).toHaveBeenLastCalledWith(
+		{ v: 1, type: "stop", pickId: "pick-1" },
+		ORIGIN,
+	);
 });
 
 test("the port and the time come from this page, and the names and types are fixed", async () => {
@@ -403,7 +503,10 @@ test("picking stops when the chosen agent's pane closes", () => {
 	expect(result.current.state).toBe("picking");
 	act(() => offs.shift()?.());
 	expect(result.current.state).toBe("idle");
-	expect(post).toHaveBeenLastCalledWith({ v: 1, type: "stop" }, ORIGIN);
+	expect(post).toHaveBeenLastCalledWith(
+		{ v: 1, type: "stop", pickId: "pick-1" },
+		ORIGIN,
+	);
 });
 
 test("a pick for an agent that is no longer listed is not delivered", async () => {

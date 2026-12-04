@@ -83,6 +83,7 @@ afterEach(() => {
 	cleanup();
 	resetPreviewHistory();
 	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
 });
 
 /**
@@ -827,6 +828,15 @@ test("a port speaking HTTPS previews like any other", async () => {
 	expect(screen.queryByTestId("preview-https")).toBeNull();
 });
 
+const PICK_ID = "pick-1";
+
+/** Fix the ID the next pick will get, which the wrapper's replies must echo. */
+function fixPickId() {
+	vi.spyOn(crypto, "randomUUID").mockReturnValue(
+		PICK_ID as ReturnType<typeof crypto.randomUUID>,
+	);
+}
+
 /** A message from the preview frame's own window, as the wrapper would send it. */
 function fromFrame(data: unknown) {
 	const frame = screen.getByTestId("preview-frame") as HTMLIFrameElement;
@@ -842,6 +852,7 @@ function fromFrame(data: unknown) {
 }
 
 test("a pick that does not arrive leaves the view on the preview", async () => {
+	fixPickId();
 	stubFetch(() => json(200, GRANT));
 	const deliver = vi.fn(async () => false);
 	const off = registerAgentDropTarget({
@@ -856,6 +867,7 @@ test("a pick that does not arrive leaves the view on the preview", async () => {
 		fromFrame({
 			v: 1,
 			type: "picked",
+			pickId: PICK_ID,
 			pagePath: "/",
 			selector: "h1",
 			tag: "h1",
@@ -877,6 +889,7 @@ test("a pick that does not arrive leaves the view on the preview", async () => {
 });
 
 test("a pick goes to the one open agent, the status reads the hover, and the view switches", async () => {
+	fixPickId();
 	stubFetch(() => json(200, GRANT));
 	// The agent's terminal as the work area draws it.
 	const agentPane = document.createElement("div");
@@ -898,11 +911,12 @@ test("a pick goes to the one open agent, the status reads the hover, and the vie
 		const pickButton = screen.getByTestId("preview-pick");
 		fireEvent.click(pickButton);
 		expect(pickButton.getAttribute("aria-pressed")).toBe("true");
-		fromFrame({ v: 1, type: "hover", label: "heading Welcome" });
+		fromFrame({ v: 1, type: "hover", pickId: PICK_ID, label: "heading Welcome" });
 		expect(screen.getByTestId("preview-status").textContent).toBe("heading Welcome");
 		fromFrame({
 			v: 1,
 			type: "picked",
+			pickId: PICK_ID,
 			pagePath: "/",
 			selector: "h1",
 			tag: "h1",
@@ -927,6 +941,7 @@ test("a pick goes to the one open agent, the status reads the hover, and the vie
 });
 
 test("two agents of one kind get different confirmations, as the menu names them", async () => {
+	fixPickId();
 	const names: string[] = [];
 	for (const choice of ["Claude Code 1", "Claude Code 2"]) {
 		stubFetch(() => json(200, GRANT));
@@ -953,6 +968,7 @@ test("two agents of one kind get different confirmations, as the menu names them
 			fromFrame({
 				v: 1,
 				type: "picked",
+				pickId: PICK_ID,
 				pagePath: "/",
 				selector: "h1",
 				tag: "h1",

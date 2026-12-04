@@ -74,8 +74,40 @@ export async function previewOriginOf(page: Page): Promise<string> {
 	return `https://${host ?? ""}`;
 }
 
+type WithPickId = { __pickId?: string };
+
+/**
+ * Remember the ID of each start message the Portikus page sends, in every
+ * frame of the context, so a test can forge a reply that names the pick
+ * under way. Call it before the page opens.
+ */
+export async function recordPickIds(context: BrowserContext): Promise<void> {
+	await context.addInitScript(() => {
+		window.addEventListener(
+			"message",
+			(event) => {
+				const data = event.data as { type?: unknown; pickId?: unknown } | null;
+				if (data?.type === "start" && typeof data.pickId === "string") {
+					(window as unknown as WithPickId).__pickId = data.pickId;
+				}
+			},
+			true,
+		);
+	});
+}
+
+/** The ID of the latest pick the Portikus page started, as the wrapper heard it. */
+export async function currentPickId(page: Page): Promise<string> {
+	const id = await wrapperFrame(page).evaluate(
+		() => (window as unknown as WithPickId).__pickId,
+	);
+	return id ?? "never-started";
+}
+
 /** A well-formed `picked` message, every field a page could set. */
 export interface ForgedPick {
+	/** The pick it claims to answer; by default the latest one started. */
+	pickId?: string;
 	pagePath?: string;
 	html?: string;
 	/** A picture of this many bytes; the PNG signature leads it when `signature` is true. */
@@ -109,6 +141,8 @@ export async function postFromWrapper(
 			{
 				v: 1,
 				type: "picked",
+				pickId:
+					given.pickId ?? (window as unknown as WithPickId).__pickId ?? "never-started",
 				pagePath: given.pagePath ?? "/",
 				selector: "#forged-selector",
 				tag: "div",
@@ -130,6 +164,11 @@ export async function postFromApp(frame: Frame, pick: ForgedPick = {}): Promise<
 			{
 				v: 1,
 				type: "picked",
+				// The application shares the wrapper's origin, so it can read this.
+				pickId:
+					given.pickId ??
+					(window.parent as unknown as WithPickId).__pickId ??
+					"never-started",
 				pagePath: given.pagePath ?? "/",
 				selector: "#forged-selector",
 				tag: "div",
@@ -240,12 +279,13 @@ export function splitFences(markdown: string): { fenced: string[]; plain: string
 }
 
 /** Post a forged pick from a window the student's application opened. */
-export async function postFromPopup(popup: Page): Promise<void> {
-	await popup.evaluate(() => {
+export async function postFromPopup(popup: Page, pickId: string): Promise<void> {
+	await popup.evaluate((id) => {
 		window.opener?.top.postMessage(
 			{
 				v: 1,
 				type: "picked",
+				pickId: id,
 				pagePath: "/",
 				selector: "#forged-selector",
 				tag: "div",
@@ -256,5 +296,5 @@ export async function postFromPopup(popup: Page): Promise<void> {
 			},
 			"*",
 		);
-	});
+	}, pickId);
 }
