@@ -239,7 +239,6 @@ The UI requests a grant from the trusted Portikus API:
 ```http
 POST /api/workspaces/{workspaceId}/preview-grants
 Content-Type: application/json
-X-CSRF-Token: ...
 
 {
   "port": 5173,
@@ -250,7 +249,7 @@ X-CSRF-Token: ...
 The API must:
 
 1. authenticate the Portikus session;
-2. enforce CSRF and exact trusted-origin checks;
+2. enforce the same-origin check of section 16.1 (a write the browser marks as same-origin, or, when it sends no such mark, one whose `Origin` is exactly the Portikus origin);
 3. authorize the user for the workspace;
 4. verify that the workspace is running;
 5. validate the port against policy;
@@ -555,13 +554,22 @@ The parser must reject:
 
 ### 16.1 Portikus API protection
 
-Because preview hosts can be same-site with Portikus, the main API must not rely on `SameSite` cookies as its CSRF defense. State-changing requests must require:
+Because preview hosts can be same-site with Portikus, the main API does not rely on `SameSite` cookies as its CSRF defense. It checks where the browser says a state-changing request (`POST`, `PUT`, `PATCH` or `DELETE`) came from, and there is no CSRF token. The check runs before the session is read, in this order:
 
-- a valid Portikus session;
-- a valid CSRF token tied to that session; and
-- an exact allowed `Origin`, normally the Portikus application origin.
+1. If the request carries the browser's `Sec-Fetch-Site` header, that header alone decides. `same-origin` and `none` (a request the person started themselves) pass. `same-site` and `cross-site` are refused, and a matching `Origin` header does not rescue them. A sibling preview host is `same-site` to Portikus, so a request made by preview code is refused even though the preview may share the Portikus site.
+2. Only when `Sec-Fetch-Site` is absent, as in an older browser, the `Origin` header must equal the Portikus origin exactly: same scheme, host and port. A missing `Origin`, `null`, a preview origin, or any other origin is refused.
 
-Requests whose `Origin` is a preview origin must be rejected for privileged APIs. CORS must never grant `*.school.edu` or the preview wildcard general access to the Portikus API.
+A refused write answers 403 and runs nothing. A browser sets both headers itself and page script cannot change them, so a preview page cannot forge either.
+
+A WebSocket upgrade is stricter. It is a `GET` that a cross-site page can open, so its `Origin` must equal the Portikus origin exactly, and Fetch Metadata is never enough. Preview upgrades are checked against the destination preview's own origin instead (section 7.4).
+
+These are the only exceptions:
+
+- A request that carries an API key (`Authorization: Bearer portikus_...`) skips the browser check. It sends no cookie that counts, since the cookie is ignored, and a page cannot add that header cross-site without a preflight the API never answers. A key never opens a WebSocket.
+- The two cross-site `POST`s an LMS makes during an LTI launch, `/lti/login` and `/lti/launch`, skip it. The platform's signed token, `state` and `nonce` guard them instead (ADR 0025). Every other route, including the other LTI routes and `/auth/` and Dex sign-in posts, is checked.
+- `GET` and `HEAD` requests are not checked, because they change nothing.
+
+CORS must never grant `*.school.edu` or the preview wildcard general access to the Portikus API.
 
 ### 16.2 Browser isolation
 
@@ -926,7 +934,7 @@ Implement and prove:
 - forwarding to one workspace service, both directly reachable and loopback-only through the agent's forward;
 - WebSocket/HMR support;
 - embedded and top-level preview;
-- exact-origin/CSRF protection on Portikus APIs; and
+- the same-origin write check on Portikus APIs (section 16.1); and
 - cross-user denial.
 
 Do this before substantial Preview-tab polish.
@@ -969,7 +977,7 @@ Phases A and B are `SPEC.md` Epic 8; phase C is Epic 9. There is no remote-brows
 - Expired, replayed, wrong-host, wrong-port, and consumed bootstrap tickets fail closed.
 - The Portikus main session cookie is absent from preview requests.
 - Preview JavaScript cannot read Portikus DOM or storage.
-- A state-changing Portikus API request initiated by preview code fails exact-origin/CSRF validation even though the preview may be same-site.
+- A state-changing Portikus API request initiated by preview code fails the same-origin write check (section 16.1) even though the preview may be same-site.
 - Parent-domain cookie planting cannot replace the `__Host-portikus-session` cookie.
 - Malformed hostnames and denied ports never produce an arbitrary upstream connection.
 - `localhost.evil.example`, user-info URL tricks, encoded hostnames, and invalid numeric ports are not converted into previews.

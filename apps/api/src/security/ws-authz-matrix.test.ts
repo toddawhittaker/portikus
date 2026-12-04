@@ -2,11 +2,13 @@ import { mkdtempSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createApiKey } from "@portikus/auth";
 import {
 	csrfHeaders,
 	type MockOidcProvider,
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
+import type { ApiKeyScope } from "@portikus/contracts";
 import { createTestDb, dbDescribe, hasTestDb, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, test } from "vitest";
@@ -98,6 +100,51 @@ async function upgrade(
 		socket.once("error", () => resolve(0));
 	});
 	return { status, calls: agentCalls().slice(before) };
+}
+
+type Refusal = [string, Record<string, string>, number];
+
+/**
+ * A valid API key of every scope for the administrator and the instructor
+ * opens no socket (SPEC.md sections 24.1 and 24.13): alone, or with the
+ * cookie of someone who may open it, the upgrade is a 403 before it starts.
+ */
+async function keyRefusals(cookie: string): Promise<Refusal[]> {
+	const refusals: Refusal[] = [];
+	for (const [who, subject] of [
+		["administrator", "carol"],
+		["instructor", "ivy"],
+	] as const) {
+		const owner = await testDb.db
+			.selectFrom("users")
+			.select("id")
+			.where("oidc_subject", "=", subject)
+			.executeTakeFirstOrThrow();
+		for (const scope of [
+			"read",
+			"write",
+			"destructive",
+		] as const satisfies ApiKeyScope[]) {
+			const made = await createApiKey(testDb.db, owner.id, {
+				name: "Socket matrix key",
+				scope,
+				periodDays: 30,
+			});
+			if (!made.ok) throw new Error(`no key for ${subject}: ${made.reason}`);
+			const authorization = `Bearer ${made.secret}`;
+			refusals.push([
+				`the ${who}'s ${scope} key`,
+				{ origin: PUBLIC_ORIGIN, authorization },
+				403,
+			]);
+			refusals.push([
+				`the ${who}'s ${scope} key with a valid cookie`,
+				{ origin: PUBLIC_ORIGIN, cookie, authorization },
+				403,
+			]);
+		}
+	}
+	return refusals;
 }
 
 function pathFor(
@@ -203,6 +250,7 @@ dbDescribe("every browser socket refuses the wrong caller", () => {
 						404,
 					]);
 				}
+				refusals.push(...(await keyRefusals(cookieA)));
 				for (const [who, headers, status] of refusals) {
 					const result = await upgrade(app, path, headers);
 					expect(result.status, `${key} for ${who}`).toBe(status);
@@ -271,6 +319,7 @@ dbDescribe("an administrator socket refuses everyone else", () => {
 						403,
 					],
 				];
+				refusals.push(...(await keyRefusals(admin)));
 				for (const [who, headers, status] of refusals) {
 					const result = await upgrade(app, path, headers);
 					expect(result.status, `${key} for ${who}`).toBe(status);
@@ -339,6 +388,7 @@ dbDescribe("a staff socket opens only for its owner", () => {
 						403,
 					],
 				];
+				refusals.push(...(await keyRefusals(admin)));
 				for (const [who, headers, status] of refusals) {
 					const result = await upgrade(app, path, headers);
 					expect(result.status, `${key} for ${who}`).toBe(status);
@@ -348,6 +398,41 @@ dbDescribe("a staff socket opens only for its owner", () => {
 					cookie: admin,
 				});
 				expect(allowed.status).toBe(101);
+
+				// The instructor's own conversation: the administrator, who just
+				// opened theirs, gets a 404 on it, and its owner gets in.
+				const helper = await testDb.db
+					.selectFrom("users")
+					.select("id")
+					.where("oidc_subject", "=", "ivy")
+					.executeTakeFirstOrThrow();
+				const theirs = await testDb.db
+					.insertInto("assistant_conversations")
+					.values({ user_id: helper.id })
+					.returning("id")
+					.executeTakeFirstOrThrow();
+				const theirPath = splitKey(key).url.replace(":id", theirs.id);
+				const foreign = await upgrade(app, theirPath, {
+					origin: PUBLIC_ORIGIN,
+					cookie: admin,
+				});
+				expect(
+					foreign.status,
+					"the administrator on the instructor's conversation",
+				).toBe(404);
+				const instructor = world.instructor.cookieHeader();
+				const own = await upgrade(app, theirPath, {
+					origin: PUBLIC_ORIGIN,
+					cookie: instructor,
+				});
+				expect(own.status, "the instructor on their own conversation").toBe(101);
+				// No key opens it either, with its owner's cookie or without.
+				for (const [who, headers, status] of await keyRefusals(instructor)) {
+					const result = await upgrade(app, theirPath, headers);
+					expect(result.status, `${key} for ${who} on their own conversation`).toBe(
+						status,
+					);
+				}
 			}),
 		);
 	}
@@ -445,6 +530,7 @@ dbDescribe("a live help socket refuses everyone but the helper", () => {
 						403,
 					],
 				];
+				refusals.push(...(await keyRefusals(helper)));
 				for (const [who, headers, status] of refusals) {
 					const result = await upgrade(app, path, headers);
 					expect(result.status, `${key} for ${who}`).toBe(status);
