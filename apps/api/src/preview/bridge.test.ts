@@ -306,7 +306,23 @@ describe("the helper relay", () => {
 		await closesWithin(revoked, 2000);
 	});
 
-	test("a session whose check is still running is not asked again", async () => {
+	test("a check that never answers closes the session's relays without a ban", async () => {
+		let answering = false;
+		const bridge = bridgeWith(async () => {
+			if (answering) return true;
+			return new Promise<boolean>(() => undefined);
+		});
+		const target = await upstream();
+		const input = { sessionId: "s1", workspaceId: "w1", port: 5173, upstream: target };
+		const socket = client(await connectThrough(await bridge.relay(input)));
+		// Asked at the first tick, found stale at the third.
+		await closesWithin(socket, 3500);
+
+		answering = true;
+		client(await connectThrough(await bridge.relay(input)));
+	});
+
+	test("a session whose check is still running is not asked again before the cut-off", async () => {
 		let asked = 0;
 		const bridge = bridgeWith(async () => {
 			asked += 1;
@@ -319,7 +335,7 @@ describe("the helper relay", () => {
 			port: 5173,
 			upstream: target,
 		});
-		await new Promise((resolve) => setTimeout(resolve, 2500));
+		await new Promise((resolve) => setTimeout(resolve, 1400));
 		expect(asked).toBe(1);
 	});
 
