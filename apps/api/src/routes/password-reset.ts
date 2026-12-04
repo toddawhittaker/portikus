@@ -10,7 +10,7 @@ import {
 import { PasswordResetComplete, PasswordResetRequest } from "@portikus/contracts";
 import { type Database, recordAudit } from "@portikus/db";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import type { Kysely } from "kysely";
+import { type Kysely, sql } from "kysely";
 import { resetConfirmationMessage, resetMessage } from "../account-email/messages.js";
 import {
 	accountEmailDeps,
@@ -23,8 +23,11 @@ import {
 	type IssuedAccountEmailToken,
 	issueAccountEmailToken,
 	liveAccountEmailToken,
+	markAccountEmailTokenSent,
 	releaseAccountEmailToken,
 	revokeAccountEmailToken,
+	SEND_WINDOW_MS,
+	sendingAccountEmailToken,
 	supersedeAccountEmailTokens,
 } from "../account-email/tokens.js";
 import { DexCallFailed, viaDex } from "../admin/dex-accounts.js";
@@ -39,6 +42,8 @@ import { createStoredCounter } from "../stored-counter.js";
 
 const HOUR_MS = 60 * 60_000;
 const TEN_MINUTES_MS = 10 * 60_000;
+/** How often a request waiting on another's send looks again. */
+const SENDING_POLL_MS = 100;
 
 /** The audit action of a completed emailed reset; passwordStamp ends known-device cookies on it. */
 const RESET_DONE_ACTION = "user.password_reset_by_email";
@@ -111,34 +116,42 @@ export function registerPasswordResetRoutes(
 
 	/**
 	 * The Portikus account for a login, locked, with the address Dex holds
-	 * for it read under the lock, or null when there is none to mail. An
-	 * email change holds the same lock across its Dex calls, so a link is
-	 * never issued for an address the account has left (SPEC.md section 5.3).
+	 * for it read under the lock, or null when there is none to mail. The
+	 * accounts Portikus records under the address are locked first, so one
+	 * Dex listing is enough, and it is read after any email change holding the
+	 * same lock has finished: a link is never issued for an address the
+	 * account has left (SPEC.md section 5.3). Portikus's record only picks
+	 * which accounts to lock; Dex decides whether the address is theirs.
 	 */
 	async function lockAccount(trx: Kysely<Database>, dex: DexApi, key: string) {
-		const listed = (await viaDex(dex.listPasswords())).find(
-			(p) => p.email.toLowerCase() === key,
-		);
-		if (!listed) return null;
-		const user = await trx
+		const candidates = await trx
 			.selectFrom("users")
-			.select("id")
+			.select(["id", "oidc_subject"])
+			.where(sql<string>`lower(email)`, "=", key)
 			.where("oidc_issuer", "=", DEX_ACCOUNT_ISSUER)
-			.where("oidc_subject", "=", dexLocalSubject(listed.userId))
 			.where("disabled_at", "is", null)
+			.orderBy("id")
 			.forUpdate()
-			.executeTakeFirst();
-		if (!user) return null;
-		const password = (await viaDex(dex.listPasswords())).find(
-			(p) => p.userId === listed.userId && p.email.toLowerCase() === key,
-		);
-		if (!password) return null;
-		return { id: user.id, dexUserId: password.userId, email: password.email };
+			.execute();
+		if (candidates.length === 0) return null;
+		const listed = await viaDex(dex.listPasswords());
+		for (const password of listed) {
+			if (password.email.toLowerCase() !== key) continue;
+			const user = candidates.find(
+				(c) => c.oidc_subject === dexLocalSubject(password.userId),
+			);
+			if (user) {
+				return { id: user.id, dexUserId: password.userId, email: password.email };
+			}
+		}
+		return null;
 	}
 
 	type Issue =
 		| { kind: "none" }
 		| { kind: "audit"; target: string; result: "ok" | "denied"; metadata: object }
+		/** Another request's link is still being sent; look again once that send ends. */
+		| { kind: "sending"; target: string }
 		| { kind: "send"; target: string; email: string; issued: IssuedAccountEmailToken };
 
 	/** Decide under the account's lock whether to send a new link, and issue it. */
@@ -165,6 +178,10 @@ export function registerPasswordResetRoutes(
 					metadata: { tokenId: live, reused: true },
 				};
 			}
+			// A link whose mail may yet fail is no reason to send nothing: wait to see.
+			if (await sendingAccountEmailToken(trx, found.id, "reset")) {
+				return { kind: "sending", target: found.id };
+			}
 			const account = await perAccount.attempt(key);
 			if (!account.allowed) return { kind: "none" };
 			// Counted only for a real account, so made-up logins cannot use up the site's mail.
@@ -177,6 +194,7 @@ export function registerPasswordResetRoutes(
 				userId: found.id,
 				purpose: "reset",
 				createdBy: null,
+				unsent: true,
 			});
 			return { kind: "send", target: found.id, email: found.email, issued };
 		});
@@ -191,8 +209,20 @@ export function registerPasswordResetRoutes(
 		if (!(await accountEmailEnabled(db))) return;
 		const key = loginKey(login);
 		if (key === null) return;
-		const decided = await issueReset(dex, key);
-		if (decided.kind === "none") return;
+		let decided = await issueReset(dex, key);
+		// Only a sent link is reused, so wait for another request's send to end, then decide again.
+		const giveUp = Date.now() + SEND_WINDOW_MS;
+		while (decided.kind === "sending" && Date.now() < giveUp) {
+			while (
+				Date.now() < giveUp &&
+				(await sendingAccountEmailToken(db, decided.target, "reset"))
+			) {
+				await new Promise((resolve) => setTimeout(resolve, SENDING_POLL_MS));
+			}
+			decided = await issueReset(dex, key);
+		}
+		// Still sending after the whole window cannot be: that link has run out.
+		if (decided.kind === "none" || decided.kind === "sending") return;
 		if (decided.kind === "audit") {
 			await recordAudit(db, {
 				actor: "unknown",
@@ -211,6 +241,7 @@ export function registerPasswordResetRoutes(
 			resetMessage(config.PUBLIC_URL, issued.token),
 		);
 		if (sent.ok) {
+			await markAccountEmailTokenSent(db, issued);
 			await supersedeAccountEmailTokens(db, {
 				userId: decided.target,
 				purpose: "reset",

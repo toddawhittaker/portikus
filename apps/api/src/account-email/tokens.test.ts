@@ -4,9 +4,13 @@ import {
 	consumeAccountEmailToken,
 	hashAccountEmailToken,
 	issueAccountEmailToken,
+	liveAccountEmailToken,
+	markAccountEmailTokenSent,
 	pruneEndedAccountEmailTokens,
 	revokeAccountEmailToken,
 	revokeAccountEmailTokens,
+	SEND_WINDOW_MS,
+	sendingAccountEmailToken,
 	supersedeAccountEmailTokens,
 	TOKEN_LIFETIME_MS,
 } from "./tokens.js";
@@ -218,6 +222,64 @@ dbDescribe("account email tokens", () => {
 		expect(await consumeAccountEmailToken(t.db, reset.token, "reset", now)).toBeNull();
 		expect(
 			await consumeAccountEmailToken(t.db, invite.token, "invite", now),
+		).toBeNull();
+	});
+
+	test("only a link whose mail was sent counts as live for reuse", async () => {
+		const issued = await issueAccountEmailToken(t.db, {
+			userId,
+			purpose: "reset",
+			createdBy: null,
+			unsent: true,
+			now,
+		});
+		// Issued for a send still under way: usable, but not live for reuse.
+		expect(issued.expiresAt).toEqual(new Date(now.getTime() + TOKEN_LIFETIME_MS.reset));
+		expect(await liveAccountEmailToken(t.db, userId, "reset", now)).toBeNull();
+		expect(await sendingAccountEmailToken(t.db, userId, "reset", now)).toBe(true);
+		await markAccountEmailTokenSent(t.db, issued);
+		expect(await liveAccountEmailToken(t.db, userId, "reset", now)).toBe(issued.id);
+		expect(await sendingAccountEmailToken(t.db, userId, "reset", now)).toBe(false);
+		// A sent link lasts its full lifetime.
+		const row = await t.db
+			.selectFrom("account_email_tokens")
+			.select("expires_at")
+			.where("id", "=", issued.id)
+			.executeTakeFirstOrThrow();
+		expect(row.expires_at).toEqual(issued.expiresAt);
+	});
+
+	test("an unsent link ends with the send window; a link issued without the flag counts as sent", async () => {
+		const unsent = await issueAccountEmailToken(t.db, {
+			userId,
+			purpose: "reset",
+			createdBy: null,
+			unsent: true,
+			now,
+		});
+		const atEnd = new Date(now.getTime() + SEND_WINDOW_MS);
+		expect(await sendingAccountEmailToken(t.db, userId, "reset", atEnd)).toBe(false);
+		expect(
+			await consumeAccountEmailToken(t.db, unsent.token, "reset", atEnd),
+		).toBeNull();
+		const sent = await issue("reset", later(1));
+		expect(await liveAccountEmailToken(t.db, userId, "reset", later(2))).toBe(sent.id);
+	});
+
+	test("a revoked or used unsent link is neither live nor sending, and cannot be marked sent", async () => {
+		const revoked = await issueAccountEmailToken(t.db, {
+			userId,
+			purpose: "reset",
+			createdBy: null,
+			unsent: true,
+			now,
+		});
+		await revokeAccountEmailToken(t.db, revoked.id, now);
+		await markAccountEmailTokenSent(t.db, revoked);
+		expect(await sendingAccountEmailToken(t.db, userId, "reset", now)).toBe(false);
+		expect(await liveAccountEmailToken(t.db, userId, "reset", now)).toBeNull();
+		expect(
+			await consumeAccountEmailToken(t.db, revoked.token, "reset", now),
 		).toBeNull();
 	});
 
