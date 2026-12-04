@@ -12,7 +12,8 @@ export type PreviewDeniedReason =
 	| "workspace_missing"
 	| "not_owner"
 	| "label_mismatch"
-	| "invalid_bridge_path";
+	| "invalid_bridge_path"
+	| "origin_mismatch";
 
 export interface PreviewDeniedAudit {
 	record(input: {

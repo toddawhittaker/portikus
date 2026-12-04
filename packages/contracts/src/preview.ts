@@ -63,6 +63,9 @@ const LABEL_PATTERN = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
 /** A port with no sign, no leading zero, and no alternate numeric form. */
 const PORT_PATTERN = /^[1-9][0-9]{0,4}$/;
 
+/** The only characters a host name may hold, checked before any lowercasing. */
+const ASCII_HOST = /^[A-Za-z0-9.-]+$/;
+
 /**
  * Build the preview host for a workspace and port
  * (BROWSER-HANDLING.md §8): `<label>-<port>.<suffix>`.
@@ -75,11 +78,12 @@ export function previewHost(label: string, port: number, suffix: string): string
  * Parse a preview host back into its workspace label and port, or return
  * null (BROWSER-HANDLING.md §8).
  *
- * Deliberately strict: it accepts only lowercase ASCII, one label in front
- * of the suffix, and a plain decimal port. It rejects the application host,
- * extra labels, Unicode, signs, leading zeros, and overflow. A valid host is
- * a routing name only and never evidence that the requester may reach the
- * workspace.
+ * Deliberately strict: it accepts only ASCII, one label in front of the
+ * suffix, and a plain decimal port. It rejects the application host, extra
+ * labels, a trailing dot, Unicode, signs, leading zeros, and overflow. There
+ * is no IDNA conversion: an `xn--` label is matched as the text it is. A
+ * valid host is a routing name only and never evidence that the requester
+ * may reach the workspace.
  *
  * The caller must strip any `:port` from an HTTP `Host` header first; a host
  * containing a colon is rejected.
@@ -91,10 +95,13 @@ export function parsePreviewHost(
 	if (typeof host !== "string" || typeof suffix !== "string") return null;
 	if (host.length === 0 || host.length > MAX_HOST_LENGTH) return null;
 	if (suffix.length === 0) return null;
+	// Checked before lowercasing, which would turn a Kelvin sign into "k".
+	if (!ASCII_HOST.test(host) || !ASCII_HOST.test(suffix)) return null;
+	if (host.endsWith(".")) return null;
 
 	// Host names are case-insensitive, but nothing else is normalized: a
-	// trailing dot, a port, or a userinfo part means the caller gave us
-	// something we were not meant to route.
+	// port or a userinfo part means the caller gave us something we were not
+	// meant to route.
 	const normalized = host.toLowerCase();
 	const normalizedSuffix = suffix.toLowerCase();
 

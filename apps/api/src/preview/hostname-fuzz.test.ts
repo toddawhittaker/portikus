@@ -12,6 +12,11 @@ import { portAllowed, requestHost } from "./policy.js";
  */
 
 const SUFFIX = "preview.portikus.school.edu";
+const PUBLIC_PORT = 8443;
+const CONFIG = testConfig("http://127.0.0.1:3002", {
+	PREVIEW_SUFFIX: SUFFIX,
+	PUBLIC_URL: `https://portikus.school.edu:${PUBLIC_PORT}`,
+});
 const CASES = 4000;
 
 /** A small deterministic generator, so a failure can be reproduced. */
@@ -53,6 +58,8 @@ const CHARS = [
 	"٠", // Arabic-Indic zero
 	"​", // zero-width space
 	"․", // one-dot leader
+	"\u212A", // Kelvin sign, which lowercases to an ASCII k
+	"\u0130", // dotted capital I
 ];
 
 function randomString(maxLength: number): string {
@@ -94,6 +101,8 @@ const WRAPPERS = [
 	(host: string) => host,
 	(host: string) => `${host}.`,
 	(host: string) => `${host}:${Math.floor(random() * 70000)}`,
+	(host: string) => `${host}:${PUBLIC_PORT}`,
+	(host: string) => `${host}.:${PUBLIC_PORT}`,
 	(host: string) => `https://${host}`,
 	(host: string) => `user:pass@${host}`,
 	(host: string) => `${host}/admin`,
@@ -120,9 +129,6 @@ function candidate(): string {
 }
 
 test("every parse either refuses or round-trips exactly", () => {
-	const config = testConfig("http://127.0.0.1:3002", {
-		PREVIEW_SUFFIX: SUFFIX,
-	});
 	for (let i = 0; i < CASES; i += 1) {
 		const host = candidate();
 		const parsed = parsePreviewHost(host, SUFFIX);
@@ -134,12 +140,14 @@ test("every parse either refuses or round-trips exactly", () => {
 		expect(previewHost(parsed.label, parsed.port, SUFFIX), host).toBe(
 			host.toLowerCase(),
 		);
+		// Only ASCII is ever accepted, so lowercasing cannot have made the match.
+		expect(host, host).toMatch(/^[A-Za-z0-9.-]+$/);
 		expect(parsed.port, host).toBeGreaterThanOrEqual(1);
 		expect(parsed.port, host).toBeLessThanOrEqual(65535);
 		expect(parsed.label, host).toMatch(/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/);
 		expect(parsed.label.length, host).toBeLessThanOrEqual(63);
 		// A port the parser accepts is still only a name: policy decides.
-		expect(typeof portAllowed(config, parsed.port)).toBe("boolean");
+		expect(typeof portAllowed(CONFIG, parsed.port)).toBe("boolean");
 	}
 });
 
@@ -155,12 +163,16 @@ test("a real preview host always survives the round trip", () => {
 test("what requestHost hands the parser is never a surprise", () => {
 	for (let i = 0; i < CASES; i += 1) {
 		const value = candidate();
-		const host = requestHost({ host: value });
+		const host = requestHost(CONFIG, { host: value });
 		if (host === null) continue;
 		// requestHost promises a bare name: lower case, no port, no userinfo.
 		expect(host, value).toBe(host.toLowerCase());
 		expect(host.includes(":"), value).toBe(false);
 		expect(host.includes("@"), value).toBe(false);
+		expect(host.endsWith("."), value).toBe(false);
+		// The authority it came from was ASCII and named the public port or none,
+		// so one accepted authority is one canonical name (BROWSER-HANDLING.md §8).
+		expect([host, `${host}:${PUBLIC_PORT}`], value).toContain(value.toLowerCase());
 		const parsed = parsePreviewHost(host, SUFFIX);
 		if (parsed === null) continue;
 		expect(previewHost(parsed.label, parsed.port, SUFFIX), value).toBe(host);
@@ -170,12 +182,12 @@ test("what requestHost hands the parser is never a surprise", () => {
 test("an array of Host headers cannot smuggle a second name", () => {
 	const good = previewHost("ws-1234abcd", 5173, SUFFIX);
 	// Node gives duplicated headers as an array; only the first is read.
-	expect(requestHost({ host: [good, "evil.example"] })).toBe(good);
+	expect(requestHost(CONFIG, { host: [good, "evil.example"] })).toBe(good);
 	expect(
-		requestHost({ "x-forwarded-host": [good, "evil.example"], host: "other" }),
+		requestHost(CONFIG, { "x-forwarded-host": [good, "evil.example"], host: "other" }),
 	).toBe(good);
-	expect(requestHost({ host: [] })).toBeNull();
-	expect(requestHost({})).toBeNull();
+	expect(requestHost(CONFIG, { host: [] })).toBeNull();
+	expect(requestHost(CONFIG, {})).toBeNull();
 });
 
 test("no address literal is ever read as a preview host", () => {

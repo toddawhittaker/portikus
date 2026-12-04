@@ -2281,3 +2281,112 @@ dbTest("a tab bootstrap does not count as a blocked embedded cookie", async () =
 	});
 	expect(response.body).toContain("Preview session ended");
 });
+
+// ── WebSocket upgrades come from their own preview's origin (SPEC.md §24.3) ──
+
+/** The origin a page on this preview host has: https, with the public port. */
+function originOf(host: string): string {
+	return `https://${host}:${new URL(PUBLIC_URL).port}`;
+}
+
+/** Authorize a WebSocket upgrade the way Caddy asks about one. */
+async function upgrade(
+	token: string,
+	origin: string | null,
+	extra: Record<string, string> = {},
+) {
+	return authorize(token, previewHostFor(5173), {
+		extra: {
+			"x-portikus-upgrade": "websocket",
+			...(origin === null ? {} : { origin }),
+			...extra,
+		},
+	});
+}
+
+async function deniedReasons(): Promise<unknown[]> {
+	const rows = await world.db
+		.selectFrom("audit_events")
+		.select("metadata")
+		.where("action", "=", "preview.denied")
+		.execute();
+	return rows.map((row) => (row.metadata as { reason: string }).reason);
+}
+
+dbTest(
+	"an upgrade from a sibling preview's origin is refused and audited",
+	async () => {
+		const token = await openPreview(5173);
+		const response = await upgrade(token, originOf(previewHostFor(3000)));
+		expect(response.statusCode).toBe(403);
+		// Refused before the upstream is named, so Caddy never contacts it.
+		expect(response.headers["x-portikus-upstream"]).toBeUndefined();
+		expect(await deniedReasons()).toEqual(["origin_mismatch"]);
+	},
+);
+
+dbTest(
+	"an upgrade with no Origin, or one not exactly the preview's, is refused",
+	async () => {
+		const token = await openPreview(5173);
+		const own = originOf(previewHostFor(5173));
+		for (const origin of [
+			null,
+			"null",
+			"",
+			`${own}/`,
+			own.toUpperCase(),
+			`http://${previewHostFor(5173)}:${new URL(PUBLIC_URL).port}`,
+			`https://${previewHostFor(5173)}`,
+			new URL(PUBLIC_URL).origin,
+			originOf(previewHostFor(5173, "someone")),
+		]) {
+			const response = await upgrade(token, origin);
+			expect(response.statusCode, String(origin)).toBe(403);
+		}
+	},
+);
+
+dbTest("a same-origin upgrade is authorized, as HMR needs", async () => {
+	const token = await openPreview(5173);
+	const response = await upgrade(token, originOf(previewHostFor(5173)));
+	expect(response.statusCode).toBe(200);
+	expect(response.headers["x-portikus-upstream"]).toBe("127.0.0.1:5173");
+});
+
+dbTest("a bridged upgrade from the preview's own origin is authorized", async () => {
+	await seedListening([{ port: 5173 }, { port: 8000 }]);
+	await listeningPorts(2);
+	const token = await openPreview(5173);
+	const response = await upgrade(token, originOf(previewHostFor(5173)), {
+		"x-forwarded-uri": "/__portikus/ports/8000/socket",
+	});
+	expect(response.statusCode).toBe(200);
+	expect(response.headers["x-portikus-upstream"]).toBe("127.0.0.1:8000");
+});
+
+dbTest("an ordinary request is not held to the upgrade's origin rule", async () => {
+	const token = await openPreview(5173);
+	const response = await authorize(token, previewHostFor(5173), {
+		extra: { origin: originOf(previewHostFor(3000)) },
+	});
+	expect(response.statusCode).toBe(200);
+});
+
+dbTest("the owner's answer says owner and names no relay", async () => {
+	const token = await openPreview(5173);
+	const response = await authorize(token, previewHostFor(5173));
+	expect(response.statusCode).toBe(200);
+	expect(response.headers["x-portikus-viewer"]).toBe("owner");
+	expect(response.headers["x-portikus-relay"]).toBeUndefined();
+});
+
+dbTest("a host with a port other than the public one is refused", async () => {
+	const token = await openPreview(5173);
+	expect((await authorize(token, `${previewHostFor(5173)}:8443`)).statusCode).toBe(403);
+	expect((await authorize(token, `${previewHostFor(5173)}.`)).statusCode).toBe(403);
+	expect(
+		(await authorize(token, `${previewHostFor(5173)}:${new URL(PUBLIC_URL).port}`))
+			.statusCode,
+	).toBe(200);
+});

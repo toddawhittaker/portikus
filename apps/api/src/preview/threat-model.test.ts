@@ -366,10 +366,16 @@ dbTest("a ticket is refused on the wrong host, port and label", async () => {
 	expect(
 		(await bootstrap(world.app, `${label}-5173.evil.example`, ticket)).statusCode,
 	).toBe(403);
-	// None of that consumed it, and the port Caddy leaves on the host does
-	// not change which preview host this is.
+	// Only the public port may ride on the host (BROWSER-HANDLING.md §8).
 	expect(
 		(await bootstrap(world.app, `${previewHostFor(5173)}:8443`, ticket)).statusCode,
+	).toBe(403);
+	// None of that consumed it, and the public port Caddy leaves on the host
+	// does not change which preview host this is.
+	const publicPort = new URL(PUBLIC_URL).port;
+	expect(
+		(await bootstrap(world.app, `${previewHostFor(5173)}:${publicPort}`, ticket))
+			.statusCode,
 	).toBe(200);
 });
 
@@ -460,12 +466,21 @@ dbTest("a port that stopped listening authorizes nothing", async () => {
 	expect(response.headers["x-portikus-upstream"]).toBeUndefined();
 });
 
-dbTest("a host that carries a port still authorizes", async () => {
-	const token = await openPreview(5173);
-	const response = await authorize(token, `${previewHostFor(5173)}:8443`);
-	expect(response.statusCode).toBe(200);
-	expect(response.headers["x-portikus-upstream"]).toBe("127.0.0.1:5173");
-});
+dbTest(
+	"a host that carries the public port still authorizes, and no other",
+	async () => {
+		const token = await openPreview(5173);
+		expect((await authorize(token, `${previewHostFor(5173)}:8443`)).statusCode).toBe(
+			403,
+		);
+		const response = await authorize(
+			token,
+			`${previewHostFor(5173)}:${new URL(PUBLIC_URL).port}`,
+		);
+		expect(response.statusCode).toBe(200);
+		expect(response.headers["x-portikus-upstream"]).toBe("127.0.0.1:5173");
+	},
+);
 
 dbTest("an uppercase host authorizes and a trailing dot does not", async () => {
 	const token = await openPreview(5173);
