@@ -1,10 +1,19 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { extname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { BrowserContext, Frame, Page, Request } from "@playwright/test";
 import { headersOf } from "./helpers";
 import { API_ORIGIN, WEB_ORIGIN } from "./ports";
+import {
+	authorizedTarget,
+	authorizeHeaders,
+	BRIDGE_PREFIX,
+	bridgedPath,
+	edgeOrigin,
+	PREVIEW_SUFFIX,
+} from "./preview-edge";
 
 /**
  * A stand-in for Caddy in front of preview hosts, for tests that open a
@@ -39,9 +48,6 @@ import { API_ORIGIN, WEB_ORIGIN } from "./ports";
  * response (SPEC.md section 24.3, BROWSER-HANDLING.md section 16.4).
  * WebSockets go through `routeWebSocket`, authorized the same way.
  */
-
-/** The preview suffix the end-to-end API is configured with. */
-const PREVIEW_SUFFIX = ".preview.localhost";
 
 /**
  * The response headers worth passing on. Hop-by-hop headers such as
@@ -351,65 +357,28 @@ export async function frameAnswerFor(
 	});
 }
 
-/**
- * An `Origin` as the deployed edge would see it. The stand-in's browser talks
- * plain HTTP where Caddy terminates TLS, so a preview origin is spelled with
- * `https`, as `previewOriginFor` does; any other origin is left as it came.
- */
-function edgeOrigin(origin: string): string {
-	try {
-		const url = new URL(origin);
-		if (url.protocol === "http:" && url.hostname.endsWith(PREVIEW_SUFFIX)) {
-			return `https://${url.host}`;
-		}
-	} catch {
-		// "null" and other opaque origins are passed on as they are.
-	}
-	return origin;
-}
-
-/**
- * The headers of the authorize subrequest (what Caddy tells the API).
- * Nothing a client sent is copied but its cookie and `Origin`, so a client's
- * own `X-Portikus-*` headers can never reach the API. `upgrade` is the
- * request's `Upgrade` value, `null` for a plain request.
- */
-export function authorizeHeaders(request: {
-	host: string;
-	uri: string;
-	cookie: string;
-	origin: string | null;
-	upgrade: string | null;
-}): Record<string, string> {
-	return {
-		"x-forwarded-host": request.host,
-		"x-forwarded-proto": "https",
-		"x-forwarded-uri": request.uri,
-		cookie: request.cookie,
-		...(request.origin === null ? {} : { origin: edgeOrigin(request.origin) }),
-		...(request.upgrade === null ? {} : { "x-portikus-upgrade": request.upgrade }),
-	};
-}
-
-/**
- * Where an authorized request goes (what the API tells Caddy): a
- * helper goes to the relay address the answer names, and one with no relay
- * fails closed with 502; everyone else goes to the upstream.
- */
-export function authorizedTarget(
-	answer: Headers,
-): { address: string } | { status: 502 } {
-	if (answer.get("x-portikus-viewer") === "helper") {
-		const relay = answer.get("x-portikus-relay");
-		return relay ? { address: relay } : { status: 502 };
-	}
-	const upstream = answer.get("x-portikus-upstream");
-	if (!upstream) throw new Error("the authorization answer named no upstream");
-	return { address: upstream };
-}
-
-/** The bridge path of BROWSER-HANDLING.md section 14: a port, then a slash. */
-const BRIDGE_PATH = /^\/__portikus\/ports\/[1-9][0-9]*\//;
+// `ws` is a dependency of the API, not of the root. Node's own WebSocket can
+// set neither `Host` nor a TLS check, and Caddy does both for the upstream.
+const UpstreamSocket = createRequire(
+	new URL("../apps/api/package.json", import.meta.url),
+)("ws") as new (
+	url: string,
+	protocols: string[],
+	options: {
+		headers: Record<string, string>;
+		rejectUnauthorized: boolean;
+	},
+) => {
+	readonly readyState: number;
+	on(event: "open", listener: () => void): void;
+	on(event: "message", listener: (data: Buffer, isBinary: boolean) => void): void;
+	on(event: "close", listener: (code: number, reason: Buffer) => void): void;
+	on(event: "error", listener: () => void): void;
+	send(data: string | Buffer): void;
+	close(code?: number, reason?: string): void;
+};
+/** The `readyState` of a socket whose handshake is done and not yet closing. */
+const SOCKET_OPEN = 1;
 
 /** The close codes a WebSocket client may send: 1000 and 3000 to 4999. */
 function clientCode(code: number | undefined): number | undefined {
@@ -527,11 +496,12 @@ export async function previewGateway(
 			// authorize subrequest still sees the prefix, the application
 			// does not. Anything else under the prefix that is not a port
 			// and a slash is a 404 here, not the API's refusal.
-			if (url.pathname.startsWith("/__portikus/ports/")) {
-				if (!BRIDGE_PATH.test(url.pathname)) return answer({ status: 404 });
+			if (url.pathname.startsWith(BRIDGE_PREFIX)) {
+				const stripped = bridgedPath(url.pathname);
+				if (stripped === null) return answer({ status: 404 });
 				const bridged = await proxy(
 					{ host, uri: path, origin },
-					`/${url.pathname.replace(/^\/__portikus\/ports\/[0-9]+\//, "")}${url.search}`,
+					`${stripped}${url.search}`,
 					cookie,
 				);
 				return answer(bridged);
@@ -579,10 +549,10 @@ export async function previewGateway(
 			const host = url.host;
 			const path = `${url.pathname}${url.search}`;
 			const queued: (string | Buffer)[] = [];
-			let server: WebSocket | undefined;
+			let server: InstanceType<typeof UpstreamSocket> | undefined;
 			let closed = false;
 			socket.onMessage((message) => {
-				if (server?.readyState === WebSocket.OPEN) server.send(message);
+				if (server?.readyState === SOCKET_OPEN) server.send(message);
 				else queued.push(message);
 			});
 			socket.onClose((code, reason) => {
@@ -596,6 +566,12 @@ export async function previewGateway(
 				closed = true;
 				return socket.close({ code, reason });
 			};
+			// Anything under the bridge prefix that is not a port and a slash is
+			// a 404 at the edge, before the API is asked.
+			const stripped = url.pathname.startsWith(BRIDGE_PREFIX)
+				? bridgedPath(url.pathname)
+				: undefined;
+			if (stripped === null) return refuse(1008, "404");
 
 			// The browser's own cookie for this host: held by the edge, or, as
 			// in a deployment, by the browser, which `cookies()` reads.
@@ -624,30 +600,31 @@ export async function previewGateway(
 			if ("status" in target) return refuse(1008, String(target.status));
 			counts.app += 1;
 
-			// `Host` stays the connecting address: a WebSocket client cannot set it.
-			server = new WebSocket(`ws://${target.address}${path}`, {
-				protocols: socket.protocols(),
-				headers: { origin: edgeOrigin(origin) },
-			});
-			server.binaryType = "arraybuffer";
-			server.onopen = () => {
+			// Like Caddy, the application is asked for the path without the bridge
+			// prefix, over the scheme it speaks, as the preview host.
+			const upstreamPath = stripped === undefined ? path : `${stripped}${url.search}`;
+			server = new UpstreamSocket(
+				`${target.scheme === "https" ? "wss" : "ws"}://${target.address}${upstreamPath}`,
+				socket.protocols(),
+				{
+					headers: { origin: edgeOrigin(origin), host },
+					rejectUnauthorized: false,
+				},
+			);
+			server.on("open", () => {
 				for (const message of queued.splice(0)) server?.send(message);
-			};
-			server.onmessage = (event) => {
-				if (!closed) {
-					socket.send(
-						typeof event.data === "string" ? event.data : Buffer.from(event.data),
-					);
-				}
-			};
-			server.onclose = (event) => {
+			});
+			server.on("message", (data, isBinary) => {
+				if (!closed) socket.send(isBinary ? data : data.toString());
+			});
+			server.on("close", (code, reason) => {
 				if (closed) return;
 				closed = true;
-				void socket.close({ code: serverCode(event.code), reason: event.reason });
-			};
-			server.onerror = () => {
+				void socket.close({ code: serverCode(code), reason: reason.toString() });
+			});
+			server.on("error", () => {
 				if (!closed) void refuse(1011, "the application did not answer");
-			};
+			});
 		},
 	);
 

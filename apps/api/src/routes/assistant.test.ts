@@ -51,6 +51,25 @@ import {
 
 const model = vi.hoisted(() => ({ client: null as unknown }));
 
+// Lets one test hold the socket handler's own lookup while the client leaves.
+const lookup = vi.hoisted(() => ({
+	hold: null as Promise<void> | null,
+	calls: 0,
+}));
+
+vi.mock("../assistant/store.js", async (importOriginal) => {
+	const real = await importOriginal<typeof import("../assistant/store.js")>();
+	return {
+		...real,
+		ownConversation: async (...args: Parameters<typeof real.ownConversation>) => {
+			// The first call is the upgrade pre-handler; the second is the handler.
+			lookup.calls += 1;
+			if (lookup.hold && lookup.calls === 2) await lookup.hold;
+			return real.ownConversation(...args);
+		},
+	};
+});
+
 vi.mock("../ai/model.js", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../ai/model.js")>()),
 	createModelClient: () => model.client,
@@ -774,6 +793,57 @@ dbDescribe("the loop", () => {
 			expect(two.frames.filter((f) => f.type === "card.resolved")).toHaveLength(1);
 			one.socket.close();
 			two.socket.close();
+		}));
+
+	test("a socket that closed while the handler was starting leaves no re-check running", () =>
+		withApp(async (app) => {
+			const carol = await signIn(app, "carol");
+			const conv = await newConversation(app, carol);
+			const started: ReturnType<typeof setInterval>[] = [];
+			const stopped = new Set<unknown>();
+			const realSet = globalThis.setInterval;
+			const realClear = globalThis.clearInterval;
+			vi.spyOn(globalThis, "setInterval").mockImplementation(((
+				fn: () => void,
+				ms?: number,
+			) => {
+				const handle = realSet(fn, ms);
+				started.push(handle);
+				return handle;
+			}) as typeof setInterval);
+			vi.spyOn(globalThis, "clearInterval").mockImplementation(((
+				handle?: Parameters<typeof clearInterval>[0],
+			) => {
+				stopped.add(handle);
+				realClear(handle);
+			}) as typeof clearInterval);
+			let release: () => void = () => {};
+			lookup.calls = 0;
+			lookup.hold = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			try {
+				const { port } = app.server.address() as AddressInfo;
+				const socket = new WebSocket(
+					`ws://127.0.0.1:${port}/assistant/conversations/${conv.id}/socket`,
+					{ headers: { origin: ORIGIN, cookie: carol.jar.cookieHeader() } },
+				);
+				await new Promise<void>((resolve, reject) => {
+					socket.once("open", () => resolve());
+					socket.once("error", reject);
+				});
+				const gone = new Promise((resolve) => socket.once("close", resolve));
+				socket.close();
+				await gone;
+				await new Promise((r) => setTimeout(r, 100));
+				release();
+				await new Promise((r) => setTimeout(r, 300));
+				expect(started.filter((handle) => !stopped.has(handle))).toEqual([]);
+			} finally {
+				release();
+				lookup.hold = null;
+				vi.restoreAllMocks();
+			}
 		}));
 
 	test("an approval sent after the session was signed out is refused and runs nothing", () =>
