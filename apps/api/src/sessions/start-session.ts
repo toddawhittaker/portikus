@@ -64,13 +64,6 @@ export type SignInResult =
 	| { ok: false; reason: "not_invited" }
 	| { ok: false; reason: "issuer_changed" };
 
-/**
- * What LDAP accounts were bound to before the namespace named the
- * directory. It says nothing about which directory, so it counts as
- * unbound: the account takes the current namespace at its next sign-in.
- */
-export const LEGACY_LDAP_NAMESPACE = "ldap";
-
 const ISSUER_CHANGED_ALERT = {
 	tone: "warning",
 	title: "A sign-in was refused: the account belongs to the earlier provider",
@@ -95,12 +88,7 @@ async function boundElsewhere(
 		.where("oidc_issuer", "=", identity.issuer)
 		.where("oidc_subject", "=", identity.subject)
 		.executeTakeFirst();
-	if (
-		!bound ||
-		bound.upstream_issuer === null ||
-		bound.upstream_issuer === LEGACY_LDAP_NAMESPACE
-	)
-		return null;
+	if (!bound || bound.upstream_issuer === null) return null;
 	return bound.upstream_issuer === upstreamIssuer ? null : bound.id;
 }
 
@@ -201,12 +189,7 @@ export async function completeSignIn(
 				.updateTable("users")
 				.set({ upstream_issuer: input.upstreamIssuer })
 				.where("id", "=", upserted.id)
-				.where((eb) =>
-					eb.or([
-						eb("upstream_issuer", "is", null),
-						eb("upstream_issuer", "=", LEGACY_LDAP_NAMESPACE),
-					]),
-				)
+				.where("upstream_issuer", "is", null)
 				.execute();
 		}
 		// `role` is what the provider gave; the audit follows the effective role.

@@ -8,7 +8,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DEX_ACCOUNT_ISSUER, dexSubject } from "@portikus/auth";
+import { DEX_ACCOUNT_ISSUER } from "@portikus/auth";
 import {
 	CookieJar,
 	csrfHeaders,
@@ -405,7 +405,17 @@ dbDescribe("missing_secret, checked before the root job sees it", () => {
 			},
 			true,
 		],
-		["from LDAP", { provider: "ldap", clientSecretSet: false }, {}, true],
+		[
+			"from LDAP",
+			{
+				provider: "ldap",
+				clientSecretSet: false,
+				ldapHost: "ad.example.edu",
+				ldapUserBaseDn: "ou=people,dc=example,dc=edu",
+			},
+			{},
+			true,
+		],
 	];
 	test.each(cases)("%s", async (_name, view, change, refused) => {
 		await putView(view);
@@ -1024,36 +1034,30 @@ dbDescribe("accounts across an upstream issuer change (SPEC.md 5.1, 24.13)", () 
 		}
 	});
 
-	test("starting a change binds accounts bound to the bare legacy LDAP value", async () => {
-		const LDAP_NS = "ldap:ad.example.edu:636/ou=people,dc=example,dc=edu";
+	// SPEC.md section 24.13: an LDAP view without its base DN cannot bind
+	// anyone to the directory, so no sign-in change starts from it.
+	test("an LDAP view without its user base DN refuses a change until setup runs", async () => {
 		await putView({
 			provider: "ldap",
 			oidcIssuer: null,
+			clientId: null,
 			ldapHost: "ad.example.edu",
-			ldapUserBaseDn: "ou=people,dc=example,dc=edu",
 		});
-		const subject = dexSubject("jdoe", "ldap");
-		await testDb.db
-			.insertInto("users")
-			.values({
-				oidc_issuer: DEX_ACCOUNT_ISSUER,
-				oidc_subject: subject,
-				email: "jdoe@example.edu",
-				display_name: "J Doe",
-				role: "student",
-				upstream_issuer: "ldap",
-			})
-			.execute();
 		const app = server();
 		const { send } = await signIn(app, "carol");
 		const res = await send("POST", "/admin/signin", OIDC);
-		expect(res.statusCode, res.body).toBe(202);
-		const row = await testDb.db
-			.selectFrom("users")
-			.select("upstream_issuer")
-			.where("oidc_subject", "=", subject)
-			.executeTakeFirstOrThrow();
-		expect(row.upstream_issuer).toBe(LDAP_NS);
+		expect(res.statusCode).toBe(409);
+		expect(res.json()).toMatchObject({ code: "SITE_UNAVAILABLE" });
+		expect(res.json().message).toContain("sudo portikus setup");
+		expect(await requests()).toEqual([]);
+		await putView({
+			provider: "ldap",
+			oidcIssuer: null,
+			clientId: null,
+			ldapHost: "ad.example.edu",
+			ldapUserBaseDn: "ou=people,dc=example,dc=edu",
+		});
+		expect((await send("POST", "/admin/signin", OIDC)).statusCode).toBe(202);
 		await app.close();
 	});
 
