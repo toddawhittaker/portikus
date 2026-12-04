@@ -193,6 +193,8 @@ const REFUSED_BY_STATE: Record<string, number> = {
 	// The sample names a key id that is nobody's; the staff-owned key routes use real keys below.
 	"POST /admin/api-keys/:id/expire": 404,
 	"POST /admin/api-keys/:id/revoke": 404,
+	"GET /me/api-keys/:id/staff-changes": 404,
+	"HEAD /me/api-keys/:id/staff-changes": 404,
 	// The matrix staff sign in through SSO, which owes no passkey to make a key.
 	"POST /me/api-keys/passkey/start": 400,
 	// The MCP server serves each request on its own, so it has no stream to resume.

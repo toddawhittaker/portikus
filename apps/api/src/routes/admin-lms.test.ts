@@ -7,6 +7,7 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createApiKey } from "@portikus/auth";
 import {
 	CookieJar,
 	csrfHeaders,
@@ -23,6 +24,7 @@ import {
 import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "vitest";
+import { KEY_STAFF_CHANGE_TITLE } from "../api-keys/staff-changes.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 
 let testDb: TestDb;
@@ -184,6 +186,51 @@ dbDescribe("admin LMS routes (ADR 0059)", () => {
 				],
 			});
 		});
+	});
+
+	// SPEC.md section 20.4: a trust change made with a key is loud; one made in a browser is not.
+	test("a save made with a key raises the key alert; a browser save raises none", async () => {
+		const keyAlerts = () =>
+			testDb.db
+				.selectFrom("notifications")
+				.select("body")
+				.where("title", "=", KEY_STAFF_CHANGE_TITLE)
+				.execute();
+		await withApp(async (call) => {
+			expect(
+				(await call("PUT", "/admin/lms", { platforms: [canvas] })).statusCode,
+			).toBe(202);
+		});
+		expect(await keyAlerts()).toEqual([]);
+		await clearRequests();
+		const app = server();
+		await app.ready();
+		try {
+			const carol = await testDb.db
+				.selectFrom("users")
+				.select("id")
+				.where("role", "=", "administrator")
+				.executeTakeFirstOrThrow();
+			const key = await createApiKey(testDb.db, carol.id, {
+				name: "Robot",
+				scope: "destructive",
+				periodDays: 30,
+			});
+			if (!key.ok) throw new Error(key.reason);
+			const res = await app.inject({
+				method: "PUT",
+				url: "/admin/lms",
+				headers: { authorization: `Bearer ${key.secret}` },
+				payload: { platforms: [] },
+			});
+			expect(res.statusCode, res.body).toBe(202);
+		} finally {
+			await app.close();
+		}
+		const bodies = (await keyAlerts()).map((a) => a.body);
+		expect(bodies).toHaveLength(1);
+		expect(bodies[0]).toContain('"Robot"');
+		expect(bodies[0]).toContain("changed the LMS platforms the site trusts to none");
 	});
 
 	test("a mock platform and an http address are refused", async () => {

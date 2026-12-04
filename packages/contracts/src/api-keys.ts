@@ -185,10 +185,10 @@ export type ApiKeyActionRequest = z.infer<typeof ApiKeyActionRequest>;
 export const ApiKeyActionResult = z.object({
 	affected: z.number().int().nonnegative(),
 	/** The ids of the staff changes undone. */
-	undone: z.array(z.number().int().positive()),
+	undone: z.array(z.number().int().positive()).default([]),
 	/** The ones asked for that were not undone, each with why. */
-	notUndone: z.array(
-		z.object({ id: z.number().int().positive(), message: z.string() }),
-	),
+	notUndone: z
+		.array(z.object({ id: z.number().int().positive(), message: z.string() }))
+		.default([]),
 });
 export type ApiKeyActionResult = z.infer<typeof ApiKeyActionResult>;
