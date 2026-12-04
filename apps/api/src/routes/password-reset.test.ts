@@ -32,6 +32,27 @@ import { toAuthOptions } from "../auth-options.js";
 import { buildServer } from "../server.js";
 import { PUBLIC_URL, testConfig } from "../testing/test-support.js";
 
+/** A send the next reset email waits in, then succeeds or fails as `release` says. */
+const sendHold = vi.hoisted(() => ({
+	next: null as null | { entered: () => void; release: Promise<boolean> },
+}));
+vi.mock("../account-email/send.js", async (importOriginal) => {
+	const real = await importOriginal<typeof import("../account-email/send.js")>();
+	return {
+		...real,
+		sendAccountEmail: async (...args: Parameters<typeof real.sendAccountEmail>) => {
+			const hold = sendHold.next;
+			sendHold.next = null;
+			if (hold) {
+				hold.entered();
+				if (!(await hold.release))
+					return { ok: false as const, reason: "failed" as const };
+			}
+			return real.sendAccountEmail(...args);
+		},
+	};
+});
+
 /**
  * Forgotten password by email (SPEC.md sections 5.3 and 24.13): one answer
  * for every request, throttles, single-use links, the install administrator
@@ -56,12 +77,15 @@ let lines: Record<string, unknown>[];
 let pauseAfterList: { reached: () => void; release: Promise<void> } | null = null;
 /** Makes the API's Dex password updates fail as an unreachable Dex does. */
 let failUpdates = false;
+/** How many times the API listed Dex's passwords. */
+let listCalls = 0;
 
 /** The API's Dex client, with the test's pause and failure points. */
 function hookedDex(base: DexApi): DexApi {
 	return {
 		...base,
 		async listPasswords() {
+			listCalls++;
 			const listed = await base.listPasswords();
 			const pause = pauseAfterList;
 			pauseAfterList = null;
@@ -106,6 +130,8 @@ beforeEach(async () => {
 	fake.passwords.clear();
 	pauseAfterList = null;
 	failUpdates = false;
+	listCalls = 0;
+	sendHold.next = null;
 	mailFile = join(dir, `mail-${++mailCount}.jsonl`);
 	await switchOn(true);
 	const collected = collectingLogger("debug");
@@ -407,6 +433,32 @@ dbDescribe("repeated reset requests (SPEC.md section 5.3)", () => {
 
 	test("requests at the same moment send one link", async () => {
 		await account("alice@example.edu");
+		let entered = () => {};
+		const atSend = new Promise<void>((resolve) => {
+			entered = resolve;
+		});
+		let finish: (ok: boolean) => void = () => {};
+		sendHold.next = {
+			entered,
+			release: new Promise<boolean>((resolve) => {
+				finish = resolve;
+			}),
+		};
+		// The first request's link is made and its send held; the others then read Dex and decide.
+		await requestReset("alice@example.edu");
+		await atSend;
+		await Promise.all(
+			[1, 2].map((i) => requestReset("alice@example.edu", `198.51.100.${i}`)),
+		);
+		await vi.waitFor(() => expect(listCalls).toBe(3));
+		finish(true);
+		await settled(3);
+		expect(mails()).toHaveLength(1);
+		expect(await accountCount("alice@example.edu")).toBe(1);
+	});
+
+	test("requests sent together send one link", async () => {
+		await account("alice@example.edu");
 		await Promise.all(
 			[0, 1, 2].map((i) => requestReset("alice@example.edu", `198.51.100.${i}`)),
 		);
@@ -462,7 +514,18 @@ dbDescribe("repeated reset requests (SPEC.md section 5.3)", () => {
 		}
 	});
 
-	test("reset issuance rejects a stale recipient after an email change", async () => {
+	test("one Dex lookup per issuance, made under the account's lock", async () => {
+		await account("alice@example.edu");
+		await requestReset("alice@example.edu");
+		await settled(1);
+		expect(listCalls).toBe(1);
+		// A reused link needs the lookup too, to know the address is still current.
+		await requestReset("alice@example.edu", "198.51.100.1");
+		await settled(2);
+		expect(listCalls).toBe(2);
+	});
+
+	test("an email change that lands while a request reads Dex leaves no live link", async () => {
 		const id = await account("old@example.edu");
 		let reached = () => {};
 		const atPause = new Promise<void>((resolve) => {
@@ -476,11 +539,12 @@ dbDescribe("repeated reset requests (SPEC.md section 5.3)", () => {
 			}),
 		};
 		await requestReset("old@example.edu");
-		// The task has read the old address from Dex; the address moves now.
+		// The task has read the old address from Dex under the account's lock.
 		await atPause;
 		const config = testConfig(mock.issuer, { MAIL_CAPTURE_FILE: mailFile });
 		const logger = collectingLogger("debug").logger;
-		const edited = await editDexUser(
+		// The change waits for that lock, then ends every link the request made.
+		const edited = editDexUser(
 			{
 				db: testDb.db,
 				dex,
@@ -489,13 +553,95 @@ dbDescribe("repeated reset requests (SPEC.md section 5.3)", () => {
 			},
 			{ id, actorId: id, body: { email: "new@example.edu" }, metadata: {} },
 		);
-		expect(edited).toMatchObject({ emailed: true });
 		release();
+		expect(await edited).toMatchObject({ emailed: true });
 		// Closing waits for the detached task.
 		await app.close();
 		expect(await liveResetLinks(id)).toEqual([]);
-		const toOld = mails().filter((m) => m.to[0]?.address === "old@example.edu");
-		expect(toOld.filter((m) => m.text.includes("/reset-password#"))).toEqual([]);
+	});
+
+	test("after an email change only the new address can ask for a link", async () => {
+		const id = await account("old@example.edu");
+		const config = testConfig(mock.issuer, { MAIL_CAPTURE_FILE: mailFile });
+		await editDexUser(
+			{
+				db: testDb.db,
+				dex,
+				sender: createAdminSender({
+					db: testDb.db,
+					config,
+					logger: collectingLogger("debug").logger,
+				}),
+				publicUrl: PUBLIC_URL,
+			},
+			{ id, actorId: id, body: { email: "new@example.edu" }, metadata: {} },
+		);
+		const before = mails().length;
+		await requestReset("old@example.edu");
+		await requestReset("new@example.edu", "198.51.100.1");
+		await settled(1);
+		const sent = mails().slice(before);
+		expect(sent.map((m) => m.to[0]?.address)).toEqual(["new@example.edu"]);
+		expect(sent[0]?.text).toContain("/reset-password#");
+	});
+
+	test("a send that fails after a second request ran still leaves the person a link", async () => {
+		const id = await account("alice@example.edu");
+		let entered = () => {};
+		const atSend = new Promise<void>((resolve) => {
+			entered = resolve;
+		});
+		let finish: (ok: boolean) => void = () => {};
+		sendHold.next = {
+			entered,
+			release: new Promise<boolean>((resolve) => {
+				finish = resolve;
+			}),
+		};
+		await requestReset("alice@example.edu");
+		// The first link is issued and its send is under way.
+		await atSend;
+		await requestReset("alice@example.edu", "198.51.100.1");
+		// The second request has read Dex, so it decides on the link being sent.
+		await vi.waitFor(() => expect(listCalls).toBe(2));
+		finish(false);
+		await settled(2);
+		// The second request did not rely on a link nobody received.
+		const audits = await auditRows("user.password_reset_requested");
+		expect(audits.map((r) => r.result).sort()).toEqual(["failed", "ok"]);
+		expect(audits.some((r) => (r.metadata as { reused?: boolean }).reused)).toBe(false);
+		const sent = mails();
+		expect(sent).toHaveLength(1);
+		expect(await liveResetLinks(id)).toHaveLength(1);
+		expect((await completeReset(tokenFrom(sent[0]?.text ?? ""))).statusCode).toBe(204);
+	});
+
+	test("a request during a send that succeeds reuses that link and sends nothing", async () => {
+		const id = await account("alice@example.edu");
+		let entered = () => {};
+		const atSend = new Promise<void>((resolve) => {
+			entered = resolve;
+		});
+		let finish: (ok: boolean) => void = () => {};
+		sendHold.next = {
+			entered,
+			release: new Promise<boolean>((resolve) => {
+				finish = resolve;
+			}),
+		};
+		await requestReset("alice@example.edu");
+		await atSend;
+		await requestReset("alice@example.edu", "198.51.100.1");
+		await vi.waitFor(() => expect(listCalls).toBe(2));
+		finish(true);
+		await settled(2);
+		expect(mails()).toHaveLength(1);
+		expect(await accountCount("alice@example.edu")).toBe(1);
+		expect(await liveResetLinks(id)).toHaveLength(1);
+		const audits = await auditRows("user.password_reset_requested");
+		expect(
+			audits.filter((r) => (r.metadata as { reused?: boolean }).reused),
+		).toHaveLength(1);
 	});
 });
 
