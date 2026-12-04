@@ -107,6 +107,24 @@ Do not put epic status in memory.
     test) as its own pull request into main unless the code fixes depend
     on it, so the epic does not wait on it; offer Todd that split at
     plan time.
+    Every command that creates the VM (`rehearsal-up`, `install-test`)
+    passes `REHEARSAL_VCPUS=8 REHEARSAL_MEMORY_MB=8192` until #2511
+    makes that the Makefile default; the default is still 12 cores and
+    24 GB, and "do not raise the size" is not enough in a prompt.
+    **Start the VM early, not at the end.** Start the first VM run as
+    soon as the server, install and infra tasks have landed, on that epic
+    head, while reviews, web tasks and fixes still run. Waiting until the
+    last fix lands puts one to three hours of serial VM time at the end
+    of the epic. Make the first run a full `make install-test KEEP_VM=1`,
+    which proves a clean install, then take `make rehearsal-snapshot`
+    straight after it.
+    **Reruns roll back; they do not rebuild.** After a later fix, `make
+    rehearsal-rollback`, install the new build (`make deploy-app`), then
+    the smoke with the sign-in file and `make security-test`. Run
+    install-test again only when the fix touches install, upgrade,
+    packaging or migrations the snapshot already ran, because a rollback
+    does not prove a clean install. `install-test` destroys the VM and
+    its snapshot, so snapshot again after any full run.
 12. **Fold task** (last task PR): draft it while the fix round runs,
     since the task PR bodies already hold the STATUS lines, and finish it
     when the last fix lands. In STATUS.md add the epic's entry of one or
