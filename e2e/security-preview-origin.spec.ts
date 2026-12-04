@@ -267,6 +267,8 @@ async function socketAnswer(frame: Frame, url: string): Promise<string> {
 				const timer = setTimeout(() => resolve("timeout"), 10_000);
 				socket.onopen = () => socket.send("hi");
 				socket.onmessage = (event) => {
+					// The test app greets every socket before it echoes.
+					if (!String(event.data).startsWith("echo:")) return;
 					clearTimeout(timer);
 					socket.close();
 					resolve(String(event.data));
