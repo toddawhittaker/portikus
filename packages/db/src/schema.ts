@@ -97,6 +97,12 @@ interface UsersTable {
 	 */
 	oidc_issuer: string;
 	oidc_subject: string;
+	/**
+	 * A Dex account's upstream identity namespace, the provider and its
+	 * issuer or tenant (since 0070_upstream_issuer); null until its next
+	 * sign-in, and always null on an `lti:` account.
+	 */
+	upstream_issuer: ColumnType<string | null, string | null | undefined, string | null>;
 	email: string | null;
 	display_name: string;
 	/** The effective role every check reads: the higher of the two below. */

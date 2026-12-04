@@ -1,5 +1,6 @@
 import { type Database, migrateToLatest, recordAudit } from "@portikus/db";
 import type { Kysely } from "kysely";
+import { revokeApiKeys } from "./api-keys.js";
 import { type DexApi, generateDexPassword, hashDexPassword } from "./dex-api.js";
 import { DEX_ACCOUNT_ISSUER, dexLocalSubject } from "./dex-subject.js";
 import { precreateDexAccount } from "./links.js";
@@ -42,7 +43,8 @@ type ResetLocalAdminResult =
 /**
  * Give the local administrator a new one-time password, restore its
  * administrator grant, re-enable it, set the flag, clear its second
- * factors, and end its sessions.
+ * factors, end its sessions, and revoke its API keys for good: a key
+ * copied before the reset must not work again once the password is set.
  * The password is returned for the caller to write to the root-only file;
  * it is never logged or audited.
  */
@@ -108,6 +110,16 @@ export async function resetLocalAdmin(
 			.where("user_id", "=", id)
 			.where("revoked_at", "is", null)
 			.execute();
+		// No person did this, so the key records its owner as the one who revoked it.
+		for (const key of await revokeApiKeys(trx, { userId: id }, id)) {
+			await recordAudit(trx, {
+				actor: "host:root",
+				target: id,
+				action: "api_key.revoked",
+				result: "ok",
+				metadata: { reason: "local_admin_reset", keyId: key.id, name: key.name },
+			});
+		}
 		await recordAudit(trx, {
 			actor: "host:root",
 			target: id,
