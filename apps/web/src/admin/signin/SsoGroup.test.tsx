@@ -162,6 +162,56 @@ test("a passing test turns Keep on and says the role", async () => {
 	);
 });
 
+/** The body of the page's POST to the Keep route, once it has gone. */
+async function keepBody(fetch: ReturnType<typeof serve>): Promise<unknown> {
+	let body: unknown;
+	await waitFor(() => {
+		const call = fetch.mock.calls.find(
+			([url, init]) => url === "/admin/signin/keep" && init?.method === "POST",
+		);
+		expect(call).toBeDefined();
+		body = JSON.parse(String(call?.[1]?.body));
+	});
+	return body;
+}
+
+const PASSED = {
+	trialId: TRIAL,
+	result: "passed" as const,
+	role: "student" as const,
+	connector: "oidc",
+	at: new Date().toISOString(),
+};
+
+test("Keep leaves accounts with the earlier issuer unless the same-people box is ticked", async () => {
+	const fetch = serve({ current: CURRENT, job: trialJob(), lastTest: PASSED });
+	renderWithQuery(<SsoGroup />);
+	const box = await screen.findByRole("checkbox", {
+		name: "These are the same people",
+	});
+	expect((box as HTMLInputElement).checked).toBe(false);
+	expect(screen.getByTestId("sso-same-people").textContent).toContain(
+		"new people need an invitation",
+	);
+	fireEvent.click(screen.getByTestId("sso-keep"));
+	expect(await keepBody(fetch)).toEqual({ trialId: TRIAL });
+});
+
+test("ticking the same-people box says what Keep does and sends it", async () => {
+	const fetch = serve({ current: CURRENT, job: trialJob(), lastTest: PASSED });
+	renderWithQuery(<SsoGroup />);
+	const box = await screen.findByRole("checkbox", {
+		name: "These are the same people",
+	});
+	fireEvent.click(box);
+	expect((box as HTMLInputElement).checked).toBe(true);
+	expect(screen.getByTestId("sso-same-people").textContent).toContain(
+		"Keep moves every account",
+	);
+	fireEvent.click(screen.getByTestId("sso-keep"));
+	expect(await keepBody(fetch)).toEqual({ trialId: TRIAL, samePeople: true });
+});
+
 test("Dex only can be kept at once, with no test", async () => {
 	serve({
 		current: { ...CURRENT, provider: "dex", clientId: null, clientSecretSet: false },
@@ -172,6 +222,8 @@ test("Dex only can be kept at once, with no test", async () => {
 	const keep = await screen.findByTestId("sso-keep");
 	expect(keep.getAttribute("aria-disabled")).toBeNull();
 	expect(screen.queryByTestId("sso-test")).toBeNull();
+	// Local accounts have no upstream issuer to carry over.
+	expect(screen.queryByTestId("sso-same-people")).toBeNull();
 });
 
 // A trial starting moves focus to its sentence only from the body or this group (SPEC.md section 25.8).

@@ -9,7 +9,7 @@ import {
 	sessionCookieOptions,
 	upsertUser,
 } from "@portikus/auth";
-import { type Database, recordAudit } from "@portikus/db";
+import { type Database, notifyAdministrators, recordAudit } from "@portikus/db";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type { Kysely } from "kysely";
 import { revokeKeysAtSignIn } from "../api-keys/actions.js";
@@ -51,12 +51,46 @@ export interface SignInInput {
 	roleChangeMetadata?: Record<string, unknown>;
 	/** The ID token's `email_verified` claim was true; only OIDC sign-ins match invitations by email. */
 	emailVerified?: boolean;
+	/**
+	 * The upstream identity namespace this OIDC sign-in came through, from the
+	 * site's sign-in settings; null or absent when there is none to check.
+	 */
+	upstreamIssuer?: string | null;
 }
 
 export type SignInResult =
 	| { ok: true; userId: string }
 	| { ok: false; reason: "disabled"; userId: string }
-	| { ok: false; reason: "not_invited" };
+	| { ok: false; reason: "not_invited" }
+	| { ok: false; reason: "issuer_changed" };
+
+const ISSUER_CHANGED_ALERT = {
+	tone: "warning",
+	title: "A sign-in was refused: the account belongs to the earlier provider",
+	body: "Someone signed in through the sign-in provider with the same ID as an account made under the earlier provider's issuer or tenant, and was refused. If they are the same people, change the sign-in settings again and tick \u201cThese are the same people\u201d when you keep them; otherwise the new person needs their own invitation.",
+} as const;
+
+/**
+ * Whether an existing account is bound to another upstream namespace than
+ * this sign-in's. Dex keeps a connector's ID when its issuer changes, so the
+ * same subject can name someone else (SPEC.md §24.13); such a sign-in never
+ * reaches the account.
+ */
+async function boundElsewhere(
+	db: Kysely<Database>,
+	input: SignInInput,
+): Promise<string | null> {
+	const { identity, upstreamIssuer } = input;
+	if (input.method !== "oidc" || !upstreamIssuer) return null;
+	const bound = await db
+		.selectFrom("users")
+		.select(["id", "upstream_issuer"])
+		.where("oidc_issuer", "=", identity.issuer)
+		.where("oidc_subject", "=", identity.subject)
+		.executeTakeFirst();
+	if (!bound || bound.upstream_issuer === null) return null;
+	return bound.upstream_issuer === upstreamIssuer ? null : bound.id;
+}
 
 /**
  * Whether this OIDC sign-in may proceed: an existing account, a Dex local
@@ -83,7 +117,8 @@ async function admitted(db: Kysely<Database>, input: SignInInput): Promise<boole
 }
 
 /**
- * The shared tail of both sign-in paths: admit or refuse a first OIDC
+ * The shared tail of both sign-in paths: refuse an OIDC sign-in whose
+ * account belongs to another upstream issuer, admit or refuse a first OIDC
  * sign-in, upsert the user, record a role change, refuse a disabled user,
  * else start the session. Each path writes its own response; this writes
  * the audit rows.
@@ -95,6 +130,18 @@ export async function completeSignIn(
 	input: SignInInput,
 ): Promise<SignInResult> {
 	const { identity, role, loginMetadata } = input;
+	const heldBy = await boundElsewhere(db, input);
+	if (heldBy !== null) {
+		await recordAudit(db, {
+			actor: `subject:${identity.subject}`,
+			target: heldBy,
+			action: "auth.login",
+			result: "denied",
+			metadata: { ...loginMetadata, reason: "issuer_changed" },
+		});
+		await notifyAdministrators(db, ISSUER_CHANGED_ALERT);
+		return { ok: false, reason: "issuer_changed" };
+	}
 	if (input.method === "oidc" && !(await admitted(db, input))) {
 		// Prefix the subject so a crafted one cannot look like `user:<uuid>`.
 		await recordAudit(db, {
@@ -109,6 +156,15 @@ export async function completeSignIn(
 	const user = await db.transaction().execute(async (trx) => {
 		const upserted = await upsertUser(trx, identity, role);
 		const { previousRole } = upserted;
+		// An account made before namespaces were recorded takes this one now.
+		if (input.method === "oidc" && input.upstreamIssuer) {
+			await trx
+				.updateTable("users")
+				.set({ upstream_issuer: input.upstreamIssuer })
+				.where("id", "=", upserted.id)
+				.where("upstream_issuer", "is", null)
+				.execute();
+		}
 		// `role` is what the provider gave; the audit follows the effective role.
 		if (previousRole !== null && previousRole !== upserted.role) {
 			// Roles come from identity-provider groups or LTI roles (SPEC.md §24.11).

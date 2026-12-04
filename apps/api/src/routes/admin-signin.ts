@@ -7,6 +7,7 @@ import {
 import {
 	type AdminSignin,
 	SITE_JOB_STALE_MS,
+	SigninKeep,
 	SigninSettings,
 	type SiteJobBody,
 	type SiteJobView,
@@ -19,6 +20,8 @@ import { parseFieldsOr400, sendError, sendNoStoreError } from "../http.js";
 import { currentJob } from "../job-files.js";
 import { allSiteJobs, noteSiteJobsFinished } from "../site/jobs.js";
 import {
+	bindUnboundAccounts,
+	carryOverAccounts,
 	latestSigninTest,
 	needsGoogleKey,
 	needsNewSecret,
@@ -87,8 +90,13 @@ export function registerAdminSigninRoutes(
 	});
 
 	/** The open sign-in trial named by the body, or null after answering. */
-	async function openTrial(dir: string, body: unknown, reply: FastifyReply) {
-		const ref = TrialRef.safeParse(body ?? {});
+	async function openTrial(
+		dir: string,
+		body: unknown,
+		reply: FastifyReply,
+		schema: typeof TrialRef | typeof SigninKeep = TrialRef,
+	) {
+		const ref = schema.safeParse(body ?? {});
 		if (!ref.success) {
 			sendError(reply, 400, "VALIDATION_FAILED", "Name the trial to end.");
 			return null;
@@ -126,13 +134,20 @@ export function registerAdminSigninRoutes(
 		if (needsGoogleKey(view, settings)) {
 			return sendError(reply, 400, "SIGNIN_KEY_REQUIRED", KEY_REQUIRED);
 		}
-		return submit(reply, jobsDir, admin.id, { kind: "signin", ...settings });
+		const job = await submitSiteJob(reply, db, jobsDir, `user:${admin.id}`, {
+			kind: "signin",
+			...settings,
+		});
+		if (!job) return reply;
+		// Accounts not yet bound stay with the provider in force before the trial.
+		await bindUnboundAccounts(db, view);
+		return reply.status(202).send(job);
 	});
 
 	app.post("/admin/signin/keep", adminOnly, async (request, reply) => {
 		if (!jobsDir) return sendError(reply, 404, "NOT_FOUND", "Not found.");
 		const admin = requireUser(request);
-		const trial = await openTrial(jobsDir, request.body, reply);
+		const trial = await openTrial(jobsDir, request.body, reply, SigninKeep);
 		if (!trial) return reply;
 		// The view shows the trial's settings once its setup ran.
 		const view = await readSiteView(config.SITE_VIEW_FILE);
@@ -142,7 +157,16 @@ export function registerAdminSigninRoutes(
 				return sendError(reply, 409, "SIGNIN_TEST_REQUIRED", TEST_REQUIRED);
 			}
 		}
-		return submit(reply, jobsDir, admin.id, { kind: "keep", trialId: trial.id });
+		const job = await submitSiteJob(reply, db, jobsDir, `user:${admin.id}`, {
+			kind: "keep",
+			trialId: trial.id,
+		});
+		if (!job) return reply;
+		const { samePeople } = SigninKeep.parse(request.body);
+		if (samePeople && view && view.provider !== "dex") {
+			await carryOverAccounts(db, view, admin.id, trial.id);
+		}
+		return reply.status(202).send(job);
 	});
 
 	app.post("/admin/signin/rollback", adminOnly, async (request, reply) => {
