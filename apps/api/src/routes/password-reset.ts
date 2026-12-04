@@ -8,8 +8,9 @@ import {
 	LOCAL_ADMIN_USER_ID,
 } from "@portikus/auth";
 import { PasswordResetComplete, PasswordResetRequest } from "@portikus/contracts";
-import { recordAudit } from "@portikus/db";
+import { type Database, recordAudit } from "@portikus/db";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { Kysely } from "kysely";
 import { resetConfirmationMessage, resetMessage } from "../account-email/messages.js";
 import {
 	accountEmailDeps,
@@ -19,9 +20,11 @@ import {
 import {
 	type AccountEmailPurpose,
 	consumeAccountEmailToken,
+	type IssuedAccountEmailToken,
 	issueAccountEmailToken,
+	liveAccountEmailToken,
+	releaseAccountEmailToken,
 	revokeAccountEmailToken,
-	revokeAccountEmailTokens,
 	supersedeAccountEmailTokens,
 } from "../account-email/tokens.js";
 import { DexCallFailed, viaDex } from "../admin/dex-accounts.js";
@@ -29,7 +32,7 @@ import { revokeKeys } from "../api-keys/actions.js";
 import type { ServerDeps } from "../deps.js";
 import { parseOr400, sendError } from "../http.js";
 import { addressKey } from "../rate-limit.js";
-import { endSessions } from "../sessions/end-sessions.js";
+import { credentialsChanged } from "../sessions/end-sessions.js";
 import { requestMetadata } from "../sessions/start-session.js";
 import { accountKey } from "../signin-throttle.js";
 import { createStoredCounter } from "../stored-counter.js";
@@ -43,6 +46,19 @@ const REQUESTED_ACTION = "user.password_reset_requested";
 
 /** Thrown inside the transaction to roll it back; the caller answers as for a bad link. */
 class NoPassword extends Error {}
+
+/** Put an account behind the password gate (SPEC.md section 5.3), or lift it. */
+async function setPasswordGate(
+	trx: Kysely<Database>,
+	userId: string,
+	on: boolean,
+): Promise<void> {
+	await trx
+		.updateTable("users")
+		.set({ must_change_password: on, updated_at: new Date().toISOString() })
+		.where("id", "=", userId)
+		.execute();
+}
 
 /** A login the reset form can match: ASCII only, so look-alike letters never match. */
 function loginKey(login: string): string | null {
@@ -93,21 +109,77 @@ export function registerPasswordResetRoutes(
 		});
 	}
 
-	/** The Dex password and Portikus account for a login, or null when there is none to mail. */
-	async function findAccount(dex: DexApi, key: string) {
-		const password = (await viaDex(dex.listPasswords())).find(
+	/**
+	 * The Portikus account for a login, locked, with the address Dex holds
+	 * for it read under the lock, or null when there is none to mail. An
+	 * email change holds the same lock across its Dex calls, so a link is
+	 * never issued for an address the account has left (SPEC.md section 5.3).
+	 */
+	async function lockAccount(trx: Kysely<Database>, dex: DexApi, key: string) {
+		const listed = (await viaDex(dex.listPasswords())).find(
 			(p) => p.email.toLowerCase() === key,
 		);
-		if (!password) return null;
-		const user = await db
+		if (!listed) return null;
+		const user = await trx
 			.selectFrom("users")
 			.select("id")
 			.where("oidc_issuer", "=", DEX_ACCOUNT_ISSUER)
-			.where("oidc_subject", "=", dexLocalSubject(password.userId))
+			.where("oidc_subject", "=", dexLocalSubject(listed.userId))
 			.where("disabled_at", "is", null)
+			.forUpdate()
 			.executeTakeFirst();
 		if (!user) return null;
+		const password = (await viaDex(dex.listPasswords())).find(
+			(p) => p.userId === listed.userId && p.email.toLowerCase() === key,
+		);
+		if (!password) return null;
 		return { id: user.id, dexUserId: password.userId, email: password.email };
+	}
+
+	type Issue =
+		| { kind: "none" }
+		| { kind: "audit"; target: string; result: "ok" | "denied"; metadata: object }
+		| { kind: "send"; target: string; email: string; issued: IssuedAccountEmailToken };
+
+	/** Decide under the account's lock whether to send a new link, and issue it. */
+	async function issueReset(dex: DexApi, key: string): Promise<Issue> {
+		return db.transaction().execute(async (trx): Promise<Issue> => {
+			const found = await lockAccount(trx, dex, key);
+			if (!found) return { kind: "none" };
+			if (found.dexUserId === LOCAL_ADMIN_USER_ID) {
+				// The install administrator recovers with portikus reset-admin (SPEC.md 24.13).
+				return {
+					kind: "audit",
+					target: found.id,
+					result: "denied",
+					metadata: { reason: "install_administrator" },
+				};
+			}
+			// A live link already went to this address: no new mail, and nothing counted.
+			const live = await liveAccountEmailToken(trx, found.id, "reset");
+			if (live !== null) {
+				return {
+					kind: "audit",
+					target: found.id,
+					result: "ok",
+					metadata: { tokenId: live, reused: true },
+				};
+			}
+			const account = await perAccount.attempt(key);
+			if (!account.allowed) return { kind: "none" };
+			// Counted only for a real account, so made-up logins cannot use up the site's mail.
+			const site = await siteWide.attempt("site");
+			if (!site.allowed) {
+				if (site.audit) logger.warn("site-wide password reset limit reached");
+				return { kind: "none" };
+			}
+			const issued = await issueAccountEmailToken(trx, {
+				userId: found.id,
+				purpose: "reset",
+				createdBy: null,
+			});
+			return { kind: "send", target: found.id, email: found.email, issued };
+		});
 	}
 
 	async function sendReset(
@@ -119,51 +191,38 @@ export function registerPasswordResetRoutes(
 		if (!(await accountEmailEnabled(db))) return;
 		const key = loginKey(login);
 		if (key === null) return;
-		const account = await perAccount.attempt(key);
-		if (!account.allowed) return;
-		const found = await findAccount(dex, key);
-		if (!found) return;
-		if (found.dexUserId === LOCAL_ADMIN_USER_ID) {
-			// The install administrator recovers with portikus reset-admin (SPEC.md 24.13).
+		const decided = await issueReset(dex, key);
+		if (decided.kind === "none") return;
+		if (decided.kind === "audit") {
 			await recordAudit(db, {
 				actor: "unknown",
-				target: found.id,
+				target: decided.target,
 				action: REQUESTED_ACTION,
-				result: "denied",
-				metadata: { reason: "install_administrator", ...metadata },
+				result: decided.result,
+				metadata: { ...decided.metadata, ...metadata },
 			});
 			return;
 		}
-		// Counted only for a real account, so made-up logins cannot use up the site's mail.
-		const site = await siteWide.attempt("site");
-		if (!site.allowed) {
-			if (site.audit) logger.warn("site-wide password reset limit reached");
-			return;
-		}
-		const issued = await issueAccountEmailToken(db, {
-			userId: found.id,
-			purpose: "reset",
-			createdBy: null,
-		});
+		const { issued } = decided;
 		// Only to the address Dex stores for this account, never one the request typed.
 		const sent = await sendAccountEmail(
 			mail,
-			found.email,
+			decided.email,
 			resetMessage(config.PUBLIC_URL, issued.token),
 		);
 		if (sent.ok) {
 			await supersedeAccountEmailTokens(db, {
-				userId: found.id,
+				userId: decided.target,
 				purpose: "reset",
 				keepId: issued.id,
 			});
 		} else {
-			// A link nobody received is not left valid; older links stay as they were.
+			// A link nobody received is not left valid; other links stay as they were.
 			await revokeAccountEmailToken(db, issued.id);
 		}
 		await recordAudit(db, {
 			actor: "unknown",
-			target: found.id,
+			target: decided.target,
 			action: REQUESTED_ACTION,
 			result: sent.ok ? "ok" : "failed",
 			metadata: {
@@ -209,15 +268,24 @@ export function registerPasswordResetRoutes(
 		);
 	}
 
-	/** Set the new password for the account behind a link, ending every session. */
+	/**
+	 * Set the new password for the account behind a link, ending every
+	 * session. Everything else is committed even when Dex then fails: the
+	 * account is left behind the password gate with no session or other
+	 * link, and this link works again so the holder can retry (SPEC.md
+	 * section 5.3). The account's lock is held throughout, as an email
+	 * change holds it.
+	 */
 	async function complete(
 		request: FastifyRequest,
 		dex: DexApi,
 		token: string,
 		hash: string,
 	): Promise<{ userId: string; email: string } | null> {
+		let dexFailure: DexCallFailed | null = null;
+		let done: { userId: string; email: string } | null;
 		try {
-			return await db.transaction().execute(async (trx) => {
+			done = await db.transaction().execute(async (trx) => {
 				let purpose: AccountEmailPurpose = "reset";
 				let used = await consumeAccountEmailToken(trx, token, "reset");
 				if (!used) {
@@ -232,6 +300,7 @@ export function registerPasswordResetRoutes(
 					.where("id", "=", used.userId)
 					.where("oidc_issuer", "=", DEX_ACCOUNT_ISSUER)
 					.where("disabled_at", "is", null)
+					.forUpdate()
 					.executeTakeFirst();
 				if (!user || user.oidc_subject === dexLocalSubject(LOCAL_ADMIN_USER_ID)) {
 					throw new NoPassword();
@@ -240,13 +309,24 @@ export function registerPasswordResetRoutes(
 					(p) => dexLocalSubject(p.userId) === user.oidc_subject,
 				);
 				if (!password) throw new NoPassword();
-				await endSessions(trx, used.userId);
-				await revokeAccountEmailTokens(trx, used.userId);
-				await trx
-					.updateTable("users")
-					.set({ must_change_password: false, updated_at: new Date().toISOString() })
-					.where("id", "=", used.userId)
-					.execute();
+				await credentialsChanged(trx, used.userId);
+				await setPasswordGate(trx, used.userId, true);
+				// Whoever held the old password may have made the keys (SPEC.md section 24.13).
+				await revokeKeys(trx, { userId: used.userId }, used.userId, {
+					reason: "password_reset",
+					...requestMetadata(request),
+				});
+				let updated: "updated" | "not_found";
+				try {
+					updated = await viaDex(dex.updatePassword(password.email, hash));
+				} catch (err) {
+					if (!(err instanceof DexCallFailed)) throw err;
+					dexFailure = err;
+					await releaseAccountEmailToken(trx, used.id);
+					return null;
+				}
+				if (updated === "not_found") throw new NoPassword();
+				await setPasswordGate(trx, used.userId, false);
 				await recordAudit(trx, {
 					actor: `user:${used.userId}`,
 					target: used.userId,
@@ -254,20 +334,14 @@ export function registerPasswordResetRoutes(
 					result: "ok",
 					metadata: { tokenId: used.id, purpose, ...requestMetadata(request) },
 				});
-				// Whoever held the old password may have made the keys (SPEC.md section 24.13).
-				await revokeKeys(trx, { userId: used.userId }, used.userId, {
-					reason: "password_reset",
-					...requestMetadata(request),
-				});
-				// Last, so a failure rolls the rest back and the link still works.
-				const updated = await viaDex(dex.updatePassword(password.email, hash));
-				if (updated === "not_found") throw new NoPassword();
 				return { userId: used.userId, email: password.email };
 			});
 		} catch (err) {
 			if (err instanceof NoPassword) return null;
 			throw err;
 		}
+		if (dexFailure) throw dexFailure;
+		return done;
 	}
 
 	app.post("/auth/password-reset/complete", async (request, reply) => {

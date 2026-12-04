@@ -227,56 +227,88 @@ async function writeRecoveryCodes(
 	return codes;
 }
 
+/** Lock the account's row, so its factor changes happen one at a time. */
+async function lockAccount(trx: Kysely<Database>, userId: string): Promise<void> {
+	await trx
+		.selectFrom("users")
+		.select("id")
+		.where("id", "=", userId)
+		.forUpdate()
+		.execute();
+}
+
 /**
  * Store a confirmed factor and a fresh set of recovery codes, mark the
  * session as checked, and audit it, in one transaction. Returns the codes,
- * the only time they exist in plain text.
+ * the only time they exist in plain text. Accepts the db or a transaction.
  */
 export async function storeFactor(
 	db: Kysely<Database>,
 	input: NewFactor,
 ): Promise<string[]> {
-	return db.transaction().execute(async (trx) => {
-		const now = new Date().toISOString();
-		const factor = await trx
-			.insertInto("user_second_factors")
-			.values({
-				user_id: input.userId,
-				kind: input.kind,
-				secret: input.secret,
-				label: input.label,
-				last_step: input.lastStep,
-				last_used_at: now,
-			})
-			.returning("id")
-			.executeTakeFirstOrThrow();
-		const codes = await writeRecoveryCodes(trx, input.userId);
-		await trx
-			.updateTable("sessions")
-			.set({ second_factor_at: now })
-			.where("id", "=", input.sessionId)
-			.execute();
-		await recordAudit(trx, {
-			actor: input.actor,
-			target: input.userId,
-			action: "auth.second_factor_enrolled",
-			result: "ok",
-			metadata: { ...input.metadata, kind: input.kind, factorId: factor.id },
-		});
-		return codes;
+	if (!db.isTransaction) {
+		return db.transaction().execute((trx) => storeFactor(trx, input));
+	}
+	await lockAccount(db, input.userId);
+	const now = new Date().toISOString();
+	const factor = await db
+		.insertInto("user_second_factors")
+		.values({
+			user_id: input.userId,
+			kind: input.kind,
+			secret: input.secret,
+			label: input.label,
+			last_step: input.lastStep,
+			last_used_at: now,
+		})
+		.returning("id")
+		.executeTakeFirstOrThrow();
+	const codes = await writeRecoveryCodes(db, input.userId);
+	await db
+		.updateTable("sessions")
+		.set({ second_factor_at: now })
+		.where("id", "=", input.sessionId)
+		.execute();
+	await recordAudit(db, {
+		actor: input.actor,
+		target: input.userId,
+		action: "auth.second_factor_enrolled",
+		result: "ok",
+		metadata: { ...input.metadata, kind: input.kind, factorId: factor.id },
 	});
+	return codes;
 }
 
-/** Store a confirmed TOTP factor, sealed for this account (see `storeFactor`). */
+/**
+ * Store a confirmed TOTP factor, sealed for this account (see
+ * `storeFactor`). A started enrolment is used up by the factor it makes:
+ * under the account's lock, a secret the account already holds is refused,
+ * so parallel or repeated confirmations make one factor and one set of
+ * recovery codes. Returns null when refused. Accepts the db or a transaction.
+ */
 export async function enrolTotp(
 	db: Kysely<Database>,
 	key: Buffer,
 	input: EnrolTotpInput,
-): Promise<string[]> {
+): Promise<string[] | null> {
+	if (!db.isTransaction) {
+		return db.transaction().execute((trx) => enrolTotp(trx, key, input));
+	}
+	await lockAccount(db, input.userId);
+	const held = await db
+		.selectFrom("user_second_factors")
+		.select("secret")
+		.where("user_id", "=", input.userId)
+		.where("kind", "=", "totp")
+		.execute();
+	const context = storedContext(input.userId);
+	if (held.some((f) => openSecret(key, f.secret, context)?.equals(input.secret))) {
+		return null;
+	}
 	return storeFactor(db, {
 		userId: input.userId,
 		kind: "totp",
-		secret: sealSecret(key, input.secret, storedContext(input.userId)),
+		secret: sealSecret(key, input.secret, context),
 		label: input.label,
 		lastStep: input.step,
 		sessionId: input.sessionId,
@@ -287,7 +319,8 @@ export async function enrolTotp(
 
 /**
  * New recovery codes for an account that has a factor; the old ones stop
- * working at once. Returns null when the account has no factor.
+ * working at once. Returns null when the account has no factor. Accepts the
+ * db or a transaction.
  */
 export async function replaceRecoveryCodes(
 	db: Kysely<Database>,
@@ -295,24 +328,27 @@ export async function replaceRecoveryCodes(
 	actor: string,
 	metadata: Record<string, unknown>,
 ): Promise<string[] | null> {
-	return db.transaction().execute(async (trx) => {
-		const factors = await trx
-			.selectFrom("user_second_factors")
-			.select("id")
-			.where("user_id", "=", userId)
-			.forUpdate()
-			.execute();
-		if (factors.length === 0) return null;
-		const codes = await writeRecoveryCodes(trx, userId);
-		await recordAudit(trx, {
-			actor,
-			target: userId,
-			action: "auth.second_factor_recovery_codes_replaced",
-			result: "ok",
-			metadata,
-		});
-		return codes;
+	if (!db.isTransaction) {
+		return db
+			.transaction()
+			.execute((trx) => replaceRecoveryCodes(trx, userId, actor, metadata));
+	}
+	const factors = await db
+		.selectFrom("user_second_factors")
+		.select("id")
+		.where("user_id", "=", userId)
+		.forUpdate()
+		.execute();
+	if (factors.length === 0) return null;
+	const codes = await writeRecoveryCodes(db, userId);
+	await recordAudit(db, {
+		actor,
+		target: userId,
+		action: "auth.second_factor_recovery_codes_replaced",
+		result: "ok",
+		metadata,
 	});
+	return codes;
 }
 
 export type SecondFactorCheck =
