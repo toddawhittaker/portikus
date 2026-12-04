@@ -586,6 +586,8 @@ export const SiteView = z
 			.object({ student: z.string(), instructor: z.string(), admin: z.string() })
 			.strict(),
 		ldapHost: z.string().optional(),
+		/** The LDAP user search base; with the host it names the directory people sign in from. */
+		ldapUserBaseDn: z.string().optional(),
 		// Optional, as view files written before these existed lack them.
 		entraRoleSource: EntraRoleSource.optional(),
 		googleAdminEmail: z.string().nullable().optional(),

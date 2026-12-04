@@ -30,6 +30,7 @@
     portikus_oidc_instructor_group: portikus-instructors
     portikus_oidc_admin_group: portikus-administrators
     portikus_ldap_host: ""
+    portikus_ldap_user_base_dn: ""
     portikus_entra_role_source: appRoles
     portikus_google_admin_email: ""
     site_view_key_text: '{"type": "service_account", "private_key": "fake-private-key-0123456789"}'
@@ -71,6 +72,7 @@
           {{ lookup('ansible.builtin.template', site_view_template, template_vars={
                'portikus_dex_upstream': 'ldap',
                'portikus_ldap_host': 'ldap.example.edu:636',
+               'portikus_ldap_user_base_dn': 'ou=people,dc=example,dc=edu',
                'portikus_tls': 'letsencrypt',
                'portikus_site_answers_file': {'failed': true}}) | from_json }}
 
@@ -112,8 +114,9 @@
           - site_view_oidc.groupsClaim == 'groups' and site_view_oidc.groups.admin == 'portikus-administrators'
           - site_view_oidc.previewSuffixSetByHand and site_view_oidc.certificateSource == 'acme'
           - site_view_secret not in (site_view_oidc | to_json)
-          - site_view_ldap.keys() | sort == (site_view_keys + ['ldapHost']) | sort
+          - site_view_ldap.keys() | sort == (site_view_keys + ['ldapHost', 'ldapUserBaseDn']) | sort
           - site_view_ldap.provider == 'ldap' and site_view_ldap.ldapHost == 'ldap.example.edu:636'
+          - site_view_ldap.ldapUserBaseDn == 'ou=people,dc=example,dc=edu'
           - not site_view_ldap.apt and site_view_ldap.certificateSource == 'acme'
           - site_view_default_by_hand.previewSuffixSetByHand
           - not site_view_no_suffix.previewSuffixSetByHand
@@ -125,3 +128,24 @@
           - "'fake-private-key' not in (site_view_google_groups | to_json)"
           - site_view_google.googleAdminEmail is none and not site_view_google.googleKeySet
         quiet: true
+
+    # The API checks each sign-in's issuer against the view, so a new
+    # provider's view is written before Dex restarts on it (SPEC.md 24.13).
+    - name: Read the order of Dex's tasks
+      ansible.builtin.set_fact:
+        site_view_dex_steps: >-
+          {{ (lookup('ansible.builtin.file', '../ansible/roles/dex/tasks/main.yml') | from_yaml)
+             | selectattr('block', 'defined') | map(attribute='block') | flatten }}
+
+    - name: Check the view is written before Dex's handlers run
+      vars:
+        names: "{{ site_view_dex_steps | map(attribute='name') | list }}"
+        write: "{{ site_view_dex_steps | selectattr('name', 'equalto', 'Write the site view before Dex restarts') | first }}"
+      ansible.builtin.assert:
+        that:
+          - names.index('Write the site view before Dex restarts') < names.index('Apply Dex changes now')
+          - write['ansible.builtin.include_role'].name == 'portikus'
+          - write['ansible.builtin.include_role'].tasks_from == 'site_view'
+          - "'Write the site view' in (lookup('ansible.builtin.file', '../ansible/roles/portikus/tasks/site_view.yml') | from_yaml | map(attribute='name') | list)"
+        quiet: true
+

@@ -165,6 +165,41 @@ test("Cancel changes nothing", async ({ page }) => {
 	expect(await roleOf(target.id)).toBe("student");
 });
 
+test("switching account email after the window lapses asks for the second factor, then saves", async ({
+	page,
+}) => {
+	const { userId, app } = await localAdmin(page, "step-up-mail");
+	await query("update settings set account_email_enabled = false where id = 1");
+	try {
+		await lapseStepUp(userId);
+		await page.goto("/admin/settings");
+		await expect(page.getByTestId("notify-loading")).toHaveCount(0, {
+			timeout: 15_000,
+		});
+		const section = page.getByTestId("settings-mail");
+		const box = section.getByRole("checkbox", {
+			name: "Email password reset and invitation links",
+		});
+		await expect(box).not.toBeChecked();
+		await section.getByText("Email password reset and invitation links").click();
+		await section.getByRole("button", { name: "Save email and alerts" }).click();
+
+		await expect(stepUpDialog(page)).toBeVisible();
+		const [waiting] = await query<{ on: boolean }>(
+			"select account_email_enabled as on from settings where id = 1",
+		);
+		expect(waiting?.on).toBe(false);
+		await proveStepUp(page, app);
+		await expect(page.getByTestId("settings-mail-state")).toHaveText("Saved.");
+		const [saved] = await query<{ on: boolean }>(
+			"select account_email_enabled as on from settings where id = 1",
+		);
+		expect(saved?.on).toBe(true);
+	} finally {
+		await query("update settings set account_email_enabled = false where id = 1");
+	}
+});
+
 test("API keys: a fresh window skips the in-form proof; a lapsed one asks for it again", async ({
 	page,
 }) => {

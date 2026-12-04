@@ -258,6 +258,16 @@
         - Reload systemd for Dex
         - Restart portikus-dex
 
+    # The API checks each sign-in's upstream issuer against the view, so it
+    # names the new provider before Dex signs anyone in through it (SPEC.md
+    # section 24.13).
+    - name: Write the site view before Dex restarts
+      ansible.builtin.include_role:
+        name: portikus
+        tasks_from: site_view
+        apply:
+          tags: dex
+
     - name: Apply Dex changes now
       ansible.builtin.meta: flush_handlers
 

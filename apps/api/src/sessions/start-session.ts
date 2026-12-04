@@ -11,7 +11,7 @@ import {
 } from "@portikus/auth";
 import { type Database, notifyAdministrators, recordAudit } from "@portikus/db";
 import type { FastifyReply, FastifyRequest } from "fastify";
-import type { Kysely } from "kysely";
+import { type Kysely, sql } from "kysely";
 import { revokeKeysAtSignIn } from "../api-keys/actions.js";
 import { claimInvitation } from "./invitations.js";
 
@@ -64,6 +64,13 @@ export type SignInResult =
 	| { ok: false; reason: "not_invited" }
 	| { ok: false; reason: "issuer_changed" };
 
+/**
+ * What LDAP accounts were bound to before the namespace named the
+ * directory. It says nothing about which directory, so it counts as
+ * unbound: the account takes the current namespace at its next sign-in.
+ */
+export const LEGACY_LDAP_NAMESPACE = "ldap";
+
 const ISSUER_CHANGED_ALERT = {
 	tone: "warning",
 	title: "A sign-in was refused: the account belongs to the earlier provider",
@@ -88,8 +95,39 @@ async function boundElsewhere(
 		.where("oidc_issuer", "=", identity.issuer)
 		.where("oidc_subject", "=", identity.subject)
 		.executeTakeFirst();
-	if (!bound || bound.upstream_issuer === null) return null;
+	if (
+		!bound ||
+		bound.upstream_issuer === null ||
+		bound.upstream_issuer === LEGACY_LDAP_NAMESPACE
+	)
+		return null;
 	return bound.upstream_issuer === upstreamIssuer ? null : bound.id;
+}
+
+/**
+ * Whether a sign-in to this account was already refused for an issuer
+ * change since accounts were last carried over, so the administrators have
+ * been told once and a retry does not tell them again.
+ */
+async function refusedSinceCarryOver(
+	db: Kysely<Database>,
+	accountId: string,
+): Promise<boolean> {
+	const row = await db
+		.selectFrom("audit_events")
+		.select("id")
+		.where("action", "=", "auth.login")
+		.where("result", "=", "denied")
+		.where("target", "=", accountId)
+		.where(sql<string>`metadata->>'reason'`, "=", "issuer_changed")
+		.where(
+			"id",
+			">",
+			sql<number>`coalesce((select max(id) from audit_events where action = 'settings.signin_accounts_carried'), 0)`,
+		)
+		.limit(1)
+		.executeTakeFirst();
+	return row !== undefined;
 }
 
 /**
@@ -132,6 +170,7 @@ export async function completeSignIn(
 	const { identity, role, loginMetadata } = input;
 	const heldBy = await boundElsewhere(db, input);
 	if (heldBy !== null) {
+		const alerted = await refusedSinceCarryOver(db, heldBy);
 		await recordAudit(db, {
 			actor: `subject:${identity.subject}`,
 			target: heldBy,
@@ -139,7 +178,7 @@ export async function completeSignIn(
 			result: "denied",
 			metadata: { ...loginMetadata, reason: "issuer_changed" },
 		});
-		await notifyAdministrators(db, ISSUER_CHANGED_ALERT);
+		if (!alerted) await notifyAdministrators(db, ISSUER_CHANGED_ALERT);
 		return { ok: false, reason: "issuer_changed" };
 	}
 	if (input.method === "oidc" && !(await admitted(db, input))) {
@@ -162,7 +201,12 @@ export async function completeSignIn(
 				.updateTable("users")
 				.set({ upstream_issuer: input.upstreamIssuer })
 				.where("id", "=", upserted.id)
-				.where("upstream_issuer", "is", null)
+				.where((eb) =>
+					eb.or([
+						eb("upstream_issuer", "is", null),
+						eb("upstream_issuer", "=", LEGACY_LDAP_NAMESPACE),
+					]),
+				)
 				.execute();
 		}
 		// `role` is what the provider gave; the audit follows the effective role.

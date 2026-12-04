@@ -1,0 +1,30 @@
+---
+# The secret-free view of the install answers the admin page shows, and
+# the API reads at each sign-in for the provider and its issuer (ADR 0059,
+# SPEC.md section 24.13).  The dex role includes this before it restarts
+# Dex, so the API never checks a new provider's sign-ins against the old
+# view; in the gap, the old provider's people are refused instead.
+
+# Address and sign-in changes work only where the install answers live, so
+# no file means no apt install.  The site view also tells a suffix the
+# operator wrote from one setup derived.
+- name: Read the install answers for the site view
+  ansible.builtin.slurp:
+    path: /etc/portikus/portikus.yaml
+  register: portikus_site_answers_file
+  failed_when: false
+
+- name: Read the certificate source for the site view
+  ansible.builtin.slurp:
+    path: /etc/portikus/certificate/settings.json
+  register: portikus_site_certificate
+  failed_when: false
+
+# World-readable: it holds no secret, only whether the client secret is set.
+- name: Write the site view
+  ansible.builtin.template:
+    src: site-view.json.j2
+    dest: /etc/portikus/site-view.json
+    owner: root
+    group: root
+    mode: "0644"

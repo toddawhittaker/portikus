@@ -8,7 +8,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DEX_ACCOUNT_ISSUER } from "@portikus/auth";
+import { DEX_ACCOUNT_ISSUER, dexSubject } from "@portikus/auth";
 import {
 	CookieJar,
 	csrfHeaders,
@@ -20,6 +20,7 @@ import {
 import { AdminSignin, type SiteView } from "@portikus/contracts";
 import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
+import { sql } from "kysely";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "vitest";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 
@@ -986,6 +987,73 @@ dbDescribe("accounts across an upstream issuer change (SPEC.md 5.1, 24.13)", () 
 			samePeople: "yes",
 		});
 		expect(bad.statusCode).toBe(400);
+		await app.close();
+	});
+
+	test("accounts are bound before the root job's request exists", async () => {
+		await putView();
+		await olgaAccount(null);
+		// What Olga's binding was at the moment the request was recorded.
+		await sql`create table bind_seen (upstream_issuer text)`.execute(testDb.db);
+		await sql`create function note_bind() returns trigger language plpgsql as $$
+			begin
+				if new.action = 'site.job_requested' then
+					insert into bind_seen select upstream_issuer from users where oidc_subject = ${sql.lit(olgaSubject)};
+				end if;
+				return new;
+			end $$`.execute(testDb.db);
+		await sql`create trigger note_bind before insert on audit_events
+			for each row execute function note_bind()`.execute(testDb.db);
+		try {
+			const app = server();
+			const { send } = await signIn(app, "carol");
+			const res = await send("POST", "/admin/signin", {
+				...OIDC,
+				oidcIssuer: "https://idp.other.example.org",
+			});
+			expect(res.statusCode).toBe(202);
+			const seen = await sql<{
+				upstream_issuer: string | null;
+			}>`select upstream_issuer from bind_seen`.execute(testDb.db);
+			expect(seen.rows).toEqual([{ upstream_issuer: OLD_NS }]);
+			await app.close();
+		} finally {
+			await sql`drop trigger note_bind on audit_events`.execute(testDb.db);
+			await sql`drop function note_bind()`.execute(testDb.db);
+			await sql`drop table bind_seen`.execute(testDb.db);
+		}
+	});
+
+	test("starting a change binds accounts bound to the bare legacy LDAP value", async () => {
+		const LDAP_NS = "ldap:ad.example.edu:636/ou=people,dc=example,dc=edu";
+		await putView({
+			provider: "ldap",
+			oidcIssuer: null,
+			ldapHost: "ad.example.edu",
+			ldapUserBaseDn: "ou=people,dc=example,dc=edu",
+		});
+		const subject = dexSubject("jdoe", "ldap");
+		await testDb.db
+			.insertInto("users")
+			.values({
+				oidc_issuer: DEX_ACCOUNT_ISSUER,
+				oidc_subject: subject,
+				email: "jdoe@example.edu",
+				display_name: "J Doe",
+				role: "student",
+				upstream_issuer: "ldap",
+			})
+			.execute();
+		const app = server();
+		const { send } = await signIn(app, "carol");
+		const res = await send("POST", "/admin/signin", OIDC);
+		expect(res.statusCode, res.body).toBe(202);
+		const row = await testDb.db
+			.selectFrom("users")
+			.select("upstream_issuer")
+			.where("oidc_subject", "=", subject)
+			.executeTakeFirstOrThrow();
+		expect(row.upstream_issuer).toBe(LDAP_NS);
 		await app.close();
 	});
 
