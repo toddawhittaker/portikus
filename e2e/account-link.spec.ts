@@ -232,6 +232,46 @@ test("a link to an SSO identity with no account is refused", async ({ browser })
 	}
 });
 
+test("a sign-in address off the identity provider's origin is refused and never opened", async ({
+	browser,
+}) => {
+	test.setTimeout(120_000);
+	const context = await browser.newContext({ baseURL: WEB_ORIGIN });
+	try {
+		const page = await context.newPage();
+		await launchAs(page, { person: PERSON });
+		// A malformed start answer: the provider's origin is the real one, the
+		// address is not (SPEC.md §24.3).
+		await page.route("**/me/links/start", (route) =>
+			route.fulfill({
+				status: 200,
+				contentType: "application/json",
+				body: JSON.stringify({
+					redirectUrl: "https://sso.evil.example/authorize?x=1",
+					providerOrigin: MOCK_ISSUER,
+				}),
+			}),
+		);
+		const outside: string[] = [];
+		context.on("request", (request) => {
+			if (request.url().includes("evil.example")) outside.push(request.url());
+		});
+
+		const region = await openLinkedAccounts(page);
+		const opened = context.waitForEvent("page");
+		await region.getByRole("button", { name: "Link to my SSO account" }).click();
+		const tab = await opened;
+		await expect(region.getByRole("alert")).toHaveText(
+			"Portikus was sent a sign-in address it does not trust, so it did not open it.",
+		);
+		// The blank tab opened by the click is closed again, having gone nowhere.
+		await expect.poll(() => tab.isClosed()).toBe(true);
+		expect(outside).toEqual([]);
+	} finally {
+		await context.close();
+	}
+});
+
 test("linking a local-password account asks for its two-step code first", async ({
 	browser,
 }) => {
