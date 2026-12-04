@@ -18,10 +18,12 @@ import {
 } from "@portikus/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState } from "react";
+import { StepUpCancelledError } from "../../api/request.js";
 import { useEditorSettings } from "../../editor/settingsQueries.js";
 import { SplitTree } from "../../layout/SplitTree.js";
 import { createLayoutStore, useLayout } from "../../layout/store.js";
 import { type SplitDirection, terminalIds } from "../../layout/tree.js";
+import { confirmFirst } from "../../step-up/stepUpStatus.js";
 import { usePaneActions } from "../../work/usePaneActions.js";
 import { TabStripDrop, usePaneDrag } from "../../work/usePaneDrag.js";
 import "../../work/work.css";
@@ -110,16 +112,34 @@ export function RootShellArea({ visible, onLoss }: RootShellAreaProps) {
 		return id;
 	}
 
+	/**
+	 * Each shell asks for its own second-factor proof before it connects
+	 * (SPEC.md 5.3), since a refused socket cannot say why. Cancel opens
+	 * nothing; any other failure opens it anyway and the server decides.
+	 */
+	async function afterProof(open: () => void) {
+		try {
+			await confirmFirst("root_shell");
+		} catch (failure) {
+			if (failure instanceof StepUpCancelledError) return;
+		}
+		open();
+	}
+
 	function openShellTab() {
-		const id = newShell();
-		store.getState().addTab(id);
-		store.getState().setFocused(id);
+		void afterProof(() => {
+			const id = newShell();
+			store.getState().addTab(id);
+			store.getState().setFocused(id);
+		});
 	}
 
 	function split(shellId: string, direction: SplitDirection) {
-		const id = newShell();
-		store.getState().splitLeaf(shellId, direction, id);
-		store.getState().setFocused(id);
+		void afterProof(() => {
+			const id = newShell();
+			store.getState().splitLeaf(shellId, direction, id);
+			store.getState().setFocused(id);
+		});
 	}
 
 	function newShellButton(): HTMLElement | null {

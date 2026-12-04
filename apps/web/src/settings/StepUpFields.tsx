@@ -10,8 +10,9 @@ export const MISSING_CODE =
 
 /**
  * The code-or-passkey step a Dex local-password account takes before it
- * creates a key or gives one a new secret (SPEC.md section 24.13). The
- * passkey button shows only when the account has a passkey.
+ * creates a key, gives one a new secret, or makes another sensitive change
+ * (SPEC.md sections 5.3 and 24.13). The passkey button shows only when the
+ * account has a passkey.
  */
 export function StepUpFields({
 	codeId,
@@ -22,6 +23,7 @@ export function StepUpFields({
 	passkeyTestId,
 	onPasskey,
 	onSubmit,
+	legendHidden = false,
 }: {
 	codeId: string;
 	code: string;
@@ -33,6 +35,8 @@ export function StepUpFields({
 	onPasskey: () => Promise<void>;
 	/** Enter in the code field, for a caller whose field is not inside a form. */
 	onSubmit?: () => void;
+	/** For a caller whose own title already asks the person to confirm. */
+	legendHidden?: boolean;
 }) {
 	const factors = useQuery({
 		queryKey: ["me", "api-keys", "second-factor"],
@@ -42,7 +46,9 @@ export function StepUpFields({
 		factors.data?.factors.some((factor) => factor.kind === "webauthn") ?? false;
 	return (
 		<fieldset className="pk-key-options gap-3" data-testid="api-key-second-factor">
-			<legend className={`${LABEL_CLASS} mb-1.5 p-0`}>Confirm it is you</legend>
+			<legend className={legendHidden ? "sr-only" : `${LABEL_CLASS} mb-1.5 p-0`}>
+				Confirm it is you
+			</legend>
 			{hasPasskey && passkeysSupported() ? (
 				<PasskeyButton label={passkeyLabel} testId={passkeyTestId} action={onPasskey} />
 			) : null}

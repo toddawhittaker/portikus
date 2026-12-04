@@ -15,6 +15,7 @@ import {
 } from "@tanstack/react-query";
 import { errorText, request, sendJson, toApiError } from "../../api/request.js";
 import { downloadBlob } from "../../common/download.js";
+import { confirmFirst } from "../../step-up/stepUpStatus.js";
 import { adminKeys } from "../queries.js";
 import type { DeleteTarget } from "./selection.js";
 
@@ -101,6 +102,8 @@ export function useDownloadBackupKey() {
 	const client = useQueryClient();
 	return useMutation({
 		mutationFn: async () => {
+			// Every export asks for its own proof, even inside the window (SPEC.md 5.3).
+			await confirmFirst("backup_key_export");
 			const response = await fetch("/admin/backups/key/download", {
 				method: "POST",
 				credentials: "same-origin",

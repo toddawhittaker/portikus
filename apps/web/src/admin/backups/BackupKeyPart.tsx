@@ -8,7 +8,7 @@ import {
 	useToast,
 } from "@portikus/ui";
 import { useId, useState } from "react";
-import { ApiError, errorText } from "../../api/request.js";
+import { ApiError, errorText, StepUpCancelledError } from "../../api/request.js";
 import { backupTime } from "./model.js";
 import { useDownloadBackupKey, useUploadBackupKey } from "./queries.js";
 
@@ -108,12 +108,15 @@ export function BackupKeyPart({ status }: { status: BackupKeyStatus }) {
 											"Move it off this computer's Downloads folder to where you keep secrets.",
 									});
 								},
-								onError: (error) =>
+								onError: (error) => {
+									// Cancelling the proof leaves this confirm open, as it was.
+									if (error instanceof StepUpCancelledError) return;
 									toast.show({
 										tone: "danger",
 										title: "Could not download the backup key",
 										children: errorText(error),
-									}),
+									});
+								},
 							})
 						}
 					/>

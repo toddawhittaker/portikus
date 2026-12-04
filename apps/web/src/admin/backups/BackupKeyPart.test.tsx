@@ -1,6 +1,7 @@
 import type { AdminBackups, BackupKeyStatus } from "@portikus/contracts";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { setStepUpPrompt } from "../../api/stepUpPrompt.js";
 import { json, renderApp, stubFetch, USER } from "../../test-utils.js";
 
 /**
@@ -9,7 +10,13 @@ import { json, renderApp, stubFetch, USER } from "../../test-utils.js";
  * replace step.
  */
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+	vi.unstubAllGlobals();
+	setStepUpPrompt(null);
+});
+
+/** What GET /me/step-up answers; an SSO session owes no proof. */
+let stepUp = { needed: false, windowExpiresAt: null as string | null, passkey: false };
 
 const RECIPIENT = `age1${"q".repeat(58)}`;
 const OTHER = `age1${"p".repeat(58)}`;
@@ -62,6 +69,7 @@ function stubSite(
 		const method = init?.method ?? "GET";
 		if (url === "/auth/me") return json(200, { ...USER, role: "administrator" });
 		if (url === "/admin/backups") return json(200, backups);
+		if (url === "/me/step-up") return json(200, stepUp);
 		if (url === "/admin/backups/key" && method === "GET") return key();
 		if (url.startsWith("/admin/backups/key")) {
 			const call = {
@@ -80,6 +88,7 @@ function stubSite(
 let clicked: HTMLAnchorElement[];
 beforeEach(() => {
 	clicked = [];
+	stepUp = { needed: false, windowExpiresAt: null, passkey: false };
 	vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
 		this: HTMLAnchorElement,
 	) {
@@ -381,4 +390,55 @@ test("the not-downloaded reminder is an attention row with its action, not a pla
 	expect(reminder.classList.contains("pk-attention")).toBe(true);
 	expect(reminder.classList.contains("pk-card")).toBe(false);
 	expect(within(reminder).getByTestId("backup-key-download")).toBeTruthy();
+});
+
+describe("the export's own proof (SPEC.md section 5.3)", () => {
+	function keyFile() {
+		return new Response(KEY_TEXT, {
+			status: 200,
+			headers: { "content-type": "text/plain" },
+		});
+	}
+
+	test("asks every time, even inside the 30-minute window, then saves the file", async () => {
+		stepUp = {
+			needed: true,
+			windowExpiresAt: new Date(Date.now() + 600_000).toISOString(),
+			passkey: false,
+		};
+		const prompt = vi.fn(async () => true);
+		setStepUpPrompt(prompt);
+		const calls = stubSite(() => json(200, status()), keyFile);
+		renderApp("/admin/backups");
+		fireEvent.click(await screen.findByTestId("backup-key-download"));
+		const dialog = await screen.findByTestId("backup-key-download-dialog");
+		fireEvent.click(within(dialog).getByTestId("dialog-confirm"));
+		await waitFor(() => expect(clicked).toHaveLength(1));
+		expect(prompt).toHaveBeenCalledWith({
+			kind: "every_time",
+			purpose: "backup_key_export",
+		});
+		expect(calls).toHaveLength(1);
+	});
+
+	test("Cancel downloads nothing, shows no failure, and leaves the confirm open", async () => {
+		stepUp = { needed: true, windowExpiresAt: null, passkey: false };
+		const prompt = vi.fn(async () => false);
+		setStepUpPrompt(prompt);
+		const calls = stubSite(() => json(200, status()), keyFile);
+		renderApp("/admin/backups");
+		fireEvent.click(await screen.findByTestId("backup-key-download"));
+		const dialog = await screen.findByTestId("backup-key-download-dialog");
+		fireEvent.click(within(dialog).getByTestId("dialog-confirm"));
+		await waitFor(() =>
+			expect(within(dialog).getByTestId("dialog-confirm").textContent).toBe(
+				"Download key",
+			),
+		);
+		await waitFor(() => expect(prompt).toHaveBeenCalled());
+		expect(calls).toEqual([]);
+		expect(clicked).toHaveLength(0);
+		expect(screen.queryByText("Could not download the backup key")).toBeNull();
+		expect(screen.getByTestId("backup-key-download-dialog")).toBeTruthy();
+	});
 });
