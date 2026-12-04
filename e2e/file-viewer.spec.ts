@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { deflateSync, gzipSync } from "node:zlib";
 import { expect, test } from "@playwright/test";
 import { MAX_EDITOR_FILE_BYTES } from "../packages/contracts/src/files.ts";
@@ -216,38 +218,6 @@ test.describe("file viewer", () => {
 		).toBeVisible();
 	});
 
-	test("a compressed PDF that decodes past the read budget falls back, with no frame", async ({
-		page,
-		context,
-	}) => {
-		const student = await createStudent(context);
-		// 51 MiB of zeros: a few tens of kilobytes on the wire, so Content-Length
-		// passes, and more than the 50 MiB budget once the browser decodes it.
-		const wire = gzipSync(Buffer.alloc(51 * 1024 * 1024));
-		expect(wire.length).toBeLessThan(1024 * 1024);
-		await page.route(
-			(url) =>
-				url.searchParams.get("path") === "huge.pdf" &&
-				url.searchParams.get("inline") === "1",
-			(route) =>
-				route.fulfill({
-					status: 200,
-					headers: {
-						"content-type": "application/pdf",
-						"content-encoding": "gzip",
-					},
-					body: wire,
-				}),
-		);
-		await openFileTab(page, student, "Huge pdf", "huge.pdf", pdf());
-
-		await expect(page.getByText("This PDF is too large to show here")).toBeVisible({
-			timeout: 30_000,
-		});
-		await expect(page.getByTitle("huge.pdf, PDF")).toHaveCount(0);
-		await expect(page.getByRole("button", { name: "Download huge.pdf" })).toBeVisible();
-	});
-
 	test("a Markdown image in a nested folder resolves against that folder", async ({
 		page,
 		context,
@@ -359,4 +329,51 @@ test.describe("file viewer", () => {
 			await expectNoViolations(page);
 		});
 	}
+});
+
+test.describe("PDF read budget", () => {
+	// The page's CSP would refuse a fetch to the local server below.
+	test.use({ bypassCSP: true });
+
+	test("a compressed PDF that decodes past the budget falls back, with no frame", async ({
+		page,
+		context,
+	}) => {
+		// 51 MiB of zeros: a few tens of kilobytes on the wire, so Content-Length
+		// passes, and more than the 50 MiB budget once the browser decodes it.
+		// Playwright's own fulfil does not decode, so a real server sends it.
+		const wire = gzipSync(Buffer.alloc(51 * 1024 * 1024));
+		expect(wire.length).toBeLessThan(1024 * 1024);
+		const server = createServer((_request, response) => {
+			response.writeHead(200, {
+				"content-type": "application/pdf",
+				"content-encoding": "gzip",
+				"content-length": wire.length,
+				"access-control-allow-origin": "*",
+			});
+			response.end(wire);
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		try {
+			const { port } = server.address() as AddressInfo;
+			const student = await createStudent(context);
+			await page.route(
+				(url) =>
+					url.searchParams.get("path") === "huge.pdf" &&
+					url.searchParams.get("inline") === "1",
+				(route) => route.continue({ url: `http://127.0.0.1:${port}/huge.pdf` }),
+			);
+			await openFileTab(page, student, "Huge pdf", "huge.pdf", pdf());
+
+			await expect(page.getByText("This PDF is too large to show here")).toBeVisible({
+				timeout: 30_000,
+			});
+			await expect(page.getByTitle("huge.pdf, PDF")).toHaveCount(0);
+			await expect(
+				page.getByRole("button", { name: "Download huge.pdf" }),
+			).toBeVisible();
+		} finally {
+			await new Promise((resolve) => server.close(resolve));
+		}
+	});
 });
