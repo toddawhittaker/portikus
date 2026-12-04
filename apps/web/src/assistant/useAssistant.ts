@@ -15,7 +15,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { ApiError, request, sendJson } from "../api/request.js";
-import { promptStepUp } from "../api/stepUpPrompt.js";
+import { onStepUpProof, promptStepUp } from "../api/stepUpPrompt.js";
 import type { ChatSocket } from "../chat/chatSocket.js";
 import {
 	type ChatStore,
@@ -106,12 +106,17 @@ export interface AssistantConversation {
 	answer: (id: string, optionId: string, confirmation?: string) => boolean;
 	/**
 	 * The server refused an approval for want of a step-up proof (SPEC.md
-	 * 5.3): ask for one, reconnect, and send the same answer again on the
-	 * new socket. Resolves false when the answer will not be sent again, so
-	 * the card can be answered afresh.
+	 * 5.3): ask for one and send the same answer again. Resolves false when
+	 * the answer will not be sent again, so the card can be answered afresh.
 	 */
 	answerAfterStepUp: () => Promise<boolean>;
-	/** A socket's snapshot arrived: send the answer a proof held back, if any. */
+	/**
+	 * A proof gave the session a new ID, so the server closed this socket
+	 * (SPEC.md 5.3): reconnect, and hold answers until the new socket's
+	 * snapshot has shown the cards again.
+	 */
+	proofMade: () => void;
+	/** A socket's snapshot arrived: send the answer held since a proof, if any. */
 	snapshotArrived: () => void;
 }
 
@@ -152,8 +157,7 @@ export function isSnapshot(data: unknown): boolean {
 /**
  * Wrap a transport so the store's own actions and the approval answer both
  * reach it checked against the assistant's narrower message set.
- * `reconnect` opens a new socket: a proof gives the session a new ID and
- * the server closes sockets opened under the old one (SPEC.md 5.3).
+ * `reconnect` opens a new socket.
  */
 export function assistantSession(
 	transport: ChatTransport,
@@ -164,7 +168,13 @@ export function assistantSession(
 		return parsed.success ? transport(parsed.data) : false;
 	};
 	let lastAnswer: unknown = null;
+	let reopening = false;
 	let held = false;
+	const sendAnswer = (): boolean => {
+		if (!reopening) return deliver(lastAnswer);
+		held = true;
+		return true;
+	};
 	return {
 		store: createChatStore(deliver),
 		answer: (id, optionId, confirmation) => {
@@ -174,17 +184,19 @@ export function assistantSession(
 				optionId,
 				...(confirmation === undefined ? {} : { confirmation }),
 			};
-			return deliver(lastAnswer);
+			return sendAnswer();
 		},
 		answerAfterStepUp: async () => {
 			const asked = promptStepUp({ kind: "window" });
 			if (lastAnswer === null || asked === null || !(await asked)) return false;
-			// The new socket's snapshot shows the card again; the answer follows it.
-			held = true;
+			return sendAnswer();
+		},
+		proofMade: () => {
+			reopening = true;
 			reconnect();
-			return true;
 		},
 		snapshotArrived: () => {
+			reopening = false;
 			if (!held) return;
 			held = false;
 			deliver(lastAnswer);
@@ -234,7 +246,9 @@ export function useAssistantConversation(
 			open();
 		};
 		open();
+		const unsubscribe = onStepUpProof(() => session.proofMade());
 		return () => {
+			unsubscribe();
 			link.send = () => false;
 			link.reconnect = () => {};
 			socket.stop();
