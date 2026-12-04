@@ -157,7 +157,7 @@ export function ApiKeysPane({
 					</ul>
 				)}
 				{/* Always mounted, so a screen reader hears each renewal and revocation. */}
-				<div role="status">
+				<div role="status" aria-live="polite">
 					<p
 						className="pk-text-compact m-0 text-ink-muted"
 						data-testid="api-keys-status"

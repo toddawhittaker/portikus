@@ -8,6 +8,7 @@ import {
 	within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { setStepUpPrompt } from "../api/stepUpPrompt.js";
 import { FakeWebSocket, json, renderApp, stubFetch, USER } from "../test-utils.js";
 import { useAssistant } from "./AssistantContext.js";
 
@@ -500,6 +501,62 @@ test("after a card is answered the keyboard stays in the panel, and Escape still
 	fireEvent.keyDown(document.body, { key: "Escape" });
 	await waitFor(() => expect(screen.queryByTestId("assistant-panel")).toBeNull());
 	await waitFor(() => expect(document.activeElement).toBe(button));
+});
+
+test("an approval the server refused for a step-up, then cancelled, is announced as not approved", async () => {
+	setStepUpPrompt(async () => false);
+	stubServer(
+		server({
+			conversations: [summary(CONVERSATION_ID, "Restart", "2026-11-14T10:00:00.000Z")],
+		}),
+	);
+	renderApp("/admin/users");
+	const { panel } = await openPanel();
+	fireEvent.click(await within(panel).findByRole("button", { name: /^Restart/ }));
+	await waitFor(() => expect(FakeWebSocket.last).not.toBeNull());
+	const socket = lastSocket();
+	act(() => {
+		socket.open();
+		socket.push({
+			type: "snapshot",
+			seq: 0,
+			cards: [
+				{
+					type: "permission",
+					id: "c1",
+					toolName: "workspaces.restart",
+					title: "Restart a workspace",
+					input: {},
+					risk: "change",
+					options: [
+						{ id: "allow", label: "Allow", decision: "allowed" },
+						{ id: "deny", label: "Deny", decision: "denied" },
+					],
+				},
+			],
+			turnRunning: true,
+			truncated: false,
+		});
+	});
+	fireEvent.click(await within(panel).findByRole("button", { name: "Approve" }));
+	act(() =>
+		socket.push({
+			type: "error",
+			message: "Confirm it's you first.",
+			code: "STEP_UP_REQUIRED",
+		}),
+	);
+	const announcer = screen.getByTestId("assistant-announcer");
+	expect(announcer.getAttribute("aria-live")).toBe("polite");
+	await waitFor(() =>
+		expect(announcer.textContent).toBe(
+			"Not approved. Approve again when you are ready to confirm it's you.",
+		),
+	);
+	// Answering again clears it.
+	fireEvent.click(await within(panel).findByRole("button", { name: "Approve" }));
+	await waitFor(() => expect(announcer.textContent).not.toContain("Not approved"));
+	setStepUpPrompt(null);
 });
 
 test("Escape on the page outside the panel leaves it open", async () => {

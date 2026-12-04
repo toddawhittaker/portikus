@@ -72,11 +72,9 @@ export function KeyUndoSection({
 		<>
 			{/* Always mounted, so a screen reader hears the list arrive. */}
 			<p role="status" className="sr-only">
-				{loading
-					? "Checking what the key changed."
-					: changes.length > 0
-						? `${plural(changes.length, "staff change")} can be undone.`
-						: ""}
+				{!loading && changes.length > 0
+					? `${plural(changes.length, "staff change")} can be undone.`
+					: ""}
 			</p>
 			{loading ? (
 				<p className="pk-text-compact m-0 text-ink-muted">
@@ -138,19 +136,23 @@ export function UndoProblems({
 }: {
 	items: readonly { id: number; label: string; message: string }[];
 }) {
-	if (items.length === 0) return null;
+	// Always mounted, so the problems are read out when they fill in, even under a modal (SPEC.md section 25.8).
 	return (
-		<div className="pk-undo-problems" role="alert" data-testid="api-keys-not-undone">
-			<p className="pk-text-body m-0 font-medium text-ink">
-				{plural(items.length, "change")} could not be undone.
-			</p>
-			<ul className="pk-text-compact m-0 grid gap-1 pl-4 text-ink-muted">
-				{items.map((item) => (
-					<li key={item.id}>
-						<span className="text-ink">{item.label}.</span> {item.message}
-					</li>
-				))}
-			</ul>
+		<div role="alert" aria-live="assertive" data-testid="api-keys-not-undone-region">
+			{items.length === 0 ? null : (
+				<div className="pk-undo-problems" data-testid="api-keys-not-undone">
+					<p className="pk-text-body m-0 font-medium text-ink">
+						{plural(items.length, "change")} could not be undone.
+					</p>
+					<ul className="pk-text-compact m-0 grid gap-1 pl-4 text-ink-muted">
+						{items.map((item) => (
+							<li key={item.id}>
+								<span className="text-ink">{item.label}.</span> {item.message}
+							</li>
+						))}
+					</ul>
+				</div>
+			)}
 		</div>
 	);
 }

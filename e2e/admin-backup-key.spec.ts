@@ -339,9 +339,21 @@ test("a local-password administrator proves the second factor for every export, 
 
 	// Straight after a proof it asks again; Cancel exports nothing and keeps the confirm.
 	await page.getByTestId("backup-key-download").first().click();
+	// Escape is pressed from inside the DOM change that adds the dialog, before its
+	// effects have run: it must cancel the proof, not reach the confirm beneath.
+	await page.evaluate(() => {
+		const watch = new MutationObserver(() => {
+			if (!document.getElementById("pk-step-up")) return;
+			watch.disconnect();
+			document.documentElement.dataset.earlyEscape = "sent";
+			document.dispatchEvent(
+				new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+			);
+		});
+		watch.observe(document.body, { childList: true, subtree: true });
+	});
 	await confirm.getByTestId("dialog-confirm").click();
-	await expect(dialog).toBeVisible();
-	await page.keyboard.press("Escape");
+	await expect(page.locator("html")).toHaveAttribute("data-early-escape", "sent");
 	await expect(dialog).toBeHidden();
 	await expect(confirm).toBeVisible();
 	await expect(toast(page, "Could not download the backup key")).toHaveCount(0);

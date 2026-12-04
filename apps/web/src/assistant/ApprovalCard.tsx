@@ -19,6 +19,10 @@ import "./assistant.css";
 export type ApprovalCardData = Extract<ChatOpenCard, { type: "permission" }>;
 type Option = ApprovalCardData["options"][number];
 
+/** Said when a sensitive approval was not sent because the person did not confirm it's them. */
+export const NOT_APPROVED_TEXT =
+	"Not approved. Approve again when you are ready to confirm it's you.";
+
 /** The card's two answers; an option that would last beyond this call is never offered. */
 function approvalOptions(card: ApprovalCardData): {
 	approve: Option | undefined;
@@ -243,7 +247,7 @@ export function ApprovalCard({
 				setChecking(false);
 				setError(
 					failure instanceof StepUpCancelledError
-						? "Not approved. Approve again when you are ready to confirm it's you."
+						? NOT_APPROVED_TEXT
 						: errorText(failure, "Your answer was not sent. Try again."),
 				);
 				return;
@@ -323,7 +327,7 @@ export function ApprovalCard({
 							onChange={(event) => setTyped(event.target.value)}
 						/>
 					) : null}
-					<p className="pk-assistant-card-error" role="alert">
+					<p className="pk-assistant-card-error" role="alert" aria-live="assertive">
 						{error}
 					</p>
 					<div className="pk-assistant-card-actions">

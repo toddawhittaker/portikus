@@ -23,13 +23,16 @@ let calls: { url: string; method: string; body: unknown }[];
 let passkey: boolean;
 let status: { needed: boolean; windowExpiresAt: string | null; passkey: boolean };
 let promoted: number;
+/** While set, the proof request waits for it, so the dialog stays pending. */
+let hold: Promise<void> | null;
 
 beforeEach(() => {
 	calls = [];
 	passkey = false;
 	promoted = 0;
+	hold = null;
 	status = { needed: true, windowExpiresAt: null, passkey: false };
-	stubFetch((url, init) => {
+	stubFetch(async (url, init) => {
 		const method = init?.method ?? "GET";
 		const body = init?.body ? JSON.parse(String(init.body)) : null;
 		calls.push({ url, method, body });
@@ -52,6 +55,7 @@ beforeEach(() => {
 		if (url === "/me/step-up/passkey/start")
 			return json(200, { challenge: "c", rpId: "x" });
 		if (url === "/me/step-up") {
+			if (hold) await hold;
 			if (body.code === "000000")
 				return json(403, { code: "WRONG_CODE", message: "That code is not right." });
 			return json(200, { ...PROVED, purpose: body.purpose ?? null });
@@ -146,6 +150,88 @@ test("Escape cancels", async () => {
 	renderWithQuery(<StepUpDialog need={{ kind: "window" }} onDone={onDone} />);
 	fireEvent.keyDown(codeField(), { key: "Escape" });
 	await waitFor(() => expect(onDone).toHaveBeenCalledWith(false));
+});
+
+test("Escape pressed on the page, with focus outside the dialog, cancels once", async () => {
+	const onDone = vi.fn();
+	renderWithQuery(<StepUpDialog need={{ kind: "window" }} onDone={onDone} />);
+	fireEvent.keyDown(document.body, { key: "Escape" });
+	fireEvent.keyDown(document.body, { key: "Escape" });
+	expect(onDone).toHaveBeenCalledTimes(1);
+	expect(onDone).toHaveBeenCalledWith(false);
+});
+
+describe("while the proof is being checked", () => {
+	function cancelButton() {
+		return screen.getByRole("button", { name: "Cancel" });
+	}
+
+	test("a code leaves Cancel and Escape doing nothing, and says why", async () => {
+		let release = () => {};
+		hold = new Promise((resolve) => {
+			release = resolve;
+		});
+		const onDone = vi.fn();
+		renderWithQuery(<StepUpDialog need={{ kind: "window" }} onDone={onDone} />);
+		fireEvent.change(codeField(), { target: { value: "123456" } });
+		fireEvent.click(screen.getByTestId("dialog-confirm"));
+		await waitFor(() =>
+			expect(cancelButton().getAttribute("aria-disabled")).toBe("true"),
+		);
+		expect(screen.getByTestId("dialog-cancel-disabled-reason").textContent).toBe(
+			"Checking your code…",
+		);
+		expect(cancelButton().getAttribute("aria-describedby")).toBe(
+			screen.getByTestId("dialog-cancel-disabled-reason").id,
+		);
+		fireEvent.click(cancelButton());
+		fireEvent.keyDown(codeField(), { key: "Escape" });
+		expect(onDone).not.toHaveBeenCalled();
+		release();
+		await waitFor(() => expect(onDone).toHaveBeenCalledWith(true));
+		expect(onDone).toHaveBeenCalledTimes(1);
+	});
+
+	test("a passkey does the same, and cannot be started twice", async () => {
+		passkey = true;
+		let release = () => {};
+		hold = new Promise((resolve) => {
+			release = resolve;
+		});
+		const onDone = vi.fn();
+		renderWithQuery(<StepUpDialog need={{ kind: "window" }} onDone={onDone} />);
+		const button = await screen.findByTestId("step-up-passkey");
+		fireEvent.click(button);
+		await waitFor(() =>
+			expect(cancelButton().getAttribute("aria-disabled")).toBe("true"),
+		);
+		expect(screen.getByTestId("dialog-confirm").getAttribute("aria-busy")).toBe("true");
+		fireEvent.click(button);
+		fireEvent.click(screen.getByTestId("dialog-confirm"));
+		fireEvent.click(cancelButton());
+		fireEvent.keyDown(document.body, { key: "Escape" });
+		expect(onDone).not.toHaveBeenCalled();
+		release();
+		await waitFor(() => expect(onDone).toHaveBeenCalledWith(true));
+		expect(onDone).toHaveBeenCalledTimes(1);
+		expect(
+			calls.filter((call) => call.url === "/me/step-up" && call.method === "POST"),
+		).toHaveLength(1);
+	});
+
+	test("a failed passkey frees Cancel again", async () => {
+		passkey = true;
+		const { startAuthentication } = await import("@simplewebauthn/browser");
+		vi.mocked(startAuthentication).mockRejectedValueOnce(new Error("cancelled"));
+		const onDone = vi.fn();
+		renderWithQuery(<StepUpDialog need={{ kind: "window" }} onDone={onDone} />);
+		fireEvent.click(await screen.findByTestId("step-up-passkey"));
+		await waitFor(() =>
+			expect(cancelButton().getAttribute("aria-disabled")).toBeNull(),
+		);
+		fireEvent.keyDown(document.body, { key: "Escape" });
+		expect(onDone).toHaveBeenCalledWith(false);
+	});
 });
 
 test("the provider asks for a refused action's proof, then the action runs once more", async () => {
