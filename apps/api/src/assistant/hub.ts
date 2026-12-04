@@ -58,9 +58,24 @@ export function createAssistantHub(db: Kysely<Database>) {
 	}
 
 	function dropIfIdle(id: string, state: Live, queue: Promise<void>): void {
-		if (state.sockets.size === 0 && state.turn === null && state.queue === queue) {
+		if (
+			live.get(id) === state &&
+			state.sockets.size === 0 &&
+			state.turn === null &&
+			state.queue === queue
+		) {
 			live.delete(id);
 		}
+	}
+
+	/**
+	 * Drop the state once the work queued now has run and nothing newer is
+	 * queued. Dropping it at once would strand a socket whose attach is still
+	 * queued: it would join a state no event reaches.
+	 */
+	function dropWhenSettled(id: string, state: Live): void {
+		const queue = state.queue;
+		void queue.then(() => dropIfIdle(id, state, queue));
 	}
 
 	function enqueue(id: string, work: (state: Live) => Promise<void>): Promise<void> {
@@ -155,7 +170,7 @@ export function createAssistantHub(db: Kysely<Database>) {
 			const state = live.get(id);
 			if (!state) return;
 			state.sockets.delete(socket);
-			dropIfIdle(id, state, state.queue);
+			dropWhenSettled(id, state);
 		},
 
 		/** Start a turn, or null when one is already running. */
@@ -171,7 +186,7 @@ export function createAssistantHub(db: Kysely<Database>) {
 			if (!state) return;
 			state.turn = null;
 			state.streaming = null;
-			dropIfIdle(id, state, state.queue);
+			dropWhenSettled(id, state);
 		},
 
 		isRunning(id: string): boolean {
