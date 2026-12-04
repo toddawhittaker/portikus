@@ -32,8 +32,6 @@ interface Lineage {
 	lastUsedAt: number;
 }
 
-/** A lineage nobody followed for this long is forgotten, like an idle session. */
-const LINEAGE_IDLE_MS = SESSION_IDLE_SECONDS * 1000;
 const SWEEP_EVERY_MS = 60_000;
 
 /** Every replaced token, to the session it now belongs to. */
@@ -44,8 +42,11 @@ const byCurrentId = new Map<string, Lineage>();
 const onReplaced = new Map<string, Set<() => void>>();
 let lastSweep = 0;
 
+/** Past its session's end, or nobody followed it for as long as a session may idle. */
 function ended(lineage: Lineage, now: number): boolean {
-	return lineage.expiresAt <= now || now - lineage.lastUsedAt >= LINEAGE_IDLE_MS;
+	return (
+		lineage.expiresAt <= now || now - lineage.lastUsedAt >= SESSION_IDLE_SECONDS * 1000
+	);
 }
 
 function sweep(now: number): void {
