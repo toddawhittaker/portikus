@@ -231,6 +231,7 @@ def handler(name):
                     f.write(seen(self.headers))
                 self.send_response(200)
                 self.send_header("X-Portikus-Upstream", "127.0.0.1:" + app_port)
+                self.send_header("X-Portikus-Viewer", "owner")
                 self.send_header("Content-Length", "0"); self.end_headers(); return
             body = ("%s %s" % (name, seen(self.headers))).encode()
             self.send_response(200)
