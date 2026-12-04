@@ -79,6 +79,30 @@ export function ImageView({ src, path, size, download, fallback }: ImageViewProp
 	);
 }
 
+/**
+ * The body in pieces, or null once it passes `limit` bytes, at which point
+ * the rest is cancelled unread.
+ */
+async function readWithin(
+	response: Response,
+	limit: number,
+): Promise<Uint8Array<ArrayBuffer>[] | null> {
+	const reader = response.body?.getReader();
+	if (!reader) return [];
+	const chunks: Uint8Array<ArrayBuffer>[] = [];
+	let total = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) return chunks;
+		total += value.byteLength;
+		if (total > limit) {
+			await reader.cancel();
+			return null;
+		}
+		chunks.push(value);
+	}
+}
+
 type PdfState =
 	| { status: "loading" }
 	| { status: "ready"; src: string }
@@ -124,12 +148,17 @@ export function PdfView({ url, path, download, fallback }: PdfViewProps) {
 					controller.abort();
 					return;
 				}
+				// Content-Length counts the bytes on the wire; a compressed answer can
+				// decode to far more, so the decoded bytes are counted as they arrive.
+				const chunks = await readWithin(response, MAX_PDF_VIEW_BYTES);
+				if (controller.signal.aborted) return;
+				if (chunks === null) {
+					show({ status: "large" });
+					return;
+				}
 				// The type is set here, not taken from the bytes, so the frame can
 				// only ever hold the PDF viewer.
-				const blob = new Blob([await response.arrayBuffer()], {
-					type: "application/pdf",
-				});
-				if (controller.signal.aborted) return;
+				const blob = new Blob(chunks, { type: "application/pdf" });
 				show({ status: "ready", src: URL.createObjectURL(blob) });
 			})
 			.catch(() => {

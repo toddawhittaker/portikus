@@ -15,11 +15,10 @@ import { fontSizeFor, PaneZoomContext } from "../editor/zoom.js";
 import { fileErrorToast, tooLargeToast } from "../files/errors.js";
 import { savePastedImage } from "../files/queries.js";
 import {
-	canOpenInNewTab,
 	FILE_LINE_PATTERN,
 	fileRouteFor,
-	previewRouteFor,
 	type TerminalLink,
+	urlLinkDecision,
 } from "../links.js";
 import { projectRoot } from "../projectRoot.js";
 import { useProjects } from "../projects/queries.js";
@@ -140,15 +139,14 @@ export function TerminalPane({
 	}
 
 	function openUrl(uri: string) {
-		const preview = previewRouteFor(uri, workspaceId, projectId);
-		if (preview) {
-			go(navigate, preview);
-			return;
-		}
-		// Any other URL leaves the app in a new tab, unless it points at
-		// the student's own machine or uses a scheme we do not open.
-		if (canOpenInNewTab(uri)) {
-			window.open(uri, "_blank", "noopener,noreferrer");
+		const decision = urlLinkDecision(
+			uri,
+			{ surface: "workspace-terminal", workspaceId, projectId },
+			window.location.origin,
+		);
+		if (decision?.kind === "route") go(navigate, decision.link);
+		else if (decision?.kind === "new-tab") {
+			window.open(decision.url, "_blank", "noopener,noreferrer");
 		}
 	}
 

@@ -6,6 +6,7 @@ import { LOSS_TEXT, lossSummary } from "./lossText.js";
 import { createSessionHost, RootShellSession } from "./RootShellSession.js";
 import type { RootShellSocketEvents } from "./rootShellSocket.js";
 
+const xtermOptions: UseXtermOptions[] = [];
 const sockets: { events: RootShellSocketEvents; stop: ReturnType<typeof vi.fn> }[] = [];
 
 vi.mock("./rootShellSocket.js", () => ({
@@ -18,7 +19,9 @@ vi.mock("./rootShellSocket.js", () => ({
 
 // xterm.js needs a real canvas; a stand-in terminal runs `attach` as the hook does.
 vi.mock("../../terminal/useXterm.js", () => ({
-	useXterm: ({ attach }: UseXtermOptions) => {
+	useXterm: (options: UseXtermOptions) => {
+		const { attach } = options;
+		xtermOptions.push(options);
 		useEffect(() => {
 			const term = { cols: 80, rows: 24, onData: () => ({ dispose() {} }) };
 			const session = attach(term as never, {
@@ -33,6 +36,8 @@ vi.mock("../../terminal/useXterm.js", () => ({
 afterEach(() => {
 	cleanup();
 	sockets.length = 0;
+	xtermOptions.length = 0;
+	vi.unstubAllGlobals();
 	document.body.replaceChildren();
 });
 
@@ -138,4 +143,19 @@ test("a shell that exits hands its pane back, and unmounting hangs up", () => {
 	expect(onExited).toHaveBeenCalledWith("s1");
 	view.unmount();
 	expect(sockets[0]?.stop).toHaveBeenCalled();
+});
+
+test.each([
+	["a public address opens in a new tab", "https://example.invalid/docs", true],
+	["loopback does nothing", "http://localhost:3000/", false],
+	["a private address does nothing", "http://192.168.1.5/", false],
+	["the console's own address does nothing", `${window.location.origin}/admin`, false],
+	["another scheme does nothing", "ftp://example.invalid/", false],
+])("a link in the shell: %s", (_name, url, opens) => {
+	const open = vi.fn();
+	vi.stubGlobal("open", open);
+	renderSession();
+	xtermOptions.at(-1)?.openUrl(url);
+	if (opens) expect(open).toHaveBeenCalledWith(url, "_blank", "noopener,noreferrer");
+	else expect(open).not.toHaveBeenCalled();
 });

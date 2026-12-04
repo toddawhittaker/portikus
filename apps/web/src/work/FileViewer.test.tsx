@@ -169,3 +169,69 @@ test("a reloaded PDF over the limit keeps its panel and the focus in it", async 
 	expect(screen.getByText("This PDF is too large to show here")).toBe(button);
 	expect(document.activeElement).toBe(button);
 });
+
+const MIB = 1024 * 1024;
+
+/**
+ * A response that states a small size but streams `total` bytes in 1 MiB
+ * pieces, as a compressed answer does: the header counts the compressed
+ * bytes and the stream carries the decoded ones. Reports what was pulled and
+ * whether the reader cancelled it.
+ */
+function streamedPdf(total: number) {
+	const seen = { pulled: 0, cancelled: false };
+	const piece = new Uint8Array(MIB);
+	const body = new ReadableStream<Uint8Array>({
+		pull(controller) {
+			const left = total - seen.pulled;
+			if (left <= 0) {
+				controller.close();
+				return;
+			}
+			const size = Math.min(MIB, left);
+			controller.enqueue(size === MIB ? piece : piece.subarray(0, size));
+			seen.pulled += size;
+		},
+		cancel() {
+			seen.cancelled = true;
+		},
+	});
+	const response = new Response(body, {
+		status: 200,
+		headers: { "content-length": "1024" },
+	});
+	return { response, seen };
+}
+
+test.each([
+	["one byte under the limit", MAX_PDF_VIEW_BYTES - 1],
+	["exactly the limit", MAX_PDF_VIEW_BYTES],
+])("a streamed PDF %s is shown", async (_name, total) => {
+	vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:pdf");
+	vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+	const { response, seen } = streamedPdf(total);
+	stubFetch(response);
+	render(<PdfView url="/b.pdf" path="b.pdf" download={null} fallback={fallback} />);
+	expect((await screen.findByTitle("b.pdf, PDF")).getAttribute("src")).toBe("blob:pdf");
+	expect(seen.pulled).toBe(total);
+	expect(seen.cancelled).toBe(false);
+});
+
+test("a streamed PDF one byte over the limit shows the fallback and no frame", async () => {
+	const create = vi.spyOn(URL, "createObjectURL");
+	const { response } = streamedPdf(MAX_PDF_VIEW_BYTES + 1);
+	stubFetch(response);
+	render(<PdfView url="/b.pdf" path="b.pdf" download={null} fallback={fallback} />);
+	expect(await screen.findByText("This PDF is too large to show here")).not.toBeNull();
+	expect(create).not.toHaveBeenCalled();
+	expect(screen.queryByTitle("b.pdf, PDF")).toBeNull();
+});
+
+test("a far larger stream is cut off at the limit, not read to its end", async () => {
+	const { response, seen } = streamedPdf(MAX_PDF_VIEW_BYTES * 3);
+	stubFetch(response);
+	render(<PdfView url="/b.pdf" path="b.pdf" download={null} fallback={fallback} />);
+	await screen.findByText("This PDF is too large to show here");
+	expect(seen.pulled).toBeLessThanOrEqual(MAX_PDF_VIEW_BYTES + 2 * MIB);
+	expect(seen.cancelled).toBe(true);
+});
