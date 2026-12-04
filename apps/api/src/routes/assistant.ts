@@ -32,6 +32,9 @@ import { createSocketSlots } from "../workspaces/socket-slots.js";
 /** Open assistant sockets per person, across every tab and conversation. */
 const MAX_SOCKETS_PER_USER = 10;
 
+/** How often an open socket re-checks its caller, so a revocation lands within 2 seconds (SPEC.md section 24.7). */
+const CALLER_CHECK_MS = 1000;
+
 /**
  * Administrators and instructors in a signed-in browser only (SPEC.md
  * sections 20.4 and 24.1). The routes are on the catalog's not-exposed list,
@@ -282,7 +285,30 @@ export function registerAssistantRoutes(app: FastifyInstance, deps: ServerDeps):
 			const forget = whenReplaced(token, () =>
 				socket.close(CloseCode.SESSION_REPLACED, "session ID changed"),
 			);
+			// A socket that sends nothing still stops with the caller's access.
+			let checking = false;
+			const recheck = setInterval(() => {
+				if (checking) return;
+				checking = true;
+				void callerNow()
+					.then((caller) => {
+						if (!caller) socket.close(CloseCode.SESSION_ENDED, "session ended");
+					})
+					.catch((error: unknown) => {
+						request.log.error(
+							{
+								conversationId: id,
+								error: error instanceof Error ? error.name : "unknown",
+							},
+							"assistant socket re-check failed",
+						);
+					})
+					.finally(() => {
+						checking = false;
+					});
+			}, CALLER_CHECK_MS);
 			socket.on("close", () => {
+				clearInterval(recheck);
 				forget();
 				hub.detach(id, socket);
 				sockets.release(user.id);
