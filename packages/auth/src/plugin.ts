@@ -279,6 +279,12 @@ export interface AuthPluginOptions {
 		token: string,
 	) => Promise<boolean>;
 	/**
+	 * True for a cookie the server replaced lately with a newer session ID.
+	 * It matches no session, but the browser already holds the new cookie,
+	 * so it is not counted as unknown and not deleted.
+	 */
+	replacedToken?: (token: string) => boolean;
+	/**
 	 * Called when a session cookie matches no session. Answering and
 	 * returning false ends the request.
 	 */
@@ -347,6 +353,7 @@ export const authPlugin = fp<AuthPluginOptions>(
 				}
 				return true;
 			}
+			if (opts.replacedToken?.(token)) return true;
 			if (opts.unknownSession && !(await opts.unknownSession(request, reply, token))) {
 				return false;
 			}

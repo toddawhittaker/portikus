@@ -588,11 +588,13 @@ describe("users and sessions", () => {
 			"steady traffic keeps a session alive until twelve hours after sign-in",
 			async () => {
 				const token = await newSession();
-				// Presence and socket re-checks look the session up at least every minute.
-				for (let at = minutes(1); at < minutes(12 * 60); at += minutes(1)) {
+				// One request inside every 30-minute idle window is enough.
+				for (let at = minutes(29); at < minutes(12 * 60); at += minutes(29)) {
 					vi.setSystemTime(start + at);
 					expect(await loadSession(t.db, token)).not.toBeNull();
 				}
+				vi.setSystemTime(start + minutes(12 * 60 - 1));
+				expect(await loadSession(t.db, token)).not.toBeNull();
 				vi.setSystemTime(start + minutes(12 * 60));
 				expect(await loadSession(t.db, token)).toBeNull();
 			},
@@ -647,5 +649,35 @@ describe("users and sessions", () => {
 		dbTest("an unknown token is not replaced", async () => {
 			expect(await replaceSessionToken(t.db, "nope")).toBeNull();
 		});
+
+		dbTest(
+			"a proof is recorded with the new ID, and not at all when another request took the ID first",
+			async () => {
+				const user = await upsertUser(t.db, identity, "student");
+				const old = await createSession(t.db, user.id, 3600, {
+					method: "oidc",
+					courseUserId: null,
+				});
+				const proofAt = async () =>
+					(
+						await t.db
+							.selectFrom("sessions")
+							.select("second_factor_at")
+							.executeTakeFirstOrThrow()
+					).second_factor_at;
+				const [first, second] = await Promise.all([
+					replaceSessionToken(t.db, old.token, { secondFactorPassed: true }),
+					replaceSessionToken(t.db, old.token, { secondFactorPassed: true }),
+				]);
+				expect([first, second].filter((one) => one === null)).toHaveLength(1);
+				expect(await proofAt()).not.toBeNull();
+
+				await t.db.updateTable("sessions").set({ second_factor_at: null }).execute();
+				expect(
+					await replaceSessionToken(t.db, old.token, { secondFactorPassed: true }),
+				).toBeNull();
+				expect(await proofAt()).toBeNull();
+			},
+		);
 	});
 });

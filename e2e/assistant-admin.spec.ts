@@ -469,6 +469,10 @@ test("a card for a listed sensitive action asks for the second factor once the w
 		await gotoAdmin(page);
 		const app = await addAuthenticatorApp(page);
 		await lapseStepUp(userId);
+		let sockets = 0;
+		page.on("websocket", (socket) => {
+			if (socket.url().includes("/assistant/conversations/")) sockets += 1;
+		});
 		const { panel, card } = await askForCard(page, `e2e-step-up-${tag}`);
 		const box = typeBox(card);
 		if ((await box.count()) > 0) await box.fill("users.grant_instructor");
@@ -489,8 +493,12 @@ test("a card for a listed sensitive action asks for the second factor once the w
 		expect(still?.role).toBe("student");
 
 		await approve.click();
+		const before = sockets;
 		await proveStepUp(page, app);
+		// The proof closes the socket opened under the old session ID; the
+		// answer goes again on a new one, where the same card resolves.
 		await expect(card.getByTestId("approval-outcome")).toHaveText("Approved");
+		expect(sockets).toBeGreaterThan(before);
 		await expect(panel.getByText(`Granted ${tag}.`)).toBeVisible(SOON);
 		const [after] = await query<{ role: string }>(
 			"select role from users where id = $1",

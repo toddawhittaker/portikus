@@ -9,7 +9,6 @@ import {
 	hashSessionToken,
 	isRecoveryCodeShape,
 	listPasskeys,
-	markSecondFactorPassed,
 	matchTotp,
 	openPendingTotp,
 	otpauthUri,
@@ -282,14 +281,18 @@ export function registerMeSecondFactorRoutes(
 		return allowance.kind === "bypass" ? { bypass: true } : {};
 	}
 
-	/** Record the pass and give the session a new ID (SPEC.md section 5.3). */
+	/**
+	 * Record the pass and give the session a new ID in one statement (SPEC.md
+	 * section 5.3). False when the session ended or took a new ID from
+	 * another request meanwhile; nothing was recorded then.
+	 */
 	async function passed(
 		request: FastifyRequest,
 		reply: FastifyReply,
 		userId: string,
 		allowance: SecondFactorAllowance,
 		extra: Record<string, unknown>,
-	): Promise<void> {
+	): Promise<boolean> {
 		// A bypass holds no receipt, so nothing on that path gives a count back.
 		if (allowance.kind === "counted") await throttle.giveBack(allowance.receipt);
 		const metadata = {
@@ -297,17 +300,23 @@ export function registerMeSecondFactorRoutes(
 			...extra,
 			...bypassMark(allowance),
 		};
-		await db.transaction().execute(async (trx) => {
-			await markSecondFactorPassed(trx, sessionId(request));
-			await recordAudit(trx, {
-				actor: `user:${userId}`,
-				target: userId,
-				action: "auth.second_factor_verified",
-				result: "ok",
-				metadata,
-			});
+		if (
+			!(await rotateSession(db, auth, request, reply, { secondFactorPassed: true }))
+		) {
+			return false;
+		}
+		await recordAudit(db, {
+			actor: `user:${userId}`,
+			target: userId,
+			action: "auth.second_factor_verified",
+			result: "ok",
+			metadata,
 		});
-		await rotateSession(db, auth, request, reply);
+		return true;
+	}
+
+	function sessionGone(reply: FastifyReply) {
+		return sendError(reply, 401, "UNAUTHORIZED", "authentication required");
 	}
 
 	function setUpFirst(reply: FastifyReply) {
@@ -342,7 +351,11 @@ export function registerMeSecondFactorRoutes(
 				"That code is not right. Try the newest code from your app, or a recovery code.",
 			);
 		}
-		await passed(request, reply, user.id, allowance, { method: result.method });
+		if (
+			!(await passed(request, reply, user.id, allowance, { method: result.method }))
+		) {
+			return sessionGone(reply);
+		}
 		return reply.status(204).send();
 	});
 
@@ -480,11 +493,12 @@ export function registerMeSecondFactorRoutes(
 				"That passkey did not work. Try again, or use your authenticator app or a recovery code.",
 			);
 		}
-		await passed(request, reply, user.id, allowance, {
+		const ok = await passed(request, reply, user.id, allowance, {
 			method: "webauthn",
 			kind: "webauthn",
 			factorId: result.factorId,
 		});
+		if (!ok) return sessionGone(reply);
 		return reply.status(204).send();
 	});
 

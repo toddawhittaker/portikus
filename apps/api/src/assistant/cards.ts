@@ -11,7 +11,6 @@ import { type Operation, operationByName } from "../catalog/index.js";
 import type { OperationInputValues } from "../catalog/run.js";
 import { toolName } from "../mcp/server.js";
 import { ROUTE_POLICY, stepUpNeedOf } from "../route-policy.js";
-import { currentToken } from "../sessions/rotate.js";
 import { type StepUpState, stepUpState } from "../sessions/step-up.js";
 import { BATCH_TOOL } from "./batch.js";
 import type { StoredEvent } from "./store.js";
@@ -158,12 +157,12 @@ export async function cardNeedsStepUp(
 	return false;
 }
 
-/** The step-up state of the session an assistant socket was opened with, following any new ID. */
+/** The step-up state of the session an assistant socket was opened with; a replaced token has none. */
 export function socketStepUp(
 	db: Kysely<Database>,
 	sessionToken: string,
 ): Promise<StepUpState> {
-	return stepUpState(db, hashSessionToken(currentToken(sessionToken)));
+	return stepUpState(db, hashSessionToken(sessionToken));
 }
 
 /** What the socket hears when an approval waits for a step-up proof; the card stays open. */

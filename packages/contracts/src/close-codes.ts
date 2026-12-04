@@ -27,6 +27,8 @@ export const CloseCode = {
 	LANGUAGE_SERVER_UNAVAILABLE: 4415,
 	/** An administrator turned code help off; the browser does not retry. */
 	LANGUAGE_SERVER_DISABLED: 4416,
+	/** The session got a new ID; the browser reconnects with its new cookie (SPEC.md §5.3). */
+	SESSION_REPLACED: 4417,
 	/** The user already has as many sockets of this kind open as allowed (SPEC.md §24.13). */
 	TOO_MANY_SOCKETS: 4429,
 } as const;

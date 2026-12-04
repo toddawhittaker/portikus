@@ -1,10 +1,11 @@
 import { AssistantUnavailableReason } from "@portikus/contracts";
 import { afterEach, describe, expect, test } from "vitest";
 import { ApiError } from "../api/request.js";
-import { setStepUpPrompt } from "../api/stepUpPrompt.js";
+import { onStepUpProof, promptStepUp, setStepUpPrompt } from "../api/stepUpPrompt.js";
 import {
 	assistantSession,
 	isNotEnabled,
+	isSnapshot,
 	isStepUpRefusal,
 	notEnabledText,
 } from "./useAssistant.js";
@@ -44,6 +45,15 @@ test("only an error frame with STEP_UP_REQUIRED is a step-up refusal", () => {
 	expect(isStepUpRefusal(new ArrayBuffer(2))).toBe(false);
 });
 
+test("only a snapshot frame is a snapshot", () => {
+	expect(isSnapshot(JSON.stringify({ type: "snapshot", seq: 0, cards: [] }))).toBe(
+		true,
+	);
+	expect(isSnapshot(JSON.stringify({ type: "text", text: "snapshot" }))).toBe(false);
+	expect(isSnapshot('"snapshot" {')).toBe(false);
+	expect(isSnapshot(new ArrayBuffer(2))).toBe(false);
+});
+
 describe("a refused approval (SPEC.md section 5.3)", () => {
 	afterEach(() => setStepUpPrompt(null));
 
@@ -63,6 +73,43 @@ describe("a refused approval (SPEC.md section 5.3)", () => {
 		});
 	});
 
+	test("after a proof closed the socket, waits for the new socket's snapshot", async () => {
+		const sent: unknown[] = [];
+		let reconnects = 0;
+		const session = assistantSession(
+			(message) => sent.push(message) > 0,
+			() => {
+				reconnects += 1;
+			},
+		);
+		const stop = onStepUpProof(() => session.proofMade());
+		try {
+			setStepUpPrompt(async () => true);
+			session.answer("call-1", "approve", "users_delete");
+			await expect(session.answerAfterStepUp()).resolves.toBe(true);
+			expect(reconnects).toBe(1);
+			expect(sent).toHaveLength(1);
+			session.snapshotArrived();
+			session.snapshotArrived();
+			expect(sent).toHaveLength(2);
+			expect(sent[1]).toEqual(sent[0]);
+		} finally {
+			stop();
+		}
+	});
+
+	test("an answer given just after a proof made from the card waits for the snapshot", async () => {
+		const sent: unknown[] = [];
+		const transport = assistantSession((message) => sent.push(message) > 0);
+		transport.proofMade();
+		expect(transport.answer("call-1", "approve")).toBe(true);
+		expect(sent).toHaveLength(0);
+		transport.snapshotArrived();
+		expect(sent).toEqual([
+			{ type: "permission.answer", id: "call-1", optionId: "approve" },
+		]);
+	});
+
 	test("is not sent again when the proof is cancelled", async () => {
 		const sent: unknown[] = [];
 		const session = assistantSession((message) => sent.push(message) > 0);
@@ -78,5 +125,23 @@ describe("a refused approval (SPEC.md section 5.3)", () => {
 		session.answer("call-1", "approve");
 		await expect(session.answerAfterStepUp()).resolves.toBe(false);
 		expect(sent).toHaveLength(1);
+	});
+});
+
+describe("the step-up prompt", () => {
+	afterEach(() => setStepUpPrompt(null));
+
+	test("tells listeners about a proof before the asker goes on, and not about a cancel", async () => {
+		const order: string[] = [];
+		const stop = onStepUpProof(() => order.push("listener"));
+		setStepUpPrompt(async () => true);
+		await promptStepUp({ kind: "window" });
+		order.push("asker");
+		setStepUpPrompt(async () => false);
+		await promptStepUp({ kind: "window" });
+		stop();
+		setStepUpPrompt(async () => true);
+		await promptStepUp({ kind: "window" });
+		expect(order).toEqual(["listener", "asker"]);
 	});
 });

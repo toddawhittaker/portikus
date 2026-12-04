@@ -1,4 +1,4 @@
-import { markSecondFactorPassed, requireUser } from "@portikus/auth";
+import { requireUser } from "@portikus/auth";
 import {
 	type PasskeyOptions,
 	StepUpRequest,
@@ -81,8 +81,12 @@ export function registerMeStepUpRoutes(
 		const checked = await stepUp.pass(request, reply, user.id, input);
 		if (checked === "refused") return reply;
 		if (checked === "not_needed") return notNeeded(reply);
-		await markSecondFactorPassed(db, sessionIdOf(request));
-		await rotateSession(db, auth, request, reply);
+		// Signed out, or another proof took the ID, while this one was checked.
+		if (
+			!(await rotateSession(db, auth, request, reply, { secondFactorPassed: true }))
+		) {
+			return sendError(reply, 401, "UNAUTHORIZED", "authentication required");
+		}
 		const sessionId = sessionIdOf(request);
 		if (input.purpose !== undefined) grantEveryTimeProof(sessionId, input.purpose);
 		const { windowExpiresAt } = await stepUpState(db, sessionId);

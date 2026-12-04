@@ -9,12 +9,29 @@ import type { StepUpNeed } from "@portikus/contracts";
 type Prompt = (need: StepUpNeed) => Promise<boolean>;
 
 let prompt: Prompt | null = null;
+const proofListeners = new Set<() => void>();
 
 export function setStepUpPrompt(next: Prompt | null): void {
 	prompt = next;
 }
 
+/**
+ * Run `listener` after each proof made through the prompt, before the asker
+ * goes on. A proof gives the session a new ID, which closes sockets opened
+ * under the old one. Returns a function that stops it.
+ */
+export function onStepUpProof(listener: () => void): () => void {
+	proofListeners.add(listener);
+	return () => {
+		proofListeners.delete(listener);
+	};
+}
+
 /** Ask for a proof; null when nothing is registered to ask, as in a unit test. */
 export function promptStepUp(need: StepUpNeed): Promise<boolean> | null {
-	return prompt ? prompt(need) : null;
+	if (!prompt) return null;
+	return prompt(need).then((proved) => {
+		if (proved) for (const listener of proofListeners) listener();
+		return proved;
+	});
 }

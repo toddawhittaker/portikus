@@ -10,7 +10,13 @@ import { dbDescribe } from "@portikus/db/testing";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { expect, test, vi } from "vitest";
 import { PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
-import { currentToken, rotateSession, stableSessionKey } from "./rotate.js";
+import {
+	currentToken,
+	isReplacedToken,
+	rotateSession,
+	stableSessionKey,
+	whenReplaced,
+} from "./rotate.js";
 
 /**
  * A new session ID in place (SPEC.md section 5.3): the old token stops
@@ -99,6 +105,63 @@ dbDescribe("a new session ID", () => {
 		expect(stableSessionKey("never-rotated")).toBe("never-rotated");
 	});
 
+	test("what waits on a token runs once when it is replaced, and at once if it already was", async () => {
+		const jar = await signedIn();
+		const first = tokenOf(jar);
+		const ran: string[] = [];
+		whenReplaced(first, () => ran.push("waiting"));
+		const cancel = whenReplaced(first, () => ran.push("cancelled"));
+		cancel();
+		expect(isReplacedToken(first)).toBe(false);
+		const second = await rotate(jar);
+		expect(ran).toEqual(["waiting"]);
+		expect(isReplacedToken(first)).toBe(true);
+		expect(isReplacedToken(second)).toBe(false);
+		whenReplaced(first, () => ran.push("late"));
+		expect(ran).toEqual(["waiting", "late"]);
+		await rotate(jar);
+		expect(ran).toEqual(["waiting", "late"]);
+	});
+
+	test("a replaced token is forgotten 30 minutes after it was last followed", async () => {
+		const jar = await signedIn();
+		const first = tokenOf(jar);
+		const start = Date.now();
+		vi.useFakeTimers({ now: start, toFake: ["Date"] });
+		try {
+			const second = await rotate(jar);
+			vi.setSystemTime(start + 29 * 60_000);
+			expect(currentToken(first)).toBe(second);
+			vi.setSystemTime(start + 58 * 60_000);
+			expect(currentToken(first)).toBe(second);
+			expect(stableSessionKey(hashSessionToken(second))).toBe(hashSessionToken(first));
+			vi.setSystemTime(start + 89 * 60_000);
+			expect(isReplacedToken(first)).toBe(false);
+			expect(currentToken(first)).toBe(first);
+			expect(stableSessionKey(hashSessionToken(second))).toBe(hashSessionToken(second));
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test("a replaced token is forgotten when its session reaches its absolute end", async () => {
+		const jar = await signedIn();
+		const first = tokenOf(jar);
+		const start = Date.now();
+		vi.useFakeTimers({ now: start, toFake: ["Date"] });
+		try {
+			await rotate(jar);
+			const ends = await world.db
+				.selectFrom("sessions")
+				.select("expires_at")
+				.executeTakeFirstOrThrow();
+			vi.setSystemTime(new Date(ends.expires_at).getTime() + 1);
+			expect(isReplacedToken(first)).toBe(false);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	test("a session that is gone is not replaced", async () => {
 		const jar = await signedIn();
 		await world.db.deleteFrom("sessions").execute();
@@ -151,9 +214,26 @@ dbDescribe("an open socket across a new session ID", () => {
 		const { socket, workspaceId } = await openOne(jar);
 		await rotate(jar);
 
-		// The heartbeat and the watcher's once-a-second check both look the session up.
+		// The socket's next session check follows the new ID and counts as
+		// activity, so an older last-seen time moving on shows the check ran.
+		const backdated = new Date(Date.now() - 5 * 60_000);
+		await world.db
+			.updateTable("sessions")
+			.set({ last_seen_at: backdated.toISOString() })
+			.execute();
 		socket.ws.send(JSON.stringify({ type: "heartbeat" }));
-		await new Promise((resolve) => setTimeout(resolve, 1500));
+		await vi.waitFor(
+			async () => {
+				const row = await world.db
+					.selectFrom("sessions")
+					.select("last_seen_at")
+					.executeTakeFirstOrThrow();
+				expect(new Date(row.last_seen_at).getTime()).toBeGreaterThan(
+					backdated.getTime(),
+				);
+			},
+			{ timeout: 3000 },
+		);
 		expect(socket.ws.readyState).toBe(WebSocket.OPEN);
 
 		await expect(
