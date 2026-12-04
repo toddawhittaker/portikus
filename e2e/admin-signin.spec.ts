@@ -1,9 +1,9 @@
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { expect, test } from "@playwright/test";
+import { type Browser, expect, type Page, test } from "@playwright/test";
 import { MOCK_USERS } from "../packages/auth/dist/testing/mock-oidc.js";
 import type { SiteView } from "../packages/contracts/dist/site.js";
-import { expectNoViolations, MOCK_ISSUER, openAdmin, query } from "./helpers";
+import { expectNoViolations, loginAs, MOCK_ISSUER, openAdmin, query } from "./helpers";
 import {
 	playSiteJob,
 	putInstallAnswers,
@@ -229,4 +229,132 @@ test("Google group checks send the key once, and the page only says it is set", 
 	);
 	await expect(page.getByTestId("sso-current")).toContainText("Service account keySet");
 	expect(await page.content()).not.toContain(privateLine);
+});
+
+// An upstream issuer change (SPEC.md 5.1, 24.13): Dex keeps the connector's
+// ID, so an account carries over to the new issuer only when the
+// administrator ticks "These are the same people" at Keep.
+const EARLIER_ISSUER = "oidc:https://old-login.example.edu";
+const OIDC_VIEW: SiteView = {
+	...DEX_VIEW,
+	provider: "oidc",
+	oidcIssuer: "https://login.example.edu",
+	clientId: "portikus-dex",
+	clientSecretSet: true,
+	groupsClaim: "groups",
+};
+
+/**
+ * Olga's account from an earlier issuer, with an instructor grant. Kept
+ * once made: signing in gave her a workspace the row cannot outlive.
+ */
+async function olgaFromEarlierIssuer(): Promise<void> {
+	await query(
+		`INSERT INTO users (oidc_issuer, oidc_subject, email, display_name, role, granted_role, upstream_issuer)
+		 VALUES ('urn:portikus:dex', $1, 'olga@example.edu', 'Olga Upstream', 'instructor', 'instructor', $2)
+		 ON CONFLICT (oidc_issuer, oidc_subject) DO UPDATE SET upstream_issuer = $2`,
+		[MOCK_USERS.olga?.sub, EARLIER_ISSUER],
+	);
+}
+
+async function olgaIssuer(): Promise<unknown> {
+	const rows = await query<{ upstream_issuer: string | null }>(
+		"SELECT upstream_issuer FROM users WHERE oidc_subject = $1",
+		[MOCK_USERS.olga?.sub],
+	);
+	return rows[0]?.upstream_issuer;
+}
+
+/** Apply a new issuer as a trial, let the real job open it, and pass a test sign-in. */
+async function passedIssuerTrial(page: Page) {
+	await putInstallAnswers(ANSWERS);
+	await putView(DEX_VIEW);
+	await openAdmin(page);
+	await page.goto("/admin/signin");
+	const sso = page.getByTestId("admin-signin-sso");
+	await sso.getByTestId("sso-provider-oidc").check();
+	await sso.getByLabel("Issuer URL").fill("https://login.example.edu");
+	await sso.getByLabel("Client ID").fill("portikus-dex");
+	await sso.getByLabel("Client secret").fill(SECRET);
+	await sso.getByTestId("sso-apply").click();
+	await page
+		.getByTestId("sso-apply-confirm")
+		.getByRole("button", { name: "Apply as a trial" })
+		.click();
+	const played = await playSiteJob();
+	await putView(OIDC_VIEW);
+	await page.reload();
+	const trial = page.getByTestId("sso-trial");
+	await expect(trial).toBeVisible({ timeout: 15_000 });
+	await trial.getByTestId("sso-test").click();
+	await page.waitForURL(`${MOCK_ISSUER}/authorize**`);
+	await page.click("[data-testid=mock-user-olga]");
+	await page.waitForURL("**/admin/signin");
+	await expect(page.getByTestId("sso-test-result")).toContainText("passed");
+	return played;
+}
+
+/** Olga signs in from a fresh browser; returns the page she lands on. */
+async function olgaSignsIn(browser: Browser) {
+	const context = await browser.newContext();
+	const page = await context.newPage();
+	await loginAs(page, "olga");
+	return { context, page };
+}
+
+test("Keep with the same-people box carries accounts over to the new issuer", async ({
+	page,
+	browser,
+}) => {
+	await olgaFromEarlierIssuer();
+	const played = await passedIssuerTrial(page);
+	const box = page.getByRole("checkbox", { name: "These are the same people" });
+	await expect(box).not.toBeChecked();
+	await expect(page.getByTestId("sso-same-people")).toContainText(
+		"new people need an invitation",
+	);
+	await box.check();
+	await expect(page.getByTestId("sso-same-people")).toContainText(
+		"Keep moves every account",
+	);
+	await expectNoViolations(page);
+	await page.getByTestId("sso-keep").click();
+	const kept = await playSiteJob();
+	expect(kept.request).toMatchObject({ kind: "keep", trialId: played.id });
+	expect(kept.request).not.toHaveProperty("samePeople");
+	await expect(page.getByTestId("sso-job")).toContainText("kept", { timeout: 15_000 });
+	expect(await olgaIssuer()).toBe("oidc:https://login.example.edu");
+
+	const olga = await olgaSignsIn(browser);
+	await expect(olga.page.getByTestId("signin")).toHaveCount(0);
+	const rows = await query<{ role: string }>(
+		"SELECT role FROM users WHERE oidc_subject = $1",
+		[MOCK_USERS.olga?.sub],
+	);
+	expect(rows).toEqual([{ role: "instructor" }]);
+	await olga.context.close();
+});
+
+test("Keep without the box leaves accounts with the earlier issuer, and refuses its subjects", async ({
+	page,
+	browser,
+}) => {
+	await olgaFromEarlierIssuer();
+	await passedIssuerTrial(page);
+	await page.getByTestId("sso-keep").click();
+	await playSiteJob();
+	await expect(page.getByTestId("sso-job")).toContainText("kept", { timeout: 15_000 });
+	expect(await olgaIssuer()).toBe(EARLIER_ISSUER);
+
+	const before = new Date().toISOString();
+	const olga = await olgaSignsIn(browser);
+	await expect(olga.page.locator("body")).toContainText(
+		"your account belongs to the earlier one",
+	);
+	const sessions = await query(
+		"SELECT s.id FROM sessions s JOIN users u ON u.id = s.user_id WHERE u.oidc_subject = $1 AND s.created_at >= $2",
+		[MOCK_USERS.olga?.sub, before],
+	);
+	expect(sessions).toEqual([]);
+	await olga.context.close();
 });
