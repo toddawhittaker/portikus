@@ -118,13 +118,20 @@ export function registerAdminInvitationRoutes(
 		if (!params) return;
 		const row = await db
 			.selectFrom("account_invitations")
-			.select(["id", "email"])
+			.select(["id", "email", "role"])
 			.where("id", "=", params.id)
 			.where("claimed_at", "is", null)
 			.where("revoked_at", "is", null)
 			.executeTakeFirst();
 		if (!row) {
 			return sendError(reply, 404, "NOT_FOUND", "No waiting invitation with this ID.");
+		}
+		// Sending a staff invitation is inviting staff (SPEC.md section 5.3).
+		if (
+			isStaff(row.role) &&
+			!(await requireStepUp(db, request, reply, { kind: "window" }))
+		) {
+			return reply;
 		}
 		if (!(await accountEmailEnabled(db)))
 			return sendAdminSendFailure(reply, "disabled");

@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { Database } from "@portikus/db";
-import type { Kysely } from "kysely";
+import { type Kysely, sql } from "kysely";
 
 /**
  * Single-use links for emailed password reset and invitations (SPEC.md
@@ -15,6 +15,18 @@ export const TOKEN_LIFETIME_MS: Record<AccountEmailPurpose, number> = {
 	reset: 30 * 60_000,
 	invite: 7 * 24 * 60 * 60_000,
 };
+
+/**
+ * How long a link made for a send still under way stays valid, without a
+ * column to say it was sent: until the send is recorded its expiry is this
+ * far from creation, then markAccountEmailTokenSent moves it to the full
+ * lifetime. A link that expires this early was never sent, so it can neither
+ * be reused for a later request nor outlive a send that never finished.
+ */
+export const SEND_WINDOW_MS = 5 * 60_000;
+
+/** The earliest expiry a sent link can have: creation plus the send window. */
+const sendWindowEnd = sql<Date>`created_at + make_interval(secs => ${sql.lit(SEND_WINDOW_MS / 1000)})`;
 
 /** 32 bytes in base64url without padding is always 43 characters. */
 const TOKEN_SHAPE = /^[A-Za-z0-9_-]{43}$/;
@@ -36,6 +48,11 @@ export interface IssuedAccountEmailToken {
  * reached the mailbox, then calls supersedeAccountEmailTokens; when the send
  * fails the caller calls revokeAccountEmailToken, so a link nobody received
  * is not left valid.
+ *
+ * With `unsent`, the link is stored as not yet sent: it expires in
+ * SEND_WINDOW_MS and unendedAccountEmailToken reports it as not sent, until the
+ * caller records the send with markAccountEmailTokenSent. Without it the
+ * link counts as sent from the start. `expiresAt` is always the full lifetime.
  */
 export async function issueAccountEmailToken(
 	db: Kysely<Database>,
@@ -44,6 +61,8 @@ export async function issueAccountEmailToken(
 		purpose: AccountEmailPurpose;
 		/** The administrator who sent it; null when the account holder asked. */
 		createdBy: string | null;
+		/** Not yet sent; see above. */
+		unsent?: boolean;
 		now?: Date;
 	},
 ): Promise<IssuedAccountEmailToken> {
@@ -58,11 +77,25 @@ export async function issueAccountEmailToken(
 			token_hash: hashAccountEmailToken(token),
 			created_by: input.createdBy,
 			created_at: now,
-			expires_at: expiresAt,
+			expires_at: input.unsent ? new Date(now.getTime() + SEND_WINDOW_MS) : expiresAt,
 		})
 		.returning("id")
 		.executeTakeFirstOrThrow();
 	return { id: row.id, token, expiresAt };
+}
+
+/** Record that an unsent link's mail went out, giving it its full lifetime. */
+export async function markAccountEmailTokenSent(
+	db: Kysely<Database>,
+	issued: IssuedAccountEmailToken,
+): Promise<void> {
+	await db
+		.updateTable("account_email_tokens")
+		.set({ expires_at: issued.expiresAt })
+		.where("id", "=", issued.id)
+		.where("used_at", "is", null)
+		.where("revoked_at", "is", null)
+		.execute();
 }
 
 /** Revoke one link, still live, that was issued for a send that failed. */
@@ -142,24 +175,31 @@ export async function consumeAccountEmailToken(
 	return row ? { id: row.id, userId: row.user_id } : null;
 }
 
-/** The id of a live link of this purpose for the account, or null. */
-export async function liveAccountEmailToken(
+/**
+ * The account's link of this purpose that is neither used, revoked nor
+ * expired, or null: a sent one if there is one, else one still being sent.
+ * One statement, so a send finishing meanwhile cannot show as neither: a
+ * caller that asked "sent?" and then "sending?" in two queries could see an
+ * unsent link first and the same link sent second, and conclude there is none.
+ */
+export async function unendedAccountEmailToken(
 	db: Kysely<Database>,
 	userId: string,
 	purpose: AccountEmailPurpose,
 	now: Date = new Date(),
-): Promise<string | null> {
+): Promise<{ id: string; sent: boolean } | null> {
 	const row = await db
 		.selectFrom("account_email_tokens")
-		.select("id")
+		.select(["id", sql<boolean>`expires_at > ${sendWindowEnd}`.as("sent")])
 		.where("user_id", "=", userId)
 		.where("purpose", "=", purpose)
 		.where("used_at", "is", null)
 		.where("revoked_at", "is", null)
 		.where("expires_at", ">", now)
+		.orderBy(sql`expires_at > ${sendWindowEnd}`, "desc")
 		.orderBy("expires_at", "desc")
 		.executeTakeFirst();
-	return row?.id ?? null;
+	return row ? { id: row.id, sent: row.sent } : null;
 }
 
 /**

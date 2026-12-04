@@ -122,13 +122,14 @@ export function registerAdminSigninRoutes(
 		if (needsGoogleKey(view, settings)) {
 			return sendError(reply, 400, "SIGNIN_KEY_REQUIRED", KEY_REQUIRED);
 		}
+		// Accounts not yet bound stay with the provider in force before the
+		// trial, bound before the root job can start Dex on the new one.
+		await bindUnboundAccounts(db, view);
 		const job = await submitSiteJob(reply, db, jobsDir, `user:${admin.id}`, {
 			kind: "signin",
 			...settings,
 		});
 		if (!job) return reply;
-		// Accounts not yet bound stay with the provider in force before the trial.
-		await bindUnboundAccounts(db, view);
 		await alertKeyStaffChange(db, request, {
 			action: "started a trial of the sign-in provider",
 			target: settings.provider,

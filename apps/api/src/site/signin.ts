@@ -16,9 +16,9 @@ import {
 } from "@portikus/contracts";
 import { type Database, recordAudit } from "@portikus/db";
 import type { FastifyRequest } from "fastify";
-import type { Kysely } from "kysely";
+import type { ExpressionBuilder, Kysely } from "kysely";
 import { z } from "zod";
-import { requestMetadata } from "../sessions/start-session.js";
+import { LEGACY_LDAP_NAMESPACE, requestMetadata } from "../sessions/start-session.js";
 
 /**
  * The sign-in provider's trial check (ADR 0059): a test
@@ -65,15 +65,62 @@ export function providerConnector(provider: SiteView["provider"]): string {
 }
 
 /**
- * The upstream identity namespace the site's provider signs people in
- * under: the provider with its issuer or tenant. Dex keeps a connector's ID
- * when the upstream issuer changes, so a subject alone cannot tell two
- * issuers' people apart. Portikus's own address is not part of it, so a
- * hostname change keeps every account (SPEC.md sections 5.1, 24.13).
+ * An issuer as one key: scheme and host in lower case, the default port
+ * and trailing slashes dropped, so a cosmetic edit keeps every account.
  */
-function providerNamespace(view: SiteView): string {
-	if (view.provider === "oidc") return `oidc:${view.oidcIssuer ?? ""}`;
-	if (view.provider === "entra") return `entra:${view.entraTenantId ?? ""}`;
+function issuerKey(raw: string): string {
+	const trimmed = raw.trim();
+	try {
+		const url = new URL(trimmed);
+		return `${url.protocol}//${url.host}${url.pathname.replace(/\/+$/, "")}${url.search}`;
+	} catch {
+		return trimmed.replace(/\/+$/, "");
+	}
+}
+
+/** The LDAP port setup gives Dex when the host names none: LDAPS. */
+const LDAP_DEFAULT_PORT = 636;
+
+/**
+ * An LDAP directory as one key: the host in lower case with its port
+ * always written, and the user base DN in lower case without spaces
+ * around its separators. Null until setup has recorded the base DN.
+ */
+function ldapKey(view: SiteView): string | null {
+	if (!view.ldapHost || view.ldapUserBaseDn === undefined) return null;
+	const host = view.ldapHost.trim().toLowerCase();
+	const hostPort = /:\d+$/.test(host) ? host : `${host}:${LDAP_DEFAULT_PORT}`;
+	const dn = view.ldapUserBaseDn
+		.toLowerCase()
+		.split(",")
+		.map((part) =>
+			part
+				.split("=")
+				.map((side) => side.trim())
+				.join("="),
+		)
+		.join(",");
+	return `${hostPort}/${dn}`;
+}
+
+/**
+ * The upstream identity namespace the site's provider signs people in
+ * under: the provider with its issuer, tenant or directory. Dex keeps a
+ * connector's ID when the upstream changes, so a subject alone cannot tell
+ * two upstreams' people apart. Portikus's own address is not part of it,
+ * so a hostname change keeps every account (SPEC.md sections 5.1, 24.13).
+ * Google's subjects are global, so its namespace is the provider alone.
+ * Null when the view does not yet say enough to tell (an LDAP view written
+ * before the base DN was recorded).
+ */
+function providerNamespace(view: SiteView): string | null {
+	if (view.provider === "oidc") return `oidc:${issuerKey(view.oidcIssuer ?? "")}`;
+	if (view.provider === "entra")
+		return `entra:${(view.entraTenantId ?? "").trim().toLowerCase()}`;
+	if (view.provider === "ldap") {
+		const key = ldapKey(view);
+		return key === null ? null : `ldap:${key}`;
+	}
 	return providerConnector(view.provider);
 }
 
@@ -94,6 +141,18 @@ export function upstreamIssuerOf(
 	return connector;
 }
 
+/**
+ * Not yet bound: no namespace, or the bare `ldap` that LDAP accounts were
+ * bound to before the namespace named the directory. Either takes the
+ * current namespace at the next sign-in.
+ */
+function unbound(eb: ExpressionBuilder<Database, "users">) {
+	return eb.or([
+		eb("upstream_issuer", "is", null),
+		eb("upstream_issuer", "=", LEGACY_LDAP_NAMESPACE),
+	]);
+}
+
 /** The ids of Dex accounts on a connector whose namespace differs from `namespace`. */
 async function accountsToBind(
 	db: Kysely<Database>,
@@ -107,7 +166,7 @@ async function accountsToBind(
 		.where("oidc_issuer", "=", DEX_ACCOUNT_ISSUER)
 		.where((eb) =>
 			onlyUnbound
-				? eb("upstream_issuer", "is", null)
+				? unbound(eb)
 				: eb.or([
 						eb("upstream_issuer", "is", null),
 						eb("upstream_issuer", "!=", namespace),
@@ -131,6 +190,7 @@ export async function bindUnboundAccounts(
 	view: SiteView,
 ): Promise<void> {
 	const namespace = providerNamespace(view);
+	if (namespace === null) return;
 	const ids = await accountsToBind(
 		db,
 		providerConnector(view.provider),
@@ -142,7 +202,7 @@ export async function bindUnboundAccounts(
 		.updateTable("users")
 		.set({ upstream_issuer: namespace })
 		.where("id", "in", ids)
-		.where("upstream_issuer", "is", null)
+		.where(unbound)
 		.execute();
 }
 
@@ -158,6 +218,7 @@ export async function carryOverAccounts(
 	trialId: string,
 ): Promise<number> {
 	const namespace = providerNamespace(view);
+	if (namespace === null) return 0;
 	const connector = providerConnector(view.provider);
 	return db.transaction().execute(async (trx) => {
 		const ids = await accountsToBind(trx, connector, namespace, false);

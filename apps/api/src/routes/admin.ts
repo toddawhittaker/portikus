@@ -294,6 +294,15 @@ export function registerAdminRoutes(app: FastifyInstance, deps: ServerDeps): voi
 		if (!before) {
 			return sendError(reply, 404, "NOT_FOUND", "Platform settings are not set yet");
 		}
+		// Account email carries sign-in links, so switching it is a listed
+		// sign-in change (SPEC.md section 5.3); the other settings are not.
+		if (
+			body.accountEmailEnabled !== undefined &&
+			body.accountEmailEnabled !== before.account_email_enabled &&
+			!(await requireStepUp(db, request, reply, { kind: "window" }))
+		) {
+			return reply;
+		}
 
 		// Only the fields the request names are written; the rest keep their value.
 		const changes: SettingsUpdate = {

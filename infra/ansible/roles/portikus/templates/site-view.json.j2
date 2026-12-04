@@ -33,7 +33,7 @@
       'certificateSource': certificate_source,
     } -%}
 {%- if provider == 'ldap' -%}
-{%-   set view = view | combine({'ldapHost': portikus_ldap_host}) -%}
+{%-   set view = view | combine({'ldapHost': portikus_ldap_host, 'ldapUserBaseDn': portikus_ldap_user_base_dn}) -%}
 {%- endif -%}
 {%- if provider == 'entra' -%}
 {%-   set view = view | combine({'entraRoleSource': portikus_entra_role_source}) -%}
