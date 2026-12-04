@@ -262,5 +262,6 @@ list was made and may already be fixed.
 - `assistant-admin` e2e: an approval card sometimes never appears (#2397, found before Epic 82).
 - About 52 API test files build their own server instead of `useApiWorld`, and `site/signin.ts` swallows `OidcError` without a log line.
 - Docs still say "pilot" in places, and `docs/OPERATIONS.md`, `infra/README.md` and `docs/WORKFLOW.md` still pass `TOFU_ENV=rehearsal-libvirt` and `PORTIKUS_PUBLIC_PORT=443` in commands where they are now the defaults.
+- A sign-in trial cannot run on the rehearsal VM: the egress proxy refuses an identity provider at a private address, so the trial's test sign-in, keep, rollback and the site-view-before-Dex order were checked by unit and infra tests only (Epic 83). It needs a mock OIDC provider on a public name.
 - The rehearsal VM cannot exercise a real ACME certificate issue (it needs a public name that reaches the VM) or an offsite backup (it needs a second machine); Epic 82's rehearsal ran every other path.
 - `design/system/components/index.d.ts` still declares `DialogTrigger`, which was deleted from `packages/ui`.
