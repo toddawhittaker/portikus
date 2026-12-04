@@ -528,6 +528,15 @@ Added by the 2026-12 security review (#2414, ADRs 0026 and 0048): one step-up ru
 
 The window counts from the proof, not from activity, so a busy hijacked session cannot extend it, and a proof unlocks actions only in the session that made it. Two actions ask for their own proof every time, with no window: exporting the backup key, which unlocks every student's backups and is rare, and opening the root shell (section 20.3). Accounts without a Portikus second factor (SSO, LMS launch) are exempt and rely on their provider; this is an assumption of the rule. API keys and MCP are not affected: a key proved the factor when it was created, and staff changes made with a key raise an alert (section 20.4). The built-in assistant acts as the signed-in person, so its approval card for a listed action asks for the proof when the window has lapsed. The 30-minute window follows NIST SP 800-63B (revision 3), which at authenticator assurance level 2 requires a session to re-authenticate after 30 minutes of inactivity; one prompt covers a normal stretch of administrative work. Adding proof of upstream multi-factor for SSO staff was not chosen; revisit it if SSO staff are added.
 
+
+Added by Epic 83: how the rules above are built.
+
+- A refusal for a missing or stale proof answers 403 with the code `STEP_UP_REQUIRED`, saying whether the action takes the 30-minute window or a proof every time; it is distinct from the sign-in gate's `SECOND_FACTOR_REQUIRED`. `GET /me/step-up` reports the window, and `POST /me/step-up` takes a code, a recovery code or a passkey. A route opts in through its entry in the route policy, and the API refuses to start if a route marked there is not covered by the check. Staff invitations, staff re-enables, an instructor row in an account import, an email change for a Dex account, a password-reset link sent by an administrator, a backup-key upload that replaces a key, and turning emailed resets on or off are checked inside their routes. Adding a second factor or replacing recovery codes, once the account has a factor, takes the window too.
+- The window is `sessions.second_factor_at`. The second-factor gate at sign-in counts as a proof; enrolling a further factor does not reset it. A proof for an every-time action is held in the API's memory for about 60 seconds and unlocks one use.
+- The session ID changes in place, in the same statement that records a proof. Terminal and workspace sockets already open follow the new ID for their re-checks; assistant sockets opened under the old ID close with code 4417 and the web app reconnects with the new cookie, re-showing open approval cards. A request still in flight with the replaced cookie gets 401 without clearing the new cookie.
+- The idle limit is a fixed 30 minutes; `sessions.last_seen_at` is written at most once a minute.
+- A reset link records when its mail was sent. Only a sent link is reused; a request that finds a link still being sent answers at once without sending another. The address is read from Dex once, under a lock on the account, so an address change cannot race the issue of a link.
+
 Added by the 2026-12 security review (#2423): every socket the API holds is tied to its session and the authority it was opened under (role, course membership, live-help grant). Logout, session expiry, account disable, role change, course removal and the end of live help close the affected sockets within 2 seconds, and a periodic re-check closes any the events missed. A helper's preview traffic (live help, instructors) always goes through the session-tracked bridge, which closes it within 2 seconds when that access ends. A student's own preview connections to their own app are not re-checked once open; they end when the page closes. Cutting a student's own streams on a timer was rejected: development servers such as Vite reload the whole page when their socket drops, and the cut would protect the owner only from their own data (sections 14.4 and 24.7).
 
 Added by the 2026-12 security review (#2507, ADR 0053): sign-in limits apply per account, per address and site-wide. Clients sharing an address can slow each other's password sign-ins, but never affect an existing signed-in session or an LMS launch. Section 24.13 lists exactly which limits a known device and a passkey or recovery-code holder bypass. The public Dex endpoints (`/dex/callback`, `/dex/token`) count against the anonymous request budget, while Portikus's own server-to-server token exchange does not.
@@ -2294,9 +2303,10 @@ therefore not rely on SameSite or on origin separation alone:
 - the session cookie carries the `__Host-` prefix, which forbids a `Domain`
   attribute, so it is sent only to the exact workspace-application host and
   cannot be set or replaced from a preview host (section 24);
-- the API checks the `Origin` header on every state-changing request and on
-  the WebSocket upgrade, and refuses any origin other than the workspace
-  application's own;
+- the API refuses a state-changing request that the browser marks as
+  same-site or cross-site, checks `Origin` exactly when the browser sends no
+  such mark, and checks `Origin` exactly on every WebSocket upgrade
+  (docs/BROWSER-HANDLING.md section 16.1);
 - the workspace application reads no cookie other than its own session
   cookie.
 
@@ -3837,6 +3847,8 @@ with `destructive` scope; a `write` key may invite students only,
 because a new staff account is a way in that outlives the key.
 
 **Staff changes made with a key** (the 2026-12 security review, #2413). Keys and MCP keep every operation they have today: staff role grants, staff invitations, re-enabling staff accounts and trust changes stay available to a key of the right scope, because Portikus's MCP server is meant to do what an administrator would do. Every staff-authority change made with an API key or through MCP raises an immediate alert naming the key (its name and prefix), the action and the target, on channels a signed-in administrator cannot disable. This covers granting an administrator or instructor role, a staff invitation, re-enabling a disabled staff account, and changes to identity-provider, LMS or account-link trust. The alert goes through the existing alert channels at once, with no digest, and always reaches the channels the operator configured at install (section 20.3). Revoking or expiring a key lists what it granted, with an undo (Key states, above). This is detection, not prevention: there is a window between the alert and the operator's response. Browser-only staff changes, pending approval for every key-made grant, and automatic revocation of everything a key granted were not chosen; a split in which administrator grants need approval and instructor grants do not is the next step up if detection proves too weak.
+
+Added by Epic 83: a key staff-change alert is a kept site alert. The worker forwards it at once, past the alert gate's flood control and the wait for an explanation, and clearing notifications leaves it. For a change that runs as a root job (LMS trust, sign-in) the alert is written before the job's request file, so a change that cannot alert does not run. Undoing needs the administrator role; each undo checks again, inside its own transaction and with the affected accounts locked, that the change still stands, and reports it as not undone if it does not. Migration 0069 gives every destructive key that had no expiry, or a 90-day period, a 30-day period and an expiry no later than 30 days after the upgrade.
 
 **Using a key.** The key goes in `Authorization: Bearer portikus_…`. A
 request with it ignores any cookie and skips the second factor (section
@@ -6085,6 +6097,8 @@ Audit logs must not contain secrets or full agent prompts by default.
 
 Added by the 2026-12 security review (#2508): the events this section lists must be audited. Every audit row carries the request ID that also appears on that request's journal log lines, so the two can be joined in central logging. Role grants, credential resets, trust and sign-in settings, backup-key access and the root shell write their audit row in the same transaction as the action, and the action does not happen if the row cannot be written. The authorization test matrix includes a valid staff API key and uses real IDs belonging to another user (section 30, Gate C).
 
+Added by Epic 83: `audit_events.request_id` holds the API's request ID for the request that wrote the row, the same `reqId` the journal lines carry, and is empty for rows written outside a request. Site jobs, certificate jobs and backup-key uploads write their request row before the request file or the helper call, and a request whose row cannot be written does not run; a request file that cannot be written leaves a `failed` row for the same job.
+
 Added by the 2026-12 security review (#2413): a staff-authority change made with an API key or through MCP also raises an immediate alert, besides its audit rows, and undoing it from a revoke or expire dialog writes audit rows of its own (section 20.4).
 
 Added by the 2026-12 security review (#2473): keeping tamper-resistant copies of the audit trail is the operator's responsibility (section 25.6).
@@ -6526,6 +6540,8 @@ Added by the 2026-12 security review (#2507, ADR 0053): which limit each kind of
 | Wrong current password when changing it, 10 in 10 minutes | account | nothing |
 
 Added by the 2026-12 security review (#2465, section 5.3): the session lifecycle (a 30-minute idle limit, a new session ID at each gate and step-up, clean-up when credentials change, and single-use tokens) sits beside the limits above.
+
+Added by Epic 83: each account records the upstream identity namespace it signed in under (`users.upstream_issuer`): `oidc:` and the issuer with its scheme and host lower-cased and any default port and trailing slash removed, `entra:` and the tenant ID in lower case, `ldap:` and the directory's host and port (636 when none is given) with the user base DN in lower case, or the provider name alone for Google, whose subjects are unique across Google, and `local` for Dex local passwords. Portikus's own hostname is never part of it. A sign-in whose namespace differs from the account's is refused and audited, and alerts administrators once per account until accounts are carried over. Starting a sign-in trial binds every account that has no namespace yet to the current one, and the trial's keep step has a "These are the same people" choice that moves every account on that connector to the new namespace, audited. Setup writes the site view, which names the provider in force, before Dex restarts on a new connector, so a sign-in in between is refused rather than mapped. A sign-in change is refused while the current LDAP view lacks its user base DN; running `sudo portikus setup` once after an upgrade fills it in.
 
 Added by Epic 82 (ADR 0012, STACK.md section 15): a failed single-sign-on
 sign-in logs only the identity library's error name and code. The library's own
