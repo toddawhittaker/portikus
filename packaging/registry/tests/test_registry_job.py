@@ -443,6 +443,27 @@ class ClearTest(Base):
             self.assertEqual(stat.S_IMODE((self.mount / name).stat().st_mode), 0o700)
             self.assertEqual(list((self.mount / name).iterdir()), [])
 
+    def test_a_clear_that_cannot_make_the_folders_fails_like_any_other(self):
+        # Without its folder a cache cannot start, so the clear has failed, and the page must say so.
+        (self.jobs / "status.json").write_text(json.dumps({"lastClearedAt": "2026-12-01T10:00:00.000Z",
+                                                           "lastClearReason": "admin", "lastClearError": None}))
+        (self.config / "ghcr-enabled").write_text("on\n")
+        for failure in (SystemExit("registry-job: the folder is not a directory"),
+                        KeyError("getpwnam(): name not found"), PermissionError(13, "Permission denied")):
+            with self.subTest(failure=type(failure).__name__):
+                self.host.calls.clear()
+                with mock.patch.object(self.helper, "ensure_storage", side_effect=failure), \
+                        contextlib.redirect_stderr(io.StringIO()) as err:
+                    self.assertFalse(self.helper.clear("credential"))
+                status = self.status()
+                self.assertEqual(status["lastClearError"], "could not make the cache folders")
+                self.assertEqual(status["lastClearedAt"], "2026-12-01T10:00:00.000Z")
+                self.assertIn("could not make the cache folders", err.getvalue())
+                # The usual failed-clear path: the Hub cache is held after a credential change.
+                self.assertTrue((self.config / "hub-held").exists())
+                self.assertIn(("start", "portikus-registry-ghcr.service"), self.systemctl_calls())
+                self.assertNotIn(("start", "portikus-registry-hub.service"), self.systemctl_calls())
+
     def test_clear_starts_ghcr_when_it_is_on(self):
         (self.config / "ghcr-enabled").write_text("on\n")
         self.helper.clear("admin")
