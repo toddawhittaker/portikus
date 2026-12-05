@@ -1,4 +1,5 @@
 import { availableParallelism } from "node:os";
+import { DEFAULT_INCUS_NETWORK } from "@portikus/config";
 import {
 	type AddedPackagesResponse,
 	AGENT_RESTART_TIMEOUT_SECONDS,
@@ -21,7 +22,7 @@ import {
 	type StopInstanceResponse,
 	VOLUME_CREATE_TIMEOUT_MS,
 } from "@portikus/contracts";
-import { type Logger, silentLogger } from "@portikus/observability";
+import { errorMessage, type Logger, silentLogger } from "@portikus/observability";
 import {
 	AGENT_INSTRUCTIONS_HOST_PATH,
 	CLAUDE_MANAGED_SETTINGS_HOST_PATH,
@@ -159,6 +160,8 @@ export class IncusWorkspaceProvider implements WorkspaceProvider {
 		client: IncusClient;
 		pool: string;
 		profile: string;
+		/** The workspace bridge; tests leave it at the installed name. */
+		network?: string;
 		imageAlias: string;
 		agentPort: number;
 		logger?: Logger;
@@ -184,6 +187,7 @@ export class IncusWorkspaceProvider implements WorkspaceProvider {
 			client: opts.client,
 			pool: opts.pool,
 			profile: opts.profile,
+			network: opts.network ?? DEFAULT_INCUS_NETWORK,
 			imageAlias: opts.imageAlias,
 			agentPort: opts.agentPort,
 			log: opts.logger ?? silentLogger(),
@@ -395,16 +399,18 @@ export class IncusWorkspaceProvider implements WorkspaceProvider {
 
 	async list(signal?: AbortSignal): Promise<InstanceStatus[]> {
 		const instances = await this.host.client.get(
-			"/1.0/instances?recursion=2",
+			"/1.0/instances?recursion=1",
 			InstanceList,
 			signal,
 		);
 		// Every workspace shares one bridge, so this is one leases read per list.
+		// A bridge whose leases cannot be read gives its instances no address,
+		// which fails closed for them and leaves the rest of the list intact.
 		const leases = new Map<string, Lease[]>();
 		for (const inst of instances) {
 			const bridge = bridgeOf(inst);
 			if (inst.status === "Running" && bridge && !leases.has(bridge)) {
-				leases.set(bridge, await readLeases(this.host.client, bridge, signal));
+				leases.set(bridge, await this.leasesOrNone(bridge, signal));
 			}
 		}
 
@@ -419,6 +425,19 @@ export class IncusWorkspaceProvider implements WorkspaceProvider {
 			}
 			return { name: inst.name, status, ipv4: this.hostAddress(inst, leases) };
 		});
+	}
+
+	private async leasesOrNone(bridge: string, signal?: AbortSignal): Promise<Lease[]> {
+		try {
+			return await readLeases(this.host.client, bridge, signal);
+		} catch (err) {
+			if (signal?.aborted) throw err;
+			this.host.log.warn(
+				{ bridge, err: errorMessage(err) },
+				"could not read the bridge's leases; listing its instances with no address",
+			);
+			return [];
+		}
 	}
 
 	/** The address the host leased a running instance, never the one it reports (SPEC.md 23.5). */

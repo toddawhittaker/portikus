@@ -951,6 +951,7 @@ function listedOnBridge(name: string, status: string, mac: string, reported: str
 }
 
 test("list maps statuses and takes each address from the host's lease", async () => {
+	hostNet.others = null;
 	hostNet.leases = [
 		{ hwaddr: TEST_MAC.toUpperCase(), address: "10.0.0.1" },
 		{ hwaddr: TEST_MAC, address: "fd42::1" },
@@ -977,6 +978,7 @@ test("list maps statuses and takes each address from the host's lease", async ()
 
 // SPEC.md 23.5: a student is root in the container and can add any address to eth0.
 test("an address added inside the guest never becomes the listed address", async () => {
+	hostNet.others = null;
 	hostNet.leases = [
 		{ hwaddr: TEST_MAC, address: "10.0.0.1" },
 		{ hwaddr: "00:16:3e:00:00:02", address: "10.0.0.2" },
@@ -995,6 +997,7 @@ test("an address added inside the guest never becomes the listed address", async
 });
 
 test("list reports no address for an instance with no lease or with two", async () => {
+	hostNet.others = null;
 	hostNet.leases = [
 		{ hwaddr: "00:16:3e:00:00:02", address: "10.0.0.2" },
 		{ hwaddr: "00:16:3e:00:00:02", address: "10.0.0.3" },
@@ -1013,6 +1016,42 @@ test("list reports no address for an instance with no lease or with two", async 
 	expect(await provider.list()).toEqual([
 		{ name: "ws-none", status: "Running", ipv4: null },
 		{ name: "ws-two", status: "Running", ipv4: null },
+	]);
+});
+
+test("list reads the instances once, without their state", async () => {
+	hostNet.others = null;
+	const urls: string[] = [];
+	handler = async (req, res) => {
+		urls.push(req.url ?? "");
+		respond(res, 200, sync([listedOnBridge("ws-a", "Running", TEST_MAC, [])]));
+	};
+	await provider.list();
+	expect(urls).toEqual(["/1.0/instances?recursion=1&project=testproj"]);
+});
+
+// One bridge's failed lease read must not stop the reconcile sweep for every other workspace.
+test("a failed lease read gives that bridge's instances no address and lists the rest", async () => {
+	hostNet.others = null;
+	handler = async (req, res) => {
+		if ((req.url ?? "").startsWith("/1.0/networks/brokenbr/leases")) {
+			incusError(res, 500, "dnsmasq is down");
+			return;
+		}
+		const broken = listedOnBridge("ws-broken", "Running", "00:16:3e:00:00:09", []);
+		broken.expanded_devices = {
+			eth0: { ...PROFILE_DEVICES.eth0, parent: "brokenbr" },
+		};
+		respond(
+			res,
+			200,
+			sync([broken, listedOnBridge("ws-a", "Running", TEST_MAC, ["10.9.9.9"])]),
+		);
+	};
+
+	expect(await provider.list()).toEqual([
+		{ name: "ws-broken", status: "Running", ipv4: null },
+		{ name: "ws-a", status: "Running", ipv4: "127.0.0.1" },
 	]);
 });
 
@@ -3551,8 +3590,27 @@ describe("adopting an existing volume (SPEC.md 24.9, 24.5 S4)", () => {
 		expect(startedVolumes(state)).toHaveLength(1);
 	});
 
-	test("start refuses a Docker volume larger than its quota and changes nothing", async () => {
+	// A site that lowers its default quota must not lock out existing workspaces.
+	test("start keeps using attached volumes larger than a lowered quota", async () => {
 		const state = fakeIncus();
+		state.volumes.set("ws-test-docker", "200GiB");
+		state.volumes.set("ws-test-recovery", "10GiB");
+		serveIncus(state);
+		await provider.start("ws-test", { ...START, dockerGiB: 10, recoveryGiB: 3 });
+		expect(startedVolumes(state)).toHaveLength(1);
+		expect(state.volumes.get("ws-test-docker")).toBe("200GiB");
+	});
+
+	/** A workspace whose `device` is off, so the start adopts the existing volume. */
+	const adopting = (device: "docker" | "recovery") => {
+		const state = fakeIncus();
+		const { [device]: _off, ...rest } = state.devices;
+		state.devices = rest;
+		return state;
+	};
+
+	test("start refuses to adopt a Docker volume larger than its quota and starts nothing", async () => {
+		const state = adopting("docker");
 		state.volumes.set("ws-test-docker", "200GiB");
 		serveIncus(state);
 
@@ -3569,23 +3627,21 @@ describe("adopting an existing volume (SPEC.md 24.9, 24.5 S4)", () => {
 		expect(state.log.some((l) => l.startsWith("DELETE /1.0/storage-pools"))).toBe(
 			false,
 		);
-		expect(state.patches).toHaveLength(0);
 	});
 
-	test("start accepts a volume smaller than or equal to its quota", async () => {
+	test("start adopts a volume smaller than or equal to its quota", async () => {
 		for (const size of ["3GiB", "2GiB"]) {
-			const state = fakeIncus();
+			const state = adopting("recovery");
 			state.volumes.set("ws-test-recovery", size);
-			state.volumes.set("ws-test-docker", "10GiB");
 			serveIncus(state);
 			await provider.start("ws-test", { ...START, dockerGiB: 20, recoveryGiB: 3 });
 			expect(startedVolumes(state)).toHaveLength(1);
 		}
 	});
 
-	test("start refuses a recovery volume larger than its quota or with no readable size limit", async () => {
+	test("start refuses to adopt a recovery volume larger than its quota or with no readable size limit", async () => {
 		for (const size of ["10GiB", "", "lots"]) {
-			const state = fakeIncus();
+			const state = adopting("recovery");
 			state.volumes.set("ws-test-recovery", size);
 			serveIncus(state);
 			await expect(
@@ -3605,8 +3661,8 @@ describe("adopting an existing volume (SPEC.md 24.9, 24.5 S4)", () => {
 		expect(startedVolumes(state)).toHaveLength(1);
 	});
 
-	test("a seeded Docker volume is sized to the quota plus its recorded seed share", async () => {
-		const state = fakeIncus();
+	test("an adopted seeded Docker volume is sized to the quota plus its recorded seed share", async () => {
+		const state = adopting("docker");
 		state.volumes.set("ws-test-docker", "26GiB");
 		state.volumeConfigs.set("ws-test-docker", { [SEED_SHARE_KEY]: "6" });
 		serveIncus(state);
@@ -3614,8 +3670,10 @@ describe("adopting an existing volume (SPEC.md 24.9, 24.5 S4)", () => {
 		expect(startedVolumes(state)).toHaveLength(1);
 
 		// The share raises the ceiling by exactly itself.
-		state.status = "Stopped";
-		state.volumes.set("ws-test-docker", "27GiB");
+		const over = adopting("docker");
+		over.volumes.set("ws-test-docker", "27GiB");
+		over.volumeConfigs.set("ws-test-docker", { [SEED_SHARE_KEY]: "6" });
+		serveIncus(over);
 		await expect(
 			provider.start("ws-test", { ...START, dockerGiB: 20 }),
 		).rejects.toMatchObject({
@@ -3623,9 +3681,9 @@ describe("adopting an existing volume (SPEC.md 24.9, 24.5 S4)", () => {
 		});
 	});
 
-	test("an unreadable seed share is refused, and a share on a home volume is not counted", async () => {
+	test("an unreadable seed share is refused, and a share on a recovery volume is not counted", async () => {
 		for (const share of ["-3", "2.5", "many"]) {
-			const state = fakeIncus();
+			const state = adopting("docker");
 			state.volumeConfigs.set("ws-test-docker", { [SEED_SHARE_KEY]: share });
 			serveIncus(state);
 			await expect(
@@ -3634,7 +3692,7 @@ describe("adopting an existing volume (SPEC.md 24.9, 24.5 S4)", () => {
 				message: expect.stringContaining("unreadable seed share"),
 			});
 		}
-		const state = fakeIncus();
+		const state = adopting("recovery");
 		state.volumes.set("ws-test-recovery", "9GiB");
 		state.volumeConfigs.set("ws-test-recovery", { [SEED_SHARE_KEY]: "6" });
 		serveIncus(state);

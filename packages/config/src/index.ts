@@ -457,6 +457,9 @@ export const WorkerConfigSchema = BaseConfig.extend({
 	});
 export type WorkerConfig = z.infer<typeof WorkerConfigSchema>;
 
+/** The workspace bridge the infra creates; its ACL is named `<bridge>-acl`. */
+export const DEFAULT_INCUS_NETWORK = "portikus-ws";
+
 /**
  * Environment contract for the workspace controller process
  * (STACK.md §5, §9).
@@ -468,6 +471,7 @@ export const ControllerConfigSchema = BaseConfig.extend({
 	INCUS_PROJECT: z.string().min(1).default("portikus"),
 	INCUS_POOL: z.string().min(1).default("workspace-data"),
 	INCUS_PROFILE: z.string().min(1).default("workspace"),
+	INCUS_NETWORK: z.string().min(1).default(DEFAULT_INCUS_NETWORK),
 	INCUS_IMAGE_ALIAS: z.string().min(1).default("portikus"),
 	AGENT_PORT: SharedWorkspaceFields.AGENT_PORT,
 }).refine(
