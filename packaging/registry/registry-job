@@ -458,6 +458,10 @@ class Helper:
                 failed = "could not make a new filesystem"
             if self.host.systemctl("start", MOUNT_UNIT) != 0:
                 failed = failed or "could not mount the cache"
+            else:
+                # Each cache's unit sandbox needs its folder before the unit's first command runs.
+                for name in CACHES:
+                    self.ensure_storage(name)
         status = read_json(os.path.join(self.jobs_dir, STATUS_NAME)) or {}
         if failed:
             if reason == "credential" and not self.hub_held():
