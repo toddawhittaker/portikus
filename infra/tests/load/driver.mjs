@@ -3,9 +3,20 @@
 // never on the command line), and writes the results as JSON to a file.
 //
 // Phases: provision N workspaces; start them within the ramp; hold steady
-// activity; report. Cleanup belongs to load-test.sh, which recorded the users.
+// activity; then the noisy-neighbour phase, where the last student's
+// workspace turns abusive (noisy.mjs); report. Cleanup belongs to
+// load-test.sh, which recorded the users.
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { Metrics, request, sleep } from "./http.mjs";
+import {
+	Abuser,
+	apiMemory,
+	judge,
+	probe,
+	slowClients,
+	socketQueues,
+} from "./noisy.mjs";
 import { Student } from "./student.mjs";
 
 const config = JSON.parse(fs.readFileSync(0, "utf8"));
@@ -245,11 +256,111 @@ async function main() {
 	clearInterval(sampler);
 	healthOn = false;
 	await health;
+	const noisy =
+		config.noisySeconds > 0 && !stopped() ? await noisyPhase(students, phases) : null;
 	for (const student of students) student.close();
 
-	const result = report(students, samples, phases);
+	const result = report(students, samples, phases, noisy);
 	fs.writeFileSync(config.resultFile, JSON.stringify(result, null, 2));
 	process.exit(stopped() ? 2 : result.passed ? 0 : 1);
+}
+
+// ── The noisy-neighbour phase (SPEC.md 25.2) ───────────────────────
+
+const ss = (args) => {
+	try {
+		return execFileSync("ss", args, { encoding: "utf8", timeout: 5000 });
+	} catch {
+		return "";
+	}
+};
+function apiSample() {
+	const port = `sport = :${config.apiPort}`;
+	return {
+		at: Date.now(),
+		...apiMemory(`/sys/fs/cgroup/${SERVICES.api}`, readText),
+		...socketQueues(ss(["-Hltn", port]), ss(["-Htn", port])),
+	};
+}
+
+async function noisyPhase(students, phases) {
+	const probes = new Metrics();
+	const activity = new Metrics();
+	const abusive = students[students.length - 1];
+	const normal = students.slice(0, -1).filter((s) => !s.dead);
+	phases.noisyStart = Date.now();
+	if (abusive.dead || normal.length === 0) {
+		log("Noisy-neighbour phase: no live abusive or normal student, so it cannot run.");
+		return {
+			ran: false,
+			checks: [
+				{ name: "noisy: the phase ran", stat: "count", limit: 1, value: 0, ok: false },
+			],
+		};
+	}
+	// The normal students' own activity goes on, measured apart from the
+	// steady phase so its criteria stay about steady load.
+	for (const student of normal) student.metrics = activity;
+
+	const samples = [apiSample()];
+	const sampler = setInterval(() => samples.push(apiSample()), 2000);
+	log(
+		`Noisy-neighbour phase: workspace ${abusive.key} turns abusive; ${normal.length} students carry on...`,
+	);
+	const abuser = new Abuser(abusive);
+	try {
+		await abuser.start();
+	} catch (error) {
+		probes.fail("abuser start", error.message);
+	}
+	const burst = slowClients({ url: config.api, count: config.slowClients });
+	log(
+		`  ${config.slowClients} slow anonymous connections held; probing for ${config.noisySeconds} s...`,
+	);
+	const end = Date.now() + config.noisySeconds * 1000;
+	const every = config.probeSeconds * 1000;
+	await Promise.all(
+		normal.map(async (student, index) => {
+			let nextProbe = Date.now() + (index * every) / normal.length;
+			while (Date.now() < end && !stopped()) {
+				const began = Date.now();
+				if (began >= nextProbe) {
+					await probe(student, probes);
+					nextProbe += every;
+				} else await student.act();
+				await sleep(Math.max(0, config.tickSeconds * 1000 - (Date.now() - began)));
+			}
+		}),
+	);
+	await abuser.stop();
+	await burst.stop();
+	phases.noisyEnd = Date.now();
+	log(`  Abuse stopped; ${config.drainSeconds} s for the API to drain...`);
+	await sleep(config.drainSeconds * 1000);
+	clearInterval(sampler);
+	const drained = apiSample();
+	const checks = judge({
+		metrics: probes,
+		samples,
+		drained,
+		abuse: abuser.stats,
+		slow: burst.stats,
+	});
+	return {
+		ran: true,
+		checks,
+		probes: Object.fromEntries(
+			probes.names().map((name) => [name, probes.summary(name)]),
+		),
+		activity: Object.fromEntries(
+			activity.names().map((name) => [name, activity.summary(name)]),
+		),
+		abuse: abuser.stats,
+		slow: burst.stats,
+		errors: [...probes.errors, ...activity.errors],
+		samples,
+		drained,
+	};
 }
 
 // ── The report ──────────────────────────────────────────────────────
@@ -265,7 +376,7 @@ function footprint(steady, key, pick) {
 	return values.length ? values.reduce((a, b) => a + b, 0) / values.length : null;
 }
 
-function report(students, samples, phases) {
+function report(students, samples, phases, noisy) {
 	const steady = samples.filter((s) => s.phase === "steady");
 	const first = steady[0];
 	const last = steady[steady.length - 1];
@@ -355,6 +466,7 @@ function report(students, samples, phases) {
 		value: students.filter((s) => !s.dead).length,
 		ok: students.every((s) => !s.dead),
 	});
+	if (noisy) checks.push(...noisy.checks);
 	const vm = {
 		memTotalMib: Math.round(first.memTotalKib / 1024),
 		memAvailableIdleMib: Math.round(idle.memAvailableKib / 1024),
@@ -385,6 +497,7 @@ function report(students, samples, phases) {
 		vm,
 		errors: metrics.errors,
 		samples,
+		noisy,
 	};
 
 	console.log("");
@@ -417,16 +530,31 @@ function report(students, samples, phases) {
 	console.log(
 		`VM: ${vm.memTotalMib} MiB, available ${vm.memAvailableIdleMib} MiB before the start and ${vm.memAvailableMinMib} MiB at the lowest; CPU busy ${vm.cpuBusyPercent}% in the steady phase; load max ${vm.load1Max}; pressure max cpu ${vm.cpuPressureMax}% memory ${vm.memoryPressureMax}%`,
 	);
+	if (noisy?.ran) {
+		console.log("");
+		console.log(
+			`Noisy-neighbour phase: abuse ${JSON.stringify({ ...noisy.abuse, statuses: undefined })}, statuses ${JSON.stringify(noisy.abuse.statuses)}`,
+		);
+		console.log(
+			`Slow anonymous connections: ${noisy.slow.opened} opened, ${noisy.slow.closedByServer} cut by the server, longest ${noisy.slow.longestMs} ms, ${noisy.slow.failed} refused`,
+		);
+		for (const [name, s] of Object.entries({ ...noisy.probes, ...noisy.activity })) {
+			console.log(
+				`${name.padEnd(30)} ${String(s.count).padStart(5)} ${String(s.failed).padStart(5)} ${[s.p50, s.p95, s.p99, s.max].map((v) => String(round(v)).padStart(6)).join(" ")}`,
+			);
+		}
+	}
 	console.log("");
 	for (const c of checks) {
 		console.log(
 			`${c.ok ? "PASS" : "FAIL"}  ${c.name} ${c.stat} ${round(c.value)} (limit ${c.limit})`,
 		);
 	}
-	if (metrics.errors.length) {
+	const errors = [...metrics.errors, ...(noisy?.errors ?? [])];
+	if (errors.length) {
 		console.log("");
 		console.log("First failures:");
-		for (const line of metrics.errors.slice(0, 20)) console.log(`  ${line}`);
+		for (const line of errors.slice(0, 20)) console.log(`  ${line}`);
 	}
 	return result;
 }

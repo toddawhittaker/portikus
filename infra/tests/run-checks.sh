@@ -73,6 +73,7 @@ run_group() {
       check bash infra/tests/admin-signin-remote-test.sh
       check bash infra/tests/sign-in-trial-test.sh
       check bash infra/tests/oidc-mock-place-test.sh
+      check bash infra/tests/load-test-override-test.sh
       ;;
     # Each suite stubs the system commands its job calls.
     python)
@@ -123,6 +124,7 @@ run_group() {
     # Needs Node 22 or newer for its WebSocket client.
     chat-probe)
       check bash infra/tests/chat-probe-test.sh
+      check node --test infra/tests/load/noisy.test.mjs
       ;;
     # Needs Docker and apt-ftparchive.
     apt-repo)
