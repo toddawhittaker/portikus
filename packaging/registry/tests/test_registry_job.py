@@ -61,6 +61,7 @@ class FakeHost:
         self.fail_unmount = False
         self.vfs = FakeStatvfs(1000, 900)
         self.up = {"hub": True, "ghcr": True}
+        self.ids = {}
 
     def systemctl(self, *args):
         self.calls.append(("systemctl",) + args)
@@ -81,11 +82,9 @@ class FakeHost:
     def statvfs(self, path):
         return self.vfs
 
-    def registry_gid(self):
-        return os.getgid()
-
-    def registry_uid(self):
-        return os.getuid()
+    def registry_ids(self, name):
+        """Each cache's uid and gid; the tests' own unless a test sets others."""
+        return self.ids.get(name, (os.getuid(), os.getgid()))
 
     def answers(self, name):
         return self.up[name]
@@ -372,27 +371,67 @@ class ClearTest(Base):
 
 
 class CredentialTest(Base):
-    def test_set_writes_a_root_only_file_the_hub_config_and_clears(self):
+    """The cache serves public images only (SPEC.md section 16.6): no Hub credential is ever used."""
+
+    def run_pending(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = self.helper.run_pending(self.lock)
+        return code, err.getvalue()
+
+    def store_old_credential(self):
+        (self.config / "hub-credential.json").write_text(json.dumps({"username": "portikus", "token": TOKEN}))
+
+    def test_a_credential_is_refused_and_nothing_changes(self):
         self.write_request({"kind": "set-hub-credential", "username": "portikus", "token": TOKEN})
-        self.helper.run_pending(self.lock)
-        cred = self.config / "hub-credential.json"
-        self.assertEqual(stat.S_IMODE(cred.stat().st_mode), 0o600)
-        self.assertEqual(len([c for c in self.host.calls if c[0] == "mkfs"]), 1)
+        code, err = self.run_pending()
+        self.assertEqual(code, 0)
+        self.assertFalse((self.jobs / f"request-{ID}.json").exists())
+        self.assertFalse((self.config / "hub-credential.json").exists())
+        self.assertEqual([c for c in self.host.calls if c[0] == "mkfs"], [])
+        self.assertNotIn(("stop", "portikus-registry-hub.service"), self.systemctl_calls())
+        self.assertIn("refused a Docker Hub credential", err)
+        self.assertNotIn(TOKEN, err)
+        self.assertNotIn("portikus\n", err)
         status = self.status()
-        self.assertTrue(status["hubCredentialSet"])
-        self.assertEqual(status["lastClearReason"], "credential")
+        self.assertFalse(status["hubCredentialSet"])
+        self.assertIsNone(status["lastClearReason"])
         self.assertNotIn(TOKEN, (self.jobs / "status.json").read_text())
         self.helper.render("hub")
-        hub = (self.config / "hub.yml").read_text()
-        config = json.loads(hub.split("\n", 1)[1])
-        self.assertEqual(config["proxy"], {"remoteurl": "https://registry-1.docker.io",
-                                           "username": "portikus", "password": TOKEN})
-        self.assertEqual(stat.S_IMODE((self.config / "hub.yml").stat().st_mode), 0o640)
+        config = json.loads((self.config / "hub.yml").read_text().split("\n", 1)[1])
+        self.assertEqual(config["proxy"], {"remoteurl": "https://registry-1.docker.io"})
 
-    def test_a_failed_clear_after_a_credential_change_keeps_the_hub_cache_stopped(self):
+    def test_render_keeps_the_hub_cache_stopped_while_an_earlier_credential_is_stored(self):
+        self.store_old_credential()
+        with self.assertRaises(SystemExit):
+            self.helper.render("hub")
+        self.assertFalse((self.config / "hub.yml").exists())
+        self.helper.render("ghcr")
+
+    def test_the_timer_removes_an_earlier_credential_and_clears_what_it_pulled(self):
+        self.store_old_credential()
+        self.assertEqual(self.helper.run_status(self.lock), 0)
+        self.assertFalse((self.config / "hub-credential.json").exists())
+        self.assertEqual(len([c for c in self.host.calls if c[0] == "mkfs"]), 1)
+        self.assertIn(("start", "portikus-registry-hub.service"), self.systemctl_calls())
+        status = self.status()
+        self.assertFalse(status["hubCredentialSet"])
+        self.assertEqual(status["lastClearReason"], "credential")
+        self.helper.render("hub")
+        self.assertNotIn(TOKEN, (self.config / "hub.yml").read_text())
+
+    def test_any_request_run_removes_an_earlier_credential_first(self):
+        self.store_old_credential()
+        self.write_request({"kind": "set-ghcr", "enabled": True})
+        self.assertEqual(self.run_pending()[0], 0)
+        self.assertFalse((self.config / "hub-credential.json").exists())
+        self.assertEqual(len([c for c in self.host.calls if c[0] == "mkfs"]), 1)
+
+    def test_a_failed_clear_after_removing_an_earlier_credential_keeps_the_hub_cache_stopped(self):
+        self.store_old_credential()
         self.host.fail_unmount = True
-        self.write_request({"kind": "set-hub-credential", "username": "portikus", "token": TOKEN})
-        self.assertEqual(self.helper.run_pending(self.lock), 1)
+        self.helper.run_status(self.lock)
+        self.assertFalse((self.config / "hub-credential.json").exists())
         self.assertNotIn(("start", "portikus-registry-hub.service"), self.systemctl_calls())
         self.assertEqual(self.status()["lastClearError"], "could not unmount the cache")
         with self.assertRaises(SystemExit):
@@ -415,15 +454,111 @@ class CredentialTest(Base):
         self.assertIn(("start", "portikus-registry-hub.service"), self.systemctl_calls())
         self.assertEqual(self.status()["lastClearError"], "could not unmount the cache")
 
-    def test_remove_deletes_it_and_clears(self):
-        (self.config / "hub-credential.json").write_text(json.dumps({"username": "portikus", "token": TOKEN}))
+    def test_remove_deletes_it_and_clears_once(self):
+        self.store_old_credential()
         self.write_request({"kind": "remove-hub-credential"})
         self.helper.run_pending(self.lock)
         self.assertFalse((self.config / "hub-credential.json").exists())
         self.assertEqual(len([c for c in self.host.calls if c[0] == "mkfs"]), 1)
+        self.assertEqual(self.status()["lastClearReason"], "credential")
         self.assertFalse(self.status()["hubCredentialSet"])
         self.helper.render("hub")
         self.assertNotIn("password", (self.config / "hub.yml").read_text())
+
+
+    def test_remove_with_none_stored_changes_nothing(self):
+        self.write_request({"kind": "remove-hub-credential"})
+        self.assertEqual(self.helper.run_pending(self.lock), 0)
+        self.assertEqual([c for c in self.host.calls if c[0] == "mkfs"], [])
+        self.assertIsNone(self.status()["lastClearReason"])
+
+
+class IdentityTest(Base):
+    """Each cache runs as its own user and reaches only its own config and storage (SPEC.md 24.5 S1, S5)."""
+
+    HUB = (4101, 4201)
+    GHCR = (4102, 4202)
+
+    def setUp(self):
+        super().setUp()
+        self.host.ids = {"hub": self.HUB, "ghcr": self.GHCR}
+        self.owned = {}
+
+        def fchown(fd, uid, gid):
+            self.owned[os.readlink(f"/proc/self/fd/{fd}")] = (uid, gid)
+
+        def chown(path, uid, gid, *, dir_fd=None, follow_symlinks=True):
+            self.assertFalse(follow_symlinks, "a chown under the cache must not follow links")
+            base = os.readlink(f"/proc/self/fd/{dir_fd}") if dir_fd is not None else ""
+            full = os.path.join(base, path)
+            if not os.path.lexists(full):
+                raise FileNotFoundError(2, "No such file or directory", full)
+            self.owned[full] = (uid, gid)
+
+        for patch in (mock.patch.object(os, "geteuid", lambda: 0),
+                      mock.patch.object(os, "fchown", fchown),
+                      mock.patch.object(os, "chown", chown)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_each_cache_has_its_own_user_and_unit(self):
+        users = {name: cache["user"] for name, cache in rj.CACHES.items()}
+        self.assertEqual(users, {"hub": "portikus-registry-hub", "ghcr": "portikus-registry-ghcr"})
+        units = _PATH.parents[1] / "systemd"
+        for name, user in users.items():
+            text = (units / f"portikus-registry-{name}.service").read_text()
+            self.assertIn(f"\nUser={user}\n", text)
+            self.assertIn(f"\nGroup={user}\n", text)
+            # Only its own storage is writable; the other cache's and the filesystem's top are not.
+            self.assertIn(f"\nReadWritePaths=/var/lib/portikus-registry/{name}\n", text)
+            self.assertNotIn("ReadWritePaths=/var/lib/portikus-registry\n", text)
+
+    def test_each_config_is_readable_by_its_own_cache_only(self):
+        for name, ids in (("hub", self.HUB), ("ghcr", self.GHCR)):
+            self.helper.render(name)
+            config = self.config / f"{name}.yml"
+            self.assertEqual(stat.S_IMODE(config.stat().st_mode), 0o640)
+            owners = [v for k, v in self.owned.items() if os.path.basename(k).startswith(f".{name}.yml.")]
+            self.assertEqual(owners, [(0, ids[1])])
+            self.assertEqual(self.owned[str(self.mount / name)], ids)
+
+    def test_render_hands_over_storage_another_user_left_behind(self):
+        hub = self.mount / "hub"
+        (hub / "docker" / "registry").mkdir(parents=True)
+        (hub / "docker" / "registry" / "data").write_text("x")
+        outside = Path(self.tmp.name) / "outside"
+        outside.mkdir()
+        (outside / "secret").write_text("x")
+        (hub / "docker" / "link").symlink_to(outside)
+        self.helper.render("hub")
+        for path in (hub, hub / "docker", hub / "docker" / "registry", hub / "docker" / "registry" / "data",
+                     hub / "docker" / "link"):
+            self.assertEqual(self.owned[str(path)], self.HUB, path)
+        self.assertNotIn(str(outside), self.owned)
+        self.assertNotIn(str(outside / "secret"), self.owned)
+        self.assertFalse(any(k.startswith(str(self.mount / "ghcr")) for k in self.owned))
+
+    def test_storage_its_own_user_holds_is_not_walked(self):
+        self.host.ids = {"hub": (os.getuid(), os.getgid())}
+        (self.mount / "hub" / "docker").mkdir(parents=True)
+        self.helper.render("hub")
+        self.assertEqual(list(k for k in self.owned if k.startswith(str(self.mount))), [str(self.mount / "hub")])
+
+    def test_own_hands_each_cache_its_config_and_storage(self):
+        for name in ("hub", "ghcr"):
+            (self.config / f"{name}.yml").write_text("{}")
+            (self.mount / name / "docker").mkdir(parents=True)
+        self.assertEqual(self.helper.own(), 0)
+        for name, ids in (("hub", self.HUB), ("ghcr", self.GHCR)):
+            self.assertEqual(self.owned[str(self.config / f"{name}.yml")], (0, ids[1]))
+            self.assertEqual(self.owned[str(self.mount / name)], ids)
+            self.assertEqual(self.owned[str(self.mount / name / "docker")], ids)
+
+    def test_own_touches_only_configs_while_the_cache_is_off_or_unmounted(self):
+        (self.config / "ghcr.yml").write_text("{}")
+        self.host.mounted = False
+        self.assertEqual(self.helper.own(), 0)
+        self.assertEqual(self.owned, {str(self.config / "ghcr.yml"): (0, self.GHCR[1])})
 
 
 class GhcrTest(Base):

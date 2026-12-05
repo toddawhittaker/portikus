@@ -69,20 +69,15 @@ test("before the helper first reports, the page says so", async ({ page }) => {
 	await expect(page.getByTestId("docker-hub-state")).toContainText("No account is set");
 });
 
-test("the Docker Hub account is write-only: refusals, set, never shown, removed", async ({
+test("every Docker Hub account is refused: the cache stays anonymous and nothing is sent", async ({
 	page,
 }) => {
 	await writeRegistryStatus();
 	await open(page);
 	const card = page.getByTestId("docker-hub");
-	await expect(card).toContainText('"Public Repo Read-only" scope');
-	await expect(page.getByTestId("docker-hub-warning")).toContainText(
-		"use an account with no private repositories",
-	);
-	await expect(page.getByTestId("docker-hub-warning")).toContainText(
-		"empties the cache",
-	);
+	await expect(page.getByTestId("docker-hub-state")).toContainText("No account is set");
 
+	// The page's own field checks come first.
 	await card.getByLabel("Docker Hub username").fill("No Such User");
 	await card.getByLabel("Access token").fill("short");
 	await card.getByRole("button", { name: "Save account" }).click();
@@ -90,25 +85,36 @@ test("the Docker Hub account is write-only: refusals, set, never shown, removed"
 	await expect(card.getByText(/8 to 200 characters/)).toBeVisible();
 	expect(await registryRequests()).toEqual([]);
 
+	// A well-formed account is refused by the server, which says why.
 	const token = `fake-token-${randomUUID()}`;
 	await card.getByLabel("Docker Hub username").fill("teacher01");
 	await card.getByLabel("Access token").fill(token);
 	await card.getByRole("button", { name: "Save account" }).click();
-	expect(await takeRegistryRequest()).toEqual({
-		kind: "set-hub-credential",
-		username: "teacher01",
-		token,
-	});
-	await expect(card.getByLabel("Access token")).toHaveValue("");
-	await expect(page.getByTestId("docker-hub-waiting")).toBeVisible();
+	const alert = card.getByRole("alert");
+	await expect(alert).toContainText(
+		"The Docker cache pulls from Docker Hub anonymously and takes no account.",
+	);
+	await expect(alert).toContainText(
+		"Docker Hub cannot show that a token reads only public repositories",
+	);
+	await expect(alert).not.toContainText(token);
+	await expect(page.getByTestId("docker-hub-waiting")).toHaveCount(0);
+	await expect(page.getByTestId("docker-hub-state")).toContainText("No account is set");
+	expect(await registryRequests()).toEqual([]);
+	await expectNoViolations(page);
 
-	// The helper applies it; the page learns only that one is set.
-	await writeRegistryStatus({ hubCredentialSet: true, lastClearReason: "credential" });
+	// Nothing was stored, so a reload still says the cache is anonymous.
 	await page.reload();
-	await expect(page.getByTestId("docker-hub-state")).toContainText("An account is set");
+	await expect(page.getByTestId("docker-hub-state")).toContainText("No account is set");
+	await expect(card.getByRole("button", { name: "Remove account…" })).toHaveCount(0);
 	expect(await page.content()).not.toContain(token);
-	expect(await page.content()).not.toContain("teacher01");
+});
 
+test("an account an earlier release stored can still be removed", async ({ page }) => {
+	await writeRegistryStatus({ hubCredentialSet: true });
+	await open(page);
+	const card = page.getByTestId("docker-hub");
+	await expect(page.getByTestId("docker-hub-state")).toContainText("An account is set");
 	await card.getByRole("button", { name: "Remove account…" }).click();
 	const dialog = page.getByTestId("docker-hub-remove-dialog");
 	await dialog.getByRole("button", { name: "Remove account" }).click();

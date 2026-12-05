@@ -3,15 +3,7 @@
  * audited without the token, helper requests written atomically with mode
  * 0600, and a usage report that carries counts only.
  */
-import {
-	mkdir,
-	mkdtemp,
-	readdir,
-	readFile,
-	rm,
-	stat,
-	writeFile,
-} from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -38,7 +30,11 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { applyDefaultSeed } from "../docker/default-seed.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
-import { usageReport, usageWindowStart } from "./admin-docker.js";
+import {
+	HUB_CREDENTIAL_REFUSED,
+	usageReport,
+	usageWindowStart,
+} from "./admin-docker.js";
 
 const TOKEN = "dckr_pat_SECRET-token-123";
 
@@ -431,38 +427,31 @@ dbDescribe("PUT /admin/docker/settings", () => {
 });
 
 dbDescribe("the Hub credential (ruling S5)", () => {
-	test("PUT writes a 0600 request file atomically, audits only 'set', answers 204", async () => {
+	// The cache serves public images only (SPEC.md section 16.6), and Docker Hub
+	// cannot show that a token reads public repositories only.
+	test("PUT refuses every credential: no request file, no audit, nothing echoed", async () => {
 		const res = await send(carol, "PUT", "/admin/docker/hub-credential", {
 			username: "portikuslab",
 			token: TOKEN,
 		});
-		expect(res.statusCode).toBe(204);
-		expect(res.body).toBe("");
-		const names = await readdir(jobsDir);
-		// No temporary file is left behind.
-		expect(names.filter((n) => n.startsWith("."))).toEqual([]);
-		const [name] = names;
-		expect(name).toMatch(/^request-[0-9a-f-]{36}\.json$/);
-		expect((await stat(join(jobsDir, name ?? ""))).mode & 0o777).toBe(0o600);
-		const [file] = await requests();
-		expect(file?.request).toEqual({
-			kind: "set-hub-credential",
-			username: "portikuslab",
-			token: TOKEN,
+		expect(res.statusCode).toBe(400);
+		expect(res.json()).toMatchObject({
+			code: "VALIDATION_FAILED",
+			message: HUB_CREDENTIAL_REFUSED,
 		});
-		const audits = await dockerAudits();
-		expect(audits).toHaveLength(1);
-		expect(audits[0]?.metadata).toEqual({ change: "set" });
-		expect(JSON.stringify(audits)).not.toContain(TOKEN);
-		expect(JSON.stringify(audits)).not.toContain("portikuslab");
+		expect(res.body).not.toContain(TOKEN);
+		expect(res.body).not.toContain("portikuslab");
+		expect(await readdir(jobsDir)).toEqual([]);
+		expect(await dockerAudits()).toEqual([]);
 	});
 
-	test("a malformed credential is refused without echoing it", async () => {
+	test("a malformed credential is refused the same way, without echoing it", async () => {
 		const res = await send(carol, "PUT", "/admin/docker/hub-credential", {
 			username: "Bad User",
 			token: `${TOKEN} with space`,
 		});
 		expect(res.statusCode).toBe(400);
+		expect(res.json().message).toBe(HUB_CREDENTIAL_REFUSED);
 		expect(res.body).not.toContain(TOKEN);
 		expect(await requests()).toEqual([]);
 		expect(await dockerAudits()).toEqual([]);

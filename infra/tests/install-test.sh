@@ -752,7 +752,7 @@ ALERT_DROPINS='/etc/systemd/system/caddy.service.d/20-portikus-alert.conf /etc/s
 # Units apt remove leaves enabled and running (postrm's SETUP_BOOT_UNITS).
 BOOT_UNITS_KEPT='^portikus-(storage-attach|workspace-limits)\.service '
 # Every account a Portikus service runs as; none may keep a process.
-SERVICE_USERS=portikus,portikus-worker,portikus-controller,portikus-registry,portikus-dex,portikus-wsproxy
+SERVICE_USERS=portikus,portikus-worker,portikus-controller,portikus-registry-hub,portikus-registry-ghcr,portikus-dex,portikus-wsproxy
 
 # The running cluster's unit, such as postgresql@17-main.service.
 postgresql_unit() { vm "systemctl list-units --plain --no-legend 'postgresql@*.service'" | awk 'NR == 1 { print $1 }'; }
