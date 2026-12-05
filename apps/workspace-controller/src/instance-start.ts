@@ -20,7 +20,7 @@ import { ensureVolume } from "./host.js";
 import { IncusError } from "./incus.js";
 import { Instance } from "./incus-shapes.js";
 import { writeCpuAllowance } from "./instance-usage.js";
-import { checkIsolation } from "./isolation-check.js";
+import { checkIsolation, checkVolume } from "./isolation-check.js";
 import {
 	dockerDevice,
 	enc,
@@ -103,6 +103,8 @@ export async function startInstance(
 	const recoveryAttached =
 		opts.recoveryGiB !== undefined &&
 		(await ensureRecoveryDevice(host, name, opts.recoveryGiB, signal));
+
+	await checkAttachedVolumes(host, name, opts, signal);
 
 	// A throttle ends at a stop unless the worker says it is held; a held
 	// one is set before the instance runs, so it never runs at full speed.
@@ -475,5 +477,35 @@ async function ensureRecoveryDevice(
 			"could not attach the recovery volume; starting without it",
 		);
 		return false;
+	}
+}
+
+/**
+ * Refuse to start on a volume that is shared or has the wrong quota. Runs
+ * after the Docker and recovery devices are put back, so a volume adopted
+ * just now is checked like one attached all along. The home size is not in
+ * the start request, so only its attachment is checked.
+ */
+async function checkAttachedVolumes(
+	host: ProviderHost,
+	name: string,
+	opts: StartOptions,
+	signal: AbortSignal,
+): Promise<void> {
+	const inst = await host.client.get(`/1.0/instances/${enc(name)}`, Instance, signal);
+	const volumes = [
+		{ device: "home", gib: null, seeded: false },
+		{ device: "docker", gib: opts.dockerGiB ?? null, seeded: true },
+		{ device: "recovery", gib: opts.recoveryGiB ?? null, seeded: false },
+	];
+	for (const { device, gib, seeded } of volumes) {
+		if (!inst.devices?.[device]) continue;
+		await checkVolume(
+			host,
+			`${name}-${device}`,
+			{ instance: name, gib, seeded },
+			"started",
+			signal,
+		);
 	}
 }
