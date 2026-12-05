@@ -632,15 +632,19 @@ async function dropWithoutEnv(deps: HelperDeps): Promise<string | null> {
  * Learned names are kept. A site that never applied (the default-open
  * marker) gets the default open table again. With neither file the table
  * stays as it is: lost state must never swap a restrictive table for the open one.
- * Nor does it while an apply is marked unfinished.
+ * While an apply is marked unfinished it loads drop-all instead, and keeps the marker.
  * It does not rewrite applied.json, so applied.bridge keeps the old name after
  * a bridge rename; renaming the bridge is not supported.
  */
 async function rerenderTable(deps: HelperDeps, env: EgressEnv): Promise<void> {
 	if (await applyingMarked(deps)) {
-		// The services may still hold a failed policy; drop-all waits for the next request.
+		// A killed apply may have left a half-applied allow-list loaded, with
+		// Squid not yet reloaded to match. Load drop-all, as egress-guard.sh
+		// does when the marker exists, and keep the marker so the next apply
+		// restores normally.
+		await loadTable(deps, renderDropAll(env));
 		process.stderr.write(
-			"egress apply: an apply did not finish; left the table as it is until a policy applies\n",
+			"egress apply: an apply did not finish; dropped workspace forwarding until a policy applies\n",
 		);
 		return;
 	}
