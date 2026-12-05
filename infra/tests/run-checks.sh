@@ -71,10 +71,13 @@ run_group() {
       check bash infra/tests/host-hardening-test.sh
       check bash infra/tests/alert-command-test.sh
       check bash infra/tests/admin-signin-remote-test.sh
+      check bash infra/tests/sign-in-trial-test.sh
+      check bash infra/tests/oidc-mock-place-test.sh
       ;;
     # Each suite stubs the system commands its job calls.
     python)
       check python3 -B infra/tests/totp_test.py
+      check python3 -B infra/tests/oidc_mock_test.py
       check python3 -B -m unittest discover -s packaging/image/tests
       check python3 -B -m unittest discover -s packaging/registry/tests
       check python3 -B -m unittest discover -s packaging/root-shell/tests
