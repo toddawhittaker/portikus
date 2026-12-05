@@ -7,24 +7,35 @@
 # does, then runs infra/tests/load/driver.mjs on the VM: N workspaces start
 # within the ramp and hold steady activity, and the driver reports latency
 # percentiles, the footprint per workspace, and a pass or fail per criterion.
+# The final phase is the noisy-neighbour run (SPEC.md 25.2): the last
+# student's workspace floods its own sockets, files, disk and messages, slow
+# anonymous connections hold the edge, and the others must sign in, save a
+# file and open a terminal within 5 seconds each while the API's memory and
+# queues stay bounded. So N is the class size plus one abusive workspace.
 #
-# It runs on the rehearsal VM only: the target must be the address
-# PORTIKUS_REHEARSAL_VM_IP names (make load-test sets it). It refuses while
-# Ansible is converging the VM, and refuses when the VM cannot take N more
-# workspaces. It deletes only the users it recorded and the workspaces they
-# own, on any exit.
+# It runs on the rehearsal VM: the target must be the address
+# PORTIKUS_REHEARSAL_VM_IP names (make load-test sets it). The one exception
+# is the full-class run on the production server before a class starts
+# (SPEC.md 25.2, 30): PORTIKUS_LOAD_PRODUCTION_ONCE set to the target's
+# address allows it once, and only while the server holds no workspace. The
+# run records itself in /var/lib/portikus/load-test-production on the
+# server before it creates anything, and any later run that finds that file
+# is refused. It refuses while Ansible is converging the VM, and refuses when
+# the VM cannot take N more workspaces. It deletes only the users it
+# recorded and the workspaces they own, on any exit.
 #
 # Environment: LOAD_STEADY_SECONDS (900), LOAD_RAMP_SECONDS (48),
-# LOAD_TICK_SECONDS (5), LOAD_RECOVERY_SECONDS (300), LOAD_OUT (directory for
-# the results JSON), PORTIKUS_PUBLIC_HOST, PORTIKUS_PUBLIC_PORT and
-# PORTIKUS_REHEARSAL_VM_IP.
+# LOAD_TICK_SECONDS (5), LOAD_RECOVERY_SECONDS (300), LOAD_NOISY_SECONDS
+# (600), LOAD_PROBE_SECONDS (15), LOAD_SLOW_CLIENTS (200), LOAD_OUT
+# (directory for the results JSON), PORTIKUS_PUBLIC_HOST,
+# PORTIKUS_PUBLIC_PORT, PORTIKUS_REHEARSAL_VM_IP and
+# PORTIKUS_LOAD_PRODUCTION_ONCE.
 set -uo pipefail
 
-VM="${1:?Usage: load-test.sh <vm-ip> [N] [--sweep]}"
+VM="${1:-}"
 N="${2:-25}"
 SWEEP=no
 [ "${3:-}" = "--sweep" ] && SWEEP=yes
-[[ "$N" =~ ^[1-9][0-9]*$ ]] || { echo "N must be a positive number, not '${N}'" >&2; exit 2; }
 
 ISSUER="urn:portikus:loadtest"
 WORKSPACE_SCRIPT="/var/lib/portikus/incus/workspace.sh"
@@ -45,6 +56,12 @@ RESERVE_MIB=2048
 GIB_PER_WORKSPACE=1
 MIN_POOL_FREE_GIB=10
 MAX_POOL_META_PERCENT=80
+# What the abusive workspace writes: a 1 GiB file, 1 GiB overwritten in
+# place, four uploads and many small files.
+ABUSE_GIB=3
+# On the target: the record of the one production run.
+PRODUCTION_RECORD=/var/lib/portikus/load-test-production
+TARGET_KIND=""
 
 created_subjects=()
 driver_pid=""
@@ -75,6 +92,51 @@ pool_used_gib() {
     | awk '{ printf "%.2f", $1 * $2 / 100 }'
 }
 
+# Sets TARGET_KIND to rehearsal or production, or refuses the target.
+check_target() {
+  local once="${PORTIKUS_LOAD_PRODUCTION_ONCE:-}" used others
+  if [ -n "${PORTIKUS_REHEARSAL_VM_IP:-}" ] && [ "$VM" = "$PORTIKUS_REHEARSAL_VM_IP" ]; then
+    TARGET_KIND=rehearsal
+    return 0
+  fi
+  if [ -z "$once" ]; then
+    echo "preflight: ${VM} is not the rehearsal VM (${PORTIKUS_REHEARSAL_VM_IP:-none in its state}); the load test runs there only, except the one full-class run on the production server before a class (PORTIKUS_LOAD_PRODUCTION_ONCE)." >&2
+    return 1
+  fi
+  if [ "$once" != "$VM" ]; then
+    echo "preflight: PORTIKUS_LOAD_PRODUCTION_ONCE names ${once}, not ${VM}; nothing was created." >&2
+    return 1
+  fi
+  used=$(ssh_vm "sudo cat ${PRODUCTION_RECORD} 2>/dev/null; true") || { echo "preflight: ${VM} does not answer SSH." >&2; return 1; }
+  if [ -n "$used" ]; then
+    echo "preflight: the one production load run on ${VM} was already used (${PRODUCTION_RECORD}: ${used%%$'\n'*}); nothing was created." >&2
+    return 1
+  fi
+  others=$(psql_vm "SELECT count(*) FROM workspaces w LEFT JOIN users u ON u.id = w.owner_user_id WHERE u.oidc_issuer IS DISTINCT FROM '${ISSUER}'") \
+    || { echo "preflight: could not count the workspaces on ${VM}." >&2; return 1; }
+  if [ "$others" != "0" ]; then
+    echo "preflight: ${VM} holds ${others} workspace(s); the production load run is only for a server that is still empty." >&2
+    return 1
+  fi
+  TARGET_KIND=production
+  echo "PORTIKUS_LOAD_PRODUCTION_ONCE: the one full-class run on the production server ${VM}."
+}
+
+# Writes the record without overwriting one, so two runs racing get one claim.
+claim_production_run() {
+  local version="$1"
+  printf 'started %s run %s N=%s package %s\n' "$(date -u +%FT%TZ)" "$RUN_ID" "$N" "${version:-none}" \
+    | ssh_vm_stdin "sudo sh -c 'set -C; umask 022; cat >${PRODUCTION_RECORD}'" \
+    || { echo "preflight: could not record the production run in ${PRODUCTION_RECORD} (another run may have claimed it); nothing was created." >&2; return 1; }
+  echo "Recorded the production run in ${PRODUCTION_RECORD} on ${VM}; the override cannot be used again."
+}
+
+record_production_result() {
+  [ "$TARGET_KIND" = production ] || return 0
+  printf 'finished %s driver status %s\n' "$(date -u +%FT%TZ)" "$1" \
+    | ssh_vm_stdin "sudo sh -c 'cat >>${PRODUCTION_RECORD}'" || echo "Could not add the result to ${PRODUCTION_RECORD}."
+}
+
 preflight() {
   local host version mem_mib need_mib pool size data meta free_gib need_gib leftovers
   echo "--- Portikus load test ---"
@@ -82,10 +144,7 @@ preflight() {
   exec {LOCK_FD}>>"${TMPDIR:-/tmp}/portikus-loadtest-${VM}.lock"
   flock -n "$LOCK_FD" || { echo "preflight: another load run against ${VM} is live; nothing was created." >&2; return 1; }
 
-  if [ -z "${PORTIKUS_REHEARSAL_VM_IP:-}" ] || [ "$VM" != "$PORTIKUS_REHEARSAL_VM_IP" ]; then
-    echo "preflight: ${VM} is not the rehearsal VM (${PORTIKUS_REHEARSAL_VM_IP:-none in its state}); the load test runs there only." >&2
-    return 1
-  fi
+  check_target || return 1
   host=$(ssh_vm hostname) || { echo "preflight: ${VM} does not answer SSH." >&2; return 1; }
   if pgrep -af ansible-playbook | grep -q "PORTIKUS_VM_IP=${VM} " || [ -n "$(ssh_vm "pgrep -f '[a]nsible' ; true")" ]; then
     echo "preflight: Ansible is converging ${VM}; try again when it has finished." >&2
@@ -127,7 +186,7 @@ preflight() {
   pool=$(ssh_vm "sudo lvs --noheadings --nosuffix --units g -o lv_size,data_percent,metadata_percent portikus-data/thinpool")
   read -r size data meta <<<"$pool"
   free_gib=$(awk -v s="$size" -v d="$data" 'BEGIN { printf "%d", s * (100 - d) / 100 }')
-  need_gib=$(( N * GIB_PER_WORKSPACE + MIN_POOL_FREE_GIB ))
+  need_gib=$(( N * GIB_PER_WORKSPACE + ABUSE_GIB + MIN_POOL_FREE_GIB ))
   POOL_BEFORE=$(pool_used_gib)
   echo "Thin pool: ${free_gib} GiB free, metadata ${meta}% (need ${need_gib} GiB, under ${MAX_POOL_META_PERCENT}%)"
   if [ "$mem_mib" -lt "$need_mib" ]; then
@@ -138,6 +197,7 @@ preflight() {
     echo "preflight: the thin pool cannot take ${N} more workspaces; nothing was created." >&2
     return 1
   fi
+  [ "$TARGET_KIND" != production ] || claim_production_run "$version"
 }
 
 # Users are recorded before they exist, so a run that dies still removes them.
@@ -160,10 +220,11 @@ mint_users() {
 run_driver() {
   local config
   ssh_vm "install -d -m 0700 ${REMOTE_DIR}" || return 1
-  tar -C "${HERE}/load" -cf - http.mjs code-help.mjs student.mjs driver.mjs | ssh_vm_stdin "tar -C ${REMOTE_DIR} -xf -" || return 1
-  config=$(printf '{"api":"%s","students":%s,"rampSeconds":%s,"steadySeconds":%s,"tickSeconds":%s,"recoverySeconds":%s,"sampleSeconds":15,"previewPort":5173,"stopFile":"%s/stop","resultFile":"%s/result.json"}' \
+  tar -C "${HERE}/load" -cf - http.mjs code-help.mjs student.mjs noisy.mjs driver.mjs | ssh_vm_stdin "tar -C ${REMOTE_DIR} -xf -" || return 1
+  config=$(printf '{"api":"%s","students":%s,"rampSeconds":%s,"steadySeconds":%s,"tickSeconds":%s,"recoverySeconds":%s,"noisySeconds":%s,"probeSeconds":%s,"slowClients":%s,"drainSeconds":30,"apiPort":3000,"sampleSeconds":15,"previewPort":5173,"stopFile":"%s/stop","resultFile":"%s/result.json"}' \
     "$API" "$STUDENTS_JSON" "${LOAD_RAMP_SECONDS:-48}" "${LOAD_STEADY_SECONDS:-900}" \
-    "${LOAD_TICK_SECONDS:-5}" "${LOAD_RECOVERY_SECONDS:-300}" "$REMOTE_DIR" "$REMOTE_DIR")
+    "${LOAD_TICK_SECONDS:-5}" "${LOAD_RECOVERY_SECONDS:-300}" "${LOAD_NOISY_SECONDS:-600}" \
+    "${LOAD_PROBE_SECONDS:-15}" "${LOAD_SLOW_CLIENTS:-200}" "$REMOTE_DIR" "$REMOTE_DIR")
   # The configuration holds the session tokens, so it goes on standard input.
   printf '%s' "$config" | ssh_vm_stdin "cd ${REMOTE_DIR} && NODE_EXTRA_CA_CERTS=${CA} /usr/lib/portikus/node/bin/node driver.mjs" &
   driver_pid=$!
@@ -239,19 +300,30 @@ cleanup() {
   created_subjects=()
 }
 
-trap cleanup EXIT
-trap 'exit 130' INT TERM
+main() {
+  [ -n "$VM" ] || { echo "Usage: load-test.sh <vm-ip> [N] [--sweep]" >&2; exit 2; }
+  # One abusive workspace and at least one student beside it.
+  if ! [[ "$N" =~ ^[1-9][0-9]*$ ]] || [ "$N" -lt 2 ]; then
+    echo "N must be a number of at least 2, not '${N}'" >&2
+    exit 2
+  fi
+  trap cleanup EXIT
+  trap 'exit 130' INT TERM
 
-preflight || { trap - EXIT; exit 1; }
-mint_users || exit 1
-DRIVER_STATUS=3
-run_driver
-report_disk
-[ -f "$RESULT" ] && echo "Results: ${RESULT}"
-case "$DRIVER_STATUS" in
-  0) echo "--- Load test PASSED at N=${N} ---" ;;
-  1) echo "--- Load test FAILED at N=${N}: a criterion was not met ---" ;;
-  2) echo "--- Load test stopped early ---" ;;
-  *) echo "--- Load test did not complete (driver status ${DRIVER_STATUS}) ---" ;;
-esac
-exit "$DRIVER_STATUS"
+  preflight || { trap - EXIT; exit 1; }
+  mint_users || exit 1
+  DRIVER_STATUS=3
+  run_driver
+  record_production_result "$DRIVER_STATUS"
+  report_disk
+  [ -f "$RESULT" ] && echo "Results: ${RESULT}"
+  case "$DRIVER_STATUS" in
+    0) echo "--- Load test PASSED at N=${N} ---" ;;
+    1) echo "--- Load test FAILED at N=${N}: a criterion was not met ---" ;;
+    2) echo "--- Load test stopped early ---" ;;
+    *) echo "--- Load test did not complete (driver status ${DRIVER_STATUS}) ---" ;;
+  esac
+  exit "$DRIVER_STATUS"
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then main; fi
