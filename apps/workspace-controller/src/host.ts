@@ -325,8 +325,10 @@ export interface VolumeExpectation {
 
 /**
  * Why an existing volume must not be adopted, or null when it is as
- * expected: attached to no instance but its owner, and sized exactly to the
- * quota (plus a Docker volume's recorded seed share). Nothing is corrected.
+ * expected: attached to no instance but its owner, and limited to no more
+ * than the quota (plus a Docker volume's recorded seed share). A smaller
+ * volume is accepted: a lowered quota cannot shrink one, and a raised quota
+ * is grown after the start. Nothing is corrected.
  * The pool is the one the volume is read from.
  */
 export async function volumeProblem(
@@ -367,10 +369,10 @@ export async function volumeProblem(
 	const size = info.config?.size;
 	const bytes = parseIncusSize(size);
 	if (bytes === null) {
-		return `volume ${volume} has no readable size limit (${size ?? "none"}), expected ${expectedGiB}GiB`;
+		return `volume ${volume} has no readable size limit (${size ?? "none"}), at most ${expectedGiB}GiB is allowed`;
 	}
-	if (bytes !== expectedGiB * 2 ** 30) {
-		return `volume ${volume} is sized ${size}, expected ${expectedGiB}GiB`;
+	if (bytes > expectedGiB * 2 ** 30) {
+		return `volume ${volume} is sized ${size}, more than the ${expectedGiB}GiB allowed`;
 	}
 	return null;
 }

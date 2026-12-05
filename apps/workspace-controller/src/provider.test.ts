@@ -3551,7 +3551,7 @@ describe("adopting an existing volume (SPEC.md 24.9, 24.5 S4)", () => {
 		expect(startedVolumes(state)).toHaveLength(1);
 	});
 
-	test("start refuses a Docker volume with the wrong quota and changes nothing", async () => {
+	test("start refuses a Docker volume larger than its quota and changes nothing", async () => {
 		const state = fakeIncus();
 		state.volumes.set("ws-test-docker", "200GiB");
 		serveIncus(state);
@@ -3561,7 +3561,7 @@ describe("adopting an existing volume (SPEC.md 24.9, 24.5 S4)", () => {
 		).rejects.toMatchObject({
 			code: "OPERATION_FAILED",
 			message: expect.stringContaining(
-				"volume ws-test-docker is sized 200GiB, expected 20GiB",
+				"volume ws-test-docker is sized 200GiB, more than the 20GiB allowed",
 			),
 		});
 		expect(startedVolumes(state)).toHaveLength(0);
@@ -3572,7 +3572,18 @@ describe("adopting an existing volume (SPEC.md 24.9, 24.5 S4)", () => {
 		expect(state.patches).toHaveLength(0);
 	});
 
-	test("start refuses a recovery volume with the wrong quota or no size limit", async () => {
+	test("start accepts a volume smaller than or equal to its quota", async () => {
+		for (const size of ["3GiB", "2GiB"]) {
+			const state = fakeIncus();
+			state.volumes.set("ws-test-recovery", size);
+			state.volumes.set("ws-test-docker", "10GiB");
+			serveIncus(state);
+			await provider.start("ws-test", { ...START, dockerGiB: 20, recoveryGiB: 3 });
+			expect(startedVolumes(state)).toHaveLength(1);
+		}
+	});
+
+	test("start refuses a recovery volume larger than its quota or with no readable size limit", async () => {
 		for (const size of ["10GiB", "", "lots"]) {
 			const state = fakeIncus();
 			state.volumes.set("ws-test-recovery", size);
@@ -3602,13 +3613,13 @@ describe("adopting an existing volume (SPEC.md 24.9, 24.5 S4)", () => {
 		await provider.start("ws-test", { ...START, dockerGiB: 20 });
 		expect(startedVolumes(state)).toHaveLength(1);
 
-		// The share does not cover a size that is off by anything else.
+		// The share raises the ceiling by exactly itself.
 		state.status = "Stopped";
 		state.volumes.set("ws-test-docker", "27GiB");
 		await expect(
 			provider.start("ws-test", { ...START, dockerGiB: 20 }),
 		).rejects.toMatchObject({
-			message: expect.stringContaining("sized 27GiB, expected 26GiB"),
+			message: expect.stringContaining("sized 27GiB, more than the 26GiB allowed"),
 		});
 	});
 
@@ -3629,7 +3640,9 @@ describe("adopting an existing volume (SPEC.md 24.9, 24.5 S4)", () => {
 		serveIncus(state);
 		await expect(
 			provider.start("ws-test", { ...START, recoveryGiB: 3 }),
-		).rejects.toMatchObject({ message: expect.stringContaining("expected 3GiB") });
+		).rejects.toMatchObject({
+			message: expect.stringContaining("more than the 3GiB allowed"),
+		});
 	});
 
 	test("a Docker volume put back after a failed reset is checked before the start", async () => {
@@ -3667,11 +3680,11 @@ describe("adopting an existing volume (SPEC.md 24.9, 24.5 S4)", () => {
 	});
 
 	test.each([
-		["home", "ws-test-home", "sized 30GiB, expected 25GiB"],
-		["Docker", "ws-test-docker", "sized 30GiB, expected 20GiB"],
-		["recovery", "ws-test-recovery", "sized 30GiB, expected 3GiB"],
+		["home", "ws-test-home", "sized 30GiB, more than the 25GiB allowed"],
+		["Docker", "ws-test-docker", "sized 30GiB, more than the 20GiB allowed"],
+		["recovery", "ws-test-recovery", "sized 30GiB, more than the 3GiB allowed"],
 	])(
-		"create refuses an existing %s volume with the wrong quota before the instance",
+		"create refuses an existing %s volume larger than its quota before the instance",
 		async (_kind, volume, reason) => {
 			const state = fakeIncus();
 			state.volumes.set(volume, "30GiB");
@@ -3685,6 +3698,22 @@ describe("adopting an existing volume (SPEC.md 24.9, 24.5 S4)", () => {
 			expect(state.instanceCreates).toHaveLength(0);
 		},
 	);
+
+	test("create adopts an existing volume smaller than its quota, and refuses one with no size", async () => {
+		const state = fakeIncus();
+		state.volumes.set("ws-test-home", "10GiB");
+		serveIncus(state);
+		expect((await provider.create("ws-test", SIZES)).created).toBe(true);
+
+		const unlimited = fakeIncus();
+		unlimited.volumes.set("ws-test-home", "");
+		serveIncus(unlimited);
+		await expect(provider.create("ws-test", SIZES)).rejects.toMatchObject({
+			message: expect.stringContaining(
+				"volume ws-test-home has no readable size limit",
+			),
+		});
+	});
 
 	test("create refuses an existing volume attached to another instance", async () => {
 		const state = fakeIncus();
