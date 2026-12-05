@@ -1,4 +1,5 @@
 // Before a start: the instance's effective Incus settings must match the production profile (SPEC.md 24.4, 24.5).
+import { LimitMemoryMiB, LimitProcesses } from "@portikus/contracts";
 import {
 	CODING_AGENTS_HOST_DIR,
 	CODING_AGENTS_WORKSPACE_DIR,
@@ -46,10 +47,20 @@ export const SECURITY_KEYS: Record<string, { value: string; required: boolean }>
 };
 
 /**
- * Limits only the profile may set. The worker writes `limits.cpu` itself
- * for CPU allowances, so that one is not here.
+ * Limits the profile must set. An instance may set its own only in the form
+ * and range an administrator's per-workspace limit is written in (SPEC.md
+ * 20.1). The worker writes `limits.cpu` itself, so that one is not here.
  */
 export const PROFILE_LIMITS = ["limits.memory", "limits.processes"];
+
+/** Whether `value` is an instance-level limit the platform could have written for `key`. */
+function platformLimit(key: string, value: string): boolean {
+	if (key === "limits.memory") {
+		const mib = /^(\d+)MiB$/.exec(value)?.[1];
+		return mib !== undefined && LimitMemoryMiB.safeParse(Number(mib)).success;
+	}
+	return /^\d+$/.test(value) && LimitProcesses.safeParse(Number(value)).success;
+}
 
 /** The keys the workspace NIC may carry; the two filters are required. */
 export const NIC_KEYS = new Set([
@@ -95,20 +106,33 @@ export async function checkIsolation(
 	}
 }
 
-function configProblem(
-	inst: Instance,
-	profile: Record<string, unknown>,
-): string | null {
-	for (const key of Object.keys(inst.config ?? {})) {
-		if (
+/** A key the instance sets itself that only the profile may set. */
+function instanceKeyProblem(own: Record<string, string>): string | null {
+	for (const [key, value] of Object.entries(own)) {
+		if (PROFILE_LIMITS.includes(key)) {
+			if (!platformLimit(key, value)) {
+				return `the instance sets ${key} to ${value}, which the platform never writes`;
+			}
+		} else if (
 			key.startsWith("security.") ||
 			key.startsWith("raw.") ||
 			key === "linux.kernel_modules" ||
-			PROFILE_LIMITS.includes(key)
+			key.startsWith("limits.memory") ||
+			key.startsWith("limits.kernel.")
 		) {
 			return `the instance sets ${key} itself`;
 		}
 	}
+	return null;
+}
+
+function configProblem(
+	inst: Instance,
+	profile: Record<string, unknown>,
+): string | null {
+	const own = inst.config ?? {};
+	const ownProblem = instanceKeyProblem(own);
+	if (ownProblem !== null) return ownProblem;
 	const expanded = inst.expanded_config ?? {};
 	for (const [key, value] of Object.entries(expanded)) {
 		if (key.startsWith("raw.") || key === "linux.kernel_modules")
@@ -123,12 +147,13 @@ function configProblem(
 	}
 	// Another profile on the instance could raise a limit the workspace profile sets.
 	for (const key of PROFILE_LIMITS) {
-		const want = profile[key];
-		if (typeof want !== "string" || want === "") {
+		const fromProfile = profile[key];
+		if (typeof fromProfile !== "string" || fromProfile === "") {
 			return `the ${key} profile limit is not set`;
 		}
+		const want = own[key] ?? fromProfile;
 		if (expanded[key] !== want) {
-			return `${key} is ${expanded[key] ?? "not set"}, not the profile's ${want}`;
+			return `${key} is ${expanded[key] ?? "not set"}, not the ${want} in effect`;
 		}
 	}
 	return null;

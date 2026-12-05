@@ -299,33 +299,73 @@ describe("the start refuses a workspace whose isolation drifted", () => {
 			reason: "the instance sets linux.kernel_modules itself",
 		},
 		{
-			what: "an instance-level memory limit, even one matching the profile",
+			what: "an instance-level memory limit in a form the platform never writes",
 			inst: drifted((i) => {
 				i.config["limits.memory"] = "6GiB";
 			}),
-			reason: "the instance sets limits.memory itself",
+			reason:
+				"the instance sets limits.memory to 6GiB, which the platform never writes",
 		},
 		{
-			what: "an instance-level process limit",
+			what: "an instance-level memory limit below the smallest the platform allows",
+			inst: drifted((i) => {
+				i.config["limits.memory"] = "100MiB";
+				i.expanded_config["limits.memory"] = "100MiB";
+			}),
+			reason:
+				"the instance sets limits.memory to 100MiB, which the platform never writes",
+		},
+		{
+			what: "an instance-level process limit above the largest the platform allows",
 			inst: drifted((i) => {
 				i.config["limits.processes"] = "100000";
 				i.expanded_config["limits.processes"] = "100000";
 			}),
-			reason: "the instance sets limits.processes itself",
+			reason:
+				"the instance sets limits.processes to 100000, which the platform never writes",
+		},
+		{
+			what: "an instance-level soft memory limit",
+			inst: drifted((i) => {
+				i.config["limits.memory.enforce"] = "soft";
+			}),
+			reason: "the instance sets limits.memory.enforce itself",
+		},
+		{
+			what: "instance-level swap",
+			inst: drifted((i) => {
+				i.config["limits.memory.swap"] = "true";
+			}),
+			reason: "the instance sets limits.memory.swap itself",
+		},
+		{
+			what: "an instance-level kernel resource limit",
+			inst: drifted((i) => {
+				i.config["limits.kernel.nofile"] = "1048576";
+			}),
+			reason: "the instance sets limits.kernel.nofile itself",
+		},
+		{
+			what: "an instance memory limit that a second profile overrides",
+			inst: drifted((i) => {
+				i.config["limits.memory"] = "2048MiB";
+				i.expanded_config["limits.memory"] = "64GiB";
+			}),
+			reason: "limits.memory is 64GiB, not the 2048MiB in effect",
 		},
 		{
 			what: "a second profile raising the memory limit",
 			inst: drifted((i) => {
 				i.expanded_config["limits.memory"] = "64GiB";
 			}),
-			reason: "limits.memory is 64GiB, not the profile's 6GiB",
+			reason: "limits.memory is 64GiB, not the 6GiB in effect",
 		},
 		{
 			what: "no process limit in effect",
 			inst: drifted((i) => {
 				delete i.expanded_config["limits.processes"];
 			}),
-			reason: "limits.processes is not set, not the profile's 2000",
+			reason: "limits.processes is not set, not the 2000 in effect",
 		},
 		{
 			what: "a profile that sets no memory limit",
@@ -424,6 +464,18 @@ describe("the start refuses a workspace whose isolation drifted", () => {
 		const inst = isolatedInstance({ home: HOME });
 		delete inst.config["volatile.idmap.next"];
 		inst.config["volatile.idmap.base"] = "1000000";
+		const fake = fakeIncus(inst, fakeHostNetwork());
+		await expect(provider(fake.client).start("ws-test", START)).resolves.toEqual({
+			ipv4: "127.0.0.1",
+		});
+	});
+
+	// SPEC.md 20.1: an administrator's per-workspace limits are the instance's own keys.
+	test("a workspace with an administrator's own memory and process limits starts", async () => {
+		const inst = isolatedInstance(
+			{ home: HOME },
+			{ "limits.memory": "2048MiB", "limits.processes": "1000" },
+		);
 		const fake = fakeIncus(inst, fakeHostNetwork());
 		await expect(provider(fake.client).start("ws-test", START)).resolves.toEqual({
 			ipv4: "127.0.0.1",
