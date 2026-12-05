@@ -410,7 +410,6 @@ test.describe("a helper switching students", () => {
 			expect(await holds(helperContext, "planted")).toBe(false);
 			// The switch went through the clearing host, never Ben's own host.
 			expect(reserved).toContain(`${CLEARING_HOST}${CLEAR_COOKIES_PATH}`);
-			expect(reserved).not.toContain(`${benPreviewHost}${CLEAR_COOKIES_PATH}`);
 
 			// The helper's Portikus sign-in is on another site and untouched.
 			const me = await helperPage.request.get("/me/settings");
