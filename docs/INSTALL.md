@@ -566,13 +566,23 @@ readable by root alone. Only Docker inside workspaces trusts it; the
 server, browsers and other tools do not.
 
 **The cache serves public images only.** Leave the Docker Hub credential
-empty, which uses anonymous access, or give a token with the "Public Repo
-Read-only" scope from an account that has no private repositories. Every
-workspace can use the cache and list what it holds, so a token that can read
-private repositories could show every student those images and any code or
-credentials inside them. Planned (#2421): Portikus will check the token
-when you set it and refuse one that can read a private repository
-(docs/SPEC.md section 16.6). Until then, check the token's scope yourself.
+empty, which uses anonymous access, or give a public-read-only token: a
+token with the "Public Repo Read-only" scope from an account that has no
+private repositories. Every workspace can use the cache and list what it
+holds, so a token that can read private repositories could show every
+student those images and any code or credentials inside them. When you
+set a token, Portikus checks it against Docker Hub: it lists the
+repositories the token can see in the account's own namespace and in every
+organization the account belongs to, and refuses the token if any is
+private, or if the check cannot finish. The Docker tab says why a token was
+refused. The check cannot see a private repository that another user owns
+and has added the account to as a collaborator, so use an account that has
+no private repositories and is a collaborator on none. A token stored by an
+earlier release is checked the same way when you upgrade; if it is refused,
+it is removed and the cache is emptied once (docs/SPEC.md section 16.6).
+The Docker Hub cache and the ghcr.io cache each run as their own user,
+`portikus-registry-hub` and `portikus-registry-ghcr`, which can read only
+their own configuration and write only their own storage.
 
 ### What saves disk and what saves bandwidth
 
@@ -967,15 +977,17 @@ cannot stay open side by side in one browser (docs/SPEC.md section 24.3).
   consoles with errors.
 - **No Cloudflare Access** on either name: it blocks LTI launches and
   API-key clients. Leave bot-blocking features off on the preview domain.
-- **Firewall.** The server needs port 443 open to the `cloudflared`
-  machine only. Port 80 is not needed, because certificates come through DNS
-  and plain HTTP is never involved. SSH is the same as for any install:
-  key-only, with limits on tries and on new connections. Planned (#2464):
-  in this layout the firewall will accept HTTPS only from the addresses in
-  `trusted_proxies` and keep port 80 closed, setup will refuse the layout
-  when `trusted_proxies` is empty, and Caddy will refuse a request from a
-  connector unless it carries exactly one valid `CF-Connecting-IP`
-  (docs/SPEC.md section 24.10).
+- **Firewall.** Answer Yes to `portikus/tunnel` (asked at medium
+  priority; `portikus portikus/tunnel boolean true` in a preseed). The
+  firewall then accepts HTTPS only from the addresses in `trusted_proxies`,
+  so the `cloudflared` machine is the only source that reaches the site,
+  and it keeps port 80 closed, because certificates come through DNS and
+  plain HTTP is never involved. Setup refuses this answer when
+  `trusted_proxies` is empty. Caddy refuses a request from a connector
+  unless it carries exactly one valid `CF-Connecting-IP`, and ignores the
+  header from any other source (docs/SPEC.md section 24.10). SSH is the
+  same as for any install: key-only, with limits on tries and on new
+  connections.
 
 ### Before you install: the backup disk
 
@@ -1006,8 +1018,8 @@ way, by its ID, below.
 
 ### Answers for this layout
 
-The questions about the preview domain, the trusted addresses and the
-second Cloudflare token are asked at debconf's medium priority, and a
+The questions about the preview domain, the trusted addresses, the tunnel
+answer and the second Cloudflare token are asked at debconf's medium priority, and a
 plain `apt install portikus` only shows high-priority ones. Set them in a
 preseed file (see "Unattended installs"), or run
 `sudo dpkg-reconfigure portikus`, which shows them. For this layout:
@@ -1016,6 +1028,7 @@ preseed file (see "Unattended installs"), or run
 portikus portikus/public_host string portikus.kitestringlabs.org
 portikus portikus/preview_suffix string kitestringlabs.dev
 portikus portikus/trusted_proxies string 10.20.20.10/32
+portikus portikus/tunnel boolean true
 portikus portikus/admin_email string admin@portikus.kitestringlabs.org
 portikus portikus/tls select letsencrypt
 portikus portikus/acme_email string you@example.edu
