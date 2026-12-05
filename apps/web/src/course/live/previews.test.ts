@@ -1,13 +1,20 @@
 import { PreviewGrantRequest } from "@portikus/contracts";
 import { afterEach, expect, test, vi } from "vitest";
 import { json, stubFetch } from "../../test-utils.js";
-import { LiveListening, openLivePreview } from "./previews.js";
+import { LAST_HELPED_KEY, LiveListening, openLivePreview } from "./previews.js";
 
 const REF = { courseId: "c1", sessionId: "s1" };
 const BOOTSTRAP =
 	"https://ws-1234abcd-5173.preview.example.edu/__portikus/bootstrap?t=x";
 
-afterEach(() => vi.unstubAllGlobals());
+/** The same grant through the destination host's clear-cookies page. */
+const CLEAR =
+	"https://ws-1234abcd-5173.preview.example.edu/__portikus/clear-cookies?t=x";
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+	localStorage.clear();
+});
 
 function grantAnswer(status: number) {
 	return stubFetch(() =>
@@ -37,7 +44,7 @@ test("opening a preview asks for a top-level grant the API accepts and loads it 
 	// The tab is opened inside the click, cut from this page, then pointed at the grant.
 	expect(open).toHaveBeenCalledWith("about:blank", "_blank");
 	expect(tab.opener).toBeNull();
-	expect(tab.location.replace).toHaveBeenCalledWith(BOOTSTRAP);
+	expect(tab.location.replace).toHaveBeenCalledWith(CLEAR);
 });
 
 test("a refused grant closes the blank tab and reports failure", async () => {
@@ -72,4 +79,55 @@ test("a grant naming an untrusted address opens nothing and closes the blank tab
 test("a listener with only a port parses", () => {
 	const bare = LiveListening.parse({ port: 8000 });
 	expect(bare).toEqual({ port: 8000, system: false });
+});
+
+/** Open a preview of `origin` and return where the tab was sent. */
+async function openedAt(origin: string, port = 5173): Promise<string> {
+	stubFetch(() =>
+		json(200, {
+			previewOrigin: origin,
+			bootstrapUrl: `${origin}/__portikus/bootstrap?t=tk`,
+			expiresAt: "2026-10-12T10:00:00.000Z",
+		}),
+	);
+	const tab = { opener: {}, location: { replace: vi.fn() }, close: vi.fn() };
+	vi.stubGlobal(
+		"open",
+		vi.fn(() => tab),
+	);
+	expect(await openLivePreview(REF, port)).toBe(true);
+	return String(tab.location.replace.mock.calls[0]?.[0]);
+}
+
+const ADA = "https://ws-ada00001-5173.preview.example.edu";
+const ADA_API = "https://ws-ada00001-8000.preview.example.edu";
+const BEN = "https://ws-ben00002-5173.preview.example.edu";
+
+test("a helper's first preview in this browser clears preview cookies first", async () => {
+	expect(await openedAt(ADA)).toBe(`${ADA}/__portikus/clear-cookies?t=tk`);
+	expect(localStorage.getItem(LAST_HELPED_KEY)).toBe("ws-ada00001");
+});
+
+test("another port of the same student's workspace goes straight to the bootstrap", async () => {
+	await openedAt(ADA);
+	expect(await openedAt(ADA_API, 8000)).toBe(`${ADA_API}/__portikus/bootstrap?t=tk`);
+	expect(await openedAt(ADA)).toBe(`${ADA}/__portikus/bootstrap?t=tk`);
+});
+
+test("switching to a different student clears on the destination host, every time", async () => {
+	await openedAt(ADA);
+	expect(await openedAt(BEN)).toBe(`${BEN}/__portikus/clear-cookies?t=tk`);
+	expect(await openedAt(ADA)).toBe(`${ADA}/__portikus/clear-cookies?t=tk`);
+});
+
+test("a browser that will not store anything clears on every open", async () => {
+	vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+		throw new Error("blocked");
+	});
+	try {
+		expect(await openedAt(ADA)).toBe(`${ADA}/__portikus/clear-cookies?t=tk`);
+		expect(await openedAt(ADA)).toBe(`${ADA}/__portikus/clear-cookies?t=tk`);
+	} finally {
+		vi.restoreAllMocks();
+	}
 });

@@ -10,8 +10,13 @@ import { dbTest } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import { beforeEach, expect } from "vitest";
 import { createPreviewSession, PREVIEW_LOOKUP_TTL_MS } from "../preview/store.js";
-import { buildTestServer, PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
-import { PREVIEW_SESSION_CAP } from "./preview-edge.js";
+import {
+	buildTestServer,
+	PUBLIC_URL,
+	testConfig,
+	useApiWorld,
+} from "../testing/test-support.js";
+import { helperRelayCheck, PREVIEW_SESSION_CAP } from "./preview-edge.js";
 
 const AGENT_TOKEN = "preview-agent-token";
 const SUFFIX = "preview.localhost";
@@ -2472,3 +2477,162 @@ dbTest("a host with a port other than the public one is refused", async () => {
 			.statusCode,
 	).toBe(200);
 });
+
+dbTest(
+	"an upgrade Caddy forwards as CONNECT is held to the origin rule without the upgrade header",
+	async () => {
+		const token = await openPreview(5173);
+		const response = await authorize(token, previewHostFor(5173), {
+			extra: {
+				"x-forwarded-method": "CONNECT",
+				origin: originOf(previewHostFor(3000)),
+			},
+		});
+		expect(response.statusCode).toBe(403);
+		expect(response.headers["x-portikus-upstream"]).toBeUndefined();
+		expect(await deniedReasons()).toEqual(["origin_mismatch"]);
+
+		const own = await authorize(token, previewHostFor(5173), {
+			extra: {
+				"x-forwarded-method": "CONNECT",
+				origin: originOf(previewHostFor(5173)),
+			},
+		});
+		expect(own.statusCode).toBe(200);
+	},
+);
+
+// ── The relay re-check uses the same session checks as authorize (SPEC.md §24.7) ──
+
+dbTest("the relay re-check refuses an owner's session and an unknown one", async () => {
+	const token = await openPreview(5173);
+	const row = await world.db
+		.selectFrom("preview_sessions")
+		.select("id")
+		.where("token_hash", "=", hashSessionToken(token))
+		.executeTakeFirstOrThrow();
+	const check = helperRelayCheck(world.db, testConfig(world.mock.issuer));
+	expect(await check(row.id)).toBe(false);
+	expect(await check("00000000-0000-4000-8000-000000000000")).toBe(false);
+});
+
+// ── A helper switching students clears preview cookies (SPEC.md §24.3, BROWSER-HANDLING.md §7.4) ──
+
+/** A ticket-shaped value no grant ever issued. */
+const SYNTHETIC_TICKET = "synthetic-ticket_0123456789abcdefghijklmnopqrstuv";
+
+async function clearCookies(
+	server: { inject: typeof world.app.inject },
+	host: string,
+	query: string,
+	extra: Record<string, string> = {},
+) {
+	return server.inject({
+		method: "GET",
+		url: `/__portikus/clear-cookies${query}`,
+		headers: { "x-forwarded-host": host, "sec-fetch-dest": "document", ...extra },
+	});
+}
+
+dbTest(
+	"clear-cookies on a separate preview domain clears its cookies and sends the tab to the same host's bootstrap",
+	async () => {
+		const response = await clearCookies(
+			world.app,
+			previewHostFor(5173),
+			`?t=${SYNTHETIC_TICKET}`,
+		);
+		expect(response.statusCode).toBe(200);
+		expect(response.headers["clear-site-data"]).toBe('"cookies"');
+		expect(response.headers["cache-control"]).toBe("no-store");
+		expect(response.headers["referrer-policy"]).toBe("no-referrer");
+		expect(String(response.headers["content-security-policy"])).toContain(
+			"frame-ancestors 'none'",
+		);
+		expect(response.headers.location).toBeUndefined();
+		const target = `/__portikus/bootstrap?t=${SYNTHETIC_TICKET}`;
+		expect(response.body).toContain(
+			`<meta http-equiv="refresh" content="0; url=${target}">`,
+		);
+		expect(response.body).toContain(`<a href="${target}">`);
+		// The ticket appears nowhere but in the same-host bootstrap address.
+		expect(response.body.split(SYNTHETIC_TICKET)).toHaveLength(3);
+		expect(response.body.split(target)).toHaveLength(3);
+		for (const [name, value] of Object.entries(response.headers)) {
+			expect(String(value), name).not.toContain(SYNTHETIC_TICKET);
+		}
+	},
+);
+
+dbTest("clear-cookies does not spend or look up the ticket", async () => {
+	const created = await grant(alice, workspaceId, 5173, {}, "top-level");
+	const ticket = ticketOf(created.json().bootstrapUrl);
+	const cleared = await clearCookies(world.app, previewHostFor(5173), `?t=${ticket}`);
+	expect(cleared.statusCode).toBe(200);
+	const spent = await bootstrap(previewHostFor(5173), ticket, {
+		"sec-fetch-dest": "document",
+	});
+	expect(spent.statusCode).toBe(200);
+	// The same page for a caller with a preview cookie and one with none.
+	const withCookie = await clearCookies(
+		world.app,
+		previewHostFor(5173),
+		`?t=${ticket}`,
+		{
+			cookie: `${COOKIE}=${previewCookie(spent)}`,
+		},
+	);
+	expect(withCookie.body).toBe(cleared.body);
+	expect(withCookie.headers["clear-site-data"]).toBe('"cookies"');
+});
+
+dbTest("clear-cookies refuses anything but a ticket on a preview host", async () => {
+	for (const query of [
+		"",
+		"?t=",
+		`?t=${encodeURIComponent('"><script>alert(1)</script>')}`,
+		`?t=${encodeURIComponent("//evil.example/x")}`,
+		`?t=${encodeURIComponent("https://evil.example/")}`,
+		`?t=${SYNTHETIC_TICKET}&t=${SYNTHETIC_TICKET}`,
+		`?t=${SYNTHETIC_TICKET}&next=https://evil.example/`,
+		`?t=${"a".repeat(201)}`,
+	]) {
+		const response = await clearCookies(world.app, previewHostFor(5173), query);
+		expect(response.statusCode, query).toBe(403);
+		expect(response.headers["clear-site-data"], query).toBeUndefined();
+		expect(response.body, query).not.toContain("evil");
+		expect(response.body, query).not.toContain("/__portikus/bootstrap");
+	}
+	for (const host of [
+		"127.0.0.1",
+		"evil.example",
+		`${previewHostFor(5173)}.evil.example`,
+	]) {
+		const response = await clearCookies(world.app, host, `?t=${SYNTHETIC_TICKET}`);
+		expect(response.statusCode, host).toBe(403);
+		expect(response.headers["clear-site-data"], host).toBeUndefined();
+	}
+});
+
+dbTest(
+	"clear-cookies never sends Clear-Site-Data where previews share the Portikus site",
+	async () => {
+		const suffix = "preview.portikus.example.edu";
+		const sameSite = buildTestServer(world.db, world.mock.issuer, {
+			PUBLIC_URL: "https://portikus.example.edu",
+			PREVIEW_SUFFIX: suffix,
+		});
+		try {
+			const response = await clearCookies(
+				sameSite,
+				`${label}-5173.${suffix}`,
+				`?t=${SYNTHETIC_TICKET}`,
+			);
+			expect(response.statusCode).toBe(200);
+			expect(response.headers["clear-site-data"]).toBeUndefined();
+			expect(response.body).toContain(`/__portikus/bootstrap?t=${SYNTHETIC_TICKET}`);
+		} finally {
+			await sameSite.close();
+		}
+	},
+);

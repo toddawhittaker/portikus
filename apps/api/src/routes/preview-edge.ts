@@ -4,6 +4,7 @@ import {
 	type ListeningService,
 	type PreviewPresentation,
 	parsePreviewHost,
+	previewSiteIsSeparate,
 } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -89,6 +90,15 @@ const BootstrapQuery = z.object({
 	t: z.string().min(1).max(200),
 	b: FrameCode.optional(),
 });
+
+/**
+ * The clear-cookies address carries a ticket and nothing else. Only the
+ * characters a ticket is made of are accepted, so what goes back into the
+ * page can only ever be a path on this same host.
+ */
+const ClearCookiesQuery = z
+	.object({ t: z.string().regex(/^[A-Za-z0-9_-]{1,200}$/) })
+	.strict();
 
 /**
  * The presentations a bootstrap request may spend a ticket for, from its
@@ -317,6 +327,45 @@ export function registerPreviewEdgeRoutes(
 			.send(resetPage());
 	});
 
+	// Decided once: whether the whole preview domain may be cleared without
+	// touching the Portikus session (SPEC.md §24.3).
+	const clearsPreviewDomain = previewSiteIsSeparate(
+		new URL(config.PUBLIC_URL).hostname,
+		config.PREVIEW_SUFFIX,
+	);
+
+	/**
+	 * The stop a helper's tab makes on the way to a different student's
+	 * preview (SPEC.md §24.3, BROWSER-HANDLING.md §7.4). Previews under one
+	 * registrable domain are one site to browsers, so a cookie one student's
+	 * application planted on the whole domain would reach the next student's.
+	 * `Clear-Site-Data: "cookies"` applies to that whole domain, so it is
+	 * sent only when the Portikus host is on a different site; otherwise it
+	 * would sign the helper out. Student responses may never carry it.
+	 *
+	 * The ticket is not looked up or spent here, so every caller gets the
+	 * same page. The page sends the tab on to the bootstrap on this same host
+	 * by a relative address, which is why this can never redirect elsewhere.
+	 */
+	app.get("/__portikus/clear-cookies", async (request, reply) => {
+		const host = requestHost(config, request.headers as Record<string, unknown>);
+		const query = ClearCookiesQuery.safeParse(request.query);
+		if (
+			!host ||
+			!query.success ||
+			parsePreviewHost(host, config.PREVIEW_SUFFIX) === null
+		) {
+			return page(reply, 403, refusedPage());
+		}
+		if (clearsPreviewDomain) reply.header("clear-site-data", '"cookies"');
+		return page(
+			reply,
+			200,
+			bootstrapPage(`/__portikus/bootstrap?t=${encodeURIComponent(query.data.t)}`),
+			bootstrapPagePolicy(config.PUBLIC_URL, "top-level"),
+		);
+	});
+
 	// ── The edge authorization subrequest (ADR 0018, BROWSER-HANDLING §10) ──
 
 	/**
@@ -367,11 +416,9 @@ export function registerPreviewEdgeRoutes(
 			return { refused: await refuseMissingSession(request, reply, token, host) };
 		}
 
-		// The preview session lives with the main one (BROWSER-HANDLING §9.2).
-		if (!user || user.id !== session.user_id)
-			return { refused: page(reply, 401, signInPage()) };
-		// An account held at any session gate gets no preview (SPEC.md sections 5.1 and 5.3).
-		if (sessionGate(user)) return { refused: page(reply, 403, refusedPage()) };
+		const userRefusal = sessionUserRefusal(session, user);
+		if (userRefusal === "ended") return { refused: page(reply, 401, signInPage()) };
+		if (userRefusal === "gated") return { refused: page(reply, 403, refusedPage()) };
 
 		if (overSessionCap(request, reply, session)) {
 			return { refused: page(reply, 429, tooManyRequestsPage()) };
@@ -556,10 +603,14 @@ export function registerPreviewEdgeRoutes(
 		// A preview WebSocket must come from its own preview's page, so a sibling
 		// preview cannot ride this host's cookie into it (SPEC.md §24.3,
 		// BROWSER-HANDLING.md §16.1). Same-origin HMR and bridged sockets pass.
+		// Caddy marks every upgrade, CONNECT included; a CONNECT counts even
+		// without the mark, so the check cannot be lost to a missing header.
 		const upgrade = headerValue(headers["x-portikus-upgrade"]);
+		const isUpgrade =
+			(upgrade !== undefined && upgrade !== "") ||
+			headerValue(headers["x-forwarded-method"])?.toUpperCase() === "CONNECT";
 		if (
-			upgrade !== undefined &&
-			upgrade !== "" &&
+			isUpgrade &&
 			headerValue(headers.origin) !== previewOriginFor(config, signedIn.ok.host)
 		) {
 			return denied(request, reply, session, "origin_mismatch");
@@ -594,7 +645,9 @@ export function registerPreviewEdgeRoutes(
 					upstream: { host: agentAddress, port },
 				});
 			} catch {
-				// Only a session whose relays were already closed lands here.
+				// A session whose relays were already closed lands here, and so
+				// does a relay that could not listen; either way the helper gets
+				// no direct route.
 				return page(reply, 401, signInPage());
 			}
 			reply.header("x-portikus-relay", relay);
@@ -629,6 +682,21 @@ type SignedInPreview = {
 	liveHelp: PreviewLookup["liveHelp"];
 };
 
+/**
+ * Why a preview session's user may no longer use it, or null when they may:
+ * the preview session lives with the main one (BROWSER-HANDLING.md §9.2),
+ * and an account held at any session gate gets no preview (SPEC.md §5.1,
+ * §5.3). Authorize and the relay re-check both ask this.
+ */
+function sessionUserRefusal(
+	session: PreviewSessionRow,
+	user: PreviewLookup["user"],
+): "ended" | "gated" | null {
+	if (!user || user.id !== session.user_id) return "ended";
+	if (sessionGate(user)) return "gated";
+	return null;
+}
+
 /** A header's single value; a repeated header counts as its first. */
 function headerValue(raw: unknown): string | undefined {
 	const value = Array.isArray(raw) ? raw[0] : raw;
@@ -648,8 +716,7 @@ export function helperRelayCheck(
 	return async (previewSessionId) => {
 		const lookup = await loadPreviewLookupById(db, config, previewSessionId);
 		const { session, user, workspace } = lookup;
-		if (!session || !user || user.id !== session.user_id) return false;
-		if (sessionGate(user)) return false;
+		if (!session || sessionUserRefusal(session, user) !== null) return false;
 		if (workspace?.state !== "running") return false;
 		return previewAccess(lookup) === "helper";
 	};

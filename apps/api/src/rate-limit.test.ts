@@ -104,7 +104,7 @@ describe("addressKey (SPEC.md section 24.13)", () => {
 });
 
 describe("the anonymous request limit (SPEC.md section 24.13)", () => {
-	test("exempts exactly the routes it always has", () => {
+	test("counts exactly the routes that need no session", () => {
 		expect([...ANONYMOUS_ROUTES].sort()).toEqual(
 			[
 				"GET /health",
@@ -131,6 +131,8 @@ describe("the anonymous request limit (SPEC.md section 24.13)", () => {
 				"HEAD /__portikus/bootstrap",
 				"GET /__portikus/reset",
 				"HEAD /__portikus/reset",
+				"GET /__portikus/clear-cookies",
+				"HEAD /__portikus/clear-cookies",
 			].sort(),
 		);
 	});
