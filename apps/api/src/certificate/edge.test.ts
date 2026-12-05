@@ -65,6 +65,24 @@ dbDescribe("askAllows", () => {
 		).toBe(true);
 	});
 
+	test("allows exactly the clearing host, and nothing beside it", async () => {
+		const ask = (name: string) =>
+			askAllows(testDb.db, config, registry([]), new PreviewApprovals(), name);
+		const suffix = config.PREVIEW_SUFFIX;
+		expect(await ask(`clear.${suffix}`)).toBe(true);
+		expect(await ask(`CLEAR.${suffix}`)).toBe(true);
+		for (const name of [
+			`x.clear.${suffix}`,
+			`clearx.${suffix}`,
+			`clear.${suffix}.evil.example`,
+			`clear.${suffix}.`,
+			"clear.evil.example",
+			`clear-5173.${suffix}`,
+		]) {
+			expect(await ask(name), name).toBe(false);
+		}
+	});
+
 	test("allows a preview name only while its port is listening", async () => {
 		const id = await workspace("alice", "running");
 		const live = registry([[id, 3000]]);

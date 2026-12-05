@@ -51,6 +51,26 @@ export const PreviewEmbeddableResponse = z.object({
 });
 export type PreviewEmbeddableResponse = z.infer<typeof PreviewEmbeddableResponse>;
 
+/** The bootstrap path on a preview origin (BROWSER-HANDLING.md §9.1). */
+export const BOOTSTRAP_PATH = "/__portikus/bootstrap";
+
+/** The wrapper page an embedded preview frames (BROWSER-HANDLING.md §12.1). */
+export const WRAPPER_PATH = "/__portikus/frame/";
+
+/** The clearing page a helper's tab stops at, on the clearing host (BROWSER-HANDLING.md §7.4). */
+export const CLEAR_COOKIES_PATH = "/__portikus/clear-cookies";
+
+/**
+ * The first label of the clearing host. It has no `-<port>`, so it can never
+ * parse as a preview host, and no student content is ever served there.
+ */
+export const CLEARING_HOST_LABEL = "clear";
+
+/** The clearing host under a preview suffix (SPEC.md §24.3, BROWSER-HANDLING.md §7.4). */
+export function clearingHost(suffix: string): string {
+	return `${CLEARING_HOST_LABEL}.${suffix}`.toLowerCase();
+}
+
 /** Longest a single DNS label may be. */
 const MAX_LABEL_LENGTH = 63;
 
@@ -62,6 +82,9 @@ const LABEL_PATTERN = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
 
 /** A port with no sign, no leading zero, and no alternate numeric form. */
 const PORT_PATTERN = /^[1-9][0-9]{0,4}$/;
+
+/** The only characters a host name may hold, checked before any lowercasing. */
+const ASCII_HOST = /^[A-Za-z0-9.-]+$/;
 
 /**
  * Build the preview host for a workspace and port
@@ -75,11 +98,12 @@ export function previewHost(label: string, port: number, suffix: string): string
  * Parse a preview host back into its workspace label and port, or return
  * null (BROWSER-HANDLING.md §8).
  *
- * Deliberately strict: it accepts only lowercase ASCII, one label in front
- * of the suffix, and a plain decimal port. It rejects the application host,
- * extra labels, Unicode, signs, leading zeros, and overflow. A valid host is
- * a routing name only and never evidence that the requester may reach the
- * workspace.
+ * Deliberately strict: it accepts only ASCII, one label in front of the
+ * suffix, and a plain decimal port. It rejects the application host, extra
+ * labels, a trailing dot, Unicode, signs, leading zeros, and overflow. There
+ * is no IDNA conversion: an `xn--` label is matched as the text it is. A
+ * valid host is a routing name only and never evidence that the requester
+ * may reach the workspace.
  *
  * The caller must strip any `:port` from an HTTP `Host` header first; a host
  * containing a colon is rejected.
@@ -91,10 +115,13 @@ export function parsePreviewHost(
 	if (typeof host !== "string" || typeof suffix !== "string") return null;
 	if (host.length === 0 || host.length > MAX_HOST_LENGTH) return null;
 	if (suffix.length === 0) return null;
+	// Checked before lowercasing, which would turn a Kelvin sign into "k".
+	if (!ASCII_HOST.test(host) || !ASCII_HOST.test(suffix)) return null;
+	if (host.endsWith(".")) return null;
 
 	// Host names are case-insensitive, but nothing else is normalized: a
-	// trailing dot, a port, or a userinfo part means the caller gave us
-	// something we were not meant to route.
+	// port or a userinfo part means the caller gave us something we were not
+	// meant to route.
 	const normalized = host.toLowerCase();
 	const normalizedSuffix = suffix.toLowerCase();
 
@@ -119,4 +146,35 @@ export function parsePreviewHost(
 	if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
 
 	return { label, port };
+}
+
+/** The last two dot-separated labels of a name, or all of it when it has fewer. */
+function lastTwoLabels(name: string): string {
+	return name.split(".").slice(-2).join(".");
+}
+
+/** Whether a host is an IP address, which a browser treats as a site of its own. */
+function isIpAddress(host: string): boolean {
+	return host.includes(":") || /^[0-9.]+$/.test(host);
+}
+
+/**
+ * Whether browsers keep the preview hosts on a different site from the
+ * Portikus host, so clearing every cookie of the preview domain cannot sign
+ * anyone out of Portikus (SPEC.md §24.3, BROWSER-HANDLING.md §7.4). They are
+ * one site when the names are equal, the suffix sits under the host, or the
+ * two share their last two labels; an IP address is its own site. Two labels
+ * err toward "one site" for suffixes such as ac.uk, which only means no
+ * clearing. `portikus setup` warns by the same rule.
+ */
+export function previewSiteIsSeparate(
+	publicHost: string,
+	previewSuffix: string,
+): boolean {
+	const host = publicHost.toLowerCase();
+	const suffix = previewSuffix.toLowerCase();
+	if (host === suffix) return false;
+	if (isIpAddress(host) || isIpAddress(suffix)) return true;
+	if (lastTwoLabels(host) === lastTwoLabels(suffix)) return false;
+	return !suffix.endsWith(`.${host}`);
 }

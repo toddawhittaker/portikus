@@ -3,11 +3,13 @@ import "@xterm/xterm/css/xterm.css";
 import "../terminal/terminal.css";
 import "./checks.css";
 import { CloseCode, SCROLLBACK_LINES } from "@portikus/contracts";
+import { useToast } from "@portikus/ui";
 import { FitAddon } from "@xterm/addon-fit";
 import { useEffect, useRef } from "react";
 import { wsUrl } from "../api/ws.js";
 import { usePageTheme } from "../editor/pageTheme.js";
 import { useScreenReaderMode } from "../editor/settingsQueries.js";
+import { REFUSED_LINK_MESSAGE } from "../links.js";
 import { applyCodeFace, terminalTheme } from "../terminal/useXterm.js";
 import { enableWebglRenderer } from "../terminal/webglRenderer.js";
 import { decodeCheckFrame } from "./checkFrames.js";
@@ -89,6 +91,9 @@ export function CheckOutput({
 	const finished = useRef(onFinished);
 	finished.current = onFinished;
 	const term = useRef<Xterm | null>(null);
+	const toast = useToast();
+	const toastRef = useRef(toast);
+	toastRef.current = toast;
 	// Read at construction and applied live when the student changes it.
 	const screenReaderMode = useScreenReaderMode();
 	const screenReaderRef = useRef(screenReaderMode);
@@ -120,6 +125,17 @@ export function CheckOutput({
 			cursorStyle: "bar",
 			cursorInactiveStyle: "none",
 			screenReaderMode: screenReaderRef.current,
+			// Output opens nothing: without a handler xterm.js would open an OSC 8
+			// address after a confirm (SPEC.md §14.9). xterm.js underlines such
+			// text whatever is set, so a click says why nothing happened.
+			linkHandler: {
+				activate: () =>
+					toastRef.current.show({
+						tone: "neutral",
+						title: REFUSED_LINK_MESSAGE,
+						unrecorded: true,
+					}),
+			},
 		});
 		term.current = xterm;
 		const fit = new FitAddon();

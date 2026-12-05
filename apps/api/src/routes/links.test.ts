@@ -152,6 +152,8 @@ async function startAndPick(jar: CookieJar, user: string): Promise<string> {
 	jar.capture(start);
 	const authorize = new URL(start.json().redirectUrl);
 	expect(authorize.searchParams.get("prompt")).toBe("login");
+	// The web app opens the address only on the provider's own origin.
+	expect(start.json().providerOrigin).toBe(authorize.origin);
 	authorize.searchParams.set("user", user);
 	const chosen = await fetch(authorize, { redirect: "manual" });
 	const callback = new URL(chosen.headers.get("location") as string);

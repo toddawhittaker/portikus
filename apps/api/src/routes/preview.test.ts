@@ -10,8 +10,13 @@ import { dbTest } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import { beforeEach, expect } from "vitest";
 import { createPreviewSession, PREVIEW_LOOKUP_TTL_MS } from "../preview/store.js";
-import { buildTestServer, PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
-import { PREVIEW_SESSION_CAP } from "./preview-edge.js";
+import {
+	buildTestServer,
+	PUBLIC_URL,
+	testConfig,
+	useApiWorld,
+} from "../testing/test-support.js";
+import { helperRelayCheck, PREVIEW_SESSION_CAP } from "./preview-edge.js";
 
 const AGENT_TOKEN = "preview-agent-token";
 const SUFFIX = "preview.localhost";
@@ -727,7 +732,7 @@ dbTest(
 		const response = await bootstrap(
 			previewHostFor(5173),
 			ticketOf(framed.json().bootstrapUrl),
-			{ "sec-fetch-dest": "iframe", "sec-fetch-site": "cross-site" },
+			{ "sec-fetch-dest": "empty", "sec-fetch-site": "cross-site" },
 		);
 		expect(response.statusCode).toBe(200);
 		const header = String(response.headers["set-cookie"]);
@@ -771,29 +776,73 @@ dbTest("every other bootstrap keeps its strict, unpartitioned cookie", async () 
 });
 
 dbTest("a ticket is only good where it was meant to open", async () => {
-	// A ticket for the preview frame, opened as a top-level page.
-	const framed = await grant(alice, workspaceId, 5173);
-	const refusedTop = await bootstrap(
-		previewHostFor(5173),
-		ticketOf(framed.json().bootstrapUrl),
-		{ "sec-fetch-dest": "document" },
-	);
-	expect(refusedTop.statusCode).toBe(403);
-	expect(refusedTop.headers["set-cookie"]).toBeUndefined();
+	// An embedded ticket is spent by the Portikus page's own fetch, never by
+	// a navigation a preview's service worker could answer (BROWSER-HANDLING.md
+	// §16.4): opened as a page or inside a frame, it is refused.
+	for (const dest of ["document", "iframe", "script"]) {
+		const framed = await grant(alice, workspaceId, 5173);
+		const refused = await bootstrap(
+			previewHostFor(5173),
+			ticketOf(framed.json().bootstrapUrl),
+			{ "sec-fetch-dest": dest },
+		);
+		expect(refused.statusCode).toBe(403);
+		expect(refused.headers["set-cookie"]).toBeUndefined();
+	}
 
-	// A ticket for a tab, opened inside a frame.
-	const tab = await grant(alice, workspaceId, 5173, {}, "top-level");
-	const refusedFrame = await bootstrap(
-		previewHostFor(5173),
-		ticketOf(tab.json().bootstrapUrl),
-		{ "sec-fetch-dest": "iframe" },
-	);
-	expect(refusedFrame.statusCode).toBe(403);
-	expect(refusedFrame.headers["set-cookie"]).toBeUndefined();
+	// A ticket for a tab, fetched or opened inside a frame.
+	for (const dest of ["iframe", "empty"]) {
+		const tab = await grant(alice, workspaceId, 5173, {}, "top-level");
+		const refused = await bootstrap(
+			previewHostFor(5173),
+			ticketOf(tab.json().bootstrapUrl),
+			{ "sec-fetch-dest": dest },
+		);
+		expect(refused.statusCode).toBe(403);
+		expect(refused.headers["set-cookie"]).toBeUndefined();
+	}
 
 	expect(
 		await world.db.selectFrom("preview_sessions").selectAll().execute(),
 	).toHaveLength(0);
+});
+
+dbTest("a refused presentation leaves the ticket usable once", async () => {
+	const framed = await grant(alice, workspaceId, 5173);
+	const ticket = ticketOf(framed.json().bootstrapUrl);
+	const refused = await bootstrap(previewHostFor(5173), ticket, {
+		"sec-fetch-dest": "iframe",
+	});
+	expect(refused.statusCode).toBe(403);
+
+	const accepted = await bootstrap(previewHostFor(5173), ticket, {
+		"sec-fetch-dest": "empty",
+	});
+	expect(accepted.statusCode).toBe(200);
+	expect(
+		(await authorize(previewCookie(accepted), previewHostFor(5173))).statusCode,
+	).toBe(200);
+
+	// Spent by that success, so it never works again.
+	const replay = await bootstrap(previewHostFor(5173), ticket, {
+		"sec-fetch-dest": "empty",
+	});
+	expect(replay.statusCode).toBe(403);
+	expect(replay.headers["set-cookie"]).toBeUndefined();
+});
+
+dbTest("two racing bootstraps of one ticket make one session", async () => {
+	const framed = await grant(alice, workspaceId, 5173);
+	const ticket = ticketOf(framed.json().bootstrapUrl);
+	const answers = await Promise.all(
+		Array.from({ length: 4 }, () =>
+			bootstrap(previewHostFor(5173), ticket, { "sec-fetch-dest": "empty" }),
+		),
+	);
+	expect(answers.map((one) => one.statusCode).sort()).toEqual([200, 403, 403, 403]);
+	expect(
+		await world.db.selectFrom("preview_sessions").selectAll().execute(),
+	).toHaveLength(1);
 });
 
 dbTest(
@@ -836,7 +885,7 @@ dbTest("a ticket opened the way it asked for is accepted", async () => {
 	expect(
 		(
 			await bootstrap(previewHostFor(5173), ticketOf(framed.json().bootstrapUrl), {
-				"sec-fetch-dest": "iframe",
+				"sec-fetch-dest": "empty",
 			})
 		).statusCode,
 	).toBe(200);
@@ -2225,17 +2274,37 @@ dbTest(
 
 // ── A browser that blocks the embedded cookie (BROWSER-HANDLING.md §7.2) ──
 
+/** The code an embedded bootstrap shares with the frame address that follows it. */
+const FRAME_CODE = "Zr4Lq0w9sJ2mV7cY1nP5xA";
+
+/** An embedded bootstrap fetched with the frame code, as the Portikus page does. */
+async function embeddedBootstrap(host: string, code: string, extra = {}) {
+	const created = await grant(alice, workspaceId, 5173);
+	const ticket = ticketOf(created.json().bootstrapUrl);
+	return world.app.inject({
+		method: "GET",
+		url: `/__portikus/bootstrap?t=${encodeURIComponent(ticket)}&b=${code}`,
+		headers: { "x-forwarded-host": host, "sec-fetch-dest": "empty", ...extra },
+	});
+}
+
+/** A cookie-less load of the wrapper page, as Caddy asks about it. */
+async function framedWithoutCookie(host: string, uri: string, from = "127.0.0.1") {
+	return authorize(null, host, {
+		extra: {
+			"sec-fetch-dest": "iframe",
+			"x-forwarded-uri": uri,
+			"x-forwarded-for": from,
+		},
+	});
+}
+
 dbTest(
-	"a framed request with no cookie right after an embedded bootstrap says the browser blocked it",
+	"a framed request with the bootstrap's code and no cookie says the browser blocked it",
 	async () => {
-		const created = await grant(alice, workspaceId, 5173);
 		const host = previewHostFor(5173);
-		expect(
-			(await bootstrap(host, ticketOf(created.json().bootstrapUrl))).statusCode,
-		).toBe(200);
-		const response = await authorize(null, host, {
-			extra: { "sec-fetch-dest": "iframe" },
-		});
+		expect((await embeddedBootstrap(host, FRAME_CODE)).statusCode).toBe(200);
+		const response = await framedWithoutCookie(host, `/?b=${FRAME_CODE}`);
 		expect(response.statusCode).toBe(401);
 		expect(response.body).toContain("blocked");
 		expect(response.body).not.toContain("Preview session ended");
@@ -2249,35 +2318,432 @@ dbTest(
 );
 
 dbTest(
-	"a missing cookie with no recent bootstrap still says the session ended",
+	"two clients behind one address get identical refusals (SPEC.md §24.7)",
 	async () => {
-		const created = await grant(alice, workspaceId, 5173);
-		await bootstrap(previewHostFor(5173), ticketOf(created.json().bootstrapUrl));
-		// Another address, or a non-framed request, was not the one just bootstrapped.
-		const elsewhere = await authorize(null, previewHostFor(5173), {
-			extra: { "sec-fetch-dest": "iframe", "x-forwarded-for": "198.51.100.90" },
-		});
-		expect(elsewhere.body).toContain("Preview session ended");
-		const document = await authorize(null, previewHostFor(5173), {
-			extra: { "sec-fetch-dest": "document" },
-		});
-		expect(document.body).toContain("Preview session ended");
-		const otherHost = await authorize(null, previewHostFor(3000), {
-			extra: { "sec-fetch-dest": "iframe" },
-		});
-		expect(otherHost.body).toContain("Preview session ended");
+		const host = previewHostFor(5173);
+		const campus = "198.51.100.90";
+		expect(
+			(await embeddedBootstrap(host, FRAME_CODE, { "x-forwarded-for": campus }))
+				.statusCode,
+		).toBe(200);
+		// A second client on the same network knows neither the cookie nor the
+		// code: a just-opened preview and a name nobody opened look the same.
+		const answers = [
+			await framedWithoutCookie(host, "/", campus),
+			await framedWithoutCookie(host, "/?b=someone-elses-guess-00", campus),
+			await framedWithoutCookie(previewHostFor(3000), "/", campus),
+			await authorize(null, host, {
+				extra: { "sec-fetch-dest": "document", "x-forwarded-for": campus },
+			}),
+		];
+		for (const answer of answers) {
+			expect(answer.statusCode).toBe(401);
+			expect(answer.body).toBe(answers[0]?.body);
+			expect(answer.body).toContain("Preview session ended");
+			expect(answer.body).not.toContain(workspaceId);
+		}
 	},
 );
 
+dbTest("the code works only on its own host and only framed", async () => {
+	const host = previewHostFor(5173);
+	await embeddedBootstrap(host, FRAME_CODE);
+	expect(
+		(await framedWithoutCookie(previewHostFor(3000), `/?b=${FRAME_CODE}`)).body,
+	).toContain("Preview session ended");
+	const page = await authorize(null, host, {
+		extra: { "sec-fetch-dest": "document", "x-forwarded-uri": `/?b=${FRAME_CODE}` },
+	});
+	expect(page.body).toContain("Preview session ended");
+});
+
 dbTest("a tab bootstrap does not count as a blocked embedded cookie", async () => {
-	const from = { "x-forwarded-for": "198.51.100.91" };
 	const tab = await grant(alice, workspaceId, 5173, {}, "top-level");
-	await bootstrap(previewHostFor(5173), ticketOf(tab.json().bootstrapUrl), {
-		"sec-fetch-dest": "document",
-		...from,
+	const ticket = ticketOf(tab.json().bootstrapUrl);
+	await world.app.inject({
+		method: "GET",
+		url: `/__portikus/bootstrap?t=${encodeURIComponent(ticket)}&b=${FRAME_CODE}`,
+		headers: { "x-forwarded-host": previewHostFor(5173), "sec-fetch-dest": "document" },
 	});
-	const response = await authorize(null, previewHostFor(5173), {
-		extra: { "sec-fetch-dest": "iframe", ...from },
-	});
+	const response = await framedWithoutCookie(previewHostFor(5173), `/?b=${FRAME_CODE}`);
 	expect(response.body).toContain("Preview session ended");
 });
+
+// ── WebSocket upgrades come from their own preview's origin (SPEC.md §24.3) ──
+
+/** The origin a page on this preview host has: https, with the public port. */
+function originOf(host: string): string {
+	return `https://${host}:${new URL(PUBLIC_URL).port}`;
+}
+
+/** Authorize a WebSocket upgrade the way Caddy asks about one. */
+async function upgrade(
+	token: string,
+	origin: string | null,
+	extra: Record<string, string> = {},
+) {
+	return authorize(token, previewHostFor(5173), {
+		extra: {
+			"x-portikus-upgrade": "websocket",
+			...(origin === null ? {} : { origin }),
+			...extra,
+		},
+	});
+}
+
+async function deniedReasons(): Promise<unknown[]> {
+	const rows = await world.db
+		.selectFrom("audit_events")
+		.select("metadata")
+		.where("action", "=", "preview.denied")
+		.execute();
+	return rows.map((row) => (row.metadata as { reason: string }).reason);
+}
+
+dbTest(
+	"an upgrade from a sibling preview's origin is refused and audited",
+	async () => {
+		const token = await openPreview(5173);
+		const response = await upgrade(token, originOf(previewHostFor(3000)));
+		expect(response.statusCode).toBe(403);
+		// Refused before the upstream is named, so Caddy never contacts it.
+		expect(response.headers["x-portikus-upstream"]).toBeUndefined();
+		expect(await deniedReasons()).toEqual(["origin_mismatch"]);
+	},
+);
+
+dbTest(
+	"an upgrade with no Origin, or one not exactly the preview's, is refused",
+	async () => {
+		const token = await openPreview(5173);
+		const own = originOf(previewHostFor(5173));
+		for (const origin of [
+			null,
+			"null",
+			"",
+			`${own}/`,
+			own.toUpperCase(),
+			`http://${previewHostFor(5173)}:${new URL(PUBLIC_URL).port}`,
+			`https://${previewHostFor(5173)}`,
+			new URL(PUBLIC_URL).origin,
+			originOf(previewHostFor(5173, "someone")),
+		]) {
+			const response = await upgrade(token, origin);
+			expect(response.statusCode, String(origin)).toBe(403);
+		}
+	},
+);
+
+dbTest("a same-origin upgrade is authorized, as HMR needs", async () => {
+	const token = await openPreview(5173);
+	const response = await upgrade(token, originOf(previewHostFor(5173)));
+	expect(response.statusCode).toBe(200);
+	expect(response.headers["x-portikus-upstream"]).toBe("127.0.0.1:5173");
+});
+
+dbTest("a bridged upgrade from the preview's own origin is authorized", async () => {
+	await seedListening([{ port: 5173 }, { port: 8000 }]);
+	await listeningPorts(2);
+	const token = await openPreview(5173);
+	const response = await upgrade(token, originOf(previewHostFor(5173)), {
+		"x-forwarded-uri": "/__portikus/ports/8000/socket",
+	});
+	expect(response.statusCode).toBe(200);
+	expect(response.headers["x-portikus-upstream"]).toBe("127.0.0.1:8000");
+});
+
+dbTest("an ordinary request is not held to the upgrade's origin rule", async () => {
+	const token = await openPreview(5173);
+	const response = await authorize(token, previewHostFor(5173), {
+		extra: { origin: originOf(previewHostFor(3000)) },
+	});
+	expect(response.statusCode).toBe(200);
+});
+
+dbTest("the owner's answer says owner and names no relay", async () => {
+	const token = await openPreview(5173);
+	const response = await authorize(token, previewHostFor(5173));
+	expect(response.statusCode).toBe(200);
+	expect(response.headers["x-portikus-viewer"]).toBe("owner");
+	expect(response.headers["x-portikus-relay"]).toBeUndefined();
+});
+
+dbTest("a host with a port other than the public one is refused", async () => {
+	const token = await openPreview(5173);
+	expect((await authorize(token, `${previewHostFor(5173)}:8443`)).statusCode).toBe(403);
+	expect((await authorize(token, `${previewHostFor(5173)}.`)).statusCode).toBe(403);
+	expect(
+		(await authorize(token, `${previewHostFor(5173)}:${new URL(PUBLIC_URL).port}`))
+			.statusCode,
+	).toBe(200);
+});
+
+dbTest(
+	"an upgrade Caddy forwards as CONNECT is held to the origin rule without the upgrade header",
+	async () => {
+		const token = await openPreview(5173);
+		const response = await authorize(token, previewHostFor(5173), {
+			extra: {
+				"x-forwarded-method": "CONNECT",
+				origin: originOf(previewHostFor(3000)),
+			},
+		});
+		expect(response.statusCode).toBe(403);
+		expect(response.headers["x-portikus-upstream"]).toBeUndefined();
+		expect(await deniedReasons()).toEqual(["origin_mismatch"]);
+
+		const own = await authorize(token, previewHostFor(5173), {
+			extra: {
+				"x-forwarded-method": "CONNECT",
+				origin: originOf(previewHostFor(5173)),
+			},
+		});
+		expect(own.statusCode).toBe(200);
+	},
+);
+
+// ── The relay re-check uses the same session checks as authorize (SPEC.md §24.7) ──
+
+dbTest("the relay re-check refuses an owner's session and an unknown one", async () => {
+	const token = await openPreview(5173);
+	const row = await world.db
+		.selectFrom("preview_sessions")
+		.select("id")
+		.where("token_hash", "=", hashSessionToken(token))
+		.executeTakeFirstOrThrow();
+	const check = helperRelayCheck(world.db, testConfig(world.mock.issuer));
+	expect(await check(row.id)).toBe(false);
+	expect(await check("00000000-0000-4000-8000-000000000000")).toBe(false);
+});
+
+// ── A helper switching students clears preview cookies (SPEC.md §24.3, BROWSER-HANDLING.md §7.4) ──
+
+/** A ticket-shaped value no grant ever issued. */
+const SYNTHETIC_TICKET = "synthetic-ticket_0123456789abcdefghijklmnopqrstuv";
+
+/** The reserved host the clearing page is served on. */
+const CLEARING_HOST = `clear.${SUFFIX}`;
+
+/** The headers of a helper's tab navigating there from the Portikus page. */
+const TOP_LEVEL_NAVIGATION = {
+	"sec-fetch-mode": "navigate",
+	"sec-fetch-dest": "document",
+	"sec-fetch-site": "cross-site",
+};
+
+/** The clearing page's query for a destination preview host and a ticket. */
+function clearQuery(destination: string, ticket: string): string {
+	return `?h=${encodeURIComponent(destination)}&t=${ticket}`;
+}
+
+async function clearCookies(
+	server: { inject: typeof world.app.inject },
+	host: string,
+	query: string,
+	extra: Record<string, string> = TOP_LEVEL_NAVIGATION,
+) {
+	return server.inject({
+		method: "GET",
+		url: `/__portikus/clear-cookies${query}`,
+		headers: { "x-forwarded-host": host, ...extra },
+	});
+}
+
+dbTest(
+	"clear-cookies on the clearing host clears preview cookies and sends the tab to the destination's bootstrap",
+	async () => {
+		const response = await clearCookies(
+			world.app,
+			CLEARING_HOST,
+			clearQuery(previewHostFor(5173), SYNTHETIC_TICKET),
+		);
+		expect(response.statusCode).toBe(200);
+		expect(response.headers["clear-site-data"]).toBe('"cookies"');
+		expect(response.headers["cache-control"]).toBe("no-store");
+		expect(response.headers["referrer-policy"]).toBe("no-referrer");
+		expect(String(response.headers["content-security-policy"])).toContain(
+			"frame-ancestors 'none'",
+		);
+		expect(response.headers.location).toBeUndefined();
+		const target = `${originOf(previewHostFor(5173))}/__portikus/bootstrap?t=${SYNTHETIC_TICKET}`;
+		expect(response.body).toContain(
+			`<meta http-equiv="refresh" content="0; url=${target}">`,
+		);
+		expect(response.body).toContain(`<a href="${target}">`);
+		// The ticket appears nowhere but in the destination's bootstrap address.
+		expect(response.body.split(SYNTHETIC_TICKET)).toHaveLength(3);
+		expect(response.body.split(target)).toHaveLength(3);
+		for (const [name, value] of Object.entries(response.headers)) {
+			expect(String(value), name).not.toContain(SYNTHETIC_TICKET);
+		}
+	},
+);
+
+dbTest("clear-cookies clears for a browser that sends no Fetch Metadata", async () => {
+	const response = await clearCookies(
+		world.app,
+		CLEARING_HOST,
+		clearQuery(previewHostFor(5173), SYNTHETIC_TICKET),
+		{},
+	);
+	expect(response.statusCode).toBe(200);
+	expect(response.headers["clear-site-data"]).toBe('"cookies"');
+});
+
+dbTest(
+	"clear-cookies clears only for a top-level navigation from another site",
+	async () => {
+		const query = clearQuery(previewHostFor(5173), SYNTHETIC_TICKET);
+		const target = `${originOf(previewHostFor(5173))}/__portikus/bootstrap?t=${SYNTHETIC_TICKET}`;
+		for (const headers of <Record<string, string>[]>[
+			// A preview page's background request, with or without credentials.
+			{
+				"sec-fetch-mode": "no-cors",
+				"sec-fetch-dest": "empty",
+				"sec-fetch-site": "same-site",
+			},
+			{
+				"sec-fetch-mode": "cors",
+				"sec-fetch-dest": "empty",
+				"sec-fetch-site": "same-site",
+			},
+			// An image or a frame pointed at it from any site.
+			{
+				"sec-fetch-mode": "no-cors",
+				"sec-fetch-dest": "image",
+				"sec-fetch-site": "cross-site",
+			},
+			{
+				"sec-fetch-mode": "navigate",
+				"sec-fetch-dest": "iframe",
+				"sec-fetch-site": "cross-site",
+			},
+			// A preview page navigating its own tab there: same site as the clearing host.
+			{
+				"sec-fetch-mode": "navigate",
+				"sec-fetch-dest": "document",
+				"sec-fetch-site": "same-site",
+			},
+			{
+				"sec-fetch-mode": "navigate",
+				"sec-fetch-dest": "document",
+				"sec-fetch-site": "same-origin",
+			},
+			// Only one of the two headers that mark a navigation.
+			{ "sec-fetch-dest": "document" },
+			{ "sec-fetch-mode": "navigate" },
+			{ "sec-fetch-mode": "navigate", "sec-fetch-dest": "empty" },
+		]) {
+			const label = JSON.stringify(headers);
+			const response = await clearCookies(world.app, CLEARING_HOST, query, headers);
+			expect(response.statusCode, label).toBe(200);
+			expect(response.headers["clear-site-data"], label).toBeUndefined();
+			// The tab still goes on, uncleared.
+			expect(response.body, label).toContain(`<a href="${target}">`);
+		}
+		// A user typing the address or using a bookmark sends `none`.
+		const typed = await clearCookies(world.app, CLEARING_HOST, query, {
+			...TOP_LEVEL_NAVIGATION,
+			"sec-fetch-site": "none",
+		});
+		expect(typed.headers["clear-site-data"]).toBe('"cookies"');
+	},
+);
+
+dbTest("clear-cookies does not spend or look up the ticket", async () => {
+	const created = await grant(alice, workspaceId, 5173, {}, "top-level");
+	const ticket = ticketOf(created.json().bootstrapUrl);
+	const cleared = await clearCookies(
+		world.app,
+		CLEARING_HOST,
+		clearQuery(previewHostFor(5173), ticket),
+	);
+	expect(cleared.statusCode).toBe(200);
+	const spent = await bootstrap(previewHostFor(5173), ticket, {
+		"sec-fetch-dest": "document",
+	});
+	expect(spent.statusCode).toBe(200);
+	// The same page for a caller with a preview cookie and one with none.
+	const withCookie = await clearCookies(
+		world.app,
+		CLEARING_HOST,
+		clearQuery(previewHostFor(5173), ticket),
+		{ ...TOP_LEVEL_NAVIGATION, cookie: `${COOKIE}=${previewCookie(spent)}` },
+	);
+	expect(withCookie.body).toBe(cleared.body);
+	expect(withCookie.headers["clear-site-data"]).toBe('"cookies"');
+});
+
+dbTest(
+	"clear-cookies refuses anything but a preview host and a ticket on the clearing host",
+	async () => {
+		const host = encodeURIComponent(previewHostFor(5173));
+		for (const query of [
+			"",
+			`?t=${SYNTHETIC_TICKET}`,
+			`?h=${host}`,
+			`?h=${host}&t=`,
+			`?h=${host}&t=${encodeURIComponent('"><script>alert(1)</script>')}`,
+			`?h=${host}&t=${encodeURIComponent("//evil.example/x")}`,
+			`?h=${host}&t=${SYNTHETIC_TICKET}&t=${SYNTHETIC_TICKET}`,
+			`?h=${host}&h=${host}&t=${SYNTHETIC_TICKET}`,
+			`?h=${host}&t=${SYNTHETIC_TICKET}&next=https://evil.example/`,
+			`?h=${host}&t=${"a".repeat(201)}`,
+			`?h=evil.example&t=${SYNTHETIC_TICKET}`,
+			`?h=${encodeURIComponent(`${previewHostFor(5173)}:443`)}&t=${SYNTHETIC_TICKET}`,
+			`?h=${encodeURIComponent(`${previewHostFor(5173)}.evil.example`)}&t=${SYNTHETIC_TICKET}`,
+			`?h=${encodeURIComponent(`evil.example/${previewHostFor(5173)}`)}&t=${SYNTHETIC_TICKET}`,
+			`?h=${encodeURIComponent(`evil.example#.${SUFFIX}`)}&t=${SYNTHETIC_TICKET}`,
+			`?h=${encodeURIComponent(CLEARING_HOST)}&t=${SYNTHETIC_TICKET}`,
+			`?h=${encodeURIComponent("127.0.0.1")}&t=${SYNTHETIC_TICKET}`,
+		]) {
+			const response = await clearCookies(world.app, CLEARING_HOST, query);
+			expect(response.statusCode, query).toBe(403);
+			expect(response.headers["clear-site-data"], query).toBeUndefined();
+			expect(response.body, query).not.toContain("evil");
+			expect(response.body, query).not.toContain("/__portikus/bootstrap");
+		}
+		// Only the clearing host answers; a preview host, the old place, does not.
+		for (const requestHost of [
+			previewHostFor(5173),
+			"127.0.0.1",
+			"evil.example",
+			`${CLEARING_HOST}.evil.example`,
+			`x.${CLEARING_HOST}`,
+		]) {
+			const response = await clearCookies(
+				world.app,
+				requestHost,
+				clearQuery(previewHostFor(5173), SYNTHETIC_TICKET),
+			);
+			expect(response.statusCode, requestHost).toBe(403);
+			expect(response.headers["clear-site-data"], requestHost).toBeUndefined();
+			expect(response.body, requestHost).not.toContain("/__portikus/bootstrap");
+		}
+	},
+);
+
+dbTest(
+	"clear-cookies never sends Clear-Site-Data where previews share the Portikus site",
+	async () => {
+		const suffix = "preview.portikus.example.edu";
+		const sameSite = buildTestServer(world.db, world.mock.issuer, {
+			PUBLIC_URL: "https://portikus.example.edu",
+			PREVIEW_SUFFIX: suffix,
+		});
+		try {
+			const response = await clearCookies(
+				sameSite,
+				`clear.${suffix}`,
+				clearQuery(`${label}-5173.${suffix}`, SYNTHETIC_TICKET),
+			);
+			expect(response.statusCode).toBe(200);
+			expect(response.headers["clear-site-data"]).toBeUndefined();
+			expect(response.body).toContain(
+				`https://${label}-5173.${suffix}/__portikus/bootstrap?t=${SYNTHETIC_TICKET}`,
+			);
+		} finally {
+			await sameSite.close();
+		}
+	},
+);

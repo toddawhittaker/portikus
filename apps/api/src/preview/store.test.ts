@@ -9,8 +9,10 @@ import {
 } from "@portikus/db/testing";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import {
+	createGrant,
 	createPreviewLookupCache,
 	createPreviewSession,
+	exchangeGrant,
 	loadMainSessionUser,
 	PREVIEW_LOOKUP_TTL_MS,
 } from "./store.js";
@@ -203,5 +205,59 @@ dbDescribe("createPreviewLookupCache", () => {
 		clock += PREVIEW_LOOKUP_TTL_MS;
 		await cache.get(b.token);
 		expect(cache.size).toBe(1);
+	});
+});
+
+// ── A ticket is spent only with the session it buys (BROWSER-HANDLING.md §9.1) ──
+
+dbDescribe("exchangeGrant", () => {
+	test("a session that fails to start leaves the ticket unspent", async () => {
+		const user = await insertTestUser(testDb.db);
+		const workspace = await testDb.db
+			.insertInto("workspaces")
+			.values({ owner_user_id: user, label: "spend-check", state: "running" })
+			.returning("id")
+			.executeTakeFirstOrThrow();
+		const host = "spend-check-5173.preview.localhost";
+		const { ticket } = await createGrant(testDb.db, {
+			userId: user,
+			sessionId: await sessionId(user, "oidc"),
+			workspaceId: workspace.id,
+			port: 5173,
+			previewHost: host,
+			presentation: "top-level",
+			ttlSeconds: 60,
+		});
+		// The first session insert fails, as a lost connection would.
+		let failed = false;
+		const failingOnce = testDb.db.withPlugin({
+			transformQuery(args) {
+				const node = args.node as {
+					kind: string;
+					into?: { table?: { identifier?: { name?: string } } };
+				};
+				if (
+					!failed &&
+					node.kind === "InsertQueryNode" &&
+					node.into?.table?.identifier?.name === "preview_sessions"
+				) {
+					failed = true;
+					throw new Error("the session insert failed");
+				}
+				return args.node;
+			},
+			async transformResult(args) {
+				return args.result;
+			},
+		});
+		await expect(
+			exchangeGrant(failingOnce, ticket, host, ["top-level"]),
+		).rejects.toThrow("the session insert failed");
+		expect(failed).toBe(true);
+		const exchanged = await exchangeGrant(testDb.db, ticket, host, ["top-level"]);
+		expect(exchanged?.grant.workspace_id).toBe(workspace.id);
+		expect(exchanged?.token).toEqual(expect.any(String));
+		// Spent now, so a replay is refused.
+		expect(await exchangeGrant(testDb.db, ticket, host, ["top-level"])).toBeNull();
 	});
 });

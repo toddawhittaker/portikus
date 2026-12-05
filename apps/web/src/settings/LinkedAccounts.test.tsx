@@ -80,6 +80,30 @@ test("Link to my SSO account starts the link here and sends a new tab to the SSO
 	expect(open).toHaveBeenCalledTimes(2);
 });
 
+test("a sign-in address off the provider's origin closes the new tab and is announced", async () => {
+	const tab = fakeTab();
+	vi.stubGlobal(
+		"open",
+		vi.fn(() => tab),
+	);
+	stub.startAnswer = json(200, {
+		redirectUrl: "javascript:alert(1)",
+		providerOrigin: "https://sso.example.edu",
+	});
+	courseLinks();
+	const region = await openLinked();
+
+	fireEvent.click(
+		await within(region).findByRole("button", { name: "Link to my SSO account" }),
+	);
+
+	expect((await within(region).findByRole("alert")).textContent).toBe(
+		"Portikus was sent a sign-in address it does not trust, so it did not open it.",
+	);
+	expect(tab.close).toHaveBeenCalled();
+	expect(tab.location.href).toBe("");
+});
+
 test("a refused start closes the new tab and is announced in Settings", async () => {
 	const tab = fakeTab();
 	vi.stubGlobal(

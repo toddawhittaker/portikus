@@ -1,7 +1,18 @@
 import { sessionGate } from "@portikus/auth";
 import type { ApiConfig } from "@portikus/config";
-import { type ListeningService, parsePreviewHost } from "@portikus/contracts";
+import {
+	BOOTSTRAP_PATH,
+	CLEAR_COOKIES_PATH,
+	clearingHost,
+	type ListeningService,
+	type PreviewPresentation,
+	parsePreviewHost,
+	previewSiteIsSeparate,
+	WRAPPER_PATH,
+} from "@portikus/contracts";
+import type { Database } from "@portikus/db";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { Kysely } from "kysely";
 import { z } from "zod";
 import { recordActivity } from "../activity.js";
 import { AgentCallError } from "../agent-client.js";
@@ -26,12 +37,12 @@ import {
 	stoppedWorkspacePage,
 	tooManyRequestsPage,
 } from "../preview/pages.js";
-import { portAllowed, requestHost } from "../preview/policy.js";
+import { portAllowed, previewOriginFor, requestHost } from "../preview/policy.js";
 import type { ListeningRegistry } from "../preview/registry.js";
 import {
-	consumeGrant,
 	type createPreviewLookupCache,
-	createPreviewSession,
+	exchangeGrant,
+	loadPreviewLookupById,
 	loadPreviewSession,
 	type PreviewLookup,
 	type PreviewSessionRow,
@@ -58,9 +69,6 @@ function previewCookieName(config: ApiConfig): string {
 export const PREVIEW_SESSION_CAP = 2000;
 const PREVIEW_SESSION_CAP_WINDOW_MS = 10_000;
 
-/** Portikus's wrapper page on the preview origin, which frames an embedded preview. */
-const WRAPPER_PATH = "/__portikus/frame/";
-
 /** RFC 6265 cookie-name characters, so nothing else reaches a header. */
 const COOKIE_NAME = /^[!#$%&'*+\-.0-9A-Z^_`a-z|~]+$/;
 
@@ -72,7 +80,56 @@ const BLOCKED_COOKIE_WINDOW_MS = 60_000;
 /** Bound on remembered bootstraps, so a flood cannot grow the map without end. */
 const BLOCKED_COOKIE_MAX_ENTRIES = 10_000;
 
-const TicketQuery = z.object({ t: z.string().min(1).max(200) });
+/**
+ * The random code the Portikus page puts on an embedded bootstrap and on the
+ * frame address that follows it, so only that frame can be told its cookie
+ * was blocked (BROWSER-HANDLING.md §7.2).
+ */
+const FrameCode = z.string().regex(/^[A-Za-z0-9_-]{16,64}$/);
+
+const BootstrapQuery = z.object({
+	t: z.string().min(1).max(200),
+	b: FrameCode.optional(),
+});
+
+/**
+ * The clearing page's address carries the destination preview host and a
+ * ticket, and nothing else. The ticket may hold only the characters a ticket
+ * is made of; the host is checked as a preview host by the route.
+ */
+const ClearCookiesQuery = z
+	.object({
+		h: z.string().max(253),
+		t: z.string().regex(/^[A-Za-z0-9_-]{1,200}$/),
+	})
+	.strict();
+
+/**
+ * The presentations a bootstrap request may spend a ticket for, from its
+ * `Sec-Fetch-Dest` (BROWSER-HANDLING.md §9.1, §16.4). An embedded ticket is
+ * spent by the Portikus page's own fetch, which no preview service worker
+ * can answer; a tab's by the tab's navigation. A browser that sends no
+ * header may spend either.
+ */
+function presentationsFor(dest: unknown): PreviewPresentation[] {
+	if (dest === undefined || dest === "") return ["embedded", "top-level"];
+	if (dest === "empty") return ["embedded"];
+	if (dest === "document") return ["top-level"];
+	return [];
+}
+
+/** The frame code in a forwarded request address, if it carries a well-formed one. */
+function frameCodeOf(uri: unknown): string | null {
+	const value = headerValue(uri);
+	if (value === undefined) return null;
+	let code: string | null;
+	try {
+		code = new URL(value, "http://preview.invalid").searchParams.get("b");
+	} catch {
+		return null;
+	}
+	return FrameCode.safeParse(code).success ? code : null;
+}
 
 /**
  * The preview-host edge: the bootstrap and reset endpoints on the preview
@@ -96,14 +153,15 @@ export function registerPreviewEdgeRoutes(
 	const secure = config.PUBLIC_URL.startsWith("https:");
 	// The Preview tab frames these pages, so they carry their own policy.
 	const pagePolicy = previewPagePolicy(config.PUBLIC_URL);
-	// Embedded bootstraps by preview host and client address, so a framed
-	// request that arrives without the cookie just set can be told apart from
-	// a session that ended (BROWSER-HANDLING.md §7.2).
+	// Embedded bootstraps by preview host and frame code, so the frame that
+	// follows one, and only that frame, can tell a cookie the browser refused
+	// from a session that ended (BROWSER-HANDLING.md §7.2). Another client,
+	// even behind the same address, cannot know the code.
 	const recentEmbedded = new Map<
 		string,
 		{ at: number; workspaceId: string; port: number; liveHelp: boolean }
 	>();
-	const embeddedKey = (host: string, ip: string) => `${host}\n${addressKey(ip)}`;
+	const embeddedKey = (host: string, code: string) => `${host}\n${code}`;
 
 	function rememberEmbedded(
 		key: string,
@@ -122,10 +180,15 @@ export function registerPreviewEdgeRoutes(
 		recentEmbedded.set(key, { at: now, ...entry });
 	}
 
-	/** The page for a request with no preview cookie at all. */
+	/**
+	 * The page for a request with no preview cookie at all: one refusal for
+	 * everyone but the frame whose bootstrap just set the cookie.
+	 */
 	function noCookiePage(request: FastifyRequest, reply: FastifyReply, host: string) {
-		const entry = recentEmbedded.get(embeddedKey(host, request.ip));
 		const framed = request.headers["sec-fetch-dest"] === "iframe";
+		const code = frameCodeOf(request.headers["x-forwarded-uri"]);
+		const entry =
+			code === null ? undefined : recentEmbedded.get(embeddedKey(host, code));
 		if (!framed || !entry || Date.now() - entry.at >= BLOCKED_COOKIE_WINDOW_MS) {
 			return page(reply, 401, signInPage());
 		}
@@ -159,9 +222,9 @@ export function registerPreviewEdgeRoutes(
 
 	// ── Preview host: Caddy proxies these two paths straight to the API ──
 
-	app.get("/__portikus/bootstrap", async (request, reply) => {
-		const host = requestHost(request.headers as Record<string, unknown>);
-		const query = TicketQuery.safeParse(request.query);
+	app.get(BOOTSTRAP_PATH, async (request, reply) => {
+		const host = requestHost(config, request.headers as Record<string, unknown>);
+		const query = BootstrapQuery.safeParse(request.query);
 		if (!host || !query.success) return page(reply, 403, refusedPage());
 		// A host that does not parse cannot match a grant either, but checking
 		// here keeps a malformed name away from the database.
@@ -169,30 +232,19 @@ export function registerPreviewEdgeRoutes(
 			return page(reply, 403, refusedPage());
 		}
 
-		const grant = await consumeGrant(db, query.data.t, host);
-		if (!grant) return page(reply, 403, refusedPage());
-
 		// A ticket is good only where it was meant to be opened (BROWSER-HANDLING.md
-		// §9.1). The answer's frame-ancestors is what every browser enforces; this
-		// header check is a tightening on top. A browser that sends no
-		// Sec-Fetch-Dest is accepted.
-		const dest = request.headers["sec-fetch-dest"];
-		if (typeof dest === "string" && dest !== "") {
-			const wanted = grant.presentation === "embedded" ? "iframe" : "document";
-			if (dest !== wanted) return page(reply, 403, refusedPage());
-		}
+		// §9.1), and only a successful exchange spends it.
+		const exchanged = await exchangeGrant(
+			db,
+			query.data.t,
+			host,
+			presentationsFor(request.headers["sec-fetch-dest"]),
+		);
+		if (!exchanged) return page(reply, 403, refusedPage());
+		const { grant, token } = exchanged;
 
-		const token = await createPreviewSession(db, {
-			userId: grant.user_id,
-			sessionId: grant.session_id,
-			workspaceId: grant.workspace_id,
-			port: grant.port,
-			previewHost: grant.preview_host,
-			liveHelpSessionId: grant.live_help_session_id,
-		});
-
-		if (grant.presentation === "embedded") {
-			rememberEmbedded(embeddedKey(host, request.ip), {
+		if (grant.presentation === "embedded" && query.data.b !== undefined) {
+			rememberEmbedded(embeddedKey(host, query.data.b), {
 				workspaceId: grant.workspace_id,
 				port: grant.port,
 				liveHelp: grant.live_help_session_id !== null,
@@ -279,6 +331,57 @@ export function registerPreviewEdgeRoutes(
 			.send(resetPage());
 	});
 
+	// Decided once: whether the whole preview domain may be cleared without
+	// touching the Portikus session (SPEC.md §24.3).
+	const clearsPreviewDomain = previewSiteIsSeparate(
+		new URL(config.PUBLIC_URL).hostname,
+		config.PREVIEW_SUFFIX,
+	);
+
+	/**
+	 * The stop a helper's tab makes on the way to a different student's
+	 * preview (SPEC.md §24.3, BROWSER-HANDLING.md §7.4). Previews under one
+	 * registrable domain are one site to browsers, so a cookie one student's
+	 * application planted on the whole domain would reach the next student's.
+	 * `Clear-Site-Data: "cookies"` applies to that whole domain, so it is
+	 * sent only when the Portikus host is on a different site; otherwise it
+	 * would sign the helper out. Student responses may never carry it.
+	 *
+	 * It answers only on the clearing host, where no student content is ever
+	 * served, so no student service worker can answer the navigation instead.
+	 * It clears only for a top-level navigation from another site, so a
+	 * preview page cannot wipe every preview cookie with a background request
+	 * or by sending its own tab here.
+	 *
+	 * The ticket is not looked up or spent here, so every caller gets the
+	 * same page. The page sends the tab on to the destination's bootstrap, by
+	 * an address built only from the checked host and the ticket.
+	 */
+	app.get(CLEAR_COOKIES_PATH, async (request, reply) => {
+		const host = requestHost(config, request.headers as Record<string, unknown>);
+		const query = ClearCookiesQuery.safeParse(request.query);
+		if (
+			host !== clearingHost(config.PREVIEW_SUFFIX) ||
+			!query.success ||
+			parsePreviewHost(query.data.h, config.PREVIEW_SUFFIX) === null
+		) {
+			return page(reply, 403, refusedPage());
+		}
+		const headers = request.headers as Record<string, unknown>;
+		if (clearsPreviewDomain && crossSiteNavigation(headers)) {
+			reply.header("clear-site-data", '"cookies"');
+		}
+		const destination = previewOriginFor(config, query.data.h.toLowerCase());
+		return page(
+			reply,
+			200,
+			bootstrapPage(
+				`${destination}${BOOTSTRAP_PATH}?t=${encodeURIComponent(query.data.t)}`,
+			),
+			bootstrapPagePolicy(config.PUBLIC_URL, "top-level"),
+		);
+	});
+
 	// ── The edge authorization subrequest (ADR 0018, BROWSER-HANDLING §10) ──
 
 	/**
@@ -315,7 +418,7 @@ export function registerPreviewEdgeRoutes(
 			return { refused: page(reply, 403, refusedPage()) };
 		}
 
-		const host = requestHost(request.headers as Record<string, unknown>);
+		const host = requestHost(config, request.headers as Record<string, unknown>);
 		if (!host) return { refused: page(reply, 403, refusedPage()) };
 		const parsed = parsePreviewHost(host, config.PREVIEW_SUFFIX);
 		if (!parsed) return { refused: page(reply, 403, refusedPage()) };
@@ -329,11 +432,9 @@ export function registerPreviewEdgeRoutes(
 			return { refused: await refuseMissingSession(request, reply, token, host) };
 		}
 
-		// The preview session lives with the main one (BROWSER-HANDLING §9.2).
-		if (!user || user.id !== session.user_id)
-			return { refused: page(reply, 401, signInPage()) };
-		// An account held at any session gate gets no preview (SPEC.md sections 5.1 and 5.3).
-		if (sessionGate(user)) return { refused: page(reply, 403, refusedPage()) };
+		const userRefusal = sessionUserRefusal(session, user);
+		if (userRefusal === "ended") return { refused: page(reply, 401, signInPage()) };
+		if (userRefusal === "gated") return { refused: page(reply, 403, refusedPage()) };
 
 		if (overSessionCap(request, reply, session)) {
 			return { refused: page(reply, 429, tooManyRequestsPage()) };
@@ -515,6 +616,22 @@ export function registerPreviewEdgeRoutes(
 		const { workspace, agentAddress, access, port, bridged } = found.ok;
 		const headers = request.headers as Record<string, unknown>;
 
+		// A preview WebSocket must come from its own preview's page, so a sibling
+		// preview cannot ride this host's cookie into it (SPEC.md §24.3,
+		// BROWSER-HANDLING.md §16.1). Same-origin HMR and bridged sockets pass.
+		// Caddy marks every upgrade, CONNECT included; a CONNECT counts even
+		// without the mark, so the check cannot be lost to a missing header.
+		const upgrade = headerValue(headers["x-portikus-upgrade"]);
+		const isUpgrade =
+			(upgrade !== undefined && upgrade !== "") ||
+			headerValue(headers["x-forwarded-method"])?.toUpperCase() === "CONNECT";
+		if (
+			isUpgrade &&
+			headerValue(headers.origin) !== previewOriginFor(config, signedIn.ok.host)
+		) {
+			return denied(request, reply, session, "origin_mismatch");
+		}
+
 		const reached = await reachableService(request, reply, session, port, bridged);
 		if ("refused" in reached) return reached.refused;
 		const service = reached.ok;
@@ -532,11 +649,32 @@ export function registerPreviewEdgeRoutes(
 		const settled =
 			(await registry.serviceWithProtocol(session.workspace_id, port)) ?? service;
 
+		// A helper's traffic goes through a relay this process can close when
+		// the helper's access ends (SPEC.md §14.4, BROWSER-HANDLING.md §10).
+		if (access === "helper") {
+			let relay: string;
+			try {
+				relay = await bridge.relay({
+					sessionId: session.id,
+					workspaceId: workspace.id,
+					port,
+					upstream: { host: agentAddress, port },
+				});
+			} catch {
+				// A session whose relays were already closed lands here, and so
+				// does a relay that could not listen; either way the helper gets
+				// no direct route.
+				return page(reply, 401, signInPage());
+			}
+			reply.header("x-portikus-relay", relay);
+		}
+
 		// The upstream comes from the workspace row and a port the registry
 		// vouched for, never from anything the request carries (SPEC.md §24.7).
 		return (
 			reply
 				.header("x-portikus-upstream", `${agentAddress}:${port}`)
+				.header("x-portikus-viewer", access)
 				// Caddy speaks TLS to the upstream only when this says https (ADR 0041).
 				.header("x-portikus-upstream-scheme", upstreamScheme(settled.protocolHint))
 				.header("cache-control", "no-store")
@@ -559,6 +697,62 @@ type SignedInPreview = {
 	workspace: PreviewLookup["workspace"];
 	liveHelp: PreviewLookup["liveHelp"];
 };
+
+/**
+ * Why a preview session's user may no longer use it, or null when they may:
+ * the preview session lives with the main one (BROWSER-HANDLING.md §9.2),
+ * and an account held at any session gate gets no preview (SPEC.md §5.1,
+ * §5.3). Authorize and the relay re-check both ask this.
+ */
+function sessionUserRefusal(
+	session: PreviewSessionRow,
+	user: PreviewLookup["user"],
+): "ended" | "gated" | null {
+	if (!user || user.id !== session.user_id) return "ended";
+	if (sessionGate(user)) return "gated";
+	return null;
+}
+
+/** A header's single value; a repeated header counts as its first. */
+function headerValue(raw: unknown): string | undefined {
+	const value = Array.isArray(raw) ? raw[0] : raw;
+	return typeof value === "string" ? value : undefined;
+}
+
+/**
+ * Whether a helper preview session may still reach its workspace, read from
+ * the database uncached: the same checks `/preview/authorize` makes, so the
+ * bridge's once-a-second re-check closes a helper's relays within 2 seconds
+ * of any of them failing (SPEC.md §24.7).
+ */
+export function helperRelayCheck(
+	db: Kysely<Database>,
+	config: ApiConfig,
+): (previewSessionId: string) => Promise<boolean> {
+	return async (previewSessionId) => {
+		const lookup = await loadPreviewLookupById(db, config, previewSessionId);
+		const { session, user, workspace } = lookup;
+		if (!session || sessionUserRefusal(session, user) !== null) return false;
+		if (workspace?.state !== "running") return false;
+		return previewAccess(lookup) === "helper";
+	};
+}
+
+/**
+ * A top-level navigation that did not come from the preview domain's own
+ * site: `Sec-Fetch-Mode: navigate` with `Sec-Fetch-Dest: document`, or a
+ * browser that sends neither, and a `Sec-Fetch-Site` that is not same-site
+ * or same-origin (BROWSER-HANDLING.md §7.4).
+ */
+function crossSiteNavigation(headers: Record<string, unknown>): boolean {
+	const mode = headerValue(headers["sec-fetch-mode"]);
+	const dest = headerValue(headers["sec-fetch-dest"]);
+	const navigation =
+		(mode === "navigate" && dest === "document") ||
+		(mode === undefined && dest === undefined);
+	const site = headerValue(headers["sec-fetch-site"]);
+	return navigation && site !== "same-site" && site !== "same-origin";
+}
 
 /** A page or Preview-iframe navigation the user started. */
 function userNavigation(headers: Record<string, unknown>): boolean {

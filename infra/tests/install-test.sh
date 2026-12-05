@@ -450,6 +450,18 @@ first_signin() {
 # totp.py on the VM, where the sign-ins work out their codes.
 send_totp_helper() { scp -q -o BatchMode=yes "${ROOT}/infra/tests/totp.py" "deploy@${IP}:/tmp/totp.py"; }
 
+# A fresh administrator session on the VM, in the jar the image and backup
+# rehearsals read.  A session ends after 30 minutes without use (SPEC.md
+# section 5.3), and the steps between the first sign-in and those rehearsals
+# (ACME, upgrade, remove and reinstall) take longer, so each rehearsal call
+# signs in again first.  admin-signin-remote.sh uses the password and second
+# factor that first_signin left.
+admin_signin() {
+  scp -q -o BatchMode=yes "${ROOT}/infra/tests/admin-signin-remote.sh" "deploy@${IP}:/tmp/admin-signin.sh"
+  send_totp_helper
+  sed -n 2p "${LOGS}/admin-signin" | tr -d '\n' | vm_stdin "sudo bash /tmp/admin-signin.sh '${PUBLIC_HOST}' '${ADMIN_EMAIL}' /root/portikus-install-test; rc=\$?; rm -f /tmp/admin-signin.sh; exit \$rc"
+}
+
 # Trust the mock LMS on the VM so the smoke test's LTI checks run, not skip
 # (docs/OPERATIONS.md, "Trying it with the mock LMS"). The make target needs
 # the platforms-file line in portikus.yaml; both steps are safe to repeat.
@@ -802,13 +814,15 @@ after_reinstall() {
 # ── 9: the workspace image rehearsal ───────────────────────────────
 
 image_jobs() {
+  admin_signin
   scp -q -o BatchMode=yes "${ROOT}/infra/tests/image-job-rehearsal.py" "deploy@${IP}:/tmp/image-job-rehearsal.py"
   vm "sudo python3 /tmp/image-job-rehearsal.py --public-host ${PUBLIC_HOST} --recipe-version $(cat "${LOGS}/first-image.version")"
 }
 
 # ── 10 and 11: backups on the server, and a rebuild from them ─────
 
-rehearse() { # STEP [ARGS...] -- backup-rehearsal.py on the VM, as root.
+rehearse() { # STEP [ARGS...] -- backup-rehearsal.py on the VM, as root, after a fresh sign-in.
+  admin_signin
   vm "sudo python3 /tmp/backup-rehearsal.py $1 --public-host ${PUBLIC_HOST} ${*:2}"
 }
 

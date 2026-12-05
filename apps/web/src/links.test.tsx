@@ -3,7 +3,9 @@ import {
 	canOpenInNewTab,
 	fileRouteFor,
 	localPreviewTarget,
+	markdownLinkTarget,
 	previewRouteFor,
+	urlLinkDecision,
 	wrappedUrlsOnRow,
 } from "./links";
 import { decodeTerminalFrame } from "./terminal/terminalFrames";
@@ -219,4 +221,127 @@ test.each([
 	["a public IPv6 address", "http://[2001:db8::1]/"],
 ])("%s still opens in a new tab", (_name, url) => {
 	expect(canOpenInNewTab(url)).toBe(true);
+});
+
+const APP = "https://portikus.example.edu";
+const workspace = {
+	surface: "workspace-terminal",
+	workspaceId: WORKSPACE,
+	projectId: PROJECT,
+} as const;
+const PREVIEW_3000 = {
+	kind: "route",
+	link: {
+		kind: "preview",
+		to: "/workspaces/$id/projects/$projectId/preview/$port",
+		params: { id: WORKSPACE, projectId: PROJECT, port: "3000" },
+	},
+};
+
+test.each([
+	["loopback goes to the preview route", "http://localhost:3000/x", PREVIEW_3000],
+	[
+		"a public URL opens a new tab",
+		"https://example.invalid/docs",
+		{ kind: "new-tab", url: "https://example.invalid/docs" },
+	],
+	["the Portikus origin does nothing", `${APP}/admin/users`, null],
+	[
+		"the Portikus host on another scheme does nothing",
+		"http://portikus.example.edu/x",
+		null,
+	],
+	[
+		"the Portikus host on another port does nothing",
+		"https://PORTIKUS.example.edu:8443/x",
+		null,
+	],
+	["a private address does nothing", "http://192.168.1.5/", null],
+	["a URL with a user name does nothing", "https://github.com@evil.example/", null],
+	["another scheme does nothing", "ftp://example.invalid/", null],
+	["text that is not a URL does nothing", "not a url", null],
+])("workspace terminal: %s", (_name, url, expected) => {
+	expect(urlLinkDecision(url, workspace, APP)).toEqual(expected);
+});
+
+test.each([
+	[
+		"a public URL opens a new tab",
+		"https://example.invalid/docs",
+		{ kind: "new-tab", url: "https://example.invalid/docs" },
+	],
+	["loopback does nothing", "http://localhost:3000/x", null],
+	["the Portikus origin does nothing", `${APP}/admin`, null],
+	["a private address does nothing", "http://10.0.0.4/", null],
+	["a URL with a password does nothing", "https://a:b@example.invalid/", null],
+])("root shell: %s", (_name, url, expected) => {
+	expect(urlLinkDecision(url, { surface: "root-shell" }, APP)).toEqual(expected);
+});
+
+test.each(["https://example.invalid/docs", "http://localhost:3000/x", `${APP}/admin`])(
+	"check output never activates %s",
+	(url) => {
+		expect(urlLinkDecision(url, { surface: "check-output" }, APP)).toBeNull();
+	},
+);
+
+test("the same destination gets the same decision however the link was found", () => {
+	// Detected text and OSC 8 both reach the policy as a plain string.
+	const url = "https://example.invalid/a?b=c#d";
+	expect(urlLinkDecision(url, workspace, APP)).toEqual(
+		urlLinkDecision(url, workspace, APP),
+	);
+});
+
+test("canOpenInNewTab refuses the app's own host when it is given the app origin", () => {
+	expect(canOpenInNewTab(`${APP}/x`, APP)).toBe(false);
+	expect(canOpenInNewTab(`${APP}/x`)).toBe(true);
+});
+
+test.each([
+	["a fragment stays in the page", "#section", { kind: "fragment", href: "#section" }],
+	[
+		"a relative path is a project link",
+		"docs/a.md",
+		{ kind: "project", href: "docs/a.md" },
+	],
+	[
+		"a rooted path is a project link",
+		"/docs/a.md",
+		{ kind: "project", href: "/docs/a.md" },
+	],
+	[
+		"a parent path is a project link",
+		"../a.md#x",
+		{ kind: "project", href: "../a.md#x" },
+	],
+	[
+		"an https URL is external",
+		"https://example.invalid/a",
+		{ kind: "external", href: "https://example.invalid/a" },
+	],
+	[
+		"an http URL is external",
+		"HTTP://Example.invalid/a",
+		{ kind: "external", href: "http://example.invalid/a" },
+	],
+	[
+		"a protocol-relative URL is external",
+		"//example.invalid/a",
+		{ kind: "external", href: "https://example.invalid/a" },
+	],
+	[
+		"a backslash pair is protocol-relative too",
+		"/\\example.invalid/a",
+		{ kind: "external", href: "https://example.invalid/a" },
+	],
+	["mailto is text", "mailto:a@example.invalid", { kind: "text" }],
+	["irc is text", "irc://irc.example.invalid/room", { kind: "text" }],
+	["javascript is text", "javascript:alert(1)", { kind: "text" }],
+	["a tab-split javascript scheme is text", "java\tscript:alert(1)", { kind: "text" }],
+	["data is text", "data:text/html,x", { kind: "text" }],
+	["an empty address is text", "", { kind: "text" }],
+	["no address is text", undefined, { kind: "text" }],
+])("markdown link: %s", (_name, href, expected) => {
+	expect(markdownLinkTarget(href)).toEqual(expected);
 });

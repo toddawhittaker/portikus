@@ -40,6 +40,10 @@ const GRANT = {
 	expiresAt: "2026-01-01T00:00:30.000Z",
 };
 
+/** The ticket-free wrapper address an embedded preview's frame opens. */
+const FRAME_URL =
+	/^https:\/\/alice-5173\.preview\.portikus\.example\.edu\/__portikus\/frame\/\?b=[A-Za-z0-9_-]{22}$/;
+
 function service(port: number): ListeningService {
 	return {
 		workspaceId: WORKSPACE,
@@ -83,6 +87,7 @@ afterEach(() => {
 	cleanup();
 	resetPreviewHistory();
 	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
 });
 
 /**
@@ -111,11 +116,22 @@ beforeEach(() => {
 	vi.useRealTimers();
 });
 
-test("a granted preview points the frame at the bootstrap URL", async () => {
-	stubFetch(() => json(200, GRANT));
+test("a granted preview spends its ticket from this page, then frames the wrapper", async () => {
+	const fetch = stubFetch(() => json(200, GRANT));
 	show({});
 	const frame = await screen.findByTestId("preview-frame");
-	expect(frame.getAttribute("src")).toBe(GRANT.bootstrapUrl);
+	// The ticket never reaches the frame, where a service worker could see it
+	// (BROWSER-HANDLING.md §16.4).
+	const src = frame.getAttribute("src") ?? "";
+	expect(src).toMatch(FRAME_URL);
+	const bootstrap = fetch.mock.calls.find(([url]) =>
+		String(url).startsWith(`${GRANT.bootstrapUrl}&b=`),
+	);
+	expect(bootstrap?.[1]).toMatchObject({ mode: "no-cors", credentials: "include" });
+	// The same code on the bootstrap and on the frame address.
+	expect(new URL(String(bootstrap?.[0])).searchParams.get("b")).toBe(
+		new URL(src).searchParams.get("b"),
+	);
 	expect(screen.getByTestId("preview-host").textContent).toBe(
 		"alice-5173.preview.portikus.example.edu",
 	);
@@ -199,9 +215,24 @@ test("the preview reconnects when the port starts listening again", async () => 
 			</ListeningContext.Provider>
 		</ToastProvider>,
 	);
-	expect((await screen.findByTestId("preview-frame")).getAttribute("src")).toBe(
-		GRANT.bootstrapUrl,
+	expect((await screen.findByTestId("preview-frame")).getAttribute("src")).toMatch(
+		FRAME_URL,
 	);
+});
+
+test("a grant with an untrusted address shows an error and opens nothing", async () => {
+	const fetch = stubFetch(() =>
+		json(200, { ...GRANT, previewOrigin: "https://portikus.example.edu.evil.example" }),
+	);
+	show({});
+	expect((await screen.findByTestId("preview-error")).textContent).toContain(
+		"a preview address it does not trust",
+	);
+	expect(screen.queryByTestId("preview-frame")).toBeNull();
+	// Only the grant request was made: nothing went to either address.
+	expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([
+		`/workspaces/${WORKSPACE}/preview-grants`,
+	]);
 });
 
 test("a refused grant says the student may not preview this workspace", async () => {
@@ -461,7 +492,9 @@ test("an application the probe could not reach keeps the timeout", async () => {
 	vi.useRealTimers();
 });
 
-test("the bootstrap page's own load does not stand for the application", async () => {
+test("the frame's first load is the wrapper with the application in it", async () => {
+	// The bootstrap was fetched by this page, so no page of its own passes
+	// through the frame first.
 	vi.useFakeTimers({ shouldAdvanceTime: true });
 	stubFetch(() => json(200, GRANT));
 	show({});
@@ -471,7 +504,7 @@ test("the bootstrap page's own load does not stand for the application", async (
 	);
 	fireEvent.load(frame);
 	await vi.advanceTimersByTimeAsync(9_000);
-	await screen.findByTestId("preview-blocked");
+	expect(screen.queryByTestId("preview-blocked")).toBeNull();
 	vi.useRealTimers();
 });
 
@@ -821,11 +854,20 @@ test("a port that stays quiet past the grace says nothing is listening", async (
 test("a port speaking HTTPS previews like any other", async () => {
 	stubFetch(() => json(200, GRANT));
 	show({ services: [{ ...service(5173), protocolHint: "https" }] });
-	expect((await screen.findByTestId("preview-frame")).getAttribute("src")).toBe(
-		GRANT.bootstrapUrl,
+	expect((await screen.findByTestId("preview-frame")).getAttribute("src")).toMatch(
+		FRAME_URL,
 	);
 	expect(screen.queryByTestId("preview-https")).toBeNull();
 });
+
+const PICK_ID = "pick-1";
+
+/** Fix the ID the next pick will get, which the wrapper's replies must echo. */
+function fixPickId() {
+	vi.spyOn(crypto, "randomUUID").mockReturnValue(
+		PICK_ID as ReturnType<typeof crypto.randomUUID>,
+	);
+}
 
 /** A message from the preview frame's own window, as the wrapper would send it. */
 function fromFrame(data: unknown) {
@@ -842,6 +884,7 @@ function fromFrame(data: unknown) {
 }
 
 test("a pick that does not arrive leaves the view on the preview", async () => {
+	fixPickId();
 	stubFetch(() => json(200, GRANT));
 	const deliver = vi.fn(async () => false);
 	const off = registerAgentDropTarget({
@@ -856,6 +899,7 @@ test("a pick that does not arrive leaves the view on the preview", async () => {
 		fromFrame({
 			v: 1,
 			type: "picked",
+			pickId: PICK_ID,
 			pagePath: "/",
 			selector: "h1",
 			tag: "h1",
@@ -877,6 +921,7 @@ test("a pick that does not arrive leaves the view on the preview", async () => {
 });
 
 test("a pick goes to the one open agent, the status reads the hover, and the view switches", async () => {
+	fixPickId();
 	stubFetch(() => json(200, GRANT));
 	// The agent's terminal as the work area draws it.
 	const agentPane = document.createElement("div");
@@ -898,11 +943,12 @@ test("a pick goes to the one open agent, the status reads the hover, and the vie
 		const pickButton = screen.getByTestId("preview-pick");
 		fireEvent.click(pickButton);
 		expect(pickButton.getAttribute("aria-pressed")).toBe("true");
-		fromFrame({ v: 1, type: "hover", label: "heading Welcome" });
+		fromFrame({ v: 1, type: "hover", pickId: PICK_ID, label: "heading Welcome" });
 		expect(screen.getByTestId("preview-status").textContent).toBe("heading Welcome");
 		fromFrame({
 			v: 1,
 			type: "picked",
+			pickId: PICK_ID,
 			pagePath: "/",
 			selector: "h1",
 			tag: "h1",
@@ -927,6 +973,7 @@ test("a pick goes to the one open agent, the status reads the hover, and the vie
 });
 
 test("two agents of one kind get different confirmations, as the menu names them", async () => {
+	fixPickId();
 	const names: string[] = [];
 	for (const choice of ["Claude Code 1", "Claude Code 2"]) {
 		stubFetch(() => json(200, GRANT));
@@ -953,6 +1000,7 @@ test("two agents of one kind get different confirmations, as the menu names them
 			fromFrame({
 				v: 1,
 				type: "picked",
+				pickId: PICK_ID,
 				pagePath: "/",
 				selector: "h1",
 				tag: "h1",

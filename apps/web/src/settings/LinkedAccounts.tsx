@@ -2,6 +2,7 @@ import { Button } from "@portikus/ui";
 import { useEffect, useRef, useState } from "react";
 import { errorText } from "../api/request.js";
 import { LINK_CHANNEL, type LinkMessage } from "../link/channel.js";
+import { checkedLinkDestination } from "../link/destination.js";
 import { startLink, useMyLinks, useUnlink } from "./profileQueries.js";
 
 /**
@@ -45,18 +46,22 @@ export function LinkedAccounts() {
 		setStartError(null);
 		setWaiting(true);
 		// The start is posted from this tab, where the click happened.
-		startLink().then(
-			({ redirectUrl }) => {
-				tab.location.href = redirectUrl;
-			},
-			(failure: unknown) => {
-				tab.close();
-				setWaiting(false);
-				setStartError(
-					failure instanceof Error ? failure.message : "The link could not be started.",
-				);
-			},
-		);
+		startLink()
+			.then(checkedLinkDestination)
+			.then(
+				(destination) => {
+					tab.location.href = destination;
+				},
+				(failure: unknown) => {
+					tab.close();
+					setWaiting(false);
+					setStartError(
+						failure instanceof Error
+							? failure.message
+							: "The link could not be started.",
+					);
+				},
+			);
 	}
 
 	if (links.isPending) {

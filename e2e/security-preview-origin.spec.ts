@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Frame, type Page, test } from "@playwright/test";
 import {
 	API_ORIGIN,
 	createProject,
@@ -14,6 +14,7 @@ import {
 	edgeCookieJar,
 	frameAnswerFor,
 	requireFrameBuild,
+	previewGateway as sharedGateway,
 } from "./preview-gateway";
 
 /**
@@ -251,5 +252,69 @@ test.describe("preview code in the student's own browser", () => {
 		expect(session).toMatch(/;\s*HttpOnly/i);
 		expect(session).not.toMatch(/;\s*Domain=/i);
 		expect(session).toMatch(/;\s*SameSite=Lax/i);
+	});
+});
+
+/**
+ * Open a WebSocket from inside a preview page and report what came back: the
+ * echo of "hi" when the socket opened, or "refused" when it never did.
+ */
+async function socketAnswer(frame: Frame, url: string): Promise<string> {
+	return frame.evaluate(
+		(target) =>
+			new Promise<string>((resolve) => {
+				const socket = new WebSocket(target);
+				const timer = setTimeout(() => resolve("timeout"), 10_000);
+				socket.onopen = () => socket.send("hi");
+				socket.onmessage = (event) => {
+					// The test app greets every socket before it echoes.
+					if (!String(event.data).startsWith("echo:")) return;
+					clearTimeout(timer);
+					socket.close();
+					resolve(String(event.data));
+				};
+				socket.onerror = () => {
+					clearTimeout(timer);
+					resolve("refused");
+				};
+			}),
+		url,
+	);
+}
+
+/** Open one of the student's ports in the Preview tab and return its frame. */
+async function previewPort(page: Page, port: number, title: string): Promise<Frame> {
+	await page.getByTestId("right-pane-tab-running").click();
+	await page.getByTestId(`running-open-${port}`).click({ timeout: 20_000 });
+	await expect(appFrameLocator(page).locator("h1")).toHaveText(title, {
+		timeout: 20_000,
+	});
+	return appFrame(page);
+}
+
+test.describe("preview WebSockets from the preview's own page (SPEC.md §24.3)", () => {
+	// The refusal of a sibling preview's upgrade is proved by the API route
+	// tests: the stand-in for Caddy cannot see the page's Origin on a socket,
+	// so it always sends the socket's own preview origin.
+	test("a same-origin upgrade and a bridged upgrade both work", async ({
+		page,
+		context,
+	}) => {
+		const student = await createStudent(context);
+		await sharedGateway(context);
+		const first = await startPreviewApp(student.workspaceId, "First app");
+		const second = await startPreviewApp(student.workspaceId, "Second app");
+		const project = await createProject(student.workspaceId, { name: "sockets" });
+		await page.goto(workspacePath(student.workspaceId, project.id));
+		await expect(page.getByTestId("work-tabs")).toBeVisible({ timeout: 15_000 });
+
+		const frame = await previewPort(page, second, "Second app");
+		const ownHost = new URL(frame.url()).host;
+		// The page's own development server socket, as HMR uses.
+		expect(await socketAnswer(frame, `wss://${ownHost}/`)).toBe("echo:hi");
+		// Another port of the workspace through the same-origin bridge.
+		expect(
+			await socketAnswer(frame, `wss://${ownHost}/__portikus/ports/${first}/`),
+		).toBe("echo:hi");
 	});
 });

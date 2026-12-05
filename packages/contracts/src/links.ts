@@ -40,8 +40,15 @@ export const MyLinks = z.object({
 });
 export type MyLinks = z.infer<typeof MyLinks>;
 
-/** `POST /me/links/start`: where the browser goes to sign in with SSO. */
-export const StartLinkResponse = z.object({ redirectUrl: z.string().url() });
+/**
+ * `POST /me/links/start`: where the browser goes to sign in with SSO, and
+ * the origin of the configured identity provider, which that address must be
+ * on (SPEC.md §24.3).
+ */
+export const StartLinkResponse = z.object({
+	redirectUrl: z.string().url(),
+	providerOrigin: z.string().url(),
+});
 export type StartLinkResponse = z.infer<typeof StartLinkResponse>;
 
 /**

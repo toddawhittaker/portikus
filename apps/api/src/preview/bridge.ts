@@ -1,3 +1,10 @@
+import {
+	type AddressInfo,
+	connect,
+	createServer,
+	type Server,
+	type Socket,
+} from "node:net";
 import type { Logger } from "@portikus/observability";
 import type { ListeningRegistry } from "./registry.js";
 
@@ -39,17 +46,56 @@ export function parseBridgeUri(uri: unknown): BridgeTarget {
 }
 
 /**
+ * How often open helper relays are re-checked. With the rows read uncached,
+ * a relay closes within 2 seconds of its access ending (SPEC.md §24.7).
+ */
+const RELAY_RECHECK_MS = 1000;
+
+/** A re-check slower than this is logged, since 2 seconds is the budget. */
+const SLOW_CHECK_MS = 500;
+
+/**
+ * A re-check still unanswered after this long closes its session's relays.
+ * With the tick above, the 2-second budget holds: at most one tick to start
+ * the check, then this long to answer.
+ */
+const CHECK_DEADLINE_MS = 900;
+
+/** Bound on remembered closed sessions, so the set cannot grow without end. */
+const CLOSED_SESSIONS_MAX = 10_000;
+
+/** Where a helper relay sends its bytes: the address Caddy would have used. */
+interface RelayTarget {
+	sessionId: string;
+	workspaceId: string;
+	port: number;
+	upstream: { host: string; port: number };
+}
+
+/**
  * The loopback forwards the bridge opened, and when they close: a bridge
  * forward lives no longer than a grant's does (BROWSER-HANDLING.md §11.1), so
  * it closes when the port stops listening or the preview session ends.
+ *
+ * It also holds the helper relays (SPEC.md §14.4, BROWSER-HANDLING.md §10):
+ * a helper's preview traffic goes through a loopback TCP relay in this
+ * process, one per preview session and port, so the API can cut a helper's
+ * open streams when access ends. Owners' traffic never passes through one.
  */
 export interface BridgeForwards {
 	/** Make a bridge port reachable, remembering it for this session. */
 	ensure(workspaceId: string, sessionId: string, port: number): Promise<void>;
-	/** Close the forwards one preview session opened. */
+	/**
+	 * The loopback address of this helper session's relay to a port, opened
+	 * on first use. Throws for a session this process has already closed.
+	 */
+	relay(target: RelayTarget): Promise<string>;
+	/** Close the forwards and relays one preview session opened. */
 	closeForSession(sessionId: string): Promise<void>;
-	/** Close every bridge forward of one workspace. */
+	/** Close every bridge forward and relay of one workspace. */
 	closeForWorkspace(workspaceId: string): Promise<void>;
+	/** Close every relay and stop the re-check, when the server stops. */
+	close(): Promise<void>;
 }
 
 interface Tracked {
@@ -58,15 +104,38 @@ interface Tracked {
 	sessions: Set<string>;
 }
 
+interface Relay {
+	sessionId: string;
+	workspaceId: string;
+	server: Server;
+	sockets: Set<Socket>;
+	/** Updated when the workspace's address changes; new connections use it. */
+	upstream: { host: string; port: number };
+	address: Promise<string>;
+	/** Fails `address` for a caller still waiting when the relay closes. */
+	abandon: () => void;
+}
+
 export function createBridgeForwards(deps: {
 	registry: ListeningRegistry;
 	logger: Logger;
+	/** Whether a helper preview session may still reach the workspace. */
+	stillAllowed: (previewSessionId: string) => Promise<boolean>;
 }): BridgeForwards {
-	const { registry, logger } = deps;
+	const { registry, logger, stillAllowed } = deps;
 	const tracked = new Map<string, Tracked>();
 	const watchers = new Map<string, () => void>();
+	const relays = new Map<string, Relay>();
+	// Sessions that ended on purpose; they are never reopened. A failed
+	// re-check closes relays without landing here, so a brief outage does
+	// not lock a helper out until restart.
+	const closedSessions = new Set<string>();
+	let recheck: NodeJS.Timeout | null = null;
+	// Sessions with a re-check still running; each is asked once at a time.
+	const checking = new Map<string, { expired: boolean }>();
 
 	const keyOf = (workspaceId: string, port: number) => `${workspaceId}|${port}`;
+	const relayKeyOf = (sessionId: string, port: number) => `${sessionId}|${port}`;
 
 	async function close(entry: Tracked): Promise<void> {
 		if (!tracked.delete(keyOf(entry.workspaceId, entry.port))) return;
@@ -100,6 +169,130 @@ export function createBridgeForwards(deps: {
 		watchers.set(workspaceId, off);
 	}
 
+	/** Stop listening and destroy every connection the relay carries. */
+	function closeRelay(key: string, relay: Relay): void {
+		relays.delete(key);
+		relay.abandon();
+		relay.server.close();
+		for (const socket of relay.sockets) socket.destroy();
+		relay.sockets.clear();
+		if (relays.size === 0 && recheck !== null) {
+			clearInterval(recheck);
+			recheck = null;
+		}
+	}
+
+	function closeSessionRelays(sessionId: string): void {
+		for (const [key, relay] of [...relays]) {
+			if (relay.sessionId === sessionId) closeRelay(key, relay);
+		}
+	}
+
+	function endSession(sessionId: string): void {
+		closedSessions.delete(sessionId);
+		closedSessions.add(sessionId);
+		for (const old of closedSessions) {
+			if (closedSessions.size <= CLOSED_SESSIONS_MAX) break;
+			closedSessions.delete(old);
+		}
+		closeSessionRelays(sessionId);
+	}
+
+	/** Pipe one client connection to the relay's upstream, both ways. */
+	function carry(relay: Relay, client: Socket): void {
+		const upstream = connect(relay.upstream.port, relay.upstream.host);
+		for (const socket of [client, upstream]) {
+			relay.sockets.add(socket);
+			socket.on("error", () => undefined);
+			socket.on("close", () => {
+				relay.sockets.delete(socket);
+				client.destroy();
+				upstream.destroy();
+			});
+		}
+		client.pipe(upstream);
+		upstream.pipe(client);
+	}
+
+	/** Whether one session may still reach its workspace; a check that cannot be made says no. */
+	async function sessionStillAllowed(sessionId: string): Promise<boolean> {
+		const started = Date.now();
+		const allowed = await stillAllowed(sessionId).catch((error) => {
+			logger.warn({ err: error }, "helper relay check failed");
+			return false;
+		});
+		const durationMs = Date.now() - started;
+		if (durationMs > SLOW_CHECK_MS) {
+			logger.warn({ durationMs }, "helper relay check was slow");
+		}
+		return allowed;
+	}
+
+	/**
+	 * Re-check every session with an open relay, all at once, so a slow one
+	 * delays no other. Fail closed: a session that is not allowed, or whose
+	 * check has not answered by the deadline, loses its relays. A late answer
+	 * is ignored, and the next tick asks again.
+	 */
+	function recheckRelays(): void {
+		const sessions = new Set([...relays.values()].map((one) => one.sessionId));
+		for (const sessionId of sessions) {
+			if (checking.has(sessionId)) continue;
+			const mine = { expired: false };
+			checking.set(sessionId, mine);
+			const release = () => {
+				if (checking.get(sessionId) === mine) checking.delete(sessionId);
+			};
+			const deadline = setTimeout(() => {
+				mine.expired = true;
+				logger.warn("helper relay check did not answer in time");
+				closeSessionRelays(sessionId);
+				release();
+			}, CHECK_DEADLINE_MS);
+			deadline.unref();
+			void sessionStillAllowed(sessionId)
+				.then((allowed) => {
+					if (!mine.expired && !allowed) closeSessionRelays(sessionId);
+				})
+				.finally(() => {
+					clearTimeout(deadline);
+					release();
+				});
+		}
+	}
+
+	function openRelay(key: string, target: RelayTarget): Relay {
+		const server = createServer();
+		server.listen(0, "127.0.0.1");
+		let abandon = () => {};
+		const address = new Promise<string>((resolve, reject) => {
+			server.once("listening", () =>
+				resolve(`127.0.0.1:${(server.address() as AddressInfo).port}`),
+			);
+			abandon = () => reject(new Error("the relay closed before it was listening"));
+		});
+		const relay: Relay = {
+			sessionId: target.sessionId,
+			workspaceId: target.workspaceId,
+			server,
+			sockets: new Set(),
+			upstream: target.upstream,
+			address,
+			abandon,
+		};
+		server.on("connection", (client) => carry(relay, client));
+		server.on("error", (error) => {
+			logger.warn({ err: error }, "helper relay failed");
+			closeRelay(key, relay);
+		});
+		relays.set(key, relay);
+		if (recheck === null) {
+			recheck = setInterval(recheckRelays, RELAY_RECHECK_MS);
+			recheck.unref();
+		}
+		return relay;
+	}
+
 	const bridge: BridgeForwards = {
 		async ensure(workspaceId, sessionId, port) {
 			const before = registry.service(workspaceId, port);
@@ -119,7 +312,18 @@ export function createBridgeForwards(deps: {
 			watch(workspaceId);
 		},
 
+		async relay(target) {
+			if (closedSessions.has(target.sessionId)) {
+				throw new Error("this preview session's relays were closed");
+			}
+			const key = relayKeyOf(target.sessionId, target.port);
+			const relay = relays.get(key) ?? openRelay(key, target);
+			relay.upstream = target.upstream;
+			return relay.address;
+		},
+
 		async closeForSession(sessionId) {
+			endSession(sessionId);
 			for (const entry of [...tracked.values()]) {
 				if (!entry.sessions.delete(sessionId)) continue;
 				// Another live preview session may still be using this port.
@@ -128,9 +332,16 @@ export function createBridgeForwards(deps: {
 		},
 
 		async closeForWorkspace(workspaceId) {
+			for (const [key, relay] of [...relays]) {
+				if (relay.workspaceId === workspaceId) closeRelay(key, relay);
+			}
 			for (const entry of [...tracked.values()]) {
 				if (entry.workspaceId === workspaceId) await close(entry);
 			}
+		},
+
+		async close() {
+			for (const [key, relay] of [...relays]) closeRelay(key, relay);
 		},
 	};
 	return bridge;

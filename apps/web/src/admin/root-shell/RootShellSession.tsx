@@ -7,11 +7,11 @@
  * only adopts that element (RootShellLeaf).
  */
 import type { TerminalTheme } from "@portikus/contracts";
-import { Button } from "@portikus/ui";
+import { Button, useToast } from "@portikus/ui";
 import type { Terminal as Xterm } from "@xterm/xterm";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { canOpenInNewTab } from "../../links.js";
+import { REFUSED_LINK_MESSAGE, urlLinkDecision } from "../../links.js";
 import {
 	useXterm,
 	type XtermSession,
@@ -47,6 +47,7 @@ function RootShellScreen(props: ScreenProps) {
 	const surface = useRef<HTMLDivElement | null>(null);
 	const leaveHintId = useId();
 	const [connected, setConnected] = useState(false);
+	const toast = useToast();
 
 	// The long-lived attach reads these through a ref, so a new render does
 	// not tear down the terminal and hang up the shell.
@@ -100,10 +101,19 @@ function RootShellScreen(props: ScreenProps) {
 		describedBy: leaveHintId,
 		onFocus: () => props.onFocus(shellId),
 		onLeave: props.onLeave,
-		// Nothing in a root shell maps to a workspace route; any other link
-		// opens in a new tab, as from a workspace terminal.
+		// Nothing in a root shell maps to a workspace route, so only a public
+		// address opens, in a new tab.
 		openUrl: (uri) => {
-			if (canOpenInNewTab(uri)) window.open(uri, "_blank", "noopener,noreferrer");
+			const decision = urlLinkDecision(
+				uri,
+				{ surface: "root-shell" },
+				window.location.origin,
+			);
+			if (decision?.kind === "new-tab") {
+				window.open(decision.url, "_blank", "noopener,noreferrer");
+			} else {
+				toast.show({ tone: "neutral", title: REFUSED_LINK_MESSAGE, unrecorded: true });
+			}
 		},
 		attach,
 	});

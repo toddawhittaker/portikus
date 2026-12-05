@@ -1,11 +1,14 @@
+import { ToastProvider } from "@portikus/ui";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useEffect } from "react";
 import { afterEach, expect, test, vi } from "vitest";
+import { REFUSED_LINK_MESSAGE } from "../../links.js";
 import type { UseXtermOptions } from "../../terminal/useXterm.js";
 import { LOSS_TEXT, lossSummary } from "./lossText.js";
 import { createSessionHost, RootShellSession } from "./RootShellSession.js";
 import type { RootShellSocketEvents } from "./rootShellSocket.js";
 
+const xtermOptions: UseXtermOptions[] = [];
 const sockets: { events: RootShellSocketEvents; stop: ReturnType<typeof vi.fn> }[] = [];
 
 vi.mock("./rootShellSocket.js", () => ({
@@ -18,7 +21,9 @@ vi.mock("./rootShellSocket.js", () => ({
 
 // xterm.js needs a real canvas; a stand-in terminal runs `attach` as the hook does.
 vi.mock("../../terminal/useXterm.js", () => ({
-	useXterm: ({ attach }: UseXtermOptions) => {
+	useXterm: (options: UseXtermOptions) => {
+		const { attach } = options;
+		xtermOptions.push(options);
 		useEffect(() => {
 			const term = { cols: 80, rows: 24, onData: () => ({ dispose() {} }) };
 			const session = attach(term as never, {
@@ -33,6 +38,8 @@ vi.mock("../../terminal/useXterm.js", () => ({
 afterEach(() => {
 	cleanup();
 	sockets.length = 0;
+	xtermOptions.length = 0;
+	vi.unstubAllGlobals();
 	document.body.replaceChildren();
 });
 
@@ -44,19 +51,21 @@ function renderSession(
 	const onExited = vi.fn(handlers.onExited);
 	const onLossChange = vi.fn(handlers.onLossChange);
 	const view = render(
-		<RootShellSession
-			shellId="s1"
-			host={host}
-			name="Root shell 1"
-			theme="dark"
-			screenReaderMode={false}
-			visible={true}
-			focused={true}
-			onFocus={vi.fn()}
-			onLeave={vi.fn()}
-			onExited={onExited}
-			onLossChange={onLossChange}
-		/>,
+		<ToastProvider>
+			<RootShellSession
+				shellId="s1"
+				host={host}
+				name="Root shell 1"
+				theme="dark"
+				screenReaderMode={false}
+				visible={true}
+				focused={true}
+				onFocus={vi.fn()}
+				onLeave={vi.fn()}
+				onExited={onExited}
+				onLossChange={onLossChange}
+			/>
+		</ToastProvider>,
 	);
 	return { host, onExited, onLossChange, view };
 }
@@ -138,4 +147,25 @@ test("a shell that exits hands its pane back, and unmounting hangs up", () => {
 	expect(onExited).toHaveBeenCalledWith("s1");
 	view.unmount();
 	expect(sockets[0]?.stop).toHaveBeenCalled();
+});
+
+test.each([
+	["a public address opens in a new tab", "https://example.invalid/docs", true],
+	["loopback does nothing", "http://localhost:3000/", false],
+	["a private address does nothing", "http://192.168.1.5/", false],
+	["the console's own address does nothing", `${window.location.origin}/admin`, false],
+	["another scheme does nothing", "ftp://example.invalid/", false],
+])("a link in the shell: %s", (_name, url, opens) => {
+	const open = vi.fn();
+	vi.stubGlobal("open", open);
+	renderSession();
+	act(() => xtermOptions.at(-1)?.openUrl(url));
+	if (opens) expect(open).toHaveBeenCalledWith(url, "_blank", "noopener,noreferrer");
+	else expect(open).not.toHaveBeenCalled();
+	// A refused address says so, politely; one that opens needs no message.
+	expect(screen.queryAllByText(REFUSED_LINK_MESSAGE)).toHaveLength(opens ? 0 : 1);
+	if (!opens)
+		expect(
+			screen.getByText(REFUSED_LINK_MESSAGE).closest('[role="status"]'),
+		).not.toBeNull();
 });

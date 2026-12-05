@@ -98,33 +98,50 @@ export interface ConsumedGrant {
 }
 
 /**
- * Consume a ticket for exactly this host. The update is the check: a replay,
- * an expired ticket, or a ticket presented on another host matches no row,
- * so two racing requests cannot both win.
+ * Spend a ticket for exactly this host and one of these presentations, and
+ * start its preview session, in one transaction (BROWSER-HANDLING.md §9.1).
+ * The update is the check: a replay, an expired ticket, or a ticket presented
+ * on another host or in another way matches no row, so a refused attempt
+ * leaves the ticket for the right one, and two racing requests cannot both
+ * win. A session that fails to start leaves the ticket unspent.
  */
-export async function consumeGrant(
+export async function exchangeGrant(
 	db: Kysely<Database>,
 	ticket: string,
 	previewHost: string,
-): Promise<ConsumedGrant | null> {
-	const row = await db
-		.updateTable("preview_grants")
-		.set({ consumed_at: new Date().toISOString() })
-		.where("ticket_hash", "=", hashSessionToken(ticket))
-		.where("consumed_at", "is", null)
-		.where("expires_at", ">", sql<Date>`now()`)
-		.where("preview_host", "=", previewHost)
-		.returning([
-			"user_id",
-			"session_id",
-			"workspace_id",
-			"port",
-			"preview_host",
-			"presentation",
-			"live_help_session_id",
-		])
-		.executeTakeFirst();
-	return row ?? null;
+	presentations: readonly PreviewPresentation[],
+): Promise<{ grant: ConsumedGrant; token: string } | null> {
+	if (presentations.length === 0) return null;
+	return db.transaction().execute(async (trx) => {
+		const grant = await trx
+			.updateTable("preview_grants")
+			.set({ consumed_at: new Date().toISOString() })
+			.where("ticket_hash", "=", hashSessionToken(ticket))
+			.where("consumed_at", "is", null)
+			.where("expires_at", ">", sql<Date>`now()`)
+			.where("preview_host", "=", previewHost)
+			.where("presentation", "in", presentations)
+			.returning([
+				"user_id",
+				"session_id",
+				"workspace_id",
+				"port",
+				"preview_host",
+				"presentation",
+				"live_help_session_id",
+			])
+			.executeTakeFirst();
+		if (!grant) return null;
+		const token = await createPreviewSession(trx, {
+			userId: grant.user_id,
+			sessionId: grant.session_id,
+			workspaceId: grant.workspace_id,
+			port: grant.port,
+			previewHost: grant.preview_host,
+			liveHelpSessionId: grant.live_help_session_id,
+		});
+		return { grant, token };
+	});
 }
 
 export interface PreviewSessionInput {
@@ -198,6 +215,16 @@ export interface PreviewSessionRow {
 	live_help_session_id: string | null;
 }
 
+const PREVIEW_SESSION_COLUMNS = [
+	"id",
+	"user_id",
+	"session_id",
+	"workspace_id",
+	"port",
+	"preview_host",
+	"live_help_session_id",
+] as const;
+
 /** The live preview session behind a cookie, or null when it cannot be used. */
 export async function loadPreviewSession(
 	db: Kysely<Database>,
@@ -205,15 +232,7 @@ export async function loadPreviewSession(
 ): Promise<PreviewSessionRow | null> {
 	const row = await db
 		.selectFrom("preview_sessions")
-		.select([
-			"id",
-			"user_id",
-			"session_id",
-			"workspace_id",
-			"port",
-			"preview_host",
-			"live_help_session_id",
-		])
+		.select(PREVIEW_SESSION_COLUMNS)
 		.where("token_hash", "=", hashSessionToken(token))
 		.where("revoked_at", "is", null)
 		.executeTakeFirst();
@@ -380,6 +399,78 @@ export function clearPreviewLookups(): void {
 export const PREVIEW_LOOKUP_TTL_MS = 2000;
 const PREVIEW_LOOKUP_MAX_ENTRIES = 10_000;
 
+/** The rows behind one preview session, read from the database. */
+async function lookupFor(
+	db: Kysely<Database>,
+	config: PresenceConfig,
+	session: PreviewSessionRow | null,
+): Promise<PreviewLookup> {
+	if (!session) return { session: null, user: null, workspace: null, liveHelp: null };
+	const user = await loadMainSessionUser(db, session.session_id);
+	if (!user) return { session, user: null, workspace: null, liveHelp: null };
+	const workspace =
+		(await db
+			.selectFrom("workspaces")
+			.select(["id", "label", "state", "owner_user_id", "agent_address"])
+			.where("id", "=", session.workspace_id)
+			.executeTakeFirst()) ?? null;
+	const liveHelp = session.live_help_session_id
+		? await loadLiveHelp(db, config, session.live_help_session_id, workspace)
+		: null;
+	return { session, user, workspace, liveHelp };
+}
+
+/**
+ * The live help session row plus the two live facts the helper's socket
+ * checks too: the course link and the student's presence (ADR 0063).
+ */
+async function loadLiveHelp(
+	db: Kysely<Database>,
+	config: PresenceConfig,
+	id: string,
+	workspace: PreviewWorkspaceRow | null,
+): Promise<PreviewLiveHelpRow | null> {
+	const row = await db
+		.selectFrom("live_help_sessions")
+		.select(["workspace_id", "helper_user_id", "course_id", "ends_at", "ended_at"])
+		.where("id", "=", id)
+		.executeTakeFirst();
+	if (!row || !workspace) return null;
+	const linked = await sharesCourseWith(db, {
+		instructorId: row.helper_user_id,
+		memberId: workspace.owner_user_id,
+		courseId: row.course_id,
+	});
+	const studentPresent = (await countActive(db, row.workspace_id, config)) > 0;
+	return {
+		workspace_id: row.workspace_id,
+		helper_user_id: row.helper_user_id,
+		ends_at: row.ends_at,
+		ended_at: row.ended_at,
+		linked,
+		studentPresent,
+	};
+}
+
+/**
+ * The rows behind a live preview session found by its id, never cached: the
+ * helper relay's re-check must see a revocation at once (SPEC.md §24.7).
+ */
+export async function loadPreviewLookupById(
+	db: Kysely<Database>,
+	config: PresenceConfig,
+	id: string,
+): Promise<PreviewLookup> {
+	const session =
+		(await db
+			.selectFrom("preview_sessions")
+			.select(PREVIEW_SESSION_COLUMNS)
+			.where("id", "=", id)
+			.where("revoked_at", "is", null)
+			.executeTakeFirst()) ?? null;
+	return lookupFor(db, config, session);
+}
+
 /**
  * Remember the rows behind a preview cookie for two seconds, so a page of
  * hundreds of assets costs three queries rather than three per asset. Only
@@ -399,50 +490,7 @@ export function createPreviewLookupCache(
 	let generation = 0;
 
 	async function load(token: string): Promise<PreviewLookup> {
-		const session = await loadPreviewSession(db, token);
-		if (!session) return { session: null, user: null, workspace: null, liveHelp: null };
-		const user = await loadMainSessionUser(db, session.session_id);
-		if (!user) return { session, user: null, workspace: null, liveHelp: null };
-		const workspace =
-			(await db
-				.selectFrom("workspaces")
-				.select(["id", "label", "state", "owner_user_id", "agent_address"])
-				.where("id", "=", session.workspace_id)
-				.executeTakeFirst()) ?? null;
-		const liveHelp = session.live_help_session_id
-			? await loadLiveHelp(session.live_help_session_id, workspace)
-			: null;
-		return { session, user, workspace, liveHelp };
-	}
-
-	/**
-	 * The session row plus the two live facts the helper's socket checks too:
-	 * the course link and the student's presence (ADR 0063).
-	 */
-	async function loadLiveHelp(
-		id: string,
-		workspace: PreviewWorkspaceRow | null,
-	): Promise<PreviewLiveHelpRow | null> {
-		const row = await db
-			.selectFrom("live_help_sessions")
-			.select(["workspace_id", "helper_user_id", "course_id", "ends_at", "ended_at"])
-			.where("id", "=", id)
-			.executeTakeFirst();
-		if (!row || !workspace) return null;
-		const linked = await sharesCourseWith(db, {
-			instructorId: row.helper_user_id,
-			memberId: workspace.owner_user_id,
-			courseId: row.course_id,
-		});
-		const studentPresent = (await countActive(db, row.workspace_id, config)) > 0;
-		return {
-			workspace_id: row.workspace_id,
-			helper_user_id: row.helper_user_id,
-			ends_at: row.ends_at,
-			ended_at: row.ended_at,
-			linked,
-			studentPresent,
-		};
+		return lookupFor(db, config, await loadPreviewSession(db, token));
 	}
 
 	/** Drop expired entries, and the oldest while full, to make room for one more. */

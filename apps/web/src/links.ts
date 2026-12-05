@@ -119,8 +119,10 @@ export function fileRouteFor(
  * Local addresses are refused: in the browser they would mean the student's
  * own machine, not the workspace, and only the preview route reaches a
  * workspace port (SPEC.md §14.9, §24.2). Non-http(s) schemes are refused too.
+ * Given the app's own origin, any URL on that host is refused as well, so
+ * printed text cannot send a click to a control-plane route.
  */
-export function canOpenInNewTab(url: string): boolean {
+export function canOpenInNewTab(url: string, appOrigin?: string): boolean {
 	let parsed: URL;
 	try {
 		parsed = new URL(url);
@@ -131,7 +133,88 @@ export function canOpenInNewTab(url: string): boolean {
 	// `https://github.com@evil.example/` reads as GitHub but goes to evil.example,
 	// so a URL that carries credentials is refused outright (SPEC.md §24.2).
 	if (parsed.username !== "" || parsed.password !== "") return false;
+	if (appOrigin !== undefined && sameHost(parsed, appOrigin)) return false;
 	return !isLocalOrPrivateHost(parsed.hostname.toLowerCase());
+}
+
+/** The same host name, on any scheme or port: http:// redirects to the app too. */
+function sameHost(url: URL, origin: string): boolean {
+	try {
+		return new URL(origin).hostname.toLowerCase() === url.hostname.toLowerCase();
+	} catch {
+		return false;
+	}
+}
+
+/** Said when a click on an address in terminal text goes nowhere, so the click is not mistaken for a fault. */
+export const REFUSED_LINK_MESSAGE = "Portikus does not open this address.";
+
+/** Where a click on a URL in a terminal goes, from the surface that shows it. */
+export type UrlLinkSurface =
+	| { surface: "workspace-terminal"; workspaceId: string; projectId: string }
+	| { surface: "root-shell" }
+	| { surface: "check-output" };
+
+export type UrlLinkDecision =
+	| { kind: "route"; link: TerminalLink }
+	| { kind: "new-tab"; url: string }
+	| null;
+
+/**
+ * The one policy for a URL a terminal offers, whether xterm found it in the
+ * text or a program attached it with OSC 8 (SPEC.md §14.9, §24.2).
+ * A workspace terminal sends loopback to the preview route and a public
+ * address to a new tab. A root shell is on the host, not in a workspace, so
+ * only the public case applies. Check output is read-only and opens nothing.
+ * Null means nothing happens. The app's own host is never a destination.
+ */
+export function urlLinkDecision(
+	url: string,
+	surface: UrlLinkSurface,
+	appOrigin: string,
+): UrlLinkDecision {
+	if (surface.surface === "check-output") return null;
+	if (surface.surface === "workspace-terminal") {
+		const link = previewRouteFor(url, surface.workspaceId, surface.projectId);
+		if (link) return { kind: "route", link };
+	}
+	return canOpenInNewTab(url, appOrigin) ? { kind: "new-tab", url } : null;
+}
+
+/**
+ * What a link in a Markdown file does (SPEC.md §13.4). A fragment stays in
+ * the page and a project path keeps today's behaviour; a web address opens
+ * in a new tab; every other scheme, such as mailto: or irc:, is text, so a
+ * document cannot hand the student to a protocol handler.
+ */
+export type MarkdownLinkTarget =
+	| { kind: "fragment" | "project" | "external"; href: string }
+	| { kind: "text" };
+
+const MARKDOWN_BASE = "https://project.invalid/";
+
+/**
+ * Decided on the address as the browser reads it, not as it is spelled:
+ * `/\evil.example`, a tab inside a scheme, and `//host` all resolve the way
+ * the browser will resolve them, so none passes as a project path.
+ */
+export function markdownLinkTarget(href: string | undefined): MarkdownLinkTarget {
+	if (href === undefined || href.trim() === "") return { kind: "text" };
+	let resolved: URL;
+	try {
+		resolved = new URL(href, MARKDOWN_BASE);
+	} catch {
+		return { kind: "text" };
+	}
+	if (resolved.origin === new URL(MARKDOWN_BASE).origin) {
+		return href.trim().startsWith("#")
+			? { kind: "fragment", href }
+			: { kind: "project", href };
+	}
+	if (resolved.protocol !== "http:" && resolved.protocol !== "https:") {
+		return { kind: "text" };
+	}
+	return { kind: "external", href: resolved.href };
 }
 
 /**

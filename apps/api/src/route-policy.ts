@@ -549,6 +549,8 @@ export const ROUTE_POLICY: Record<string, RoutePolicy> = {
 	"HEAD /__portikus/bootstrap": { access: "preview-edge" },
 	"GET /__portikus/reset": { access: "preview-edge" },
 	"HEAD /__portikus/reset": { access: "preview-edge" },
+	"GET /__portikus/clear-cookies": { access: "preview-edge" },
+	"HEAD /__portikus/clear-cookies": { access: "preview-edge" },
 	"GET /preview/authorize": { access: "preview-edge" },
 	"HEAD /preview/authorize": { access: "preview-edge" },
 };

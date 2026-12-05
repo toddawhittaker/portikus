@@ -70,6 +70,7 @@ run_group() {
       check bash infra/tests/playwright-link-test.sh
       check bash infra/tests/host-hardening-test.sh
       check bash infra/tests/alert-command-test.sh
+      check bash infra/tests/admin-signin-remote-test.sh
       ;;
     # Each suite stubs the system commands its job calls.
     python)
@@ -110,6 +111,7 @@ run_group() {
       check bash packaging/tests/systemd-hardening-test.sh
       check bash packaging/tests/agents-links-order-test.sh
       check bash packaging/tests/agent-tree-check-test.sh
+      check bash packaging/tests/preview-site-warning-test.sh
       ;;
     # Needs Docker; installs a small package in Debian 13 containers.
     debconf)

@@ -139,6 +139,10 @@ print(me.get("email", "").lower(), me.get("role", "") in ("student", "instructor
   }
   check_output "/auth/me after the Dex sign-in names the user and a role" \
     "$(printf '%s' "$SIGNIN_EMAIL" | tr '[:upper:]' '[:lower:]') True" signin_me
+  # What depends on who is signed in must not be kept by a shared cache between
+  # the browser and Caddy, such as Cloudflare's (SPEC.md section 24.10).
+  check "/auth/me, signed in, is never served from a shared cache" \
+    edge_answer_is_not_cached "${API}/auth/me" "-b ${SIGNIN_JAR}"
   ssh_cmd "${CURL} -b ${SIGNIN_JAR} -X POST -H 'Origin: ${API}' -o /dev/null '${API}/auth/logout'" >/dev/null 2>&1 || true
 else
   echo "No PORTIKUS_SMOKE_SIGNIN_FILE: skipping the full Dex password sign-in."

@@ -5,21 +5,145 @@
  * preview host, mints a single-use bootstrap ticket, and hands back both.
  * Everything a Preview tab loads comes from one of those two values.
  */
-import { PreviewEmbeddableResponse, PreviewGrantResponse } from "@portikus/contracts";
+import {
+	BOOTSTRAP_PATH,
+	PreviewEmbeddableResponse,
+	PreviewGrantResponse,
+	WRAPPER_PATH,
+} from "@portikus/contracts";
 import { z } from "zod";
 import { request, sendJson } from "../api/request.js";
 
 export type Grant = PreviewGrantResponse;
 
+/** Said when the API hands back a preview address that fails `checkedGrant`. */
+export const UNTRUSTED_PREVIEW_TEXT =
+	"Portikus was sent a preview address it does not trust, so it did not open it.";
+
+/** A grant whose addresses fail `checkedGrant`. */
+export class UntrustedPreviewError extends Error {
+	constructor() {
+		super(UNTRUSTED_PREVIEW_TEXT);
+	}
+}
+
+/**
+ * A grant whose addresses are where a grant may send the browser, or an
+ * error (SPEC.md §24.3). The preview origin is a bare https origin on another
+ * host than this page, and the bootstrap URL is that origin's bootstrap path
+ * with only the ticket. The API is trusted to have chosen the right preview
+ * host; this stops a malformed answer from framing, opening, or resetting
+ * anything else.
+ */
+export function checkedGrant<T extends Grant>(grant: T): T {
+	let origin: URL;
+	let bootstrap: URL;
+	try {
+		origin = new URL(grant.previewOrigin);
+		bootstrap = new URL(grant.bootstrapUrl);
+	} catch {
+		throw new UntrustedPreviewError();
+	}
+	const trusted =
+		origin.protocol === "https:" &&
+		origin.origin === grant.previewOrigin &&
+		origin.hostname !== window.location.hostname &&
+		bootstrap.origin === origin.origin &&
+		bootstrap.username === "" &&
+		bootstrap.password === "" &&
+		bootstrap.pathname === BOOTSTRAP_PATH &&
+		bootstrap.hash === "" &&
+		[...bootstrap.searchParams.keys()].join() === "t" &&
+		bootstrap.searchParams.get("t") !== "";
+	if (!trusted) throw new UntrustedPreviewError();
+	return grant;
+}
+
+/** Where this browser remembers whose workspace it last opened a preview of. */
+export const LAST_PREVIEWED_KEY = "portikus.liveHelp.lastPreviewWorkspace";
+
+/**
+ * The workspace a preview origin belongs to: its first label is
+ * `<workspace label>-<port>` (BROWSER-HANDLING.md §8), so every port of one
+ * workspace gives the same answer.
+ */
+function workspaceOf(previewOrigin: string): string {
+	const first = new URL(previewOrigin).hostname.split(".")[0] ?? "";
+	return first.replace(/-[0-9]+$/, "");
+}
+
+/**
+ * Remember that this browser is opening a preview of this origin's
+ * workspace. True when the preview it opened before was another workspace's,
+ * or it cannot say (SPEC.md §24.3, BROWSER-HANDLING.md §7.4).
+ */
+export function recordPreview(previewOrigin: string): boolean {
+	const workspace = workspaceOf(previewOrigin);
+	try {
+		const last = localStorage.getItem(LAST_PREVIEWED_KEY);
+		localStorage.setItem(LAST_PREVIEWED_KEY, workspace);
+		return last !== workspace;
+	} catch {
+		// A blocked store remembers nothing, so every open is a switch.
+		return true;
+	}
+}
+
+/**
+ * Ask for a grant on the signed-in user's own workspace. It is remembered as
+ * the last workspace this browser previewed, so a helper's next live-help
+ * preview counts as a switch and clears what this one's application planted
+ * (BROWSER-HANDLING.md §7.4). A student's own opens never read it.
+ */
 export async function requestGrant(
 	workspaceId: string,
 	port: number,
 	presentation: "embedded" | "top-level",
 ): Promise<Grant> {
-	return sendJson(PreviewGrantResponse, `/workspaces/${workspaceId}/preview-grants`, {
-		port,
-		presentation,
+	const grant = checkedGrant(
+		await sendJson(PreviewGrantResponse, `/workspaces/${workspaceId}/preview-grants`, {
+			port,
+			presentation,
+		}),
+	);
+	recordPreview(grant.previewOrigin);
+	return grant;
+}
+
+/** A random code for one embedded bootstrap and its frame address. */
+function frameCode(): string {
+	const bytes = crypto.getRandomValues(new Uint8Array(16));
+	return btoa(String.fromCharCode(...bytes))
+		.replace(/\+/g, "-")
+		.replace(/\//g, "_")
+		.replace(/=+$/, "");
+}
+
+/**
+ * Spend an embedded grant from this page and return the ticket-free address
+ * the frame opens (BROWSER-HANDLING.md §9.1, §16.4).
+ *
+ * The ticket never goes into the frame: a service worker the preview's
+ * application registered answers navigations of pages it controls, the
+ * frame's included, but not a request from this document. So this page
+ * fetches the bootstrap itself, the browser keeps the cookie it sets, and the
+ * frame then opens the wrapper page. The response is opaque (`no-cors`);
+ * only its `Set-Cookie` matters, and the browser applies that itself.
+ *
+ * The same random code goes on the bootstrap and on the frame address, so
+ * that frame alone is told when the browser refused the cookie
+ * (BROWSER-HANDLING.md §7.2).
+ */
+export async function bootstrapEmbedded(grant: Grant): Promise<string> {
+	const code = frameCode();
+	const bootstrap = new URL(grant.bootstrapUrl);
+	bootstrap.searchParams.set("b", code);
+	await fetch(bootstrap.href, {
+		mode: "no-cors",
+		credentials: "include",
+		cache: "no-store",
 	});
+	return `${grant.previewOrigin}${WRAPPER_PATH}?b=${code}`;
 }
 
 /**

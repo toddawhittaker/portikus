@@ -33,6 +33,8 @@ interface Subscriber {
 	socket: WebSocket;
 	connectionId: string;
 	sessionToken: string | null;
+	/** Opened as the workspace's owner; any other viewer is an administrator. */
+	owner: boolean;
 }
 
 interface Watcher {
@@ -199,10 +201,23 @@ export function registerWorkspaceSocket(
 		};
 	}
 
-	/** Whether the session behind a socket is still signed in and let through. */
-	async function sessionLive(token: string | null): Promise<boolean> {
-		const user = token ? await loadOpenSession(db, token) : null;
-		return user !== null && sessionGate(user) === null;
+	/**
+	 * The close a socket needs now, or null while it is still allowed: its
+	 * session must be live, and a viewer who is not the owner must still be an
+	 * administrator, read fresh each time (SPEC.md §5.3, §24.7).
+	 */
+	async function refusalFor(
+		subscriber: Pick<Subscriber, "sessionToken" | "owner">,
+	): Promise<{ code: number; reason: string } | null> {
+		const { sessionToken, owner } = subscriber;
+		const user = sessionToken ? await loadOpenSession(db, sessionToken) : null;
+		if (!user || sessionGate(user)) {
+			return { code: CloseCode.SESSION_ENDED, reason: "session revoked" };
+		}
+		if (!owner && user.role !== "administrator") {
+			return { code: CloseCode.NOT_FOUND, reason: "workspace not found" };
+		}
+		return null;
 	}
 
 	async function dropConnection(connectionId: string): Promise<void> {
@@ -211,13 +226,15 @@ export function registerWorkspaceSocket(
 
 	/**
 	 * Revocation must take effect at once, so every tick re-checks the session
-	 * behind each open socket (SPEC.md §5.3).
+	 * and role behind each open socket, before the workspace is read for the
+	 * next update (SPEC.md §5.3, §24.7).
 	 */
 	async function dropRevoked(watcher: Watcher): Promise<void> {
 		for (const subscriber of [...watcher.sockets]) {
-			if (await sessionLive(subscriber.sessionToken)) continue;
+			const refusal = await refusalFor(subscriber);
+			if (!refusal) continue;
 			watcher.sockets.delete(subscriber);
-			subscriber.socket.close(CloseCode.SESSION_ENDED, "session revoked");
+			subscriber.socket.close(refusal.code, refusal.reason);
 			await dropConnection(subscriber.connectionId);
 		}
 	}
@@ -337,6 +354,7 @@ export function registerWorkspaceSocket(
 					socket,
 					connectionId,
 					sessionToken: request.sessionToken,
+					owner: present,
 				};
 				const watcher =
 					watchers.get(workspaceId) ??
@@ -357,8 +375,9 @@ export function registerWorkspaceSocket(
 
 						// Revocation must take effect at once, so re-check the session
 						// on every heartbeat (SPEC.md §5.3).
-						if (!(await sessionLive(request.sessionToken))) {
-							socket.close(CloseCode.SESSION_ENDED, "session expired");
+						const refusal = await refusalFor(subscriber);
+						if (refusal) {
+							socket.close(refusal.code, refusal.reason);
 							return;
 						}
 

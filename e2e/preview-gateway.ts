@@ -1,10 +1,21 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { request as httpRequest } from "node:http";
+import { createRequire } from "node:module";
 import { extname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { BrowserContext, Frame, Page, Request } from "@playwright/test";
 import { headersOf } from "./helpers";
 import { API_ORIGIN, WEB_ORIGIN } from "./ports";
+import {
+	authorizedTarget,
+	authorizeHeaders,
+	BRIDGE_PREFIX,
+	bridgedPath,
+	edgeOrigin,
+	edgeRoute,
+	PREVIEW_SUFFIX,
+} from "./preview-edge";
 
 /**
  * A stand-in for Caddy in front of preview hosts, for tests that open a
@@ -17,10 +28,12 @@ import { API_ORIGIN, WEB_ORIGIN } from "./ports";
  *   - `/__portikus/frame/*` is the wrapper page an embedded preview opens
  *     (BROWSER-HANDLING.md §12.1), served from the build under the rules of
  *     the real Caddy route; see `frameAnswer`;
- *   - the rest of `/__portikus/*` goes to the API, which consumes the
- *     bootstrap ticket, mints the preview-host session cookie and answers
- *     with a page that sends the browser on to the wrapper page, or to `/`
- *     for a preview opened in its own tab;
+ *   - the bootstrap and reset go to the API, which consumes the bootstrap
+ *     ticket, mints the preview-host session cookie and answers with a page
+ *     that sends the browser on to the wrapper page, or to `/` for a preview
+ *     opened in its own tab;
+ *   - on the clearing host only the clearing page goes to the API and every
+ *     other path is a 404 (BROWSER-HANDLING.md §7.4);
  *   - every other path is authorized by the API's `/preview/authorize`
  *     subrequest and then proxied to the upstream that answer names, which is
  *     the little application the fake agent is really running.
@@ -28,10 +41,17 @@ import { API_ORIGIN, WEB_ORIGIN } from "./ports";
  * The bootstrap's page is handed to the browser as it is, so the browser
  * makes its own next request with its own `Sec-Fetch-*` headers, and Caddy's
  * rules for that path are answered for a real browser request.
+ *
+ * It also copies the rest of what the edge does (BROWSER-HANDLING.md
+ * sections 10, 12, 14 and 16.4): the authorize subrequest carries `X-Portikus-Upgrade` and the
+ * browser's `Origin`; `X-Portikus-Viewer` and `X-Portikus-Relay` in the
+ * answer decide whether a request goes to the upstream or to a helper's
+ * relay, and neither reaches the application; the wrapper's authorize is
+ * asked about `/` plus the query; `/__portikus/frame/config.json` names the
+ * Portikus origin; and `Clear-Site-Data` is removed from every student
+ * response (SPEC.md section 24.3, BROWSER-HANDLING.md section 16.4).
+ * WebSockets go through `routeWebSocket`, authorized the same way.
  */
-
-/** The preview suffix the end-to-end API is configured with. */
-const PREVIEW_SUFFIX = ".preview.localhost";
 
 /**
  * The response headers worth passing on. Hop-by-hop headers such as
@@ -46,9 +66,22 @@ const PASSED_HEADERS = [
 	"content-security-policy",
 ];
 
+/**
+ * The headers of a student application's answer that are passed on. This is
+ * the same list without `Clear-Site-Data`, which the edge removes from every
+ * student response, plus the `Location` of a redirect. The edge's own routes
+ * keep `Clear-Site-Data`: Reset preview data relies on it.
+ */
+const STUDENT_HEADERS = [
+	...PASSED_HEADERS.filter((name) => name !== "clear-site-data"),
+	"location",
+];
+
 /** Where Caddy serves the wrapper page from; the web build writes it here. */
 const FRAME_DIR = fileURLToPath(new URL("../apps/web/dist-frame", import.meta.url));
 const FRAME_PREFIX = "/__portikus/frame";
+/** The answer to this path names the Portikus origin; it is not a build file. */
+const FRAME_CONFIG = "/config.json";
 
 /**
  * Stop a run at once, with the reason, when the wrapper page was never built,
@@ -85,6 +118,8 @@ interface FrameRequest {
 	method: string;
 	host: string;
 	pathname: string;
+	/** The query string with its `?`, or an empty string. */
+	search: string;
 	cookie: string;
 	/** `Sec-Fetch-Dest` and `Sec-Fetch-User` as the browser sent them, if at all. */
 	fetchDest: string | null;
@@ -103,8 +138,11 @@ interface FrameRequest {
  *     and styles arrive as script and style requests;
  *   - the same login check as the application path, for every request that
  *     gets past that; Caddy sends the request on unchanged and tells the
- *     check its address is `/`; a refusal or the stopped page is passed back
- *     as is;
+ *     check its address is `/` plus the request's query string; a refusal or
+ *     the stopped page is passed back as is;
+ *   - `config.json` is the one file that is not the build's: it names the
+ *     Portikus origin the wrapper may talk to, and is not cached. The
+ *     wrapper fetches it, so like the assets it is not a frame request;
  *   - the build's `index.html` for the folder, its assets by path, with the
  *     page's policy (`frame-ancestors` is the Portikus origin) and caching.
  */
@@ -122,7 +160,8 @@ export async function frameAnswer(
 	if (request.method !== "GET" && request.method !== "HEAD") return none(405);
 	const inside = request.pathname.slice(FRAME_PREFIX.length);
 	const asset = inside.startsWith("/assets/");
-	if (!asset && request.fetchDest !== null && request.fetchDest !== "iframe")
+	const config = inside === FRAME_CONFIG;
+	if (!asset && !config && request.fetchDest !== null && request.fetchDest !== "iframe")
 		return none(403);
 
 	// Caddy forwards the request's own headers to the check, so a user-started
@@ -132,7 +171,7 @@ export async function frameAnswer(
 			"x-forwarded-host": request.host,
 			"x-forwarded-proto": "https",
 			"x-forwarded-method": "GET",
-			"x-forwarded-uri": "/",
+			"x-forwarded-uri": `/${request.search}`,
 			cookie: request.cookie,
 			...(request.fetchDest === null ? {} : { "sec-fetch-dest": request.fetchDest }),
 			...(request.fetchUser === null ? {} : { "sec-fetch-user": request.fetchUser }),
@@ -144,6 +183,21 @@ export async function frameAnswer(
 			status: authorized.status,
 			headers: headersOf(authorized, PASSED_HEADERS),
 			body: Buffer.from(await authorized.arrayBuffer()),
+		};
+	}
+
+	if (config) {
+		return {
+			status: 200,
+			headers: {
+				"content-type": "application/json",
+				"content-security-policy": frameContentSecurityPolicy(),
+				"cache-control": "no-cache",
+			},
+			body:
+				request.method === "HEAD"
+					? Buffer.alloc(0)
+					: Buffer.from(JSON.stringify({ portikusOrigin: WEB_ORIGIN })),
 		};
 	}
 
@@ -278,9 +332,42 @@ function fetchMetadata(request: Request): Record<string, string> {
 	const from = siteOf(new URL(top.url() || request.url()).hostname);
 	const site = dest === "document" ? "none" : own === from ? "same-site" : "cross-site";
 	return {
-		...(dest === null ? {} : { "sec-fetch-dest": dest }),
+		...(dest === null ? {} : { "sec-fetch-mode": "navigate", "sec-fetch-dest": dest }),
 		"sec-fetch-site": site,
 	};
+}
+
+/**
+ * Ask the API for a reserved edge path as Caddy does, with exactly these
+ * headers. Node's own fetch replaces `Sec-Fetch-Mode` with `cors`, which
+ * would hide a browser's navigation from the clearing page's check.
+ */
+export function edgeRequest(
+	path: string,
+	headers: Record<string, string>,
+): Promise<Response> {
+	return new Promise((resolve, reject) => {
+		const sent = httpRequest(`${API_ORIGIN}${path}`, { headers }, (answer) => {
+			const chunks: Buffer[] = [];
+			answer.on("data", (chunk: Buffer) => chunks.push(chunk));
+			answer.on("end", () => {
+				const received = new Headers();
+				const raw = answer.rawHeaders;
+				for (let at = 0; at + 1 < raw.length; at += 2) {
+					received.append(raw[at] as string, raw[at + 1] as string);
+				}
+				resolve(
+					new Response(Buffer.concat(chunks), {
+						status: answer.statusCode ?? 502,
+						headers: received,
+					}),
+				);
+			});
+			answer.on("error", reject);
+		});
+		sent.on("error", reject);
+		sent.end();
+	});
 }
 
 /**
@@ -297,6 +384,7 @@ export async function frameAnswerFor(
 		method: request.method(),
 		host: url.host,
 		pathname: url.pathname,
+		search: url.search,
 		cookie,
 		fetchDest: navigationDest(request),
 		// A route handler cannot read the browser's own Fetch Metadata, so a
@@ -306,11 +394,53 @@ export async function frameAnswerFor(
 	});
 }
 
+// `ws` is a dependency of the API, not of the root. Node's own WebSocket can
+// set neither `Host` nor a TLS check, and Caddy does both for the upstream.
+const UpstreamSocket = createRequire(
+	new URL("../apps/api/package.json", import.meta.url),
+)("ws") as new (
+	url: string,
+	protocols: string[],
+	options: {
+		headers: Record<string, string>;
+		rejectUnauthorized: boolean;
+	},
+) => {
+	readonly readyState: number;
+	on(event: "open", listener: () => void): void;
+	on(event: "message", listener: (data: Buffer, isBinary: boolean) => void): void;
+	on(event: "close", listener: (code: number, reason: Buffer) => void): void;
+	on(event: "error", listener: () => void): void;
+	send(data: string | Buffer): void;
+	close(code?: number, reason?: string): void;
+};
+/** The `readyState` of a socket whose handshake is done and not yet closing. */
+const SOCKET_OPEN = 1;
+
+/** The close codes a WebSocket client may send: 1000 and 3000 to 4999. */
+function clientCode(code: number | undefined): number | undefined {
+	return code === 1000 || (code !== undefined && code >= 3000 && code <= 4999)
+		? code
+		: undefined;
+}
+
+/** The close codes a server may send: any but the ones reserved for the browser. */
+function serverCode(code: number | undefined): number | undefined {
+	return code !== undefined &&
+		code >= 1000 &&
+		code <= 4999 &&
+		![1004, 1005, 1006, 1015].includes(code)
+		? code
+		: undefined;
+}
+
 /**
  * Stand in for Caddy for the browser's requests to preview hosts. Returns a
  * count of the requests that reached the student application, which is how a
- * test says the application itself was really fetched. Pass the context
- * rather than the page when the preview opens in a new tab.
+ * test says the application itself was really fetched, and the answers it
+ * handed the browser, since Chromium shows a test no `Clear-Site-Data` on an
+ * answer that interception supplied. Pass the context rather than the page
+ * when the preview opens in a new tab.
  */
 export async function previewGateway(
 	page: Page | BrowserContext,
@@ -319,9 +449,9 @@ export async function previewGateway(
 		/** Drop the partitioned cookie of an embedded bootstrap, as Safari does. */
 		refusePartitioned?: boolean;
 	} = {},
-): Promise<{ app: number }> {
+): Promise<{ app: number; answered: GatewayAnswer[] }> {
 	requireFrameBuild();
-	const counts = { app: 0 };
+	const counts: { app: number; answered: GatewayAnswer[] } = { app: 0, answered: [] };
 	const edgeJar = edgeCookieJar();
 	// With browser cookies the browser alone keeps the preview cookie, as it
 	// does in a deployment, and the API sees the Fetch Metadata it decides by.
@@ -332,19 +462,18 @@ export async function previewGateway(
 			}
 		: edgeJar;
 
-	/** Authorize one request and proxy it to the upstream the API names. */
+	/**
+	 * Authorize one request and proxy it to where the answer sends it. `uri`
+	 * is what the authorize subrequest is told the request is for, which keeps
+	 * the bridge prefix; `path` is what the application is asked for.
+	 */
 	async function proxy(
-		host: string,
+		request: { host: string; uri: string; origin: string | null },
 		path: string,
 		cookie: string,
 	): Promise<{ status: number; headers: Record<string, string>; body: Buffer }> {
-		const forwarded = {
-			"x-forwarded-host": host,
-			"x-forwarded-proto": "https",
-			cookie,
-		};
 		const authorized = await fetch(`${API_ORIGIN}/preview/authorize`, {
-			headers: forwarded,
+			headers: authorizeHeaders({ ...request, cookie, upgrade: null }),
 			redirect: "manual",
 		});
 		if (!authorized.ok) {
@@ -354,16 +483,20 @@ export async function previewGateway(
 				body: Buffer.from(await authorized.arrayBuffer()),
 			};
 		}
-		const upstream = authorized.headers.get("x-portikus-upstream");
-		if (!upstream) throw new Error("the authorization answer named no upstream");
+		const target = authorizedTarget(authorized.headers);
+		if ("status" in target) {
+			return { status: target.status, headers: {}, body: Buffer.alloc(0) };
+		}
 		counts.app += 1;
-		const proxied = await fetch(`http://${upstream}${path}`, {
-			headers: { host },
+		// Only the host reaches the application: nothing Portikus-internal,
+		// and none of the browser's own headers.
+		const proxied = await fetch(`http://${target.address}${path}`, {
+			headers: { host: request.host },
 			redirect: "manual",
 		});
 		return {
 			status: proxied.status,
-			headers: headersOf(proxied, PASSED_HEADERS),
+			headers: headersOf(proxied, STUDENT_HEADERS),
 			body: Buffer.from(await proxied.arrayBuffer()),
 		};
 	}
@@ -378,23 +511,32 @@ export async function previewGateway(
 			const cookie = jar.withJar(host, fromBrowser);
 			const path = `${url.pathname}${url.search}`;
 
-			// Reserved paths never reach the student application
-			// (BROWSER-HANDLING.md §12).
-			const wrapper = await frameAnswerFor(request, cookie);
-			if (wrapper) return route.fulfill(wrapper);
-			if (url.pathname.startsWith("/__portikus/")) {
-				const answer = await fetch(`${API_ORIGIN}${path}`, {
-					headers: {
-						"x-forwarded-host": host,
-						"x-forwarded-proto": "https",
-						cookie,
-						...(options.browserCookies ? fetchMetadata(request) : {}),
-					},
-					redirect: "manual",
+			const answer = (response: {
+				status: number;
+				headers?: Record<string, string>;
+				body?: Buffer;
+			}) => {
+				counts.answered.push({
+					url,
+					status: response.status,
+					headers: response.headers ?? {},
 				});
-				jar.remember(host, answer);
-				const headers = headersOf(answer, PASSED_HEADERS);
-				const setCookie = answer.headers
+				return route.fulfill(response);
+			};
+			// Reserved paths never reach the student application
+			// (BROWSER-HANDLING.md §7.4, §12).
+			const routed = edgeRoute(url.hostname, url.pathname);
+			if (routed === "not-found") return answer({ status: 404 });
+			if (routed === "api") {
+				const reserved = await edgeRequest(path, {
+					"x-forwarded-host": host,
+					"x-forwarded-proto": "https",
+					cookie,
+					...(options.browserCookies ? fetchMetadata(request) : {}),
+				});
+				jar.remember(host, reserved);
+				const headers = headersOf(reserved, PASSED_HEADERS);
+				const setCookie = reserved.headers
 					.getSetCookie()
 					.filter(
 						(line) => !(options.refusePartitioned && /;\s*Partitioned/i.test(line)),
@@ -402,18 +544,122 @@ export async function previewGateway(
 				if (setCookie.length > 0) headers["set-cookie"] = setCookie.join("\n");
 
 				// A Portikus page, the bootstrap's included, passed straight through.
-				return route.fulfill({
-					status: answer.status,
+				return answer({
+					status: reserved.status,
 					headers,
-					body: Buffer.from(await answer.arrayBuffer()),
+					body: Buffer.from(await reserved.arrayBuffer()),
 				});
 			}
 
-			const app = await proxy(host, path, cookie);
-			return route.fulfill({
-				status: app.status,
-				headers: app.headers,
-				body: app.body,
+			const wrapper = await frameAnswerFor(request, cookie);
+			if (wrapper) return answer(wrapper);
+			const origin = await request.headerValue("origin");
+
+			// The same-origin bridge to another port of the workspace: the
+			// authorize subrequest still sees the prefix, the application
+			// does not. Anything else under the prefix that is not a port
+			// and a slash is a 404 here, not the API's refusal.
+			if (url.pathname.startsWith(BRIDGE_PREFIX)) {
+				const stripped = bridgedPath(url.pathname);
+				if (stripped === null) return answer({ status: 404 });
+				const bridged = await proxy(
+					{ host, uri: path, origin },
+					`${stripped}${url.search}`,
+					cookie,
+				);
+				return answer(bridged);
+			}
+			const app = await proxy({ host, uri: path, origin }, path, cookie);
+			return answer(app);
+		},
+	);
+
+	// A WebSocket the page opens to a preview host: authorized like an HTTP
+	// request with `X-Portikus-Upgrade`, then joined to the address the answer
+	// names, each side closing when the other does. `connectToServer` can only
+	// reach the URL the page used, so the server side is a client of our own.
+	await page.routeWebSocket(
+		(url) => url.hostname.endsWith(PREVIEW_SUFFIX),
+		async (socket) => {
+			const url = new URL(socket.url());
+			const host = url.host;
+			const path = `${url.pathname}${url.search}`;
+			const queued: (string | Buffer)[] = [];
+			let server: InstanceType<typeof UpstreamSocket> | undefined;
+			let closed = false;
+			socket.onMessage((message) => {
+				if (server?.readyState === SOCKET_OPEN) server.send(message);
+				else queued.push(message);
+			});
+			socket.onClose((code, reason) => {
+				if (closed) return;
+				closed = true;
+				const sendable = clientCode(code);
+				if (sendable === undefined) server?.close();
+				else server?.close(sendable, reason);
+			});
+			const refuse = (code: number, reason: string) => {
+				closed = true;
+				return socket.close({ code, reason });
+			};
+			// Anything under the bridge prefix that is not a port and a slash is
+			// a 404 at the edge, before the API is asked.
+			const stripped = url.pathname.startsWith(BRIDGE_PREFIX)
+				? bridgedPath(url.pathname)
+				: undefined;
+			if (stripped === null) return refuse(1008, "404");
+
+			// The browser's own cookie for this host: held by the edge, or, as
+			// in a deployment, by the browser, which `cookies()` reads.
+			const context = "context" in page ? page.context() : page;
+			const browserCookie = options.browserCookies
+				? (await context.cookies(`http://${host}/`))
+						.map(({ name, value }) => `${name}=${value}`)
+						.join("; ")
+				: "";
+			const cookie = jar.withJar(host, browserCookie);
+			// A socket's script is on the preview origin itself, which is the
+			// `Origin` it sends; the route cannot see another one.
+			const origin = `http://${host}`;
+			const authorized = await fetch(`${API_ORIGIN}/preview/authorize`, {
+				headers: authorizeHeaders({
+					host,
+					uri: path,
+					cookie,
+					origin,
+					upgrade: "websocket",
+				}),
+				redirect: "manual",
+			});
+			if (!authorized.ok) return refuse(1008, String(authorized.status));
+			const target = authorizedTarget(authorized.headers);
+			if ("status" in target) return refuse(1008, String(target.status));
+			counts.app += 1;
+
+			// Like Caddy, the application is asked for the path without the bridge
+			// prefix, over the scheme it speaks, as the preview host.
+			const upstreamPath = stripped === undefined ? path : `${stripped}${url.search}`;
+			server = new UpstreamSocket(
+				`${target.scheme === "https" ? "wss" : "ws"}://${target.address}${upstreamPath}`,
+				socket.protocols(),
+				{
+					headers: { origin: edgeOrigin(origin), host },
+					rejectUnauthorized: false,
+				},
+			);
+			server.on("open", () => {
+				for (const message of queued.splice(0)) server?.send(message);
+			});
+			server.on("message", (data, isBinary) => {
+				if (!closed) socket.send(isBinary ? data : data.toString());
+			});
+			server.on("close", (code, reason) => {
+				if (closed) return;
+				closed = true;
+				void socket.close({ code: serverCode(code), reason: reason.toString() });
+			});
+			server.on("error", () => {
+				if (!closed) void refuse(1011, "the application did not answer");
 			});
 		},
 	);

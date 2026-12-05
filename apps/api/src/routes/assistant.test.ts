@@ -51,6 +51,25 @@ import {
 
 const model = vi.hoisted(() => ({ client: null as unknown }));
 
+// Lets one test hold the socket handler's own lookup while the client leaves.
+const lookup = vi.hoisted(() => ({
+	hold: null as Promise<void> | null,
+	calls: 0,
+}));
+
+vi.mock("../assistant/store.js", async (importOriginal) => {
+	const real = await importOriginal<typeof import("../assistant/store.js")>();
+	return {
+		...real,
+		ownConversation: async (...args: Parameters<typeof real.ownConversation>) => {
+			// The first call is the upgrade pre-handler; the second is the handler.
+			lookup.calls += 1;
+			if (lookup.hold && lookup.calls === 2) await lookup.hold;
+			return real.ownConversation(...args);
+		},
+	};
+});
+
 vi.mock("../ai/model.js", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../ai/model.js")>()),
 	createModelClient: () => model.client,
@@ -776,6 +795,57 @@ dbDescribe("the loop", () => {
 			two.socket.close();
 		}));
 
+	test("a socket that closed while the handler was starting leaves no re-check running", () =>
+		withApp(async (app) => {
+			const carol = await signIn(app, "carol");
+			const conv = await newConversation(app, carol);
+			const started: ReturnType<typeof setInterval>[] = [];
+			const stopped = new Set<unknown>();
+			const realSet = globalThis.setInterval;
+			const realClear = globalThis.clearInterval;
+			vi.spyOn(globalThis, "setInterval").mockImplementation(((
+				fn: () => void,
+				ms?: number,
+			) => {
+				const handle = realSet(fn, ms);
+				started.push(handle);
+				return handle;
+			}) as typeof setInterval);
+			vi.spyOn(globalThis, "clearInterval").mockImplementation(((
+				handle?: Parameters<typeof clearInterval>[0],
+			) => {
+				stopped.add(handle);
+				realClear(handle);
+			}) as typeof clearInterval);
+			let release: () => void = () => {};
+			lookup.calls = 0;
+			lookup.hold = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			try {
+				const { port } = app.server.address() as AddressInfo;
+				const socket = new WebSocket(
+					`ws://127.0.0.1:${port}/assistant/conversations/${conv.id}/socket`,
+					{ headers: { origin: ORIGIN, cookie: carol.jar.cookieHeader() } },
+				);
+				await new Promise<void>((resolve, reject) => {
+					socket.once("open", () => resolve());
+					socket.once("error", reject);
+				});
+				const gone = new Promise((resolve) => socket.once("close", resolve));
+				socket.close();
+				await gone;
+				await new Promise((r) => setTimeout(r, 100));
+				release();
+				await new Promise((r) => setTimeout(r, 300));
+				expect(started.filter((handle) => !stopped.has(handle))).toEqual([]);
+			} finally {
+				release();
+				lookup.hold = null;
+				vi.restoreAllMocks();
+			}
+		}));
+
 	test("an approval sent after the session was signed out is refused and runs nothing", () =>
 		withApp(async (app) => {
 			const carol = await signIn(app, "carol");
@@ -1214,6 +1284,65 @@ dbDescribe("the loop", () => {
 			socket.socket.close();
 		}));
 });
+
+dbDescribe(
+	"an idle socket follows the caller within two seconds (SPEC.md sections 5.3, 24.7)",
+	() => {
+		const events: Array<
+			[string, (app: FastifyInstance, carol: Person) => Promise<unknown>]
+		> = [
+			["sign-out", (app, carol) => call(app, carol, "POST", "/auth/logout")],
+			[
+				"an account disabled",
+				(_app, carol) =>
+					testDb.db
+						.updateTable("users")
+						.set({ disabled_at: new Date().toISOString() })
+						.where("id", "=", carol.id)
+						.execute(),
+			],
+			[
+				"a role lowered straight in the database",
+				(_app, carol) =>
+					testDb.db
+						.updateTable("users")
+						.set({ role: "student" })
+						.where("id", "=", carol.id)
+						.execute(),
+			],
+			[
+				"a session that ran out",
+				(_app, carol) =>
+					testDb.db
+						.updateTable("sessions")
+						.set({ expires_at: new Date(Date.now() - 1000).toISOString() })
+						.where("user_id", "=", carol.id)
+						.execute(),
+			],
+		];
+		for (const [why, happen] of events) {
+			test(`${why} closes a socket that sends nothing, and leaves another person's open`, () =>
+				withApp(async (app) => {
+					const carol = await signIn(app, "carol");
+					const ivy = await signIn(app, "ivy");
+					const mine = await connect(
+						app,
+						carol,
+						(await newConversation(app, carol)).id,
+					);
+					const theirs = await connect(app, ivy, (await newConversation(app, ivy)).id);
+
+					const started = Date.now();
+					await happen(app, carol);
+
+					expect(await mine.closed).toBe(CloseCode.SESSION_ENDED);
+					expect(Date.now() - started).toBeLessThan(2000);
+					expect(theirs.socket.readyState).toBe(WebSocket.OPEN);
+					theirs.socket.close();
+				}));
+		}
+	},
+);
 
 dbDescribe("bulk work through run_batch", () => {
 	const invite = (email: string) => ({

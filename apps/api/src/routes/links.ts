@@ -122,7 +122,10 @@ export function registerLinkRoutes(
 			...loginCookieOptions(auth),
 			signed: true,
 		});
-		const body: StartLinkResponse = { redirectUrl: url };
+		const body: StartLinkResponse = {
+			redirectUrl: url,
+			providerOrigin: new URL(config.OIDC_ISSUER_URL).origin,
+		};
 		return body;
 	});
 

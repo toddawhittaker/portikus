@@ -37,6 +37,7 @@ function mode(state: PickMode["state"] = "idle"): PickMode {
 	return {
 		state,
 		hoverLabel: "",
+		notice: "",
 		start: vi.fn(),
 		stop: vi.fn(),
 	};
