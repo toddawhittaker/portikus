@@ -273,6 +273,11 @@ make rehearsal-destroy
 
 On a VM that already exists, `make deploy-app` is the quicker path.
 
+Ansible and `make wait-vm` check the VM's SSH host key against
+`~/.ssh/known_hosts` and stop on a missing or changed key. `make
+rehearsal-up` and `make rehearsal-rollback` pin the rehearsal VM's key; for
+any other server, add its key first (`ssh-keygen -F <address>` shows it).
+
 The rehearsal VM keeps its own LTI platforms file beside its OpenTofu
 state, never the retired pilot VM's. `make rehearsal-up` registers a mock LMS in it at
 the host's address on the rehearsal network, port 8766, over https, and the

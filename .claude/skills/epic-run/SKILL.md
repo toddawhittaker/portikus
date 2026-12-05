@@ -107,10 +107,8 @@ Do not put epic status in memory.
     test) as its own pull request into main unless the code fixes depend
     on it, so the epic does not wait on it; offer Todd that split at
     plan time.
-    Every command that creates the VM (`rehearsal-up`, `install-test`)
-    passes `REHEARSAL_VCPUS=8 REHEARSAL_MEMORY_MB=8192` until #2511
-    makes that the Makefile default; the default is still 12 cores and
-    24 GB, and "do not raise the size" is not enough in a prompt.
+    The rehearsal VM is 8 cores and 8 GB by default; no command that
+    creates it raises the size.
     **Start the VM early, not at the end.** Start the first VM run as
     soon as the server, install and infra tasks have landed, on that epic
     head, while reviews, web tasks and fixes still run. Waiting until the

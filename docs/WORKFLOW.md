@@ -218,7 +218,11 @@ Each run:
    (new password, second factor, acceptable use) into a three-line sign-in
    file in a private temporary directory, trusts the mock LMS, then runs
    `make build-workspace-image`, `make rehearsal-snapshot`, the full `make
-   smoke-test` with that sign-in file, and `make security-test`.
+   smoke-test` with that sign-in file, `make security-test`, and the
+   noisy-neighbour run (`make load-test N=5`: four students and one
+   abusive workspace, about 20 minutes, docs/SPEC.md section 25.2). The
+   noisy-neighbour run goes ahead even when the smoke or security step
+   failed, and a breach of its limits fails the night.
 5. Destroys the VM with `make rehearsal-destroy` on every exit path, and
    removes the sign-in file.
 
@@ -519,8 +523,10 @@ it, so the gate asks five times, ten seconds apart, and then fails, because
 workspace image that is already released as `image-<V>`, where `<V>` is
 `infra/workspace-image/VERSION`. When a merge bumps that version, the
 Workspace image workflow builds the image on the same push, which takes
-twenty minutes or more. The Release build waits for it, checking once a
-minute for up to 75 minutes, before it builds or publishes anything. If
+twenty minutes or more. A separate image job in the Release workflow, with
+its own 80-minute timeout, waits for it, checking once a minute for up to
+75 minutes; the package build starts only after it succeeds, so it keeps
+its own 20 minutes, and nothing is published before both finish. If
 either check fails, fix the cause (for example, let the image workflow
 finish or rerun it), then rerun the failed Release run from the Actions tab
 with "Re-run all jobs". No release was created, so the rerun starts clean.

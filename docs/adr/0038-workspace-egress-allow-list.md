@@ -79,8 +79,8 @@ request file and waits up to 30 seconds for the answer. A root helper,
 systemd path unit (ADR 0030's pattern), moves the request into its own
 directory, reads it without following links, caps its size at 256 KiB,
 and checks every field with the same schema the controller used
-(`EgressApplyPolicy` in `packages/contracts`), plus the denied ranges from
-its own root-owned configuration `/etc/portikus/egress.env`. A name that
+(`EgressApplyPolicy` in `packages/contracts`), plus the denied ranges and the
+management network from its own root-owned configuration `/etc/portikus/egress.env`. A name that
 passes that check can hold only letters, digits, hyphens and dots, so no
 newline, space, slash or `#` reaches dnsmasq, nft or Squid. The helper
 then applies, in this order: the table (one `nft -f` transaction), our

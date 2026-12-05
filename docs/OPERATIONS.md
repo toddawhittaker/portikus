@@ -69,7 +69,10 @@ starts, it holds real students and is changed like any real install
    wrong-password tries can send Pushover alerts to the administrator. Reading
    the database, hand fixes and workspace rebuilds, resets and restarts
    are allowed on the lab VM too, after a dump. Load tests go to the
-   rehearsal VM.
+   rehearsal VM, with one exception before the class starts: run the full
+   load test (24 students plus 1 abusive workspace) once on the lab VM
+   while it holds no workspace ("Security test and load test", "Before a
+   class starts").
 5. Once the class starts, never run the smoke test or the security test
    on the lab VM, and change it only through apt, `portikus setup` or a
    Make target, never by hand.
@@ -179,6 +182,9 @@ make smoke-test TOFU_ENV=rehearsal-libvirt PORTIKUS_PUBLIC_PORT=443
   to race it (docs/CAPACITY.md, "Limits observed").
 - `make deploy-app` builds and installs the package without Ansible. It
   is quicker for a small application fix, but it skips everything else.
+- Ansible and `make wait-vm` check the server's SSH host key; for any
+  server but the rehearsal VM, it must be in ~/.ssh/known_hosts first
+  (`ssh-keygen -F <address>` shows it).
 
 On such a VM, every site signs in through Dex. `PORTIKUS_DEX_UPSTREAM`
 connects an institution's provider to it: `none` (the default), `entra`,
@@ -1693,7 +1699,10 @@ shares nothing with the retired pilot VM beside it.
 - `make rehearsal-up` creates or updates it and waits for it. It refuses
   when the host has less free memory than the VM needs.
   `REHEARSAL_VCPUS`, `REHEARSAL_MEMORY_MB` and `REHEARSAL_DATA_DISK_GB`
-  size it (12 vCPUs and 24 GiB by default, for the load test).
+  size it (8 vCPUs and 8 GiB by default). It pins the VM's SSH host key
+  in ~/.ssh/known_hosts, read over the host's own network, and `make
+  rehearsal-rollback` pins the snapshot's key again; every connection to
+  it checks that key.
 - Pass `TOFU_ENV=rehearsal-libvirt` to every target aimed at it.
 - Configure it with the `PORTIKUS_PUBLIC_HOST` and port of the server
   whose backup it restores, so the restored database's issuer matches. The VM resolves that name to itself.
@@ -1896,7 +1905,7 @@ class VM 24 to 32 GiB of memory and 12 or more vCPUs, so a whole class can build
 at once without waiting on each other.
 
 The host needs room for that VM, its own operating system, the nightly
-backups, and the rehearsal VM (24 GiB by default) so that a restore drill
+backups, and the rehearsal VM (8 GiB by default) so that a restore drill
 or load test does not mean stopping the class.
 
 | | Minimum | Recommended |
@@ -1923,10 +1932,10 @@ or load test does not mean stopping the class.
   "Backups" above).
 
 A desktop or small tower workstation is enough; server hardware is not
-needed at this size. Before a class starts, confirm the size you chose by
-running the load test on the rehearsal VM at that size:
-`make rehearsal-up REHEARSAL_VCPUS=<n> REHEARSAL_MEMORY_MB=<MiB>`, then
-`make load-test TOFU_ENV=rehearsal-libvirt N=25`.
+needed at this size. Before a class starts, confirm the size you chose
+with the one-time full load test on the production VM ("Security test and
+load test", "Before a class starts"); the rehearsal VM is too small to
+answer that question.
 
 To rent a host instead of buying one, docs/HOSTING.md compares providers
 and prices for this size, dated 2026-09-23.
@@ -1957,17 +1966,29 @@ and prices for this size, dated 2026-09-23.
   (`infra/tests/load-test.sh`) on the rehearsal VM. The script refuses
   the retired pilot VM, a VM Ansible or a restore is using, and a VM without memory
   or disk room for N workspaces. It removes only the users and workspaces
-  it made. Destroy the rehearsal VM afterwards if it held restored data.
+  it made. N counts one abusive workspace for the final noisy-neighbour
+  phase, so it is at least 2. Destroy the rehearsal VM afterwards if it held restored data.
 - **Before a class starts** (docs/SPEC.md sections 25.2 and 30), on the
-  production VM while it is still empty: run `make security-test`. The
-  rehearsal VM is small on purpose (about 8 cores and 8 GB) and cannot say
-  whether the production VM holds the class; only a run on the production VM
-  can. Planned (#2470): the load test will gain a one-time override that
-  allows the production VM (today the script refuses any target but the
-  rehearsal VM), an abusive-workspace phase, and a noisy-neighbour run in
-  each release's nightly rehearsal. Before the class, the full load test
-  (the class size plus one abusive workspace, 24 plus 1 for the Kitestring
-  class) will run once on the empty production VM.
+  production VM while it is still empty: run `make security-test`, then
+  the full load test once, with the class size plus one abusive workspace
+  (`N=25` for the Kitestring class's 24 students). The rehearsal VM is
+  small on purpose (about 8 cores and 8 GB) and cannot say whether the
+  production VM holds the class; only a run on the production VM can. The
+  load test refuses any target but the rehearsal VM unless
+  `PORTIKUS_LOAD_PRODUCTION_ONCE` names the target's address, and then
+  only while the server holds no workspace (delete your own first) and has
+  no `/var/lib/portikus/load-test-production`. The run writes that file
+  before it creates anything, so the override works once; to allow
+  another run, remove the file by hand. On the lab VM:
+  `PORTIKUS_LOAD_PRODUCTION_ONCE=10.20.30.30 PORTIKUS_SSH_USER=todd PORTIKUS_PUBLIC_HOST=portikus.kitestringlabs.org bash infra/tests/load-test.sh 10.20.30.30 25`.
+  The load test's last phase is the noisy-neighbour run: the last
+  workspace floods its own sockets, files, disk and messages, slow
+  anonymous connections hold the edge, and every other student must sign
+  in, save a file and open a terminal within 5 seconds each, while the
+  API stays under three quarters of its memory limit, is not killed, and
+  drains its queues. Each release's scheduled rehearsal runs this phase
+  with four students and one abusive workspace after the security suite
+  (`infra/host/rehearsal-nightly.sh`).
 
 ## The site certificate
 
