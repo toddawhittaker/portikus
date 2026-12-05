@@ -145,3 +145,5 @@ no token, path or terminal list, and the outer frame's sandbox is unchanged.
   origin and could read the secret or the port, so it adds code and no
   protection.
 - **Tab capture for the screenshot.** See decision 3.
+
+**Amended 2026-12-04 by Epic 84:** the wrapper now knows the Portikus origin. It reads it from `/__portikus/frame/config.json`, served by Caddy, hears start and stop only from its parent window at that origin, and posts only to it. Every pick carries a `pickId` that both sides check, so a late capture from a cancelled pick is dropped (BROWSER-HANDLING.md section 12.1).
