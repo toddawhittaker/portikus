@@ -6,6 +6,7 @@
 public_host        portikus_public_host                 setting
 preview_suffix     portikus_preview_suffix              setting
 trusted_proxies    portikus_trusted_proxies             setting
+tunnel             portikus_tunnel                      setting
 admin_email        portikus_admin_email                 setting
 tls                portikus_tls                         setting
 acme_email         portikus_acme_email                  setting

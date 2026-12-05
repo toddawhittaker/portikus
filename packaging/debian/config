@@ -28,7 +28,7 @@ certificate_seeded() {
 
 # The questions in the order they are asked; step() skips the ones that do
 # not apply to the answers so far.
-STEPS="welcome public_host preview_suffix trusted_proxies admin_email tls acme_email
+STEPS="welcome public_host preview_suffix trusted_proxies tunnel admin_email tls acme_email
 cloudflare_api_token cloudflare_preview_api_token tls_cert tls_key provider entra_tenant_id entra_role_source google_domains
 google_admin_email oidc_issuer client_id client_secret oidc_groups_claim ldap_host ldap_schema ldap_ip_allow
 ldap_bind_dn ldap_bind_password ldap_user_base_dn ldap_user_filter
@@ -48,6 +48,7 @@ import sys, yaml
 names = {
     "portikus_public_host": "public_host", "portikus_admin_email": "admin_email",
     "portikus_preview_suffix": "preview_suffix", "portikus_trusted_proxies": "trusted_proxies",
+    "portikus_tunnel": "tunnel",
     "portikus_tls": "tls", "portikus_acme_email": "acme_email",
     "portikus_tls_cert": "tls_cert", "portikus_tls_key": "tls_key",
     "portikus_dex_upstream": "provider", "portikus_entra_tenant_id": "entra_tenant_id",
@@ -76,7 +77,7 @@ if not isinstance(data, dict):
     sys.exit(0)
 # Written only when set, so a missing one is reported for the shell to
 # blank unless a preseed gave it.
-blank_when_missing = ("portikus_preview_suffix", "portikus_trusted_proxies")
+blank_when_missing = ("portikus_preview_suffix", "portikus_trusted_proxies", "portikus_tunnel")
 for key, question in names.items():
     if key not in data or data[key] is None:
         if key in blank_when_missing:
@@ -104,9 +105,12 @@ PY
 			# Missing from the file: blank, unless debconf-set-selections
 			# or an earlier answer marked the question seen, as a preseed
 			# before a non-interactive upgrade does.
+			# A boolean left blank would be shown as Yes.
 			question=${question#-}
+			blank=""
+			[ "$question" != tunnel ] || blank=false
 			db_fget "portikus/$question" seen
-			[ "$RET" = true ] || db_set "portikus/$question" ""
+			[ "$RET" = true ] || db_set "portikus/$question" "$blank"
 			;;
 		*)
 			[ "$question" != preview_suffix ] || SUFFIX_IN_FILE=1
@@ -407,6 +411,8 @@ summary() {
 	line "Student previews: under $RET"
 	db_get portikus/trusted_proxies
 	[ -z "$RET" ] || line "Trusted proxies: $RET"
+	db_get portikus/tunnel
+	[ "$RET" != true ] || line "Cloudflare Tunnel: HTTPS from the trusted addresses only, port 80 closed"
 	db_get portikus/admin_email
 	line "Administrator: $RET"
 	db_get portikus/tls
@@ -599,6 +605,14 @@ check() {
 			}
 		done
 		;;
+	tunnel)
+		[ "$value" = true ] || return 0
+		db_get portikus/trusted_proxies
+		[ -n "$(echo "$RET" | tr ',' ' ' | tr -d ' ')" ] || {
+			PROBLEM="Behind a Cloudflare Tunnel the firewall accepts HTTPS only from the connector, so its addresses must be given as trusted addresses first. Go back and give them, such as 10.20.20.10/32, or choose No."
+			return 1
+		}
+		;;
 	google_admin_email)
 		[ -z "$value" ] && return 0
 		is_email "$value" || {
@@ -737,7 +751,7 @@ check() {
 # and a preseed reach them.
 priority() {
 	case "$1" in
-	preview_suffix | trusted_proxies | cloudflare_preview_api_token) echo medium ;;
+	preview_suffix | trusted_proxies | tunnel | cloudflare_preview_api_token) echo medium ;;
 	*) echo high ;;
 	esac
 }

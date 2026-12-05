@@ -464,4 +464,73 @@ check_output "b's agent still answers at b's address with b's token" "200" \
   sec_ssh "curl -s -o /dev/null -w '%{http_code}' --max-time 5 -H @${SEC_REMOTE_DIR}/b.agent http://${net_b_ip}:7400/health"
 check_output "a's listener received none of b's traffic" "0" \
   sec_exec a root "grep -c GET /tmp/sectest-www.log"
+
+# The platform takes a workspace's address from the host side, never from
+# the workspace's own report (SPEC.md 23.5, 24.5).  a now lists b's address
+# ahead of its own, so a platform that trusted a's report would record b's
+# address for a, dial a's previews there, and send a's agent token to b.
+echo ""
+echo "Listing b's address ahead of a's own inside a..."
+net_a_cidr=$(sec_exec a root "ip -4 -o addr show dev eth0 scope global" 2>/dev/null \
+  | awk -v ip="$net_a_ip" '{ split($4, x, "/"); if (x[1] == ip) { print $4; exit } }')
+net_a_route=$(sec_exec a root "ip -4 route show default dev eth0" 2>/dev/null | head -1)
+sec_exec a root "ip addr del ${net_a_cidr} dev eth0; ip addr add ${net_a_cidr} dev eth0; ip route replace ${net_a_route}" >/dev/null 2>&1
+net_reported_first() {
+  sec_ssh "sudo -n incus query '/1.0/instances/$(sec_instance a)/state?project=${SEC_PROJECT}'" 2>/dev/null \
+    | jq -r '[.network.eth0.addresses[] | select(.family == "inet" and .scope == "global") | .address][0] // empty'
+}
+check_output "a's own report lists b's address first (control)" "$net_b_ip" net_reported_first
+
+# Each workspace serves its own page on 5174; only b listens on 5175.
+for key in a b; do
+  sec_exec "$key" student "mkdir -p /tmp/sectest-own && echo sectest-own-${key} > /tmp/sectest-own/index.html && \
+    (setsid nohup python3 -m http.server 5174 --directory /tmp/sectest-own >/dev/null 2>&1 &) ; \
+    if [ ${key} = b ]; then (setsid nohup python3 -m http.server 5175 --directory /tmp/sectest-own >/dev/null 2>&1 &); fi; sleep 1" >/dev/null 2>&1
+done
+
+# The worker refreshes workspace status every 15 seconds; the address must
+# stay a's own across at least two refreshes.
+net_recorded() { sec_psql "SELECT agent_address FROM workspaces WHERE id = '$(sec_ws_id "$1")'"; }
+net_recorded_stays() {
+  local i got
+  for i in 1 2 3 4 5 6 7 8; do
+    got=$(net_recorded a)
+    [ "$got" = "$net_a_ip" ] || { printf '%s' "$got"; return; }
+    [ "$i" = 8 ] || sleep 5
+  done
+  printf '%s' "$got"
+}
+check_output "a's recorded address stays its own while a claims b's" "$net_a_ip" net_recorded_stays
+check_output "b's recorded address stays its own" "$net_b_ip" net_recorded b
+
+# The API reaches a's agent at the recorded address with a's token.  a's
+# listening list comes from a's agent only if it shows 5174 and not 5175.
+net_listening_a() {
+  local i ports=""
+  for i in $(seq 1 15); do
+    sec_http a GET "/workspaces/$(sec_ws_id a)/listening" >/dev/null
+    ports=$(jq -r '[.. | objects | .port? | numbers] | unique | map(tostring) | join(" ")' "$SEC_LAST_BODY" 2>/dev/null)
+    [[ " $ports " == *" 5174 "* ]] && break
+    sleep 2
+  done
+  if [[ " $ports " == *" 5174 "* ]] && [[ " $ports " != *" 5175 "* ]]; then echo "a's agent"; else echo "ports: ${ports:-none}"; fi
+}
+check_output "the API's agent connection for a reaches a's own agent" "a's agent" net_listening_a
+
+# The preview gateway dials a's recorded address: a's page, never b's.
+if ! declare -F pe_grant >/dev/null || ! declare -F pe_bootstrap >/dev/null; then
+  sec_na "a's preview dials a's own address while a claims b's" "the preview-edge module did not run, so its helpers are missing"
+else
+  check_output "a gets a preview grant for 5174 (control)" "201" pe_grant a 5174
+  net_pv_origin=$(jq -r '.previewOrigin // empty' "$SEC_LAST_BODY" 2>/dev/null)
+  net_pv_boot=$(jq -r '.bootstrapUrl // empty' "$SEC_LAST_BODY" 2>/dev/null)
+  if [ -z "$net_pv_origin" ] || [ -z "$net_pv_boot" ]; then
+    bad "a's preview dials a's own address while a claims b's (no bootstrap URL)"
+  else
+    pe_bootstrap "$net_pv_boot" net-a.cookie >/dev/null
+    check_output "a's preview dials a's own address while a claims b's" "200 sectest-own-a" \
+      pe_serves net-a.cookie "${net_pv_origin}/"
+  fi
+fi
+
 sec_exec a root "ip addr del ${net_b_ip}/32 dev eth0" >/dev/null 2>&1 || true
