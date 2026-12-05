@@ -31,6 +31,11 @@
 # When the VM has a mock LMS registration (make lti-mock-register), the LTI
 # block launches through it, and starts it on this host first if it is not
 # already running (ADR 0025).
+#
+# On the rehearsal VM with the mock OIDC provider placed
+# (infra/host/oidc-mock-place.sh place), the sign-in trial runs end to end:
+# a test sign-in and keep, back to Dex passwords, then a second trial rolled
+# back.  Each trial reruns setup, so the block takes several minutes.
 # shellcheck disable=SC2034  # the sourced files read these globals
 # shellcheck disable=SC1090,SC1091  # the sourced files are checked on their own
 # shellcheck disable=SC2154  # pass, fail and run_lifecycle are set by the sourced files
@@ -129,6 +134,8 @@ else
     . "${TESTS_DIR}/smoke/recovery.sh"
     . "${TESTS_DIR}/smoke/boundaries.sh"
   fi
+  . "${TESTS_DIR}/smoke/sign-in-trial.sh"
+  run_signin_trial
   . "${TESTS_DIR}/smoke/health-and-logout.sh"
 fi
 
