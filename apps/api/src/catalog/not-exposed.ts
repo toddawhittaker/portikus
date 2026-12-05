@@ -177,6 +177,7 @@ export const NOT_EXPOSED: Readonly<Record<string, NotExposed>> = {
 			"POST /dex/auth/*",
 			"GET /__portikus/bootstrap",
 			"GET /__portikus/reset",
+			"GET /__portikus/clear-cookies",
 			"GET /preview/authorize",
 		],
 		SIGN_IN_MACHINERY,
