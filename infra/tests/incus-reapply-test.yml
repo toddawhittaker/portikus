@@ -5,7 +5,9 @@
 # device or key someone added, and IPv6 turned on for the bridge are all
 # undone.  Runs portikus_workspace_profile and incus_network's Incus tasks
 # against fixtures/fake-incus.py, with no VM, from a drifted state and from
-# nothing, then once more to show a clean state is left alone.
+# nothing, then once more to show a clean state is left alone, and a --check
+# run of the network's tasks from the same states, which must fail on nothing
+# and write nothing.
 # `make infra-check` runs it.
 - name: Check the workspace profile and bridge are re-applied on every run
   hosts: localhost
@@ -171,6 +173,17 @@
       loop_control:
         loop_var: reapply_case
         label: "{{ reapply_case.name }}"
+
+    # --check on a host that has none of it yet must read what is missing
+    # and stop short of writing, not fail on the first read.
+    - name: Dry-run each starting state
+      ansible.builtin.include_tasks: incus-check-mode-case.yml
+      loop:
+        - {name: nothing set up yet, state: {}}
+        - {name: a drifted profile and bridge, state: "{{ drifted_state }}"}
+      loop_control:
+        loop_var: check_case
+        label: "{{ check_case.name }}"
 
     - name: Remove the scratch folder
       ansible.builtin.file:

@@ -482,6 +482,18 @@ https://{{ portikus_public_host }}:{{ portikus_public_port }} {
 		}
 	}
 
+{% if portikus_rehearsal_oidc_mock_port | default('') | string | length > 0 %}
+	# The rehearsal VM's mock OIDC provider (infra/host/oidc-mock-place.sh),
+	# under the site's own name, which the egress proxy already lets Dex
+	# reach (ADR 0027).  The placement script sets the port in portikus.yaml
+	# on the rehearsal VM only; unset, as on every install, there is no route.
+	handle /oidc-mock/* {
+		reverse_proxy 127.0.0.1:{{ portikus_rehearsal_oidc_mock_port | int }} {
+			import portikus_client_address
+		}
+	}
+
+{% endif %}
 	# Dex, the sign-in provider (ADR 0023). It mounts its routes under the
 	# issuer's path, so the prefix is passed through unchanged. Dex has no
 	# lockout, so every password form post goes to the API, which counts it

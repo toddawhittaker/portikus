@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Pins the SSH transport to a server (docs/SPEC.md section 24.10): no
-# command on the remote path turns host-key checking off, Ansible checks the
-# key, wait-vm checks it, and rehearsal-up and rehearsal-rollback pin the
-# rehearsal VM's new key in known_hosts before anything connects.  Needs no
-# VM: the pin is run against a stand-in ssh-keyscan and a throwaway
-# known_hosts.  `make infra-check` runs it.
+# command on the remote path turns host-key checking off or accepts a new
+# key on first contact, Ansible checks the key, wait-vm checks it, the test
+# scripts' ssh helpers (smoke, security and load runs) refuse an unpinned
+# server and say how to pin it, and rehearsal-up and rehearsal-rollback pin
+# the rehearsal VM's new key in known_hosts before anything connects.  Needs
+# no VM: the pin is run against a stand-in ssh-keyscan and a throwaway
+# known_hosts, and the helpers against a stand-in ssh.  `make infra-check`
+# runs it.
 # shellcheck disable=SC2154  # pass and fail come from lib.sh
 set -uo pipefail
 
@@ -25,8 +28,9 @@ echo "--- nothing on the remote path turns checking off ---"
 echo
 
 # The Makefile, the play and the host and VM scripts.  The tests under
-# infra/tests connect only to the rehearsal VM and are held to the same rule.
-disabled='StrictHostKeyChecking[ =]*"?(no|off)|UserKnownHostsFile[ =]*"?/dev/null|host_key_checking[ ]*=[ ]*(false|no|0)|HOST_KEY_CHECKING=[^ ]*(false|no|0)'
+# infra/tests are held to the same rule, accept-new included: a machine with
+# no pin must refuse a server, not trust it on first contact.
+disabled='StrictHostKeyChecking[ =]*"?(no|off|accept-new|ask)|UserKnownHostsFile[ =]*"?/dev/null|host_key_checking[ ]*=[ ]*(false|no|0)|HOST_KEY_CHECKING=[^ ]*(false|no|0)'
 hits="$(grep -rniE "${disabled}" Makefile infra/ansible infra/scripts infra/host infra/tests packaging scripts \
   --exclude="$(basename "${BASH_SOURCE[0]}")" 2>/dev/null || true)"
 expect_eq "no file turns host-key checking off" "" "${hits}"
@@ -94,6 +98,67 @@ if [ -n "${pin_line}" ] && [ -n "${wait_line}" ] && [ "${pin_line}" -lt "${wait_
 else
   bad "rehearsal-rollback pins the snapshot's key before wait-vm"
 fi
+
+echo
+echo "--- the test scripts' ssh helpers (infra/tests/lib.sh) ---"
+echo
+
+# A stand-in ssh that records its arguments and answers as the case says.
+mkdir -p "${work}/fake" "${work}/run"
+cat >"${work}/fake/ssh" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >>"${FAKE_SSH_LOG:-/dev/null}"
+case "${FAKE_SSH:-ok}" in
+  ok) exit 0 ;;
+  unknown) echo "No ED25519 host key is known for 192.0.2.1 and you have requested strict checking." >&2
+           echo "Host key verification failed." >&2; exit 255 ;;
+  changed) echo "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @" >&2
+           echo "Host key verification failed." >&2; exit 255 ;;
+  down) echo "ssh: connect to host 192.0.2.1 port 22: Connection timed out" >&2; exit 255 ;;
+esac
+EOF
+chmod +x "${work}/fake/ssh"
+export FAKE_SSH_LOG="${work}/ssh-log"
+
+: >"${FAKE_SSH_LOG}"
+PATH="${work}/fake:${PATH}" bash -c '. infra/tests/lib.sh; vm_ssh deploy@192.0.2.1 true; vm_ssh_stdin deploy@192.0.2.1 true </dev/null'
+expect_eq "vm_ssh and vm_ssh_stdin both run ssh" 2 "$(grep -c . "${FAKE_SSH_LOG}")"
+expect_eq "both refuse an unpinned server (StrictHostKeyChecking=yes)" 2 "$(grep -c 'StrictHostKeyChecking=yes' "${FAKE_SSH_LOG}")"
+expect_eq "neither accepts a new key on first contact" 0 "$(grep -ci 'accept-new' "${FAKE_SSH_LOG}")"
+
+pin_check() { # CASE DEST: the message on both streams; the status is the function's
+  FAKE_SSH="$1" PATH="${work}/fake:${PATH}" require_pinned_host_key "$2" 2>&1
+}
+for c in unknown changed; do
+  out="$(pin_check "${c}" deploy@192.0.2.1)"
+  pin_rc=$?
+  expect_eq "a ${c} key stops the run" 1 "${pin_rc}"
+  case "${out}" in
+    *"192.0.2.1"*"make rehearsal-pin-host-key"*"ssh-keyscan"*"ssh-keygen -lF 192.0.2.1"*) ok "the ${c}-key message names the host and both ways to pin it" ;;
+    *) bad "the ${c}-key message names the host and both ways to pin it (got: ${out})" ;;
+  esac
+done
+out="$(pin_check ok deploy@192.0.2.1)"
+pin_rc=$?
+expect_eq "a pinned server passes, silently" "0:" "${pin_rc}:${out}"
+out="$(pin_check down deploy@192.0.2.1)"
+pin_rc=$?
+expect_eq "a server that does not answer is left to the caller's own message" "0:" "${pin_rc}:${out}"
+
+# Each script that connects runs the check before it creates anything.
+# 192.0.2.1 is a documentation address; the stand-in ssh answers for it.
+for script in smoke-test.sh security-test.sh load-test.sh; do
+  args=(192.0.2.1)
+  [ "${script}" = load-test.sh ] && args=(192.0.2.1 2)
+  out="$(FAKE_SSH=unknown PATH="${work}/fake:${PATH}" TMPDIR="${work}/run" PORTIKUS_REHEARSAL_VM_IP=192.0.2.1 \
+    timeout 60 bash "infra/tests/${script}" "${args[@]}" 2>&1)"
+  rc=$?
+  if [ "${rc}" -ne 0 ] && [[ "${out}" == *"make rehearsal-pin-host-key"* ]]; then
+    ok "${script} stops on an unpinned server and says how to pin it"
+  else
+    bad "${script} stops on an unpinned server and says how to pin it (exit ${rc}: ${out})"
+  fi
+done
 
 echo
 echo "--- rehearsal-pin-host-key ---"

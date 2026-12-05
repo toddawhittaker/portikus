@@ -3,7 +3,7 @@
 
 .PHONY: help install check docs-check typecheck lint format test test-coverage build dev clean \
        infra-check backup-scope-test bootstrap-host wait-vm infra-plan infra-apply configure-vm smoke-test security-test destroy-pilot rebuild-pilot \
-       publish-vm unpublish-vm rehearsal-up rehearsal-destroy rehearsal-snapshot rehearsal-snapshot-run rehearsal-rollback rehearsal-rollback-run rehearsal-pin-host-key rehearsal-nightly-install rehearsal-preflight rehearsal-lti tofu-destroy install-test \
+       publish-vm unpublish-vm rehearsal-up rehearsal-destroy rehearsal-snapshot rehearsal-snapshot-run rehearsal-rollback rehearsal-rollback-run rehearsal-pin-host-key rehearsal-oidc-mock rehearsal-oidc-mock-remove rehearsal-oidc-mock-run rehearsal-nightly-install rehearsal-preflight rehearsal-lti tofu-destroy install-test \
        build-deb install-screens screenshots model-check deploy-app build-workspace-image workspace-create workspace-destroy \
        backup-setup backup backup-install-timer backup-install-channel backup-install-key restore \
        mock-lms lti-mock-register lti-mock-unregister external-port-check
@@ -166,6 +166,22 @@ rehearsal-rollback-run:
 	@bash infra/scripts/rehearsal-snapshot.sh rollback
 	@$(MAKE) --no-print-directory rehearsal-pin-host-key
 	@$(MAKE) --no-print-directory wait-vm VM_IP=$(REHEARSAL_VM_IP)
+
+# The mock OIDC provider the smoke test's sign-in trial uses, placed on or
+# taken from the rehearsal VM only: the address is the one the rehearsal
+# state names, never VM_IP, and the script refuses any other.  Under the
+# rehearsal lock, so it never changes the VM in the middle of the scheduled run.
+rehearsal-oidc-mock: ## Put the mock OIDC provider on the rehearsal VM at https://<site>/oidc-mock, for the smoke test's sign-in trial (it reruns setup)
+	@$(call WITH_REHEARSAL_LOCK,$(MAKE) --no-print-directory TOFU_ENV=rehearsal-libvirt rehearsal-oidc-mock-run OIDC_MOCK_ACTION=place)
+
+rehearsal-oidc-mock-remove: ## Take the mock OIDC provider, its trusted root and its Caddy route off the rehearsal VM (it reruns setup)
+	@$(call WITH_REHEARSAL_LOCK,$(MAKE) --no-print-directory TOFU_ENV=rehearsal-libvirt rehearsal-oidc-mock-run OIDC_MOCK_ACTION=remove)
+
+rehearsal-oidc-mock-run:
+	@test "$(TOFU_ENV)" = rehearsal-libvirt || { echo "$@: TOFU_ENV must be rehearsal-libvirt"; exit 1; }
+	@test -n '$(REHEARSAL_VM_IP)' || { echo "$@: the rehearsal state names no VM address; run make rehearsal-up"; exit 1; }
+	PORTIKUS_REHEARSAL_VM_IP='$(REHEARSAL_VM_IP)' PORTIKUS_SSH_USER='$(SSH_USER)' \
+		bash infra/host/oidc-mock-place.sh '$(OIDC_MOCK_ACTION)' '$(REHEARSAL_VM_IP)'
 
 # Pin the rehearsal VM's SSH host key in known_hosts, replacing the one a
 # rebuild or rollback made stale, so wait-vm, Ansible and deploy-app check it

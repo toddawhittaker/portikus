@@ -11,6 +11,7 @@
 #   image_file PATH                   a file's content from the workspace image definition
 #   vm_ssh DEST CMD...                CMD on DEST over the shared connection
 #   vm_ssh_stdin DEST CMD...          the same, with this script's standard input
+#   require_pinned_host_key DEST      fail, with the command that pins it, when DEST's SSH host key is not in known_hosts
 #   workspace_address RUN INSTANCE PROJECT  a workspace's bridge address, RUN being an ssh helper
 #   mint_session_sql ISSUER SUBJECT DISPLAY ROLE [HOURS]  sets minted_token and minted_sql
 # Callers print their own summary from $pass and $fail.
@@ -62,16 +63,41 @@ image_file() {
   ' "$(dirname "${BASH_SOURCE[0]}")/../workspace-image/portikus.yaml"
 }
 
+# Both helpers refuse a server whose host key is not already pinned in
+# known_hosts (SPEC.md section 24.10): a run sends session SQL and admin
+# cookies to the server, so a first contact must not be trusted.
+#
 # -n keeps the remote command away from this script's standard input. Without
 # it, ssh forwards a terminal as a pipe that never ends, and a remote incus
 # command waits forever for a YAML config on it.
 vm_ssh() {
-  ssh -n "${ssh_mux_opts[@]}" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 "$@"
+  ssh -n "${ssh_mux_opts[@]}" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 "$@"
 }
 
 # For the calls that deliberately feed the remote command on standard input.
 vm_ssh_stdin() {
-  ssh "${ssh_mux_opts[@]}" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 "$@"
+  ssh "${ssh_mux_opts[@]}" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 "$@"
+}
+
+# Run at the top of a script that connects, so an unpinned server gets the fix
+# instead of a bare "does not answer".  Any other failure (unreachable, no
+# login) is left to the caller's own message.
+require_pinned_host_key() { # DEST (user@host)
+  local host="${1#*@}" err
+  err=$(vm_ssh "$1" true 2>&1 >/dev/null) && return 0
+  case "$err" in
+    *"Host key verification failed"* | *"host key is known"* | *"HOST IDENTIFICATION HAS CHANGED"*) ;;
+    *) return 0 ;;
+  esac
+  cat >&2 <<EOF
+${host}'s SSH host key is missing from known_hosts or does not match it; nothing was run, because this run sends session SQL and admin cookies to that server.
+  The rehearsal VM:  make rehearsal-pin-host-key
+  Any other server:  on it, read the key's fingerprint:  ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+                     here, pin it:  ssh-keyscan -t ed25519 ${host} >>~/.ssh/known_hosts
+                     then check that  ssh-keygen -lF ${host}  prints the same fingerprint, and delete the line if it does not.
+                     A changed key (the server was rebuilt): first  ssh-keygen -R ${host}
+EOF
+  return 1
 }
 
 # A running workspace also holds a docker0 address, so the bridge NIC is

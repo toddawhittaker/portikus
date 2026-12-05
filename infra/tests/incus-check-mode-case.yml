@@ -1,0 +1,41 @@
+---
+# One case of incus-reapply-test.yml: `ansible-playbook --check` of the
+# workspace network's Incus tasks from check_case.state (SPEC.md 23.5).  A
+# dry run reads what exists and changes nothing, so on a fresh host, where
+# the bridge and its ACL are not there yet, the reads must not fail the run;
+# the fake's log must hold no command that writes, and the bridge and its ACL
+# must be exactly what they were.
+- name: Start from {{ check_case.name }}
+  ansible.builtin.copy:
+    dest: "{{ fake_env.FAKE_INCUS_STATE }}"
+    content: "{{ check_case.state | to_nice_json }}"
+    mode: "0600"
+
+- name: Clear the fake's log before the check-mode run from {{ check_case.name }}
+  ansible.builtin.copy:
+    dest: "{{ fake_env.FAKE_INCUS_LOG }}"
+    content: ""
+    mode: "0600"
+
+- name: Dry-run the workspace network's Incus tasks from {{ check_case.name }}
+  ansible.builtin.include_role:
+    name: ../ansible/roles/incus_network
+    tasks_from: incus.yml
+    apply:
+      check_mode: true
+      environment: "{{ fake_env }}"
+
+- name: Read what the dry run did from {{ check_case.name }}
+  ansible.builtin.set_fact:
+    check_state: "{{ lookup('ansible.builtin.file', fake_env.FAKE_INCUS_STATE) | from_json }}"
+    check_writes: >-
+      {{ lookup('ansible.builtin.file', fake_env.FAKE_INCUS_LOG).splitlines()
+         | reject('match', '^(project|profile|network|network acl) (show|get) ') | list }}
+
+- name: Check the dry run from {{ check_case.name }} changed nothing
+  ansible.builtin.assert:
+    that:
+      - check_writes == []
+      - check_state.networks | default({}) == check_case.state.networks | default({})
+      - check_state.acls | default({}) == check_case.state.acls | default({})
+    fail_msg: "{{ check_case.name }}: the dry run ran {{ check_writes }} and left {{ check_state.networks | default({}) }}"

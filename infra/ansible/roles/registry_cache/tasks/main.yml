@@ -236,7 +236,7 @@
         path: "{{ registry_cache_image }}"
         state: absent
 
-- name: Make, mount and start the cache
+- name: Make and mount the cache
   when: registry_cache_gib_chosen | int >= 1
   block:
     # A cache is only a cache: a new size means a new, empty filesystem.
@@ -332,8 +332,20 @@
         state: started
         daemon_reload: "{{ registry_cache_mount_file is changed }}"
 
-    # ── The caches and the helper ─────────────────────────────────
+# Each cache's unit sandbox makes its storage folder writable, so the folder
+# must be there before either cache starts: on a fresh filesystem nothing
+# has made it yet.  Both caches once ran as one user (SPEC.md section 24.5,
+# S1 and S5), so this also gives each its own config and storage, a stopped
+# ghcr.io cache's included, before the shared account goes.  While the cache
+# is off it hands over only the configs.
+- name: Give each cache its own config and storage folder
+  ansible.builtin.command:
+    argv: [/usr/lib/portikus/registry-job, own]
+  changed_when: false
 
+- name: Start the caches
+  when: registry_cache_gib_chosen | int >= 1
+  block:
     # On a held site (hub-held) the unit's condition skips the start, and
     # systemctl start still succeeds.
     - name: Enable and start the Docker Hub cache
@@ -354,14 +366,6 @@
         enabled: true
         state: started
       when: (registry_cache_ghcr_switch.content | b64decode | trim) == "on"
-
-# Both caches once ran as one user (SPEC.md section 24.5, S1 and S5).  A
-# running cache's start already took its own storage; this takes the rest,
-# such as a stopped ghcr.io cache's, before the shared account goes.
-- name: Give each cache its own config and storage
-  ansible.builtin.command:
-    argv: [/usr/lib/portikus/registry-job, own]
-  changed_when: false
 
 - name: Remove the account both caches once shared
   ansible.builtin.user:

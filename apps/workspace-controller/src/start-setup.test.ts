@@ -54,6 +54,7 @@ function fakeClient(
 			}
 			const host = fakeHostNetwork();
 			if (path.endsWith("/leases")) return host.leases;
+			if (path.startsWith("/1.0/profiles/")) return host.profile;
 			if (path.startsWith("/1.0/networks/")) return host.bridge;
 			if (path.startsWith("/1.0/instances?")) return host.others;
 			return isolatedInstance();

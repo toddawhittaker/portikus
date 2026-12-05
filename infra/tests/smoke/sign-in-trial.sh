@@ -192,7 +192,7 @@ run_signin_trial() {
     return 0
   fi
   if ! ssh_cmd systemctl is-active --quiet "$OIDC_MOCK_UNIT"; then
-    skip "the sign-in trial: no mock OIDC provider on the VM (infra/host/oidc-mock-place.sh place ${VM})"
+    skip "the sign-in trial: no mock OIDC provider on the VM (make rehearsal-oidc-mock puts it there)"
     return 0
   fi
   trial_admin 0 || return 0

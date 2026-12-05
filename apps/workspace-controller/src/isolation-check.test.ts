@@ -1,5 +1,8 @@
+import { readFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import { join } from "node:path";
+import { DEFAULT_INCUS_NETWORK } from "@portikus/config";
 import { silentLogger } from "@portikus/observability";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { IncusClient } from "./incus.js";
@@ -11,6 +14,13 @@ import {
 	PROFILE_DEVICES,
 	TEST_MAC,
 } from "./incus-test-http.js";
+import {
+	HOST_MOUNTS,
+	NIC_KEYS,
+	PROFILE_LIMITS,
+	ROOT_KEYS,
+	SECURITY_KEYS,
+} from "./isolation-check.js";
 import { IncusWorkspaceProvider } from "./provider.js";
 
 // SPEC.md 24.4, 24.5 and 23.5: a workspace whose effective Incus settings
@@ -50,6 +60,7 @@ function fakeIncus(
 				return {};
 			}
 			if (path.endsWith("/leases")) return host.leases;
+			if (path.startsWith("/1.0/profiles/")) return host.profile;
 			if (path.startsWith("/1.0/networks/")) return host.bridge;
 			if (path.startsWith("/1.0/instances?")) return host.others;
 			return inst;
@@ -238,6 +249,92 @@ describe("the start refuses a workspace whose isolation drifted", () => {
 			reason: "has no network ACL",
 		},
 		{
+			what: "eth0 on another managed bridge with IPv6 off and an ACL",
+			inst: drifted((i) => {
+				i.expanded_devices.eth0 = { ...PROFILE_DEVICES.eth0, parent: "otherbr" };
+			}),
+			reason: "eth0's parent otherbr is not the workspace bridge portikus-ws",
+		},
+		{
+			what: "a bridge filtered by some other ACL",
+			host: (net) => {
+				net.bridge.config["security.acls"] = "allow-all";
+			},
+			reason: "uses ACLs allow-all, not only portikus-ws-acl",
+		},
+		{
+			what: "a second ACL beside the workspace ACL",
+			host: (net) => {
+				net.bridge.config["security.acls"] = "portikus-ws-acl,allow-all";
+			},
+			reason: "not only portikus-ws-acl",
+		},
+		{
+			what: "a bridge that lets unmatched ingress through",
+			host: (net) => {
+				net.bridge.config["security.acls.default.ingress.action"] = "allow";
+			},
+			reason: "does not drop ingress traffic",
+		},
+		{
+			what: "a bridge with no default egress action",
+			host: (net) => {
+				delete net.bridge.config["security.acls.default.egress.action"];
+			},
+			reason: "does not drop egress traffic",
+		},
+		{
+			what: "kernel modules loaded for the workspace by a profile",
+			inst: drifted((i) => {
+				i.expanded_config["linux.kernel_modules"] = "nf_tables";
+			}),
+			reason: "linux.kernel_modules is set",
+		},
+		{
+			what: "kernel modules set on the instance",
+			inst: drifted((i) => {
+				i.config["linux.kernel_modules"] = "nf_tables";
+				i.expanded_config["linux.kernel_modules"] = "nf_tables";
+			}),
+			reason: "the instance sets linux.kernel_modules itself",
+		},
+		{
+			what: "an instance-level memory limit, even one matching the profile",
+			inst: drifted((i) => {
+				i.config["limits.memory"] = "6GiB";
+			}),
+			reason: "the instance sets limits.memory itself",
+		},
+		{
+			what: "an instance-level process limit",
+			inst: drifted((i) => {
+				i.config["limits.processes"] = "100000";
+				i.expanded_config["limits.processes"] = "100000";
+			}),
+			reason: "the instance sets limits.processes itself",
+		},
+		{
+			what: "a second profile raising the memory limit",
+			inst: drifted((i) => {
+				i.expanded_config["limits.memory"] = "64GiB";
+			}),
+			reason: "limits.memory is 64GiB, not the profile's 6GiB",
+		},
+		{
+			what: "no process limit in effect",
+			inst: drifted((i) => {
+				delete i.expanded_config["limits.processes"];
+			}),
+			reason: "limits.processes is not set, not the profile's 2000",
+		},
+		{
+			what: "a profile that sets no memory limit",
+			host: (net) => {
+				delete net.profile.config["limits.memory"];
+			},
+			reason: "the limits.memory profile limit is not set",
+		},
+		{
 			what: "an ID map that overlaps another workspace's",
 			host: (net) => {
 				net.others = [
@@ -249,6 +346,56 @@ describe("the start refuses a workspace whose isolation drifted", () => {
 				];
 			},
 			reason: "its ID map overlaps instance ws-other's",
+		},
+		{
+			what: "no next ID map and no base to work it out from",
+			inst: drifted((i) => {
+				delete i.config["volatile.idmap.next"];
+			}),
+			reason: "it has no ID map for its next start",
+		},
+		{
+			what: "an unreadable ID map base",
+			inst: drifted((i) => {
+				delete i.config["volatile.idmap.next"];
+				i.config["volatile.idmap.base"] = "lots";
+			}),
+			reason: "it has no ID map for its next start",
+		},
+		{
+			what: "a map worked out from the base that overlaps another workspace's",
+			inst: drifted((i) => {
+				delete i.config["volatile.idmap.next"];
+				i.config["volatile.idmap.base"] = "1000001";
+			}),
+			reason: "its ID map overlaps instance ws-other's",
+		},
+		{
+			what: "a rebuilt workspace whose base map reaches this one only through its size",
+			host: (net) => {
+				net.others = [
+					{
+						name: "ws-big",
+						status: "Stopped",
+						config: { "volatile.idmap.base": "900000" },
+						expanded_config: { "security.idmap.size": "200000" },
+					},
+				];
+			},
+			reason: "its ID map overlaps instance ws-big's",
+		},
+		{
+			what: "an ID map overlapping a rebuilt workspace that has only a base",
+			host: (net) => {
+				net.others = [
+					{
+						name: "ws-rebuilt",
+						status: "Stopped",
+						config: { "volatile.idmap.base": "1065535" },
+					},
+				];
+			},
+			reason: "its ID map overlaps instance ws-rebuilt's",
 		},
 		{
 			what: "no ID map for the next start",
@@ -270,6 +417,25 @@ describe("the start refuses a workspace whose isolation drifted", () => {
 		});
 		// Refused, not corrected: nothing is written, attached or started.
 		expect(fake.actions).toEqual([]);
+	});
+
+	// Incus drops volatile.idmap.next on a rebuild and works it out again from the base at the next start.
+	test("a rebuilt workspace with only an ID map base starts", async () => {
+		const inst = isolatedInstance({ home: HOME });
+		delete inst.config["volatile.idmap.next"];
+		inst.config["volatile.idmap.base"] = "1000000";
+		const fake = fakeIncus(inst, fakeHostNetwork());
+		await expect(provider(fake.client).start("ws-test", START)).resolves.toEqual({
+			ipv4: "127.0.0.1",
+		});
+	});
+
+	test("an instance-level CPU limit is allowed, since the worker writes CPU allowances", async () => {
+		const inst = isolatedInstance({ home: HOME }, { "limits.cpu": "2" });
+		const fake = fakeIncus(inst, fakeHostNetwork());
+		await expect(provider(fake.client).start("ws-test", START)).resolves.toEqual({
+			ipv4: "127.0.0.1",
+		});
 	});
 });
 
@@ -318,5 +484,99 @@ describe("the start takes the workspace address from the host", () => {
 		await expect(provider(fake.client).start("ws-test", START)).resolves.toEqual({
 			ipv4: "127.0.0.1",
 		});
+	});
+});
+
+const ANSIBLE = join(import.meta.dirname, "../../../infra/ansible");
+
+/**
+ * The Ansible profile template as config keys and devices. It is two
+ * levels of quoted `key: value` lines, so a line reader is enough.
+ */
+function profileTemplate(): {
+	config: Record<string, string>;
+	devices: Record<string, Record<string, string>>;
+} {
+	const text = readFileSync(
+		join(
+			ANSIBLE,
+			"roles/portikus_workspace_profile/templates/workspace-profile.yaml.j2",
+		),
+		"utf8",
+	).replace(/\{#[\s\S]*?#\}/g, "");
+	const config: Record<string, string> = {};
+	const devices: Record<string, Record<string, string>> = {};
+	let section = "";
+	let device: Record<string, string> = {};
+	for (const line of text.split("\n")) {
+		if (line.trim() === "" || line.trim().startsWith("#")) continue;
+		const match = /^( *)([^:]+):\s*(.*)$/.exec(line);
+		if (!match) throw new Error(`unreadable template line: ${line}`);
+		const [, indent, key, raw] = match as unknown as [string, string, string, string];
+		const value = raw.replace(/^"(.*)"$/, "$1");
+		if (indent.length === 0) section = key;
+		else if (section === "config" && indent.length === 2) config[key] = value;
+		else if (section === "devices" && indent.length === 2) {
+			device = {};
+			devices[key] = device;
+		} else if (section === "devices" && indent.length === 4) device[key] = value;
+		else throw new Error(`unexpected template line: ${line}`);
+	}
+	return { config, devices };
+}
+
+/** A plain variable from site.yml's vars. */
+function siteVar(name: string): string {
+	const site = readFileSync(join(ANSIBLE, "site.yml"), "utf8");
+	const value = new RegExp(`^\\s*${name}: "?([^"\\s]+)"?$`, "m").exec(site)?.[1];
+	if (value === undefined) throw new Error(`site.yml has no ${name}`);
+	return value;
+}
+
+// The check's constants copy the profile Ansible installs; this fails when the two drift apart.
+describe("the start check matches the installed profile template", () => {
+	const template = profileTemplate();
+
+	test("the security keys and their values are the same", () => {
+		const keys = Object.entries(template.config).filter(([k]) =>
+			k.startsWith("security."),
+		);
+		expect(Object.fromEntries(keys)).toEqual(
+			Object.fromEntries(Object.entries(SECURITY_KEYS).map(([k, v]) => [k, v.value])),
+		);
+	});
+
+	test("the template sets every limit the check pins to the profile", () => {
+		for (const key of PROFILE_LIMITS) expect(template.config[key]).toBeTruthy();
+	});
+
+	test("the devices are the same set", () => {
+		expect(Object.keys(template.devices).sort()).toEqual(
+			["eth0", "root", ...Object.keys(HOST_MOUNTS)].sort(),
+		);
+	});
+
+	test("eth0 carries exactly the allowed NIC keys, on the configured bridge", () => {
+		const eth0 = template.devices.eth0 ?? {};
+		expect(new Set(Object.keys(eth0))).toEqual(NIC_KEYS);
+		expect(eth0.parent).toBe("{{ incus_network_name }}");
+		expect(siteVar("incus_network_name")).toBe(DEFAULT_INCUS_NETWORK);
+	});
+
+	test("the root disk sets only the allowed keys", () => {
+		expect(new Set(Object.keys(template.devices.root ?? {}))).toEqual(ROOT_KEYS);
+	});
+
+	test("the host mounts are the same, with site.yml's coding-agents folder", () => {
+		const codingAgents = siteVar("portikus_coding_agents_dir");
+		for (const [name, props] of Object.entries(HOST_MOUNTS)) {
+			const fromTemplate = Object.fromEntries(
+				Object.entries(template.devices[name] ?? {}).map(([k, v]) => [
+					k,
+					v.replace("{{ portikus_coding_agents_dir }}", codingAgents),
+				]),
+			);
+			expect(fromTemplate).toEqual(props);
+		}
 	});
 });

@@ -1041,14 +1041,30 @@ describe("the in-progress marker the guard reads", () => {
 		expect(read("applying")).toBeNull();
 	});
 
-	test("a marker left by a killed run: a run with no request leaves the table alone", async () => {
+	test("a marker left by a killed run: a run with no request drops all and leaves the marker", async () => {
 		writeRequest(policy());
 		expect(await runHelper(deps)).toBe(0);
 		writeFileSync(state("applying"), "");
 		calls = [];
 		writeFileSync(deps.ghcrEnabledPath, "on\n");
 		expect(await runHelper(deps)).toBe(0);
-		expect(loads()).toEqual([]);
+		// The table a killed apply left may be a half-applied allow-list.
+		const dropped = loads();
+		expect(dropped).toHaveLength(1);
+		expect(addRules(dropped[0])).toEqual(DROP_ALL_RULES);
+		// The marker stays, so the next real apply restores normally.
+		expect(read("applying")).not.toBeNull();
+	});
+
+	test("a marker left by a killed run: a failed drop-all fails the run, and the guard still has the marker", async () => {
+		writeRequest(policy());
+		expect(await runHelper(deps)).toBe(0);
+		writeFileSync(state("applying"), "");
+		calls = [];
+		answers.set("nft -f", { code: 1, stderr: "nft broke" });
+		expect(await runHelper(deps)).toBe(1);
+		expect(status().error).toMatch(/nft broke/);
+		expect(read("applying")).not.toBeNull();
 	});
 
 	test("a marker left by a killed run: the next request flushes and forgets marked connections", async () => {

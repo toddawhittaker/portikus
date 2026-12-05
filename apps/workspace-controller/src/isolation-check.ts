@@ -1,7 +1,11 @@
 // Before a start: the instance's effective Incus settings must match the production profile (SPEC.md 24.4, 24.5).
+import {
+	CODING_AGENTS_HOST_DIR,
+	CODING_AGENTS_WORKSPACE_DIR,
+} from "./coding-agent-links.js";
 import { type VolumeExpectation, volumeProblem } from "./host.js";
 import { IncusError } from "./incus.js";
-import { Instance, InstanceList, Network } from "./incus-shapes.js";
+import { Instance, InstanceList, Network, Profile } from "./incus-shapes.js";
 import { type IdmapEntry, parseIdmap } from "./processes.js";
 import {
 	dockerDevice,
@@ -12,7 +16,7 @@ import {
 } from "./provider-host.js";
 
 /** The read-only host trees the production profile mounts, by device name. */
-const HOST_MOUNTS: Record<string, Record<string, string>> = {
+export const HOST_MOUNTS: Record<string, Record<string, string>> = {
 	agent: {
 		type: "disk",
 		source: "/usr/lib/portikus/workspace-agent",
@@ -21,8 +25,8 @@ const HOST_MOUNTS: Record<string, Record<string, string>> = {
 	},
 	"coding-agents": {
 		type: "disk",
-		source: "/var/lib/portikus/coding-agents",
-		path: "/opt/portikus/coding-agents",
+		source: CODING_AGENTS_HOST_DIR,
+		path: CODING_AGENTS_WORKSPACE_DIR,
 		readonly: "true",
 	},
 };
@@ -32,7 +36,7 @@ const HOST_MOUNTS: Record<string, Record<string, string>> = {
  * allowed value. Those marked required must be set: Incus's own default
  * for them is the unsafe one.
  */
-const SECURITY_KEYS: Record<string, { value: string; required: boolean }> = {
+export const SECURITY_KEYS: Record<string, { value: string; required: boolean }> = {
 	"security.nesting": { value: "true", required: false },
 	"security.privileged": { value: "false", required: false },
 	"security.idmap.isolated": { value: "true", required: true },
@@ -41,8 +45,14 @@ const SECURITY_KEYS: Record<string, { value: string; required: boolean }> = {
 	"security.guestapi": { value: "false", required: true },
 };
 
+/**
+ * Limits only the profile may set. The worker writes `limits.cpu` itself
+ * for CPU allowances, so that one is not here.
+ */
+export const PROFILE_LIMITS = ["limits.memory", "limits.processes"];
+
 /** The keys the workspace NIC may carry; the two filters are required. */
-const NIC_KEYS = new Set([
+export const NIC_KEYS = new Set([
 	"type",
 	"nictype",
 	"parent",
@@ -52,7 +62,7 @@ const NIC_KEYS = new Set([
 	"limits.egress",
 ]);
 
-const ROOT_KEYS = new Set(["type", "path", "pool", "size"]);
+export const ROOT_KEYS = new Set(["type", "path", "pool", "size"]);
 
 /**
  * Refuse to start a workspace whose effective settings differ from the
@@ -65,8 +75,13 @@ export async function checkIsolation(
 	signal?: AbortSignal,
 ): Promise<void> {
 	const inst = await host.client.get(`/1.0/instances/${enc(name)}`, Instance, signal);
+	const profile = await host.client.get(
+		`/1.0/profiles/${enc(host.profile)}`,
+		Profile,
+		signal,
+	);
 	const problem =
-		configProblem(inst) ??
+		configProblem(inst, profile.config ?? {}) ??
 		devicesProblem(host, name, inst) ??
 		(await bridgeProblem(host, inst, signal)) ??
 		(await idmapProblem(host, name, inst, signal));
@@ -80,15 +95,24 @@ export async function checkIsolation(
 	}
 }
 
-function configProblem(inst: Instance): string | null {
+function configProblem(
+	inst: Instance,
+	profile: Record<string, unknown>,
+): string | null {
 	for (const key of Object.keys(inst.config ?? {})) {
-		if (key.startsWith("security.") || key.startsWith("raw.")) {
+		if (
+			key.startsWith("security.") ||
+			key.startsWith("raw.") ||
+			key === "linux.kernel_modules" ||
+			PROFILE_LIMITS.includes(key)
+		) {
 			return `the instance sets ${key} itself`;
 		}
 	}
 	const expanded = inst.expanded_config ?? {};
 	for (const [key, value] of Object.entries(expanded)) {
-		if (key.startsWith("raw.")) return `${key} is set`;
+		if (key.startsWith("raw.") || key === "linux.kernel_modules")
+			return `${key} is set`;
 		if (!key.startsWith("security.")) continue;
 		const allowed = SECURITY_KEYS[key];
 		if (!allowed) return `${key} is set`;
@@ -96,6 +120,16 @@ function configProblem(inst: Instance): string | null {
 	}
 	for (const [key, allowed] of Object.entries(SECURITY_KEYS)) {
 		if (allowed.required && expanded[key] === undefined) return `${key} is not set`;
+	}
+	// Another profile on the instance could raise a limit the workspace profile sets.
+	for (const key of PROFILE_LIMITS) {
+		const want = profile[key];
+		if (typeof want !== "string" || want === "") {
+			return `the ${key} profile limit is not set`;
+		}
+		if (expanded[key] !== want) {
+			return `${key} is ${expanded[key] ?? "not set"}, not the profile's ${want}`;
+		}
 	}
 	return null;
 }
@@ -150,21 +184,60 @@ function sameProps(a: Record<string, string>, b: Record<string, string>): boolea
 	return keys.length === Object.keys(b).length && keys.every((k) => a[k] === b[k]);
 }
 
-/** The bridge must be managed, carry the workspace ACL, and have no IPv6 (SPEC.md 23.5). */
+/**
+ * eth0 must sit on the workspace bridge, which must be managed, have no
+ * IPv6, and filter through exactly the workspace ACL with everything the
+ * ACL does not allow dropped (SPEC.md 23.5).
+ */
 async function bridgeProblem(
 	host: ProviderHost,
 	inst: Instance,
 	signal?: AbortSignal,
 ): Promise<string | null> {
 	const bridge = inst.expanded_devices?.eth0?.parent ?? "";
+	if (bridge !== host.network) {
+		return `eth0's parent ${bridge} is not the workspace bridge ${host.network}`;
+	}
 	const net = await host.client.get(`/1.0/networks/${enc(bridge)}`, Network, signal);
 	const config = net.config ?? {};
 	if (net.type !== "bridge" || net.managed !== true) {
 		return `eth0's parent ${bridge} is not a managed bridge`;
 	}
-	if (!config["security.acls"]) return `bridge ${bridge} has no network ACL`;
+	const acl = `${host.network}-acl`;
+	const acls = config["security.acls"];
+	if (!acls) return `bridge ${bridge} has no network ACL`;
+	if (acls !== acl) return `bridge ${bridge} uses ACLs ${acls}, not only ${acl}`;
+	for (const direction of ["ingress", "egress"]) {
+		const action = config[`security.acls.default.${direction}.action`];
+		if (action !== "drop") {
+			return `bridge ${bridge} does not drop ${direction} traffic its ACL does not allow`;
+		}
+	}
 	if (config["ipv6.address"] !== "none") return `bridge ${bridge} has IPv6 enabled`;
 	return null;
+}
+
+/** Incus's size for an isolated map when the profile sets no `security.idmap.size`. */
+const DEFAULT_ISOLATED_IDMAP_SIZE = 65536;
+
+/**
+ * The map an instance's next start will use. A rebuild leaves Incus only
+ * `volatile.idmap.base`, from which it works the map out again at the next
+ * start: uid and gid both from the base, over the isolated size. Empty when
+ * neither the map nor a readable base and size is there.
+ */
+function nextIdmap(
+	config: Record<string, string> | null | undefined,
+	expanded: Record<string, string> | null | undefined,
+): IdmapEntry[] {
+	const next = parseIdmap(config?.["volatile.idmap.next"]);
+	if (next.length > 0) return next;
+	const base = Number(config?.["volatile.idmap.base"] ?? Number.NaN);
+	const size = Number(expanded?.["security.idmap.size"] ?? DEFAULT_ISOLATED_IDMAP_SIZE);
+	if (!Number.isSafeInteger(base) || base < 0) return [];
+	if (!Number.isSafeInteger(size) || size <= 0) return [];
+	// parseIdmap keeps only uid entries; an isolated map's gid range is the same host range.
+	return [{ Isuid: true, Hostid: base, Nsid: 0, Maprange: size }];
 }
 
 /**
@@ -178,7 +251,7 @@ async function idmapProblem(
 	inst: Instance,
 	signal?: AbortSignal,
 ): Promise<string | null> {
-	const own = parseIdmap(inst.config?.["volatile.idmap.next"]);
+	const own = nextIdmap(inst.config, inst.expanded_config);
 	if (own.length === 0) return "it has no ID map for its next start";
 	const others = await host.client.get(
 		"/1.0/instances?recursion=1",
@@ -189,7 +262,7 @@ async function idmapProblem(
 		if (other.name === name) continue;
 		const maps = [
 			...parseIdmap(other.config?.["volatile.idmap.current"]),
-			...parseIdmap(other.config?.["volatile.idmap.next"]),
+			...nextIdmap(other.config, other.expanded_config),
 		];
 		if (maps.some((m) => own.some((o) => overlaps(o, m)))) {
 			return `its ID map overlaps instance ${other.name}'s`;

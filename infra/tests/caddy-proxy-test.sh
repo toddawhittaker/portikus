@@ -53,6 +53,8 @@ EOF
 role_default() { sed -n "s/^$1: *//p" "${REPO_ROOT}/infra/ansible/roles/caddy/defaults/main.yml"; }
 
 # render DEST PUBLIC_PORT API_PORT TRUSTED_JSON [TUNNEL]
+# render_extra, when set, is one more JSON object of variables.
+render_extra='{}'
 render() {
   ansible localhost -c local -m ansible.builtin.template \
     -a "src=${TEMPLATE} dest=${1} mode=0644" \
@@ -66,7 +68,8 @@ render() {
     -e "caddy_preview_response_header_timeout=$(role_default caddy_preview_response_header_timeout)" \
     -e "caddy_certificate_dir=${work}/certificate" \
     -e "caddy_challenge_port=8796" \
-    -e "{\"portikus_trusted_proxies\": ${4}, \"portikus_tunnel\": ${5:-false}}" >"${work}/render.log" 2>&1 || {
+    -e "{\"portikus_trusted_proxies\": ${4}, \"portikus_tunnel\": ${5:-false}}" \
+    -e "${render_extra}" >"${work}/render.log" 2>&1 || {
     echo "error: rendering ${TEMPLATE} failed" >&2
     cat "${work}/render.log" >&2
     exit 1
@@ -104,6 +107,30 @@ checks="$(grep -cE '^[[:space:]]+import portikus_connector_check$' "${work}/tunn
 expect_eq "every site block refuses an unsure connector request" "${sites}" "${checks}"
 check "the check matches the connector by the connection's own address" \
   grep -qE '^[[:space:]]+remote_ip 192\.0\.2\.0/24 2001:db8::/32$' "${work}/tunnel"
+
+echo ""
+echo "--- The rehearsal's mock OIDC route renders only when its port is set ---"
+
+# The application site block alone, from its address line to the next site's.
+app_block() { awk -v site="https://${PUBLIC_HOST}:" 'index($0, site) == 1 { on = 1; print; next } on && /^https?:\/\// { on = 0 } on' "$1"; }
+render_extra='{"portikus_rehearsal_oidc_mock_port": ""}'
+render "${work}/mock-empty" 8443 3000 '[]'
+render_extra='{"portikus_rehearsal_oidc_mock_port": 5590}'
+render "${work}/mock" 8443 3000 '[]'
+render "${work}/mock-tunnel" 8443 3000 '["192.0.2.0/24"]' true
+render_extra='{}'
+check "with no setting, there is no mock route" bash -c "! grep -q oidc-mock '${work}/off'"
+expect_eq "an empty setting renders as no setting" "" "$(diff "${work}/off" "${work}/mock-empty")"
+expect_eq "with the port set, only the mock route is added" \
+  "> 	handle /oidc-mock/* {
+> 		reverse_proxy 127.0.0.1:5590 {
+> 			import portikus_client_address
+> 		}
+> 	}" "$(diff "${work}/off" "${work}/mock" | grep '^[<>]' | grep -vE '^>[[:space:]]*(#.*)?$')"
+expect_eq "the mock route is in the application site only" "1 1" \
+  "$(grep -c 'handle /oidc-mock/' "${work}/mock") $(app_block "${work}/mock" | grep -c 'handle /oidc-mock/')"
+expect_eq "behind a tunnel the connector check comes first in that site" "import portikus_connector_check" \
+  "$(app_block "${work}/mock-tunnel" | grep -m1 -oE 'import portikus_connector_check|handle /oidc-mock/')"
 
 echo ""
 echo "--- The host firewall exempts only a trusted proxy from the per-source cap ---"
@@ -496,6 +523,24 @@ expect_eq "a missing bundle file is never cached as immutable" "no-cache" "$(acc
 expect_eq "the page that shares an API path is never stored" "no-store" "$(app /workspaces/w1 -H 'Accept: text/html' -D - -o /dev/null | tr -d '\r' | sed -n 's/^cache-control: //Ip')"
 expect_eq "an API response is still private, no-store beside it" "private, no-store" "$(acc /me/settings)"
 expect_eq "a preview response is still private beside it" "private" "$(cc /plain)"
+
+echo ""
+echo "--- Live: the mock OIDC route reaches only its loopback port ---"
+# The stand-in API is the mock here; it logs the path it was asked for.
+: >"${work}/api-paths"
+expect_eq "with no setting, /oidc-mock/ is the browser bundle" "no-cache" "$(acc /oidc-mock/keys)"
+expect_eq "with no setting, the API is not asked" "" "$(cat "${work}/api-paths")"
+render_extra="{\"portikus_rehearsal_oidc_mock_port\": ${api_port}}"
+start '["127.0.0.1/32"]' true
+: >"${work}/api-paths"
+expect_eq "behind a tunnel a connector request to the mock without the header is refused" 400 \
+  "$(app /oidc-mock/keys -o /dev/null -w '%{http_code}')"
+expect_eq "the refused request never reaches the mock" "" "$(cat "${work}/api-paths")"
+start '[]'
+expect_eq "with the port set, /oidc-mock/ reaches the mock" "api" \
+  "$(app /oidc-mock/.well-known/openid-configuration | cut -d' ' -f1)"
+expect_eq "the mock sees the whole path" "/oidc-mock/.well-known/openid-configuration" "$(tail -n 1 "${work}/api-paths")"
+render_extra='{}'
 
 echo ""
 echo "${pass} passed, ${fail} failed"

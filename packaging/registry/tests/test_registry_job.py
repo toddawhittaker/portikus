@@ -15,6 +15,7 @@ import signal
 import stat
 import sys
 import http.server
+import shutil
 import tempfile
 import threading
 import time
@@ -145,6 +146,9 @@ class FakeHost:
     def __init__(self):
         self.calls = []
         self.mounted = True
+        self.mount_point = None
+        # For each cache unit started: whether its storage folder was there first.
+        self.storage_at_start = []
         self.fail_unmount = False
         self.vfs = FakeStatvfs(1000, 900)
         self.up = {"hub": True, "ghcr": True}
@@ -152,6 +156,9 @@ class FakeHost:
 
     def systemctl(self, *args):
         self.calls.append(("systemctl",) + args)
+        for name, cache in rj.CACHES.items():
+            if args[0] in ("start", "enable") and args[-1] == cache["unit"] and self.mount_point:
+                self.storage_at_start.append((name, (Path(self.mount_point) / name).is_dir()))
         if args == ("stop", rj.MOUNT_UNIT):
             if self.fail_unmount:
                 return 1
@@ -162,6 +169,10 @@ class FakeHost:
 
     def mkfs(self, image):
         self.calls.append(("mkfs", image))
+        # A new filesystem holds nothing, not even the caches' folders.
+        if self.mount_point:
+            for entry in Path(self.mount_point).iterdir():
+                shutil.rmtree(entry)
 
     def is_mount(self, path):
         return self.mounted
@@ -419,6 +430,18 @@ class ClearTest(Base):
         status = self.status()
         self.assertEqual(status["lastClearReason"], "admin")
         self.assertIsNotNone(status["lastClearedAt"])
+
+    def test_a_clear_makes_each_caches_folder_before_it_starts_the_cache(self):
+        # Each unit's sandbox needs its storage folder before anything in the unit runs.
+        self.host.mount_point = str(self.mount)
+        for name in ("hub", "ghcr"):
+            (self.mount / name / "docker").mkdir(parents=True)
+        (self.config / "ghcr-enabled").write_text("on\n")
+        self.assertTrue(self.helper.clear("admin"))
+        self.assertEqual(self.host.storage_at_start, [("ghcr", True), ("hub", True)])
+        for name in ("hub", "ghcr"):
+            self.assertEqual(stat.S_IMODE((self.mount / name).stat().st_mode), 0o700)
+            self.assertEqual(list((self.mount / name).iterdir()), [])
 
     def test_clear_starts_ghcr_when_it_is_on(self):
         (self.config / "ghcr-enabled").write_text("on\n")
@@ -747,8 +770,20 @@ class IdentityTest(Base):
             self.assertIn(f"\nUser={user}\n", text)
             self.assertIn(f"\nGroup={user}\n", text)
             # Only its own storage is writable; the other cache's and the filesystem's top are not.
-            self.assertIn(f"\nReadWritePaths=/var/lib/portikus-registry/{name}\n", text)
+            # A missing folder leaves the unit with nothing writable rather than failing to start it.
+            self.assertIn(f"\nReadWritePaths=-/var/lib/portikus-registry/{name}\n", text)
             self.assertNotIn("ReadWritePaths=/var/lib/portikus-registry\n", text)
+            self.assertNotIn("ReadWritePaths=-/var/lib/portikus-registry\n", text)
+
+    def test_setup_makes_the_caches_folders_before_it_starts_either_cache(self):
+        repo = _PATH.parents[2]
+        role = (repo / "infra/ansible/roles/registry_cache/tasks/main.yml").read_text()
+        own = role.index("argv: [/usr/lib/portikus/registry-job, own]")
+        mount = role.index("- name: Mount the cache's filesystem")
+        for start in ("- name: Enable and start the Docker Hub cache",
+                      "- name: Enable and start the ghcr.io cache while its switch is on"):
+            self.assertLess(mount, own)
+            self.assertLess(own, role.index(start), start)
 
     def test_each_config_is_readable_by_its_own_cache_only(self):
         for name, ids in (("hub", self.HUB), ("ghcr", self.GHCR)):

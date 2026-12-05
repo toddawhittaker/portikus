@@ -82,9 +82,9 @@ export async function startInstance(
 
 	await checkIsolation(host, name, signal);
 
-	if (opts.dockerGiB !== undefined) {
-		await ensureDockerDevice(host, name, opts.dockerGiB, signal);
-	}
+	const dockerAdopted =
+		opts.dockerGiB !== undefined &&
+		(await ensureDockerDevice(host, name, opts.dockerGiB, signal));
 
 	const ghcr = await writeOptionalStartFiles(host, name, opts.docker, signal);
 
@@ -100,11 +100,21 @@ export async function startInstance(
 		signal,
 	);
 
-	const recoveryAttached =
-		opts.recoveryGiB !== undefined &&
-		(await ensureRecoveryDevice(host, name, opts.recoveryGiB, signal));
+	const recovery =
+		opts.recoveryGiB === undefined
+			? { attached: false, adopted: false }
+			: await ensureRecoveryDevice(host, name, opts.recoveryGiB, signal);
+	const recoveryAttached = recovery.attached;
 
-	await checkAttachedVolumes(host, name, opts, signal);
+	await checkAttachedVolumes(
+		host,
+		name,
+		{
+			docker: dockerAdopted ? (opts.dockerGiB ?? null) : null,
+			recovery: recovery.adopted ? (opts.recoveryGiB ?? null) : null,
+		},
+		signal,
+	);
 
 	// A throttle ends at a stop unless the worker says it is held; a held
 	// one is set before the instance runs, so it never runs at full speed.
@@ -425,78 +435,88 @@ async function optionalStep<T>(
 /**
  * Put back a Docker volume that a failed Reset Docker left off (ADR 0021).
  * Unlike recovery this is fatal: Docker without its volume would fill the
- * root filesystem. The only volume it creates is `<name>-docker`.
+ * root filesystem. The only volume it creates is `<name>-docker`. Returns
+ * true when it attached a volume that already existed.
  */
 async function ensureDockerDevice(
 	host: ProviderHost,
 	name: string,
 	sizeGiB: number,
 	signal: AbortSignal,
-): Promise<void> {
+): Promise<boolean> {
 	const inst = await host.client.get(`/1.0/instances/${enc(name)}`, Instance, signal);
 	if (inst.devices?.docker) {
-		return;
+		return false;
 	}
-	await ensureDockerVolume(host, name, sizeGiB, signal);
+	const existed = await ensureDockerVolume(host, name, sizeGiB, signal);
 	// PATCH merges devices, so it adds this one and cannot drop another.
 	await host.client.request("PATCH", `/1.0/instances/${enc(name)}`, {
 		body: { devices: { docker: dockerDevice(host, name) } },
 		signal,
 	});
 	host.log.info({ instance: name }, "docker volume re-attached");
+	return existed;
 }
 
 /**
  * Give a workspace made before recovery volumes existed its recovery volume (ADR 0020).
  * Never fatal, so a new feature cannot lock a student out, and the only
- * volume it creates is `<name>-recovery`. Returns whether the device is on.
+ * volume it creates is `<name>-recovery`. Says whether the device is on,
+ * and whether it was just attached to a volume that already existed.
  */
 async function ensureRecoveryDevice(
 	host: ProviderHost,
 	name: string,
 	sizeGiB: number,
 	signal: AbortSignal,
-): Promise<boolean> {
+): Promise<{ attached: boolean; adopted: boolean }> {
 	try {
 		const inst = await host.client.get(`/1.0/instances/${enc(name)}`, Instance, signal);
 		if (inst.devices?.recovery) {
-			return true;
+			return { attached: true, adopted: false };
 		}
-		await ensureVolume(host.client, host.pool, `${name}-recovery`, sizeGiB, {}, signal);
+		const existed = await ensureVolume(
+			host.client,
+			host.pool,
+			`${name}-recovery`,
+			sizeGiB,
+			{},
+			signal,
+		);
 		// PATCH merges devices, so it adds this one and cannot drop another.
 		await host.client.request("PATCH", `/1.0/instances/${enc(name)}`, {
 			body: { devices: { recovery: recoveryDevice(host, name) } },
 			signal,
 		});
 		host.log.info({ instance: name }, "recovery volume attached");
-		return true;
+		return { attached: true, adopted: existed };
 	} catch (err) {
 		if (signal.aborted) throw err;
 		host.log.warn(
 			{ instance: name, err: errorMessage(err) },
 			"could not attach the recovery volume; starting without it",
 		);
-		return false;
+		return { attached: false, adopted: false };
 	}
 }
 
 /**
- * Refuse to start on a volume that is shared or has the wrong quota. Runs
- * after the Docker and recovery devices are put back, so a volume adopted
- * just now is checked like one attached all along. The home size is not in
- * the start request, so only its attachment is checked.
+ * Refuse to start on a volume another instance or profile uses. The size is
+ * checked only for a volume this start adopted just now: one attached
+ * all along keeps working when the administrator lowers a quota, which
+ * cannot shrink it (SPEC.md 24.9).
  */
 async function checkAttachedVolumes(
 	host: ProviderHost,
 	name: string,
-	opts: StartOptions,
+	adoptedGiB: { docker: number | null; recovery: number | null },
 	signal: AbortSignal,
 ): Promise<void> {
 	const inst = await host.client.get(`/1.0/instances/${enc(name)}`, Instance, signal);
 	const volumes = [
 		{ device: "home", gib: null, seeded: false },
-		{ device: "docker", gib: opts.dockerGiB ?? null, seeded: true },
-		{ device: "recovery", gib: opts.recoveryGiB ?? null, seeded: false },
+		{ device: "docker", gib: adoptedGiB.docker, seeded: true },
+		{ device: "recovery", gib: adoptedGiB.recovery, seeded: false },
 	];
 	for (const { device, gib, seeded } of volumes) {
 		if (!inst.devices?.[device]) continue;

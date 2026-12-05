@@ -17,6 +17,8 @@
 #     proxy already lets Dex reach (ADR 0027), so nothing about the proxy
 #     changes;
 #   - checks the discovery document through Caddy with the system authorities.
+# A place that fails part way takes away what it installed, as remove does,
+# so the smoke test never finds a mock running that Caddy does not serve.
 # remove undoes each of these and runs setup again.
 #
 # Neither runs while a sign-in or address trial is open, since a trial treats
@@ -45,10 +47,12 @@ fi
 target="${PORTIKUS_SSH_USER:-deploy}@${vm}"
 
 # ── Run as root on the VM, sent over ssh by declare -f ──────────────
+# Every path is under VM_ROOT, which is unset on the VM;
+# infra/tests/oidc-mock-place-test.sh runs these in a scratch directory.
 
 vm_common() {
   set -euo pipefail
-  if [ -e /var/lib/portikus/site-state/trial.json ]; then
+  if [ -e "${VM_ROOT:-}/var/lib/portikus/site-state/trial.json" ]; then
     echo "a sign-in or address trial is open; keep or roll it back first" >&2
     exit 1
   fi
@@ -58,9 +62,10 @@ vm_common() {
 # when VALUE is empty.  write-settings keeps every key it does not own, so a
 # later trial or dpkg-reconfigure leaves this one alone.
 vm_setting() {
-  python3 -I - "$1" <<'PY'
+  python3 -I - "${VM_ROOT:-}/etc/portikus/portikus.yaml" "$1" <<'PY'
 import os, sys, yaml
-path, key, value = "/etc/portikus/portikus.yaml", "portikus_rehearsal_oidc_mock_port", sys.argv[1]
+path, value = sys.argv[1], sys.argv[2]
+key = "portikus_rehearsal_oidc_mock_port"
 with open(path) as f:
     text = f.read()
 data = yaml.safe_load(text) or {}
@@ -78,24 +83,48 @@ os.replace(tmp, path)
 PY
 }
 
+# Takes away everything vm_place installs, whatever it got to, and runs
+# setup so Caddy drops the route.  Every step is tried even after one fails.
+vm_undo() {
+  local r="${VM_ROOT:-}" failed=0
+  set +e
+  systemctl disable --now "$OIDC_MOCK_UNIT" 2>/dev/null
+  rm -f "${r}/etc/systemd/system/${OIDC_MOCK_UNIT}"
+  systemctl daemon-reload || failed=1
+  rm -rf "${r}/usr/local/lib/portikus-rehearsal" "${r}$(dirname "$OIDC_MOCK_SECRET_FILE")"
+  rm -f "${r}/usr/local/share/ca-certificates/portikus-rehearsal-caddy-root.crt"
+  update-ca-certificates --fresh >/dev/null || failed=1
+  vm_setting "" || failed=1
+  portikus setup || failed=1
+  set -e
+  return "$failed"
+}
+
+vm_place_failed() {
+  echo "placing the mock failed; taking it away" >&2
+  vm_undo || echo "some of the mock may be left; run remove" >&2
+}
+
 vm_place() {
   vm_common
-  local host
+  local r="${VM_ROOT:-}" host
   host=$(python3 -I -c '
-import json
-view = json.load(open("/etc/portikus/site-view.json"))
+import json, sys
+view = json.load(open(sys.argv[1]))
 assert view["apt"], "the sign-in trial needs an apt install"
 assert view["port"] == 443, "an OIDC issuer must be on port 443"
 assert view["provider"] == "dex", "the provider in force is " + view["provider"] + ", not Dex passwords"
-print(view["host"])')
-  install -d -m 0755 /usr/local/lib/portikus-rehearsal
-  install -m 0644 /tmp/portikus-oidc-mock.py /usr/local/lib/portikus-rehearsal/oidc-mock.py
-  rm -f /tmp/portikus-oidc-mock.py
-  install -d -m 0700 "$(dirname "$OIDC_MOCK_SECRET_FILE")"
-  if [ ! -s "$OIDC_MOCK_SECRET_FILE" ]; then
-    (umask 077; openssl rand -hex 24 >"$OIDC_MOCK_SECRET_FILE")
+print(view["host"])' "${r}/etc/portikus/site-view.json")
+  # From here a failure, which set -e turns into an exit, undoes the rest.
+  trap '[ "$?" -eq 0 ] || vm_place_failed' EXIT
+  install -d -m 0755 "${r}/usr/local/lib/portikus-rehearsal"
+  install -m 0644 "${r}/tmp/portikus-oidc-mock.py" "${r}/usr/local/lib/portikus-rehearsal/oidc-mock.py"
+  rm -f "${r}/tmp/portikus-oidc-mock.py"
+  install -d -m 0700 "${r}$(dirname "$OIDC_MOCK_SECRET_FILE")"
+  if [ ! -s "${r}${OIDC_MOCK_SECRET_FILE}" ]; then
+    (umask 077; openssl rand -hex 24 >"${r}${OIDC_MOCK_SECRET_FILE}")
   fi
-  cat >"/etc/systemd/system/${OIDC_MOCK_UNIT}" <<EOF
+  cat >"${r}/etc/systemd/system/${OIDC_MOCK_UNIT}" <<UNIT
 # The rehearsal VM's mock OIDC provider (infra/host/oidc-mock-place.sh).
 [Unit]
 Description=Mock OIDC provider for the rehearsal sign-in trial
@@ -117,9 +146,9 @@ Restart=on-failure
 
 [Install]
 WantedBy=multi-user.target
-EOF
-  install -m 0644 /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt \
-    /usr/local/share/ca-certificates/portikus-rehearsal-caddy-root.crt
+UNIT
+  install -m 0644 "${r}/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt" \
+    "${r}/usr/local/share/ca-certificates/portikus-rehearsal-caddy-root.crt"
   update-ca-certificates >/dev/null
   systemctl daemon-reload
   systemctl enable --now "$OIDC_MOCK_UNIT"
@@ -127,28 +156,22 @@ EOF
   vm_setting "$OIDC_MOCK_PORT"
   portikus setup
   # Dex and setup read the system authorities; so does this curl.
-  local doc
+  local doc=""
   for _ in $(seq 1 30); do
     doc=$(curl -fsS "https://${host}${OIDC_MOCK_PATH}/.well-known/openid-configuration" 2>/dev/null) && break
     sleep 1
   done
-  printf '%s' "${doc:-}" | python3 -I -c '
+  printf '%s' "$doc" | python3 -I -c '
 import json, sys
 assert json.load(sys.stdin)["issuer"] == sys.argv[1], "wrong issuer"' "https://${host}${OIDC_MOCK_PATH}" \
     || { echo "the mock is not served at https://${host}${OIDC_MOCK_PATH} through Caddy" >&2; exit 1; }
+  trap - EXIT
   echo "The mock OIDC provider is at https://${host}${OIDC_MOCK_PATH}"
 }
 
 vm_remove() {
   vm_common
-  systemctl disable --now "$OIDC_MOCK_UNIT" 2>/dev/null || true
-  rm -f "/etc/systemd/system/${OIDC_MOCK_UNIT}"
-  systemctl daemon-reload
-  rm -rf /usr/local/lib/portikus-rehearsal "$(dirname "$OIDC_MOCK_SECRET_FILE")"
-  rm -f /usr/local/share/ca-certificates/portikus-rehearsal-caddy-root.crt
-  update-ca-certificates --fresh >/dev/null
-  vm_setting ""
-  portikus setup
+  vm_undo
   echo "The mock OIDC provider is removed"
 }
 
@@ -158,6 +181,6 @@ if [ "$action" = place ]; then
 fi
 {
   declare -p OIDC_MOCK_PORT OIDC_MOCK_UNIT OIDC_MOCK_PATH OIDC_MOCK_CLIENT_ID OIDC_MOCK_SECRET_FILE OIDC_MOCK_ADMIN_GROUP
-  declare -f vm_common vm_setting vm_place vm_remove
+  declare -f vm_common vm_setting vm_undo vm_place_failed vm_place vm_remove
   echo "vm_${action}"
 } | ssh "${ssh_opts[@]}" "$target" sudo -n bash -s

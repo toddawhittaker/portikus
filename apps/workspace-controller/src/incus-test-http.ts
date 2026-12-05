@@ -1,4 +1,5 @@
 import type * as http from "node:http";
+import { DEFAULT_INCUS_NETWORK } from "@portikus/config";
 
 /** Replies shaped like the Incus REST API, for tests that fake it on a socket. */
 
@@ -51,7 +52,7 @@ export function incusError(
 }
 
 /** The bridge and MAC of every fake production-profile workspace. */
-const TEST_BRIDGE = "portikusbr0";
+const TEST_BRIDGE = DEFAULT_INCUS_NETWORK;
 export const TEST_MAC = "00:16:3e:aa:bb:cc";
 
 /** An isolated ID map at `base`, as Incus stores it. */
@@ -96,6 +97,8 @@ const PROFILE_CONFIG: Record<string, string> = {
 	"security.syscalls.intercept.setxattr": "true",
 	"security.guestapi": "false",
 	"limits.cpu": "4",
+	"limits.memory": "6GiB",
+	"limits.processes": "2000",
 };
 
 /** A production-profile instance read, with the instance's own devices and config on top. */
@@ -124,12 +127,15 @@ export function isolatedInstance(
 /** The host's side of a fake workspace network: the bridge, its leases and the other instances. */
 export interface FakeHostNetwork {
 	bridge: { type: string; managed: boolean; config: Record<string, string> };
+	/** The workspace profile as Incus serves it. */
+	profile: { config: Record<string, string> };
 	leases: Array<{ hwaddr: string; address: string; type?: string }>;
 	/** Null leaves the instance list to the test's own handler. */
 	others: Array<{
 		name: string;
 		status: string;
 		config: Record<string, string>;
+		expanded_config?: Record<string, string>;
 	}> | null;
 }
 
@@ -142,8 +148,11 @@ export function fakeHostNetwork(address = "127.0.0.1"): FakeHostNetwork {
 				"ipv4.address": "10.200.0.1/24",
 				"ipv6.address": "none",
 				"security.acls": `${TEST_BRIDGE}-acl`,
+				"security.acls.default.ingress.action": "drop",
+				"security.acls.default.egress.action": "drop",
 			},
 		},
+		profile: { config: { ...PROFILE_CONFIG } },
 		leases: [{ hwaddr: TEST_MAC, address, type: "dynamic" }],
 		others: [
 			{
@@ -156,8 +165,9 @@ export function fakeHostNetwork(address = "127.0.0.1"): FakeHostNetwork {
 }
 
 /**
- * Answer the host-side reads a start makes: the bridge, its leases and the
- * instance list for the ID map check. False when the request is not one.
+ * Answer the host-side reads a start makes: the profile, the bridge, its
+ * leases and the instance list for the ID map check. False when the
+ * request is not one.
  */
 export function serveHostNetwork(
 	net: FakeHostNetwork,
@@ -166,7 +176,9 @@ export function serveHostNetwork(
 ): boolean {
 	if (req.method !== "GET") return false;
 	const url = new URL(req.url ?? "/", "http://incus");
-	if (url.pathname === `/1.0/networks/${TEST_BRIDGE}`) {
+	if (url.pathname === "/1.0/profiles/workspace") {
+		respond(res, 200, sync(net.profile));
+	} else if (url.pathname === `/1.0/networks/${TEST_BRIDGE}`) {
 		respond(res, 200, sync(net.bridge));
 	} else if (url.pathname === `/1.0/networks/${TEST_BRIDGE}/leases`) {
 		respond(res, 200, sync(net.leases));

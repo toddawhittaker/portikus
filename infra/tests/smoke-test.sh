@@ -33,7 +33,7 @@
 # already running (ADR 0025).
 #
 # On the rehearsal VM with the mock OIDC provider placed
-# (infra/host/oidc-mock-place.sh place), the sign-in trial runs end to end:
+# (make rehearsal-oidc-mock), the sign-in trial runs end to end:
 # a test sign-in and keep, back to Dex passwords, then a second trial rolled
 # back.  Each trial reruns setup, so the block takes several minutes.
 # shellcheck disable=SC2034  # the sourced files read these globals
@@ -81,6 +81,10 @@ if [ -n "$RESTORED_SET" ] && ! on_rehearsal_vm; then
   echo "smoke-test: PORTIKUS_SMOKE_RESTORED_SET is for the rehearsal VM (${PORTIKUS_REHEARSAL_VM_IP:-none in its state}); ${VM} is not it" >&2
   exit 2
 fi
+
+# Before anything else: an unpinned server is refused with the command that
+# pins it (SPEC.md section 24.10).
+require_pinned_host_key "${SSH_USER}@${VM}" || exit 2
 
 # One trap for the whole run: the control plane checks' cleanup when they
 # ran, the smoke-ws workspace when it was made, and the copied Incus script.
