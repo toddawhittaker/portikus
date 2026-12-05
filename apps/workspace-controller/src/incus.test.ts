@@ -625,6 +625,7 @@ function execServer(
 	stdout: string,
 	seen: ExecSeen,
 	incus: "7.6" | "7.7" = "7.6",
+	waitDelayMs = 0,
 ) {
 	const wss = new WebSocketServer({ noServer: true });
 	const connected = new Map<string, WebSocket>();
@@ -646,6 +647,25 @@ function execServer(
 				);
 			} else if (stdout === "one big message") {
 				out.send(Buffer.alloc(200 * 1024, "x"));
+			} else if (stdout === "abnormal close") {
+				// Some output, then the connection drops with no close frame.
+				out.send(Buffer.from("partial"));
+				setTimeout(() => (out as unknown as { _socket: Duplex })._socket.destroy(), 50);
+			} else if (stdout === "legacy close") {
+				// Incus before the end marker: the sockets close cleanly with no marker.
+				out.send(Buffer.from("htop\n"));
+				out.close();
+				connected.get("s2")?.close();
+			} else if (stdout === "unexpected text") {
+				out.send(Buffer.from("partial"));
+				out.send("oops");
+			} else if (stdout === "stays open") {
+				// Output, then nothing: neither a marker nor a close.
+				out.send(Buffer.from("partial"));
+			} else if (stdout === "staggered markers") {
+				out.send(Buffer.from("htop\n"));
+				out.send("");
+				setTimeout(() => connected.get("s2")?.send(""), 300);
 			} else if (stdout === "flood") {
 				const chunk = Buffer.alloc(16 * 1024, "x");
 				const pump = () => {
@@ -684,6 +704,7 @@ function execServer(
 				},
 			});
 		} else if (url.startsWith("/1.0/operations/op1/wait")) {
+			if (waitDelayMs) await new Promise((r) => setTimeout(r, waitDelayMs));
 			respond(
 				res,
 				200,
@@ -823,6 +844,112 @@ test("an exec whose output never ends within the timeout still fails with TIMEOU
 			outputMaxBytes: 1024 * 1024 * 1024,
 		}),
 	).rejects.toMatchObject({ code: "TIMEOUT", message: "exec timed out" });
+});
+
+const OUT = { timeoutSeconds: 5, outputMaxBytes: 100 };
+
+test("an abnormal close mid-stream is an error, not a success with partial output", async () => {
+	const seen = execSeen();
+	handler = execServer(0, "abnormal close", seen);
+	const client = new IncusClient({ socketPath, project: "testproj" });
+	await expect(client.exec("ws-a", ["cat", "x"], OUT)).rejects.toMatchObject({
+		code: "OPERATION_FAILED",
+		message: expect.stringMatching(/^exec output ended abnormally/),
+	});
+	await vi.waitFor(() => expect(seen.closed).toBe(4));
+});
+
+test("an unexpected text frame is an error, not the end of the stream", async () => {
+	const seen = execSeen();
+	handler = execServer(0, "unexpected text", seen);
+	const client = new IncusClient({ socketPath, project: "testproj" });
+	await expect(client.exec("ws-a", ["cat", "x"], OUT)).rejects.toMatchObject({
+		code: "OPERATION_FAILED",
+		message: expect.stringMatching(/^exec output sent unexpected text/),
+	});
+	await vi.waitFor(() => expect(seen.closed).toBe(4));
+});
+
+test("a clean close with no marker, as before the marker existed, still completes", async () => {
+	const seen = execSeen();
+	handler = execServer(0, "legacy close", seen);
+	const client = new IncusClient({ socketPath, project: "testproj" });
+	const result = await client.exec("ws-a", ["cat", "x"], OUT);
+	expect(result).toEqual({ status: 0, stdout: Buffer.from("htop\n"), tooLarge: false });
+});
+
+test("markers that arrive apart still complete once both streams have ended", async () => {
+	const seen = execSeen();
+	handler = execServer(0, "staggered markers", seen, "7.7");
+	const client = new IncusClient({ socketPath, project: "testproj" });
+	const result = await client.exec("ws-a", ["cat", "x"], OUT);
+	expect(result).toEqual({ status: 0, stdout: Buffer.from("htop\n"), tooLarge: false });
+	await vi.waitFor(() => expect(seen.closed).toBe(4));
+});
+
+test("a stream that never ends fails on the one deadline and closes every socket", async () => {
+	const seen = execSeen();
+	handler = execServer(0, "stays open", seen);
+	const client = new IncusClient({ socketPath, project: "testproj" });
+	const started = Date.now();
+	await expect(
+		client.exec("ws-a", ["cat", "x"], { timeoutSeconds: 1, outputMaxBytes: 100 }),
+	).rejects.toMatchObject({ code: "TIMEOUT", message: "exec timed out" });
+	expect(Date.now() - started).toBeLessThan(2_500);
+	await vi.waitFor(() => expect(seen.closed).toBe(4));
+	expect(seen.control).toEqual([JSON.stringify({ command: "signal", signal: 9 })]);
+});
+
+test("the output stream and the operation wait share one deadline", async () => {
+	const seen = execSeen();
+	// The markers arrive at once, but the operation takes 3 s to report.
+	handler = execServer(0, "htop\n", seen, "7.7", 3_000);
+	const client = new IncusClient({ socketPath, project: "testproj" });
+	const started = Date.now();
+	await expect(
+		client.exec("ws-a", ["cat", "x"], { timeoutSeconds: 1, outputMaxBytes: 100 }),
+	).rejects.toMatchObject({ code: "TIMEOUT", message: "exec timed out" });
+	expect(Date.now() - started).toBeLessThan(2_500);
+	await vi.waitFor(() => expect(seen.closed).toBe(4));
+});
+
+test("every socket closes as soon as both streams have ended, before the operation settles", async () => {
+	const seen = execSeen();
+	handler = execServer(0, "htop\n", seen, "7.7", 1_500);
+	const client = new IncusClient({ socketPath, project: "testproj" });
+	let settled = false;
+	const pending = client
+		.exec("ws-a", ["cat", "x"], OUT)
+		.finally(() => (settled = true));
+	await vi.waitFor(() => expect(seen.closed).toBe(4), { timeout: 1_000 });
+	expect(settled).toBe(false);
+	expect(await pending).toEqual({
+		status: 0,
+		stdout: Buffer.from("htop\n"),
+		tooLarge: false,
+	});
+	expect(seen.control).toEqual([]);
+});
+
+test("a caller's abort cancels the output stream and closes every socket", async () => {
+	const seen = execSeen();
+	handler = execServer(0, "stays open", seen);
+	const client = new IncusClient({ socketPath, project: "testproj" });
+	const abort = new AbortController();
+	const pending = client.exec(
+		"ws-a",
+		["cat", "x"],
+		{ timeoutSeconds: 30, outputMaxBytes: 100 },
+		abort.signal,
+	);
+	const caught = pending.catch((e: unknown) => e);
+	await vi.waitFor(() =>
+		expect(seen.requests.filter((r) => r.startsWith("WS"))).toHaveLength(4),
+	);
+	abort.abort();
+	const error = await caught;
+	expect((error as Error).name).toBe("AbortError");
+	await vi.waitFor(() => expect(seen.closed).toBe(4));
 });
 
 /**
