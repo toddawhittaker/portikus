@@ -49,6 +49,7 @@ run_group() {
       check ansible-playbook infra/tests/dex-render-test.yml
       check ansible-playbook infra/tests/egress-proxy-render-test.yml
       check ansible-playbook infra/tests/workspace-egress-render-test.yml
+      check ansible-playbook infra/tests/incus-reapply-test.yml
       check ansible-playbook infra/tests/setup-settings-test.yml
       check ansible-playbook infra/tests/certificate-seed-test.yml
       check ansible-playbook infra/tests/alerts-render-test.yml
