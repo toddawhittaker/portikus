@@ -5241,10 +5241,12 @@ once, then restores the previous policy's services and table and clears
 the mark; when there is no known previous policy, or the restore fails,
 drop-all and the mark stay until a policy applies. A run with no request
 (such as a proxy-setting change) loads drop-all while the mark is there,
-as the guard below does. When the blocked list changes, the
-helper deletes the conntrack entries of the workspace subnet's TCP
-connections to ports 80 and 443, so a connection that bypassed the proxy
-is judged again. A connection already going through Squid keeps working
+as the guard below does. When the new policy sends web traffic through
+Squid and the old one did not (plain open mode before, or a previous
+apply that failed or did not finish), the helper deletes the conntrack
+entries of the workspace subnet's TCP connections to ports 80 and 443, so
+a connection that bypassed the proxy is judged again. When the old policy
+already sent web traffic through Squid, nothing is deleted. A connection already going through Squid keeps working
 until it closes, because Squid is reloaded, not restarted; a restart
 would cut every workspace's proxied connections. When the new policy is an
 allow-list and its learned addresses were flushed, or a port was removed,
@@ -5636,7 +5638,7 @@ Do not mount Incus or host-Docker sockets.
 
 Do not grant arbitrary host devices.
 
-Added by the 2026-12 security review (#2418, ADR 0009): workspace containers must be unprivileged, with a host ID map disjoint from every other workspace's, no host Incus or Docker socket, host mounts read-only, and only the devices of the production profile: the bridged network device, the root disk, the read-only workspace-agent and coding-agents folders, and the workspace's own home, Docker and recovery volumes. Before starting an existing workspace, the controller checks its effective configuration against the profile (the unprivileged setting, the isolated ID map disjoint from every other workspace's, the guest API off, no raw overrides and no security settings on the instance itself, only allowed devices and mounts, MAC and IPv4 filtering on the network device, which must sit on the workspace bridge named by the controller's `INCUS_NETWORK` setting, a bridge with exactly the workspace ACL, default drop actions and no IPv6, no kernel modules, and the profile's own memory and process limits, which the instance may not override) and refuses to start one that differs, with a clear reason for administrators. A workspace's network address comes from the host side (section 23.5). The security suite (`make security-test`) must pass on a rehearsal VM before each release, and on the production VM before a class starts (section 30).
+Added by the 2026-12 security review (#2418, ADR 0009): workspace containers must be unprivileged, with a host ID map disjoint from every other workspace's, no host Incus or Docker socket, host mounts read-only, and only the devices of the production profile: the bridged network device, the root disk, the read-only workspace-agent and coding-agents folders, and the workspace's own home, Docker and recovery volumes. Before starting an existing workspace, the controller checks its effective configuration against the profile (the unprivileged setting, the isolated ID map disjoint from every other workspace's, the guest API off, no raw overrides and no security settings on the instance itself, only allowed devices and mounts, MAC and IPv4 filtering on the network device, which must sit on the workspace bridge named by the controller's `INCUS_NETWORK` setting, a bridge with exactly the workspace ACL, default drop actions and no IPv6, no kernel modules, no memory or kernel limit settings on the instance itself except an administrator's per-workspace memory and process limits in the form and range the platform writes them, and effective memory and process limits equal to the instance's own value or else the profile's) and refuses to start one that differs, with a clear reason for administrators. A workspace's network address comes from the host side (section 23.5). The security suite (`make security-test`) must pass on a rehearsal VM before each release, and on the production VM before a class starts (section 30).
 
 The host applies kernel hardening settings where workspace workloads
 allow, and the administrator is told when a security update needs a

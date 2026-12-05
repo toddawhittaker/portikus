@@ -157,6 +157,7 @@ list was made and may already be fixed.
 
 ### Workspaces and resources
 
+- Re-provisioning a workspace whose instance already exists logs a false provision failure (#2593).
 - Workspace starts are over target under load: with 25 students starting within 48 seconds, start p95 was about 12.6 seconds against 10 (`docs/CAPACITY.md`).
 - The VM replacement for a memory and CPU resize has not been rehearsed, and the confirming load test at 8 vCPUs and 16 GiB has not run. At 25 Agentic students on 16 GiB the 2 GiB free-memory target is not met (`docs/CAPACITY.md`).
 - A student can fake activity with a script that holds their session cookie, which keeps idle stop away; the CPU throttle still applies.
