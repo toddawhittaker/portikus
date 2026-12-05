@@ -52,6 +52,40 @@ import {{ caddy_certificate_dir }}/tls.caddy
 {% endif %}
 	}
 }
+{% if portikus_tunnel | default(false) | bool %}
+
+# ── Behind a Cloudflare Tunnel (SPEC.md 24.10) ───────────────────────
+# The connector sets exactly one CF-Connecting-IP holding the visitor's
+# address.  Caddy alone would take the first address it can parse from any
+# number of headers or comma-separated values, so a connector request whose
+# header is missing, repeated or not one plain address is refused before any
+# route.  remote_ip is the connection's own peer, so from any other source
+# the header is still ignored, as trusted_proxies already does.
+{% set h = '[0-9a-fA-F]{1,4}' %}
+{% set ipv4_octet = '(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])' %}
+{% set ipv4 = '(' ~ ipv4_octet ~ '\\.){3}' ~ ipv4_octet %}
+{% set ipv6 = [
+     '(' ~ h ~ ':){7}' ~ h,
+     '(' ~ h ~ ':){1,7}:',
+     '(' ~ h ~ ':){1,6}:' ~ h,
+     '(' ~ h ~ ':){1,5}(:' ~ h ~ '){1,2}',
+     '(' ~ h ~ ':){1,4}(:' ~ h ~ '){1,3}',
+     '(' ~ h ~ ':){1,3}(:' ~ h ~ '){1,4}',
+     '(' ~ h ~ ':){1,2}(:' ~ h ~ '){1,5}',
+     h ~ ':(:' ~ h ~ '){1,6}',
+     ':((:' ~ h ~ '){1,7}|:)'] | join('|') %}
+&(portikus_refuse_connector) {
+	respond "A request through the tunnel must carry exactly one client address." 400
+}
+
+(portikus_connector_check) {
+	@portikus_connector_unsure {
+		remote_ip {{ portikus_trusted_proxies | join(' ') }}
+		not vars_regexp {http.request.header.CF-Connecting-IP} ^({{ ipv4 }}|{{ ipv6 }})$
+	}
+	invoke @portikus_connector_unsure portikus_refuse_connector
+}
+{% endif %}
 
 # Inside every proxy to the API, Dex, or a student application: the one
 # address an upstream may believe is Caddy's client address, sent as the only
@@ -344,6 +378,9 @@ import {{ caddy_certificate_dir }}/tls.caddy
 }
 
 https://{{ portikus_public_host }}:{{ portikus_public_port }} {
+{% if portikus_tunnel | default(false) | bool %}
+	import portikus_connector_check
+{% endif %}
 	import portikus_tls_site
 	encode gzip
 
@@ -557,6 +594,9 @@ https://{{ portikus_public_host }}:{{ portikus_public_port }} {
 # most specific site address, so the application host above is never served
 # by this block; site.yml asserts the two can never overlap.
 https://*.{{ portikus_preview_suffix }}:{{ portikus_public_port }} {
+{% if portikus_tunnel | default(false) | bool %}
+	import portikus_connector_check
+{% endif %}
 	import portikus_tls_preview
 
 	# Preview responses belong to the student's application, so Portikus
@@ -713,6 +753,9 @@ https://*.{{ portikus_preview_suffix }}:{{ portikus_public_port }} {
 # over the wildcard above.  Only the one path goes to the API; everything
 # else is a 404 here, and nothing on this host proxies to a student.
 https://clear.{{ portikus_preview_suffix }}:{{ portikus_public_port }} {
+{% if portikus_tunnel | default(false) | bool %}
+	import portikus_connector_check
+{% endif %}
 	import portikus_tls_preview
 
 	# Only what Caddy itself answers gets a default: the API's page names its
@@ -761,6 +804,9 @@ https://clear.{{ portikus_preview_suffix }}:{{ portikus_public_port }} {
 # to the certificate job's throwaway Caddy, which obtains certificates away
 # from the live site (packaging/certificate/certificate-job, CHALLENGE_PORT).
 http://{{ portikus_public_host }}, http://*.{{ portikus_preview_suffix }} {
+{% if portikus_tunnel | default(false) | bool %}
+	import portikus_connector_check
+{% endif %}
 	handle /.well-known/portikus-preflight/* {
 		route {
 			import portikus_forget_forwarded

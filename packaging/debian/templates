@@ -51,6 +51,20 @@ Description: Addresses of a trusted reverse proxy or Cloudflare Tunnel connector
  takes each visitor's own address from the CF-Connecting-IP header, but
  only on connections from these addresses.
 
+Template: portikus/tunnel
+Type: boolean
+Default: false
+Description: Do all visitors arrive through a Cloudflare Tunnel?
+ Choose Yes when this server is reached only through a Cloudflare Tunnel
+ whose connector is listed in the trusted addresses. The firewall then
+ accepts HTTPS from the connector alone and keeps port 80 closed, and a
+ request from the connector must carry exactly one visitor address in
+ CF-Connecting-IP. Certificates come through Cloudflare DNS, so port 80 is
+ not needed.
+ .
+ Setup refuses this layout when the trusted addresses are blank. Choose No
+ when browsers connect to this server directly.
+
 Template: portikus/admin_email
 Type: string
 Description: Email of the Portikus administrator:

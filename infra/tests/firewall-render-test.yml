@@ -1,0 +1,110 @@
+---
+# Renders the host firewall for a direct install and for one behind a
+# Cloudflare Tunnel, with no VM, and checks the web and SSH rules of each
+# (SPEC.md sections 24.1 and 24.10): behind a tunnel HTTPS is accepted from
+# the connector addresses alone and port 80 stays closed, a direct install
+# is unchanged, and SSH is the same in every case.  It then runs setup's
+# check that refuses the tunnel layout without connector addresses.
+# `make infra-check` runs it; the rehearsal VM loads the rules into nft.
+- name: Render and check the host firewall
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+
+  vars:
+    site_vars: "{{ (lookup('ansible.builtin.file', '../ansible/site.yml') | from_yaml)[0].vars }}"
+    workspace_egress_http_port: "{{ site_vars.workspace_egress_http_port }}"
+    workspace_egress_https_port: "{{ site_vars.workspace_egress_https_port }}"
+    workspace_egress_dns_port: "{{ site_vars.workspace_egress_dns_port }}"
+    workspace_egress_denied_ranges: "{{ site_vars.workspace_egress_denied_ranges }}"
+    egress_proxy_port: "{{ site_vars.egress_proxy_port }}"
+    incus_network_name: "{{ site_vars.incus_network_name }}"
+    incus_network_cidr: "{{ site_vars.incus_network_cidr }}"
+    portikus_controller_port: "{{ site_vars.portikus_controller_port }}"
+    caddy_challenge_port: "{{ site_vars.caddy_challenge_port }}"
+    registry_cache_hub_port: "{{ site_vars.registry_cache_hub_port }}"
+    registry_cache_ghcr_port: "{{ site_vars.registry_cache_ghcr_port }}"
+    registry_cache_connections_per_source: "{{ site_vars.registry_cache_connections_per_source }}"
+    management_cidr: 10.100.0.0/24
+    portikus_public_port: 8443
+    ansible_default_ipv4: {interface: enp1s0}
+    firewall_ssh_ports: [22, 2222]
+    firewall_connectors: ["192.0.2.0/24", "2001:db8::/32", "10.20.20.10/32"]
+
+    # The SSH rules every install gets, tunnel or not.
+    firewall_ssh_rules:
+      - >-
+        iifname != "{{ incus_network_name }}" tcp dport { 22, 2222 } ct state new update @ssh_rate4
+        { ip saddr limit rate over 30/minute burst 60 packets } drop
+      - >-
+        iifname != "{{ incus_network_name }}" tcp dport { 22, 2222 } ct state new update @ssh_rate6
+        { ip6 saddr & ffff:ffff:ffff:ffff:: limit rate over 30/minute burst 60 packets } drop
+      - iifname != "{{ incus_network_name }}" tcp dport { 22, 2222 } accept
+    firewall_capped:
+      - tcp dport { 80, 8443 } ct state new add @web_conns4 { ip saddr ct count over 8192 } reject with tcp reset
+      - "tcp dport { 80, 8443 } ct state new add @web_conns6 { ip6 saddr & ffff:ffff:ffff:ffff:: ct count over 8192 } reject with tcp reset"
+      - tcp dport { 80, 8443 } accept
+
+    firewall_cases:
+      - name: a direct install
+        vars: {portikus_trusted_proxies: []}
+        web: "{{ firewall_capped }}"
+      - name: a direct install that says no tunnel
+        vars: {portikus_trusted_proxies: [], portikus_tunnel: false}
+        web: "{{ firewall_capped }}"
+      - name: a direct install behind a trusted proxy
+        vars: {portikus_trusted_proxies: "{{ firewall_connectors }}", portikus_tunnel: false}
+        web: >-
+          {{ ['tcp dport { 80, 8443 } ip saddr { 192.0.2.0/24, 10.20.20.10/32 } accept',
+              'tcp dport { 80, 8443 } ip6 saddr { 2001:db8::/32 } accept'] + firewall_capped }}
+      - name: the tunnel layout
+        vars: {portikus_trusted_proxies: "{{ firewall_connectors }}", portikus_tunnel: true}
+        web:
+          - tcp dport 8443 ip saddr { 192.0.2.0/24, 10.20.20.10/32 } accept
+          - tcp dport 8443 ip6 saddr { 2001:db8::/32 } accept
+      - name: the tunnel layout with one IPv4 connector
+        vars: {portikus_trusted_proxies: ["10.20.20.10/32"], portikus_tunnel: true}
+        web:
+          - tcp dport 8443 ip saddr { 10.20.20.10/32 } accept
+      # Setup refuses this; the template still opens nothing.
+      - name: the tunnel layout with no connector
+        vars: {portikus_trusted_proxies: [], portikus_tunnel: true}
+        web: []
+
+  tasks:
+    - name: Render each case
+      ansible.builtin.include_tasks: firewall-render-case.yml
+      loop: "{{ firewall_cases }}"
+      loop_control:
+        loop_var: firewall_case
+        label: "{{ firewall_case.name }}"
+
+    - name: Render a direct install with the tunnel answer missing and set to false
+      ansible.builtin.set_fact:
+        firewall_unset: >-
+          {{ lookup('ansible.builtin.template', '../ansible/roles/firewall/templates/nftables.conf.j2',
+                    template_vars={'portikus_trusted_proxies': firewall_connectors}) }}
+        firewall_off: >-
+          {{ lookup('ansible.builtin.template', '../ansible/roles/firewall/templates/nftables.conf.j2',
+                    template_vars={'portikus_trusted_proxies': firewall_connectors, 'portikus_tunnel': false}) }}
+
+    - name: Check the two are the same ruleset
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - firewall_unset == firewall_off
+
+    # ── Setup's check of the tunnel answer ─────────
+    - name: Try each tunnel answer against setup's check
+      ansible.builtin.include_tasks: firewall-settings-case.yml
+      loop:
+        - {name: no tunnel and no connector, accept: true, tunnel: false, proxies: []}
+        - {name: no tunnel and a trusted proxy, accept: true, tunnel: false, proxies: ["10.20.20.10/32"]}
+        - {name: a tunnel with a connector, accept: true, tunnel: true, proxies: ["10.20.20.10/32"]}
+        - {name: a tunnel answered as text, accept: true, tunnel: "true", proxies: ["2001:db8::1/128"]}
+        - {name: a tunnel with no connector, accept: false, tunnel: true, proxies: []}
+        - {name: a tunnel answered as text with no connector, accept: false, tunnel: "true", proxies: []}
+      loop_control:
+        loop_var: firewall_settings_case
+        label: "{{ firewall_settings_case.name }}"
