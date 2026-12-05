@@ -135,6 +135,7 @@ export interface FakeHostNetwork {
 		name: string;
 		status: string;
 		config: Record<string, string>;
+		expanded_config?: Record<string, string>;
 	}> | null;
 }
 

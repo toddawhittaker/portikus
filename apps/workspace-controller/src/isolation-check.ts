@@ -217,6 +217,29 @@ async function bridgeProblem(
 	return null;
 }
 
+/** Incus's size for an isolated map when the profile sets no `security.idmap.size`. */
+const DEFAULT_ISOLATED_IDMAP_SIZE = 65536;
+
+/**
+ * The map an instance's next start will use. A rebuild leaves Incus only
+ * `volatile.idmap.base`, from which it works the map out again at the next
+ * start: uid and gid both from the base, over the isolated size. Empty when
+ * neither the map nor a readable base and size is there.
+ */
+function nextIdmap(
+	config: Record<string, string> | null | undefined,
+	expanded: Record<string, string> | null | undefined,
+): IdmapEntry[] {
+	const next = parseIdmap(config?.["volatile.idmap.next"]);
+	if (next.length > 0) return next;
+	const base = Number(config?.["volatile.idmap.base"] ?? Number.NaN);
+	const size = Number(expanded?.["security.idmap.size"] ?? DEFAULT_ISOLATED_IDMAP_SIZE);
+	if (!Number.isSafeInteger(base) || base < 0) return [];
+	if (!Number.isSafeInteger(size) || size <= 0) return [];
+	// parseIdmap keeps only uid entries; an isolated map's gid range is the same host range.
+	return [{ Isuid: true, Hostid: base, Nsid: 0, Maprange: size }];
+}
+
 /**
  * The ID map the next start uses must exist and share no host ID with any
  * other instance's current or next map, so root in one workspace is never
@@ -228,7 +251,7 @@ async function idmapProblem(
 	inst: Instance,
 	signal?: AbortSignal,
 ): Promise<string | null> {
-	const own = parseIdmap(inst.config?.["volatile.idmap.next"]);
+	const own = nextIdmap(inst.config, inst.expanded_config);
 	if (own.length === 0) return "it has no ID map for its next start";
 	const others = await host.client.get(
 		"/1.0/instances?recursion=1",
@@ -239,7 +262,7 @@ async function idmapProblem(
 		if (other.name === name) continue;
 		const maps = [
 			...parseIdmap(other.config?.["volatile.idmap.current"]),
-			...parseIdmap(other.config?.["volatile.idmap.next"]),
+			...nextIdmap(other.config, other.expanded_config),
 		];
 		if (maps.some((m) => own.some((o) => overlaps(o, m)))) {
 			return `its ID map overlaps instance ${other.name}'s`;
