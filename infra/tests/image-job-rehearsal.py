@@ -2,8 +2,9 @@
 """The workspace image job rehearsal (docs/SPEC.md section 22.4, ADR 0030).
 
 Runs as root on a rehearsal VM that install-test.sh has just installed,
-with the administrator's session jar that its first sign-in left in
-/root/portikus-install-test/jar, and the image releases install-test.sh
+with the administrator's session jar /root/portikus-install-test/jar, which
+install-test.sh signs in again (admin-signin-remote.sh) just before this
+runs, and the image releases install-test.sh
 serves (portikus_image_base_url and portikus_image_releases_url in
 /etc/portikus/portikus.yaml).  It drives the job through the admin API, as
 the Workspace image page does, and writes request files by hand only where
