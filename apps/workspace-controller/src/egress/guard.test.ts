@@ -19,12 +19,13 @@ const GUARD = fileURLToPath(
 
 let dir: string;
 let applied: string;
+let applying: string;
 const dropAll = "/etc/portikus/egress-drop-all.nft";
 
 function run(tableLoaded: boolean): { code: number; nft: string[] } {
 	const log = join(dir, "nft.log");
 	writeFileSync(log, "");
-	const r = spawnSync("sh", [GUARD, applied, dropAll], {
+	const r = spawnSync("sh", [GUARD, applied, dropAll, applying], {
 		env: {
 			PATH: `${join(dir, "bin")}:/usr/bin:/bin`,
 			NFT_LOG: log,
@@ -64,6 +65,7 @@ beforeEach(() => {
 		{ mode: 0o755 },
 	);
 	applied = join(dir, "applied.json");
+	applying = join(dir, "applying");
 });
 
 const DROP = `-f ${dropAll}`;
@@ -144,6 +146,33 @@ describe("the egress guard", () => {
 	test("drops forwarding when applied.json is a link to nowhere", () => {
 		symlinkSync(join(dir, "missing"), applied);
 		expect(run(false).nft).toContain(DROP);
+	});
+
+	// The helper marks an apply in progress before it loads a new table and
+	// clears the mark only once the table and services agree (#2447). A run
+	// that died in between left a table that is not the applied policy.
+	describe("after a run that stopped part way through an apply", () => {
+		test("drops forwarding even though a table is loaded", () => {
+			writeFileSync(applied, helperWrites("allow-list"));
+			writeFileSync(applying, "");
+			expect(run(true)).toEqual({ code: 0, nft: [DROP] });
+		});
+
+		test("drops forwarding even when the last applied policy was open mode", () => {
+			writeFileSync(applied, helperWrites("open"));
+			writeFileSync(applying, "");
+			expect(run(true).nft).toContain(DROP);
+		});
+
+		test("drops forwarding on a site that never applied a policy", () => {
+			writeFileSync(applying, "");
+			expect(run(false).nft).toContain(DROP);
+		});
+
+		test("drops forwarding when the marker is a link to nowhere", () => {
+			symlinkSync(join(dir, "missing"), applying);
+			expect(run(true).nft).toContain(DROP);
+		});
 	});
 
 	test("fails loudly when the drop-all table does not load", () => {

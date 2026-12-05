@@ -35,9 +35,10 @@ const RECENT_SECONDS = LEARNED_SECONDS;
 /**
  * Connection-mark bit on a forwarded connection the allow-list accepted, so
  * it outlives its address leaving the sets. The workspace limits table
- * (workspace-limits.nft.j2) uses 0x00100000.
+ * (workspace-limits.nft.j2) uses 0x00100000. The helper deletes the marked
+ * connections when the allow-list gets tighter.
  */
-const ACCEPTED_MARK = "0x00200000";
+export const ACCEPTED_MARK = "0x00200000";
 
 /** Open connections to Squid one workspace may hold, so it cannot exhaust the shared proxy. */
 export const SQUID_CONNECTIONS_PER_WORKSPACE = 256;
@@ -225,11 +226,14 @@ export function renderTable(
 			);
 		}
 		const fwd = `add rule ${TABLE} forward ${ws}`;
+		// Web ports to a learned address go only through Squid's redirect, which
+		// never reaches forward. One that does is a connection opened before an
+		// allow-list (#2446): forwarding it would skip Squid's name check.
 		lines.push(
 			`${fwd} ct mark and ${ACCEPTED_MARK} != 0 accept`,
 			`${fwd} meta l4proto { tcp, udp } th dport { 53, 853 } drop`,
 			`${fwd} ip daddr @ranges_v4 tcp dport @ports accept`,
-			`${fwd} ip daddr @recent_v4 tcp dport @ports ct mark set ct mark or ${ACCEPTED_MARK} accept`,
+			`${fwd} ip daddr @recent_v4 tcp dport != { 80, 443 } tcp dport @ports ct mark set ct mark or ${ACCEPTED_MARK} accept`,
 			`${fwd} drop`,
 		);
 	} else if (usesOurResolver(policy)) {

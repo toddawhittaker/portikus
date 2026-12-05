@@ -21,6 +21,7 @@ import {
 	WORKSPACE_PROXY_UNIT,
 } from "./paths.js";
 import {
+	ACCEPTED_MARK,
 	renderDnsmasq,
 	renderDropAll,
 	renderSquidBlocked,
@@ -92,6 +93,14 @@ const DEFAULT_BRIDGE = "portikus-ws";
 
 /** Largest request accepted: 600 names of 253 characters with JSON overhead. */
 export const MAX_REQUEST_BYTES = 256 * 1024;
+
+/**
+ * Present in the state directory from just before a new table loads until
+ * the table and the services agree on one applied policy. While it is there
+ * the loaded table may not be the applied policy, so egress-guard.sh, which
+ * reads the same path, drops forwarding (#2447).
+ */
+const APPLYING = "applying";
 
 const RequestId = /^[A-Za-z0-9-]{1,64}$/;
 
@@ -224,7 +233,16 @@ async function takeRequest(deps: HelperDeps): Promise<string | null> {
 			const st = await fh.stat();
 			if (!st.isFile() || st.nlink !== 1) throw new RefusedError("not a regular file");
 			if (st.size > MAX_REQUEST_BYTES) throw new RefusedError("too large");
-			return await fh.readFile("utf8");
+			// The file can grow after the check, so the read itself is capped too.
+			const buf = Buffer.alloc(MAX_REQUEST_BYTES + 1);
+			let length = 0;
+			while (length < buf.length) {
+				const { bytesRead } = await fh.read(buf, length, buf.length - length, length);
+				if (bytesRead === 0) break;
+				length += bytesRead;
+			}
+			if (length > MAX_REQUEST_BYTES) throw new RefusedError("too large");
+			return buf.toString("utf8", 0, length);
 		} finally {
 			await fh.close();
 		}
@@ -332,6 +350,50 @@ async function forgetConnections(deps: HelperDeps, env: EgressEnv): Promise<void
 	}
 }
 
+function portsRemoved(
+	before: EgressApplyPolicy | undefined,
+	after: EgressApplyPolicy,
+): boolean {
+	return (before?.ports ?? []).some((p) => !after.ports.includes(p));
+}
+
+/**
+ * Delete the conntrack entries the allow-list's forward chain accepted by
+ * mark, so their next packet is judged by the current table (#2446). A
+ * connection through Squid carries no mark and finishes.
+ */
+async function forgetMarked(deps: HelperDeps, env: EgressEnv): Promise<void> {
+	const r = await deps.run(CONNTRACK, [
+		"-D",
+		"-s",
+		env.subnet,
+		"-m",
+		`${ACCEPTED_MARK}/${ACCEPTED_MARK}`,
+	]);
+	if (r.code !== 0 && !/flow entries have been deleted/.test(r.stderr)) {
+		throw new Error(`conntrack failed: ${r.stderr.trim()}`);
+	}
+}
+
+/**
+ * Judge again the open connections a change could revoke. NAT is decided
+ * when a connection starts, so a changed blocked list forgets the web
+ * connections. An allow-list forgets what it accepted by mark when its
+ * learned addresses were flushed or a port was removed.
+ */
+async function reconcileConnections(
+	deps: HelperDeps,
+	env: EgressEnv,
+	before: EgressApplyPolicy | undefined,
+	after: EgressApplyPolicy,
+	flushed: boolean,
+): Promise<void> {
+	if (blockedChanged(before, after)) await forgetConnections(deps, env);
+	if (after.mode === "allow-list" && (flushed || portsRemoved(before, after))) {
+		await forgetMarked(deps, env);
+	}
+}
+
 async function writeSquidLists(
 	deps: HelperDeps,
 	policy: EgressApplyPolicy,
@@ -341,29 +403,76 @@ async function writeSquidLists(
 	await writeState(deps, STATE_FILES.open, renderSquidOpen(policy));
 }
 
+/** Our dnsmasq's file, then its restart, or its stop when the policy does not use it. */
+async function applyDns(
+	deps: HelperDeps,
+	env: EgressEnv,
+	policy: EgressApplyPolicy,
+	boot: boolean,
+): Promise<void> {
+	await writeState(deps, STATE_FILES.dnsmasq, renderDnsmasq(policy, env));
+	if (usesOurResolver(policy)) await systemctl(deps, "restart", EGRESS_DNS_UNIT, boot);
+	else await systemctl(deps, "stop", EGRESS_DNS_UNIT, boot);
+}
+
+async function applySquid(
+	deps: HelperDeps,
+	policy: EgressApplyPolicy,
+	boot: boolean,
+): Promise<void> {
+	await writeSquidLists(deps, policy);
+	await systemctl(deps, "reload", WORKSPACE_PROXY_UNIT, boot);
+}
+
+async function markApplying(deps: HelperDeps): Promise<void> {
+	await writeState(deps, APPLYING, "");
+}
+
+async function applyingMarked(deps: HelperDeps): Promise<boolean> {
+	try {
+		await lstat(join(deps.stateDir, APPLYING));
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+async function clearApplying(deps: HelperDeps): Promise<void> {
+	await unlink(join(deps.stateDir, APPLYING)).catch(() => undefined);
+}
+
 /**
  * Apply a checked policy in the order that fails closed (ADR 0038): the
- * table, then dnsmasq, then Squid's list. A step that fails stops the rest
- * and leaves applied.json as it was, so the worker retries. At boot the
- * services are only queued: our dnsmasq starts after Incus, which waits for
- * this run, so waiting for it would hang until the start timeout.
+ * table, then dnsmasq, then Squid's list, then the open connections. A step
+ * that fails stops the rest and leaves applied.json as it was, so the
+ * worker retries; a failure after the new table loaded rolls it back (see
+ * rollBack). At boot the services are only queued: our dnsmasq starts
+ * after Incus, which waits for this run, so waiting for it would hang until
+ * the start timeout.
  *
  * Two changes of mode run a service first (ADR 0043). From plain open mode
  * to blocked sites, dnsmasq and Squid are ready before the table redirects
  * to them, or Squid would refuse, and count, every name meanwhile. From
  * blocked sites to allow-list, Squid drops its open switch before the table
  * changes, so it never splices an unlisted name on a listed address.
+ *
+ * `restorable` is the policy a rollback brings back: the applied one, the
+ * default open policy on a site that never applied, or null when neither is
+ * known.
  */
 async function applyPolicy(
 	deps: HelperDeps,
 	env: EgressEnv,
 	policy: EgressApplyPolicy,
 	previous: AppliedFile | null,
+	restorable: EgressApplyPolicy | null,
 	boot: boolean,
 ): Promise<void> {
-	// A failed earlier request may have loaded names applied.json does not know; flush then too.
+	// A failed or interrupted earlier request may have loaded names applied.json does not know; flush then too.
 	const flush =
-		namesRemoved(previous?.policy, policy) || !(await readLastStatusOk(deps));
+		namesRemoved(previous?.policy, policy) ||
+		!(await readLastStatusOk(deps)) ||
+		(await applyingMarked(deps));
 	const blocksBefore =
 		previous?.policy.mode === "open" && previous.policy.blocked.length > 0;
 	const blocksAfter = policy.mode === "open" && policy.blocked.length > 0;
@@ -373,25 +482,25 @@ async function applyPolicy(
 	// dnsmasq still waits for the table, whose flush would drop what it learned.
 	const squidFirst = servicesFirst || (blocksBefore && policy.mode === "allow-list");
 
-	const dns = async (): Promise<void> => {
-		await writeState(deps, STATE_FILES.dnsmasq, renderDnsmasq(policy, env));
-		if (usesOurResolver(policy))
-			await systemctl(deps, "restart", EGRESS_DNS_UNIT, boot);
-		else await systemctl(deps, "stop", EGRESS_DNS_UNIT, boot);
-	};
-	const squid = async (): Promise<void> => {
-		await writeSquidLists(deps, policy);
-		await systemctl(deps, "reload", WORKSPACE_PROXY_UNIT, boot);
-	};
-
-	if (servicesFirst) await dns();
-	if (squidFirst) await squid();
-	await loadTable(deps, renderTable(policy, env, flush, await readGhcrEnabled(deps)));
-	if (!servicesFirst) await dns();
-	if (!squidFirst) await squid();
-
-	// NAT is decided when a connection starts; forget open ones so a new block covers them too.
-	if (blockedChanged(previous?.policy, policy)) await forgetConnections(deps, env);
+	if (servicesFirst) await applyDns(deps, env, policy, boot);
+	if (squidFirst) await applySquid(deps, policy, boot);
+	await markApplying(deps);
+	try {
+		await loadTable(deps, renderTable(policy, env, flush, await readGhcrEnabled(deps)));
+	} catch (e) {
+		// nft loads a table in one transaction: the old one is still in force.
+		await clearApplying(deps);
+		throw e;
+	}
+	try {
+		if (!servicesFirst) await applyDns(deps, env, policy, boot);
+		if (!squidFirst) await applySquid(deps, policy, boot);
+		await reconcileConnections(deps, env, previous?.policy, policy, flush);
+	} catch (e) {
+		throw new Error(
+			`${(e as Error).message}; ${await rollBack(deps, env, policy, restorable, boot)}`,
+		);
+	}
 
 	const applied: AppliedFile = {
 		policy,
@@ -401,6 +510,47 @@ async function applyPolicy(
 	};
 	await writeState(deps, STATE_FILES.applied, `${JSON.stringify(applied)}\n`);
 	await unlink(join(deps.stateDir, STATE_FILES.defaultOpen)).catch(() => undefined);
+	await clearApplying(deps);
+}
+
+/**
+ * After a step failed with the new table loaded (#2447): drop all workspace
+ * forwarding at once, then bring back the previous policy's services, then
+ * its table, then judge open connections again. Drop-all stays, with the
+ * marker, when there is nothing known to restore or any of that fails.
+ * Returns what is now in force, for the status message.
+ */
+async function rollBack(
+	deps: HelperDeps,
+	env: EgressEnv,
+	failed: EgressApplyPolicy,
+	restorable: EgressApplyPolicy | null,
+	boot: boolean,
+): Promise<string> {
+	const dropped = "workspace forwarding is dropped until a policy applies";
+	try {
+		await loadTable(deps, renderDropAll(env));
+	} catch (e) {
+		// The marker stays, so egress-guard.sh tries drop-all again after this run.
+		return `rolling back failed too (${(e as Error).message}); the guard drops workspace forwarding`;
+	}
+	if (!restorable) return dropped;
+	let tableBack = false;
+	try {
+		await applyDns(deps, env, restorable, boot);
+		await applySquid(deps, restorable, boot);
+		await loadTable(
+			deps,
+			renderTable(restorable, env, true, await readGhcrEnabled(deps)),
+		);
+		tableBack = true;
+		await reconcileConnections(deps, env, failed, restorable, true);
+	} catch {
+		if (tableBack) await loadTable(deps, renderDropAll(env));
+		return dropped;
+	}
+	await clearApplying(deps);
+	return "the previous policy is back in force";
 }
 
 /** Whether the default open table was loaded on purpose, as opposed to applied.json being lost. */
@@ -447,6 +597,8 @@ async function restoreAtBoot(deps: HelperDeps, env: EgressEnv): Promise<void> {
 	if (usesOurResolver(policy)) {
 		await systemctl(deps, "restart", EGRESS_DNS_UNIT, true);
 	}
+	// The table and the files are the applied policy's again.
+	await clearApplying(deps);
 }
 
 /**
@@ -480,10 +632,18 @@ async function dropWithoutEnv(deps: HelperDeps): Promise<string | null> {
  * Learned names are kept. A site that never applied (the default-open
  * marker) gets the default open table again. With neither file the table
  * stays as it is: lost state must never swap a restrictive table for the open one.
+ * Nor does it while an apply is marked unfinished.
  * It does not rewrite applied.json, so applied.bridge keeps the old name after
  * a bridge rename; renaming the bridge is not supported.
  */
 async function rerenderTable(deps: HelperDeps, env: EgressEnv): Promise<void> {
+	if (await applyingMarked(deps)) {
+		// The services may still hold a failed policy; drop-all waits for the next request.
+		process.stderr.write(
+			"egress apply: an apply did not finish; left the table as it is until a policy applies\n",
+		);
+		return;
+	}
 	const applied = await readApplied(deps);
 	let policy: EgressApplyPolicy;
 	if (applied) policy = applied.policy;
@@ -597,8 +757,17 @@ export async function runHelper(deps: HelperDeps): Promise<number> {
 
 	const { requestId, policy } = request;
 	try {
-		const previous = await readApplied(deps).catch(() => null);
-		await applyPolicy(deps, env, policy, previous, boot);
+		let previous: AppliedFile | null = null;
+		let restorable: EgressApplyPolicy | null = null;
+		try {
+			previous = await readApplied(deps);
+			restorable =
+				previous?.policy ??
+				((await defaultOpenMarked(deps)) ? DEFAULT_OPEN_POLICY : null);
+		} catch {
+			// Unreadable: nothing known to roll back to.
+		}
+		await applyPolicy(deps, env, policy, previous, restorable, boot);
 	} catch (e) {
 		await status({
 			requestId,

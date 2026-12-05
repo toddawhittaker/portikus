@@ -267,7 +267,7 @@ describe("renderTable", () => {
 			'add rule inet portikus_egress forward iifname "portikus-ws" ct mark and 0x00200000 != 0 accept',
 			'add rule inet portikus_egress forward iifname "portikus-ws" meta l4proto { tcp, udp } th dport { 53, 853 } drop',
 			'add rule inet portikus_egress forward iifname "portikus-ws" ip daddr @ranges_v4 tcp dport @ports accept',
-			'add rule inet portikus_egress forward iifname "portikus-ws" ip daddr @recent_v4 tcp dport @ports ct mark set ct mark or 0x00200000 accept',
+			'add rule inet portikus_egress forward iifname "portikus-ws" ip daddr @recent_v4 tcp dport != { 80, 443 } tcp dport @ports ct mark set ct mark or 0x00200000 accept',
 			'add rule inet portikus_egress forward iifname "portikus-ws" drop',
 		]);
 		expect(t).toContain(
@@ -359,6 +359,21 @@ describe("renderTable", () => {
 		);
 		expect(t).not.toMatch(/add rule/);
 		expect(t).toMatch(/^flush chain inet portikus_egress output$/m);
+	});
+
+	// Web traffic to a learned address must pass Squid's name check (#2446):
+	// a connection opened directly in open mode, still live after a switch to
+	// the allow-list, would otherwise be forwarded on the address alone.
+	test("allow-list forwards web ports to a learned address only through Squid, never directly", () => {
+		const forward = renderTable(applied(policy), env, false, false)
+			.split("\n")
+			.filter((l) => l.includes(" forward ") && l.includes("@recent_v4"));
+		expect(forward).toHaveLength(1);
+		expect(forward[0]).toContain("tcp dport != { 80, 443 }");
+		// An administrator's range is still forwarded directly on every allowed port.
+		expect(renderTable(applied(policy), env, false, false)).toContain(
+			'forward iifname "portikus-ws" ip daddr @ranges_v4 tcp dport @ports accept',
+		);
 	});
 
 	test("a port left out of the list gets no Squid redirect", () => {
