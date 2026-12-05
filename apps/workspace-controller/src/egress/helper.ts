@@ -98,7 +98,7 @@ export const MAX_REQUEST_BYTES = 256 * 1024;
  * Present in the state directory from just before a new table loads until
  * the table and the services agree on one applied policy. While it is there
  * the loaded table may not be the applied policy, so egress-guard.sh, which
- * reads the same path, drops forwarding (#2447).
+ * reads the same path, drops forwarding.
  */
 const APPLYING = "applying";
 
@@ -359,7 +359,7 @@ function portsRemoved(
 
 /**
  * Delete the conntrack entries the allow-list's forward chain accepted by
- * mark, so their next packet is judged by the current table (#2446). A
+ * mark, so their next packet is judged by the current table. A
  * connection through Squid carries no mark and finishes.
  */
 async function forgetMarked(deps: HelperDeps, env: EgressEnv): Promise<void> {
@@ -514,7 +514,7 @@ async function applyPolicy(
 }
 
 /**
- * After a step failed with the new table loaded (#2447): drop all workspace
+ * After a step failed with the new table loaded: drop all workspace
  * forwarding at once, then bring back the previous policy's services, then
  * its table, then judge open connections again. Drop-all stays, with the
  * marker, when there is nothing known to restore or any of that fails.

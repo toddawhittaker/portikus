@@ -361,7 +361,7 @@ describe("renderTable", () => {
 		expect(t).toMatch(/^flush chain inet portikus_egress output$/m);
 	});
 
-	// Web traffic to a learned address must pass Squid's name check (#2446):
+	// Web traffic to a learned address must pass Squid's name check:
 	// a connection opened directly in open mode, still live after a switch to
 	// the allow-list, would otherwise be forwarded on the address alone.
 	test("allow-list forwards web ports to a learned address only through Squid, never directly", () => {

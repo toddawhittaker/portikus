@@ -149,7 +149,7 @@ describe("the egress guard", () => {
 	});
 
 	// The helper marks an apply in progress before it loads a new table and
-	// clears the mark only once the table and services agree (#2447). A run
+	// clears the mark only once the table and services agree. A run
 	// that died in between left a table that is not the applied policy.
 	describe("after a run that stopped part way through an apply", () => {
 		test("drops forwarding even though a table is loaded", () => {

@@ -228,7 +228,7 @@ export function renderTable(
 		const fwd = `add rule ${TABLE} forward ${ws}`;
 		// Web ports to a learned address go only through Squid's redirect, which
 		// never reaches forward. One that does is a connection opened before an
-		// allow-list (#2446): forwarding it would skip Squid's name check.
+		// allow-list: forwarding it would skip Squid's name check.
 		lines.push(
 			`${fwd} ct mark and ${ACCEPTED_MARK} != 0 accept`,
 			`${fwd} meta l4proto { tcp, udp } th dport { 53, 853 } drop`,

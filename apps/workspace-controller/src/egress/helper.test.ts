@@ -22,7 +22,7 @@ import {
 
 /**
  * A descriptor whose fstat understates its size, as when the controller's
- * side grows the file after the helper's check (#2491).
+ * side grows the file after the helper's check.
  */
 const fsHooks = vi.hoisted(() => ({ reportedSize: null as number | null }));
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -851,7 +851,7 @@ describe("once the table is loaded", () => {
 	});
 });
 
-describe("the request size cap (#2491)", () => {
+describe("the request size cap", () => {
 	test("a file that grows past the cap after its size was checked is refused before any policy command", async () => {
 		const body = JSON.stringify({ requestId: "big", ...policy() });
 		writeFileSync(deps.requestPath, `${body}${" ".repeat(MAX_REQUEST_BYTES)}`);
@@ -881,7 +881,7 @@ const DROP_ALL_RULES = [
 	'add rule inet portikus_egress forward iifname "portikus-ws" drop',
 ];
 
-describe("a step that fails after the new table loaded (#2447)", () => {
+describe("a step that fails after the new table loaded", () => {
 	// A looser policy than the one applied: a name added, so its failure must not leave x.org reachable.
 	const looser = () =>
 		policy({
@@ -1026,7 +1026,7 @@ describe("a step that fails after the new table loaded (#2447)", () => {
 	});
 });
 
-describe("the in-progress marker the guard reads (#2447)", () => {
+describe("the in-progress marker the guard reads", () => {
 	test("exists while the new table loads and the services follow it, and is gone once applied", async () => {
 		const seen: boolean[] = [];
 		const run = deps.run;
@@ -1073,7 +1073,7 @@ describe("the in-progress marker the guard reads (#2447)", () => {
 	});
 });
 
-describe("a tighter allow-list forgets the connections it accepted by mark (#2446)", () => {
+describe("a tighter allow-list forgets the connections it accepted by mark", () => {
 	async function start(p: EgressApplyPolicy): Promise<void> {
 		writeRequest(p);
 		expect(await runHelper(deps)).toBe(0);
