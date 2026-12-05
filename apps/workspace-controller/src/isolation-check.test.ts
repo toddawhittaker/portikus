@@ -348,6 +348,56 @@ describe("the start refuses a workspace whose isolation drifted", () => {
 			reason: "its ID map overlaps instance ws-other's",
 		},
 		{
+			what: "no next ID map and no base to work it out from",
+			inst: drifted((i) => {
+				delete i.config["volatile.idmap.next"];
+			}),
+			reason: "it has no ID map for its next start",
+		},
+		{
+			what: "an unreadable ID map base",
+			inst: drifted((i) => {
+				delete i.config["volatile.idmap.next"];
+				i.config["volatile.idmap.base"] = "lots";
+			}),
+			reason: "it has no ID map for its next start",
+		},
+		{
+			what: "a map worked out from the base that overlaps another workspace's",
+			inst: drifted((i) => {
+				delete i.config["volatile.idmap.next"];
+				i.config["volatile.idmap.base"] = "1000001";
+			}),
+			reason: "its ID map overlaps instance ws-other's",
+		},
+		{
+			what: "a rebuilt workspace whose base map reaches this one only through its size",
+			host: (net) => {
+				net.others = [
+					{
+						name: "ws-big",
+						status: "Stopped",
+						config: { "volatile.idmap.base": "900000" },
+						expanded_config: { "security.idmap.size": "200000" },
+					},
+				];
+			},
+			reason: "its ID map overlaps instance ws-big's",
+		},
+		{
+			what: "an ID map overlapping a rebuilt workspace that has only a base",
+			host: (net) => {
+				net.others = [
+					{
+						name: "ws-rebuilt",
+						status: "Stopped",
+						config: { "volatile.idmap.base": "1065535" },
+					},
+				];
+			},
+			reason: "its ID map overlaps instance ws-rebuilt's",
+		},
+		{
 			what: "no ID map for the next start",
 			inst: drifted((i) => {
 				i.config["volatile.idmap.next"] = "[]";
@@ -367,6 +417,17 @@ describe("the start refuses a workspace whose isolation drifted", () => {
 		});
 		// Refused, not corrected: nothing is written, attached or started.
 		expect(fake.actions).toEqual([]);
+	});
+
+	// Incus drops volatile.idmap.next on a rebuild and works it out again from the base at the next start.
+	test("a rebuilt workspace with only an ID map base starts", async () => {
+		const inst = isolatedInstance({ home: HOME });
+		delete inst.config["volatile.idmap.next"];
+		inst.config["volatile.idmap.base"] = "1000000";
+		const fake = fakeIncus(inst, fakeHostNetwork());
+		await expect(provider(fake.client).start("ws-test", START)).resolves.toEqual({
+			ipv4: "127.0.0.1",
+		});
 	});
 
 	test("an instance-level CPU limit is allowed, since the worker writes CPU allowances", async () => {
