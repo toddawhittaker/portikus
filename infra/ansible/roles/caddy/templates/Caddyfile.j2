@@ -608,16 +608,6 @@ https://*.{{ portikus_preview_suffix }}:{{ portikus_public_port }} {
 			}
 		}
 	}
-	# The helper's switch between students: a page the API answers, outside
-	# the student-response header policy like reset.
-	handle /__portikus/clear-cookies {
-		route {
-			import portikus_forget_forwarded
-			reverse_proxy 127.0.0.1:{{ portikus_api_port }} {
-				import portikus_client_address
-			}
-		}
-	}
 	# The certificate pre-flight's nonce, answered before any authorization,
 	# so it proves a preview name reaches this server.
 	handle /.well-known/portikus-preflight/* {
@@ -710,6 +700,56 @@ https://*.{{ portikus_preview_suffix }}:{{ portikus_public_port }} {
 			import portikus_preview_authorize
 			import portikus_preview_proxy ""
 		}
+	}
+}
+
+# ── The clearing host (BROWSER-HANDLING 16.4) ────────────────────────
+# The helper's switch between students ends on a page that clears the
+# preview cookies.  It lives on its own name, clear.<suffix>, which can
+# never be a preview host (a preview name is <label>-<port>) and so never
+# serves student content: no student service worker can sit in front of it
+# and answer the helper's visit from a cache, and no preview page can fire a
+# background request at it from its own origin.  Caddy picks this exact name
+# over the wildcard above.  Only the one path goes to the API; everything
+# else is a 404 here, and nothing on this host proxies to a student.
+https://clear.{{ portikus_preview_suffix }}:{{ portikus_public_port }} {
+	import portikus_tls_preview
+
+	# Only what Caddy itself answers gets a default: the API's page names its
+	# own Cache-Control and Clear-Site-Data, which pass through untouched.
+	header {
+		X-Content-Type-Options nosniff
+		-Server
+		?Cache-Control no-store
+	}
+
+	# The page's query carries a bootstrap ticket, so this log is the preview
+	# log's: no query string and no cookies (BROWSER-HANDLING 16.5).
+	log {
+		output stderr
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp "\?.*" ""
+				request>headers>Cookie delete
+				request>headers>Referer delete
+				request>headers>Authorization delete
+			}
+		}
+	}
+
+	handle /__portikus/clear-cookies {
+		route {
+			@portikus_clear_method not method GET HEAD
+			respond @portikus_clear_method 404
+			import portikus_forget_forwarded
+			reverse_proxy 127.0.0.1:{{ portikus_api_port }} {
+				import portikus_client_address
+			}
+		}
+	}
+	handle {
+		respond 404
 	}
 }
 

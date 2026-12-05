@@ -106,13 +106,15 @@ render "${rendered}"
 awk -v out="${work}" '
   /^\(portikus_/ { block = out "/preview" ; inblock = 1 }
   /^https:\/\/\*\./ { block = out "/preview" ; inblock = 1 }
-  /^https:\/\/[^*]/ { block = out "/app"     ; inblock = 1 }
+  /^https:\/\/clear\./ { block = out "/clearing" ; inblock = 1 }
+  /^https:\/\/[^*c]/ { block = out "/app"     ; inblock = 1 }
   inblock { print > block }
   /^}$/ { inblock = 0 }
 ' "${rendered}"
 
 app="${work}/app"
 preview="${work}/preview"
+clearing="${work}/clearing"
 
 # The element picker's wrapper page (ADR 0084) is Portikus's own
 # page with its own framing policy; everything else on the preview host is
@@ -122,7 +124,7 @@ preview_app="${work}/preview-app"
 awk '/^\thandle \/__portikus\/frame\/\* \{$/ { f = 1 } f { print } f && /^\t\}$/ { f = 0 }' "${preview}" > "${frame}"
 awk '/^\thandle \/__portikus\/frame\/\* \{$/ { f = 1 } !f { print } f && /^\t\}$/ { f = 0 }' "${preview}" > "${preview_app}"
 
-for f in "${app}" "${preview}" "${frame}" "${preview_app}"; do
+for f in "${app}" "${preview}" "${clearing}" "${frame}" "${preview_app}"; do
   [ -s "${f}" ] || { echo "error: no $(basename "${f}") virtual host in the rendered file" >&2; exit 1; }
 done
 
@@ -179,8 +181,8 @@ has "bootstrap is answered by the API" \
   "handle /__portikus/bootstrap \{" "${preview}"
 has "reset preview data is answered by the API" \
   "handle /__portikus/reset \{" "${preview}"
-has "clearing the preview cookies is answered by the API" \
-  "handle /__portikus/clear-cookies \{" "${preview}"
+lacks "a preview host no longer answers clear-cookies; it moved to the clearing host" \
+  'clear-cookies' "${preview}"
 has "any other reserved path is a 404 from Caddy" \
   "handle /__portikus/\* \{" "${preview}"
 has "the reserved-path 404 needs no API call" '^[[:space:]]+respond 404$' "${preview}"
@@ -197,10 +199,15 @@ done
 # away as well.  Each of the five routes imports the same snippet.
 has "the forwarded headers are forgotten in one place" \
   '^\(portikus_forget_forwarded\) \{$' "${preview}"
-if [ "$(grep -c 'import portikus_forget_forwarded' "${preview}")" = "5" ]; then
-  ok "bootstrap, reset, clear-cookies, the pre-flight nonce and the application path all forget them"
+if [ "$(grep -c 'import portikus_forget_forwarded' "${preview}")" = "4" ]; then
+  ok "bootstrap, reset, the pre-flight nonce and the application path all forget them"
 else
-  bad "bootstrap, reset, clear-cookies, the pre-flight nonce and the application path all forget them"
+  bad "bootstrap, reset, the pre-flight nonce and the application path all forget them"
+fi
+if [ "$(grep -c 'import portikus_forget_forwarded' "${clearing}")" = "1" ]; then
+  ok "the clearing host's one API route forgets them too"
+else
+  bad "the clearing host's one API route forgets them too"
 fi
 for h in Upgrade Viewer Relay; do
   has "a client-supplied X-Portikus-${h} is deleted" \
@@ -619,6 +626,35 @@ has "preview responses are never content-sniffed" '^[[:space:]]+X-Content-Type-O
 lacks "previews carry no frame-ancestors, so the Preview tab can embed them" 'frame-ancestors' "${preview_app}"
 
 echo ""
+echo "--- The clearing host (BROWSER-HANDLING 16.4; Epic 84 F8) ---"
+
+has "the clearing host is its own site on the public port, an exact name beside the wildcard" \
+  "^https://clear\.${PREVIEW_SUFFIX}:${PUBLIC_PORT} \{\$" "${rendered}"
+has "the clearing host takes its certificate from the preview snippet" \
+  '^[[:space:]]+import portikus_tls_preview$' "${clearing}"
+lacks "the clearing host has no certificate of Ansible's own" '^[[:space:]]+tls [^{]' "${clearing}"
+has "clear-cookies is answered by the API" 'handle /__portikus/clear-cookies \{' "${clearing}"
+has "clear-cookies takes GET and HEAD only" '^[[:space:]]+@portikus_clear_method not method GET HEAD$' "${clearing}"
+has "any other method on clear-cookies is a 404" '^[[:space:]]+respond @portikus_clear_method 404$' "${clearing}"
+has "the API proxy comes from the preview host's own shape: forget, then forward" \
+  '^[[:space:]]+reverse_proxy 127\.0\.0\.1:'"${API_PORT}"' \{$' "${clearing}"
+has "every other path on the clearing host is a 404 from Caddy" '^[[:space:]]+handle \{$' "${clearing}"
+has "the clearing host's catch-all is a plain 404" '^[[:space:]]+respond 404$' "${clearing}"
+lacks "the clearing host runs no login check" 'forward_auth|portikus_preview_authorize' "${clearing}"
+lacks "no student upstream is reachable from the clearing host" \
+  'portikus_preview_proxy|X-Portikus-Upstream[^$]|copy_headers|header_up X-Portikus-Upstream' "${clearing}"
+lacks "the clearing host adds no student-response policy" 'portikus_preview_proxy_rules|Clear-Site-Data|header_down' "${clearing}"
+lacks "the clearing host never deletes the API's Clear-Site-Data" '-Clear-Site-Data' "${clearing}"
+lacks "the clearing host serves no files" 'file_server|root \*' "${clearing}"
+if [ "$(grep -c 'reverse_proxy' "${clearing}")" = "1" ]; then
+  ok "the clearing host has exactly one proxy"
+else
+  bad "the clearing host has exactly one proxy"
+fi
+has "the clearing host's log keeps no query string" 'request>uri regexp "\\\?\.\*" ""' "${clearing}"
+has "the clearing host's log drops cookies" 'request>headers>Cookie delete' "${clearing}"
+
+echo ""
 echo "--- The element picker's wrapper page (ADR 0084, SPEC 24) ---"
 has "the wrapper is answered before the reserved-prefix 404" \
   '__portikus/frame/\*' <(sed -n '1,/handle \/__portikus\/\* {/p' "${preview}")
@@ -717,6 +753,20 @@ class Api(http.server.BaseHTTPRequestHandler):
                     self.headers.get("Origin", "none"), self.headers.get("X-Forwarded-Uri", "none")))
         if self.path.startswith("/edge/signin-throttle"):
             return self.throttle()
+        if self.path.startswith("/__portikus/clear-cookies"):
+            # The clearing host's page: the API answers it, and it alone may
+            # send the cookies directive.  The log shows what the edge sent.
+            with open(seen + ".clear", "a") as f:
+                f.write("host=%s xfh=%s path=%s upstream=%s\n" % (
+                    self.headers.get("Host", "none"), self.headers.get("X-Forwarded-Host", "none"),
+                    self.path, self.headers.get("X-Portikus-Upstream", "none")))
+            body = b"api-clear-page"
+            self.send_response(200); self.send_header("Clear-Site-Data", '"cookies"')
+            self.send_header("Cache-Control", "no-store"); self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Length", str(len(body))); self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+            return
         if self.path.startswith("/__portikus/"):
             # The edge-owned pages: the reset answer carries the one
             # Clear-Site-Data a response may send.
@@ -741,6 +791,8 @@ class Api(http.server.BaseHTTPRequestHandler):
         if relay:
             self.send_header("X-Portikus-Relay", relay)
         self.send_header("Content-Length", "0"); self.end_headers()
+    def do_HEAD(self):
+        self.do_GET()
     def throttle(self):
         client = self.headers.get("X-Forwarded-For", "")
         with open(seen + ".asks", "a") as f:
@@ -1541,12 +1593,78 @@ print(*(s.getsockname()[1] for s in held))')
   # clears this preview's own storage and nothing else.
   expect "Reset preview data still sends storage" 'clear-site-data: "storage"' \
     "$(heads plain /__portikus/reset | tr '[:upper:]' '[:lower:]')"
-  expect "the clear-cookies page is not under the student-response policy" 'clear-site-data: "storage"' \
-    "$(heads plain /__portikus/clear-cookies | tr '[:upper:]' '[:lower:]')"
+
+  echo ""
+  echo "--- Live: the clearing host (BROWSER-HANDLING 16.4; Epic 84 F8) ---"
+
+  # getc PATH [CURL ARGS...] and headsc — a request to the clearing host.
+  clear_host="clear.${S}"
+  getc() {
+    local p="$1"
+    shift
+    curl -sk --max-time 5 --resolve "${clear_host}:${live_public}:127.0.0.1" "$@" "https://${clear_host}:${live_public}${p}"
+  }
+  headsc() { getc "$@" -D - -o /dev/null | tr -d '\r'; }
+
   : >"${work}/api-paths.app"
-  get plain "/__portikus/clear-cookies?x=1" -o /dev/null
-  expect "the clear-cookies request goes to the API as it is" "/__portikus/clear-cookies?x=1" "$(tail -1 "${work}/api-paths")"
-  none_seen "the clear-cookies request"
+  : >"${work}/api-paths.clear"
+  clear_h="smoke-5173.${S}"
+  clear_body="$(getc "/__portikus/clear-cookies?h=${clear_h}&t=abc_DEF-123")"
+  expect_eq "clear-cookies on the clearing host is answered by the API" "api-clear-page" "${clear_body}"
+  expect_eq "the API sees the clearing host, the path and the query as sent" \
+    "host=${clear_host}:${live_public} xfh=${clear_host}:${live_public} path=/__portikus/clear-cookies?h=${clear_h}&t=abc_DEF-123 upstream=none" \
+    "$(tail -1 "${work}/api-paths.clear")"
+  clear_heads="$(headsc "/__portikus/clear-cookies?h=${clear_h}&t=abc" | tr '[:upper:]' '[:lower:]')"
+  expect "the API's Clear-Site-Data passes through the clearing host" 'clear-site-data: "cookies"' "${clear_heads}"
+  expect "the API's own Cache-Control is kept" "cache-control: no-store" "${clear_heads}"
+  expect "the API's own Referrer-Policy is kept" "referrer-policy: no-referrer" "${clear_heads}"
+  expect "the clearing host's response is marked nosniff" "x-content-type-options: nosniff" "${clear_heads}"
+  expect "HEAD is answered like GET" 'clear-site-data: "cookies"' \
+    "$(getc "/__portikus/clear-cookies?h=${clear_h}&t=abc" -I | tr -d '\r' | tr '[:upper:]' '[:lower:]')"
+  expect_eq "a client-sent upstream header reaches the API as nothing, and no application is sent anything" \
+    "upstream=none" \
+    "upstream=$(: >"${work}/api-paths.clear"; getc "/__portikus/clear-cookies?h=${clear_h}&t=abc" -o /dev/null \
+      -H "X-Portikus-Upstream: 127.0.0.1:${live_plain}" -H 'X-Portikus-Upstream-Scheme: https' \
+      -H 'X-Portikus-Viewer: helper' -H "X-Portikus-Relay: 127.0.0.1:${live_relay}" \
+      -H 'X-Forwarded-Host: plain-5173.'"${S}"; tail -1 "${work}/api-paths.clear" | sed -E 's/.* upstream=//')"
+  expect "a forged forwarded host never reaches the API as the clearing host's own" "xfh=${clear_host}:${live_public}" \
+    "$(tail -1 "${work}/api-paths.clear")"
+  none_seen "a forged upstream on the clearing host"
+
+  for p in / /page /__portikus/bootstrap /__portikus/reset /__portikus/frame/ /__portikus/ports/5174/inner \
+    /__portikus/nothing /__portikus/clear-cookies/ /.well-known/portikus-preflight/abc /preview/authorize /edge/certificate-ask; do
+    : >"${work}/api-paths.app"
+    : >"${work}/api-paths"
+    expect_eq "${p} on the clearing host is a 404 from Caddy" "404" "$(getc "${p}" -o /dev/null -w '%{http_code}')"
+    none_seen "${p} on the clearing host"
+    if [ -s "${work}/api-paths" ]; then
+      bad "${p} on the clearing host never reaches the API (got: $(tr '\n' ' ' <"${work}/api-paths"))"
+    else
+      ok "${p} on the clearing host never reaches the API"
+    fi
+  done
+  : >"${work}/api-paths"
+  expect_eq "a POST to clear-cookies on the clearing host is a 404 and goes nowhere" "404" \
+    "$(getc "/__portikus/clear-cookies?h=${clear_h}&t=abc" -X POST -o /dev/null -w '%{http_code}')"
+  expect_eq "a DELETE to clear-cookies on the clearing host goes nowhere" "404" \
+    "$(getc "/__portikus/clear-cookies?h=${clear_h}&t=abc" -X DELETE -o /dev/null -w '%{http_code}')"
+  if [ -s "${work}/api-paths" ]; then
+    bad "a refused method never reaches the API (got: $(tr '\n' ' ' <"${work}/api-paths"))"
+  else
+    ok "a refused method never reaches the API"
+  fi
+  # A preview host no longer has the route: it is a reserved path, a 404
+  # from Caddy, and the API is never asked.
+  : >"${work}/api-paths.app"
+  : >"${work}/api-paths"
+  : >"${work}/api-paths.clear"
+  expect_eq "clear-cookies on an ordinary preview host is a 404" "404" \
+    "$(get plain "/__portikus/clear-cookies?h=${clear_h}&t=abc" -o /dev/null -w '%{http_code}')"
+  expect_eq "clear-cookies on a preview host never reaches the API" "" "$(cat "${work}/api-paths")"
+  expect_eq "clear-cookies on a preview host is never answered by the API's page" "" "$(cat "${work}/api-paths.clear")"
+  none_seen "clear-cookies on a preview host"
+  expect_eq "a preview host that refuses is not a way to the page either" "404" \
+    "$(get deny "/__portikus/clear-cookies" -o /dev/null -w '%{http_code}')"
 
   echo ""
   echo "--- Live: a body cap and an upstream deadline on both transports (SPEC 24.7, BROWSER-HANDLING 10) ---"
@@ -1601,11 +1719,11 @@ print(*(s.getsockname()[1] for s in held))')
     "$(get plain /__portikus/frame/config.json -X POST -o /dev/null -w '%{http_code}')"
 
   echo ""
-  echo "--- Live: a bootstrap or clear-cookies ticket never reaches the preview log (BROWSER-HANDLING 16.5) ---"
+  echo "--- Live: a bootstrap or clear-cookies ticket never reaches the preview log, on the clearing host too (BROWSER-HANDLING 16.5) ---"
 
   ticket="ticket-for-the-log-check"
   get plain "/__portikus/bootstrap?t=${ticket}" -o /dev/null
-  get plain "/__portikus/clear-cookies?t=${ticket}" -o /dev/null
+  getc "/__portikus/clear-cookies?t=${ticket}" -o /dev/null
   get plain "/page?t=${ticket}" -o /dev/null
   for _ in $(seq 25); do
     grep -q '/page' "${work}/caddy.log" && break
