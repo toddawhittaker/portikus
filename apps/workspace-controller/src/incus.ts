@@ -251,8 +251,7 @@ export class IncusClient {
 	 *
 	 * One deadline, `timeoutSeconds` from the call, covers the request, the
 	 * output and the operation wait, and the caller's `signal` cancels all
-	 * three. The sockets stay open until the operation settles, so giving up
-	 * on it closes them and kills the command.
+	 * three.
 	 */
 	async exec(
 		instance: string,
@@ -263,7 +262,6 @@ export class IncusClient {
 		const deadlineAt = Date.now() + opts.timeoutSeconds * 1000;
 		const deadline = AbortSignal.timeout(opts.timeoutSeconds * 1000);
 		const bounded = signal ? AbortSignal.any([signal, deadline]) : deadline;
-		let closeSockets = (): void => {};
 		try {
 			const withOutput = opts.outputMaxBytes !== undefined;
 			const envelope = await this.rawRequest(
@@ -307,14 +305,12 @@ export class IncusClient {
 					?.metadata?.fds;
 				if (!fds)
 					throw new IncusError("OPERATION_FAILED", "Incus sent no exec sockets");
-				const reading = this.readExecOutput(
+				out = await this.readExecOutput(
 					operation,
 					fds,
 					opts.outputMaxBytes ?? 0,
 					bounded,
 				);
-				closeSockets = reading.close;
-				out = await reading.done;
 				if (out.tooLarge) return { status: null, ...out };
 			}
 			const remainingSeconds = Math.max(1, Math.ceil((deadlineAt - Date.now()) / 1000));
@@ -328,8 +324,6 @@ export class IncusClient {
 				throw new IncusError("TIMEOUT", "exec timed out");
 			}
 			throw err;
-		} finally {
-			closeSockets();
 		}
 	}
 
@@ -341,18 +335,18 @@ export class IncusClient {
 	 * its socket (how Incus ended streams before the frame existed). Any
 	 * other text, or a close that is not clean, means the output may be cut
 	 * short and fails the read. Incus 7.6 closes the sockets after the
-	 * frame, while Incus 7.7 leaves them for the client to close; `close`
-	 * does that, and the caller runs it once the operation has settled.
-	 * Over `maxBytes` on stdout or stderr, or on `signal` aborting, the
-	 * command is sent SIGKILL through the control socket and every socket is
-	 * closed, which on its own also makes Incus kill the command.
+	 * frame, while Incus 7.7 leaves them for the client to close, so every
+	 * socket is closed as soon as both streams have ended. Over `maxBytes`
+	 * on stdout or stderr, on `signal` aborting, or on any failure, the
+	 * command is first sent SIGKILL through the control socket; closing
+	 * every socket on its own also makes Incus kill the command.
 	 */
 	private readExecOutput(
 		operation: string,
 		fds: ExecFds,
 		maxBytes: number,
 		signal: AbortSignal,
-	): { done: Promise<{ stdout: Buffer; tooLarge: boolean }>; close: () => void } {
+	): Promise<{ stdout: Buffer; tooLarge: boolean }> {
 		// The cap holds per message too: a larger one fails its socket.
 		const open = (secret: string, maxPayload: number): WebSocket =>
 			new WebSocket(
@@ -364,79 +358,69 @@ export class IncusClient {
 		const stdout = open(fds["1"], maxBytes + 1);
 		const stderr = open(fds["2"], maxBytes + 1);
 		const sockets = [control, stdin, stdout, stderr];
-		const close = (): void => {
-			for (const ws of sockets) ws.terminate();
-		};
-		const done = new Promise<{ stdout: Buffer; tooLarge: boolean }>(
-			(resolve, reject) => {
-				const chunks: Buffer[] = [];
-				let outBytes = 0;
-				let errBytes = 0;
-				let settled = false;
-				// Success leaves the sockets open; every failure kills the command and closes them.
-				const finish = (
-					result?: { stdout: Buffer; tooLarge: boolean },
-					error?: unknown,
-				): void => {
-					if (settled) return;
-					settled = true;
-					signal.removeEventListener("abort", onAbort);
-					if (result?.tooLarge || !result) {
-						if (control.readyState === WebSocket.OPEN) {
-							control.send(JSON.stringify({ command: "signal", signal: 9 }));
-						}
-						close();
-					}
-					if (result) resolve(result);
-					else reject(error);
-				};
-				const onAbort = (): void => finish(undefined, signal.reason);
-				if (signal.aborted) onAbort();
-				else signal.addEventListener("abort", onAbort);
-				const tooLarge = (): void =>
-					finish({ stdout: Buffer.alloc(0), tooLarge: true });
-				const fail = (message: string): void =>
-					finish(undefined, new IncusError("OPERATION_FAILED", message));
-				for (const ws of sockets) {
-					ws.on("error", (err: Error & { code?: string }) => {
-						if (err.code === "WS_ERR_UNSUPPORTED_MESSAGE_LENGTH") tooLarge();
-						else fail(`exec socket error: ${err.message}`);
-					});
+		return new Promise<{ stdout: Buffer; tooLarge: boolean }>((resolve, reject) => {
+			const chunks: Buffer[] = [];
+			let outBytes = 0;
+			let errBytes = 0;
+			let settled = false;
+			const finish = (
+				result?: { stdout: Buffer; tooLarge: boolean },
+				error?: unknown,
+			): void => {
+				if (settled) return;
+				settled = true;
+				signal.removeEventListener("abort", onAbort);
+				if ((result?.tooLarge || !result) && control.readyState === WebSocket.OPEN) {
+					control.send(JSON.stringify({ command: "signal", signal: 9 }));
 				}
-				let streamsOpen = 2;
-				const streamEnded = (ws: WebSocket): void => {
-					ws.removeAllListeners("message");
-					ws.removeAllListeners("close");
-					streamsOpen -= 1;
-					if (streamsOpen === 0)
-						finish({ stdout: Buffer.concat(chunks), tooLarge: false });
-				};
-				const onText = (ws: WebSocket, data: Buffer): void => {
-					if (data.length === 0) streamEnded(ws);
-					else fail("exec output sent unexpected text");
-				};
-				// 1000 is a normal close and 1005 one that sent no code, which is how Incus ends a stream.
-				const onClose = (ws: WebSocket, code: number): void => {
-					if (code === 1000 || code === 1005) streamEnded(ws);
-					else fail(`exec output ended abnormally (close code ${code})`);
-				};
-				stdin.on("open", () => stdin.close());
-				stdout.on("message", (data: Buffer, isBinary: boolean) => {
-					if (!isBinary) return onText(stdout, data);
-					outBytes += data.length;
-					if (outBytes > maxBytes) tooLarge();
-					else chunks.push(Buffer.from(data));
+				for (const ws of sockets) ws.terminate();
+				if (result) resolve(result);
+				else reject(error);
+			};
+			const onAbort = (): void => finish(undefined, signal.reason);
+			if (signal.aborted) onAbort();
+			else signal.addEventListener("abort", onAbort);
+			const tooLarge = (): void => finish({ stdout: Buffer.alloc(0), tooLarge: true });
+			const fail = (message: string): void =>
+				finish(undefined, new IncusError("OPERATION_FAILED", message));
+			for (const ws of sockets) {
+				ws.on("error", (err: Error & { code?: string }) => {
+					if (err.code === "WS_ERR_UNSUPPORTED_MESSAGE_LENGTH") tooLarge();
+					else fail(`exec socket error: ${err.message}`);
 				});
-				stderr.on("message", (data: Buffer, isBinary: boolean) => {
-					if (!isBinary) return onText(stderr, data);
-					errBytes += data.length;
-					if (errBytes > maxBytes) tooLarge();
-				});
-				stdout.on("close", (code: number) => onClose(stdout, code));
-				stderr.on("close", (code: number) => onClose(stderr, code));
-			},
-		);
-		return { done, close };
+			}
+			let streamsOpen = 2;
+			const streamEnded = (ws: WebSocket): void => {
+				ws.removeAllListeners("message");
+				ws.removeAllListeners("close");
+				streamsOpen -= 1;
+				if (streamsOpen === 0)
+					finish({ stdout: Buffer.concat(chunks), tooLarge: false });
+			};
+			const onText = (ws: WebSocket, data: Buffer): void => {
+				if (data.length === 0) streamEnded(ws);
+				else fail("exec output sent unexpected text");
+			};
+			// 1000 is a normal close and 1005 one that sent no code, which is how Incus ends a stream.
+			const onClose = (ws: WebSocket, code: number): void => {
+				if (code === 1000 || code === 1005) streamEnded(ws);
+				else fail(`exec output ended abnormally (close code ${code})`);
+			};
+			stdin.on("open", () => stdin.close());
+			stdout.on("message", (data: Buffer, isBinary: boolean) => {
+				if (!isBinary) return onText(stdout, data);
+				outBytes += data.length;
+				if (outBytes > maxBytes) tooLarge();
+				else chunks.push(Buffer.from(data));
+			});
+			stderr.on("message", (data: Buffer, isBinary: boolean) => {
+				if (!isBinary) return onText(stderr, data);
+				errBytes += data.length;
+				if (errBytes > maxBytes) tooLarge();
+			});
+			stdout.on("close", (code: number) => onClose(stdout, code));
+			stderr.on("close", (code: number) => onClose(stderr, code));
+		});
 	}
 
 	private rawRequest(

@@ -910,8 +910,25 @@ test("the output stream and the operation wait share one deadline", async () => 
 		client.exec("ws-a", ["cat", "x"], { timeoutSeconds: 1, outputMaxBytes: 100 }),
 	).rejects.toMatchObject({ code: "TIMEOUT", message: "exec timed out" });
 	expect(Date.now() - started).toBeLessThan(2_500);
-	// The sockets stay until the operation settles or is given up, then all close.
 	await vi.waitFor(() => expect(seen.closed).toBe(4));
+});
+
+test("every socket closes as soon as both streams have ended, before the operation settles", async () => {
+	const seen = execSeen();
+	handler = execServer(0, "htop\n", seen, "7.7", 1_500);
+	const client = new IncusClient({ socketPath, project: "testproj" });
+	let settled = false;
+	const pending = client
+		.exec("ws-a", ["cat", "x"], OUT)
+		.finally(() => (settled = true));
+	await vi.waitFor(() => expect(seen.closed).toBe(4), { timeout: 1_000 });
+	expect(settled).toBe(false);
+	expect(await pending).toEqual({
+		status: 0,
+		stdout: Buffer.from("htop\n"),
+		tooLarge: false,
+	});
+	expect(seen.control).toEqual([]);
 });
 
 test("a caller's abort cancels the output stream and closes every socket", async () => {
