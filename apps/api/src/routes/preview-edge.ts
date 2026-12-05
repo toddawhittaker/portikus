@@ -593,7 +593,13 @@ export function registerPreviewEdgeRoutes(
 		const port = target.kind === "port" ? target.port : session.port;
 		if (!portAllowed(config, port)) return deny("port_not_allowed");
 
-		if (!workspace.agent_address) {
+		// The address dialled must be the one whose agent reported the
+		// listener, or a stale list could send this preview to another
+		// workspace that now holds the address (SPEC.md 24.7).
+		if (
+			!workspace.agent_address ||
+			registry.address(workspace.id) !== workspace.agent_address
+		) {
 			return { refused: page(reply, 503, inactiveServicePage(port)) };
 		}
 		return {
