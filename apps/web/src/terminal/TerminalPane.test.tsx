@@ -8,10 +8,11 @@ import {
 } from "@portikus/contracts";
 import { ToastProvider } from "@portikus/ui";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { createQueryClient } from "../api/queryClient.js";
 import { editorSettingsKey } from "../editor/settingsQueries.js";
+import { REFUSED_LINK_MESSAGE } from "../links.js";
 import {
 	decodeOsc52,
 	MAX_CLIPBOARD_BYTES,
@@ -1280,4 +1281,23 @@ test("the readText fallback is sanitized too", async () => {
 	stubClipboard({ readText: async () => HOSTILE });
 	rightClick(view);
 	await waitFor(() => expect(inputsSent().join("")).toBe(BRACKETED));
+});
+
+test.each([
+	["a public address opens in a new tab", "https://example.invalid/docs", false],
+	["a private address is refused", "http://192.168.1.5/", true],
+	["another scheme is refused", "ftp://example.invalid/", true],
+])("a link in the terminal: %s", async (_name, url, refused) => {
+	const open = vi.fn();
+	vi.stubGlobal("open", open);
+	renderPane();
+	await waitFor(() => expect(opened.terminals).toHaveLength(1));
+	const handler = opened.terminals[0]?.options.linkHandler;
+	act(() => handler?.activate(new MouseEvent("click"), url, {} as never));
+	expect(open).toHaveBeenCalledTimes(refused ? 0 : 1);
+	expect(screen.queryAllByText(REFUSED_LINK_MESSAGE)).toHaveLength(refused ? 1 : 0);
+	if (refused)
+		expect(
+			screen.getByText(REFUSED_LINK_MESSAGE).closest('[role="status"]'),
+		).not.toBeNull();
 });

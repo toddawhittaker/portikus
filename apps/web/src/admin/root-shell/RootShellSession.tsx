@@ -7,11 +7,11 @@
  * only adopts that element (RootShellLeaf).
  */
 import type { TerminalTheme } from "@portikus/contracts";
-import { Button } from "@portikus/ui";
+import { Button, useToast } from "@portikus/ui";
 import type { Terminal as Xterm } from "@xterm/xterm";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { urlLinkDecision } from "../../links.js";
+import { REFUSED_LINK_MESSAGE, urlLinkDecision } from "../../links.js";
 import {
 	useXterm,
 	type XtermSession,
@@ -47,6 +47,7 @@ function RootShellScreen(props: ScreenProps) {
 	const surface = useRef<HTMLDivElement | null>(null);
 	const leaveHintId = useId();
 	const [connected, setConnected] = useState(false);
+	const toast = useToast();
 
 	// The long-lived attach reads these through a ref, so a new render does
 	// not tear down the terminal and hang up the shell.
@@ -110,6 +111,8 @@ function RootShellScreen(props: ScreenProps) {
 			);
 			if (decision?.kind === "new-tab") {
 				window.open(decision.url, "_blank", "noopener,noreferrer");
+			} else {
+				toast.show({ tone: "neutral", title: REFUSED_LINK_MESSAGE, unrecorded: true });
 			}
 		},
 		attach,
