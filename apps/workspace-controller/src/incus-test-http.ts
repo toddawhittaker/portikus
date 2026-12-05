@@ -49,3 +49,135 @@ export function incusError(
 		error_code: code,
 	});
 }
+
+/** The bridge and MAC of every fake production-profile workspace. */
+const TEST_BRIDGE = "portikusbr0";
+export const TEST_MAC = "00:16:3e:aa:bb:cc";
+
+/** An isolated ID map at `base`, as Incus stores it. */
+export function idmapAt(base: number): string {
+	return JSON.stringify([
+		{ Isuid: true, Isgid: false, Hostid: base, Nsid: 0, Maprange: 65536 },
+		{ Isuid: false, Isgid: true, Hostid: base, Nsid: 0, Maprange: 65536 },
+	]);
+}
+
+/** The profile's devices and settings, as they appear expanded into each workspace. */
+export const PROFILE_DEVICES: Record<string, Record<string, string>> = {
+	eth0: {
+		type: "nic",
+		nictype: "bridged",
+		parent: TEST_BRIDGE,
+		"security.mac_filtering": "true",
+		"security.ipv4_filtering": "true",
+		"limits.ingress": "100Mbit",
+		"limits.egress": "100Mbit",
+	},
+	root: { type: "disk", path: "/", pool: "mypool", size: "10GiB" },
+	agent: {
+		type: "disk",
+		source: "/usr/lib/portikus/workspace-agent",
+		path: "/opt/portikus/workspace-agent",
+		readonly: "true",
+	},
+	"coding-agents": {
+		type: "disk",
+		source: "/var/lib/portikus/coding-agents",
+		path: "/opt/portikus/coding-agents",
+		readonly: "true",
+	},
+};
+
+const PROFILE_CONFIG: Record<string, string> = {
+	"security.nesting": "true",
+	"security.privileged": "false",
+	"security.idmap.isolated": "true",
+	"security.syscalls.intercept.mknod": "true",
+	"security.syscalls.intercept.setxattr": "true",
+	"security.guestapi": "false",
+	"limits.cpu": "4",
+};
+
+/** A production-profile instance read, with the instance's own devices and config on top. */
+export function isolatedInstance(
+	devices: Record<string, Record<string, string>> = {},
+	config: Record<string, string> = {},
+): {
+	config: Record<string, string>;
+	devices: Record<string, Record<string, string>>;
+	expanded_config: Record<string, string>;
+	expanded_devices: Record<string, Record<string, string>>;
+} {
+	const own: Record<string, string> = {
+		"volatile.eth0.hwaddr": TEST_MAC,
+		"volatile.idmap.next": idmapAt(1_000_000),
+		...config,
+	};
+	return {
+		config: own,
+		devices,
+		expanded_config: { ...PROFILE_CONFIG, ...own },
+		expanded_devices: { ...PROFILE_DEVICES, ...devices },
+	};
+}
+
+/** The host's side of a fake workspace network: the bridge, its leases and the other instances. */
+export interface FakeHostNetwork {
+	bridge: { type: string; managed: boolean; config: Record<string, string> };
+	leases: Array<{ hwaddr: string; address: string; type?: string }>;
+	/** Null leaves the instance list to the test's own handler. */
+	others: Array<{
+		name: string;
+		status: string;
+		config: Record<string, string>;
+	}> | null;
+}
+
+export function fakeHostNetwork(address = "127.0.0.1"): FakeHostNetwork {
+	return {
+		bridge: {
+			type: "bridge",
+			managed: true,
+			config: {
+				"ipv4.address": "10.200.0.1/24",
+				"ipv6.address": "none",
+				"security.acls": `${TEST_BRIDGE}-acl`,
+			},
+		},
+		leases: [{ hwaddr: TEST_MAC, address, type: "dynamic" }],
+		others: [
+			{
+				name: "ws-other",
+				status: "Running",
+				config: { "volatile.idmap.current": idmapAt(1_065_536) },
+			},
+		],
+	};
+}
+
+/**
+ * Answer the host-side reads a start makes: the bridge, its leases and the
+ * instance list for the ID map check. False when the request is not one.
+ */
+export function serveHostNetwork(
+	net: FakeHostNetwork,
+	req: http.IncomingMessage,
+	res: http.ServerResponse,
+): boolean {
+	if (req.method !== "GET") return false;
+	const url = new URL(req.url ?? "/", "http://incus");
+	if (url.pathname === `/1.0/networks/${TEST_BRIDGE}`) {
+		respond(res, 200, sync(net.bridge));
+	} else if (url.pathname === `/1.0/networks/${TEST_BRIDGE}/leases`) {
+		respond(res, 200, sync(net.leases));
+	} else if (
+		net.others !== null &&
+		url.pathname === "/1.0/instances" &&
+		url.searchParams.get("recursion") === "1"
+	) {
+		respond(res, 200, sync(net.others));
+	} else {
+		return false;
+	}
+	return true;
+}

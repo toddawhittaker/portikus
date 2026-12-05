@@ -280,9 +280,11 @@ export function registerPreviewRoutes(
 		};
 		const address = workspace.agent_address;
 		const service = registry.service(params.data.id, port);
+		// Only the address whose agent reported the listener is probed (SPEC.md 24.7).
 		if (
 			workspace.state !== "running" ||
 			!address ||
+			registry.address(params.data.id) !== address ||
 			!service ||
 			(service.previewReachability !== "reachable" &&
 				service.previewReachability !== "forwarded")
