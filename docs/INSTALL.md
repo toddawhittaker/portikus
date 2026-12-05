@@ -103,6 +103,14 @@ documentation rather than a test. A server with no public address, reached
 through a Cloudflare Tunnel, uses proxied records instead: see "Behind a
 Cloudflare Tunnel" below.
 
+Previews have two fixed limits. A request a browser sends to a student's
+application can carry at most 100 MB; a larger upload gets a 413 answer. An
+application that sends no response headers within 2 minutes gets a 504
+answer. A stream that has already started, such as live reload or
+server-sent events, is not cut. Both are Caddy defaults
+(`caddy_preview_max_body` and `caddy_preview_response_header_timeout`), not
+setup questions (docs/SPEC.md section 24.7).
+
 Check the first record from your own computer before going on:
 
 ```
@@ -923,10 +931,14 @@ and 16.2).
 
 An internet-facing install should keep previews on a registrable domain
 separate from the web address, used for nothing else, as in this example.
-The Public Suffix List is not available for preview domains. Planned (#2466):
-setup will warn when the preview domain is not separate, and Portikus will
-clear the preview domain's cookies in a helper's browser before an instructor
-opens a different student's preview (docs/SPEC.md section 24.3).
+The Public Suffix List is not available for preview domains. `sudo portikus
+setup` prints a warning, and carries on, when the preview domain is the web
+address, sits below it, or shares its last two labels with it. When the
+preview domain is separate, Portikus clears the preview domain's cookies in a
+helper's browser before an instructor opens a different student's preview, so
+a helper switching students loses the previous student's preview session,
+including any sign-in inside that student's app, and two students' previews
+cannot stay open side by side in one browser (docs/SPEC.md section 24.3).
 
 ### What to set up at Cloudflare
 
@@ -940,9 +952,10 @@ opens a different student's preview (docs/SPEC.md section 24.3).
   Cloudflare caches `.js`, `.css` and images by default. Portikus marks
   its authenticated answers and previews as private as a second guard
   (see the reply for what each response sends), but do not rely on it alone.
-  Planned (#2416): a Caddy test will pin that rule, and the smoke test will
-  check through the real edge that a private response is not served from
-  Cloudflare's cache (docs/SPEC.md section 24.10).
+  A Caddy test pins that rule, and the smoke test requests a signed-in page
+  (`/auth/me`) and a preview `.js` file twice each through the public address
+  and fails if Cloudflare answers either from its cache
+  (`cf-cache-status: HIT`) (docs/SPEC.md section 24.10).
 - **Keep query strings out of logs.** A preview ticket travels in the address of
   the first request, so it must not reach any log. Do not turn on request
   logging at the tunnel or at Cloudflare (for example Logpush or
