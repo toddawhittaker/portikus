@@ -82,6 +82,10 @@ if [ -n "$RESTORED_SET" ] && ! on_rehearsal_vm; then
   exit 2
 fi
 
+# Before anything else: an unpinned server is refused with the command that
+# pins it (SPEC.md section 24.10).
+require_pinned_host_key "${SSH_USER}@${VM}" || exit 2
+
 # One trap for the whole run: the control plane checks' cleanup when they
 # ran, the smoke-ws workspace when it was made, and the copied Incus script.
 # An instance or volume left behind fails the run, even one that passed.

@@ -11,6 +11,9 @@
   register: incus_network_net_check
   changed_when: false
   failed_when: false
+  # Read-only, so a --check run can still tell a missing network from one
+  # that exists.
+  check_mode: false
 
 - name: Create Incus managed network
   ansible.builtin.command:
@@ -19,6 +22,7 @@
       ipv4.address={{ incus_network_cidr }}
       ipv4.nat=true
       ipv6.address=none
+  register: incus_network_created
   when: incus_network_net_check.rc != 0
   changed_when: true
 
@@ -30,12 +34,22 @@
     cmd: incus network get {{ incus_network_name }} ipv6.address
   register: incus_network_current_ipv6
   changed_when: false
+  # A --check run on a fresh host has not created the bridge (the task above
+  # was skipped), so the read finds nothing and that is not a failure. A real
+  # run has created it, so a failed read there stops the run rather than
+  # leave IPv6 unchecked.
+  failed_when: >-
+    incus_network_current_ipv6.rc != 0
+    and not (incus_network_created is skipped and incus_network_net_check.rc != 0)
+  # Read-only, so a --check run can still show whether IPv6 would change.
   check_mode: false
 
 - name: Turn IPv6 off on the bridge
   ansible.builtin.command:
     cmd: incus network set {{ incus_network_name }} ipv6.address=none
-  when: incus_network_current_ipv6.stdout | trim != 'none'
+  when:
+    - incus_network_current_ipv6.rc == 0
+    - incus_network_current_ipv6.stdout | trim != 'none'
   changed_when: true
 
 # --- Peer-workspace isolation via Incus network ACL (section 29) ---

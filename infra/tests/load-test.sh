@@ -98,6 +98,7 @@ pool_used_gib() {
 check_target() {
   local once="${PORTIKUS_LOAD_PRODUCTION_ONCE:-}" used others
   if [ -n "${PORTIKUS_REHEARSAL_VM_IP:-}" ] && [ "$VM" = "$PORTIKUS_REHEARSAL_VM_IP" ]; then
+    require_pinned_host_key "${SSH_USER}@${VM}" || return 1
     TARGET_KIND=rehearsal
     return 0
   fi
@@ -109,6 +110,7 @@ check_target() {
     echo "preflight: PORTIKUS_LOAD_PRODUCTION_ONCE names ${once}, not ${VM}; nothing was created." >&2
     return 1
   fi
+  require_pinned_host_key "${SSH_USER}@${VM}" || return 1
   used=$(ssh_vm "sudo cat ${PRODUCTION_RECORD} 2>/dev/null; true") || { echo "preflight: ${VM} does not answer SSH." >&2; return 1; }
   if [ -n "$used" ]; then
     echo "preflight: the one production load run on ${VM} was already used (${PRODUCTION_RECORD}: ${used%%$'\n'*}); nothing was created." >&2

@@ -245,6 +245,7 @@
         group: portikus-dex
         mode: "0640"
       no_log: true
+      diff: false
       notify: Restart portikus-dex
 
     - name: Deploy the Dex unit

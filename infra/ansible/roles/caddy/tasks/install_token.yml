@@ -37,3 +37,4 @@
     - caddy_install_secrets_file.stat.exists
     - caddy_install_secrets_map.keys() | intersect(caddy_install_token_keys) | length > 0
   no_log: true
+  diff: false
