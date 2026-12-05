@@ -9,6 +9,7 @@ import {
 	DockerSettingsRequest,
 	type DockerUsageResponse,
 	digestImageName,
+	HubCredentialRequest,
 	OTHER_IMAGES_LABEL,
 	overSeedCap,
 	type RegistryJobRequest,
@@ -121,14 +122,9 @@ function jobView(row: JobRow): SeedJob {
 }
 
 /**
- * Why every Docker Hub credential is refused: the shared cache serves public
- * images only (SPEC.md section 16.6), and Docker Hub offers no check that
- * shows a token cannot read a private repository.
+ * Write one request for the root cache helper. Mode 0600 because a
+ * credential request carries the token.
  */
-export const HUB_CREDENTIAL_REFUSED =
-	"The Docker cache pulls from Docker Hub anonymously and takes no account. Docker Hub cannot show that a token reads only public repositories, and every student can pull what the cache can.";
-
-/** Write one request for the root cache helper, mode 0600: only the API and root read it. */
 async function writeRegistryRequest(
 	dir: string,
 	requestedBy: string,
@@ -251,10 +247,26 @@ export function registerAdminDockerRoutes(
 		return reply.status(204).send();
 	});
 
-	// Refused before the body is read, which is never echoed: it may hold a token.
-	app.put("/admin/docker/hub-credential", adminOnly, async (_request, reply) => {
-		if (off(reply)) return;
-		return sendError(reply, 400, "VALIDATION_FAILED", HUB_CREDENTIAL_REFUSED);
+	app.put("/admin/docker/hub-credential", adminOnly, async (request, reply) => {
+		if (off(reply) || !jobsDir) return;
+		const admin = requireUser(request);
+		const body = HubCredentialRequest.safeParse(request.body);
+		if (!body.success) {
+			// Never echo the body: it may hold the token.
+			return sendError(
+				reply,
+				400,
+				"VALIDATION_FAILED",
+				"Enter a Docker Hub username and access token.",
+			);
+		}
+		await writeRegistryRequest(jobsDir, admin.id, {
+			kind: "set-hub-credential",
+			username: body.data.username,
+			token: body.data.token,
+		});
+		await audit(admin.id, "docker.hub_credential", { change: "set" });
+		return reply.status(204).send();
 	});
 
 	app.delete("/admin/docker/hub-credential", adminOnly, async (request, reply) => {

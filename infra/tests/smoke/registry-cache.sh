@@ -123,23 +123,30 @@ sys.exit(0 if s[\"sizeBytes\"] > 0 and s[\"hubUp\"] and age.total_seconds() < 18
     check_output "the ghcr.io cache is off again" "off inactive" reg_ghcr_state
   fi
 
-  # The cache serves public images only, so it pulls anonymously and the
-  # helper refuses any Hub credential without storing it or clearing the
-  # cache: a marker root leaves on the cache's filesystem stays.
-  check "no Hub credential is stored" \
-    ssh_cmd "sudo test ! -e /etc/portikus/registry/hub-credential.json"
-  ssh_cmd "sudo touch /var/lib/portikus-registry/.smoke-marker" >/dev/null 2>&1
-  check "the helper takes a set-hub-credential request" \
-    reg_request '{"kind":"set-hub-credential","username":"portikussmoke","token":"smoke-not-a-real-token"}'
-  check "the credential was refused: nothing stored, the config unchanged, the cache kept" \
-    ssh_cmd "sudo test ! -e /etc/portikus/registry/hub-credential.json && ! sudo grep -q portikussmoke /etc/portikus/registry/hub.yml && sudo test -e /var/lib/portikus-registry/.smoke-marker"
-  check "the request file is gone and no request file names the token" \
-    ssh_cmd "! sudo grep -rqs smoke-not-a-real-token ${REG_JOBS}"
-  check_output "the status says no credential is set" "False" \
-    ssh_cmd "sudo python3 -c 'import json; s=json.load(open(\"${REG_JOBS}/status.json\")); print(s[\"hubCredentialSet\"])'"
-  check_output "the Hub cache is still running" "active" \
-    ssh_cmd "systemctl is-active portikus-registry-hub.service"
-  ssh_cmd "sudo rm -f /var/lib/portikus-registry/.smoke-marker" >/dev/null 2>&1
+  # The cache serves public images only: the helper checks a Hub credential
+  # against Docker Hub and refuses one it cannot show reads no private
+  # repository, without storing it or clearing the cache, so a marker root
+  # leaves on the cache's filesystem stays.  Sign-in fails for this fake one.
+  if ssh_cmd "sudo test -e /etc/portikus/registry/hub-credential.json"; then
+    skip "credential refusal (a real Hub credential is set)"
+  else
+    ssh_cmd "sudo touch /var/lib/portikus-registry/.smoke-marker" >/dev/null 2>&1
+    check "the helper takes a set-hub-credential request" \
+      reg_request '{"kind":"set-hub-credential","username":"portikussmoke","token":"smoke-not-a-real-token"}'
+    check "the credential was refused: nothing stored, the config unchanged, the cache kept" \
+      ssh_cmd "sudo test ! -e /etc/portikus/registry/hub-credential.json && ! sudo grep -q portikussmoke /etc/portikus/registry/hub.yml && sudo test -e /var/lib/portikus-registry/.smoke-marker"
+    check "the request file is gone and nothing the helper wrote names the token" \
+      ssh_cmd "! sudo grep -rqs smoke-not-a-real-token ${REG_JOBS} /etc/portikus/registry"
+    check_output "the status says why it was refused and that none is set" "True False" \
+      ssh_cmd "sudo python3 -c 'import json; s=json.load(open(\"${REG_JOBS}/status.json\")); print(bool((s.get(\"hubCredentialRefusal\") or {}).get(\"reason\")), s[\"hubCredentialSet\"])'"
+    check_output "the Hub cache is still running" "active" \
+      ssh_cmd "systemctl is-active portikus-registry-hub.service"
+    ssh_cmd "sudo rm -f /var/lib/portikus-registry/.smoke-marker" >/dev/null 2>&1
+    # Removing nothing clears the note and leaves the cache as it was.
+    check "the helper takes a remove-hub-credential request" reg_request '{"kind":"remove-hub-credential"}'
+    check_output "removing drops the refusal note" "None" \
+      ssh_cmd "sudo python3 -c 'import json; s=json.load(open(\"${REG_JOBS}/status.json\")); print(s.get(\"hubCredentialRefusal\"))'"
+  fi
   check "a refused request is deleted and changes nothing" \
     reg_request '{"kind":"rm","path":"/"}'
   echo ""

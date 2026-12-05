@@ -294,6 +294,19 @@ contents:
       owner: root
       group: root
       mode: 0755
+  # The cache helper's Docker Hub credential check and image-size scan, imported from beside it.
+  - src: ./packaging/registry/portikus_hubcheck.py
+    dst: /usr/lib/portikus/portikus_hubcheck.py
+    file_info:
+      owner: root
+      group: root
+      mode: 0644
+  - src: ./packaging/registry/portikus_imagesizes.py
+    dst: /usr/lib/portikus/portikus_imagesizes.py
+    file_info:
+      owner: root
+      group: root
+      mode: 0644
   # Backups on the server itself (ADR 0044): the same scripts a separate
   # backup host runs, in local mode, and the root key helper.  Enabled by
   # setup's backup role only on a local install.

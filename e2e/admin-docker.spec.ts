@@ -69,15 +69,20 @@ test("before the helper first reports, the page says so", async ({ page }) => {
 	await expect(page.getByTestId("docker-hub-state")).toContainText("No account is set");
 });
 
-test("every Docker Hub account is refused: the cache stays anonymous and nothing is sent", async ({
+test("the Docker Hub account is write-only: refusals, set, never shown, removed", async ({
 	page,
 }) => {
 	await writeRegistryStatus();
 	await open(page);
 	const card = page.getByTestId("docker-hub");
-	await expect(page.getByTestId("docker-hub-state")).toContainText("No account is set");
+	await expect(card).toContainText('"Public Repo Read-only" scope');
+	await expect(page.getByTestId("docker-hub-warning")).toContainText(
+		"use an account with no private repositories",
+	);
+	await expect(page.getByTestId("docker-hub-warning")).toContainText(
+		"empties the cache",
+	);
 
-	// The page's own field checks come first.
 	await card.getByLabel("Docker Hub username").fill("No Such User");
 	await card.getByLabel("Access token").fill("short");
 	await card.getByRole("button", { name: "Save account" }).click();
@@ -85,36 +90,25 @@ test("every Docker Hub account is refused: the cache stays anonymous and nothing
 	await expect(card.getByText(/8 to 200 characters/)).toBeVisible();
 	expect(await registryRequests()).toEqual([]);
 
-	// A well-formed account is refused by the server, which says why.
 	const token = `fake-token-${randomUUID()}`;
 	await card.getByLabel("Docker Hub username").fill("teacher01");
 	await card.getByLabel("Access token").fill(token);
 	await card.getByRole("button", { name: "Save account" }).click();
-	const alert = card.getByRole("alert");
-	await expect(alert).toContainText(
-		"The Docker cache pulls from Docker Hub anonymously and takes no account.",
-	);
-	await expect(alert).toContainText(
-		"Docker Hub cannot show that a token reads only public repositories",
-	);
-	await expect(alert).not.toContainText(token);
-	await expect(page.getByTestId("docker-hub-waiting")).toHaveCount(0);
-	await expect(page.getByTestId("docker-hub-state")).toContainText("No account is set");
-	expect(await registryRequests()).toEqual([]);
-	await expectNoViolations(page);
+	expect(await takeRegistryRequest()).toEqual({
+		kind: "set-hub-credential",
+		username: "teacher01",
+		token,
+	});
+	await expect(card.getByLabel("Access token")).toHaveValue("");
+	await expect(page.getByTestId("docker-hub-waiting")).toBeVisible();
 
-	// Nothing was stored, so a reload still says the cache is anonymous.
+	// The helper applies it; the page learns only that one is set.
+	await writeRegistryStatus({ hubCredentialSet: true, lastClearReason: "credential" });
 	await page.reload();
-	await expect(page.getByTestId("docker-hub-state")).toContainText("No account is set");
-	await expect(card.getByRole("button", { name: "Remove account…" })).toHaveCount(0);
-	expect(await page.content()).not.toContain(token);
-});
-
-test("an account an earlier release stored can still be removed", async ({ page }) => {
-	await writeRegistryStatus({ hubCredentialSet: true });
-	await open(page);
-	const card = page.getByTestId("docker-hub");
 	await expect(page.getByTestId("docker-hub-state")).toContainText("An account is set");
+	expect(await page.content()).not.toContain(token);
+	expect(await page.content()).not.toContain("teacher01");
+
 	await card.getByRole("button", { name: "Remove account…" }).click();
 	const dialog = page.getByTestId("docker-hub-remove-dialog");
 	await dialog.getByRole("button", { name: "Remove account" }).click();
@@ -123,6 +117,57 @@ test("an account an earlier release stored can still be removed", async ({ page 
 	await expect(
 		page.getByRole("heading", { name: "Docker Hub account", exact: true }),
 	).toBeFocused();
+});
+
+test("an account the cache refuses shows why, stops the wait, and stores nothing", async ({
+	page,
+}) => {
+	await writeRegistryStatus();
+	// The page rereads the status on a timer; the test moves the clock instead of waiting.
+	await page.clock.install();
+	await open(page);
+	const card = page.getByTestId("docker-hub");
+	await expect(page.getByTestId("docker-hub-warning")).toContainText(
+		"The cache refuses an account that can read a private repository, or one it cannot check.",
+	);
+	await expect(page.getByTestId("docker-hub-refused")).toHaveCount(0);
+
+	const token = `fake-token-${randomUUID()}`;
+	await card.getByLabel("Docker Hub username").fill("teacher01");
+	await card.getByLabel("Access token").fill(token);
+	await card.getByRole("button", { name: "Save account" }).click();
+	expect(await takeRegistryRequest()).toEqual({
+		kind: "set-hub-credential",
+		username: "teacher01",
+		token,
+	});
+	await expect(page.getByTestId("docker-hub-waiting")).toBeVisible();
+
+	// The helper's check finds a private repository through an organization.
+	const reason =
+		"The account can read a private repository in school. Use an account that can read no private repositories.";
+	await writeRegistryStatus({
+		hubCredentialRefusal: { reason, at: new Date().toISOString() },
+	});
+	await page.clock.fastForward(16_000);
+	const refused = page.getByTestId("docker-hub-refused");
+	await expect(refused).toContainText(
+		"The cache refused the Docker Hub account and keeps pulling anonymously.",
+	);
+	await expect(refused).toContainText(reason);
+	await expect(page.getByTestId("docker-hub-waiting")).toHaveCount(0);
+	await expect(page.getByTestId("docker-hub-state")).toContainText("No account is set");
+	await expect(card.getByRole("button", { name: "Remove account…" })).toHaveCount(0);
+	expect(await page.content()).not.toContain(token);
+	await expectNoViolations(page);
+
+	// A reload still shows the refusal, until an account is accepted or removed.
+	await page.reload();
+	await expect(page.getByTestId("docker-hub-refused")).toContainText(reason);
+	await writeRegistryStatus({ hubCredentialSet: true, lastClearReason: "credential" });
+	await page.reload();
+	await expect(page.getByTestId("docker-hub-state")).toContainText("An account is set");
+	await expect(page.getByTestId("docker-hub-refused")).toHaveCount(0);
 });
 
 test("the ghcr.io switch is on by default, says what breaks, and round-trips", async ({

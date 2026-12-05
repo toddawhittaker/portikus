@@ -3,7 +3,15 @@
  * audited without the token, helper requests written atomically with mode
  * 0600, and a usage report that carries counts only.
  */
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+	mkdir,
+	mkdtemp,
+	readdir,
+	readFile,
+	rm,
+	stat,
+	writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -30,11 +38,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { applyDefaultSeed } from "../docker/default-seed.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
-import {
-	HUB_CREDENTIAL_REFUSED,
-	usageReport,
-	usageWindowStart,
-} from "./admin-docker.js";
+import { usageReport, usageWindowStart } from "./admin-docker.js";
 
 const TOKEN = "dckr_pat_SECRET-token-123";
 
@@ -427,31 +431,38 @@ dbDescribe("PUT /admin/docker/settings", () => {
 });
 
 dbDescribe("the Hub credential (ruling S5)", () => {
-	// The cache serves public images only (SPEC.md section 16.6), and Docker Hub
-	// cannot show that a token reads public repositories only.
-	test("PUT refuses every credential: no request file, no audit, nothing echoed", async () => {
+	test("PUT writes a 0600 request file atomically, audits only 'set', answers 204", async () => {
 		const res = await send(carol, "PUT", "/admin/docker/hub-credential", {
 			username: "portikuslab",
 			token: TOKEN,
 		});
-		expect(res.statusCode).toBe(400);
-		expect(res.json()).toMatchObject({
-			code: "VALIDATION_FAILED",
-			message: HUB_CREDENTIAL_REFUSED,
+		expect(res.statusCode).toBe(204);
+		expect(res.body).toBe("");
+		const names = await readdir(jobsDir);
+		// No temporary file is left behind.
+		expect(names.filter((n) => n.startsWith("."))).toEqual([]);
+		const [name] = names;
+		expect(name).toMatch(/^request-[0-9a-f-]{36}\.json$/);
+		expect((await stat(join(jobsDir, name ?? ""))).mode & 0o777).toBe(0o600);
+		const [file] = await requests();
+		expect(file?.request).toEqual({
+			kind: "set-hub-credential",
+			username: "portikuslab",
+			token: TOKEN,
 		});
-		expect(res.body).not.toContain(TOKEN);
-		expect(res.body).not.toContain("portikuslab");
-		expect(await readdir(jobsDir)).toEqual([]);
-		expect(await dockerAudits()).toEqual([]);
+		const audits = await dockerAudits();
+		expect(audits).toHaveLength(1);
+		expect(audits[0]?.metadata).toEqual({ change: "set" });
+		expect(JSON.stringify(audits)).not.toContain(TOKEN);
+		expect(JSON.stringify(audits)).not.toContain("portikuslab");
 	});
 
-	test("a malformed credential is refused the same way, without echoing it", async () => {
+	test("a malformed credential is refused without echoing it", async () => {
 		const res = await send(carol, "PUT", "/admin/docker/hub-credential", {
 			username: "Bad User",
 			token: `${TOKEN} with space`,
 		});
 		expect(res.statusCode).toBe(400);
-		expect(res.json().message).toBe(HUB_CREDENTIAL_REFUSED);
 		expect(res.body).not.toContain(TOKEN);
 		expect(await requests()).toEqual([]);
 		expect(await dockerAudits()).toEqual([]);
@@ -466,6 +477,35 @@ dbDescribe("the Hub credential (ruling S5)", () => {
 		expect(res.body).not.toContain(TOKEN);
 		expect(res.body).not.toContain("portikuslab");
 		expect(res.json().hubCredential).toEqual({ isSet: false });
+	});
+
+	test("the helper's refusal reaches the page with its reason; a malformed one hides the status", async () => {
+		const refusal = {
+			reason:
+				"The account can read a private repository in school. Use an account that can read no private repositories.",
+			at: "2026-12-05T10:00:00.000Z",
+		};
+		await writeFile(
+			join(jobsDir, "status.json"),
+			JSON.stringify(
+				status({ hubCredentialSet: false, hubCredentialRefusal: refusal }),
+			),
+		);
+		const body = DockerAdminResponse.parse(
+			(await send(carol, "GET", "/admin/docker")).json(),
+		);
+		expect(body.cache?.hubCredentialRefusal).toEqual(refusal);
+		expect(body.hubCredential).toEqual({ isSet: false });
+
+		await writeFile(
+			join(jobsDir, "status.json"),
+			JSON.stringify(
+				status({ hubCredentialRefusal: { ...refusal, token: TOKEN } as never }),
+			),
+		);
+		const res = await send(carol, "GET", "/admin/docker");
+		expect(res.json().cache).toBeNull();
+		expect(res.body).not.toContain(TOKEN);
 	});
 
 	test("DELETE writes remove-hub-credential and audits 'cleared'", async () => {
