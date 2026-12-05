@@ -43,6 +43,42 @@ export function useLiveListening(ref: LiveRef, enabled: boolean) {
 	});
 }
 
+/** Where this browser remembers whose workspace it last opened a live-help preview of. */
+export const LAST_HELPED_KEY = "portikus.liveHelp.lastPreviewWorkspace";
+
+/**
+ * The workspace a preview origin belongs to: its first label is
+ * `<workspace label>-<port>` (BROWSER-HANDLING.md §8), so every port of one
+ * workspace gives the same answer.
+ */
+function workspaceOf(previewOrigin: string): string {
+	const first = new URL(previewOrigin).hostname.split(".")[0] ?? "";
+	return first.replace(/-[0-9]+$/, "");
+}
+
+/**
+ * The address the helper's tab opens. Previews under one domain are one site
+ * to the browser, so before a different student's preview, or when this
+ * browser cannot say whose it opened last, the tab first stops at the
+ * destination host's clear-cookies page, which clears what the last student's
+ * application planted and then continues to the bootstrap (SPEC.md §24.3,
+ * BROWSER-HANDLING.md §7.4). A student's own previews never come here.
+ */
+function helperPreviewUrl(grant: PreviewGrantResponse): string {
+	const workspace = workspaceOf(grant.previewOrigin);
+	let last: string | null = null;
+	try {
+		last = localStorage.getItem(LAST_HELPED_KEY);
+		localStorage.setItem(LAST_HELPED_KEY, workspace);
+	} catch {
+		// A blocked store remembers nothing, so every open is a switch.
+	}
+	if (last === workspace) return grant.bootstrapUrl;
+	const url = new URL(grant.bootstrapUrl);
+	url.pathname = "/__portikus/clear-cookies";
+	return url.href;
+}
+
 /**
  * Open one port's preview in a new tab. The blank tab is opened inside the
  * click, because a browser blocks a window opened after an await, and its
@@ -58,8 +94,9 @@ export async function openLivePreview(ref: LiveRef, port: number): Promise<boole
 		const grant = checkedGrant(
 			await sendJson(PreviewGrantResponse, `${liveBase(ref)}/preview-grants`, body),
 		);
-		if (opened) opened.location.replace(grant.bootstrapUrl);
-		else window.open(grant.bootstrapUrl, "_blank", "noopener,noreferrer");
+		const target = helperPreviewUrl(grant);
+		if (opened) opened.location.replace(target);
+		else window.open(target, "_blank", "noopener,noreferrer");
 		return true;
 	} catch {
 		opened?.close();

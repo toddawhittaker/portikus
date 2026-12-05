@@ -127,3 +127,34 @@ export function parsePreviewHost(
 
 	return { label, port };
 }
+
+/** The last two dot-separated labels of a name, or all of it when it has fewer. */
+function lastTwoLabels(name: string): string {
+	return name.split(".").slice(-2).join(".");
+}
+
+/** Whether a host is an IP address, which a browser treats as a site of its own. */
+function isIpAddress(host: string): boolean {
+	return host.includes(":") || /^[0-9.]+$/.test(host);
+}
+
+/**
+ * Whether browsers keep the preview hosts on a different site from the
+ * Portikus host, so clearing every cookie of the preview domain cannot sign
+ * anyone out of Portikus (SPEC.md §24.3, BROWSER-HANDLING.md §7.4). They are
+ * one site when the names are equal, the suffix sits under the host, or the
+ * two share their last two labels; an IP address is its own site. Two labels
+ * err toward "one site" for suffixes such as ac.uk, which only means no
+ * clearing. `portikus setup` warns by the same rule.
+ */
+export function previewSiteIsSeparate(
+	publicHost: string,
+	previewSuffix: string,
+): boolean {
+	const host = publicHost.toLowerCase();
+	const suffix = previewSuffix.toLowerCase();
+	if (host === suffix) return false;
+	if (isIpAddress(host) || isIpAddress(suffix)) return true;
+	if (lastTwoLabels(host) === lastTwoLabels(suffix)) return false;
+	return !suffix.endsWith(`.${host}`);
+}

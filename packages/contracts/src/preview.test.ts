@@ -4,6 +4,7 @@ import {
 	PreviewPresentation,
 	parsePreviewHost,
 	previewHost,
+	previewSiteIsSeparate,
 } from "./preview.js";
 
 const SUFFIX = "preview.portikus.school.edu";
@@ -132,5 +133,45 @@ describe("preview contracts", () => {
 				PreviewGrantRequest.safeParse({ port, presentation: "embedded" }).success,
 			).toBe(false);
 		}
+	});
+});
+
+describe("previewSiteIsSeparate", () => {
+	test("a separate registrable domain is a separate site", () => {
+		expect(
+			previewSiteIsSeparate("portikus.kitestringlabs.org", "kitestringlabs.dev"),
+		).toBe(true);
+		expect(
+			previewSiteIsSeparate("portikus.school.edu", "previews.school-preview.net"),
+		).toBe(true);
+	});
+
+	test("an IP address is a site of its own", () => {
+		expect(previewSiteIsSeparate("127.0.0.1", "preview.localhost")).toBe(true);
+		expect(previewSiteIsSeparate("2001:db8::1", "preview.example.edu")).toBe(true);
+	});
+
+	test("the same name, a suffix below the host, or the same last two labels are one site", () => {
+		expect(previewSiteIsSeparate("portikus.example.edu", "portikus.example.edu")).toBe(
+			false,
+		);
+		expect(
+			previewSiteIsSeparate("portikus.example.edu", "preview.portikus.example.edu"),
+		).toBe(false);
+		expect(previewSiteIsSeparate("portikus.example.edu", "previews.example.edu")).toBe(
+			false,
+		);
+		expect(previewSiteIsSeparate("localhost", "preview.localhost")).toBe(false);
+		expect(previewSiteIsSeparate("Portikus.Example.EDU", "previews.example.edu")).toBe(
+			false,
+		);
+	});
+
+	test("two labels err toward one site, never toward clearing a shared domain", () => {
+		// Under ac.uk these are two sites to a browser; the rule says one, so
+		// the helper's cookies are left alone rather than cleared.
+		expect(previewSiteIsSeparate("portikus.uni.ac.uk", "previews.other.ac.uk")).toBe(
+			false,
+		);
 	});
 });
