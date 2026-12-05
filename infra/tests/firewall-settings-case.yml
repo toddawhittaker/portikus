@@ -1,0 +1,25 @@
+---
+# One case of firewall-render-test.yml: the firewall role's settings.yml
+# with the case's tunnel answer and connector list, accepted or refused.
+- name: Try {{ firewall_settings_case.name }}
+  block:
+    - name: Run the firewall settings checks for {{ firewall_settings_case.name }}
+      ansible.builtin.include_tasks: ../ansible/roles/firewall/tasks/settings.yml
+      vars:
+        portikus_tunnel: "{{ firewall_settings_case.tunnel }}"
+        portikus_trusted_proxies: "{{ firewall_settings_case.proxies }}"
+
+    - name: Note that it was accepted, for {{ firewall_settings_case.name }}
+      ansible.builtin.set_fact:
+        firewall_settings_accepted: true
+  rescue:
+    - name: Note that it was refused, for {{ firewall_settings_case.name }}
+      ansible.builtin.set_fact:
+        firewall_settings_accepted: false
+
+- name: Require the expected answer for {{ firewall_settings_case.name }}
+  ansible.builtin.assert:
+    that:
+      - firewall_settings_accepted == firewall_settings_case.accept
+    fail_msg: "{{ firewall_settings_case.name }} was {{ 'accepted' if firewall_settings_accepted else 'refused' }}."
+    success_msg: "{{ firewall_settings_case.name }}: {{ 'accepted' if firewall_settings_accepted else 'refused' }}, as expected."

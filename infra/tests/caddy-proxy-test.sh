@@ -52,7 +52,7 @@ EOF
 # The role's own defaults, as an install gets them.
 role_default() { sed -n "s/^$1: *//p" "${REPO_ROOT}/infra/ansible/roles/caddy/defaults/main.yml"; }
 
-# render DEST PUBLIC_PORT API_PORT TRUSTED_JSON
+# render DEST PUBLIC_PORT API_PORT TRUSTED_JSON [TUNNEL]
 render() {
   ansible localhost -c local -m ansible.builtin.template \
     -a "src=${TEMPLATE} dest=${1} mode=0644" \
@@ -66,7 +66,7 @@ render() {
     -e "caddy_preview_response_header_timeout=$(role_default caddy_preview_response_header_timeout)" \
     -e "caddy_certificate_dir=${work}/certificate" \
     -e "caddy_challenge_port=8796" \
-    -e "{\"portikus_trusted_proxies\": ${4}}" >"${work}/render.log" 2>&1 || {
+    -e "{\"portikus_trusted_proxies\": ${4}, \"portikus_tunnel\": ${5:-false}}" >"${work}/render.log" 2>&1 || {
     echo "error: rendering ${TEMPLATE} failed" >&2
     cat "${work}/render.log" >&2
     exit 1
@@ -92,6 +92,18 @@ check "only CF-Connecting-IP is read for the client address" \
 proxies="$(grep -cE '^[[:space:]]*(reverse_proxy|forward_auth) ' "${work}/on")"
 imports="$(grep -c 'import portikus_client_address' "${work}/on")"
 expect_eq "every proxy but the challenge's sends only the client address" "$((proxies - 4))" "${imports}"
+
+echo ""
+echo "--- Behind a tunnel every site checks the connector's CF-Connecting-IP ---"
+
+render "${work}/tunnel" 8443 3000 '["192.0.2.0/24", "2001:db8::/32"]' true
+render "${work}/proxy" 8443 3000 '["192.0.2.0/24", "2001:db8::/32"]' false
+expect_eq "without the tunnel answer, the site is as before" "" "$(diff "${work}/on" "${work}/proxy")"
+sites="$(grep -cE '^https?://' "${work}/tunnel")"
+checks="$(grep -cE '^[[:space:]]+import portikus_connector_check$' "${work}/tunnel")"
+expect_eq "every site block refuses an unsure connector request" "${sites}" "${checks}"
+check "the check matches the connector by the connection's own address" \
+  grep -qE '^[[:space:]]+remote_ip 192\.0\.2\.0/24 2001:db8::/32$' "${work}/tunnel"
 
 echo ""
 echo "--- The host firewall exempts only a trusted proxy from the per-source cap ---"
@@ -293,10 +305,10 @@ mkdir -p "${work}/web/assets"
 echo '<!doctype html><title>portikus</title>' >"${work}/web/index.html"
 echo 'console.log(1)' >"${work}/web/assets/app-3fa9c1.js"
 
-# start TRUSTED_JSON — a live Caddy on loopback with that trusted list.
+# start TRUSTED_JSON [TUNNEL] — a live Caddy on loopback with that trusted list.
 start() {
   [ -n "${caddy_pid}" ] && { kill "${caddy_pid}" 2>/dev/null; wait "${caddy_pid}" 2>/dev/null; }
-  render "${work}/Caddyfile.live" "${public}" "${api_port}" "$1"
+  render "${work}/Caddyfile.live" "${public}" "${api_port}" "$1" "${2:-false}"
   awk -v data="${work}/caddy-data" -v port="${http}" -v web="${work}/web" '
     /^[[:space:]]*root \* \/usr\/lib\/portikus\/web$/ { print "\troot * " web; next }
     /^[[:space:]]*admin unix\// {
@@ -308,7 +320,7 @@ start() {
   "${caddy_bin}" run --adapter caddyfile --config "${work}/Caddyfile.run" >"${work}/caddy.log" 2>&1 &
   caddy_pid=$!
   for _ in $(seq 50); do
-    [ "$(app /health -o /dev/null -w '%{http_code}')" = 200 ] && return
+    [ "$(app /health -o /dev/null -w '%{http_code}' -H "CF-Connecting-IP: ${REAL}")" = 200 ] && return
     sleep 0.2
   done
   echo "error: the test Caddy did not start" >&2
@@ -369,6 +381,55 @@ for mode in off untrusted trusted; do
     "CF-Connecting-IP: ${REAL}" "X-Forwarded-For: ${FORGED}" 2>&1)"
   expect_eq "${mode}: a preview WebSocket keeps the client address" "${want}" "$(xff "${out}")"
 done
+
+echo ""
+echo "--- Live: behind a tunnel a connector sends exactly one valid CF-Connecting-IP ---"
+
+# Loopback is the connector here.  code HOST-FUNCTION [CURL ARGS...] — the status of /health.
+code() { local f="$1"; shift; "${f}" /health -o /dev/null -w '%{http_code}' "$@"; }
+start '["127.0.0.1/32"]' true
+for f in app preview; do
+  expect_eq "${f}: a connector request without the header is refused" 400 "$(code "${f}")"
+  expect_eq "${f}: a connector request with an empty header is refused" 400 "$(code "${f}" -H 'CF-Connecting-IP;')"
+  expect_eq "${f}: a connector request with the header twice is refused" 400 \
+    "$(code "${f}" -H "CF-Connecting-IP: ${REAL}" -H "CF-Connecting-IP: ${FORGED}")"
+  for bad in "${REAL}, ${FORGED}" "${REAL},${FORGED}" not-an-address 256.1.1.1 1.2.3 01.2.3.4 "${REAL}:443" \
+    "[2001:db8::7]" "2001:db8::7%eth0" 2001:db8:::7 "${REAL}/32" unknown; do
+    expect_eq "${f}: a connector request with CF-Connecting-IP '${bad}' is refused" 400 \
+      "$(code "${f}" -H "CF-Connecting-IP: ${bad}")"
+  done
+done
+expect_eq "the clearing host refuses a connector request without the header" 400 \
+  "$(curl -sk --max-time 5 --resolve "clear.${PREVIEW_SUFFIX}:${public}:127.0.0.1" -o /dev/null -w '%{http_code}' \
+    "https://clear.${PREVIEW_SUFFIX}:${public}/__portikus/clear-cookies")"
+: >"${work}/api-paths"
+app /health -o /dev/null
+preview /plain -o /dev/null
+expect_eq "a refused request never reaches the API" "" "$(cat "${work}/api-paths")"
+expect_eq "one valid IPv4 address is the client address" "${REAL}" \
+  "$(xff "$(app /health -H "CF-Connecting-IP: ${REAL}" -H "X-Forwarded-For: ${FORGED}")")"
+expect_eq "one valid IPv6 address is the client address" "2001:db8::7" \
+  "$(xff "$(app /health -H "CF-Connecting-IP: 2001:db8::7")")"
+expect_eq "a full IPv6 address is accepted" 200 "$(code app -H "CF-Connecting-IP: 2001:0db8:0000:0000:0000:ff00:0042:8329")"
+expect_eq "the preview sees the one valid address" "${REAL}" "$(xff "$(preview /plain -H "CF-Connecting-IP: ${REAL}")")"
+out="$(python3 "${work}/ws.py" "${PUBLIC_HOST}" "${public}" /workspaces/w1/ws "CF-Connecting-IP: ${REAL}" 2>&1)"
+expect_eq "a WebSocket from the connector keeps the client address" "${REAL}" "$(xff "${out}")"
+out="$(python3 "${work}/ws.py" "${PUBLIC_HOST}" "${public}" /workspaces/w1/ws 2>&1)"
+expect_eq "a WebSocket from the connector without the header is refused" "HTTP/1.1 400 Bad Request" "${out}"
+
+echo ""
+echo "--- Live: behind a tunnel the header from any other source is ignored ---"
+
+# Loopback is not the connector here.
+start '["192.0.2.0/24"]' true
+expect_eq "a request without the header is answered" 200 "$(code app)"
+for h in "${REAL}" "${REAL}, ${FORGED}" not-an-address; do
+  expect_eq "CF-Connecting-IP '${h}' from another source is ignored" 127.0.0.1 \
+    "$(xff "$(app /health -H "CF-Connecting-IP: ${h}")")"
+done
+expect_eq "the header twice from another source is ignored" 127.0.0.1 \
+  "$(xff "$(preview /plain -H "CF-Connecting-IP: ${REAL}" -H "CF-Connecting-IP: ${FORGED}")")"
+start '["127.0.0.1/32"]'
 
 echo ""
 echo "--- Live: no outside request reaches the routes only Caddy may call ---"

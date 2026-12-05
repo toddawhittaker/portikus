@@ -30,7 +30,7 @@ student browser
   - `cloudflared` then connects to the VM over HTTPS, sending the request's own host name as SNI (`matchSNItoHost`) and verifying the certificate. So Portikus still needs real certificates: Let's Encrypt through the Cloudflare DNS-01 challenge, a single name for the app host and a wildcard for the previews.
 - **Host header:** `cloudflared` passes the browser's `Host` unchanged.
 - **Sign-in:** LTI launches from the course system first, Portikus local accounts second. There is no Microsoft Entra ID sign-in and no Cloudflare Access on either name (SPEC.md section 24.10).
-- **Firewall and headers (SPEC.md section 24.10):** in the tunnel profile the server accepts HTTPS only from `cloudflared` (10.20.20.10) and keeps port 80 closed. From that address exactly one valid `CF-Connecting-IP` is required, and the header is ignored from any other source. SSH rules are unchanged.
+- **Firewall and headers (SPEC.md section 24.10):** in the tunnel profile (the install answers `portikus/tunnel` true and `portikus/trusted_proxies` `10.20.20.10/32`) the server accepts HTTPS only from `cloudflared` (10.20.20.10) and keeps port 80 closed. Setup refuses the tunnel profile when `trusted_proxies` is empty. From that address exactly one valid `CF-Connecting-IP` is required, and the header is ignored from any other source. SSH rules are unchanged.
 - **Outbound:** the LAB VLAN has full internet access. It cannot reach the lab's internal networks.
 
 ## 2. Requirements
@@ -104,7 +104,7 @@ Name a URL that shows the platform is healthy without signing in, if one exists,
 | Student storage | A second empty virtual disk, on hard-disk ZFS storage |
 | Nested containers | The VM is a full VM, not a container, so Incus and Docker inside it work as on any server |
 | Outbound | Full internet access; no access to the lab's internal networks |
-| Inbound | HTTPS on 443 from `cloudflared` (10.20.20.10) only. SSH from the management network and Tailscale only. No port 80, nothing from the internet |
+| Inbound | HTTPS on 443 from `cloudflared` (10.20.20.10) only, which the VM's own firewall enforces in the tunnel profile. SSH from the management network and Tailscale only, by the lab's network rules; the VM's SSH rules are the same as for any install. No port 80, nothing from the internet |
 | DNS and certificates | Cloudflare, zones `kitestringlabs.org` and `kitestringlabs.dev`; API token(s) limited to editing DNS in those zones, entered at install |
 | Public address | None needed; the tunnel works from any connection, at home during staging and at the lab site later |
 
@@ -116,5 +116,6 @@ Name a URL that shows the platform is healthy without signing in, if one exists,
   - app host `portikus.kitestringlabs.org`
   - preview suffix `kitestringlabs.dev`
   - client address from `CF-Connecting-IP`, trusting `10.20.20.10/32`
+  - the tunnel profile on (`portikus/tunnel` true)
   - certificates through Cloudflare DNS, with the token arrangement for two zones
   - any HTTP/3 or keep-alive settings

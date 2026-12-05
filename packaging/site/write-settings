@@ -145,12 +145,14 @@ def settings_from_answers(tls, provider, storage, current_suffix=None):
     }
     # Each only when set: a suffix left at preview.<host> follows the host on
     # a move (the site view's previewSuffixSetByHand) unless portikus.yaml
-    # already holds it, and no proxies is off.
+    # already holds it, and no proxies and no tunnel are off.
     suffix = answer("preview_suffix").lower()
     if suffix and (suffix != "preview." + answer("public_host").lower() or suffix == current_suffix):
         settings["portikus_preview_suffix"] = suffix
     if words("trusted_proxies"):
         settings["portikus_trusted_proxies"] = words("trusted_proxies")
+    if answer("tunnel") == "true":
+        settings["portikus_tunnel"] = True
     if tls == "letsencrypt":
         settings["portikus_acme_email"] = answer("acme_email")
     if tls == "files":
