@@ -3,11 +3,16 @@ import { errorMessage } from "@portikus/observability";
 import type { IncusClient } from "./incus.js";
 import { ROOT_DIR } from "./root-files.js";
 
-/** The shared coding-agent tools on the platform VM (SPEC.md section 10). */
-export const CODING_AGENTS_HOST_BIN = "/var/lib/portikus/coding-agents/bin";
+/**
+ * The shared coding-agent folder on the platform VM (SPEC.md section 10).
+ * Not configurable: the image job and the workspace profile name the same path.
+ */
+export const CODING_AGENTS_HOST_DIR = "/var/lib/portikus/coding-agents";
+export const CODING_AGENTS_HOST_BIN = `${CODING_AGENTS_HOST_DIR}/bin`;
 
-/** Where the shared tools appear inside every workspace. */
-const CODING_AGENTS_WORKSPACE_BIN = "/opt/portikus/coding-agents/bin";
+/** Where the profile mounts the shared folder inside every workspace. */
+export const CODING_AGENTS_WORKSPACE_DIR = "/opt/portikus/coding-agents";
+const CODING_AGENTS_WORKSPACE_BIN = `${CODING_AGENTS_WORKSPACE_DIR}/bin`;
 
 /** /usr/local/bin is ahead of /usr/bin on the PATH, so these win over an image's own copies. */
 const CODING_AGENT_LINKS = ["claude", "codex"].map((tool) => ({
