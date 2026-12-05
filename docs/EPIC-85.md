@@ -84,3 +84,25 @@ proof runs last, with a stand-in connector address, then the normal
 profile is restored. If a step does not fit in 8 GB, R reports the step
 and the memory it needs; the size is not raised. The noisy-neighbour
 phase is not part of this rehearsal, and nothing runs against VM 140.
+
+## 5. Shared rules for task agents
+
+Epic 85 (Security batch 3: isolation and infrastructure), branch `epic/85-security-isolation`, cut from main 8dc82b0b. The plan is docs/EPIC-85.md on the epic branch (after PR #2570 merges); your prompt carries your task row and the rulings you need.
+
+- Work in your own git worktree, never in the main checkout /home/todd/projects/portikus (never switch its branch). If you were started in the main checkout, make one: `git -C /home/todd/projects/portikus fetch origin && git -C /home/todd/projects/portikus worktree add ~/projects/portikus-e85-<task> -b task/85-<short-name> origin/epic/85-security-isolation`. If you were given a worktree, `git fetch origin && git reset --hard origin/epic/85-security-isolation`, then `git switch -c task/85-<short-name>`.
+- Act as the agent type named in your prompt: read `.claude/agents/<type>.md` and follow it.
+- Node: the .nvmrc version must be first on PATH (use nvm or its full path). Run `corepack pnpm install --frozen-lockfile`, and use `corepack pnpm` for every pnpm command.
+- Database tests: a private, fresh test database named after your task (docs/WORKFLOW.md, "Local PostgreSQL for database tests").
+- Temporary files: a folder of your own, e.g. ~/tmp/e85-<task>.
+- Tests first: a bug fix starts with a failing test that reproduces it. Design tests from the SPEC.md invariant. Anything a user or administrator can see ships with thorough Playwright tests.
+- Verify the way CI does, so the PR goes green on its first run (each extra CI round costs about 20 minutes). Before opening the PR, merge the current origin/epic/85-security-isolation into your branch. Run the unit suite as CI shards it (both shards, with TEST_DATABASE_URL set), not just changed files, and `node scripts/check-changed-coverage.mjs` against the epic branch (CI's bar is 80% of changed lines). Run every Playwright spec for each page your change touches. For infra or packaging, `make infra-check`. At most two Playwright runs on one machine at once.
+- A failure near your code is yours until it is shown to fail the same way on the base without your change. "Passes when run alone" does not prove a flake.
+- Before the PR: typecheck, lint, `node scripts/check-comment-history.mjs`, affected tests green. Report commands and counts.
+- Do not edit docs/STATUS.md, docs/SPEC.md, docs/INSTALL.md, docs/OPERATIONS.md, docs/WORKFLOW.md, infra/README.md, .claude/skills/, or the plan. Put a proposed STATUS line (one sentence delivered, any new open items) and a "Doc changes for the fold" section (exact replacement text, present tense, for each doc passage your change makes wrong, including any "Planned (#N)" marker for your issue) in the PR body.
+- Never `git add -A`; stage paths explicitly. No attribution lines. Never force-push; merge the epic branch in to catch up.
+- PR into `epic/85-security-isolation`, not main. Body: `Refs #N` per issue (one per line), the SPEC.md section served, how it was verified, the STATUS line, the doc changes. Do not merge, and do not wait for the PR to land; report as soon as it is open and its local checks pass.
+- Stay inside your listed files; name any exception in the report.
+- Never touch the lab VM (VM 140, portikus.kitestringlabs.org, 10.20.30.30) or the retired pilot VM. Only the rehearsal agent (R) uses the rehearsal VM; if your change needs VM proof, say exactly what R should run in your report.
+- If a choice is left open that your prompt does not settle, take the conservative (fail-closed, smallest-change) reading, write it under "Choices to confirm" in the PR body and your report, and keep going. Stop only for something unsafe or irreversible.
+- Wait for long runs in the foreground (an until-loop or one monitor). Never end your turn while something you started runs in the background; stop your own monitors before your final report.
+- Report (under 25 lines): PR number and head commit, what was built and left out, test commands with pass/fail counts and the first error line of any failure, choices to confirm, what R must prove on the rehearsal VM.
