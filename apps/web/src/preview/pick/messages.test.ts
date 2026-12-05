@@ -60,6 +60,17 @@ describe("wrapper messages", () => {
 				label: "button Save",
 			}),
 		).toEqual({ v: 1, type: "hover", pickId: "pick-1", label: "button Save" });
+		expect(parseWrapperMessage({ v: 1, type: "armed", pickId: "pick-1" })).toEqual({
+			v: 1,
+			type: "armed",
+			pickId: "pick-1",
+		});
+	});
+
+	it("refuses an armed message with an extra field", () => {
+		expect(
+			parseWrapperMessage({ v: 1, type: "armed", pickId: "pick-1", extra: 1 }),
+		).toBeNull();
 	});
 
 	it("refuses a wrong or missing version", () => {
@@ -238,6 +249,7 @@ describe("wrapper messages", () => {
 
 describe("pick IDs", () => {
 	const shorts = [
+		{ v: 1, type: "armed" },
 		{ v: 1, type: "cancelled" },
 		{ v: 1, type: "hover", label: "x" },
 	];

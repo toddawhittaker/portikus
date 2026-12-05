@@ -19,6 +19,7 @@ import { FAKE_AGENT_URL } from "./ports";
  * whatever bytes a test posts, escape sequences included.
  */
 
+const REFUSED_LINK_MESSAGE = "Portikus does not open this address.";
 const ESC = "\u001b";
 
 /** `text` as a hyperlink to `url`, written the way programs write OSC 8. */
@@ -201,6 +202,10 @@ test("links the policy refuses do nothing, whether OSC 8 or printed", async ({
 		"http://192.168.1.5/printed",
 	]) {
 		await clickTerminalText(page, text);
+		// A click that goes nowhere says so, politely, rather than seeming broken.
+		await expect(
+			page.getByRole("status").filter({ hasText: REFUSED_LINK_MESSAGE }).first(),
+		).toBeVisible();
 	}
 	// Give a wrongly opened tab or navigation time to show up.
 	await page.waitForTimeout(1000);

@@ -146,6 +146,9 @@ function sameHost(url: URL, origin: string): boolean {
 	}
 }
 
+/** Said when a click on an address in terminal text goes nowhere, so the click is not mistaken for a fault. */
+export const REFUSED_LINK_MESSAGE = "Portikus does not open this address.";
+
 /** Where a click on a URL in a terminal goes, from the surface that shows it. */
 export type UrlLinkSurface =
 	| { surface: "workspace-terminal"; workspaceId: string; projectId: string }

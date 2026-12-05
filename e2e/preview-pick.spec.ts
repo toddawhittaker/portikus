@@ -64,6 +64,7 @@ import {
  */
 
 const NO_AGENT_TEXT = "Open an agent terminal or chat to send it a picked element";
+const UNAVAILABLE_TEXT = "Picking is not available on this page";
 const PICKING_TEXT = "Picking an element. Press Escape to stop.";
 
 test.describe.configure({ timeout: 120_000 });
@@ -740,7 +741,13 @@ test.describe("the wrapper's configuration", () => {
 
 			await pickButton(page).click();
 			await expect(pickButton(page)).toHaveAttribute("aria-pressed", "true");
-			await settle(page);
+			// The wrapper never answers, so after a short wait Portikus ends the
+			// pick, says so, and gives the keyboard back to the button.
+			await expect(page.getByTestId("preview-status")).toHaveText(UNAVAILABLE_TEXT, {
+				timeout: 10_000,
+			});
+			await expect(pickButton(page)).toHaveAttribute("aria-pressed", "false");
+			await expect(pickButton(page)).toBeFocused();
 			// The wrapper heard nothing, so it drew no layer and clicks reach the app.
 			await expect(layer(page)).toHaveCount(0);
 			await appFrameLocator(page).locator("#counter").click();

@@ -1,10 +1,12 @@
 /** The check output follows the student's screen-reader setting. */
 import { CloseCode, EDITOR_SETTINGS_DEFAULTS } from "@portikus/contracts";
+import { ToastProvider } from "@portikus/ui";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { createQueryClient } from "../api/queryClient.js";
 import { editorSettingsKey } from "../editor/settingsQueries.js";
+import { REFUSED_LINK_MESSAGE } from "../links.js";
 import { enableWebglRenderer } from "../terminal/webglRenderer.js";
 import { CheckOutput } from "./CheckOutput.js";
 
@@ -70,13 +72,15 @@ function renderOutput(screenReaderMode: boolean) {
 	client.setQueryData(editorSettingsKey, settings);
 	const { unmount } = render(
 		<QueryClientProvider client={client}>
-			<CheckOutput
-				workspaceId="w"
-				projectId="p"
-				checkId="c"
-				name="Tests"
-				onFinished={vi.fn()}
-			/>
+			<ToastProvider>
+				<CheckOutput
+					workspaceId="w"
+					projectId="p"
+					checkId="c"
+					name="Tests"
+					onFinished={vi.fn()}
+				/>
+			</ToastProvider>
 		</QueryClientProvider>,
 	);
 	return { client, settings, unmount };
@@ -153,4 +157,19 @@ test("an OSC 8 hyperlink in the output opens nothing", async () => {
 		handler.activate(new MouseEvent("click"), url, range);
 	}
 	expect(open).not.toHaveBeenCalled();
+});
+
+test("an address in the output opens nothing and says so", async () => {
+	const open = vi.fn();
+	vi.stubGlobal("open", open);
+	renderOutput(false);
+	await waitFor(() => expect(opened.terminals).toHaveLength(1));
+	const handler = opened.terminals[0]?.options.linkHandler;
+	act(() =>
+		handler?.activate(new MouseEvent("click"), "https://example.invalid/", {} as never),
+	);
+	expect(open).not.toHaveBeenCalled();
+	expect(
+		screen.getByText(REFUSED_LINK_MESSAGE).closest('[role="status"]'),
+	).not.toBeNull();
 });

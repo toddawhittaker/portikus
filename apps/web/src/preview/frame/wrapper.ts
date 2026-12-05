@@ -153,6 +153,8 @@ export function startWrapper(win: Window, options: WrapperOptions = {}): void {
 				if (activePick === pickId) activePick = null;
 			},
 		});
+		// Tells the Portikus page picking works here; without it the page gives up.
+		post(pickId, { v: PICK_MESSAGE_VERSION, type: "armed" });
 	};
 
 	const begin = (pickId: string) => {
@@ -174,6 +176,10 @@ export function startWrapper(win: Window, options: WrapperOptions = {}): void {
 		if (!configured) {
 			if (message.type === "start")
 				early = { origin: event.origin, pickId: message.pickId };
+			// A stop from the same page that started it ends the early start,
+			// so the page showing Pick off is not followed by a pick.
+			else if (early?.pickId === message.pickId && early.origin === event.origin)
+				early = null;
 			return;
 		}
 		if (!portikusOrigin || event.origin !== portikusOrigin) return;
