@@ -15,7 +15,7 @@ const SERVER_STOPPING = 1001;
  * Why a root shell's socket closed without the shell exiting. `forbidden`
  * means the account is no longer an administrator; `unchecked` means the
  * server ended the session but this browser could not confirm why;
- * `database_lost` means the API hung up because it lost its database.
+ * `database_lost` means the API ended the shell because it lost its database.
  */
 export type RootShellLoss =
 	| "too_many"

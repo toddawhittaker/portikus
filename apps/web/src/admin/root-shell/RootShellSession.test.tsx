@@ -127,10 +127,10 @@ test("losses read as one sentence however many shells they took", () => {
 		"Portikus could not check your session, so 2 root shells ended.",
 	);
 	expect(lossSummary("database_lost", 1)).toBe(
-		"Portikus lost its database connection, so a root shell was hung up.",
+		"Portikus lost its database connection, so a root shell ended.",
 	);
 	expect(lossSummary("database_lost", 2)).toBe(
-		"Portikus lost its database connection, so 2 root shells were hung up.",
+		"Portikus lost its database connection, so 2 root shells ended.",
 	);
 });
 

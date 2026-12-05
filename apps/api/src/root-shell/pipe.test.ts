@@ -232,20 +232,22 @@ test("revocation is caught on the next keystroke once a second has passed", asyn
 	expect(browser.closeCode).toBe(CloseCode.SESSION_ENDED);
 });
 
-test("a failing database ends the shell only after about a minute of failed checks", async () => {
+test("a failing database ends the shell's session after about a minute of failed checks", async () => {
 	auth.loadSession.mockRejectedValue(new Error("database down"));
 	for (let i = 1; i < MAX_FAILED_CHECKS; i += 1) {
 		await vi.advanceTimersByTimeAsync(SESSION_CHECK_INTERVAL_MS);
 	}
 	expect(browser.closeCode).toBeNull();
+	expect(fake.connections[0]?.frames).toEqual([]);
 	await vi.advanceTimersByTimeAsync(SESSION_CHECK_INTERVAL_MS);
 	await until(() => browser.closeCode !== null);
-	// Only a hang-up: no end frame, so a tmux running pg_upgrade survives.
+	// A session nobody can check any more must not outlive the check: the end
+	// frame ends its whole sign-in session, tmux included (ADR 0051).
 	expect(browser.closeCode).toBe(CloseCode.SERVER_ERROR);
 	browser.type("after\r");
 	expect(await pipe.done).toBe("database_lost");
-	expect(fake.connections[0]?.endReason).toBeNull();
-	expect(fake.connections[0]?.frames).toEqual([]);
+	expect(fake.connections[0]?.endReason).toBe("database_lost");
+	expect(fake.connections[0]?.frames).toEqual(["end"]);
 });
 
 test("revocation resumes a helper paused by a lagging browser before sending end", async () => {

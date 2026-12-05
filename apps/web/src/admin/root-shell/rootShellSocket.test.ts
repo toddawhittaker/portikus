@@ -192,7 +192,7 @@ test("a session-ended close the session check cannot confirm says the check fail
 	expect(sessionEnded).not.toHaveBeenCalled();
 });
 
-test("a server error after the shell started is a lost database: the shell was hung up", () => {
+test("a server error after the shell started is a lost database: the shell ended", () => {
 	const handlers = events();
 	openRootShellSocket({ cols: 80, rows: 24 }, handlers);
 	last().open();

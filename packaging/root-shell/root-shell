@@ -12,8 +12,9 @@ Each frame is a 1-byte type, a 4-byte big-endian body length, then the body:
   from the API     0x01 open    JSON {shellId, actorId, actorName, address, cols, rows}
                    0x02 input   bytes typed into the shell
                    0x03 resize  JSON {cols, rows}
-                   0x04 end     JSON {reason}: the session was revoked, so the
-                                whole logind session ends, not only the shell
+                   0x04 end     JSON {reason}: the session was revoked or can no
+                                longer be checked, so the whole logind session
+                                ends, not only the shell
   to the API       0x81 output  bytes the shell printed
                    0x82 exit    JSON {status}
                    0x83 error   JSON {code}

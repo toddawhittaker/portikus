@@ -196,7 +196,7 @@ for (const scheme of ["light", "dark"] as const) {
 		await expectNoViolations(page, '[role="menu"]');
 	});
 
-	test(`a shell hung up for a lost database says so and passes axe (${scheme})`, async ({
+	test(`a shell ended for a lost database says so and passes axe (${scheme})`, async ({
 		page,
 	}) => {
 		await page.emulateMedia({ colorScheme: scheme });
@@ -206,10 +206,10 @@ for (const scheme of ["light", "dark"] as const) {
 		});
 		const id = await openShellTab(page);
 		await expect(page.getByTestId(`root-shell-lost-${id}`)).toContainText(
-			"Anything running in tmux keeps running.",
+			"along with anything it left running, such as tmux.",
 		);
 		await expect(page.getByTestId("root-shell-announce")).toHaveText(
-			"Portikus lost its database connection, so a root shell was hung up.",
+			"Portikus lost its database connection, so a root shell ended.",
 		);
 		await expectNoViolations(page);
 	});

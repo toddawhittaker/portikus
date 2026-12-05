@@ -664,6 +664,17 @@ class RelayTest(unittest.TestCase):
         self.assertTrue(Path(self.dir, "hup").exists())
         self.assertEqual(os.listdir(self.run_dir), [])
 
+    def test_end_for_a_lost_database_ends_the_session_that_lives(self):
+        # The API sends end when it can no longer check the session (ADR 0051),
+        # so tmux left in that session stops as it does on revocation.
+        self.send(rs.OPEN, open_body())
+        frames_from(self.client, lambda f: b"24 80" in output(f))
+        self.send(rs.END, b'{"reason":"database_lost"}')
+        self.wait_helper()
+        self.assertEqual(self.terminated(), ["c9"])
+        self.assertRegex(self.journal(), r"\(database_lost, session ended\)")
+        self.assertEqual(os.listdir(self.run_dir), [])
+
     def test_close_keeps_the_record_while_the_session_lives(self):
         self.send(rs.OPEN, open_body())
         frames_from(self.client, lambda f: b"24 80" in output(f))

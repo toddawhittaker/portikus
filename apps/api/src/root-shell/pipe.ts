@@ -107,26 +107,30 @@ export function pipeRootShell(options: RootShellPipeOptions): RootShellPipe {
 	 */
 	function revoke(): void {
 		if (inputStopped) return;
-		// A paused helper socket would never read the end frame and only hang up.
-		backpressure.cancel();
-		endWith("session_ended");
-		if (!helper.destroyed) {
-			helper.write(encodeJsonFrame(FrameType.END, { reason: "session_ended" }));
-		}
-		closeHelper();
+		endSession("session_ended");
 		socket.close(CloseCode.SESSION_ENDED, "session revoked");
 	}
 
 	/**
-	 * The session can no longer be checked because the database fails. That is
-	 * not a revocation: no end frame, so the helper only hangs up and a tmux
-	 * running database maintenance survives (ADR 0051).
+	 * The session can no longer be checked because the database fails. A revocation
+	 * during the outage would go unseen, so the helper ends the whole sign-in
+	 * session as on revocation, tmux included (ADR 0051); the browser hears 1011.
 	 */
 	function abandon(): void {
 		if (inputStopped) return;
-		endWith("database_lost");
-		closeHelper();
+		endSession("database_lost");
 		socket.close(CloseCode.SERVER_ERROR, "session cannot be checked");
+	}
+
+	/** Stop input and tell the helper to end the shell's whole sign-in session. */
+	function endSession(why: "session_ended" | "database_lost"): void {
+		// A paused helper socket would never read the end frame and only hang up.
+		backpressure.cancel();
+		endWith(why);
+		if (!helper.destroyed) {
+			helper.write(encodeJsonFrame(FrameType.END, { reason: why }));
+		}
+		closeHelper();
 	}
 
 	async function checkSession(): Promise<void> {
