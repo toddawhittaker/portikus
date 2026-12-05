@@ -324,13 +324,6 @@ function namesRemoved(
 	return before.names.some((n) => !kept.has(n));
 }
 
-function blockedChanged(
-	before: EgressApplyPolicy | undefined,
-	after: EgressApplyPolicy,
-): boolean {
-	return (before?.blocked ?? []).join("\n") !== after.blocked.join("\n");
-}
-
 /** Delete the conntrack entries of web connections from the workspace subnet, the ones the table redirects. */
 async function forgetConnections(deps: HelperDeps, env: EgressEnv): Promise<void> {
 	for (const port of ["80", "443"]) {
@@ -351,7 +344,7 @@ async function forgetConnections(deps: HelperDeps, env: EgressEnv): Promise<void
 }
 
 function portsRemoved(
-	before: EgressApplyPolicy | undefined,
+	before: EgressApplyPolicy | null | undefined,
 	after: EgressApplyPolicy,
 ): boolean {
 	return (before?.ports ?? []).some((p) => !after.ports.includes(p));
@@ -377,18 +370,24 @@ async function forgetMarked(deps: HelperDeps, env: EgressEnv): Promise<void> {
 
 /**
  * Judge again the open connections a change could revoke. NAT is decided
- * when a connection starts, so a changed blocked list forgets the web
- * connections. An allow-list forgets what it accepted by mark when its
- * learned addresses were flushed or a port was removed.
+ * when a connection starts, so when the new table sends web traffic through
+ * Squid and the old one may not have, the web connections are forgotten and
+ * a direct one is redirected or dropped. When the old table already sent web
+ * traffic through Squid there is no direct one to cut, and forgetting would
+ * cut the proxied sessions, which finish instead. `before` is null when the
+ * table in force is not known (a failed or interrupted earlier apply). An
+ * allow-list forgets what it accepted by mark when its learned addresses
+ * were flushed or a port was removed.
  */
 async function reconcileConnections(
 	deps: HelperDeps,
 	env: EgressEnv,
-	before: EgressApplyPolicy | undefined,
+	before: EgressApplyPolicy | null | undefined,
 	after: EgressApplyPolicy,
 	flushed: boolean,
 ): Promise<void> {
-	if (blockedChanged(before, after)) await forgetConnections(deps, env);
+	const proxiedBefore = before != null && usesOurResolver(before);
+	if (usesOurResolver(after) && !proxiedBefore) await forgetConnections(deps, env);
 	if (after.mode === "allow-list" && (flushed || portsRemoved(before, after))) {
 		await forgetMarked(deps, env);
 	}
@@ -468,11 +467,9 @@ async function applyPolicy(
 	restorable: EgressApplyPolicy | null,
 	boot: boolean,
 ): Promise<void> {
-	// A failed or interrupted earlier request may have loaded names applied.json does not know; flush then too.
-	const flush =
-		namesRemoved(previous?.policy, policy) ||
-		!(await readLastStatusOk(deps)) ||
-		(await applyingMarked(deps));
+	// A failed or interrupted earlier request may have loaded a table and names applied.json does not know.
+	const unsettled = !(await readLastStatusOk(deps)) || (await applyingMarked(deps));
+	const flush = namesRemoved(previous?.policy, policy) || unsettled;
 	const blocksBefore =
 		previous?.policy.mode === "open" && previous.policy.blocked.length > 0;
 	const blocksAfter = policy.mode === "open" && policy.blocked.length > 0;
@@ -495,7 +492,8 @@ async function applyPolicy(
 	try {
 		if (!servicesFirst) await applyDns(deps, env, policy, boot);
 		if (!squidFirst) await applySquid(deps, policy, boot);
-		await reconcileConnections(deps, env, previous?.policy, policy, flush);
+		const inForce = unsettled ? null : previous?.policy;
+		await reconcileConnections(deps, env, inForce, policy, flush);
 	} catch (e) {
 		throw new Error(
 			`${(e as Error).message}; ${await rollBack(deps, env, policy, restorable, boot)}`,

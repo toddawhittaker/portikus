@@ -177,15 +177,18 @@ const systemctls = () =>
 	calls.filter((c) => c.file === "/usr/bin/systemctl").map((c) => c.args.join(" "));
 
 describe("a request (ADR 0038)", () => {
-	test("allow-list: the table, then dnsmasq, then Squid's list, then marked connections; then applied and status", async () => {
+	test("allow-list: the table, then dnsmasq, then Squid's list, then open connections; then applied and status", async () => {
 		writeRequest(policy());
 		expect(await runHelper(deps)).toBe(0);
 
+		// No policy applied before: web flows the old table let through directly, then marked ones.
 		expect(calls.map((c) => `${c.file} ${c.args[0]}`)).toEqual([
 			"/usr/sbin/nft list",
 			"/usr/sbin/nft -f",
 			"/usr/bin/systemctl restart",
 			"/usr/bin/systemctl reload",
+			"/usr/sbin/conntrack -D",
+			"/usr/sbin/conntrack -D",
 			"/usr/sbin/conntrack -D",
 		]);
 		expect(systemctls()).toEqual([
@@ -291,8 +294,6 @@ describe("a request (ADR 0038)", () => {
 			"/usr/sbin/nft -f",
 			"/usr/bin/systemctl restart",
 			"/usr/sbin/conntrack -D",
-			"/usr/sbin/conntrack -D",
-			"/usr/sbin/conntrack -D",
 		]);
 		// Squid's reload already saw the allow-list's files; dnsmasq waits for the table's flush.
 		expect(seenAtCall[0]?.names).toBe(".github.com\n.npmjs.org\n");
@@ -320,8 +321,11 @@ describe("a request (ADR 0038)", () => {
 		expect(status().ok).toBe(false);
 	});
 
-	test("a changed blocked list forgets the subnet's open connections; an unchanged one does not", async () => {
+	test("the first blocked site forgets the subnet's web connections; later list changes do not", async () => {
 		const conntrack = () => calls.filter((c) => c.file === "/usr/sbin/conntrack");
+		writeRequest(policy({ mode: "open", names: [] }), "r0");
+		await runHelper(deps);
+		calls = [];
 		writeRequest(policy({ mode: "open", names: [], blocked: ["games.com"] }));
 		await runHelper(deps);
 		expect(conntrack().map((c) => c.args)).toEqual([
@@ -340,7 +344,7 @@ describe("a request (ADR 0038)", () => {
 		calls = [];
 		writeRequest(policy({ version: 5, mode: "open", names: [], blocked: [] }), "r3");
 		await runHelper(deps);
-		expect(conntrack()).toHaveLength(2);
+		expect(conntrack()).toEqual([]);
 	});
 
 	test("conntrack finding nothing is fine; conntrack failing fails the request", async () => {
@@ -351,8 +355,13 @@ describe("a request (ADR 0038)", () => {
 		writeRequest(policy({ mode: "open", names: [], blocked: ["games.com"] }));
 		expect(await runHelper(deps)).toBe(0);
 
-		answers.set("conntrack -D", { code: 2, stderr: "Operation not permitted" });
 		writeRequest(policy({ version: 4, mode: "open", names: [], blocked: [] }), "r2");
+		expect(await runHelper(deps)).toBe(0);
+		answers.set("conntrack -D", { code: 2, stderr: "Operation not permitted" });
+		writeRequest(
+			policy({ version: 5, mode: "open", names: [], blocked: ["a.com"] }),
+			"r3",
+		);
 		expect(await runHelper(deps)).toBe(1);
 		expect(status().error).toContain("conntrack failed");
 	});
@@ -872,6 +881,11 @@ describe("the request size cap", () => {
 });
 
 const MARKED = ["-D", "-s", "10.200.0.0/24", "-m", "0x00200000/0x00200000"];
+/** The subnet's web connections, forgotten when the old table may have let them past Squid. */
+const WEB = [
+	["-D", "-s", "10.200.0.0/24", "-p", "tcp", "--dport", "80"],
+	["-D", "-s", "10.200.0.0/24", "-p", "tcp", "--dport", "443"],
+];
 const conntracks = () =>
 	calls.filter((c) => c.file === "/usr/sbin/conntrack").map((c) => c.args);
 const addRules = (script: string | undefined) =>
@@ -1075,7 +1089,7 @@ describe("the in-progress marker the guard reads", () => {
 		writeRequest(policy({ version: 4 }), "r2");
 		expect(await runHelper(deps)).toBe(0);
 		expect(loads()[0]).toMatch(/flush set inet portikus_egress learned_v4/);
-		expect(conntracks()).toEqual([MARKED]);
+		expect(conntracks()).toEqual([...WEB, MARKED]);
 		expect(read("applying")).toBeNull();
 	});
 
@@ -1115,7 +1129,7 @@ describe("a tighter allow-list forgets the connections it accepted by mark", () 
 	test("switching from open mode, where a mark from an earlier allow-list may survive", async () => {
 		await start(policy({ mode: "open", names: [] }));
 		await change(policy({ version: 4 }));
-		expect(conntracks()).toEqual([MARKED]);
+		expect(conntracks()).toEqual([...WEB, MARKED]);
 	});
 
 	test("after a failed request, whatever the next one changes", async () => {
@@ -1126,7 +1140,7 @@ describe("a tighter allow-list forgets the connections it accepted by mark", () 
 		answers.clear();
 		calls = [];
 		await change(policy({ version: 5 }));
-		expect(conntracks()).toEqual([MARKED]);
+		expect(conntracks()).toEqual([...WEB, MARKED]);
 	});
 
 	test("conntrack finding no marked connection is fine", async () => {
@@ -1155,6 +1169,61 @@ describe("a tighter allow-list forgets the connections it accepted by mark", () 
 		await start(policy());
 		await change(policy({ version: 4, mode: "open", names: [] }));
 		expect(conntracks()).toEqual([]);
+	});
+});
+
+describe("web connections Squid already carries finish when the policy tightens (SPEC.md 23.6)", () => {
+	const blocks = (over: Partial<EgressApplyPolicy> = {}) =>
+		policy({ mode: "open", names: [], blocked: ["games.com"], ...over });
+	async function from(p: EgressApplyPolicy): Promise<void> {
+		writeRequest(p);
+		expect(await runHelper(deps)).toBe(0);
+		calls = [];
+	}
+	async function to(p: EgressApplyPolicy): Promise<void> {
+		writeRequest(p, "r2");
+		expect(await runHelper(deps)).toBe(0);
+	}
+
+	test("blocked sites to allow-list: proxied web flows are kept, marked direct flows still cut", async () => {
+		await from(blocks());
+		await to(policy({ version: 4 }));
+		expect(conntracks()).toEqual([MARKED]);
+	});
+
+	test("a longer blocked list keeps proxied web flows", async () => {
+		await from(blocks());
+		await to(blocks({ version: 4, blocked: ["games.com", "video.com"] }));
+		expect(conntracks()).toEqual([]);
+	});
+
+	test("blocked sites to plain open mode keeps proxied web flows", async () => {
+		await from(blocks());
+		await to(policy({ version: 4, mode: "open", names: [], blocked: [] }));
+		expect(conntracks()).toEqual([]);
+	});
+
+	test("plain open mode to allow-list cuts the direct web flows", async () => {
+		await from(policy({ mode: "open", names: [] }));
+		await to(policy({ version: 4 }));
+		expect(conntracks()).toEqual([...WEB, MARKED]);
+	});
+
+	test("plain open mode to blocked sites cuts the direct web flows", async () => {
+		await from(policy({ mode: "open", names: [] }));
+		await to(blocks({ version: 4 }));
+		expect(conntracks()).toEqual(WEB);
+	});
+
+	test("after a failed request the old table is not known, so direct web flows are cut", async () => {
+		await from(blocks());
+		answers.set("nft -f", { code: 1, stderr: "Error" });
+		writeRequest(blocks({ version: 4, blocked: ["a.com"] }), "rf");
+		expect(await runHelper(deps)).toBe(1);
+		answers.clear();
+		calls = [];
+		await to(blocks({ version: 5, blocked: ["b.com"] }));
+		expect(conntracks()).toEqual(WEB);
 	});
 });
 
