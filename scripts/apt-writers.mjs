@@ -24,6 +24,7 @@ const UNFINISHED = new Set([
 
 // Job names from .github/workflows/release.yml.
 const GATE_JOB = "Decide whether this push is a release";
+const IMAGE_JOB = "Wait for the workspace image release";
 const BUILD_JOB = "Build the Debian package";
 const APT_JOB = "Sign the apt repository";
 const PAGES_JOB = "Deploy the apt repository to Pages";
@@ -38,12 +39,16 @@ export function otherWriters(runs, mode, selfId) {
 
 // A release run signs the index only after its gate says release=true and
 // its build succeeds. Until the gate has finished nobody knows, so it counts.
+// The build waits for the image job, and the jobs API may not list a job until
+// its needs are met, so an unfinished image job counts as well.
 // An apt job left "waiting" for environment approval does not count: it may
 // wait for weeks, and when approved it waits for any re-sign itself.
 export function willSign(jobs) {
 	const job = (name) => jobs.find((j) => j.name === name);
 	const gate = job(GATE_JOB);
 	if (gate?.status !== "completed") return true;
+	const image = job(IMAGE_JOB);
+	if (image && UNFINISHED.has(image.status)) return true;
 	const build = job(BUILD_JOB);
 	if (build && UNFINISHED.has(build.status)) return true;
 	// Once signed, the new index is not live until Pages deploys it, so a
