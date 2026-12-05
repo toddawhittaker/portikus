@@ -239,6 +239,9 @@ sec_preflight() {
   local version mem_kib pool meta size data free_gib leftovers
   echo "--- Portikus VM security suite ---"
   echo "Target: ${SEC_VM} (${SEC_MODE} mode)  site: ${SEC_API}  run: ${SEC_RUN_ID}"
+  if [ "$SEC_MODE" != host ]; then
+    require_pinned_host_key "${PORTIKUS_SSH_USER:-deploy}@${SEC_VM}" || return 1
+  fi
   sec_lock || return 1
   version=$(sec_ssh "dpkg-query -W -f='\${Version}' portikus" 2>/dev/null)
   echo "Deployed package: portikus ${version:-(not installed)}"
