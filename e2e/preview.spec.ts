@@ -82,6 +82,12 @@ test.describe("application preview", () => {
 		// The agent's own forward must not make the port look like a system
 		// service and hide the student's server.
 		const student = await createStudent(context);
+		// Nothing listens behind this port, so the preview host answers every
+		// request, the page's bootstrap fetch included, with an empty page.
+		await page.route(
+			(url) => url.hostname.endsWith(".preview.localhost"),
+			(route) => route.fulfill({ status: 204 }),
+		);
 		await seedListening(student.workspaceId, [
 			{
 				port: 4173,
@@ -493,6 +499,52 @@ test.describe("application preview", () => {
 			"allow",
 			"clipboard-read 'none'; clipboard-write 'self'; camera 'none'; microphone 'none'; geolocation 'none'",
 		);
+	});
+
+	test("a grant naming an untrusted address shows an error and makes no request", async ({
+		page,
+		context,
+	}) => {
+		const student = await createStudent(context);
+		await previewGateway(context);
+		const port = await startPreviewApp(student.workspaceId);
+		// A malformed answer: the ticket is on another host than the preview
+		// origin, so nothing may be fetched, framed or opened (SPEC.md §24.3).
+		const host = `ws-elsewhere-${port}.preview.localhost:5173`;
+		await page.route("**/preview-grants", (route) =>
+			route.fulfill({
+				status: 201,
+				contentType: "application/json",
+				body: JSON.stringify({
+					previewOrigin: `https://ws-owner-${port}.preview.localhost:5173`,
+					bootstrapUrl: `https://${host}/__portikus/bootstrap?t=stolen`,
+					expiresAt: new Date(Date.now() + 30_000).toISOString(),
+				}),
+			}),
+		);
+		const previewRequests: string[] = [];
+		context.on("request", (request) => {
+			if (new URL(request.url()).hostname.endsWith(".preview.localhost")) {
+				previewRequests.push(request.url());
+			}
+		});
+		await openProject(page, student.workspaceId);
+		await page.getByTestId("right-pane-tab-running").click();
+
+		await page.getByTestId(`running-open-${port}`).click({ timeout: 20_000 });
+		await expect(page.getByTestId("preview-error")).toHaveText(
+			"Portikus was sent a preview address it does not trust, so it did not open it.",
+			{ timeout: 20_000 },
+		);
+		await expect(page.getByTestId("preview-frame")).toHaveCount(0);
+
+		// Open in new tab gets the same answer: the blank tab closes again.
+		await page.getByTestId("right-pane-tab-running").click();
+		const pages = context.pages().length;
+		await page.getByTestId(`running-new-tab-${port}`).click();
+		await expect(toast(page, "That preview could not be opened")).toBeVisible();
+		await expect.poll(() => context.pages().length).toBe(pages);
+		expect(previewRequests).toEqual([]);
 	});
 
 	test("a preview link is copied with the warning that sign-in is needed", async ({

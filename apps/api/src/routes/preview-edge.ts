@@ -1,6 +1,10 @@
 import { sessionGate } from "@portikus/auth";
 import type { ApiConfig } from "@portikus/config";
-import { type ListeningService, parsePreviewHost } from "@portikus/contracts";
+import {
+	type ListeningService,
+	type PreviewPresentation,
+	parsePreviewHost,
+} from "@portikus/contracts";
 import type { Database } from "@portikus/db";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Kysely } from "kysely";
@@ -31,9 +35,8 @@ import {
 import { portAllowed, previewOriginFor, requestHost } from "../preview/policy.js";
 import type { ListeningRegistry } from "../preview/registry.js";
 import {
-	consumeGrant,
 	type createPreviewLookupCache,
-	createPreviewSession,
+	exchangeGrant,
 	loadPreviewLookupById,
 	loadPreviewSession,
 	type PreviewLookup,
@@ -75,7 +78,44 @@ const BLOCKED_COOKIE_WINDOW_MS = 60_000;
 /** Bound on remembered bootstraps, so a flood cannot grow the map without end. */
 const BLOCKED_COOKIE_MAX_ENTRIES = 10_000;
 
-const TicketQuery = z.object({ t: z.string().min(1).max(200) });
+/**
+ * The random code the Portikus page puts on an embedded bootstrap and on the
+ * frame address that follows it, so only that frame can be told its cookie
+ * was blocked (BROWSER-HANDLING.md §7.2).
+ */
+const FrameCode = z.string().regex(/^[A-Za-z0-9_-]{16,64}$/);
+
+const BootstrapQuery = z.object({
+	t: z.string().min(1).max(200),
+	b: FrameCode.optional(),
+});
+
+/**
+ * The presentations a bootstrap request may spend a ticket for, from its
+ * `Sec-Fetch-Dest` (BROWSER-HANDLING.md §9.1, §16.4). An embedded ticket is
+ * spent by the Portikus page's own fetch, which no preview service worker
+ * can answer; a tab's by the tab's navigation. A browser that sends no
+ * header may spend either.
+ */
+function presentationsFor(dest: unknown): PreviewPresentation[] {
+	if (dest === undefined || dest === "") return ["embedded", "top-level"];
+	if (dest === "empty") return ["embedded"];
+	if (dest === "document") return ["top-level"];
+	return [];
+}
+
+/** The frame code in a forwarded request address, if it carries a well-formed one. */
+function frameCodeOf(uri: unknown): string | null {
+	const value = headerValue(uri);
+	if (value === undefined) return null;
+	let code: string | null;
+	try {
+		code = new URL(value, "http://preview.invalid").searchParams.get("b");
+	} catch {
+		return null;
+	}
+	return FrameCode.safeParse(code).success ? code : null;
+}
 
 /**
  * The preview-host edge: the bootstrap and reset endpoints on the preview
@@ -99,14 +139,15 @@ export function registerPreviewEdgeRoutes(
 	const secure = config.PUBLIC_URL.startsWith("https:");
 	// The Preview tab frames these pages, so they carry their own policy.
 	const pagePolicy = previewPagePolicy(config.PUBLIC_URL);
-	// Embedded bootstraps by preview host and client address, so a framed
-	// request that arrives without the cookie just set can be told apart from
-	// a session that ended (BROWSER-HANDLING.md §7.2).
+	// Embedded bootstraps by preview host and frame code, so the frame that
+	// follows one, and only that frame, can tell a cookie the browser refused
+	// from a session that ended (BROWSER-HANDLING.md §7.2). Another client,
+	// even behind the same address, cannot know the code.
 	const recentEmbedded = new Map<
 		string,
 		{ at: number; workspaceId: string; port: number; liveHelp: boolean }
 	>();
-	const embeddedKey = (host: string, ip: string) => `${host}\n${addressKey(ip)}`;
+	const embeddedKey = (host: string, code: string) => `${host}\n${code}`;
 
 	function rememberEmbedded(
 		key: string,
@@ -125,10 +166,15 @@ export function registerPreviewEdgeRoutes(
 		recentEmbedded.set(key, { at: now, ...entry });
 	}
 
-	/** The page for a request with no preview cookie at all. */
+	/**
+	 * The page for a request with no preview cookie at all: one refusal for
+	 * everyone but the frame whose bootstrap just set the cookie.
+	 */
 	function noCookiePage(request: FastifyRequest, reply: FastifyReply, host: string) {
-		const entry = recentEmbedded.get(embeddedKey(host, request.ip));
 		const framed = request.headers["sec-fetch-dest"] === "iframe";
+		const code = frameCodeOf(request.headers["x-forwarded-uri"]);
+		const entry =
+			code === null ? undefined : recentEmbedded.get(embeddedKey(host, code));
 		if (!framed || !entry || Date.now() - entry.at >= BLOCKED_COOKIE_WINDOW_MS) {
 			return page(reply, 401, signInPage());
 		}
@@ -164,7 +210,7 @@ export function registerPreviewEdgeRoutes(
 
 	app.get("/__portikus/bootstrap", async (request, reply) => {
 		const host = requestHost(config, request.headers as Record<string, unknown>);
-		const query = TicketQuery.safeParse(request.query);
+		const query = BootstrapQuery.safeParse(request.query);
 		if (!host || !query.success) return page(reply, 403, refusedPage());
 		// A host that does not parse cannot match a grant either, but checking
 		// here keeps a malformed name away from the database.
@@ -172,30 +218,19 @@ export function registerPreviewEdgeRoutes(
 			return page(reply, 403, refusedPage());
 		}
 
-		const grant = await consumeGrant(db, query.data.t, host);
-		if (!grant) return page(reply, 403, refusedPage());
-
 		// A ticket is good only where it was meant to be opened (BROWSER-HANDLING.md
-		// §9.1). The answer's frame-ancestors is what every browser enforces; this
-		// header check is a tightening on top. A browser that sends no
-		// Sec-Fetch-Dest is accepted.
-		const dest = request.headers["sec-fetch-dest"];
-		if (typeof dest === "string" && dest !== "") {
-			const wanted = grant.presentation === "embedded" ? "iframe" : "document";
-			if (dest !== wanted) return page(reply, 403, refusedPage());
-		}
+		// §9.1), and only a successful exchange spends it.
+		const exchanged = await exchangeGrant(
+			db,
+			query.data.t,
+			host,
+			presentationsFor(request.headers["sec-fetch-dest"]),
+		);
+		if (!exchanged) return page(reply, 403, refusedPage());
+		const { grant, token } = exchanged;
 
-		const token = await createPreviewSession(db, {
-			userId: grant.user_id,
-			sessionId: grant.session_id,
-			workspaceId: grant.workspace_id,
-			port: grant.port,
-			previewHost: grant.preview_host,
-			liveHelpSessionId: grant.live_help_session_id,
-		});
-
-		if (grant.presentation === "embedded") {
-			rememberEmbedded(embeddedKey(host, request.ip), {
+		if (grant.presentation === "embedded" && query.data.b !== undefined) {
+			rememberEmbedded(embeddedKey(host, query.data.b), {
 				workspaceId: grant.workspace_id,
 				port: grant.port,
 				liveHelp: grant.live_help_session_id !== null,

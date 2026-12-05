@@ -4,6 +4,7 @@ import { useState } from "react";
 import { request } from "../api/request.js";
 import { StandalonePage } from "../pages/StandalonePage.js";
 import { leaveLinkTab } from "./channel.js";
+import { checkedLinkDestination } from "./destination.js";
 
 /**
  * Where Settings goes when the browser blocks the new tab (ADR 0026). It starts the link only on a click, so another site
@@ -16,15 +17,19 @@ export function LinkStartPage() {
 	function start() {
 		setBusy(true);
 		setError(null);
-		request(StartLinkResponse, "/me/links/start", { method: "POST" }).then(
-			({ redirectUrl }) => location.replace(redirectUrl),
-			(failure: unknown) => {
-				setBusy(false);
-				setError(
-					failure instanceof Error ? failure.message : "The link could not be started.",
-				);
-			},
-		);
+		request(StartLinkResponse, "/me/links/start", { method: "POST" })
+			.then(checkedLinkDestination)
+			.then(
+				(destination) => location.replace(destination),
+				(failure: unknown) => {
+					setBusy(false);
+					setError(
+						failure instanceof Error
+							? failure.message
+							: "The link could not be started.",
+					);
+				},
+			);
 	}
 
 	return (

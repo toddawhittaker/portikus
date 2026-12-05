@@ -11,15 +11,102 @@ import { request, sendJson } from "../api/request.js";
 
 export type Grant = PreviewGrantResponse;
 
+/** The bootstrap path on a preview origin (BROWSER-HANDLING.md §9.1). */
+const BOOTSTRAP_PATH = "/__portikus/bootstrap";
+
+/** The wrapper page an embedded preview frames (BROWSER-HANDLING.md §12.1). */
+const WRAPPER_PATH = "/__portikus/frame/";
+
+/** Said when the API hands back a preview address that fails `checkedGrant`. */
+export const UNTRUSTED_PREVIEW_TEXT =
+	"Portikus was sent a preview address it does not trust, so it did not open it.";
+
+/** A grant whose addresses fail `checkedGrant`. */
+export class UntrustedPreviewError extends Error {
+	constructor() {
+		super(UNTRUSTED_PREVIEW_TEXT);
+	}
+}
+
+/**
+ * A grant whose addresses are where a grant may send the browser, or an
+ * error (SPEC.md §24.3). The preview origin is a bare https origin on another
+ * host than this page, and the bootstrap URL is that origin's bootstrap path
+ * with only the ticket. The API is trusted to have chosen the right preview
+ * host; this stops a malformed answer from framing, opening, or resetting
+ * anything else.
+ */
+export function checkedGrant<T extends Grant>(grant: T): T {
+	let origin: URL;
+	let bootstrap: URL;
+	try {
+		origin = new URL(grant.previewOrigin);
+		bootstrap = new URL(grant.bootstrapUrl);
+	} catch {
+		throw new UntrustedPreviewError();
+	}
+	const trusted =
+		origin.protocol === "https:" &&
+		origin.origin === grant.previewOrigin &&
+		origin.hostname !== window.location.hostname &&
+		bootstrap.origin === origin.origin &&
+		bootstrap.username === "" &&
+		bootstrap.password === "" &&
+		bootstrap.pathname === BOOTSTRAP_PATH &&
+		bootstrap.hash === "" &&
+		[...bootstrap.searchParams.keys()].join() === "t" &&
+		bootstrap.searchParams.get("t") !== "";
+	if (!trusted) throw new UntrustedPreviewError();
+	return grant;
+}
+
 export async function requestGrant(
 	workspaceId: string,
 	port: number,
 	presentation: "embedded" | "top-level",
 ): Promise<Grant> {
-	return sendJson(PreviewGrantResponse, `/workspaces/${workspaceId}/preview-grants`, {
-		port,
-		presentation,
+	const grant = await sendJson(
+		PreviewGrantResponse,
+		`/workspaces/${workspaceId}/preview-grants`,
+		{ port, presentation },
+	);
+	return checkedGrant(grant);
+}
+
+/** A random code for one embedded bootstrap and its frame address. */
+function frameCode(): string {
+	const bytes = crypto.getRandomValues(new Uint8Array(16));
+	return btoa(String.fromCharCode(...bytes))
+		.replace(/\+/g, "-")
+		.replace(/\//g, "_")
+		.replace(/=+$/, "");
+}
+
+/**
+ * Spend an embedded grant from this page and return the ticket-free address
+ * the frame opens (BROWSER-HANDLING.md §9.1, §16.4).
+ *
+ * The ticket never goes into the frame: a service worker the preview's
+ * application registered answers navigations of pages it controls, the
+ * frame's included, but not a request from this document. So this page
+ * fetches the bootstrap itself, the browser keeps the cookie it sets, and the
+ * frame then opens the wrapper page. The response is opaque (`no-cors`);
+ * only its `Set-Cookie` matters, and the browser applies that itself.
+ *
+ * The same random code goes on the bootstrap and on the frame address, so
+ * that frame alone is told when the browser refused the cookie
+ * (BROWSER-HANDLING.md §7.2).
+ */
+export async function bootstrapEmbedded(grant: Grant): Promise<string> {
+	const code = frameCode();
+	const bootstrap = new URL(grant.bootstrapUrl);
+	bootstrap.searchParams.set("b", code);
+	await fetch(bootstrap.href, {
+		mode: "no-cors",
+		credentials: "include",
+		cache: "no-store",
 	});
+	return `${grant.previewOrigin}${WRAPPER_PATH}?b=${code}`;
 }
 
 /**

@@ -52,6 +52,23 @@ test("a refused grant closes the blank tab and reports failure", async () => {
 	expect(tab.location.replace).not.toHaveBeenCalled();
 });
 
+test("a grant naming an untrusted address opens nothing and closes the blank tab", async () => {
+	stubFetch(() =>
+		json(200, {
+			previewOrigin: "https://ws-1234abcd-5173.preview.example.edu",
+			bootstrapUrl: "https://elsewhere.example/__portikus/bootstrap?t=x",
+			expiresAt: "2026-10-12T10:00:00.000Z",
+		}),
+	);
+	const tab = { opener: {}, location: { replace: vi.fn() }, close: vi.fn() };
+	const open = vi.fn(() => tab);
+	vi.stubGlobal("open", open);
+	expect(await openLivePreview(REF, 5173)).toBe(false);
+	expect(tab.location.replace).not.toHaveBeenCalled();
+	expect(tab.close).toHaveBeenCalled();
+	expect(open).toHaveBeenCalledTimes(1);
+});
+
 test("a listener with only a port parses", () => {
 	const bare = LiveListening.parse({ port: 8000 });
 	expect(bare).toEqual({ port: 8000, system: false });

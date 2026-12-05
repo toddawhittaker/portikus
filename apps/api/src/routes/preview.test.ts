@@ -727,7 +727,7 @@ dbTest(
 		const response = await bootstrap(
 			previewHostFor(5173),
 			ticketOf(framed.json().bootstrapUrl),
-			{ "sec-fetch-dest": "iframe", "sec-fetch-site": "cross-site" },
+			{ "sec-fetch-dest": "empty", "sec-fetch-site": "cross-site" },
 		);
 		expect(response.statusCode).toBe(200);
 		const header = String(response.headers["set-cookie"]);
@@ -771,29 +771,73 @@ dbTest("every other bootstrap keeps its strict, unpartitioned cookie", async () 
 });
 
 dbTest("a ticket is only good where it was meant to open", async () => {
-	// A ticket for the preview frame, opened as a top-level page.
-	const framed = await grant(alice, workspaceId, 5173);
-	const refusedTop = await bootstrap(
-		previewHostFor(5173),
-		ticketOf(framed.json().bootstrapUrl),
-		{ "sec-fetch-dest": "document" },
-	);
-	expect(refusedTop.statusCode).toBe(403);
-	expect(refusedTop.headers["set-cookie"]).toBeUndefined();
+	// An embedded ticket is spent by the Portikus page's own fetch, never by
+	// a navigation a preview's service worker could answer (BROWSER-HANDLING.md
+	// §16.4): opened as a page or inside a frame, it is refused.
+	for (const dest of ["document", "iframe", "script"]) {
+		const framed = await grant(alice, workspaceId, 5173);
+		const refused = await bootstrap(
+			previewHostFor(5173),
+			ticketOf(framed.json().bootstrapUrl),
+			{ "sec-fetch-dest": dest },
+		);
+		expect(refused.statusCode).toBe(403);
+		expect(refused.headers["set-cookie"]).toBeUndefined();
+	}
 
-	// A ticket for a tab, opened inside a frame.
-	const tab = await grant(alice, workspaceId, 5173, {}, "top-level");
-	const refusedFrame = await bootstrap(
-		previewHostFor(5173),
-		ticketOf(tab.json().bootstrapUrl),
-		{ "sec-fetch-dest": "iframe" },
-	);
-	expect(refusedFrame.statusCode).toBe(403);
-	expect(refusedFrame.headers["set-cookie"]).toBeUndefined();
+	// A ticket for a tab, fetched or opened inside a frame.
+	for (const dest of ["iframe", "empty"]) {
+		const tab = await grant(alice, workspaceId, 5173, {}, "top-level");
+		const refused = await bootstrap(
+			previewHostFor(5173),
+			ticketOf(tab.json().bootstrapUrl),
+			{ "sec-fetch-dest": dest },
+		);
+		expect(refused.statusCode).toBe(403);
+		expect(refused.headers["set-cookie"]).toBeUndefined();
+	}
 
 	expect(
 		await world.db.selectFrom("preview_sessions").selectAll().execute(),
 	).toHaveLength(0);
+});
+
+dbTest("a refused presentation leaves the ticket usable once", async () => {
+	const framed = await grant(alice, workspaceId, 5173);
+	const ticket = ticketOf(framed.json().bootstrapUrl);
+	const refused = await bootstrap(previewHostFor(5173), ticket, {
+		"sec-fetch-dest": "iframe",
+	});
+	expect(refused.statusCode).toBe(403);
+
+	const accepted = await bootstrap(previewHostFor(5173), ticket, {
+		"sec-fetch-dest": "empty",
+	});
+	expect(accepted.statusCode).toBe(200);
+	expect(
+		(await authorize(previewCookie(accepted), previewHostFor(5173))).statusCode,
+	).toBe(200);
+
+	// Spent by that success, so it never works again.
+	const replay = await bootstrap(previewHostFor(5173), ticket, {
+		"sec-fetch-dest": "empty",
+	});
+	expect(replay.statusCode).toBe(403);
+	expect(replay.headers["set-cookie"]).toBeUndefined();
+});
+
+dbTest("two racing bootstraps of one ticket make one session", async () => {
+	const framed = await grant(alice, workspaceId, 5173);
+	const ticket = ticketOf(framed.json().bootstrapUrl);
+	const answers = await Promise.all(
+		Array.from({ length: 4 }, () =>
+			bootstrap(previewHostFor(5173), ticket, { "sec-fetch-dest": "empty" }),
+		),
+	);
+	expect(answers.map((one) => one.statusCode).sort()).toEqual([200, 403, 403, 403]);
+	expect(
+		await world.db.selectFrom("preview_sessions").selectAll().execute(),
+	).toHaveLength(1);
 });
 
 dbTest(
@@ -836,7 +880,7 @@ dbTest("a ticket opened the way it asked for is accepted", async () => {
 	expect(
 		(
 			await bootstrap(previewHostFor(5173), ticketOf(framed.json().bootstrapUrl), {
-				"sec-fetch-dest": "iframe",
+				"sec-fetch-dest": "empty",
 			})
 		).statusCode,
 	).toBe(200);
@@ -2225,17 +2269,37 @@ dbTest(
 
 // ── A browser that blocks the embedded cookie (BROWSER-HANDLING.md §7.2) ──
 
+/** The code an embedded bootstrap shares with the frame address that follows it. */
+const FRAME_CODE = "Zr4Lq0w9sJ2mV7cY1nP5xA";
+
+/** An embedded bootstrap fetched with the frame code, as the Portikus page does. */
+async function embeddedBootstrap(host: string, code: string, extra = {}) {
+	const created = await grant(alice, workspaceId, 5173);
+	const ticket = ticketOf(created.json().bootstrapUrl);
+	return world.app.inject({
+		method: "GET",
+		url: `/__portikus/bootstrap?t=${encodeURIComponent(ticket)}&b=${code}`,
+		headers: { "x-forwarded-host": host, "sec-fetch-dest": "empty", ...extra },
+	});
+}
+
+/** A cookie-less load of the wrapper page, as Caddy asks about it. */
+async function framedWithoutCookie(host: string, uri: string, from = "127.0.0.1") {
+	return authorize(null, host, {
+		extra: {
+			"sec-fetch-dest": "iframe",
+			"x-forwarded-uri": uri,
+			"x-forwarded-for": from,
+		},
+	});
+}
+
 dbTest(
-	"a framed request with no cookie right after an embedded bootstrap says the browser blocked it",
+	"a framed request with the bootstrap's code and no cookie says the browser blocked it",
 	async () => {
-		const created = await grant(alice, workspaceId, 5173);
 		const host = previewHostFor(5173);
-		expect(
-			(await bootstrap(host, ticketOf(created.json().bootstrapUrl))).statusCode,
-		).toBe(200);
-		const response = await authorize(null, host, {
-			extra: { "sec-fetch-dest": "iframe" },
-		});
+		expect((await embeddedBootstrap(host, FRAME_CODE)).statusCode).toBe(200);
+		const response = await framedWithoutCookie(host, `/?b=${FRAME_CODE}`);
 		expect(response.statusCode).toBe(401);
 		expect(response.body).toContain("blocked");
 		expect(response.body).not.toContain("Preview session ended");
@@ -2249,36 +2313,54 @@ dbTest(
 );
 
 dbTest(
-	"a missing cookie with no recent bootstrap still says the session ended",
+	"two clients behind one address get identical refusals (SPEC.md §24.7)",
 	async () => {
-		const created = await grant(alice, workspaceId, 5173);
-		await bootstrap(previewHostFor(5173), ticketOf(created.json().bootstrapUrl));
-		// Another address, or a non-framed request, was not the one just bootstrapped.
-		const elsewhere = await authorize(null, previewHostFor(5173), {
-			extra: { "sec-fetch-dest": "iframe", "x-forwarded-for": "198.51.100.90" },
-		});
-		expect(elsewhere.body).toContain("Preview session ended");
-		const document = await authorize(null, previewHostFor(5173), {
-			extra: { "sec-fetch-dest": "document" },
-		});
-		expect(document.body).toContain("Preview session ended");
-		const otherHost = await authorize(null, previewHostFor(3000), {
-			extra: { "sec-fetch-dest": "iframe" },
-		});
-		expect(otherHost.body).toContain("Preview session ended");
+		const host = previewHostFor(5173);
+		const campus = "198.51.100.90";
+		expect(
+			(await embeddedBootstrap(host, FRAME_CODE, { "x-forwarded-for": campus }))
+				.statusCode,
+		).toBe(200);
+		// A second client on the same network knows neither the cookie nor the
+		// code: a just-opened preview and a name nobody opened look the same.
+		const answers = [
+			await framedWithoutCookie(host, "/", campus),
+			await framedWithoutCookie(host, "/?b=someone-elses-guess-00", campus),
+			await framedWithoutCookie(previewHostFor(3000), "/", campus),
+			await authorize(null, host, {
+				extra: { "sec-fetch-dest": "document", "x-forwarded-for": campus },
+			}),
+		];
+		for (const answer of answers) {
+			expect(answer.statusCode).toBe(401);
+			expect(answer.body).toBe(answers[0]?.body);
+			expect(answer.body).toContain("Preview session ended");
+			expect(answer.body).not.toContain(workspaceId);
+		}
 	},
 );
 
+dbTest("the code works only on its own host and only framed", async () => {
+	const host = previewHostFor(5173);
+	await embeddedBootstrap(host, FRAME_CODE);
+	expect(
+		(await framedWithoutCookie(previewHostFor(3000), `/?b=${FRAME_CODE}`)).body,
+	).toContain("Preview session ended");
+	const page = await authorize(null, host, {
+		extra: { "sec-fetch-dest": "document", "x-forwarded-uri": `/?b=${FRAME_CODE}` },
+	});
+	expect(page.body).toContain("Preview session ended");
+});
+
 dbTest("a tab bootstrap does not count as a blocked embedded cookie", async () => {
-	const from = { "x-forwarded-for": "198.51.100.91" };
 	const tab = await grant(alice, workspaceId, 5173, {}, "top-level");
-	await bootstrap(previewHostFor(5173), ticketOf(tab.json().bootstrapUrl), {
-		"sec-fetch-dest": "document",
-		...from,
+	const ticket = ticketOf(tab.json().bootstrapUrl);
+	await world.app.inject({
+		method: "GET",
+		url: `/__portikus/bootstrap?t=${encodeURIComponent(ticket)}&b=${FRAME_CODE}`,
+		headers: { "x-forwarded-host": previewHostFor(5173), "sec-fetch-dest": "document" },
 	});
-	const response = await authorize(null, previewHostFor(5173), {
-		extra: { "sec-fetch-dest": "iframe", ...from },
-	});
+	const response = await framedWithoutCookie(previewHostFor(5173), `/?b=${FRAME_CODE}`);
 	expect(response.body).toContain("Preview session ended");
 });
 
