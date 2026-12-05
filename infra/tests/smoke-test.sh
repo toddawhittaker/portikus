@@ -33,7 +33,7 @@
 # already running (ADR 0025).
 #
 # On the rehearsal VM with the mock OIDC provider placed
-# (infra/host/oidc-mock-place.sh place), the sign-in trial runs end to end:
+# (make rehearsal-oidc-mock), the sign-in trial runs end to end:
 # a test sign-in and keep, back to Dex passwords, then a second trial rolled
 # back.  Each trial reruns setup, so the block takes several minutes.
 # shellcheck disable=SC2034  # the sourced files read these globals
