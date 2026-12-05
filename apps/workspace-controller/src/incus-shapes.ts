@@ -67,6 +67,7 @@ export const Instance = z.object({
 	description: z.string().optional(),
 	status: z.string().optional(),
 	expanded_config: StringMap.nullish(),
+	expanded_devices: z.record(z.string(), StringMap).nullish(),
 });
 export type Instance = z.infer<typeof Instance>;
 
@@ -76,6 +77,7 @@ const ListedInstance = z.object({
 	status: z.string(),
 	config: StringMap.nullish(),
 	expanded_config: StringMap.nullish(),
+	expanded_devices: z.record(z.string(), StringMap).nullish(),
 	state: InstanceState.nullish(),
 });
 export const InstanceList = z.array(ListedInstance);
@@ -115,3 +117,15 @@ export const PoolResources = z.object({
 export const Profile = z.object({
 	config: z.record(z.string(), z.unknown()).nullish(),
 });
+
+/** `GET /1.0/networks/<name>`. */
+export const Network = z.object({
+	type: z.string().optional(),
+	managed: z.boolean().optional(),
+	config: StringMap.nullish(),
+});
+
+/** `GET /1.0/networks/<name>/leases`: what the host's DHCP server handed out. */
+export const NetworkLeases = z
+	.array(z.object({ hwaddr: z.string(), address: z.string() }))
+	.nullable();

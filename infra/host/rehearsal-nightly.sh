@@ -4,7 +4,8 @@
 # tested, it builds a fresh rehearsal VM, installs that release with apt as
 # docs/INSTALL.md tells an operator to, signs in as the administrator, builds
 # the workspace image, snapshots the VM, runs the full smoke test with a Dex
-# sign-in and the security suite, and destroys the VM on every exit path.
+# sign-in, the security suite and the load test's noisy-neighbour run
+# (SPEC.md 25.2), and destroys the VM on every exit path.
 # A failure is reported on a GitHub issue and by Pushover.
 #
 # It never touches a rehearsal VM someone else made.  It holds the rehearsal
@@ -258,6 +259,15 @@ smoke() {
 
 security() { M security-test PORTIKUS_PUBLIC_HOST="$PUBLIC_HOST" PORTIKUS_PUBLIC_PORT=443; }
 
+# Four students and one abusive workspace (SPEC.md 25.2): about 20 minutes,
+# most of it the shortened steady phase and the noisy phase.  The
+# per-workspace memory is the measured figure, not the preflight's
+# conservative default, so five fit the small rehearsal VM.
+noisy_neighbour() {
+  LOAD_STEADY_SECONDS=300 LOAD_NOISY_SECONDS=600 LOAD_MIB_PER_WORKSPACE=600 LOAD_OUT="$RUN" \
+    M load-test N=5 PORTIKUS_PUBLIC_HOST="$PUBLIC_HOST" PORTIKUS_PUBLIC_PORT=443
+}
+
 # ── Reporting ───────────────────────────────────────────────────────
 
 # Values for a curl config read from standard input: quoted, with
@@ -315,7 +325,7 @@ report_text() {
 report() {
   local version="$1" labels body number url text
   shift
-  labels=$(check_labels "${RUN}"/*smoke*.log "${RUN}"/*security*.log)
+  labels=$(check_labels "${RUN}"/*smoke*.log "${RUN}"/*security*.log "${RUN}"/*noisy*.log)
   body=$(report_text "$version" "$labels" "$@")
   number=$(gh issue list --repo "$REPO" --label bug --state open --search "\"${ISSUE_TITLE}\" in:title" \
     --json number,title --jq "map(select(.title == \"${ISSUE_TITLE}\")) | .[0].number // empty" 2>>"${RUN}/report.log") || number=""
@@ -399,9 +409,10 @@ run_steps() { # VERSION
   step "trust the mock LMS on the VM (make lti-mock-register)" register_mock_lms || return 0
   step "build the workspace image (make build-workspace-image)" build_image || return 0
   step "snapshot the VM (make rehearsal-snapshot)" snapshot || return 0
-  # Both suites run even when the first fails, so one report holds both.
+  # Every suite runs even when an earlier one fails, so one report holds all.
   step "smoke test with a Dex sign-in (make smoke-test)" smoke || true
   step "security suite (make security-test)" security || true
+  step "noisy-neighbour run (make load-test N=5)" noisy_neighbour || true
 }
 
 main() {

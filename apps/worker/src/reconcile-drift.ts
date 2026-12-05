@@ -83,11 +83,10 @@ async function syncAgentAddress(
 	ws: TrackedRow,
 	inst: ListedInstance,
 ): Promise<void> {
-	// A stopped instance's old address may be leased to another student's instance.
-	// A running instance briefly without an address keeps its last one.
-	const address =
-		inst.ipv4 ??
-		(inst.status === "Running" && ws.state !== "error" ? ws.agent_address : null);
+	// The controller reads the address from the host's DHCP lease (SPEC.md 23.5).
+	// With no lease, or more than one, there is no address to trust: an old
+	// one may now be leased to another student's instance.
+	const address = inst.ipv4;
 	if (address !== ws.agent_address) {
 		await ctx.db
 			.updateTable("workspaces")

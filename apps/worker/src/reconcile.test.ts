@@ -1289,7 +1289,7 @@ test.skipIf(skip)(
 );
 
 test.skipIf(skip)(
-	"a running row whose instance briefly has no address keeps its last one",
+	"a running row whose instance has no host-side address loses its old one",
 	async () => {
 		const id = await insertWorkspace({
 			state: "running",
@@ -1303,7 +1303,8 @@ test.skipIf(skip)(
 		const now = new Date();
 		await sweep(tdb.db, fake, cfg, now);
 		const after = await getWorkspace(id);
-		expect(after.agent_address).toBe("10.200.0.44");
+		// Fail closed: the old address may already be leased to another workspace.
+		expect(after.agent_address).toBeNull();
 		expect(after.state).toBe("running");
 	},
 );

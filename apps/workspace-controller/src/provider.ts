@@ -66,6 +66,13 @@ import {
 	validateName,
 	writableFields,
 } from "./provider-host.js";
+import {
+	bridgeOf,
+	type Lease,
+	leasedIpv4,
+	type NicOwner,
+	readLeases,
+} from "./workspace-address.js";
 
 // jscpd:ignore-start -- the worker's client mirrors this interface across HTTP.
 export interface WorkspaceProvider {
@@ -362,6 +369,14 @@ export class IncusWorkspaceProvider implements WorkspaceProvider {
 			InstanceList,
 			signal,
 		);
+		// Every workspace shares one bridge, so this is one leases read per list.
+		const leases = new Map<string, Lease[]>();
+		for (const inst of instances) {
+			const bridge = bridgeOf(inst);
+			if (inst.status === "Running" && bridge && !leases.has(bridge)) {
+				leases.set(bridge, await readLeases(this.host.client, bridge, signal));
+			}
+		}
 
 		return instances.map((inst) => {
 			let status: "Running" | "Stopped" | "Other";
@@ -372,19 +387,26 @@ export class IncusWorkspaceProvider implements WorkspaceProvider {
 			} else {
 				status = "Other";
 			}
-
-			let ipv4: string | null = null;
-			if (inst.state?.network?.eth0) {
-				const addr = inst.state.network.eth0.addresses?.find(
-					(a) => a.family === "inet" && a.scope === "global",
-				);
-				if (addr) {
-					ipv4 = addr.address;
-				}
-			}
-
-			return { name: inst.name, status, ipv4 };
+			return { name: inst.name, status, ipv4: this.hostAddress(inst, leases) };
 		});
+	}
+
+	/** The address the host leased a running instance, never the one it reports (SPEC.md 23.5). */
+	private hostAddress(
+		inst: { name: string; status: string } & NicOwner,
+		leases: Map<string, Lease[]>,
+	): string | null {
+		const bridge = bridgeOf(inst);
+		if (inst.status !== "Running" || bridge === undefined) return null;
+		const found = leasedIpv4(inst, leases.get(bridge) ?? []);
+		if (found === "ambiguous") {
+			this.host.log.warn(
+				{ instance: inst.name },
+				"instance holds more than one DHCP lease; reporting no address",
+			);
+			return null;
+		}
+		return found;
 	}
 
 	async healthy(): Promise<boolean> {
