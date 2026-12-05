@@ -558,7 +558,7 @@ export function PreviewLeaf({
 			<p className="pk-visually-hidden" role="status" data-testid="preview-status">
 				{pick.state === "picking"
 					? pick.hoverLabel || "Picking an element. Press Escape to stop."
-					: announcement(state, port)}
+					: pick.notice || announcement(state, port)}
 			</p>
 
 			<div className="pk-preview-body">

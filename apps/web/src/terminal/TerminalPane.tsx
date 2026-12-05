@@ -17,6 +17,7 @@ import { savePastedImage } from "../files/queries.js";
 import {
 	FILE_LINE_PATTERN,
 	fileRouteFor,
+	REFUSED_LINK_MESSAGE,
 	type TerminalLink,
 	urlLinkDecision,
 } from "../links.js";
@@ -147,6 +148,8 @@ export function TerminalPane({
 		if (decision?.kind === "route") go(navigate, decision.link);
 		else if (decision?.kind === "new-tab") {
 			window.open(decision.url, "_blank", "noopener,noreferrer");
+		} else {
+			toast.show({ tone: "neutral", title: REFUSED_LINK_MESSAGE, unrecorded: true });
 		}
 	}
 

@@ -32,6 +32,10 @@ import {
 
 type PickState = "idle" | "picking" | "delivering";
 
+/** How long the wrapper has to answer a start before picking is called unavailable. */
+const PICK_ARMED_WAIT_MS = 3_000;
+const PICK_UNAVAILABLE_NOTICE = "Picking is not available on this page";
+
 /** The preview pane around `frame`, which holds the pick button. */
 function paneOf(frame: HTMLIFrameElement | null): HTMLElement | null {
 	return frame?.closest<HTMLElement>(".pk-preview") ?? null;
@@ -54,6 +58,8 @@ export interface PickMode {
 	state: PickState;
 	/** The wrapper's label for the element under the pointer, while picking. */
 	hoverLabel: string;
+	/** Why pick mode ended on its own, for the status region; empty otherwise. */
+	notice: string;
 	/** `label` is how the menu named the agent, which the confirmation repeats. */
 	start: (target: AgentDropTarget, label: string) => void;
 	/** Leave pick mode; also called when the frame loads a page, since a pick belongs to the old one. */
@@ -103,6 +109,8 @@ export function usePickMode({
 }: UsePickModeOptions): PickMode {
 	const [state, setState] = useState<PickState>("idle");
 	const [hoverLabel, setHoverLabel] = useState("");
+	const [notice, setNotice] = useState("");
+	const armedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 	// The listener reads these at message time, so it never acts on a stale one.
 	const stateRef = useRef<PickState>("idle");
 	// The agent is held by id: a pane that registers again under the same id,
@@ -126,15 +134,24 @@ export function usePickMode({
 		[frame, previewOrigin],
 	);
 
-	const enter = useCallback((next: PickState) => {
-		stateRef.current = next;
-		setState(next);
-		if (next === "idle") {
-			chosenId.current = null;
-			activePickId.current = null;
-		}
-		if (next !== "picking") setHoverLabel("");
+	const clearArmedWait = useCallback(() => {
+		if (armedTimer.current) clearTimeout(armedTimer.current);
+		armedTimer.current = null;
 	}, []);
+
+	const enter = useCallback(
+		(next: PickState) => {
+			stateRef.current = next;
+			setState(next);
+			if (next !== "picking") clearArmedWait();
+			if (next === "idle") {
+				chosenId.current = null;
+				activePickId.current = null;
+			}
+			if (next !== "picking") setHoverLabel("");
+		},
+		[clearArmedWait],
+	);
 
 	const stop = useCallback(() => {
 		if (stateRef.current !== "picking" || !activePickId.current) return;
@@ -154,12 +171,22 @@ export function usePickMode({
 			chosenLabel.current = label;
 			const pickId = crypto.randomUUID();
 			activePickId.current = pickId;
+			setNotice("");
 			enter("picking");
 			// The frame takes the keyboard, so the wrapper's layer can have it.
 			frame.current.focus();
 			post({ v: 1, type: "start", pickId });
+			// A wrapper that cannot reach its configuration never answers, and
+			// would leave the student in a pick mode that Escape does not end.
+			armedTimer.current = setTimeout(() => {
+				armedTimer.current = null;
+				if (activePickId.current !== pickId || stateRef.current !== "picking") return;
+				stop();
+				leaveFrame(frame.current);
+				setNotice(PICK_UNAVAILABLE_NOTICE);
+			}, PICK_ARMED_WAIT_MS);
 		},
-		[previewOrigin, frame, post, enter],
+		[previewOrigin, frame, post, enter, stop],
 	);
 
 	/** Hand a pick to the agent chosen at the start, once. */
@@ -211,6 +238,9 @@ export function usePickMode({
 			if (!message) return;
 			if (message.pickId !== activePickId.current) return;
 			if (stateRef.current !== "picking") return;
+			// Any reply for this pick shows the wrapper is working.
+			clearArmedWait();
+			if (message.type === "armed") return;
 			if (message.type === "hover") {
 				setHoverLabel(message.label);
 				return;
@@ -224,7 +254,7 @@ export function usePickMode({
 		}
 		window.addEventListener("message", onMessage);
 		return () => window.removeEventListener("message", onMessage);
-	}, [previewOrigin, frame, enter, deliverPick]);
+	}, [previewOrigin, frame, enter, deliverPick, clearArmedWait]);
 
 	// Escape in the preview pane, or with nothing focused, leaves pick mode.
 	// Elsewhere it belongs to what has focus, such as an agent's running turn.
@@ -246,7 +276,13 @@ export function usePickMode({
 	// A new grant, a new port, or the tab closing ends a pick in progress;
 	// `stop` is the old frame's, so it tells the old page.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: frameKey and port are the triggers
-	useEffect(() => () => stop(), [frameKey, port, stop]);
+	useEffect(
+		() => () => {
+			stop();
+			setNotice("");
+		},
+		[frameKey, port, stop],
+	);
 
 	// Picking for an agent whose pane has closed would send the pick nowhere.
 	useEffect(() => {
@@ -258,5 +294,5 @@ export function usePickMode({
 			stop();
 	}, [state, targets, stop]);
 
-	return { state, hoverLabel, start, stop };
+	return { state, hoverLabel, notice, start, stop };
 }

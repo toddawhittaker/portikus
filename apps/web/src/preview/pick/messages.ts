@@ -145,6 +145,8 @@ const HoverMessage = z.strictObject({
 	pickId,
 	label: z.string().max(PICK_HOVER_LABEL_MAX_CHARS),
 });
+/** The wrapper began pick mode, so the Portikus page knows picking can work here. */
+const ArmedMessage = z.strictObject({ v: version, type: z.literal("armed"), pickId });
 const CancelledMessage = z.strictObject({
 	v: version,
 	type: z.literal("cancelled"),
@@ -157,6 +159,7 @@ export const ParentMessage = z.discriminatedUnion("type", [StartMessage, StopMes
 export type ParentMessage = z.infer<typeof ParentMessage>;
 
 export const WrapperMessage = z.discriminatedUnion("type", [
+	ArmedMessage,
 	HoverMessage,
 	CancelledMessage,
 	PickedReply,

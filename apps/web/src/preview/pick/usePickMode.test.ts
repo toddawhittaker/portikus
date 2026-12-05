@@ -548,3 +548,69 @@ test("nothing starts without a frame to pick from", () => {
 	act(() => result.current.start(target(), "Menu label"));
 	expect(result.current.state).toBe("idle");
 });
+
+const armed = (pickId = "pick-1") => ({ v: 1, type: "armed", pickId });
+
+test("a wrapper that answers armed keeps pick mode on past the wait", () => {
+	vi.useFakeTimers();
+	const { result } = setup();
+	act(() => result.current.start(target(), "Menu label"));
+	send(armed());
+	act(() => vi.advanceTimersByTime(10_000));
+	expect(result.current.state).toBe("picking");
+	expect(result.current.notice).toBe("");
+});
+
+test("a wrapper that stays silent for 3 seconds ends pick mode, tells it to stop and says so", () => {
+	vi.useFakeTimers();
+	const post = vi.spyOn(iframe.contentWindow as Window, "postMessage");
+	const { result } = setup();
+	act(() => result.current.start(target(), "Menu label"));
+	expect(iframe.ownerDocument.activeElement).toBe(iframe);
+	act(() => vi.advanceTimersByTime(2_999));
+	expect(result.current.state).toBe("picking");
+	act(() => vi.advanceTimersByTime(1));
+	expect(result.current.state).toBe("idle");
+	expect(result.current.notice).toBe("Picking is not available on this page");
+	expect(post).toHaveBeenLastCalledWith(
+		{ v: 1, type: "stop", pickId: "pick-1" },
+		ORIGIN,
+	);
+	expect(document.activeElement).toBe(pickButton);
+});
+
+test("a hover or a late armed from the wrapper counts as an answer, but another pick's armed does not", () => {
+	vi.useFakeTimers();
+	const { result } = setup();
+	act(() => result.current.start(target(), "Menu label"));
+	send(armed("pick-9"));
+	send(armed(), { origin: "https://evil.example" });
+	send(armed(), { source: other.contentWindow });
+	act(() => vi.advanceTimersByTime(3_000));
+	expect(result.current.state).toBe("idle");
+
+	act(() => result.current.start(target("t2"), "Second"));
+	expect(result.current.notice).toBe("");
+	send({ v: 1, type: "hover", pickId: "pick-2", label: "h1" });
+	act(() => vi.advanceTimersByTime(10_000));
+	expect(result.current.state).toBe("picking");
+});
+
+test("the wait ends with the pick, so a stopped pick does not announce later", () => {
+	vi.useFakeTimers();
+	const { result } = setup();
+	act(() => result.current.start(target(), "Menu label"));
+	act(() => result.current.stop());
+	act(() => vi.advanceTimersByTime(10_000));
+	expect(result.current.notice).toBe("");
+});
+
+test("the notice clears when the next pick starts", () => {
+	vi.useFakeTimers();
+	const { result } = setup();
+	act(() => result.current.start(target(), "Menu label"));
+	act(() => vi.advanceTimersByTime(3_000));
+	expect(result.current.notice).not.toBe("");
+	act(() => result.current.start(target("t2"), "Second"));
+	expect(result.current.notice).toBe("");
+});

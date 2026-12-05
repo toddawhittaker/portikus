@@ -34,11 +34,15 @@ async function mount({
 	const outer = document.createElement("iframe");
 	document.body.append(outer);
 	const win = outer.contentWindow as Window;
+	// The armed replies are kept apart, so the other tests see only what they ask about.
 	const posted: unknown[] = [];
+	const armed: unknown[] = [];
 	const targets: unknown[] = [];
 	vi.spyOn(win.parent, "postMessage").mockImplementation(
 		(message: unknown, target: unknown) => {
-			posted.push(message);
+			(message as { type: string }).type === "armed"
+				? armed.push(message)
+				: posted.push(message);
 			targets.push(target);
 		},
 	);
@@ -59,7 +63,7 @@ async function mount({
 		win.dispatchEvent(
 			new MessageEvent("message", { data, source: source as Window, origin }),
 		);
-	return { win, app, posted, targets, send, draw, fetch };
+	return { win, app, posted, armed, targets, send, draw, fetch };
 }
 
 const types = (posted: unknown[]) =>
@@ -354,6 +358,25 @@ describe("the wrapper's configuration", () => {
 		expect(win.document.querySelector(".pick-layer")).toBeNull();
 	});
 
+	it("drops an early start that the Portikus page stopped before the configuration came", async () => {
+		const { win, send, posted, armed, settle, ok } = await mountWaiting();
+		send(start());
+		send(stop());
+		await settle(ok(PORTIKUS));
+		expect(win.document.querySelector(".pick-layer")).toBeNull();
+		expect(posted).toEqual([]);
+		expect(armed).toEqual([]);
+	});
+
+	it("keeps an early start when the stop before the configuration names another pick or comes from another origin", async () => {
+		const { win, send, settle, ok } = await mountWaiting();
+		send(start(A));
+		send(stop(B));
+		send(stop(A), win.parent, "https://evil.example");
+		await settle(ok(PORTIKUS));
+		expect(win.document.querySelector(".pick-layer")).not.toBeNull();
+	});
+
 	it.each([
 		["a failed request", vi.fn(async () => Promise.reject(new Error("offline")))],
 		["a refusal", configAnswer({ portikusOrigin: PORTIKUS }, false)],
@@ -444,6 +467,41 @@ describe("who the wrapper obeys and answers", () => {
 		send(start(), win.parent, "http://portikus.example");
 		expect(win.document.querySelector(".pick-layer")).toBeNull();
 		expect(posted).toEqual([]);
+	});
+});
+
+describe("the armed reply", () => {
+	it("is posted once when a pick mode begins, to the configured origin and with the pick's ID", async () => {
+		const { win, send, armed, targets } = await mount();
+		send(start(A));
+		expect(win.document.querySelector(".pick-layer")).not.toBeNull();
+		expect(armed).toEqual([{ v: 1, type: "armed", pickId: A }]);
+		expect(targets).toEqual([PORTIKUS]);
+		expect(parseWrapperMessage(armed[0])).toEqual({ v: 1, type: "armed", pickId: A });
+	});
+
+	it("is posted after an early start once the configuration arrives, and not before", async () => {
+		let answer: (response: Response) => void = () => {};
+		const fetch = vi.fn(() => new Promise<Response>((done) => (answer = done)));
+		const { send, armed } = await mount({ fetch });
+		send(start(A));
+		expect(armed).toEqual([]);
+		answer({ ok: true, json: async () => ({ portikusOrigin: PORTIKUS }) } as Response);
+		await new Promise((done) => setTimeout(done, 0));
+		expect(armed).toEqual([{ v: 1, type: "armed", pickId: A }]);
+	});
+
+	it("is not posted for a start that is refused, repeated or that comes after a failed configuration", async () => {
+		const { win, send, armed } = await mount();
+		send(start(A), win.parent, "https://evil.example");
+		expect(armed).toEqual([]);
+		send(start(A));
+		send(start(A));
+		expect(armed).toHaveLength(1);
+
+		const failed = await mount({ fetch: configAnswer({}, false) });
+		failed.send(start(A));
+		expect(failed.armed).toEqual([]);
 	});
 });
 

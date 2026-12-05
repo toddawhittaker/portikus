@@ -1,6 +1,8 @@
+import { ToastProvider } from "@portikus/ui";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useEffect } from "react";
 import { afterEach, expect, test, vi } from "vitest";
+import { REFUSED_LINK_MESSAGE } from "../../links.js";
 import type { UseXtermOptions } from "../../terminal/useXterm.js";
 import { LOSS_TEXT, lossSummary } from "./lossText.js";
 import { createSessionHost, RootShellSession } from "./RootShellSession.js";
@@ -49,19 +51,21 @@ function renderSession(
 	const onExited = vi.fn(handlers.onExited);
 	const onLossChange = vi.fn(handlers.onLossChange);
 	const view = render(
-		<RootShellSession
-			shellId="s1"
-			host={host}
-			name="Root shell 1"
-			theme="dark"
-			screenReaderMode={false}
-			visible={true}
-			focused={true}
-			onFocus={vi.fn()}
-			onLeave={vi.fn()}
-			onExited={onExited}
-			onLossChange={onLossChange}
-		/>,
+		<ToastProvider>
+			<RootShellSession
+				shellId="s1"
+				host={host}
+				name="Root shell 1"
+				theme="dark"
+				screenReaderMode={false}
+				visible={true}
+				focused={true}
+				onFocus={vi.fn()}
+				onLeave={vi.fn()}
+				onExited={onExited}
+				onLossChange={onLossChange}
+			/>
+		</ToastProvider>,
 	);
 	return { host, onExited, onLossChange, view };
 }
@@ -155,7 +159,13 @@ test.each([
 	const open = vi.fn();
 	vi.stubGlobal("open", open);
 	renderSession();
-	xtermOptions.at(-1)?.openUrl(url);
+	act(() => xtermOptions.at(-1)?.openUrl(url));
 	if (opens) expect(open).toHaveBeenCalledWith(url, "_blank", "noopener,noreferrer");
 	else expect(open).not.toHaveBeenCalled();
+	// A refused address says so, politely; one that opens needs no message.
+	expect(screen.queryAllByText(REFUSED_LINK_MESSAGE)).toHaveLength(opens ? 0 : 1);
+	if (!opens)
+		expect(
+			screen.getByText(REFUSED_LINK_MESSAGE).closest('[role="status"]'),
+		).not.toBeNull();
 });
