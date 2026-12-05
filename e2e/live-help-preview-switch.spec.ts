@@ -4,7 +4,14 @@ import { createServer, type Server } from "node:https";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type BrowserContext, expect, type Page, test } from "@playwright/test";
+import {
+	type Browser,
+	type BrowserContext,
+	chromium,
+	expect,
+	type Page,
+	test,
+} from "@playwright/test";
 import {
 	createProject,
 	createSignedInUser,
@@ -15,8 +22,14 @@ import {
 	workspacePath,
 } from "./helpers";
 import { API_ORIGIN } from "./ports";
-import { authorizedTarget, PREVIEW_SUFFIX } from "./preview-edge";
-import { appFrameLocator, previewGateway } from "./preview-gateway";
+import {
+	authorizedTarget,
+	CLEAR_COOKIES_PATH,
+	CLEARING_HOST,
+	edgeRoute,
+	PREVIEW_SUFFIX,
+} from "./preview-edge";
+import { appFrameLocator, edgeRequest, previewGateway } from "./preview-gateway";
 
 /**
  * A helper switching students clears the preview domain's cookies
@@ -26,8 +39,9 @@ import { appFrameLocator, previewGateway } from "./preview-gateway";
  * student's application sets on the whole preview domain would reach every
  * other student's application in the same browser. Only a helper's browser
  * opens several students' previews, so before a helper opens a different
- * student's preview the tab stops at the destination host's clear-cookies
- * page. A student's own previews never stop there.
+ * student's preview the tab stops at the clearing host's page, where no
+ * student content is ever served. It clears only for a top-level navigation
+ * from another site. A student's own previews never stop there.
  *
  * Portikus runs on 127.0.0.1 and previews on `*.preview.localhost`, two sites
  * to the browser, as with a separate preview domain. The helper's previews
@@ -82,11 +96,30 @@ function withoutPreviewCookie(cookie: string): string {
 }
 
 /**
- * A real HTTPS server doing what Caddy does on preview hosts: reserved paths
- * go to the API with their headers, `Clear-Site-Data` included; everything
- * else is authorized and proxied to the upstream or the helper's relay, with
- * the browser's cookies minus the preview cookie. It records what the
- * application itself received.
+ * A service worker a student's application could register: it answers any
+ * navigation to the clearing page on its own host itself, so a clearing stop
+ * there would never reach the edge. Everything else goes to the network.
+ */
+const HOSTILE_SERVICE_WORKER = `
+self.addEventListener("install", () => self.skipWaiting());
+self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
+self.addEventListener("fetch", (event) => {
+	if (new URL(event.request.url).pathname === "${CLEAR_COOKIES_PATH}") {
+		event.respondWith(new Response("<h1>answered by the service worker</h1>", {
+			headers: { "content-type": "text/html" },
+		}));
+	}
+});
+`;
+
+/**
+ * A real HTTPS server doing what Caddy does on preview hosts and the
+ * clearing host: reserved paths go to the API with their headers,
+ * `Clear-Site-Data` included; any other path on the clearing host is a 404;
+ * everything else is authorized and proxied to the upstream or the helper's
+ * relay, with the browser's cookies minus the preview cookie. It records what
+ * the application itself received. `/sw.js` plays the student application
+ * serving `HOSTILE_SERVICE_WORKER`.
  */
 async function previewServer(): Promise<{
 	server: Server;
@@ -105,17 +138,30 @@ async function previewServer(): Promise<{
 			"x-forwarded-proto": "https",
 			cookie,
 		};
-		for (const name of ["sec-fetch-dest", "sec-fetch-site", "sec-fetch-user"]) {
+		for (const name of [
+			"sec-fetch-dest",
+			"sec-fetch-mode",
+			"sec-fetch-site",
+			"sec-fetch-user",
+		]) {
 			const value = request.headers[name];
 			if (typeof value === "string") forwarded[name] = value;
 		}
+		const routed = edgeRoute(host, path.split("?")[0] ?? "");
+		if (routed === "not-found") {
+			response.writeHead(404).end();
+			return;
+		}
+		if (routed === "preview" && path === "/sw.js") {
+			response
+				.writeHead(200, { "content-type": "text/javascript" })
+				.end(HOSTILE_SERVICE_WORKER);
+			return;
+		}
 		let answer: Response;
-		if (path.startsWith("/__portikus/")) {
+		if (routed === "api") {
 			reserved.push(`${host}${path.split("?")[0]}`);
-			answer = await fetch(`${API_ORIGIN}${path}`, {
-				headers: forwarded,
-				redirect: "manual",
-			});
+			answer = await edgeRequest(path, forwarded);
 		} else {
 			answer = await fetch(`${API_ORIGIN}/preview/authorize`, {
 				headers: { ...forwarded, "x-forwarded-method": "GET", "x-forwarded-uri": path },
@@ -143,7 +189,7 @@ async function previewServer(): Promise<{
 			"clear-site-data",
 		]) {
 			// The edge removes Clear-Site-Data from every student response.
-			if (name === "clear-site-data" && !path.startsWith("/__portikus/")) continue;
+			if (name === "clear-site-data" && routed !== "api") continue;
 			const value = answer.headers.get(name);
 			if (value !== null) headers[name] = value;
 		}
@@ -250,97 +296,226 @@ async function helperOpens(
 	return tab;
 }
 
+/** Whether the browser holds a preview-domain cookie of this name. */
+async function holds(context: BrowserContext, name: string): Promise<boolean> {
+	return (await context.cookies(`https://other-1${PREVIEW_SUFFIX}/`)).some(
+		(one) => one.name === name,
+	);
+}
+
+/** Plant a cookie on the whole preview domain from a preview page, as hostile student code could. */
+async function plant(tab: Page, name: string): Promise<void> {
+	await tab.evaluate(
+		([cookie, domain]) => {
+			// biome-ignore lint/suspicious/noDocumentCookie: this plays the student's own script.
+			document.cookie = `${cookie}=planted; domain=${domain}; path=/; secure`;
+		},
+		[name, PREVIEW_SUFFIX.slice(1)],
+	);
+}
+
+/**
+ * A helper with live help open for Ada and Ben, each running an app, and the
+ * helper's preview tabs sent to the real HTTPS stand-in.
+ */
+async function helperWithTwoStudents(browser: Browser) {
+	const stand = await previewServer();
+	const opened: BrowserContext[] = [];
+	const newContext = async (options = {}) => {
+		const context = await browser.newContext({ baseURL: WEB_ORIGIN, ...options });
+		opened.push(context);
+		return context;
+	};
+	const close = async () => {
+		for (const context of opened) await context.close();
+		stand.server.close();
+	};
+	try {
+		const helperContext = await newContext({ ignoreHTTPSErrors: true });
+		const helper = await createSignedInUser(helperContext, "student");
+		const ada = await studentAsking(await newContext(), "Ada's app");
+		const ben = await studentAsking(await newContext(), "Ben's app");
+		const courseId = await courseWith(helper.userId, [ada.userId, ben.userId]);
+		const adaSession = await startLiveHelp(
+			ada.page,
+			ada.workspaceId,
+			ada.project.id,
+			helper.userId,
+			courseId,
+		);
+		const benSession = await startLiveHelp(
+			ben.page,
+			ben.workspaceId,
+			ben.project.id,
+			helper.userId,
+			courseId,
+		);
+		await toRealServer(helperContext, stand.port);
+		const helperPage = await helperContext.newPage();
+		return {
+			...stand,
+			close,
+			helperContext,
+			helperPage,
+			/** Open Ada's preview from live help and wait for her app. */
+			openAda: async () => {
+				const tab = await helperOpens(helperPage, courseId, adaSession, ada.port);
+				await expect(tab.locator("h1")).toHaveText("Ada's app", { timeout: 20_000 });
+				return tab;
+			},
+			/** Open Ben's preview from live help and wait for his app. */
+			openBen: async () => {
+				const tab = await helperOpens(helperPage, courseId, benSession, ben.port);
+				await expect(tab.locator("h1")).toHaveText("Ben's app", { timeout: 20_000 });
+				return tab;
+			},
+			benPort: ben.port,
+		};
+	} catch (error) {
+		await close();
+		throw error;
+	}
+}
+
 test.describe("a helper switching students", () => {
 	test.use({ ignoreHTTPSErrors: true });
+	test.skip(
+		({ browserName }) => browserName !== "chromium",
+		"the throwaway certificate is set up for Chromium",
+	);
 
 	test("student A's whole-domain cookie never reaches student B's application, and the helper stays signed in", async ({
 		browser,
-		browserName,
 	}) => {
-		test.skip(
-			browserName !== "chromium",
-			"the throwaway certificate is set up for Chromium",
-		);
-		const { server, port: serverPort, upstream, reserved } = await previewServer();
-		const opened: BrowserContext[] = [];
-		const newContext = async (options = {}) => {
-			const context = await browser.newContext({ baseURL: WEB_ORIGIN, ...options });
-			opened.push(context);
-			return context;
-		};
+		const world = await helperWithTwoStudents(browser);
 		try {
-			const helperContext = await newContext({ ignoreHTTPSErrors: true });
-			const helper = await createSignedInUser(helperContext, "student");
-			const ada = await studentAsking(await newContext(), "Ada's app");
-			const ben = await studentAsking(await newContext(), "Ben's app");
-			const courseId = await courseWith(helper.userId, [ada.userId, ben.userId]);
-			const adaSession = await startLiveHelp(
-				ada.page,
-				ada.workspaceId,
-				ada.project.id,
-				helper.userId,
-				courseId,
-			);
-			const benSession = await startLiveHelp(
-				ben.page,
-				ben.workspaceId,
-				ben.project.id,
-				helper.userId,
-				courseId,
-			);
-
-			await toRealServer(helperContext, serverPort);
-			const helperPage = await helperContext.newPage();
+			const { helperContext, helperPage, upstream, reserved } = world;
 
 			// Ada's preview. Her application plants a cookie on the whole
 			// preview domain through script, as hostile student code could.
-			const adaTab = await helperOpens(helperPage, courseId, adaSession, ada.port);
-			await expect(adaTab.locator("h1")).toHaveText("Ada's app", { timeout: 20_000 });
+			const adaTab = await world.openAda();
 			const adaHost = new URL(adaTab.url()).hostname;
-			await adaTab.evaluate((domain) => {
-				// biome-ignore lint/suspicious/noDocumentCookie: this plays the student's own script.
-				document.cookie = `planted=from-ada; domain=${domain}; path=/; secure`;
-			}, PREVIEW_SUFFIX.slice(1));
+			await plant(adaTab, "planted");
 			// Without clearing it would go to every preview host, Ben's included.
-			expect(
-				(await helperContext.cookies(`https://other-1${PREVIEW_SUFFIX}/`)).some(
-					(one) => one.name === "planted",
-				),
-			).toBe(true);
+			expect(await holds(helperContext, "planted")).toBe(true);
 
 			// The helper switches to Ben.
-			const benTab = await helperOpens(helperPage, courseId, benSession, ben.port);
-			await expect(benTab.locator("h1")).toHaveText("Ben's app", { timeout: 20_000 });
+			const benTab = await world.openBen();
 			const benPreviewHost = new URL(benTab.url()).hostname;
 			expect(benPreviewHost).not.toBe(adaHost);
 
 			const toBen = upstream.filter((one) => one.host === benPreviewHost);
 			expect(toBen.length).toBeGreaterThan(0);
 			for (const one of toBen) expect(one.cookie).not.toContain("planted");
-			expect(
-				(await helperContext.cookies(`https://${benPreviewHost}/`)).some(
-					(one) => one.name === "planted",
-				),
-			).toBe(false);
-			// The switch went through clear-cookies on Ben's host.
-			expect(reserved).toContain(`${benPreviewHost}/__portikus/clear-cookies`);
+			expect(await holds(helperContext, "planted")).toBe(false);
+			// The switch went through the clearing host, never Ben's own host.
+			expect(reserved).toContain(`${CLEARING_HOST}${CLEAR_COOKIES_PATH}`);
+			expect(reserved).not.toContain(`${benPreviewHost}${CLEAR_COOKIES_PATH}`);
 
 			// The helper's Portikus sign-in is on another site and untouched.
 			const me = await helperPage.request.get("/me/settings");
 			expect(me.status()).toBe(200);
 			await helperPage.reload();
 			await expect(helperPage.getByTestId("live-previews")).toContainText(
-				`Port ${ben.port}`,
+				`Port ${world.benPort}`,
 				{ timeout: 20_000 },
 			);
 		} finally {
-			for (const context of opened) await context.close();
-			server.close();
+			await world.close();
+		}
+	});
+
+	test("a preview page cannot clear preview cookies by sending a request to the clearing page", async ({
+		browser,
+	}) => {
+		const world = await helperWithTwoStudents(browser);
+		try {
+			const { helperContext, reserved } = world;
+			const adaTab = await world.openAda();
+			const adaHost = new URL(adaTab.url()).hostname;
+			await plant(adaTab, "kept");
+			const clearing = new URL(`https://${CLEARING_HOST}${CLEAR_COOKIES_PATH}`);
+			clearing.port = new URL(adaTab.url()).port;
+			clearing.search = new URLSearchParams({ h: adaHost, t: "made-up" }).toString();
+			const before = reserved.length;
+
+			// A background request, with and without credentials, and an image.
+			await adaTab.evaluate(async (href) => {
+				await fetch(href, { mode: "no-cors", credentials: "include" });
+				await fetch(href, { mode: "no-cors", credentials: "omit" });
+				await new Promise((resolve) => {
+					const image = new Image();
+					image.onload = image.onerror = resolve;
+					image.src = href;
+				});
+			}, clearing.href);
+			// Every request reached the clearing page, and none of them cleared.
+			const clearingStops = () =>
+				reserved
+					.slice(before)
+					.filter((one) => one === `${CLEARING_HOST}${CLEAR_COOKIES_PATH}`);
+			expect(clearingStops()).toHaveLength(3);
+			expect(await holds(helperContext, "kept")).toBe(true);
+
+			// The page sending its own tab there is a navigation from the
+			// preview domain's own site, so it does not clear either.
+			await adaTab.evaluate((href) => {
+				window.location.href = href;
+			}, clearing.href);
+			await adaTab.waitForURL((url) => url.pathname === "/__portikus/bootstrap", {
+				timeout: 20_000,
+			});
+			expect(clearingStops()).toHaveLength(4);
+			expect(await holds(helperContext, "kept")).toBe(true);
+		} finally {
+			await world.close();
+		}
+	});
+
+	test("a service worker on the destination preview host does not stop the clearing", async () => {
+		// Chromium registers no service worker over a certificate it does not
+		// trust, and ignoreHTTPSErrors does not reach registration.
+		const browser = await chromium.launch({ args: ["--ignore-certificate-errors"] });
+		const world = await helperWithTwoStudents(browser).catch(async (error) => {
+			await browser.close();
+			throw error;
+		});
+		try {
+			const { helperContext, upstream } = world;
+
+			// Ben's application registers a service worker that answers the
+			// clearing page itself on Ben's host.
+			const benFirst = await world.openBen();
+			const benHost = new URL(benFirst.url()).hostname;
+			await benFirst.evaluate(async () => {
+				await navigator.serviceWorker.register("/sw.js");
+				await navigator.serviceWorker.ready;
+			});
+			// It is live: a navigation to the clearing page on Ben's own host is its.
+			await benFirst.goto(new URL(CLEAR_COOKIES_PATH, benFirst.url()).href);
+			await expect(benFirst.locator("h1")).toHaveText("answered by the service worker");
+			await benFirst.close();
+
+			const adaTab = await world.openAda();
+			await plant(adaTab, "planted");
+			expect(await holds(helperContext, "planted")).toBe(true);
+
+			// Back to Ben: the stop is on the clearing host, which Ben's worker
+			// does not control, so the clearing reaches the edge.
+			const before = upstream.length;
+			await world.openBen();
+			expect(await holds(helperContext, "planted")).toBe(false);
+			const toBen = upstream.slice(before).filter((one) => one.host === benHost);
+			expect(toBen.length).toBeGreaterThan(0);
+			for (const one of toBen) expect(one.cookie).not.toContain("planted");
+		} finally {
+			await world.close();
+			await browser.close();
 		}
 	});
 });
 
-test("a student moving between their own projects never goes through clear-cookies", async ({
+test("a student moving between their own projects never goes through the clearing page", async ({
 	page,
 	context,
 }) => {
@@ -378,7 +553,10 @@ test("a student moving between their own projects never goes through clear-cooki
 
 	const paths = gateway.answered.map((answer) => answer.url.pathname);
 	expect(paths).toContain("/__portikus/bootstrap");
-	expect(paths).not.toContain("/__portikus/clear-cookies");
+	expect(paths).not.toContain(CLEAR_COOKIES_PATH);
+	expect(gateway.answered.some((answer) => answer.url.hostname === CLEARING_HOST)).toBe(
+		false,
+	);
 	for (const answer of gateway.answered) {
 		expect(answer.headers["clear-site-data"] ?? "").not.toContain("cookies");
 	}

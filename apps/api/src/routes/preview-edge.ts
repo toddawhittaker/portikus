@@ -1,10 +1,14 @@
 import { sessionGate } from "@portikus/auth";
 import type { ApiConfig } from "@portikus/config";
 import {
+	BOOTSTRAP_PATH,
+	CLEAR_COOKIES_PATH,
+	clearingHost,
 	type ListeningService,
 	type PreviewPresentation,
 	parsePreviewHost,
 	previewSiteIsSeparate,
+	WRAPPER_PATH,
 } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -65,9 +69,6 @@ function previewCookieName(config: ApiConfig): string {
 export const PREVIEW_SESSION_CAP = 2000;
 const PREVIEW_SESSION_CAP_WINDOW_MS = 10_000;
 
-/** Portikus's wrapper page on the preview origin, which frames an embedded preview. */
-const WRAPPER_PATH = "/__portikus/frame/";
-
 /** RFC 6265 cookie-name characters, so nothing else reaches a header. */
 const COOKIE_NAME = /^[!#$%&'*+\-.0-9A-Z^_`a-z|~]+$/;
 
@@ -92,12 +93,15 @@ const BootstrapQuery = z.object({
 });
 
 /**
- * The clear-cookies address carries a ticket and nothing else. Only the
- * characters a ticket is made of are accepted, so what goes back into the
- * page can only ever be a path on this same host.
+ * The clearing page's address carries the destination preview host and a
+ * ticket, and nothing else. The ticket may hold only the characters a ticket
+ * is made of; the host is checked as a preview host by the route.
  */
 const ClearCookiesQuery = z
-	.object({ t: z.string().regex(/^[A-Za-z0-9_-]{1,200}$/) })
+	.object({
+		h: z.string().max(253),
+		t: z.string().regex(/^[A-Za-z0-9_-]{1,200}$/),
+	})
 	.strict();
 
 /**
@@ -218,7 +222,7 @@ export function registerPreviewEdgeRoutes(
 
 	// ── Preview host: Caddy proxies these two paths straight to the API ──
 
-	app.get("/__portikus/bootstrap", async (request, reply) => {
+	app.get(BOOTSTRAP_PATH, async (request, reply) => {
 		const host = requestHost(config, request.headers as Record<string, unknown>);
 		const query = BootstrapQuery.safeParse(request.query);
 		if (!host || !query.success) return page(reply, 403, refusedPage());
@@ -343,25 +347,37 @@ export function registerPreviewEdgeRoutes(
 	 * sent only when the Portikus host is on a different site; otherwise it
 	 * would sign the helper out. Student responses may never carry it.
 	 *
+	 * It answers only on the clearing host, where no student content is ever
+	 * served, so no student service worker can answer the navigation instead.
+	 * It clears only for a top-level navigation from another site, so a
+	 * preview page cannot wipe every preview cookie with a background request
+	 * or by sending its own tab here.
+	 *
 	 * The ticket is not looked up or spent here, so every caller gets the
-	 * same page. The page sends the tab on to the bootstrap on this same host
-	 * by a relative address, which is why this can never redirect elsewhere.
+	 * same page. The page sends the tab on to the destination's bootstrap, by
+	 * an address built only from the checked host and the ticket.
 	 */
-	app.get("/__portikus/clear-cookies", async (request, reply) => {
+	app.get(CLEAR_COOKIES_PATH, async (request, reply) => {
 		const host = requestHost(config, request.headers as Record<string, unknown>);
 		const query = ClearCookiesQuery.safeParse(request.query);
 		if (
-			!host ||
+			host !== clearingHost(config.PREVIEW_SUFFIX) ||
 			!query.success ||
-			parsePreviewHost(host, config.PREVIEW_SUFFIX) === null
+			parsePreviewHost(query.data.h, config.PREVIEW_SUFFIX) === null
 		) {
 			return page(reply, 403, refusedPage());
 		}
-		if (clearsPreviewDomain) reply.header("clear-site-data", '"cookies"');
+		const headers = request.headers as Record<string, unknown>;
+		if (clearsPreviewDomain && crossSiteNavigation(headers)) {
+			reply.header("clear-site-data", '"cookies"');
+		}
+		const destination = previewOriginFor(config, query.data.h.toLowerCase());
 		return page(
 			reply,
 			200,
-			bootstrapPage(`/__portikus/bootstrap?t=${encodeURIComponent(query.data.t)}`),
+			bootstrapPage(
+				`${destination}${BOOTSTRAP_PATH}?t=${encodeURIComponent(query.data.t)}`,
+			),
 			bootstrapPagePolicy(config.PUBLIC_URL, "top-level"),
 		);
 	});
@@ -720,6 +736,22 @@ export function helperRelayCheck(
 		if (workspace?.state !== "running") return false;
 		return previewAccess(lookup) === "helper";
 	};
+}
+
+/**
+ * A top-level navigation that did not come from the preview domain's own
+ * site: `Sec-Fetch-Mode: navigate` with `Sec-Fetch-Dest: document`, or a
+ * browser that sends neither, and a `Sec-Fetch-Site` that is not same-site
+ * or same-origin (BROWSER-HANDLING.md §7.4).
+ */
+function crossSiteNavigation(headers: Record<string, unknown>): boolean {
+	const mode = headerValue(headers["sec-fetch-mode"]);
+	const dest = headerValue(headers["sec-fetch-dest"]);
+	const navigation =
+		(mode === "navigate" && dest === "document") ||
+		(mode === undefined && dest === undefined);
+	const site = headerValue(headers["sec-fetch-site"]);
+	return navigation && site !== "same-site" && site !== "same-origin";
 }
 
 /** A page or Preview-iframe navigation the user started. */

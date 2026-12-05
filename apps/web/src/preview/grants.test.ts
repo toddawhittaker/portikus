@@ -8,6 +8,7 @@ import { json, stubFetch } from "../test-utils.js";
 import {
 	bootstrapEmbedded,
 	checkedGrant,
+	LAST_PREVIEWED_KEY,
 	openPreviewInNewTab,
 	requestGrant,
 	UNTRUSTED_PREVIEW_TEXT,
@@ -23,6 +24,7 @@ const GOOD = {
 afterEach(() => {
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
+	localStorage.clear();
 });
 
 test("a grant on its own preview origin passes unchanged", () => {
@@ -134,4 +136,42 @@ test("an untrusted tab grant opens nothing and closes the blank tab", async () =
 	expect(open).toHaveBeenCalledTimes(1);
 	// Only the grant request was made.
 	expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+// A helper's own preview counts as a switch to the next student's
+// (SPEC.md §24.3, BROWSER-HANDLING.md §7.4).
+
+test("opening one's own preview in a tab records one's own workspace and goes straight to the bootstrap", async () => {
+	localStorage.setItem(LAST_PREVIEWED_KEY, "someone-else");
+	stubFetch(() => json(201, GOOD));
+	const tab = { opener: {}, location: { replace: vi.fn() }, close: vi.fn() };
+	vi.stubGlobal(
+		"open",
+		vi.fn(() => tab),
+	);
+	expect(await openPreviewInNewTab("w1", 5173)).toBe(true);
+	expect(tab.location.replace).toHaveBeenCalledWith(GOOD.bootstrapUrl);
+	expect(localStorage.getItem(LAST_PREVIEWED_KEY)).toBe("alice");
+});
+
+test("every own grant records one's own workspace, embedded ones included", async () => {
+	stubFetch(() => json(201, GOOD));
+	await requestGrant("w1", 5173, "embedded");
+	expect(localStorage.getItem(LAST_PREVIEWED_KEY)).toBe("alice");
+});
+
+test("an untrusted grant records nothing", async () => {
+	stubFetch(() => json(201, { ...GOOD, bootstrapUrl: "https://evil.example/x?t=1" }));
+	await expect(requestGrant("w1", 5173, "top-level")).rejects.toThrow();
+	expect(localStorage.getItem(LAST_PREVIEWED_KEY)).toBeNull();
+});
+
+test("a store that refuses writes does not stop one's own preview", async () => {
+	vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+		throw new Error("blocked");
+	});
+	stubFetch(() => json(201, GOOD));
+	expect((await requestGrant("w1", 5173, "top-level")).bootstrapUrl).toBe(
+		GOOD.bootstrapUrl,
+	);
 });

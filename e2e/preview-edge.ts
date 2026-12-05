@@ -9,6 +9,30 @@
 /** The preview suffix the end-to-end API is configured with. */
 export const PREVIEW_SUFFIX = ".preview.localhost";
 
+// e2e cannot import @portikus/contracts; these are its CLEARING_HOST_LABEL
+// under the suffix, CLEAR_COOKIES_PATH and BOOTSTRAP_PATH.
+/** The reserved host a helper's tab clears preview cookies on (BROWSER-HANDLING.md §7.4). */
+export const CLEARING_HOST = `clear${PREVIEW_SUFFIX}`;
+export const CLEAR_COOKIES_PATH = "/__portikus/clear-cookies";
+const BOOTSTRAP_PATH = "/__portikus/bootstrap";
+const RESET_PATH = "/__portikus/reset";
+
+/**
+ * What the edge does with a request before any authorization, as the
+ * Caddyfile's preview site does: on the clearing host only the clearing page
+ * goes to the API and every other path is a 404; on a preview host the
+ * bootstrap and reset go to the API and everything else is the preview's.
+ */
+export function edgeRoute(
+	hostname: string,
+	pathname: string,
+): "api" | "not-found" | "preview" {
+	if (hostname === CLEARING_HOST) {
+		return pathname === CLEAR_COOKIES_PATH ? "api" : "not-found";
+	}
+	return pathname === BOOTSTRAP_PATH || pathname === RESET_PATH ? "api" : "preview";
+}
+
 /**
  * An `Origin` as the deployed edge would see it. The stand-in's browser talks
  * plain HTTP where Caddy terminates TLS, so a preview origin is spelled with

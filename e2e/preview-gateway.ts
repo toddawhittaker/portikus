@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { request as httpRequest } from "node:http";
 import { createRequire } from "node:module";
 import { extname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +13,7 @@ import {
 	BRIDGE_PREFIX,
 	bridgedPath,
 	edgeOrigin,
+	edgeRoute,
 	PREVIEW_SUFFIX,
 } from "./preview-edge";
 
@@ -26,10 +28,12 @@ import {
  *   - `/__portikus/frame/*` is the wrapper page an embedded preview opens
  *     (BROWSER-HANDLING.md §12.1), served from the build under the rules of
  *     the real Caddy route; see `frameAnswer`;
- *   - the rest of `/__portikus/*` goes to the API, which consumes the
- *     bootstrap ticket, mints the preview-host session cookie and answers
- *     with a page that sends the browser on to the wrapper page, or to `/`
- *     for a preview opened in its own tab;
+ *   - the bootstrap and reset go to the API, which consumes the bootstrap
+ *     ticket, mints the preview-host session cookie and answers with a page
+ *     that sends the browser on to the wrapper page, or to `/` for a preview
+ *     opened in its own tab;
+ *   - on the clearing host only the clearing page goes to the API and every
+ *     other path is a 404 (BROWSER-HANDLING.md §7.4);
  *   - every other path is authorized by the API's `/preview/authorize`
  *     subrequest and then proxied to the upstream that answer names, which is
  *     the little application the fake agent is really running.
@@ -328,9 +332,42 @@ function fetchMetadata(request: Request): Record<string, string> {
 	const from = siteOf(new URL(top.url() || request.url()).hostname);
 	const site = dest === "document" ? "none" : own === from ? "same-site" : "cross-site";
 	return {
-		...(dest === null ? {} : { "sec-fetch-dest": dest }),
+		...(dest === null ? {} : { "sec-fetch-mode": "navigate", "sec-fetch-dest": dest }),
 		"sec-fetch-site": site,
 	};
+}
+
+/**
+ * Ask the API for a reserved edge path as Caddy does, with exactly these
+ * headers. Node's own fetch replaces `Sec-Fetch-Mode` with `cors`, which
+ * would hide a browser's navigation from the clearing page's check.
+ */
+export function edgeRequest(
+	path: string,
+	headers: Record<string, string>,
+): Promise<Response> {
+	return new Promise((resolve, reject) => {
+		const sent = httpRequest(`${API_ORIGIN}${path}`, { headers }, (answer) => {
+			const chunks: Buffer[] = [];
+			answer.on("data", (chunk: Buffer) => chunks.push(chunk));
+			answer.on("end", () => {
+				const received = new Headers();
+				const raw = answer.rawHeaders;
+				for (let at = 0; at + 1 < raw.length; at += 2) {
+					received.append(raw[at] as string, raw[at + 1] as string);
+				}
+				resolve(
+					new Response(Buffer.concat(chunks), {
+						status: answer.statusCode ?? 502,
+						headers: received,
+					}),
+				);
+			});
+			answer.on("error", reject);
+		});
+		sent.on("error", reject);
+		sent.end();
+	});
 }
 
 /**
@@ -487,34 +524,15 @@ export async function previewGateway(
 				return route.fulfill(response);
 			};
 			// Reserved paths never reach the student application
-			// (BROWSER-HANDLING.md §12).
-			const wrapper = await frameAnswerFor(request, cookie);
-			if (wrapper) return answer(wrapper);
-			const origin = await request.headerValue("origin");
-
-			// The same-origin bridge to another port of the workspace: the
-			// authorize subrequest still sees the prefix, the application
-			// does not. Anything else under the prefix that is not a port
-			// and a slash is a 404 here, not the API's refusal.
-			if (url.pathname.startsWith(BRIDGE_PREFIX)) {
-				const stripped = bridgedPath(url.pathname);
-				if (stripped === null) return answer({ status: 404 });
-				const bridged = await proxy(
-					{ host, uri: path, origin },
-					`${stripped}${url.search}`,
+			// (BROWSER-HANDLING.md §7.4, §12).
+			const routed = edgeRoute(url.hostname, url.pathname);
+			if (routed === "not-found") return answer({ status: 404 });
+			if (routed === "api") {
+				const reserved = await edgeRequest(path, {
+					"x-forwarded-host": host,
+					"x-forwarded-proto": "https",
 					cookie,
-				);
-				return answer(bridged);
-			}
-			if (url.pathname.startsWith("/__portikus/")) {
-				const reserved = await fetch(`${API_ORIGIN}${path}`, {
-					headers: {
-						"x-forwarded-host": host,
-						"x-forwarded-proto": "https",
-						cookie,
-						...(options.browserCookies ? fetchMetadata(request) : {}),
-					},
-					redirect: "manual",
+					...(options.browserCookies ? fetchMetadata(request) : {}),
 				});
 				jar.remember(host, reserved);
 				const headers = headersOf(reserved, PASSED_HEADERS);
@@ -533,6 +551,24 @@ export async function previewGateway(
 				});
 			}
 
+			const wrapper = await frameAnswerFor(request, cookie);
+			if (wrapper) return answer(wrapper);
+			const origin = await request.headerValue("origin");
+
+			// The same-origin bridge to another port of the workspace: the
+			// authorize subrequest still sees the prefix, the application
+			// does not. Anything else under the prefix that is not a port
+			// and a slash is a 404 here, not the API's refusal.
+			if (url.pathname.startsWith(BRIDGE_PREFIX)) {
+				const stripped = bridgedPath(url.pathname);
+				if (stripped === null) return answer({ status: 404 });
+				const bridged = await proxy(
+					{ host, uri: path, origin },
+					`${stripped}${url.search}`,
+					cookie,
+				);
+				return answer(bridged);
+			}
 			const app = await proxy({ host, uri: path, origin }, path, cookie);
 			return answer(app);
 		},

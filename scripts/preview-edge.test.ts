@@ -4,7 +4,10 @@ import {
 	authorizeHeaders,
 	BRIDGE_PREFIX,
 	bridgedPath,
+	CLEAR_COOKIES_PATH,
+	CLEARING_HOST,
 	edgeOrigin,
+	edgeRoute,
 } from "../e2e/preview-edge.js";
 
 const host = "ws-1234abcd-5173.preview.localhost:5173";
@@ -157,5 +160,23 @@ describe("bridgedPath", () => {
 
 	it("starts where the edge's bridge handler does", () => {
 		expect(BRIDGE_PREFIX).toBe("/__portikus/ports/");
+	});
+});
+
+describe("edgeRoute", () => {
+	const preview = "ws-1234abcd-5173.preview.localhost";
+
+	it("sends only the clearing page on the clearing host to the API", () => {
+		expect(edgeRoute(CLEARING_HOST, CLEAR_COOKIES_PATH)).toBe("api");
+		for (const path of ["/", "/__portikus/bootstrap", "/__portikus/reset", "/sw.js"]) {
+			expect(edgeRoute(CLEARING_HOST, path), path).toBe("not-found");
+		}
+	});
+
+	it("sends a preview host's bootstrap and reset to the API, and the clearing page to the preview", () => {
+		expect(edgeRoute(preview, "/__portikus/bootstrap")).toBe("api");
+		expect(edgeRoute(preview, "/__portikus/reset")).toBe("api");
+		expect(edgeRoute(preview, CLEAR_COOKIES_PATH)).toBe("preview");
+		expect(edgeRoute(preview, "/")).toBe("preview");
 	});
 });

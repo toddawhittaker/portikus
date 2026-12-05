@@ -51,6 +51,26 @@ export const PreviewEmbeddableResponse = z.object({
 });
 export type PreviewEmbeddableResponse = z.infer<typeof PreviewEmbeddableResponse>;
 
+/** The bootstrap path on a preview origin (BROWSER-HANDLING.md §9.1). */
+export const BOOTSTRAP_PATH = "/__portikus/bootstrap";
+
+/** The wrapper page an embedded preview frames (BROWSER-HANDLING.md §12.1). */
+export const WRAPPER_PATH = "/__portikus/frame/";
+
+/** The clearing page a helper's tab stops at, on the clearing host (BROWSER-HANDLING.md §7.4). */
+export const CLEAR_COOKIES_PATH = "/__portikus/clear-cookies";
+
+/**
+ * The first label of the clearing host. It has no `-<port>`, so it can never
+ * parse as a preview host, and no student content is ever served there.
+ */
+export const CLEARING_HOST_LABEL = "clear";
+
+/** The clearing host under a preview suffix (SPEC.md §24.3, BROWSER-HANDLING.md §7.4). */
+export function clearingHost(suffix: string): string {
+	return `${CLEARING_HOST_LABEL}.${suffix}`.toLowerCase();
+}
+
 /** Longest a single DNS label may be. */
 const MAX_LABEL_LENGTH = 63;
 
