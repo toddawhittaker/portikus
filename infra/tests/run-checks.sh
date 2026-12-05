@@ -58,6 +58,7 @@ run_group() {
       check ansible-playbook infra/tests/apt-failures-test.yml
       check ansible-playbook infra/tests/workspace-image-test.yml
       check ansible-playbook infra/tests/registry-cache-size-test.yml
+      check python3 -B infra/tests/secret-templates-test.py
       check dex_font_matches
       ;;
     shell)
@@ -73,6 +74,7 @@ run_group() {
       check bash infra/tests/host-hardening-test.sh
       check bash infra/tests/alert-command-test.sh
       check bash infra/tests/admin-signin-remote-test.sh
+      check bash infra/tests/ssh-host-key-test.sh
       check bash infra/tests/sign-in-trial-test.sh
       check bash infra/tests/oidc-mock-place-test.sh
       check bash infra/tests/load-test-override-test.sh

@@ -3,7 +3,7 @@
 
 .PHONY: help install check docs-check typecheck lint format test test-coverage build dev clean \
        infra-check backup-scope-test bootstrap-host wait-vm infra-plan infra-apply configure-vm smoke-test security-test destroy-pilot rebuild-pilot \
-       publish-vm unpublish-vm rehearsal-up rehearsal-destroy rehearsal-snapshot rehearsal-snapshot-run rehearsal-rollback rehearsal-rollback-run rehearsal-nightly-install rehearsal-preflight rehearsal-lti tofu-destroy install-test \
+       publish-vm unpublish-vm rehearsal-up rehearsal-destroy rehearsal-snapshot rehearsal-snapshot-run rehearsal-rollback rehearsal-rollback-run rehearsal-pin-host-key rehearsal-nightly-install rehearsal-preflight rehearsal-lti tofu-destroy install-test \
        build-deb install-screens screenshots model-check deploy-app build-workspace-image workspace-create workspace-destroy \
        backup-setup backup backup-install-timer backup-install-channel backup-install-key restore \
        mock-lms lti-mock-register lti-mock-unregister external-port-check
@@ -56,8 +56,8 @@ TOFU_DIR := infra/tofu/environments/$(TOFU_ENV)
 # The rehearsal state lives outside the repository so every worktree shares it.
 REHEARSAL_STATE ?= $(HOME)/.local/state/portikus/rehearsal-libvirt/terraform.tfstate
 REHEARSAL_SSH_KEY ?= $(HOME)/.ssh/id_ed25519.pub
-REHEARSAL_VCPUS ?= 12
-REHEARSAL_MEMORY_MB ?= 24576
+REHEARSAL_VCPUS ?= 8
+REHEARSAL_MEMORY_MB ?= 8192
 
 # tofu_attr TYPE,NAME,PATH -- one attribute of a resource, read straight from
 # TOFU_READ_STATE so no `tofu init` is needed; PATH is dot-separated.
@@ -135,7 +135,7 @@ WITH_REHEARSAL_LOCK = mkdir -p '$(dir $(REHEARSAL_LOCK))' && ( \
 	$(1) ) 9>>'$(REHEARSAL_LOCK)'
 
 rehearsal-up: ## Create or update the rehearsal VM and wait for it, and register its own mock LMS (REHEARSAL_VCPUS, REHEARSAL_MEMORY_MB, REHEARSAL_DATA_DISK_GB size it)
-	@$(call WITH_REHEARSAL_LOCK,$(MAKE) --no-print-directory TOFU_ENV=rehearsal-libvirt rehearsal-preflight infra-apply wait-vm && $(MAKE) --no-print-directory TOFU_ENV=rehearsal-libvirt rehearsal-lti)
+	@$(call WITH_REHEARSAL_LOCK,$(MAKE) --no-print-directory TOFU_ENV=rehearsal-libvirt rehearsal-preflight infra-apply rehearsal-pin-host-key wait-vm && $(MAKE) --no-print-directory TOFU_ENV=rehearsal-libvirt rehearsal-lti)
 
 # A make of its own, so the mock's address comes from the network infra-apply made.
 rehearsal-lti:
@@ -164,8 +164,33 @@ rehearsal-rollback: ## Roll the rehearsal VM back to its "ready" snapshot and st
 rehearsal-rollback-run:
 	@test "$(TOFU_ENV)" = rehearsal-libvirt || { echo "rehearsal-rollback: TOFU_ENV must be rehearsal-libvirt"; exit 1; }
 	@bash infra/scripts/rehearsal-snapshot.sh rollback
-	@ip='$(REHEARSAL_VM_IP)'; if [ -n "$$ip" ]; then ssh-keygen -R "$$ip" >/dev/null 2>&1 || true; echo "rehearsal-rollback: forgot $$ip's SSH host key in ~/.ssh/known_hosts"; fi
+	@$(MAKE) --no-print-directory rehearsal-pin-host-key
 	@$(MAKE) --no-print-directory wait-vm VM_IP=$(REHEARSAL_VM_IP)
+
+# Pin the rehearsal VM's SSH host key in known_hosts, replacing the one a
+# rebuild or rollback made stale, so wait-vm, Ansible and deploy-app check it
+# (SPEC.md section 24.10).  The key is read over the host's own libvirt
+# network, from the address the rehearsal state names, never VM_IP, so no
+# other server's pin is replaced.  It waits for sshd, which a new VM starts
+# only once cloud-init has made the host keys.
+SSH_KNOWN_HOSTS ?= $(HOME)/.ssh/known_hosts
+REHEARSAL_PIN_TRIES ?= 60
+REHEARSAL_PIN_INTERVAL ?= 5
+rehearsal-pin-host-key:
+	@test "$(TOFU_ENV)" = rehearsal-libvirt || { echo "$@: TOFU_ENV must be rehearsal-libvirt"; exit 1; }
+	@ip='$(REHEARSAL_VM_IP)'; \
+	if [ -z "$$ip" ] && [ -n '$(TOFU_VM_NAME)' ]; then \
+		for i in $$(seq 1 24); do ip=$$($(vm_lease_cmd)); [ -n "$$ip" ] && break; sleep 5; done; \
+	fi; \
+	test -n "$$ip" || { echo "$@: the rehearsal state names no VM address; run make rehearsal-up"; exit 1; }; \
+	keys=; for i in $$(seq 1 $(REHEARSAL_PIN_TRIES)); do \
+		keys=$$(ssh-keyscan -T 5 "$$ip" 2>/dev/null | grep -v '^#'); [ -n "$$keys" ] && break; sleep $(REHEARSAL_PIN_INTERVAL); \
+	done; \
+	test -n "$$keys" || { echo "$@: $$ip did not answer SSH; known_hosts is unchanged"; exit 1; }; \
+	mkdir -p '$(dir $(SSH_KNOWN_HOSTS))'; touch '$(SSH_KNOWN_HOSTS)'; \
+	ssh-keygen -R "$$ip" -f '$(SSH_KNOWN_HOSTS)' >/dev/null 2>&1; \
+	printf '%s\n' "$$keys" >>'$(SSH_KNOWN_HOSTS)'; \
+	echo "$@: pinned $$ip's SSH host key in $(SSH_KNOWN_HOSTS)"
 
 # A user timer, not a system one: the run needs this account's SSH key, gh
 # sign-in and rehearsal state. The script is copied out so a branch switch in
@@ -272,9 +297,10 @@ PORTIKUS_IMAGE_VERSION ?= none
 # Block until the VM answers SSH and cloud-init has finished, so Ansible does
 # not race the first-boot apt update. A host without cloud-init is ready once
 # it answers. cloud-init status exits 2 when it finished with recoverable
-# warnings, which is ready; only a failed boot (1) keeps waiting. The
-# known-hosts options are for the wait only: a rebuilt VM has a new host key
-# at the same address.
+# warnings, which is ready; only a failed boot (1) keeps waiting. The host
+# key must already be in known_hosts (SPEC.md section 24.10): rehearsal-up and
+# rehearsal-rollback pin the rehearsal VM's, and any other server's is the
+# operator's to check.  A key that does not match stops the wait at once.
 wait-vm: ## Wait for the platform VM to finish first boot
 	@ip='$(VM_IP)'; \
 	if [ -z "$$ip" ] && [ -n '$(TOFU_VM_NAME)' ]; then \
@@ -283,8 +309,11 @@ wait-vm: ## Wait for the platform VM to finish first boot
 	fi; \
 	test -n "$$ip" || { echo "wait-vm: no VM address; run make infra-apply first or pass VM_IP=<ip>"; exit 1; }; \
 	for i in $$(seq 1 60); do \
-		ssh -n -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-			-o LogLevel=ERROR '$(SSH_USER)'@$$ip 'command -v cloud-init >/dev/null || exit 0; cloud-init status --wait >/dev/null 2>&1; cloud-init status; rc=$$?; [ $$rc -eq 0 ] || [ $$rc -eq 2 ]' 2>/dev/null && exit 0; \
+		err=$$(ssh -n -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=yes \
+			-o LogLevel=ERROR '$(SSH_USER)'@$$ip 'command -v cloud-init >/dev/null || exit 0; cloud-init status --wait >/dev/null 2>&1; cloud-init status; rc=$$?; [ $$rc -eq 0 ] || [ $$rc -eq 2 ]' 2>&1 >/dev/null) && exit 0; \
+		case "$$err" in *"Host key verification failed"*) \
+			echo "wait-vm: $$ip's SSH host key is missing from known_hosts or does not match it. For the rehearsal VM, make rehearsal-pin-host-key pins it; for any other server, check its key and add it (ssh-keygen -F $$ip shows the pin)"; exit 1;; \
+		esac; \
 		sleep 5; \
 	done; echo "wait-vm: $$ip did not become ready"; exit 1
 

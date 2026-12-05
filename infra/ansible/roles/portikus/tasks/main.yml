@@ -156,6 +156,8 @@
     tasks_from: api
 
 # ── Environment files ────────────────────────────────────────────
+# Each holds secrets, so neither the task's result nor --diff shows its
+# content (SPEC.md section 24.8).
 
 - name: Deploy api environment file
   ansible.builtin.template:
@@ -165,6 +167,8 @@
     group: portikus
     mode: "0640"
   notify: Restart portikus-api
+  no_log: true
+  diff: false
 
 - name: Set up the root shell
   ansible.builtin.import_tasks: root_shell.yml
@@ -202,6 +206,8 @@
     group: portikus-worker
     mode: "0640"
   notify: Restart portikus-worker
+  no_log: true
+  diff: false
 
 - name: Set up the notification settings
   ansible.builtin.import_tasks: alerts.yml
@@ -217,6 +223,8 @@
     group: portikus-controller
     mode: "0640"
   notify: Restart portikus-controller
+  no_log: true
+  diff: false
 
 # ── Workspace image jobs (docs/SPEC.md section 22.4, ADR 0030) ──
 # The API writes a request here, and a root job started by a path unit
