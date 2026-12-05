@@ -70,6 +70,7 @@ run_group() {
       check bash infra/tests/playwright-link-test.sh
       check bash infra/tests/host-hardening-test.sh
       check bash infra/tests/alert-command-test.sh
+      check bash infra/tests/admin-signin-remote-test.sh
       ;;
     # Each suite stubs the system commands its job calls.
     python)

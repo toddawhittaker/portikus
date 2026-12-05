@@ -2,8 +2,9 @@
 """Backups on an apt-installed server, rehearsed (docs/adr/0044-backups-on-the-server.md).
 
 Runs as root on the rehearsal VM, one step per call, for install-test.sh.
-The administrator's session jar is the one install-test.sh's first sign-in
-left in /root/portikus-install-test/jar.  Steps:
+The administrator's session jar is /root/portikus-install-test/jar, which
+install-test.sh signs in again (admin-signin-remote.sh) just before each step,
+because a session ends after 30 minutes without use.  Steps:
 
   seed           a student with a workspace whose home holds a marker file
                  and a folder of chosen owners and modes, and a Dex account;
