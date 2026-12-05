@@ -1,10 +1,11 @@
 ---
 # Docker pull-through caches on the workspace gateway (ADR 0045, SPEC.md
-# 16.6).  Debian's docker-registry in proxy mode, as its own
-# user, on its own loop-file filesystem.  The units and the root cache
-# helper come with the portikus package; the helper writes the registry
-# configs and applies the admin page's requests.  This role makes what they
-# need and enables them.  Nothing outside the helper depends on the storage.
+# 16.6).  Debian's docker-registry in proxy mode, each cache as its own
+# user, on their own loop-file filesystem.  The units, the root cache helper
+# and the caches' users come with the portikus package; the helper writes the
+# registry configs and applies the admin page's requests.  This role makes
+# what they need and enables them.  Nothing outside the helper depends on
+# the storage.
 
 - name: Require the gateway address the caches and the platform are fixed to
   ansible.builtin.assert:
@@ -37,20 +38,6 @@
     name: docker-registry.service
     state: stopped
     masked: true
-
-- name: Create the caches' group
-  ansible.builtin.group:
-    name: portikus-registry
-    system: true
-
-- name: Create the caches' user
-  ansible.builtin.user:
-    name: portikus-registry
-    group: portikus-registry
-    system: true
-    shell: /usr/sbin/nologin
-    home: /nonexistent
-    create_home: false
 
 # ── Configuration, token and certificates ─────────────────────────
 
@@ -137,11 +124,11 @@
     group: root
     mode: "0600"
 
-- name: Let the caches' group read the ghcr.io key
+- name: Let only the ghcr.io cache read its key
   ansible.builtin.file:
     path: "{{ registry_cache_config_dir }}/ghcr.key"
     owner: root
-    group: portikus-registry
+    group: portikus-registry-ghcr
     mode: "0640"
 
 # The controller copies the authority into workspaces while ghcr.io is on.
@@ -367,6 +354,24 @@
         enabled: true
         state: started
       when: (registry_cache_ghcr_switch.content | b64decode | trim) == "on"
+
+# Both caches once ran as one user (SPEC.md section 24.5, S1 and S5).  A
+# running cache's start already took its own storage; this takes the rest,
+# such as a stopped ghcr.io cache's, before the shared account goes.
+- name: Give each cache its own config and storage
+  ansible.builtin.command:
+    argv: [/usr/lib/portikus/registry-job, own]
+  changed_when: false
+
+- name: Remove the account both caches once shared
+  ansible.builtin.user:
+    name: portikus-registry
+    state: absent
+
+- name: Remove the group both caches once shared
+  ansible.builtin.group:
+    name: portikus-registry
+    state: absent
 
 - name: Watch for cache requests, and write the status every minute
   ansible.builtin.systemd_service:

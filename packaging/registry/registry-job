@@ -12,21 +12,28 @@ Usage:
                             is over REGISTRY_AUTO_CLEAR_PERCENT full (the timer)
   registry-job render NAME  write NAME's registry config, hub or ghcr
                             (ExecStartPre of each registry unit)
+  registry-job own          give each cache's user its own config and storage
+                            (setup, after it makes the users)
 
 Clearing remakes the cache's own filesystem
 rather than deleting inside a directory the registry user owns; a request
-file is read and deleted before anything acts on it; the Hub token is
-written only into the Hub config, and only the request kind is logged.
+file is read and deleted before anything acts on it, and only the request
+kind is logged.  Each cache runs as its own user, which can read only its
+own config and write only its own storage (SPEC.md section 24.5, S1 and S5).
+The cache serves public images only (SPEC.md section 16.6): it pulls from
+Docker Hub anonymously, or with a credential portikus_hubcheck found can read
+no private repository.  A refused credential is never stored; its reason goes
+in the status file.  One an earlier release stored, unchecked, is checked on
+the next run and, if refused, removed and the cache it filled cleared.  The
+Hub token is written only into the Hub config, never logged.
 Standard library only; the configs are JSON, which the registry reads as YAML.
 """
 
 import datetime
 import json
 import os
-import platform
 import re
 import ssl
-import stat
 import subprocess
 import sys
 import tempfile
@@ -40,6 +47,8 @@ sys.dont_write_bytecode = True
 _HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, _HERE)
 sys.path.append(os.path.join(os.path.dirname(_HERE), "rootjob"))
+import portikus_hubcheck as hubcheck  # noqa: E402
+import portikus_imagesizes as imagesizes  # noqa: E402
 import portikus_rootjob as rootjob  # noqa: E402
 
 JOBS_DIR = "/var/lib/portikus/registry-jobs"
@@ -57,15 +66,14 @@ LOCK_FILE = "/run/portikus-registry-job.lock"
 IMAGE_FILE = "/var/lib/portikus-registry.img"
 MOUNT_POINT = "/var/lib/portikus-registry"
 MOUNT_UNIT = "var-lib-portikus\\x2dregistry.mount"
-REGISTRY_USER = "portikus-registry"
 
 # The contracts' REGISTRY_GATEWAY_ADDR, HUB_CACHE_PORT and GHCR_CACHE_PORT, which the tests compare.
 GATEWAY = "10.200.0.1"
 CACHES = {
     "hub": {"port": 5000, "remote": "https://registry-1.docker.io",
-            "unit": "portikus-registry-hub.service"},
+            "unit": "portikus-registry-hub.service", "user": "portikus-registry-hub"},
     "ghcr": {"port": 5001, "remote": "https://ghcr.io",
-             "unit": "portikus-registry-ghcr.service"},
+             "unit": "portikus-registry-ghcr.service", "user": "portikus-registry-ghcr"},
 }
 EVENTS_DEFAULT_PORT = 8792
 EVENTS_PATH = "/registry/events"
@@ -74,26 +82,11 @@ AUTO_CLEAR_PERCENT = 90
 
 MAX_REQUEST_BYTES = 4096
 
-# Download sizes for the admin page: the contracts' IMAGE_SIZES_MAX,
-# kept this long after the cache last held the image, so a seed image keeps
-# its size after the cache's week-long expiry or a clear.
-IMAGE_SIZES_MAX = 1000
-IMAGE_SIZES_KEEP_DAYS = 120
-IMAGE_NAME_MAX = 255
-MANIFEST_MAX_BYTES = 1 << 20
-TAGS_SCANNED_MAX = 2 * IMAGE_SIZES_MAX
-REPOSITORY_DEPTH_MAX = 6
-REGISTRY_HOST = {"hub": "docker.io", "ghcr": "ghcr.io"}
-INDEX_TYPES = {"application/vnd.docker.distribution.manifest.list.v2+json",
-               "application/vnd.oci.image.index.v1+json"}
-COMPONENT_RE = re.compile(r"[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*")
-TAG_NAME_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
-DIGEST_RE = re.compile(r"sha256:([a-f0-9]{64})")
 # What the page says when the cache-off marker gives no reason (older setups wrote only "off").
 CACHE_OFF_DEFAULT = "The main disk had no room for even a 1 GiB cache when setup last ran."
 CACHE_OFF_REASON_RE = re.compile(r"[\x20-\x7e]{1,300}")
 UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
-DATETIME_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z")
+DATETIME_RE = imagesizes.DATETIME_RE
 USERNAME_RE = re.compile(r"[a-z0-9]{4,30}")
 TOKEN_RE = re.compile(r"[\x21-\x7e]{8,200}")
 REQUEST_KEYS = {
@@ -190,50 +183,37 @@ def read_json(path):
         return None
 
 
-def host_arch():
-    """The host's architecture as image indexes name it."""
-    machine = platform.machine()
-    return {"x86_64": "amd64", "aarch64": "arm64"}.get(machine, machine)
-
-
-def open_under(base_fd, parts, directory=False):
-    """Open base/parts[0]/.../parts[-1] without following any link the registry user planted."""
-    fd = os.dup(base_fd)
-    try:
-        for i, part in enumerate(parts):
-            last = i == len(parts) - 1
-            flags = os.O_RDONLY | os.O_NOFOLLOW
-            flags |= os.O_DIRECTORY if (directory or not last) else os.O_NONBLOCK
-            next_fd = os.open(part, flags, dir_fd=fd)
+def hand_over(dir_fd, uid, gid):
+    """Chown everything under dir_fd to uid and gid, never following a link, nor leaving the filesystem."""
+    device = os.fstat(dir_fd).st_dev
+    with os.scandir(dir_fd) as it:
+        entries = [(e.name, e.is_dir(follow_symlinks=False)) for e in it]
+    for name, is_dir in entries:
+        if not is_dir:
+            try:
+                os.chown(name, uid, gid, dir_fd=dir_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                pass
+            continue
+        try:
+            fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
+        except OSError:
+            continue
+        try:
+            if os.fstat(fd).st_dev == device:
+                hand_over(fd, uid, gid)
+                os.fchown(fd, uid, gid)
+        finally:
             os.close(fd)
-            fd = next_fd
-        return fd
-    except BaseException:
-        os.close(fd)
-        raise
 
 
-def read_under(base_fd, parts, limit):
-    """A small regular file's text under base, or None."""
-    try:
-        fd = open_under(base_fd, parts)
-    except OSError:
-        return None
-    try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or st.st_size > limit:
-            return None
-        return os.read(fd, limit + 1).decode("utf-8")
-    except (OSError, UnicodeDecodeError):
-        return None
-    finally:
-        os.close(fd)
-
-
-def subdirs(fd):
-    """Names of the real directories in fd; links are skipped."""
-    with os.scandir(fd) as it:
-        return sorted(e.name for e in it if e.is_dir(follow_symlinks=False))
+def refusal(value):
+    """A well-formed refusal note from the last status, or None."""
+    if isinstance(value, dict) and set(value) == {"reason", "at"} and isinstance(value["reason"], str) \
+            and 0 < len(value["reason"]) <= hubcheck.REASON_MAX \
+            and isinstance(value["at"], str) and DATETIME_RE.fullmatch(value["at"]):
+        return value
+    return None
 
 
 def read_text(path):
@@ -267,13 +247,12 @@ class Host:
     def statvfs(self, path):
         return os.statvfs(path)
 
-    def registry_gid(self):
+    def registry_ids(self, name):
+        """The uid and gid NAME's cache runs as; each has a group of its own name."""
         import grp
-        return grp.getgrnam(REGISTRY_USER).gr_gid
-
-    def registry_uid(self):
         import pwd
-        return pwd.getpwnam(REGISTRY_USER).pw_uid
+        user = CACHES[name]["user"]
+        return pwd.getpwnam(user).pw_uid, grp.getgrnam(user).gr_gid
 
     def sleep(self, seconds):
         time.sleep(seconds)
@@ -292,8 +271,9 @@ class Host:
 
 class Helper:
     def __init__(self, host=None, jobs_dir=JOBS_DIR, config_dir=CONFIG_DIR, mount_point=MOUNT_POINT,
-                 image_file=IMAGE_FILE, worker_env=WORKER_ENV):
+                 image_file=IMAGE_FILE, worker_env=WORKER_ENV, hub_api=hubcheck.HUB_API):
         self.host = host or Host()
+        self.hub_api = hub_api
         self.jobs_dir = jobs_dir
         self.config_dir = config_dir
         self.mount_point = mount_point
@@ -322,15 +302,24 @@ class Helper:
             return CACHE_OFF_DEFAULT
         return line
 
+    def stored_credential(self):
+        """The stored Hub credential file's document, checked or not; None when there is none."""
+        if not os.path.lexists(self.path("hub-credential.json")):
+            return None
+        doc = read_json(self.path("hub-credential.json"))
+        return doc if isinstance(doc, dict) else {}
+
+    def credential(self):
+        """The Hub credential the cache uses: only one the check accepted."""
+        doc = self.stored_credential()
+        if doc and doc.get("checked") is True and isinstance(doc.get("username"), str) \
+                and isinstance(doc.get("token"), str):
+            return doc
+        return None
+
     def hub_held(self):
         """A clear after a credential change failed; the Hub cache stays stopped."""
         return os.path.exists(self.path("hub-held"))
-
-    def credential(self):
-        doc = read_json(self.path("hub-credential.json"))
-        if isinstance(doc, dict) and isinstance(doc.get("username"), str) and isinstance(doc.get("token"), str):
-            return doc
-        return None
 
     def events_port(self):
         """The worker's REGISTRY_EVENTS_PORT, so the two never disagree."""
@@ -392,20 +381,38 @@ class Helper:
         return config
 
     def render(self, name):
-        """Write NAME's config (root, readable by the registry group) and its storage directory."""
+        """Write NAME's config (root's, readable by that cache's group alone) and its storage directory."""
         if name not in CACHES:
             raise SystemExit(f"registry-job: unknown cache {name!r}")
         if name == "hub" and self.hub_held():
             # Its data was pulled with the old credential; only a clear that works releases it.
             raise SystemExit("registry-job: the Hub cache stays stopped until a clear succeeds")
+        if name == "hub" and self.stored_credential() is not None and self.credential() is None:
+            # Until the next helper run checks it, the data it pulled is not served.
+            raise SystemExit("registry-job: the Hub cache stays stopped until its credential is checked")
         header = "# Written by /usr/lib/portikus/registry-job render; edits are lost.\n"
         body = json.dumps(self.config_for(name), indent=2) + "\n"
-        write_file(self.path(f"{name}.yml"), header + body, 0o640, self.host.registry_gid())
+        write_file(self.path(f"{name}.yml"), header + body, 0o640, self.host.registry_ids(name)[1])
         self.ensure_storage(name)
         return 0
 
+    def own(self):
+        """Give each cache its own config and storage, as when they shared one user."""
+        for name in CACHES:
+            gid = self.host.registry_ids(name)[1]
+            try:
+                # The config directory is root's, so nothing planted a link here.
+                os.chown(self.path(f"{name}.yml"), 0, gid, follow_symlinks=False)
+            except FileNotFoundError:
+                pass
+        if self.cache_off() or not self.host.is_mount(self.mount_point):
+            return 0
+        for name in CACHES:
+            self.ensure_storage(name)
+        return 0
+
     def ensure_storage(self, name):
-        """The cache's directory on the mounted filesystem, which root owns."""
+        """The cache's directory on the mounted filesystem, which root owns, given to its own user."""
         if not self.host.is_mount(self.mount_point):
             raise SystemExit(f"registry-job: {self.mount_point} is not mounted")
         top = os.open(self.mount_point, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -419,8 +426,12 @@ class Helper:
             except OSError:
                 raise SystemExit(f"registry-job: {self.mount_point}/{name} is not a directory")
             try:
+                uid, gid = self.host.registry_ids(name)
                 if os.geteuid() == 0:
-                    os.fchown(fd, self.host.registry_uid(), self.host.registry_gid())
+                    if os.fstat(fd).st_uid != uid:
+                        # Left by another user, such as the one both caches once shared.
+                        hand_over(fd, uid, gid)
+                    os.fchown(fd, uid, gid)
                 os.fchmod(fd, 0o700)
             finally:
                 os.close(fd)
@@ -494,16 +505,51 @@ class Helper:
         self.host.systemctl("start", EGRESS_APPLY_UNIT)
         return True
 
+    def note_refusal(self, reason):
+        """Put why a credential was refused, or None, in the status file the admin page reads."""
+        status = read_json(os.path.join(self.jobs_dir, STATUS_NAME)) or {}
+        status["hubCredentialRefusal"] = {"reason": reason[:hubcheck.REASON_MAX], "at": now_iso()} if reason else None
+        self.write_status(status)
+
     def set_credential(self, username, token):
-        write_file(self.path("hub-credential.json"), json.dumps({"username": username, "token": token}), 0o600)
+        reason = hubcheck.private_reason(username, token, self.hub_api)
+        if reason:
+            # The reason names no token; nothing is stored and the cache is kept.
+            journal(f"refused a Docker Hub credential: {reason}")
+            self.note_refusal(reason)
+            return True
+        write_file(self.path("hub-credential.json"),
+                   json.dumps({"username": username, "token": token, "checked": True}), 0o600)
+        self.note_refusal(None)
         return self.clear("credential")
 
-    def remove_credential(self):
+    def remove_credential(self, reason=None):
+        """Remove the stored credential and clear what the cache pulled with it."""
         try:
             os.unlink(self.path("hub-credential.json"))
         except FileNotFoundError:
-            pass
+            self.note_refusal(reason)
+            return True
+        self.note_refusal(reason)
         return self.clear("credential")
+
+    def check_stored_credential(self):
+        """Check a credential stored before the check existed; remove it if it is refused."""
+        doc = self.stored_credential()
+        if doc is None or self.credential() is not None:
+            return True
+        username, token = doc.get("username"), doc.get("token")
+        if isinstance(username, str) and USERNAME_RE.fullmatch(username) \
+                and isinstance(token, str) and TOKEN_RE.fullmatch(token):
+            reason = hubcheck.private_reason(username, token, self.hub_api)
+        else:
+            reason = "The stored account could not be read."
+        if reason is None:
+            write_file(self.path("hub-credential.json"), json.dumps({**doc, "checked": True}), 0o600)
+            journal("checked the stored Docker Hub credential: it reads no private repository")
+            return True
+        journal(f"removed the stored Docker Hub credential: {reason}")
+        return self.remove_credential(f"The Docker Hub account stored before this check was removed. {reason}")
 
     def apply(self, request):
         kind = request["kind"]
@@ -539,7 +585,7 @@ class Helper:
         lock_fd = rootjob.locked(lock_path, blocking=True)
         try:
             jobs_fd = os.open(self.jobs_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-            results = []
+            results = [self.check_stored_credential()]
             try:
                 rootjob.drain(jobs_fd, lambda name: results.append(self.apply_request(jobs_fd, name)))
             finally:
@@ -568,153 +614,14 @@ class Helper:
 
     # -- image sizes --
 
-    def manifest(self, blobs_fd, digest):
-        match = DIGEST_RE.fullmatch(digest) if isinstance(digest, str) else None
-        if not match:
-            return None
-        hex_digest = match.group(1)
-        raw = read_under(blobs_fd, ["sha256", hex_digest[:2], hex_digest, "data"], MANIFEST_MAX_BYTES)
-        try:
-            doc = json.loads(raw) if raw is not None else None
-        except ValueError:
-            return None
-        return doc if isinstance(doc, dict) else None
-
-    def download_size(self, blobs_fd, digest):
-        """The compressed size of the image a manifest names, for this host's platform, or None."""
-        doc = self.manifest(blobs_fd, digest)
-        if doc is not None and (doc.get("mediaType") in INDEX_TYPES or "manifests" in doc):
-            arch = host_arch()
-            child = next((m for m in doc.get("manifests") or []
-                          if isinstance(m, dict) and isinstance(m.get("platform"), dict)
-                          and m["platform"].get("os") == "linux"
-                          and m["platform"].get("architecture") == arch), None)
-            # Only the platform's manifest the cache stored counts; another platform's is never fetched.
-            doc = self.manifest(blobs_fd, child.get("digest")) if child else None
-        if doc is None or not isinstance(doc.get("layers"), list) or not doc["layers"]:
-            return None
-        sizes = [part.get("size") if isinstance(part, dict) else None
-                 for part in [doc.get("config"), *doc["layers"]]]
-        if not all(isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in sizes):
-            return None
-        return sum(sizes)
-
     def scan_sizes(self):
         """Download sizes of the tagged images the caches hold now, by canonical name."""
-        found = {}
         if not self.host.is_mount(self.mount_point):
-            return found
-        budget = [TAGS_SCANNED_MAX]
-        # Tags in every cache first; digest names only get the budget left over.
-        for scan in (self.scan_tags, self.scan_revisions):
-            self.scan_caches(scan, found, budget)
-        return found
-
-    def scan_caches(self, scan, found, budget):
-        for cache, registry in REGISTRY_HOST.items():
-            try:
-                top = os.open(self.mount_point, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-            except OSError:
-                return
-            try:
-                root = open_under(top, [cache, "docker", "registry", "v2"], directory=True)
-            except OSError:
-                continue
-            finally:
-                os.close(top)
-            try:
-                self.scan_cache(root, registry, found, budget, scan)
-            finally:
-                os.close(root)
-
-    def scan_cache(self, root, registry, found, budget, scan):
-        try:
-            blobs = open_under(root, ["blobs"], directory=True)
-        except OSError:
-            return
-        try:
-            repos = open_under(root, ["repositories"], directory=True)
-        except OSError:
-            os.close(blobs)
-            return
-        try:
-            stack = [[]]
-            while stack and budget[0] > 0:
-                path = stack.pop()
-                try:
-                    fd = open_under(repos, path, directory=True) if path else os.dup(repos)
-                    try:
-                        names = subdirs(fd)
-                    finally:
-                        os.close(fd)
-                except OSError:
-                    continue
-                if path and "_manifests" in names:
-                    scan(repos, blobs, path, registry, found, budget)
-                if len(path) < REPOSITORY_DEPTH_MAX:
-                    stack.extend(path + [n] for n in reversed(names) if COMPONENT_RE.fullmatch(n))
-        finally:
-            os.close(blobs)
-            os.close(repos)
-
-    def scan_tags(self, repos, blobs, path, registry, found, budget):
-        try:
-            fd = open_under(repos, path + ["_manifests", "tags"], directory=True)
-            try:
-                tags = [t for t in subdirs(fd) if TAG_NAME_RE.fullmatch(t)]
-            finally:
-                os.close(fd)
-        except OSError:
-            return
-        for tag in tags[:budget[0]]:
-            budget[0] -= 1
-            link = read_under(repos, path + ["_manifests", "tags", tag, "current", "link"], 200)
-            size = self.download_size(blobs, link.strip()) if link else None
-            name = f"{registry}/{'/'.join(path)}:{tag}"
-            if size is not None and len(name) <= IMAGE_NAME_MAX:
-                found[name] = size
-
-    def scan_revisions(self, repos, blobs, path, registry, found, budget):
-        """Sizes by manifest digest, `registry/path@sha256:...`, so a digest-pinned name finds one."""
-        try:
-            fd = open_under(repos, path + ["_manifests", "revisions", "sha256"], directory=True)
-            try:
-                hexes = [h for h in subdirs(fd) if DIGEST_RE.fullmatch(f"sha256:{h}")]
-            finally:
-                os.close(fd)
-        except OSError:
-            return
-        for hex_digest in hexes[:budget[0]]:
-            budget[0] -= 1
-            digest = f"sha256:{hex_digest}"
-            size = self.download_size(blobs, digest)
-            name = f"{registry}/{'/'.join(path)}@{digest}"
-            if size is not None and len(name) <= IMAGE_NAME_MAX:
-                found[name] = size
+            return {}
+        return imagesizes.scan_sizes(self.mount_point)
 
     def image_sizes(self, previous):
-        """Sizes seen now, plus those seen in the last IMAGE_SIZES_KEEP_DAYS; the newest IMAGE_SIZES_MAX."""
-        now = datetime.datetime.now(datetime.timezone.utc)
-        keep_after = now - datetime.timedelta(days=IMAGE_SIZES_KEEP_DAYS)
-        merged = {}
-        for name, entry in (previous.items() if isinstance(previous, dict) else ()):
-            if not (isinstance(name, str) and len(name) <= IMAGE_NAME_MAX and isinstance(entry, dict)):
-                continue
-            size, seen = entry.get("bytes"), entry.get("seenAt")
-            if not (isinstance(size, int) and not isinstance(size, bool) and size >= 0):
-                continue
-            if not (isinstance(seen, str) and DATETIME_RE.fullmatch(seen)):
-                continue
-            if datetime.datetime.fromisoformat(seen.replace("Z", "+00:00")) < keep_after:
-                continue
-            merged[name] = {"bytes": size, "seenAt": seen}
-        stamp = now.isoformat(timespec="milliseconds").replace("+00:00", "Z")
-        for name, size in self.scan_sizes().items():
-            merged[name] = {"bytes": size, "seenAt": stamp}
-        # On a seenAt tie a tag name outranks a digest name, which only digest-pinned images use.
-        newest = sorted(merged.items(), key=lambda item: (item[1]["seenAt"], "@" not in item[0], item[0]),
-                        reverse=True)
-        return dict(sorted(newest[:IMAGE_SIZES_MAX]))
+        return imagesizes.image_sizes(previous, self.scan_sizes())
 
     def write_status(self, previous=None):
         previous = previous if previous is not None else (read_json(os.path.join(self.jobs_dir, STATUS_NAME)) or {})
@@ -732,6 +639,7 @@ class Helper:
             if previous.get("lastClearReason") in ("admin", "full", "credential") else None,
             "lastClearError": previous.get("lastClearError")
             if isinstance(previous.get("lastClearError"), str) else None,
+            "hubCredentialRefusal": refusal(previous.get("hubCredentialRefusal")),
             "cacheOff": self.cache_off_reason(),
             "imageSizes": self.image_sizes(previous.get("imageSizes")),
             "updatedAt": now_iso(),
@@ -745,6 +653,7 @@ class Helper:
         if lock_fd is None:
             return 0
         try:
+            self.check_stored_credential()
             size, used = self.usage()
             if size > 0 and used * 100 > size * AUTO_CLEAR_PERCENT:
                 self.clear("full")
@@ -762,6 +671,8 @@ def main(argv):
         return helper.run_status()
     if len(argv) == 2 and argv[0] == "render":
         return helper.render(argv[1])
+    if argv == ["own"]:
+        return helper.own()
     print(__doc__, file=sys.stderr)
     return 2
 

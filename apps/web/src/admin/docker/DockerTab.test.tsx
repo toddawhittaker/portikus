@@ -116,6 +116,104 @@ test("the account form checks its fields, sends the token once and forgets it", 
 	expect(await screen.findByTestId("docker-hub-waiting")).toBeTruthy();
 });
 
+const REFUSAL = {
+	reason:
+		"The account can read a private repository in school. Use an account that can read no private repositories.",
+	at: "2026-12-05T10:00:00.000Z",
+};
+
+function withRefusal(refusal: typeof REFUSAL | null): DockerAdminResponse {
+	const base = data();
+	return {
+		...base,
+		cache: base.cache && { ...base.cache, hubCredentialRefusal: refusal },
+	};
+}
+
+test("the cache's refusal of an account shows its reason and ends the wait", async () => {
+	// The helper refuses the account between the save and the page's next read.
+	let current = withRefusal(null);
+	serve(current, [], (url, init) => {
+		if (url === "/admin/docker/hub-credential" && init?.method === "PUT") {
+			current = withRefusal(REFUSAL);
+			return new Response(null, { status: 204 });
+		}
+		return url === "/admin/docker" ? json(200, current) : undefined;
+	});
+	renderWithQuery(<DockerTab />);
+	await screen.findByTestId("docker-hub-state");
+	expect(screen.queryByTestId("docker-hub-refused")).toBeNull();
+	fireEvent.change(screen.getByLabelText("Docker Hub username"), {
+		target: { value: "teacher01" },
+	});
+	fireEvent.change(screen.getByLabelText("Access token"), {
+		target: { value: "fake-token-value" },
+	});
+	fireEvent.click(screen.getByRole("button", { name: "Save account" }));
+	const refused = await screen.findByTestId("docker-hub-refused");
+	expect(refused.textContent).toContain("The cache refused the Docker Hub account");
+	expect(refused.textContent).toContain(REFUSAL.reason);
+	expect(screen.queryByTestId("docker-hub-waiting")).toBeNull();
+	expect(screen.getByTestId("docker-hub-state").textContent).toContain(
+		"No account is set",
+	);
+});
+
+test("an earlier refusal shows when the page opens", async () => {
+	serve(withRefusal(REFUSAL));
+	renderWithQuery(<DockerTab />);
+	expect((await screen.findByTestId("docker-hub-refused")).textContent).toContain(
+		REFUSAL.reason,
+	);
+});
+
+test("a refused replacement says the cache keeps the account it had", async () => {
+	let current = {
+		...withRefusal({ ...REFUSAL, at: "2026-12-01T10:00:00.000Z" }),
+		hubCredential: { isSet: true },
+	};
+	serve(current, [], (url, init) => {
+		if (url === "/admin/docker/hub-credential" && init?.method === "PUT") {
+			current = { ...withRefusal(REFUSAL), hubCredential: { isSet: true } };
+			return new Response(null, { status: 204 });
+		}
+		return url === "/admin/docker" ? json(200, current) : undefined;
+	});
+	renderWithQuery(<DockerTab />);
+	await screen.findByTestId("docker-hub-state");
+	// A stored account hides a refusal no save of this page caused.
+	expect(screen.queryByTestId("docker-hub-refused")).toBeNull();
+	fireEvent.change(screen.getByLabelText("Docker Hub username"), {
+		target: { value: "teacher01" },
+	});
+	fireEvent.change(screen.getByLabelText("Access token"), {
+		target: { value: "fake-token-value" },
+	});
+	fireEvent.click(screen.getByRole("button", { name: "Replace account" }));
+	const refused = await screen.findByTestId("docker-hub-refused");
+	expect(refused.textContent).toContain("keeps using the one it had");
+	expect(refused.textContent).toContain(REFUSAL.reason);
+});
+
+test("a new save waits while only the older refusal is known", async () => {
+	serve(withRefusal(REFUSAL), [], (url, init) =>
+		url === "/admin/docker/hub-credential" && init?.method === "PUT"
+			? new Response(null, { status: 204 })
+			: undefined,
+	);
+	renderWithQuery(<DockerTab />);
+	await screen.findByTestId("docker-hub-refused");
+	fireEvent.change(screen.getByLabelText("Docker Hub username"), {
+		target: { value: "teacher01" },
+	});
+	fireEvent.change(screen.getByLabelText("Access token"), {
+		target: { value: "fake-token-value" },
+	});
+	fireEvent.click(screen.getByRole("button", { name: "Save account" }));
+	expect(await screen.findByTestId("docker-hub-waiting")).toBeTruthy();
+	expect(screen.queryByTestId("docker-hub-refused")).toBeNull();
+});
+
 test("a set account offers Replace and Remove, and Remove asks first", async () => {
 	const fetch = serve(data({ hubCredential: { isSet: true } }), [], (url, init) =>
 		url === "/admin/docker/hub-credential" && init?.method === "DELETE"

@@ -17,8 +17,9 @@ ConditionPathExists=!/etc/portikus/registry/hub-held
 
 [Service]
 Type=simple
-User=portikus-registry
-Group=portikus-registry
+# Its own user: neither cache can read the other's config or touch its storage.
+User=portikus-registry-hub
+Group=portikus-registry-hub
 # As root: the config from the helper's state, and the storage directory.
 ExecStartPre=+/usr/lib/portikus/registry-job render hub
 ExecStart=/usr/bin/docker-registry serve /etc/portikus/registry/hub.yml
@@ -31,7 +32,7 @@ UMask=0077
 
 CapabilityBoundingSet=
 ProtectSystem=strict
-ReadWritePaths=/var/lib/portikus-registry
+ReadWritePaths=/var/lib/portikus-registry/hub
 PrivateDevices=yes
 ProtectProc=invisible
 ProcSubset=pid
