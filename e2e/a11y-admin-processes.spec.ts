@@ -164,6 +164,12 @@ for (const scheme of ["light", "dark"] as const) {
 			(panelBox?.x ?? 0) + (panelBox?.width ?? 0),
 		);
 		for (const gap of await headerGaps(table)) expect(gap).toBeGreaterThanOrEqual(8);
+		// The actions above leave the frame scrolled to any point, at times with the
+		// chosen row half under the sticky header, 17 px from its sort button; scan
+		// with that row in view, where scroll-pt-16 keeps it clear of the header.
+		await page
+			.getByRole("button", { name: `Show details for ${name}` })
+			.evaluate((open) => open.scrollIntoView({ block: "start", behavior: "instant" }));
 		await page.screenshot({ path: `screenshots/admin-processes-sorted-${scheme}.png` });
 		await expectNoViolations(page);
 
