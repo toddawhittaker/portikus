@@ -10,7 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { EgressApplyPolicy } from "@portikus/contracts";
-import { beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import { parseEgressEnv } from "./env.js";
 import {
 	defaultRunner,
@@ -19,6 +19,25 @@ import {
 	type RunResult,
 	runHelper,
 } from "./helper.js";
+
+/**
+ * A descriptor whose fstat understates its size, as when the controller's
+ * side grows the file after the helper's check.
+ */
+const fsHooks = vi.hoisted(() => ({ reportedSize: null as number | null }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+	const real = await importOriginal<typeof import("node:fs/promises")>();
+	const open: typeof real.open = async (...args) => {
+		const fh = await real.open(...args);
+		const size = fsHooks.reportedSize;
+		if (size !== null) {
+			const stat = fh.stat.bind(fh);
+			fh.stat = (async () => Object.assign(await stat(), { size })) as typeof fh.stat;
+		}
+		return fh;
+	};
+	return { ...real, default: { ...real, open }, open };
+});
 
 const ENV_TEXT = [
 	"# written by Ansible",
@@ -81,6 +100,8 @@ let deps: HelperDeps;
 let calls: Call[];
 /** Answer for a call, by "file arg0"; default success. */
 let answers: Map<string, RunResult>;
+/** Like answers, but each is used for the next such call only. */
+let once: Map<string, RunResult>;
 let tableLoadedNow: boolean;
 /** Snapshot of files at each systemctl call, to check ordering. */
 let seenAtCall: Array<{ call: string; dnsmasq: string | null; names: string | null }>;
@@ -115,8 +136,10 @@ beforeEach(() => {
 	writeFileSync(join(dir, "egress.env"), ENV_TEXT, { mode: 0o644 });
 	calls = [];
 	answers = new Map();
+	once = new Map();
 	tableLoadedNow = true;
 	seenAtCall = [];
+	fsHooks.reportedSize = null;
 	deps = {
 		requestPath: join(dir, "request", "request.json"),
 		stateDir: join(dir, "state"),
@@ -136,6 +159,11 @@ beforeEach(() => {
 			}
 			const key = `${file.split("/").pop()} ${args[0]}`;
 			if (key === "nft list") return { code: tableLoadedNow ? 0 : 1, stderr: "" };
+			const o = once.get(key);
+			if (o) {
+				once.delete(key);
+				return o;
+			}
 			const a = answers.get(key);
 			if (a) return a;
 			if (key === "nft -f") tableLoadedNow = true;
@@ -149,7 +177,7 @@ const systemctls = () =>
 	calls.filter((c) => c.file === "/usr/bin/systemctl").map((c) => c.args.join(" "));
 
 describe("a request (ADR 0038)", () => {
-	test("allow-list: the table, then dnsmasq, then Squid's list; then applied and status", async () => {
+	test("allow-list: the table, then dnsmasq, then Squid's list, then marked connections; then applied and status", async () => {
 		writeRequest(policy());
 		expect(await runHelper(deps)).toBe(0);
 
@@ -158,6 +186,7 @@ describe("a request (ADR 0038)", () => {
 			"/usr/sbin/nft -f",
 			"/usr/bin/systemctl restart",
 			"/usr/bin/systemctl reload",
+			"/usr/sbin/conntrack -D",
 		]);
 		expect(systemctls()).toEqual([
 			"restart portikus-egress-dns.service",
@@ -261,6 +290,7 @@ describe("a request (ADR 0038)", () => {
 			"/usr/bin/systemctl reload",
 			"/usr/sbin/nft -f",
 			"/usr/bin/systemctl restart",
+			"/usr/sbin/conntrack -D",
 			"/usr/sbin/conntrack -D",
 			"/usr/sbin/conntrack -D",
 		]);
@@ -818,6 +848,297 @@ describe("once the table is loaded", () => {
 		writeRequest(policy());
 		await runHelper(deps);
 		expect(systemctls().every((c) => !c.includes("--no-block"))).toBe(true);
+	});
+});
+
+describe("the request size cap", () => {
+	test("a file that grows past the cap after its size was checked is refused before any policy command", async () => {
+		const body = JSON.stringify({ requestId: "big", ...policy() });
+		writeFileSync(deps.requestPath, `${body}${" ".repeat(MAX_REQUEST_BYTES)}`);
+		fsHooks.reportedSize = body.length;
+		expect(await runHelper(deps)).toBe(1);
+		expect(loads()).toEqual([]);
+		expect(systemctls()).toEqual([]);
+		expect(read("applied.json")).toBeNull();
+		expect(status()).toMatchObject({ ok: false, error: "request refused: too large" });
+	});
+
+	test("a request of exactly the cap is read whole", async () => {
+		const body = JSON.stringify({ requestId: "full", ...policy() });
+		writeFileSync(deps.requestPath, body.padEnd(MAX_REQUEST_BYTES, " "));
+		expect(await runHelper(deps)).toBe(0);
+		expect(status()).toMatchObject({ requestId: "full", ok: true });
+	});
+});
+
+const MARKED = ["-D", "-s", "10.200.0.0/24", "-m", "0x00200000/0x00200000"];
+const conntracks = () =>
+	calls.filter((c) => c.file === "/usr/sbin/conntrack").map((c) => c.args);
+const addRules = (script: string | undefined) =>
+	(script ?? "").split("\n").filter((l) => l.startsWith("add rule"));
+const DROP_ALL_RULES = [
+	'add rule inet portikus_egress input iifname "portikus-ws" tcp dport { 5000, 5001 } reject with tcp reset',
+	'add rule inet portikus_egress forward iifname "portikus-ws" drop',
+];
+
+describe("a step that fails after the new table loaded", () => {
+	// A looser policy than the one applied: a name added, so its failure must not leave x.org reachable.
+	const looser = () =>
+		policy({
+			version: 4,
+			names: ["github.com", "npmjs.org", "x.org"],
+			ports: [80, 443],
+		});
+
+	async function applyAllowList(): Promise<string | null> {
+		writeRequest(policy());
+		expect(await runHelper(deps)).toBe(0);
+		calls = [];
+		return read("applied.json");
+	}
+
+	test.each([
+		["our dnsmasq's restart", "systemctl restart"],
+		["Squid's reload", "systemctl reload"],
+		["the conntrack update", "conntrack -D"],
+	])(
+		"a failed %s drops all, then restores the previous policy whole",
+		async (_what, key) => {
+			const before = await applyAllowList();
+			once.set(key, { code: 2, stderr: "boom" });
+			writeRequest(looser(), "r2");
+			expect(await runHelper(deps)).toBe(1);
+
+			const [failed, dropped, restored, ...rest] = loads();
+			expect(failed).toContain("ports { 80, 443 }");
+			expect(addRules(dropped)).toEqual(DROP_ALL_RULES);
+			expect(restored).toContain("ports { 22, 80, 443 }");
+			expect(restored).toMatch(/flush set inet portikus_egress learned_v4/);
+			expect(rest).toEqual([]);
+			// The previous policy's services are back before its table opens anything.
+			const afterDrop = calls
+				.slice(calls.findIndex((c) => c.input === dropped) + 1)
+				.map((c) => `${c.file.split("/").pop()} ${c.args[0]}`);
+			expect(afterDrop).toEqual([
+				"systemctl restart",
+				"systemctl reload",
+				"nft -f",
+				"conntrack -D",
+			]);
+			expect(read("names.txt")).toBe(".github.com\n.npmjs.org\n");
+			expect(read("dnsmasq.conf")).not.toContain("x.org");
+			expect(read("applied.json")).toBe(before);
+			expect(read("applying")).toBeNull();
+			expect(status()).toMatchObject({ requestId: "r2", version: 4, ok: false });
+			expect(status().error).toMatch(/boom; the previous policy is back in force$/);
+		},
+	);
+
+	test("when the previous policy cannot be restored either, drop-all stays and the guard is told", async () => {
+		const before = await applyAllowList();
+		answers.set("systemctl reload", { code: 1, stderr: "bad config" });
+		writeRequest(looser(), "r2");
+		expect(await runHelper(deps)).toBe(1);
+		expect(addRules(loads().at(-1))).toEqual(DROP_ALL_RULES);
+		expect(loads()).toHaveLength(2);
+		expect(read("applied.json")).toBe(before);
+		expect(read("applying")).not.toBeNull();
+		expect(status().error).toMatch(
+			/bad config; workspace forwarding is dropped until a policy applies$/,
+		);
+	});
+
+	test("a failure after the previous table is back loads drop-all again", async () => {
+		await applyAllowList();
+		answers.set("conntrack -D", { code: 2, stderr: "Operation not permitted" });
+		writeRequest(looser(), "r2");
+		expect(await runHelper(deps)).toBe(1);
+		expect(loads()).toHaveLength(4);
+		expect(addRules(loads()[3])).toEqual(DROP_ALL_RULES);
+		expect(read("applying")).not.toBeNull();
+	});
+
+	test("when drop-all will not load either, the marker stays for the guard and both errors are reported", async () => {
+		await applyAllowList();
+		once.set("systemctl reload", { code: 1, stderr: "bad config" });
+		let n = 0;
+		const run = deps.run;
+		deps.run = async (file, args, input) => {
+			if (args[0] === "-f" && ++n === 2) {
+				calls.push({ file, args, input });
+				return { code: 1, stderr: "Error: out of memory" };
+			}
+			return run(file, args, input);
+		};
+		writeRequest(looser(), "r2");
+		expect(await runHelper(deps)).toBe(1);
+		expect(read("applying")).not.toBeNull();
+		expect(status().error).toMatch(
+			/^systemctl reload .*bad config; rolling back failed too \(nft refused the table: Error: out of memory\); the guard drops workspace forwarding$/,
+		);
+	});
+
+	test("with no applied.json and no default-open marker there is nothing to restore: drop-all", async () => {
+		once.set("systemctl reload", { code: 1, stderr: "bad config" });
+		writeRequest(policy());
+		expect(await runHelper(deps)).toBe(1);
+		expect(loads()).toHaveLength(2);
+		expect(addRules(loads()[1])).toEqual(DROP_ALL_RULES);
+		expect(systemctls()).toEqual([
+			"restart portikus-egress-dns.service",
+			"reload portikus-workspace-proxy.service",
+		]);
+		expect(read("applying")).not.toBeNull();
+	});
+
+	test("an unreadable applied.json is not restored: drop-all", async () => {
+		await applyAllowList();
+		writeFileSync(state("applied.json"), "{broken");
+		once.set("systemctl reload", { code: 1, stderr: "bad config" });
+		writeRequest(looser(), "r2");
+		expect(await runHelper(deps)).toBe(1);
+		expect(addRules(loads().at(-1))).toEqual(DROP_ALL_RULES);
+		expect(read("applying")).not.toBeNull();
+	});
+
+	test("a site that never applied gets the default open table back", async () => {
+		tableLoadedNow = false;
+		expect(await runHelper(deps)).toBe(0);
+		calls = [];
+		once.set("systemctl reload", { code: 1, stderr: "bad config" });
+		writeRequest(policy());
+		expect(await runHelper(deps)).toBe(1);
+		expect(addRules(loads()[1])).toEqual(DROP_ALL_RULES);
+		expect(addRules(loads()[2])).toEqual([]);
+		expect(read("default-open")).toBe("");
+		expect(read("applied.json")).toBeNull();
+		expect(read("applying")).toBeNull();
+		expect(status().error).toMatch(/the previous policy is back in force$/);
+	});
+
+	test("a table nft refuses changes nothing, so nothing is rolled back", async () => {
+		await applyAllowList();
+		answers.set("nft -f", { code: 1, stderr: "Error: syntax error" });
+		writeRequest(looser(), "r2");
+		expect(await runHelper(deps)).toBe(1);
+		expect(loads()).toHaveLength(1);
+		expect(read("applying")).toBeNull();
+	});
+});
+
+describe("the in-progress marker the guard reads", () => {
+	test("exists while the new table loads and the services follow it, and is gone once applied", async () => {
+		const seen: boolean[] = [];
+		const run = deps.run;
+		deps.run = async (file, args, input) => {
+			if (args[0] === "-f" || file.endsWith("systemctl"))
+				seen.push(existsSync(state("applying")));
+			return run(file, args, input);
+		};
+		writeRequest(policy());
+		expect(await runHelper(deps)).toBe(0);
+		expect(seen).toEqual([true, true, true]);
+		expect(read("applying")).toBeNull();
+	});
+
+	test("a marker left by a killed run: a run with no request leaves the table alone", async () => {
+		writeRequest(policy());
+		expect(await runHelper(deps)).toBe(0);
+		writeFileSync(state("applying"), "");
+		calls = [];
+		writeFileSync(deps.ghcrEnabledPath, "on\n");
+		expect(await runHelper(deps)).toBe(0);
+		expect(loads()).toEqual([]);
+	});
+
+	test("a marker left by a killed run: the next request flushes and forgets marked connections", async () => {
+		writeRequest(policy());
+		expect(await runHelper(deps)).toBe(0);
+		writeFileSync(state("applying"), "");
+		calls = [];
+		writeRequest(policy({ version: 4 }), "r2");
+		expect(await runHelper(deps)).toBe(0);
+		expect(loads()[0]).toMatch(/flush set inet portikus_egress learned_v4/);
+		expect(conntracks()).toEqual([MARKED]);
+		expect(read("applying")).toBeNull();
+	});
+
+	test("a restore at boot brings the applied policy's table and files back together, and clears it", async () => {
+		writeRequest(policy());
+		expect(await runHelper(deps)).toBe(0);
+		writeFileSync(state("applying"), "");
+		tableLoadedNow = false;
+		expect(await runHelper(deps)).toBe(0);
+		expect(read("applying")).toBeNull();
+	});
+});
+
+describe("a tighter allow-list forgets the connections it accepted by mark", () => {
+	async function start(p: EgressApplyPolicy): Promise<void> {
+		writeRequest(p);
+		expect(await runHelper(deps)).toBe(0);
+		calls = [];
+	}
+	async function change(p: EgressApplyPolicy): Promise<void> {
+		writeRequest(p, "r2");
+		expect(await runHelper(deps)).toBe(0);
+	}
+
+	test("removing a port", async () => {
+		await start(policy());
+		await change(policy({ version: 4, ports: [80, 443] }));
+		expect(conntracks()).toEqual([MARKED]);
+	});
+
+	test("removing a name", async () => {
+		await start(policy());
+		await change(policy({ version: 4, names: ["github.com"] }));
+		expect(conntracks()).toEqual([MARKED]);
+	});
+
+	test("switching from open mode, where a mark from an earlier allow-list may survive", async () => {
+		await start(policy({ mode: "open", names: [] }));
+		await change(policy({ version: 4 }));
+		expect(conntracks()).toEqual([MARKED]);
+	});
+
+	test("after a failed request, whatever the next one changes", async () => {
+		await start(policy());
+		answers.set("nft -f", { code: 1, stderr: "Error" });
+		writeRequest(policy({ version: 4 }), "r2");
+		expect(await runHelper(deps)).toBe(1);
+		answers.clear();
+		calls = [];
+		await change(policy({ version: 5 }));
+		expect(conntracks()).toEqual([MARKED]);
+	});
+
+	test("conntrack finding no marked connection is fine", async () => {
+		await start(policy());
+		answers.set("conntrack -D", {
+			code: 1,
+			stderr: "conntrack v1.4.8 (conntrack-tools): 0 flow entries have been deleted.",
+		});
+		await change(policy({ version: 4, ports: [443] }));
+		expect(status().ok).toBe(true);
+	});
+
+	test.each([
+		["adding a name", { names: ["github.com", "npmjs.org", "x.org"] }],
+		["adding a port", { ports: [22, 80, 443, 8080] }],
+		// A range's accept sets no mark, so the forward chain checks it on every packet.
+		["removing a range", { ranges: [] }],
+		["changing nothing", {}],
+	])("not %s", async (_what, over) => {
+		await start(policy());
+		await change(policy({ version: 4, ...over }));
+		expect(conntracks()).toEqual([]);
+	});
+
+	test("not when leaving the allow-list for open mode", async () => {
+		await start(policy());
+		await change(policy({ version: 4, mode: "open", names: [] }));
+		expect(conntracks()).toEqual([]);
 	});
 });
 
