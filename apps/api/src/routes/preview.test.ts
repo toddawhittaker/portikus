@@ -2521,26 +2521,41 @@ dbTest("the relay re-check refuses an owner's session and an unknown one", async
 /** A ticket-shaped value no grant ever issued. */
 const SYNTHETIC_TICKET = "synthetic-ticket_0123456789abcdefghijklmnopqrstuv";
 
+/** The reserved host the clearing page is served on. */
+const CLEARING_HOST = `clear.${SUFFIX}`;
+
+/** The headers of a helper's tab navigating there from the Portikus page. */
+const TOP_LEVEL_NAVIGATION = {
+	"sec-fetch-mode": "navigate",
+	"sec-fetch-dest": "document",
+	"sec-fetch-site": "cross-site",
+};
+
+/** The clearing page's query for a destination preview host and a ticket. */
+function clearQuery(destination: string, ticket: string): string {
+	return `?h=${encodeURIComponent(destination)}&t=${ticket}`;
+}
+
 async function clearCookies(
 	server: { inject: typeof world.app.inject },
 	host: string,
 	query: string,
-	extra: Record<string, string> = {},
+	extra: Record<string, string> = TOP_LEVEL_NAVIGATION,
 ) {
 	return server.inject({
 		method: "GET",
 		url: `/__portikus/clear-cookies${query}`,
-		headers: { "x-forwarded-host": host, "sec-fetch-dest": "document", ...extra },
+		headers: { "x-forwarded-host": host, ...extra },
 	});
 }
 
 dbTest(
-	"clear-cookies on a separate preview domain clears its cookies and sends the tab to the same host's bootstrap",
+	"clear-cookies on the clearing host clears preview cookies and sends the tab to the destination's bootstrap",
 	async () => {
 		const response = await clearCookies(
 			world.app,
-			previewHostFor(5173),
-			`?t=${SYNTHETIC_TICKET}`,
+			CLEARING_HOST,
+			clearQuery(previewHostFor(5173), SYNTHETIC_TICKET),
 		);
 		expect(response.statusCode).toBe(200);
 		expect(response.headers["clear-site-data"]).toBe('"cookies"');
@@ -2550,12 +2565,12 @@ dbTest(
 			"frame-ancestors 'none'",
 		);
 		expect(response.headers.location).toBeUndefined();
-		const target = `/__portikus/bootstrap?t=${SYNTHETIC_TICKET}`;
+		const target = `${originOf(previewHostFor(5173))}/__portikus/bootstrap?t=${SYNTHETIC_TICKET}`;
 		expect(response.body).toContain(
 			`<meta http-equiv="refresh" content="0; url=${target}">`,
 		);
 		expect(response.body).toContain(`<a href="${target}">`);
-		// The ticket appears nowhere but in the same-host bootstrap address.
+		// The ticket appears nowhere but in the destination's bootstrap address.
 		expect(response.body.split(SYNTHETIC_TICKET)).toHaveLength(3);
 		expect(response.body.split(target)).toHaveLength(3);
 		for (const [name, value] of Object.entries(response.headers)) {
@@ -2564,10 +2579,85 @@ dbTest(
 	},
 );
 
+dbTest("clear-cookies clears for a browser that sends no Fetch Metadata", async () => {
+	const response = await clearCookies(
+		world.app,
+		CLEARING_HOST,
+		clearQuery(previewHostFor(5173), SYNTHETIC_TICKET),
+		{},
+	);
+	expect(response.statusCode).toBe(200);
+	expect(response.headers["clear-site-data"]).toBe('"cookies"');
+});
+
+dbTest(
+	"clear-cookies clears only for a top-level navigation from another site",
+	async () => {
+		const query = clearQuery(previewHostFor(5173), SYNTHETIC_TICKET);
+		const target = `${originOf(previewHostFor(5173))}/__portikus/bootstrap?t=${SYNTHETIC_TICKET}`;
+		for (const headers of <Record<string, string>[]>[
+			// A preview page's background request, with or without credentials.
+			{
+				"sec-fetch-mode": "no-cors",
+				"sec-fetch-dest": "empty",
+				"sec-fetch-site": "same-site",
+			},
+			{
+				"sec-fetch-mode": "cors",
+				"sec-fetch-dest": "empty",
+				"sec-fetch-site": "same-site",
+			},
+			// An image or a frame pointed at it from any site.
+			{
+				"sec-fetch-mode": "no-cors",
+				"sec-fetch-dest": "image",
+				"sec-fetch-site": "cross-site",
+			},
+			{
+				"sec-fetch-mode": "navigate",
+				"sec-fetch-dest": "iframe",
+				"sec-fetch-site": "cross-site",
+			},
+			// A preview page navigating its own tab there: same site as the clearing host.
+			{
+				"sec-fetch-mode": "navigate",
+				"sec-fetch-dest": "document",
+				"sec-fetch-site": "same-site",
+			},
+			{
+				"sec-fetch-mode": "navigate",
+				"sec-fetch-dest": "document",
+				"sec-fetch-site": "same-origin",
+			},
+			// Only one of the two headers that mark a navigation.
+			{ "sec-fetch-dest": "document" },
+			{ "sec-fetch-mode": "navigate" },
+			{ "sec-fetch-mode": "navigate", "sec-fetch-dest": "empty" },
+		]) {
+			const label = JSON.stringify(headers);
+			const response = await clearCookies(world.app, CLEARING_HOST, query, headers);
+			expect(response.statusCode, label).toBe(200);
+			expect(response.headers["clear-site-data"], label).toBeUndefined();
+			// The tab still goes on, uncleared.
+			expect(response.body, label).toContain(`<a href="${target}">`);
+		}
+		// A user typing the address or using a bookmark sends `none`.
+		const typed = await clearCookies(world.app, CLEARING_HOST, query, {
+			...TOP_LEVEL_NAVIGATION,
+			"sec-fetch-site": "none",
+		});
+		expect(typed.headers["clear-site-data"]).toBe('"cookies"');
+	},
+);
+
 dbTest("clear-cookies does not spend or look up the ticket", async () => {
 	const created = await grant(alice, workspaceId, 5173, {}, "top-level");
 	const ticket = ticketOf(created.json().bootstrapUrl);
-	const cleared = await clearCookies(world.app, previewHostFor(5173), `?t=${ticket}`);
+	const cleared = await clearCookies(
+		world.app,
+		CLEARING_HOST,
+		clearQuery(previewHostFor(5173), ticket),
+	);
 	expect(cleared.statusCode).toBe(200);
 	const spent = await bootstrap(previewHostFor(5173), ticket, {
 		"sec-fetch-dest": "document",
@@ -2576,43 +2666,62 @@ dbTest("clear-cookies does not spend or look up the ticket", async () => {
 	// The same page for a caller with a preview cookie and one with none.
 	const withCookie = await clearCookies(
 		world.app,
-		previewHostFor(5173),
-		`?t=${ticket}`,
-		{
-			cookie: `${COOKIE}=${previewCookie(spent)}`,
-		},
+		CLEARING_HOST,
+		clearQuery(previewHostFor(5173), ticket),
+		{ ...TOP_LEVEL_NAVIGATION, cookie: `${COOKIE}=${previewCookie(spent)}` },
 	);
 	expect(withCookie.body).toBe(cleared.body);
 	expect(withCookie.headers["clear-site-data"]).toBe('"cookies"');
 });
 
-dbTest("clear-cookies refuses anything but a ticket on a preview host", async () => {
-	for (const query of [
-		"",
-		"?t=",
-		`?t=${encodeURIComponent('"><script>alert(1)</script>')}`,
-		`?t=${encodeURIComponent("//evil.example/x")}`,
-		`?t=${encodeURIComponent("https://evil.example/")}`,
-		`?t=${SYNTHETIC_TICKET}&t=${SYNTHETIC_TICKET}`,
-		`?t=${SYNTHETIC_TICKET}&next=https://evil.example/`,
-		`?t=${"a".repeat(201)}`,
-	]) {
-		const response = await clearCookies(world.app, previewHostFor(5173), query);
-		expect(response.statusCode, query).toBe(403);
-		expect(response.headers["clear-site-data"], query).toBeUndefined();
-		expect(response.body, query).not.toContain("evil");
-		expect(response.body, query).not.toContain("/__portikus/bootstrap");
-	}
-	for (const host of [
-		"127.0.0.1",
-		"evil.example",
-		`${previewHostFor(5173)}.evil.example`,
-	]) {
-		const response = await clearCookies(world.app, host, `?t=${SYNTHETIC_TICKET}`);
-		expect(response.statusCode, host).toBe(403);
-		expect(response.headers["clear-site-data"], host).toBeUndefined();
-	}
-});
+dbTest(
+	"clear-cookies refuses anything but a preview host and a ticket on the clearing host",
+	async () => {
+		const host = encodeURIComponent(previewHostFor(5173));
+		for (const query of [
+			"",
+			`?t=${SYNTHETIC_TICKET}`,
+			`?h=${host}`,
+			`?h=${host}&t=`,
+			`?h=${host}&t=${encodeURIComponent('"><script>alert(1)</script>')}`,
+			`?h=${host}&t=${encodeURIComponent("//evil.example/x")}`,
+			`?h=${host}&t=${SYNTHETIC_TICKET}&t=${SYNTHETIC_TICKET}`,
+			`?h=${host}&h=${host}&t=${SYNTHETIC_TICKET}`,
+			`?h=${host}&t=${SYNTHETIC_TICKET}&next=https://evil.example/`,
+			`?h=${host}&t=${"a".repeat(201)}`,
+			`?h=evil.example&t=${SYNTHETIC_TICKET}`,
+			`?h=${encodeURIComponent(`${previewHostFor(5173)}:443`)}&t=${SYNTHETIC_TICKET}`,
+			`?h=${encodeURIComponent(`${previewHostFor(5173)}.evil.example`)}&t=${SYNTHETIC_TICKET}`,
+			`?h=${encodeURIComponent(`evil.example/${previewHostFor(5173)}`)}&t=${SYNTHETIC_TICKET}`,
+			`?h=${encodeURIComponent(`evil.example#.${SUFFIX}`)}&t=${SYNTHETIC_TICKET}`,
+			`?h=${encodeURIComponent(CLEARING_HOST)}&t=${SYNTHETIC_TICKET}`,
+			`?h=${encodeURIComponent("127.0.0.1")}&t=${SYNTHETIC_TICKET}`,
+		]) {
+			const response = await clearCookies(world.app, CLEARING_HOST, query);
+			expect(response.statusCode, query).toBe(403);
+			expect(response.headers["clear-site-data"], query).toBeUndefined();
+			expect(response.body, query).not.toContain("evil");
+			expect(response.body, query).not.toContain("/__portikus/bootstrap");
+		}
+		// Only the clearing host answers; a preview host, the old place, does not.
+		for (const requestHost of [
+			previewHostFor(5173),
+			"127.0.0.1",
+			"evil.example",
+			`${CLEARING_HOST}.evil.example`,
+			`x.${CLEARING_HOST}`,
+		]) {
+			const response = await clearCookies(
+				world.app,
+				requestHost,
+				clearQuery(previewHostFor(5173), SYNTHETIC_TICKET),
+			);
+			expect(response.statusCode, requestHost).toBe(403);
+			expect(response.headers["clear-site-data"], requestHost).toBeUndefined();
+			expect(response.body, requestHost).not.toContain("/__portikus/bootstrap");
+		}
+	},
+);
 
 dbTest(
 	"clear-cookies never sends Clear-Site-Data where previews share the Portikus site",
@@ -2625,12 +2734,14 @@ dbTest(
 		try {
 			const response = await clearCookies(
 				sameSite,
-				`${label}-5173.${suffix}`,
-				`?t=${SYNTHETIC_TICKET}`,
+				`clear.${suffix}`,
+				clearQuery(`${label}-5173.${suffix}`, SYNTHETIC_TICKET),
 			);
 			expect(response.statusCode).toBe(200);
 			expect(response.headers["clear-site-data"]).toBeUndefined();
-			expect(response.body).toContain(`/__portikus/bootstrap?t=${SYNTHETIC_TICKET}`);
+			expect(response.body).toContain(
+				`https://${label}-5173.${suffix}/__portikus/bootstrap?t=${SYNTHETIC_TICKET}`,
+			);
 		} finally {
 			await sameSite.close();
 		}

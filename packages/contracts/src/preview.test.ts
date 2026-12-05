@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+	clearingHost,
 	PreviewGrantRequest,
 	PreviewPresentation,
 	parsePreviewHost,
@@ -173,5 +174,14 @@ describe("previewSiteIsSeparate", () => {
 		expect(previewSiteIsSeparate("portikus.uni.ac.uk", "previews.other.ac.uk")).toBe(
 			false,
 		);
+	});
+});
+
+describe("clearingHost", () => {
+	test("is the clear label under the suffix, and never a preview host", () => {
+		expect(clearingHost("Preview.Example.Edu")).toBe("clear.preview.example.edu");
+		expect(
+			parsePreviewHost(clearingHost("preview.example.edu"), "preview.example.edu"),
+		).toBeNull();
 	});
 });

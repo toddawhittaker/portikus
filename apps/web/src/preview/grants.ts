@@ -5,17 +5,16 @@
  * preview host, mints a single-use bootstrap ticket, and hands back both.
  * Everything a Preview tab loads comes from one of those two values.
  */
-import { PreviewEmbeddableResponse, PreviewGrantResponse } from "@portikus/contracts";
+import {
+	BOOTSTRAP_PATH,
+	PreviewEmbeddableResponse,
+	PreviewGrantResponse,
+	WRAPPER_PATH,
+} from "@portikus/contracts";
 import { z } from "zod";
 import { request, sendJson } from "../api/request.js";
 
 export type Grant = PreviewGrantResponse;
-
-/** The bootstrap path on a preview origin (BROWSER-HANDLING.md §9.1). */
-const BOOTSTRAP_PATH = "/__portikus/bootstrap";
-
-/** The wrapper page an embedded preview frames (BROWSER-HANDLING.md §12.1). */
-const WRAPPER_PATH = "/__portikus/frame/";
 
 /** Said when the API hands back a preview address that fails `checkedGrant`. */
 export const UNTRUSTED_PREVIEW_TEXT =
@@ -60,17 +59,55 @@ export function checkedGrant<T extends Grant>(grant: T): T {
 	return grant;
 }
 
+/** Where this browser remembers whose workspace it last opened a preview of. */
+export const LAST_PREVIEWED_KEY = "portikus.liveHelp.lastPreviewWorkspace";
+
+/**
+ * The workspace a preview origin belongs to: its first label is
+ * `<workspace label>-<port>` (BROWSER-HANDLING.md §8), so every port of one
+ * workspace gives the same answer.
+ */
+function workspaceOf(previewOrigin: string): string {
+	const first = new URL(previewOrigin).hostname.split(".")[0] ?? "";
+	return first.replace(/-[0-9]+$/, "");
+}
+
+/**
+ * Remember that this browser is opening a preview of this origin's
+ * workspace. True when the preview it opened before was another workspace's,
+ * or it cannot say (SPEC.md §24.3, BROWSER-HANDLING.md §7.4).
+ */
+export function recordPreview(previewOrigin: string): boolean {
+	const workspace = workspaceOf(previewOrigin);
+	try {
+		const last = localStorage.getItem(LAST_PREVIEWED_KEY);
+		localStorage.setItem(LAST_PREVIEWED_KEY, workspace);
+		return last !== workspace;
+	} catch {
+		// A blocked store remembers nothing, so every open is a switch.
+		return true;
+	}
+}
+
+/**
+ * Ask for a grant on the signed-in user's own workspace. It is remembered as
+ * the last workspace this browser previewed, so a helper's next live-help
+ * preview counts as a switch and clears what this one's application planted
+ * (BROWSER-HANDLING.md §7.4). A student's own opens never read it.
+ */
 export async function requestGrant(
 	workspaceId: string,
 	port: number,
 	presentation: "embedded" | "top-level",
 ): Promise<Grant> {
-	const grant = await sendJson(
-		PreviewGrantResponse,
-		`/workspaces/${workspaceId}/preview-grants`,
-		{ port, presentation },
+	const grant = checkedGrant(
+		await sendJson(PreviewGrantResponse, `/workspaces/${workspaceId}/preview-grants`, {
+			port,
+			presentation,
+		}),
 	);
-	return checkedGrant(grant);
+	recordPreview(grant.previewOrigin);
+	return grant;
 }
 
 /** A random code for one embedded bootstrap and its frame address. */

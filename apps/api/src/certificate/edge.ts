@@ -1,5 +1,5 @@
 import type { ApiConfig } from "@portikus/config";
-import { type ApiError, parsePreviewHost } from "@portikus/contracts";
+import { type ApiError, clearingHost, parsePreviewHost } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Kysely } from "kysely";
@@ -16,9 +16,10 @@ import { type NonceStore, PREFLIGHT_PATH } from "./preflight.js";
  *
  * - `GET /edge/certificate-ask?domain=<name>`: Caddy's on-demand TLS asks
  *   before issuing a certificate for a preview name (HTTP-01). 200 only for
- *   the site and for `<label>-<port>.<suffix>` where the listening registry
- *   shows that port listening in that running workspace, the listener is
- *   not a system one, and the workspace is under its hourly cap of new names; 404 for anything
+ *   the site, the clearing host `clear.<suffix>`, and `<label>-<port>.<suffix>`
+ *   where the listening registry shows that port listening in that running
+ *   workspace, the listener is not a system one, and the workspace is under
+ *   its hourly cap of new names; 404 for anything
  *   else, so made-up names cannot spend the CA's rate limit. Loopback only.
  * - `GET /.well-known/portikus-preflight/<nonce>`: answers the nonce back
  *   while it is live, which proves to the pre-flight that a name reaches
@@ -74,6 +75,8 @@ export async function askAllows(
 ): Promise<boolean> {
 	const name = domain.toLowerCase();
 	if (name === new URL(config.PUBLIC_URL).hostname.toLowerCase()) return true;
+	// The reserved host a helper's tab clears preview cookies on (SPEC.md 24.3).
+	if (name === clearingHost(config.PREVIEW_SUFFIX)) return true;
 	const parsed = parsePreviewHost(name, config.PREVIEW_SUFFIX);
 	if (!parsed || !portAllowed(config, parsed.port)) return false;
 	const workspace = await db
