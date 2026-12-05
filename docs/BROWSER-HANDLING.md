@@ -156,6 +156,8 @@ The embedded preview tells a blocked cookie from an ended session by timing. A s
 
 Added by the 2026-12 security review (#2466): an internet-facing production install puts previews on a registrable domain separate from the application's and used for nothing else, and setup warns when it is not. The same-site layout of section 7.1 stays supported for installs that cannot issue a second domain.
 
+Added by Epic 84: `sudo portikus setup` prints that warning, and carries on, when the preview suffix is the public host, sits under it, or shares its last two DNS labels; an IP address is a site of its own. The blocked-cookie memory above is keyed on the preview host and a random code the Portikus page puts on the bootstrap fetch and the frame address, not on the client address, so only that frame can be shown "Preview blocked by your browser" (section 9.1).
+
 ### 7.3 Prohibited deployment shape
 
 Student applications must not be mounted below the trusted application host as paths:
@@ -182,6 +184,8 @@ Added by the 2026-12 security review (#2466). Previews under one preview domain 
 - preview tickets never appear in Caddy, tunnel or CDN logs (section 16.5).
 
 Cross-student cookie sharing can only happen in a browser that opens several students' previews, which means an instructor or a live-help helper. A student only ever views their own previews. The accepted costs are that a helper switching students loses the previous student's preview session, including any sign-in inside that student's app, which is set up again when reopened, and that two students' previews cannot stay open side by side in one browser. The application's own cookies are on a different registrable domain and are not affected.
+
+Added by Epic 84: how the helper switch is built. The live-help Open in new tab sends the helper's tab through `/__portikus/clear-cookies` on the destination preview host, which then goes on to that host's bootstrap (section 16.4). A background request cannot clear a top-level tab's cookies when the preview domain is a separate site, so the tab itself navigates through the page. "The last student" is the workspace label in the preview host, remembered per browser in `localStorage` for live-help opens only; a different workspace, none remembered, or blocked storage all clear, and another port of the same workspace does not. The API sends `Clear-Site-Data: "cookies"` only when the preview suffix is a separate site from the public host, judged without the Public Suffix List: they are one site when the names are equal, the suffix sits under the host, or they share their last two DNS labels. That rule errs only toward not clearing, for suffixes such as `ac.uk`, never toward signing a helper out. In the same-site layout nothing is cleared and the script-set cookie risk above stays accepted.
 
 ## 8. Hostname format and routing identity
 
@@ -212,6 +216,8 @@ Requirements:
 
 The preview host stays stable for the workspace/port pair for the life of the workspace, so browser storage and development sessions behave predictably. Deleting and recreating a workspace keeps the same label; the preview sessions of the old workspace are revoked with it.
 
+Added by Epic 84: the host is read strictly. The whole authority must be ASCII before it is lowercased, so a character such as the Kelvin sign cannot lowercase into a label. A trailing dot, non-ASCII text and any port but the public one (the port of the public address, or 443) are refused; a host with no port is accepted. There is no IDNA conversion, and `xn--` labels are matched literally.
+
 ## 9. Preview request flow
 
 ```mermaid
@@ -222,10 +228,11 @@ sequenceDiagram
     participant App as Workspace app
     UI->>API: Request preview grant
     API-->>UI: Host + single-use bootstrap ticket
-    UI->>Edge: Navigate iframe to bootstrap URL
-    Edge->>API: Consume ticket
+    UI->>Edge: Fetch bootstrap URL (embedded) or open it in a tab
+    Edge->>API: Exchange ticket
     API-->>Edge: Approved preview session
-    Edge-->>UI: Set host-only preview cookie; redirect to /
+    Edge-->>UI: Set host-only preview cookie; 200 page
+    UI->>Edge: Frame /__portikus/frame/?b=code, or go on to /
     UI->>Edge: Request app with preview cookie
     Edge->>API: Authorization subrequest
     API-->>Edge: Approved internal target
@@ -276,6 +283,8 @@ After the cookie is set, the redirect target is `/` for a `top-level` grant and 
 
 The bootstrap answer's `frame-ancestors` also binds the ticket to its presentation, in every browser: `'none'` for a tab grant, the Portikus origin alone for an embedded one (SPEC.md section 24.3).
 
+Added by Epic 84: how a ticket is spent. The web checks every grant before using it: the preview origin must be a bare https origin on another host than the Portikus page, and the bootstrap URL must be that origin's `/__portikus/bootstrap` carrying only the ticket. An embedded ticket is spent by a `fetch` from the Portikus page with `mode: "no-cors"`, `credentials: "include"` and `cache: "no-store"`, to which the page adds a random code `b`; the API accepts it only with `Sec-Fetch-Dest: empty` or none. The frame then opens the ticket-free `/__portikus/frame/?b=<code>`, so the ticket never reaches a frame a preview's service worker could control (section 16.4). A tab ticket is spent by the tab's own navigation and accepted only with `Sec-Fetch-Dest: document` or none. Only a successful exchange spends a ticket: the presentation check, the spending and the creation of the preview session are one transaction, so a refused presentation leaves the ticket usable once more within its 30 seconds. The embedded bootstrap still answers the same 200 page, which the fetch never reads.
+
 ### 9.2 Preview session
 
 After consuming a bootstrap ticket, set a random preview-host session cookie:
@@ -302,6 +311,8 @@ The preview session must:
 - contain no username, internal address, or provider token.
 
 Added by the 2026-12 security review (#2423): "immediately" above covers new requests and a helper's streams, which close within 2 seconds through the session-tracked bridge (section 10). A student's own preview connections to their own app are not re-checked once open; they end when the page closes.
+
+Added by Epic 84 (ADR 0086): a helper's streams run through a loopback relay in the API that ending live help, a preview reset or a failed once-a-second re-check closes, with its sockets (section 10).
 
 ### 9.3 Main Portikus session cookie
 
@@ -359,6 +370,18 @@ requests" page with `Retry-After` (SPEC.md section 24.7).
 
 Added by the 2026-12 security review (#2423): the authorization answer says whether the viewer is the owner or a helper (live help, instructors). A helper's traffic, both requests and WebSocket upgrades, is always routed through the session-tracked bridge (`apps/api/src/preview/bridge.ts`), which tracks helper connections by preview session and closes only those, within 2 seconds, when that access ends; other authorized streams to the same port stay open. A student's own preview streams are not cut once open: development servers such as Vite reload the whole page when their socket drops, and cutting them on a timer would interrupt the student's work while protecting the owner only from their own data.
 
+Added by Epic 84 (ADR 0086): how the edge and the API split this work. The session-tracked bridge for a helper is a loopback relay in the API, not the workspace agent's bridge path.
+
+| Header | Direction | Meaning |
+|---|---|---|
+| `X-Portikus-Upgrade` | Caddy to API | The request's `Upgrade` value, or `websocket` for any CONNECT, because Caddy forwards an HTTP/2 or HTTP/3 extended CONNECT WebSocket as an HTTP/1.1 upgrade. A client's copy is stripped first; `Origin` reaches the API unchanged. An empty value counts as no upgrade. |
+| `X-Portikus-Viewer` | API to Caddy | `owner` or `helper`, on every 200 answer. A missing or other value is a 502. |
+| `X-Portikus-Relay` | API to Caddy | For a helper only, `127.0.0.1:<port>`. Caddy sends the helper's requests and upgrades there and nowhere else; a helper answer without it is a 502. |
+
+`X-Portikus-Upstream` still drives the existing rewrites. None of these headers reaches the student's app, and a client's copies are stripped.
+
+The API opens one loopback TCP listener per helper preview session and target port, pipes it to the workspace address and port, and tracks every socket. It is a plain TCP pipe, so for an https upstream Caddy's TLS runs across it, still checked against the workspace's host name. Ending live help or a preview reset closes the session's relays and sockets at once, and an ended session never gets another relay; a workspace stop, a sign-out or any other loss of access is caught by the re-check. Once a second while any relay is open, the API re-checks each relay's session in parallel with rows read uncached (session live, main-session user matching and not gated, workspace running, viewer still a helper). A check that refuses, errors or has not answered within 900 ms closes that session's relays, which keeps the 2-second bound; it does not bar a new relay, so a brief database error does not lock a helper out. The server closes every relay when it shuts down. Owners' traffic goes straight to the workspace and is never relayed or cut.
+
 The authorization endpoint must be reachable only from the edge/service network. It must not accept a client-supplied identity header as proof of authentication.
 
 The data plane must support:
@@ -370,6 +393,8 @@ The data plane must support:
 - request bodies large enough for ordinary coursework, under configurable limits;
 - long requests under a configurable development timeout; and
 - backpressure without buffering an entire response in the control plane.
+
+Added by Epic 84: the limits are Caddy role defaults, not settings. A request body to the app or the bridge is capped at 100 MB (`caddy_preview_max_body`) and answered 413 past it; an upstream that sends no response headers within 2 minutes (`caddy_preview_response_header_timeout`) is answered 504. A stream already begun, such as server-sent events or HMR, is not cut.
 
 ## 11. Reaching services inside the workspace
 
@@ -454,16 +479,17 @@ This is how pick mode keeps section 13's rule: the application's HTML is never r
 
 Request rules, enforced by Caddy for `/__portikus/frame/*`:
 
-- The route sits behind the same preview login check as the application. Caddy does not rewrite the request's path; it tells the check that the address is `/` (`X-Forwarded-Uri`). A request without a valid preview session gets the same refusal as the application would give. A stopped workspace shows the usual stopped page inside the frame.
+- The route sits behind the same preview login check as the application. Caddy does not rewrite the request's path; it tells the check that the address is `/` plus the request's query string (`X-Forwarded-Uri`), so the frame code `b` (section 9.1) reaches the check. A request without a valid preview session gets the same refusal as the application would give. A stopped workspace shows the usual stopped page inside the frame.
 - The wrapper page, and only the page, is refused when its `Sec-Fetch-Dest` header is present and is not `iframe`. Otherwise another site could open the wrapper as an ordinary tab, and its inner frame would carry the preview cookie and run the application outside the sandbox. The request is the one a student's own click causes, so it carries `Sec-Fetch-User` and activity (ADR 0032) still counts. The page's script and style files under `assets/` are fetched with other `Sec-Fetch-Dest` values, so they accept any value, and they still pass the login check.
 - Only GET and HEAD are allowed.
+- `GET /__portikus/frame/config.json` is answered by Caddy itself, behind the same login check, with `{"portikusOrigin":"<the public origin, with its port when not 443>"}` and `Cache-Control: no-cache`.
 - Headers: a Content Security Policy that allows only the wrapper's own scripts and styles, images from itself, `data:` and `blob:`, frames from itself, connections to itself (`connect-src 'self'`, which the screenshot library's file fetches need), no base URI and no form posts, with `frame-ancestors` set to the Portikus origin (with its port when not 443); `Cache-Control: no-cache` on the HTML page and long caching on the hashed asset files.
 - The application's catch-all route refuses any path beginning `/__portikus/` (case-insensitive, after dot segments are cleaned) with a 404, so a path such as `/__portikus/frame/../x` never reaches the student's application.
 - The files are served from `/usr/lib/portikus/preview-frame`, which the Debian package installs from `apps/web/dist-frame`. It is kept out of the main site's bundle so the main site never serves it. `apps/web/vite.frame.config.ts` builds it from `apps/web/preview-frame.html`, with the code in `apps/web/src/preview/frame/`.
 
 The wrapper holds no token, path or terminal list. It sends no message when it loads: the preview's eight-second load fallback keys on the outer frame's own load event, which fires at the same moment. The inner frame copies the outer frame's `allow` list, and the outer frame's sandbox is unchanged.
 
-Messages from the Portikus page. The wrapper acts on a start or stop message only when `event.source` is its own parent window. That check stops other origins. Code on the preview origin can forge it, since it shares the wrapper's origin, and gains nothing by doing so: it can already do everything the wrapper can. The Portikus page, for its part, accepts a message only when `event.origin` is the grant's preview origin, `event.source` is the outer frame's window, pick mode was started by the student, and it is the first `picked` message since that start. It sends with `targetOrigin` set to the preview origin. There is no secret: the student's page shares the wrapper's origin and could read one. Messages follow a versioned schema (`v: 1`) with length limits, and nothing in them is rendered as HTML. A message sent straight from the student's inner window is refused, because its source is not the wrapper. Pick mode ends when the app reloads, when the frame reloads or the grant changes, and when the target agent's pane closes.
+Messages from the Portikus page. The wrapper fetches `config.json` when it loads and ignores every message until it has the Portikus origin from it; if the fetch fails it refuses picks. It acts on a start or stop message only when `event.source` is its own parent window and `event.origin` is that Portikus origin, and it posts only to that origin, never to `*`. A stop that arrives before the configuration has loaded cancels an early start. Code on the preview origin shares the wrapper's origin and could act as the wrapper, but gains nothing by doing so: it can already do everything the wrapper can. The Portikus page, for its part, accepts a message only when `event.origin` is the grant's preview origin, `event.source` is the outer frame's window, pick mode was started by the student, and it is the first `picked` message since that start. It sends with `targetOrigin` set to the preview origin. There is no secret: the student's page shares the wrapper's origin and could read one. Messages follow a versioned schema (`v: 1`) with length limits, and nothing in them is rendered as HTML. Every pick has an ID: the Portikus page makes a `pickId` at start, every message about that pick carries it, and both sides drop a message whose `pickId` is not the active one, so a late capture from a cancelled pick is never delivered. Stop, a frame change or completion ends the active pick. When the wrapper begins a pick it posts `armed` with the `pickId`; if no reply for that pick reaches the Portikus page within 3 seconds, the page ends pick mode, returns focus to the pick button and announces "Picking is not available on this page" in the preview's status region. A message sent straight from the student's inner window is refused, because its source is not the wrapper. Pick mode ends when the app reloads, when the frame reloads or the grant changes, and when the target agent's pane closes.
 
 Pick mode. The student chooses the target agent first from a short menu of the open agent terminals and chats, numbering two of one kind; with one open, picking starts at once. The wrapper lays a transparent layer over the inner frame and finds the element under the pointer, so clicks never reach the application. By pointer, hovering outlines an element and a click picks it. By keyboard, picking starts at the application's focused element: Up goes to the parent, Down to the first child, Left and Right to siblings, Enter picks, and Escape leaves from either page. The highlighted element's label is read through the preview's status region, throttled. A pick stops at a cross-origin frame or a shadow root. The screenshot is drawn from the preview's own document by one pinned library (`modern-screenshot` 4.7.0), with no screen-capture prompt, so it can show nothing outside the preview; it is close to the page, not exact. The library fetches the images and fonts the element uses from the preview's own origin, with the preview cookie so the application's own files load. The wrapper's policy refuses other sites, so an image from another site comes out blank in the picture. The picture is at most 2,000 pixels on its longest side.
 
@@ -561,7 +587,7 @@ Because preview hosts can be same-site with Portikus, the main API does not rely
 
 A refused write answers 403 and runs nothing. A browser sets both headers itself and page script cannot change them, so a preview page cannot forge either.
 
-A WebSocket upgrade is stricter. It is a `GET` that a cross-site page can open, so its `Origin` must equal the Portikus origin exactly, and Fetch Metadata is never enough. Preview upgrades are checked against the destination preview's own origin instead (section 7.4).
+A WebSocket upgrade is stricter. It is a `GET` that a cross-site page can open, so its `Origin` must equal the Portikus origin exactly, and Fetch Metadata is never enough. Preview upgrades are checked against the destination preview's own origin instead (section 7.4). Added by Epic 84: the preview authorization check sees the upgrade through `X-Portikus-Upgrade` (section 10), and a forwarded CONNECT also counts as one. `Origin` must then equal the destination preview's origin exactly, with the public port; a missing or different `Origin` gets 403, audited with reason `origin_mismatch`, before any upstream is named.
 
 These are the only exceptions:
 
@@ -650,6 +676,12 @@ The reset answer never sends the `"cookies"` directive: browsers apply it to the
 
 Added by the 2026-12 security review (#2466): when a helper (an instructor in live help) opens a preview for a different student than the last one, the web app first calls a small gateway endpoint on the preview domain. It answers from a page Portikus controls with `Clear-Site-Data: "cookies"`, which browsers apply to the whole preview domain. This is exactly why student apps may not send that header themselves (#2435), so anything one student's app planted is gone before the next student's app loads. The Portikus application's own cookies are on a different registrable domain and are not affected. The endpoint is separate from the reset above, which clears storage only. A student's own previews are not reset when they move between their own projects. Where the preview suffix is not a registrable domain separate from the application's, the endpoint is not used, because the same answer would sign the helper out of Portikus. Linked: #2463 keeps the preview ticket away from a preview's service worker.
 
+Added by Epic 84: how this is built.
+
+- **Clear-cookies.** The helper's tab, not a background request, goes through `GET /__portikus/clear-cookies?t=<ticket>` on the destination preview host, because in the separate-site layout a background request cannot clear a top-level tab's cookies. Caddy sends the path to the API like `/__portikus/reset`, outside the student-response header policy. The API checks the host and the ticket's characters, does not look the ticket up or spend it, and returns the same 200 page to every well-formed request: `no-store`, `no-referrer`, `frame-ancestors 'none'`, with a relative meta refresh and a link to `/__portikus/bootstrap?t=<ticket>` on the same host, so it cannot send the browser anywhere else. It adds `Clear-Site-Data: "cookies"` only when the preview suffix is a separate site from the public host (section 7.4). Clear-cookies clears cookies across the whole preview domain; reset clears storage and named cookies for one origin.
+- **Student responses.** Caddy removes `Clear-Site-Data` from every response of a student's app, on the plain path, the TLS path and the bridge, for ordinary answers, redirects and a WebSocket upgrade's `101`, in the same deferred header rule that removes `Domain` (section 16.2). The reset and clear-cookies pages are Portikus's own and keep theirs.
+- **Service workers and tickets.** An embedded preview's ticket is spent by a fetch from the Portikus page, which no preview worker controls, and the frame then opens a ticket-free address (section 9.1), so a worker never sees an embedded ticket. A preview opened in its own tab still bootstraps by navigation, and a worker its app registered earlier can see that ticket. This is accepted: the ticket unlocks only the origin that worker's app already controls.
+
 ### 16.5 Logging
 
 Preview logs may include user ID, workspace ID, port, request method, normalized path class, status, byte counts, and timing. They must not include:
@@ -663,6 +695,8 @@ Preview logs may include user ID, workspace ID, port, request method, normalized
 - full URLs known to contain provider authentication data.
 
 Added by the 2026-12 security review (#2466): a preview ticket never appears in Caddy's logs, a tunnel's logs or a CDN's logs. docs/INSTALL.md lists the tunnel and Cloudflare log settings that keep query strings out of logs.
+
+Added by Epic 84: the Caddy test sends a synthetic ticket to `/__portikus/bootstrap` and `/__portikus/clear-cookies` and checks that it never appears in the preview log. Picked content is never logged (section 12.1), and a slow relay re-check is logged with its duration only, without session or workspace IDs.
 
 ## 17. Preview data model and contracts
 
