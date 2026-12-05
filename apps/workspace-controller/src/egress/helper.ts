@@ -344,7 +344,7 @@ async function forgetConnections(deps: HelperDeps, env: EgressEnv): Promise<void
 }
 
 function portsRemoved(
-	before: EgressApplyPolicy | undefined,
+	before: EgressApplyPolicy | null | undefined,
 	after: EgressApplyPolicy,
 ): boolean {
 	return (before?.ports ?? []).some((p) => !after.ports.includes(p));
