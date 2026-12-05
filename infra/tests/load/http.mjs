@@ -1,9 +1,38 @@
 // HTTP and WebSocket helpers for the load driver. Every request goes to the
 // VM's own Caddy on loopback, whatever the host name says, so a preview host
 // that DNS would send elsewhere still reaches this VM.
+import http from "node:http";
 import https from "node:https";
 
-const agent = new https.Agent({ keepAlive: true, maxSockets: 256 });
+const agents = {
+	"https:": new https.Agent({ keepAlive: true, maxSockets: 256 }),
+	"http:": new http.Agent({ keepAlive: true, maxSockets: 256 }),
+};
+
+/**
+ * The module and options for a request to the VM's own loopback. Plain http
+ * is only for the unit tests' fake targets.
+ */
+export function loopback(
+	url,
+	{ method = "GET", headers = {}, timeoutMs = 30000 } = {},
+) {
+	const target = new URL(url);
+	const secure = target.protocol === "https:";
+	return {
+		module: secure ? https : http,
+		options: {
+			host: "127.0.0.1",
+			port: target.port || (secure ? 443 : 80),
+			servername: target.hostname,
+			path: target.pathname + target.search,
+			method,
+			agent: agents[target.protocol],
+			headers: { host: target.host, ...headers },
+			timeout: timeoutMs,
+		},
+	};
+}
 
 /** Latency samples and failures, by operation name. */
 export class Metrics {
@@ -52,34 +81,22 @@ export function request(
 	url,
 	{ method = "GET", headers = {}, body, timeoutMs = 30000 } = {},
 ) {
-	const target = new URL(url);
+	const { module, options } = loopback(url, { method, headers, timeoutMs });
 	const started = performance.now();
 	return new Promise((resolve, reject) => {
-		const req = https.request(
-			{
-				host: "127.0.0.1",
-				port: target.port || 443,
-				servername: target.hostname,
-				path: target.pathname + target.search,
-				method,
-				agent,
-				headers: { host: target.host, ...headers },
-				timeout: timeoutMs,
-			},
-			(res) => {
-				const chunks = [];
-				res.on("data", (chunk) => chunks.push(chunk));
-				res.on("end", () =>
-					resolve({
-						status: res.statusCode,
-						headers: res.headers,
-						body: Buffer.concat(chunks).toString("utf8"),
-						ms: performance.now() - started,
-					}),
-				);
-				res.on("error", reject);
-			},
-		);
+		const req = module.request(options, (res) => {
+			const chunks = [];
+			res.on("data", (chunk) => chunks.push(chunk));
+			res.on("end", () =>
+				resolve({
+					status: res.statusCode,
+					headers: res.headers,
+					body: Buffer.concat(chunks).toString("utf8"),
+					ms: performance.now() - started,
+				}),
+			);
+			res.on("error", reject);
+		});
 		req.on("timeout", () => req.destroy(new Error(`timed out after ${timeoutMs} ms`)));
 		req.on("error", reject);
 		if (body !== undefined) req.write(body);
