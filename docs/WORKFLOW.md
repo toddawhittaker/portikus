@@ -173,6 +173,22 @@ host that is not in that state makes it a foreign host. Without a name, the scri
 HTTPS checks fall back to `portikus.<vm-ip>.nip.io` and it prints a
 warning.
 
+The smoke, security and load tests refuse a server whose SSH host key is
+not already in `~/.ssh/known_hosts`, and print the command that pins it.
+For the rehearsal VM that is `make rehearsal-pin-host-key` (`rehearsal-up`
+and `rehearsal-rollback` already run it); for any other server, compare
+`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the server with
+`ssh-keygen -lF <address>` here after `ssh-keyscan -t ed25519 <address>
+>>~/.ssh/known_hosts`. This holds for the one full-class load run on the
+production server too.
+
+To run the sign-in trial on the rehearsal VM, run `make
+rehearsal-oidc-mock` first. It serves a mock OIDC provider at the site's
+own name, `https://<site>/oidc-mock`, through a rehearsal-only route, so
+the egress proxy is unchanged. The smoke test then tests, keeps and rolls
+back a trial of the mock, and leaves Dex passwords in force. `make
+rehearsal-oidc-mock-remove` takes it away.
+
 ### Scheduled rehearsal run
 
 A systemd user timer on the development host runs
