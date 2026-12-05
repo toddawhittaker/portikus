@@ -32,7 +32,9 @@ UMask=0077
 
 CapabilityBoundingSet=
 ProtectSystem=strict
-ReadWritePaths=/var/lib/portikus-registry/hub
+# Setup and every clear make the folder before a start; were it missing, the
+# leading - starts the cache with nothing writable rather than not at all.
+ReadWritePaths=-/var/lib/portikus-registry/hub
 PrivateDevices=yes
 ProtectProc=invisible
 ProcSubset=pid
