@@ -459,9 +459,13 @@ class Helper:
             if self.host.systemctl("start", MOUNT_UNIT) != 0:
                 failed = failed or "could not mount the cache"
             else:
-                # Each cache's unit sandbox needs its folder before the unit's first command runs.
-                for name in CACHES:
-                    self.ensure_storage(name)
+                # Each cache's unit sandbox needs its folder before the unit's first command runs,
+                # so a cache without one cannot start and the clear has failed.
+                try:
+                    for name in CACHES:
+                        self.ensure_storage(name)
+                except (SystemExit, OSError, KeyError):
+                    failed = failed or "could not make the cache folders"
         status = read_json(os.path.join(self.jobs_dir, STATUS_NAME)) or {}
         if failed:
             if reason == "credential" and not self.hub_held():
