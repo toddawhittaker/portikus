@@ -23,7 +23,11 @@
 #   - the VM is destroyed on every exit path once the run began making it,
 #     and a failed run never records the version;
 #   - a failed install step stops the run; a failed smoke test still runs
-#     the security suite.
+#     the security suite, and both failing still run the noisy-neighbour
+#     run, last;
+#   - the noisy-neighbour run is make load-test with four students and one
+#     abusive workspace on the rehearsal VM, and a breach of its limits
+#     fails the night with the breached check named.
 #
 # Usage: ./infra/tests/rehearsal-nightly-test.sh
 # shellcheck disable=SC2154  # pass and fail come from lib.sh
@@ -83,6 +87,9 @@ cat >"${fakes}/make" <<'EOF'
 #!/usr/bin/env bash
 echo "make $*" >>"${FAKE}/calls/make"
 case "$*" in
+  *load-test*)
+    echo "steady=${LOAD_STEADY_SECONDS:-} noisy=${LOAD_NOISY_SECONDS:-} mib=${LOAD_MIB_PER_WORKSPACE:-} out=${LOAD_OUT:-}" >"${FAKE}/calls/load-env"
+    if [ -e "${FAKE}/fail-load" ]; then echo "FAIL  noisy sign-in max 6123 (limit 5000)"; exit 1; fi ;;
   *rehearsal-up*) cat >/dev/null; [ ! -e "${FAKE}/fail-up" ] ;;
   *rehearsal-destroy*) cat >"${FAKE}/calls/destroy-stdin" ;;
 esac
@@ -126,7 +133,7 @@ Filename: pool/main/p/portikus/portikus_0.1.1901+gabcdef12_amd64.deb
 EOF
 
 reset() {
-  rm -rf "$calls" "$PORTIKUS_NIGHTLY_STATE" "${work}/vm-exists" "${work}/open-issue" "${work}/fail-up" "${work}/fail-git" "${work}/fail-git-fetch"
+  rm -rf "$calls" "$PORTIKUS_NIGHTLY_STATE" "${work}/vm-exists" "${work}/open-issue" "${work}/fail-up" "${work}/fail-git" "${work}/fail-git-fetch" "${work}/fail-load"
   mkdir -p "$calls"
 }
 nightly() { bash "$script" "$@" >"${work}/out" 2>&1; }
@@ -188,7 +195,8 @@ nightly --dry-run
 rc=$?
 expect "--dry-run names the release and every step" \
   "[ $rc -eq 0 ] && grep -q 'testing 0.1.1999+g6d02cbc3' '${work}/out' && grep -q 'would run: create the rehearsal VM' '${work}/out' \
-   && grep -q 'would run: smoke test' '${work}/out' && grep -q 'would run: security suite' '${work}/out' && grep -q 'would run: destroy the rehearsal VM' '${work}/out'"
+   && grep -q 'would run: smoke test' '${work}/out' && grep -q 'would run: security suite' '${work}/out' && grep -q 'would run: noisy-neighbour run' '${work}/out' \
+   && grep -q 'would run: destroy the rehearsal VM' '${work}/out'"
 expect "--dry-run changes nothing" \
   "[ ! -e '${PORTIKUS_NIGHTLY_STATE}' ] && [ ! -e '${calls}/make' ] && [ ! -e '${calls}/git' ] && [ ! -e '${calls}/gh' ]"
 
@@ -251,6 +259,59 @@ expect "a failed install step stops the run" "grep -q 'follow setup' '${work}/se
 rm -f "${work}/seq.steps"
 STEPS_FAIL="|smoke|" sequence
 expect "a failed smoke test still runs the security suite" "grep -q 'smoke test' '${work}/seq.steps' && grep -q 'security suite' '${work}/seq.steps'"
+rm -f "${work}/seq.steps"
+STEPS_FAIL="|smoke|security|" sequence
+expect "a failed smoke test and security suite still run the noisy-neighbour run, last" \
+  "[ \"\$(tail -n 3 '${work}/seq.steps' | cut -c1-14)\" = \"\$(printf 'smoke test wit\nsecurity suite\nnoisy-neighbou')\" ]"
+rm -f "${work}/seq.steps"
+STEPS_FAIL="|snapshot|" sequence
+expect "a failed install step runs no noisy-neighbour run" "! grep -q noisy '${work}/seq.steps'"
+
+# ── The noisy-neighbour run ─────────────────────────────────────────
+
+# With the real step runner and the fake make: the step is make load-test
+# on the rehearsal VM, and a breach makes the step, so the night, fail.
+noisy_step() {
+  (
+    # shellcheck source=/dev/null
+    . "$script"
+    RUN="${work}/noisy"
+    rm -rf "$RUN"
+    mkdir -p "$RUN"
+    FAILED=()
+    rc=0
+    step "noisy-neighbour run (make load-test N=5)" noisy_neighbour || rc=$?
+    echo "rc=${rc} failed=${FAILED[*]}"
+  ) 2>/dev/null | tail -n 1
+}
+reset
+result=$(noisy_step)
+expect "the noisy-neighbour run is make load-test with four students and one abusive workspace on the rehearsal VM" \
+  "[ '${result}' = 'rc=0 failed=' ] && grep -q 'TOFU_ENV=rehearsal-libvirt load-test N=5 PORTIKUS_PUBLIC_HOST=rehearsal.portikus.thewhittakers.org PORTIKUS_PUBLIC_PORT=443' '${calls}/make'"
+expect "it runs the noisy phase in full and a shortened steady phase, with its results in the run directory" \
+  "[ \"\$(cat '${calls}/load-env')\" = 'steady=300 noisy=600 mib=600 out=${work}/noisy' ]"
+reset
+touch "${work}/fail-load"
+result=$(noisy_step)
+expect "a breach of the noisy-neighbour limits fails its step" "[ '${result}' = 'rc=1 failed=noisy-neighbour run (make load-test N=5)' ]"
+expect "the breached check is in the step's log" "grep -q 'FAIL  noisy sign-in max 6123' '${work}'/noisy/*noisy-neighbour*.log"
+
+reset
+mkdir -p "${PORTIKUS_NIGHTLY_STATE}/runs/r"
+echo 0.1.1999+g6d02cbc3 >"${PORTIKUS_NIGHTLY_STATE}/runs/r/target.version"
+printf 'PASS  noisy save max 830 (limit 5000)\nFAIL  noisy sign-in max 6123 (limit 5000)\n' >"${PORTIKUS_NIGHTLY_STATE}/runs/r/15-noisy-neighbour-run-make-load-test-N-5-.log"
+(
+  # shellcheck source=/dev/null
+  . "$script"
+  RUN="${PORTIKUS_NIGHTLY_STATE}/runs/r"
+  VM_MADE=1
+  FAILED=("noisy-neighbour run (make load-test N=5)")
+  finish
+) >"${work}/out" 2>&1
+rc=$?
+expect "a noisy-neighbour breach fails the night, names the step and the check, and records nothing" \
+  "[ $rc -eq 1 ] && grep -q -- '- noisy-neighbour run (make load-test N=5)' '${calls}/gh-body' && grep -q -- '- noisy sign-in max 6123\$' '${calls}/gh-body' \
+   && ! grep -q 'noisy save' '${calls}/gh-body' && grep -q rehearsal-destroy '${calls}/make' && [ ! -e '${PORTIKUS_NIGHTLY_STATE}/last-tested' ]"
 
 reset
 mkdir -p "${PORTIKUS_NIGHTLY_STATE}/runs/r"

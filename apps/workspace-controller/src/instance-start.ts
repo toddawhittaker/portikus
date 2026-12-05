@@ -1,4 +1,5 @@
 // Starting an instance: devices, start files, network and agent readiness (SPEC.md §6.3).
+import { setTimeout as sleep } from "node:timers/promises";
 import {
 	CpuAllowance,
 	isSystemTimezone,
@@ -19,6 +20,7 @@ import { ensureVolume } from "./host.js";
 import { IncusError } from "./incus.js";
 import { Instance } from "./incus-shapes.js";
 import { writeCpuAllowance } from "./instance-usage.js";
+import { checkIsolation } from "./isolation-check.js";
 import {
 	dockerDevice,
 	enc,
@@ -37,6 +39,7 @@ import {
 	withCaller,
 	writeStartFiles,
 } from "./start-setup.js";
+import { bridgeOf, leasedIpv4, readLeases } from "./workspace-address.js";
 
 /** A lowercase DNS label; anything else must never reach the container. */
 const HOSTNAME_PATTERN = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
@@ -76,6 +79,8 @@ export async function startInstance(
 		await forceStop(host, name, opts.timeoutSeconds, signal);
 		host.log.info({ instance: name }, "running instance stopped before a start");
 	}
+
+	await checkIsolation(host, name, signal);
 
 	if (opts.dockerGiB !== undefined) {
 		await ensureDockerDevice(host, name, opts.dockerGiB, signal);
@@ -266,7 +271,10 @@ async function setUpRunningInstance(
 	signal: AbortSignal,
 ): Promise<string> {
 	const deadline = Date.now() + opts.timeoutSeconds * 1000;
-	const ipv4 = await waitForAddress(host.client, name, deadline, signal);
+	// The guest's own report only says its network is up; the address the
+	// platform dials comes from the host (SPEC.md 23.5).
+	await waitForAddress(host.client, name, deadline, signal);
+	const ipv4 = await waitForLease(host, name, deadline, signal);
 
 	await setHostname(
 		host.client,
@@ -323,6 +331,56 @@ async function setUpRunningInstance(
 	// The agent wait has its own 15 s, not the start's timeout.
 	await waitForAgent(host.log, ipv4, host.agentPort, opts.agentToken);
 	return ipv4;
+}
+
+/**
+ * Poll the bridge's DHCP leases until exactly one IPv4 address is leased to
+ * the instance's MAC. More than one fails at once: the host cannot say
+ * which is the workspace's, so it dials neither.
+ */
+async function waitForLease(
+	host: ProviderHost,
+	name: string,
+	deadline: number,
+	signal: AbortSignal,
+): Promise<string> {
+	const inst = await host.client.get(`/1.0/instances/${enc(name)}`, Instance, signal);
+	const bridge = bridgeOf(inst);
+	if (bridge === undefined) {
+		throw new IncusError("OPERATION_FAILED", `instance ${name} has no bridged eth0`);
+	}
+	for (;;) {
+		const found = leasedIpv4(inst, await readLeases(host.client, bridge, signal));
+		if (found === "ambiguous") {
+			throw new IncusError(
+				"OPERATION_FAILED",
+				`instance ${name} holds more than one DHCP lease on ${bridge}; refusing to pick one`,
+			);
+		}
+		if (found !== null) return found;
+		if (Date.now() >= deadline || !(await pause(signal))) {
+			throw new IncusError(
+				"TIMEOUT",
+				`instance ${name} has no DHCP lease on ${bridge} before the start deadline`,
+			);
+		}
+	}
+}
+
+/** Wait half a second; false when the start's own limit ran out, a caller's abort rethrows. */
+async function pause(signal: AbortSignal): Promise<boolean> {
+	try {
+		await sleep(500, undefined, { signal });
+		return true;
+	} catch (err) {
+		if (
+			signal.reason instanceof DOMException &&
+			signal.reason.name === "TimeoutError"
+		) {
+			return false;
+		}
+		throw err;
+	}
 }
 
 async function forceStopAfterFailedStart(

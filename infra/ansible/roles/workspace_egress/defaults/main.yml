@@ -5,6 +5,16 @@ workspace_egress_bridge: "{{ incus_network_name }}"
 workspace_egress_gateway: "{{ incus_network_cidr | ansible.utils.ipaddr('address') }}"
 workspace_egress_subnet: "{{ incus_network_cidr | ansible.utils.ipaddr('network/prefix') }}"
 
+# What Squid refuses and the helper never redirects to it: the denied ranges
+# and the management network (SPEC.md 23.2, 23.6).  Squid's connections leave
+# from the VM, past the forward chain where the firewall and the network ACL
+# deny the management network for direct traffic.  Merged, because the
+# helper writes the IPv4 list into one nftables set.
+workspace_egress_denied_v4: >-
+  {{ (workspace_egress_denied_ranges + [management_cidr]) | ansible.utils.ipv4 | ansible.utils.cidr_merge }}
+workspace_egress_denied_v6: >-
+  {{ (workspace_egress_denied_ranges + [management_cidr]) | ansible.utils.ipv6 | ansible.utils.cidr_merge }}
+
 # Where our dnsmasq sends listed names: the VM's systemd-resolved.  A host
 # without it names its real resolver here.
 workspace_egress_upstream: 127.0.0.53

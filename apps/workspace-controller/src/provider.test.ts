@@ -19,11 +19,17 @@ import { type WebSocket, WebSocketServer } from "ws";
 import { SEED_INFO_KEY, VolumeInUseError } from "./host.js";
 import { IncusClient, IncusError } from "./incus.js";
 import {
+	type FakeHostNetwork,
+	fakeHostNetwork,
 	incusError,
+	isolatedInstance,
+	PROFILE_DEVICES,
 	readBody,
 	respond,
 	runningWithAddress,
+	serveHostNetwork,
 	sync,
+	TEST_MAC,
 } from "./incus-test-http.js";
 import {
 	INSTANCE_CREATE_WAIT_SECONDS,
@@ -35,6 +41,11 @@ import { AGENT_HEALTH_TIMEOUT_MS } from "./start-setup.js";
 
 let socketPath: string;
 let server: http.Server;
+/** The bridge, leases and other instances every test's fake host answers with. */
+let hostNet: FakeHostNetwork;
+beforeEach(() => {
+	hostNet = fakeHostNetwork();
+});
 let handler: (req: http.IncomingMessage, res: http.ServerResponse) => void;
 let upgrade: (req: http.IncomingMessage, socket: Duplex, head: Buffer) => void = (
 	_req,
@@ -44,7 +55,9 @@ let upgrade: (req: http.IncomingMessage, socket: Duplex, head: Buffer) => void =
 beforeAll(async () => {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "provider-test-"));
 	socketPath = path.join(dir, "test.sock");
-	server = http.createServer((req, res) => handler(req, res));
+	server = http.createServer((req, res) => {
+		if (!serveHostNetwork(hostNet, req, res)) handler(req, res);
+	});
 	server.on("upgrade", (req, socket, head) => upgrade(req, socket, head));
 	await new Promise<void>((r) => server.listen(socketPath, r));
 });
@@ -421,7 +434,7 @@ test("start writes its files before the container runs, then waits for agent hea
 				respond(res, 200, sync(runningWithAddress("127.0.0.1")));
 			}
 		} else {
-			respond(res, 200, sync({}));
+			respond(res, 200, sync(isolatedInstance()));
 		}
 	};
 
@@ -519,7 +532,7 @@ test("start fails when the image has no file for the chosen zone", async () => {
 		} else if (req.method === "GET" && req.url?.includes("/state")) {
 			respond(res, 200, sync(runningWithAddress("127.0.0.1")));
 		} else {
-			respond(res, 200, sync({}));
+			respond(res, 200, sync(isolatedInstance()));
 		}
 	};
 
@@ -568,7 +581,7 @@ test(
 			} else if (req.method === "GET" && req.url?.includes("/state")) {
 				respond(res, 200, sync(runningWithAddress("127.0.0.1")));
 			} else {
-				respond(res, 200, sync({}));
+				respond(res, 200, sync(isolatedInstance()));
 			}
 		};
 
@@ -599,7 +612,7 @@ test("start with no IP by deadline throws TIMEOUT", async () => {
 		} else if (req.method === "GET" && req.url?.includes("/state")) {
 			respond(res, 200, sync({ status: "Running", network: {} }));
 		} else {
-			respond(res, 200, sync({}));
+			respond(res, 200, sync(isolatedInstance()));
 		}
 	};
 
@@ -930,29 +943,38 @@ test("an alias reply without target fails with OPERATION_FAILED", async () => {
 	expect(requests).not.toContain("POST /1.0/instances?project=testproj");
 });
 
-test("list maps statuses correctly", async () => {
+/** A listed instance on the test bridge with the given MAC, reporting `reported` from inside. */
+function listedOnBridge(name: string, status: string, mac: string, reported: string[]) {
+	return {
+		name,
+		status,
+		expanded_config: { "volatile.eth0.hwaddr": mac },
+		expanded_devices: { eth0: PROFILE_DEVICES.eth0 },
+		state: {
+			network: {
+				eth0: {
+					addresses: reported.map((address) => ({
+						family: "inet",
+						address,
+						scope: "global",
+					})),
+				},
+			},
+		},
+	};
+}
+
+test("list maps statuses and takes each address from the host's lease", async () => {
+	hostNet.leases = [
+		{ hwaddr: TEST_MAC.toUpperCase(), address: "10.0.0.1" },
+		{ hwaddr: TEST_MAC, address: "fd42::1" },
+	];
 	handler = async (_req, res) => {
 		respond(
 			res,
 			200,
 			sync([
-				{
-					name: "ws-a",
-					status: "Running",
-					state: {
-						network: {
-							eth0: {
-								addresses: [
-									{
-										family: "inet",
-										address: "10.0.0.1",
-										scope: "global",
-									},
-								],
-							},
-						},
-					},
-				},
+				listedOnBridge("ws-a", "Running", TEST_MAC, ["10.0.0.1"]),
 				{ name: "ws-b", status: "Stopped", state: {} },
 				{ name: "ws-c", status: "Freezing", state: {} },
 			]),
@@ -964,6 +986,47 @@ test("list maps statuses correctly", async () => {
 		{ name: "ws-a", status: "Running", ipv4: "10.0.0.1" },
 		{ name: "ws-b", status: "Stopped", ipv4: null },
 		{ name: "ws-c", status: "Other", ipv4: null },
+	]);
+});
+
+// SPEC.md 23.5: a student is root in the container and can add any address to eth0.
+test("an address added inside the guest never becomes the listed address", async () => {
+	hostNet.leases = [
+		{ hwaddr: TEST_MAC, address: "10.0.0.1" },
+		{ hwaddr: "00:16:3e:00:00:02", address: "10.0.0.2" },
+	];
+	handler = async (_req, res) => {
+		respond(
+			res,
+			200,
+			sync([listedOnBridge("ws-a", "Running", TEST_MAC, ["10.0.0.2", "10.0.0.1"])]),
+		);
+	};
+
+	expect(await provider.list()).toEqual([
+		{ name: "ws-a", status: "Running", ipv4: "10.0.0.1" },
+	]);
+});
+
+test("list reports no address for an instance with no lease or with two", async () => {
+	hostNet.leases = [
+		{ hwaddr: "00:16:3e:00:00:02", address: "10.0.0.2" },
+		{ hwaddr: "00:16:3e:00:00:02", address: "10.0.0.3" },
+	];
+	handler = async (_req, res) => {
+		respond(
+			res,
+			200,
+			sync([
+				listedOnBridge("ws-none", "Running", TEST_MAC, ["10.0.0.1"]),
+				listedOnBridge("ws-two", "Running", "00:16:3e:00:00:02", ["10.0.0.2"]),
+			]),
+		);
+	};
+
+	expect(await provider.list()).toEqual([
+		{ name: "ws-none", status: "Running", ipv4: null },
+		{ name: "ws-two", status: "Running", ipv4: null },
 	]);
 });
 
@@ -1056,7 +1119,11 @@ function fakeIncus(): FakeIncus {
 			docker: disk("ws-test-docker", "/var/lib/docker"),
 			recovery: disk("ws-test-recovery", "/var/lib/portikus/recovery"),
 		},
-		config: { "volatile.base_image": "old", "image.os": "debian" },
+		config: {
+			"volatile.base_image": "old",
+			"image.os": "debian",
+			...isolatedInstance().config,
+		},
 		etagSeq: 1,
 		volumes: new Map([
 			["ws-test-home", "25GiB"],
@@ -1131,8 +1198,7 @@ function serveIncus(state: FakeIncus): void {
 						name: "ws-test",
 						status: state.status,
 						architecture: "x86_64",
-						config: state.config,
-						devices: state.devices,
+						...isolatedInstance(state.devices, state.config),
 						ephemeral: false,
 						profiles: ["workspace"],
 						stateful: false,
@@ -1824,7 +1890,7 @@ test("removing the CPU allowance drops only that key", async () => {
 	await provider.setCpuAllowance("ws-test", null);
 
 	expect(state.puts).toHaveLength(1);
-	expect(state.config).toEqual({ "volatile.base_image": "old", "image.os": "debian" });
+	expect(state.config).toEqual(fakeIncus().config);
 	expect(state.devices).toEqual(before.devices);
 
 	// Nothing left to remove: no write.
@@ -2695,6 +2761,7 @@ describe("restarting outdated agents", () => {
 	}
 
 	test("reads each running agent's start from the host and the image from Incus", async () => {
+		hostNet.others = null;
 		handler = (_req, res) => {
 			respond(
 				res,
