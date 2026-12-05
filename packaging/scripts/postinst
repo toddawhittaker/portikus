@@ -83,7 +83,10 @@ db_stop
 
 # The worker has its own account so it cannot reach what only the API may,
 # such as the backup key socket (docs/adr/0044-backups-on-the-server.md).
-for user in portikus portikus-worker portikus-controller; do
+# Each Docker cache has its own account too, made before the caches restart
+# below, so neither can read the other's config or touch its storage
+# (docs/SPEC.md section 24.5, S1 and S5).
+for user in portikus portikus-worker portikus-controller portikus-registry-hub portikus-registry-ghcr; do
 	if ! getent passwd "$user" >/dev/null; then
 		adduser --system --group --no-create-home --home /nonexistent \
 			--shell /usr/sbin/nologin "$user"

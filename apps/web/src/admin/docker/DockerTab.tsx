@@ -238,7 +238,13 @@ function HubAccountCard({ data }: { data: DockerAdminResponse }) {
 	// What was last sent, until the cache reports it applied.
 	const [sent, setSent] = useState<"set" | "removed" | null>(null);
 	const isSet = data.hubCredential.isSet;
-	const waiting = sent !== null && isSet !== (sent === "set");
+	// The cache checks an account and may refuse it (SPEC.md section 16.6); a
+	// refusal newer than the one known at the save answers that save.
+	const refusal = data.cache?.hubCredentialRefusal ?? null;
+	const [refusalAtSave, setRefusalAtSave] = useState<string | null>(null);
+	const refusedSave =
+		sent === "set" && refusal !== null && refusal.at !== refusalAtSave;
+	const waiting = sent !== null && isSet !== (sent === "set") && !refusedSave;
 	// The helper still stores the change, but nothing uses or empties until the cache is back.
 	const cacheOff = Boolean(data.cache?.cacheOff);
 
@@ -251,6 +257,7 @@ function HubAccountCard({ data }: { data: DockerAdminResponse }) {
 			{ username, token },
 			{
 				onSuccess: () => {
+					setRefusalAtSave(refusal?.at ?? null);
 					// The token is never kept, not even in the field.
 					setUsername("");
 					setToken("");
@@ -267,7 +274,7 @@ function HubAccountCard({ data }: { data: DockerAdminResponse }) {
 									tone: "success",
 									title: "Docker Hub account sent to the cache",
 									children:
-										"The cache starts using it, and empties itself, within a minute.",
+										"The cache checks that it can read no private repository, then starts using it and empties itself, within a minute.",
 								},
 					);
 				},
@@ -315,6 +322,13 @@ function HubAccountCard({ data }: { data: DockerAdminResponse }) {
 					<Notice tone="pending" testId="docker-hub-waiting">
 						Waiting for the cache to apply the change.
 					</Notice>
+				) : refusal && (!isSet || refusedSave) ? (
+					<Notice tone="error" testId="docker-hub-refused">
+						{isSet
+							? "The cache refused the new Docker Hub account and keeps using the one it had."
+							: "The cache refused the Docker Hub account and keeps pulling anonymously."}{" "}
+						{refusal.reason}
+					</Notice>
 				) : null}
 			</div>
 			<form
@@ -325,8 +339,9 @@ function HubAccountCard({ data }: { data: DockerAdminResponse }) {
 			>
 				<Notice tone="warning" id="docker-hub-warning" testId="docker-hub-warning">
 					Every student can pull any image this account can read, so use an account with
-					no private repositories. Saving, replacing or removing the account empties the
-					cache.
+					no private repositories. The cache refuses an account that can read a private
+					repository, or one it cannot check. Saving, replacing or removing the account
+					empties the cache.
 				</Notice>
 				<TextField
 					id="docker-hub-username"

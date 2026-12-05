@@ -119,6 +119,57 @@ test("the Docker Hub account is write-only: refusals, set, never shown, removed"
 	).toBeFocused();
 });
 
+test("an account the cache refuses shows why, stops the wait, and stores nothing", async ({
+	page,
+}) => {
+	await writeRegistryStatus();
+	// The page rereads the status on a timer; the test moves the clock instead of waiting.
+	await page.clock.install();
+	await open(page);
+	const card = page.getByTestId("docker-hub");
+	await expect(page.getByTestId("docker-hub-warning")).toContainText(
+		"The cache refuses an account that can read a private repository, or one it cannot check.",
+	);
+	await expect(page.getByTestId("docker-hub-refused")).toHaveCount(0);
+
+	const token = `fake-token-${randomUUID()}`;
+	await card.getByLabel("Docker Hub username").fill("teacher01");
+	await card.getByLabel("Access token").fill(token);
+	await card.getByRole("button", { name: "Save account" }).click();
+	expect(await takeRegistryRequest()).toEqual({
+		kind: "set-hub-credential",
+		username: "teacher01",
+		token,
+	});
+	await expect(page.getByTestId("docker-hub-waiting")).toBeVisible();
+
+	// The helper's check finds a private repository through an organization.
+	const reason =
+		"The account can read a private repository in school. Use an account that can read no private repositories.";
+	await writeRegistryStatus({
+		hubCredentialRefusal: { reason, at: new Date().toISOString() },
+	});
+	await page.clock.fastForward(16_000);
+	const refused = page.getByTestId("docker-hub-refused");
+	await expect(refused).toContainText(
+		"The cache refused the Docker Hub account and keeps pulling anonymously.",
+	);
+	await expect(refused).toContainText(reason);
+	await expect(page.getByTestId("docker-hub-waiting")).toHaveCount(0);
+	await expect(page.getByTestId("docker-hub-state")).toContainText("No account is set");
+	await expect(card.getByRole("button", { name: "Remove account…" })).toHaveCount(0);
+	expect(await page.content()).not.toContain(token);
+	await expectNoViolations(page);
+
+	// A reload still shows the refusal, until an account is accepted or removed.
+	await page.reload();
+	await expect(page.getByTestId("docker-hub-refused")).toContainText(reason);
+	await writeRegistryStatus({ hubCredentialSet: true, lastClearReason: "credential" });
+	await page.reload();
+	await expect(page.getByTestId("docker-hub-state")).toContainText("An account is set");
+	await expect(page.getByTestId("docker-hub-refused")).toHaveCount(0);
+});
+
 test("the ghcr.io switch is on by default, says what breaks, and round-trips", async ({
 	page,
 }) => {

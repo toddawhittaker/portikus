@@ -358,8 +358,18 @@ export const RegistryStatusFile = z.object({
 	hubUp: z.boolean(),
 	ghcrEnabled: z.boolean(),
 	ghcrUp: z.boolean(),
-	/** Whether a Hub credential is stored; neither its name nor its token is written here. */
+	/** Whether a checked Hub credential is in use; neither its name nor its token is written here. */
 	hubCredentialSet: z.boolean(),
+	/**
+	 * Why the last Hub credential was refused: it could read a private
+	 * repository, or the check could not finish (SPEC.md section 16.6). Kept
+	 * until a credential is accepted or removed; it never holds the token.
+	 */
+	hubCredentialRefusal: z
+		.object({ reason: z.string().min(1).max(300), at: z.string().datetime() })
+		.strict()
+		.nullable()
+		.optional(),
 	lastClearedAt: z.string().datetime().nullable(),
 	lastClearReason: z.enum(["admin", "full", "credential"]).nullable(),
 	/** Why the last clear failed; while set after a credential change the Hub cache stays stopped. */
@@ -452,8 +462,9 @@ export type DockerSettingsRequest = z.infer<typeof DockerSettingsRequest>;
 
 /**
  * `PUT /admin/docker/hub-credential`: write-only, a Docker Hub personal
- * access token with "Public Repo Read-only" scope; `DELETE` removes it.
- * Either one clears the cache.
+ * access token with "Public Repo Read-only" scope; `DELETE` removes it. The
+ * helper stores it only when it can read no private repository, and then
+ * clears the cache; a refusal's reason comes back in `hubCredentialRefusal`.
  */
 export const HubCredentialRequest = z
 	.object({
