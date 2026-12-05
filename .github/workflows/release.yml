@@ -106,18 +106,17 @@ jobs:
             *) echo "release=false" >> "$GITHUB_OUTPUT" ;;
           esac
 
-  build:
-    name: Build the Debian package
-    # The image every CI job runs on, so the package is built where its checks pass.
-    runs-on: ubuntu-26.04
-    timeout-minutes: 20
+  image:
+    name: Wait for the workspace image release
+    runs-on: ubuntu-24.04
+    # Its own budget: the wait below takes up to 75 minutes, which the package
+    # build's 20 must not have to cover.
+    timeout-minutes: 80
     needs: gate
     if: needs.gate.outputs.release == 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          # The package version counts commits, so the full history is needed.
-          fetch-depth: 0
           persist-credentials: false
       # A package must never name a workspace image that was not published.
       # A version bump builds the image in workspace-image.yml on the same push,
@@ -138,6 +137,22 @@ jobs:
           done
           echo "Release $image was not published within 75 minutes. Check the Workspace image workflow, then rerun Release." >&2
           exit 1
+
+  build:
+    name: Build the Debian package
+    # The image every CI job runs on, so the package is built where its checks pass.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    # The package must never name a workspace image that was not published,
+    # so it is built only after the image wait succeeds.
+    needs: [gate, image]
+    if: needs.gate.outputs.release == 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # The package version counts commits, so the full history is needed.
+          fetch-depth: 0
+          persist-credentials: false
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:

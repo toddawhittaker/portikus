@@ -17,6 +17,10 @@ const gate = (status = "completed") => ({
 	name: "Decide whether this push is a release",
 	status,
 });
+const image = (status: string) => ({
+	name: "Wait for the workspace image release",
+	status,
+});
 const build = (status: string) => ({ name: "Build the Debian package", status });
 const apt = (status: string) => ({ name: "Sign the apt repository", status });
 const pages = (status: string) => ({
@@ -44,6 +48,17 @@ describe("willSign", () => {
 		expect(willSign([])).toBe(true);
 		expect(willSign([gate("queued")])).toBe(true);
 		expect(willSign([gate("in_progress"), build("queued"), apt("queued")])).toBe(true);
+	});
+
+	test("a release still waiting for its image counts, even with no build job listed", () => {
+		expect(willSign([gate(), image("in_progress")])).toBe(true);
+		expect(willSign([gate(), image("queued")])).toBe(true);
+		expect(willSign([gate(), image("in_progress"), build("queued")])).toBe(true);
+	});
+
+	test("a release whose image wait failed does not count", () => {
+		expect(willSign([gate(), image("completed"), build("completed")])).toBe(false);
+		expect(willSign([gate(), image("completed")])).toBe(false);
 	});
 
 	test("a release that is building or signing counts", () => {
