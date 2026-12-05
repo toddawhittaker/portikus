@@ -6,6 +6,7 @@ import {
 	QUOTA_SHRINK_MESSAGE,
 	VOLUME_CREATE_TIMEOUT_MS,
 } from "@portikus/contracts";
+import type { z } from "zod";
 import { createHostRateReader } from "./host-rates.js";
 import { type IncusClient, IncusError } from "./incus.js";
 import {
@@ -282,7 +283,10 @@ export function volumePath(pool: string, volume: string): string {
 	return `/1.0/storage-pools/${enc(pool)}/volumes/custom/${enc(volume)}`;
 }
 
-/** Make a custom volume; one that already exists is left as it is. */
+/**
+ * Make a custom volume. Returns true when it already existed, in which case
+ * it is left as it is and the caller must check it before adopting it.
+ */
 export async function ensureVolume(
 	client: IncusClient,
 	pool: string,
@@ -290,7 +294,7 @@ export async function ensureVolume(
 	sizeGiB: number,
 	extraConfig: Record<string, string> = {},
 	signal?: AbortSignal,
-): Promise<void> {
+): Promise<boolean> {
 	try {
 		await client.request("POST", `/1.0/storage-pools/${enc(pool)}/volumes/custom`, {
 			body: {
@@ -300,12 +304,75 @@ export async function ensureVolume(
 			signal,
 			timeoutMs: VOLUME_CREATE_TIMEOUT_MS,
 		});
+		return false;
 	} catch (err) {
 		if (err instanceof IncusError && err.code === "ALREADY_EXISTS") {
-			return;
+			return true;
 		}
 		throw err;
 	}
+}
+
+/** What a workspace's volume must be before the workspace may use it. */
+export interface VolumeExpectation {
+	/** The only instance the volume may be attached to. */
+	instance: string;
+	/** The quota in GiB, or null when the caller does not know it. */
+	gib: number | null;
+	/** True for a Docker volume, whose recorded seed share is added to the quota. */
+	seeded?: boolean;
+}
+
+/**
+ * Why an existing volume must not be adopted, or null when it is as
+ * expected: attached to no instance but its owner, and sized exactly to the
+ * quota (plus a Docker volume's recorded seed share). Nothing is corrected.
+ * The pool is the one the volume is read from.
+ */
+export async function volumeProblem(
+	client: IncusClient,
+	pool: string,
+	volume: string,
+	want: VolumeExpectation,
+	signal?: AbortSignal,
+): Promise<string | null> {
+	let info: z.infer<typeof StorageVolume>;
+	try {
+		info = await client.get(volumePath(pool, volume), StorageVolume, signal);
+	} catch (err) {
+		if (err instanceof IncusError && err.code === "NOT_FOUND") {
+			return `volume ${volume} does not exist in pool ${pool}`;
+		}
+		throw err;
+	}
+
+	const own = `/1.0/instances/${enc(want.instance)}`;
+	const projectSuffix = `?project=${encodeURIComponent(client.project)}`;
+	for (const entry of info.used_by ?? []) {
+		const user = entry.endsWith(projectSuffix)
+			? entry.slice(0, -projectSuffix.length)
+			: entry;
+		if (user !== own && !user.startsWith(`${own}/snapshots/`)) {
+			return `volume ${volume} is also in use by ${entry}`;
+		}
+	}
+
+	if (want.gib === null) return null;
+	const raw = info.config?.[SEED_SHARE_KEY];
+	const share = want.seeded && raw !== undefined ? Number(raw) : 0;
+	if (!Number.isInteger(share) || share < 0) {
+		return `volume ${volume} records an unreadable seed share (${raw})`;
+	}
+	const expectedGiB = want.gib + share;
+	const size = info.config?.size;
+	const bytes = parseIncusSize(size);
+	if (bytes === null) {
+		return `volume ${volume} has no readable size limit (${size ?? "none"}), expected ${expectedGiB}GiB`;
+	}
+	if (bytes !== expectedGiB * 2 ** 30) {
+		return `volume ${volume} is sized ${size}, expected ${expectedGiB}GiB`;
+	}
+	return null;
 }
 
 export async function volumeExists(

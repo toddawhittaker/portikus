@@ -47,6 +47,7 @@ import {
 	setCpuAllowance,
 	setInstanceLimits,
 } from "./instance-usage.js";
+import { checkVolume } from "./isolation-check.js";
 import {
 	deleteKeptHome,
 	deletePreChangeSnapshot,
@@ -230,23 +231,52 @@ export class IncusWorkspaceProvider implements WorkspaceProvider {
 			}
 		}
 
-		await ensureVolume(
-			this.host.client,
-			this.host.pool,
-			`${name}-home`,
-			sizes.homeGiB,
-			{},
-			signal,
-		);
-		await ensureDockerVolume(this.host, name, sizes.dockerGiB, signal);
-		await ensureVolume(
-			this.host.client,
-			this.host.pool,
-			`${name}-recovery`,
-			sizes.recoveryGiB,
-			{},
-			signal,
-		);
+		// A volume that already exists is adopted only after it is checked.
+		const volumes = [
+			{
+				volume: `${name}-home`,
+				gib: sizes.homeGiB,
+				seeded: false,
+				existed: await ensureVolume(
+					this.host.client,
+					this.host.pool,
+					`${name}-home`,
+					sizes.homeGiB,
+					{},
+					signal,
+				),
+			},
+			{
+				volume: `${name}-docker`,
+				gib: sizes.dockerGiB,
+				seeded: true,
+				existed: await ensureDockerVolume(this.host, name, sizes.dockerGiB, signal),
+			},
+			{
+				volume: `${name}-recovery`,
+				gib: sizes.recoveryGiB,
+				seeded: false,
+				existed: await ensureVolume(
+					this.host.client,
+					this.host.pool,
+					`${name}-recovery`,
+					sizes.recoveryGiB,
+					{},
+					signal,
+				),
+			},
+		];
+		for (const { volume, gib, seeded, existed } of volumes) {
+			if (existed) {
+				await checkVolume(
+					this.host,
+					volume,
+					{ instance: name, gib, seeded },
+					"provisioned",
+					signal,
+				);
+			}
+		}
 
 		const imageFingerprint = await this.imageFingerprint(signal);
 		const quota = { homeGiB: sizes.homeGiB, dockerGiB: sizes.dockerGiB };

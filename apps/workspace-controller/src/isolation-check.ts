@@ -1,4 +1,5 @@
 // Before a start: the instance's effective Incus settings must match the production profile (SPEC.md 24.4, 24.5).
+import { type VolumeExpectation, volumeProblem } from "./host.js";
 import { IncusError } from "./incus.js";
 import { Instance, InstanceList, Network } from "./incus-shapes.js";
 import { type IdmapEntry, parseIdmap } from "./processes.js";
@@ -199,4 +200,25 @@ async function idmapProblem(
 
 function overlaps(a: IdmapEntry, b: IdmapEntry): boolean {
 	return a.Hostid < b.Hostid + b.Maprange && b.Hostid < a.Hostid + a.Maprange;
+}
+
+/**
+ * Refuse to use an existing storage volume that is shared, or whose quota
+ * differs from the workspace's. `action` completes "was not ..." in the
+ * administrator's message. Nothing is corrected: the volume is left as found.
+ */
+export async function checkVolume(
+	host: ProviderHost,
+	volume: string,
+	want: VolumeExpectation,
+	action: "provisioned" | "started",
+	signal?: AbortSignal,
+): Promise<void> {
+	const problem = await volumeProblem(host.client, host.pool, volume, want, signal);
+	if (problem === null) return;
+	host.log.error({ instance: want.instance, problem }, "workspace volume check failed");
+	throw new IncusError(
+		"OPERATION_FAILED",
+		`workspace ${want.instance} was not ${action} because ${problem}`,
+	);
 }
