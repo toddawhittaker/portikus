@@ -4,6 +4,7 @@ import { silentLogger } from "@portikus/observability";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { IncusClient } from "./incus.js";
 import { IncusError } from "./incus.js";
+import { fakeHostNetwork, isolatedInstance } from "./incus-test-http.js";
 import { IncusWorkspaceProvider } from "./provider.js";
 import {
 	AGENT_HEALTH_TIMEOUT_MS,
@@ -51,7 +52,12 @@ function fakeClient(
 					(body as { action: string }).action === "start" ? "Running" : "Stopped";
 				return {};
 			}
-			return { devices: {}, config: {} };
+			const host = fakeHostNetwork();
+			if (path.endsWith("/leases")) return host.leases;
+			if (path.startsWith("/1.0/profiles/")) return host.profile;
+			if (path.startsWith("/1.0/networks/")) return host.bridge;
+			if (path.startsWith("/1.0/instances?")) return host.others;
+			return isolatedInstance();
 		},
 		async getWithEtag(): Promise<{ metadata: unknown; etag: string }> {
 			return { metadata: { status: state.status, config: {} }, etag: "e1" };

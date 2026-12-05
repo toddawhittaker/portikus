@@ -8,7 +8,7 @@ It shares nothing with the pilot's `dev-libvirt` environment:
 
 | | Pilot (`dev-libvirt`) | Rehearsal (`rehearsal-libvirt`) |
 |---|---|---|
-| VM | `portikus`, 4 vCPUs, 8 GiB | `portikus-rehearsal`, 12 vCPUs, 24 GiB by default |
+| VM | `portikus`, 4 vCPUs, 8 GiB | `portikus-rehearsal`, 8 vCPUs, 8 GiB by default |
 | Libvirt network | `portikus`, 10.100.0.0/24 | `portikus-rehearsal`, 10.101.0.0/24 |
 | Storage pool | `/var/lib/libvirt/images/portikus` | `/var/lib/libvirt/images/portikus-rehearsal` |
 | OpenTofu state | in this repository's `dev-libvirt` directory | `~/.local/state/portikus/rehearsal-libvirt/terraform.tfstate` |
@@ -41,7 +41,9 @@ refuse the VM. `make rebuild-exercise` needs a set that holds `dex.dump`.
 Every other VM target (`configure-vm`, `deploy-app`, `smoke-test`,
 `security-test`, `wait-vm`) takes `TOFU_ENV=rehearsal-libvirt` and then reads
 the rehearsal VM's address from its state. `ssh deploy@<address>` works with
-your `~/.ssh/id_ed25519` key.
+your `~/.ssh/id_ed25519` key. `rehearsal-up` and `rehearsal-rollback` pin the
+VM's SSH host key in `~/.ssh/known_hosts`, read over the host's own libvirt
+network, and every connection to the VM checks it.
 
 - `rehearsal-up` refuses to create the VM when the host has less free memory
   than the VM's size. Pass `REHEARSAL_MEMORY_MB=<MiB>` and

@@ -1,0 +1,61 @@
+{#
+  The whole workspace profile (SPEC.md 24.4, 24.5).  The role replaces the
+  profile's config and devices with these whenever they differ, so a key or
+  device added by hand is removed too.  Every value is quoted: Incus keeps
+  them as strings.
+
+  Nesting is enabled only as far as nested Docker requires.  Resource limits
+  come from site.yml; SPEC 19.1 suggests 4 vCPU and 6 GiB for a real pilot,
+  and the defaults are lower because the pilot VM has only 8 GB in all.
+#}
+config:
+  security.nesting: "true"
+  security.privileged: "false"
+  security.idmap.isolated: "true"
+  security.syscalls.intercept.mknod: "true"
+  security.syscalls.intercept.setxattr: "true"
+  security.guestapi: "false"
+  limits.cpu: "{{ workspace_cpu_limit }}"
+  limits.memory: "{{ workspace_memory_limit }}"
+  limits.processes: "{{ workspace_process_limit }}"
+devices:
+  # Anti-spoofing on the bridged NIC (SPEC.md 23.5): a student must not be
+  # able to take another workspace's address and impersonate its agent.
+  # Incus installs the filter rules from the address it manages for the NIC.
+  # The bandwidth limits keep one workspace from filling the VM's uplink
+  # (docs/CAPACITY.md).
+  eth0:
+    type: "nic"
+    nictype: "bridged"
+    parent: "{{ incus_network_name }}"
+    security.mac_filtering: "true"
+    security.ipv4_filtering: "true"
+    limits.ingress: "{{ workspace_network_limit }}"
+    limits.egress: "{{ workspace_network_limit }}"
+  root:
+    type: "disk"
+    pool: "{{ incus_storage_pool_name }}"
+    path: "/"
+    size: "{{ workspace_root_disk_quota }}"
+  # The workspace agent ships in the portikus Debian package on the VM and is
+  # bind-mounted read-only, so a container never carries its own copy and an
+  # upgrade is a package upgrade plus a restart.  With isolated idmaps the
+  # root-owned host tree shows up as "nobody" inside the container; that is
+  # harmless for a world-readable, read-only tree.
+  agent:
+    type: "disk"
+    source: "/usr/lib/portikus/workspace-agent"
+    path: "/opt/portikus/workspace-agent"
+    readonly: "true"
+  # Claude Code and Codex live in one shared folder that the root image job
+  # updates without an image rebuild (SPEC.md section 10).  The whole folder
+  # is mounted, not its `current` links, which a bind mount would freeze.
+  # The mount is read-only and not shifted, so its host-root files appear
+  # owned by nobody inside the workspace; neither the student nor container
+  # root can change them, and their world-readable modes let students run
+  # them.
+  coding-agents:
+    type: "disk"
+    source: "{{ portikus_coding_agents_dir }}"
+    path: "/opt/portikus/coding-agents"
+    readonly: "true"

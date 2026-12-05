@@ -85,6 +85,12 @@ export interface ListeningRegistry {
 	/** One service by port, or undefined when nothing is listening on it. */
 	service(workspaceId: string, port: number): ListeningService | undefined;
 	/**
+	 * The agent address the current list came from. A preview dials only
+	 * when this equals the workspace row's address, so a listener reported
+	 * on one address is never reached on another (SPEC.md 24.7).
+	 */
+	address(workspaceId: string): string | undefined;
+	/**
 	 * One service by port with its protocol settled: the agent probes the
 	 * port for TLS the first time a preview asks. When the agent
 	 * cannot answer, the service comes back with its unprobed hint.
@@ -495,6 +501,10 @@ export function createListeningRegistry(deps: RegistryDeps): ListeningRegistry {
 
 		service(workspaceId, port) {
 			return entries.get(workspaceId)?.services.find((one) => one.port === port);
+		},
+
+		address(workspaceId) {
+			return entries.get(workspaceId)?.address;
 		},
 
 		async serviceWithProtocol(workspaceId, port) {

@@ -122,6 +122,15 @@ first after changing the recipe.
 
 ## 7. Verify
 
+The smoke, security and load tests refuse a server whose SSH host key is
+not already in `~/.ssh/known_hosts`, and print the command that pins it.
+For the rehearsal VM that is `make rehearsal-pin-host-key` (`rehearsal-up`
+and `rehearsal-rollback` already run it); for any other server, compare
+`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the server with
+`ssh-keygen -lF <address>` here after `ssh-keyscan -t ed25519 <address>
+>>~/.ssh/known_hosts`. This holds for the one full-class load run on the
+production server too.
+
 ```
 make smoke-test
 ```
@@ -272,6 +281,11 @@ make rehearsal-destroy
 ```
 
 On a VM that already exists, `make deploy-app` is the quicker path.
+
+Ansible and `make wait-vm` check the VM's SSH host key against
+`~/.ssh/known_hosts` and stop on a missing or changed key. `make
+rehearsal-up` and `make rehearsal-rollback` pin the rehearsal VM's key; for
+any other server, add its key first (`ssh-keygen -F <address>` shows it).
 
 The rehearsal VM keeps its own LTI platforms file beside its OpenTofu
 state, never the retired pilot VM's. `make rehearsal-up` registers a mock LMS in it at

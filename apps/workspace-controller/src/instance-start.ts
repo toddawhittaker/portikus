@@ -1,4 +1,5 @@
 // Starting an instance: devices, start files, network and agent readiness (SPEC.md §6.3).
+import { setTimeout as sleep } from "node:timers/promises";
 import {
 	CpuAllowance,
 	isSystemTimezone,
@@ -19,6 +20,7 @@ import { ensureVolume } from "./host.js";
 import { IncusError } from "./incus.js";
 import { Instance } from "./incus-shapes.js";
 import { writeCpuAllowance } from "./instance-usage.js";
+import { checkIsolation, checkVolume } from "./isolation-check.js";
 import {
 	dockerDevice,
 	enc,
@@ -37,6 +39,7 @@ import {
 	withCaller,
 	writeStartFiles,
 } from "./start-setup.js";
+import { bridgeOf, leasedIpv4, readLeases } from "./workspace-address.js";
 
 /** A lowercase DNS label; anything else must never reach the container. */
 const HOSTNAME_PATTERN = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
@@ -77,9 +80,11 @@ export async function startInstance(
 		host.log.info({ instance: name }, "running instance stopped before a start");
 	}
 
-	if (opts.dockerGiB !== undefined) {
-		await ensureDockerDevice(host, name, opts.dockerGiB, signal);
-	}
+	await checkIsolation(host, name, signal);
+
+	const dockerAdopted =
+		opts.dockerGiB !== undefined &&
+		(await ensureDockerDevice(host, name, opts.dockerGiB, signal));
 
 	const ghcr = await writeOptionalStartFiles(host, name, opts.docker, signal);
 
@@ -95,9 +100,21 @@ export async function startInstance(
 		signal,
 	);
 
-	const recoveryAttached =
-		opts.recoveryGiB !== undefined &&
-		(await ensureRecoveryDevice(host, name, opts.recoveryGiB, signal));
+	const recovery =
+		opts.recoveryGiB === undefined
+			? { attached: false, adopted: false }
+			: await ensureRecoveryDevice(host, name, opts.recoveryGiB, signal);
+	const recoveryAttached = recovery.attached;
+
+	await checkAttachedVolumes(
+		host,
+		name,
+		{
+			docker: dockerAdopted ? (opts.dockerGiB ?? null) : null,
+			recovery: recovery.adopted ? (opts.recoveryGiB ?? null) : null,
+		},
+		signal,
+	);
 
 	// A throttle ends at a stop unless the worker says it is held; a held
 	// one is set before the instance runs, so it never runs at full speed.
@@ -266,7 +283,10 @@ async function setUpRunningInstance(
 	signal: AbortSignal,
 ): Promise<string> {
 	const deadline = Date.now() + opts.timeoutSeconds * 1000;
-	const ipv4 = await waitForAddress(host.client, name, deadline, signal);
+	// The guest's own report only says its network is up; the address the
+	// platform dials comes from the host (SPEC.md 23.5).
+	await waitForAddress(host.client, name, deadline, signal);
+	const ipv4 = await waitForLease(host, name, deadline, signal);
 
 	await setHostname(
 		host.client,
@@ -325,6 +345,56 @@ async function setUpRunningInstance(
 	return ipv4;
 }
 
+/**
+ * Poll the bridge's DHCP leases until exactly one IPv4 address is leased to
+ * the instance's MAC. More than one fails at once: the host cannot say
+ * which is the workspace's, so it dials neither.
+ */
+async function waitForLease(
+	host: ProviderHost,
+	name: string,
+	deadline: number,
+	signal: AbortSignal,
+): Promise<string> {
+	const inst = await host.client.get(`/1.0/instances/${enc(name)}`, Instance, signal);
+	const bridge = bridgeOf(inst);
+	if (bridge === undefined) {
+		throw new IncusError("OPERATION_FAILED", `instance ${name} has no bridged eth0`);
+	}
+	for (;;) {
+		const found = leasedIpv4(inst, await readLeases(host.client, bridge, signal));
+		if (found === "ambiguous") {
+			throw new IncusError(
+				"OPERATION_FAILED",
+				`instance ${name} holds more than one DHCP lease on ${bridge}; refusing to pick one`,
+			);
+		}
+		if (found !== null) return found;
+		if (Date.now() >= deadline || !(await pause(signal))) {
+			throw new IncusError(
+				"TIMEOUT",
+				`instance ${name} has no DHCP lease on ${bridge} before the start deadline`,
+			);
+		}
+	}
+}
+
+/** Wait half a second; false when the start's own limit ran out, a caller's abort rethrows. */
+async function pause(signal: AbortSignal): Promise<boolean> {
+	try {
+		await sleep(500, undefined, { signal });
+		return true;
+	} catch (err) {
+		if (
+			signal.reason instanceof DOMException &&
+			signal.reason.name === "TimeoutError"
+		) {
+			return false;
+		}
+		throw err;
+	}
+}
+
 async function forceStopAfterFailedStart(
 	host: ProviderHost,
 	name: string,
@@ -365,57 +435,97 @@ async function optionalStep<T>(
 /**
  * Put back a Docker volume that a failed Reset Docker left off (ADR 0021).
  * Unlike recovery this is fatal: Docker without its volume would fill the
- * root filesystem. The only volume it creates is `<name>-docker`.
+ * root filesystem. The only volume it creates is `<name>-docker`. Returns
+ * true when it attached a volume that already existed.
  */
 async function ensureDockerDevice(
 	host: ProviderHost,
 	name: string,
 	sizeGiB: number,
 	signal: AbortSignal,
-): Promise<void> {
+): Promise<boolean> {
 	const inst = await host.client.get(`/1.0/instances/${enc(name)}`, Instance, signal);
 	if (inst.devices?.docker) {
-		return;
+		return false;
 	}
-	await ensureDockerVolume(host, name, sizeGiB, signal);
+	const existed = await ensureDockerVolume(host, name, sizeGiB, signal);
 	// PATCH merges devices, so it adds this one and cannot drop another.
 	await host.client.request("PATCH", `/1.0/instances/${enc(name)}`, {
 		body: { devices: { docker: dockerDevice(host, name) } },
 		signal,
 	});
 	host.log.info({ instance: name }, "docker volume re-attached");
+	return existed;
 }
 
 /**
  * Give a workspace made before recovery volumes existed its recovery volume (ADR 0020).
  * Never fatal, so a new feature cannot lock a student out, and the only
- * volume it creates is `<name>-recovery`. Returns whether the device is on.
+ * volume it creates is `<name>-recovery`. Says whether the device is on,
+ * and whether it was just attached to a volume that already existed.
  */
 async function ensureRecoveryDevice(
 	host: ProviderHost,
 	name: string,
 	sizeGiB: number,
 	signal: AbortSignal,
-): Promise<boolean> {
+): Promise<{ attached: boolean; adopted: boolean }> {
 	try {
 		const inst = await host.client.get(`/1.0/instances/${enc(name)}`, Instance, signal);
 		if (inst.devices?.recovery) {
-			return true;
+			return { attached: true, adopted: false };
 		}
-		await ensureVolume(host.client, host.pool, `${name}-recovery`, sizeGiB, {}, signal);
+		const existed = await ensureVolume(
+			host.client,
+			host.pool,
+			`${name}-recovery`,
+			sizeGiB,
+			{},
+			signal,
+		);
 		// PATCH merges devices, so it adds this one and cannot drop another.
 		await host.client.request("PATCH", `/1.0/instances/${enc(name)}`, {
 			body: { devices: { recovery: recoveryDevice(host, name) } },
 			signal,
 		});
 		host.log.info({ instance: name }, "recovery volume attached");
-		return true;
+		return { attached: true, adopted: existed };
 	} catch (err) {
 		if (signal.aborted) throw err;
 		host.log.warn(
 			{ instance: name, err: errorMessage(err) },
 			"could not attach the recovery volume; starting without it",
 		);
-		return false;
+		return { attached: false, adopted: false };
+	}
+}
+
+/**
+ * Refuse to start on a volume another instance or profile uses. The size is
+ * checked only for a volume this start adopted just now: one attached
+ * all along keeps working when the administrator lowers a quota, which
+ * cannot shrink it (SPEC.md 24.9).
+ */
+async function checkAttachedVolumes(
+	host: ProviderHost,
+	name: string,
+	adoptedGiB: { docker: number | null; recovery: number | null },
+	signal: AbortSignal,
+): Promise<void> {
+	const inst = await host.client.get(`/1.0/instances/${enc(name)}`, Instance, signal);
+	const volumes = [
+		{ device: "home", gib: null, seeded: false },
+		{ device: "docker", gib: adoptedGiB.docker, seeded: true },
+		{ device: "recovery", gib: adoptedGiB.recovery, seeded: false },
+	];
+	for (const { device, gib, seeded } of volumes) {
+		if (!inst.devices?.[device]) continue;
+		await checkVolume(
+			host,
+			`${name}-${device}`,
+			{ instance: name, gib, seeded },
+			"started",
+			signal,
+		);
 	}
 }

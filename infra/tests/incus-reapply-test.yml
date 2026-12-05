@@ -1,0 +1,191 @@
+---
+# The workspace profile and the workspace bridge are put back to what
+# SPEC.md 24.4, 24.5 and 23.5 require on every run, not only created when
+# missing: a profile key or device property someone changed by hand, a
+# device or key someone added, and IPv6 turned on for the bridge are all
+# undone.  Runs portikus_workspace_profile and incus_network's Incus tasks
+# against fixtures/fake-incus.py, with no VM, from a drifted state and from
+# nothing, then once more to show a clean state is left alone, and a --check
+# run of the network's tasks from the same states, which must fail on nothing
+# and write nothing.
+# `make infra-check` runs it.
+- name: Check the workspace profile and bridge are re-applied on every run
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+
+  vars:
+    site_vars: "{{ (lookup('ansible.builtin.file', '../ansible/site.yml') | from_yaml)[0].vars }}"
+    incus_project_name: "{{ site_vars.incus_project_name }}"
+    incus_network_name: "{{ site_vars.incus_network_name }}"
+    incus_network_cidr: "{{ site_vars.incus_network_cidr }}"
+    incus_storage_pool_name: "{{ site_vars.incus_storage_pool_name }}"
+    workspace_root_disk_quota: "{{ site_vars.workspace_root_disk_quota }}"
+    workspace_cpu_limit: "{{ site_vars.workspace_cpu_limit }}"
+    workspace_memory_limit: "{{ site_vars.workspace_memory_limit }}"
+    workspace_process_limit: "{{ site_vars.workspace_process_limit }}"
+    workspace_network_limit: "{{ site_vars.workspace_network_limit }}"
+    workspace_egress_denied_ranges: "{{ site_vars.workspace_egress_denied_ranges }}"
+    workspace_egress_http_port: "{{ site_vars.workspace_egress_http_port }}"
+    workspace_egress_https_port: "{{ site_vars.workspace_egress_https_port }}"
+    workspace_egress_dns_port: "{{ site_vars.workspace_egress_dns_port }}"
+    registry_cache_hub_port: "{{ site_vars.registry_cache_hub_port }}"
+    registry_cache_ghcr_port: "{{ site_vars.registry_cache_ghcr_port }}"
+    management_cidr: 10.100.0.0/24
+    portikus_agent_port: 7400
+    portikus_preview_port_min: 1024
+    portikus_preview_port_max: 65535
+
+    # What every workspace must get (SPEC.md 24.4, 24.5): unprivileged, an
+    # isolated ID map, nesting only for Docker, no guest API; the NIC on the
+    # workspace bridge, filtered by address (23.5); and read-only mounts of
+    # the agent and the coding agents, with nothing else from the host.
+    wanted_config:
+      security.nesting: "true"
+      security.privileged: "false"
+      security.idmap.isolated: "true"
+      security.syscalls.intercept.mknod: "true"
+      security.syscalls.intercept.setxattr: "true"
+      security.guestapi: "false"
+      limits.cpu: "{{ workspace_cpu_limit }}"
+      limits.memory: "{{ workspace_memory_limit }}"
+      limits.processes: "{{ workspace_process_limit }}"
+    wanted_devices:
+      eth0:
+        type: nic
+        nictype: bridged
+        parent: portikus-ws
+        security.mac_filtering: "true"
+        security.ipv4_filtering: "true"
+        limits.ingress: "{{ workspace_network_limit }}"
+        limits.egress: "{{ workspace_network_limit }}"
+      root:
+        type: disk
+        pool: "{{ incus_storage_pool_name }}"
+        path: /
+        size: "{{ workspace_root_disk_quota }}"
+      agent:
+        type: disk
+        source: /usr/lib/portikus/workspace-agent
+        path: /opt/portikus/workspace-agent
+        readonly: "true"
+      coding-agents:
+        type: disk
+        source: "{{ portikus_coding_agents_dir }}"
+        path: /opt/portikus/coding-agents
+        readonly: "true"
+
+    # Everything a careless or hostile hand could change.
+    drifted_state:
+      projects:
+        portikus: {features.images: "true", features.profiles: "true", features.storage.volumes: "true"}
+      profiles:
+        portikus:
+          workspace:
+            description: Workspace profile
+            config:
+              security.nesting: "true"
+              security.privileged: "true"
+              security.idmap.isolated: "false"
+              security.guestapi: "true"
+              raw.lxc: lxc.apparmor.profile=unconfined
+              limits.cpu: "64"
+            devices:
+              eth0:
+                type: nic
+                nictype: bridged
+                parent: lxdbr0
+                security.mac_filtering: "false"
+                security.ipv4_filtering: "false"
+              root: {type: disk, pool: "{{ incus_storage_pool_name }}", path: /}
+              agent:
+                type: disk
+                source: /usr/lib/portikus/workspace-agent
+                path: /opt/portikus/workspace-agent
+                readonly: "false"
+                shift: "true"
+              coding-agents:
+                type: disk
+                source: /
+                path: /opt/portikus/coding-agents
+              docker-socket:
+                type: disk
+                source: /var/run/docker.sock
+                path: /var/run/docker.sock
+      networks:
+        portikus-ws:
+          ipv4.address: "{{ incus_network_cidr }}"
+          ipv4.nat: "true"
+          ipv6.address: fd42:dead:beef::1/64
+          ipv6.nat: "true"
+          security.acls: ""
+      acls:
+        portikus-ws-acl: {description: "", egress: [], ingress: []}
+
+    # Only device properties changed, everything else as wanted.
+    device_drift_state:
+      projects: "{{ drifted_state.projects }}"
+      profiles:
+        portikus:
+          workspace:
+            description: ""
+            config: "{{ wanted_config }}"
+            devices: >-
+              {{ wanted_devices | combine({'eth0': {'security.ipv4_filtering': 'false'},
+                                           'agent': {'readonly': 'false'}}, recursive=true) }}
+
+  tasks:
+    - name: Make a scratch folder
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: incus-reapply
+      register: scratch
+
+    - name: Set the fake's paths
+      ansible.builtin.set_fact:
+        portikus_coding_agents_dir: "{{ scratch.path }}/coding-agents"
+        fake_env:
+          PATH: "{{ scratch.path }}/bin:{{ lookup('ansible.builtin.env', 'PATH') }}"
+          FAKE_INCUS_STATE: "{{ scratch.path }}/state.json"
+          FAKE_INCUS_LOG: "{{ scratch.path }}/log"
+
+    - name: Make the fake's folder
+      ansible.builtin.file:
+        path: "{{ scratch.path }}/bin"
+        state: directory
+        mode: "0755"
+
+    - name: Install the fake incus
+      ansible.builtin.copy:
+        dest: "{{ scratch.path }}/bin/incus"
+        mode: "0755"
+        content: |
+          #!{{ ansible_playbook_python }}
+          {{ lookup('ansible.builtin.file', 'fixtures/fake-incus.py') }}
+
+    - name: Try each starting state
+      ansible.builtin.include_tasks: incus-reapply-case.yml
+      loop:
+        - {name: a drifted profile and bridge, state: "{{ drifted_state }}"}
+        - {name: only device properties drifted, state: "{{ device_drift_state }}"}
+        - {name: nothing set up yet, state: {}}
+      loop_control:
+        loop_var: reapply_case
+        label: "{{ reapply_case.name }}"
+
+    # --check on a host that has none of it yet must read what is missing
+    # and stop short of writing, not fail on the first read.
+    - name: Dry-run each starting state
+      ansible.builtin.include_tasks: incus-check-mode-case.yml
+      loop:
+        - {name: nothing set up yet, state: {}}
+        - {name: a drifted profile and bridge, state: "{{ drifted_state }}"}
+      loop_control:
+        loop_var: check_case
+        label: "{{ check_case.name }}"
+
+    - name: Remove the scratch folder
+      ansible.builtin.file:
+        path: "{{ scratch.path }}"
+        state: absent

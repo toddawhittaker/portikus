@@ -479,6 +479,35 @@ dbDescribe("the Hub credential (ruling S5)", () => {
 		expect(res.json().hubCredential).toEqual({ isSet: false });
 	});
 
+	test("the helper's refusal reaches the page with its reason; a malformed one hides the status", async () => {
+		const refusal = {
+			reason:
+				"The account can read a private repository in school. Use an account that can read no private repositories.",
+			at: "2026-12-05T10:00:00.000Z",
+		};
+		await writeFile(
+			join(jobsDir, "status.json"),
+			JSON.stringify(
+				status({ hubCredentialSet: false, hubCredentialRefusal: refusal }),
+			),
+		);
+		const body = DockerAdminResponse.parse(
+			(await send(carol, "GET", "/admin/docker")).json(),
+		);
+		expect(body.cache?.hubCredentialRefusal).toEqual(refusal);
+		expect(body.hubCredential).toEqual({ isSet: false });
+
+		await writeFile(
+			join(jobsDir, "status.json"),
+			JSON.stringify(
+				status({ hubCredentialRefusal: { ...refusal, token: TOKEN } as never }),
+			),
+		);
+		const res = await send(carol, "GET", "/admin/docker");
+		expect(res.json().cache).toBeNull();
+		expect(res.body).not.toContain(TOKEN);
+	});
+
 	test("DELETE writes remove-hub-credential and audits 'cleared'", async () => {
 		const res = await send(carol, "DELETE", "/admin/docker/hub-credential");
 		expect(res.statusCode).toBe(204);

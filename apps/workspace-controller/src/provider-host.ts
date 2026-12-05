@@ -11,6 +11,8 @@ export interface ProviderHost {
 	client: IncusClient;
 	pool: string;
 	profile: string;
+	/** The workspace bridge every eth0 must sit on; its ACL is `<network>-acl`. */
+	network: string;
 	imageAlias: string;
 	agentPort: number;
 	log: Logger;

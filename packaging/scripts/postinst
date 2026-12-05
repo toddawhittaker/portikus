@@ -60,10 +60,11 @@ done
 # and prints what is still missing, one item per line. The root site job
 # writes the same files with it (ADR 0059).
 missing=$(python3 /usr/lib/portikus/write-settings)
-# portikus.yaml now holds these two, so an answer from this run must not come
+# portikus.yaml now holds these, so an answer from this run must not come
 # back after a hand edit deletes the key; only a fresh preseed marks them seen.
 db_fset portikus/preview_suffix seen false
 db_fset portikus/trusted_proxies seen false
+db_fset portikus/tunnel seen false
 
 db_get portikus/public_host
 public_host=$RET
@@ -82,7 +83,10 @@ db_stop
 
 # The worker has its own account so it cannot reach what only the API may,
 # such as the backup key socket (docs/adr/0044-backups-on-the-server.md).
-for user in portikus portikus-worker portikus-controller; do
+# Each Docker cache has its own account too, made before the caches restart
+# below, so neither can read the other's config or touch its storage
+# (docs/SPEC.md section 24.5, S1 and S5).
+for user in portikus portikus-worker portikus-controller portikus-registry-hub portikus-registry-ghcr; do
 	if ! getent passwd "$user" >/dev/null; then
 		adduser --system --group --no-create-home --home /nonexistent \
 			--shell /usr/sbin/nologin "$user"

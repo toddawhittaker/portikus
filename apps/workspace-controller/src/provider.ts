@@ -1,4 +1,5 @@
 import { availableParallelism } from "node:os";
+import { DEFAULT_INCUS_NETWORK } from "@portikus/config";
 import {
 	type AddedPackagesResponse,
 	AGENT_RESTART_TIMEOUT_SECONDS,
@@ -21,7 +22,7 @@ import {
 	type StopInstanceResponse,
 	VOLUME_CREATE_TIMEOUT_MS,
 } from "@portikus/contracts";
-import { type Logger, silentLogger } from "@portikus/observability";
+import { errorMessage, type Logger, silentLogger } from "@portikus/observability";
 import {
 	AGENT_INSTRUCTIONS_HOST_PATH,
 	CLAUDE_MANAGED_SETTINGS_HOST_PATH,
@@ -47,6 +48,7 @@ import {
 	setCpuAllowance,
 	setInstanceLimits,
 } from "./instance-usage.js";
+import { checkVolume } from "./isolation-check.js";
 import {
 	deleteKeptHome,
 	deletePreChangeSnapshot,
@@ -66,6 +68,13 @@ import {
 	validateName,
 	writableFields,
 } from "./provider-host.js";
+import {
+	bridgeOf,
+	type Lease,
+	leasedIpv4,
+	type NicOwner,
+	readLeases,
+} from "./workspace-address.js";
 
 // jscpd:ignore-start -- the worker's client mirrors this interface across HTTP.
 export interface WorkspaceProvider {
@@ -151,6 +160,8 @@ export class IncusWorkspaceProvider implements WorkspaceProvider {
 		client: IncusClient;
 		pool: string;
 		profile: string;
+		/** The workspace bridge; tests leave it at the installed name. */
+		network?: string;
 		imageAlias: string;
 		agentPort: number;
 		logger?: Logger;
@@ -176,6 +187,7 @@ export class IncusWorkspaceProvider implements WorkspaceProvider {
 			client: opts.client,
 			pool: opts.pool,
 			profile: opts.profile,
+			network: opts.network ?? DEFAULT_INCUS_NETWORK,
 			imageAlias: opts.imageAlias,
 			agentPort: opts.agentPort,
 			log: opts.logger ?? silentLogger(),
@@ -223,23 +235,52 @@ export class IncusWorkspaceProvider implements WorkspaceProvider {
 			}
 		}
 
-		await ensureVolume(
-			this.host.client,
-			this.host.pool,
-			`${name}-home`,
-			sizes.homeGiB,
-			{},
-			signal,
-		);
-		await ensureDockerVolume(this.host, name, sizes.dockerGiB, signal);
-		await ensureVolume(
-			this.host.client,
-			this.host.pool,
-			`${name}-recovery`,
-			sizes.recoveryGiB,
-			{},
-			signal,
-		);
+		// A volume that already exists is adopted only after it is checked.
+		const volumes = [
+			{
+				volume: `${name}-home`,
+				gib: sizes.homeGiB,
+				seeded: false,
+				existed: await ensureVolume(
+					this.host.client,
+					this.host.pool,
+					`${name}-home`,
+					sizes.homeGiB,
+					{},
+					signal,
+				),
+			},
+			{
+				volume: `${name}-docker`,
+				gib: sizes.dockerGiB,
+				seeded: true,
+				existed: await ensureDockerVolume(this.host, name, sizes.dockerGiB, signal),
+			},
+			{
+				volume: `${name}-recovery`,
+				gib: sizes.recoveryGiB,
+				seeded: false,
+				existed: await ensureVolume(
+					this.host.client,
+					this.host.pool,
+					`${name}-recovery`,
+					sizes.recoveryGiB,
+					{},
+					signal,
+				),
+			},
+		];
+		for (const { volume, gib, seeded, existed } of volumes) {
+			if (existed) {
+				await checkVolume(
+					this.host,
+					volume,
+					{ instance: name, gib, seeded },
+					"provisioned",
+					signal,
+				);
+			}
+		}
 
 		const imageFingerprint = await this.imageFingerprint(signal);
 		const quota = { homeGiB: sizes.homeGiB, dockerGiB: sizes.dockerGiB };
@@ -358,10 +399,20 @@ export class IncusWorkspaceProvider implements WorkspaceProvider {
 
 	async list(signal?: AbortSignal): Promise<InstanceStatus[]> {
 		const instances = await this.host.client.get(
-			"/1.0/instances?recursion=2",
+			"/1.0/instances?recursion=1",
 			InstanceList,
 			signal,
 		);
+		// Every workspace shares one bridge, so this is one leases read per list.
+		// A bridge whose leases cannot be read gives its instances no address,
+		// which fails closed for them and leaves the rest of the list intact.
+		const leases = new Map<string, Lease[]>();
+		for (const inst of instances) {
+			const bridge = bridgeOf(inst);
+			if (inst.status === "Running" && bridge && !leases.has(bridge)) {
+				leases.set(bridge, await this.leasesOrNone(bridge, signal));
+			}
+		}
 
 		return instances.map((inst) => {
 			let status: "Running" | "Stopped" | "Other";
@@ -372,19 +423,39 @@ export class IncusWorkspaceProvider implements WorkspaceProvider {
 			} else {
 				status = "Other";
 			}
-
-			let ipv4: string | null = null;
-			if (inst.state?.network?.eth0) {
-				const addr = inst.state.network.eth0.addresses?.find(
-					(a) => a.family === "inet" && a.scope === "global",
-				);
-				if (addr) {
-					ipv4 = addr.address;
-				}
-			}
-
-			return { name: inst.name, status, ipv4 };
+			return { name: inst.name, status, ipv4: this.hostAddress(inst, leases) };
 		});
+	}
+
+	private async leasesOrNone(bridge: string, signal?: AbortSignal): Promise<Lease[]> {
+		try {
+			return await readLeases(this.host.client, bridge, signal);
+		} catch (err) {
+			if (signal?.aborted) throw err;
+			this.host.log.warn(
+				{ bridge, err: errorMessage(err) },
+				"could not read the bridge's leases; listing its instances with no address",
+			);
+			return [];
+		}
+	}
+
+	/** The address the host leased a running instance, never the one it reports (SPEC.md 23.5). */
+	private hostAddress(
+		inst: { name: string; status: string } & NicOwner,
+		leases: Map<string, Lease[]>,
+	): string | null {
+		const bridge = bridgeOf(inst);
+		if (inst.status !== "Running" || bridge === undefined) return null;
+		const found = leasedIpv4(inst, leases.get(bridge) ?? []);
+		if (found === "ambiguous") {
+			this.host.log.warn(
+				{ instance: inst.name },
+				"instance holds more than one DHCP lease; reporting no address",
+			);
+			return null;
+		}
+		return found;
 	}
 
 	async healthy(): Promise<boolean> {

@@ -1,4 +1,4 @@
-# Defaults size the VM for the 25-workspace load test. The Makefile passes
+# Defaults size the VM as a small test machine. The Makefile passes
 # REHEARSAL_VCPUS and REHEARSAL_MEMORY_MB, whose defaults match these.
 
 variable "ssh_public_key" {
@@ -31,13 +31,13 @@ variable "vm_name" {
 variable "vcpus" {
   description = "Number of virtual CPUs"
   type        = number
-  default     = 12
+  default     = 8
 }
 
 variable "memory_mb" {
   description = "RAM in megabytes"
   type        = number
-  default     = 24576
+  default     = 8192
 }
 
 variable "os_disk_size_bytes" {

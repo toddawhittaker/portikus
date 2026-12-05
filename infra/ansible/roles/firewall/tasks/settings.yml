@@ -1,0 +1,15 @@
+---
+# Setup's check of the tunnel answer, run before anything changes
+# (SPEC.md section 24.10).  Behind a tunnel the firewall accepts HTTPS
+# only from the connector addresses in portikus_trusted_proxies, so an
+# empty list would leave the site unreachable.
+
+- name: Require connector addresses behind a tunnel
+  ansible.builtin.assert:
+    that:
+      - not (portikus_tunnel | bool) or portikus_trusted_proxies | length > 0
+    fail_msg: >-
+      portikus_tunnel is true, but portikus_trusted_proxies is empty.  Behind
+      a Cloudflare Tunnel the firewall accepts HTTPS only from the connector,
+      so give its addresses in trusted_proxies, such as 10.20.20.10/32, or
+      set tunnel to false.  Nothing was changed.

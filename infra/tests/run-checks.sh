@@ -49,13 +49,16 @@ run_group() {
       check ansible-playbook infra/tests/dex-render-test.yml
       check ansible-playbook infra/tests/egress-proxy-render-test.yml
       check ansible-playbook infra/tests/workspace-egress-render-test.yml
+      check ansible-playbook infra/tests/incus-reapply-test.yml
       check ansible-playbook infra/tests/setup-settings-test.yml
       check ansible-playbook infra/tests/certificate-seed-test.yml
       check ansible-playbook infra/tests/alerts-render-test.yml
       check ansible-playbook infra/tests/site-view-render-test.yml
+      check ansible-playbook infra/tests/firewall-render-test.yml
       check ansible-playbook infra/tests/apt-failures-test.yml
       check ansible-playbook infra/tests/workspace-image-test.yml
       check ansible-playbook infra/tests/registry-cache-size-test.yml
+      check python3 -B infra/tests/secret-templates-test.py
       check dex_font_matches
       ;;
     shell)
@@ -71,10 +74,15 @@ run_group() {
       check bash infra/tests/host-hardening-test.sh
       check bash infra/tests/alert-command-test.sh
       check bash infra/tests/admin-signin-remote-test.sh
+      check bash infra/tests/ssh-host-key-test.sh
+      check bash infra/tests/sign-in-trial-test.sh
+      check bash infra/tests/oidc-mock-place-test.sh
+      check bash infra/tests/load-test-override-test.sh
       ;;
     # Each suite stubs the system commands its job calls.
     python)
       check python3 -B infra/tests/totp_test.py
+      check python3 -B infra/tests/oidc_mock_test.py
       check python3 -B -m unittest discover -s packaging/image/tests
       check python3 -B -m unittest discover -s packaging/registry/tests
       check python3 -B -m unittest discover -s packaging/root-shell/tests
@@ -120,6 +128,7 @@ run_group() {
     # Needs Node 22 or newer for its WebSocket client.
     chat-probe)
       check bash infra/tests/chat-probe-test.sh
+      check node --test infra/tests/load/noisy.test.mjs
       ;;
     # Needs Docker and apt-ftparchive.
     apt-repo)

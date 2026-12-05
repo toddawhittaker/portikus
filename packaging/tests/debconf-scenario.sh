@@ -169,6 +169,8 @@ ui_first_screens() {
 		keys Enter
 		wait_for "trusted reverse proxy"
 		keys Enter
+		wait_for "Do all visitors arrive through a Cloudflare Tunnel"
+		keys Enter
 	fi
 	wait_for "Email of the Portikus administrator"
 	keys Enter
@@ -881,6 +883,8 @@ ui-summary-no)
 	keys Enter
 	wait_for "trusted reverse proxy"
 	keys Enter
+	wait_for "Do all visitors arrive through a Cloudflare Tunnel"
+	keys Enter
 	wait_for "Email of the Portikus administrator"
 	screen | grep -qF "admin@portikus.example.edu" || fail "the administrator's email was not kept"
 	keys Enter
@@ -920,6 +924,7 @@ lab-preseed)
 portikus portikus/public_host string portikus.kitestringlabs.org
 portikus portikus/preview_suffix string kitestringlabs.dev
 portikus portikus/trusted_proxies string 10.20.20.10/32
+portikus portikus/tunnel boolean true
 portikus portikus/tls select letsencrypt
 portikus portikus/acme_email string certs@example.edu
 portikus portikus/cloudflare_api_token password CF-TOKEN-site-0123456789abcdef
@@ -931,6 +936,7 @@ EOF
 	check_modes
 	expect "$CONFIG" portikus_preview_suffix '"kitestringlabs.dev"'
 	expect "$CONFIG" portikus_trusted_proxies '["10.20.20.10/32"]'
+	expect "$CONFIG" portikus_tunnel true
 	expect "$SECRETS" portikus_cloudflare_api_token '"CF-TOKEN-site-0123456789abcdef"'
 	expect "$SECRETS" portikus_cloudflare_preview_api_token '"CF-TOKEN-preview-0123456789abcdef"'
 	check_no_leak CF-TOKEN-site-0123456789abcdef CF-TOKEN-preview-0123456789abcdef
@@ -939,7 +945,17 @@ EOF
 	DEBIAN_FRONTEND=noninteractive dpkg-reconfigure portikus >/tmp/install.log 2>&1 || fail "dpkg-reconfigure failed"
 	expect "$CONFIG" portikus_preview_suffix '"kitestringlabs.dev"'
 	expect "$CONFIG" portikus_trusted_proxies '["10.20.20.10/32"]'
+	expect "$CONFIG" portikus_tunnel true
 	expect "$SECRETS" portikus_cloudflare_preview_api_token '"CF-TOKEN-preview-0123456789abcdef"'
+	# Deleted from portikus.yaml by hand, the tunnel stays off: a direct
+	# install writes no key.
+	python3 -c 'import sys, yaml
+d = yaml.safe_load(open(sys.argv[1]))
+del d["portikus_tunnel"]
+yaml.safe_dump(d, open(sys.argv[1], "w"))' "$CONFIG"
+	DEBIAN_FRONTEND=noninteractive dpkg-reconfigure portikus >/tmp/install.log 2>&1 || fail "dpkg-reconfigure failed"
+	expect "$CONFIG" portikus_tunnel null
+	expect "$CONFIG" portikus_trusted_proxies '["10.20.20.10/32"]'
 	;;
 upgrade-preseed)
 	# A preview domain and proxy preseeded before a non-interactive upgrade
@@ -953,6 +969,7 @@ portikus portikus/storage_size string 1
 EOF
 	expect "$CONFIG" portikus_preview_suffix null
 	expect "$CONFIG" portikus_trusted_proxies null
+	expect "$CONFIG" portikus_tunnel null
 	debconf-set-selections <<'EOF'
 portikus portikus/preview_suffix string kitestringlabs.dev
 portikus portikus/trusted_proxies string 10.20.20.10/32
@@ -1025,6 +1042,14 @@ EOF
 	keys Enter
 	wait_for "trusted reverse proxy"
 	keys Enter
+	# A tunnel with no trusted addresses is refused, and No goes on.
+	wait_for "Do all visitors arrive through a Cloudflare Tunnel"
+	keys Left Enter
+	wait_for "Please check that answer"
+	keys Enter
+	# The refused Yes is still the answer shown, so No is one step right.
+	wait_for "Do all visitors arrive through a Cloudflare Tunnel"
+	keys Right Enter
 	wait_for "Email of the Portikus administrator"
 	keys Enter
 	ui_own_authority
@@ -1075,6 +1100,8 @@ ui-preview)
 	clear_field
 	typed "10.20.20.10/32 2001:db8::/64"
 	keys Enter
+	wait_for "Do all visitors arrive through a Cloudflare Tunnel"
+	keys Left Enter
 	wait_for "Email of the Portikus administrator"
 	keys Enter
 	ui_own_authority
@@ -1088,10 +1115,12 @@ ui-preview)
 	keys Enter
 	wait_for "Save these answers and start setup?"
 	screen | grep -qF "Student previews: under kitestringlabs.dev" || fail "the summary does not show the preview domain"
+	screen | grep -qF "Cloudflare Tunnel: HTTPS from the trusted addresses only" || fail "the summary does not show the tunnel"
 	keys Enter
 	ui_done
 	expect "$CONFIG" portikus_preview_suffix '"kitestringlabs.dev"'
 	expect "$CONFIG" portikus_trusted_proxies '["10.20.20.10/32", "2001:db8::/64"]'
+	expect "$CONFIG" portikus_tunnel true
 	;;
 ui-cert)
 	# The certificate and key must parse, and the key must match.

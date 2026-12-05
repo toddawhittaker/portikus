@@ -15,8 +15,9 @@ ConditionPathExists=!/etc/portikus/registry/cache-off
 
 [Service]
 Type=simple
-User=portikus-registry
-Group=portikus-registry
+# Its own user: neither cache can read the other's config or touch its storage.
+User=portikus-registry-ghcr
+Group=portikus-registry-ghcr
 # As root: the config from the helper's state, and the storage directory.
 ExecStartPre=+/usr/lib/portikus/registry-job render ghcr
 ExecStart=/usr/bin/docker-registry serve /etc/portikus/registry/ghcr.yml
@@ -29,7 +30,9 @@ UMask=0077
 
 CapabilityBoundingSet=
 ProtectSystem=strict
-ReadWritePaths=/var/lib/portikus-registry
+# Setup and every clear make the folder before a start; were it missing, the
+# leading - starts the cache with nothing writable rather than not at all.
+ReadWritePaths=-/var/lib/portikus-registry/ghcr
 PrivateDevices=yes
 ProtectProc=invisible
 ProcSubset=pid

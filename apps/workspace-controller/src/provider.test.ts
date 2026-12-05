@@ -16,14 +16,20 @@ import {
 	vi,
 } from "vitest";
 import { type WebSocket, WebSocketServer } from "ws";
-import { SEED_INFO_KEY, VolumeInUseError } from "./host.js";
+import { SEED_INFO_KEY, SEED_SHARE_KEY, VolumeInUseError } from "./host.js";
 import { IncusClient, IncusError } from "./incus.js";
 import {
+	type FakeHostNetwork,
+	fakeHostNetwork,
 	incusError,
+	isolatedInstance,
+	PROFILE_DEVICES,
 	readBody,
 	respond,
 	runningWithAddress,
+	serveHostNetwork,
 	sync,
+	TEST_MAC,
 } from "./incus-test-http.js";
 import {
 	INSTANCE_CREATE_WAIT_SECONDS,
@@ -35,6 +41,11 @@ import { AGENT_HEALTH_TIMEOUT_MS } from "./start-setup.js";
 
 let socketPath: string;
 let server: http.Server;
+/** The bridge, leases and other instances every test's fake host answers with. */
+let hostNet: FakeHostNetwork;
+beforeEach(() => {
+	hostNet = fakeHostNetwork();
+});
 let handler: (req: http.IncomingMessage, res: http.ServerResponse) => void;
 let upgrade: (req: http.IncomingMessage, socket: Duplex, head: Buffer) => void = (
 	_req,
@@ -44,7 +55,9 @@ let upgrade: (req: http.IncomingMessage, socket: Duplex, head: Buffer) => void =
 beforeAll(async () => {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "provider-test-"));
 	socketPath = path.join(dir, "test.sock");
-	server = http.createServer((req, res) => handler(req, res));
+	server = http.createServer((req, res) => {
+		if (!serveHostNetwork(hostNet, req, res)) handler(req, res);
+	});
 	server.on("upgrade", (req, socket, head) => upgrade(req, socket, head));
 	await new Promise<void>((r) => server.listen(socketPath, r));
 });
@@ -357,29 +370,15 @@ test("create sends both disk devices in one POST and returns created", async () 
 	]);
 });
 
-test("create reuses existing volumes on 409", async () => {
-	handler = async (req, res) => {
-		await readBody(req);
-		if (req.url?.includes("/volumes/custom") && req.method === "POST") {
-			respond(res, 409, {
-				type: "error",
-				status: "Conflict",
-				status_code: 409,
-				error: "already exists",
-			});
-		} else if (req.url?.includes("/images/aliases/")) {
-			respond(res, 200, sync({ target: "sha256abc" }));
-		} else {
-			respond(res, 200, sync({}));
-		}
-	};
+test("create reuses existing volumes on 409 when they are as expected", async () => {
+	const state = fakeIncus();
+	serveIncus(state);
 
-	const result = await provider.create("ws-test", {
-		homeGiB: 25,
-		dockerGiB: 20,
-		recoveryGiB: 3,
-	});
+	const result = await provider.create("ws-test", SIZES);
+
 	expect(result.created).toBe(true);
+	expect(state.createdVolumes).toHaveLength(0);
+	expect(state.instanceCreates).toHaveLength(1);
 });
 
 test("start writes its files before the container runs, then waits for agent health", async () => {
@@ -421,7 +420,7 @@ test("start writes its files before the container runs, then waits for agent hea
 				respond(res, 200, sync(runningWithAddress("127.0.0.1")));
 			}
 		} else {
-			respond(res, 200, sync({}));
+			respond(res, 200, sync(isolatedInstance()));
 		}
 	};
 
@@ -519,7 +518,7 @@ test("start fails when the image has no file for the chosen zone", async () => {
 		} else if (req.method === "GET" && req.url?.includes("/state")) {
 			respond(res, 200, sync(runningWithAddress("127.0.0.1")));
 		} else {
-			respond(res, 200, sync({}));
+			respond(res, 200, sync(isolatedInstance()));
 		}
 	};
 
@@ -568,7 +567,7 @@ test(
 			} else if (req.method === "GET" && req.url?.includes("/state")) {
 				respond(res, 200, sync(runningWithAddress("127.0.0.1")));
 			} else {
-				respond(res, 200, sync({}));
+				respond(res, 200, sync(isolatedInstance()));
 			}
 		};
 
@@ -599,7 +598,7 @@ test("start with no IP by deadline throws TIMEOUT", async () => {
 		} else if (req.method === "GET" && req.url?.includes("/state")) {
 			respond(res, 200, sync({ status: "Running", network: {} }));
 		} else {
-			respond(res, 200, sync({}));
+			respond(res, 200, sync(isolatedInstance()));
 		}
 	};
 
@@ -930,29 +929,39 @@ test("an alias reply without target fails with OPERATION_FAILED", async () => {
 	expect(requests).not.toContain("POST /1.0/instances?project=testproj");
 });
 
-test("list maps statuses correctly", async () => {
+/** A listed instance on the test bridge with the given MAC, reporting `reported` from inside. */
+function listedOnBridge(name: string, status: string, mac: string, reported: string[]) {
+	return {
+		name,
+		status,
+		expanded_config: { "volatile.eth0.hwaddr": mac },
+		expanded_devices: { eth0: PROFILE_DEVICES.eth0 },
+		state: {
+			network: {
+				eth0: {
+					addresses: reported.map((address) => ({
+						family: "inet",
+						address,
+						scope: "global",
+					})),
+				},
+			},
+		},
+	};
+}
+
+test("list maps statuses and takes each address from the host's lease", async () => {
+	hostNet.others = null;
+	hostNet.leases = [
+		{ hwaddr: TEST_MAC.toUpperCase(), address: "10.0.0.1" },
+		{ hwaddr: TEST_MAC, address: "fd42::1" },
+	];
 	handler = async (_req, res) => {
 		respond(
 			res,
 			200,
 			sync([
-				{
-					name: "ws-a",
-					status: "Running",
-					state: {
-						network: {
-							eth0: {
-								addresses: [
-									{
-										family: "inet",
-										address: "10.0.0.1",
-										scope: "global",
-									},
-								],
-							},
-						},
-					},
-				},
+				listedOnBridge("ws-a", "Running", TEST_MAC, ["10.0.0.1"]),
 				{ name: "ws-b", status: "Stopped", state: {} },
 				{ name: "ws-c", status: "Freezing", state: {} },
 			]),
@@ -964,6 +973,85 @@ test("list maps statuses correctly", async () => {
 		{ name: "ws-a", status: "Running", ipv4: "10.0.0.1" },
 		{ name: "ws-b", status: "Stopped", ipv4: null },
 		{ name: "ws-c", status: "Other", ipv4: null },
+	]);
+});
+
+// SPEC.md 23.5: a student is root in the container and can add any address to eth0.
+test("an address added inside the guest never becomes the listed address", async () => {
+	hostNet.others = null;
+	hostNet.leases = [
+		{ hwaddr: TEST_MAC, address: "10.0.0.1" },
+		{ hwaddr: "00:16:3e:00:00:02", address: "10.0.0.2" },
+	];
+	handler = async (_req, res) => {
+		respond(
+			res,
+			200,
+			sync([listedOnBridge("ws-a", "Running", TEST_MAC, ["10.0.0.2", "10.0.0.1"])]),
+		);
+	};
+
+	expect(await provider.list()).toEqual([
+		{ name: "ws-a", status: "Running", ipv4: "10.0.0.1" },
+	]);
+});
+
+test("list reports no address for an instance with no lease or with two", async () => {
+	hostNet.others = null;
+	hostNet.leases = [
+		{ hwaddr: "00:16:3e:00:00:02", address: "10.0.0.2" },
+		{ hwaddr: "00:16:3e:00:00:02", address: "10.0.0.3" },
+	];
+	handler = async (_req, res) => {
+		respond(
+			res,
+			200,
+			sync([
+				listedOnBridge("ws-none", "Running", TEST_MAC, ["10.0.0.1"]),
+				listedOnBridge("ws-two", "Running", "00:16:3e:00:00:02", ["10.0.0.2"]),
+			]),
+		);
+	};
+
+	expect(await provider.list()).toEqual([
+		{ name: "ws-none", status: "Running", ipv4: null },
+		{ name: "ws-two", status: "Running", ipv4: null },
+	]);
+});
+
+test("list reads the instances once, without their state", async () => {
+	hostNet.others = null;
+	const urls: string[] = [];
+	handler = async (req, res) => {
+		urls.push(req.url ?? "");
+		respond(res, 200, sync([listedOnBridge("ws-a", "Running", TEST_MAC, [])]));
+	};
+	await provider.list();
+	expect(urls).toEqual(["/1.0/instances?recursion=1&project=testproj"]);
+});
+
+// One bridge's failed lease read must not stop the reconcile sweep for every other workspace.
+test("a failed lease read gives that bridge's instances no address and lists the rest", async () => {
+	hostNet.others = null;
+	handler = async (req, res) => {
+		if ((req.url ?? "").startsWith("/1.0/networks/brokenbr/leases")) {
+			incusError(res, 500, "dnsmasq is down");
+			return;
+		}
+		const broken = listedOnBridge("ws-broken", "Running", "00:16:3e:00:00:09", []);
+		broken.expanded_devices = {
+			eth0: { ...PROFILE_DEVICES.eth0, parent: "brokenbr" },
+		};
+		respond(
+			res,
+			200,
+			sync([broken, listedOnBridge("ws-a", "Running", TEST_MAC, ["10.9.9.9"])]),
+		);
+	};
+
+	expect(await provider.list()).toEqual([
+		{ name: "ws-broken", status: "Running", ipv4: null },
+		{ name: "ws-a", status: "Running", ipv4: "127.0.0.1" },
 	]);
 });
 
@@ -1031,6 +1119,8 @@ interface FakeIncus {
 	volumeBodies: Array<Record<string, unknown>>;
 	/** Custom volume config, by volume name. */
 	volumeConfigs: Map<string, Record<string, string>>;
+	/** Overrides a volume's `used_by`; by default, the instance whose device names it. */
+	volumeUsedBy: Map<string, string[]>;
 	/** Fail a volume create that copies from another volume. */
 	failCopy: boolean;
 	/** The container's files as the files API shows them. */
@@ -1056,7 +1146,11 @@ function fakeIncus(): FakeIncus {
 			docker: disk("ws-test-docker", "/var/lib/docker"),
 			recovery: disk("ws-test-recovery", "/var/lib/portikus/recovery"),
 		},
-		config: { "volatile.base_image": "old", "image.os": "debian" },
+		config: {
+			"volatile.base_image": "old",
+			"image.os": "debian",
+			...isolatedInstance().config,
+		},
 		etagSeq: 1,
 		volumes: new Map([
 			["ws-test-home", "25GiB"],
@@ -1073,6 +1167,7 @@ function fakeIncus(): FakeIncus {
 		staleEtag: false,
 		volumeBodies: [],
 		volumeConfigs: new Map(),
+		volumeUsedBy: new Map(),
 		failCopy: false,
 		files: new Map([
 			["/etc/docker", { type: "directory", content: "" }],
@@ -1131,8 +1226,7 @@ function serveIncus(state: FakeIncus): void {
 						name: "ws-test",
 						status: state.status,
 						architecture: "x86_64",
-						config: state.config,
-						devices: state.devices,
+						...isolatedInstance(state.devices, state.config),
 						ephemeral: false,
 						profiles: ["workspace"],
 						stateful: false,
@@ -1187,10 +1281,21 @@ function serveIncus(state: FakeIncus): void {
 				incusError(res, 404, "Storage volume not found");
 				return;
 			}
+			const size = state.volumes.get(name);
+			const attached = Object.values(state.devices).some((d) => d.source === name);
 			respond(
 				res,
 				200,
-				sync({ name, config: state.volumeConfigs.get(name) ?? {}, used_by: [] }),
+				sync({
+					name,
+					config: {
+						...(typeof size === "string" ? { size } : {}),
+						...state.volumeConfigs.get(name),
+					},
+					used_by:
+						state.volumeUsedBy.get(name) ??
+						(attached ? ["/1.0/instances/ws-test?project=testproj"] : []),
+				}),
 			);
 		} else if (p === "/1.0/instances/ws-test/files") {
 			const path = url.searchParams.get("path") ?? "";
@@ -1824,7 +1929,7 @@ test("removing the CPU allowance drops only that key", async () => {
 	await provider.setCpuAllowance("ws-test", null);
 
 	expect(state.puts).toHaveLength(1);
-	expect(state.config).toEqual({ "volatile.base_image": "old", "image.os": "debian" });
+	expect(state.config).toEqual(fakeIncus().config);
 	expect(state.devices).toEqual(before.devices);
 
 	// Nothing left to remove: no write.
@@ -2695,6 +2800,7 @@ describe("restarting outdated agents", () => {
 	}
 
 	test("reads each running agent's start from the host and the image from Incus", async () => {
+		hostNet.others = null;
 		handler = (_req, res) => {
 			respond(
 				res,
@@ -3412,5 +3518,287 @@ describe("the caller's deadline on lifecycle calls", () => {
 		expect(lines.some((l) => String(l.msg).includes("starting without them"))).toBe(
 			false,
 		);
+	});
+});
+
+describe("adopting an existing volume (SPEC.md 24.9, 24.5 S4)", () => {
+	const OTHER = "/1.0/instances/ws-other";
+	const startedVolumes = (state: FakeIncus) =>
+		state.log.filter((l) => l === "PUT /1.0/instances/ws-test/state");
+
+	test("a correct existing volume is adopted by start and by create", async () => {
+		const state = fakeIncus();
+		serveIncus(state);
+
+		await provider.start("ws-test", { ...START, dockerGiB: 20, recoveryGiB: 3 });
+		expect(startedVolumes(state)).toHaveLength(1);
+
+		expect((await provider.create("ws-test", SIZES)).created).toBe(true);
+		expect(state.volumeBodies.map((b) => b.name)).toEqual([
+			"ws-test-home",
+			"ws-test-docker",
+			"ws-test-recovery",
+		]);
+		expect(state.instanceCreates).toHaveLength(1);
+	});
+
+	test.each(["home", "docker", "recovery"])(
+		"start refuses a %s volume that is attached to another instance",
+		async (kind) => {
+			const state = fakeIncus();
+			state.volumeUsedBy.set(`ws-test-${kind}`, [
+				"/1.0/instances/ws-test?project=testproj",
+				`${OTHER}?project=testproj`,
+			]);
+			serveIncus(state);
+
+			await expect(
+				provider.start("ws-test", { ...START, dockerGiB: 20, recoveryGiB: 3 }),
+			).rejects.toMatchObject({
+				code: "OPERATION_FAILED",
+				message: expect.stringMatching(
+					new RegExp(
+						`ws-test was not started because volume ws-test-${kind} .*ws-other`,
+					),
+				),
+			});
+			expect(startedVolumes(state)).toHaveLength(0);
+			expect(state.status).toBe("Stopped");
+		},
+	);
+
+	test("start refuses a volume that a profile or a snapshot of another instance uses", async () => {
+		for (const user of ["/1.0/profiles/workspace", `${OTHER}/snapshots/s1`]) {
+			const state = fakeIncus();
+			state.volumeUsedBy.set("ws-test-docker", [user]);
+			serveIncus(state);
+			await expect(provider.start("ws-test", START)).rejects.toMatchObject({
+				message: expect.stringContaining(user),
+			});
+			expect(startedVolumes(state)).toHaveLength(0);
+		}
+	});
+
+	test("start accepts the instance's own snapshots in used_by", async () => {
+		const state = fakeIncus();
+		state.volumeUsedBy.set("ws-test-docker", [
+			"/1.0/instances/ws-test",
+			"/1.0/instances/ws-test/snapshots/s1?project=testproj",
+		]);
+		serveIncus(state);
+		await provider.start("ws-test", { ...START, dockerGiB: 20 });
+		expect(startedVolumes(state)).toHaveLength(1);
+	});
+
+	// A site that lowers its default quota must not lock out existing workspaces.
+	test("start keeps using attached volumes larger than a lowered quota", async () => {
+		const state = fakeIncus();
+		state.volumes.set("ws-test-docker", "200GiB");
+		state.volumes.set("ws-test-recovery", "10GiB");
+		serveIncus(state);
+		await provider.start("ws-test", { ...START, dockerGiB: 10, recoveryGiB: 3 });
+		expect(startedVolumes(state)).toHaveLength(1);
+		expect(state.volumes.get("ws-test-docker")).toBe("200GiB");
+	});
+
+	/** A workspace whose `device` is off, so the start adopts the existing volume. */
+	const adopting = (device: "docker" | "recovery") => {
+		const state = fakeIncus();
+		const { [device]: _off, ...rest } = state.devices;
+		state.devices = rest;
+		return state;
+	};
+
+	test("start refuses to adopt a Docker volume larger than its quota and starts nothing", async () => {
+		const state = adopting("docker");
+		state.volumes.set("ws-test-docker", "200GiB");
+		serveIncus(state);
+
+		await expect(
+			provider.start("ws-test", { ...START, dockerGiB: 20 }),
+		).rejects.toMatchObject({
+			code: "OPERATION_FAILED",
+			message: expect.stringContaining(
+				"volume ws-test-docker is sized 200GiB, more than the 20GiB allowed",
+			),
+		});
+		expect(startedVolumes(state)).toHaveLength(0);
+		expect(state.volumes.get("ws-test-docker")).toBe("200GiB");
+		expect(state.log.some((l) => l.startsWith("DELETE /1.0/storage-pools"))).toBe(
+			false,
+		);
+	});
+
+	test("start adopts a volume smaller than or equal to its quota", async () => {
+		for (const size of ["3GiB", "2GiB"]) {
+			const state = adopting("recovery");
+			state.volumes.set("ws-test-recovery", size);
+			serveIncus(state);
+			await provider.start("ws-test", { ...START, dockerGiB: 20, recoveryGiB: 3 });
+			expect(startedVolumes(state)).toHaveLength(1);
+		}
+	});
+
+	test("start refuses to adopt a recovery volume larger than its quota or with no readable size limit", async () => {
+		for (const size of ["10GiB", "", "lots"]) {
+			const state = adopting("recovery");
+			state.volumes.set("ws-test-recovery", size);
+			serveIncus(state);
+			await expect(
+				provider.start("ws-test", { ...START, recoveryGiB: 3 }),
+			).rejects.toMatchObject({
+				message: expect.stringContaining("volume ws-test-recovery"),
+			});
+			expect(startedVolumes(state)).toHaveLength(0);
+		}
+	});
+
+	test("start does not know the home size, so it checks only the home attachment", async () => {
+		const state = fakeIncus();
+		state.volumes.set("ws-test-home", "60GiB");
+		serveIncus(state);
+		await provider.start("ws-test", { ...START, dockerGiB: 20, recoveryGiB: 3 });
+		expect(startedVolumes(state)).toHaveLength(1);
+	});
+
+	test("an adopted seeded Docker volume is sized to the quota plus its recorded seed share", async () => {
+		const state = adopting("docker");
+		state.volumes.set("ws-test-docker", "26GiB");
+		state.volumeConfigs.set("ws-test-docker", { [SEED_SHARE_KEY]: "6" });
+		serveIncus(state);
+		await provider.start("ws-test", { ...START, dockerGiB: 20 });
+		expect(startedVolumes(state)).toHaveLength(1);
+
+		// The share raises the ceiling by exactly itself.
+		const over = adopting("docker");
+		over.volumes.set("ws-test-docker", "27GiB");
+		over.volumeConfigs.set("ws-test-docker", { [SEED_SHARE_KEY]: "6" });
+		serveIncus(over);
+		await expect(
+			provider.start("ws-test", { ...START, dockerGiB: 20 }),
+		).rejects.toMatchObject({
+			message: expect.stringContaining("sized 27GiB, more than the 26GiB allowed"),
+		});
+	});
+
+	test("an unreadable seed share is refused, and a share on a recovery volume is not counted", async () => {
+		for (const share of ["-3", "2.5", "many"]) {
+			const state = adopting("docker");
+			state.volumeConfigs.set("ws-test-docker", { [SEED_SHARE_KEY]: share });
+			serveIncus(state);
+			await expect(
+				provider.start("ws-test", { ...START, dockerGiB: 20 }),
+			).rejects.toMatchObject({
+				message: expect.stringContaining("unreadable seed share"),
+			});
+		}
+		const state = adopting("recovery");
+		state.volumes.set("ws-test-recovery", "9GiB");
+		state.volumeConfigs.set("ws-test-recovery", { [SEED_SHARE_KEY]: "6" });
+		serveIncus(state);
+		await expect(
+			provider.start("ws-test", { ...START, recoveryGiB: 3 }),
+		).rejects.toMatchObject({
+			message: expect.stringContaining("more than the 3GiB allowed"),
+		});
+	});
+
+	test("a Docker volume put back after a failed reset is checked before the start", async () => {
+		const state = fakeIncus();
+		const { docker: _docker, ...rest } = state.devices;
+		state.devices = rest;
+		state.volumeUsedBy.set("ws-test-docker", [OTHER]);
+		serveIncus(state);
+
+		await expect(
+			provider.start("ws-test", { ...START, dockerGiB: 20 }),
+		).rejects.toMatchObject({ message: expect.stringContaining("ws-other") });
+		expect(startedVolumes(state)).toHaveLength(0);
+	});
+
+	test("start refuses a device that points at another workspace's volume", async () => {
+		const state = fakeIncus();
+		state.devices.docker = disk("ws-other-docker", "/var/lib/docker");
+		serveIncus(state);
+		await expect(
+			provider.start("ws-test", { ...START, dockerGiB: 20 }),
+		).rejects.toMatchObject({
+			message: expect.stringContaining("device docker is not as the profile sets it"),
+		});
+		expect(startedVolumes(state)).toHaveLength(0);
+	});
+
+	test("start refuses a volume that is missing from its pool", async () => {
+		const state = fakeIncus();
+		state.volumes.delete("ws-test-home");
+		serveIncus(state);
+		await expect(provider.start("ws-test", START)).rejects.toMatchObject({
+			message: expect.stringContaining("ws-test-home does not exist in pool mypool"),
+		});
+	});
+
+	test.each([
+		["home", "ws-test-home", "sized 30GiB, more than the 25GiB allowed"],
+		["Docker", "ws-test-docker", "sized 30GiB, more than the 20GiB allowed"],
+		["recovery", "ws-test-recovery", "sized 30GiB, more than the 3GiB allowed"],
+	])(
+		"create refuses an existing %s volume larger than its quota before the instance",
+		async (_kind, volume, reason) => {
+			const state = fakeIncus();
+			state.volumes.set(volume, "30GiB");
+			serveIncus(state);
+			await expect(provider.create("ws-test", SIZES)).rejects.toMatchObject({
+				code: "OPERATION_FAILED",
+				message: expect.stringContaining(
+					`ws-test was not provisioned because volume ${volume} is ${reason}`,
+				),
+			});
+			expect(state.instanceCreates).toHaveLength(0);
+		},
+	);
+
+	test("create adopts an existing volume smaller than its quota, and refuses one with no size", async () => {
+		const state = fakeIncus();
+		state.volumes.set("ws-test-home", "10GiB");
+		serveIncus(state);
+		expect((await provider.create("ws-test", SIZES)).created).toBe(true);
+
+		const unlimited = fakeIncus();
+		unlimited.volumes.set("ws-test-home", "");
+		serveIncus(unlimited);
+		await expect(provider.create("ws-test", SIZES)).rejects.toMatchObject({
+			message: expect.stringContaining(
+				"volume ws-test-home has no readable size limit",
+			),
+		});
+	});
+
+	test("create refuses an existing volume attached to another instance", async () => {
+		const state = fakeIncus();
+		state.volumeUsedBy.set("ws-test-docker", [OTHER]);
+		serveIncus(state);
+		await expect(provider.create("ws-test", SIZES)).rejects.toMatchObject({
+			message: expect.stringContaining("volume ws-test-docker is also in use by"),
+		});
+		expect(state.instanceCreates).toHaveLength(0);
+	});
+
+	test("create adopts a seeded Docker volume at its recorded size, and makes a fresh one without a check", async () => {
+		const state = fakeIncus();
+		state.volumes.set("ws-test-docker", "26GiB");
+		state.volumeConfigs.set("ws-test-docker", { [SEED_SHARE_KEY]: "6" });
+		serveIncus(state);
+		expect((await provider.create("ws-test", SIZES)).created).toBe(true);
+
+		const fresh = fakeIncus();
+		fresh.volumes.clear();
+		serveIncus(fresh);
+		await provider.create("ws-test", SIZES);
+		expect(fresh.createdVolumes).toHaveLength(3);
+		expect(
+			fresh.log.filter((l) =>
+				l.startsWith("GET /1.0/storage-pools/mypool/volumes/custom/ws-test"),
+			),
+		).toEqual([]);
 	});
 });

@@ -173,6 +173,22 @@ host that is not in that state makes it a foreign host. Without a name, the scri
 HTTPS checks fall back to `portikus.<vm-ip>.nip.io` and it prints a
 warning.
 
+The smoke, security and load tests refuse a server whose SSH host key is
+not already in `~/.ssh/known_hosts`, and print the command that pins it.
+For the rehearsal VM that is `make rehearsal-pin-host-key` (`rehearsal-up`
+and `rehearsal-rollback` already run it); for any other server, compare
+`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the server with
+`ssh-keygen -lF <address>` here after `ssh-keyscan -t ed25519 <address>
+>>~/.ssh/known_hosts`. This holds for the one full-class load run on the
+production server too.
+
+To run the sign-in trial on the rehearsal VM, run `make
+rehearsal-oidc-mock` first. It serves a mock OIDC provider at the site's
+own name, `https://<site>/oidc-mock`, through a rehearsal-only route, so
+the egress proxy is unchanged. The smoke test then tests, keeps and rolls
+back a trial of the mock, and leaves Dex passwords in force. `make
+rehearsal-oidc-mock-remove` takes it away.
+
 ### Scheduled rehearsal run
 
 A systemd user timer on the development host runs
@@ -218,7 +234,11 @@ Each run:
    (new password, second factor, acceptable use) into a three-line sign-in
    file in a private temporary directory, trusts the mock LMS, then runs
    `make build-workspace-image`, `make rehearsal-snapshot`, the full `make
-   smoke-test` with that sign-in file, and `make security-test`.
+   smoke-test` with that sign-in file, `make security-test`, and the
+   noisy-neighbour run (`make load-test N=5`: four students and one
+   abusive workspace, about 20 minutes, docs/SPEC.md section 25.2). The
+   noisy-neighbour run goes ahead even when the smoke or security step
+   failed, and a breach of its limits fails the night.
 5. Destroys the VM with `make rehearsal-destroy` on every exit path, and
    removes the sign-in file.
 
@@ -519,8 +539,10 @@ it, so the gate asks five times, ten seconds apart, and then fails, because
 workspace image that is already released as `image-<V>`, where `<V>` is
 `infra/workspace-image/VERSION`. When a merge bumps that version, the
 Workspace image workflow builds the image on the same push, which takes
-twenty minutes or more. The Release build waits for it, checking once a
-minute for up to 75 minutes, before it builds or publishes anything. If
+twenty minutes or more. A separate image job in the Release workflow, with
+its own 80-minute timeout, waits for it, checking once a minute for up to
+75 minutes; the package build starts only after it succeeds, so it keeps
+its own 20 minutes, and nothing is published before both finish. If
 either check fails, fix the cause (for example, let the image workflow
 finish or rerun it), then rerun the failed Release run from the Actions tab
 with "Re-run all jobs". No release was created, so the rerun starts clean.

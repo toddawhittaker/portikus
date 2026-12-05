@@ -7,8 +7,6 @@
 # blocked.txt (blocked sites, open mode only) and open.txt (a "." while
 # open mode has blocked sites, else empty).  Nothing is cached, and no log
 # line holds a workspace's address.  First match wins.
-{% set denied_v4 = workspace_egress_denied_ranges | ansible.utils.ipv4 | ansible.utils.cidr_merge %}
-{% set denied_v6 = workspace_egress_denied_ranges | ansible.utils.ipv6 | ansible.utils.cidr_merge %}
 visible_hostname portikus-workspace-proxy
 httpd_suppress_version_string on
 pid_filename /run/portikus-workspace-proxy/squid.pid
@@ -35,7 +33,7 @@ https_port {{ workspace_egress_gateway }}:{{ workspace_egress_https_port }} inte
 acl intercepted_http myportname {{ workspace_egress_gateway }}:{{ workspace_egress_http_port }}
 acl intercepted_tls myportname {{ workspace_egress_gateway }}:{{ workspace_egress_https_port }}
 
-acl denied_dst dst {{ (denied_v4 + denied_v6) | join(' ') }}
+acl denied_dst dst {{ (workspace_egress_denied_v4 + workspace_egress_denied_v6) | join(' ') }}
 acl listed_host dstdomain -n "/var/lib/portikus/egress-state/names.txt"
 acl listed_sni ssl::server_name "/var/lib/portikus/egress-state/names.txt"
 acl blocked_host dstdomain -n "/var/lib/portikus/egress-state/blocked.txt"

@@ -45,6 +45,7 @@
         mode: "0640"
       changed_when: false
       no_log: true
+      diff: false
 
     - name: Run the import
       ansible.builtin.command:

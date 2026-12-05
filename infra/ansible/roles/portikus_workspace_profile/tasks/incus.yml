@@ -1,0 +1,67 @@
+---
+# Incus project and workspace profile (STACK.md section 24, SPEC.md 24.4/24.5).
+#
+# The profile defines the security and resource constraints applied to
+# every student workspace container.  No privileged containers, no host
+# Docker socket, no Incus admin socket inside workspaces.  Every run puts
+# the whole profile back to templates/workspace-profile.yaml.j2, so a key or
+# device property changed or added by hand does not survive the next run.
+
+- name: Check if Incus project exists
+  ansible.builtin.command:
+    cmd: incus project show {{ incus_project_name }}
+  register: portikus_workspace_profile_proj_check
+  changed_when: false
+  failed_when: false
+
+- name: Create Incus project
+  ansible.builtin.command:
+    cmd: >-
+      incus project create {{ incus_project_name }}
+      -c features.images=true
+      -c features.profiles=true
+      -c features.storage.volumes=true
+  # features.networks stays false: enabling it requires OVN, and workspaces
+  # attach to the bridge network owned by the default project.
+  when: portikus_workspace_profile_proj_check.rc != 0
+  changed_when: true
+
+- name: Check if workspace profile exists
+  ansible.builtin.command:
+    cmd: incus profile show workspace --project {{ incus_project_name }}
+  register: portikus_workspace_profile_check
+  changed_when: false
+  failed_when: false
+
+- name: Create workspace profile
+  ansible.builtin.command:
+    cmd: incus profile create workspace --project {{ incus_project_name }}
+  when: portikus_workspace_profile_check.rc != 0
+  changed_when: true
+
+- name: Get current workspace profile
+  ansible.builtin.command:
+    cmd: incus profile show workspace --project {{ incus_project_name }}
+  register: portikus_workspace_profile_yaml_raw
+  changed_when: false
+  # Read-only, so a --check run can still show whether the profile would change.
+  check_mode: false
+
+- name: Render the wanted workspace profile
+  ansible.builtin.set_fact:
+    portikus_workspace_profile_wanted: "{{ lookup('ansible.builtin.template', 'workspace-profile.yaml.j2') | from_yaml }}"
+    portikus_workspace_profile_current: >-
+      {{ portikus_workspace_profile_yaml_raw.stdout | default('', true) | from_yaml | default({}, true) }}
+
+# Incus applies a changed profile to running containers too.
+- name: Replace the workspace profile's config and devices
+  ansible.builtin.command:
+    cmd: incus profile edit workspace --project {{ incus_project_name }}
+    stdin: >-
+      {{ {'description': portikus_workspace_profile_current.description | default(''),
+          'config': portikus_workspace_profile_wanted.config,
+          'devices': portikus_workspace_profile_wanted.devices} | to_nice_yaml }}
+  when: >-
+    portikus_workspace_profile_current.config | default({}, true) != portikus_workspace_profile_wanted.config
+    or portikus_workspace_profile_current.devices | default({}, true) != portikus_workspace_profile_wanted.devices
+  changed_when: true
