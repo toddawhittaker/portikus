@@ -28,8 +28,8 @@
 # LOAD_TICK_SECONDS (5), LOAD_RECOVERY_SECONDS (300), LOAD_NOISY_SECONDS
 # (600), LOAD_PROBE_SECONDS (15), LOAD_SLOW_CLIENTS (200), LOAD_OUT
 # (directory for the results JSON), PORTIKUS_PUBLIC_HOST,
-# PORTIKUS_PUBLIC_PORT, PORTIKUS_REHEARSAL_VM_IP and
-# PORTIKUS_LOAD_PRODUCTION_ONCE.
+# PORTIKUS_PUBLIC_PORT, PORTIKUS_REHEARSAL_VM_IP, PORTIKUS_SSH_USER
+# (deploy) and PORTIKUS_LOAD_PRODUCTION_ONCE.
 set -uo pipefail
 
 VM="${1:-}"
@@ -62,6 +62,8 @@ ABUSE_GIB=3
 # On the target: the record of the one production run.
 PRODUCTION_RECORD=/var/lib/portikus/load-test-production
 TARGET_KIND=""
+# The production server signs in as its operator, not deploy.
+SSH_USER="${PORTIKUS_SSH_USER:-deploy}"
 
 created_subjects=()
 driver_pid=""
@@ -69,8 +71,8 @@ driver_pid=""
 # shellcheck source=infra/tests/lib.sh
 . "${HERE}/lib.sh"
 
-ssh_vm() { vm_ssh "deploy@${VM}" "$@"; }
-ssh_vm_stdin() { vm_ssh_stdin "deploy@${VM}" "$@"; }
+ssh_vm() { vm_ssh "${SSH_USER}@${VM}" "$@"; }
+ssh_vm_stdin() { vm_ssh_stdin "${SSH_USER}@${VM}" "$@"; }
 psql_vm() { printf '%s\n' "$1" | ssh_vm_stdin "sudo -u postgres psql -X -q -t -A -v ON_ERROR_STOP=1 -d portikus"; }
 
 sql_list() {
