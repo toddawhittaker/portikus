@@ -121,6 +121,7 @@ list was made and may already be fixed.
 - Real Safari refuses the partitioned embedded-preview cookie, so on Safari the embedded preview shows "Preview blocked by your browser" and its Open in new tab link opens the preview in its own tab (checked on an iPad, 2026-11-30).
 - A cross-site preview reset clears only partitioned storage, so a tab's service worker survives it, and cookies a student's own app sets inside a cross-site preview frame work only if the app sets `SameSite=None; Partitioned` itself.
 - Accepted: preview tabs (not embedded frames) still bootstrap by navigation, so a preview's service worker can see that ticket; it unlocks only the origin the worker's app already controls (Epic 84).
+- Accepted: a preview page can still clear a helper's preview cookies by bouncing its own tab through another site, or by any request in a browser without Fetch Metadata; it signs the helper out of preview sessions and plants nothing (Epic 84).
 - Accepted: a relay port reused in the milliseconds between a preview authorization and Caddy's connect could carry one helper request to another workspace's app (Epic 84, ADR 0086).
 - Traffic between the API and each workspace agent is plain HTTP on the workspace bridge, protected by the per-workspace bearer token and the network ACL.
 - Accepted: the agent's token is readable by the student, so a student can call their own agent's API directly; the control plane trusts none of the agent's claims (`docs/BROWSER-HANDLING.md` section 11.2).
