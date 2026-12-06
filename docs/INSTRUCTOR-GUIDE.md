@@ -16,15 +16,17 @@ role, last launch and workspace state.
 
 ![The Course page: the student interface control, the Live help link, and the course's people with their workspace states](images/instructor-course.png)
 
-**Remove** takes a student off the page. Their account, workspace and files
-stay, and they come back if they open Portikus from the course again. Only
+**Remove** takes a student off the course. Their account, workspace and
+files stay. They stay removed even if they open Portikus from the course
+again, and show on the page as removed until you lift the removal. Only
 students can be removed; instructors are changed in your learning system.
 
 ## Roster sync
 
 The list comes from your learning system's roster, the list of people
 enrolled in the course. Portikus refreshes it when you open the page, at
-most once an hour, and **Sync roster** refreshes it at once. The page shows
+most once an hour, and **Sync roster** refreshes it at once. Portikus also
+syncs every open course each night at 04:00 server time. The page shows
 when it last tried and how it went.
 
 - People on the roster who have never opened Portikus show as **Not
@@ -45,7 +47,9 @@ the learning system's registration ([OPERATIONS.md](OPERATIONS.md), "The
 platforms file"). Portikus reaches the learning system through its outgoing
 proxy, and setup allows each platform's keyset and token hosts. The roster
 address arrives in each launch, and on some systems it is on another host.
-If so, add that host to `portikus_egress_extra_hosts`
+If so, list its origin in the registration's `serviceOrigins`, or Portikus
+will not send it the roster credential, and add the host to
+`portikus_egress_extra_hosts`
 ([OPERATIONS.md](OPERATIONS.md), "Adding a host") and run setup again, or
 roster sync reports that it could not fetch the roster.
 

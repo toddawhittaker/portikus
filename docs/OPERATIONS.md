@@ -1175,8 +1175,24 @@ on the host (Makefile `PORTIKUS_LTI_PLATFORMS_FILE`). It holds no secret.
   unavailable for that platform and the Course page says so.
 - `deploymentIds` lists every deployment id the LMS may send. Re-adding
   the tool in the LMS can make a new one.
-- Each issuer and client id pair appears once. Unknown keys and an empty
-  `platforms` list are refused.
+- `serviceOrigins` is optional: up to 10 more origins the LMS's services
+  use beyond the addresses above, for example a roster host. Each is
+  `https://host` (a port only for a mock) with no path, written in lower
+  case with no `:443` and no trailing slash. Portikus sends the roster
+  credential only to the origins of `issuer`, `authLoginUrl`, `keysetUrl`
+  and `authTokenUrl` and these; a roster address anywhere else is refused
+  and the Course page's sync reports it.
+- Each issuer appears once, in this file and across this file and the
+  admin page's platforms; issuers compare exactly, so a trailing slash
+  makes a different one. Unknown keys and an empty `platforms` list are
+  refused.
+
+A site that already held two registrations for one issuer before this
+rule still starts. The API loads the first entry for the issuer in each
+file and skips a later one, and skips an admin-page entry whose issuer
+this file holds. It logs each skip, naming both entries and the one to
+remove, and never deletes or rewrites either file. Remove the duplicate it
+names; the egress proxy opens hosts only for the entries the API loads.
 
 Apply it with `make configure-vm` (after "Before a
 change"). Ansible copies the file to `/etc/portikus/lti-platforms.json`
