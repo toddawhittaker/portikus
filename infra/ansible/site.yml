@@ -322,6 +322,12 @@
     # connection from one of them; empty, the default, trusts no proxy.
     portikus_trusted_proxies: >-
       {{ lookup('env', 'PORTIKUS_TRUSTED_PROXIES') | replace(',', ' ') | split | select | list }}
+    # True when every visitor arrives through a Cloudflare Tunnel whose
+    # connector is listed above: the firewall then accepts HTTPS from the
+    # connector alone and keeps port 80 closed, and Caddy refuses a
+    # connector's request without exactly one valid CF-Connecting-IP
+    # (SPEC.md section 24.10).
+    portikus_tunnel: "{{ lookup('env', 'PORTIKUS_TUNNEL') | default(false, true) | bool }}"
     # The ports a preview may reach inside a workspace.  These match the
     # defaults in packages/config, which is what decides per request whether
     # a port may be previewed; the network ACL only has to be no narrower.
@@ -492,6 +498,14 @@
           list of networks with a prefix length, such as 10.20.20.10/32 or
           2001:db8::/64, and none may be 0.0.0.0/0 or ::/0, which would trust
           every address.  Leave it empty when no proxy forwards to this server.
+      tags: always
+
+    - name: Check the tunnel settings
+      ansible.builtin.include_role:
+        name: firewall
+        tasks_from: settings
+        apply:
+          tags: always
       tags: always
 
     - name: Check the TLS settings

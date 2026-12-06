@@ -309,7 +309,42 @@
             egress_env == {
               'EGRESS_BRIDGE': 'portikus-ws', 'EGRESS_GATEWAY': '10.200.0.1', 'EGRESS_SUBNET': '10.200.0.0/24', 'EGRESS_UPSTREAM': '127.0.0.53',
               'EGRESS_COUNTER_DNS_PORT': '5399', 'EGRESS_PROXY_UID': '998',
-              'EGRESS_DENIED_RANGES': contracts_denied | join(',') }
+              'EGRESS_DENIED_RANGES': contracts_denied | ansible.utils.cidr_merge | join(',') }
+
+    # ── A management network no denied range covers (SPEC.md 23.2, 23.6) ──
+
+    # Squid's own connections leave from the VM and skip the forward chain,
+    # so the proxy and the helper's redirects must deny the management
+    # network themselves, as the ACL and the firewall do for direct traffic.
+    - name: Render every egress path for a management network outside the denied ranges
+      vars:
+        management_cidr: 198.51.100.0/24
+      ansible.builtin.set_fact:
+        mgmt_squid_denied: >-
+          {{ (lookup('ansible.builtin.template', '../ansible/roles/workspace_egress/templates/squid.conf.j2').splitlines()
+              | select('match', '^acl denied_dst dst ') | first).split(' ')[3:] }}
+        mgmt_env: >-
+          {{ dict(lookup('ansible.builtin.template', '../ansible/roles/workspace_egress/templates/egress.env.j2').splitlines()
+             | reject('match', '^(#|$)') | map('split', '=', 1) | list) }}
+        mgmt_acl: "{{ lookup('ansible.builtin.template', '../ansible/roles/incus_network/templates/workspace-acl.yaml.j2') | from_yaml }}"
+        mgmt_firewall: >-
+          {{ lookup('ansible.builtin.template', '../ansible/roles/firewall/templates/nftables.conf.j2',
+                    template_vars={'portikus_public_port': 8443, 'ansible_default_ipv4': {'interface': 'enp1s0'},
+                                   'firewall_ssh_ports': [22]}).splitlines() | map('trim') | list }}
+
+    - name: Check direct traffic, the redirects and the proxy all deny that management network
+      ansible.builtin.assert:
+        that:
+          - "'198.51.100.0/24' not in (workspace_egress_denied_ranges | ansible.utils.ipv4)"
+          # Direct traffic: the network ACL and the host firewall.
+          - mgmt_acl.egress | selectattr('destination', 'eq', '198.51.100.0/24') | selectattr('action', 'eq', 'drop') | list | length == 1
+          - "'iifname \"portikus-ws\" ip daddr 198.51.100.0/24 drop' in mgmt_firewall"
+          # The helper: open mode never redirects it to Squid, and an allow-list range over it is refused.
+          - "'198.51.100.0/24' in mgmt_env.EGRESS_DENIED_RANGES.split(',')"
+          # Squid: refused for plain HTTP and closed before any TLS peek.
+          - "'198.51.100.0/24' in mgmt_squid_denied"
+        fail_msg: >-
+          helper {{ mgmt_env.EGRESS_DENIED_RANGES }}; Squid {{ mgmt_squid_denied }}
 
     # ── The guard's drop-all table (render.test.ts checks the rest) ──
 

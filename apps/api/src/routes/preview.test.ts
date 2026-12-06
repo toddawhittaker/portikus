@@ -925,6 +925,37 @@ dbTest("an authorized request names the workspace's own upstream", async () => {
 	expect(response.body).toBe("");
 });
 
+// SPEC.md 24.7: the address dialled and the listener it serves come from
+// one agent. Here the edge still holds the workspace's old address while the
+// registry has already taken its list from the new one.
+dbTest(
+	"a preview is refused while its address and its listener list disagree",
+	async () => {
+		const token = await openPreview(5173);
+		expect((await authorize(token, previewHostFor(5173))).statusCode).toBe(200);
+
+		await world.db
+			.updateTable("workspaces")
+			.set({ agent_address: "localhost" })
+			.where("id", "=", workspaceId)
+			.execute();
+		// A few registry ticks to move to the new address, then its list again.
+		await new Promise((resolve) => setTimeout(resolve, 250));
+		await until(async () => {
+			const seen = await world.app.inject({
+				method: "GET",
+				url: `/workspaces/${workspaceId}/listening`,
+				headers: { cookie: alice.cookieHeader() },
+			});
+			return seen.json().services.length === 1;
+		});
+
+		const response = await authorize(token, previewHostFor(5173));
+		expect(response.statusCode).toBe(503);
+		expect(response.headers["x-portikus-upstream"]).toBeUndefined();
+	},
+);
+
 dbTest("no preview cookie is 401", async () => {
 	const response = await authorize(null, previewHostFor(5173));
 	expect(response.statusCode).toBe(401);

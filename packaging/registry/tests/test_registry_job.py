@@ -14,8 +14,13 @@ import os
 import signal
 import stat
 import sys
+import http.server
+import shutil
 import tempfile
+import threading
+import time
 import unittest
+import urllib.parse
 from unittest import mock
 from pathlib import Path
 
@@ -30,6 +35,89 @@ ID = "0b8d7c1e-3f4a-4b5c-8d9e-0f1a2b3c4d5e"
 ID2 = "1b8d7c1e-3f4a-4b5c-8d9e-0f1a2b3c4d5e"
 USER = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
 TOKEN = "dckr_pat_Secret-Token_0123456789"
+# Nothing listens on the discard port, so a test that forgets its fake Hub never reaches Docker Hub.
+UNREACHABLE = "http://127.0.0.1:9"
+
+
+class FakeHub:
+    """A fake Docker Hub API on 127.0.0.1 with public and private repositories.
+
+    accounts maps (username, token) to what that credential sees: its organizations and,
+    by namespace, its repositories' privacy.  Paging follows page and page_size.
+    """
+
+    def __init__(self, test):
+        self.accounts = {}
+        self.requests = []
+        self.override = {}
+        self.delay = 0
+        fake = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def answer(self, status, doc=None, raw=None, headers=()):
+                body = raw if raw is not None else json.dumps(doc).encode()
+                self.send_response(status)
+                for key, value in headers:
+                    self.send_header(key, value)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                try:
+                    self.wfile.write(body)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass  # the check gave up waiting
+
+            def handle_one(self, method):
+                length = int(self.headers.get("Content-Length") or 0)
+                body = self.rfile.read(length) if length else b""
+                url = urllib.parse.urlsplit(self.path)
+                fake.requests.append((method, self.path, self.headers.get("Authorization"), body))
+                if fake.delay:
+                    time.sleep(fake.delay)
+                if url.path in fake.override:
+                    return self.answer(*fake.override[url.path])
+                if method == "POST" and url.path == "/v2/auth/token":
+                    doc = json.loads(body)
+                    account = fake.accounts.get((doc.get("identifier"), doc.get("secret")))
+                    if account is None:
+                        return self.answer(401, {"detail": "incorrect username or password"})
+                    return self.answer(200, {"access_token": account["bearer"]})
+                account = next((a for a in fake.accounts.values()
+                                if self.headers.get("Authorization") == f"Bearer {a['bearer']}"), None)
+                if account is None:
+                    return self.answer(401, {"detail": "authentication required"})
+                query = urllib.parse.parse_qs(url.query)
+                page, size = int(query["page"][0]), int(query["page_size"][0])
+                if url.path == "/v2/user/orgs/":
+                    items = [{"orgname": name} for name in account["orgs"]]
+                elif url.path.startswith("/v2/namespaces/") and url.path.endswith("/repositories"):
+                    namespace = url.path.split("/")[3]
+                    items = [{"name": f"r{n}", "namespace": namespace, "is_private": private}
+                             for n, private in enumerate(account["repos"].get(namespace, []))]
+                else:
+                    return self.answer(404, {"detail": "not found"})
+                chunk = items[(page - 1) * size:page * size]
+                more = page * size < len(items)
+                return self.answer(200, {"count": len(items),
+                                         "next": "https://elsewhere.invalid/next" if more else None,
+                                         "previous": None, "results": chunk})
+
+            def do_GET(self):
+                self.handle_one("GET")
+
+            def do_POST(self):
+                self.handle_one("POST")
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True).start()
+        test.addCleanup(self.server.server_close)
+        test.addCleanup(self.server.shutdown)
+
+    def account(self, username, token, orgs=(), repos=None):
+        self.accounts[(username, token)] = {"bearer": f"jwt-{username}", "orgs": list(orgs), "repos": repos or {}}
 
 
 def _too_slow(_signum, _frame):
@@ -58,12 +146,19 @@ class FakeHost:
     def __init__(self):
         self.calls = []
         self.mounted = True
+        self.mount_point = None
+        # For each cache unit started: whether its storage folder was there first.
+        self.storage_at_start = []
         self.fail_unmount = False
         self.vfs = FakeStatvfs(1000, 900)
         self.up = {"hub": True, "ghcr": True}
+        self.ids = {}
 
     def systemctl(self, *args):
         self.calls.append(("systemctl",) + args)
+        for name, cache in rj.CACHES.items():
+            if args[0] in ("start", "enable") and args[-1] == cache["unit"] and self.mount_point:
+                self.storage_at_start.append((name, (Path(self.mount_point) / name).is_dir()))
         if args == ("stop", rj.MOUNT_UNIT):
             if self.fail_unmount:
                 return 1
@@ -74,6 +169,10 @@ class FakeHost:
 
     def mkfs(self, image):
         self.calls.append(("mkfs", image))
+        # A new filesystem holds nothing, not even the caches' folders.
+        if self.mount_point:
+            for entry in Path(self.mount_point).iterdir():
+                shutil.rmtree(entry)
 
     def is_mount(self, path):
         return self.mounted
@@ -81,11 +180,9 @@ class FakeHost:
     def statvfs(self, path):
         return self.vfs
 
-    def registry_gid(self):
-        return os.getgid()
-
-    def registry_uid(self):
-        return os.getuid()
+    def registry_ids(self, name):
+        """Each cache's uid and gid; the tests' own unless a test sets others."""
+        return self.ids.get(name, (os.getuid(), os.getgid()))
 
     def answers(self, name):
         return self.up[name]
@@ -114,7 +211,7 @@ class Base(unittest.TestCase):
         self.helper = rj.Helper(
             host=self.host, jobs_dir=str(self.jobs), config_dir=str(self.config),
             mount_point=str(self.mount), image_file=str(root / "cache.img"),
-            worker_env=str(self.worker_env))
+            worker_env=str(self.worker_env), hub_api=UNREACHABLE)
         self.lock = str(root / "lock")
 
     def tearDown(self):
@@ -334,6 +431,39 @@ class ClearTest(Base):
         self.assertEqual(status["lastClearReason"], "admin")
         self.assertIsNotNone(status["lastClearedAt"])
 
+    def test_a_clear_makes_each_caches_folder_before_it_starts_the_cache(self):
+        # Each unit's sandbox needs its storage folder before anything in the unit runs.
+        self.host.mount_point = str(self.mount)
+        for name in ("hub", "ghcr"):
+            (self.mount / name / "docker").mkdir(parents=True)
+        (self.config / "ghcr-enabled").write_text("on\n")
+        self.assertTrue(self.helper.clear("admin"))
+        self.assertEqual(self.host.storage_at_start, [("ghcr", True), ("hub", True)])
+        for name in ("hub", "ghcr"):
+            self.assertEqual(stat.S_IMODE((self.mount / name).stat().st_mode), 0o700)
+            self.assertEqual(list((self.mount / name).iterdir()), [])
+
+    def test_a_clear_that_cannot_make_the_folders_fails_like_any_other(self):
+        # Without its folder a cache cannot start, so the clear has failed, and the page must say so.
+        (self.jobs / "status.json").write_text(json.dumps({"lastClearedAt": "2026-12-01T10:00:00.000Z",
+                                                           "lastClearReason": "admin", "lastClearError": None}))
+        (self.config / "ghcr-enabled").write_text("on\n")
+        for failure in (SystemExit("registry-job: the folder is not a directory"),
+                        KeyError("getpwnam(): name not found"), PermissionError(13, "Permission denied")):
+            with self.subTest(failure=type(failure).__name__):
+                self.host.calls.clear()
+                with mock.patch.object(self.helper, "ensure_storage", side_effect=failure), \
+                        contextlib.redirect_stderr(io.StringIO()) as err:
+                    self.assertFalse(self.helper.clear("credential"))
+                status = self.status()
+                self.assertEqual(status["lastClearError"], "could not make the cache folders")
+                self.assertEqual(status["lastClearedAt"], "2026-12-01T10:00:00.000Z")
+                self.assertIn("could not make the cache folders", err.getvalue())
+                # The usual failed-clear path: the Hub cache is held after a credential change.
+                self.assertTrue((self.config / "hub-held").exists())
+                self.assertIn(("start", "portikus-registry-ghcr.service"), self.systemctl_calls())
+                self.assertNotIn(("start", "portikus-registry-hub.service"), self.systemctl_calls())
+
     def test_clear_starts_ghcr_when_it_is_on(self):
         (self.config / "ghcr-enabled").write_text("on\n")
         self.helper.clear("admin")
@@ -371,28 +501,210 @@ class ClearTest(Base):
         self.assertEqual([c for c in self.host.calls if c[0] == "mkfs"], [])
 
 
+class HubCheckTest(unittest.TestCase):
+    """A credential that can read any private repository is refused; any failure refuses too (SPEC.md 16.6)."""
+
+    def setUp(self):
+        self.hub = FakeHub(self)
+
+    def reason(self, username="teacher01", token=TOKEN):
+        return rj.hubcheck.private_reason(username, token, self.hub.base)
+
+    def test_a_credential_that_sees_only_public_repositories_is_accepted(self):
+        self.hub.account("teacher01", TOKEN, orgs=["course"],
+                         repos={"teacher01": [False] * 150, "course": [False, False]})
+        self.assertIsNone(self.reason())
+        paths = [r[1].split("?")[0] for r in self.hub.requests]
+        self.assertEqual(paths, ["/v2/auth/token", "/v2/user/orgs/", "/v2/namespaces/teacher01/repositories",
+                                 "/v2/namespaces/teacher01/repositories", "/v2/namespaces/course/repositories"])
+        # The token goes only in the sign-in body; every other request carries the bearer it bought.
+        self.assertIsNone(self.hub.requests[0][2])
+        self.assertIn(TOKEN.encode(), self.hub.requests[0][3])
+        self.assertTrue(all(r[2] == "Bearer jwt-teacher01" and TOKEN not in r[1] for r in self.hub.requests[1:]))
+
+    def test_a_private_repository_in_the_accounts_own_namespace_is_refused(self):
+        self.hub.account("teacher01", TOKEN, repos={"teacher01": [False, True]})
+        reason = self.reason()
+        self.assertIn("private repository in teacher01", reason)
+        self.assertNotIn(TOKEN, reason)
+
+    def test_a_private_repository_seen_only_through_an_organization_is_refused(self):
+        self.hub.account("teacher01", TOKEN, orgs=["openorg", "secretorg"],
+                         repos={"teacher01": [False], "openorg": [False], "secretorg": [False] * 120 + [True]})
+        self.assertIn("private repository in secretorg", self.reason())
+
+    def test_a_wrong_username_or_token_is_refused(self):
+        self.hub.account("teacher01", "some-other-token")
+        self.assertEqual(self.reason(), "Docker Hub did not accept that username and access token.")
+
+    def test_an_unreachable_hub_is_refused(self):
+        self.assertIn("could not be reached while signing in",
+                      rj.hubcheck.private_reason("teacher01", TOKEN, UNREACHABLE))
+
+    def test_a_slow_hub_is_refused(self):
+        self.hub.account("teacher01", TOKEN)
+        self.hub.delay = 1
+        with mock.patch.object(rj.hubcheck, "CHECK_SECONDS", 0.3):
+            self.assertIn("could not be checked", self.reason())
+
+    def test_unexpected_answers_are_refused(self):
+        cases = {
+            "/v2/auth/token": [(200, None, b"not json"), (200, {"token": "x"}), (500, {}),
+                               (200, {"access_token": ""})],
+            "/v2/user/orgs/": [(403, {"detail": "token issued from personal access token is not allowed"}),
+                               (200, {"results": "none"}), (200, {"results": [{"orgname": "../x"}], "next": None}),
+                               (200, {"results": [{"name": "noorgname"}], "next": None})],
+            "/v2/namespaces/teacher01/repositories": [(200, {"results": [{"name": "r"}], "next": None}),
+                                                      (200, {"results": [{"is_private": "no"}], "next": None}),
+                                                      (404, {}), (200, [1, 2])],
+        }
+        self.hub.account("teacher01", TOKEN)
+        for path, answers in cases.items():
+            for answer in answers:
+                with self.subTest(path=path, answer=answer):
+                    self.hub.override = {path: answer}
+                    self.assertIn("could not be checked", self.reason())
+
+    def test_a_redirect_is_not_followed(self):
+        self.hub.account("teacher01", TOKEN)
+        self.hub.override = {"/v2/user/orgs/": (302, {}, None, [("Location", self.hub.base + "/elsewhere")])}
+        self.assertIn("could not be checked", self.reason())
+        self.assertNotIn("/elsewhere", [r[1] for r in self.hub.requests])
+
+    def test_too_many_pages_are_refused(self):
+        self.hub.account("teacher01", TOKEN, repos={"teacher01": [False] * (rj.hubcheck.PAGE_SIZE * 3)})
+        with mock.patch.object(rj.hubcheck, "PAGES_MAX", 2):
+            self.assertIn("too much to check", self.reason())
+
+    def test_too_many_organizations_are_refused(self):
+        self.hub.account("teacher01", TOKEN, orgs=[f"org{n}" for n in range(4)])
+        with mock.patch.object(rj.hubcheck, "ORGANIZATIONS_MAX", 3):
+            self.assertIn("more than 3 organizations", self.reason())
+
+
 class CredentialTest(Base):
-    def test_set_writes_a_root_only_file_the_hub_config_and_clears(self):
+    """A Hub credential is stored only when the check finds it reads no private repository (SPEC.md 16.6)."""
+
+    def setUp(self):
+        super().setUp()
+        self.hub = FakeHub(self)
+        self.helper.hub_api = self.hub.base
+
+    def run_pending(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = self.helper.run_pending(self.lock)
+        return code, err.getvalue()
+
+    def mkfs_count(self):
+        return len([c for c in self.host.calls if c[0] == "mkfs"])
+
+    def hub_config(self):
+        self.helper.render("hub")
+        return json.loads((self.config / "hub.yml").read_text().split("\n", 1)[1])
+
+    def store_unchecked(self):
+        """A credential as an earlier release stored it, before the check."""
+        (self.config / "hub-credential.json").write_text(json.dumps({"username": "portikus", "token": TOKEN}))
+
+    def test_without_a_credential_the_hub_cache_pulls_anonymously(self):
+        self.assertEqual(self.hub_config()["proxy"], {"remoteurl": "https://registry-1.docker.io"})
+        self.assertEqual(self.hub.requests, [])
+
+    def test_an_accepted_credential_is_stored_root_only_used_and_clears_the_cache(self):
+        self.hub.account("portikus", TOKEN, repos={"portikus": [False]})
         self.write_request({"kind": "set-hub-credential", "username": "portikus", "token": TOKEN})
-        self.helper.run_pending(self.lock)
+        code, err = self.run_pending()
+        self.assertEqual(code, 0)
         cred = self.config / "hub-credential.json"
         self.assertEqual(stat.S_IMODE(cred.stat().st_mode), 0o600)
-        self.assertEqual(len([c for c in self.host.calls if c[0] == "mkfs"]), 1)
+        self.assertEqual(self.mkfs_count(), 1)
         status = self.status()
         self.assertTrue(status["hubCredentialSet"])
+        self.assertIsNone(status["hubCredentialRefusal"])
         self.assertEqual(status["lastClearReason"], "credential")
         self.assertNotIn(TOKEN, (self.jobs / "status.json").read_text())
-        self.helper.render("hub")
-        hub = (self.config / "hub.yml").read_text()
-        config = json.loads(hub.split("\n", 1)[1])
-        self.assertEqual(config["proxy"], {"remoteurl": "https://registry-1.docker.io",
-                                           "username": "portikus", "password": TOKEN})
+        self.assertNotIn(TOKEN, err)
+        self.assertEqual(self.hub_config()["proxy"], {"remoteurl": "https://registry-1.docker.io",
+                                                      "username": "portikus", "password": TOKEN})
         self.assertEqual(stat.S_IMODE((self.config / "hub.yml").stat().st_mode), 0o640)
 
+    def test_a_refused_credential_is_not_stored_and_says_why(self):
+        self.hub.account("portikus", TOKEN, orgs=["school"], repos={"school": [True]})
+        self.write_request({"kind": "set-hub-credential", "username": "portikus", "token": TOKEN})
+        code, err = self.run_pending()
+        self.assertEqual(code, 0)
+        self.assertFalse((self.config / "hub-credential.json").exists())
+        self.assertEqual(self.mkfs_count(), 0)
+        self.assertNotIn(("stop", "portikus-registry-hub.service"), self.systemctl_calls())
+        status = self.status()
+        self.assertFalse(status["hubCredentialSet"])
+        self.assertIsNone(status["lastClearReason"])
+        self.assertIn("private repository in school", status["hubCredentialRefusal"]["reason"])
+        self.assertRegex(status["hubCredentialRefusal"]["at"], rj.DATETIME_RE)
+        self.assertIn("refused a Docker Hub credential: The account can read a private repository in school", err)
+        self.assertNotIn(TOKEN, err)
+        self.assertNotIn(TOKEN, (self.jobs / "status.json").read_text())
+        self.assertEqual(self.hub_config()["proxy"], {"remoteurl": "https://registry-1.docker.io"})
+        # The note stays across the timer's runs, until a credential is accepted or removed.
+        self.helper.run_status(self.lock)
+        self.assertIsNotNone(self.status()["hubCredentialRefusal"])
+        self.hub.account("portikus", TOKEN, repos={"portikus": [False]})
+        self.write_request({"kind": "set-hub-credential", "username": "portikus", "token": TOKEN}, file_id=ID2)
+        self.run_pending()
+        self.assertIsNone(self.status()["hubCredentialRefusal"])
+        self.assertTrue(self.status()["hubCredentialSet"])
+
+    def test_a_credential_that_cannot_be_checked_is_refused(self):
+        self.helper.hub_api = UNREACHABLE
+        self.write_request({"kind": "set-hub-credential", "username": "portikus", "token": TOKEN})
+        self.run_pending()
+        self.assertFalse((self.config / "hub-credential.json").exists())
+        self.assertIn("could not be reached", self.status()["hubCredentialRefusal"]["reason"])
+
+    def test_an_earlier_releases_credential_is_held_back_then_kept_when_it_passes(self):
+        self.store_unchecked()
+        with self.assertRaises(SystemExit):
+            self.helper.render("hub")
+        self.helper.render("ghcr")
+        self.hub.account("portikus", TOKEN, repos={"portikus": [False]})
+        self.assertEqual(self.helper.run_status(self.lock), 0)
+        self.assertEqual(self.mkfs_count(), 0)
+        self.assertTrue(json.loads((self.config / "hub-credential.json").read_text())["checked"])
+        self.assertTrue(self.status()["hubCredentialSet"])
+        self.assertEqual(self.hub_config()["proxy"]["password"], TOKEN)
+        # Checked once: the next run does not ask Docker Hub again.
+        asked = len(self.hub.requests)
+        self.helper.run_status(self.lock)
+        self.assertEqual(len(self.hub.requests), asked)
+
+    def test_an_earlier_releases_credential_that_fails_is_removed_and_the_cache_cleared(self):
+        self.store_unchecked()
+        self.hub.account("portikus", TOKEN, repos={"portikus": [True]})
+        self.assertEqual(self.helper.run_status(self.lock), 0)
+        self.assertFalse((self.config / "hub-credential.json").exists())
+        self.assertEqual(self.mkfs_count(), 1)
+        self.assertIn(("start", "portikus-registry-hub.service"), self.systemctl_calls())
+        status = self.status()
+        self.assertFalse(status["hubCredentialSet"])
+        self.assertEqual(status["lastClearReason"], "credential")
+        reason = status["hubCredentialRefusal"]["reason"]
+        self.assertTrue(reason.startswith("The Docker Hub account stored before this check was removed."), reason)
+        self.assertNotIn("password", self.hub_config()["proxy"])
+
+    def test_an_earlier_releases_credential_is_removed_when_docker_hub_cannot_be_reached(self):
+        self.store_unchecked()
+        self.helper.hub_api = UNREACHABLE
+        self.write_request({"kind": "set-ghcr", "enabled": True})
+        self.assertEqual(self.run_pending()[0], 0)
+        self.assertFalse((self.config / "hub-credential.json").exists())
+        self.assertEqual(self.mkfs_count(), 1)
+
     def test_a_failed_clear_after_a_credential_change_keeps_the_hub_cache_stopped(self):
+        self.hub.account("portikus", TOKEN)
         self.host.fail_unmount = True
         self.write_request({"kind": "set-hub-credential", "username": "portikus", "token": TOKEN})
-        self.assertEqual(self.helper.run_pending(self.lock), 1)
+        self.assertEqual(self.run_pending()[0], 1)
         self.assertNotIn(("start", "portikus-registry-hub.service"), self.systemctl_calls())
         self.assertEqual(self.status()["lastClearError"], "could not unmount the cache")
         with self.assertRaises(SystemExit):
@@ -415,15 +727,131 @@ class CredentialTest(Base):
         self.assertIn(("start", "portikus-registry-hub.service"), self.systemctl_calls())
         self.assertEqual(self.status()["lastClearError"], "could not unmount the cache")
 
-    def test_remove_deletes_it_and_clears(self):
-        (self.config / "hub-credential.json").write_text(json.dumps({"username": "portikus", "token": TOKEN}))
+    def test_remove_deletes_it_clears_once_and_drops_a_refusal_note(self):
+        (self.config / "hub-credential.json").write_text(
+            json.dumps({"username": "portikus", "token": TOKEN, "checked": True}))
+        self.helper.note_refusal("an older refusal")
         self.write_request({"kind": "remove-hub-credential"})
-        self.helper.run_pending(self.lock)
+        self.run_pending()
         self.assertFalse((self.config / "hub-credential.json").exists())
-        self.assertEqual(len([c for c in self.host.calls if c[0] == "mkfs"]), 1)
-        self.assertFalse(self.status()["hubCredentialSet"])
+        self.assertEqual(self.mkfs_count(), 1)
+        status = self.status()
+        self.assertFalse(status["hubCredentialSet"])
+        self.assertEqual(status["lastClearReason"], "credential")
+        self.assertIsNone(status["hubCredentialRefusal"])
+        self.assertNotIn("password", self.hub_config()["proxy"])
+
+    def test_remove_with_none_stored_changes_nothing(self):
+        self.write_request({"kind": "remove-hub-credential"})
+        self.assertEqual(self.helper.run_pending(self.lock), 0)
+        self.assertEqual(self.mkfs_count(), 0)
+        self.assertIsNone(self.status()["lastClearReason"])
+
+    def test_a_malformed_refusal_note_is_dropped(self):
+        (self.jobs / "status.json").write_text(
+            json.dumps({"hubCredentialRefusal": {"reason": "x" * 400, "at": "now"}}))
+        self.helper.write_status()
+        self.assertIsNone(self.status()["hubCredentialRefusal"])
+
+
+class IdentityTest(Base):
+    """Each cache runs as its own user and reaches only its own config and storage (SPEC.md 24.5 S1, S5)."""
+
+    HUB = (4101, 4201)
+    GHCR = (4102, 4202)
+
+    def setUp(self):
+        super().setUp()
+        self.host.ids = {"hub": self.HUB, "ghcr": self.GHCR}
+        self.owned = {}
+
+        def fchown(fd, uid, gid):
+            self.owned[os.readlink(f"/proc/self/fd/{fd}")] = (uid, gid)
+
+        def chown(path, uid, gid, *, dir_fd=None, follow_symlinks=True):
+            self.assertFalse(follow_symlinks, "a chown under the cache must not follow links")
+            base = os.readlink(f"/proc/self/fd/{dir_fd}") if dir_fd is not None else ""
+            full = os.path.join(base, path)
+            if not os.path.lexists(full):
+                raise FileNotFoundError(2, "No such file or directory", full)
+            self.owned[full] = (uid, gid)
+
+        for patch in (mock.patch.object(os, "geteuid", lambda: 0),
+                      mock.patch.object(os, "fchown", fchown),
+                      mock.patch.object(os, "chown", chown)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_each_cache_has_its_own_user_and_unit(self):
+        users = {name: cache["user"] for name, cache in rj.CACHES.items()}
+        self.assertEqual(users, {"hub": "portikus-registry-hub", "ghcr": "portikus-registry-ghcr"})
+        units = _PATH.parents[1] / "systemd"
+        for name, user in users.items():
+            text = (units / f"portikus-registry-{name}.service").read_text()
+            self.assertIn(f"\nUser={user}\n", text)
+            self.assertIn(f"\nGroup={user}\n", text)
+            # Only its own storage is writable; the other cache's and the filesystem's top are not.
+            # A missing folder leaves the unit with nothing writable rather than failing to start it.
+            self.assertIn(f"\nReadWritePaths=-/var/lib/portikus-registry/{name}\n", text)
+            self.assertNotIn("ReadWritePaths=/var/lib/portikus-registry\n", text)
+            self.assertNotIn("ReadWritePaths=-/var/lib/portikus-registry\n", text)
+
+    def test_setup_makes_the_caches_folders_before_it_starts_either_cache(self):
+        repo = _PATH.parents[2]
+        role = (repo / "infra/ansible/roles/registry_cache/tasks/main.yml").read_text()
+        own = role.index("argv: [/usr/lib/portikus/registry-job, own]")
+        mount = role.index("- name: Mount the cache's filesystem")
+        for start in ("- name: Enable and start the Docker Hub cache",
+                      "- name: Enable and start the ghcr.io cache while its switch is on"):
+            self.assertLess(mount, own)
+            self.assertLess(own, role.index(start), start)
+
+    def test_each_config_is_readable_by_its_own_cache_only(self):
+        for name, ids in (("hub", self.HUB), ("ghcr", self.GHCR)):
+            self.helper.render(name)
+            config = self.config / f"{name}.yml"
+            self.assertEqual(stat.S_IMODE(config.stat().st_mode), 0o640)
+            owners = [v for k, v in self.owned.items() if os.path.basename(k).startswith(f".{name}.yml.")]
+            self.assertEqual(owners, [(0, ids[1])])
+            self.assertEqual(self.owned[str(self.mount / name)], ids)
+
+    def test_render_hands_over_storage_another_user_left_behind(self):
+        hub = self.mount / "hub"
+        (hub / "docker" / "registry").mkdir(parents=True)
+        (hub / "docker" / "registry" / "data").write_text("x")
+        outside = Path(self.tmp.name) / "outside"
+        outside.mkdir()
+        (outside / "secret").write_text("x")
+        (hub / "docker" / "link").symlink_to(outside)
         self.helper.render("hub")
-        self.assertNotIn("password", (self.config / "hub.yml").read_text())
+        for path in (hub, hub / "docker", hub / "docker" / "registry", hub / "docker" / "registry" / "data",
+                     hub / "docker" / "link"):
+            self.assertEqual(self.owned[str(path)], self.HUB, path)
+        self.assertNotIn(str(outside), self.owned)
+        self.assertNotIn(str(outside / "secret"), self.owned)
+        self.assertFalse(any(k.startswith(str(self.mount / "ghcr")) for k in self.owned))
+
+    def test_storage_its_own_user_holds_is_not_walked(self):
+        self.host.ids = {"hub": (os.getuid(), os.getgid())}
+        (self.mount / "hub" / "docker").mkdir(parents=True)
+        self.helper.render("hub")
+        self.assertEqual(list(k for k in self.owned if k.startswith(str(self.mount))), [str(self.mount / "hub")])
+
+    def test_own_hands_each_cache_its_config_and_storage(self):
+        for name in ("hub", "ghcr"):
+            (self.config / f"{name}.yml").write_text("{}")
+            (self.mount / name / "docker").mkdir(parents=True)
+        self.assertEqual(self.helper.own(), 0)
+        for name, ids in (("hub", self.HUB), ("ghcr", self.GHCR)):
+            self.assertEqual(self.owned[str(self.config / f"{name}.yml")], (0, ids[1]))
+            self.assertEqual(self.owned[str(self.mount / name)], ids)
+            self.assertEqual(self.owned[str(self.mount / name / "docker")], ids)
+
+    def test_own_touches_only_configs_while_the_cache_is_off_or_unmounted(self):
+        (self.config / "ghcr.yml").write_text("{}")
+        self.host.mounted = False
+        self.assertEqual(self.helper.own(), 0)
+        self.assertEqual(self.owned, {str(self.config / "ghcr.yml"): (0, self.GHCR[1])})
 
 
 class GhcrTest(Base):
@@ -512,7 +940,7 @@ class StatusTest(Base):
         status = self.helper.write_status()
         self.assertEqual(set(status), {"sizeBytes", "usedBytes", "hubUp", "ghcrEnabled", "ghcrUp",
                                        "hubCredentialSet", "lastClearedAt", "lastClearReason", "lastClearError",
-                                       "cacheOff", "imageSizes", "updatedAt"})
+                                       "hubCredentialRefusal", "cacheOff", "imageSizes", "updatedAt"})
         self.assertIsNone(status["cacheOff"])
         self.assertEqual(status["imageSizes"], {})
         self.assertEqual(status["sizeBytes"], 1000 * 4096)
@@ -598,13 +1026,13 @@ class ImageSizesTest(Base):
     def test_an_index_counts_this_hosts_platform_only(self):
         mine = self.image("hub", 2, [5000])
         other = self.image("hub", 3, [9])
-        arch = rj.host_arch()
+        arch = rj.imagesizes.host_arch()
         self.tag("hub", "library/python", "3.12", self.index("hub", 4, [("other", other), (arch, mine)]))
         self.assertEqual(self.helper.scan_sizes(), {"docker.io/library/python:3.12": 6000})
 
     def test_an_index_whose_platform_manifest_is_not_stored_is_not_known(self):
         self.tag("hub", "library/node", "22",
-                 self.index("hub", 5, [(rj.host_arch(), digest_of(99))]))
+                 self.index("hub", 5, [(rj.imagesizes.host_arch(), digest_of(99))]))
         self.assertEqual(self.helper.scan_sizes(), {})
 
     def test_ghcr_names_keep_their_registry_and_path(self):
@@ -632,7 +1060,7 @@ class ImageSizesTest(Base):
 
     def test_manifest_digests_get_sizes_for_digest_pinned_names(self):
         child = self.image("hub", 1, [100])
-        top = self.index("hub", 2, [(rj.host_arch(), child)])
+        top = self.index("hub", 2, [(rj.imagesizes.host_arch(), child)])
         for digest in (top, child):
             rev = (self.mount / "hub/docker/registry/v2/repositories/library/python/_manifests/revisions"
                    / digest.replace(":", "/"))
@@ -654,7 +1082,7 @@ class ImageSizesTest(Base):
         for n in range(1, 5):
             self.revision("library/a", self.image("hub", n, [1]))
         self.tag("hub", "library/z", "1", self.image("hub", 9, [100]))
-        with mock.patch.object(rj, "TAGS_SCANNED_MAX", 3):
+        with mock.patch.object(rj.imagesizes, "TAGS_SCANNED_MAX", 3):
             sizes = self.helper.scan_sizes()
         self.assertEqual(sizes["docker.io/library/z:1"], 1100)
         self.assertEqual(len(sizes), 3)
@@ -662,7 +1090,7 @@ class ImageSizesTest(Base):
     def test_on_a_tie_tag_names_outrank_digest_names(self):
         scanned = {f"docker.io/library/i@{digest_of(n)}": n for n in range(5)}
         scanned.update({f"docker.io/library/i{n}:1": n for n in range(3)})
-        with mock.patch.object(rj, "IMAGE_SIZES_MAX", 3), \
+        with mock.patch.object(rj.imagesizes, "IMAGE_SIZES_MAX", 3), \
                 mock.patch.object(self.helper, "scan_sizes", return_value=scanned):
             sizes = self.helper.image_sizes({})
         self.assertEqual(set(sizes), {f"docker.io/library/i{n}:1" for n in range(3)})
@@ -679,8 +1107,8 @@ class ImageSizesTest(Base):
             return (now - rj.datetime.timedelta(days=days)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
         previous = {
-            "docker.io/library/kept:1": {"bytes": 5, "seenAt": ago(rj.IMAGE_SIZES_KEEP_DAYS - 1)},
-            "docker.io/library/gone:1": {"bytes": 5, "seenAt": ago(rj.IMAGE_SIZES_KEEP_DAYS + 1)},
+            "docker.io/library/kept:1": {"bytes": 5, "seenAt": ago(rj.imagesizes.IMAGE_SIZES_KEEP_DAYS - 1)},
+            "docker.io/library/gone:1": {"bytes": 5, "seenAt": ago(rj.imagesizes.IMAGE_SIZES_KEEP_DAYS + 1)},
             "docker.io/library/redis:7": {"bytes": 1, "seenAt": ago(3)},
             "docker.io/library/bad:1": {"bytes": "5", "seenAt": ago(1)},
         }
@@ -697,9 +1125,9 @@ class ImageSizesTest(Base):
             return (now - rj.datetime.timedelta(minutes=n)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
         previous = {f"docker.io/library/i{n}:1": {"bytes": n, "seenAt": minutes_ago(n)}
-                    for n in range(rj.IMAGE_SIZES_MAX + 50)}
+                    for n in range(rj.imagesizes.IMAGE_SIZES_MAX + 50)}
         sizes = self.helper.image_sizes(previous)
-        self.assertEqual(set(sizes), {f"docker.io/library/i{n}:1" for n in range(rj.IMAGE_SIZES_MAX)})
+        self.assertEqual(set(sizes), {f"docker.io/library/i{n}:1" for n in range(rj.imagesizes.IMAGE_SIZES_MAX)})
 
     def test_the_status_keeps_sizes_across_a_clear(self):
         self.tag("hub", "library/redis", "7", self.image("hub", 1, [100]))

@@ -1,0 +1,25 @@
+---
+# One case of firewall-render-test.yml: the ruleset rendered with the case's
+# answers, and its web and SSH rules on the input chain checked.
+- name: Render the firewall for {{ firewall_case.name }}
+  ansible.builtin.set_fact:
+    firewall_input: >-
+      {{ (lookup('ansible.builtin.template', '../ansible/roles/firewall/templates/nftables.conf.j2',
+                 template_vars=firewall_case.vars)
+          | regex_search('chain input \{[\s\S]*?\n  \}')).splitlines()
+         | map('trim') | reject('match', '^(#|$)') | list }}
+
+- name: Check the web and SSH rules for {{ firewall_case.name }}
+  ansible.builtin.assert:
+    that:
+      # Every rule for the web ports from outside the workspace bridge, in order.
+      - firewall_input | select('search', 'dport (\{ 80, )?8443') | reject('match', '^iifname') | list == firewall_case.web
+      # Workspaces never reach the site from the bridge.
+      - ('iifname "' ~ incus_network_name ~ '" tcp dport { 80, 8443 } drop') in firewall_input
+      # SSH is the same for every install.
+      - firewall_input | select('search', 'dport \{ 22, 2222 \}') | list == firewall_ssh_rules
+      # Port 80 is accepted only where a direct install expects it.
+      - >-
+        (firewall_input | select('search', '\b80\b') | select('search', 'accept$') | list | length > 0)
+        == (firewall_case.web | select('search', '\b80\b') | list | length > 0)
+    fail_msg: "{{ firewall_input | to_json }} {{ firewall_case.web | to_json }}"

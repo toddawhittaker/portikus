@@ -28,6 +28,13 @@ portikus portikus/public_host string portikus.example.edu
 # connections only. Default: blank, no proxy.
 #portikus portikus/trusted_proxies string 10.20.20.10/32
 
+# Every visitor arrives through a Cloudflare Tunnel whose connector is listed
+# above: the firewall accepts HTTPS from it alone and keeps port 80 closed,
+# and Caddy refuses a connector request without exactly one valid
+# CF-Connecting-IP (portikus_tunnel). Setup refuses it with no trusted
+# addresses. Default: false.
+#portikus portikus/tunnel boolean true
+
 # The local administrator's email. Default: admin@<public_host>.
 # portikus_admin_email
 portikus portikus/admin_email string admin@example.edu

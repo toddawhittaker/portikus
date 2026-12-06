@@ -2802,6 +2802,8 @@ are kept 120 days, never less than the report's window (Epic 28, issue
 
 Added by the 2026-12 security review (#2421): the production shared registry cache serves only public repositories. It uses anonymous upstream access or a public-read-only token. Configuration refuses any token that can read a private repository, and checks this when the credential is set. Authorization covers both manifests and blobs, including cached objects. Seed builds use verified public image digests. docs/INSTALL.md explains why: every workspace can use the shared cache and list its contents, so a credential that reads private repositories could give every student access to private images and any code or credentials inside them.
 
+Added by Epic 85 (#2421): the check runs in the root cache helper, against Docker Hub, when a credential is set and once for a credential an earlier release stored. It signs in with the token, lists the organizations the account belongs to, and lists the repositories in the account's own namespace and in each organization; any private repository refuses the token. The check fails closed: a refused sign-in, an unreachable or slow Docker Hub, an unexpected answer, a redirect or too many pages refuses the token too. A refused token is not stored, the reason shows on the admin Docker tab, and an earlier release's token that fails is removed and the cache is cleared once. Two limits are accepted. Access as a collaborator on another user's private repository cannot be detected, because Docker Hub offers no way to list it, so the operator must use a "Public Repo Read-only" token from an account that owns no private repositories and is a collaborator on none (docs/INSTALL.md says so). The organization list uses Docker Hub's `/v2/user/orgs/` endpoint, which its API reference does not document; if Docker Hub refuses it, every token is refused. The Docker Hub and ghcr.io caches run as separate system users, each able to read only its own configuration and write only its own storage.
+
 ## 17. Workspace reset and rebuild
 
 ### 17.1 Reset goals
@@ -3354,7 +3356,8 @@ built to the frame rules above.
   from any other state and otherwise sets the row back to `provisioning`
   with its error cleared, in one conditional update. The worker's create
   path then runs as for a new workspace; the controller adopts an
-  instance and volumes that already exist, so home data survives.
+  instance and volumes that already exist, after checking each volume's
+  attachments and size (section 24.9), so home data survives.
 - The Settings tab edits the two throttle-hold settings (section 19.4).
 - **Workspace image** (Epic 15) shows, updates, rebuilds, activates and
   rolls back the workspace image (section 22.4).
@@ -3692,7 +3695,10 @@ a logind scope and entries in `who`, `last` and wtmp. Setup installs
   in it with SIGKILL, with no grace period.
 - When the database cannot be reached for about 60 seconds of checks,
   the API closes the shell with 1011 but sends no `end`, so the shell is
-  only hung up and tmux survives.
+  only hung up and tmux survives. This is deliberate (#2543): the root
+  shell is where an administrator restores or upgrades the database
+  (ADR 0051), so a database loss must not kill that work. Section 24
+  records the accepted risk.
 - The off switch ends every recorded root-shell session, including tmux
   left behind closed panes. A tmux pane that ignores SIGHUP, or a
   process started outside the session, for example with `systemd-run`,
@@ -5107,7 +5113,7 @@ Communication between the control plane and workspace agent must be mutually aut
 
 A student must not be able to impersonate another workspace agent.
 
-Added by the 2026-12 security review (#2418): a workspace's network address comes from the host side (the bridge's DHCP lease or the NIC's assigned address), never from the container's own report, so a student who adds another workspace's address inside their container changes neither the recorded address, the preview dial target nor the agent connection. Existing workspaces pick up the host-side address at their next start.
+Added by the 2026-12 security review (#2418): a workspace's network address comes from the host side (the bridge's DHCP lease or the NIC's assigned address), never from the container's own report, so a student who adds another workspace's address inside their container changes neither the recorded address, the preview dial target nor the agent connection. Existing workspaces pick up the host-side address at their next start. The address is the bridge's DHCP lease for the workspace's network device, matched on its MAC address (`volatile.eth0.hwaddr`). With no lease, or more than one, the workspace has no recorded address and a start fails closed, and a preview dials only the address whose agent reported the listener it reaches.
 
 ### 23.6 Egress policy
 
@@ -5216,9 +5222,10 @@ controller's `PUT /egress-policy`. The controller, which keeps
 `NoNewPrivileges` and no network capabilities, only writes a request
 file and waits up to 30 seconds for the answer. A root helper,
 `portikus-egress-apply`, started by a systemd path unit (ADR 0030's
-pattern), reads the request without following links, caps it at 256 KiB,
-and checks every field with the same schema, plus the denied ranges and
-bridge settings from its own root-owned `/etc/portikus/egress.env`. It
+pattern), reads the request without following links, caps it (and its
+read) at 256 KiB,
+and checks every field with the same schema, plus the denied ranges, the
+management network and the bridge settings from its own root-owned `/etc/portikus/egress.env`. It
 then loads the table in one `nft -f` transaction, writes our dnsmasq's
 configuration and restarts or stops it, and writes Squid's name lists and
 reloads it. It controls only those two services, only with `reload`,
@@ -5229,23 +5236,39 @@ worked. The worker records the applied version, or audits
 **Order and failure.** Every change fails closed. Going from plain open
 mode to open mode with blocks, dnsmasq and Squid are readied before the
 table loads; going from blocks to allow-list, Squid is reloaded before
-the table. A request the helper refuses, or a failed step, leaves the
-previous table and `applied.json`. When the blocked list changes, the
-helper deletes the conntrack entries of the workspace subnet's TCP
-connections to ports 80 and 443, so a connection that bypassed the proxy
-is judged again. A connection already going through Squid keeps working
+the table. A request the helper refuses, or a step that fails before the
+new table loads, leaves the previous table and `applied.json`. The helper
+marks an apply in progress (`egress-state/applying`) before the table
+loads. A step that fails after it loads drops all workspace forwarding at
+once, then restores the previous policy's services and table and clears
+the mark; when there is no known previous policy, or the restore fails,
+drop-all and the mark stay until a policy applies. A run with no request
+(such as a proxy-setting change) loads drop-all while the mark is there,
+as the guard below does. When the new policy sends web traffic through
+Squid and the old one did not (plain open mode before, or a previous
+apply that failed or did not finish), the helper deletes the conntrack
+entries of the workspace subnet's TCP connections to ports 80 and 443, so
+a connection that bypassed the proxy is judged again. When the old policy
+already sent web traffic through Squid, nothing is deleted. A connection already going through Squid keeps working
 until it closes, because Squid is reloaded, not restarted; a restart
-would cut every workspace's proxied connections.
+would cut every workspace's proxied connections. When the new policy is an
+allow-list and its learned addresses were flushed, or a port was removed,
+the helper also deletes the conntrack entries the forward chain accepted
+by mark, so they are judged again by the new table. The forward chain
+never accepts TCP 80 or 443 to a learned address directly, only through
+Squid, so a direct web connection opened in open mode stops at a switch
+to the allow-list.
 
 **Boot.** The helper also runs at boot, after `nftables.service` and
 before `incus.service`, and loads the last applied policy. If an
 allow-list or blocked-sites policy cannot be loaded, or `applied.json`
 cannot be read, it loads a table that drops all forwarded workspace
 traffic. A site that never applied a policy loads nothing. If the helper
-cannot run at all, its unit's `ExecStopPost=` runs
-`/usr/lib/portikus/egress-guard.sh`, a short shell script that loads
-`/etc/portikus/egress-drop-all.nft` when the table is missing and
-`applied.json` does not plainly record open mode.
+cannot run at all, or stops part way through an apply, its unit's
+`ExecStopPost=` runs `/usr/lib/portikus/egress-guard.sh`, a short shell
+script that loads `/etc/portikus/egress-drop-all.nft` when the
+in-progress mark exists, whatever table is loaded, or when the table is
+missing and `applied.json` does not plainly record open mode.
 
 **Refused names.** The worker's counter hears only dnsmasq (on
 127.0.0.1:5399) and Squid's name-only UDP lines (on 127.0.0.1:5398), so
@@ -5479,9 +5502,13 @@ The table also fixes, for each caller, the credential it may carry, its timeout 
 
 **Staff changes made with a key** (#2413). A key keeps every operation it has today, so a stolen destructive key could plant staff access. Section 20.4 makes that loud and easy to clean up: every staff-authority change made with a key or through MCP raises an immediate alert on channels an administrator cannot disable, revoking or expiring the key lists what it granted with an undo, and a destructive key expires within 30 days. This is detection, not prevention.
 
-**The tunnel profile** (#2464). Behind a tunnel, HTTPS comes only from the connector, port 80 is closed, `CF-Connecting-IP` is handled strictly, and no sign-in layer sits in front of either host name (section 24.10).
+**The tunnel profile** (#2464). Behind a tunnel, HTTPS comes only from the connector, port 80 is closed, `CF-Connecting-IP` is handled strictly, and no sign-in layer sits in front of either host name (section 24.10). The profile is an explicit install answer, never inferred from the trusted-proxy list.
 
 **The root shell** (#2420). The barriers named in the Epic 35 paragraph above now include a second-factor proof every time the root shell is opened (section 20.3).
+
+**The root shell and a compromised API** (#2542). Opening the browser root shell needs a second-factor proof every time. The proof is checked by the API, so it protects the root shell from a stolen session or a careless administrator, not from an attacker who already controls the API process. The API process can open the root-shell socket. This is an accepted risk: such an attacker already holds the database, the backup flow and the workspace controller. A separate root-owned broker that checks the second factor itself was considered and not chosen, because it adds a privileged component.
+
+**Root-shell tmux and a database loss** (#2543). When the database cannot be reached, root shells are hung up but their tmux sessions are not ended, so a restore or `pg_upgrade` started there survives (section 20.3, ADR 0051). While the database is away, a surviving tmux session is not checked against the administrator's session and what is done in it is not audited by the API. This is an accepted risk: the session was opened by an administrator after a second-factor proof, the helper's journal still records the shell, and ending tmux would turn a database outage into a failed recovery. An administrator can end the sessions over SSH or by turning the root shell off.
 
 **Operation risk classes and MCP sign-in** (#2468). In Portikus's own operation catalog, Portikus decides each operation's risk class, and an operation that writes or queues work is never `read`. Portikus's own MCP server accepts only scoped Portikus API keys until #2070 adds sign-in. MCP servers used inside a workspace sign in through the CLI there, which keeps the token in the workspace, and the URL broker never stores or logs sign-in URLs, codes or tokens (section 20.4).
 
@@ -5616,7 +5643,7 @@ Do not mount Incus or host-Docker sockets.
 
 Do not grant arbitrary host devices.
 
-Added by the 2026-12 security review (#2418, ADR 0009): workspace containers must be unprivileged, with a host ID map disjoint from every other workspace's, no host Incus or Docker socket, host mounts read-only, and only the devices of the production profile: the bridged network device, the root disk, the read-only workspace-agent and coding-agents folders, and the workspace's own home, Docker and recovery volumes. Before starting an existing workspace, the controller checks its effective configuration against the profile (the unprivileged setting, the isolated ID map, no raw overrides, and only allowed devices and mounts) and refuses to start one that differs, with a clear reason for administrators. A workspace's network address comes from the host side (section 23.5). The security suite (`make security-test`) must pass on a rehearsal VM before each release, and on the production VM before a class starts (section 30).
+Added by the 2026-12 security review (#2418, ADR 0009): workspace containers must be unprivileged, with a host ID map disjoint from every other workspace's, no host Incus or Docker socket, host mounts read-only, and only the devices of the production profile: the bridged network device, the root disk, the read-only workspace-agent and coding-agents folders, and the workspace's own home, Docker and recovery volumes. Before starting an existing workspace, the controller checks its effective configuration against the profile (the unprivileged setting, the isolated ID map disjoint from every other workspace's, the guest API off, no raw overrides and no security settings on the instance itself, only allowed devices and mounts, MAC and IPv4 filtering on the network device, which must sit on the workspace bridge named by the controller's `INCUS_NETWORK` setting, a bridge with exactly the workspace ACL, default drop actions and no IPv6, no kernel modules, no memory or kernel limit settings on the instance itself except an administrator's per-workspace memory and process limits in the form and range the platform writes them, and effective memory and process limits equal to the instance's own value or else the profile's) and refuses to start one that differs, with a clear reason for administrators. A workspace's network address comes from the host side (section 23.5). The security suite (`make security-test`) must pass on a rehearsal VM before each release, and on the production VM before a class starts (section 30).
 
 The host applies kernel hardening settings where workspace workloads
 allow, and the administrator is told when a security update needs a
@@ -5859,6 +5886,8 @@ Added by Epic 69 (ADR 0080): the AI key is a provider's secret that the administ
 
 Added by the 2026-12 security review: in production no workspace receives a shared institutional provider key (#2419, section 10.6). Before anything reaches the AI provider, secret-looking values in tool results, log text and alert details are replaced with a marker, and the stored provider key is tied to the address it was saved with (#2469, section 20.5). A whole-server restore revokes every API key (#2424, section 24.9). Changing or turning off any alert destination requires the step-up proof (#2473, section 5.3).
 
+Added by Epic 85 (#2494): Ansible tasks that render files holding secrets (the API, worker and controller environment files) never show their content in Ansible's output or its `--diff`.
+
 ### 24.9 Storage security
 
 At minimum:
@@ -5869,6 +5898,8 @@ At minimum:
 - production deployments must provide encryption at rest on live storage (below), and off-host backup sets keep their own authenticated encryption.
 
 For a controlled pilot, any accepted encryption-at-rest gap must be documented explicitly.
+
+Added by Epic 85 (#2450): before a workspace adopts an existing storage volume, the controller checks that the volume is attached to no other instance, profile or snapshot, and that its size limit is no more than the workspace's quota (a Docker volume's quota plus its recorded seed share). It refuses a shared volume, one with no readable size limit and one above its quota with a reason for administrators, and corrects nothing. A volume is size-checked when it is adopted: at provisioning, or when a start puts back a missing device onto a volume that already existed. Every start checks the attachment of every volume, but a volume already attached keeps working after its quota is lowered. The home size is checked at provisioning only.
 
 As built (Epic 12b, ADR 0024): backups of the database and each workspace's
 home and recovery volumes are pulled to the host nightly and encrypted there
@@ -6104,11 +6135,15 @@ Added by Epic 84: `infra/tests/caddy-preview-test.sh` checks that a preview app'
 
 Added by the 2026-12 security review (#2464): when the site is installed behind a tunnel, the server accepts HTTPS only from the configured connector addresses (the `trusted_proxies` list; setup refuses the tunnel profile when that list is empty) and keeps port 80 closed, because certificates use the DNS challenge and plain HTTP is never involved. From a connector, exactly one valid `CF-Connecting-IP` is required: a request with none, several, or a malformed one is refused, and from any other source the header is ignored. No sign-in layer (such as Cloudflare Access) may sit in front of either host name, because it would block LMS launches, API keys and MCP clients. SSH rules are the same as for any install: key-only, with three tries per connection, a 30-second limit and a new-connection rate limit. Restricting SSH by source address was considered and not chosen, because of the lockout risk.
 
+Added by Epic 85 (#2464): the tunnel profile is an explicit install answer (`portikus/tunnel`, default No), never inferred from a non-empty `trusted_proxies` list, so an install behind any other proxy is unchanged. In the tunnel profile Caddy checks, before any route on every site, that a request from a connector carries exactly one `CF-Connecting-IP` holding one plain IPv4 or IPv6 address, and answers 400 otherwise, because Caddy on its own would take the first parsable address from several headers or a comma-separated list.
+
 Added by Epic 81: an email address is valid by one rule, the pattern zod
 uses for `z.string().email()`, in the installer's questions, in setup's
 checks of the administrator, ACME and Google sign-in addresses, and in the
 certificate job, so an address the installer accepts is never refused by
 setup minutes later.
+
+Added by Epic 85 (#2456): every SSH connection the operator's tooling makes to a server (Ansible, `make wait-vm`, deploys) checks the server's host key against `~/.ssh/known_hosts` and stops on a missing or changed key; nothing turns the check off. The rehearsal VM's key is pinned by `make rehearsal-up` and `make rehearsal-rollback`, read over the development host's own network; any other server's key is added by the operator first.
 
 ### 24.11 Audit logging
 
@@ -6620,6 +6655,8 @@ Added by the 2026-12 security review (#2470): two checks, because one cannot ans
 
 - The load test's final phase is a noisy-neighbour run: four normal students, one workspace flooding its own sockets, files, disk and messages within its quotas, and a burst of slow anonymous connections. An unaffected student signs in, saves a file and opens a terminal, each within 5 seconds, and the API's memory and queues stay bounded. The per-release nightly rehearsal runs it, on nights that test a new release; it adds nothing to an epic rehearsal.
 - Before a class starts, the full load test (the class size plus one abusive workspace) runs once on the still-empty production server. Only the production server can answer the capacity question.
+
+Added by Epic 85 (#2470): "bounded" means the API stays at or under three quarters of its cgroup memory limit, has no new out-of-memory kill, never fills its accept queue, and has at most 1 MiB queued on its sockets after a 30-second drain; every kind of abuse must actually happen, so the phase cannot pass by doing nothing. The load test refuses every target but the rehearsal VM unless a one-time override names the target's exact address, and then only while the server holds no workspace but the load test's own and has no record of an earlier production run, which the run writes before it creates anything.
 
 ### 25.3 Reliability
 

@@ -6,10 +6,19 @@
 # ports on the gateway, unless applied.json
 # is absent (a site that never applied a policy) or plainly records open mode
 # with no blocked site (ADR 0043).
+# The helper marks an apply in progress before it loads a new table and
+# clears the mark once the table and its services agree.  While the mark is
+# there the loaded table is not the applied policy, so any table is dropped.
 # The arguments exist for the tests.
 set -u
 applied=${1:-/var/lib/portikus/egress-state/applied.json}
 drop_all=${2:-/etc/portikus/egress-drop-all.nft}
+applying=${3:-/var/lib/portikus/egress-state/applying}
+
+if [ -e "$applying" ] || [ -L "$applying" ]; then
+  echo "egress helper stopped part way through an apply; dropping workspace forwarding and the Docker caches" >&2
+  exec nft -f "$drop_all"
+fi
 
 nft list table inet portikus_egress >/dev/null 2>&1 && exit 0
 [ -e "$applied" ] || [ -L "$applied" ] || exit 0

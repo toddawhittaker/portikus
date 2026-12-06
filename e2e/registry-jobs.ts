@@ -18,6 +18,7 @@ interface FakeRegistryStatus {
 	ghcrEnabled?: boolean;
 	ghcrUp?: boolean;
 	hubCredentialSet?: boolean;
+	hubCredentialRefusal?: { reason: string; at: string } | null;
 	lastClearedAt?: string | null;
 	lastClearReason?: "admin" | "full" | "credential" | null;
 	lastClearError?: string | null;

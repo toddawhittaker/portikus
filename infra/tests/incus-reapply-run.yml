@@ -1,0 +1,22 @@
+---
+# One run of the roles under test against the fake incus, for
+# incus-reapply-case.yml.  The log keeps only the last run's commands.
+- name: Clear the fake's log before the {{ reapply_run }} run
+  ansible.builtin.copy:
+    dest: "{{ fake_env.FAKE_INCUS_LOG }}"
+    content: ""
+    mode: "0600"
+
+- name: Run the workspace network's Incus tasks ({{ reapply_run }} run)
+  ansible.builtin.include_role:
+    name: ../ansible/roles/incus_network
+    tasks_from: incus.yml
+    apply:
+      environment: "{{ fake_env }}"
+
+- name: Run the workspace profile's Incus tasks ({{ reapply_run }} run)
+  ansible.builtin.include_role:
+    name: ../ansible/roles/portikus_workspace_profile
+    tasks_from: incus.yml
+    apply:
+      environment: "{{ fake_env }}"

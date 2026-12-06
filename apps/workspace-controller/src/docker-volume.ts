@@ -25,13 +25,14 @@ import { enc, type ProviderHost } from "./provider-host.js";
  * back to an empty volume, so a broken seed never blocks a workspace.
  * The copy is only ever attached as this one instance's Docker device.
  * An abort is not a broken seed, so it never falls back (ADR 0034).
+ * Returns true when the volume already existed; the caller checks it.
  */
 export async function ensureDockerVolume(
 	host: ProviderHost,
 	name: string,
 	dockerGiB: number,
 	signal?: AbortSignal,
-): Promise<void> {
+): Promise<boolean> {
 	const volume = `${name}-docker`;
 	let seed: SeedInfo | null = null;
 	try {
@@ -73,9 +74,9 @@ export async function ensureDockerVolume(
 					timeoutMs: VOLUME_CREATE_TIMEOUT_MS,
 				},
 			);
-			return;
+			return false;
 		} catch (err) {
-			if (err instanceof IncusError && err.code === "ALREADY_EXISTS") return;
+			if (err instanceof IncusError && err.code === "ALREADY_EXISTS") return true;
 			if (signal?.aborted) throw err;
 			host.log.warn(
 				{ instance: name, err: errorMessage(err) },
@@ -87,7 +88,7 @@ export async function ensureDockerVolume(
 				.catch(() => {});
 		}
 	}
-	await ensureVolume(host.client, host.pool, volume, dockerGiB, {}, signal);
+	return ensureVolume(host.client, host.pool, volume, dockerGiB, {}, signal);
 }
 
 /**

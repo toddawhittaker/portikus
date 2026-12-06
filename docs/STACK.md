@@ -1652,6 +1652,11 @@ make backup
 make restore-test
 ```
 
+`make rehearsal-oidc-mock` and `make rehearsal-oidc-mock-remove` put the mock
+OIDC provider on the rehearsal VM at `https://<site>/oidc-mock`, or take it
+away, for the smoke test's sign-in trial. The address comes from the
+rehearsal state only, and each reruns setup.
+
 Underlying tools remain independently usable, but humans and coding agents should prefer the repository's documented Make targets.
 
 `CLAUDE.md` explicitly instructs coding agents not to invent deployment commands when a Make target already exists.

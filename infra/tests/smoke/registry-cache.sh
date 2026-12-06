@@ -5,8 +5,7 @@
 # shellcheck disable=SC2034  # read by the files sourced after this one
 
 # The Hub cache on the gateway only, as its own sandboxed user, and the
-# root cache helper's requests.  The ghcr.io switch and a credential are
-# put back as they were; a site with a real Hub credential skips that check.
+# root cache helper's requests.  The ghcr.io switch is put back as it was.
 if ssh_cmd test -d /etc/portikus/registry; then
   echo "--- Docker registry caches ---"
   echo ""
@@ -19,8 +18,10 @@ if ssh_cmd test -d /etc/portikus/registry; then
     ssh_cmd 'dpkg --compare-versions "$(dpkg-query -W -f "\${Version}" docker-registry)" ge 2.8.2'
   check_output "the Docker Hub cache is running" "active" \
     ssh_cmd "systemctl is-active portikus-registry-hub.service"
-  check_output "the cache runs as its own user" "portikus-registry" \
+  check_output "the Hub cache runs as its own user" "portikus-registry-hub" \
     ssh_cmd "ps -o user= -p \$(systemctl show -p MainPID --value portikus-registry-hub.service)"
+  check "the account both caches once shared is gone" \
+    ssh_cmd "! getent passwd portikus-registry && ! getent group portikus-registry"
   check "the cache has MemoryMax= and TasksMax= set" \
     ssh_cmd "m=\$(systemctl show -p MemoryMax --value portikus-registry-hub.service); t=\$(systemctl show -p TasksMax --value portikus-registry-hub.service); [ \"\$m\" != infinity ] && [ \"\$t\" != infinity ]"
   registry_listeners() {
@@ -28,6 +29,12 @@ if ssh_cmd test -d /etc/portikus/registry; then
   }
   reg_ghcr_before=$(ssh_cmd "cat /etc/portikus/registry/ghcr-enabled" 2>/dev/null)
   if [ "$reg_ghcr_before" = on ]; then
+    check_output "the ghcr.io cache runs as its own user" "portikus-registry-ghcr" \
+      ssh_cmd "ps -o user= -p \$(systemctl show -p MainPID --value portikus-registry-ghcr.service)"
+    check_output "the ghcr.io cache's config is readable by root and the ghcr.io cache only" "640 root portikus-registry-ghcr" \
+      ssh_cmd "sudo stat -c '%a %U %G' /etc/portikus/registry/ghcr.yml"
+    check "the ghcr.io cache's user cannot read the Hub cache's config" \
+      ssh_cmd "! sudo -u portikus-registry-ghcr cat /etc/portikus/registry/hub.yml >/dev/null 2>&1"
     check_output "the caches listen only on the gateway, with no debug port" "10.200.0.1:5000 10.200.0.1:5001" registry_listeners
     check "the loaded egress table sends workspace ghcr.io traffic to the cache" \
       ssh_cmd "sudo nft list chain inet portikus_egress prerouting | grep -q 'tcp dport 443 redirect to :5001'"
@@ -36,8 +43,14 @@ if ssh_cmd test -d /etc/portikus/registry; then
   fi
   check "the Hub cache's config has the access log off and no debug listener" \
     ssh_cmd "sudo python3 -c 'import json,sys; c=json.loads(open(\"/etc/portikus/registry/hub.yml\").read().split(\"\\n\",1)[1]); sys.exit(0 if c[\"log\"][\"accesslog\"][\"disabled\"] and \"debug\" not in c[\"http\"] and c[\"log\"][\"level\"] in (\"warn\",\"error\") else 1)'"
-  check_output "the Hub cache's config is readable by root and the cache only" "640 root portikus-registry" \
+  check_output "the Hub cache's config is readable by root and the Hub cache only" "640 root portikus-registry-hub" \
     ssh_cmd "sudo stat -c '%a %U %G' /etc/portikus/registry/hub.yml"
+  check_output "the ghcr.io key is readable by root and the ghcr.io cache only" "640 root portikus-registry-ghcr" \
+    ssh_cmd "sudo stat -c '%a %U %G' /etc/portikus/registry/ghcr.key"
+  check_output "the Hub cache's storage is its own" "700 portikus-registry-hub" \
+    ssh_cmd "sudo stat -c '%a %U' /var/lib/portikus-registry/hub"
+  check "the Hub cache's user cannot read the ghcr.io cache's key" \
+    ssh_cmd "! sudo -u portikus-registry-hub cat /etc/portikus/registry/ghcr.key >/dev/null 2>&1"
   # The HTTP status from the VM itself.  A PUT carries a well-formed
   # manifest, so the answer is the push refusal, not a parse error.
   reg_status() { # URL METHOD
@@ -110,28 +123,29 @@ sys.exit(0 if s[\"sizeBytes\"] > 0 and s[\"hubUp\"] and age.total_seconds() < 18
     check_output "the ghcr.io cache is off again" "off inactive" reg_ghcr_state
   fi
 
-  # A credential change clears the cache: a marker root leaves on the
-  # cache's filesystem is gone after each.
+  # The cache serves public images only: the helper checks a Hub credential
+  # against Docker Hub and refuses one it cannot show reads no private
+  # repository, without storing it or clearing the cache, so a marker root
+  # leaves on the cache's filesystem stays.  Sign-in fails for this fake one.
   if ssh_cmd "sudo test -e /etc/portikus/registry/hub-credential.json"; then
-    skip "credential set and clear (a real Hub credential is set)"
+    skip "credential refusal (a real Hub credential is set)"
   else
     ssh_cmd "sudo touch /var/lib/portikus-registry/.smoke-marker" >/dev/null 2>&1
     check "the helper takes a set-hub-credential request" \
       reg_request '{"kind":"set-hub-credential","username":"portikussmoke","token":"smoke-not-a-real-token"}'
-    check "setting a credential cleared the cache" \
-      ssh_cmd "sudo test ! -e /var/lib/portikus-registry/.smoke-marker"
-    check "the request file is gone and no request file names the token" \
-      ssh_cmd "! sudo grep -rqs smoke-not-a-real-token ${REG_JOBS}"
-    check "the Hub config carries the credential" \
-      ssh_cmd "sudo grep -q portikussmoke /etc/portikus/registry/hub.yml"
-    ssh_cmd "sudo touch /var/lib/portikus-registry/.smoke-marker" >/dev/null 2>&1
-    check "the helper takes a remove-hub-credential request" reg_request '{"kind":"remove-hub-credential"}'
-    check "removing it cleared the cache and the config" \
-      ssh_cmd "sudo test ! -e /var/lib/portikus-registry/.smoke-marker && ! sudo grep -q portikussmoke /etc/portikus/registry/hub.yml"
-    check_output "the status says a credential cleared it" "credential False" \
-      ssh_cmd "sudo python3 -c 'import json; s=json.load(open(\"${REG_JOBS}/status.json\")); print(s[\"lastClearReason\"], s[\"hubCredentialSet\"])'"
-    check_output "the Hub cache is running again" "active" \
+    check "the credential was refused: nothing stored, the config unchanged, the cache kept" \
+      ssh_cmd "sudo test ! -e /etc/portikus/registry/hub-credential.json && ! sudo grep -q portikussmoke /etc/portikus/registry/hub.yml && sudo test -e /var/lib/portikus-registry/.smoke-marker"
+    check "the request file is gone and nothing the helper wrote names the token" \
+      ssh_cmd "! sudo grep -rqs smoke-not-a-real-token ${REG_JOBS} /etc/portikus/registry"
+    check_output "the status says why it was refused and that none is set" "True False" \
+      ssh_cmd "sudo python3 -c 'import json; s=json.load(open(\"${REG_JOBS}/status.json\")); print(bool((s.get(\"hubCredentialRefusal\") or {}).get(\"reason\")), s[\"hubCredentialSet\"])'"
+    check_output "the Hub cache is still running" "active" \
       ssh_cmd "systemctl is-active portikus-registry-hub.service"
+    ssh_cmd "sudo rm -f /var/lib/portikus-registry/.smoke-marker" >/dev/null 2>&1
+    # Removing nothing clears the note and leaves the cache as it was.
+    check "the helper takes a remove-hub-credential request" reg_request '{"kind":"remove-hub-credential"}'
+    check_output "removing drops the refusal note" "None" \
+      ssh_cmd "sudo python3 -c 'import json; s=json.load(open(\"${REG_JOBS}/status.json\")); print(s.get(\"hubCredentialRefusal\"))'"
   fi
   check "a refused request is deleted and changes nothing" \
     reg_request '{"kind":"rm","path":"/"}'

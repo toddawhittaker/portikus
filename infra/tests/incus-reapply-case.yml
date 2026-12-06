@@ -1,0 +1,44 @@
+---
+# One case of incus-reapply-test.yml: start from reapply_case.state, run the
+# roles twice, and check the end state and that the second run changed nothing.
+- name: Start from {{ reapply_case.name }}
+  ansible.builtin.copy:
+    dest: "{{ fake_env.FAKE_INCUS_STATE }}"
+    content: "{{ reapply_case.state | to_nice_json }}"
+    mode: "0600"
+
+- name: Run the roles twice from {{ reapply_case.name }}
+  ansible.builtin.include_tasks: incus-reapply-run.yml
+  loop: [first, second]
+  loop_control:
+    loop_var: reapply_run
+
+- name: Read the end state for {{ reapply_case.name }}
+  ansible.builtin.set_fact:
+    end_state: "{{ lookup('ansible.builtin.file', fake_env.FAKE_INCUS_STATE) | from_json }}"
+    second_run_writes: >-
+      {{ lookup('ansible.builtin.file', fake_env.FAKE_INCUS_LOG).splitlines()
+         | reject('match', '^(project|profile|network|network acl) (show|get) ') | list }}
+
+- name: Check the profile and bridge for {{ reapply_case.name }}
+  vars:
+    profile: "{{ end_state.profiles.portikus.workspace }}"
+    bridge: "{{ end_state.networks['portikus-ws'] }}"
+  ansible.builtin.assert:
+    that:
+      - profile.config == wanted_config
+      - profile.devices == wanted_devices
+      - bridge['ipv6.address'] == 'none'
+      - bridge['security.acls'] == 'portikus-ws-acl'
+      - bridge['security.acls.default.ingress.action'] == 'drop'
+      - bridge['security.acls.default.egress.action'] == 'drop'
+      - end_state.acls['portikus-ws-acl'].egress | length > 0
+    fail_msg: >-
+      {{ reapply_case.name }}: config {{ profile.config }}, devices {{ profile.devices }},
+      bridge {{ bridge }}
+
+- name: Check a second run from {{ reapply_case.name }} changed nothing
+  ansible.builtin.assert:
+    that:
+      - second_run_writes == []
+    fail_msg: "{{ reapply_case.name }}: the second run still ran {{ second_run_writes }}"
