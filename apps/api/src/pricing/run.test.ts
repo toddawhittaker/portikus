@@ -206,6 +206,71 @@ dbDescribe("a price run", () => {
 		expect(rows[0]?.decided_at).not.toBeNull();
 	});
 
+	test("a check that matches the published row supersedes a differing pending proposal (SPEC.md 20.5)", async () => {
+		await addPrice(2);
+		const changed = {
+			...ROW,
+			inputPricePerMillion: 3,
+			sourceQuote: "Model A input $3.00 per million",
+		};
+		state.pages = { [OPENAI]: { ok: true, html: `<p>${changed.sourceQuote}</p>` } };
+		const first = await run([submit([changed])]);
+		expect(first.outcome.proposals).toBe(1);
+		state.pages = { [OPENAI]: { ok: true, html: PAGE } };
+		const same = await run([submit([ROW])]);
+		expect(same.outcome.proposals).toBe(0);
+		const rows = await testDb.db.selectFrom("price_proposals").selectAll().execute();
+		expect(rows).toHaveLength(1);
+		expect(rows[0]).toMatchObject({ status: "rejected", decided_by: null });
+		expect(rows[0]?.decided_at).not.toBeNull();
+		const price = await testDb.db
+			.selectFrom("model_prices")
+			.select(["checked_at", "input_price_per_million"])
+			.executeTakeFirstOrThrow();
+		expect(Number(price.input_price_per_million)).toBe(2);
+		expect(price.checked_at.toISOString()).not.toBe("2026-01-01T00:00:00.000Z");
+	});
+
+	test("a matching check leaves other models' pending proposals and already decided ones alone", async () => {
+		await addPrice(2);
+		await testDb.db
+			.insertInto("price_runs")
+			.values({ trigger: "manual", status: "done" })
+			.execute();
+		const run0 = await testDb.db
+			.selectFrom("price_runs")
+			.select("id")
+			.executeTakeFirstOrThrow();
+		const base = {
+			run_id: run0.id,
+			provider: "openai" as const,
+			input_price_per_million: 5,
+			output_price_per_million: 10,
+			cache_read_ratio: 0.1,
+			cache_write_ratio: 1.25,
+			cache_ttl_seconds: 300,
+			source_url: OPENAI,
+			source_quote: "q",
+		};
+		await testDb.db
+			.insertInto("price_proposals")
+			.values([
+				{ ...base, model: "model-other", status: "pending" },
+				{ ...base, model: "model-a", status: "accepted" },
+			])
+			.execute();
+		await run([submit([ROW])]);
+		const rows = await testDb.db
+			.selectFrom("price_proposals")
+			.select(["model", "status"])
+			.orderBy("status")
+			.execute();
+		expect(rows).toEqual([
+			{ model: "model-a", status: "accepted" },
+			{ model: "model-other", status: "pending" },
+		]);
+	});
+
 	test("a row the same as the pending proposal adds nothing and counts as no proposal", async () => {
 		await run([submit([ROW])]);
 		const again = await run([submit([ROW])]);
