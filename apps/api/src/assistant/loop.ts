@@ -27,7 +27,13 @@ import {
 } from "../catalog/run.js";
 import { toolResult } from "../mcp/result.js";
 import { allOk, BATCH_TOOL, resultsText, runRows } from "./batch.js";
-import { chargeStep, LIMIT_TEXT, MAX_STEPS_PER_MESSAGE, spentLimit } from "./budget.js";
+import {
+	chargeFor,
+	chargeStep,
+	LIMIT_TEXT,
+	MAX_STEPS_PER_MESSAGE,
+	spentLimit,
+} from "./budget.js";
 import {
 	type ApprovalRisk,
 	approvalCard,
@@ -267,6 +273,8 @@ type StepOutcome = {
 	text: string;
 	calls: ToolCall[];
 	usage: StepUsage | null;
+	/** Whether the server sent anything at all. */
+	started: boolean;
 	failure: ModelError | null;
 };
 
@@ -478,10 +486,12 @@ export function createAssistantLoop(deps: LoopDeps) {
 			text: "",
 			calls: [],
 			usage: null,
+			started: false,
 			failure: null,
 		};
 		try {
 			for await (const part of client.step(request)) {
+				out.started = true;
 				if (part.type === "text") {
 					out.text += part.text;
 					await emit(id, {
@@ -508,16 +518,14 @@ export function createAssistantLoop(deps: LoopDeps) {
 	async function settleStep(
 		caller: TurnCaller,
 		step: StepOutcome,
+		request: StepRequest,
 		model: string,
 	): Promise<boolean> {
 		const id = caller.conversationId;
-		if (step.usage) {
-			await chargeStep(db, {
-				conversationId: id,
-				userId: caller.userId,
-				model,
-				usage: step.usage,
-			});
+		// A stopped or figure-less step is charged its maximum (SPEC.md section 20.5, "The cap").
+		const usage = chargeFor({ ...step, error: step.failure }, request);
+		if (usage) {
+			await chargeStep(db, { conversationId: id, userId: caller.userId, model, usage });
 		}
 		if (step.text !== "") {
 			await emit(id, {
@@ -597,14 +605,15 @@ export function createAssistantLoop(deps: LoopDeps) {
 				await finish(id, "done");
 				return;
 			}
-			const step = await streamStep(id, client, {
+			const request: StepRequest = {
 				system,
 				messages,
 				tools,
 				maxOutputTokens: MAX_OUTPUT_TOKENS,
 				signal,
-			});
-			if (await settleStep(caller, step, settings.model)) return;
+			};
+			const step = await streamStep(id, client, request);
+			if (await settleStep(caller, step, request, settings.model)) return;
 			const next = await runCalls(caller, step.calls, signal);
 			if (next !== "continue") {
 				await finish(id, next);
@@ -701,6 +710,14 @@ export function createAssistantLoop(deps: LoopDeps) {
 				const row = await pendingApproval(db, id, answer.id);
 				if (!row) return;
 				const status = decide(answer, row.confirm_text);
+				// An overdue card expires first, before any step-up prompt (SPEC.md section 20.5, "Cards").
+				if (
+					(await expireApprovals(db, hub, {
+						conversationId: id,
+						toolCallId: answer.id,
+					})) > 0
+				)
+					return;
 				const sessionId = hashSessionToken(caller.run.sessionToken);
 				const seenHere = row.session_id === sessionId;
 				if (status === "approved" && seenHere && (await stepUpLapsed(caller, row))) {
@@ -722,7 +739,13 @@ export function createAssistantLoop(deps: LoopDeps) {
 						conversationId: id,
 						toolCallId: answer.id,
 					});
-					if (expired === 0 && status === "approved" && !seenHere) {
+					// A card the seeing session already decided needs no word about it.
+					if (
+						expired === 0 &&
+						status === "approved" &&
+						!seenHere &&
+						(await pendingApproval(db, id, answer.id))
+					) {
 						await refuse(caller, OTHER_SESSION_TEXT);
 					}
 					return;

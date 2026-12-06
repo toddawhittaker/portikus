@@ -16,9 +16,14 @@ test("importing outbound-fetch and a proxied request leave the global fetch disp
 	});
 	await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
 	try {
-		const { createOutboundFetch } = await import("./outbound-fetch.js");
+		const { createOutboundFetch, OUTBOUND_DESTINATIONS } = await import(
+			"./outbound-fetch.js"
+		);
 		const port = (proxy.address() as AddressInfo).port;
-		const outbound = createOutboundFetch(`http://127.0.0.1:${port}`);
+		const outbound = createOutboundFetch(
+			`http://127.0.0.1:${port}`,
+			OUTBOUND_DESTINATIONS.ltiKeySet,
+		);
 		const response = await outbound("http://idp.invalid/jwks", {});
 		expect(await response.json()).toEqual({});
 	} finally {

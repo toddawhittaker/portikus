@@ -130,7 +130,9 @@ export const OUTBOUND_DESTINATIONS = {
 		name: "AI provider",
 		source: "the AI settings page",
 		credential: "provider-key",
-		timeoutMs: 300_000,
+		// A whole streamed step, not one short request: an assistant reply of
+		// 4096 tokens from a slow self-hosted server, at 8 tokens a second, fits.
+		timeoutMs: 600_000,
 		maxBytes: 16 * MIB,
 	},
 	priceCheck: {
@@ -268,10 +270,9 @@ const direct: OutboundFetch = (url, init) =>
  */
 export function createOutboundFetch(
 	proxyUrl: string | null | undefined,
-	destination?: HttpDestination,
+	destination: HttpDestination,
 ): OutboundFetch {
 	const send = proxyUrl ? viaProxy(new ProxyAgent(proxyUrl)) : direct;
-	if (!destination) return send;
 	return async (url, init) => {
 		const timeout = AbortSignal.timeout(destination.timeoutMs);
 		const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;

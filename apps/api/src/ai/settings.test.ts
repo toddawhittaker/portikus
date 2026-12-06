@@ -6,12 +6,14 @@
 import { aiKeySealKey, openSecret, secondFactorKey } from "@portikus/auth";
 import { AI_NOTICE_VERSION, AssistantUnavailableReason } from "@portikus/contracts";
 import { createTestDb, dbDescribe, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { OUTBOUND_DESTINATIONS } from "@portikus/observability";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import type { ModelSettings } from "./model.js";
 
 const made = vi.hoisted(() => ({
 	calls: [] as { settings: ModelSettings; outbound: unknown }[],
 	proxyUrls: [] as (string | null | undefined)[],
+	destinations: [] as unknown[],
 }));
 
 vi.mock("./model.js", async (importOriginal) => ({
@@ -23,8 +25,9 @@ vi.mock("./model.js", async (importOriginal) => ({
 }));
 vi.mock("@portikus/observability", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@portikus/observability")>()),
-	createOutboundFetch: (proxyUrl: string | null | undefined) => {
+	createOutboundFetch: (proxyUrl: string | null | undefined, destination: unknown) => {
 		made.proxyUrls.push(proxyUrl);
+		made.destinations.push(destination);
 		return async () => new Response("via proxy");
 	},
 }));
@@ -63,6 +66,7 @@ afterAll(async () => {
 beforeEach(async () => {
 	made.calls.length = 0;
 	made.proxyUrls.length = 0;
+	made.destinations.length = 0;
 	if (skip) return;
 	await testDb.truncate();
 });
@@ -202,31 +206,21 @@ dbDescribe("openModelClient", () => {
 			model: "gpt-x",
 		});
 		expect(made.proxyUrls).toEqual(["http://127.0.0.1:3128"]);
+		expect(made.destinations).toEqual([OUTBOUND_DESTINATIONS.aiProvider]);
 	});
 
-	test("the test address replaces the saved one and skips the proxy, for the browser run", async () => {
+	test("the test address replaces the saved one and skips the proxy, under the same row, for the browser run", async () => {
 		await ready();
-		const fetch = vi
-			.spyOn(globalThis, "fetch")
-			.mockResolvedValue(new Response("fake", { status: 200 }));
-		try {
-			await openModelClient(testDb.db, {
-				...CONFIG,
-				AI_TEST_BASE_URL: "http://127.0.0.1:9/v1",
-			});
-			const call = made.calls[0];
-			if (!call) throw new Error("no model client was made");
-			expect(call.settings.baseUrl).toBe("http://127.0.0.1:9/v1");
-			expect(call.settings.apiKey).toBe(KEY);
-			expect(made.proxyUrls).toEqual([]);
-			await (call.outbound as (url: string, init: RequestInit) => Promise<Response>)(
-				"http://127.0.0.1:9/v1/models",
-				{},
-			);
-			expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:9/v1/models", {});
-		} finally {
-			fetch.mockRestore();
-		}
+		await openModelClient(testDb.db, {
+			...CONFIG,
+			AI_TEST_BASE_URL: "http://127.0.0.1:9/v1",
+		});
+		const call = made.calls[0];
+		if (!call) throw new Error("no model client was made");
+		expect(call.settings.baseUrl).toBe("http://127.0.0.1:9/v1");
+		expect(call.settings.apiKey).toBe(KEY);
+		expect(made.proxyUrls).toEqual([null]);
+		expect(made.destinations).toEqual([OUTBOUND_DESTINATIONS.aiProvider]);
 	});
 });
 

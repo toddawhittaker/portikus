@@ -117,6 +117,10 @@ function sdkFetch(outbound: OutboundFetch): typeof globalThis.fetch {
 			return await outbound(url, init ?? {});
 		} catch (error) {
 			if (init?.signal?.aborted) throw error;
+			// The destination's own time limit may end a request already sent, so
+			// it is not "unreachable", which is charged nothing (SPEC.md section 20.5).
+			if ((error as { name?: unknown } | null)?.name === "TimeoutError")
+				throw new ModelError("other");
 			// Network failures and proxy refusals; the original is dropped so
 			// nothing from the request travels with the error.
 			throw new ModelError("unreachable");

@@ -1,6 +1,6 @@
 import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
-import type { StepRequest } from "../ai/model.js";
+import { ModelError, type StepRequest } from "../ai/model.js";
 import { recordUsage } from "../ai/usage.js";
 import { admitPaidCall, chargeFor } from "./budget.js";
 
@@ -14,7 +14,7 @@ const REQUEST: StepRequest = {
 
 test("a reported usage is charged as reported", () => {
 	const usage = { input: 12, output: 3, cacheRead: 4, cacheWrite: 1 };
-	expect(chargeFor(usage, REQUEST)).toEqual(usage);
+	expect(chargeFor({ usage, started: true, error: null }, REQUEST)).toEqual(usage);
 });
 
 test("no usage is charged the maximum: the request's UTF-8 bytes plus its output limit (SPEC.md 20.5)", () => {
@@ -36,12 +36,22 @@ test("no usage is charged the maximum: the request's UTF-8 bytes plus its output
 			maxOutputTokens: REQUEST.maxOutputTokens,
 		}).length,
 	);
-	expect(chargeFor(null, REQUEST)).toEqual({
-		input: bytes,
-		output: 300,
-		cacheRead: 0,
-		cacheWrite: 0,
-	});
+	const max = { input: bytes, output: 300, cacheRead: 0, cacheWrite: 0 };
+	expect(chargeFor({ usage: null, started: true, error: null }, REQUEST)).toEqual(max);
+	// Sent and then stopped, timed out, or failed mid-reply: still the maximum.
+	for (const code of ["aborted", "other", "rate-limited", "bad-response"] as const) {
+		const end = { usage: null, started: false, error: new ModelError(code) };
+		expect(chargeFor(end, REQUEST)).toEqual(max);
+	}
+	const midReply = { usage: null, started: true, error: new ModelError("unreachable") };
+	expect(chargeFor(midReply, REQUEST)).toEqual(max);
+});
+
+test("a call that never reached the provider is charged nothing (SPEC.md 20.5)", () => {
+	for (const code of ["unreachable", "auth"] as const) {
+		const end = { usage: null, started: false, error: new ModelError(code) };
+		expect(chargeFor(end, REQUEST)).toBeNull();
+	}
 });
 
 let testDb: TestDb;

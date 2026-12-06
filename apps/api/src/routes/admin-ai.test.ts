@@ -929,11 +929,14 @@ dbDescribe("POST /admin/ai/test", () => {
 					errorCode: code,
 					usage: null,
 				});
-				// No usage figures came back, so the call is charged at its maximum (SPEC.md 20.5).
-				const [row, ...more] = await testDb.db
-					.selectFrom("ai_usage_days")
-					.selectAll()
-					.execute();
+				const rows = await testDb.db.selectFrom("ai_usage_days").selectAll().execute();
+				// A call that never reached the provider is charged nothing; any
+				// other without usage figures is charged its maximum (SPEC.md 20.5).
+				if (code === "auth" || code === "unreachable") {
+					expect(rows).toEqual([]);
+					return;
+				}
+				const [row, ...more] = rows;
 				expect(more).toEqual([]);
 				expect(Number(row?.input_tokens)).toBe(maxInput(fake.requests[0]));
 				expect(Number(row?.output_tokens)).toBe(300);
