@@ -2,7 +2,8 @@ import { type Kysely, sql } from "kysely";
 
 /**
  * A project share belongs to one course, the one whose instructors may see
- * it (SPEC.md section 5.2). An open share must name its course.
+ * it (SPEC.md section 5.2). Migration 0076 then requires an open share to
+ * name its course, once the share routes always set it.
  *
  * Backfill: an existing share takes the course of its owner's membership with
  * the newest `last_launch_at` (a tie goes to the lowest course id). The owner
@@ -29,8 +30,6 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 	)`.execute(db);
 	await sql`update project_shares set ended_at = now()
 		where course_id is null and ended_at is null`.execute(db);
-	await sql`alter table project_shares add constraint project_shares_open_has_course
-		check (course_id is not null or ended_at is not null)`.execute(db);
 	await sql`create index project_shares_open_course
 		on project_shares (course_id)
 		where ended_at is null`.execute(db);
@@ -38,8 +37,5 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 
 export async function down(db: Kysely<unknown>): Promise<void> {
 	await sql`drop index project_shares_open_course`.execute(db);
-	await sql`alter table project_shares drop constraint project_shares_open_has_course`.execute(
-		db,
-	);
 	await sql`alter table project_shares drop column course_id`.execute(db);
 }

@@ -152,7 +152,7 @@ dbDescribe("migration 0074_share_course", () => {
 		expect(await share(id)).toEqual({ course_id: course, ended_at: null });
 	});
 
-	test("no course: an open share is ended, an already ended share is left as it was, and a new open share must name a course", async () => {
+	test("no course: an open share is ended, and an already ended share is left as it was", async () => {
 		await t.truncate();
 		await down(raw());
 		const student = await insertTestUser(t.db);
@@ -176,8 +176,6 @@ dbDescribe("migration 0074_share_course", () => {
 			course_id: null,
 			ended_at: new Date(stoppedAt),
 		});
-
-		await expect(addShare(projectId)).rejects.toThrow(/project_shares_open_has_course/);
 	});
 
 	test("deleting the course removes its shares, and the index serves only open shares; down restores the old shape", async () => {
