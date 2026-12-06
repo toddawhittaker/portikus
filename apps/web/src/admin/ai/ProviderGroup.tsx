@@ -5,12 +5,19 @@ import {
 	type ProviderKind,
 	type UpdateAiSettingsRequest,
 } from "@portikus/contracts";
-import { Button, Checkbox, Select, TextField, useToast } from "@portikus/ui";
+import { Button, Checkbox, Icon, Select, TextField, useToast } from "@portikus/ui";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { errorText } from "../../api/request.js";
 import { AdminGroup as Group } from "../AdminSection.js";
 import { useAiModels, useUpdateAi } from "./queries.js";
-import { baseUrlForKind, keyText, PROVIDERS, proxyOffer } from "./text.js";
+import {
+	baseUrlForKind,
+	draftMovesKey,
+	KEY_MOVES_TEXT,
+	keyText,
+	PROVIDERS,
+	proxyOffer,
+} from "./text.js";
 
 const KIND_OPTIONS = (Object.keys(PROVIDERS) as ProviderKind[]).map((kind) => ({
 	value: kind,
@@ -48,6 +55,10 @@ export function ProviderGroup({ view }: { view: AiSettingsView }) {
 	const models = useAiModels(configured, `${view.providerKind} ${view.baseUrl}`);
 	const listed = models.data?.models ?? null;
 	const offer = proxyOffer(baseUrl, view);
+	// A new provider or address without a new key clears the saved key (SPEC.md
+	// section 20.5), so the key field opens and the page says so before saving.
+	const moves = draftMovesKey(kind, baseUrl, view);
+	const keyOpen = replacing || moves;
 
 	function onKind(next: string) {
 		const k = next as ProviderKind;
@@ -59,7 +70,7 @@ export function ProviderGroup({ view }: { view: AiSettingsView }) {
 		const out: Errors = {};
 		if (!isAiBaseUrl(baseUrl.trim()))
 			out.baseUrl =
-				"Give the provider's https:// address by host name, such as https://api.openai.com/v1.";
+				"Give the provider's https:// address by host name on port 443, such as https://api.openai.com/v1.";
 		const m = model.trim();
 		if (m === "") out.model = "Give the model's name.";
 		else if (m.length > MAX_AI_MODEL_CHARS)
@@ -85,11 +96,21 @@ export function ProviderGroup({ view }: { view: AiSettingsView }) {
 		};
 		if (key.trim() !== "") body.key = key.trim();
 		if (offer && addHost) body.addProxyHost = true;
+		const clearsKey = moves && body.key === undefined;
 		save.mutate(body, {
-			onSuccess: () => {
+			onSuccess: (saved) => {
 				setKey("");
-				setReplacing(false);
-				toast.show({ tone: "success", title: "Provider saved" });
+				setReplacing(!saved.keySet);
+				toast.show({
+					tone: "success",
+					title: "Provider saved",
+					...(clearsKey
+						? {
+								children:
+									"The saved key was cleared. Enter the key for the new provider or address.",
+							}
+						: {}),
+				});
 			},
 		});
 	}
@@ -205,7 +226,7 @@ export function ProviderGroup({ view }: { view: AiSettingsView }) {
 						</span>
 						{view.keySet ? (
 							<>
-								{replacing ? null : (
+								{keyOpen ? null : (
 									<Button
 										size="sm"
 										data-testid="ai-key-replace"
@@ -229,7 +250,17 @@ export function ProviderGroup({ view }: { view: AiSettingsView }) {
 							</>
 						) : null}
 					</div>
-					{replacing ? (
+					{moves && key.trim() === "" ? (
+						<p className="m-0 flex gap-2 text-sm text-ink" data-testid="ai-key-moves">
+							<Icon
+								name="alert"
+								size="sm"
+								className="mt-0.5 flex-none text-status-warning"
+							/>
+							<span>{KEY_MOVES_TEXT}</span>
+						</p>
+					) : null}
+					{keyOpen ? (
 						<TextField
 							id="ai-key"
 							ref={keyField}

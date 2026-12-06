@@ -3,6 +3,9 @@ import type { ApiConfig } from "@portikus/config";
 import {
 	AI_NOTICE_VERSION,
 	type AssistantUnavailableReason,
+	aiAddressKey,
+	aiHost,
+	isAiBaseUrl,
 	type ProviderKind,
 	type UpdateAiSettingsRequest,
 } from "@portikus/contracts";
@@ -62,6 +65,8 @@ export function unavailableMessage(reason: AssistantUnavailableReason): string {
 }
 
 // The context ties a sealed key to its purpose, so it opens nowhere else (SPEC.md section 24.8).
+// It names no provider or address: the save that changes those clears the key
+// instead (SPEC.md section 20.5), and a key already saved stays readable.
 const KEY_CONTEXT = "ai-key:provider";
 
 export function sealAiKey(
@@ -134,7 +139,8 @@ const directFetch: OutboundFetch = (url, init) => fetch(url, init);
 /**
  * A client for the saved settings, or why there is none: the provider,
  * address or model is missing, there is no key, or the sealed key no longer
- * opens (a restore without the key file). Requests go through the server's proxy (ADR 0027); the key
+ * opens (a restore without the key file). A saved address the base address
+ * rule now refuses (another port, say) counts as missing. Requests go through the server's proxy (ADR 0027); the key
  * and address are always passed explicitly. Ignores the on/off switch, so the
  * settings page can test before it is switched on.
  */
@@ -146,7 +152,8 @@ export function modelClientFor(
 	>,
 ): ReadyModel | NotConfigured {
 	const { providerKind, baseUrl, model, keySealed } = settings;
-	if (!providerKind || !baseUrl || !model) return { unavailable: "incomplete" };
+	if (!providerKind || !baseUrl || !model || !isAiBaseUrl(baseUrl))
+		return { unavailable: "incomplete" };
 	if (!keySealed) return { unavailable: "no-key" };
 	const apiKey = openAiKey(config, keySealed);
 	if (apiKey === null) return { unavailable: "key-unreadable" };
@@ -185,14 +192,16 @@ export async function openModelClient(
  * Whether an address points back at Portikus itself: the site's public host
  * or a preview host under its suffix. A model address there would let an
  * administrator aim the server's own requests at the site (SPEC.md section 24.1).
+ * Hosts are compared without case or one trailing dot, which name the same
+ * host (SPEC.md section 20.5, "The base address").
  */
 export function isSiteOwnHost(
 	address: string,
 	config: Pick<ApiConfig, "PUBLIC_URL" | "PREVIEW_SUFFIX">,
 ): boolean {
-	const host = new URL(address).hostname.toLowerCase();
-	const site = new URL(config.PUBLIC_URL).hostname.toLowerCase();
-	const suffix = config.PREVIEW_SUFFIX.toLowerCase();
+	const host = aiHost(address);
+	const site = aiHost(config.PUBLIC_URL);
+	const suffix = config.PREVIEW_SUFFIX.toLowerCase().replace(/\.$/, "");
 	return host === site || host === suffix || host.endsWith(`.${suffix}`);
 }
 
@@ -233,30 +242,28 @@ export type SettingsPlan = {
 	keyChange?: "set" | "cleared";
 };
 
-function hasKeyAfter(body: UpdateAiSettingsRequest, current: AiSettings): boolean {
-	if (body.key !== undefined) return true;
-	if (body.clearKey === true) return false;
-	return current.keySealed !== null;
-}
-
-function hostOf(address: string): string {
-	return new URL(address).hostname.toLowerCase();
-}
-
 /**
- * Whether the save names a new provider kind or base address host while
- * keeping the saved key: the key was entered for the old one, so it must not
- * be sent to the new one (SPEC.md section 24.8).
+ * Whether the save names a new provider kind or a new full base address
+ * (scheme, host, port and path) without a new key. The saved key was entered
+ * for the old one, so the save clears it rather than send it to the new one
+ * (SPEC.md sections 20.5, "What the provider receives", and 24.8).
  */
 function movesKeptKey(body: UpdateAiSettingsRequest, current: AiSettings): boolean {
 	if (body.key !== undefined || current.keySealed === null || body.clearKey === true)
 		return false;
 	const newKind =
 		body.providerKind !== undefined && body.providerKind !== current.providerKind;
-	const newHost =
+	const newAddress =
 		body.baseUrl !== undefined &&
-		(current.baseUrl === null || hostOf(body.baseUrl) !== hostOf(current.baseUrl));
-	return newKind || newHost;
+		(current.baseUrl === null ||
+			aiAddressKey(body.baseUrl) !== aiAddressKey(current.baseUrl));
+	return newKind || newAddress;
+}
+
+function hasKeyAfter(body: UpdateAiSettingsRequest, current: AiSettings): boolean {
+	if (body.key !== undefined) return true;
+	if (body.clearKey === true || movesKeptKey(body, current)) return false;
+	return current.keySealed !== null;
 }
 
 function refusalFor(
@@ -272,14 +279,6 @@ function refusalFor(
 				message: "That address is this site itself. Give the provider's address.",
 			};
 		}
-	}
-	if (movesKeptKey(body, current)) {
-		return {
-			status: 409,
-			code: "AI_KEY_REQUIRED",
-			message:
-				"Enter the key again when you change the provider or the base address's host.",
-		};
 	}
 	if (body.enabled !== true) return null;
 	if (!hasKeyAfter(body, current)) {
@@ -311,8 +310,9 @@ function refusalFor(
 
 /**
  * What a settings save changes, or why it is refused. Fields left out stay;
- * with no key the feature switches off, since it could not run (SPEC.md
- * section 20.4).
+ * a new provider or address without a new key clears the key; with no key
+ * the feature switches off, since it could not run (SPEC.md sections 20.4
+ * and 20.5).
  */
 export function planSettingsUpdate(
 	body: UpdateAiSettingsRequest,
@@ -364,7 +364,10 @@ export function planSettingsUpdate(
 		patch.key_sealed = sealAiKey(config, body.key);
 		patch.key_hint = body.key.slice(-4);
 		keyChange = "set";
-	} else if (body.clearKey === true && current.keySealed !== null) {
+	} else if (
+		current.keySealed !== null &&
+		(body.clearKey === true || movesKeptKey(body, current))
+	) {
 		patch.key_sealed = null;
 		patch.key_hint = null;
 		keyChange = "cleared";
@@ -386,6 +389,6 @@ export function planSettingsUpdate(
  * does not yet open on port 443, in the order they are used.
  */
 export function unlistedHosts(addresses: string[], listed: Set<string>): string[] {
-	const hosts = addresses.map((a) => new URL(a).hostname.toLowerCase());
+	const hosts = addresses.map(aiHost);
 	return [...new Set(hosts)].filter((host) => !listed.has(host));
 }

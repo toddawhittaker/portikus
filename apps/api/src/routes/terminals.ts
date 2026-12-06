@@ -1,5 +1,6 @@
 import type { WebSocket } from "@fastify/websocket";
 import { requireUser } from "@portikus/auth";
+import type { ApiConfig } from "@portikus/config";
 import {
 	CloseCode,
 	type CodingAgent,
@@ -30,7 +31,11 @@ import {
 } from "../http.js";
 import { toEditorSettings } from "../users/editor-settings.js";
 import { switchChatAgent } from "../workspaces/chat-agent-switch.js";
-import { launcherFields } from "../workspaces/launcher-env.js";
+import {
+	InstitutionalKeyRefused,
+	launcherFields,
+	refuseInstitutionalKey,
+} from "../workspaces/launcher-env.js";
 import {
 	createPendingWork,
 	dropPresence,
@@ -182,6 +187,8 @@ function terminalProject(
 
 /** The answer to an agent that could not create a terminal. */
 function createFailed(reply: FastifyReply, error: unknown) {
+	// A broken rule of the platform, not a failure of the agent: it must be seen.
+	if (error instanceof InstitutionalKeyRefused) throw error;
 	if (error instanceof AgentCallError && error.code === "INVALID_CWD") {
 		return sendError(reply, 400, "VALIDATION_FAILED", error.message);
 	}
@@ -302,14 +309,17 @@ async function startSession(
 	agent: AgentClient,
 	body: CreateTerminalRequest,
 	session: { id: string; cwd: string; theme: TerminalTheme; timezone: string },
+	nodeEnv: ApiConfig["NODE_ENV"],
 ): Promise<{ objectId: string | null; head: string | null }> {
 	const resumeChatOf = body.resumeChatOf;
-	const created = await agent.createTerminal({
+	const launch = {
 		...session,
-		...launcherFields(body.agent),
+		...launcherFields(body.agent, nodeEnv),
 		...(body.kind === "chat" ? { kind: "chat" as const } : {}),
 		...(resumeChatOf && { resumeChatOf }),
-	});
+	};
+	refuseInstitutionalKey(launch, nodeEnv);
+	const created = await agent.createTerminal(launch);
 	return {
 		objectId: gitObjectOrNull(created.baselineObjectId),
 		head: gitObjectOrNull(created.baselineHead),
@@ -486,12 +496,17 @@ export function registerTerminalRoutes(
 
 		let baseline: { objectId: string | null; head: string | null };
 		try {
-			baseline = await startSession(agent, body, {
-				id,
-				cwd,
-				theme,
-				timezone: settings.timezone,
-			});
+			baseline = await startSession(
+				agent,
+				body,
+				{
+					id,
+					cwd,
+					theme,
+					timezone: settings.timezone,
+				},
+				config.NODE_ENV,
+			);
 		} catch (error) {
 			// The row only means something if the agent has the tmux session.
 			await db.deleteFrom("terminals").where("id", "=", id).execute();
