@@ -9,7 +9,7 @@ import {
 } from "../testing.js";
 import { down, up } from "./0075_course_close.js";
 
-/** A course can be closed and a removed member stays removed (SPEC.md sections 5.2 and 7, #2415). */
+/** A course can be closed and a removed member stays removed (SPEC.md sections 5.2 and 7). */
 
 dbDescribe("migration 0075_course_close", () => {
 	let t: TestDb;

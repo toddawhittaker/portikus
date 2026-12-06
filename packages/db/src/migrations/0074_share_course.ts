@@ -2,7 +2,7 @@ import { type Kysely, sql } from "kysely";
 
 /**
  * A project share belongs to one course, the one whose instructors may see
- * it (SPEC.md section 5.2, issue #2467). An open share must name its course.
+ * it (SPEC.md section 5.2). An open share must name its course.
  *
  * Backfill: an existing share takes the course of its owner's membership with
  * the newest `last_launch_at` (a tie goes to the lowest course id). The owner

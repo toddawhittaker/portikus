@@ -2,7 +2,7 @@ import { type Kysely, sql } from "kysely";
 
 /**
  * Closing a course and removing a member for good (SPEC.md sections 5.2 and
- * 7, issues #2415 and #2467). A closed course keeps its rows; `closed_at`
+ * 7). A closed course keeps its rows; `closed_at`
  * and `closed_by` mark it. `roster_failed_days` counts consecutive days the
  * daily roster sync failed, for the two-day alert. A removed member's mark is
  * a row of its own, so the remove route deletes the membership and writes

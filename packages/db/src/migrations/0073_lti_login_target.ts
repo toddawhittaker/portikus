@@ -3,7 +3,7 @@ import { type Kysely, sql } from "kysely";
 /**
  * The login handshake remembers the target link URI and the deployment hint
  * the platform sent, so the launch can compare them with its own token
- * (SPEC.md section 5.1, issue #2481). Nullable: a login that sent neither
+ * (SPEC.md section 5.1). Nullable: a login that sent neither
  * stores nothing, and rows already waiting when this ships carry no hint.
  */
 export async function up(db: Kysely<unknown>): Promise<void> {

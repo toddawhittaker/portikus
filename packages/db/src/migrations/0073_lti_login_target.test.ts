@@ -3,7 +3,7 @@ import { afterAll, beforeAll, expect, test } from "vitest";
 import { createTestDb, dbDescribe, type TestDb } from "../testing.js";
 import { down, up } from "./0073_lti_login_target.js";
 
-/** The login handshake keeps the target link URI and deployment hint (SPEC.md section 5.1, #2481). */
+/** The login handshake keeps the target link URI and deployment hint (SPEC.md section 5.1). */
 
 dbDescribe("migration 0073_lti_login_target", () => {
 	let t: TestDb;

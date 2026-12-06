@@ -10,7 +10,7 @@ import {
 } from "../testing.js";
 import { down, up } from "./0074_share_course.js";
 
-/** A share belongs to the course of its owner's newest launch; with none it ends (SPEC.md section 5.2, #2467). */
+/** A share belongs to the course of its owner's newest launch; with none it ends (SPEC.md section 5.2). */
 
 dbDescribe("migration 0074_share_course", () => {
 	let t: TestDb;
