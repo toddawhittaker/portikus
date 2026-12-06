@@ -89,6 +89,14 @@ export function registerLiveHelpRoutes(
 					"That person does not teach that course of yours.",
 				);
 			}
+			if (result === "archived") {
+				return sendError(
+					reply,
+					400,
+					"VALIDATION_FAILED",
+					"Live help cannot start on an archived project.",
+				);
+			}
 			if (result === "open") {
 				return sendError(
 					reply,

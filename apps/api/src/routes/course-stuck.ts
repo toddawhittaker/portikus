@@ -81,7 +81,8 @@ export async function courseStuck(
 			where r.state <> 'stopped' and p.state = 'active'
 				and exists (
 					select 1 from project_shares ps
-					where ps.project_id = p.id and ps.ended_at is null and ps.ends_at > ${now}
+					where ps.project_id = p.id and ps.course_id = ${courseId}
+						and ps.ended_at is null and ps.ends_at > ${now}
 				)
 		),
 		passes as (

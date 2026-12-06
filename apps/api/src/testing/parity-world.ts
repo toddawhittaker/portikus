@@ -14,7 +14,7 @@ import { buildMatrixWorld, type MatrixWorld } from "./test-support.js";
 /** The matrix instructor's mock subject. */
 export const INSTRUCTOR = "ivy";
 
-/** The ids a course route names: a member, a shared project and a live help session. */
+/** The ids a course route names: a member, a project shared to that course and a live help session. */
 export interface CourseTarget {
 	courseId: string;
 	userId: string;
@@ -47,7 +47,7 @@ async function openShareAndHelp(
 	const endsAt = new Date(Date.now() + 3_600_000).toISOString();
 	await db
 		.insertInto("project_shares")
-		.values({ project_id: student.projectId, ends_at: endsAt })
+		.values({ project_id: student.projectId, course_id: courseId, ends_at: endsAt })
 		.execute();
 	const help = await db
 		.insertInto("live_help_sessions")

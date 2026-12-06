@@ -5,16 +5,18 @@ import { GitDiff, GitStatus } from "./git.js";
 import { WorkspaceState } from "./workspace.js";
 
 /**
- * A student's read-only share of one project with the instructors of their
- * courses (SPEC.md §5.2, ADR 0057).
+ * A student's read-only share of one project with the instructors of one of
+ * their courses (SPEC.md §5.2, ADR 0057).
  */
 
 /** How long a share lasts unless the student stops it first. */
 export const SHARE_DURATION_HOURS = 24;
 
-/** An open share: started by the student, ending at `endsAt`. */
+/** An open share: started by the student, ending at `endsAt`, seen by one course's instructors. */
 export const ProjectShare = z.object({
 	id: z.string().uuid(),
+	courseId: z.string().uuid(),
+	courseTitle: z.string(),
 	startedAt: z.string().datetime({ offset: true }),
 	endsAt: z.string().datetime({ offset: true }),
 });
@@ -28,7 +30,7 @@ export const ShareViewer = z.object({
 });
 export type ShareViewer = z.infer<typeof ShareViewer>;
 
-/** One course the student belongs to and its instructors' names: who a share reaches. */
+/** One open course the student belongs to and its instructors' names: who a share to it reaches. */
 export const ShareAudienceCourse = z.object({
 	courseId: z.string().uuid(),
 	courseTitle: z.string(),
@@ -37,10 +39,20 @@ export const ShareAudienceCourse = z.object({
 export type ShareAudienceCourse = z.infer<typeof ShareAudienceCourse>;
 
 /**
+ * Request body for `POST /workspaces/:id/projects/:pid/share`. The course is
+ * required when the student has several open courses and filled in when
+ * they have one.
+ */
+export const StartProjectShareRequest = z
+	.object({ courseId: z.string().uuid().optional() })
+	.strict();
+export type StartProjectShareRequest = z.infer<typeof StartProjectShareRequest>;
+
+/**
  * Response body for `GET`, `POST` and `POST …/stop` on
  * `/workspaces/:id/projects/:pid/share`. `share` is null when nothing is
  * open; `viewers` belong to the open share, earliest first; `audience` is
- * everyone who could look, by course title.
+ * the courses a share may go to, by title, with who could look in each.
  */
 export const ProjectShareStatus = z.object({
 	share: ProjectShare.nullable(),

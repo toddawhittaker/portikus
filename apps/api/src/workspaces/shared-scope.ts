@@ -4,8 +4,9 @@ import { type Database, recordAudit, recordNotification } from "@portikus/db";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { type Kysely, sql } from "kysely";
 import { type AgentClient, agentClientFor } from "../agent-client.js";
-import { sharesCourseWith } from "../courses/membership.js";
+import { teachesCourseAsInstructor } from "../courses/membership.js";
 import { CourseSharedParam, sendError } from "../http.js";
+import { ownerInCourse } from "./project-share.js";
 
 /** The shared project one read works against. */
 export interface SharedScope {
@@ -20,8 +21,10 @@ export const SHARE_VIEWED_TITLE = "An instructor opened your shared project";
 
 /**
  * The single gate every shared read goes through (SPEC.md §5.2, ADR 0057):
- * the viewer teaches the course, the owner is a member of it, the share is
- * open and unexpired, and the project is active. Anything else is 404, the
+ * the share is open, unexpired and names this course, the project is active,
+ * the viewer is a current instructor of the course and not an administrator,
+ * and the owner is still a member of it, all re-read on each request so a
+ * removal or an end takes effect on the next read. Anything else is 404, the
  * same answer as a project that does not exist. Returns null after answering.
  * The caller records the view after its own checks, so a refused request
  * is never a view.
@@ -57,17 +60,15 @@ export async function sharedProject(
 			"workspaces.agent_token",
 		])
 		.where("project_shares.project_id", "=", projectId)
+		.where("project_shares.course_id", "=", courseId)
 		.where("project_shares.ended_at", "is", null)
 		.where("project_shares.ends_at", ">", sql<Date>`now()`)
 		.where("projects.state", "=", "active")
 		.executeTakeFirst();
 	const allowed =
 		row !== undefined &&
-		(await sharesCourseWith(db, {
-			instructorId: viewer.id,
-			memberId: row.owner_user_id,
-			courseId,
-		}));
+		(await teachesCourseAsInstructor(db, { userId: viewer.id, courseId })) &&
+		(await ownerInCourse(db, { ownerId: row.owner_user_id, courseId }));
 	if (!row || !allowed) {
 		sendError(reply, 404, "NOT_FOUND", "Not found.");
 		return null;
