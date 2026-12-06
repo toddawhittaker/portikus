@@ -894,40 +894,48 @@ the page or return to the window.
 ### Closing and reopening a course
 
 At the end of term, the course's instructor or an administrator closes the
-course; you can close or reopen any course from **Courses**. Closing ends
+course; you can close or reopen any course from **Courses**, with **Close
+course** or **Reopen course** on its row, which asks you to confirm. A
+closed course shows its closing date. Closing ends
 the course's live help sessions, stops new shares and live help for it, and
 stops its daily roster sync. Instructors keep their workspaces and the
 course's roster, history and existing shares. Reopening restores everything.
 Both are written to the audit log.
 
-A student whose every course is closed gets the post-course view when they
-open Portikus: a list of their projects, archived ones included, each with
-a download as a zip, and nothing else. No terminal, editor, coding agent,
-chat or preview, and the API refuses those too, not just the page. Portikus
-starts their workspace in the background to serve a download. A student who
-is also in an open course keeps normal access, and staff and people with no
-course are never put in this view. The close date also starts the clock for
+A student whose every course is closed gets the **Course closed** page when
+they open Portikus: a list of their projects, archived ones included, each
+with **Download** for a zip, and **Sign out**, and nothing else. No terminal, editor, coding agent,
+chat or preview, and the API refuses those too, not just the page. If their
+workspace is stopped, the page starts it to serve a download. A student who
+is also in an open course keeps normal access, and staff, anyone who teaches
+a course and people with no course are never put in this view. An
+instructor's starter links in a closed course still work for the
+instructor. The close date also starts the clock for
 deleting the student's data (see the retention setting).
 
 ### Removed students
 
 Removing a student from a course now stays: if they open Portikus from the
 course again they are signed in but not added back, and roster syncs do not
-list them. The course's members list shows them as removed. To undo it, the
-instructor lifts the removal from the Course page, or you list the course's
-removals under **Courses** and lift one there; the person returns at their
-next launch or roster sync. Lifting is written to the audit log.
+list them. The Course page shows them as removed. To undo it, the
+instructor chooses **Lift removal** in their row's menu on the Course page,
+or you open **Removed students** under the course in **Courses** and choose
+**Lift removal** there; the person returns at their next launch or roster
+sync. Lifting is written to the audit log. A removal follows the person
+when they link their course account to an SSO account. After an unlink the
+removal is kept on both accounts, so the person is listed twice and each
+entry needs its own lift.
 
 ### Roster alerts
 
 Each night at 04:00 server time Portikus syncs the roster of every open
 course that has roster sync. A failed sync changes nothing. If a course's
-sync fails two days running you get one alert; it means Portikus could not
+nightly sync fails two days in a row you get one alert; it means Portikus could not
 read the roster from the learning system (a changed registration, a token
 address or roster host that is wrong or not allowed, or the learning system
 being down). Check the course's sync result on its Course page and the
 registration (OPERATIONS.md, "The platforms file"). A sync that succeeds
-again clears it. You also get an alert naming the course when a roster
+again, or closing or reopening the course, clears the count. You also get an alert naming the course when a roster
 would leave it with no instructor, which Portikus refuses; fix the
 instructor's enrolment in the learning system. Instructors' own **Sync
 roster** presses never raise these alerts.
