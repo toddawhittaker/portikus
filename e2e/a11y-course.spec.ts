@@ -2,10 +2,18 @@
  * Automated accessibility checks (SPEC.md section 25.8) on the Course page
  * and both LTI fallback pages (ADR 0025).
  */
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import {
+	type BrowserContext,
+	expect,
+	type Locator,
+	type Page,
+	test,
+} from "@playwright/test";
 import { join, newCourse } from "./course-profile-helpers";
 import {
+	createProject,
 	createSignedInUser,
+	createStudent,
 	expectNoViolations,
 	expectReflowAt320,
 	loginAs,
@@ -49,7 +57,7 @@ for (const colorScheme of ["light", "dark"] as const) {
 				"compact",
 			);
 			await expect(course.getByTestId("intro-course")).toContainText(
-				"they come back if they open Portikus from the course again",
+				"Remove takes a student out of the course until you lift the removal.",
 			);
 			// The intro explains Remove, so its column has no toggletip of its own.
 			await expect(course.getByRole("button", { name: "About Remove" })).toHaveCount(0);
@@ -366,3 +374,136 @@ test("the course profile control fits a 320 px window without scrolling sideways
 		await context.close();
 	}
 });
+
+/** A course made in the database, taught by a new instructor in `context`, with one removed student. */
+async function closableCourse(context: BrowserContext) {
+	const course = await newCourse("agentic");
+	const teacher = await createSignedInUser(context, "student");
+	await join(course.id, teacher.userId, "instructor");
+	const [removed] = await query<{ id: string }>(
+		`insert into users (oidc_issuer, oidc_subject, email, display_name, role)
+		 values ('e2e-close', $1, $2, 'Remy Removed', 'student') returning id`,
+		[`close-${course.id}`, `close-${course.id}@example.edu`],
+	);
+	if (!removed) throw new Error("could not create the removed student");
+	await query(
+		`insert into lti_membership_removals (context_id, user_id, removed_by)
+		 values ($1, $2, $3)`,
+		[course.id, removed.id, teacher.userId],
+	);
+	return course;
+}
+
+for (const colorScheme of ["dark", "light"] as const) {
+	test(`closing a course, its badge, and lifting a removal have no automatic accessibility violations (${colorScheme})`, async ({
+		browser,
+	}) => {
+		const context = await browser.newContext({ baseURL: WEB_ORIGIN, colorScheme });
+		try {
+			const course = await closableCourse(context);
+			const page = await context.newPage();
+			await page.goto(`/course/${course.id}`);
+			const removedRow = page
+				.getByTestId("course-members")
+				.getByRole("row", { name: /Remy Removed/ });
+			await expect(removedRow.getByTestId("course-member-removed")).toBeVisible({
+				timeout: 15_000,
+			});
+			await expectNoViolations(page);
+
+			// The lift dialog, scanned on its own: Radix hides the page behind it.
+			await removedRow
+				.getByRole("button", { name: "Actions for Remy Removed" })
+				.click();
+			await page.getByRole("menuitem", { name: "Lift removal" }).click();
+			await expect(page.getByTestId("dialog-lift-removal")).toBeVisible();
+			await expectNoViolations(page, '[data-testid="dialog-lift-removal"]');
+			await page.keyboard.press("Escape");
+			await expect(
+				removedRow.getByRole("button", { name: "Actions for Remy Removed" }),
+			).toBeFocused();
+
+			await page.getByRole("button", { name: "Close course" }).click();
+			const close = page.getByTestId("dialog-close-course");
+			await expect(close).toBeVisible();
+			await expectNoViolations(page, '[data-testid="dialog-close-course"]');
+			await close.getByRole("button", { name: "Close course" }).click();
+			await expect(page.getByTestId("course-closed-badge")).toHaveText("Closed");
+			await expectNoViolations(page);
+			await expectReflowAt320(page);
+
+			await page.setViewportSize({ width: 1280, height: 800 });
+			await page.getByRole("button", { name: "Reopen course" }).click();
+			await expect(page.getByTestId("dialog-reopen-course")).toBeVisible();
+			await expectNoViolations(page, '[data-testid="dialog-reopen-course"]');
+		} finally {
+			await context.close();
+		}
+	});
+
+	test(`the post-course page has no automatic accessibility violations (${colorScheme})`, async ({
+		browser,
+	}) => {
+		const context = await browser.newContext({ baseURL: WEB_ORIGIN, colorScheme });
+		try {
+			const student = await createStudent(context);
+			const course = await newCourse("agentic");
+			await join(course.id, student.userId, "student");
+			await query("update lti_contexts set closed_at = now() where id = $1", [
+				course.id,
+			]);
+			await createProject(student.workspaceId, { name: "Final Project" });
+			await createProject(student.workspaceId, {
+				name: "Wolfeschlegelsteinhausenbergerdorffwelchevoralternwaren",
+			});
+
+			const page = await context.newPage();
+			await page.goto("/");
+			await expect(page).toHaveURL(/\/course-closed$/, { timeout: 15_000 });
+			await expect(
+				page.getByRole("button", { name: "Download Final Project" }),
+			).toBeVisible();
+			await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+			await expectNoViolations(page);
+			await expectReflowAt320(page);
+		} finally {
+			await context.close();
+		}
+	});
+
+	test(`the closed status and removed students on the Sign-in tab have no automatic accessibility violations (${colorScheme})`, async ({
+		browser,
+	}) => {
+		const helper = await browser.newContext({ baseURL: WEB_ORIGIN });
+		const course = await closableCourse(helper);
+		await helper.close();
+		await query("update lti_contexts set closed_at = now() where id = $1", [course.id]);
+		const context = await browser.newContext({ baseURL: WEB_ORIGIN, colorScheme });
+		try {
+			const page = await context.newPage();
+			await loginAs(page, "carol");
+			await page.goto("/admin/signin");
+			const row = page
+				.getByRole("region", { name: "Courses" })
+				.getByTestId("courses-row")
+				.filter({ hasText: course.title });
+			await expect(row.getByTestId("courses-row-closed")).toBeVisible({
+				timeout: 15_000,
+			});
+			await row.getByText("Removed students").click();
+			await expect(row.getByText("Remy Removed", { exact: true })).toBeVisible();
+			await expectNoViolations(page, '[data-testid="admin-signin-courses"]');
+
+			await row.getByRole("button", { name: "Lift removal of Remy Removed" }).click();
+			await expect(page.getByTestId("dialog-lift-removal")).toBeVisible();
+			await expectNoViolations(page, '[data-testid="dialog-lift-removal"]');
+			await page.keyboard.press("Escape");
+
+			await row.getByRole("button", { name: `Reopen ${course.title}` }).click();
+			await expect(page.getByTestId("dialog-reopen-course")).toBeVisible();
+			await expectNoViolations(page, '[data-testid="dialog-reopen-course"]');
+		} finally {
+			await context.close();
+		}
+	});
+}
