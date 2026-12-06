@@ -12,6 +12,7 @@ const FLAGGED = {
 	mustChangePassword: true,
 	mustAcceptUse: false,
 	localPassword: true,
+	postCourse: false,
 };
 
 test("an account that must change its password is sent to the change page from any page", async () => {

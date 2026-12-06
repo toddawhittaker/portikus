@@ -8,10 +8,12 @@ import {
 import type { FastifyRequest } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect } from "vitest";
 import {
+	liveHelpAudience,
 	shareAudience,
 	sharesCourseWith,
 	taughtCourseId,
 	teachesCourse,
+	teachesCourseAsInstructor,
 } from "./membership.js";
 
 let testDb: TestDb;
@@ -200,5 +202,89 @@ describe("taughtCourseId", () => {
 		expect(await taughtCourseId(db, asRequest(sam, { courseId: cs101 }))).toBeNull();
 		// A malformed id is treated like a course that does not exist.
 		expect(await taughtCourseId(db, asRequest(ivy, { courseId: "cs101" }))).toBeNull();
+	});
+});
+
+describe("an administrator who keeps a teaching membership (SPEC.md section 5.2)", () => {
+	async function promote(userId: string) {
+		await testDb.db
+			.updateTable("users")
+			.set({ role: "administrator" })
+			.where("id", "=", userId)
+			.execute();
+	}
+
+	dbTest("shares no course with its students", async () => {
+		const { ivy, sam, cs101 } = await seed();
+		await promote(ivy);
+		expect(
+			await sharesCourseWith(testDb.db, {
+				instructorId: ivy,
+				memberId: sam,
+				courseId: cs101,
+			}),
+		).toBe(false);
+	});
+
+	dbTest("is left out of the live help and share audiences", async () => {
+		const { ivy, sam } = await seed();
+		const ian = await insertTestUser(testDb.db, {
+			display_name: "Ian",
+			role: "instructor",
+		});
+		await insertTestLtiMembership(testDb.db, ian, {
+			contextId: "cs101",
+			role: "instructor",
+		});
+		await promote(ivy);
+		const audience = await liveHelpAudience(testDb.db, sam);
+		expect(audience.map((course) => course.instructors)).toEqual([
+			[{ userId: ian, displayName: "Ian" }],
+		]);
+		expect((await shareAudience(testDb.db, sam))[0]?.instructors).toEqual(["Ian"]);
+	});
+
+	dbTest(
+		"does not teach as an instructor, though it still sees the course",
+		async () => {
+			const { ivy, cs101 } = await seed();
+			expect(
+				await teachesCourseAsInstructor(testDb.db, { userId: ivy, courseId: cs101 }),
+			).toBe(true);
+			await promote(ivy);
+			expect(
+				await teachesCourseAsInstructor(testDb.db, { userId: ivy, courseId: cs101 }),
+			).toBe(false);
+			expect(await teachesCourse(testDb.db, { userId: ivy, courseId: cs101 })).toBe(
+				true,
+			);
+		},
+	);
+});
+
+describe("a closed course", () => {
+	dbTest("is left out of the live help and share audiences (SPEC.md 5.2)", async () => {
+		const { ivy, sam, cs101 } = await seed();
+		const cs240 = await insertTestLtiMembership(testDb.db, ivy, {
+			contextId: "cs240",
+			role: "instructor",
+		});
+		await insertTestLtiMembership(testDb.db, sam, { contextId: "cs240" });
+		expect(
+			(await liveHelpAudience(testDb.db, sam)).map((c) => c.courseId).sort(),
+		).toEqual([cs101, cs240].sort());
+		await testDb.db
+			.updateTable("lti_contexts")
+			.set({ closed_at: new Date().toISOString() })
+			.where("id", "=", cs101)
+			.execute();
+		expect((await liveHelpAudience(testDb.db, sam)).map((c) => c.courseId)).toEqual([
+			cs240,
+		]);
+		expect((await shareAudience(testDb.db, sam)).map((c) => c.courseId)).toEqual([
+			cs240,
+		]);
+		// Its instructor still teaches it.
+		expect(await teachesCourse(testDb.db, { userId: ivy, courseId: cs101 })).toBe(true);
 	});
 });

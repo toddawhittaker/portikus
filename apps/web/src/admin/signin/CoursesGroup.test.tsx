@@ -10,12 +10,14 @@ const CS101 = {
 	title: "CS 101 Intro to Programming",
 	platformName: "canvas",
 	profile: "agentic",
+	closedAt: null,
 };
 const CS240 = {
 	id: "66666666-6666-4666-8666-666666666666",
 	title: "CS 240 Data Structures",
 	platformName: "moodle",
 	profile: "traditional",
+	closedAt: null,
 };
 
 test("each course is a row with its platform and a profile choice that names the course", async () => {
@@ -132,4 +134,117 @@ test("a failed load shows the server's message", async () => {
 	expect((await screen.findByTestId("courses-error")).textContent).toBe(
 		"Courses are down.",
 	);
+});
+
+const CLOSED_AT = "2026-12-05T17:00:00.000Z";
+const SAM = {
+	userId: "77777777-7777-4777-8777-777777777777",
+	displayName: "Sam Student",
+	removedAt: "2026-12-01T09:00:00.000Z",
+};
+
+/** Serves the admin course list, close and reopen, and one course's removals. */
+function serveAdmin(courses: unknown[]) {
+	let list = courses as { id: string; closedAt: string | null }[];
+	let removals = [SAM];
+	const calls: string[] = [];
+	stubFetch((url, init) => {
+		if (init?.method === "POST") calls.push(`POST ${url}`);
+		if (url === "/admin/courses") return json(200, list);
+		const close = /^\/admin\/courses\/([^/]+)\/(close|reopen)$/.exec(url);
+		if (close) {
+			const closedAt = close[2] === "close" ? CLOSED_AT : null;
+			list = list.map((course) =>
+				course.id === close[1] ? { ...course, closedAt } : course,
+			);
+			return json(200, { id: close[1], closedAt });
+		}
+		if (url === `/admin/courses/${CS101.id}/removals`) return json(200, removals);
+		if (url === `/admin/courses/${CS101.id}/members/${SAM.userId}/lift`) {
+			removals = [];
+			return json(200, {});
+		}
+		return json(404, { code: "NOT_FOUND", message: "no" });
+	});
+	return calls;
+}
+
+test("a closed course says so, with when, and offers Reopen", async () => {
+	serveAdmin([{ ...CS101, closedAt: CLOSED_AT }, CS240]);
+	renderWithQuery(<CoursesGroup />);
+
+	const [first, second] = (await screen.findAllByTestId(
+		"courses-row",
+	)) as HTMLElement[];
+	const closed = within(first as HTMLElement).getByTestId("courses-row-closed");
+	expect(closed.textContent).toContain("Closed");
+	expect(closed.querySelector("time")?.getAttribute("datetime")).toBe(CLOSED_AT);
+	expect(
+		within(first as HTMLElement).getByRole("button", { name: `Reopen ${CS101.title}` }),
+	).toBeTruthy();
+	expect(within(second as HTMLElement).queryByTestId("courses-row-closed")).toBeNull();
+	expect(
+		within(second as HTMLElement).getByRole("button", { name: `Close ${CS240.title}` }),
+	).toBeTruthy();
+});
+
+test("Close asks first, then closes that course and says so", async () => {
+	const calls = serveAdmin([CS101, CS240]);
+	renderWithQuery(<CoursesGroup />);
+
+	fireEvent.click(await screen.findByRole("button", { name: `Close ${CS240.title}` }));
+	const dialog = await screen.findByTestId("dialog-close-course");
+	expect(dialog.textContent).toContain(`Close ${CS240.title}?`);
+	fireEvent.click(within(dialog).getByRole("button", { name: "Close course" }));
+
+	await waitFor(() => expect(calls).toEqual([`POST /admin/courses/${CS240.id}/close`]));
+	expect(await screen.findByText(`${CS240.title} is closed`)).toBeTruthy();
+	expect(
+		await screen.findByRole("button", { name: `Reopen ${CS240.title}` }),
+	).toBeTruthy();
+});
+
+test("Reopen asks first, then reopens the course", async () => {
+	const calls = serveAdmin([{ ...CS101, closedAt: CLOSED_AT }]);
+	renderWithQuery(<CoursesGroup />);
+
+	fireEvent.click(await screen.findByRole("button", { name: `Reopen ${CS101.title}` }));
+	fireEvent.click(
+		within(await screen.findByTestId("dialog-reopen-course")).getByRole("button", {
+			name: "Reopen course",
+		}),
+	);
+	await waitFor(() =>
+		expect(calls).toEqual([`POST /admin/courses/${CS101.id}/reopen`]),
+	);
+	await waitFor(() => expect(screen.queryByTestId("courses-row-closed")).toBeNull());
+});
+
+test("the removed students list loads when opened, and Lift asks first", async () => {
+	const calls = serveAdmin([CS101]);
+	renderWithQuery(<CoursesGroup />);
+
+	const details = (await screen.findByTestId("course-removals")) as HTMLDetailsElement;
+	details.open = true;
+	fireEvent(details, new Event("toggle"));
+	expect(await within(details).findByText("Sam Student")).toBeTruthy();
+	expect(details.querySelector("time")?.getAttribute("datetime")).toBe(SAM.removedAt);
+
+	fireEvent.click(
+		within(details).getByRole("button", { name: "Lift removal of Sam Student" }),
+	);
+	const dialog = await screen.findByTestId("dialog-lift-removal");
+	expect(dialog.textContent).toContain(
+		`Lift the removal of Sam Student from ${CS101.title}?`,
+	);
+	fireEvent.click(within(dialog).getByRole("button", { name: "Lift removal" }));
+
+	await waitFor(() =>
+		expect(calls).toEqual([
+			`POST /admin/courses/${CS101.id}/members/${SAM.userId}/lift`,
+		]),
+	);
+	expect(
+		await within(details).findByText("Nobody is removed from this course."),
+	).toBeTruthy();
 });

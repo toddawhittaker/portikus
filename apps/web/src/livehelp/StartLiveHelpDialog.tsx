@@ -41,6 +41,13 @@ export function startError(error: unknown): ApiError | unknown {
 			error.code,
 		);
 	}
+	if (error.code === "COURSE_CLOSED") {
+		return new ApiError(
+			error.status,
+			"That course is closed, so its instructors cannot be asked for live help.",
+			error.code,
+		);
+	}
 	if (error.code === "VALIDATION_FAILED") {
 		return new ApiError(
 			error.status,

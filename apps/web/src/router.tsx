@@ -42,7 +42,7 @@ import { OpenPreviewPage } from "./preview/OpenPreviewPage.js";
 import { ProjectIndex } from "./projects/ProjectIndex.js";
 import { useProjects } from "./projects/queries.js";
 import { SecondFactorPage } from "./second-factor/SecondFactorPage.js";
-import { gatePath, useMe } from "./useMe.js";
+import { COURSE_CLOSED_PATH, gatePath, useMe } from "./useMe.js";
 import { WorkspacePage } from "./WorkspacePage.js";
 import { WorkArea } from "./work/WorkArea.js";
 
@@ -73,6 +73,10 @@ const LiveHelpPage = lazyPage(
 const LiveSessionPage = lazyPage(
 	() => import("./course/live/LiveSessionPage.js"),
 	(module) => module.LiveSessionPage,
+);
+const CourseClosedPage = lazyPage(
+	() => import("./course-closed/CourseClosedPage.js"),
+	(module) => module.CourseClosedPage,
 );
 const HelpPage = lazyPage(
 	() => import("./help/HelpPage.js"),
@@ -158,6 +162,17 @@ const acceptableUseRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/acceptable-use",
 	component: AcceptableUsePage,
+});
+
+/** A student whose courses are all closed downloads their projects here (SPEC.md section 5.2). */
+const courseClosedRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: COURSE_CLOSED_PATH,
+	component: () => (
+		<Lazy>
+			<CourseClosedPage />
+		</Lazy>
+	),
 });
 
 const unlinkedRoute = createRoute({
@@ -512,6 +527,7 @@ export const routeTree = rootRoute.addChildren([
 	changePasswordRoute,
 	secondFactorRoute,
 	acceptableUseRoute,
+	courseClosedRoute,
 	unlinkedRoute,
 	linkRoute,
 	linkStartRoute,

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import {
+	approvedOrigins,
 	findPlatform,
 	type LtiPlatform,
 	loadPlatformsFile,
@@ -39,9 +40,40 @@ describe("parsePlatformsFile", () => {
 		expect(parsePlatformsFile(file(canvas))).toEqual([canvas]);
 	});
 
-	test("accepts two registrations sharing an issuer with different client ids", () => {
-		const second = { ...canvas, name: "Canvas 2", clientId: "2" };
+	test("accepts two registrations with different issuers", () => {
+		const second = {
+			...canvas,
+			name: "Moodle",
+			issuer: "https://moodle.example.edu",
+			clientId: "2",
+		};
 		expect(parsePlatformsFile(file(canvas, second))).toHaveLength(2);
+	});
+
+	test("refuses a second registration of one issuer, whatever its client id, key set or deployments", () => {
+		const second = {
+			...canvas,
+			name: "Canvas 2",
+			clientId: "2",
+			keysetUrl: "https://sso.canvaslms.com/other-jwks",
+			deploymentIds: ["9:z"],
+		};
+		const message = problem(file(canvas, second));
+		expect(message).toContain("platforms.1.issuer");
+		expect(message).toContain(`"${canvas.issuer}" is already registered by "Canvas"`);
+		expect(message).toContain('remove "Canvas 2"');
+	});
+
+	test("names each later duplicate of an issuer once", () => {
+		const message = problem(
+			file(
+				canvas,
+				{ ...canvas, name: "B", clientId: "b" },
+				{ ...canvas, name: "C", clientId: "c" },
+			),
+		);
+		expect(message).toContain("platforms.1.issuer");
+		expect(message).toContain("platforms.2.issuer");
 	});
 
 	test("allows http only for a mock registration", () => {
@@ -124,10 +156,134 @@ describe("parsePlatformsFile", () => {
 		[
 			"a duplicate issuer and client id",
 			file(canvas, { ...canvas, name: "Other" }),
-			"platforms.1: duplicate issuer and clientId",
+			"platforms.1.issuer",
+		],
+		[
+			"a service origin with a path",
+			file({ ...canvas, serviceOrigins: ["https://lms.example.edu/api"] }),
+			"platforms.0.serviceOrigins.0",
+		],
+		[
+			"a service origin with a trailing slash",
+			file({ ...canvas, serviceOrigins: ["https://lms.example.edu/"] }),
+			"platforms.0.serviceOrigins.0",
+		],
+		[
+			"a service origin that is not a URL",
+			file({ ...canvas, serviceOrigins: ["lms.example.edu"] }),
+			"platforms.0.serviceOrigins.0",
+		],
+		[
+			"a service origin in capitals",
+			file({ ...canvas, serviceOrigins: ["https://LMS.example.edu"] }),
+			"platforms.0.serviceOrigins.0",
+		],
+		[
+			"a non-web service origin even for a mock",
+			file({ ...canvas, serviceOrigins: ["ftp://lms.example.edu"], mock: true }),
+			"platforms.0.serviceOrigins.0",
+		],
+		[
+			"an http service origin without mock",
+			file({ ...canvas, serviceOrigins: ["http://lms.example.edu"] }),
+			"platforms.0.serviceOrigins.0: must be an https origin",
+		],
+		[
+			"eleven service origins",
+			file({
+				...canvas,
+				serviceOrigins: Array.from(
+					{ length: 11 },
+					(_, i) => `https://h${i}.example.edu`,
+				),
+			}),
+			"platforms.0.serviceOrigins",
 		],
 	])("refuses %s", (_label, data, expected) => {
 		expect(problem(data)).toContain(expected);
+	});
+});
+
+describe("allowRepeatedIssuers", () => {
+	const second = { ...canvas, name: "Canvas 2", clientId: "2" };
+
+	test("keeps both registrations in file order, for the API at start", () => {
+		expect(
+			parsePlatformsFile(file(canvas, second), { allowRepeatedIssuers: true }),
+		).toEqual([canvas, second]);
+	});
+
+	test("still refuses a repeated name and every other problem", () => {
+		expect(() =>
+			parsePlatformsFile(file(canvas, { ...canvas, clientId: "2" }), {
+				allowRepeatedIssuers: true,
+			}),
+		).toThrow(/duplicate name "Canvas"/);
+		expect(() =>
+			parsePlatformsFile(file(canvas, { ...second, keysetUrl: "nope" }), {
+				allowRepeatedIssuers: true,
+			}),
+		).toThrow(/keysetUrl/);
+	});
+
+	test("is off by default", () => {
+		expect(problem(file(canvas, second))).toContain("already registered");
+	});
+});
+
+describe("serviceOrigins", () => {
+	test("keeps up to ten https origins, with a port", () => {
+		const serviceOrigins = Array.from(
+			{ length: 10 },
+			(_, i) => `https://h${i}.example.edu:8443`,
+		);
+		expect(parsePlatformsFile(file({ ...canvas, serviceOrigins }))[0]).toEqual({
+			...canvas,
+			serviceOrigins,
+		});
+	});
+
+	test("allows an http origin for a mock registration", () => {
+		const mock = {
+			...canvas,
+			issuer: "http://10.100.0.1:8765",
+			authLoginUrl: "http://10.100.0.1:8765/authorize",
+			keysetUrl: "http://10.100.0.1:8765/jwks",
+			serviceOrigins: ["http://10.100.0.1:8766"],
+			mock: true,
+		};
+		expect(parsePlatformsFile(file(mock))[0]?.serviceOrigins).toEqual([
+			"http://10.100.0.1:8766",
+		]);
+	});
+});
+
+describe("approvedOrigins", () => {
+	test("is the origins of the issuer and the three URLs, then the service origins, each once", () => {
+		expect(
+			approvedOrigins({
+				...canvas,
+				authTokenUrl: "https://sso.canvaslms.com/login/oauth2/token",
+				serviceOrigins: ["https://roster.example.edu", "https://sso.canvaslms.com"],
+			}),
+		).toEqual([
+			"https://canvas.instructure.com",
+			"https://sso.canvaslms.com",
+			"https://roster.example.edu",
+		]);
+	});
+
+	test("skips an absent token URL and service origins", () => {
+		expect(approvedOrigins(canvas)).toEqual([
+			"https://canvas.instructure.com",
+			"https://sso.canvaslms.com",
+		]);
+	});
+
+	test("keeps a non-default port in the origin", () => {
+		expect(
+			approvedOrigins({ ...canvas, keysetUrl: "https://sso.canvaslms.com:8443/jwks" }),
+		).toContain("https://sso.canvaslms.com:8443");
 	});
 });
 
@@ -162,23 +318,26 @@ describe("loadPlatformsFile", () => {
 });
 
 describe("findPlatform", () => {
-	const second = { ...canvas, name: "Canvas 2", clientId: "2" };
-	const moodle = { ...canvas, name: "Moodle", issuer: "https://moodle.example.edu" };
+	const moodle = {
+		...canvas,
+		name: "Moodle",
+		issuer: "https://moodle.example.edu",
+		clientId: "2",
+	};
 
-	test("finds by issuer and client id", () => {
-		expect(findPlatform([canvas, second], canvas.issuer, "2")).toBe(second);
-	});
-
-	test("uses the only registration when client id is absent", () => {
+	test("finds by issuer", () => {
 		expect(findPlatform([canvas, moodle], moodle.issuer, undefined)).toBe(moodle);
 	});
 
-	test("refuses an absent client id when the issuer has several", () => {
-		expect(findPlatform([canvas, second], canvas.issuer, undefined)).toBeNull();
+	test("finds by issuer when the client id is its own", () => {
+		expect(findPlatform([canvas, moodle], moodle.issuer, "2")).toBe(moodle);
 	});
 
-	test("refuses an unknown pair", () => {
+	test("refuses another client id for the issuer", () => {
 		expect(findPlatform([canvas], canvas.issuer, "nope")).toBeNull();
+	});
+
+	test("refuses an unknown issuer", () => {
 		expect(
 			findPlatform([canvas], "https://evil.example.com", canvas.clientId),
 		).toBeNull();

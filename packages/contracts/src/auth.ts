@@ -49,6 +49,11 @@ export const MeResponse = AuthUser.extend({
 	 * section 24.13): enrol a factor, verify one, or nothing.
 	 */
 	secondFactor: z.enum(["enrol", "verify"]).nullable(),
+	/**
+	 * A student whose every course is closed: the account can only list,
+	 * download and start (SPEC.md section 5.2, "The post-course view").
+	 */
+	postCourse: z.boolean(),
 });
 export type MeResponse = z.infer<typeof MeResponse>;
 

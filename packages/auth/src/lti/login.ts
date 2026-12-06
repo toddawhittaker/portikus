@@ -24,6 +24,10 @@ export type LtiLoginResult =
 			nonce: string;
 			/** Where to send the browser: the platform's authorization endpoint. */
 			redirectUrl: string;
+			/** Goes in the state row: the launch's signed target must equal it. */
+			targetLinkUri: string;
+			/** Goes in the state row: the launch's signed deployment must equal it when sent. */
+			deploymentId: string | null;
 	  }
 	| { ok: false; reason: LtiLoginRefusal };
 
@@ -74,5 +78,13 @@ export function startLtiLogin(
 	for (const [key, value] of Object.entries(query)) {
 		url.searchParams.set(key, value);
 	}
-	return { ok: true, platform, state, nonce, redirectUrl: url.toString() };
+	return {
+		ok: true,
+		platform,
+		state,
+		nonce,
+		redirectUrl: url.toString(),
+		targetLinkUri: params.target_link_uri,
+		deploymentId: params.lti_deployment_id || null,
+	};
 }

@@ -21,9 +21,30 @@ export async function teachesCourse(
 }
 
 /**
- * True when the instructor teaches the course and the member holds any
- * membership in it: the only way an instructor may see a student's shared
- * project or usage (SPEC.md §5.2, ADR 0057).
+ * `teachesCourse` for an account that is not an administrator, which share
+ * and live help routes require: an administrator gets their 404 even with a
+ * teaching membership (SPEC.md §5.2, ADR 0063).
+ */
+export async function teachesCourseAsInstructor(
+	db: Kysely<Database>,
+	{ userId, courseId }: { userId: string; courseId: string },
+): Promise<boolean> {
+	const row = await db
+		.selectFrom("lti_memberships")
+		.innerJoin("users", "users.id", "lti_memberships.user_id")
+		.select("lti_memberships.user_id")
+		.where("lti_memberships.context_id", "=", courseId)
+		.where("lti_memberships.user_id", "=", userId)
+		.where("lti_memberships.role", "=", "instructor")
+		.where("users.role", "<>", "administrator")
+		.executeTakeFirst();
+	return row !== undefined;
+}
+
+/**
+ * True when the instructor teaches the course, is not an administrator, and
+ * the member holds any membership in it: the only way an instructor may see
+ * a student's shared project or usage, or help live (SPEC.md §5.2, ADR 0057).
  */
 export async function sharesCourseWith(
 	db: Kysely<Database>,
@@ -36,17 +57,19 @@ export async function sharesCourseWith(
 	const row = await db
 		.selectFrom("lti_memberships as teacher")
 		.innerJoin("lti_memberships as member", "member.context_id", "teacher.context_id")
+		.innerJoin("users as staff", "staff.id", "teacher.user_id")
 		.select("member.user_id")
 		.where("teacher.context_id", "=", courseId)
 		.where("teacher.user_id", "=", instructorId)
 		.where("teacher.role", "=", "instructor")
+		.where("staff.role", "<>", "administrator")
 		.where("member.user_id", "=", memberId)
 		.executeTakeFirst();
 	return row !== undefined;
 }
 
 /**
- * Every course the user belongs to, by title, with the names of its other
+ * Every open course the user belongs to, by title, with the names of its other
  * instructors: exactly who `sharesCourseWith` lets see the user's shared
  * project (SPEC.md §5.2, ADR 0057).
  */
@@ -65,6 +88,8 @@ export async function shareAudience(
 /**
  * The same courses and instructors as `shareAudience`, with each
  * instructor's user id, which a live help start names (ADR 0063).
+ * Administrators are left out, as `sharesCourseWith` leaves them out, and so
+ * are closed courses, which take no new shares or live help (SPEC.md 5.2).
  */
 export async function liveHelpAudience(
 	db: Kysely<Database>,
@@ -79,7 +104,11 @@ export async function liveHelpAudience(
 				.on("teacher.role", "=", "instructor")
 				.on("teacher.user_id", "!=", userId),
 		)
-		.leftJoin("users", "users.id", "teacher.user_id")
+		.leftJoin("users", (join) =>
+			join
+				.onRef("users.id", "=", "teacher.user_id")
+				.on("users.role", "<>", "administrator"),
+		)
 		.select([
 			"lti_contexts.id",
 			"lti_contexts.title",
@@ -87,6 +116,7 @@ export async function liveHelpAudience(
 			"users.display_name",
 		])
 		.where("own.user_id", "=", userId)
+		.where("lti_contexts.closed_at", "is", null)
 		.orderBy("lti_contexts.title")
 		.orderBy("lti_contexts.id")
 		.orderBy("users.display_name")

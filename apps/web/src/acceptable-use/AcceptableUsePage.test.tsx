@@ -76,6 +76,7 @@ test("the password gate comes before the acceptable-use gate", async () => {
 				...UNACCEPTED,
 				mustChangePassword: true,
 				localPassword: true,
+				postCourse: false,
 			});
 		return json(403, { code: "PASSWORD_CHANGE_REQUIRED", message: "no" });
 	});

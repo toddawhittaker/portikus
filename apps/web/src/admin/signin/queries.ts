@@ -1,8 +1,10 @@
 import {
 	AdminCoursesResponse,
 	AdminSignin,
+	CourseCloseResponse,
 	type CourseProfile,
 	CourseProfileResponse,
+	CourseRemovalsResponse,
 	isJobActive,
 	SITE_JOB_STALE_MS,
 	type SigninSettings,
@@ -92,6 +94,58 @@ export function useSetAdminCourseProfile() {
 			);
 			// An instructor's own list shows the profile too.
 			void client.invalidateQueries({ queryKey: ["courses"], exact: true });
+		},
+	});
+}
+
+/** Closes or reopens any course (SPEC.md section 5.2); the cached lists take the new state. */
+export function useSetAdminCourseClosed() {
+	const client = useQueryClient();
+	return useMutation({
+		mutationFn: ({ courseId, close }: { courseId: string; close: boolean }) =>
+			request(
+				CourseCloseResponse,
+				`/admin/courses/${courseId}/${close ? "close" : "reopen"}`,
+				{ method: "POST" },
+			),
+		onSuccess: (saved) => {
+			client.setQueryData<AdminCoursesResponse>(adminCoursesKey, (old) =>
+				old?.map((course) =>
+					course.id === saved.id ? { ...course, closedAt: saved.closedAt } : course,
+				),
+			);
+			// An instructor's own list and Course page show it too.
+			void client.invalidateQueries({ queryKey: ["courses"] });
+		},
+	});
+}
+
+const removalsKey = (courseId: string) =>
+	["admin", "courses", courseId, "removals"] as const;
+
+/** The students removed from one course, newest first; read only while shown. */
+export function useAdminCourseRemovals(courseId: string, enabled: boolean) {
+	return useQuery({
+		queryKey: removalsKey(courseId),
+		enabled,
+		queryFn: () =>
+			request(CourseRemovalsResponse, `/admin/courses/${courseId}/removals`),
+	});
+}
+
+/** Lifts one removal; the student leaves the cached list. */
+export function useAdminLiftRemoval(courseId: string) {
+	const client = useQueryClient();
+	return useMutation({
+		mutationFn: (userId: string) =>
+			request(z.unknown(), `/admin/courses/${courseId}/members/${userId}/lift`, {
+				method: "POST",
+			}),
+		onSuccess: (_body, userId) => {
+			client.setQueryData<CourseRemovalsResponse>(removalsKey(courseId), (old) =>
+				old?.filter((removal) => removal.userId !== userId),
+			);
+			void client.invalidateQueries({ queryKey: ["courses", courseId, "members"] });
 		},
 	});
 }

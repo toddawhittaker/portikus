@@ -2,7 +2,7 @@
  * The page-registered platforms join the operator's at start (ADR 0059): a
  * bad page file never stops the API, and the operator's file wins a clash.
  */
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, test } from "vitest";
@@ -82,20 +82,25 @@ describe("merging the page platforms file", () => {
 		expect((await load())?.platforms).toEqual([operator]);
 	});
 
-	test("an entry that repeats an operator name or pair is dropped", async () => {
+	test("an entry that repeats an operator name or issuer is dropped", async () => {
 		await writeFile(
 			pageFile,
 			JSON.stringify({
 				version: 1,
 				platforms: [
-					{ ...added, name: operator.name },
+					{ ...added, name: operator.name, issuer: "https://named.example.edu" },
 					{
 						...added,
 						name: "Same pair",
 						issuer: operator.issuer,
 						clientId: operator.clientId,
 					},
-					{ ...added, name: "Fine", clientId: "c2" },
+					{
+						...added,
+						name: "Fine",
+						clientId: "c2",
+						issuer: "https://fine.example.edu",
+					},
 				],
 			}),
 		);
@@ -129,40 +134,104 @@ describe("merging the page platforms file", () => {
 		).toBeUndefined();
 	});
 
-	test("a page entry naming a registered issuer with another key set is skipped and reported", async () => {
+	test("a page entry naming an operator issuer is not loaded, and the message names both", async () => {
 		await writeFile(
 			pageFile,
 			JSON.stringify({
 				version: 1,
 				platforms: [
-					{
-						...added,
-						name: "Impostor",
-						issuer: operator.issuer,
-						clientId: "other-client",
-						keysetUrl: "https://evil.example.com/jwks",
-					},
-					{
-						...added,
-						name: "Second Canvas",
-						clientId: "c2",
-						keysetUrl: "https://x.example/jwks",
-					},
+					{ ...added, name: "Impostor", issuer: operator.issuer, clientId: "other" },
 					added,
-					{ ...added, name: "Canvas again", clientId: "c3" },
-					{
-						...added,
-						name: "Operator twin",
-						clientId: "c4",
-						issuer: operator.issuer,
-						keysetUrl: operator.keysetUrl,
-					},
 				],
 			}),
 		);
-		const names = (await load())?.platforms.map((p) => p.name);
-		expect(names).toEqual(["Operator LMS", "Second Canvas", "Operator twin"]);
+		const lti = await load();
+		expect(lti?.platforms.map((p) => p.name)).toEqual(["Operator LMS", added.name]);
+		expect(skipped).toHaveLength(1);
+		expect(skipped[0]).toContain(operator.name);
+		expect(skipped[0]).toContain(operator.issuer);
+		expect(skipped[0]).toContain('Remove "Impostor"');
+	});
+
+	test("of two page entries sharing an issuer the first loads, the rest of the file loads, and the file is not rewritten", async () => {
+		const other = {
+			...added,
+			name: "Moodle",
+			issuer: "https://moodle.example.edu",
+			clientId: "m1",
+		};
+		const text = JSON.stringify({
+			version: 1,
+			platforms: [added, { ...added, name: "Canvas again", clientId: "c2" }, other],
+		});
+		await writeFile(pageFile, text);
+		const lti = await load();
+		expect(lti?.platforms.map((p) => p.name)).toEqual([
+			"Operator LMS",
+			"Canvas",
+			"Moodle",
+		]);
+		expect(skipped).toHaveLength(1);
+		expect(skipped[0]).toContain(added.issuer);
+		expect(skipped[0]).toContain('registered by "Canvas"');
+		expect(skipped[0]).toContain('Remove "Canvas again" from the LMS page');
+		expect(await readFile(pageFile, "utf8")).toBe(text);
+	});
+
+	test("of two operator entries sharing an issuer the first loads, the start goes on, and the file is not rewritten", async () => {
+		const second = {
+			...operator,
+			name: "Second",
+			clientId: "x",
+		};
+		const other = {
+			...operator,
+			name: "Other LMS",
+			issuer: "https://other.example.edu",
+			clientId: "o1",
+		};
+		const text = JSON.stringify({ version: 1, platforms: [operator, second, other] });
+		await writeFile(operatorFile, text);
+		await writeFile(pageFile, JSON.stringify({ version: 1, platforms: [added] }));
+		const lti = await load();
+		expect(lti?.platforms.map((p) => p.name)).toEqual([
+			"Operator LMS",
+			"Other LMS",
+			"Canvas",
+		]);
+		expect(skipped).toHaveLength(1);
+		expect(skipped[0]).toContain(operator.issuer);
+		expect(skipped[0]).toContain('registered by "Operator LMS"');
+		expect(skipped[0]).toContain('Remove "Second" from the operator\'s file');
+		expect(await readFile(operatorFile, "utf8")).toBe(text);
+	});
+
+	test("a repeat inside each file and across them reports every one and loads one registration per issuer", async () => {
+		await writeFile(
+			operatorFile,
+			JSON.stringify({
+				version: 1,
+				platforms: [operator, { ...operator, name: "Op twin", clientId: "t" }],
+			}),
+		);
+		await writeFile(
+			pageFile,
+			JSON.stringify({
+				version: 1,
+				platforms: [
+					added,
+					{ ...added, name: "Canvas twin", clientId: "c9" },
+					{ ...added, name: "Op copy", issuer: operator.issuer, clientId: "c8" },
+				],
+			}),
+		);
+		const lti = await load();
+		expect(lti?.platforms.map((p) => p.name)).toEqual(["Operator LMS", "Canvas"]);
 		expect(skipped).toHaveLength(3);
-		expect(skipped.join(" ")).toContain("Impostor");
+		expect(skipped.join("\n")).toContain('Remove "Op twin"');
+		expect(skipped.join("\n")).toContain('Remove "Canvas twin"');
+		expect(skipped.join("\n")).toContain('Remove "Op copy"');
+		const issuers = lti?.platforms.map((p) => p.issuer) ?? [];
+		expect(new Set(issuers).size).toBe(issuers.length);
 	});
 });

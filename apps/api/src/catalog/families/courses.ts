@@ -1,6 +1,7 @@
 import {
 	AgentUsageQuery,
 	AgentUsageResponse,
+	CourseCloseResponse,
 	CourseLiveHelpDetail,
 	CourseLiveHelpResponse,
 	CourseMembersResponse,
@@ -38,7 +39,7 @@ export const operations: OperationRecords = {
 	"GET /courses/:courseId/members": {
 		name: "courses.members",
 		description:
-			"Lists the people in one of your courses, with each person's role, last sign-in and workspace state, plus whether the roster can be synced.",
+			"Lists the people in one of your courses, with each person's role, last sign-in and workspace state, the students you removed, and whether the course is closed and the roster can be synced.",
 		risk: "read",
 		audience: "instructor",
 		tool: true,
@@ -48,11 +49,40 @@ export const operations: OperationRecords = {
 	"POST /courses/:courseId/members/:userId/remove": {
 		name: "courses.remove_member",
 		description:
-			"Removes one student from your course; they are added back the next time they open the course from the learning platform.",
+			"Removes one student from your course; they stay removed, even when they open the course from the learning platform again, until you lift the removal.",
 		risk: "destructive",
 		audience: "instructor",
 		tool: false,
 		input: { params: CourseMemberParam },
+	},
+	"POST /courses/:courseId/members/:userId/lift": {
+		name: "courses.lift_removal",
+		description:
+			"Lifts the removal of one student from your course, so the next time they open it from the learning platform they are added back.",
+		risk: "change",
+		audience: "instructor",
+		tool: false,
+		input: { params: CourseMemberParam },
+	},
+	"POST /courses/:courseId/close": {
+		name: "courses.close",
+		description:
+			"Closes one of your courses at the end of term: its students can then only download their projects, live help in it ends, and it takes no new shares. You keep full access. Returns when it was closed.",
+		risk: "change",
+		audience: "instructor",
+		tool: false,
+		input: { params: CourseParam },
+		output: CourseCloseResponse,
+	},
+	"POST /courses/:courseId/reopen": {
+		name: "courses.reopen",
+		description:
+			"Reopens one of your closed courses, which gives its students their normal access back.",
+		risk: "change",
+		audience: "instructor",
+		tool: false,
+		input: { params: CourseParam },
+		output: CourseCloseResponse,
 	},
 	"PUT /courses/:courseId/profile": {
 		name: "courses.set_profile",

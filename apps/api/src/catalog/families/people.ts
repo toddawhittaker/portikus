@@ -12,7 +12,9 @@ import {
 	AiUsageResponse,
 	AuditPage,
 	AuditQuery,
+	CourseCloseResponse,
 	CourseProfileResponse,
+	CourseRemovalsResponse,
 	CreateInvitationRequest,
 	CreateInvitationResponse,
 	HealthReport,
@@ -33,7 +35,7 @@ import {
 	UpdateAdminUserSettingsRequest,
 	UpdatePlatformSettingsRequest,
 } from "@portikus/contracts";
-import { CourseParam, UuidParam } from "../../http.js";
+import { CourseMemberParam, CourseParam, UuidParam } from "../../http.js";
 import type { OperationRecords } from "../types.js";
 
 /** This family's operations, keyed by `"METHOD url"`. */
@@ -331,5 +333,44 @@ export const operations: OperationRecords = {
 		tool: false,
 		input: { params: CourseParam, body: SetCourseProfileRequest },
 		output: CourseProfileResponse,
+	},
+	"POST /admin/courses/:courseId/close": {
+		name: "courses.close_any",
+		description:
+			"Closes any course: its students can then only download their projects, live help in it ends, and it takes no new shares. Its instructors keep full access.",
+		risk: "change",
+		audience: "administrator",
+		tool: false,
+		input: { params: CourseParam },
+		output: CourseCloseResponse,
+	},
+	"POST /admin/courses/:courseId/reopen": {
+		name: "courses.reopen_any",
+		description:
+			"Reopens any closed course, which gives its students their normal access back.",
+		risk: "change",
+		audience: "administrator",
+		tool: false,
+		input: { params: CourseParam },
+		output: CourseCloseResponse,
+	},
+	"GET /admin/courses/:courseId/removals": {
+		name: "courses.removals_any",
+		description:
+			"Lists the students an instructor removed from any course, newest first, with when each was removed.",
+		risk: "read",
+		audience: "administrator",
+		tool: false,
+		input: { params: CourseParam },
+		output: CourseRemovalsResponse,
+	},
+	"POST /admin/courses/:courseId/members/:userId/lift": {
+		name: "courses.lift_removal_any",
+		description:
+			"Lifts the removal of one student from any course, so their next launch from the learning platform adds them back.",
+		risk: "change",
+		audience: "administrator",
+		tool: false,
+		input: { params: CourseMemberParam },
 	},
 };

@@ -49,7 +49,7 @@ function failureText(job: SiteJobView): string {
 		case "api_restart_failed":
 			return "The change was saved, but the API did not restart. Restart it from the server.";
 		case "operator_platform":
-			return "The operator's file already registers that platform, so nothing was changed.";
+			return "The operator's file already registers an LMS platform with that issuer, so nothing was changed.";
 		case "invalid_value":
 		case "invalid_request":
 		case "too_many":

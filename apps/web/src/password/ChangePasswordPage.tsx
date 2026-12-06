@@ -1,7 +1,8 @@
-import { Button, useToast } from "@portikus/ui";
+import { useToast } from "@portikus/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { Navigate, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
+import { SignOutFooter } from "../pages/SignOutFooter.js";
 import { StandalonePage } from "../pages/StandalonePage.js";
 import { useMe } from "../useMe.js";
 import { ChangePasswordForm } from "./ChangePasswordForm.js";
@@ -15,7 +16,6 @@ export function ChangePasswordPage() {
 	const client = useQueryClient();
 	const navigate = useNavigate();
 	const toast = useToast();
-	const signOutForm = useRef<HTMLFormElement>(null);
 	const heading = useRef<HTMLHeadingElement>(null);
 	// The heading renders once the session loads, so focus it then.
 	useEffect(() => {
@@ -50,17 +50,7 @@ export function ChangePasswordPage() {
 				oneTime={true}
 				onChanged={changed}
 			/>
-			<hr className="pk-divider" />
-			<div className="pk-actions">
-				<Button
-					variant="secondary"
-					iconStart="sign-out"
-					onClick={() => signOutForm.current?.requestSubmit()}
-				>
-					Sign out
-				</Button>
-			</div>
-			<form ref={signOutForm} method="post" action="/auth/logout" className="hidden" />
+			<SignOutFooter />
 		</StandalonePage>
 	);
 }

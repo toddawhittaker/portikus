@@ -164,6 +164,7 @@ export function createFakeAgentState(token: string) {
 		},
 		stopHold: null as { arrived: () => void; released: Promise<void> } | null,
 		diffHold: null as { arrived: () => void; released: Promise<void> } | null,
+		restoreHold: null as { arrived: () => void; released: Promise<void> } | null,
 	};
 
 	// What each workspace key is listening on, who is watching it, and which

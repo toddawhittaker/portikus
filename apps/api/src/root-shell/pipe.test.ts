@@ -48,6 +48,7 @@ const ADMIN: AuthUser = {
 	mustAcceptUse: false,
 	secondFactor: null,
 	secondFactorApplies: false,
+	postCourse: false,
 };
 
 /** Just enough of a browser WebSocket for the pipe. */

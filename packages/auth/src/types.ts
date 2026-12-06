@@ -30,6 +30,11 @@ export interface AuthUser {
 	secondFactor: "enrol" | "verify" | null;
 	/** This session is one the second-factor check covers; only such a session may manage factors. */
 	secondFactorApplies: boolean;
+	/**
+	 * A student whose every LMS course is closed: only the project list,
+	 * download and start remain (SPEC.md section 5.2, "The post-course view").
+	 */
+	postCourse: boolean;
 }
 
 /** Everything the auth helpers need, validated by the service's config loader. */

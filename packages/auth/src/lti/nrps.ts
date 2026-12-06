@@ -2,6 +2,7 @@ import { createPrivateKey, randomUUID } from "node:crypto";
 import { createOutboundFetch, type OutboundFetch } from "@portikus/observability";
 import { SignJWT } from "jose";
 import { z } from "zod";
+import { BodyTooLargeError, readCapped } from "./read-capped.js";
 import { type LtiRole, mapLtiRoles } from "./roles.js";
 import { toolKeyId } from "./tool-key.js";
 
@@ -59,7 +60,10 @@ const memberSchema = z.object({
 	status: z.enum(["Active", "Inactive", "Deleted"]).optional(),
 });
 
-const pageSchema = z.object({ members: z.array(memberSchema) });
+const pageSchema = z.object({
+	context: z.object({ id: z.string() }),
+	members: z.array(memberSchema),
+});
 
 export interface NrpsTokenInput {
 	/** The platform's OAuth 2 token endpoint. */
@@ -77,26 +81,9 @@ export interface NrpsMembershipsInput {
 	membershipsUrl: string;
 	/** From {@link requestNrpsToken}. Never log it. */
 	accessToken: string;
+	/** The LMS's id of the course; every page must name this course. */
+	contextId: string;
 	proxyUrl?: string | null;
-}
-
-/** Read a body, giving up once it passes `maxBytes`. */
-async function readCapped(response: Response, maxBytes: number): Promise<string> {
-	if (!response.body) return "";
-	const reader = response.body.getReader();
-	const chunks: Uint8Array[] = [];
-	let total = 0;
-	for (;;) {
-		const { done, value } = await reader.read();
-		if (done) break;
-		total += value.byteLength;
-		if (total > maxBytes) {
-			await reader.cancel();
-			throw new NrpsError("cap_exceeded", `response body over ${maxBytes} bytes`);
-		}
-		chunks.push(value);
-	}
-	return Buffer.concat(chunks).toString("utf8");
 }
 
 function parseJson(text: string): unknown {
@@ -206,6 +193,7 @@ async function fetchPage(
 	outbound: OutboundFetch,
 	url: string,
 	accessToken: string,
+	contextId: string,
 ): Promise<{ members: z.infer<typeof memberSchema>[]; link: string | null }> {
 	const response = await send(outbound, url, {
 		method: "GET",
@@ -219,18 +207,29 @@ async function fetchPage(
 		await response.body?.cancel();
 		throw new NrpsError("http_error", "memberships refused", response.status);
 	}
-	const parsed = pageSchema.safeParse(
-		parseJson(await readCapped(response, MAX_PAGE_BODY_BYTES)),
-	);
+	let text: string;
+	try {
+		text = await readCapped(response, MAX_PAGE_BODY_BYTES);
+	} catch (error) {
+		if (error instanceof BodyTooLargeError) {
+			throw new NrpsError("cap_exceeded", error.message);
+		}
+		throw error;
+	}
+	const parsed = pageSchema.safeParse(parseJson(text));
 	if (!parsed.success) {
 		throw new NrpsError("bad_shape", "memberships page is not a member list");
+	}
+	// Another course's roster must never be applied to this one (SPEC.md 24.1).
+	if (parsed.data.context.id !== contextId) {
+		throw new NrpsError("bad_shape", "memberships page is for another course");
 	}
 	return { members: parsed.data.members, link: response.headers.get("link") };
 }
 
 /**
  * Every member of the course, following `Link: rel="next"` pages on the
- * memberships URL's own origin. Throws {@link NrpsError} on any failure, so
+ * memberships URL's own origin. Every page must name the expected course. Throws {@link NrpsError} on any failure, so
  * a caller applies a complete roster or nothing. A member listed twice is
  * kept once.
  */
@@ -253,6 +252,7 @@ export async function fetchNrpsMembers(
 			outbound,
 			url,
 			input.accessToken,
+			input.contextId,
 		);
 		seen += pageMembers.length;
 		if (seen > NRPS_MAX_MEMBERS) {

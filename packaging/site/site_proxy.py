@@ -14,7 +14,7 @@ from site_common import (
     LTI_ADMIN_FILE, MAX_FILE_BYTES, PROXY_HOSTS_FILE, SQUID_CONF, JobFailed, RunnerBase, journal, make_dir, open_dir,
     read_file,
 )
-from site_values import Refused, keys, check_hosts, check_platforms, keyset_clash, parse_json, url_host
+from site_values import Refused, keys, check_hosts, check_platforms, parse_json, url_host
 
 ADMIN_CONF = "admin.conf"
 LTI_CONF = "lti.conf"
@@ -155,10 +155,19 @@ class ProxyJobs(RunnerBase):
             keys(doc, ["version", "platforms"])
             if doc["version"] != 1:
                 raise Refused("invalid_request")
-            return check_platforms(doc["platforms"])
+            platforms = check_platforms(doc["platforms"], repeated_issuers=True)
         except Refused:
             journal("lti-platforms-admin.json is not a valid page file; reading it as empty")
             return []
+        # Only what the API loads at start gets hosts (apps/api/src/lti/deps.ts): the operator's file wins on an
+        # issuer, and within this file the first entry for an issuer wins.
+        held = {p.get("issuer") for p in self.operator_platforms()}
+        loaded = []
+        for p in platforms:
+            if p["issuer"] not in held:
+                loaded.append(p)
+                held.add(p["issuer"])
+        return loaded
 
     def operator_platforms(self):
         """The platforms in the operator's file, which wins on a clash."""
@@ -194,11 +203,9 @@ class ProxyJobs(RunnerBase):
     def do_lti_platforms(self, body):
         platforms = body["platforms"]
         operator = self.operator_platforms()
-        reserved = {(p.get("issuer"), p.get("clientId")) for p in operator}
-        keysets = {}
-        for p in operator:
-            keysets.setdefault(p.get("issuer"), set()).add(p.get("keysetUrl"))
-        if any((p["issuer"], p["clientId"]) in reserved or keyset_clash(p, keysets) for p in platforms):
+        # One registration per issuer across both files (SPEC.md 5.1); nothing already registered is changed.
+        reserved = {p.get("issuer") for p in operator}
+        if any(p["issuer"] in reserved for p in platforms):
             raise Refused("operator_platform")
         check_name = "." + os.path.basename(self.lti_admin_file) + ".check"
         etc_fd = open_dir(os.path.dirname(self.lti_admin_file))

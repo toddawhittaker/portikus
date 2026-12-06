@@ -1,5 +1,5 @@
 import { createPublicKey, generateKeyPairSync, verify } from "node:crypto";
-import { createOidcClient } from "@portikus/auth";
+import { createOidcClient, type LtiPlatform } from "@portikus/auth";
 import {
 	createTestDb,
 	dbDescribe,
@@ -53,7 +53,10 @@ afterAll(async () => {
 	await testDb.close();
 });
 
-function build(keyPem: string | null): FastifyInstance {
+function build(
+	keyPem: string | null,
+	platforms: LtiPlatform[] = [lms.platform],
+): FastifyInstance {
 	const config = testConfig("http://127.0.0.1:1/unused", {
 		PROJECT_TEMPLATES: `${TEMPLATE.name}=${TEMPLATE.url}`,
 		projectTemplates: [TEMPLATE],
@@ -65,7 +68,7 @@ function build(keyPem: string | null): FastifyInstance {
 		config,
 		logger: collected.logger,
 		oidc: createOidcClient(toAuthOptions(config)),
-		lti: { platforms: [lms.platform], toolKeyPem: keyPem },
+		lti: { platforms, toolKeyPem: keyPem },
 	});
 }
 
@@ -271,6 +274,7 @@ dbDescribe("submitting the picker", () => {
 					type: "ltiResourceLink",
 					title: "Lab One",
 					url: `${PUBLIC_URL}/`,
+					window: { targetName: "_blank" },
 					custom: { portikus_project: "Lab One", portikus_template: "Starter" },
 				},
 			],
@@ -312,6 +316,7 @@ dbDescribe("submitting the picker", () => {
 				type: "ltiResourceLink",
 				title: "Ipeds Oracle",
 				url: `${PUBLIC_URL}/`,
+				window: { targetName: "_blank" },
 				custom: {
 					portikus_project: "Ipeds Oracle",
 					portikus_repository: "https://github.com/owner/ipeds-oracle.git",
@@ -424,6 +429,116 @@ dbDescribe("submitting the picker", () => {
 		});
 		expect(res.statusCode).toBe(403);
 	});
+
+	test.each([
+		["an IPv6 host with no closing bracket", "https://[bad/repo.git"],
+		["a port that is not a number", "https://host:abc/repo.git"],
+		["a forbidden character in the host", "https://ex<ample.com/repo.git"],
+		["an empty user name and password", "https://:@example.com/repo.git"],
+	])(
+		"a repository with %s is an editable error with a blank or an explicit name, and the corrected URL goes through once",
+		async (_label, url) => {
+			const { handle } = await openPicker();
+			for (const project of ["", "Lab"]) {
+				const res = await submit({
+					handle,
+					choice: "repository",
+					repository: url,
+					project,
+				});
+				expect(res.statusCode).toBe(400);
+				expect(res.body).toContain("must be a public https URL");
+				expect(hidden(res.body, "handle")).toBe(handle);
+				expect(res.body).not.toContain('name="JWT"');
+			}
+			expect(await rows("lti_deep_link_requests")).toHaveLength(1);
+			expect(
+				await testDb.db
+					.selectFrom("audit_events")
+					.selectAll()
+					.where("action", "=", "lti.deep_link")
+					.execute(),
+			).toEqual([]);
+
+			const fixed = await submit({
+				handle,
+				choice: "repository",
+				repository: "https://Example.com/owner/lab.git",
+				project: "",
+			});
+			expect(fixed.statusCode).toBe(200);
+			const claims = verifiedClaims(hidden(fixed.body, "JWT"));
+			expect(claims[`${LTI_DL_CLAIM}content_items`]).toMatchObject([
+				{
+					title: "Lab",
+					custom: { portikus_repository: "https://example.com/owner/lab.git" },
+				},
+			]);
+			const audit = await testDb.db
+				.selectFrom("audit_events")
+				.selectAll()
+				.where("action", "=", "lti.deep_link")
+				.execute();
+			expect(audit).toHaveLength(1);
+			expect(audit[0]?.metadata).toMatchObject({
+				source: "repository",
+				repositoryHost: "example.com",
+			});
+			const again = await submit({ handle, choice: "template:Starter" });
+			expect(again.body).toContain("This page has expired");
+		},
+	);
+
+	test.each([
+		[
+			"its deployment is removed",
+			() => [{ ...lms.platform, deploymentIds: ["dep-2"] }],
+		],
+		["its registration is removed", () => []],
+	])("a picker signs nothing once %s", async (_label, platforms) => {
+		const { handle } = await openPicker();
+		await app.close();
+		app = build(toolKeyPem, platforms());
+		await app.ready();
+		const res = await submit({ handle, choice: "template:Starter", project: "Lab" });
+		expect(res.statusCode).toBe(403);
+		expect(res.body).toContain("This link can no longer be added");
+		expect(res.body).not.toContain('name="JWT"');
+		expect(
+			await testDb.db
+				.selectFrom("audit_events")
+				.selectAll()
+				.where("action", "=", "lti.deep_link")
+				.execute(),
+		).toEqual([]);
+	});
+
+	test.each([
+		[["iframe", "window"], { window: { targetName: "_blank" } }],
+		[["iframe", "embed"], { iframe: {} }],
+		[["popup", "overlay"], {}],
+	])(
+		"a request accepting %j gets a link presented as it supports",
+		async (targets, expected) => {
+			const { handle } = await openPicker((claims) => {
+				const key = `${LTI_DL_CLAIM}deep_linking_settings`;
+				claims[key] = {
+					...(claims[key] as object),
+					accept_presentation_document_targets: targets,
+				};
+			});
+			const res = await submit({ handle, choice: "template:Starter", project: "Lab" });
+			expect(res.statusCode).toBe(200);
+			const [item] = verifiedClaims(hidden(res.body, "JWT"))[
+				`${LTI_DL_CLAIM}content_items`
+			] as Record<string, unknown>[];
+			expect({ window: item?.window, iframe: item?.iframe }).toEqual({
+				window: undefined,
+				iframe: undefined,
+				...expected,
+			});
+		},
+	);
 
 	test("with no tool key the submit answers 503 and keeps the request", async () => {
 		const { handle } = await openPicker();

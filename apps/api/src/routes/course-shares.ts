@@ -1,3 +1,4 @@
+import { requireUser } from "@portikus/auth";
 import {
 	ChecksResponse,
 	type CourseSharesResponse,
@@ -12,9 +13,9 @@ import {
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { sql } from "kysely";
 import { AGENT_TIMEOUT_MS, readAgentError } from "../agent-client.js";
-import { taughtCourseId } from "../courses/membership.js";
+import { teachesCourseAsInstructor } from "../courses/membership.js";
 import type { ServerDeps } from "../deps.js";
-import { parseOr400, sendError } from "../http.js";
+import { CourseParam, parseOr400, sendError } from "../http.js";
 import {
 	GIT_DIFF_BUDGET_MS,
 	GIT_STATUS_BUDGET_MS,
@@ -28,6 +29,7 @@ import {
 	treeQuery,
 } from "../workspaces/file-relay.js";
 import { agentUrl, sendAgentError } from "../workspaces/project-scope.js";
+import { ownerInCourseSql } from "../workspaces/project-share.js";
 import {
 	filterGitStatus,
 	filterTree,
@@ -140,15 +142,23 @@ export function registerCourseShareRoutes(
 			done(null, payload);
 		});
 
+		// The course's current instructors only, never an administrator, and
+		// only shares that name this course (SPEC.md §5.2).
 		instance.get("/courses/:courseId/shares", async (request, reply) => {
-			const courseId = await taughtCourseId(db, request);
-			if (!courseId) return sendError(reply, 404, "NOT_FOUND", "Not found.");
+			const user = requireUser(request);
+			const params = CourseParam.safeParse(request.params);
+			const courseId = params.success ? params.data.courseId : null;
+			if (
+				!courseId ||
+				!(await teachesCourseAsInstructor(db, { userId: user.id, courseId }))
+			) {
+				return sendError(reply, 404, "NOT_FOUND", "Not found.");
+			}
 			const rows = await db
 				.selectFrom("project_shares")
 				.innerJoin("projects", "projects.id", "project_shares.project_id")
 				.innerJoin("workspaces", "workspaces.id", "projects.workspace_id")
 				.innerJoin("users", "users.id", "workspaces.owner_user_id")
-				.innerJoin("lti_memberships", "lti_memberships.user_id", "users.id")
 				.select([
 					"projects.id as project_id",
 					"projects.name",
@@ -158,10 +168,11 @@ export function registerCourseShareRoutes(
 					"project_shares.ends_at",
 					"workspaces.state",
 				])
-				.where("lti_memberships.context_id", "=", courseId)
+				.where("project_shares.course_id", "=", courseId)
 				.where("project_shares.ended_at", "is", null)
 				.where("project_shares.ends_at", ">", sql<Date>`now()`)
 				.where("projects.state", "=", "active")
+				.where(ownerInCourseSql(sql.ref<string>("users.id"), courseId))
 				.orderBy("users.display_name")
 				.orderBy("projects.name")
 				.execute();

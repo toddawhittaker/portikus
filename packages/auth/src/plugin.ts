@@ -153,11 +153,12 @@ function isExempt(request: FastifyRequest): boolean {
 type GateCode =
 	| "SECOND_FACTOR_REQUIRED"
 	| "PASSWORD_CHANGE_REQUIRED"
-	| "ACCEPTABLE_USE_REQUIRED";
+	| "ACCEPTABLE_USE_REQUIRED"
+	| "COURSE_CLOSED";
 
 type GatedUser = Pick<
 	AuthUser,
-	"mustChangePassword" | "mustAcceptUse" | "secondFactor"
+	"mustChangePassword" | "mustAcceptUse" | "secondFactor" | "postCourse"
 >;
 
 interface Gate {
@@ -178,6 +179,22 @@ const SECOND_FACTOR_ROUTES = [
 	"POST /me/second-factor/webauthn",
 	"POST /me/second-factor/webauthn/verify/start",
 	"POST /me/second-factor/webauthn/verify",
+];
+
+/**
+ * All a post-course student may still reach: their workspace, its start and
+ * the project list and download, so they can take their work away (SPEC.md
+ * section 5.2, "The post-course view").
+ */
+const POST_COURSE_ROUTES = [
+	"POST /workspaces",
+	"GET /workspaces/:id",
+	"HEAD /workspaces/:id",
+	"POST /workspaces/:id/start",
+	"GET /workspaces/:id/projects",
+	"HEAD /workspaces/:id/projects",
+	"GET /workspaces/:id/projects/:pid/download",
+	"HEAD /workspaces/:id/projects/:pid/download",
 ];
 
 /**
@@ -211,6 +228,12 @@ const GATES: Gate[] = [
 		message: "Accept the acceptable-use statement to continue.",
 		holds: (user) => user.mustAcceptUse === true,
 		allows: ["GET /me/acceptable-use", "POST /me/acceptable-use"],
+	},
+	{
+		code: "COURSE_CLOSED",
+		message: "Your course has closed. You can still download your projects.",
+		holds: (user) => user.postCourse === true,
+		allows: POST_COURSE_ROUTES,
 	},
 ];
 

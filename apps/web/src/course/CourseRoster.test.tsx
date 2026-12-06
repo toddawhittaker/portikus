@@ -8,6 +8,7 @@ const COURSE = {
 	id: "55555555-5555-4555-8555-555555555555",
 	title: "CS 101 Intro to Programming",
 	platformName: "canvas",
+	closedAt: null,
 };
 const SAM_ID = "77777777-7777-4777-8777-777777777777";
 const PROJECT = "88888888-8888-4888-8888-888888888888";
@@ -140,6 +141,19 @@ test("a last sync that applied nothing reads Last tried, with the reason in word
 	expect(status.textContent).not.toContain("Last synced");
 	expect(status.textContent).toContain("refused Portikus's request for access");
 	expect(status.querySelector("time")?.getAttribute("datetime")).toBe(SYNCED);
+});
+
+test("an invalid roster names every way it can be refused, in plain words", async () => {
+	serve({ roster: { available: true, syncedAt: SYNCED, result: "invalid" } });
+	renderApp(`/course/${COURSE.id}`);
+
+	const status = await screen.findByTestId("roster-status");
+	expect(status.textContent).toContain("larger or shaped differently");
+	expect(status.textContent).toContain(
+		"address the learning system's registration does not approve",
+	);
+	expect(status.textContent).toContain("named a different course");
+	expect(status.textContent).toContain("Ask an administrator");
 });
 
 test("a roster refused for leaving no instructor says so", async () => {

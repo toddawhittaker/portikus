@@ -13,7 +13,12 @@ const canvas: LtiPlatform = {
 	deploymentIds: ["d1"],
 	mock: false,
 };
-const canvas2 = { ...canvas, name: "Canvas 2", clientId: "c2" };
+const canvas2 = {
+	...canvas,
+	name: "Moodle",
+	issuer: "https://moodle.example.edu",
+	clientId: "c2",
+};
 
 const params: LtiLoginParams = {
 	iss: canvas.issuer,
@@ -48,6 +53,19 @@ describe("startLtiLogin", () => {
 		});
 	});
 
+	test("returns the target and deployment hint the launch must match", () => {
+		const result = startLtiLogin([canvas], PUBLIC_URL, params);
+		expect(result.ok && [result.targetLinkUri, result.deploymentId]).toEqual([
+			`${PUBLIC_URL}/`,
+			"d1",
+		]);
+		const noHint = startLtiLogin([canvas], PUBLIC_URL, {
+			...params,
+			lti_deployment_id: "",
+		});
+		expect(noHint.ok && noHint.deploymentId).toBeNull();
+	});
+
 	test("state and nonce are 32 random bytes, fresh each time", () => {
 		const a = startLtiLogin([canvas], PUBLIC_URL, params);
 		const b = startLtiLogin([canvas], PUBLIC_URL, params);
@@ -76,6 +94,15 @@ describe("startLtiLogin", () => {
 		expect(result.ok && result.platform).toBe(canvas);
 	});
 
+	test("finds the registration by issuer when client_id is absent, among several issuers", () => {
+		const result = startLtiLogin([canvas, canvas2], PUBLIC_URL, {
+			...params,
+			iss: canvas2.issuer,
+			client_id: undefined,
+		});
+		expect(result.ok && result.platform).toBe(canvas2);
+	});
+
 	test.each<[string, LtiLoginParams, string]>([
 		["no issuer", { ...params, iss: undefined }, "unknown_issuer"],
 		[
@@ -84,11 +111,6 @@ describe("startLtiLogin", () => {
 			"unknown_issuer",
 		],
 		["an unknown client id", { ...params, client_id: "c9" }, "unknown_issuer"],
-		[
-			"no client id with several registrations",
-			{ ...params, client_id: undefined },
-			"unknown_issuer",
-		],
 		["no login hint", { ...params, login_hint: "" }, "missing_login_hint"],
 		["no target", { ...params, target_link_uri: undefined }, "wrong_target"],
 		[

@@ -13,6 +13,13 @@ import {
 // The tables for shares, roster sync, Deep Linking starters and agent usage
 // (ADR 0057, ADR 0058).
 
+/** A course for a share to belong to; an open share must name one (SPEC.md section 26, 0074). */
+async function insertCourse(db: Kysely<Database>): Promise<string> {
+	return insertTestLtiMembership(db, await insertTestUser(db), {
+		contextId: `course-${Math.random().toString(36).slice(2, 10)}`,
+	});
+}
+
 async function insertProject(db: Kysely<Database>): Promise<string> {
 	const owner = await insertTestUser(db);
 	const workspace = await db
@@ -120,6 +127,11 @@ describe("instructor feature tables", () => {
 					"0070_upstream_issuer",
 					"0071_audit_request_id",
 					"0072_account_email_sent_at",
+					"0073_lti_login_target",
+					"0074_share_course",
+					"0075_course_close",
+					"0076_share_course_required",
+					"0077_roster_daily_at",
 				]);
 				expect((await tables.execute(trx)).rows[0]?.n).toBe(6);
 				expect((await contextColumns.execute(trx)).rows[0]?.n).toBe(4);
@@ -130,15 +142,16 @@ describe("instructor feature tables", () => {
 
 	dbTest("a project has at most one open share", async () => {
 		const projectId = await insertProject(t.db);
+		const courseId = await insertCourse(t.db);
 		const first = await t.db
 			.insertInto("project_shares")
-			.values({ project_id: projectId, ends_at: inADay() })
+			.values({ project_id: projectId, course_id: courseId, ends_at: inADay() })
 			.returning("id")
 			.executeTakeFirstOrThrow();
 		await expect(
 			t.db
 				.insertInto("project_shares")
-				.values({ project_id: projectId, ends_at: inADay() })
+				.values({ project_id: projectId, course_id: courseId, ends_at: inADay() })
 				.execute(),
 		).rejects.toThrow(/project_shares_one_open/);
 
@@ -150,7 +163,7 @@ describe("instructor feature tables", () => {
 			.execute();
 		await t.db
 			.insertInto("project_shares")
-			.values({ project_id: projectId, ends_at: inADay() })
+			.values({ project_id: projectId, course_id: courseId, ends_at: inADay() })
 			.execute();
 		const rows = await t.db
 			.selectFrom("project_shares")
@@ -175,9 +188,10 @@ describe("instructor feature tables", () => {
 		"a share and its views go with the project, and a view with its viewer",
 		async () => {
 			const projectId = await insertProject(t.db);
+			const courseId = await insertCourse(t.db);
 			const share = await t.db
 				.insertInto("project_shares")
-				.values({ project_id: projectId, ends_at: inADay() })
+				.values({ project_id: projectId, course_id: courseId, ends_at: inADay() })
 				.returning("id")
 				.executeTakeFirstOrThrow();
 			const viewers = [await insertTestUser(t.db), await insertTestUser(t.db)];

@@ -2,7 +2,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { html, readForm, send } from "./http.js";
 import { autoPostPage, errorPage, framePage, launchPage } from "./pages.js";
-import { createRosters } from "./roster.js";
+import { createRosters, MAX_ROSTER_DELAY_MS } from "./roster.js";
 import {
 	CLIENT_ID,
 	type Course,
@@ -116,7 +116,9 @@ export function createHandler(options: MockLmsOptions) {
 			target_link_uri: launch.link?.url ?? `${toolUrl}/`,
 			lti_message_hint: id,
 			client_id: CLIENT_ID,
-			lti_deployment_id: DEPLOYMENT_ID,
+			// The token keeps the registered deployment; only the login's hint differs.
+			lti_deployment_id:
+				launch.defect === "deployment_mismatch" ? "another-deployment" : DEPLOYMENT_ID,
 		};
 	}
 
@@ -178,6 +180,7 @@ export function createHandler(options: MockLmsOptions) {
 				deepLink: {
 					returnUrl: `${issuer}/deeplink/return`,
 					data: services.newDeepLinkData(course.key),
+					noPresentationTargets: params.get("no_presentation_targets") === "1",
 				},
 			},
 			false,
@@ -213,9 +216,28 @@ export function createHandler(options: MockLmsOptions) {
 		if (roleParam !== "" && !isRoleName(roleParam)) {
 			return html(res, 400, errorPage("Choose a role from the list."));
 		}
-		const done = applyRosterChange(action, courseKey, personKey, roleParam);
+		const done =
+			applyRosterSwitch(action, courseKey, params.get("ms")) ??
+			applyRosterChange(action, courseKey, personKey, roleParam);
 		if (!done) return html(res, 400, errorPage("That roster change names no one."));
 		return send(res, 204, PLAIN_TEXT, "");
+	}
+
+	/**
+	 * Applies a test switch: answer as the wrong course, or answer late. Null
+	 * when the action is not a switch; false when it names no course or a bad delay.
+	 */
+	function applyRosterSwitch(
+		action: string | null,
+		courseKey: string,
+		msParam: string | null,
+	): boolean | null {
+		if (action === "wrong_course") return rosters.setWrongCourse(courseKey, true);
+		if (action === "right_course") return rosters.setWrongCourse(courseKey, false);
+		if (action !== "delay") return null;
+		const ms = /^\d+$/.test(msParam ?? "") ? Number(msParam) : Number.NaN;
+		if (!(ms <= MAX_ROSTER_DELAY_MS)) return false;
+		return rosters.setDelay(courseKey, ms);
 	}
 
 	/** Applies one roster action; false when it names no one or no known action. */
@@ -382,7 +404,7 @@ export function createHandler(options: MockLmsOptions) {
 			const formRoute = method === "POST" ? formRoutes[url.pathname] : undefined;
 			if (formRoute) return await formRoute(await readForm(req), res);
 			if (method === "GET" && url.pathname.startsWith("/nrps/")) {
-				return services.memberships(req, url, res);
+				return await services.memberships(req, url, res);
 			}
 			if (url.pathname === "/authorize" && (method === "GET" || method === "POST")) {
 				return await authorize(await authorizeParams(req, url, method), res);

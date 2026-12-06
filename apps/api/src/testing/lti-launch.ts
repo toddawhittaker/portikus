@@ -104,6 +104,7 @@ export function deepLinkingClaims(
 	claims[`${LTI_DL_CLAIM}deep_linking_settings`] = {
 		deep_link_return_url: returnUrl,
 		accept_types: ["ltiResourceLink"],
+		accept_presentation_document_targets: ["window"],
 		data: "opaque-data",
 	};
 	return claims;
@@ -140,6 +141,7 @@ export async function ltiLaunch(
 		url: "/lti/launch",
 		headers: {
 			"content-type": "application/x-www-form-urlencoded",
+			"sec-fetch-dest": "document",
 			cookie: `${ltiStateCookieName(state)}=${state}`,
 		},
 		payload: new URLSearchParams({

@@ -125,3 +125,5 @@ Epic 56 (ADR 0068) changes three statements above.
 **Amended 2026-12-03 by #2467:** a share names one course. Only that course's current instructors can open it, every read re-checks that, and the share dialog warns the student that instructors will see every file, Git change and check output in the project (SPEC.md sections 5.2 and 24.6).
 
 **Amended 2026-12-03 by #2474:** a student's shares and usage counts are deleted with the rest of their data after the configurable retention period, with 30 days' notice (SPEC.md section 25.10).
+
+**Amended 2026-12-06 by Epic 86:** a project has at most one open share, for one course; a share for another course waits until the open one ends. Administrators are left out of every share and live help gate even when they hold an instructor membership, and closing a course refuses new shares to it while its existing shares stay readable (SPEC.md section 5.2).

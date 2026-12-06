@@ -34,14 +34,26 @@ function b64(value: unknown): string {
 /** Build a JWT by hand, so a test can make it wrong in exactly one way. */
 function token(
 	claims: Record<string, unknown>,
-	options: { alg?: string; kid?: string; key?: KeyObject; tamper?: boolean } = {},
+	options: {
+		alg?: string;
+		/** null leaves the header with no kid. */
+		kid?: string | null;
+		key?: KeyObject;
+		tamper?: boolean;
+		/** The payload as raw JSON text, for values JSON.stringify cannot write. */
+		payload?: string;
+	} = {},
 ): string {
 	const header = {
 		alg: options.alg ?? "RS256",
 		typ: "JWT",
-		kid: options.kid ?? "good",
+		...(options.kid !== null && { kid: options.kid ?? "good" }),
 	};
-	const input = `${b64(header)}.${b64(claims)}`;
+	const payload =
+		options.payload === undefined
+			? b64(claims)
+			: Buffer.from(options.payload).toString("base64url");
+	const input = `${b64(header)}.${payload}`;
 	if (options.alg === "none") return `${input}.`;
 	let signature = sign("sha256", Buffer.from(input), options.key ?? good.privateKey);
 	if (options.tamper) signature = Buffer.from(signature.map((b) => b ^ 0xff));
@@ -52,6 +64,8 @@ const loginState: LtiLoginState = {
 	nonce: "the-nonce",
 	platformIssuer: "https://lms.example.edu",
 	clientId: "client-1",
+	targetLinkUri: `${PUBLIC_URL}/`,
+	deploymentId: "dep-1",
 };
 
 function claims(): Record<string, unknown> {
@@ -182,16 +196,56 @@ describe("validateLaunchToken", () => {
 		expect(result.ok && result.launch.context).toBeNull();
 	});
 
-	test("an array audience with azp is accepted", async () => {
-		const result = await validate(
-			token({ ...claims(), aud: ["client-1", "other"], azp: "client-1" }),
-		);
+	test.each<[string, Record<string, unknown>]>([
+		["a one-element array", { aud: ["client-1"] }],
+		["a one-element array with azp", { aud: ["client-1"], azp: "client-1" }],
+		["the client id with azp", { aud: "client-1", azp: "client-1" }],
+	])("the audience may be %s", async (_label, audience) => {
+		expect((await validate(token({ ...claims(), ...audience }))).ok).toBe(true);
+	});
+
+	test("an empty roles array is a student", async () => {
+		const result = await validate(token({ ...claims(), [`${CLAIM}roles`]: [] }));
+		expect(result.ok && result.launch.role).toBe("student");
+	});
+
+	test("an nbf within the clock skew is accepted", async () => {
+		expect((await validate(token({ ...claims(), nbf: NOW_S + 30 }))).ok).toBe(true);
+	});
+
+	test("a login with no deployment hint accepts any registered deployment", async () => {
+		const result = await validate(token(claims()), {
+			...loginState,
+			deploymentId: null,
+		});
 		expect(result.ok).toBe(true);
 	});
 
-	test("a one-element array audience needs no azp", async () => {
-		expect((await validate(token({ ...claims(), aud: ["client-1"] }))).ok).toBe(true);
+	test("a deployment other than the login's hint is refused even when registered", async () => {
+		const result = await validateLaunchToken({
+			idToken: token(claims()),
+			loginState: { ...loginState, deploymentId: "dep-2" },
+			platforms: [{ ...platform, deploymentIds: ["dep-1", "dep-2"] }],
+			publicUrl: PUBLIC_URL,
+			keySets: createKeySetSource(),
+			now: NOW,
+		});
+		expect(!result.ok && result.reason).toBe("deployment_mismatch");
 	});
+
+	test.each<[string, string | null]>([
+		["another path on this origin", `${PUBLIC_URL}/projects`],
+		["no stored target", null],
+	])(
+		"a target that differs from the login's (%s) is refused",
+		async (_label, stored) => {
+			const result = await validate(token(claims()), {
+				...loginState,
+				targetLinkUri: stored,
+			});
+			expect(!result.ok && result.reason).toBe("target_mismatch");
+		},
+	);
 
 	test("the clock skew allows 60 seconds either way", async () => {
 		expect(
@@ -257,6 +311,8 @@ describe("validateLaunchToken", () => {
 		["bad_signature", () => token(claims(), { tamper: true })],
 		["bad_signature", () => token(claims(), { key: other.privateKey })],
 		["bad_signature", () => "not-a-jwt"],
+		["missing_key_id", () => token(claims(), { kid: null })],
+		["missing_key_id", () => token(claims(), { kid: "" })],
 		["unknown_issuer", () => token({ ...claims(), iss: "https://evil.example.com" })],
 		["wrong_audience", () => token({ ...claims(), aud: "someone-else" })],
 		["wrong_audience", () => token({ ...claims(), aud: ["someone-else", "x"] })],
@@ -265,6 +321,38 @@ describe("validateLaunchToken", () => {
 			"wrong_audience",
 			() => token({ ...claims(), aud: ["client-1", "other"], azp: "other" }),
 		],
+		[
+			"wrong_audience",
+			() => token({ ...claims(), aud: ["client-1", "other"], azp: "client-1" }),
+		],
+		["wrong_audience", () => token({ ...claims(), aud: [] })],
+		["wrong_audience", () => token({ ...claims(), aud: "client-1", azp: "other" })],
+		["wrong_audience", () => token({ ...claims(), aud: ["client-1"], azp: "other" })],
+		["wrong_audience", () => token({ ...claims(), aud: ["client-1"], azp: 7 })],
+		["expired", () => token({ ...claims(), exp: String(NOW_S + 300) })],
+		[
+			"expired",
+			() =>
+				token(
+					{},
+					{ payload: JSON.stringify(claims()).replace(/"exp":\d+/, '"exp":1e400') },
+				),
+		],
+		["issued_in_future", () => token({ ...claims(), iat: String(NOW_S) })],
+		[
+			"issued_in_future",
+			() =>
+				token(
+					{},
+					{ payload: JSON.stringify(claims()).replace(/"iat":\d+/, '"iat":-1e400') },
+				),
+		],
+		["not_yet_valid", () => token({ ...claims(), nbf: NOW_S + 61 })],
+		["not_yet_valid", () => token({ ...claims(), nbf: "soon" })],
+		["not_yet_valid", () => token({ ...claims(), nbf: null })],
+		["bad_roles", () => token({ ...claims(), [`${CLAIM}roles`]: undefined })],
+		["bad_roles", () => token({ ...claims(), [`${CLAIM}roles`]: "Instructor" })],
+		["bad_roles", () => token({ ...claims(), [`${CLAIM}roles`]: ["Instructor", 7] })],
 		["expired", () => token({ ...claims(), exp: NOW_S - 61 })],
 		["expired", () => token({ ...claims(), exp: undefined })],
 		["issued_in_future", () => token({ ...claims(), iat: NOW_S + 61 })],
@@ -392,7 +480,20 @@ describe("validateLaunchToken for Deep Linking", () => {
 			role: "instructor",
 			deepLinkReturnUrl: RETURN_URL,
 			deepLinkData: "opaque-123",
+			acceptPresentationDocumentTargets: ["window"],
 		});
+	});
+
+	test("every LTI presentation target is known", async () => {
+		const targets = ["embed", "frame", "iframe", "window", "popup", "overlay", "none"];
+		const result = await validate(
+			token(deepLinkClaims({ accept_presentation_document_targets: targets })),
+		);
+		expect(
+			result.ok &&
+				result.launch.kind === "deep_linking" &&
+				result.launch.acceptPresentationDocumentTargets,
+		).toEqual(targets);
 	});
 
 	test("absent data is null", async () => {
@@ -488,9 +589,25 @@ describe("validateLaunchToken for Deep Linking", () => {
 					],
 				}),
 		],
+		["not_instructor", () => token({ ...deepLinkClaims(), [`${CLAIM}roles`]: [] })],
 		[
-			"not_instructor",
-			() => token({ ...deepLinkClaims(), [`${CLAIM}roles`]: undefined }),
+			"bad_deep_link_settings",
+			() => token(deepLinkClaims({ accept_presentation_document_targets: undefined })),
+		],
+		[
+			"bad_deep_link_settings",
+			() => token(deepLinkClaims({ accept_presentation_document_targets: [] })),
+		],
+		[
+			"bad_deep_link_settings",
+			() => token(deepLinkClaims({ accept_presentation_document_targets: "window" })),
+		],
+		[
+			"bad_deep_link_settings",
+			() =>
+				token(
+					deepLinkClaims({ accept_presentation_document_targets: ["window", "tab"] }),
+				),
 		],
 	])("refuses %s", async (reason, build) => {
 		expect(await refusal(build())).toBe(reason);
@@ -531,4 +648,194 @@ describe("the NRPS claim", () => {
 		expect(result.ok).toBe(true);
 		expect(result.ok && result.launch.membershipsUrl).toBeNull();
 	});
+});
+
+describe("the key set fetch", () => {
+	type Answer = (res: import("node:http").ServerResponse) => void;
+	let keyServer: Server;
+	let keyUrl: string;
+	let hits = 0;
+	let answer: Answer;
+	let clock = 0;
+	const jwkOf = (publicKey: KeyObject, kid: string) => ({
+		...publicKey.export({ format: "jwk" }),
+		kid,
+		alg: "RS256",
+		use: "sig",
+	});
+	const serveKeys =
+		(...keys: unknown[]): Answer =>
+		(res) => {
+			res.setHeader("content-type", "application/json");
+			res.end(JSON.stringify({ keys }));
+		};
+
+	beforeAll(async () => {
+		keyServer = createServer((_req, res) => {
+			hits += 1;
+			answer(res);
+		});
+		await new Promise<void>((resolve) => keyServer.listen(0, "127.0.0.1", resolve));
+		keyUrl = `http://127.0.0.1:${(keyServer.address() as AddressInfo).port}/jwks`;
+	});
+
+	afterAll(async () => {
+		keyServer.closeAllConnections();
+		await new Promise((resolve) => keyServer.close(resolve));
+	});
+
+	/** A fresh source on a fake clock, and a launch through it. */
+	function launcher() {
+		hits = 0;
+		clock = 1_000_000;
+		const keySets = createKeySetSource(null, () => clock);
+		return (idToken: string) =>
+			validateLaunchToken({
+				idToken,
+				loginState,
+				platforms: [{ ...platform, keysetUrl: keyUrl }],
+				publicUrl: PUBLIC_URL,
+				keySets,
+				now: NOW,
+			});
+	}
+
+	test("a body over 64 KiB is abandoned", async () => {
+		const run = launcher();
+		const padding = "x".repeat(70 * 1024);
+		answer = (res) => {
+			res.setHeader("content-type", "application/json");
+			res.end(JSON.stringify({ keys: [jwkOf(good.publicKey, "good")], padding }));
+		};
+		expect(await run(token(claims()))).toMatchObject({ reason: "keyset_unavailable" });
+	});
+
+	test("an endless body is cut off at the cap, not read to the end", async () => {
+		const run = launcher();
+		let written = 0;
+		answer = (res) => {
+			res.setHeader("content-type", "application/json");
+			const chunk = Buffer.alloc(16 * 1024, 0x20);
+			const pump = () => {
+				while (!res.destroyed && written < 50 * 1024 * 1024) {
+					written += chunk.length;
+					if (!res.write(chunk)) return res.once("drain", pump);
+				}
+				res.end();
+			};
+			pump();
+		};
+		expect(await run(token(claims()))).toMatchObject({ reason: "keyset_unavailable" });
+		expect(written).toBeLessThan(50 * 1024 * 1024);
+	});
+
+	test("more than 20 keys is refused, 20 is accepted", async () => {
+		const spare = jwkOf(other.publicKey, "spare");
+		const keys = (n: number) => [
+			jwkOf(good.publicKey, "good"),
+			...Array.from({ length: n - 1 }, (_, i) => ({ ...spare, kid: `spare-${i}` })),
+		];
+		let run = launcher();
+		answer = serveKeys(...keys(21));
+		expect(await run(token(claims()))).toMatchObject({ reason: "keyset_unavailable" });
+		run = launcher();
+		answer = serveKeys(...keys(20));
+		expect((await run(token(claims()))).ok).toBe(true);
+	});
+
+	test.each<[string, Answer]>([
+		[
+			"an error status",
+			(res) => {
+				res.statusCode = 503;
+				res.end("down");
+			},
+		],
+		[
+			"a body that is not JSON",
+			(res) => {
+				res.end("<html>");
+			},
+		],
+		["a body with no keys array", (res) => res.end("{}")],
+	])("%s is keyset_unavailable", async (_label, failing) => {
+		const run = launcher();
+		answer = failing;
+		expect(await run(token(claims()))).toMatchObject({ reason: "keyset_unavailable" });
+	});
+
+	test("after a failed fetch the URL is not fetched again for 30 seconds", async () => {
+		const run = launcher();
+		answer = (res) => {
+			res.statusCode = 500;
+			res.end();
+		};
+		for (let i = 0; i < 5; i += 1) {
+			expect(await run(token(claims()))).toMatchObject({
+				reason: "keyset_unavailable",
+			});
+		}
+		expect(hits).toBe(1);
+
+		// Recovered, but still inside the backoff.
+		answer = serveKeys(jwkOf(good.publicKey, "good"));
+		clock += 29_000;
+		expect(await run(token(claims()))).toMatchObject({ reason: "keyset_unavailable" });
+		expect(hits).toBe(1);
+		clock += 1_000;
+		expect((await run(token(claims()))).ok).toBe(true);
+		expect(hits).toBe(2);
+	});
+
+	test("concurrent launches share one fetch", async () => {
+		const run = launcher();
+		answer = serveKeys(jwkOf(good.publicKey, "good"));
+		const results = await Promise.all([1, 2, 3].map(() => run(token(claims()))));
+		expect(results.every((r) => r.ok)).toBe(true);
+		expect(hits).toBe(1);
+	});
+
+	test("keys are cached for 10 minutes", async () => {
+		const run = launcher();
+		answer = serveKeys(jwkOf(good.publicKey, "good"));
+		expect((await run(token(claims()))).ok).toBe(true);
+		clock += 599_000;
+		expect((await run(token(claims()))).ok).toBe(true);
+		expect(hits).toBe(1);
+		clock += 1_000;
+		expect((await run(token(claims()))).ok).toBe(true);
+		expect(hits).toBe(2);
+	});
+
+	test("a rotated key is found by refetching once the 30-second cooldown passes", async () => {
+		const run = launcher();
+		answer = serveKeys(jwkOf(good.publicKey, "good"));
+		expect((await run(token(claims()))).ok).toBe(true);
+
+		// The platform rotates to a new key.
+		answer = serveKeys(jwkOf(other.publicKey, "rotated"));
+		const rotated = token(claims(), { kid: "rotated", key: other.privateKey });
+		expect(await run(rotated)).toMatchObject({ reason: "bad_signature" });
+		expect(hits).toBe(1);
+		clock += 30_000;
+		expect((await run(rotated)).ok).toBe(true);
+		expect(hits).toBe(2);
+		// The new set is cached; another unknown kid inside the cooldown fetches nothing.
+		const unknown = token(claims(), { kid: "unknown", key: other.privateKey });
+		expect(await run(unknown)).toMatchObject({ reason: "bad_signature" });
+		expect(hits).toBe(2);
+	});
+
+	test("a body that stalls is abandoned after the 5-second timeout", async () => {
+		const run = launcher();
+		answer = (res) => {
+			res.setHeader("content-type", "application/json");
+			res.write('{"keys": [');
+		};
+		const started = Date.now();
+		expect(await run(token(claims()))).toMatchObject({
+			reason: "keyset_unavailable",
+		});
+		expect(Date.now() - started).toBeLessThan(8_000);
+	}, 10_000);
 });

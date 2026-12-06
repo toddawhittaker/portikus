@@ -4,6 +4,7 @@ import { describe, expect, test } from "vitest";
 import {
 	AddressSettings,
 	AdminLtiPlatform,
+	ISSUER_TAKEN,
 	isSitePort,
 	isSiteText,
 	LtiPlatformsUpdate,
@@ -275,6 +276,7 @@ describe("AdminLtiPlatform (ADR 0059)", () => {
 		const many = Array.from({ length: MAX_ADMIN_LTI_PLATFORMS + 1 }, (_, i) => ({
 			...PLATFORM,
 			name: `P${i}`,
+			issuer: `https://lms${i}.example.edu`,
 			clientId: `${i}`,
 		}));
 		expect(LtiPlatformsUpdate.safeParse({ platforms: many }).success).toBe(false);
@@ -284,20 +286,62 @@ describe("AdminLtiPlatform (ADR 0059)", () => {
 	});
 });
 
-describe("one keyset per issuer", () => {
-	// Accounts are keyed by issuer and subject, so a second keyset could sign in as them.
-	test("a second platform of one issuer needs the same keyset", () => {
-		const other = { ...PLATFORM, name: "Canvas 2", clientId: "2" };
-		expect(LtiPlatformsUpdate.safeParse({ platforms: [PLATFORM, other] }).success).toBe(
+describe("one registration per issuer (SPEC.md 5.1)", () => {
+	const other = { ...PLATFORM, name: "Canvas 2", clientId: "2" };
+
+	test("a second platform of one issuer is refused at the issuer, whatever its key set", () => {
+		for (const second of [
+			other,
+			{ ...other, keysetUrl: "https://evil.example.com/jwks" },
+		]) {
+			const refused = LtiPlatformsUpdate.safeParse({ platforms: [PLATFORM, second] });
+			expect(refused.success).toBe(false);
+			expect(refused.error?.issues.map((i) => [i.path.join("."), i.message])).toEqual([
+				["platforms.1.issuer", ISSUER_TAKEN],
+			]);
+		}
+	});
+
+	test("platforms with different issuers are accepted", () => {
+		expect(
+			LtiPlatformsUpdate.safeParse({
+				platforms: [PLATFORM, { ...other, issuer: "https://moodle.example.edu" }],
+			}).success,
+		).toBe(true);
+	});
+});
+
+describe("serviceOrigins (SPEC.md 24.1)", () => {
+	const ok = (serviceOrigins: unknown) =>
+		AdminLtiPlatform.safeParse({ ...PLATFORM, serviceOrigins }).success;
+
+	test("takes up to ten https origins and is optional", () => {
+		expect(AdminLtiPlatform.safeParse(PLATFORM).success).toBe(true);
+		expect(ok([])).toBe(true);
+		expect(ok(["https://roster.example.edu"])).toBe(true);
+		expect(ok(Array.from({ length: 10 }, (_, i) => `https://h${i}.example.edu`))).toBe(
 			true,
 		);
-		const refused = LtiPlatformsUpdate.safeParse({
-			platforms: [PLATFORM, { ...other, keysetUrl: "https://evil.example.com/jwks" }],
-		});
-		expect(refused.success).toBe(false);
-		expect(refused.error?.issues.map((i) => i.path.join("."))).toEqual([
-			"platforms.1.keysetUrl",
-		]);
+		expect(ok(Array.from({ length: 11 }, (_, i) => `https://h${i}.example.edu`))).toBe(
+			false,
+		);
+	});
+
+	test("refuses a path, a slash, http, a port, an address, a user and a capital", () => {
+		for (const bad of [
+			"https://roster.example.edu/api",
+			"https://roster.example.edu/",
+			"https://roster.example.edu?x=1",
+			"http://roster.example.edu",
+			"https://roster.example.edu:8443",
+			"https://10.0.0.1",
+			"https://user@roster.example.edu",
+			"https://ROSTER.example.edu",
+			"roster.example.edu",
+			"",
+		]) {
+			expect(ok([bad]), bad).toBe(false);
+		}
 	});
 });
 
@@ -316,6 +360,8 @@ describe("the values the root job agrees on (ADR 0059)", () => {
 		httpsUrl: (v) =>
 			AdminLtiPlatform.safeParse({ ...PLATFORM, authLoginUrl: v }).success,
 		keysetUrl: (v) => AdminLtiPlatform.safeParse({ ...PLATFORM, keysetUrl: v }).success,
+		serviceOrigin: (v) =>
+			AdminLtiPlatform.safeParse({ ...PLATFORM, serviceOrigins: [v] }).success,
 		oidcIssuer: (v) => SigninSettings.safeParse({ ...OIDC, oidcIssuer: v }).success,
 		proxyHost: (v) => ProxyHostsUpdate.safeParse({ hosts: [v] }).success,
 		siteHost: (v) => AddressSettings.safeParse({ host: v, port: 443 }).success,

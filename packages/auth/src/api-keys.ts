@@ -20,6 +20,7 @@ import {
 	sql,
 } from "kysely";
 import { sha256Hex } from "./hash.js";
+import { isCourseIssuer } from "./links.js";
 import { accountNeedsSecondFactor } from "./second-factor.js";
 import { type AuthUser, isStaff, STAFF_ROLES } from "./types.js";
 
@@ -105,11 +106,33 @@ function expiryFrom(now: Date, periodDays: number | null): Date | null {
 	return periodDays === null ? null : new Date(now.getTime() + periodDays * DAY_MS);
 }
 
+/** Whether the user holds an instructor membership in any course, closed ones included. */
+function teachesAnyCourse(eb: ExpressionBuilder<Database, "users">) {
+	return eb
+		.exists(
+			eb
+				.selectFrom("lti_memberships")
+				.select("lti_memberships.user_id")
+				.whereRef("lti_memberships.user_id", "=", "users.id")
+				.where("lti_memberships.role", "=", "instructor"),
+		)
+		.$castTo<boolean>()
+		.as("teaches");
+}
+
+/**
+ * A course account's staff role comes from the LMS, so it holds only while a
+ * current instructor membership does (SPEC.md section 5.2).
+ */
+function staffRoleCurrent(owner: { oidc_issuer: string; teaches: boolean }): boolean {
+	return !isCourseIssuer(owner.oidc_issuer) || owner.teaches;
+}
+
 /**
  * Resolve a presented key to its owner, as `loadSessionById` does for a
  * session. Null when the key is unknown, revoked or expired, when its owner
- * is disabled or no longer an administrator or instructor, or when the
- * owner is a course account a link has retired. The owner keeps no second
+ * is disabled or no longer an administrator or instructor, when the owner
+ * is a course account a link has retired, or one that no longer teaches. The owner keeps no second
  * factor to pass: the key itself took one to create (SPEC.md section 24.13).
  */
 export async function resolveApiKey(
@@ -131,7 +154,9 @@ export async function resolveApiKey(
 			"users.must_change_password",
 			"users.acceptable_use_version as accepted_use_version",
 			"settings.acceptable_use_version as current_use_version",
+			"users.oidc_issuer",
 		])
+		.select(teachesAnyCourse)
 		.where("api_keys.token_hash", "=", hashApiKey(secret))
 		.where("api_keys.revoked_at", "is", null)
 		.where((eb) =>
@@ -152,7 +177,7 @@ export async function resolveApiKey(
 			),
 		)
 		.executeTakeFirst();
-	if (!row) return null;
+	if (!row || !staffRoleCurrent(row)) return null;
 	return {
 		user: {
 			id: row.user_id,
@@ -163,6 +188,8 @@ export async function resolveApiKey(
 			mustAcceptUse: row.accepted_use_version !== (row.current_use_version ?? 1),
 			secondFactor: null,
 			secondFactorApplies: false,
+			// Keys are staff only, and staff are never post-course.
+			postCourse: false,
 		},
 		key: { id: row.key_id, scope: row.scope },
 	};
@@ -208,10 +235,13 @@ export async function createApiKey(
 	const owner = await db
 		.selectFrom("users")
 		.select(["role", "oidc_issuer", "oidc_subject"])
+		.select(teachesAnyCourse)
 		.where("id", "=", userId)
 		.where("disabled_at", "is", null)
 		.executeTakeFirst();
-	if (!owner || !isStaff(owner.role)) return { ok: false, reason: "not_staff" };
+	if (!owner || !isStaff(owner.role) || !staffRoleCurrent(owner)) {
+		return { ok: false, reason: "not_staff" };
+	}
 	if (
 		!allowedKeyPeriods(owner).includes(input.periodDays) ||
 		!periodAllowsScope(input.periodDays, input.scope)
@@ -236,11 +266,12 @@ export async function createApiKey(
 	return { ok: true, key: toApiKey(row, now), secret: made.secret };
 }
 
-export type RenewRefusal = "not_found" | "revoked";
+export type RenewRefusal = "not_found" | "revoked" | "not_staff";
 
 /**
  * Renew one of the owner's keys: restart its own period from now. An expired
- * key may be renewed whenever; a revoked one never (SPEC.md section 24.13).
+ * key may be renewed whenever; a revoked one never (SPEC.md section 24.13),
+ * nor one whose owner's LMS staff role is gone (section 5.2).
  * With `newSecret` the key gets a fresh secret, for one that may have leaked.
  */
 export async function renewApiKey(
@@ -252,6 +283,13 @@ export async function renewApiKey(
 ): Promise<
 	{ ok: true; key: ApiKey; secret: string | null } | { ok: false; reason: RenewRefusal }
 > {
+	const owner = await db
+		.selectFrom("users")
+		.select("oidc_issuer")
+		.select(teachesAnyCourse)
+		.where("id", "=", userId)
+		.executeTakeFirst();
+	if (owner && !staffRoleCurrent(owner)) return { ok: false, reason: "not_staff" };
 	const made = options.newSecret ? generateSecret() : null;
 	const row = await db
 		.updateTable("api_keys")

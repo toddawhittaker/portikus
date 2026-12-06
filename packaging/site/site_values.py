@@ -20,6 +20,7 @@ RESERVED_PORTS = (3000, 3001, 3128, 3129, 3130, 3199, 5000, 5001, 5300, 5398, 53
                   7400, 8792, 8796)
 MAX_PROXY_HOSTS = 50
 MAX_PLATFORMS = 20
+MAX_SERVICE_ORIGINS = 10  # packages/contracts MAX_SERVICE_ORIGINS
 MAX_DEPLOYMENT_IDS = 20
 MAX_GOOGLE_DOMAINS = 20
 
@@ -146,6 +147,14 @@ def url_host(url):
     return (urllib.parse.urlsplit(url).hostname or "").lower()
 
 
+def check_service_origin(value):
+    """An https origin on the default port with nothing after the host, so it equals a URL's origin."""
+    check_https_url(value, True)
+    if value != "https://" + url_host(value):
+        raise Refused("invalid_value")
+    return value
+
+
 def check_identifier(value):
     if not IDENTIFIER_RE.fullmatch(site_text(value, 255)):
         raise Refused("invalid_value")
@@ -262,7 +271,7 @@ def check_hosts(value):
 def check_platform(platform):
     """One platform in the platforms-file version 1 shape (ADR 0025): HTTPS only, never a mock."""
     keys(platform, ["name", "issuer", "clientId", "authLoginUrl", "keysetUrl", "deploymentIds", "mock"],
-          ["authTokenUrl"])
+          ["authTokenUrl", "serviceOrigins"])
     if platform["mock"] is not False:
         raise Refused("mock_platform" if platform["mock"] is True else "invalid_value")
     out = {
@@ -274,28 +283,25 @@ def check_platform(platform):
     }
     if "authTokenUrl" in platform:
         out["authTokenUrl"] = check_https_url(platform["authTokenUrl"], True)
+    if "serviceOrigins" in platform:
+        out["serviceOrigins"] = [check_service_origin(o)
+                                 for o in _list(platform["serviceOrigins"], MAX_SERVICE_ORIGINS)]
     out["deploymentIds"] = [check_identifier(d) for d in _list(platform["deploymentIds"], MAX_DEPLOYMENT_IDS, 1)]
     out["mock"] = False
     return out
 
 
-def keyset_clash(platform, registered):
-    """True when `registered` (issuer to keyset URLs) holds the platform's issuer with other keysets only.
+def check_platforms(value, repeated_issuers=False):
+    """Portikus serves one institution: one registration per issuer, so a repeated issuer is a duplicate.
 
-    Accounts are keyed by issuer and subject, so a second keyset for one issuer could sign in as its users.
+    Reading a stored file passes repeated_issuers, so a site that already holds a repeat is read rather than
+    refused; the caller then keeps only the entries the API loads (the first per issuer, none the operator's file
+    already holds).
     """
-    return platform["issuer"] in registered and platform["keysetUrl"] not in registered[platform["issuer"]]
-
-
-def check_platforms(value):
     platforms = [check_platform(p) for p in _list(value, MAX_PLATFORMS)]
     _unique([p["name"] for p in platforms])
-    _unique([(p["issuer"], p["clientId"]) for p in platforms])
-    keysets = {}
-    for p in platforms:
-        if keyset_clash(p, keysets):
-            raise Refused("duplicate")
-        keysets.setdefault(p["issuer"], {p["keysetUrl"]})
+    if not repeated_issuers:
+        _unique([p["issuer"] for p in platforms])
     return platforms
 
 

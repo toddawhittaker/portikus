@@ -3,6 +3,7 @@ import { decodeProtectedHeader, errors, jwtVerify } from "jose";
 import { describe, expect, test } from "vitest";
 import {
 	type DeepLinkingResponseInput,
+	type DeepLinkResourceLink,
 	signDeepLinkingResponse,
 } from "./deep-linking.js";
 import { toolKeyId } from "./tool-key.js";
@@ -89,6 +90,27 @@ describe("signDeepLinkingResponse", () => {
 			}),
 		).rejects.toBeInstanceOf(errors.JWTClaimValidationFailed);
 	});
+
+	test.each([
+		["window", { window: { targetName: "_blank" } }],
+		["iframe", { iframe: {} }],
+		[null, {}],
+	] as const)(
+		"presentation %s is the content item's only presentation property",
+		async (presentation, expected) => {
+			const [item] = input().contentItems;
+			const jwt = await signDeepLinkingResponse(
+				input({ contentItems: [{ ...(item as DeepLinkResourceLink), presentation }] }),
+			);
+			const { payload } = await verify(jwt);
+			const [signed] = payload[`${DL_CLAIM}content_items`] as Record<string, unknown>[];
+			expect({ window: signed?.window, iframe: signed?.iframe }).toEqual({
+				window: undefined,
+				iframe: undefined,
+				...expected,
+			});
+		},
+	);
 
 	test("with no data the data claim is absent", async () => {
 		const { payload } = await verify(

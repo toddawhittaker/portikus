@@ -1,5 +1,7 @@
+import type { ShareAudienceCourse } from "@portikus/contracts";
 import { type Database, recordAudit } from "@portikus/db";
-import { type Kysely, sql } from "kysely";
+import { type Kysely, type RawBuilder, type SqlBool, sql } from "kysely";
+import { shareAudience } from "../courses/membership.js";
 
 /**
  * Close a share past its end time. The one-open-share index still counts it
@@ -61,4 +63,50 @@ export async function sharedUntil(
 	return new Map(
 		rows.map((row) => [row.project_id, new Date(row.ends_at).toISOString()]),
 	);
+}
+
+/** The owner's courses a share may go to, by title, and the closed ones they are also in. */
+export async function shareCourses(
+	db: Kysely<Database>,
+	ownerId: string,
+): Promise<{ open: ShareAudienceCourse[]; closed: Set<string> }> {
+	// After linking, memberships live on the account a session belongs to (ADR 0026).
+	const open = [...(await shareAudience(db, ownerId))].sort(
+		(a, b) =>
+			a.courseTitle.localeCompare(b.courseTitle) ||
+			a.courseId.localeCompare(b.courseId),
+	);
+	// The audience lists open courses only; the closed ones come from the memberships.
+	const closedRows = await db
+		.selectFrom("lti_memberships")
+		.innerJoin("lti_contexts", "lti_contexts.id", "lti_memberships.context_id")
+		.select("lti_contexts.id")
+		.where("lti_memberships.user_id", "=", ownerId)
+		.where("lti_contexts.closed_at", "is not", null)
+		.execute();
+	const closed = new Set(closedRows.map((row) => row.id));
+	return { open, closed };
+}
+
+/** True when the owner is in the course. `owner` is a user id or a reference to one in the surrounding query. */
+export function ownerInCourseSql(
+	owner: string | RawBuilder<string>,
+	courseId: string,
+): RawBuilder<SqlBool> {
+	return sql<SqlBool>`exists (
+		select 1 from lti_memberships m
+		where m.context_id = ${courseId}
+			and m.user_id = ${owner}
+	)`;
+}
+
+/** `ownerInCourseSql` for one owner. */
+export async function ownerInCourse(
+	db: Kysely<Database>,
+	{ ownerId, courseId }: { ownerId: string; courseId: string },
+): Promise<boolean> {
+	const row = await db
+		.selectNoFrom(ownerInCourseSql(ownerId, courseId).as("member"))
+		.executeTakeFirstOrThrow();
+	return row.member === true;
 }

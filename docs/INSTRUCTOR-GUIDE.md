@@ -16,16 +16,22 @@ role, last launch and workspace state.
 
 ![The Course page: the student interface control, the Live help link, and the course's people with their workspace states](images/instructor-course.png)
 
-**Remove** takes a student off the page. Their account, workspace and files
-stay, and they come back if they open Portikus from the course again. Only
+**Remove** takes a student off the course. Their account, workspace and
+files stay. They stay removed even if they open Portikus from the course
+again, and their row shows when they were removed. **Lift removal** in
+the row's menu undoes it; they come back the next time they open Portikus
+from the course or the roster syncs. Only
 students can be removed; instructors are changed in your learning system.
 
 ## Roster sync
 
 The list comes from your learning system's roster, the list of people
 enrolled in the course. Portikus refreshes it when you open the page, at
-most once an hour, and **Sync roster** refreshes it at once. The page shows
-when it last tried and how it went.
+most once an hour, and **Sync roster** refreshes it at once. Portikus also
+syncs every open course each night at 04:00 server time. The page shows
+when it last tried and how it went. If someone opens Portikus from the
+course while a sync runs, the sync may answer "The course changed during
+the sync. Try again."; press **Sync roster** again.
 
 - People on the roster who have never opened Portikus show as **Not
   started**. They have no account or workspace yet.
@@ -45,9 +51,23 @@ the learning system's registration ([OPERATIONS.md](OPERATIONS.md), "The
 platforms file"). Portikus reaches the learning system through its outgoing
 proxy, and setup allows each platform's keyset and token hosts. The roster
 address arrives in each launch, and on some systems it is on another host.
-If so, add that host to `portikus_egress_extra_hosts`
+If so, list its origin in the registration's `serviceOrigins`, or Portikus
+will not send it the roster credential, and add the host to
+`portikus_egress_extra_hosts`
 ([OPERATIONS.md](OPERATIONS.md), "Adding a host") and run setup again, or
 roster sync reports that it could not fetch the roster.
+
+## Closing a course
+
+At the end of term, **Close course** at the top of the Course page closes
+it, after you confirm. The page then shows a **Closed** badge and the date.
+Closing ends the course's live help, and students can no longer share
+projects or ask for live help in it. A student whose every course is closed
+sees only a **Course closed** page listing their projects, each with
+**Download** for a zip file. A student who is also in an open course keeps
+normal access. You keep the Course page, its roster, history and existing
+shares, and your own starter links still work for you. **Reopen course**
+undoes it, and students get their normal access back.
 
 ## Choosing your students' interface
 

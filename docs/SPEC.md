@@ -339,12 +339,23 @@ Added by Epic 14.3 (ADR 0032): every account accepts the acceptable-use statemen
 
   So a new local administrator changes the password first, then accepts.
 
-  Added by Epic 34 (section 24.13): a Dex-password account meets a second-factor gate (code `SECOND_FACTOR_REQUIRED`) in two places, so the full order is: verify a code, if the account already has a factor; change the password; set up a factor, if it has none; accept acceptable use. While a gate is unmet, every other API route answers 403 with that gate's code, except `GET /auth/me`, `POST /auth/logout` and the routes that need no session. New WebSocket upgrades are refused, and open sockets (terminal, workspace, project events and checks) are closed at their periodic session re-check. The preview gateway refuses the account. `loadSession` decides both gates in its one query, left-joining the settings row (`id = 1`) and treating a missing row as version 1.
+  Added by Epic 34 (section 24.13): a Dex-password account meets a second-factor gate (code `SECOND_FACTOR_REQUIRED`) in two places, so the full order is: verify a code, if the account already has a factor; change the password; set up a factor, if it has none; accept acceptable use. While a gate is unmet, every other API route answers 403 with that gate's code, except `GET /auth/me`, `POST /auth/logout` and the routes that need no session. New WebSocket upgrades are refused, and open sockets (terminal, workspace, project events and checks) are closed at their periodic session re-check. The preview gateway refuses the account. `loadSession` decides both gates in its one query, left-joining the settings row (`id = 1`) and treating a missing row as version 1. Added by Epic 86: a fifth gate, `COURSE_CLOSED`, comes after these for a student whose every course is closed, with its own allowed routes (section 5.2).
 - `GET /auth/me` carries `mustAcceptUse: boolean`, and the web sends every page to the first unmet gate. When any request answers with a gate code, the web fetches `/auth/me` again, so an open tab moves to the gate page. Both gate pages move focus to their heading on arrival. The acceptable-use page shows the text, its first paragraph as an introduction and the rest as a list, with **Accept and continue** and **Sign out** (Epic 25). Added by Epic 78: a gate page that is finished sends the browser on to the next unmet gate itself, not to `/`, so it never fights the router's own redirect to that gate.
 - `POST /me/acceptable-use {version}` is CSRF-checked. It is one conditional update of the account plus the audit row `user.acceptable_use_accepted` with `{version}`, in one transaction. When `version` is not the current one it answers 409 `ACCEPTABLE_USE_CHANGED` and records nothing, so nobody accepts a text they did not see.
 - The gate is checked on every request, so a text change reaches people already signed in at their next request. Their workspaces keep running. An administrator who saves a new text meets the gate too.
 
 Added by the 2026-12 security review (#2410): Portikus serves one institution. A site may register more than one LMS platform only if their issuers differ. Setup and the admin LMS page refuse a second registration with an issuer already registered. Within one registration, launches from different deployments that carry the same context ID are the same course. An account keyed by issuer and `sub` is safe under this rule, because LTI Core requires `sub` to be unique within an issuer. Scoping courses and accounts by registration and deployment is the upgrade path if Portikus ever serves more than one school. The LMS key-set and roster calls follow the outbound-request rules of section 24.1 (#2417).
+
+Added by Epic 86 (ADR 0025): registrations and launch checks.
+
+- **One registration per issuer.** Issuers compare as exact strings, because the launch's `iss` claim is compared exactly. The platforms-file parser, `PUT /admin/lms` (400 "This issuer is already registered"), the admin LMS dialog and the root site job all refuse a second registration of an issuer, in one file or across the operator's file and the admin page's file. Only the API's loader at start is lenient, so a site that already holds a duplicate keeps working: within each file the first entry for an issuer loads and a later one is skipped, and an admin-page entry whose issuer the operator's file holds is skipped (the operator's file wins). Each skip is logged naming both entries and which to remove; nothing is deleted or rewritten, and the egress proxy opens hosts only for the entries the API loads. A launch finds its registration by issuer, and a `client_id` the LMS sends must be that registration's.
+- **Service origins.** A registration may list `serviceOrigins`, at most 10 HTTPS origins written canonically (lower case, no default port, no path or trailing slash; `http` only for a mock registration, and a port only in the operator's file). A registration's approved origins are those of `issuer`, `authLoginUrl`, `keysetUrl` and `authTokenUrl`, plus `serviceOrigins` (section 24.1).
+- **Login state.** The login step stores the initiated `target_link_uri` and the optional `lti_deployment_id` hint. The launch refuses a signed target that is not exactly the initiated one (`target_mismatch`) and a signed deployment that differs from a supplied hint (`deployment_mismatch`).
+- **The ID token.** `aud` must be the client ID, as a string or a one-entry array, and `azp`, when present, must equal it. The protected header must carry a non-empty `kid` (`missing_key_id`). `exp` and `iat` must be finite numbers, and a supplied `nbf` is honoured within the 60-second skew (`not_yet_valid`, which a non-numeric `nbf` also gets). `roles` must be an array of strings; an empty array is a student (`bad_roles`).
+- **Key sets.** A key-set fetch reads at most 64 KiB and 20 keys, and after a failed fetch the same URL is not fetched again for 30 seconds; concurrent launches share one fetch. The 10-minute cache, the 30-second refetch for an unknown `kid` and the 5-second timeout stay, so key rotation works.
+- **Top-level launches only.** `/lti/launch` issues a session only to a request with `Sec-Fetch-Dest: document`. Any other value, or none, gets the "could not finish opening here" page (400) with no cookie, keeps the state row so the new tab can finish, and is logged as `not_top_level` but not audited, like a framed launch.
+- **Linked launches.** A launch through a linked course account loads both accounts first and refuses, before any membership write or session, a disabled SSO account, a missing or disabled course account (`course_account_disabled`), and an administrator.
+- **Deep Linking requests** must carry `accept_presentation_document_targets`, a non-empty array of known LTI targets; any unknown target refuses the request (section 7.2).
 
 ### 5.2 Authorization
 
@@ -431,13 +442,23 @@ open it.
 
 Added by the 2026-12 security review (#2415, ADR 0058): roster sync, removals and closing a course.
 
-- **Daily roster sync.** For each course with roster sync (NRPS, the LTI Names and Role Provisioning Service) configured, the worker syncs the roster once a day in the early morning, site local time, without waiting for page visits. The school's Canvas updates from its student information system overnight, so a more frequent sync adds nothing. A failed or partial sync changes nothing, and raises an administrator alert after two consecutive failed days. A roster that would remove the last instructor is still refused, and raises an administrator alert naming the course.
+- **Daily roster sync.** For each course with roster sync (NRPS, the LTI Names and Role Provisioning Service) configured, the API syncs the roster once a day in the early morning, site local time, without waiting for page visits. It runs in the API, not the worker, because only the API holds the LTI tool key (ADR 0058). The school's Canvas updates from its student information system overnight, so a more frequent sync adds nothing. A failed or partial sync changes nothing, and raises an administrator alert after two consecutive failed days. A roster that would remove the last instructor is still refused, and raises an administrator alert naming the course.
 - **Removals stay.** A member removed inside Portikus stays removed through later launches until an instructor or administrator lifts the removal.
 - **Keys follow the current role.** An API key owned by an account whose staff authority comes from LMS course roles works only while that role is current at the time of use (sections 20.4 and 24.13).
 - **Closing a course.** An instructor of the course or an administrator can close it at the end of term, and can reopen it, which restores students' normal access. Closing and reopening are both audited. Closing freezes the course for students: launches from the LMS open the post-course view instead of the workspace, the daily sync stops for the course, live help for the course ends (section 14.4), and students can no longer create new shares to the course's instructors. It does not freeze instructors: they keep their own workspaces and full access to the closed course's roster, history and existing shares.
 - **The post-course view.** A student whose only course memberships are closed courses gets a separate, limited interface. The only thing it does is list their projects and download each one as a zip, using the existing project download. It has no terminal, editor, coding agent, chat or preview. The API enforces this, not just the page: workspace routes other than the project list and the download are refused for such a student. Portikus may start the workspace in the background to serve a download, without exposing any other feature.
 - **Assumptions.** (a) A student who is also in another open course keeps normal access; the post-course view applies only when every course they belong to is closed. (b) The post-course view lets them download all their projects, not only the ones started from that course, because the workspace is theirs. (c) Accounts that do not come from an LMS (local accounts, staff) are never put in the post-course view.
 - **Retention.** A course's close date starts the retention clock for its students' data (section 25.10).
+
+Added by Epic 86: how these rules are built.
+
+- **The daily job** (`apps/api/src/courses/daily-roster.ts`) starts with the API when LTI is configured. Every 10 minutes it picks the open courses with a roster URL whose `roster_daily_at` (the daily job's own last attempt, which nothing else sets) is before the latest 04:00 server local time, and syncs them one at a time as the platform. A failed attempt adds one to `lti_contexts.roster_failed_days` only when the course's previous daily attempt fell in the 04:00 window just before this one (otherwise the count starts again at 1), so only failures on consecutive days count; reaching 2 alerts administrators once, through the site's alert channels. Any success, a close and a reopen reset it to 0. A daily refusal because the roster would leave no instructor alerts administrators naming the course. Only the daily job raises these alerts and moves the count, so a course alerts at most once a day; the Course page's sync on visit and its **Sync roster** button stay, work on a closed course too, and never change the count. A daily attempt that stops as stale (below) counts as neither.
+- **Safe roster syncs.** The roster URL's origin must be one of the registration's approved origins (section 5.1) before any token is requested; otherwise the sync records `invalid` and asks for nothing. Every roster page must carry the launched course's `context.id`, or the whole fetch fails and nothing is written. A launch updates its membership and the course row in one transaction and moves `lti_contexts.updated_at`; a launch without the roster claim keeps the stored roster URL. Under the course lock a sync compares the course's roster URL, client ID and `updated_at` with what it read before fetching; on a difference it fetches once more, and if that is stale too it stops with no change, no recorded result, no audit row and no failure counted. A sync by hand that stops this way answers 409 `BUSY`, "The course changed during the sync. Try again."
+- **Removals.** Remove deletes the membership and writes an `lti_membership_removals` row in one transaction. A removed person who launches again is signed in but gets no membership, and lands on `/` without any starter; a sync never lists them as Not started. The members list shows them with `status: "removed"` and `removedAt`. An instructor lifts a removal with `POST /courses/:courseId/members/:userId/lift`, and an administrator lists removals with `GET /admin/courses/:courseId/removals` and lifts with `POST /admin/courses/:courseId/members/:userId/lift`. Lifting deletes the row, is audited `course.removal_lifted`, and the person's next launch or sync adds them back; lifting a removal that does not exist answers 200 and audits nothing, while the administrator route answers 404 for a course that does not exist. Removals follow account links (ADR 0026): linking moves the course account's removals to the SSO account, as memberships move, and unlinking copies the SSO account's removals in that platform's courses back to the course account, so the person is then listed, and lifted, once under each account.
+- **Close and reopen.** `POST /courses/:courseId/close` and `/reopen` for an instructor of the course, and `POST /admin/courses/:courseId/close` and `/reopen` for an administrator, answer `{ id, closedAt }`. One transaction locks the course row, sets or clears `lti_contexts.closed_at` and `closed_by`, audits `course.closed` or `course.reopened`, and on close ends the course's open live help sessions with the reason `course_closed`; helper sockets close after the commit. Closing a closed course or reopening an open one answers 200 with the current state and audits nothing. Share and live help starts lock the course row `FOR SHARE` and refuse a closed course with 409 `COURSE_CLOSED`, and the share and live help audiences list open courses only. Course lists and summaries carry `closedAt`. A student's launch into a closed course still signs in and refreshes the membership, but ignores any starter link and lands on `/`; an instructor's launch opens the starter as usual. On the web, the Course page head has **Close course** or **Reopen course**, each with a confirm dialog, and a closed course shows a **Closed** badge with its date; a removed row reads "Removed <time>" with **Lift removal** in its menu and leaves the Class now counts. The admin Courses group has the same Close and Reopen for each course and a **Removed students** disclosure that loads that course's removals with **Lift removal**. Live help ended by a close, and a 409 `COURSE_CLOSED` from a share or live help start, each get their own message.
+- **The post-course gate.** `COURSE_CLOSED` is the fifth sign-in gate (section 5.1), after the others. `loadSessionById` works out `postCourse` in its one query: the account's effective role is `student`, it holds at least one LTI membership, none of those courses is open, and it holds no instructor membership in any course (an instructor who linked a course account to a student-role SSO account carries instructor memberships on it). Staff and accounts with no membership are never gated. A gated student may reach only `POST /workspaces`, `GET /workspaces/:id`, `POST /workspaces/:id/start`, `GET /workspaces/:id/projects` (archived projects included) and `GET /workspaces/:id/projects/:pid/download`, each GET with its HEAD, plus `GET /auth/me`, `POST /auth/logout` and the routes that need no session. Everything else answers 403 `COURSE_CLOSED`; WebSocket upgrades are refused, open sockets close at their periodic re-check, and the preview gateway refuses the account. `GET /auth/me` carries `postCourse`, and the web sends such a student, after any other unmet gate, to `/course-closed`, a page titled "Course closed" that lists active and archived projects, each with **Download**, and **Sign out**; for a stopped workspace it starts it, polls until it runs, then downloads, saying so in a status line. It links to nothing else. A `COURSE_CLOSED` answer mid-session makes the web fetch `/auth/me` again, and once a course reopens the page sends the student back to `/`.
+- **Staff authority** (sections 20.4 and 24.13). A key owned by a course account (issuer `lti:`) is created, renewed, rotated and used only while its owner holds an instructor membership, closed courses included; otherwise it answers 401 like a revoked key, and creating or renewing answers 403. An SSO account never takes a key-bearing role from a linked course account (ADR 0026), so it needs no such check. Administrators are left out of every share and live help gate, audience and list, socket re-checks and the preview gateway included; the Course page, roster and profile still let an administrator see any course.
+- **One course per share** (ADR 0057). `POST /workspaces/:id/projects/:pid/share` takes `{courseId}`: required when the student has several open courses, filled in when they have one, and it must be an open course the owner belongs to (400 otherwise, 409 `COURSE_CLOSED` for a closed one). A project has at most one open share: starting one for another course while one is open answers 409, and for the same course keeps the open share. Shared reads, `GET /courses/:courseId/shares` and the course's stuck view filter on the share's course, and every read re-checks that the viewer is a current non-administrator instructor of it and that the owner is still a member. Share and live help starts lock the project row `FOR UPDATE` and re-check that it is active, so they serialise with archive.
 
 P2 roles may include:
 
@@ -768,6 +789,22 @@ name. A student who launches that link lands on `/?starter=<id>`, and the
 project is created only when no project with that slug exists; otherwise
 the existing one opens, or the student is told it is archived. A starter
 never overwrites a project or a folder.
+
+Added by Epic 86 (ADR 0058, section 24.1): the picker checks before it
+signs. The repository URL is parsed before the choice is accepted: it must
+be `https` with no user name or password and a host the parser accepts,
+and both the typed text and the parsed URL must pass the clone URL rule.
+A failure is an editable error in the same picker, which stays usable,
+and the parsed URL is what the link carries, names the project and the
+audit row records; a signed starter link holding a bad URL is refused as
+invalid. Just before taking the single-use handle and signing the
+response, the route checks that the registration still exists and still
+lists the request's deployment; if not, it answers 403 "This link can no
+longer be added" with no signed response, no audit row, and the handle
+unspent. The content item asks for a new window when the request accepts
+`window`, else for `iframe` when accepted, else names no presentation;
+the chosen presentation rides in the handle's prefix, and the row is
+found by the hash of the whole handle.
 
 Added by Epic 76: a clone, a template copy and a starter's first project run
 as background operations (§7.3), so a slow clone cannot outlast a proxy's
@@ -5486,12 +5523,12 @@ review before it ships.
 
 Added by the 2026-12 security review: further trust-boundary rules.
 
-**Outbound requests** (#2417, ADRs 0027 and 0052; sections 5.1, 20.5 and 25.6). Every outbound call goes through the forward proxy in production; the API and worker refuse to start in production without one. Each caller has a row in a destination table giving its destination source, the credential it may carry, its timeout and its response-size limit. Credentialed calls verify TLS and never follow redirects. The roster (NRPS) URL must share an origin with the registration's configured LMS addresses before any token is requested or sent, and every page of the roster must belong to the launched course. The callers are:
+**Outbound requests** (#2417, ADRs 0027 and 0052; sections 5.1, 20.5 and 25.6). Every outbound call goes through the forward proxy in production; the API and worker refuse to start in production without one. Each caller has a row in a destination table giving its destination source, the credential it may carry, its timeout and its response-size limit. Credentialed calls verify TLS and never follow redirects. The roster (NRPS) URL must share an origin with the registration's approved origins (its configured LMS addresses and its `serviceOrigins`, section 5.1) before any token is requested or sent, and every page of the roster must belong to the launched course. Added by Epic 86: the API enforces both rules; requiring the proxy in production, the destination table and opening the egress proxy for `serviceOrigins` hosts are not built yet. The callers are:
 
 | Caller | Where its destination comes from |
 |---|---|
 | LTI key set (JWKS) | the key-set address in the LMS registration |
-| LMS roster (NRPS) | the roster address from the launch, bound to the registration's LMS addresses |
+| LMS roster (NRPS) | the roster address from the launch, bound to the registration's approved origins |
 | AI provider calls | the base address an administrator saved (section 20.5) |
 | Model price check | the address list an administrator edits on the Pricing tab |
 | Alert delivery (email, Pushover) | the hosts in the alert settings |
@@ -6359,6 +6396,9 @@ workspace's network address, or a name a workspace looked up.
   roster` for each membership a sync removes; and `lti.deep_link`, with
   actor `user:<id>` or `subject:<sub>` and the platform issuer as
   target.
+  Added by Epic 86 (section 5.2): `course.closed` and `course.reopened`
+  (the course as target, written only when the state changes) and
+  `course.removal_lifted` (the course and the person).
 
 - Live help (Epic 48, ADR 0063), ids only, never bytes, names or paths:
   `project.live_help_started` (actor the student; the session, helper and
@@ -6534,6 +6574,12 @@ built them (ADRs 0048 to 0050, 0053 and 0054).
   within a second. Twelve hours spares instructors and long-running
   agents an hourly sign-in; disabling the account in Portikus still
   takes effect at once. Signing in again skips Dex's chooser (#1141).
+  Added by Epic 86: a session whose account holds an instructor LTI
+  membership has the same 12-hour limit, whatever the sign-in method, so
+  an SSO session after linking is capped too. A linked launch session
+  also needs its source course account to be enabled, and disabling an
+  account ends the sessions, and their preview sessions, that launched
+  through it as a course account.
 - **Administrator resets.** An administrator may reset another person's
   password, second factor, or both. The holder is always told by a kept
   notice they cannot clear (one notice when both are reset). The install
@@ -7139,6 +7185,14 @@ Migration `0024_process_snapshots` (section 20.1, Epic 21, ADR 0037): a new tabl
 ### Added by the 2026-12 security review
 
 - LMS courses (#2410, section 5.1): `lti_contexts` stays unique on the platform issuer and the context ID, because a site holds at most one registration for each issuer.
+
+### Added by Epic 86
+
+- `0073_lti_login_target` (section 5.1): `lti_login_states` gains `target_link_uri` and `deployment_id`, both nullable text, which the launch compares with the signed claims.
+- `0074_share_course` (section 5.2, ADR 0057): `project_shares.course_id` (references `lti_contexts`, deleted with the course) and a partial index `project_shares_open_course` on open shares by course. The backfill gives each share the owner's membership, or a linked course account's, with the newest `last_launch_at` (tie: the lowest course id), and ends an open share whose owner has no course.
+- `0075_course_close` (section 5.2): `lti_contexts` gains `closed_at`, `closed_by` (references users, set null on delete) and `roster_failed_days` (smallint, default 0); new table `lti_membership_removals` (course, user, `removed_at`, `removed_by` set null on delete), keyed on course and user and deleted with either.
+- `0076_share_course_required` (section 5.2): ends any open share still without a course, then adds the check `project_shares_open_has_course` (an open share has a course).
+- `0077_roster_daily_at` (section 5.2): `lti_contexts.roster_daily_at`, the daily roster job's last attempt, which only that job sets.
 
 ## 27. API principles
 

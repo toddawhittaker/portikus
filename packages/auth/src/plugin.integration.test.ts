@@ -1,4 +1,9 @@
-import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
+import {
+	createTestDb,
+	dbDescribe,
+	insertTestLtiMembership,
+	type TestDb,
+} from "@portikus/db/testing";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { authPlugin, requireRole } from "./plugin.js";
@@ -178,6 +183,131 @@ dbDescribe("authPlugin", () => {
 			headers: { cookie: `${SESSION_COOKIE}=${admin}` },
 		});
 		expect(allowed.statusCode).toBe(200);
+	});
+});
+
+/**
+ * A student whose every course is closed reaches only the workspace, its
+ * start, and the project list and download (SPEC.md section 5.2, "The
+ * post-course view").
+ */
+dbDescribe("authPlugin's post-course gate", () => {
+	let t: TestDb;
+	let app: FastifyInstance;
+	const ALLOWED = [
+		"POST /workspaces",
+		"GET /workspaces/:id",
+		"HEAD /workspaces/:id",
+		"POST /workspaces/:id/start",
+		"GET /workspaces/:id/projects",
+		"HEAD /workspaces/:id/projects",
+		"GET /workspaces/:id/projects/:pid/download",
+		"HEAD /workspaces/:id/projects/:pid/download",
+	];
+	const REFUSED = [
+		"GET /workspaces",
+		"POST /workspaces/:id/terminals",
+		"GET /workspaces/:id/files",
+		"POST /workspaces/:id/agents",
+		"POST /workspaces/:id/preview/grants",
+		"GET /notifications",
+	];
+
+	beforeAll(async () => {
+		t = await createTestDb();
+		app = Fastify({ logger: false });
+		await app.register(authPlugin, { db: t.db, auth });
+		app.get("/auth/me", async (request) => ({ user: request.user }));
+		app.post("/auth/logout", async () => ({ out: true }));
+		for (const key of [...ALLOWED, ...REFUSED]) {
+			const [method, url] = key.split(" ") as [string, string];
+			if (method === "HEAD") continue;
+			app.route({
+				method: method as "GET" | "POST",
+				url,
+				handler: async () => ({ reached: key }),
+			});
+		}
+		await app.ready();
+	});
+
+	afterAll(async () => {
+		await app?.close();
+		await t?.close();
+	});
+
+	beforeEach(async () => {
+		await t.truncate();
+	});
+
+	/** A signed-in student in one LTI course, closed or open. */
+	async function student(closed: boolean): Promise<string> {
+		const user = await upsertUser(
+			t.db,
+			{
+				issuer: "https://idp.example.edu",
+				subject: "learner",
+				email: null,
+				displayName: "Learner",
+				preferredUsername: "learner",
+			},
+			"student",
+		);
+		const courseId = await insertTestLtiMembership(t.db, user.id);
+		if (closed) {
+			await t.db
+				.updateTable("lti_contexts")
+				.set({ closed_at: new Date().toISOString() })
+				.where("id", "=", courseId)
+				.execute();
+		}
+		const { token } = await createSession(t.db, user.id, 3600, {
+			method: "oidc",
+			courseUserId: null,
+		});
+		return `${SESSION_COOKIE}=${token}`;
+	}
+
+	function send(key: string, cookie: string, extra: Record<string, string> = {}) {
+		const [method, url] = key.split(" ") as ["GET" | "POST" | "HEAD", string];
+		return app.inject({
+			method,
+			url: url.replace(":id", "w1").replace(":pid", "p1"),
+			headers: { cookie, origin: PUBLIC_URL, ...extra },
+		});
+	}
+
+	test.each(ALLOWED)("%s stays open", async (key) => {
+		const res = await send(key, await student(true));
+		expect(res.statusCode).toBe(200);
+	});
+
+	test.each(REFUSED)("%s answers 403 COURSE_CLOSED", async (key) => {
+		const res = await send(key, await student(true));
+		expect(res.statusCode).toBe(403);
+		expect(res.json().code).toBe("COURSE_CLOSED");
+	});
+
+	test("a WebSocket upgrade is refused", async () => {
+		const res = await send("GET /workspaces/:id/files", await student(true), {
+			upgrade: "websocket",
+			connection: "upgrade",
+		});
+		expect(res.statusCode).toBe(403);
+		expect(res.json().code).toBe("COURSE_CLOSED");
+	});
+
+	test("/auth/me and sign-out stay open, and /auth/me says post-course", async () => {
+		const cookie = await student(true);
+		const me = await send("GET /auth/me", cookie);
+		expect(me.statusCode).toBe(200);
+		expect(me.json().user.postCourse).toBe(true);
+		expect((await send("POST /auth/logout", cookie)).statusCode).toBe(200);
+	});
+
+	test("a student in an open course passes", async () => {
+		const res = await send("GET /workspaces/:id/files", await student(false));
+		expect(res.statusCode).toBe(200);
 	});
 });
 

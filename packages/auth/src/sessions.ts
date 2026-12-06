@@ -41,8 +41,11 @@ export async function upsertUser(
 	identity: OidcIdentity,
 	role: Role,
 ): Promise<
-	// Acceptance and the second factor are the session's business; loadSession decides them.
-	Omit<AuthUser, "mustAcceptUse" | "secondFactor" | "secondFactorApplies"> & {
+	// Acceptance, the second factor and the course state are the session's business; loadSession decides them.
+	Omit<
+		AuthUser,
+		"mustAcceptUse" | "secondFactor" | "secondFactorApplies" | "postCourse"
+	> & {
 		disabledAt: string | null;
 		previousRole: Role | null;
 	}
@@ -187,21 +190,25 @@ const SESSION_SEEN_WRITE_SECONDS = 60;
 export const ELEVATED_SESSION_MAX_SECONDS = 12 * 3600;
 
 /**
- * True when the session's elevated role came from the identity provider's
- * groups, not from a Portikus grant (a lower grant does not count). Launch sessions take their role from
- * the launch, and Dex local-password accounts get theirs from Portikus.
+ * True when the session relies on an elevated role the identity provider or
+ * the LMS gave, not on a Portikus grant (a lower grant does not count), so
+ * the twelve-hour limit applies (SPEC.md section 24.13). So does any session
+ * whose account holds an instructor membership the LMS gave, whatever the
+ * sign-in method and the account's role: linking moves the membership to the
+ * SSO account. Dex local-password accounts get their role from Portikus.
  */
 export function roleFromProvider(row: {
 	role: string;
 	granted_role: string | null;
 	method: string;
 	oidc_subject: string;
+	lms_instructor: boolean;
 }): boolean {
+	if (row.lms_instructor) return true;
 	return (
 		row.role !== "student" &&
 		// The effective role is the higher of grant and provider role.
 		row.granted_role !== row.role &&
-		row.method !== "lti" &&
 		dexLocalUserId(row.oidc_subject) === null
 	);
 }
@@ -209,7 +216,8 @@ export function roleFromProvider(row: {
 /**
  * Resolve a session token to its user, counting the lookup as activity.
  * Returns null when the session is unknown, expired or idle too long, when the account has been disabled, or when it is a
- * course account retired by a link (ADR 0026), so that
+ * course account retired by a link (ADR 0026), or a launch through a linked
+ * course account that is now disabled, so that
  * revoking access takes effect on the next request (SPEC.md section 5.3).
  * A launch session also dies once its account is an administrator, however
  * the role arrived.
@@ -261,6 +269,47 @@ export async function loadSessionById(
 				)
 				.as("has_second_factor"),
 		)
+		.select((eb) =>
+			eb
+				.exists(
+					eb
+						.selectFrom("lti_memberships")
+						.select("lti_memberships.user_id")
+						// Memberships always live on the account a session belongs to after linking (ADR 0026).
+						.whereRef("lti_memberships.user_id", "=", "users.id")
+						.where("lti_memberships.role", "=", "instructor"),
+				)
+				.$castTo<boolean>()
+				.as("lms_instructor"),
+		)
+		// Post-course (SPEC.md section 5.2): a student whose every course is closed and
+		// who teaches none; closing a course does not freeze instructors.
+		.select((eb) => {
+			// Memberships always live on the account a session belongs to after linking (ADR 0026).
+			const memberships = (kind: "any" | "open" | "instructor") => {
+				const held = eb
+					.selectFrom("lti_memberships")
+					.innerJoin("lti_contexts", "lti_contexts.id", "lti_memberships.context_id")
+					.select("lti_memberships.user_id")
+					.whereRef("lti_memberships.user_id", "=", "users.id");
+				return eb.exists(
+					kind === "open"
+						? held.where("lti_contexts.closed_at", "is", null)
+						: kind === "instructor"
+							? held.where("lti_memberships.role", "=", "instructor")
+							: held,
+				);
+			};
+			return eb
+				.and([
+					eb("users.role", "=", "student"),
+					memberships("any"),
+					eb.not(memberships("open")),
+					eb.not(memberships("instructor")),
+				])
+				.$castTo<boolean>()
+				.as("post_course");
+		})
 		.where("sessions.id", "=", id)
 		.where((eb) =>
 			eb.or([
@@ -277,7 +326,8 @@ export async function loadSessionById(
 				),
 			),
 		)
-		// A launch session dies with its link, even one resolved just before an unlink.
+		// A launch session dies with its link, even one resolved just before an
+		// unlink, and with its course account's disable (SPEC.md section 5.3).
 		.where((eb) =>
 			eb.or([
 				eb("sessions.method", "<>", "lti"),
@@ -285,9 +335,11 @@ export async function loadSessionById(
 				eb.exists(
 					eb
 						.selectFrom("account_links as own_link")
+						.innerJoin("users as source", "source.id", "own_link.course_user_id")
 						.select("own_link.course_user_id")
 						.whereRef("own_link.course_user_id", "=", "sessions.course_user_id")
-						.whereRef("own_link.user_id", "=", "sessions.user_id"),
+						.whereRef("own_link.user_id", "=", "sessions.user_id")
+						.where("source.disabled_at", "is", null),
 				),
 			]),
 		)
@@ -337,6 +389,7 @@ export async function loadSessionById(
 					? "verify"
 					: "enrol",
 		secondFactorApplies: applies,
+		postCourse: row.post_course,
 	};
 }
 

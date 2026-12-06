@@ -1,5 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
-import type { LtiDeepLinkingLaunch } from "@portikus/auth";
+import type {
+	DeepLinkResourceLink,
+	LtiDeepLinkingLaunch,
+	PresentationTarget,
+} from "@portikus/auth";
 import { MAX_PROJECT_NAME_LENGTH, type ProjectTemplate } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
 import type { Kysely, Selectable } from "kysely";
@@ -16,6 +20,37 @@ function hashHandle(handle: string): string {
 	return createHash("sha256").update(handle).digest("hex");
 }
 
+export type LinkPresentation = NonNullable<DeepLinkResourceLink["presentation"]> | null;
+
+/**
+ * The presentation to ask for, from the targets the request accepts. A new
+ * window comes first because a launch must be top level (SPEC.md §24.1); a
+ * framed launch only offers a new tab, so an iframe is second. Otherwise
+ * the link names none and the platform uses its default.
+ */
+export function linkPresentation(
+	targets: readonly PresentationTarget[],
+): LinkPresentation {
+	if (targets.includes("window")) return "window";
+	if (targets.includes("iframe")) return "iframe";
+	return null;
+}
+
+const PRESENTATIONS = { window: "window", iframe: "iframe", default: null } as const;
+type PresentationKey = keyof typeof PRESENTATIONS;
+
+/**
+ * The presentation a handle was issued with. It is the handle's prefix, and
+ * the row is found by the hash of the whole handle, so an edited prefix
+ * names no request.
+ */
+export function handlePresentation(handle: string): LinkPresentation {
+	const key = handle.slice(0, handle.indexOf("."));
+	return Object.hasOwn(PRESENTATIONS, key)
+		? PRESENTATIONS[key as PresentationKey]
+		: null;
+}
+
 /**
  * Keep a valid Deep Linking request until the instructor picks, and return
  * the handle the picker form carries. Only the handle's hash is stored.
@@ -29,7 +64,9 @@ export async function saveDeepLinkRequest(
 		.deleteFrom("lti_deep_link_requests")
 		.where("expires_at", "<=", now)
 		.execute();
-	const handle = randomBytes(32).toString("base64url");
+	const presentation: PresentationKey =
+		linkPresentation(launch.acceptPresentationDocumentTargets) ?? "default";
+	const handle = `${presentation}.${randomBytes(32).toString("base64url")}`;
 	await db
 		.insertInto("lti_deep_link_requests")
 		.values({
@@ -187,6 +224,15 @@ export function returnPage(
 </form>
 `;
 	return deepLinkPage("Link ready", body);
+}
+
+/** A picker whose LMS registration or deployment Portikus no longer trusts. */
+export function registrationGonePage(): string {
+	return deepLinkPage(
+		"This link can no longer be added",
+		"<p>Portikus no longer accepts links from this course's LMS registration. Start again from your course, or ask your Portikus administrator.</p>\n",
+		true,
+	);
 }
 
 /** A picker whose handle is gone or expired. */

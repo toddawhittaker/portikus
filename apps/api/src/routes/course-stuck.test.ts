@@ -56,12 +56,13 @@ async function projectOf(
 	return { workspace: ws.id, project: project.id };
 }
 
-/** Share the project with the student's courses, open for another day unless `ended`. */
-async function share(projectId: string, ended = false) {
+/** Share the project with a course, open for another day unless `ended`. */
+async function share(projectId: string, courseId: string, ended = false) {
 	await world.db
 		.insertInto("project_shares")
 		.values({
 			project_id: projectId,
+			course_id: courseId,
 			// Set from the test's fixed clock, not the database's, or the
 			// "ends after start" check fails once real time passes NOW.
 			started_at: ago(24 * 7),
@@ -167,7 +168,7 @@ dbTest(
 	async () => {
 		const { ivy, ned, sam, pat, quinn, cs101, cs240 } = await seed();
 		const samWs = await projectOf(sam as string);
-		await share(samWs.project);
+		await share(samWs.project, cs101 as string);
 		// A pass, then failures and an error since; a stopped run neither breaks nor adds.
 		await runs(samWs.project, [
 			["passed", 5],
@@ -182,7 +183,7 @@ dbTest(
 		await help(samWs, cs240 as string, ned as string, 3, false);
 		await help(samWs, cs101 as string, ivy as string, 24 * 9, false);
 		const patWs = await projectOf(pat as string);
-		await share(patWs.project);
+		await share(patWs.project, cs101 as string);
 		await runs(patWs.project, [
 			["failed", 6],
 			["passed", 3],
@@ -230,8 +231,9 @@ dbTest(
 dbTest(
 	"checks count only on projects shared with the course; agent use is overall",
 	async () => {
-		const { sam, pat, cs101 } = await seed();
-		// A personal project, and a share that has ended, stay private.
+		const { sam, pat, quinn, cs101, cs240 } = await seed();
+		// A personal project, a share that has ended, and a share to another
+		// course stay private.
 		const personal = await projectOf(sam as string);
 		await runs(personal.project, [
 			["failed", 3],
@@ -239,7 +241,14 @@ dbTest(
 			["failed", 1],
 		]);
 		const ended = await projectOf(pat as string);
-		await share(ended.project, true);
+		await share(ended.project, cs101 as string, true);
+		await insertTestLtiMembership(world.db, quinn as string, { contextId: "cs240" });
+		const elsewhere = await projectOf(quinn as string);
+		await share(elsewhere.project, cs240 as string);
+		await runs(elsewhere.project, [
+			["failed", 3],
+			["failed", 2],
+		]);
 		await runs(ended.project, [
 			["failed", 3],
 			["failed", 2],
@@ -248,7 +257,7 @@ dbTest(
 		await usage(sam as string, 0);
 
 		const { students } = await courseStuck(world.db, cs101 as string, NOW);
-		for (const userId of [sam, pat]) {
+		for (const userId of [sam, pat, quinn]) {
 			expect(students.find((s) => s.userId === userId)).toMatchObject({
 				failingStreak: 0,
 				lastCheckAt: null,

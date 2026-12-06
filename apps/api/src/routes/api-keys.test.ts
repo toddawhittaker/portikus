@@ -1,4 +1,11 @@
-import { createApiKey, createOidcClient, precreateDexAccount } from "@portikus/auth";
+import {
+	createApiKey,
+	createOidcClient,
+	createSession,
+	ELEVATED_SESSION_MAX_SECONDS,
+	hashSessionToken,
+	precreateDexAccount,
+} from "@portikus/auth";
 import {
 	base32Decode,
 	CookieJar,
@@ -10,7 +17,13 @@ import {
 	totpCode,
 	totpStep,
 } from "@portikus/auth/testing";
-import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
+import {
+	createTestDb,
+	dbDescribe,
+	insertTestLtiMembership,
+	insertTestLtiUser,
+	type TestDb,
+} from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
@@ -595,3 +608,82 @@ dbDescribe("administrators", () => {
 		]);
 	});
 });
+
+dbDescribe(
+	"an LMS instructor's keys follow the course role (SPEC.md sections 5.2 and 24.13)",
+	() => {
+		const DAY_SECONDS = 24 * 3600;
+
+		async function lmsInstructor() {
+			const id = await insertTestLtiUser(testDb.db, undefined, { role: "instructor" });
+			const courseId = await insertTestLtiMembership(testDb.db, id, {
+				role: "instructor",
+			});
+			return { id, courseId };
+		}
+
+		/** A launch session under a 24-hour lifetime, started `ageSeconds` ago. */
+		async function launchCookie(userId: string, ageSeconds: number): Promise<string> {
+			const { token } = await createSession(testDb.db, userId, DAY_SECONDS, {
+				method: "lti",
+				courseUserId: null,
+			});
+			await testDb.db
+				.updateTable("sessions")
+				.set({
+					created_at: new Date(Date.now() - ageSeconds * 1000).toISOString(),
+				} as never)
+				.where("id", "=", hashSessionToken(token))
+				.execute();
+			return `portikus_session=${token}`;
+		}
+
+		function renew(cookie: string, keyId: string) {
+			return app.inject({
+				method: "POST",
+				url: `/me/api-keys/${keyId}/renew`,
+				headers: { cookie, origin: new URL(PUBLIC_URL).origin },
+				payload: {},
+			});
+		}
+
+		test("a session younger than twelve hours renews the key and opens the course", async () => {
+			const { id, courseId } = await lmsInstructor();
+			const key = await makeKey(id);
+			const cookie = await launchCookie(id, ELEVATED_SESSION_MAX_SECONDS - 60);
+			expect((await renew(cookie, key.id)).statusCode).toBe(200);
+			const course = await app.inject({
+				url: `/courses/${courseId}/members`,
+				headers: { cookie },
+			});
+			expect(course.statusCode, course.body).toBe(200);
+		});
+
+		test("after twelve hours the session must sign in again to renew or teach", async () => {
+			const { id, courseId } = await lmsInstructor();
+			const key = await makeKey(id);
+			const cookie = await launchCookie(id, ELEVATED_SESSION_MAX_SECONDS + 60);
+			expect((await renew(cookie, key.id)).statusCode).toBe(401);
+			const course = await app.inject({
+				url: `/courses/${courseId}/members`,
+				headers: { cookie },
+			});
+			expect(course.statusCode).toBe(401);
+		});
+
+		test("once the course role is gone the key stops working and cannot be renewed", async () => {
+			const { id } = await lmsInstructor();
+			const key = await makeKey(id);
+			const cookie = await launchCookie(id, 60);
+			expect(await keyStatus(key.secret)).toBe(200);
+			await testDb.db
+				.updateTable("lti_memberships")
+				.set({ role: "student" })
+				.where("user_id", "=", id)
+				.execute();
+			expect(await keyStatus(key.secret)).toBe(401);
+			const res = await renew(cookie, key.id);
+			expect(res.statusCode, res.body).toBe(403);
+		});
+	},
+);

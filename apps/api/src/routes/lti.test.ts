@@ -26,7 +26,7 @@ import { toAuthOptions } from "../auth-options.js";
 import { loadLtiDeps } from "../lti/deps.js";
 import { buildServer } from "../server.js";
 import { PUBLIC_URL, testConfig } from "../testing/test-support.js";
-import { targetPath } from "./lti.js";
+import { COULD_NOT_FINISH_REFUSALS, targetPath } from "./lti.js";
 
 /**
  * LTI 1.3 login and launch against a real database and a local keyset
@@ -110,9 +110,14 @@ function b64(value: unknown): string {
 
 function mint(
 	claims: Record<string, unknown>,
-	options: { key?: KeyObject; alg?: string } = {},
+	options: { key?: KeyObject; alg?: string; noKid?: boolean } = {},
 ): string {
-	const input = `${b64({ alg: options.alg ?? "RS256", typ: "JWT", kid: "k1" })}.${b64(claims)}`;
+	const header = {
+		alg: options.alg ?? "RS256",
+		typ: "JWT",
+		...(!options.noKid && { kid: "k1" }),
+	};
+	const input = `${b64(header)}.${b64(claims)}`;
 	if (options.alg === "none") return `${input}.`;
 	const signature = sign(
 		"sha256",
@@ -153,15 +158,22 @@ function claimsFor(person: Person, nonce: string): Record<string, unknown> {
 	return claims;
 }
 
-const loginQuery = new URLSearchParams({
-	iss: ISSUER,
-	login_hint: LOGIN_HINT,
-	target_link_uri: `${PUBLIC_URL}/`,
-	client_id: CLIENT_ID,
-}).toString();
+/** The login the LMS starts; the launch's signed target must be this one. */
+function loginQueryFor(extra: Record<string, string> = {}): string {
+	return new URLSearchParams({
+		iss: ISSUER,
+		login_hint: LOGIN_HINT,
+		target_link_uri: `${PUBLIC_URL}/?from=lms`,
+		client_id: CLIENT_ID,
+		...extra,
+	}).toString();
+}
+const loginQuery = loginQueryFor();
 
-async function startLogin(): Promise<{ state: string; nonce: string }> {
-	const res = await app.inject({ url: `/lti/login?${loginQuery}` });
+async function startLogin(
+	extra: Record<string, string> = {},
+): Promise<{ state: string; nonce: string }> {
+	const res = await app.inject({ url: `/lti/login?${loginQueryFor(extra)}` });
 	expect(res.statusCode).toBe(302);
 	const location = new URL(res.headers.location as string);
 	expect(location.origin + location.pathname).toBe(platform.authLoginUrl);
@@ -181,14 +193,22 @@ function stateCookie(state: string, value = state): string {
 /** Every LTI audit row carries the client address and browser too. */
 const client = { ip: expect.any(String), userAgent: expect.any(String) };
 
+/** A launch post as a top-level navigation sends it, unless `headers` says otherwise. */
 function postLaunch(
 	fields: Record<string, string>,
-	headers: Record<string, string> = {},
+	headers: Record<string, string | undefined> = {},
 ): Promise<LightMyRequestResponse> {
+	const all: Record<string, string | undefined> = {
+		"content-type": "application/x-www-form-urlencoded",
+		"sec-fetch-dest": "document",
+		...headers,
+	};
 	return app.inject({
 		method: "POST",
 		url: "/lti/launch",
-		headers: { "content-type": "application/x-www-form-urlencoded", ...headers },
+		headers: Object.fromEntries(
+			Object.entries(all).filter((entry): entry is [string, string] => !!entry[1]),
+		),
 		payload: new URLSearchParams(fields).toString(),
 	});
 }
@@ -199,6 +219,8 @@ async function launch(
 	edit: {
 		claims?: (claims: Record<string, unknown>) => void;
 		sign?: (claims: Record<string, unknown>) => string;
+		/** Extra or changed login parameters, such as the target or a deployment hint. */
+		login?: Record<string, string>;
 	} = {},
 ): Promise<{
 	res: LightMyRequestResponse;
@@ -206,7 +228,7 @@ async function launch(
 	state: string;
 	nonce: string;
 }> {
-	const { state, nonce } = await startLogin();
+	const { state, nonce } = await startLogin(edit.login);
 	const claims = claimsFor(person, nonce);
 	edit.claims?.(claims);
 	const token = edit.sign ? edit.sign(claims) : mint(claims);
@@ -311,11 +333,13 @@ dbDescribe("a good launch", () => {
 	});
 
 	test("the redirect keeps the target path and query", async () => {
+		const target = `${PUBLIC_URL}/workspace?tab=2`;
 		const { res } = await launch(
 			{ sub: "student-1" },
 			{
+				login: { target_link_uri: target },
 				claims: (claims) => {
-					claims[`${CLAIM}target_link_uri`] = `${PUBLIC_URL}/workspace?tab=2`;
+					claims[`${CLAIM}target_link_uri`] = target;
 				},
 			},
 		);
@@ -333,6 +357,7 @@ dbDescribe("a good launch", () => {
 			const { res } = await launch(
 				{ sub: "student-1" },
 				{
+					login: { target_link_uri: `${PUBLIC_URL}${path}` },
 					claims: (claims) => {
 						claims[`${CLAIM}target_link_uri`] = `${PUBLIC_URL}${path}`;
 					},
@@ -744,12 +769,13 @@ dbDescribe("a launch from a linked course identity", () => {
 		expect(res.body).toContain("Administrators sign in with SSO");
 		expect(res.body).toContain('href="/auth/login"');
 		expect(sessionCookie(res)).toBeUndefined();
+		// Refused before any membership is written for the administrator.
 		const memberships = await testDb.db
 			.selectFrom("lti_memberships")
 			.select("user_id")
 			.where("user_id", "=", ssoId)
 			.execute();
-		expect(memberships).toHaveLength(1);
+		expect(memberships).toEqual([]);
 		const audits = await loginAudits();
 		expect(audits.at(-1)).toMatchObject({ actor: `user:${ssoId}`, result: "denied" });
 		expect(audits.at(-1)?.metadata).toEqual({
@@ -779,6 +805,37 @@ dbDescribe("a launch from a linked course identity", () => {
 		const audits = await loginAudits();
 		expect(audits.at(-1)).toMatchObject({ actor: `user:${ssoId}`, result: "denied" });
 		expect(audits.at(-1)?.metadata).toMatchObject({ reason: "disabled", linked: true });
+	});
+
+	test("a disabled course account is refused with no session, though its SSO account is enabled", async () => {
+		const { courseId, ssoId } = await linked("student");
+		await testDb.db
+			.updateTable("users")
+			.set({ disabled_at: new Date().toISOString() })
+			.where("id", "=", courseId)
+			.execute();
+		const { res } = await launch({ sub: "student-1", roles: [`${ROLE}Instructor`] });
+		expect(res.statusCode).toBe(403);
+		expect(res.body).toContain("not authorized");
+		expect(sessionCookie(res)).toBeUndefined();
+		const sessions = await testDb.db
+			.selectFrom("sessions")
+			.select("id")
+			.where("user_id", "=", ssoId)
+			.execute();
+		expect(sessions).toEqual([]);
+		const memberships = await testDb.db
+			.selectFrom("lti_memberships")
+			.select("user_id")
+			.where("user_id", "=", ssoId)
+			.execute();
+		expect(memberships).toEqual([]);
+		const audits = await loginAudits();
+		expect(audits.at(-1)).toMatchObject({ actor: `user:${ssoId}`, result: "denied" });
+		expect(audits.at(-1)?.metadata).toMatchObject({
+			reason: "course_account_disabled",
+			linked: true,
+		});
 	});
 
 	/** A linked launch that lands, and its session cookie header. */
@@ -939,6 +996,17 @@ dbDescribe("a launch from a linked course identity", () => {
 	});
 });
 
+describe("which refusals get the 400 page", () => {
+	test("only the browser-state refusals do; every other reason gets the 401 page", () => {
+		expect([...COULD_NOT_FINISH_REFUSALS].sort()).toEqual([
+			"framed",
+			"not_top_level",
+			"state_mismatch",
+			"state_missing",
+		]);
+	});
+});
+
 dbDescribe("refused launches", () => {
 	async function expectRefused(
 		res: LightMyRequestResponse,
@@ -977,8 +1045,19 @@ dbDescribe("refused launches", () => {
 		set?: Record<string, unknown>;
 		drop?: string;
 		sign?: (claims: Record<string, unknown>) => string;
+		login?: Record<string, string>;
 	}> = [
 		{ reason: "bad_signature", sign: (c) => mint(c, { key: stranger.privateKey }) },
+		{ reason: "missing_key_id", sign: (c) => mint(c, { noKid: true }) },
+		{ reason: "wrong_audience", set: { aud: [CLIENT_ID, "another-tool"] } },
+		{ reason: "wrong_audience", set: { azp: "another-tool" } },
+		{ reason: "not_yet_valid", set: { nbf: now() + 600 } },
+		{ reason: "bad_roles", drop: `${CLAIM}roles` },
+		{
+			reason: "target_mismatch",
+			set: { [`${CLAIM}target_link_uri`]: `${PUBLIC_URL}/elsewhere` },
+		},
+		{ reason: "deployment_mismatch", login: { lti_deployment_id: "dep-2" } },
 		{ reason: "alg_not_allowed", sign: (c) => mint(c, { alg: "none" }) },
 		{ reason: "wrong_audience", set: { aud: "someone-else" } },
 		{ reason: "expired", set: { exp: now() - 600 } },
@@ -1008,6 +1087,7 @@ dbDescribe("refused launches", () => {
 						if (defect.drop) delete claims[defect.drop];
 					},
 					...(defect.sign ? { sign: defect.sign } : {}),
+					...(defect.login ? { login: defect.login } : {}),
 				},
 			);
 			await expectRefused(res, defect.reason, 401);
@@ -1068,6 +1148,58 @@ dbDescribe("refused launches", () => {
 		expect(rows).toHaveLength(1);
 		const top = await postLaunch(fields, { cookie, "sec-fetch-dest": "document" });
 		expect(top.statusCode).toBe(303);
+	});
+});
+
+dbDescribe("top-level launches only", () => {
+	test.each([
+		["no Sec-Fetch-Dest", undefined],
+		["an empty destination", "empty"],
+		["an embed", "embed"],
+		["an object", "object"],
+	])(
+		"a launch with %s is refused, sets no session, and leaves the state",
+		async (_label, dest) => {
+			const { state, nonce } = await startLogin();
+			const fields = { id_token: mint(claimsFor({ sub: "student-1" }, nonce)), state };
+			const cookie = stateCookie(state);
+			const res = await postLaunch(fields, { cookie, "sec-fetch-dest": dest });
+			expect(res.statusCode).toBe(400);
+			expect(res.body).toContain("Portikus could not finish opening here.");
+			expect(res.cookies).toEqual([]);
+			expect(await testDb.db.selectFrom("users").select("id").execute()).toEqual([]);
+			// Anyone can send this, so it is logged, not audited.
+			expect(await loginAudits()).toEqual([]);
+			expect(JSON.stringify(lines)).toContain("not_top_level");
+			const rows = await testDb.db.selectFrom("lti_login_states").selectAll().execute();
+			expect(rows).toHaveLength(1);
+
+			// The same launch as a top-level navigation signs in.
+			const top = await postLaunch(fields, { cookie });
+			expect(top.statusCode).toBe(303);
+			expect(sessionCookie(top)).toBeTruthy();
+		},
+	);
+});
+
+dbDescribe("a login with a deployment hint", () => {
+	test("a launch through the hinted deployment signs in", async () => {
+		const { res } = await launch(
+			{ sub: "student-1" },
+			{ login: { lti_deployment_id: "dep-1" } },
+		);
+		expect(res.statusCode).toBe(303);
+	});
+
+	test("the login row keeps the target and hint", async () => {
+		await startLogin({ lti_deployment_id: "dep-1" });
+		const rows = await testDb.db
+			.selectFrom("lti_login_states")
+			.select(["target_link_uri", "deployment_id"])
+			.execute();
+		expect(rows).toEqual([
+			{ target_link_uri: `${PUBLIC_URL}/?from=lms`, deployment_id: "dep-1" },
+		]);
 	});
 });
 

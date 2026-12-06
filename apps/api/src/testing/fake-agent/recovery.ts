@@ -97,6 +97,12 @@ export function registerRecoveryRoutes(app: FastifyInstance, s: FakeAgentState):
 				return recoveryError(reply, 422, "RECOVERY_POINT_INVALID");
 			}
 			await slowMotionIfMarked(slug);
+			const hold = s.flags.restoreHold;
+			s.flags.restoreHold = null;
+			if (hold) {
+				hold.arrived();
+				await hold.released;
+			}
 			const failure = restoreFailure.get(keyOf(request));
 			if (failure) return recoveryError(reply, failure[0], failure[1]);
 			if (restoreIncomplete.has(keyOf(request))) {

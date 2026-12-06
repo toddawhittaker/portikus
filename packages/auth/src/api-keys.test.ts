@@ -2,6 +2,8 @@ import { API_KEY_PREFIX, type Role } from "@portikus/contracts";
 import {
 	createTestDb,
 	dbDescribe,
+	insertTestLtiMembership,
+	insertTestLtiUser,
 	insertTestUser,
 	type TestDb,
 } from "@portikus/db/testing";
@@ -302,8 +304,10 @@ dbDescribe("API key state", () => {
 				role: "instructor",
 				oidc_issuer: "lti:https://lms.example.edu",
 			});
+			await insertTestLtiMembership(t.db, course, { role: "instructor" });
 			const sso = await instructor();
 			const { secret } = await made(course);
+			expect(await resolveApiKey(t.db, secret)).not.toBeNull();
 			await t.db
 				.insertInto("account_links")
 				.values({
@@ -434,6 +438,68 @@ dbDescribe("API key state", () => {
 				.select("expiry_reminded_for")
 				.executeTakeFirstOrThrow();
 			expect(row.expiry_reminded_for).toBeNull();
+		});
+	});
+
+	describe("a key whose owner's staff role comes from the LMS (SPEC.md section 5.2)", () => {
+		/** A course account the LMS made an instructor, teaching one course. */
+		async function lmsInstructor() {
+			const user = await insertTestLtiUser(t.db, undefined, { role: "instructor" });
+			const courseId = await insertTestLtiMembership(t.db, user, {
+				role: "instructor",
+			});
+			return { user, courseId };
+		}
+
+		async function dropTeaching(user: string) {
+			await t.db
+				.updateTable("lti_memberships")
+				.set({ role: "student" })
+				.where("user_id", "=", user)
+				.execute();
+		}
+
+		test("works only while an instructor membership exists, checked at each use", async () => {
+			const { user } = await lmsInstructor();
+			const { secret } = await made(user);
+			expect((await resolveApiKey(t.db, secret))?.user.id).toBe(user);
+			await dropTeaching(user);
+			expect(await resolveApiKey(t.db, secret)).toBeNull();
+			await t.db
+				.updateTable("lti_memberships")
+				.set({ role: "instructor" })
+				.where("user_id", "=", user)
+				.execute();
+			expect((await resolveApiKey(t.db, secret))?.user.id).toBe(user);
+			await t.db.deleteFrom("lti_memberships").where("user_id", "=", user).execute();
+			expect(await resolveApiKey(t.db, secret)).toBeNull();
+		});
+
+		test("cannot be made without a current instructor membership", async () => {
+			const user = await insertTestLtiUser(t.db, undefined, { role: "instructor" });
+			await insertTestLtiMembership(t.db, user, { role: "student" });
+			expect(await createApiKey(t.db, user, input)).toEqual({
+				ok: false,
+				reason: "not_staff",
+			});
+		});
+
+		test("cannot be renewed or rotated once the course role is gone", async () => {
+			const { user } = await lmsInstructor();
+			const { key } = await made(user);
+			await dropTeaching(user);
+			for (const newSecret of [false, true]) {
+				expect(await renewApiKey(t.db, user, key.id, { newSecret })).toEqual({
+					ok: false,
+					reason: "not_staff",
+				});
+			}
+		});
+
+		test("an SSO instructor's key does not depend on course memberships", async () => {
+			const sso = await instructor();
+			const { secret } = await made(sso);
+			expect((await resolveApiKey(t.db, secret))?.user.id).toBe(sso);
 		});
 	});
 

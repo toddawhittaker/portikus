@@ -24,9 +24,14 @@ const projectKeys = {
  * directory made in a terminal is discovered without any UI action (§7.6);
  * React Query pauses the polling while the tab is hidden.
  */
-export function useProjects(workspaceId: string, state: ProjectState = "active") {
+export function useProjects(
+	workspaceId: string,
+	state: ProjectState = "active",
+	enabled = true,
+) {
 	return useQuery({
 		queryKey: projectKeys.list(workspaceId, state),
+		enabled,
 		refetchInterval: 10_000,
 		queryFn: async () =>
 			(await request(ProjectList, `${base(workspaceId)}?state=${state}`)).projects,
@@ -196,13 +201,15 @@ export function useChangeProjectShare(workspaceId: string, projectId: string) {
 	const client = useQueryClient();
 	const invalidate = useInvalidateProjects(workspaceId);
 	return useMutation({
-		mutationFn: (action: "start" | "stop") =>
+		mutationFn: (change: { action: "start"; courseId: string } | { action: "stop" }) =>
 			request(
 				ProjectShareStatus,
-				action === "start"
+				change.action === "start"
 					? shareUrl(workspaceId, projectId)
 					: `${shareUrl(workspaceId, projectId)}/stop`,
-				{ method: "POST" },
+				change.action === "start"
+					? json("POST", { courseId: change.courseId })
+					: { method: "POST" },
 			),
 		onSuccess: (status) => {
 			client.setQueryData(shareKey(workspaceId, projectId), status);

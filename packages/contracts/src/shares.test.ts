@@ -8,10 +8,13 @@ import {
 	SharedGitDiffResponse,
 	SharedGitStatusResponse,
 	SharedTreeResponse,
+	StartProjectShareRequest,
 } from "./shares.js";
 
 const share = {
 	id: "750e8400-e29b-41d4-a716-446655440000",
+	courseId: "850e8400-e29b-41d4-a716-446655440000",
+	courseTitle: "CS 101",
 	startedAt: "2026-10-10T08:00:00.000Z",
 	endsAt: "2026-10-11T08:00:00.000Z",
 };
@@ -37,6 +40,26 @@ test("a share status round-trips with its viewers", () => {
 	expect(ProjectShareStatus.parse(body)).toEqual(body);
 	const empty = { share: null, viewers: [], audience: [] };
 	expect(ProjectShareStatus.parse(empty)).toEqual(empty);
+});
+
+test("a share names its course, and a start may name one or leave it to the server", () => {
+	expect(
+		ProjectShareStatus.safeParse({
+			share: { ...share, courseId: undefined },
+			viewers: [],
+			audience: [],
+		}).success,
+	).toBe(false);
+	expect(StartProjectShareRequest.parse({})).toEqual({});
+	expect(StartProjectShareRequest.parse({ courseId: share.courseId })).toEqual({
+		courseId: share.courseId,
+	});
+	expect(StartProjectShareRequest.safeParse({ courseId: "cs-101" }).success).toBe(
+		false,
+	);
+	expect(
+		StartProjectShareRequest.safeParse({ courseId: share.courseId, all: true }).success,
+	).toBe(false);
 });
 
 test("a viewer is shown by name only", () => {

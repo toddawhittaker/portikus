@@ -15,7 +15,7 @@ export const RESTART_WARNING =
 	"Saving restarts the Portikus API. Any open root shell ends, and browser connections reconnect on their own within a few seconds.";
 
 const FIELDS: {
-	key: Exclude<LmsField, "deploymentIds">;
+	key: Exclude<LmsField, "deploymentIds" | "serviceOrigins">;
 	label: string;
 	hint?: string;
 }[] = [
@@ -71,9 +71,11 @@ export function LmsDialog({
 }) {
 	const [draft, setDraft] = useState(initial);
 	const [errors, setErrors] = useState<LmsErrors>({});
-	const firstError = [...FIELDS.map((f) => f.key), "deploymentIds" as const].find(
-		(key) => errors[key],
-	);
+	const firstError = [
+		...FIELDS.map((f) => f.key),
+		"serviceOrigins" as const,
+		"deploymentIds" as const,
+	].find((key) => errors[key]);
 
 	function save() {
 		const result = checkDraft(draft, others, operator);
@@ -134,6 +136,16 @@ export function LmsDialog({
 							onChange={(event) => set(field.key, event.target.value)}
 						/>
 					))}
+					<TextAreaField
+						id="lms-serviceOrigins"
+						label="Service origins (optional)"
+						hint="One per line, such as https://lms.example.edu. Other addresses the platform's services use, beyond those above. Use the default HTTPS port."
+						rows={2}
+						mono
+						error={errors.serviceOrigins}
+						value={draft.serviceOrigins}
+						onChange={(value) => set("serviceOrigins", value)}
+					/>
 					<TextAreaField
 						id="lms-deploymentIds"
 						label="Deployment IDs"

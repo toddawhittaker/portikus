@@ -170,6 +170,8 @@ test("instructorGroups keeps only courses with an instructor, keyed by course an
 test("startError rewords an open session and leaves other errors alone", () => {
 	const open = startError(new ApiError(409, "x", "LIVE_HELP_OPEN")) as ApiError;
 	expect(open.message).toContain("End it from the bar at the top of the page");
+	const closed = startError(new ApiError(409, "x", "COURSE_CLOSED")) as ApiError;
+	expect(closed.message).toMatch(/^That course is closed/);
 	const other = new ApiError(500, "Broken", "INTERNAL");
 	expect(startError(other)).toBe(other);
 	expect(startError(null)).toBeNull();

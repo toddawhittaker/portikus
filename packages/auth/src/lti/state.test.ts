@@ -66,6 +66,8 @@ describe("login state store", () => {
 		nonce: "nonce-1",
 		platformIssuer: "https://lms.example.edu",
 		clientId: "c1",
+		targetLinkUri: "https://portikus.example.edu/",
+		deploymentId: "dep-1",
 	};
 
 	beforeAll(async () => {
@@ -91,6 +93,8 @@ describe("login state store", () => {
 				platform_issuer: "https://lms.example.edu",
 				client_id: "c1",
 				expires_at: new Date("2026-09-23T12:10:00Z"),
+				target_link_uri: "https://portikus.example.edu/",
+				deployment_id: "dep-1",
 			},
 		]);
 	});
@@ -101,8 +105,18 @@ describe("login state store", () => {
 			nonce: "nonce-1",
 			platformIssuer: "https://lms.example.edu",
 			clientId: "c1",
+			targetLinkUri: "https://portikus.example.edu/",
+			deploymentId: "dep-1",
 		});
 		expect(await consumeLoginState(db, "state-1", now)).toBeNull();
+	});
+
+	dbTest("a login without a deployment hint stores and returns null", async () => {
+		await saveLoginState(db, { ...input, deploymentId: null }, now);
+		expect(await consumeLoginState(db, "state-1", now)).toMatchObject({
+			targetLinkUri: "https://portikus.example.edu/",
+			deploymentId: null,
+		});
 	});
 
 	dbTest("two concurrent launches: only one wins", async () => {
