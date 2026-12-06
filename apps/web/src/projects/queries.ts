@@ -24,9 +24,14 @@ const projectKeys = {
  * directory made in a terminal is discovered without any UI action (§7.6);
  * React Query pauses the polling while the tab is hidden.
  */
-export function useProjects(workspaceId: string, state: ProjectState = "active") {
+export function useProjects(
+	workspaceId: string,
+	state: ProjectState = "active",
+	enabled = true,
+) {
 	return useQuery({
 		queryKey: projectKeys.list(workspaceId, state),
+		enabled,
 		refetchInterval: 10_000,
 		queryFn: async () =>
 			(await request(ProjectList, `${base(workspaceId)}?state=${state}`)).projects,

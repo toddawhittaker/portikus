@@ -170,6 +170,9 @@ test("a closed course leaves its students only their downloads, until it reopens
 		await expect(dialog).toBeHidden();
 		await expect(course.getByTestId("course-closed-badge")).toHaveText("Closed");
 		await expect(course.getByTestId("course-closed-note")).toContainText("Closed");
+		// Focus stays on the same control, now Reopen course, and the change is announced.
+		await expect(course.getByRole("button", { name: "Reopen course" })).toBeFocused();
+		await expect(course.getByTestId("course-removed")).toHaveText(`Closed ${CS360}`);
 		// Instructors keep the page and its roster.
 		await course.reload();
 		await expect(course.getByTestId("course-members")).toContainText("Cleo Closed");
@@ -258,6 +261,7 @@ test("a closed course leaves its students only their downloads, until it reopens
 		const reopen = course.getByTestId("dialog-reopen-course");
 		await reopen.getByRole("button", { name: "Reopen course" }).click();
 		await expect(course.getByTestId("course-closed-badge")).toHaveCount(0);
+		await expect(course.getByRole("button", { name: "Close course" })).toBeFocused();
 		expect(
 			(await call(cleo, "GET", `/workspaces/${workspaceId}/terminals`)).status,
 		).toBe(200);
@@ -301,6 +305,7 @@ test("an administrator closes and reopens a course and lifts a removal on the Si
 		await dialog.getByRole("button", { name: "Close course" }).click();
 		await expect(toast(page, `${CS360} is closed`)).toBeVisible();
 		await expect(row.getByTestId("courses-row-closed")).toContainText("Closed");
+		await expect(row.getByRole("button", { name: `Reopen ${CS360}` })).toBeFocused();
 		const closedMe = await cleo.evaluate(async () => (await fetch("/auth/me")).json());
 		expect(closedMe.postCourse).toBe(true);
 		await cleo.reload();
@@ -312,6 +317,7 @@ test("an administrator closes and reopens a course and lifts a removal on the Si
 			.getByRole("button", { name: "Reopen course" })
 			.click();
 		await expect(row.getByTestId("courses-row-closed")).toHaveCount(0);
+		await expect(row.getByRole("button", { name: `Close ${CS360}` })).toBeFocused();
 		const openMe = await cleo.evaluate(async () => (await fetch("/auth/me")).json());
 		expect(openMe.postCourse).toBe(false);
 
@@ -329,6 +335,8 @@ test("an administrator closes and reopens a course and lifts a removal on the Si
 		await expect(lift).toContainText(`Lift the removal of Cleo Closed from ${CS360}?`);
 		await lift.getByRole("button", { name: "Lift removal" }).click();
 		await expect(row.getByText("Nobody is removed from this course.")).toBeVisible();
+		// The row is gone, so focus lands on the list's summary.
+		await expect(row.locator("summary")).toBeFocused();
 		const removals = await query(
 			"select 1 from lti_membership_removals where context_id = $1 and user_id = $2",
 			[courseId, cleoId],
@@ -342,6 +350,43 @@ test("an administrator closes and reopens a course and lifts a removal on the Si
 			[courseId, cleoId],
 		);
 		expect(memberships).toEqual([{ role: "student" }]);
+
+		// On the Course page, Cora removes Cleo again and lifts it there.
+		const course = await openCourseTab(cora);
+		const cleoRow = course
+			.getByTestId("course-members")
+			.getByRole("row", { name: /Cleo Closed/ });
+		await cleoRow.getByRole("button", { name: "Actions for Cleo Closed" }).click();
+		await course.getByRole("menuitem", { name: "Remove from course" }).click();
+		await course
+			.getByTestId("dialog-remove-member")
+			.getByRole("button", { name: "Remove from course" })
+			.click();
+		await expect(cleoRow.getByTestId("course-member-removed")).toBeVisible();
+		const cleoActions = cleoRow.getByRole("button", {
+			name: "Actions for Cleo Closed",
+		});
+		await expect(cleoActions).toBeFocused();
+		await cleoActions.click();
+		await course.getByRole("menuitem", { name: "Lift removal" }).click();
+		await course
+			.getByTestId("dialog-lift-removal")
+			.getByRole("button", { name: "Lift removal" })
+			.click();
+		await expect(cleoRow.getByTestId("course-member-removed")).toHaveCount(0);
+		// Focus moves to the next row's Actions, or the heading when none is left.
+		await expect
+			.poll(() =>
+				course.evaluate(() => {
+					const el = document.activeElement;
+					return (
+						el?.id === "course-title" ||
+						(el?.getAttribute("aria-label")?.startsWith("Actions for ") ?? false)
+					);
+				}),
+			)
+			.toBe(true);
+		await expect(cleoActions).toHaveCount(0);
 	} finally {
 		await openCs360();
 		await closeAll(cleoContext, coraContext);

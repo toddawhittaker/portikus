@@ -17,6 +17,14 @@ import "./course-closed.css";
 /** How often the workspace is read while it starts for a download. */
 export const START_POLL_MS = 2000;
 
+/** How long a download waits for the workspace to start before giving up. */
+export const START_TIMEOUT_MS = 5 * 60_000;
+
+const START_FAILED: Failure = {
+	title: "Your workspace could not start",
+	detail: "Try the download again in a few minutes.",
+};
+
 /** States a start request moves on; the others are already on their way up. */
 const NEEDS_START: readonly WorkspaceState[] = ["stopped", "stopping", "error"];
 
@@ -50,20 +58,50 @@ export function CourseClosedPage() {
 	const [pending, setPending] = useState<Pending | null>(null);
 	const [failure, setFailure] = useState<Failure | null>(null);
 	const [done, setDone] = useState("");
-	const starting = pending?.phase === "starting";
+	const known = workspaceId !== "";
 	const workspace = useQuery({
 		queryKey: ["workspace", workspaceId, "post-course"],
-		enabled: workspaceId !== "",
+		enabled: known,
 		queryFn: () => request(Workspace, `/workspaces/${workspaceId}`),
-		refetchInterval: starting ? START_POLL_MS : false,
 	});
 	const state = workspace.data?.state ?? ensured.data?.state;
-	const active = useProjects(workspaceId, "active");
-	const archived = useProjects(workspaceId, "archived");
+	const active = useProjects(workspaceId, "active", known);
+	const archived = useProjects(workspaceId, "archived", known);
+	// Stops a start that is still waiting once the page goes away.
+	const mounted = useRef(true);
+	useEffect(() => {
+		mounted.current = true;
+		return () => {
+			mounted.current = false;
+		};
+	}, []);
 
 	useEffect(() => {
 		if (postCourse) heading.current?.focus();
 	}, [postCourse]);
+
+	/**
+	 * Asks the workspace to start and reads it until it runs. An error counts
+	 * only once the workspace has moved since the request, so a stale error
+	 * from before the start is not taken for its answer.
+	 */
+	async function startAndWait(deadline: number): Promise<boolean> {
+		let moved = state !== "error";
+		if (state === undefined || NEEDS_START.includes(state)) {
+			await request(z.unknown(), `/workspaces/${workspaceId}/start`, {
+				method: "POST",
+			});
+		}
+		for (;;) {
+			const { data } = await workspace.refetch();
+			if (!mounted.current) return false;
+			if (data?.state === "running") return true;
+			if (data?.state === "error" && moved) return false;
+			if (data && data.state !== "error") moved = true;
+			if (Date.now() > deadline) return false;
+			await new Promise((resolve) => setTimeout(resolve, START_POLL_MS));
+		}
+	}
 
 	async function download(project: Project) {
 		setPending({ project, phase: "downloading" });
@@ -82,40 +120,22 @@ export function CourseClosedPage() {
 		}
 	}
 
-	// The workspace came up for the download that asked for it.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: download is a new function each render; the state change is the trigger.
-	useEffect(() => {
-		if (pending?.phase !== "starting") return;
-		if (state === "running") void download(pending.project);
-		else if (state === "error" && workspace.data?.desiredState === "running") {
-			setPending(null);
-			setFailure({
-				title: "Your workspace could not start",
-				detail: "Try the download again in a few minutes.",
-			});
-		}
-	}, [pending, state, workspace.data?.desiredState]);
-
 	async function choose(project: Project) {
 		if (pending) return;
 		setFailure(null);
 		setDone("");
-		if (state === "running") return download(project);
-		setPending({ project, phase: "starting" });
-		try {
-			if (state === undefined || NEEDS_START.includes(state)) {
-				await request(z.unknown(), `/workspaces/${workspaceId}/start`, {
-					method: "POST",
-				});
+		if (state !== "running") {
+			const deadline = Date.now() + START_TIMEOUT_MS;
+			setPending({ project, phase: "starting" });
+			const up = await startAndWait(deadline).catch(() => false);
+			if (!mounted.current) return;
+			if (!up) {
+				setPending(null);
+				setFailure(START_FAILED);
+				return;
 			}
-			await workspace.refetch();
-		} catch {
-			setPending(null);
-			setFailure({
-				title: "Your workspace could not start",
-				detail: "Try the download again in a few minutes.",
-			});
 		}
+		await download(project);
 	}
 
 	if (me.status === "loading") return <div className="pk-root" aria-busy="true" />;
@@ -123,6 +143,8 @@ export function CourseClosedPage() {
 	// Reopened, or another course opened: back to the full workspace.
 	if (!me.user.postCourse) return <Navigate to="/" replace />;
 
+	const waiting = (project: Project) =>
+		pending !== null && pending.project.id !== project.id;
 	const projects =
 		active.data && archived.data ? [...active.data, ...archived.data] : undefined;
 	const listFailed = ensured.isError || active.isError || archived.isError;
@@ -168,6 +190,11 @@ export function CourseClosedPage() {
 									variant="secondary"
 									iconStart="download"
 									loading={pending?.project.id === project.id}
+									// One download at a time; the others wait, visibly.
+									aria-disabled={waiting(project) ? true : undefined}
+									className={
+										waiting(project) ? "cursor-not-allowed opacity-60" : undefined
+									}
 									onClick={() => void choose(project)}
 								>
 									Download <span className="sr-only">{project.name}</span>

@@ -3,7 +3,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { json, project, renderApp, stubFetch, USER, WORKSPACE } from "../test-utils.js";
 import { gatePath } from "../useMe.js";
-import { pendingText } from "./CourseClosedPage.js";
+import { pendingText, START_POLL_MS, START_TIMEOUT_MS } from "./CourseClosedPage.js";
 
 afterEach(() => {
 	vi.unstubAllGlobals();
@@ -208,4 +208,68 @@ test("the status line names the project in both phases", () => {
 	expect(pendingText({ project: one, phase: "downloading" })).toBe(
 		"Preparing lab-1. Your browser saves the zip file when it is ready.",
 	);
+});
+
+test("the project lists wait for the workspace id, so no request names an empty one", async () => {
+	const calls = serve({});
+	renderApp("/course-closed");
+	await screen.findByTestId("course-closed-projects");
+	expect(calls.filter((call) => call.includes("/workspaces//"))).toEqual([]);
+	expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("a workspace last seen in error is started before any failure is judged", async () => {
+	let state = "error";
+	const clicks: string[] = [];
+	vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+		this: HTMLAnchorElement,
+	) {
+		clicks.push(this.download);
+	});
+	const calls = serve({
+		state: () => state,
+		onStart: () => {
+			state = "starting";
+		},
+	});
+	renderApp("/course-closed");
+	// The cached read says error, with the workspace asked to run.
+	await waitFor(() => expect(calls).toContain(`GET ${BASE}`));
+
+	fireEvent.click(await screen.findByRole("button", { name: "Download todo-api" }));
+	await waitFor(() => expect(calls).toContain(`POST ${BASE}/start`));
+	expect(screen.queryByTestId("course-closed-error")).toBeNull();
+	state = "running";
+	await waitFor(() => expect(clicks).toEqual(["todo-api.zip"]), { timeout: 5000 });
+	expect(screen.queryByTestId("course-closed-error")).toBeNull();
+}, 15_000);
+
+test("a workspace that never comes up gives up after the deadline and stops polling", async () => {
+	const calls = serve({ state: () => "starting" });
+	renderApp("/course-closed");
+
+	fireEvent.click(await screen.findByRole("button", { name: "Download todo-api" }));
+	await waitFor(() => expect(calls).toContain(`GET ${BASE}`));
+	const now = Date.now();
+	vi.spyOn(Date, "now").mockReturnValue(now + START_TIMEOUT_MS + 1);
+	expect(
+		(await screen.findByTestId("course-closed-error", undefined, { timeout: 5000 }))
+			.textContent,
+	).toContain("Your workspace could not start");
+	expect(screen.getByTestId("course-closed-status").textContent).toBe("");
+	const polls = calls.filter((call) => call === `GET ${BASE}`).length;
+	await new Promise((resolve) => setTimeout(resolve, START_POLL_MS + 500));
+	expect(calls.filter((call) => call === `GET ${BASE}`).length).toBe(polls);
+}, 15_000);
+
+test("while one download runs, the other Download buttons are unavailable", async () => {
+	serve({ state: () => "starting" });
+	renderApp("/course-closed");
+
+	fireEvent.click(await screen.findByRole("button", { name: "Download todo-api" }));
+	const other = screen.getByRole("button", { name: "Download old-lab" });
+	await waitFor(() => expect(other.getAttribute("aria-disabled")).toBe("true"));
+	expect(
+		screen.getByRole("button", { name: "Download todo-api" }).getAttribute("aria-busy"),
+	).toBe("true");
 });

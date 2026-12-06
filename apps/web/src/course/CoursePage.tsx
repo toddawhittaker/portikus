@@ -361,7 +361,14 @@ function ClosedNote({ course }: { course: CourseSummary }) {
 }
 
 /** Close course, or Reopen course once closed, with its confirm dialog. */
-function CloseControl({ course }: { course: CourseSummary }) {
+function CloseControl({
+	course,
+	onChanged,
+}: {
+	course: CourseSummary;
+	/** What changed, for the page's status region. */
+	onChanged: (said: string) => void;
+}) {
 	const setClosed = useSetCourseClosed(course.id);
 	const [asking, setAsking] = React.useState(false);
 	const closed = course.closedAt !== null;
@@ -386,7 +393,12 @@ function CloseControl({ course }: { course: CourseSummary }) {
 					error={setClosed.error}
 					onCancel={() => setAsking(false)}
 					onConfirm={() =>
-						setClosed.mutate(!closed, { onSuccess: () => setAsking(false) })
+						setClosed.mutate(!closed, {
+							onSuccess: () => {
+								setAsking(false);
+								onChanged(`${closed ? "Reopened" : "Closed"} ${course.title}`);
+							},
+						})
 					}
 				/>
 			) : null}
@@ -476,7 +488,7 @@ function CourseMembers() {
 					) : null}
 					{data ? (
 						<div className="ml-auto">
-							<CloseControl course={data.course} />
+							<CloseControl course={data.course} onChanged={setRemovedText} />
 						</div>
 					) : null}
 				</div>

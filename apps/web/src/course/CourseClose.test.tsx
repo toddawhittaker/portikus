@@ -78,6 +78,10 @@ test("an open course offers Close course, which asks first and says what closing
 	const note = screen.getByTestId("course-closed-note");
 	expect(note.querySelector("time")?.getAttribute("datetime")).toBe(CLOSED_AT);
 	expect(screen.getByRole("button", { name: "Reopen course" })).toBeTruthy();
+	// Said in the page's status region, for those who cannot see the badge appear.
+	expect(screen.getByTestId("course-removed").textContent).toBe(
+		`Closed ${COURSE.title}`,
+	);
 });
 
 test("a closed course shows the badge and reopens after a confirm", async () => {
@@ -95,6 +99,9 @@ test("a closed course shows the badge and reopens after a confirm", async () => 
 	expect(calls).toEqual([`POST /courses/${COURSE.id}/reopen`]);
 	expect(screen.queryByTestId("course-closed-note")).toBeNull();
 	expect(screen.getByRole("button", { name: "Close course" })).toBeTruthy();
+	expect(screen.getByTestId("course-removed").textContent).toBe(
+		`Reopened ${COURSE.title}`,
+	);
 });
 
 test("a refused close stays open and says why in the dialog", async () => {
