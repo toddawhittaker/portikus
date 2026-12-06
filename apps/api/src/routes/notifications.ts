@@ -1,6 +1,7 @@
 import { requireUser } from "@portikus/auth";
 import {
 	ListNotificationsQuery,
+	NoNotificationFields,
 	type Notification,
 	type NotificationList,
 	type NotificationTone,
@@ -125,6 +126,9 @@ export function registerNotificationRoutes(
 
 	app.post("/me/notifications/read-all", async (request, reply) => {
 		const user = requireUser(request);
+		if (!NoNotificationFields.safeParse(request.body ?? {}).success) {
+			return sendError(reply, 400, "VALIDATION_FAILED", "Invalid request");
+		}
 		await db
 			.updateTable("notifications")
 			.set({ read_at: new Date().toISOString() })
@@ -136,6 +140,9 @@ export function registerNotificationRoutes(
 
 	app.delete("/me/notifications", async (request, reply) => {
 		const user = requireUser(request);
+		if (!NoNotificationFields.safeParse(request.body ?? {}).success) {
+			return sendError(reply, 400, "VALIDATION_FAILED", "Invalid request");
+		}
 		// A kept notice, such as a credential reset, stays (SPEC.md section 24.13).
 		await db
 			.deleteFrom("notifications")
