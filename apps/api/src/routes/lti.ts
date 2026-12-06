@@ -118,6 +118,14 @@ function isTopLevelDocument(request: FastifyRequest): boolean {
 /** Refusals anyone can cause without a login of their own: logged, never audited. */
 const UNAUDITED_REFUSALS = new Set(["framed", "not_top_level", "state_missing"]);
 
+/** Refusals that get the 400 "could not finish" page; every other refusal gets the 401 sign-in page. */
+export const COULD_NOT_FINISH_REFUSALS = new Set([
+	"framed",
+	"not_top_level",
+	"state_missing",
+	"state_mismatch",
+]);
+
 /** Only the known parameters, and only when each is a single string. */
 function loginParams(source: unknown): LtiLoginParams {
 	const params: LtiLoginParams = {};
@@ -204,7 +212,7 @@ export function registerLtiRoutes(
 				...requestMetadata(request),
 			});
 		}
-		const stateProblem = UNAUDITED_REFUSALS.has(reason) || reason === "state_mismatch";
+		const stateProblem = COULD_NOT_FINISH_REFUSALS.has(reason);
 		return html(
 			reply,
 			stateProblem ? 400 : 401,
