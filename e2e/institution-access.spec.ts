@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { inBothThemes } from "./chat-helpers";
 import { createSignedInUser, expectNoViolations, loginAs } from "./helpers";
 import { WEB_ORIGIN } from "./ports";
 
@@ -19,45 +20,39 @@ const INSTITUTION_OFF =
 const CODEX_SIDE =
 	"It can't change your files. Tools that their own server marks read-only can still run there, as they do in the main chat.";
 
-for (const colorScheme of ["dark", "light"] as const) {
-	test.describe(`in the ${colorScheme} theme`, () => {
-		test("the Agent usage tab says institution-provided access is off", async ({
-			page,
-		}) => {
-			await page.emulateMedia({ colorScheme });
-			await loginAs(page, "carol");
-			await page.goto("/admin/agents");
-			await expect(page.getByTestId("agent-usage-institution-access")).toHaveText(
-				INSTITUTION_OFF,
-			);
-			await expectNoViolations(page);
-		});
+test("the Agent usage tab says institution-provided access is off", async ({
+	page,
+}) => {
+	await page.emulateMedia({ colorScheme: "dark" });
+	await loginAs(page, "carol");
+	await page.goto("/admin/agents");
+	await expect(page.getByTestId("agent-usage-institution-access")).toHaveText(
+		INSTITUTION_OFF,
+	);
+	await inBothThemes(page, () => expectNoViolations(page));
+});
 
-		test("the administrator help says it under Agent usage", async ({ page }) => {
-			await page.emulateMedia({ colorScheme });
-			await loginAs(page, "carol");
-			await page.goto("/admin/help#admin-agents");
-			await expect(topicOf(page, "admin-agents")).toContainText(INSTITUTION_OFF);
-			await expectNoViolations(page);
-		});
+test("the administrator help says it under Agent usage", async ({ page }) => {
+	await page.emulateMedia({ colorScheme: "dark" });
+	await loginAs(page, "carol");
+	await page.goto("/admin/help#admin-agents");
+	await expect(topicOf(page, "admin-agents")).toContainText(INSTITUTION_OFF);
+	await inBothThemes(page, () => expectNoViolations(page));
+});
 
-		test("the student help says it in Getting started and promises the side conversation exactly", async ({
-			browser,
-		}) => {
-			const context = await browser.newContext({ baseURL: WEB_ORIGIN });
-			await createSignedInUser(context, "student");
-			const page = await context.newPage();
-			await page.emulateMedia({ colorScheme });
-			await page.goto("/help#student-getting-started");
-			await expect(topicOf(page, "student-getting-started")).toContainText(
-				INSTITUTION_OFF,
-			);
-			await expect(topicOf(page, "student-claude-chat")).toContainText(
-				"without tools, so it can't change your files. Nothing you ask there joins the chat.",
-			);
-			await expect(topicOf(page, "student-codex-chat")).toContainText(CODEX_SIDE);
-			await expectNoViolations(page);
-			await context.close();
-		});
-	});
-}
+test("the student help says it in Getting started and promises the side conversation exactly", async ({
+	browser,
+}) => {
+	const context = await browser.newContext({ baseURL: WEB_ORIGIN });
+	await createSignedInUser(context, "student");
+	const page = await context.newPage();
+	await page.emulateMedia({ colorScheme: "dark" });
+	await page.goto("/help#student-getting-started");
+	await expect(topicOf(page, "student-getting-started")).toContainText(INSTITUTION_OFF);
+	await expect(topicOf(page, "student-claude-chat")).toContainText(
+		"without tools, so it can't change your files. Nothing you ask there joins the chat.",
+	);
+	await expect(topicOf(page, "student-codex-chat")).toContainText(CODEX_SIDE);
+	await inBothThemes(page, () => expectNoViolations(page));
+	await context.close();
+});
