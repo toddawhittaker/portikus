@@ -15,7 +15,7 @@ export const NRPS_SCOPE =
 const DEFAULT_PAGE_SIZE = 3;
 const MAX_PAGE_SIZE = 100;
 /** The course id a roster switched to the wrong course names instead of its own. */
-export const WRONG_COURSE_ID = "mock-course-wrong";
+const WRONG_COURSE_ID = "mock-course-wrong";
 export const MAX_ROSTER_DELAY_MS = 60_000;
 
 interface Member {

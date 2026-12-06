@@ -13,8 +13,8 @@ import type { Kysely } from "kysely";
  */
 
 export const LMS_ISSUER = "https://lms.test.invalid";
-export const LMS_CLIENT_ID = "client-1";
-export const LMS_CONTEXT_ID = "cs101";
+const LMS_CLIENT_ID = "client-1";
+const LMS_CONTEXT_ID = "cs101";
 export const LEARNER = "http://purl.imsglobal.org/vocab/lis/v2/membership#Learner";
 export const INSTRUCTOR =
 	"http://purl.imsglobal.org/vocab/lis/v2/membership#Instructor";
