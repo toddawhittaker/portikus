@@ -56,8 +56,18 @@ check "every kernel hardening setting is live" ssh_cmd \
   'grep -E "^[a-z]" /etc/sysctl.d/90-portikus-hardening.conf | while IFS=" =" read -r k v; do test "$(sudo /usr/sbin/sysctl -n "$k")" = "$v" || exit 1; done'
 check "the firewall rate limits new SSH connections per source" \
   ssh_cmd "sudo nft list chain inet filter input | grep -q 'update @ssh_rate4'"
-check "the firewall caps web connections per source" \
-  ssh_cmd "sudo nft list chain inet filter input | grep -q 'add @web_conns4'"
+# In the tunnel profile (SPEC.md 24.10) HTTPS is accepted only from the
+# connector's addresses, uncapped, and port 80 stays closed, so the per-source
+# cap is checked only outside it.
+INPUT_CHAIN=$(ssh_cmd "sudo nft list chain inet filter input" 2>/dev/null)
+no_open_web_accept() { ! grep -Eq '^[[:space:]]*tcp dport [0-9]+ (ct state new .*)?accept$' <<<"${INPUT_CHAIN}"; }
+no_port80_accept() { ! grep -v portikus-ws <<<"${INPUT_CHAIN}" | grep -Eq 'tcp dport (80|\{[^}]*\b80\b[^}]*\}) .*accept'; }
+if grep -Eq 'tcp dport [0-9]+ ip6? saddr .* accept' <<<"${INPUT_CHAIN}"; then
+  check "tunnel profile: HTTPS is not accepted from every source" no_open_web_accept
+  check "tunnel profile: port 80 is not accepted" no_port80_accept
+else
+  check "the firewall caps web connections per source" grep -q 'add @web_conns4' <<<"${INPUT_CHAIN}"
+fi
 
 # 11. The storage volume group sits on a disk or a loop-backed file
 check "the storage volume group has a physical volume" test -n "${STORAGE_PVS}"
