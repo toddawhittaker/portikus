@@ -271,7 +271,17 @@ export async function loadSessionById(
 					eb
 						.selectFrom("lti_memberships")
 						.select("lti_memberships.user_id")
-						.whereRef("lti_memberships.user_id", "=", "users.id")
+						// A linked launch may rely on a membership held by its course account.
+						.where((inner) =>
+							inner.or([
+								inner("lti_memberships.user_id", "=", inner.ref("users.id")),
+								inner(
+									"lti_memberships.user_id",
+									"=",
+									inner.ref("sessions.course_user_id"),
+								),
+							]),
+						)
 						.where("lti_memberships.role", "=", "instructor"),
 				)
 				.$castTo<boolean>()

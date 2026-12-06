@@ -623,6 +623,45 @@ describe("users and sessions", () => {
 				},
 			);
 
+			dbTest(
+				"a linked launch session relying on its course account's membership ends after twelve hours",
+				async () => {
+					const sso = await upsertUser(
+						t.db,
+						{
+							...identity,
+							issuer: DEX_ACCOUNT_ISSUER,
+							subject: dexLocalSubject("2f6c1f0e-5b1a-4c55-9d11-000000000998"),
+						},
+						"student",
+					);
+					const course = await upsertUser(
+						t.db,
+						{ ...identity, issuer: `lti:${lms}`, subject: "teacher-3" },
+						"instructor",
+					);
+					await t.db
+						.insertInto("account_links")
+						.values({
+							course_user_id: course.id,
+							user_id: sso.id,
+							platform_issuer: lms,
+							archived_at: null,
+						})
+						.execute();
+					// The membership sits on the course account, not the SSO account.
+					await teach(course.id);
+					const young = await launchAged(
+						sso.id,
+						ELEVATED_SESSION_MAX_SECONDS - 60,
+						course.id,
+					);
+					const old = await launchAged(sso.id, ELEVATED_SESSION_MAX_SECONDS, course.id);
+					expect((await loadSession(t.db, young))?.id).toBe(sso.id);
+					expect(await loadSession(t.db, old)).toBeNull();
+				},
+			);
+
 			dbTest("a student's launch session keeps the full lifetime", async () => {
 				const course = await upsertUser(
 					t.db,
