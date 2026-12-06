@@ -15,6 +15,7 @@ import {
 	dbDescribe,
 	dbTest,
 	hasTestDb,
+	insertTestLtiMembership,
 	type TestDb,
 } from "@portikus/db/testing";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
@@ -269,7 +270,14 @@ const FLAGGED_MOCK_USER = "gail";
  */
 const UNACCEPTED_MOCK_USER = "frank";
 
-type World = MatrixWorld & { flagged: CookieJar; unaccepted: CookieJar };
+/** A student whose only course is closed (SPEC.md section 5.2, "The post-course view"). */
+const POST_COURSE_MOCK_USER = "rita";
+
+type World = MatrixWorld & {
+	flagged: CookieJar;
+	unaccepted: CookieJar;
+	postCourse: CookieJar;
+};
 
 /** Routes a flagged account may still reach: `/auth/*` and the change form. */
 function passesGate(key: string): boolean {
@@ -283,6 +291,22 @@ function passesUseGate(key: string): boolean {
 		key === "GET /me/acceptable-use" ||
 		key === "POST /me/acceptable-use"
 	);
+}
+
+/** Routes a post-course student may still reach: `/auth/*`, the project list, download and start. */
+const POST_COURSE_ROUTES = new Set([
+	"POST /workspaces",
+	"GET /workspaces/:id",
+	"HEAD /workspaces/:id",
+	"POST /workspaces/:id/start",
+	"GET /workspaces/:id/projects",
+	"HEAD /workspaces/:id/projects",
+	"GET /workspaces/:id/projects/:pid/download",
+	"HEAD /workspaces/:id/projects/:pid/download",
+]);
+
+function passesCourseGate(key: string): boolean {
+	return splitKey(key).url.startsWith("/auth/") || POST_COURSE_ROUTES.has(key);
 }
 
 async function userIdOf(subject: string): Promise<string> {
@@ -372,7 +396,24 @@ async function withWorld(
 			})
 			.where("oidc_subject", "=", UNACCEPTED_MOCK_USER)
 			.execute();
-		const world: World = { ...matrix, flagged, unaccepted };
+		// Only an invitation admits a first sign-in (SPEC.md section 24.13).
+		await testDb.db
+			.insertInto("account_invitations")
+			.values({ email: "rita@example.edu", display_name: "rita", role: "student" })
+			.execute();
+		const postCourse = new CookieJar();
+		await loginAs(app, POST_COURSE_MOCK_USER, postCourse);
+		const closedCourse = await insertTestLtiMembership(
+			testDb.db,
+			await userIdOf(POST_COURSE_MOCK_USER),
+			{ contextId: "closed-course" },
+		);
+		await testDb.db
+			.updateTable("lti_contexts")
+			.set({ closed_at: new Date().toISOString() })
+			.where("id", "=", closedCourse)
+			.execute();
+		const world: World = { ...matrix, flagged, unaccepted, postCourse };
 		pointId = crypto.randomUUID();
 		await testDb.db
 			.insertInto("recovery_points")
@@ -584,6 +625,10 @@ function actorsOf(world: World) {
 		unaccepted: {
 			name: "administrator who has not accepted the acceptable-use statement",
 			headers: { cookie: world.unaccepted.cookieHeader() },
+		},
+		postCourse: {
+			name: "student whose only course is closed",
+			headers: { cookie: world.postCourse.cookieHeader() },
 		},
 		bearer: {
 			name: "A's agent token, no cookie",
@@ -994,10 +1039,19 @@ dbDescribe("refused callers get the class's refusal", () => {
 				const instructor = withOrigin(key, actors.instructor);
 				const flagged = withOrigin(key, actors.flagged);
 				const unaccepted = withOrigin(key, actors.unaccepted);
+				const postCourse = withOrigin(key, actors.postCourse);
 
 				if (access === "api-key") {
 					// No browser session gets in, whatever it may otherwise reach.
-					for (const actor of [a, b, admin, instructor, flagged, unaccepted]) {
+					for (const actor of [
+						a,
+						b,
+						admin,
+						instructor,
+						flagged,
+						unaccepted,
+						postCourse,
+					]) {
 						await expectRefused(app, world, key, own, actor, 401);
 					}
 				}
@@ -1024,6 +1078,24 @@ dbDescribe("refused callers get the class's refusal", () => {
 							"ACCEPTABLE_USE_REQUIRED",
 						);
 					}
+				}
+
+				if (
+					signedInOnly.includes(access) &&
+					access !== "api-key" &&
+					!passesCourseGate(key)
+				) {
+					await expectRefused(app, world, key, own, postCourse, 403);
+					if (!key.startsWith("HEAD ")) {
+						const { res } = await send(app, key, own, postCourse.headers);
+						expect(res.json().code, `${key} for the post-course student`).toBe(
+							"COURSE_CLOSED",
+						);
+					}
+				} else if (signedInOnly.includes(access) && access !== "api-key") {
+					// Through the gate; A's rows are still not theirs.
+					const { res } = await send(app, key, own, postCourse.headers);
+					expect(res.statusCode, `${key} for the post-course student`).not.toBe(403);
 				}
 
 				if (access === "owner" || access === "owner-or-admin") {
@@ -1070,7 +1142,10 @@ dbDescribe("refused callers get the class's refusal", () => {
 						const headers = withOrigin(key, actor).headers;
 						const { res, calls } = await send(app, key, own, headers);
 						// The gate may refuse a flagged account outright, which is no more.
-						const gated = actor === actors.flagged || actor === actors.unaccepted;
+						const gated =
+							actor === actors.flagged ||
+							actor === actors.unaccepted ||
+							actor === actors.postCourse;
 						const refusals = gated ? [401, 403] : [401];
 						expect(
 							[stranger.res.statusCode, ...refusals],
@@ -1376,3 +1451,69 @@ dbDescribe("A's workspace id with B's child id is a 404", () => {
 		);
 	}
 });
+
+dbTest(
+	"a post-course owner still reaches the workspace, its start, the project list and the download, and nothing else (SPEC.md section 5.2)",
+	() =>
+		withWorld(async (app, world) => {
+			await testDb.db
+				.updateTable("lti_contexts")
+				.set({ closed_at: new Date().toISOString() })
+				.where("id", "=", world.courseId)
+				.execute();
+			const headers = withOrigin("POST /workspaces", {
+				name: "post-course A",
+				headers: { cookie: world.a.jar.cookieHeader() },
+			}).headers;
+			const ws = `/workspaces/${world.a.workspaceId}`;
+			const answers: Array<[string, string, number[]]> = [
+				["GET", ws, [200]],
+				["HEAD", ws, [200]],
+				["GET", `${ws}/projects`, [200]],
+				["GET", `${ws}/projects/${world.a.projectId}/download`, [200]],
+				// Already running, so a start has nothing to do, but it is not refused.
+				["POST", `${ws}/start`, [200, 202, 409]],
+				// One workspace each: creating answers with the one A already has.
+				["POST", "/workspaces", [200, 201, 409]],
+			];
+			for (const [method, url, statuses] of answers) {
+				const res = await app.inject({
+					method: method as "GET" | "HEAD" | "POST",
+					url,
+					headers,
+				});
+				expect(statuses, `${method} ${url} answered ${res.statusCode}`).toContain(
+					res.statusCode,
+				);
+			}
+			for (const [method, url] of [
+				["GET", `${ws}/terminals`],
+				["GET", `${ws}/projects/${world.a.projectId}/tree`],
+				["GET", `${ws}/projects/${world.a.projectId}/chat-settings`],
+				["GET", `${ws}/usage`],
+			] as const) {
+				const res = await app.inject({ method, url, headers });
+				expect(res.statusCode, `${method} ${url}`).toBe(403);
+				expect(res.json().code).toBe("COURSE_CLOSED");
+			}
+			const me = await app.inject({ method: "GET", url: "/auth/me", headers });
+			expect(me.json().postCourse).toBe(true);
+
+			// Reopening restores everything on the next request.
+			await testDb.db
+				.updateTable("lti_contexts")
+				.set({ closed_at: null })
+				.where("id", "=", world.courseId)
+				.execute();
+			const reopened = await app.inject({
+				method: "GET",
+				url: `${ws}/terminals`,
+				headers,
+			});
+			expect(reopened.statusCode).toBe(200);
+			expect(
+				(await app.inject({ method: "GET", url: "/auth/me", headers })).json()
+					.postCourse,
+			).toBe(false);
+		}),
+);

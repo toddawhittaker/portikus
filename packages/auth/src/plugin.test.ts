@@ -184,6 +184,7 @@ describe("sessionGate (SPEC.md sections 5.1, 5.3 and 24.13)", () => {
 		mustChangePassword: false,
 		mustAcceptUse: false,
 		secondFactor: null,
+		postCourse: false,
 	} as const;
 	const gate = (user: Partial<Parameters<typeof sessionGate>[0]>) =>
 		sessionGate({ ...clear, ...user })?.code;
@@ -197,6 +198,16 @@ describe("sessionGate (SPEC.md sections 5.1, 5.3 and 24.13)", () => {
 		expect(gate({ mustAcceptUse: true })).toBe("ACCEPTABLE_USE_REQUIRED");
 		expect(gate({ secondFactor: "enrol" })).toBe("SECOND_FACTOR_REQUIRED");
 		expect(gate({ secondFactor: "verify" })).toBe("SECOND_FACTOR_REQUIRED");
+		expect(gate({ postCourse: true })).toBe("COURSE_CLOSED");
+	});
+
+	test("the post-course gate comes after every sign-in gate", () => {
+		expect(gate({ postCourse: true, mustAcceptUse: true })).toBe(
+			"ACCEPTABLE_USE_REQUIRED",
+		);
+		expect(gate({ postCourse: true, secondFactor: "verify" })).toBe(
+			"SECOND_FACTOR_REQUIRED",
+		);
 	});
 
 	test("the password gate comes before the acceptable-use gate", () => {

@@ -208,6 +208,7 @@ describe("users and sessions", () => {
 			mustAcceptUse: false,
 			secondFactor: null,
 			secondFactorApplies: false,
+			postCourse: false,
 		});
 	});
 
@@ -878,6 +879,120 @@ describe("users and sessions", () => {
 					await replaceSessionToken(t.db, old.token, { secondFactorPassed: true }),
 				).toBeNull();
 				expect(await proofAt()).toBeNull();
+			},
+		);
+	});
+
+	describe("the post-course view (SPEC.md section 5.2)", () => {
+		const lms = "https://lms.example.edu";
+
+		async function closeCourse(courseId: string, closed: boolean) {
+			await t.db
+				.updateTable("lti_contexts")
+				.set({ closed_at: closed ? new Date().toISOString() : null })
+				.where("id", "=", courseId)
+				.execute();
+		}
+
+		async function signIn(userId: string, courseUserId: string | null = null) {
+			const { token } = await createSession(t.db, userId, 3600, {
+				method: courseUserId === null ? "oidc" : "lti",
+				courseUserId,
+			});
+			return async () => (await loadSession(t.db, token))?.postCourse;
+		}
+
+		dbTest("a student whose only course is closed is post-course", async () => {
+			const student = await upsertUser(t.db, identity, "student");
+			const courseId = await insertTestLtiMembership(t.db, student.id, { issuer: lms });
+			const postCourse = await signIn(student.id);
+			expect(await postCourse()).toBe(false);
+			await closeCourse(courseId, true);
+			expect(await postCourse()).toBe(true);
+		});
+
+		dbTest("reopening the course lifts it on the next request", async () => {
+			const student = await upsertUser(t.db, identity, "student");
+			const courseId = await insertTestLtiMembership(t.db, student.id, { issuer: lms });
+			await closeCourse(courseId, true);
+			const postCourse = await signIn(student.id);
+			expect(await postCourse()).toBe(true);
+			await closeCourse(courseId, false);
+			expect(await postCourse()).toBe(false);
+		});
+
+		dbTest("a student also in an open course is not post-course", async () => {
+			const student = await upsertUser(t.db, identity, "student");
+			const closed = await insertTestLtiMembership(t.db, student.id, {
+				issuer: lms,
+				contextId: "closed",
+			});
+			await insertTestLtiMembership(t.db, student.id, {
+				issuer: lms,
+				contextId: "open",
+			});
+			await closeCourse(closed, true);
+			expect(await (await signIn(student.id))()).toBe(false);
+		});
+
+		dbTest("an account with no course membership is never post-course", async () => {
+			const student = await upsertUser(t.db, identity, "student");
+			expect(await (await signIn(student.id))()).toBe(false);
+		});
+
+		dbTest("staff are never post-course, however they got the role", async () => {
+			const instructor = await upsertUser(t.db, identity, "instructor");
+			const courseId = await insertTestLtiMembership(t.db, instructor.id, {
+				issuer: lms,
+				role: "instructor",
+			});
+			await closeCourse(courseId, true);
+			expect(await (await signIn(instructor.id))()).toBe(false);
+
+			const granted = await upsertUser(
+				t.db,
+				{ ...identity, subject: "granted" },
+				"student",
+			);
+			await grant(granted.id, "administrator");
+			await insertTestLtiMembership(t.db, granted.id, { issuer: lms });
+			expect(await (await signIn(granted.id))()).toBe(false);
+		});
+
+		dbTest(
+			"a linked SSO student whose only membership is closed is post-course, signed in or launched",
+			async () => {
+				const sso = await upsertUser(t.db, identity, "student");
+				const course = await upsertUser(
+					t.db,
+					{ ...identity, issuer: `lti:${lms}`, subject: "learner-9" },
+					"student",
+				);
+				await t.db
+					.insertInto("account_links")
+					.values({
+						course_user_id: course.id,
+						user_id: sso.id,
+						platform_issuer: lms,
+						archived_at: null,
+					})
+					.execute();
+				// The membership sits on the course account, so only the launch sees it.
+				const courseId = await insertTestLtiMembership(t.db, course.id, {
+					issuer: lms,
+				});
+				await closeCourse(courseId, true);
+				expect(await (await signIn(sso.id, course.id))()).toBe(true);
+				expect(await (await signIn(sso.id))()).toBe(false);
+
+				// Linking moves memberships onto the SSO account, which every sign-in sees.
+				await t.db
+					.updateTable("lti_memberships")
+					.set({ user_id: sso.id })
+					.where("user_id", "=", course.id)
+					.execute();
+				expect(await (await signIn(sso.id))()).toBe(true);
+				expect(await (await signIn(sso.id, course.id))()).toBe(true);
 			},
 		);
 	});

@@ -145,9 +145,16 @@ test("AuthUser and MeResponse require every gate field (SPEC.md sections 5.1, 5.
 		localPassword: true,
 	};
 	expect(MeResponse.safeParse(held).success).toBe(false);
-	expect(MeResponse.safeParse({ ...held, secondFactor: "verify" }).success).toBe(true);
-	expect(MeResponse.safeParse({ ...held, secondFactor: null }).success).toBe(true);
-	expect(MeResponse.safeParse({ ...held, secondFactor: "later" }).success).toBe(false);
+	expect(MeResponse.safeParse({ ...held, secondFactor: null }).success).toBe(false);
+	const complete = { ...held, secondFactor: null, postCourse: false };
+	expect(MeResponse.safeParse(complete).success).toBe(true);
+	expect(MeResponse.safeParse({ ...complete, secondFactor: "verify" }).success).toBe(
+		true,
+	);
+	expect(MeResponse.safeParse({ ...complete, secondFactor: "later" }).success).toBe(
+		false,
+	);
+	expect(MeResponse.safeParse({ ...complete, postCourse: true }).success).toBe(true);
 });
 
 test("an authenticator code is six digits, spaces ignored", () => {
