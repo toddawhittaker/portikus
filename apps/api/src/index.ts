@@ -18,6 +18,7 @@ import { buildServer } from "./server.js";
 import { closeOnSigterm } from "./shutdown.js";
 import { startTriageTimer } from "./triage/run.js";
 import { journalErrorLines } from "./triage/snapshot.js";
+import { warnProviderKeysInEnv } from "./workspaces/launcher-env.js";
 
 const config = loadConfig(ApiConfigSchema);
 const logger = createLogger({
@@ -25,6 +26,7 @@ const logger = createLogger({
 	level: config.LOG_LEVEL,
 	pretty: config.NODE_ENV === "development",
 });
+warnProviderKeysInEnv(config.NODE_ENV, (message) => logger.warn(message));
 const db = createDb(config.DATABASE_URL, undefined, (error) =>
 	logger.warn({ err: error }, "database connection lost"),
 );
