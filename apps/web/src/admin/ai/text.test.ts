@@ -3,6 +3,7 @@ import { AI_NOTICE_VERSION } from "@portikus/contracts";
 import { expect, test } from "vitest";
 import {
 	baseUrlForKind,
+	draftMovesKey,
 	keyText,
 	parseCount,
 	parseDailyLimit,
@@ -53,6 +54,34 @@ test("the proxy host is offered unless the saved host is already listed (D5)", (
 	);
 	expect(proxyOffer("not an address", saved)).toBe(null);
 	expect(proxyOffer("http://plain.example.com", saved)).toBe(null);
+});
+
+test("a saved key moves only with a new kind or a new full address", () => {
+	const saved = {
+		...VIEW,
+		keySet: true,
+		keyHint: "WXYZ",
+		baseUrl: "https://api.openai.com/v1",
+	};
+	const openai = "openai-compatible" as const;
+	expect(draftMovesKey(openai, "https://api.openai.com/v1", saved)).toBe(false);
+	expect(draftMovesKey(openai, " https://API.openai.com./v1/ ", saved)).toBe(false);
+	expect(draftMovesKey(openai, "https://api.openai.com/v2", saved)).toBe(true);
+	expect(draftMovesKey(openai, "https://llm.example.edu/v1", saved)).toBe(true);
+	expect(draftMovesKey("anthropic", "https://api.openai.com/v1", saved)).toBe(true);
+	// A draft the form will refuse anyway says nothing yet.
+	expect(draftMovesKey(openai, "https://api.openai.com:8443/v1", saved)).toBe(false);
+	// No saved key, nothing to clear.
+	expect(
+		draftMovesKey(openai, "https://llm.example.edu/v1", { ...saved, keySet: false }),
+	).toBe(false);
+	expect(
+		draftMovesKey(openai, "https://llm.example.edu/v1", { ...saved, baseUrl: null }),
+	).toBe(true);
+});
+
+test("the proxy offer names the host without a trailing dot", () => {
+	expect(proxyOffer("https://API.example.com./v1", VIEW)).toBe("api.example.com");
 });
 
 test("the switch says what is missing: the notice, the key, or both", () => {
