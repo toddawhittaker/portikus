@@ -650,6 +650,9 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 					"0070_upstream_issuer",
 					"0071_audit_request_id",
 					"0072_account_email_sent_at",
+					"0073_lti_login_target",
+					"0074_share_course",
+					"0075_course_close",
 				]);
 				throw rollback;
 			}),
@@ -2042,10 +2045,16 @@ describe("resource guard migration", MIGRATION_TEST_TIMEOUT, () => {
 						"0070_upstream_issuer",
 						"0071_audit_request_id",
 						"0072_account_email_sent_at",
+						"0073_lti_login_target",
+						"0074_share_course",
+						"0075_course_close",
 					]);
 					// It takes 0019 when it arrives.
 					expect(await migrateToLatest(trx, migrations)).toEqual(["0019_local_admin"]);
-					// Undo 0019, 0072 down to 0020, and 0018 (applied 0018, 0020 to 0072, 0019).
+					// Undo 0019, 0075 down to 0020, and 0018 (applied 0018, 0020 to 0075, 0019).
+					expect((await migrator.migrateDown()).error).toBeUndefined();
+					expect((await migrator.migrateDown()).error).toBeUndefined();
+					expect((await migrator.migrateDown()).error).toBeUndefined();
 					expect((await migrator.migrateDown()).error).toBeUndefined();
 					expect((await migrator.migrateDown()).error).toBeUndefined();
 					expect((await migrator.migrateDown()).error).toBeUndefined();
@@ -2156,6 +2165,9 @@ describe("resource guard migration", MIGRATION_TEST_TIMEOUT, () => {
 						"0070_upstream_issuer",
 						"0071_audit_request_id",
 						"0072_account_email_sent_at",
+						"0073_lti_login_target",
+						"0074_share_course",
+						"0075_course_close",
 					]);
 					throw rollback;
 				}),

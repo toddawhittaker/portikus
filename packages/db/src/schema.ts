@@ -22,6 +22,7 @@ import type {
 	LtiContextsTable,
 	LtiDeepLinkRequestsTable,
 	LtiLoginStatesTable,
+	LtiMembershipRemovalsTable,
 	LtiMembershipsTable,
 	LtiRosterMembersTable,
 	LtiStarterLaunchesTable,
@@ -51,6 +52,7 @@ export interface Database {
 	lti_login_states: LtiLoginStatesTable;
 	lti_contexts: LtiContextsTable;
 	lti_memberships: LtiMembershipsTable;
+	lti_membership_removals: LtiMembershipRemovalsTable;
 	lti_roster_members: LtiRosterMembersTable;
 	lti_deep_link_requests: LtiDeepLinkRequestsTable;
 	lti_starter_launches: LtiStarterLaunchesTable;
@@ -526,6 +528,11 @@ interface ProjectSharesTable {
 	ends_at: ColumnType<Date, string, string>;
 	/** Set when the student stops it or a new share replaces an expired one. */
 	ended_at: ColumnType<Date | null, string | null | undefined, string | null>;
+	/**
+	 * The course whose instructors may see the share (SPEC.md section 5.2). Optional
+	 * in inserts until the share routes write it; null only on an ended share.
+	 */
+	course_id: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 /** A student's live help session with one instructor; at most one open per workspace (ADR 0063). */
