@@ -2,6 +2,7 @@ import type { Database } from "@portikus/db";
 import {
 	captureMail,
 	type MailTransportFactory,
+	OUTBOUND_DESTINATIONS,
 	readNotifyFile,
 	sendMail,
 } from "@portikus/observability";
@@ -67,6 +68,7 @@ export async function sendAccountEmail(
 	const error = await sendMail(
 		smtp,
 		deps.proxyUrl,
+		OUTBOUND_DESTINATIONS.accountEmail,
 		{ to, ...message },
 		deps.transportFactory,
 	);

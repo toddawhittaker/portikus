@@ -1,5 +1,10 @@
 import { createPrivateKey, randomUUID } from "node:crypto";
-import { createOutboundFetch, type OutboundFetch } from "@portikus/observability";
+import {
+	createOutboundFetch,
+	OUTBOUND_DESTINATIONS,
+	OutboundBodyTooLargeError,
+	type OutboundFetch,
+} from "@portikus/observability";
 import { SignJWT } from "jose";
 import { z } from "zod";
 import { BodyTooLargeError, readCapped } from "./read-capped.js";
@@ -13,9 +18,6 @@ export const NRPS_SCOPE =
 // Limits on what an LMS can make one roster sync do (SPEC.md section 24).
 export const NRPS_MAX_PAGES = 50;
 export const NRPS_MAX_MEMBERS = 5000;
-const NRPS_REQUEST_TIMEOUT_MS = 10_000;
-const MAX_TOKEN_BODY_BYTES = 64 * 1024;
-const MAX_PAGE_BODY_BYTES = 4 * 1024 * 1024;
 const ASSERTION_LIFETIME_SECONDS = 300;
 
 export type NrpsErrorKind =
@@ -94,18 +96,14 @@ function parseJson(text: string): unknown {
 	}
 }
 
-/** One request with the per-request timeout and no redirects followed. */
+/** One request; the destination row sets the timeout, and no redirect is followed. */
 async function send(
 	outbound: OutboundFetch,
 	url: string,
 	init: RequestInit,
 ): Promise<Response | null> {
 	try {
-		return await outbound(url, {
-			...init,
-			redirect: "error",
-			signal: AbortSignal.timeout(NRPS_REQUEST_TIMEOUT_MS),
-		});
+		return await outbound(url, init);
 	} catch {
 		return null;
 	}
@@ -133,7 +131,8 @@ export async function requestNrpsToken(input: NrpsTokenInput): Promise<string> {
 		client_assertion: assertion,
 		scope: NRPS_SCOPE,
 	});
-	const response = await send(createOutboundFetch(input.proxyUrl), input.tokenUrl, {
+	const outbound = createOutboundFetch(input.proxyUrl, OUTBOUND_DESTINATIONS.ltiToken);
+	const response = await send(outbound, input.tokenUrl, {
 		method: "POST",
 		headers: {
 			"content-type": "application/x-www-form-urlencoded",
@@ -148,7 +147,7 @@ export async function requestNrpsToken(input: NrpsTokenInput): Promise<string> {
 	}
 	let text: string;
 	try {
-		text = await readCapped(response, MAX_TOKEN_BODY_BYTES);
+		text = await readCapped(response, OUTBOUND_DESTINATIONS.ltiToken.maxBytes);
 	} catch {
 		throw new NrpsError("token_failed", "token response unreadable or too large");
 	}
@@ -209,9 +208,12 @@ async function fetchPage(
 	}
 	let text: string;
 	try {
-		text = await readCapped(response, MAX_PAGE_BODY_BYTES);
+		text = await readCapped(response, OUTBOUND_DESTINATIONS.ltiRoster.maxBytes);
 	} catch (error) {
-		if (error instanceof BodyTooLargeError) {
+		if (
+			error instanceof BodyTooLargeError ||
+			error instanceof OutboundBodyTooLargeError
+		) {
 			throw new NrpsError("cap_exceeded", error.message);
 		}
 		throw error;
@@ -236,7 +238,7 @@ async function fetchPage(
 export async function fetchNrpsMembers(
 	input: NrpsMembershipsInput,
 ): Promise<NrpsMember[]> {
-	const outbound = createOutboundFetch(input.proxyUrl);
+	const outbound = createOutboundFetch(input.proxyUrl, OUTBOUND_DESTINATIONS.ltiRoster);
 	const origin = new URL(input.membershipsUrl).origin;
 	const members = new Map<string, NrpsMember>();
 	let seen = 0;
