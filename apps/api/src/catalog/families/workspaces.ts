@@ -189,7 +189,7 @@ export const operations: OperationRecords = {
 		name: "workspaces.refresh_processes",
 		description:
 			"Asks for a fresh list of the programs running inside a running workspace; read it a moment later with workspaces.list_processes.",
-		risk: "read",
+		risk: "change",
 		audience: "administrator",
 		tool: false,
 		input: { params: UuidParam },
