@@ -64,6 +64,7 @@ test("an invited helper promoted to administrator loses the share, the terminal 
 	const project = await createProject(student.workspaceId, { name: "Helped Work" });
 	await page.goto(workspacePath(student.workspaceId, project.id));
 	await newTerminal(page);
+	await expect(page.getByRole("tab", { name: "Terminal 1" })).toBeVisible();
 	const [terminalId] = await terminalIds(student.workspaceId);
 	if (!terminalId) throw new Error("the terminal row was not created");
 	await expectConnected(page, terminalId);
