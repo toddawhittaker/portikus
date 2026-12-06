@@ -25,6 +25,7 @@ const toolKeyPem = tool.privateKey.export({ format: "pem", type: "pkcs8" }).toSt
 const ACCESS_TOKEN = "secret-access-token-0123456789";
 const LEARNER = "http://purl.imsglobal.org/vocab/lis/v2/membership#Learner";
 const INSTRUCTOR = "http://purl.imsglobal.org/vocab/lis/v2/membership#Instructor";
+const CONTEXT = { id: "ctx", label: "CS 101" };
 
 type Handler = (req: IncomingMessage, res: ServerResponse, body: string) => void;
 
@@ -114,6 +115,7 @@ function members(path = "/members") {
 	return fetchNrpsMembers({
 		membershipsUrl: `${lms.url}${path}`,
 		accessToken: ACCESS_TOKEN,
+		contextId: CONTEXT.id,
 	});
 }
 
@@ -225,7 +227,7 @@ describe("fetchNrpsMembers", () => {
 					res,
 					{
 						id: "x",
-						context: { id: "ctx" },
+						context: CONTEXT,
 						members: [
 							{
 								user_id: "u1",
@@ -243,6 +245,7 @@ describe("fetchNrpsMembers", () => {
 				);
 			} else {
 				json(res, {
+					context: CONTEXT,
 					members: [
 						{ user_id: "u3", name: "", roles: [], status: "Deleted" },
 						{ user_id: "u1", name: "Duplicate", roles: [INSTRUCTOR] },
@@ -274,37 +277,70 @@ describe("fetchNrpsMembers", () => {
 
 	test("a very long name is cut to 255 characters", async () => {
 		lms.handle((_req, res) =>
-			json(res, { members: [{ user_id: "u1", name: "n".repeat(1000), roles: [] }] }),
+			json(res, {
+				context: CONTEXT,
+				members: [{ user_id: "u1", name: "n".repeat(1000), roles: [] }],
+			}),
 		);
 		expect((await members())[0]?.name).toHaveLength(255);
 	});
 
 	test("an empty roster is an empty list", async () => {
-		lms.handle((_req, res) => json(res, { members: [] }));
+		lms.handle((_req, res) => json(res, { context: CONTEXT, members: [] }));
 		expect(await members()).toEqual([]);
 	});
 
 	test.each<[string, unknown]>([
-		["no members field", { id: "x" }],
-		["members that is not a list", { members: { u1: {} } }],
-		["a member that is not an object", { members: ["u1"] }],
-		["a numeric user id", { members: [{ user_id: 7, roles: [] }] }],
-		["an empty user id", { members: [{ user_id: "", roles: [] }] }],
-		["an overlong user id", { members: [{ user_id: "u".repeat(256), roles: [] }] }],
-		["missing roles", { members: [{ user_id: "u1" }] }],
-		["roles that are not strings", { members: [{ user_id: "u1", roles: [1] }] }],
+		["no members field", { id: "x", context: CONTEXT }],
+		["members that is not a list", { context: CONTEXT, members: { u1: {} } }],
+		["a member that is not an object", { context: CONTEXT, members: ["u1"] }],
+		["a numeric user id", { context: CONTEXT, members: [{ user_id: 7, roles: [] }] }],
+		["an empty user id", { context: CONTEXT, members: [{ user_id: "", roles: [] }] }],
+		[
+			"an overlong user id",
+			{ context: CONTEXT, members: [{ user_id: "u".repeat(256), roles: [] }] },
+		],
+		["missing roles", { context: CONTEXT, members: [{ user_id: "u1" }] }],
+		[
+			"roles that are not strings",
+			{ context: CONTEXT, members: [{ user_id: "u1", roles: [1] }] },
+		],
 		[
 			"a name that is not a string",
-			{ members: [{ user_id: "u1", name: {}, roles: [] }] },
+			{ context: CONTEXT, members: [{ user_id: "u1", name: {}, roles: [] }] },
 		],
 		[
 			"an unknown status",
-			{ members: [{ user_id: "u1", roles: [], status: "Banned" }] },
+			{ context: CONTEXT, members: [{ user_id: "u1", roles: [], status: "Banned" }] },
 		],
 		["a JSON null", null],
 	])("%s is bad_shape", async (_label, body) => {
 		lms.handle((_req, res) => json(res, body));
 		expect(await kindOf(members())).toBe("bad_shape");
+	});
+
+	test.each<[string, unknown]>([
+		["no context", { members: [{ user_id: "u1", roles: [] }] }],
+		["another course's context", { context: { id: "other" }, members: [] }],
+		["a context with no id", { context: { label: "CS 101" }, members: [] }],
+		["a context that is not an object", { context: "ctx", members: [] }],
+	])("a page with %s is bad_shape", async (_label, body) => {
+		lms.handle((_req, res) => json(res, body));
+		expect(await kindOf(members())).toBe("bad_shape");
+	});
+
+	test("a later page for another course fails the whole fetch", async () => {
+		lms.handle((req, res) =>
+			req.url === "/members"
+				? json(
+						res,
+						{ context: CONTEXT, members: [{ user_id: "u1", roles: [] }] },
+						{ link: "</p2>; rel=next" },
+					)
+				: json(res, { context: { id: "other" }, members: [] }),
+		);
+		expect(await kindOf(members())).toBe("bad_shape");
+		expect(lms.hits).toEqual(["/members", "/p2"]);
 	});
 
 	test("a body that is not JSON is bad_shape", async () => {
@@ -317,10 +353,10 @@ describe("fetchNrpsMembers", () => {
 			req.url === "/members"
 				? json(
 						res,
-						{ members: [{ user_id: "u1", roles: [] }] },
+						{ context: CONTEXT, members: [{ user_id: "u1", roles: [] }] },
 						{ link: "</p2>; rel=next" },
 					)
-				: json(res, { members: "broken" }),
+				: json(res, { context: CONTEXT, members: "broken" }),
 		);
 		expect(await kindOf(members())).toBe("bad_shape");
 	});
@@ -337,7 +373,11 @@ describe("fetchNrpsMembers", () => {
 		let n = 0;
 		lms.handle((_req, res) => {
 			n += 1;
-			json(res, { members: [] }, { link: `</members?page=${n + 1}>; rel="next"` });
+			json(
+				res,
+				{ context: CONTEXT, members: [] },
+				{ link: `</members?page=${n + 1}>; rel="next"` },
+			);
 		});
 		expect(await kindOf(members())).toBe("cap_exceeded");
 		expect(lms.hits).toHaveLength(NRPS_MAX_PAGES);
@@ -348,17 +388,21 @@ describe("fetchNrpsMembers", () => {
 			Array.from({ length: 2600 }, (_, i) => ({ user_id: `u${start + i}`, roles: [] }));
 		lms.handle((req, res) =>
 			req.url === "/members"
-				? json(res, { members: page(0) }, { link: "</p2>; rel=next" })
-				: json(res, { members: page(2600) }),
+				? json(res, { context: CONTEXT, members: page(0) }, { link: "</p2>; rel=next" })
+				: json(res, { context: CONTEXT, members: page(2600) }),
 		);
 		expect(await kindOf(members())).toBe("cap_exceeded");
 	});
 
 	test("a next link to another host is refused before the token goes there", async () => {
 		lms.handle((_req, res) =>
-			json(res, { members: [] }, { link: `<${elsewhere.url}/steal>; rel="next"` }),
+			json(
+				res,
+				{ context: CONTEXT, members: [] },
+				{ link: `<${elsewhere.url}/steal>; rel="next"` },
+			),
 		);
-		elsewhere.handle((_req, res) => json(res, { members: [] }));
+		elsewhere.handle((_req, res) => json(res, { context: CONTEXT, members: [] }));
 		expect(await kindOf(members())).toBe("bad_shape");
 		expect(elsewhere.hits).toEqual([]);
 	});
@@ -447,6 +491,7 @@ describe("logging", () => {
 			errors.push(await failure(members()));
 			lms.handle((_req, res) =>
 				json(res, {
+					context: CONTEXT,
 					members: [{ user_id: "secret-subject", name: "Secret Name", roles: 1 }],
 				}),
 			);

@@ -951,6 +951,38 @@ describe("users and sessions", () => {
 			expect(await (await signIn(student.id))()).toBe(false);
 		});
 
+		dbTest(
+			"a student-role account whose only membership is an instructor one in a closed course is not post-course",
+			async () => {
+				const teacher = await upsertUser(t.db, identity, "student");
+				const courseId = await insertTestLtiMembership(t.db, teacher.id, {
+					issuer: lms,
+					role: "instructor",
+				});
+				await closeCourse(courseId, true);
+				expect(await (await signIn(teacher.id))()).toBe(false);
+			},
+		);
+
+		dbTest(
+			"a student-role account that teaches one closed course is not post-course though it studies another",
+			async () => {
+				const mixed = await upsertUser(t.db, identity, "student");
+				const studied = await insertTestLtiMembership(t.db, mixed.id, {
+					issuer: lms,
+					contextId: "studied",
+				});
+				const taught = await insertTestLtiMembership(t.db, mixed.id, {
+					issuer: lms,
+					contextId: "taught",
+					role: "instructor",
+				});
+				await closeCourse(studied, true);
+				await closeCourse(taught, true);
+				expect(await (await signIn(mixed.id))()).toBe(false);
+			},
+		);
+
 		dbTest("an account with no course membership is never post-course", async () => {
 			const student = await upsertUser(t.db, identity, "student");
 			expect(await (await signIn(student.id))()).toBe(false);

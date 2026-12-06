@@ -6,6 +6,9 @@ import { paneZoomsFor } from "./layout/paneZoomKeeper.js";
 
 export type MeUser = MeResponse;
 
+/** The post-course page, where a student whose courses are all closed downloads their work. */
+export const COURSE_CLOSED_PATH = "/course-closed";
+
 export type MeState =
 	| { status: "loading" }
 	| { status: "anonymous" }
@@ -53,11 +56,18 @@ export function useMe(): MeState {
  */
 export function gatePath(
 	me: MeState,
-): "/second-factor" | "/change-password" | "/acceptable-use" | null {
+):
+	| "/second-factor"
+	| "/change-password"
+	| "/acceptable-use"
+	| typeof COURSE_CLOSED_PATH
+	| null {
 	if (me.status !== "authenticated") return null;
 	if (me.user.secondFactor === "verify") return "/second-factor";
 	if (me.user.mustChangePassword) return "/change-password";
 	if (me.user.secondFactor === "enrol") return "/second-factor";
 	if (me.user.mustAcceptUse) return "/acceptable-use";
+	// Every course of this student is closed: downloads only (SPEC.md section 5.2).
+	if (me.user.postCourse) return COURSE_CLOSED_PATH;
 	return null;
 }

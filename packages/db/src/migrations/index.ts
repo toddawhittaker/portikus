@@ -76,6 +76,7 @@ import { down as down0073, up as up0073 } from "./0073_lti_login_target.js";
 import { down as down0074, up as up0074 } from "./0074_share_course.js";
 import { down as down0075, up as up0075 } from "./0075_course_close.js";
 import { down as down0076, up as up0076 } from "./0076_share_course_required.js";
+import { down as down0077, up as up0077 } from "./0077_roster_daily_at.js";
 
 /**
  * Static migration map. Avoids a filesystem provider so the migrator works
@@ -156,4 +157,5 @@ export const migrations: Record<string, Migration> = {
 	"0074_share_course": { up: up0074, down: down0074 },
 	"0075_course_close": { up: up0075, down: down0075 },
 	"0076_share_course_required": { up: up0076, down: down0076 },
+	"0077_roster_daily_at": { up: up0077, down: down0077 },
 };

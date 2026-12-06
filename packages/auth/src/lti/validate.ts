@@ -8,8 +8,8 @@ import {
 	type JWTVerifyGetKey,
 } from "jose";
 import { isOnOrigin } from "./login.js";
-import { readCapped } from "./nrps.js";
 import type { LtiPlatform } from "./platforms.js";
+import { readCapped } from "./read-capped.js";
 import { type LtiRole, mapLtiRoles } from "./roles.js";
 import type { LtiLoginState } from "./state.js";
 

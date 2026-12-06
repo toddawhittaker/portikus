@@ -149,7 +149,10 @@ export function MemberCounts({
 	members: CourseMember[];
 	waiting: ReadonlySet<string>;
 }) {
-	const students = members.filter((member) => member.role === "student");
+	// A removed student is no longer in the class (SPEC.md section 5.2).
+	const students = members.filter(
+		(member) => member.role === "student" && member.status !== "removed",
+	);
 	// Grouped exactly as the dots are, so the words say what the dots show.
 	const parts = dotCounts(students, waiting);
 	return (

@@ -24,8 +24,11 @@ export type PersonKey =
 	| "rex"
 	| "una"
 	| "kit"
-	| "roy";
-type CourseKey = "cs101" | "cs240" | "cs330" | "cs350";
+	| "roy"
+	| "cora"
+	| "cleo"
+	| "otto";
+type CourseKey = "cs101" | "cs240" | "cs330" | "cs350" | "cs360" | "cs370";
 export interface LaunchOptions {
 	person: PersonKey;
 	course?: CourseKey;
@@ -90,13 +93,18 @@ export async function launchSavedLink(
 }
 
 export interface RosterChange {
-	action: "add" | "drop" | "role" | "reset";
+	/**
+	 * `wrong_course` makes the course's roster name another course until
+	 * `right_course`; `delay` holds each roster answer `ms` milliseconds.
+	 */
+	action: "add" | "drop" | "role" | "reset" | "wrong_course" | "right_course" | "delay";
 	course?: CourseKey;
 	person?: string;
 	role?: "Instructor" | "TeachingAssistant" | "Learner" | "Administrator";
+	ms?: number;
 }
 
-/** Change a mock course roster; the next roster sync sees it. */
+/** Change a mock course roster or how it answers; the next roster sync sees it. */
 export async function changeRoster(
 	request: APIRequestContext,
 	change: RosterChange,
@@ -111,6 +119,7 @@ export async function changeRoster(
 	if (change.course) fields.course = change.course;
 	if (change.person) fields.person = change.person;
 	if (change.role) fields.role = change.role;
+	if (change.ms !== undefined) fields.ms = String(change.ms);
 	const res = await request.post(`${MOCK_LMS_ORIGIN}/roster`, { form: fields });
 	expect(res.status(), await res.text()).toBe(204);
 }

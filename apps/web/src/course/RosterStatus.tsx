@@ -18,7 +18,7 @@ const RESULT_TEXT: Record<RosterSyncResult, string> = {
 	fetch_failed:
 		"Portikus could not read the member list from your learning system, so nothing changed. Try again in a few minutes.",
 	invalid:
-		"The member list was larger or shaped differently than Portikus accepts, so nothing changed.",
+		"The member list was larger or shaped differently than Portikus accepts, came from an address the learning system's registration does not approve, or named a different course, so nothing changed. Ask an administrator to check the learning system's settings in Portikus.",
 	no_instructor:
 		"The member list would have left this course with no instructor who has opened Portikus from it, so nothing changed. Check the course's instructors in your learning system.",
 };
