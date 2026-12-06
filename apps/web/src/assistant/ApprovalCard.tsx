@@ -295,7 +295,7 @@ function ExpiredText() {
 /** The longest a timer may wait; a longer one fires at once. */
 const MAX_TIMER_MS = 2_147_483_647;
 
-/** True once this browser's clock passes `expiresAt` (SPEC.md section 20.5, "Cards"); a card without one never lapses here. */
+/** True once this browser's clock passes `expiresAt`, which the chat store has put on this clock (SPEC.md section 20.5, "Cards"); a card without one never lapses here. */
 function useLapsed(
 	expiresAt: number | undefined,
 	off: boolean,
