@@ -337,6 +337,7 @@ test("each guard row links to the owner's detail panel", async () => {
 				mustChangePassword: false,
 				mustAcceptUse: false,
 				localPassword: false,
+				postCourse: false,
 				secondFactor: null,
 			});
 		}

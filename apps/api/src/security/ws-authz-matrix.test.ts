@@ -147,6 +147,14 @@ async function keyRefusals(cookie: string): Promise<Refusal[]> {
 	return refusals;
 }
 
+/** Close or reopen a course; a student with no other open course is post-course (SPEC.md section 5.2). */
+const closeCourse = (courseId: string, closed = true) =>
+	testDb.db
+		.updateTable("lti_contexts")
+		.set({ closed_at: closed ? new Date().toISOString() : null })
+		.where("id", "=", courseId)
+		.execute();
+
 function pathFor(
 	pattern: string,
 	ids: { workspaceId: string; projectId: string; terminalId: string },
@@ -256,6 +264,17 @@ dbDescribe("every browser socket refuses the wrong caller", () => {
 					expect(result.status, `${key} for ${who}`).toBe(status);
 					expect(result.calls, `${key} for ${who} reached the agent`).toEqual([]);
 				}
+
+				// While A's only course is closed, A is post-course and gets no
+				// socket; reopening it lifts that (SPEC.md section 5.2).
+				await closeCourse(world.courseId, true);
+				const closed = await upgrade(app, path, {
+					origin: PUBLIC_ORIGIN,
+					cookie: cookieA,
+				});
+				expect(closed.status, `${key} for post-course A`).toBe(403);
+				expect(closed.calls, `${key} for post-course A reached the agent`).toEqual([]);
+				await closeCourse(world.courseId, false);
 
 				// The right caller does get through: the refusals above are not
 				// just a broken route.
@@ -640,6 +659,11 @@ const accessChanges: Array<[string, Change, SocketName[]]> = [
 				.set({ expires_at: new Date(Date.now() - 5000).toISOString() })
 				.where("user_id", "=", world.a.userId)
 				.execute(),
+		["the owner's workspace socket", "the owner's terminal"],
+	],
+	[
+		"the student's only course closes",
+		(_app, world) => closeCourse(world.courseId),
 		["the owner's workspace socket", "the owner's terminal"],
 	],
 	[

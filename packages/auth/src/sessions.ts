@@ -41,8 +41,11 @@ export async function upsertUser(
 	identity: OidcIdentity,
 	role: Role,
 ): Promise<
-	// Acceptance and the second factor are the session's business; loadSession decides them.
-	Omit<AuthUser, "mustAcceptUse" | "secondFactor" | "secondFactorApplies"> & {
+	// Acceptance, the second factor and the course state are the session's business; loadSession decides them.
+	Omit<
+		AuthUser,
+		"mustAcceptUse" | "secondFactor" | "secondFactorApplies" | "postCourse"
+	> & {
 		disabledAt: string | null;
 		previousRole: Role | null;
 	}
@@ -287,6 +290,37 @@ export async function loadSessionById(
 				.$castTo<boolean>()
 				.as("lms_instructor"),
 		)
+		// Post-course (SPEC.md section 5.2): a student whose every course is closed.
+		.select((eb) => {
+			// A linked SSO session counts its course account's memberships too.
+			const memberships = (open: boolean) => {
+				const held = eb
+					.selectFrom("lti_memberships")
+					.innerJoin("lti_contexts", "lti_contexts.id", "lti_memberships.context_id")
+					.select("lti_memberships.user_id")
+					.where((inner) =>
+						inner.or([
+							inner("lti_memberships.user_id", "=", inner.ref("users.id")),
+							inner(
+								"lti_memberships.user_id",
+								"=",
+								inner.ref("sessions.course_user_id"),
+							),
+						]),
+					);
+				return eb.exists(
+					open ? held.where("lti_contexts.closed_at", "is", null) : held,
+				);
+			};
+			return eb
+				.and([
+					eb("users.role", "=", "student"),
+					memberships(false),
+					eb.not(memberships(true)),
+				])
+				.$castTo<boolean>()
+				.as("post_course");
+		})
 		.where("sessions.id", "=", id)
 		.where((eb) =>
 			eb.or([
@@ -366,6 +400,7 @@ export async function loadSessionById(
 					? "verify"
 					: "enrol",
 		secondFactorApplies: applies,
+		postCourse: row.post_course,
 	};
 }
 

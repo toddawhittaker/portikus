@@ -6,7 +6,7 @@ import {
 	loginAs,
 	openWorkspaceSocket,
 } from "@portikus/auth/testing";
-import { dbTest } from "@portikus/db/testing";
+import { dbTest, insertTestLtiMembership } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import { beforeEach, expect } from "vitest";
 import { createPreviewSession, PREVIEW_LOOKUP_TTL_MS } from "../preview/store.js";
@@ -1079,6 +1079,31 @@ dbTest(
 			.updateTable("users")
 			.set({ acceptable_use_version: null })
 			.where("oidc_subject", "=", "alice")
+			.execute();
+
+		await waitOutLookupCache();
+		expect((await authorize(token, previewHostFor(5173))).statusCode).toBe(403);
+	},
+);
+
+dbTest(
+	"a student whose only course closes gets no preview (SPEC.md section 5.2)",
+	async () => {
+		const aliceId = (
+			await world.db
+				.selectFrom("users")
+				.select("id")
+				.where("oidc_subject", "=", "alice")
+				.executeTakeFirstOrThrow()
+		).id;
+		const courseId = await insertTestLtiMembership(world.db, aliceId);
+		const token = await openPreview(5173);
+		expect((await authorize(token, previewHostFor(5173))).statusCode).toBe(200);
+
+		await world.db
+			.updateTable("lti_contexts")
+			.set({ closed_at: new Date().toISOString() })
+			.where("id", "=", courseId)
 			.execute();
 
 		await waitOutLookupCache();
