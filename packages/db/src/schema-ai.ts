@@ -95,6 +95,8 @@ export interface AssistantApprovalsTable {
 	>;
 	created_at: Generated<Date>;
 	decided_at: NullableTimestamp;
+	/** The session that saw the card, the only one that may approve it; null once that session ends. */
+	session_id: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 /** Built-in AI tokens per UTC day, person, purpose and model. */

@@ -3,37 +3,48 @@ import type { Logger } from "@portikus/observability";
 import { type Kysely, sql } from "kysely";
 import { EXPIRED_TEXT } from "./cards.js";
 import type { AssistantHub } from "./hub.js";
+import { APPROVAL_MS, overdueBefore } from "./store.js";
 
 /**
  * Keeping conversations no longer than they are needed (SPEC.md section
  * 20.4): a conversation goes 30 days after its last use, and a card nobody
- * answered in a day expires. At startup, a turn the last process was
- * running when it stopped is closed as interrupted.
+ * answered in 30 minutes expires (SPEC.md section 20.5, "Cards"). At
+ * startup, a turn the last process was running when it stopped is closed
+ * as interrupted.
  */
 
 const CONVERSATION_DAYS = 30;
-const APPROVAL_HOURS = 24;
-const TICK_MS = 60 * 60_000;
+const TICK_MS = 60_000;
 
 const DAY_MS = 24 * 60 * 60_000;
 
-/** Delete old conversations and expire old cards; returns how many of each. */
-export async function sweepAssistant(
+/**
+ * Expire overdue pending cards, all of them or the one named, and tell each
+ * conversation: the card resolves with no decision and the model reads
+ * that the call did not run. Overdue is by the database's clock unless
+ * `now` is given. Returns how many expired.
+ */
+export async function expireApprovals(
 	db: Kysely<Database>,
 	hub: AssistantHub,
-	now: Date = new Date(),
-): Promise<{ deleted: number; expired: number }> {
-	const deleted = await db
-		.deleteFrom("assistant_conversations")
-		.where("last_active_at", "<", new Date(now.getTime() - CONVERSATION_DAYS * DAY_MS))
-		.executeTakeFirst();
-	const expired = await db
+	scope: { now?: Date; conversationId?: string; toolCallId?: string } = {},
+): Promise<number> {
+	let update = db
 		.updateTable("assistant_approvals")
-		.set({ status: "expired", decided_at: now.toISOString() })
+		.set({ status: "expired", decided_at: (scope.now ?? new Date()).toISOString() })
 		.where("status", "=", "pending")
-		.where("created_at", "<", new Date(now.getTime() - APPROVAL_HOURS * 60 * 60_000))
-		.returning(["conversation_id", "tool_call_id"])
-		.execute();
+		.where(
+			"created_at",
+			"<=",
+			scope.now ? new Date(scope.now.getTime() - APPROVAL_MS) : overdueBefore(),
+		);
+	if (scope.conversationId !== undefined) {
+		update = update.where("conversation_id", "=", scope.conversationId);
+	}
+	if (scope.toolCallId !== undefined) {
+		update = update.where("tool_call_id", "=", scope.toolCallId);
+	}
+	const expired = await update.returning(["conversation_id", "tool_call_id"]).execute();
 	for (const row of expired) {
 		const id = row.conversation_id;
 		await hub.emit(id, { type: "card.resolved", id: row.tool_call_id });
@@ -44,7 +55,21 @@ export async function sweepAssistant(
 		});
 		await hub.emit(id, { type: "tool.finished", id: row.tool_call_id, isError: true });
 	}
-	return { deleted: Number(deleted.numDeletedRows), expired: expired.length };
+	return expired.length;
+}
+
+/** Delete old conversations and expire overdue cards; returns how many of each. */
+export async function sweepAssistant(
+	db: Kysely<Database>,
+	hub: AssistantHub,
+	now: Date = new Date(),
+): Promise<{ deleted: number; expired: number }> {
+	const deleted = await db
+		.deleteFrom("assistant_conversations")
+		.where("last_active_at", "<", new Date(now.getTime() - CONVERSATION_DAYS * DAY_MS))
+		.executeTakeFirst();
+	const expired = await expireApprovals(db, hub, { now });
+	return { deleted: Number(deleted.numDeletedRows), expired };
 }
 
 /** Close every turn a stopped process left running; returns how many. */
@@ -73,7 +98,7 @@ export async function closeLeftOpenTurns(
 }
 
 /**
- * Close left-open turns, then sweep now and every hour; errors are logged,
+ * Close left-open turns, then sweep now and every minute; errors are logged,
  * never thrown. The returned stop waits for work already started.
  */
 export function startAssistantRetention(options: {

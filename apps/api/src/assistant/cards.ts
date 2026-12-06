@@ -103,6 +103,16 @@ export const EXPIRED_TEXT = JSON.stringify({
 	message: "Nobody answered the approval in time. It did not run.",
 });
 
+/** What the model reads when an approved call no longer passes its check before running. */
+export const RECHECK_REFUSED_TEXT = JSON.stringify({
+	code: "NOT_ALLOWED",
+	message: "The person may no longer run this call. It did not run.",
+});
+
+/** What the socket hears when it approves a card another sign-in saw; the card stays open. */
+export const OTHER_SESSION_TEXT =
+	"This card was shown in another sign-in. Ask again here.";
+
 /** Routes that check the step-up inside, only when the target is staff (SPEC.md section 5.3). */
 const STAFF_TARGET_ROUTES = new Set([
 	"POST /admin/invitations",

@@ -311,6 +311,16 @@ const PermissionCardFields = {
 	 * session's 30-minute window is closed.
 	 */
 	stepUp: StepUpKind.optional(),
+	/**
+	 * Set only by the admin assistant: when the card stops being approvable,
+	 * in epoch milliseconds (SPEC.md section 20.5, "Cards").
+	 */
+	expiresAt: z.number().int().positive().optional(),
+	/**
+	 * Set only by the admin assistant, on a card proposed after the
+	 * conversation read text that students wrote or their code produced.
+	 */
+	untrustedNote: z.literal(true).optional(),
 };
 
 const QuestionCardFields = {
