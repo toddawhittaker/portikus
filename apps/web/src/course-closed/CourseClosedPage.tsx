@@ -8,6 +8,7 @@ import { request } from "../api/request.js";
 import { useEnsureWorkspace } from "../api/workspace.js";
 import { downloadErrorToast } from "../files/errors.js";
 import { downloadCheckUrl, startDownload } from "../files/queries.js";
+import { SignOutFooter } from "../pages/SignOutFooter.js";
 import { StandalonePage } from "../pages/StandalonePage.js";
 import { projectDownloadUrl, useProjects } from "../projects/queries.js";
 import { useMe } from "../useMe.js";
@@ -44,7 +45,6 @@ export function CourseClosedPage() {
 	const me = useMe();
 	const postCourse = me.status === "authenticated" && me.user.postCourse;
 	const heading = useRef<HTMLHeadingElement>(null);
-	const signOutForm = useRef<HTMLFormElement>(null);
 	const ensured = useEnsureWorkspace(postCourse);
 	const workspaceId = ensured.data?.id ?? "";
 	const [pending, setPending] = useState<Pending | null>(null);
@@ -197,17 +197,7 @@ export function CourseClosedPage() {
 			<p className="pk-text-compact pk-muted m-0">
 				If your course should still be open, ask your instructor.
 			</p>
-			<hr className="pk-divider" />
-			<div className="pk-actions">
-				<Button
-					variant="secondary"
-					iconStart="sign-out"
-					onClick={() => signOutForm.current?.requestSubmit()}
-				>
-					Sign out
-				</Button>
-			</div>
-			<form ref={signOutForm} method="post" action="/auth/logout" className="hidden" />
+			<SignOutFooter />
 		</StandalonePage>
 	);
 }
