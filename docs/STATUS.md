@@ -153,7 +153,7 @@ list was made and may already be fixed.
 - Changing `PORTIKUS_ADMIN_EMAIL` after the local administrator exists changes nothing; the manual step is `portikus reset-admin --email`.
 - More than one Dex connector per site is not built (unverified).
 - A roster host that is not one of the registration's own addresses must be listed in its `serviceOrigins` and added to the egress list by the operator; the egress proxy does not open `serviceOrigins` hosts itself yet (#2417).
-- After an account unlink, a removed person's removal is kept on both accounts, so the course lists them twice and each needs its own lift (Epic 86).
+- After an account unlink, a removed person's removal is kept on both accounts, so the course lists them twice and each needs its own lift (#2619).
 - Accepted: a course user who can edit their own LMS email can choose their workspace label through the email fallback.
 - Three role checks that grant no data access are still written as "not a student": `courses/profile.ts`, `auth/dex-import.ts`, `auth/sessions.ts`.
 
