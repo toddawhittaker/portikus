@@ -132,6 +132,8 @@ export interface FakeAgent {
 	holdNextStop: () => { reached: Promise<void>; release: () => void };
 	/** The same for the next recovery-point diff. */
 	holdNextDiff: () => { reached: Promise<void>; release: () => void };
+	/** The same for the next recovery-point restore. */
+	holdNextRestore: () => { reached: Promise<void>; release: () => void };
 	/** Archives the fake holds in memory, by point id (ADR 0020). */
 	recoveryPoints: Map<string, FakeRecoveryPoint>;
 	/** Project ids whose archives `DELETE /recovery-points/:projectId` removed. */
@@ -324,6 +326,11 @@ export async function startFakeAgent(
 		holdNextDiff() {
 			const { hold, handle } = newHold();
 			flags.diffHold = hold;
+			return handle;
+		},
+		holdNextRestore() {
+			const { hold, handle } = newHold();
+			flags.restoreHold = hold;
 			return handle;
 		},
 		terminals,

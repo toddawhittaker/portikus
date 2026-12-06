@@ -273,10 +273,14 @@ dbTest("restore puts the files back after a safety point", async () => {
 dbTest("a double-clicked restore joins the first one", async () => {
 	const pointId = (await create(alice)).json().id;
 	writeFile("ruined by an agent");
+	// The first restore stays running until both clicks are answered, so the
+	// second meets it however slowly its own request gets to the join.
+	const held = agent.holdNextRestore();
 	const [first, second] = await Promise.all([
 		startRestore(alice, pointId),
 		startRestore(alice, pointId),
 	]);
+	held.release();
 	expect([first.statusCode, second.statusCode]).toEqual([202, 202]);
 	expect(second.json().id).toBe(first.json().id);
 	const done = await settleOperation(app, alice.cookieHeader(), workspaceId, first);
