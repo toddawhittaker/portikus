@@ -73,7 +73,12 @@ function tickOnDay(days: number) {
 async function course(courseId: string) {
 	return testDb.db
 		.selectFrom("lti_contexts")
-		.select(["roster_sync_result", "roster_synced_at", "roster_failed_days"])
+		.select([
+			"roster_sync_result",
+			"roster_synced_at",
+			"roster_failed_days",
+			"roster_daily_at",
+		])
 		.where("id", "=", courseId)
 		.executeTakeFirstOrThrow();
 }
@@ -135,22 +140,23 @@ dbTest("the due time is the latest 04:00 server local time", async () => {
 	lms.members = [ivyOnRoster, samOnRoster];
 	const today4 = latestFourAm(new Date());
 	const next4 = daysLater(today4, 1);
-	const syncedAt = (at: Date) =>
+	const triedAt = (at: Date) =>
 		testDb.db
 			.updateTable("lti_contexts")
-			.set({ roster_synced_at: at.toISOString() })
+			.set({ roster_daily_at: at.toISOString() })
 			.where("id", "=", courseId)
 			.execute();
 
-	// Synced one second before 04:00: due at 04:00, not a second earlier.
-	await syncedAt(new Date(next4.getTime() - 1000));
+	// Tried one second before 04:00: due at 04:00, not a second earlier.
+	await triedAt(new Date(next4.getTime() - 1000));
 	await dailyRosterTick(deps(), new Date(next4.getTime() - 1));
 	expect(lms.memberHits).toBe(0);
 	await dailyRosterTick(deps(), next4);
 	expect(lms.memberHits).toBe(1);
+	expect((await course(courseId)).roster_daily_at).toEqual(next4);
 
-	// Synced exactly at 04:00 is not due until the next 04:00.
-	await syncedAt(today4);
+	// Tried exactly at 04:00 is not due until the next 04:00.
+	await triedAt(today4);
 	await dailyRosterTick(deps(), new Date(next4.getTime() - 1));
 	expect(lms.memberHits).toBe(1);
 });
@@ -166,7 +172,10 @@ dbTest(
 			.execute();
 		await tickOnDay(1);
 		expect(lms.tokenHits + lms.memberHits).toBe(0);
-		expect((await course(courseId)).roster_synced_at).toBeNull();
+		expect(await course(courseId)).toMatchObject({
+			roster_synced_at: null,
+			roster_daily_at: null,
+		});
 	},
 );
 
@@ -289,40 +298,64 @@ dbTest("a failed sync by hand does not count toward the two-day alert", async ()
 	expect(await adminNotices()).toEqual([]);
 });
 
-dbTest("a stale sync counts nothing and leaves the course due", async () => {
-	const { sam, courseId } = await seed();
-	lms.members = [ivyOnRoster, samOnRoster];
-	const touch = () =>
-		testDb.db.transaction().execute(async (trx) => {
-			await trx
-				.updateTable("lti_contexts")
-				.set({ updated_at: new Date().toISOString() })
-				.where("id", "=", courseId)
-				.execute();
-			await trx
-				.updateTable("lti_memberships")
-				.set({ last_launch_at: new Date().toISOString() })
-				.where("user_id", "=", sam)
-				.execute();
+dbTest(
+	"a failed sync by hand after 04:00 does not stop that day's daily run",
+	async () => {
+		const { courseId } = await seed();
+		lms.membersStatus = 500;
+		await syncCourseRoster(deps(), courseId, "user:someone");
+		expect((await course(courseId)).roster_sync_result).toBe("fetch_failed");
+		await tickOnDay(0);
+		expect(lms.memberHits).toBe(2);
+		expect((await course(courseId)).roster_failed_days).toBe(1);
+		await tickOnDay(1);
+		expect((await course(courseId)).roster_failed_days).toBe(2);
+		expect((await adminNotices()).map((n) => n.title)).toEqual([
+			"Course roster not syncing",
+		]);
+	},
+);
+
+dbTest(
+	"a daily attempt that stops on staleness counts neither way, and is not tried again that day",
+	async () => {
+		const { sam, courseId } = await seed();
+		lms.members = [ivyOnRoster, samOnRoster];
+		const touch = () =>
+			testDb.db.transaction().execute(async (trx) => {
+				await trx
+					.updateTable("lti_contexts")
+					.set({ updated_at: new Date().toISOString() })
+					.where("id", "=", courseId)
+					.execute();
+				await trx
+					.updateTable("lti_memberships")
+					.set({ last_launch_at: new Date().toISOString() })
+					.where("user_id", "=", sam)
+					.execute();
+			});
+		const first = lms.hold();
+		const tick = tickOnDay(0);
+		await first.reached;
+		const second = lms.hold();
+		await touch();
+		first.release();
+		await second.reached;
+		await touch();
+		second.release();
+		await tick;
+		expect(await course(courseId)).toMatchObject({
+			roster_sync_result: null,
+			roster_synced_at: null,
+			roster_failed_days: 0,
 		});
-	const first = lms.hold();
-	const tick = tickOnDay(0);
-	await first.reached;
-	const second = lms.hold();
-	await touch();
-	first.release();
-	await second.reached;
-	await touch();
-	second.release();
-	await tick;
-	expect(await course(courseId)).toEqual({
-		roster_sync_result: null,
-		roster_synced_at: null,
-		roster_failed_days: 0,
-	});
-	await tickOnDay(0);
-	expect((await course(courseId)).roster_sync_result).toBe("ok");
-});
+		expect((await course(courseId)).roster_daily_at).not.toBeNull();
+		await tickOnDay(0);
+		expect(lms.memberHits).toBe(2);
+		await tickOnDay(1);
+		expect((await course(courseId)).roster_sync_result).toBe("ok");
+	},
+);
 
 dbTest(
 	"a course this API cannot sync is passed over without counting a failure",
