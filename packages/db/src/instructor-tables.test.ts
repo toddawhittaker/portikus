@@ -131,6 +131,7 @@ describe("instructor feature tables", () => {
 					"0074_share_course",
 					"0075_course_close",
 					"0076_share_course_required",
+					"0077_roster_daily_at",
 				]);
 				expect((await tables.execute(trx)).rows[0]?.n).toBe(6);
 				expect((await contextColumns.execute(trx)).rows[0]?.n).toBe(4);

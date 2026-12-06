@@ -5,6 +5,7 @@ import { createLogger } from "@portikus/observability";
 import { startLogAlerts } from "./alerts/log-alerts.js";
 import { toAuthOptions } from "./auth-options.js";
 import { startCertificateNotices } from "./certificate/notices.js";
+import { startDailyRosterTimer } from "./courses/daily-roster.js";
 import { startDigestTimer } from "./digest/send.js";
 import { startDefaultSeed } from "./docker/default-seed.js";
 import { startAgentsAutoUpdate } from "./image/agents-auto-update.js";
@@ -82,6 +83,15 @@ const stopCertificateNotices = config.CERTIFICATE_JOBS_DIR
 	: () => {};
 const stopWeeklyPrices = startWeeklyPriceTimer({ db, config }, logger);
 const stopDigest = startDigestTimer(db, logger);
+// The API, not the worker, because only the API can read the LTI tool key (ADR 0058).
+const stopDailyRoster = lti
+	? startDailyRosterTimer({
+			db,
+			lti,
+			proxyUrl: config.OUTBOUND_PROXY_URL ?? null,
+			log: logger,
+		})
+	: () => {};
 const stopTriage = startTriageTimer(
 	{
 		db,
@@ -106,6 +116,7 @@ app.addHook("onClose", async () => {
 	stopCertificateNotices();
 	stopWeeklyPrices();
 	stopDigest();
+	stopDailyRoster();
 	stopTriage();
 	dex?.close();
 });

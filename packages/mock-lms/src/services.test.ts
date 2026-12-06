@@ -252,6 +252,40 @@ describe("roster changes", () => {
 		expect((await roster()).members.some(dropme)).toBe(true);
 	});
 
+	it("answers a course's roster as another course's until switched back", async () => {
+		await changeRoster({ action: "wrong_course", course: "cs101" });
+		expect((await roster()).context.id).toBe("mock-course-wrong");
+		expect((await roster("mock-course-cs240")).context.id).toBe("mock-course-cs240");
+		await changeRoster({ action: "right_course", course: "cs101" });
+		expect((await roster()).context.id).toBe("mock-course-cs101");
+		await changeRoster({ action: "wrong_course", course: "cs101" });
+		await changeRoster({ action: "reset" });
+		expect((await roster()).context.id).toBe("mock-course-cs101");
+	});
+
+	it("delays a course's roster answer, with the roster as it was when asked", async () => {
+		expect(
+			(await changeRoster({ action: "delay", course: "cs101", ms: "300" })).status,
+		).toBe(204);
+		const started = Date.now();
+		const answer = roster();
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		await changeRoster({ action: "drop", course: "cs101", person: "dro" });
+		expect((await answer).members.some(dropme)).toBe(true);
+		expect(Date.now() - started).toBeGreaterThanOrEqual(300);
+		await changeRoster({ action: "delay", course: "cs101", ms: "0" });
+		await changeRoster({ action: "add", course: "cs101", person: "dro" });
+	});
+
+	it("refuses a delay that is not a whole number of milliseconds up to a minute", async () => {
+		for (const ms of ["", "-1", "1.5", "60001", "soon"]) {
+			const res = await changeRoster({ action: "delay", course: "cs101", ms });
+			expect(res.status, ms).toBe(400);
+		}
+		const unknown = await changeRoster({ action: "wrong_course", course: "cs999" });
+		expect(unknown.status).toBe(400);
+	});
+
 	it("refuses a change that names no one, and one without the form token", async () => {
 		const bad = await changeRoster({
 			action: "drop",

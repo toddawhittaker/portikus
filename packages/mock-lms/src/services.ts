@@ -109,7 +109,7 @@ export function createServices(options: ServicesOptions) {
 		});
 	}
 
-	function memberships(req: IncomingMessage, url: URL, res: ServerResponse) {
+	async function memberships(req: IncomingMessage, url: URL, res: ServerResponse) {
 		const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? "")?.[1];
 		if (!bearer || !accessTokens.has(bearer)) {
 			return send(res, 401, "text/plain; charset=utf-8", "Unauthorized\n");
@@ -124,7 +124,12 @@ export function createServices(options: ServicesOptions) {
 					url.searchParams.get("limit"),
 				)
 			: undefined;
-		if (!page) return send(res, 404, "text/plain; charset=utf-8", "Not found\n");
+		if (!page || !course) {
+			return send(res, 404, "text/plain; charset=utf-8", "Not found\n");
+		}
+		// The roster is read on arrival, so a held answer is an old roster.
+		const delay = rosters.delayOf(course.key);
+		if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
 		if (page.next) res.setHeader("link", `<${page.next}>; rel="next"`);
 		return send(
 			res,

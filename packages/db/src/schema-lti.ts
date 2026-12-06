@@ -44,6 +44,8 @@ export interface LtiContextsTable {
 	closed_by: ColumnType<string | null, string | null | undefined, string | null>;
 	/** Consecutive days the daily roster sync failed. */
 	roster_failed_days: Generated<number>;
+	/** When the daily roster sync last tried this course; a sync by hand leaves it alone. */
+	roster_daily_at: ColumnType<Date | null, string | null | undefined, string | null>;
 	created_at: ColumnType<Date, string | undefined, never>;
 	updated_at: ColumnType<Date, string | undefined, string>;
 }

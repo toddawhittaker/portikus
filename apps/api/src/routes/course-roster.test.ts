@@ -67,7 +67,11 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
 			if (req.headers.authorization !== `Bearer ${ACCESS_TOKEN}`) lms.badBearer += 1;
 			setTimeout(() => {
 				res.writeHead(lms.membersStatus, { "content-type": "application/json" });
-				res.end(JSON.stringify(lms.membersBody ?? { members: lms.members }));
+				res.end(
+					JSON.stringify(
+						lms.membersBody ?? { context: { id: "cs101" }, members: lms.members },
+					),
+				);
 			}, lms.delayMs);
 			return;
 		}

@@ -14,6 +14,9 @@ export const NRPS_SCOPE =
 
 const DEFAULT_PAGE_SIZE = 3;
 const MAX_PAGE_SIZE = 100;
+/** The course id a roster switched to the wrong course names instead of its own. */
+const WRONG_COURSE_ID = "mock-course-wrong";
+export const MAX_ROSTER_DELAY_MS = 60_000;
 
 interface Member {
 	person: Person;
@@ -24,12 +27,19 @@ export function membershipsUrl(issuer: string, courseId: string): string {
 	return `${issuer}/nrps/${courseId}/memberships`;
 }
 
-/** The mutable course rosters behind the memberships endpoint. */
+/**
+ * The mutable course rosters behind the memberships endpoint, and two
+ * test switches per course: answer as another course, and answer late.
+ */
 export function createRosters() {
 	const rosters = new Map<string, Member[]>();
+	const wrongCourse = new Set<string>();
+	const delays = new Map<string, number>();
 
 	function reset() {
 		rosters.clear();
+		wrongCourse.clear();
+		delays.clear();
 		for (const course of COURSES) {
 			const members: Member[] = [];
 			for (const key of INITIAL_ROSTERS[course.key] ?? []) {
@@ -62,6 +72,22 @@ export function createRosters() {
 			list.splice(index, 1);
 			return true;
 		},
+		/** Answer this course's roster as another course's, or stop doing so. */
+		setWrongCourse(courseKey: string, wrong: boolean) {
+			if (!members(courseKey)) return false;
+			if (wrong) wrongCourse.add(courseKey);
+			else wrongCourse.delete(courseKey);
+			return true;
+		},
+		/** Hold each answer for this course's roster this long. */
+		setDelay(courseKey: string, ms: number) {
+			if (!members(courseKey)) return false;
+			delays.set(courseKey, ms);
+			return true;
+		},
+		delayOf(courseKey: string): number {
+			return delays.get(courseKey) ?? 0;
+		},
 		setRole(courseKey: string, personKey: string, role: RoleName) {
 			const member = members(courseKey)?.find((m) => m.person.key === personKey);
 			if (!member) return false;
@@ -93,7 +119,11 @@ export function createRosters() {
 				next,
 				body: {
 					id: base,
-					context: { id: course.id, label: course.label, title: course.title },
+					context: {
+						id: wrongCourse.has(courseKey) ? WRONG_COURSE_ID : course.id,
+						label: course.label,
+						title: course.title,
+					},
 					// No email: a roster service shares less than a launch does.
 					members: slice.map((m) => ({
 						status: "Active",
