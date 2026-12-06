@@ -155,10 +155,19 @@ class ProxyJobs(RunnerBase):
             keys(doc, ["version", "platforms"])
             if doc["version"] != 1:
                 raise Refused("invalid_request")
-            return check_platforms(doc["platforms"], repeated_issuers=True)
+            platforms = check_platforms(doc["platforms"], repeated_issuers=True)
         except Refused:
             journal("lti-platforms-admin.json is not a valid page file; reading it as empty")
             return []
+        # Only what the API loads at start gets hosts (apps/api/src/lti/deps.ts): the operator's file wins on an
+        # issuer, and within this file the first entry for an issuer wins.
+        held = {p.get("issuer") for p in self.operator_platforms()}
+        loaded = []
+        for p in platforms:
+            if p["issuer"] not in held:
+                loaded.append(p)
+                held.add(p["issuer"])
+        return loaded
 
     def operator_platforms(self):
         """The platforms in the operator's file, which wins on a clash."""

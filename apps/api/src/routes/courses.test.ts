@@ -1,5 +1,9 @@
 import { createSession } from "@portikus/auth";
-import { CourseMembersResponse, CoursesResponse } from "@portikus/contracts";
+import {
+	CourseCloseResponse,
+	CourseMembersResponse,
+	CoursesResponse,
+} from "@portikus/contracts";
 import {
 	dbTest,
 	insertTestLtiMembership,
@@ -103,7 +107,13 @@ dbTest("GET /courses lists only the courses the caller teaches", async () => {
 	const mine = await get("/courses", await cookieFor(ivy));
 	expect(mine.statusCode).toBe(200);
 	expect(CoursesResponse.parse(mine.json())).toEqual([
-		{ id: cs101, title: "CS 101", platformName: "Test LMS", profile: "agentic" },
+		{
+			id: cs101,
+			title: "CS 101",
+			platformName: "Test LMS",
+			profile: "agentic",
+			closedAt: null,
+		},
 	]);
 	for (const other of [sam, admin]) {
 		const res = await get("/courses", await cookieFor(other));
@@ -124,6 +134,7 @@ dbTest(
 			id: cs101,
 			title: "CS 101",
 			platformName: "Test LMS",
+			closedAt: null,
 		});
 		expect(body.members.map((m) => [m.role, m.displayName, m.workspaceState])).toEqual([
 			["instructor", "Ivy Instructor", null],
@@ -382,5 +393,201 @@ dbTest(
 			.where("action", "=", "course.profile_changed")
 			.execute();
 		expect(events).toEqual([]);
+	},
+);
+
+function postAs(url: string, cookie: string, origin = PUBLIC_URL) {
+	return world.app.inject({ method: "POST", url, headers: { cookie, origin } });
+}
+
+async function closedAtOf(courseId: string) {
+	return world.db
+		.selectFrom("lti_contexts")
+		.select(["closed_at", "closed_by"])
+		.where("id", "=", courseId)
+		.executeTakeFirstOrThrow();
+}
+
+async function auditRows(action: string) {
+	return world.db
+		.selectFrom("audit_events")
+		.selectAll()
+		.where("action", "=", action)
+		.orderBy("id")
+		.execute();
+}
+
+// SPEC.md 5.2: an instructor of the course closes and reopens it, both audited.
+dbTest(
+	"an instructor closes and reopens a course they teach, each once in the audit",
+	async () => {
+		const { ivy, tom, cs101 } = await seed();
+		const closed = await postAs(`/courses/${cs101}/close`, await cookieFor(ivy));
+		expect(closed.statusCode, closed.body).toBe(200);
+		const body = CourseCloseResponse.parse(closed.json());
+		expect(body.id).toBe(cs101);
+		expect(body.closedAt).not.toBeNull();
+		expect(await closedAtOf(cs101)).toMatchObject({ closed_by: ivy });
+
+		// Closing a closed course answers the same and writes no second row.
+		const again = await postAs(`/courses/${cs101}/close`, await cookieFor(tom));
+		expect(again.statusCode).toBe(200);
+		expect(again.json()).toEqual(body);
+		const closes = await auditRows("course.closed");
+		expect(closes).toHaveLength(1);
+		expect(closes[0]).toMatchObject({
+			actor: `user:${ivy}`,
+			target: cs101,
+			result: "ok",
+		});
+
+		// The course list and the Course page say it is closed.
+		const listed = CoursesResponse.parse(
+			(await get("/courses", await cookieFor(ivy))).json(),
+		);
+		expect(listed[0]?.closedAt).toBe(body.closedAt);
+		const page = CourseMembersResponse.parse(
+			(await get(`/courses/${cs101}/members`, await cookieFor(ivy))).json(),
+		);
+		expect(page.course.closedAt).toBe(body.closedAt);
+
+		// A co-instructor reopens it.
+		const reopened = await postAs(`/courses/${cs101}/reopen`, await cookieFor(tom));
+		expect(reopened.statusCode).toBe(200);
+		expect(reopened.json()).toEqual({ id: cs101, closedAt: null });
+		expect(await closedAtOf(cs101)).toEqual({ closed_at: null, closed_by: null });
+		expect(
+			(await postAs(`/courses/${cs101}/reopen`, await cookieFor(tom))).statusCode,
+		).toBe(200);
+		const reopens = await auditRows("course.reopened");
+		expect(reopens).toHaveLength(1);
+		expect(reopens[0]).toMatchObject({ actor: `user:${tom}`, target: cs101 });
+	},
+);
+
+dbTest(
+	"closing and reopening are refused for a student, another course's instructor, an administrator and without CSRF",
+	async () => {
+		const { ivy, sam, lee, admin, cs101, cs240 } = await seed();
+		for (const action of ["close", "reopen"]) {
+			const cases: Array<[string, string, string, number]> = [
+				["a student of the course", cs101, await cookieFor(sam), 404],
+				["another course's instructor", cs101, await cookieFor(lee), 404],
+				["a student elsewhere", cs240, await cookieFor(ivy), 404],
+				["an administrator", cs101, await cookieFor(admin), 404],
+				["an unknown course", crypto.randomUUID(), await cookieFor(ivy), 404],
+				["a bad id", "not-a-uuid", await cookieFor(ivy), 404],
+			];
+			for (const [name, courseId, cookie, status] of cases) {
+				const res = await postAs(`/courses/${courseId}/${action}`, cookie);
+				expect(res.statusCode, `${action}: ${name}`).toBe(status);
+			}
+			const foreign = await postAs(
+				`/courses/${cs101}/${action}`,
+				await cookieFor(ivy),
+				"https://evil.example",
+			);
+			expect(foreign.statusCode).toBe(403);
+		}
+		expect((await closedAtOf(cs101)).closed_at).toBeNull();
+		expect(await auditRows("course.closed")).toEqual([]);
+	},
+);
+
+function lift(courseId: string, userId: string, cookie: string, origin = PUBLIC_URL) {
+	return postAs(`/courses/${courseId}/members/${userId}/lift`, cookie, origin);
+}
+
+async function removalsOf(courseId: string) {
+	return world.db
+		.selectFrom("lti_membership_removals")
+		.selectAll()
+		.where("context_id", "=", courseId)
+		.execute();
+}
+
+// SPEC.md 5.2: a removal stays until an instructor or administrator lifts it.
+dbTest(
+	"removing marks the removal, the list shows it, and lifting deletes it",
+	async () => {
+		const { ivy, sam, tom, cs101 } = await seed();
+		// Sam is on the LMS roster too, under the subject their account came from.
+		const subject = await world.db
+			.selectFrom("users")
+			.select("oidc_subject")
+			.where("id", "=", sam)
+			.executeTakeFirstOrThrow();
+		await world.db
+			.insertInto("lti_roster_members")
+			.values({
+				context_id: cs101,
+				subject: subject.oidc_subject,
+				display_name: "Sam Student",
+				role: "student",
+			})
+			.execute();
+
+		expect((await remove(cs101, sam, await cookieFor(ivy))).statusCode).toBe(200);
+		const marks = await removalsOf(cs101);
+		expect(marks).toHaveLength(1);
+		expect(marks[0]).toMatchObject({ user_id: sam, removed_by: ivy });
+
+		const res = await get(`/courses/${cs101}/members`, await cookieFor(ivy));
+		const members = CourseMembersResponse.parse(res.json()).members;
+		// Removed, and not also a not-started roster row.
+		expect(members.filter((m) => m.displayName === "Sam Student")).toEqual([
+			{
+				status: "removed",
+				userId: sam,
+				displayName: "Sam Student",
+				role: "student",
+				lastLaunchAt: null,
+				workspaceState: null,
+				removedAt: new Date(marks[0]?.removed_at ?? 0).toISOString(),
+			},
+		]);
+
+		// A co-instructor lifts it, once in the audit; lifting again changes nothing.
+		expect((await lift(cs101, sam, await cookieFor(tom))).statusCode).toBe(200);
+		expect(await removalsOf(cs101)).toEqual([]);
+		expect((await lift(cs101, sam, await cookieFor(tom))).statusCode).toBe(200);
+		const lifted = await auditRows("course.removal_lifted");
+		expect(lifted).toHaveLength(1);
+		expect(lifted[0]).toMatchObject({
+			actor: `user:${tom}`,
+			target: sam,
+			metadata: { contextId: cs101 },
+		});
+		const after = CourseMembersResponse.parse(
+			(await get(`/courses/${cs101}/members`, await cookieFor(ivy))).json(),
+		).members;
+		expect(after.filter((m) => m.displayName === "Sam Student")).toMatchObject([
+			{ status: "not_started", userId: null },
+		]);
+	},
+);
+
+dbTest(
+	"lifting is refused for a student, another course's instructor, an administrator and without CSRF",
+	async () => {
+		const { ivy, sam, lee, admin, cs101 } = await seed();
+		await remove(cs101, sam, await cookieFor(ivy));
+		const cases: Array<[string, string, string, number]> = [
+			["the removed student", cs101, await cookieFor(sam), 404],
+			["another course's instructor", cs101, await cookieFor(lee), 404],
+			["an administrator on the instructor route", cs101, await cookieFor(admin), 404],
+			["an unknown course", crypto.randomUUID(), await cookieFor(ivy), 404],
+		];
+		for (const [name, courseId, cookie, status] of cases) {
+			expect((await lift(courseId, sam, cookie)).statusCode, name).toBe(status);
+		}
+		expect((await lift(cs101, "not-a-uuid", await cookieFor(ivy))).statusCode).toBe(
+			404,
+		);
+		expect(
+			(await lift(cs101, sam, await cookieFor(ivy), "https://evil.example")).statusCode,
+		).toBe(403);
+		expect(await removalsOf(cs101)).toHaveLength(1);
+		expect(await auditRows("course.removal_lifted")).toEqual([]);
 	},
 );

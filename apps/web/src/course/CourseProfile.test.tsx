@@ -9,7 +9,13 @@ const COURSE = "55555555-5555-4555-8555-555555555555";
 const OTHER = "66666666-6666-4666-8666-666666666666";
 
 function course(id: string, profile: string) {
-	return { id, title: `Course ${id.slice(0, 1)}`, platformName: "canvas", profile };
+	return {
+		id,
+		title: `Course ${id.slice(0, 1)}`,
+		platformName: "canvas",
+		profile,
+		closedAt: null,
+	};
 }
 
 test("the instructor sees both choices with what each shows, and the current one is picked", async () => {

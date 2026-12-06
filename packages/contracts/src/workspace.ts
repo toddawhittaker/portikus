@@ -380,6 +380,9 @@ export const ApiErrorCode = z.enum([
 	"AI_NOTICE_REQUIRED",
 	// The assistant is off, has no key or accepted notice, or the month's tokens are spent.
 	"AI_NOT_ENABLED",
+	// A closed course (SPEC.md section 5.2): the sign-in gate's 403 for a
+	// student with no open course, and the 409 of a share or live help start.
+	"COURSE_CLOSED",
 ]);
 export type ApiErrorCode = z.infer<typeof ApiErrorCode>;
 

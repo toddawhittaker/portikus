@@ -1,5 +1,11 @@
 import { describe, expect, test } from "vitest";
-import { pickerPage, returnPage } from "./deep-link.js";
+import {
+	handlePresentation,
+	linkPresentation,
+	pickerPage,
+	registrationGonePage,
+	returnPage,
+} from "./deep-link.js";
 import type { StarterProblem } from "./starter.js";
 
 /** The Deep Linking picker ties its error to the field it names (SPEC.md §25.8). */
@@ -71,5 +77,32 @@ describe("the return page", () => {
 		const html = returnPage("https://lms.example.edu/return", "jwt", "A".repeat(200));
 		expect(html).toMatch(/p \{[^}]*overflow-wrap: anywhere;/);
 		expect(html).toContain("<title>Link ready - Portikus</title>");
+	});
+});
+
+describe("a link's presentation (Deep Linking 2.0)", () => {
+	test.each([
+		[["iframe", "window", "popup"], "window"],
+		[["embed", "iframe"], "iframe"],
+		[["frame", "popup", "overlay", "none", "embed"], null],
+	] as const)("from %j asks for %s", (targets, expected) => {
+		expect(linkPresentation(targets)).toBe(expected);
+	});
+
+	test("is read back from the handle's prefix, and anything else is the default", () => {
+		expect(handlePresentation("window.abc")).toBe("window");
+		expect(handlePresentation("iframe.abc")).toBe("iframe");
+		expect(handlePresentation("default.abc")).toBeNull();
+		expect(handlePresentation("toString.abc")).toBeNull();
+		expect(handlePresentation("made-up")).toBeNull();
+	});
+});
+
+describe("the registration-gone page", () => {
+	test("is an error page with no form to sign anything", () => {
+		const html = registrationGonePage();
+		expect(html).toContain("This link can no longer be added");
+		expect(html).toMatch(/<title>Error: /);
+		expect(html).not.toContain("<form");
 	});
 });

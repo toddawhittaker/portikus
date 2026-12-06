@@ -8,6 +8,7 @@ const COURSE = {
 	id: "55555555-5555-4555-8555-555555555555",
 	title: "CS 101 Intro to Programming",
 	platformName: "canvas",
+	closedAt: null,
 };
 const SAM_ID = "77777777-7777-4777-8777-777777777777";
 const PROJECT = "88888888-8888-4888-8888-888888888888";

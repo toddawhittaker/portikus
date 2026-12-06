@@ -1,11 +1,16 @@
 import { z } from "zod";
 import { WorkspaceState } from "./workspace.js";
 
-/** A course the caller teaches, from `GET /courses` (ADR 0025). */
+/**
+ * A course the caller teaches, from `GET /courses` (ADR 0025). `closedAt` is
+ * when an instructor or administrator closed it, or null while it is open
+ * (SPEC.md section 5.2).
+ */
 export const CourseSummary = z.object({
 	id: z.string().uuid(),
 	title: z.string(),
 	platformName: z.string().min(1),
+	closedAt: z.string().datetime({ offset: true }).nullable(),
 });
 export type CourseSummary = z.infer<typeof CourseSummary>;
 
@@ -32,9 +37,10 @@ export type CourseMemberRole = z.infer<typeof CourseMemberRole>;
 
 /**
  * `active` has launched and holds a membership; `not_started` is on the LMS
- * roster but has never launched, so has no account yet (ADR 0058).
+ * roster but has never launched, so has no account yet; `removed` was removed
+ * by an instructor and stays out until the removal is lifted (ADR 0058).
  */
-export const CourseMemberStatus = z.enum(["active", "not_started"]);
+export const CourseMemberStatus = z.enum(["active", "not_started", "removed"]);
 export type CourseMemberStatus = z.infer<typeof CourseMemberStatus>;
 
 /**
@@ -62,9 +68,22 @@ export const NotStartedCourseMember = z.object({
 });
 export type NotStartedCourseMember = z.infer<typeof NotStartedCourseMember>;
 
+/** A student removed from the course; a launch does not bring them back (SPEC.md section 5.2). */
+export const RemovedCourseMember = z.object({
+	status: z.literal("removed"),
+	userId: z.string().uuid(),
+	displayName: z.string().min(1),
+	role: CourseMemberRole,
+	lastLaunchAt: z.null(),
+	workspaceState: z.null(),
+	removedAt: z.string().datetime({ offset: true }),
+});
+export type RemovedCourseMember = z.infer<typeof RemovedCourseMember>;
+
 export const CourseMember = z.discriminatedUnion("status", [
 	ActiveCourseMember,
 	NotStartedCourseMember,
+	RemovedCourseMember,
 ]);
 export type CourseMember = z.infer<typeof CourseMember>;
 
@@ -137,6 +156,29 @@ export type CourseProfileResponse = z.infer<typeof CourseProfileResponse>;
 /** Response body for `GET /admin/courses`: every course on the site, sorted by title. */
 export const AdminCoursesResponse = z.array(CourseListItem);
 export type AdminCoursesResponse = z.infer<typeof AdminCoursesResponse>;
+
+/**
+ * Response body of the close and reopen routes, for instructors
+ * (`POST /courses/:courseId/close`, `.../reopen`) and administrators
+ * (`POST /admin/courses/:courseId/close`, `.../reopen`): the course as it is now.
+ */
+export const CourseCloseResponse = z.object({
+	id: z.string().uuid(),
+	closedAt: z.string().datetime({ offset: true }).nullable(),
+});
+export type CourseCloseResponse = z.infer<typeof CourseCloseResponse>;
+
+/** One removed student in `GET /admin/courses/:courseId/removals`. */
+export const CourseRemoval = z.object({
+	userId: z.string().uuid(),
+	displayName: z.string().min(1),
+	removedAt: z.string().datetime({ offset: true }),
+});
+export type CourseRemoval = z.infer<typeof CourseRemoval>;
+
+/** Response body for `GET /admin/courses/:courseId/removals`, newest first. */
+export const CourseRemovalsResponse = z.array(CourseRemoval);
+export type CourseRemovalsResponse = z.infer<typeof CourseRemovalsResponse>;
 
 /**
  * One student in `GET /courses/:courseId/stuck`: counts and times only, never

@@ -128,7 +128,7 @@ export function registerProjectShareRoutes(
 		}
 		if (open.some((course) => course.courseId === requested)) return requested;
 		if (closed.has(requested)) {
-			sendError(reply, 409, "VALIDATION_FAILED", "That course is closed.");
+			sendError(reply, 409, "COURSE_CLOSED", "That course is closed.");
 		} else {
 			sendError(reply, 400, "VALIDATION_FAILED", "That is not one of your courses.");
 		}
@@ -193,12 +193,20 @@ export function registerProjectShareRoutes(
 				return "ok";
 			});
 		} catch (error) {
-			// A second start that raced this one already opened the share.
+			// A second start that raced this one already opened the share;
+			// only one for the same course counts as this start's.
 			if (!isUniqueViolation(error, "project_shares_one_open")) throw error;
+			const open = await db
+				.selectFrom("project_shares")
+				.select("course_id")
+				.where("project_id", "=", project.id)
+				.where("ended_at", "is", null)
+				.executeTakeFirst();
+			if (open && open.course_id !== courseId) outcome = "other_course";
 		}
 		if (outcome === "archived") return archived();
 		if (outcome === "closed") {
-			return sendError(reply, 409, "VALIDATION_FAILED", "That course is closed.");
+			return sendError(reply, 409, "COURSE_CLOSED", "That course is closed.");
 		}
 		if (outcome === "other_course") {
 			return sendError(

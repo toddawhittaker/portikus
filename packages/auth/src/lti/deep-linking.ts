@@ -2,12 +2,20 @@ import { createPrivateKey, randomBytes } from "node:crypto";
 import { SignJWT } from "jose";
 import { toolKeyId } from "./tool-key.js";
 
+/**
+ * How a link asks the platform to show it (Deep Linking 2.0 `window` or
+ * `iframe`); null leaves it to the platform's default.
+ */
+type LinkPresentation = "window" | "iframe" | null;
+
 /** One `ltiResourceLink` content item: the course link the LMS creates. */
 export interface DeepLinkResourceLink {
 	title: string;
 	url: string;
 	/** Custom parameters the LMS sends back on every launch of this link. */
 	custom: Record<string, string>;
+	/** Absent or null: no presentation property, so the platform's default. */
+	presentation?: LinkPresentation;
 }
 
 export interface DeepLinkingResponseInput {
@@ -45,6 +53,8 @@ export async function signDeepLinkingResponse(
 			type: "ltiResourceLink",
 			title: item.title,
 			url: item.url,
+			...(item.presentation === "window" ? { window: { targetName: "_blank" } } : {}),
+			...(item.presentation === "iframe" ? { iframe: {} } : {}),
 			custom: { ...item.custom },
 		})),
 	};

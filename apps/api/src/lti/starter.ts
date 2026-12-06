@@ -28,14 +28,32 @@ const STARTER_LIFETIME_MS = 30 * 60 * 1000;
 
 export type StarterLaunchRow = Selectable<Database["lti_starter_launches"]>;
 
-/** Only a public https repository: no ssh, no credentials (ADR 0058). */
-function isPublicHttpsRepository(url: string): boolean {
-	return url.startsWith("https://") && CloneUrl.safeParse(url).success;
+/**
+ * Only a public https repository: no ssh, no credentials, and a host the
+ * URL parser accepts (ADR 0058, SPEC.md §24.8). The parsed URL is what is
+ * kept, so naming, audit and clone all read the same host.
+ */
+function publicHttpsRepository(input: string): URL | null {
+	if (!input.startsWith("https://")) return null;
+	let url: URL;
+	try {
+		url = new URL(input);
+	} catch {
+		return null;
+	}
+	if (url.protocol !== "https:" || url.username !== "" || url.password !== "") {
+		return null;
+	}
+	// The raw text is checked too: an empty user part ("https://:@host") parses away.
+	if (!CloneUrl.safeParse(input).success || !CloneUrl.safeParse(url.href).success) {
+		return null;
+	}
+	return url;
 }
 
 /** The repository's folder name read as a title: `.../ipeds-oracle.git` reads "Ipeds Oracle". */
-function repositoryProjectName(url: string): string {
-	const folder = (new URL(url).pathname.split("/").filter(Boolean).pop() ?? "").replace(
+function repositoryProjectName(url: URL): string {
+	const folder = (url.pathname.split("/").filter(Boolean).pop() ?? "").replace(
 		/\.git$/,
 		"",
 	);
@@ -70,12 +88,12 @@ export function parseStarterChoice(
 			repositoryUrl: null,
 		};
 	} else {
-		const url = (input.repositoryUrl ?? "").trim();
-		if (!isPublicHttpsRepository(url)) return "repository";
+		const url = publicHttpsRepository((input.repositoryUrl ?? "").trim());
+		if (!url) return "repository";
 		choice = {
 			projectName: typed || repositoryProjectName(url),
 			template: null,
-			repositoryUrl: url,
+			repositoryUrl: url.href,
 		};
 	}
 	return slugify(choice.projectName) === "" ? "name" : choice;

@@ -261,3 +261,30 @@ describe("an administrator who keeps a teaching membership (SPEC.md section 5.2)
 		},
 	);
 });
+
+describe("a closed course", () => {
+	dbTest("is left out of the live help and share audiences (SPEC.md 5.2)", async () => {
+		const { ivy, sam, cs101 } = await seed();
+		const cs240 = await insertTestLtiMembership(testDb.db, ivy, {
+			contextId: "cs240",
+			role: "instructor",
+		});
+		await insertTestLtiMembership(testDb.db, sam, { contextId: "cs240" });
+		expect(
+			(await liveHelpAudience(testDb.db, sam)).map((c) => c.courseId).sort(),
+		).toEqual([cs101, cs240].sort());
+		await testDb.db
+			.updateTable("lti_contexts")
+			.set({ closed_at: new Date().toISOString() })
+			.where("id", "=", cs101)
+			.execute();
+		expect((await liveHelpAudience(testDb.db, sam)).map((c) => c.courseId)).toEqual([
+			cs240,
+		]);
+		expect((await shareAudience(testDb.db, sam)).map((c) => c.courseId)).toEqual([
+			cs240,
+		]);
+		// Its instructor still teaches it.
+		expect(await teachesCourse(testDb.db, { userId: ivy, courseId: cs101 })).toBe(true);
+	});
+});

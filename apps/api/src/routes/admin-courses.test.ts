@@ -1,5 +1,9 @@
 import { createSession } from "@portikus/auth";
-import { AdminCoursesResponse } from "@portikus/contracts";
+import {
+	AdminCoursesResponse,
+	CourseCloseResponse,
+	CourseRemovalsResponse,
+} from "@portikus/contracts";
 import {
 	dbTest,
 	insertTestLtiMembership,
@@ -60,12 +64,19 @@ dbTest("an administrator lists every course by title with its profile", async ()
 	});
 	expect(res.statusCode).toBe(200);
 	expect(AdminCoursesResponse.parse(res.json())).toEqual([
-		{ id: algebra, title: "Algebra", platformName: "Test LMS", profile: "agentic" },
+		{
+			id: algebra,
+			title: "Algebra",
+			platformName: "Test LMS",
+			profile: "agentic",
+			closedAt: null,
+		},
 		{
 			id: zoology,
 			title: "Zoology",
 			platformName: "Test LMS",
 			profile: "traditional",
+			closedAt: null,
 		},
 	]);
 });
@@ -136,5 +147,133 @@ dbTest(
 			.where("action", "=", "course.profile_changed")
 			.execute();
 		expect(audits).toEqual([]);
+	},
+);
+
+function postAs(url: string, cookie: string, origin = PUBLIC_URL) {
+	return world.app.inject({ method: "POST", url, headers: { cookie, origin } });
+}
+
+async function auditCount(action: string): Promise<number> {
+	const rows = await world.db
+		.selectFrom("audit_events")
+		.select("id")
+		.where("action", "=", action)
+		.execute();
+	return rows.length;
+}
+
+// SPEC.md 5.2: an administrator may close and reopen any course.
+dbTest(
+	"an administrator closes and reopens any course, each once in the audit",
+	async () => {
+		const { admin, algebra } = await seed();
+		const cookie = await cookieFor(admin);
+		const closed = await postAs(`/admin/courses/${algebra}/close`, cookie);
+		expect(closed.statusCode, closed.body).toBe(200);
+		const body = CourseCloseResponse.parse(closed.json());
+		expect(body.closedAt).not.toBeNull();
+		expect((await postAs(`/admin/courses/${algebra}/close`, cookie)).json()).toEqual(
+			body,
+		);
+		expect(await auditCount("course.closed")).toBe(1);
+		const row = await world.db
+			.selectFrom("lti_contexts")
+			.select("closed_by")
+			.where("id", "=", algebra)
+			.executeTakeFirstOrThrow();
+		expect(row.closed_by).toBe(admin);
+		const listed = AdminCoursesResponse.parse(
+			(await world.app.inject({ url: "/admin/courses", headers: { cookie } })).json(),
+		);
+		expect(listed.find((one) => one.id === algebra)?.closedAt).toBe(body.closedAt);
+
+		const reopened = await postAs(`/admin/courses/${algebra}/reopen`, cookie);
+		expect(reopened.json()).toEqual({ id: algebra, closedAt: null });
+		await postAs(`/admin/courses/${algebra}/reopen`, cookie);
+		expect(await auditCount("course.reopened")).toBe(1);
+		expect(
+			(await postAs(`/admin/courses/${crypto.randomUUID()}/close`, cookie)).statusCode,
+		).toBe(404);
+	},
+);
+
+dbTest(
+	"an administrator lists a course's removals and lifts one, audited",
+	async () => {
+		const { admin, ivy, algebra } = await seed();
+		const sam = await insertTestLtiUser(world.db, undefined, {
+			display_name: "Sam Student",
+		});
+		await insertTestLtiMembership(world.db, sam, {
+			contextId: "alg",
+			title: "Algebra",
+		});
+		const removed = await postAs(
+			`/courses/${algebra}/members/${sam}/remove`,
+			await cookieFor(ivy),
+		);
+		expect(removed.statusCode).toBe(200);
+
+		const cookie = await cookieFor(admin);
+		const list = await world.app.inject({
+			url: `/admin/courses/${algebra}/removals`,
+			headers: { cookie },
+		});
+		expect(list.statusCode).toBe(200);
+		const removals = CourseRemovalsResponse.parse(list.json());
+		expect(removals.map((one) => [one.userId, one.displayName])).toEqual([
+			[sam, "Sam Student"],
+		]);
+		expect(list.body).not.toContain("@");
+
+		const lifted = await postAs(
+			`/admin/courses/${algebra}/members/${sam}/lift`,
+			cookie,
+		);
+		expect(lifted.statusCode).toBe(200);
+		expect(
+			(
+				await world.app.inject({
+					url: `/admin/courses/${algebra}/removals`,
+					headers: { cookie },
+				})
+			).json(),
+		).toEqual([]);
+		expect(await auditCount("course.removal_lifted")).toBe(1);
+		const missing = await world.app.inject({
+			url: `/admin/courses/${crypto.randomUUID()}/removals`,
+			headers: { cookie },
+		});
+		expect(missing.statusCode).toBe(404);
+	},
+);
+
+dbTest(
+	"the admin close, reopen, removals and lift routes refuse students, instructors and no CSRF",
+	async () => {
+		const { admin, student, ivy, algebra } = await seed();
+		const urls = [
+			`/admin/courses/${algebra}/close`,
+			`/admin/courses/${algebra}/reopen`,
+			`/admin/courses/${algebra}/members/${student}/lift`,
+		];
+		for (const userId of [student, ivy]) {
+			const cookie = await cookieFor(userId);
+			for (const url of urls)
+				expect((await postAs(url, cookie)).statusCode, url).toBe(403);
+			const list = await world.app.inject({
+				url: `/admin/courses/${algebra}/removals`,
+				headers: { cookie },
+			});
+			expect(list.statusCode).toBe(403);
+		}
+		const cookie = await cookieFor(admin);
+		for (const url of urls) {
+			expect((await postAs(url, cookie, "https://evil.example")).statusCode, url).toBe(
+				403,
+			);
+		}
+		expect(await auditCount("course.closed")).toBe(0);
 	},
 );
