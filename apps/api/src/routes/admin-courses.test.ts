@@ -246,6 +246,16 @@ dbTest(
 			headers: { cookie },
 		});
 		expect(missing.statusCode).toBe(404);
+
+		// Lifting again is idempotent; lifting in a course that does not exist is 404.
+		const again = await postAs(`/admin/courses/${algebra}/members/${sam}/lift`, cookie);
+		expect(again.statusCode).toBe(200);
+		expect(await auditCount("course.removal_lifted")).toBe(1);
+		const noCourse = await postAs(
+			`/admin/courses/${crypto.randomUUID()}/members/${sam}/lift`,
+			cookie,
+		);
+		expect(noCourse.statusCode).toBe(404);
 	},
 );
 

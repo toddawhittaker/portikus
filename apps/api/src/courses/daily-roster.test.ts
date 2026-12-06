@@ -91,9 +91,16 @@ async function adminNotices() {
 		.execute();
 }
 
+/** A course the daily job last tried in yesterday's window, so today's failure is a consecutive day. */
 async function seed() {
 	const admin = await insertTestUser(testDb.db, { role: "administrator" });
-	return { admin, ...(await seedRosterCourse(testDb.db, lms)) };
+	const seeded = await seedRosterCourse(testDb.db, lms);
+	await testDb.db
+		.updateTable("lti_contexts")
+		.set({ roster_daily_at: daysLater(latestFourAm(new Date()), -1).toISOString() })
+		.where("id", "=", seeded.courseId)
+		.execute();
+	return { admin, ...seeded };
 }
 
 describe("latestFourAm", () => {
@@ -170,11 +177,12 @@ dbTest(
 			.set({ closed_at: new Date().toISOString() })
 			.where("id", "=", courseId)
 			.execute();
+		const before = (await course(courseId)).roster_daily_at;
 		await tickOnDay(1);
 		expect(lms.tokenHits + lms.memberHits).toBe(0);
 		expect(await course(courseId)).toMatchObject({
 			roster_synced_at: null,
-			roster_daily_at: null,
+			roster_daily_at: before,
 		});
 	},
 );
@@ -224,6 +232,47 @@ dbTest(
 		expect(await adminNotices()).toHaveLength(1);
 	},
 );
+
+dbTest(
+	"a first failure at 03:55 and another at 04:05 are one failed day, not two",
+	async () => {
+		const { courseId } = await seed();
+		await testDb.db
+			.updateTable("lti_contexts")
+			.set({ roster_daily_at: null })
+			.where("id", "=", courseId)
+			.execute();
+		lms.membersStatus = 500;
+		const today4 = latestFourAm(new Date());
+		const next4 = daysLater(today4, 1);
+		await dailyRosterTick(deps(), new Date(next4.getTime() - 5 * 60_000));
+		expect((await course(courseId)).roster_failed_days).toBe(0);
+		await dailyRosterTick(deps(), new Date(next4.getTime() + 5 * 60_000));
+		expect((await course(courseId)).roster_failed_days).toBe(1);
+		expect(await adminNotices()).toEqual([]);
+		// The next morning is the second consecutive failed day.
+		await dailyRosterTick(deps(), new Date(daysLater(next4, 1).getTime() + 5 * 60_000));
+		expect((await course(courseId)).roster_failed_days).toBe(2);
+		expect((await adminNotices()).map((n) => n.title)).toEqual([
+			"Course roster not syncing",
+		]);
+		expect(lms.memberHits).toBe(3);
+	},
+);
+
+dbTest("a failure after a missed day does not count as a consecutive day", async () => {
+	const { courseId } = await seed();
+	await testDb.db
+		.updateTable("lti_contexts")
+		.set({ roster_failed_days: 1 })
+		.where("id", "=", courseId)
+		.execute();
+	lms.membersStatus = 500;
+	// The job last tried yesterday; skipping today, it fails again the day after.
+	await tickOnDay(1);
+	expect((await course(courseId)).roster_failed_days).toBe(1);
+	expect(await adminNotices()).toEqual([]);
+});
 
 dbTest(
 	"a success resets the count, so a later failure starts again from one",

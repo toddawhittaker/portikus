@@ -107,6 +107,12 @@ export function registerAdminCourseRoutes(
 			const admin = requireUser(request);
 			const params = CourseMemberParam.safeParse(request.params);
 			if (!params.success) return sendError(reply, 404, "NOT_FOUND", "Not found.");
+			const course = await db
+				.selectFrom("lti_contexts")
+				.select("id")
+				.where("id", "=", params.data.courseId)
+				.executeTakeFirst();
+			if (!course) return sendError(reply, 404, "NOT_FOUND", "Not found.");
 			await liftRemoval(db, { ...params.data, actorUserId: admin.id });
 			return reply.send({});
 		},

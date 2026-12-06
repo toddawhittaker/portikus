@@ -22,6 +22,7 @@ interface DueCourse {
 	id: string;
 	title: string;
 	platform_name: string;
+	roster_daily_at: Date | null;
 }
 
 /**
@@ -32,7 +33,7 @@ interface DueCourse {
 function dueCourses(deps: RosterDeps, now: Date): Promise<DueCourse[]> {
 	return deps.db
 		.selectFrom("lti_contexts")
-		.select(["id", "title", "platform_name"])
+		.select(["id", "title", "platform_name", "roster_daily_at"])
 		.where("nrps_url", "is not", null)
 		.where("closed_at", "is", null)
 		.where((eb) =>
@@ -46,9 +47,24 @@ function dueCourses(deps: RosterDeps, now: Date): Promise<DueCourse[]> {
 }
 
 /**
+ * True when the course's previous daily attempt fell in the 04:00 window
+ * just before this one. Only then is a failure another consecutive day: a
+ * course first tried at 03:55 and again at 04:05 has failed for ten
+ * minutes, not two days.
+ */
+function followsYesterday(course: DueCourse, now: Date): boolean {
+	if (course.roster_daily_at === null) return false;
+	const windowStart = latestFourAm(now);
+	const previousStart = latestFourAm(new Date(windowStart.getTime() - 1));
+	return new Date(course.roster_daily_at).getTime() >= previousStart.getTime();
+}
+
+/**
  * Count the day's outcome. Any success resets the count; a failure adds a
- * day, and reaching two days alerts the administrators once, not again
- * while the course stays failed. A roster refused for leaving no
+ * day when the previous attempt was the day before, and reaching two days
+ * alerts the administrators once, not again while the course stays
+ * failed. A failure with no attempt the day before leaves the count as it
+ * is (SPEC.md 5.2, "two consecutive failed days"). A roster refused for leaving no
  * instructor alerts on its own, at most once a day because the course is
  * not due again until the next 04:00. A stale stop counts neither way.
  */
@@ -56,6 +72,7 @@ async function countOutcome(
 	deps: RosterDeps,
 	course: DueCourse,
 	outcome: RosterSyncOutcome,
+	consecutive: boolean,
 ): Promise<void> {
 	if (outcome === "stale" || outcome === "unavailable") return;
 	if (outcome === "ok") {
@@ -69,12 +86,6 @@ async function countOutcome(
 	}
 	const name = `${course.title} (${course.platform_name})`;
 	await deps.db.transaction().execute(async (trx) => {
-		const row = await trx
-			.updateTable("lti_contexts")
-			.set((eb) => ({ roster_failed_days: eb("roster_failed_days", "+", 1) }))
-			.where("id", "=", course.id)
-			.returning("roster_failed_days")
-			.executeTakeFirstOrThrow();
 		if (outcome === "no_instructor") {
 			await notifyAdministrators(trx, {
 				tone: "warning",
@@ -82,6 +93,13 @@ async function countOutcome(
 				body: `The LMS roster for ${name} lists no instructor who has opened Portikus, so Portikus kept the course's members as they were. Check the course's instructors in the LMS.`,
 			});
 		}
+		if (!consecutive) return;
+		const row = await trx
+			.updateTable("lti_contexts")
+			.set((eb) => ({ roster_failed_days: eb("roster_failed_days", "+", 1) }))
+			.where("id", "=", course.id)
+			.returning("roster_failed_days")
+			.executeTakeFirstOrThrow();
 		if (row.roster_failed_days === ALERT_AFTER_FAILED_DAYS) {
 			await notifyAdministrators(trx, {
 				tone: "warning",
@@ -111,7 +129,7 @@ export async function dailyRosterTick(
 				.where("id", "=", course.id)
 				.execute();
 			const { outcome } = await syncCourseRoster(deps, course.id, "platform");
-			await countOutcome(deps, course, outcome);
+			await countOutcome(deps, course, outcome, followsYesterday(course, now));
 		} catch (error) {
 			deps.log.error(
 				{ courseId: course.id, error: errorMessage(error) },

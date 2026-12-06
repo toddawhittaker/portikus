@@ -51,6 +51,8 @@ const lms = {
 	tokenHits: 0,
 	memberHits: 0,
 	badBearer: 0,
+	/** Runs before each memberships answer, standing for a launch during the fetch. */
+	onMembers: null as (() => Promise<void>) | null,
 };
 
 const server = createServer((req: IncomingMessage, res: ServerResponse) => {
@@ -65,7 +67,9 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
 		if (req.method === "GET" && req.url === "/members") {
 			lms.memberHits += 1;
 			if (req.headers.authorization !== `Bearer ${ACCESS_TOKEN}`) lms.badBearer += 1;
-			setTimeout(() => {
+			const before = lms.onMembers?.() ?? Promise.resolve();
+			setTimeout(async () => {
+				await before;
 				res.writeHead(lms.membersStatus, { "content-type": "application/json" });
 				res.end(
 					JSON.stringify(
@@ -134,6 +138,7 @@ beforeEach(async () => {
 		tokenHits: 0,
 		memberHits: 0,
 		badBearer: 0,
+		onMembers: null,
 	});
 	await testDb.truncate();
 	app = await build();
@@ -553,6 +558,31 @@ dbTest("a course no launch has given a memberships URL offers no sync", async ()
 	expect(body.roster.available).toBe(false);
 	expect(lms.tokenHits).toBe(0);
 });
+
+dbTest(
+	"a sync the course outruns twice answers 409 and changes nothing (SPEC.md section 5.2)",
+	async () => {
+		const { ivy, sam, cs101 } = await seed();
+		lms.members = [ivyEntry];
+		// A launch moves the course's updated_at during each fetch.
+		lms.onMembers = async () => {
+			await testDb.db
+				.updateTable("lti_contexts")
+				.set({ updated_at: new Date(Date.now() + lms.memberHits * 1000).toISOString() })
+				.where("id", "=", cs101)
+				.execute();
+		};
+		const res = await sync(cs101, await cookieFor(ivy));
+		expect(res.statusCode).toBe(409);
+		expect(res.json()).toMatchObject({
+			code: "BUSY",
+			message: "The course changed during the sync. Try again.",
+		});
+		expect(lms.memberHits).toBe(2);
+		expect(await memberships(cs101)).toMatchObject({ [sam]: "student" });
+		expect(await audits("course.roster_synced")).toEqual([]);
+	},
+);
 
 dbTest("only one sync of a course runs at a time", async () => {
 	const { ivy, tom, cs101 } = await seed();
