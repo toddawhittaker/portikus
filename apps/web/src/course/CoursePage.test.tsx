@@ -17,6 +17,7 @@ const CS101 = {
 	title: "CS 101 Intro to Programming",
 	platformName: "canvas",
 	profile: "agentic",
+	closedAt: null,
 };
 const NO_ROSTER = { available: false, syncedAt: null, result: null };
 const SAM_ID = "77777777-7777-4777-8777-777777777777";

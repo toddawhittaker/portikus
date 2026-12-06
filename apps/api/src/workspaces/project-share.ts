@@ -84,8 +84,9 @@ export async function shareCourses(
 	db: Kysely<Database>,
 	ownerId: string,
 ): Promise<{ open: ShareAudienceCourse[]; closed: Set<string> }> {
+	const accounts = await accountsOf(db, ownerId);
 	const byId = new Map<string, ShareAudienceCourse>();
-	for (const account of await accountsOf(db, ownerId)) {
+	for (const account of accounts) {
 		for (const course of await shareAudience(db, account)) {
 			const known = byId.get(course.courseId);
 			if (!known) {
@@ -97,21 +98,20 @@ export async function shareCourses(
 			}
 		}
 	}
-	if (byId.size === 0) return { open: [], closed: new Set() };
+	// The audience lists open courses only; the closed ones come from the memberships.
 	const closedRows = await db
-		.selectFrom("lti_contexts")
-		.select("id")
-		.where("id", "in", [...byId.keys()])
-		.where("closed_at", "is not", null)
+		.selectFrom("lti_memberships")
+		.innerJoin("lti_contexts", "lti_contexts.id", "lti_memberships.context_id")
+		.select("lti_contexts.id")
+		.where("lti_memberships.user_id", "in", accounts)
+		.where("lti_contexts.closed_at", "is not", null)
 		.execute();
 	const closed = new Set(closedRows.map((row) => row.id));
-	const open = [...byId.values()]
-		.filter((course) => !closed.has(course.courseId))
-		.sort(
-			(a, b) =>
-				a.courseTitle.localeCompare(b.courseTitle) ||
-				a.courseId.localeCompare(b.courseId),
-		);
+	const open = [...byId.values()].sort(
+		(a, b) =>
+			a.courseTitle.localeCompare(b.courseTitle) ||
+			a.courseId.localeCompare(b.courseId),
+	);
 	return { open, closed };
 }
 

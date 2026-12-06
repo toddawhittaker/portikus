@@ -1,7 +1,9 @@
 import { expect, test } from "vitest";
 import { AuthUser } from "./auth.js";
 import {
+	CourseCloseResponse,
 	CourseMembersResponse,
+	CourseRemovalsResponse,
 	CoursesResponse,
 	RosterSyncResponse,
 	SetCourseProfileRequest,
@@ -11,6 +13,7 @@ const course = {
 	id: "550e8400-e29b-41d4-a716-446655440000",
 	title: "CS 101 Intro to Programming",
 	platformName: "Canvas",
+	closedAt: null,
 };
 
 const roster = { available: true, syncedAt: "2026-10-10T08:00:00.000Z", result: "ok" };
@@ -139,4 +142,52 @@ test("RosterSyncResponse carries the outcome and whole-number counts", () => {
 	expect(RosterSyncResponse.parse(body)).toEqual(body);
 	expect(RosterSyncResponse.safeParse({ ...body, removed: -1 }).success).toBe(false);
 	expect(RosterSyncResponse.safeParse({ ...body, matched: 1.5 }).success).toBe(false);
+});
+
+test("a course carries when it was closed, or null while open", () => {
+	const closed = {
+		...course,
+		profile: "agentic",
+		closedAt: "2026-12-01T10:00:00.000Z",
+	};
+	expect(CoursesResponse.parse([closed])).toEqual([closed]);
+	const { closedAt: _omitted, ...withoutClosed } = closed;
+	expect(CoursesResponse.safeParse([withoutClosed]).success).toBe(false);
+	expect(CourseCloseResponse.parse({ id: course.id, closedAt: null })).toEqual({
+		id: course.id,
+		closedAt: null,
+	});
+});
+
+test("a removed member has a removal time and no launch or workspace", () => {
+	const removed = {
+		status: "removed",
+		userId: "650e8400-e29b-41d4-a716-446655440001",
+		displayName: "Sam Student",
+		role: "student",
+		lastLaunchAt: null,
+		workspaceState: null,
+		removedAt: "2026-12-01T10:00:00.000Z",
+	};
+	expect(
+		CourseMembersResponse.parse({ course, roster, members: [removed] }).members,
+	).toEqual([removed]);
+	for (const wrong of [
+		{ ...removed, role: "administrator" },
+		{ ...removed, removedAt: null },
+		{ ...removed, workspaceState: "running" },
+	]) {
+		expect(
+			CourseMembersResponse.safeParse({ course, roster, members: [wrong] }).success,
+		).toBe(false);
+	}
+	expect(
+		CourseRemovalsResponse.parse([
+			{
+				userId: removed.userId,
+				displayName: "Sam Student",
+				removedAt: removed.removedAt,
+			},
+		]),
+	).toHaveLength(1);
 });

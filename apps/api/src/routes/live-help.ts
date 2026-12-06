@@ -97,6 +97,9 @@ export function registerLiveHelpRoutes(
 					"Live help cannot start on an archived project.",
 				);
 			}
+			if (result === "closed") {
+				return sendError(reply, 409, "VALIDATION_FAILED", "That course is closed.");
+			}
 			if (result === "open") {
 				return sendError(
 					reply,

@@ -69,7 +69,7 @@ export async function sharesCourseWith(
 }
 
 /**
- * Every course the user belongs to, by title, with the names of its other
+ * Every open course the user belongs to, by title, with the names of its other
  * instructors: exactly who `sharesCourseWith` lets see the user's shared
  * project (SPEC.md §5.2, ADR 0057).
  */
@@ -88,7 +88,8 @@ export async function shareAudience(
 /**
  * The same courses and instructors as `shareAudience`, with each
  * instructor's user id, which a live help start names (ADR 0063).
- * Administrators are left out, as `sharesCourseWith` leaves them out.
+ * Administrators are left out, as `sharesCourseWith` leaves them out, and so
+ * are closed courses, which take no new shares or live help (SPEC.md 5.2).
  */
 export async function liveHelpAudience(
 	db: Kysely<Database>,
@@ -115,6 +116,7 @@ export async function liveHelpAudience(
 			"users.display_name",
 		])
 		.where("own.user_id", "=", userId)
+		.where("lti_contexts.closed_at", "is", null)
 		.orderBy("lti_contexts.title")
 		.orderBy("lti_contexts.id")
 		.orderBy("users.display_name")
