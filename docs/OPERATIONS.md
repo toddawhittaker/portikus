@@ -2115,7 +2115,13 @@ is on by default, and an upgrade turns it on for an existing site.
     `session_ended`.
   - A database outage of about 60 seconds hangs up root shells but does
     not end their session, so tmux survives. The close reason is
-    `database_lost`.
+    `database_lost`. This is deliberate (#2543): a restore or
+    `pg_upgrade` run inside tmux while the database is down must not be
+    killed. Until the database is back, nothing typed in a surviving tmux
+    session is checked against the platform's session or audited by the
+    API; the helper's journal lines still record the shell. To cut such
+    access off, end the sessions over SSH (`loginctl terminate-session`)
+    or turn the root shell off (see "Turning it off" above).
   - Anything that restarts the API (an upgrade, `systemctl restart
     portikus-api`) ends every root shell. The close reason is
     `api_stopped`. A Caddy reload does not.

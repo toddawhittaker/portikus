@@ -117,7 +117,7 @@ list was made and may already be fixed.
 
 - Removing a second factor asks for no step-up proof; the 2026-12-03 decisions do not ask for one (Epic 83 review).
 - A signed-in administrator can still change or turn off the alert channels that key staff-change alerts use, until install-time channels exist (#2473).
-- A root shell's tmux sessions can outlive a database loss; #2543 still needs a decision.
+- A root shell's tmux sessions outlive a database loss on purpose, so a restore survives; what is done in them while the database is away is not audited by the API (#2543, SPEC.md section 24).
 - The Docker Hub token check cannot see access as a collaborator on another user's private repository, so the operator must use a public-read-only token from an account with no private repositories (SPEC.md section 16.6). It runs only when a token is set, not periodically.
 - The Docker Hub token check lists the account's organizations through `/v2/user/orgs/`, which Docker Hub does not document; if Docker Hub refuses it, every token is refused (Epic 85).
 - Previews of a default install are served under the site's own registrable domain; a separate preview domain is now supported (Epic 76, ADR 0085). Administrators who sign in through Google or LTI should teach from a separate instructor-only account unless the install uses a separate preview domain. In that layout a helper's browser is not cleared between students, so a cookie one student's page script sets for the whole preview suffix reaches the next student's preview.
