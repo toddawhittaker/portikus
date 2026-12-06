@@ -156,6 +156,46 @@ async function finish(
 }
 
 /**
+ * The newest check matches the published row: stamp it checked and reject, in
+ * one transaction, every pending proposal for that model with different
+ * figures, so an older proposal cannot be accepted over what the newest check
+ * found (SPEC.md section 20.5). Only rows still pending are touched.
+ */
+async function markCheckedAndSupersede(
+	db: Kysely<Database>,
+	priceId: string,
+	row: PriceRowInput,
+	pending: { id: string; row: StoredFigures }[],
+): Promise<void> {
+	const stale = pending.filter(
+		(p) =>
+			p.row.provider === row.provider &&
+			p.row.model === row.model &&
+			!sameFigures(p.row, row),
+	);
+	const now = new Date().toISOString();
+	await db.transaction().execute(async (trx) => {
+		await trx
+			.updateTable("model_prices")
+			.set({ checked_at: now })
+			.where("id", "=", priceId)
+			.execute();
+		if (stale.length === 0) return;
+		await trx
+			.updateTable("price_proposals")
+			.set({ status: "rejected", decided_by: null, decided_at: now })
+			.where(
+				"id",
+				"in",
+				stale.map((p) => p.id),
+			)
+			.where("status", "=", "pending")
+			.execute();
+	});
+	for (const p of stale) pending.splice(pending.indexOf(p), 1);
+}
+
+/**
  * Stores what changed as proposals. Only the newest proposal per model stays
  * pending, so accepting an older one cannot overwrite newer figures; a row
  * the same as the one already pending adds nothing. Returns how many new
@@ -176,11 +216,7 @@ async function storeRows(
 			(p) => p.provider === row.provider && p.model === row.model,
 		);
 		if (existing && sameFigures(existing, row)) {
-			await db
-				.updateTable("model_prices")
-				.set({ checked_at: new Date().toISOString() })
-				.where("id", "=", existing.id)
-				.execute();
+			await markCheckedAndSupersede(db, existing.id, row, pending);
 			continue;
 		}
 		const waiting = pending.filter(
