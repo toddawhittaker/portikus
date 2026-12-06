@@ -1,8 +1,13 @@
+import type { ApiConfig } from "@portikus/config";
 import type { CodingAgent } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
 import type { Kysely } from "kysely";
 import { AgentCallError, type AgentClient, agentClientFor } from "../agent-client.js";
-import { launcherFields } from "./launcher-env.js";
+import {
+	InstitutionalKeyRefused,
+	launcherFields,
+	refuseInstitutionalKey,
+} from "./launcher-env.js";
 import type { WorkspaceRow } from "./workspace-view.js";
 
 /**
@@ -15,7 +20,7 @@ import type { WorkspaceRow } from "./workspace-view.js";
  */
 export async function switchChatAgent(
 	db: Kysely<Database>,
-	config: { AGENT_PORT: number },
+	config: Pick<ApiConfig, "AGENT_PORT" | "NODE_ENV">,
 	workspace: WorkspaceRow,
 	terminalId: string,
 	to: CodingAgent,
@@ -55,19 +60,23 @@ export async function switchChatAgent(
 	}
 	await beforeSwitch(agent, row.project_id);
 	// Only to start the running agent again if the new one cannot start.
-	const previous = launcherFields(from).institutionalEnv;
+	const previous = launcherFields(from, config.NODE_ENV).institutionalEnv;
+	const contract = {
+		agent: to,
+		...launcherFields(to, config.NODE_ENV),
+		...(previous ? { previousInstitutionalEnv: previous } : {}),
+	};
 	try {
-		await agent.switchChatAgent(terminalId, {
-			agent: to,
-			...launcherFields(to),
-			...(previous ? { previousInstitutionalEnv: previous } : {}),
-		});
+		refuseInstitutionalKey(contract, config.NODE_ENV);
+		await agent.switchChatAgent(terminalId, contract);
 		return null;
 	} catch (error) {
 		const code = error instanceof AgentCallError ? error.code : null;
 		// The host already runs that agent, so the claimed row is right.
 		if (code === "CHAT_SAME_AGENT") return null;
 		await setAgent(db, terminalId, to, from);
+		// A broken rule of the platform, not a failure of the agent: it must be seen.
+		if (error instanceof InstitutionalKeyRefused) throw error;
 		if (code === "CHAT_BUSY") {
 			return {
 				status: 409,
