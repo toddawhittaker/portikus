@@ -81,7 +81,10 @@ export interface NrpsMembershipsInput {
 }
 
 /** Read a body, giving up once it passes `maxBytes`. */
-async function readCapped(response: Response, maxBytes: number): Promise<string> {
+export async function readCapped(
+	response: Response,
+	maxBytes: number,
+): Promise<string> {
 	if (!response.body) return "";
 	const reader = response.body.getReader();
 	const chunks: Uint8Array[] = [];

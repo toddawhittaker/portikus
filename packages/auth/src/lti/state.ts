@@ -9,6 +9,10 @@ export interface LtiLoginState {
 	nonce: string;
 	platformIssuer: string;
 	clientId: string;
+	/** The `target_link_uri` the login was started with; null only for rows saved before it was kept. */
+	targetLinkUri: string | null;
+	/** The login's `lti_deployment_id` hint, or null when it sent none. */
+	deploymentId: string | null;
 }
 
 /** How long a login may take between `/lti/login` and `/lti/launch`. */
@@ -24,7 +28,14 @@ export function hashState(state: string): string {
 /** Store a new login state, clearing expired rows first as sessions do. */
 export async function saveLoginState(
 	db: Kysely<Database>,
-	input: { state: string; nonce: string; platformIssuer: string; clientId: string },
+	input: {
+		state: string;
+		nonce: string;
+		platformIssuer: string;
+		clientId: string;
+		targetLinkUri: string;
+		deploymentId: string | null;
+	},
 	now: Date = new Date(),
 ): Promise<void> {
 	await db.deleteFrom("lti_login_states").where("expires_at", "<=", now).execute();
@@ -35,6 +46,8 @@ export async function saveLoginState(
 			nonce: input.nonce,
 			platform_issuer: input.platformIssuer,
 			client_id: input.clientId,
+			target_link_uri: input.targetLinkUri,
+			deployment_id: input.deploymentId,
 			expires_at: new Date(now.getTime() + LTI_STATE_TTL_SECONDS * 1000).toISOString(),
 		})
 		.execute();
@@ -55,13 +68,21 @@ export async function consumeLoginState(
 		.deleteFrom("lti_login_states")
 		.where("state_hash", "=", hashState(state))
 		.where("expires_at", ">", now)
-		.returning(["nonce", "platform_issuer", "client_id"])
+		.returning([
+			"nonce",
+			"platform_issuer",
+			"client_id",
+			"target_link_uri",
+			"deployment_id",
+		])
 		.executeTakeFirst();
 	if (!row) return null;
 	return {
 		nonce: row.nonce,
 		platformIssuer: row.platform_issuer,
 		clientId: row.client_id,
+		targetLinkUri: row.target_link_uri,
+		deploymentId: row.deployment_id,
 	};
 }
 

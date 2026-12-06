@@ -49,8 +49,10 @@ test("an instructor syncs the roster: roster-only people read Not started and a 
 		await changeRoster(request, { action: "drop", course: "cs330", person: "lee" });
 		await course.getByRole("button", { name: "Sync roster" }).click();
 		await expect(leeRow).toHaveCount(0);
-		const announced = await course.getByTestId("roster-sync").textContent();
-		expect(announced).toMatch(/^Roster synced: .* [1-9]\d* removed,/);
+		// The row can go a moment before the sync stops being busy and announces.
+		await expect(course.getByTestId("roster-sync")).toHaveText(
+			/^Roster synced: .* [1-9]\d* removed,/,
+		);
 		await expect(table.getByRole("row", { name: /Rosa Rosterly/ })).toContainText(
 			"Not started",
 		);

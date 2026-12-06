@@ -21,6 +21,14 @@ export const DEFECTS = [
 	"wrong_version",
 	"alg_none",
 	"wrong_target",
+	"extra_aud",
+	"wrong_azp",
+	"no_kid",
+	"not_yet_valid",
+	"bad_exp",
+	"no_roles",
+	"target_mismatch",
+	"deployment_mismatch",
 ] as const;
 
 export type Defect = (typeof DEFECTS)[number];
@@ -68,6 +76,8 @@ export interface ContentLink {
 export interface DeepLinkRequest {
 	returnUrl: string;
 	data: string;
+	/** Leaves out the required accept_presentation_document_targets setting. */
+	noPresentationTargets?: boolean;
 }
 
 const DL = "https://purl.imsglobal.org/spec/lti-dl/claim/";
@@ -94,16 +104,45 @@ function messageType(defect: Defect | undefined, deepLink: boolean): string {
 	return deepLink ? "LtiDeepLinkingRequest" : "LtiResourceLinkRequest";
 }
 
+function audience(defect: Defect | undefined): string | string[] {
+	if (defect === "wrong_aud") return "some-other-tool";
+	if (defect === "extra_aud") return [CLIENT_ID, "some-other-tool"];
+	return CLIENT_ID;
+}
+
+function targetLink(input: LaunchClaimsInput): string {
+	if (input.defect === "wrong_target") return "https://elsewhere.invalid/";
+	// On the tool's origin, but not the target the login named.
+	if (input.defect === "target_mismatch") return `${input.toolUrl}/elsewhere`;
+	return input.link?.url ?? `${input.toolUrl}/`;
+}
+
+function deepLinkSettings(deepLink: DeepLinkRequest): Record<string, unknown> {
+	return {
+		deep_link_return_url: deepLink.returnUrl,
+		accept_types: ["ltiResourceLink"],
+		...(!deepLink.noPresentationTargets && {
+			accept_presentation_document_targets: ["window"],
+		}),
+		accept_multiple: true,
+		auto_create: false,
+		data: deepLink.data,
+	};
+}
+
 export function launchClaims(input: LaunchClaimsInput): Record<string, unknown> {
 	const { person, course, defect } = input;
 	const { deepLink, link } = input;
 	const iat = defect === "expired" ? input.now - 3600 : input.now;
+	const exp = iat + LIFETIME_SECONDS;
 	return {
 		iss: input.issuer,
 		sub: person.sub,
-		aud: defect === "wrong_aud" ? "some-other-tool" : CLIENT_ID,
+		aud: audience(defect),
+		...(defect === "wrong_azp" && { azp: "some-other-tool" }),
 		iat,
-		exp: iat + LIFETIME_SECONDS,
+		exp: defect === "bad_exp" ? String(exp) : exp,
+		...(defect === "not_yet_valid" && { nbf: input.now + 3600 }),
 		nonce: input.nonce,
 		name: `${person.givenName} ${person.familyName}`,
 		given_name: person.givenName,
@@ -120,24 +159,12 @@ export function launchClaims(input: LaunchClaimsInput): Record<string, unknown> 
 			context_memberships_url: membershipsUrl(input.issuer, course.id),
 			service_versions: ["2.0"],
 		},
-		...(deepLink && {
-			[`${DL}deep_linking_settings`]: {
-				deep_link_return_url: deepLink.returnUrl,
-				accept_types: ["ltiResourceLink"],
-				accept_presentation_document_targets: ["window"],
-				accept_multiple: true,
-				auto_create: false,
-				data: deepLink.data,
-			},
-		}),
+		...(deepLink && { [`${DL}deep_linking_settings`]: deepLinkSettings(deepLink) }),
 		[`${LTI}message_type`]: messageType(defect, deepLink !== undefined),
 		[`${LTI}version`]: defect === "wrong_version" ? "1.1.0" : "1.3.0",
 		[`${LTI}deployment_id`]:
 			defect === "unknown_deployment" ? "unknown-deployment" : DEPLOYMENT_ID,
-		[`${LTI}target_link_uri`]:
-			defect === "wrong_target"
-				? "https://elsewhere.invalid/"
-				: (link?.url ?? `${input.toolUrl}/`),
+		[`${LTI}target_link_uri`]: targetLink(input),
 		...(!deepLink && {
 			[`${LTI}resource_link`]: link
 				? { id: link.id, title: link.title }
@@ -149,7 +176,7 @@ export function launchClaims(input: LaunchClaimsInput): Record<string, unknown> 
 			title: course.title,
 			type: ["http://purl.imsglobal.org/vocab/lis/v2/course#CourseOffering"],
 		},
-		[`${LTI}roles`]: [ROLE_URIS[input.role]],
+		...(defect !== "no_roles" && { [`${LTI}roles`]: [ROLE_URIS[input.role]] }),
 	};
 }
 
@@ -164,7 +191,9 @@ export async function signLaunch(
 		return `${encode({ alg: "none", typ: "JWT" })}.${encode(claims)}.`;
 	}
 	const key = defect === "bad_signature" ? signer.strangerKey : signer.privateKey;
+	// With no kid, a one-key set would still let a lenient verifier pick the key.
+	const kid = defect === "no_kid" ? {} : { kid: signer.kid };
 	return new SignJWT(claims)
-		.setProtectedHeader({ alg: "RS256", typ: "JWT", kid: signer.kid })
+		.setProtectedHeader({ alg: "RS256", typ: "JWT", ...kid })
 		.sign(key);
 }

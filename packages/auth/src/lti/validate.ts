@@ -1,13 +1,14 @@
-import { createOutboundFetch } from "@portikus/observability";
+import { createOutboundFetch, type OutboundFetch } from "@portikus/observability";
 import {
 	compactVerify,
-	createRemoteJWKSet,
-	customFetch,
+	createLocalJWKSet,
 	decodeProtectedHeader,
 	errors,
+	type JSONWebKeySet,
 	type JWTVerifyGetKey,
 } from "jose";
 import { isOnOrigin } from "./login.js";
+import { readCapped } from "./nrps.js";
 import type { LtiPlatform } from "./platforms.js";
 import { type LtiRole, mapLtiRoles } from "./roles.js";
 import type { LtiLoginState } from "./state.js";
@@ -21,17 +22,22 @@ export type LtiRefusal =
 	| "state_mismatch"
 	| "alg_not_allowed"
 	| "bad_signature"
+	| "missing_key_id"
 	| "keyset_unavailable"
 	| "unknown_issuer"
 	| "wrong_audience"
 	| "expired"
 	| "issued_in_future"
+	| "not_yet_valid"
 	| "nonce_mismatch"
 	| "unknown_deployment"
+	| "deployment_mismatch"
 	| "wrong_message_type"
 	| "wrong_version"
 	| "wrong_target"
+	| "target_mismatch"
 	| "missing_subject"
+	| "bad_roles"
 	| "missing_resource_link"
 	| "bad_context"
 	| "bad_deep_link_settings"
@@ -73,7 +79,22 @@ export interface LtiDeepLinkingLaunch extends LtiLaunchCommon {
 	deepLinkReturnUrl: string;
 	/** The opaque `data` value the response must echo, or null when none was sent. */
 	deepLinkData: string | null;
+	/** How the platform can show the new link; never empty. */
+	acceptPresentationDocumentTargets: PresentationTarget[];
 }
+
+/** The presentation targets LTI Deep Linking 2.0 defines. */
+const PRESENTATION_TARGETS = [
+	"embed",
+	"frame",
+	"iframe",
+	"window",
+	"popup",
+	"overlay",
+	"none",
+] as const;
+
+export type PresentationTarget = (typeof PRESENTATION_TARGETS)[number];
 
 export type LtiLaunch = LtiResourceLinkLaunch | LtiDeepLinkingLaunch;
 
@@ -95,24 +116,110 @@ const CLOCK_SKEW_SECONDS = 60;
 const MAX_CUSTOM_PARAMETERS = 50;
 const MAX_CUSTOM_NAME_LENGTH = 100;
 
+const KEYSET_CACHE_MS = 600_000;
+// Both the gap between refetches for an unknown kid and the backoff after a failed fetch.
+const KEYSET_COOLDOWN_MS = 30_000;
+const KEYSET_TIMEOUT_MS = 5_000;
+const KEYSET_MAX_BYTES = 64 * 1024;
+const KEYSET_MAX_KEYS = 20;
+
+class KeySetUnavailable extends Error {}
+
+/** Fetch and bound one keyset; any failure is KeySetUnavailable or a jose JWKS error. */
+async function fetchKeySet(
+	url: string,
+	fetchKeys: OutboundFetch,
+): Promise<JSONWebKeySet> {
+	const signal = AbortSignal.timeout(KEYSET_TIMEOUT_MS);
+	const response = await fetchKeys(url, {
+		headers: { accept: "application/json" },
+		redirect: "manual",
+		signal,
+	});
+	if (response.status !== 200) {
+		await response.body?.cancel().catch(() => {});
+		throw new KeySetUnavailable(`keyset answered ${response.status}`);
+	}
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(await readCapped(response, KEYSET_MAX_BYTES));
+	} catch {
+		throw new KeySetUnavailable("keyset body unreadable, too large or not JSON");
+	}
+	const keys = objectClaim(parsed)?.keys;
+	if (!Array.isArray(keys) || keys.length > KEYSET_MAX_KEYS) {
+		throw new KeySetUnavailable("keyset has no keys array or too many keys");
+	}
+	return parsed as JSONWebKeySet;
+}
+
 /**
- * One remote JWKS per keyset URL, kept for the life of the process: keys
- * cached 10 minutes, an unknown `kid` refetches at most every 30 seconds,
- * each fetch times out after 5 seconds. With a proxy URL the
- * fetches go through the forward proxy (ADR 0027).
+ * One keyset URL's keys: cached 10 minutes, refetched for an unknown `kid`
+ * at most every 30 seconds, and after a failed fetch not fetched again for
+ * 30 seconds, so a failing keyset costs at most one request per 30 seconds
+ * however many launches arrive. Concurrent launches share one fetch.
  */
-export function createKeySetSource(proxyUrl?: string | null): KeySetSource {
+function remoteKeySet(
+	url: string,
+	fetchKeys: OutboundFetch,
+	clock: () => number,
+): JWTVerifyGetKey {
+	let keys: ReturnType<typeof createLocalJWKSet> | null = null;
+	let fetchedAt = Number.NEGATIVE_INFINITY;
+	let attemptedAt = Number.NEGATIVE_INFINITY;
+	let failedAt = Number.NEGATIVE_INFINITY;
+	let inflight: Promise<ReturnType<typeof createLocalJWKSet>> | null = null;
+
+	function reload() {
+		if (inflight) return inflight;
+		if (clock() - failedAt < KEYSET_COOLDOWN_MS) {
+			return Promise.reject(new KeySetUnavailable("keyset failed recently"));
+		}
+		attemptedAt = clock();
+		inflight = fetchKeySet(url, fetchKeys)
+			.then(
+				(jwks) => {
+					keys = createLocalJWKSet(jwks);
+					fetchedAt = clock();
+					return keys;
+				},
+				(error: unknown) => {
+					failedAt = clock();
+					throw error;
+				},
+			)
+			.finally(() => {
+				inflight = null;
+			});
+		return inflight;
+	}
+
+	return async (header, token) => {
+		const set = keys && clock() - fetchedAt < KEYSET_CACHE_MS ? keys : await reload();
+		try {
+			return await set(header, token);
+		} catch (error) {
+			const mayRefetch = clock() - attemptedAt >= KEYSET_COOLDOWN_MS;
+			if (!(error instanceof errors.JWKSNoMatchingKey) || !mayRefetch) throw error;
+			return (await reload())(header, token);
+		}
+	};
+}
+
+/**
+ * One keyset per URL, kept for the life of the process. With a proxy URL
+ * the fetches go through the forward proxy (ADR 0027). `clock` is for tests.
+ */
+export function createKeySetSource(
+	proxyUrl?: string | null,
+	clock: () => number = Date.now,
+): KeySetSource {
 	const outboundFetch = createOutboundFetch(proxyUrl);
 	const sets = new Map<string, JWTVerifyGetKey>();
 	return (keysetUrl) => {
 		let set = sets.get(keysetUrl);
 		if (!set) {
-			set = createRemoteJWKSet(new URL(keysetUrl), {
-				cacheMaxAge: 600_000,
-				cooldownDuration: 30_000,
-				timeoutDuration: 5_000,
-				[customFetch]: outboundFetch,
-			});
+			set = remoteKeySet(keysetUrl, outboundFetch, clock);
 			sets.set(keysetUrl, set);
 		}
 		return set;
@@ -187,13 +294,17 @@ async function verifySignature(
 	input: ValidateLaunchInput,
 	platform: Platform | null,
 ): Promise<{ claims: Record<string, unknown> } | { reason: LtiRefusal }> {
-	let alg: unknown;
+	let header: ReturnType<typeof decodeProtectedHeader>;
 	try {
-		alg = decodeProtectedHeader(input.idToken).alg;
+		header = decodeProtectedHeader(input.idToken);
 	} catch {
 		return { reason: "bad_signature" };
 	}
-	if (alg !== "RS256") return { reason: "alg_not_allowed" };
+	if (header.alg !== "RS256") return { reason: "alg_not_allowed" };
+	// jose would pick the only key of a one-key set for a header with no kid.
+	if (typeof header.kid !== "string" || header.kid === "") {
+		return { reason: "missing_key_id" };
+	}
 	if (!platform) return { reason: "unknown_issuer" };
 
 	try {
@@ -218,25 +329,35 @@ async function verifySignature(
 	}
 }
 
-/** The audience names this client, and with several audiences azp does too. */
+/**
+ * The audience is this client alone, as a string or a one-entry array, and
+ * an `azp`, when present, is this client too. No other party is trusted.
+ */
 function audienceMatches(claims: Record<string, unknown>, clientId: string): boolean {
 	const aud = claims.aud;
-	if (Array.isArray(aud)) {
-		if (!aud.includes(clientId)) return false;
-		if (aud.length > 1 && claims.azp !== clientId) return false;
-		return true;
-	}
-	return aud === clientId;
+	const only = Array.isArray(aud) && aud.length === 1 ? aud[0] : aud;
+	if (only !== clientId) return false;
+	return claims.azp === undefined || claims.azp === clientId;
 }
 
-/** Refuse a token that has expired or was issued in the future, within the skew. */
+function isFiniteNumber(value: unknown): value is number {
+	return typeof value === "number" && Number.isFinite(value);
+}
+
+/** Refuse a token that is expired, issued in the future, or not yet valid, within the skew. */
 function checkTimes(claims: Record<string, unknown>, now: Date): LtiRefusal | null {
 	const nowSeconds = Math.floor(now.getTime() / 1000);
-	if (typeof claims.exp !== "number" || claims.exp + CLOCK_SKEW_SECONDS <= nowSeconds) {
+	if (!isFiniteNumber(claims.exp) || claims.exp + CLOCK_SKEW_SECONDS <= nowSeconds) {
 		return "expired";
 	}
-	if (typeof claims.iat !== "number" || claims.iat - CLOCK_SKEW_SECONDS > nowSeconds) {
+	if (!isFiniteNumber(claims.iat) || claims.iat - CLOCK_SKEW_SECONDS > nowSeconds) {
 		return "issued_in_future";
+	}
+	if (
+		claims.nbf !== undefined &&
+		(!isFiniteNumber(claims.nbf) || claims.nbf - CLOCK_SKEW_SECONDS > nowSeconds)
+	) {
+		return "not_yet_valid";
 	}
 	return null;
 }
@@ -274,7 +395,15 @@ function membershipsUrlOf(
 	return nrps ? platformUrl(nrps.context_memberships_url, platform) : null;
 }
 
-type DeepLinkSettings = { returnUrl: string; data: string | null };
+type DeepLinkSettings = {
+	returnUrl: string;
+	data: string | null;
+	targets: PresentationTarget[];
+};
+
+function isPresentationTarget(value: unknown): value is PresentationTarget {
+	return (PRESENTATION_TARGETS as readonly unknown[]).includes(value);
+}
 
 /** The deep-linking settings claim, or the refusal that says what is wrong with it. */
 function deepLinkSettingsOf(
@@ -296,7 +425,16 @@ function deepLinkSettingsOf(
 	if (!Array.isArray(acceptTypes) || !acceptTypes.includes("ltiResourceLink")) {
 		return "resource_link_not_accepted";
 	}
-	return { returnUrl, data: isString(data) ? data : null };
+	// Required by Deep Linking 2.0; the response must use one of them.
+	const targets = settings.accept_presentation_document_targets;
+	if (
+		!Array.isArray(targets) ||
+		targets.length === 0 ||
+		!targets.every(isPresentationTarget)
+	) {
+		return "bad_deep_link_settings";
+	}
+	return { returnUrl, data: isString(data) ? data : null, targets };
 }
 
 /** Whether the token was issued by this platform, for this tool, now, and for this login. */
@@ -320,17 +458,27 @@ type LaunchMessage = {
 	messageType: "LtiResourceLinkRequest" | "LtiDeepLinkingRequest";
 	target: string;
 	sub: string;
+	roles: string[];
 };
 
-/** The LTI message claims every launch needs, or the refusal for the first one that is wrong. */
+/**
+ * The LTI message claims every launch needs, or the refusal for the first
+ * one that is wrong. The signed target and deployment must also be the
+ * ones the login was started with.
+ */
 function messageOf(
 	claims: Record<string, unknown>,
 	platform: LtiPlatform,
 	publicUrl: string,
+	loginState: LtiLoginState,
 ): LaunchMessage | LtiRefusal {
 	const deploymentId = claims[`${CLAIM}deployment_id`];
 	if (!isString(deploymentId) || !platform.deploymentIds.includes(deploymentId)) {
 		return "unknown_deployment";
+	}
+	// The deployment hint is optional at login; when sent, the token must agree.
+	if (loginState.deploymentId !== null && deploymentId !== loginState.deploymentId) {
+		return "deployment_mismatch";
 	}
 	const messageType = claims[`${CLAIM}message_type`];
 	if (
@@ -343,6 +491,7 @@ function messageOf(
 
 	const target = claims[`${CLAIM}target_link_uri`];
 	if (!isString(target) || !isOnOrigin(target, publicUrl)) return "wrong_target";
+	if (target !== loginState.targetLinkUri) return "target_mismatch";
 
 	const sub = claims.sub;
 	if (!isString(sub) || sub.length < 1 || sub.length > 255) return "missing_subject";
@@ -354,7 +503,10 @@ function messageOf(
 			return "missing_resource_link";
 		}
 	}
-	return { deploymentId, messageType, target, sub };
+	// Required; an empty list is a person with no role here, mapped to student.
+	const roles = claims[`${CLAIM}roles`];
+	if (!Array.isArray(roles) || !roles.every(isString)) return "bad_roles";
+	return { deploymentId, messageType, target, sub, roles };
 }
 
 /**
@@ -391,14 +543,14 @@ export async function validateLaunchToken(
 	);
 	if (tokenRefusal) return refuse(tokenRefusal);
 
-	const message = messageOf(claims, platform, input.publicUrl);
+	const message = messageOf(claims, platform, input.publicUrl, loginState);
 	if (isString(message)) return refuse(message);
-	const { deploymentId, messageType, target, sub } = message;
+	const { deploymentId, messageType, target, sub, roles } = message;
 
 	const context = contextOf(claims);
 	if (context === "bad") return refuse("bad_context");
 
-	const role = mapLtiRoles(claims[`${CLAIM}roles`]);
+	const role = mapLtiRoles(roles);
 	const common: LtiLaunchCommon = {
 		platform,
 		deploymentId,
@@ -429,6 +581,7 @@ export async function validateLaunchToken(
 			kind: "deep_linking",
 			deepLinkReturnUrl: settings.returnUrl,
 			deepLinkData: settings.data,
+			acceptPresentationDocumentTargets: settings.targets,
 		},
 	};
 }

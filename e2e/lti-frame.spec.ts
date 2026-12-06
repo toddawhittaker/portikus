@@ -2,7 +2,7 @@
  * A launch inside the LMS's frame never starts the flow there; it offers a
  * new tab (ADR 0025).
  */
-import { expect, test } from "@playwright/test";
+import { expect, type Request, test } from "@playwright/test";
 import { query, WEB_ORIGIN } from "./helpers";
 import { MOCK_LMS_ORIGIN, signedIn, startLaunch } from "./lti-helpers";
 
@@ -81,4 +81,71 @@ test("a launch posted inside a frame is refused and writes no audit row", async 
 		[since],
 	);
 	expect(rows).toEqual([]);
+});
+
+/** A new tab's first request has no frame yet; it is a top-level one. */
+function inChildFrame(request: Request): boolean {
+	try {
+		return request.frame().parentFrame() !== null;
+	} catch {
+		return false;
+	}
+}
+
+test("with the frame's cookies blocked, the frame gets no session and the new tab signs in", async ({
+	page,
+	context,
+	playwright,
+}) => {
+	// The mock and Portikus share a site here, so a browser would not block
+	// these cookies. Instead every request a frame makes goes through a
+	// cookieless client, as third-party cookie blocking would make it, and
+	// any cookie it is sent back is noted and dropped.
+	const cookieless = await playwright.request.newContext();
+	const frameSetCookies: string[] = [];
+	await context.route(`${WEB_ORIGIN}/**`, async (route) => {
+		const request = route.request();
+		if (!inChildFrame(request)) return route.fallback();
+		const headers = await request.allHeaders();
+		delete headers.cookie;
+		// Interception never shows Fetch Metadata, so restore what the browser sends.
+		if (request.isNavigationRequest()) headers["sec-fetch-dest"] = "iframe";
+		const response = await cookieless.fetch(request.url(), {
+			method: request.method(),
+			headers,
+			data: request.postDataBuffer() ?? undefined,
+			maxRedirects: 0,
+		});
+		const kept: Record<string, string> = {};
+		for (const { name, value } of response.headersArray()) {
+			const lower = name.toLowerCase();
+			if (lower === "set-cookie") frameSetCookies.push(value);
+			else if (lower !== "content-encoding" && lower !== "content-length") {
+				kept[name] = value;
+			}
+		}
+		await route.fulfill({
+			status: response.status(),
+			headers: kept,
+			body: await response.body(),
+		});
+	});
+
+	try {
+		await startLaunch(page, { person: "sam", frame: true });
+		const frame = page.frameLocator('iframe[title="Portikus"]');
+		const open = frame.getByRole("button", { name: "Open Portikus in a new tab" });
+		await expect(open).toBeVisible();
+
+		const [tab] = await Promise.all([context.waitForEvent("page"), open.click()]);
+		await tab.waitForURL(`${WEB_ORIGIN}/**`, { timeout: 15_000 });
+		await expect(tab.getByTestId("app-header")).toBeVisible({ timeout: 15_000 });
+		expect((await tab.request.get(`${WEB_ORIGIN}/auth/me`)).status()).toBe(200);
+		// The frame was never sent a session or a state cookie.
+		expect(frameSetCookies.filter((c) => /portikus_session|lti_state/.test(c))).toEqual(
+			[],
+		);
+	} finally {
+		await cookieless.dispose();
+	}
 });

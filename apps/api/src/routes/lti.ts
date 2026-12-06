@@ -105,6 +105,18 @@ function isFramed(request: FastifyRequest): boolean {
 	return dest === "iframe" || dest === "frame";
 }
 
+/**
+ * A launch issues a session only to a positively identified top-level
+ * document (SPEC.md 24.3). Every supported browser sends the header, so a
+ * launch without it is refused rather than trusted to be unframed.
+ */
+function isTopLevelDocument(request: FastifyRequest): boolean {
+	return request.headers["sec-fetch-dest"] === "document";
+}
+
+/** Refusals anyone can cause without a login of their own: logged, never audited. */
+const UNAUDITED_REFUSALS = new Set(["framed", "not_top_level", "state_missing"]);
+
 /** Only the known parameters, and only when each is a single string. */
 function loginParams(source: unknown): LtiLoginParams {
 	const params: LtiLoginParams = {};
@@ -171,9 +183,10 @@ export function registerLtiRoutes(
 	}
 
 	/**
-	 * Refuse a launch with a log line carrying the reason code only. A frame
-	 * or a missing state is anyone's unauthenticated request, so it is not
-	 * audited; every other refusal is.
+	 * Refuse a launch with a log line carrying the reason code only. A frame,
+	 * a request that is not a top-level document, or a missing state is
+	 * anyone's unauthenticated request, so it is not audited; every other
+	 * refusal is.
 	 */
 	async function refuseLaunch(
 		request: FastifyRequest,
@@ -182,7 +195,7 @@ export function registerLtiRoutes(
 		platform: LtiPlatform | null,
 	) {
 		request.log.info({ reason }, "lti launch refused");
-		if (reason !== "framed" && reason !== "state_missing") {
+		if (!UNAUDITED_REFUSALS.has(reason)) {
 			await audit("auth.login", "unknown", "unknown", "failed", {
 				method: "lti",
 				...(platform ? { platform: platform.name } : {}),
@@ -190,8 +203,7 @@ export function registerLtiRoutes(
 				...requestMetadata(request),
 			});
 		}
-		const stateProblem =
-			reason === "framed" || reason === "state_missing" || reason === "state_mismatch";
+		const stateProblem = UNAUDITED_REFUSALS.has(reason) || reason === "state_mismatch";
 		return html(
 			reply,
 			stateProblem ? 400 : 401,
@@ -285,6 +297,8 @@ export function registerLtiRoutes(
 			nonce: started.nonce,
 			platformIssuer: started.platform.issuer,
 			clientId: started.platform.clientId,
+			targetLinkUri: started.targetLinkUri,
+			deploymentId: started.deploymentId,
 		});
 		for (const name of staleLtiStateCookies(request.cookies)) {
 			reply.clearCookie(name, ltiStateCookieOptions());
@@ -305,8 +319,12 @@ export function registerLtiRoutes(
 		if (!lti) return notFound(reply);
 		const platforms = lti.platforms;
 
-		// Neither the frame case nor a missing cookie touches the state row.
+		// Neither the frame case, a non-document request, nor a missing cookie
+		// touches the state row, so the new tab can still finish the login.
 		if (isFramed(request)) return refuseLaunch(request, reply, "framed", null);
+		if (!isTopLevelDocument(request)) {
+			return refuseLaunch(request, reply, "not_top_level", null);
+		}
 		const { formState, idToken, cookieState } = readLaunchForm(request, reply);
 		const stateProblem = checkLaunchState(formState, cookieState);
 		if (stateProblem) return refuseLaunch(request, reply, stateProblem, null);
@@ -401,8 +419,9 @@ export function registerLtiRoutes(
 	/**
 	 * A launch from a linked course identity signs into the SSO account and
 	 * refreshes only its membership: name, email and roles stay as they are
-	 * (ADR 0026). It never starts an
-	 * administrator session.
+	 * (ADR 0026). Both accounts must be enabled, and it never starts an
+	 * administrator session; every refusal comes before any membership write
+	 * (SPEC.md 5.2, 24.13).
 	 */
 	async function linkedLaunch(
 		request: FastifyRequest,
@@ -411,25 +430,32 @@ export function registerLtiRoutes(
 		userId: string,
 		courseUserId: string,
 	) {
-		const user = await db
+		const accounts = await db
 			.selectFrom("users")
-			.select(["role", "disabled_at"])
-			.where("id", "=", userId)
-			.executeTakeFirstOrThrow();
+			.select(["id", "role", "disabled_at"])
+			.where("id", "in", [userId, courseUserId])
+			.execute();
+		const user = accounts.find((one) => one.id === userId);
+		const courseAccount = accounts.find((one) => one.id === courseUserId);
 		const base = { method: "lti", platform: launch.platform.name };
 		const actor = `user:${userId}`;
-		if (user.disabled_at !== null) {
+		const disabled =
+			user?.disabled_at !== null
+				? "disabled"
+				: courseAccount?.disabled_at !== null
+					? "course_account_disabled"
+					: null;
+		if (!user || disabled) {
+			const reason = disabled ?? "disabled";
 			await audit("auth.login", actor, userId, "denied", {
 				...base,
-				reason: "disabled",
+				reason,
 				linked: true,
 				...requestMetadata(request),
 			});
-			request.log.info({ reason: "disabled" }, "lti launch refused");
+			request.log.info({ reason }, "lti launch refused");
 			return html(reply, 403, page("Portikus could not open", NOT_AUTHORIZED));
 		}
-		const now = new Date().toISOString();
-		await recordMembership(launch, userId, now);
 		if (user.role === "administrator") {
 			await audit("auth.login", actor, userId, "denied", {
 				...base,
@@ -445,6 +471,7 @@ export function registerLtiRoutes(
 				page("Administrators sign in with SSO", ADMIN_BY_SSO, link),
 			);
 		}
+		await recordMembership(launch, userId, new Date().toISOString());
 		// The course identity is kept so this session may unlink it.
 		await startSession(db, auth, reply, userId, { method: "lti", courseUserId });
 		await audit("auth.login", actor, userId, "ok", {
