@@ -118,6 +118,14 @@ function isTopLevelDocument(request: FastifyRequest): boolean {
 /** Refusals anyone can cause without a login of their own: logged, never audited. */
 const UNAUDITED_REFUSALS = new Set(["framed", "not_top_level", "state_missing"]);
 
+/** Refusals that get the 400 "could not finish" page; every other refusal gets the 401 sign-in page. */
+export const COULD_NOT_FINISH_REFUSALS = new Set([
+	"framed",
+	"not_top_level",
+	"state_missing",
+	"state_mismatch",
+]);
+
 /** Only the known parameters, and only when each is a single string. */
 function loginParams(source: unknown): LtiLoginParams {
 	const params: LtiLoginParams = {};
@@ -204,7 +212,7 @@ export function registerLtiRoutes(
 				...requestMetadata(request),
 			});
 		}
-		const stateProblem = UNAUDITED_REFUSALS.has(reason) || reason === "state_mismatch";
+		const stateProblem = COULD_NOT_FINISH_REFUSALS.has(reason);
 		return html(
 			reply,
 			stateProblem ? 400 : 401,
@@ -221,7 +229,8 @@ export function registerLtiRoutes(
 	 * roster sync fetched before it that its roster is stale. A launch without
 	 * the roster claim keeps the stored roster URL. A member an instructor
 	 * removed stays removed (ADR 0058). Returns whether the launch may land in
-	 * the course's content: false for a removed member or a closed course.
+	 * the course's content: false for a removed member, or for a student in a
+	 * closed course.
 	 */
 	async function recordMembership(
 		launch: LtiLaunch,
@@ -276,7 +285,8 @@ export function registerLtiRoutes(
 						.doUpdateSet({ role: launch.role, last_launch_at: now }),
 				)
 				.execute();
-			return course.closed_at === null;
+			// A closed course does not freeze its instructors (SPEC.md 5.2).
+			return course.closed_at === null || launch.role === "instructor";
 		});
 	}
 

@@ -2,6 +2,7 @@ import { createPrivateKey, randomUUID } from "node:crypto";
 import { createOutboundFetch, type OutboundFetch } from "@portikus/observability";
 import { SignJWT } from "jose";
 import { z } from "zod";
+import { BodyTooLargeError, readCapped } from "./read-capped.js";
 import { type LtiRole, mapLtiRoles } from "./roles.js";
 import { toolKeyId } from "./tool-key.js";
 
@@ -83,28 +84,6 @@ export interface NrpsMembershipsInput {
 	/** The LMS's id of the course; every page must name this course. */
 	contextId: string;
 	proxyUrl?: string | null;
-}
-
-/** Read a body, giving up once it passes `maxBytes`. */
-export async function readCapped(
-	response: Response,
-	maxBytes: number,
-): Promise<string> {
-	if (!response.body) return "";
-	const reader = response.body.getReader();
-	const chunks: Uint8Array[] = [];
-	let total = 0;
-	for (;;) {
-		const { done, value } = await reader.read();
-		if (done) break;
-		total += value.byteLength;
-		if (total > maxBytes) {
-			await reader.cancel();
-			throw new NrpsError("cap_exceeded", `response body over ${maxBytes} bytes`);
-		}
-		chunks.push(value);
-	}
-	return Buffer.concat(chunks).toString("utf8");
 }
 
 function parseJson(text: string): unknown {
@@ -228,9 +207,16 @@ async function fetchPage(
 		await response.body?.cancel();
 		throw new NrpsError("http_error", "memberships refused", response.status);
 	}
-	const parsed = pageSchema.safeParse(
-		parseJson(await readCapped(response, MAX_PAGE_BODY_BYTES)),
-	);
+	let text: string;
+	try {
+		text = await readCapped(response, MAX_PAGE_BODY_BYTES);
+	} catch (error) {
+		if (error instanceof BodyTooLargeError) {
+			throw new NrpsError("cap_exceeded", error.message);
+		}
+		throw error;
+	}
+	const parsed = pageSchema.safeParse(parseJson(text));
 	if (!parsed.success) {
 		throw new NrpsError("bad_shape", "memberships page is not a member list");
 	}

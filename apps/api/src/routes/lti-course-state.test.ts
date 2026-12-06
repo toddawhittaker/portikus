@@ -221,6 +221,19 @@ dbDescribe("a launch into a closed course", () => {
 		).toEqual([]);
 	});
 
+	test("an instructor keeps the starter link, a student in the same course does not", async () => {
+		await launch({ sub: "ivy-1", instructor: true });
+		await closeCourse();
+		const instructor = await launch({
+			sub: "ivy-1",
+			custom: STARTER,
+			instructor: true,
+		});
+		expect(instructor.headers.location).toMatch(/^\/\?starter=/);
+		const student = await launch({ sub: "sam-1", custom: STARTER });
+		expect(student.headers.location).toBe("/");
+	});
+
 	test("a first launch into a closed course still records the membership", async () => {
 		await launch({ sub: "ivy-1" });
 		await closeCourse();
