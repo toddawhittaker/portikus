@@ -3,7 +3,7 @@
 
 .PHONY: help install check docs-check typecheck lint format test test-coverage build dev clean \
        infra-check backup-scope-test bootstrap-host wait-vm infra-plan infra-apply configure-vm smoke-test security-test destroy-pilot rebuild-pilot \
-       publish-vm unpublish-vm rehearsal-up rehearsal-destroy rehearsal-snapshot rehearsal-snapshot-run rehearsal-rollback rehearsal-rollback-run rehearsal-pin-host-key rehearsal-oidc-mock rehearsal-oidc-mock-remove rehearsal-oidc-mock-run rehearsal-nightly-install rehearsal-preflight rehearsal-lti tofu-destroy install-test \
+       publish-vm unpublish-vm rehearsal-up rehearsal-destroy rehearsal-snapshot rehearsal-snapshot-run rehearsal-rollback rehearsal-rollback-run rehearsal-pin-host-key rehearsal-oidc-mock rehearsal-oidc-mock-remove rehearsal-oidc-mock-run rehearsal-hold rehearsal-release rehearsal-nightly-install rehearsal-preflight rehearsal-lti tofu-destroy install-test \
        build-deb install-screens screenshots model-check deploy-app build-workspace-image workspace-create workspace-destroy \
        backup-setup backup backup-install-timer backup-install-channel backup-install-key restore \
        mock-lms lti-mock-register lti-mock-unregister external-port-check
@@ -142,6 +142,19 @@ rehearsal-lti:
 	@test "$(TOFU_ENV)" = rehearsal-libvirt || { echo "rehearsal-lti: TOFU_ENV must be rehearsal-libvirt"; exit 1; }
 	@test -n "$(MANAGEMENT_CIDR)" || { echo "rehearsal-lti: no rehearsal network in $(TOFU_STATE)"; exit 1; }
 	$(LTI_MOCK_CLI) register --url $(MOCK_LMS_URL)
+
+# The hold keeps the scheduled run off the kept VM while an agent uses it;
+# the run ignores one older than 12 hours (docs/WORKFLOW.md, "The kept rehearsal VM").
+REHEARSAL_HOLD = $(dir $(REHEARSAL_LOCK))rehearsal.hold
+rehearsal-hold: ## Keep the scheduled rehearsal run off the kept rehearsal VM while you use it (WHY="<what for>"); make rehearsal-release ends it
+	@test -n '$(WHY)' || { echo '$@: say what the VM is held for, e.g. make rehearsal-hold WHY="epic 86 smoke"'; exit 1; }
+	@mkdir -p '$(dir $(REHEARSAL_LOCK))'
+	@printf 'who: %s\nwhy: %s\nsince: %s\n' "$$(id -un)@$$(hostname)" '$(WHY)' "$$(date -Is)" >'$(REHEARSAL_HOLD)'
+	@echo "$@: held until make rehearsal-release, or 12 hours"
+
+rehearsal-release: ## End the hold make rehearsal-hold took, also after a failed run
+	@rm -f '$(REHEARSAL_HOLD)'
+	@echo "$@: the rehearsal VM is no longer held"
 
 rehearsal-destroy: ## Destroy the rehearsal VM, its snapshot, disks, network and pool (never the retired pilot VM), and forget its SSH host key in ~/.ssh/known_hosts
 	@$(call WITH_REHEARSAL_LOCK,$(MAKE) --no-print-directory TOFU_ENV=rehearsal-libvirt TOFU_DESTROY_CALLER=rehearsal-destroy tofu-destroy)

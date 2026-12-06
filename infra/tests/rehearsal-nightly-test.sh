@@ -9,6 +9,9 @@
 #     VM's sign-in file, means a skip that records nothing, creates no run
 #     directory and never destroys the VM; with no VM at the start, a VM that
 #     appears before the create is a skip too, found while holding the lock;
+#   - a fresh hold (make rehearsal-hold, under 12 hours old) makes the kept
+#     VM's run a skip that never rolls back; a stale hold is ignored, with a
+#     log line; make rehearsal-release removes the hold;
 #   - the kept VM (one with a "ready" snapshot) is rolled back to it, upgraded
 #     to the release with apt, smoke, security and noisy-neighbour tested, and
 #     rolled back again on every exit path; it is never destroyed and its
@@ -58,6 +61,7 @@ export PORTIKUS_NIGHTLY_SIGNIN="${work}/kept-signin"
 export NVM_DIR="${work}/nvm"
 export FAKE="$work"
 export REHEARSAL_LOCK="${work}/rehearsal.lock"
+HOLD="${work}/rehearsal.hold"
 real_path="$PATH"
 export PATH="${fakes}:${PATH}"
 TOKEN=atokenvalue1234567890
@@ -165,7 +169,7 @@ Filename: pool/main/p/portikus/portikus_0.1.1901+gabcdef12_amd64.deb
 EOF
 
 reset() {
-  rm -rf "$calls" "$PORTIKUS_NIGHTLY_STATE" "${work}/vm-exists" "${work}/vm-snapshot" "${work}/fail-upgrade" "$PORTIKUS_NIGHTLY_SIGNIN" "${work}/open-issue" "${work}/fail-up" "${work}/fail-git" "${work}/fail-git-fetch" "${work}/fail-load"
+  rm -rf "$calls" "$PORTIKUS_NIGHTLY_STATE" "${work}/vm-exists" "${work}/vm-snapshot" "${work}/fail-upgrade" "$PORTIKUS_NIGHTLY_SIGNIN" "${work}/open-issue" "${work}/fail-up" "${work}/fail-git" "${work}/fail-git-fetch" "${work}/fail-load" "$HOLD"
   mkdir -p "$calls"
 }
 # HOME is a temporary one, so the kept VM's run never writes the real known_hosts.
@@ -299,6 +303,33 @@ nightly
 rc=$?
 expect "a kept-VM failure before the first rollback neither rolls back nor destroys" \
   "[ $rc -eq 1 ] && [ ! -e '${calls}/make' ]"
+
+# ── A hold keeps the nightly off the kept VM ───────────────────────
+
+reset
+kept_vm
+printf 'who: tester\nwhy: epic 86 smoke\n' >"$HOLD"
+nightly
+rc=$?
+expect "a fresh hold makes the kept VM's run a skip that says who holds it and never rolls back" \
+  "[ $rc -eq 0 ] && grep -q 'skipped: the rehearsal VM is held' '${work}/out' && grep -q 'epic 86 smoke' '${work}/out' \
+   && [ ! -e '${calls}/make' ] && [ ! -e '${calls}/curl' ] && [ \"\$(cat '${PORTIKUS_NIGHTLY_STATE}/skips')\" = 1 ]"
+
+reset
+kept_vm
+printf 'who: tester\n' >"$HOLD"
+touch -d '13 hours ago' "$HOLD"
+nightly
+rc=$?
+expect "a hold older than 12 hours is stale: logged, ignored, and the kept VM is tested" \
+  "[ $rc -eq 0 ] && grep -q 'ignoring the stale hold' '${work}/out' && [ \"\$(make_targets)\" = 'rehearsal-rollback smoke-test security-test load-test rehearsal-rollback ' ]"
+
+reset
+printf 'who: tester\n' >"$HOLD"
+touch "${work}/fail-up"
+nightly
+rc=$?
+expect "a hold does not change the run with no VM" "[ $rc -eq 1 ] && grep -q rehearsal-up '${calls}/make' && grep -q rehearsal-destroy '${calls}/make'"
 
 # ── Failed runs ─────────────────────────────────────────────────────
 
@@ -583,6 +614,20 @@ exec 7>&-
 (cd "$root" && PATH="$real_path" REHEARSAL_LOCK_HELD=1 make -n REHEARSAL_LOCK="$REHEARSAL_LOCK" rehearsal-destroy) >"${work}/make-out" 2>&1
 rc=$?
 expect "the scheduled run's makes do not wait on the lock it holds" "[ $rc -eq 0 ] && grep -q 'tofu destroy' '${work}/make-out'"
+
+rm -f "$HOLD"
+(cd "$root" && PATH="$real_path" make --no-print-directory REHEARSAL_LOCK="$REHEARSAL_LOCK" rehearsal-hold WHY='epic 86 smoke') >"${work}/make-out" 2>&1
+rc=$?
+expect "make rehearsal-hold writes the hold next to the lock, with who, why and when" \
+  "[ $rc -eq 0 ] && grep -q '^who: ' '$HOLD' && grep -q '^why: epic 86 smoke\$' '$HOLD' && grep -q '^since: ' '$HOLD'"
+(cd "$root" && PATH="$real_path" make --no-print-directory REHEARSAL_LOCK="$REHEARSAL_LOCK" rehearsal-hold) >"${work}/make-out" 2>&1
+rc=$?
+expect "make rehearsal-hold needs WHY" "[ $rc -ne 0 ] && grep -q 'WHY' '${work}/make-out'"
+(cd "$root" && PATH="$real_path" make --no-print-directory REHEARSAL_LOCK="$REHEARSAL_LOCK" rehearsal-release) >"${work}/make-out" 2>&1
+rc=$?
+expect "make rehearsal-release removes the hold" "[ $rc -eq 0 ] && [ ! -e '$HOLD' ]"
+(cd "$root" && PATH="$real_path" make --no-print-directory REHEARSAL_LOCK="$REHEARSAL_LOCK" rehearsal-release) >"${work}/make-out" 2>&1
+expect "make rehearsal-release with no hold succeeds, so a failure path can always run it" "[ \$? -eq 0 ]"
 
 echo
 echo "${pass} passed, ${fail} failed"

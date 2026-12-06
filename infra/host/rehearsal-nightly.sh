@@ -21,7 +21,7 @@
 # It holds the rehearsal lock (the file make rehearsal-up and make
 # rehearsal-destroy also lock) for the whole run.  It skips when the lock is
 # held, when the VM exists without a "ready" snapshot or the kept VM has no
-# sign-in file, and, with no VM at the start, when one appears just before
+# sign-in file or a hold under 12 hours old (make rehearsal-hold), and, with no VM at the start, when one appears just before
 # the create.  The third skip in a row sends one Pushover notice.  The make
 # targets run from a clone of its own, so a developer's checkout is never
 # touched.
@@ -40,6 +40,10 @@ PUSHOVER_KEYS="${PORTIKUS_NIGHTLY_PUSHOVER:-${HOME}/.config/portikus/rehearsal-p
 KEPT_SIGNIN="${PORTIKUS_NIGHTLY_SIGNIN:-${HOME}/.config/portikus/rehearsal-signin}"
 # The same file as REHEARSAL_LOCK in the Makefile.
 LOCK="${REHEARSAL_LOCK:-${HOME}/.local/state/portikus/rehearsal.lock}"
+# make rehearsal-hold writes it beside the lock while someone uses the kept
+# VM; one older than HOLD_STALE_MINUTES was left behind and is ignored.
+HOLD="$(dirname "$LOCK")/rehearsal.hold"
+HOLD_STALE_MINUTES=720
 # Steps run in a fresh bash that sources this file again.
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
 
@@ -90,6 +94,9 @@ newest_version() {
 is_newer() { [ -z "$2" ] || dpkg --compare-versions "$1" gt "$2"; }
 
 vm_exists() { virsh -c qemu:///system dominfo "$REHEARSAL_NAME" >/dev/null 2>&1; }
+
+# hold_is_fresh -- a hold exists and is younger than HOLD_STALE_MINUTES.
+hold_is_fresh() { [ -n "$(find "$HOLD" -maxdepth 0 -mmin "-${HOLD_STALE_MINUTES}" 2>/dev/null)" ]; }
 
 # The same check as infra/scripts/rehearsal-snapshot.sh.
 has_ready_snapshot() { virsh -q -c qemu:///system snapshot-list --name "$REHEARSAL_NAME" 2>/dev/null | grep -qx "$SNAPSHOT"; }
@@ -509,6 +516,12 @@ main() {
       [ -n "$DRY_RUN" ] || note_skip "the kept VM has no sign-in file"
       return 0
     fi
+    if hold_is_fresh; then
+      log "skipped: the rehearsal VM is held ($(tr '\n' ' ' <"$HOLD")); make rehearsal-release ends the hold"
+      [ -n "$DRY_RUN" ] || note_skip "the rehearsal VM is held"
+      return 0
+    fi
+    [ ! -e "$HOLD" ] || log "ignoring the stale hold ${HOLD}, older than 12 hours: $(tr '\n' ' ' <"$HOLD")"
     KEPT=1
   fi
   # Only decides whether to test; apt checks the signatures at install.

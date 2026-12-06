@@ -204,6 +204,17 @@ it). Whoever takes the snapshot saves the matching sign-in file (email,
 password, second-factor secret) as `~/.config/portikus/rehearsal-signin`,
 mode 0600, for the scheduled run.
 
+Whoever uses the kept VM, for an epic run or a snapshot refresh, runs
+`make rehearsal-hold WHY="<what for>"` before the first VM command and
+`make rehearsal-release` when done, also after a failure. The hold is a
+file beside the rehearsal lock, `~/.local/state/portikus/rehearsal.hold`,
+naming who holds it, why and since when. The scheduled run skips the kept
+VM while it exists; a hold older than 12 hours is taken as left behind,
+and the run logs that and ignores it. `make rehearsal-rollback`, `make
+deploy-app` and the test suites do not take the rehearsal lock, so the
+hold is what keeps the run from rolling the VM back in the middle of
+someone's work.
+
 ### Scheduled rehearsal run
 
 A systemd user timer on the development host runs
@@ -237,7 +248,9 @@ Each run:
    snapshot and the kept sign-in file exists, it uses that kept VM. When
    the VM exists without the snapshot or the sign-in file, it skips and
    logs which is missing, because the VM is then someone's in the middle
-   of a run. When no VM exists, it makes one.
+   of a run. It also skips the kept VM while a hold under 12 hours old
+   exists, and logs who holds it. When no VM exists, it makes one; a hold
+   does not change that.
 3. Reads the newest `portikus` version from the published apt repository,
    the source `packaging/tests/fetch-published-deb.sh` uses, and stops
    when it is not newer than `~/.local/state/portikus/rehearsal-nightly/last-tested`.

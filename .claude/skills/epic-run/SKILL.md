@@ -97,8 +97,11 @@ Do not put epic status in memory.
     change freely; this never applies to the lab VM.
     Give that agent the whole sequence up front, because each VM round
     costs time. The rehearsal VM and its "ready" snapshot of main are
-    kept between epics, so the run starts from the snapshot: `make
-    rehearsal-rollback`, `make deploy-app` with the epic head, `make
+    kept between epics, so the run starts from the snapshot. The agent
+    that owns the VM runs `make rehearsal-hold WHY="<epic and step>"`
+    before its first VM command and `make rehearsal-release` when it is
+    done, also after a failure, so the scheduled run stays off the VM
+    meanwhile. Then: `make rehearsal-rollback`, `make deploy-app` with the epic head, `make
     rehearsal-oidc-mock` for the sign-in trial, the full smoke with the
     sign-in file (three lines: email, password and the second-factor
     secret; the kept one is `~/.config/portikus/rehearsal-signin`), then
@@ -143,7 +146,8 @@ Do not put epic status in memory.
     milestone gate after this epic, offer the architect's whole-system
     review (WORKFLOW.md, "Epic plans"). Todd merges main. After the
     merge, delete `HANDOFF.md`, and have an infra agent refresh the
-    rehearsal VM's snapshot to main: `make rehearsal-rollback`, `make
+    rehearsal VM's snapshot to main, between `make rehearsal-hold` and
+    `make rehearsal-release` as in step 11: `make rehearsal-rollback`, `make
     deploy-app` from main, the full smoke with the kept sign-in file and
     `make security-test`. Only when both pass with 0 failures, `make
     rehearsal-snapshot`; otherwise keep the old snapshot and report the
