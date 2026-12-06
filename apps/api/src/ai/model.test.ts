@@ -592,6 +592,17 @@ describe("errors", () => {
 			expect(error.message).not.toContain(KEY);
 		});
 
+		test(`${settings.kind}: the destination's own time limit is not unreachable, which is charged nothing`, async () => {
+			const { fn } = fakeFetch(() => {
+				throw new DOMException(
+					"The operation was aborted due to timeout",
+					"TimeoutError",
+				);
+			});
+			const error = await stepError(createModelClient(settings, fn).step(request()));
+			expect(error.code).toBe("other");
+		});
+
 		test(`${settings.kind}: an unreadable reply becomes bad-response`, async () => {
 			const { fn } = fakeFetch(
 				new Response("data: {not json\n\n", {

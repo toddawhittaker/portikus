@@ -10,7 +10,7 @@ import {
 	type UpdateAiSettingsRequest,
 } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
-import { createOutboundFetch, type OutboundFetch } from "@portikus/observability";
+import { createOutboundFetch, OUTBOUND_DESTINATIONS } from "@portikus/observability";
 import type { Kysely, Updateable } from "kysely";
 import { readProxyHostsFile } from "../site/page-files.js";
 import { createModelClient, type ModelClient } from "./model.js";
@@ -133,15 +133,15 @@ export async function loadAiSettings(db: Kysely<Database>): Promise<AiSettings> 
 	};
 }
 
-/** A plain fetch, for the e2e run that points model requests at a local fake. */
-const directFetch: OutboundFetch = (url, init) => fetch(url, init);
-
 /**
  * A client for the saved settings, or why there is none: the provider,
  * address or model is missing, there is no key, or the sealed key no longer
  * opens (a restore without the key file). A saved address the base address
- * rule now refuses (another port, say) counts as missing. Requests go through the server's proxy (ADR 0027); the key
- * and address are always passed explicitly. Ignores the on/off switch, so the
+ * rule now refuses (another port, say) counts as missing. Requests go through
+ * the server's proxy (ADR 0027) under the AI provider's row, so a redirect
+ * fails the call (SPEC.md section 24.1, "Outbound requests"); the e2e run's
+ * local fake is reached directly under the same row. The key and address are
+ * always passed explicitly. Ignores the on/off switch, so the
  * settings page can test before it is switched on.
  */
 export function modelClientFor(
@@ -160,7 +160,10 @@ export function modelClientFor(
 	const test = config.AI_TEST_BASE_URL;
 	const client = createModelClient(
 		{ kind: providerKind, baseUrl: test ?? baseUrl, apiKey, model },
-		test ? directFetch : createOutboundFetch(config.OUTBOUND_PROXY_URL),
+		createOutboundFetch(
+			test ? null : config.OUTBOUND_PROXY_URL,
+			OUTBOUND_DESTINATIONS.aiProvider,
+		),
 	);
 	return { client, settings: { ...settings, providerKind, baseUrl, model } };
 }

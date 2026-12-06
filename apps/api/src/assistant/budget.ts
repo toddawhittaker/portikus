@@ -1,6 +1,6 @@
 import type { Database } from "@portikus/db";
 import type { Kysely } from "kysely";
-import type { StepRequest } from "../ai/model.js";
+import type { ModelError, ModelErrorCode, StepRequest } from "../ai/model.js";
 import type { AiSettings, ReadyAiSettings } from "../ai/settings.js";
 import { recordUsage, type StepUsage, usedThisMonth } from "../ai/usage.js";
 import { addTokens, tokensUsed } from "./store.js";
@@ -37,14 +37,29 @@ export async function admitPaidCall(
 	return (await usedThisMonth(db)) < settings.monthlyTokenCap;
 }
 
+/** How a paid call ended, as `collectStep` and the assistant loop record it. */
+export type CallEnd = {
+	usage: StepUsage | null;
+	/** Whether the server sent anything at all. */
+	started: boolean;
+	error: ModelError | null;
+};
+
+// Failures before the provider took the request: a refused or failed
+// connection, or a refused key. The provider bills nothing for them.
+const NEVER_SENT: ReadonlySet<ModelErrorCode> = new Set(["unreachable", "auth"]);
+
 /**
- * What a call is charged: the usage its reply reported, or, when there is
- * none (an interrupted call, or a reply without figures), its maximum: the
- * serialised request's UTF-8 bytes as input, which no tokenizer exceeds,
- * plus its output limit (SPEC.md section 20.5, "The cap").
+ * What a call is charged: the usage its reply reported; nothing when it
+ * never reached the provider, so a wrong key or a down server does not use
+ * up the cap; otherwise (an interrupted or timed-out call, a failure
+ * mid-reply, or a reply without figures) its maximum: the serialised
+ * request's UTF-8 bytes as input, which no tokenizer exceeds, plus its
+ * output limit (SPEC.md section 20.5, "The cap").
  */
-export function chargeFor(usage: StepUsage | null, request: StepRequest): StepUsage {
-	if (usage) return usage;
+export function chargeFor(end: CallEnd, request: StepRequest): StepUsage | null {
+	if (end.usage) return end.usage;
+	if (!end.started && end.error && NEVER_SENT.has(end.error.code)) return null;
 	const { system, messages, tools, maxOutputTokens } = request;
 	return {
 		input: Buffer.byteLength(

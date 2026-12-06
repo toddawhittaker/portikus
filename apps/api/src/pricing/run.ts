@@ -6,7 +6,7 @@ import {
 	type PriceRun,
 } from "@portikus/contracts";
 import { type Database, recordAudit } from "@portikus/db";
-import { createOutboundFetch } from "@portikus/observability";
+import { createOutboundFetch, OUTBOUND_DESTINATIONS } from "@portikus/observability";
 import { type Kysely, sql } from "kysely";
 import { z } from "zod";
 import { type CollectedStep, collectStep } from "../ai/collect.js";
@@ -264,7 +264,10 @@ async function runPipeline(
 	const settings = await loadAiSettings(db);
 	const urls =
 		settings.priceSources.length > 0 ? settings.priceSources : DEFAULT_PRICE_SOURCES;
-	const outbound = createOutboundFetch(config.OUTBOUND_PROXY_URL);
+	const outbound = createOutboundFetch(
+		config.OUTBOUND_PROXY_URL,
+		OUTBOUND_DESTINATIONS.priceCheck,
+	);
 	const failures: string[] = [];
 	const rows: PriceRowInput[] = [];
 	let succeeded = 0;
@@ -273,16 +276,13 @@ async function runPipeline(
 	const call: PaidCall = async (req) => {
 		if (!(await admitPaidCall(db, settings))) throw new CapSpent();
 		const answer = await collectStep(client, req);
-		await recordUsage(db, {
-			userId,
-			purpose: "pricing",
-			model,
-			usage: chargeFor(answer.usage, req),
-		});
+		const usage = chargeFor(answer, req);
+		if (usage) await recordUsage(db, { userId, purpose: "pricing", model, usage });
 		return answer;
 	};
 	for (const url of urls) {
 		const host = new URL(url).hostname;
+		// Checked here too, so a spent cap does not first fetch a page it cannot read.
 		if (!(await admitPaidCall(db, settings))) {
 			failures.push(`${host}:monthly-cap`);
 			break;

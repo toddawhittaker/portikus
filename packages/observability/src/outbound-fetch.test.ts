@@ -36,7 +36,7 @@ test("cancelling a refused response's body does not throw outside the caller", a
 	const record = (error: unknown) => uncaught.push(error);
 	process.on("uncaughtException", record);
 	try {
-		const outbound = createOutboundFetch(proxyUrl);
+		const outbound = createOutboundFetch(proxyUrl, OUTBOUND_DESTINATIONS.ltiToken);
 		for (let i = 0; i < 3; i += 1) {
 			const response = await outbound("http://lms.invalid/token", {
 				method: "POST",
@@ -55,7 +55,7 @@ test("cancelling a refused response's body does not throw outside the caller", a
 });
 
 test("a refused response's body can still be read in full", async () => {
-	const outbound = createOutboundFetch(proxyUrl);
+	const outbound = createOutboundFetch(proxyUrl, OUTBOUND_DESTINATIONS.ltiToken);
 	const response = await outbound("http://lms.invalid/token", {
 		method: "POST",
 		body: "a=b",

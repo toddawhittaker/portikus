@@ -1,10 +1,15 @@
 import type { ApiConfig } from "@portikus/config";
 import { isAiBaseUrl } from "@portikus/contracts";
-import type { OutboundFetch } from "@portikus/observability";
+import {
+	createOutboundFetch,
+	OUTBOUND_DESTINATIONS,
+	OutboundBodyTooLargeError,
+	type OutboundFetch,
+} from "@portikus/observability";
 import { isSiteOwnHost } from "../ai/settings.js";
 
-const SOURCE_TIMEOUT_MS = 20_000;
-export const SOURCE_MAX_BYTES = 2 * 1024 * 1024;
+const ROW = OUTBOUND_DESTINATIONS.priceCheck;
+export const SOURCE_MAX_BYTES = ROW.maxBytes;
 const MAX_REDIRECTS = 3;
 
 type SourceFetchError =
@@ -23,7 +28,7 @@ export type SourcePage =
 export type SourceFetchOptions = {
 	/** Requests leave through the server proxy (ADR 0027). */
 	outbound: OutboundFetch;
-	/** The e2e fake: read `<origin>/__page?url=` with a plain fetch instead. */
+	/** The e2e fake: read `<origin>/__page?url=` directly, under the same row, instead. */
 	testBaseUrl?: string | undefined;
 	/** The site's own hosts, which no redirect may reach. */
 	site: Pick<ApiConfig, "PUBLIC_URL" | "PREVIEW_SUFFIX">;
@@ -36,7 +41,13 @@ async function readCapped(response: Response): Promise<string | null> {
 	const chunks: Uint8Array[] = [];
 	let size = 0;
 	for (;;) {
-		const { done, value } = await reader.read();
+		// The row's own limit may stop the body first, when it comes in one piece.
+		const read = await reader.read().catch((error: unknown) => {
+			if (error instanceof OutboundBodyTooLargeError) return null;
+			throw error;
+		});
+		if (read === null) return null;
+		const { done, value } = read;
 		if (done) break;
 		size += value.byteLength;
 		if (size > SOURCE_MAX_BYTES) {
@@ -101,13 +112,13 @@ export async function fetchSource(
 	options: SourceFetchOptions,
 ): Promise<SourcePage> {
 	if (new URL(url).protocol !== "https:") return { ok: false, error: "refused" };
-	const signal = AbortSignal.timeout(options.timeoutMs ?? SOURCE_TIMEOUT_MS);
+	const signal = AbortSignal.timeout(options.timeoutMs ?? ROW.timeoutMs);
 	try {
 		if (options.testBaseUrl) {
 			const origin = new URL(options.testBaseUrl).origin;
 			const page = `${origin}/__page?url=${encodeURIComponent(url)}`;
 			const httpsOnly = (next: string) => new URL(next).protocol === "https:";
-			return await getPage(page, (u, init) => fetch(u, init), signal, httpsOnly);
+			return await getPage(page, createOutboundFetch(null, ROW), signal, httpsOnly);
 		}
 		// Each hop meets the rules a saved address does: https, a public host,
 		// and never this site itself (SPEC.md section 24.1).

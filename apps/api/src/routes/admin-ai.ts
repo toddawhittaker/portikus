@@ -242,17 +242,20 @@ export function registerAdminAiRoutes(
 
 		const { client, settings } = opened;
 		// Admitted just before each call, even with the feature off, and charged as
-		// soon as it ends: the reported usage, or the maximum without one (SPEC.md
-		// section 20.5, "The cap"). The result shows only what the provider reported.
+		// soon as it ends: the reported usage, nothing if it never reached the
+		// provider, or else the maximum (SPEC.md section 20.5, "The cap"). The result shows only what the provider reported.
 		const paidStep = async (req: StepRequest): Promise<CollectedStep | null> => {
 			if (!(await admitPaidCall(db, settings))) return null;
 			const answer = await collectStep(client, req);
-			await recordUsage(db, {
-				userId: admin.id,
-				purpose: "assistant",
-				model: settings.model,
-				usage: chargeFor(answer.usage, req),
-			});
+			const usage = chargeFor(answer, req);
+			if (usage) {
+				await recordUsage(db, {
+					userId: admin.id,
+					purpose: "assistant",
+					model: settings.model,
+					usage,
+				});
+			}
 			if (answer.usage) {
 				counted = true;
 				addUsage(total, answer.usage);

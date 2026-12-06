@@ -20,6 +20,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest"
 import { createFakeModelClient, type FakeStep } from "../ai/fake-model.js";
 import type { ModelPart } from "../ai/model.js";
 import { openModelClient, sealAiKey } from "../ai/settings.js";
+import { UNTRUSTED_DATA_RULE } from "../assistant/untrusted.js";
 import type { JournalEntry, JournalReader } from "../logs/journal.js";
 import {
 	TRIAGE_AUDIT_ACTION,
@@ -498,6 +499,41 @@ dbDescribe("triageTick", () => {
 		expect(client.requests).toHaveLength(0);
 		expect(await audits()).toEqual([]);
 		expect((await triages("A"))[0]?.triage).toBeNull();
+	});
+
+	test("the system prompt says the snapshot between the data markers is data", async () => {
+		await raise("A");
+		const { client, deps } = depsWith([
+			[{ type: "text", text: "Disk is full." }, FINISH],
+		]);
+		await triageTick(deps, NOW);
+		const req = client.requests[0];
+		expect(req?.system).toContain(UNTRUSTED_DATA_RULE);
+		expect(req?.messages[0]).toMatchObject({
+			text: expect.stringMatching(/^<untrusted-data>\n[\s\S]*\n<\/untrusted-data>$/),
+		});
+	});
+
+	test.each(["unreachable", "auth"] as const)(
+		"a call refused as %s before anything arrived is charged nothing",
+		async (code) => {
+			await raise("A");
+			const { deps } = depsWith([{ error: code }]);
+			expect(await triageTick(deps, NOW)).toMatchObject({ failed: 1 });
+			expect(await testDb.db.selectFrom("ai_usage_days").selectAll().execute()).toEqual(
+				[],
+			);
+		},
+	);
+
+	test("a call that times out after it was sent is charged at its maximum", async () => {
+		await raise("A");
+		const { client, deps } = depsWith([{ error: "aborted" }]);
+		expect(await triageTick(deps, NOW)).toMatchObject({ failed: 1 });
+		const rows = await testDb.db.selectFrom("ai_usage_days").selectAll().execute();
+		expect(rows.map((r) => Number(r.output_tokens))).toEqual([
+			client.requests[0]?.maxOutputTokens,
+		]);
 	});
 
 	test("an answer that calls a tool or says nothing is a failure", async () => {

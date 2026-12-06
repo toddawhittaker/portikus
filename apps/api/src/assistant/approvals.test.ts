@@ -29,6 +29,7 @@ import WebSocket from "ws";
 import { createFakeModelClient, type FakeStep } from "../ai/fake-model.js";
 import type { ModelPart, StepRequest } from "../ai/model.js";
 import { sealAiKey } from "../ai/settings.js";
+import { ageProof, localAdministrator } from "../testing/step-up.js";
 import {
 	buildTestServer,
 	MATRIX_MOCK_USERS,
@@ -46,6 +47,22 @@ vi.mock("../ai/model.js", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../ai/model.js")>()),
 	createModelClient: () => model.client,
 }));
+
+/** When set, runs just before the loop's claim of a card, as a racing answer would. */
+const claim = vi.hoisted(() => ({ before: null as (() => Promise<void>) | null }));
+
+vi.mock("./store.js", async (importOriginal) => {
+	const real = await importOriginal<typeof import("./store.js")>();
+	return {
+		...real,
+		claimApproval: async (...args: Parameters<typeof real.claimApproval>) => {
+			const before = claim.before;
+			claim.before = null;
+			if (before) await before();
+			return real.claimApproval(...args);
+		},
+	};
+});
 
 vi.mock("../catalog/run.js", async (importOriginal) => {
 	const real = await importOriginal<typeof import("../catalog/run.js")>();
@@ -97,6 +114,7 @@ beforeEach(async () => {
 		})
 		.execute();
 	model.client = null;
+	claim.before = null;
 	agentLog.body = null;
 	logLines = [];
 });
@@ -476,6 +494,62 @@ dbDescribe("approval cards", () => {
 
 			other.send({ type: "permission.answer", id: "call-s1", optionId: "deny" });
 			await other.waitFor((f) => f.type === "card.resolved" && f.id === "call-s1");
+			expect(await statuses()).toEqual(["denied"]);
+			expect(await usedOperations()).toEqual([]);
+			seen.socket.close();
+			other.socket.close();
+		}));
+
+	test("an overdue card that needs a step-up proof expires without asking for one", () =>
+		withApp(async (app) => {
+			const admin = await localAdministrator(app, testDb.db);
+			const alice = await signIn(app, "alice");
+			await ageProof(testDb.db, admin.id);
+			fake([
+				toolCall("call-o1", "run_operation", {
+					operation: "users.grant_instructor",
+					input: { path: { id: alice.id } },
+				}),
+			]);
+			const conv = await newConversation(app, admin);
+			const socket = await connect(app, admin, conv.id);
+			socket.send({ type: "send", text: "make alice an instructor", attachments: [] });
+			await turnsFinished(socket, 1);
+			await drawnAgo(30 * 60_000);
+			socket.send({
+				type: "permission.answer",
+				id: "call-o1",
+				optionId: "approve",
+				confirmation: "users.grant_instructor",
+			});
+			await socket.waitFor((f) => f.type === "tool.finished" && f.id === "call-o1");
+			expect(outputOf(socket, "call-o1")).toBe(EXPIRED_TEXT);
+			expect(socket.frames.some((f) => f.type === "error")).toBe(false);
+			expect(await statuses()).toEqual(["expired"]);
+			socket.socket.close();
+		}));
+
+	test("an approval from another sign-in that loses to a decision there says nothing about the other sign-in", () =>
+		withApp(async (app) => {
+			const carol = await signIn(app, "carol");
+			const elsewhere = await signIn(app, "carol");
+			const workspace = await makeWorkspace();
+			fake([restartCard("call-d1", workspace)]);
+			const conv = await newConversation(app, carol);
+			const seen = await connect(app, carol, conv.id);
+			seen.send({ type: "send", text: "restart", attachments: [] });
+			await turnsFinished(seen, 1);
+
+			let claimed = false;
+			claim.before = async () => {
+				await claimApproval(testDb.db, conv.id, "call-d1", { status: "denied" });
+				claimed = true;
+			};
+			const other = await connect(app, elsewhere, conv.id);
+			other.send({ type: "permission.answer", id: "call-d1", optionId: "approve" });
+			await other.waitFor(() => claimed, "the racing denial");
+			await new Promise((resolve) => setTimeout(resolve, 200));
+			expect(other.frames.some((f) => f.type === "error")).toBe(false);
 			expect(await statuses()).toEqual(["denied"]);
 			expect(await usedOperations()).toEqual([]);
 			seen.socket.close();

@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import * as net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createOutboundFetch } from "@portikus/observability";
+import { createOutboundFetch, OUTBOUND_DESTINATIONS } from "@portikus/observability";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { DEX_ACCOUNT_ISSUER } from "./dex-subject.js";
 import { createKeySetSource } from "./lti/validate.js";
@@ -213,7 +213,10 @@ describe("HTTPS through the outbound proxy", () => {
 	});
 
 	test("an https request goes through a CONNECT tunnel and succeeds", async () => {
-		const outbound = createOutboundFetch(tunnelProxyUrl);
+		const outbound = createOutboundFetch(
+			tunnelProxyUrl,
+			OUTBOUND_DESTINATIONS.oidcSignIn,
+		);
 		// The host does not resolve, so only the tunnel can reach the server.
 		const response = await outbound("https://idp.invalid/secure", {});
 		expect(response.status).toBe(200);
