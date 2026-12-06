@@ -846,6 +846,53 @@ dbDescribe("the loop", () => {
 			}
 		}));
 
+	test("a message sent as soon as the socket opens, while the handler is still starting, runs its turn", () =>
+		withApp(async (app) => {
+			const carol = await signIn(app, "carol");
+			const conv = await newConversation(app, carol);
+			fake([reply("Hello there.")]);
+			let release: () => void = () => {};
+			lookup.calls = 0;
+			lookup.hold = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			try {
+				const { port } = app.server.address() as AddressInfo;
+				const socket = new WebSocket(
+					`ws://127.0.0.1:${port}/assistant/conversations/${conv.id}/socket`,
+					{ headers: { origin: ORIGIN, cookie: carol.jar.cookieHeader() } },
+				);
+				const frames: Frame[] = [];
+				socket.on("message", (data) =>
+					frames.push(JSON.parse(data.toString()) as Frame),
+				);
+				// The browser enables the composer on open, before the server's snapshot.
+				await new Promise<void>((resolve, reject) => {
+					socket.once("open", () => resolve());
+					socket.once("error", reject);
+				});
+				socket.send(JSON.stringify({ type: "send", text: "hello", attachments: [] }));
+				await new Promise((r) => setTimeout(r, 100));
+				release();
+				const started = Date.now();
+				while (!frames.some(turnDone()) && Date.now() - started < 3000) {
+					await new Promise((r) => setTimeout(r, 10));
+				}
+				expect(frames.map((f) => f.type)).toEqual([
+					"snapshot",
+					"turn.started",
+					"message",
+					"text.delta",
+					"message",
+					"turn.finished",
+				]);
+				socket.close();
+			} finally {
+				release();
+				lookup.hold = null;
+			}
+		}));
+
 	test("an approval sent after the session was signed out is refused and runs nothing", () =>
 		withApp(async (app) => {
 			const carol = await signIn(app, "carol");
