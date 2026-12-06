@@ -3695,7 +3695,10 @@ a logind scope and entries in `who`, `last` and wtmp. Setup installs
   in it with SIGKILL, with no grace period.
 - When the database cannot be reached for about 60 seconds of checks,
   the API closes the shell with 1011 but sends no `end`, so the shell is
-  only hung up and tmux survives.
+  only hung up and tmux survives. This is deliberate (#2543): the root
+  shell is where an administrator restores or upgrades the database
+  (ADR 0051), so a database loss must not kill that work. Section 24
+  records the accepted risk.
 - The off switch ends every recorded root-shell session, including tmux
   left behind closed panes. A tmux pane that ignores SIGHUP, or a
   process started outside the session, for example with `systemd-run`,
@@ -5504,6 +5507,8 @@ The table also fixes, for each caller, the credential it may carry, its timeout 
 **The root shell** (#2420). The barriers named in the Epic 35 paragraph above now include a second-factor proof every time the root shell is opened (section 20.3).
 
 **The root shell and a compromised API** (#2542). Opening the browser root shell needs a second-factor proof every time. The proof is checked by the API, so it protects the root shell from a stolen session or a careless administrator, not from an attacker who already controls the API process. The API process can open the root-shell socket. This is an accepted risk: such an attacker already holds the database, the backup flow and the workspace controller. A separate root-owned broker that checks the second factor itself was considered and not chosen, because it adds a privileged component.
+
+**Root-shell tmux and a database loss** (#2543). When the database cannot be reached, root shells are hung up but their tmux sessions are not ended, so a restore or `pg_upgrade` started there survives (section 20.3, ADR 0051). While the database is away, a surviving tmux session is not checked against the administrator's session and what is done in it is not audited by the API. This is an accepted risk: the session was opened by an administrator after a second-factor proof, the helper's journal still records the shell, and ending tmux would turn a database outage into a failed recovery. An administrator can end the sessions over SSH or by turning the root shell off.
 
 **Operation risk classes and MCP sign-in** (#2468). In Portikus's own operation catalog, Portikus decides each operation's risk class, and an operation that writes or queues work is never `read`. Portikus's own MCP server accepts only scoped Portikus API keys until #2070 adds sign-in. MCP servers used inside a workspace sign in through the CLI there, which keeps the token in the workspace, and the URL broker never stores or logs sign-in URLs, codes or tokens (section 20.4).
 
