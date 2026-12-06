@@ -1,37 +1,56 @@
 #!/usr/bin/env bash
 # The scheduled rehearsal run (docs/WORKFLOW.md, "Scheduled rehearsal run").
 # When the newest published Portikus release is newer than the last one
-# tested, it builds a fresh rehearsal VM, installs that release with apt as
+# tested, it tests that release on the rehearsal VM, in one of two ways.
+#
+# The kept VM: the rehearsal VM and its "ready" snapshot of main are kept
+# between epics.  When portikus-rehearsal exists with that snapshot, the run
+# rolls it back to "ready", installs the release over main's state with apt
+# (an upgrade), follows setup, runs the full smoke test with the kept VM's
+# Dex sign-in file, the security suite and the load test's noisy-neighbour
+# run (SPEC.md 25.2), and rolls back to "ready" again on every exit path.
+# It never destroys that VM and never replaces its snapshot.
+#
+# No VM: it builds a fresh rehearsal VM, installs the release with apt as
 # docs/INSTALL.md tells an operator to, signs in as the administrator, builds
-# the workspace image, snapshots the VM, runs the full smoke test with a Dex
-# sign-in, the security suite and the load test's noisy-neighbour run
-# (SPEC.md 25.2), and destroys the VM on every exit path.
+# the workspace image, snapshots the VM, runs the same three suites, and
+# destroys the VM on every exit path.
+#
 # A failure is reported on a GitHub issue and by Pushover.
 #
-# It never touches a rehearsal VM someone else made.  It holds the rehearsal
-# lock (the file make rehearsal-up and make rehearsal-destroy also lock) for
-# the whole run and skips when the lock is held or a VM exists, checking again
-# just before it creates one.  The third skip in a row sends one Pushover
-# notice.  The make targets run from a clone of its own, so a developer's
-# checkout is never touched.
+# It holds the rehearsal lock (the file make rehearsal-up and make
+# rehearsal-destroy also lock) for the whole run.  It skips when the lock is
+# held, when the VM exists without a "ready" snapshot or the kept VM has no
+# sign-in file or a hold under 12 hours old (make rehearsal-hold), and, with no VM at the start, when one appears just before
+# the create.  The third skip in a row sends one Pushover notice.  The make
+# targets run from a clone of its own, so a developer's checkout is never
+# touched.
 #
 # Usage: rehearsal-nightly.sh [--dry-run]
-#   --dry-run  read the newest release and whether a VM exists, print the
-#              steps a run would take, and change nothing
+#   --dry-run  read the newest release and which way it would test, print
+#              the steps a run would take, and change nothing
 set -euo pipefail
 
-# The test overrides these three with paths under a temporary directory.
+# The test overrides these four with paths under a temporary directory.
 STATE="${PORTIKUS_NIGHTLY_STATE:-${HOME}/.local/state/portikus/rehearsal-nightly}"
 CHECKOUT="${PORTIKUS_NIGHTLY_CHECKOUT:-${HOME}/.local/share/portikus/rehearsal-nightly/checkout}"
 PUSHOVER_KEYS="${PORTIKUS_NIGHTLY_PUSHOVER:-${HOME}/.config/portikus/rehearsal-pushover.json}"
+# The kept VM's sign-in file: three lines (email, password, second-factor
+# secret), mode 0600, saved whenever someone takes the "ready" snapshot.
+KEPT_SIGNIN="${PORTIKUS_NIGHTLY_SIGNIN:-${HOME}/.config/portikus/rehearsal-signin}"
 # The same file as REHEARSAL_LOCK in the Makefile.
 LOCK="${REHEARSAL_LOCK:-${HOME}/.local/state/portikus/rehearsal.lock}"
+# make rehearsal-hold writes it beside the lock while someone uses the kept
+# VM; one older than HOLD_STALE_MINUTES was left behind and is ignored.
+HOLD="$(dirname "$LOCK")/rehearsal.hold"
+HOLD_STALE_MINUTES=720
 # Steps run in a fresh bash that sources this file again.
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
 
 REPO=toddawhittaker/portikus
 APT_BASE=https://toddawhittaker.github.io/portikus/apt
 REHEARSAL_NAME=portikus-rehearsal
+SNAPSHOT=ready
 # The same site name and administrator as infra/tests/install-test.sh.
 PUBLIC_HOST=rehearsal.portikus.thewhittakers.org
 ADMIN_EMAIL="admin@${PUBLIC_HOST}"
@@ -49,6 +68,10 @@ VM_MADE=""
 # Set once the run saw no VM, just before its create begins: whatever exists
 # after a failed or interrupted create is then this run's to destroy.
 CREATE_FROM_EMPTY=""
+# Set when the run tests on the kept VM; ROLLED once its first rollback began,
+# so the VM goes back to "ready" on every exit path after that.
+KEPT=""
+ROLLED=""
 SKIPPED=""
 FAILED=()
 
@@ -71,6 +94,12 @@ newest_version() {
 is_newer() { [ -z "$2" ] || dpkg --compare-versions "$1" gt "$2"; }
 
 vm_exists() { virsh -c qemu:///system dominfo "$REHEARSAL_NAME" >/dev/null 2>&1; }
+
+# hold_is_fresh -- a hold exists and is younger than HOLD_STALE_MINUTES.
+hold_is_fresh() { [ -n "$(find "$HOLD" -maxdepth 0 -mmin "-${HOLD_STALE_MINUTES}" 2>/dev/null)" ]; }
+
+# The same check as infra/scripts/rehearsal-snapshot.sh.
+has_ready_snapshot() { virsh -q -c qemu:///system snapshot-list --name "$REHEARSAL_NAME" 2>/dev/null | grep -qx "$SNAPSHOT"; }
 
 # The commit a release was built from: build-deb.sh puts +g<short hash> in the version.
 release_commit() { [[ "$1" =~ \+g([0-9a-f]{7,40})$ ]] && echo "${BASH_REMATCH[1]}"; }
@@ -171,6 +200,7 @@ install_dependencies() {
 
 create_vm() { echo yes | M rehearsal-up; }
 destroy_vm() { echo yes | M rehearsal-destroy; }
+rollback_vm() { M rehearsal-rollback; }
 
 vm_address() {
   IP=$(M -s rehearsal-address || true)
@@ -216,6 +246,22 @@ EOF
   vm "sudo DEBIAN_FRONTEND=noninteractive apt-get install -y portikus 2>&1" | tee "${RUN}/apt-install.txt"
   grep -q "Portikus setup is running in the background" "${RUN}/apt-install.txt" \
     || { echo "postinst did not start setup"; return 1; }
+  vm "dpkg-query -W -f '\${Version}' portikus" >"${RUN}/installed.version"
+  echo "installed $(cat "${RUN}/installed.version")"
+}
+
+# The kept VM: the release, checked against the archive key by the
+# release's own fetch-published-deb.sh, installed over main's state.  A
+# reinstall, so a release equal to the snapshot's version still runs the
+# upgrade's setup; no downgrade, so a release older than main fails here.
+upgrade_package() {
+  local deb="${RUN}/portikus.deb"
+  bash "${CHECKOUT}/packaging/tests/fetch-published-deb.sh" "$deb"
+  scp -q -o BatchMode=yes "$deb" "deploy@${IP}:/tmp/portikus-nightly.deb"
+  vm "sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --reinstall /tmp/portikus-nightly.deb 2>&1; rc=\$?; rm -f /tmp/portikus-nightly.deb; exit \$rc" \
+    | tee "${RUN}/apt-install.txt"
+  grep -q "Portikus setup is running in the background" "${RUN}/apt-install.txt" \
+    || { echo "the upgrade did not start setup"; return 1; }
   vm "dpkg-query -W -f '\${Version}' portikus" >"${RUN}/installed.version"
   echo "installed $(cat "${RUN}/installed.version")"
 }
@@ -364,7 +410,9 @@ finish() {
   local rc=$? version
   trap - EXIT
   set +e
-  if [ -n "$VM_MADE" ] || [ -n "$CREATE_FROM_EMPTY" ]; then
+  if [ -n "$KEPT" ]; then
+    [ -z "$ROLLED" ] || step "roll the kept VM back to ${SNAPSHOT} (make rehearsal-rollback)" rollback_vm
+  elif [ -n "$VM_MADE" ] || [ -n "$CREATE_FROM_EMPTY" ]; then
     step "destroy the rehearsal VM (make rehearsal-destroy)" destroy_vm
   fi
   [ -z "$SIGNIN_DIR" ] || rm -rf "$SIGNIN_DIR"
@@ -388,31 +436,51 @@ finish() {
 run_steps() { # VERSION
   step "fetch the checkout at the release's commit" prepare_checkout "$1" || return 0
   step "install the checkout's dependencies" install_dependencies || return 0
+  if [ -n "$KEPT" ]; then
+    kept_steps || return 0
+  else
+    fresh_steps || return 0
+  fi
+  # Every suite runs even when an earlier one fails, so one report holds all.
+  step "smoke test with a Dex sign-in (make smoke-test)" smoke || true
+  step "security suite (make security-test)" security || true
+  step "noisy-neighbour run (make load-test N=5)" noisy_neighbour || true
+}
+
+# The kept VM, from its "ready" snapshot of main.  A failed step returns
+# non-zero, so the suites do not run.
+kept_steps() {
+  [ -n "$DRY_RUN" ] || ROLLED=1
+  step "roll the kept VM back to ${SNAPSHOT} (make rehearsal-rollback)" rollback_vm || return 1
+  step "check the VM and its address" vm_address || return 1
+  [ -n "$DRY_RUN" ] || IP=$(cat "${RUN}/vm.ip")
+  step "upgrade to the release (apt install of the published package)" upgrade_package || return 1
+  step "follow setup to its end" follow_setup || return 1
+}
+
+# A fresh VM.  A failed step returns non-zero, so the suites do not run.
+fresh_steps() {
   if [ -z "$DRY_RUN" ]; then
     # The check at the start was minutes ago, so it is made again under the
     # lock, right before the create.
     if vm_exists; then
       log "skipped: ${REHEARSAL_NAME} appeared during the run, so someone is using the rehearsal VM"
       SKIPPED="a rehearsal VM exists"
-      return 0
+      return 1
     fi
     CREATE_FROM_EMPTY=1
   fi
-  step "create the rehearsal VM (make rehearsal-up)" create_vm || return 0
+  step "create the rehearsal VM (make rehearsal-up)" create_vm || return 1
   [ -n "$DRY_RUN" ] || VM_MADE=1
-  step "check the VM and its address" vm_address || return 0
+  step "check the VM and its address" vm_address || return 1
   [ -n "$DRY_RUN" ] || IP=$(cat "${RUN}/vm.ip")
-  step "add the published apt repository" add_repository || return 0
-  step "apt install portikus" install_package || return 0
-  step "follow setup to its end" follow_setup || return 0
-  step "first sign-in: new password, second factor, acceptable use" first_signin || return 0
-  step "trust the mock LMS on the VM (make lti-mock-register)" register_mock_lms || return 0
-  step "build the workspace image (make build-workspace-image)" build_image || return 0
-  step "snapshot the VM (make rehearsal-snapshot)" snapshot || return 0
-  # Every suite runs even when an earlier one fails, so one report holds all.
-  step "smoke test with a Dex sign-in (make smoke-test)" smoke || true
-  step "security suite (make security-test)" security || true
-  step "noisy-neighbour run (make load-test N=5)" noisy_neighbour || true
+  step "add the published apt repository" add_repository || return 1
+  step "apt install portikus" install_package || return 1
+  step "follow setup to its end" follow_setup || return 1
+  step "first sign-in: new password, second factor, acceptable use" first_signin || return 1
+  step "trust the mock LMS on the VM (make lti-mock-register)" register_mock_lms || return 1
+  step "build the workspace image (make build-workspace-image)" build_image || return 1
+  step "snapshot the VM (make rehearsal-snapshot)" snapshot || return 1
 }
 
 main() {
@@ -435,10 +503,26 @@ main() {
     # Every make this run starts takes the same lock and must not wait on us.
     export REHEARSAL_LOCK_HELD=1
   fi
+  # A VM is the kept one only with its snapshot and sign-in file; without
+  # them it is someone's VM in the middle of a run, so the night is a skip.
   if vm_exists; then
-    log "skipped: ${REHEARSAL_NAME} exists, so someone is using the rehearsal VM"
-    [ -n "$DRY_RUN" ] || note_skip "a rehearsal VM exists"
-    return 0
+    if ! has_ready_snapshot; then
+      log "skipped: ${REHEARSAL_NAME} exists without a ${SNAPSHOT} snapshot, so it is not the kept VM; take one with make rehearsal-snapshot"
+      [ -n "$DRY_RUN" ] || note_skip "the rehearsal VM has no ${SNAPSHOT} snapshot"
+      return 0
+    fi
+    if [ ! -f "$KEPT_SIGNIN" ]; then
+      log "skipped: the kept VM has no sign-in file ${KEPT_SIGNIN}; save the one for its ${SNAPSHOT} snapshot there, mode 0600"
+      [ -n "$DRY_RUN" ] || note_skip "the kept VM has no sign-in file"
+      return 0
+    fi
+    if hold_is_fresh; then
+      log "skipped: the rehearsal VM is held ($(tr '\n' ' ' <"$HOLD")); make rehearsal-release ends the hold"
+      [ -n "$DRY_RUN" ] || note_skip "the rehearsal VM is held"
+      return 0
+    fi
+    [ ! -e "$HOLD" ] || log "ignoring the stale hold ${HOLD}, older than 12 hours: $(tr '\n' ' ' <"$HOLD")"
+    KEPT=1
   fi
   # Only decides whether to test; apt checks the signatures at install.
   packages=$(curl -fsS --max-time 60 "${APT_BASE}/dists/trixie/main/binary-amd64/Packages") \
@@ -449,10 +533,18 @@ main() {
     log "nothing new: the newest release ${newest} was tested"
     return 0
   fi
-  log "testing ${newest}; last tested ${last:-none}"
+  if [ -n "$KEPT" ]; then
+    log "testing ${newest} on the kept VM ${REHEARSAL_NAME}; last tested ${last:-none}"
+  else
+    log "testing ${newest} on a new VM; last tested ${last:-none}"
+  fi
   if [ -n "$DRY_RUN" ]; then
     run_steps "$newest"
-    echo "  would run: destroy the rehearsal VM (make rehearsal-destroy), on every exit path"
+    if [ -n "$KEPT" ]; then
+      echo "  would run: roll the kept VM back to ${SNAPSHOT} (make rehearsal-rollback), on every exit path; never destroy it or replace its snapshot"
+    else
+      echo "  would run: destroy the rehearsal VM (make rehearsal-destroy), on every exit path"
+    fi
     echo "  would report a failure on the open \"${ISSUE_TITLE}\" issue and by Pushover"
     return 0
   fi
@@ -465,6 +557,8 @@ main() {
   trap finish EXIT
   trap 'exit 143' TERM
   trap 'exit 130' INT
+  # A private copy, so the smoke test's mode check holds whatever the original's mode.
+  [ -z "$KEPT" ] || install -m 0600 "$KEPT_SIGNIN" "${SIGNIN_DIR}/admin-signin"
   run_steps "$newest"
 }
 

@@ -189,6 +189,32 @@ the egress proxy is unchanged. The smoke test then tests, keeps and rolls
 back a trial of the mock, and leaves Dex passwords in force. `make
 rehearsal-oidc-mock-remove` takes it away.
 
+### The kept rehearsal VM
+
+The rehearsal VM, `portikus-rehearsal`, and its "ready" snapshot are kept
+between epics; nobody destroys them at the end of one. After each epic
+merges, the snapshot is refreshed to main: `make rehearsal-rollback`, `make
+deploy-app` from main, the full smoke test with the sign-in file and `make
+security-test`, and `make rehearsal-snapshot` only when both pass with no
+failures; otherwise the old snapshot stays and the failures are reported.
+An epic's VM runs start from that snapshot, and a clean `make install-test
+KEEP_VM=1` runs only when the epic changes install, upgrade, packaging or
+migrations (it destroys the VM and its snapshot, so a new snapshot follows
+it). Whoever takes the snapshot saves the matching sign-in file (email,
+password, second-factor secret) as `~/.config/portikus/rehearsal-signin`,
+mode 0600, for the scheduled run.
+
+Whoever uses the kept VM, for an epic run or a snapshot refresh, runs
+`make rehearsal-hold WHY="<what for>"` before the first VM command and
+`make rehearsal-release` when done, also after a failure. The hold is a
+file beside the rehearsal lock, `~/.local/state/portikus/rehearsal.hold`,
+naming who holds it, why and since when. The scheduled run skips the kept
+VM while it exists; a hold older than 12 hours is taken as left behind,
+and the run logs that and ignores it. `make rehearsal-rollback`, `make
+deploy-app` and the test suites do not take the rehearsal lock, so the
+hold is what keeps the run from rolling the VM back in the middle of
+someone's work.
+
 ### Scheduled rehearsal run
 
 A systemd user timer on the development host runs
@@ -212,47 +238,61 @@ was off starts at the next boot.
 Each run:
 
 1. Takes the rehearsal lock, `~/.local/state/portikus/rehearsal.lock`, and
-   holds it for the whole run. `make rehearsal-up` and `make
-   rehearsal-destroy` take the same lock, so a developer's create or
-   destroy cannot start while a run is under way and waits (15 minutes,
-   `REHEARSAL_LOCK_WAIT`, then fails with a message that names the lock)
-   when a run began first. The run skips, records nothing and exits 0
-   when the lock is held or when `portikus-rehearsal` already exists,
-   because someone is using the rehearsal VM. It checks for the VM a
-   second time right before it creates one, and destroys a VM on the way
-   out only when its own create began from none.
-2. Reads the newest `portikus` version from the published apt repository,
+   holds it for the whole run. `make rehearsal-up`, `make
+   rehearsal-destroy` and `make rehearsal-oidc-mock` take the same lock,
+   so a developer's create or destroy cannot start while a run is under
+   way and waits (15 minutes, `REHEARSAL_LOCK_WAIT`, then fails with a
+   message that names the lock) when a run began first. The run skips,
+   records nothing and exits 0 when the lock is held.
+2. Decides how to test. When `portikus-rehearsal` exists with its "ready"
+   snapshot and the kept sign-in file exists, it uses that kept VM. When
+   the VM exists without the snapshot or the sign-in file, it skips and
+   logs which is missing, because the VM is then someone's in the middle
+   of a run. It also skips the kept VM while a hold under 12 hours old
+   exists, and logs who holds it. When no VM exists, it makes one; a hold
+   does not change that.
+3. Reads the newest `portikus` version from the published apt repository,
    the source `packaging/tests/fetch-published-deb.sh` uses, and stops
    when it is not newer than `~/.local/state/portikus/rehearsal-nightly/last-tested`.
-3. Fetches its own clone, `~/.local/share/portikus/rehearsal-nightly/checkout`,
+4. Fetches its own clone, `~/.local/share/portikus/rehearsal-nightly/checkout`,
    and resets it to the commit the release was built from (the `+g<hash>`
    in its version), or to `origin/main` when that commit is missing. The
    release's own tests and image recipe then match its package. It never
    touches a developer's checkout.
-4. Runs `make rehearsal-up`, installs the release with apt as
+5. On the kept VM: `make rehearsal-rollback`, then installs the release
+   over main's state as an upgrade (`fetch-published-deb.sh` from that
+   checkout downloads and checks the package, and apt installs it), and
+   follows setup. It uses a private copy of the kept sign-in file.
+   With no VM: it checks for the VM a second time right before it creates
+   one, runs `make rehearsal-up`, installs the release with apt as
    docs/INSTALL.md describes, follows setup, signs in as the administrator
    (new password, second factor, acceptable use) into a three-line sign-in
    file in a private temporary directory, trusts the mock LMS, then runs
-   `make build-workspace-image`, `make rehearsal-snapshot`, the full `make
-   smoke-test` with that sign-in file, `make security-test`, and the
-   noisy-neighbour run (`make load-test N=5`: four students and one
-   abusive workspace, about 20 minutes, docs/SPEC.md section 25.2). The
-   noisy-neighbour run goes ahead even when the smoke or security step
-   failed, and a breach of its limits fails the night.
-5. Destroys the VM with `make rehearsal-destroy` on every exit path, and
-   removes the sign-in file.
+   `make build-workspace-image` and `make rehearsal-snapshot`.
+6. Runs the full `make smoke-test` with the sign-in file, `make
+   security-test`, and the noisy-neighbour run (`make load-test N=5`: four
+   students and one abusive workspace, about 20 minutes, docs/SPEC.md
+   section 25.2). Each goes ahead even when the one before it failed, and
+   a breach of the noisy-neighbour limits fails the night.
+7. On every exit path after its first rollback, rolls the kept VM back to
+   "ready" again; it never destroys the kept VM or replaces its snapshot.
+   A VM it made itself it destroys with `make rehearsal-destroy` on every
+   exit path, but only when its own create began from none. Either way it
+   removes the sign-in file it used.
 
 A step fails when any command in it fails, not only its last. The remote
-half of the sign-in is `infra/tests/first-signin-remote.sh`, which
+half of the new VM's sign-in is `infra/tests/first-signin-remote.sh`, which
 `infra/tests/install-test.sh` and the run both copy to the VM from their
 own checkout; the run's checkout is at the release's commit, so the flow
 matches the release under test. A release built before that file existed
-fails the sign-in step with a message saying so.
+fails the sign-in step with a message saying so. On the kept VM, a release
+older than the snapshot's version fails the upgrade step, because apt does
+not downgrade there.
 
 A skip sends nothing, except that the third night in a row that skips,
-because a VM exists or the lock is held, sends one Pushover notice (the
-count is `skips` in the state directory; any run that does not skip
-resets it). A skip never opens a GitHub issue.
+for any of the reasons above, sends one Pushover notice (the count is
+`skips` in the state directory; any run that does not skip resets it). A
+skip never opens a GitHub issue.
 
 Each step's log is in a dated directory under
 `~/.local/state/portikus/rehearsal-nightly/runs/`; the newest 14 are kept,
@@ -272,7 +312,8 @@ its token is in the desktop keyring, so a run while that keyring is
 locked reaches only Pushover.
 
 To see what a run would do without doing it, run
-`~/.local/libexec/portikus/rehearsal-nightly.sh --dry-run`. To start a real
+`~/.local/libexec/portikus/rehearsal-nightly.sh --dry-run`; it says which
+way it would test and lists those steps. To start a real
 run now, run `systemctl --user start --no-block portikus-rehearsal-nightly.service`.
 Delete `last-tested` first to test the newest release again.
 
