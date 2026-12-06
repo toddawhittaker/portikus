@@ -127,6 +127,7 @@ test("end reasons are the audit's plus expiry", () => {
 		"archived",
 		"helper_removed",
 		"expired",
+		"course_closed",
 	]);
 });
 

@@ -17,6 +17,7 @@ export const LiveHelpEndReason = z.enum([
 	"archived",
 	"helper_removed",
 	"expired",
+	"course_closed",
 ]);
 export type LiveHelpEndReason = z.infer<typeof LiveHelpEndReason>;
 

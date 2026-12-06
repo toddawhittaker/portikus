@@ -355,7 +355,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
 		});
 		registerCertificateEdgeRoutes(instance);
 		registerLtiRoutes(instance, deps);
-		registerCourseRoutes(instance, deps);
+		registerCourseRoutes(instance, routeDeps);
 		registerCourseRosterRoutes(instance, deps);
 		registerCourseShareRoutes(instance, deps);
 		registerProjectShareRoutes(instance, deps);
@@ -421,7 +421,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
 		registerAdminPricingRoutes(instance, deps);
 		registerAssistantRoutes(instance, deps);
 		registerAdminLmsRoutes(instance, deps);
-		registerAdminCourseRoutes(instance, deps);
+		registerAdminCourseRoutes(instance, routeDeps);
 		registerAdminAddressRoutes(instance, deps, nonces, deps.certificateNet);
 		registerAdminSigninRoutes(instance, deps);
 		registerReinstallNoteRoutes(instance, deps);

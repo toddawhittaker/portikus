@@ -16,6 +16,7 @@ const COURSE = {
 	title: "CS 101",
 	platformName: "canvas",
 	profile: "agentic",
+	closedAt: null,
 };
 
 function stub(

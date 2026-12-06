@@ -1,18 +1,21 @@
 import { requireUser } from "@portikus/auth";
 import {
+	type CourseCloseResponse,
 	type CourseMember,
 	CourseMemberRole,
 	type CourseMembersResponse,
-	CourseProfile,
 	type CourseProfileResponse,
 	type CoursesResponse,
 	SetCourseProfileRequest,
 	WorkspaceState,
 } from "@portikus/contracts";
 import { recordAudit } from "@portikus/db";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { setCourseClosed } from "../courses/close.js";
+import { courseListItem } from "../courses/list-item.js";
 import { taughtCourseId, teachesCourse } from "../courses/membership.js";
 import { setCourseProfile } from "../courses/profile.js";
+import { liftRemoval, removedMembers } from "../courses/removals.js";
 import {
 	courseRoster,
 	membershipSubjects,
@@ -20,16 +23,18 @@ import {
 } from "../courses/roster.js";
 import type { ServerDeps } from "../deps.js";
 import { CourseMemberParam, parseOr400, sendError } from "../http.js";
+import type { BridgeForwards } from "../preview/bridge.js";
 
 /**
  * The Course page. Only a course's instructors see it; for anyone else it
  * does not exist. No email, subject or workspace id ever leaves here; the
- * member's user id does, so an instructor can remove them. People on the
- * LMS roster who never launched show as not started (ADR 0058).
+ * member's user id does, so an instructor can remove them or lift a
+ * removal. People on the LMS roster who never launched show as not started
+ * (ADR 0058).
  */
 export function registerCourseRoutes(
 	app: FastifyInstance,
-	{ db, lti }: ServerDeps,
+	{ db, lti, bridge }: ServerDeps & { bridge: BridgeForwards },
 ): void {
 	app.get("/courses", async (request, reply) => {
 		const user = requireUser(request);
@@ -41,19 +46,54 @@ export function registerCourseRoutes(
 				"lti_contexts.title",
 				"lti_contexts.platform_name",
 				"lti_contexts.profile",
+				"lti_contexts.closed_at",
 			])
 			.where("lti_memberships.user_id", "=", user.id)
 			.where("lti_memberships.role", "=", "instructor")
 			.orderBy("lti_contexts.title")
 			.execute();
-		const body: CoursesResponse = rows.map((row) => ({
-			id: row.id,
-			title: row.title,
-			platformName: row.platform_name,
-			profile: CourseProfile.parse(row.profile),
-		}));
+		const body: CoursesResponse = rows.map(courseListItem);
 		return reply.send(body);
 	});
+
+	/** The `:courseId` and `:userId` of a request whose caller teaches that course, or null. */
+	async function taughtCourseMember(
+		request: FastifyRequest,
+	): Promise<{ courseId: string; userId: string } | null> {
+		const user = requireUser(request);
+		const params = CourseMemberParam.safeParse(request.params);
+		if (!params.success) return null;
+		const { courseId } = params.data;
+		return (await teachesCourse(db, { userId: user.id, courseId }))
+			? params.data
+			: null;
+	}
+
+	/** Close or reopen a course the caller teaches (SPEC.md section 5.2). */
+	async function closeOrReopen(
+		request: FastifyRequest,
+		reply: FastifyReply,
+		closed: boolean,
+	) {
+		const user = requireUser(request);
+		const courseId = await taughtCourseId(db, request);
+		if (!courseId) return sendError(reply, 404, "NOT_FOUND", "Not found.");
+		const updated = await setCourseClosed(
+			db,
+			{ courseId, closed, actorUserId: user.id },
+			bridge,
+		);
+		if (!updated) return sendError(reply, 404, "NOT_FOUND", "Not found.");
+		const out: CourseCloseResponse = updated;
+		return reply.send(out);
+	}
+
+	app.post("/courses/:courseId/close", (request, reply) =>
+		closeOrReopen(request, reply, true),
+	);
+	app.post("/courses/:courseId/reopen", (request, reply) =>
+		closeOrReopen(request, reply, false),
+	);
 
 	// The one write an instructor has on the Course page; an administrator
 	// uses PUT /admin/courses/:courseId/profile (SPEC.md §8.7).
@@ -78,7 +118,7 @@ export function registerCourseRoutes(
 		if (!courseId) return sendError(reply, 404, "NOT_FOUND", "Not found.");
 
 		const course = await selectRosterCourse(db, courseId)
-			.select(["title", "platform_name"])
+			.select(["title", "platform_name", "closed_at"])
 			.executeTakeFirstOrThrow();
 		const active = await db
 			.selectFrom("lti_memberships")
@@ -93,7 +133,8 @@ export function registerCourseRoutes(
 			])
 			.where("lti_memberships.context_id", "=", courseId)
 			.execute();
-		// Someone who launched since the last sync is a member now, not a roster row.
+		// Someone who launched since the last sync is a member now, not a roster
+		// row, and someone removed shows as removed.
 		const launched = new Set(
 			(await membershipSubjects(db, courseId, course.platform_issuer)).flatMap(
 				(membership) => membership.subjects,
@@ -104,6 +145,12 @@ export function registerCourseRoutes(
 			.select(["subject", "display_name", "role"])
 			.where("context_id", "=", courseId)
 			.execute();
+		const activeIds = new Set(active.map((row) => row.id));
+		const removed = (await removedMembers(db, courseId, course.platform_issuer)).filter(
+			(row) => !activeIds.has(row.userId),
+		);
+		for (const row of removed)
+			for (const subject of row.subjects) launched.add(subject);
 
 		const members: CourseMember[] = [
 			...active.map(
@@ -128,6 +175,17 @@ export function registerCourseRoutes(
 						workspaceState: null,
 					}),
 				),
+			...removed.map(
+				(row): CourseMember => ({
+					status: "removed",
+					userId: row.userId,
+					displayName: row.displayName,
+					role: "student",
+					lastLaunchAt: null,
+					workspaceState: null,
+					removedAt: row.removedAt,
+				}),
+			),
 		];
 		members.sort(
 			(a, b) =>
@@ -135,23 +193,26 @@ export function registerCourseRoutes(
 		);
 
 		const body: CourseMembersResponse = {
-			course: { id: courseId, title: course.title, platformName: course.platform_name },
+			course: {
+				id: courseId,
+				title: course.title,
+				platformName: course.platform_name,
+				closedAt:
+					course.closed_at === null ? null : new Date(course.closed_at).toISOString(),
+			},
 			roster: courseRoster(lti, course),
 			members,
 		};
 		return reply.send(body);
 	});
 
-	// Deletes one membership row and nothing else; a relaunch from the LMS adds it back.
+	// Deletes one membership row and marks the removal, so a relaunch from
+	// the LMS does not add it back until the removal is lifted (SPEC.md 5.2).
 	app.post("/courses/:courseId/members/:userId/remove", async (request, reply) => {
 		const user = requireUser(request);
-		const params = CourseMemberParam.safeParse(request.params);
-		if (!params.success) return sendError(reply, 404, "NOT_FOUND", "Not found.");
-		const { courseId, userId } = params.data;
-
-		if (!(await teachesCourse(db, { userId: user.id, courseId }))) {
-			return sendError(reply, 404, "NOT_FOUND", "Not found.");
-		}
+		const member = await taughtCourseMember(request);
+		if (!member) return sendError(reply, 404, "NOT_FOUND", "Not found.");
+		const { courseId, userId } = member;
 		if (userId === user.id) {
 			return sendError(
 				reply,
@@ -177,6 +238,11 @@ export function registerCourseRoutes(
 				.where("context_id", "=", courseId)
 				.where("user_id", "=", userId)
 				.execute();
+			await trx
+				.insertInto("lti_membership_removals")
+				.values({ context_id: courseId, user_id: userId, removed_by: user.id })
+				.onConflict((oc) => oc.columns(["context_id", "user_id"]).doNothing())
+				.execute();
 			// Ids only: no names, emails or subjects (ADR 0012).
 			await recordAudit(trx, {
 				actor: `user:${user.id}`,
@@ -199,6 +265,15 @@ export function registerCourseRoutes(
 				"Only students can be removed from a course. Instructors are managed in the LMS.",
 			);
 		}
+		return reply.send({});
+	});
+
+	// The student's next launch adds them back (SPEC.md section 5.2).
+	app.post("/courses/:courseId/members/:userId/lift", async (request, reply) => {
+		const user = requireUser(request);
+		const member = await taughtCourseMember(request);
+		if (!member) return sendError(reply, 404, "NOT_FOUND", "Not found.");
+		await liftRemoval(db, { ...member, actorUserId: user.id });
 		return reply.send({});
 	});
 }

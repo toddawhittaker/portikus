@@ -10,12 +10,14 @@ const CS101 = {
 	title: "CS 101 Intro to Programming",
 	platformName: "canvas",
 	profile: "agentic",
+	closedAt: null,
 };
 const CS240 = {
 	id: "66666666-6666-4666-8666-666666666666",
 	title: "CS 240 Data Structures",
 	platformName: "moodle",
 	profile: "traditional",
+	closedAt: null,
 };
 
 test("each course is a row with its platform and a profile choice that names the course", async () => {

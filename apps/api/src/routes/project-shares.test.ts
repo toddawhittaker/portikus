@@ -10,7 +10,9 @@ import {
 	insertTestLtiMembership,
 	insertTestLtiUser,
 } from "@portikus/db/testing";
+import { sql } from "kysely";
 import { beforeEach, expect } from "vitest";
+import { holdOpen, someoneWaits } from "../testing/held-transaction.js";
 import {
 	buildMatrixWorld,
 	MATRIX_MOCK_USERS,
@@ -423,6 +425,8 @@ dbTest("a closed course cannot be shared to, and is not offered", async () => {
 		.execute();
 	const closed = await asA("POST", shareUrl(), { courseId: other });
 	expect(closed.statusCode).toBe(409);
+	// A code of its own, so the page can tell it from bad input (SPEC.md 5.2).
+	expect(closed.json().code).toBe("COURSE_CLOSED");
 	expect(await openShares()).toEqual([]);
 
 	// Only the open course is left, so it is offered alone and filled in.
@@ -459,5 +463,59 @@ dbTest(
 		expect(await listedProjects(world.instructor, world.courseId)).toEqual([
 			world.a.projectId,
 		]);
+	},
+);
+
+/**
+ * A share for `courseId` written by another transaction that has not
+ * committed, so the route's insert waits on the one-open index and then
+ * loses to it.
+ */
+async function rivalShare(courseId: string) {
+	const rival = await holdOpen(async (trx) => {
+		await trx
+			.insertInto("project_shares")
+			.values({
+				project_id: world.a.projectId,
+				course_id: courseId,
+				ends_at: sql<string>`now() + interval '1 hour'`,
+			})
+			.execute();
+	});
+	return rival;
+}
+
+dbTest(
+	"a start that loses the race to a share for another course is refused as one",
+	async () => {
+		const { courseId: other } = await secondCourse();
+		const rival = await rivalShare(other);
+		const pending = asA("POST", shareUrl(), { courseId: world.courseId });
+		await expect.poll(() => someoneWaits(apiWorld.db)).toBe(true);
+		await rival.commit();
+		const res = await pending;
+		expect(res.statusCode, res.body).toBe(409);
+		expect(res.json().message).toBe(
+			"This project is already shared with another course. Stop that share first.",
+		);
+		const open = await apiWorld.db
+			.selectFrom("project_shares")
+			.select("course_id")
+			.where("ended_at", "is", null)
+			.execute();
+		expect(open).toEqual([{ course_id: other }]);
+	},
+);
+
+dbTest(
+	"a start that loses the race to a share for the same course keeps it",
+	async () => {
+		const rival = await rivalShare(world.courseId);
+		const pending = asA("POST", shareUrl(), { courseId: world.courseId });
+		await expect.poll(() => someoneWaits(apiWorld.db)).toBe(true);
+		await rival.commit();
+		const res = await pending;
+		expect(res.statusCode, res.body).toBe(200);
+		expect(ProjectShareStatus.parse(res.json()).share?.courseId).toBe(world.courseId);
 	},
 );

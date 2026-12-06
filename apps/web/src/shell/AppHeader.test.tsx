@@ -109,6 +109,7 @@ const COURSE = {
 	title: "CS 101 Intro to Programming",
 	platformName: "canvas",
 	profile: "agentic",
+	closedAt: null,
 };
 
 test("an instructor with a course gets a Course link and no Administration link", async () => {
