@@ -10,7 +10,7 @@ import { OPERATIONS, operationByName } from "./index.js";
 
 /**
  * Portikus decides each operation's risk class, and an operation that writes
- * or queues work is never `read` (SPEC.md section 20.4; #2468, #2461). A read
+ * or queues work is never `read` (SPEC.md section 20.4). A read
  * key and a read-only Diagnose conversation must not be able to start work.
  */
 
