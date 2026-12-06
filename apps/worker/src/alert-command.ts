@@ -11,8 +11,8 @@ import {
  * `portikus alert` and `portikus alert-failed` (STACK.md section 15): one
  * alert to every channel in notify.json, through the worker's outbound
  * proxy, with the same bodies the worker sends. Exit 0 when every channel
- * took it or none is set, 1 when one failed or the settings cannot be read,
- * 2 for a usage error.
+ * took it or none is set, 1 when one failed, the settings cannot be read or
+ * production has no proxy, 2 for a usage error.
  */
 export async function runAlertCommand(
 	args: readonly string[],
@@ -26,6 +26,11 @@ export async function runAlertCommand(
 	if (args.length !== 3 || (tone !== "warning" && tone !== "danger")) {
 		print("usage: alert-main.js warning|danger TITLE TEXT");
 		return 2;
+	}
+	// Production never sends directly, as the worker's config refuses (SPEC.md 24.1).
+	if (env.NODE_ENV === "production" && !env.OUTBOUND_PROXY_URL) {
+		printError("portikus: OUTBOUND_PROXY_URL must be set in production; nothing sent");
+		return 1;
 	}
 	const path = env.NOTIFY_FILE || DEFAULT_NOTIFY_FILE;
 	let channels: AlertChannels;

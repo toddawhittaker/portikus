@@ -31,6 +31,7 @@ import {
 	teamsBody,
 	webhookBody,
 } from "./alerts.js";
+import { OUTBOUND_DESTINATIONS } from "./outbound-fetch.js";
 import { collectingLogger } from "./testing.js";
 
 interface Received {
@@ -154,6 +155,29 @@ describe("senders", () => {
 		expect(long.length).toBeLessThanOrEqual(PUSHOVER_MESSAGE_MAX);
 		expect(long).not.toContain("AI explanation");
 		expect(long).toMatch(/^t+…\n\(site-a\)$/);
+	});
+
+	// Alert sends carry a token or a secret URL, so a redirect is never followed (SPEC.md 24.1).
+	test("a redirect is reported as a failure and gets no second request", async () => {
+		const fake = await fakeServer(302);
+		const results = await sendAlert(
+			{
+				...off,
+				pushoverUserKey: "synthetic-user",
+				pushoverAppToken: "synthetic-token",
+				webhookUrl: `${fake.url}/hook`,
+				ntfy: { url: `${fake.url}/topic`, token: "synthetic-ntfy" },
+			},
+			alert,
+			"site-a",
+			`${fake.url}/pushover`,
+		);
+		expect(results).toEqual([
+			{ channel: "pushover", ok: false, error: "HTTP 302" },
+			{ channel: "webhook", ok: false, error: "HTTP 302" },
+			{ channel: "ntfy", ok: false, error: "HTTP 302" },
+		]);
+		expect(fake.got.map((g) => g.path)).toEqual(["/pushover", "/hook", "/topic"]);
 	});
 
 	test("a refused or unreachable send reports an error without the URL", async () => {
@@ -360,6 +384,7 @@ describe("email", () => {
 		const error = await sendMail(
 			smtp,
 			"http://127.0.0.1:3128",
+			OUTBOUND_DESTINATIONS.accountEmail,
 			{ to: "a@example.edu", subject: "Hello", text: "Body" },
 			factory,
 		);
@@ -367,6 +392,8 @@ describe("email", () => {
 		expect(seen.options[0]).toMatchObject({
 			requireTLS: true,
 			proxy: "http://127.0.0.1:3128",
+			connectionTimeout: OUTBOUND_DESTINATIONS.accountEmail.timeoutMs,
+			socketTimeout: OUTBOUND_DESTINATIONS.accountEmail.timeoutMs,
 		});
 		expect(seen.mail[0]).toEqual({
 			from: smtp.from,

@@ -125,12 +125,25 @@ const NotifyFields = {
 };
 
 /**
- * The egress proxy every request leaving the site goes through (ADR 0027):
- * the API's sign-in and LMS keyset requests, and both processes' alerts.
- * Unset sends directly, for development.
+ * The egress proxy every request leaving the site goes through (SPEC.md
+ * section 24.1, "Outbound requests"; ADR 0027). Production must set it;
+ * unset sends directly, for development and tests.
  */
 const OutboundFields = {
 	OUTBOUND_PROXY_URL: z.string().url().optional(),
+};
+
+function requireProductionProxy(config: {
+	NODE_ENV: string;
+	OUTBOUND_PROXY_URL?: string | undefined;
+}): boolean {
+	return config.NODE_ENV !== "production" || config.OUTBOUND_PROXY_URL !== undefined;
+}
+
+const PRODUCTION_PROXY_REFINE = {
+	message:
+		"OUTBOUND_PROXY_URL must be set in production: every outbound call goes through the forward proxy",
+	path: ["OUTBOUND_PROXY_URL"],
 };
 
 function previewSuffixIsDnsName(config: { PREVIEW_SUFFIX: string }): boolean {
@@ -299,6 +312,7 @@ export const ApiConfigSchema = BaseConfig.extend({
 			path: ["AI_TEST_BASE_URL"],
 		},
 	)
+	.refine(requireProductionProxy, PRODUCTION_PROXY_REFINE)
 	.refine(requireProductionHttps("PUBLIC_URL"), {
 		message: productionHttpsMessage("PUBLIC_URL"),
 		path: ["PUBLIC_URL"],
@@ -451,6 +465,7 @@ export const WorkerConfigSchema = BaseConfig.extend({
 		requireProductionSecret("CONTROLLER_TOKEN", DEV_TOKEN),
 		productionSecretMessage("CONTROLLER_TOKEN"),
 	)
+	.refine(requireProductionProxy, PRODUCTION_PROXY_REFINE)
 	.refine(previewSuffixIsDnsName, {
 		message: PREVIEW_SUFFIX_DNS_MESSAGE,
 		path: ["PREVIEW_SUFFIX"],
