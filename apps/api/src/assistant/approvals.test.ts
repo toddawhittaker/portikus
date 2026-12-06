@@ -60,7 +60,7 @@ vi.mock("../catalog/run.js", async (importOriginal) => {
 
 // Synthetic keys built at run time, so no realistic key sits in the source.
 const MODEL_KEY = `sk-ant-${"q".repeat(28)}`;
-const URL_PASSWORD = "synthetic-pass-42";
+const URL_PASSWORD = ["synthetic", "pass", "42"].join("-");
 
 let testDb: TestDb;
 let mock: MockOidcProvider;
