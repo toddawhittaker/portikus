@@ -1,4 +1,5 @@
 import { createOidcClient } from "@portikus/auth";
+import { CourseMembersResponse } from "@portikus/contracts";
 import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
@@ -8,12 +9,13 @@ import { buildServer } from "../server.js";
 import {
 	type FakeLms,
 	LTI_ISSUER,
+	LTI_ROLE,
 	ltiLaunch,
 	resourceLinkClaims,
 	sessionCookieOf,
 	startFakeLms,
 } from "../testing/lti-launch.js";
-import { testConfig } from "../testing/test-support.js";
+import { PUBLIC_URL, testConfig } from "../testing/test-support.js";
 
 /**
  * What a launch does to the course it comes from: the stored roster URL,
@@ -60,11 +62,19 @@ interface LaunchAs {
 	sub?: string;
 	rosterUrl?: string;
 	custom?: Record<string, string>;
+	instructor?: boolean;
 }
 
-function launch({ sub = "sam-1", rosterUrl, custom }: LaunchAs = {}) {
+function launch({ sub = "sam-1", rosterUrl, custom, instructor }: LaunchAs = {}) {
 	return ltiLaunch(app, lms, (nonce) => {
-		const claims = resourceLinkClaims({ sub, ...(custom ? { custom } : {}) }, nonce);
+		const claims = resourceLinkClaims(
+			{
+				sub,
+				...(custom ? { custom } : {}),
+				...(instructor ? { roles: [`${LTI_ROLE}Instructor`] } : {}),
+			},
+			nonce,
+		);
 		if (rosterUrl) claims[NRPS_CLAIM] = { context_memberships_url: rosterUrl };
 		return claims;
 	});
@@ -121,22 +131,34 @@ dbDescribe("the stored roster URL", () => {
 });
 
 dbDescribe("a member removed from the course", () => {
+	let ivyCookie = "";
+
+	/** Ivy, the course's instructor, removes Sam through the Course page's route. */
 	async function removeSam(): Promise<string> {
+		const ivy = await launch({ sub: "ivy-1", instructor: true });
+		ivyCookie = `portikus_session=${sessionCookieOf(ivy)}`;
 		await launch({ sub: "sam-1" });
 		const { id: courseId } = await course();
 		const sam = await userIdOf("sam-1");
-		await testDb.db.transaction().execute(async (trx) => {
-			await trx
-				.deleteFrom("lti_memberships")
-				.where("context_id", "=", courseId)
-				.where("user_id", "=", sam)
-				.execute();
-			await trx
-				.insertInto("lti_membership_removals")
-				.values({ context_id: courseId, user_id: sam })
-				.execute();
+		const res = await app.inject({
+			method: "POST",
+			url: `/courses/${courseId}/members/${sam}/remove`,
+			headers: { cookie: ivyCookie, origin: PUBLIC_URL },
 		});
+		expect(res.statusCode).toBeLessThan(300);
 		return sam;
+	}
+
+	/** Sam's rows on the Course page, and any Not started row (there should be none). */
+	async function samOnCoursePage(sam: string) {
+		const { id: courseId } = await course();
+		const res = await app.inject({
+			url: `/courses/${courseId}/members`,
+			headers: { cookie: ivyCookie },
+		});
+		return CourseMembersResponse.parse(res.json()).members.filter(
+			(member) => member.userId === sam || member.status === "not_started",
+		);
 	}
 
 	test("is signed in by a relaunch but not made a member again", async () => {
@@ -152,6 +174,9 @@ dbDescribe("a member removed from the course", () => {
 		});
 		expect(me.json()).toMatchObject({ id: sam });
 		expect(await membershipOf("sam-1")).toBeUndefined();
+		expect(await samOnCoursePage(sam)).toEqual([
+			expect.objectContaining({ status: "removed", userId: sam }),
+		]);
 	});
 
 	test("a relaunch from a starter link does not create the project", async () => {

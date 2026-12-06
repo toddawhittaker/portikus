@@ -15,6 +15,7 @@ import { type Database, recordAudit } from "@portikus/db";
 import type { FastifyBaseLogger } from "fastify";
 import type { Kysely, Transaction } from "kysely";
 import type { LtiDeps } from "../lti/deps.js";
+import { removedMembers } from "./removals.js";
 
 /** NRPS may leave a name out; the Course page still needs something to show. */
 export const UNNAMED_MEMBER = "Name not shared";
@@ -131,23 +132,21 @@ export interface MembershipSubjects {
 }
 
 /**
- * The LTI subjects of each user at the course's platform: the user's own
- * when they are a course account of this platform, and the linked course
- * account's (ADR 0026).
+ * A membership's subject is its user's own when the user is a course
+ * account of this platform, or the linked course account's (ADR 0026).
  */
-async function subjectsOf(
+export async function membershipSubjects(
 	db: Kysely<Database>,
+	courseId: string,
 	platformIssuer: string,
-	userIds: string[],
-): Promise<Map<string, string[]>> {
-	const subjects = new Map<string, string[]>(userIds.map((id) => [id, []]));
-	if (userIds.length === 0) return subjects;
+): Promise<MembershipSubjects[]> {
 	const ltiIssuer = courseIssuer(platformIssuer);
 	const rows = await db
-		.selectFrom("users as u")
+		.selectFrom("lti_memberships as m")
+		.innerJoin("users as u", "u.id", "m.user_id")
 		.leftJoin("account_links as al", (join) =>
 			join
-				.onRef("al.user_id", "=", "u.id")
+				.onRef("al.user_id", "=", "m.user_id")
 				.on("al.platform_issuer", "=", platformIssuer),
 		)
 		.leftJoin("users as cu", (join) =>
@@ -156,61 +155,20 @@ async function subjectsOf(
 				.on("cu.oidc_issuer", "=", ltiIssuer),
 		)
 		.select([
-			"u.id",
+			"m.user_id",
+			"m.role",
 			"u.oidc_issuer",
 			"u.oidc_subject",
 			"cu.oidc_subject as linked_subject",
 		])
-		.where("u.id", "in", userIds)
+		.where("m.context_id", "=", courseId)
 		.execute();
-	for (const row of rows) {
-		const list = subjects.get(row.id) ?? [];
-		if (row.oidc_issuer === ltiIssuer) list.push(row.oidc_subject);
-		if (row.linked_subject !== null) list.push(row.linked_subject);
-	}
-	return subjects;
-}
-
-/** Each membership of the course with its user's subjects at the course's platform. */
-export async function membershipSubjects(
-	db: Kysely<Database>,
-	courseId: string,
-	platformIssuer: string,
-): Promise<MembershipSubjects[]> {
-	const rows = await db
-		.selectFrom("lti_memberships")
-		.select(["user_id", "role"])
-		.where("context_id", "=", courseId)
-		.execute();
-	const subjects = await subjectsOf(
-		db,
-		platformIssuer,
-		rows.map((row) => row.user_id),
-	);
-	return rows.map((row) => ({
-		userId: row.user_id,
-		role: row.role,
-		subjects: subjects.get(row.user_id) ?? [],
-	}));
-}
-
-/** The subjects of everyone removed from the course; a sync never lists them again. */
-async function removedSubjects(
-	db: Kysely<Database>,
-	courseId: string,
-	platformIssuer: string,
-): Promise<Set<string>> {
-	const rows = await db
-		.selectFrom("lti_membership_removals")
-		.select("user_id")
-		.where("context_id", "=", courseId)
-		.execute();
-	const subjects = await subjectsOf(
-		db,
-		platformIssuer,
-		rows.map((row) => row.user_id),
-	);
-	return new Set([...subjects.values()].flat());
+	return rows.map((row) => {
+		const subjects: string[] = [];
+		if (row.oidc_issuer === ltiIssuer) subjects.push(row.oidc_subject);
+		if (row.linked_subject !== null) subjects.push(row.linked_subject);
+		return { userId: row.user_id, role: row.role, subjects };
+	});
 }
 
 /** Which result a failed fetch records; no detail of the LMS's answer is kept. */
@@ -289,7 +247,11 @@ async function applyRoster(
 		});
 	}
 
-	const removed = await removedSubjects(trx, course.id, course.platform_issuer);
+	const removed = new Set(
+		(await removedMembers(trx, course.id, course.platform_issuer)).flatMap(
+			(member) => member.subjects,
+		),
+	);
 	const notStarted = active.filter(
 		(member) => !onRoster.has(member.userId) && !removed.has(member.userId),
 	);

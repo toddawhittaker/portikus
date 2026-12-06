@@ -166,26 +166,49 @@ test("a launch during a slow sync keeps the newer membership on the Course page"
 	}
 });
 
-test("a member removed in Portikus who launches again is not back on the roster", async ({
+test("a member removed in Portikus who launches again stays removed, even after a roster sync", async ({
 	browser,
 }) => {
 	const { lee, course, close } = await leeAndRoy(browser);
 	try {
 		const id = await leeId();
-		// What removing a member writes: the membership goes, the mark stays.
-		await query(
-			`with c as (select id from lti_contexts where context_id = 'mock-course-cs330'),
-			 gone as (delete from lti_memberships where user_id = $1 and context_id in (select id from c))
-			 insert into lti_membership_removals (context_id, user_id) select id, $1 from c`,
-			[id],
-		);
+		const table = course.getByTestId("course-members");
+		await leeRow(course)
+			.getByRole("button", { name: "Actions for Lee Learner" })
+			.click();
+		await course
+			.getByRole("menu", { name: "Actions for Lee Learner" })
+			.getByRole("menuitem", { name: "Remove from course" })
+			.click();
+		const dialog = course.getByTestId("dialog-remove-member");
+		await dialog.getByRole("button", { name: "Remove from course" }).click();
+		await expect(dialog).toBeHidden();
+
+		// Lee opens Portikus from the course again, and the LMS still lists Lee.
 		await launchAs(lee, { person: "lee", course: "cs330" });
 		await syncRoster(course);
 		await expect(course.getByTestId("roster-sync")).toContainText("Roster synced:");
 		await course.reload();
-		await expect(course.getByTestId("course-members")).toBeVisible();
-		// Listed at most as removed: never active and never Not started.
-		await expect(leeRow(course).filter({ hasNotText: /Removed/i })).toHaveCount(0);
+		await expect(table).toBeVisible();
+		await expect(leeRow(course)).toHaveCount(1);
+		await expect(leeRow(course)).not.toContainText("Not started");
+		await expect(
+			leeRow(course).getByRole("button", { name: "Actions for Lee Learner" }),
+		).toHaveCount(0);
+
+		const [cs330] = await query<{ id: string }>(
+			"select id from lti_contexts where context_id = 'mock-course-cs330'",
+		);
+		const body = (await (
+			await course.request.get(`/courses/${cs330?.id}/members`)
+		).json()) as {
+			members: Array<{ displayName: string; status: string; removedAt?: string }>;
+		};
+		expect(
+			body.members.filter((member) => member.displayName === "Lee Learner"),
+		).toEqual([
+			expect.objectContaining({ status: "removed", removedAt: expect.any(String) }),
+		]);
 		const memberships = await query(
 			`select 1 from lti_memberships m join lti_contexts c on c.id = m.context_id
 			 where c.context_id = 'mock-course-cs330' and m.user_id = $1`,
