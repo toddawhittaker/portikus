@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { ApiError } from "../api/request.js";
 import { json, project, renderWithQuery, stubFetch, WORKSPACE } from "../test-utils.js";
-import { isOpenShare, ShareDialog } from "./ShareDialog.js";
+import { isOpenShare, ShareDialog, shareError } from "./ShareDialog.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -260,4 +261,29 @@ test("isOpenShare is false without a share or once the end has passed", () => {
 	expect(isOpenShare(undefined, now)).toBe(false);
 	expect(isOpenShare("2026-10-10T11:59:59.000Z", now)).toBe(false);
 	expect(isOpenShare("2026-10-10T12:00:01.000Z", now)).toBe(true);
+});
+
+test("a closed course's refusal says the course is closed", () => {
+	const closed = shareError(new ApiError(409, "x", "COURSE_CLOSED")) as ApiError;
+	expect(closed.message).toMatch(/^That course is closed/);
+	expect(closed.code).toBe("COURSE_CLOSED");
+	const other = new ApiError(500, "Broken", "INTERNAL");
+	expect(shareError(other)).toBe(other);
+	expect(shareError(null)).toBeNull();
+});
+
+test("starting a share to a closed course shows that it is closed", async () => {
+	stubFetch((_url, init) =>
+		init?.method === "POST"
+			? json(409, { code: "COURSE_CLOSED", message: "That course is closed." })
+			: json(200, NONE),
+	);
+	renderWithQuery(
+		<ShareDialog workspaceId={WORKSPACE.id} project={project()} onClose={vi.fn()} />,
+	);
+
+	fireEvent.click(await screen.findByTestId("share-start"));
+	expect((await screen.findByTestId("dialog-error")).textContent).toContain(
+		"That course is closed, so projects can no longer be shared with its instructors.",
+	);
 });

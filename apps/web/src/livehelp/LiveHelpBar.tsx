@@ -34,6 +34,8 @@ function endedText(
 			return `Live help with ${name} ended because they no longer teach your course.`;
 		case "expired":
 			return `Live help with ${name} ended because its time ran out.`;
+		case "course_closed":
+			return `Live help with ${name} ended because the course was closed.`;
 	}
 	// A background tab can poll after the API stopped keeping the reason.
 	if (now + EXPIRY_SLACK_MS >= Date.parse(before.endsAt)) {

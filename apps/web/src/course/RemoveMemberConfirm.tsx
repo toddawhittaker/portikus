@@ -2,7 +2,10 @@ import type { ActiveCourseMember } from "@portikus/contracts";
 import { ConfirmDialog, ConfirmDialogRoot } from "@portikus/ui";
 import { useRemoveMember } from "./queries.js";
 
-/** Removing a member deletes only their place in this course, never their account. */
+/**
+ * Removing a member deletes only their place in this course, never their
+ * account, and it holds through later launches until lifted (SPEC.md 5.2).
+ */
 export function RemoveMemberConfirm({
 	courseId,
 	courseTitle,
@@ -29,7 +32,8 @@ export function RemoveMemberConfirm({
 				title={`Remove ${member.displayName} from ${courseTitle}?`}
 				description={
 					<>
-						They reappear if they open Portikus from the course again.
+						They stay removed, even if they open Portikus from the course again, until
+						you lift the removal.
 						{remove.isError ? (
 							<span
 								className="mt-2 block text-status-error"
@@ -41,7 +45,7 @@ export function RemoveMemberConfirm({
 						) : null}
 					</>
 				}
-				lost={["their row on this Course page"]}
+				lost={["their place in this course"]}
 				survives={["their account", "their workspace and files", "their other courses"]}
 				confirmLabel="Remove from course"
 				pending={remove.isPending}

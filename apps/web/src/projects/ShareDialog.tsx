@@ -2,6 +2,7 @@ import type { Project, ShareAudienceCourse, ShareViewer } from "@portikus/contra
 import { SHARE_DURATION_HOURS } from "@portikus/contracts";
 import { Button, Dialog, DialogRoot, Skeleton } from "@portikus/ui";
 import { useEffect, useState } from "react";
+import { ApiError } from "../api/request.js";
 import { DialogError } from "../common/DialogError.js";
 import { shortTime, timeAgo, timeLeft } from "../text.js";
 import { useChangeProjectShare, useProjectShare } from "./queries.js";
@@ -148,6 +149,18 @@ function ShareViewers({ viewers, now }: { viewers: ShareViewer[]; now: number })
 	);
 }
 
+/** A closed course's refusal says why sharing with it stopped (SPEC.md section 5.2). */
+export function shareError(error: unknown): unknown {
+	if (error instanceof ApiError && error.code === "COURSE_CLOSED") {
+		return new ApiError(
+			error.status,
+			"That course is closed, so projects can no longer be shared with its instructors.",
+			error.code,
+		);
+	}
+	return error;
+}
+
 /**
  * Share one project, read-only, with the instructors of one of the student's
  * courses (SPEC.md §5.2). The dialog asks which course only when there are
@@ -270,7 +283,7 @@ export function ShareDialog({
 							project files.
 						</p>
 						{sharing ? <ShareViewers viewers={viewers} now={now} /> : null}
-						<DialogError error={change.error} />
+						<DialogError error={shareError(change.error)} />
 					</>
 				)}
 			</Dialog>

@@ -143,6 +143,19 @@ test("a last sync that applied nothing reads Last tried, with the reason in word
 	expect(status.querySelector("time")?.getAttribute("datetime")).toBe(SYNCED);
 });
 
+test("an invalid roster names every way it can be refused, in plain words", async () => {
+	serve({ roster: { available: true, syncedAt: SYNCED, result: "invalid" } });
+	renderApp(`/course/${COURSE.id}`);
+
+	const status = await screen.findByTestId("roster-status");
+	expect(status.textContent).toContain("larger or shaped differently");
+	expect(status.textContent).toContain(
+		"address the learning system's registration does not approve",
+	);
+	expect(status.textContent).toContain("named a different course");
+	expect(status.textContent).toContain("Ask an administrator");
+});
+
 test("a roster refused for leaving no instructor says so", async () => {
 	serve({ roster: { available: true, syncedAt: SYNCED, result: "no_instructor" } });
 	renderApp(`/course/${COURSE.id}`);

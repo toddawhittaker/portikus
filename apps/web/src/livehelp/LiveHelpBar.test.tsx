@@ -200,6 +200,9 @@ test("liveHelpChange says why a session ended", () => {
 	expect(say("expired")).toBe(
 		"Live help with Ivy Instructor ended because its time ran out.",
 	);
+	expect(say("course_closed")).toBe(
+		"Live help with Ivy Instructor ended because the course was closed.",
+	);
 	// With no reason kept, the time decides.
 	expect(say(null)).toBe("Live help with Ivy Instructor ended.");
 	expect(liveHelpChange(ending, null, null, false, now)).toBe(

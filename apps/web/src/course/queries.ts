@@ -1,6 +1,7 @@
 import {
 	AgentUsageResponse,
 	type AgentUsageWindow,
+	CourseCloseResponse,
 	CourseMembersResponse,
 	type CourseProfile,
 	CourseProfileResponse,
@@ -83,7 +84,10 @@ export function useSetCourseProfile(courseId: string) {
 	});
 }
 
-/** Removes one member; the row leaves the cached roster at once. */
+/**
+ * Removes one member. The row stays, marked removed, because the removal
+ * holds through later launches until it is lifted (SPEC.md section 5.2).
+ */
 export function useRemoveMember(courseId: string) {
 	const client = useQueryClient();
 	return useMutation({
@@ -92,13 +96,77 @@ export function useRemoveMember(courseId: string) {
 				method: "POST",
 			}),
 		onSuccess: (_body, userId) => {
+			const removedAt = new Date().toISOString();
 			client.setQueryData<CourseMembersResponse>(
 				["courses", courseId, "members"],
 				(old) =>
 					old && {
 						...old,
-						members: old.members.filter((member) => member.userId !== userId),
+						members: old.members.map((member) =>
+							member.status === "active" && member.userId === userId
+								? {
+										status: "removed" as const,
+										userId,
+										displayName: member.displayName,
+										role: member.role,
+										lastLaunchAt: null,
+										workspaceState: null,
+										removedAt,
+									}
+								: member,
+						),
 					},
+			);
+		},
+	});
+}
+
+/**
+ * Lifts a removal: the row leaves the list until they open Portikus from the
+ * course again, or comes back as not started when the roster lists them.
+ */
+export function useLiftRemoval(courseId: string) {
+	const client = useQueryClient();
+	return useMutation({
+		mutationFn: (userId: string) =>
+			request(z.unknown(), `/courses/${courseId}/members/${userId}/lift`, {
+				method: "POST",
+			}),
+		onSuccess: (_body, userId) => {
+			client.setQueryData<CourseMembersResponse>(
+				["courses", courseId, "members"],
+				(old) =>
+					old && {
+						...old,
+						members: old.members.filter(
+							(member) => !(member.status === "removed" && member.userId === userId),
+						),
+					},
+			);
+			return client.invalidateQueries({ queryKey: ["courses", courseId, "members"] });
+		},
+	});
+}
+
+/** Closes or reopens a course the caller teaches; the page and the course list take the new state. */
+export function useSetCourseClosed(courseId: string) {
+	const client = useQueryClient();
+	return useMutation({
+		mutationFn: (close: boolean) =>
+			request(
+				CourseCloseResponse,
+				`/courses/${courseId}/${close ? "close" : "reopen"}`,
+				{ method: "POST" },
+			),
+		onSuccess: (saved) => {
+			client.setQueryData<CourseMembersResponse>(
+				["courses", courseId, "members"],
+				(old) => old && { ...old, course: { ...old.course, closedAt: saved.closedAt } },
+			);
+			client.setQueryData<CoursesResponse>(["courses"], (old) =>
+				old?.map((course) =>
+					course.id === saved.id ? { ...course, closedAt: saved.closedAt } : course,
+				),
 			);
 		},
 	});

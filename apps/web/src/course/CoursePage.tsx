@@ -1,6 +1,12 @@
-import type { ActiveCourseMember, CourseMember } from "@portikus/contracts";
+import type {
+	ActiveCourseMember,
+	CourseMember,
+	CourseSummary,
+	RemovedCourseMember,
+} from "@portikus/contracts";
 import {
 	Badge,
+	Button,
 	Icon,
 	IconButton,
 	Menu,
@@ -18,6 +24,7 @@ import { AssistantProvider } from "../assistant/AssistantContext.js";
 import { AssistantButton, AssistantPanel } from "../assistant/AssistantPanel.js";
 import { usePageTitle } from "../pageTitle.js";
 import { useMe } from "../useMe.js";
+import { CloseCourseConfirm } from "./CloseCourseConfirm.js";
 import { CourseFrame } from "./CourseFrame.js";
 import { LiveHelpCard, MemberCounts } from "./CourseGlance.js";
 import { CourseEyebrow } from "./CourseHead.js";
@@ -25,6 +32,7 @@ import { CourseProfile } from "./CourseProfile.js";
 import { CourseStatus } from "./CourseStatus.js";
 import { CourseStuck } from "./CourseStuck.js";
 import { CourseUsage } from "./CourseUsage.js";
+import { LiftRemovalConfirm } from "./LiftRemovalConfirm.js";
 import { useLiveSessions } from "./live/queries.js";
 import {
 	attentionFirst,
@@ -34,7 +42,7 @@ import {
 	type MemberFilter,
 	waitingText,
 } from "./memberFilter.js";
-import { useCourseMembers } from "./queries.js";
+import { useCourseMembers, useLiftRemoval, useSetCourseClosed } from "./queries.js";
 import { RemoveMemberConfirm } from "./RemoveMemberConfirm.js";
 import { RosterStatus } from "./RosterStatus.js";
 import { useCourseShares } from "./shared/queries.js";
@@ -76,15 +84,20 @@ export function memberKey(member: CourseMember, all: readonly CourseMember[]): s
 	return member.userId ?? `roster-${all.indexOf(member)}`;
 }
 
-/** The member whose Remove button takes focus after one is removed: the next, else the previous. */
-export function nextRemovable(
+/** A row with an actions menu: Remove for an active student, Lift removal for a removed one. */
+function hasActions(member: CourseMember, myId: string | null): boolean {
+	return canRemove(member, myId) || member.status === "removed";
+}
+
+/** The member whose actions button takes focus after a row leaves: the next, else the previous. */
+export function nextActionable(
 	members: CourseMember[],
-	removedId: string,
+	goneId: string,
 	myId: string | null,
 ): string | null {
-	const index = members.findIndex((member) => member.userId === removedId);
+	const index = members.findIndex((member) => member.userId === goneId);
 	const others = (list: CourseMember[]) =>
-		list.find((member) => canRemove(member, myId))?.userId ?? null;
+		list.find((member) => hasActions(member, myId))?.userId ?? null;
 	return (
 		others(members.slice(index + 1)) ??
 		others(members.slice(0, index).reverse()) ??
@@ -93,7 +106,16 @@ export function nextRemovable(
 }
 
 /** When a member last launched; someone on the roster who never has reads "Never". */
-function LastLaunch({ at }: { at: string | null }) {
+function LastLaunch({ member }: { member: CourseMember }) {
+	// Removing deletes the membership, and its launch time with it.
+	if (member.status === "removed")
+		return (
+			<>
+				<span aria-hidden="true">—</span>
+				<span className="sr-only">Not recorded</span>
+			</>
+		);
+	const at = member.lastLaunchAt;
 	if (at === null) return <>Never</>;
 	return <time dateTime={at}>{dateTimeText(at)}</time>;
 }
@@ -197,6 +219,7 @@ function MemberRow({
 	waitingLabel,
 	removable,
 	onRemove,
+	onLift,
 }: {
 	rowId: string;
 	member: CourseMember;
@@ -206,9 +229,13 @@ function MemberRow({
 	waitingLabel: string | null;
 	removable: boolean;
 	onRemove: (member: ActiveCourseMember) => void;
+	onLift: (member: RemovedCourseMember) => void;
 }) {
 	return (
-		<tr data-waiting={waitingLabel ? "" : undefined}>
+		<tr
+			data-waiting={waitingLabel ? "" : undefined}
+			data-removed={member.status === "removed" ? "" : undefined}
+		>
 			{/* Named by the name alone, so the other cells' row header is not
 		    read with the role and launch folded under it. */}
 			<th
@@ -221,16 +248,21 @@ function MemberRow({
 					{ROLE_LABEL[member.role]}
 					<span aria-hidden="true"> · </span>
 					<span className="sr-only">, </span>
-					Last launch <LastLaunch at={member.lastLaunchAt} />
+					Last launch <LastLaunch member={member} />
 				</span>
 			</th>
 			<td className={`${WIDE_ONLY} pk-cell-muted`}>{ROLE_LABEL[member.role]}</td>
 			<td className={WIDE_ONLY}>
-				<LastLaunch at={member.lastLaunchAt} />
+				<LastLaunch member={member} />
 			</td>
 			<td>
 				<span className="pk-members-state">
-					{member.workspaceState ? (
+					{member.status === "removed" ? (
+						<span className="pk-cell-muted" data-testid="course-member-removed">
+							Removed{" "}
+							<time dateTime={member.removedAt}>{dateTimeText(member.removedAt)}</time>
+						</span>
+					) : member.workspaceState ? (
 						<StateBadge
 							state={member.workspaceState}
 							statusRole={false}
@@ -266,7 +298,27 @@ function MemberRow({
 							</span>
 						</Link>
 					))}
-					{!removable || member.status !== "active" ? null : (
+					{member.status === "removed" ? (
+						<MenuRoot>
+							<MenuTrigger asChild>
+								<IconButton
+									icon="more"
+									size="sm"
+									label={`Actions for ${member.displayName}`}
+									data-remove-id={member.userId}
+								/>
+							</MenuTrigger>
+							<Menu label={`Actions for ${member.displayName}`} align="end">
+								<MenuItem
+									icon="restart"
+									testId="course-member-lift"
+									onSelect={() => onLift(member)}
+								>
+									Lift removal
+								</MenuItem>
+							</Menu>
+						</MenuRoot>
+					) : !removable || member.status !== "active" ? null : (
 						<MenuRoot>
 							<MenuTrigger asChild>
 								<IconButton
@@ -291,6 +343,54 @@ function MemberRow({
 				</div>
 			</td>
 		</tr>
+	);
+}
+
+/**
+ * When the course closed and what that means, under the page title; nothing
+ * while it is open (SPEC.md section 5.2).
+ */
+function ClosedNote({ course }: { course: CourseSummary }) {
+	if (course.closedAt === null) return null;
+	return (
+		<p className="pk-text-body pk-muted m-0" data-testid="course-closed-note">
+			Closed <time dateTime={course.closedAt}>{dateTimeText(course.closedAt)}</time>.
+			Students whose courses are all closed can only download their projects.
+		</p>
+	);
+}
+
+/** Close course, or Reopen course once closed, with its confirm dialog. */
+function CloseControl({ course }: { course: CourseSummary }) {
+	const setClosed = useSetCourseClosed(course.id);
+	const [asking, setAsking] = React.useState(false);
+	const closed = course.closedAt !== null;
+	return (
+		<>
+			<Button
+				variant="secondary"
+				iconStart={closed ? undefined : "lock"}
+				onClick={() => {
+					setClosed.reset();
+					setAsking(true);
+				}}
+				data-testid="course-close-toggle"
+			>
+				{closed ? "Reopen course" : "Close course"}
+			</Button>
+			{asking ? (
+				<CloseCourseConfirm
+					courseTitle={course.title}
+					close={!closed}
+					pending={setClosed.isPending}
+					error={setClosed.error}
+					onCancel={() => setAsking(false)}
+					onConfirm={() =>
+						setClosed.mutate(!closed, { onSuccess: () => setAsking(false) })
+					}
+				/>
+			) : null}
+		</>
 	);
 }
 
@@ -323,10 +423,12 @@ function CourseMembers() {
 	const me = useMe();
 	const myId = me.status === "authenticated" ? me.user.id : null;
 	const [removing, setRemoving] = React.useState<ActiveCourseMember | null>(null);
+	const [lifting, setLifting] = React.useState<RemovedCourseMember | null>(null);
+	const lift = useLiftRemoval(courseId);
 	const [removedText, setRemovedText] = React.useState("");
 	const headingRef = React.useRef<HTMLHeadingElement>(null);
-	// Set by a successful removal so the closing dialog focuses what is left.
-	const removedNext = React.useRef<{ next: string | null } | null>(null);
+	// Set by a successful lift, whose row leaves, so the closing dialog focuses what is left.
+	const liftedNext = React.useRef<{ next: string | null } | null>(null);
 	const data = members.data;
 	// An instructor sees each member's open shares; a failed shares read just shows no links.
 	const openShares = shares.data?.shares ?? [];
@@ -354,7 +456,7 @@ function CourseMembers() {
 		<>
 			<div className="pk-admin-head">
 				<CourseEyebrow title={data?.course.title} courseId={courseId} />
-				<div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+				<div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
 					<h1
 						className="pk-text-display pk-admin-title"
 						id="course-title"
@@ -366,7 +468,19 @@ function CourseMembers() {
 					{data ? (
 						<p className="pk-course-source m-0">{data.course.platformName}</p>
 					) : null}
+					{data?.course.closedAt ? (
+						<Badge tone="neutral" data-testid="course-closed-badge">
+							<Icon name="lock" size="sm" />
+							Closed
+						</Badge>
+					) : null}
+					{data ? (
+						<div className="ml-auto">
+							<CloseControl course={data.course} />
+						</div>
+					) : null}
 				</div>
+				{data ? <ClosedNote course={data.course} /> : null}
 				<PageIntro
 					id="course"
 					summary="About the Course page"
@@ -374,10 +488,10 @@ function CourseMembers() {
 					helpHref="/help#instructor-course"
 				>
 					People who have opened Portikus from this course, and, when roster sync is on,
-					people on the course roster who have not yet. Remove takes a student off this
-					page. Their account, workspace and files stay, and they come back if they open
-					Portikus from the course again. You can also choose the interface your
-					students see.
+					people on the course roster who have not yet. Remove takes a student out of
+					the course until you lift the removal. Their account, workspace and files
+					stay. You can also choose the interface your students see, and close the
+					course at the end of term.
 				</PageIntro>
 			</div>
 			{/* A course that could not load has nothing to glance at; the status line says why. */}
@@ -469,9 +583,11 @@ function CourseMembers() {
 											: null
 									}
 									removable={canRemove(member, myId)}
-									onRemove={(who) => {
-										removedNext.current = null;
-										setRemoving(who);
+									onRemove={(who) => setRemoving(who)}
+									onLift={(who) => {
+										liftedNext.current = null;
+										lift.reset();
+										setLifting(who);
 									}}
 								/>
 							))}
@@ -505,22 +621,48 @@ function CourseMembers() {
 					member={removing}
 					onClose={() => setRemoving(null)}
 					onRemoved={() => {
-						removedNext.current = {
-							next: nextRemovable(data.members, removing.userId, myId),
-						};
 						setRemoving(null);
 						setRemovedText(`Removed ${removing.displayName} from ${data.course.title}`);
 					}}
+					// The row stays, marked removed, and its menu now holds Lift removal.
+					returnFocusTo={() =>
+						document.querySelector<HTMLElement>(
+							`[data-remove-id="${removing.userId}"]`,
+						) ?? headingRef.current
+					}
+				/>
+			) : null}
+			{data && lifting ? (
+				<LiftRemovalConfirm
+					courseTitle={data.course.title}
+					displayName={lifting.displayName}
+					pending={lift.isPending}
+					error={lift.error}
+					onCancel={() => setLifting(null)}
+					onConfirm={() =>
+						lift.mutate(lifting.userId, {
+							onSuccess: () => {
+								liftedNext.current = {
+									next: nextActionable(data.members, lifting.userId, myId),
+								};
+								setLifting(null);
+								setRemovedText(
+									`Lifted the removal of ${lifting.displayName} from ${data.course.title}`,
+								);
+							},
+						})
+					}
 					returnFocusTo={() => {
-						const removed = removedNext.current;
-						removedNext.current = null;
-						if (!removed) return null;
-						const button = removed.next
-							? document.querySelector<HTMLElement>(
-									`[data-remove-id="${removed.next}"]`,
-								)
+						const lifted = liftedNext.current;
+						liftedNext.current = null;
+						if (!lifted)
+							return document.querySelector<HTMLElement>(
+								`[data-remove-id="${lifting.userId}"]`,
+							);
+						const button = lifted.next
+							? document.querySelector<HTMLElement>(`[data-remove-id="${lifted.next}"]`)
 							: null;
-						// With only yourself left, the heading, not the hidden caption.
+						// With nothing left to act on, the heading, not the hidden caption.
 						return button ?? headingRef.current;
 					}}
 				/>
