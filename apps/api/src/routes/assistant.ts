@@ -192,6 +192,24 @@ export function registerAssistantRoutes(app: FastifyInstance, deps: ServerDeps):
 			],
 		},
 		async (socket: WebSocket, request: FastifyRequest) => {
+			// The browser may send as soon as the socket opens, and ws drops a
+			// frame no listener hears, so a frame waits here for the lookups below.
+			let ready!: (handle: (text: string) => void) => void;
+			const handler = new Promise<(text: string) => void>((resolve) => {
+				ready = resolve;
+			});
+			socket.on("message", (data, isBinary) => {
+				if (isBinary) {
+					socket.close(1003, "text frames only");
+					return;
+				}
+				const text = data.toString();
+				if (Buffer.byteLength(text) > MAX_CHAT_CLIENT_FRAME_BYTES) {
+					socket.close(1009, "frame too large");
+					return;
+				}
+				void handler.then((handle) => handle(text));
+			});
 			const params = UuidParam.parse(request.params);
 			const user = request.user;
 			const sessionToken = request.sessionToken;
@@ -263,16 +281,7 @@ export function registerAssistantRoutes(app: FastifyInstance, deps: ServerDeps):
 				else loop.interrupt(caller);
 			}
 
-			socket.on("message", (data, isBinary) => {
-				if (isBinary) {
-					socket.close(1003, "text frames only");
-					return;
-				}
-				const text = data.toString();
-				if (Buffer.byteLength(text) > MAX_CHAT_CLIENT_FRAME_BYTES) {
-					socket.close(1009, "frame too large");
-					return;
-				}
+			ready((text) => {
 				void handle(text).catch((error: unknown) => {
 					request.log.error(
 						{

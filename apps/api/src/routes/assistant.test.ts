@@ -17,6 +17,7 @@ import {
 	type AssistantServerEvent,
 	CloseCode,
 	type ConversationSummary,
+	MAX_CHAT_CLIENT_FRAME_BYTES,
 } from "@portikus/contracts";
 import {
 	createTestDb,
@@ -844,6 +845,65 @@ dbDescribe("the loop", () => {
 				lookup.hold = null;
 				vi.restoreAllMocks();
 			}
+		}));
+
+	test("a message sent as soon as the socket opens, while the handler is still starting, runs its turn", () =>
+		withApp(async (app) => {
+			const carol = await signIn(app, "carol");
+			const conv = await newConversation(app, carol);
+			fake([reply("Hello there.")]);
+			let release: () => void = () => {};
+			lookup.calls = 0;
+			lookup.hold = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			try {
+				const { port } = app.server.address() as AddressInfo;
+				const socket = new WebSocket(
+					`ws://127.0.0.1:${port}/assistant/conversations/${conv.id}/socket`,
+					{ headers: { origin: ORIGIN, cookie: carol.jar.cookieHeader() } },
+				);
+				const frames: Frame[] = [];
+				socket.on("message", (data) =>
+					frames.push(JSON.parse(data.toString()) as Frame),
+				);
+				// The browser enables the composer on open, before the server's snapshot.
+				await new Promise<void>((resolve, reject) => {
+					socket.once("open", () => resolve());
+					socket.once("error", reject);
+				});
+				socket.send(JSON.stringify({ type: "send", text: "hello", attachments: [] }));
+				await new Promise((r) => setTimeout(r, 100));
+				release();
+				const started = Date.now();
+				while (!frames.some(turnDone()) && Date.now() - started < 3000) {
+					await new Promise((r) => setTimeout(r, 10));
+				}
+				expect(frames.map((f) => f.type)).toEqual([
+					"snapshot",
+					"turn.started",
+					"message",
+					"text.delta",
+					"message",
+					"turn.finished",
+				]);
+				socket.close();
+			} finally {
+				release();
+				lookup.hold = null;
+			}
+		}));
+
+	test("a binary frame closes the socket with 1003, and a frame over the cap with 1009", () =>
+		withApp(async (app) => {
+			const carol = await signIn(app, "carol");
+			const conv = await newConversation(app, carol);
+			const binary = await connect(app, carol, conv.id);
+			binary.socket.send(Buffer.from("hello"));
+			expect(await binary.closed).toBe(1003);
+			const large = await connect(app, carol, conv.id);
+			large.socket.send("x".repeat(MAX_CHAT_CLIENT_FRAME_BYTES + 1));
+			expect(await large.closed).toBe(1009);
 		}));
 
 	test("an approval sent after the session was signed out is refused and runs nothing", () =>
