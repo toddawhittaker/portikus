@@ -125,6 +125,8 @@ const TEST_ERRORS: Record<string, string> = {
 	"bad-tool-call":
 		"The model called the tool the wrong way. Choose a model that handles tool calls better.",
 	"empty-reply": "The model used the tool but then sent an empty reply.",
+	"monthly-cap":
+		"This month's AI token cap is spent. Raise the monthly cap under Limits, or test again next month.",
 };
 
 export function testErrorText(code: string): string {

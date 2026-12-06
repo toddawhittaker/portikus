@@ -434,6 +434,54 @@ dbDescribe("triageTick", () => {
 		expect(await audits()).toEqual([]);
 	});
 
+	test("the cap is checked just before each call: one spent by a call stops the next", async () => {
+		await settings({ monthly_token_cap: 1000 });
+		await raise("A");
+		await raise("B");
+		const { client, deps } = depsWith([
+			[
+				{ type: "text", text: "one" },
+				{
+					type: "finish",
+					usage: { input: 990, output: 10, cacheRead: 0, cacheWrite: 0 },
+				},
+			],
+			say("two"),
+		]);
+		// An opener that skips its own cap check, so only the admission check can stop the call.
+		const opened = await openModelClient(testDb.db, config);
+		if ("unavailable" in opened) throw new Error("not ready");
+		deps.open = async () => ({ ...opened, client });
+		expect(await triageTick(deps, NOW)).toEqual({
+			triaged: 1,
+			failed: 0,
+			stopped: "monthly-cap",
+		});
+		expect(client.requests).toHaveLength(1);
+	});
+
+	test("an answer with no usage figures is charged at its maximum", async () => {
+		await raise("A");
+		const { client, deps } = depsWith([[{ type: "text", text: "Disk is full." }]]);
+		expect(await triageTick(deps, NOW)).toMatchObject({ triaged: 1 });
+		const req = client.requests[0];
+		if (!req) throw new Error("no call");
+		const { system, messages, tools, maxOutputTokens } = req;
+		const rows = await testDb.db.selectFrom("ai_usage_days").selectAll().execute();
+		expect(
+			rows.map((r) => [r.purpose, Number(r.input_tokens), Number(r.output_tokens)]),
+		).toEqual([
+			[
+				"triage",
+				Buffer.byteLength(
+					JSON.stringify({ system, messages, tools, maxOutputTokens }),
+					"utf8",
+				),
+				maxOutputTokens,
+			],
+		]);
+	});
+
 	test.each([
 		["the explain switch is off", { triage_enabled: false }, "off"],
 		["the AI switch is off", { enabled: false }, { stopped: "off" }],

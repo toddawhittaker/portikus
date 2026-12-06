@@ -26,7 +26,7 @@ test("a moved page names the new host and address, and offers the Sources link",
 
 test("each failed source gets its own plain sentence, and refused or unreachable point at the proxy offer", () => {
 	const failures = runFailures(
-		"a.example.com:refused,b.example.com:unreachable,c.example.com:too-large,d.example.com:bad-redirect,e.example.com:timeout,f.example.com:unknown-provider,g.example.com:no-rows,h.example.com:model-failed",
+		"a.example.com:refused,b.example.com:unreachable,c.example.com:too-large,d.example.com:bad-redirect,e.example.com:timeout,f.example.com:unknown-provider,g.example.com:no-rows,h.example.com:model-failed,i.example.com:monthly-cap",
 	);
 	expect(failures.map((f) => f.host)).toEqual([
 		"a.example.com",
@@ -37,6 +37,7 @@ test("each failed source gets its own plain sentence, and refused or unreachable
 		"f.example.com",
 		"g.example.com",
 		"h.example.com",
+		"i.example.com",
 	]);
 	expect(failures.map((f) => f.proxy)).toEqual([
 		true,
@@ -47,8 +48,10 @@ test("each failed source gets its own plain sentence, and refused or unreachable
 		false,
 		false,
 		false,
+		false,
 	]);
-	expect(new Set(failures.map((f) => f.text)).size).toBe(8);
+	expect(new Set(failures.map((f) => f.text)).size).toBe(9);
+	expect(failures[8]?.text).toMatch(/^This month's AI token cap is spent/);
 	expect(failures[0]?.text).toMatch(/refused/);
 });
 
@@ -138,6 +141,13 @@ test("the contract's limits come back as one message per field", () => {
 		"model",
 		"sourceUrl",
 	]);
+	const port = parseDraft({
+		...GOOD,
+		sourceUrl: "https://docs.claude.com:8443/pricing",
+	});
+	expect("errors" in port && port.errors.sourceUrl).toBe(
+		"Give the pricing page's https:// address, by host name, on port 443.",
+	);
 });
 
 test("a surcharge needs both figures, and the empty one is marked", () => {

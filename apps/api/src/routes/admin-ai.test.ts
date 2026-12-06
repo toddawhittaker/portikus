@@ -28,7 +28,13 @@ import type { FastifyInstance } from "fastify";
 import { sql } from "kysely";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { createFakeModelClient, type FakeStep } from "../ai/fake-model.js";
-import type { ModelClient, ModelPart, ModelSettings } from "../ai/model.js";
+import type {
+	ModelClient,
+	ModelPart,
+	ModelSettings,
+	StepRequest,
+} from "../ai/model.js";
+import { recordUsage } from "../ai/usage.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 
 const model = vi.hoisted(() => ({
@@ -793,6 +799,29 @@ dbDescribe("POST /admin/ai/test", () => {
 		expect((await call("PUT", "/admin/ai", FULL)).statusCode).toBe(200);
 	}
 
+	/** The charged input for a call with no usage figures: the request's UTF-8 bytes. */
+	function maxInput(req: StepRequest | undefined): number {
+		if (!req) throw new Error("no request");
+		const { system, messages, tools, maxOutputTokens } = req;
+		return Buffer.byteLength(
+			JSON.stringify({ system, messages, tools, maxOutputTokens }),
+			"utf8",
+		);
+	}
+
+	/** Sets the cap and records that much use this month. */
+	async function spend(call: Call, cap: number): Promise<void> {
+		expect((await call("PUT", "/admin/ai", { monthlyTokenCap: cap })).statusCode).toBe(
+			200,
+		);
+		await recordUsage(testDb.db, {
+			userId: null,
+			purpose: "triage",
+			model: "m",
+			usage: { input: cap, output: 0, cacheRead: 0, cacheWrite: 0 },
+		});
+	}
+
 	function useModel(steps: FakeStep[]) {
 		const fake = createFakeModelClient(steps);
 		model.client = fake;
@@ -890,7 +919,7 @@ dbDescribe("POST /admin/ai/test", () => {
 	] as const)(
 		"%s before anything arrives: no stage reached, the code reported",
 		async (code) => {
-			useModel([{ error: code }]);
+			const fake = useModel([{ error: code }]);
 			await withApp(async (call) => {
 				await saved(call);
 				const res = TestAiResult.parse((await call("POST", "/admin/ai/test")).json());
@@ -900,12 +929,52 @@ dbDescribe("POST /admin/ai/test", () => {
 					errorCode: code,
 					usage: null,
 				});
-				expect(
-					await testDb.db.selectFrom("ai_usage_days").selectAll().execute(),
-				).toEqual([]);
+				// No usage figures came back, so the call is charged at its maximum (SPEC.md 20.5).
+				const [row, ...more] = await testDb.db
+					.selectFrom("ai_usage_days")
+					.selectAll()
+					.execute();
+				expect(more).toEqual([]);
+				expect(Number(row?.input_tokens)).toBe(maxInput(fake.requests[0]));
+				expect(Number(row?.output_tokens)).toBe(300);
 			});
 		},
 	);
+
+	test("at a spent monthly cap it makes no model call, even while the feature is off", async () => {
+		const fake = useModel([]);
+		await withApp(async (call) => {
+			await saved(call);
+			await spend(call, 1000);
+			const res = TestAiResult.parse((await call("POST", "/admin/ai/test")).json());
+			expect(res).toEqual({
+				ok: false,
+				stage: null,
+				errorCode: "monthly-cap",
+				model: "gpt-x",
+				usage: null,
+			});
+			expect(fake.requests).toEqual([]);
+		});
+	});
+
+	test("a cap spent by the first call stops the test before its second", async () => {
+		const fake = useModel([[PING, FINISH(900, 100)]]);
+		await withApp(async (call) => {
+			await saved(call);
+			expect(
+				(await call("PUT", "/admin/ai", { monthlyTokenCap: 1000 })).statusCode,
+			).toBe(200);
+			const res = TestAiResult.parse((await call("POST", "/admin/ai/test")).json());
+			expect(res).toMatchObject({
+				ok: false,
+				stage: "tool-call",
+				errorCode: "monthly-cap",
+				usage: { inputTokens: 900, outputTokens: 100 },
+			});
+			expect(fake.requests).toHaveLength(1);
+		});
+	});
 
 	test("an error after the server started answering: connect was reached", async () => {
 		model.client = {
@@ -929,7 +998,7 @@ dbDescribe("POST /admin/ai/test", () => {
 	});
 
 	test("a stream that ends with no finish: connect, bad-response", async () => {
-		useModel([[{ type: "text", text: "hi" }]]);
+		const fake = useModel([[{ type: "text", text: "hi" }]]);
 		await withApp(async (call) => {
 			await saved(call);
 			expect(
@@ -939,6 +1008,9 @@ dbDescribe("POST /admin/ai/test", () => {
 				stage: "connect",
 				errorCode: "bad-response",
 			});
+			const rows = await testDb.db.selectFrom("ai_usage_days").selectAll().execute();
+			expect(Number(rows[0]?.input_tokens)).toBe(maxInput(fake.requests[0]));
+			expect(Number(rows[0]?.output_tokens)).toBe(300);
 		});
 	});
 

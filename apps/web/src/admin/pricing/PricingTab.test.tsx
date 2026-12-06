@@ -289,10 +289,14 @@ test("the default sources show when none are saved, and an unlisted host is offe
 	expect(offer.textContent).toMatch(/reach developers\.openai\.com on port 443/);
 	expect(within(offer).getByRole("checkbox")).toHaveProperty("checked", true);
 	fireEvent.change(screen.getByLabelText(/^Add a page/), {
-		target: { value: "http://x" },
+		target: { value: "https://prices.example.com:8443/llm" },
 	});
 	fireEvent.click(screen.getByRole("button", { name: "Add" }));
-	expect(await screen.findByText(/https:\/\/ address/)).toBeTruthy();
+	expect(
+		await screen.findByText(
+			"Give the pricing page's https:// address, by host name, on port 443.",
+		),
+	).toBeTruthy();
 	fireEvent.change(screen.getByLabelText(/^Add a page/), {
 		target: { value: "https://prices.example.com/llm" },
 	});

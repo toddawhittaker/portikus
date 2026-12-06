@@ -12,7 +12,7 @@ import { AdminGroup } from "../AdminSection.js";
 import { useUpdateAi } from "../ai/queries.js";
 import { useProxyHosts } from "./queries.js";
 import { SOURCES_HEADING } from "./RunGroup.js";
-import { listedHosts, unlistedSourceHosts } from "./text.js";
+import { listedHosts, SOURCE_ADDRESS_ERROR, unlistedSourceHosts } from "./text.js";
 
 /**
  * The pricing pages a check reads (SPEC.md section 20.4). An empty saved list
@@ -44,7 +44,7 @@ export function SourcesGroup({ view }: { view: AiSettingsView }) {
 		if (full) return;
 		const address = adding.trim();
 		if (!isAiBaseUrl(address)) {
-			setAddError("Give the pricing page's https:// address, by host name.");
+			setAddError(SOURCE_ADDRESS_ERROR);
 			return;
 		}
 		if (sources.includes(address)) {
