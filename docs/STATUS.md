@@ -273,7 +273,7 @@ list was made and may already be fixed.
 - `projects.state` and `projects.source` are still typed as strings in the database schema (Epic 81 T2 left them, because typing them touched another task's file).
 - Playwright runs on a host where other jobs start and stop Docker containers can fail with `net::ERR_NETWORK_CHANGED`.
 - The Vite dev proxy in `apps/web/vite.config.ts` lacks `/mcp`, `/openapi.json` and `/.well-known/portikus-preflight/*`, which Caddy proxies to the API (Epic 81 T1).
-- `assistant-admin` e2e: an approval card sometimes never appears (#2397, found before Epic 82).
+- e2e: the sign-in or admin page sometimes never renders when a spec is repeated under load, likely the dev web server (#2642).
 - About 52 API test files build their own server instead of `useApiWorld`, and `site/signin.ts` swallows `OidcError` without a log line.
 - Docs still say "pilot" in places, and `docs/OPERATIONS.md`, `infra/README.md` and `docs/WORKFLOW.md` still pass `TOFU_ENV=rehearsal-libvirt` and `PORTIKUS_PUBLIC_PORT=443` in commands where they are now the defaults.
 - The rehearsal VM cannot exercise a real ACME certificate issue (it needs a public name that reaches the VM) or an offsite backup (it needs a second machine); Epic 82's rehearsal ran every other path.
