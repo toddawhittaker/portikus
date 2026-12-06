@@ -1,5 +1,11 @@
 import type { AiSettingsView, AiTestStage, ProviderKind } from "@portikus/contracts";
-import { AI_NOTICE_VERSION, MAX_AI_TRIAGE_DAILY_LIMIT } from "@portikus/contracts";
+import {
+	AI_NOTICE_VERSION,
+	aiAddressKey,
+	aiHost,
+	isAiBaseUrl,
+	MAX_AI_TRIAGE_DAILY_LIMIT,
+} from "@portikus/contracts";
 
 /** Each provider kind's name and the base address the page fills in for it. */
 export const PROVIDERS: Record<ProviderKind, { label: string; baseUrl: string }> = {
@@ -23,11 +29,11 @@ export function baseUrlForKind(kind: ProviderKind, current: string): string {
 	return typed === "" || isDefault ? PROVIDERS[kind].baseUrl : current;
 }
 
-/** The host of an https address, lowercased, or null when it is not one. */
+/** The host of an https address as the API compares it, or null when it is not one. */
 function hostOf(address: string): string | null {
 	try {
 		const url = new URL(address.trim());
-		return url.protocol === "https:" ? url.hostname.toLowerCase() : null;
+		return url.protocol === "https:" ? aiHost(url.href) : null;
 	} catch {
 		return null;
 	}
@@ -45,6 +51,26 @@ export function proxyOffer(draftBaseUrl: string, saved: AiSettingsView): string 
 	if (host === savedHost && saved.hostListed) return null;
 	return host;
 }
+
+/**
+ * Whether saving this draft without a new key would clear the saved key: the
+ * key is tied to the provider kind and full address it was saved with
+ * (SPEC.md section 20.5, "What the provider receives").
+ */
+export function draftMovesKey(
+	kind: ProviderKind,
+	draftBaseUrl: string,
+	saved: AiSettingsView,
+): boolean {
+	if (!saved.keySet) return false;
+	if (kind !== saved.providerKind) return true;
+	const draft = draftBaseUrl.trim();
+	if (!isAiBaseUrl(draft)) return false;
+	return saved.baseUrl === null || aiAddressKey(draft) !== aiAddressKey(saved.baseUrl);
+}
+
+export const KEY_MOVES_TEXT =
+	"Saving a new provider or address clears the saved key and turns the assistant off. Enter the key for the new one to keep it working.";
 
 export function noticeAccepted(view: AiSettingsView): boolean {
 	return view.noticeVersion === AI_NOTICE_VERSION && view.noticeAcceptedAt !== null;

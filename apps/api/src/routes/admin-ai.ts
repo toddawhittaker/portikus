@@ -3,6 +3,7 @@ import {
 	AcceptNoticeRequest,
 	AI_NOTICE_VERSION,
 	type AiSettingsView,
+	aiHost,
 	type ModelListResponse,
 	ProxyHostsUpdate,
 	type TestAiResult,
@@ -46,10 +47,6 @@ const TEST_TOOL: AiTool = {
 const TEST_STEP_MS = 60_000;
 const TEST_MAX_OUTPUT_TOKENS = 300;
 
-function hostOf(address: string): string {
-	return new URL(address).hostname.toLowerCase();
-}
-
 /**
  * The built-in AI settings page's routes (SPEC.md sections 20.4 and 24.8):
  * administrator only, and never reachable with an API key because they carry
@@ -80,7 +77,7 @@ export function registerAdminAiRoutes(
 			triageEnabled: settings.triageEnabled,
 			triageDailyLimit: settings.triageDailyLimit,
 			triageForward: settings.triageForward,
-			hostListed: settings.baseUrl !== null && listed.has(hostOf(settings.baseUrl)),
+			hostListed: settings.baseUrl !== null && listed.has(aiHost(settings.baseUrl)),
 		};
 	}
 
@@ -127,21 +124,33 @@ export function registerAdminAiRoutes(
 		const admin = requireUser(request);
 		const body = parseFieldsOr400(UpdateAiSettingsRequest, request.body ?? {}, reply);
 		if (!body) return reply;
-		const current = await loadAiSettings(db);
-		const plan = planSettingsUpdate(body, current, config);
-		if ("status" in plan) return sendError(reply, plan.status, plan.code, plan.message);
+		// The row is locked from the read to the write, so a save that runs at the
+		// same time plans against this one's result: a key never ends up paired
+		// with a provider or address another save wrote (SPEC.md section 20.5).
+		const sent = await db.transaction().execute(async (trx) => {
+			await trx
+				.selectFrom("ai_settings")
+				.select("id")
+				.where("id", "=", 1)
+				.forUpdate()
+				.execute();
+			const current = await loadAiSettings(trx);
+			const plan = planSettingsUpdate(body, current, config);
+			if ("status" in plan) {
+				sendError(reply, plan.status, plan.code, plan.message);
+				return true;
+			}
 
-		if (body.addProxyHost === true) {
-			const baseUrl = body.baseUrl ?? current.baseUrl;
-			const addresses = [
-				...(baseUrl ? [baseUrl] : []),
-				...(body.priceSources ?? current.priceSources),
-			];
-			if (!(await offerProxyHosts(reply, admin.id, addresses))) return reply;
-		}
+			if (body.addProxyHost === true) {
+				const baseUrl = body.baseUrl ?? current.baseUrl;
+				const addresses = [
+					...(baseUrl ? [baseUrl] : []),
+					...(body.priceSources ?? current.priceSources),
+				];
+				if (!(await offerProxyHosts(reply, admin.id, addresses))) return true;
+			}
 
-		if (plan.changed.length > 0) {
-			await db.transaction().execute(async (trx) => {
+			if (plan.changed.length > 0) {
 				await trx
 					.updateTable("ai_settings")
 					.set({
@@ -161,8 +170,10 @@ export function registerAdminAiRoutes(
 						...(plan.keyChange ? { key: plan.keyChange } : {}),
 					},
 				});
-			});
-		}
+			}
+			return false;
+		});
+		if (sent) return reply;
 		return reply
 			.header("cache-control", "no-store")
 			.send(await view(await loadAiSettings(db)));

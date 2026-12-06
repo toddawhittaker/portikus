@@ -25,6 +25,7 @@ import {
 import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import { createLogger } from "@portikus/observability";
 import type { FastifyInstance } from "fastify";
+import { sql } from "kysely";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { createFakeModelClient, type FakeStep } from "../ai/fake-model.js";
 import type { ModelClient, ModelPart, ModelSettings } from "../ai/model.js";
@@ -404,10 +405,15 @@ dbDescribe("PUT /admin/ai", () => {
 		});
 	});
 
-	test("turning on with no base address or model is refused (409 AI_SETTINGS_INCOMPLETE)", async () => {
+	test("turning on with no model is refused (409 AI_SETTINGS_INCOMPLETE)", async () => {
 		await withApp(async (call) => {
 			await call("POST", "/admin/ai/notice", { noticeVersion: AI_NOTICE_VERSION });
-			const res = await call("PUT", "/admin/ai", { key: KEY, enabled: true });
+			const res = await call("PUT", "/admin/ai", {
+				providerKind: "openai-compatible",
+				baseUrl: BASE,
+				key: KEY,
+				enabled: true,
+			});
 			expect(res.statusCode).toBe(409);
 			expect(res.json()).toMatchObject({ code: "AI_SETTINGS_INCOMPLETE" });
 			expect(
@@ -416,25 +422,171 @@ dbDescribe("PUT /admin/ai", () => {
 		});
 	});
 
-	test("a new provider or base address host needs the key entered again (409 AI_KEY_REQUIRED)", async () => {
+	test("a new provider or address without a new key clears the key and turns off, audited", async () => {
+		for (const body of [
+			{ baseUrl: "https://models.elsewhere.example.com/v1" },
+			{ baseUrl: "https://api.openai.com/v2" },
+			{ providerKind: "anthropic" },
+		]) {
+			await testDb.truncate();
+			await withApp(async (call) => {
+				await call("POST", "/admin/ai/notice", { noticeVersion: AI_NOTICE_VERSION });
+				await call("PUT", "/admin/ai", { ...FULL, enabled: true });
+				const res = await call("PUT", "/admin/ai", body);
+				expect(res.statusCode, JSON.stringify(body)).toBe(200);
+				expect(AiSettingsView.parse(res.json())).toMatchObject({
+					...body,
+					enabled: false,
+					keySet: false,
+					keyHint: null,
+				});
+				const metadata = (await auditRows("ai_settings.updated")).at(-1)?.metadata;
+				expect(metadata).toMatchObject({ key: "cleared" });
+				expect((metadata as { changed: string[] }).changed).toEqual(
+					expect.arrayContaining(["key", "enabled"]),
+				);
+			});
+		}
+	});
+
+	test("the same address in another spelling keeps the key", async () => {
+		await withApp(async (call) => {
+			await call("PUT", "/admin/ai", FULL);
+			const res = await call("PUT", "/admin/ai", {
+				providerKind: "openai-compatible",
+				baseUrl: "https://API.openai.com./v1/",
+			});
+			expect(AiSettingsView.parse(res.json())).toMatchObject({
+				keySet: true,
+				keyHint: KEY.slice(-4),
+			});
+		});
+	});
+
+	test("rotating the key on an unchanged provider keeps the provider and changes only the key", async () => {
+		await withApp(async (call) => {
+			await call("POST", "/admin/ai/notice", { noticeVersion: AI_NOTICE_VERSION });
+			await call("PUT", "/admin/ai", { ...FULL, enabled: true });
+			const res = await call("PUT", "/admin/ai", {
+				providerKind: FULL.providerKind,
+				baseUrl: FULL.baseUrl,
+				key: "rotated-provider-key-5678",
+			});
+			expect(res.statusCode).toBe(200);
+			expect(AiSettingsView.parse(res.json())).toMatchObject({
+				enabled: true,
+				providerKind: "openai-compatible",
+				baseUrl: BASE,
+				keyHint: "5678",
+			});
+			expect((await auditRows("ai_settings.updated")).at(-1)?.metadata).toEqual({
+				changed: ["key"],
+				key: "set",
+			});
+		});
+	});
+
+	test("a key sent without its provider kind and base address is refused (400), and nothing changes", async () => {
 		await withApp(async (call) => {
 			await call("PUT", "/admin/ai", FULL);
 			for (const body of [
-				{ baseUrl: "https://models.elsewhere.example.com/v1" },
-				{ providerKind: "anthropic" },
+				{ key: "other-provider-key-1234" },
+				{ key: "other-provider-key-1234", providerKind: "anthropic" },
+				{ key: "other-provider-key-1234", baseUrl: BASE },
 			]) {
 				const res = await call("PUT", "/admin/ai", body);
-				expect(res.statusCode, JSON.stringify(body)).toBe(409);
-				expect(res.json()).toMatchObject({ code: "AI_KEY_REQUIRED" });
+				expect(res.statusCode, JSON.stringify(body)).toBe(400);
+				expect(res.json()).toMatchObject({ code: "VALIDATION_FAILED" });
+				expect(res.body).not.toContain("other-provider-key-1234");
 			}
 			expect(
-				AiSettingsView.parse((await call("GET", "/admin/ai")).json()),
-			).toMatchObject({ baseUrl: BASE, providerKind: "openai-compatible" });
-			const moved = await call("PUT", "/admin/ai", {
-				baseUrl: "https://models.elsewhere.example.com/v1",
-				key: "another-provider-key-1234",
+				AiSettingsView.parse((await call("GET", "/admin/ai")).json()).keyHint,
+			).toBe(KEY.slice(-4));
+		});
+	});
+
+	test("two overlapping saves for different providers never leave one's key on the other", async () => {
+		const A = {
+			providerKind: "openai-compatible",
+			baseUrl: BASE,
+			model: "gpt-x",
+			key: "provider-a-key-for-tests-AAAA",
+		};
+		const B = {
+			providerKind: "anthropic",
+			baseUrl: "https://api.anthropic.com",
+			model: "claude-x",
+			key: "provider-b-key-for-tests-BBBB",
+		};
+		const waiting = async () => {
+			const { rows } = await sql<{ n: number }>`
+				select count(*)::int as n from pg_stat_activity
+				where datname = current_database() and wait_event_type = 'Lock'`.execute(
+				testDb.db,
+			);
+			return rows[0]?.n ?? 0;
+		};
+		await withApp(async (call) => {
+			expect((await call("PUT", "/admin/ai", A)).statusCode).toBe(200);
+			// The barrier: hold the row while B, then A, start. B is queued
+			// first, so without the lock A would plan against the old row and
+			// write only its key over B's provider.
+			let open = () => {};
+			const barrier = new Promise<void>((resolve) => {
+				open = resolve;
 			});
-			expect(moved.statusCode).toBe(200);
+			let held = () => {};
+			const holding = new Promise<void>((resolve) => {
+				held = resolve;
+			});
+			const holder = testDb.db.transaction().execute(async (trx) => {
+				await trx
+					.selectFrom("ai_settings")
+					.select("id")
+					.where("id", "=", 1)
+					.forUpdate()
+					.execute();
+				held();
+				await barrier;
+			});
+			await holding;
+			const saveB = call("PUT", "/admin/ai", B);
+			await vi.waitFor(async () => expect(await waiting()).toBe(1));
+			const saveA = call("PUT", "/admin/ai", A);
+			// Unfixed, A reads before it waits; give it the time to.
+			await new Promise((resolve) => setTimeout(resolve, 200));
+			open();
+			await holder;
+			expect((await saveB).statusCode).toBe(200);
+			expect((await saveA).statusCode).toBe(200);
+			const view = AiSettingsView.parse((await call("GET", "/admin/ai")).json());
+			const winner = view.providerKind === "anthropic" ? B : A;
+			expect(view).toMatchObject({
+				providerKind: winner.providerKind,
+				baseUrl: winner.baseUrl,
+				keyHint: winner.key.slice(-4),
+			});
+		});
+	});
+
+	test("an address on another port, or a site preview host with a trailing dot, is refused", async () => {
+		await withApp(async (call) => {
+			for (const baseUrl of [
+				"https://api.openai.com:8443/v1",
+				"https://preview.school.edu./v1",
+				"https://tool-5173.preview.school.edu./v1",
+			]) {
+				const res = await call("PUT", "/admin/ai", { ...FULL, baseUrl });
+				expect(res.statusCode, baseUrl).toBe(400);
+				expect(res.json()).toMatchObject({ code: "VALIDATION_FAILED" });
+			}
+			const prices = await call("PUT", "/admin/ai", {
+				priceSources: ["https://openai.com:8443/api/pricing"],
+			});
+			expect(prices.statusCode).toBe(400);
+			expect(
+				AiSettingsView.parse((await call("GET", "/admin/ai")).json()).baseUrl,
+			).toBeNull();
 		});
 	});
 
@@ -856,15 +1008,17 @@ dbDescribe("POST /admin/ai/test", () => {
 		});
 	});
 
-	test("a refused host change adds no proxy host, and the test still uses the saved address", async () => {
+	test("a refused save adds no proxy host, and the test still uses the saved address", async () => {
 		useModel([
 			[PING, FINISH(10, 2)],
 			[{ type: "text", text: "pong" }, FINISH(10, 2)],
 		]);
 		await withApp(async (call) => {
 			await saved(call);
+			// Turning on in the save that clears the key is refused whole.
 			const res = await call("PUT", "/admin/ai", {
 				baseUrl: "https://models.elsewhere.example.com/v1",
+				enabled: true,
 				addProxyHost: true,
 			});
 			expect(res.statusCode).toBe(409);
