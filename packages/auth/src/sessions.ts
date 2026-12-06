@@ -192,9 +192,10 @@ export const ELEVATED_SESSION_MAX_SECONDS = 12 * 3600;
 /**
  * True when the session relies on an elevated role the identity provider or
  * the LMS gave, not on a Portikus grant (a lower grant does not count), so
- * the twelve-hour limit applies (SPEC.md section 24.13). A launch session
- * also relies on any instructor membership the LMS gave, whatever the
- * account's role. Dex local-password accounts get their role from Portikus.
+ * the twelve-hour limit applies (SPEC.md section 24.13). So does any session
+ * whose account holds an instructor membership the LMS gave, whatever the
+ * sign-in method and the account's role: linking moves the membership to the
+ * SSO account. Dex local-password accounts get their role from Portikus.
  */
 export function roleFromProvider(row: {
 	role: string;
@@ -203,7 +204,7 @@ export function roleFromProvider(row: {
 	oidc_subject: string;
 	lms_instructor: boolean;
 }): boolean {
-	if (row.method === "lti" && row.lms_instructor) return true;
+	if (row.lms_instructor) return true;
 	return (
 		row.role !== "student" &&
 		// The effective role is the higher of grant and provider role.
@@ -274,17 +275,8 @@ export async function loadSessionById(
 					eb
 						.selectFrom("lti_memberships")
 						.select("lti_memberships.user_id")
-						// A linked launch may rely on a membership held by its course account.
-						.where((inner) =>
-							inner.or([
-								inner("lti_memberships.user_id", "=", inner.ref("users.id")),
-								inner(
-									"lti_memberships.user_id",
-									"=",
-									inner.ref("sessions.course_user_id"),
-								),
-							]),
-						)
+						// Memberships always live on the account a session belongs to after linking (ADR 0026).
+						.whereRef("lti_memberships.user_id", "=", "users.id")
 						.where("lti_memberships.role", "=", "instructor"),
 				)
 				.$castTo<boolean>()
@@ -292,22 +284,13 @@ export async function loadSessionById(
 		)
 		// Post-course (SPEC.md section 5.2): a student whose every course is closed.
 		.select((eb) => {
-			// A linked SSO session counts its course account's memberships too.
+			// Memberships always live on the account a session belongs to after linking (ADR 0026).
 			const memberships = (open: boolean) => {
 				const held = eb
 					.selectFrom("lti_memberships")
 					.innerJoin("lti_contexts", "lti_contexts.id", "lti_memberships.context_id")
 					.select("lti_memberships.user_id")
-					.where((inner) =>
-						inner.or([
-							inner("lti_memberships.user_id", "=", inner.ref("users.id")),
-							inner(
-								"lti_memberships.user_id",
-								"=",
-								inner.ref("sessions.course_user_id"),
-							),
-						]),
-					);
+					.whereRef("lti_memberships.user_id", "=", "users.id");
 				return eb.exists(
 					open ? held.where("lti_contexts.closed_at", "is", null) : held,
 				);
