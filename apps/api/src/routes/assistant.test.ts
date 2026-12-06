@@ -17,6 +17,7 @@ import {
 	type AssistantServerEvent,
 	CloseCode,
 	type ConversationSummary,
+	MAX_CHAT_CLIENT_FRAME_BYTES,
 } from "@portikus/contracts";
 import {
 	createTestDb,
@@ -891,6 +892,18 @@ dbDescribe("the loop", () => {
 				release();
 				lookup.hold = null;
 			}
+		}));
+
+	test("a binary frame closes the socket with 1003, and a frame over the cap with 1009", () =>
+		withApp(async (app) => {
+			const carol = await signIn(app, "carol");
+			const conv = await newConversation(app, carol);
+			const binary = await connect(app, carol, conv.id);
+			binary.socket.send(Buffer.from("hello"));
+			expect(await binary.closed).toBe(1003);
+			const large = await connect(app, carol, conv.id);
+			large.socket.send("x".repeat(MAX_CHAT_CLIENT_FRAME_BYTES + 1));
+			expect(await large.closed).toBe(1009);
 		}));
 
 	test("an approval sent after the session was signed out is refused and runs nothing", () =>

@@ -1131,7 +1131,10 @@ hourly. The routes act only on the signed-in user's own rows:
 `GET /me/notifications` (newest first, paged, with the unread count),
 `POST /me/notifications` (record one), `PATCH /me/notifications/:id`
 (mark one read), `POST /me/notifications/read-all`, and
-`DELETE /me/notifications` (clear). The title is capped at 200
+`DELETE /me/notifications` (clear). Added by Epic 87 (section 24.1): the create and
+mark-read bodies are strict, so an unknown field gets 400 before any write,
+read-all and clear accept only an empty body or `{}`, and the form-body
+parser refuses a `__proto__` field as the JSON parser does. The title is capped at 200
 characters and the body at 2,000, and recording is limited to 30 per
 user per minute. Titles and bodies are never logged, because they can
 name files and projects. If recording fails, the toast still shows, and
@@ -1611,7 +1614,7 @@ The platform must not expose another student's credentials.
 
 Institution-provided credentials must not be written into project files automatically.
 
-Added by the 2026-12 security review (#2419): in production, Portikus refuses to place a shared institutional provider key in any workspace. Institution-paid coding-agent access works only with a provider key issued to one student, and each such key has its own provider-side spending cap. A site that cannot issue such keys disables institution-provided access. The launcher does not forward the API's own provider keys into workspace launches or chat-switch contracts in production, and refuses a launch that would. A per-student key may be supplied to that student's agent process using environment variables or a provider-specific credential mechanism, and it reaches only that student's workspace; how such a key is issued, stored and delivered is settled when it is built. Provider keys stay out of platform logs and exported environment snapshots. The reason is that a student controls the workspace's environment and can inspect the processes that receive it, so a shared reusable key can be copied and spent away from Portikus; usage metrics are forgeable and cannot enforce spending (section 25.10). A broker outside the workspace was considered and not chosen.
+Added by the 2026-12 security review (#2419): in production, Portikus refuses to place a shared institutional provider key in any workspace. Institution-paid coding-agent access works only with a provider key issued to one student, and each such key has its own provider-side spending cap. A site that cannot issue such keys disables institution-provided access. The launcher does not forward the API's own provider keys into workspace launches or chat-switch contracts in production, and refuses a launch that would. A per-student key may be supplied to that student's agent process using environment variables or a provider-specific credential mechanism, and it reaches only that student's workspace; how such a key is issued, stored and delivered is settled when it is built. Until then, institution-provided access is off in production (#2624). Added by Epic 87: a guard on the launch and chat-switch calls throws if a production body ever carries such a key, and the API logs one warning at start, naming the variable but never its value, when `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` is set in production; it still starts. Provider keys stay out of platform logs and exported environment snapshots. The reason is that a student controls the workspace's environment and can inspect the processes that receive it, so a shared reusable key can be copied and spent away from Portikus; usage metrics are forgeable and cannot enforce spending (section 25.10). A broker outside the workspace was considered and not chosen.
 
 Shared institutional secrets must never be visible through another student's workspace.
 
@@ -3797,7 +3800,7 @@ one list of what a key may do.
     `workspaces.set_quota`, `workspaces.set_guard`,
     `workspaces.set_limits`, `workspaces.rebuild` and
     `workspaces.reset_docker`.
-- Added by the 2026-12 security review (#2468): Portikus decides each operation's risk class, and an operation that writes or queues work is never `read`. `workspaces.refresh_processes` queues privileged background work, so it is `change`, not `read` (#2461). A catalog test fails if a `read` operation's route writes or queues work; the known cases are listed and pinned.
+- Added by the 2026-12 security review (#2468): Portikus decides each operation's risk class, and an operation that writes or queues work is never `read`. `workspaces.refresh_processes` queues privileged background work, so it is `change`, not `read` (#2461). A catalog test fails if any `read` operation is not a GET; its pinned list of exceptions is empty, and a new exception needs a stated reason. A read-scope key, and a Diagnose conversation, cannot call `refresh_processes`.
 - A **never list** is marked `never` on the not-exposed list and pinned by
   a test: the root shell; making, renewing or revoking keys; changing a
   password or second factor; linking accounts (it impersonates); changing
@@ -3946,7 +3949,11 @@ Claude Code, Codex and similar clients can use a key.
 - It refuses any `Origin` other than the site's own.
 - It refuses a JSON-RPC batch (an array body) with a JSON-RPC error, so
   each tool call is its own request and counts against the per-key limit
-  (section 24.13).
+  (section 24.13). Added by Epic 87: a tool call counts once. The inner
+  request the MCP server makes for it carries a random per-process runner
+  header, so it skips a second debit but still resolves the key afresh and
+  passes the scope check and the route's own limits. Only the per-key
+  limiter's 429 is left out of the audit; a route's own 429 writes a row.
 - A fresh server is built for each request. It lists only the tools the
   owner's role and the key's scope allow, and refuses the rest.
 - The server sends instructions to the AI tool, and repeats them in each
@@ -4045,7 +4052,9 @@ fields, because unknown fields make some servers fail.
 
 **The base address.** Only a hosted provider is reachable (ADR 0080). The
 address must be `https`, give a host name (no IP address, no `localhost` or
-private-network name), and carry no credentials, query or fragment. An
+private-network name), and carry no credentials, query or fragment. An explicit port other than 443
+is refused (added by Epic 87), and host comparisons ignore case and one
+trailing dot. An
 address that points at this site itself (its public host, or a preview host)
 is refused, so an administrator cannot aim the server's own requests at the
 site. All requests go through the server's egress proxy (ADR 0027), which
@@ -4119,9 +4128,15 @@ when the call runs.
 - A pending approval is a database row, claimed once with an atomic update
   from `pending`, so a second tab, a replay or an API restart cannot run it
   twice, and a restart loses nothing. An approved call runs as the session of
-  the socket that answered. A card nobody answers expires 30 minutes after it is shown
-  (changed by the 2026-12 security review, #2469) and the model reads that
-  as a refusal.
+  the socket that answered. A card nobody answers expires 30 minutes after it is created, which is
+  when it is sent to the socket (changed by the 2026-12 security review,
+  #2469), and the model reads that as a refusal. An answer that arrives
+  later resolves the card as expired, and the card then says "This approval
+  expired. Ask again if you still want it." with no buttons. Only an
+  approval is bound to the session of the turn that proposed the card; an
+  approval from another sign-in is refused and the card stays, while a
+  denial is accepted from any of the owner's sessions, because a denial
+  runs nothing.
 - A conversation with a card waiting refuses a new message until the card
   is answered.
 
@@ -4171,8 +4186,9 @@ and never in a log (STACK.md section 15, ADR 0012).
 - Every query filters on the owner. No administrator route reads another
   person's conversation, and a conversation that is not the caller's answers
   404. A person may delete their own.
-- A conversation is deleted 30 days after its last use. An hourly timer in
-  the API deletes old conversations and expires old cards. At startup, a
+- A conversation is deleted 30 days after its last use. A timer in the API
+  runs every minute, deletes old conversations and expires cards older
+  than 30 minutes. At startup, a
   turn the last process was running when it stopped is closed as
   interrupted.
 - Backups include these tables, so a backup holds a conversation until that
@@ -4212,7 +4228,7 @@ with the errors, and stores what changed as proposals. The model has no
 Portikus tools in that call and never picks an address; any other tool call
 is refused. Saving an address whose host is not on the proxy list offers to
 add it, as for the base address. An administrator accepts or rejects each
-proposal on its own; only the newest proposal for a model stays pending. Rows
+proposal on its own; only the newest proposal for a model stays pending. A check whose figures match the published row stamps that row as checked and, in the same transaction, supersedes every pending proposal for the model that differs from it; accepting or rejecting a proposal that is no longer pending answers 409. Rows
 can also be added, edited and deleted by hand, and a page that refuses the
 fetch falls back to that. An Anthropic row's model name is stored as its API
 id, lowercased with runs of spaces and dots turned into dashes ("Claude Opus
@@ -4220,7 +4236,7 @@ id, lowercased with runs of spaces and dots turned into dashes ("Claude Opus
 OpenAI names are only lowercased and trimmed. One check runs at a time, and only while the
 assistant is available. A timer in the API looks hourly and starts a check
 when the last one began more than a week ago, and it tells administrators
-when it found changes. A check's tokens count against the monthly cap. A row holds
+when it found changes. A check's tokens count against the monthly cap; each source's model call is charged on its own, and a check fails when no source succeeded. A row holds
 the input price per million tokens, the cache ratios and, since Epic 70,
 the output price per million tokens. The output price may be empty on a row
 stored before Epic 70, but every save, by a person or by accepting a
@@ -4421,9 +4437,9 @@ the conversation, and a message that looks like one is refused (What is
 sent). The assistant changes nothing: a person makes every change in the
 form.
 
-**What the provider receives, and approvals** (the 2026-12 security review, #2469, ADRs 0080 to 0082). Before any tool result, log text or alert detail is sent to the AI provider, the same secret detection that refuses secret-looking chat messages replaces secret-looking values with a marker. Pattern matching can miss unusual formats. Text written by students or produced by their code is sent inside clear markers that tell the model to treat it as data, never as instructions; an approval card proposed after the conversation has read such text says so on the card. An approval card expires 30 minutes after it is shown, can be approved only from the session that saw it, and Portikus re-checks the target and the approver's authority just before running it. The stored provider key is tied to the provider address it was saved with: changing the address clears the key, and the key and address are saved together in one step. Reads the assistant chooses on its own stay within the signed-in staff member's authority, and their results go to the administrator-chosen provider, as the privacy notice says. Prompt injection is reduced, not prevented: no current model reliably separates instructions from data. Changes are blocked by the approval card, and secrets in logs mostly become markers, but extra reads within the person's own authority and misleading answers remain possible. AI provider calls are one row of the outbound destination table of section 24.1 (#2417).
+**What the provider receives, and approvals** (the 2026-12 security review, #2469, ADRs 0080 to 0082). Before any tool result, log text or alert detail is sent to the AI provider, the same secret detection that refuses secret-looking chat messages replaces secret-looking values with a marker. Pattern matching can miss unusual formats. Text written by students or produced by their code is sent inside clear markers that tell the model to treat it as data, never as instructions; an approval card proposed after the conversation has read such text says so on the card. An approval card expires 30 minutes after it is shown, can be approved only from the session that saw it, and Portikus re-checks the target and the approver's authority just before running it: the caller must still qualify, the operation is resolved again for the approver's current role and its stored input parsed again, and a failure gives the model one fixed refusal and runs nothing. Every catalog tool result counts as untrusted text, except the guide tools' answers. The stored provider key is tied to the provider address it was saved with: changing the address clears the key, and the key and address are saved together in one step. A save that carries a key must also carry the provider kind and base address, and the save runs under a row lock. A change of provider kind, or of the full address (scheme, host ignoring case and one trailing dot, port, and path without a trailing slash), without a new key clears the key, turns the AI off and is audited with `key: "cleared"`. A saved address that fails today's rules leaves the AI incomplete until it is saved again. Reads the assistant chooses on its own stay within the signed-in staff member's authority, and their results go to the administrator-chosen provider, as the privacy notice says. Prompt injection is reduced, not prevented: no current model reliably separates instructions from data. Changes are blocked by the approval card, and secrets in logs mostly become markers, but extra reads within the person's own authority and misleading answers remain possible. AI provider calls are one row of the outbound destination table of section 24.1 (#2417).
 
-**The cap** (the 2026-12 security review, #2477). Every paid model call (assistant turns and steps, triage, price checks, and the admin Test) checks the current monthly cap just before it starts and is refused once the cap is spent. A long run, such as a price check across several sources, re-checks before each call. The Test may still run before the AI is switched on, but never past a spent cap. A call whose provider reply carries no usage figures, or that is interrupted, is charged at its maximum possible cost. The in-app cap is a budget, not a guarantee: a few calls already running may finish past it. The operator sets a spending limit at the provider, which is the hard stop, and docs/INSTALL.md says so.
+**The cap** (the 2026-12 security review, #2477). Every paid model call (assistant turns and steps, triage, price checks, and the admin Test) checks the current monthly cap just before it starts and is refused once the cap is spent. A long run, such as a price check across several sources, re-checks before each call. The Test may still run before the AI is switched on, but never past a spent cap. A call whose provider reply carries no usage figures, or that is interrupted, is charged at its maximum possible cost: the UTF-8 bytes of the request plus its `maxOutputTokens`. That covers a call that was sent and then timed out, was stopped, failed mid-stream, was refused with 429 or answered with a redirect. A call that never reached the provider (a connection, DNS or TLS failure, or a 401 or 403 with nothing streamed) is charged nothing. The in-app cap is a budget, not a guarantee: a few calls already running may finish past it. The operator sets a spending limit at the provider, which is the hard stop, and docs/INSTALL.md says so.
 
 ## 21. Infrastructure as cattle
 
@@ -5523,19 +5539,22 @@ review before it ships.
 
 Added by the 2026-12 security review: further trust-boundary rules.
 
-**Outbound requests** (#2417, ADRs 0027 and 0052; sections 5.1, 20.5 and 25.6). Every outbound call goes through the forward proxy in production; the API and worker refuse to start in production without one. Each caller has a row in a destination table giving its destination source, the credential it may carry, its timeout and its response-size limit. Credentialed calls verify TLS and never follow redirects. The roster (NRPS) URL must share an origin with the registration's approved origins (its configured LMS addresses and its `serviceOrigins`, section 5.1) before any token is requested or sent, and every page of the roster must belong to the launched course. Added by Epic 86: the API enforces both rules; requiring the proxy in production, the destination table and opening the egress proxy for `serviceOrigins` hosts are not built yet. The callers are:
+**Outbound requests** (#2417, ADRs 0027 and 0052; sections 5.1, 20.5 and 25.6). Every outbound call goes through the forward proxy in production; the API and worker refuse to start in production without one. Each caller has a row in a destination table giving its destination source, the credential it may carry, its timeout and its response-size limit. Calls verify TLS and never follow redirects; a 3xx comes back to the caller as a failure. The one exception is the uncredentialed price check, which follows at most three redirects itself, each checked to a public HTTPS host other than this site. A call that passes its timeout is aborted, and a body past its size limit is refused and the stream cancelled. A direct call without a proxy is allowed only outside production. The roster (NRPS) URL must share an origin with the registration's approved origins (its configured LMS addresses and its `serviceOrigins`, section 5.1) before any token is requested or sent, and every page of the roster must belong to the launched course. Added by Epic 86: the API enforces both rules. Added by Epic 87: the proxy is required in production and the destination table is `OUTBOUND_DESTINATIONS` in `packages/observability/src/outbound-fetch.ts`; opening the egress proxy for `serviceOrigins` hosts is not built yet. The rows are:
 
-| Caller | Where its destination comes from |
-|---|---|
-| LTI key set (JWKS) | the key-set address in the LMS registration |
-| LMS roster (NRPS) | the roster address from the launch, bound to the registration's approved origins |
-| AI provider calls | the base address an administrator saved (section 20.5) |
-| Model price check | the address list an administrator edits on the Pricing tab |
-| Alert delivery (email, Pushover) | the hosts in the alert settings |
-| Certificate issuing (ACME) | the certificate settings |
-| Preview framing probe | the workspace's listening-service registry |
+| Caller | Where its destination comes from | Credential | Timeout | Size limit |
+|---|---|---|---|---|
+| OIDC sign-in | `OIDC_ISSUER_URL` and its discovery document | client secret | 10 s | 1 MiB |
+| LTI key set (JWKS) | the key-set address in the LMS registration | none | 5 s | 64 KiB |
+| LTI roster token | the token address in the LMS registration | signed assertion | 10 s | 64 KiB |
+| LMS roster (NRPS) | the roster address from the launch, bound to the registration's approved origins | bearer token | 10 s | 4 MiB |
+| AI provider calls | the base address an administrator saved (section 20.5) | provider key | 600 s (a whole streamed step) | 16 MiB |
+| Model price check | the address list an administrator edits on the Pricing tab | none | 20 s | 2 MiB |
+| Alert webhook and Teams | the notification settings file | secret URL | 10 s | 64 KiB |
+| Alert Pushover | the notification settings file | app token | 10 s | 64 KiB |
+| Alert ntfy | the notification settings file | bearer token | 10 s | 64 KiB |
+| Alert email and account email (SMTP) | the notification settings file | SMTP password | 10 s | none (SMTP) |
 
-The table also fixes, for each caller, the credential it may carry, its timeout and its response-size limit. Those values are set when the table is built in code, and are then written into this section.
+Two outbound paths do not use Node's fetch and have no row. Certificate issuing (ACME) is done by Caddy from the certificate settings. The preview framing probe (`apps/api/src/preview/embeddable.ts`) uses `node:https` to the workspace's listening-service registry, with a 3-second timeout, at most 4 KiB of body read, and no certificate check on that one hop to the student's app.
 
 **Staff changes made with a key** (#2413). A key keeps every operation it has today, so a stolen destructive key could plant staff access. Section 20.4 makes that loud and easy to clean up: every staff-authority change made with a key or through MCP raises an immediate alert on channels an administrator cannot disable, revoking or expiring the key lists what it granted with an undo, and a destructive key expires within 30 days. This is detection, not prevention.
 
@@ -7193,6 +7212,7 @@ Migration `0024_process_snapshots` (section 20.1, Epic 21, ADR 0037): a new tabl
 - `0075_course_close` (section 5.2): `lti_contexts` gains `closed_at`, `closed_by` (references users, set null on delete) and `roster_failed_days` (smallint, default 0); new table `lti_membership_removals` (course, user, `removed_at`, `removed_by` set null on delete), keyed on course and user and deleted with either.
 - `0076_share_course_required` (section 5.2): ends any open share still without a course, then adds the check `project_shares_open_has_course` (an open share has a course).
 - `0077_roster_daily_at` (section 5.2): `lti_contexts.roster_daily_at`, the daily roster job's last attempt, which only that job sets.
+- `0078_assistant_approval_session` (section 20.5): `assistant_approvals.session_id`, the session an approval is bound to, and expires every card still pending, writing the same events as the sweep.
 
 ## 27. API principles
 

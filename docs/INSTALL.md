@@ -1155,6 +1155,23 @@ an expiry 30 days after the upgrade and a 30-day period from then on. Its
 owner renews it while signed in, as for any key. Read and write keys keep
 their periods.
 
+This release also changes the built-in AI and outbound requests:
+
+- The API and worker refuse to start in production without
+  `OUTBOUND_PROXY_URL`. Setup writes it to `/etc/portikus/api.env` and
+  `worker.env`; on a hand-edited install, check with
+  `grep OUTBOUND /etc/portikus/*.env` before upgrading.
+- Migration 0078 expires every assistant approval card still waiting, so
+  an administrator asks the assistant again.
+- The AI's base address must be `https` on port 443. A saved address on
+  another port shows the AI as incomplete until it is saved again, and
+  changing the address clears the saved key.
+- `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` in `api.env` are ignored in
+  production, and the API logs a warning at start when one is set. Remove
+  them; students sign in to Claude or Codex with their own accounts.
+- A read-scope API key can no longer call `refresh_processes`; it needs a
+  write key.
+
 An upgrade installs the new Portikus release, restarts its services, and
 starts setup again in the background, so any change a release makes to the
 server is applied too. Follow it with `sudo portikus setup --follow`.

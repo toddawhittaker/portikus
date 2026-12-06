@@ -1,6 +1,10 @@
 /** Reading a pricing source (SPEC.md section 24.1): https only, capped, redirects checked. */
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import {
+	OUTBOUND_DESTINATIONS,
+	OutboundBodyTooLargeError,
+} from "@portikus/observability";
 import { describe, expect, test } from "vitest";
 import { fetchSource, SOURCE_MAX_BYTES } from "./fetch.js";
 
@@ -9,7 +13,17 @@ const SITE = {
 	PREVIEW_SUFFIX: "preview.school.edu",
 };
 
-type Answer = { status: number; body?: string; location?: string };
+/** `tooLarge` answers a body that errors as the row's size limit does. */
+type Answer = { status: number; body?: string; location?: string; tooLarge?: boolean };
+
+function stoppedBody(): ReadableStream<Uint8Array> {
+	return new ReadableStream({
+		start(controller) {
+			controller.enqueue(new TextEncoder().encode("x"));
+			controller.error(new OutboundBodyTooLargeError(OUTBOUND_DESTINATIONS.priceCheck));
+		},
+	});
+}
 
 function fakeOutbound(answers: Record<string, Answer>) {
 	const seen: { url: string; redirect: unknown }[] = [];
@@ -17,7 +31,7 @@ function fakeOutbound(answers: Record<string, Answer>) {
 		seen.push({ url, redirect: init.redirect });
 		const a = answers[url];
 		if (!a) throw new Error("connection refused");
-		return new Response(a.body ?? null, {
+		return new Response(a.tooLarge ? stoppedBody() : (a.body ?? null), {
 			status: a.status,
 			headers: a.location ? { location: a.location } : {},
 		});
@@ -138,9 +152,9 @@ describe("fetchSource", () => {
 		}
 	});
 
-	test("a page over the size cap is refused", async () => {
+	test("a page the row stops at its size cap is refused as too large", async () => {
 		const { outbound } = fakeOutbound({
-			"https://openai.com/big": { status: 200, body: "x".repeat(SOURCE_MAX_BYTES + 1) },
+			"https://openai.com/big": { status: 200, tooLarge: true },
 		});
 		expect(
 			await fetchSource("https://openai.com/big", { outbound, site: SITE }),

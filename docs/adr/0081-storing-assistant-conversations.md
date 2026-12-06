@@ -26,7 +26,8 @@ people's names and log lines.
    404. A person may delete their own.
 4. **Thirty days.** A conversation goes 30 days after its last use. An
    hourly timer in the API deletes old ones and expires cards unanswered
-   for 24 hours.
+   for 24 hours (now a timer every minute, and 30 minutes; see the amendment
+   below).
 5. **Approvals are rows.** A card is claimed once by an update from
    `pending`, so a second tab, a replay or a restart cannot run it twice.
 6. **Counts apart.** Token use is kept for each day, person, purpose and
@@ -59,4 +60,4 @@ people's names and log lines.
 - **Longer retention.** Nobody needs a month-old conversation to act now, and
   every added day is more student data held.
 
-**Amended 2026-12-03 by #2469:** secret-looking values are replaced with a marker before tool results, log text or alert details reach the provider, and student-written text is sent inside data markers. Approval cards expire 30 minutes after they are shown and are bound to the session that saw them. The provider key is tied to the address it was saved with (SPEC.md section 20.5).
+**Amended 2026-12-03 by #2469:** secret-looking values are replaced with a marker before tool results, log text or alert details reach the provider, and student-written text is sent inside data markers. Approval cards expire 30 minutes after they are created and approvals are bound to the session of the proposing turn; since Epic 87 a timer runs every minute to expire them, and migration 0078 expired the cards pending at upgrade. The provider key is tied to the address it was saved with (SPEC.md section 20.5).
