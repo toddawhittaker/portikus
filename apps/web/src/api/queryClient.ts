@@ -7,6 +7,9 @@ const GATE_CODES = new Set([
 	"SECOND_FACTOR_REQUIRED",
 	"PASSWORD_CHANGE_REQUIRED",
 	"ACCEPTABLE_USE_REQUIRED",
+	// Also the 409 of a share or live help start in a closed course; refetching
+	// the session then changes nothing, so it is harmless.
+	"COURSE_CLOSED",
 ]);
 
 /**

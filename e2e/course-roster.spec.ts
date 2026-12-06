@@ -192,9 +192,17 @@ test("a member removed in Portikus who launches again stays removed, even after 
 		await expect(table).toBeVisible();
 		await expect(leeRow(course)).toHaveCount(1);
 		await expect(leeRow(course)).not.toContainText("Not started");
+		// Still removed: the row says so, and its menu only lifts the removal.
+		await expect(leeRow(course).getByTestId("course-member-removed")).toBeVisible();
+		await leeRow(course)
+			.getByRole("button", { name: "Actions for Lee Learner" })
+			.click();
+		const menu = course.getByRole("menu", { name: "Actions for Lee Learner" });
+		await expect(menu.getByRole("menuitem", { name: "Lift removal" })).toBeVisible();
 		await expect(
-			leeRow(course).getByRole("button", { name: "Actions for Lee Learner" }),
+			menu.getByRole("menuitem", { name: "Remove from course" }),
 		).toHaveCount(0);
+		await course.keyboard.press("Escape");
 
 		const [cs330] = await query<{ id: string }>(
 			"select id from lti_contexts where context_id = 'mock-course-cs330'",

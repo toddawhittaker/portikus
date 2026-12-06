@@ -7,7 +7,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { json, renderApp, stubFetch, USER } from "../test-utils.js";
 import { courseMonogram } from "./CourseList.js";
-import { memberKey, nextRemovable } from "./CoursePage.js";
+import { memberKey, nextActionable } from "./CoursePage.js";
 import { LIVE_POLL_MS } from "./live/queries.js";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -304,8 +304,8 @@ test("signed out, the Course page goes to sign-in", async () => {
 	await waitFor(() => expect(router.state.location.pathname).toBe("/"));
 });
 
-/** Opens a member's row menu and chooses Remove from course, as a pointer does. */
-async function chooseRemove(name: string): Promise<void> {
+/** Opens a member's row menu and chooses an item, as a pointer does. */
+async function chooseAction(name: string, item: string): Promise<void> {
 	fireEvent.pointerDown(
 		await screen.findByRole("button", { name: `Actions for ${name}` }),
 		{
@@ -313,7 +313,11 @@ async function chooseRemove(name: string): Promise<void> {
 			ctrlKey: false,
 		},
 	);
-	fireEvent.click(await screen.findByRole("menuitem", { name: "Remove from course" }));
+	fireEvent.click(await screen.findByRole("menuitem", { name: item }));
+}
+
+function chooseRemove(name: string): Promise<void> {
+	return chooseAction(name, "Remove from course");
 }
 
 function samMember(): ActiveCourseMember {
@@ -331,7 +335,7 @@ function roster(): CourseMembersResponse {
 	return { course: CS101, roster: NO_ROSTER, members: [samMember()] };
 }
 
-test("removing asks first, naming the person and the course, then the row goes", async () => {
+test("removing asks first, naming the person and the course, then the row shows removed", async () => {
 	const removeUrl = `/courses/${CS101.id}/members/${SAM_ID}/remove`;
 	const calls: string[] = [];
 	stubFetch((url, init) => {
@@ -349,7 +353,7 @@ test("removing asks first, naming the person and the course, then the row goes",
 	const dialog = await screen.findByTestId("dialog-remove-member");
 	expect(dialog.textContent).toContain(`Remove Sam Student from ${CS101.title}?`);
 	expect(dialog.textContent).toContain(
-		"They reappear if they open Portikus from the course again.",
+		"They stay removed, even if they open Portikus from the course again, until you lift the removal.",
 	);
 
 	// Cancel leaves the row and sends nothing.
@@ -361,15 +365,19 @@ test("removing asks first, naming the person and the course, then the row goes",
 	const again = await screen.findByTestId("dialog-remove-member");
 	fireEvent.click(within(again).getByRole("button", { name: "Remove from course" }));
 
-	await waitFor(() =>
-		expect(screen.queryByRole("rowheader", { name: "Sam Student" })).toBeNull(),
-	);
+	await waitFor(() => expect(screen.getByTestId("course-member-removed")).toBeTruthy());
+	expect(screen.getByRole("rowheader", { name: "Sam Student" })).toBeTruthy();
+	expect(screen.getByTestId("course-member-removed").textContent).toMatch(/^Removed /);
 	expect(calls).toEqual(["POST"]);
 	expect(screen.getByTestId("course-removed").textContent).toBe(
 		`Removed Sam Student from ${CS101.title}`,
 	);
-	// Nobody is left, so focus lands on the heading rather than the page body.
-	await waitFor(() => expect(document.activeElement?.id).toBe("course-title"));
+	// The row stays, so focus goes back to its menu, which now holds Lift removal.
+	await waitFor(() =>
+		expect(document.activeElement?.getAttribute("aria-label")).toBe(
+			"Actions for Sam Student",
+		),
+	);
 	expect(screen.queryByTestId("dialog-remove-member")).toBeNull();
 });
 
@@ -393,17 +401,32 @@ test("a failed removal keeps the row and says so in the dialog", async () => {
 	).toBeDefined();
 });
 
-test("after a removal, focus moves to the next row's Remove button", async () => {
+function removedSam() {
+	return {
+		status: "removed" as const,
+		userId: SAM_ID,
+		displayName: "Sam Student",
+		role: "student" as const,
+		lastLaunchAt: null,
+		workspaceState: null,
+		removedAt: "2026-12-01T09:00:00.000Z",
+	};
+}
+
+test("a removed row says when, hides its launch, and lifts after a confirm", async () => {
 	const PAT_ID = "88888888-8888-4888-8888-888888888888";
-	let members = [
-		...roster().members,
+	const liftUrl = `/courses/${CS101.id}/members/${SAM_ID}/lift`;
+	let members: CourseMember[] = [
+		removedSam(),
 		{ ...samMember(), userId: PAT_ID, displayName: "Pat Student" },
 	];
-	stubFetch((url) => {
+	const calls: string[] = [];
+	stubFetch((url, init) => {
 		if (url === "/auth/me") return json(200, USER);
 		if (url === `/courses/${CS101.id}/members`)
 			return json(200, { course: CS101, roster: NO_ROSTER, members });
-		if (url === `/courses/${CS101.id}/members/${SAM_ID}/remove`) {
+		if (url === liftUrl) {
+			calls.push(init?.method ?? "GET");
 			members = members.filter((member) => member.userId !== SAM_ID);
 			return json(200, {});
 		}
@@ -411,10 +434,39 @@ test("after a removal, focus moves to the next row's Remove button", async () =>
 	});
 	renderApp(`/course/${CS101.id}`);
 
-	await chooseRemove("Sam Student");
-	const dialog = await screen.findByTestId("dialog-remove-member");
-	fireEvent.click(within(dialog).getByRole("button", { name: "Remove from course" }));
+	const row = (await screen.findByRole("rowheader", { name: "Sam Student" })).closest(
+		"tr",
+	) as HTMLElement;
+	expect(within(row).getByTestId("course-member-removed").textContent).toContain(
+		"Removed",
+	);
+	expect(within(row).getAllByText("Not recorded").length).toBeGreaterThan(0);
+	// A removed student is not counted in the class.
+	expect(screen.getByTestId("course-counts").textContent).toContain("1 student");
 
+	await chooseAction("Sam Student", "Lift removal");
+	const dialog = await screen.findByTestId("dialog-lift-removal");
+	expect(dialog.textContent).toContain(
+		`Lift the removal of Sam Student from ${CS101.title}?`,
+	);
+	fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+	await waitFor(() => expect(screen.queryByTestId("dialog-lift-removal")).toBeNull());
+	expect(calls).toEqual([]);
+
+	await chooseAction("Sam Student", "Lift removal");
+	fireEvent.click(
+		within(await screen.findByTestId("dialog-lift-removal")).getByRole("button", {
+			name: "Lift removal",
+		}),
+	);
+	await waitFor(() =>
+		expect(screen.queryByRole("rowheader", { name: "Sam Student" })).toBeNull(),
+	);
+	expect(calls).toEqual(["POST"]);
+	expect(screen.getByTestId("course-removed").textContent).toBe(
+		`Lifted the removal of Sam Student from ${CS101.title}`,
+	);
+	// The row left, so focus moves to the next row's menu.
 	await waitFor(() =>
 		expect(document.activeElement?.getAttribute("aria-label")).toBe(
 			"Actions for Pat Student",
@@ -422,47 +474,61 @@ test("after a removal, focus moves to the next row's Remove button", async () =>
 	);
 });
 
-test("when only the caller is left, focus moves to the page heading", async () => {
-	let members = [
-		{
-			...samMember(),
-			userId: USER.id,
-			displayName: USER.displayName,
-			role: "instructor" as const,
-		},
-		samMember(),
-	];
+test("a failed lift keeps the row and says so in the dialog", async () => {
+	serve({
+		[`/courses/${CS101.id}/members`]: () =>
+			json(200, { course: CS101, roster: NO_ROSTER, members: [removedSam()] }),
+		[`/courses/${CS101.id}/members/${SAM_ID}/lift`]: () =>
+			json(500, { code: "INTERNAL", message: "boom" }),
+	});
+	renderApp(`/course/${CS101.id}`);
+
+	await chooseAction("Sam Student", "Lift removal");
+	const dialog = await screen.findByTestId("dialog-lift-removal");
+	fireEvent.click(within(dialog).getByRole("button", { name: "Lift removal" }));
+	expect((await within(dialog).findByRole("alert")).textContent).toBe("boom");
+	expect(
+		within(screen.getByTestId("course-members")).getByText("Sam Student"),
+	).toBeDefined();
+});
+
+test("after the last lift, focus moves to the page heading", async () => {
+	let members: CourseMember[] = [removedSam()];
 	stubFetch((url) => {
 		if (url === "/auth/me") return json(200, USER);
 		if (url === `/courses/${CS101.id}/members`)
 			return json(200, { course: CS101, roster: NO_ROSTER, members });
-		if (url === `/courses/${CS101.id}/members/${SAM_ID}/remove`) {
-			members = members.filter((member) => member.userId !== SAM_ID);
+		if (url === `/courses/${CS101.id}/members/${SAM_ID}/lift`) {
+			members = [];
 			return json(200, {});
 		}
 		return json(404, { code: "NOT_FOUND", message: "no" });
 	});
 	renderApp(`/course/${CS101.id}`);
 
-	await chooseRemove("Sam Student");
-	const dialog = await screen.findByTestId("dialog-remove-member");
-	fireEvent.click(within(dialog).getByRole("button", { name: "Remove from course" }));
-
+	await chooseAction("Sam Student", "Lift removal");
+	fireEvent.click(
+		within(await screen.findByTestId("dialog-lift-removal")).getByRole("button", {
+			name: "Lift removal",
+		}),
+	);
 	await waitFor(() => expect(document.activeElement?.id).toBe("course-title"));
-	expect(screen.getByTestId("course-members")).toBeTruthy();
 });
 
-test("the next Remove button skips the caller's own row and falls back to the previous", () => {
+test("the next actions button skips the caller and instructors, and falls back to the previous", () => {
 	const member = (userId: string) => ({ ...samMember(), userId });
-	const list = [member("a"), member("b"), member("me"), member("c")];
-	expect(nextRemovable(list, "a", "me")).toBe("b");
-	expect(nextRemovable(list, "b", "me")).toBe("c");
-	expect(nextRemovable(list, "c", "me")).toBe("b");
-	expect(nextRemovable([member("a"), member("me")], "a", "me")).toBeNull();
-	// Instructors have no Remove button, so focus skips them too.
+	const list: CourseMember[] = [member("a"), member("b"), member("me"), member("c")];
+	expect(nextActionable(list, "a", "me")).toBe("b");
+	expect(nextActionable(list, "b", "me")).toBe("c");
+	expect(nextActionable(list, "c", "me")).toBe("b");
+	expect(nextActionable([member("a"), member("me")], "a", "me")).toBeNull();
+	// Instructors have no actions menu, so focus skips them too.
 	const teacher = { ...member("t"), role: "instructor" as const };
-	expect(nextRemovable([member("a"), teacher, member("c")], "a", "me")).toBe("c");
-	expect(nextRemovable([member("a"), teacher], "a", "me")).toBeNull();
+	expect(nextActionable([member("a"), teacher, member("c")], "a", "me")).toBe("c");
+	expect(nextActionable([member("a"), teacher], "a", "me")).toBeNull();
+	// A removed row has Lift removal, so it can take focus.
+	const removed = { ...removedSam(), userId: "r" };
+	expect(nextActionable([member("a"), teacher, removed], "a", "me")).toBe("r");
 });
 
 test("the page explains itself, and Last launch and Remove have help", async () => {
@@ -475,7 +541,7 @@ test("the page explains itself, and Last launch and Remove have help", async () 
 	const table = await screen.findByTestId("course-members");
 	const intro = screen.getByTestId("intro-course");
 	expect(intro.textContent).toContain(
-		"they come back if they open Portikus from the course again",
+		"Remove takes a student out of the course until you lift the removal.",
 	);
 	expect(intro.querySelector("a")?.getAttribute("href")).toBe(
 		"/help#instructor-course",

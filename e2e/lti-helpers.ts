@@ -24,8 +24,11 @@ export type PersonKey =
 	| "rex"
 	| "una"
 	| "kit"
-	| "roy";
-type CourseKey = "cs101" | "cs240" | "cs330" | "cs350";
+	| "roy"
+	| "cora"
+	| "cleo"
+	| "otto";
+type CourseKey = "cs101" | "cs240" | "cs330" | "cs350" | "cs360" | "cs370";
 export interface LaunchOptions {
 	person: PersonKey;
 	course?: CourseKey;

@@ -1,21 +1,73 @@
-import type { CourseProfile } from "@portikus/contracts";
-import { Select, Skeleton, useToast } from "@portikus/ui";
+import type { CourseListItem, CourseProfile } from "@portikus/contracts";
+import { Badge, Button, Icon, Select, Skeleton, useToast } from "@portikus/ui";
 import { useState } from "react";
 import { errorText } from "../../api/request.js";
+import { CloseCourseConfirm } from "../../course/CloseCourseConfirm.js";
 import {
 	PROFILE_CHOICES,
 	PROFILE_NOTE,
 	PROFILE_SUMMARY,
 	profileLabel,
 } from "../../course/profileText.js";
+import { dateTimeText } from "../../course/time.js";
 import { AdminGroup } from "../AdminSection.js";
-import { useAdminCourses, useSetAdminCourseProfile } from "./queries.js";
+import { CourseRemovals } from "./CoursesGroupRemovals.js";
+import {
+	useAdminCourses,
+	useSetAdminCourseClosed,
+	useSetAdminCourseProfile,
+} from "./queries.js";
 
 const OPTIONS = PROFILE_CHOICES.map(({ value, label }) => ({ value, label }));
 
+/** Close course, or Reopen course once closed, for one row, with its confirm dialog. */
+function CloseCourseButton({ course }: { course: CourseListItem }) {
+	const setClosed = useSetAdminCourseClosed();
+	const toast = useToast();
+	const [asking, setAsking] = useState(false);
+	const closed = course.closedAt !== null;
+	return (
+		<>
+			<Button
+				variant="secondary"
+				onClick={() => {
+					setClosed.reset();
+					setAsking(true);
+				}}
+			>
+				{closed ? "Reopen" : "Close"} <span className="sr-only">{course.title}</span>
+			</Button>
+			{asking ? (
+				<CloseCourseConfirm
+					courseTitle={course.title}
+					close={!closed}
+					pending={setClosed.isPending}
+					error={setClosed.error}
+					onCancel={() => setAsking(false)}
+					onConfirm={() =>
+						setClosed.mutate(
+							{ courseId: course.id, close: !closed },
+							{
+								onSuccess: () => {
+									setAsking(false);
+									toast.show({
+										tone: "success",
+										title: `${course.title} is ${closed ? "open again" : "closed"}`,
+									});
+								},
+							},
+						)
+					}
+				/>
+			) : null}
+		</>
+	);
+}
+
 /**
- * The LTI courses on the site and the interface their students get
- * (SPEC.md §8.7, §20.1). A change saves as soon as it is chosen.
+ * The LTI courses on the site, the interface their students get, whether
+ * each is closed, and who was removed from it (SPEC.md §5.2, §8.7, §20.1).
+ * A profile change saves as soon as it is chosen.
  */
 export function CoursesGroup() {
 	const courses = useAdminCourses();
@@ -85,6 +137,22 @@ export function CoursesGroup() {
 									<span className="pk-text-caption pk-muted block">
 										{course.platformName}
 									</span>
+									{course.closedAt ? (
+										<span
+											className="pk-text-caption mt-1 flex flex-wrap items-center gap-x-2"
+											data-testid="courses-row-closed"
+										>
+											<Badge tone="neutral">
+												<Icon name="lock" size="sm" />
+												Closed
+											</Badge>
+											<span className="pk-muted">
+												<time dateTime={course.closedAt}>
+													{dateTimeText(course.closedAt)}
+												</time>
+											</span>
+										</span>
+									) : null}
 								</div>
 								<div className="w-48 max-w-full">
 									<Select
@@ -98,6 +166,8 @@ export function CoursesGroup() {
 										}
 									/>
 								</div>
+								<CloseCourseButton course={course} />
+								<CourseRemovals courseId={course.id} courseTitle={course.title} />
 							</li>
 						);
 					})}

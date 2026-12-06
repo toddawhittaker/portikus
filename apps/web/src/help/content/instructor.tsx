@@ -36,9 +36,17 @@ export const INSTRUCTOR_HELP: HelpPart = {
 						</li>
 						<li>
 							<strong>Remove from course</strong>, in the menu at the end of a student's
-							row, takes them off the page. Their account, workspace and files stay, and
-							they come back if they open Portikus from the course again. Only students
-							can be removed; instructors are changed in your learning system.
+							row, takes them out of the course. Their account, workspace and files
+							stay. They stay removed, even if they open Portikus from the course again,
+							until you choose <strong>Lift removal</strong> in the same menu. Only
+							students can be removed; instructors are changed in your learning system.
+						</li>
+						<li>
+							<strong>Close course</strong>, at the top of the page, ends the course at
+							the end of term. Students whose courses are all closed get a page that
+							only downloads their projects; the daily roster sync, live help and new
+							shares stop. You keep the page, the roster and existing shares.{" "}
+							<strong>Reopen course</strong> undoes it.
 						</li>
 					</ul>
 				</>

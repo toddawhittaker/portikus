@@ -100,6 +100,32 @@ export const PEOPLE: readonly Person[] = [
 		email: "roy@mock-lms.test",
 		role: "Instructor",
 	},
+	// Closing a course: only the course-close spec launches these three,
+	// because closing CS 360 changes what its students can reach.
+	{
+		key: "cora",
+		sub: "5d0c1c7e-1f7a-4c1e-9a51-0b8e6f3a1801",
+		givenName: "Cora",
+		familyName: "Closer",
+		email: "cora@mock-lms.test",
+		role: "Instructor",
+	},
+	{
+		key: "cleo",
+		sub: "5d0c1c7e-1f7a-4c1e-9a51-0b8e6f3a1802",
+		givenName: "Cleo",
+		familyName: "Closed",
+		email: "cleo@mock-lms.test",
+		role: "Learner",
+	},
+	{
+		key: "otto",
+		sub: "5d0c1c7e-1f7a-4c1e-9a51-0b8e6f3a1803",
+		givenName: "Otto",
+		familyName: "Open",
+		email: "otto@mock-lms.test",
+		role: "Learner",
+	},
 	// Linking tests only: a link changes where every launch
 	// of a person lands, so no other spec may launch these two.
 	{
@@ -168,6 +194,8 @@ export const INITIAL_ROSTERS: Record<string, readonly string[]> = {
 	cs240: ["ivy", "sam", "tom"],
 	cs330: ["roy", "lee", "ros", "ned"],
 	cs350: ["ivy", "rex", "una"],
+	cs360: ["cora", "cleo", "otto"],
+	cs370: ["cora", "otto"],
 };
 
 export const COURSES: readonly Course[] = [
@@ -194,6 +222,18 @@ export const COURSES: readonly Course[] = [
 		id: "mock-course-cs350",
 		label: "CS 350",
 		title: "CS 350 Software Engineering",
+	},
+	{
+		key: "cs360",
+		id: "mock-course-cs360",
+		label: "CS 360",
+		title: "CS 360 Capstone",
+	},
+	{
+		key: "cs370",
+		id: "mock-course-cs370",
+		label: "CS 370",
+		title: "CS 370 Compilers",
 	},
 ];
 

@@ -1,7 +1,7 @@
 /**
- * An instructor removes a member from the Course page, and the member stays
- * listed as removed (SPEC.md section 5.2). Rex and Una in CS 350 belong to
- * this spec alone.
+ * An instructor removes a member from the Course page; the member stays
+ * removed through later launches until the removal is lifted (SPEC.md
+ * section 5.2). Rex and Una in CS 350 belong to this spec alone.
  */
 import { expect, test } from "@playwright/test";
 import {
@@ -13,7 +13,7 @@ import {
 } from "./helpers";
 import { launchAs, openCourseTab } from "./lti-helpers";
 
-test("an instructor removes a student, who is then listed as removed", async ({
+test("a removed student stays removed through a launch until the instructor lifts it", async ({
 	browser,
 }) => {
 	const unaContext = await browser.newContext({ baseURL: WEB_ORIGIN });
@@ -43,7 +43,7 @@ test("an instructor removes a student, who is then listed as removed", async ({
 			"Remove Una Unenrolled from CS 350 Software Engineering?",
 		);
 		await expect(dialog).toContainText(
-			"They reappear if they open Portikus from the course again.",
+			"They stay removed, even if they open Portikus from the course again, until you lift the removal.",
 		);
 		const axe = await (await settledAxe(course))
 			.withTags(WCAG_TAGS)
@@ -53,22 +53,25 @@ test("an instructor removes a student, who is then listed as removed", async ({
 
 		await dialog.getByRole("button", { name: "Remove from course" }).click();
 		await expect(dialog).toBeHidden();
-		await expect(unaRow).toHaveCount(0);
+		await expect(unaRow.getByTestId("course-member-removed")).toContainText("Removed");
 		await expect(course.getByTestId("course-removed")).toHaveText(
 			"Removed Una Unenrolled from CS 350 Software Engineering",
 		);
-		// Nobody else can be removed, so focus lands on the page heading.
-		await expect(course.getByRole("heading", { level: 1 })).toBeFocused();
-		expect(await course.evaluate(() => document.activeElement === document.body)).toBe(
-			false,
-		);
-		// After a reload the removal is listed, with nothing left to remove.
+		// The row stays, so focus returns to its menu, which now holds Lift removal.
+		const unaActions = unaRow.getByRole("button", {
+			name: "Actions for Una Unenrolled",
+		});
+		await expect(unaActions).toBeFocused();
+		// After a reload the removal is listed, and the only action is to lift it.
 		await course.reload();
 		await expect(table.getByRole("row", { name: /Rex Remover/ })).toBeVisible();
-		await expect(unaRow).toBeVisible();
+		await expect(unaRow.getByTestId("course-member-removed")).toBeVisible();
+		await unaActions.click();
 		await expect(
-			unaRow.getByRole("button", { name: "Actions for Una Unenrolled" }),
+			course.getByRole("menuitem", { name: "Remove from course" }),
 		).toHaveCount(0);
+		await expect(course.getByRole("menuitem", { name: "Lift removal" })).toBeVisible();
+		await course.keyboard.press("Escape");
 		const courses = (await (await course.request.get("/courses")).json()) as Array<{
 			id: string;
 			title: string;
@@ -83,6 +86,32 @@ test("an instructor removes a student, who is then listed as removed", async ({
 		expect(members).toEqual([
 			expect.objectContaining({ status: "removed", removedAt: expect.any(String) }),
 		]);
+
+		// Una opens Portikus from the course again: she is signed in, still removed.
+		await launchAs(una, { person: "una", course: "cs350" });
+		await course.reload();
+		await expect(unaRow.getByTestId("course-member-removed")).toBeVisible();
+
+		// Rex lifts the removal; the row leaves until she launches again.
+		await unaActions.click();
+		await course.getByRole("menuitem", { name: "Lift removal" }).click();
+		const lift = course.getByTestId("dialog-lift-removal");
+		await expect(lift).toContainText(
+			"Lift the removal of Una Unenrolled from CS 350 Software Engineering?",
+		);
+		await lift.getByRole("button", { name: "Lift removal" }).click();
+		await expect(lift).toBeHidden();
+		await expect(course.getByTestId("course-removed")).toHaveText(
+			"Lifted the removal of Una Unenrolled from CS 350 Software Engineering",
+		);
+		await expect(unaRow.getByTestId("course-member-removed")).toHaveCount(0);
+
+		// Her next launch brings her back as a member.
+		await launchAs(una, { person: "una", course: "cs350" });
+		await course.reload();
+		await expect(unaRow).toBeVisible();
+		await expect(unaRow.getByTestId("course-member-removed")).toHaveCount(0);
+		await expect(unaActions).toBeVisible();
 	} finally {
 		await unaContext.close();
 		await rexContext.close();
