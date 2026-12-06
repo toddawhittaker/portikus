@@ -98,7 +98,7 @@ export function registerLiveHelpRoutes(
 				);
 			}
 			if (result === "closed") {
-				return sendError(reply, 409, "VALIDATION_FAILED", "That course is closed.");
+				return sendError(reply, 409, "COURSE_CLOSED", "That course is closed.");
 			}
 			if (result === "open") {
 				return sendError(

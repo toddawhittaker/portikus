@@ -26,6 +26,7 @@ const CS240 = {
 	title: "CS 240 Data Structures",
 	platformName: "moodle",
 	profile: "agentic",
+	closedAt: null,
 };
 
 function serve(routes: Record<string, () => Response>) {

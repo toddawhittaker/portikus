@@ -6,11 +6,11 @@ import {
 	LiveHelpStatus,
 	ProjectShareStatus,
 } from "@portikus/contracts";
-import { createDb, type Database } from "@portikus/db";
 import { dbDescribe, insertTestLtiMembership } from "@portikus/db/testing";
-import { type Kysely, sql } from "kysely";
+import { sql } from "kysely";
 import { beforeEach, expect, test } from "vitest";
 import WebSocket from "ws";
+import { holdOpen, someoneWaits } from "../testing/held-transaction.js";
 import {
 	buildMatrixWorld,
 	MATRIX_MOCK_USERS,
@@ -110,46 +110,6 @@ async function attach(sid: string) {
 	return { closed };
 }
 
-/**
- * Run `hold` in a transaction on a connection of its own and keep it open
- * until `commit` is called, so a request can be sent while it holds its locks.
- */
-async function holdOpen(
-	hold: (trx: Kysely<Database>) => Promise<void>,
-): Promise<{ commit: () => Promise<void> }> {
-	const own = createDb(process.env.TEST_DATABASE_URL ?? "", 1);
-	let release = (): void => {};
-	const released = new Promise<void>((resolve) => {
-		release = resolve;
-	});
-	let ready = (): void => {};
-	const held = new Promise<void>((resolve) => {
-		ready = resolve;
-	});
-	const done = own.transaction().execute(async (trx) => {
-		await hold(trx);
-		ready();
-		await released;
-	});
-	await held;
-	return {
-		commit: async () => {
-			release();
-			await done;
-			await own.destroy();
-		},
-	};
-}
-
-/** True once some statement in this database waits on a row or table lock. */
-async function someoneWaits(): Promise<boolean> {
-	const { rows } = await sql<{ waiting: number }>`
-		select count(*)::int as waiting from pg_stat_activity
-		where datname = current_database() and wait_event_type = 'Lock'
-	`.execute(apiWorld.db);
-	return (rows[0]?.waiting ?? 0) > 0;
-}
-
 dbDescribe("closing a course", () => {
 	test("ends its open live help, closes the helper's socket, and says why", async () => {
 		const started = await startHelp();
@@ -183,7 +143,10 @@ dbDescribe("closing a course", () => {
 		expect((await closeCourse()).statusCode).toBe(200);
 		const res = await startHelp();
 		expect(res.statusCode).toBe(409);
-		expect(res.json().message).toBe("That course is closed.");
+		expect(res.json()).toEqual({
+			code: "COURSE_CLOSED",
+			message: "That course is closed.",
+		});
 		expect(await sessionRows()).toEqual([]);
 		expect((await helpStatus()).audience.map((one) => one.courseId)).toEqual([
 			openCourseId,
@@ -234,20 +197,22 @@ dbDescribe("a close that commits while a start is in flight", () => {
 	test("a live help start waits for it and is refused", async () => {
 		const close = await closeHeldOpen();
 		const pending = startHelp();
-		await expect.poll(someoneWaits).toBe(true);
+		await expect.poll(() => someoneWaits(apiWorld.db)).toBe(true);
 		await close.commit();
 		const res = await pending;
 		expect(res.statusCode, res.body).toBe(409);
+		expect(res.json().code).toBe("COURSE_CLOSED");
 		expect(await sessionRows()).toEqual([]);
 	});
 
 	test("a share start waits for it and is refused", async () => {
 		const close = await closeHeldOpen();
 		const pending = startShare();
-		await expect.poll(someoneWaits).toBe(true);
+		await expect.poll(() => someoneWaits(apiWorld.db)).toBe(true);
 		await close.commit();
 		const res = await pending;
 		expect(res.statusCode, res.body).toBe(409);
+		expect(res.json().code).toBe("COURSE_CLOSED");
 		const shares = await apiWorld.db
 			.selectFrom("project_shares")
 			.select("id")
@@ -277,7 +242,7 @@ dbDescribe("a close that commits while a start is in flight", () => {
 				.execute();
 		});
 		const pending = closeCourse();
-		await expect.poll(someoneWaits).toBe(true);
+		await expect.poll(() => someoneWaits(apiWorld.db)).toBe(true);
 		await start.commit();
 		expect((await pending).statusCode).toBe(200);
 		const rows = await sessionRows();
