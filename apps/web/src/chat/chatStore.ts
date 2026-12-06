@@ -373,7 +373,7 @@ function applySnapshot(
 		snapshotAt: now,
 		lastSeq: event.seq,
 		truncated: event.truncated,
-		cards: event.cards,
+		cards: event.cards.map((card) => onThisClock(card, now)),
 		items: [],
 		decisions: {},
 		// A new snapshot may be a new session; the host sends its context after.
@@ -453,7 +453,10 @@ function applyChatEvent(state: ChatState, event: ChatEvent, now: number): ChatSt
 		}
 		case "permission.requested": {
 			const { type: _type, sessionId: _session, seq: _seq, ...card } = event;
-			return { ...state, cards: addCard(state.cards, { type: "permission", ...card }) };
+			return {
+				...state,
+				cards: addCard(state.cards, onThisClock({ type: "permission", ...card }, now)),
+			};
 		}
 		case "question.requested": {
 			const { type: _type, sessionId: _session, seq: _seq, ...card } = event;
@@ -756,6 +759,20 @@ const TOOL_LEFT_RUNNING: Record<
 	Extract<ChatServerEvent, { type: "turn.finished" }>["status"],
 	ChatToolItem["status"]
 > = { done: "done", interrupted: "stopped", error: "stopped" };
+
+/**
+ * A card's `expiresAt` moved onto this browser's clock: the time the server
+ * gave it when sending, counted from its arrival, so a clock set wrong
+ * neither hides Approve early nor keeps it late (SPEC.md section 20.5,
+ * "Cards"). The server still refuses an answer after its own deadline.
+ */
+function onThisClock(card: ChatOpenCard, arrived: number): ChatOpenCard {
+	if (card.type !== "permission" || card.now === undefined) return card;
+	const { now: sent, ...rest } = card;
+	return rest.expiresAt === undefined
+		? rest
+		: { ...rest, expiresAt: arrived + rest.expiresAt - sent };
+}
 
 function addCard(cards: ChatOpenCard[], card: ChatOpenCard): ChatOpenCard[] {
 	return cards.some((open) => open.id === card.id) ? cards : [...cards, card];
