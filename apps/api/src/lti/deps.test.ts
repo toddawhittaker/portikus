@@ -153,28 +153,85 @@ describe("merging the page platforms file", () => {
 		expect(skipped[0]).toContain('Remove "Impostor"');
 	});
 
-	test("two page entries sharing an issuer load neither, and the file is not rewritten", async () => {
+	test("of two page entries sharing an issuer the first loads, the rest of the file loads, and the file is not rewritten", async () => {
+		const other = {
+			...added,
+			name: "Moodle",
+			issuer: "https://moodle.example.edu",
+			clientId: "m1",
+		};
 		const text = JSON.stringify({
 			version: 1,
-			platforms: [added, { ...added, name: "Canvas again", clientId: "c2" }],
+			platforms: [added, { ...added, name: "Canvas again", clientId: "c2" }, other],
 		});
 		await writeFile(pageFile, text);
 		const lti = await load();
-		expect(lti?.platforms.map((p) => p.name)).toEqual(["Operator LMS"]);
+		expect(lti?.platforms.map((p) => p.name)).toEqual([
+			"Operator LMS",
+			"Canvas",
+			"Moodle",
+		]);
 		expect(skipped).toHaveLength(1);
 		expect(skipped[0]).toContain(added.issuer);
-		expect(skipped[0]).toContain('"Canvas again"');
+		expect(skipped[0]).toContain('registered by "Canvas"');
+		expect(skipped[0]).toContain('Remove "Canvas again" from the LMS page');
 		expect(await readFile(pageFile, "utf8")).toBe(text);
 	});
 
-	test("two operator entries sharing an issuer stop the start, naming both", async () => {
+	test("of two operator entries sharing an issuer the first loads, the start goes on, and the file is not rewritten", async () => {
+		const second = {
+			...operator,
+			name: "Second",
+			clientId: "x",
+		};
+		const other = {
+			...operator,
+			name: "Other LMS",
+			issuer: "https://other.example.edu",
+			clientId: "o1",
+		};
+		const text = JSON.stringify({ version: 1, platforms: [operator, second, other] });
+		await writeFile(operatorFile, text);
+		await writeFile(pageFile, JSON.stringify({ version: 1, platforms: [added] }));
+		const lti = await load();
+		expect(lti?.platforms.map((p) => p.name)).toEqual([
+			"Operator LMS",
+			"Other LMS",
+			"Canvas",
+		]);
+		expect(skipped).toHaveLength(1);
+		expect(skipped[0]).toContain(operator.issuer);
+		expect(skipped[0]).toContain('registered by "Operator LMS"');
+		expect(skipped[0]).toContain('Remove "Second" from the operator\'s file');
+		expect(await readFile(operatorFile, "utf8")).toBe(text);
+	});
+
+	test("a repeat inside each file and across them reports every one and loads one registration per issuer", async () => {
 		await writeFile(
 			operatorFile,
 			JSON.stringify({
 				version: 1,
-				platforms: [operator, { ...operator, name: "Second", clientId: "x" }],
+				platforms: [operator, { ...operator, name: "Op twin", clientId: "t" }],
 			}),
 		);
-		await expect(load()).rejects.toThrow(/"Second".*Operator LMS|Operator LMS.*Second/);
+		await writeFile(
+			pageFile,
+			JSON.stringify({
+				version: 1,
+				platforms: [
+					added,
+					{ ...added, name: "Canvas twin", clientId: "c9" },
+					{ ...added, name: "Op copy", issuer: operator.issuer, clientId: "c8" },
+				],
+			}),
+		);
+		const lti = await load();
+		expect(lti?.platforms.map((p) => p.name)).toEqual(["Operator LMS", "Canvas"]);
+		expect(skipped).toHaveLength(3);
+		expect(skipped.join("\n")).toContain('Remove "Op twin"');
+		expect(skipped.join("\n")).toContain('Remove "Canvas twin"');
+		expect(skipped.join("\n")).toContain('Remove "Op copy"');
+		const issuers = lti?.platforms.map((p) => p.issuer) ?? [];
+		expect(new Set(issuers).size).toBe(issuers.length);
 	});
 });

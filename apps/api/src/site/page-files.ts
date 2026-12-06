@@ -48,7 +48,7 @@ export async function readOperatorPlatforms(
 	if (!path) return [];
 	let platforms: LtiPlatform[];
 	try {
-		platforms = await loadPlatformsFile(path);
+		platforms = await loadPlatformsFile(path, { allowRepeatedIssuers: true });
 	} catch {
 		return [];
 	}

@@ -204,6 +204,33 @@ describe("parsePlatformsFile", () => {
 	});
 });
 
+describe("allowRepeatedIssuers", () => {
+	const second = { ...canvas, name: "Canvas 2", clientId: "2" };
+
+	test("keeps both registrations in file order, for the API at start", () => {
+		expect(
+			parsePlatformsFile(file(canvas, second), { allowRepeatedIssuers: true }),
+		).toEqual([canvas, second]);
+	});
+
+	test("still refuses a repeated name and every other problem", () => {
+		expect(() =>
+			parsePlatformsFile(file(canvas, { ...canvas, clientId: "2" }), {
+				allowRepeatedIssuers: true,
+			}),
+		).toThrow(/duplicate name "Canvas"/);
+		expect(() =>
+			parsePlatformsFile(file(canvas, { ...second, keysetUrl: "nope" }), {
+				allowRepeatedIssuers: true,
+			}),
+		).toThrow(/keysetUrl/);
+	});
+
+	test("is off by default", () => {
+		expect(problem(file(canvas, second))).toContain("already registered");
+	});
+});
+
 describe("serviceOrigins", () => {
 	test("keeps up to ten https origins, with a port", () => {
 		const serviceOrigins = Array.from(

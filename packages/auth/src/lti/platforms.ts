@@ -132,11 +132,25 @@ function duplicateIssuerProblems(
 	return problems;
 }
 
+/** What a reader of a platforms file may let through. */
+export interface PlatformsFileOptions {
+	/**
+	 * Keep two registrations of one issuer instead of refusing the file. Only
+	 * the API at start sets it, to load the first and report the rest on a
+	 * site that already holds a repeat (SPEC.md 5.1); everything that writes a
+	 * registration refuses the repeat.
+	 */
+	allowRepeatedIssuers?: boolean;
+}
+
 /**
  * Validate parsed platforms-file JSON. Throws {@link PlatformsFileError}
  * naming every problem, so the API can refuse to start.
  */
-export function parsePlatformsFile(data: unknown): LtiPlatform[] {
+export function parsePlatformsFile(
+	data: unknown,
+	options: PlatformsFileOptions = {},
+): LtiPlatform[] {
 	const parsed = fileSchema.safeParse(data);
 	if (!parsed.success) {
 		const problems = parsed.error.issues.map((issue) => {
@@ -156,7 +170,9 @@ export function parsePlatformsFile(data: unknown): LtiPlatform[] {
 		}
 		names.add(platform.name);
 	});
-	problems.push(...duplicateIssuerProblems(parsed.data.platforms));
+	if (!options.allowRepeatedIssuers) {
+		problems.push(...duplicateIssuerProblems(parsed.data.platforms));
+	}
 	if (problems.length > 0) {
 		throw new PlatformsFileError(`LTI platforms file: ${problems.join("; ")}`);
 	}
@@ -164,7 +180,10 @@ export function parsePlatformsFile(data: unknown): LtiPlatform[] {
 }
 
 /** Read and validate the platforms file at `path`. */
-export async function loadPlatformsFile(path: string): Promise<LtiPlatform[]> {
+export async function loadPlatformsFile(
+	path: string,
+	options: PlatformsFileOptions = {},
+): Promise<LtiPlatform[]> {
 	let text: string;
 	try {
 		text = await readFile(path, "utf8");
@@ -178,7 +197,7 @@ export async function loadPlatformsFile(path: string): Promise<LtiPlatform[]> {
 	} catch {
 		throw new PlatformsFileError(`LTI platforms file ${path}: not valid JSON`);
 	}
-	return parsePlatformsFile(data);
+	return parsePlatformsFile(data, options);
 }
 
 /**

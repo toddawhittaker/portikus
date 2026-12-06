@@ -291,11 +291,16 @@ def check_platform(platform):
     return out
 
 
-def check_platforms(value):
-    """Portikus serves one institution: one registration per issuer, so a repeated issuer is a duplicate."""
+def check_platforms(value, repeated_issuers=False):
+    """Portikus serves one institution: one registration per issuer, so a repeated issuer is a duplicate.
+
+    Reading a stored file passes repeated_issuers, so a site that already holds a repeat still gets the hosts
+    of every platform the API loads.
+    """
     platforms = [check_platform(p) for p in _list(value, MAX_PLATFORMS)]
     _unique([p["name"] for p in platforms])
-    _unique([p["issuer"] for p in platforms])
+    if not repeated_issuers:
+        _unique([p["issuer"] for p in platforms])
     return platforms
 
 

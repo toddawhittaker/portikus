@@ -647,13 +647,14 @@ class LtiPlatforms(Host):
                 job = f"{n + 3}b8d7c1e-3f4a-4b5c-8d9e-0f1a2b3c4d5e"
                 self.assertEqual(self.play("lti-platforms", job, platforms=[platform(serviceOrigins=bad)])["code"], code)
 
-    def test_a_stored_file_with_a_repeated_issuer_syncs_as_empty_and_is_not_rewritten(self):
-        text = json.dumps({"version": 1, "platforms": [platform(), platform(name="Other", clientId="other")]})
+    def test_a_stored_file_with_a_repeated_issuer_syncs_every_host_and_is_not_rewritten(self):
+        text = json.dumps({"version": 1, "platforms": [
+            platform(), platform(name="Other", clientId="other", keysetUrl="https://other.example.edu/jwks")]})
         Path(self.path(site_common.LTI_ADMIN_FILE)).write_text(text)
         with contextlib.redirect_stderr(self.journal):
             self.runner.sync()
-        self.assertNotIn("keys.example.edu", self.include(site_proxy.LTI_CONF))
-        self.assertIn("not a valid page file", self.journal.getvalue())
+        self.assertIn("keys.example.edu", self.include(site_proxy.LTI_CONF))
+        self.assertIn("other.example.edu", self.include(site_proxy.LTI_CONF))
         self.assertEqual(Path(self.path(site_common.LTI_ADMIN_FILE)).read_text(), text)
 
     def test_none_left_removes_the_file(self):

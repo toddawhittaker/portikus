@@ -155,7 +155,7 @@ class ProxyJobs(RunnerBase):
             keys(doc, ["version", "platforms"])
             if doc["version"] != 1:
                 raise Refused("invalid_request")
-            return check_platforms(doc["platforms"])
+            return check_platforms(doc["platforms"], repeated_issuers=True)
         except Refused:
             journal("lti-platforms-admin.json is not a valid page file; reading it as empty")
             return []

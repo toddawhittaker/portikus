@@ -347,6 +347,23 @@ dbDescribe("admin LMS routes (ADR 0059)", () => {
 		});
 	});
 
+	test("the view shows a repeated issuer in the page file so it can be removed, and a save keeping both is refused", async () => {
+		const twin = { ...canvas, name: "Canvas twin", clientId: "twin" };
+		await writeFile(
+			pageFile,
+			JSON.stringify({ version: 1, platforms: [canvas, twin] }),
+		);
+		await withApp(async (call) => {
+			const view = AdminLmsPlatforms.parse((await call("GET", "/admin/lms")).json());
+			expect(view.platforms).toEqual([canvas, twin]);
+			const both = await call("PUT", "/admin/lms", { platforms: [canvas, twin] });
+			expect(both.statusCode).toBe(400);
+			expect(
+				(await call("PUT", "/admin/lms", { platforms: [canvas] })).statusCode,
+			).toBe(202);
+		});
+	});
+
 	test("the view returns a page platform's service origins", async () => {
 		const withOrigins = { ...canvas, serviceOrigins: ["https://roster.example.edu"] };
 		await writeFile(pageFile, JSON.stringify({ version: 1, platforms: [withOrigins] }));
