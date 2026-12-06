@@ -224,7 +224,12 @@ async function auditRows(action: string) {
 		.execute();
 }
 
-/** The detached send has finished once its audit row is written. */
+/**
+ * Every request so far has been decided and audited. A send's last writes
+ * (marking its link sent, or revoking it when the send failed) come after
+ * its audit row, so a test that reads those closes the API, which waits for
+ * the detached work, and rebuilds it.
+ */
 async function settled(count: number) {
 	await vi.waitFor(async () => {
 		expect((await auditRows("user.password_reset_requested")).length).toBe(count);
@@ -338,7 +343,9 @@ dbDescribe("asking for a reset link", () => {
 		await app.close();
 		await rebuild(testConfig(mock.issuer));
 		expect((await requestReset("alice@example.edu")).statusCode).toBe(202);
-		await settled(1);
+		// Closing waits for the detached send, whose revoke follows its audit row.
+		await app.close();
+		await rebuild(testConfig(mock.issuer));
 		const rows = await testDb.db
 			.selectFrom("account_email_tokens")
 			.select(["id", "revoked_at"])
@@ -635,7 +642,9 @@ dbDescribe("repeated reset requests (SPEC.md section 5.3)", () => {
 		// The second request answers at once as a reuse of the link being sent, without waiting.
 		await settled(1);
 		finish(false);
-		await settled(2);
+		// Closing waits for the failed send, whose revoke follows its audit row.
+		await app.close();
+		await rebuild(testConfig(mock.issuer, { MAIL_CAPTURE_FILE: mailFile }));
 		const audits = await auditRows("user.password_reset_requested");
 		expect(audits.map((r) => r.result)).toEqual(["ok", "failed"]);
 		expect(audits[0]?.metadata).toMatchObject({ reused: true, stillSending: true });
