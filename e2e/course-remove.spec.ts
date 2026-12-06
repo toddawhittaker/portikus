@@ -1,6 +1,7 @@
 /**
- * An instructor removes a member from the Course page, and a relaunch from
- * the LMS brings them back. Rex and Una in CS 350 belong to this spec alone.
+ * An instructor removes a member from the Course page, and the member stays
+ * listed as removed (SPEC.md section 5.2). Rex and Una in CS 350 belong to
+ * this spec alone.
  */
 import { expect, test } from "@playwright/test";
 import {
@@ -12,7 +13,7 @@ import {
 } from "./helpers";
 import { launchAs, openCourseTab } from "./lti-helpers";
 
-test("an instructor removes a student, who reappears after a relaunch", async ({
+test("an instructor removes a student, who is then listed as removed", async ({
 	browser,
 }) => {
 	const unaContext = await browser.newContext({ baseURL: WEB_ORIGIN });
@@ -61,14 +62,27 @@ test("an instructor removes a student, who reappears after a relaunch", async ({
 		expect(await course.evaluate(() => document.activeElement === document.body)).toBe(
 			false,
 		);
+		// After a reload the removal is listed, with nothing left to remove.
 		await course.reload();
 		await expect(table.getByRole("row", { name: /Rex Remover/ })).toBeVisible();
-		await expect(unaRow).toHaveCount(0);
-
-		// Una opens Portikus from the course again, so the membership comes back.
-		await launchAs(una, { person: "una", course: "cs350" });
-		await course.reload();
 		await expect(unaRow).toBeVisible();
+		await expect(
+			unaRow.getByRole("button", { name: "Actions for Una Unenrolled" }),
+		).toHaveCount(0);
+		const courses = (await (await course.request.get("/courses")).json()) as Array<{
+			id: string;
+			title: string;
+		}>;
+		const cs350 = courses.find((one) => one.title === "CS 350 Software Engineering");
+		expect(cs350).toBeDefined();
+		const members = (
+			(await (await course.request.get(`/courses/${cs350?.id}/members`)).json()) as {
+				members: Array<{ displayName: string; status: string; removedAt?: string }>;
+			}
+		).members.filter((member) => member.displayName === "Una Unenrolled");
+		expect(members).toEqual([
+			expect.objectContaining({ status: "removed", removedAt: expect.any(String) }),
+		]);
 	} finally {
 		await unaContext.close();
 		await rexContext.close();
