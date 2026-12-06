@@ -270,8 +270,25 @@ test("WorkerConfig accepts a long non-default token in production", () => {
 		NODE_ENV: "production",
 		DATABASE_URL: "postgres://localhost/portikus",
 		CONTROLLER_TOKEN: "b".repeat(48),
+		OUTBOUND_PROXY_URL: "http://127.0.0.1:3128",
 	});
 	expect(config.CONTROLLER_TOKEN).toBe("b".repeat(48));
+});
+
+// Every outbound call goes through the forward proxy in production (SPEC.md 24.1).
+test("WorkerConfig refuses production without the outbound proxy", () => {
+	const env = {
+		NODE_ENV: "production",
+		DATABASE_URL: "postgres://localhost/portikus",
+		CONTROLLER_TOKEN: "b".repeat(48),
+	};
+	expect(() => loadConfig(WorkerConfigSchema, env)).toThrow(
+		/OUTBOUND_PROXY_URL must be set in production/,
+	);
+	expect(
+		loadConfig(WorkerConfigSchema, { ...env, NODE_ENV: "development" })
+			.OUTBOUND_PROXY_URL,
+	).toBeUndefined();
 });
 
 test("ControllerConfig accepts the dev default token outside production", () => {
@@ -317,6 +334,7 @@ const apiProdBase = {
 	SESSION_COOKIE_SECRET: "d".repeat(48),
 	SECOND_FACTOR_KEY: "ab".repeat(32),
 	PREVIEW_SUFFIX: "preview.portikus.example.edu",
+	OUTBOUND_PROXY_URL: "http://127.0.0.1:3128",
 };
 
 function expectConfigError(env: Record<string, string>, field: string): void {
@@ -375,6 +393,13 @@ test("ApiConfig accepts a complete production environment", () => {
 	const config = loadConfig(ApiConfigSchema, apiProdBase);
 	expect(config.PUBLIC_URL).toBe("https://portikus.example.edu");
 	expect(config.SESSION_TTL_SECONDS).toBe(43200);
+});
+
+test("ApiConfig refuses production without the outbound proxy (SPEC.md 24.1)", () => {
+	const { OUTBOUND_PROXY_URL: _, ...noProxy } = apiProdBase;
+	expect(() => loadConfig(ApiConfigSchema, noProxy)).toThrow(
+		/OUTBOUND_PROXY_URL must be set in production/,
+	);
 });
 
 test("ApiConfig requires https for PUBLIC_URL in production", () => {
@@ -516,6 +541,7 @@ const PROD = {
 	OIDC_CLIENT_SECRET: "x".repeat(40),
 	SESSION_COOKIE_SECRET: "y".repeat(40),
 	SECOND_FACTOR_KEY: "7e".repeat(32),
+	OUTBOUND_PROXY_URL: "http://127.0.0.1:3128",
 };
 
 function issuesFor(env: Record<string, string>): readonly string[] {

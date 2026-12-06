@@ -98,6 +98,20 @@ describe("portikus alert (STACK.md section 15)", () => {
 		expect(errors[0]).not.toContain("s3cret");
 	});
 
+	test("production without OUTBOUND_PROXY_URL sends nothing", async () => {
+		const target = await proxy();
+		await writeFile(notifyFile, settings({ webhook: { url: `${target.url}/hook` } }));
+		const { code, lines, errors } = await run(["warning", "T", "X"], {
+			NODE_ENV: "production",
+		});
+		expect(target.got).toEqual([]);
+		expect(lines).toEqual([]);
+		expect(errors).toEqual([
+			"portikus: OUTBOUND_PROXY_URL must be set in production; nothing sent",
+		]);
+		expect(code).toBe(1);
+	});
+
 	test("channels come from notify.json and go through OUTBOUND_PROXY_URL; one failure fails the run", async () => {
 		const egress = await proxy();
 		await writeFile(
