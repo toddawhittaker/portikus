@@ -5,6 +5,7 @@ import { type Kysely, sql } from "kysely";
 import { collectStep } from "../ai/collect.js";
 import { loadAiSettings, type OpenedModel, openModelClient } from "../ai/settings.js";
 import { recordUsage } from "../ai/usage.js";
+import { admitPaidCall, chargeFor } from "../assistant/budget.js";
 import { collectSnapshot, type ReadErrorLines, type TriageAlert } from "./snapshot.js";
 
 /** An alert older than this when first seen is left without an explanation. */
@@ -103,21 +104,20 @@ async function explain(
 ): Promise<Explained> {
 	const { db } = deps;
 	const snapshot = await collectSnapshot(db, deps.readErrorLines, alert, now);
-	const answer = await collectStep(opened.client, {
+	const request = {
 		system: SYSTEM,
-		messages: [{ role: "user", text: snapshot }],
+		messages: [{ role: "user" as const, text: snapshot }],
 		tools: [],
 		maxOutputTokens: MAX_OUTPUT_TOKENS,
 		signal: AbortSignal.timeout(STEP_TIMEOUT_MS),
+	};
+	const answer = await collectStep(opened.client, request);
+	await recordUsage(db, {
+		userId: null,
+		purpose: "triage",
+		model: opened.settings.model,
+		usage: chargeFor(answer.usage, request),
 	});
-	if (answer.usage) {
-		await recordUsage(db, {
-			userId: null,
-			purpose: "triage",
-			model: opened.settings.model,
-			usage: answer.usage,
-		});
-	}
 	if (answer.error)
 		return { failure: { error: answer.error.message, code: answer.error.code } };
 	if (answer.calls.length > 0)
@@ -199,6 +199,8 @@ async function triageAlerts(
 		) {
 			return { ...outcome, stopped: "daily-limit" };
 		}
+		if (!(await admitPaidCall(db, opened.settings)))
+			return { ...outcome, stopped: "monthly-cap" };
 		if (await triageOne(deps, opened, alert, now)) outcome.triaged++;
 		else outcome.failed++;
 	}

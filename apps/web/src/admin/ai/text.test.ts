@@ -138,11 +138,13 @@ test("each test error code has its own plain sentence", () => {
 		"no-tool-call",
 		"bad-tool-call",
 		"empty-reply",
+		"monthly-cap",
 	];
 	const texts = codes.map(testErrorText);
 	expect(new Set(texts).size).toBe(codes.length);
 	expect(testErrorText("auth")).toMatch(/refused the key/);
 	expect(testErrorText("something-new")).toMatch(/test failed/);
+	expect(testErrorText("monthly-cap")).toMatch(/^This month's AI token cap is spent\./);
 });
 
 test("a count is a whole number above zero and within the limit", () => {

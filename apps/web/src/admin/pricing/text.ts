@@ -83,6 +83,8 @@ const SOURCE_ERRORS: Record<string, string> = {
 	"no-rows": "The model read the page but found no prices on it.",
 	"model-failed":
 		"The model could not turn the page into price rows. Try again, or edit the rows by hand.",
+	"monthly-cap":
+		"This month's AI token cap is spent, so the check stopped before this page. Raise the cap on the AI page, or run it again next month.",
 };
 
 /** A run's failure with no source: the server restarted, or something broke inside it. */
@@ -234,6 +236,10 @@ export function draftOf(row: AdminModelPrice | null): RowDraft {
 	};
 }
 
+/** The pricing page address rule, shared by the Sources list and the row form (SPEC.md section 20.5). */
+export const SOURCE_ADDRESS_ERROR =
+	"Give the pricing page's https:// address, by host name, on port 443.";
+
 const FIELD_ERRORS: Partial<Record<DraftField, string>> = {
 	model: "Give the model's name, or the part of its id every version shares.",
 	inputPricePerMillion:
@@ -248,7 +254,7 @@ const FIELD_ERRORS: Partial<Record<DraftField, string>> = {
 		"Give a whole number of tokens, or leave both surcharge fields empty.",
 	surchargeFactor:
 		"Give a multiple above 1 and at most 10, or leave both surcharge fields empty.",
-	sourceUrl: "Give the pricing page's https:// address, by host name.",
+	sourceUrl: SOURCE_ADDRESS_ERROR,
 	sourceQuote: "Paste the sentence or table cell the price comes from.",
 };
 

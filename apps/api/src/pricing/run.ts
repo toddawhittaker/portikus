@@ -9,10 +9,11 @@ import { type Database, recordAudit } from "@portikus/db";
 import { createOutboundFetch } from "@portikus/observability";
 import { type Kysely, sql } from "kysely";
 import { z } from "zod";
-import { addUsage, collectStep } from "../ai/collect.js";
-import type { AiMessage, AiTool, ModelClient } from "../ai/model.js";
+import { type CollectedStep, collectStep } from "../ai/collect.js";
+import type { AiMessage, AiTool, ModelClient, StepRequest } from "../ai/model.js";
 import { loadAiSettings, openModelClient, unavailableMessage } from "../ai/settings.js";
-import { recordUsage, type StepUsage } from "../ai/usage.js";
+import { recordUsage } from "../ai/usage.js";
+import { admitPaidCall, chargeFor } from "../assistant/budget.js";
 import { pageText } from "./extract.js";
 import { fetchSource } from "./fetch.js";
 import {
@@ -75,19 +76,23 @@ type RunOutcome = { status: "done" | "failed"; proposals: number };
 
 type Source = { url: string; provider: PriceProvider; text: string };
 
+/** One admitted, charged model call. */
+type PaidCall = (req: StepRequest) => Promise<CollectedStep>;
+
+/** The monthly cap refused the next call, so the check stops (SPEC.md section 20.5). */
+class CapSpent extends Error {}
+
 async function step(
-	client: ModelClient,
+	call: PaidCall,
 	messages: AiMessage[],
-	add: (usage: StepUsage) => void,
 ): Promise<{ text: string; calls: { id: string; name: string; input: unknown }[] }> {
-	const answer = await collectStep(client, {
+	const answer = await call({
 		system: SYSTEM,
 		messages,
 		tools: [SUBMIT_TOOL],
 		maxOutputTokens: MAX_OUTPUT_TOKENS,
 		signal: AbortSignal.timeout(STEP_TIMEOUT_MS),
 	});
-	if (answer.usage) add(answer.usage);
 	if (answer.error) throw answer.error;
 	return answer;
 }
@@ -97,11 +102,7 @@ async function step(
  * `submit_rows` exists and nothing the model calls is run; any other call is
  * refused (SPEC.md section 24). Rows still wrong after the retry are dropped.
  */
-async function extractRows(
-	client: ModelClient,
-	source: Source,
-	add: (usage: StepUsage) => void,
-): Promise<PriceRowInput[]> {
+async function extractRows(call: PaidCall, source: Source): Promise<PriceRowInput[]> {
 	const messages: AiMessage[] = [
 		{
 			role: "user",
@@ -109,7 +110,7 @@ async function extractRows(
 		},
 	];
 	for (let attempt = 0; attempt < 2; attempt++) {
-		const answer = await step(client, messages, add);
+		const answer = await step(call, messages);
 		const errors: string[] = [];
 		let rows: PriceRowInput[] = [];
 		const calls = answer.calls;
@@ -266,14 +267,26 @@ async function runPipeline(
 	const outbound = createOutboundFetch(config.OUTBOUND_PROXY_URL);
 	const failures: string[] = [];
 	const rows: PriceRowInput[] = [];
-	const total: StepUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-	let used = false;
-	const add = (u: StepUsage) => {
-		used = true;
-		addUsage(total, u);
+	let succeeded = 0;
+	// Each call is admitted just before it starts and charged as soon as it ends,
+	// so the next admission sees it (SPEC.md section 20.5, "The cap").
+	const call: PaidCall = async (req) => {
+		if (!(await admitPaidCall(db, settings))) throw new CapSpent();
+		const answer = await collectStep(client, req);
+		await recordUsage(db, {
+			userId,
+			purpose: "pricing",
+			model,
+			usage: chargeFor(answer.usage, req),
+		});
+		return answer;
 	};
 	for (const url of urls) {
 		const host = new URL(url).hostname;
+		if (!(await admitPaidCall(db, settings))) {
+			failures.push(`${host}:monthly-cap`);
+			break;
+		}
 		const provider = providerOfSource(url);
 		if (!provider) {
 			failures.push(`${host}:unknown-provider`);
@@ -294,20 +307,24 @@ async function runPipeline(
 			continue;
 		}
 		try {
-			const found = await extractRows(
-				client,
-				{ url, provider, text: pageText(page.html) },
-				add,
-			);
+			const found = await extractRows(call, {
+				url,
+				provider,
+				text: pageText(page.html),
+			});
 			if (found.length === 0) failures.push(`${host}:no-rows`);
+			else succeeded++;
 			rows.push(...found);
-		} catch {
+		} catch (error) {
+			if (error instanceof CapSpent) {
+				failures.push(`${host}:monthly-cap`);
+				break;
+			}
 			failures.push(`${host}:model-failed`);
 		}
 	}
-	if (used) await recordUsage(db, { userId, purpose: "pricing", model, usage: total });
 	const proposals = await storeRows(db, runId, rows);
-	const status = failures.length === urls.length ? "failed" : "done";
+	const status = succeeded === 0 ? "failed" : "done";
 	await finish(
 		db,
 		runId,

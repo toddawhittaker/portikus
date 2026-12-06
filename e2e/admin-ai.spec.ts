@@ -319,6 +319,39 @@ test("a key the provider refuses shows the plain auth message", async ({ page })
 	await expect(group).not.toContainText("fake model error");
 });
 
+test("at a spent monthly cap the test says so, in both themes", async ({ page }) => {
+	await configure(page);
+	// A one-token cap and one token used this month; removed after, so other specs keep their allowance.
+	const model = `e2e-cap-${randomUUID().slice(0, 8)}`;
+	await query("update ai_settings set monthly_token_cap = 1 where id = 1");
+	await query(
+		`insert into ai_usage_days
+		   (day, user_id, purpose, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)
+		 values ((now() at time zone 'utc')::date, null, 'triage', $1, 1, 0, 0, 0)`,
+		[model],
+	);
+	try {
+		await openAi(page);
+		const group = page.getByTestId("ai-test");
+		await group.getByRole("button", { name: "Test" }).click();
+		const message = group.getByTestId("ai-test-message");
+		await expect(message).toHaveText(
+			"This month's AI token cap is spent. Raise the monthly cap under Limits, or test again next month.",
+			{ timeout: 30_000 },
+		);
+		await expect(group.getByTestId("ai-test-stage-tool-result")).toHaveAttribute(
+			"data-state",
+			"not-reached",
+		);
+		await expectNoViolations(page, "main");
+		await page.emulateMedia({ colorScheme: "light" });
+		await expect(message).toContainText("This month's AI token cap is spent.");
+		await expectNoViolations(page, "main");
+	} finally {
+		await query("delete from ai_usage_days where model = $1", [model]);
+	}
+});
+
 test("the limits save and this month's use shows against the cap", async ({ page }) => {
 	await openAi(page);
 	const limits = page.getByTestId("ai-limits");

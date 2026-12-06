@@ -365,6 +365,83 @@ dbDescribe("a price run", () => {
 		expect(out.runRow.error_code).toBe("openai.com:model-failed");
 	});
 
+	test("a cap spent by one source's call stops the check before the next source (SPEC.md 20.5)", async () => {
+		await testDb.db
+			.updateTable("ai_settings")
+			.set({ price_sources: [OPENAI, ANTHROPIC], monthly_token_cap: 120 })
+			.execute();
+		state.pages[ANTHROPIC] = { ok: true, html: PAGE };
+		const out = await run([submit([ROW]), submit([])]);
+		expect(out.client.requests).toHaveLength(1);
+		expect(state.fetched).toEqual([OPENAI]);
+		expect(out.outcome).toEqual({ status: "done", proposals: 1 });
+		expect(out.runRow.error_code).toBe("www.anthropic.com:monthly-cap");
+		// The first call's usage is recorded as it happens, which is what the second check reads.
+		const usage = await testDb.db.selectFrom("ai_usage_days").selectAll().execute();
+		expect(usage.map((u) => Number(u.input_tokens) + Number(u.output_tokens))).toEqual([
+			120,
+		]);
+	});
+
+	test("a cap spent by the first try stops the retry too", async () => {
+		await testDb.db
+			.updateTable("ai_settings")
+			.set({ monthly_token_cap: 120 })
+			.execute();
+		const out = await run([[{ type: "text", text: "no rows" }, FINISH], submit([ROW])]);
+		expect(out.client.requests).toHaveLength(1);
+		expect(out.outcome.status).toBe("failed");
+		expect(out.runRow.error_code).toBe("openai.com:monthly-cap");
+	});
+
+	test("a spent cap fails the run with no model call", async () => {
+		await testDb.db.updateTable("ai_settings").set({ monthly_token_cap: 1 }).execute();
+		await testDb.db
+			.insertInto("ai_usage_days")
+			.values({
+				day: new Date().toISOString().slice(0, 10),
+				user_id: null,
+				purpose: "assistant",
+				model: "m",
+				input_tokens: 1,
+				output_tokens: 0,
+				cache_read_tokens: 0,
+				cache_write_tokens: 0,
+			})
+			.execute();
+		const out = await run([]);
+		expect(out.client.requests).toHaveLength(0);
+		expect(state.fetched).toEqual([]);
+		expect(out.outcome.status).toBe("failed");
+		expect(out.runRow.error_code).toBe("openai.com:monthly-cap");
+	});
+
+	test("a reply with no usage figures, and an aborted call, are charged at their maximum", async () => {
+		const out = await run([[{ type: "text", text: "no rows" }], { error: "aborted" }]);
+		expect(out.runRow.error_code).toBe("openai.com:model-failed");
+		// Both calls share one message list, which held only the page at the first call.
+		const max = out.client.requests.map(
+			({ system, messages, tools, maxOutputTokens }, i) => ({
+				input: Buffer.byteLength(
+					JSON.stringify({
+						system,
+						messages: i === 0 ? messages.slice(0, 1) : messages,
+						tools,
+						maxOutputTokens,
+					}),
+					"utf8",
+				),
+				output: maxOutputTokens,
+			}),
+		);
+		expect(max).toHaveLength(2);
+		const [row] = await testDb.db.selectFrom("ai_usage_days").selectAll().execute();
+		expect(Number(row?.input_tokens)).toBe((max[0]?.input ?? 0) + (max[1]?.input ?? 0));
+		expect(Number(row?.output_tokens)).toBe(
+			(max[0]?.output ?? 0) + (max[1]?.output ?? 0),
+		);
+	});
+
 	test("an address with no known provider is skipped", async () => {
 		await testDb.db
 			.updateTable("ai_settings")
