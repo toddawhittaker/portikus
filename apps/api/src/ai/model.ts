@@ -3,7 +3,6 @@ import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import type { OutboundFetch } from "@portikus/observability";
 import {
-	APICallError,
 	type JSONSchema7,
 	jsonSchema,
 	type LanguageModel,
@@ -121,11 +120,36 @@ function sdkFetch(outbound: OutboundFetch): typeof globalThis.fetch {
 			// it is not "unreachable", which is charged nothing (SPEC.md section 20.5).
 			if ((error as { name?: unknown } | null)?.name === "TimeoutError")
 				throw new ModelError("other");
-			// Network failures and proxy refusals; the original is dropped so
-			// nothing from the request travels with the error.
-			throw new ModelError("unreachable");
+			// The original is dropped so nothing from the request travels with the error.
+			throw new ModelError(neverSent(error) ? "unreachable" : "other");
 		}
 	};
+}
+
+// Failures before the request reached the provider: connecting, DNS, TLS, or the
+// proxy's tunnel. Only these are charged nothing; a reset or hang-up after the
+// request was written may have run the model (SPEC.md section 20.5).
+const NEVER_SENT_CODES = new Set([
+	"ECONNREFUSED",
+	"ENOTFOUND",
+	"EAI_AGAIN",
+	"UND_ERR_PRX_TLS",
+	"UND_ERR_PRX_CONN",
+]);
+const TLS_CODE = /^(ERR_TLS_|ERR_SSL_|CERT_|UNABLE_TO_|DEPTH_ZERO_|SELF_SIGNED_)/;
+// undici's ProxyAgent when the proxy answers CONNECT with anything but 200.
+const PROXY_REFUSED = /^Proxy response \(\d+\) !== 200/;
+
+function neverSent(error: unknown): boolean {
+	let current: unknown = error;
+	for (let depth = 0; current instanceof Error && depth < 5; depth++) {
+		const code = (current as { code?: unknown }).code;
+		if (typeof code === "string" && (NEVER_SENT_CODES.has(code) || TLS_CODE.test(code)))
+			return true;
+		if (PROXY_REFUSED.test(current.message)) return true;
+		current = current.cause;
+	}
+	return false;
 }
 
 // OpenAI itself goes through its Responses API: current models refuse max_tokens,
@@ -253,7 +277,6 @@ export function toModelError(
 		if (BAD_RESPONSE_ERRORS.has(current.name)) return new ModelError("bad-response");
 		current = current.cause;
 	}
-	if (APICallError.isInstance(error)) return new ModelError("unreachable");
 	return new ModelError(fallback);
 }
 

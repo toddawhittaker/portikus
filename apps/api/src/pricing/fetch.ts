@@ -35,28 +35,14 @@ export type SourceFetchOptions = {
 	timeoutMs?: number;
 };
 
-async function readCapped(response: Response): Promise<string | null> {
-	if (!response.body) return "";
-	const reader = response.body.getReader();
-	const chunks: Uint8Array[] = [];
-	let size = 0;
-	for (;;) {
-		// The row's own limit may stop the body first, when it comes in one piece.
-		const read = await reader.read().catch((error: unknown) => {
-			if (error instanceof OutboundBodyTooLargeError) return null;
-			throw error;
-		});
-		if (read === null) return null;
-		const { done, value } = read;
-		if (done) break;
-		size += value.byteLength;
-		if (size > SOURCE_MAX_BYTES) {
-			await reader.cancel();
-			return null;
-		}
-		chunks.push(value);
+/** The page's text, or null when the row's size limit stopped it (SPEC.md section 24.1). */
+async function readPage(response: Response): Promise<string | null> {
+	try {
+		return await response.text();
+	} catch (error) {
+		if (error instanceof OutboundBodyTooLargeError) return null;
+		throw error;
 	}
-	return Buffer.concat(chunks).toString("utf8");
 }
 
 async function getPage(
@@ -96,7 +82,7 @@ async function getPage(
 				? { ok: false, error: "moved", to: current }
 				: { ok: false, error: "refused" };
 		}
-		const html = await readCapped(response);
+		const html = await readPage(response);
 		return html === null ? { ok: false, error: "too-large" } : { ok: true, html };
 	}
 }

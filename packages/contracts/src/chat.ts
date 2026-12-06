@@ -317,6 +317,12 @@ const PermissionCardFields = {
 	 */
 	expiresAt: z.number().int().positive().optional(),
 	/**
+	 * Set only by the admin assistant: the server's clock, epoch milliseconds,
+	 * when it sent this frame, so the browser counts the time left from the
+	 * card's arrival rather than trusting its own clock against `expiresAt`.
+	 */
+	now: z.number().int().positive().optional(),
+	/**
 	 * Set only by the admin assistant, on a card proposed after the
 	 * conversation read text that students wrote or their code produced.
 	 */
