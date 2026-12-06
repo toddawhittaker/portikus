@@ -196,13 +196,15 @@ export function useChangeProjectShare(workspaceId: string, projectId: string) {
 	const client = useQueryClient();
 	const invalidate = useInvalidateProjects(workspaceId);
 	return useMutation({
-		mutationFn: (action: "start" | "stop") =>
+		mutationFn: (change: { action: "start"; courseId: string } | { action: "stop" }) =>
 			request(
 				ProjectShareStatus,
-				action === "start"
+				change.action === "start"
 					? shareUrl(workspaceId, projectId)
 					: `${shareUrl(workspaceId, projectId)}/stop`,
-				{ method: "POST" },
+				change.action === "start"
+					? json("POST", { courseId: change.courseId })
+					: { method: "POST" },
 			),
 		onSuccess: (status) => {
 			client.setQueryData(shareKey(workspaceId, projectId), status);

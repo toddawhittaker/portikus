@@ -15,6 +15,7 @@ import { type ExpressionBuilder, type Kysely, sql } from "kysely";
 import { liveHelpAudience, sharesCourseWith } from "../courses/membership.js";
 import type { BridgeForwards } from "../preview/bridge.js";
 import { clearPreviewLookups } from "../preview/store.js";
+import { lockActiveProject } from "../workspaces/project-lock.js";
 import { liveHelpSockets } from "./registry.js";
 
 /** Title of the notice an instructor gets when a student starts live help. */
@@ -215,12 +216,13 @@ export async function leaveLiveHelp(
 	);
 }
 
-export type StartResult = "started" | "not_allowed" | "open";
+export type StartResult = "started" | "not_allowed" | "open" | "archived";
 
 /**
  * Open a session for one project: the helper must teach the course and the
  * student must belong to it (ADR 0063). One session per workspace; typing
- * starts off. The helper is told by a notice.
+ * starts off. The helper is told by a notice. The project row is locked and
+ * re-read so an archive either waits for this start and ends it, or is seen.
  */
 export async function startLiveHelp(
 	db: Kysely<Database>,
@@ -243,7 +245,8 @@ export async function startLiveHelp(
 	if (!allowed) return "not_allowed";
 	await expireLiveHelp(db, start.workspaceId, bridge);
 	try {
-		await db.transaction().execute(async (trx) => {
+		return await db.transaction().execute(async (trx): Promise<StartResult> => {
+			if (!(await lockActiveProject(trx, start.projectId))) return "archived";
 			// The database clock, the one every expiry check compares with.
 			const session = await trx
 				.insertInto("live_help_sessions")
@@ -273,12 +276,12 @@ export async function startLiveHelp(
 				title: LIVE_HELP_STARTED_TITLE,
 				body: `${start.owner.displayName} opened live help on ${start.projectName}.`,
 			});
+			return "started";
 		});
 	} catch (error) {
 		if (isUniqueViolation(error, "live_help_one_open")) return "open";
 		throw error;
 	}
-	return "started";
 }
 
 /**

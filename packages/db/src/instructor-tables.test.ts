@@ -130,6 +130,7 @@ describe("instructor feature tables", () => {
 					"0073_lti_login_target",
 					"0074_share_course",
 					"0075_course_close",
+					"0076_share_course_required",
 				]);
 				expect((await tables.execute(trx)).rows[0]?.n).toBe(6);
 				expect((await contextColumns.execute(trx)).rows[0]?.n).toBe(4);

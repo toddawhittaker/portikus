@@ -43,13 +43,21 @@ beforeEach(async () => {
 	).id;
 });
 
-/** Open a 24-hour share of a project directly; a negative end has expired. */
-async function share(projectId: string, endsInHours = 23): Promise<string> {
+/**
+ * Open a 24-hour share of a project to a course (the matrix course unless
+ * named) directly; a negative end has expired.
+ */
+async function share(
+	projectId: string,
+	endsInHours = 23,
+	courseId = world.courseId,
+): Promise<string> {
 	const endsAt = Date.now() + endsInHours * HOUR_MS;
 	const row = await apiWorld.db
 		.insertInto("project_shares")
 		.values({
 			project_id: projectId,
+			course_id: courseId,
 			started_at: new Date(endsAt - 24 * HOUR_MS).toISOString(),
 			ends_at: new Date(endsAt).toISOString(),
 		})
@@ -268,7 +276,7 @@ dbDescribe("shared reads", () => {
 			contextId: "course-2",
 		});
 		await share(world.a.projectId);
-		await share(world.b.projectId);
+		await share(world.b.projectId, 23, otherCourse);
 		for (const route of READS) {
 			const viaOther = await asInstructor(
 				sharedUrl(route, world.a.projectId, otherCourse),
@@ -318,6 +326,113 @@ dbDescribe("shared reads", () => {
 				});
 				expect(res.statusCode, route).toBe(404);
 			}
+		}
+	});
+});
+
+dbDescribe("one course per share, re-checked on every read", () => {
+	async function listed(): Promise<string[]> {
+		const res = await asInstructor(`/courses/${world.courseId}/shares`);
+		if (res.statusCode !== 200) return [`status ${res.statusCode}`];
+		return CourseSharesResponse.parse(res.json()).shares.map((one) => one.projectId);
+	}
+
+	test("a share to another course is not reached through this one, though its instructor teaches both", async () => {
+		const other = await insertTestLtiMembership(apiWorld.db, instructorId, {
+			contextId: "course-2",
+			role: "instructor",
+		});
+		await insertTestLtiMembership(apiWorld.db, world.a.userId, {
+			contextId: "course-2",
+		});
+		await share(world.a.projectId, 23, other);
+		await seedFile(world.a, "notes.txt", "hello");
+		expect(await listed()).toEqual([]);
+		for (const route of READS) {
+			expect((await asInstructor(sharedUrl(route))).statusCode, route).toBe(404);
+			expect(
+				(await asInstructor(sharedUrl(route, world.a.projectId, other))).statusCode,
+				route,
+			).toBe(200);
+		}
+	});
+
+	test("an instructor removed from the course loses the share on the next read", async () => {
+		await share(world.a.projectId);
+		await seedFile(world.a, "notes.txt", "hello");
+		expect((await asInstructor(sharedUrl("tree"))).statusCode).toBe(200);
+		expect(await listed()).toEqual([world.a.projectId]);
+		await apiWorld.db
+			.deleteFrom("lti_memberships")
+			.where("user_id", "=", instructorId)
+			.execute();
+		expect(await listed()).toEqual(["status 404"]);
+		for (const route of READS) {
+			expect((await asInstructor(sharedUrl(route))).statusCode, route).toBe(404);
+		}
+	});
+
+	test("an instructor who is now a student of the course loses the share", async () => {
+		await share(world.a.projectId);
+		await apiWorld.db
+			.updateTable("lti_memberships")
+			.set({ role: "student" })
+			.where("user_id", "=", instructorId)
+			.execute();
+		for (const route of READS) {
+			expect((await asInstructor(sharedUrl(route))).statusCode, route).toBe(404);
+		}
+	});
+
+	test("ending a share stops the next read", async () => {
+		const id = await share(world.a.projectId);
+		await seedFile(world.a, "notes.txt", "hello");
+		expect((await asInstructor(sharedUrl("file?path=notes.txt"))).statusCode).toBe(200);
+		const stop = await apiWorld.app.inject({
+			method: "POST",
+			url: `/workspaces/${world.a.workspaceId}/projects/${world.a.projectId}/share/stop`,
+			headers: csrfHeaders(world.a.jar, PUBLIC_URL),
+		});
+		expect(stop.statusCode).toBe(200);
+		const row = await apiWorld.db
+			.selectFrom("project_shares")
+			.select("ended_at")
+			.where("id", "=", id)
+			.executeTakeFirstOrThrow();
+		expect(row.ended_at).not.toBe(null);
+		for (const route of READS) {
+			expect((await asInstructor(sharedUrl(route))).statusCode, route).toBe(404);
+		}
+		expect(await listed()).toEqual([]);
+	});
+
+	test("an administrator with an instructor membership gets 404 on the list and every read", async () => {
+		await share(world.a.projectId);
+		const adminId = (
+			await apiWorld.db
+				.selectFrom("users")
+				.select("id")
+				.where("role", "=", "administrator")
+				.executeTakeFirstOrThrow()
+		).id;
+		await insertTestLtiMembership(apiWorld.db, adminId, { role: "instructor" });
+		const asAdmin = (url: string) =>
+			apiWorld.app.inject({ url, headers: { cookie: world.admin.cookieHeader() } });
+		expect((await asAdmin(`/courses/${world.courseId}/shares`)).statusCode).toBe(404);
+		for (const route of READS) {
+			expect((await asAdmin(sharedUrl(route))).statusCode, route).toBe(404);
+		}
+	});
+
+	test("a student who left the course takes their share out of it", async () => {
+		await share(world.a.projectId);
+		await apiWorld.db
+			.deleteFrom("lti_memberships")
+			.where("user_id", "=", world.a.userId)
+			.execute();
+		expect(await listed()).toEqual([]);
+		for (const route of READS) {
+			expect((await asInstructor(sharedUrl(route))).statusCode, route).toBe(404);
 		}
 	});
 });

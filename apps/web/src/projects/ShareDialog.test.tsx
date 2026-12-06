@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { json, project, renderWithQuery, stubFetch, WORKSPACE } from "../test-utils.js";
 import { isOpenShare, ShareDialog } from "./ShareDialog.js";
@@ -6,9 +6,17 @@ import { isOpenShare, ShareDialog } from "./ShareDialog.js";
 afterEach(() => vi.unstubAllGlobals());
 
 const ID = "99999999-9999-4999-8999-999999999999";
+const CS101 = "88888888-8888-4888-8888-888888888881";
+const LAB = "88888888-8888-4888-8888-888888888882";
 const IN_A_DAY = new Date(Date.now() + 24 * 3_600_000).toISOString();
 const OPEN = {
-	share: { id: ID, startedAt: new Date().toISOString(), endsAt: IN_A_DAY },
+	share: {
+		id: ID,
+		courseId: CS101,
+		courseTitle: "CS 101",
+		startedAt: new Date().toISOString(),
+		endsAt: IN_A_DAY,
+	},
 	viewers: [
 		{
 			displayName: "Ivy Instructor",
@@ -20,22 +28,33 @@ const OPEN = {
 };
 const AUDIENCE = [
 	{
-		courseId: "88888888-8888-4888-8888-888888888881",
+		courseId: CS101,
 		courseTitle: "CS 101",
 		instructors: ["Ian Instructor", "Ivy Instructor"],
 	},
 	{
-		courseId: "88888888-8888-4888-8888-888888888882",
+		courseId: LAB,
 		courseTitle: "Algorithms Lab",
 		instructors: [],
 	},
 ];
-const NONE = { share: null, viewers: [], audience: AUDIENCE };
+/** Not shared, one course: nothing to choose. */
+const NONE = { share: null, viewers: [], audience: AUDIENCE.slice(0, 1) };
+/** Not shared, two courses: the student must choose. */
+const TWO = { share: null, viewers: [], audience: AUDIENCE };
 
-function mount(initial: unknown, calls: string[] = []) {
+function mountOnce(initial: unknown) {
+	stubFetch(() => json(200, initial));
+	renderWithQuery(
+		<ShareDialog workspaceId={WORKSPACE.id} project={project()} onClose={vi.fn()} />,
+	);
+}
+
+function mount(initial: unknown, calls: string[] = [], bodies: unknown[] = []) {
 	let current = initial;
 	stubFetch((url, init) => {
 		calls.push(`${init?.method ?? "GET"} ${url}`);
+		if (typeof init?.body === "string") bodies.push(JSON.parse(init.body));
 		if (url.endsWith("/share/stop")) {
 			current = NONE;
 			return json(200, current);
@@ -55,7 +74,9 @@ test("before sharing it says who sees what and offers Start sharing", async () =
 	mount(NONE);
 
 	const terms = await screen.findByTestId("share-terms");
-	expect(terms.textContent).toContain("instructors of the courses you belong to");
+	expect(terms.textContent).toContain(
+		"The instructors of CS 101: Ian Instructor, Ivy Instructor.",
+	);
 	expect(terms.textContent).toContain("latest check results");
 	expect(terms.textContent).toContain("terminals, previews");
 	expect(screen.getByTestId("share-time").textContent).toBe(
@@ -66,25 +87,80 @@ test("before sharing it says who sees what and offers Start sharing", async () =
 	expect(screen.queryByTestId("share-viewers")).toBeNull();
 });
 
-test("before Start sharing it names each course and its instructors", async () => {
-	mount(NONE);
+test("with one course there is no picker, and Start shares to that course", async () => {
+	const bodies: unknown[] = [];
+	mount(NONE, [], bodies);
 
-	const audience = await screen.findByTestId("share-audience");
-	const items = within(audience)
-		.getAllByRole("listitem")
-		.map((item) => item.textContent);
-	expect(items).toEqual([
-		"CS 101: Ian Instructor, Ivy Instructor",
-		"Algorithms Lab: no instructor yet",
-	]);
+	await screen.findByTestId("share-terms");
+	expect(screen.queryByTestId("share-course-picker")).toBeNull();
+	fireEvent.click(screen.getByTestId("share-start"));
+	await screen.findByTestId("share-stop");
+	expect(bodies).toEqual([{ courseId: CS101 }]);
 });
 
-test("a student in no course is told no instructor can see it", async () => {
+test("with several courses the student picks one, named with its instructors", async () => {
+	const bodies: unknown[] = [];
+	mount(TWO, [], bodies);
+
+	const picker = await screen.findByRole("group", {
+		name: "Which course should see it",
+	});
+	const choices = within(picker).getAllByRole("radio");
+	expect(choices.map((choice) => choice.closest("label")?.textContent)).toEqual([
+		"CS 101Instructors: Ian Instructor, Ivy Instructor",
+		"Algorithms LabInstructors: no instructor yet",
+	]);
+	expect(screen.getByTestId("share-audience").textContent).toBe(
+		"The instructors of the course you choose, and nobody else.",
+	);
+
+	// Nothing is sent until a course is chosen.
+	fireEvent.click(screen.getByTestId("share-start"));
+	expect((await screen.findByTestId("share-course-error")).textContent).toBe(
+		"Choose a course first.",
+	);
+	expect(bodies).toEqual([]);
+
+	fireEvent.click(within(picker).getByRole("radio", { name: /Algorithms Lab/ }));
+	expect(screen.queryByTestId("share-course-error")).toBeNull();
+	expect(screen.getByTestId("share-audience").textContent).toBe(
+		"The instructors of Algorithms Lab: no instructor yet.",
+	);
+	fireEvent.click(screen.getByTestId("share-start"));
+	await screen.findByTestId("share-stop");
+	expect(bodies).toEqual([{ courseId: LAB }]);
+});
+
+test("the password warning shows with one course, with several, and while sharing", async () => {
+	for (const state of [NONE, TWO, OPEN]) {
+		mountOnce(state);
+		const warning = await screen.findByTestId("share-warning");
+		expect(warning.textContent).toMatch(
+			/will see every file, Git change and check output in this project, so passwords do not belong in project files\./,
+		);
+		cleanup();
+	}
+});
+
+test("an open share names its course, not the others", async () => {
+	mount({ ...OPEN, audience: AUDIENCE });
+
+	expect((await screen.findByTestId("share-audience")).textContent).toBe(
+		"The instructors of CS 101: Ian Instructor, Ivy Instructor.",
+	);
+	expect(screen.queryByTestId("share-course-picker")).toBeNull();
+	expect(screen.getByTestId("share-warning").textContent).toContain(
+		"Instructors of CS 101",
+	);
+});
+
+test("a student in no course is told nobody can see it, and cannot start", async () => {
 	mount({ ...NONE, audience: [] });
 
 	expect((await screen.findByTestId("share-audience")).textContent).toContain(
-		"You are in no course yet",
+		"You are in no open course",
 	);
+	expect(screen.queryByTestId("share-start")).toBeNull();
 });
 
 test("starting and stopping are announced in a status that is always there", async () => {
@@ -106,7 +182,7 @@ test("a busy button stays focusable and says it is busy", async () => {
 	stubFetch((_url, init) =>
 		init?.method === "POST"
 			? new Promise((resolve) => {
-					release = () => resolve(json(200, { ...OPEN, audience: AUDIENCE }));
+					release = () => resolve(json(200, { ...OPEN, audience: NONE.audience }));
 				})
 			: json(200, NONE),
 	);

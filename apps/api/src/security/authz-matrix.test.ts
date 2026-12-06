@@ -451,6 +451,7 @@ async function withWorld(
 			.insertInto("project_shares")
 			.values({
 				project_id: world.a.projectId,
+				course_id: world.courseId,
 				ends_at: new Date(Date.now() + 3_600_000).toISOString(),
 			})
 			.execute();
