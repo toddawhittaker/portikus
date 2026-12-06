@@ -13,7 +13,6 @@ import {
 } from "jose";
 import { isOnOrigin } from "./login.js";
 import type { LtiPlatform } from "./platforms.js";
-import { readCapped } from "./read-capped.js";
 import { type LtiRole, mapLtiRoles } from "./roles.js";
 import type { LtiLoginState } from "./state.js";
 
@@ -142,9 +141,7 @@ async function fetchKeySet(
 	}
 	let parsed: unknown;
 	try {
-		parsed = JSON.parse(
-			await readCapped(response, OUTBOUND_DESTINATIONS.ltiKeySet.maxBytes),
-		);
+		parsed = JSON.parse(await response.text());
 	} catch {
 		throw new KeySetUnavailable("keyset body unreadable, too large or not JSON");
 	}

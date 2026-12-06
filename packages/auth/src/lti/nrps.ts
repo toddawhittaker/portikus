@@ -7,7 +7,6 @@ import {
 } from "@portikus/observability";
 import { SignJWT } from "jose";
 import { z } from "zod";
-import { BodyTooLargeError, readCapped } from "./read-capped.js";
 import { type LtiRole, mapLtiRoles } from "./roles.js";
 import { toolKeyId } from "./tool-key.js";
 
@@ -147,7 +146,7 @@ export async function requestNrpsToken(input: NrpsTokenInput): Promise<string> {
 	}
 	let text: string;
 	try {
-		text = await readCapped(response, OUTBOUND_DESTINATIONS.ltiToken.maxBytes);
+		text = await response.text();
 	} catch {
 		throw new NrpsError("token_failed", "token response unreadable or too large");
 	}
@@ -208,12 +207,9 @@ async function fetchPage(
 	}
 	let text: string;
 	try {
-		text = await readCapped(response, OUTBOUND_DESTINATIONS.ltiRoster.maxBytes);
+		text = await response.text();
 	} catch (error) {
-		if (
-			error instanceof BodyTooLargeError ||
-			error instanceof OutboundBodyTooLargeError
-		) {
+		if (error instanceof OutboundBodyTooLargeError) {
 			throw new NrpsError("cap_exceeded", error.message);
 		}
 		throw error;
