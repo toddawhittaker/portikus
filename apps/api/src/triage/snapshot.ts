@@ -1,6 +1,8 @@
 import { HealthSample } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
+import { maskSecrets } from "@portikus/observability";
 import type { Kysely } from "kysely";
+import { asUntrustedData } from "../assistant/untrusted.js";
 import { readLogPage } from "../logs/filter.js";
 import type { JournalReader } from "../logs/journal.js";
 
@@ -20,8 +22,10 @@ export type TriageAlert = {
 
 export type ReadErrorLines = (since: Date) => Promise<string[] | null>;
 
+/** The text with secret-shaped values masked, then shortened (SPEC.md section 20.5). */
 function cut(text: string, max: number): string {
-	return text.length > max ? `${text.slice(0, max)}…` : text;
+	const masked = maskSecrets(text);
+	return masked.length > max ? `${masked.slice(0, max)}…` : masked;
 }
 
 function oneLine(value: unknown): string {
@@ -96,8 +100,11 @@ async function healthLines(db: Kysely<Database>): Promise<string[]> {
 /**
  * The fixed facts one explanation is given (SPEC.md section 20.4): the
  * alert, the newest health sample and recent error lines. Code picks every
- * read; nothing here holds a secret, a prompt, source code or terminal bytes.
- * Sized to stay near 5,000 input tokens.
+ * read; nothing here holds a prompt, source code or terminal bytes, and
+ * secret-shaped values in the alert and log lines are masked. The alert and
+ * the log lines are text the site's users can influence, so the whole
+ * snapshot goes between the data markers. Sized to stay near 5,000 input
+ * tokens.
  */
 export async function collectSnapshot(
 	db: Kysely<Database>,
@@ -107,10 +114,10 @@ export async function collectSnapshot(
 ): Promise<string> {
 	const health = await healthLines(db);
 	const logs = await readErrorLines(new Date(now.getTime() - LOG_WINDOW_MS));
-	return [
+	const facts = [
 		"<alert>",
 		`Tone: ${alert.tone}. Raised at ${alert.at.toISOString()}.`,
-		`Title: ${alert.title}`,
+		`Title: ${maskSecrets(alert.title)}`,
 		cut(alert.body, ALERT_BODY_CHARS),
 		"</alert>",
 		"<health>",
@@ -121,7 +128,8 @@ export async function collectSnapshot(
 			? ["The logs could not be read."]
 			: logs.length === 0
 				? ["No error lines in the last hour."]
-				: logs),
+				: logs.map(maskSecrets)),
 		"</error-log-lines>",
 	].join("\n");
+	return asUntrustedData(facts);
 }

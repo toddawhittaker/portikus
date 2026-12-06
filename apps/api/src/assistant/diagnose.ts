@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { type AssistantContext, SiteJobKind } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
+import { maskSecrets } from "@portikus/observability";
 import type { FastifyInstance } from "fastify";
 import type { Kysely } from "kysely";
 import { z } from "zod";
@@ -245,7 +246,8 @@ export async function startDiagnose(
 				await hub.emit(id, {
 					type: "tool.output",
 					id: call.id,
-					part: { type: "text", text: capped(textOf(result)) },
+					// Masked before the cap, so a cut cannot leave half a secret unmatched.
+					part: { type: "text", text: capped(maskSecrets(textOf(result))) },
 				});
 			}
 			await hub.emit(id, {

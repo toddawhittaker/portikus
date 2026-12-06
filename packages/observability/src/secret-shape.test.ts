@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { looksLikeSecret } from "./secret-shape.js";
+import { looksLikeSecret, maskSecrets, SECRET_MARKER } from "./secret-shape.js";
 
 // Test strings are built at run time so no realistic key sits in the source.
 const entraSecret = `abc8Q~${"x".repeat(34)}`;
@@ -65,5 +65,56 @@ describe("a message that looks like a secret", () => {
 		["a long portikus_ word with a space", `portikus_ ${"a".repeat(50)}`],
 	])("%s is allowed", (_, text) => {
 		expect(looksLikeSecret(text)).toBe(false);
+	});
+});
+
+/**
+ * Before a tool result, log line or alert detail reaches the AI provider,
+ * each secret-shaped value becomes a marker and the text around it stays
+ * (SPEC.md section 20.5, "What the provider receives").
+ */
+describe("masking secrets in text", () => {
+	test.each([
+		[
+			"a PEM private key, header to footer",
+			`warn: loaded\n${BEGIN("RSA PRIVATE ")}\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n${END("RSA PRIVATE ")}\nready`,
+			`warn: loaded\n${SECRET_MARKER}\nready`,
+		],
+		[
+			"a PEM key header with no footer, up to the end of its JSON string",
+			`{"line":"${BEGIN("PRIVATE ")}\\nMIIE","next":"ok"}`,
+			`{"line":"${SECRET_MARKER}","next":"ok"}`,
+		],
+		[
+			"a private_key field's value, keeping the JSON",
+			'{"private_key": "MIIEvQ\\nabc", "client_email": "a@b.c"}',
+			`{"private_key": "${SECRET_MARKER}", "client_email": "a@b.c"}`,
+		],
+		[
+			"a bearer token, keeping the word Bearer",
+			"401 with Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc then retry",
+			`401 with Bearer ${SECRET_MARKER} then retry`,
+		],
+		[
+			"a URL's user and password, keeping the host",
+			"DATABASE_URL=postgres://portikus:hunter2pass@db:5432/x",
+			`DATABASE_URL=postgres://${SECRET_MARKER}@db:5432/x`,
+		],
+		["an Entra client secret", `a ${entraSecret} b`, `a ${SECRET_MARKER} b`],
+		["a Google client secret", `s=${googleSecret};`, `s=${SECRET_MARKER};`],
+		[
+			"two provider keys",
+			`one ${modelKey} two ${anthropicKey}`,
+			`one ${SECRET_MARKER} two ${SECRET_MARKER}`,
+		],
+		["a Portikus API key", `key: ${portikusKey}`, `key: ${SECRET_MARKER}`],
+	])("%s", (_, text, masked) => {
+		expect(maskSecrets(text)).toBe(masked);
+	});
+
+	test("text with no secret is returned unchanged", () => {
+		const text =
+			"the sk-learn import failed; see https://example.edu/a and the bearer of bad news";
+		expect(maskSecrets(text)).toBe(text);
 	});
 });

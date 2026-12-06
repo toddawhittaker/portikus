@@ -194,6 +194,14 @@ export async function loadEvents(
 	return rows.map((row) => ({ seq: row.seq, event: row.event as StoredEvent }));
 }
 
+/** How long a card can be approved after it is drawn (SPEC.md section 20.5, "Cards"). */
+export const APPROVAL_MS = 30 * 60_000;
+
+/** The database's own time a card drawn before is overdue, so every check uses one clock. */
+export const overdueBefore = () =>
+	sql<Date>`now() - interval '${sql.raw(String(APPROVAL_MS))} milliseconds'`;
+
+/** Store a pending approval for the session that sees the card; returns when it was drawn. */
 export async function insertApproval(
 	db: Kysely<Database>,
 	values: {
@@ -203,9 +211,11 @@ export async function insertApproval(
 		input: unknown;
 		risk: "change" | "destructive";
 		confirmText: string | null;
+		/** The hashed session ID, as the sessions table keys it. */
+		sessionId: string;
 	},
-): Promise<void> {
-	await db
+): Promise<Date> {
+	const row = await db
 		.insertInto("assistant_approvals")
 		.values({
 			conversation_id: values.conversationId,
@@ -214,8 +224,11 @@ export async function insertApproval(
 			input: JSON.stringify(values.input),
 			risk: values.risk,
 			confirm_text: values.confirmText,
+			session_id: values.sessionId,
 		})
-		.execute();
+		.returning("created_at")
+		.executeTakeFirstOrThrow();
+	return row.created_at;
 }
 
 export function pendingApproval(
@@ -233,23 +246,28 @@ export function pendingApproval(
 }
 
 /**
- * Decide a pending approval. Only the first claim gets the row back, so a
- * second tab or a replayed answer cannot run the call twice.
+ * Decide a pending approval that is not overdue. Only the first claim gets
+ * the row back, so a second tab or a replayed answer cannot run the call
+ * twice. An approval names the session that saw the card; a denial, which
+ * runs nothing, may come from any of the owner's sessions.
  */
 export function claimApproval(
 	db: Kysely<Database>,
 	conversationId: string,
 	toolCallId: string,
-	status: "approved" | "denied",
+	decision: { status: "approved"; sessionId: string } | { status: "denied" },
 ): Promise<ApprovalRow | undefined> {
-	return db
+	let claim = db
 		.updateTable("assistant_approvals")
-		.set({ status, decided_at: new Date().toISOString() })
+		.set({ status: decision.status, decided_at: new Date().toISOString() })
 		.where("conversation_id", "=", conversationId)
 		.where("tool_call_id", "=", toolCallId)
 		.where("status", "=", "pending")
-		.returningAll()
-		.executeTakeFirst();
+		.where("created_at", ">", overdueBefore());
+	if (decision.status === "approved") {
+		claim = claim.where("session_id", "=", decision.sessionId);
+	}
+	return claim.returningAll().executeTakeFirst();
 }
 
 export async function countPending(

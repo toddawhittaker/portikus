@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { WebSocket } from "@fastify/websocket";
+import { hashSessionToken } from "@portikus/auth";
 import { type AssistantBatchInput, CloseCode } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
-import { type Logger, looksLikeSecret } from "@portikus/observability";
+import { type Logger, looksLikeSecret, maskSecrets } from "@portikus/observability";
 import type { FastifyInstance } from "fastify";
 import type { Kysely } from "kysely";
 import { accountEmailEnabled } from "../account-email/send.js";
@@ -34,12 +35,18 @@ import {
 	cardDecision,
 	cardNeedsStepUp,
 	decide,
+	EXPIRED_TEXT,
+	OTHER_SESSION_TEXT,
+	RECHECK_REFUSED_TEXT,
 	REFUSED_TEXT,
 	STEP_UP_TEXT,
 	socketStepUp,
 } from "./cards.js";
 import type { AssistantHub } from "./hub.js";
+import { expireApprovals } from "./retention.js";
 import {
+	APPROVAL_MS,
+	type ApprovalRow,
 	claimApproval,
 	countPending,
 	insertApproval,
@@ -53,18 +60,23 @@ import {
 	assistantTools,
 	type ResolvedCall,
 	RUN_TOOL,
+	readsUntrusted,
 	resolveCall,
 	systemPrompt,
 	type ToolCaller,
 	textOf,
 } from "./tools.js";
+import { asUntrustedData } from "./untrusted.js";
 
 /**
  * The assistant's own loop (SPEC.md section 20.4): one model step at a time.
  * Read operations run at once as the person; a change or destructive one
  * stops at an approval card and the turn ends. Model messages are rebuilt
  * from the stored events before every step. Nothing from a prompt, reply,
- * tool input or result is logged; only ids, counts and codes.
+ * tool input or result is logged; only ids, counts and codes. Every tool
+ * result is stored with secret-shaped values masked, and a result that may
+ * hold student text reaches the model between data markers (SPEC.md
+ * section 20.5, "What the provider receives").
  */
 
 /** Room for a long answer; a step that reaches it ends with what it has. */
@@ -101,6 +113,56 @@ export type LoopDeps = {
 	openModel: () => Promise<OpenedModel>;
 };
 
+/** Results our own code writes for a call that did not run; they hold no student text. */
+const CODE_RESULTS = new Set([
+	REFUSED_TEXT,
+	EXPIRED_TEXT,
+	RECHECK_REFUSED_TEXT,
+	NOT_FINISHED_TEXT,
+]);
+
+type CallResult = { name: string; text: string; isError: boolean };
+
+/** Each call's tool name and its whole result, from the stored events. */
+function callResults(events: readonly StoredEvent[]): Map<string, CallResult> {
+	const results = new Map<string, CallResult>();
+	for (const event of events) {
+		if (event.type === "tool.started") {
+			results.set(event.id, { name: event.name, text: "", isError: false });
+			continue;
+		}
+		const sofar =
+			(event.type === "tool.output" || event.type === "tool.finished") &&
+			results.get(event.id);
+		if (!sofar) continue;
+		if (event.type === "tool.output" && event.part.type === "text") {
+			sofar.text += event.part.text;
+		} else if (event.type === "tool.finished") {
+			sofar.isError = event.isError;
+		}
+	}
+	return results;
+}
+
+/** Whether a result may hold text that students wrote or their code produced. */
+function isUntrusted(result: CallResult): boolean {
+	return readsUntrusted(result.name) && !CODE_RESULTS.has(result.text);
+}
+
+/** Whether the conversation has stored a result that may hold student text. */
+export function hasReadUntrusted(events: readonly StoredEvent[]): boolean {
+	for (const result of callResults(events).values()) {
+		if (isUntrusted(result) && result.text !== "") return true;
+	}
+	return false;
+}
+
+/** A stored result as the model reads it: masked, and between markers when untrusted. */
+function modelText(result: CallResult): string {
+	const text = maskSecrets(result.text);
+	return isUntrusted(result) ? asUntrustedData(text) : text;
+}
+
 /**
  * The model's messages, rebuilt from the stored wire events: a person's
  * message, each step's text and tool calls, and the results of those calls.
@@ -108,21 +170,7 @@ export type LoopDeps = {
  * call needs one.
  */
 export function rebuildMessages(events: readonly StoredEvent[]): AiMessage[] {
-	const results = new Map<string, { text: string; isError: boolean }>();
-	for (const event of events) {
-		if (event.type === "tool.output" && event.part.type === "text") {
-			const sofar = results.get(event.id);
-			results.set(event.id, {
-				text: (sofar?.text ?? "") + event.part.text,
-				isError: sofar?.isError ?? false,
-			});
-		} else if (event.type === "tool.finished") {
-			results.set(event.id, {
-				text: results.get(event.id)?.text ?? "",
-				isError: event.isError,
-			});
-		}
-	}
+	const results = callResults(events);
 
 	const messages: AiMessage[] = [];
 	let step: Extract<AiMessage, { role: "assistant" }> | null = null;
@@ -145,6 +193,9 @@ export function rebuildMessages(events: readonly StoredEvent[]): AiMessage[] {
 		}
 	}
 
+	const finished = new Set(
+		events.flatMap((event) => (event.type === "tool.finished" ? [event.id] : [])),
+	);
 	return messages.flatMap((message): AiMessage[] => {
 		if (message.role !== "assistant" || message.toolCalls.length === 0)
 			return [message];
@@ -152,11 +203,17 @@ export function rebuildMessages(events: readonly StoredEvent[]): AiMessage[] {
 			message,
 			{
 				role: "tool",
-				results: message.toolCalls.map((call) => ({
-					id: call.id,
-					name: call.name,
-					...(results.get(call.id) ?? { text: NOT_FINISHED_TEXT, isError: true }),
-				})),
+				results: message.toolCalls.map((call) => {
+					const result = results.get(call.id);
+					const done = result && (result.text !== "" || finished.has(call.id));
+					return {
+						id: call.id,
+						name: call.name,
+						...(done
+							? { text: modelText(result), isError: result.isError }
+							: { text: NOT_FINISHED_TEXT, isError: true }),
+					};
+				}),
 			},
 		];
 	});
@@ -224,8 +281,13 @@ export function createAssistantLoop(deps: LoopDeps) {
 		emit(id, { type: "message", id: randomUUID(), role: "assistant", markdown });
 	const finish = (id: string, status: "done" | "interrupted" | "error") =>
 		emit(id, { type: "turn.finished", status, at: Date.now() });
+	/** A call's result, stored and sent with secret-shaped values masked (SPEC.md section 20.5). */
 	const output = async (id: string, callId: string, text: string, isError: boolean) => {
-		await emit(id, { type: "tool.output", id: callId, part: { type: "text", text } });
+		await emit(id, {
+			type: "tool.output",
+			id: callId,
+			part: { type: "text", text: maskSecrets(text) },
+		});
 		await emit(id, { type: "tool.finished", id: callId, isError });
 	};
 
@@ -281,7 +343,7 @@ export function createAssistantLoop(deps: LoopDeps) {
 				risk: ApprovalRisk;
 			};
 			await askApproval(
-				id,
+				caller,
 				BATCH_TOOL,
 				resolved.batch,
 				risky.risk,
@@ -301,7 +363,7 @@ export function createAssistantLoop(deps: LoopDeps) {
 		}
 		const risky = operation as typeof operation & { risk: ApprovalRisk };
 		await askApproval(
-			id,
+			caller,
 			operation.name,
 			input,
 			risky.risk,
@@ -339,23 +401,57 @@ export function createAssistantLoop(deps: LoopDeps) {
 		);
 	}
 
-	/** Store the pending approval as the card states it, then show the card. */
+	/**
+	 * Store the pending approval as the card states it, bound to the socket's
+	 * session, then show the card with its deadline and, after the
+	 * conversation read text students wrote or their code produced, the note
+	 * that says so (SPEC.md section 20.5, "Cards").
+	 */
 	async function askApproval(
-		conversationId: string,
+		caller: TurnCaller,
 		operation: string,
 		input: unknown,
 		risk: ApprovalRisk,
 		card: ReturnType<typeof approvalCard>,
 	): Promise<void> {
-		await insertApproval(db, {
-			conversationId,
+		const id = caller.conversationId;
+		const drawnAt = await insertApproval(db, {
+			conversationId: id,
 			toolCallId: card.id,
 			operation,
 			input,
 			risk,
 			confirmText: card.confirmText ?? null,
+			sessionId: hashSessionToken(caller.run.sessionToken),
 		});
-		await emit(conversationId, card);
+		const untrusted = hasReadUntrusted((await loadEvents(db, id)).map((e) => e.event));
+		await emit(id, {
+			...card,
+			expiresAt: drawnAt.getTime() + APPROVAL_MS,
+			...(untrusted ? { untrustedNote: true as const } : {}),
+		});
+	}
+
+	/**
+	 * Run an approved card after checking it again: the session may still use
+	 * the assistant, and the operation and its stored input still resolve for
+	 * the approver's role now. The route then checks the target as the
+	 * session does (SPEC.md section 20.5, "Cards").
+	 */
+	async function runApproved(caller: TurnCaller, row: ApprovalRow): Promise<void> {
+		const id = caller.conversationId;
+		const call =
+			row.operation === BATCH_TOOL
+				? { name: BATCH_TOOL, input: row.input }
+				: { name: RUN_TOOL, input: { operation: row.operation, input: row.input } };
+		const resolved = (await caller.allowed()) ? resolveCall(call, caller.tools) : null;
+		if (resolved === null || resolved.kind === "answer") {
+			await output(id, row.tool_call_id, RECHECK_REFUSED_TEXT, true);
+		} else if (resolved.kind === "batch") {
+			await runBatchAs(caller, row.tool_call_id, resolved.batch);
+		} else {
+			await runAs(caller, row.tool_call_id, resolved.operation.name, resolved.input);
+		}
 	}
 
 	/** Why the turn must stop before another step, as the text to say; null to go on. */
@@ -590,9 +686,11 @@ export function createAssistantLoop(deps: LoopDeps) {
 
 		/**
 		 * A person's answer to a card. The claim is atomic, so a second tab or
-		 * a replay runs nothing. An approved call runs as this socket's
-		 * session, so a sign-out or a lost role since the card was drawn is
-		 * enforced by the route.
+		 * a replay runs nothing. An overdue answer expires the card; an
+		 * approval from a session other than the one that saw the card is
+		 * refused and the card stays. An approved call is checked again and
+		 * runs as this socket's session, so a sign-out or a lost role since
+		 * the card was drawn is enforced.
 		 */
 		answer(
 			caller: TurnCaller,
@@ -603,7 +701,9 @@ export function createAssistantLoop(deps: LoopDeps) {
 				const row = await pendingApproval(db, id, answer.id);
 				if (!row) return;
 				const status = decide(answer, row.confirm_text);
-				if (status === "approved" && (await stepUpLapsed(caller, row))) {
+				const sessionId = hashSessionToken(caller.run.sessionToken);
+				const seenHere = row.session_id === sessionId;
+				if (status === "approved" && seenHere && (await stepUpLapsed(caller, row))) {
 					await hub.tell(id, caller.socket, {
 						type: "error",
 						message: STEP_UP_TEXT,
@@ -611,8 +711,22 @@ export function createAssistantLoop(deps: LoopDeps) {
 					});
 					return;
 				}
-				const claimed = await claimApproval(db, id, answer.id, status);
-				if (!claimed) return;
+				const claimed = await claimApproval(
+					db,
+					id,
+					answer.id,
+					status === "approved" ? { status, sessionId } : { status },
+				);
+				if (!claimed) {
+					const expired = await expireApprovals(db, hub, {
+						conversationId: id,
+						toolCallId: answer.id,
+					});
+					if (expired === 0 && status === "approved" && !seenHere) {
+						await refuse(caller, OTHER_SESSION_TEXT);
+					}
+					return;
+				}
 				await touchConversation(db, id);
 				await emit(id, { type: "turn.started", at: Date.now() });
 				await emit(id, {
@@ -620,18 +734,8 @@ export function createAssistantLoop(deps: LoopDeps) {
 					id: answer.id,
 					decision: cardDecision(status),
 				});
-				if (status === "approved" && claimed.operation === BATCH_TOOL) {
-					await runBatchAs(caller, answer.id, claimed.input as AssistantBatchInput);
-				} else if (status === "approved") {
-					await runAs(
-						caller,
-						answer.id,
-						claimed.operation,
-						claimed.input as OperationInputValues,
-					);
-				} else {
-					await output(id, answer.id, REFUSED_TEXT, true);
-				}
+				if (status === "approved") await runApproved(caller, claimed);
+				else await output(id, answer.id, REFUSED_TEXT, true);
 				if ((await countPending(db, id)) > 0) {
 					await finish(id, "done");
 					return;
