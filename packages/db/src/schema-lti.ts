@@ -8,6 +8,10 @@ export interface LtiLoginStatesTable {
 	nonce: string;
 	platform_issuer: string;
 	client_id: string;
+	/** The `target_link_uri` the login sent; null when it sent none. */
+	target_link_uri: ColumnType<string | null, string | null | undefined, string | null>;
+	/** The `lti_deployment_id` the login sent; null when it sent none. */
+	deployment_id: ColumnType<string | null, string | null | undefined, string | null>;
 	expires_at: ColumnType<Date, string, string>;
 }
 
@@ -35,8 +39,21 @@ export interface LtiContextsTable {
 		string | null | undefined,
 		string | null
 	>;
+	/** Set when an instructor or administrator closes the course (SPEC.md section 7). */
+	closed_at: ColumnType<Date | null, string | null | undefined, string | null>;
+	closed_by: ColumnType<string | null, string | null | undefined, string | null>;
+	/** Consecutive days the daily roster sync failed. */
+	roster_failed_days: Generated<number>;
 	created_at: ColumnType<Date, string | undefined, never>;
 	updated_at: ColumnType<Date, string | undefined, string>;
+}
+
+/** A member an instructor removed; a later launch does not bring them back until it is lifted. */
+export interface LtiMembershipRemovalsTable {
+	context_id: string;
+	user_id: string;
+	removed_at: ColumnType<Date, string | undefined, never>;
+	removed_by: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 /** A user's role in one course, refreshed on every launch. */

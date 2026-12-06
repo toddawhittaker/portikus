@@ -91,6 +91,8 @@ describe("login state store", () => {
 				platform_issuer: "https://lms.example.edu",
 				client_id: "c1",
 				expires_at: new Date("2026-09-23T12:10:00Z"),
+				target_link_uri: null,
+				deployment_id: null,
 			},
 		]);
 	});
