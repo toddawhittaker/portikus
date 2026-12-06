@@ -3,6 +3,8 @@ import {
 	AI_NOTICE_VERSION,
 	AiBaseUrl,
 	AiUsageResponse,
+	aiAddressKey,
+	aiHost,
 	UpdateAiSettingsRequest,
 } from "./ai.js";
 
@@ -11,6 +13,7 @@ describe("AI base address", () => {
 		"https://api.openai.com/v1",
 		"https://api.anthropic.com",
 		"https://openrouter.ai/api/v1/",
+		"https://api.openai.com:443/v1",
 	])("accepts hosted provider %s", (url) => {
 		expect(AiBaseUrl.safeParse(url).success).toBe(true);
 	});
@@ -31,8 +34,45 @@ describe("AI base address", () => {
 		"https://api.openai.com/v1#frag",
 		"ftp://api.openai.com",
 		"not a url",
+		// The server proxy opens port 443 only.
+		"https://api.openai.com:8443/v1",
+		"https://api.openai.com:80/v1",
+		// A trailing dot does not hide a local name or make a bare dot a host.
+		"https://localhost./v1",
+		"https://./v1",
 	])("refuses %s", (url) => {
 		expect(AiBaseUrl.safeParse(url).success).toBe(false);
+	});
+});
+
+describe("aiHost and aiAddressKey", () => {
+	test("a host is lowercased and loses one trailing dot", () => {
+		expect(aiHost("https://API.OpenAI.com./v1")).toBe("api.openai.com");
+		expect(aiHost("https://api.openai.com/v1")).toBe("api.openai.com");
+	});
+
+	test("the address key is the same for spellings of one address", () => {
+		const key = aiAddressKey("https://api.openai.com/v1");
+		for (const same of [
+			"https://API.openai.com/v1",
+			"https://api.openai.com./v1",
+			"https://api.openai.com/v1/",
+			"https://api.openai.com:443/v1",
+		]) {
+			expect(aiAddressKey(same), same).toBe(key);
+		}
+	});
+
+	test("another host, port or path is another address", () => {
+		const key = aiAddressKey("https://api.openai.com/v1");
+		for (const other of [
+			"https://api.openai.com/v2",
+			"https://api.openai.com",
+			"https://openai.example.com/v1",
+			"https://api.openai.com:8443/v1",
+		]) {
+			expect(aiAddressKey(other), other).not.toBe(key);
+		}
 	});
 });
 
@@ -49,6 +89,22 @@ describe("UpdateAiSettingsRequest", () => {
 	test("an empty or blank key is refused", () => {
 		expect(UpdateAiSettingsRequest.safeParse({ key: "" }).success).toBe(false);
 		expect(UpdateAiSettingsRequest.safeParse({ key: "   " }).success).toBe(false);
+	});
+
+	test("a key comes with the provider kind and base address it is for", () => {
+		const where = { providerKind: "anthropic", baseUrl: "https://api.anthropic.com" };
+		expect(UpdateAiSettingsRequest.safeParse({ ...where, key: "sk-1" }).success).toBe(
+			true,
+		);
+		for (const body of [
+			{ key: "sk-1" },
+			{ key: "sk-1", providerKind: "anthropic" },
+			{ key: "sk-1", baseUrl: "https://api.anthropic.com" },
+		]) {
+			const parsed = UpdateAiSettingsRequest.safeParse(body);
+			expect(parsed.success, JSON.stringify(body)).toBe(false);
+			expect(parsed.error?.issues[0]?.path).toEqual(["key"]);
+		}
 	});
 
 	test("clearing and setting the key at once is refused", () => {

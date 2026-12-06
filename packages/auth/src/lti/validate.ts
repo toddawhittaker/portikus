@@ -1,4 +1,8 @@
-import { createOutboundFetch, type OutboundFetch } from "@portikus/observability";
+import {
+	createOutboundFetch,
+	OUTBOUND_DESTINATIONS,
+	type OutboundFetch,
+} from "@portikus/observability";
 import {
 	compactVerify,
 	createLocalJWKSet,
@@ -9,7 +13,6 @@ import {
 } from "jose";
 import { isOnOrigin } from "./login.js";
 import type { LtiPlatform } from "./platforms.js";
-import { readCapped } from "./read-capped.js";
 import { type LtiRole, mapLtiRoles } from "./roles.js";
 import type { LtiLoginState } from "./state.js";
 
@@ -119,8 +122,6 @@ const MAX_CUSTOM_NAME_LENGTH = 100;
 const KEYSET_CACHE_MS = 600_000;
 // Both the gap between refetches for an unknown kid and the backoff after a failed fetch.
 const KEYSET_COOLDOWN_MS = 30_000;
-const KEYSET_TIMEOUT_MS = 5_000;
-const KEYSET_MAX_BYTES = 64 * 1024;
 const KEYSET_MAX_KEYS = 20;
 
 class KeySetUnavailable extends Error {}
@@ -130,11 +131,9 @@ async function fetchKeySet(
 	url: string,
 	fetchKeys: OutboundFetch,
 ): Promise<JSONWebKeySet> {
-	const signal = AbortSignal.timeout(KEYSET_TIMEOUT_MS);
 	const response = await fetchKeys(url, {
 		headers: { accept: "application/json" },
 		redirect: "manual",
-		signal,
 	});
 	if (response.status !== 200) {
 		await response.body?.cancel().catch(() => {});
@@ -142,7 +141,7 @@ async function fetchKeySet(
 	}
 	let parsed: unknown;
 	try {
-		parsed = JSON.parse(await readCapped(response, KEYSET_MAX_BYTES));
+		parsed = JSON.parse(await response.text());
 	} catch {
 		throw new KeySetUnavailable("keyset body unreadable, too large or not JSON");
 	}
@@ -214,7 +213,7 @@ export function createKeySetSource(
 	proxyUrl?: string | null,
 	clock: () => number = Date.now,
 ): KeySetSource {
-	const outboundFetch = createOutboundFetch(proxyUrl);
+	const outboundFetch = createOutboundFetch(proxyUrl, OUTBOUND_DESTINATIONS.ltiKeySet);
 	const sets = new Map<string, JWTVerifyGetKey>();
 	return (keysetUrl) => {
 		let set = sets.get(keysetUrl);

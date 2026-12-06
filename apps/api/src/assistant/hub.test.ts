@@ -5,9 +5,9 @@ import {
 	insertTestUser,
 	type TestDb,
 } from "@portikus/db/testing";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { createAssistantHub } from "./hub.js";
-import { createConversation } from "./store.js";
+import { createConversation, loadEvents } from "./store.js";
 
 /** Every open socket of a conversation gets each event (SPEC.md section 20.4). */
 
@@ -58,5 +58,48 @@ dbDescribe("assistant hub", () => {
 			"snapshot",
 			"turn.started",
 		]);
+	});
+
+	test("a card carries the server's clock as each frame is sent, never in the stored event (SPEC.md section 20.5, Cards)", async () => {
+		const user = await insertTestUser(t.db);
+		const { id } = await createConversation(t.db, {
+			userId: user,
+			courseId: null,
+			context: null,
+			readOnly: false,
+		});
+		const hub = createAssistantHub(t.db);
+		const live = fakeSocket();
+		await hub.attach(id, live.socket);
+		const card = {
+			type: "permission.requested" as const,
+			id: "call_1",
+			toolName: "users_update",
+			title: "Update a user",
+			input: {},
+			options: [{ id: "allow", label: "Approve" }],
+			expiresAt: Date.now() + 30 * 60_000,
+		};
+		const before = Date.now();
+		await hub.emit(id, card);
+		const sent = live.sent.at(-1) as { now?: number };
+		expect(sent.now).toBeGreaterThanOrEqual(before);
+		expect(sent.now).toBeLessThanOrEqual(Date.now());
+		const [stored] = await loadEvents(t.db, id);
+		expect(stored?.event).not.toHaveProperty("now");
+
+		vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 20 * 60_000 });
+		try {
+			const later = fakeSocket();
+			await hub.attach(id, later.socket);
+			const [snapshot, replayed] = later.sent as [
+				{ cards: { now?: number }[] },
+				{ now?: number },
+			];
+			expect(snapshot.cards[0]?.now).toBe(Date.now());
+			expect(replayed.now).toBe(Date.now());
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });

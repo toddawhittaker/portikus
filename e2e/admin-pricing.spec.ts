@@ -364,6 +364,27 @@ test("rows are added, edited and deleted by hand", async ({ page }) => {
 	await expect(page.getByText("No prices yet")).toBeVisible();
 });
 
+test("a check the monthly cap stopped names the page it stopped before, in both themes", async ({
+	page,
+}) => {
+	await query(
+		`insert into price_runs (trigger, status, error_code, finished_at)
+		 values ('weekly', 'failed', 'platform.claude.com:monthly-cap', now())`,
+	);
+	await openPricing(page);
+	const failure = page
+		.getByTestId("pricing-run-failures")
+		.locator('li[data-code="monthly-cap"]');
+	await expect(failure).toContainText("platform.claude.com");
+	await expect(failure).toContainText(
+		"This month's AI token cap is spent, so the check stopped before this page.",
+	);
+	await expectNoViolations(page, "main");
+	await page.emulateMedia({ colorScheme: "light" });
+	await expect(failure).toBeVisible();
+	await expectNoViolations(page, "main");
+});
+
 test("the sources list the saved pages", async ({ page }) => {
 	await openPricing(page);
 	const list = page.getByTestId("pricing-source-list");
@@ -375,6 +396,16 @@ test("the sources list the saved pages", async ({ page }) => {
 	await expect(
 		list.getByRole("button", { name: second ?? "", exact: true }),
 	).toBeFocused();
+	// Another port is refused with the rule spelled out.
+	const add = page.getByLabel(/^Add a page/);
+	await add.fill("https://prices.example.com:8443/llm");
+	await page.getByRole("button", { name: "Add", exact: true }).click();
+	await expect(
+		page.getByText(
+			"Give the pricing page's https:// address, by host name, on port 443.",
+		),
+	).toBeVisible();
+	await expect(list).not.toContainText("prices.example.com");
 	await page.screenshot({ path: `${SHOTS}/sources-dark.png`, fullPage: true });
 	await expectNoViolations(page, "main");
 	await page.emulateMedia({ colorScheme: "light" });

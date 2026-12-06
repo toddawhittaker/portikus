@@ -1,4 +1,10 @@
 /** Reading a pricing source (SPEC.md section 24.1): https only, capped, redirects checked. */
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import {
+	OUTBOUND_DESTINATIONS,
+	OutboundBodyTooLargeError,
+} from "@portikus/observability";
 import { describe, expect, test } from "vitest";
 import { fetchSource, SOURCE_MAX_BYTES } from "./fetch.js";
 
@@ -7,7 +13,17 @@ const SITE = {
 	PREVIEW_SUFFIX: "preview.school.edu",
 };
 
-type Answer = { status: number; body?: string; location?: string };
+/** `tooLarge` answers a body that errors as the row's size limit does. */
+type Answer = { status: number; body?: string; location?: string; tooLarge?: boolean };
+
+function stoppedBody(): ReadableStream<Uint8Array> {
+	return new ReadableStream({
+		start(controller) {
+			controller.enqueue(new TextEncoder().encode("x"));
+			controller.error(new OutboundBodyTooLargeError(OUTBOUND_DESTINATIONS.priceCheck));
+		},
+	});
+}
 
 function fakeOutbound(answers: Record<string, Answer>) {
 	const seen: { url: string; redirect: unknown }[] = [];
@@ -15,7 +31,7 @@ function fakeOutbound(answers: Record<string, Answer>) {
 		seen.push({ url, redirect: init.redirect });
 		const a = answers[url];
 		if (!a) throw new Error("connection refused");
-		return new Response(a.body ?? null, {
+		return new Response(a.tooLarge ? stoppedBody() : (a.body ?? null), {
 			status: a.status,
 			headers: a.location ? { location: a.location } : {},
 		});
@@ -136,9 +152,9 @@ describe("fetchSource", () => {
 		}
 	});
 
-	test("a page over the size cap is refused", async () => {
+	test("a page the row stops at its size cap is refused as too large", async () => {
 		const { outbound } = fakeOutbound({
-			"https://openai.com/big": { status: 200, body: "x".repeat(SOURCE_MAX_BYTES + 1) },
+			"https://openai.com/big": { status: 200, tooLarge: true },
 		});
 		expect(
 			await fetchSource("https://openai.com/big", { outbound, site: SITE }),
@@ -146,6 +162,30 @@ describe("fetchSource", () => {
 			ok: false,
 			error: "too-large",
 		});
+	});
+
+	test("under the price-check row, the e2e fake's page past the size cap is refused as too large", async () => {
+		const server = createServer((_req, res) => {
+			res.writeHead(200, { "content-type": "text/html" });
+			res.end("x".repeat(SOURCE_MAX_BYTES + 1));
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		try {
+			const { port } = server.address() as AddressInfo;
+			const neverUsed = async (): Promise<Response> => {
+				throw new Error("the proxy is not used in the e2e run");
+			};
+			expect(
+				await fetchSource("https://openai.com/big", {
+					outbound: neverUsed,
+					testBaseUrl: `http://127.0.0.1:${port}/v1`,
+					site: SITE,
+				}),
+			).toEqual({ ok: false, error: "too-large" });
+		} finally {
+			server.closeAllConnections();
+			await new Promise((resolve) => server.close(resolve));
+		}
 	});
 
 	test("a slow page times out", async () => {

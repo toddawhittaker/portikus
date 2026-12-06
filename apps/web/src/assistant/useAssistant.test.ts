@@ -3,7 +3,9 @@ import { afterEach, describe, expect, test } from "vitest";
 import { ApiError } from "../api/request.js";
 import { onStepUpProof, promptStepUp, setStepUpPrompt } from "../api/stepUpPrompt.js";
 import {
+	ANOTHER_SIGN_IN_TEXT,
 	assistantSession,
+	isAnotherSignInRefusal,
 	isNotEnabled,
 	isSnapshot,
 	isStepUpRefusal,
@@ -43,6 +45,24 @@ test("only an error frame with STEP_UP_REQUIRED is a step-up refusal", () => {
 	);
 	expect(isStepUpRefusal("STEP_UP_REQUIRED {")).toBe(false);
 	expect(isStepUpRefusal(new ArrayBuffer(2))).toBe(false);
+});
+
+test("only the error frame about another sign-in is that refusal", () => {
+	const frame = (body: object) => JSON.stringify({ sessionId: "s", seq: 3, ...body });
+	expect(ANOTHER_SIGN_IN_TEXT).toBe(
+		"This card was shown in another sign-in. Ask again here.",
+	);
+	expect(
+		isAnotherSignInRefusal(frame({ type: "error", message: ANOTHER_SIGN_IN_TEXT })),
+	).toBe(true);
+	expect(
+		isAnotherSignInRefusal(frame({ type: "error", message: "Something else." })),
+	).toBe(false);
+	expect(
+		isAnotherSignInRefusal(frame({ type: "message", message: ANOTHER_SIGN_IN_TEXT })),
+	).toBe(false);
+	expect(isAnotherSignInRefusal(`${ANOTHER_SIGN_IN_TEXT} {`)).toBe(false);
+	expect(isAnotherSignInRefusal(new ArrayBuffer(2))).toBe(false);
 });
 
 test("only a snapshot frame is a snapshot", () => {

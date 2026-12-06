@@ -151,12 +151,25 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
 	registerPagePolicy(app);
 
 	// Browser forms post urlencoded: the sign-out button, whose fields no
-	// route reads, and the LTI login and launch.
+	// route reads, and the LTI login and launch. A form field named
+	// `__proto__` is refused with 400, as the JSON parser refuses the same key
+	// (SPEC.md section 24.1).
 	app.addContentTypeParser(
 		"application/x-www-form-urlencoded",
 		{ parseAs: "string" },
-		(_request, body, done) =>
-			done(null, Object.fromEntries(new URLSearchParams(body as string))),
+		(_request, body, done) => {
+			const fields = new URLSearchParams(body as string);
+			if (fields.has("__proto__")) {
+				done(
+					Object.assign(new Error("Object contains forbidden prototype property"), {
+						statusCode: 400,
+						code: "FST_ERR_CTP_INVALID_BODY",
+					}),
+				);
+				return;
+			}
+			done(null, Object.fromEntries(fields));
+		},
 	);
 
 	// The cheap per-address count runs first, so a refused request reaches no

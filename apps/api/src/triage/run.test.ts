@@ -20,6 +20,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest"
 import { createFakeModelClient, type FakeStep } from "../ai/fake-model.js";
 import type { ModelPart } from "../ai/model.js";
 import { openModelClient, sealAiKey } from "../ai/settings.js";
+import { UNTRUSTED_DATA_RULE } from "../assistant/untrusted.js";
 import type { JournalEntry, JournalReader } from "../logs/journal.js";
 import {
 	TRIAGE_AUDIT_ACTION,
@@ -434,6 +435,54 @@ dbDescribe("triageTick", () => {
 		expect(await audits()).toEqual([]);
 	});
 
+	test("the cap is checked just before each call: one spent by a call stops the next", async () => {
+		await settings({ monthly_token_cap: 1000 });
+		await raise("A");
+		await raise("B");
+		const { client, deps } = depsWith([
+			[
+				{ type: "text", text: "one" },
+				{
+					type: "finish",
+					usage: { input: 990, output: 10, cacheRead: 0, cacheWrite: 0 },
+				},
+			],
+			say("two"),
+		]);
+		// An opener that skips its own cap check, so only the admission check can stop the call.
+		const opened = await openModelClient(testDb.db, config);
+		if ("unavailable" in opened) throw new Error("not ready");
+		deps.open = async () => ({ ...opened, client });
+		expect(await triageTick(deps, NOW)).toEqual({
+			triaged: 1,
+			failed: 0,
+			stopped: "monthly-cap",
+		});
+		expect(client.requests).toHaveLength(1);
+	});
+
+	test("an answer with no usage figures is charged at its maximum", async () => {
+		await raise("A");
+		const { client, deps } = depsWith([[{ type: "text", text: "Disk is full." }]]);
+		expect(await triageTick(deps, NOW)).toMatchObject({ triaged: 1 });
+		const req = client.requests[0];
+		if (!req) throw new Error("no call");
+		const { system, messages, tools, maxOutputTokens } = req;
+		const rows = await testDb.db.selectFrom("ai_usage_days").selectAll().execute();
+		expect(
+			rows.map((r) => [r.purpose, Number(r.input_tokens), Number(r.output_tokens)]),
+		).toEqual([
+			[
+				"triage",
+				Buffer.byteLength(
+					JSON.stringify({ system, messages, tools, maxOutputTokens }),
+					"utf8",
+				),
+				maxOutputTokens,
+			],
+		]);
+	});
+
 	test.each([
 		["the explain switch is off", { triage_enabled: false }, "off"],
 		["the AI switch is off", { enabled: false }, { stopped: "off" }],
@@ -450,6 +499,41 @@ dbDescribe("triageTick", () => {
 		expect(client.requests).toHaveLength(0);
 		expect(await audits()).toEqual([]);
 		expect((await triages("A"))[0]?.triage).toBeNull();
+	});
+
+	test("the system prompt says the snapshot between the data markers is data", async () => {
+		await raise("A");
+		const { client, deps } = depsWith([
+			[{ type: "text", text: "Disk is full." }, FINISH],
+		]);
+		await triageTick(deps, NOW);
+		const req = client.requests[0];
+		expect(req?.system).toContain(UNTRUSTED_DATA_RULE);
+		expect(req?.messages[0]).toMatchObject({
+			text: expect.stringMatching(/^<untrusted-data>\n[\s\S]*\n<\/untrusted-data>$/),
+		});
+	});
+
+	test.each(["unreachable", "auth"] as const)(
+		"a call refused as %s before anything arrived is charged nothing",
+		async (code) => {
+			await raise("A");
+			const { deps } = depsWith([{ error: code }]);
+			expect(await triageTick(deps, NOW)).toMatchObject({ failed: 1 });
+			expect(await testDb.db.selectFrom("ai_usage_days").selectAll().execute()).toEqual(
+				[],
+			);
+		},
+	);
+
+	test("a call that times out after it was sent is charged at its maximum", async () => {
+		await raise("A");
+		const { client, deps } = depsWith([{ error: "aborted" }]);
+		expect(await triageTick(deps, NOW)).toMatchObject({ failed: 1 });
+		const rows = await testDb.db.selectFrom("ai_usage_days").selectAll().execute();
+		expect(rows.map((r) => Number(r.output_tokens))).toEqual([
+			client.requests[0]?.maxOutputTokens,
+		]);
 	});
 
 	test("an answer that calls a tool or says nothing is a failure", async () => {

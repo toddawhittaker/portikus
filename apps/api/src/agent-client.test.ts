@@ -310,12 +310,13 @@ test("an agent that answers with a redirect is treated as unavailable", async ()
 	});
 	const client = new AgentClient("127.0.0.1", port, "token");
 
+	// Each call starts only when awaited, so no rejection is left unhandled while an earlier one runs.
 	for (const attempt of [
-		client.listProjects(),
-		client.fetchRaw("GET", "/projects/p/files"),
-		client.downloadProject("p"),
+		() => client.listProjects(),
+		() => client.fetchRaw("GET", "/projects/p/files"),
+		() => client.downloadProject("p"),
 	]) {
-		const error = await attempt.catch((caught: unknown) => caught);
+		const error = await attempt().catch((caught: unknown) => caught);
 		expect(error).toBeInstanceOf(AgentCallError);
 		expect((error as AgentCallError).code).toBe("AGENT_UNAVAILABLE");
 	}

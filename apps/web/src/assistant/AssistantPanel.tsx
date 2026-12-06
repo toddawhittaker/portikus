@@ -45,6 +45,7 @@ import {
 import { AssistantComposer } from "./AssistantComposer.js";
 import { useAssistant } from "./AssistantContext.js";
 import {
+	ANOTHER_SIGN_IN_TEXT,
 	isNotEnabled,
 	notEnabledText,
 	useAssistantConversation,
@@ -522,7 +523,8 @@ function isPermission(card: ChatOpenCard): card is ApprovalCardData {
 function useResolvedCard(store: ReturnType<typeof useAssistantConversation>["store"]) {
 	const [resolved, setResolved] = useState<{
 		card: ApprovalCardData;
-		decision: ChatCardDecision;
+		/** Missing when the server closed the card because nobody answered in time. */
+		decision?: ChatCardDecision;
 	} | null>(null);
 	useEffect(
 		() =>
@@ -538,11 +540,24 @@ function useResolvedCard(store: ReturnType<typeof useAssistantConversation>["sto
 						continue;
 					const decision = state.decisions[card.id];
 					if (decision) setResolved({ card, decision });
+					// A card that closes with no decision, and no new snapshot, expired (SPEC.md section 20.5, "Cards").
+					else if (state.snapshotAt === previous.snapshotAt) setResolved({ card });
 				}
 			}),
 		[store],
 	);
 	return resolved;
+}
+
+/** A card closed with no decision keeps the key it had open, so it stays the same element; an answered one is drawn afresh. */
+function resolvedKey(
+	resolved: { card: ApprovalCardData; decision?: ChatCardDecision },
+	openKey: string | undefined,
+): string {
+	if (resolved.decision === undefined && openKey?.startsWith(`${resolved.card.id}:`)) {
+		return openKey;
+	}
+	return `${resolved.card.id}:resolved`;
 }
 
 function ConversationView({
@@ -564,7 +579,13 @@ function ConversationView({
 	const [notApproved, setNotApproved] = useState("");
 	const { store, answer } = useAssistantConversation(summary.id, (reason) => {
 		setAnswerResets((count) => count + 1);
-		setNotApproved(reason === "lost" ? NOT_SENT_TEXT : NOT_APPROVED_TEXT);
+		setNotApproved(
+			reason === "lost"
+				? NOT_SENT_TEXT
+				: reason === "elsewhere"
+					? ANOTHER_SIGN_IN_TEXT
+					: NOT_APPROVED_TEXT,
+		);
 	});
 	const state = useStore(store);
 	const resolved = useResolvedCard(store);
@@ -597,6 +618,10 @@ function ConversationView({
 		if (active && active !== document.body && active.isConnected) return;
 		section.current?.querySelector("textarea")?.focus();
 	}, [card]);
+	// The card that lapses on this browser's clock stays on screen and is closed by the server later: it keeps its place, so its text is said once.
+	const cardKey = card ? `${card.id}:${state.snapshotAt}:${answerResets}` : undefined;
+	const openKey = useRef(cardKey);
+	if (cardKey) openKey.current = cardKey;
 
 	// Keep the newest step in view as it streams in.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: runs as the log grows
@@ -666,9 +691,12 @@ function ConversationView({
 					<div className="pk-chat-cards" data-testid="assistant-cards">
 						{card ? (
 							<ApprovalCard
-								key={`${card.id}:${state.snapshotAt}:${answerResets}`}
+								key={cardKey}
 								card={card}
 								autoFocus
+								onButtonsGone={() =>
+									section.current?.querySelector("textarea")?.focus()
+								}
 								waiting={cards.length - 1}
 								notice={notApproved}
 								onAnswer={(optionId, confirmation) => {
@@ -678,9 +706,10 @@ function ConversationView({
 							/>
 						) : resolved ? (
 							<ApprovalCard
-								key={`${resolved.card.id}:resolved`}
+								key={resolvedKey(resolved, openKey.current)}
 								card={resolved.card}
 								decision={resolved.decision}
+								expired={resolved.decision === undefined}
 								onAnswer={() => false}
 							/>
 						) : null}

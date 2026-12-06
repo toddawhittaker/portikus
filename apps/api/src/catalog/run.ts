@@ -2,6 +2,7 @@ import type { ApiError } from "@portikus/contracts";
 import { ASSISTANT_MARK, auditArrival, type Database, recordAudit } from "@portikus/db";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import type { Kysely } from "kysely";
+import { MCP_RUN_MARK } from "../api-keys/gate.js";
 import { splitKey } from "../route-policy.js";
 import { operationByName } from "./index.js";
 
@@ -181,10 +182,15 @@ export async function runOperation(
 	}
 	const hasBody = input.body !== undefined && method !== "GET";
 	// A browser on our own page sends same-origin; the session needs it to pass
-	// the CSRF check on a state-changing route (SPEC.md section 24.1).
+	// the CSRF check on a state-changing route (SPEC.md section 24.1). A key
+	// caller is an MCP call whose outer request already counted against the
+	// key, so the mark keeps this one from counting again (section 24.13).
 	const identity =
 		caller.kind === "api_key"
-			? { authorization: `Bearer ${caller.apiKey}` }
+			? {
+					authorization: `Bearer ${caller.apiKey}`,
+					[MCP_RUN_MARK.header]: MCP_RUN_MARK.value,
+				}
 			: {
 					"sec-fetch-site": "same-origin",
 					[ASSISTANT_MARK.header]: ASSISTANT_MARK.value,

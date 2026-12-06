@@ -125,8 +125,36 @@ export interface AssistantConversation {
 	connectionLost: () => boolean;
 }
 
-/** Why a card was given fresh buttons: its answer was not sent again, or was never sent. */
-export type AnswerResetReason = "cancelled" | "lost";
+/**
+ * Why a card was given fresh buttons: its answer was not sent again, was
+ * never sent, or the server would not take it from this sign-in.
+ */
+export type AnswerResetReason = "cancelled" | "lost" | "elsewhere";
+
+/**
+ * What the server says when an approval comes from a sign-in that did not
+ * show the card; the card stays open (SPEC.md section 20.5, "Cards").
+ */
+export const ANOTHER_SIGN_IN_TEXT =
+	"This card was shown in another sign-in. Ask again here.";
+
+/** The refusal of an approval that came from a sign-in that did not show the card. */
+export function isAnotherSignInRefusal(data: unknown): boolean {
+	if (typeof data !== "string" || !data.includes(ANOTHER_SIGN_IN_TEXT)) return false;
+	try {
+		const frame: unknown = JSON.parse(data);
+		return (
+			typeof frame === "object" &&
+			frame !== null &&
+			"type" in frame &&
+			frame.type === "error" &&
+			"message" in frame &&
+			frame.message === ANOTHER_SIGN_IN_TEXT
+		);
+	} catch {
+		return false;
+	}
+}
 
 /** An approval the server refused because the 30-minute window is closed. */
 export function isStepUpRefusal(data: unknown): boolean {
@@ -249,6 +277,7 @@ export function useAssistantConversation(
 		const open = () => {
 			socket = connectChatStore(conversationSocketPath(id), store, (data) => {
 				if (isSnapshot(data)) session.snapshotArrived();
+				if (isAnotherSignInRefusal(data)) reset.current("elsewhere");
 				if (!isStepUpRefusal(data)) return;
 				void session.answerAfterStepUp().then((sent) => {
 					if (!sent) reset.current("cancelled");

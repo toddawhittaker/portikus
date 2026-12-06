@@ -127,6 +127,23 @@ for (const { agent, name } of AGENTS) {
 			expect(await receivedFrames(id, "send")).toEqual([]);
 		});
 
+		test("the pane's note promises it can't change files, in both themes", async ({
+			page,
+			context,
+		}) => {
+			const { view } = await openSideChat(page, context, agent);
+			const pane = await openPane(page, view);
+			// Claude's side questions run with no tools, so its note never says a tool can run.
+			const note =
+				agent === "codex"
+					? "Codex answers from this chat and can't change your files. Tools that their own server marks read-only can still run here. Nothing here joins the chat."
+					: "Claude answers from this chat, without tools, and can't change your files. Nothing here joins the chat.";
+			await inBothThemes(page, async () => {
+				await expect(pane.locator(".pk-side-note")).toHaveText(note);
+				await expectNoViolations(page, `[data-testid="side-panel"]`);
+			});
+		});
+
 		test("a side answer arrives while a main turn runs, and the main transcript gains nothing from it", async ({
 			page,
 			context,

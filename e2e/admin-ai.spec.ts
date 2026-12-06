@@ -7,6 +7,7 @@ import {
 	lockSharedState,
 	openAdmin,
 	query,
+	toast,
 	WEB_ORIGIN,
 } from "./helpers";
 import { FAKE_MODEL_PORT } from "./ports";
@@ -232,6 +233,52 @@ test("a set key shows only its last four characters, and the proxy offer is sent
 	await page.screenshot({ path: "/tmp/epic69/fr2/shots/ai-key-cleared-light.png" });
 });
 
+test("a new address without a new key says the key will be cleared, then clears it", async ({
+	page,
+}) => {
+	await configure(page);
+	await query("update ai_settings set enabled = true where id = 1");
+	const saves = await recordSaves(page);
+	await openAi(page);
+	const provider = page.getByTestId("ai-provider");
+	await expect(provider.getByTestId("ai-key-state")).toHaveText("Set, ends in LMNO");
+	await expect(provider.getByTestId("ai-key-moves")).toHaveCount(0);
+
+	// Another port is refused at the field before anything is sent (SPEC.md 20.5).
+	const address = provider.getByLabel("Base address");
+	await address.fill("https://api.openai.com:8443/v1");
+	await provider.getByRole("button", { name: "Save provider" }).click();
+	await expect(address).toHaveAttribute("aria-invalid", "true");
+	await expect(address).toBeFocused();
+	await expect(provider).toContainText("on port 443");
+	expect(saves).toEqual([]);
+
+	// A new address says, before saving, that the key goes with the old one.
+	await address.fill("https://llm.example.edu/v1");
+	const moves = provider.getByTestId("ai-key-moves");
+	await expect(moves).toHaveText(
+		"Saving a new provider or address clears the saved key and turns the assistant off. Enter the key for the new one to keep it working.",
+	);
+	await expect(provider.getByLabel("New key", { exact: true })).toBeVisible();
+	await expectNoViolations(page, "main");
+	await page.emulateMedia({ colorScheme: "light" });
+	await expectNoViolations(page, "main");
+	await page.emulateMedia({ colorScheme: "dark" });
+
+	await provider.getByRole("button", { name: "Save provider" }).click();
+	await expect(toast(page, "The saved key was cleared.")).toBeVisible();
+	await expect(page.getByTestId("ai-key-state")).toHaveText("Not set");
+	await expect(page.getByTestId("ai-key-moves")).toHaveCount(0);
+	expect(saves.at(-1)).not.toHaveProperty("key");
+	const [row] = await query<{ key_sealed: string | null; enabled: boolean }>(
+		"select key_sealed, enabled from ai_settings where id = 1",
+	);
+	expect(row).toEqual({ key_sealed: null, enabled: false });
+	await expect(
+		page.getByRole("switch", { name: /Turn on the assistant/ }),
+	).not.toBeChecked();
+});
+
 test("the test passes all four stages and never shows the reply", async ({ page }) => {
 	await configure(page);
 	await script([
@@ -270,6 +317,39 @@ test("a key the provider refuses shows the plain auth message", async ({ page })
 		"failed",
 	);
 	await expect(group).not.toContainText("fake model error");
+});
+
+test("at a spent monthly cap the test says so, in both themes", async ({ page }) => {
+	await configure(page);
+	// A one-token cap and one token used this month; removed after, so other specs keep their allowance.
+	const model = `e2e-cap-${randomUUID().slice(0, 8)}`;
+	await query("update ai_settings set monthly_token_cap = 1 where id = 1");
+	await query(
+		`insert into ai_usage_days
+		   (day, user_id, purpose, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)
+		 values ((now() at time zone 'utc')::date, null, 'triage', $1, 1, 0, 0, 0)`,
+		[model],
+	);
+	try {
+		await openAi(page);
+		const group = page.getByTestId("ai-test");
+		await group.getByRole("button", { name: "Test" }).click();
+		const message = group.getByTestId("ai-test-message");
+		await expect(message).toHaveText(
+			"This month's AI token cap is spent. Raise the monthly cap under Limits, or test again next month.",
+			{ timeout: 30_000 },
+		);
+		await expect(group.getByTestId("ai-test-stage-tool-result")).toHaveAttribute(
+			"data-state",
+			"not-reached",
+		);
+		await expectNoViolations(page, "main");
+		await page.emulateMedia({ colorScheme: "light" });
+		await expect(message).toContainText("This month's AI token cap is spent.");
+		await expectNoViolations(page, "main");
+	} finally {
+		await query("delete from ai_usage_days where model = $1", [model]);
+	}
 });
 
 test("the limits save and this month's use shows against the cap", async ({ page }) => {

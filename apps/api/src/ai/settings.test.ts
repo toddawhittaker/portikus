@@ -6,12 +6,14 @@
 import { aiKeySealKey, openSecret, secondFactorKey } from "@portikus/auth";
 import { AI_NOTICE_VERSION, AssistantUnavailableReason } from "@portikus/contracts";
 import { createTestDb, dbDescribe, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { OUTBOUND_DESTINATIONS } from "@portikus/observability";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import type { ModelSettings } from "./model.js";
 
 const made = vi.hoisted(() => ({
 	calls: [] as { settings: ModelSettings; outbound: unknown }[],
 	proxyUrls: [] as (string | null | undefined)[],
+	destinations: [] as unknown[],
 }));
 
 vi.mock("./model.js", async (importOriginal) => ({
@@ -23,8 +25,9 @@ vi.mock("./model.js", async (importOriginal) => ({
 }));
 vi.mock("@portikus/observability", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@portikus/observability")>()),
-	createOutboundFetch: (proxyUrl: string | null | undefined) => {
+	createOutboundFetch: (proxyUrl: string | null | undefined, destination: unknown) => {
 		made.proxyUrls.push(proxyUrl);
+		made.destinations.push(destination);
 		return async () => new Response("via proxy");
 	},
 }));
@@ -63,6 +66,7 @@ afterAll(async () => {
 beforeEach(async () => {
 	made.calls.length = 0;
 	made.proxyUrls.length = 0;
+	made.destinations.length = 0;
 	if (skip) return;
 	await testDb.truncate();
 });
@@ -128,6 +132,20 @@ dbDescribe("openModelClient", () => {
 		expect(await openModelClient(testDb.db, CONFIG)).toEqual({ unavailable: "no-key" });
 	});
 
+	test("a saved address the base address rule now refuses is incomplete, and no client is made", async () => {
+		for (const base_url of [
+			"https://api.openai.com:8443/v1",
+			"https://10.0.0.5/v1",
+			"http://api.openai.com/v1",
+		]) {
+			await ready({ base_url });
+			expect(await openModelClient(testDb.db, CONFIG), base_url).toEqual({
+				unavailable: "incomplete",
+			});
+		}
+		expect(made.calls).toEqual([]);
+	});
+
 	test("a sealed key that no longer opens (a restore without the key file) is key-unreadable", async () => {
 		await ready();
 		expect(
@@ -188,31 +206,21 @@ dbDescribe("openModelClient", () => {
 			model: "gpt-x",
 		});
 		expect(made.proxyUrls).toEqual(["http://127.0.0.1:3128"]);
+		expect(made.destinations).toEqual([OUTBOUND_DESTINATIONS.aiProvider]);
 	});
 
-	test("the test address replaces the saved one and skips the proxy, for the browser run", async () => {
+	test("the test address replaces the saved one and skips the proxy, under the same row, for the browser run", async () => {
 		await ready();
-		const fetch = vi
-			.spyOn(globalThis, "fetch")
-			.mockResolvedValue(new Response("fake", { status: 200 }));
-		try {
-			await openModelClient(testDb.db, {
-				...CONFIG,
-				AI_TEST_BASE_URL: "http://127.0.0.1:9/v1",
-			});
-			const call = made.calls[0];
-			if (!call) throw new Error("no model client was made");
-			expect(call.settings.baseUrl).toBe("http://127.0.0.1:9/v1");
-			expect(call.settings.apiKey).toBe(KEY);
-			expect(made.proxyUrls).toEqual([]);
-			await (call.outbound as (url: string, init: RequestInit) => Promise<Response>)(
-				"http://127.0.0.1:9/v1/models",
-				{},
-			);
-			expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:9/v1/models", {});
-		} finally {
-			fetch.mockRestore();
-		}
+		await openModelClient(testDb.db, {
+			...CONFIG,
+			AI_TEST_BASE_URL: "http://127.0.0.1:9/v1",
+		});
+		const call = made.calls[0];
+		if (!call) throw new Error("no model client was made");
+		expect(call.settings.baseUrl).toBe("http://127.0.0.1:9/v1");
+		expect(call.settings.apiKey).toBe(KEY);
+		expect(made.proxyUrls).toEqual([null]);
+		expect(made.destinations).toEqual([OUTBOUND_DESTINATIONS.aiProvider]);
 	});
 });
 
@@ -251,6 +259,10 @@ describe("isSiteOwnHost", () => {
 			"https://PORTIKUS.school.edu/v1",
 			"https://preview.school.edu/v1",
 			"https://app-5173.preview.school.edu/v1",
+			// A trailing dot names the same host.
+			"https://portikus.school.edu./v1",
+			"https://app-5173.preview.school.edu./v1",
+			"https://preview.school.edu./v1",
 		]) {
 			expect(isSiteOwnHost(own, site), own).toBe(true);
 		}
@@ -299,20 +311,33 @@ describe("planSettingsUpdate", () => {
 		triageForward: false,
 	};
 
-	test("a new base address host or provider kind without a new key is refused", () => {
+	test("a new provider kind or full address without a new key clears the key and turns off", () => {
 		for (const body of [
 			{ baseUrl: "https://models.elsewhere.example.com/v1" },
+			{ baseUrl: "https://api.openai.com/v2" },
+			{ baseUrl: "https://api.openai.com" },
 			{ providerKind: "anthropic" as const },
-			{ baseUrl: "https://models.elsewhere.example.com/v1", enabled: false },
+			{ baseUrl: "https://models.elsewhere.example.com/v1", enabled: true },
 		]) {
-			expect(
-				planSettingsUpdate(body, saved, PLAN_CONFIG),
-				JSON.stringify(body),
-			).toEqual(expect.objectContaining({ status: 409, code: "AI_KEY_REQUIRED" }));
+			const plan = planSettingsUpdate(body, { ...saved, enabled: true }, PLAN_CONFIG);
+			if (body.enabled) {
+				// Turning on in the same save has no key left to run with.
+				expect(plan, JSON.stringify(body)).toEqual(
+					expect.objectContaining({ status: 409, code: "AI_KEY_REQUIRED" }),
+				);
+				continue;
+			}
+			expect(plan, JSON.stringify(body)).toMatchObject({
+				patch: { key_sealed: null, key_hint: null, enabled: false },
+				keyChange: "cleared",
+			});
+			expect((plan as { changed: string[] }).changed).toEqual(
+				expect.arrayContaining(["key", "enabled"]),
+			);
 		}
 	});
 
-	test("a kept key with no saved address or provider needs a new key for a new one", () => {
+	test("a kept key with no saved address or provider is cleared by a new one", () => {
 		for (const [body, missing] of [
 			[{ baseUrl: "https://models.elsewhere.example.com/v1" }, { baseUrl: null }],
 			[{ providerKind: "anthropic" as const }, { providerKind: null }],
@@ -320,32 +345,49 @@ describe("planSettingsUpdate", () => {
 			expect(
 				planSettingsUpdate(body, { ...saved, ...missing }, PLAN_CONFIG),
 				JSON.stringify(body),
-			).toEqual(expect.objectContaining({ status: 409, code: "AI_KEY_REQUIRED" }));
+			).toMatchObject({ keyChange: "cleared", patch: { key_sealed: null } });
 		}
 	});
 
-	test("the same host on a new path, a new key, or no saved key is allowed", () => {
+	test("the same address in another spelling keeps the key", () => {
 		for (const body of [
-			{ baseUrl: "https://API.openai.com/v2" },
+			{ baseUrl: "https://API.openai.com/v1" },
+			{ baseUrl: "https://api.openai.com./v1/" },
+			{ baseUrl: "https://api.openai.com:443/v1" },
+			{ providerKind: "openai-compatible" as const, baseUrl: saved.baseUrl },
+		]) {
+			const plan = planSettingsUpdate(body, saved, PLAN_CONFIG);
+			expect(plan, JSON.stringify(body)).not.toHaveProperty("status");
+			expect(plan, JSON.stringify(body)).not.toHaveProperty("keyChange");
+			expect((plan as { patch: object }).patch).not.toHaveProperty("key_sealed");
+		}
+	});
+
+	test("a new key with the new address, a cleared key, or no saved key is not a key move", () => {
+		const moved = planSettingsUpdate(
 			{
-				baseUrl: "https://models.elsewhere.example.com/v1",
+				providerKind: "anthropic",
+				baseUrl: "https://api.anthropic.com",
 				key: "new-key-for-tests-1234",
 			},
-			{ providerKind: "anthropic" as const, key: "new-key-for-tests-1234" },
-			{ baseUrl: "https://models.elsewhere.example.com/v1", clearKey: true },
-		]) {
-			expect(
-				planSettingsUpdate(body, saved, PLAN_CONFIG),
-				JSON.stringify(body),
-			).not.toHaveProperty("status");
-		}
+			saved,
+			PLAN_CONFIG,
+		);
+		expect(moved).toMatchObject({ keyChange: "set", patch: { key_hint: "1234" } });
+		expect(
+			planSettingsUpdate(
+				{ baseUrl: "https://models.elsewhere.example.com/v1", clearKey: true },
+				saved,
+				PLAN_CONFIG,
+			),
+		).toMatchObject({ keyChange: "cleared" });
 		expect(
 			planSettingsUpdate(
 				{ baseUrl: "https://models.elsewhere.example.com/v1" },
 				{ ...saved, keySealed: null, keyHint: null },
 				PLAN_CONFIG,
 			),
-		).not.toHaveProperty("status");
+		).not.toHaveProperty("keyChange");
 	});
 
 	test("turning on needs a provider, a base address and a model after the save", () => {

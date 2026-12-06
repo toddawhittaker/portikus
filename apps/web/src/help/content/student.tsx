@@ -111,6 +111,11 @@ export const STUDENT_HELP: HelpPart = {
 							editor.
 						</li>
 					</ol>
+					<p>
+						Institution-provided coding-agent access is off: Portikus does not yet issue
+						a key to each student, and a shared key is never placed in a workspace.
+						Students sign in with their own accounts.
+					</p>
 				</>
 			),
 		},

@@ -1,10 +1,15 @@
 import type { ApiConfig } from "@portikus/config";
 import { isAiBaseUrl } from "@portikus/contracts";
-import type { OutboundFetch } from "@portikus/observability";
+import {
+	createOutboundFetch,
+	OUTBOUND_DESTINATIONS,
+	OutboundBodyTooLargeError,
+	type OutboundFetch,
+} from "@portikus/observability";
 import { isSiteOwnHost } from "../ai/settings.js";
 
-const SOURCE_TIMEOUT_MS = 20_000;
-export const SOURCE_MAX_BYTES = 2 * 1024 * 1024;
+const ROW = OUTBOUND_DESTINATIONS.priceCheck;
+export const SOURCE_MAX_BYTES = ROW.maxBytes;
 const MAX_REDIRECTS = 3;
 
 type SourceFetchError =
@@ -23,29 +28,21 @@ export type SourcePage =
 export type SourceFetchOptions = {
 	/** Requests leave through the server proxy (ADR 0027). */
 	outbound: OutboundFetch;
-	/** The e2e fake: read `<origin>/__page?url=` with a plain fetch instead. */
+	/** The e2e fake: read `<origin>/__page?url=` directly, under the same row, instead. */
 	testBaseUrl?: string | undefined;
 	/** The site's own hosts, which no redirect may reach. */
 	site: Pick<ApiConfig, "PUBLIC_URL" | "PREVIEW_SUFFIX">;
 	timeoutMs?: number;
 };
 
-async function readCapped(response: Response): Promise<string | null> {
-	if (!response.body) return "";
-	const reader = response.body.getReader();
-	const chunks: Uint8Array[] = [];
-	let size = 0;
-	for (;;) {
-		const { done, value } = await reader.read();
-		if (done) break;
-		size += value.byteLength;
-		if (size > SOURCE_MAX_BYTES) {
-			await reader.cancel();
-			return null;
-		}
-		chunks.push(value);
+/** The page's text, or null when the row's size limit stopped it (SPEC.md section 24.1). */
+async function readPage(response: Response): Promise<string | null> {
+	try {
+		return await response.text();
+	} catch (error) {
+		if (error instanceof OutboundBodyTooLargeError) return null;
+		throw error;
 	}
-	return Buffer.concat(chunks).toString("utf8");
 }
 
 async function getPage(
@@ -85,7 +82,7 @@ async function getPage(
 				? { ok: false, error: "moved", to: current }
 				: { ok: false, error: "refused" };
 		}
-		const html = await readCapped(response);
+		const html = await readPage(response);
 		return html === null ? { ok: false, error: "too-large" } : { ok: true, html };
 	}
 }
@@ -101,13 +98,13 @@ export async function fetchSource(
 	options: SourceFetchOptions,
 ): Promise<SourcePage> {
 	if (new URL(url).protocol !== "https:") return { ok: false, error: "refused" };
-	const signal = AbortSignal.timeout(options.timeoutMs ?? SOURCE_TIMEOUT_MS);
+	const signal = AbortSignal.timeout(options.timeoutMs ?? ROW.timeoutMs);
 	try {
 		if (options.testBaseUrl) {
 			const origin = new URL(options.testBaseUrl).origin;
 			const page = `${origin}/__page?url=${encodeURIComponent(url)}`;
 			const httpsOnly = (next: string) => new URL(next).protocol === "https:";
-			return await getPage(page, (u, init) => fetch(u, init), signal, httpsOnly);
+			return await getPage(page, createOutboundFetch(null, ROW), signal, httpsOnly);
 		}
 		// Each hop meets the rules a saved address does: https, a public host,
 		// and never this site itself (SPEC.md section 24.1).

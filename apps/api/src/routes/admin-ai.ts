@@ -3,6 +3,7 @@ import {
 	AcceptNoticeRequest,
 	AI_NOTICE_VERSION,
 	type AiSettingsView,
+	aiHost,
 	type ModelListResponse,
 	ProxyHostsUpdate,
 	type TestAiResult,
@@ -10,7 +11,7 @@ import {
 } from "@portikus/contracts";
 import { recordAudit } from "@portikus/db";
 import type { FastifyInstance, FastifyReply } from "fastify";
-import { addUsage, collectStep } from "../ai/collect.js";
+import { addUsage, type CollectedStep, collectStep } from "../ai/collect.js";
 import type { AiTool, StepRequest } from "../ai/model.js";
 import {
 	type AiSettings,
@@ -21,6 +22,7 @@ import {
 	unlistedHosts,
 } from "../ai/settings.js";
 import { recordUsage, type StepUsage, usedThisMonth } from "../ai/usage.js";
+import { admitPaidCall, chargeFor } from "../assistant/budget.js";
 import type { ServerDeps } from "../deps.js";
 import { parseFieldsOr400, sendError } from "../http.js";
 import { submitSiteJob } from "../site/submit.js";
@@ -45,10 +47,6 @@ const TEST_TOOL: AiTool = {
 };
 const TEST_STEP_MS = 60_000;
 const TEST_MAX_OUTPUT_TOKENS = 300;
-
-function hostOf(address: string): string {
-	return new URL(address).hostname.toLowerCase();
-}
 
 /**
  * The built-in AI settings page's routes (SPEC.md sections 20.4 and 24.8):
@@ -80,7 +78,7 @@ export function registerAdminAiRoutes(
 			triageEnabled: settings.triageEnabled,
 			triageDailyLimit: settings.triageDailyLimit,
 			triageForward: settings.triageForward,
-			hostListed: settings.baseUrl !== null && listed.has(hostOf(settings.baseUrl)),
+			hostListed: settings.baseUrl !== null && listed.has(aiHost(settings.baseUrl)),
 		};
 	}
 
@@ -127,21 +125,33 @@ export function registerAdminAiRoutes(
 		const admin = requireUser(request);
 		const body = parseFieldsOr400(UpdateAiSettingsRequest, request.body ?? {}, reply);
 		if (!body) return reply;
-		const current = await loadAiSettings(db);
-		const plan = planSettingsUpdate(body, current, config);
-		if ("status" in plan) return sendError(reply, plan.status, plan.code, plan.message);
+		// The row is locked from the read to the write, so a save that runs at the
+		// same time plans against this one's result: a key never ends up paired
+		// with a provider or address another save wrote (SPEC.md section 20.5).
+		const sent = await db.transaction().execute(async (trx) => {
+			await trx
+				.selectFrom("ai_settings")
+				.select("id")
+				.where("id", "=", 1)
+				.forUpdate()
+				.execute();
+			const current = await loadAiSettings(trx);
+			const plan = planSettingsUpdate(body, current, config);
+			if ("status" in plan) {
+				sendError(reply, plan.status, plan.code, plan.message);
+				return true;
+			}
 
-		if (body.addProxyHost === true) {
-			const baseUrl = body.baseUrl ?? current.baseUrl;
-			const addresses = [
-				...(baseUrl ? [baseUrl] : []),
-				...(body.priceSources ?? current.priceSources),
-			];
-			if (!(await offerProxyHosts(reply, admin.id, addresses))) return reply;
-		}
+			if (body.addProxyHost === true) {
+				const baseUrl = body.baseUrl ?? current.baseUrl;
+				const addresses = [
+					...(baseUrl ? [baseUrl] : []),
+					...(body.priceSources ?? current.priceSources),
+				];
+				if (!(await offerProxyHosts(reply, admin.id, addresses))) return true;
+			}
 
-		if (plan.changed.length > 0) {
-			await db.transaction().execute(async (trx) => {
+			if (plan.changed.length > 0) {
 				await trx
 					.updateTable("ai_settings")
 					.set({
@@ -161,8 +171,10 @@ export function registerAdminAiRoutes(
 						...(plan.keyChange ? { key: plan.keyChange } : {}),
 					},
 				});
-			});
-		}
+			}
+			return false;
+		});
+		if (sent) return reply;
 		return reply
 			.header("cache-control", "no-store")
 			.send(await view(await loadAiSettings(db)));
@@ -214,24 +226,8 @@ export function registerAdminAiRoutes(
 		const opened = "unavailable" in found ? null : found;
 		const total: StepUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 		let counted = false;
-		const add = (usage: StepUsage | null) => {
-			if (!usage) return;
-			counted = true;
-			addUsage(total, usage);
-		};
-		const done = async (
-			stage: TestAiResult["stage"],
-			errorCode: string | null,
-		): Promise<TestAiResult> => {
-			if (counted && opened) {
-				await recordUsage(db, {
-					userId: admin.id,
-					purpose: "assistant",
-					model: opened.settings.model,
-					usage: total,
-				});
-			}
-			return {
+		const done = (stage: TestAiResult["stage"], errorCode: string | null) => {
+			const result: TestAiResult = {
 				ok: errorCode === null,
 				stage,
 				errorCode,
@@ -240,13 +236,32 @@ export function registerAdminAiRoutes(
 					? { inputTokens: total.input, outputTokens: total.output }
 					: null,
 			};
-		};
-		const send = (result: TestAiResult) => {
 			return reply.header("cache-control", "no-store").send(result);
 		};
-		if (!opened) return send(await done(null, "not-configured"));
+		if (!opened) return done(null, "not-configured");
 
-		const { client } = opened;
+		const { client, settings } = opened;
+		// Admitted just before each call, even with the feature off, and charged as
+		// soon as it ends: the reported usage, nothing if it never reached the
+		// provider, or else the maximum (SPEC.md section 20.5, "The cap"). The result shows only what the provider reported.
+		const paidStep = async (req: StepRequest): Promise<CollectedStep | null> => {
+			if (!(await admitPaidCall(db, settings))) return null;
+			const answer = await collectStep(client, req);
+			const usage = chargeFor(answer, req);
+			if (usage) {
+				await recordUsage(db, {
+					userId: admin.id,
+					purpose: "assistant",
+					model: settings.model,
+					usage,
+				});
+			}
+			if (answer.usage) {
+				counted = true;
+				addUsage(total, answer.usage);
+			}
+			return answer;
+		};
 		const stepRequest = (messages: StepRequest["messages"]): StepRequest => ({
 			system: TEST_SYSTEM,
 			messages,
@@ -256,30 +271,28 @@ export function registerAdminAiRoutes(
 		});
 		const prompt = { role: "user" as const, text: AI_TEST_PROMPT };
 
-		const first = await collectStep(client, stepRequest([prompt]));
-		add(first.usage);
-		if (first.error)
-			return send(await done(first.started ? "connect" : null, first.error.code));
-		if (!first.usage) return send(await done("connect", "bad-response"));
+		const first = await paidStep(stepRequest([prompt]));
+		if (!first) return done(null, "monthly-cap");
+		if (first.error) return done(first.started ? "connect" : null, first.error.code);
+		if (!first.usage) return done("connect", "bad-response");
 		const call = first.calls[0];
-		if (!call) return send(await done("reply", "no-tool-call"));
+		if (!call) return done("reply", "no-tool-call");
 		const word = (call.input as { word?: unknown } | null)?.word;
 		if (call.name !== AI_TEST_TOOL_NAME || typeof word !== "string") {
-			return send(await done("reply", "bad-tool-call"));
+			return done("reply", "bad-tool-call");
 		}
 
-		const second = await collectStep(
-			client,
+		const second = await paidStep(
 			stepRequest([
 				prompt,
 				{ role: "assistant", text: first.text, toolCalls: [call] },
 				{ role: "tool", results: [{ id: call.id, name: call.name, text: "pong" }] },
 			]),
 		);
-		add(second.usage);
-		if (second.error) return send(await done("tool-call", second.error.code));
-		if (!second.text.trim()) return send(await done("tool-call", "empty-reply"));
-		return send(await done("tool-result", null));
+		if (!second) return done("tool-call", "monthly-cap");
+		if (second.error) return done("tool-call", second.error.code);
+		if (!second.text.trim()) return done("tool-call", "empty-reply");
+		return done("tool-result", null);
 	});
 
 	app.get("/admin/ai/models", adminOnly, async (_request, reply) => {

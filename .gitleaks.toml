@@ -21,6 +21,8 @@ commits = [
   # Epic 70 FR2's commit 78a0f294 wrote a sample key header in secret-shape.test.ts.
   '''78a0f29415a86350ee7335c735623ddbd5a809d8''',
   '''bf860b8eda8887eca4e792c2b7e198314d7cba53''',
+  # Epic 87 T3's commit 8752b94b wrote a synthetic URL password in approvals.test.ts.
+  '''8752b94b2b56ee42546e97ec9a133f71274e50df''',
 ]
 regexes = [
   '''dGhlIHNhbXBsZSBub25jZQ''',

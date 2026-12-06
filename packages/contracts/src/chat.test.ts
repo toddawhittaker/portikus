@@ -832,6 +832,16 @@ describe("card buttons and plans", () => {
 		).toBe(false);
 	});
 
+	test("an assistant card may carry its deadline and the untrusted-text note", () => {
+		const deadline = { expiresAt: 1_790_000_000_000, untrustedNote: true };
+		expect(ChatServerEvent.safeParse(card(deadline)).success).toBe(true);
+		expect(ChatServerEvent.safeParse(card({ untrustedNote: false })).success).toBe(
+			false,
+		);
+		expect(ChatServerEvent.safeParse(card({ expiresAt: 1.5 })).success).toBe(false);
+		expect(ChatServerEvent.safeParse(card({ expiresAt: -1 })).success).toBe(false);
+	});
+
 	test("a card may carry its plan, within a cap", () => {
 		expect(ChatServerEvent.safeParse(card({ plan: "1. Do it" })).success).toBe(true);
 		expect(

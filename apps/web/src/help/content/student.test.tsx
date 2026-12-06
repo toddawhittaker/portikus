@@ -366,3 +366,22 @@ test("topic ids stay unique, because each is a link target", () => {
 	const ids = STUDENT_HELP.topics.map((topic) => topic.id);
 	expect(new Set(ids).size).toBe(ids.length);
 });
+
+const INSTITUTION_OFF =
+	"Institution-provided coding-agent access is off: Portikus does not yet issue a key to each student, and a shared key is never placed in a workspace. Students sign in with their own accounts.";
+
+test("getting started says institution-provided coding-agent access is off", () => {
+	expect(topicText("student-getting-started").replace(/\s+/g, " ")).toContain(
+		INSTITUTION_OFF,
+	);
+});
+
+test("both chat topics promise a side conversation can't change files, not that it is read-only", () => {
+	const claude = topicText("student-claude-chat").replace(/\s+/g, " ");
+	expect(claude).toContain("without tools, so it can't change your files");
+	const codex = topicText("student-codex-chat").replace(/\s+/g, " ");
+	expect(codex).toContain("It can't change your files.");
+	expect(codex).toContain(
+		"Tools that their own server marks read-only can still run there, as they do in the main chat.",
+	);
+});

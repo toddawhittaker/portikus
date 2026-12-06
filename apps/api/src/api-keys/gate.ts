@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { type ApiKeyHooks, touchApiKey } from "@portikus/auth";
 import type { ApiError } from "@portikus/contracts";
 import { auditArrival, auditRequestId, type Database, recordAudit } from "@portikus/db";
@@ -14,13 +15,18 @@ import { riskWithinScope, scopeRequiredMessage } from "./scope.js";
  * its scope covers; every other route answers 403. Each key request counts
  * against the key's own limit and writes one `api_key.used` audit row. An MCP
  * request that runs an operation is the exception: the operation's row is its
- * one row (section 24.11).
+ * one row (section 24.11), and the outer request's count is the call's one
+ * count. A refusal by the per-key limit writes no row; a route's own 429 does.
  */
 
 declare module "fastify" {
 	interface FastifyRequest {
 		/** Set once an MCP tool call has run an operation, whose own row then stands for the request. */
 		ranOperation: boolean;
+		/** Sent in process for an MCP call whose outer `/mcp` request already counted against the key. */
+		mcpRun: boolean;
+		/** Set only when the per-key limit refused the request, which then writes no audit row. */
+		keyLimited: boolean;
 	}
 }
 
@@ -32,6 +38,19 @@ declare module "fastify" {
 export function markOperationRan(request: FastifyRequest): void {
 	request.ranOperation = true;
 }
+
+/**
+ * Marks the request the MCP runner sends in process for one tool call, whose
+ * outer `POST /mcp` request already counted against the key's limit, so the
+ * call is not counted twice (SPEC.md section 24.13). Like the assistant's
+ * mark, its name and value are drawn at random when the process starts, so
+ * nothing outside it can send the mark. It skips only the count: the key is
+ * still looked up fresh, and the scope check and the route's own limits run.
+ */
+export const MCP_RUN_MARK = {
+	header: `x-portikus-mcp-run-${randomBytes(8).toString("hex")}`,
+	value: randomBytes(32).toString("hex"),
+} as const;
 
 /** Routes any valid key may reach whatever its scope: the MCP server and the OpenAPI document. */
 const KEY_ROUTES: ReadonlySet<string> = new Set([
@@ -74,15 +93,24 @@ export function registerApiKeyGate(
 	const { db } = deps;
 	const allowKey = apiKeyLimit();
 	app.decorateRequest("ranOperation", false);
+	app.decorateRequest("mcpRun", false);
+	app.decorateRequest("keyLimited", false);
+
+	// Checked first and removed, so no route or later hook ever sees the mark.
+	app.addHook("onRequest", async (request) => {
+		request.mcpRun = request.headers[MCP_RUN_MARK.header] === MCP_RUN_MARK.value;
+		delete request.headers[MCP_RUN_MARK.header];
+	});
 
 	// Written when the response is done, so it holds the status the caller got.
 	app.addHook("onResponse", async (request, reply) => {
 		const key = request.apiKey;
 		const user = request.user;
 		if (!key || !user) return;
-		// The limiter logs the first refusal; a row for each would let a runaway
-		// client fill the audit table at no cost to itself.
-		if (reply.statusCode === 429) return;
+		// The per-key limit logs its first refusal; a row for each would let a
+		// runaway client fill the audit table at no cost to itself. Any other
+		// 429, a route's own limit, is audited like any refusal.
+		if (request.keyLimited) return;
 		if (request.ranOperation) return;
 		try {
 			// The response may finish outside the request's context, so both are set again.
@@ -114,7 +142,13 @@ export function registerApiKeyGate(
 	return async function authorize(request, reply) {
 		const key = request.apiKey;
 		if (!key) return true;
-		if (!(await allowKey(request, reply))) return false;
+		if (!request.mcpRun) {
+			// Set before the limit runs, because its refusal can finish the
+			// response, and so the audit hook, before the limit returns.
+			request.keyLimited = true;
+			if (!(await allowKey(request, reply))) return false;
+			request.keyLimited = false;
+		}
 		const routeKey = routeKeyOf(request);
 		if (!KEY_ROUTES.has(routeKey)) {
 			// Not exposed, still waiting for its record, or no route at all.

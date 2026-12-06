@@ -62,7 +62,13 @@ function serve(view: AiSettingsView, extra?: (url: string) => Response | null) {
 			};
 		} else if (url === "/admin/ai" && method === "PUT") {
 			const { key, clearKey, addProxyHost: _, ...rest } = body;
+			// As the API does: a new provider or address without a key clears it.
+			const moved =
+				!key &&
+				((rest.baseUrl && rest.baseUrl !== current.baseUrl) ||
+					(rest.providerKind && rest.providerKind !== current.providerKind));
 			current = { ...current, ...rest };
+			if (moved) current = { ...current, keySet: false, keyHint: null, enabled: false };
 			if (key) current = { ...current, keySet: true, keyHint: key.slice(-4) };
 			if (clearKey) current = { ...current, keySet: false, keyHint: null };
 		}
@@ -139,6 +145,42 @@ test("saving the provider sends the key once and shows only its hint, with the p
 		addProxyHost: true,
 	});
 	expect(screen.queryByDisplayValue("sk-secret-ABCD")).toBe(null);
+});
+
+test("a new address with a saved key says the key will be cleared and opens the key field", async () => {
+	const sent = serve(READY);
+	renderWithQuery(<AiTab />);
+	const provider = await screen.findByTestId("ai-provider");
+	expect(within(provider).queryByTestId("ai-key-moves")).toBe(null);
+	expect(within(provider).queryByLabelText("New key")).toBe(null);
+
+	const address = within(provider).getByLabelText("Base address");
+	fireEvent.change(address, { target: { value: "https://llm.example.edu/v1" } });
+	expect(within(provider).getByTestId("ai-key-moves").textContent).toMatch(
+		/clears the saved key and turns the assistant off/,
+	);
+	// The key field opens; typing a key there removes the warning.
+	const keyField = within(provider).getByLabelText("New key");
+	expect(within(provider).queryByTestId("ai-key-replace")).toBe(null);
+	fireEvent.change(keyField, { target: { value: "sk-new-EFGH" } });
+	expect(within(provider).queryByTestId("ai-key-moves")).toBe(null);
+	fireEvent.change(keyField, { target: { value: "" } });
+
+	// The same address in another spelling is not a move.
+	fireEvent.change(address, { target: { value: "https://API.openai.com/v1/" } });
+	expect(within(provider).queryByTestId("ai-key-moves")).toBe(null);
+
+	fireEvent.change(address, { target: { value: "https://llm.example.edu/v1" } });
+	fireEvent.click(within(provider).getByRole("button", { name: "Save provider" }));
+	await waitFor(() =>
+		expect(screen.getByTestId("ai-key-state").textContent).toBe("Not set"),
+	);
+	expect(sent.find((r) => r.method === "PUT")?.body).not.toHaveProperty("key");
+	expect(await screen.findByText(/The saved key was cleared/)).toBeTruthy();
+	// With no key left, the key field stays open for the new one.
+	const after = screen.getByTestId("ai-provider");
+	expect(within(after).getByLabelText("Key")).toBeTruthy();
+	expect(within(after).queryByTestId("ai-key-moves")).toBe(null);
 });
 
 test("a bad address and an empty model are tied to their fields", async () => {

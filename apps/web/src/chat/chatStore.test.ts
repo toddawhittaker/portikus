@@ -1,5 +1,5 @@
 import type { ChatClientMessage, ChatServerEvent } from "@portikus/contracts";
-import { expect, test, vi } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import {
 	type ChatState,
 	createChatStore,
@@ -1365,4 +1365,52 @@ test("the growth counts are the host's as sent, survive a reconnect, and are non
 		after,
 	);
 	expect(older.growth).toBeNull();
+});
+
+describe("an approval card's deadline on a browser clock set wrong (SPEC.md section 20.5, Cards)", () => {
+	const SERVER_NOW = 1_800_000_000_000;
+	const LEFT = 30 * 60_000;
+	const card = {
+		id: "call_1",
+		toolName: "users_update",
+		title: "Update a user",
+		input: {},
+		options: [{ id: "allow", label: "Approve", decision: "allowed" as const }],
+		expiresAt: SERVER_NOW + LEFT,
+		now: SERVER_NOW,
+	};
+
+	for (const [what, skew] of [
+		["ahead", 10 * 60_000],
+		["behind", -10 * 60_000],
+	] as const) {
+		test(`a browser clock ${what} keeps the time the server gave, counted from arrival`, () => {
+			const arrived = SERVER_NOW + skew;
+			const live = feed(
+				[snapshot(1), frame("permission.requested", 2, card)],
+				initialChatState,
+				arrived,
+			);
+			const fromSnapshot = feed(
+				[snapshot(1, { cards: [{ type: "permission", ...card }] })],
+				initialChatState,
+				arrived,
+			);
+			for (const state of [live, fromSnapshot]) {
+				expect(state.cards).toHaveLength(1);
+				expect(state.cards[0]).toMatchObject({ expiresAt: arrived + LEFT });
+				expect(state.cards[0]).not.toHaveProperty("now");
+			}
+		});
+	}
+
+	test("a card without the server's time keeps its expiresAt", () => {
+		const { now: _now, ...older } = card;
+		const state = feed(
+			[snapshot(1), frame("permission.requested", 2, older)],
+			initialChatState,
+			SERVER_NOW + 60_000,
+		);
+		expect(state.cards[0]).toMatchObject({ expiresAt: SERVER_NOW + LEFT });
+	});
 });

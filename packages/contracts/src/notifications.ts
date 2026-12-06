@@ -49,13 +49,22 @@ export const NotificationList = z.object({
 export type NotificationList = z.infer<typeof NotificationList>;
 
 /** `POST /me/notifications`: the browser records a toast it showed. */
-export const RecordNotificationRequest = z.object({
-	tone: NotificationTone,
-	title: z.string().min(1).max(MAX_NOTIFICATION_TITLE_LENGTH),
-	body: z.string().max(MAX_NOTIFICATION_BODY_LENGTH).default(""),
-});
+export const RecordNotificationRequest = z
+	.object({
+		tone: NotificationTone,
+		title: z.string().min(1).max(MAX_NOTIFICATION_TITLE_LENGTH),
+		body: z.string().max(MAX_NOTIFICATION_BODY_LENGTH).default(""),
+	})
+	.strict();
 export type RecordNotificationRequest = z.input<typeof RecordNotificationRequest>;
 
 /** `PATCH /me/notifications/:id`: only marking read is supported. */
-export const UpdateNotificationRequest = z.object({ read: z.literal(true) });
+export const UpdateNotificationRequest = z.object({ read: z.literal(true) }).strict();
 export type UpdateNotificationRequest = z.infer<typeof UpdateNotificationRequest>;
+
+/**
+ * `POST /me/notifications/read-all` and `DELETE /me/notifications` take no
+ * fields; the body is empty or `{}`, and anything else is refused (SPEC.md
+ * sections 8.5 and 24.1).
+ */
+export const NoNotificationFields = z.object({}).strict();

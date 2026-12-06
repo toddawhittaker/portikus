@@ -583,13 +583,72 @@ describe("errors", () => {
 			});
 		}
 
-		test(`${settings.kind}: a network or proxy failure becomes unreachable`, async () => {
+		test(`${settings.kind}: a proxy that refuses the tunnel becomes unreachable`, async () => {
 			const { fn } = fakeFetch(() => {
 				throw new Error(`Proxy response (403) !== 200 when HTTP Tunneling ${KEY}`);
 			});
 			const error = await stepError(createModelClient(settings, fn).step(request()));
 			expect(error.code).toBe("unreachable");
 			expect(error.message).not.toContain(KEY);
+		});
+
+		// Free only when the request never reached the provider (SPEC.md section 20.5).
+		const neverSent: Array<[string, string]> = [
+			["connection refused", "ECONNREFUSED"],
+			["DNS failure", "ENOTFOUND"],
+			["DNS lookup timed out", "EAI_AGAIN"],
+			["TLS handshake failure", "ERR_TLS_CERT_ALTNAME_INVALID"],
+			["untrusted certificate", "UNABLE_TO_VERIFY_LEAF_SIGNATURE"],
+			["self-signed certificate", "DEPTH_ZERO_SELF_SIGNED_CERT"],
+			["TLS to the proxy failed", "UND_ERR_PRX_TLS"],
+			["proxy closed during the tunnel", "UND_ERR_PRX_CONN"],
+		];
+		for (const [what, code] of neverSent) {
+			test(`${settings.kind}: ${what} (${code}) becomes unreachable, in fetch's wrapper or bare`, async () => {
+				const cause = Object.assign(new Error(`${what} ${KEY}`), { code });
+				const { fn } = fakeFetch(
+					() => {
+						throw new TypeError("fetch failed", { cause });
+					},
+					() => {
+						throw cause;
+					},
+				);
+				const client = createModelClient(settings, fn);
+				for (let i = 0; i < 2; i++) {
+					const error = await stepError(client.step(request()));
+					expect(error.code).toBe("unreachable");
+					expect(error.message).not.toContain(KEY);
+				}
+			});
+		}
+
+		const afterSent: Array<[string, string | undefined]> = [
+			["connection reset", "ECONNRESET"],
+			["socket hang-up", "UND_ERR_SOCKET"],
+			["broken pipe", "EPIPE"],
+			["an error with no code", undefined],
+		];
+		for (const [what, code] of afterSent) {
+			test(`${settings.kind}: ${what} after the request was sent is other, which is charged`, async () => {
+				const cause = Object.assign(new Error(what), code ? { code } : {});
+				const { fn } = fakeFetch(() => {
+					throw new TypeError("fetch failed", { cause });
+				});
+				const error = await stepError(createModelClient(settings, fn).step(request()));
+				expect(error.code).toBe("other");
+			});
+		}
+
+		test(`${settings.kind}: the destination's own time limit is not unreachable, which is charged nothing`, async () => {
+			const { fn } = fakeFetch(() => {
+				throw new DOMException(
+					"The operation was aborted due to timeout",
+					"TimeoutError",
+				);
+			});
+			const error = await stepError(createModelClient(settings, fn).step(request()));
+			expect(error.code).toBe("other");
 		});
 
 		test(`${settings.kind}: an unreadable reply becomes bad-response`, async () => {

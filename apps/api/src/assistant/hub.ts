@@ -39,6 +39,17 @@ export function openCards(events: readonly StoredEvent[]): ChatOpenCard[] {
 	return [...open.values()];
 }
 
+/**
+ * A card stamped with this server's clock as it is sent, so the browser counts
+ * the time left from its arrival, whatever its own clock says (SPEC.md
+ * section 20.5, "Cards"). Only the frame carries it, never the stored event.
+ */
+function sentNow<T extends { type: string }>(event: T): T {
+	return event.type === "permission.requested" || event.type === "permission"
+		? { ...event, now: Date.now() }
+		: event;
+}
+
 export function createAssistantHub(db: Kysely<Database>) {
 	const live = new Map<string, Live>();
 
@@ -95,7 +106,7 @@ export function createAssistantHub(db: Kysely<Database>) {
 	}
 
 	function framed(id: string, seq: number, event: StoredEvent): AssistantServerEvent {
-		return { ...event, sessionId: id, seq } as AssistantServerEvent;
+		return { ...sentNow(event), sessionId: id, seq } as AssistantServerEvent;
 	}
 
 	return {
@@ -146,7 +157,7 @@ export function createAssistantHub(db: Kysely<Database>) {
 					sessionId: id,
 					// Below every stored seq, so the replay that follows is applied.
 					seq: 0,
-					cards: openCards(events.map((one) => one.event)),
+					cards: openCards(events.map((one) => one.event)).map(sentNow),
 					turnRunning: state.turn !== null,
 					truncated: false,
 				});

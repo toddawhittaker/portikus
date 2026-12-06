@@ -21,19 +21,42 @@ function isIpLiteral(host: string): boolean {
 }
 
 /**
- * A hosted provider's base address: https, a host name (no IP literal,
- * no local or private host), no credentials, query or fragment. Pricing
- * sources follow the same rule (SPEC.md
- * section 24.1; private networks are out of reach of the server proxy).
+ * A host name as the checks compare it: lowercased, with one trailing dot
+ * removed, since `api.example.com.` names the same host as `api.example.com`
+ * (SPEC.md section 20.5, "The base address").
+ */
+export function aiHost(address: string): string {
+	return new URL(address).hostname.toLowerCase().replace(/\.$/, "");
+}
+
+/**
+ * The full address a saved key is tied to: scheme, normalised host, any port,
+ * and the path without a trailing slash. A save that changes it without a new
+ * key clears the key (SPEC.md section 20.5, "What the provider receives").
+ */
+export function aiAddressKey(address: string): string {
+	const url = new URL(address);
+	const port = url.port ? `:${url.port}` : "";
+	return `${url.protocol}//${aiHost(address)}${port}${url.pathname.replace(/\/+$/, "")}`;
+}
+
+/**
+ * A hosted provider's base address: https on port 443, a host name (no IP
+ * literal, no local or private host), no credentials, query or fragment.
+ * The server proxy opens hosts on port 443 only. Pricing sources follow the
+ * same rule (SPEC.md sections 20.5 and 24.1; private networks are out of
+ * reach of the server proxy).
  */
 export function isAiBaseUrl(value: string): boolean {
 	if (!isHttpsUrl(value) || value.includes("?") || value.includes("#")) return false;
-	const host = new URL(value).hostname.toLowerCase();
+	// The URL parser drops a written ":443", so any port left is another one.
+	if (new URL(value).port !== "") return false;
+	const host = aiHost(value);
 	return !isIpLiteral(host) && !isLocalOrPrivateHost(host) && host.includes(".");
 }
 
 export const AiBaseUrl = z.string().trim().refine(isAiBaseUrl, {
-	message: "Give the provider's https:// address, by host name",
+	message: "Give the provider's https:// address, by host name, on port 443",
 });
 
 export const AiSettingsView = z.object({
@@ -99,7 +122,15 @@ export const UpdateAiSettingsRequest = z
 	.strict()
 	.refine((body) => !(body.clearKey === true && body.key !== undefined), {
 		message: "Set a key or clear it, not both",
-	});
+	})
+	// A key is saved with the provider and address it was entered for, in one
+	// step, so no other save can pair it with another (SPEC.md section 20.5).
+	.refine(
+		(body) =>
+			body.key === undefined ||
+			(body.providerKind !== undefined && body.baseUrl !== undefined),
+		{ message: "Send the provider kind and base address with the key", path: ["key"] },
+	);
 export type UpdateAiSettingsRequest = z.infer<typeof UpdateAiSettingsRequest>;
 
 export const AcceptNoticeRequest = z

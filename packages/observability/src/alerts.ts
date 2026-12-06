@@ -7,7 +7,12 @@ import {
 	type NotifySmtp,
 } from "@portikus/contracts";
 import { createTransport } from "nodemailer";
-import { createOutboundFetch, type OutboundFetch } from "./outbound-fetch.js";
+import {
+	createOutboundFetch,
+	type HttpDestination,
+	OUTBOUND_DESTINATIONS,
+	type SmtpDestination,
+} from "./outbound-fetch.js";
 
 /**
  * Administrator alerts pushed off the site (STACK.md section 15). An alert is
@@ -87,8 +92,6 @@ export function pushoverMessage(alert: Alert, site: string): string {
 		return `${cut(alert.text, room)}${tail}`;
 	return `${head}${cut(alert.explanation, room - head.length)}${tail}`;
 }
-
-const SEND_TIMEOUT_MS = 10_000;
 
 /**
  * The settings file (ADR 0052). A missing file reads as everything off; any
@@ -173,17 +176,18 @@ export function webhookBody(alert: Alert, site: string): AlertWebhookBody {
 	};
 }
 
-/** Turn a failed fetch into a message that cannot carry the URL or a secret. */
+/**
+ * One POST to the destination through the proxy, with the row's timeout and
+ * size limit. Returns a message that cannot carry the URL or a secret.
+ */
 async function post(
-	send: OutboundFetch,
+	proxyUrl: string | undefined,
+	destination: HttpDestination,
 	url: string,
 	init: RequestInit,
 ): Promise<string | null> {
 	try {
-		const res = await send(url, {
-			...init,
-			signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
-		});
+		const res = await createOutboundFetch(proxyUrl, destination)(url, init);
 		// Read, not cancelled: cancelling the proxied body leaves Node's stream
 		// adapter enqueueing into a closed stream, an uncaught exception.
 		await res.arrayBuffer();
@@ -211,11 +215,16 @@ export async function sendPushover(
 		timestamp: String(Math.floor(alert.at.getTime() / 1000)),
 	});
 	// The proxied fetch sends the body as a string, so the type is set here.
-	const error = await post(createOutboundFetch(channels.proxyUrl), url, {
-		method: "POST",
-		headers: { "content-type": "application/x-www-form-urlencoded" },
-		body: form.toString(),
-	});
+	const error = await post(
+		channels.proxyUrl,
+		OUTBOUND_DESTINATIONS.alertPushover,
+		url,
+		{
+			method: "POST",
+			headers: { "content-type": "application/x-www-form-urlencoded" },
+			body: form.toString(),
+		},
+	);
 	return error
 		? { channel: "pushover", ok: false, error }
 		: { channel: "pushover", ok: true };
@@ -227,7 +236,8 @@ export async function sendWebhook(
 	site: string,
 ): Promise<ChannelResult> {
 	const error = await post(
-		createOutboundFetch(channels.proxyUrl),
+		channels.proxyUrl,
+		OUTBOUND_DESTINATIONS.alertWebhook,
 		channels.webhookUrl,
 		{
 			method: "POST",
@@ -277,6 +287,7 @@ export interface MailMessage {
 export async function sendMail(
 	smtp: NotifySmtp,
 	proxyUrl: string | undefined,
+	destination: SmtpDestination,
 	message: MailMessage,
 	transportFactory: MailTransportFactory = createTransport,
 ): Promise<string | null> {
@@ -292,9 +303,9 @@ export async function sendMail(
 			auth:
 				smtp.username === "" ? undefined : { user: smtp.username, pass: smtp.password },
 			proxy: proxyUrl,
-			connectionTimeout: SEND_TIMEOUT_MS,
-			greetingTimeout: SEND_TIMEOUT_MS,
-			socketTimeout: SEND_TIMEOUT_MS,
+			connectionTimeout: destination.timeoutMs,
+			greetingTimeout: destination.timeoutMs,
+			socketTimeout: destination.timeoutMs,
 			logger: false,
 			debug: false,
 		});
@@ -329,6 +340,7 @@ export async function sendEmail(
 	const error = await sendMail(
 		email.smtp,
 		channels.proxyUrl,
+		OUTBOUND_DESTINATIONS.alertEmail,
 		{
 			to: email.to,
 			subject: alert.title,
@@ -357,11 +369,16 @@ export async function sendNtfy(
 		tags: alert.tone === "danger" ? "rotating_light" : "warning",
 	};
 	if (ntfy.token !== "") headers.authorization = `Bearer ${ntfy.token}`;
-	const error = await post(createOutboundFetch(channels.proxyUrl), ntfy.url, {
-		method: "POST",
-		headers,
-		body: `${alert.text}\n(${site})`,
-	});
+	const error = await post(
+		channels.proxyUrl,
+		OUTBOUND_DESTINATIONS.alertNtfy,
+		ntfy.url,
+		{
+			method: "POST",
+			headers,
+			body: `${alert.text}\n(${site})`,
+		},
+	);
 	return error ? { channel: "ntfy", ok: false, error } : { channel: "ntfy", ok: true };
 }
 
@@ -407,7 +424,7 @@ export async function sendTeams(
 ): Promise<ChannelResult> {
 	const url = channels.teamsUrl ?? "";
 	if (url === "") return { channel: "teams", ok: false, error: "not configured" };
-	const error = await post(createOutboundFetch(channels.proxyUrl), url, {
+	const error = await post(channels.proxyUrl, OUTBOUND_DESTINATIONS.alertWebhook, url, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify(teamsBody(alert, site)),
