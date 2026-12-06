@@ -1,4 +1,10 @@
-import { createTestDb, dbTest, hasTestDb, type TestDb } from "@portikus/db/testing";
+import {
+	createTestDb,
+	dbTest,
+	hasTestDb,
+	insertTestLtiMembership,
+	type TestDb,
+} from "@portikus/db/testing";
 import {
 	afterAll,
 	afterEach,
@@ -355,6 +361,43 @@ describe("users and sessions", () => {
 		expect((await loadSession(t.db, ssoToken))?.id).toBe(sso.id);
 	});
 
+	dbTest(
+		"a linked launch session ends once its course account is disabled, and SSO sign-in stays",
+		async () => {
+			const sso = await upsertUser(t.db, identity, "student");
+			const course = await upsertUser(
+				t.db,
+				{ ...identity, issuer: "lti:https://lms.example.edu", subject: "c-1" },
+				"student",
+			);
+			await t.db
+				.insertInto("account_links")
+				.values({
+					course_user_id: course.id,
+					user_id: sso.id,
+					platform_issuer: "https://lms.example.edu",
+					archived_at: null,
+				})
+				.execute();
+			const launch = await createSession(t.db, sso.id, 3600, {
+				method: "lti",
+				courseUserId: course.id,
+			});
+			const own = await createSession(t.db, sso.id, 3600, {
+				method: "oidc",
+				courseUserId: null,
+			});
+			expect((await loadSession(t.db, launch.token))?.id).toBe(sso.id);
+			await t.db
+				.updateTable("users")
+				.set({ disabled_at: new Date().toISOString() })
+				.where("id", "=", course.id)
+				.execute();
+			expect(await loadSession(t.db, launch.token)).toBeNull();
+			expect((await loadSession(t.db, own.token))?.id).toBe(sso.id);
+		},
+	);
+
 	test("hashSessionToken gives the stored session id", () => {
 		expect(hashSessionToken("abc")).toBe(
 			"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
@@ -493,12 +536,116 @@ describe("users and sessions", () => {
 			);
 		});
 
+		describe("with a 24-hour general session lifetime", () => {
+			const day = 24 * 3600;
+			const lms = "https://lms.example.edu";
+
+			/** A launch session `ageSeconds` old under a 24-hour lifetime. */
+			async function launchAged(
+				userId: string,
+				ageSeconds: number,
+				courseUserId: string | null,
+			) {
+				const { token } = await createSession(t.db, userId, day, {
+					method: "lti",
+					courseUserId,
+				});
+				await t.db
+					.updateTable("sessions")
+					.set({
+						created_at: new Date(Date.now() - ageSeconds * 1000).toISOString(),
+					} as never)
+					.where("id", "=", hashSessionToken(token))
+					.execute();
+				return token;
+			}
+
+			async function teach(userId: string) {
+				await insertTestLtiMembership(t.db, userId, {
+					issuer: lms,
+					role: "instructor",
+				});
+			}
+
+			dbTest("an LMS instructor's launch session ends after twelve hours", async () => {
+				const course = await upsertUser(
+					t.db,
+					{ ...identity, issuer: `lti:${lms}`, subject: "teacher-1" },
+					"instructor",
+				);
+				await teach(course.id);
+				const young = await launchAged(
+					course.id,
+					ELEVATED_SESSION_MAX_SECONDS - 60,
+					null,
+				);
+				const old = await launchAged(course.id, ELEVATED_SESSION_MAX_SECONDS, null);
+				expect((await loadSession(t.db, young))?.role).toBe("instructor");
+				expect(await loadSession(t.db, old)).toBeNull();
+			});
+
+			dbTest(
+				"a linked launch session relying on a course's instructor role ends after twelve hours",
+				async () => {
+					// A Dex local account keeps its own role, so only the course gives it authority.
+					const sso = await upsertUser(
+						t.db,
+						{
+							...identity,
+							issuer: DEX_ACCOUNT_ISSUER,
+							subject: dexLocalSubject("2f6c1f0e-5b1a-4c55-9d11-000000000999"),
+						},
+						"student",
+					);
+					const course = await upsertUser(
+						t.db,
+						{ ...identity, issuer: `lti:${lms}`, subject: "teacher-2" },
+						"instructor",
+					);
+					await t.db
+						.insertInto("account_links")
+						.values({
+							course_user_id: course.id,
+							user_id: sso.id,
+							platform_issuer: lms,
+							archived_at: null,
+						})
+						.execute();
+					await teach(sso.id);
+					const young = await launchAged(
+						sso.id,
+						ELEVATED_SESSION_MAX_SECONDS - 60,
+						course.id,
+					);
+					const old = await launchAged(sso.id, ELEVATED_SESSION_MAX_SECONDS, course.id);
+					expect((await loadSession(t.db, young))?.id).toBe(sso.id);
+					expect(await loadSession(t.db, old)).toBeNull();
+				},
+			);
+
+			dbTest("a student's launch session keeps the full lifetime", async () => {
+				const course = await upsertUser(
+					t.db,
+					{ ...identity, issuer: `lti:${lms}`, subject: "learner-1" },
+					"student",
+				);
+				await insertTestLtiMembership(t.db, course.id, { issuer: lms });
+				const old = await launchAged(
+					course.id,
+					ELEVATED_SESSION_MAX_SECONDS * 1.5,
+					null,
+				);
+				expect((await loadSession(t.db, old))?.role).toBe("student");
+			});
+		});
+
 		test("roleFromProvider covers only provider-given elevated roles", () => {
 			const base = {
 				role: "administrator",
 				granted_role: null,
 				method: "oidc",
 				oidc_subject: "alice",
+				lms_instructor: false,
 			};
 			expect(roleFromProvider(base)).toBe(true);
 			expect(roleFromProvider({ ...base, method: "link" })).toBe(true);
@@ -508,7 +655,22 @@ describe("users and sessions", () => {
 			expect(
 				roleFromProvider({ ...base, role: "instructor", granted_role: "instructor" }),
 			).toBe(false);
+			// A launch's role comes from the LMS, a provider too (SPEC.md section 24.13).
 			expect(roleFromProvider({ ...base, method: "lti", role: "instructor" })).toBe(
+				true,
+			);
+			// A linked launch session relies on the course's instructor membership.
+			expect(
+				roleFromProvider({
+					...base,
+					method: "lti",
+					role: "student",
+					oidc_subject: dexLocalSubject("local-teacher"),
+					lms_instructor: true,
+				}),
+			).toBe(true);
+			// Outside a launch session a membership is not the session's authority.
+			expect(roleFromProvider({ ...base, role: "student", lms_instructor: true })).toBe(
 				false,
 			);
 			expect(

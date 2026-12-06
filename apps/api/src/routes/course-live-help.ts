@@ -12,9 +12,9 @@ import {
 import { recordAudit } from "@portikus/db";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { taughtCourseId } from "../courses/membership.js";
+import { teachesCourseAsInstructor } from "../courses/membership.js";
 import type { ServerDeps } from "../deps.js";
-import { sendError } from "../http.js";
+import { CourseParam, sendError } from "../http.js";
 import {
 	helperSocketRefusal,
 	type LiveHelpScope,
@@ -126,8 +126,14 @@ export function registerCourseLiveHelpRoutes(
 
 		instance.get("/courses/:courseId/live-help", async (request, reply) => {
 			const helper = requireUser(request);
-			const courseId = await taughtCourseId(db, request);
-			if (!courseId) return sendError(reply, 404, "NOT_FOUND", "Not found.");
+			const params = CourseParam.safeParse(request.params);
+			const courseId = params.success ? params.data.courseId : null;
+			if (
+				!courseId ||
+				!(await teachesCourseAsInstructor(db, { userId: helper.id, courseId }))
+			) {
+				return sendError(reply, 404, "NOT_FOUND", "Not found.");
+			}
 			const rows = await db
 				.selectFrom("live_help_sessions")
 				.innerJoin("projects", "projects.id", "live_help_sessions.project_id")
