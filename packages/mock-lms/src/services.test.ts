@@ -315,6 +315,25 @@ describe("launches", () => {
 	});
 });
 
+describe("the Deep Linking presentation targets", () => {
+	it("are sent by default and left out when asked", async () => {
+		const settingsOf = async (fields: Record<string, string>) => {
+			const { claims } = await idTokenFor("/deeplink/start", {
+				person: "ivy",
+				course: "cs101",
+				...fields,
+			});
+			return claims[`${DL}deep_linking_settings`] as Record<string, unknown>;
+		};
+		expect((await settingsOf({})).accept_presentation_document_targets).toEqual([
+			"window",
+		]);
+		const without = await settingsOf({ no_presentation_targets: "1" });
+		expect(without).not.toHaveProperty("accept_presentation_document_targets");
+		expect(without.accept_types).toEqual(["ltiResourceLink"]);
+	});
+});
+
 async function startDeepLink() {
 	const { claims } = await idTokenFor("/deeplink/start", {
 		person: "ivy",

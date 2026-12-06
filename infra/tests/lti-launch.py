@@ -60,6 +60,11 @@ def opener(jar, follow):
     return urllib.request.build_opener(*handlers)
 
 
+# A launch issues a session only to a top-level document (SPEC.md 24.3); a
+# browser sends this header, urllib does not.
+TOP_LEVEL = {"Sec-Fetch-Dest": "document"}
+
+
 def request(op, url, data=None, headers=None):
     """Returns (status, headers, body); a 3xx or error status is not raised."""
     body = urllib.parse.urlencode(data).encode() if data is not None else None
@@ -146,7 +151,7 @@ def mock_launch(mock, site, path, form, out):
         out["error"] = "the mock's /authorize did not post an id_token to /lti/launch"
         return None
 
-    status, headers, page = request(stay, action, fields)
+    status, headers, page = request(stay, action, fields, TOP_LEVEL)
     out["launch"] = status
     out["launch_location"] = headers.get("Location", "")
     out["session"] = cookie(jar, SESSION_COOKIE) is not None
@@ -354,22 +359,22 @@ def forge(site, issuer, client_id):
         status, stay, jar, state = start_login(site, issuer, client_id)
         out[f"{name}_login"] = status
         status, _, _ = request(stay, f"{site}/lti/launch", {
-            "id_token": forged_token(site, issuer, client_id, alg), "state": state})
+            "id_token": forged_token(site, issuer, client_id, alg), "state": state}, TOP_LEVEL)
         out[name] = status
         out[f"{name}_session"] = cookie(jar, SESSION_COOKIE) is not None
 
     # No state cookie: a login-CSRF launch posted from another browser.
     status, _, _, state = start_login(site, issuer, client_id)
     status, _, _ = request(opener(http.cookiejar.CookieJar(), False), f"{site}/lti/launch", {
-        "id_token": forged_token(site, issuer, client_id, "RS256"), "state": state})
+        "id_token": forged_token(site, issuer, client_id, "RS256"), "state": state}, TOP_LEVEL)
     out["no_cookie"] = status
 
     # A state used once cannot be used again, cookie and all.
     status, stay, jar, state = start_login(site, issuer, client_id)
     token = forged_token(site, issuer, client_id, "RS256")
-    request(stay, f"{site}/lti/launch", {"id_token": token, "state": state})
+    request(stay, f"{site}/lti/launch", {"id_token": token, "state": state}, TOP_LEVEL)
     replay, _ = with_state_cookie(site, state)
-    status, _, _ = request(replay, f"{site}/lti/launch", {"id_token": token, "state": state})
+    status, _, _ = request(replay, f"{site}/lti/launch", {"id_token": token, "state": state}, TOP_LEVEL)
     out["replayed_state"] = status
     return out
 

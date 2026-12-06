@@ -64,6 +64,7 @@ export function launchPage(
 <select id="dl-person" name="person">${people}</select>
 <label for="dl-course">Class for Deep Linking</label>
 <select id="dl-course" name="course">${courses}</select>
+<label><input type="checkbox" name="no_presentation_targets" value="1"> Leave out the presentation targets</label>
 <button type="submit">Start Deep Linking</button>
 </form>
 <h2>Saved links</h2>

@@ -6,9 +6,11 @@
  */
 import { type APIRequestContext, expect, type Page } from "@playwright/test";
 import { PEOPLE } from "../packages/mock-lms/src/seed";
+import type { Defect } from "../packages/mock-lms/src/token";
 import { query } from "./helpers";
 import { MOCK_LMS_ORIGIN, WEB_ORIGIN } from "./ports";
 
+export type { Defect };
 export { MOCK_LMS_ORIGIN };
 
 export type PersonKey =
@@ -24,17 +26,6 @@ export type PersonKey =
 	| "kit"
 	| "roy";
 type CourseKey = "cs101" | "cs240" | "cs330" | "cs350";
-export type Defect =
-	| "bad_signature"
-	| "wrong_aud"
-	| "expired"
-	| "replayed_nonce"
-	| "unknown_deployment"
-	| "wrong_message_type"
-	| "wrong_version"
-	| "alg_none"
-	| "wrong_target";
-
 export interface LaunchOptions {
 	person: PersonKey;
 	course?: CourseKey;
@@ -63,7 +54,7 @@ export async function launchAs(page: Page, options: LaunchOptions): Promise<void
 /** Open Deep Linking as this person; the tool's picker page loads in the same tab. */
 export async function startDeepLinking(
 	page: Page,
-	options: { person: PersonKey; course?: CourseKey },
+	options: { person: PersonKey; course?: CourseKey; noPresentationTargets?: boolean },
 ): Promise<void> {
 	await page.goto(`${MOCK_LMS_ORIGIN}/`);
 	await page
@@ -72,6 +63,9 @@ export async function startDeepLinking(
 	await page
 		.getByLabel("Class for Deep Linking")
 		.selectOption(options.course ?? "cs101");
+	if (options.noPresentationTargets) {
+		await page.getByLabel("Leave out the presentation targets").check();
+	}
 	await page.getByRole("button", { name: "Start Deep Linking" }).click();
 }
 

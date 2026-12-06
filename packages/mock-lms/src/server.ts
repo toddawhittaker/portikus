@@ -116,7 +116,9 @@ export function createHandler(options: MockLmsOptions) {
 			target_link_uri: launch.link?.url ?? `${toolUrl}/`,
 			lti_message_hint: id,
 			client_id: CLIENT_ID,
-			lti_deployment_id: DEPLOYMENT_ID,
+			// The token keeps the registered deployment; only the login's hint differs.
+			lti_deployment_id:
+				launch.defect === "deployment_mismatch" ? "another-deployment" : DEPLOYMENT_ID,
 		};
 	}
 
@@ -178,6 +180,7 @@ export function createHandler(options: MockLmsOptions) {
 				deepLink: {
 					returnUrl: `${issuer}/deeplink/return`,
 					data: services.newDeepLinkData(course.key),
+					noPresentationTargets: params.get("no_presentation_targets") === "1",
 				},
 			},
 			false,

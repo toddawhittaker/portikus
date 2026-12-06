@@ -53,6 +53,19 @@ describe("startLtiLogin", () => {
 		});
 	});
 
+	test("returns the target and deployment hint the launch must match", () => {
+		const result = startLtiLogin([canvas], PUBLIC_URL, params);
+		expect(result.ok && [result.targetLinkUri, result.deploymentId]).toEqual([
+			`${PUBLIC_URL}/`,
+			"d1",
+		]);
+		const noHint = startLtiLogin([canvas], PUBLIC_URL, {
+			...params,
+			lti_deployment_id: "",
+		});
+		expect(noHint.ok && noHint.deploymentId).toBeNull();
+	});
+
 	test("state and nonce are 32 random bytes, fresh each time", () => {
 		const a = startLtiLogin([canvas], PUBLIC_URL, params);
 		const b = startLtiLogin([canvas], PUBLIC_URL, params);

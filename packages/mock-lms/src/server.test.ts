@@ -291,6 +291,43 @@ describe("mock LMS", () => {
 			expect(payload[`${LTI}${claim}`]).toBe(value);
 		});
 
+		it.each([
+			["extra_aud", { aud: [CLIENT_ID, "some-other-tool"] }],
+			["wrong_azp", { aud: CLIENT_ID, azp: "some-other-tool" }],
+			["not_yet_valid", { nbf: NOW + 3600 }],
+			["bad_exp", { exp: String(NOW + 300) }],
+			["target_mismatch", { [`${LTI}target_link_uri`]: `${TOOL}/elsewhere` }],
+		])("%s changes only its claim", async (defect, expected) => {
+			const token = await defective(defect, "query");
+			expect(decodeProtectedHeader(token).kid).toBe(signer.kid);
+			expect(decodeJwt(token)).toMatchObject(expected);
+			expect(decodeJwt(token)[`${LTI}roles`]).toEqual([ROLE_URIS.Learner]);
+		});
+
+		it("no_roles leaves out the roles claim", async () => {
+			const token = await defective("no_roles", "page");
+			expect(decodeJwt(token)).not.toHaveProperty(`${LTI}roles`);
+			await verifyGood(token);
+		});
+
+		it("no_kid signs with the real key and no kid in the header", async () => {
+			const token = await defective("no_kid", "page");
+			expect(decodeProtectedHeader(token)).not.toHaveProperty("kid");
+			await verifyGood(token);
+		});
+
+		it("deployment_mismatch changes only the login's deployment hint", async () => {
+			const login = await loginFor({
+				person: "sam",
+				course: "cs101",
+				defect: "deployment_mismatch",
+			});
+			expect(login.lti_deployment_id).toBe("another-deployment");
+			const { html } = await authorize(authorizeParams(login));
+			const { payload } = await verifyGood(hiddenFields(html).id_token as string);
+			expect(payload[`${LTI}deployment_id`]).toBe(DEPLOYMENT_ID);
+		});
+
 		it("replayed_nonce re-posts the previous token with the new state", async () => {
 			const first = await launchToken({ person: "sam", course: "cs101" });
 			const second = await launchToken(

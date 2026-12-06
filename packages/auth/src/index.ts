@@ -84,6 +84,7 @@ export {
 	requestNrpsToken,
 } from "./lti/nrps.js";
 export {
+	approvedOrigins,
 	type LtiPlatform,
 	loadPlatformsFile,
 	PlatformsFileError,
@@ -104,6 +105,7 @@ export {
 	type LtiLaunch,
 	type LtiRefusal,
 	type LtiResourceLinkLaunch,
+	type PresentationTarget,
 	validateLaunchToken,
 } from "./lti/validate.js";
 export {

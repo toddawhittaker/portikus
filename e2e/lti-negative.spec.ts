@@ -9,6 +9,7 @@ import {
 	launchAs,
 	MOCK_LMS_ORIGIN,
 	signedIn,
+	startDeepLinking,
 	startLaunch,
 } from "./lti-helpers";
 
@@ -23,6 +24,14 @@ const REASONS: Record<Defect, string> = {
 	wrong_version: "wrong_version",
 	alg_none: "alg_not_allowed",
 	wrong_target: "wrong_target",
+	extra_aud: "wrong_audience",
+	wrong_azp: "wrong_audience",
+	no_kid: "missing_key_id",
+	not_yet_valid: "not_yet_valid",
+	bad_exp: "expired",
+	no_roles: "bad_roles",
+	target_mismatch: "target_mismatch",
+	deployment_mismatch: "deployment_mismatch",
 };
 
 async function failedLaunchReasons(since: Date): Promise<string[]> {
@@ -71,6 +80,58 @@ for (const defect of Object.keys(REASONS) as Defect[]) {
 		await expect.poll(() => failedLaunchReasons(since)).toContain(REASONS[defect]);
 	});
 }
+
+test("a Deep Linking request without presentation targets is refused with no picker", async ({
+	page,
+}) => {
+	const since = new Date(Date.now() - 1000);
+	const launched = launchResponse(page);
+	await startDeepLinking(page, { person: "ivy", noPresentationTargets: true });
+	await expectRefused(page, launched, 401);
+	await expect(page.getByRole("button", { name: "Add the link" })).toHaveCount(0);
+	await expect
+		.poll(() => failedLaunchReasons(since))
+		.toContain("bad_deep_link_settings");
+});
+
+test("a launch without Sec-Fetch-Dest gets no session; the same launch as a page signs in", async ({
+	page,
+}) => {
+	// Browsers always send the header, so catch the browser's own launch
+	// post and replay it without the header, as a client without Fetch
+	// Metadata would. The request shares the page's cookies, state cookie included.
+	let fields: Record<string, string> | undefined;
+	await page.route(`${WEB_ORIGIN}/lti/launch`, async (route) => {
+		fields = Object.fromEntries(new URLSearchParams(route.request().postData() ?? ""));
+		await route.fulfill({ status: 204 });
+	});
+	await startLaunch(page, { person: "lee" });
+	await expect.poll(() => fields?.id_token).toBeTruthy();
+	const since = new Date(Date.now() - 1000);
+
+	const headerless = await page.request.post(`${WEB_ORIGIN}/lti/launch`, {
+		form: fields ?? {},
+		maxRedirects: 0,
+	});
+	expect(headerless.status()).toBe(400);
+	expect(await headerless.text()).toContain("Portikus could not finish opening here.");
+	const setCookies = headerless
+		.headersArray()
+		.filter((h) => h.name.toLowerCase() === "set-cookie");
+	expect(setCookies).toEqual([]);
+	expect(await signedIn(page)).toBe(false);
+	// Anyone can send it, so it is not audited.
+	expect(await failedLaunchReasons(since)).not.toContain("not_top_level");
+
+	// The state was left alone: the same post as a document signs in.
+	const top = await page.request.post(`${WEB_ORIGIN}/lti/launch`, {
+		form: fields ?? {},
+		headers: { "sec-fetch-dest": "document" },
+		maxRedirects: 0,
+	});
+	expect(top.status()).toBe(303);
+	expect(await signedIn(page)).toBe(true);
+});
 
 test("a launch that arrives without the state cookie is refused with the reopen page", async ({
 	page,
