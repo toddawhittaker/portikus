@@ -860,8 +860,11 @@ learning systems (Canvas, Moodle and others) that may open Portikus through
 LTI. Choose to add a platform and fill in the name, issuer, client ID, login
 address, keyset address, an optional token address (needed for roster sync)
 and the deployment IDs, one per line. Addresses must be HTTPS on the default
-port. A platform whose issuer and client ID are already in the operator's file
-(see [OPERATIONS.md](OPERATIONS.md), "The platforms file") is refused. You can
+port. Portikus keeps one registration per issuer, so an issuer already on the
+page or in the operator's file (see [OPERATIONS.md](OPERATIONS.md), "The
+platforms file") is refused with "This issuer is already registered". If
+your learning system's roster lives on another host, add its origin under
+service origins (`https://host`, at most ten). You can
 add up to 20. Platforms from the operator's file show read-only.
 
 Saving restarts the API so it reads the new list. Root shells end and open
@@ -887,6 +890,55 @@ controls and never blocks anything. The course's instructor can set the
 same choice from the Course page, and you can change any course here. Each
 change is written to the audit log. Students see it the next time they load
 the page or return to the window.
+
+### Closing and reopening a course
+
+At the end of term, the course's instructor or an administrator closes the
+course; you can close or reopen any course from **Courses**, with **Close
+course** or **Reopen course** on its row, which asks you to confirm. A
+closed course shows its closing date. Closing ends
+the course's live help sessions, stops new shares and live help for it, and
+stops its daily roster sync. Instructors keep their workspaces and the
+course's roster, history and existing shares. Reopening restores everything.
+Both are written to the audit log.
+
+A student whose every course is closed gets the **Course closed** page when
+they open Portikus: a list of their projects, archived ones included, each
+with **Download** for a zip, and **Sign out**, and nothing else. No terminal, editor, coding agent,
+chat or preview, and the API refuses those too, not just the page. If their
+workspace is stopped, the page starts it to serve a download. A student who
+is also in an open course keeps normal access, and staff, anyone who teaches
+a course and people with no course are never put in this view. An
+instructor's starter links in a closed course still work for the
+instructor. The close date also starts the clock for
+deleting the student's data (see the retention setting).
+
+### Removed students
+
+Removing a student from a course now stays: if they open Portikus from the
+course again they are signed in but not added back, and roster syncs do not
+list them. The Course page shows them as removed. To undo it, the
+instructor chooses **Lift removal** in their row's menu on the Course page,
+or you open **Removed students** under the course in **Courses** and choose
+**Lift removal** there; the person returns at their next launch or roster
+sync. Lifting is written to the audit log. A removal follows the person
+when they link their course account to an SSO account. After an unlink the
+removal is kept on both accounts, so the person is listed twice and each
+entry needs its own lift.
+
+### Roster alerts
+
+Each night at 04:00 server time Portikus syncs the roster of every open
+course that has roster sync. A failed sync changes nothing. If a course's
+nightly sync fails two days in a row you get one alert; it means Portikus could not
+read the roster from the learning system (a changed registration, a token
+address or roster host that is wrong or not allowed, or the learning system
+being down). Check the course's sync result on its Course page and the
+registration (OPERATIONS.md, "The platforms file"). A sync that succeeds
+again, or closing or reopening the course, clears the count. You also get an alert naming the course when a roster
+would leave it with no instructor, which Portikus refuses; fix the
+instructor's enrolment in the learning system. Instructors' own **Sync
+roster** presses never raise these alerts.
 
 ## Allowed API hosts
 
