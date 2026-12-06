@@ -108,3 +108,30 @@ export const toolBlocks = (page: Page): Locator =>
 export function afterReads(steps: unknown[]): unknown[] {
 	return [{ text: "The reads, already run." }, ...steps];
 }
+
+/** Open a fresh conversation, send `text`, and return the panel and its first approval card. */
+export async function askForCard(
+	page: Page,
+	text: string,
+): Promise<{ panel: Locator; card: Locator }> {
+	const panel = await openPanel(page);
+	await panel.getByRole("button", { name: "New conversation" }).click();
+	await ask(panel, text);
+	const card = panel.getByTestId("approval-card").first();
+	await expect(card).toBeVisible({ timeout: 15_000 });
+	return { panel, card };
+}
+
+/**
+ * Make the one pending card whose inputs contain `needle` older than its 30
+ * minutes (SPEC.md section 20.5, "Cards"), as if it had been shown that
+ * long ago. The server expires it when it is next answered or swept.
+ */
+export async function backdateApproval(needle: string): Promise<void> {
+	const rows = await query(
+		`update assistant_approvals set created_at = now() - interval '31 minutes'
+		 where status = 'pending' and input::text like $1 returning id`,
+		[`%${needle}%`],
+	);
+	expect(rows).toHaveLength(1);
+}

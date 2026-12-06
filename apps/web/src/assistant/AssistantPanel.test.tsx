@@ -559,6 +559,99 @@ test("an approval the server refused for a step-up, then cancelled, is announced
 	setStepUpPrompt(null);
 });
 
+const RESTART_CARD = {
+	type: "permission",
+	id: "c1",
+	toolName: "workspaces.restart",
+	title: "Restart a workspace",
+	input: {},
+	risk: "change",
+	options: [
+		{ id: "allow", label: "Allow", decision: "allowed" },
+		{ id: "deny", label: "Deny", decision: "denied" },
+	],
+	untrustedNote: true,
+	expiresAt: Date.now() + 30 * 60_000,
+};
+
+async function openRestartCard() {
+	stubServer(
+		server({
+			conversations: [summary(CONVERSATION_ID, "Restart", "2026-11-14T10:00:00.000Z")],
+		}),
+	);
+	renderApp("/admin/users");
+	const { panel } = await openPanel();
+	fireEvent.click(await within(panel).findByRole("button", { name: /^Restart/ }));
+	await waitFor(() => expect(FakeWebSocket.last).not.toBeNull());
+	const socket = lastSocket();
+	act(() => {
+		socket.open();
+		socket.push({
+			type: "snapshot",
+			seq: 0,
+			cards: [RESTART_CARD],
+			turnRunning: true,
+			truncated: false,
+		});
+	});
+	return { panel, socket };
+}
+
+test("a card proposed after reading student text carries the note (SPEC.md section 20.5)", async () => {
+	const { panel } = await openRestartCard();
+	expect((await within(panel).findByTestId("approval-note")).textContent).toBe(
+		"Proposed after reading text that students wrote or their code produced. Check the inputs before you approve.",
+	);
+});
+
+test("an approval from another sign-in is told so, and the card keeps its buttons", async () => {
+	const { panel, socket } = await openRestartCard();
+	fireEvent.click(await within(panel).findByRole("button", { name: "Approve" }));
+	act(() =>
+		socket.push({
+			type: "error",
+			message: "This card was shown in another sign-in. Ask again here.",
+		}),
+	);
+	const card = await within(panel).findByTestId("approval-card");
+	await waitFor(() =>
+		expect(within(card).getByRole("alert").textContent).toBe(
+			"This card was shown in another sign-in. Ask again here.",
+		),
+	);
+	expect(screen.getByTestId("assistant-announcer").textContent).toBe(
+		"This card was shown in another sign-in. Ask again here.",
+	);
+	const approve = within(card).getByRole("button", { name: "Approve" });
+	expect(approve.getAttribute("aria-busy")).toBeNull();
+	expect(within(card).getByRole("button", { name: "Deny" })).toBeTruthy();
+});
+
+test("a card the server closes with no decision shows that it expired", async () => {
+	const { panel, socket } = await openRestartCard();
+	act(() => {
+		socket.push({ type: "card.resolved", seq: 1, id: "c1" });
+		socket.push({
+			type: "tool.output",
+			seq: 2,
+			id: "c1",
+			part: { type: "text", text: '{"code":"EXPIRED"}' },
+		});
+		socket.push({ type: "tool.finished", seq: 3, id: "c1", isError: true });
+	});
+	const expired = await within(panel).findByTestId("approval-expired");
+	await waitFor(() =>
+		expect(expired.textContent).toBe(
+			"This approval expired. Ask again if you still want it.",
+		),
+	);
+	const card = within(panel).getByTestId("approval-card");
+	expect(within(card).queryByRole("button", { name: "Approve" })).toBeNull();
+	expect(within(card).queryByRole("button", { name: "Deny" })).toBeNull();
+	expect(within(card).queryByTestId("approval-outcome")).toBeNull();
+});
+
 test("an answer held for a reconnect that never comes is shown as not sent once the connection is lost", async () => {
 	setStepUpPrompt(async () => true);
 	stubServer(

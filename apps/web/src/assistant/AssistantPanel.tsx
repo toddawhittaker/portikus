@@ -45,6 +45,7 @@ import {
 import { AssistantComposer } from "./AssistantComposer.js";
 import { useAssistant } from "./AssistantContext.js";
 import {
+	ANOTHER_SIGN_IN_TEXT,
 	isNotEnabled,
 	notEnabledText,
 	useAssistantConversation,
@@ -522,7 +523,8 @@ function isPermission(card: ChatOpenCard): card is ApprovalCardData {
 function useResolvedCard(store: ReturnType<typeof useAssistantConversation>["store"]) {
 	const [resolved, setResolved] = useState<{
 		card: ApprovalCardData;
-		decision: ChatCardDecision;
+		/** Missing when the server closed the card because nobody answered in time. */
+		decision?: ChatCardDecision;
 	} | null>(null);
 	useEffect(
 		() =>
@@ -538,6 +540,8 @@ function useResolvedCard(store: ReturnType<typeof useAssistantConversation>["sto
 						continue;
 					const decision = state.decisions[card.id];
 					if (decision) setResolved({ card, decision });
+					// A card that closes with no decision, and no new snapshot, expired (SPEC.md section 20.5, "Cards").
+					else if (state.snapshotAt === previous.snapshotAt) setResolved({ card });
 				}
 			}),
 		[store],
@@ -564,7 +568,13 @@ function ConversationView({
 	const [notApproved, setNotApproved] = useState("");
 	const { store, answer } = useAssistantConversation(summary.id, (reason) => {
 		setAnswerResets((count) => count + 1);
-		setNotApproved(reason === "lost" ? NOT_SENT_TEXT : NOT_APPROVED_TEXT);
+		setNotApproved(
+			reason === "lost"
+				? NOT_SENT_TEXT
+				: reason === "elsewhere"
+					? ANOTHER_SIGN_IN_TEXT
+					: NOT_APPROVED_TEXT,
+		);
 	});
 	const state = useStore(store);
 	const resolved = useResolvedCard(store);
@@ -681,6 +691,7 @@ function ConversationView({
 								key={`${resolved.card.id}:resolved`}
 								card={resolved.card}
 								decision={resolved.decision}
+								expired={resolved.decision === undefined}
 								onAnswer={() => false}
 							/>
 						) : null}

@@ -11,7 +11,7 @@ import {
 	type ChatOpenCard,
 } from "@portikus/contracts";
 import { Badge, Button, TextField } from "@portikus/ui";
-import { useEffect, useId, useRef, useState } from "react";
+import { type RefObject, useEffect, useId, useRef, useState } from "react";
 import { errorText, StepUpCancelledError } from "../api/request.js";
 import { confirmFirst } from "../step-up/stepUpStatus.js";
 import "./assistant.css";
@@ -26,6 +26,14 @@ export const NOT_APPROVED_TEXT =
 /** Said when an answer was held for a reconnect that never came. */
 export const NOT_SENT_TEXT =
 	"Your answer was not sent because the assistant lost its connection. Reload the page, then answer again.";
+
+/** Shown on a card proposed after the conversation read text students wrote or their code produced (SPEC.md section 20.5, "Cards"). */
+export const UNTRUSTED_NOTE_TEXT =
+	"Proposed after reading text that students wrote or their code produced. Check the inputs before you approve.";
+
+/** Said, in place of the buttons, once a card can no longer be approved (SPEC.md section 20.5, "Cards"). */
+export const EXPIRED_CARD_TEXT =
+	"This approval expired. Ask again if you still want it.";
 
 /** The card's two answers; an option that would last beyond this call is never offered. */
 function approvalOptions(card: ApprovalCardData): {
@@ -202,16 +210,121 @@ export interface ApprovalCardProps {
 	decision?: ChatCardDecision;
 	/** Put focus on the card's heading as it appears, so it is read before its buttons. */
 	autoFocus?: boolean;
+	/** The server has resolved the card as expired: it can no longer be answered. */
+	expired?: boolean;
 	/** Cards waiting behind this one. */
 	waiting?: number;
 	/** Why the card has fresh buttons, shown where its errors go (the panel announces it). */
 	notice?: string;
 }
 
+/** The title, the risk, and the operation with the rows it will run. */
+function CardHead({
+	card,
+	titleId,
+	heading,
+}: {
+	card: ApprovalCardData;
+	titleId: string;
+	heading: RefObject<HTMLHeadingElement | null>;
+}) {
+	const destructive = card.risk === "destructive";
+	const batch = batchOf(card);
+	return (
+		<>
+			<header className="pk-assistant-card-head">
+				<h3
+					id={titleId}
+					ref={heading}
+					tabIndex={-1}
+					className="pk-assistant-card-title"
+				>
+					{approvalTitle(card)}
+				</h3>
+				<Badge tone={destructive ? "danger" : "warning"} data-testid="approval-risk">
+					{destructive ? "Destructive" : "Change"}
+				</Badge>
+			</header>
+			<p className="pk-assistant-card-op">
+				Operation{" "}
+				<code className="pk-mono-body">{batch?.operation ?? card.toolName}</code>
+				{batch
+					? `, ${batch.rows.length === 1 ? "1 row" : `${batch.rows.length} rows`}, run one at a time`
+					: null}
+			</p>
+		</>
+	);
+}
+
+/** The ids a control is described by, or nothing when there are none. */
+function describedBy(...ids: (string | false)[]): string | undefined {
+	return ids.filter(Boolean).join(" ") || undefined;
+}
+
+function UntrustedNote({ id }: { id: string }) {
+	return (
+		<p className="pk-assistant-card-note" id={id} data-testid="approval-note">
+			{UNTRUSTED_NOTE_TEXT}
+		</p>
+	);
+}
+
+/**
+ * Said in place of the buttons. It mounts empty and is filled after, so a
+ * screen reader announces it, and it never takes focus (SPEC.md section 25.8).
+ */
+function ExpiredText() {
+	const [said, setSaid] = useState("");
+	useEffect(() => {
+		setSaid(EXPIRED_CARD_TEXT);
+	}, []);
+	return (
+		<p
+			className="pk-assistant-card-expired"
+			role="status"
+			aria-live="polite"
+			data-testid="approval-expired"
+		>
+			{said}
+		</p>
+	);
+}
+
+/** The longest a timer may wait; a longer one fires at once. */
+const MAX_TIMER_MS = 2_147_483_647;
+
+/** True once this browser's clock passes `expiresAt` (SPEC.md section 20.5, "Cards"); a card without one never lapses here. */
+function useLapsed(expiresAt: number | undefined, off: boolean): boolean {
+	const [lapsed, setLapsed] = useState(false);
+	useEffect(() => {
+		if (expiresAt === undefined || off) return;
+		const wait = expiresAt - Date.now();
+		if (wait <= 0) {
+			setLapsed(true);
+			return;
+		}
+		if (wait > MAX_TIMER_MS) return;
+		const timer = setTimeout(() => setLapsed(true), wait);
+		return () => clearTimeout(timer);
+	}, [expiresAt, off]);
+	return lapsed;
+}
+
+/** Whether an unanswered card can no longer be approved: the server said so, or this browser's clock passed its time. */
+function useExpired(
+	expiresAt: number | undefined,
+	serverSaid: boolean,
+	answered: boolean,
+): boolean {
+	const lapsed = useLapsed(expiresAt, answered || serverSaid);
+	return !answered && (serverSaid || lapsed);
+}
+
 export function ApprovalCard({
 	card,
 	onAnswer,
 	decision,
+	expired = false,
 	autoFocus = false,
 	waiting = 0,
 	notice = "",
@@ -219,19 +332,21 @@ export function ApprovalCard({
 	const titleId = useId();
 	const typedId = useId();
 	const askId = useId();
+	const noteId = useId();
 	const heading = useRef<HTMLHeadingElement | null>(null);
 	const [typed, setTyped] = useState("");
 	const [chosen, setChosen] = useState<string | null>(null);
 	const [error, setError] = useState(notice);
 	const [checking, setChecking] = useState(false);
 	const destructive = card.risk === "destructive";
-	const batch = batchOf(card);
 	// A change batch carries its row count and a destructive batch the operation name as confirmText; a destructive card always asks.
 	const mustType = destructive || card.confirmText !== undefined;
 	const confirmText = mustType ? card.confirmText : undefined;
 	const { approve, deny } = approvalOptions(card);
 	const locked = mustType && (confirmText === undefined || typed !== confirmText);
 	const resolved = decision !== undefined;
+	const gone = useExpired(card.expiresAt, expired, resolved);
+	const note = card.untrustedNote === true && !gone;
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: only as the card first appears
 	useEffect(() => {
@@ -283,29 +398,13 @@ export function ApprovalCard({
 			data-testid="approval-card"
 			data-risk={card.risk ?? "change"}
 			data-decision={decision}
+			data-expired={gone}
 		>
-			<header className="pk-assistant-card-head">
-				<h3
-					id={titleId}
-					ref={heading}
-					tabIndex={-1}
-					className="pk-assistant-card-title"
-				>
-					{approvalTitle(card)}
-				</h3>
-				<Badge tone={destructive ? "danger" : "warning"} data-testid="approval-risk">
-					{destructive ? "Destructive" : "Change"}
-				</Badge>
-			</header>
-			<p className="pk-assistant-card-op">
-				Operation{" "}
-				<code className="pk-mono-body">{batch?.operation ?? card.toolName}</code>
-				{batch
-					? `, ${batch.rows.length === 1 ? "1 row" : `${batch.rows.length} rows`}, run one at a time`
-					: null}
-			</p>
+			<CardHead card={card} titleId={titleId} heading={heading} />
+			{note ? <UntrustedNote id={noteId} /> : null}
+			{gone ? <ExpiredText /> : null}
 			<ApprovalInputs card={card} />
-			{resolved ? (
+			{gone ? null : resolved ? (
 				<p className="pk-assistant-outcome" data-testid="approval-outcome">
 					{OUTCOME[decision]}
 				</p>
@@ -344,7 +443,7 @@ export function ApprovalCard({
 							// Locked stays focusable and says what unlocks it; the submit handler refuses meanwhile.
 							disabled={!approve}
 							aria-disabled={locked || undefined}
-							aria-describedby={locked ? askId : undefined}
+							aria-describedby={describedBy(locked && askId, note && noteId)}
 							loading={checking || (chosen !== null && chosen === approve?.id)}
 							data-testid="approval-approve"
 						>

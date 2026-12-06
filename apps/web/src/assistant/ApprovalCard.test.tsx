@@ -1,4 +1,5 @@
 import {
+	act,
 	cleanup,
 	fireEvent,
 	render,
@@ -9,7 +10,12 @@ import {
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { setStepUpPrompt } from "../api/stepUpPrompt.js";
 import { json, stubFetch } from "../test-utils.js";
-import { ApprovalCard, type ApprovalCardData } from "./ApprovalCard";
+import {
+	ApprovalCard,
+	type ApprovalCardData,
+	EXPIRED_CARD_TEXT,
+	UNTRUSTED_NOTE_TEXT,
+} from "./ApprovalCard";
 
 afterEach(cleanup);
 
@@ -355,5 +361,149 @@ describe("a card for an action that needs a step-up proof (SPEC.md section 5.3)"
 		fireEvent.click(screen.getByRole("button", { name: "Deny" }));
 		expect(onAnswer).toHaveBeenCalledWith("reject", undefined);
 		expect(prompt).not.toHaveBeenCalled();
+	});
+});
+
+describe("the untrusted-text note (SPEC.md section 20.5, Cards)", () => {
+	test("a card with the flag says so, and the note describes the Approve button", () => {
+		render(
+			<ApprovalCard card={{ ...CHANGE, untrustedNote: true }} onAnswer={() => true} />,
+		);
+		const note = screen.getByTestId("approval-note");
+		expect(note.textContent).toBe(
+			"Proposed after reading text that students wrote or their code produced. Check the inputs before you approve.",
+		);
+		expect(note.textContent).toBe(UNTRUSTED_NOTE_TEXT);
+		expect(
+			screen.getByRole("button", { name: "Approve" }).getAttribute("aria-describedby"),
+		).toBe(note.id);
+	});
+
+	test("a card without the flag has no note", () => {
+		render(<ApprovalCard card={CHANGE} onAnswer={() => true} />);
+		expect(screen.queryByTestId("approval-note")).toBeNull();
+		expect(
+			screen.getByRole("button", { name: "Approve" }).getAttribute("aria-describedby"),
+		).toBeNull();
+	});
+
+	test("a locked destructive card describes Approve by both its typing prompt and the note", () => {
+		render(
+			<ApprovalCard
+				card={{ ...DESTRUCTIVE, untrustedNote: true }}
+				onAnswer={() => true}
+			/>,
+		);
+		const ids = screen
+			.getByRole("button", { name: "Approve" })
+			.getAttribute("aria-describedby")
+			?.split(" ");
+		expect(ids).toHaveLength(2);
+		expect(ids).toContain(screen.getByTestId("approval-note").id);
+	});
+});
+
+describe("an expired card (SPEC.md section 20.5, Cards)", () => {
+	afterEach(() => vi.useRealTimers());
+
+	test("the server's expiry hides both buttons and says to ask again, in a polite live region", async () => {
+		render(
+			<ApprovalCard
+				card={{ ...CHANGE, untrustedNote: true }}
+				expired
+				onAnswer={() => true}
+			/>,
+		);
+		const region = await screen.findByRole("status");
+		await waitFor(() =>
+			expect(region.textContent).toBe(
+				"This approval expired. Ask again if you still want it.",
+			),
+		);
+		expect(region.textContent).toBe(EXPIRED_CARD_TEXT);
+		expect(region.getAttribute("aria-live")).toBe("polite");
+		expect(screen.queryByRole("button")).toBeNull();
+		// What was proposed stays readable; the warning about approving goes.
+		expect(screen.getByRole("table", { name: "Inputs" })).toBeTruthy();
+		expect(screen.queryByTestId("approval-note")).toBeNull();
+		expect(screen.getByTestId("approval-card").getAttribute("data-expired")).toBe(
+			"true",
+		);
+	});
+
+	test("the card's own clock expires it at expiresAt, without moving focus", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+		render(
+			<ApprovalCard
+				card={{ ...CHANGE, expiresAt: Date.now() + 60_000 }}
+				onAnswer={() => true}
+			/>,
+		);
+		const approve = screen.getByRole("button", { name: "Approve" });
+		approve.focus();
+		expect(screen.queryByRole("status")).toBeNull();
+		await act(async () => {
+			vi.advanceTimersByTime(59_000);
+		});
+		expect(screen.getByRole("button", { name: "Approve" })).toBeTruthy();
+		await act(async () => {
+			vi.advanceTimersByTime(2_000);
+		});
+		expect(screen.queryByRole("button")).toBeNull();
+		expect(screen.getByRole("status").textContent).toBe(EXPIRED_CARD_TEXT);
+		// Nothing moved focus into the card or the message.
+		expect(screen.getByTestId("approval-card").contains(document.activeElement)).toBe(
+			false,
+		);
+	});
+
+	test("a card already past its time shows the text at once", async () => {
+		render(
+			<ApprovalCard
+				card={{ ...CHANGE, expiresAt: Date.now() - 1 }}
+				onAnswer={() => true}
+			/>,
+		);
+		await waitFor(() =>
+			expect(screen.getByRole("status").textContent).toBe(EXPIRED_CARD_TEXT),
+		);
+		expect(screen.queryByRole("button")).toBeNull();
+	});
+
+	test("a card answered before its time keeps its outcome and its timer is dropped", () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+		render(
+			<ApprovalCard
+				card={{ ...CHANGE, expiresAt: Date.now() + 1_000 }}
+				decision="allowed"
+				onAnswer={() => true}
+			/>,
+		);
+		act(() => {
+			vi.advanceTimersByTime(5_000);
+		});
+		expect(screen.getByTestId("approval-outcome").textContent).toBe("Approved");
+		expect(screen.queryByTestId("approval-expired")).toBeNull();
+	});
+
+	test("a card with no expiresAt never lapses here", () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+		render(<ApprovalCard card={CHANGE} onAnswer={() => true} />);
+		act(() => {
+			vi.advanceTimersByTime(24 * 60 * 60_000);
+		});
+		expect(screen.getByRole("button", { name: "Approve" })).toBeTruthy();
+	});
+
+	test("a time too far off for a timer is left to the server", () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+		render(
+			<ApprovalCard
+				card={{ ...CHANGE, expiresAt: Date.now() + 2 ** 31 }}
+				onAnswer={() => true}
+			/>,
+		);
+		expect(vi.getTimerCount()).toBe(0);
+		expect(screen.getByRole("button", { name: "Approve" })).toBeTruthy();
 	});
 });
