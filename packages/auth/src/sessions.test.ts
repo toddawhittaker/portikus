@@ -624,9 +624,26 @@ describe("users and sessions", () => {
 				},
 			);
 
+			/** A session of another method, `ageSeconds` old under the 24-hour lifetime. */
+			async function ssoAged(userId: string, ageSeconds: number) {
+				const { token } = await createSession(t.db, userId, day, {
+					method: "oidc",
+					courseUserId: null,
+				});
+				await t.db
+					.updateTable("sessions")
+					.set({
+						created_at: new Date(Date.now() - ageSeconds * 1000).toISOString(),
+					} as never)
+					.where("id", "=", hashSessionToken(token))
+					.execute();
+				return token;
+			}
+
 			dbTest(
-				"a linked launch session relying on its course account's membership ends after twelve hours",
+				"an SSO session whose account holds an instructor membership ends after twelve hours",
 				async () => {
+					// Linking moves the membership to the SSO account, whatever way the session began.
 					const sso = await upsertUser(
 						t.db,
 						{
@@ -636,30 +653,28 @@ describe("users and sessions", () => {
 						},
 						"student",
 					);
-					const course = await upsertUser(
-						t.db,
-						{ ...identity, issuer: `lti:${lms}`, subject: "teacher-3" },
-						"instructor",
-					);
-					await t.db
-						.insertInto("account_links")
-						.values({
-							course_user_id: course.id,
-							user_id: sso.id,
-							platform_issuer: lms,
-							archived_at: null,
-						})
-						.execute();
-					// The membership sits on the course account, not the SSO account.
-					await teach(course.id);
-					const young = await launchAged(
-						sso.id,
-						ELEVATED_SESSION_MAX_SECONDS - 60,
-						course.id,
-					);
-					const old = await launchAged(sso.id, ELEVATED_SESSION_MAX_SECONDS, course.id);
+					await teach(sso.id);
+					const young = await ssoAged(sso.id, ELEVATED_SESSION_MAX_SECONDS - 60);
+					const old = await ssoAged(sso.id, ELEVATED_SESSION_MAX_SECONDS);
 					expect((await loadSession(t.db, young))?.id).toBe(sso.id);
 					expect(await loadSession(t.db, old)).toBeNull();
+				},
+			);
+
+			dbTest(
+				"an SSO session with only student memberships, or none, keeps the full lifetime",
+				async () => {
+					const sso = await upsertUser(t.db, identity, "student");
+					const learner = await upsertUser(
+						t.db,
+						{ ...identity, subject: "learner-2", email: "learner-2@example.edu" },
+						"student",
+					);
+					await insertTestLtiMembership(t.db, learner.id, { issuer: lms });
+					for (const id of [sso.id, learner.id]) {
+						const old = await ssoAged(id, ELEVATED_SESSION_MAX_SECONDS * 1.5);
+						expect((await loadSession(t.db, old))?.id).toBe(id);
+					}
 				},
 			);
 
@@ -709,10 +724,11 @@ describe("users and sessions", () => {
 					lms_instructor: true,
 				}),
 			).toBe(true);
-			// Outside a launch session a membership is not the session's authority.
+			// Linking moves the membership to the SSO account, so any method relies on it.
 			expect(roleFromProvider({ ...base, role: "student", lms_instructor: true })).toBe(
-				false,
+				true,
 			);
+			expect(roleFromProvider({ ...base, role: "student" })).toBe(false);
 			expect(
 				roleFromProvider({ ...base, oidc_subject: dexLocalSubject("local-admin") }),
 			).toBe(false);
@@ -977,20 +993,11 @@ describe("users and sessions", () => {
 						archived_at: null,
 					})
 					.execute();
-				// The membership sits on the course account, so only the launch sees it.
-				const courseId = await insertTestLtiMembership(t.db, course.id, {
+				// Linking moves memberships onto the SSO account, which every sign-in sees (ADR 0026).
+				const courseId = await insertTestLtiMembership(t.db, sso.id, {
 					issuer: lms,
 				});
 				await closeCourse(courseId, true);
-				expect(await (await signIn(sso.id, course.id))()).toBe(true);
-				expect(await (await signIn(sso.id))()).toBe(false);
-
-				// Linking moves memberships onto the SSO account, which every sign-in sees.
-				await t.db
-					.updateTable("lti_memberships")
-					.set({ user_id: sso.id })
-					.where("user_id", "=", course.id)
-					.execute();
 				expect(await (await signIn(sso.id))()).toBe(true);
 				expect(await (await signIn(sso.id, course.id))()).toBe(true);
 			},

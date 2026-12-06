@@ -647,14 +647,31 @@ class LtiPlatforms(Host):
                 job = f"{n + 3}b8d7c1e-3f4a-4b5c-8d9e-0f1a2b3c4d5e"
                 self.assertEqual(self.play("lti-platforms", job, platforms=[platform(serviceOrigins=bad)])["code"], code)
 
-    def test_a_stored_file_with_a_repeated_issuer_syncs_every_host_and_is_not_rewritten(self):
+    def test_a_stored_file_with_a_repeated_issuer_syncs_only_the_first_and_is_not_rewritten(self):
+        # The API loads the first entry per issuer, so only its hosts are opened (apps/api/src/lti/deps.ts).
         text = json.dumps({"version": 1, "platforms": [
             platform(), platform(name="Other", clientId="other", keysetUrl="https://other.example.edu/jwks")]})
         Path(self.path(site_common.LTI_ADMIN_FILE)).write_text(text)
         with contextlib.redirect_stderr(self.journal):
             self.runner.sync()
         self.assertIn("keys.example.edu", self.include(site_proxy.LTI_CONF))
-        self.assertIn("other.example.edu", self.include(site_proxy.LTI_CONF))
+        self.assertNotIn("other.example.edu", self.include(site_proxy.LTI_CONF))
+        self.assertEqual(Path(self.path(site_common.LTI_ADMIN_FILE)).read_text(), text)
+
+    def test_a_stored_page_entry_repeating_an_operator_issuer_opens_no_hosts(self):
+        # The operator's file wins and the API never loads the page entry, so the proxy must not open its hosts.
+        Path(self.path(site_common.LTI_OPERATOR_FILE)).write_text(json.dumps({"version": 1, "platforms": [
+            {"name": "Canvas", "issuer": "https://canvas.example.edu", "clientId": "operator",
+             "keysetUrl": "https://operator.example.edu/jwks", "mock": False}]}))
+        text = json.dumps({"version": 1, "platforms": [
+            platform(keysetUrl="https://repeat.example.edu/jwks"),
+            platform(name="Moodle", issuer="https://moodle.example.edu", keysetUrl="https://moodle-keys.example.edu/jwks")]})
+        Path(self.path(site_common.LTI_ADMIN_FILE)).write_text(text)
+        with contextlib.redirect_stderr(self.journal):
+            self.runner.sync()
+        lti = self.include(site_proxy.LTI_CONF)
+        self.assertNotIn("repeat.example.edu", lti)
+        self.assertIn("moodle-keys.example.edu", lti)
         self.assertEqual(Path(self.path(site_common.LTI_ADMIN_FILE)).read_text(), text)
 
     def test_none_left_removes_the_file(self):

@@ -110,12 +110,10 @@ function urlSchemeProblems(platform: LtiPlatform, where: string): string[] {
 /**
  * A problem for each registration whose issuer an earlier one already holds.
  * Portikus serves one institution: a site may register more than one LMS
- * platform only if their issuers differ (SPEC.md 5.1). `where` names the
- * registration's place in the message.
+ * platform only if their issuers differ (SPEC.md 5.1).
  */
 function duplicateIssuerProblems(
 	platforms: readonly Pick<LtiPlatform, "name" | "issuer">[],
-	where: (index: number) => string = (index) => `platforms.${index}`,
 ): string[] {
 	const first = new Map<string, string>();
 	const problems: string[] = [];
@@ -126,7 +124,7 @@ function duplicateIssuerProblems(
 			return;
 		}
 		problems.push(
-			`${where(index)}.issuer: "${platform.issuer}" is already registered by "${held}"; remove "${platform.name}" or give it another issuer (one registration per issuer)`,
+			`platforms.${index}.issuer: "${platform.issuer}" is already registered by "${held}"; remove "${platform.name}" or give it another issuer (one registration per issuer)`,
 		);
 	});
 	return problems;
