@@ -1,4 +1,4 @@
-import { createOutboundFetch } from "@portikus/observability";
+import { createOutboundFetch, OUTBOUND_DESTINATIONS } from "@portikus/observability";
 import * as client from "openid-client";
 import { DEX_ACCOUNT_ISSUER } from "./dex-subject.js";
 import type { OidcIdentity } from "./sessions.js";
@@ -63,7 +63,10 @@ function pickString(claims: Record<string, unknown>, key: string): string | null
 }
 
 export function createOidcClient(opts: AuthOptions): OidcClient {
-	const outboundFetch = createOutboundFetch(opts.outboundProxyUrl);
+	const outboundFetch = createOutboundFetch(
+		opts.outboundProxyUrl,
+		OUTBOUND_DESTINATIONS.oidcSignIn,
+	);
 	const redirectUri = new URL("/auth/callback", opts.publicUrl).href;
 	// Discovery is lazy and memoised so the service starts even when the
 	// identity provider is down, and retries after a failure.
