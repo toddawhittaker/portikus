@@ -187,21 +187,24 @@ const SESSION_SEEN_WRITE_SECONDS = 60;
 export const ELEVATED_SESSION_MAX_SECONDS = 12 * 3600;
 
 /**
- * True when the session's elevated role came from the identity provider's
- * groups, not from a Portikus grant (a lower grant does not count). Launch sessions take their role from
- * the launch, and Dex local-password accounts get theirs from Portikus.
+ * True when the session relies on an elevated role the identity provider or
+ * the LMS gave, not on a Portikus grant (a lower grant does not count), so
+ * the twelve-hour limit applies (SPEC.md section 24.13). A launch session
+ * also relies on any instructor membership the LMS gave, whatever the
+ * account's role. Dex local-password accounts get their role from Portikus.
  */
 export function roleFromProvider(row: {
 	role: string;
 	granted_role: string | null;
 	method: string;
 	oidc_subject: string;
+	lms_instructor: boolean;
 }): boolean {
+	if (row.method === "lti" && row.lms_instructor) return true;
 	return (
 		row.role !== "student" &&
 		// The effective role is the higher of grant and provider role.
 		row.granted_role !== row.role &&
-		row.method !== "lti" &&
 		dexLocalUserId(row.oidc_subject) === null
 	);
 }
@@ -209,7 +212,8 @@ export function roleFromProvider(row: {
 /**
  * Resolve a session token to its user, counting the lookup as activity.
  * Returns null when the session is unknown, expired or idle too long, when the account has been disabled, or when it is a
- * course account retired by a link (ADR 0026), so that
+ * course account retired by a link (ADR 0026), or a launch through a linked
+ * course account that is now disabled, so that
  * revoking access takes effect on the next request (SPEC.md section 5.3).
  * A launch session also dies once its account is an administrator, however
  * the role arrived.
@@ -261,6 +265,28 @@ export async function loadSessionById(
 				)
 				.as("has_second_factor"),
 		)
+		.select((eb) =>
+			eb
+				.exists(
+					eb
+						.selectFrom("lti_memberships")
+						.select("lti_memberships.user_id")
+						// A linked launch may rely on a membership held by its course account.
+						.where((inner) =>
+							inner.or([
+								inner("lti_memberships.user_id", "=", inner.ref("users.id")),
+								inner(
+									"lti_memberships.user_id",
+									"=",
+									inner.ref("sessions.course_user_id"),
+								),
+							]),
+						)
+						.where("lti_memberships.role", "=", "instructor"),
+				)
+				.$castTo<boolean>()
+				.as("lms_instructor"),
+		)
 		.where("sessions.id", "=", id)
 		.where((eb) =>
 			eb.or([
@@ -277,7 +303,8 @@ export async function loadSessionById(
 				),
 			),
 		)
-		// A launch session dies with its link, even one resolved just before an unlink.
+		// A launch session dies with its link, even one resolved just before an
+		// unlink, and with its course account's disable (SPEC.md section 5.3).
 		.where((eb) =>
 			eb.or([
 				eb("sessions.method", "<>", "lti"),
@@ -285,9 +312,11 @@ export async function loadSessionById(
 				eb.exists(
 					eb
 						.selectFrom("account_links as own_link")
+						.innerJoin("users as source", "source.id", "own_link.course_user_id")
 						.select("own_link.course_user_id")
 						.whereRef("own_link.course_user_id", "=", "sessions.course_user_id")
-						.whereRef("own_link.user_id", "=", "sessions.user_id"),
+						.whereRef("own_link.user_id", "=", "sessions.user_id")
+						.where("source.disabled_at", "is", null),
 				),
 			]),
 		)

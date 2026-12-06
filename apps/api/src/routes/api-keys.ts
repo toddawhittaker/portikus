@@ -195,6 +195,13 @@ export function registerApiKeyRoutes(
 		if (renewed.ok) return renewed;
 		if (renewed.reason === "revoked") {
 			sendError(reply, 409, "API_KEY_REVOKED", "A revoked key can never be renewed.");
+		} else if (renewed.reason === "not_staff") {
+			sendError(
+				reply,
+				403,
+				"FORBIDDEN",
+				"Only administrators and instructors have API keys.",
+			);
 		} else {
 			sendError(reply, 404, "NOT_FOUND", "Key not found");
 		}

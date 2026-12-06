@@ -158,7 +158,8 @@ export async function loadAdminUser(
 export type DisableRefusal = "self" | "not_found" | "last_administrator";
 
 /**
- * Disable an account: end its sessions and preview sessions, stop its
+ * Disable an account: end its sessions and preview sessions, and those
+ * launched through it as a linked course account, stop its
  * workspace, and audit `user.disabled` (SPEC.md §20.1). `alsoInTransaction`
  * runs last, inside the same transaction, so its failure undoes the rest.
  */
@@ -215,7 +216,12 @@ export async function disableUser(
 			.set({ disabled_at: before.disabled_at ? undefined : now, updated_at: now })
 			.where("id", "=", id)
 			.execute();
-		await trx.deleteFrom("sessions").where("user_id", "=", id).execute();
+		// A launch through a linked course account belongs to the SSO account; its
+		// preview sessions go with it (SPEC.md section 5.3).
+		await trx
+			.deleteFrom("sessions")
+			.where((eb) => eb.or([eb("user_id", "=", id), eb("course_user_id", "=", id)]))
+			.execute();
 		await trx
 			.updateTable("preview_sessions")
 			.set({ revoked_at: now })
