@@ -96,13 +96,15 @@ Do not put epic status in memory.
     skips the Dex sign-in is incomplete. The rehearsal VM is ours to
     change freely; this never applies to the lab VM.
     Give that agent the whole sequence up front, because each VM round
-    costs one to two hours: `make rehearsal-up`, install (`configure-vm`
-    or apt), the first sign-in file (it has a third line, the
-    second-factor secret, as install-test writes it), `make
-    build-workspace-image` (needed after `configure-vm`; it builds the
-    installed package's recipe), the full smoke, then `make
-    security-test`. Delete a workspace row left in `error` by a stopped
-    run before rerunning, and keep the VM until the results are read.
+    costs time. The rehearsal VM and its "ready" snapshot of main are
+    kept between epics, so the run starts from the snapshot: `make
+    rehearsal-rollback`, `make deploy-app` with the epic head, `make
+    rehearsal-oidc-mock` for the sign-in trial, the full smoke with the
+    sign-in file (three lines: email, password and the second-factor
+    secret; the kept one is `~/.config/portikus/rehearsal-signin`), then
+    `make security-test`. `make rehearsal-up` only when no VM exists.
+    Delete a workspace row left in `error` by a stopped run before
+    rerunning, and keep the VM until the results are read.
     In a fix batch, plan VM-only verification (a version pin, an install
     test) as its own pull request into main unless the code fixes depend
     on it, so the epic does not wait on it; offer Todd that split at
@@ -113,16 +115,16 @@ Do not put epic status in memory.
     soon as the server, install and infra tasks have landed, on that epic
     head, while reviews, web tasks and fixes still run. Waiting until the
     last fix lands puts one to three hours of serial VM time at the end
-    of the epic. Make the first run a full `make install-test KEEP_VM=1`,
-    which proves a clean install, then take `make rehearsal-snapshot`
-    straight after it.
-    **Reruns roll back; they do not rebuild.** After a later fix, `make
-    rehearsal-rollback`, install the new build (`make deploy-app`), then
-    the smoke with the sign-in file and `make security-test`. Run
-    install-test again only when the fix touches install, upgrade,
-    packaging or migrations the snapshot already ran, because a rollback
-    does not prove a clean install. `install-test` destroys the VM and
-    its snapshot, so snapshot again after any full run.
+    of the epic.
+    **Clean installs only when install changes.** Run `make install-test
+    KEEP_VM=1` only when the epic changes install, upgrade, packaging or
+    migrations, because a rollback does not prove a clean install. It
+    destroys the VM and its snapshot, so `make rehearsal-snapshot`
+    straight after it and save its sign-in file as the kept one (mode
+    0600).
+    **Reruns roll back; they do not rebuild.** After a later fix, the
+    same snapshot-first sequence again: rollback, `make deploy-app`, the
+    smoke and `make security-test`.
 12. **Fold task** (last task PR): draft it while the fix round runs,
     since the task PR bodies already hold the STATUS lines, and finish it
     when the last fix lands. In STATUS.md add the epic's entry of one or
@@ -140,7 +142,12 @@ Do not put epic status in memory.
 15. **Stop.** Report the PR and wait. If SPEC.md section 30 marks a
     milestone gate after this epic, offer the architect's whole-system
     review (WORKFLOW.md, "Epic plans"). Todd merges main. After the
-    merge, delete `HANDOFF.md`.
+    merge, delete `HANDOFF.md`, and have an infra agent refresh the
+    rehearsal VM's snapshot to main: `make rehearsal-rollback`, `make
+    deploy-app` from main, the full smoke with the kept sign-in file and
+    `make security-test`. Only when both pass with 0 failures, `make
+    rehearsal-snapshot`; otherwise keep the old snapshot and report the
+    failures. Never offer to destroy the rehearsal VM.
 
 ## Gotchas
 

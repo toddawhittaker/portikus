@@ -4,17 +4,22 @@
 #
 #   - the newest version is the highest portikus entry, in version order;
 #   - a run tests only a release newer than the last one tested;
-#   - a rehearsal VM that already exists, or the rehearsal lock held by
-#     another run or by a make target, means a skip that records nothing and
-#     creates no run directory; a VM that appears before the create is a skip
-#     too, found while holding the lock;
+#   - the rehearsal lock held by another run or by a make target, or a
+#     rehearsal VM that exists without a "ready" snapshot or without the kept
+#     VM's sign-in file, means a skip that records nothing, creates no run
+#     directory and never destroys the VM; with no VM at the start, a VM that
+#     appears before the create is a skip too, found while holding the lock;
+#   - the kept VM (one with a "ready" snapshot) is rolled back to it, upgraded
+#     to the release with apt, smoke, security and noisy-neighbour tested, and
+#     rolled back again on every exit path; it is never destroyed and its
+#     snapshot is never replaced;
 #   - the third skip in a row sends one Pushover notice, and a run that
 #     does not skip starts the count again;
 #   - the run destroys the VM only when its own create began from no VM;
 #   - a step fails when any command in it fails, not only its last, with the
 #     real step runner;
 #   - make rehearsal-up and rehearsal-destroy wait on the same lock;
-#   - --dry-run prints the steps and changes nothing;
+#   - --dry-run prints the steps of the way it would test and changes nothing;
 #   - a report names only the release, the failed steps and the check labels:
 #     no response bodies, backticks, host name or home paths;
 #   - the run keeps the newest 14 run directories;
@@ -49,6 +54,7 @@ mkdir -p "$fakes" "$calls"
 export PORTIKUS_NIGHTLY_STATE="${work}/state"
 export PORTIKUS_NIGHTLY_CHECKOUT="${work}/checkout"
 export PORTIKUS_NIGHTLY_PUSHOVER="${work}/pushover.json"
+export PORTIKUS_NIGHTLY_SIGNIN="${work}/kept-signin"
 export NVM_DIR="${work}/nvm"
 export FAKE="$work"
 export REHEARSAL_LOCK="${work}/rehearsal.lock"
@@ -61,8 +67,28 @@ USER_KEY=auserkeyvalue0987654321
 cat >"${fakes}/virsh" <<'EOF'
 #!/usr/bin/env bash
 echo "virsh $*" >>"${FAKE}/calls/virsh"
-[ -e "${FAKE}/vm-exists" ]
+[ -e "${FAKE}/vm-exists" ] || exit 1
+case "$*" in *snapshot-list*) [ ! -e "${FAKE}/vm-snapshot" ] || echo ready ;; esac
 EOF
+# The kept VM over SSH: its name, the upgrade's output and setup's end.
+cat >"${fakes}/ssh" <<'EOF'
+#!/usr/bin/env bash
+echo "ssh $*" >>"${FAKE}/calls/ssh"
+case "$*" in
+  *" hostname") echo portikus-rehearsal ;;
+  *apt-get*)
+    [ ! -e "${FAKE}/fail-upgrade" ] || { echo "E: dependency problems"; exit 100; }
+    echo "Portikus setup is running in the background" ;;
+  *dpkg-query*) echo 0.1.1999+g6d02cbc3 ;;
+  *ActiveState*) echo inactive ;;
+esac
+exit 0
+EOF
+cat >"${fakes}/scp" <<'EOF'
+#!/usr/bin/env bash
+echo "scp $*" >>"${FAKE}/calls/scp"
+EOF
+for f in ssh-keygen ssh-keyscan; do printf '#!/usr/bin/env bash\nexit 0\n' >"${fakes}/${f}"; done
 cat >"${fakes}/curl" <<'EOF'
 #!/usr/bin/env bash
 if [[ "$*" == *api.pushover.net* ]]; then
@@ -92,6 +118,7 @@ case "$*" in
     if [ -e "${FAKE}/fail-load" ]; then echo "FAIL  noisy sign-in max 6123 (limit 5000)"; exit 1; fi ;;
   *rehearsal-up*) cat >/dev/null; [ ! -e "${FAKE}/fail-up" ] ;;
   *rehearsal-destroy*) cat >"${FAKE}/calls/destroy-stdin" ;;
+  *rehearsal-address*) echo 10.0.0.9 ;;
 esac
 EOF
 cat >"${fakes}/git" <<'EOF'
@@ -105,8 +132,13 @@ cat >"${fakes}/hostname" <<'EOF'
 #!/usr/bin/env bash
 echo secret-host-name
 EOF
-mkdir -p "${NVM_DIR}/versions/node/v24.1.0/bin" "${PORTIKUS_NIGHTLY_CHECKOUT}/.git"
+mkdir -p "${NVM_DIR}/versions/node/v24.1.0/bin" "${PORTIKUS_NIGHTLY_CHECKOUT}/.git" "${PORTIKUS_NIGHTLY_CHECKOUT}/packaging/tests"
 echo 24 >"${PORTIKUS_NIGHTLY_CHECKOUT}/.nvmrc"
+cat >"${PORTIKUS_NIGHTLY_CHECKOUT}/packaging/tests/fetch-published-deb.sh" <<'EOF'
+echo "fetch $*" >>"${FAKE}/calls/fetch"
+echo deb >"$1"
+echo 0.1.1999+g6d02cbc3
+EOF
 cat >"${NVM_DIR}/versions/node/v24.1.0/bin/corepack" <<'EOF'
 #!/usr/bin/env bash
 echo "corepack $*" >>"${FAKE}/calls/corepack"
@@ -133,10 +165,13 @@ Filename: pool/main/p/portikus/portikus_0.1.1901+gabcdef12_amd64.deb
 EOF
 
 reset() {
-  rm -rf "$calls" "$PORTIKUS_NIGHTLY_STATE" "${work}/vm-exists" "${work}/open-issue" "${work}/fail-up" "${work}/fail-git" "${work}/fail-git-fetch" "${work}/fail-load"
+  rm -rf "$calls" "$PORTIKUS_NIGHTLY_STATE" "${work}/vm-exists" "${work}/vm-snapshot" "${work}/fail-upgrade" "$PORTIKUS_NIGHTLY_SIGNIN" "${work}/open-issue" "${work}/fail-up" "${work}/fail-git" "${work}/fail-git-fetch" "${work}/fail-load"
   mkdir -p "$calls"
 }
-nightly() { bash "$script" "$@" >"${work}/out" 2>&1; }
+# HOME is a temporary one, so the kept VM's run never writes the real known_hosts.
+nightly() { HOME="${work}/home" bash "$script" "$@" >"${work}/out" 2>&1; }
+mkdir -p "${work}/home/.ssh"
+kept_vm() { touch "${work}/vm-exists" "${work}/vm-snapshot"; (umask 077 && printf 'admin@x\npw\nTOTP\n' >"$PORTIKUS_NIGHTLY_SIGNIN"); }
 # shellcheck source=/dev/null
 in_script() { (. "$script"; "$@"); }
 
@@ -168,9 +203,20 @@ reset
 touch "${work}/vm-exists"
 nightly
 rc=$?
-expect "an existing rehearsal VM is a skip that exits 0" "[ $rc -eq 0 ] && grep -q 'skipped: portikus-rehearsal exists' '${work}/out'"
-expect "a skip reads no release, makes no run and records nothing" \
+expect "a rehearsal VM without a ready snapshot is a skip that exits 0 and says why" \
+  "[ $rc -eq 0 ] && grep -q 'skipped: portikus-rehearsal exists without a ready snapshot' '${work}/out'"
+expect "a skip reads no release, makes no run, destroys nothing and records nothing" \
   "[ ! -e '${calls}/curl' ] && [ ! -e '${calls}/make' ] && [ -z \"\$(ls -A '${PORTIKUS_NIGHTLY_STATE}/runs')\" ] && [ ! -e '${PORTIKUS_NIGHTLY_STATE}/last-tested' ]"
+expect "the skip is counted" "[ \"\$(cat '${PORTIKUS_NIGHTLY_STATE}/skips')\" = 1 ]"
+
+reset
+kept_vm
+rm -f "$PORTIKUS_NIGHTLY_SIGNIN"
+nightly
+rc=$?
+expect "the kept VM without its sign-in file is a skip that says why and touches nothing" \
+  "[ $rc -eq 0 ] && grep -q 'skipped: the kept VM has no sign-in file' '${work}/out' && [ ! -e '${calls}/curl' ] && [ ! -e '${calls}/make' ] \
+   && [ \"\$(cat '${PORTIKUS_NIGHTLY_STATE}/skips')\" = 1 ]"
 
 reset
 exec 8>>"$REHEARSAL_LOCK"
@@ -199,6 +245,60 @@ expect "--dry-run names the release and every step" \
    && grep -q 'would run: destroy the rehearsal VM' '${work}/out'"
 expect "--dry-run changes nothing" \
   "[ ! -e '${PORTIKUS_NIGHTLY_STATE}' ] && [ ! -e '${calls}/make' ] && [ ! -e '${calls}/git' ] && [ ! -e '${calls}/gh' ]"
+expect "--dry-run with no VM names the new VM and no rollback" \
+  "grep -q 'on a new VM' '${work}/out' && ! grep -q rollback '${work}/out'"
+
+reset
+kept_vm
+nightly --dry-run
+rc=$?
+expect "--dry-run with the kept VM names the rollback, the upgrade, the suites and the final rollback" \
+  "[ $rc -eq 0 ] && grep -q 'testing 0.1.1999+g6d02cbc3 on the kept VM' '${work}/out' \
+   && grep -q 'would run: roll the kept VM back to ready' '${work}/out' && grep -q 'would run: upgrade to the release' '${work}/out' \
+   && grep -q 'would run: smoke test' '${work}/out' && grep -q 'would run: security suite' '${work}/out' \
+   && grep -q 'on every exit path; never destroy it or replace its snapshot' '${work}/out'"
+expect "--dry-run with the kept VM names no create, install, snapshot or destroy" \
+  "! grep -q -e 'create the rehearsal VM' -e 'apt install portikus' -e 'snapshot the VM' -e 'would run: destroy' '${work}/out'"
+expect "--dry-run with the kept VM changes nothing" \
+  "[ ! -e '${PORTIKUS_NIGHTLY_STATE}' ] && [ ! -e '${calls}/make' ] && [ ! -e '${calls}/git' ] && [ ! -e '${calls}/ssh' ]"
+
+# ── The kept VM ─────────────────────────────────────────────────────
+
+reset
+kept_vm
+nightly
+rc=$?
+# The targets the run made, in order; the address lookups are left out.
+make_targets() { grep -v ' -s ' "${calls}/make" | sed -n 's/.*TOFU_ENV=rehearsal-libvirt \([a-z-]*\).*/\1/p' | tr '\n' ' '; }
+expect "the kept VM: rollback, the suites, and rollback again, in that order, and the run passes" \
+  "[ $rc -eq 0 ] && [ \"\$(make_targets)\" = 'rehearsal-rollback smoke-test security-test load-test rehearsal-rollback ' ]"
+expect "the kept VM is never created, destroyed or snapshotted" \
+  "! grep -q -e rehearsal-up -e rehearsal-destroy -e rehearsal-snapshot -e build-workspace-image '${calls}/make'"
+expect "the kept VM is upgraded with the published package that the release's fetch-published-deb.sh checked" \
+  "grep -q 'fetch .*/portikus.deb' '${calls}/fetch' && grep -q 'apt-get install -y --reinstall /tmp/portikus-nightly.deb' '${calls}/ssh' \
+   && ! grep -q -e 'sources.list.d' -e 'debconf-set-selections' -e 'first-signin' '${calls}/ssh' '${calls}/scp'"
+expect "the kept VM's smoke test uses a private copy of its sign-in file" \
+  "grep -q 'smoke-test .*PORTIKUS_SMOKE_SIGNIN_FILE=.*/portikus-nightly\.[^/]*/admin-signin' '${calls}/make'"
+expect "a passing kept-VM run records the version" \
+  "[ \"\$(cat '${PORTIKUS_NIGHTLY_STATE}/last-tested')\" = 0.1.1999+g6d02cbc3 ]"
+
+reset
+kept_vm
+touch "${work}/fail-upgrade"
+nightly
+rc=$?
+expect "a failed upgrade on the kept VM skips the suites, rolls back, and destroys nothing" \
+  "[ $rc -eq 1 ] && [ \"\$(make_targets)\" = 'rehearsal-rollback rehearsal-rollback ' ] && ! grep -q rehearsal-destroy '${calls}/make'"
+expect "the failed upgrade is reported and records nothing" \
+  "grep -q -- '- upgrade to the release' '${calls}/gh-body' && [ ! -e '${PORTIKUS_NIGHTLY_STATE}/last-tested' ]"
+
+reset
+kept_vm
+touch "${work}/fail-git"
+nightly
+rc=$?
+expect "a kept-VM failure before the first rollback neither rolls back nor destroys" \
+  "[ $rc -eq 1 ] && [ ! -e '${calls}/make' ]"
 
 # ── Failed runs ─────────────────────────────────────────────────────
 
@@ -226,6 +326,7 @@ nightly
 rc=$?
 expect "a failed VM create still destroys the VM, answering yes" \
   "[ $rc -eq 1 ] && grep -q 'TOFU_ENV=rehearsal-libvirt rehearsal-destroy' '${calls}/make' && [ \"\$(cat '${calls}/destroy-stdin')\" = yes ]"
+expect "a run with no VM never rolls back" "! grep -q rehearsal-rollback '${calls}/make'"
 expect "with the issue open, it comments there" "grep -q 'gh issue comment 7 --repo toddawhittaker/portikus' '${calls}/gh' && ! grep -q 'issue create' '${calls}/gh'"
 expect "the checkout's dependencies come from the .nvmrc Node" "grep -q 'corepack pnpm --dir ${PORTIKUS_NIGHTLY_CHECKOUT} install --frozen-lockfile' '${calls}/corepack'"
 expect "a failed run records no version" "[ ! -e '${PORTIKUS_NIGHTLY_STATE}/last-tested' ]"
