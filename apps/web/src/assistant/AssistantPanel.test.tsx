@@ -652,6 +652,42 @@ test("a card the server closes with no decision shows that it expired", async ()
 	expect(within(card).queryByTestId("approval-outcome")).toBeNull();
 });
 
+test("a card that lapses on the browser's clock sends focus to the message box and says so once, even after the server closes it", async () => {
+	const { panel, socket } = await openRestartCard();
+	const card = await within(panel).findByTestId("approval-card");
+	const approve = within(card).getByRole("button", { name: "Approve" });
+	approve.focus();
+	// Move this card's time to now: the card is replaced by one that lapses at once.
+	act(() => {
+		socket.push({
+			type: "snapshot",
+			seq: 0,
+			cards: [{ ...RESTART_CARD, expiresAt: Date.now() + 300 }],
+			turnRunning: true,
+			truncated: false,
+		});
+	});
+	const fresh = await within(panel).findByRole("button", { name: "Approve" });
+	fresh.focus();
+	const region = await within(panel).findByTestId("approval-expired");
+	await waitFor(() => expect(region.textContent).toContain("expired"));
+	expect(document.activeElement).toBe(
+		within(panel).getByRole("textbox", { name: "Message the assistant" }),
+	);
+	// The server closes the card later: the same element, not a second announcement.
+	act(() => {
+		socket.push({ type: "card.resolved", seq: 1, id: "c1" });
+	});
+	await waitFor(() =>
+		expect(within(panel).getAllByTestId("approval-expired")).toHaveLength(1),
+	);
+	expect(within(panel).getByTestId("approval-expired")).toBe(region);
+	expect(region.isConnected).toBe(true);
+	expect(region.textContent).toBe(
+		"This approval expired. Ask again if you still want it.",
+	);
+});
+
 test("an answer held for a reconnect that never comes is shown as not sent once the connection is lost", async () => {
 	setStepUpPrompt(async () => true);
 	stubServer(

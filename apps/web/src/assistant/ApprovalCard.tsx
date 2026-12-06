@@ -210,6 +210,8 @@ export interface ApprovalCardProps {
 	decision?: ChatCardDecision;
 	/** Put focus on the card's heading as it appears, so it is read before its buttons. */
 	autoFocus?: boolean;
+	/** The card's own clock is about to take its buttons away while one held focus: move focus somewhere that stays. */
+	onButtonsGone?: () => void;
 	/** The server has resolved the card as expired: it can no longer be answered. */
 	expired?: boolean;
 	/** Cards waiting behind this one. */
@@ -294,8 +296,14 @@ function ExpiredText() {
 const MAX_TIMER_MS = 2_147_483_647;
 
 /** True once this browser's clock passes `expiresAt` (SPEC.md section 20.5, "Cards"); a card without one never lapses here. */
-function useLapsed(expiresAt: number | undefined, off: boolean): boolean {
+function useLapsed(
+	expiresAt: number | undefined,
+	off: boolean,
+	beforeLapse: () => void,
+): boolean {
 	const [lapsed, setLapsed] = useState(false);
+	const before = useRef(beforeLapse);
+	before.current = beforeLapse;
 	useEffect(() => {
 		if (expiresAt === undefined || off) return;
 		const wait = expiresAt - Date.now();
@@ -304,7 +312,11 @@ function useLapsed(expiresAt: number | undefined, off: boolean): boolean {
 			return;
 		}
 		if (wait > MAX_TIMER_MS) return;
-		const timer = setTimeout(() => setLapsed(true), wait);
+		const timer = setTimeout(() => {
+			// While the buttons are still on the page, so focus can be handed on before they go.
+			before.current();
+			setLapsed(true);
+		}, wait);
 		return () => clearTimeout(timer);
 	}, [expiresAt, off]);
 	return lapsed;
@@ -315,9 +327,24 @@ function useExpired(
 	expiresAt: number | undefined,
 	serverSaid: boolean,
 	answered: boolean,
+	beforeLapse: () => void,
 ): boolean {
-	const lapsed = useLapsed(expiresAt, answered || serverSaid);
+	const lapsed = useLapsed(expiresAt, answered || serverSaid, beforeLapse);
 	return !answered && (serverSaid || lapsed);
+}
+
+/**
+ * Runs `onButtonsGone` when the form holds focus, just before its buttons are
+ * taken away by the card's own clock; the caller says where focus goes, so it
+ * never falls to the page body (SPEC.md section 25.8).
+ */
+function handFocusOver(
+	form: RefObject<HTMLFormElement | null>,
+	onButtonsGone: (() => void) | undefined,
+): () => void {
+	return () => {
+		if (form.current?.contains(document.activeElement)) onButtonsGone?.();
+	};
 }
 
 export function ApprovalCard({
@@ -325,6 +352,7 @@ export function ApprovalCard({
 	onAnswer,
 	decision,
 	expired = false,
+	onButtonsGone,
 	autoFocus = false,
 	waiting = 0,
 	notice = "",
@@ -345,7 +373,13 @@ export function ApprovalCard({
 	const { approve, deny } = approvalOptions(card);
 	const locked = mustType && (confirmText === undefined || typed !== confirmText);
 	const resolved = decision !== undefined;
-	const gone = useExpired(card.expiresAt, expired, resolved);
+	const form = useRef<HTMLFormElement | null>(null);
+	const gone = useExpired(
+		card.expiresAt,
+		expired,
+		resolved,
+		handFocusOver(form, onButtonsGone),
+	);
 	const note = card.untrustedNote === true && !gone;
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: only as the card first appears
@@ -410,6 +444,7 @@ export function ApprovalCard({
 				</p>
 			) : (
 				<form
+					ref={form}
 					className="pk-assistant-card-form"
 					onSubmit={(event) => {
 						event.preventDefault();

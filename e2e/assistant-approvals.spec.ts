@@ -114,12 +114,15 @@ test("an approval pressed after its 30 minutes says it expired, shows no buttons
 	expect(row?.status).toBe("expired");
 });
 
-test("the browser's own clock hides the buttons at the card's time", async ({
+test("the browser's own clock hides the buttons at the card's time, hands focus to the message box and says it once, even after the server closes the card", async ({
 	page,
 	browser,
 }) => {
+	// The server's minute sweep closes the card, which can take a minute.
+	test.setTimeout(150_000);
 	const tag = randomUUID().slice(0, 8);
 	const student = await studentIn(browser, "Lapse me");
+	const before = await desiredState(student.workspaceId);
 	await script(`e2e-lapse-${tag}`, [
 		{
 			toolCalls: [
@@ -127,14 +130,47 @@ test("the browser's own clock hides the buttons at the card's time", async ({
 			],
 		},
 	]);
-	// The page's clock runs 31 minutes ahead of the server's, so the card
-	// arrives already past its time and shows the text without a click.
-	await page.clock.install({ time: new Date(Date.now() + 31 * 60_000) });
-	const { card } = await askForCard(page, `e2e-lapse-${tag}`);
-	await expect(card.getByTestId("approval-expired")).toHaveText(EXPIRED_TEXT, SOON);
+	let closedByServer = 0;
+	page.on("websocket", (socket) =>
+		socket.on("framereceived", (frame) => {
+			const text = String(frame.payload);
+			if (text.includes('"card.resolved"') && !text.includes('"decision"')) {
+				closedByServer += 1;
+			}
+		}),
+	);
+	await page.clock.install();
+	const { panel, card } = await askForCard(page, `e2e-lapse-${tag}`);
+	const approve = card.getByRole("button", { name: "Approve" });
+	await approve.focus();
+	await expect(approve).toBeFocused();
+	await expect(card.getByTestId("approval-expired")).toHaveCount(0);
+
+	// The page's clock passes the card's time; the server has not closed it.
+	await page.clock.fastForward(31 * 60_000);
+	const expired = card.getByTestId("approval-expired");
+	await expect(expired).toHaveText(EXPIRED_TEXT, SOON);
 	await expect(card.getByRole("button", { name: "Approve" })).toHaveCount(0);
 	await expect(card.getByRole("button", { name: "Deny" })).toHaveCount(0);
+	// Focus went to the message box, not to the page body (SPEC.md section 25.8).
+	await expect(
+		panel.getByRole("textbox", { name: "Message the assistant" }),
+	).toBeFocused();
 	await expectCleanInBothThemes(page);
+
+	// The server then closes the card: the same element, so the text is not said again.
+	const element = await expired.elementHandle();
+	await element?.evaluate((node, value) => node.setAttribute("data-probe", value), tag);
+	await backdateApproval(student.workspaceId);
+	await expect.poll(() => closedByServer, { timeout: 100_000 }).toBe(1);
+	await page.waitForTimeout(500);
+	await expect(card.getByTestId("approval-expired")).toHaveCount(1);
+	await expect(expired).toHaveAttribute("data-probe", tag);
+	await expect(expired).toHaveText(EXPIRED_TEXT);
+	await expect(
+		panel.getByRole("textbox", { name: "Message the assistant" }),
+	).toBeFocused();
+	expect(await desiredState(student.workspaceId)).toBe(before);
 });
 
 test("a change proposed after a read of student text carries the note", async ({

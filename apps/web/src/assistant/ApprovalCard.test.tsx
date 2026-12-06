@@ -457,6 +457,68 @@ describe("an expired card (SPEC.md section 20.5, Cards)", () => {
 		);
 	});
 
+	test("when the card's clock takes focused buttons away, the caller is told first and can move focus on", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+		const seenHeld: (Element | null)[] = [];
+		const onButtonsGone = vi.fn(() => {
+			// Called while the button is still on the page and still focused.
+			seenHeld.push(document.activeElement);
+			(document.getElementById("elsewhere") as HTMLElement).focus();
+		});
+		render(
+			<>
+				<ApprovalCard
+					card={{ ...CHANGE, expiresAt: Date.now() + 1_000 }}
+					onButtonsGone={onButtonsGone}
+					onAnswer={() => true}
+				/>
+				<textarea id="elsewhere" aria-label="elsewhere" />
+			</>,
+		);
+		const approve = screen.getByRole("button", { name: "Approve" });
+		approve.focus();
+		await act(async () => {
+			vi.advanceTimersByTime(1_500);
+		});
+		expect(onButtonsGone).toHaveBeenCalledTimes(1);
+		expect(seenHeld).toEqual([approve]);
+		expect(screen.queryByRole("button")).toBeNull();
+		expect(document.activeElement).toBe(screen.getByLabelText("elsewhere"));
+	});
+
+	test("the caller is not told when focus was not on the buttons", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+		const onButtonsGone = vi.fn();
+		render(
+			<ApprovalCard
+				card={{ ...CHANGE, expiresAt: Date.now() + 1_000 }}
+				onButtonsGone={onButtonsGone}
+				autoFocus
+				onAnswer={() => true}
+			/>,
+		);
+		await act(async () => {
+			vi.advanceTimersByTime(1_500);
+		});
+		expect(onButtonsGone).not.toHaveBeenCalled();
+		// The heading is not removed, so it keeps focus.
+		expect(document.activeElement).toBe(screen.getByRole("heading"));
+	});
+
+	test("the expired text stays one element when the server then says so too", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+		const card = { ...CHANGE, expiresAt: Date.now() + 1_000 };
+		const { rerender } = render(<ApprovalCard card={card} onAnswer={() => true} />);
+		await act(async () => {
+			vi.advanceTimersByTime(1_500);
+		});
+		const region = screen.getByTestId("approval-expired");
+		expect(region.textContent).toBe(EXPIRED_CARD_TEXT);
+		rerender(<ApprovalCard card={card} expired onAnswer={() => true} />);
+		expect(screen.getByTestId("approval-expired")).toBe(region);
+		expect(region.textContent).toBe(EXPIRED_CARD_TEXT);
+	});
+
 	test("a card already past its time shows the text at once", async () => {
 		render(
 			<ApprovalCard

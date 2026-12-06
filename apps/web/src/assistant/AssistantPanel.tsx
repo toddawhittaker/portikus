@@ -549,6 +549,17 @@ function useResolvedCard(store: ReturnType<typeof useAssistantConversation>["sto
 	return resolved;
 }
 
+/** A card closed with no decision keeps the key it had open, so it stays the same element; an answered one is drawn afresh. */
+function resolvedKey(
+	resolved: { card: ApprovalCardData; decision?: ChatCardDecision },
+	openKey: string | undefined,
+): string {
+	if (resolved.decision === undefined && openKey?.startsWith(`${resolved.card.id}:`)) {
+		return openKey;
+	}
+	return `${resolved.card.id}:resolved`;
+}
+
 function ConversationView({
 	summary,
 	onBack,
@@ -607,6 +618,10 @@ function ConversationView({
 		if (active && active !== document.body && active.isConnected) return;
 		section.current?.querySelector("textarea")?.focus();
 	}, [card]);
+	// The card that lapses on this browser's clock stays on screen and is closed by the server later: it keeps its place, so its text is said once.
+	const cardKey = card ? `${card.id}:${state.snapshotAt}:${answerResets}` : undefined;
+	const openKey = useRef(cardKey);
+	if (cardKey) openKey.current = cardKey;
 
 	// Keep the newest step in view as it streams in.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: runs as the log grows
@@ -676,9 +691,12 @@ function ConversationView({
 					<div className="pk-chat-cards" data-testid="assistant-cards">
 						{card ? (
 							<ApprovalCard
-								key={`${card.id}:${state.snapshotAt}:${answerResets}`}
+								key={cardKey}
 								card={card}
 								autoFocus
+								onButtonsGone={() =>
+									section.current?.querySelector("textarea")?.focus()
+								}
 								waiting={cards.length - 1}
 								notice={notApproved}
 								onAnswer={(optionId, confirmation) => {
@@ -688,7 +706,7 @@ function ConversationView({
 							/>
 						) : resolved ? (
 							<ApprovalCard
-								key={`${resolved.card.id}:resolved`}
+								key={resolvedKey(resolved, openKey.current)}
 								card={resolved.card}
 								decision={resolved.decision}
 								expired={resolved.decision === undefined}
