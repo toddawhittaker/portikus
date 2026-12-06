@@ -207,7 +207,7 @@ export type LinkRefusal =
  * Link a course account to an SSO account (flow step 5). Run inside the
  * confirm transaction. Locks both users rows, inserts the link, archives the
  * course workspace unless it is archived already, moves course
- * memberships, and ends every session and preview session of
+ * memberships and removals, and ends every session and preview session of
  * the course account.
  */
 export async function linkAccounts(
@@ -282,6 +282,16 @@ export async function linkAccounts(
 		where excluded.last_launch_at > lti_memberships.last_launch_at`.execute(trx);
 	await trx.deleteFrom("lti_memberships").where("user_id", "=", course.id).execute();
 
+	// A removal follows the person, or launching as the SSO account would undo it (SPEC.md section 5.2).
+	await sql`insert into lti_membership_removals (context_id, user_id, removed_at, removed_by)
+		select context_id, ${sso.id}, removed_at, removed_by from lti_membership_removals
+		where user_id = ${course.id}
+		on conflict (context_id, user_id) do nothing`.execute(trx);
+	await trx
+		.deleteFrom("lti_membership_removals")
+		.where("user_id", "=", course.id)
+		.execute();
+
 	await trx.deleteFrom("sessions").where("user_id", "=", course.id).execute();
 
 	return { ok: true, platformIssuer, archivedWorkspaceId: archived?.id ?? null };
@@ -293,7 +303,8 @@ export async function linkAccounts(
  * while the workspace still carries that archive and not a later one. Ends
  * every session that came through the course identity, with its preview
  * sessions. Returns null when the link does not exist or
- * belongs to someone else.
+ * belongs to someone else. The course account gets a copy of the
+ * platform's removals; the SSO account keeps its own.
  */
 export async function unlinkAccount(
 	trx: Kysely<Database>,
@@ -306,6 +317,13 @@ export async function unlinkAccount(
 		.returning(["platform_issuer", "archived_at"])
 		.executeTakeFirst();
 	if (!link) return null;
+	// Both accounts keep the platform's removals, so neither can launch back in (SPEC.md section 5.2).
+	await sql`insert into lti_membership_removals (context_id, user_id, removed_at, removed_by)
+		select r.context_id, ${input.courseUserId}, r.removed_at, r.removed_by
+		from lti_membership_removals r
+		join lti_contexts c on c.id = r.context_id
+		where r.user_id = ${input.userId} and c.platform_issuer = ${link.platform_issuer}
+		on conflict (context_id, user_id) do nothing`.execute(trx);
 	// Deleting a session cascades to its preview rows.
 	await trx
 		.deleteFrom("sessions")

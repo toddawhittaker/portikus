@@ -507,6 +507,90 @@ dbDescribe("account links and the role grant", () => {
 		});
 	});
 
+	describe("removals follow the link (SPEC.md section 5.2)", () => {
+		async function remove(courseId: string, userId: string) {
+			await db
+				.insertInto("lti_membership_removals")
+				.values({ context_id: courseId, user_id: userId })
+				.execute();
+		}
+
+		// The check a launch makes before it writes a membership: the launching account's rows.
+		async function removed(courseId: string, userId: string) {
+			const row = await db
+				.selectFrom("lti_membership_removals")
+				.select("user_id")
+				.where("context_id", "=", courseId)
+				.where("user_id", "=", userId)
+				.executeTakeFirst();
+			return row !== undefined;
+		}
+
+		async function courseOf(userId: string, contextId: string, issuer = LMS) {
+			const id = await insertTestLtiMembership(db, userId, { contextId, issuer });
+			await db.deleteFrom("lti_memberships").where("user_id", "=", userId).execute();
+			return id;
+		}
+
+		const unlink = (userId: string, courseUserId: string) =>
+			db.transaction().execute((trx) => unlinkAccount(trx, { userId, courseUserId }));
+
+		test("a course account removed before the link stays removed as the SSO account", async () => {
+			const sso = await insertTestUser(db);
+			const course = await insertTestLtiUser(db, LMS);
+			const c1 = await courseOf(course, "c1");
+			await remove(c1, course);
+
+			expect((await link(course, sso)).ok).toBe(true);
+			expect(await removed(c1, sso)).toBe(true);
+			expect(await removed(c1, course)).toBe(false);
+		});
+
+		test("a removal both accounts already carry moves without a conflict", async () => {
+			const sso = await insertTestUser(db);
+			const course = await insertTestLtiUser(db, LMS);
+			const c1 = await courseOf(course, "c1");
+			await remove(c1, course);
+			await remove(c1, sso);
+			expect((await link(course, sso)).ok).toBe(true);
+			expect(await removed(c1, sso)).toBe(true);
+			expect(await removed(c1, course)).toBe(false);
+		});
+
+		test("lifting after the link lifts the moved removal", async () => {
+			const sso = await insertTestUser(db);
+			const course = await insertTestLtiUser(db, LMS);
+			const c1 = await courseOf(course, "c1");
+			await remove(c1, course);
+			await link(course, sso);
+			// What an instructor's lift deletes: the row of the account the roster shows.
+			await db
+				.deleteFrom("lti_membership_removals")
+				.where("context_id", "=", c1)
+				.where("user_id", "=", sso)
+				.execute();
+			expect(await removed(c1, sso)).toBe(false);
+			expect(await removed(c1, course)).toBe(false);
+		});
+
+		test("a linked account removed and then unlinked stays removed as either account", async () => {
+			const sso = await insertTestUser(db);
+			const course = await insertTestLtiUser(db, LMS);
+			const c1 = await courseOf(course, "c1");
+			const elsewhere = await courseOf(sso, "c9", "https://other.lms");
+			await link(course, sso);
+			await remove(c1, sso);
+			await remove(elsewhere, sso);
+
+			expect(await unlink(sso, course)).not.toBeNull();
+			expect(await removed(c1, course)).toBe(true);
+			expect(await removed(c1, sso)).toBe(true);
+			// Only the unlinked platform's removals copy; the course account never reaches others.
+			expect(await removed(elsewhere, course)).toBe(false);
+			expect(await removed(elsewhere, sso)).toBe(true);
+		});
+	});
+
 	test("resolveIdentity and listLinks", async () => {
 		const sso = await insertTestUser(db, { oidc_subject: "sso-sub" });
 		const course = await insertTestLtiUser(db, LMS, {

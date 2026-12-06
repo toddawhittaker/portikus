@@ -32,12 +32,17 @@ export async function setCourseClosed(
 			.executeTakeFirst();
 		if (!course) return undefined;
 		if ((course.closed_at !== null) === change.closed) return course.closed_at;
+		// The daily sync skips a closed course, so its failed days are no longer consecutive.
 		const updated = await trx
 			.updateTable("lti_contexts")
 			.set(
 				change.closed
-					? { closed_at: sql<string>`now()`, closed_by: change.actorUserId }
-					: { closed_at: null, closed_by: null },
+					? {
+							closed_at: sql<string>`now()`,
+							closed_by: change.actorUserId,
+							roster_failed_days: 0,
+						}
+					: { closed_at: null, closed_by: null, roster_failed_days: 0 },
 			)
 			.where("id", "=", change.courseId)
 			.returning("closed_at")
