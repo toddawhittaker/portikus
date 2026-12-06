@@ -26,7 +26,7 @@ import { toAuthOptions } from "../auth-options.js";
 import { loadLtiDeps } from "../lti/deps.js";
 import { buildServer } from "../server.js";
 import { PUBLIC_URL, testConfig } from "../testing/test-support.js";
-import { targetPath } from "./lti.js";
+import { COULD_NOT_FINISH_REFUSALS, targetPath } from "./lti.js";
 
 /**
  * LTI 1.3 login and launch against a real database and a local keyset
@@ -993,6 +993,17 @@ dbDescribe("a launch from a linked course identity", () => {
 		expect(links).toHaveLength(1);
 		const me = await app.inject({ url: "/auth/me", headers: { cookie } });
 		expect(me.json().id).toBe(ssoId);
+	});
+});
+
+describe("which refusals get the 400 page", () => {
+	test("only the browser-state refusals do; every other reason gets the 401 page", () => {
+		expect([...COULD_NOT_FINISH_REFUSALS].sort()).toEqual([
+			"framed",
+			"not_top_level",
+			"state_mismatch",
+			"state_missing",
+		]);
 	});
 });
 

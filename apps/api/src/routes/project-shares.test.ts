@@ -437,14 +437,11 @@ dbTest("a closed course cannot be shared to, and is not offered", async () => {
 });
 
 dbTest(
-	"a course held by the owner's linked course account counts as the owner's",
+	"a course the owner holds after linking a course account counts as the owner's",
 	async () => {
-		await apiWorld.db
-			.deleteFrom("lti_memberships")
-			.where("user_id", "=", world.a.userId)
-			.execute();
+		// linkAccount moves the course account's memberships to the SSO account, so
+		// the membership sits on the owner and the course account has none.
 		const courseAccount = await insertTestLtiUser(apiWorld.db);
-		await insertTestLtiMembership(apiWorld.db, courseAccount);
 		await apiWorld.db
 			.insertInto("account_links")
 			.values({
