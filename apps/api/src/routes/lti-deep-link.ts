@@ -8,8 +8,10 @@ import {
 	deepLinkPage,
 	expiredPage,
 	findDeepLinkRequest,
+	handlePresentation,
 	type PickerValues,
 	pickerPage,
+	registrationGonePage,
 	returnPage,
 	takeDeepLinkRequest,
 	templateChoice,
@@ -90,11 +92,6 @@ export function registerLtiDeepLinkRoutes(
 
 		const pending = handle === "" ? undefined : await findDeepLinkRequest(db, handle);
 		if (!pending) return expired();
-		// Platforms are read now, so a registration removed meanwhile is honoured.
-		const platform = lti.platforms.find(
-			(p) => p.issuer === pending.platform_issuer && p.clientId === pending.client_id,
-		);
-		if (!platform) return expired();
 		if (!lti.toolKeyPem) {
 			request.log.warn({ reason: "no_tool_key" }, "lti deep link refused");
 			return html(
@@ -121,6 +118,21 @@ export function registerLtiDeepLinkRoutes(
 			);
 		}
 
+		// Checked last before taking the row and signing, so a registration or
+		// deployment removed while the picker was open signs nothing (SPEC.md §24.1).
+		const platform = lti.platforms.find(
+			(p) =>
+				p.issuer === pending.platform_issuer &&
+				p.clientId === pending.client_id &&
+				p.deploymentIds.includes(pending.deployment_id),
+		);
+		if (!platform) {
+			request.log.info(
+				{ reason: "deep_link_registration_gone" },
+				"lti deep link refused",
+			);
+			return html(reply, 403, registrationGonePage());
+		}
 		// Taking the row makes the handle single use, even against a second submit.
 		const taken = await takeDeepLinkRequest(db, handle);
 		if (!taken) return expired();
@@ -134,6 +146,7 @@ export function registerLtiDeepLinkRoutes(
 				{
 					title: choice.projectName,
 					url: `${config.PUBLIC_URL}/`,
+					presentation: handlePresentation(handle),
 					custom: starterCustomParameters(choice),
 				},
 			],
