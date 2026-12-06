@@ -16,6 +16,7 @@ import {
 } from "../terminal/codingAgentStatus.js";
 import { ChatView } from "./ChatView";
 import { boxText, typeInto } from "./composerTesting.js";
+import { SIDE_NOTE_CLAUDE, SIDE_NOTE_CODEX } from "./SidePanel.js";
 
 /**
  * The side conversation's pane (SPEC.md §10.2, §25.8): opened by `/btw`
@@ -166,7 +167,12 @@ test("/btw opens a labelled side pane named for the chat, with the keyboard in i
 	expect(within(panel).getByTestId("side-empty").textContent).toContain(
 		"Ask a quick question",
 	);
-	expect(panel.textContent).toContain("without tools");
+	expect(panel.querySelector(".pk-side-note")?.textContent).toBe(
+		SIDE_NOTE_CLAUDE("Claude"),
+	);
+	expect(panel.textContent).toContain("without tools, and can't change your files");
+	// Claude's side questions run with no tools, so the note never says a tool can run.
+	expect(panel.textContent).not.toContain("can still run");
 	// Ask stays focusable on an empty box and says why it does nothing.
 	const ask = screen.getByTestId("side-send");
 	expect(ask.getAttribute("aria-disabled")).toBe("true");
@@ -390,12 +396,19 @@ test("a failed side question shows the host's answer and frees the box", () => {
 	expect(sideBox().disabled).toBe(false);
 });
 
-test("a Codex chat says its side answers may run read-only commands", () => {
+test("a Codex chat promises it can't change files and that read-only-marked tools can still run", () => {
 	draw({ agent: "codex" });
 	sendFromChat("/btw");
-	expect(screen.getByTestId("side-panel").textContent).toContain(
-		"may run read-only commands",
+	const panel = screen.getByTestId("side-panel");
+	expect(panel.querySelector(".pk-side-note")?.textContent).toBe(
+		SIDE_NOTE_CODEX("Codex"),
 	);
+	expect(panel.textContent).toContain("can't change your files");
+	expect(panel.textContent).toContain(
+		"Tools that their own server marks read-only can still run here.",
+	);
+	// Not simply "read-only".
+	expect(panel.textContent).not.toContain("may run read-only commands");
 });
 
 test("a host that does not list btw gets no side pane and no side message", () => {

@@ -201,7 +201,7 @@ export const CLAUDE_CHAT_TOPIC: HelpPart["topics"][number] = {
 					question, or press Side question beside the microphone. A side conversation
 					opens beside the chat (under it when the pane is narrow), titled "Side:" and
 					the chat's name. Claude answers from what the chat already knows, even while
-					it is working, without tools, so it changes no files, and nothing you ask
+					it is working, without tools, so it can't change your files. Nothing you ask
 					there joins the chat. Ask one question at a time; Stop ends the one running. A
 					reload keeps the side conversation. Closing it forgets it, and so do{" "}
 					<code className="pk-mono-body">/clear</code>, switching agents and stopping

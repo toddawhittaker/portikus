@@ -420,6 +420,11 @@ export const ADMIN_HELP: HelpPart = {
 						change the numbers: use them to see who is using the tools, not to enforce a
 						limit.
 					</p>
+					<p>
+						Institution-provided coding-agent access is off: Portikus does not yet issue
+						a key to each student, and a shared key is never placed in a workspace.
+						Students sign in with their own accounts.
+					</p>
 				</>
 			),
 		},

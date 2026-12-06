@@ -245,7 +245,13 @@ dbDescribe("a price check from the page", () => {
 			const again = await admin("POST", `/admin/pricing/proposals/${id}/decision`, {
 				decision: "reject",
 			});
-			expect(again.statusCode).toBe(404);
+			expect(again.statusCode).toBe(409);
+			const unknown = await admin(
+				"POST",
+				"/admin/pricing/proposals/00000000-0000-4000-8000-000000000000/decision",
+				{ decision: "reject" },
+			);
+			expect(unknown.statusCode).toBe(404);
 
 			const prices = await testDb.db.selectFrom("model_prices").selectAll().execute();
 			expect(prices).toHaveLength(1);
@@ -292,10 +298,67 @@ dbDescribe("a price check from the page", () => {
 					decision: "accept",
 				},
 			);
-			expect(res.statusCode).toBe(404);
+			expect(res.statusCode).toBe(409);
 			expect(
 				await testDb.db.selectFrom("model_prices").selectAll().execute(),
 			).toHaveLength(0);
+		});
+	});
+
+	test("a check that matches the published row supersedes a stale proposal, and a later accept is 409 (SPEC.md 20.5)", async () => {
+		await withApp(async (admin) => {
+			await switchOn(admin);
+			await admin("POST", "/admin/pricing/refresh");
+			await waitForRun();
+			const [stale] = await testDb.db
+				.selectFrom("price_proposals")
+				.select("id")
+				.execute();
+			// Publish different figures by hand, then let a check report exactly those.
+			await testDb.db
+				.insertInto("model_prices")
+				.values({
+					provider: "openai",
+					model: ROW.model,
+					input_price_per_million: 1,
+					output_price_per_million: ROW.outputPricePerMillion,
+					cache_read_ratio: ROW.cacheReadRatio,
+					cache_write_ratio: ROW.cacheWriteRatio,
+					cache_ttl_seconds: ROW.cacheTtlSeconds,
+					source_url: ROW.sourceUrl,
+					source_quote: "old",
+				})
+				.execute();
+			const quote = "Model A input $1.00 per million";
+			state.page = { ok: true, html: `<p>${quote}</p>` };
+			state.client = createFakeModelClient([
+				[
+					{
+						type: "tool-call",
+						id: "c1",
+						name: "submit_rows",
+						input: { rows: [{ ...ROW, inputPricePerMillion: 1, sourceQuote: quote }] },
+					},
+					{
+						type: "finish",
+						usage: { input: 5, output: 5, cacheRead: 0, cacheWrite: 0 },
+					},
+				],
+			]);
+			await admin("POST", "/admin/pricing/refresh");
+			await waitForRun();
+			const view = (await admin("GET", "/admin/pricing")).json() as {
+				proposals: unknown[];
+			};
+			expect(view.proposals).toHaveLength(0);
+			const res = await admin(
+				"POST",
+				`/admin/pricing/proposals/${stale?.id}/decision`,
+				{ decision: "accept" },
+			);
+			expect(res.statusCode).toBe(409);
+			const prices = await testDb.db.selectFrom("model_prices").selectAll().execute();
+			expect(prices.map((p) => Number(p.input_price_per_million))).toEqual([1]);
 		});
 	});
 

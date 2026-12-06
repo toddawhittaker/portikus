@@ -40,6 +40,17 @@ export const SIDE_NOT_SENT =
 export const SIDE_BUSY =
 	"A side question is still running. Wait for its answer, or stop it, before asking another.";
 
+/**
+ * What a side conversation promises: it cannot change
+ * files, and a tool its own server marks read-only can still run. Claude's
+ * side questions run with no tools at all, so its note does not say that.
+ */
+export const SIDE_NOTE_CODEX = (name: string) =>
+	`${name} answers from this chat and can't change your files. Tools that their own server marks read-only can still run here. Nothing here joins the chat.`;
+
+export const SIDE_NOTE_CLAUDE = (name: string) =>
+	`${name} answers from this chat, without tools, and can't change your files. Nothing here joins the chat.`;
+
 /** What the chat can do with the pane: put the keyboard in it as it opens. */
 export interface SidePanelHandle {
 	focus: () => void;
@@ -204,9 +215,7 @@ export function SidePanel({
 				/>
 			</div>
 			<p className="pk-side-note">
-				{agent === "codex"
-					? `${name} answers from this chat and may run read-only commands. Nothing here joins the chat or changes your files.`
-					: `${name} answers from this chat, without tools. Nothing here joins the chat or changes your files.`}
+				{agent === "codex" ? SIDE_NOTE_CODEX(name) : SIDE_NOTE_CLAUDE(name)}
 			</p>
 			<div
 				ref={log}

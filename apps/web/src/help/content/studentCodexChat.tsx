@@ -107,9 +107,10 @@ export const CODEX_CHAT_TOPIC: HelpPart["topics"][number] = {
 					conversation beside the chat, as Codex's own{" "}
 					<code className="pk-mono-body">/side</code> does. Codex answers from what the
 					chat already knows, even while it is working, and may run read-only commands
-					to look things up; they show as rows in the side conversation. It cannot
-					change files, and nothing there joins the chat. Ask one question at a time;
-					Stop ends the one running. A reload keeps it, and closing it,{" "}
+					to look things up; they show as rows in the side conversation. It can't change
+					your files. Tools that their own server marks read-only can still run there,
+					as they do in the main chat. Nothing there joins the chat. Ask one question at
+					a time; Stop ends the one running. A reload keeps it, and closing it,{" "}
 					<code className="pk-mono-body">/clear</code>, switching agents or stopping
 					your workspace forgets it. Move the line between them by dragging it, or by
 					Tab to it and the arrow keys.

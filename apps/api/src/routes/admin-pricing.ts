@@ -73,7 +73,7 @@ export function registerAdminPricingRoutes(
 			const body = parseOr400(PriceProposalDecision, request.body ?? {}, reply);
 			if (!body) return reply;
 			const decided = await db.transaction().execute(async (trx) => {
-				type Outcome = "decided" | "missing" | "needs-output-price";
+				type Outcome = "decided" | "missing" | "not-pending" | "needs-output-price";
 				const proposal = await trx
 					.selectFrom("price_proposals")
 					.selectAll()
@@ -81,7 +81,15 @@ export function registerAdminPricingRoutes(
 					.where("status", "=", "pending")
 					.forUpdate()
 					.executeTakeFirst();
-				if (!proposal) return "missing" satisfies Outcome;
+				if (!proposal) {
+					// One already decided, or replaced by a newer check, is a conflict, not an unknown id.
+					const known = await trx
+						.selectFrom("price_proposals")
+						.select("id")
+						.where("id", "=", params.id)
+						.executeTakeFirst();
+					return (known ? "not-pending" : "missing") satisfies Outcome;
+				}
 				const accepted = body.decision === "accept";
 				// A proposal from before output prices existed has none; the admin must supply it.
 				const outputPrice =
@@ -141,6 +149,13 @@ export function registerAdminPricingRoutes(
 			});
 			if (decided === "missing")
 				return sendError(reply, 404, "NOT_FOUND", "No pending proposal with that id.");
+			if (decided === "not-pending")
+				return sendError(
+					reply,
+					409,
+					"BUSY",
+					"That proposal is no longer pending; a newer price check or an earlier decision replaced it.",
+				);
 			if (decided === "needs-output-price")
 				return sendError(
 					reply,
