@@ -379,6 +379,8 @@ test("the course profile control fits a 320 px window without scrolling sideways
 async function closableCourse(context: BrowserContext) {
 	const course = await newCourse("agentic");
 	const teacher = await createSignedInUser(context, "student");
+	// An instructor account: a student account whose courses are all closed is held at the post-course page.
+	await query("update users set role = 'instructor' where id = $1", [teacher.userId]);
 	await join(course.id, teacher.userId, "instructor");
 	const [removed] = await query<{ id: string }>(
 		`insert into users (oidc_issuer, oidc_subject, email, display_name, role)
@@ -434,8 +436,11 @@ for (const colorScheme of ["dark", "light"] as const) {
 
 			await page.setViewportSize({ width: 1280, height: 800 });
 			await page.getByRole("button", { name: "Reopen course" }).click();
-			await expect(page.getByTestId("dialog-reopen-course")).toBeVisible();
+			const reopen = page.getByTestId("dialog-reopen-course");
+			await expect(reopen).toBeVisible();
 			await expectNoViolations(page, '[data-testid="dialog-reopen-course"]');
+			await reopen.getByRole("button", { name: "Reopen course" }).click();
+			await expect(page.getByTestId("course-closed-badge")).toHaveCount(0);
 		} finally {
 			await context.close();
 		}
