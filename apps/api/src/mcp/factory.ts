@@ -45,7 +45,9 @@ function annotationsOf(operation: Operation) {
  * revoked or its owner disabled after the outer request signed in: the route
  * answers 401 without a key, so the gate writes nothing and this writes the
  * row. Either way the row names the operation, so the outer `POST /mcp`
- * request is told to write none.
+ * request is told to write none. The outer request is also the call's one
+ * count against the key's limit: the runner marks the inner request so the
+ * gate does not count it again (SPEC.md section 24.13).
  */
 function runner(app: FastifyInstance, db: Kysely<Database>, caller: McpCaller): Run {
 	const audit = async (name: string, metadata: Record<string, unknown>) => {

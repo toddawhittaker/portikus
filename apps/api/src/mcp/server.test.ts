@@ -16,6 +16,7 @@ import {
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { OPERATIONS, type Operation } from "../catalog/index.js";
+import { API_KEY_REQUESTS_PER_MINUTE, TEST_ALERTS_PER_MINUTE } from "../rate-limit.js";
 import {
 	buildTestServer,
 	MATRIX_MOCK_USERS,
@@ -701,6 +702,55 @@ dbDescribe("one audit row for each MCP request", () => {
 				status: 401,
 			}),
 		]);
+	});
+
+	test("one tool call costs the key one request, not two (SPEC.md section 24.13)", async () => {
+		const admin = await signIn("carol");
+		const key = await keyFor(admin.id, "read");
+		// Leave the key exactly one request of its minute.
+		for (let i = 1; i < API_KEY_REQUESTS_PER_MINUTE; i++) {
+			const res = await app.inject({
+				method: "GET",
+				url: "/auth/me",
+				headers: { authorization: `Bearer ${key.secret}` },
+			});
+			expect(res.statusCode, `request ${i}`).toBe(200);
+		}
+		// Each row lands just after its response, so clear them once all have.
+		await usedAfter(API_KEY_REQUESTS_PER_MINUTE - 1);
+		await testDb.db
+			.deleteFrom("audit_events")
+			.where("action", "=", "api_key.used")
+			.execute();
+		const res = await rpc(key.secret, "tools/call", {
+			name: "users_list",
+			arguments: {},
+		});
+		expect(res.statusCode).toBe(200);
+		expect(res.body).not.toContain("RATE_LIMITED");
+		expect(await usedAfter(1)).toEqual([
+			expect.objectContaining({ operation: "users.list", result: "ok", status: 200 }),
+		]);
+		// The call used the last request, so the next one is over the limit.
+		const over = await rpc(key.secret, "tools/list");
+		expect(over.statusCode).toBe(429);
+	}, 30_000);
+
+	test("a route's own 429 on a tool call still writes its row", async () => {
+		const admin = await signIn("carol");
+		const key = await keyFor(admin.id, "write");
+		for (let i = 0; i <= TEST_ALERTS_PER_MINUTE; i++) {
+			await rpc(key.secret, "tools/call", {
+				name: "run_operation",
+				arguments: { operation: "alerts.send_test", input: { body: {} } },
+			});
+		}
+		const rows = await usedAfter(TEST_ALERTS_PER_MINUTE + 1);
+		expect(rows).toHaveLength(TEST_ALERTS_PER_MINUTE + 1);
+		expect(rows.every((row) => row.operation === "alerts.send_test")).toBe(true);
+		expect(rows.at(-1)).toEqual(
+			expect.objectContaining({ result: "denied", status: 429 }),
+		);
 	});
 
 	test("reading health writes one row, naming the operation", async () => {

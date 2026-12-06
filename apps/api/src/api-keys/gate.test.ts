@@ -5,8 +5,9 @@ import { dbDescribe } from "@portikus/db/testing";
 import { expect, test, vi } from "vitest";
 import { z } from "zod";
 import type { Operation } from "../catalog/index.js";
-import { API_KEY_REQUESTS_PER_MINUTE } from "../rate-limit.js";
+import { API_KEY_REQUESTS_PER_MINUTE, TEST_ALERTS_PER_MINUTE } from "../rate-limit.js";
 import { MATRIX_MOCK_USERS, PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
+import { MCP_RUN_MARK } from "./gate.js";
 
 /**
  * The scope gate (SPEC.md sections 24.8, 24.11 and 24.13): a key reaches only
@@ -212,6 +213,57 @@ dbDescribe("limits", () => {
 			API_KEY_REQUESTS_PER_MINUTE,
 		);
 	});
+
+	test("a route's own 429 writes a row; only the per-key limit's 429 writes none", async () => {
+		const admin = await signIn("carol");
+		const key = await keyFor(admin.id, "write");
+		const statuses: number[] = [];
+		for (let i = 0; i <= TEST_ALERTS_PER_MINUTE; i++) {
+			statuses.push(
+				(await withKey(key.secret, "POST", "/admin/alerts/test", {})).statusCode,
+			);
+		}
+		expect(statuses.at(-1)).toBe(429);
+		await expect
+			.poll(async () => (await usedRows()).length)
+			.toBe(TEST_ALERTS_PER_MINUTE + 1);
+		expect((await usedRows()).at(-1)).toEqual(
+			expect.objectContaining({
+				result: "denied",
+				metadata: expect.objectContaining({
+					operation: "alerts.send_test",
+					status: 429,
+				}),
+			}),
+		);
+	});
+
+	test("the in-process MCP mark skips only the key's debit, not its scope check", async () => {
+		const admin = await signIn("carol");
+		const key = await keyFor(admin.id, "read");
+		for (let i = 0; i < API_KEY_REQUESTS_PER_MINUTE; i++) {
+			await withKey(key.secret, "GET", "/me/settings");
+		}
+		const mark = { [MCP_RUN_MARK.header]: MCP_RUN_MARK.value };
+		// The outer /mcp request already counted this call.
+		expect(
+			(await withKey(key.secret, "GET", "/me/settings", undefined, mark)).statusCode,
+		).toBe(200);
+		const scoped = await withKey(
+			key.secret,
+			"POST",
+			`/admin/users/${admin.id}/disable`,
+			{},
+			mark,
+		);
+		expect(scoped.statusCode).toBe(403);
+		expect(scoped.json().code).toBe("SCOPE_REQUIRED");
+		// The name alone, without the process's random value, is counted like any request.
+		const forged = { [MCP_RUN_MARK.header]: "guess" };
+		expect(
+			(await withKey(key.secret, "GET", "/me/settings", undefined, forged)).statusCode,
+		).toBe(429);
+	}, 30_000);
 
 	test("an unknown key is counted by the anonymous limit of its address", async () => {
 		const made = `portikus_${"x".repeat(43)}`;
