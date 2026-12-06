@@ -282,24 +282,30 @@ export async function loadSessionById(
 				.$castTo<boolean>()
 				.as("lms_instructor"),
 		)
-		// Post-course (SPEC.md section 5.2): a student whose every course is closed.
+		// Post-course (SPEC.md section 5.2): a student whose every course is closed and
+		// who teaches none; closing a course does not freeze instructors.
 		.select((eb) => {
 			// Memberships always live on the account a session belongs to after linking (ADR 0026).
-			const memberships = (open: boolean) => {
+			const memberships = (kind: "any" | "open" | "instructor") => {
 				const held = eb
 					.selectFrom("lti_memberships")
 					.innerJoin("lti_contexts", "lti_contexts.id", "lti_memberships.context_id")
 					.select("lti_memberships.user_id")
 					.whereRef("lti_memberships.user_id", "=", "users.id");
 				return eb.exists(
-					open ? held.where("lti_contexts.closed_at", "is", null) : held,
+					kind === "open"
+						? held.where("lti_contexts.closed_at", "is", null)
+						: kind === "instructor"
+							? held.where("lti_memberships.role", "=", "instructor")
+							: held,
 				);
 			};
 			return eb
 				.and([
 					eb("users.role", "=", "student"),
-					memberships(false),
-					eb.not(memberships(true)),
+					memberships("any"),
+					eb.not(memberships("open")),
+					eb.not(memberships("instructor")),
 				])
 				.$castTo<boolean>()
 				.as("post_course");
