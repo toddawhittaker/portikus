@@ -18,11 +18,11 @@ export function registerCourseRosterRoutes(
 		const user = requireUser(request);
 		const courseId = await taughtCourseId(db, request);
 		if (!courseId) return sendError(reply, 404, "NOT_FOUND", "Not found.");
-		const body = await syncCourseRoster(
+		const { response } = await syncCourseRoster(
 			{ db, lti, proxyUrl: config.OUTBOUND_PROXY_URL ?? null, log: request.log },
 			courseId,
 			`user:${user.id}`,
 		);
-		return reply.send(body);
+		return reply.send(response);
 	});
 }

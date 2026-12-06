@@ -19,6 +19,7 @@ import {
 } from "@portikus/auth";
 import { recordAudit } from "@portikus/db";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { sql } from "kysely";
 import { toAuthOptions } from "../auth-options.js";
 import type { ServerDeps } from "../deps.js";
 import { escapeHtml, sendError } from "../http.js";
@@ -214,56 +215,83 @@ export function registerLtiRoutes(
 		);
 	}
 
-	/** The course and this user's membership in it, added or refreshed. */
+	/**
+	 * The course and this user's membership in it, added or refreshed in one
+	 * transaction. Every launch moves the course's `updated_at`, which tells a
+	 * roster sync fetched before it that its roster is stale. A launch without
+	 * the roster claim keeps the stored roster URL. A member an instructor
+	 * removed stays removed (ADR 0058). Returns whether the launch may land in
+	 * the course's content: false for a removed member or a closed course.
+	 */
 	async function recordMembership(
 		launch: LtiLaunch,
 		userId: string,
 		now: string,
-	): Promise<void> {
-		if (!launch.context) return;
-		const course = await db
-			.insertInto("lti_contexts")
-			.values({
-				platform_issuer: launch.platform.issuer,
-				context_id: launch.context.id,
-				title: launch.context.title,
-				platform_name: launch.platform.name,
-				platform_client_id: launch.platform.clientId,
-				nrps_url: launch.membershipsUrl,
-			})
-			.onConflict((oc) =>
-				oc.columns(["platform_issuer", "context_id"]).doUpdateSet({
-					title: launch.context?.title ?? "",
+	): Promise<boolean> {
+		const context = launch.context;
+		if (!context) return true;
+		return db.transaction().execute(async (trx) => {
+			const course = await trx
+				.insertInto("lti_contexts")
+				.values({
+					platform_issuer: launch.platform.issuer,
+					context_id: context.id,
+					title: context.title,
 					platform_name: launch.platform.name,
 					platform_client_id: launch.platform.clientId,
 					nrps_url: launch.membershipsUrl,
-					updated_at: now,
-				}),
-			)
-			.returning("id")
-			.executeTakeFirstOrThrow();
-		await db
-			.insertInto("lti_memberships")
-			.values({
-				context_id: course.id,
-				user_id: userId,
-				role: launch.role,
-				last_launch_at: now,
-			})
-			.onConflict((oc) =>
-				oc
-					.columns(["context_id", "user_id"])
-					.doUpdateSet({ role: launch.role, last_launch_at: now }),
-			)
-			.execute();
+				})
+				.onConflict((oc) =>
+					oc.columns(["platform_issuer", "context_id"]).doUpdateSet((eb) => ({
+						title: context.title,
+						platform_name: launch.platform.name,
+						platform_client_id: launch.platform.clientId,
+						nrps_url: eb.fn.coalesce(
+							"excluded.nrps_url",
+							sql<string | null>`lti_contexts.nrps_url`,
+						),
+						updated_at: now,
+					})),
+				)
+				.returning(["id", "closed_at"])
+				.executeTakeFirstOrThrow();
+			const removal = await trx
+				.selectFrom("lti_membership_removals")
+				.select("user_id")
+				.where("context_id", "=", course.id)
+				.where("user_id", "=", userId)
+				.executeTakeFirst();
+			if (removal) return false;
+			await trx
+				.insertInto("lti_memberships")
+				.values({
+					context_id: course.id,
+					user_id: userId,
+					role: launch.role,
+					last_launch_at: now,
+				})
+				.onConflict((oc) =>
+					oc
+						.columns(["context_id", "user_id"])
+						.doUpdateSet({ role: launch.role, last_launch_at: now }),
+				)
+				.execute();
+			return course.closed_at === null;
+		});
 	}
 
-	/** Where a launch lands: a starter link's project, else its target (ADR 0058). */
+	/**
+	 * Where a launch lands: a starter link's project, else its target (ADR
+	 * 0058). A launch that may not reach the course's content lands on `/`,
+	 * where the post-course gate decides what the person sees (SPEC.md 5.2).
+	 */
 	async function landing(
 		request: FastifyRequest,
 		launch: LtiLaunch,
 		userId: string,
+		inCourse: boolean,
 	): Promise<string> {
+		if (!inCourse) return "/";
 		const starter =
 			launch.kind === "resource_link"
 				? starterFromCustom(launch.custom, config.projectTemplates)
@@ -412,8 +440,15 @@ export function registerLtiRoutes(
 			request.log.info({ reason: "disabled" }, "lti launch refused");
 			return html(reply, 403, page("Portikus could not open", NOT_AUTHORIZED));
 		}
-		await recordMembership(launch, signedIn.userId, new Date().toISOString());
-		return reply.redirect(await landing(request, launch, signedIn.userId), 303);
+		const inCourse = await recordMembership(
+			launch,
+			signedIn.userId,
+			new Date().toISOString(),
+		);
+		return reply.redirect(
+			await landing(request, launch, signedIn.userId, inCourse),
+			303,
+		);
 	}
 
 	/**
@@ -471,7 +506,7 @@ export function registerLtiRoutes(
 				page("Administrators sign in with SSO", ADMIN_BY_SSO, link),
 			);
 		}
-		await recordMembership(launch, userId, new Date().toISOString());
+		const inCourse = await recordMembership(launch, userId, new Date().toISOString());
 		// The course identity is kept so this session may unlink it.
 		await startSession(db, auth, reply, userId, { method: "lti", courseUserId });
 		await audit("auth.login", actor, userId, "ok", {
@@ -480,7 +515,7 @@ export function registerLtiRoutes(
 			linked: true,
 			...requestMetadata(request),
 		});
-		return reply.redirect(await landing(request, launch, userId), 303);
+		return reply.redirect(await landing(request, launch, userId, inCourse), 303);
 	}
 
 	app.get("/lti/jwks", async (_request, reply) => {

@@ -1,4 +1,5 @@
 import {
+	approvedOrigins,
 	courseIssuer,
 	fetchNrpsMembers,
 	NrpsError,
@@ -14,6 +15,7 @@ import { type Database, recordAudit } from "@portikus/db";
 import type { FastifyBaseLogger } from "fastify";
 import type { Kysely, Transaction } from "kysely";
 import type { LtiDeps } from "../lti/deps.js";
+import { removedMembers } from "./removals.js";
 
 /** NRPS may leave a name out; the Course page still needs something to show. */
 export const UNNAMED_MEMBER = "Name not shared";
@@ -21,11 +23,15 @@ export const UNNAMED_MEMBER = "Name not shared";
 /** The course columns roster sync reads. */
 export interface RosterCourse {
 	id: string;
+	/** The LMS's own id of the course. */
+	context_id: string;
 	platform_issuer: string;
 	platform_client_id: string | null;
 	nrps_url: string | null;
 	roster_synced_at: Date | null;
 	roster_sync_result: string | null;
+	/** Moved by every launch into the course, so a sync can tell it is stale. */
+	updated_at: Date;
 }
 
 export interface RosterDeps {
@@ -41,13 +47,27 @@ interface RosterSource {
 	clientId: string;
 	membershipsUrl: string;
 	toolKeyPem: string;
+	/** Whether the memberships URL is on one of the registration's origins (SPEC.md 24.1). */
+	approved: boolean;
+}
+
+/**
+ * How one sync ended. `stale` means a launch changed the course while the
+ * roster was fetched, twice in a row, so nothing was applied or recorded;
+ * `unavailable` means the course cannot sync at all.
+ */
+export type RosterSyncOutcome = RosterSyncResult | "stale" | "unavailable";
+
+export interface RosterSyncRun {
+	response: RosterSyncResponse;
+	outcome: RosterSyncOutcome;
 }
 
 type Counts = Omit<RosterSyncResponse, "roster">;
 
 // One API process serves every request, so a map in memory is enough to
 // keep a second sync of the same course from starting (ADR 0058).
-const inFlight = new Map<string, Promise<RosterSyncResponse>>();
+const inFlight = new Map<string, Promise<RosterSyncRun>>();
 
 const NO_CHANGES: Counts = { matched: 0, notStarted: 0, removed: 0, roleChanged: 0 };
 
@@ -56,11 +76,13 @@ export function selectRosterCourse(db: Kysely<Database>, courseId: string) {
 		.selectFrom("lti_contexts")
 		.select([
 			"id",
+			"context_id",
 			"platform_issuer",
 			"platform_client_id",
 			"nrps_url",
 			"roster_synced_at",
 			"roster_sync_result",
+			"updated_at",
 		])
 		.where("id", "=", courseId);
 }
@@ -85,6 +107,7 @@ function rosterSource(
 		clientId: course.platform_client_id,
 		membershipsUrl: course.nrps_url,
 		toolKeyPem: lti.toolKeyPem,
+		approved: approvedOrigins(platform).includes(new URL(course.nrps_url).origin),
 	};
 }
 
@@ -224,7 +247,14 @@ async function applyRoster(
 		});
 	}
 
-	const notStarted = active.filter((member) => !onRoster.has(member.userId));
+	const removed = new Set(
+		(await removedMembers(trx, course.id, course.platform_issuer)).flatMap(
+			(member) => member.subjects,
+		),
+	);
+	const notStarted = active.filter(
+		(member) => !onRoster.has(member.userId) && !removed.has(member.userId),
+	);
 	await trx
 		.deleteFrom("lti_roster_members")
 		.where("context_id", "=", course.id)
@@ -267,40 +297,43 @@ async function applyRoster(
 
 /** Record a sync that applied nothing; `roster_synced_at` is when the last sync ran. */
 async function recordFailure(
-	db: Kysely<Database>,
+	trx: Transaction<Database>,
 	courseId: string,
 	result: RosterSyncResult,
 	status: number | null,
 	actor: string,
 	now: string,
 ): Promise<void> {
-	await db.transaction().execute(async (trx) => {
-		await trx
-			.updateTable("lti_contexts")
-			.set({ roster_synced_at: now, roster_sync_result: result })
-			.where("id", "=", courseId)
-			.execute();
-		await recordAudit(trx, {
-			actor,
-			target: courseId,
-			action: "course.roster_synced",
-			result: "failed",
-			metadata: { result, ...(status !== null ? { status } : {}) },
-		});
+	await trx
+		.updateTable("lti_contexts")
+		.set({ roster_synced_at: now, roster_sync_result: result })
+		.where("id", "=", courseId)
+		.execute();
+	await recordAudit(trx, {
+		actor,
+		target: courseId,
+		action: "course.roster_synced",
+		result: "failed",
+		metadata: { result, ...(status !== null ? { status } : {}) },
 	});
 }
 
-async function runSync(
-	deps: RosterDeps,
-	courseId: string,
-	actor: string,
-): Promise<RosterSyncResponse> {
-	const { db, lti, proxyUrl, log } = deps;
-	const course = await selectRosterCourse(db, courseId).executeTakeFirstOrThrow();
-	const source = rosterSource(lti, course);
-	if (!source) return { roster: courseRoster(lti, course), ...NO_CHANGES };
+interface FetchFailure {
+	result: RosterSyncResult;
+	status: number | null;
+}
 
-	let members: NrpsMember[];
+/**
+ * The course's whole roster, or why it could not be had. A memberships URL
+ * outside the registration's approved origins gets no token request, so the
+ * roster credential never reaches it (SPEC.md 24.1).
+ */
+async function fetchRoster(
+	source: RosterSource,
+	contextId: string,
+	proxyUrl: string | null,
+): Promise<NrpsMember[] | FetchFailure> {
+	if (!source.approved) return { result: "invalid", status: null };
 	try {
 		const accessToken = await requestNrpsToken({
 			tokenUrl: source.tokenUrl,
@@ -308,40 +341,103 @@ async function runSync(
 			toolKeyPem: source.toolKeyPem,
 			proxyUrl,
 		});
-		members = await fetchNrpsMembers({
+		return await fetchNrpsMembers({
 			membershipsUrl: source.membershipsUrl,
 			accessToken,
+			contextId,
 			proxyUrl,
 		});
 	} catch (error) {
-		const result = failureResult(error);
-		const status = error instanceof NrpsError ? error.status : null;
-		log.warn({ courseId, result, status }, "roster sync failed");
-		await recordFailure(db, courseId, result, status, actor, new Date().toISOString());
-		return await finished(deps, courseId, NO_CHANGES);
+		return {
+			result: failureResult(error),
+			status: error instanceof NrpsError ? error.status : null,
+		};
 	}
+}
 
-	const active = members.filter((member) => member.status === "Active");
-	if (active.length === 0) {
-		log.warn({ courseId, result: "empty" }, "roster sync failed");
-		await recordFailure(db, courseId, "empty", null, actor, new Date().toISOString());
-		return await finished(deps, courseId, NO_CHANGES);
-	}
+/** Whether a launch changed the course's roster source or memberships since `before` was read. */
+function changedSince(before: RosterCourse, now: RosterCourse): boolean {
+	return (
+		before.nrps_url !== now.nrps_url ||
+		before.platform_client_id !== now.platform_client_id ||
+		new Date(before.updated_at).getTime() !== new Date(now.updated_at).getTime()
+	);
+}
 
-	const counts = await db.transaction().execute(async (trx) => {
-		// Holding the course row also waits out a launch refreshing it.
-		const locked = await selectRosterCourse(trx, courseId)
-			.forUpdate()
-			.executeTakeFirstOrThrow();
-		return applyRoster(trx, locked, active, actor, new Date().toISOString());
-	});
-	if (counts === "no_instructor") {
-		log.warn({ courseId, result: counts }, "roster sync failed");
-		await recordFailure(db, courseId, counts, null, actor, new Date().toISOString());
-		return await finished(deps, courseId, NO_CHANGES);
+interface Applied {
+	result: RosterSyncResult;
+	status: number | null;
+	counts: Counts;
+}
+
+/**
+ * One fetch and, under the course lock, its result applied or recorded.
+ * Every launch moves the course's `updated_at` in the same transaction as
+ * its membership, so a roster fetched before a launch is stale and applies
+ * nothing (ADR 0058).
+ */
+async function attemptSync(
+	deps: RosterDeps,
+	courseId: string,
+	actor: string,
+): Promise<RosterSyncRun | "stale"> {
+	const { db, lti, proxyUrl, log } = deps;
+	const before = await selectRosterCourse(db, courseId).executeTakeFirstOrThrow();
+	const source = rosterSource(lti, before);
+	if (!source) {
+		return {
+			response: { roster: courseRoster(lti, before), ...NO_CHANGES },
+			outcome: "unavailable",
+		};
 	}
-	log.info({ courseId, ...counts }, "roster synced");
-	return await finished(deps, courseId, counts);
+	const fetched = await fetchRoster(source, before.context_id, proxyUrl);
+
+	const applied = await db
+		.transaction()
+		.execute(async (trx): Promise<Applied | "stale"> => {
+			const locked = await selectRosterCourse(trx, courseId)
+				.forUpdate()
+				.executeTakeFirstOrThrow();
+			if (changedSince(before, locked)) return "stale";
+			const now = new Date().toISOString();
+			const failed = async (result: RosterSyncResult, status: number | null) => {
+				await recordFailure(trx, courseId, result, status, actor, now);
+				return { result, status, counts: NO_CHANGES };
+			};
+			if (!Array.isArray(fetched)) return failed(fetched.result, fetched.status);
+			const active = fetched.filter((member) => member.status === "Active");
+			if (active.length === 0) return failed("empty", null);
+			const counts = await applyRoster(trx, locked, active, actor, now);
+			if (counts === "no_instructor") return failed(counts, null);
+			return { result: "ok", status: null, counts };
+		});
+	if (applied === "stale") return "stale";
+	if (applied.result === "ok") {
+		log.info({ courseId, ...applied.counts }, "roster synced");
+	} else {
+		log.warn(
+			{ courseId, result: applied.result, status: applied.status },
+			"roster sync failed",
+		);
+	}
+	return {
+		response: await finished(deps, courseId, applied.counts),
+		outcome: applied.result,
+	};
+}
+
+/** A sync that finds the course changed under it fetches once more, then gives up quietly. */
+async function runSync(
+	deps: RosterDeps,
+	courseId: string,
+	actor: string,
+): Promise<RosterSyncRun> {
+	for (let attempt = 0; attempt < 2; attempt += 1) {
+		const run = await attemptSync(deps, courseId, actor);
+		if (run !== "stale") return run;
+	}
+	deps.log.info({ courseId, result: "stale" }, "roster sync skipped");
+	return { response: await finished(deps, courseId, NO_CHANGES), outcome: "stale" };
 }
 
 async function finished(
@@ -362,7 +458,7 @@ export function syncCourseRoster(
 	deps: RosterDeps,
 	courseId: string,
 	actor: string,
-): Promise<RosterSyncResponse> {
+): Promise<RosterSyncRun> {
 	const running = inFlight.get(courseId);
 	if (running) return running;
 	const run = runSync(deps, courseId, actor).finally(() => inFlight.delete(courseId));

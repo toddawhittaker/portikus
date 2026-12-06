@@ -59,7 +59,10 @@ const memberSchema = z.object({
 	status: z.enum(["Active", "Inactive", "Deleted"]).optional(),
 });
 
-const pageSchema = z.object({ members: z.array(memberSchema) });
+const pageSchema = z.object({
+	context: z.object({ id: z.string() }),
+	members: z.array(memberSchema),
+});
 
 export interface NrpsTokenInput {
 	/** The platform's OAuth 2 token endpoint. */
@@ -77,6 +80,8 @@ export interface NrpsMembershipsInput {
 	membershipsUrl: string;
 	/** From {@link requestNrpsToken}. Never log it. */
 	accessToken: string;
+	/** The LMS's id of the course; every page must name this course. */
+	contextId: string;
 	proxyUrl?: string | null;
 }
 
@@ -209,6 +214,7 @@ async function fetchPage(
 	outbound: OutboundFetch,
 	url: string,
 	accessToken: string,
+	contextId: string,
 ): Promise<{ members: z.infer<typeof memberSchema>[]; link: string | null }> {
 	const response = await send(outbound, url, {
 		method: "GET",
@@ -228,12 +234,16 @@ async function fetchPage(
 	if (!parsed.success) {
 		throw new NrpsError("bad_shape", "memberships page is not a member list");
 	}
+	// Another course's roster must never be applied to this one (SPEC.md 24.1).
+	if (parsed.data.context.id !== contextId) {
+		throw new NrpsError("bad_shape", "memberships page is for another course");
+	}
 	return { members: parsed.data.members, link: response.headers.get("link") };
 }
 
 /**
  * Every member of the course, following `Link: rel="next"` pages on the
- * memberships URL's own origin. Throws {@link NrpsError} on any failure, so
+ * memberships URL's own origin. Every page must name the expected course. Throws {@link NrpsError} on any failure, so
  * a caller applies a complete roster or nothing. A member listed twice is
  * kept once.
  */
@@ -256,6 +266,7 @@ export async function fetchNrpsMembers(
 			outbound,
 			url,
 			input.accessToken,
+			input.contextId,
 		);
 		seen += pageMembers.length;
 		if (seen > NRPS_MAX_MEMBERS) {
