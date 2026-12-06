@@ -1,6 +1,7 @@
 import { requireRole, requireUser } from "@portikus/auth";
 import {
 	type AdminLmsPlatforms,
+	ISSUER_TAKEN,
 	LtiPlatformsUpdate,
 	SITE_JOB_STALE_MS,
 } from "@portikus/contracts";
@@ -9,7 +10,7 @@ import { alertKeyStaffChange } from "../api-keys/staff-changes.js";
 import type { ServerDeps } from "../deps.js";
 import { parseFieldsOr400, sendError } from "../http.js";
 import { currentJob } from "../job-files.js";
-import { keysetConflict, repeatsPlatform } from "../lti/deps.js";
+import { issuerHolder, repeatsName } from "../lti/deps.js";
 import { allSiteJobs, noteSiteJobsFinished } from "../site/jobs.js";
 import { readOperatorPlatforms, readPagePlatforms } from "../site/page-files.js";
 import { submitSiteJob } from "../site/submit.js";
@@ -53,25 +54,24 @@ export function registerAdminLmsRoutes(
 		const body = parseFieldsOr400(LtiPlatformsUpdate, request.body ?? {}, reply);
 		if (!body) return reply;
 		const operator = await readOperatorPlatforms(config.LTI_PLATFORMS_FILE);
-		const clash = body.platforms.find((p) => repeatsPlatform(p, operator));
-		if (clash) {
-			return sendError(
-				reply,
-				400,
-				"VALIDATION_FAILED",
-				`${clash.name}: the operator's file already registers this name, or this issuer and client ID.`,
-			);
-		}
-		const keyset = body.platforms.find((p) =>
-			keysetConflict(p, [...operator, ...body.platforms]),
-		);
-		if (keyset) {
-			return sendError(
-				reply,
-				400,
-				"VALIDATION_FAILED",
-				`${keyset.name}: this issuer is already registered with another key set URL. One issuer has one key set.`,
-			);
+		for (const p of body.platforms) {
+			const holder = issuerHolder(p, operator);
+			if (holder) {
+				return sendError(
+					reply,
+					400,
+					"VALIDATION_FAILED",
+					`${p.name}: ${ISSUER_TAKEN} (by "${holder.name}" in the operator's file). One registration per issuer.`,
+				);
+			}
+			if (repeatsName(p, operator)) {
+				return sendError(
+					reply,
+					400,
+					"VALIDATION_FAILED",
+					`${p.name}: the operator's file already registers a platform with this name.`,
+				);
+			}
 		}
 		const names = body.platforms.map((p) => p.name).join(", ");
 		const job = await submitSiteJob(

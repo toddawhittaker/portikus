@@ -65,3 +65,27 @@ test("refuses to run without a path", () => {
 	expect(r.status).toBe(2);
 	expect(r.stderr).toContain("usage:");
 });
+
+test("refuses two registrations of one issuer and names both", async () => {
+	const path = join(dir, "twice.json");
+	const platform = {
+		name: "Canvas",
+		issuer: "https://canvas.example.edu",
+		clientId: "1",
+		authLoginUrl: "https://canvas.example.edu/auth",
+		keysetUrl: "https://canvas.example.edu/jwks",
+		deploymentIds: ["d1"],
+		mock: false,
+	};
+	await writeFile(
+		path,
+		JSON.stringify({
+			version: 1,
+			platforms: [platform, { ...platform, name: "Canvas 2", clientId: "2" }],
+		}),
+	);
+	const r = run([path]);
+	expect(r.status).toBe(1);
+	expect(r.stderr).toContain('already registered by "Canvas"');
+	expect(r.stderr).toContain("Canvas 2");
+});

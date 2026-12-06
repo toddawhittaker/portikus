@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
-import { expectNoViolations, loginAs } from "./helpers";
+import { expectNoViolations, loginAs, WEB_ORIGIN } from "./helpers";
 import {
 	LTI_ADMIN_PLATFORMS_FILE,
 	playSiteJob,
@@ -133,6 +133,94 @@ test("an http address, a name clash and missing fields are explained before send
 	await expect(dialog.getByText(/must be an https URL/).first()).toBeVisible();
 	await dialog.getByRole("button", { name: "Cancel" }).click();
 	await expect(dialog).toHaveCount(0);
+});
+
+test("a second registration of a registered issuer is refused at the issuer field", async ({
+	page,
+}) => {
+	const group = await open(page);
+	await group.getByTestId("lms-add").click();
+	await fillDialog(page, CANVAS);
+	await page.getByTestId("lms-save").click();
+	await playSiteJob();
+	await expect(group.getByTestId("lms-row")).toHaveCount(1, { timeout: 15_000 });
+	const stored = await readFile(LTI_ADMIN_PLATFORMS_FILE, "utf8");
+
+	// A new name, client ID and keyset do not make it another registration.
+	await group.getByTestId("lms-add").click();
+	const dialog = await fillDialog(page, {
+		...CANVAS,
+		name: "Canvas second",
+		clientId: "another-client",
+		keysetUrl: "https://canvas.example.edu/api/lti/other-jwks",
+	});
+	await dialog.getByTestId("lms-save").click();
+	await expect(dialog.getByText(/This issuer is already registered/)).toBeVisible();
+	await expect(dialog.getByTestId("lms-issuer")).toHaveAttribute(
+		"aria-invalid",
+		"true",
+	);
+	await expectNoViolations(page);
+
+	// Another issuer is accepted, and the stored registration is untouched until then.
+	expect(await readFile(LTI_ADMIN_PLATFORMS_FILE, "utf8")).toBe(stored);
+	await dialog.getByTestId("lms-issuer").fill("https://moodle.example.edu");
+	await dialog.getByTestId("lms-authLoginUrl").fill("https://moodle.example.edu/auth");
+	await dialog.getByTestId("lms-save").click();
+	const played = await playSiteJob();
+	expect(played.request).toMatchObject({
+		platforms: [{ name: "Canvas" }, { name: "Canvas second" }],
+	});
+	await expect(group.getByTestId("lms-row")).toHaveCount(2, { timeout: 15_000 });
+});
+
+test("the API answers 400 when a save repeats an issuer", async ({ page }) => {
+	await open(page);
+	const res = await page.request.put("/admin/lms", {
+		data: {
+			platforms: [
+				{ ...CANVAS, mock: false },
+				{ ...CANVAS, name: "Twin", clientId: "twin", mock: false },
+			],
+		},
+		headers: { origin: WEB_ORIGIN },
+	});
+	expect(res.status()).toBe(400);
+	expect(await res.text()).toContain("This issuer is already registered");
+	await expect(readFile(LTI_ADMIN_PLATFORMS_FILE, "utf8")).rejects.toThrow();
+});
+
+test("service origins are saved, shown again on edit and checked before sending", async ({
+	page,
+}) => {
+	const group = await open(page);
+	await group.getByTestId("lms-add").click();
+	const dialog = await fillDialog(page, CANVAS);
+	const origins = dialog.getByLabel("Service origins (optional)");
+	await origins.fill("https://roster.example.edu/api");
+	await dialog.getByTestId("lms-save").click();
+	await expect(dialog.getByText(/must be an https origin/)).toBeVisible();
+	await origins.fill("https://roster.example.edu\nhttps://grades.example.edu");
+	await dialog.getByTestId("lms-save").click();
+
+	const played = await playSiteJob();
+	expect(played.request).toMatchObject({
+		platforms: [
+			{
+				...CANVAS,
+				serviceOrigins: ["https://roster.example.edu", "https://grades.example.edu"],
+			},
+		],
+	});
+	await expect(group.getByTestId("lms-row")).toHaveText(/Canvas/, { timeout: 15_000 });
+	expect(await readFile(LTI_ADMIN_PLATFORMS_FILE, "utf8")).toContain(
+		"https://grades.example.edu",
+	);
+
+	await group.getByRole("button", { name: "Edit Canvas" }).click();
+	await expect(
+		page.getByTestId("lms-dialog").getByLabel("Service origins (optional)"),
+	).toHaveValue("https://roster.example.edu\nhttps://grades.example.edu");
 });
 
 test("a proxy that refuses the change is reported", async ({ page }) => {

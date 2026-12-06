@@ -56,18 +56,56 @@ describe("checking the platform dialog", () => {
 		]);
 	});
 
-	test("a name or pair another platform holds is refused, the operator's too", () => {
-		const sameName = checkDraft({ ...draftOf(canvas), clientId: "x" }, [canvas], []);
+	test("a name another platform holds is refused", () => {
+		const sameName = checkDraft(
+			{ ...draftOf(canvas), issuer: "https://other.example.edu" },
+			[canvas],
+			[],
+		);
 		expect("errors" in sameName && sameName.errors.name).toMatch(
 			/already has this name/,
 		);
-		const samePair = checkDraft(
+	});
+
+	test("an issuer another platform or the operator holds is refused at the issuer, whatever its client ID", () => {
+		const page = checkDraft(
+			{ ...draftOf(canvas), name: "Other", clientId: "another" },
+			[canvas],
+			[],
+		);
+		expect("errors" in page && page.errors).toEqual({
+			issuer:
+				"This issuer is already registered. Portikus keeps one registration per issuer.",
+		});
+		const fromOperator = checkDraft(
 			{ ...draftOf(canvas), name: "Other" },
 			[],
-			[{ ...operator, issuer: canvas.issuer, clientId: canvas.clientId }],
+			[{ ...operator, issuer: canvas.issuer }],
 		);
-		expect("errors" in samePair && samePair.errors.clientId).toMatch(
-			/already registered/,
+		expect("errors" in fromOperator && fromOperator.errors.issuer).toMatch(
+			/This issuer is already registered/,
 		);
+	});
+
+	test("service origins are one per line, optional and checked", () => {
+		const draft = {
+			...draftOf(canvas),
+			serviceOrigins: " https://roster.example.edu \n\n",
+		};
+		expect(checkDraft(draft, [], [])).toEqual({
+			platform: { ...canvas, serviceOrigins: ["https://roster.example.edu"] },
+		});
+		expect(
+			draftOf({
+				...canvas,
+				serviceOrigins: ["https://a.example.edu", "https://b.example.edu"],
+			}).serviceOrigins,
+		).toBe("https://a.example.edu\nhttps://b.example.edu");
+		const bad = checkDraft(
+			{ ...draftOf(canvas), serviceOrigins: "https://roster.example.edu/api" },
+			[],
+			[],
+		);
+		expect("errors" in bad && Object.keys(bad.errors)).toEqual(["serviceOrigins"]);
 	});
 });

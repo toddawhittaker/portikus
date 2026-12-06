@@ -14,7 +14,7 @@ from site_common import (
     LTI_ADMIN_FILE, MAX_FILE_BYTES, PROXY_HOSTS_FILE, SQUID_CONF, JobFailed, RunnerBase, journal, make_dir, open_dir,
     read_file,
 )
-from site_values import Refused, keys, check_hosts, check_platforms, keyset_clash, parse_json, url_host
+from site_values import Refused, keys, check_hosts, check_platforms, parse_json, url_host
 
 ADMIN_CONF = "admin.conf"
 LTI_CONF = "lti.conf"
@@ -155,7 +155,7 @@ class ProxyJobs(RunnerBase):
             keys(doc, ["version", "platforms"])
             if doc["version"] != 1:
                 raise Refused("invalid_request")
-            return check_platforms(doc["platforms"])
+            return check_platforms(doc["platforms"], repeated_issuers=True)
         except Refused:
             journal("lti-platforms-admin.json is not a valid page file; reading it as empty")
             return []
@@ -194,11 +194,9 @@ class ProxyJobs(RunnerBase):
     def do_lti_platforms(self, body):
         platforms = body["platforms"]
         operator = self.operator_platforms()
-        reserved = {(p.get("issuer"), p.get("clientId")) for p in operator}
-        keysets = {}
-        for p in operator:
-            keysets.setdefault(p.get("issuer"), set()).add(p.get("keysetUrl"))
-        if any((p["issuer"], p["clientId"]) in reserved or keyset_clash(p, keysets) for p in platforms):
+        # One registration per issuer across both files (SPEC.md 5.1); nothing already registered is changed.
+        reserved = {p.get("issuer") for p in operator}
+        if any(p["issuer"] in reserved for p in platforms):
             raise Refused("operator_platform")
         check_name = "." + os.path.basename(self.lti_admin_file) + ".check"
         etc_fd = open_dir(os.path.dirname(self.lti_admin_file))

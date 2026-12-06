@@ -292,9 +292,8 @@ dbDescribe("admin LMS routes (ADR 0059)", () => {
 		});
 	});
 
-	test("a pair or name the operator's file holds is refused", async () => {
+	test("an issuer or name the operator's file holds is refused", async () => {
 		await withApp(async (call) => {
-			// A mock may use https too; its pair is what the page platform repeats.
 			await writeFile(
 				operatorFile,
 				JSON.stringify({
@@ -304,11 +303,16 @@ dbDescribe("admin LMS routes (ADR 0059)", () => {
 					],
 				}),
 			);
-			const samePair = { ...canvas, name: "Other" };
-			const sameName = { ...canvas, clientId: "another", name: operatorPlatform.name };
-			expect(
-				(await call("PUT", "/admin/lms", { platforms: [samePair] })).statusCode,
-			).toBe(400);
+			const sameIssuer = { ...canvas, name: "Other", clientId: "another" };
+			const sameName = {
+				...canvas,
+				issuer: "https://other.example.edu",
+				name: operatorPlatform.name,
+			};
+			const issuer = await call("PUT", "/admin/lms", { platforms: [sameIssuer] });
+			expect(issuer.statusCode).toBe(400);
+			expect(issuer.json().message).toContain("This issuer is already registered");
+			expect(issuer.json().message).toContain(operatorPlatform.name);
 			expect(
 				(await call("PUT", "/admin/lms", { platforms: [sameName] })).statusCode,
 			).toBe(400);
@@ -316,58 +320,91 @@ dbDescribe("admin LMS routes (ADR 0059)", () => {
 		});
 	});
 
-	test("an issuer registered with another key set URL is refused", async () => {
+	test("a second registration for one issuer is refused even with another key set URL or client ID", async () => {
 		await withApp(async (call) => {
-			await writeFile(
-				operatorFile,
-				JSON.stringify({
-					version: 1,
-					platforms: [{ ...operatorPlatform, issuer: canvas.issuer }],
-				}),
-			);
-			const otherKeys = {
+			const second = {
 				...canvas,
-				keysetUrl: "https://attacker.example.com/jwks",
+				name: "Canvas two",
+				clientId: "other",
+				keysetUrl: "https://canvas.example.edu/other-jwks",
 			};
-			const refused = await call("PUT", "/admin/lms", { platforms: [otherKeys] });
+			const refused = await call("PUT", "/admin/lms", { platforms: [canvas, second] });
 			expect(refused.statusCode).toBe(400);
-			expect(refused.json().message).toContain("key set URL");
-			const twoKeys = [
-				{
-					...canvas,
-					name: "A",
-					clientId: "a",
-					keysetUrl: "https://canvas.example.edu/other-jwks",
-				},
-				{ ...canvas, name: "B", clientId: "b" },
-			];
-			await writeFile(operatorFile, JSON.stringify({ version: 1, platforms: [] }));
-			const split = await call("PUT", "/admin/lms", { platforms: twoKeys });
-			expect(split.statusCode).toBe(400);
-			expect(split.json().message).toContain("platforms.1.keysetUrl");
-			expect(split.json().message).toContain("two key set URLs");
-			expect(JSON.stringify(split.json())).not.toContain("other-jwks");
+			expect(refused.json().message).toContain("platforms.1.issuer");
+			expect(refused.json().message).toContain("This issuer is already registered");
 			expect(await requests()).toEqual([]);
 		});
 	});
 
-	test("an operator issuer with the same key set URL and its own client ID is accepted", async () => {
+	test("an operator's other issuer leaves the page free to register its own", async () => {
 		await withApp(async (call) => {
 			await writeFile(
 				operatorFile,
-				JSON.stringify({
-					version: 1,
-					platforms: [
-						{ ...operatorPlatform, issuer: canvas.issuer, keysetUrl: canvas.keysetUrl },
-					],
-				}),
+				JSON.stringify({ version: 1, platforms: [operatorPlatform] }),
 			);
 			const res = await call("PUT", "/admin/lms", { platforms: [canvas] });
 			expect(res.statusCode).toBe(202);
 		});
 	});
 
-	test("repeated names, repeated pairs and more than the limit are refused", async () => {
+	test("the view shows a repeated issuer in the page file so it can be removed, and a save keeping both is refused", async () => {
+		const twin = { ...canvas, name: "Canvas twin", clientId: "twin" };
+		await writeFile(
+			pageFile,
+			JSON.stringify({ version: 1, platforms: [canvas, twin] }),
+		);
+		await withApp(async (call) => {
+			const view = AdminLmsPlatforms.parse((await call("GET", "/admin/lms")).json());
+			expect(view.platforms).toEqual([canvas, twin]);
+			const both = await call("PUT", "/admin/lms", { platforms: [canvas, twin] });
+			expect(both.statusCode).toBe(400);
+			expect(
+				(await call("PUT", "/admin/lms", { platforms: [canvas] })).statusCode,
+			).toBe(202);
+		});
+	});
+
+	test("the view returns a page platform's service origins", async () => {
+		const withOrigins = { ...canvas, serviceOrigins: ["https://roster.example.edu"] };
+		await writeFile(pageFile, JSON.stringify({ version: 1, platforms: [withOrigins] }));
+		await withApp(async (call) => {
+			const view = AdminLmsPlatforms.parse((await call("GET", "/admin/lms")).json());
+			expect(view.platforms).toEqual([withOrigins]);
+		});
+	});
+
+	test("service origins are queued, and a path, an http origin or eleven are refused", async () => {
+		await withApp(async (call) => {
+			const withOrigins = {
+				...canvas,
+				serviceOrigins: ["https://roster.example.edu"],
+			};
+			expect(
+				(await call("PUT", "/admin/lms", { platforms: [withOrigins] })).statusCode,
+			).toBe(202);
+			const [name] = await requests();
+			const request = SiteJobRequest.parse(
+				JSON.parse(await readFile(join(jobsDir, name ?? ""), "utf8")),
+			);
+			expect(request).toMatchObject({ platforms: [withOrigins] });
+			await clearRequests();
+			const many = Array.from({ length: 11 }, (_, i) => `https://h${i}.example.edu`);
+			for (const serviceOrigins of [
+				["https://roster.example.edu/api"],
+				["http://roster.example.edu"],
+				["https://roster.example.edu:8443"],
+				["https://roster.example.edu/"],
+				many,
+			]) {
+				const res = await call("PUT", "/admin/lms", {
+					platforms: [{ ...canvas, serviceOrigins }],
+				});
+				expect(res.statusCode).toBe(400);
+			}
+		});
+	});
+
+	test("repeated names, repeated issuers and more than the limit are refused", async () => {
 		await withApp(async (call) => {
 			expect(
 				(await call("PUT", "/admin/lms", { platforms: [canvas, canvas] })).statusCode,
@@ -382,6 +419,7 @@ dbDescribe("admin LMS routes (ADR 0059)", () => {
 			const many = Array.from({ length: MAX_ADMIN_LTI_PLATFORMS + 1 }, (_, i) => ({
 				...canvas,
 				name: `LMS ${i}`,
+				issuer: `https://lms${i}.example.edu`,
 				clientId: `client${i}`,
 			}));
 			expect((await call("PUT", "/admin/lms", { platforms: many })).statusCode).toBe(
