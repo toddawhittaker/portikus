@@ -73,6 +73,20 @@ const HttpsUrl = (defaultPort: boolean) =>
 		}
 	}, "must be an https URL with a host name");
 
+/**
+ * An origin the registration's services may use: https, a host name on the
+ * default port and nothing after it, so it compares equal to a URL's origin.
+ */
+const ServiceOrigin = SiteText(500).refine((value) => {
+	if (!/^https:\/\/[!-~]+$/.test(value) || value.includes("\\")) return false;
+	try {
+		const url = new URL(value);
+		return url.origin === value && isHostName(url.hostname) && url.port === "";
+	} catch {
+		return false;
+	}
+}, "must be an https origin such as https://lms.example.edu, with no path");
+
 const Identifier = SiteField(
 	255,
 	/^[A-Za-z0-9._~:@/+=-]+$/,
@@ -123,6 +137,9 @@ const ClientSecret = SiteText(500).refine(
 
 /** At most this many page-added proxy hosts (ADR 0059). */
 export const MAX_PROXY_HOSTS = 50;
+/** At most this many service origins on one registration (SPEC.md 24.1). */
+export const MAX_SERVICE_ORIGINS = 10;
+
 /** At most this many page-registered LMS platforms (ADR 0059). */
 export const MAX_ADMIN_LTI_PLATFORMS = 20;
 
@@ -166,6 +183,9 @@ export type ProxyHostsUpdate = z.infer<typeof ProxyHostsUpdate>;
 
 // ---- Page-registered LMS platforms ----
 
+/** The page's wording for a second registration of one issuer. */
+export const ISSUER_TAKEN = "This issuer is already registered";
+
 /**
  * One LMS platform the page registers: the platforms-file version 1 shape
  * (ADR 0025), HTTPS only and never a mock (ADR 0059).
@@ -180,29 +200,27 @@ export const AdminLtiPlatform = z
 		keysetUrl: HttpsUrl(true),
 		/** Where the tool asks the platform for a token; its host is opened on 443 too. */
 		authTokenUrl: HttpsUrl(true).optional(),
+		/** Other origins the registration's services use, beyond those of its addresses (SPEC.md 24.1). */
+		serviceOrigins: z.array(ServiceOrigin).max(MAX_SERVICE_ORIGINS).optional(),
 		deploymentIds: z.array(Identifier).min(1).max(20),
 		mock: z.literal(false),
 	})
 	.strict();
 export type AdminLtiPlatform = z.infer<typeof AdminLtiPlatform>;
 
-/** Accounts are keyed by issuer and subject, so a second key set could sign in as the issuer's users. */
-function oneKeysetPerIssuer(
-	list: readonly { issuer: string; keysetUrl: string }[],
-	ctx: z.RefinementCtx,
-): void {
-	const keysets = new Map<string, string>();
+/** Portikus serves one institution: one registration per issuer (SPEC.md 5.1). */
+function onePerIssuer(list: readonly { issuer: string }[], ctx: z.RefinementCtx): void {
+	const seen = new Set<string>();
 	list.forEach((p, index) => {
-		const known = keysets.get(p.issuer);
-		if (known !== undefined && known !== p.keysetUrl) {
+		if (seen.has(p.issuer)) {
 			ctx.addIssue({
 				code: "custom",
-				path: [index, "keysetUrl"],
-				message: "One issuer cannot have two key set URLs",
+				path: [index, "issuer"],
+				message: ISSUER_TAKEN,
 			});
 			return;
 		}
-		keysets.set(p.issuer, p.keysetUrl);
+		seen.add(p.issuer);
 	});
 }
 
@@ -213,11 +231,7 @@ export const LtiPlatformsUpdate = z
 			.array(AdminLtiPlatform)
 			.max(MAX_ADMIN_LTI_PLATFORMS)
 			.refine((list) => unique(list.map((p) => p.name)), "must not repeat a name")
-			.refine(
-				(list) => unique(list.map((p) => JSON.stringify([p.issuer, p.clientId]))),
-				"must not repeat an issuer and client ID",
-			)
-			.superRefine(oneKeysetPerIssuer),
+			.superRefine(onePerIssuer),
 	})
 	.strict();
 export type LtiPlatformsUpdate = z.infer<typeof LtiPlatformsUpdate>;
@@ -231,6 +245,7 @@ export const OperatorLtiPlatform = z
 		authLoginUrl: z.string(),
 		keysetUrl: z.string(),
 		authTokenUrl: z.string().optional(),
+		serviceOrigins: z.array(z.string()).optional(),
 		deploymentIds: z.array(z.string()),
 		mock: z.boolean(),
 	})

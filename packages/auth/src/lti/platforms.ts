@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { MAX_SERVICE_ORIGINS } from "@portikus/contracts";
 import { z } from "zod";
 
 /** One LMS registration from the platforms file (ADR 0025). */
@@ -10,8 +11,44 @@ export interface LtiPlatform {
 	keysetUrl: string;
 	/** Where the tool asks for an access token; without it roster sync is unavailable. */
 	authTokenUrl?: string;
+	/**
+	 * Extra origins the registration's services (roster, grades) may use, beyond
+	 * the origins of its issuer and its three URLs. Each is an origin with no
+	 * path; https unless the registration is the mock (SPEC.md 24.1).
+	 */
+	serviceOrigins?: string[];
 	deploymentIds: string[];
 	mock: boolean;
+}
+
+/**
+ * The origins a registration approves for its services: those of its issuer,
+ * login, keyset and token URLs, then its `serviceOrigins`, each once.
+ */
+export function approvedOrigins(
+	platform: Pick<
+		LtiPlatform,
+		"issuer" | "authLoginUrl" | "keysetUrl" | "authTokenUrl" | "serviceOrigins"
+	>,
+): string[] {
+	const urls = [
+		platform.issuer,
+		platform.authLoginUrl,
+		platform.keysetUrl,
+		platform.authTokenUrl,
+	];
+	const origins = urls.flatMap((url) => (url ? [new URL(url).origin] : []));
+	return [...new Set([...origins, ...(platform.serviceOrigins ?? [])])];
+}
+
+/** True when `value` is written as an origin: http(s), a host, an optional port, no path. */
+function isOrigin(value: string): boolean {
+	try {
+		const url = new URL(value);
+		return ["https:", "http:"].includes(url.protocol) && url.origin === value;
+	} catch {
+		return false;
+	}
 }
 
 const platformSchema = z.strictObject({
@@ -21,6 +58,12 @@ const platformSchema = z.strictObject({
 	authLoginUrl: z.url(),
 	keysetUrl: z.url(),
 	authTokenUrl: z.url().optional(),
+	serviceOrigins: z
+		.array(
+			z.string().refine(isOrigin, "must be an origin such as https://lms.example.edu"),
+		)
+		.max(MAX_SERVICE_ORIGINS)
+		.optional(),
 	deploymentIds: z.array(z.string().min(1)).min(1),
 	mock: z.boolean(),
 });
@@ -54,6 +97,38 @@ function urlSchemeProblems(platform: LtiPlatform, where: string): string[] {
 			);
 		}
 	}
+	platform.serviceOrigins?.forEach((origin, index) => {
+		if (!platform.mock && !origin.startsWith("https://")) {
+			problems.push(
+				`${where}.serviceOrigins.${index}: must be an https origin (http only when mock is true)`,
+			);
+		}
+	});
+	return problems;
+}
+
+/**
+ * A problem for each registration whose issuer an earlier one already holds.
+ * Portikus serves one institution: a site may register more than one LMS
+ * platform only if their issuers differ (SPEC.md 5.1). `where` names the
+ * registration's place in the message.
+ */
+function duplicateIssuerProblems(
+	platforms: readonly Pick<LtiPlatform, "name" | "issuer">[],
+	where: (index: number) => string = (index) => `platforms.${index}`,
+): string[] {
+	const first = new Map<string, string>();
+	const problems: string[] = [];
+	platforms.forEach((platform, index) => {
+		const held = first.get(platform.issuer);
+		if (held === undefined) {
+			first.set(platform.issuer, platform.name);
+			return;
+		}
+		problems.push(
+			`${where(index)}.issuer: "${platform.issuer}" is already registered by "${held}"; remove "${platform.name}" or give it another issuer (one registration per issuer)`,
+		);
+	});
 	return problems;
 }
 
@@ -73,7 +148,6 @@ export function parsePlatformsFile(data: unknown): LtiPlatform[] {
 
 	const problems: string[] = [];
 	const names = new Set<string>();
-	const keys = new Set<string>();
 	parsed.data.platforms.forEach((platform, index) => {
 		const where = `platforms.${index}`;
 		problems.push(...urlSchemeProblems(platform, where));
@@ -81,12 +155,8 @@ export function parsePlatformsFile(data: unknown): LtiPlatform[] {
 			problems.push(`${where}.name: duplicate name "${platform.name}"`);
 		}
 		names.add(platform.name);
-		const key = JSON.stringify([platform.issuer, platform.clientId]);
-		if (keys.has(key)) {
-			problems.push(`${where}: duplicate issuer and clientId`);
-		}
-		keys.add(key);
 	});
+	problems.push(...duplicateIssuerProblems(parsed.data.platforms));
 	if (problems.length > 0) {
 		throw new PlatformsFileError(`LTI platforms file: ${problems.join("; ")}`);
 	}
@@ -112,16 +182,15 @@ export async function loadPlatformsFile(path: string): Promise<LtiPlatform[]> {
 }
 
 /**
- * The registration for an issuer and client id. When `clientId` is absent
- * the issuer must have exactly one registration.
+ * The registration for an issuer: each issuer has one (SPEC.md 5.1). When
+ * `clientId` is given it must be that registration's.
  */
 export function findPlatform(
 	platforms: readonly LtiPlatform[],
 	issuer: string,
 	clientId: string | undefined,
 ): LtiPlatform | null {
-	const matches = platforms.filter(
-		(p) => p.issuer === issuer && (clientId === undefined || p.clientId === clientId),
-	);
-	return matches.length === 1 ? (matches[0] ?? null) : null;
+	const match = platforms.find((p) => p.issuer === issuer);
+	if (!match || (clientId !== undefined && match.clientId !== clientId)) return null;
+	return match;
 }

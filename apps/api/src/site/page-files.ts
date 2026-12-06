@@ -35,6 +35,7 @@ export async function readPagePlatforms(path: string): Promise<AdminLtiPlatform[
 		authLoginUrl: p.authLoginUrl,
 		keysetUrl: p.keysetUrl,
 		...(p.authTokenUrl ? { authTokenUrl: p.authTokenUrl } : {}),
+		...(p.serviceOrigins ? { serviceOrigins: p.serviceOrigins } : {}),
 		deploymentIds: p.deploymentIds,
 		mock: false as const,
 	}));

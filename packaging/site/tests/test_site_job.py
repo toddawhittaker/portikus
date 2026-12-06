@@ -255,6 +255,7 @@ class ValueRules(unittest.TestCase):
         "sitePort": values.check_port,
         "httpsUrl": lambda v: values.check_https_url(v, False),
         "keysetUrl": lambda v: values.check_https_url(v, True),
+        "serviceOrigin": values.check_service_origin,
         "identifier": values.check_identifier,
         "groupName": values.check_group,
         "tenantId": values.check_tenant,
@@ -330,6 +331,9 @@ class Requests(Host):
              "too_many"),
             ("lti-platforms", {"platforms": [platform(), platform(clientId="other")]}, "duplicate"),
             ("lti-platforms", {"platforms": [platform(name="b"), platform(name="c")]}, "duplicate"),
+            ("lti-platforms", {"platforms": [platform(), platform(name="b", clientId="c2")]}, "duplicate"),
+            ("lti-platforms", {"platforms": [platform(serviceOrigins=["http://lms.example.edu"])]},
+             "invalid_value"),
             ("lti-platforms", {"platforms": [platform(extra=1)]}, "invalid_request"),
             ("address", {"host": "{{ 7*7 }}.example.edu", "port": 443}, "invalid_value"),
             ("address", {"host": "portikus.example.edu", "port": 3128}, "reserved_port"),
@@ -605,15 +609,52 @@ class LtiPlatforms(Host):
         self.assertEqual(status["code"], "operator_platform")
         self.assertEqual(self.fake.names(), [])
 
-    def test_an_operator_issuer_with_another_keyset_is_refused(self):
-        Path(self.path(site_common.LTI_OPERATOR_FILE)).write_text(json.dumps({"version": 1, "platforms": [
-            {"name": "Canvas", "issuer": "https://canvas.example.edu", "clientId": "operator",
-             "keysetUrl": "https://keys.example.edu/jwks", "mock": False}]}))
-        status = self.play("lti-platforms", platforms=[platform(keysetUrl="https://evil.example.com/jwks")])
-        self.assertEqual(status["code"], "operator_platform")
+    def test_an_operator_issuer_is_refused_whatever_the_client_or_keyset(self):
+        operator = {"name": "Canvas", "issuer": "https://canvas.example.edu", "clientId": "operator",
+                    "keysetUrl": "https://keys.example.edu/jwks", "mock": False}
+        Path(self.path(site_common.LTI_OPERATOR_FILE)).write_text(json.dumps({"version": 1, "platforms": [operator]}))
+        for other in (platform(keysetUrl="https://evil.example.com/jwks"), platform(name="Other"),
+                      platform(clientId="operator")):
+            with self.subTest(other=other):
+                status = self.play("lti-platforms", platforms=[other])
+                self.assertEqual(status["code"], "operator_platform")
+                self.assertEqual(self.fake.names(), [])
+        self.assertFalse(os.path.exists(self.path(site_common.LTI_ADMIN_FILE)))
+        # Another issuer is no clash, and the operator's file is never touched.
+        before = Path(self.path(site_common.LTI_OPERATOR_FILE)).read_text()
+        self.assertEqual(self.play("lti-platforms", JOB2, platforms=[
+            platform(issuer="https://moodle.example.edu")])["state"], "done")
+        self.assertEqual(Path(self.path(site_common.LTI_OPERATOR_FILE)).read_text(), before)
+
+    def test_a_repeated_issuer_in_the_request_is_refused_and_changes_nothing(self):
+        status = self.play("lti-platforms", platforms=[
+            platform(), platform(name="Other", clientId="other", keysetUrl="https://evil.example.com/jwks")])
+        self.assertEqual(status["code"], "duplicate")
         self.assertEqual(self.fake.names(), [])
-        # Another client of the same platform, with the same keyset, is no impersonation.
-        self.assertEqual(self.play("lti-platforms", JOB2, platforms=[platform()])["state"], "done")
+        self.assertFalse(os.path.exists(self.path(site_common.LTI_ADMIN_FILE)))
+
+    def test_service_origins_are_checked_and_stored(self):
+        status = self.play("lti-platforms", platforms=[platform(serviceOrigins=["https://roster.example.edu"])])
+        self.assertEqual(status["state"], "done")
+        page = Path(self.path(site_common.LTI_ADMIN_FILE))
+        self.assertEqual(json.loads(page.read_text())["platforms"][0]["serviceOrigins"],
+                         ["https://roster.example.edu"])
+        for n, (bad, code) in enumerate(((["http://roster.example.edu"], "invalid_value"),
+                                         (["https://roster.example.edu/api"], "invalid_value"),
+                                         ([f"https://h{i}.example.edu" for i in range(11)], "too_many"),
+                                         ("https://roster.example.edu", "invalid_value"))):
+            with self.subTest(bad=bad):
+                job = f"{n + 3}b8d7c1e-3f4a-4b5c-8d9e-0f1a2b3c4d5e"
+                self.assertEqual(self.play("lti-platforms", job, platforms=[platform(serviceOrigins=bad)])["code"], code)
+
+    def test_a_stored_file_with_a_repeated_issuer_syncs_as_empty_and_is_not_rewritten(self):
+        text = json.dumps({"version": 1, "platforms": [platform(), platform(name="Other", clientId="other")]})
+        Path(self.path(site_common.LTI_ADMIN_FILE)).write_text(text)
+        with contextlib.redirect_stderr(self.journal):
+            self.runner.sync()
+        self.assertNotIn("keys.example.edu", self.include(site_proxy.LTI_CONF))
+        self.assertIn("not a valid page file", self.journal.getvalue())
+        self.assertEqual(Path(self.path(site_common.LTI_ADMIN_FILE)).read_text(), text)
 
     def test_none_left_removes_the_file(self):
         self.play("lti-platforms", platforms=[platform()])

@@ -9,40 +9,33 @@ export interface LtiDeps {
 	toolKeyPem: string | null;
 }
 
-type PlatformKey = Pick<LtiPlatform, "name" | "issuer" | "clientId" | "keysetUrl">;
+type PlatformKey = Pick<LtiPlatform, "name" | "issuer">;
 
-/** True when `others` already has this platform's name, or its issuer and client ID. */
-export function repeatsPlatform(
+/** The registration in `others` that already holds this platform's issuer, if any. */
+export function issuerHolder<T extends PlatformKey>(
 	p: PlatformKey,
-	others: readonly PlatformKey[],
-): boolean {
-	return others.some(
-		(o) => o.name === p.name || (o.issuer === p.issuer && o.clientId === p.clientId),
-	);
+	others: readonly T[],
+): T | undefined {
+	return others.find((o) => o.issuer === p.issuer);
 }
 
-/**
- * True when `others` registers this issuer with another key set. Accounts are
- * keyed by issuer and subject, so a second key set for one issuer could sign
- * launches as that issuer's existing users (SPEC.md section 24).
- */
-export function keysetConflict(
-	p: PlatformKey,
-	others: readonly PlatformKey[],
-): boolean {
-	return others.some((o) => o.issuer === p.issuer && o.keysetUrl !== p.keysetUrl);
+/** True when `others` already has a platform with this platform's name. */
+export function repeatsName(p: PlatformKey, others: readonly PlatformKey[]): boolean {
+	return others.some((o) => o.name === p.name);
 }
 
 /**
  * Load the platforms at start: the operator's file, then the platforms an
  * administrator registered on the page (ADR 0059). Either file may be
  * missing; LTI is off only when neither holds a platform. An operator file
- * that is there but wrong throws PlatformsFileError and stops the start.
+ * that is there but wrong, two registrations of one issuer included, throws
+ * PlatformsFileError and stops the start.
  *
- * The page file is skipped, with `onSkipped` told why, when it is wrong. A
- * page entry that repeats an operator platform's name or issuer and client
- * ID is dropped: the operator's file wins. One that names a registered
- * issuer with another key set is dropped and reported.
+ * One registration per issuer (SPEC.md 5.1). The page file is skipped, with
+ * `onSkipped` told why, when it is wrong, so two page entries sharing an
+ * issuer load neither. A page entry that repeats an operator platform's name,
+ * or its issuer, is dropped and reported: the operator's file wins. Nothing
+ * in either file is deleted or rewritten.
  */
 export async function loadLtiDeps(
 	config: Pick<ApiConfig, "LTI_PLATFORMS_FILE" | "LTI_TOOL_KEY_FILE"> &
@@ -53,11 +46,14 @@ export async function loadLtiDeps(
 	const operator = file && existsSync(file) ? await loadPlatformsFile(file) : [];
 	const platforms = [...operator];
 	for (const p of await loadPagePlatforms(config.LTI_ADMIN_PLATFORMS_FILE, onSkipped)) {
-		if (repeatsPlatform(p, operator)) continue;
-		if (keysetConflict(p, platforms)) {
-			onSkipped(`${p.name}: its issuer is already registered with another key set URL`);
+		const holder = issuerHolder(p, operator);
+		if (holder) {
+			onSkipped(
+				`${p.name}: its issuer ${p.issuer} is already registered by "${holder.name}" in the operator's file, so this page entry is not loaded. Remove "${p.name}" on the LMS page.`,
+			);
 			continue;
 		}
+		if (repeatsName(p, operator)) continue;
 		platforms.push(p);
 	}
 	if (platforms.length === 0) return undefined;

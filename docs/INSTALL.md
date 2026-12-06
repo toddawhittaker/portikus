@@ -308,9 +308,17 @@ to register, `https://<web address>/dex/callback`. docs/OPERATIONS.md,
 ready, choose Local accounts only now and add the provider later.
 
 Portikus serves one institution. Register more than one learning system
-(LMS) platform only if their issuers differ. Planned (#2410): setup and the
-admin LMS page will refuse a second registration with an issuer that is
-already registered (docs/SPEC.md section 5.1).
+(LMS) platform only if their issuers differ. Setup refuses a platforms file
+that registers an issuer twice, and the admin LMS page refuses an issuer
+that the operator's file or the page already registers (docs/SPEC.md
+section 5.1). Nothing already registered is changed or removed: if a site
+already holds two registrations of one issuer, the API does not load the
+admin page's registration when the operator's file holds that issuer,
+loads neither of a pair on the admin page, and refuses to start on a pair
+in the operator's file, each time naming both in its log. A registration may also list
+`serviceOrigins`, up to ten extra HTTPS origins such as
+`https://roster.example.edu`, with no path, that its LMS services use
+beyond its own addresses.
 
 ### 6. Where to keep student files
 

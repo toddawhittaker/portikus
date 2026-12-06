@@ -1,5 +1,6 @@
 import {
 	AdminLtiPlatform,
+	ISSUER_TAKEN,
 	MAX_ADMIN_LTI_PLATFORMS,
 	type OperatorLtiPlatform,
 } from "@portikus/contracts";
@@ -12,6 +13,8 @@ export interface LmsDraft {
 	authLoginUrl: string;
 	keysetUrl: string;
 	authTokenUrl: string;
+	/** One origin per line. */
+	serviceOrigins: string;
 	/** One deployment ID per line. */
 	deploymentIds: string;
 }
@@ -26,6 +29,7 @@ export const EMPTY_DRAFT: LmsDraft = {
 	authLoginUrl: "",
 	keysetUrl: "",
 	authTokenUrl: "",
+	serviceOrigins: "",
 	deploymentIds: "",
 };
 
@@ -33,12 +37,22 @@ export function draftOf(platform: AdminLtiPlatform): LmsDraft {
 	return {
 		...platform,
 		authTokenUrl: platform.authTokenUrl ?? "",
+		serviceOrigins: (platform.serviceOrigins ?? []).join("\n"),
 		deploymentIds: platform.deploymentIds.join("\n"),
 	};
 }
 
+/** The non-empty trimmed lines of a text area. */
+function linesOf(text: string): string[] {
+	return text
+		.split("\n")
+		.map((line) => line.trim())
+		.filter((line) => line !== "");
+}
+
 function toPlatform(draft: LmsDraft) {
 	const authTokenUrl = draft.authTokenUrl.trim();
+	const serviceOrigins = linesOf(draft.serviceOrigins);
 	return {
 		name: draft.name.trim(),
 		issuer: draft.issuer.trim(),
@@ -46,10 +60,8 @@ function toPlatform(draft: LmsDraft) {
 		authLoginUrl: draft.authLoginUrl.trim(),
 		keysetUrl: draft.keysetUrl.trim(),
 		...(authTokenUrl ? { authTokenUrl } : {}),
-		deploymentIds: draft.deploymentIds
-			.split("\n")
-			.map((line) => line.trim())
-			.filter((line) => line !== ""),
+		...(serviceOrigins.length > 0 ? { serviceOrigins } : {}),
+		deploymentIds: linesOf(draft.deploymentIds),
 		mock: false as const,
 	};
 }
@@ -76,7 +88,7 @@ function missingFields(platform: AdminLtiPlatform): LmsErrors {
 	return errors;
 }
 
-/** A name, or an issuer and client ID, already taken, on fields with no other problem. */
+/** A name or an issuer already taken, on fields with no other problem. */
 function addClashes(
 	errors: LmsErrors,
 	platform: AdminLtiPlatform,
@@ -85,14 +97,8 @@ function addClashes(
 	if (taken.some((p) => p.name === platform.name) && !errors.name) {
 		errors.name = "Another platform already has this name.";
 	}
-	if (
-		taken.some(
-			(p) => p.issuer === platform.issuer && p.clientId === platform.clientId,
-		) &&
-		!errors.clientId
-	) {
-		errors.clientId =
-			"A platform with this issuer and client ID is already registered.";
+	if (taken.some((p) => p.issuer === platform.issuer) && !errors.issuer) {
+		errors.issuer = `${ISSUER_TAKEN}. Portikus keeps one registration per issuer.`;
 	}
 }
 

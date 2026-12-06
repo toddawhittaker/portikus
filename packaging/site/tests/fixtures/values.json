@@ -98,6 +98,30 @@
 				"https://lms.example.edu\\@evil.example.com/"
 			]
 		},
+		"serviceOrigin": {
+			"where": "lti-platforms platforms[].serviceOrigins[]",
+			"good": [
+				"https://lms.example.edu",
+				"https://roster.example.edu",
+				"https://a-b.example.edu"
+			],
+			"bad": [
+				"https://lms.example.edu/",
+				"https://lms.example.edu/api",
+				"https://lms.example.edu?x=1",
+				"https://lms.example.edu#x",
+				"https://lms.example.edu:8443",
+				"https://lms.example.edu:443",
+				"http://lms.example.edu",
+				"https://10.0.0.1",
+				"https://user@lms.example.edu",
+				"https://LMS.example.edu",
+				"lms.example.edu",
+				"https://lms.example.edu\\x",
+				"https://lms.example.edu{{ 7*7 }}",
+				""
+			]
+		},
 		"keysetUrl": {
 			"where": "lti-platforms platforms[].keysetUrl, platforms[].authTokenUrl",
 			"good": [
