@@ -679,7 +679,7 @@ test("a failed filter listing does not run the filter command", async () => {
 		const head = (await git(["rev-parse", "HEAD"], dir)).trim();
 		await expect(baselineStatus(home, "filter-list", head)).rejects.toMatchObject({
 			code: "GIT_FAILED",
-			message: "baseline status failed",
+			message: "git config cannot be read safely",
 		});
 		await expect(stat(marker)).rejects.toThrow();
 		await expect(

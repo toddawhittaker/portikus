@@ -192,6 +192,14 @@ export const AgentErrorCode = z.enum([
 	"PROJECT_NOT_FOUND",
 	"INVALID_SLUG",
 	"INVALID_URL",
+	// A clone, template or Git init that failed, sorted from Git's own
+	// output, which never leaves the agent (SPEC.md §7.6, §24.8). A failure
+	// that fits none of these stays GIT_FAILED; a full disk is STORAGE_FULL.
+	"GIT_AUTH_REQUIRED",
+	"GIT_REPO_NOT_FOUND",
+	"GIT_UNREACHABLE",
+	"GIT_TIMED_OUT",
+	"GIT_OUTPUT_TOO_LARGE",
 	"GIT_FAILED",
 	"PATH_INVALID",
 	"FILE_NOT_FOUND",
@@ -233,6 +241,13 @@ export const AgentErrorCode = z.enum([
 	"ARCHIVE_INVALID",
 ]);
 export type AgentErrorCode = z.infer<typeof AgentErrorCode>;
+
+/**
+ * The one agent message the API relays as is: the student asked for a ref
+ * that names no commit. Every other agent message is replaced by fixed
+ * wording, since it can carry text the workspace wrote (SPEC.md §24.8).
+ */
+export const UNKNOWN_REF_MESSAGE = "That Git ref does not name a commit.";
 
 /**
  * Standard error response from the workspace agent (SPEC.md §27). The agent is

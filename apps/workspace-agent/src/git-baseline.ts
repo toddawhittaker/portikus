@@ -22,7 +22,7 @@ import {
 	projectDir,
 	showFromRev,
 } from "./git.js";
-import { runGit } from "./git-runner.js";
+import { readGit, runGit } from "./git-runner.js";
 
 /** Directories that must not be copied into the baseline object. */
 const BASELINE_SKIP = new Set(["node_modules", ".git", "dist", ".next"]);
@@ -422,20 +422,11 @@ export async function baselineStatus(
 	if (!(await isRepoRoot(dir))) return emptyStatus();
 	const kind = await runGit(["cat-file", "-t", objectId], dir, 64);
 	if (!kind.ok) {
-		options.log?.debug({ stderr: kind.stderr }, "baseline object missing");
+		options.log?.debug({ exitCode: kind.exitCode }, "baseline object missing");
 		throw new AgentFailure("GIT_FAILED", "baseline object missing");
 	}
-	// `--no-ext-diff` does not disable content filters.
-	const config = await contentFilterOverrides(dir);
-	if (!config) throw new AgentFailure("GIT_FAILED", "baseline status failed");
-	const diff = await runGit(
-		["diff", "-z", "--no-ext-diff", "--name-status", "--find-renames", objectId],
-		dir,
-		32 * 1024 * 1024,
-		GIT_TIMEOUT_MS,
-		{ config },
-	);
-	const untracked = await runGit(
+	const diff = await baselineNameStatus(dir, objectId);
+	const untracked = await readGit(
 		["ls-files", "-z", "--others", "--exclude-standard"],
 		dir,
 		32 * 1024 * 1024,
@@ -445,7 +436,7 @@ export async function baselineStatus(
 	}
 	if (!diff.ok || !untracked.ok) {
 		options.log?.debug(
-			{ stderr: diff.stderr || untracked.stderr },
+			{ diffExitCode: diff.exitCode, untrackedExitCode: untracked.exitCode },
 			"baseline status failed",
 		);
 		throw new AgentFailure("GIT_FAILED", "baseline status failed");
@@ -469,21 +460,35 @@ export async function baselineStatus(
 	return status;
 }
 
+/**
+ * Each changed path against the baseline object. It runs under the read-only
+ * policy, so the session review starts no filter, hook, external diff or
+ * submodule status, and takes no lock (SPEC.md §12.6, §12.7, §24.2).
+ */
+function baselineNameStatus(dir: string, objectId: string) {
+	return readGit(
+		[
+			"diff",
+			"-z",
+			"--no-ext-diff",
+			// Like status, a dirty submodule is not looked into.
+			"--ignore-submodules=dirty",
+			"--name-status",
+			"--find-renames",
+			objectId,
+		],
+		dir,
+		32 * 1024 * 1024,
+	);
+}
+
 /** Where a path sits relative to the baseline object, including a rename. */
 async function baselinePathState(
 	dir: string,
 	objectId: string,
 	relPath: string,
 ): Promise<PathState> {
-	const config = await contentFilterOverrides(dir);
-	if (!config) throw new AgentFailure("GIT_FAILED", "baseline status failed");
-	const result = await runGit(
-		["diff", "-z", "--no-ext-diff", "--name-status", "--find-renames", objectId],
-		dir,
-		32 * 1024 * 1024,
-		GIT_TIMEOUT_MS,
-		{ config },
-	);
+	const result = await baselineNameStatus(dir, objectId);
 	const state: PathState = { unmerged: false };
 	if (!result.ok) return state;
 	for (const entry of baselineEntries(result.stdout.toString(), "")) {

@@ -1008,6 +1008,17 @@ request with `GIT_TERMINAL_PROMPT=0` and is abandoned after five minutes; it
 writes into a temporary directory that is renamed on success and removed on
 failure, so a failed clone leaves nothing behind.
 
+A URL that carries credentials is refused by the same rule: any user name
+on `http` or `https`, a user name with a password on `ssh`, and a query or
+fragment on any form. A bare `git@` on `ssh` and the `user@host:path` form
+stay allowed. A failed clone, template or `git init` answers one of a few
+fixed codes, sorted by the agent from Git's output: a sign-in is needed, no
+repository is at the address, the address cannot be reached, Git timed
+out, Git printed too much, the home folder is full (`STORAGE_FULL`), or
+another failure. The control plane turns each into a fixed sentence for
+the student. Git's own text is never logged, returned or shown, because it
+can echo a URL or a credential helper's output (§24.8).
+
 The saved layout of §7.5 is one JSON document per project:
 
 ```json
@@ -6016,6 +6027,8 @@ Added by Epic 69 (ADR 0080): the AI key is a provider's secret that the administ
 - `AI_TEST_BASE_URL` is an environment setting for the browser tests: it points the model client at a local fake server with a plain fetch. The API refuses to start with it set when `NODE_ENV` is `production`.
 
 Added by the 2026-12 security review: in production no workspace receives a shared institutional provider key (#2419, section 10.6). Before anything reaches the AI provider, secret-looking values in tool results, log text and alert details are replaced with a marker, and the stored provider key is tied to the address it was saved with (#2469, section 20.5). A whole-server restore revokes every API key (#2424, section 24.9). Changing or turning off any alert destination requires the step-up proof (#2473, section 5.3).
+
+Added by Epic 88 (#2476): text a workspace wrote never reaches a platform log or a browser through an error. The API answers every workspace-agent failure with fixed wording for its code and never relays the agent's message; the one exception is the shared fixed sentence for an unknown Git ref, relayed only on an exact match. A request log line names the error code only, never the response body's message. The agent never logs Git's standard error (§7.6, STACK.md section 15, ADR 0012).
 
 Added by Epic 85 (#2494): Ansible tasks that render files holding secrets (the API, worker and controller environment files) never show their content in Ansible's output or its `--diff`.
 

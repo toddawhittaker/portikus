@@ -1,6 +1,12 @@
 import { requireUser } from "@portikus/auth";
 import type { ApiConfig } from "@portikus/config";
-import type { AgentErrorCode, ApiErrorCode, Project } from "@portikus/contracts";
+import {
+	type AgentErrorCode,
+	type ApiErrorCode,
+	PATTERN_INVALID_MESSAGE,
+	type Project,
+	UNKNOWN_REF_MESSAGE,
+} from "@portikus/contracts";
 import type { Database } from "@portikus/db";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type { Kysely, Selectable } from "kysely";
@@ -73,61 +79,103 @@ export type OwnedProject = (
 	reply: FastifyReply,
 ) => Promise<ProjectRow | null>;
 
-/** The status and code each agent error becomes (SPEC.md §27). */
-const AGENT_ERROR_STATUS: Partial<
-	Record<AgentErrorCode | "AGENT_UNAVAILABLE", [number, ApiErrorCode]>
-> = {
-	PROJECT_EXISTS: [409, "PROJECT_EXISTS"],
-	PROJECT_NOT_FOUND: [404, "PROJECT_NOT_FOUND"],
-	INVALID_SLUG: [400, "INVALID_SLUG"],
-	INVALID_URL: [400, "INVALID_URL"],
-	GIT_FAILED: [400, "GIT_FAILED"],
-	PATH_INVALID: [400, "PATH_INVALID"],
-	FILE_NOT_FOUND: [404, "FILE_NOT_FOUND"],
-	FILE_EXISTS: [409, "FILE_EXISTS"],
-	DIRECTORY_EXISTS: [409, "DIRECTORY_EXISTS"],
-	FILE_CHANGED: [412, "FILE_CHANGED"],
-	FILE_TOO_LARGE: [413, "FILE_TOO_LARGE"],
-	NOT_A_DIRECTORY: [400, "NOT_A_DIRECTORY"],
-	ARCHIVE_INVALID: [422, "ARCHIVE_INVALID"],
-	BAD_REQUEST: [400, "VALIDATION_FAILED"],
-	CHECK_NOT_FOUND: [404, "CHECK_NOT_FOUND"],
-	CHECK_RUNNING: [409, "CHECK_RUNNING"],
-	CHECK_NOT_RUNNING: [404, "CHECK_NOT_RUNNING"],
-	PATTERN_INVALID: [400, "PATTERN_INVALID"],
-	// Recovery points (SPEC.md §15, ADR 0020). There is no API code for a
-	// refused archive, so it reads as a request that cannot be carried out.
-	BUSY: [409, "BUSY"],
-	STORAGE_FULL: [507, "STORAGE_FULL"],
-	RECOVERY_POINT_INVALID: [422, "VALIDATION_FAILED"],
-	RESTORE_INCOMPLETE: [500, "INTERNAL"],
-	INTERNAL: [500, "INTERNAL"],
-	ROLLBACK_COPY_EXISTS: [409, "BUSY"],
-	// The agent answers these with a 500 of its own, so the control plane is
-	// reporting a failure upstream of it rather than one of its own.
-	SEARCH_FAILED: [502, "SEARCH_FAILED"],
-	WATCH_FAILED: [502, "WATCH_FAILED"],
+/** Clone and template failures the student can act on (SPEC.md §7.6). */
+const GIT_MESSAGE = {
+	GIT_AUTH_REQUIRED:
+		"That repository needs a sign-in. Use a public repository, or set up a Git credential in a terminal first.",
+	GIT_REPO_NOT_FOUND: "No repository was found at that address.",
+	GIT_UNREACHABLE: "The workspace could not reach that address.",
+	GIT_TIMED_OUT:
+		"Git took too long and was stopped. Try again, or clone it in a terminal.",
+	GIT_OUTPUT_TOO_LARGE:
+		"Git printed more than the workspace allows. Try it in a terminal.",
+	GIT_FAILED: "Git could not finish that operation.",
 };
 
-/** A student-facing message that replaces the agent's own, by agent code. */
-const AGENT_ERROR_MESSAGE: Partial<
-	Record<AgentErrorCode | "AGENT_UNAVAILABLE", string>
-> = {
-	RESTORE_INCOMPLETE:
+/**
+ * The status, code and message each agent error becomes (SPEC.md §27). The
+ * agent's own message is never relayed: it can carry text the workspace
+ * wrote, such as Git's output, and a relayed message reaches the browser and
+ * the request log (SPEC.md §24.1, §24.8, ADR 0012).
+ */
+const AGENT_ERRORS: Partial<Record<AgentErrorCode, [number, ApiErrorCode, string]>> = {
+	PROJECT_EXISTS: [409, "PROJECT_EXISTS", "A project with that name already exists."],
+	PROJECT_NOT_FOUND: [
+		404,
+		"PROJECT_NOT_FOUND",
+		"That project was not found in the workspace.",
+	],
+	INVALID_SLUG: [400, "INVALID_SLUG", "That project name is not allowed."],
+	INVALID_URL: [400, "INVALID_URL", "That repository address cannot be cloned."],
+	GIT_AUTH_REQUIRED: [400, "GIT_FAILED", GIT_MESSAGE.GIT_AUTH_REQUIRED],
+	GIT_REPO_NOT_FOUND: [400, "GIT_FAILED", GIT_MESSAGE.GIT_REPO_NOT_FOUND],
+	GIT_UNREACHABLE: [400, "GIT_FAILED", GIT_MESSAGE.GIT_UNREACHABLE],
+	GIT_TIMED_OUT: [400, "GIT_FAILED", GIT_MESSAGE.GIT_TIMED_OUT],
+	GIT_OUTPUT_TOO_LARGE: [400, "GIT_FAILED", GIT_MESSAGE.GIT_OUTPUT_TOO_LARGE],
+	GIT_FAILED: [400, "GIT_FAILED", GIT_MESSAGE.GIT_FAILED],
+	PATH_INVALID: [400, "PATH_INVALID", "That path is not allowed."],
+	FILE_NOT_FOUND: [404, "FILE_NOT_FOUND", "That file or folder was not found."],
+	FILE_EXISTS: [409, "FILE_EXISTS", "Something with that name already exists."],
+	DIRECTORY_EXISTS: [409, "DIRECTORY_EXISTS", "A folder already has that name."],
+	FILE_CHANGED: [412, "FILE_CHANGED", "The file changed on disk since it was opened."],
+	FILE_TOO_LARGE: [413, "FILE_TOO_LARGE", "That is over the size limit."],
+	NOT_A_DIRECTORY: [400, "NOT_A_DIRECTORY", "That is not a folder."],
+	ARCHIVE_INVALID: [
+		422,
+		"ARCHIVE_INVALID",
+		"That zip file is damaged or unsafe to unpack.",
+	],
+	BAD_REQUEST: [
+		400,
+		"VALIDATION_FAILED",
+		"The workspace could not carry out that request.",
+	],
+	CHECK_NOT_FOUND: [404, "CHECK_NOT_FOUND", "That check was not found."],
+	CHECK_RUNNING: [409, "CHECK_RUNNING", "That check is already running."],
+	CHECK_NOT_RUNNING: [404, "CHECK_NOT_RUNNING", "That check is not running."],
+	PATTERN_INVALID: [400, "PATTERN_INVALID", PATTERN_INVALID_MESSAGE],
+	// Recovery points (SPEC.md §15, ADR 0020). There is no API code for a
+	// refused archive, so it reads as a request that cannot be carried out.
+	BUSY: [
+		409,
+		"BUSY",
+		"The workspace is busy with another operation. Try again shortly.",
+	],
+	STORAGE_FULL: [
+		507,
+		"STORAGE_FULL",
+		"Your home folder is full. Delete files, then try again.",
+	],
+	RECOVERY_POINT_INVALID: [
+		422,
+		"VALIDATION_FAILED",
+		"That recovery point could not be read.",
+	],
+	RESTORE_INCOMPLETE: [
+		500,
+		"INTERNAL",
 		"The project may be partly restored. Restore the 'Before restore' point to undo.",
+	],
+	INTERNAL: [500, "INTERNAL", "The workspace could not complete that request."],
+	ROLLBACK_COPY_EXISTS: [409, "BUSY", "A previous restore left files set aside."],
+	// The agent answers these with a 500 of its own, so the control plane is
+	// reporting a failure upstream of it rather than one of its own.
+	SEARCH_FAILED: [502, "SEARCH_FAILED", "The search could not be completed."],
+	WATCH_FAILED: [
+		502,
+		"WATCH_FAILED",
+		"The workspace could not watch that project for changes.",
+	],
 };
 
 /** Report an agent failure to the browser; anything else is a real error. */
 export function sendAgentError(reply: FastifyReply, error: unknown): FastifyReply {
 	if (!(error instanceof AgentCallError)) throw error;
-	const mapped = AGENT_ERROR_STATUS[error.code];
+	const mapped =
+		error.code === "AGENT_UNAVAILABLE" ? undefined : AGENT_ERRORS[error.code];
 	if (mapped) {
-		return sendError(
-			reply,
-			mapped[0],
-			mapped[1],
-			AGENT_ERROR_MESSAGE[error.code] ?? error.message,
-		);
+		const message = error.message === UNKNOWN_REF_MESSAGE ? error.message : mapped[2];
+		return sendError(reply, mapped[0], mapped[1], message);
 	}
 	return sendError(
 		reply,

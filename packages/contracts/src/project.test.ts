@@ -129,6 +129,30 @@ test("CloneUrl rejects credentials in the URL", () => {
 	expect(CloneUrl.safeParse("https://github.com/example/re@po.git").success).toBe(true);
 });
 
+test("CloneUrl refuses a password, a query or a fragment, built at run time", () => {
+	// Built here, not written out, so the commit carries no credential-shaped text.
+	const secret = ["s3", "cr", "et"].join("");
+	const host = "git.example";
+	for (const url of [
+		`https://student:${secret}@${host}/a/repo.git`,
+		`ssh://student:${secret}@${host}/a/repo.git`,
+		`https://${host}/a/repo.git?token=${secret}`,
+		`https://${host}/a/repo.git#${secret}`,
+		`ssh://git@${host}/a/repo.git?${secret}`,
+		`git@${host}:a/repo.git?${secret}`,
+		`git@${host}:a/repo.git#${secret}`,
+	]) {
+		expect(CloneUrl.safeParse(url).success).toBe(false);
+	}
+	for (const url of [
+		`git@${host}:a/repo.git`,
+		`ssh://git@${host}/a/repo.git`,
+		`https://${host}/a/repo.git`,
+	]) {
+		expect(CloneUrl.safeParse(url).success).toBe(true);
+	}
+});
+
 test("CloneUrl rejects an option-looking argument", () => {
 	expect(CloneUrl.safeParse("--upload-pack=whoami").success).toBe(false);
 	expect(CloneUrl.safeParse("-https://github.com/example/repo").success).toBe(false);

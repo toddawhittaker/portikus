@@ -195,7 +195,7 @@ function hasControlCharacter(value: string): boolean {
 
 /**
  * Whether a scheme-based URL carries credentials. A secret in a clone URL
- * ends up in logs and in `.git/config`, so it is refused (SPEC.md §24.8).
+ * ends up in logs and in `.git/config`, so it is refused (SPEC.md §7.6, §24.8).
  * A bare `git@` on an ssh URL is the ordinary way to name the remote account
  * and carries no secret, so it stays allowed; on http and https any userinfo
  * is a token or a password.
@@ -222,10 +222,12 @@ export const CloneUrl = z
 		if (/\s/.test(value)) return false;
 		// A leading hyphen would be read as an option by git.
 		if (value.startsWith("-")) return false;
+		// A query or fragment is where a token or signed parameter travels.
+		if (value.includes("?") || value.includes("#")) return false;
 		const scheme = /^(https?|ssh):\/\/[^/]/.exec(value)?.[1];
 		if (scheme) return !hasCredentials(value, scheme);
 		return SCP_LIKE.test(value);
-	}, "must be an http, https, ssh or user@host:path Git URL without credentials");
+	}, "must be an http, https, ssh or user@host:path Git URL without credentials, a query or a fragment");
 export type CloneUrl = z.infer<typeof CloneUrl>;
 
 /** One configured project template (SPEC.md §7.2). */

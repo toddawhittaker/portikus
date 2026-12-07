@@ -290,8 +290,10 @@ test.skipIf(!haveGit)("a failed clone leaves nothing behind", async () => {
 		gitInit: true,
 	});
 	expect(response.statusCode).toBe(500);
-	expect(response.json().error.code).toBe("GIT_FAILED");
-	expect(response.json().error.message).not.toBe("");
+	expect(response.json().error).toEqual({
+		code: "GIT_REPO_NOT_FOUND",
+		message: "no repository was found at that address",
+	});
 	expect(await readdir(projectsRoot)).toEqual([]);
 	await origin.stop();
 });
@@ -836,7 +838,7 @@ test("clone and init run git with the filesystem monitor turned off", async () =
 		});
 		expect(cloned.statusCode).toBe(500);
 		expect(cloned.json()).toEqual({
-			error: { code: "GIT_FAILED", message: "fatal: no such repository" },
+			error: { code: "GIT_FAILED", message: "git failed" },
 		});
 		const fresh = await create({ slug: "fresh", source: "new", gitInit: true });
 		expect(fresh.statusCode).toBe(201);

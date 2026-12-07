@@ -8,19 +8,21 @@ import type {
 } from "fastify";
 import { LogController } from "fastify";
 
-interface CapturedError {
-	code: string | null;
-	message: string | null;
-}
-
 /**
- * Error details pulled off a response body, keyed by request. A WeakMap keeps
+ * Error codes pulled off a response body, keyed by request. A WeakMap keeps
  * this out of the request type and lets the entry go when the request does.
  */
-const captured = new WeakMap<FastifyRequest, CapturedError>();
+const captured = new WeakMap<FastifyRequest, string>();
 
-/** Pick code and message out of the three error body shapes we produce. */
-function readErrorBody(payload: string): CapturedError | null {
+/**
+ * A fixed error code, never free text. A body's message can carry text a
+ * workspace wrote, such as Git's own output relayed by an agent, so only the
+ * code reaches a log line (STACK.md §15, ADR 0012).
+ */
+const ERROR_CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
+
+/** Pick the code out of the error body shapes we produce: `{error: {code}}` or `{code}`. */
+function readErrorCode(payload: string): string | null {
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(payload);
@@ -30,26 +32,11 @@ function readErrorBody(payload: string): CapturedError | null {
 	if (typeof parsed !== "object" || parsed === null) return null;
 	const body = parsed as Record<string, unknown>;
 	const nested = body.error;
-	if (typeof nested === "object" && nested !== null) {
-		const inner = nested as Record<string, unknown>;
-		return {
-			code: typeof inner.code === "string" ? inner.code : null,
-			message: typeof inner.message === "string" ? inner.message : null,
-		};
-	}
-	const code = typeof body.code === "string" ? body.code : null;
-	const message = typeof body.message === "string" ? body.message : null;
-	if (code === null && message === null) return null;
-	return { code, message };
-}
-
-/** Keep a long error message from swamping the line. */
-const MAX_ERROR_LENGTH = 200;
-
-function truncate(message: string): string {
-	return message.length <= MAX_ERROR_LENGTH
-		? message
-		: `${message.slice(0, MAX_ERROR_LENGTH)}\u2026`;
+	const code =
+		typeof nested === "object" && nested !== null
+			? (nested as Record<string, unknown>).code
+			: body.code;
+	return typeof code === "string" && ERROR_CODE.test(code) ? code : null;
 }
 
 function isJson(reply: FastifyReply): boolean {
@@ -73,7 +60,7 @@ function requestLine(
 	reply: FastifyReply,
 	path: string,
 ): Record<string, unknown> {
-	const details = captured.get(request);
+	const code = captured.get(request);
 	const user = (request as { user?: { id?: string } }).user;
 	const params = request.params as { id?: unknown } | undefined;
 
@@ -91,8 +78,7 @@ function requestLine(
 	if (params && typeof params.id === "string" && path.startsWith("/workspaces/")) {
 		line.workspaceId = params.id;
 	}
-	if (details?.code) line.code = details.code;
-	if (details?.message) line.error = truncate(details.message);
+	if (code) line.code = code;
 	return line;
 }
 
@@ -140,8 +126,8 @@ export function registerRequestLogging<Log extends FastifyBaseLogger>(
 	// the end of an async handler, and Fastify then answers the request twice.
 	app.addHook("onSend", (request, reply, payload, done) => {
 		if (reply.statusCode >= 400 && typeof payload === "string" && isJson(reply)) {
-			const details = readErrorBody(payload);
-			if (details) captured.set(request, details);
+			const code = readErrorCode(payload);
+			if (code) captured.set(request, code);
 		}
 		done(null, payload);
 	});

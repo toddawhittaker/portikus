@@ -1,5 +1,5 @@
 import type { GitDiff, GitStatus } from "@portikus/contracts";
-import { GitStatusQuery, ProjectPath } from "@portikus/contracts";
+import { GitStatusQuery, ProjectPath, UNKNOWN_REF_MESSAGE } from "@portikus/contracts";
 import type { FastifyInstance } from "fastify";
 import { FakeFileError } from "./fs-model.js";
 import { emptyStatus, type FakeAgentState } from "./state.js";
@@ -47,10 +47,7 @@ export function registerGitRoutes(app: FastifyInstance, s: FakeAgentState): void
 			// names no commit, as the real agent answers (SPEC.md §12.6).
 			const atRef = diffs?.[`${ref}:${path}`];
 			if (!atRef) {
-				return fileError(
-					reply,
-					new FakeFileError("BAD_REQUEST", "That Git ref does not name a commit."),
-				);
+				return fileError(reply, new FakeFileError("BAD_REQUEST", UNKNOWN_REF_MESSAGE));
 			}
 			return atRef;
 		}

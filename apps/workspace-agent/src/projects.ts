@@ -22,9 +22,9 @@ import {
 } from "@portikus/contracts";
 import { errorMessage } from "@portikus/observability";
 import { emptyDirectory, removeTree } from "./beneath.js";
-import { AgentFailure, errorCode, saysNoSpace } from "./errors.js";
+import { AgentFailure, errorCode, gitFailure, saysNoSpace } from "./errors.js";
 import { isDirectory } from "./fs-helpers.js";
-import { runGit, STDERR_LIMIT } from "./git-runner.js";
+import { runGit } from "./git-runner.js";
 import {
 	checkSlug,
 	fdPath,
@@ -168,23 +168,13 @@ export async function getProject(slug: string, homeDir: string): Promise<AgentPr
 /** Clone and init print little; past this the child is killed. */
 const GIT_OUTPUT_LIMIT = 8 * 1024 * 1024;
 
-/** Run git through runGit, which never prompts for credentials (SPEC.md §24.6). */
+/**
+ * Run git through runGit, which never prompts for credentials (SPEC.md §24.6).
+ * A failure carries a fixed code and message, never Git's own text (SPEC.md §24.8).
+ */
 async function git(args: string[], cwd: string, timeout?: number): Promise<void> {
 	const result = await runGit(args, cwd, GIT_OUTPUT_LIMIT, timeout);
-	if (result.ok) return;
-	const reason = result.timedOut
-		? "git timed out"
-		: result.overflow
-			? "git printed too much output"
-			: `git exited with status ${result.exitCode}`;
-	// A clone or template on a full disk must say so (SPEC.md §27).
-	if (saysNoSpace(result.stderr)) {
-		throw new AgentFailure("STORAGE_FULL", "no space left in the home folder");
-	}
-	throw new AgentFailure(
-		"GIT_FAILED",
-		result.stderr.slice(-STDERR_LIMIT).trim() || reason,
-	);
+	if (!result.ok) throw gitFailure(result);
 }
 
 /**
