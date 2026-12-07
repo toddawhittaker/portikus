@@ -109,11 +109,21 @@ enough_free_space() {
 # its header, and a 16-byte tag for each 64 KiB chunk.
 age_bound() { echo $(($1 + ($1 / 65536 + 1) * 16 + 65536)); }
 
-# private_stage DIR PREFIX -- a new 0700 directory in DIR for the copy of a
-# set that a restore checks and then reads (SPEC.md section 24.9).  Beside
+# private_stage DIR PREFIX -- a new 0700 directory in DIR for the encrypted
+# copy of a set that a restore checks and then reads (SPEC.md section 24.9).  Beside
 # the set, since /tmp may be too small.  The caller works inside it by
 # relative paths, so another account that can write DIR cannot swap it out.
 private_stage() { (umask 077 && mktemp -d -p "$1" "${2}.XXXXXX"); }
+
+# private_runtime -- a new 0700 directory on the runtime tmpfs (/run for
+# root, the account's own runtime folder otherwise) for a restore's key copy
+# and decrypted scratch, so a crash or power loss never leaves either on a
+# disk, least of all beside the sets the key opens (SPEC.md section 24.9).
+private_runtime() {
+  local base=/run
+  [ "$EUID" = 0 ] || base=${XDG_RUNTIME_DIR:-/run/user/${EUID}}
+  (umask 077 && mktemp -d -p "$base" portikus-restore.XXXXXX)
+}
 
 # room_for DIR BYTES -- whether DIR's filesystem has BYTES free, so a
 # restore refuses up front rather than failing part way through its copy.

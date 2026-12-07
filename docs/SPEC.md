@@ -6226,8 +6226,10 @@ itself up.
   two uploads never act on a key that has changed. While a key is
   replaced the recipients file lists the old and the new public key, and
   only the new one once the swap is done, so a swap that stops anywhere
-  still leaves a key and recipients a backup starts with. No replaced key
-  is ever deleted.
+  still leaves a key and recipients a backup starts with. A backup on the
+  server encrypts each set to the installed key's own public key alone,
+  so a swap stopped before its last step never leaves later sets readable
+  with the replaced key. No replaced key is ever deleted.
   The "not yet downloaded" reminder clears only after a download has been
   sent in full; an upload never clears it.
 - **Sets are authenticated.** Each set carries an HMAC-SHA256 of its
@@ -6240,15 +6242,21 @@ itself up.
   MACs restores only with root's explicit `--unverified`. A decrypted
   MANIFEST over 4 MiB is refused (ADR 0044, "Authenticated sets").
 - **A restore uses only the bytes it checked.** Both restores first copy
-  the key, the MANIFEST, its MAC and each file they need into a private
-  0700 folder beside the set, refusing links, special files and any file
-  larger than its MANIFEST entry allows, then check and decrypt only that
-  copy and never read the set again. A set that another account can still
-  write cannot hand PostgreSQL or Incus anything but what was checked.
-  The copy needs free space beside the set as large as the files it
-  copies, which a restore checks before copying anything; on ZFS, btrfs
-  and XFS the copy clones blocks and uses little of it. Each payload's
-  copy is deleted as soon as it has been used.
+  the encrypted MANIFEST, its MAC and each encrypted file they need into a
+  private 0700 folder beside the set, refusing links, special files and
+  any file larger than its MANIFEST entry allows, then check and decrypt
+  only that copy and never read the set again. A set that another account
+  can still write cannot hand PostgreSQL or Incus anything but what was
+  checked. The copy of the key and the decrypted MANIFEST go in a private
+  0700 folder on the runtime tmpfs instead (`/run`, or the account's own
+  runtime folder), so a crash or power loss never leaves either on a disk
+  beside the sets. Decrypted indexes (file names and checksums, which can
+  be large) stay in the folder beside the set, each only until it is
+  checked or its volume has been sampled. Once it has read the MANIFEST, and before copying any other file,
+  a restore checks that there is free space beside the set as large as
+  those files; on ZFS, btrfs and XFS the copy clones blocks and uses
+  little of it. Each payload's copy is deleted as soon as it has been
+  used.
 - **Git metadata never blocks a restore.** A set's index records each
   repository's HEAD only when it is a SHA-1 or SHA-256 object id, and
   otherwise none. A restore leaves an older set's uncheckable Git entry
@@ -6285,6 +6293,8 @@ itself up.
   the host's status, and the admin Backups tab shows it read-only as not
   set up, last copy succeeded (when, and the newest set sent) or last
   copy failed (when, and that the reason is in the server's journal).
+  A run after a failure that finds the newest set already sent records
+  success, so the failure does not linger once it is fixed.
   Nothing on the page changes the setup (#2540).
   Encryption of the server's live storage is
   the operator's duty (below).

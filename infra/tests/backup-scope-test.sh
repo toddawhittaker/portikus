@@ -48,6 +48,9 @@ HOME_VOL=${INST}-home
 REC_VOL=${INST}-recovery
 log="${work}/calls.log"
 export FAKE_LOG="$log"
+# Where a restore keeps its key copy and plain text, in place of /run/user/<uid>.
+export XDG_RUNTIME_DIR="${work}/run"
+mkdir -m 0700 "$XDG_RUNTIME_DIR"
 
 mkdir -p "${work}/bin"
 # incus: logs every call; `list` shows every kind of volume there is.
@@ -212,8 +215,17 @@ case "\$cmd" in
     fi
     cat "${work}/volume.tar.gz" ;;
   "incus image show"*) ;;
+  "sudo systemctl stop portikus-api portikus-worker")
+    printf 'unchecked indexes left after the checks: %s\n' "\$(find "${work}" -path '*/.restore.*' -name '*.index.raw' | wc -l)" >>"\$FAKE_LOG"
+    # The restore is killed outright, as by a power loss, once its checks are done.
+    [ -z "\${FAKE_KILL_RESTORE:-}" ] || kill -9 "\$PPID" ;;
   "sudo systemctl start portikus-api")
     printf 'payloads still copied at API start: %s\n' "\$(find "${work}" -path '*/.restore.*/*.age' ! -name MANIFEST.age ! -name '*.index.age' | wc -l)" >>"\$FAKE_LOG" ;;
+  "incus storage volume file pull"*"${REC_VOL}/"*)
+    # The recovery volume is sampled last, so the home's index is done with.
+    printf 'home index left while the last volume is sampled: %s\n' "\$(find "${work}" -path '*/.restore.*' -name "${HOME_VOL}.index" | wc -l)" >>"\$FAKE_LOG"
+    path=\$(sed -E 's|^.* workspace-data ws-[0-9a-f]{24}-[a-z]+/(.*) - --project portikus\$|\1|' <<<"\$cmd")
+    tar -xzOf "${work}/volume.tar.gz" "backup/volume/\${path}" ;;
   "incus storage volume list"*) printf '%s\n' \${FAKE_EXISTING:-} ;;
   "incus storage volume file pull"*)
     path=\$(sed -E 's|^.* workspace-data ws-[0-9a-f]{24}-[a-z]+/(.*) - --project portikus\$|\1|' <<<"\$cmd")
@@ -597,6 +609,8 @@ expect "the marker is root's, readable by the API, and put in place by rename" \
   "[ \"\$(stat -c %a '${notice_dir}/restore/notice.json')\" = 644 ] && [[ \"\$notice_script\" == *'chown root:root'* && \"\$notice_script\" == *'mv '*'/var/lib/portikus/restore/notice.json'* ]]"
 expect "each payload's private copy is deleted once it has been used" \
   "grep -qx 'payloads still copied at API start: 0' '$log'"
+expect "each decrypted index is deleted once checked, its checked copy once its volume is sampled" \
+  "grep -qx 'unchecked indexes left after the checks: 0' '$log' && grep -qx 'home index left while the last volume is sampled: 0' '$log'"
 expect "restore samples the plainly named file" "grep -q 'file pull .*projects/demo/a.txt' '$log'"
 expect "restore leaves the names with a tab or a newline out of the sample" "! grep -qE 'tab|line\\.txt' '$log'"
 
@@ -989,6 +1003,20 @@ expect "restore_uses_only_verified_bytes: PostgreSQL and Incus get only the byte
   "[ \$(grep -c '^consumed ' '$log') = 4 ] && ! grep '^consumed ' '$log' | awk '{ print \$NF }' | grep -qvxF \"\$verified\""
 expect "restore_uses_only_verified_bytes: the restore's private copy is gone afterwards" \
   "! find '$(dirname "$d")' -maxdepth 1 -name '.restore.*' | grep -q ."
+
+echo "--- a killed restore leaves no key or plain text beside the set ---"
+d=$(doctored killed)
+FAKE_KILL_RESTORE=1 run_restore --target-name portikus-rehearsal 10.101.0.210 "$d" >/dev/null 2>&1
+left="$(dirname "$d")"
+expect "the killed restore left its encrypted copies beside the set" \
+  "find '$left' -path '*/.restore.*' -name 'db.dump.age' | grep -q ."
+expect "and no key copy or decrypted MANIFEST there, only checked indexes besides" \
+  "! find '$left' -path '*/.restore.*' -type f ! -name '*.age' ! -name MANIFEST.mac ! -name '*.index' | grep -q . && ! grep -rlq 'AGE-SECRET-KEY' '$left'"
+expect "its key copy and MANIFEST were in the private runtime folder, and no index" \
+  "grep -rlq 'AGE-SECRET-KEY' '$XDG_RUNTIME_DIR' && find '$XDG_RUNTIME_DIR' -name MANIFEST | grep -q . && ! find '$XDG_RUNTIME_DIR' -name '*.index*' | grep -q ."
+rm -rf "${XDG_RUNTIME_DIR:?}"/* "$left"/.restore.*
+run_restore --check "$newest" >/dev/null 2>&1
+expect "a restore that ends leaves nothing in the private runtime folder" "[ -z \"\$(ls -A '$XDG_RUNTIME_DIR')\" ]"
 
 echo "--- authenticated sets (ADR 0044) ---"
 # refuse_forged LABEL SET PATTERN -- refused by PATTERN, before anything on the VM changes.

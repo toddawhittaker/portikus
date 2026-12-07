@@ -700,6 +700,16 @@ printf '%s\n' "$old" >"${work}/state/sent"
 bash "$offsite" push >/dev/null 2>&1
 expect_eq "a later failure records failed" failed "$(result_of result)"
 expect_eq "and keeps the newest set already sent" "$old" "$(result_of newest_set)"
+# The operator fixes the cause, and the newest set had already gone.
+printf '%s\n' "$newest" >"${work}/state/sent"
+out=$(bash "$offsite" push 2>&1)
+check "a run after a failure that finds the newest set already sent" grep -q 'already sent' <<<"$out"
+expect_eq "records success, so the Backups tab stops showing the failure" success "$(result_of result)"
+expect_eq "with that set as the newest on the target" "$newest" "$(result_of newest_set)"
+recorded=$(result_of finished_at)
+sleep 1
+bash "$offsite" push >/dev/null 2>&1
+expect_eq "a further run with nothing to send keeps the time of the last result" "$recorded" "$(result_of finished_at)"
 
 echo
 echo "backup-offsite-test: ${pass} passed, ${fail} failed"

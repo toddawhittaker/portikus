@@ -273,6 +273,16 @@ budget=$(( $(df -B1 --output=avail "$BACKUP_DIR" | tail -1 | tr -d ' ') - MIN_FR
 used=$((5 * FILE_OVERHEAD))
 install -d -m 0700 "$work" "$scratch"
 manifest="${scratch}/MANIFEST"
+# On a server the key helper lists only the installed key in the recipients
+# file, and the replaced one too only while it swaps them; a swap stopped
+# between its last two renames leaves both listed.  So each set here is
+# encrypted to the installed key alone, or every later one would still open
+# with the replaced key (SPEC.md section 24.9).  The unit cannot write /etc,
+# so the file itself is put right by the helper's next upload.
+if [ "$local_mode" = yes ]; then
+  python3 "$MAC_SCRIPT" recipient "$MAC_KEY" >"${scratch}/recipients" || die "cannot read the signing key ${MAC_KEY}"
+  RECIPIENTS="${scratch}/recipients"
+fi
 
 # Each listing is read with $(...), not through a pipe, so a failed listing
 # stops the run instead of reading as an empty one.
