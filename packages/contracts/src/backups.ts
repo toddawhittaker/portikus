@@ -174,6 +174,33 @@ export const HostBackupDump = z
 	.strict();
 export type HostBackupDump = z.infer<typeof HostBackupDump>;
 
+/** The off-site target's host name, as backup-offsite.sh accepts it. */
+export const OFFSITE_HOST_PATTERN = /^[A-Za-z0-9]([A-Za-z0-9.-]{0,252}[A-Za-z0-9])?$/;
+
+/**
+ * The off-site copy of a server that backs itself up (SPEC.md §24.9, ADR
+ * 0050), read-only: whether a target is set and how the last push went. No
+ * user, path, key or error text; the reason for a failure stays in the
+ * server's journal (STACK.md §15).
+ */
+export const HostOffsiteStatus = z
+	.object({
+		setUp: z.boolean(),
+		/** Null until a push sends a set or fails, and while not set up. */
+		lastPush: z
+			.object({
+				result: z.enum(["success", "failed"]),
+				finishedAt: Timestamp,
+				/** The newest set the target holds, as far as the server knows. */
+				newestSet: BackupStamp.nullable(),
+				host: z.string().regex(OFFSITE_HOST_PATTERN).nullable(),
+			})
+			.strict()
+			.nullable(),
+	})
+	.strict();
+export type HostOffsiteStatus = z.infer<typeof HostOffsiteStatus>;
+
 /** The status the host writes back on every channel run. */
 export const HostBackupStatus = z
 	.object({
@@ -211,6 +238,8 @@ export const HostBackupStatus = z
 			})
 			.strict()
 			.optional(),
+		/** Absent from a VM whose sets a separate host takes, and from older hosts. */
+		offsite: HostOffsiteStatus.optional(),
 	})
 	.strict();
 export type HostBackupStatus = z.infer<typeof HostBackupStatus>;

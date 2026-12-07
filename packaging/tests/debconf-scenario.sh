@@ -325,6 +325,111 @@ EOF
 	check_no_leak LDAP-PASSWORD-0123456789
 	check_not_started "everything on /dev/sdb may be erased (storage_confirm)"
 	;;
+ldap-switch)
+	# A new directory through dpkg-reconfigure is refused while accounts are
+	# not carried over to it, with the way to do that; an unchanged one, and
+	# one no account can reach, pass (SPEC.md section 24.13).
+	install_with <<'EOF'
+portikus portikus/public_host string portikus.example.edu
+portikus portikus/tls select internal
+portikus portikus/provider select ldap
+portikus portikus/ldap_host string ad.example.edu
+portikus portikus/ldap_schema select ad
+portikus portikus/ldap_ip_allow string 10.0.0.5
+portikus portikus/ldap_bind_dn string cn=portikus,ou=Services,dc=example,dc=edu
+portikus portikus/ldap_bind_password password LDAP-PASSWORD-0123456789
+portikus portikus/ldap_user_base_dn string ou=People,dc=example,dc=edu
+portikus portikus/ldap_user_filter string (objectClass=person)
+portikus portikus/storage select file
+portikus portikus/storage_size string 1
+EOF
+	check_started
+	# PostgreSQL holds one account from the directory, not yet carried over.
+	adduser --system --group --no-create-home postgres >/dev/null
+	python3 -c 'import base64; uid, conn = b"uid=ann,ou=People,dc=example,dc=edu", b"ldap"
+print(base64.urlsafe_b64encode(b"\x0a" + bytes([len(uid)]) + uid + b"\x12" + bytes([len(conn)]) + conn).decode().rstrip("="))' >/tmp/dex-subjects
+	chmod 0644 /tmp/dex-subjects
+	cat >/usr/bin/psql <<'EOF'
+#!/bin/sh
+for a; do [ "$a" = -c ] && { echo 1; exit 0; }; done
+sql=$(cat)
+case "$sql" in
+*upstream_issuer*) echo "accounts: $*" >>/tmp/psql.log; cat /tmp/dex-subjects ;;
+esac
+EOF
+	chmod 0755 /usr/bin/psql
+	# psql runs as postgres, which makes the log in /tmp.
+	rm -f /tmp/psql.log
+	DEBIAN_FRONTEND=noninteractive dpkg-reconfigure portikus >/tmp/install.log 2>&1 || {
+		cat /tmp/install.log >&2
+		fail "an unchanged directory was refused"
+	}
+	! grep -qsF accounts: /tmp/psql.log || fail "an unchanged directory read the accounts"
+	ui_new_directory() {
+		: >/tmp/systemctl.log
+		rm -f /tmp/ui-done
+		tmux kill-server 2>/dev/null || true
+		tmux new-session -d -s ui -x 100 -y 30 \
+			"DEBIAN_FRONTEND=dialog dpkg-reconfigure portikus 2>/tmp/install.log; touch /tmp/ui-done; sleep 600"
+		# Each earlier answer as it was, one screen at a time.
+		for _ in $(seq 40); do
+			before=$(screen)
+			case "$before" in *"Directory server:"*) break ;; esac
+			keys Enter
+			for _ in $(seq 50); do [ "$(screen)" = "$before" ] || break; sleep 0.1; done
+		done
+		wait_for "Directory server:"
+		clear_field
+		typed "$1"
+		# Every later answer as it was, through the summary.
+		for _ in $(seq 40); do
+			[ ! -e /tmp/ui-done ] || return 0
+			keys Enter
+		done
+		ui_done
+	}
+	ui_new_directory ad2.example.edu
+	grep -qF 'accounts: ' /tmp/psql.log || fail "the accounts were not read"
+	grep -qF 'namespace=ldap:ad2.example.edu:636/ou=people,dc=example,dc=edu' /tmp/psql.log ||
+		fail "the accounts were not counted against the new directory: $(cat /tmp/psql.log)"
+	grep -qF '1 LDAP account is not yet carried over to the new directory' /tmp/install.log ||
+		{ cat /tmp/install.log >&2; fail "the refusal did not name the account"; }
+	grep -qF "Admin page's Sign-in tab" /tmp/install.log || fail "the refusal did not name the admin page"
+	grep -qF 'These are the same people' /tmp/install.log || fail "the refusal did not say how to carry accounts over"
+	expect "$CONFIG" portikus_ldap_host '"ad.example.edu"'
+	! setup_started || fail "setup was started after the refusal"
+	check_no_leak LDAP-PASSWORD-0123456789
+	# Once no account is left to carry over, the same change is saved.
+	: >/tmp/dex-subjects
+	ui_new_directory ad2.example.edu
+	expect "$CONFIG" portikus_ldap_host '"ad2.example.edu"'
+	setup_started || { cat /tmp/install.log >&2; fail "setup was not started for the new directory"; }
+	expect "$SECRETS" portikus_ldap_bind_password '"LDAP-PASSWORD-0123456789"'
+	# `portikus setup` checks portikus.yaml against the site view setup last
+	# wrote, so a hand edit cannot skip the check either.
+	cat >/etc/portikus/site-view.json <<'EOF'
+{"version": 1, "provider": "ldap", "ldapHost": "ad2.example.edu", "ldapUserBaseDn": "ou=People,dc=example,dc=edu"}
+EOF
+	printf '#!/bin/sh\necho "ansible ran"\n' >/usr/local/bin/ansible-playbook
+	chmod 0755 /usr/local/bin/ansible-playbook
+	sh /usr/bin/portikus setup >/tmp/setup.log 2>&1 || { cat /tmp/setup.log >&2; fail "setup refused the settings in force"; }
+	grep -qx 'ansible ran' /tmp/setup.log || fail "setup did not run the play"
+	python3 -c 'import base64; uid, conn = b"uid=ann,ou=People,dc=example,dc=edu", b"ldap"
+print(base64.urlsafe_b64encode(b"\x0a" + bytes([len(uid)]) + uid + b"\x12" + bytes([len(conn)]) + conn).decode().rstrip("="))' >/tmp/dex-subjects
+	sed -i 's/^portikus_ldap_host: .*/portikus_ldap_host: ad3.example.edu/' "$CONFIG"
+	if sh /usr/bin/portikus setup >/tmp/setup.log 2>&1; then
+		fail "setup applied a hand-edited directory with an account not carried over"
+	fi
+	! grep -qx 'ansible ran' /tmp/setup.log || fail "setup ran the play after refusing"
+	grep -qF 'Setup did not run' /tmp/setup.log || { cat /tmp/setup.log >&2; fail "setup did not say why it stopped"; }
+	grep -qF '1 LDAP account is not yet carried over to the new directory' /tmp/setup.log ||
+		fail "setup's refusal did not name the account"
+	# The admin page's open trial of those settings is the root job's to apply.
+	mkdir -p /var/lib/portikus/site-state
+	printf '{"id": "0b8d7c1e-3f4a-4b5c-8d9e-0f1a2b3c4d5e", "config": "%s"}\n' "$(sha256sum "$CONFIG" | cut -d' ' -f1)" \
+		>/var/lib/portikus/site-state/trial.json
+	sh /usr/bin/portikus setup >/tmp/setup.log 2>&1 || { cat /tmp/setup.log >&2; fail "setup refused the admin page's trial"; }
+	;;
 oidc-missing-secret)
 	install_with <<'EOF'
 portikus portikus/public_host string portikus.example.edu

@@ -39,6 +39,8 @@ const GUARD_SETTINGS = {
 	acceptableUseText: null,
 	codingAgentsAutoUpdate: false,
 	acceptableUseVersion: 1,
+	studentRetentionMonths: 24,
+	retentionUnwarnedCount: 0,
 };
 
 const STUDENT_ROW = {
@@ -51,6 +53,7 @@ const STUDENT_ROW = {
 	disabledAt: null,
 	shutdownGraceSeconds: 30,
 	dexLocal: false,
+	retentionHold: false,
 	preferredUsername: null,
 	issuer: null,
 	lastLoginAt: null,
@@ -75,6 +78,7 @@ const ADMIN_ROW = {
 	disabledAt: "2026-01-01T00:00:00.000Z",
 	shutdownGraceSeconds: null,
 	dexLocal: false,
+	retentionHold: false,
 	preferredUsername: null,
 	issuer: null,
 	lastLoginAt: null,

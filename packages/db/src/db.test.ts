@@ -658,6 +658,7 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 					"0078_assistant_approval_session",
 					"0079_project_missing_since",
 					"0080_restore_notice",
+					"0081_student_retention",
 					"0082_alert_incus",
 				]);
 				throw rollback;
@@ -2059,6 +2060,7 @@ describe("resource guard migration", MIGRATION_TEST_TIMEOUT, () => {
 						"0078_assistant_approval_session",
 						"0079_project_missing_since",
 						"0080_restore_notice",
+						"0081_student_retention",
 						"0082_alert_incus",
 					]);
 					// It takes 0019 when it arrives.
@@ -2191,6 +2193,7 @@ describe("resource guard migration", MIGRATION_TEST_TIMEOUT, () => {
 						"0078_assistant_approval_session",
 						"0079_project_missing_since",
 						"0080_restore_notice",
+						"0081_student_retention",
 						"0082_alert_incus",
 					]);
 					throw rollback;

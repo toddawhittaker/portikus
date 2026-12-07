@@ -23,6 +23,7 @@ export const USER_COLUMNS = [
 	"preferred_username",
 	"oidc_issuer",
 	"last_login_at",
+	"retention_hold",
 ] as const;
 
 /** The users-row part of an AdminUser; markers and workspace are added by listAdminUsers. */
@@ -38,6 +39,7 @@ function toAdminUser(row: {
 	preferred_username: string | null;
 	oidc_issuer: string;
 	last_login_at: Date | null;
+	retention_hold: boolean;
 }): Omit<AdminUser, "markers" | "workspace" | "dexLocal"> {
 	return {
 		id: row.id,
@@ -52,6 +54,7 @@ function toAdminUser(row: {
 		preferredUsername: row.preferred_username,
 		issuer: row.oidc_issuer,
 		lastLoginAt: row.last_login_at ? new Date(row.last_login_at).toISOString() : null,
+		retentionHold: row.retention_hold,
 	};
 }
 

@@ -26,7 +26,8 @@ else
 	mkdir -p "$pkg/usr/share/portikus/ansible/roles/portikus/files"
 	cp "$repo_root/infra/ansible/roles/portikus/files/worker-grants.sql" \
 		"$pkg/usr/share/portikus/ansible/roles/portikus/files/"
-	mkdir -p "$pkg/usr/lib/portikus"
+	mkdir -p "$pkg/usr/bin" "$pkg/usr/lib/portikus"
+	cp "$repo_root/packaging/bin/portikus" "$pkg/usr/bin/"
 	cp "$repo_root/packaging/alerts/alerts-job" "$repo_root/packaging/rootjob/portikus_rootjob.py" \
 		"$repo_root/packaging/site/write-settings" "$pkg/usr/lib/portikus/"
 	cat >"$pkg/DEBIAN/control" <<EOF
@@ -53,7 +54,7 @@ fi
 
 cp "$repo_root/packaging/tests/debconf-scenario.sh" "$work/"
 failed=0
-for scenario in dex-file entra-vg google-disk ldap-unconfirmed oidc-missing-secret reconfigure no-debconf-keys unanswered unconfigured-secret setup-running worker-account alerts-upgrade restart-failure tls-default seeded-certificate pending-certificate lab-preseed upgrade-preseed upgrade-hand-delete \
+for scenario in dex-file entra-vg google-disk ldap-unconfirmed ldap-switch oidc-missing-secret reconfigure no-debconf-keys unanswered unconfigured-secret setup-running worker-account alerts-upgrade restart-failure tls-default seeded-certificate pending-certificate lab-preseed upgrade-preseed upgrade-hand-delete \
 	ui-storage-default ui-cache-small-disk ui-cache-existing-file ui-host-short ui-host-full ui-summary-no ui-email ui-preview ui-move-hand-suffix ui-cert ui-reconfigure-seeded; do
 	# The container's host name is what the web address question suggests.
 	hostname=portikus
