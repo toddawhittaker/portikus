@@ -12,7 +12,7 @@ import {
 	unlink,
 } from "node:fs/promises";
 import { join } from "node:path";
-import type { Readable } from "node:stream";
+import { Readable } from "node:stream";
 import {
 	isSecretPath,
 	MAX_DOWNLOAD_BYTES,
@@ -26,6 +26,7 @@ import {
 	type WriteFileResponse,
 } from "@portikus/contracts";
 import { type Located, locate, openLocatedFile, removeTree } from "./beneath.js";
+import { readBounded } from "./bounded-read.js";
 import { AgentFailure, errorCode, FileChanged } from "./errors.js";
 import { isInside } from "./inside.js";
 import { fdPath, type OpenProject, openDirAt, withProject } from "./project-dir.js";
@@ -196,13 +197,30 @@ export interface ReadFileResult {
 	stream?: Readable;
 }
 
-/** Hash an open file from its start, leaving it open. */
-async function hashHandle(handle: FileHandle): Promise<string> {
-	const hash = createHash("sha256");
-	for await (const chunk of handle.createReadStream({ start: 0, autoClose: false })) {
-		hash.update(chunk as Buffer);
+/**
+ * Read an open file whole, from its start, within the editor's budget. The
+ * type and size come from the handle itself, and a file that grows while it
+ * is read stops one byte past the budget (SPEC.md §11.2, §24.2).
+ */
+async function readEditorBytes(handle: FileHandle): Promise<Buffer> {
+	const read = await readBounded(handle, MAX_EDITOR_FILE_BYTES);
+	if (read.status === "ok") return read.bytes;
+	if (read.status === "directory") throw isDirectoryError();
+	if (read.status === "not-regular") {
+		throw new AgentFailure("BAD_REQUEST", "not a regular file");
 	}
-	return hash.digest("hex");
+	throw new AgentFailure("FILE_TOO_LARGE", "that file is too large to open here");
+}
+
+/**
+ * The etag of an open file, leaving it open. Every etag a conditional save
+ * can carry came from a file within the editor's budget, so a larger file is
+ * refused rather than hashed.
+ */
+async function hashHandle(handle: FileHandle): Promise<string> {
+	return createHash("sha256")
+		.update(await readEditorBytes(handle))
+		.digest("hex");
 }
 
 function sniffContentType(sample: Buffer): string {
@@ -243,13 +261,17 @@ export async function readFileAt(
 			// disagree with what the stream then sends.
 			const sample = Buffer.alloc(Math.min(SNIFF_BYTES, info.size));
 			await handle.read(sample, 0, sample.length, 0);
-			const stream = handle.createReadStream({ start: 0 });
+			// The end stops a file that grows mid-download at the announced size.
+			let stream: Readable;
+			if (info.size === 0) {
+				await handle.close();
+				stream = Readable.from([]);
+			} else {
+				stream = handle.createReadStream({ start: 0, end: info.size - 1 });
+			}
 			return { contentType: sniffContentType(sample), size: info.size, stream };
 		}
-		if (info.size > MAX_EDITOR_FILE_BYTES) {
-			throw new AgentFailure("FILE_TOO_LARGE", "that file is too large to open here");
-		}
-		const body = await handle.readFile();
+		const body = await readEditorBytes(handle);
 		await handle.close();
 		return {
 			etag: createHash("sha256").update(body).digest("hex"),
@@ -488,16 +510,44 @@ async function moveIntoPlace(
 		await unlink(fdPath(parent, temporary));
 		return;
 	}
-	// "*" is the HTTP wildcard: any existing version will do.
-	if (options.ifMatch !== "*") {
-		// Re-check just before the rename so a write that landed while the
-		// body was in flight is not lost (SPEC.md §13.5).
-		const current = await hashAt(parent, name);
-		if (current !== options.ifMatch) {
-			throw new FileChanged(current);
+	// The folder's identity, not its path, names the target, so two routes
+	// to one folder still share a lock.
+	const folder = await parent.stat({ bigint: true });
+	await replaceInTurn(`${folder.dev}:${folder.ino}/${name}`, async () => {
+		// "*" is the HTTP wildcard: any existing version will do.
+		if (options.ifMatch !== "*") {
+			// Re-check just before the rename so a write that landed while the
+			// body was in flight is not lost (SPEC.md §13.5).
+			const current = await hashAt(parent, name);
+			if (current !== options.ifMatch) {
+				throw new FileChanged(current);
+			}
 		}
+		await rename(fdPath(parent, temporary), fdPath(parent, name));
+	});
+}
+
+/** The last replace queued for each target; see replaceInTurn. */
+const replaceQueue = new Map<string, Promise<void>>();
+
+/**
+ * Run the final compare-and-replace of a save after every earlier one for the
+ * same target, so two saves from one revision cannot both pass the check
+ * before either renames (SPEC.md §13.5). Only this step waits; bodies still
+ * stream in parallel.
+ */
+async function replaceInTurn(key: string, replace: () => Promise<void>): Promise<void> {
+	const turn = (replaceQueue.get(key) ?? Promise.resolve()).then(replace);
+	const settled = turn.then(
+		() => {},
+		() => {},
+	);
+	replaceQueue.set(key, settled);
+	try {
+		await turn;
+	} finally {
+		if (replaceQueue.get(key) === settled) replaceQueue.delete(key);
 	}
-	await rename(fdPath(parent, temporary), fdPath(parent, name));
 }
 
 /**
