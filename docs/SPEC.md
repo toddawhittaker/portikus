@@ -6247,9 +6247,15 @@ itself up.
   by rsync over SSH, with a dedicated key and a pinned host key. The key
   is write-only: the target's `authorized_keys` runs `rrsync -wo` into an
   `incoming` folder. The target's own `portikus-offsite-prune` moves
-  finished sets in, accepts at most one set per UTC day, never replaces a
-  set, and removes a set only once it is more than KEEP days old with
-  KEEP newer sets present. Encryption of the server's live storage is
+  finished sets in, accepts at most one set for each UTC day a set's
+  name gives, never replaces a set, and records in `promoted`, beside
+  `incoming`, the UTC time by its own clock that each set moved in. It
+  removes a set only once it is more than KEEP days old and newer sets
+  moved in on KEEP different UTC days, so dates the server supplies, a
+  batch of backfilled days included, push genuine copies out at most one
+  a day (#2453). A set with no recorded time, as on the first run after
+  an upgrade, is given that run's time, which only delays removal.
+  Encryption of the server's live storage is
   the operator's duty (below).
 - **A restore keeps file owners and modes** (#1138). Tests check owners,
   modes and the marker for a whole restore, a side copy and Replace
