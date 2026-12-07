@@ -84,7 +84,7 @@ export const SITE_VOICE_KEY = "pk-site-voice";
 
 /**
  * The last site value read, so a failed settings request keeps an
- * administrator's "off" (#2474). Nothing remembered, or no storage, means on.
+ * administrator's "off" (SPEC.md §25.10). Nothing remembered, or no storage, means on.
  */
 function rememberedSiteVoice(): boolean {
 	try {
@@ -122,7 +122,7 @@ export function useSpeechInput(onFinal: (text: string) => void): SpeechInput {
 	const [supported, setSupported] = useState(voiceSupported);
 	// An administrator can turn voice off site-wide; then it reads as unsupported, with no message.
 	// Not yet loaded counts as off, so the microphone never flashes on a site with voice off.
-	// A failed load falls back on the last value this browser read (#2474), and on with
+	// A failed load falls back on the last value this browser read (SPEC.md §25.10), and on with
 	// nothing remembered, because voice is on by default.
 	const q = useEditorSettings();
 	const siteValue = q.data?.voiceInputEnabled;

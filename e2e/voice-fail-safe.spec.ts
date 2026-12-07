@@ -1,5 +1,5 @@
 /**
- * Voice input fails safe (SPEC.md section 25.10, #2474): when the
+ * Voice input fails safe (SPEC.md section 25.10): when the
  * administrator turned voice off and the settings request then fails, the
  * browser keeps the last value it read, so no microphone shows. With
  * nothing remembered, a failed request leaves voice on, the decided

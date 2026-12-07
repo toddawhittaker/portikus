@@ -25,7 +25,7 @@ import {
 const COURSE_CLOSED_PATH = "/course-closed";
 
 /**
- * Student data retention on the admin pages (SPEC.md section 25.10, #2474):
+ * Student data retention on the admin pages (SPEC.md section 25.10):
  * the retention period on Settings, saved behind step-up (section 5.3), the
  * count of due students email could not warn, a student's retention hold on
  * Users, and the warning email's link opening the download-only view. The

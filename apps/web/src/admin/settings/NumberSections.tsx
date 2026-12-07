@@ -223,7 +223,7 @@ export function GuardSection() {
 }
 
 /**
- * How long student data is kept (SPEC.md section 25.10, #2474). Changing it
+ * How long student data is kept (SPEC.md section 25.10). Changing it
  * asks for step-up, which the request layer prompts for. Due students who
  * could not be warned are kept, and counted here so email gets fixed.
  */
