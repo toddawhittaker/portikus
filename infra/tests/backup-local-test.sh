@@ -49,6 +49,9 @@ chmod 0700 "$keydir"
 (umask 077 && age-keygen -o "$key" 2>/dev/null)
 age-keygen -y "$key" >"${keydir}/recipients.txt"
 export FAKE_DIR="$fakes"
+# Where a restore keeps its key copy and plain text, in place of /run/user/<uid>.
+export XDG_RUNTIME_DIR="${work}/run"
+mkdir -m 0700 "$XDG_RUNTIME_DIR"
 
 # A home volume as Incus exports it: backup/volume/<files>.
 mkdir -p "${work}/tree/backup/volume/project/.git/refs/heads"
@@ -81,7 +84,9 @@ case "\$*" in
   *"volatile.idmap.last"*) echo '[{"Isuid":true,"Hostid":1000000,"Nsid":0,"Maprange":65536}]' ;;
   *" -- test -e "*) exit 1 ;;
   *" -- df "*) printf 'Avail\n%s\n' 1000000000 ;;
-  *" -- tar "*) cat >"\$FAKE_DIR/stream" ;;
+  *" -- tar "*) cat >"\$FAKE_DIR/stream"
+    # What a power loss now would leave beside the sets.
+    find "${sets}" -path '*/.restore-copy.*' -type f >"\$FAKE_DIR/beside-sets" ;;
 esac
 exit 0
 EOF
@@ -291,6 +296,9 @@ expect "a side copy from a hand-copied set succeeds" "[ $? = 0 ]"
 expect "the home arrives inside the workspace, unpacked as the student" \
   "cmp -s '${fakes}/stream' '${work}/home.tar.gz' && grep -q 'incus exec ${INST} --project portikus --user 1000 --group 1000 .* -- tar -xz' '$log'"
 expect "nothing used SSH or another account" "! grep -qE '^(ssh|runuser) ' '$log'"
+expect "mid-copy, only the encrypted copies are beside the set: no key, MANIFEST or index sums" \
+  "grep -q '\\.age\$' '${fakes}/beside-sets' && ! grep -vqE '\\.(age|mac)\$' '${fakes}/beside-sets'"
+expect "and the private runtime folder is empty once it ends" "[ -z \"\$(ls -A '$XDG_RUNTIME_DIR')\" ]"
 : >"$log"
 run_copy --local copy 127.0.0.1 "${sets}/20260916T023000Z" "$INST" "restored-2026-09-16-0230"
 expect "a side copy from a linked set is refused before any command" \
@@ -589,7 +597,8 @@ cat >"${work}/stall/step" <<'EOF'
 n=$(($(cat "$STEP_COUNT" 2>/dev/null || echo 0) + 1))
 echo "$n" >"$STEP_COUNT"
 real=$1; shift
-[ "$n" != "${DIE_AT:-0}" ] || kill -9 "$PPID"
+# The step itself does not run either, as when the machine stops there.
+[ "$n" != "${DIE_AT:-0}" ] || { kill -9 "$PPID"; exit 137; }
 exec "$real" "$@"
 EOF
 chmod +x "${work}/stall/step"
@@ -610,6 +619,18 @@ for die_at in 1 2 3 4; do
   expect "...and the replacement, tried again, lands with one recipient" \
     "[[ \"\$(cat '${work}/answer')\" == 'ok '* ]] && pair_matches && [ \"\$(cat '${hdir}/recipients.txt')\" = '${offsite_recipient}' ] && backup_starts"
 done
+
+# Killed after the new key is in place but before the recipients file
+# drops the old one: the next backup must not still encrypt to the old key.
+fresh_helper
+cp "${hdir}/age-key.txt" "${work}/replaced.txt"
+: >"${work}/steps"
+{ printf 'import-replace\n'; cat "${work}/offsite.txt"; } | PATH="${work}/stall:${PATH}" DIE_AT=4 STEP_COUNT="${work}/steps" \
+  PORTIKUS_BACKUP_KEY_DIR="$hdir" PORTIKUS_BACKUP_LOCK="$lockfile" bash "$helper" >"${work}/answer" 2>/dev/null
+expect "killed before the last rename, the old key is still listed" "[ \"\$(wc -l <'${hdir}/recipients.txt')\" = 2 ]"
+backup_starts
+expect "...and the next backup encrypts only to the installed key" \
+  "[ \"\$(grep -ac '^-> X25519 ' '${sets}/$(cat "${work}/last-set")/MANIFEST.age')\" = 1 ] && ! age -d -i '${work}/replaced.txt' '${sets}/$(cat "${work}/last-set")/MANIFEST.age' >/dev/null 2>&1"
 
 # What the code does with replaced keys: it keeps every one, root-only, and
 # never deletes it, so a set made before a replacement still restores.

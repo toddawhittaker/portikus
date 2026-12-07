@@ -48,6 +48,9 @@ HOME_VOL=${INST}-home
 REC_VOL=${INST}-recovery
 log="${work}/calls.log"
 export FAKE_LOG="$log"
+# Where a restore keeps its key copy and plain text, in place of /run/user/<uid>.
+export XDG_RUNTIME_DIR="${work}/run"
+mkdir -m 0700 "$XDG_RUNTIME_DIR"
 
 mkdir -p "${work}/bin"
 # incus: logs every call; `list` shows every kind of volume there is.
@@ -212,6 +215,9 @@ case "\$cmd" in
     fi
     cat "${work}/volume.tar.gz" ;;
   "incus image show"*) ;;
+  "sudo systemctl stop portikus-api portikus-worker")
+    # The restore is killed outright, as by a power loss, once its checks are done.
+    [ -z "\${FAKE_KILL_RESTORE:-}" ] || kill -9 "\$PPID" ;;
   "sudo systemctl start portikus-api")
     printf 'payloads still copied at API start: %s\n' "\$(find "${work}" -path '*/.restore.*/*.age' ! -name MANIFEST.age ! -name '*.index.age' | wc -l)" >>"\$FAKE_LOG" ;;
   "incus storage volume list"*) printf '%s\n' \${FAKE_EXISTING:-} ;;
@@ -989,6 +995,20 @@ expect "restore_uses_only_verified_bytes: PostgreSQL and Incus get only the byte
   "[ \$(grep -c '^consumed ' '$log') = 4 ] && ! grep '^consumed ' '$log' | awk '{ print \$NF }' | grep -qvxF \"\$verified\""
 expect "restore_uses_only_verified_bytes: the restore's private copy is gone afterwards" \
   "! find '$(dirname "$d")' -maxdepth 1 -name '.restore.*' | grep -q ."
+
+echo "--- a killed restore leaves no key or plain text beside the set ---"
+d=$(doctored killed)
+FAKE_KILL_RESTORE=1 run_restore --target-name portikus-rehearsal 10.101.0.210 "$d" >/dev/null 2>&1
+left="$(dirname "$d")"
+expect "the killed restore left its encrypted copies beside the set" \
+  "find '$left' -path '*/.restore.*' -name 'db.dump.age' | grep -q ."
+expect "and nothing else there: no key copy, MANIFEST, index or other plain text" \
+  "! find '$left' -path '*/.restore.*' -type f ! -name '*.age' ! -name MANIFEST.mac | grep -q . && ! grep -rlq 'AGE-SECRET-KEY' '$left'"
+expect "its key copy and plain text were in the private runtime folder" \
+  "grep -rlq 'AGE-SECRET-KEY' '$XDG_RUNTIME_DIR' && find '$XDG_RUNTIME_DIR' -name MANIFEST | grep -q ."
+rm -rf "${XDG_RUNTIME_DIR:?}"/* "$left"/.restore.*
+run_restore --check "$newest" >/dev/null 2>&1
+expect "a restore that ends leaves nothing in the private runtime folder" "[ -z \"\$(ls -A '$XDG_RUNTIME_DIR')\" ]"
 
 echo "--- authenticated sets (ADR 0044) ---"
 # refuse_forged LABEL SET PATTERN -- refused by PATTERN, before anything on the VM changes.

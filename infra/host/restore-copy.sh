@@ -91,12 +91,13 @@ if [ "$(stat -c '%u %a' "$KEY")" != "$(id -u) 600" ] || [ "$(stat -c '%u %a' "$k
   die "The restore key on the host is not root-only (0600 in a 0700 directory); nothing was restored."
 fi
 
-held=""
+held="" private=""
 created=no
 cleanup() {
   # Only a folder this run made is removed, so a retry does not see a collision.
   [ "$created" = no ] || in_ws rm -rf --one-file-system "${HOME_DIR}/${DIR}" || true
   [ -z "$held" ] || rm -rf "$held"
+  [ -z "$private" ] || rm -rf "$private"
 }
 trap cleanup EXIT
 
@@ -106,11 +107,13 @@ trap cleanup EXIT
 SET=$(readlink -f -- "$SET") KEY=$(readlink -f -- "$KEY")
 held=$(private_stage "$(dirname "$SET")" .restore-copy) || die "could not make a private copy beside set ${STAMP}; nothing was restored"
 cd "$held"
+# The key copy and everything decrypted to a file stay off the disk.
+private=$(private_runtime) || die "could not make a private folder in memory for the key; nothing was restored"
 mkdir "$STAMP"
 # copy_in NAME LIMIT -- the set's file NAME, into the private copy.
 copy_in() { stage_file "${SET}/$1" "${STAMP}/$1" "$2" 2>/dev/null; }
-decrypt() { age -d -i key "${STAMP}/$1.age"; }
-stage_file "$KEY" key 65536 || die "could not read the restore key"
+decrypt() { age -d -i "${private}/key" "${STAMP}/$1.age"; }
+stage_file "$KEY" "${private}/key" 65536 || die "could not read the restore key"
 
 VOL="${INSTANCE}-home"
 copy_in MANIFEST.age "$(age_bound "$MANIFEST_MAX")" || die "refused by the host: the set has no MANIFEST"
@@ -119,7 +122,7 @@ if [ -e "${SET}/MANIFEST.mac" ]; then
 fi
 # Only a set made with this key is restored (ADR 0044), and nothing in it is read before this.
 mac_rc=0
-python3 "$MAC_SCRIPT" verify key "$STAMP" || mac_rc=$?
+python3 "$MAC_SCRIPT" verify "${private}/key" "$STAMP" || mac_rc=$?
 case "$mac_rc" in
   0) ;;
   3) die "Set ${STAMP} is not verified: it has no MAC, so nothing shows this server's key made it. Nothing was restored." ;;
@@ -127,23 +130,24 @@ case "$mac_rc" in
   5) die "Set ${STAMP} is named for another time than it was made. Nothing was restored." ;;
   *) die "could not check set ${STAMP}'s MAC; nothing was restored" ;;
 esac
+manifest="${private}/MANIFEST"
 set +o pipefail
-decrypt MANIFEST | head -c $((MANIFEST_MAX + 1)) >MANIFEST.txt
+decrypt MANIFEST | head -c $((MANIFEST_MAX + 1)) >"$manifest"
 decrypt_rc=${PIPESTATUS[0]}
 set -o pipefail
-[ "$(stat -c %s MANIFEST.txt)" -le "$MANIFEST_MAX" ] || die "refused by the host: the set's MANIFEST is larger than 4 MiB"
+[ "$(stat -c %s "$manifest")" -le "$MANIFEST_MAX" ] || die "refused by the host: the set's MANIFEST is larger than 4 MiB"
 [ "$decrypt_rc" = 0 ] || die "The restore key cannot open this set's MANIFEST."
 while IFS= read -r line; do
   [[ "$line" =~ $MANIFEST_LINE ]] || die "refused by the host: the set's MANIFEST is not in the expected form"
-done <MANIFEST.txt
-head -1 MANIFEST.txt | grep -qx 'portikus-backup 1' || die "refused by the host: unknown MANIFEST format"
-idmap=$(awk -v v="$VOL" '$1 == "volume" && $2 == v { print $5 }' MANIFEST.txt)
+done <"$manifest"
+head -1 "$manifest" | grep -qx 'portikus-backup 1' || die "refused by the host: unknown MANIFEST format"
+idmap=$(awk -v v="$VOL" '$1 == "volume" && $2 == v { print $5 }' "$manifest")
 [ -n "$idmap" ] || die "refused by the host: set ${STAMP} does not hold ${VOL}"
 # The MAC covers the MANIFEST, and the MANIFEST these, so the files are checked against them.
-vol_sum=$(awk -v v="$VOL" '$1 == "volume" && $2 == v { print $3, $4 }' MANIFEST.txt)
-index_sum=$(awk -v v="$VOL" '$1 == "index" && $2 == v { print $3, $4 }' MANIFEST.txt)
+vol_sum=$(awk -v v="$VOL" '$1 == "volume" && $2 == v { print $3, $4 }' "$manifest")
+index_sum=$(awk -v v="$VOL" '$1 == "index" && $2 == v { print $3, $4 }' "$manifest")
 # The private copy needs room beside the set, checked before it is made.
-need=$(awk -v v="$VOL" '($1 == "volume" || $1 == "index") && $2 == v { n += $3 } END { print n + 0 }' MANIFEST.txt)
+need=$(awk -v v="$VOL" '($1 == "volume" || $1 == "index") && $2 == v { n += $3 } END { print n + 0 }' "$manifest")
 room_for . "$need" || die "refused by the host: restoring from set ${STAMP} needs $((need / 1048576 + 1)) MiB free beside the sets for a checked copy."
 # The volume is checked before any of it is used.
 copy_in "${VOL}.age" "$(age_bound "${vol_sum%% *}")" || die "refused by the host: set ${STAMP} does not hold ${VOL}"
@@ -178,7 +182,7 @@ if [ "$MODE" = copy ]; then
   index_size=${index_sum:-$OLD_INDEX_MAX}
   copy_in "${VOL}.index.age" "$(age_bound "${index_size%% *}")" || die "refused by the host: set ${STAMP} has no index for ${VOL}"
   # The copy's size is the sum of the index's file sizes.
-  need=$(decrypt "${VOL}.index" | size_sum index.sum | python3 -c '
+  need=$(decrypt "${VOL}.index" | size_sum "${private}/index.sum" | python3 -c '
 import json, sys
 total = 0
 for n, line in enumerate(sys.stdin, 1):
@@ -191,7 +195,7 @@ for n, line in enumerate(sys.stdin, 1):
         sys.exit(f"index line {n} is not in the expected form")
 print(total)') || die "refused by the host: the set's index for ${VOL} is not in the expected form"
   # A set made before index lines has none to compare.
-  if [ -n "$index_sum" ] && [ "$(cat index.sum)" != "$index_sum" ]; then
+  if [ -n "$index_sum" ] && [ "$(cat "${private}/index.sum")" != "$index_sum" ]; then
     die "refused by the host: the index for ${VOL} in set ${STAMP} is not the one its MANIFEST lists"
   fi
 
