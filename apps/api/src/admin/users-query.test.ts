@@ -47,6 +47,7 @@ function account(
 		disabledAt: null,
 		shutdownGraceSeconds: null,
 		dexLocal: false,
+		retentionHold: false,
 		preferredUsername: name.toLowerCase(),
 		issuer: "https://sso.example",
 		lastLoginAt: null,

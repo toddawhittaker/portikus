@@ -49,6 +49,7 @@ export function account(
 		disabledAt: null,
 		shutdownGraceSeconds: null,
 		dexLocal: false,
+		retentionHold: false,
 		preferredUsername: displayName.toLowerCase(),
 		issuer: null,
 		lastLoginAt: null,
@@ -209,6 +210,8 @@ export function settingsBody(accountEmailEnabled = false) {
 		acceptableUseText: null,
 		codingAgentsAutoUpdate: false,
 		acceptableUseVersion: 1,
+		studentRetentionMonths: 24,
+		retentionUnwarnedCount: 0,
 		updatedAt: null,
 	});
 }

@@ -24,6 +24,7 @@ import {
 	PlatformSettings,
 	READ_ALOUD_RATE_STEP,
 	SetLogLevelRequest,
+	SetRetentionHoldRequest,
 	systemTimezones,
 	UpdateAdminUserSettingsRequest,
 	UpdateEditorSettingsRequest,
@@ -49,6 +50,8 @@ const GUARD_SETTINGS = {
 	acceptableUseText: null,
 	codingAgentsAutoUpdate: false,
 	acceptableUseVersion: 1,
+	studentRetentionMonths: 24,
+	retentionUnwarnedCount: 0,
 };
 
 test("PlatformSettings accepts the guard defaults and a custom statement", () => {
@@ -158,6 +161,32 @@ test("UpdatePlatformSettingsRequest takes a statement, or null for the default",
 	expect(
 		UpdatePlatformSettingsRequest.safeParse({ acceptableUseVersion: 2 }).success,
 	).toBe(false);
+});
+
+test("the retention period is whole months from 1 to 120, and the unwarned count is read-only", () => {
+	for (const months of [1, 24, 120]) {
+		expect(
+			UpdatePlatformSettingsRequest.safeParse({ studentRetentionMonths: months })
+				.success,
+		).toBe(true);
+	}
+	for (const months of [0, 121, 1.5]) {
+		expect(
+			UpdatePlatformSettingsRequest.safeParse({ studentRetentionMonths: months })
+				.success,
+		).toBe(false);
+	}
+	expect(
+		UpdatePlatformSettingsRequest.safeParse({ retentionUnwarnedCount: 0 }).success,
+	).toBe(false);
+});
+
+test("a retention hold body is one boolean and nothing else", () => {
+	expect(SetRetentionHoldRequest.parse({ hold: true })).toEqual({ hold: true });
+	expect(SetRetentionHoldRequest.safeParse({}).success).toBe(false);
+	expect(SetRetentionHoldRequest.safeParse({ hold: true, extra: 1 }).success).toBe(
+		false,
+	);
 });
 
 test("the default statement is five short paragraphs within the limit", () => {
@@ -282,6 +311,7 @@ const sampleAdminUser = {
 	disabledAt: null,
 	shutdownGraceSeconds: null,
 	dexLocal: false,
+	retentionHold: false,
 	preferredUsername: null,
 	issuer: null,
 	lastLoginAt: null,
