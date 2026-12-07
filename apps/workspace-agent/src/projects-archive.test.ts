@@ -1,6 +1,5 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { once } from "node:events";
 import {
 	appendFile,
 	mkdir,
@@ -14,9 +13,34 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
 import { promisify } from "node:util";
-import { afterEach, beforeEach, expect, test } from "vitest";
-import { archiveDir, archiveSelection } from "./projects.js";
-import { buildServer } from "./server.js";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+
+/** Paths whose next lstat a test waits on, each with the waiter to wake. */
+const lstatWaiters = vi.hoisted(() => new Map<string, () => void>());
+
+// lstat is passed through unchanged; it only tells a waiting test that a
+// path's metadata has been read.
+vi.mock("node:fs/promises", async (original) => {
+	const fs = await original<typeof import("node:fs/promises")>();
+	const lstat = fs.lstat as (...args: unknown[]) => ReturnType<typeof fs.lstat>;
+	return {
+		...fs,
+		lstat: async (path: string, ...rest: unknown[]) => {
+			const info = await lstat(path, ...rest);
+			lstatWaiters.get(String(path))?.();
+			lstatWaiters.delete(String(path));
+			return info;
+		},
+	};
+});
+
+/** Resolves once the next lstat of `path` has returned. */
+function nextLstat(path: string): Promise<void> {
+	return new Promise((resolve) => lstatWaiters.set(path, resolve));
+}
+
+const { archiveDir, archiveSelection } = await import("./projects.js");
+const { buildServer } = await import("./server.js");
 
 const run = promisify(execFile);
 const TOKEN = "b".repeat(64);
@@ -122,10 +146,15 @@ test("a file that changes size mid-download fails the stream instead of ending i
 	await mkdir(alpha);
 	// The large first file holds the stream back, so the second is read only later.
 	await writeFile(join(alpha, "a.bin"), randomBytes(8 * 1024 * 1024));
-	await writeFile(join(alpha, "grows.txt"), "short\n");
+	const grows = join(alpha, "grows.txt");
+	await writeFile(grows, "short\n");
+	// archiveDir returns after its size check has read grows.txt, so the next
+	// lstat of it is the zip walk recording the size it will check against.
+	// The walk needs several file system round trips to get there, so it
+	// cannot have read grows.txt before this waiter is set.
 	const stream = await archiveDir(alpha, new AbortController().signal);
-	await once(stream, "readable");
-	await appendFile(join(alpha, "grows.txt"), "x".repeat(10_000));
+	await nextLstat(grows);
+	await appendFile(grows, "x".repeat(10_000));
 	await expect(drain(stream)).rejects.toThrow(/unexpected number of bytes/);
 });
 
