@@ -35,12 +35,17 @@
 #     stalls or when it starts late, with a warning when it passes four
 #     times the median, and, until a first set is kept, every set, since
 #     there is no median to size one by;
+#   - records in DIR/promoted the UTC time each set moved into DIR (a set
+#     it has no time for, as on the first run after an upgrade, is given
+#     this run's time, which only delays removal);
 #   - removes a set from DIR only when it is more than KEEP days old and
-#     KEEP newer sets are there, so a server that stops sending leaves the
-#     last KEEP sets in place;
+#     newer sets moved in on KEEP different UTC days, so a server that
+#     stops sending leaves the last KEEP sets in place, and sets it names
+#     for past days, sent together, count as one day, not several;
 #   - on a run that adds a set, warns when quota shows no disk or no file
 #     limit for this account on DIR's filesystem, or is not installed.
-# KEEP defaults to 7.  Outside incoming, nothing but set folders is touched.
+# KEEP defaults to 7.  Outside incoming, nothing but set folders and
+# DIR/promoted is touched.
 set -eu
 # find fails when the caller's directory is unreadable to this account.
 cd /
@@ -272,15 +277,39 @@ if [ -n "$over" ]; then
   done
 fi
 
-newer=0
-for d in $(find "$dir" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | grep -Ex '[0-9]{8}T[0-9]{6}Z' | sort -r); do
-  if [ "$newer" -ge "$keep" ] && [ "$(num "$d")" -lt "$cutoff" ]; then
-    echo "removing ${d}"
-    chmod -R u+rwX -- "${dir}/${d}" || warn "could not open ${d}"
-    rm -rf -- "${dir:?}/${d}" || warn "could not remove ${d}"
-  fi
-  newer=$((newer + 1))
+# Each kept set, newest name first, with the time it moved into DIR.  The
+# server names sets and can backdate them; only this machine's clock says
+# when one arrived.
+promoted="${dir}/promoted"
+now=$(date -u +%Y%m%dT%H%M%SZ)
+times=$(find "$dir" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | grep -Ex '[0-9]{8}T[0-9]{6}Z' | sort -r \
+  | awk -v now="$now" -v file="$promoted" '
+      BEGIN {
+        set = "^[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z$"
+        while ((getline line < file) > 0)
+          if (split(line, f, " ") == 2 && f[1] ~ set && f[2] ~ set) t[f[1]] = f[2]
+      }
+      { print $1, ($1 in t ? t[$1] : now) }')
+# A set goes once it is old and newer sets arrived on KEEP different days,
+# so however many dates a batch names, it pushes out at most one a day.
+gone=$(printf '%s\n' "$times" | awk -v keep="$keep" -v cutoff="$cutoff" '
+  NF == 2 {
+    n = $1; gsub(/[TZ]/, "", n)
+    if (days >= keep && n + 0 < cutoff + 0) print $1
+    day = substr($2, 1, 8)
+    if (!(day in seen)) { seen[day] = 1; days++ }
+  }')
+for d in $gone; do
+  echo "removing ${d}"
+  chmod -R u+rwX -- "${dir}/${d}" || warn "could not open ${d}"
+  rm -rf -- "${dir:?}/${d}" || warn "could not remove ${d}"
 done
+# Renamed into place, so a run cut short leaves the last whole record, and
+# a set missing from it is given a later time, never an earlier one.  A
+# removed set's line goes on the next run.
+if ! { printf '%s\n' "$times" >"${promoted}.new" && mv -f -- "${promoted}.new" "$promoted"; }; then
+  warn "could not record when sets moved in, in ${promoted}"
+fi
 
 # Only on runs that add a set, so cron mails this about once a day.
 [ -z "$added" ] || check_quota

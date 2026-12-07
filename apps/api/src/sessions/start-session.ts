@@ -67,7 +67,7 @@ export type SignInResult =
 const ISSUER_CHANGED_ALERT = {
 	tone: "warning",
 	title: "A sign-in was refused: the account belongs to the earlier provider",
-	body: "Someone signed in through the sign-in provider with the same ID as an account made under the earlier provider's issuer or tenant, and was refused. If they are the same people, change the sign-in settings again and tick \u201cThese are the same people\u201d when you keep them; otherwise the new person needs their own invitation.",
+	body: "Someone signed in with the same ID as an account made under the earlier provider's issuer or tenant, and was refused. They may hold an invitation that cannot be used until this is settled. If they are the same people, change the sign-in settings again and tick \u201cThese are the same people\u201d to carry accounts over. If the earlier account belongs to someone else, it has to be removed before the invitation can be used.",
 } as const;
 
 /**

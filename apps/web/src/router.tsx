@@ -1,4 +1,5 @@
 import {
+	ACCOUNT_CONFLICT_PATH,
 	CodingAgentSubagent,
 	LinkError,
 	NOT_INVITED_PATH,
@@ -29,6 +30,7 @@ import { LinkPage } from "./link/LinkPage.js";
 import { LinkStartPage } from "./link/LinkStartPage.js";
 import { useLinkedReload } from "./link/useLinkedReload.js";
 import { UUID } from "./links.js";
+import { AccountConflict } from "./pages/AccountConflict.js";
 import { NotAuthorized } from "./pages/NotAuthorized.js";
 import { NotFound } from "./pages/NotFound.js";
 import { NotInvited } from "./pages/NotInvited.js";
@@ -191,6 +193,12 @@ const notInvitedRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: NOT_INVITED_PATH,
 	component: NotInvited,
+});
+
+const accountConflictRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: ACCOUNT_CONFLICT_PATH,
+	component: AccountConflict,
 });
 
 /** Forgotten password by email; both pages work signed out (SPEC.md section 5.3). */
@@ -522,6 +530,7 @@ export const routeTree = rootRoute.addChildren([
 	sessionEndedRoute,
 	notAuthorizedRoute,
 	notInvitedRoute,
+	accountConflictRoute,
 	forgotPasswordRoute,
 	resetPasswordRoute,
 	changePasswordRoute,
