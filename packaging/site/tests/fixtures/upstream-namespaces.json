@@ -1,5 +1,5 @@
 {
-	"_comment": "Shared by apps/api/src/site/signin.test.ts and packaging/site/tests/test_signin_switch.py: what apps/api's providerNamespace and @portikus/auth's dexConnectorId give, which packaging/site/write-settings must give too (SPEC.md section 24.13).",
+	"_comment": "Shared by apps/api/src/site/signin.test.ts and packaging/site/tests/test_signin_switch.py: what apps/api's providerNamespace and @portikus/auth's dexConnectorId give, which packaging/site/write-settings must give too (SPEC.md section 24.13). A row with setupRefuses names a host outside ASCII, which setup refuses rather than key it differently from the API.",
 	"namespaces": [
 		{
 			"view": {
@@ -200,7 +200,31 @@
 				"provider": "oidc",
 				"oidcIssuer": "https://bücher.example/"
 			},
-			"namespace": "oidc:https://xn--bcher-kva.example"
+			"namespace": "oidc:https://xn--bcher-kva.example",
+			"setupRefuses": true
+		},
+		{
+			"view": {
+				"provider": "oidc",
+				"oidcIssuer": "https://straße.example/"
+			},
+			"namespace": "oidc:https://xn--strae-oqa.example",
+			"setupRefuses": true
+		},
+		{
+			"view": {
+				"provider": "oidc",
+				"oidcIssuer": "https://%C3%BC.example/"
+			},
+			"namespace": "oidc:https://xn--tda.example",
+			"setupRefuses": true
+		},
+		{
+			"view": {
+				"provider": "oidc",
+				"oidcIssuer": "https://xn--strae-oqa.example/"
+			},
+			"namespace": "oidc:https://xn--strae-oqa.example"
 		},
 		{
 			"view": {
@@ -290,6 +314,15 @@
 				"ldapUserBaseDn": ""
 			},
 			"namespace": "ldap:[2001:db8::1]:636/"
+		},
+		{
+			"view": {
+				"provider": "ldap",
+				"ldapHost": "dc.straße.example",
+				"ldapUserBaseDn": "ou=People,dc=example"
+			},
+			"namespace": "ldap:dc.straße.example:636/ou=people,dc=example",
+			"setupRefuses": true
 		}
 	],
 	"subjects": [

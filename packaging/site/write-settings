@@ -108,6 +108,11 @@ class NotAUrl(Exception):
     """Where the WHATWG URL parser fails, so `new URL` throws."""
 
 
+class NonAsciiHost(Exception):
+    """A host outside ASCII: `new URL` maps it by UTS #46, which Python's IDNA 2003 codec does not
+    match (ß, for one), so setup asks for its xn-- form instead."""
+
+
 def percent_encode(text, escape):
     return "".join("".join("%%%02X" % b for b in ch.encode("utf-8"))
                    if ord(ch) < 0x20 or ord(ch) > 0x7E or ch in escape else ch for ch in text)
@@ -138,10 +143,9 @@ def special_host(host):
         except ValueError:
             raise NotAUrl from None
     host = urllib.parse.unquote(host)
-    try:
-        host = host.encode("idna").decode("ascii").lower() if not host.isascii() else host.lower()
-    except UnicodeError:
-        raise NotAUrl from None
+    if not host.isascii():
+        raise NonAsciiHost
+    host = host.lower()
     if host == "" or FORBIDDEN_HOST & set(host):
         raise NotAUrl
     parts = host.split(".")
@@ -235,6 +239,9 @@ def ldap_key(host, user_base_dn):
     """A directory as apps/api's ldapKey keys it: host:port in lower case (636 by default), and the
     base DN in lower case without spaces around its separators."""
     host = host.strip(JS_SPACE).lower()
+    # Lower case outside ASCII is not the same in Python and JavaScript.
+    if not host.isascii():
+        raise NonAsciiHost
     if not re.search(r":[0-9]+$", host):
         host += ":%d" % LDAP_DEFAULT_PORT
     dn = ",".join("=".join(side.strip(JS_SPACE) for side in part.split("="))
@@ -331,6 +338,13 @@ Make this change on the Admin page's Sign-in tab instead: it tries the new
 accounts over. Or remove those accounts on the Admin page's Users tab first.
 {tail}
 """
+NON_ASCII = """
+{lead} The {what} names a host with letters outside ASCII,
+which setup cannot match with the accounts the way Portikus records them.
+Write the host in its xn-- (punycode) form, as the {what}'s documentation
+or your DNS gives it.
+{tail}
+"""
 UNREADABLE = """
 {lead} They change how people sign in, and it
 could not read the accounts to check that none would pass to someone else.
@@ -354,14 +368,18 @@ def accounts_refusal(settings, words):
     # Local passwords never change namespace.
     if connector == "none":
         return None
-    subjects = account_subjects(namespace_of(settings))
+    what = "directory" if connector == "ldap" else "provider"
+    try:
+        namespace = namespace_of(settings)
+    except NonAsciiHost:
+        return NON_ASCII.format(what=what, **words)
+    subjects = account_subjects(namespace)
     if subjects is None:
         return UNREADABLE.format(**words)
     # Only the connector's own accounts can be signed in to through it (carryOverAccounts' set).
     count = sum(1 for s in subjects if dex_connector_id(s) == connector)
     if count == 0:
         return None
-    what = "directory" if connector == "ldap" else "provider"
     name = CONNECTOR_NAMES.get(connector, connector)
     accounts = "1 %s account is" % name if count == 1 else "%d %s accounts are" % (count, name)
     return SWITCH_REFUSED.format(accounts=accounts, what=what, **words)
@@ -371,8 +389,11 @@ def switch_refusal(current, settings, words=ANSWERS):
     """accounts_refusal for a change from `current`, the settings in force; an unchanged namespace
     passes. With none known every account is checked, since a server can keep or restore its database
     without its settings; a first install has no accounts."""
-    if current and namespace_of(settings) == namespace_of(current):
-        return None
+    try:
+        if current and namespace_of(settings) == namespace_of(current):
+            return None
+    except NonAsciiHost:
+        pass
     return accounts_refusal(settings, words)
 
 

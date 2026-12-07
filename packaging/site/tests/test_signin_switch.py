@@ -183,6 +183,23 @@ class Guard(unittest.TestCase):
         self.assertEqual(self.queries, ["oidc:https://idp.example.org"])
         self.assertIn("1 OIDC account is not yet carried over to the new provider", err)
 
+    def test_a_host_outside_ascii_is_refused_with_its_xn_form_asked_for(self):
+        self.installed(OIDC)
+        code, _, err = self.write({**OIDC, "oidc_issuer": "https://straße.example/"})
+        self.assertEqual(code, 1)
+        self.assertIn("xn--", err)
+        self.assertEqual(self.queries, [])
+        code, _, err = self.write({**OIDC, "oidc_issuer": "https://xn--strae-oqa.example/"})
+        self.assertEqual((code, err), (0, ""))
+
+    def test_a_settings_file_outside_ascii_does_not_block_its_xn_form(self):
+        Path(self.etc, "portikus.yaml").write_text(
+            "portikus_dex_upstream: ldap\nportikus_ldap_host: dc.straße.example\n"
+            "portikus_ldap_user_base_dn: ou=People,dc=example\n")
+        code, _, err = self.write({**LDAP, "ldap_host": "dc.xn--strae-oqa.example"})
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.queries, ["ldap:dc.xn--strae-oqa.example:636/ou=people,dc=example,dc=edu"])
+
     def test_a_cosmetic_issuer_edit_passes(self):
         self.installed(OIDC)
         self.subjects = [dex_subject("1234", "oidc")]
@@ -308,10 +325,15 @@ class SharedTable(unittest.TestCase):
 
     TABLE = json.loads((HERE / "fixtures/upstream-namespaces.json").read_text())
 
-    def test_each_namespace_is_the_apis(self):
+    def test_each_namespace_is_the_apis_or_refused(self):
         for row in self.TABLE["namespaces"]:
             with self.subTest(view=row["view"]):
-                self.assertEqual(ws.namespace_of(ws.view_settings(row["view"])), row["namespace"])
+                settings = ws.view_settings(row["view"])
+                if row.get("setupRefuses"):
+                    with self.assertRaises(ws.NonAsciiHost):
+                        ws.namespace_of(settings)
+                else:
+                    self.assertEqual(ws.namespace_of(settings), row["namespace"])
 
     def test_each_connector_is_the_apis(self):
         for row in self.TABLE["subjects"]:
