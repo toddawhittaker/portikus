@@ -129,6 +129,9 @@ export function HelperTerminal({
 		const container = host.current;
 		if (!container) return;
 		const term = new Xterm({
+			// xterm's console logger can print code points and parameters of a
+			// malformed sequence, which come from untrusted output (STACK.md §15).
+			logLevel: "off",
 			fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
 			fontSize: 13,
 			// A terminal is always dark (design/system/README.md, "Colour").
