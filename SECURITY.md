@@ -28,4 +28,10 @@ Include:
 - We publish the fix in the apt repository with a GitHub security advisory,
   and credit you unless you ask us not to.
 
+When a critical or actively exploited vulnerability affects a component
+Portikus ships or runs on, the maintainer decides what to do within one
+business day and patches or mitigates within 72 hours, or records why not.
+Operators can list every running component version with
+`sudo portikus versions`.
+
 Please give us a reasonable time to ship a fix before you disclose it.

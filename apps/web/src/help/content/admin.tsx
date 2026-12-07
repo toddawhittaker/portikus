@@ -178,7 +178,27 @@ export const ADMIN_HELP: HelpPart = {
 						able to sign in; the local administrator's Dex password always works. A
 						saved client secret is never shown: leave the box empty to keep it, and type
 						a new one if you change the tenant, issuer or client ID. LDAP is changed
-						with <code>sudo dpkg-reconfigure portikus</code>.
+						with <code>sudo dpkg-reconfigure portikus</code>. Once people have signed
+						in, setup refuses to change the provider, issuer, tenant or LDAP server
+						itself, because their accounts would not be carried over; switch provider on
+						this tab instead.
+					</p>
+					<p>
+						<strong>A sign-in was refused</strong> is a notice that someone signed in
+						with an ID that an account made under the earlier provider already has. They
+						are not signed in, even with an invitation, and they see a page called "An
+						older account uses this sign-in". Nothing about the old account changes. If
+						they are the same people, change the sign-in settings again and tick{" "}
+						<strong>These are the same people</strong>. If the earlier account belongs
+						to someone else, it has to be removed before the invitation can be used;
+						single sign-on accounts have no remove button yet.
+					</p>
+					<p>
+						In your own <strong>Settings</strong>, under{" "}
+						<strong>Two-factor sign-in</strong>, adding, renaming or removing a sign-in
+						method asks for a code from one of your existing methods first, unless you
+						confirmed one in the last 30 minutes. You cannot remove your last method.
+						This applies to accounts with a Portikus password.
 					</p>
 					<p>
 						<strong>Learning management systems</strong> registers the platforms that
@@ -331,7 +351,20 @@ export const ADMIN_HELP: HelpPart = {
 						copies of the backups kept elsewhere cannot be restored without it. To
 						rebuild a lost server, install a new one, choose{" "}
 						<strong>Upload backup key</strong>, copy the backups onto it, and restore
-						them as the install guide describes.
+						them as the install guide describes. Replacing the key asks for your
+						second-factor code first if you sign in with a Portikus password, and an
+						upload waits while a backup is running. The server keeps the key it replaced
+						and never deletes it, so older backups can still be restored.
+					</p>
+					<p>
+						A whole-server restore is a step the operator takes on the server. It
+						revokes every API key and cancels every pending invitation, password-reset
+						and invitation email link, account-link request and assistant approval, and
+						everyone signs in again. Make fresh API keys afterwards. Changes made after
+						the backup are not in it: if the old server still exists, read its Audit tab
+						from the backup's date and re-apply them. Review the API keys, invitations
+						and staff roles after any restore, and after a rollback from a hypervisor
+						backup.
 					</p>
 					<p>
 						To restore someone's files, choose <strong>Restore from backup</strong> on
@@ -656,6 +689,19 @@ export const ADMIN_HELP: HelpPart = {
 						administrator gets a notice. After saving, use each channel's{" "}
 						<strong>Send test</strong> button to check it.{" "}
 						<strong>Alert when a root shell opens</strong> is off unless you turn it on.
+					</p>
+					<p>
+						Changing or turning off any destination asks for your second-factor code
+						first, unless you confirmed one in the last 30 minutes. Sending a test
+						changes nothing and asks for none. Accounts that sign in through a provider
+						are not asked.
+					</p>
+					<p>
+						<strong>A newer Incus release is available</strong> is a warning, sent once,
+						that apt offers a different Incus from the one installed. Incus is updated
+						by hand, on a rehearsal VM first and after a hypervisor snapshot; the
+						operator runbook, "Upgrading Incus", has the steps. The alert clears when
+						the versions match.
 					</p>
 				</>
 			),
