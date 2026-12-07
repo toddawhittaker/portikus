@@ -719,6 +719,14 @@ export const STUDENT_HELP: HelpPart = {
 							<strong>Password</strong> appears when your account has a Portikus
 							password, and changes it.
 						</li>
+						<li>
+							<strong>Two-factor sign-in</strong> appears with Password. It lists your
+							sign-in methods, adds an authenticator app or a passkey, and shows your
+							recovery codes. Adding, renaming or removing a sign-in method asks you to
+							confirm with a code first, unless you did in the last 30 minutes. This
+							protects your account if someone else gets hold of a signed-in browser.
+							You cannot remove your last method.
+						</li>
 					</ul>
 				</>
 			),
@@ -816,6 +824,12 @@ export const STUDENT_HELP: HelpPart = {
 					<li>
 						<strong>Your session ended</strong>: sign in again. Your projects are where
 						you left them.
+					</li>
+					<li>
+						<strong>An older account uses this sign-in</strong>: your site changed its
+						sign-in provider, and an account made under the old one has the same ID as
+						you. You are not signed in. Ask your administrator, who has been told. If
+						you have an invitation, it works once this is sorted out.
 					</li>
 					<li>
 						<strong>Something else</strong>: every message that pops up is kept in{" "}

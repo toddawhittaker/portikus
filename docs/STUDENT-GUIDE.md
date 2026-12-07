@@ -609,7 +609,10 @@ any browser you sign in from.
   changes it.
 - **Two-factor sign-in** appears with Password. It lists your sign-in
   methods, adds an authenticator app or a passkey, and shows your recovery
-  codes.
+  codes. Adding, renaming or removing a sign-in method asks you to confirm
+  with a code from one of your existing methods first, unless you did in the
+  last 30 minutes. This protects your account if someone else gets hold of
+  a signed-in browser. You cannot remove your last method.
 
 ![The Settings dialog open at Preferences](images/student-settings.png)
 
@@ -643,6 +646,13 @@ Saving signs out every session of your account, on every device, and an
 email tells you the password was changed. Then sign in with the new
 password. If you use two-factor sign-in, you still need your code or
 passkey. If no email arrives, ask your administrator.
+
+## If you see "An older account uses this sign-in"
+
+Your site changed its sign-in provider, and an account made under the old
+one has the same ID as you. You are not signed in. Your administrator has
+been told, so ask them for help. If you have an invitation, it will work
+once they have sorted this out; then sign in again.
 
 ## Keyboard and screen readers
 
