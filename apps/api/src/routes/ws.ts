@@ -29,6 +29,13 @@ export const MAX_WORKSPACE_SOCKETS_PER_USER = 32;
 /** How often the watcher polls for workspace changes. */
 const POLL_INTERVAL_MS = 1000;
 
+/**
+ * Frames one socket may have parsed in any second; the rest are dropped
+ * unread, so a flood costs no parsing or database work (SPEC.md §24.2). The
+ * browser sends a heartbeat a minute and at most a few activity reports.
+ */
+export const MAX_MESSAGES_PER_SECOND = 20;
+
 interface Subscriber {
 	socket: WebSocket;
 	connectionId: string;
@@ -62,6 +69,51 @@ function parseFrame(raw: Buffer | string): ClientMessage | null {
 	}
 	const message = ClientMessage.safeParse(parsed);
 	return message.success ? message.data : null;
+}
+
+/** True while a frame fits the budget: at most `limit` in any one second. */
+function messageBudget(limit: number): () => boolean {
+	const accepted: number[] = [];
+	return () => {
+		const now = performance.now();
+		while (accepted.length > 0 && now - (accepted[0] ?? 0) >= 1000) accepted.shift();
+		if (accepted.length >= limit) return false;
+		accepted.push(now);
+		return true;
+	};
+}
+
+/**
+ * A trigger for `work` that keeps one run going at a time and at most one
+ * more waiting. Triggers during a run fold into the waiting one, which reads
+ * the newest state when it starts, so a slow database cannot make work pile up.
+ */
+function oneAtATime(
+	track: (work: Promise<unknown>) => void,
+	work: () => Promise<void>,
+): () => void {
+	let running = false;
+	let waiting = false;
+
+	async function drain(): Promise<void> {
+		running = true;
+		try {
+			do {
+				waiting = false;
+				await work();
+			} while (waiting);
+		} finally {
+			running = false;
+		}
+	}
+
+	return () => {
+		if (running) {
+			waiting = true;
+			return;
+		}
+		track(drain());
+	};
 }
 
 /**
@@ -110,15 +162,10 @@ export function registerWorkspaceSocket(
 
 	/**
 	 * A function that sends the workspace's current agent states to one socket.
-	 * One send runs at a time and at most one more waits; the waiting one reads
-	 * the list when it starts, so a slow database read cannot make work pile up
-	 * and an older list is never delivered after a newer one.
+	 * Sends run one at a time, so an older list is never delivered after a newer one.
 	 */
 	function codingAgentsSender(socket: WebSocket, workspaceId: string): () => void {
-		let running = false;
-		let waiting = false;
-
-		async function sendOnce(): Promise<void> {
+		return oneAtATime(track, async function sendOnce(): Promise<void> {
 			try {
 				if (socket.readyState !== socket.OPEN) return;
 				// Null means the workspace's agent connection dropped: nothing is running.
@@ -133,27 +180,7 @@ export function registerWorkspaceSocket(
 			} catch (error) {
 				logger.error({ err: error, workspaceId }, "coding agents send failed");
 			}
-		}
-
-		async function drain(): Promise<void> {
-			running = true;
-			try {
-				do {
-					waiting = false;
-					await sendOnce();
-				} while (waiting);
-			} finally {
-				running = false;
-			}
-		}
-
-		return () => {
-			if (running) {
-				waiting = true;
-				return;
-			}
-			track(drain());
-		};
+		});
 	}
 
 	/** Each project's layout version, so a reconnecting browser catches up (SPEC.md §7.5). */
@@ -263,7 +290,17 @@ export function registerWorkspaceSocket(
 			}
 		}
 
-		const interval = setInterval(() => track(poll()), POLL_INTERVAL_MS);
+		// A slow poll is not joined by the next tick's, so polls cannot pile up.
+		let polling = false;
+		const interval = setInterval(() => {
+			if (polling) return;
+			polling = true;
+			track(
+				poll().finally(() => {
+					polling = false;
+				}),
+			);
+		}, POLL_INTERVAL_MS);
 		const watcher: Watcher = { sockets: new Set(), interval, signature };
 		watchers.set(workspaceId, watcher);
 		return watcher;
@@ -366,13 +403,19 @@ export function registerWorkspaceSocket(
 					"workspace socket opened",
 				);
 
-				async function onMessage(raw: Buffer | string): Promise<void> {
-					// An unhandled rejection in this listener would end the process.
-					try {
-						// Malformed frames are ignored.
-						const message = parseFrame(raw);
-						if (!message) return;
+				const withinBudget = messageBudget(MAX_MESSAGES_PER_SECOND);
+				// Activity reported since the last database write; it is never
+				// folded away by a heartbeat that came after it.
+				let activityWaiting = false;
 
+				// One database operation per socket at a time: messages that arrive
+				// meanwhile become a single later update (SPEC.md §24.2).
+				const report = oneAtATime(track, async () => {
+					const activity = activityWaiting;
+					activityWaiting = false;
+					// An unhandled rejection here would end the process.
+					try {
+						if (socket.readyState !== socket.OPEN) return;
 						// Revocation must take effect at once, so re-check the session
 						// on every heartbeat (SPEC.md §5.3).
 						const refusal = await refusalFor(subscriber);
@@ -383,9 +426,7 @@ export function registerWorkspaceSocket(
 
 						if (present) await touchPresence(db, connectionId);
 						// Only the owner's own key presses hold off idle stop (ADR 0032).
-						if (present && message.type === "activity") {
-							await recordActivity(db, workspaceId);
-						}
+						if (present && activity) await recordActivity(db, workspaceId);
 					} catch (error) {
 						request.log.error(
 							{ err: error, workspaceId },
@@ -393,6 +434,15 @@ export function registerWorkspaceSocket(
 						);
 						socket.close(CloseCode.SERVER_ERROR, "internal error");
 					}
+				});
+
+				function onMessage(raw: Buffer | string): void {
+					if (!withinBudget()) return;
+					// Malformed frames are ignored.
+					const message = parseFrame(raw);
+					if (!message) return;
+					if (message.type === "activity") activityWaiting = true;
+					report();
 				}
 
 				async function onSocketClose(): Promise<void> {
@@ -413,7 +463,7 @@ export function registerWorkspaceSocket(
 					}
 				}
 
-				socket.on("message", (raw: Buffer | string) => track(onMessage(raw)));
+				socket.on("message", onMessage);
 				socket.on("close", () => track(onSocketClose()));
 				socket.resume();
 			}

@@ -5614,6 +5614,12 @@ host drops anything from the workspace bridge to those ports.
 
 Added by the 2026-12 security review (#2470): the noisy-neighbour run of section 25.2 checks that a workspace flooding its own sockets, files, disk and messages within its quotas does not slow a neighbour.
 
+A workspace WebSocket has at most 20 of its messages parsed in any one
+second; the rest are dropped unread. Each socket has at most one database
+operation in flight: messages that arrive meanwhile fold into one later
+update, which keeps an owner's activity report. The workspace watcher does
+not start a poll while its previous poll is still running.
+
 ### 24.3 Browser-origin isolation
 
 Student preview content must not share a trusted origin with the control-plane UI.
