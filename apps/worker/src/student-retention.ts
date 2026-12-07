@@ -1,5 +1,5 @@
 import { COURSE_CLOSED_PATH } from "@portikus/contracts";
-import { type Database, recordNotification } from "@portikus/db";
+import { type Database, notifyAdministrators, recordNotification } from "@portikus/db";
 import {
 	errorMessage,
 	type Logger,
@@ -20,10 +20,6 @@ import { startLoop } from "./loop.js";
 
 /** How often the job runs. */
 const RETENTION_INTERVAL_SECONDS = 24 * 60 * 60;
-
-/** The notice a student gets before deletion. */
-const WARNING_DAYS = 30;
-const DAY_MS = 86_400_000;
 
 export interface RetentionDeps {
 	db: Kysely<Database>;
@@ -49,7 +45,8 @@ export interface RetentionResult {
 interface RetentionStudent {
 	user_id: string;
 	email: string | null;
-	due_at: Date;
+	/** The date a warning sent now promises, by the database's clock. */
+	delete_on: Date;
 	needs_warning: boolean;
 	deletable: boolean;
 }
@@ -59,7 +56,7 @@ export function retentionWarningMessage(
 	publicUrl: string,
 	deleteOn: Date,
 ): { subject: string; text: string } {
-	const date = deleteOn.toISOString().slice(0, 10);
+	const date = utcDate(deleteOn);
 	return {
 		subject: "Your Portikus work will be deleted",
 		text: [
@@ -74,9 +71,12 @@ export function retentionWarningMessage(
 	};
 }
 
+function utcDate(date: Date): string {
+	return date.toISOString().slice(0, 10);
+}
+
 export async function runStudentRetention(
 	deps: RetentionDeps,
-	now: Date = new Date(),
 ): Promise<RetentionResult> {
 	const { db } = deps;
 	const result: RetentionResult = {
@@ -99,20 +99,33 @@ export async function runStudentRetention(
 	const emailOn = settings?.account_email_enabled ?? false;
 
 	const { rows } = await sql<RetentionStudent>`
-		select user_id, email, due_at, needs_warning, deletable
+		select user_id, email, delete_on, needs_warning, deletable
 		from public.retention_students()
 		where needs_warning or deletable
 	`.execute(db);
+	let earliest: Date | null = null;
 	for (const student of rows) {
 		if (student.needs_warning) {
-			const sent = emailOn && (await warn(deps, student, now));
-			if (sent) result.warned++;
-			else result.unwarned++;
+			const sent = emailOn && (await warn(deps, student));
+			if (sent) {
+				result.warned++;
+				if (!earliest || student.delete_on < earliest) earliest = student.delete_on;
+			} else result.unwarned++;
 		} else if (await deleteStudent(deps, student.user_id)) {
 			result.deleted++;
 		} else {
 			result.failed++;
 		}
+	}
+	// Administrators hear of each batch before anything is deleted; no names.
+	if (earliest) {
+		const students =
+			result.warned === 1 ? "1 student was" : `${result.warned} students were`;
+		await notifyAdministrators(db, {
+			tone: "warning",
+			title: "Students warned of data deletion",
+			body: `${students} warned that their data will be deleted on or after ${utcDate(earliest)} (UTC). A retention hold on an account keeps it.`,
+		});
 	}
 	return result;
 }
@@ -122,14 +135,9 @@ export async function runStudentRetention(
  * recorded, with the in-app notification, so a student who was never told
  * is never deleted.
  */
-async function warn(
-	deps: RetentionDeps,
-	student: RetentionStudent,
-	now: Date,
-): Promise<boolean> {
+async function warn(deps: RetentionDeps, student: RetentionStudent): Promise<boolean> {
 	if (!deps.publicUrl || !student.email) return false;
-	const earliest = new Date(now.getTime() + WARNING_DAYS * DAY_MS);
-	const deleteOn = student.due_at > earliest ? student.due_at : earliest;
+	const deleteOn = student.delete_on;
 	try {
 		const sent = await sendSiteMail(
 			deps.mail,
@@ -143,19 +151,18 @@ async function warn(
 			);
 			return false;
 		}
-		const date = deleteOn.toISOString().slice(0, 10);
-		await deps.db.transaction().execute(async (trx) => {
+		return await deps.db.transaction().execute(async (trx) => {
 			const recorded = await sql<{
 				ok: boolean;
 			}>`select public.retention_record_warning(${student.user_id}) as ok`.execute(trx);
-			if (!recorded.rows[0]?.ok) return;
+			if (!recorded.rows[0]?.ok) return false;
 			await recordNotification(trx, student.user_id, {
 				tone: "warning",
 				title: "Your work will be deleted",
-				body: `Your courses have ended. Your account, workspace and projects will be deleted on or after ${date} (UTC). Download your projects before then.`,
+				body: `Your courses have ended. Your account, workspace and projects will be deleted on or after ${utcDate(deleteOn)} (UTC). Download your projects before then.`,
 			});
+			return true;
 		});
-		return true;
 	} catch (e) {
 		deps.logger.error(
 			{ userId: student.user_id, error: errorMessage(e) },

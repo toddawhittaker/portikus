@@ -28,27 +28,27 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 	// One row per student the rule can reach: a student-role account with an
 	// LMS membership or removal, no hold, no instructor membership and no
 	// membership in an open course. The clock starts at the latest close of
-	// their courses or the latest removal from one. A warning counts only
-	// when it was given after the clock started; the student is deletable
-	// once that warning is 30 days old and they are still past due on the
-	// current setting.
+	// their courses or the latest removal from one; the due date is the clock
+	// plus the setting. A warning counts only when it was given after the
+	// clock started and no more than 30 days before the current due date, so
+	// a raised setting voids it and a fresh one goes out before the new date.
+	// The student is deletable once a counted warning is 30 days old and they
+	// are still past due. `delete_on` is the date a warning sent now promises.
 	await sql`
 		create function public.retention_students()
 		returns table (
 			user_id uuid,
 			email text,
-			due_at timestamptz,
+			delete_on timestamptz,
 			needs_warning boolean,
 			deletable boolean
 		)
 		language sql stable security definer
 		set search_path = pg_catalog, public, pg_temp
 		as $$
-			with reach as (
-				select u.id, u.email, c.clock_start,
-					c.clock_start + make_interval(months => s.student_retention_months) as due_at,
-					case when u.retention_warned_at >= c.clock_start
-						then u.retention_warned_at end as warned_at
+			with dated as (
+				select u.id, u.email, u.retention_warned_at, c.clock_start,
+					c.clock_start + make_interval(months => s.student_retention_months) as due_at
 				from public.users u
 				cross join public.settings s
 				cross join lateral (
@@ -70,8 +70,14 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 						where m.user_id = u.id
 							and (x.closed_at is null or m.role <> 'student')
 					)
+			), reach as (
+				select id, email, due_at,
+					case when retention_warned_at
+							>= greatest(clock_start, due_at - interval '30 days')
+						then retention_warned_at end as warned_at
+				from dated
 			)
-			select id, email, due_at,
+			select id, email, greatest(due_at, now() + interval '30 days'),
 				warned_at is null and due_at <= now() + interval '30 days',
 				coalesce(warned_at <= now() - interval '30 days' and due_at <= now(), false)
 			from reach
@@ -133,8 +139,10 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 		$$
 	`.execute(db);
 
-	// Locks the account for the caller's transaction, so no course launch or
-	// hold lands between the workspace's removal and the rows' deletion.
+	// Locks the account, and the settings row against a change of the
+	// period, for the caller's transaction, so no course launch, hold or
+	// setting change lands between the workspace's removal and the rows'
+	// deletion.
 	await sql`
 		create function public.retention_claim_student(p_user uuid)
 		returns boolean
@@ -142,6 +150,7 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 		set search_path = pg_catalog, public, pg_temp
 		as $$
 		begin
+			perform 1 from public.settings where id = 1 for share;
 			perform 1 from public.users where id = p_user for update;
 			return public.retention_deletable(p_user);
 		end;

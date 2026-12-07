@@ -17,7 +17,8 @@ Nice=10
 IOSchedulingClass=idle
 UMask=0077
 # Reads the sets, the keys and its settings; writes only the name of the
-# last set it sent, since it cannot ask the write-only target.
+# last set it sent, since it cannot ask the write-only target, and the
+# last push's result for the admin page's Backups tab.
 StateDirectory=portikus-backup-offsite
 StateDirectoryMode=0700
 # Sets an administrator copied in by hand may belong to another account.

@@ -70,8 +70,10 @@ export const PlatformSettings = z.object({
 	studentRetentionMonths: StudentRetentionMonths,
 	/**
 	 * Read-only: students due for deletion within 30 days who have no
-	 * warning yet. The daily job warns them by email; while this stays above
-	 * zero, account email is off or failing, and they are not deleted.
+	 * counted warning yet. It includes students who became due since the
+	 * daily job last ran, whom its next run will email; a count that stays
+	 * above zero after a run means account email is off or failing. None
+	 * of them is deleted until warned.
 	 */
 	retentionUnwarnedCount: z.number().int().nonnegative(),
 	updatedAt: z.string().datetime().nullable(),

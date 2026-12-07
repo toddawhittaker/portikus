@@ -142,6 +142,9 @@ idmap=$(awk -v v="$VOL" '$1 == "volume" && $2 == v { print $5 }' MANIFEST.txt)
 # The MAC covers the MANIFEST, and the MANIFEST these, so the files are checked against them.
 vol_sum=$(awk -v v="$VOL" '$1 == "volume" && $2 == v { print $3, $4 }' MANIFEST.txt)
 index_sum=$(awk -v v="$VOL" '$1 == "index" && $2 == v { print $3, $4 }' MANIFEST.txt)
+# The private copy needs room beside the set, checked before it is made.
+need=$(awk -v v="$VOL" '($1 == "volume" || $1 == "index") && $2 == v { n += $3 } END { print n + 0 }' MANIFEST.txt)
+room_for . "$need" || die "refused by the host: restoring from set ${STAMP} needs $((need / 1048576 + 1)) MiB free beside the sets for a checked copy."
 # The volume is checked before any of it is used.
 copy_in "${VOL}.age" "$(age_bound "${vol_sum%% *}")" || die "refused by the host: set ${STAMP} does not hold ${VOL}"
 [ "$(decrypt "$VOL" | size_sum)" = "$vol_sum" ] \

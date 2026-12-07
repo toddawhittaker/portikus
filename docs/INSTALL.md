@@ -621,8 +621,14 @@ sit on encrypted storage:
 - swap; and
 - the hypervisor's snapshots and replicas of the server's disks.
 
+Encryption protects a disk that is lost, copied or thrown away. It is not a
+backup. Recovering from the loss of the server is your job too: back up the
+whole server at the hypervisor or storage layer and keep those backups off
+the host (see "Backups: copying them off the server").
+
 Two ways to do it, both below the server's own operating system, on the
-hypervisor:
+hypervisor. Because they cover the whole disk, either one also covers swap,
+database dumps and other temporary files:
 
 - **ZFS native encryption**, when the virtual machine's disks live on ZFS
   (as on Proxmox). Create the dataset that holds them with encryption on, for
@@ -769,7 +775,12 @@ Each run moves finished sets from `incoming` into `/srv/portikus-sets`,
 at most one a day (UTC): the first finished set of a day is kept, and a
 later one from the same day is dropped within a day. It never replaces
 a set already there, and removes a set only when it is more than 30
-days old and 30 newer sets are there. Nothing else in the folder is touched.
+days old and newer sets moved in on 30 different days, by the target's
+own clock. A set's name, which the server chooses, says how old it is;
+it cannot make a batch of sets with false dates push out genuine copies
+faster than one a day. The prune keeps one more file of its own,
+`promoted`, beside `incoming`: each kept set and the time it moved in. Do
+not edit it. Nothing else in the folder is touched.
 
 If `incoming` grows past twice the disk of a typical kept set (at least
 1 GiB) or past ten times its file count (at least 100,000), the next run
@@ -794,13 +805,28 @@ Size it to hold KEEP sets plus a few spare. A run that adds a set warns
 by cron mail when `quota` shows no disk or no file limit for the account
 on that filesystem, or when the `quota` package is not installed. When
 you update Portikus, copy `portikus-offsite-prune` to the target again,
-since the copy there does not update itself. Watch a server run with
+since the copy there does not update itself (see "Upgrading the target's
+prune script", below). Watch a server run with
 `sudo systemctl start portikus-backup-offsite.service` and `sudo
 journalctl -u portikus-backup-offsite.service`; a failed run sends an
 alert when alerts are set up. To turn it off, set
 `portikus_backup_offsite` to `""` and run setup again. The copies on
 the target are the same set folders as above, so bring one back with
 the `rsync` command in step 5 below.
+
+### Upgrading the target's prune script
+
+The copy of `portikus-offsite-prune` on the target does not update itself.
+After a Portikus upgrade, copy the server's
+`/usr/lib/portikus/backup/portikus-offsite-prune` over it on the target, the
+same way you first installed it. Nothing else changes: the crontab line and
+the arguments stay as they are.
+
+A target that ran an older script has no `promoted` file yet. The first run
+of the new script treats every set already there as having moved in that
+day. For the next KEEP days the target therefore keeps more sets than usual
+and removes none early, so allow up to KEEP extra sets of disk space, or
+quota, for that time. After that it removes one old set a day as before.
 
 ## Rebuilding from an off-site backup
 
@@ -815,7 +841,9 @@ When the server is lost, or you move to a new one:
 4. Open **Admin**, then **Backups**, and choose **Upload backup key**. Pick
    the key file you saved. Setup made this server a key of its own, so
    the tab asks you to confirm replacing it. It has encrypted nothing you
-   need yet, so confirm.
+   need yet, so confirm. If a backup is running, the upload waits: try
+   again when it ends. The server keeps the key it replaced beside the new
+   one, readable only by root, and never deletes it.
 5. Copy the sets back onto the server, into
    `/var/backups/portikus/local/`:
 
@@ -830,7 +858,14 @@ When the server is lost, or you move to a new one:
    owner and permissions of your copy folder.
 
    Within a minute the Backups tab lists them.
-6. Pick the newest complete set, and first prove the key opens it:
+6. Pick the newest complete set, and first prove the key opens it. A
+   restore starts by copying the whole set into a private folder beside it
+   and works only from that copy, so the disk needs free space about the
+   size of the set (every dump, volume and index it holds). If there is
+   not enough, the restore stops and says how many MiB it needs, and
+   nothing has changed. On ZFS, btrfs or XFS the copy shares blocks and
+   uses little real space, but the check still counts the full size. Each
+   copied file is deleted once it has been used.
 
    ```
    sudo portikus restore --check 20260924T023000Z
@@ -853,30 +888,35 @@ When the server is lost, or you move to a new one:
 8. Check the **Users** tab, then tell the students their workspaces
    are back. They start them as usual.
 
-Changes made after the backup are not in the restored data. If the old
-server still exists (a rollback or a move), read its audit log since the
-backup's date to see what was changed, and re-apply it by hand: disable
-accounts, remove roles and revoke invitations again. If the old server is
-lost, those changes are lost with it. Review the API keys, the invitations
-and the staff roles after any restore.
+**What a restore revokes.** Before any Portikus service starts, the
+restore revokes every API key, and cancels every pending invitation,
+password-reset and invitation email link, account-link request and
+assistant approval in the restored data, as it already ends every session.
+Nothing is deleted, so the audit trail stays readable. A backup made
+before API keys existed restores the same way. The restore itself stays a
+root step on the host, because it replaces the database while the API is
+stopped; no API key or MCP client can run it. Afterwards, make a fresh
+API key in the browser before an agent starts, with the second-factor
+check the page asks for (docs/SPEC.md sections 5.3 and 24.9).
 
-**Planned changes (#2424).** A restore will void every outstanding credential
-before any Portikus service starts: every API key stops working, and every
-pending invitation, password-reset link, account-link request and assistant
-approval in the restored data is cancelled, as the sessions are. The first
-time an administrator opens Portikus afterwards, a notice will name the
-backup's date and list every staff account and every disabled account, stay
-until an administrator dismisses it, and be readable by an MCP client, which
-can then help re-apply changes. A restore will still be a root step on the
-host that no client can run, because it replaces the database while the API
-is stopped (docs/SPEC.md section 24.9). After it, make a fresh API key in the
-browser before an agent starts.
+<!-- D2: restore notice -->
+
+**Changes made after the backup.** They are not in the restored data. If
+the old server still exists (a rollback or a move), read its audit log
+since the backup's date to see what was changed: on its **Audit** tab, or
+through the `audit.list` operation with a read-scope key made there. Then
+re-apply the changes on the restored server: disable accounts, remove
+roles and revoke invitations again. Do it by hand on the admin pages, or
+ask an MCP client that uses a fresh key made on the restored server,
+because those are operations a key can run. If the old server is lost,
+those changes are lost with it. Review the API keys, the invitations and
+the staff roles after any restore.
 
 **Rolling back from a hypervisor backup.** Putting the whole server back
 from a hypervisor backup (for example Proxmox Backup Server) is accepted and
 needs no extra tool. It brings the database back exactly as it was: API keys
 you revoked since then, old invitations and reset links, and roles you
-removed all return, and Portikus does not clean up after it. After such a
+removed all return, and Portikus's restore cleanup does not run. After such a
 rollback, review the API keys, the invitations and the staff roles
 (docs/SPEC.md section 24.9).
 
@@ -1127,6 +1167,25 @@ Some of these answers can also be changed later from the administration
 pages: the sign-in provider on **Sign-in** and the host name and port on
 **Site address**. Each starts as a trial that Portikus puts back unless you
 keep it (see ADMIN-GUIDE.md). LDAP is still set only here.
+
+**After people have signed in.** Neither `dpkg-reconfigure portikus` nor
+`sudo portikus setup` after a hand edit of `portikus.yaml` will change the
+sign-in provider, the OIDC issuer, the Entra tenant, or the LDAP server or
+"Where people are", while the accounts made under the old one are not
+carried over to the new one. Setup cannot tell whether the new provider's
+people are the same people, so it would risk giving someone else's account
+to a newcomer. It saves nothing, says why and stops. If it cannot read the
+accounts, for example because PostgreSQL is down, it refuses a change of
+this kind too.
+
+Make the change on the **Sign-in** tab of the admin page instead. It tries
+the new provider first, and keeping it with **These are the same people**
+carries the accounts over. The tab does not take LDAP settings, so a move
+from LDAP to another provider goes through it, but changing the LDAP
+server itself is not possible while accounts are bound to the old one.
+Removing an account first (**Remove user…** on **Users**) works only for
+Portikus password accounts. A first install, a server where nobody has
+signed in, an unchanged provider and every other answer are not affected.
 
 ## Upgrades
 

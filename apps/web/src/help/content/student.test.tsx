@@ -385,3 +385,14 @@ test("both chat topics promise a side conversation can't change files, not that 
 		"Tools that their own server marks read-only can still run there, as they do in the main chat.",
 	);
 });
+
+test("student help says removing or renaming a sign-in method asks for a code, and explains the account-conflict page", () => {
+	const settings = topicText("student-settings").replace(/\s+/g, " ");
+	expect(settings).toContain(
+		"Adding, renaming or removing a sign-in method asks you to confirm with a code first",
+	);
+	expect(settings).toContain("You cannot remove your last method.");
+	const trouble = topicText("student-trouble").replace(/\s+/g, " ");
+	expect(trouble).toContain("An older account uses this sign-in");
+	expect(trouble).toContain("You are not signed in. Ask your administrator");
+});
