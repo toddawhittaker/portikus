@@ -3016,6 +3016,14 @@ line goes only to the student; it is never logged, audited or shown to an
 administrator. Memory used is the cgroup's working set: `memory.current`
 less `inactive_file` from `memory.stat`, as the guard counts it (19.4).
 
+Added by the 2026-12 security review (#2444): the agent runs as the
+student, so its answer to an administrator's stop is the workspace's claim.
+The audit row records it as `reportedExited` with `source: "workspace"`,
+and a refusal or no answer tells the administrator to use Stop workspace,
+which goes through the controller. The "protected" flags the agent adds to
+the administrator's process list are its claim too. A broker the student
+cannot impersonate is proposed in #2646.
+
 In Monitor, a row whose process is `stoppable` has a Stop icon button named
 "Stop {name} (PID {pid})". It opens a confirmation, "Stop {name}?" with the
 PID. If the process outlives the stop, the dialog stays open, says "{name}
@@ -5567,6 +5575,8 @@ Two outbound paths do not use Node's fetch and have no row. Certificate issuing 
 **Root-shell tmux and a database loss** (#2543). When the database cannot be reached, root shells are hung up but their tmux sessions are not ended, so a restore or `pg_upgrade` started there survives (section 20.3, ADR 0051). While the database is away, a surviving tmux session is not checked against the administrator's session and what is done in it is not audited by the API. This is an accepted risk: the session was opened by an administrator after a second-factor proof, the helper's journal still records the shell, and ending tmux would turn a database outage into a failed recovery. An administrator can end the sessions over SSH or by turning the root shell off.
 
 **Operation risk classes and MCP sign-in** (#2468). In Portikus's own operation catalog, Portikus decides each operation's risk class, and an operation that writes or queues work is never `read`. Portikus's own MCP server accepts only scoped Portikus API keys until #2070 adds sign-in. MCP servers used inside a workspace sign in through the CLI there, which keeps the token in the workspace, and the URL broker never stores or logs sign-in URLs, codes or tokens (section 20.4).
+
+**Workspace agent replies** (#2444). Added by the 2026-12 security review (#2444): the workspace agent runs as the student, so its replies are untrusted claims for administrator actions. An administrator's process stop records the agent's answer as reported by the workspace, a refusal points to Stop workspace, and the agent's own error text never reaches an administrator (section 18.3). A broker the student cannot impersonate is proposed in #2646.
 
 **The built-in AI** (#2469, #2477). Secrets are scrubbed before anything reaches the provider, untrusted text is marked as data, approvals last 30 minutes and are bound to a session, every paid call checks the cap first, and the provider's own spending limit is the hard stop (section 20.5).
 

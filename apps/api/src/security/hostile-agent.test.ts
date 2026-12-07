@@ -730,6 +730,87 @@ dbTest("an agent refusal's own message never reaches the browser", async () => {
 	expect(response.body).not.toContain("zzsecret");
 });
 
+dbDescribe(
+	"an administrator's stop treats the agent's answer as a claim (SPEC.md §18.3, §24.1)",
+	() => {
+		let carol: CookieJar;
+		beforeEach(async () => {
+			carol = new CookieJar();
+			await loginAs(world.app, "carol", carol);
+		});
+		const adminStop = () =>
+			world.app.inject({
+				method: "POST",
+				url: `/admin/workspaces/${workspaceId}/processes/7/stop`,
+				headers: csrfHeaders(carol, PUBLIC_URL),
+				payload: { startTicks: 100 },
+			});
+
+		test("an exit the agent claims is audited as reported by the workspace", async () => {
+			// The hostile agent answers exited without ending anything.
+			const response = await adminStop();
+			expect(response.statusCode).toBe(200);
+			const audits = await world.db
+				.selectFrom("audit_events")
+				.select("metadata")
+				.where("action", "=", "workspace.process_stopped")
+				.execute();
+			expect(audits.map((row) => row.metadata)).toEqual([
+				{ pid: 7, signal: "SIGTERM", reportedExited: true, source: "workspace" },
+			]);
+		});
+
+		const pointers: [string, [number, unknown], number, string][] = [
+			[
+				"a refusal",
+				[403, { error: { code: "PROCESS_PROTECTED", message: "zzsecret" } }],
+				403,
+				"The workspace refused to stop this process. Use Stop workspace instead.",
+			],
+			[
+				"no usable answer",
+				[200, { pid: 7, exited: "yes", note: "zzsecret" }],
+				502,
+				"The workspace did not answer. Use Stop workspace instead.",
+			],
+			[
+				"an over-long refusal",
+				[
+					403,
+					{ error: { code: "PROCESS_PROTECTED", message: "zzsecret".repeat(100) } },
+				],
+				502,
+				"The workspace did not answer. Use Stop workspace instead.",
+			],
+		];
+		for (const [name, answer, status, message] of pointers) {
+			test(`${name} points the administrator to Stop workspace`, async () => {
+				hostile.behaviour.processStop = answer;
+				const response = await adminStop();
+				expect(response.statusCode).toBe(status);
+				expect(response.json().message).toBe(message);
+				expect(response.body).not.toContain("zzsecret");
+			});
+		}
+	},
+);
+
+dbTest("an over-long agent refusal never reaches the student's browser", async () => {
+	hostile.behaviour.processStop = [
+		403,
+		{ error: { code: "PROCESS_PROTECTED", message: "zzsecret".repeat(100) } },
+	];
+	const response = await world.app.inject({
+		method: "POST",
+		url: `/workspaces/${workspaceId}/processes/7/stop`,
+		headers: csrfHeaders(alice, PUBLIC_URL),
+		payload: { startTicks: 100 },
+	});
+	expect(response.statusCode).toBe(502);
+	expect(response.json().code).toBe("AGENT_UNAVAILABLE");
+	expect(response.body).not.toContain("zzsecret");
+});
+
 dbDescribe("a lying kept-folder list (SPEC.md §15.10, §24.6)", () => {
 	const folder = {
 		modifiedAt: "2026-10-01T09:00:00.000Z",

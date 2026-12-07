@@ -9,6 +9,7 @@ import {
 	createStudent,
 	openAdmin,
 	openDetail,
+	openToggletip,
 	query,
 	type TestStudent,
 	workspacePath,
@@ -75,14 +76,19 @@ async function studentIn(
 }
 
 /** The fake agent's own list, so its stop checks match the snapshot. */
-async function seedAgent(workspaceId: string): Promise<void> {
+async function seedAgent(workspaceId: string, minerStoppable = true): Promise<void> {
 	const response = await fetch(`${FAKE_AGENT_URL}/__test/processes`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({
 			key: workspaceId,
 			processes: [
-				{ ...MINER, command: MINER.name, stoppable: true, commandLine: null },
+				{
+					...MINER,
+					command: MINER.name,
+					stoppable: minerStoppable,
+					commandLine: null,
+				},
 				{
 					...STUBBORN,
 					command: STUBBORN.name,
@@ -202,6 +208,34 @@ test("an administrator reads the processes, stops one, and force-stops another",
 			.filter({ hasText: "An administrator stopped a process in your workspace" }),
 	).toHaveCount(2);
 	await context.close();
+});
+
+test("a stop the workspace refuses points the administrator to Stop workspace", async ({
+	page,
+	browser,
+}) => {
+	const student = await studentIn(browser);
+	// The snapshot lists miner as stoppable, but the workspace refuses it.
+	await seedAgent(student.workspaceId, false);
+	const section = await openProcesses(page, student.name);
+	await section
+		.getByRole("button", { name: `Refresh processes in ${student.name}'s workspace` })
+		.click();
+	await answerRefresh(student.workspaceId);
+	await section.getByRole("button", { name: "About Protected processes" }).click();
+	await expect(openToggletip(page)).toContainText(
+		"as Portikus and the workspace report them. They cannot be stopped here; use Stop workspace instead.",
+	);
+	await page.keyboard.press("Escape");
+
+	await section.getByRole("button", { name: "Stop <b>miner</b> (PID 42)" }).click();
+	const dialog = page.getByTestId("dialog-admin-stop-process");
+	await dialog.getByRole("button", { name: "Stop" }).click();
+	await expect(dialog).toContainText(
+		"The workspace refused to stop this process. Use Stop workspace instead.",
+	);
+	await expect(section.getByTestId("process-row-42")).toBeVisible();
+	await student.context.close();
 });
 
 test("a stopped workspace offers no Refresh", async ({ page, browser }) => {

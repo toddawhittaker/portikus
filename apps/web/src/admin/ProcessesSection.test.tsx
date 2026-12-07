@@ -117,12 +117,15 @@ test("rows sort by CPU or memory either way, ties in PID order; owners are stude
 	expect(ownerText(0)).toBe("system");
 });
 
-test("stop refusals use Monitor's words", () => {
+test("stop refusals use Monitor's words, and a refusing workspace points to Stop workspace", () => {
 	expect(adminStopErrorText(new ApiError(404, "x", "PROCESS_NOT_FOUND"))).toBe(
 		"That program has already stopped.",
 	);
-	expect(adminStopErrorText(new ApiError(409, "x", "PROCESS_PROTECTED"))).toBe(
-		"Portikus needs this process, so it cannot be stopped here.",
+	expect(adminStopErrorText(new ApiError(403, "x", "PROCESS_PROTECTED"))).toBe(
+		"The workspace refused to stop this process. Use Stop workspace instead.",
+	);
+	expect(adminStopErrorText(new ApiError(502, "x", "AGENT_UNAVAILABLE"))).toBe(
+		"That program could not be stopped. Try again, or use Stop workspace.",
 	);
 });
 
