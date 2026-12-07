@@ -120,6 +120,14 @@ test("AgentError round-trips and rejects an unknown code", () => {
 	);
 });
 
+test("AgentError refuses a message longer than 500 characters", () => {
+	const at = (length: number) => ({
+		error: { code: "INTERNAL", message: "m".repeat(length) },
+	});
+	expect(AgentError.safeParse(at(500)).success).toBe(true);
+	expect(AgentError.safeParse(at(501)).success).toBe(false);
+});
+
 test("StartInstanceRequest requires a 64-character hex agent token", () => {
 	const token = "a".repeat(64);
 	expect(

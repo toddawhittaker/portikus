@@ -250,6 +250,17 @@ test("agentErrorFrom reads the agent's code and message and keeps the status", (
 	expect(agentErrorFrom(undefined).status).toBeUndefined();
 });
 
+test("an agent error with an over-long message is an unavailable agent", () => {
+	const long = agentErrorFrom(
+		{ error: { code: "PROCESS_PROTECTED", message: "zzsecret".repeat(100) } },
+		403,
+	);
+	expect([long.code, long.message]).toEqual([
+		"AGENT_UNAVAILABLE",
+		"The workspace agent failed",
+	]);
+});
+
 test("unreachable is an unavailable agent with no status", () => {
 	const error = unreachable();
 	expect(error).toBeInstanceOf(AgentCallError);

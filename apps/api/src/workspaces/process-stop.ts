@@ -69,8 +69,10 @@ export async function actThroughAgent<T>(opts: {
 	call: () => Promise<T>;
 	audit: (answer: T) => ProcessAudit;
 	after?: (trx: Kysely<Database>, answer: T) => Promise<unknown>;
+	/** An administrator's refused or unanswered action points to the workspace's Stop. */
+	byAdmin?: boolean;
 }): Promise<T | undefined> {
-	const { db, workspaceId, actorId, reply, log } = opts;
+	const { db, workspaceId, actorId, reply, log, byAdmin = false } = opts;
 	if (overLimit(actorId)) {
 		log.warn({ workspaceId }, "process stop rate limit reached");
 		sendError(reply, 429, "RATE_LIMITED", "Too many stops just now. Wait a moment.");
@@ -99,14 +101,21 @@ export async function actThroughAgent<T>(opts: {
 				reply,
 				REFUSAL_STATUS[refusal.data],
 				refusal.data,
-				refusalMessage(refusal.data),
+				refusalMessage(refusal.data, byAdmin),
 			);
 			return undefined;
 		}
 		if (!(error instanceof AgentCallError)) {
 			log.error({ err: error }, "process stop failed");
 		}
-		sendError(reply, 502, "AGENT_UNAVAILABLE", "The workspace did not answer");
+		sendError(
+			reply,
+			502,
+			"AGENT_UNAVAILABLE",
+			byAdmin
+				? `The workspace did not answer. ${USE_WORKSPACE_STOP}`
+				: "The workspace did not answer",
+		);
 		return undefined;
 	} finally {
 		stopping.delete(workspaceId);
@@ -128,7 +137,9 @@ export async function actThroughAgent<T>(opts: {
 /**
  * Sends one stop through the agent's checked route and writes the audit row
  * (SPEC.md §18.3, §24.11). `onExited` runs in the audit row's transaction
- * only when the process really exited. Nothing here names the process.
+ * only when the agent says the process exited. Nothing here names the process.
+ * The agent runs as the student (SPEC.md §24.1), so for an administrator's
+ * stop the audit row keeps its answer as the workspace's claim, not as fact.
  */
 export async function stopThroughAgent(opts: {
 	db: Kysely<Database>;
@@ -140,15 +151,18 @@ export async function stopThroughAgent(opts: {
 	reply: FastifyReply;
 	log: FastifyBaseLogger;
 	onExited?: (trx: Kysely<Database>) => Promise<unknown>;
+	byAdmin?: boolean;
 }): Promise<{ pid: number; exited: boolean } | undefined> {
-	const { agent, pid, body, onExited } = opts;
+	const { agent, pid, body, onExited, byAdmin } = opts;
 	const signal = body.force ? "SIGKILL" : "SIGTERM";
 	return actThroughAgent({
 		...opts,
 		call: () => agent.stopProcess(pid, body),
 		audit: ({ exited }) => ({
 			action: "workspace.process_stopped",
-			metadata: { pid, signal, exited },
+			metadata: byAdmin
+				? { pid, signal, reportedExited: exited, source: "workspace" }
+				: { pid, signal, exited },
 		}),
 		after: async (trx, { exited }) => {
 			if (exited && onExited) await onExited(trx);
@@ -156,14 +170,19 @@ export async function stopThroughAgent(opts: {
 	});
 }
 
+/** The workspace's own Stop goes through the controller, not the student's agent (SPEC.md §18.3). */
+const USE_WORKSPACE_STOP = "Stop the whole workspace with Stop instead.";
+
 /** Our own wording, so nothing the agent wrote reaches the browser. */
-function refusalMessage(code: ProcessStopErrorCode): string {
+function refusalMessage(code: ProcessStopErrorCode, byAdmin: boolean): string {
 	switch (code) {
 		case "PROCESS_NOT_FOUND":
 			return "That process has already stopped.";
 		case "PROCESS_CHANGED":
 			return "That process ID now belongs to a different program.";
 		case "PROCESS_PROTECTED":
-			return "This process cannot be stopped here.";
+			return byAdmin
+				? `The workspace refused to stop this process. ${USE_WORKSPACE_STOP}`
+				: "This process cannot be stopped here.";
 	}
 }

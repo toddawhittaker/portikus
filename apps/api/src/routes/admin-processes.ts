@@ -128,8 +128,11 @@ export function registerAdminProcessRoutes(
 					"The workspace agent is not reachable.",
 				);
 			}
-			// The student hears only of a stop that happened (SPEC.md §20.1).
+			// The student hears only of a stop their workspace reports (SPEC.md
+			// §20.1). Only that student's own agent can claim a false exit, and
+			// the notice goes only to them, so the claim grants nothing.
 			return stopThroughAgent({
+				byAdmin: true,
 				db,
 				agent,
 				workspaceId: row.id,
