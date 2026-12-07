@@ -238,6 +238,8 @@ export const ApiErrorCode = z.enum([
 	"LAYOUT_CHANGED",
 	"TERMINAL_NOT_FOUND",
 	"PROJECT_EXISTS",
+	// A workspace holds at most a fixed number of project rows (SPEC.md §24.2).
+	"PROJECT_LIMIT",
 	"PROJECT_NOT_FOUND",
 	"INVALID_SLUG",
 	"INVALID_URL",

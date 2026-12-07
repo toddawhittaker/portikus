@@ -37,6 +37,14 @@ import {
 } from "../workspaces/create-project.js";
 import { claimOperation, currentOperation } from "../workspaces/long-operation.js";
 import {
+	lockedProjectRoom,
+	MAX_PROJECT_ROWS,
+	markMissing,
+	projectRoom,
+	pruneMissing,
+	sendProjectLimit,
+} from "../workspaces/project-budget.js";
+import {
 	ownedProject as ownedProjectRow,
 	ownedScope,
 	type ProjectRow,
@@ -64,7 +72,40 @@ const ListQuery = z.object({ state: ProjectState.default("active") });
  */
 const MAX_DISCOVERED_PROJECTS = 200;
 
-function listRows(db: Kysely<Database>, workspaceId: string) {
+/** Rows one listing query reads at a time (SPEC.md §24.2). */
+const LIST_PAGE = 100;
+
+/**
+ * The workspace's rows in one state, oldest first, read a page at a time and
+ * never more than the project budget, so a listing's work stays bounded even
+ * for a workspace that held more rows before the budget existed.
+ */
+async function rowsInState(
+	db: Kysely<Database>,
+	workspaceId: string,
+	state: ProjectRow["state"],
+): Promise<{ rows: ProjectRow[]; truncated: boolean }> {
+	const rows: ProjectRow[] = [];
+	for (;;) {
+		const page = await db
+			.selectFrom("projects")
+			.selectAll()
+			.where("workspace_id", "=", workspaceId)
+			.where("state", "=", state)
+			.orderBy("created_at")
+			.orderBy("id")
+			.offset(rows.length)
+			.limit(LIST_PAGE)
+			.execute();
+		rows.push(...page);
+		if (page.length < LIST_PAGE) return { rows, truncated: false };
+		if (rows.length >= MAX_PROJECT_ROWS) {
+			return { rows: rows.slice(0, MAX_PROJECT_ROWS), truncated: true };
+		}
+	}
+}
+
+function rowsOf(db: Kysely<Database>, workspaceId: string) {
 	return db
 		.selectFrom("projects")
 		.selectAll()
@@ -122,28 +163,34 @@ async function relocateMovedProjects(
 	workspaceId: string,
 	directories: Map<string, AgentDirectory>,
 ): Promise<{ id: string; slug: string }[]> {
-	const rows = await listRows(db, workspaceId).execute();
+	// Every query names only rows the listing's directories point at, so the
+	// work is bounded by the listing, not by the rows the workspace holds.
+	const slugs = [...directories.keys()];
+	if (slugs.length === 0) return [];
+	const rowsHere = await rowsOf(db, workspaceId).where("slug", "in", slugs).execute();
 
 	// Pass one: learn the id of each directory a row still names. Only a blank
 	// is filled in; a row that already carries a different id means two rows
 	// disagree about one directory, which pass two sorts out.
-	for (const row of rows) {
+	for (const row of rowsHere) {
 		const here = directories.get(row.slug);
 		if (!here?.directoryId || row.directory_id !== null) continue;
-		if (await recordDirectoryId(db, row.id, here.directoryId)) {
-			row.directory_id = here.directoryId;
-		}
+		await recordDirectoryId(db, row.id, here.directoryId);
 	}
 
 	// Pass two: a row whose directory is gone follows its id to the new slug.
-	const claimed = new Set(rows.map((row) => row.slug));
+	const claimed = new Set(rowsHere.map((row) => row.slug));
 	const byDirectoryId = new Map<string, string>();
 	for (const [slug, dir] of directories) {
 		if (dir.directoryId && !claimed.has(slug)) byDirectoryId.set(dir.directoryId, slug);
 	}
+	if (byDirectoryId.size === 0) return [];
+	const candidates = await rowsOf(db, workspaceId)
+		.where("directory_id", "in", [...byDirectoryId.keys()])
+		.execute();
 
 	const moved: { id: string; slug: string }[] = [];
-	for (const row of rows) {
+	for (const row of candidates) {
 		if (row.directory_id === null) continue;
 		// A directory still under the row's slug only counts as the row's own
 		// when it carries the same identity. `mv foo bar` followed by a new
@@ -199,17 +246,25 @@ async function listDirectories(
 /**
  * Anything Git-enabled under ~/projects is a project (ADR 0010, Discovery).
  * The pane polls every ten seconds, so this reads first and writes only when
- * a directory is genuinely new (rows of any state count as known).
+ * a directory is genuinely new (rows of any state count as known). New rows
+ * fit within the workspace's project budget, checked under its lock; past
+ * it, discovery adds nothing and the listing still answers (SPEC.md §24.2).
+ * Returns how many directories the budget left out.
  */
 async function discoverProjects(
 	db: Kysely<Database>,
 	workspaceId: string,
 	directories: Map<string, AgentDirectory>,
-): Promise<void> {
+): Promise<number> {
+	const repos = [...directories]
+		.filter(([, dir]) => dir.isGitRepo)
+		.map(([slug]) => slug);
+	if (repos.length === 0) return 0;
 	const known = await db
 		.selectFrom("projects")
 		.select("slug")
 		.where("workspace_id", "=", workspaceId)
+		.where("slug", "in", repos)
 		.execute();
 	const knownSlugs = new Set(known.map((row) => row.slug));
 	const discovered = [...directories]
@@ -224,15 +279,22 @@ async function discoverProjects(
 			source: "discovered",
 			directory_id: dir.directoryId,
 		}));
-	if (discovered.length === 0) return;
-	// One statement, and it ignores every conflict, so neither a racing
-	// listing nor a directory whose identity some row already holds can
-	// turn a page load into a failure.
-	await db
-		.insertInto("projects")
-		.values(discovered)
-		.onConflict((oc) => oc.doNothing())
-		.execute();
+	if (discovered.length === 0) return 0;
+	return await db.transaction().execute(async (trx) => {
+		const room = await lockedProjectRoom(trx, workspaceId);
+		const fits = discovered.slice(0, Math.max(room, 0));
+		// It ignores every conflict, so neither a racing listing nor a
+		// directory whose identity some row already holds can turn a page
+		// load into a failure.
+		if (fits.length > 0) {
+			await trx
+				.insertInto("projects")
+				.values(fits)
+				.onConflict((oc) => oc.doNothing())
+				.execute();
+		}
+		return discovered.length - fits.length;
+	});
 }
 
 /**
@@ -338,12 +400,31 @@ export function registerProjectRoutes(
 			}
 			// Archiving does not remove the row, so an archived slug is never
 			// re-added; that also means an archived listing discovers nothing.
-			await discoverProjects(db, scope.workspaceId, directories);
+			const overBudget = await discoverProjects(db, scope.workspaceId, directories);
+			if (overBudget > 0) {
+				request.log.warn(
+					{ workspaceId: scope.workspaceId, count: overBudget },
+					"project budget reached; directories not added",
+				);
+			}
+			await markMissing(db, scope.workspaceId, [...directories.keys()], !truncated);
+			const pruned = await pruneMissing(db, scope.workspaceId);
+			if (pruned > 0) {
+				request.log.info(
+					{ workspaceId: scope.workspaceId, count: pruned },
+					"long-missing discovered projects removed",
+				);
+			}
 		}
 
-		const rows = await listRows(db, scope.workspaceId)
-			.where("state", "=", query.state)
-			.execute();
+		const { rows, truncated: rowsTruncated } = await rowsInState(
+			db,
+			scope.workspaceId,
+			query.state,
+		);
+		if (rowsTruncated) {
+			request.log.warn({ workspaceId: scope.workspaceId }, "project rows truncated");
+		}
 
 		request.log.debug(
 			{
@@ -630,6 +711,8 @@ export function registerProjectRoutes(
 
 			const slug = await claimableSlug(db, scope.workspaceId, body.name, reply);
 			if (slug === null) return reply;
+			if ((await projectRoom(db, scope.workspaceId)) <= 0)
+				return sendProjectLimit(reply);
 
 			const key = `duplicate:${row.id}:${slug}`;
 			const claimed = claimOperation(
@@ -654,23 +737,37 @@ export function registerProjectRoutes(
 				// The copy is a project the student made here, not a discovered one.
 				// A poll that listed the folder mid-copy has already inserted a
 				// discovered row for the slug; it becomes the student's project.
-				const copy = await db
-					.insertInto("projects")
-					.values({
-						workspace_id: scope.workspaceId,
-						slug,
-						name: body.name,
-						path: projectPath(slug),
-						source: "new",
-					})
-					.onConflict((oc) =>
-						oc
-							.columns(["workspace_id", "slug"])
-							.doUpdateSet({ name: body.name, source: "new" })
-							.where("projects.source", "=", "discovered"),
-					)
-					.returningAll()
-					.executeTakeFirstOrThrow();
+				const copy = await db.transaction().execute(async (trx) => {
+					const room = await lockedProjectRoom(trx, scope.workspaceId);
+					const adopted = await trx
+						.selectFrom("projects")
+						.select("id")
+						.where("workspace_id", "=", scope.workspaceId)
+						.where("slug", "=", slug)
+						.executeTakeFirst();
+					if (room <= 0 && !adopted) return null;
+					return await trx
+						.insertInto("projects")
+						.values({
+							workspace_id: scope.workspaceId,
+							slug,
+							name: body.name,
+							path: projectPath(slug),
+							source: "new",
+						})
+						.onConflict((oc) =>
+							oc
+								.columns(["workspace_id", "slug"])
+								.doUpdateSet({ name: body.name, source: "new" })
+								.where("projects.source", "=", "discovered"),
+						)
+						.returningAll()
+						.executeTakeFirstOrThrow();
+				});
+				if (!copy) {
+					sendProjectLimit(background);
+					return null;
+				}
 				return toProject(copy, null, false);
 			});
 			return reply.status(202).send(operation);

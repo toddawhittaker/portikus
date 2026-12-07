@@ -934,6 +934,21 @@ ignored. Discovery never resurrects an archived slug, because that slug already
 has a row. When the workspace is not running, rows are returned with the Git
 and missing fields null.
 
+Project budget and retention. One workspace holds at most 500 project rows,
+active, archived and missing together. The limit is checked under a
+per-workspace lock in the same transaction that inserts, for discovery and
+for every explicit create (new, clone, template, duplicate). At the limit,
+discovery adds no rows and the listing still answers; an explicit create
+answers 409 `PROJECT_LIMIT` with a fixed message that says to delete
+projects. A listing reads at most that many rows, a page at a time. Each
+complete listing records when a row's directory was first seen gone
+(`missing_since`) and clears it when the directory returns. A `discovered` row
+missing for 30 days is deleted at the next listing, a bounded batch at a time,
+only if it has no recovery points, no shares (open or ended), no check runs,
+no live help sessions, no saved layout and no terminals. Every other row is
+kept; rows the student made, cloned or copied from a template are never
+deleted this way.
+
 Renamed directories. A directory carries an identity of its own, independent
 of its name: its inode, which `mv` preserves. The agent reports it with each
 listing and the control plane stores it on the project row. Before discovery,
@@ -5603,6 +5618,10 @@ Drops are counted per workspace and logged at a limited rate with the
 prefix `portikus-ws-`; the admin Logs tab shows them as Network warnings.
 Workspaces cannot reach the host's own address on ports 80 and 443: the
 host drops anything from the workspace bridge to those ports.
+
+A workspace's project rows are bounded too, so churning directories under
+`~/projects` cannot grow the control plane without limit (§7.6, "Project
+budget and retention").
 
 Added by the 2026-12 security review (#2470): the noisy-neighbour run of section 25.2 checks that a workspace flooding its own sockets, files, disk and messages within its quotas does not slow a neighbour.
 
