@@ -16,18 +16,29 @@ export const ADMIN_HELP: HelpPart = {
 			id: "admin-users",
 			title: "Find a person and their workspace",
 			body: (
-				<p>
-					You land on <strong>Administration</strong> when you sign in; from your own
-					workspace, open it from the account menu. The pages are listed in the rail on
-					the left. <strong>Users</strong> lists everyone who has signed in. Search by
-					name, email, username or workspace label, and choose a name to open its panel
-					beside the table. The panel has three tabs: <strong>Overview</strong> holds
-					the workspace's state, storage, guard and image, <strong>Activity</strong> its
-					processes, ports, agent log and recent events, and <strong>Account</strong>{" "}
-					the account itself and the actions that remove or disable things. The list
-					shows 50 people at a time; search and filters cover everyone, and{" "}
-					<strong>Next</strong> and <strong>Previous</strong> change page.
-				</p>
+				<>
+					<p>
+						You land on <strong>Administration</strong> when you sign in; from your own
+						workspace, open it from the account menu. The pages are listed in the rail
+						on the left. <strong>Users</strong> lists everyone who has signed in. Search
+						by name, email, username or workspace label, and choose a name to open its
+						panel beside the table. The panel has three tabs: <strong>Overview</strong>{" "}
+						holds the workspace's state, storage, guard and image,{" "}
+						<strong>Activity</strong> its processes, ports, agent log and recent events,
+						and <strong>Account</strong> the account itself and the actions that remove
+						or disable things. The list shows 50 people at a time; search and filters
+						cover everyone, and <strong>Next</strong> and <strong>Previous</strong>{" "}
+						change page.
+					</p>
+					<p>
+						To keep one student's data whatever the retention period, open the row's
+						menu and choose <strong>Hold student data</strong>. The row shows{" "}
+						<strong>Data held</strong>, and the account is never deleted while it is on.
+						Setting a hold drops a warning already sent.{" "}
+						<strong>Release data hold</strong> lets retention apply again, starting with
+						a fresh 30-day email.
+					</p>
+				</>
 			),
 		},
 		{
@@ -367,6 +378,29 @@ export const ADMIN_HELP: HelpPart = {
 						backup.
 					</p>
 					<p>
+						After a whole-server restore, a notice at the top of every administration
+						tab names the backup's date and lists every staff account and every disabled
+						account as they are now, behind two disclosures. Re-check them, re-apply
+						anything the old server's audit log shows after that date, then choose{" "}
+						<strong>Dismiss</strong>. It goes for every administrator, the dismissal is
+						written to the audit log, and it stays until someone dismisses it. A later
+						restore shows a new one. An MCP client can read the same notice as{" "}
+						<code>restore.notice</code>, using a fresh key.
+					</p>
+					<p>
+						A server that backs itself up can also copy its newest set to another
+						machine every hour; whoever runs the server sets that up (install guide,
+						"Backups: copying them off the server"). Under{" "}
+						<strong>Recovery readiness</strong>, <strong>Off-site copy</strong> reads{" "}
+						<strong>Not set up</strong>, last copy succeeded (when, the target's host
+						name and the newest set it holds), or last copy failed (when and the host
+						name). Right after setup it reads "Set up; no copy sent yet". If the last
+						copy failed, ask whoever runs the server to read{" "}
+						<code>sudo journalctl -u portikus-backup-offsite</code>. The row turns back
+						to succeeded after the next hourly run that works. You cannot change the
+						off-site copy from this page.
+					</p>
+					<p>
 						To restore someone's files, choose <strong>Restore from backup</strong> on
 						the <strong>Overview</strong> tab of their panel, or{" "}
 						<strong>Restore…</strong> beside a set on <strong>Backups</strong>. A set's{" "}
@@ -636,13 +670,13 @@ export const ADMIN_HELP: HelpPart = {
 			body: (
 				<>
 					<p>
-						<strong>Settings</strong> holds the site-wide rules in five sections: when
+						<strong>Settings</strong> holds the site-wide rules in six sections: when
 						workspaces stop, the resource guard, student tools, the acceptable-use
-						statement, and email and alerts. Each section has its own Save button, and
-						nothing is saved until you press it. A changed field says it is not saved
-						and what it was; <strong>Discard changes</strong> puts the saved values
-						back. If you leave the tab with unsaved changes, Portikus asks first. Most
-						rules can be changed for one workspace from its panel on{" "}
+						statement, student data, and email and alerts. Each section has its own Save
+						button, and nothing is saved until you press it. A changed field says it is
+						not saved and what it was; <strong>Discard changes</strong> puts the saved
+						values back. If you leave the tab with unsaved changes, Portikus asks first.
+						Most rules can be changed for one workspace from its panel on{" "}
 						<strong>Users</strong>.
 					</p>
 					<p>
@@ -662,7 +696,42 @@ export const ADMIN_HELP: HelpPart = {
 						window. Languages marked <strong>Coming later</strong> cannot be ticked yet.
 						HTML, CSS and JSON always have code help, because it runs in the student's
 						browser. Course interfaces do not change this, and each change is written to
-						the audit log.
+						the audit log. If a student's browser cannot read the settings, it keeps
+						voice input off when it last saw it off, and on otherwise.
+					</p>
+					<p>
+						<strong>Student data</strong> sets how many months a student's account,
+						workspace and projects are kept after their last course closes or they leave
+						it: 1 to 120, 24 unless you change it. Saving asks for your second-factor
+						code, unless you confirmed one in the last 30 minutes. Once a day, Portikus
+						emails each student who is past the period, about 30 days before deleting
+						them, with the date and a link to the <strong>Course closed</strong> page
+						where they download their projects. It deletes them only if the mail server
+						accepted that email, at least 30 days have passed and they are still past
+						due. With account email off, no mail server, no address, or a refused
+						message, nothing is recorded and the student is kept; it tries again the
+						next day. Students in an open course, instructors, administrators, accounts
+						with no course and accounts with a hold are never deleted. Joining an open
+						course clears a warning.
+					</p>
+					<p>
+						Changing the period never deletes anyone at once. A longer period voids a
+						warning already sent, and a fresh one goes out about 30 days before the new
+						date. A shorter one never deletes at once either: students not yet warned
+						get their 30-day notice, and nobody is deleted less than 30 days after their
+						warning. On an upgrade, nobody is deleted until 30 days after the first
+						email. A run that warns anyone sends administrators one notice with the
+						number warned and the earliest date, and no names. If students are due but
+						cannot be warned, the section says how many and links to{" "}
+						<strong>Email and alerts</strong>; turn on account email and set a mail
+						server and they are warned the next day.
+					</p>
+					<p>
+						Deleting removes the account, the workspace with its home folder, Docker
+						data and recovery points, projects, shares, notifications and usage counts.
+						One audit entry holds the account ID and nothing else. Portikus's own
+						backups expire on their own schedule, so the files leave them as those sets
+						are pruned. Whole-server backups follow the operator's own retention.
 					</p>
 				</>
 			),

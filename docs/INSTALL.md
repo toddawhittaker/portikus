@@ -814,6 +814,25 @@ alert when alerts are set up. To turn it off, set
 the target are the same set folders as above, so bring one back with
 the `rsync` command in step 5 below.
 
+**Checking the copy from the admin page.** The **Backups** tab shows an
+**Off-site copy** row under Recovery readiness. It is read-only and has
+three states:
+
+- **Not set up**: `portikus_backup_offsite` is empty. The row points back
+  here.
+- **Last copy succeeded**: when it finished, the target's host name, and
+  the newest set the target holds. Until the first push after setup, the
+  row reads "Set up; no copy sent yet."
+- **Last copy failed**: when it failed and the target's host name. The
+  reason is not shown; read it with
+  `sudo journalctl -u portikus-backup-offsite.service`.
+
+Only the host name, the time and the set's name are reported, never the
+account, folder, key or error text. A run that finds the newest set already
+on the target records nothing, except that it clears a failure once the
+copy is working again, so the row turns back to succeeded after the next
+hourly run. Nothing on the page changes the setup.
+
 ### Upgrading the target's prune script
 
 The copy of `portikus-offsite-prune` on the target does not update itself.
@@ -843,7 +862,10 @@ When the server is lost, or you move to a new one:
    the tab asks you to confirm replacing it. It has encrypted nothing you
    need yet, so confirm. If a backup is running, the upload waits: try
    again when it ends. The server keeps the key it replaced beside the new
-   one, readable only by root, and never deletes it.
+   one, readable only by root, and never deletes it. Each backup the server
+   makes encrypts only to the key installed when it starts, so one that
+   follows an interrupted upload is never readable with the replaced key
+   alone.
 5. Copy the sets back onto the server, into
    `/var/backups/portikus/local/`:
 
@@ -865,7 +887,11 @@ When the server is lost, or you move to a new one:
    not enough, the restore stops and says how many MiB it needs, and
    nothing has changed. On ZFS, btrfs or XFS the copy shares blocks and
    uses little real space, but the check still counts the full size. Each
-   copied file is deleted once it has been used.
+   copied file is deleted once it has been used. Only encrypted files go
+   to that folder. The backup key's copy and the decrypted file lists are
+   kept in memory, in a private folder under `/run`, and are removed when
+   the restore ends, so a power failure mid-restore leaves no key or
+   plain text on the disk.
 
    ```
    sudo portikus restore --check 20260924T023000Z
@@ -899,7 +925,19 @@ stopped; no API key or MCP client can run it. Afterwards, make a fresh
 API key in the browser before an agent starts, with the second-factor
 check the page asks for (docs/SPEC.md sections 5.3 and 24.9).
 
-<!-- D2: restore notice -->
+**The restore notice.** The first time an administrator opens
+**Admin** after a restore, a notice at the top of every page says "Restored
+from a backup of" the backup's date and time, and lists every staff account
+(administrators and instructors) and every disabled account, as they are
+now. Compare the lists with the old server's audit log since that date and
+re-apply what is missing (see below). Choose **Dismiss** when you are done:
+the notice goes away for every administrator, and the dismissal is recorded
+in the audit log with who made it. It stays until someone dismisses it, and
+a later restore raises a new one. An MCP client can read the same notice
+with the `restore.notice` operation, using the fresh key made on the
+restored server, because the restore revoked every older key. The notice
+reads the lists from the server at that moment, so they are not out of date
+(docs/SPEC.md section 24.9).
 
 **Changes made after the backup.** They are not in the restored data. If
 the old server still exists (a rollback or a move), read its audit log
@@ -1176,7 +1214,11 @@ carried over to the new one. Setup cannot tell whether the new provider's
 people are the same people, so it would risk giving someone else's account
 to a newcomer. It saves nothing, says why and stops. If it cannot read the
 accounts, for example because PostgreSQL is down, it refuses a change of
-this kind too.
+this kind too. A reinstall that lost `/etc/portikus/portikus.yaml` but
+kept the database is checked the same way: setup compares the new
+provider with the accounts the database holds, and refuses if any are
+bound to a different one. Only a first install, with no database yet,
+passes.
 
 Make the change on the **Sign-in** tab of the admin page instead. It tries
 the new provider first, and keeping it with **These are the same people**
