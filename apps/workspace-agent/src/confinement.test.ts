@@ -19,13 +19,14 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
+import { DIRECTORY_ID_HEADER } from "@portikus/contracts";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { locate, openLocatedFile } from "./beneath.js";
 import { readZipEntries } from "./extract.js";
 import { listDirAt, readFileAt, writeFileAt } from "./files.js";
 import { archiveProjectPaths } from "./project-archive.js";
-import { DIRECTORY_ID_HEADER, openProject } from "./project-dir.js";
+import { openProject } from "./project-dir.js";
 import { buildServer } from "./server.js";
 
 /** Run once, just after the next project is opened; a test arms it to swap the folder. */

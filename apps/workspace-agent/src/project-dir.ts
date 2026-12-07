@@ -12,7 +12,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { constants, type Stats } from "node:fs";
 import { type FileHandle, lstat, mkdir, open } from "node:fs/promises";
 import { join } from "node:path";
-import { PROJECT_SLUG_PATTERN } from "@portikus/contracts";
+import { DIRECTORY_ID_HEADER, PROJECT_SLUG_PATTERN } from "@portikus/contracts";
 import type { FastifyReply, FastifyRequest, HookHandlerDoneFunction } from "fastify";
 import { AgentFailure, errorCode } from "./errors.js";
 
@@ -24,12 +24,6 @@ import { AgentFailure, errorCode } from "./errors.js";
 const O_PATH = 0o10000000;
 
 const OPEN_DIRECTORY = O_PATH | constants.O_DIRECTORY | constants.O_NOFOLLOW;
-
-/**
- * The header a project-scoped request uses to name the directory identity
- * it expects, in the form a listing reports (SPEC.md §7.6).
- */
-export const DIRECTORY_ID_HEADER = "x-portikus-directory-id";
 
 export function projectsDir(homeDir: string): string {
 	return join(homeDir, "projects");
