@@ -4,6 +4,7 @@
  * only one run of a check goes at a time, and the output kept for replay is
  * capped.
  */
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,7 +12,7 @@ import { MAX_CHECK_OUTPUT_BYTES } from "@portikus/contracts";
 import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { HIGH_WATER_BYTES, LOW_WATER_BYTES } from "./backpressure.js";
-import { CheckRunner, readChecksFile } from "./checks-route.js";
+import { CheckRunner, MAX_CHECKS_FILE_BYTES, readChecksFile } from "./checks-route.js";
 import { buildServer } from "./server.js";
 import { userTaskCount } from "./test-support/user-tasks.js";
 
@@ -116,6 +117,42 @@ test("a checks file that is valid is read back", async () => {
 	await writeChecks(JSON.stringify(CHECKS));
 	const file = await readChecksFile(homeDir, SLUG);
 	expect(file).toEqual({ checks: CHECKS.checks, error: null });
+});
+
+test("checks loader rejects non-regular and oversized inputs", async () => {
+	const checksPath = join(homeDir, "projects", SLUG, ".portikus", "checks.json");
+	await mkdir(join(homeDir, "projects", SLUG, ".portikus"), { recursive: true });
+	execFileSync("mkfifo", [checksPath]);
+	const pipe = await call("GET", `/projects/${SLUG}/checks`);
+	expect(pipe.statusCode).toBe(200);
+	expect(pipe.json()).toMatchObject({
+		checks: [],
+		error: expect.stringContaining("not a regular file"),
+	});
+
+	await rm(checksPath);
+	await writeChecks(" ".repeat(MAX_CHECKS_FILE_BYTES) + JSON.stringify(CHECKS));
+	const big = await call("GET", `/projects/${SLUG}/checks`);
+	expect(big.statusCode).toBe(200);
+	expect(big.json()).toMatchObject({
+		checks: [],
+		error: expect.stringContaining("too large"),
+	});
+
+	// The agent still answers.
+	await writeChecks(JSON.stringify(CHECKS));
+	expect((await call("GET", `/projects/${SLUG}/checks`)).json().checks).toEqual(
+		CHECKS.checks,
+	);
+});
+
+test("a checks file that is a folder says so", async () => {
+	await mkdir(join(homeDir, "projects", SLUG, ".portikus", "checks.json"), {
+		recursive: true,
+	});
+	expect((await call("GET", `/projects/${SLUG}/checks`)).json().error).toContain(
+		"is a folder",
+	);
 });
 
 test("reading the checks of a project that does not exist is a 404", async () => {

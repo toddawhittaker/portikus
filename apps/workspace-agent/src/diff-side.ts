@@ -2,8 +2,8 @@
  * One side of a file diff and how a pair of sides becomes a `GitDiff`
  * (SPEC.md §12.6). Shared by the HEAD, Git-ref and recovery-point diffs.
  */
-import { open, stat } from "node:fs/promises";
 import { type GitDiff, MAX_DIFF_SIDE_BYTES } from "@portikus/contracts";
+import { type BoundedRead, readBounded } from "./bounded-read.js";
 
 const SNIFF_BYTES = 8 * 1024;
 
@@ -14,22 +14,21 @@ export interface Side {
 
 export const MISSING: Side = { content: null, tooLarge: false };
 
-/** Read the working-tree side, capped at `MAX_DIFF_SIDE_BYTES`. */
+/**
+ * Read the working-tree side, capped at `MAX_DIFF_SIDE_BYTES` even if the
+ * file grows meanwhile. Anything but a regular file has no side.
+ */
 export async function readWorkingTree(path: string): Promise<Side> {
-	let info: Awaited<ReturnType<typeof stat>>;
+	let read: BoundedRead;
 	try {
-		info = await stat(path);
+		read = await readBounded(path, MAX_DIFF_SIDE_BYTES);
 	} catch {
+		// Gone, or a link that leads nowhere usable.
 		return MISSING;
 	}
-	if (!info.isFile()) return MISSING;
-	if (info.size > MAX_DIFF_SIDE_BYTES) return { content: null, tooLarge: true };
-	const handle = await open(path, "r");
-	try {
-		return { content: await handle.readFile(), tooLarge: false };
-	} finally {
-		await handle.close();
-	}
+	if (read.status === "too-large") return { content: null, tooLarge: true };
+	if (read.status !== "ok") return MISSING;
+	return { content: read.bytes, tooLarge: false };
 }
 
 function isBinary(side: Side): boolean {
