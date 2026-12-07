@@ -63,12 +63,14 @@ test("the Backups topic names the off-site copy's states and the restore notice"
 	expect(text).toContain("You cannot change the off-site copy from this page.");
 	expect(text).toContain("a notice at the top of every administration tab");
 	expect(text).toContain("restore.notice");
+	expect(text).toContain("Server restored from a backup");
 	expect(text).toContain("the dismissal is written to the audit log");
 });
 
 test("the Settings topic states the retention schedule and what never deletes anyone", () => {
 	const text = topicText("admin-settings");
 	expect(text).toContain("six sections");
+	expect(text).toContain("voice input stays hidden, because the browser cannot know");
 	expect(text).toContain("1 to 120, 24 unless you change it");
 	expect(text).toContain("about 30 days before deleting them");
 	expect(text).toContain(

@@ -56,13 +56,12 @@ that is not a gap in something built goes in a GitHub issue instead.
 - **Epic 86, security batch 4: LTI and courses.** One LMS registration per issuer, stricter launch checks, a guarded daily roster sync, and closing a course (SPEC.md sections 5, 7.2 and 24).
 - **Epic 87, security batch 5: AI and MCP.** One outbound destination table with limits, one monthly cost check, masked and bound assistant approvals, and no institution keys in production workspaces (SPEC.md sections 10.6, 20.4 and 20.5).
 - **Epic 88, security batch 6: workspaces and files.** Held directory handles, hard-link and zip limits, Git commands that run nothing a repository names, budgets on file relays and sockets, and no workspace text in logs or errors (SPEC.md sections 7.6, 11.2, 24.2 and 24.6).
+- **Epic 89, security batch 7: data and operations.** Restores that use only a checked private copy and void keys and invitations, a restore notice for administrators, the off-site copy's status on the Backups tab, student data deleted after an administrator's retention period unless held, step-up proofs for removing or renaming a second factor, a newer-Incus alert, `portikus versions` and a monthly pinned-versions report (SPEC.md sections 5.3, 24.4, 24.9, 24.12 and 25.10).
 
 ## Open items
 
 ### Security
 
-- Removing a second factor asks for no step-up proof; the 2026-12-03 decisions do not ask for one.
-- A signed-in administrator can still change or turn off the alert channels that key staff-change alerts use (#2473).
 - Accepted: a root shell's tmux sessions outlive a database loss, so a restore survives; what is done in them meanwhile is not audited (SPEC.md section 24).
 - The Docker Hub token check cannot see collaborator access to another account's private repository, relies on Docker Hub's undocumented `/v2/user/orgs/`, and runs only when a token is set (SPEC.md section 16.6).
 - A default install serves previews under the site's own registrable domain, so staff who sign in through Google or LTI should teach from a separate account; with a separate preview domain, a cookie one student's page sets for the whole preview suffix can reach the next student a helper views.
@@ -79,12 +78,12 @@ that is not a gap in something built goes in a GitHub issue instead.
 - Some counters live in one API process and reset on restart: the log alerts' hourly counts, the certificate ask count, the per-workspace administrator-socket count, and the open language-server sockets.
 - Agent usage counts come from the workspace and can be forged, so they are for reporting only; the secret filter on shared projects is a deny list.
 - Accepted: Codex downloads rely on GitHub's digest and checksum file, with no signature check (ADR 0056).
-- Incident response for administrators is #920, and the threat model stays private until Todd decides to publish it.
+- Incident response for administrators: `docs/OPERATIONS.md` has a runbook for the actions that exist today, the inventory and proposal for the rest wait for the maintainer on #920, and the threat model stays private until Todd decides to publish it.
 
 ### Sign-in and courses
 
-- After an upstream issuer change, a person whose subject matches an old account cannot claim an invitation until the administrator carries accounts over or removes the old one.
-- Switching the LDAP directory with `dpkg-reconfigure` and `portikus setup` bypasses the API's issuer-binding guard.
+- There is no LDAP carry-over and no SSO account removal, so setup refuses a directory change, and after an upstream issuer change a person whose subject matches an old account cannot claim an invitation until the administrator carries accounts over or removes the old one (#2690).
+- Stale LTI roster rows (`lti_roster_members`) for closed courses are kept after a student's retention deletion: they mirror the LMS, are replaced on the next sync and are not linked to users.
 - An account whose Portikus email differs from its Dex address cannot request a password reset.
 - Invitations have no course field, so bulk invitations add students without course membership.
 - Google and Entra group sign-in are untested against real tenants, Entra group overage would need a Microsoft Graph lookup, and Active Directory was stood in for by OpenLDAP. Real mail delivery was checked only through a stand-in relay.
@@ -172,6 +171,8 @@ that is not a gap in something built goes in a GitHub issue instead.
 - The full-class load test on the empty production VM has not run, and no nightly rehearsal has yet run the noisy-neighbour phase.
 - The local backup units, the image job and the lvm role's units keep weaker sandboxes until a rehearsal tests the shared baseline (SPEC.md section 24.1).
 - The rehearsal VM cannot test a real ACME certificate or an offsite backup.
+- The reboot-window proposal for #2403 is posted and waits for the maintainer.
+- Backup storage sizing (#2541) waits on the VM 140 load test.
 
 ### Tests and docs
 

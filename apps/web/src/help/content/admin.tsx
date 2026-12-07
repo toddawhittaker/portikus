@@ -384,7 +384,8 @@ export const ADMIN_HELP: HelpPart = {
 						anything the old server's audit log shows after that date, then choose{" "}
 						<strong>Dismiss</strong>. It goes for every administrator, the dismissal is
 						written to the audit log, and it stays until someone dismisses it. A later
-						restore shows a new one. An MCP client can read the same notice as{" "}
+						restore shows a new one, and sends every administrator one alert, "Server
+						restored from a backup". An MCP client can read the same notice as{" "}
 						<code>restore.notice</code>, using a fresh key.
 					</p>
 					<p>
@@ -696,8 +697,8 @@ export const ADMIN_HELP: HelpPart = {
 						window. Languages marked <strong>Coming later</strong> cannot be ticked yet.
 						HTML, CSS and JSON always have code help, because it runs in the student's
 						browser. Course interfaces do not change this, and each change is written to
-						the audit log. If a student's browser cannot read the settings, it keeps
-						voice input off when it last saw it off, and on otherwise.
+						the audit log. If a student's browser cannot read the settings, voice input
+						stays hidden, because the browser cannot know whether you left it on.
 					</p>
 					<p>
 						<strong>Student data</strong> sets how many months a student's account,

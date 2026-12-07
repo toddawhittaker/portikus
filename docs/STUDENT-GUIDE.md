@@ -146,8 +146,9 @@ browser maker's speech service: Google for Chrome, Microsoft for Edge, and
 Apple for Safari. Portikus does not receive the audio and keeps no record
 of what you said. Firefox and Brave do not offer voice input, so the button
 does not appear there, and neither does it when your administrator has
-turned voice input off. If your administrator turned it off, the microphone
-stays hidden even when Portikus cannot load the site's settings. The first
+turned voice input off. The microphone also stays hidden while Portikus
+cannot load the site's settings, because your browser cannot know whether
+your administrator turned it off. The first
 time, the browser asks to use your microphone.
 
 ## Claude Code and Codex

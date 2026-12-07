@@ -187,8 +187,8 @@ opens in the editor, plainly. Languages marked **Coming later** cannot be
 ticked yet. The same section turns voice input on or off. Students see a
 change when they next load the page or return to the window. Course
 interfaces do not change this, and each change is written to the audit
-log. If a student's browser cannot read the settings, it keeps voice input
-off when it last saw it off, and on otherwise.
+log. If a student's browser cannot read the settings, voice input stays hidden,
+because the browser cannot know whether you left it on.
 
 ### Student data
 
@@ -532,7 +532,8 @@ after that date: disabled accounts, removed roles and revoked invitations.
 Then choose **Dismiss**. The notice goes for every administrator, and the
 dismissal is written to the audit log with your name. It does not ask for a
 code. It stays until someone dismisses it, and a later restore raises a
-new one. An MCP client with an administrator's key can read the same notice
+new one. Raising it also sends every administrator one alert, "Server
+restored from a backup". An MCP client with an administrator's key can read the same notice
 as `restore.notice`, so it can help you compare; dismissing is done in the
 browser only.
 
