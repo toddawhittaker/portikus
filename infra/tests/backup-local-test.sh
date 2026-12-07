@@ -135,6 +135,17 @@ cat >"${work}/bin/fake-restore-copy" <<'EOF'
 #!/usr/bin/env bash
 printf 'restore-copy %s\n' "$*" >>"$FAKE_DIR/calls.log"
 EOF
+# age: the real one; when asked, its first run, the MAC check's, is followed
+# by another account swapping files into the set.
+cat >"${work}/bin/age" <<EOF
+#!/usr/bin/env bash
+$(command -v age) "\$@"
+rc=\$?
+if [ -n "\${FAKE_SWAP_SET:-}" ] && [ ! -e "\$FAKE_DIR/swapped" ]; then
+  cp "\$FAKE_SWAP_FROM"/* "\$FAKE_SWAP_SET"/ && : >"\$FAKE_DIR/swapped"
+fi
+exit \$rc
+EOF
 chmod +x "${work}/bin/"*
 
 echo "--- backup.sh --local ---"
@@ -378,6 +389,27 @@ expect "a side copy of a home the MANIFEST does not list is refused before anyth
 expect "and its checked copy is gone" "[ -z \"\$(find '${sets}' -name '.restore-copy.*')\" ]"
 check_set "${sets}/${swapped}"
 expect "and the whole-server check refuses it too" "[ $? != 0 ] && grep -q 'the MANIFEST says' '${work}/out'"
+
+# restore_uses_only_verified_bytes, for one workspace: right after the MAC
+# check, a MANIFEST encrypted to the public recipient that lists another
+# home replaces the genuine one, and that home goes in beside it.
+raced=20260908T023000Z
+copy_set "$raced"
+mkdir "${work}/race-in"
+printf 'not the home' | gzip >"${work}/race-home"
+age -r "$recipient" -o "${work}/race-in/${INST}-home.age" "${work}/race-home"
+age -d -i "$key" "${sets}/${raced}/MANIFEST.age" \
+  | sed -E "s/^(volume ${INST}-home) [0-9]+ [0-9a-f]+ /\1 $(stat -c %s "${work}/race-home") $(sha256sum <"${work}/race-home" | cut -d' ' -f1) /" \
+  | age -r "$recipient" -o "${work}/race-in/MANIFEST.age"
+rm -f "${fakes}/stream" "${fakes}/swapped"
+FAKE_SWAP_SET="${sets}/${raced}" FAKE_SWAP_FROM="${work}/race-in" \
+  run_copy --local copy 127.0.0.1 "${sets}/${raced}" "$INST" "restored-2026-09-08-0230"
+rc=$?
+# The checked MANIFEST lists the genuine home, so the swapped one is refused.
+expect "restore_uses_only_verified_bytes: a MANIFEST swapped in after the MAC check is never read" \
+  "[ -e '${fakes}/swapped' ] && [ $rc != 0 ] && grep -q 'not the one its MANIFEST lists' '${work}/out' && [ ! -e '${fakes}/stream' ]"
+expect "and the private copy is gone" "[ -z \"\$(find '${sets}' -name '.restore-copy.*')\" ]"
+rm -rf "${sets:?}/${raced}"
 
 echo "--- portikus restore --key ---"
 # The host command, with its fixed paths pointed at this test's files.

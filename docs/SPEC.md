@@ -545,14 +545,15 @@ Added by the 2026-12 security review (#2414, ADRs 0026 and 0048): one step-up ru
 - resetting another user's password or second factor;
 - replacing the backup key;
 - changing sign-in, LMS, account-link or alert-channel settings, which includes changing or turning off an alert destination (#2473);
-- creating, renewing or rotating an API key.
+- creating, renewing or rotating an API key;
+- adding, renaming or removing your own second factor, or replacing your recovery codes, once the account has a factor (#2428, #2545). Removing a factor would weaken every later proof for the account, so a stolen signed-in session cannot do it without a fresh proof.
 
 The window counts from the proof, not from activity, so a busy hijacked session cannot extend it, and a proof unlocks actions only in the session that made it. Two actions ask for their own proof every time, with no window: exporting the backup key, which unlocks every student's backups and is rare, and opening the root shell (section 20.3). Accounts without a Portikus second factor (SSO, LMS launch) are exempt and rely on their provider; this is an assumption of the rule. API keys and MCP are not affected: a key proved the factor when it was created, and staff changes made with a key raise an alert (section 20.4). The built-in assistant acts as the signed-in person, so its approval card for a listed action asks for the proof when the window has lapsed. The 30-minute window follows NIST SP 800-63B (revision 3), which at authenticator assurance level 2 requires a session to re-authenticate after 30 minutes of inactivity; one prompt covers a normal stretch of administrative work. Adding proof of upstream multi-factor for SSO staff was not chosen; revisit it if SSO staff are added.
 
 
 Added by Epic 83: how the rules above are built.
 
-- A refusal for a missing or stale proof answers 403 with the code `STEP_UP_REQUIRED`, saying whether the action takes the 30-minute window or a proof every time; it is distinct from the sign-in gate's `SECOND_FACTOR_REQUIRED`. `GET /me/step-up` reports the window, and `POST /me/step-up` takes a code, a recovery code or a passkey. A route opts in through its entry in the route policy, and the API refuses to start if a route marked there is not covered by the check. Staff invitations, staff re-enables, an instructor row in an account import, an email change for a Dex account, a password-reset link sent by an administrator, a backup-key upload that replaces a key, and turning emailed resets on or off are checked inside their routes. Adding a second factor or replacing recovery codes, once the account has a factor, takes the window too.
+- A refusal for a missing or stale proof answers 403 with the code `STEP_UP_REQUIRED`, saying whether the action takes the 30-minute window or a proof every time; it is distinct from the sign-in gate's `SECOND_FACTOR_REQUIRED`. `GET /me/step-up` reports the window, and `POST /me/step-up` takes a code, a recovery code or a passkey. A route opts in through its entry in the route policy, and the API refuses to start if a route marked there is not covered by the check. Staff invitations, staff re-enables, an instructor row in an account import, an email change for a Dex account, a password-reset link sent by an administrator, a backup-key upload that replaces a key, and turning emailed resets on or off are checked inside their routes. Adding, renaming or removing a second factor, or replacing recovery codes, once the account has a factor, takes the window too (a first enrolment owes none; removal still leaves at least one factor).
 - The window is `sessions.second_factor_at`. The second-factor gate at sign-in counts as a proof; enrolling a further factor does not reset it. A proof for an every-time action is held in the API's memory for about 60 seconds and unlocks one use.
 - The session ID changes in place, in the same statement that records a proof. Terminal and workspace sockets already open follow the new ID for their re-checks; assistant sockets opened under the old ID close with code 4417 and the web app reconnects with the new cookie, re-showing open approval cards. A request still in flight with the replaced cookie gets 401 without clearing the new cookie.
 - The idle limit is a fixed 30 minutes; `sessions.last_seen_at` is written at most once a minute.
@@ -5195,7 +5196,7 @@ Added by Epic 40 (ADR 0056). The root image job (§22.4) gained three commands u
 - **State.** The job writes `images/coding-agents.json`: `{claude: {current, previous, kept[]}, codex: {...}, updatedAt}`; the API reads it for `AdminImage.codingAgents`, which is null before the first seed. `AdminImage.newerCodingAgents` names, per tool, the version the daily check recorded in `published.json` when it sorts above `current`, else null; the Coding agents row then shows an "Update available: <version>" chip. The API and worker never reach the internet for this. The audit rows are `image.job_requested` and `image.job_finished` with the kind in the metadata.
 - **Network.** The server needs outgoing access to `downloads.claude.ai`, `api.github.com`, `github.com` and the host GitHub redirects release assets to (docs/INSTALL.md).
 
-Added by the 2026-12 security review (#2472): the version of each bundled coding agent is one line of the output of `sudo portikus versions` (section 24.12). That command is not built yet (#2472).
+Added by the 2026-12 security review (#2472): the version of each bundled coding agent is one line of the output of `sudo portikus versions` (section 24.12). That command lists each tool's version from the folder name its `current` link names, never by running the tool as root.
 
 ## 23. Networking
 
@@ -5812,6 +5813,8 @@ The host applies kernel hardening settings where workspace workloads
 allow, and the administrator is told when a security update needs a
 reboot (#1137). Added by Epic 58.2: the worker keeps whether that notice is raised in the `settings` row, so a restart of the worker does not repeat it, and a notice raised again after the need clears is sent once more.
 
+Incus comes from Zabbly's `stable` channel and is updated by the administrator, not automatically, because an untested release can break the controller or interrupt workspaces. The administrator is told when a newer one is available (#2404). A root timer, `portikus-incus-check`, runs daily after `apt-daily` and writes the installed and candidate versions of the `incus` package from apt's index to `/var/lib/portikus/incus/status.json`; it never refreshes the index or installs anything. The worker reads that file on its alert tick, which gives it no new permission. When the two versions differ it sends one warning that names both, and records that in `settings.alert_incus_raised`, so a restart of the worker does not repeat it and a newer candidate while the notice is raised does not send another. When the versions match again the flag clears, so the next release is announced. A missing or unreadable file changes nothing.
+
 ### 24.5 Nested Docker
 
 Nested Docker privileges must terminate at the workspace boundary.
@@ -6228,6 +6231,14 @@ itself up.
   not verified and cannot be restored from the tab; a set made before
   MACs restores only with root's explicit `--unverified`. A decrypted
   MANIFEST over 4 MiB is refused (ADR 0044, "Authenticated sets").
+- **A restore uses only the bytes it checked.** Both restores first copy
+  the key, the MANIFEST, its MAC and each file they need into a private
+  0700 folder beside the set, refusing links, special files and any file
+  larger than its MANIFEST entry allows, then check and decrypt only that
+  copy and never read the set again. A set that another account can still
+  write cannot hand PostgreSQL or Incus anything but what was checked.
+  The copy needs free space beside the set as large as the files copied,
+  unless the filesystem clones blocks (ZFS, btrfs, XFS).
 - **Whole-server restore** is `sudo portikus restore <set>` on the
   server, with the same empty-target checks as `restore.sh`.
 - **The MAC checks the set's name.** A set's MANIFEST must name its own
@@ -6245,9 +6256,15 @@ itself up.
   by rsync over SSH, with a dedicated key and a pinned host key. The key
   is write-only: the target's `authorized_keys` runs `rrsync -wo` into an
   `incoming` folder. The target's own `portikus-offsite-prune` moves
-  finished sets in, accepts at most one set per UTC day, never replaces a
-  set, and removes a set only once it is more than KEEP days old with
-  KEEP newer sets present. Encryption of the server's live storage is
+  finished sets in, accepts at most one set for each UTC day a set's
+  name gives, never replaces a set, and records in `promoted`, beside
+  `incoming`, the UTC time by its own clock that each set moved in. It
+  removes a set only once it is more than KEEP days old and newer sets
+  moved in on KEEP different UTC days, so dates the server supplies, a
+  batch of backfilled days included, push genuine copies out at most one
+  a day (#2453). A set with no recorded time, as on the first run after
+  an upgrade, is given that run's time, which only delays removal.
+  Encryption of the server's live storage is
   the operator's duty (below).
 - **A restore keeps file owners and modes** (#1138). Tests check owners,
   modes and the marker for a whole restore, a side copy and Replace
@@ -6640,7 +6657,7 @@ The project must define a process for:
 - revoking compromised credentials;
 - updating coding-agent CLIs.
 
-Added by the 2026-12 security review (#2472): when a critical or actively exploited vulnerability affects a component Portikus ships or runs on, the maintainer decides what to do within one business day and patches or mitigates within 72 hours, or records why not. `sudo portikus versions` (not built yet, #2472) on the server lists the running version of every shipped and underlying component: the kernel, Incus, Docker, Caddy, Dex, PostgreSQL, Node, the application's packages, the workspace image and the bundled coding agents. Releases are signed only from `main` after a merge by a maintainer, and the release workflow's signing step cannot run from any other branch or from a pull request (section 21.13). An automatic reboot window for pending security updates (#2403) and a monthly check for new releases of hand-pinned components (#2405) are how the target is met, and stay separate work. Watching that the server is up and collecting its logs centrally are the operator's responsibility (section 25.6).
+Added by the 2026-12 security review (#2472): when a critical or actively exploited vulnerability affects a component Portikus ships or runs on, the maintainer decides what to do within one business day and patches or mitigates within 72 hours, or records why not. `sudo portikus versions` on the server lists the running version of every shipped and underlying component, one line each: the kernel, Incus, Docker (the workspace image's, read from its manifest, since the host runs none), Caddy, Dex, PostgreSQL (the running server's), Node, the application's package, the workspace image and the bundled coding agents. Each is read with a fixed command or file as root; one that cannot be read prints `unknown` and the command exits 1, so the smoke test fails on it. Releases are signed only from `main` after a merge by a maintainer, and the release workflow's signing step cannot run from any other branch or from a pull request (section 21.13). An automatic reboot window for pending security updates (#2403) and a monthly check for new releases of hand-pinned components (#2405) are how the target is met, and stay separate work. Watching that the server is up and collecting its logs centrally are the operator's responsibility (section 25.6).
 
 ### 24.13 Sign-in abuse
 
@@ -6720,7 +6737,8 @@ built them (ADRs 0048 to 0050, 0053 and 0054).
   ten minutes and 30 in 24 hours, after which the holder gets a kept
   notice. Linking an LMS account to a Dex-password account needs a passed
   second factor (a code or a recovery code). A session that came from an
-  LMS launch cannot add or remove factors. TOTP secrets are sealed with
+  LMS launch cannot add or remove factors. Adding, renaming or removing a
+  factor needs the step-up proof of section 5.3 (#2428, #2545). TOTP secrets are sealed with
   `/etc/portikus/second-factor.key` (root, 0600), which backups carry and
   restore writes back before the API starts. Recovery codes are not
   sealed: they are long and random, so only a SHA-256 hash of each is
@@ -6817,7 +6835,7 @@ Added by the 2026-12 security review (#2507, ADR 0053): which limit each kind of
 
 Added by the 2026-12 security review (#2465, section 5.3): the session lifecycle (a 30-minute idle limit, a new session ID at each gate and step-up, clean-up when credentials change, and single-use tokens) sits beside the limits above.
 
-Added by Epic 83: each account records the upstream identity namespace it signed in under (`users.upstream_issuer`): `oidc:` and the issuer with its scheme and host lower-cased and any default port and trailing slash removed, `entra:` and the tenant ID in lower case, `ldap:` and the directory's host and port (636 when none is given) with the user base DN in lower case, or the provider name alone for Google, whose subjects are unique across Google, and `local` for Dex local passwords. Portikus's own hostname is never part of it. A sign-in whose namespace differs from the account's is refused and audited, and alerts administrators once per account until accounts are carried over. Starting a sign-in trial binds every account that has no namespace yet to the current one, and the trial's keep step has a "These are the same people" choice that moves every account on that connector to the new namespace, audited. Setup writes the site view, which names the provider in force, before Dex restarts on a new connector, so a sign-in in between is refused rather than mapped. A sign-in change is refused while the current LDAP view lacks its user base DN; running `sudo portikus setup` once after an upgrade fills it in.
+Added by Epic 83: each account records the upstream identity namespace it signed in under (`users.upstream_issuer`): `oidc:` and the issuer with its scheme and host lower-cased and any default port and trailing slash removed, `entra:` and the tenant ID in lower case, `ldap:` and the directory's host and port (636 when none is given) with the user base DN in lower case, or the provider name alone for Google, whose subjects are unique across Google, and `local` for Dex local passwords. Portikus's own hostname is never part of it. A sign-in whose namespace differs from the account's is refused and audited, and alerts administrators once per account until accounts are carried over. The refused person is sent to the `/account-conflict` page, which says an older account uses this sign-in, that they are not signed in, and that their administrator has been told; this holds for someone with a waiting invitation too, whose invitation stays unclaimed and is never allowed to override the binding, and works once accounts are carried over or the older account is removed. The alert names both ways out. Starting a sign-in trial binds every account that has no namespace yet to the current one, and the trial's keep step has a "These are the same people" choice that moves every account on that connector to the new namespace, audited. Setup writes the site view, which names the provider in force, before Dex restarts on a new connector, so a sign-in in between is refused rather than mapped. A sign-in change is refused while the current LDAP view lacks its user base DN; running `sudo portikus setup` once after an upgrade fills it in.
 
 Added by Epic 82 (ADR 0012, STACK.md section 15): a failed single-sign-on
 sign-in logs only the identity library's error name and code. The library's own
@@ -7333,6 +7351,7 @@ Migration `0024_process_snapshots` (section 20.1, Epic 21, ADR 0037): a new tabl
 
 - `0052_terminal_kind` (Epic 58, ADR 0069): `terminals.kind`, text with a check constraint (`terminal` or `chat`, default `terminal`), so existing rows read as terminals. Nothing about a chat's content is stored.
 - `0054_alert_state` (Epic 58.2, sections 24.4 and 24.13): `settings.alert_reboot_raised`, `alert_signin_raised` and `alert_root_fs_raised`, boolean, not null, default false, so a raised administrator alert is not announced again after a worker restart.
+- `0082_alert_incus` (section 24.4): `settings.alert_incus_raised`, boolean, not null, default false, so a raised newer-Incus alert is not announced again after a worker restart.
 
 ### Added by Epic 68
 
@@ -8940,6 +8959,7 @@ Acceptance:
 
 - at 360, 420 and 800 px the work area fills the width, and each drawer traps focus, closes on Escape and returns focus to its button, while a toast and the chat announcer stay reachable;
 - a reboot, sign-in spike or full-disk alert is sent once across a worker restart, and again after it clears and returns;
+- a newer Incus release is announced once, naming both versions, and again only after the installed version has caught up; a missing or malformed status file sends nothing;
 - a link with any scheme but http or https stays plain text in the composer, and a fenced link target cannot start a second link;
 - a paste that was sent in a message is never deleted by a later double paste.
 
