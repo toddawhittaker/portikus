@@ -304,9 +304,10 @@ test("renaming a second factor asks for the proof; Cancel keeps the name, a code
 	await expect(dialog).toBeVisible();
 	await dialog.getByRole("button", { name: "Cancel" }).click();
 	await expect(dialog).toBeHidden();
-	await expect(row.getByLabel("Name")).toHaveAccessibleDescription(
-		"Cancelled. Nothing was changed.",
-	);
+	// The message is announced, and focus lands on the field it is about.
+	await expect(row.getByRole("status")).toHaveText("Cancelled. Nothing was changed.");
+	await page.waitForTimeout(300); // the dialog hands focus back on its own timer
+	await expect(row.getByLabel("Name")).toBeFocused();
 	expect(await nameOf()).toBe(before);
 
 	await row.getByRole("button", { name: "Save name" }).click();
@@ -460,6 +461,31 @@ test("the dialog passes the automated checks in the light theme", async ({ page 
 	await expect(stepUpDialog(page)).toBeVisible();
 	await expectNoViolations(page, '[data-testid="step-up-dialog"]');
 	await page.keyboard.press("Escape");
+});
+
+test("the rename and remove prompts and their cancelled messages pass the automated checks in the light theme", async ({
+	page,
+}) => {
+	await page.emulateMedia({ colorScheme: "light" });
+	const { userId } = await adminWithTwoFactors(page, "step-up-light-factor");
+	await lapseStepUp(userId);
+	const settings = await openSettings(page, "Two-factor sign-in");
+	const row = settings.getByTestId("factor-totp").nth(1);
+	const dialog = stepUpDialog(page);
+
+	await row.getByRole("button", { name: /^Remove / }).click();
+	await expect(dialog).toBeVisible();
+	await expectNoViolations(page, '[data-testid="step-up-dialog"]');
+	await dialog.getByRole("button", { name: "Cancel" }).click();
+	await expect(settings.getByTestId("factor-remove-error")).toBeVisible();
+	await expectNoViolations(page, '[data-testid="dialog-editor-settings"]');
+
+	await row.getByRole("button", { name: /^Rename / }).click();
+	await row.getByRole("button", { name: "Save name" }).click();
+	await expect(dialog).toBeVisible();
+	await dialog.getByRole("button", { name: "Cancel" }).click();
+	await expect(row.getByRole("status")).toHaveText("Cancelled. Nothing was changed.");
+	await expectNoViolations(page, '[data-testid="dialog-editor-settings"]');
 });
 
 test("an SSO administrator is never asked", async ({ page }) => {

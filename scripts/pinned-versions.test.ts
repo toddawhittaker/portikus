@@ -1,5 +1,7 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
 const script = new URL("./pinned-versions.sh", import.meta.url).pathname;
@@ -99,6 +101,63 @@ describe("pinned-versions report", () => {
 	});
 });
 
+describe("pinned-versions sync", () => {
+	// A gh that prints $OPEN_ISSUE for `issue list` and logs every other call.
+	function sync(body: string, openIssue: string) {
+		const dir = mkdtempSync(join(tmpdir(), "pinned-versions-"));
+		const log = join(dir, "calls");
+		writeFileSync(join(dir, "body.md"), body);
+		writeFileSync(
+			join(dir, "gh"),
+			'#!/bin/sh\nif [ "$1 $2" = "issue list" ]; then printf %s "$OPEN_ISSUE"; else echo "$@" >>"$CALLS"; fi\n',
+		);
+		chmodSync(join(dir, "gh"), 0o755);
+		const result = spawnSync("bash", [script, "sync", join(dir, "body.md")], {
+			encoding: "utf8",
+			env: {
+				...process.env,
+				PATH: `${dir}:${process.env.PATH}`,
+				OPEN_ISSUE: openIssue,
+				CALLS: log,
+			},
+		});
+		let calls = "";
+		try {
+			calls = readFileSync(log, "utf8");
+		} catch {
+			// No call was made.
+		}
+		return { status: result.status, calls };
+	}
+
+	test("opens the issue when pins are behind and none is open", () => {
+		const { status, calls } = sync("- Caddy is behind\n", "");
+		expect(status).toBe(0);
+		expect(calls).toMatch(
+			/^issue create --title Hand-pinned components behind upstream /,
+		);
+	});
+
+	test("rewrites the open issue when pins are still behind", () => {
+		const { calls } = sync("- Caddy is behind\n", "42");
+		expect(calls).toMatch(/^issue edit 42 --body-file /);
+		expect(calls).not.toContain("issue create");
+	});
+
+	test("closes the open issue once every pin is current", () => {
+		const { status, calls } = sync("", "42");
+		expect(status).toBe(0);
+		expect(calls).toMatch(/^issue close 42 --comment /);
+		expect(calls).not.toContain("issue edit");
+	});
+
+	test("does nothing when every pin is current and no issue is open", () => {
+		const { status, calls } = sync("", "");
+		expect(status).toBe(0);
+		expect(calls).toBe("");
+	});
+});
+
 describe("pinned-versions workflow", () => {
 	const workflow = readFileSync(
 		new URL("../.github/workflows/pinned-versions.yml", import.meta.url),
@@ -109,6 +168,12 @@ describe("pinned-versions workflow", () => {
 		expect(workflow).toMatch(/^ {2}schedule:\n {4}- cron: "\d+ \d+ \d+ \* \*"$/m);
 		expect(workflow).toContain("workflow_dispatch:");
 		expect(workflow).toMatch(/^permissions:\n {2}contents: read\n {2}issues: write\n/m);
+	});
+
+	test("hands the issue to the script, so closing is tested", () => {
+		expect(workflow).toContain(
+			'bash scripts/pinned-versions.sh sync "$RUNNER_TEMP/body.md"',
+		);
 	});
 
 	test("only reports: it never edits files or opens a pull request", () => {

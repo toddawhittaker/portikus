@@ -6,7 +6,13 @@ import {
 	hostStatus,
 	resetBackups,
 } from "./backup-channel";
-import { expectNoViolations, lockSharedState, loginAs, openToggletip } from "./helpers";
+import {
+	expectNoViolations,
+	expectReflowAt320,
+	lockSharedState,
+	loginAs,
+	openToggletip,
+} from "./helpers";
 
 /**
  * The off-site copy's status on the Backups tab (SPEC.md §24.9, ADR 0050):
@@ -112,6 +118,9 @@ for (const colorScheme of ["light", "dark"] as const) {
 			await page.keyboard.press("Escape");
 			await expect(openToggletip(page)).toHaveCount(0);
 			await expect(tip).toBeFocused();
+
+			// The long journal command wraps instead of scrolling the page sideways.
+			await expectReflowAt320(page);
 		});
 	}
 }
