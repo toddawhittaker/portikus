@@ -12,10 +12,8 @@ import { expectNoViolations, lockSharedState, loginAs, openToggletip } from "./h
  * The off-site copy's status on the Backups tab (SPEC.md §24.9, ADR 0050):
  * read-only, reported by the host through the real `backup-channel report`
  * like the rest of the tab, in each state and both themes (SPEC.md §25.8).
- * The channel has one status row, so these tests run in order under its lock.
+ * The channel has one status row, so each test holds its lock.
  */
-test.describe.configure({ mode: "serial" });
-
 const SET = "20260927T023000Z";
 const PUSH = {
 	finishedAt: "2026-09-27T03:05:00+00:00",
@@ -25,17 +23,18 @@ const PUSH = {
 
 let release: (() => Promise<void>) | undefined;
 
-test.beforeAll(async () => {
+// Each test holds the channel only while it runs, as other specs share it.
+test.beforeEach(async () => {
+	// Waiting for another spec to let go of the channel counts against the test.
+	test.setTimeout(600_000);
 	release = await lockSharedState(BACKUP_CHANNEL_LOCK);
+	await resetBackups();
 });
 
-test.afterAll(async () => {
+test.afterEach(async () => {
 	await resetBackups();
 	await release?.();
-});
-
-test.beforeEach(async () => {
-	await resetBackups();
+	release = undefined;
 });
 
 async function openWith(
