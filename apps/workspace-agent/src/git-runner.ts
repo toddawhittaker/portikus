@@ -7,8 +7,8 @@ import { spawn } from "node:child_process";
 import { GIT_TIMEOUT_MS } from "@portikus/contracts";
 import { AgentFailure } from "./errors.js";
 
-/** How much git stderr is kept: a project create sends its tail to the student. */
-export const STDERR_LIMIT = 2048;
+/** How much git stderr is kept: enough tail to sort a failure, never shown or logged. */
+const STDERR_LIMIT = 2048;
 
 export interface GitResult {
 	ok: boolean;

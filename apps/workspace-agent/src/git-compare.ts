@@ -1,4 +1,4 @@
-import type { GitDiff, GitRef } from "@portikus/contracts";
+import { type GitDiff, type GitRef, UNKNOWN_REF_MESSAGE } from "@portikus/contracts";
 import { finishDiff, MISSING, readWorkingTree } from "./diff-side.js";
 import { AgentFailure } from "./errors.js";
 import { diffablePath, type GitDebugLog, OBJECT_ID, showFromRev } from "./git.js";
@@ -18,7 +18,7 @@ async function resolveCommit(dir: string, ref: GitRef): Promise<string> {
 	);
 	const oid = result.ok ? result.stdout.toString().trim() : "";
 	if (!OBJECT_ID.test(oid)) {
-		throw new AgentFailure("BAD_REQUEST", "That Git ref does not name a commit.");
+		throw new AgentFailure("BAD_REQUEST", UNKNOWN_REF_MESSAGE);
 	}
 	return oid;
 }

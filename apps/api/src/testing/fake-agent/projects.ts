@@ -1,4 +1,8 @@
-import { MAX_DOWNLOAD_BYTES, projectNameFromRepository } from "@portikus/contracts";
+import {
+	type AgentErrorCode,
+	MAX_DOWNLOAD_BYTES,
+	projectNameFromRepository,
+} from "@portikus/contracts";
 import type { FastifyInstance } from "fastify";
 import {
 	FakeFileError,
@@ -10,6 +14,16 @@ import {
 } from "./fs-model.js";
 import { slowMotionIfMarked } from "./slow-motion.js";
 import { emptyStatus, type FakeAgentState } from "./state.js";
+
+/** The url markers that make a clone or template fail, and the code each answers. */
+const GIT_FAILURES: [string, AgentErrorCode][] = [
+	["git-auth", "GIT_AUTH_REQUIRED"],
+	["git-missing", "GIT_REPO_NOT_FOUND"],
+	["git-unreachable", "GIT_UNREACHABLE"],
+	["git-timeout", "GIT_TIMED_OUT"],
+	["git-output", "GIT_OUTPUT_TOO_LARGE"],
+	["fail", "GIT_FAILED"],
+];
 
 /** The ~/projects routes, like the agent's projects.ts (SPEC.md §10). */
 export function registerProjectRoutes(app: FastifyInstance, s: FakeAgentState): void {
@@ -64,10 +78,16 @@ export function registerProjectRoutes(app: FastifyInstance, s: FakeAgentState): 
 		}
 		await slowMotionIfMarked(body.url);
 		// A url the test marks as failing stands in for a clone that goes wrong.
-		if (body.source !== "new" && (body.url ?? "").includes("fail")) {
+		// The message echoes the url, as Git's own output does; the API must
+		// not pass it on.
+		const failure =
+			body.source === "new"
+				? undefined
+				: GIT_FAILURES.find(([marker]) => (body.url ?? "").includes(marker));
+		if (failure) {
 			return reply
-				.status(400)
-				.send({ error: { code: "GIT_FAILED", message: "clone failed" } });
+				.status(500)
+				.send({ error: { code: failure[1], message: `fatal: ${body.url}` } });
 		}
 		// A url the test marks as slow stands in for a clone that takes a while.
 		if ((body.url ?? "").includes("slow")) {

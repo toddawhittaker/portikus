@@ -49,6 +49,55 @@ export function saysNoSpace(stderr: string): boolean {
 	return /No space left on device|Disk quota exceeded/i.test(stderr);
 }
 
+/** What a failed clone, template or Git init reports, by code. */
+const GIT_FAILURE_MESSAGE = {
+	STORAGE_FULL: "no space left in the home folder",
+	GIT_TIMED_OUT: "git timed out",
+	GIT_OUTPUT_TOO_LARGE: "git printed too much output",
+	GIT_AUTH_REQUIRED: "the repository needs a sign-in",
+	GIT_REPO_NOT_FOUND: "no repository was found at that address",
+	GIT_UNREACHABLE: "the address could not be reached",
+	GIT_FAILED: "git failed",
+} satisfies Partial<Record<AgentErrorCode, string>>;
+
+/** Git's own wording for each kind of failure; it is matched, never repeated. */
+const GIT_STDERR_PATTERNS: [keyof typeof GIT_FAILURE_MESSAGE, RegExp][] = [
+	[
+		"GIT_AUTH_REQUIRED",
+		/Authentication failed|could not read (Username|Password)|terminal prompts disabled|Permission denied \(publickey|Access denied|HTTP Basic/i,
+	],
+	[
+		"GIT_REPO_NOT_FOUND",
+		/Repository not found|repository '.*' not found|does not appear to be a git repository|returned error: 404|not found: did you run git update-server-info/i,
+	],
+	[
+		"GIT_UNREACHABLE",
+		/Could not resolve host|Could not resolve hostname|Failed to connect|Connection refused|Connection timed out|Network is unreachable|No route to host|Name or service not known/i,
+	],
+];
+
+/**
+ * Sort a failed clone, template or Git init into a fixed code. Git's stderr
+ * can echo a URL or a helper's diagnostics, so it is only matched here and
+ * never logged or returned (SPEC.md §24.8, ADR 0012).
+ */
+export function gitFailure(result: {
+	stderr: string;
+	timedOut: boolean;
+	overflow: boolean;
+}): AgentFailure {
+	const code = result.timedOut
+		? "GIT_TIMED_OUT"
+		: result.overflow
+			? "GIT_OUTPUT_TOO_LARGE"
+			: saysNoSpace(result.stderr)
+				? "STORAGE_FULL"
+				: (GIT_STDERR_PATTERNS.find(([, pattern]) =>
+						pattern.test(result.stderr),
+					)?.[0] ?? "GIT_FAILED");
+	return new AgentFailure(code, GIT_FAILURE_MESSAGE[code]);
+}
+
 /** The HTTP status each agent failure maps to (SPEC.md §27). */
 export const ERROR_STATUS: Record<AgentErrorCode, number> = {
 	BAD_REQUEST: 400,
@@ -66,6 +115,11 @@ export const ERROR_STATUS: Record<AgentErrorCode, number> = {
 	PROJECT_NOT_FOUND: 404,
 	INVALID_SLUG: 400,
 	INVALID_URL: 400,
+	GIT_AUTH_REQUIRED: 500,
+	GIT_REPO_NOT_FOUND: 500,
+	GIT_UNREACHABLE: 500,
+	GIT_TIMED_OUT: 504,
+	GIT_OUTPUT_TOO_LARGE: 500,
 	GIT_FAILED: 500,
 	INTERNAL: 500,
 	PATH_INVALID: 400,
@@ -140,8 +194,8 @@ export function sendError(
 			error: { code: "STORAGE_FULL", message: "no space left in the home folder" },
 		});
 	}
-	// An expected failure needs no log call: its code and message are on the
-	// body, which the request logging hook reads. An unexpected one does,
+	// An expected failure needs no log call: its code is on the body, which
+	// the request logging hook reads. An unexpected one does,
 	// because its real message never reaches the body. Only the code and
 	// syscall and the error's class name are logged, since a filesystem
 	// message carries a path (ADR 0012).
