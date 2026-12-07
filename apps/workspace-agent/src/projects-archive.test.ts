@@ -15,8 +15,10 @@ import type { Readable } from "node:stream";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-/** File names whose next lstat a test waits on, each with the waiter to wake. */
-const lstatWaiters = vi.hoisted(() => new Map<string, () => void>());
+/** File names whose lstats a test waits on: how many more to see, and the waiter to wake. */
+const lstatWaiters = vi.hoisted(
+	() => new Map<string, { remaining: number; wake: () => void }>(),
+);
 
 // lstat is passed through unchanged; it only tells a waiting test that a
 // file's metadata has been read. The walk reaches a file through its
@@ -29,16 +31,22 @@ vi.mock("node:fs/promises", async (original) => {
 		lstat: async (path: string, ...rest: unknown[]) => {
 			const info = await lstat(path, ...rest);
 			const name = String(path).split("/").at(-1) ?? "";
-			lstatWaiters.get(name)?.();
-			lstatWaiters.delete(name);
+			const waiter = lstatWaiters.get(name);
+			if (waiter) {
+				waiter.remaining -= 1;
+				if (waiter.remaining === 0) {
+					lstatWaiters.delete(name);
+					waiter.wake();
+				}
+			}
 			return info;
 		},
 	};
 });
 
-/** Resolves once the next lstat of a file named `name` has returned. */
-function nextLstat(name: string): Promise<void> {
-	return new Promise((resolve) => lstatWaiters.set(name, resolve));
+/** Resolves once `count` more lstats of a file named `name` have returned. */
+function nextLstat(name: string, count = 1): Promise<void> {
+	return new Promise((wake) => lstatWaiters.set(name, { remaining: count, wake }));
 }
 
 const { archiveDir, archiveSelection } = await import("./projects.js");
@@ -194,11 +202,15 @@ test("over HTTP, the zip's first bytes arrive and a failure mid-stream aborts th
 			"alpha/b.txt",
 		]);
 
+		// The request reads b.txt's size twice: the size check before the
+		// headers, then the zip walk recording the size it will check against.
+		// Growing it after the second read is a change mid-stream.
+		const recorded = nextLstat("b.txt", 2);
 		const response = await fetch(`${address}/projects/alpha/archive`, {
 			headers: { authorization: `Bearer ${TOKEN}` },
 		});
 		expect(response.status).toBe(200);
-		// The headers are out; now the second file grows past its recorded size.
+		await recorded;
 		await appendFile(join(project, "b.txt"), "x".repeat(10_000));
 		await expect(response.arrayBuffer()).rejects.toThrow();
 	} finally {
