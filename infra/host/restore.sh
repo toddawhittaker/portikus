@@ -45,6 +45,9 @@ LOCAL_ADMIN_SUBJECT=Cgtsb2NhbC1hZG1pbhIFbG9jYWw
 UUID_PATTERN='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 # backup.sh never writes a larger one.
 MANIFEST_MAX=4194304
+# An index from before the MANIFEST listed index sizes: a million entries
+# (ADR 0039) of up to 4 KiB each.
+OLD_INDEX_MAX=$((4 << 30))
 MAC_SCRIPT="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/portikus-backup-mac"
 # shellcheck source=/dev/null
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/portikus-backup-lib.sh"
@@ -85,9 +88,35 @@ fi
 if [ -L "$SET" ] || [ -n "$(find "$SET" -type l -print -quit)" ]; then
   die "${SET} is or holds a symbolic link; refusing the set"
 fi
+# Set once Dex is stopped, and once a restored workspace is held running.
+dex_stopped=no ws_held=no stage=""
+cleanup() {
+  [ "$ws_held" = no ] || release
+  # A restore that dies after stopping Dex must not leave sign-in down.
+  [ "$dex_stopped" = no ] || vm sudo systemctl start portikus-dex || true
+  [ -z "$stage" ] || rm -rf "$stage"
+}
+trap cleanup EXIT
+# Another account may still be able to write the set, so everything the
+# restore checks and then uses is a private copy (SPEC.md section 24.9):
+# the set is never read again after this.
+SET=$(readlink -f -- "$SET") IDENTITY=$(readlink -f -- "$IDENTITY")
+stage=$(private_stage "$(dirname "$SET")" .restore) || die "could not make a private copy beside ${SET}; nothing was changed"
+cd "$stage"
+scratch=.
+STAGED=$(basename "$SET")
+mkdir "$STAGED"
+# copy_in NAME LIMIT -- the set's file NAME, into the private copy.
+copy_in() {
+  stage_file "${SET}/$1" "${STAGED}/$1" "$2" || die "could not copy the set's $1 to check it; refusing the set. Nothing was changed"
+}
+stage_file "$IDENTITY" identity 65536 || die "${IDENTITY} is not a readable key file"
+IDENTITY=./identity
+copy_in MANIFEST.age "$(age_bound "$MANIFEST_MAX")"
+[ ! -e "${SET}/MANIFEST.mac" ] || copy_in MANIFEST.mac 256
 # Before anything in the set is decrypted or read.
 mac_rc=0
-python3 "$MAC_SCRIPT" verify "$IDENTITY" "$SET" || mac_rc=$?
+python3 "$MAC_SCRIPT" verify "$IDENTITY" "$STAGED" || mac_rc=$?
 case "$mac_rc" in
   0) info "the set's MAC matches: it was made with this key" ;;
   3)
@@ -100,16 +129,6 @@ case "$mac_rc" in
   5) die "${SET} is named for another time than it was made: its MANIFEST gives a different creation time. Refusing the set; nothing was changed" ;;
   *) die "could not check the set's MAC with ${IDENTITY}; nothing was changed" ;;
 esac
-scratch=$(mktemp -d)
-# Set once Dex is stopped, and once a restored workspace is held running.
-dex_stopped=no ws_held=no
-cleanup() {
-  [ "$ws_held" = no ] || release
-  # A restore that dies after stopping Dex must not leave sign-in down.
-  [ "$dex_stopped" = no ] || vm sudo systemctl start portikus-dex || true
-  rm -rf "$scratch"
-}
-trap cleanup EXIT
 t0=$(date +%s)
 step_start=$t0
 step() {
@@ -119,7 +138,7 @@ step() {
   step_start=$now
 }
 
-decrypt() { age -d -i "$IDENTITY" "${SET}/$1.age"; }
+decrypt() { age -d -i "$IDENTITY" "${STAGED}/$1.age"; }
 
 # check_index IN OUT -- paths in an index come from a student's home.  An
 # absolute path or a ".." part cannot come from an export, so the set is
@@ -171,9 +190,13 @@ while read -r vol size sum; do
 done < <(awk '$1 == "index" { print $2, $3, $4 }' "$manifest")
 while read -r kind name size sum _; do
   case "$kind" in file | volume) ;; *) continue ;; esac
+  copy_in "${name}.age" "$(age_bound "$size")"
   got=$(decrypt "$name" | size_sum)
   [ "$got" = "$size $sum" ] || die "${name}: ${got}, the MANIFEST says ${size} ${sum}"
   if [ "$kind" = volume ]; then
+    # A set made before index lines does not say how large its index is.
+    index_size=${index_sums[$name]:-$OLD_INDEX_MAX}
+    copy_in "${name}.index.age" "$(age_bound "${index_size%% *}")"
     decrypt "${name}.index" >"${scratch}/${name}.index.raw"
     # A set made before index lines has none to compare.
     if [ -n "${index_sums[$name]:-}" ]; then

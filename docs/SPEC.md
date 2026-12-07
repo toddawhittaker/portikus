@@ -6223,6 +6223,14 @@ itself up.
   not verified and cannot be restored from the tab; a set made before
   MACs restores only with root's explicit `--unverified`. A decrypted
   MANIFEST over 4 MiB is refused (ADR 0044, "Authenticated sets").
+- **A restore uses only the bytes it checked.** Both restores first copy
+  the key, the MANIFEST, its MAC and each file they need into a private
+  0700 folder beside the set, refusing links, special files and any file
+  larger than its MANIFEST entry allows, then check and decrypt only that
+  copy and never read the set again. A set that another account can still
+  write cannot hand PostgreSQL or Incus anything but what was checked.
+  The copy needs free space beside the set as large as the files copied,
+  unless the filesystem clones blocks (ZFS, btrfs, XFS).
 - **Whole-server restore** is `sudo portikus restore <set>` on the
   server, with the same empty-target checks as `restore.sh`.
 - **The MAC checks the set's name.** A set's MANIFEST must name its own
