@@ -1,6 +1,6 @@
 # 0085. Previews on a separate registrable domain
 
-- **Status**: Accepted (Epic 76)
+- **Status**: Accepted (Epic 76); replaces the redirect in ADR 0084's first decision with a 200 bootstrap page
 - **Date**: 2026-11-26
 - **References**: SPEC.md sections 14.6, 24.3, 24.7 and 24.10; BROWSER-HANDLING.md section 7.2; STACK.md section 13; ADR 0018, ADR 0084; issue #1236
 

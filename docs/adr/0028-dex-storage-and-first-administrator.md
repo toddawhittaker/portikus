@@ -1,6 +1,6 @@
 # 0028. Dex accounts in PostgreSQL, managed from the admin area, and a setup code for the first administrator
 
-- **Status**: Accepted; the first-administrator part (the setup code and
+- **Status**: Accepted; supersedes ADR 0023's users file and in-memory storage; the first-administrator part (the setup code and
   the first-account form) is superseded by ADR 0031, built by Epic 14.2,
   which removed both and made a local administrator on every install
 - **Date**: 2026-09-24

@@ -91,23 +91,29 @@ portikus/
 │   └── workspace-agent/   # Fastify service that runs inside each workspace
 │
 ├── packages/
+│   ├── agent-client/
+│   ├── auth/
+│   ├── config/
 │   ├── contracts/
 │   ├── db/
-│   ├── auth/
 │   ├── events/
-│   ├── config/
+│   ├── mock-lms/
 │   ├── observability/
 │   └── ui/
 │
+├── e2e/                   # Playwright tests
 ├── infra/
-│   ├── host/
-│   ├── tofu/
-│   ├── cloud-init/
 │   ├── ansible/
-│   ├── workspace-image/
-│   ├── caddy/
+│   ├── cloud-init/
+│   ├── host/
+│   ├── incus/
+│   ├── scripts/
 │   ├── secrets/
-│   └── tests/
+│   ├── tests/
+│   ├── tofu/
+│   └── workspace-image/
+├── packaging/             # the Debian package (nfpm) and its root helpers
+├── scripts/               # repository scripts used by CI and Make
 │
 ├── docs/
 │   ├── OVERVIEW.md
@@ -260,7 +266,7 @@ to them through a thin Language Server Protocol client of our own in
 `apps/web/src/lsp/` (about 800 lines: a socket, one client per project and
 server, the providers for the six features, and a zustand store for problems
 and server state). Protocol types come from `vscode-languageserver-protocol`
-3.18.4 as a type-only dev dependency, so no protocol code ships to the
+3.18.7 as a type-only dev dependency, so no protocol code ships to the
 browser. Monaco's MIT adapters were read as reference. The editor loads the
 suggest, hover, go to symbol, rename, format and go to error features, and
 turns word-based suggestions off. Hover and completion content is untrusted
@@ -288,7 +294,9 @@ the same epic (issue #218): it added a second editing surface over the same
 buffer, its own Markdown dialect on the way out, and failure modes of its own
 for constructs it could not parse, and the students who tried it wanted the
 raw text beside a preview instead. ADR 0015 covers Monaco; ADR 0017 described
-the MDXEditor step and no longer describes what ships.
+the MDXEditor step and no longer describes what ships. TipTap is used
+only for the chat's message box (SPEC.md section 10.2), never to edit
+files.
 
 ### Terminal
 
@@ -350,9 +358,9 @@ The built-in assistant and the price check call an AI model with a key the insti
 
 | Package | Version | What it is for |
 |---|---|---|
-| `ai` | 7.0.173 | Streaming a model call and turning its parts into text, tool calls and token counts |
-| `@ai-sdk/openai-compatible` | 3.0.92 | Any server that speaks the Chat Completions API: a base address, a key and a model name |
-| `@ai-sdk/anthropic` | 4.0.105 | Anthropic's own API, with prompt caching and its usage figures |
+| `ai` | 7.0.184 | Streaming a model call and turning its parts into text, tool calls and token counts |
+| `@ai-sdk/openai-compatible` | 3.0.96 | Any server that speaks the Chat Completions API: a base address, a key and a model name |
+| `@ai-sdk/anthropic` | 4.0.111 | Anthropic's own API, with prompt caching and its usage figures |
 
 All three are Apache-2.0 and need Node 22 or later. `ai` accepts the repository's Zod 4.
 
@@ -482,7 +490,10 @@ Database schema migrations must be:
 
 ## 7. Background jobs
 
-Use **pg-boss** or a similar PostgreSQL-backed durable job queue.
+Keep durable lifecycle state in PostgreSQL rows that the worker's
+reconcile loop acts on (ADR 0006). The disconnect grace timer, for example,
+is a `shutdown_deadline` column. A job queue such as pg-boss was deferred
+until a job needs its retries.
 
 Initial jobs include:
 
@@ -499,11 +510,11 @@ Example:
 ```text
 last browser disconnect
         ↓
-enqueue stop-workspace in 10 minutes
+set shutdown_deadline 10 minutes ahead
         ↓
 student reconnects?
-   yes → cancel job
-   no  → execute stop
+   yes → clear the deadline
+   no  → the worker stops the workspace
 ```
 
 Do not use in-memory timers for lifecycle behavior that must survive a control-plane restart.
@@ -821,6 +832,11 @@ Traefik is an acceptable alternative if infrastructure requirements later favor 
 Use **Vitest**.
 
 Use it across shared packages and Node services where practical.
+
+`vitest.config.ts` sets the coverage floors: 80% of lines and 70% of
+branches overall, and 85% of lines in `apps/api` and
+`apps/workspace-agent`. CI runs the suite in two shards and checks the
+floors once, on the merged report.
 
 `scripts/check-changed-coverage.mjs` fails a pull request when under 80%
 of its added or changed lines that the vitest coverage config measures are
@@ -1475,13 +1491,11 @@ Do not use Packer merely because it is commonly associated with immutable infras
 
 Use **SOPS** with **age** for source-controlled encrypted secrets.
 
-Examples:
-
-```text
-infra/secrets/pilot.enc.yaml
-```
-
-May contain:
+No encrypted secrets file is committed today. `infra/secrets/.sops.yaml`
+holds a commented-out rule for `*.enc.yaml` and `*.enc.json` files, and
+an apt install generates its own secrets on the server (for example the
+Dex client secret, in the `dex` Ansible role). A committed file such as
+`infra/secrets/<environment>.enc.yaml` may contain:
 
 - OIDC client secret;
 - PostgreSQL credentials;
@@ -1585,10 +1599,12 @@ pnpm build
 pnpm test:e2e
 ```
 
-`ci.yml` also builds the versioned control-plane `.deb` with `nfpm`
-(ADR 0007) on every pull request and keeps it as a build artifact for seven
-days. A separate `release.yml` publishes a release when an epic branch merges
-into `main`, or when the workflow is run by hand from `main` for a hotfix.
+`ci.yml` also builds the control-plane `.deb` with `nfpm` (ADR 0007) on
+every pull request that changes application code, as a build-only check; the
+package is not kept. A separate `release.yml` publishes a release when an
+epic or task branch merges into `main`, or when the workflow is run by hand
+from `main` for a hotfix. It also signs the apt repository's index again each
+week, because the signed index expires after 30 days.
 It builds the same package from the merge commit on `main`, adds it to the
 signed apt repository, and creates a tagged GitHub release with notes and
 no files.
@@ -1649,7 +1665,7 @@ make deploy-app
 make smoke-test
 
 make backup
-make restore-test
+make restore
 ```
 
 `make rehearsal-oidc-mock` and `make rehearsal-oidc-mock-remove` put the mock
@@ -1760,6 +1776,7 @@ Radix-style accessible primitives
 Monaco
 An LSP client of our own over Monaco
 react-markdown
+TipTap (chat message box only)
 xterm.js
 
 Fastify
@@ -1772,7 +1789,7 @@ ai (the Vercel AI SDK, server half only)
 
 PostgreSQL
 Kysely
-pg-boss
+a worker reconcile loop on PostgreSQL rows (no job queue)
 
 openid-client
 nodemailer
@@ -1791,7 +1808,8 @@ Playwright
 Biome
 Knip
 jscpd
-OpenTelemetry
+pino (structured logs to journald)
+operational metrics in PostgreSQL (no OpenTelemetry, ADR 0022)
 ```
 
 ### Infrastructure

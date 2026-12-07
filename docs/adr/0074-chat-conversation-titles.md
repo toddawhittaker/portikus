@@ -1,6 +1,6 @@
 # 0074. Chat titles come from Claude Code's session file and are never logged
 
-- **Status**: Accepted (Epic 62)
+- **Status**: Accepted (Epic 62); amends ADR 0070's consequences
 - **Date**: 2026-11-11
 - **References**: SPEC.md sections 8.2, 10.8 and 24.1; STACK.md section 15; ADR 0012, ADR 0069, ADR 0070; issue #1896
 

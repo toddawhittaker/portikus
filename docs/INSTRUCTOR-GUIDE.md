@@ -11,12 +11,16 @@ Portikus has the same help built in: **For instructors** on the Help page.
 
 Once you open Portikus from a course you teach in your learning system, a
 **Course** link appears in the header of your workspace. It opens the
-course's page in a new tab. The page lists the course's people with their
+course's page in a new tab. At the top, **Class now** sums up your
+students in a sentence and a row of dots, one per student: green running,
+amber waiting for help, red failed and a hollow ring stopped. **Live help**
+sits beside it. Below, **Members** lists the course's people with their
 role, last launch and workspace state.
 
 ![The Course page: the student interface control, the Live help link, and the course's people with their workspace states](images/instructor-course.png)
 
-**Remove** takes a student off the course. Their account, workspace and
+**Remove from course**, in the menu at the end of a student's row, takes
+them out of the course. Their account, workspace and
 files stay. They stay removed even if they open Portikus from the course
 again, and their row shows when they were removed. **Lift removal** in
 the row's menu undoes it; they come back the next time they open Portikus
@@ -202,8 +206,9 @@ the Course page.
   a new tab. It is the student's code running in your browser, so open only
   what you need.
 - If you are also an administrator, help students from a separate account
-  that is only an instructor. A preview runs the student's code in your
-  browser on the same site as Portikus, so keep that code away from an
+  that is only an instructor, unless your site serves previews on a domain
+  of their own. Otherwise a preview runs the student's code in your browser
+  on the same site as Portikus, so keep that code away from an
   administrator's sign-in.
 - If the student closes their workspace in every browser, or it stops, the
   page says the student is away and reconnects when they return.

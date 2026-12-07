@@ -44,7 +44,8 @@ shows whether it is working, needs the student's input, or is done.
 
 The editor has code help for Python, TypeScript and JavaScript:
 completion, hover, go to definition, rename, formatting and error marks,
-collected in a Problems tab.
+collected in a Problems tab. HTML, CSS and JSON get lighter help in the
+browser.
 
 <img alt="A web app previewed inside Portikus, with the Running list of listening ports on the right" src="docs/images/student-running-preview.png" width="900">
 
@@ -70,10 +71,10 @@ settings.
 
 ## What students get
 
-- **Coding agents.** Claude Code runs as a TUI (a text interface in a
-  terminal tab) or in the GUI chat tab. Codex runs in a terminal tab. The
-  New tab menu offers Terminal, Claude Code (TUI), Claude Code (GUI) and
-  Codex.
+- **Coding agents.** Claude Code and Codex each run as a TUI (a text
+  interface in a terminal tab) or in a GUI chat tab. The New tab menu
+  offers Terminal, Claude Code (GUI), Claude Code (TUI), Codex (GUI) and
+  Codex (TUI).
 - **Terminals** that keep running when the browser tab closes, for the
   ten-minute grace period after the student leaves.
 - **An editor** that saves as you type, with code help and a Markdown

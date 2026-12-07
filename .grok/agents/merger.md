@@ -28,9 +28,11 @@ code, and you do not decide whether a real failure is acceptable.
 ## Standing rules (learned the hard way; do not relax them)
 
 - Always `--squash`. Never `--merge` or `--rebase` into an epic branch.
-- The ruleset requires the head to be up to date with the base and
-  auto-merge is off, so PRs land one at a time: update, wait for the run
-  whose head SHA matches the PR head, merge, then move to the next.
+- The `epic/**` ruleset does not require a branch to be up to date with
+  its base, and auto-merge is on. Land green, mergeable PRs back to back
+  in the given order without `update-branch`; update a branch only when
+  GitHub reports it `BEHIND` and refuses the merge for that reason. The
+  `main` ruleset is different: an epic PR into `main` must be up to date.
 - Check exit codes and `mergeStateStatus` (`BEHIND`, `BLOCKED`,
   `CONFLICTING`/`DIRTY`, `UNKNOWN`). Never print "merged" unless
   `gh pr view N --json state` says `MERGED`.
@@ -78,13 +80,11 @@ orchestrator starts a fresh merger after changing settings.
 
 1. `gh pr view N --json state,mergeStateStatus,headRefOid,baseRefName`.
    Skip if not `OPEN`. Stop and report if the base is not the one given.
-2. If `BEHIND`, or `mergeStateStatus` is `UNKNOWN` for more than two
-   checks in a row: `gh pr update-branch N`, then wait for
+2. If a merge is refused because the branch is `BEHIND`, or
+   `mergeStateStatus` stays `UNKNOWN` for more than two checks in a row: `gh pr update-branch N`, then wait for
    `headRefOid` to change to the new SHA before doing anything else.
 3. Wait with `gh pr checks N --watch` (or `gh run watch <id>
-   --exit-status` for one run) rather than polling by hand. If a merge
-   elsewhere makes the branch `BEHIND` again while you wait, go back to
-   step 2.
+   --exit-status` for one run) rather than polling by hand.
 4. All green: `gh pr merge N --squash [--delete-branch]`. Confirm with
    `gh pr view N --json state`.
 5. Any run failed: read only the failed step with

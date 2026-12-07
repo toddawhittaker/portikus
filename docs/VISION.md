@@ -70,7 +70,7 @@ The primary interface has three regions:
 │ analysis     │ ┌────────────────────────────────────┐ │ ├─ src/          │
 │ demo         │ │ $ claude                          │ │ ├─ .env       M  │
 │              │ │                                    │ │ ├─ README.md  M  │
-│ + Project    │ │ > Add authentication to the app...│ │ └─ app.py     ?  │
+│ + Project    │ │ > Add authentication to the app...│ │ └─ app.py     U  │
 │              │ └────────────────────────────────────┘ │                  │
 └──────────────┴────────────────────────────────────────┴──────────────────┘
 ```
@@ -142,14 +142,10 @@ A **course profile** is the first such layer: a course can choose a Traditional 
 
 ## Technology direction
 
-The initial architecture is expected to use:
+The architecture uses:
 
 ```text
-Pop!_OS host
-    ↓
-KVM/libvirt
-    ↓
-Debian VM
+Debian 13 server or VM (installed with `apt install portikus`)
     ↓
 Incus
     ↓
@@ -158,9 +154,7 @@ unprivileged LXC system container per user
 Docker inside the user's LXC container
 ```
 
-The initial host does not use ZFS.
-
-For the pilot, the Debian VM should use a separate virtual data disk for Incus storage. LVM thin provisioning is the preferred Incus storage backend so that workspace instances and snapshots can use efficient copy-on-write behavior without requiring ZFS inside the VM.
+The server does not use ZFS. Incus storage is an LVM thin pool on a spare disk or an existing LVM volume group, so that workspace instances and snapshots get efficient copy-on-write behavior without ZFS.
 
 The technology stack is a means to the product goals, not part of the user-facing model. Infrastructure-specific assumptions should be isolated behind clear service interfaces wherever practical.
 
@@ -168,7 +162,7 @@ The technology stack is a means to the product goals, not part of the user-facin
 
 Infrastructure is cattle, not pets.
 
-The pilot VM, Incus configuration, networks, storage pools, workspace images, system services, and application deployment must be reproducible from source-controlled automation.
+The server, Incus configuration, networks, storage pools, workspace images, system services, and application deployment must be reproducible from source-controlled automation.
 
 A failed VM should be rebuildable without reconstructing its configuration manually.
 
@@ -299,7 +293,7 @@ The first pilot does not need:
 - real-time collaborative editing between different students;
 - instructor takeover of a student's workspace without the student's consent (live help, where the student invites an instructor to watch or type and can end it at any time, is not takeover; ADR 0063);
 - full LTI course workflows;
-- grading features;
+- grading features (since ruled out for good, grade passback included);
 - permanent student environments across semesters;
 - high-availability infrastructure;
 - transparent live migration;

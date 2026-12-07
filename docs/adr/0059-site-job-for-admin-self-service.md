@@ -1,6 +1,6 @@
 # 0059. One root site job applies the admin page's site changes: proxy hosts, LMS platforms, the site address and the sign-in provider
 
-- **Status**: Accepted (Epic 43)
+- **Status**: Accepted (Epic 43); amends ADR 0031 (the admin area sets the sign-in provider through the install answers and setup, not through Dex's API)
 - **Date**: 2026-10-10
 - **References**: SPEC.md sections 5.1, 5.2, 20.1, 21.12, 24.1, 24.8, 24.10, 24.11; ADRs 0025, 0026, 0027, 0030, 0031, 0046, 0052; issues #1250, #1220, #935, #1252
 

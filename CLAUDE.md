@@ -10,8 +10,8 @@ does belong under `docs/`, cited by file and section, never here.
 
 - `docs/OVERVIEW.md`: one-page orientation and the design rules every
   change must respect. Read this first.
-- `docs/STATUS.md`: a one- or two-sentence summary of each epic and the
-  open items.
+- `docs/STATUS.md`: a one-sentence summary of each epic and the open
+  items.
 - GitHub issues (labels `enhancement` and `bug`): wanted work that is not
   yet an epic or task. File one when the user defers something.
 - `docs/VISION.md`: product intent. Wins on questions of intent.
@@ -25,8 +25,12 @@ does belong under `docs/`, cited by file and section, never here.
   secret scanning, and the pre-commit hook.
 - `docs/DESIGN.md`: the visual design, mirrored under `design/`.
 - `docs/INSTALL.md`: the operator's install guide (`apt install portikus`).
-- `docs/BROWSER-HANDLING.md`: application preview, the URL broker for
-  CLI browser requests, and the remote-browser fallback (Epics 8 and 9).
+  `docs/OPERATIONS.md`: the operator's runbook and the lab VM.
+  `docs/HOSTING.md` and `docs/CAPACITY.md`: server sizing and load tests.
+- `docs/STUDENT-GUIDE.md`, `docs/INSTRUCTOR-GUIDE.md`, `docs/ADMIN-GUIDE.md`:
+  the user guides; the in-app Help covers the same ground.
+- `docs/BROWSER-HANDLING.md`: application preview and the URL broker for
+  CLI browser requests (Epics 8 and 9).
 - `docs/adr/`: decision records, one for any choice a reader asks "why" of.
 
 Before implementing any subsystem, read the SPEC.md and STACK.md sections
@@ -36,9 +40,9 @@ that cover it. Cite sections by number in prompts, commits, and reports.
 
 `apps/` holds the five processes (api, worker, workspace-controller,
 workspace-agent, web), `packages/` the shared libraries (contracts,
-config, events, db, auth, observability, ui), `e2e/` the Playwright tests,
-`infra/` the VM, image, and Ansible, `packaging/` the Debian package.
-STACK.md section 2 describes each.
+config, events, db, auth, observability, ui, agent-client, mock-lms),
+`e2e/` the Playwright tests, `infra/` the VM, image, and Ansible,
+`packaging/` the Debian package. STACK.md section 2 describes each.
 
 Prerequisites: the `.nvmrc` Node (a SessionStart hook puts it on PATH in
 Claude sessions; humans run `nvm use`) and pnpm via `corepack enable`.
@@ -50,7 +54,7 @@ Claude sessions; humans run `nvm use`) and pnpm via `corepack enable`.
 | `pnpm test:coverage` | Tests with the coverage floors CI enforces |
 | `pnpm test:e2e` | Playwright browser tests |
 | `pnpm build` / `pnpm dev` | Build everything, or run every app in watch mode |
-| `make check` | typecheck, lint, test with coverage, build, infra checks |
+| `make check` | typecheck, lint, docs links, test with coverage, build, infra checks |
 | `make build-deb` / `make deploy-app` | Build the Debian package, install it on the VM |
 
 `make help` lists every target. Prefer a Make target over an invented

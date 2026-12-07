@@ -1724,8 +1724,11 @@ shares nothing with the retired pilot VM beside it.
   whose backup it restores, so the restored database's issuer matches. The VM resolves that name to itself.
 - **It is never published.** `make publish-vm` refuses it, because port
   8443 belongs to the retired pilot VM.
-- **Destroy it after every exercise** with `make rehearsal-destroy`,
-  because it holds restored student data.
+- **Destroy it after an exercise that restored student data** with
+  `make rehearsal-destroy`. Otherwise it may be kept between runs:
+  `make rehearsal-snapshot` saves it as "ready" after install, first
+  sign-in and `make build-workspace-image`, and `make rehearsal-rollback`
+  puts it back to that snapshot before the next smoke run.
 - **`make install-test`** rehearses the operator's install
   (docs/INSTALL.md) on a fresh rehearsal VM and destroys it at the end
   (`infra/tests/install-test.sh`). It makes a throwaway signing key,
@@ -1853,7 +1856,7 @@ A change takes effect within a minute. Lowering the idle time never
 stops a workspace at once; its owner first sees "Still working?" for
 five minutes.
 
-**One workspace.** Open the workspace in the Workspaces tab. Its detail
+**One workspace.** Open the workspace on the Users tab. Its detail
 panel has a "Resource guard" section with the current state, the last
 activity time, and an overrides dialog for the same five values. An
 empty field uses the platform value. Use it to raise the CPU threshold
@@ -1944,8 +1947,9 @@ or load test does not mean stopping the class.
 - **Virtualisation.** Hardware virtualisation (KVM) must be on in the
   BIOS or UEFI (infra/README.md).
 - **Off-host backups.** An external drive or network storage for the
-  off-host copy of the backups, which is still a manual step (see
-  "Backups" above).
+  optional off-host copy of the backups. An apt-installed server can push
+  it there itself every hour; a workstation-deployed VM's host copies it
+  by hand (see "Backups" above).
 
 A desktop or small tower workstation is enough; server hardware is not
 needed at this size. Before a class starts, confirm the size you chose
@@ -2094,6 +2098,8 @@ ask for them again.
 The admin page's **Root shell** tab (`/admin/shell`) gives any signed-in
 administrator a root shell on the server, in split panes (ADR 0051). It
 is on by default, and an upgrade turns it on for an existing site.
+Opening each shell asks for the administrator's second factor every time
+(`stepUp: "every_time"` in `apps/api/src/route-policy.ts`).
 
 - **Turning it off.** Set `portikus_root_shell: false` in
   `/etc/portikus/portikus.yaml` and run `sudo portikus setup`. Setup
@@ -2262,7 +2268,7 @@ plus the conversation so far. A task takes two to four steps, so a provider
 run is roughly one million input tokens and a few tens of thousands of
 output tokens. Both runs count against the site's monthly token cap
 (5,000,000 by default). The summary prices the input side from the
-Pricing tab; output tokens are listed but not priced, because the price
+Model prices tab; output tokens are listed but not priced, because the price
 table has no output price.
 
 **Testing the harness for free.** `make model-check DRY_RUN=1` runs the
@@ -2283,8 +2289,10 @@ settings must end as they began.
 
 **Weekly:**
 
-- Copy `/var/backups/portikus` to external storage.
-- Run `restore.sh --check` on the newest set to prove the key still works.
+- If the sets are copied off the server, check that the newest copy is
+  recent ("Backups", "On an apt-installed server").
+- Run `sudo portikus restore --check <timestamp>` on the lab VM for the
+  newest set, to prove the key still opens it.
 - Look for workspaces in `error` on the admin page.
 - Until the class starts, run `make security-test` on the lab VM with the
   variables in "The lab VM". Once it starts, never run it there.

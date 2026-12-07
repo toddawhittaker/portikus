@@ -45,8 +45,8 @@ Do not put epic status in memory.
    point every task prompt at it. Each prompt adds the task row, the base
    commit, the files in scope, and what done looks like.
 7. **Verify each report** before merging: in the agent's worktree run
-   `corepack pnpm typecheck` and `corepack pnpm lint` (builder, tester and
-   ui-designer also run these in a Stop hook), read the diff, check with
+   `corepack pnpm typecheck` and `corepack pnpm lint` (builder, tester,
+   debugger and ui-designer also run these in a Stop hook), read the diff, check with
    `gh pr view <n> --json files` that the files it claims are in the PR,
    and rule on anything it did outside its file list. A test the diff
    skips or marks as expected to fail is a finding, not a pass: rule on
@@ -130,10 +130,11 @@ Do not put epic status in memory.
     smoke and `make security-test`.
 12. **Fold task** (last task PR): draft it while the fix round runs,
     since the task PR bodies already hold the STATUS lines, and finish it
-    when the last fix lands. In STATUS.md add the epic's entry of one or
-    two sentences, add its new open items at one line each, and remove
+    when the last fix lands. In STATUS.md add the epic's entry of one
+    sentence, add its new open items at one line each, and remove
     the open items it fixed; no task lists, test counts or rehearsal
-    logs. Move lasting rules into SPEC.md, delete the plan, and carry a
+    logs. Add the epic's entry to SPEC.md section 29, move lasting rules
+    into SPEC.md, delete the plan, and carry a
     `Fixes #N` line for each issue. Check `git diff main...epic --
     docs/STATUS.md` shows the entry.
 13. **Epic PR into main.** Cite the SPEC.md and STACK.md sections and how

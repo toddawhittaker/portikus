@@ -37,7 +37,8 @@ of a student session without the student's consent (live help is allowed), no gr
 |---|---|---|
 | Student | P0 | One workspace; projects; terminals; files; changes; previews; recovery points; clear lifecycle and error states |
 | Administrator | P0 | Users and workspaces list; lifecycle actions; quotas; audit events; revoke access; disable or archive a workspace |
-| Instructor, developer, support | P2 | Not designed now. Leave room for role-conditional density and a role switch. A "developer" is a student with fewer guardrails, not a separate app |
+| Instructor | Built | The Course page, shared projects and live help, in the admin frame (section 11, "The instructor course page") |
+| Developer, support | P2 | Not designed now. A "developer" is a student with fewer guardrails, not a separate app |
 
 Roles come from the identity provider's group claims. Someone who
 authenticates but is in no allowed group is refused with a plain
@@ -73,8 +74,7 @@ Zustand for ephemeral layout state, Tailwind CSS, Radix UI primitives
 (dialogs, menus, tabs, popovers are never hand-built), Monaco for the
 editor and diffs, xterm.js for terminals, dnd-kit for tab and pane
 rearrangement, and a mature resizable-panel library for splitters. The
-shared component library lives in `packages/ui` and is empty today, so
-the design system can be defined from scratch there.
+shared component library lives in `packages/ui`.
 
 ## 4. Screens to design, in build order
 
@@ -157,15 +157,15 @@ border with its sentence and actions (section 11).
 ## 7. Where the design lives
 
 - `design/system/` is the design system: the written rules in its
-  `README.md`, the tokens, roughly a dozen components with previews, the
+  `README.md`, the tokens, about thirty components with previews, the
   two variable fonts, and the logo files.
-- `design/mockups/` is nineteen screen mockups in light and dark, with a
-  few 1024-wide collapsed variants, plus the CSS the screens propose.
+- `design/mockups/` is twelve screens in 23 files, light and dark, two of
+  them 1024-wide collapsed variants, plus the CSS the screens propose.
 - The handoff notes at the end of `design/README.md` say which components
   the screens mount from the system and which new ones they propose for
   `packages/ui`. They also propose a `terminal-line` token and an
-  Alt+Shift+Q shortcut for leaving the terminal, which still needs
-  checking against browser and shell bindings.
+  Alt+Shift+Q shortcut for leaving the terminal; both were adopted
+  (section 9).
 
 `design/README.md` names the source artifacts and says how to refresh the
 copies. Both artifacts were re-published with the November 2026 look on
@@ -282,10 +282,11 @@ Dialogs take the density of what opened them, so a dialog opened from the
 compact admin page is compact.
 
 **Admin page order.** The admin pages are listed in a left rail in five
-groups, each under a small overline label: People (Users), Activity (Health,
-Logs, Audit, Agent usage), Server (Network, Backups, Image, Certificate,
-Docker), Site (Sign-in, Address, Settings) and Shell (Root shell, only where
-the server offers it). The addresses are still `/admin/<page>`. On a phone
+groups, each under a small overline label: People (Users, API keys),
+Activity (Health, Logs, Audit, Agent usage), Server (Network, Backups,
+Workspace image, Certificate, Docker), Site (Sign-in, Site address, AI,
+Model prices, Settings) and Shell (Root shell, only where the server offers
+it). The addresses are still `/admin/<page>`. On a phone
 the rail folds into one control that names the open page.
 
 ## 10. Which Monaco features are on
@@ -492,7 +493,7 @@ needs-input tag all use it, except that admin and course pages draw a
 normal state as a dot and a word and keep the badge for exceptions. A new status picks a tone rather than a new
 pill, and always carries a word or letter, never colour alone. Git marks are
 not badges: each is a 12 px semibold letter in the kind's colour (M amber,
-U and A green, D red, R blue, and a conflict magenta with the alert icon),
+U and A green, D red, R blue, and a conflict magenta with the alert icon).
 A file-type icon is a distinct glyph per family, and a source file is a page stamped with a short language tag (py, js, ts, and so on). Every file and folder icon is lightly tinted by family or language, at least 3:1 on every row background; magenta is never a tint. Secrets (.env, .pem, .key) get a key glyph with the strongest tint.
 
 **Cards and elevation.** A card resting in the flow of the work area (the
@@ -536,9 +537,10 @@ named by icon, tooltip and accessible name. On a window 1360 px or wider
 the side panes start at 264 and 360 px; narrower, at 240 and 280 px.
 
 **The composer.** Its bottom row holds only attach, the Chat options
-summary, the microphone, Stop and Send. The summary (for example "Opus ·
-Extra high · Plan") opens the Chat options panel with the model, version,
-effort and permission fields, each a small muted label over its value on one wrapping line, and the
+summary, Side question (where side questions are on), the microphone, Stop
+and Send. The summary (for example "Opus · Extra high · Plan") opens the
+Chat options panel with the agent, model, version, effort and permission
+fields, each a small muted label over its value on one wrapping line, and the
 Read replies aloud switch in the panel's heading row. A value other than the starting one is
 bold, and Bypass permissions shows the warning colour and icon on the
 summary too. Send is the accent circle while there is something to send,
