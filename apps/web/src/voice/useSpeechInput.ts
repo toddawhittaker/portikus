@@ -125,12 +125,11 @@ export function useSpeechInput(onFinal: (text: string) => void): SpeechInput {
 	// A failed load falls back on the last value this browser read (SPEC.md §25.10), and on with
 	// nothing remembered, because voice is on by default.
 	const q = useEditorSettings();
-	const siteValue = q.data?.voiceInputEnabled;
-	const allowed =
-		siteValue !== undefined ? siteValue !== false : q.isError && rememberedSiteVoice();
+	const siteOn = q.data === undefined ? undefined : q.data.voiceInputEnabled !== false;
+	const allowed = siteOn ?? (q.isError && rememberedSiteVoice());
 	useEffect(() => {
-		if (siteValue !== undefined) rememberSiteVoice(siteValue !== false);
-	}, [siteValue]);
+		if (siteOn !== undefined) rememberSiteVoice(siteOn);
+	}, [siteOn]);
 	const allowedRef = useRef(allowed);
 	allowedRef.current = allowed;
 	const [state, setState] = useState<SpeechState>("idle");
