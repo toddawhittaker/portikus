@@ -6,6 +6,7 @@ import {
 	readSeededFile,
 	seedFile,
 } from "./helpers";
+import { WEB_ORIGIN } from "./ports";
 
 /**
  * The file editor: autosave, external refresh, conflicts and the viewer for
@@ -223,6 +224,53 @@ test.describe("file editor", () => {
 				timeout: 15_000,
 			})
 			.toContain("// mine");
+	});
+
+	test("a save that loses a race from the same revision shows the conflict", async ({
+		page,
+		context,
+	}) => {
+		const student = await createStudent(context);
+		await openFileTab(page, student, "Race", PATH, CONTENT);
+		await expect(lines(page)).toContainText("const answer = 42;", {
+			timeout: 60_000,
+		});
+		await turnAutoSaveOff(page);
+
+		// Another tab saves from the same revision just before this one's save
+		// reaches the server, so this save is the one that must be refused.
+		let otherTab = 0;
+		await page.route("**/file?path=*", async (route) => {
+			const request = route.request();
+			if (request.method() !== "PUT" || otherTab !== 0) return route.fallback();
+			const competing = await page.request.put(request.url(), {
+				data: "const answer = 7; // other tab\n",
+				headers: {
+					origin: WEB_ORIGIN,
+					"if-match": request.headers()["if-match"] ?? "",
+					"content-type": "text/plain; charset=utf-8",
+				},
+			});
+			otherTab = competing.status();
+			return route.fallback();
+		});
+
+		await lines(page).click();
+		await page.keyboard.press("End");
+		await page.keyboard.type(" // mine");
+		const saved = page.waitForResponse(
+			(response) =>
+				response.request().method() === "PUT" && response.url().includes("/file?"),
+		);
+		await page.keyboard.press("Control+s");
+		expect((await saved).status()).toBe(412);
+		expect(otherTab).toBe(200);
+
+		await expect(status(page)).toHaveText("Conflict", { timeout: 15_000 });
+		const conflict = page.getByTestId(`conflict-editor-${PATH}`);
+		await expect(conflict).toBeVisible({ timeout: 30_000 });
+		await expect(conflict).toContainText("// other tab");
+		await expect(conflict).toContainText("// mine");
 	});
 
 	test("an unknown binary file offers a download instead of the editor", async ({
