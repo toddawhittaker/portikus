@@ -8,7 +8,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { flushSync } from "react-dom";
 import { z } from "zod";
-import { errorText, request, sendJson } from "../api/request.js";
+import { errorText, request, StepUpCancelledError, sendJson } from "../api/request.js";
 import { EnrolTotp } from "../second-factor/EnrolTotp.js";
 import { focusField } from "../second-factor/focusField.js";
 import { PasskeyButton } from "../second-factor/PasskeyButton.js";
@@ -37,6 +37,7 @@ function RenameForm({ factor, onDone }: { factor: SecondFactor; onDone: () => vo
 	const client = useQueryClient();
 	const [label, setLabel] = useState(factor.label);
 	const [error, setError] = useState<string | undefined>();
+	const [cancelled, setCancelled] = useState<string>("");
 	const fieldId = `rename-factor-${factor.id}`;
 	const rename = useMutation({
 		mutationFn: (next: string) =>
@@ -55,12 +56,20 @@ function RenameForm({ factor, onDone }: { factor: SecondFactor; onDone: () => vo
 			focusField(fieldId);
 			return;
 		}
+		setCancelled("");
 		try {
 			await rename.mutateAsync(next);
 		} catch (failure) {
-			flushSync(() =>
-				setError(errorText(failure, "The name was not changed. Try again.")),
-			);
+			// Cancelling the proof is not a mistake in the field, so it is announced
+			// in a live region; focus still goes back to the field.
+			flushSync(() => {
+				if (failure instanceof StepUpCancelledError) {
+					setError(undefined);
+					setCancelled(errorText(failure));
+				} else {
+					setError(errorText(failure, "The name was not changed. Try again."));
+				}
+			});
 			focusField(fieldId);
 			return;
 		}
@@ -85,6 +94,9 @@ function RenameForm({ factor, onDone }: { factor: SecondFactor; onDone: () => vo
 				error={error}
 				onChange={(event) => setLabel(event.target.value)}
 			/>
+			<p role="status" className="pk-text-compact m-0 text-ink-muted">
+				{cancelled}
+			</p>
 			<div className="pk-actions">
 				<Button type="submit" variant="primary" loading={rename.isPending}>
 					Save name
