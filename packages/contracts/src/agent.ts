@@ -249,11 +249,14 @@ export const AgentErrorCode = z.enum([
 export type AgentErrorCode = z.infer<typeof AgentErrorCode>;
 
 /**
- * The one agent message the API relays as is: the student asked for a ref
- * that names no commit. Every other agent message is replaced by fixed
- * wording, since it can carry text the workspace wrote (SPEC.md §24.8).
+ * The agent messages the API relays as is, because the agent writes them
+ * itself: the student asked for a ref that names no commit, or compared a
+ * file in a project that is not a Git repository. Every other agent message
+ * is replaced by fixed wording, since it can carry text the workspace wrote
+ * (SPEC.md §24.8).
  */
 export const UNKNOWN_REF_MESSAGE = "That Git ref does not name a commit.";
+export const NOT_A_REPOSITORY_MESSAGE = "This project is not a Git repository.";
 
 /**
  * Standard error response from the workspace agent (SPEC.md §27). The agent is

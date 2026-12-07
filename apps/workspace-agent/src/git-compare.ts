@@ -1,4 +1,9 @@
-import { type GitDiff, type GitRef, UNKNOWN_REF_MESSAGE } from "@portikus/contracts";
+import {
+	type GitDiff,
+	type GitRef,
+	NOT_A_REPOSITORY_MESSAGE,
+	UNKNOWN_REF_MESSAGE,
+} from "@portikus/contracts";
 import { finishDiff, MISSING, readWorkingTree } from "./diff-side.js";
 import { AgentFailure } from "./errors.js";
 import { diffablePath, type GitDebugLog, OBJECT_ID, showFromRev } from "./git.js";
@@ -37,7 +42,7 @@ export async function refDiff(
 ): Promise<GitDiff> {
 	const { dir, repo, target } = await diffablePath(homeDir, slug, relPath);
 	if (!repo) {
-		throw new AgentFailure("BAD_REQUEST", "This project is not a Git repository.");
+		throw new AgentFailure("BAD_REQUEST", NOT_A_REPOSITORY_MESSAGE);
 	}
 	const oid = await resolveCommit(dir, ref);
 	const kind = await runGit(["cat-file", "-t", `${oid}:${relPath}`], dir, 64);

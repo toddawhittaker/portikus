@@ -226,6 +226,53 @@ test.describe("file editor", () => {
 			.toContain("// mine");
 	});
 
+	// e2e cannot import @portikus/contracts; this is its MAX_EDITOR_FILE_BYTES.
+	const EDITOR_LIMIT = 2 * 1024 * 1024;
+
+	test("a file that grew past the editor's limit is a conflict Keep mine resolves", async ({
+		page,
+		context,
+	}) => {
+		const student = await createStudent(context);
+		const project = await openFileTab(page, student, "Grown", PATH, CONTENT);
+		await expect(lines(page)).toContainText("const answer = 42;", {
+			timeout: 60_000,
+		});
+		await turnAutoSaveOff(page);
+
+		await lines(page).click();
+		await page.keyboard.press("End");
+		await page.keyboard.type(" // mine");
+		await expect(status(page)).toHaveText("Unsaved");
+		// Something outside the editor makes the file far larger than it opens.
+		await seedFile(
+			student.workspaceId,
+			project.slug,
+			PATH,
+			Buffer.alloc(EDITOR_LIMIT + 1, 0x61),
+		);
+		await page.keyboard.press("Control+s");
+
+		// The save answers that the file changed, so the student is offered the
+		// conflict choice rather than a dead-end size error (SPEC.md §13.5).
+		await expect(page.getByTestId("file-conflict")).toBeVisible({ timeout: 20_000 });
+		expect((await readSeededFile(student.workspaceId, project.slug, PATH)).length).toBe(
+			EDITOR_LIMIT + 1,
+		);
+
+		// The refusal names no version, so Keep mine overwrites deliberately.
+		await page.getByTestId("keep-mine").click();
+		await expect(status(page)).toHaveText("Saved", { timeout: 15_000 });
+		await expect
+			.poll(async () => readSeededFile(student.workspaceId, project.slug, PATH), {
+				timeout: 15_000,
+			})
+			.toContain("// mine");
+		expect(
+			(await readSeededFile(student.workspaceId, project.slug, PATH)).length,
+		).toBeLessThan(100);
+	});
+
 	test("a save that loses a race from the same revision shows the conflict", async ({
 		page,
 		context,

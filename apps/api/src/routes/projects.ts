@@ -42,9 +42,11 @@ import {
 	type AgentDirectory,
 	discoverProjects,
 	holdsOwnDirectory,
+	isLegacyIdentityOf,
 	listDirectories,
 	ownedSlugs,
 	rowsInState,
+	sameDirectory,
 } from "../workspaces/project-discovery.js";
 import {
 	ownedProject as ownedProjectRow,
@@ -76,22 +78,23 @@ function rowsOf(db: Kysely<Database>, workspaceId: string) {
 }
 
 /**
- * Fill in a row's blank directory identity. False when another row of the
- * workspace already holds it, which only one row may; leaving this row blank
- * is right, since no caller should fail over a directory the agent reported
- * oddly.
+ * Fill in a row's blank directory identity, or replace the inode-only form
+ * `from` it was stored in. False when another row of the workspace already
+ * holds it, which only one row may; leaving this row as it was is right,
+ * since no caller should fail over a directory the agent reported oddly.
  */
 async function recordDirectoryId(
 	db: Kysely<Database>,
 	rowId: string,
 	directoryId: string,
+	from: string | null = null,
 ): Promise<boolean> {
 	try {
 		await db
 			.updateTable("projects")
 			.set({ directory_id: directoryId })
 			.where("id", "=", rowId)
-			.where("directory_id", "is", null)
+			.where("directory_id", from === null ? "is" : "=", from)
 			.execute();
 		return true;
 	} catch (error) {
@@ -103,12 +106,12 @@ async function recordDirectoryId(
 /**
  * Follow projects whose directory was renamed in the shell.
  *
- * The marker is the directory's inode, which `mv` keeps and which the agent
- * reports as `directoryId`. It was chosen over the alternatives because it
- * needs nothing written into the student's project, it works for a plain
- * folder as well as a repository, and it cannot be confused between two
- * clones of the same remote. A copy, or a restore from a recovery archive,
- * gets a new inode and is honestly a new project.
+ * The marker is the directory's inode and creation time, which `mv` keeps
+ * and which the agent reports as `directoryId`. It was chosen over the
+ * alternatives because it needs nothing written into the student's project,
+ * it works for a plain folder as well as a repository, and it cannot be
+ * confused between two clones of the same remote. A copy, or a restore from
+ * a recovery archive, gets a new identity and is honestly a new project.
  *
  * Two passes, both cheap and idempotent, run before discovery on every
  * listing: first record the id of every directory a row already names, then
@@ -125,20 +128,30 @@ async function relocateMovedProjects(
 	if (slugs.length === 0) return [];
 	const rowsHere = await rowsOf(db, workspaceId).where("slug", "in", slugs).execute();
 
-	// Pass one: learn the id of each directory a row still names. Only a blank
-	// is filled in; a row that already carries a different id means two rows
-	// disagree about one directory, which pass two sorts out.
+	// Pass one: learn the id of each directory a row still names. A blank is
+	// filled in, and an inode-only id of that directory is rewritten in full;
+	// a row that carries a different id means two rows disagree about one
+	// directory, which pass two sorts out.
 	for (const row of rowsHere) {
 		const here = directories.get(row.slug);
-		if (!here?.directoryId || row.directory_id !== null) continue;
-		await recordDirectoryId(db, row.id, here.directoryId);
+		if (!here?.directoryId) continue;
+		if (row.directory_id === null) {
+			await recordDirectoryId(db, row.id, here.directoryId);
+		} else if (isLegacyIdentityOf(row.directory_id, here.directoryId)) {
+			await recordDirectoryId(db, row.id, here.directoryId, row.directory_id);
+		}
 	}
 
 	// Pass two: a row whose directory is gone follows its id to the new slug.
+	// A row still holding an inode-only id is found by that inode.
 	const claimed = new Set(rowsHere.map((row) => row.slug));
-	const byDirectoryId = new Map<string, string>();
+	const byDirectoryId = new Map<string, { slug: string; directoryId: string }>();
 	for (const [slug, dir] of directories) {
-		if (dir.directoryId && !claimed.has(slug)) byDirectoryId.set(dir.directoryId, slug);
+		if (!dir.directoryId || claimed.has(slug)) continue;
+		const target = { slug, directoryId: dir.directoryId };
+		byDirectoryId.set(dir.directoryId, target);
+		const inode = dir.directoryId.split(":")[0] as string;
+		if (inode !== dir.directoryId) byDirectoryId.set(inode, target);
 	}
 	if (byDirectoryId.size === 0) return [];
 	const candidates = await rowsOf(db, workspaceId)
@@ -146,6 +159,7 @@ async function relocateMovedProjects(
 		.execute();
 
 	const moved: { id: string; slug: string }[] = [];
+	const taken = new Set<string>();
 	for (const row of candidates) {
 		if (row.directory_id === null) continue;
 		// A directory still under the row's slug only counts as the row's own
@@ -153,14 +167,20 @@ async function relocateMovedProjects(
 		// repository at `foo` leaves a stranger there, and the row must follow
 		// its own directory to `bar` rather than adopt the newcomer.
 		const here = directories.get(row.slug);
-		if (here && (here.directoryId === null || here.directoryId === row.directory_id)) {
+		if (
+			here &&
+			(here.directoryId === null || sameDirectory(row.directory_id, here.directoryId))
+		) {
 			continue;
 		}
-		const slug = byDirectoryId.get(row.directory_id);
-		if (slug === undefined) continue;
-		byDirectoryId.delete(row.directory_id);
-		await moveProjectRow(db, row, slug);
-		moved.push({ id: row.id, slug });
+		const target = byDirectoryId.get(row.directory_id);
+		if (target === undefined || taken.has(target.slug)) continue;
+		taken.add(target.slug);
+		await moveProjectRow(db, row, target.slug);
+		if (row.directory_id !== target.directoryId) {
+			await recordDirectoryId(db, row.id, target.directoryId, row.directory_id);
+		}
+		moved.push({ id: row.id, slug: target.slug });
 	}
 	return moved;
 }
@@ -658,7 +678,18 @@ export function registerProjectRoutes(
 				try {
 					await agent.forDirectory(row.directory_id).duplicateProject(row.slug, slug);
 				} catch (error) {
-					await db.deleteFrom("projects").where("id", "=", copy.id).execute();
+					// A row left behind by a failed copy reads as missing until the
+					// student deletes it; the agent's answer still matters more.
+					await db
+						.deleteFrom("projects")
+						.where("id", "=", copy.id)
+						.execute()
+						.catch((cleanup: unknown) => {
+							request.log.error(
+								{ projectId: copy.id, code: (cleanup as { code?: unknown }).code },
+								"reserved project row could not be removed after a failed copy",
+							);
+						});
 					sendAgentError(background, error);
 					return null;
 				}

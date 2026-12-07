@@ -478,7 +478,9 @@ export function useFileBuffer({
 		const current = latest.current;
 		if (current.text === null || conflict === null) return;
 		dispatch({ type: "keepMine" });
-		void write(current.text, conflict.etag);
+		// A file past the editor's limit has no version to save against, so
+		// the student's deliberate overwrite is the HTTP wildcard (SPEC.md §13.5).
+		void write(current.text, conflict.etag === "" ? "*" : conflict.etag);
 	}
 
 	return {

@@ -957,8 +957,18 @@ kept; rows the student made, cloned or copied from a template are never
 deleted this way.
 
 Renamed directories. A directory carries an identity of its own, independent
-of its name: its inode, which `mv` preserves. The agent reports it with each
-listing and the control plane stores it on the project row. Before discovery,
+of its name: its inode number together with its creation time in
+nanoseconds, both of which `mv` preserves. The inode alone is not enough,
+because a filesystem hands a freed inode straight back: a folder deleted and
+made again at the same name often gets the old number, and must not inherit
+the old project's shares or owner operations. Where the filesystem records
+no creation time the time reads as 0 and the identity falls back to the
+inode. The agent reports the identity with each listing, checks it on the
+held directory handle of every request that names one, and the control
+plane stores it on the project row. A row stored before the creation time
+was part of the identity holds the inode alone; it still matches a
+directory with that inode, and the next listing rewrites it to the full
+identity. Before discovery,
 each listing does two things: it records the identity of any directory a row
 already names, and it moves a row whose directory is gone to whichever
 directory now carries that row's identity. So a project a student renames with

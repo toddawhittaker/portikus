@@ -145,7 +145,12 @@ export function registerFileRoutes(app: FastifyInstance, s: FakeAgentState): voi
 				if (node.type !== "file") {
 					throw new FakeFileError("BAD_REQUEST", "that path is a directory");
 				}
-				const current = etagOf(node.content);
+				// A file past the editor's budget is not hashed, as on the real
+				// agent: it matches no etag and its refusal carries none.
+				const current =
+					node.content.length > MAX_EDITOR_FILE_BYTES
+						? undefined
+						: etagOf(node.content);
 				const asked = String(ifMatch).replace(/^W\//, "").replace(/^"|"$/g, "");
 				// "*" is the HTTP wildcard: any existing file will do.
 				if (asked !== "*" && current !== asked) {

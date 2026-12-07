@@ -61,6 +61,21 @@ export async function rowsInState(
 }
 
 /**
+ * Whether a stored identity names the live directory whose identity is
+ * `live` (SPEC.md §7.6). A row stored before the identity carried the
+ * directory's creation time holds the inode alone, which matches a live
+ * identity with that inode until the next listing rewrites it.
+ */
+export function sameDirectory(stored: string, live: string): boolean {
+	return stored === live || isLegacyIdentityOf(stored, live);
+}
+
+/** Whether `stored` is the inode-only form of the live identity `live`. */
+export function isLegacyIdentityOf(stored: string, live: string): boolean {
+	return !stored.includes(":") && live.startsWith(`${stored}:`);
+}
+
+/**
  * Whether the directory at a row's slug is the row's own. One that carries
  * another identity is a replacement, not this project, so the row reads as
  * missing (SPEC.md §7.6). A row or directory with no identity yet counts as
@@ -75,7 +90,7 @@ export function holdsOwnDirectory(
 	return (
 		row.directory_id === null ||
 		here.directoryId === null ||
-		here.directoryId === row.directory_id
+		sameDirectory(row.directory_id, here.directoryId)
 	);
 }
 

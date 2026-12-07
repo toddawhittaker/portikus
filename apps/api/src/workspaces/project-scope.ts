@@ -3,6 +3,7 @@ import type { ApiConfig } from "@portikus/config";
 import {
 	type AgentErrorCode,
 	type ApiErrorCode,
+	NOT_A_REPOSITORY_MESSAGE,
 	PATTERN_INVALID_MESSAGE,
 	type Project,
 	UNKNOWN_REF_MESSAGE,
@@ -168,13 +169,16 @@ const AGENT_ERRORS: Partial<Record<AgentErrorCode, [number, ApiErrorCode, string
 	],
 };
 
+/** The agent's own fixed messages, relayed only on an exact match (SPEC.md §24.8). */
+const RELAYED_MESSAGES = new Set([UNKNOWN_REF_MESSAGE, NOT_A_REPOSITORY_MESSAGE]);
+
 /** Report an agent failure to the browser; anything else is a real error. */
 export function sendAgentError(reply: FastifyReply, error: unknown): FastifyReply {
 	if (!(error instanceof AgentCallError)) throw error;
 	const mapped =
 		error.code === "AGENT_UNAVAILABLE" ? undefined : AGENT_ERRORS[error.code];
 	if (mapped) {
-		const message = error.message === UNKNOWN_REF_MESSAGE ? error.message : mapped[2];
+		const message = RELAYED_MESSAGES.has(error.message) ? error.message : mapped[2];
 		return sendError(reply, mapped[0], mapped[1], message);
 	}
 	return sendError(

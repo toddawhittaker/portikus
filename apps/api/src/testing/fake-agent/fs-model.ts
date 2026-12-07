@@ -179,8 +179,8 @@ export function removeTree(tree: Map<string, FakeNode>, slug: string): void {
 
 /**
  * One directory under `~/projects` as the fake holds it. `directoryId` stands
- * in for the inode the real agent reports: a rename keeps the
- * same record, so the identity travels with the directory.
+ * in for the inode and creation time the real agent reports: a rename keeps
+ * the same record, so the identity travels with the directory.
  */
 export interface FakeDirectory {
 	isGitRepo: boolean;
@@ -191,7 +191,7 @@ export interface FakeDirectory {
 let directoryIdCounter = 1000;
 export function nextDirectoryId(): string {
 	directoryIdCounter += 1;
-	return String(directoryIdCounter);
+	return `${directoryIdCounter}:${directoryIdCounter * 1000}`;
 }
 
 /** Move (or copy) a project's whole subtree onto a new slug. */
