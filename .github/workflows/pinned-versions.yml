@@ -2,7 +2,7 @@ name: Pinned versions
 
 # Once a month, reports hand-pinned components that are behind upstream as one
 # issue (docs/SPEC.md section 24). It only reports; it never edits a pin or
-# opens a pull request.
+# opens a pull request. When every pin is current again it closes that issue.
 on:
   schedule:
     - cron: "17 6 3 * *"
@@ -36,15 +36,4 @@ jobs:
           upstream="$RUNNER_TEMP/upstream"
           bash scripts/pinned-versions.sh fetch "$site" "$variables" "$upstream"
           bash scripts/pinned-versions.sh report "$site" "$variables" "$upstream" > "$RUNNER_TEMP/body.md"
-          if [[ ! -s "$RUNNER_TEMP/body.md" ]]; then
-            echo "Every hand-pinned component is current."
-            exit 0
-          fi
-          title="Hand-pinned components behind upstream"
-          number="$(gh issue list --state open --label dependencies --limit 100 --json number,title \
-            --jq "map(select(.title == \"$title\")) | .[0].number // empty")"
-          if [[ -n "$number" ]]; then
-            gh issue edit "$number" --body-file "$RUNNER_TEMP/body.md"
-          else
-            gh issue create --title "$title" --label dependencies --body-file "$RUNNER_TEMP/body.md"
-          fi
+          bash scripts/pinned-versions.sh sync "$RUNNER_TEMP/body.md"
