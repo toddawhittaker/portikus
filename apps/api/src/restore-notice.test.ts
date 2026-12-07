@@ -141,6 +141,36 @@ dbDescribe("restore notice", () => {
 		expect((await stored()).restore_dismissed_by).toBe(admin);
 	});
 
+	test("each restore alerts every administrator once, and a repeat start alerts nobody", async () => {
+		const admin = await insertTestUser(t.db, { role: "administrator" });
+		const student = await insertTestUser(t.db, { role: "student" });
+		const { logger } = collectingLogger();
+		const alerts = (userId: string) =>
+			t.db
+				.selectFrom("notifications")
+				.select(["title", "body"])
+				.where("user_id", "=", userId)
+				.execute();
+
+		await writeFile(marker, markerLine());
+		await copyRestoreMarker(t.db, logger, marker);
+		await copyRestoreMarker(t.db, logger, marker);
+		expect(await alerts(admin)).toEqual([
+			{
+				title: "Server restored from a backup",
+				body: "The server was restored from a backup taken 2026-11-30 02:30 UTC. Review the notice on the admin pages.",
+			},
+		]);
+		expect(await alerts(student)).toEqual([]);
+
+		await writeFile(
+			marker,
+			markerLine({ restore_id: randomUUID(), backup_date: "2026-12-06T02:30:00Z" }),
+		);
+		await copyRestoreMarker(t.db, logger, marker);
+		expect(await alerts(admin)).toHaveLength(2);
+	});
+
 	test("a second restore raises the notice again after a dismissal", async () => {
 		const admin = await insertTestUser(t.db, { role: "administrator" });
 		const { logger } = collectingLogger();
