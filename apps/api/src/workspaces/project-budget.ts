@@ -13,7 +13,7 @@ export const MAX_PROJECT_ROWS = 500;
 export const PROJECT_LIMIT_MESSAGE = `This workspace has reached its limit of ${MAX_PROJECT_ROWS} projects, counting archived and missing ones. Delete projects you no longer need, then try again.`;
 
 /** How long a discovered row's directory must be gone before retention may delete it. */
-export const MISSING_RETENTION_DAYS = 30;
+const MISSING_RETENTION_DAYS = 30;
 
 async function rowCount(db: Kysely<Database>, workspaceId: string): Promise<number> {
 	const { count } = await db

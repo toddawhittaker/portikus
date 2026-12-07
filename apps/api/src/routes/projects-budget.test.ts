@@ -133,7 +133,6 @@ dbTest("concurrent discovery cannot overshoot the budget", async () => {
 				projects: Array.from({ length: 10 }, (_, index) => ({
 					slug: `batch${batch}-${index}`,
 					isGitRepo: true,
-					directoryId: null,
 				})),
 			};
 		});
