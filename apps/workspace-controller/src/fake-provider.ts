@@ -21,6 +21,7 @@ import {
 	type StartInstanceResponse,
 	type StopInstanceResponse,
 	type WorkspaceDockerConfig,
+	WorkspaceInstanceName,
 	WorkspaceVolumeName,
 } from "@portikus/contracts";
 import type { SeedBuildHost } from "./docker-seed.js";
@@ -441,6 +442,29 @@ export class FakeWorkspaceProvider implements WorkspaceProvider, SeedBuildHost {
 			throw new VolumeInUseError(volume);
 		}
 		this.volumes.delete(volume);
+	}
+
+	async deleteWorkspace(name: string, _signal?: AbortSignal): Promise<void> {
+		if (!WorkspaceInstanceName.safeParse(name).success) {
+			throw new IncusError("INVALID_NAME", `not a workspace instance: ${name}`);
+		}
+		this.checkError();
+		const inst = this.instances.get(name);
+		if (inst && inst.status !== "Stopped") {
+			throw new InstanceNotStoppedError(name, inst.status);
+		}
+		this.instances.delete(name);
+		for (const kind of ["home", "docker", "recovery", "home-import"]) {
+			this.volumes.delete(`${name}-${kind}`);
+		}
+		for (const volume of [...this.volumes.keys()]) {
+			if (
+				volume.startsWith(`${name}-home-replaced-`) &&
+				KeptHomeVolumeName.safeParse(volume).success
+			) {
+				this.volumes.delete(volume);
+			}
+		}
 	}
 
 	/** The installed seed. */
