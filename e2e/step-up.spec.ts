@@ -238,7 +238,10 @@ test("removing a second factor asks for the proof; Cancel keeps it, a code remov
 	await expect(rows).toHaveCount(2);
 
 	// Without a proof, nothing is removed.
-	await rows.nth(1).getByRole("button", { name: /^Remove / }).click();
+	await rows
+		.nth(1)
+		.getByRole("button", { name: /^Remove / })
+		.click();
 	const dialog = stepUpDialog(page);
 	await expect(dialog).toBeVisible();
 	await page.keyboard.press("Escape");
@@ -249,7 +252,10 @@ test("removing a second factor asks for the proof; Cancel keeps it, a code remov
 	expect(await secondFactorCount(userId)).toBe(2);
 
 	// A wrong code does not count as a proof either.
-	await rows.nth(1).getByRole("button", { name: /^Remove / }).click();
+	await rows
+		.nth(1)
+		.getByRole("button", { name: /^Remove / })
+		.click();
 	await dialog.getByLabel("Two-step sign-in code").fill("000000");
 	await dialog.getByRole("button", { name: "Confirm" }).click();
 	await expect(dialog.getByLabel("Two-step sign-in code")).toHaveAccessibleDescription(
@@ -264,7 +270,10 @@ test("removing a second factor asks for the proof; Cancel keeps it, a code remov
 	await expect(settings.getByTestId("factor-remove-error")).toHaveCount(0);
 
 	// The window is now open, so a second removal would ask nothing; the last factor stays.
-	await rows.first().getByRole("button", { name: /^Remove / }).click();
+	await rows
+		.first()
+		.getByRole("button", { name: /^Remove / })
+		.click();
 	await expect(stepUpDialog(page)).toHaveCount(0);
 	await expect(settings.getByTestId("factor-remove-error")).toContainText(
 		"Add another way to sign in",
