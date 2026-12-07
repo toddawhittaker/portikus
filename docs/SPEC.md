@@ -5606,6 +5606,17 @@ host drops anything from the workspace bridge to those ports.
 
 Added by the 2026-12 security review (#2470): the noisy-neighbour run of section 25.2 checks that a workspace flooding its own sockets, files, disk and messages within its quotas does not slow a neighbour.
 
+File relays through the API have their own budgets, so an agent that
+stalls or overruns cannot hold connections open. An editor read is buffered
+under the 2 MiB editor cap and 30 seconds, whatever length the agent claims.
+A file or project download keeps its size rule and has no total time
+limit, but is dropped after 60 seconds without a byte. An upload's answer
+is read under 64 KiB and 30 seconds, and an agent error body under 16 KiB
+and 10 seconds. One workspace may have at most 4 file reads and writes
+streaming through the API at once; a fifth is answered 429
+`TOO_MANY_RELAYS`. When the browser goes away the agent request is dropped
+with it and the slot comes back.
+
 ### 24.3 Browser-origin isolation
 
 Student preview content must not share a trusted origin with the control-plane UI.

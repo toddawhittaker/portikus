@@ -15,6 +15,7 @@ import {
 } from "../agent-client.js";
 import { ProjectParam, parseOr400, sendError } from "../http.js";
 import { cappedDownload } from "../workspaces/capped-download.js";
+import { DOWNLOAD_IDLE_MS, idleWatch } from "../workspaces/file-relay.js";
 import {
 	claimLongOperation,
 	releaseLongOperation,
@@ -115,7 +116,10 @@ export function registerProjectDownloadRoute(
 			return sendError(reply, 503, "AGENT_UNAVAILABLE", "The archive was empty.");
 		}
 
-		const stream = cappedDownload(upstream.body);
+		// No total limit, as a project may be large, but a stalled zip is dropped.
+		const stream = cappedDownload(
+			idleWatch(upstream.body, DOWNLOAD_IDLE_MS, () => cancel.abort()),
+		);
 		stream.on("close", release);
 		stream.on("error", release);
 		// Streaming counts as presence, so the idle stop waits for it.
