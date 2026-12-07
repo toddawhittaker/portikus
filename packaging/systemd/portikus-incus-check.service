@@ -1,12 +1,12 @@
 # Portikus daily Incus release check (docs/SPEC.md section 24.4).
 # Started by portikus-incus-check.timer. It reads apt's index, as apt-daily
 # last refreshed it, and writes the installed and candidate versions of the
-# incus package to /var/lib/portikus/incus/status.json for the worker. It
+# incus package to /var/lib/portikus/incus-check/status.json for the worker. It
 # never refreshes the index, installs or upgrades anything.
 [Unit]
 Description=Portikus check for a newer Incus release
 After=apt-daily.service
-ConditionPathIsDirectory=/var/lib/portikus/incus
+ConditionPathIsDirectory=/var/lib/portikus/incus-check
 
 [Service]
 Type=oneshot
@@ -19,4 +19,4 @@ CapabilityBoundingSet=
 RestrictAddressFamilies=AF_UNIX
 PrivateNetwork=yes
 ProtectSystem=strict
-ReadWritePaths=/var/lib/portikus/incus
+ReadWritePaths=/var/lib/portikus/incus-check

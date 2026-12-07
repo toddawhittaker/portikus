@@ -342,7 +342,7 @@
 # worker reads them to alert the administrator, so the folder is world-readable.
 - name: Create the Incus status folder
   ansible.builtin.file:
-    path: /var/lib/portikus/incus
+    path: /var/lib/portikus/incus-check
     state: directory
     owner: root
     group: root

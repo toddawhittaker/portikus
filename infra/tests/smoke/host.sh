@@ -77,7 +77,7 @@ check "the storage volume group has a physical volume" test -n "${STORAGE_PVS}"
 #     own and removes it at exit.
 WORKSPACE_SCRIPT="/var/lib/portikus/incus/workspace.sh"
 repo_script_sum=$(sha256sum "${TESTS_DIR}/../incus/workspace.sh" | cut -d' ' -f1)
-if ssh_cmd test -d /var/lib/portikus/incus; then
+if ssh_cmd test -f "${WORKSPACE_SCRIPT}"; then
   vm_script_sum=$(ssh_cmd "sha256sum ${WORKSPACE_SCRIPT}" 2>/dev/null | cut -d' ' -f1)
   if [ -n "$repo_script_sum" ] && [ "$vm_script_sum" = "$repo_script_sum" ]; then
     ok "the VM's workspace.sh matches this checkout's"

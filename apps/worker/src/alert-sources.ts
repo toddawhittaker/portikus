@@ -16,7 +16,7 @@ const ALERT_SOURCES_SECONDS = 60;
 const REBOOT_REQUIRED_FILE = "/run/reboot-required";
 
 /** Written daily by the root Incus check; the worker only reads it (SPEC.md section 24.4). */
-const INCUS_STATUS_FILE = "/var/lib/portikus/incus/status.json";
+const INCUS_STATUS_FILE = "/var/lib/portikus/incus-check/status.json";
 
 /** A Debian version as apt prints it; the root check applies the same rule. */
 const DEB_VERSION = /^[0-9][A-Za-z0-9.+~:-]{0,99}$/;

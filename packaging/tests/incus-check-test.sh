@@ -69,5 +69,15 @@ PATH="$work/bin:$PATH" FAKE_APT_FAIL=1 FAKE_APT_POLICY="$work/policy" INCUS_STAT
 [ "$status" = 1 ] || fail "a failing apt-cache did not fail the check"
 [ ! -e "$work/state/status.json" ] || fail "a failing apt-cache left the old status.json"
 
+# The status folder must not be the one make configure-vm syncs
+# workspace.sh into, or a packaged host looks like a configure-vm host.
+grep -q 'INCUS_STATUS_DIR:-/var/lib/portikus/incus-check}' "$script" ||
+	fail "the default status folder is not /var/lib/portikus/incus-check"
+unit="$repo_root/packaging/systemd/portikus-incus-check.service"
+grep -q '^ConditionPathIsDirectory=/var/lib/portikus/incus-check$' "$unit" ||
+	fail "the unit does not require /var/lib/portikus/incus-check"
+! grep -q '/var/lib/portikus/incus\b[^-]' "$unit" ||
+	fail "the unit names /var/lib/portikus/incus"
+
 [ "$failures" = 0 ] || exit 1
 echo "incus-check: ok"
