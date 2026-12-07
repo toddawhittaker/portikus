@@ -1,345 +1,345 @@
 {
-  "_comment": "Shared by apps/api/src/site/signin.test.ts and packaging/site/tests/test_signin_switch.py: what apps/api's providerNamespace and @portikus/auth's dexConnectorId give, which packaging/site/write-settings must give too (SPEC.md section 24.13).",
-  "namespaces": [
-    {
-      "view": {
-        "provider": "dex"
-      },
-      "namespace": "local"
-    },
-    {
-      "view": {
-        "provider": "google"
-      },
-      "namespace": "google"
-    },
-    {
-      "view": {
-        "provider": "entra",
-        "entraTenantId": " ABC-def-0123 "
-      },
-      "namespace": "entra:abc-def-0123"
-    },
-    {
-      "view": {
-        "provider": "entra",
-        "entraTenantId": "abc-def-0123"
-      },
-      "namespace": "entra:abc-def-0123"
-    },
-    {
-      "view": {
-        "provider": "oidc",
-        "oidcIssuer": "https://login.example.edu/realms/main"
-      },
-      "namespace": "oidc:https://login.example.edu/realms/main"
-    },
-    {
-      "view": {
-        "provider": "oidc",
-        "oidcIssuer": "HTTPS://Login.Example.EDU:443/realms/main/"
-      },
-      "namespace": "oidc:https://login.example.edu/realms/main"
-    },
-    {
-      "view": {
-        "provider": "oidc",
-        "oidcIssuer": "https://login.example.edu:8443/a//"
-      },
-      "namespace": "oidc:https://login.example.edu:8443/a"
-    },
-    {
-      "view": {
-        "provider": "oidc",
-        "oidcIssuer": "https://someone@Login.example.edu/x"
-      },
-      "namespace": "oidc:https://login.example.edu/x"
-    },
-    {
-      "view": {
-        "provider": "oidc",
-        "oidcIssuer": "https://login.example.edu/realms/Main?x=1"
-      },
-      "namespace": "oidc:https://login.example.edu/realms/Main?x=1"
-    },
-    {
-      "view": {
-        "provider": "oidc",
-        "oidcIssuer": "https://login.example.edu?"
-      },
-      "namespace": "oidc:https://login.example.edu"
-    },
-    {
-      "view": {
-        "provider": "oidc",
-        "oidcIssuer": "https://login.example.edu/#frag"
-      },
-      "namespace": "oidc:https://login.example.edu"
-    },
-    {
-      "view": {
-        "provider": "oidc",
-        "oidcIssuer": "  https://login.example.edu/  "
-      },
-      "namespace": "oidc:https://login.example.edu"
-    },
-    {
-      "view": {
-        "provider": "oidc",
-        "oidcIssuer": "http://idp.example.edu:80/"
-      },
-      "namespace": "oidc:http://idp.example.edu"
-    },
-    {
-      "view": {
-        "provider": "oidc",
-        "oidcIssuer": "http://idp.example.edu:8080/"
-      },
-      "namespace": "oidc:http://idp.example.edu:8080"
-    },
-    {
-      "view": {
-        "provider": "oidc",
-        "oidcIssuer": "custom://Host.Example:443/Path/"
-      },
-      "namespace": "oidc:custom://Host.Example:443/Path"
-    },
-    {
-      "view": {
-        "provider": "oidc",
-        "oidcIssuer": "custom:opaque/Path"
-      },
-      "namespace": "oidc:custom://opaque/Path"
-    },
-    {
-      "view": {
-        "provider": "oidc",
-        "oidcIssuer": "login.example.edu/"
-      },
-      "namespace": "oidc:login.example.edu"
-    },
-    {
-      "view": {
-        "provider": "oidc",
-        "oidcIssuer": "https://login.example.edu/a b"
-      },
-      "namespace": "oidc:https://login.example.edu/a%20b"
-    },
-    {
-      "view": {
-        "provider": "oidc",
-        "oidcIssuer": "https://login.example.edu/a/../b"
-      },
-      "namespace": "oidc:https://login.example.edu/b"
-    },
-    {
-      "view": {
-        "provider": "oidc",
-        "oidcIssuer": "https://login.example.edu/a/./b/."
-      },
-      "namespace": "oidc:https://login.example.edu/a/b"
-    },
-    {
-      "view": {
-        "provider": "oidc",
-        "oidcIssuer": "https://login.example.edu:99999/"
-      },
-      "namespace": "oidc:https://login.example.edu:99999"
-    },
-    {
-      "view": {
-        "provider": "oidc",
-        "oidcIssuer": ""
-      },
-      "namespace": "oidc:"
-    },
-    {
-      "view": {
-        "provider": "oidc",
-        "oidcIssuer": "https://[::1]:8443/"
-      },
-      "namespace": "oidc:https://[::1]:8443"
-    },
-    {
-      "view": {
-        "provider": "oidc",
-        "oidcIssuer": "https://[0:0::1]/"
-      },
-      "namespace": "oidc:https://[::1]"
-    },
-    {
-      "view": {
-        "provider": "oidc",
-        "oidcIssuer": "https:login.example.edu"
-      },
-      "namespace": "oidc:https://login.example.edu"
-    },
-    {
-      "view": {
-        "provider": "oidc",
-        "oidcIssuer": "https://login.example.edu:0443"
-      },
-      "namespace": "oidc:https://login.example.edu"
-    },
-    {
-      "view": {
-        "provider": "oidc",
-        "oidcIssuer": "HTTPS://LOGIN.example.edu/Realms/?A=B#x"
-      },
-      "namespace": "oidc:https://login.example.edu/Realms?A=B"
-    },
-    {
-      "view": {
-        "provider": "oidc",
-        "oidcIssuer": "https://login.example.edu/a%2fb"
-      },
-      "namespace": "oidc:https://login.example.edu/a%2fb"
-    },
-    {
-      "view": {
-        "provider": "oidc",
-        "oidcIssuer": "https://bücher.example/"
-      },
-      "namespace": "oidc:https://xn--bcher-kva.example"
-    },
-    {
-      "view": {
-        "provider": "oidc",
-        "oidcIssuer": "https://login.example.edu\\realms"
-      },
-      "namespace": "oidc:https://login.example.edu/realms"
-    },
-    {
-      "view": {
-        "provider": "oidc",
-        "oidcIssuer": "https://login.example.edu/a?b c"
-      },
-      "namespace": "oidc:https://login.example.edu/a?b%20c"
-    },
-    {
-      "view": {
-        "provider": "oidc",
-        "oidcIssuer": "https://login.example.edu///"
-      },
-      "namespace": "oidc:https://login.example.edu"
-    },
-    {
-      "view": {
-        "provider": "oidc",
-        "oidcIssuer": "https://192.168.000.001/"
-      },
-      "namespace": "oidc:https://192.168.0.1"
-    },
-    {
-      "view": {
-        "provider": "oidc",
-        "oidcIssuer": "https://0x7f.1/"
-      },
-      "namespace": "oidc:https://127.0.0.1"
-    },
-    {
-      "view": {
-        "provider": "oidc",
-        "oidcIssuer": "https://Lo%67in.example.edu/"
-      },
-      "namespace": "oidc:https://login.example.edu"
-    },
-    {
-      "view": {
-        "provider": "oidc",
-        "oidcIssuer": "https://login.example.edu/ü"
-      },
-      "namespace": "oidc:https://login.example.edu/%C3%BC"
-    },
-    {
-      "view": {
-        "provider": "ldap",
-        "ldapHost": "ad.example.edu",
-        "ldapUserBaseDn": "ou=People,dc=example,dc=edu"
-      },
-      "namespace": "ldap:ad.example.edu:636/ou=people,dc=example,dc=edu"
-    },
-    {
-      "view": {
-        "provider": "ldap",
-        "ldapHost": " AD.Example.EDU:636 ",
-        "ldapUserBaseDn": "OU = People , DC=example ,dc=edu"
-      },
-      "namespace": "ldap:ad.example.edu:636/ou=people,dc=example,dc=edu"
-    },
-    {
-      "view": {
-        "provider": "ldap",
-        "ldapHost": "ldap.example.edu:389",
-        "ldapUserBaseDn": "ou=People,dc=example,dc=edu"
-      },
-      "namespace": "ldap:ldap.example.edu:389/ou=people,dc=example,dc=edu"
-    },
-    {
-      "view": {
-        "provider": "ldap",
-        "ldapHost": "ldap.example.edu:",
-        "ldapUserBaseDn": "cn=a=b, o=X"
-      },
-      "namespace": "ldap:ldap.example.edu::636/cn=a=b,o=x"
-    },
-    {
-      "view": {
-        "provider": "ldap",
-        "ldapHost": "[2001:db8::1]",
-        "ldapUserBaseDn": ""
-      },
-      "namespace": "ldap:[2001:db8::1]:636/"
-    }
-  ],
-  "subjects": [
-    {
-      "subject": "CiQwYTFiMmMzZC0xMTExLTRhNWItOGM5ZC0wMDAwMDAwMDAwMDESBWxvY2Fs",
-      "connector": "local"
-    },
-    {
-      "subject": "CiN1aWQ9YW5uLG91PVBlb3BsZSxkYz1leGFtcGxlLGRjPWVkdRIEbGRhcA",
-      "connector": "ldap"
-    },
-    {
-      "subject": "CugBdWlkPXh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4LG91PVBlb3BsZSxkYz1leGFtcGxlLGRjPWVkdRIEbGRhcA",
-      "connector": "ldap"
-    },
-    {
-      "subject": "CgQxMjM0EgRvaWRj",
-      "connector": "oidc"
-    },
-    {
-      "subject": "CgNhYmMSBWVudHJh",
-      "connector": "entra"
-    },
-    {
-      "subject": "CgNhYmMSBWxvY2FsA",
-      "connector": null
-    },
-    {
-      "subject": "CgNhYmMSBWxvY2F",
-      "connector": null
-    },
-    {
-      "subject": "",
-      "connector": null
-    },
-    {
-      "subject": "not base64!",
-      "connector": null
-    },
-    {
-      "subject": "CgVhYg",
-      "connector": null
-    },
-    {
-      "subject": "CgFhEgA",
-      "connector": null
-    },
-    {
-      "subject": "CgFhEgLDKA",
-      "connector": "�("
-    }
-  ]
+	"_comment": "Shared by apps/api/src/site/signin.test.ts and packaging/site/tests/test_signin_switch.py: what apps/api's providerNamespace and @portikus/auth's dexConnectorId give, which packaging/site/write-settings must give too (SPEC.md section 24.13).",
+	"namespaces": [
+		{
+			"view": {
+				"provider": "dex"
+			},
+			"namespace": "local"
+		},
+		{
+			"view": {
+				"provider": "google"
+			},
+			"namespace": "google"
+		},
+		{
+			"view": {
+				"provider": "entra",
+				"entraTenantId": " ABC-def-0123 "
+			},
+			"namespace": "entra:abc-def-0123"
+		},
+		{
+			"view": {
+				"provider": "entra",
+				"entraTenantId": "abc-def-0123"
+			},
+			"namespace": "entra:abc-def-0123"
+		},
+		{
+			"view": {
+				"provider": "oidc",
+				"oidcIssuer": "https://login.example.edu/realms/main"
+			},
+			"namespace": "oidc:https://login.example.edu/realms/main"
+		},
+		{
+			"view": {
+				"provider": "oidc",
+				"oidcIssuer": "HTTPS://Login.Example.EDU:443/realms/main/"
+			},
+			"namespace": "oidc:https://login.example.edu/realms/main"
+		},
+		{
+			"view": {
+				"provider": "oidc",
+				"oidcIssuer": "https://login.example.edu:8443/a//"
+			},
+			"namespace": "oidc:https://login.example.edu:8443/a"
+		},
+		{
+			"view": {
+				"provider": "oidc",
+				"oidcIssuer": "https://someone@Login.example.edu/x"
+			},
+			"namespace": "oidc:https://login.example.edu/x"
+		},
+		{
+			"view": {
+				"provider": "oidc",
+				"oidcIssuer": "https://login.example.edu/realms/Main?x=1"
+			},
+			"namespace": "oidc:https://login.example.edu/realms/Main?x=1"
+		},
+		{
+			"view": {
+				"provider": "oidc",
+				"oidcIssuer": "https://login.example.edu?"
+			},
+			"namespace": "oidc:https://login.example.edu"
+		},
+		{
+			"view": {
+				"provider": "oidc",
+				"oidcIssuer": "https://login.example.edu/#frag"
+			},
+			"namespace": "oidc:https://login.example.edu"
+		},
+		{
+			"view": {
+				"provider": "oidc",
+				"oidcIssuer": "  https://login.example.edu/  "
+			},
+			"namespace": "oidc:https://login.example.edu"
+		},
+		{
+			"view": {
+				"provider": "oidc",
+				"oidcIssuer": "http://idp.example.edu:80/"
+			},
+			"namespace": "oidc:http://idp.example.edu"
+		},
+		{
+			"view": {
+				"provider": "oidc",
+				"oidcIssuer": "http://idp.example.edu:8080/"
+			},
+			"namespace": "oidc:http://idp.example.edu:8080"
+		},
+		{
+			"view": {
+				"provider": "oidc",
+				"oidcIssuer": "custom://Host.Example:443/Path/"
+			},
+			"namespace": "oidc:custom://Host.Example:443/Path"
+		},
+		{
+			"view": {
+				"provider": "oidc",
+				"oidcIssuer": "custom:opaque/Path"
+			},
+			"namespace": "oidc:custom://opaque/Path"
+		},
+		{
+			"view": {
+				"provider": "oidc",
+				"oidcIssuer": "login.example.edu/"
+			},
+			"namespace": "oidc:login.example.edu"
+		},
+		{
+			"view": {
+				"provider": "oidc",
+				"oidcIssuer": "https://login.example.edu/a b"
+			},
+			"namespace": "oidc:https://login.example.edu/a%20b"
+		},
+		{
+			"view": {
+				"provider": "oidc",
+				"oidcIssuer": "https://login.example.edu/a/../b"
+			},
+			"namespace": "oidc:https://login.example.edu/b"
+		},
+		{
+			"view": {
+				"provider": "oidc",
+				"oidcIssuer": "https://login.example.edu/a/./b/."
+			},
+			"namespace": "oidc:https://login.example.edu/a/b"
+		},
+		{
+			"view": {
+				"provider": "oidc",
+				"oidcIssuer": "https://login.example.edu:99999/"
+			},
+			"namespace": "oidc:https://login.example.edu:99999"
+		},
+		{
+			"view": {
+				"provider": "oidc",
+				"oidcIssuer": ""
+			},
+			"namespace": "oidc:"
+		},
+		{
+			"view": {
+				"provider": "oidc",
+				"oidcIssuer": "https://[::1]:8443/"
+			},
+			"namespace": "oidc:https://[::1]:8443"
+		},
+		{
+			"view": {
+				"provider": "oidc",
+				"oidcIssuer": "https://[0:0::1]/"
+			},
+			"namespace": "oidc:https://[::1]"
+		},
+		{
+			"view": {
+				"provider": "oidc",
+				"oidcIssuer": "https:login.example.edu"
+			},
+			"namespace": "oidc:https://login.example.edu"
+		},
+		{
+			"view": {
+				"provider": "oidc",
+				"oidcIssuer": "https://login.example.edu:0443"
+			},
+			"namespace": "oidc:https://login.example.edu"
+		},
+		{
+			"view": {
+				"provider": "oidc",
+				"oidcIssuer": "HTTPS://LOGIN.example.edu/Realms/?A=B#x"
+			},
+			"namespace": "oidc:https://login.example.edu/Realms?A=B"
+		},
+		{
+			"view": {
+				"provider": "oidc",
+				"oidcIssuer": "https://login.example.edu/a%2fb"
+			},
+			"namespace": "oidc:https://login.example.edu/a%2fb"
+		},
+		{
+			"view": {
+				"provider": "oidc",
+				"oidcIssuer": "https://bücher.example/"
+			},
+			"namespace": "oidc:https://xn--bcher-kva.example"
+		},
+		{
+			"view": {
+				"provider": "oidc",
+				"oidcIssuer": "https://login.example.edu\\realms"
+			},
+			"namespace": "oidc:https://login.example.edu/realms"
+		},
+		{
+			"view": {
+				"provider": "oidc",
+				"oidcIssuer": "https://login.example.edu/a?b c"
+			},
+			"namespace": "oidc:https://login.example.edu/a?b%20c"
+		},
+		{
+			"view": {
+				"provider": "oidc",
+				"oidcIssuer": "https://login.example.edu///"
+			},
+			"namespace": "oidc:https://login.example.edu"
+		},
+		{
+			"view": {
+				"provider": "oidc",
+				"oidcIssuer": "https://192.168.000.001/"
+			},
+			"namespace": "oidc:https://192.168.0.1"
+		},
+		{
+			"view": {
+				"provider": "oidc",
+				"oidcIssuer": "https://0x7f.1/"
+			},
+			"namespace": "oidc:https://127.0.0.1"
+		},
+		{
+			"view": {
+				"provider": "oidc",
+				"oidcIssuer": "https://Lo%67in.example.edu/"
+			},
+			"namespace": "oidc:https://login.example.edu"
+		},
+		{
+			"view": {
+				"provider": "oidc",
+				"oidcIssuer": "https://login.example.edu/ü"
+			},
+			"namespace": "oidc:https://login.example.edu/%C3%BC"
+		},
+		{
+			"view": {
+				"provider": "ldap",
+				"ldapHost": "ad.example.edu",
+				"ldapUserBaseDn": "ou=People,dc=example,dc=edu"
+			},
+			"namespace": "ldap:ad.example.edu:636/ou=people,dc=example,dc=edu"
+		},
+		{
+			"view": {
+				"provider": "ldap",
+				"ldapHost": " AD.Example.EDU:636 ",
+				"ldapUserBaseDn": "OU = People , DC=example ,dc=edu"
+			},
+			"namespace": "ldap:ad.example.edu:636/ou=people,dc=example,dc=edu"
+		},
+		{
+			"view": {
+				"provider": "ldap",
+				"ldapHost": "ldap.example.edu:389",
+				"ldapUserBaseDn": "ou=People,dc=example,dc=edu"
+			},
+			"namespace": "ldap:ldap.example.edu:389/ou=people,dc=example,dc=edu"
+		},
+		{
+			"view": {
+				"provider": "ldap",
+				"ldapHost": "ldap.example.edu:",
+				"ldapUserBaseDn": "cn=a=b, o=X"
+			},
+			"namespace": "ldap:ldap.example.edu::636/cn=a=b,o=x"
+		},
+		{
+			"view": {
+				"provider": "ldap",
+				"ldapHost": "[2001:db8::1]",
+				"ldapUserBaseDn": ""
+			},
+			"namespace": "ldap:[2001:db8::1]:636/"
+		}
+	],
+	"subjects": [
+		{
+			"subject": "CiQwYTFiMmMzZC0xMTExLTRhNWItOGM5ZC0wMDAwMDAwMDAwMDESBWxvY2Fs",
+			"connector": "local"
+		},
+		{
+			"subject": "CiN1aWQ9YW5uLG91PVBlb3BsZSxkYz1leGFtcGxlLGRjPWVkdRIEbGRhcA",
+			"connector": "ldap"
+		},
+		{
+			"subject": "CugBdWlkPXh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4LG91PVBlb3BsZSxkYz1leGFtcGxlLGRjPWVkdRIEbGRhcA",
+			"connector": "ldap"
+		},
+		{
+			"subject": "CgQxMjM0EgRvaWRj",
+			"connector": "oidc"
+		},
+		{
+			"subject": "CgNhYmMSBWVudHJh",
+			"connector": "entra"
+		},
+		{
+			"subject": "CgNhYmMSBWxvY2FsA",
+			"connector": null
+		},
+		{
+			"subject": "CgNhYmMSBWxvY2F",
+			"connector": null
+		},
+		{
+			"subject": "",
+			"connector": null
+		},
+		{
+			"subject": "not base64!",
+			"connector": null
+		},
+		{
+			"subject": "CgVhYg",
+			"connector": null
+		},
+		{
+			"subject": "CgFhEgA",
+			"connector": null
+		},
+		{
+			"subject": "CgFhEgLDKA",
+			"connector": "�("
+		}
+	]
 }

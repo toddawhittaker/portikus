@@ -18,21 +18,30 @@ const FIXTURE = fileURLToPath(
 );
 
 interface Table {
-	namespaces: { view: Partial<SiteView> & Pick<SiteView, "provider">; namespace: string }[];
+	namespaces: {
+		view: Partial<SiteView> & Pick<SiteView, "provider">;
+		namespace: string;
+	}[];
 	subjects: { subject: string; connector: string | null }[];
 }
 
 const table = JSON.parse(readFileSync(FIXTURE, "utf8")) as Table;
 
 describe("the upstream namespace table shared with setup", () => {
-	it.each(table.namespaces)("$view.provider $view → $namespace", ({ view, namespace }) => {
-		const subject = dexSubject("someone", providerConnector(view.provider));
-		expect(
-			upstreamIssuerOf(view as SiteView, { issuer: DEX_ACCOUNT_ISSUER, subject }),
-		).toBe(namespace);
-	});
+	it.each(table.namespaces)(
+		"$view.provider $view → $namespace",
+		({ view, namespace }) => {
+			const subject = dexSubject("someone", providerConnector(view.provider));
+			expect(
+				upstreamIssuerOf(view as SiteView, { issuer: DEX_ACCOUNT_ISSUER, subject }),
+			).toBe(namespace);
+		},
+	);
 
-	it.each(table.subjects)("the connector in $subject is $connector", ({ subject, connector }) => {
-		expect(dexConnectorId(subject)).toBe(connector);
-	});
+	it.each(table.subjects)(
+		"the connector in $subject is $connector",
+		({ subject, connector }) => {
+			expect(dexConnectorId(subject)).toBe(connector);
+		},
+	);
 });
