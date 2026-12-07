@@ -68,6 +68,7 @@ const ALICE_ROW = {
 	disabledAt: null,
 	shutdownGraceSeconds: null,
 	dexLocal: false,
+	retentionHold: false,
 	preferredUsername: "alice",
 	issuer: "https://login.example.edu",
 	lastLoginAt: null,
@@ -99,6 +100,7 @@ const ADMIN_ROW = {
 	disabledAt: null,
 	shutdownGraceSeconds: null,
 	dexLocal: false,
+	retentionHold: false,
 	preferredUsername: null,
 	issuer: null,
 	lastLoginAt: null,
@@ -183,6 +185,8 @@ const SETTINGS = {
 	acceptableUseText: null,
 	codingAgentsAutoUpdate: false,
 	acceptableUseVersion: 1,
+	studentRetentionMonths: 24,
+	retentionUnwarnedCount: 0,
 	updatedAt: null,
 };
 

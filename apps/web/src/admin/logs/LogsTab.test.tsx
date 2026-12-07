@@ -74,6 +74,7 @@ const ALICE_ROW = {
 		memoryFlag: null,
 	},
 	dexLocal: false,
+	retentionHold: false,
 };
 
 const SETTINGS = {
@@ -95,6 +96,8 @@ const SETTINGS = {
 	acceptableUseText: null,
 	codingAgentsAutoUpdate: false,
 	acceptableUseVersion: 1,
+	studentRetentionMonths: 24,
+	retentionUnwarnedCount: 0,
 	updatedAt: null,
 };
 

@@ -67,6 +67,8 @@ const PLATFORM = {
 	acceptableUseText: null,
 	codingAgentsAutoUpdate: false,
 	acceptableUseVersion: 1,
+	studentRetentionMonths: 24,
+	retentionUnwarnedCount: 0,
 	updatedAt: null,
 };
 
