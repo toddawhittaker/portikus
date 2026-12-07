@@ -11,7 +11,7 @@ import { sendError } from "../http.js";
 import { cappedDownload, DOWNLOAD_RELAY_LIMIT } from "./capped-download.js";
 
 /** An editor read: the file's bytes, buffered under the editor cap (SPEC.md §11.6). */
-export const EDITOR_READ_TIMEOUT_MS = 30_000;
+const EDITOR_READ_TIMEOUT_MS = 30_000;
 
 /** A download has no total limit, but it may not stop sending for longer than this. */
 export const DOWNLOAD_IDLE_MS = 60_000;
@@ -21,7 +21,7 @@ export const UPLOAD_ACK_LIMIT_BYTES = 64 * 1024;
 export const UPLOAD_ACK_TIMEOUT_MS = 30_000;
 
 /** File reads and writes one workspace may have streaming through the API at once. */
-export const MAX_RELAYS_PER_WORKSPACE = 4;
+const MAX_RELAYS_PER_WORKSPACE = 4;
 
 /** Raw file relays in flight, by workspace. Per API process, as the pilot runs one (ADR 0010). */
 const relaysInFlight = new Map<string, number>();
