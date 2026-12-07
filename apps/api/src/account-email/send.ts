@@ -1,10 +1,8 @@
 import type { Database } from "@portikus/db";
 import {
-	captureMail,
-	type MailTransportFactory,
-	OUTBOUND_DESTINATIONS,
-	readNotifyFile,
-	sendMail,
+	type SiteMailDeps,
+	type SiteMailResult,
+	sendSiteMail,
 } from "@portikus/observability";
 import type { Kysely } from "kysely";
 import type { ServerDeps } from "../deps.js";
@@ -18,19 +16,13 @@ import type { AccountMessage } from "./messages.js";
  */
 
 export type AccountEmailResult =
-	| { ok: true }
-	/** `disabled`: the switch is off. `no-smtp`: no server is set. `failed`: the server did not take it. */
-	| { ok: false; reason: "disabled" | "no-smtp" | "failed" };
+	| SiteMailResult
+	/** `disabled`: the switch is off. */
+	| { ok: false; reason: "disabled" };
 
-export interface AccountEmailDeps {
+export interface AccountEmailDeps extends SiteMailDeps {
 	db: Kysely<Database>;
-	notifyFile: string;
-	proxyUrl?: string;
-	/** Development only (MAIL_CAPTURE_FILE): append here instead of sending; SMTP is then not needed. */
-	captureFile?: string;
-	transportFactory?: MailTransportFactory;
 }
-
 /** The mail settings of a running server. */
 export function accountEmailDeps(deps: ServerDeps): AccountEmailDeps {
 	const { config } = deps;
@@ -58,19 +50,5 @@ export async function sendAccountEmail(
 	message: AccountMessage,
 ): Promise<AccountEmailResult> {
 	if (!(await accountEmailEnabled(deps.db))) return { ok: false, reason: "disabled" };
-	if (deps.captureFile) {
-		await captureMail(deps.captureFile, { to, ...message });
-		return { ok: true };
-	}
-	// Read now, so a change to the settings needs no restart (ADR 0052).
-	const { smtp } = await readNotifyFile(deps.notifyFile);
-	if (!smtp) return { ok: false, reason: "no-smtp" };
-	const error = await sendMail(
-		smtp,
-		deps.proxyUrl,
-		OUTBOUND_DESTINATIONS.accountEmail,
-		{ to, ...message },
-		deps.transportFactory,
-	);
-	return error ? { ok: false, reason: "failed" } : { ok: true };
+	return sendSiteMail(deps, to, message);
 }

@@ -69,6 +69,15 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON docker_image_pulls TO "portikus-worker";
 -- Coding-agent usage counts (ADR 0057): upserted every 5 minutes, pruned daily.
 GRANT SELECT, INSERT, UPDATE, DELETE ON agent_usage_days TO "portikus-worker";
 
+-- Student data retention (SPEC.md section 25.10): the worker selects, warns
+-- and deletes only through these functions of migration 0081, which run as
+-- portikus and check the rule themselves, so the worker needs no read of
+-- the course tables and no write on users.
+GRANT EXECUTE ON FUNCTION public.retention_students(),
+	public.retention_clear_warnings(), public.retention_record_warning(uuid),
+	public.retention_claim_student(uuid), public.retention_delete_student(uuid)
+	TO "portikus-worker";
+
 GRANT USAGE ON SEQUENCE audit_events_id_seq, health_samples_id_seq,
 	workspace_usage_samples_id_seq TO "portikus-worker";
 

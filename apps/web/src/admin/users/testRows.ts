@@ -49,6 +49,7 @@ export function account(
 		disabledAt: null,
 		shutdownGraceSeconds: null,
 		dexLocal: false,
+		retentionHold: false,
 		preferredUsername: displayName.toLowerCase(),
 		issuer: null,
 		lastLoginAt: null,

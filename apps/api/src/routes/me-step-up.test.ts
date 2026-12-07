@@ -150,6 +150,12 @@ const WINDOW_ACTIONS: Guarded[] = [
 		body: { accountEmailEnabled: true },
 	},
 	{
+		name: "change how long student data is kept",
+		key: "PUT /admin/settings",
+		url: () => "/admin/settings",
+		body: { studentRetentionMonths: 6 },
+	},
+	{
 		name: "create a staff Dex account",
 		key: "POST /admin/dex-users",
 		url: () => "/admin/dex-users",
@@ -339,6 +345,10 @@ dbDescribe("what is exempt", () => {
 			accountEmailEnabled: false,
 		});
 		expect(same.statusCode, same.body).toBe(200);
+		const sameMonths = await sendAs(app, admin.jar, "PUT", "/admin/settings", {
+			studentRetentionMonths: 24,
+		});
+		expect(sameMonths.statusCode, sameMonths.body).toBe(200);
 		const off = await sendAs(app, admin.jar, "PUT", "/admin/settings", {
 			accountEmailEnabled: true,
 		});
