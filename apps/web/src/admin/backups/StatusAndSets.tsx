@@ -154,7 +154,7 @@ function OffsiteText({ offsite }: { offsite: HostOffsiteStatus }) {
 		<>
 			Last copy failed{to}, {backupTime(push.finishedAt)}. The reason is in the server's
 			journal:{" "}
-			<code className="pk-mono-body whitespace-nowrap">
+			<code className="pk-mono-body [overflow-wrap:anywhere]">
 				journalctl -u portikus-backup-offsite
 			</code>
 		</>

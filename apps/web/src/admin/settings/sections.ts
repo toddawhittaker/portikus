@@ -4,6 +4,7 @@ export const SECTIONS = {
 	guard: { id: "settings-guard", title: "Resource guard" },
 	tools: { id: "settings-tools", title: "Student tools" },
 	aup: { id: "settings-aup", title: "Acceptable use" },
+	retention: { id: "settings-retention", title: "Student data" },
 	mail: { id: "settings-mail", title: "Email and alerts" },
 } as const;
 

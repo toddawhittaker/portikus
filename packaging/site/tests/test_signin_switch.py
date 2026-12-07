@@ -113,11 +113,28 @@ class Guard(unittest.TestCase):
         self.queries.clear()
         return self.config()
 
-    def test_a_first_install_writes_without_reading_accounts(self):
+    def test_a_first_install_has_no_accounts_to_carry_over(self):
         code, _, err = self.write(LDAP)
         self.assertEqual((code, err), (0, ""))
         self.assertIn("portikus_ldap_host: ad.example.edu:636\n", self.config())
+        self.assertEqual(self.queries, ["ldap:ad.example.edu:636/ou=people,dc=example,dc=edu"])
+
+    def test_settings_lost_with_the_database_kept_still_check_the_accounts(self):
+        # A reinstall that kept or restored the database but not portikus.yaml.
+        self.subjects = [dex_subject("uid=ann,ou=People,dc=example,dc=edu", "ldap")]
+        code, _, err = self.write(LDAP)
+        self.assertEqual(code, 1)
+        self.assertIn("1 LDAP account is not yet carried over", err)
+        self.assertFalse(Path(self.etc, "portikus.yaml").exists())
+
+    def test_settings_lost_but_the_site_view_kept_compare_with_the_view(self):
+        self.subjects = [dex_subject("uid=ann,ou=People,dc=example,dc=edu", "ldap")]
+        Path(self.etc, "site-view.json").write_text(json.dumps(
+            {"provider": "ldap", "ldapHost": "ad.example.edu", "ldapUserBaseDn": "ou=People,dc=example,dc=edu"}))
+        self.assertEqual(self.write(LDAP)[0], 0)
         self.assertEqual(self.queries, [])
+        Path(self.etc, "portikus.yaml").unlink()
+        self.assertEqual(self.write({**LDAP, "ldap_host": "ad2.example.edu"})[0], 1)
 
     def test_an_unchanged_directory_passes_even_written_another_way(self):
         self.installed(LDAP)
@@ -165,6 +182,23 @@ class Guard(unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertEqual(self.queries, ["oidc:https://idp.example.org"])
         self.assertIn("1 OIDC account is not yet carried over to the new provider", err)
+
+    def test_a_host_outside_ascii_is_refused_with_its_xn_form_asked_for(self):
+        self.installed(OIDC)
+        code, _, err = self.write({**OIDC, "oidc_issuer": "https://straße.example/"})
+        self.assertEqual(code, 1)
+        self.assertIn("xn--", err)
+        self.assertEqual(self.queries, [])
+        code, _, err = self.write({**OIDC, "oidc_issuer": "https://xn--strae-oqa.example/"})
+        self.assertEqual((code, err), (0, ""))
+
+    def test_a_settings_file_outside_ascii_does_not_block_its_xn_form(self):
+        Path(self.etc, "portikus.yaml").write_text(
+            "portikus_dex_upstream: ldap\nportikus_ldap_host: dc.straße.example\n"
+            "portikus_ldap_user_base_dn: ou=People,dc=example\n")
+        code, _, err = self.write({**LDAP, "ldap_host": "dc.xn--strae-oqa.example"})
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.queries, ["ldap:dc.xn--strae-oqa.example:636/ou=people,dc=example,dc=edu"])
 
     def test_a_cosmetic_issuer_edit_passes(self):
         self.installed(OIDC)
@@ -285,35 +319,26 @@ class SetupPath(unittest.TestCase):
         self.assertEqual(self.check()[0], 1)
 
 
-class Namespaces(unittest.TestCase):
-    """The same strings the API records in users.upstream_issuer (SPEC.md section 24.13)."""
+class SharedTable(unittest.TestCase):
+    """The table apps/api/src/site/signin.test.ts checks the API against: the strings the API records
+    in users.upstream_issuer, and the connector it reads from a Dex subject (SPEC.md section 24.13)."""
 
-    def ns(self, **settings):
-        return ws.namespace_of(settings)
+    TABLE = json.loads((HERE / "fixtures/upstream-namespaces.json").read_text())
 
-    def test_each_provider(self):
-        self.assertEqual(self.ns(portikus_dex_upstream="none"), "local")
-        self.assertEqual(self.ns(portikus_dex_upstream="google"), "google")
-        self.assertEqual(self.ns(portikus_dex_upstream="entra", portikus_entra_tenant_id=" ABC-def "),
-                         "entra:abc-def")
-        self.assertEqual(self.ns(portikus_dex_upstream="oidc",
-                                 portikus_dex_upstream_issuer="https://Login.example.edu:8443/a//?x=1"),
-                         "oidc:https://login.example.edu:8443/a?x=1")
-        self.assertEqual(self.ns(portikus_dex_upstream="oidc", portikus_dex_upstream_issuer="http://idp:80/"),
-                         "oidc:http://idp")
-        self.assertEqual(self.ns(portikus_dex_upstream="ldap", portikus_ldap_host="LDAP.example.edu:389",
-                                 portikus_ldap_user_base_dn="OU = People , DC=example"),
-                         "ldap:ldap.example.edu:389/ou=people,dc=example")
+    def test_each_namespace_is_the_apis_or_refused(self):
+        for row in self.TABLE["namespaces"]:
+            with self.subTest(view=row["view"]):
+                settings = ws.view_settings(row["view"])
+                if row.get("setupRefuses"):
+                    with self.assertRaises(ws.NonAsciiHost):
+                        ws.namespace_of(settings)
+                else:
+                    self.assertEqual(ws.namespace_of(settings), row["namespace"])
 
-
-class Subjects(unittest.TestCase):
-    def test_the_connector_inside_a_dex_subject(self):
-        self.assertEqual(ws.dex_connector_id(dex_subject("abc", "local")), "local")
-        long_dn = "uid=" + "x" * 200 + ",ou=People,dc=example,dc=edu"
-        self.assertEqual(ws.dex_connector_id(dex_subject(long_dn, "ldap")), "ldap")
-        for junk in ("", "not base64!", base64.urlsafe_b64encode(b"\x0a\x05ab").decode().rstrip("="),
-                     dex_subject("abc", "local") + "A"):
-            self.assertIsNone(ws.dex_connector_id(junk), junk)
+    def test_each_connector_is_the_apis(self):
+        for row in self.TABLE["subjects"]:
+            with self.subTest(subject=row["subject"]):
+                self.assertEqual(ws.dex_connector_id(row["subject"]), row["connector"])
 
 
 class Database(unittest.TestCase):

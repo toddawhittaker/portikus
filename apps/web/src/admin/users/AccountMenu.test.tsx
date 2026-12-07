@@ -53,6 +53,7 @@ test("the row menu is named for the account and lists that row's actions", async
 	).toEqual([
 		"Stop",
 		"Restart",
+		"Hold student data",
 		"Rebuild workspace…",
 		"Archive workspace…",
 		"Disable account…",

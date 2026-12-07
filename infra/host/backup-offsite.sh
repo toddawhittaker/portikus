@@ -155,6 +155,8 @@ push() {
   fi
   if [ "$(cat "${STATE}/sent" 2>/dev/null)" = "$newest" ]; then
     info "${newest} was already sent to ${target}"
+    # After a failed run, the tab must not keep showing it once nothing is wrong.
+    [ "$(sed -n 's/^result=//p' "${STATE}/result" 2>/dev/null)" = success ] || record_result success
     return 0
   fi
   if unrestricted; then

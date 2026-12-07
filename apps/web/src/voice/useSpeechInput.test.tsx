@@ -218,19 +218,40 @@ test("before the site's settings load, voice reads as off, so the microphone nev
 	expect(result.current.state).toBe("unsupported");
 });
 
-test("voice stays on when the settings cannot be loaded", async () => {
-	vi.stubGlobal("SpeechRecognition", FakeRecognition);
+/** Renders the hook with a settings request that fails, and waits for the failure. */
+async function failedLoad() {
 	vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const wrapper = ({ children }: { children: ReactNode }) => (
 		<QueryClientProvider client={client}>{children}</QueryClientProvider>
 	);
-	const { result } = renderHook(() => useSpeechInput(vi.fn()), { wrapper });
+	const hook = renderHook(() => useSpeechInput(vi.fn()), { wrapper });
 	await waitFor(() =>
 		expect(client.getQueryState(editorSettingsKey)?.status).toBe("error"),
 	);
+	return hook.result;
+}
+
+test("a failed settings load reads as off, since the site's switch is not known", async () => {
+	vi.stubGlobal("SpeechRecognition", FakeRecognition);
+	FakeRecognition.last = null;
+	const result = await failedLoad();
+	expect(result.current.state).toBe("unsupported");
+	expect(result.current.message).toBe("");
 	act(() => result.current.start());
-	expect(fake().started).toBe(true);
+	expect(FakeRecognition.last).toBeNull();
+});
+
+test("settings loaded without the voice field read as on, the default", () => {
+	vi.stubGlobal("SpeechRecognition", FakeRecognition);
+	const client = new QueryClient();
+	client.setQueryData(editorSettingsKey, {});
+	const { result } = renderHook(() => useSpeechInput(vi.fn()), {
+		wrapper: ({ children }: { children: ReactNode }) => (
+			<QueryClientProvider client={client}>{children}</QueryClientProvider>
+		),
+	});
+	expect(result.current.state).toBe("idle");
 });
 
 test("voiceSupported follows the API", () => {

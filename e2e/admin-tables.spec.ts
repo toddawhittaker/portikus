@@ -156,6 +156,7 @@ test("a Users row menu opens, acts on that account, and gives focus back", async
 	await expect(menu).toBeVisible();
 	await expect(menu.getByRole("menuitem")).toHaveText([
 		"Start",
+		"Hold student data",
 		"Rebuild workspace…",
 		"Archive workspace…",
 		"Disable account…",

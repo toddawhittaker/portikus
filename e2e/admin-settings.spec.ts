@@ -10,7 +10,7 @@ import {
 import { expectTokenFill } from "./token-colour";
 
 /**
- * The Settings tab (SPEC.md section 20.1): five sections, each with its
+ * The Settings tab (SPEC.md section 20.1): six sections, each with its
  * own Save, a section index beside them on a wide page and above them on a
  * narrow one, and rows that lay out by their card's width. These tests
  * write the one settings row, so they run one after another under a lock
@@ -51,6 +51,7 @@ const SECTIONS = [
 	"Resource guard",
 	"Student tools",
 	"Acceptable use",
+	"Student data",
 	"Email and alerts",
 ];
 
@@ -59,15 +60,15 @@ const SECTIONS = [
 test.describe("at 1440 px", () => {
 	test.use({ viewport: { width: 1440, height: 900 } });
 
-	test("five cards in one column, the index beside them, rows label left and box right", async ({
+	test("six cards in one column, the index beside them, rows label left and box right", async ({
 		page,
 	}) => {
 		await open(page);
 		const column = page.getByTestId("settings-sections");
 		await expect(column.getByRole("heading", { level: 3 })).toHaveText(SECTIONS);
 		const cards = column.locator(":scope > section");
-		await expect(cards).toHaveCount(5);
-		for (let index = 0; index < 5; index++) {
+		await expect(cards).toHaveCount(SECTIONS.length);
+		for (let index = 0; index < SECTIONS.length; index++) {
 			await expectTokenFill(cards.nth(index), "--surface-raised");
 			await expect(cards.nth(index)).toHaveCSS("border-left-width", "1px");
 		}

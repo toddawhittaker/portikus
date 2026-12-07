@@ -8,6 +8,7 @@
 #   pinned-versions.sh pins   SITE_YML VARIABLES_TF        print each pin as a tab-separated line
 #   pinned-versions.sh fetch  SITE_YML VARIABLES_TF DIR    save upstream's answers into DIR
 #   pinned-versions.sh report SITE_YML VARIABLES_TF DIR    print an issue body, or nothing if all are current
+#   pinned-versions.sh sync   BODY_FILE                    open, rewrite or close the issue to match BODY_FILE
 set -euo pipefail
 
 die() {
@@ -120,9 +121,29 @@ A Caddy bump is a hand-made pull request that changes the version and the \`.deb
 BODY
 }
 
+# Needs gh, with GH_TOKEN and GH_REPO set. An empty BODY_FILE means every pin
+# is current, so an open issue is closed rather than left with a stale list.
+sync() {
+  local body=$1 title="Hand-pinned components behind upstream" number
+  number="$(gh issue list --state open --label dependencies --limit 100 --json number,title \
+    --jq "map(select(.title == \"$title\")) | .[0].number // empty")"
+  if [[ -s "$body" ]]; then
+    if [[ -n "$number" ]]; then
+      gh issue edit "$number" --body-file "$body"
+    else
+      gh issue create --title "$title" --label dependencies --body-file "$body"
+    fi
+  elif [[ -n "$number" ]]; then
+    gh issue close "$number" --comment "Every hand-pinned component is current."
+  else
+    echo "Every hand-pinned component is current."
+  fi
+}
+
 case "${1:-}" in
   pins) [[ $# -eq 3 ]] || die "usage: pins SITE_YML VARIABLES_TF"; pins "$2" "$3" ;;
   fetch) [[ $# -eq 4 ]] || die "usage: fetch SITE_YML VARIABLES_TF DIR"; fetch "$2" "$3" "$4" ;;
   report) [[ $# -eq 4 ]] || die "usage: report SITE_YML VARIABLES_TF DIR"; report "$2" "$3" "$4" ;;
-  *) die "usage: pins | fetch | report" ;;
+  sync) [[ $# -eq 2 ]] || die "usage: sync BODY_FILE"; sync "$2" ;;
+  *) die "usage: pins | fetch | report | sync" ;;
 esac

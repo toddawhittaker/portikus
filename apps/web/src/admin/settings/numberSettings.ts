@@ -3,6 +3,7 @@ import {
 	CpuIdleLiftPercent,
 	CpuThrottleHoldAfter,
 	CpuThrottleHoldHours,
+	StudentRetentionMonths,
 } from "@portikus/contracts";
 import type { z } from "zod";
 import { graceMinutes, parseGraceMinutes } from "../graceText.js";
@@ -20,7 +21,8 @@ export type NumberKey =
 	| "cpuIdleLiftPercent"
 	| "cpuThrottleHoldAfter"
 	| "cpuThrottleHoldHours"
-	| "memoryGuardThresholdPercent";
+	| "memoryGuardThresholdPercent"
+	| "studentRetentionMonths";
 
 export interface NumberSetting {
 	label: string;
@@ -164,6 +166,18 @@ export const NUMBER_SETTINGS: Record<NumberKey, NumberSetting> = {
 		more: "Average memory use, as a share of the workspace's memory limit, that flags it on the Health and Users tabs. Nothing is slowed. 100 turns flagging off.",
 		meta: `Default 90%; 1 to 100. ${PER_WORKSPACE}`,
 	}),
+	studentRetentionMonths: own(
+		{
+			label: "Keep student data for",
+			unit: "months",
+			description:
+				"How long after a student's last course closes, or they leave it, their data is deleted.",
+			more: "The period starts when the student's last course is closed or they leave it, so a course closed about a month after it ends needs one month less. Students in an open course, staff and held accounts are never deleted.",
+			meta: "Default 24 months; 1 to 120.",
+			error: "Enter a whole number of months from 1 to 120.",
+		},
+		StudentRetentionMonths,
+	),
 };
 
 /** A value with its unit: "80%", "1 hour", "45 minutes". */

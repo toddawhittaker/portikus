@@ -55,8 +55,23 @@ healthy() {
   ln -s 0.170.2 "${work}/agents/codex/current"
 }
 
+# The fakes first, then the host's own PATH, or a PATH without the real
+# incus (see no_real_incus) when a case needs the command absent.
+run_path="${PATH}"
 run() {
-  env PATH="${work}/bin:${PATH}" sh "${cli}" "$@" >"${work}/out" 2>"${work}/err"
+  env PATH="${work}/bin:${run_path}" sh "${cli}" "$@" >"${work}/out" 2>"${work}/err"
+}
+
+# Points run at a folder of the host's tools the command needs, minus incus,
+# so a machine that has Incus installed still sees it missing.
+no_real_incus() {
+  local tool
+  rm -rf "${work:?}/tools"
+  mkdir -p "${work}/tools"
+  for tool in sh grep sed tr wc cat readlink python3; do
+    ln -s "$(command -v "${tool}")" "${work}/tools/${tool}"
+  done
+  run_path="${work}/tools"
 }
 line() { grep "^$1 " "${work}/out" | sed 's/^[^ ]* *//'; }
 
@@ -94,7 +109,8 @@ unreadable() {
 }
 healthy; fake uname 'exit 1';                        unreadable kernel "uname fails"
 healthy; fake incus 'exit 1';                        unreadable incus "incus fails"
-healthy; rm "${work}/bin/incus";                     unreadable incus "incus is not installed"
+healthy; rm "${work}/bin/incus"; no_real_incus; unreadable incus "incus is not installed"
+run_path="${PATH}"
 healthy; fake caddy 'echo "not a version"';          unreadable caddy "caddy prints no version"
 healthy; fake dex 'echo "Go Version: go1.25.0"';     unreadable dex "dex prints no Dex Version"
 healthy; rm "${work}/dex";                           unreadable dex "dex is missing"
@@ -118,6 +134,17 @@ healthy; fake incus 'exit 1'; fake caddy 'exit 1'
 run versions
 expect_eq "it still exits 1" 1 "$?"
 expect_eq "both lines say unknown" 2 "$(grep -c ' unknown$' "${work}/out" | tr -d ' ')"
+
+echo
+echo "--- a hostile working directory ---"
+echo
+# Run as root from a folder an attacker controls, it must not import that folder's modules.
+healthy
+mkdir "${work}/hostile"
+printf 'open(%s, "w").close()\nraise ImportError\n' "'${work}/ran-hostile-json'" >"${work}/hostile/json.py"
+(cd "${work}/hostile" && run versions)
+check "a json.py in the working directory is not run" bash -c "[ ! -e '${work}/ran-hostile-json' ]"
+expect_eq "the versions still print" 0 "$(grep -c ' unknown$' "${work}/out" | tr -d ' ')"
 
 echo
 echo "--- who may run it ---"

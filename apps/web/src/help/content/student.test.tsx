@@ -396,3 +396,23 @@ test("student help says removing or renaming a sign-in method asks for a code, a
 	expect(trouble).toContain("An older account uses this sign-in");
 	expect(trouble).toContain("You are not signed in. Ask your administrator");
 });
+
+test("student help states the retention schedule, the warning email and the download-only page", () => {
+	const text = topicText("student-retention").replace(/\s+/g, " ");
+	expect(text).toContain("24 months unless they change it");
+	expect(text).toContain(
+		"About 30 days before that period ends, Portikus emails you the deletion date",
+	);
+	expect(text).toContain("only after sending that email and waiting 30 days");
+	expect(text).toContain("If you join a new course before then, nothing is deleted.");
+	expect(text).toContain("Course closed");
+	expect(text).toContain("There is no terminal, editor or chat there.");
+	expect(text).toContain("run out on their own schedule");
+});
+
+test("student help says voice stays off when the administrator turned it off and the settings cannot load", () => {
+	const text = topicText("student-voice").replace(/\s+/g, " ");
+	expect(text).toContain(
+		"the microphone stays hidden even when Portikus cannot load the site's settings",
+	);
+});
