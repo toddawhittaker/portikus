@@ -1,11 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { createApiKey, createOidcClient, hashSessionToken } from "@portikus/auth";
 import {
+	base32Decode,
 	CookieJar,
 	loginAs,
 	type MockOidcProvider,
 	SoftPasskey,
 	startMockOidcProvider,
+	totpCode,
+	totpStep,
 } from "@portikus/auth/testing";
 import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
@@ -261,6 +264,17 @@ const WINDOW_ACTIONS: Guarded[] = [
 		key: "POST /me/second-factor/recovery-codes",
 		url: () => "/me/second-factor/recovery-codes",
 	},
+	{
+		name: "rename a second factor",
+		key: "PATCH /me/second-factor/:id",
+		url: () => `/me/second-factor/${NOBODY}`,
+		body: { label: "Renamed" },
+	},
+	{
+		name: "remove a second factor",
+		key: "DELETE /me/second-factor/:id",
+		url: () => `/me/second-factor/${NOBODY}`,
+	},
 ];
 
 async function attempt(admin: LocalAdministrator, action: Guarded) {
@@ -302,6 +316,66 @@ dbDescribe("each listed action asks for a proof from the last 30 minutes", () =>
 			expect(fresh.json()?.code, fresh.body).not.toBe("STEP_UP_REQUIRED");
 		},
 	);
+});
+
+dbDescribe("removing or renaming your own second factor", () => {
+	async function twoFactors() {
+		const admin = await localAdministrator(app, testDb.db);
+		const start = await sendAs(app, admin.jar, "POST", "/me/second-factor/totp/start");
+		const done = await sendAs(app, admin.jar, "POST", "/me/second-factor/totp", {
+			token: start.json().token,
+			code: totpCode(base32Decode(start.json().secret), totpStep(Date.now()) + 1),
+			label: "Tablet",
+		});
+		expect(done.statusCode, done.body).toBe(200);
+		// A new factor replaces the recovery codes.
+		admin.codes = done.json().recoveryCodes as string[];
+		const factors = await testDb.db
+			.selectFrom("user_second_factors")
+			.select(["id", "label"])
+			.where("user_id", "=", admin.id)
+			.execute();
+		const tablet = factors.find((f) => f.label === "Tablet");
+		if (!tablet) throw new Error("no second factor was added");
+		return { admin, id: tablet.id };
+	}
+
+	const labelOf = async (id: string) =>
+		(
+			await testDb.db
+				.selectFrom("user_second_factors")
+				.select("label")
+				.where("id", "=", id)
+				.executeTakeFirst()
+		)?.label;
+
+	test("without a fresh proof the factor stays and keeps its name", async () => {
+		const { admin, id } = await twoFactors();
+		await ageProof(testDb.db, admin.id);
+		const rename = await sendAs(app, admin.jar, "PATCH", `/me/second-factor/${id}`, {
+			label: "Mine now",
+		});
+		expect(rename.statusCode, rename.body).toBe(403);
+		expect(rename.json().code).toBe("STEP_UP_REQUIRED");
+		const removal = await sendAs(app, admin.jar, "DELETE", `/me/second-factor/${id}`);
+		expect(removal.statusCode, removal.body).toBe(403);
+		expect(removal.json().code).toBe("STEP_UP_REQUIRED");
+		expect(await labelOf(id)).toBe("Tablet");
+	});
+
+	test("with a fresh proof the factor is renamed, then removed", async () => {
+		const { admin, id } = await twoFactors();
+		await ageProof(testDb.db, admin.id);
+		await proveStepUp(app, admin);
+		const rename = await sendAs(app, admin.jar, "PATCH", `/me/second-factor/${id}`, {
+			label: "Mine now",
+		});
+		expect(rename.statusCode, rename.body).toBe(204);
+		expect(await labelOf(id)).toBe("Mine now");
+		const removal = await sendAs(app, admin.jar, "DELETE", `/me/second-factor/${id}`);
+		expect(removal.statusCode, removal.body).toBe(204);
+		expect(await labelOf(id)).toBeUndefined();
+	});
 });
 
 dbDescribe("what is exempt", () => {

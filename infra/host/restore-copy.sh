@@ -38,6 +38,9 @@ USER_PATTERN='^[a-z_][a-z0-9_-]{0,31}$'
 IP_PATTERN='^[0-9]{1,3}(\.[0-9]{1,3}){3}$'
 # backup.sh never writes a larger one.
 MANIFEST_MAX=4194304
+# An index from before the MANIFEST listed index sizes: a million entries
+# (ADR 0039) of up to 4 KiB each.
+OLD_INDEX_MAX=$((4 << 30))
 MAC_SCRIPT="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/portikus-backup-mac"
 # shellcheck source=/dev/null
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/portikus-backup-lib.sh"
@@ -88,29 +91,35 @@ if [ "$(stat -c '%u %a' "$KEY")" != "$(id -u) 600" ] || [ "$(stat -c '%u %a' "$k
   die "The restore key on the host is not root-only (0600 in a 0700 directory); nothing was restored."
 fi
 
-scratch=$(mktemp -d)
 held=""
 created=no
 cleanup() {
   # Only a folder this run made is removed, so a retry does not see a collision.
   [ "$created" = no ] || in_ws rm -rf --one-file-system "${HOME_DIR}/${DIR}" || true
-  rm -rf "$scratch"
   [ -z "$held" ] || rm -rf "$held"
 }
 trap cleanup EXIT
 
-# regular NAME -- the set's file NAME, refused unless it is a plain file.
-regular() {
-  local f="${SET}/$1"
-  if [ -L "$f" ] || [ ! -f "$f" ]; then return 1; fi
-}
-decrypt() { age -d -i "$KEY" "${SET}/$1.age"; }
+# Everything checked and then used is a root-only copy the set cannot
+# change afterwards (SPEC.md section 24.9), and the set is not read again.
+# The copy is worked on by relative paths, so it cannot be swapped out either.
+SET=$(readlink -f -- "$SET") KEY=$(readlink -f -- "$KEY")
+held=$(private_stage "$(dirname "$SET")" .restore-copy) || die "could not make a private copy beside set ${STAMP}; nothing was restored"
+cd "$held"
+mkdir "$STAMP"
+# copy_in NAME LIMIT -- the set's file NAME, into the private copy.
+copy_in() { stage_file "${SET}/$1" "${STAMP}/$1" "$2" 2>/dev/null; }
+decrypt() { age -d -i key "${STAMP}/$1.age"; }
+stage_file "$KEY" key 65536 || die "could not read the restore key"
 
 VOL="${INSTANCE}-home"
-regular MANIFEST.age || die "refused by the host: the set has no MANIFEST"
+copy_in MANIFEST.age "$(age_bound "$MANIFEST_MAX")" || die "refused by the host: the set has no MANIFEST"
+if [ -e "${SET}/MANIFEST.mac" ]; then
+  copy_in MANIFEST.mac 256 || die "Set ${STAMP} failed verification: its MAC is not a plain file. Nothing was restored."
+fi
 # Only a set made with this key is restored (ADR 0044), and nothing in it is read before this.
 mac_rc=0
-python3 "$MAC_SCRIPT" verify "$KEY" "$SET" || mac_rc=$?
+python3 "$MAC_SCRIPT" verify key "$STAMP" || mac_rc=$?
 case "$mac_rc" in
   0) ;;
   3) die "Set ${STAMP} is not verified: it has no MAC, so nothing shows this server's key made it. Nothing was restored." ;;
@@ -119,26 +128,23 @@ case "$mac_rc" in
   *) die "could not check set ${STAMP}'s MAC; nothing was restored" ;;
 esac
 set +o pipefail
-decrypt MANIFEST | head -c $((MANIFEST_MAX + 1)) >"${scratch}/MANIFEST"
+decrypt MANIFEST | head -c $((MANIFEST_MAX + 1)) >MANIFEST.txt
 decrypt_rc=${PIPESTATUS[0]}
 set -o pipefail
-[ "$(stat -c %s "${scratch}/MANIFEST")" -le "$MANIFEST_MAX" ] || die "refused by the host: the set's MANIFEST is larger than 4 MiB"
+[ "$(stat -c %s MANIFEST.txt)" -le "$MANIFEST_MAX" ] || die "refused by the host: the set's MANIFEST is larger than 4 MiB"
 [ "$decrypt_rc" = 0 ] || die "The restore key cannot open this set's MANIFEST."
 while IFS= read -r line; do
   [[ "$line" =~ $MANIFEST_LINE ]] || die "refused by the host: the set's MANIFEST is not in the expected form"
-done <"${scratch}/MANIFEST"
-head -1 "${scratch}/MANIFEST" | grep -qx 'portikus-backup 1' || die "refused by the host: unknown MANIFEST format"
-idmap=$(awk -v v="$VOL" '$1 == "volume" && $2 == v { print $5 }' "${scratch}/MANIFEST")
+done <MANIFEST.txt
+head -1 MANIFEST.txt | grep -qx 'portikus-backup 1' || die "refused by the host: unknown MANIFEST format"
+idmap=$(awk -v v="$VOL" '$1 == "volume" && $2 == v { print $5 }' MANIFEST.txt)
 [ -n "$idmap" ] || die "refused by the host: set ${STAMP} does not hold ${VOL}"
 # The MAC covers the MANIFEST, and the MANIFEST these, so the files are checked against them.
-vol_sum=$(awk -v v="$VOL" '$1 == "volume" && $2 == v { print $3, $4 }' "${scratch}/MANIFEST")
-index_sum=$(awk -v v="$VOL" '$1 == "index" && $2 == v { print $3, $4 }' "${scratch}/MANIFEST")
-regular "${VOL}.age" || die "refused by the host: set ${STAMP} does not hold ${VOL}"
-# The volume is checked before any of it is used, in a root-only copy the
-# set cannot change afterwards.  Beside the set, since /tmp may be too small.
-held=$(mktemp -d -p "$(dirname "$SET")" .restore-copy.XXXXXX)
-cp --reflink=auto "${SET}/${VOL}.age" "${held}/volume.age" || die "could not copy ${VOL} from set ${STAMP} to check it"
-[ "$(age -d -i "$KEY" "${held}/volume.age" | size_sum)" = "$vol_sum" ] \
+vol_sum=$(awk -v v="$VOL" '$1 == "volume" && $2 == v { print $3, $4 }' MANIFEST.txt)
+index_sum=$(awk -v v="$VOL" '$1 == "index" && $2 == v { print $3, $4 }' MANIFEST.txt)
+# The volume is checked before any of it is used.
+copy_in "${VOL}.age" "$(age_bound "${vol_sum%% *}")" || die "refused by the host: set ${STAMP} does not hold ${VOL}"
+[ "$(decrypt "$VOL" | size_sum)" = "$vol_sum" ] \
   || die "refused by the host: ${VOL} in set ${STAMP} is not the one its MANIFEST lists; nothing was restored"
 
 # shellcheck disable=SC2034 # read by vm in portikus-backup-lib.sh
@@ -147,7 +153,7 @@ VM_CALL_TIMEOUT=$CALL_TIMEOUT
 # The stream's limit: 10 minutes plus 1 second per 5 MB of the encrypted volume, at most 6 hours.
 stream_seconds() {
   local size t
-  size=$(stat -c %s "${held}/volume.age")
+  size=$(stat -c %s "${STAMP}/${VOL}.age")
   t=$((600 + size / 5000000))
   [ "$t" -le 21600 ] || t=21600
   echo "$t"
@@ -165,9 +171,11 @@ if [ "$LOCAL" = no ]; then
 fi
 
 if [ "$MODE" = copy ]; then
-  regular "${VOL}.index.age" || die "refused by the host: set ${STAMP} has no index for ${VOL}"
+  # A set made before index lines does not say how large its index is.
+  index_size=${index_sum:-$OLD_INDEX_MAX}
+  copy_in "${VOL}.index.age" "$(age_bound "${index_size%% *}")" || die "refused by the host: set ${STAMP} has no index for ${VOL}"
   # The copy's size is the sum of the index's file sizes.
-  need=$(decrypt "${VOL}.index" | size_sum "${scratch}/index.sum" | python3 -c '
+  need=$(decrypt "${VOL}.index" | size_sum index.sum | python3 -c '
 import json, sys
 total = 0
 for n, line in enumerate(sys.stdin, 1):
@@ -180,7 +188,7 @@ for n, line in enumerate(sys.stdin, 1):
         sys.exit(f"index line {n} is not in the expected form")
 print(total)') || die "refused by the host: the set's index for ${VOL} is not in the expected form"
   # A set made before index lines has none to compare.
-  if [ -n "$index_sum" ] && [ "$(cat "${scratch}/index.sum")" != "$index_sum" ]; then
+  if [ -n "$index_sum" ] && [ "$(cat index.sum)" != "$index_sum" ]; then
     die "refused by the host: the index for ${VOL} in set ${STAMP} is not the one its MANIFEST lists"
   fi
 
@@ -206,7 +214,7 @@ print(total)') || die "refused by the host: the set's index for ${VOL} is not in
   created=yes
   info "copying ${VOL} from set ${STAMP} into ~/${DIR} (${need} bytes)"
   # --same-permissions: without it the student's umask would strip group bits and setgid.
-  age -d -i "$KEY" "${held}/volume.age" | vm_stream "$(stream_seconds)" "sudo incus exec $(q "$INSTANCE") --project ${PROJECT} --user 1000 --group 1000 --cwd ${HOME_DIR} --env HOME=${HOME_DIR} -- tar -xz --same-permissions --strip-components=2 -C $(q "${HOME_DIR}/${DIR}") backup/volume" \
+  decrypt "$VOL" | vm_stream "$(stream_seconds)" "sudo incus exec $(q "$INSTANCE") --project ${PROJECT} --user 1000 --group 1000 --cwd ${HOME_DIR} --env HOME=${HOME_DIR} -- tar -xz --same-permissions --strip-components=2 -C $(q "${HOME_DIR}/${DIR}") backup/volume" \
     || die "The copy into ~/${DIR} failed part way; nothing was kept."
   created=no
   info "copied ${VOL} from set ${STAMP} into ~/${DIR}"
@@ -220,7 +228,7 @@ if vm "sudo incus storage volume show ${POOL} $(q "$IMPORT") --project ${PROJECT
     || die "${IMPORT} already exists and could not be removed"
 fi
 info "importing ${VOL} from set ${STAMP} as ${IMPORT}"
-age -d -i "$KEY" "${held}/volume.age" | vm_stream "$(stream_seconds)" "sudo incus storage volume import ${POOL} /dev/stdin $(q "$IMPORT") --project ${PROJECT} -q" \
+decrypt "$VOL" | vm_stream "$(stream_seconds)" "sudo incus storage volume import ${POOL} /dev/stdin $(q "$IMPORT") --project ${PROJECT} -q" \
   || die "The import of the backed-up home failed."
 if [ "$idmap" != "-" ]; then
   vm "sudo incus storage volume set ${POOL} $(q "$IMPORT") --project ${PROJECT} volatile.idmap.last=$(q "$idmap")" \

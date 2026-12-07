@@ -166,6 +166,18 @@ test("a first sign-in without an invitation lands on a page that says what to do
 	expect(screen.getByText("Ask your administrator to invite you.")).toBeDefined();
 });
 
+test("a sign-in refused for an earlier provider's account lands on a page that explains it, signed out", async () => {
+	stubFetch((url) => {
+		if (url === "/auth/me") return json(401, { code: "UNAUTHORIZED", message: "No" });
+		return json(404, { code: "NOT_FOUND", message: "Not found." });
+	});
+	renderApp("/account-conflict");
+	expect(
+		await screen.findByRole("heading", { name: "An older account uses this sign-in" }),
+	).toBeDefined();
+	expect(screen.getByText(/You are not signed in/)).toBeDefined();
+});
+
 test("with account email on, Invite emails the invitation when ticked", async () => {
 	const writes = stub([], true);
 	renderApp("/admin");

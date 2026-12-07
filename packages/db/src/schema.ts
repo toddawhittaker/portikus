@@ -390,6 +390,7 @@ interface SettingsTable {
 	alert_reboot_raised: Generated<boolean>;
 	alert_signin_raised: Generated<boolean>;
 	alert_root_fs_raised: Generated<boolean>;
+	alert_incus_raised: Generated<boolean>;
 	/** When the weekly administrator digest last went out; null until the first. */
 	digest_sent_at: ColumnType<Date | null, string | null | undefined, string | null>;
 	/** When the worker last found the workspace controller answering. */
