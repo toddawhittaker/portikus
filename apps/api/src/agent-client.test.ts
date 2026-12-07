@@ -3,11 +3,16 @@ import type { AddressInfo } from "node:net";
 import { afterEach, expect, test, vi } from "vitest";
 import {
 	AGENT_DOWNLOAD_HEADERS_TIMEOUT_MS,
+	AGENT_ERROR_BODY_LIMIT_BYTES,
+	AGENT_ERROR_BODY_TIMEOUT_MS,
 	AGENT_PROBE_TIMEOUT_MS,
 	AGENT_TIMEOUT_MS,
 	AgentCallError,
 	AgentClient,
+	AgentStreamError,
 	readAgentError,
+	readBounded,
+	readBoundedJson,
 	readJson,
 } from "./agent-client.js";
 
@@ -490,4 +495,89 @@ test("a project slug is encoded in every agent URL", async () => {
 	]);
 	expect(client.projectEventsUrl(slug)).toContain("/projects/a%2Fb%20c/events");
 	expect(client.checkOutputUrl(slug, "t")).toContain("/projects/a%2Fb%20c/checks/");
+});
+
+/** A body that sends `first` and then never another byte. */
+function stalledBody(first = "{"): ReadableStream<Uint8Array> {
+	return new ReadableStream({
+		start(controller) {
+			controller.enqueue(new TextEncoder().encode(first));
+		},
+	});
+}
+
+test("a bounded read gives the whole body back under its cap", async () => {
+	const body = await readBounded(new Response("hello"), 5, 1000);
+	expect(body?.toString("utf8")).toBe("hello");
+	await expect(readBounded(new Response(null), 5, 1000)).resolves.toEqual(
+		Buffer.alloc(0),
+	);
+});
+
+test("a bounded read stops at its cap and cancels the rest", async () => {
+	let cancelled = false;
+	const endless = new ReadableStream<Uint8Array>({
+		pull(controller) {
+			controller.enqueue(new Uint8Array(1024));
+		},
+		cancel() {
+			cancelled = true;
+		},
+	});
+	await expect(readBounded(new Response(endless), 4096, 1000)).resolves.toBeNull();
+	expect(cancelled).toBe(true);
+});
+
+test("a bounded read that stalls gives up when its budget runs out", async () => {
+	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+	let cancelled = false;
+	const body = new ReadableStream<Uint8Array>({
+		start(controller) {
+			controller.enqueue(new Uint8Array(1));
+		},
+		cancel() {
+			cancelled = true;
+		},
+	});
+	const reading = readBounded(new Response(body), 1024, 30_000).catch(
+		(caught: unknown) => caught,
+	);
+	await vi.advanceTimersByTimeAsync(30_000);
+	expect(await reading).toBeInstanceOf(AgentStreamError);
+	expect(cancelled).toBe(true);
+});
+
+// SPEC.md §24.2: an error body is small, so it is read under 16 KiB and 10 s.
+test("an error body is read under its own small cap", async () => {
+	const big = JSON.stringify({
+		error: { code: "PATH_INVALID", message: "x".repeat(AGENT_ERROR_BODY_LIMIT_BYTES) },
+	});
+	const error = await readAgentError(new Response(big, { status: 400 }));
+	expect(error.code).toBe("AGENT_UNAVAILABLE");
+	expect(error.message).toBe("agent response too large");
+	expect(error.status).toBe(400);
+});
+
+test("an error body that stalls reads as a failed agent after ten seconds", async () => {
+	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+	const reading = readAgentError(new Response(stalledBody(), { status: 404 }));
+	await vi.advanceTimersByTimeAsync(AGENT_ERROR_BODY_TIMEOUT_MS);
+	const error = await reading;
+	expect(error.code).toBe("AGENT_UNAVAILABLE");
+	expect(error.status).toBe(404);
+});
+
+test("a bounded JSON read is undefined for anything it cannot use", async () => {
+	await expect(readBoundedJson(new Response('{"a":1}'), 64, 1000)).resolves.toEqual({
+		a: 1,
+	});
+	await expect(readBoundedJson(new Response("x".repeat(65)), 64, 1000)).resolves.toBe(
+		undefined,
+	);
+	await expect(readBoundedJson(new Response("not json"), 64, 1000)).resolves.toBe(
+		undefined,
+	);
+	await expect(readBoundedJson(new Response(brokenBody()), 64, 1000)).resolves.toBe(
+		undefined,
+	);
 });

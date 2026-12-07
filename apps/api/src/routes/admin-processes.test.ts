@@ -300,7 +300,12 @@ dbTest(
 		expect(response.json()).toEqual({ pid: 7, exited: true });
 		const rows = await audits();
 		expect(rows).toHaveLength(1);
-		expect(rows[0]?.metadata).toEqual({ pid: 7, signal: "SIGTERM", exited: true });
+		expect(rows[0]?.metadata).toEqual({
+			pid: 7,
+			signal: "SIGTERM",
+			reportedExited: true,
+			source: "workspace",
+		});
 		const student = await ownerOf(workspaceId);
 		expect(rows[0]?.actor).not.toBe(`user:${student}`);
 		const notes = await notificationsFor(student);
@@ -325,8 +330,8 @@ dbTest("Force stop goes through the agent with SIGKILL", async () => {
 	});
 	expect((await audits()).map((row) => row.metadata)).toEqual(
 		expect.arrayContaining([
-			{ pid: 8, signal: "SIGTERM", exited: false },
-			{ pid: 8, signal: "SIGKILL", exited: true },
+			{ pid: 8, signal: "SIGTERM", reportedExited: false, source: "workspace" },
+			{ pid: 8, signal: "SIGKILL", reportedExited: true, source: "workspace" },
 		]),
 	);
 	// Only the stop that ended the process tells the student.
@@ -363,6 +368,10 @@ dbTest("the agent's refusals pass through with no audit or notification", async 
 	const guarded = await stop(carol, 1, { startTicks: 1 });
 	expect(guarded.statusCode).toBe(403);
 	expect(guarded.json().code).toBe("PROCESS_PROTECTED");
+	// The workspace's refusal is its claim; the workspace's Stop goes through the platform.
+	expect(guarded.json().message).toBe(
+		"The workspace refused to stop this process. Stop the whole workspace with Stop instead.",
+	);
 	expect(await audits()).toEqual([]);
 	expect(await notificationsFor(await ownerOf(workspaceId))).toEqual([]);
 });

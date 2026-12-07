@@ -15,6 +15,7 @@ import {
 } from "../agent-client.js";
 import { ProjectParam, parseOr400, sendError } from "../http.js";
 import { cappedDownload } from "../workspaces/capped-download.js";
+import { DOWNLOAD_IDLE_MS, idleWatch } from "../workspaces/file-relay.js";
 import {
 	claimLongOperation,
 	releaseLongOperation,
@@ -66,8 +67,9 @@ export function registerProjectDownloadRoute(
 		if (!scope) return;
 		const row = await ownedProject(scope.workspaceId, params.pid, reply);
 		if (!row) return;
-		const agent = requireAgent(scope, reply);
-		if (!agent) return;
+		const unbound = requireAgent(scope, reply);
+		if (!unbound) return;
+		const agent = unbound.forDirectory(row.directory_id);
 
 		// The path is checked here as well as in the agent, so a traversal
 		// attempt never leaves the control plane (SPEC.md §11.1, §24.6).
@@ -115,7 +117,10 @@ export function registerProjectDownloadRoute(
 			return sendError(reply, 503, "AGENT_UNAVAILABLE", "The archive was empty.");
 		}
 
-		const stream = cappedDownload(upstream.body);
+		// No total limit, as a project may be large, but a stalled zip is dropped.
+		const stream = cappedDownload(
+			idleWatch(upstream.body, DOWNLOAD_IDLE_MS, () => cancel.abort()),
+		);
 		stream.on("close", release);
 		stream.on("error", release);
 		// Streaming counts as presence, so the idle stop waits for it.

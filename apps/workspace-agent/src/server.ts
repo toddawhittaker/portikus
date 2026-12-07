@@ -41,6 +41,7 @@ import { type PackagesRouteOptions, packagesRoutes } from "./packages-route.js";
 import { PanePipes } from "./pane-pipes.js";
 import { protectedTree, tmuxPidSource } from "./processes.js";
 import { processesRoutes } from "./processes-route.js";
+import { expectDirectoryIdentity } from "./project-dir.js";
 import { projectsRoutes } from "./projects-route.js";
 import { recoveryRoutes } from "./recovery-routes.js";
 import { searchRoutes } from "./search-routes.js";
@@ -273,6 +274,11 @@ export function buildServer(options: ServerOptions): FastifyInstance {
 	// Every route, the upgrade included, needs the token (SPEC.md §23.5). It
 	// runs on request, so a caller without it never gets a body parsed.
 	app.addHook("onRequest", tokenAuth(options.tokenPath));
+
+	// A project-scoped request may name the directory it expects; every
+	// project it opens is checked against it (SPEC.md §7.6). It runs just
+	// before the handler, so the check reaches all the handler's work.
+	app.addHook("preHandler", expectDirectoryIdentity);
 
 	// A refused upgrade is answered over a socket Fastify does not track, so
 	// close it here or shutdown waits for it forever.

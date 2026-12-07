@@ -1,6 +1,6 @@
 # 0057. Instructors see a project only when the student shares it, and see agent usage as counts
 
-- **Status**: Accepted (Epic 42)
+- **Status**: Accepted (Epic 42); its "no student usage view" rejection is superseded by ADR 0068 for the current day only
 - **Date**: 2026-10-10
 - **References**: SPEC.md sections 5.2, 10, 20.2, 24.1, 24.6, 24.11, 25.10
   and 26; STACK.md section 15; ADR 0012, ADR 0025

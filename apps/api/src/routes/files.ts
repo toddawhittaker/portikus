@@ -19,6 +19,7 @@ import {
 	AGENT_EXTRACT_TIMEOUT_MS,
 	AGENT_TIMEOUT_MS,
 	readAgentError,
+	readBoundedJson,
 	readCapped,
 	readJson,
 } from "../agent-client.js";
@@ -26,13 +27,20 @@ import type { ServerDeps } from "../deps.js";
 import { parseOr400, sendError } from "../http.js";
 import type { UserLimit } from "../rate-limit.js";
 import {
+	claimRelay,
+	DOWNLOAD_IDLE_MS,
 	type HeadersDeadline,
 	headersDeadline,
 	INLINE_CSP,
+	idleWatch,
 	inlineType,
 	queryPath,
+	relayedEtag,
+	sendEditorFile,
 	sendFile,
 	treeQuery,
+	UPLOAD_ACK_LIMIT_BYTES,
+	UPLOAD_ACK_TIMEOUT_MS,
 } from "../workspaces/file-relay.js";
 import {
 	claimLongOperation,
@@ -60,7 +68,7 @@ async function relayFailure(reply: FastifyReply, response: Response) {
 	const error = await readAgentError(response);
 	// A stale write needs the current etag so the editor can recover
 	// (SPEC.md §13.5).
-	const etag = response.headers.get("etag");
+	const etag = relayedEtag(response.headers.get("etag"));
 	if (etag) reply.header("etag", etag);
 	return sendAgentError(reply, error);
 }
@@ -119,9 +127,11 @@ async function streamFile(
 		);
 	}
 
-	// One file streams straight through and races with nothing, so it
-	// takes no long-operation slot; the zip download still does.
-	const deadline = headersDeadline();
+	// A file takes one of the workspace's relay slots, not the long-operation
+	// slot the zip download holds (SPEC.md §24.2).
+	const browserGone = claimRelay(scope.workspaceId, reply);
+	if (!browserGone) return;
+	const deadline = headersDeadline(browserGone);
 	let response: Response;
 	try {
 		response = await scope.agent.fetchRaw(
@@ -143,6 +153,7 @@ async function streamFile(
 	if (!response.ok) {
 		return relayFailure(reply, response);
 	}
+	if (!download && !inline) return sendEditorFile(reply, response, path);
 	if (!response.body) {
 		return sendError(
 			reply,
@@ -152,7 +163,8 @@ async function streamFile(
 		);
 	}
 
-	return sendFile(reply, response, response.body, path, download, inline);
+	const body = idleWatch(response.body, DOWNLOAD_IDLE_MS, deadline.abort);
+	return sendFile(reply, response, body, path, download, inline);
 }
 
 /** A conditional write, streamed through to the agent (SPEC.md §13.5). */
@@ -169,7 +181,9 @@ async function writeFile(
 
 	const headers = writeHeaders(request.headers);
 
-	const deadline = headersDeadline();
+	const browserGone = claimRelay(scope.workspaceId, reply);
+	if (!browserGone) return;
+	const deadline = headersDeadline(browserGone);
 	const counter = uploadCounter(deadline);
 
 	let response: Response;
@@ -192,7 +206,9 @@ async function writeFile(
 	if (counter.overCap()) return tooLarge(reply);
 	if (!response.ok) return relayFailure(reply, response);
 
-	const parsed = WriteFileResponse.safeParse(await readJson(response));
+	const parsed = WriteFileResponse.safeParse(
+		await readBoundedJson(response, UPLOAD_ACK_LIMIT_BYTES, UPLOAD_ACK_TIMEOUT_MS),
+	);
 	if (!parsed.success) {
 		return sendError(
 			reply,

@@ -72,7 +72,7 @@ test("a debug path is silent at info and logged at debug", async () => {
 	expect(lineAt(loud.requests(), 0).level).toBe("debug");
 });
 
-test("an unmatched route logs only at debug, with Fastify's own message", async () => {
+test("an unmatched route logs only at debug, without Fastify's message", async () => {
 	const quiet = buildApp("info");
 	await quiet.app.inject({ method: "GET", url: "/nope" });
 	expect(quiet.requests()).toHaveLength(0);
@@ -82,7 +82,7 @@ test("an unmatched route logs only at debug, with Fastify's own message", async 
 	expect(line.level).toBe("debug");
 	expect(line.status).toBe(404);
 	expect(line.route).toBeNull();
-	expect(line.error).toContain("Route GET:/nope not found");
+	expect(JSON.stringify(line)).not.toContain("Route GET:/nope not found");
 });
 
 test("a long path is cut to 200 characters", async () => {
@@ -91,14 +91,14 @@ test("a long path is cut to 200 characters", async () => {
 	expect(String(lineAt(requests(), 0).path).length).toBe(201);
 });
 
-test("an error body's code and message reach the line", async () => {
+test("an error body's code reaches the line and its message does not", async () => {
 	const { app, requests } = buildApp();
 	await app.inject({ method: "GET", url: "/forbidden" });
 	const line = lineAt(requests(), 0);
 	expect(line.level).toBe("info");
 	expect(line.status).toBe(403);
 	expect(line.code).toBe("FORBIDDEN");
-	expect(line.error).toBe("no");
+	expect(line.error).toBeUndefined();
 });
 
 test("a 4xx refusal logs at info; only a 429 is a warning", async () => {
@@ -138,7 +138,7 @@ test("the agent's nested error shape is extracted too", async () => {
 	await app.inject({ method: "GET", url: "/agent-shaped" });
 	const line = lineAt(requests(), 0);
 	expect(line.code).toBe("CONFLICT");
-	expect(line.error).toBe("already running");
+	expect(JSON.stringify(line)).not.toContain("already running");
 });
 
 test("a thrown error logs at error level with status 500", async () => {
@@ -162,12 +162,21 @@ test("an id outside a workspace route is not labelled as a workspace", async () 
 	expect(lineAt(requests(), 0).workspaceId).toBeUndefined();
 });
 
-test("a very long error message is cut to 200 characters", async () => {
-	const { app, requests } = buildApp();
-	await app.inject({ method: "GET", url: "/long" });
-	const error = lineAt(requests(), 0).error as string;
-	expect(error).toHaveLength(201);
-	expect(error.endsWith("\u2026")).toBe(true);
+test("agent response text stays out of the request line", async () => {
+	// Built at run time: the marker stands for text a workspace wrote.
+	const marker = `marker-${Math.random().toString(36).slice(2)}`;
+	const { app, lines } = buildApp("debug");
+	app.get("/relayed", async (_request, reply) =>
+		reply
+			.code(400)
+			.send({ error: { code: "GIT_FAILED", message: `fatal: ${marker}` } }),
+	);
+	app.get("/odd-code", async (_request, reply) =>
+		reply.code(400).send({ code: `not a code ${marker}`, message: marker }),
+	);
+	await app.inject({ method: "GET", url: "/relayed" });
+	await app.inject({ method: "GET", url: "/odd-code" });
+	expect(JSON.stringify(lines)).not.toContain(marker);
 });
 
 test("the workspace id and the signed-in user are named when known", async () => {

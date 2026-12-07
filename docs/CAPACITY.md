@@ -5,7 +5,7 @@ This note records how Portikus behaves with many students working at once, and w
 ## Summary
 
 - **Target:** 25 active workspaces (SPEC.md section 25.2).
-- **Recommended server:** 8 vCPUs and 16 GiB of RAM, with a 200 GiB data disk. The retired pilot VM, where the first runs were made, had 4 vCPUs and 8 GiB, which cannot hold 25. The lab VM has 32 GiB ("Twenty-four students on 16 cores and 32 GB", below).
+- **Smallest server that holds the class:** 8 vCPUs and 16 GiB of RAM, with a 200 GiB data disk (20 GiB of RAM for 25 Agentic students with code help). Because a real coding agent uses more memory than the load test's stand-in, docs/OPERATIONS.md, "Host hardware for a class of about 24", recommends 24 to 32 GiB and 12 or more vCPUs. The retired pilot VM, where the first runs were made, had 4 vCPUs and 8 GiB, which cannot hold 25. The lab VM has 32 GiB ("Twenty-four students on 16 cores and 32 GB", below).
 - **Once workspaces are running, the target is met with a wide margin.** At 25 and at 40 workspaces, every steady-state latency was far inside its limit, and nothing failed.
 - **Code help (the language servers) answers fast but costs memory.** On a 16 GiB VM with 25 students, completions came back at a p95 of 124 ms for Python and 54 ms for TypeScript, far inside the 1 second target. But with a coding agent running for each student, free memory fell to 945 MiB, below the 2 GiB the target asks for. The three servers add about 240 MiB per student. The target is stated by course profile (SPEC.md section 8.7): a 16 GiB server holds 25 students in a Traditional course, which has no coding agent, and about 23 in an Agentic course; 25 Agentic students need 20 GiB. See "Code help on a 16 GiB VM" below.
 - **An 8 GiB server, the retired pilot's size, cannot hold a full class with code help on.** At about 550 MiB per student with code help, 8 GiB holds about nine students with the 2 GiB reserve. An administrator can untick languages under Student tools on the Settings tab, which shows the memory each one costs and how many students the server holds.
@@ -238,7 +238,7 @@ Each cap is at least four times the busiest measurement, so normal load never re
 
 **What was not done, and why.**
 
-- **No cap on all workspaces together (a `MemoryHigh` or `MemoryMax` on a shared parent).** Incus puts each container in its own top-level control group (`/sys/fs/cgroup/lxc.payload.<name>`), so there is no shared parent to set a limit on. Making one would mean overriding the control group paths Incus manages, which is fragile across Incus upgrades. Incus's own total, `limits.memory` on the project, is a different thing: it refuses to start a workspace once the per-workspace limits add up past the total. With 4 GB each that would allow only one workspace on the pilot. The per-workspace `limits.memory` stays the limit, and the OOM adjustment decides who goes when the VM as a whole runs out.
+- **No cap on all workspaces together (a `MemoryHigh` or `MemoryMax` on a shared parent).** Incus puts each container in its own top-level control group (`/sys/fs/cgroup/lxc.payload.<name>`), so there is no shared parent to set a limit on. Making one would mean overriding the control group paths Incus manages, which is fragile across Incus upgrades. Incus's own total, `limits.memory` on the project, is a different thing: it refuses to start a workspace once the per-workspace limits add up past the total. With 4 GB each that would have allowed only one workspace on the retired pilot VM. The per-workspace `limits.memory` stays the limit, and the OOM adjustment decides who goes when the VM as a whole runs out.
 - **The Incus daemon is not protected.** A workspace's processes are started by Incus and inherit its adjustment, so protecting Incus would protect every workspace process too, which defeats the point.
 
 **Rehearsal results, 2026-09-23.** Rehearsal VM, 12 vCPUs and 24 GiB. `PORTIKUS_SECURITY_HEAVY=1 make security-test TOFU_ENV=rehearsal-libvirt`, with no other workspace on the VM. The heavy test makes workspace `a` allocate 4 326 MiB, 512 MiB past its limit, while a loop asks `/health` and workspace `b`'s agent every half second.
@@ -279,7 +279,7 @@ Memory works in a similar way. `MemoryLow` asks the kernel to reclaim a group's 
 
 Disk is not weighted. Weights for disk I/O only take effect with the BFQ disk scheduler, which the VM's virtual disks do not use. PostgreSQL and the journal are on the root disk, and workspaces are on the data disk, so they do not compete for the same device inside the VM. The workspace profile sets no `limits.cpu.priority` either; the slice weight alone gives the platform its priority.
 
-The heavy security tests check this. Workspaces `a` and `b` each fill their CPUs and write to disk for 45 seconds, while `/health` through the edge and a terminal echo in `b` must each answer within one second. This contends the platform only when the two workspaces' CPUs cover the whole VM, as on the pilot's 4 vCPUs.
+The heavy security tests check this. Workspaces `a` and `b` each fill their CPUs and write to disk for 45 seconds, while `/health` through the edge and a terminal echo in `b` must each answer within one second. This contends the platform only when the two workspaces' CPUs cover the whole VM, as on the retired pilot VM's 4 vCPUs.
 
 ## Network bandwidth
 

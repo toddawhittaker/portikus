@@ -1,6 +1,6 @@
 # 0031. Dex is the only sign-in front door, with a local administrator made at install
 
-- **Status**: Accepted (Todd, 2026-09-25); built by Epic 14.2 (issue #537)
+- **Status**: Accepted (Todd, 2026-09-25); built by Epic 14.2 (issue #537). Supersedes in part ADR 0008 and ADR 0023 (Dex is every site's only provider) and the first-administrator part of ADR 0028; its consequence about managing Dex connectors is amended by ADR 0059
 - **Date**: 2026-09-25; amended the same day after the Epic 14.2 brief's open questions (Entra through the `oidc` connector; administrator-set passwords must be changed)
 - **References**: SPEC.md sections 5.1, 5.2 and 24.11; docs/archive/epics/EPIC-14.md
   rulings 1 to 3, 6, 13 and 15 to 18; SPEC.md section

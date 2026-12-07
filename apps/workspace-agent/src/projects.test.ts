@@ -19,7 +19,9 @@ import { promisify } from "node:util";
 import { MAX_DOWNLOAD_BYTES } from "@portikus/contracts";
 import type { FastifyInstance, InjectOptions } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
-import { archiveDir, checkDownloadSize, removeStaleTemporaries } from "./projects.js";
+import { archiveProjectPaths, checkProjectDownload } from "./project-archive.js";
+import { withProject } from "./project-dir.js";
+import { removeStaleTemporaries } from "./projects.js";
 import { buildServer } from "./server.js";
 
 const run = promisify(execFile);
@@ -290,8 +292,10 @@ test.skipIf(!haveGit)("a failed clone leaves nothing behind", async () => {
 		gitInit: true,
 	});
 	expect(response.statusCode).toBe(500);
-	expect(response.json().error.code).toBe("GIT_FAILED");
-	expect(response.json().error.message).not.toBe("");
+	expect(response.json().error).toEqual({
+		code: "GIT_REPO_NOT_FOUND",
+		message: "no repository was found at that address",
+	});
 	expect(await readdir(projectsRoot)).toEqual([]);
 	await origin.stop();
 });
@@ -753,9 +757,9 @@ test("a folder past the download cap is refused before any byte is sent", async 
 	await mkdir(join(alpha, "src"), { recursive: true });
 	await sparse(join(alpha, "a.bin"), MAX_DOWNLOAD_BYTES / 2);
 	await sparse(join(alpha, "src", "b.bin"), MAX_DOWNLOAD_BYTES / 2 + 1);
-	await expect(archiveDir(alpha, new AbortController().signal)).rejects.toMatchObject({
-		code: "FILE_TOO_LARGE",
-	});
+	await expect(
+		archiveProjectPaths(homeDir, "alpha", [], new AbortController().signal),
+	).rejects.toMatchObject({ code: "FILE_TOO_LARGE" });
 });
 
 test("a symlink to a file past the download cap is refused", async () => {
@@ -763,9 +767,11 @@ test("a symlink to a file past the download cap is refused", async () => {
 	await mkdir(alpha, { recursive: true });
 	await sparse(join(alpha, "big.bin"), MAX_DOWNLOAD_BYTES + 1);
 	await symlink("big.bin", join(alpha, "link.bin"));
-	await expect(checkDownloadSize([join(alpha, "link.bin")])).rejects.toMatchObject({
-		code: "FILE_TOO_LARGE",
-	});
+	await expect(
+		withProject(homeDir, "alpha", (project) =>
+			checkProjectDownload(project, ["link.bin"]),
+		),
+	).rejects.toMatchObject({ code: "FILE_TOO_LARGE" });
 });
 
 test("the project archive route refuses a project past the cap with FILE_TOO_LARGE", async () => {
@@ -836,7 +842,7 @@ test("clone and init run git with the filesystem monitor turned off", async () =
 		});
 		expect(cloned.statusCode).toBe(500);
 		expect(cloned.json()).toEqual({
-			error: { code: "GIT_FAILED", message: "fatal: no such repository" },
+			error: { code: "GIT_FAILED", message: "git failed" },
 		});
 		const fresh = await create({ slug: "fresh", source: "new", gitInit: true });
 		expect(fresh.statusCode).toBe(201);

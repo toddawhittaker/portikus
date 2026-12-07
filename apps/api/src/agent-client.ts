@@ -24,6 +24,7 @@ import {
 	AgentRestoreRecoveryPointRequest,
 	AgentSwitchChatRequest,
 	AgentTerminalsExit,
+	DIRECTORY_ID_HEADER,
 	type LanguageServerId,
 	type LogLevel,
 	LoopbackForward,
@@ -43,7 +44,7 @@ import type { Selectable } from "kysely";
 import { z } from "zod";
 
 export { readCapped } from "@portikus/agent-client";
-export { AgentCallError };
+export { AgentCallError, AgentStreamError };
 
 /**
  * Read an agent JSON body under the byte cap (SPEC.md §24.6). In the API a
@@ -101,11 +102,29 @@ export class AgentClient {
 	private readonly address: string;
 	private readonly port: number;
 	private readonly token: string;
+	/** Headers every call carries: the directory identity a bound client expects. */
+	private readonly headers: Record<string, string>;
 
-	constructor(address: string, port: number, token: string) {
+	constructor(
+		address: string,
+		port: number,
+		token: string,
+		directoryId: string | null = null,
+	) {
 		this.address = address;
 		this.port = port;
 		this.token = token;
+		this.headers = directoryId === null ? {} : { [DIRECTORY_ID_HEADER]: directoryId };
+	}
+
+	/**
+	 * A client whose every call names the directory identity a project row
+	 * recorded, so the agent refuses the call when another directory now has
+	 * the row's slug (SPEC.md §7.6). A row with none recorded yet is served as
+	 * before.
+	 */
+	forDirectory(directoryId: string | null): AgentClient {
+		return new AgentClient(this.address, this.port, this.token, directoryId);
 	}
 
 	/**
@@ -477,7 +496,7 @@ export class AgentClient {
 					archiveQuery(relPaths),
 				{
 					method: "GET",
-					headers: { authorization: this.authHeader() },
+					headers: { ...this.headers, authorization: this.authHeader() },
 					signal: cancel
 						? AbortSignal.any([controller.signal, cancel])
 						: controller.signal,
@@ -516,7 +535,11 @@ export class AgentClient {
 			response = await fetch(`http://${this.address}:${this.port}${path}`, {
 				method,
 				// The token goes on last: a caller cannot override it.
-				headers: { ...options.headers, authorization: this.authHeader() },
+				headers: {
+					...options.headers,
+					...this.headers,
+					authorization: this.authHeader(),
+				},
 				body: options.body,
 				...(options.signal ? { signal: options.signal } : {}),
 				// Required by undici whenever the request body is a stream.
@@ -555,7 +578,12 @@ export class AgentClient {
 		schema?: z.ZodType,
 	): Promise<unknown> {
 		const payload = await callAgent(
-			{ address: this.address, port: this.port, token: this.token },
+			{
+				address: this.address,
+				port: this.port,
+				token: this.token,
+				headers: this.headers,
+			},
 			method,
 			path,
 			body,
@@ -603,12 +631,92 @@ function stripControlCharacters(value: unknown): unknown {
 	return value;
 }
 
+/** An agent error body is a short JSON object, so it gets a small budget (SPEC.md §24.2). */
+export const AGENT_ERROR_BODY_LIMIT_BYTES = 16 * 1024;
+export const AGENT_ERROR_BODY_TIMEOUT_MS = 10_000;
+
 /**
- * The failure an unsuccessful agent response stands for, read from its error
- * body. The body is small, so it goes through the same capped reader.
+ * Read a whole body under a byte cap and a time budget, so a stalled or
+ * endless agent reply cannot hold the connection (SPEC.md §24.2). Null once
+ * it passes `limitBytes`; an AgentStreamError when it breaks or runs past
+ * `timeoutMs`. Either way the rest is cancelled, which drops the connection.
  */
+export async function readBounded(
+	response: Response,
+	limitBytes: number,
+	timeoutMs: number,
+): Promise<Buffer | null> {
+	const body = response.body;
+	if (!body) return Buffer.alloc(0);
+	const reader = body.getReader();
+	let timedOut = false;
+	const timer = setTimeout(() => {
+		timedOut = true;
+		reader.cancel().catch(() => {});
+	}, timeoutMs);
+	const chunks: Uint8Array[] = [];
+	let total = 0;
+	try {
+		while (true) {
+			const { done, value } = await reader.read();
+			if (timedOut) throw new AgentStreamError();
+			if (done) break;
+			total += value.byteLength;
+			if (total > limitBytes) {
+				reader.cancel().catch(() => {});
+				return null;
+			}
+			chunks.push(value);
+		}
+	} catch {
+		reader.cancel().catch(() => {});
+		throw new AgentStreamError();
+	} finally {
+		clearTimeout(timer);
+	}
+	return Buffer.concat(chunks);
+}
+
+/** A JSON body read by {@link readBounded}; undefined for anything it cannot use. */
+export async function readBoundedJson(
+	response: Response,
+	limitBytes: number,
+	timeoutMs: number,
+): Promise<unknown> {
+	try {
+		const body = await readBounded(response, limitBytes, timeoutMs);
+		return body === null ? undefined : JSON.parse(body.toString("utf8"));
+	} catch {
+		return undefined;
+	}
+}
+
+/** The failure an unsuccessful agent response stands for, read from its error body. */
 export async function readAgentError(response: Response): Promise<AgentCallError> {
-	return agentErrorFrom(await readJson(response), response.status);
+	let body: Buffer | null;
+	try {
+		body = await readBounded(
+			response,
+			AGENT_ERROR_BODY_LIMIT_BYTES,
+			AGENT_ERROR_BODY_TIMEOUT_MS,
+		);
+	} catch {
+		return agentErrorFrom(undefined, response.status);
+	}
+	if (body === null) {
+		return new AgentCallError(
+			"AGENT_UNAVAILABLE",
+			"agent response too large",
+			response.status,
+		);
+	}
+	let payload: unknown;
+	try {
+		payload = JSON.parse(body.toString("utf8"));
+	} catch {
+		payload = undefined;
+	}
+	return agentErrorFrom(payload, response.status);
 }
 
 /** Build a client for a workspace row, or null when it has no agent yet. */

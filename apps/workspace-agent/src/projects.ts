@@ -1,43 +1,49 @@
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { createReadStream, type ReadStream, type Stats } from "node:fs";
+import { constants } from "node:fs";
 import {
 	access,
-	lstat,
+	type FileHandle,
 	mkdir,
+	open,
 	readdir,
-	readFile,
 	readlink,
-	realpath,
 	rename,
-	rm,
-	stat,
+	rmdir,
 	unlink,
 	writeFile,
 } from "node:fs/promises";
-import { basename, dirname, join, relative } from "node:path";
-import type { PassThrough, Readable } from "node:stream";
-import { promisify } from "node:util";
+import { join } from "node:path";
 import {
 	type AgentProject,
 	CloneUrl,
-	MAX_DOWNLOAD_BYTES,
 	PROJECT_SLUG_PATTERN,
 	projectNameFromRepository,
 } from "@portikus/contracts";
 import { errorMessage } from "@portikus/observability";
-import { ZipFile } from "yazl";
-import { AgentFailure, saysNoSpace } from "./errors.js";
+import { emptyDirectory, removeTree } from "./beneath.js";
+import { AgentFailure, errorCode, gitFailure, saysNoSpace } from "./errors.js";
 import { isDirectory } from "./fs-helpers.js";
-import { runGit, STDERR_LIMIT } from "./git-runner.js";
-import { isInside } from "./inside.js";
+import { runGit } from "./git-runner.js";
+import {
+	checkSlug,
+	fdPath,
+	identityOf,
+	type OpenProject,
+	openDirAt,
+	openProjectsRoot,
+	projectsDir,
+	slugEntry,
+	withProject,
+} from "./project-dir.js";
 import {
 	excludePortikusFiles,
 	PORTIKUS_IGNORE_LINES,
 	writePortikusReadme,
 } from "./project-files.js";
 
-const run = promisify(execFile);
+export { commonParent, outermostPaths } from "./project-archive.js";
+export { projectsDir };
 
 /** Clones run inside the request, so cap them. */
 const CLONE_TIMEOUT_MS = 5 * 60 * 1000;
@@ -48,83 +54,78 @@ const COPY_TIMEOUT_MS = CLONE_TIMEOUT_MS;
 /** The prefix every half-finished clone directory carries. */
 const TEMPORARY_PREFIX = ".tmp-";
 
-export function projectsDir(homeDir: string): string {
-	return join(homeDir, "projects");
-}
-
 export interface ResolvedProject {
 	slug: string;
 	path: string;
 	exists: boolean;
 }
 
+function leavesProjects(): AgentFailure {
+	return new AgentFailure("INVALID_SLUG", "project path leaves the projects directory");
+}
+
 /**
- * The single gate for every project path: the slug must match the pattern,
- * and an existing target must sit directly in the real `~/projects`, so a
- * symlink or a traversal cannot reach outside it (SPEC.md §24.6).
+ * A project's path, for callers that hand it on to another program. The
+ * project is opened the way every project operation opens it, from a
+ * verified `~/projects` and never through a link, and the path reported is
+ * where that directory is now (SPEC.md §7.6, §24.6).
  */
 export async function resolveProject(
 	slug: string,
 	homeDir: string,
 ): Promise<ResolvedProject> {
-	if (!PROJECT_SLUG_PATTERN.test(slug)) {
-		throw new AgentFailure("INVALID_SLUG", "invalid project slug");
-	}
-	const root = projectsDir(homeDir);
-	await mkdir(root, { recursive: true });
-	const realRoot = await realpath(root);
-	const path = join(root, slug);
-	let real: string;
+	checkSlug(slug);
+	const root = await openProjectsRoot(homeDir);
+	let entry: Awaited<ReturnType<typeof slugEntry>>;
+	let rootPath: string;
 	try {
-		real = await realpath(path);
-	} catch {
-		return { slug, path: join(realRoot, slug), exists: false };
+		entry = await slugEntry(root, slug);
+		rootPath = await readlink(fdPath(root));
+	} finally {
+		await root.close();
 	}
-	// The real path must be the directory named by the slug, sitting directly
-	// in the real ~/projects. A slug that is a symlink to a sibling project
-	// passes the parent check but fails on its name (SPEC.md §24.6).
-	if (dirname(real) !== realRoot || basename(real) !== slug) {
-		throw new AgentFailure(
-			"INVALID_SLUG",
-			"project path leaves the projects directory",
-		);
+	if (entry === "link") throw leavesProjects();
+	if (entry !== "directory") {
+		return { slug, path: join(rootPath, slug), exists: entry === "other" };
 	}
-	return { slug, path: real, exists: true };
+	return withProject(homeDir, slug, async (project) => ({
+		slug,
+		path: await readlink(fdPath(project.dir)),
+		exists: true,
+	}));
 }
 
-async function isGitRepo(path: string): Promise<boolean> {
-	return isDirectory(join(path, ".git"));
-}
-
-/**
- * The directory's own identity: its inode number as a decimal string.
- * `mv` within a filesystem keeps the inode, so this is what
- * lets the control plane recognise a project a student renamed in the shell.
- * A copy or a restore from an archive gets a new inode and is a new project,
- * which is the honest answer.
- */
-async function directoryId(path: string): Promise<string | undefined> {
-	try {
-		return String((await stat(path)).ino);
-	} catch {
-		return undefined;
-	}
+async function isGitRepo(dir: FileHandle): Promise<boolean> {
+	return isDirectory(fdPath(dir, ".git"));
 }
 
 /** Every directory directly under `~/projects` whose name is a valid slug. */
 export async function listProjects(homeDir: string): Promise<AgentProject[]> {
-	const root = projectsDir(homeDir);
-	await mkdir(root, { recursive: true });
-	const entries = await readdir(root, { withFileTypes: true });
+	const root = await openProjectsRoot(homeDir);
 	const projects: AgentProject[] = [];
-	for (const entry of entries) {
-		if (!entry.isDirectory()) continue;
-		if (!PROJECT_SLUG_PATTERN.test(entry.name)) continue;
-		projects.push({
-			slug: entry.name,
-			isGitRepo: await isGitRepo(join(root, entry.name)),
-			directoryId: await directoryId(join(root, entry.name)),
-		});
+	try {
+		for (const entry of await readdir(fdPath(root), { withFileTypes: true })) {
+			if (!entry.isDirectory()) continue;
+			if (!PROJECT_SLUG_PATTERN.test(entry.name)) continue;
+			let dir: FileHandle;
+			try {
+				dir = await openDirAt(root, entry.name);
+			} catch {
+				// Gone or replaced since the listing: left out.
+				continue;
+			}
+			try {
+				projects.push({
+					slug: entry.name,
+					isGitRepo: await isGitRepo(dir),
+					directoryId: await identityOf(dir),
+				});
+			} finally {
+				await dir.close();
+			}
+		}
+	} finally {
+		await root.close();
 	}
 	projects.sort((a, b) => a.slug.localeCompare(b.slug));
 	return projects;
@@ -135,49 +136,38 @@ export async function listProjects(homeDir: string): Promise<AgentProject[]> {
  * stopped mid-clone. Called once at startup, when nothing else is running.
  */
 export async function removeStaleTemporaries(homeDir: string): Promise<string[]> {
-	const root = projectsDir(homeDir);
-	await mkdir(root, { recursive: true });
+	const root = await openProjectsRoot(homeDir);
 	const removed: string[] = [];
-	for (const entry of await readdir(root, { withFileTypes: true })) {
-		if (!entry.isDirectory() || !entry.name.startsWith(TEMPORARY_PREFIX)) continue;
-		await rm(join(root, entry.name), { recursive: true, force: true });
-		removed.push(entry.name);
+	try {
+		for (const entry of await readdir(fdPath(root), { withFileTypes: true })) {
+			if (!entry.isDirectory() || !entry.name.startsWith(TEMPORARY_PREFIX)) continue;
+			await removeTree(root, entry.name);
+			removed.push(entry.name);
+		}
+	} finally {
+		await root.close();
 	}
 	return removed;
 }
 
 export async function getProject(slug: string, homeDir: string): Promise<AgentProject> {
-	const target = await resolveProject(slug, homeDir);
-	if (!target.exists || !(await isDirectory(target.path))) {
-		throw new AgentFailure("PROJECT_NOT_FOUND", "no such project");
-	}
-	return {
+	return withProject(homeDir, slug, async (project) => ({
 		slug,
-		isGitRepo: await isGitRepo(target.path),
-		directoryId: await directoryId(target.path),
-	};
+		isGitRepo: await isGitRepo(project.dir),
+		directoryId: project.id,
+	}));
 }
 
 /** Clone and init print little; past this the child is killed. */
 const GIT_OUTPUT_LIMIT = 8 * 1024 * 1024;
 
-/** Run git through runGit, which never prompts for credentials (SPEC.md §24.6). */
+/**
+ * Run git through runGit, which never prompts for credentials (SPEC.md §24.6).
+ * A failure carries a fixed code and message, never Git's own text (SPEC.md §24.8).
+ */
 async function git(args: string[], cwd: string, timeout?: number): Promise<void> {
 	const result = await runGit(args, cwd, GIT_OUTPUT_LIMIT, timeout);
-	if (result.ok) return;
-	const reason = result.timedOut
-		? "git timed out"
-		: result.overflow
-			? "git printed too much output"
-			: `git exited with status ${result.exitCode}`;
-	// A clone or template on a full disk must say so (SPEC.md §27).
-	if (saysNoSpace(result.stderr)) {
-		throw new AgentFailure("STORAGE_FULL", "no space left in the home folder");
-	}
-	throw new AgentFailure(
-		"GIT_FAILED",
-		result.stderr.slice(-STDERR_LIMIT).trim() || reason,
-	);
+	if (!result.ok) throw gitFailure(result);
 }
 
 /**
@@ -265,25 +255,39 @@ async function gitInit(path: string): Promise<void> {
 const NAME_FILE_LIMIT = 64 * 1024;
 
 /** A regular file's text, or undefined; symlinks are never followed. */
-async function readSmallFile(path: string): Promise<string | undefined> {
+async function readSmallFile(
+	dir: FileHandle,
+	name: string,
+): Promise<string | undefined> {
+	let handle: FileHandle;
 	try {
-		const info = await lstat(path);
-		if (!info.isFile() || info.size > NAME_FILE_LIMIT) return undefined;
-		return await readFile(path, "utf8");
+		handle = await open(
+			fdPath(dir, name),
+			constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+		);
 	} catch {
 		return undefined;
+	}
+	try {
+		const info = await handle.stat();
+		if (!info.isFile() || info.size > NAME_FILE_LIMIT) return undefined;
+		return await handle.readFile("utf8");
+	} catch {
+		return undefined;
+	} finally {
+		await handle.close();
 	}
 }
 
 /** The name a freshly cloned repository gives itself. */
-async function suggestName(dir: string): Promise<string | undefined> {
-	const readme = (await readdir(dir)).find((name) =>
+async function suggestName(dir: FileHandle): Promise<string | undefined> {
+	const readme = (await readdir(fdPath(dir))).find((name) =>
 		/^readme(\.(md|markdown))?$/i.test(name),
 	);
 	return projectNameFromRepository({
-		readme: readme === undefined ? undefined : await readSmallFile(join(dir, readme)),
-		packageJson: await readSmallFile(join(dir, "package.json")),
-		pyproject: await readSmallFile(join(dir, "pyproject.toml")),
+		readme: readme === undefined ? undefined : await readSmallFile(dir, readme),
+		packageJson: await readSmallFile(dir, "package.json"),
+		pyproject: await readSmallFile(dir, "pyproject.toml"),
 	});
 }
 
@@ -294,51 +298,97 @@ export interface CreateProjectInput {
 	gitInit: boolean;
 }
 
+function existsError(): AgentFailure {
+	return new AgentFailure("PROJECT_EXISTS", "a project with that name already exists");
+}
+
+/** Refuse a slug that is taken in the open projects root. */
+async function checkFree(root: FileHandle, slug: string): Promise<void> {
+	checkSlug(slug);
+	const entry = await slugEntry(root, slug);
+	if (entry === "link") throw leavesProjects();
+	if (entry !== "missing") throw existsError();
+}
+
+function temporaryName(): string {
+	return `${TEMPORARY_PREFIX}${randomBytes(8).toString("hex")}`;
+}
+
 /** Create a project directory (SPEC.md §7.2). Never makes a commit (§12.5). */
 export async function createProject(
 	input: CreateProjectInput,
 	homeDir: string,
 ): Promise<AgentProject> {
-	const target = await resolveProject(input.slug, homeDir);
-	if (target.exists) {
-		throw new AgentFailure("PROJECT_EXISTS", "a project with that name already exists");
-	}
-	const root = projectsDir(homeDir);
-
-	if (input.source === "new") {
-		await mkdir(target.path);
-		if (input.gitInit) {
-			await gitInit(target.path);
-			await writeDefaultGitignore(target.path);
+	checkSlug(input.slug);
+	const root = await openProjectsRoot(homeDir);
+	try {
+		await checkFree(root, input.slug);
+		if (input.source === "new") {
+			await createEmpty(root, input);
+			return { slug: input.slug, isGitRepo: input.gitInit };
 		}
-		await writePortikusReadme(target.path);
-		return { slug: input.slug, isGitRepo: input.gitInit };
+		return await cloneInto(root, input);
+	} finally {
+		await root.close();
 	}
+}
 
+async function createEmpty(root: FileHandle, input: CreateProjectInput): Promise<void> {
+	try {
+		await mkdir(fdPath(root, input.slug));
+	} catch (error) {
+		if (errorCode(error) === "EEXIST") throw existsError();
+		throw error;
+	}
+	const dir = await openDirAt(root, input.slug);
+	try {
+		if (input.gitInit) {
+			await gitInit(fdPath(dir));
+			await writeDefaultGitignore(fdPath(dir));
+		}
+		await writePortikusReadme(fdPath(dir));
+	} finally {
+		await dir.close();
+	}
+}
+
+/**
+ * Clone into a temporary folder of the open projects root, finish it there,
+ * and rename it into place whole. git runs in the root's handle, so the
+ * clone lands there even if the path to it changes.
+ */
+async function cloneInto(
+	root: FileHandle,
+	input: CreateProjectInput,
+): Promise<AgentProject> {
 	// Defence in depth: the API validates the URL too.
 	if (!input.url || !CloneUrl.safeParse(input.url).success) {
 		throw new AgentFailure("INVALID_URL", "unsupported clone URL");
 	}
-
-	const temporary = join(root, `${TEMPORARY_PREFIX}${randomBytes(8).toString("hex")}`);
+	const temporary = temporaryName();
 	let suggestedName: string | undefined;
 	try {
-		await git(["clone", "--", input.url, temporary], root, CLONE_TIMEOUT_MS);
-		if (input.source === "template") {
-			// A template becomes a fresh project with no upstream history.
-			await rm(join(temporary, ".git"), { recursive: true, force: true });
-			await gitInit(temporary);
-			// A template that ships its own .gitignore keeps it.
-			await writeDefaultGitignore(temporary);
-			await writePortikusReadme(temporary);
-		} else {
-			// A clone's tracked files are the student's; only .git/info changes.
-			await excludePortikusFiles(temporary);
-			suggestedName = await suggestName(temporary);
+		await git(["clone", "--", input.url, temporary], fdPath(root), CLONE_TIMEOUT_MS);
+		const dir = await openDirAt(root, temporary);
+		try {
+			if (input.source === "template") {
+				// A template becomes a fresh project with no upstream history.
+				await removeTree(dir, ".git");
+				await gitInit(fdPath(dir));
+				// A template that ships its own .gitignore keeps it.
+				await writeDefaultGitignore(fdPath(dir));
+				await writePortikusReadme(fdPath(dir));
+			} else {
+				// A clone's tracked files are the student's; only .git/info changes.
+				await excludePortikusFiles(fdPath(dir));
+				suggestedName = await suggestName(dir);
+			}
+		} finally {
+			await dir.close();
 		}
-		await rename(temporary, target.path);
+		await rename(fdPath(root, temporary), fdPath(root, input.slug));
 	} catch (error) {
-		await rm(temporary, { recursive: true, force: true });
+		await removeTree(root, temporary);
 		throw error;
 	}
 	return {
@@ -351,44 +401,24 @@ export async function createProject(
 /**
  * Remove a project directory for good (SPEC.md §7.3). A slug that is itself
  * a symlink has only the link removed, so the target is never followed and
- * never deleted; anything else must sit directly in the real `~/projects`
- * before it is removed (SPEC.md §24.6, §24.11).
+ * never deleted; a directory is emptied from its own handle before it is
+ * removed (SPEC.md §24.6, §24.11).
  */
 export async function deleteProject(slug: string, homeDir: string): Promise<void> {
-	if (!PROJECT_SLUG_PATTERN.test(slug)) {
-		throw new AgentFailure("INVALID_SLUG", "invalid project slug");
-	}
-	const root = projectsDir(homeDir);
-	await mkdir(root, { recursive: true });
-	const entry = join(root, slug);
-	let link: boolean;
+	checkSlug(slug);
+	const root = await openProjectsRoot(homeDir);
 	try {
-		link = (await lstat(entry)).isSymbolicLink();
-	} catch {
-		throw new AgentFailure("PROJECT_NOT_FOUND", "no such project");
+		if ((await slugEntry(root, slug)) === "link") {
+			await unlink(fdPath(root, slug));
+			return;
+		}
+	} finally {
+		await root.close();
 	}
-	if (link) {
-		await unlink(entry);
-		return;
-	}
-	const target = await resolveProject(slug, homeDir);
-	if (!target.exists) {
-		throw new AgentFailure("PROJECT_NOT_FOUND", "no such project");
-	}
-	await rm(target.path, { recursive: true, force: true });
-}
-
-/** The existing project `slug` and the unused name `to`, or the failure to report. */
-async function sourceAndFreeTarget(slug: string, to: string, homeDir: string) {
-	const source = await resolveProject(slug, homeDir);
-	if (!source.exists) {
-		throw new AgentFailure("PROJECT_NOT_FOUND", "no such project");
-	}
-	const target = await resolveProject(to, homeDir);
-	if (target.exists) {
-		throw new AgentFailure("PROJECT_EXISTS", "a project with that name already exists");
-	}
-	return { source, target };
+	await withProject(homeDir, slug, async (project) => {
+		await emptyDirectory(project.dir);
+		await rmdir(fdPath(project.root, slug));
+	});
 }
 
 export async function renameProject(
@@ -396,9 +426,11 @@ export async function renameProject(
 	to: string,
 	homeDir: string,
 ): Promise<AgentProject> {
-	const { source, target } = await sourceAndFreeTarget(slug, to, homeDir);
-	await rename(source.path, target.path);
-	return { slug: to, isGitRepo: await isGitRepo(target.path) };
+	return withProject(homeDir, slug, async (project) => {
+		await checkFree(project.root, to);
+		await rename(fdPath(project.root, slug), fdPath(project.root, to));
+		return { slug: to, isGitRepo: await isGitRepo(project.dir) };
+	});
 }
 
 export async function duplicateProject(
@@ -406,32 +438,66 @@ export async function duplicateProject(
 	to: string,
 	homeDir: string,
 ): Promise<AgentProject> {
-	const { source, target } = await sourceAndFreeTarget(slug, to, homeDir);
-	// Copy beside the target and rename when whole, so a listing during a
-	// long copy never finds a half-copied project under its final name.
-	const temporary = join(
-		projectsDir(homeDir),
-		`${TEMPORARY_PREFIX}${randomBytes(8).toString("hex")}`,
-	);
-	try {
-		// --no-dereference keeps symlinks as symlinks, so a link pointing
-		// outside the project is copied, never followed (SPEC.md §24.6).
-		await run("cp", ["-a", "--no-dereference", "--", source.path, temporary], {
-			maxBuffer: 1024 * 1024,
-			timeout: COPY_TIMEOUT_MS,
-		});
-		await rename(temporary, target.path);
-	} catch (error) {
-		await rm(temporary, { recursive: true, force: true });
-		if (saysNoSpace(errorMessage(error))) {
-			throw new AgentFailure("STORAGE_FULL", "no space left in the home folder");
+	return withProject(homeDir, slug, async (project) => {
+		await checkFree(project.root, to);
+		// Copy beside the target and rename when whole, so a listing during a
+		// long copy never finds a half-copied project under its final name.
+		const temporary = temporaryName();
+		try {
+			await copyProject(project, temporary);
+			await rename(fdPath(project.root, temporary), fdPath(project.root, to));
+		} catch (error) {
+			await removeTree(project.root, temporary);
+			const message = errorMessage(error);
+			if (saysNoSpace(message)) {
+				throw new AgentFailure("STORAGE_FULL", "no space left in the home folder");
+			}
+			throw new AgentFailure(
+				"GIT_FAILED",
+				`could not duplicate the project: ${message}`,
+			);
 		}
-		throw new AgentFailure(
-			"GIT_FAILED",
-			`could not duplicate the project: ${errorMessage(error)}`,
+		const copy = await openDirAt(project.root, to);
+		try {
+			return { slug: to, isGitRepo: await isGitRepo(copy) };
+		} finally {
+			await copy.close();
+		}
+	});
+}
+
+/** cp's own messages are short; past this they are cut. */
+const COPY_OUTPUT_LIMIT = 64 * 1024;
+
+/**
+ * Copy the open project to `temporary` in the projects root. cp runs inside
+ * the project's handle and writes through the root's handle, passed as its
+ * fd 3, so neither end is found again by a path. --no-dereference keeps
+ * symlinks as symlinks, so a link pointing outside the project is copied,
+ * never followed (SPEC.md §24.6).
+ */
+function copyProject(project: OpenProject, temporary: string): Promise<void> {
+	return new Promise((resolve, reject) => {
+		const child = spawn(
+			"cp",
+			["-a", "--no-dereference", "-T", "--", ".", `/proc/self/fd/3/${temporary}`],
+			{
+				cwd: fdPath(project.dir),
+				stdio: ["ignore", "ignore", "pipe", project.root.fd],
+				timeout: COPY_TIMEOUT_MS,
+			},
 		);
-	}
-	return { slug: to, isGitRepo: await isGitRepo(target.path) };
+		let stderr = "";
+		child.stderr?.setEncoding("utf8");
+		child.stderr?.on("data", (chunk: string) => {
+			stderr = (stderr + chunk).slice(-COPY_OUTPUT_LIMIT);
+		});
+		child.once("error", reject);
+		child.once("close", (code, signal) => {
+			if (code === 0) resolve();
+			else reject(new Error(stderr.trim() || `cp exited with ${code ?? signal}`));
+		});
+	});
 }
 
 /** Initialize Git on an existing project; a repository already there is a no-op. */
@@ -439,256 +505,11 @@ export async function gitInitProject(
 	slug: string,
 	homeDir: string,
 ): Promise<AgentProject> {
-	const target = await resolveProject(slug, homeDir);
-	if (!target.exists) {
-		throw new AgentFailure("PROJECT_NOT_FOUND", "no such project");
-	}
-	if (!(await isGitRepo(target.path))) {
-		await gitInit(target.path);
-		await writeDefaultGitignore(target.path);
-	}
-	return { slug, isGitRepo: true };
-}
-
-/**
- * Zip the project. Symlinks are stored as links, never followed
- * (SPEC.md §24.6).
- */
-export async function archiveProject(
-	slug: string,
-	homeDir: string,
-	signal: AbortSignal,
-): Promise<Readable> {
-	const target = await resolveProject(slug, homeDir);
-	if (!target.exists) {
-		throw new AgentFailure("PROJECT_NOT_FOUND", "no such project");
-	}
-	return archiveDir(target.path, signal);
-}
-
-/**
- * Zip one directory from its parent, so the archive holds a single top-level
- * entry named after that directory (SPEC.md §11.2).
- */
-export function archiveDir(dir: string, signal: AbortSignal): Promise<Readable> {
-	return archiveEntries(dirname(dir), [dir], signal);
-}
-
-/**
- * Drop every path that sits inside another path of the list, since zip
- * would store it twice. Paths are absolute and already resolved.
- */
-export function outermostPaths(paths: readonly string[]): string[] {
-	const unique = [...new Set(paths)].sort();
-	return unique.filter(
-		(path) => !unique.some((other) => other !== path && isInside(other, path)),
-	);
-}
-
-/** The deepest directory that holds every path of a non-empty list. */
-export function commonParent(paths: readonly string[]): string {
-	let parent = dirname(paths[0] as string);
-	for (const path of paths) {
-		while (parent !== "/" && !path.startsWith(`${parent}/`)) parent = dirname(parent);
-	}
-	return parent;
-}
-
-/**
- * Zip several resolved files and folders of one project (SPEC.md §11.2),
- * named relative to their deepest common directory so the archive mirrors
- * the tree. Paths inside another selected path are dropped.
- */
-export function archiveSelection(
-	paths: readonly string[],
-	signal: AbortSignal,
-): Promise<Readable> {
-	const outer = outermostPaths(paths);
-	return archiveEntries(commonParent(outer), outer, signal);
-}
-
-/**
- * Zip `paths`, named relative to `parent`, as a stream that starts at once,
- * so a large download sends its first byte long before a proxy's
- * time-to-first-byte limit. A symlink is stored as a link entry holding its
- * target's name and is never followed, so a link out of the project cannot
- * leak what it points at (SPEC.md §24.6). Any failure, or aborting
- * `signal`, destroys the stream, so the download fails instead of ending
- * as a short zip that looks complete.
- */
-async function archiveEntries(
-	parent: string,
-	paths: readonly string[],
-	signal: AbortSignal,
-): Promise<Readable> {
-	await checkDownloadSize(paths);
-	const zip = new ZipFile();
-	const output = zip.outputStream as PassThrough;
-	const fail = (error: unknown): void => {
-		if (!output.destroyed)
-			output.destroy(error instanceof Error ? error : new Error(String(error)));
-	};
-	zip.on("error", fail);
-	// The caller listens for errors once it has the stream; this keeps an
-	// early failure from becoming an uncaught error event before then.
-	output.on("error", () => {});
-	const onAbort = (): void => fail(new Error("archive aborted"));
-	signal.addEventListener("abort", onAbort, { once: true });
-	output.once("close", () => signal.removeEventListener("abort", onAbort));
-	if (signal.aborted) onAbort();
-	addEntries(zip, parent, paths, output, fail).then(() => {
-		if (!output.destroyed) zip.end();
-	}, fail);
-	return output;
-}
-
-/** Whether yazl stores `name` as it is: no backslash and no drive letter. */
-function isPortableName(name: string): boolean {
-	return !name.includes("\\") && !/^[A-Za-z]:/.test(name);
-}
-
-/** A read stream once the file is open, so a missing file is known before it is added. */
-function openForRead(path: string): Promise<ReadStream> {
-	return new Promise((resolve, reject) => {
-		const file = createReadStream(path);
-		file.once("open", () => {
-			file.off("error", reject);
-			resolve(file);
-		});
-		file.once("error", reject);
+	return withProject(homeDir, slug, async (project) => {
+		if (!(await isGitRepo(project.dir))) {
+			await gitInit(fdPath(project.dir));
+			await writeDefaultGitignore(fdPath(project.dir));
+		}
+		return { slug, isGitRepo: true };
 	});
-}
-
-/** Add every entry under `paths` to the zip, depth first, in name order. */
-async function addEntries(
-	zip: ZipFile,
-	parent: string,
-	paths: readonly string[],
-	output: PassThrough,
-	fail: (error: unknown) => void,
-): Promise<void> {
-	// A download that ends early closes the file it was reading.
-	const open = new Set<ReadStream>();
-	output.once("close", () => {
-		for (const file of open) file.destroy();
-	});
-	// Every entry is added through this chain, so the zip keeps the walk's
-	// order while the walk runs ahead and files are opened one at a time.
-	let adding: Promise<void> = Promise.resolve();
-	const add = (step: () => void | Promise<void>): void => {
-		adding = adding.then(step);
-		adding.catch(fail);
-	};
-	const pending = [...paths].sort().reverse();
-	while (pending.length > 0 && !output.destroyed) {
-		const path = pending.pop() as string;
-		const name = relative(parent, path);
-		// yazl reads a backslash as a folder separator, so `d\x` beside a
-		// symlink `d` would unzip through the link; it also throws on a drive
-		// letter, which would end the whole download. Such names are left out.
-		if (!isPortableName(name)) continue;
-		let info: Stats;
-		try {
-			info = await lstat(path);
-		} catch (error) {
-			// A file removed mid-walk is left out, as the size check leaves it out.
-			if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
-			throw error;
-		}
-		const options = { mtime: info.mtime, mode: info.mode & 0xffff };
-		if (info.isSymbolicLink()) {
-			let target: Buffer;
-			try {
-				target = Buffer.from(await readlink(path));
-			} catch (error) {
-				// Deleted since the lstat: left out, like a file removed mid-walk.
-				if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
-				throw error;
-			}
-			add(() => zip.addBuffer(target, name, { ...options, compress: false }));
-		} else if (info.isDirectory()) {
-			let children: string[];
-			try {
-				children = await readdir(path);
-			} catch (error) {
-				// The size check counts an unreadable folder as empty; so does the zip.
-				if ((error as NodeJS.ErrnoException).code !== "EACCES") throw error;
-				children = [];
-			}
-			add(() => zip.addEmptyDirectory(name, options));
-			pending.push(
-				...children
-					.sort()
-					.reverse()
-					.map((child) => join(path, child)),
-			);
-		} else if (info.isFile()) {
-			add(async () => {
-				if (output.destroyed) return;
-				let file: ReadStream;
-				try {
-					file = await openForRead(path);
-				} catch (error) {
-					// Deleted since the walk found it: left out, as the size check leaves it out.
-					if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-					throw error;
-				}
-				// yazl does not watch its input, so a read error must end the download here.
-				file.once("error", fail);
-				open.add(file);
-				const closed = new Promise<void>((resolve) => file.once("close", resolve));
-				zip.addReadStream(file, name, { ...options, size: info.size });
-				await closed;
-				open.delete(file);
-			});
-		}
-		// Sockets, FIFOs and devices hold no file content, so they are left out.
-	}
-	await adding;
-}
-
-/**
- * Refuse a download over MAX_DOWNLOAD_BYTES before any zipping. The paths'
- * sizes add up; a directory counts the apparent size of its regular files,
- * walked without following symlinks, and the walk stops as soon as the cap
- * is passed. A symlink named directly counts its target file.
- */
-export async function checkDownloadSize(paths: readonly string[]): Promise<void> {
-	let total = 0;
-	const named = new Set(paths);
-	const pending = [...paths];
-	while (pending.length > 0) {
-		const current = pending.pop() as string;
-		const { bytes, children } = await downloadEntry(current, named.has(current));
-		total += bytes;
-		if (total > MAX_DOWNLOAD_BYTES) {
-			throw new AgentFailure("FILE_TOO_LARGE", "that download is over the size limit");
-		}
-		pending.push(...children);
-	}
-}
-
-/** A file's bytes, or a directory's children to walk next. */
-async function downloadEntry(
-	path: string,
-	named: boolean,
-): Promise<{ bytes: number; children: string[] }> {
-	try {
-		let info = await lstat(path);
-		// A symlinked file downloads its target's bytes, so count those.
-		if (named && info.isSymbolicLink()) {
-			const target = await stat(path);
-			if (target.isFile()) info = target;
-		}
-		if (info.isFile()) return { bytes: info.size, children: [] };
-		if (info.isDirectory()) {
-			const names = await readdir(path);
-			return { bytes: 0, children: names.map((name) => join(path, name)) };
-		}
-	} catch (error) {
-		// A file removed mid-walk, or one zip could not read either, adds nothing.
-		const code = (error as NodeJS.ErrnoException).code;
-		if (code !== "ENOENT" && code !== "EACCES") throw error;
-	}
-	return { bytes: 0, children: [] };
 }

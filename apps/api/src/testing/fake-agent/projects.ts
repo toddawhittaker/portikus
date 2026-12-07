@@ -1,4 +1,9 @@
-import { MAX_DOWNLOAD_BYTES, projectNameFromRepository } from "@portikus/contracts";
+import {
+	type AgentErrorCode,
+	DIRECTORY_ID_HEADER,
+	MAX_DOWNLOAD_BYTES,
+	projectNameFromRepository,
+} from "@portikus/contracts";
 import type { FastifyInstance } from "fastify";
 import {
 	FakeFileError,
@@ -11,7 +16,26 @@ import {
 import { slowMotionIfMarked } from "./slow-motion.js";
 import { emptyStatus, type FakeAgentState } from "./state.js";
 
+/** The url markers that make a clone or template fail, and the code each answers. */
+const GIT_FAILURES: [string, AgentErrorCode][] = [
+	["git-auth", "GIT_AUTH_REQUIRED"],
+	["git-missing", "GIT_REPO_NOT_FOUND"],
+	["git-unreachable", "GIT_UNREACHABLE"],
+	["git-timeout", "GIT_TIMED_OUT"],
+	["git-output", "GIT_OUTPUT_TOO_LARGE"],
+	["fail", "GIT_FAILED"],
+];
+
 /** The ~/projects routes, like the agent's projects.ts (SPEC.md §10). */
+
+/**
+ * The real agent's identity check: an exact match, or an inode-only value
+ * stored before identities carried the creation time (SPEC.md §7.6).
+ */
+function matchesIdentity(expected: string, id: string): boolean {
+	return expected === id || (!expected.includes(":") && id.startsWith(`${expected}:`));
+}
+
 export function registerProjectRoutes(app: FastifyInstance, s: FakeAgentState): void {
 	const {
 		gitAnswers,
@@ -24,6 +48,22 @@ export function registerProjectRoutes(app: FastifyInstance, s: FakeAgentState): 
 		fsOf,
 		fileError,
 	} = s;
+	// A request naming the directory it expects is refused when the
+	// directory at that slug carries another identity, as the real agent's
+	// check on its open handle does (SPEC.md §7.6).
+	app.addHook("preHandler", async (request, reply) => {
+		const expected = request.headers[DIRECTORY_ID_HEADER];
+		const slug = (request.params as { slug?: unknown } | undefined)?.slug;
+		if (typeof expected !== "string" || typeof slug !== "string") return;
+		const here = dirs(request).get(slug);
+		if (
+			here?.directoryId !== undefined &&
+			!matchesIdentity(expected, here.directoryId)
+		) {
+			return projectNotFound(reply);
+		}
+	});
+
 	app.get("/projects", async (request) => ({
 		projects: [...dirs(request)].map(([slug, value]) => ({
 			directoryId: value.directoryId,
@@ -64,10 +104,16 @@ export function registerProjectRoutes(app: FastifyInstance, s: FakeAgentState): 
 		}
 		await slowMotionIfMarked(body.url);
 		// A url the test marks as failing stands in for a clone that goes wrong.
-		if (body.source !== "new" && (body.url ?? "").includes("fail")) {
+		// The message echoes the url, as Git's own output does; the API must
+		// not pass it on.
+		const failure =
+			body.source === "new"
+				? undefined
+				: GIT_FAILURES.find(([marker]) => (body.url ?? "").includes(marker));
+		if (failure) {
 			return reply
-				.status(400)
-				.send({ error: { code: "GIT_FAILED", message: "clone failed" } });
+				.status(500)
+				.send({ error: { code: failure[1], message: `fatal: ${body.url}` } });
 		}
 		// A url the test marks as slow stands in for a clone that takes a while.
 		if ((body.url ?? "").includes("slow")) {

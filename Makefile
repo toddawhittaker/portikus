@@ -23,7 +23,7 @@ docs-check: ## Fail on Markdown links and images that point at missing files
 typecheck: ## Type-check every package and app
 	pnpm typecheck
 
-lint: ## Lint and check formatting with Biome
+lint: ## Lint and formatting (Biome), comment history, unused code (Knip), copied code (jscpd)
 	pnpm lint
 
 format: ## Rewrite files to the Biome format

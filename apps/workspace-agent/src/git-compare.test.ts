@@ -9,6 +9,7 @@ import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { NOT_A_REPOSITORY_MESSAGE } from "@portikus/contracts";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { AgentFailure } from "./errors.js";
@@ -155,7 +156,11 @@ test("comparing moves nothing: HEAD, branches and the work tree stay as they wer
 
 test("a project that is not a repository cannot be compared with a ref", async () => {
 	await rm(join(project, ".git"), { recursive: true, force: true });
-	expect((await refusal("old")).code).toBe("BAD_REQUEST");
+	// The shared constant, so the API can relay the agent's own words.
+	expect(await refusal("old")).toMatchObject({
+		code: "BAD_REQUEST",
+		message: NOT_A_REPOSITORY_MESSAGE,
+	});
 });
 
 test("the diff route takes a ref and refuses a hostile one", async () => {

@@ -1,6 +1,6 @@
 # 0070. A subagent hook that reads a few named input fields
 
-- **Status**: Accepted (Epic 59)
+- **Status**: Accepted (Epic 59); changes ADR 0068 item 1 for this script; its consequences are amended by ADR 0074
 - **Date**: 2026-11-09
 - **References**: SPEC.md sections 10.8 and 24.1; STACK.md section 15; ADR 0012, ADR 0068; issues #1770, #2269
 

@@ -84,7 +84,7 @@ which step is still running:
 
 GitHub's runners sometimes stall in a step that downloads packages:
 "Install tmux, zip, and ripgrep", "Install shellcheck and age", any
-`apt-get install`, or `playwright install --with-deps`. These steps
+`apt-get install`, or `playwright install`. These steps
 normally take under two minutes.
 
 - A job that has sat more than 10 minutes in one of those steps is hung.

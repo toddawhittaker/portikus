@@ -160,10 +160,10 @@ export const INSTRUCTOR_HELP: HelpPart = {
 							so open only what you need.
 						</li>
 						<li>
-							If you are also an administrator, help students from a separate account
-							that is only an instructor. A preview runs the student's code in your
-							browser on the same site as Portikus, so until previews move to a domain
-							of their own, keep that code away from an administrator's sign-in.
+							If you are also an administrator and the site has no separate preview
+							domain, help students from a separate account that is only an instructor.
+							A preview then runs the student's code in your browser on the same site as
+							Portikus, so keep that code away from an administrator's sign-in.
 						</li>
 						<li>
 							If the student closes their workspace in every browser, or it stops, the

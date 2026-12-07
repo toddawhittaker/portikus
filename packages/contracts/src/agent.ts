@@ -121,6 +121,12 @@ export const AgentProject = z.object({
 });
 export type AgentProject = z.infer<typeof AgentProject>;
 
+/**
+ * The header a project-scoped agent request uses to name the directory
+ * identity it expects, in the form `directoryId` takes (SPEC.md §7.6).
+ */
+export const DIRECTORY_ID_HEADER = "x-portikus-directory-id";
+
 /** Response body for `GET /projects` on the agent. */
 export const AgentProjectList = z.object({
 	projects: z.array(AgentProject),
@@ -192,6 +198,14 @@ export const AgentErrorCode = z.enum([
 	"PROJECT_NOT_FOUND",
 	"INVALID_SLUG",
 	"INVALID_URL",
+	// A clone, template or Git init that failed, sorted from Git's own
+	// output, which never leaves the agent (SPEC.md §7.6, §24.8). A failure
+	// that fits none of these stays GIT_FAILED; a full disk is STORAGE_FULL.
+	"GIT_AUTH_REQUIRED",
+	"GIT_REPO_NOT_FOUND",
+	"GIT_UNREACHABLE",
+	"GIT_TIMED_OUT",
+	"GIT_OUTPUT_TOO_LARGE",
 	"GIT_FAILED",
 	"PATH_INVALID",
 	"FILE_NOT_FOUND",
@@ -234,11 +248,24 @@ export const AgentErrorCode = z.enum([
 ]);
 export type AgentErrorCode = z.infer<typeof AgentErrorCode>;
 
-/** Standard error response from the workspace agent (SPEC.md §27). */
+/**
+ * The agent messages the API relays as is, because the agent writes them
+ * itself: the student asked for a ref that names no commit, or compared a
+ * file in a project that is not a Git repository. Every other agent message
+ * is replaced by fixed wording, since it can carry text the workspace wrote
+ * (SPEC.md §24.8).
+ */
+export const UNKNOWN_REF_MESSAGE = "That Git ref does not name a commit.";
+export const NOT_A_REPOSITORY_MESSAGE = "This project is not a Git repository.";
+
+/**
+ * Standard error response from the workspace agent (SPEC.md §27). The agent is
+ * untrusted (SPEC.md §24.1), so an over-long message makes the reply unusable.
+ */
 export const AgentError = z.object({
 	error: z.object({
 		code: AgentErrorCode,
-		message: z.string(),
+		message: z.string().max(500),
 	}),
 });
 export type AgentError = z.infer<typeof AgentError>;

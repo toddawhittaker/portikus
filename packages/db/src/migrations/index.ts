@@ -78,6 +78,7 @@ import { down as down0075, up as up0075 } from "./0075_course_close.js";
 import { down as down0076, up as up0076 } from "./0076_share_course_required.js";
 import { down as down0077, up as up0077 } from "./0077_roster_daily_at.js";
 import { down as down0078, up as up0078 } from "./0078_assistant_approval_session.js";
+import { down as down0079, up as up0079 } from "./0079_project_missing_since.js";
 
 /**
  * Static migration map. Avoids a filesystem provider so the migrator works
@@ -160,4 +161,5 @@ export const migrations: Record<string, Migration> = {
 	"0076_share_course_required": { up: up0076, down: down0076 },
 	"0077_roster_daily_at": { up: up0077, down: down0077 },
 	"0078_assistant_approval_session": { up: up0078, down: down0078 },
+	"0079_project_missing_since": { up: up0079, down: down0079 },
 };

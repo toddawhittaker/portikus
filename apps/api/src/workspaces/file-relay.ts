@@ -1,9 +1,64 @@
 import { basename } from "node:path";
-import { contentDisposition, ProjectPath, TreeAfter } from "@portikus/contracts";
+import {
+	contentDisposition,
+	MAX_EDITOR_FILE_BYTES,
+	ProjectPath,
+	TreeAfter,
+} from "@portikus/contracts";
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { AGENT_TIMEOUT_MS } from "../agent-client.js";
+import { AGENT_TIMEOUT_MS, readBounded } from "../agent-client.js";
 import { sendError } from "../http.js";
 import { cappedDownload, DOWNLOAD_RELAY_LIMIT } from "./capped-download.js";
+
+/** An editor read: the file's bytes, buffered under the editor cap (SPEC.md §11.6). */
+const EDITOR_READ_TIMEOUT_MS = 30_000;
+
+/** A download has no total limit, but it may not stop sending for longer than this. */
+export const DOWNLOAD_IDLE_MS = 60_000;
+
+/** The agent's answer to an upload is one short JSON object. */
+export const UPLOAD_ACK_LIMIT_BYTES = 64 * 1024;
+export const UPLOAD_ACK_TIMEOUT_MS = 30_000;
+
+/** File reads and writes one workspace may have streaming through the API at once. */
+const MAX_RELAYS_PER_WORKSPACE = 4;
+
+/** Raw file relays in flight, by workspace. Per API process, as the pilot runs one (ADR 0010). */
+const relaysInFlight = new Map<string, number>();
+
+/**
+ * Claim one of the workspace's relay slots for as long as `reply` is open,
+ * so a student cannot pile up browser, API and agent connections
+ * (SPEC.md §24.2). The slot comes back when the response closes, whether it
+ * finished or the browser went away. Returns a signal that fires at that
+ * moment, so the agent request is dropped with the browser; null after
+ * answering 429, or when the browser has already gone.
+ */
+export function claimRelay(
+	workspaceId: string,
+	reply: FastifyReply,
+): AbortSignal | null {
+	if (reply.raw.destroyed) return null;
+	const held = relaysInFlight.get(workspaceId) ?? 0;
+	if (held >= MAX_RELAYS_PER_WORKSPACE) {
+		sendError(
+			reply,
+			429,
+			"TOO_MANY_RELAYS",
+			"Too many file transfers are running in this workspace. Wait for one to finish.",
+		);
+		return null;
+	}
+	relaysInFlight.set(workspaceId, held + 1);
+	const closed = new AbortController();
+	reply.raw.once("close", () => {
+		const left = (relaysInFlight.get(workspaceId) ?? 1) - 1;
+		if (left > 0) relaysInFlight.set(workspaceId, left);
+		else relaysInFlight.delete(workspaceId);
+		closed.abort();
+	});
+	return closed.signal;
+}
 
 export interface HeadersDeadline {
 	signal: AbortSignal;
@@ -12,18 +67,47 @@ export interface HeadersDeadline {
 }
 
 /**
- * A budget for the agent's response headers alone. Once headers are back the
- * body may take as long as it likes, but a wedged agent must not hold a
- * control-plane connection open (SPEC.md §24.6).
+ * A budget for the agent's response headers alone; the body has a budget of
+ * its own. A wedged agent must not hold a control-plane connection open
+ * (SPEC.md §24.6). `cancel`, when given, drops the request early, as when the
+ * browser goes away.
  */
-export function headersDeadline(): HeadersDeadline {
+export function headersDeadline(cancel?: AbortSignal): HeadersDeadline {
 	const controller = new AbortController();
-	const timer = setTimeout(() => controller.abort(), AGENT_TIMEOUT_MS);
+	const abort = () => controller.abort();
+	const timer = setTimeout(abort, AGENT_TIMEOUT_MS);
+	if (cancel?.aborted) abort();
+	cancel?.addEventListener("abort", abort, { once: true });
 	return {
 		signal: controller.signal,
-		abort: () => controller.abort(),
+		abort,
 		clear: () => clearTimeout(timer),
 	};
+}
+
+/**
+ * `body`, passed through unchanged, calling `abort` once no chunk has
+ * arrived for `idleMs`. Aborting the agent request errors the body, which
+ * ends the relay and frees its connections.
+ */
+export function idleWatch(
+	body: ReadableStream<Uint8Array>,
+	idleMs: number,
+	abort: () => void,
+): ReadableStream<Uint8Array> {
+	const timer = setTimeout(abort, idleMs);
+	timer.unref();
+	return body.pipeThrough(
+		new TransformStream<Uint8Array, Uint8Array>({
+			transform(chunk, controller) {
+				timer.refresh();
+				controller.enqueue(chunk);
+			},
+			flush() {
+				clearTimeout(timer);
+			},
+		}),
+	);
 }
 
 /**
@@ -116,17 +200,31 @@ export function treeQuery(
 	return { path, after: after.data };
 }
 
-// Relays the agent's file stream with the headers the viewer, the
-// download, and the editor's conditional save each need.
-export async function sendFile(
+/**
+ * The agent's etag, or null when it is neither a quoted entity tag of
+ * printable ASCII nor the bare SHA-256 hex the agent sends; an untrusted
+ * agent must not choose what lands in the header.
+ */
+export function relayedEtag(value: string | null): string | null {
+	if (value === null) return null;
+	const quoted = /^(W\/)?"[\x21\x23-\x7e]{0,128}"$/.test(value);
+	return quoted || /^[0-9a-f]{64}$/.test(value) ? value : null;
+}
+
+/** The agent's content-length, or null when it is not plain digits. */
+export function relayedLength(value: string | null): string | null {
+	return value !== null && /^\d+$/.test(value) ? value : null;
+}
+
+/** The headers the viewer, the download and the editor's conditional save each need. */
+function fileHeaders(
 	reply: FastifyReply,
 	response: Response,
-	body: ReadableStream<Uint8Array>,
 	path: string,
 	download: boolean,
 	inline: string | null,
 ) {
-	const etag = response.headers.get("etag");
+	const etag = relayedEtag(response.headers.get("etag"));
 	if (etag) reply.header("etag", etag);
 	// The editor saves conditionally on this etag, so nothing between
 	// here and the browser may rewrite it. Caddy's gzip compression
@@ -136,17 +234,6 @@ export async function sendFile(
 	// either, so this names no-store itself: Caddy adds its own only when
 	// the header is absent.
 	reply.header("cache-control", "private, no-store, no-transform");
-	const length = response.headers.get("content-length");
-	if (Number(length) > DOWNLOAD_RELAY_LIMIT) {
-		await body.cancel();
-		return sendError(
-			reply,
-			413,
-			"FILE_TOO_LARGE",
-			"That file is larger than the download limit.",
-		);
-	}
-	if (length) reply.header("content-length", length);
 	if (download) {
 		// The name comes from the path the student asked for, quoted and
 		// escaped here rather than anywhere near a shell.
@@ -159,5 +246,63 @@ export async function sendFile(
 	} else {
 		reply.type(pinnedType(response.headers.get("content-type")));
 	}
+}
+
+// Relays the agent's file stream with the headers the viewer and the
+// download each need.
+export async function sendFile(
+	reply: FastifyReply,
+	response: Response,
+	body: ReadableStream<Uint8Array>,
+	path: string,
+	download: boolean,
+	inline: string | null,
+) {
+	const length = relayedLength(response.headers.get("content-length"));
+	if (Number(length) > DOWNLOAD_RELAY_LIMIT) {
+		await body.cancel();
+		reply.header("cache-control", "private, no-store, no-transform");
+		return sendError(
+			reply,
+			413,
+			"FILE_TOO_LARGE",
+			"That file is larger than the download limit.",
+		);
+	}
+	fileHeaders(reply, response, path, download, inline);
+	if (length) reply.header("content-length", length);
 	return reply.send(cappedDownload(body));
+}
+
+/**
+ * Sends a file the editor opens. The body is read whole under the editor cap
+ * and its own time budget, so a misbehaving agent cannot push more than the
+ * editor takes or hold the relay open (SPEC.md §11.6, §24.2).
+ */
+export async function sendEditorFile(
+	reply: FastifyReply,
+	response: Response,
+	path: string,
+) {
+	let body: Buffer | null;
+	try {
+		body = await readBounded(response, MAX_EDITOR_FILE_BYTES, EDITOR_READ_TIMEOUT_MS);
+	} catch {
+		return sendError(
+			reply,
+			503,
+			"AGENT_UNAVAILABLE",
+			"The workspace agent did not send the whole file.",
+		);
+	}
+	if (body === null) {
+		return sendError(
+			reply,
+			413,
+			"FILE_TOO_LARGE",
+			"That file is too large to open here. Download it instead.",
+		);
+	}
+	fileHeaders(reply, response, path, false, null);
+	return reply.send(body);
 }

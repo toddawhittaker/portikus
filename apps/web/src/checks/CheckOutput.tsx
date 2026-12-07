@@ -113,6 +113,9 @@ export function CheckOutput({
 		if (!container) return;
 
 		const xterm = new Xterm({
+			// xterm's console logger can print code points and parameters of a
+			// malformed sequence, which come from untrusted output (STACK.md §15).
+			logLevel: "off",
 			fontSize: 13,
 			lineHeight: 1.3,
 			theme: outputTheme(themeRef.current),

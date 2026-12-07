@@ -362,6 +362,9 @@ export function useXterm({
 		container.addEventListener("focusout", onFocusOut);
 
 		const term = new Xterm({
+			// xterm's console logger can print code points and parameters of a
+			// malformed sequence, which come from untrusted output (STACK.md §15).
+			logLevel: "off",
 			fontSize: fontSizeRef.current,
 			// A little air between lines; the WebGL renderer draws box-drawing
 			// characters to fill the cell, so they still join up.

@@ -1507,3 +1507,175 @@ dbTest("a duplicate answers 202 and its operation names the source", async () =>
 	);
 	expect(done.project).toMatchObject({ slug: "orig-copy", source: "new" });
 });
+
+dbTest(
+	"an owner's destructive operation on a replaced directory is refused",
+	async () => {
+		const project = (
+			await createProject(alice, workspaceId, { name: "lab", source: "new" })
+		).json();
+		// The listing records the directory's identity on the row.
+		await listProjects(alice, workspaceId);
+		// The folder is removed and a different one made under the same name.
+		world.agent.projects.set("lab", { isGitRepo: false, directoryId: "replacement" });
+
+		const base = `/workspaces/${workspaceId}/projects/${project.id}`;
+		const attempts = [
+			{ method: "PUT", url: `${base}/file?path=a.txt`, payload: "x", ct: "text/plain" },
+			{ method: "POST", url: `${base}/git-init` },
+			{ method: "PATCH", url: base, payload: { name: "Renamed" } },
+			{ method: "GET", url: `${base}/download` },
+			{ method: "POST", url: `${base}/move`, payload: { from: "a", to: "b" } },
+		] as const;
+		for (const attempt of attempts) {
+			const res = await world.app.inject({
+				method: attempt.method,
+				url: attempt.url,
+				headers: {
+					...csrfHeaders(alice, PUBLIC_URL),
+					...("ct" in attempt
+						? { "content-type": attempt.ct, "if-none-match": "*" }
+						: {}),
+				},
+				...("payload" in attempt ? { payload: attempt.payload } : {}),
+			});
+			expect(res.statusCode, attempt.url).toBe(404);
+		}
+		const copy = await duplicateProject(alice, workspaceId, project.id, "Lab copy");
+		expect(copy.statusCode).toBe(404);
+		expect(world.agent.projects.has("lab-copy")).toBe(false);
+		expect(world.agent.projects.get("lab")?.isGitRepo).toBe(false);
+		expect(world.agent.projects.has("renamed")).toBe(false);
+
+		// Deleting the project removes its row and leaves the replacement alone.
+		const deleted = await world.app.inject({
+			method: "DELETE",
+			url: base,
+			headers: csrfHeaders(alice, PUBLIC_URL),
+			payload: { slug: "lab" },
+		});
+		expect(deleted.statusCode).toBe(204);
+		expect(world.agent.projects.get("lab")?.directoryId).toBe("replacement");
+	},
+);
+
+dbTest("a row whose directory was replaced reads as missing", async () => {
+	world.agent.projects.set("lab", { isGitRepo: true, directoryId: "7701" });
+	const first = (await listProjects(alice, workspaceId)).json().projects[0];
+	world.agent.projects.set("lab", { isGitRepo: true, directoryId: "7702" });
+
+	const listed = (await listProjects(alice, workspaceId)).json().projects as Array<
+		Record<string, unknown>
+	>;
+	expect(listed).toHaveLength(1);
+	expect(listed[0]).toMatchObject({ id: first.id, missing: true, isGitRepo: false });
+
+	// Once the old row is gone the replacement is discovered as a new project.
+	await world.app.inject({
+		method: "DELETE",
+		url: `/workspaces/${workspaceId}/projects/${first.id}`,
+		headers: csrfHeaders(alice, PUBLIC_URL),
+		payload: { slug: "lab" },
+	});
+	const after = (await listProjects(alice, workspaceId)).json().projects as Array<
+		Record<string, unknown>
+	>;
+	expect(after).toHaveLength(1);
+	expect(after[0]?.id).not.toBe(first.id);
+	expect(after[0]).toMatchObject({ slug: "lab", missing: false });
+});
+
+/** Set a row's stored identity to the inode alone, as rows written before the creation time joined it hold. */
+async function storeLegacyIdentity(projectId: unknown, inode: string): Promise<void> {
+	await world.db
+		.updateTable("projects")
+		.set({ directory_id: inode })
+		.where("id", "=", projectId as string)
+		.execute();
+}
+
+async function storedIdentity(projectId: unknown): Promise<string | null> {
+	const row = await world.db
+		.selectFrom("projects")
+		.select("directory_id")
+		.where("id", "=", projectId as string)
+		.executeTakeFirstOrThrow();
+	return row.directory_id;
+}
+
+dbTest(
+	"an inode-only identity is upgraded at the next listing, and a replacement on the same inode then reads as missing",
+	async () => {
+		world.agent.projects.set("lab", { isGitRepo: true, directoryId: "7801:111" });
+		const first = (await listProjects(alice, workspaceId)).json().projects[0];
+		await storeLegacyIdentity(first.id, "7801");
+
+		const upgraded = (await listProjects(alice, workspaceId)).json().projects;
+		expect(upgraded[0]).toMatchObject({ id: first.id, missing: false });
+		expect(await storedIdentity(first.id)).toBe("7801:111");
+
+		// Deleted and made again: the inode comes back, the creation time does not.
+		world.agent.projects.set("lab", { isGitRepo: true, directoryId: "7801:222" });
+		const listed = (await listProjects(alice, workspaceId)).json().projects;
+		expect(listed).toHaveLength(1);
+		expect(listed[0]).toMatchObject({ id: first.id, missing: true });
+	},
+);
+
+dbTest("an inode-only identity on a different inode is not adopted", async () => {
+	world.agent.projects.set("lab", { isGitRepo: true, directoryId: "7901:111" });
+	const first = (await listProjects(alice, workspaceId)).json().projects[0];
+	await storeLegacyIdentity(first.id, "790");
+
+	const listed = (await listProjects(alice, workspaceId)).json().projects;
+	expect(listed[0]).toMatchObject({ id: first.id, missing: true });
+	expect(await storedIdentity(first.id)).toBe("790");
+});
+
+dbTest(
+	"a project renamed in the shell before the upgrade still follows its directory",
+	async () => {
+		world.agent.projects.set("old-name", { isGitRepo: true, directoryId: "7951:111" });
+		const first = (await listProjects(alice, workspaceId)).json().projects[0];
+		await storeLegacyIdentity(first.id, "7951");
+
+		world.agent.projects.delete("old-name");
+		world.agent.projects.set("new-name", { isGitRepo: true, directoryId: "7951:111" });
+		const listed = (await listProjects(alice, workspaceId)).json().projects;
+		expect(listed).toHaveLength(1);
+		expect(listed[0]).toMatchObject({ id: first.id, slug: "new-name", missing: false });
+		expect(await storedIdentity(first.id)).toBe("7951:111");
+	},
+);
+
+dbTest(
+	"a failed copy still reports the agent's error when removing the reserved row fails",
+	async () => {
+		const project = (
+			await createProject(alice, workspaceId, { name: "lab", source: "new" })
+		).json();
+		const deletes = vi.spyOn(world.db, "deleteFrom");
+		const copying = vi
+			.spyOn(AgentClient.prototype, "duplicateProject")
+			.mockImplementation(async () => {
+				// Only the clean-up after this failure finds the database gone.
+				deletes.mockImplementationOnce(
+					() =>
+						({
+							where: () => ({
+								execute: () => Promise.reject(new Error("connection lost")),
+							}),
+						}) as unknown as ReturnType<typeof world.db.deleteFrom>,
+				);
+				throw new AgentCallError("STORAGE_FULL", "no space left");
+			});
+		try {
+			const copy = await duplicateProject(alice, workspaceId, project.id, "Lab copy");
+			expect(copy.json()).toMatchObject({ code: "STORAGE_FULL" });
+			expect(deletes).toHaveBeenCalled();
+		} finally {
+			copying.mockRestore();
+			deletes.mockRestore();
+		}
+	},
+);

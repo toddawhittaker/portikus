@@ -469,7 +469,7 @@ test("a null level returns the controller to the level it started with", async (
 	}
 });
 
-test("a request logs one line, and an Incus failure names the reason", async () => {
+test("a request logs one line, and an Incus failure names its code only", async () => {
 	const { logged, requests } = buildLogging();
 	try {
 		const ok = await logged.inject({
@@ -491,7 +491,8 @@ test("a request logs one line, and an Incus failure names the reason", async () 
 		const line = requests()[1];
 		expect(line?.level).toBe("error");
 		expect(line?.code).toBe("INCUS_UNAVAILABLE");
-		expect(line?.error).toBe("fake error: INCUS_UNAVAILABLE");
+		// A response body's message is never logged (STACK.md §15).
+		expect(line?.error).toBeUndefined();
 	} finally {
 		await logged.close();
 	}

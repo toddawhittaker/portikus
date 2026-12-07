@@ -27,6 +27,21 @@ vi.mock("../../terminal/webglRenderer.js", () => ({
 	enableWebglRenderer: vi.fn(() => dropWebgl),
 }));
 
+const opened = vi.hoisted(() => ({
+	options: [] as unknown[],
+}));
+
+vi.mock("@xterm/xterm", async () => {
+	const actual = await vi.importActual<typeof import("@xterm/xterm")>("@xterm/xterm");
+	class RecordingTerminal extends actual.Terminal {
+		constructor(options?: ConstructorParameters<typeof actual.Terminal>[0]) {
+			super(options);
+			opened.options.push(options);
+		}
+	}
+	return { ...actual, Terminal: RecordingTerminal };
+});
+
 const PATH = "/courses/c1/live-help/s1/terminals/t1/ws";
 
 const sockets: FakeWebSocket[] = [];
@@ -54,6 +69,7 @@ class FakeWebSocket {
 }
 
 afterEach(() => {
+	opened.options.length = 0;
 	cleanup();
 	vi.clearAllMocks();
 	sockets.length = 0;
@@ -431,4 +447,10 @@ test("the scroll box is a named region the keyboard can reach, and says how to l
 		.join(" ");
 	expect(words).toContain("Alt+Shift+Q leaves the terminal.");
 	expect(words).toContain("Tab also leaves it.");
+});
+
+test("the helper terminal turns xterm's own logging off, so parser errors never reach the console", () => {
+	renderTerminal();
+	expect(opened.options).toHaveLength(1);
+	expect(opened.options[0]).toMatchObject({ logLevel: "off" });
 });

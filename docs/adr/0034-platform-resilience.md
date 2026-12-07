@@ -1,6 +1,6 @@
 # 0034. Platform resilience: restarts, priority, bounded calls, cached preview checks and a fail-fast storage pool
 
-- **Status**: Accepted
+- **Status**: Accepted; amended by Epic 30 (see "Amended by Epic 30")
 - **Date**: 2026-09-26
 - **References**: SPEC.md sections 4.3, 5.3, 6.5, 20.1, 24.7 and 25.3;
   STACK.md section 23; ADR 0033; issues #611 to #617

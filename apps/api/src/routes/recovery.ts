@@ -248,8 +248,12 @@ export function registerRecoveryRoutes(
 
 			const point = await ownedPoint(params.rpid, project.id, scope.workspaceId, reply);
 			if (!point) return;
-			const agent = requireAgent(scope, reply);
-			if (!agent) return;
+			const unbound = requireAgent(scope, reply);
+			if (!unbound) return;
+			// A restore writes over the folder, and its safety point reads it, so
+			// both are refused when another folder now has the project's name
+			// (SPEC.md §7.6).
+			const agent = unbound.forDirectory(project.directory_id);
 			const key = `restore:${project.id}:${point.id}:${body.skipSafetyPoint === true}`;
 			const input = {
 				workspaceId: scope.workspaceId,
