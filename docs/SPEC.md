@@ -970,6 +970,21 @@ a recovery archive, has a different identity and is honestly a new project. A
 directory whose identity belongs to no row is discovered under the existing
 rule: only if it is a Git repository.
 
+A replaced directory. A row whose recorded identity differs from the
+directory now at its slug, and that no listed directory carrying its own
+identity can take back, is returned with `missing: true` and gets
+`missing_since` like any missing row: the directory at that slug is a
+different project, even under the same name. While the old row holds the
+slug, the replacement is not discovered, because a slug names one row; once
+the student deletes the old row, which leaves the replacement in place, the
+next listing discovers it under the rule above. The control plane sends the
+row's recorded identity in `x-portikus-directory-id` with every agent call
+for that project: the owner's file, Git, checks, archive, rename, duplicate,
+Git init and delete calls, and every shared read (§5.2), so neither the owner
+nor an instructor holding the old project's share reaches the replacement. A
+row with no identity recorded yet is served as before until a listing records
+one.
+
 Rename changes the name, the slug, and the directory together. A row with no
 recorded directory identity first gets one from the agent's listing, so a
 failure between the folder move and the row update is healed by the next
@@ -5904,6 +5919,14 @@ the folder into place through the handle of the zip's folder; on any failure
 nothing is left behind.
 
 Added by the 2026-12 security review (#2467): a shared read is checked against the share's one course. The viewer must still be an instructor of that course on every read, and ending a share stops further reads at once (section 5.2).
+
+A shared read, and every owner operation that changes or exports a project,
+names the directory identity the project row recorded, and the agent refuses
+it when the directory at the slug is another one (section 7.6). A share
+therefore never follows a folder name to a replacement directory. A shared
+file read takes one of the workspace's relay slots and the owner's read
+budgets (section 11.2): a file shown as text is read whole under the editor's
+cap and time budget, and an image or PDF streams under the idle budget.
 
 ### 24.7 Preview gateway security
 

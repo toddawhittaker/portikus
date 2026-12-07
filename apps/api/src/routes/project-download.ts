@@ -67,8 +67,9 @@ export function registerProjectDownloadRoute(
 		if (!scope) return;
 		const row = await ownedProject(scope.workspaceId, params.pid, reply);
 		if (!row) return;
-		const agent = requireAgent(scope, reply);
-		if (!agent) return;
+		const unbound = requireAgent(scope, reply);
+		if (!unbound) return;
+		const agent = unbound.forDirectory(row.directory_id);
 
 		// The path is checked here as well as in the agent, so a traversal
 		// attempt never leaves the control plane (SPEC.md §11.1, §24.6).

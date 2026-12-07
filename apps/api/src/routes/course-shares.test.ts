@@ -1,14 +1,18 @@
+import { get as httpGet } from "node:http";
+import type { AddressInfo } from "node:net";
 import { csrfHeaders } from "@portikus/auth/testing";
 import {
 	CourseSharesResponse,
 	type GitStatus,
+	MAX_EDITOR_FILE_BYTES,
 	SharedChecksResponse,
 	SharedGitDiffResponse,
 	SharedGitStatusResponse,
 	SharedTreeResponse,
 } from "@portikus/contracts";
 import { dbDescribe, insertTestLtiMembership } from "@portikus/db/testing";
-import { beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
+import { AgentClient } from "../agent-client.js";
 import {
 	buildMatrixWorld,
 	MATRIX_MOCK_USERS,
@@ -734,3 +738,200 @@ dbDescribe("the view and the student's workspace", () => {
 		expect(views).toEqual([]);
 	});
 });
+
+/** The owner's listing, which records each row's directory identity. */
+async function ownerListing(student: MatrixWorld["a"]) {
+	const res = await apiWorld.app.inject({
+		url: `/workspaces/${student.workspaceId}/projects`,
+		headers: { cookie: student.jar.cookieHeader() },
+	});
+	expect(res.statusCode).toBe(200);
+	return res.json().projects as Array<Record<string, unknown>>;
+}
+
+async function testHook(method: string, path: string, body?: unknown) {
+	const res = await fetch(`http://127.0.0.1:${apiWorld.agent.port}/__test/${path}`, {
+		method,
+		headers: body === undefined ? {} : { "content-type": "application/json" },
+		body: body === undefined ? undefined : JSON.stringify(body),
+	});
+	expect(res.status).toBe(204);
+}
+
+dbDescribe("a shared project's directory identity (SPEC.md §7.6)", () => {
+	test("reused slug does not inherit the original share", async () => {
+		await share(world.a.projectId);
+		await seedFile(world.a, "notes.txt", "original");
+		await ownerListing(world.a);
+		const before = await asInstructor(sharedUrl("file?path=notes.txt"));
+		expect(before.body).toBe("original");
+
+		// The student removes the folder and makes a different one of the same name.
+		const key = keyOf(world.a);
+		await testHook("DELETE", `projects/${world.a.projectSlug}?key=${key}`);
+		await testHook("POST", "projects", { slug: world.a.projectSlug, key });
+		await seedFile(world.a, "notes.txt", "replacement");
+
+		for (const route of READS) {
+			const res = await asInstructor(sharedUrl(route));
+			expect(res.statusCode, route).toBe(404);
+			expect(res.body).not.toContain("replacement");
+		}
+
+		// The owner's listing shows the old project missing, and does not
+		// discover the replacement while the old row holds its slug.
+		const listed = await ownerListing(world.a);
+		const old = listed.find((project) => project.id === world.a.projectId);
+		expect(old?.missing).toBe(true);
+		expect(old?.isGitRepo).toBe(false);
+		expect(
+			listed.filter((project) => project.slug === world.a.projectSlug),
+		).toHaveLength(1);
+		const row = await apiWorld.db
+			.selectFrom("projects")
+			.select("missing_since")
+			.where("id", "=", world.a.projectId)
+			.executeTakeFirstOrThrow();
+		expect(row.missing_since).not.toBeNull();
+	});
+
+	test("a genuine directory rename preserves the share", async () => {
+		await share(world.a.projectId);
+		await seedFile(world.a, "notes.txt", "kept");
+		await ownerListing(world.a);
+
+		await testHook(
+			"POST",
+			`projects/${world.a.projectSlug}/move?key=${keyOf(world.a)}`,
+			{
+				to: "renamed-in-shell",
+			},
+		);
+		const listed = await ownerListing(world.a);
+		const moved = listed.find((project) => project.id === world.a.projectId);
+		expect(moved).toMatchObject({ slug: "renamed-in-shell", missing: false });
+
+		const res = await asInstructor(sharedUrl("file?path=notes.txt"));
+		expect(res.statusCode).toBe(200);
+		expect(res.body).toBe("kept");
+	});
+});
+
+/**
+ * A fake agent answer for a shared file read: `body` streams with no length,
+ * and the request's signal errors it, as a dropped fetch does.
+ */
+function streamedAnswer(
+	signal: AbortSignal | undefined,
+	pull: (controller: ReadableStreamDefaultController<Uint8Array>) => void,
+	onClose: () => void = () => {},
+): Response {
+	const body = new ReadableStream<Uint8Array>({
+		start(controller) {
+			signal?.addEventListener("abort", () => {
+				onClose();
+				controller.error(new Error("aborted"));
+			});
+		},
+		pull,
+		cancel: onClose,
+	});
+	return new Response(body, { status: 200, headers: { "content-type": "text/plain" } });
+}
+
+dbDescribe("shared file reads keep to the relay budgets (SPEC.md §24.2)", () => {
+	test("an oversized shared read of unknown length is refused", async () => {
+		await share(world.a.projectId);
+		let sent = 0;
+		let closed = false;
+		const chunk = new Uint8Array(64 * 1024).fill(0x61);
+		const spy = vi
+			.spyOn(AgentClient.prototype, "fetchRaw")
+			.mockImplementation(async (_method, _path, options) =>
+				streamedAnswer(
+					options?.signal,
+					(controller) => {
+						sent += chunk.length;
+						controller.enqueue(chunk);
+					},
+					() => {
+						closed = true;
+					},
+				),
+			);
+		try {
+			const res = await asInstructor(sharedUrl("file?path=big.txt"));
+			expect(res.statusCode).toBe(413);
+			expect(res.json().code).toBe("FILE_TOO_LARGE");
+			await vi.waitFor(() => expect(closed).toBe(true));
+			expect(sent).toBeLessThan(4 * MAX_EDITOR_FILE_BYTES);
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
+	test("a stalled shared stream releases its relay slot", async () => {
+		await share(world.a.projectId);
+		let open = 0;
+		const spy = vi
+			.spyOn(AgentClient.prototype, "fetchRaw")
+			.mockImplementation(async (_method, path, options) => {
+				if (!path.includes("slow.png")) {
+					return new Response("done", { status: 200 });
+				}
+				open += 1;
+				let started = false;
+				let closed = false;
+				return streamedAnswer(
+					options?.signal,
+					(controller) => {
+						// Headers and a first chunk, then nothing more.
+						if (!started) controller.enqueue(new TextEncoder().encode("start"));
+						started = true;
+					},
+					() => {
+						if (!closed) open -= 1;
+						closed = true;
+					},
+				);
+			});
+		await apiWorld.app.listen({ port: 0, host: "127.0.0.1" });
+		const origin = `http://127.0.0.1:${(apiWorld.app.server.address() as AddressInfo).port}`;
+		const stalled: { leave: () => void }[] = [];
+		try {
+			for (let i = 0; i < 4; i += 1) {
+				const read = await startRead(
+					`${origin}${sharedUrl("file?path=slow.png&inline=1")}`,
+				);
+				expect(read.status).toBe(200);
+				stalled.push(read);
+			}
+			const fifth = await asInstructor(sharedUrl("file?path=ok.png&inline=1"));
+			expect(fifth.statusCode).toBe(429);
+			expect(fifth.json().code).toBe("TOO_MANY_RELAYS");
+
+			for (const read of stalled) read.leave();
+			await vi.waitFor(() => expect(open).toBe(0));
+			const next = await asInstructor(sharedUrl("file?path=ok.png&inline=1"));
+			expect(next.statusCode).toBe(200);
+		} finally {
+			for (const read of stalled) read.leave();
+			spy.mockRestore();
+		}
+	});
+});
+
+/** A shared read on a connection of its own; `leave` drops it, as a browser does. */
+function startRead(target: string): Promise<{ status: number; leave: () => void }> {
+	return new Promise((resolve, reject) => {
+		const request = httpGet(
+			target,
+			{ agent: false, headers: { cookie: world.instructor.cookieHeader() } },
+			(response) => {
+				resolve({ status: response.statusCode ?? 0, leave: () => request.destroy() });
+			},
+		);
+		request.on("error", () => {});
+		request.once("error", reject);
+	});
+}

@@ -101,9 +101,10 @@ export function registerProjectDeleteRoute(
 		}
 
 		try {
-			await agent.deleteProject(row.slug);
+			await agent.forDirectory(row.directory_id).deleteProject(row.slug);
 		} catch (error) {
-			// A directory that is already gone still leaves a row to remove.
+			// A directory that is already gone, or that another directory has
+			// replaced, still leaves a row to remove; a replacement is left alone.
 			const gone =
 				error instanceof AgentCallError && error.code === "PROJECT_NOT_FOUND";
 			if (!gone) return sendAgentError(reply, error);

@@ -264,6 +264,7 @@ export async function ownedProject(
 
 /** The project and agent one brokered project route works against. */
 export interface ProjectScope {
+	/** Bound to the directory the row recorded (SPEC.md §7.6). */
 	agent: AgentClient;
 	slug: string;
 	workspaceId: string;
@@ -291,5 +292,9 @@ export async function scopedProject(
 	if (!row) return null;
 	const agent = requireAgent(scope, reply);
 	if (!agent) return null;
-	return { agent, slug: row.slug, workspaceId: scope.workspaceId };
+	return {
+		agent: agent.forDirectory(row.directory_id),
+		slug: row.slug,
+		workspaceId: scope.workspaceId,
+	};
 }

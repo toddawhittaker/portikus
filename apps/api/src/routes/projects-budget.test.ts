@@ -6,9 +6,11 @@ import { AgentClient } from "../agent-client.js";
 import { settleOperation } from "../testing/project-operation.js";
 import { PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 import {
+	lockedProjectRoom,
 	MAX_PROJECT_ROWS,
 	PROJECT_LIMIT_MESSAGE,
 } from "../workspaces/project-budget.js";
+import { rowsInState } from "../workspaces/project-discovery.js";
 
 /**
  * One workspace holds a bounded number of project rows, discovered and made
@@ -345,3 +347,84 @@ dbTest(
 		);
 	},
 );
+
+dbTest("a listing of exactly the budget is not truncated", async () => {
+	await seedRows(MAX_PROJECT_ROWS);
+	const full = await rowsInState(world.db, workspaceId, "active");
+	expect(full).toMatchObject({ truncated: false });
+	expect(full.rows).toHaveLength(MAX_PROJECT_ROWS);
+
+	await seedRows(1, "extra");
+	const over = await rowsInState(world.db, workspaceId, "active");
+	expect(over).toMatchObject({ truncated: true });
+	expect(over.rows).toHaveLength(MAX_PROJECT_ROWS);
+});
+
+dbTest("a duplicate never leaves a copy on disk that the budget refuses", async () => {
+	const project = await post(`/workspaces/${workspaceId}/projects`, {
+		name: "lab",
+		source: "new",
+	});
+	expect(project.statusCode).toBe(201);
+	await seedRows(MAX_PROJECT_ROWS - 2);
+
+	// Another create tries for the last free place, under the budget lock,
+	// while the copy runs.
+	let racerFitted = false;
+	const copy = AgentClient.prototype.duplicateProject;
+	const spy = vi
+		.spyOn(AgentClient.prototype, "duplicateProject")
+		.mockImplementation(async function (this: AgentClient, slug, to) {
+			racerFitted = await world.db.transaction().execute(async (trx) => {
+				if ((await lockedProjectRoom(trx, workspaceId)) <= 0) return false;
+				await sql`insert into projects (workspace_id, slug, name, path, source)
+					values (${workspaceId}, 'racer', 'Racer', '/home/student/projects/racer', 'new')`.execute(
+					trx,
+				);
+				return true;
+			});
+			return copy.call(this, slug, to);
+		});
+	try {
+		const duplicated = await post(
+			`/workspaces/${workspaceId}/projects/${project.json().id}/duplicate`,
+			{ name: "lab copy" },
+		);
+		// The place was reserved before the copy began, so the copy keeps it.
+		expect(duplicated.statusCode).toBe(201);
+	} finally {
+		spy.mockRestore();
+	}
+	const row = await world.db
+		.selectFrom("projects")
+		.select("source")
+		.where("slug", "=", "lab-copy")
+		.executeTakeFirst();
+	expect(row?.source).toBe("new");
+	expect(world.agent.projects.has("lab-copy")).toBe(true);
+	expect(racerFitted).toBe(false);
+	expect(await rowCount()).toBe(MAX_PROJECT_ROWS);
+
+	// At the limit the duplicate is refused before anything is copied.
+	const refused = await post(
+		`/workspaces/${workspaceId}/projects/${project.json().id}/duplicate`,
+		{ name: "lab copy two" },
+	);
+	expect(refused.statusCode).toBe(409);
+	expect(world.agent.projects.has("lab-copy-two")).toBe(false);
+});
+
+dbTest("a duplicate whose copy fails leaves no row", async () => {
+	const project = await post(`/workspaces/${workspaceId}/projects`, {
+		name: "lab",
+		source: "new",
+	});
+	world.agent.projects.set("lab-copy", { isGitRepo: true });
+	const before = await rowCount();
+	const duplicated = await post(
+		`/workspaces/${workspaceId}/projects/${project.json().id}/duplicate`,
+		{ name: "lab copy" },
+	);
+	expect(duplicated.statusCode).toBe(409);
+	expect(await rowCount()).toBe(before);
+});
