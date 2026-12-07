@@ -41,7 +41,12 @@
 #     inside a kept set or an old one being removed do not stop the run;
 #   - a run that adds a set warns when a fake quota shows no disk or no
 #     file limit on DIR's filesystem, or when quota is not installed, and
-#     a run that adds nothing does not.
+#     a run that adds nothing does not;
+#   - each push that sends a set or fails records its result for the
+#     Backups tab (result, finish time, newest set on the target, target
+#     host, and nothing else: no user, path, key or error text, mode 0600),
+#     a push that is off or has nothing new records nothing, and a failure
+#     keeps the newest set already sent.
 #
 # Usage: ./infra/tests/backup-offsite-test.sh
 # shellcheck disable=SC2154  # pass and fail come from lib.sh
@@ -158,6 +163,11 @@ settings() { # TARGET
   printf 'target=%s\nport=%s\nbwlimit=0\n' "$1" "$port" >"${conf}/config"
 }
 pin() { echo "portikus-backup-offsite $(cut -d' ' -f1,2 "$1")" >"${conf}/known_hosts"; }
+result_file="${work}/state/result"
+# result_of KEY -- one field of the last push's result file.
+result_of() { sed -n "s/^$1=//p" "$result_file"; }
+# recorded_just_now -- the result's finish time is within the last minute.
+recorded_just_now() { local t; t=$(result_of finished_at); [[ "$t" =~ ^[0-9]+$ ]] && [ $(( $(date +%s) - t )) -lt 60 ]; }
 listing() { find "$1" -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//'; }
 me=$(id -un)
 good="${me}@127.0.0.1:${target}"
@@ -176,6 +186,7 @@ check "a good target is accepted" bash "$offsite" check
 settings ""
 out=$(bash "$offsite" push 2>&1)
 expect_eq "an empty target is off" "0 [backup-offsite] off: portikus_backup_offsite is empty" "$? ${out}"
+check "an off push records no result" test ! -e "$result_file"
 expect_eq "public-key needs a target" 1 "$(bash "$offsite" public-key >/dev/null 2>&1; echo $?)"
 
 echo "== the key"
@@ -202,6 +213,15 @@ out=$(bash "$offsite" push 2>&1)
 expect_eq "no pin: the push fails" 1 "$?"
 check "no pin: the message says how to pin" grep -q 'not pinned' <<<"$out"
 check "no pin: nothing reached the target" test -z "$(ls -A "$incoming")"
+expect_eq "no pin: the result says failed" failed "$(result_of result)"
+check "and when it finished" recorded_just_now
+expect_eq "and names only the target's host" 127.0.0.1 "$(result_of host)"
+expect_eq "and no set reached the target yet" "" "$(result_of newest_set)"
+expect_eq "the result holds only its four fields" "finished_at host newest_set result" \
+  "$(cut -d= -f1 "$result_file" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+check "and no user, path, key or reason" \
+  bash -c "! grep -qE '${me}|/|PRIVATE|ssh-|FAIL|pinned' '${result_file}'"
+expect_eq "the result is root-only (0600)" 600 "$(stat -c %a "$result_file")"
 check "a malformed pin is refused" bash -c "echo 'portikus-backup-offsite nonsense' >'${conf}/known_hosts'; ! bash '${offsite}' check"
 pin "${work}/sshd/other.pub"
 expect_eq "a wrong pin: the push fails" 1 "$(bash "$offsite" push >/dev/null 2>&1; echo $?)"
@@ -231,7 +251,14 @@ expect_eq "the copied files are 0600" 600 "$(stat -c %a "${incoming}/${newest}/h
 check "the unsigned set is named as skipped" grep -q 'skipping' <<<"$out"
 expect_eq "nothing outside incoming changed" incoming "$(listing "$target")"
 out=$(bash "$offsite" push 2>&1)
+expect_eq "the result says success" success "$(result_of result)"
+expect_eq "with the newest set sent" "$newest" "$(result_of newest_set)"
+expect_eq "and the target's host" 127.0.0.1 "$(result_of host)"
+check "and when it finished" recorded_just_now
+cp "$result_file" "${work}/result.first"
+out=$(bash "$offsite" push 2>&1)
 check "a second push sends nothing" grep -q 'already sent' <<<"$out"
+check "and leaves the last push's result as it was" diff "${work}/result.first" "$result_file"
 
 echo "== the target's prune"
 expect_eq "prune refuses a missing incoming folder" 1 "$(sh "$prune" "${work}/target" 3 >/dev/null 2>&1; echo $?)"
@@ -667,6 +694,12 @@ rm -rf "${work}/state"
 out=$(bash "$offsite" push 2>&1)
 expect_eq "a missing incoming folder fails the run" 1 "$?"
 check "and says what to check" grep -q 'incoming exists' <<<"$out"
+expect_eq "and the result says failed" failed "$(result_of result)"
+check "with no path or reason in it" bash -c "! grep -qE '/|incoming|rsync' '${result_file}'"
+printf '%s\n' "$old" >"${work}/state/sent"
+bash "$offsite" push >/dev/null 2>&1
+expect_eq "a later failure records failed" failed "$(result_of result)"
+expect_eq "and keeps the newest set already sent" "$old" "$(result_of newest_set)"
 
 echo
 echo "backup-offsite-test: ${pass} passed, ${fail} failed"

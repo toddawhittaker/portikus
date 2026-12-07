@@ -199,6 +199,53 @@ describe("the report", () => {
 		expect(BackupChannelReport.safeParse({ request: null, status }).success).toBe(true);
 	});
 
+	test("the off-site copy's status is optional, and holds only the result, time, newest set and host", () => {
+		const withOffsite = (offsite: unknown) =>
+			BackupChannelReport.safeParse({ request: null, status: { ...status, offsite } })
+				.success;
+		const push = {
+			result: "success",
+			finishedAt: "2026-09-27T03:00:00+00:00",
+			newestSet: "20260927T023000Z",
+			host: "backup.example.org",
+		};
+		expect(withOffsite({ setUp: false, lastPush: null })).toBe(true);
+		expect(withOffsite({ setUp: true, lastPush: null })).toBe(true);
+		expect(withOffsite({ setUp: true, lastPush: push })).toBe(true);
+		expect(withOffsite({ setUp: true, lastPush: { ...push, result: "failed" } })).toBe(
+			true,
+		);
+		expect(
+			withOffsite({ setUp: true, lastPush: { ...push, newestSet: null, host: null } }),
+		).toBe(true);
+		expect(withOffsite({ setUp: true, lastPush: { ...push, host: "10.0.0.5" } })).toBe(
+			true,
+		);
+		// Never a user, a path, a reason or anything out of form.
+		for (const host of ["copies@backup.example.org", "backup:/srv", "-x", "a b", ""]) {
+			expect(withOffsite({ setUp: true, lastPush: { ...push, host } })).toBe(false);
+		}
+		expect(
+			withOffsite({ setUp: true, lastPush: { ...push, host: "a".repeat(256) } }),
+		).toBe(false);
+		expect(withOffsite({ setUp: true, lastPush: { ...push, newestSet: "../x" } })).toBe(
+			false,
+		);
+		expect(withOffsite({ setUp: true, lastPush: { ...push, result: "partial" } })).toBe(
+			false,
+		);
+		expect(
+			withOffsite({ setUp: true, lastPush: { ...push, finishedAt: "soon" } }),
+		).toBe(false);
+		expect(
+			withOffsite({ setUp: true, lastPush: { ...push, error: "rsync failed" } }),
+		).toBe(false);
+		expect(withOffsite({ setUp: true, lastPush: push, target: "x@y:/z" })).toBe(false);
+		expect(withOffsite({ lastPush: null })).toBe(false);
+		// A VM's host, or an older one, sends none.
+		expect(BackupChannelReport.safeParse({ request: null, status }).success).toBe(true);
+	});
+
 	test("a set says whether it was made on request; older hosts leave it out", () => {
 		const set = status.sets[0];
 		const withSet = (extra: object) =>

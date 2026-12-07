@@ -20,6 +20,10 @@
 #   - the private key never reaches the VM, and counts as installed only when
 #     it is owner-only in an owner-only directory;
 #   - the status report has the contract's shape and stays under 256 KiB;
+#   - on a server that backs itself up (--local), the report says whether
+#     the off-site copy is set up and gives its last push's result, time,
+#     newest set and target host, each checked, and nothing else from its
+#     files; a VM's report has no off-site part;
 #   - a result the VM did not take is sent again on the next run.
 #
 # Usage: ./infra/tests/backup-channel-test.sh
@@ -157,6 +161,14 @@ if [ -n "${FAKE_RM_FAIL_FILE:-}" ]; then
 fi
 exec /usr/bin/rm "$@"
 EOF
+# portikus: the server's own CLI, as --local calls it through sudo.
+cat >"${work}/bin/portikus" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  "backup-channel pull") cat "$FAKE_DIR/pull" 2>/dev/null; rm -f "$FAKE_DIR/pull" ;;
+  "backup-channel report") cat >"$FAKE_DIR/last-report.json" ;;
+esac
+EOF
 chmod +x "${work}/bin/"*
 export FAKE_DIR="$fakes"
 FAKE_BACKUP_STAMP=$(date -u +%Y%m%dT%H%M%SZ)
@@ -258,7 +270,7 @@ assert len(raw.encode()) <= 262144, "over 256 KiB"
 r = json.loads(raw)
 assert set(r) == {"request", "status"}
 s = r["status"]
-assert set(s) == {"vm", "reportedAt", "nextRunAt", "lastRun", "lastFailure", "running", "keyInstalled", "sets", "dumps", "floor"}, set(s)
+assert set(s) - {"offsite"} == {"vm", "reportedAt", "nextRunAt", "lastRun", "lastFailure", "running", "keyInstalled", "sets", "dumps", "floor"}, set(s)
 assert set(s["floor"]) == {"keepComplete"}
 assert isinstance(s["floor"]["keepComplete"], int) and 0 <= s["floor"]["keepComplete"] <= 999
 ts = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?([+-]\d\d:\d\d|Z)")
@@ -284,6 +296,15 @@ if s["lastRun"] is not None:
 if s["lastFailure"] is not None:
     assert set(s["lastFailure"]) == {"at", "reason"} and len(s["lastFailure"]["reason"]) <= 300
 assert s["running"] is None or s["running"] == "nightly" or re.fullmatch(r"[0-9a-f-]{36}", s["running"])
+if "offsite" in s:
+    o = s["offsite"]
+    assert set(o) == {"setUp", "lastPush"} and isinstance(o["setUp"], bool)
+    p = o["lastPush"]
+    if p is not None:
+        assert set(p) == {"result", "finishedAt", "newestSet", "host"} and p["result"] in ("success", "failed")
+        assert ts.fullmatch(p["finishedAt"])
+        assert p["newestSet"] is None or re.fullmatch(r"[0-9]{8}T[0-9]{6}Z", p["newestSet"])
+        assert p["host"] is None or re.fullmatch(r"[A-Za-z0-9]([A-Za-z0-9.-]{0,252}[A-Za-z0-9])?", p["host"])
 q = r["request"]
 if q is not None:
     assert set(q) == {"id", "state", "error", "stamp"} and q["state"] in ("done", "failed")
@@ -310,6 +331,7 @@ expect "dumps are listed newest first" "[ \"\$(field \"[d['file'] for d in r['st
 expect "the next nightly run is reported" "[ \"\$(field \"r['status']['nextRunAt']\")\" = 2026-09-28T02:30:00+00:00 ]"
 expect "the last nightly run is reported" "[ \"\$(field \"r['status']['lastRun']['result']\")\" = success ]"
 expect "the key counts as installed when owner-only" "[ \"\$(field \"r['status']['keyInstalled']\")\" = True ]"
+expect "a VM's report has no off-site part" "[ \"\$(field \"'offsite' in r['status']\")\" = False ]"
 expect "every VM command ran as the operator" "! grep '^runuser' '$log' | grep -vqx \"runuser \$(id -un)\""
 
 reset
@@ -341,6 +363,57 @@ for i in $(seq 10 69); do
 done
 run_channel
 expect "at most 60 sets are reported, and the report stays under 256 KiB" shape_ok
+
+echo "--- the off-site copy, on a server that backs itself up ---"
+offsite_conf="${work}/offsite"
+offsite_state="${work}/offsite-state"
+run_local() {
+  PATH="${work}/bin:${PATH}" \
+    PORTIKUS_BACKUP_DIR="$backups" PORTIKUS_BACKUP_KEY="$key" PORTIKUS_BACKUP_CHANNEL_STATE="$state" \
+    PORTIKUS_BACKUP_CMD="${work}/bin/fake-backup" PORTIKUS_BACKUP_MIN_AGE_DAYS=0 PORTIKUS_BACKUP_KEEP_COMPLETE=1 \
+    PORTIKUS_OFFSITE_DIR="$offsite_conf" PORTIKUS_OFFSITE_STATE="$offsite_state" \
+    bash "$channel" --local >"${work}/out" 2>&1
+}
+offsite() { field "r['status']['offsite']"; }
+last_push() { field "r['status']['offsite']['lastPush']"; }
+reset
+rm -f "${fakes}/last-report.json"
+run_local
+expect "with no settings, the off-site copy is not set up" \
+  "[ \"\$(offsite)\" = \"{'setUp': False, 'lastPush': None}\" ] && shape_ok"
+mkdir -p "$offsite_conf" "$offsite_state"
+printf 'target=\nport=22\nbwlimit=0\n' >"${offsite_conf}/config"
+printf 'result=success\nfinished_at=1790475600\nnewest_set=%s\nhost=backup.example.org\n' "$NEWEST" >"${offsite_state}/result"
+run_local
+expect "with an empty target it is not set up, and an old result is not passed on" \
+  "[ \"\$(offsite)\" = \"{'setUp': False, 'lastPush': None}\" ]"
+printf 'target=copies@backup.example.org:/srv/portikus\nport=22\nbwlimit=0\n' >"${offsite_conf}/config"
+rm -f "${offsite_state}/result"
+run_local
+expect "set up with no push yet, there is no last push" \
+  "[ \"\$(offsite)\" = \"{'setUp': True, 'lastPush': None}\" ]"
+printf 'result=success\nfinished_at=1790475600\nnewest_set=%s\nhost=backup.example.org\n' "$NEWEST" >"${offsite_state}/result"
+run_local
+expect "a push that succeeded is reported with its time, newest set and host" \
+  "[ \"\$(last_push)\" = \"{'result': 'success', 'finishedAt': '2026-09-27T02:20:00+00:00', 'newestSet': '${NEWEST}', 'host': 'backup.example.org'}\" ] && shape_ok"
+expect "and nothing of the target's user or path" "! grep -qE 'copies|/srv/portikus' '${fakes}/last-report.json'"
+printf 'result=failed\nfinished_at=1790475600\nnewest_set=\nhost=127.0.0.1\n' >"${offsite_state}/result"
+run_local
+expect "a failed push is reported failed, with no set yet" \
+  "[ \"\$(field \"(r['status']['offsite']['lastPush']['result'], r['status']['offsite']['lastPush']['newestSet'])\")\" = \"('failed', None)\" ]"
+printf 'result=failed\nfinished_at=1790475600\nnewest_set=../x\nhost=copies@backup:/srv\nerror=rsync said secret\nuser=copies\n' >"${offsite_state}/result"
+run_local
+expect "a host or set out of form is dropped, and other lines are never passed on" \
+  "[ \"\$(last_push)\" = \"{'result': 'failed', 'finishedAt': '2026-09-27T02:20:00+00:00', 'newestSet': None, 'host': None}\" ] \
+    && ! grep -qE 'secret|copies|srv' '${fakes}/last-report.json' && shape_ok"
+for bad in 'result=maybe\nfinished_at=1790475600' 'result=success\nfinished_at=soon' \
+  'result=success\nfinished_at=\xc2\xb2' 'result=success\nfinished_at=1234567890123' 'result=success'; do
+  # shellcheck disable=SC2059  # the escapes in bad are meant
+  printf "${bad}\n" >"${offsite_state}/result"
+  run_local
+  expect "a result out of form gives no last push: ${bad}" "[ \"\$(last_push)\" = None ]"
+done
+rm -rf "$offsite_conf" "$offsite_state"
 
 echo "--- a lying VM: the request is refused and nothing runs ---"
 lie() {

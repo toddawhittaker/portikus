@@ -27,7 +27,8 @@
 #
 # Environment (for the tests; the unit sets none):
 #   PORTIKUS_OFFSITE_DIR    settings and SSH key (default /etc/portikus/backup-offsite)
-#   PORTIKUS_OFFSITE_STATE  remembers the last set sent (default /var/lib/portikus-backup-offsite)
+#   PORTIKUS_OFFSITE_STATE  remembers the last set sent, and the result of the last push
+#                           for the admin page's Backups tab (default /var/lib/portikus-backup-offsite)
 #   PORTIKUS_BACKUP_DIR     holds local/<set> (default /var/backups/portikus)
 #   PORTIKUS_BACKUP_KEY     the age identity sets are checked with (default /etc/portikus-backup/age-key.txt)
 set -euo pipefail
@@ -116,7 +117,25 @@ newest_complete() {
   done
 }
 
+# record_result success|failed -- the last push's outcome, which
+# backup-channel.sh reports to the Backups tab.  Only the result, the time, the
+# newest set on the target and the target's host: no user, path, key or error
+# text (STACK.md section 15).  The reason stays in this unit's journal.
+record_result() {
+  local h=""
+  [[ "${host:-}" =~ $HOST_PATTERN ]] && h=$host
+  mkdir -p "$STATE"
+  printf 'result=%s\nfinished_at=%s\nnewest_set=%s\nhost=%s\n' \
+    "$1" "$(date +%s)" "$(cat "${STATE}/sent" 2>/dev/null || true)" "$h" >"${STATE}/result.tmp"
+  mv "${STATE}/result.tmp" "${STATE}/result"
+}
+push_exit() {
+  local rc=$?
+  [ "$rc" = 0 ] || [ -z "$target" ] || record_result failed || true
+}
+
 push() {
+  trap push_exit EXIT
   read_config
   if [ -z "$target" ]; then
     info "off: portikus_backup_offsite is empty"
@@ -158,6 +177,7 @@ push() {
   mkdir -p "$STATE"
   printf '%s\n' "$newest" >"${STATE}/sent.tmp"
   mv "${STATE}/sent.tmp" "${STATE}/sent"
+  record_result success
   info "${newest} is in ${rpath%/}/incoming on ${host}; the target's portikus-offsite-prune moves it in"
 }
 
