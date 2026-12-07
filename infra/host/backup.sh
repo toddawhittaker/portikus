@@ -71,7 +71,7 @@ IDMAP_PATTERN='^\[[][{}":,A-Za-z0-9]{0,4096}\]$'
 # small: tarfile's member list is cleared as it goes, and only the first
 # bytes of Git HEAD and ref files are kept.
 INDEXER='
-import hashlib, json, sys, tarfile
+import hashlib, json, re, sys, tarfile
 mode, sum_path = sys.argv[1], sys.argv[2]
 budget, over_path = int(sys.argv[4]), sys.argv[5]
 max_path, max_entries = int(sys.argv[6]), int(sys.argv[7])
@@ -161,6 +161,10 @@ if mode == "tar":
         for repo, head in sorted(heads.items()):
             ref = head[5:].strip() if head.startswith("ref:") else None
             commit = refs.get((repo, ref)) if ref else head
+            # Only a SHA-1 or SHA-256 object id can be checked after a
+            # restore; anything else is recorded as no HEAD to check.
+            if not (commit and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit)):
+                commit = None
             record(index, {"git": repo, "ref": ref, "head": commit})
 while tee.read():
     pass

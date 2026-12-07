@@ -115,6 +115,10 @@ age_bound() { echo $(($1 + ($1 / 65536 + 1) * 16 + 65536)); }
 # relative paths, so another account that can write DIR cannot swap it out.
 private_stage() { (umask 077 && mktemp -d -p "$1" "${2}.XXXXXX"); }
 
+# room_for DIR BYTES -- whether DIR's filesystem has BYTES free, so a
+# restore refuses up front rather than failing part way through its copy.
+room_for() { [ "$(df -B1 --output=avail "$1" | tail -1 | tr -d ' ')" -ge "$2" ]; }
+
 # stage_file SRC DEST LIMIT -- copy SRC to a new DEST, only when SRC is a
 # regular file of at most LIMIT bytes, opened without following a link.
 # What a restore checks and then consumes is DEST, never SRC again.
