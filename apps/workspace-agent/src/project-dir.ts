@@ -9,7 +9,7 @@
  * gives the same confinement one step at a time.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
-import { constants, type Stats } from "node:fs";
+import { type BigIntStats, constants, type Stats } from "node:fs";
 import { type FileHandle, lstat, mkdir, open } from "node:fs/promises";
 import { join } from "node:path";
 import { PROJECT_SLUG_PATTERN } from "@portikus/contracts";
@@ -135,9 +135,26 @@ export function expectDirectoryIdentity(
 	expectedDirectory.run({ slug, id }, done);
 }
 
-/** The directory's identity: its inode number, which `mv` keeps (SPEC.md §7.6). */
-export function identityOf(info: Stats): string {
-	return String(info.ino);
+/**
+ * A directory's identity: its inode number and creation time, both of which
+ * `mv` keeps (SPEC.md §7.6). The inode alone is not enough: a filesystem
+ * hands a freed inode straight back, so a folder deleted and made again at
+ * the same name would otherwise pass for the original. The creation time is
+ * 0 where the filesystem does not record one.
+ */
+export async function identityOf(dir: FileHandle): Promise<string> {
+	const info: BigIntStats = await dir.stat({ bigint: true });
+	return `${info.ino}:${info.birthtimeNs}`;
+}
+
+/**
+ * Whether an expected identity names the directory whose identity is `id`.
+ * A value stored before identities carried the creation time is the inode
+ * alone, and still matches its own directory until the next listing
+ * rewrites it.
+ */
+function matchesIdentity(expected: string, id: string): boolean {
+	return expected === id || (!expected.includes(":") && id.startsWith(`${expected}:`));
 }
 
 /** One project directory, held open with the projects root it was opened from. */
@@ -174,9 +191,9 @@ export async function openProject(homeDir: string, slug: string): Promise<OpenPr
 	const root = await openProjectsRoot(homeDir);
 	try {
 		const dir = await openSlug(root, slug);
-		const id = identityOf(await dir.stat());
+		const id = await identityOf(dir);
 		const expected = expectedDirectory.getStore();
-		if (expected?.slug === slug && expected.id !== id) {
+		if (expected?.slug === slug && !matchesIdentity(expected.id, id)) {
 			await dir.close();
 			throw notFound();
 		}

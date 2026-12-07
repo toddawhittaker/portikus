@@ -1,4 +1,8 @@
-import { AgentErrorCode, UNKNOWN_REF_MESSAGE } from "@portikus/contracts";
+import {
+	AgentErrorCode,
+	NOT_A_REPOSITORY_MESSAGE,
+	UNKNOWN_REF_MESSAGE,
+} from "@portikus/contracts";
 import type { FastifyReply } from "fastify";
 import { describe, expect, test, vi } from "vitest";
 import { AgentCallError } from "../agent-client.js";
@@ -37,16 +41,31 @@ describe("sendAgentError", () => {
 		}
 	});
 
-	test("relays the fixed unknown-ref message, which carries no workspace text", () => {
+	test.each([UNKNOWN_REF_MESSAGE, NOT_A_REPOSITORY_MESSAGE])(
+		"relays the agent's fixed message %j, which carries no workspace text",
+		(message) => {
+			const reply = fakeReply();
+			sendAgentError(
+				reply as unknown as FastifyReply,
+				new AgentCallError("BAD_REQUEST", message),
+			);
+			expect(reply.send).toHaveBeenCalledWith({ code: "VALIDATION_FAILED", message });
+		},
+	);
+
+	test("replaces any other BAD_REQUEST message, even one that starts like a fixed one", () => {
 		const reply = fakeReply();
 		sendAgentError(
 			reply as unknown as FastifyReply,
-			new AgentCallError("BAD_REQUEST", UNKNOWN_REF_MESSAGE),
+			new AgentCallError(
+				"BAD_REQUEST",
+				`${NOT_A_REPOSITORY_MESSAGE} /home/student/secret`,
+			),
 		);
-		expect(reply.send).toHaveBeenCalledWith({
-			code: "VALIDATION_FAILED",
-			message: UNKNOWN_REF_MESSAGE,
-		});
+		const body = reply.send.mock.calls[0]?.[0] as { code: string; message: string };
+		expect(body.code).toBe("VALIDATION_FAILED");
+		expect(body.message).not.toContain("secret");
+		expect(body.message).not.toBe(NOT_A_REPOSITORY_MESSAGE);
 	});
 
 	test.each([

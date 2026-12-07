@@ -13,6 +13,7 @@ import {
 	readFile,
 	rename,
 	rm,
+	stat,
 	symlink,
 	writeFile,
 } from "node:fs/promises";
@@ -327,5 +328,59 @@ describe("the expected directory identity", () => {
 		expect((await readdir(projectsRoot)).sort()).toEqual(["alpha", "alpha-old"]);
 		expect((await readdir(project)).sort()).toEqual(["starter.zip", "sub"]);
 		expect(await readFile(join(project, "sub", "a.txt"), "utf8")).toBe("replacement");
+	});
+
+	test("a folder deleted and made again at the name is a stranger, even on the same inode", async () => {
+		const id = await identity();
+		const inode = (await stat(project)).ino;
+		await rm(project, { recursive: true });
+		await mkdir(join(project, "sub"), { recursive: true });
+		await writeFile(join(project, "sub", "a.txt"), "replacement");
+		// ext4 hands a freed inode straight back; the check must not rest on it.
+		if ((await stat(project)).ino !== inode) {
+			console.warn(
+				"test filesystem did not reuse the inode; the reuse case is not exercised",
+			);
+		}
+		const headers = { [DIRECTORY_ID_HEADER]: id };
+		for (const url of [
+			"/projects/alpha/tree?path=sub",
+			"/projects/alpha/file?path=sub%2Fa.txt",
+		]) {
+			const answer = await call("GET", url, { headers });
+			expect(answer.statusCode, url).toBe(404);
+			expect(answer.json().error.code, url).toBe("PROJECT_NOT_FOUND");
+			expect(answer.body, url).not.toContain("replacement");
+		}
+		expect(await identity()).not.toBe(id);
+	});
+
+	test("a genuine rename keeps the identity", async () => {
+		const id = await identity();
+		await rename(project, join(projectsRoot, "beta"));
+		const listed = (await call("GET", "/projects")).json().projects as {
+			slug: string;
+			directoryId: string;
+		}[];
+		expect(listed).toEqual([
+			expect.objectContaining({ slug: "beta", directoryId: id }),
+		]);
+		const answer = await call("GET", "/projects/beta/file?path=sub%2Fa.txt", {
+			headers: { [DIRECTORY_ID_HEADER]: id },
+		});
+		expect(answer.statusCode).toBe(200);
+	});
+
+	test("an identity stored as the inode alone still matches its own folder", async () => {
+		const inode = String((await stat(project)).ino);
+		expect(await identity()).toMatch(new RegExp(`^${inode}:\\d+$`));
+		const own = await call("GET", "/projects/alpha/file?path=sub%2Fa.txt", {
+			headers: { [DIRECTORY_ID_HEADER]: inode },
+		});
+		expect(own.statusCode).toBe(200);
+		const other = await call("GET", "/projects/alpha/file?path=sub%2Fa.txt", {
+			headers: { [DIRECTORY_ID_HEADER]: `${inode}1` },
+		});
+		expect(other.json().error.code).toBe("PROJECT_NOT_FOUND");
 	});
 });

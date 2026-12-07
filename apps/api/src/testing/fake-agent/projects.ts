@@ -27,6 +27,15 @@ const GIT_FAILURES: [string, AgentErrorCode][] = [
 ];
 
 /** The ~/projects routes, like the agent's projects.ts (SPEC.md §10). */
+
+/**
+ * The real agent's identity check: an exact match, or an inode-only value
+ * stored before identities carried the creation time (SPEC.md §7.6).
+ */
+function matchesIdentity(expected: string, id: string): boolean {
+	return expected === id || (!expected.includes(":") && id.startsWith(`${expected}:`));
+}
+
 export function registerProjectRoutes(app: FastifyInstance, s: FakeAgentState): void {
 	const {
 		gitAnswers,
@@ -47,7 +56,10 @@ export function registerProjectRoutes(app: FastifyInstance, s: FakeAgentState): 
 		const slug = (request.params as { slug?: unknown } | undefined)?.slug;
 		if (typeof expected !== "string" || typeof slug !== "string") return;
 		const here = dirs(request).get(slug);
-		if (here?.directoryId !== undefined && here.directoryId !== expected) {
+		if (
+			here?.directoryId !== undefined &&
+			!matchesIdentity(expected, here.directoryId)
+		) {
 			return projectNotFound(reply);
 		}
 	});

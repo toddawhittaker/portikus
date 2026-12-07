@@ -200,13 +200,18 @@ async function readEditorBytes(handle: FileHandle): Promise<Buffer> {
 
 /**
  * The etag of an open file, leaving it open. Every etag a conditional save
- * can carry came from a file within the editor's budget, so a larger file is
- * refused rather than hashed.
+ * can carry came from a file within the editor's budget, so a larger file
+ * can match none of them: it is not hashed, and reads as null.
  */
-async function hashHandle(handle: FileHandle): Promise<string> {
-	return createHash("sha256")
-		.update(await readEditorBytes(handle))
-		.digest("hex");
+async function hashHandle(handle: FileHandle): Promise<string | null> {
+	let bytes: Buffer;
+	try {
+		bytes = await readEditorBytes(handle);
+	} catch (error) {
+		if (error instanceof AgentFailure && error.code === "FILE_TOO_LARGE") return null;
+		throw error;
+	}
+	return createHash("sha256").update(bytes).digest("hex");
 }
 
 function sniffContentType(sample: Buffer): string {
@@ -323,7 +328,7 @@ export interface WriteOptions {
 }
 
 /** The hash of the file `name` in `parent`, opened without following a link. */
-async function hashAt(parent: FileHandle, name: string): Promise<string> {
+async function hashAt(parent: FileHandle, name: string): Promise<string | null> {
 	const handle = await openLocatedFile({ parent, name, rel: name, info: null });
 	try {
 		return await hashHandle(handle);

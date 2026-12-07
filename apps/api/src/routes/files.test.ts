@@ -862,34 +862,42 @@ dbTest("an agent's HTML content type is never relayed", async () => {
 });
 
 // SPEC.md §24.1: a refusal's etag is the agent's, so only a well-formed one
-// reaches the browser.
-dbTest("a malformed etag on an agent refusal is not passed on", async () => {
-	const rude = await startStub((_request, response) => {
-		response.writeHead(412, { "content-type": "application/json", etag: "not quoted" });
-		response.end(JSON.stringify({ error: { code: "FILE_CHANGED", message: "stale" } }));
-	});
-	const port = (rude.address() as AddressInfo).port;
-	const other = await appAgainst(port);
-	try {
-		const response = await fetch(
-			`${other.origin}/workspaces/${workspaceId}/projects/${projectId}/file?path=a.txt`,
-			{
-				method: "PUT",
-				headers: {
-					...csrfHeaders(alice, PUBLIC_URL),
-					"content-type": "text/plain",
-					"if-match": "a".repeat(64),
+// reaches the browser. SPEC.md §13.5: a file past the editor's budget has no
+// etag, and its refusal still reaches the editor as a plain 412.
+for (const [label, etag] of [
+	["a malformed etag on an agent refusal is not passed on", { etag: "not quoted" }],
+	["an agent refusal with no etag is relayed as a 412 without one", {}],
+] as const)
+	dbTest(label, async () => {
+		const rude = await startStub((_request, response) => {
+			response.writeHead(412, { "content-type": "application/json", ...etag });
+			response.end(
+				JSON.stringify({ error: { code: "FILE_CHANGED", message: "stale" } }),
+			);
+		});
+		const port = (rude.address() as AddressInfo).port;
+		const other = await appAgainst(port);
+		try {
+			const response = await fetch(
+				`${other.origin}/workspaces/${workspaceId}/projects/${projectId}/file?path=a.txt`,
+				{
+					method: "PUT",
+					headers: {
+						...csrfHeaders(alice, PUBLIC_URL),
+						"content-type": "text/plain",
+						"if-match": "a".repeat(64),
+					},
+					body: "text",
 				},
-				body: "text",
-			},
-		);
-		expect(((await response.json()) as { code: string }).code).toBe("FILE_CHANGED");
-		expect(response.headers.get("etag")).toBeNull();
-	} finally {
-		await other.close();
-		await new Promise<void>((resolve) => rude.close(() => resolve()));
-	}
-});
+			);
+			expect(response.status).toBe(412);
+			expect(((await response.json()) as { code: string }).code).toBe("FILE_CHANGED");
+			expect(response.headers.get("etag")).toBeNull();
+		} finally {
+			await other.close();
+			await new Promise<void>((resolve) => rude.close(() => resolve()));
+		}
+	});
 
 // SPEC.md §24.1: the agent's reply is untrusted, so an endless image body
 // is cut off at the cap instead of being buffered whole.

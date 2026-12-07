@@ -118,7 +118,7 @@ export async function listProjects(homeDir: string): Promise<AgentProject[]> {
 				projects.push({
 					slug: entry.name,
 					isGitRepo: await isGitRepo(dir),
-					directoryId: identityOf(await dir.stat()),
+					directoryId: await identityOf(dir),
 				});
 			} finally {
 				await dir.close();
