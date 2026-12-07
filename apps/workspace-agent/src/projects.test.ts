@@ -768,7 +768,9 @@ test("a symlink to a file past the download cap is refused", async () => {
 	await sparse(join(alpha, "big.bin"), MAX_DOWNLOAD_BYTES + 1);
 	await symlink("big.bin", join(alpha, "link.bin"));
 	await expect(
-		withProject(homeDir, "alpha", (project) => checkProjectDownload(project, ["link.bin"])),
+		withProject(homeDir, "alpha", (project) =>
+			checkProjectDownload(project, ["link.bin"]),
+		),
 	).rejects.toMatchObject({ code: "FILE_TOO_LARGE" });
 });
 

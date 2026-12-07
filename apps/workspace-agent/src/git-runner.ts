@@ -234,7 +234,10 @@ export async function readOnlyPolicy(
 	cwd: string,
 	timeoutMs: number = GIT_TIMEOUT_MS,
 ): Promise<ReadOnlyPolicy> {
-	return { cwd, config: [...READ_ONLY_CONFIG, ...(await filterOverrides(cwd, timeoutMs))] };
+	return {
+		cwd,
+		config: [...READ_ONLY_CONFIG, ...(await filterOverrides(cwd, timeoutMs))],
+	};
 }
 
 /** Commands that read no file content, so no filter can run and none need listing. */

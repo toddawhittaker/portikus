@@ -106,9 +106,7 @@ test("a selected file named with a drive letter is left out of a selection", asy
 	await writeFile(join(project, "keep.txt"), "kept\n");
 	await writeFile(join(project, "C:evil"), "x\n");
 
-	const zip = await collect(
-		await archive(["keep.txt", "C:evil"]),
-	);
+	const zip = await collect(await archive(["keep.txt", "C:evil"]));
 	expect(await entries(zip)).toEqual(["keep.txt"]);
 });
 
@@ -138,7 +136,5 @@ test("a symlink deleted between lstat and readlink is left out", async () => {
 test("any other readlink error still ends the download", async () => {
 	await symlink("keep.txt", join(project, UNREADABLE_LINK));
 
-	await expect(
-		archive().then(collect),
-	).rejects.toMatchObject({ code: "EACCES" });
+	await expect(archive().then(collect)).rejects.toMatchObject({ code: "EACCES" });
 });

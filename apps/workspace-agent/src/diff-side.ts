@@ -2,10 +2,11 @@
  * One side of a file diff and how a pair of sides becomes a `GitDiff`
  * (SPEC.md §12.6). Shared by the HEAD, Git-ref and recovery-point diffs.
  */
-import { type GitDiff, MAX_DIFF_SIDE_BYTES } from "@portikus/contracts";
+
 import type { FileHandle } from "node:fs/promises";
-import { type BoundedRead, readBounded } from "./bounded-read.js";
+import { type GitDiff, MAX_DIFF_SIDE_BYTES } from "@portikus/contracts";
 import { locate, openLocatedFile } from "./beneath.js";
+import { type BoundedRead, readBounded } from "./bounded-read.js";
 import type { OpenProject } from "./project-dir.js";
 
 const SNIFF_BYTES = 8 * 1024;

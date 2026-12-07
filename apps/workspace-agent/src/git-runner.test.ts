@@ -61,14 +61,20 @@ test("a diff lists the filters once for all of its Git reads", async () => {
 
 test("rev-parse and cat-file -t run without a filter listing", async () => {
 	spawned.length = 0;
-	expect((await readGit(["rev-parse", "--verify", "HEAD"], project, 4096)).ok).toBe(true);
-	expect((await readGit(["cat-file", "-t", "HEAD:a.txt"], project, 4096)).ok).toBe(true);
+	expect((await readGit(["rev-parse", "--verify", "HEAD"], project, 4096)).ok).toBe(
+		true,
+	);
+	expect((await readGit(["cat-file", "-t", "HEAD:a.txt"], project, 4096)).ok).toBe(
+		true,
+	);
 	expect(listings()).toBe(0);
 	expect(spawned).toHaveLength(2);
 });
 
 test("any other read lists the filters first", async () => {
 	spawned.length = 0;
-	expect((await readGit(["cat-file", "-p", "HEAD:a.txt"], project, 4096)).ok).toBe(true);
+	expect((await readGit(["cat-file", "-p", "HEAD:a.txt"], project, 4096)).ok).toBe(
+		true,
+	);
 	expect(listings()).toBe(1);
 });

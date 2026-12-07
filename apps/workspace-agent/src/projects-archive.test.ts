@@ -65,7 +65,11 @@ beforeEach(async () => {
 });
 
 /** Zip the paths of a project under `root`; no path means the whole project. */
-function archive(slug: string, paths: string[] = [], signal = new AbortController().signal) {
+function archive(
+	slug: string,
+	paths: string[] = [],
+	signal = new AbortController().signal,
+) {
 	return archiveProjectPaths(root, slug, paths, signal);
 }
 
