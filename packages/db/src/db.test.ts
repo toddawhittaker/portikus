@@ -2128,6 +2128,7 @@ describe("resource guard migration", MIGRATION_TEST_TIMEOUT, () => {
 					expect((await migrator.migrateDown()).error).toBeUndefined();
 					expect((await migrator.migrateDown()).error).toBeUndefined();
 					expect((await migrator.migrateDown()).error).toBeUndefined();
+					expect((await migrator.migrateDown()).error).toBeUndefined();
 					// A fresh run applies them by name.
 					const up = await migrator.migrateToLatest();
 					expect(up.error).toBeUndefined();
