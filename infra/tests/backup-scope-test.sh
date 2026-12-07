@@ -212,6 +212,8 @@ case "\$cmd" in
     fi
     cat "${work}/volume.tar.gz" ;;
   "incus image show"*) ;;
+  "sudo systemctl start portikus-api")
+    printf 'payloads still copied at API start: %s\n' "\$(find "${work}" -path '*/.restore.*/*.age' ! -name MANIFEST.age ! -name '*.index.age' | wc -l)" >>"\$FAKE_LOG" ;;
   "incus storage volume list"*) printf '%s\n' \${FAKE_EXISTING:-} ;;
   "incus storage volume file pull"*)
     path=\$(sed -E 's|^.* workspace-data ws-[0-9a-f]{24}-[a-z]+/(.*) - --project portikus\$|\1|' <<<"\$cmd")
@@ -518,9 +520,96 @@ expect "api.env is replaced by rename, with its old owner and mode" \
 put_key $'DATABASE_URL=postgres:///portikus'
 expect "api.env without the line gets it added, its last line kept" \
   "[ \"\$(cat '${etc}/api.env')\" = \$'DATABASE_URL=postgres:///portikus\nSECOND_FACTOR_KEY=${synthetic}' ] && ! grep -q '$synthetic' '${work}/argv.log'"
+
+echo "--- whole_restore_invalidates_api_keys ---"
+# The step itself, as sent: after the load, before the API starts, every
+# table checked first, and no row of these tables deleted.
+# shellcheck disable=SC2034  # read inside expect's eval
+revoke_line=$(grep -n "to_regclass('public.api_keys')" "$log" | head -1 | cut -d: -f1)
+expect "restore voids keys, invitations, links and approvals after the load and before the API starts" \
+  "[ -n '$revoke_line' ] && [ \$(grep -n pg_restore '$log' | head -1 | cut -d: -f1) -lt '$revoke_line' ] && [ '$revoke_line' -lt '$api_line' ]"
+expect "each table is checked before it is changed, so an older backup still restores" \
+  "[ \$(grep -cE \"to_regclass\\('public\\.(api_keys|account_invitations|account_email_tokens|account_link_intents|assistant_approvals)'\\) IS NOT NULL THEN\" '$log') = 5 ]"
+expect "no row of those tables is deleted" \
+  "! grep -qE 'DELETE FROM (api_keys|account_invitations|account_email_tokens|account_link_intents|assistant_approvals)' '$log'"
+# The same SQL in a real PostgreSQL, when Docker can start one.
+revoke_sql=$(sed -n "/^REVOKE_SQL=\$(cat <<'EOF'\$/,/^EOF\$/p" "${repo}/infra/host/restore.sh" | sed '1d;$d')
+pg=""
+if command -v docker >/dev/null && docker info >/dev/null 2>&1; then
+  pg=$(docker run -d --rm -e POSTGRES_PASSWORD=x mirror.gcr.io/library/postgres:17 2>/dev/null) || pg=""
+fi
+if [ -z "$pg" ]; then
+  echo "SKIP  the voiding SQL against a real PostgreSQL: Docker cannot start one here"
+else
+  for _ in $(seq 1 60); do docker exec "$pg" pg_isready -q -U postgres 2>/dev/null && break; sleep 1; done
+  sleep 2
+  in_pg() { docker exec -i "$pg" psql -X -q -t -A -v ON_ERROR_STOP=1 -U postgres -d "$1"; }
+  printf 'CREATE DATABASE old; CREATE DATABASE new;\n' | in_pg postgres
+  # A dump from before migration 0058: none of the tables exists.
+  printf 'CREATE TABLE users (id uuid PRIMARY KEY);\n' | in_pg old
+  expect "a backup from before migration 0058 still restores: the step succeeds without the tables" \
+    "printf '%s\n' \"\$revoke_sql\" | in_pg old"
+  # The columns each table has had since it was made (migrations 0016, 0038, 0049, 0058, 0062).
+  in_pg new <<'SQL'
+CREATE TABLE users (id uuid PRIMARY KEY);
+CREATE TABLE api_keys (id int PRIMARY KEY, revoked_at timestamptz, expires_at timestamptz);
+CREATE TABLE account_invitations (id int PRIMARY KEY, claimed_at timestamptz, revoked_at timestamptz);
+CREATE TABLE account_email_tokens (id int PRIMARY KEY, purpose text, used_at timestamptz, revoked_at timestamptz, expires_at timestamptz);
+CREATE TABLE account_link_intents (state_hash text PRIMARY KEY, expires_at timestamptz NOT NULL);
+CREATE TABLE assistant_approvals (id int PRIMARY KEY, status text, decided_at timestamptz);
+INSERT INTO api_keys VALUES (1, NULL, now() + interval '30 days'), (2, '2026-01-01', NULL);
+INSERT INTO account_invitations VALUES (1, NULL, NULL), (2, '2026-01-01', NULL);
+INSERT INTO account_email_tokens VALUES (1, 'reset', NULL, NULL, now() + interval '1 day'), (2, 'invite', NULL, NULL, now() + interval '7 days'), (3, 'reset', '2026-01-01', NULL, now());
+INSERT INTO account_link_intents VALUES ('a', now() + interval '10 minutes');
+INSERT INTO assistant_approvals VALUES (1, 'pending', NULL), (2, 'approved', '2026-01-01');
+SQL
+  printf '%s\n' "$revoke_sql" | in_pg new
+  # What packages/auth and the API accept (api-keys.ts, account-email/tokens.ts, invitations.ts).
+  expect "whole_restore_invalidates_api_keys: a restored live staff key no longer authenticates" \
+    "[ \"\$(echo 'SELECT count(*) FROM api_keys WHERE revoked_at IS NULL' | in_pg new)\" = 0 ]"
+  expect "a restored invitation no longer opens" \
+    "[ \"\$(echo 'SELECT count(*) FROM account_invitations WHERE claimed_at IS NULL AND revoked_at IS NULL' | in_pg new)\" = 0 ]"
+  expect "restored password-reset and invitation links no longer open" \
+    "[ \"\$(echo 'SELECT count(*) FROM account_email_tokens WHERE used_at IS NULL AND revoked_at IS NULL' | in_pg new)\" = 0 ]"
+  expect "account-link requests and assistant approvals are cancelled" \
+    "[ \"\$(echo \"SELECT (SELECT count(*) FROM account_link_intents WHERE expires_at > now()) + (SELECT count(*) FROM assistant_approvals WHERE status = 'pending')\" | in_pg new)\" = 0 ]"
+  expect "every row is kept, and an already used or decided one is left as it was" \
+    "[ \"\$(echo \"SELECT (SELECT count(*) FROM api_keys) + (SELECT count(*) FROM account_email_tokens) + (SELECT count(*) FROM assistant_approvals) || ' ' || (SELECT revoked_at IS NULL FROM account_email_tokens WHERE id = 3) || ' ' || (SELECT status FROM assistant_approvals WHERE id = 2) || ' ' || (SELECT revoked_at::date FROM api_keys WHERE id = 2)\" | in_pg new)\" = '7 true approved 2026-01-01' ]"
+  docker stop "$pg" >/dev/null 2>&1
+fi
+
+echo "--- the restore notice's marker ---"
+# shellcheck disable=SC2034  # read inside expect's eval
+notice_cmd=$(grep -m1 ' restore-notice ' "$log" | sed 's/^ssh //')
+expect "the marker is written before the API starts" \
+  "[ \$(grep -n ' restore-notice ' '$log' | head -1 | cut -d: -f1) -lt '$api_line' ]"
+notice_script=$(grep -m1 -oE 'echo [A-Za-z0-9+/=]+ \| base64 -d\)" restore-notice' "$log" | cut -d' ' -f2 | base64 -d)
+read -r -a notice_args <<<"${notice_cmd##*restore-notice }"
+notice_dir="${work}/notice"
+mkdir -p "$notice_dir"
+# As root on the VM; here only root's chown is left out.
+bash -c "chown() { :; }
+${notice_script//\/var\/lib\/portikus\/restore/${notice_dir}/restore}" restore-notice "${notice_args[@]}"
+stamp_of_newest=$(basename "$newest")
+expect "the marker holds a restore id, the backup's UTC date and the restore time, and nothing else" \
+  "python3 -c 'import json, re, sys; d = json.load(open(sys.argv[1])); assert sorted(d) == [\"backup_date\", \"restore_id\", \"restored_at\"]; assert d[\"backup_date\"] == sys.argv[2]; assert re.fullmatch(r\"[0-9a-f-]{36}\", d[\"restore_id\"]); assert re.fullmatch(r\"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\", d[\"restored_at\"])' '${notice_dir}/restore/notice.json' '${stamp_of_newest:0:4}-${stamp_of_newest:4:2}-${stamp_of_newest:6:2}T${stamp_of_newest:9:2}:${stamp_of_newest:11:2}:${stamp_of_newest:13:2}Z'"
+expect "the marker is root's, readable by the API, and put in place by rename" \
+  "[ \"\$(stat -c %a '${notice_dir}/restore/notice.json')\" = 644 ] && [[ \"\$notice_script\" == *'chown root:root'* && \"\$notice_script\" == *'mv '*'/var/lib/portikus/restore/notice.json'* ]]"
+expect "each payload's private copy is deleted once it has been used" \
+  "grep -qx 'payloads still copied at API start: 0' '$log'"
 expect "restore samples the plainly named file" "grep -q 'file pull .*projects/demo/a.txt' '$log'"
 expect "restore leaves the names with a tab or a newline out of the sample" "! grep -qE 'tab|line\\.txt' '$log'"
 
+# A disk without room for the private copy: refused before anything is copied or changed.
+: >"$log"
+if FAKE_FREE_BYTES=10 run_restore --target-name portikus-rehearsal 10.101.0.210 "$newest" >"${work}/refusal" 2>&1; then
+  bad "a restore without room beside the set for its private copy is refused up front"
+elif grep -q 'needs [0-9]* MiB free in' "${work}/refusal" && ! grep -qE 'systemctl|pg_restore|import' "$log" \
+  && ! find "$(dirname "$newest")" -maxdepth 1 -name '.restore.*' | grep -q .; then
+  ok "a restore without room beside the set for its private copy is refused up front"
+else
+  bad "a restore without room beside the set for its private copy is refused up front ($(tail -1 "${work}/refusal"))"
+fi
 : >"$log"
 if FAKE_NO_DEX=1 run_restore --target-name portikus-rehearsal 10.101.0.210 "$newest" >"${work}/restore.out" 2>&1 \
   && grep -q 'runs no Dex; skipped' "${work}/restore.out"; then

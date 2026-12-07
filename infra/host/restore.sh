@@ -48,6 +48,35 @@ MANIFEST_MAX=4194304
 # An index from before the MANIFEST listed index sizes: a million entries
 # (ADR 0039) of up to 4 KiB each.
 OLD_INDEX_MAX=$((4 << 30))
+# Run after the load and before any Portikus service starts: every
+# credential and pending request in the restored data is voided the way the
+# app voids it, with no row deleted, so the audit trail still reads
+# (SPEC.md section 24.9).  An older backup may lack any of the tables, so
+# each is looked for first.
+REVOKE_SQL=$(cat <<'EOF'
+BEGIN;
+DO $$
+BEGIN
+  IF to_regclass('public.api_keys') IS NOT NULL THEN
+    UPDATE api_keys SET revoked_at = now() WHERE revoked_at IS NULL;
+  END IF;
+  IF to_regclass('public.account_invitations') IS NOT NULL THEN
+    UPDATE account_invitations SET revoked_at = now() WHERE claimed_at IS NULL AND revoked_at IS NULL;
+  END IF;
+  IF to_regclass('public.account_email_tokens') IS NOT NULL THEN
+    UPDATE account_email_tokens SET revoked_at = now() WHERE used_at IS NULL AND revoked_at IS NULL;
+  END IF;
+  IF to_regclass('public.account_link_intents') IS NOT NULL THEN
+    UPDATE account_link_intents SET expires_at = now() WHERE expires_at > now();
+  END IF;
+  IF to_regclass('public.assistant_approvals') IS NOT NULL THEN
+    UPDATE assistant_approvals SET status = 'expired', decided_at = now() WHERE status = 'pending';
+  END IF;
+END
+$$;
+COMMIT;
+EOF
+)
 MAC_SCRIPT="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/portikus-backup-mac"
 # shellcheck source=/dev/null
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/portikus-backup-lib.sh"
@@ -191,6 +220,13 @@ declare -A index_sums=()
 while read -r vol size sum; do
   index_sums[$vol]="$size $sum"
 done < <(awk '$1 == "index" { print $2, $3, $4 }' "$manifest")
+# The private copy needs room beside the set, so that is checked before
+# any payload is copied; each one is deleted once it has been used.
+need=$(awk '$1 == "file" || $1 == "volume" || $1 == "index" { n += $3 } END { print n + 0 }' "$manifest")
+room_for . "$need" \
+  || die "a restore first copies the set beside it and needs $((need / 1048576 + 1)) MiB free in $(dirname "$SET"); free that much, or copy the set to a disk with room and restore it from there. Nothing was changed"
+# used NAME -- the private copy of NAME is no longer needed.
+used() { rm -f "${STAGED}/$1.age"; }
 while read -r kind name size sum _; do
   case "$kind" in file | volume) ;; *) continue ;; esac
   copy_in "${name}.age" "$(age_bound "$size")"
@@ -308,10 +344,29 @@ info "portikus-api and portikus-worker stopped; they stay stopped if the restore
 # --create --clean drops and recreates the whole database, so no table a
 # newer release added survives to confuse the migrations.
 decrypt db.dump | vm_in "sudo runuser -u postgres -- pg_restore --create --clean --if-exists --exit-on-error -d postgres"
+used db.dump
 # Stopped, or every workspace running at backup time starts at once.  The
 # sessions go too, so a cookie stolen before the backup does not work here.
 psql_vm "BEGIN; UPDATE workspaces SET state = 'stopped', desired_state = 'stopped'; DELETE FROM preview_sessions; DELETE FROM sessions; COMMIT;"
 step "database restored, every workspace marked stopped, every session ended"
+psql_vm "$REVOKE_SQL"
+step "every API key revoked; pending invitations, reset and invitation links, account-link requests and assistant approvals cancelled"
+created=$(awk '$1 == "created" { print $2 }' "$manifest")
+# The marker's path is the one the API reads (SPEC.md section 24.9).
+put_notice=$(base64 -w0 <<'EOF'
+set -euo pipefail
+install -d -m 0755 /var/lib/portikus/restore
+tmp=$(mktemp /var/lib/portikus/restore/.notice.XXXXXX)
+trap 'rm -f "$tmp"' EXIT
+printf '{"restore_id": "%s", "backup_date": "%s", "restored_at": "%s"}\n' "$1" "$2" "$3" >"$tmp"
+chown root:root "$tmp"
+chmod 0644 "$tmp"
+mv "$tmp" /var/lib/portikus/restore/notice.json
+EOF
+)
+vm "sudo bash -c \"\$(echo ${put_notice} | base64 -d)\" restore-notice $(cat /proc/sys/kernel/random/uuid) ${created:0:4}-${created:4:2}-${created:6:2}T${created:9:2}:${created:11:2}:${created:13:2}Z $(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  || die "could not write the restore notice"
+step "the restore notice names the backup of ${created}"
 # Dex's accounts (ADR 0028), with Dex stopped so the
 # database can be replaced; a set from before Dex had storage has none.
 if grep -q '^file dex\.dump ' "$manifest"; then
@@ -319,6 +374,7 @@ if grep -q '^file dex\.dump ' "$manifest"; then
     dex_stopped=yes
     vm sudo systemctl stop portikus-dex
     decrypt dex.dump | vm_in "sudo runuser -u postgres -- pg_restore --create --clean --if-exists --exit-on-error -d postgres"
+    used dex.dump
     vm sudo systemctl start portikus-dex
     dex_stopped=no
     step "Dex's accounts restored"
@@ -369,6 +425,7 @@ EOF
 )
   decrypt second-factor.key | vm_in "sudo bash -c \"\$(echo ${put_key} | base64 -d)\"" \
     || die "could not put the second-factor key back"
+  used second-factor.key
   step "second-factor key restored"
 else
   info "the set holds no second-factor key; accounts with a second factor need it reset"
@@ -380,6 +437,7 @@ fi
 if grep -q '^file notify\.json ' "$manifest"; then
   decrypt notify.json | vm_in "sudo /usr/lib/portikus/alerts-job restore" \
     || die "could not put the notification settings back"
+  used notify.json
   step "notification settings restored"
 else
   info "the set holds no notification settings; set the alert channels on the admin page"
@@ -388,6 +446,7 @@ fi
 # ── 5. Volumes ────────────────────────────────────────────────────
 for vol in "${volumes[@]}"; do
   decrypt "$vol" | vm_in "incus storage volume import ${POOL} /dev/stdin ${vol} --project ${PROJECT} -q"
+  used "$vol"
   idmap=$(awk -v v="$vol" '$1 == "volume" && $2 == v { print $5 }' "$manifest")
   # The files keep the IDs of the old instance's map; telling Incus which map
   # that was lets it shift them to the new instance's map on first start.
