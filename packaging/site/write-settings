@@ -20,9 +20,15 @@ Usage:
       config script reads them back: {"answers": {question: text},
       "publicPort", "previewSuffix", "secretsSet": [secret keys with a value]}.
       Never a secret's value.
+  write-settings [--etc DIR] [--state DIR] check-signin
+      `portikus setup` runs it first: refuses, exiting 1, to apply sign-in
+      settings that differ from the site view's while accounts are not
+      carried over to them. The admin page's open trial (in the root site
+      job's state DIR) is not checked.
 """
 
 import base64
+import hashlib
 import json
 import os
 import pwd
@@ -34,6 +40,7 @@ import urllib.parse
 import yaml
 
 ETC = "/etc/portikus"
+STATE = "/var/lib/portikus/site-state"
 KEYS_FILE = "/usr/share/portikus/settings-keys"
 
 
@@ -191,7 +198,7 @@ def account_subjects(namespace):
 
 
 SWITCH_REFUSED = """
-Portikus did not save these answers. They change how people sign in, and
+{lead} They change how people sign in, and
 {accounts} not yet carried over to the new {what}.
 Changed through setup, someone from the new {what} could reach an
 account that is not theirs.
@@ -199,40 +206,104 @@ account that is not theirs.
 Make this change on the Admin page's Sign-in tab instead: it tries the new
 {what} first, and keeping it with "These are the same people" carries the
 accounts over. Or remove those accounts on the Admin page's Users tab first.
-Then run:
-  sudo dpkg-reconfigure portikus
+{tail}
 """
-CONNECTOR_NAMES = {"entra": "Entra", "google": "Google", "ldap": "LDAP", "oidc": "OIDC"}
-
 UNREADABLE = """
-Portikus did not save these answers. They change how people sign in, and it
+{lead} They change how people sign in, and it
 could not read the accounts to check that none would pass to someone else.
 Check that PostgreSQL is running, or make this change on the Admin page's
-Sign-in tab. Then run:
-  sudo dpkg-reconfigure portikus
+Sign-in tab.
+{tail}
 """
+# Where the refusal comes from: the debconf answers, or `portikus setup` applying portikus.yaml.
+ANSWERS = {"lead": "Portikus did not save these answers.",
+           "tail": "Then run:\n  sudo dpkg-reconfigure portikus"}
+SETUP = {"lead": "Setup did not run: the sign-in settings in /etc/portikus/portikus.yaml\nare not the ones in force.",
+         "tail": "Or put the sign-in settings in force back in portikus.yaml. Then run:\n  sudo portikus setup"}
+CONNECTOR_NAMES = {"entra": "Entra", "google": "Google", "ldap": "LDAP", "oidc": "OIDC"}
 
 
-def switch_refusal(current, settings):
-    """Why setup must not make this sign-in change, or None (SPEC.md section 24.13). Setup never
-    carries accounts over; the admin page's trial does."""
-    namespace = namespace_of(settings)
+def accounts_refusal(settings, words):
+    """Why setup must not apply these sign-in settings, or None: a Dex account on their connector
+    is not bound to their namespace (SPEC.md section 24.13). Setup never carries accounts over;
+    the admin page's trial does."""
     connector = settings.get("portikus_dex_upstream") or "none"
-    # A first install has no accounts, and local passwords never change namespace.
-    if not current or connector == "none" or namespace == namespace_of(current):
+    # Local passwords never change namespace.
+    if connector == "none":
         return None
-    subjects = account_subjects(namespace)
+    subjects = account_subjects(namespace_of(settings))
     if subjects is None:
-        return UNREADABLE
-    # Only the new connector's accounts can be signed in to through it (carryOverAccounts' set).
+        return UNREADABLE.format(**words)
+    # Only the connector's own accounts can be signed in to through it (carryOverAccounts' set).
     count = sum(1 for s in subjects if dex_connector_id(s) == connector)
     if count == 0:
         return None
     what = "directory" if connector == "ldap" else "provider"
     name = CONNECTOR_NAMES.get(connector, connector)
     accounts = "1 %s account is" % name if count == 1 else "%d %s accounts are" % (count, name)
-    return SWITCH_REFUSED.format(accounts=accounts, what=what)
+    return SWITCH_REFUSED.format(accounts=accounts, what=what, **words)
 
+
+def switch_refusal(current, settings, words=ANSWERS):
+    """accounts_refusal for a change from `current`; a first install and an unchanged namespace pass."""
+    if not current or namespace_of(settings) == namespace_of(current):
+        return None
+    return accounts_refusal(settings, words)
+
+
+def sha256_of(path):
+    try:
+        with open(path, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        return None
+
+
+def applying_open_trial(config_file, state):
+    """Whether portikus.yaml is the admin page's open trial or the snapshot it puts back, as the
+    root site job records them; the API binds and carries accounts over for those (ADR 0059)."""
+    try:
+        with open(state + "/trial.json") as f:
+            trial = json.load(f)
+    except (OSError, ValueError):
+        return False
+    current = sha256_of(config_file)
+    return isinstance(trial, dict) and current is not None \
+        and current in (trial.get("config"), sha256_of(state + "/before-portikus.yaml"))
+
+
+VIEW_KEYS = {"oidcIssuer": "portikus_dex_upstream_issuer", "entraTenantId": "portikus_entra_tenant_id",
+             "ldapHost": "portikus_ldap_host", "ldapUserBaseDn": "portikus_ldap_user_base_dn"}
+
+
+def applied_settings(etc, config):
+    """The sign-in settings setup last applied, from the site view; None before setup wrote one."""
+    try:
+        with open(etc + "/site-view.json") as f:
+            view = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(view, dict) or not isinstance(view.get("provider"), str):
+        return None
+    applied = {"portikus_dex_upstream": "none" if view["provider"] == "dex" else view["provider"]}
+    for name, key in VIEW_KEYS.items():
+        if view.get(name) is not None:
+            applied[key] = view[name]
+    # A view from before setup recorded the base DN; this setup fills it in (SPEC.md section 24.13).
+    applied.setdefault("portikus_ldap_user_base_dn", config.get("portikus_ldap_user_base_dn"))
+    return applied
+
+
+def setup_refusal(etc, state):
+    """Why `portikus setup` must not apply portikus.yaml's sign-in settings, or None."""
+    config_file = etc + "/portikus.yaml"
+    config = load(config_file)
+    if not config or applying_open_trial(config_file, state):
+        return None
+    applied = applied_settings(etc, config)
+    if applied is None:
+        return accounts_refusal(config, SETUP)
+    return switch_refusal(applied, config, SETUP)
 
 def certificate_is_seeded(etc):
     """After the first setup the admin page owns the certificate, and setup no
@@ -482,7 +553,7 @@ def read_answers(etc, keys_file):
 
 
 def main(argv):
-    etc, keys_file, public_port, args = ETC, KEYS_FILE, None, argv[1:]
+    etc, keys_file, state, public_port, args = ETC, KEYS_FILE, STATE, None, argv[1:]
     check_accounts = "--check-accounts" in args
     args = [a for a in args if a != "--check-accounts"]
     while args and args[0].startswith("--") and len(args) > 1:
@@ -491,6 +562,8 @@ def main(argv):
             etc = value
         elif flag == "--keys":
             keys_file = value
+        elif flag == "--state":
+            state = value
         elif flag == "--public-port" and value.isdigit():
             public_port = int(value)
         else:
@@ -499,6 +572,12 @@ def main(argv):
     if args == ["read"]:
         json.dump(read_answers(etc, keys_file), sys.stdout)
         print()
+        return 0
+    if args == ["check-signin"]:
+        refusal = setup_refusal(etc, state)
+        if refusal:
+            print(refusal, file=sys.stderr)
+            return 1
         return 0
     if args:
         print(__doc__, file=sys.stderr)

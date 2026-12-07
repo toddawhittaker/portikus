@@ -13,6 +13,7 @@ import contextlib
 import importlib.machinery
 import importlib.util
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -198,6 +199,87 @@ class Guard(unittest.TestCase):
         code, _, _ = self.write({**LDAP, "ldap_host": "ad2.example.edu"}, check=False)
         self.assertEqual(code, 0)
         self.assertEqual(self.queries, [])
+
+
+class SetupPath(unittest.TestCase):
+    """`portikus setup` applying portikus.yaml, checked against the site view setup last wrote."""
+
+    LDAP_YAML = ("portikus_dex_upstream: ldap\nportikus_ldap_host: ad.example.edu\n"
+                 "portikus_ldap_user_base_dn: ou=People,dc=example,dc=edu\n")
+    VIEW = {"provider": "ldap", "ldapHost": "ad.example.edu", "ldapUserBaseDn": "ou=People,dc=example,dc=edu"}
+
+    def setUp(self):
+        self.etc = tempfile.mkdtemp(prefix="signinsetup-")
+        self.state = tempfile.mkdtemp(prefix="signinstate-")
+        self.addCleanup(shutil.rmtree, self.etc)
+        self.addCleanup(shutil.rmtree, self.state)
+        self.queries = []
+        self.subjects = [dex_subject("uid=ann,ou=People,dc=example,dc=edu", "ldap")]
+
+    def fake_subjects(self, namespace):
+        self.queries.append(namespace)
+        return self.subjects
+
+    def lay_out(self, yaml_text, view=None):
+        Path(self.etc, "portikus.yaml").write_text(yaml_text)
+        if view is not None:
+            Path(self.etc, "site-view.json").write_text(json.dumps(view))
+
+    def check(self):
+        err = io.StringIO()
+        with mock.patch.object(ws, "account_subjects", self.fake_subjects), contextlib.redirect_stderr(err):
+            code = ws.main(["write-settings", "--etc", self.etc, "--state", self.state, "check-signin"])
+        return code, err.getvalue()
+
+    def test_the_settings_in_force_pass(self):
+        self.lay_out(self.LDAP_YAML.replace("ad.example.edu", "AD.example.edu:636"), self.VIEW)
+        self.assertEqual(self.check(), (0, ""))
+        self.assertEqual(self.queries, [])
+
+    def test_a_hand_edited_directory_is_refused_while_accounts_are_not_carried_over(self):
+        self.lay_out(self.LDAP_YAML.replace("ad.example.edu", "ad2.example.edu"), self.VIEW)
+        code, err = self.check()
+        self.assertEqual(code, 1)
+        self.assertEqual(self.queries, [NEW_DIRECTORY])
+        self.assertIn("Setup did not run", err)
+        self.assertIn("1 LDAP account is not yet carried over to the new directory", err)
+        self.assertIn("Sign-in tab", err)
+        self.assertIn("sudo portikus setup", err)
+        self.subjects = []
+        self.assertEqual(self.check(), (0, ""))
+
+    def test_a_switch_from_local_accounts_counts_the_new_connector(self):
+        self.lay_out(self.LDAP_YAML, {"provider": "dex"})
+        self.assertEqual(self.check()[0], 1)
+        self.lay_out("portikus_dex_upstream: none\n", self.VIEW)
+        self.assertEqual(self.check()[0], 0)
+
+    def test_a_view_from_before_the_base_dn_was_recorded_passes_the_same_host(self):
+        self.lay_out(self.LDAP_YAML, {"provider": "ldap", "ldapHost": "ad.example.edu"})
+        self.assertEqual(self.check(), (0, ""))
+        self.assertEqual(self.queries, [])
+
+    def test_no_site_view_yet_checks_every_account_against_the_settings(self):
+        self.lay_out(self.LDAP_YAML)
+        self.assertEqual(self.check()[0], 1)
+        self.assertEqual(self.queries, ["ldap:ad.example.edu:636/ou=people,dc=example,dc=edu"])
+        self.subjects = []
+        self.assertEqual(self.check()[0], 0)
+
+    def test_the_admin_page_trial_and_its_rollback_are_not_checked(self):
+        trial_yaml = self.LDAP_YAML.replace("ad.example.edu", "ad2.example.edu")
+        self.lay_out(trial_yaml, self.VIEW)
+        trial = {"id": "0b8d7c1e-3f4a-4b5c-8d9e-0f1a2b3c4d5e", "config": ws.sha256_of(self.etc + "/portikus.yaml")}
+        Path(self.state, "trial.json").write_text(json.dumps(trial))
+        Path(self.state, "before-portikus.yaml").write_text(self.LDAP_YAML)
+        self.assertEqual(self.check(), (0, ""))
+        # The rollback puts the snapshot back while the site view names the trial's directory.
+        self.lay_out(self.LDAP_YAML, {**self.VIEW, "ldapHost": "ad2.example.edu"})
+        self.assertEqual(self.check(), (0, ""))
+        self.assertEqual(self.queries, [])
+        # Any other settings while a trial is open are checked.
+        self.lay_out(self.LDAP_YAML.replace("ad.example.edu", "ad3.example.edu"), self.VIEW)
+        self.assertEqual(self.check()[0], 1)
 
 
 class Namespaces(unittest.TestCase):

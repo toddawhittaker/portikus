@@ -405,6 +405,30 @@ EOF
 	expect "$CONFIG" portikus_ldap_host '"ad2.example.edu"'
 	setup_started || { cat /tmp/install.log >&2; fail "setup was not started for the new directory"; }
 	expect "$SECRETS" portikus_ldap_bind_password '"LDAP-PASSWORD-0123456789"'
+	# `portikus setup` checks portikus.yaml against the site view setup last
+	# wrote, so a hand edit cannot skip the check either.
+	cat >/etc/portikus/site-view.json <<'EOF'
+{"version": 1, "provider": "ldap", "ldapHost": "ad2.example.edu", "ldapUserBaseDn": "ou=People,dc=example,dc=edu"}
+EOF
+	printf '#!/bin/sh\necho "ansible ran"\n' >/usr/local/bin/ansible-playbook
+	chmod 0755 /usr/local/bin/ansible-playbook
+	sh /usr/bin/portikus setup >/tmp/setup.log 2>&1 || { cat /tmp/setup.log >&2; fail "setup refused the settings in force"; }
+	grep -qx 'ansible ran' /tmp/setup.log || fail "setup did not run the play"
+	python3 -c 'import base64; uid, conn = b"uid=ann,ou=People,dc=example,dc=edu", b"ldap"
+print(base64.urlsafe_b64encode(b"\x0a" + bytes([len(uid)]) + uid + b"\x12" + bytes([len(conn)]) + conn).decode().rstrip("="))' >/tmp/dex-subjects
+	sed -i 's/^portikus_ldap_host: .*/portikus_ldap_host: ad3.example.edu/' "$CONFIG"
+	if sh /usr/bin/portikus setup >/tmp/setup.log 2>&1; then
+		fail "setup applied a hand-edited directory with an account not carried over"
+	fi
+	! grep -qx 'ansible ran' /tmp/setup.log || fail "setup ran the play after refusing"
+	grep -qF 'Setup did not run' /tmp/setup.log || { cat /tmp/setup.log >&2; fail "setup did not say why it stopped"; }
+	grep -qF '1 LDAP account is not yet carried over to the new directory' /tmp/setup.log ||
+		fail "setup's refusal did not name the account"
+	# The admin page's open trial of those settings is the root job's to apply.
+	mkdir -p /var/lib/portikus/site-state
+	printf '{"id": "0b8d7c1e-3f4a-4b5c-8d9e-0f1a2b3c4d5e", "config": "%s"}\n' "$(sha256sum "$CONFIG" | cut -d' ' -f1)" \
+		>/var/lib/portikus/site-state/trial.json
+	sh /usr/bin/portikus setup >/tmp/setup.log 2>&1 || { cat /tmp/setup.log >&2; fail "setup refused the admin page's trial"; }
 	;;
 oidc-missing-secret)
 	install_with <<'EOF'

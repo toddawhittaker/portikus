@@ -20,6 +20,9 @@ NODE=/usr/lib/portikus/node/bin/node
 ANSIBLE_DIR=/usr/share/portikus/ansible
 CONFIG_FILE=/etc/portikus/portikus.yaml
 SECRETS_FILE=/etc/portikus/secrets.yaml
+WRITE_SETTINGS=/usr/lib/portikus/write-settings
+# The root site job's record of the admin page's open trial.
+SITE_STATE_DIR=/var/lib/portikus/site-state
 SETUP_UNIT=portikus-setup.service
 UNIT_DIR=/usr/lib/systemd/system
 # Where setup installs the units the package does not ship.
@@ -213,6 +216,9 @@ setup() {
     exit 1
   fi
   check_yaml_mapping "${CONFIG_FILE}" || exit 1
+  # Refuses, before anything changes, a sign-in change that accounts are not
+  # carried over to, saying why (SPEC.md section 24.13).
+  python3 "${WRITE_SETTINGS}" --etc "$(dirname "${CONFIG_FILE}")" --state "${SITE_STATE_DIR}" check-signin || exit 1
   warn_preview_site_from "${CONFIG_FILE}"
   set -- -e "@${CONFIG_FILE}"
   if [ -r "${SECRETS_FILE}" ]; then

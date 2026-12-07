@@ -26,7 +26,8 @@ else
 	mkdir -p "$pkg/usr/share/portikus/ansible/roles/portikus/files"
 	cp "$repo_root/infra/ansible/roles/portikus/files/worker-grants.sql" \
 		"$pkg/usr/share/portikus/ansible/roles/portikus/files/"
-	mkdir -p "$pkg/usr/lib/portikus"
+	mkdir -p "$pkg/usr/bin" "$pkg/usr/lib/portikus"
+	cp "$repo_root/packaging/bin/portikus" "$pkg/usr/bin/"
 	cp "$repo_root/packaging/alerts/alerts-job" "$repo_root/packaging/rootjob/portikus_rootjob.py" \
 		"$repo_root/packaging/site/write-settings" "$pkg/usr/lib/portikus/"
 	cat >"$pkg/DEBIAN/control" <<EOF
