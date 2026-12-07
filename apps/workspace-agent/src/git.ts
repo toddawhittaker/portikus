@@ -7,10 +7,11 @@ import {
 	MAX_DIFF_SIDE_BYTES,
 	MAX_GIT_ENTRIES,
 } from "@portikus/contracts";
-import { finishDiff, MISSING, readWorkingTree, type Side } from "./diff-side.js";
+import { finishDiff, MISSING, readWorkingTreeAt, type Side } from "./diff-side.js";
 import { AgentFailure } from "./errors.js";
 import { resolveInProject } from "./files.js";
-import { readGit, runGit } from "./git-runner.js";
+import { type ReadOnlyPolicy, readGit, readOnlyPolicy, runGit } from "./git-runner.js";
+import { withProject } from "./project-dir.js";
 
 /**
  * Where a failed Git read is noted: the operation and its exit status, never
@@ -245,7 +246,7 @@ async function readStatus(
  * but only when git said so itself: a killed git is an error, not an add.
  */
 export async function showFromHead(
-	dir: string,
+	dir: string | ReadOnlyPolicy,
 	path: string,
 	options: { log?: GitDebugLog; timeoutMs?: number } = {},
 ): Promise<Side> {
@@ -289,7 +290,7 @@ export interface PathState {
  * The raw records are scanned rather than parsed into entries, so a rename
  * past the entry cap is still found.
  */
-async function pathState(dir: string, relPath: string): Promise<PathState> {
+async function pathState(dir: ReadOnlyPolicy, relPath: string): Promise<PathState> {
 	const result = await readGit(
 		["status", "--porcelain=v2", "--untracked-files=no", "-z"],
 		dir,
@@ -350,23 +351,29 @@ export async function gitDiff(
 	relPath: string,
 	options: { noLinks?: boolean; log?: GitDebugLog } = {},
 ): Promise<GitDiff> {
-	const { dir, repo, target } = await diffablePath(homeDir, slug, relPath, {
+	const { dir, repo } = await diffablePath(homeDir, slug, relPath, {
 		noLinks: options.noLinks,
 	});
-	const state = repo ? await pathState(dir, relPath) : { unmerged: false };
+	// One filter listing serves every Git read of this diff.
+	const policy = repo ? await readOnlyPolicy(dir) : null;
+	const state = policy ? await pathState(policy, relPath) : { unmerged: false };
 	const origPath = state.origPath;
 	const headPath = origPath ?? relPath;
 
 	const hasHead =
-		repo && (await readGit(["rev-parse", "--verify", "HEAD"], dir, 4096)).ok;
-	if (hasHead) {
-		const kind = await readGit(["cat-file", "-t", `HEAD:${headPath}`], dir, 4096);
+		policy !== null &&
+		(await readGit(["rev-parse", "--verify", "HEAD"], policy, 4096)).ok;
+	if (policy && hasHead) {
+		const kind = await readGit(["cat-file", "-t", `HEAD:${headPath}`], policy, 4096);
 		if (kind.ok && kind.stdout.toString().trim() !== "blob") {
 			throw new AgentFailure("PATH_INVALID", "not a file");
 		}
 	}
-	const before = hasHead ? await showFromHead(dir, headPath, options) : MISSING;
-	const after = await readWorkingTree(target.path);
+	const before =
+		policy && hasHead ? await showFromHead(policy, headPath, options) : MISSING;
+	const after = await withProject(homeDir, slug, (project) =>
+		readWorkingTreeAt(project, relPath, { noLinks: options.noLinks }),
+	);
 	return finishDiff(before, after, state.unmerged, origPath);
 }
 

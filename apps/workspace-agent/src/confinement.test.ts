@@ -20,13 +20,30 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { locate, openLocatedFile } from "./beneath.js";
 import { readZipEntries } from "./extract.js";
 import { listDirAt, readFileAt, writeFileAt } from "./files.js";
+import { archiveProjectPaths } from "./project-archive.js";
 import { DIRECTORY_ID_HEADER, openProject } from "./project-dir.js";
-import { archiveOpenProject } from "./projects.js";
 import { buildServer } from "./server.js";
+
+/** Run once, just after the next project is opened; a test arms it to swap the folder. */
+const afterOpen = vi.hoisted(() => ({ run: null as (() => Promise<void>) | null }));
+
+vi.mock("./project-dir.js", async (original) => {
+	const real = await original<typeof import("./project-dir.js")>();
+	return {
+		...real,
+		openProject: async (...args: Parameters<typeof real.openProject>) => {
+			const opened = await real.openProject(...args);
+			const run = afterOpen.run;
+			afterOpen.run = null;
+			await run?.();
+			return opened;
+		},
+	};
+});
 
 const TOKEN = "c".repeat(64);
 
@@ -150,16 +167,6 @@ describe("ancestor change stays confined across file and archive operations", ()
 			expect(listing.entries.map((entry) => entry.name).sort()).toEqual(
 				["sub", "new.txt"].sort(),
 			);
-			const names = await zipNames(
-				await archiveOpenProject(held, new AbortController().signal),
-			);
-			expect(names.sort()).toEqual([
-				"alpha/",
-				"alpha/new.txt",
-				"alpha/sub/",
-				"alpha/sub/a.txt",
-			]);
-
 			expect(await readFile(join(projectsRoot, "alpha-old", "new.txt"), "utf8")).toBe(
 				"written",
 			);
@@ -167,6 +174,24 @@ describe("ancestor change stays confined across file and archive operations", ()
 		} finally {
 			await held.close();
 		}
+	});
+
+	test("a project directory swapped for a link after an archive opens it is never followed", async () => {
+		const before = await snapshot(outside);
+		afterOpen.run = async () => {
+			await rename(project, join(projectsRoot, "alpha-old"));
+			await symlink(outside, project);
+		};
+		const stream = await archiveProjectPaths(
+			homeDir,
+			"alpha",
+			[],
+			new AbortController().signal,
+		);
+		expect(afterOpen.run).toBeNull();
+		const names = await zipNames(stream);
+		expect(names.sort()).toEqual(["alpha/", "alpha/sub/", "alpha/sub/a.txt"]);
+		expect(await snapshot(outside)).toEqual(before);
 	});
 
 	test("a folder inside the project swapped for a link after the walk is never followed", async () => {

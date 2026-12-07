@@ -222,26 +222,56 @@ async function filterOverrides(cwd: string, timeoutMs: number): Promise<string[]
 }
 
 /**
+ * The read-only settings for one repository, its filter overrides listed
+ * once so every read of one request can reuse them.
+ */
+export interface ReadOnlyPolicy {
+	cwd: string;
+	config: readonly string[];
+}
+
+export async function readOnlyPolicy(
+	cwd: string,
+	timeoutMs: number = GIT_TIMEOUT_MS,
+): Promise<ReadOnlyPolicy> {
+	return {
+		cwd,
+		config: [...READ_ONLY_CONFIG, ...(await filterOverrides(cwd, timeoutMs))],
+	};
+}
+
+/** Commands that read no file content, so no filter can run and none need listing. */
+function runsNoFilter(args: readonly string[]): boolean {
+	const [command, ...operands] = args;
+	if (command === "rev-parse") return true;
+	return command === "cat-file" && operands.length === 2 && operands[0] === "-t";
+}
+
+/**
  * Run a Git command that only reads, under the read-only policy above:
  * no filter, hook, filesystem monitor, external diff, textconv, pager,
  * SSH command or credential helper runs, and no optional lock is taken.
  * Every status and diff read goes through here so the policy cannot be
- * left off one call.
+ * left off one call. Given a directory rather than a policy, the filters
+ * are listed for this one read.
  */
 export async function readGit(
 	args: readonly string[],
-	cwd: string,
+	where: string | ReadOnlyPolicy,
 	maxBytes: number,
 	timeoutMs: number = GIT_TIMEOUT_MS,
 ): Promise<ReadGitResult> {
-	const filters = await filterOverrides(cwd, timeoutMs);
+	let policy: ReadOnlyPolicy;
+	if (typeof where !== "string") policy = where;
+	else if (runsNoFilter(args)) policy = { cwd: where, config: READ_ONLY_CONFIG };
+	else policy = await readOnlyPolicy(where, timeoutMs);
 	const [command = "", ...operands] = args;
 	const { stderr: _dropped, ...result } = await runGit(
 		[command, ...(READ_ONLY_FLAGS[command] ?? []), ...operands],
-		cwd,
+		policy.cwd,
 		maxBytes,
 		timeoutMs,
-		{ config: [...READ_ONLY_CONFIG, ...filters], env: READ_ONLY_ENV },
+		{ config: policy.config, env: READ_ONLY_ENV },
 	);
 	return result;
 }

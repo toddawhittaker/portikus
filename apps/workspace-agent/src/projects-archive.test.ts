@@ -49,17 +49,29 @@ function nextLstat(name: string, count = 1): Promise<void> {
 	return new Promise((wake) => lstatWaiters.set(name, { remaining: count, wake }));
 }
 
-const { archiveDir, archiveSelection } = await import("./projects.js");
+const { archiveProjectPaths } = await import("./project-archive.js");
 const { buildServer } = await import("./server.js");
 
 const run = promisify(execFile);
 const TOKEN = "b".repeat(64);
 
 let root: string;
+let projects: string;
 
 beforeEach(async () => {
 	root = await mkdtemp(join(tmpdir(), "portikus-archive-"));
+	projects = join(root, "projects");
+	await mkdir(projects);
 });
+
+/** Zip the paths of a project under `root`; no path means the whole project. */
+function archive(
+	slug: string,
+	paths: string[] = [],
+	signal = new AbortController().signal,
+) {
+	return archiveProjectPaths(root, slug, paths, signal);
+}
 
 afterEach(async () => {
 	await rm(root, { recursive: true, force: true });
@@ -81,11 +93,11 @@ async function entries(zip: Buffer): Promise<string[]> {
 }
 
 test("a folder zips its tree under one top-level entry, empty folders included", async () => {
-	const alpha = join(root, "alpha");
+	const alpha = join(projects, "alpha");
 	await mkdir(join(alpha, "src", "empty"), { recursive: true });
 	await writeFile(join(alpha, "README.md"), "hello\n");
 	await writeFile(join(alpha, "src", "a.ts"), "x".repeat(100_000));
-	const zip = await drain(await archiveDir(alpha, new AbortController().signal));
+	const zip = await drain(await archive("alpha"));
 	expect(await entries(zip)).toEqual([
 		"alpha/",
 		"alpha/README.md",
@@ -101,24 +113,24 @@ test("a folder zips its tree under one top-level entry, empty folders included",
 });
 
 test("a folder named - zips its contents", async () => {
-	const dash = join(root, "-");
-	await mkdir(dash);
+	const dash = join(projects, "alpha", "-");
+	await mkdir(dash, { recursive: true });
 	await writeFile(join(dash, "file.txt"), "content\n");
-	const zip = await drain(await archiveDir(dash, new AbortController().signal));
+	const zip = await drain(await archive("alpha", ["-"]));
 	expect(await entries(zip)).toEqual(["-/", "-/file.txt"]);
 });
 
 test("symlinks inside and out of the project are stored as links, never followed", async () => {
 	const secret = join(root, "secret.txt");
 	await writeFile(secret, "TOP-SECRET-OUTSIDE\n");
-	const alpha = join(root, "alpha");
+	const alpha = join(projects, "alpha");
 	await mkdir(alpha);
 	await writeFile(join(alpha, "file.txt"), "content\n");
 	await symlink("file.txt", join(alpha, "inside.link"));
 	await symlink(secret, join(alpha, "outside.link"));
 	await symlink(root, join(alpha, "outside-dir.link"));
 
-	const zip = await drain(await archiveDir(alpha, new AbortController().signal));
+	const zip = await drain(await archive("alpha"));
 	// The outside file's bytes never enter the archive (SPEC.md §24.6).
 	expect(zip.includes("TOP-SECRET-OUTSIDE")).toBe(false);
 	expect(await entries(zip)).toEqual([
@@ -136,45 +148,40 @@ test("symlinks inside and out of the project are stored as links, never followed
 });
 
 test("a selected symlink is stored as the link itself", async () => {
-	const alpha = join(root, "alpha");
+	const alpha = join(projects, "alpha");
 	await mkdir(alpha);
 	await writeFile(join(root, "secret.txt"), "TOP-SECRET-OUTSIDE\n");
 	await writeFile(join(alpha, "a.txt"), "a\n");
 	await symlink(join(root, "secret.txt"), join(alpha, "out.link"));
-	const zip = await drain(
-		await archiveSelection(
-			[join(alpha, "a.txt"), join(alpha, "out.link")],
-			new AbortController().signal,
-		),
-	);
+	const zip = await drain(await archive("alpha", ["a.txt", "out.link"]));
 	expect(zip.includes("TOP-SECRET-OUTSIDE")).toBe(false);
 	expect(await entries(zip)).toEqual(["a.txt", "out.link"]);
 });
 
 test("a file that changes size mid-download fails the stream instead of ending it", async () => {
-	const alpha = join(root, "alpha");
+	const alpha = join(projects, "alpha");
 	await mkdir(alpha);
 	// The large first file holds the stream back, so the second is read only later.
 	await writeFile(join(alpha, "a.bin"), randomBytes(8 * 1024 * 1024));
 	const grows = join(alpha, "grows.txt");
 	await writeFile(grows, "short\n");
-	// archiveDir returns after its size check has read grows.txt, so the next
-	// lstat of it is the zip walk recording the size it will check against.
-	// The walk needs several file system round trips to get there, so it
-	// cannot have read grows.txt before this waiter is set.
-	const stream = await archiveDir(alpha, new AbortController().signal);
+	// archiveProjectPaths returns after its size check has read grows.txt, so
+	// the next lstat of it is the zip walk recording the size it will check
+	// against. The walk needs several file system round trips to get there,
+	// so it cannot have read grows.txt before this waiter is set.
+	const stream = await archive("alpha");
 	await nextLstat("grows.txt");
 	await appendFile(grows, "x".repeat(10_000));
 	await expect(drain(stream)).rejects.toThrow(/unexpected number of bytes/);
 });
 
 test("aborting the signal fails the stream and stops the walk", async () => {
-	const alpha = join(root, "alpha");
+	const alpha = join(projects, "alpha");
 	await mkdir(alpha);
 	for (let i = 0; i < 50; i++)
 		await writeFile(join(alpha, `f${i}`), "x".repeat(50_000));
 	const controller = new AbortController();
-	const stream = await archiveDir(alpha, controller.signal);
+	const stream = await archive("alpha", [], controller.signal);
 	stream.once("data", () => controller.abort());
 	await expect(drain(stream)).rejects.toThrow(/aborted/);
 	expect(stream.destroyed).toBe(true);

@@ -42,14 +42,7 @@ import {
 	writePortikusReadme,
 } from "./project-files.js";
 
-export {
-	archiveDir,
-	archiveOpenProject,
-	archiveSelection,
-	checkDownloadSize,
-	commonParent,
-	outermostPaths,
-} from "./project-archive.js";
+export { commonParent, outermostPaths } from "./project-archive.js";
 export { projectsDir };
 
 /** Clones run inside the request, so cap them. */

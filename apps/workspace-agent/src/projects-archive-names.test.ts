@@ -54,13 +54,21 @@ vi.mock("node:fs/promises", async (original) => {
 	};
 });
 
-const { archiveDir, archiveSelection } = await import("./projects.js");
+const { archiveProjectPaths } = await import("./project-archive.js");
 
 let root: string;
+let project: string;
 
 beforeEach(async () => {
 	root = await mkdtemp(join(tmpdir(), "portikus-archive-"));
+	project = join(root, "projects", "lab");
+	await mkdir(project, { recursive: true });
 });
+
+/** Zip paths of the project; no path means the whole project. */
+function archive(paths: string[] = []): Promise<Readable> {
+	return archiveProjectPaths(root, "lab", paths, new AbortController().signal);
+}
 afterEach(async () => {
 	await rm(root, { recursive: true, force: true });
 });
@@ -81,8 +89,6 @@ async function entries(zip: Buffer): Promise<string[]> {
 }
 
 test("a name with a backslash or a drive letter is left out, and the rest downloads", async () => {
-	const project = join(root, "lab");
-	await mkdir(project);
 	await writeFile(join(project, "keep.txt"), "kept\n");
 	// Beside a symlink `d`, yazl would store `d\authorized_keys` as a path through it.
 	await symlink("/home/student/.ssh", join(project, "d"));
@@ -92,60 +98,43 @@ test("a name with a backslash or a drive letter is left out, and the rest downlo
 	await mkdir(join(project, "dir\\sub"));
 	await writeFile(join(project, "dir\\sub", "inner.txt"), "x\n");
 
-	const zip = await collect(await archiveDir(project, new AbortController().signal));
+	const zip = await collect(await archive());
 	expect(await entries(zip)).toEqual(["lab/", "lab/d", "lab/keep.txt"]);
 });
 
 test("a selected file named with a drive letter is left out of a selection", async () => {
-	const project = join(root, "lab");
-	await mkdir(project);
 	await writeFile(join(project, "keep.txt"), "kept\n");
 	await writeFile(join(project, "C:evil"), "x\n");
 
-	const zip = await collect(
-		await archiveSelection(
-			[join(project, "keep.txt"), join(project, "C:evil")],
-			new AbortController().signal,
-		),
-	);
+	const zip = await collect(await archive(["keep.txt", "C:evil"]));
 	expect(await entries(zip)).toEqual(["keep.txt"]);
 });
 
 test("a file deleted between the walk and its read is left out", async () => {
-	const project = join(root, "lab");
-	await mkdir(project);
 	await writeFile(join(project, "keep.txt"), "kept\n");
 	await writeFile(join(project, VANISHES), "gone\n");
 
-	const zip = await collect(await archiveDir(project, new AbortController().signal));
+	const zip = await collect(await archive());
 	expect(await entries(zip)).toEqual(["lab/", "lab/keep.txt"]);
 });
 
 test("any other read error still ends the download", async () => {
-	const project = join(root, "lab");
-	await mkdir(project);
 	await writeFile(join(project, UNREADABLE), "x\n");
 
-	const stream = await archiveDir(project, new AbortController().signal);
+	const stream = await archive();
 	await expect(collect(stream)).rejects.toMatchObject({ code: "EISDIR" });
 });
 
 test("a symlink deleted between lstat and readlink is left out", async () => {
-	const project = join(root, "lab");
-	await mkdir(project);
 	await writeFile(join(project, "keep.txt"), "kept\n");
 	await symlink("keep.txt", join(project, VANISHING_LINK));
 
-	const zip = await collect(await archiveDir(project, new AbortController().signal));
+	const zip = await collect(await archive());
 	expect(await entries(zip)).toEqual(["lab/", "lab/keep.txt"]);
 });
 
 test("any other readlink error still ends the download", async () => {
-	const project = join(root, "lab");
-	await mkdir(project);
 	await symlink("keep.txt", join(project, UNREADABLE_LINK));
 
-	await expect(
-		archiveDir(project, new AbortController().signal).then(collect),
-	).rejects.toMatchObject({ code: "EACCES" });
+	await expect(archive().then(collect)).rejects.toMatchObject({ code: "EACCES" });
 });

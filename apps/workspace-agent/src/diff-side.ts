@@ -2,8 +2,12 @@
  * One side of a file diff and how a pair of sides becomes a `GitDiff`
  * (SPEC.md §12.6). Shared by the HEAD, Git-ref and recovery-point diffs.
  */
+
+import type { FileHandle } from "node:fs/promises";
 import { type GitDiff, MAX_DIFF_SIDE_BYTES } from "@portikus/contracts";
+import { locate, openLocatedFile } from "./beneath.js";
 import { type BoundedRead, readBounded } from "./bounded-read.js";
+import type { OpenProject } from "./project-dir.js";
 
 const SNIFF_BYTES = 8 * 1024;
 
@@ -26,6 +30,43 @@ export async function readWorkingTree(path: string): Promise<Side> {
 		// Gone, or a link that leads nowhere usable.
 		return MISSING;
 	}
+	return sideOf(read);
+}
+
+/**
+ * The working-tree side of `relPath`, read through the handle the walk
+ * opened rather than by path, so a name swapped for a link after the walk
+ * reads nothing. With `noLinks`, a link or a file with a second hard link
+ * has no side, as it could alias a hidden file (SPEC.md §24.6).
+ */
+export async function readWorkingTreeAt(
+	project: OpenProject,
+	relPath: string,
+	options: { noLinks?: boolean },
+): Promise<Side> {
+	let handle: FileHandle;
+	try {
+		const target = await locate(project, relPath, {
+			follow: true,
+			noLinks: options.noLinks,
+		});
+		if (!target.info) return MISSING;
+		handle = await openLocatedFile(target);
+	} catch {
+		return MISSING;
+	}
+	try {
+		const info = await handle.stat();
+		if (options.noLinks && info.nlink !== 1) return MISSING;
+		return sideOf(await readBounded(handle, MAX_DIFF_SIDE_BYTES));
+	} catch {
+		return MISSING;
+	} finally {
+		await handle.close();
+	}
+}
+
+function sideOf(read: BoundedRead): Side {
 	if (read.status === "too-large") return { content: null, tooLarge: true };
 	if (read.status !== "ok") return MISSING;
 	return { content: read.bytes, tooLarge: false };

@@ -14,7 +14,6 @@ import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
 import {
 	type FileHandle,
-	lstat,
 	mkdir,
 	open,
 	readdir,
@@ -22,7 +21,6 @@ import {
 	rmdir,
 	statfs,
 } from "node:fs/promises";
-import { join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { crc32, createInflateRaw } from "node:zlib";
@@ -273,22 +271,30 @@ function tooManyEntries(): AgentFailure {
 }
 
 /**
- * Refuse any symbolic link or `.git` part at all in the extracted folder,
- * and return the bytes it holds. Nothing the agent writes is a link, so
- * this only catches one planted in the staging folder while it filled.
+ * Refuse any symbolic link or `.git` part at all in the open extracted
+ * folder. Nothing the agent writes is a link, so this only catches one
+ * planted in the staging folder while it filled.
  */
-export async function checkExtracted(dir: string): Promise<number> {
-	let total = 0;
-	for (const dirent of await readdir(dir, { withFileTypes: true })) {
-		const path = join(dir, dirent.name);
+export async function checkExtracted(dir: FileHandle): Promise<void> {
+	for (const dirent of await readdir(fdPath(dir), { withFileTypes: true })) {
 		if (dirent.isSymbolicLink()) throw invalid("the zip holds a symbolic link");
 		if (dirent.name.toLowerCase() === ".git") {
 			throw invalid("the zip writes into a .git folder");
 		}
-		if (dirent.isDirectory()) total += await checkExtracted(path);
-		else total += (await lstat(path)).size;
+		if (!dirent.isDirectory()) continue;
+		let child: FileHandle;
+		try {
+			child = await openDirAt(dir, dirent.name);
+		} catch {
+			// Swapped for a link since the listing.
+			throw invalid("the zip could not be extracted");
+		}
+		try {
+			await checkExtracted(child);
+		} finally {
+			await child.close();
+		}
 	}
-	return total;
 }
 
 /** What one extraction has used so far, checked as each entry is written. */
@@ -314,18 +320,20 @@ async function folderFor(
 ): Promise<FileHandle> {
 	let current = staging;
 	for (const part of parts) {
-		try {
-			await mkdir(fdPath(current, part), 0o755);
-			countEntry(budget);
-		} catch (error) {
-			if (errorCode(error) !== "EEXIST") throw error;
-		}
 		let next: FileHandle;
 		try {
-			next = await openDirAt(current, part);
-		} catch {
-			// A file of that name, or a link planted in the staging folder.
-			throw invalid("the zip could not be extracted");
+			try {
+				await mkdir(fdPath(current, part), 0o755);
+				countEntry(budget);
+			} catch (error) {
+				if (errorCode(error) !== "EEXIST") throw error;
+			}
+			try {
+				next = await openDirAt(current, part);
+			} catch {
+				// A file of that name, or a link planted in the staging folder.
+				throw invalid("the zip could not be extracted");
+			}
 		} finally {
 			if (current !== staging) await current.close();
 		}
@@ -384,8 +392,8 @@ async function writeFileEntry(
 		if (errorCode(error) === "EEXIST") return;
 		throw error;
 	}
-	countEntry(budget);
 	try {
+		countEntry(budget);
 		let written = 0;
 		let sum = 0;
 		const sink = async (chunks: AsyncIterable<Buffer>) => {
@@ -550,7 +558,7 @@ async function stageAndPlace(
 		const staging = await openDirAt(parent, stagingName);
 		try {
 			await fill(staging);
-			await checkExtracted(fdPath(staging));
+			await checkExtracted(staging);
 		} finally {
 			await staging.close();
 		}

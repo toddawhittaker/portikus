@@ -38,6 +38,10 @@ afterEach(async () => {
 	await rm(homeDir, { recursive: true, force: true });
 });
 
+function openHandles(): Promise<number> {
+	return readdir("/proc/self/fd").then((fds) => fds.length);
+}
+
 /** The project holds the zip and nothing else: no folder, no staging leftovers. */
 async function expectOnlyZip(): Promise<void> {
 	expect(await readdir(project)).toEqual(["starter.zip"]);
@@ -56,6 +60,43 @@ describe("a zip that passes a cap while it unpacks", () => {
 		await expect(extractZip(homeDir, "alpha", "starter.zip")).rejects.toMatchObject({
 			code: "FILE_TOO_LARGE",
 		});
+		await expectOnlyZip();
+	});
+
+	test("passing the entry cap on a file closes every handle it opened", async () => {
+		// Four entries pass the header check; the folder makes the file the fifth.
+		await writeFile(
+			join(project, "starter.zip"),
+			makeZip([
+				{ name: "a/one.txt", data: "1" },
+				{ name: "a/two.txt", data: "2" },
+				{ name: "a/three.txt", data: "3" },
+				{ name: "top.txt", data: "4" },
+			]),
+		);
+		const before = await openHandles();
+		await expect(extractZip(homeDir, "alpha", "starter.zip")).rejects.toMatchObject({
+			code: "FILE_TOO_LARGE",
+		});
+		expect(await openHandles()).toBe(before);
+		await expectOnlyZip();
+	});
+
+	test("passing the entry cap on a folder closes every handle it opened", async () => {
+		await writeFile(
+			join(project, "starter.zip"),
+			makeZip([
+				{ name: "one.txt", data: "1" },
+				{ name: "two.txt", data: "2" },
+				{ name: "three.txt", data: "3" },
+				{ name: "a/b/deep.txt", data: "4" },
+			]),
+		);
+		const before = await openHandles();
+		await expect(extractZip(homeDir, "alpha", "starter.zip")).rejects.toMatchObject({
+			code: "FILE_TOO_LARGE",
+		});
+		expect(await openHandles()).toBe(before);
 		await expectOnlyZip();
 	});
 

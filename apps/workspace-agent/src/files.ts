@@ -41,8 +41,6 @@ export interface ResolvedPath {
 	/** The target, with its parent directories already resolved. */
 	path: string;
 	exists: boolean;
-	/** The final component is a symlink and was not followed. */
-	isSymlink: boolean;
 }
 
 function notFound(): AgentFailure {
@@ -57,14 +55,8 @@ function isDirectoryError(): AgentFailure {
  * Resolve a project-relative path to a path string, for callers that hand
  * a path on to another program. The walk is the same one every file route
  * makes on handles (SPEC.md §11.1, §24.6). An empty path means the project
- * directory itself.
- *
- * With refuseSymlink, a final component that is a symlink is refused even
- * when it dangles, because a write would otherwise create the link's target
- * outside the project. With linkOk, a final symlink is returned as itself, so
- * delete and move can act on the link rather than on what it points at.
- * Otherwise a final link must lead somewhere inside the project, and the
- * path still names the link.
+ * directory itself. A final link must lead somewhere inside the project,
+ * and the path still names the link.
  */
 export async function resolveInProject(
 	homeDir: string,
@@ -72,8 +64,6 @@ export async function resolveInProject(
 	relPath: string,
 	options: {
 		mustExist: boolean;
-		refuseSymlink?: boolean;
-		linkOk?: boolean;
 		noLinks?: boolean;
 	},
 ): Promise<ResolvedPath> {
@@ -85,15 +75,11 @@ export async function resolveInProject(
 		const path = join(await readlink(fdPath(project.dir)), target.rel);
 		let exists = target.info !== null;
 		if (target.info?.isSymbolicLink()) {
-			if (options.refuseSymlink) {
-				throw new AgentFailure("PATH_INVALID", "that name is a symbolic link");
-			}
-			if (options.linkOk) return { path, exists: true, isSymlink: true };
 			const followed = await locate(project, relPath, { follow: true });
 			exists = followed.info !== null;
 		}
 		if (!exists && options.mustExist) throw notFound();
-		return { path, exists, isSymlink: false };
+		return { path, exists };
 	});
 }
 
