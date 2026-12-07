@@ -2918,7 +2918,9 @@ Requirements:
 - checks live in `.portikus/checks.json`, which Git tracks (§7.2); a new
   project gets a `.portikus/README.md` that explains the format with an
   example that must stay a valid checks file, and no check is written for
-  it;
+  it; the workspace agent reads it only when it is a regular file of at
+  most 256 KiB, without waiting on a named pipe, and otherwise reports it
+  as unusable like any broken checks file (§24.2);
 - projects without configured checks must remain usable;
 - an agent may run the same commands directly, and resulting state should be reflected when practical;
 - test execution must obey ordinary workspace resource limits.
