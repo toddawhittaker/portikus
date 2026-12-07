@@ -8,7 +8,7 @@ import {
 import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, vi } from "vitest";
-import WebSocketClient from "ws";
+import WebSocketClient, { WebSocketServer } from "ws";
 import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 
@@ -26,6 +26,13 @@ const MIB = 1024 * 1024;
 let testDb: TestDb;
 let mock: MockOidcProvider;
 let agent: FakeAgent;
+/**
+ * An agent that accepts every socket, sends one hello and never closes, so
+ * only the browser's own frame can end a relay. The fake agent refuses some
+ * sockets at once (no check run, no terminal, no project), and that refusal
+ * raced the oversized frame: on a busy machine the browser heard 4404 first.
+ */
+let silentAgent: WebSocketServer;
 let app: FastifyInstance;
 let alice: CookieJar;
 let carol: CookieJar;
@@ -41,12 +48,19 @@ beforeAll(async () => {
 		redirectUris: [`${PUBLIC_URL}/auth/callback`],
 	});
 	agent = await startFakeAgent(AGENT_TOKEN);
+	silentAgent = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+	silentAgent.on("connection", (socket) =>
+		socket.send(JSON.stringify({ type: "hello" })),
+	);
+	await new Promise<void>((resolve) => silentAgent.once("listening", resolve));
 });
 
 afterAll(async () => {
 	await testDb.close();
 	await mock.close();
 	await agent.close();
+	for (const client of silentAgent.clients) client.terminate();
+	await new Promise<void>((resolve) => silentAgent.close(() => resolve()));
 });
 
 beforeEach(async () => {
@@ -119,8 +133,9 @@ function fill(url: string): string {
 /** Open a browser socket through the API as Alice. */
 async function open(
 	path: string,
+	server: FastifyInstance = app,
 ): Promise<{ ws: WebSocketClient; closed: Promise<number> }> {
-	const address = app.server.address();
+	const address = server.server.address();
 	const port = typeof address === "object" && address ? address.port : 0;
 	const ws = new WebSocketClient(`ws://127.0.0.1:${port}${path}`, {
 		headers: { origin: new URL(PUBLIC_URL).origin, cookie: alice.cookieHeader() },
@@ -143,10 +158,24 @@ const SOCKETS = [
 
 for (const pattern of SOCKETS) {
 	dbTest(`a frame over 1 MiB closes ${pattern} with 1009`, async () => {
-		const socket = await open(fill(pattern));
-		socket.ws.send("x".repeat(MIB + 1));
-		expect(await socket.closed).toBe(1009);
-		expect((await app.inject({ method: "GET", url: "/health" })).statusCode).toBe(200);
+		const address = silentAgent.address();
+		const silentPort = typeof address === "object" && address ? address.port : 0;
+		const api = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: silentPort });
+		await api.listen({ port: 0, host: "127.0.0.1" });
+		try {
+			const socket = await open(fill(pattern), api);
+			// The hello proves the relay to the agent is open. Before that the
+			// terminal relay holds input and caps the queue with a 1009 of its
+			// own, which would pass without the global frame limit.
+			await new Promise((resolve) => socket.ws.once("message", resolve));
+			socket.ws.send("x".repeat(MIB + 1));
+			expect(await socket.closed).toBe(1009);
+			expect((await api.inject({ method: "GET", url: "/health" })).statusCode).toBe(
+				200,
+			);
+		} finally {
+			await api.close();
+		}
 	});
 }
 
