@@ -75,6 +75,7 @@ import {
 	type NicOwner,
 	readLeases,
 } from "./workspace-address.js";
+import { deleteWorkspace } from "./workspace-delete.js";
 
 // jscpd:ignore-start -- the worker's client mirrors this interface across HTTP.
 export interface WorkspaceProvider {
@@ -144,6 +145,8 @@ export interface WorkspaceProvider {
 	deleteKeptHome(volume: string, signal?: AbortSignal): Promise<void>;
 	/** Swap `<name>-home-import` in as the home and keep the old one; stopped only. */
 	replaceHome(name: string, signal?: AbortSignal): Promise<ReplaceHomeResponse>;
+	/** Delete a stopped workspace with all its volumes and kept homes; gone is success. */
+	deleteWorkspace(name: string, signal?: AbortSignal): Promise<void>;
 }
 // jscpd:ignore-end
 
@@ -662,6 +665,10 @@ export class IncusWorkspaceProvider implements WorkspaceProvider {
 	 */
 	async replaceHome(name: string, signal?: AbortSignal): Promise<ReplaceHomeResponse> {
 		return replaceHome(this.host, name, signal);
+	}
+
+	async deleteWorkspace(name: string, signal?: AbortSignal): Promise<void> {
+		return deleteWorkspace(this.host, name, signal);
 	}
 
 	/**

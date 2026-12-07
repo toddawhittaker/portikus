@@ -6121,7 +6121,12 @@ restored from the admin Backups tab (section 20.1).
   claimed 15 minutes after the host last said it was running is marked
   failed ("interrupted"). Deleting `pre-*` snapshots and kept homes is
   VM work, done by the worker through the controller, which refuses any
-  other snapshot or volume name. Pre-change dumps live in
+  other snapshot or volume name. Retention (section 25.10) deletes a
+  whole workspace through the controller's `DELETE /instances/:name`,
+  which accepts only a workspace name (`ws-` and 24 hex digits) and
+  refuses a running instance; it removes the instance, its home, Docker,
+  recovery and import volumes with their snapshots, and its kept homes,
+  and answers 204 when they are already gone. Pre-change dumps live in
   `/var/backups/portikus/<VM name>/dumps/`.
 - **Host-side bounds.** The host, not the request, sets every limit. A
   delete through the channel always keeps the newest 3 complete nightly
