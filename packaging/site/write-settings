@@ -29,9 +29,11 @@ Usage:
 
 import base64
 import hashlib
+import ipaddress
 import json
 import os
 import pwd
+import re
 import shutil
 import subprocess
 import sys
@@ -91,31 +93,152 @@ OPTIONAL_SECRETS = ("portikus_cloudflare_preview_api_token",)
 # packages/contracts DEX_ACCOUNT_ISSUER: the issuer every Dex account is stored under.
 DEX_ACCOUNT_ISSUER = "urn:portikus:dex"
 LDAP_DEFAULT_PORT = 636
-DEFAULT_PORTS = {"http": 80, "https": 443}
+# What JavaScript's String.prototype.trim removes; str.strip() also removes \x1c to \x1f.
+JS_SPACE = "\t\n\v\f\r \xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a" \
+           "\u2028\u2029\u202f\u205f\u3000\ufeff"
+# The WHATWG URL standard's special schemes and their default ports.
+SPECIAL_PORTS = {"http": 80, "https": 443, "ws": 80, "wss": 443, "ftp": 21, "file": None}
+SCHEME_RE = re.compile(r"([A-Za-z][A-Za-z0-9+.\-]*):(.*)", re.S)
+FORBIDDEN_HOST = set("\x00\t\n\r #/:<>?@[\\]^|%")
+PATH_ESCAPE = set(' "#<>?`{}')
+QUERY_ESCAPE = set(' "#<>')
+
+
+class NotAUrl(Exception):
+    """Where the WHATWG URL parser fails, so `new URL` throws."""
+
+
+def percent_encode(text, escape):
+    return "".join("".join("%%%02X" % b for b in ch.encode("utf-8"))
+                   if ord(ch) < 0x20 or ord(ch) > 0x7E or ch in escape else ch for ch in text)
+
+
+def ipv4_number(part):
+    if part[:2].lower() == "0x":
+        digits, base = part[2:], 16
+    elif len(part) > 1 and part[0] == "0":
+        digits, base = part[1:], 8
+    else:
+        digits, base = part, 10
+    if digits == "":
+        return 0
+    try:
+        return int(digits, base) if re.fullmatch(r"[0-9A-Fa-f]+", digits) else None
+    except ValueError:
+        return None
+
+
+def special_host(host):
+    """A special URL's host as the WHATWG parser writes it: a domain in lower case, or an IP address."""
+    if host.startswith("["):
+        if not host.endswith("]"):
+            raise NotAUrl
+        try:
+            return "[%s]" % ipaddress.IPv6Address(host[1:-1]).compressed
+        except ValueError:
+            raise NotAUrl from None
+    host = urllib.parse.unquote(host)
+    try:
+        host = host.encode("idna").decode("ascii").lower() if not host.isascii() else host.lower()
+    except UnicodeError:
+        raise NotAUrl from None
+    if host == "" or FORBIDDEN_HOST & set(host):
+        raise NotAUrl
+    parts = host.split(".")
+    if parts[-1] == "" and len(parts) > 1:
+        parts.pop()
+    last = parts[-1]
+    if not (re.fullmatch(r"[0-9]+", last) or re.fullmatch(r"0[xX][0-9A-Fa-f]*", last)):
+        return host
+    numbers = [ipv4_number(part) for part in parts]
+    if len(numbers) > 4 or None in numbers or any(n > 255 for n in numbers[:-1]) \
+            or numbers[-1] >= 256 ** (5 - len(numbers)):
+        raise NotAUrl
+    address = sum(n * 256 ** (3 - i) for i, n in enumerate(numbers[:-1])) + numbers[-1]
+    return ".".join(str(address >> shift & 255) for shift in (24, 16, 8, 0))
+
+
+def resolve_dots(path):
+    out = []
+    segments = path.split("/")
+    for i, segment in enumerate(segments):
+        last = i == len(segments) - 1
+        if segment.lower() in ("..", ".%2e", "%2e.", "%2e%2e"):
+            if out:
+                out.pop()
+            if last:
+                out.append("")
+        elif segment.lower() in (".", "%2e"):
+            if last:
+                out.append("")
+        else:
+            out.append(segment)
+    return "/" + "/".join(out)
+
+
+def whatwg_url(text):
+    """(scheme, host, pathname, search) as `new URL(text)` gives them, for an absolute URL."""
+    text = re.sub(r"[\t\n\r]", "", text.strip("".join(chr(c) for c in range(0x21))))
+    m = SCHEME_RE.fullmatch(text)
+    if not m:
+        raise NotAUrl
+    scheme, rest = m.group(1).lower(), m.group(2)
+    special = scheme in SPECIAL_PORTS
+    rest = rest.split("#", 1)[0]
+    if special:
+        rest = rest.replace("\\", "/")
+    rest, query = (rest.split("?", 1) + [None])[:2]
+    search = "?" + percent_encode(query, QUERY_ESCAPE | (set("'") if special else set())) if query else ""
+    if special:
+        rest = rest.lstrip("/")
+    elif not rest.startswith("//"):
+        # An opaque path, such as urn:x: no host.
+        return scheme, "", percent_encode(rest, set()), search
+    else:
+        rest = rest[2:]
+    authority, slash, path = rest.partition("/")
+    host_port = authority.rsplit("@", 1)[-1]
+    host, port = host_port, ""
+    m = re.fullmatch(r"(.*?)(?::([^:\]]*))?", host_port, re.S)
+    if m:
+        host, port = m.group(1), m.group(2) or ""
+    if port and not port.isascii() or port and not port.isdigit():
+        raise NotAUrl
+    if port and int(port) > 65535:
+        raise NotAUrl
+    if special:
+        host = special_host(host)
+    elif FORBIDDEN_HOST - set("%") & set(host) and not host.startswith("["):
+        raise NotAUrl
+    else:
+        host = percent_encode(host, set())
+    if port and int(port) != SPECIAL_PORTS.get(scheme):
+        host += ":%d" % int(port)
+    path = percent_encode(slash + path, PATH_ESCAPE)
+    if special or path:
+        path = resolve_dots(path[1:] if path.startswith("/") else path)
+    return scheme, host, path, search
 
 
 def issuer_key(raw):
-    """An OIDC issuer as the API keys it: scheme and host in lower case, no default port or trailing slash."""
-    trimmed = raw.strip()
-    url = urllib.parse.urlsplit(trimmed)
+    """An OIDC issuer as apps/api's issuerKey keys it from `new URL`: scheme and host in lower case, no
+    default port, trailing slashes or fragment; text that is not a URL loses only its trailing slashes."""
+    trimmed = raw.strip(JS_SPACE)
     try:
-        port = url.port
-    except ValueError:
-        port = None
-    if not url.scheme or not url.hostname:
-        return trimmed.rstrip("/")
-    host = "[%s]" % url.hostname if ":" in url.hostname else url.hostname
-    if port is not None and port != DEFAULT_PORTS.get(url.scheme.lower()):
-        host += ":%d" % port
-    return "%s://%s%s%s" % (url.scheme.lower(), host, url.path.rstrip("/"), "?" + url.query if url.query else "")
+        scheme, host, path, search = whatwg_url(trimmed)
+    except NotAUrl:
+        return re.sub(r"/+$", "", trimmed)
+    return "%s://%s%s%s" % (scheme, host, re.sub(r"/+$", "", path), search)
 
 
 def ldap_key(host, user_base_dn):
-    """A directory as the API keys it: host:port in lower case (636 by default), the base DN normalised."""
-    host = host.strip().lower()
-    if not (":" in host and host.rsplit(":", 1)[1].isdigit()):
+    """A directory as apps/api's ldapKey keys it: host:port in lower case (636 by default), and the
+    base DN in lower case without spaces around its separators."""
+    host = host.strip(JS_SPACE).lower()
+    if not re.search(r":[0-9]+$", host):
         host += ":%d" % LDAP_DEFAULT_PORT
-    dn = ",".join("=".join(side.strip() for side in part.split("=")) for part in user_base_dn.lower().split(","))
+    dn = ",".join("=".join(side.strip(JS_SPACE) for side in part.split("="))
+                  for part in user_base_dn.lower().split(","))
     return host + "/" + dn
 
 
@@ -131,7 +254,7 @@ def namespace_of(settings):
     if provider == "oidc":
         return "oidc:" + issuer_key(text("portikus_dex_upstream_issuer"))
     if provider == "entra":
-        return "entra:" + text("portikus_entra_tenant_id").strip().lower()
+        return "entra:" + text("portikus_entra_tenant_id").strip(JS_SPACE).lower()
     if provider == "ldap":
         return "ldap:" + ldap_key(text("portikus_ldap_host"), text("portikus_ldap_user_base_dn"))
     return provider
@@ -245,8 +368,10 @@ def accounts_refusal(settings, words):
 
 
 def switch_refusal(current, settings, words=ANSWERS):
-    """accounts_refusal for a change from `current`; a first install and an unchanged namespace pass."""
-    if not current or namespace_of(settings) == namespace_of(current):
+    """accounts_refusal for a change from `current`, the settings in force; an unchanged namespace
+    passes. With none known every account is checked, since a server can keep or restore its database
+    without its settings; a first install has no accounts."""
+    if current and namespace_of(settings) == namespace_of(current):
         return None
     return accounts_refusal(settings, words)
 
@@ -276,6 +401,15 @@ VIEW_KEYS = {"oidcIssuer": "portikus_dex_upstream_issuer", "entraTenantId": "por
              "ldapHost": "portikus_ldap_host", "ldapUserBaseDn": "portikus_ldap_user_base_dn"}
 
 
+def view_settings(view):
+    """A site view's sign-in fields as the portikus.yaml keys namespace_of reads."""
+    settings = {"portikus_dex_upstream": "none" if view["provider"] == "dex" else view["provider"]}
+    for name, key in VIEW_KEYS.items():
+        if view.get(name) is not None:
+            settings[key] = view[name]
+    return settings
+
+
 def applied_settings(etc, config):
     """The sign-in settings setup last applied, from the site view; None before setup wrote one."""
     try:
@@ -285,10 +419,7 @@ def applied_settings(etc, config):
         return None
     if not isinstance(view, dict) or not isinstance(view.get("provider"), str):
         return None
-    applied = {"portikus_dex_upstream": "none" if view["provider"] == "dex" else view["provider"]}
-    for name, key in VIEW_KEYS.items():
-        if view.get(name) is not None:
-            applied[key] = view[name]
+    applied = view_settings(view)
     # A view from before setup recorded the base DN; this setup fills it in (SPEC.md section 24.13).
     applied.setdefault("portikus_ldap_user_base_dn", config.get("portikus_ldap_user_base_dn"))
     return applied
@@ -300,10 +431,7 @@ def setup_refusal(etc, state):
     config = load(config_file)
     if not config or applying_open_trial(config_file, state):
         return None
-    applied = applied_settings(etc, config)
-    if applied is None:
-        return accounts_refusal(config, SETUP)
-    return switch_refusal(applied, config, SETUP)
+    return switch_refusal(applied_settings(etc, config), config, SETUP)
 
 def certificate_is_seeded(etc):
     """After the first setup the admin page owns the certificate, and setup no
@@ -488,7 +616,9 @@ def write_answers(etc, public_port=None, out=sys.stdout, check_accounts=False):
 
     current_config = load(config_file)
     settings = settings_from_answers(tls, provider, storage, current_config.get("portikus_preview_suffix"))
-    refusal = switch_refusal(current_config, settings) if check_accounts else None
+    refusal = None
+    if check_accounts:
+        refusal = switch_refusal(current_config or applied_settings(etc, settings), settings)
     if refusal:
         print(refusal, file=sys.stderr)
         return 1
