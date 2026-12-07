@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { createReadStream, type Dirent, constants as fsConstants } from "node:fs";
+import { type Dirent, constants as fsConstants, type Stats } from "node:fs";
 import {
 	type FileHandle,
 	link,
@@ -7,30 +7,28 @@ import {
 	mkdir as mkdirFs,
 	open,
 	readdir,
-	realpath,
+	readlink,
 	rename,
-	rm,
-	stat,
 	unlink,
 } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { join } from "node:path";
 import type { Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
 import {
+	isSecretPath,
 	MAX_DOWNLOAD_BYTES,
 	MAX_EDITOR_FILE_BYTES,
 	MAX_TREE_ENTRIES,
 	MAX_UPLOAD_BYTES,
-	ProjectPath,
 	parseTreeAfter,
 	type TreeEntry,
 	type TreeResponse,
 	treeAfter,
 	type WriteFileResponse,
 } from "@portikus/contracts";
-import { AgentFailure, errorCode, FileChanged, isMissing } from "./errors.js";
+import { type Located, locate, openLocatedFile, removeTree } from "./beneath.js";
+import { AgentFailure, errorCode, FileChanged } from "./errors.js";
 import { isInside } from "./inside.js";
-import { resolveProject } from "./projects.js";
+import { fdPath, type OpenProject, openDirAt, withProject } from "./project-dir.js";
 
 /** How much of a file is sniffed for a NUL byte before it is called binary. */
 const SNIFF_BYTES = 8 * 1024;
@@ -46,20 +44,26 @@ export interface ResolvedPath {
 	isSymlink: boolean;
 }
 
+function notFound(): AgentFailure {
+	return new AgentFailure("FILE_NOT_FOUND", "no such file or directory");
+}
+
+function isDirectoryError(): AgentFailure {
+	return new AgentFailure("BAD_REQUEST", "that path is a directory");
+}
+
 /**
- * The single gate for every file operation: resolve a project-relative path
- * and refuse anything that could leave the project directory, including a
- * symlink in the path or as the final component (SPEC.md §11.1, §24.6).
- * An empty path means the project directory itself.
+ * Resolve a project-relative path to a path string, for callers that hand
+ * a path on to another program. The walk is the same one every file route
+ * makes on handles (SPEC.md §11.1, §24.6). An empty path means the project
+ * directory itself.
  *
  * With refuseSymlink, a final component that is a symlink is refused even
  * when it dangles, because a write would otherwise create the link's target
  * outside the project. With linkOk, a final symlink is returned as itself, so
  * delete and move can act on the link rather than on what it points at.
- *
- * A hard link inside the project that points at a file outside it cannot be
- * detected by any path check. Confinement bounds the coding agent, not a
- * student with a shell in their own workspace (SPEC.md §24.6).
+ * Otherwise a final link must lead somewhere inside the project, and the
+ * path still names the link.
  */
 export async function resolveInProject(
 	homeDir: string,
@@ -72,102 +76,24 @@ export async function resolveInProject(
 		noLinks?: boolean;
 	},
 ): Promise<ResolvedPath> {
-	const project = await resolveProject(slug, homeDir);
-	if (!project.exists) {
-		throw new AgentFailure("PROJECT_NOT_FOUND", "no such project");
-	}
-	const root = project.path;
-	if (relPath === "") {
-		return { path: root, exists: true, isSymlink: false };
-	}
-	if (!ProjectPath.safeParse(relPath).success) {
-		throw new AgentFailure("PATH_INVALID", "invalid path");
-	}
-	if (options.noLinks) await refuseLinkedComponents(root, relPath);
-
-	const requested = join(root, relPath);
-	const parent = await realParentInside(root, requested);
-	const path = join(parent, basename(requested));
-
-	if (options.refuseSymlink || options.linkOk) {
-		const self = await lstat(path).catch((error: unknown) => {
-			if (errorCode(error) === "ENOENT") return null;
-			throw new AgentFailure("PATH_INVALID", "invalid path");
+	return withProject(homeDir, slug, async (project) => {
+		const target = await locate(project, relPath, {
+			follow: false,
+			noLinks: options.noLinks,
 		});
-		if (self?.isSymbolicLink()) {
+		const path = join(await readlink(fdPath(project.dir)), target.rel);
+		let exists = target.info !== null;
+		if (target.info?.isSymbolicLink()) {
 			if (options.refuseSymlink) {
 				throw new AgentFailure("PATH_INVALID", "that name is a symbolic link");
 			}
-			// The link itself sits inside the project, so it can be removed or
-			// renamed without ever resolving where it points (SPEC.md §24.6).
-			return { path, exists: true, isSymlink: true };
+			if (options.linkOk) return { path, exists: true, isSymlink: true };
+			const followed = await locate(project, relPath, { follow: true });
+			exists = followed.info !== null;
 		}
-	}
-
-	return resolveFinal(root, path, options.mustExist);
-}
-
-/** The real directory that holds `requested`, refused unless it is inside `root`. */
-async function realParentInside(root: string, requested: string): Promise<string> {
-	let parent: string;
-	try {
-		parent = await realpath(dirname(requested));
-	} catch (error) {
-		if (errorCode(error) === "ENOENT") {
-			throw new AgentFailure("FILE_NOT_FOUND", "no such file or directory");
-		}
-		throw new AgentFailure("PATH_INVALID", "invalid path");
-	}
-	if (!isInside(root, parent)) {
-		throw new AgentFailure("PATH_INVALID", "path leaves the project");
-	}
-	return parent;
-}
-
-/** Follow `path` to the end and refuse it unless it stays inside `root`. */
-async function resolveFinal(
-	root: string,
-	path: string,
-	mustExist: boolean,
-): Promise<ResolvedPath> {
-	try {
-		const real = await realpath(path);
-		if (!isInside(root, real)) {
-			throw new AgentFailure("PATH_INVALID", "path leaves the project");
-		}
-		return { path, exists: true, isSymlink: false };
-	} catch (error) {
-		if (error instanceof AgentFailure) throw error;
-		if (errorCode(error) !== "ENOENT") {
-			// Fail closed: anything we cannot resolve is treated as an escape.
-			throw new AgentFailure("PATH_INVALID", "invalid path");
-		}
-		if (mustExist) {
-			throw new AgentFailure("FILE_NOT_FOUND", "no such file or directory");
-		}
-		return { path, exists: false, isSymlink: false };
-	}
-}
-
-/**
- * Refuse a path when any of its components is a symlink, even one that
- * stays inside the project. A link answers as a missing file, so the name
- * gives nothing away. The walk ends at the first component that does not
- * exist (SPEC.md §5.2, ADR 0057).
- */
-async function refuseLinkedComponents(root: string, relPath: string): Promise<void> {
-	let current = root;
-	for (const segment of relPath.split("/")) {
-		current = join(current, segment);
-		const info = await lstat(current).catch((error: unknown) => {
-			if (isMissing(error)) return null;
-			throw new AgentFailure("PATH_INVALID", "invalid path");
-		});
-		if (!info) return;
-		if (info.isSymbolicLink()) {
-			throw new AgentFailure("FILE_NOT_FOUND", "no such file or directory");
-		}
-	}
+		if (!exists && options.mustExist) throw notFound();
+		return { path, exists, isSymlink: false };
+	});
 }
 
 function entryType(entry: {
@@ -195,21 +121,27 @@ export async function listDir(
 	after?: string,
 	options: { noLinks?: boolean } = {},
 ): Promise<TreeResponse> {
-	const target = await resolveInProject(homeDir, slug, relPath, {
-		mustExist: true,
+	return withProject(homeDir, slug, (project) =>
+		listDirAt(project, relPath, after, options),
+	);
+}
+
+/** List a directory of an open project. */
+export async function listDirAt(
+	project: OpenProject,
+	relPath: string,
+	after?: string,
+	options: { noLinks?: boolean } = {},
+): Promise<TreeResponse> {
+	const target = await locate(project, relPath, {
+		follow: true,
 		noLinks: options.noLinks,
 	});
-	let dirents: Dirent[];
-	try {
-		// withFileTypes gives the kind without a stat call, so a huge
-		// directory is sorted and cut down before anything is stat'ed.
-		dirents = await readdir(target.path, { withFileTypes: true });
-	} catch (error) {
-		if (errorCode(error) === "ENOTDIR") {
-			throw new AgentFailure("NOT_A_DIRECTORY", "not a directory");
-		}
-		throw error;
-	}
+	if (!target.info) throw notFound();
+	const dir = target.name === "" ? target.parent : await openListed(project, target);
+	// withFileTypes gives the kind without a stat call, so a huge
+	// directory is sorted and cut down before anything is stat'ed.
+	const dirents: Dirent[] = await readdir(fdPath(dir), { withFileTypes: true });
 	const order = (aDir: boolean, aName: string, bDir: boolean, bName: string) => {
 		if (aDir !== bDir) return aDir ? -1 : 1;
 		return NAME_ORDER.compare(aName, bName);
@@ -228,7 +160,7 @@ export async function listDir(
 	const entries: TreeEntry[] = [];
 	for (const dirent of page) {
 		// lstat, so a symlink reports itself rather than what it points at.
-		const info = await lstat(join(target.path, dirent.name)).catch(() => null);
+		const info = await lstat(fdPath(dir, dirent.name)).catch(() => null);
 		if (!info) continue;
 		if (options.noLinks && info.isSymbolicLink()) continue;
 		entries.push({
@@ -243,6 +175,16 @@ export async function listDir(
 	return { entries, truncated, next: treeAfter(lastSent.isDirectory(), lastSent.name) };
 }
 
+/** Open the located folder to list it; anything else is not a directory. */
+async function openListed(project: OpenProject, target: Located): Promise<FileHandle> {
+	try {
+		return project.adopt(await openDirAt(target.parent, target.name));
+	} catch (error) {
+		if (errorCode(error) === "ENOENT") throw notFound();
+		throw new AgentFailure("NOT_A_DIRECTORY", "not a directory");
+	}
+}
+
 export interface ReadFileResult {
 	/** Absent for a download: a large file is not hashed twice. */
 	etag?: string;
@@ -254,9 +196,12 @@ export interface ReadFileResult {
 	stream?: Readable;
 }
 
-async function hashFile(path: string): Promise<string> {
+/** Hash an open file from its start, leaving it open. */
+async function hashHandle(handle: FileHandle): Promise<string> {
 	const hash = createHash("sha256");
-	await pipeline(createReadStream(path), hash);
+	for await (const chunk of handle.createReadStream({ start: 0, autoClose: false })) {
+		hash.update(chunk as Buffer);
+	}
 	return hash.digest("hex");
 }
 
@@ -274,76 +219,84 @@ export async function readFile(
 	relPath: string,
 	options: { download?: boolean; noLinks?: boolean } = {},
 ): Promise<ReadFileResult> {
-	const noLinks = options.noLinks ?? false;
-	const target = await resolveInProject(homeDir, slug, relPath, {
-		mustExist: true,
-		noLinks,
-	});
-	const info = await stat(target.path);
-	if (info.isDirectory()) {
-		throw new AgentFailure("BAD_REQUEST", "that path is a directory");
-	}
-	// A FIFO or a device node would block the read forever, so only ordinary
-	// files are served (SPEC.md §11.2).
-	if (!info.isFile()) {
-		throw new AgentFailure("BAD_REQUEST", "not a regular file");
-	}
+	return withProject(homeDir, slug, (project) => readFileAt(project, relPath, options));
+}
 
-	if (options.download) {
-		// One handle for both the size and the bytes, so Content-Length cannot
-		// disagree with what the stream then sends.
-		const handle = await openForRead(target.path, noLinks);
-		try {
-			const current = await handle.stat();
-			if (current.size > MAX_DOWNLOAD_BYTES) {
+/** Read a file of an open project. */
+export async function readFileAt(
+	project: OpenProject,
+	relPath: string,
+	options: { download?: boolean; noLinks?: boolean } = {},
+): Promise<ReadFileResult> {
+	const { handle, info } = await openFileToRead(project, relPath, {
+		noLinks: options.noLinks ?? false,
+	});
+	try {
+		if (options.download) {
+			if (info.size > MAX_DOWNLOAD_BYTES) {
 				throw new AgentFailure(
 					"FILE_TOO_LARGE",
 					"that download is over the size limit",
 				);
 			}
-			const sample = Buffer.alloc(Math.min(SNIFF_BYTES, current.size));
+			// One handle for the size and the bytes, so Content-Length cannot
+			// disagree with what the stream then sends.
+			const sample = Buffer.alloc(Math.min(SNIFF_BYTES, info.size));
 			await handle.read(sample, 0, sample.length, 0);
-			const stream = handle.createReadStream();
-			stream.on("close", () => {
-				void handle.close().catch(() => {});
-			});
-			return { contentType: sniffContentType(sample), size: current.size, stream };
-		} catch (error) {
-			await handle.close().catch(() => {});
-			throw error;
+			const stream = handle.createReadStream({ start: 0 });
+			return { contentType: sniffContentType(sample), size: info.size, stream };
 		}
-	}
-
-	if (info.size > MAX_EDITOR_FILE_BYTES) {
-		throw new AgentFailure("FILE_TOO_LARGE", "that file is too large to open here");
-	}
-	const handle = await openForRead(target.path, noLinks);
-	let body: Buffer;
-	try {
-		body = await handle.readFile();
-	} finally {
+		if (info.size > MAX_EDITOR_FILE_BYTES) {
+			throw new AgentFailure("FILE_TOO_LARGE", "that file is too large to open here");
+		}
+		const body = await handle.readFile();
 		await handle.close();
+		return {
+			etag: createHash("sha256").update(body).digest("hex"),
+			contentType: sniffContentType(body.subarray(0, SNIFF_BYTES)),
+			size: body.length,
+			body,
+		};
+	} catch (error) {
+		await handle.close().catch(() => {});
+		throw error;
 	}
-	return {
-		etag: createHash("sha256").update(body).digest("hex"),
-		contentType: sniffContentType(body.subarray(0, SNIFF_BYTES)),
-		size: body.length,
-		body,
-	};
 }
 
 /**
- * Open a file to read. With noLinks the open itself refuses a final symlink,
- * so a link swapped in after the path check is still never followed.
+ * Open a project file to read, following links only inside the project. The
+ * open handle is what is checked: an ordinary file, and, for a shared read
+ * or a secret-looking path, a single link, so a hard link cannot show a
+ * hidden file under another name (SPEC.md §24.6). The caller closes the
+ * handle.
  */
-async function openForRead(path: string, noLinks: boolean) {
-	if (!noLinks) return open(path, "r");
+async function openFileToRead(
+	project: OpenProject,
+	relPath: string,
+	options: { noLinks: boolean },
+): Promise<{ handle: FileHandle; info: Stats; rel: string }> {
+	const target = await locate(project, relPath, {
+		follow: true,
+		noLinks: options.noLinks,
+	});
+	if (!target.info) throw notFound();
+	if (target.name === "" || target.info.isDirectory()) throw isDirectoryError();
+	// A FIFO or a device node would block the read forever, so only ordinary
+	// files are served (SPEC.md §11.2).
+	if (!target.info.isFile()) {
+		throw new AgentFailure("BAD_REQUEST", "not a regular file");
+	}
+	const handle = await openLocatedFile(target);
 	try {
-		return await open(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+		const info = await handle.stat();
+		if (info.isDirectory()) throw isDirectoryError();
+		if (!info.isFile()) throw new AgentFailure("BAD_REQUEST", "not a regular file");
+		const guarded =
+			options.noLinks || isSecretPath(relPath) || isSecretPath(target.rel);
+		if (guarded && info.nlink > 1) throw notFound();
+		return { handle, info, rel: target.rel };
 	} catch (error) {
-		if (errorCode(error) === "ELOOP") {
-			throw new AgentFailure("FILE_NOT_FOUND", "no such file or directory");
-		}
+		await handle.close();
 		throw error;
 	}
 }
@@ -361,34 +314,43 @@ export interface WriteOptions {
 	upload?: boolean;
 }
 
+/** The hash of the file `name` in `parent`, opened without following a link. */
+async function hashAt(parent: FileHandle, name: string): Promise<string> {
+	const handle = await openLocatedFile({ parent, name, rel: name, info: null });
+	try {
+		return await hashHandle(handle);
+	} finally {
+		await handle.close();
+	}
+}
+
 /**
  * Refuse a write whose condition does not hold. Returns the existing file's
  * mode for a replace, so the new file keeps it.
  */
 async function checkWriteCondition(
-	target: { path: string; exists: boolean },
+	target: Located,
 	options: WriteOptions,
 ): Promise<number | undefined> {
 	if (options.ifNoneMatch) {
-		if (target.exists) {
-			throw new AgentFailure("FILE_EXISTS", "that file already exists");
-		}
+		if (target.info) throw new AgentFailure("FILE_EXISTS", "that file already exists");
 		return undefined;
 	}
-	if (!target.exists) {
-		throw new AgentFailure("FILE_NOT_FOUND", "no such file");
-	}
-	const info = await stat(target.path);
-	if (info.isDirectory()) {
-		throw new AgentFailure("BAD_REQUEST", "that path is a directory");
-	}
-	if (options.ifMatch !== "*") {
-		const current = await hashFile(target.path);
-		if (current !== options.ifMatch) {
-			throw new FileChanged(current);
+	if (!target.info) throw new AgentFailure("FILE_NOT_FOUND", "no such file");
+	if (target.name === "" || target.info.isDirectory()) throw isDirectoryError();
+	const handle = await openLocatedFile(target);
+	try {
+		const info = await handle.stat();
+		if (info.isDirectory()) throw isDirectoryError();
+		if (!info.isFile()) throw new AgentFailure("BAD_REQUEST", "not a regular file");
+		if (options.ifMatch !== "*") {
+			const current = await hashHandle(handle);
+			if (current !== options.ifMatch) throw new FileChanged(current);
 		}
+		return info.mode & 0o7777;
+	} finally {
+		await handle.close();
 	}
-	return info.mode & 0o7777;
 }
 
 /**
@@ -399,8 +361,9 @@ async function checkWriteCondition(
  * over the target only once it has arrived whole. A failed save - over the
  * cap, a dropped connection, a stream error - must never lose the student's
  * file, so the target is never truncated before the body is known good
- * (SPEC.md §13.5). The temporary file is opened with O_EXCL and O_NOFOLLOW,
- * so no symlink can redirect the write outside the project (SPEC.md §24.6).
+ * (SPEC.md §13.5). Every step goes through the handle of the target's
+ * folder, and the temporary file is opened with O_EXCL and O_NOFOLLOW, so
+ * no link and no swapped folder can redirect the write (SPEC.md §24.6).
  */
 export async function writeFile(
 	homeDir: string,
@@ -416,20 +379,26 @@ export async function writeFile(
 			"a write needs exactly one of If-Match or If-None-Match",
 		);
 	}
-	const target = await resolveInProject(homeDir, slug, relPath, {
-		mustExist: false,
-		refuseSymlink: true,
-	});
+	return withProject(homeDir, slug, (project) =>
+		writeFileAt(project, relPath, body, options),
+	);
+}
 
+/** Write a file of an open project under its condition. */
+export async function writeFileAt(
+	project: OpenProject,
+	relPath: string,
+	body: Readable,
+	options: WriteOptions,
+): Promise<WriteFileResponse> {
+	const target = await locateForWrite(project, relPath);
 	const mode = await checkWriteCondition(target, options);
 
 	const limit = options.upload ? MAX_UPLOAD_BYTES : MAX_EDITOR_FILE_BYTES;
 	const hash = createHash("sha256");
-	const tmpPath = join(dirname(target.path), tempName(basename(target.path)));
-	// O_EXCL: a name nobody else holds. O_NOFOLLOW: the kernel refuses even if
-	// the name became a symlink since the check above (SPEC.md §24.6).
+	const temporary = tempName(target.name);
 	const handle = await open(
-		tmpPath,
+		fdPath(target.parent, temporary),
 		fsConstants.O_WRONLY |
 			fsConstants.O_CREAT |
 			fsConstants.O_EXCL |
@@ -445,7 +414,7 @@ export async function writeFile(
 		const size = await copyBody(body, handle, limit, hash);
 		await handle.close();
 		closed = true;
-		await moveIntoPlace(tmpPath, target.path, options);
+		await moveIntoPlace(target.parent, temporary, target.name, options);
 		return { etag: hash.digest("hex"), size };
 	} catch (error) {
 		if (!closed) {
@@ -453,9 +422,18 @@ export async function writeFile(
 		}
 		// Nothing touched the target, so leaving the temp file behind is the
 		// only damage a failure can do; remove it.
-		await rm(tmpPath, { force: true });
+		await unlink(fdPath(target.parent, temporary)).catch(() => {});
 		throw error;
 	}
+}
+
+/** The target of a write or a new folder: never a link, even a dangling one. */
+async function locateForWrite(project: OpenProject, relPath: string): Promise<Located> {
+	const target = await locate(project, relPath, { follow: false });
+	if (target.info?.isSymbolicLink()) {
+		throw new AgentFailure("PATH_INVALID", "that name is a symbolic link");
+	}
+	return target;
 }
 
 /** Stream the body into the open temporary file, refusing one over `limit`; returns its size. */
@@ -489,8 +467,9 @@ async function copyBody(
 
 /** Put the finished temporary file in place, under the write's condition. */
 async function moveIntoPlace(
-	tmpPath: string,
-	targetPath: string,
+	parent: FileHandle,
+	temporary: string,
+	name: string,
 	options: WriteOptions,
 ): Promise<void> {
 	if (options.ifNoneMatch) {
@@ -499,26 +478,26 @@ async function moveIntoPlace(
 		// fails on a dangling symlink instead of following it
 		// (SPEC.md §13.5, §24.6).
 		try {
-			await link(tmpPath, targetPath);
+			await link(fdPath(parent, temporary), fdPath(parent, name));
 		} catch (error) {
 			if (errorCode(error) === "EEXIST") {
 				throw new AgentFailure("FILE_EXISTS", "that file already exists");
 			}
 			throw error;
 		}
-		await unlink(tmpPath);
+		await unlink(fdPath(parent, temporary));
 		return;
 	}
 	// "*" is the HTTP wildcard: any existing version will do.
 	if (options.ifMatch !== "*") {
 		// Re-check just before the rename so a write that landed while the
 		// body was in flight is not lost (SPEC.md §13.5).
-		const current = await hashFile(targetPath);
+		const current = await hashAt(parent, name);
 		if (current !== options.ifMatch) {
 			throw new FileChanged(current);
 		}
 	}
-	await rename(tmpPath, targetPath);
+	await rename(fdPath(parent, temporary), fdPath(parent, name));
 }
 
 /**
@@ -539,27 +518,25 @@ export async function mkdir(
 	slug: string,
 	relPath: string,
 ): Promise<void> {
-	const target = await resolveInProject(homeDir, slug, relPath, {
-		mustExist: false,
-		refuseSymlink: true,
-	});
-	if (target.exists) {
-		throw new AgentFailure("FILE_EXISTS", "that name is already taken");
-	}
-	try {
-		await mkdirFs(target.path);
-	} catch (error) {
-		// Something else may have taken the name since the check above.
-		if (errorCode(error) === "EEXIST") {
+	await withProject(homeDir, slug, async (project) => {
+		const target = await locateForWrite(project, relPath);
+		if (target.info) {
 			throw new AgentFailure("FILE_EXISTS", "that name is already taken");
 		}
-		throw error;
-	}
+		try {
+			await mkdirFs(fdPath(target.parent, target.name));
+		} catch (error) {
+			// Something else may have taken the name since the check above.
+			if (errorCode(error) === "EEXIST") {
+				throw new AgentFailure("FILE_EXISTS", "that name is already taken");
+			}
+			throw error;
+		}
+	});
 }
 
-async function isPlainFile(path: string): Promise<boolean> {
-	const info = await lstat(path).catch(() => null);
-	return info?.isFile() ?? false;
+function takenError(): AgentFailure {
+	return new AgentFailure("FILE_EXISTS", "that name is already taken");
 }
 
 /** Move or rename inside one project; both ends are confined to it. */
@@ -570,46 +547,46 @@ export async function move(
 	to: string,
 	replace = false,
 ): Promise<void> {
-	const source = await resolveInProject(homeDir, slug, from, {
-		mustExist: true,
-		linkOk: true,
+	await withProject(homeDir, slug, async (project) => {
+		const source = await locate(project, from, { follow: false });
+		if (!source.info) throw notFound();
+		const target = await locateForWrite(project, to);
+		const same = source.rel === target.rel;
+		if (source.name === "" || (!same && isInside(`/${source.rel}`, `/${target.rel}`))) {
+			throw new AgentFailure("BAD_REQUEST", "a directory cannot be moved into itself");
+		}
+		if (target.info) {
+			// A folder in the way gets its own code, so the student is never
+			// offered a replace that cannot happen (SPEC.md §11.2).
+			if (!same && (target.name === "" || target.info.isDirectory())) {
+				throw new AgentFailure("DIRECTORY_EXISTS", "a folder has that name");
+			}
+			// Only a file may replace a file; a directory is never overwritten.
+			if (!replace || same || !source.info.isFile() || !target.info.isFile()) {
+				throw takenError();
+			}
+		}
+		try {
+			// rename acts on a final symlink itself, so a link is moved, not
+			// followed. The destination could still be taken in the microseconds
+			// after the check above; Node has no RENAME_NOREPLACE, so that race is
+			// left open and reported as a conflict when the kernel notices it.
+			await rename(
+				fdPath(source.parent, source.name),
+				fdPath(target.parent, target.name),
+			);
+		} catch (error) {
+			const code = errorCode(error);
+			if (code === "EEXIST" || code === "ENOTEMPTY") throw takenError();
+			if (code === "EINVAL") {
+				throw new AgentFailure(
+					"BAD_REQUEST",
+					"a directory cannot be moved into itself",
+				);
+			}
+			throw error;
+		}
 	});
-	const target = await resolveInProject(homeDir, slug, to, {
-		mustExist: false,
-		refuseSymlink: true,
-	});
-	if (target.exists) {
-		// A folder in the way gets its own code, so the student is never
-		// offered a replace that cannot happen (SPEC.md §11.2).
-		const info = await lstat(target.path).catch(() => null);
-		if (source.path !== target.path && info?.isDirectory()) {
-			throw new AgentFailure("DIRECTORY_EXISTS", "a folder has that name");
-		}
-		// Only a file may replace a file; a directory is never overwritten.
-		const replaceable =
-			replace &&
-			source.path !== target.path &&
-			(await isPlainFile(source.path)) &&
-			(await isPlainFile(target.path));
-		if (!replaceable) {
-			throw new AgentFailure("FILE_EXISTS", "that name is already taken");
-		}
-	}
-	if (isInside(source.path, target.path)) {
-		throw new AgentFailure("BAD_REQUEST", "a directory cannot be moved into itself");
-	}
-	try {
-		// rename acts on a final symlink itself, so a link is moved, not
-		// followed. The destination could still be taken in the microseconds
-		// after the check above; Node has no RENAME_NOREPLACE, so that race is
-		// left open and reported as a conflict when the kernel notices it.
-		await rename(source.path, target.path);
-	} catch (error) {
-		if (errorCode(error) === "EEXIST" || errorCode(error) === "ENOTEMPTY") {
-			throw new AgentFailure("FILE_EXISTS", "that name is already taken");
-		}
-		throw error;
-	}
 }
 
 /** Delete a file or directory. A final symlink is removed, never followed. */
@@ -621,19 +598,18 @@ export async function remove(
 	if (relPath === "") {
 		throw new AgentFailure("PATH_INVALID", "the project itself cannot be deleted here");
 	}
-	const target = await resolveInProject(homeDir, slug, relPath, {
-		mustExist: true,
-		linkOk: true,
+	await withProject(homeDir, slug, async (project) => {
+		const target = await locate(project, relPath, { follow: false });
+		if (!target.info) throw notFound();
+		if (target.name === "") {
+			throw new AgentFailure(
+				"PATH_INVALID",
+				"the project itself cannot be deleted here",
+			);
+		}
+		// A folder is emptied from its own handle; anything else, a link
+		// included, is unlinked by name and never followed (SPEC.md §24.6).
+		if (target.info.isDirectory()) await removeTree(target.parent, target.name);
+		else await unlink(fdPath(target.parent, target.name));
 	});
-	if (target.isSymlink) {
-		// The link is removed, never what it points at (SPEC.md §24.6).
-		await unlink(target.path);
-		return;
-	}
-	const info = await lstat(target.path);
-	if (info.isDirectory()) {
-		await rm(target.path, { recursive: true, force: true });
-		return;
-	}
-	await rm(target.path, { force: true });
 }

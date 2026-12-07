@@ -1,5 +1,5 @@
 /**
- * "Extract here" against real unzip in a temporary home
+ * "Extract here" in a temporary home
  * (SPEC.md §11.1, §24.6). Hostile zips are written by hand, because no zip
  * tool will store `../` or an absolute name on purpose. The invariant for
  * every hostile case: nothing outside the new folder is written, the new
@@ -19,14 +19,13 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { crc32, deflateRawSync } from "node:zlib";
+import { crc32 } from "node:zlib";
 import { MAX_EXTRACT_BYTES, MAX_EXTRACT_ENTRIES } from "@portikus/contracts";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
 	checkEntries,
 	checkExtracted,
-	entryCounter,
 	extractProgress,
 	extractZip,
 	folderNameFor,
@@ -34,6 +33,7 @@ import {
 } from "./extract.js";
 import { safeArchiveName } from "./inside.js";
 import { buildServer } from "./server.js";
+import { type Member, makeZip } from "./test-support/make-zip.js";
 
 // A small cap, so a zip that unpacks past it (plus the agent's margin)
 // stays quick to build and to write.
@@ -44,77 +44,6 @@ vi.mock("@portikus/contracts", async (original) => ({
 
 const run = promisify(execFile);
 const TOKEN = "e".repeat(64);
-
-interface Member {
-	name: string;
-	data?: string;
-	/** A Unix mode, file type included; set means "made on Unix". */
-	mode?: number;
-	/** A size to claim in the central directory instead of the real one. */
-	declaredSize?: number;
-	flags?: number;
-	/** The made-by host; defaults to Unix (3) when a mode is set, else DOS. */
-	host?: number;
-	/** Raw extra-field bytes for the central directory entry. */
-	extra?: Buffer;
-	/** Real bytes of zeros to deflate instead of `data`. */
-	zeros?: number;
-}
-
-/** A stored (uncompressed) zip holding exactly the given members. */
-function makeZip(members: Member[], storedCount = members.length): Buffer {
-	const locals: Buffer[] = [];
-	const centrals: Buffer[] = [];
-	let offset = 0;
-	for (const member of members) {
-		const name = Buffer.from(member.name, "utf8");
-		const plain =
-			member.zeros === undefined
-				? Buffer.from(member.data ?? "", "utf8")
-				: Buffer.alloc(member.zeros);
-		const method = member.zeros === undefined ? 0 : 8;
-		const data = method === 8 ? deflateRawSync(plain) : plain;
-		const sum = crc32(plain);
-		const size = member.declaredSize ?? plain.length;
-		const extra = member.extra ?? Buffer.alloc(0);
-		const host = member.host ?? (member.mode === undefined ? 0 : 3);
-		const local = Buffer.alloc(30);
-		local.writeUInt32LE(0x04034b50, 0);
-		local.writeUInt16LE(20, 4);
-		local.writeUInt16LE(member.flags ?? 0, 6);
-		local.writeUInt16LE(method, 8);
-		local.writeUInt32LE(sum, 14);
-		local.writeUInt32LE(data.length, 18);
-		local.writeUInt32LE(size, 22);
-		local.writeUInt16LE(name.length, 26);
-		local.writeUInt16LE(extra.length, 28);
-		locals.push(local, name, extra, data);
-
-		const central = Buffer.alloc(46);
-		central.writeUInt32LE(0x02014b50, 0);
-		central.writeUInt16LE((host << 8) | 20, 4);
-		central.writeUInt16LE(20, 6);
-		central.writeUInt16LE(member.flags ?? 0, 8);
-		central.writeUInt16LE(method, 10);
-		central.writeUInt32LE(sum, 16);
-		central.writeUInt32LE(data.length, 20);
-		central.writeUInt32LE(size, 24);
-		central.writeUInt16LE(name.length, 28);
-		central.writeUInt16LE(extra.length, 30);
-		central.writeUInt32LE(((member.mode ?? 0) << 16) >>> 0, 38);
-		central.writeUInt32LE(offset, 42);
-		centrals.push(central, name, extra);
-		offset += local.length + name.length + extra.length + data.length;
-	}
-	const centralBytes = Buffer.concat(centrals);
-	const end = Buffer.alloc(22);
-	end.writeUInt32LE(0x06054b50, 0);
-	end.writeUInt16LE(storedCount, 8);
-	end.writeUInt16LE(storedCount, 10);
-	end.writeUInt32LE(centralBytes.length, 12);
-	end.writeUInt32LE(offset, 16);
-	return Buffer.concat([...locals, centralBytes, end]);
-}
 
 const FILE = 0o100644;
 const ABSOLUTE = "/tmp/portikus-zip-slip-absolute.txt";
@@ -362,7 +291,7 @@ describe("zip bombs", () => {
 });
 
 describe("an aborted request", () => {
-	test("stops unzip and leaves no folder", async () => {
+	test("stops the extraction and leaves no folder", async () => {
 		await place("slow.zip", [{ name: "a.bin", zeros: 1_000_000 }]);
 		const aborted = new AbortController();
 		const pending = extractZip(homeDir, "alpha", "slow.zip", aborted.signal);
@@ -425,17 +354,6 @@ describe("the pure checks", () => {
 });
 
 describe("extraction progress", () => {
-	test("entryCounter counts unzip's entry lines, even split across chunks", () => {
-		let count = 0;
-		const feed = entryCounter(() => {
-			count++;
-		});
-		feed("Archive:  /proc/self/fd/3\n   creating: src/\n  inflat");
-		feed("ing: src/a.js\n extracting: b.txt\n");
-		feed("  inflating: half");
-		expect(count).toBe(3);
-	});
-
 	test("counts entries up to the zip's total while running, then resets", async () => {
 		const entries = [
 			{ name: "big.bin", zeros: 3_000_000 },
