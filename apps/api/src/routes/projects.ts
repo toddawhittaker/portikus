@@ -10,12 +10,7 @@ import {
 	UpdateProjectRequest,
 } from "@portikus/contracts";
 import { type Database, isUniqueViolation, recordAudit } from "@portikus/db";
-import type {
-	FastifyBaseLogger,
-	FastifyInstance,
-	FastifyReply,
-	FastifyRequest,
-} from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Kysely } from "kysely";
 import { z } from "zod";
 import { AgentCallError, type AgentClient } from "../agent-client.js";
@@ -38,12 +33,17 @@ import {
 import { claimOperation, currentOperation } from "../workspaces/long-operation.js";
 import {
 	lockedProjectRoom,
-	MAX_PROJECT_ROWS,
 	markMissing,
 	projectRoom,
 	pruneMissing,
 	sendProjectLimit,
 } from "../workspaces/project-budget.js";
+import {
+	type AgentDirectory,
+	discoverProjects,
+	listDirectories,
+	rowsInState,
+} from "../workspaces/project-discovery.js";
 import {
 	ownedProject as ownedProjectRow,
 	ownedScope,
@@ -65,58 +65,12 @@ import { registerProjectStarterRoute } from "./project-starter.js";
 
 const ListQuery = z.object({ state: ProjectState.default("active") });
 
-/**
- * Most directories one listing will adopt as projects. The agent's listing is
- * untrusted input, so a workspace with thousands of directories must not turn
- * one page load into thousands of inserts (SPEC.md §24.6).
- */
-const MAX_DISCOVERED_PROJECTS = 200;
-
-/** Rows one listing query reads at a time (SPEC.md §24.2). */
-const LIST_PAGE = 100;
-
-/**
- * The workspace's rows in one state, oldest first, read a page at a time and
- * never more than the project budget, so a listing's work stays bounded even
- * for a workspace that held more rows before the budget existed.
- */
-async function rowsInState(
-	db: Kysely<Database>,
-	workspaceId: string,
-	state: ProjectRow["state"],
-): Promise<{ rows: ProjectRow[]; truncated: boolean }> {
-	const rows: ProjectRow[] = [];
-	for (;;) {
-		const page = await db
-			.selectFrom("projects")
-			.selectAll()
-			.where("workspace_id", "=", workspaceId)
-			.where("state", "=", state)
-			.orderBy("created_at")
-			.orderBy("id")
-			.offset(rows.length)
-			.limit(LIST_PAGE)
-			.execute();
-		rows.push(...page);
-		if (page.length < LIST_PAGE) return { rows, truncated: false };
-		if (rows.length >= MAX_PROJECT_ROWS) {
-			return { rows: rows.slice(0, MAX_PROJECT_ROWS), truncated: true };
-		}
-	}
-}
-
 function rowsOf(db: Kysely<Database>, workspaceId: string) {
 	return db
 		.selectFrom("projects")
 		.selectAll()
 		.where("workspace_id", "=", workspaceId)
 		.orderBy("created_at");
-}
-
-/** One directory under `~/projects`, as the agent reported it. */
-interface AgentDirectory {
-	isGitRepo: boolean;
-	directoryId: string | null;
 }
 
 /**
@@ -207,94 +161,6 @@ async function relocateMovedProjects(
 		moved.push({ id: row.id, slug });
 	}
 	return moved;
-}
-
-/**
- * The directories under `~/projects` by slug, at most
- * `MAX_DISCOVERED_PROJECTS` of them, or null when the agent did not answer.
- */
-async function listDirectories(
-	agent: AgentClient,
-	log: FastifyBaseLogger,
-	workspaceId: string,
-): Promise<{ directories: Map<string, AgentDirectory> | null; truncated: boolean }> {
-	let truncated = false;
-	try {
-		const listed = await agent.listProjects();
-		let entries = [...listed.projects].sort((a, b) => a.slug.localeCompare(b.slug));
-		if (entries.length > MAX_DISCOVERED_PROJECTS) {
-			log.warn({ workspaceId, count: entries.length }, "project listing truncated");
-			entries = entries.slice(0, MAX_DISCOVERED_PROJECTS);
-			truncated = true;
-		}
-		const directories = new Map(
-			entries.map((p) => [
-				p.slug,
-				{ isGitRepo: p.isGitRepo, directoryId: p.directoryId ?? null },
-			]),
-		);
-		return { directories, truncated };
-	} catch (error) {
-		// A workspace whose agent is down still has projects to show; any other
-		// failure is a bug and must surface.
-		if (!(error instanceof AgentCallError)) throw error;
-		log.warn({ workspaceId, code: error.code }, "agent project listing failed");
-		return { directories: null, truncated };
-	}
-}
-
-/**
- * Anything Git-enabled under ~/projects is a project (ADR 0010, Discovery).
- * The pane polls every ten seconds, so this reads first and writes only when
- * a directory is genuinely new (rows of any state count as known). New rows
- * fit within the workspace's project budget, checked under its lock; past
- * it, discovery adds nothing and the listing still answers (SPEC.md §24.2).
- * Returns how many directories the budget left out.
- */
-async function discoverProjects(
-	db: Kysely<Database>,
-	workspaceId: string,
-	directories: Map<string, AgentDirectory>,
-): Promise<number> {
-	const repos = [...directories]
-		.filter(([, dir]) => dir.isGitRepo)
-		.map(([slug]) => slug);
-	if (repos.length === 0) return 0;
-	const known = await db
-		.selectFrom("projects")
-		.select("slug")
-		.where("workspace_id", "=", workspaceId)
-		.where("slug", "in", repos)
-		.execute();
-	const knownSlugs = new Set(known.map((row) => row.slug));
-	const discovered = [...directories]
-		.filter(([slug, dir]) => dir.isGitRepo && !knownSlugs.has(slug))
-		.map(([slug, dir]) => ({
-			workspace_id: workspaceId,
-			slug,
-			// The folder name, read as a title, so a discovered project and
-			// one whose folder was renamed are named the same way.
-			name: displayNameFromDirectory(slug),
-			path: projectPath(slug),
-			source: "discovered",
-			directory_id: dir.directoryId,
-		}));
-	if (discovered.length === 0) return 0;
-	return await db.transaction().execute(async (trx) => {
-		const room = await lockedProjectRoom(trx, workspaceId);
-		const fits = discovered.slice(0, Math.max(room, 0));
-		// It ignores every conflict, so neither a racing listing nor a
-		// directory whose identity some row already holds can turn a page
-		// load into a failure.
-		if (fits.length > 0) {
-			await trx
-				.insertInto("projects")
-				.values(fits)
-				.onConflict((oc) => oc.doNothing())
-				.execute();
-		}
-		return discovered.length - fits.length;
-	});
 }
 
 /**
