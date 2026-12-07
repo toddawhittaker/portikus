@@ -17,7 +17,7 @@ import {
 	type MockOidcProvider,
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
-import { AdminSignin, type SiteView } from "@portikus/contracts";
+import { ACCOUNT_CONFLICT_PATH, AdminSignin, type SiteView } from "@portikus/contracts";
 import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
 import { sql } from "kysely";
@@ -974,7 +974,7 @@ dbDescribe("accounts across an upstream issuer change (SPEC.md 5.1, 24.13)", () 
 
 		const jarOlga = new CookieJar();
 		const refused = await loginAs(app, "olga", jarOlga);
-		expect(refused.status).toBe(403);
+		expect(refused).toEqual({ status: 302, location: ACCOUNT_CONFLICT_PATH });
 		expect(jarOlga.cookieHeader()).not.toContain("portikus_session=");
 		await app.close();
 	});

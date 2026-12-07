@@ -174,7 +174,12 @@ printf 'ssh %s\n' "\$cmd" >>"\$FAKE_LOG"
 X=" portikus-backup-export"
 case "\$cmd" in
   "sudo bash -c \"\\\$(echo "*" | base64 -d)\"") cat >"${work}/restored-key" ;;
-  hostname) echo "\${FAKE_HOSTNAME:-portikus-rehearsal}" ;;
+  hostname)
+    # Another account that can write the set changes it once the checks are done.
+    if [ -n "\${FAKE_SWAP_SET:-}" ] && [ ! -e "\${FAKE_SWAP_SET}.swapped" ]; then
+      cp "\${FAKE_SWAP_FROM}"/* "\$FAKE_SWAP_SET"/ && : >"\${FAKE_SWAP_SET}.swapped"
+    fi
+    echo "\${FAKE_HOSTNAME:-portikus-rehearsal}" ;;
   dpkg-query*) printf '%s' "\${FAKE_VERSION:-0.1.348+g001e10e}" ;;
   *"\$X volumes")
     [ -n "\${FAKE_VOLUMES_FAIL:-}" ] && exit 255
@@ -222,9 +227,12 @@ case "\$cmd" in
     esac ;;
   *"systemctl cat portikus-dex"*) [ -n "\${FAKE_NO_DEX:-}" ] && echo no || echo yes ;;
   *pg_restore*)
-    dump=\$(cat)
-    [ -n "\${FAKE_DEX_RESTORE_FAILS:-}" ] && [[ "\$dump" == *"fake dex dump"* ]] && exit 1
+    cat >"${work}/consumed"
+    printf 'consumed pg_restore %s\n' "\$(sha256sum <"${work}/consumed" | cut -d' ' -f1)" >>"\$FAKE_LOG"
+    [ -n "\${FAKE_DEX_RESTORE_FAILS:-}" ] && grep -q "fake dex dump" "${work}/consumed" && exit 1
     true ;;
+  "incus storage volume import "*)
+    printf 'consumed import %s %s\n' "\$(cut -d' ' -f7 <<<"\$cmd")" "\$(sha256sum | cut -d' ' -f1)" >>"\$FAKE_LOG" ;;
   *) cat >/dev/null ;;
 esac
 EOF
@@ -759,6 +767,25 @@ d=$(doctored m5)
 # shellcheck disable=SC2016  # the command substitution is the attack
 printf '%s\n' '{"git": "projects/x", "ref": null, "head": "$(reboot)"}' | with_index "$d"
 refuse_set "restore refuses a Git HEAD that is not a commit id" "$d"
+
+echo "--- restore_uses_only_verified_bytes ---"
+# Once the set is checked, another account that can write it swaps in a
+# dump and a home of its own, encrypted to the public recipient.
+d=$(doctored swap)
+mkdir "${work}/swap-in"
+age -R "${work}/recipients.txt" -o "${work}/swap-in/db.dump.age" <<<"PGDMP swapped dump"
+printf 'swapped home' | gzip | age -R "${work}/recipients.txt" -o "${work}/swap-in/${HOME_VOL}.age"
+: >"$log"
+FAKE_SWAP_SET="$d" FAKE_SWAP_FROM="${work}/swap-in" \
+  run_restore --target-name portikus-rehearsal 10.101.0.210 "$d" >"${work}/restore.out" 2>&1
+# shellcheck disable=SC2034  # read inside expect's eval
+verified=$(for f in db.dump dex.dump "$HOME_VOL" "$REC_VOL"; do age -d -i "${work}/key.txt" "${newest}/${f}.age" | sha256sum | cut -d' ' -f1; done)
+expect "restore_uses_only_verified_bytes: the set changed after its checks" \
+  "[ -e '${d}.swapped' ] && cmp -s '${work}/swap-in/db.dump.age' '${d}/db.dump.age'"
+expect "restore_uses_only_verified_bytes: PostgreSQL and Incus get only the bytes that were verified" \
+  "[ \$(grep -c '^consumed ' '$log') = 4 ] && ! grep '^consumed ' '$log' | awk '{ print \$NF }' | grep -qvxF \"\$verified\""
+expect "restore_uses_only_verified_bytes: the restore's private copy is gone afterwards" \
+  "! find '$(dirname "$d")' -maxdepth 1 -name '.restore.*' | grep -q ."
 
 echo "--- authenticated sets (ADR 0044) ---"
 # refuse_forged LABEL SET PATTERN -- refused by PATTERN, before anything on the VM changes.

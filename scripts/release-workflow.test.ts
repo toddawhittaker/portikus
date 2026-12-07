@@ -76,3 +76,60 @@ describe("release workflow image wait (SPEC.md section 21.13)", () => {
 		expect(needs(jobBlock("pages"))).toEqual(["apt-repo"]);
 	});
 });
+
+// The triggers: the lines under the top-level "on:" key, up to the next key.
+function triggers(): string[] {
+	const match = /^on:\n([\s\S]*?)(?=^\S)/m.exec(workflow);
+	if (!match) throw new Error("release.yml has no on: block");
+	return [...(match[1] ?? "").matchAll(/^ {2}([a-z_]+):/gm)].map((m) => m[1] ?? "");
+}
+
+// Every job, in the order the file lists them.
+function jobNames(): string[] {
+	const jobs = workflow.slice(workflow.indexOf("\njobs:\n"));
+	return [...jobs.matchAll(/^ {2}([a-z-]+):$/gm)].map((m) => m[1] ?? "");
+}
+
+// The jobs a job waits for, directly and through the jobs it waits for.
+function ancestors(name: string, seen = new Set<string>()): Set<string> {
+	for (const parent of needs(jobBlock(name))) {
+		if (!seen.has(parent)) {
+			seen.add(parent);
+			ancestors(parent, seen);
+		}
+	}
+	return seen;
+}
+
+describe("release signing runs only from main (SPEC.md sections 21.13 and 24.12)", () => {
+	test("no pull request event can start the workflow", () => {
+		expect(triggers().sort()).toEqual(["push", "schedule", "workflow_dispatch"]);
+		expect(workflow).toMatch(/^ {2}push:\n {4}branches: \[main\]$/m);
+	});
+
+	test("the gate job runs only on refs/heads/main", () => {
+		expect(jobBlock("gate")).toMatch(/^ {4}if: github\.ref == 'refs\/heads\/main'$/m);
+	});
+
+	test("every other job waits, however indirectly, for the gate", () => {
+		for (const name of jobNames().filter((n) => n !== "gate")) {
+			expect(ancestors(name), `job ${name}`).toContain("gate");
+		}
+	});
+
+	test("the signing job runs only after a successful gate, in the publish environment", () => {
+		const signing = jobBlock("apt-repo");
+		expect(needs(signing)).toContain("gate");
+		expect(signing).toMatch(/needs\.gate\.result == 'success'/);
+		expect(signing).toMatch(/^ {4}environment: publish$/m);
+	});
+
+	test("the signing key is read by one step of that job and nowhere else", () => {
+		expect(workflow.match(/secrets\.APT_SIGNING_KEY/g)).toHaveLength(1);
+		const step =
+			/- name: Build and sign the repository\n([\s\S]*?)(?=\n {6}- name:)/.exec(
+				jobBlock("apt-repo"),
+			);
+		expect(step?.[1]).toContain("secrets.APT_SIGNING_KEY");
+	});
+});

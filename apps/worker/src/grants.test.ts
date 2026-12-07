@@ -194,6 +194,7 @@ describe("worker-grants.sql", () => {
 			"alert_reboot_raised",
 			"alert_signin_raised",
 			"alert_root_fs_raised",
+			"alert_incus_raised",
 		])
 			expect(updatable?.has(flag), flag).toBe(true);
 	});
