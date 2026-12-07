@@ -1,9 +1,8 @@
 /**
- * Voice input fails safe (SPEC.md section 25.10): when the
- * administrator turned voice off and the settings request then fails, the
- * browser keeps the last value it read, so no microphone shows. With
- * nothing remembered, a failed request leaves voice on, the decided
- * default. It writes the voice switch, so it runs alone under both locks.
+ * Voice input fails safe (SPEC.md section 25.10): when the settings
+ * request fails, the browser cannot know the administrator's switch, so no
+ * microphone shows, whether the switch is off or left on. It writes the
+ * voice switch, so it runs alone under both locks.
  */
 import { expect, type Page, test } from "@playwright/test";
 import {
@@ -83,16 +82,21 @@ for (const colorScheme of ["light", "dark"] as const) {
 	});
 }
 
-test("with nothing remembered, a failed settings request leaves voice on, the default", async ({
+test("a failed settings request hides voice even when the administrator left it on, and a good one brings it back", async ({
 	page,
 	context,
 }) => {
 	test.setTimeout(120_000);
-	await query("update settings set voice_input_enabled = false where id = 1");
+	await query("update settings set voice_input_enabled = true where id = 1");
 	await fakeSpeech(page);
-	// A browser that never read the site's switch.
 	await failSettings(page);
 	const id = await openTerminal(page, context);
+	await expect(page.getByTestId(`terminal-actions-${id}`)).toBeVisible();
+	await expect(page.getByTestId(`terminal-voice-${id}`)).toHaveCount(0);
+
+	// The same page with the settings readable shows the microphone.
+	await page.unrouteAll({ behavior: "ignoreErrors" });
+	await page.reload();
 	await expect(page.getByTestId(`terminal-voice-${id}`)).toBeVisible({
 		timeout: 15_000,
 	});

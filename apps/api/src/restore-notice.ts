@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import type { RestoreNotice, RestoreNoticeAccount } from "@portikus/contracts";
-import { type Database, recordAudit } from "@portikus/db";
+import { type Database, notifyAdministrators, recordAudit } from "@portikus/db";
 import { errorMessage, type Logger } from "@portikus/observability";
 import type { Kysely, Selectable } from "kysely";
 import { z } from "zod";
@@ -43,8 +43,9 @@ export function parseRestoreMarker(text: string): Marker | null {
 /**
  * On start, after migrations: take a restore marker the settings row has not
  * seen yet, which raises the notice again. A missing marker is the usual
- * case; a malformed one is logged and raises nothing. The file is root's and
- * is never changed here.
+ * case; a malformed one is logged and raises nothing. A newly raised notice
+ * also alerts every administrator once. The file is root's and is never
+ * changed here.
  */
 export async function copyRestoreMarker(
 	db: Kysely<Database>,
@@ -81,6 +82,13 @@ export async function copyRestoreMarker(
 		.executeTakeFirst();
 	if (updated.numUpdatedRows > 0n) {
 		logger.info({ restoreId: marker.restore_id }, "restore notice raised");
+		// Once per restore: only the start that copied this marker gets here.
+		const taken = `${marker.backup_date.slice(0, 10)} ${marker.backup_date.slice(11, 16)} UTC`;
+		await notifyAdministrators(db, {
+			tone: "warning",
+			title: "Server restored from a backup",
+			body: `The server was restored from a backup taken ${taken}. Review the notice on the admin pages.`,
+		});
 	}
 }
 

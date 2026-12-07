@@ -71,11 +71,7 @@ export function AccountRow({
 						</button>
 						<Markers markers={user.markers} workspace={workspace} />
 						{user.retentionHold ? (
-							<span
-								className="pk-tag"
-								title="Retention hold: this account's data is never deleted while the hold is on."
-								data-testid={`account-hold-${user.id}`}
-							>
+							<span className="pk-tag" data-testid={`account-hold-${user.id}`}>
 								Data held
 							</span>
 						) : null}

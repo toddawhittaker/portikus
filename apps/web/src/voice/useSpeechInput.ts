@@ -79,29 +79,6 @@ function errorMessage(code: string): string {
 
 const UNSUPPORTED_MESSAGE = "Voice input is not available in this browser.";
 
-/** Where this browser keeps the last site voice switch it read: "on" or "off". */
-export const SITE_VOICE_KEY = "pk-site-voice";
-
-/**
- * The last site value read, so a failed settings request keeps an
- * administrator's "off" (SPEC.md §25.10). Nothing remembered, or no storage, means on.
- */
-function rememberedSiteVoice(): boolean {
-	try {
-		return localStorage.getItem(SITE_VOICE_KEY) !== "off";
-	} catch {
-		return true;
-	}
-}
-
-function rememberSiteVoice(on: boolean): void {
-	try {
-		localStorage.setItem(SITE_VOICE_KEY, on ? "on" : "off");
-	} catch {
-		// No storage; a failed load then falls back on the default.
-	}
-}
-
 /** How long an error or hint stays up before it clears itself. */
 export const MESSAGE_MS = 8000;
 
@@ -121,15 +98,10 @@ export interface SpeechInput {
 export function useSpeechInput(onFinal: (text: string) => void): SpeechInput {
 	const [supported, setSupported] = useState(voiceSupported);
 	// An administrator can turn voice off site-wide; then it reads as unsupported, with no message.
-	// Not yet loaded counts as off, so the microphone never flashes on a site with voice off.
-	// A failed load falls back on the last value this browser read (SPEC.md §25.10), and on with
-	// nothing remembered, because voice is on by default.
+	// Voice shows only once the site's settings say it is on: before they load, and when they
+	// cannot be read, it reads as off, since the browser cannot know the switch (SPEC.md §25.10).
 	const q = useEditorSettings();
-	const siteOn = q.data === undefined ? undefined : q.data.voiceInputEnabled !== false;
-	const allowed = siteOn ?? (q.isError && rememberedSiteVoice());
-	useEffect(() => {
-		if (siteOn !== undefined) rememberSiteVoice(siteOn);
-	}, [siteOn]);
+	const allowed = q.data !== undefined && q.data.voiceInputEnabled !== false;
 	const allowedRef = useRef(allowed);
 	allowedRef.current = allowed;
 	const [state, setState] = useState<SpeechState>("idle");
