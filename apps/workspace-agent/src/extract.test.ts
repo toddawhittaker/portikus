@@ -32,6 +32,7 @@ import {
 	readZipEntries,
 } from "./extract.js";
 import { safeArchiveName } from "./inside.js";
+import { openDirectory } from "./project-dir.js";
 import { buildServer } from "./server.js";
 import { type Member, makeZip } from "./test-support/make-zip.js";
 
@@ -304,9 +305,14 @@ describe("an aborted request", () => {
 describe("the walk after extraction", () => {
 	test("refuses a .git folder in any case", async () => {
 		await mkdir(join(project, "out", "a", ".Git"), { recursive: true });
-		await expect(checkExtracted(join(project, "out"))).rejects.toMatchObject({
-			code: "ARCHIVE_INVALID",
-		});
+		const out = await openDirectory(join(project, "out"));
+		try {
+			await expect(checkExtracted(out)).rejects.toMatchObject({
+				code: "ARCHIVE_INVALID",
+			});
+		} finally {
+			await out.close();
+		}
 	});
 });
 

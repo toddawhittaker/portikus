@@ -21,13 +21,7 @@ import { ZipFile } from "yazl";
 import { locate } from "./beneath.js";
 import { AgentFailure, errorCode } from "./errors.js";
 import { isInside } from "./inside.js";
-import {
-	fdPath,
-	type OpenProject,
-	openDirAt,
-	openDirectory,
-	openProject,
-} from "./project-dir.js";
+import { fdPath, type OpenProject, openDirAt, openProject } from "./project-dir.js";
 
 /** One named entry of a download: `name` inside the open `parent`, or `parent` itself when "". */
 interface ArchiveItem {
@@ -40,21 +34,6 @@ interface ArchiveItem {
 }
 
 const OPEN_FILE = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
-
-/**
- * Zip the open project as a single top-level folder named after its slug
- * (SPEC.md §11.2). The caller keeps the project open until the stream closes.
- */
-export function archiveOpenProject(
-	project: OpenProject,
-	signal: AbortSignal,
-): Promise<Readable> {
-	return archiveEntries(
-		[{ parent: project.dir, name: "", zipName: project.slug, rel: "" }],
-		signal,
-		async () => {},
-	);
-}
 
 /**
  * The download items for paths of the open project: the whole project for
@@ -123,56 +102,6 @@ export async function archiveProjectPaths(
 		throw error;
 	}
 	return archiveEntries(items, signal, () => project.close());
-}
-
-/**
- * Zip one directory from its parent, so the archive holds a single top-level
- * entry named after that directory (SPEC.md §11.2). The parent is opened
- * once and the walk goes on from its handle.
- */
-export async function archiveDir(dir: string, signal: AbortSignal): Promise<Readable> {
-	return archivePaths(dirname(dir), [dir], signal);
-}
-
-/**
- * Zip several files and folders, named relative to their deepest common
- * directory so the archive mirrors the tree. Paths inside another selected
- * path are dropped.
- */
-export function archiveSelection(
-	paths: readonly string[],
-	signal: AbortSignal,
-): Promise<Readable> {
-	const outer = outermostPaths(paths);
-	return archivePaths(commonParent(outer), outer, signal);
-}
-
-async function archivePaths(
-	base: string,
-	paths: readonly string[],
-	signal: AbortSignal,
-): Promise<Readable> {
-	const handles = new Map<string, FileHandle>();
-	const release = async () => {
-		await Promise.all([...handles.values()].map((handle) => handle.close()));
-	};
-	const items: ArchiveItem[] = [];
-	try {
-		for (const path of paths) {
-			const holder = dirname(path);
-			let parent = handles.get(holder);
-			if (!parent) {
-				parent = await openDirectory(holder);
-				handles.set(holder, parent);
-			}
-			const zipName = relative(base, path);
-			items.push({ parent, name: basename(path), zipName, rel: zipName });
-		}
-	} catch (error) {
-		await release();
-		throw error;
-	}
-	return archiveEntries(items, signal, release);
 }
 
 /**
@@ -451,26 +380,11 @@ class ArchiveWalk {
 }
 
 /**
- * Refuse a download over MAX_DOWNLOAD_BYTES before any zipping. The paths'
+ * Refuse a download over MAX_DOWNLOAD_BYTES before any zipping. The items'
  * sizes add up; a directory counts the apparent size of its regular files,
  * walked from handles without following symlinks, and the walk stops as
  * soon as the cap is passed. A symlink named directly counts its target file.
  */
-export async function checkDownloadSize(paths: readonly string[]): Promise<void> {
-	const handles: FileHandle[] = [];
-	try {
-		const items: ArchiveItem[] = [];
-		for (const path of paths) {
-			const parent = await openDirectory(dirname(path));
-			handles.push(parent);
-			items.push({ parent, name: basename(path), zipName: path, rel: path });
-		}
-		await checkItemsSize(items);
-	} finally {
-		await Promise.all(handles.map((handle) => handle.close()));
-	}
-}
-
 async function checkItemsSize(items: readonly ArchiveItem[]): Promise<void> {
 	let total = 0;
 	const count = (bytes: number) => {
