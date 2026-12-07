@@ -2347,7 +2347,7 @@ Incus is the isolation boundary for workspaces, so it is never upgraded
 on its own. The administrator alert "A newer Incus release is available"
 means apt holds a newer `incus` package than the one installed. A root
 timer, `portikus-incus-check.timer`, looks once a day after apt's own
-refresh and writes `/var/lib/portikus/incus/status.json`; the worker reads
+refresh and writes `/var/lib/portikus/incus-check/status.json`; the worker reads
 it and alerts once while the two versions differ. It never refreshes the
 package index or installs anything. `sudo systemctl start
 portikus-incus-check.service` runs the check at once.
