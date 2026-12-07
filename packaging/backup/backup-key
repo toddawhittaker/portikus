@@ -21,6 +21,10 @@
 #   import-replace  the same, but replaces a different key, which is kept
 #                   as age-key.txt.replaced-<unix time>, root-only
 #
+# Every upload decides under the backup lock, after reading the installed key.
+# While a key is replaced the recipients file lists the old and the new
+# recipient, so a backup started at any point finds its signing key listed.
+#
 # An upload is never recorded as a download: the reminder to download the
 # key stays until one really happens.  Anything else answers "error <code>"
 # and changes nothing.  The key only ever goes to standard output; standard
@@ -97,6 +101,12 @@ mark_downloaded() {
   log "the admin page finished downloading the backup key for ${r}"
 }
 
+# publish_recipients RECIPIENT... -- replace the recipients file in one rename.
+publish_recipients() {
+  printf '%s\n' "$@" >"${RECIPIENTS}.new"
+  mv -f "${RECIPIENTS}.new" "$RECIPIENTS"
+}
+
 import_key() {
   local replace=$1 identity recipient current lines kept=""
   tmp=$(mktemp "${DIR}/.upload.XXXXXX")
@@ -112,21 +122,22 @@ import_key() {
   recipient=$(age-keygen -y "$tmp" 2>/dev/null | head -1) || refuse "invalid"
   [[ "$recipient" =~ $RECIPIENT_PATTERN ]] || refuse "invalid"
 
+  # Every decision below reads the installed key under the backup lock, so two
+  # uploads, or an upload and a backup, never act on a key that has changed.
+  if [ -d "$(dirname "$LOCK")" ]; then
+    exec {lock}>>"$LOCK"
+    flock -n "$lock" || refuse "busy"
+  fi
   current=$(current_recipient)
   if [ "$current" = "$recipient" ]; then
-    # Brings a missing or different recipients file back in line.
-    printf '%s\n' "$recipient" >"${RECIPIENTS}.new"
-    mv -f "${RECIPIENTS}.new" "$RECIPIENTS"
+    # Brings a missing or different recipients file back in line with the key.
+    publish_recipients "$recipient"
     printf 'ok unchanged %s\n' "$recipient"
     log "an uploaded backup key matches the installed one (${recipient})"
     return 0
   fi
   if { [ -n "$current" ] || installed; } && [ "$replace" != yes ]; then
     refuse "exists"
-  fi
-  if [ -d "$(dirname "$LOCK")" ]; then
-    exec {lock}>>"$LOCK"
-    flock -n "$lock" || refuse "busy"
   fi
   { printf '# public key: %s\n' "$recipient"; printf '%s\n' "$identity"; } >"$tmp"
   if installed; then
@@ -135,11 +146,14 @@ import_key() {
     kept="${KEY}.replaced-$(date +%s)"
     ln -- "$KEY" "$kept" 2>/dev/null || refuse "busy"
   fi
-  # Recipients first: a backup that starts in between is for the new key, which the uploader holds.
-  printf '%s\n' "$recipient" >"${RECIPIENTS}.new"
-  mv -f "${RECIPIENTS}.new" "$RECIPIENTS"
+  # The backup signs with the key and encrypts to the recipients file, and
+  # refuses to run unless the key's public half is listed there.  The file
+  # lists both halves while the key changes, so a swap that stops anywhere
+  # still leaves a pair a backup starts with.
+  publish_recipients "$recipient" ${current:+"$current"}
   mv -f "$tmp" "$KEY"
   tmp=""
+  publish_recipients "$recipient"
   printf 'ok installed %s %s\n' "$recipient" "${current:--}"
   log "installed an uploaded backup key for ${recipient}${current:+, replacing the key for ${current}}${kept:+, which is kept as ${kept}}"
 }

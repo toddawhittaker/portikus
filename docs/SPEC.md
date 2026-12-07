@@ -6217,6 +6217,13 @@ itself up.
   tab sends only after a confirmation; a replace waits while a backup
   runs, and keeps the replaced key root-only as
   `age-key.txt.replaced-<unix time>`, never overwriting an earlier one.
+  Every upload, a same-key one included, takes the backup lock before it
+  reads the installed key and answers `busy` while a backup holds it, so
+  two uploads never act on a key that has changed. While a key is
+  replaced the recipients file lists the old and the new public key, and
+  only the new one once the swap is done, so a swap that stops anywhere
+  still leaves a key and recipients a backup starts with. No replaced key
+  is ever deleted.
   The "not yet downloaded" reminder clears only after a download has been
   sent in full; an upload never clears it.
 - **Sets are authenticated.** Each set carries an HMAC-SHA256 of its
