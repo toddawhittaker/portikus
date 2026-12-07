@@ -1,7 +1,11 @@
 import { createApiKey, DEX_ACCOUNT_ISSUER } from "@portikus/auth";
 import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import type { AdminUser } from "@portikus/contracts";
-import { dbTest, insertTestLtiUser } from "@portikus/db/testing";
+import {
+	dbTest,
+	insertTestLtiMembership,
+	insertTestLtiUser,
+} from "@portikus/db/testing";
 import { type KyselyPlugin, sql } from "kysely";
 import { expect } from "vitest";
 import { failAuditFor } from "../testing/fail-audit.js";
@@ -1991,5 +1995,179 @@ dbTest(
 
 		expect((await get("?limit=0")).statusCode).toBe(400);
 		expect((await get("?role=teacher")).statusCode).toBe(400);
+	},
+);
+
+// --- Student data retention (SPEC.md section 25.10) ---
+
+dbTest(
+	"the retention period reads 24 months by default, changes with an audit row and refuses a value out of range",
+	async () => {
+		await seedSettings();
+		const jar = await adminJar();
+		const before = await world.app.inject({
+			method: "GET",
+			url: "/admin/settings",
+			headers: { cookie: jar.cookieHeader() },
+		});
+		expect(before.json()).toMatchObject({
+			studentRetentionMonths: 24,
+			retentionUnwarnedCount: 0,
+		});
+
+		const put = await world.app.inject({
+			method: "PUT",
+			url: "/admin/settings",
+			headers: csrfHeaders(jar, PUBLIC_URL),
+			payload: { studentRetentionMonths: 5 },
+		});
+		expect(put.statusCode, put.body).toBe(200);
+		expect(put.json().studentRetentionMonths).toBe(5);
+		const rows = await world.db
+			.selectFrom("audit_events")
+			.select(["action", "metadata"])
+			.where("target", "=", "settings")
+			.execute();
+		expect(rows).toEqual([
+			{
+				action: "settings.student_retention_updated",
+				metadata: expect.objectContaining({ from: 24, to: 5 }),
+			},
+		]);
+
+		for (const months of [0, 121, 2.5]) {
+			const bad = await world.app.inject({
+				method: "PUT",
+				url: "/admin/settings",
+				headers: csrfHeaders(jar, PUBLIC_URL),
+				payload: { studentRetentionMonths: months },
+			});
+			expect(bad.statusCode, String(months)).toBe(400);
+		}
+	},
+);
+
+/** A student whose only course closed `daysAgo` days ago. */
+async function closedCourseStudent(daysAgo: number): Promise<string> {
+	const id = await insertTestLtiUser(world.db);
+	const course = await insertTestLtiMembership(world.db, id, {
+		contextId: `retention-${id}`,
+	});
+	await sql`update lti_contexts set closed_at = now() - make_interval(days => ${daysAgo})
+		where id = ${course}`.execute(world.db);
+	return id;
+}
+
+dbTest("the settings count due students who have no warning yet", async () => {
+	await seedSettings();
+	const due = await closedCourseStudent(800);
+	await closedCourseStudent(800);
+	await closedCourseStudent(10);
+	const warned = await closedCourseStudent(800);
+	await sql`update users set retention_warned_at = now() where id = ${warned}`.execute(
+		world.db,
+	);
+	const jar = await adminJar();
+	const read = async () =>
+		(
+			await world.app.inject({
+				method: "GET",
+				url: "/admin/settings",
+				headers: { cookie: jar.cookieHeader() },
+			})
+		).json().retentionUnwarnedCount;
+	expect(await read()).toBe(2);
+
+	const held = await world.app.inject({
+		method: "PUT",
+		url: `/admin/users/${due}/retention-hold`,
+		headers: csrfHeaders(jar, PUBLIC_URL),
+		payload: { hold: true },
+	});
+	expect(held.statusCode, held.body).toBe(200);
+	expect(await read()).toBe(1);
+});
+
+dbTest(
+	"a retention hold is set and cleared with audit rows, and setting it drops the warning",
+	async () => {
+		await seedSettings();
+		const id = await closedCourseStudent(800);
+		await sql`update users set retention_warned_at = now() where id = ${id}`.execute(
+			world.db,
+		);
+		const jar = await adminJar();
+		const hold = (value: boolean) =>
+			world.app.inject({
+				method: "PUT",
+				url: `/admin/users/${id}/retention-hold`,
+				headers: csrfHeaders(jar, PUBLIC_URL),
+				payload: { hold: value },
+			});
+
+		const set = await hold(true);
+		expect(set.statusCode, set.body).toBe(200);
+		expect((set.json() as AdminUser).retentionHold).toBe(true);
+		const again = await hold(true);
+		expect(again.statusCode).toBe(200);
+		const row = await world.db
+			.selectFrom("users")
+			.select(["retention_hold", "retention_warned_at"])
+			.where("id", "=", id)
+			.executeTakeFirstOrThrow();
+		expect(row).toEqual({ retention_hold: true, retention_warned_at: null });
+
+		const cleared = await hold(false);
+		expect((cleared.json() as AdminUser).retentionHold).toBe(false);
+
+		const audits = await world.db
+			.selectFrom("audit_events")
+			.select(["action", "target", "metadata"])
+			.where("action", "=", "user.retention_hold_updated")
+			.orderBy("id")
+			.execute();
+		// Setting an unchanged hold writes nothing.
+		expect(audits).toEqual([
+			{
+				action: "user.retention_hold_updated",
+				target: id,
+				metadata: expect.objectContaining({ from: false, to: true }),
+			},
+			{
+				action: "user.retention_hold_updated",
+				target: id,
+				metadata: expect.objectContaining({ from: true, to: false }),
+			},
+		]);
+	},
+);
+
+dbTest(
+	"the retention hold route refuses a bad body, an unknown user and a student",
+	async () => {
+		const jar = await adminJar();
+		const missing = await world.app.inject({
+			method: "PUT",
+			url: "/admin/users/00000000-0000-4000-8000-000000000000/retention-hold",
+			headers: csrfHeaders(jar, PUBLIC_URL),
+			payload: { hold: true },
+		});
+		expect(missing.statusCode).toBe(404);
+		const id = await closedCourseStudent(800);
+		const bad = await world.app.inject({
+			method: "PUT",
+			url: `/admin/users/${id}/retention-hold`,
+			headers: csrfHeaders(jar, PUBLIC_URL),
+			payload: { hold: "yes" },
+		});
+		expect(bad.statusCode).toBe(400);
+		const student = await studentJar();
+		const refused = await world.app.inject({
+			method: "PUT",
+			url: `/admin/users/${id}/retention-hold`,
+			headers: csrfHeaders(student, PUBLIC_URL),
+			payload: { hold: true },
+		});
+		expect(refused.statusCode).toBe(403);
 	},
 );

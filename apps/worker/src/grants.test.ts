@@ -9,6 +9,8 @@ import { createDb, type Database, notifyAdministrators } from "@portikus/db";
 import {
 	createTestDb,
 	hasTestDb,
+	insertTestLtiMembership,
+	insertTestLtiUser,
 	insertTestUser,
 	type TestDb,
 } from "@portikus/db/testing";
@@ -33,6 +35,7 @@ import { createPackageSurvey } from "./package-survey.js";
 import { serveProcessSnapshots } from "./process-snapshots.js";
 import { createQuotaSync } from "./quota.js";
 import { reconcile } from "./reconcile.js";
+import { runStudentRetention } from "./student-retention.js";
 import { pruneEndedTerminals } from "./terminal-prune.js";
 
 const GRANTS_FILE = join(
@@ -417,6 +420,48 @@ describe.skipIf(skip)("the worker's role", () => {
 			.where("id", "=", 1)
 			.executeTakeFirstOrThrow();
 		expect(row.alert_reboot_raised).toBe(true);
+	});
+
+	test("student retention warns and deletes only through its functions", async () => {
+		const student = await insertTestLtiUser(tdb.db);
+		const course = await insertTestLtiMembership(tdb.db, student, {
+			contextId: "grants-retention",
+		});
+		await sql`update lti_contexts set closed_at = now() - interval '900 days'
+			where id = ${course}`.execute(tdb.db);
+		const { logger, lines } = collectingLogger("debug");
+		const deps = {
+			db: worker,
+			controller: new FakeControllerClient(),
+			logger,
+			mail: { notifyFile: "/nonexistent/notify.json" },
+			publicUrl: undefined,
+			stopTimeoutSeconds: 30,
+		};
+		expect(await runStudentRetention(deps)).toMatchObject({ unwarned: 1 });
+		const warned = await sql<{
+			ok: boolean;
+		}>`select public.retention_record_warning(${student}) as ok`.execute(worker);
+		expect(warned.rows[0]?.ok).toBe(true);
+		// Only the functions write the warning; the role cannot move it back itself.
+		await expect(
+			sql`update users set retention_warned_at = now() - interval '40 days'
+				where id = ${student}`.execute(worker),
+		).rejects.toThrow(/permission denied/);
+		await expect(
+			sql`select public.retention_deletable(${student})`.execute(worker),
+		).rejects.toThrow(/permission denied/);
+		await sql`update users set retention_warned_at = now() - interval '31 days'
+			where id = ${student}`.execute(tdb.db);
+
+		expect(await runStudentRetention(deps)).toMatchObject({ deleted: 1 });
+		expect(JSON.stringify(lines)).not.toMatch(/permission denied/i);
+		const left = await tdb.db
+			.selectFrom("users")
+			.select("id")
+			.where("id", "=", student)
+			.execute();
+		expect(left).toEqual([]);
 	});
 
 	test("cannot sign anyone in or change who is an administrator", async () => {

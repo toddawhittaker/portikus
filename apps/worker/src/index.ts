@@ -26,6 +26,7 @@ import { startQuotaSync } from "./quota.js";
 import { reconcile, type SweepResult } from "./reconcile.js";
 import { recoverySweep } from "./recovery.js";
 import { startRegistryEvents } from "./registry-events.js";
+import { startStudentRetention } from "./student-retention.js";
 import { startTerminalPrune } from "./terminal-prune.js";
 
 export const serviceName = "worker";
@@ -107,6 +108,17 @@ async function main(): Promise<void> {
 			readAlertChannels(config.NOTIFY_FILE, config.OUTBOUND_PROXY_URL),
 	});
 	startTerminalPrune({ db, logger });
+	startStudentRetention({
+		db,
+		controller,
+		logger,
+		mail: {
+			notifyFile: config.NOTIFY_FILE,
+			...(config.OUTBOUND_PROXY_URL ? { proxyUrl: config.OUTBOUND_PROXY_URL } : {}),
+		},
+		publicUrl: config.PUBLIC_URL,
+		stopTimeoutSeconds: config.STOP_TIMEOUT_SECONDS,
+	});
 	startProcessSnapshots({ db, controller, logger, agentPort: config.AGENT_PORT });
 	startBackupVmLoop({ db, controller, logger });
 	startEgressSync({ db, controller, logger });
