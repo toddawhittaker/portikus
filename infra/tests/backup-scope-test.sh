@@ -215,7 +215,9 @@ case "\$cmd" in
   "incus storage volume list"*) printf '%s\n' \${FAKE_EXISTING:-} ;;
   "incus storage volume file pull"*)
     path=\$(sed -E 's|^.* workspace-data ws-[0-9a-f]{24}-[a-z]+/(.*) - --project portikus\$|\1|' <<<"\$cmd")
-    tar -xzOf "${work}/volume.tar.gz" "backup/volume/\${path}" ;;
+    from="${work}/volume.tar.gz"
+    [ -z "\${FAKE_VOLUME_FILE_FOR:-}" ] || [[ "\$cmd" != *" \${FAKE_VOLUME_FILE_FOR}/"* ]] || from=\$FAKE_VOLUME_FILE
+    tar -xzOf "\$from" "backup/volume/\${path}" ;;
   *psql*)
     sql=\$(cat)
     printf 'sql %s\n' "\$sql" >>"\$FAKE_LOG"
@@ -763,10 +765,64 @@ refuse_set "restore refuses an instance name that is not one" "$d"
 d=$(doctored m4)
 printf '%s\n' '{"f": "../../etc/shadow", "size": 1, "sha256": "'"$(printf x | sha256sum | cut -d' ' -f1)"'"}' | with_index "$d"
 refuse_set "restore refuses an index path that climbs out of the volume" "$d"
+
+echo "--- backup_round_trips_git_metadata ---"
+# One home holds a SHA-256 repository, one whose HEAD is not an object id
+# and one cut short; the recovery volume is ordinary.
+python3 - "${work}/gitmeta.tar.gz" <<'PY'
+import io, sys, tarfile
+g = "." + "git"
+with tarfile.open(sys.argv[1], "w:gz") as t:
+    for name, data in [("backup/volume/sha/a.txt", b"sha-256 work\n"),
+                       (f"backup/volume/sha/{g}/HEAD", b"ref: refs/heads/main\n"),
+                       (f"backup/volume/sha/{g}/refs/heads/main", b"a" * 64 + b"\n"),
+                       (f"backup/volume/odd/{g}/HEAD", b"not a commit at all\n"),
+                       (f"backup/volume/short/{g}/HEAD", b"1234abcd\n")]:
+        info = tarfile.TarInfo(name); info.size = len(data)
+        t.addfile(info, io.BytesIO(data))
+PY
+sleep 1
+git_env=(FAKE_VOLUME_FILE="${work}/gitmeta.tar.gz" FAKE_VOLUME_FILE_FOR="$HOME_VOL")
+env "${git_env[@]}" PATH="${work}/bin:${PATH}" PORTIKUS_BACKUP_DIR="$sets" PORTIKUS_BACKUP_RECIPIENTS="${work}/recipients.txt" \
+  bash "${repo}/infra/host/backup.sh" --vm-name portikus-rehearsal 10.101.0.210 >"${work}/backup.out" 2>&1
+gitset=$(find "$mine" -mindepth 1 -maxdepth 1 -type d -name '2*' | sort | tail -1)
+age -d -i "${work}/key.txt" "${gitset}/${HOME_VOL}.index.age" >"${work}/git-index" 2>/dev/null
+expect "backup_round_trips_git_metadata: the index keeps a SHA-256 HEAD" \
+  "grep -q '\"git\": \"sha\".*\"head\": \"$(printf 'a%.0s' $(seq 64))\"' '${work}/git-index'"
+expect "backup_round_trips_git_metadata: a HEAD that is no object id is recorded as none" \
+  "grep -q '\"git\": \"odd\".*\"head\": null' '${work}/git-index' && grep -q '\"git\": \"short\".*\"head\": null' '${work}/git-index'"
+if run_restore --check "$gitset" >"${work}/check.out" 2>&1; then
+  ok "backup_round_trips_git_metadata: the writer's set passes restore --check"
+else
+  bad "backup_round_trips_git_metadata: the writer's set passes restore --check ($(tail -1 "${work}/check.out"))"
+fi
+: >"$log"
+if env "${git_env[@]}" PATH="${work}/bin:${PATH}" PORTIKUS_BACKUP_IDENTITY="${work}/key.txt" \
+  bash "${repo}/infra/host/restore.sh" --target-name portikus-rehearsal 10.101.0.210 "$gitset" >"${work}/restore.out" 2>&1; then
+  ok "backup_round_trips_git_metadata: it restores both volumes"
+else
+  bad "backup_round_trips_git_metadata: it restores both volumes ($(tail -1 "${work}/restore.out"))"
+fi
+expect "backup_round_trips_git_metadata: file checksums are still checked in both volumes" \
+  "grep -q 'file pull .*${HOME_VOL}/sha/a.txt' '$log' && grep -q 'file pull .*${REC_VOL}/projects/demo/a.txt' '$log'"
+# A set made before the writer checked HEADs: those entries cannot be
+# checked, so they are left out, and the rest of the set still restores.
 d=$(doctored m5)
 # shellcheck disable=SC2016  # the command substitution is the attack
-printf '%s\n' '{"git": "projects/x", "ref": null, "head": "$(reboot)"}' | with_index "$d"
-refuse_set "restore refuses a Git HEAD that is not a commit id" "$d"
+{ printf '%s\n' '{"git": "projects/x", "ref": null, "head": "$(reboot)"}' '{"git": "projects/y", "ref": "refs/heads/main", "head": "abc"}'
+  grep '"f"' "${work}/index"; } | with_index "$d"
+if run_restore --check "$d" >"${work}/check.out" 2>&1; then
+  ok "an authenticated set with a HEAD that is not an object id still passes --check"
+else
+  bad "an authenticated set with a HEAD that is not an object id still passes --check ($(tail -1 "${work}/check.out"))"
+fi
+: >"$log"
+run_restore --target-name portikus-rehearsal 10.101.0.210 "$d" >"${work}/restore.out" 2>&1
+expect "and it restores, with its files still sampled and the HEAD in no command" \
+  "[ $? = 0 ] && grep -q 'file pull .*projects/demo/a.txt' '$log' && ! grep -q reboot '$log'"
+d=$(doctored m6)
+printf '%s\n' '{"git": "../x", "ref": null, "head": null}' | with_index "$d"
+refuse_set "restore still refuses a Git path that climbs out of the volume" "$d"
 
 echo "--- restore_uses_only_verified_bytes ---"
 # Once the set is checked, another account that can write it swaps in a

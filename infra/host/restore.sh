@@ -143,23 +143,26 @@ decrypt() { age -d -i "$IDENTITY" "${STAGED}/$1.age"; }
 # check_index IN OUT -- paths in an index come from a student's home.  An
 # absolute path or a ".." part cannot come from an export, so the set is
 # refused.  A name with a control character is legal, so it is only left out
-# of OUT, the copy of the index the checks sample.
+# of OUT, the copy of the index the checks sample.  A Git HEAD that is not a
+# SHA-1 or SHA-256 object id cannot be checked, so its entry is left out
+# too: one repository must not make a whole set unrestorable.
 check_index() {
   python3 - "$1" "$2" <<'EOF'
-import json, sys
+import json, re, sys
 def relative(p):
     return isinstance(p, str) and p and not p.startswith("/") and ".." not in p.split("/")
 def plain(p):
     return not any(ord(c) < 32 or ord(c) == 127 for c in p)
+def checkable(h):
+    return h is None or (isinstance(h, str) and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", h))
 with open(sys.argv[2], "w") as out:
     for n, line in enumerate(open(sys.argv[1]), 1):
         r = json.loads(line)
         ok = (("f" in r and relative(r["f"]) and len(r.get("sha256", "")) == 64)
-              or ("git" in r and (r["git"] == "." or relative(r["git"]))
-                  and (r["head"] is None or (isinstance(r["head"], str) and len(r["head"]) == 40 and r["head"].isalnum()))))
+              or ("git" in r and (r["git"] == "." or relative(r["git"]))))
         if not ok:
             sys.exit(f"index line {n} is not in the expected form")
-        if plain(r.get("f", r.get("git"))):
+        if plain(r.get("f", r.get("git"))) and ("git" not in r or checkable(r.get("head"))):
             out.write(line)
 EOF
 }

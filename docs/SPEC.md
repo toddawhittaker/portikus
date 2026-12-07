@@ -6231,6 +6231,11 @@ itself up.
   write cannot hand PostgreSQL or Incus anything but what was checked.
   The copy needs free space beside the set as large as the files copied,
   unless the filesystem clones blocks (ZFS, btrfs, XFS).
+- **Git metadata never blocks a restore.** A set's index records each
+  repository's HEAD only when it is a SHA-1 or SHA-256 object id, and
+  otherwise none. A restore leaves an older set's uncheckable Git entry
+  out of its checks, while every path and file checksum is still checked,
+  so one repository cannot make a whole set unrestorable.
 - **Whole-server restore** is `sudo portikus restore <set>` on the
   server, with the same empty-target checks as `restore.sh`.
 - **The MAC checks the set's name.** A set's MANIFEST must name its own
