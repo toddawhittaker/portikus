@@ -460,6 +460,12 @@ export const WorkerConfigSchema = BaseConfig.extend({
 	RECOVERY_SWEEP_SECONDS: positiveInt.default(60),
 	/** The registry notification webhook, on 127.0.0.1 only. */
 	REGISTRY_EVENTS_PORT: positiveInt.default(8792),
+	/**
+	 * The site's address, for the link in the retention warning email
+	 * (SPEC.md section 25.10). Unset, no warning goes out, so no student's
+	 * data is deleted.
+	 */
+	PUBLIC_URL: z.string().url().optional(),
 })
 	.refine(
 		requireProductionSecret("CONTROLLER_TOKEN", DEV_TOKEN),

@@ -26,6 +26,8 @@ const SETTINGS = {
 	acceptableUseText: null,
 	codingAgentsAutoUpdate: false,
 	acceptableUseVersion: 1,
+	studentRetentionMonths: 24,
+	retentionUnwarnedCount: 0,
 	updatedAt: "2026-10-14T15:02:00.000Z",
 };
 

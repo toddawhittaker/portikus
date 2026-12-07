@@ -15,12 +15,13 @@ import {
 	DEFAULT_ACCEPTABLE_USE_TEXT,
 	LogLevel,
 	type PlatformSettings,
+	SetRetentionHoldRequest,
 	UpdateAdminUserSettingsRequest,
 	UpdatePlatformSettingsRequest,
 } from "@portikus/contracts";
 import { type Database, recordAudit } from "@portikus/db";
 import type { FastifyInstance } from "fastify";
-import type { Kysely, Selectable, Updateable } from "kysely";
+import { type Kysely, type Selectable, sql, type Updateable } from "kysely";
 import { revokeAccountEmailTokens } from "../account-email/tokens.js";
 import { refuseInstallAdminChange } from "../admin/install-admin.js";
 import {
@@ -71,6 +72,7 @@ const SETTINGS_COLUMNS = [
 	"coding_agents_auto_update",
 	"acceptable_use_text",
 	"acceptable_use_version",
+	"student_retention_months",
 	"updated_at",
 ] as const;
 
@@ -83,7 +85,18 @@ type SettingsRow = Pick<
 /** One audit row a settings change writes, before the request's own fields. */
 type SettingsAudit = { action: string; details: Record<string, unknown> };
 
-function toPlatformSettings(row: SettingsRow): PlatformSettings {
+/**
+ * Students due for deletion within 30 days with no warning yet, from the
+ * same rule the daily job uses (migration 0081; SPEC.md section 25.10).
+ */
+async function retentionUnwarnedCount(db: Kysely<Database>): Promise<number> {
+	const { rows } = await sql<{ n: string }>`
+		select count(*) as n from public.retention_students() where needs_warning
+	`.execute(db);
+	return Number(rows[0]?.n ?? 0);
+}
+
+function toPlatformSettings(row: SettingsRow, unwarned: number): PlatformSettings {
 	return {
 		shutdownGraceSeconds: row.shutdown_grace_seconds,
 		logLevel: toLogLevel(row.log_level),
@@ -103,6 +116,8 @@ function toPlatformSettings(row: SettingsRow): PlatformSettings {
 		codingAgentsAutoUpdate: row.coding_agents_auto_update,
 		acceptableUseText: row.acceptable_use_text,
 		acceptableUseVersion: row.acceptable_use_version,
+		studentRetentionMonths: row.student_retention_months,
+		retentionUnwarnedCount: unwarned,
 		updatedAt: row.updated_at.toISOString(),
 	};
 }
@@ -208,6 +223,11 @@ function applySingleSettings(
 		["voiceInputEnabled", "voice_input_enabled", "settings.voice_input_updated"],
 		["accountEmailEnabled", "account_email_enabled", "settings.account_email_updated"],
 		[
+			"studentRetentionMonths",
+			"student_retention_months",
+			"settings.student_retention_updated",
+		],
+		[
 			"codingAgentsAutoUpdate",
 			"coding_agents_auto_update",
 			"settings.coding_agents_auto_update_updated",
@@ -276,7 +296,7 @@ export function registerAdminRoutes(app: FastifyInstance, deps: ServerDeps): voi
 		if (!row) {
 			return sendError(reply, 404, "NOT_FOUND", "Platform settings are not set yet");
 		}
-		return toPlatformSettings(row);
+		return toPlatformSettings(row, await retentionUnwarnedCount(db));
 	});
 
 	// The worker picks up a change at its next sweep.
@@ -295,10 +315,17 @@ export function registerAdminRoutes(app: FastifyInstance, deps: ServerDeps): voi
 			return sendError(reply, 404, "NOT_FOUND", "Platform settings are not set yet");
 		}
 		// Account email carries sign-in links, so switching it is a listed
-		// sign-in change (SPEC.md section 5.3); the other settings are not.
-		if (
+		// sign-in change (SPEC.md section 5.3), and the retention period
+		// decides when student data is deleted for good (section 25.10); the
+		// other settings are not.
+		const changesEmail =
 			body.accountEmailEnabled !== undefined &&
-			body.accountEmailEnabled !== before.account_email_enabled &&
+			body.accountEmailEnabled !== before.account_email_enabled;
+		const changesRetention =
+			body.studentRetentionMonths !== undefined &&
+			body.studentRetentionMonths !== before.student_retention_months;
+		if (
+			(changesEmail || changesRetention) &&
 			!(await requireStepUp(db, request, reply, { kind: "window" }))
 		) {
 			return reply;
@@ -352,7 +379,7 @@ export function registerAdminRoutes(app: FastifyInstance, deps: ServerDeps): voi
 			),
 		);
 
-		return toPlatformSettings(updated);
+		return toPlatformSettings(updated, await retentionUnwarnedCount(db));
 	});
 
 	app.get("/admin/users", adminOnly, async (request, reply) => {
@@ -605,5 +632,52 @@ export function registerAdminRoutes(app: FastifyInstance, deps: ServerDeps): voi
 		});
 
 		return loadUser(updated.id);
+	});
+
+	/**
+	 * An administrator's hold keeps one account out of retention (SPEC.md
+	 * section 25.10). Setting it also drops any warning already sent, so
+	 * lifting it later needs a fresh 30-day notice before any deletion.
+	 */
+	app.put("/admin/users/:id/retention-hold", adminOnly, async (request, reply) => {
+		const actor = requireUser(request);
+		const params = parseOr400(UuidParam, request.params, reply);
+		if (!params) return;
+		const body = parseOr400(SetRetentionHoldRequest, request.body ?? {}, reply);
+		if (!body) return reply;
+
+		const changed = await db.transaction().execute(async (trx) => {
+			const before = await trx
+				.selectFrom("users")
+				.select("retention_hold")
+				.where("id", "=", params.id)
+				.forUpdate()
+				.executeTakeFirst();
+			if (!before) return null;
+			if (before.retention_hold === body.hold) return false;
+			await trx
+				.updateTable("users")
+				.set({
+					retention_hold: body.hold,
+					...(body.hold ? { retention_warned_at: null } : {}),
+					updated_at: new Date().toISOString(),
+				})
+				.where("id", "=", params.id)
+				.execute();
+			await recordAudit(trx, {
+				actor: `user:${actor.id}`,
+				target: params.id,
+				action: "user.retention_hold_updated",
+				result: "ok",
+				metadata: {
+					from: before.retention_hold,
+					to: body.hold,
+					...requestMetadata(request),
+				},
+			});
+			return true;
+		});
+		if (changed === null) return sendError(reply, 404, "NOT_FOUND", "User not found");
+		return loadUser(params.id);
 	});
 }
