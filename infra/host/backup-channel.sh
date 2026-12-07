@@ -35,6 +35,8 @@
 #   PORTIKUS_BACKUP_MAX_REQUESTED  requested runs allowed within the minimum age (default 3)
 #   PORTIKUS_BACKUP_KEEP_COMPLETE  a delete always keeps this many newest nightly sets (default 3)
 #   PORTIKUS_BACKUP_MIN_GAP_MINUTES  a requested backup waits this long after the last one (default 60)
+#   PORTIKUS_OFFSITE_DIR           with --local, the off-site copy's settings (default /etc/portikus/backup-offsite)
+#   PORTIKUS_OFFSITE_STATE         with --local, its last push's result (default /var/lib/portikus-backup-offsite)
 set -euo pipefail
 umask 077
 
@@ -50,6 +52,8 @@ STATE="${PORTIKUS_BACKUP_CHANNEL_STATE:-/var/lib/portikus-backup-channel}"
 REQUESTED_LOG="${STATE}/requested-runs"
 BACKUP_CMD="${PORTIKUS_BACKUP_CMD:-${here}/portikus-backup}"
 RESTORE_COPY_CMD="${PORTIKUS_RESTORE_COPY_CMD:-${here}/portikus-restore-copy}"
+OFFSITE_DIR="${PORTIKUS_OFFSITE_DIR:-/etc/portikus/backup-offsite}"
+OFFSITE_STATE="${PORTIKUS_OFFSITE_STATE:-/var/lib/portikus-backup-offsite}"
 MAC_KEY="${PORTIKUS_BACKUP_MAC_KEY:-}"
 MAC_CMD="${here}/portikus-backup-mac"
 # The limits come from portikus-backup-lib.sh (a unit may override them),
@@ -154,10 +158,10 @@ def iso(t):
 def one_line(s, n):
     s = "".join(c if 32 <= ord(c) < 127 else " " for c in s).strip()
     return s[:n]
-def read(path):
+def read(path, limit=-1):
     try:
         with open(path) as f:
-            return f.read()
+            return f.read(limit)
     except OSError:
         return ""
 kv = {}
@@ -254,6 +258,31 @@ status = {
     "dumps": dumps,
     "floor": {"keepComplete": int(os.environ["CH_KEEP_COMPLETE"])},
 }
+# The off-site copy on a server that backs itself up (ADR 0050): whether a
+# target is set, and the last push backup-offsite.sh recorded.  Each value is checked,
+# and nothing else in either file is passed on (STACK.md section 15).
+def keyvals(path):
+    kv = {}
+    for line in read(path, 4096).splitlines():
+        k, _, v = line.partition("=")
+        kv[k] = v
+    return kv
+OFFSITE_HOST = re.compile(r"[A-Za-z0-9]([A-Za-z0-9.-]{0,252}[A-Za-z0-9])?")
+offsite_dir = os.environ.get("CH_OFFSITE_DIR", "")
+if offsite_dir:
+    set_up = keyvals(os.path.join(offsite_dir, "config")).get("target", "") != ""
+    push = keyvals(os.path.join(os.environ["CH_OFFSITE_STATE"], "result"))
+    last_push = None
+    finished = push.get("finished_at", "")
+    if set_up and push.get("result") in ("success", "failed") and re.fullmatch(r"[0-9]{1,12}", finished):
+        newest, host = push.get("newest_set", ""), push.get("host", "")
+        last_push = {
+            "result": push["result"],
+            "finishedAt": iso(finished),
+            "newestSet": newest if SET.fullmatch(newest) else None,
+            "host": host if OFFSITE_HOST.fullmatch(host) else None,
+        }
+    status["offsite"] = {"setUp": set_up, "lastPush": last_push}
 doc = {"request": request, "status": status}
 # The VM refuses a larger document; the oldest sets go first.
 while len(json.dumps(doc)) > int(max_bytes) and (status["sets"] or status["dumps"]):
@@ -357,6 +386,8 @@ report() {
   local out="${scratch}/report.$$.${RANDOM}.json"
   if key_installed; then export CH_KEY_INSTALLED=yes; else export CH_KEY_INSTALLED=no; fi
   export CH_KEY="$KEY" CH_MAC_CMD="$MAC_CMD" CH_KEEP_COMPLETE="$KEEP_COMPLETE"
+  # Only a server that backs itself up pushes its sets off-site.
+  if [ "$LOCAL" = yes ]; then export CH_OFFSITE_DIR="$OFFSITE_DIR" CH_OFFSITE_STATE="$OFFSITE_STATE"; fi
   python3 -c "$BUILD_REPORT" "$HOST_DIR" "$VM_NAME" "$STATE" "$1" "${scratch}/nightly" "${2:-}" 262144 "$WS_NAME" >"$out"
   vm_in sudo portikus backup-channel report <"$out" >/dev/null
 }

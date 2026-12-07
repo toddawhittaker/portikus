@@ -6278,6 +6278,13 @@ itself up.
   batch of backfilled days included, push genuine copies out at most one
   a day (#2453). A set with no recorded time, as on the first run after
   an upgrade, is given that run's time, which only delays removal.
+  Each push that sends a set or fails records its result, finish time,
+  the newest set on the target and the target's host, and nothing else
+  (no user, path, key or error text); the backup channel carries it in
+  the host's status, and the admin Backups tab shows it read-only as not
+  set up, last copy succeeded (when, and the newest set sent) or last
+  copy failed (when, and that the reason is in the server's journal).
+  Nothing on the page changes the setup (#2540).
   Encryption of the server's live storage is
   the operator's duty (below).
 - **A restore keeps file owners and modes** (#1138). Tests check owners,

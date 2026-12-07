@@ -152,6 +152,21 @@ dbDescribe("reading", () => {
 		]);
 	});
 
+	test("passes the off-site copy's status on as the host reported it", async () => {
+		const offsite = {
+			setUp: true,
+			lastPush: {
+				result: "failed" as const,
+				finishedAt: "2026-09-27T03:00:00+00:00",
+				newestSet: NEWEST,
+				host: "backup.example.org",
+			},
+		};
+		await report(hostStatus({ offsite }));
+		const body = (await send(carol, "GET", "/admin/backups")).json();
+		expect(body.host.offsite).toEqual(offsite);
+	});
+
 	test("a malformed stored document counts as no report", async () => {
 		await world.db
 			.updateTable("backup_status")
