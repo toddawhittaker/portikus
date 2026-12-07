@@ -545,14 +545,15 @@ Added by the 2026-12 security review (#2414, ADRs 0026 and 0048): one step-up ru
 - resetting another user's password or second factor;
 - replacing the backup key;
 - changing sign-in, LMS, account-link or alert-channel settings, which includes changing or turning off an alert destination (#2473);
-- creating, renewing or rotating an API key.
+- creating, renewing or rotating an API key;
+- adding, renaming or removing your own second factor, or replacing your recovery codes, once the account has a factor (#2428, #2545). Removing a factor would weaken every later proof for the account, so a stolen signed-in session cannot do it without a fresh proof.
 
 The window counts from the proof, not from activity, so a busy hijacked session cannot extend it, and a proof unlocks actions only in the session that made it. Two actions ask for their own proof every time, with no window: exporting the backup key, which unlocks every student's backups and is rare, and opening the root shell (section 20.3). Accounts without a Portikus second factor (SSO, LMS launch) are exempt and rely on their provider; this is an assumption of the rule. API keys and MCP are not affected: a key proved the factor when it was created, and staff changes made with a key raise an alert (section 20.4). The built-in assistant acts as the signed-in person, so its approval card for a listed action asks for the proof when the window has lapsed. The 30-minute window follows NIST SP 800-63B (revision 3), which at authenticator assurance level 2 requires a session to re-authenticate after 30 minutes of inactivity; one prompt covers a normal stretch of administrative work. Adding proof of upstream multi-factor for SSO staff was not chosen; revisit it if SSO staff are added.
 
 
 Added by Epic 83: how the rules above are built.
 
-- A refusal for a missing or stale proof answers 403 with the code `STEP_UP_REQUIRED`, saying whether the action takes the 30-minute window or a proof every time; it is distinct from the sign-in gate's `SECOND_FACTOR_REQUIRED`. `GET /me/step-up` reports the window, and `POST /me/step-up` takes a code, a recovery code or a passkey. A route opts in through its entry in the route policy, and the API refuses to start if a route marked there is not covered by the check. Staff invitations, staff re-enables, an instructor row in an account import, an email change for a Dex account, a password-reset link sent by an administrator, a backup-key upload that replaces a key, and turning emailed resets on or off are checked inside their routes. Adding a second factor or replacing recovery codes, once the account has a factor, takes the window too.
+- A refusal for a missing or stale proof answers 403 with the code `STEP_UP_REQUIRED`, saying whether the action takes the 30-minute window or a proof every time; it is distinct from the sign-in gate's `SECOND_FACTOR_REQUIRED`. `GET /me/step-up` reports the window, and `POST /me/step-up` takes a code, a recovery code or a passkey. A route opts in through its entry in the route policy, and the API refuses to start if a route marked there is not covered by the check. Staff invitations, staff re-enables, an instructor row in an account import, an email change for a Dex account, a password-reset link sent by an administrator, a backup-key upload that replaces a key, and turning emailed resets on or off are checked inside their routes. Adding, renaming or removing a second factor, or replacing recovery codes, once the account has a factor, takes the window too (a first enrolment owes none; removal still leaves at least one factor).
 - The window is `sessions.second_factor_at`. The second-factor gate at sign-in counts as a proof; enrolling a further factor does not reset it. A proof for an every-time action is held in the API's memory for about 60 seconds and unlocks one use.
 - The session ID changes in place, in the same statement that records a proof. Terminal and workspace sockets already open follow the new ID for their re-checks; assistant sockets opened under the old ID close with code 4417 and the web app reconnects with the new cookie, re-showing open approval cards. A request still in flight with the replaced cookie gets 401 without clearing the new cookie.
 - The idle limit is a fixed 30 minutes; `sessions.last_seen_at` is written at most once a minute.
@@ -6715,7 +6716,8 @@ built them (ADRs 0048 to 0050, 0053 and 0054).
   ten minutes and 30 in 24 hours, after which the holder gets a kept
   notice. Linking an LMS account to a Dex-password account needs a passed
   second factor (a code or a recovery code). A session that came from an
-  LMS launch cannot add or remove factors. TOTP secrets are sealed with
+  LMS launch cannot add or remove factors. Adding, renaming or removing a
+  factor needs the step-up proof of section 5.3 (#2428, #2545). TOTP secrets are sealed with
   `/etc/portikus/second-factor.key` (root, 0600), which backups carry and
   restore writes back before the API starts. Recovery codes are not
   sealed: they are long and random, so only a SHA-256 hash of each is
