@@ -15,6 +15,7 @@ import importlib.util
 import io
 import json
 import os
+import secrets
 import shutil
 import subprocess
 import sys
@@ -61,17 +62,19 @@ def rows(kind):
             if len(line.split()) == 3 and not line.startswith("#") and line.split()[2] == kind]
 
 
+# Built at run time so the secret scan sees no secret-shaped literal.
+SYNTHETIC_SECRET = secrets.token_hex(16)
 LDAP = {
     "public_host": "portikus.example.edu", "admin_email": "admin@example.edu", "tls": "internal", "storage": "file", "storage_size": "1",
     "provider": "ldap", "ldap_host": "ad.example.edu:636", "ldap_schema": "ad",
     "ldap_ip_allow": "10.0.0.5", "ldap_bind_dn": "cn=portikus,ou=Services,dc=example,dc=edu",
-    "ldap_bind_password": "LDAP-PASSWORD-0123456789", "ldap_user_base_dn": "ou=People,dc=example,dc=edu",
+    "ldap_bind_password": SYNTHETIC_SECRET, "ldap_user_base_dn": "ou=People,dc=example,dc=edu",
     "ldap_user_filter": "(objectClass=person)",
 }
 OIDC = {
     "public_host": "portikus.example.edu", "admin_email": "admin@example.edu", "tls": "internal", "storage": "file", "storage_size": "1",
     "provider": "oidc", "oidc_issuer": "https://login.example.edu/realms/main", "client_id": "portikus",
-    "client_secret": "OIDC-SECRET-0123456789abcdef",
+    "client_secret": SYNTHETIC_SECRET,
 }
 NEW_DIRECTORY = "ldap:ad2.example.edu:636/ou=people,dc=example,dc=edu"
 

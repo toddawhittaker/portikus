@@ -23,6 +23,8 @@ commits = [
   '''bf860b8eda8887eca4e792c2b7e198314d7cba53''',
   # Epic 87 T3's commit 8752b94b wrote a synthetic URL password in approvals.test.ts.
   '''8752b94b2b56ee42546e97ec9a133f71274e50df''',
+  # Epic 89 L's commit 6c7a21d6 wrote a synthetic client secret in test_signin_switch.py.
+  '''6c7a21d6399dea67cbb497faae88153957716a83''',
 ]
 regexes = [
   '''dGhlIHNhbXBsZSBub25jZQ''',
