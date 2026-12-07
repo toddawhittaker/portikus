@@ -1478,7 +1478,13 @@ what is where.
   `age-key.txt.replaced-<unix time>`, root-only, so sets made with it can
   still be opened: restore one with `sudo portikus restore --key
   /etc/portikus-backup/age-key.txt.replaced-<unix time> <timestamp>`
-  (add `--check` first to prove the key opens the set). Delete a kept key by hand once no set needs it. If the tab
+  (add `--check` first to prove the key opens the set). Delete a kept key by hand once no set needs it. A
+  backup on the server encrypts only to the public key derived from the
+  installed `age-key.txt`, not to `recipients.txt`, so a key swap that was
+  killed part-way never leaves later sets readable with the replaced key.
+  `recipients.txt` can then be stale until the helper's next upload puts it
+  right; it is harmless, and the backup service cannot rewrite it because
+  `/etc` is read-only there. If the tab
   says the helper did not answer, check `systemctl status
   portikus-backup-key.socket`.
 - **Whole-server restore.** `sudo portikus restore --check <timestamp>`
@@ -1504,6 +1510,17 @@ what is where.
   a failure sends an alert. docs/INSTALL.md, "Backups: copying them off
   the server", has the setup, and also shows a manual rsync or object
   storage copy. The target never needs the key.
+- **Off-site status.** After each push that sends a set or fails,
+  `backup-offsite.sh` writes `/var/lib/portikus-backup-offsite/result` (root,
+  0600): `result` (success or failed), `finished_at`, `newest_set` and
+  `host`, the target's host name only, never a user, path, key or reason.
+  `portikus-backup-channel` adds it to its report, and the Backups tab
+  shows it as **Off-site copy**: not set up (no target configured), set up
+  with no copy sent yet, last copy succeeded, or last copy failed, which
+  points to the unit's journal. A run that finds the newest set already on
+  the target changes nothing, except that it records success after a
+  failure. An old result is not shown while the copy is off. The row
+  appears only on a server that backs itself up, not on a dev host's VM.
 - **Restoring from the off-site copy.** The server's key cannot read the
   target, so pull sets back from a machine that can log in there. Copy
   the set folders from the target's folder (not `incoming`) onto the
@@ -1699,7 +1716,12 @@ into a private folder beside it and works only from that copy. The disk
 therefore needs free space about the size of the set (every dump, volume
 and index it holds); if there is not enough, it stops before changing
 anything and says how many MiB it needs. Each copied file is deleted once
-it has been used. Before any service starts, it revokes every API key and
+it has been used. Only encrypted files go beside the set: the key's copy,
+the decrypted MANIFEST and the indexes live in a private 0700 folder in
+memory, under `/run` for root or `$XDG_RUNTIME_DIR` for an operator
+account, and the same exit trap removes it. An operator run with neither
+stops with a message instead of using the disk. A crash can leave that
+folder until the next reboot, in memory only. Before any service starts, it revokes every API key and
 cancels every pending invitation, password-reset and invitation email
 link, account-link request and assistant approval, as it ends every
 session. Nothing is deleted, so the audit trail stays readable. A backup
@@ -1708,7 +1730,23 @@ the host that no key or MCP client can run. Afterwards, make a fresh API
 key in the browser, with the second-factor check the page asks for, before
 an agent starts.
 
-<!-- D2: restore notice -->
+**The restore notice.** On restart the API copies a small marker the
+restore leaves at `/var/lib/portikus/restore/notice.json` into the
+settings. The marker holds a restore id, the backup's date and the restore
+time, and nothing else. The next time an administrator opens **Admin**, a
+notice at the top of every page says "Restored from a backup of" that date,
+and lists every staff account (administrators and instructors) and every
+disabled account, as they are at that moment. It stays until an
+administrator chooses **Dismiss**; the notice then goes for all
+administrators, and `restore.notice_dismissed` is written to the audit log
+with who dismissed it. Dismissal asks for no second-factor check, because
+it grants nothing. A second restore raises a new notice. The marker is
+never changed or deleted, and a marker that is not exactly one line of the
+three expected fields is logged and ignored. An MCP client reads the same
+notice with the `restore.notice` operation (administrator keys only); use a
+fresh key, because the restore revoked every older one. Dismissing is not
+an MCP operation. Tell the administrators to read the lists against the
+old server's audit log before dismissing (docs/SPEC.md section 24.9).
 
 **After a restore.** Changes made after the backup are not in the restored
 data. If the old server still exists, read its audit log since the

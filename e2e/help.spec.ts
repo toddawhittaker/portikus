@@ -356,6 +356,7 @@ test("a student lands on the keyboard topic from its anchor", async ({ browser }
 		"Getting live help from an instructor",
 		"What your instructors can see about coding agents",
 		"Settings",
+		"How long your work is kept",
 		"Keyboard and screen readers",
 		"When something goes wrong",
 	]);

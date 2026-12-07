@@ -52,3 +52,41 @@ test("the Alerts topic says changing a destination asks for a code, and explains
 	expect(text).toContain("A newer Incus release is available");
 	expect(text).toContain("Upgrading Incus");
 });
+
+test("the Backups topic names the off-site copy's states and the restore notice", () => {
+	const text = topicText("admin-backups");
+	expect(text).toContain("Off-site copy");
+	expect(text).toContain("Not set up");
+	expect(text).toContain("last copy succeeded");
+	expect(text).toContain("last copy failed");
+	expect(text).toContain("sudo journalctl -u portikus-backup-offsite");
+	expect(text).toContain("You cannot change the off-site copy from this page.");
+	expect(text).toContain("a notice at the top of every administration tab");
+	expect(text).toContain("restore.notice");
+	expect(text).toContain("the dismissal is written to the audit log");
+});
+
+test("the Settings topic states the retention schedule and what never deletes anyone", () => {
+	const text = topicText("admin-settings");
+	expect(text).toContain("six sections");
+	expect(text).toContain("1 to 120, 24 unless you change it");
+	expect(text).toContain("about 30 days before deleting them");
+	expect(text).toContain(
+		"It deletes them only if the mail server accepted that email, at least 30 days have passed and they are still past due",
+	);
+	expect(text).toContain(
+		"Students in an open course, instructors, administrators, accounts with no course and accounts with a hold are never deleted",
+	);
+	expect(text).toContain("A longer period voids a warning already sent");
+	expect(text).toContain("A shorter one never deletes at once either");
+	expect(text).toContain("cannot be warned");
+	expect(text).toContain("Whole-server backups follow the operator's own retention");
+});
+
+test("the Users topic explains the retention hold", () => {
+	const text = topicText("admin-users");
+	expect(text).toContain("Hold student data");
+	expect(text).toContain("Data held");
+	expect(text).toContain("Release data hold");
+	expect(text).toContain("a fresh 30-day email");
+});

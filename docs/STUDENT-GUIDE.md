@@ -146,8 +146,9 @@ browser maker's speech service: Google for Chrome, Microsoft for Edge, and
 Apple for Safari. Portikus does not receive the audio and keeps no record
 of what you said. Firefox and Brave do not offer voice input, so the button
 does not appear there, and neither does it when your administrator has
-turned voice input off. The first time, the browser asks to use your
-microphone.
+turned voice input off. If your administrator turned it off, the microphone
+stays hidden even when Portikus cannot load the site's settings. The first
+time, the browser asks to use your microphone.
 
 ## Claude Code and Codex
 
@@ -615,6 +616,28 @@ any browser you sign in from.
   a signed-in browser. You cannot remove your last method.
 
 ![The Settings dialog open at Preferences](images/student-settings.png)
+
+## How long your work is kept
+
+When all your courses have closed, or you have left them, Portikus keeps
+your account, workspace and projects for a period your administrator sets
+(24 months unless they change it). About 30 days before that period ends,
+Portikus emails you the deletion date and a link to a page where you can
+download your projects. The email says nothing else. Portikus deletes your
+work only after sending that email and waiting 30 days, and never without
+it. If you join a new course before then, nothing is deleted.
+
+Once your courses have closed, signing in shows a **Course closed** page
+instead of your workspace. It lists your projects, archived ones included,
+with a **Download** button for each, which gives you a zip. There is no
+terminal, editor or chat there. Download what you want to keep before the
+date in the email.
+
+After the date, your account and workspace are gone and Portikus cannot
+bring them back for you. Copies in Portikus's backups run out on their own
+schedule, and your administrator may keep whole-server backups longer.
+Instructors and administrators are not deleted this way, and an
+administrator can ask that your data be kept.
 
 ## On a phone or a narrow window
 

@@ -164,9 +164,9 @@ running by its owner until …".
 
 ## Site settings
 
-**Settings** holds the site-wide rules in five sections: **When workspaces
-stop**, **Resource guard**, **Student tools**, **Acceptable use** and
-**Email and alerts**. Each section has its own Save button, and nothing is
+**Settings** holds the site-wide rules in six sections: **When workspaces
+stop**, **Resource guard**, **Student tools**, **Acceptable use**,
+**Student data** and **Email and alerts**. Each section has its own Save button, and nothing is
 saved until you press it. A changed field says it is not saved and what it
 was; **Discard changes** puts the saved values back. Leaving the tab with
 unsaved changes asks first. Most rules can be changed for one workspace
@@ -187,7 +187,71 @@ opens in the editor, plainly. Languages marked **Coming later** cannot be
 ticked yet. The same section turns voice input on or off. Students see a
 change when they next load the page or return to the window. Course
 interfaces do not change this, and each change is written to the audit
-log.
+log. If a student's browser cannot read the settings, it keeps voice input
+off when it last saw it off, and on otherwise.
+
+### Student data
+
+**Keep student data for** sets how many months a student's account,
+workspace and projects are kept after their last course closes or they leave
+it: 1 to 120, 24 unless you change it. Saving asks for your second-factor
+code, unless you confirmed one in the last 30 minutes. Course closing is
+under "Closing and reopening a course" below. For "six months after the
+course ends", with courses closed about a month after they end, enter 5.
+
+How it runs, once a day:
+
+- **A student is due** when the period has passed since their last course
+  closed or they were removed from it. A student in an open course, anyone
+  who teaches a course, administrators and instructors, accounts with no
+  course (local accounts) and accounts with a hold (below) are never due.
+  Joining an open course again clears a warning already sent.
+- **They are warned by email first**, about 30 days before the deletion
+  date: the email gives the date and a link to the **Course closed** page,
+  where they download their projects (see "Closing and reopening a
+  course"). Portikus also leaves a notice in their account. The email has
+  nothing else in it.
+- **They are deleted only after the warning.** Portikus deletes a student
+  at least 30 days after an email the mail server accepted, and only if they
+  are still past due on the current setting. If account email is off, no
+  mail server is set, the student has no address or the server refuses the
+  message, nothing is recorded as sent and the student is kept; the next day
+  it tries again. Check **Email and alerts**, and "Emailed links" under
+  "Inviting people".
+- **The deletion** removes the account, the workspace with its home folder,
+  Docker data and recovery points, projects, shares, notifications, usage
+  counts and API keys. One audit entry, `account.retention_delete`, holds the
+  person's account ID and nothing else. Entries that already name them stay
+  in the audit log for its own 365 days. The course roster the learning
+  system sent also stays with the course.
+- **You are told when warnings go out.** A run that warns anyone sends
+  administrators one notice with the number warned and the earliest deletion
+  date. It names no one.
+- **Changing the period never deletes anyone at once.** A longer period
+  voids a warning already sent, and a fresh one goes out about 30 days
+  before the new date. A shorter one never deletes at once either: students
+  not yet warned get their 30-day notice, and nobody is deleted less than 30
+  days after their warning. On an upgrade, every student starts unwarned,
+  so nothing is deleted until 30 days after the first email.
+
+If students are due but cannot be warned, the section shows a notice, for
+example "3 students are due for deletion but cannot be warned until email
+works, so their data is kept", linking to **Email and alerts**. Turn on
+account email and set a mail server and they are warned the next day. The
+setup must also know the site's web address: until the worker has one, no
+warning goes out and nothing is deleted.
+
+**Keeping one student's data.** Open the row's menu on **Users** and choose
+**Hold student data**. The row shows **Data held**, and that account is never
+deleted while the hold is on. Setting a hold also drops a warning already
+sent. **Release data hold** lets retention apply again, with a fresh 30-day
+email first. Both are written to the audit log.
+
+**What is deleted, and what is not.** The deletion is permanent. Portikus's
+own backups expire on their own schedule, so a deleted student's files leave
+them as those sets are pruned. Whole-server backups follow the operator's
+own retention (docs/INSTALL.md, "Backups: copying them off the server").
+Students' Help states this schedule too.
 
 ## Internet access
 
@@ -409,6 +473,24 @@ server.
 
 ![The Backups tab: the host is reporting, the restore key is installed, and a week of complete sets](images/admin-backups.png)
 
+**Copies off the server.** A server that backs itself up can also copy its
+newest backup set to another machine every hour. This is optional, and
+whoever runs the server sets it up there (docs/INSTALL.md, "Backups: copying
+them off the server"). The tab shows it under **Recovery readiness**, as
+**Off-site copy**, in one of three states:
+
+- **Not set up.** No target is configured.
+- **Last copy succeeded.** It shows when, the target's host name, and the
+  newest set it holds. Right after setup it reads "Set up; no copy sent
+  yet" until the first copy goes.
+- **Last copy failed.** It shows when and the host name, not why. Ask the
+  operator to read `sudo journalctl -u portikus-backup-offsite`. The row
+  turns back to succeeded after the next successful hourly run.
+
+Nothing on the page changes the setup, and a failure also sends an alert.
+Recovery from losing the whole server is the operator's job, through
+whole-server backups at the hypervisor.
+
 To restore someone's files:
 
 1. Choose **Restore from backup** in their panel, or **Restore** beside a
@@ -441,7 +523,18 @@ Review the API keys, invitations and staff roles after any restore,
 and after a rollback from a hypervisor backup, which restores revoked keys
 and old invitations as they were.
 
-<!-- D2: restore notice -->
+**The restore notice.** The next time you open Administration after such a
+restore, a notice at the top of every tab says "Restored from a backup of"
+the backup's date and time, and lists, behind two disclosures, every staff
+account (administrators and instructors) and every disabled account as they
+are now. Re-check them, and re-apply what the old server's audit log shows
+after that date: disabled accounts, removed roles and revoked invitations.
+Then choose **Dismiss**. The notice goes for every administrator, and the
+dismissal is written to the audit log with your name. It does not ask for a
+code. It stays until someone dismisses it, and a later restore raises a
+new one. An MCP client with an administrator's key can read the same notice
+as `restore.notice`, so it can help you compare; dismissing is done in the
+browser only.
 
 ### Deleting several at once
 
@@ -964,7 +1057,7 @@ is also in an open course keeps normal access, and staff, anyone who teaches
 a course and people with no course are never put in this view. An
 instructor's starter links in a closed course still work for the
 instructor. The close date also starts the clock for
-deleting the student's data (see the retention setting).
+deleting the student's data (see "Student data" under "Site settings").
 
 ### Removed students
 
