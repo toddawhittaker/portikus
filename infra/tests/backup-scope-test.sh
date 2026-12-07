@@ -479,6 +479,45 @@ expect "the notification settings are back before the API starts" \
 put_script=$(grep -m1 -oE 'echo [A-Za-z0-9+/=]+ \| base64 -d\)"$' "$log" | cut -d' ' -f2 | base64 -d)
 expect "the restored key file is root's alone and named in api.env" \
   "[[ \"\$put_script\" == *'chown root:root /etc/portikus/second-factor.key.new'* && \"\$put_script\" == *'chmod 0600 '* && \"\$put_script\" == *'SECOND_FACTOR_KEY='*'/etc/portikus/api.env'* ]]"
+# restore_key_stays_out_of_child_arguments: the script that puts the key
+# back runs here, against a copy of /etc/portikus, with a PATH of logging
+# stand-ins only, so every child process it starts is recorded with its
+# arguments; one it did not expect fails the run.
+etc="${work}/etc-portikus"
+shims="${work}/shims"
+mkdir -p "$etc" "$shims"
+for c in head tr mktemp chmod mv rm grep sed cat; do
+  printf '#!%s\nprintf "%%s " %s "$@" >>%q; echo >>%q\nexec %q "$@"\n' "$(command -v bash)" "$c" "${work}/argv.log" "${work}/argv.log" "$(command -v "$c")" >"${shims}/${c}"
+done
+# Only root may hand a file to root, so chown is recorded and not run.
+printf '#!%s\nprintf "%%s " chown "$@" >>%q; echo >>%q\n' "$(command -v bash)" "${work}/argv.log" "${work}/argv.log" >"${shims}/chown"
+chmod +x "${shims}/"*
+synthetic=$(printf 'e7%.0s' $(seq 32))
+# put_key ENV_FILE_CONTENT -- run the script on a fresh copy; its exit status.
+put_key() {
+  rm -rf "${etc:?}"/* "$etc"/.api.env.* && : >"${work}/argv.log"
+  printf '%s' "$1" >"${etc}/api.env"
+  chmod 0640 "${etc}/api.env"
+  # A command with no stand-in is recorded, arguments and all, as unexpected.
+  printf '%s\n' "$synthetic" | PATH="$shims" "$(command -v bash)" -c \
+    "command_not_found_handle() { echo \"unexpected \$*\" >>'${work}/argv.log'; return 127; }
+${put_script//\/etc\/portikus\//${etc}/}"
+}
+put_key $'DATABASE_URL=postgres:///portikus\nSECOND_FACTOR_KEY=0000\nWEB_ORIGIN=https://x\n'
+rc=$?
+expect "restore_key_stays_out_of_child_arguments: the script runs and starts only recorded children" \
+  "[ $rc = 0 ] && [ -s '${work}/argv.log' ] && ! grep -q '^unexpected' '${work}/argv.log'"
+expect "restore_key_stays_out_of_child_arguments: no child process gets the key as an argument" \
+  "! grep -q '$synthetic' '${work}/argv.log'"
+expect "restore_key_stays_out_of_child_arguments: the key is only in the key file and api.env" \
+  "[ \"\$(grep -rl '$synthetic' '$etc' | sort | tr '\n' ' ')\" = '${etc}/api.env ${etc}/second-factor.key ' ]"
+expect "api.env gets the key in place of the old line and keeps the others" \
+  "[ \"\$(cat '${etc}/api.env')\" = \$'DATABASE_URL=postgres:///portikus\nSECOND_FACTOR_KEY=${synthetic}\nWEB_ORIGIN=https://x' ]"
+expect "api.env is replaced by rename, with its old owner and mode" \
+  "[ \"\$(stat -c %a '${etc}/api.env')\" = 640 ] && grep -q '^chown --reference=${etc}/api.env ${etc}/.api.env.' '${work}/argv.log' && grep -q '^mv ${etc}/.api.env.[^ ]* ${etc}/api.env' '${work}/argv.log'"
+put_key $'DATABASE_URL=postgres:///portikus'
+expect "api.env without the line gets it added, its last line kept" \
+  "[ \"\$(cat '${etc}/api.env')\" = \$'DATABASE_URL=postgres:///portikus\nSECOND_FACTOR_KEY=${synthetic}' ] && ! grep -q '$synthetic' '${work}/argv.log'"
 expect "restore samples the plainly named file" "grep -q 'file pull .*projects/demo/a.txt' '$log'"
 expect "restore leaves the names with a tab or a newline out of the sample" "! grep -qE 'tab|line\\.txt' '$log'"
 

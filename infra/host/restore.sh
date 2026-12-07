@@ -338,7 +338,8 @@ fi
 
 # The key that seals second factors (SPEC.md section 24.13), written while
 # the API is stopped so it starts able to check the restored accounts'
-# codes.  The key travels on standard input, never in a command line.
+# codes.  The key travels on standard input, never in a command line, on
+# this machine or the VM.
 if grep -q '^file second-factor\.key ' "$manifest"; then
   put_key=$(base64 -w0 <<'EOF'
 set -euo pipefail
@@ -349,11 +350,21 @@ printf '%s\n' "$key" >/etc/portikus/second-factor.key.new
 chown root:root /etc/portikus/second-factor.key.new
 chmod 0600 /etc/portikus/second-factor.key.new
 mv /etc/portikus/second-factor.key.new /etc/portikus/second-factor.key
-if grep -q '^SECOND_FACTOR_KEY=' /etc/portikus/api.env; then
-  sed -i "s/^SECOND_FACTOR_KEY=.*/SECOND_FACTOR_KEY=${key}/" /etc/portikus/api.env
-else
-  printf 'SECOND_FACTOR_KEY=%s\n' "$key" >>/etc/portikus/api.env
-fi
+# api.env is rewritten with shell builtins alone, so the key is in no child
+# process's arguments, and replaced by rename with its owner and mode.
+tmp=$(mktemp /etc/portikus/.api.env.XXXXXX)
+trap 'rm -f "$tmp"' EXIT
+found=no
+while IFS= read -r line || [ -n "$line" ]; do
+  if [[ "$line" == SECOND_FACTOR_KEY=* ]]; then
+    line="SECOND_FACTOR_KEY=${key}" found=yes
+  fi
+  printf '%s\n' "$line"
+done </etc/portikus/api.env >"$tmp"
+[ "$found" = yes ] || printf 'SECOND_FACTOR_KEY=%s\n' "$key" >>"$tmp"
+chown --reference=/etc/portikus/api.env "$tmp"
+chmod --reference=/etc/portikus/api.env "$tmp"
+mv "$tmp" /etc/portikus/api.env
 EOF
 )
   decrypt second-factor.key | vm_in "sudo bash -c \"\$(echo ${put_key} | base64 -d)\"" \
