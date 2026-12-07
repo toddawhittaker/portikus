@@ -229,7 +229,7 @@ test.describe("file editor", () => {
 	// e2e cannot import @portikus/contracts; this is its MAX_EDITOR_FILE_BYTES.
 	const EDITOR_LIMIT = 2 * 1024 * 1024;
 
-	test("a file that grew past the editor's limit is a conflict, not a save error", async ({
+	test("a file that grew past the editor's limit is a conflict Keep mine resolves", async ({
 		page,
 		context,
 	}) => {
@@ -259,6 +259,18 @@ test.describe("file editor", () => {
 		expect((await readSeededFile(student.workspaceId, project.slug, PATH)).length).toBe(
 			EDITOR_LIMIT + 1,
 		);
+
+		// The refusal names no version, so Keep mine overwrites deliberately.
+		await page.getByTestId("keep-mine").click();
+		await expect(status(page)).toHaveText("Saved", { timeout: 15_000 });
+		await expect
+			.poll(async () => readSeededFile(student.workspaceId, project.slug, PATH), {
+				timeout: 15_000,
+			})
+			.toContain("// mine");
+		expect(
+			(await readSeededFile(student.workspaceId, project.slug, PATH)).length,
+		).toBeLessThan(100);
 	});
 
 	test("a save that loses a race from the same revision shows the conflict", async ({
