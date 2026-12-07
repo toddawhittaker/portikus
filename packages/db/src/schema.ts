@@ -347,6 +347,8 @@ interface ProjectsTable {
 	archived_at: ColumnType<Date | null, string | null, string | null>;
 	/** When the worker last checked this project for a periodic point. */
 	recovery_checked_at: ColumnType<Date | null, string | null, string | null>;
+	/** When a listing first found the directory gone; null while it is there (SPEC.md 7.6). */
+	missing_since: ColumnType<Date | null, string | null | undefined, string | null>;
 	/** Bumped by every layout write; the layout's ETag (ADR 0063). */
 	layout_version: Generated<number>;
 	/** The chat picker values last used here; values only, never content (ADR 0012). */

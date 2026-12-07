@@ -6,7 +6,6 @@
  * terminal tab the student could type into.
  */
 
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { WebSocket } from "@fastify/websocket";
 import {
@@ -28,7 +27,8 @@ import { errorMessage } from "@portikus/observability";
 import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import { type IPty, spawn } from "node-pty";
 import { type Hold, holdWhileBackedUp } from "./backpressure.js";
-import { AgentFailure, errorCode, isMissing, sendError } from "./errors.js";
+import { type BoundedRead, readBounded } from "./bounded-read.js";
+import { AgentFailure, isMissing, sendError } from "./errors.js";
 import { killProcessTree, readStartTime } from "./process-tree.js";
 import { resolveProject } from "./projects.js";
 
@@ -365,6 +365,9 @@ function outputTail(chunks: Buffer[]): Buffer {
 	return all.subarray(Math.max(0, all.length - MAX_STORED_CHECK_OUTPUT_BYTES));
 }
 
+/** Far above any real checks file, which holds at most 32 short entries. */
+export const MAX_CHECKS_FILE_BYTES = 256 * 1024;
+
 /**
  * Read and validate `.portikus/checks.json`. A missing file is an empty list,
  * and a file we cannot use is reported rather than thrown: a broken checks
@@ -378,16 +381,29 @@ export async function readChecksFile(
 	if (!project.exists) {
 		throw new AgentFailure("PROJECT_NOT_FOUND", "no such project");
 	}
-	let text: string;
+	let read: BoundedRead;
 	try {
-		text = await readFile(join(project.path, CHECKS_FILE_PATH), "utf8");
+		read = await readBounded(
+			join(project.path, CHECKS_FILE_PATH),
+			MAX_CHECKS_FILE_BYTES,
+		);
 	} catch (error) {
 		if (isMissing(error)) return { checks: [], error: null };
-		if (errorCode(error) === "EISDIR") {
-			return { checks: [], error: `${CHECKS_FILE_PATH} is a folder, not a file.` };
-		}
 		return { checks: [], error: `${CHECKS_FILE_PATH} could not be read.` };
 	}
+	if (read.status === "directory") {
+		return { checks: [], error: `${CHECKS_FILE_PATH} is a folder, not a file.` };
+	}
+	if (read.status === "not-regular") {
+		return { checks: [], error: `${CHECKS_FILE_PATH} is not a regular file.` };
+	}
+	if (read.status === "too-large") {
+		return {
+			checks: [],
+			error: `${CHECKS_FILE_PATH} is too large (over ${MAX_CHECKS_FILE_BYTES / 1024} KiB).`,
+		};
+	}
+	const text = read.bytes.toString("utf8");
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(text);

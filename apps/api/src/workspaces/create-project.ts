@@ -14,6 +14,7 @@ import {
 	claimOperation,
 	releaseLongOperation,
 } from "./long-operation.js";
+import { lockedProjectRoom, projectRoom, sendProjectLimit } from "./project-budget.js";
 import {
 	type ProjectRow,
 	projectPath,
@@ -121,6 +122,12 @@ export async function planProject(
 
 	const slug = await claimableSlug(db, scope.workspaceId, input.name, reply);
 	if (slug === null) return null;
+	// Refused before the agent makes a folder; the insert checks again under
+	// the workspace's lock (SPEC.md §24.2).
+	if ((await projectRoom(db, scope.workspaceId)) <= 0) {
+		sendProjectLimit(reply);
+		return null;
+	}
 	return { agent, slug, url, input };
 }
 
@@ -145,20 +152,27 @@ async function makeProject(
 	});
 	if (!created) return null;
 
-	const row = await db
-		.insertInto("projects")
-		.values({
-			workspace_id: workspaceId,
-			slug,
-			// The folder keeps the typed name's slug; only the display name
-			// takes the one the repository gives itself.
-			name:
-				(input.nameFromRepository ? created.suggestedName : undefined) ?? input.name,
-			path: projectPath(slug),
-			source: input.source,
-		})
-		.returningAll()
-		.executeTakeFirstOrThrow();
+	const row = await db.transaction().execute(async (trx) => {
+		if ((await lockedProjectRoom(trx, workspaceId)) <= 0) return null;
+		return await trx
+			.insertInto("projects")
+			.values({
+				workspace_id: workspaceId,
+				slug,
+				// The folder keeps the typed name's slug; only the display name
+				// takes the one the repository gives itself.
+				name:
+					(input.nameFromRepository ? created.suggestedName : undefined) ?? input.name,
+				path: projectPath(slug),
+				source: input.source,
+			})
+			.returningAll()
+			.executeTakeFirstOrThrow();
+	});
+	if (!row) {
+		sendProjectLimit(reply);
+		return null;
+	}
 	return { row, isGitRepo: created.isGitRepo };
 }
 

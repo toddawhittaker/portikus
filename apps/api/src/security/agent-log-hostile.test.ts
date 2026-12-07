@@ -16,8 +16,9 @@ const TOKEN = "hostile-log-token";
 
 let hostile: FastifyInstance;
 let hostilePort: number;
-/** The raw body the hostile agent answers `GET /log` with. */
+/** The raw body the hostile agent answers `GET /log` with, and its status. */
 let reply: string;
+let status = 200;
 let carol: CookieJar;
 let workspaceId: string;
 
@@ -26,7 +27,7 @@ const world = useApiWorld({ config: () => ({ AGENT_PORT: hostilePort }) });
 beforeAll(async () => {
 	hostile = Fastify();
 	hostile.get("/log", async (_request, response) =>
-		response.header("content-type", "application/json").send(reply),
+		response.status(status).header("content-type", "application/json").send(reply),
 	);
 	await hostile.listen({ port: 0, host: "127.0.0.1" });
 	const address = hostile.server.address();
@@ -38,6 +39,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
+	status = 200;
 	const alice = new CookieJar();
 	await loginAs(world.app, "alice", alice);
 	carol = new CookieJar();
@@ -96,6 +98,17 @@ dbTest("a reply off the schema is refused with a clear error", async () => {
 			message: "The workspace agent sent a log we could not read.",
 		});
 	}
+});
+
+dbTest("an agent's own error text never reaches the administrator", async () => {
+	status = 500;
+	reply = JSON.stringify({ error: { code: "INTERNAL", message: "zzsecret" } });
+	const res = await readLog();
+	expect(res.statusCode).toBe(503);
+	expect(res.json()).toEqual({
+		code: "AGENT_UNAVAILABLE",
+		message: "The workspace agent did not send its log.",
+	});
 });
 
 dbTest("control characters are stripped from every string", async () => {

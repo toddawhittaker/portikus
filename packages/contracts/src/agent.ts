@@ -234,11 +234,14 @@ export const AgentErrorCode = z.enum([
 ]);
 export type AgentErrorCode = z.infer<typeof AgentErrorCode>;
 
-/** Standard error response from the workspace agent (SPEC.md §27). */
+/**
+ * Standard error response from the workspace agent (SPEC.md §27). The agent is
+ * untrusted (SPEC.md §24.1), so an over-long message makes the reply unusable.
+ */
 export const AgentError = z.object({
 	error: z.object({
 		code: AgentErrorCode,
-		message: z.string(),
+		message: z.string().max(500),
 	}),
 });
 export type AgentError = z.infer<typeof AgentError>;

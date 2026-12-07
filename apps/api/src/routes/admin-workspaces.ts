@@ -658,7 +658,13 @@ export function registerAdminWorkspaceRoutes(
 			return body;
 		} catch (error) {
 			if (!(error instanceof AgentCallError)) throw error;
-			return sendError(reply, 503, "AGENT_UNAVAILABLE", error.message);
+			// AGENT_UNAVAILABLE carries the API's own words; any other code came
+			// with text the agent wrote (SPEC.md 24.1).
+			const message =
+				error.code === "AGENT_UNAVAILABLE"
+					? error.message
+					: "The workspace agent did not send its log.";
+			return sendError(reply, 503, "AGENT_UNAVAILABLE", message);
 		}
 	});
 }

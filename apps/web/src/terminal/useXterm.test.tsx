@@ -10,7 +10,23 @@ vi.mock("./webglRenderer", () => ({
 	enableWebglRenderer: vi.fn(() => dropWebgl),
 }));
 
+const opened = vi.hoisted(() => ({
+	options: [] as unknown[],
+}));
+
+vi.mock("@xterm/xterm", async () => {
+	const actual = await vi.importActual<typeof import("@xterm/xterm")>("@xterm/xterm");
+	class RecordingTerminal extends actual.Terminal {
+		constructor(options?: ConstructorParameters<typeof actual.Terminal>[0]) {
+			super(options);
+			opened.options.push(options);
+		}
+	}
+	return { ...actual, Terminal: RecordingTerminal };
+});
+
 afterEach(() => {
+	opened.options.length = 0;
 	cleanup();
 	vi.clearAllMocks();
 	vi.unstubAllGlobals();
@@ -253,4 +269,10 @@ test("an OSC 8 hyperlink goes to openUrl, the same path detected links take", ()
 	const range = { start: { x: 1, y: 1 }, end: { x: 5, y: 1 } };
 	handler.activate(new MouseEvent("click"), "https://example.invalid/a", range);
 	expect(options.openUrl).toHaveBeenCalledWith("https://example.invalid/a");
+});
+
+test("the terminal turns xterm's own logging off, so parser errors never reach the console", () => {
+	renderHost();
+	expect(opened.options).toHaveLength(1);
+	expect(opened.options[0]).toMatchObject({ logLevel: "off" });
 });

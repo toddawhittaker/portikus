@@ -45,7 +45,11 @@ export async function fetchProtectedProcesses(
 	}
 }
 
-/** The processes with the agent's protected ones flagged as well as the controller's. */
+/**
+ * The processes with the agent's protected ones flagged as well as the
+ * controller's. The agent's set is the workspace's claim (SPEC.md §24.1): it
+ * only hides a row's Stop, and Stop workspace still goes through the controller.
+ */
 function flagProtected(
 	processes: InstanceProcess[],
 	agentSet: ProtectedSet,

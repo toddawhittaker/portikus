@@ -10,9 +10,12 @@ import {
 import { finishDiff, MISSING, readWorkingTree, type Side } from "./diff-side.js";
 import { AgentFailure } from "./errors.js";
 import { resolveInProject } from "./files.js";
-import { runGit } from "./git-runner.js";
+import { readGit, runGit } from "./git-runner.js";
 
-/** Somewhere to put git stderr that is not the response body (STACK.md §15). */
+/**
+ * Where a failed Git read is noted: the operation and its exit status, never
+ * Git's own text (STACK.md §15).
+ */
 export interface GitDebugLog {
 	debug: (details: object, message: string) => void;
 }
@@ -161,6 +164,8 @@ export async function projectDir(homeDir: string, slug: string): Promise<string>
  * some other repository must not report that repository's status.
  */
 export async function isRepoRoot(dir: string): Promise<boolean> {
+	// Finding the top runs no filter or helper, and the baseline reads use
+	// this check before applying their own filter policy.
 	const result = await runGit(["rev-parse", "--show-toplevel"], dir, 64 * 1024);
 	if (!result.ok) return false;
 	const top = result.stdout.toString().trim();
@@ -221,7 +226,7 @@ async function readStatus(
 	const args = ["status", "--porcelain=v2", "--branch", "--untracked-files=all", "-z"];
 	if (options.hidden) args.push("--ignored=matching");
 	// A capped read is enough: past the cap the list is truncated anyway.
-	const result = await runGit(args, dir, 32 * 1024 * 1024);
+	const result = await readGit(args, dir, 32 * 1024 * 1024);
 	if (result.overflow) {
 		// Keep what arrived whole, so the branch line and ahead/behind survive.
 		const status = parsePorcelainV2(completeRecords(result.stdout.toString()));
@@ -229,7 +234,7 @@ async function readStatus(
 		return status;
 	}
 	if (!result.ok) {
-		options.log?.debug({ stderr: result.stderr }, "git status failed");
+		options.log?.debug({ exitCode: result.exitCode }, "git status failed");
 		throw new AgentFailure("GIT_FAILED", "git status failed");
 	}
 	return parsePorcelainV2(result.stdout.toString());
@@ -244,7 +249,7 @@ export async function showFromHead(
 	path: string,
 	options: { log?: GitDebugLog; timeoutMs?: number } = {},
 ): Promise<Side> {
-	const result = await runGit(
+	const result = await readGit(
 		["show", `HEAD:${path}`],
 		dir,
 		MAX_DIFF_SIDE_BYTES + 1,
@@ -256,11 +261,11 @@ export async function showFromHead(
 	}
 	if (result.exitCode === null) {
 		// A signal ended it. Nothing here says the path is absent from HEAD.
-		options.log?.debug({ stderr: result.stderr }, "git show failed");
+		options.log?.debug({ exitCode: result.exitCode }, "git show failed");
 		throw new AgentFailure("GIT_FAILED", "git show failed");
 	}
 	if (!result.ok) {
-		options.log?.debug({ stderr: result.stderr }, "git show failed");
+		options.log?.debug({ exitCode: result.exitCode }, "git show failed");
 		return MISSING;
 	}
 	if (result.stdout.length > MAX_DIFF_SIDE_BYTES) {
@@ -285,7 +290,7 @@ export interface PathState {
  * past the entry cap is still found.
  */
 async function pathState(dir: string, relPath: string): Promise<PathState> {
-	const result = await runGit(
+	const result = await readGit(
 		["status", "--porcelain=v2", "--untracked-files=no", "-z"],
 		dir,
 		32 * 1024 * 1024,
@@ -353,9 +358,9 @@ export async function gitDiff(
 	const headPath = origPath ?? relPath;
 
 	const hasHead =
-		repo && (await runGit(["rev-parse", "--verify", "HEAD"], dir, 4096)).ok;
+		repo && (await readGit(["rev-parse", "--verify", "HEAD"], dir, 4096)).ok;
 	if (hasHead) {
-		const kind = await runGit(["cat-file", "-t", `HEAD:${headPath}`], dir, 4096);
+		const kind = await readGit(["cat-file", "-t", `HEAD:${headPath}`], dir, 4096);
 		if (kind.ok && kind.stdout.toString().trim() !== "blob") {
 			throw new AgentFailure("PATH_INVALID", "not a file");
 		}
@@ -375,10 +380,14 @@ export async function showFromRev(
 	path: string,
 	options: { log?: GitDebugLog },
 ): Promise<Side> {
-	const result = await runGit(["show", `${rev}:${path}`], dir, MAX_DIFF_SIDE_BYTES + 1);
+	const result = await readGit(
+		["show", `${rev}:${path}`],
+		dir,
+		MAX_DIFF_SIDE_BYTES + 1,
+	);
 	if (result.overflow) return { content: null, tooLarge: true };
 	if (result.timedOut || result.exitCode === null) {
-		options.log?.debug({ stderr: result.stderr }, "git show failed");
+		options.log?.debug({ exitCode: result.exitCode }, "git show failed");
 		throw new AgentFailure("GIT_FAILED", "git show failed");
 	}
 	if (!result.ok) return MISSING;

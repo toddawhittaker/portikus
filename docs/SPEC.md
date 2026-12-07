@@ -941,6 +941,21 @@ ignored. Discovery never resurrects an archived slug, because that slug already
 has a row. When the workspace is not running, rows are returned with the Git
 and missing fields null.
 
+Project budget and retention. One workspace holds at most 500 project rows,
+active, archived and missing together. The limit is checked under a
+per-workspace lock in the same transaction that inserts, for discovery and
+for every explicit create (new, clone, template, duplicate). At the limit,
+discovery adds no rows and the listing still answers; an explicit create
+answers 409 `PROJECT_LIMIT` with a fixed message that says to delete
+projects. A listing reads at most that many rows, a page at a time. Each
+complete listing records when a row's directory was first seen gone
+(`missing_since`) and clears it when the directory returns. A `discovered` row
+missing for 30 days is deleted at the next listing, a bounded batch at a time,
+only if it has no recovery points, no shares (open or ended), no check runs,
+no live help sessions, no saved layout and no terminals. Every other row is
+kept; rows the student made, cloned or copied from a template are never
+deleted this way.
+
 Renamed directories. A directory carries an identity of its own, independent
 of its name: its inode, which `mv` preserves. The agent reports it with each
 listing and the control plane stores it on the project row. Before discovery,
@@ -1921,6 +1936,8 @@ At minimum, distinguish:
 - ignored files when hidden files are shown.
 
 Each changed file shows a coloured letter: M modified, U untracked, A added, D deleted, R renamed, and a conflict its own mark (section 12.8). An untracked file's name is also muted. A folder holding changes shows a dot coloured by the most important change below it (conflict, deleted, modified, renamed, then new), and a conflict folder shows the alert mark. The dot means the folder contains changes; its colour is a bonus and never the only cue. Every letter and dot carries the same words on hover as the row gives a screen reader.
+
+Reading status or a diff runs nothing the repository or its config names: content filters, hooks, the filesystem monitor, external diff and textconv commands, the pager, SSH commands and credential helpers are all off, and the read takes no optional lock, so refs and the index stay as they were. A file whose attributes name a filter shows as Git reports it without the filter. A submodule shows as changed only when its recorded commit differs; changes inside its work tree are not looked into. A repository whose filter configuration cannot be turned off safely reports a Git failure instead of a status.
 
 ### 12.2 Git source of truth
 
@@ -2926,7 +2943,9 @@ Requirements:
 - checks live in `.portikus/checks.json`, which Git tracks (§7.2); a new
   project gets a `.portikus/README.md` that explains the format with an
   example that must stay a valid checks file, and no check is written for
-  it;
+  it; the workspace agent reads it only when it is a regular file of at
+  most 256 KiB, without waiting on a named pipe, and otherwise reports it
+  as unusable like any broken checks file (§24.2);
 - projects without configured checks must remain usable;
 - an agent may run the same commands directly, and resulting state should be reflected when practical;
 - test execution must obey ordinary workspace resource limits.
@@ -3023,6 +3042,14 @@ as spaces, capped at 1024 characters, null for anyone else's. The command
 line goes only to the student; it is never logged, audited or shown to an
 administrator. Memory used is the cgroup's working set: `memory.current`
 less `inactive_file` from `memory.stat`, as the guard counts it (19.4).
+
+Added by the 2026-12 security review (#2444): the agent runs as the
+student, so its answer to an administrator's stop is the workspace's claim.
+The audit row records it as `reportedExited` with `source: "workspace"`,
+and a refusal or no answer tells the administrator to stop the whole workspace with Stop,
+which goes through the controller. The "protected" flags the agent adds to
+the administrator's process list are its claim too. A broker the student
+cannot impersonate is proposed in #2646.
 
 In Monitor, a row whose process is `stoppable` has a Stop icon button named
 "Stop {name} (PID {pid})". It opens a confirmation, "Stop {name}?" with the
@@ -5576,6 +5603,8 @@ Two outbound paths do not use Node's fetch and have no row. Certificate issuing 
 
 **Operation risk classes and MCP sign-in** (#2468). In Portikus's own operation catalog, Portikus decides each operation's risk class, and an operation that writes or queues work is never `read`. Portikus's own MCP server accepts only scoped Portikus API keys until #2070 adds sign-in. MCP servers used inside a workspace sign in through the CLI there, which keeps the token in the workspace, and the URL broker never stores or logs sign-in URLs, codes or tokens (section 20.4).
 
+**Workspace agent replies** (#2444). Added by the 2026-12 security review (#2444): the workspace agent runs as the student, so its replies are untrusted claims for administrator actions. An administrator's process stop records the agent's answer as reported by the workspace, a refusal points to the workspace's own Stop, and the agent's own error text never reaches an administrator (section 18.3). A broker the student cannot impersonate is proposed in #2646.
+
 **The built-in AI** (#2469, #2477). Secrets are scrubbed before anything reaches the provider, untrusted text is marked as data, approvals last 30 minutes and are bound to a session, every paid call checks the cap first, and the provider's own spending limit is the hard stop (section 20.5).
 
 ### 24.2 Student code is untrusted
@@ -5612,7 +5641,22 @@ prefix `portikus-ws-`; the admin Logs tab shows them as Network warnings.
 Workspaces cannot reach the host's own address on ports 80 and 443: the
 host drops anything from the workspace bridge to those ports.
 
+A workspace's project rows are bounded too, so churning directories under
+`~/projects` cannot grow the control plane without limit (§7.6, "Project
+budget and retention").
+
 Added by the 2026-12 security review (#2470): the noisy-neighbour run of section 25.2 checks that a workspace flooding its own sockets, files, disk and messages within its quotas does not slow a neighbour.
+
+File relays through the API have their own budgets, so an agent that
+stalls or overruns cannot hold connections open. An editor read is buffered
+under the 2 MiB editor cap and 30 seconds, whatever length the agent claims.
+A file or project download keeps its size rule and has no total time
+limit, but is dropped after 60 seconds without a byte. An upload's answer
+is read under 64 KiB and 30 seconds, and an agent error body under 16 KiB
+and 10 seconds. One workspace may have at most 4 file reads and writes
+streaming through the API at once; a fifth is answered 429
+`TOO_MANY_RELAYS`. When the browser goes away the agent request is dropped
+with it and the slot comes back.
 
 A workspace WebSocket has at most 20 of its messages parsed in any one
 second; the rest are dropped unread. Each socket has at most one database

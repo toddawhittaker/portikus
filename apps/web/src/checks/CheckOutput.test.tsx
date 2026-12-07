@@ -17,6 +17,7 @@ vi.mock("../terminal/webglRenderer.js", () => ({
 
 const opened = vi.hoisted(() => ({
 	terminals: [] as import("@xterm/xterm").Terminal[],
+	constructed: [] as unknown[],
 	sockets: [] as { onclose?: (event: { code: number }) => void }[],
 }));
 
@@ -26,6 +27,7 @@ vi.mock("@xterm/xterm", async () => {
 		constructor(options?: ConstructorParameters<typeof actual.Terminal>[0]) {
 			super(options);
 			opened.terminals.push(this);
+			opened.constructed.push(options);
 		}
 	}
 	return { ...actual, Terminal: RecordingTerminal };
@@ -35,6 +37,7 @@ afterEach(() => {
 	cleanup();
 	vi.clearAllMocks();
 	opened.terminals.length = 0;
+	opened.constructed.length = 0;
 	opened.sockets.length = 0;
 	vi.unstubAllGlobals();
 });
@@ -172,4 +175,10 @@ test("an address in the output opens nothing and says so", async () => {
 	expect(
 		screen.getByText(REFUSED_LINK_MESSAGE).closest('[role="status"]'),
 	).not.toBeNull();
+});
+
+test("the check output turns xterm's own logging off, so parser errors never reach the console", async () => {
+	renderOutput(false);
+	await waitFor(() => expect(opened.terminals).toHaveLength(1));
+	expect(opened.constructed[0]).toMatchObject({ logLevel: "off" });
 });

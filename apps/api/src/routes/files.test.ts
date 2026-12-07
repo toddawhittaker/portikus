@@ -1,4 +1,9 @@
-import { createServer, type RequestListener, type Server } from "node:http";
+import {
+	createServer,
+	get as httpGet,
+	type RequestListener,
+	type Server,
+} from "node:http";
 import type { AddressInfo } from "node:net";
 import { Readable } from "node:stream";
 import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
@@ -856,6 +861,36 @@ dbTest("an agent's HTML content type is never relayed", async () => {
 	}
 });
 
+// SPEC.md §24.1: a refusal's etag is the agent's, so only a well-formed one
+// reaches the browser.
+dbTest("a malformed etag on an agent refusal is not passed on", async () => {
+	const rude = await startStub((_request, response) => {
+		response.writeHead(412, { "content-type": "application/json", etag: "not quoted" });
+		response.end(JSON.stringify({ error: { code: "FILE_CHANGED", message: "stale" } }));
+	});
+	const port = (rude.address() as AddressInfo).port;
+	const other = await appAgainst(port);
+	try {
+		const response = await fetch(
+			`${other.origin}/workspaces/${workspaceId}/projects/${projectId}/file?path=a.txt`,
+			{
+				method: "PUT",
+				headers: {
+					...csrfHeaders(alice, PUBLIC_URL),
+					"content-type": "text/plain",
+					"if-match": "a".repeat(64),
+				},
+				body: "text",
+			},
+		);
+		expect(((await response.json()) as { code: string }).code).toBe("FILE_CHANGED");
+		expect(response.headers.get("etag")).toBeNull();
+	} finally {
+		await other.close();
+		await new Promise<void>((resolve) => rude.close(() => resolve()));
+	}
+});
+
 // SPEC.md §24.1: the agent's reply is untrusted, so an endless image body
 // is cut off at the cap instead of being buffered whole.
 dbTest(
@@ -921,6 +956,172 @@ dbTest(
 			await other.close();
 			stalled.closeAllConnections();
 			await new Promise<void>((resolve) => stalled.close(() => resolve()));
+		}
+	},
+	30000,
+);
+
+// SPEC.md §11.2, §24.2: the editor's 2 MiB cap holds at the API even when
+// the agent sends no length and keeps going.
+dbTest(
+	"editor relay enforces its own byte cap",
+	async () => {
+		const chunk = Buffer.alloc(64 * 1024, 0x61);
+		let sent = 0;
+		let closed = false;
+		const endless = await startStub((_request, response) => {
+			response.socket?.on("close", () => {
+				closed = true;
+			});
+			// Chunked, so no content-length warns the API in advance.
+			response.writeHead(200, { "content-type": "text/plain" });
+			new Readable({
+				read() {
+					sent += chunk.length;
+					this.push(chunk);
+				},
+			}).pipe(response);
+		});
+		const port = (endless.address() as AddressInfo).port;
+		const other = await appAgainst(port);
+		try {
+			const response = await fetch(
+				`${other.origin}/workspaces/${workspaceId}/projects/${projectId}/file?path=big.txt`,
+				{ headers: { cookie: alice.cookieHeader() } },
+			);
+			expect(response.status).toBe(413);
+			expect(((await response.json()) as { code: string }).code).toBe("FILE_TOO_LARGE");
+			await vi.waitFor(() => expect(closed).toBe(true));
+			expect(sent).toBeLessThan(4 * MAX_EDITOR_FILE_BYTES);
+		} finally {
+			await other.close();
+			endless.closeAllConnections();
+			await new Promise<void>((resolve) => endless.close(() => resolve()));
+		}
+	},
+	30000,
+);
+
+/** A stub whose `slow.txt` sends headers then stalls; anything else answers at once. */
+async function stallingStub() {
+	let open = 0;
+	const server = await startStub((request, response) => {
+		if (request.url?.includes("slow.txt")) {
+			open += 1;
+			response.socket?.once("close", () => {
+				open -= 1;
+			});
+			response.writeHead(200, { "content-type": "text/plain" });
+			response.write("start");
+			return;
+		}
+		response.writeHead(200, { "content-type": "text/plain" });
+		response.end("done");
+	});
+	return { server, open: () => open };
+}
+
+/**
+ * Start a download on a connection of its own and wait for its headers. The
+ * returned function drops the connection, as a browser that leaves does.
+ */
+function startDownload(target: string): Promise<{ status: number; leave: () => void }> {
+	return new Promise((resolve, reject) => {
+		const request = httpGet(
+			target,
+			{ agent: false, headers: { cookie: alice.cookieHeader() } },
+			(response) => {
+				resolve({
+					status: response.statusCode ?? 0,
+					leave: () => request.destroy(),
+				});
+			},
+		);
+		request.on("error", () => {});
+		request.once("error", reject);
+	});
+}
+
+dbTest(
+	"stalled file streams cancel and release capacity",
+	async () => {
+		const stub = await stallingStub();
+		const port = (stub.server.address() as AddressInfo).port;
+		const other = await appAgainst(port);
+		const base = `${other.origin}/workspaces/${workspaceId}/projects/${projectId}/file`;
+		try {
+			const stalled = [];
+			for (let i = 0; i < 4; i += 1) {
+				const download = await startDownload(`${base}?path=slow.txt&download=1`);
+				expect(download.status).toBe(200);
+				stalled.push(download);
+			}
+			await vi.waitFor(() => expect(stub.open()).toBe(4));
+			const full = await fetch(`${base}?path=ok.txt&download=1`, {
+				headers: { cookie: alice.cookieHeader() },
+			});
+			expect(full.status).toBe(429);
+			await full.body?.cancel();
+
+			// The browser goes away: every upstream request is dropped with it.
+			for (const download of stalled) download.leave();
+			await vi.waitFor(() => expect(stub.open()).toBe(0));
+
+			// The slots came back, so the next request goes through.
+			const next = await fetch(`${base}?path=ok.txt&download=1`, {
+				headers: { cookie: alice.cookieHeader() },
+			});
+			expect(next.status).toBe(200);
+			expect(await next.text()).toBe("done");
+		} finally {
+			await other.close();
+			stub.server.closeAllConnections();
+			await new Promise<void>((resolve) => stub.server.close(() => resolve()));
+		}
+	},
+	30000,
+);
+
+dbTest(
+	"a fifth raw relay on one workspace is refused with 429",
+	async () => {
+		const stub = await stallingStub();
+		const port = (stub.server.address() as AddressInfo).port;
+		const other = await appAgainst(port);
+		const base = `${other.origin}/workspaces/${workspaceId}/projects/${projectId}/file`;
+		const stalled: { leave: () => void }[] = [];
+		try {
+			for (let i = 0; i < 4; i += 1) {
+				const download = await startDownload(`${base}?path=slow.txt&download=1`);
+				expect(download.status).toBe(200);
+				stalled.push(download);
+			}
+			const fifth = await fetch(`${base}?path=ok.txt`, {
+				headers: { cookie: alice.cookieHeader() },
+			});
+			expect(fifth.status).toBe(429);
+			expect(((await fifth.json()) as { code: string }).code).toBe("TOO_MANY_RELAYS");
+
+			// An upload takes a slot too.
+			const upload = await fetch(`${base}?path=new.txt`, {
+				method: "PUT",
+				headers: {
+					...csrfHeaders(alice, PUBLIC_URL),
+					"content-type": "text/plain",
+					"if-none-match": "*",
+				},
+				body: "text",
+			});
+			expect(upload.status).toBe(429);
+			expect(((await upload.json()) as { code: string }).code).toBe("TOO_MANY_RELAYS");
+			// Only the four downloads reached the agent.
+			expect(stub.open()).toBe(4);
+		} finally {
+			for (const download of stalled) download.leave();
+			await vi.waitFor(() => expect(stub.open()).toBe(0));
+			await other.close();
+			stub.server.closeAllConnections();
+			await new Promise<void>((resolve) => stub.server.close(() => resolve()));
 		}
 	},
 	30000,

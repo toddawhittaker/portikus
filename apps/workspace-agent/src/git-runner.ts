@@ -136,3 +136,112 @@ export async function runGit(
 		});
 	});
 }
+
+/**
+ * What a read-only Git command returns. Git's stderr is left out, so no
+ * caller can put workspace text into a log (STACK.md §15, ADR 0012).
+ */
+export type ReadGitResult = Omit<GitResult, "stderr">;
+
+/**
+ * Settings that stop a read-only command from running anything the
+ * repository or its config names (SPEC.md §12.1, §12.6, §24.2). `-c`
+ * values outrank every config file and are never written to one.
+ * Transports are refused outright, so neither SSH nor a credential helper
+ * nor a lazy fetch can start.
+ */
+const READ_ONLY_CONFIG = [
+	"core.hooksPath=/dev/null",
+	"core.pager=cat",
+	"core.sshCommand=false",
+	"core.askPass=",
+	"credential.helper=",
+	"diff.external=",
+	"log.showSignature=false",
+	"protocol.allow=never",
+];
+
+const READ_ONLY_ENV = {
+	GIT_PAGER: "cat",
+	GIT_NO_LAZY_FETCH: "1",
+};
+
+/**
+ * Flags each read-only subcommand gets. A dirty submodule is not looked
+ * into: Git would run a status inside it under the submodule's own config,
+ * whose filter names this process never lists.
+ */
+const READ_ONLY_FLAGS: Readonly<Record<string, readonly string[]>> = {
+	status: ["--ignore-submodules=dirty"],
+	show: ["--no-ext-diff", "--no-textconv"],
+};
+
+function unsafeConfig(): AgentFailure {
+	return new AgentFailure("GIT_FAILED", "git config cannot be read safely");
+}
+
+/**
+ * Blank every configured content filter for one invocation. Git runs
+ * `filter.<name>.process` even when clean and smudge are blank, refuses a
+ * `required` filter with no command, and the name may contain `.` or `_`.
+ * It fails closed: when the listing failed or was cut short, or a name
+ * cannot be overridden because `git -c` splits at the first `=`, it throws
+ * and the read does not run.
+ */
+async function filterOverrides(cwd: string, timeoutMs: number): Promise<string[]> {
+	const listed = await runGit(
+		["config", "--get-regexp", "^filter\\."],
+		cwd,
+		64 * 1024,
+		timeoutMs,
+	);
+	if (listed.timedOut) throw new AgentFailure("GIT_FAILED", "git timed out");
+	// Exit 1 with an empty body means there are no filter keys.
+	const noFilters =
+		listed.exitCode === 1 && listed.stdout.length === 0 && !listed.overflow;
+	if (!listed.ok && !noFilters) throw unsafeConfig();
+	const names = new Set<string>();
+	for (const line of listed.stdout.toString().split("\n")) {
+		const key = line.split(/[ \t]/, 1)[0] ?? "";
+		const match = /^filter\.(.*)\.[^.]+$/i.exec(key);
+		if (!match) continue;
+		const name = match[1];
+		if (!name || /[\s=]/.test(name)) throw unsafeConfig();
+		names.add(name);
+	}
+	const config: string[] = [];
+	for (const name of names) {
+		config.push(
+			`filter.${name}.clean=`,
+			`filter.${name}.smudge=`,
+			`filter.${name}.process=`,
+			`filter.${name}.required=false`,
+		);
+	}
+	return config;
+}
+
+/**
+ * Run a Git command that only reads, under the read-only policy above:
+ * no filter, hook, filesystem monitor, external diff, textconv, pager,
+ * SSH command or credential helper runs, and no optional lock is taken.
+ * Every status and diff read goes through here so the policy cannot be
+ * left off one call.
+ */
+export async function readGit(
+	args: readonly string[],
+	cwd: string,
+	maxBytes: number,
+	timeoutMs: number = GIT_TIMEOUT_MS,
+): Promise<ReadGitResult> {
+	const filters = await filterOverrides(cwd, timeoutMs);
+	const [command = "", ...operands] = args;
+	const { stderr: _dropped, ...result } = await runGit(
+		[command, ...(READ_ONLY_FLAGS[command] ?? []), ...operands],
+		cwd,
+		maxBytes,
+		timeoutMs,
+		{ config: [...READ_ONLY_CONFIG, ...filters], env: READ_ONLY_ENV },
+	);
+	return result;
+}
