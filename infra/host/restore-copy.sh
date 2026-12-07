@@ -182,7 +182,7 @@ if [ "$MODE" = copy ]; then
   index_size=${index_sum:-$OLD_INDEX_MAX}
   copy_in "${VOL}.index.age" "$(age_bound "${index_size%% *}")" || die "refused by the host: set ${STAMP} has no index for ${VOL}"
   # The copy's size is the sum of the index's file sizes.
-  need=$(decrypt "${VOL}.index" | size_sum "${private}/index.sum" | python3 -c '
+  need=$(decrypt "${VOL}.index" | size_sum index.sum | python3 -c '
 import json, sys
 total = 0
 for n, line in enumerate(sys.stdin, 1):
@@ -195,7 +195,7 @@ for n, line in enumerate(sys.stdin, 1):
         sys.exit(f"index line {n} is not in the expected form")
 print(total)') || die "refused by the host: the set's index for ${VOL} is not in the expected form"
   # A set made before index lines has none to compare.
-  if [ -n "$index_sum" ] && [ "$(cat "${private}/index.sum")" != "$index_sum" ]; then
+  if [ -n "$index_sum" ] && [ "$(cat index.sum)" != "$index_sum" ]; then
     die "refused by the host: the index for ${VOL} in set ${STAMP} is not the one its MANIFEST lists"
   fi
 

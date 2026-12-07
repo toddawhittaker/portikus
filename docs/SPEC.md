@@ -6247,11 +6247,12 @@ itself up.
   any file larger than its MANIFEST entry allows, then check and decrypt
   only that copy and never read the set again. A set that another account
   can still write cannot hand PostgreSQL or Incus anything but what was
-  checked. The copy of the key and every file decrypted along the way
-  (the MANIFEST, the indexes) go in a private 0700 folder on the runtime
-  tmpfs instead (`/run`, or the account's own runtime folder), so a crash
-  or power loss never leaves the key or plain text on a disk beside the
-  sets. Once it has read the MANIFEST, and before copying any other file,
+  checked. The copy of the key and the decrypted MANIFEST go in a private
+  0700 folder on the runtime tmpfs instead (`/run`, or the account's own
+  runtime folder), so a crash or power loss never leaves either on a disk
+  beside the sets. Decrypted indexes (file names and checksums, which can
+  be large) stay in the folder beside the set, each only until it is
+  checked or its volume has been sampled. Once it has read the MANIFEST, and before copying any other file,
   a restore checks that there is free space beside the set as large as
   those files; on ZFS, btrfs and XFS the copy clones blocks and uses
   little of it. Each payload's copy is deleted as soon as it has been

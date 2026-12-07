@@ -238,14 +238,18 @@ while read -r kind name size sum _; do
     # A set made before index lines does not say how large its index is.
     index_size=${index_sums[$name]:-$OLD_INDEX_MAX}
     copy_in "${name}.index.age" "$(age_bound "${index_size%% *}")"
-    decrypt "${name}.index" >"${private}/${name}.index.raw"
+    # An index holds file names and checksums, not key material, and can be
+    # large, so it is kept beside the set rather than in memory, and only as
+    # long as it is needed.
+    decrypt "${name}.index" >"${name}.index.raw"
     # A set made before index lines has none to compare.
     if [ -n "${index_sums[$name]:-}" ]; then
-      got=$(size_sum <"${private}/${name}.index.raw")
+      got=$(size_sum <"${name}.index.raw")
       [ "$got" = "${index_sums[$name]}" ] || die "${name}.index: ${got}, the MANIFEST says ${index_sums[$name]}"
     fi
-    check_index "${private}/${name}.index.raw" "${private}/${name}.index" \
+    check_index "${name}.index.raw" "${name}.index" \
       || die "${name}.index is not in the expected form; refusing the set"
+    rm -f "${name}.index.raw"
   fi
 done <"$manifest"
 step "every file decrypts and matches the MANIFEST"
@@ -496,7 +500,7 @@ info "rows match: ${got}"
 
 # sample VOL -- up to SAMPLE regular files spread through the index, as "sha256 path".
 sample() {
-  python3 - "${private}/$1.index" "$SAMPLE" <<'EOF'
+  python3 - "$1.index" "$SAMPLE" <<'EOF'
 import json, sys
 files = [r for r in map(json.loads, open(sys.argv[1])) if "f" in r]
 step = max(1, len(files) // int(sys.argv[2]))
@@ -506,21 +510,28 @@ EOF
 }
 
 checked=0
+# With --start-check, the home with the most Git repositories shows the
+# most; only its index is kept past its own sample.
+home="" home_repos=-1
 for vol in "${volumes[@]}"; do
   while read -r sum path; do
     got=$(vm "incus storage volume file pull ${POOL} $(printf '%q' "${vol}/${path}") - --project ${PROJECT}" | sha256sum | cut -d' ' -f1)
     [ "$got" = "$sum" ] || die "${vol}: ${path} does not match the backup"
     checked=$((checked + 1))
   done < <(sample "$vol")
+  if [ "$start_check" = yes ] && [[ "$vol" == *-home ]]; then
+    repos=$(grep -c '"git"' "${vol}.index" || true)
+    if [ "$repos" -gt "$home_repos" ]; then
+      [ -z "$home" ] || rm -f "${home}.index"
+      home=$vol home_repos=$repos
+      continue
+    fi
+  fi
+  rm -f "${vol}.index"
 done
 step "${checked} sampled files match the backup's checksums"
 
 if [ "$start_check" = yes ]; then
-  # The workspace whose home has the most Git repositories shows the most.
-  home=$(for vol in "${volumes[@]}"; do
-    # An if, not &&: a last volume that is not a home would fail the loop under pipefail.
-    if [[ "$vol" == *-home ]]; then echo "$(grep -c '"git"' "${private}/${vol}.index" || true) ${vol}"; fi
-  done | sort -rn | awk 'NR == 1 { print $2 }')
   [ -n "$home" ] || die "no home volume to start"
   instance=${home%-home}
   ws=$(psql_vm "SELECT id FROM workspaces WHERE incus_instance_name = '${instance}' AND archived_at IS NULL")
@@ -557,7 +568,7 @@ if [ "$start_check" = yes ]; then
     got=$(in_ws "git -C $(printf '%q' "/home/student/${repo}") rev-parse HEAD" 2>/dev/null || true)
     [ "$got" = "$head" ] || { echo "  Git HEAD differs: ${repo} (${got:-unreadable}, backup ${head})"; bad=$((bad + 1)); }
     repos=$((repos + 1))
-  done < <(python3 -c 'import json, sys; [print(r["head"], r["git"]) for r in map(json.loads, open(sys.argv[1])) if "git" in r and r["head"]]' "${private}/${home}.index")
+  done < <(python3 -c 'import json, sys; [print(r["head"], r["git"]) for r in map(json.loads, open(sys.argv[1])) if "git" in r and r["head"]]' "${home}.index")
   # Stop it again rather than leave restored student work running.
   release
   [ "$bad" -eq 0 ] || die "${bad} files or repositories differ inside the started workspace"

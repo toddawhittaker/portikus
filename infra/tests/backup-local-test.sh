@@ -296,8 +296,8 @@ expect "a side copy from a hand-copied set succeeds" "[ $? = 0 ]"
 expect "the home arrives inside the workspace, unpacked as the student" \
   "cmp -s '${fakes}/stream' '${work}/home.tar.gz' && grep -q 'incus exec ${INST} --project portikus --user 1000 --group 1000 .* -- tar -xz' '$log'"
 expect "nothing used SSH or another account" "! grep -qE '^(ssh|runuser) ' '$log'"
-expect "mid-copy, only the encrypted copies are beside the set: no key, MANIFEST or index sums" \
-  "grep -q '\\.age\$' '${fakes}/beside-sets' && ! grep -vqE '\\.(age|mac)\$' '${fakes}/beside-sets'"
+expect "mid-copy, only the encrypted copies and the index's size line are beside the set: no key or MANIFEST" \
+  "grep -q '\\.age\$' '${fakes}/beside-sets' && ! grep -vqE '(\\.(age|mac)|/index\\.sum)\$' '${fakes}/beside-sets'"
 expect "and the private runtime folder is empty once it ends" "[ -z \"\$(ls -A '$XDG_RUNTIME_DIR')\" ]"
 : >"$log"
 run_copy --local copy 127.0.0.1 "${sets}/20260916T023000Z" "$INST" "restored-2026-09-16-0230"
