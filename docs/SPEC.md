@@ -2189,8 +2189,11 @@ The editor must:
 Two saves from the same version cannot both succeed: the workspace agent
 compares the version and replaces the file one save at a time for each file,
 and the later save gets `FILE_CHANGED` (HTTP 412) with the winning version's
-ETag. The comparison reads the file on disk within the editor's size limit,
-so a file that has grown past it is refused as `FILE_TOO_LARGE`.
+ETag. The comparison reads the file on disk within the editor's size limit.
+A file that has grown past it cannot match any version the editor holds, so
+the save answers `FILE_CHANGED` (412) with no ETag, and the conflict view's
+Keep mine then overwrites with `If-Match: *`, the deliberate replace that
+takes the same one-at-a-time turn.
 
 A write that fails because the disk or quota is full (`ENOSPC` or `EDQUOT`)
 is `STORAGE_FULL` (HTTP 507) on every agent route, and the control plane
@@ -2709,7 +2712,7 @@ mismatch, then lists the members and refuses any absolute or `..` path
 a name discovery ignores, deletes every non-excluded entry of the project
 without following links, moves the extracted entries in, and removes the
 staging directory. The project directory itself is never replaced, because
-its inode is the project's identity (§7.6). Excluded paths such as
+its identity is the project's (§7.6). Excluded paths such as
 `node_modules` are left as they are. The safety point made first is
 required, except when it fails because recovery storage is full; then the
 student may confirm again and restore without it.
@@ -6073,7 +6076,7 @@ Added by Epic 69 (ADR 0080): the AI key is a provider's secret that the administ
 
 Added by the 2026-12 security review: in production no workspace receives a shared institutional provider key (#2419, section 10.6). Before anything reaches the AI provider, secret-looking values in tool results, log text and alert details are replaced with a marker, and the stored provider key is tied to the address it was saved with (#2469, section 20.5). A whole-server restore revokes every API key (#2424, section 24.9). Changing or turning off any alert destination requires the step-up proof (#2473, section 5.3).
 
-Added by the 2026-12 security review (#2476, #2490): text a workspace wrote never reaches a platform log or a browser through an error. The API answers every workspace-agent failure with fixed wording for its code and never relays the agent's message; the one exception is the shared fixed sentence for an unknown Git ref, relayed only on an exact match. A request log line names the error code only, never the response body's message. The agent never logs Git's standard error, at any level (§7.6, STACK.md section 15, ADR 0012).
+Added by the 2026-12 security review (#2476, #2490): text a workspace wrote never reaches a platform log or a browser through an error. The API answers every workspace-agent failure with fixed wording for its code and never relays the agent's message; the only exceptions are two shared fixed sentences, one for an unknown Git ref and one for "This project is not a Git repository.", each relayed only on an exact match. A request log line names the error code only, never the response body's message. The agent never logs Git's standard error, at any level (§7.6, STACK.md section 15, ADR 0012).
 
 Added by Epic 85 (#2494): Ansible tasks that render files holding secrets (the API, worker and controller environment files) never show their content in Ansible's output or its `--diff`.
 
