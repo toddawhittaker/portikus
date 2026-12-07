@@ -1,6 +1,7 @@
 import type { UpdatePlatformSettingsRequest } from "@portikus/contracts";
 import { Icon } from "@portikus/ui";
 import type { FormEvent, ReactNode } from "react";
+import { Notice } from "../Notice.js";
 import { usePlatformSettings } from "../queries.js";
 import { useDraft } from "./draft.js";
 import { GuardPreview } from "./GuardPreview.js";
@@ -218,6 +219,48 @@ export function GuardSection() {
 				</>
 			)}
 		/>
+	);
+}
+
+/**
+ * How long student data is kept (SPEC.md section 25.10, #2474). Changing it
+ * asks for step-up, which the request layer prompts for. Due students who
+ * could not be warned are kept, and counted here so email gets fixed.
+ */
+export function RetentionSection() {
+	const unwarned = usePlatformSettings().data?.retentionUnwarnedCount ?? 0;
+	return (
+		<NumberSection
+			section={SECTIONS.retention}
+			description="Each day, students past this period are emailed 30 days ahead with the date and a link to download their projects, then their account, workspace and projects are deleted."
+			more="Changing the period never deletes anyone at once: a shorter period starts a fresh 30-day notice. Nobody is deleted without an email the mail server accepted. To keep one student's data, set a retention hold on their account on the Users tab. Saving asks you to confirm it is you."
+			keys={RETENTION_KEYS}
+			saveLabel="Save student data"
+			announceLoadFailure={false}
+			layout={(row) => (
+				<>
+					{unwarned > 0 ? <UnwarnedNotice count={unwarned} /> : null}
+					<SettingRows>{RETENTION_KEYS.map(row)}</SettingRows>
+				</>
+			)}
+		/>
+	);
+}
+
+const RETENTION_KEYS = [
+	"studentRetentionMonths",
+] as const satisfies readonly NumberKey[];
+
+function UnwarnedNotice({ count }: { count: number }) {
+	return (
+		<Notice tone="warning" testId="settings-retention-unwarned">
+			{count === 1 ? "1 student is" : `${count} students are`} due for deletion but
+			cannot be warned until email works, so their data is kept. Check{" "}
+			<a className="pk-link" href={`#${SECTIONS.mail.id}`}>
+				Email and alerts
+			</a>
+			: account email must be on, with a mail server set.
+		</Notice>
 	);
 }
 
