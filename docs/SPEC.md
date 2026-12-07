@@ -5617,6 +5617,12 @@ streaming through the API at once; a fifth is answered 429
 `TOO_MANY_RELAYS`. When the browser goes away the agent request is dropped
 with it and the slot comes back.
 
+A workspace WebSocket has at most 20 of its messages parsed in any one
+second; the rest are dropped unread. Each socket has at most one database
+operation in flight: messages that arrive meanwhile fold into one later
+update, which keeps an owner's activity report. The workspace watcher does
+not start a poll while its previous poll is still running.
+
 ### 24.3 Browser-origin isolation
 
 Student preview content must not share a trusted origin with the control-plane UI.
