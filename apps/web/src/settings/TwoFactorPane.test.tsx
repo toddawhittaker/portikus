@@ -33,11 +33,13 @@ const CODES = ["AAAA-BBBB-CCCC-DDDD", "EEEE-FFFF-GGGG-HHHH"];
 
 let factors: object[];
 let refuseRename = false;
+let failRename = false;
 let calls: { url: string; method: string; body: unknown }[];
 
 beforeEach(() => {
 	factors = [APP];
 	refuseRename = false;
+	failRename = false;
 	calls = [];
 	stubFetch((url, init) => {
 		const method = init?.method ?? "GET";
@@ -62,6 +64,8 @@ beforeEach(() => {
 				message: "Add another way to sign in before you remove this one.",
 			});
 		if (url === `/me/second-factor/${APP.id}` && method === "PATCH") {
+			if (failRename)
+				return json(500, { code: "FAILED", message: "The name was not saved." });
 			if (refuseRename)
 				return json(403, {
 					code: "STEP_UP_REQUIRED",
@@ -139,6 +143,19 @@ test("cancelling the proof for a rename is announced and focus stays on the fiel
 	expect(document.activeElement).toBe(field);
 	expect(field.getAttribute("aria-invalid")).toBeNull();
 	expect(screen.getByRole("button", { name: "Save name" })).toBeTruthy();
+});
+
+test("a rename the server refuses is shown on the field, not as a cancelled proof", async () => {
+	failRename = true;
+	renderWithQuery(<TwoFactorPane highlightId={null} />);
+	fireEvent.click(await screen.findByRole("button", { name: "Rename Phone" }));
+	const field = screen.getByLabelText("Name");
+	fireEvent.change(field, { target: { value: "Work phone" } });
+	fireEvent.click(screen.getByRole("button", { name: "Save name" }));
+	await waitFor(() => expect(field.getAttribute("aria-invalid")).toBe("true"));
+	expect(field.getAttribute("aria-describedby")).toContain("-err");
+	expect(document.activeElement).toBe(field);
+	expect(screen.getByRole("status").textContent).toBe("");
 });
 
 test("an empty name is refused on the field", async () => {
