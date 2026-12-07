@@ -19,6 +19,7 @@ import {
 	sessionCookieOptions,
 } from "@portikus/auth";
 import {
+	ACCOUNT_CONFLICT_PATH,
 	type ApiError,
 	type LinkError,
 	type MeResponse,
@@ -34,8 +35,6 @@ import { finishSigninTest, signinTestOf, upstreamIssuerOf } from "../site/signin
 import { readSiteView } from "../site/view.js";
 
 const DENIED_MESSAGE = "Your account is not authorized to use Portikus";
-const ISSUER_CHANGED_MESSAGE =
-	"Portikus's sign-in provider changed, and your account belongs to the earlier one. Ask your administrator to confirm it is still you, or for an invitation.";
 
 /** Log the library's error name and code, never its message, which can carry a code or token (STACK.md section 15). */
 function logOidcFailure(request: FastifyRequest, error: OidcError): void {
@@ -220,7 +219,8 @@ export function registerAuthRoutes(
 			return reply.redirect(NOT_INVITED_PATH, 302);
 		}
 		if (!signedIn.ok && signedIn.reason === "issuer_changed") {
-			return fail(reply, 403, "FORBIDDEN", ISSUER_CHANGED_MESSAGE);
+			// The page explains it, since the person may hold an invitation (SPEC.md §24.13).
+			return reply.redirect(ACCOUNT_CONFLICT_PATH, 302);
 		}
 		if (!signedIn.ok) return fail(reply, 403, "FORBIDDEN", DENIED_MESSAGE);
 		// Sign-in replaces any session this browser already had (SPEC.md section 5.3).

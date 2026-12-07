@@ -5195,7 +5195,7 @@ Added by Epic 40 (ADR 0056). The root image job (§22.4) gained three commands u
 - **State.** The job writes `images/coding-agents.json`: `{claude: {current, previous, kept[]}, codex: {...}, updatedAt}`; the API reads it for `AdminImage.codingAgents`, which is null before the first seed. `AdminImage.newerCodingAgents` names, per tool, the version the daily check recorded in `published.json` when it sorts above `current`, else null; the Coding agents row then shows an "Update available: <version>" chip. The API and worker never reach the internet for this. The audit rows are `image.job_requested` and `image.job_finished` with the kind in the metadata.
 - **Network.** The server needs outgoing access to `downloads.claude.ai`, `api.github.com`, `github.com` and the host GitHub redirects release assets to (docs/INSTALL.md).
 
-Added by the 2026-12 security review (#2472): the version of each bundled coding agent is one line of the output of `sudo portikus versions` (section 24.12). That command is not built yet (#2472).
+Added by the 2026-12 security review (#2472): the version of each bundled coding agent is one line of the output of `sudo portikus versions` (section 24.12). That command lists each tool's version from the folder name its `current` link names, never by running the tool as root.
 
 ## 23. Networking
 
@@ -5811,6 +5811,8 @@ Added by the 2026-12 security review (#2418, ADR 0009): workspace containers mus
 The host applies kernel hardening settings where workspace workloads
 allow, and the administrator is told when a security update needs a
 reboot (#1137). Added by Epic 58.2: the worker keeps whether that notice is raised in the `settings` row, so a restart of the worker does not repeat it, and a notice raised again after the need clears is sent once more.
+
+Incus comes from Zabbly's `stable` channel and is updated by the administrator, not automatically, because an untested release can break the controller or interrupt workspaces. The administrator is told when a newer one is available (#2404). A root timer, `portikus-incus-check`, runs daily after `apt-daily` and writes the installed and candidate versions of the `incus` package from apt's index to `/var/lib/portikus/incus/status.json`; it never refreshes the index or installs anything. The worker reads that file on its alert tick, which gives it no new permission. When the two versions differ it sends one warning that names both, and records that in `settings.alert_incus_raised`, so a restart of the worker does not repeat it and a newer candidate while the notice is raised does not send another. When the versions match again the flag clears, so the next release is announced. A missing or unreadable file changes nothing.
 
 ### 24.5 Nested Docker
 
@@ -6653,7 +6655,7 @@ The project must define a process for:
 - revoking compromised credentials;
 - updating coding-agent CLIs.
 
-Added by the 2026-12 security review (#2472): when a critical or actively exploited vulnerability affects a component Portikus ships or runs on, the maintainer decides what to do within one business day and patches or mitigates within 72 hours, or records why not. `sudo portikus versions` (not built yet, #2472) on the server lists the running version of every shipped and underlying component: the kernel, Incus, Docker, Caddy, Dex, PostgreSQL, Node, the application's packages, the workspace image and the bundled coding agents. Releases are signed only from `main` after a merge by a maintainer, and the release workflow's signing step cannot run from any other branch or from a pull request (section 21.13). An automatic reboot window for pending security updates (#2403) and a monthly check for new releases of hand-pinned components (#2405) are how the target is met, and stay separate work. Watching that the server is up and collecting its logs centrally are the operator's responsibility (section 25.6).
+Added by the 2026-12 security review (#2472): when a critical or actively exploited vulnerability affects a component Portikus ships or runs on, the maintainer decides what to do within one business day and patches or mitigates within 72 hours, or records why not. `sudo portikus versions` on the server lists the running version of every shipped and underlying component, one line each: the kernel, Incus, Docker (the workspace image's, read from its manifest, since the host runs none), Caddy, Dex, PostgreSQL (the running server's), Node, the application's package, the workspace image and the bundled coding agents. Each is read with a fixed command or file as root; one that cannot be read prints `unknown` and the command exits 1, so the smoke test fails on it. Releases are signed only from `main` after a merge by a maintainer, and the release workflow's signing step cannot run from any other branch or from a pull request (section 21.13). An automatic reboot window for pending security updates (#2403) and a monthly check for new releases of hand-pinned components (#2405) are how the target is met, and stay separate work. Watching that the server is up and collecting its logs centrally are the operator's responsibility (section 25.6).
 
 ### 24.13 Sign-in abuse
 
@@ -6830,7 +6832,7 @@ Added by the 2026-12 security review (#2507, ADR 0053): which limit each kind of
 
 Added by the 2026-12 security review (#2465, section 5.3): the session lifecycle (a 30-minute idle limit, a new session ID at each gate and step-up, clean-up when credentials change, and single-use tokens) sits beside the limits above.
 
-Added by Epic 83: each account records the upstream identity namespace it signed in under (`users.upstream_issuer`): `oidc:` and the issuer with its scheme and host lower-cased and any default port and trailing slash removed, `entra:` and the tenant ID in lower case, `ldap:` and the directory's host and port (636 when none is given) with the user base DN in lower case, or the provider name alone for Google, whose subjects are unique across Google, and `local` for Dex local passwords. Portikus's own hostname is never part of it. A sign-in whose namespace differs from the account's is refused and audited, and alerts administrators once per account until accounts are carried over. Starting a sign-in trial binds every account that has no namespace yet to the current one, and the trial's keep step has a "These are the same people" choice that moves every account on that connector to the new namespace, audited. Setup writes the site view, which names the provider in force, before Dex restarts on a new connector, so a sign-in in between is refused rather than mapped. A sign-in change is refused while the current LDAP view lacks its user base DN; running `sudo portikus setup` once after an upgrade fills it in.
+Added by Epic 83: each account records the upstream identity namespace it signed in under (`users.upstream_issuer`): `oidc:` and the issuer with its scheme and host lower-cased and any default port and trailing slash removed, `entra:` and the tenant ID in lower case, `ldap:` and the directory's host and port (636 when none is given) with the user base DN in lower case, or the provider name alone for Google, whose subjects are unique across Google, and `local` for Dex local passwords. Portikus's own hostname is never part of it. A sign-in whose namespace differs from the account's is refused and audited, and alerts administrators once per account until accounts are carried over. The refused person is sent to the `/account-conflict` page, which says an older account uses this sign-in, that they are not signed in, and that their administrator has been told; this holds for someone with a waiting invitation too, whose invitation stays unclaimed and is never allowed to override the binding, and works once accounts are carried over or the older account is removed. The alert names both ways out. Starting a sign-in trial binds every account that has no namespace yet to the current one, and the trial's keep step has a "These are the same people" choice that moves every account on that connector to the new namespace, audited. Setup writes the site view, which names the provider in force, before Dex restarts on a new connector, so a sign-in in between is refused rather than mapped. A sign-in change is refused while the current LDAP view lacks its user base DN; running `sudo portikus setup` once after an upgrade fills it in.
 
 Added by Epic 82 (ADR 0012, STACK.md section 15): a failed single-sign-on
 sign-in logs only the identity library's error name and code. The library's own
@@ -7344,6 +7346,7 @@ Migration `0024_process_snapshots` (section 20.1, Epic 21, ADR 0037): a new tabl
 
 - `0052_terminal_kind` (Epic 58, ADR 0069): `terminals.kind`, text with a check constraint (`terminal` or `chat`, default `terminal`), so existing rows read as terminals. Nothing about a chat's content is stored.
 - `0054_alert_state` (Epic 58.2, sections 24.4 and 24.13): `settings.alert_reboot_raised`, `alert_signin_raised` and `alert_root_fs_raised`, boolean, not null, default false, so a raised administrator alert is not announced again after a worker restart.
+- `0082_alert_incus` (section 24.4): `settings.alert_incus_raised`, boolean, not null, default false, so a raised newer-Incus alert is not announced again after a worker restart.
 
 ### Added by Epic 68
 
@@ -8951,6 +8954,7 @@ Acceptance:
 
 - at 360, 420 and 800 px the work area fills the width, and each drawer traps focus, closes on Escape and returns focus to its button, while a toast and the chat announcer stay reachable;
 - a reboot, sign-in spike or full-disk alert is sent once across a worker restart, and again after it clears and returns;
+- a newer Incus release is announced once, naming both versions, and again only after the installed version has caught up; a missing or malformed status file sends nothing;
 - a link with any scheme but http or https stays plain text in the composer, and a fenced link target cannot start a second link;
 - a paste that was sent in a message is never deleted by a later double paste.
 

@@ -90,6 +90,19 @@ else
   skip "the VM's workspace.sh (a packaged host has none; this run uses ${WORKSPACE_SCRIPT})"
 fi
 
+# 13. `sudo portikus versions` (docs/SPEC.md section 24.12) names a version
+#     for the kernel, Incus, Caddy, Dex, PostgreSQL, Node, the package, the
+#     workspace image, Docker in it, and both coding agents. It prints
+#     `unknown` and exits non-zero for any it cannot read.
+VERSIONS_OUT=$(ssh_cmd sudo -n portikus versions 2>&1)
+VERSIONS_RC=$?
+for component in kernel incus caddy dex postgresql node portikus workspace-image docker claude-code codex; do
+  check "portikus versions lists ${component} with a version" \
+    grep -Eq "^${component} +[^ ]*[0-9]" <<<"${VERSIONS_OUT}"
+done
+versions_all_known() { [ "${VERSIONS_RC}" = 0 ] && ! grep -q unknown <<<"${VERSIONS_OUT}"; }
+check "portikus versions names nothing unknown and exits 0" versions_all_known
+
 echo ""
 echo "--- Host results: ${pass} passed, ${fail} failed ---"
 echo ""

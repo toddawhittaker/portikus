@@ -23,6 +23,7 @@ const skip = !hasTestDb();
 let tdb: TestDb;
 let admin: string;
 const flag = join(tmpdir(), `portikus-reboot-required-${process.pid}`);
+const incusFile = join(tmpdir(), `portikus-incus-status-${process.pid}.json`);
 
 beforeAll(async () => {
 	if (skip) return;
@@ -32,6 +33,7 @@ beforeAll(async () => {
 afterAll(async () => {
 	if (skip) return;
 	await rm(flag, { force: true });
+	await rm(incusFile, { force: true });
 	await tdb.close();
 });
 
@@ -39,6 +41,7 @@ beforeEach(async () => {
 	if (skip) return;
 	await tdb.truncate();
 	await rm(flag, { force: true });
+	await rm(incusFile, { force: true });
 	admin = await insertTestUser(tdb.db, { role: "administrator" });
 	// The worker seeds this row before it starts the alert loop.
 	await tdb.db
@@ -262,3 +265,78 @@ test("the root filesystem reading is a percentage", async () => {
 	expect(pct).toBeGreaterThanOrEqual(0);
 	expect(pct).toBeLessThanOrEqual(100);
 });
+
+// The root Incus check writes the file; the worker only reads it (SPEC.md section 24.4).
+async function incusTick(installed: string, candidate: string, write = true) {
+	if (write) await writeFile(incusFile, JSON.stringify({ installed, candidate }));
+	const { logger } = collectingLogger();
+	await createAlertSources({
+		db: tdb.db,
+		logger,
+		rebootFile: flag,
+		incusStatusFile: incusFile,
+		rootFsPercent: async () => 10,
+	})();
+}
+
+test.skipIf(skip)(
+	"a newer Incus release raises one notice naming both versions, not repeated, and again after the versions match",
+	async () => {
+		await incusTick("6.9-1", "6.9-1");
+		expect(await titles()).toEqual([]);
+		await incusTick("6.9-1", "6.10-1");
+		await incusTick("6.9-1", "6.10-1");
+		const notice = await tdb.db
+			.selectFrom("notifications")
+			.select(["title", "body", "tone"])
+			.executeTakeFirstOrThrow();
+		expect(notice.title).toContain("6.10-1");
+		expect(notice.body).toContain("6.9-1");
+		expect(notice.tone).toBe("warning");
+		expect(await titles()).toHaveLength(1);
+		// A candidate newer still, while raised, is not announced again.
+		await incusTick("6.9-1", "6.11-1");
+		expect(await titles()).toHaveLength(1);
+		await incusTick("6.11-1", "6.11-1");
+		await incusTick("6.11-1", "6.12-1");
+		expect(await titles()).toHaveLength(2);
+	},
+);
+
+test.skipIf(skip)(
+	"a newer Incus release still raised after a restart is not announced again",
+	async () => {
+		await incusTick("6.9-1", "6.10-1");
+		await incusTick("6.9-1", "6.10-1");
+		expect(await titles()).toHaveLength(1);
+	},
+);
+
+test.skipIf(skip)(
+	"a missing or malformed Incus status file raises nothing and keeps the flag",
+	async () => {
+		await incusTick("", "", false);
+		for (const bad of [
+			"not json",
+			"[]",
+			"null",
+			"{}",
+			'{"installed":"6.9-1"}',
+			'{"installed":6,"candidate":"6.10-1"}',
+			'{"installed":"6.9-1","candidate":"6.10 <b>"}',
+			'{"installed":"(none)","candidate":"6.10-1"}',
+		]) {
+			await writeFile(incusFile, bad);
+			await incusTick("", "", false);
+		}
+		expect(await titles()).toEqual([]);
+		await incusTick("6.9-1", "6.10-1");
+		await writeFile(incusFile, "garbage");
+		await incusTick("", "", false);
+		await rm(incusFile);
+		await incusTick("", "", false);
+		// Still raised, so the same difference is not announced a second time.
+		await incusTick("6.9-1", "6.10-1");
+		expect(await titles()).toHaveLength(1);
+	},
+);

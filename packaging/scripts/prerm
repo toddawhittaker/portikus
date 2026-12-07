@@ -19,6 +19,7 @@ if [ "$1" = "remove" ] && [ -d /run/systemd/system ]; then
 		portikus-site-job.path portikus-site-job.service 'portikus-site-trial-*.timer' \
 		portikus-certificate-job.path portikus-certificate-job.service \
 		portikus-certificate-check.timer portikus-certificate-check.service \
+		portikus-incus-check.timer portikus-incus-check.service \
 		'portikus-backup-key@*.service' 'portikus-alert@*.service' || true
 	# A timer's run cut off by the stop ends failed, which would outlive the package.
 	systemctl reset-failed 'portikus-*' >/dev/null 2>&1 || true
@@ -30,7 +31,8 @@ if [ "$1" = "remove" ] && [ -d /run/systemd/system ]; then
 		portikus-registry-hub.service portikus-registry-ghcr.service \
 		portikus-root-shell.socket portikus-alerts-job.path \
 		portikus-site-job.path portikus-site-job.service \
-		portikus-certificate-job.path portikus-certificate-check.timer >/dev/null 2>&1 || true
+		portikus-certificate-job.path portikus-certificate-check.timer \
+		portikus-incus-check.timer >/dev/null 2>&1 || true
 fi
 
 # Bytecode Python wrote beside the shipped scripts and Ansible collections.
