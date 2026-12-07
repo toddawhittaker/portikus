@@ -348,8 +348,9 @@ test("Keep without the box leaves accounts with the earlier issuer, and refuses 
 
 	const before = new Date().toISOString();
 	const olga = await olgaSignsIn(browser);
-	await expect(olga.page.locator("body")).toContainText(
-		"your account belongs to the earlier one",
+	await expect(olga.page).toHaveURL(/\/account-conflict$/);
+	await expect(olga.page.getByTestId("page-account-conflict")).toContainText(
+		"An older account uses this sign-in",
 	);
 	const sessions = await query(
 		"SELECT s.id FROM sessions s JOIN users u ON u.id = s.user_id WHERE u.oidc_subject = $1 AND s.created_at >= $2",

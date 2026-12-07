@@ -188,6 +188,49 @@ dbDescribe("upstream issuer at sign-in", () => {
 		});
 	});
 
+	test("a new person holding an invitation is refused when an older account has their subject, and the binding stays", async () => {
+		const old = await seed();
+		expect((await signIn(old, VIEW)).ok).toBe(true);
+		const before = await account(old.subject);
+		if (!before) throw new Error("no account");
+
+		const invitee = { ...old, email: "mallory@other.example.org" };
+		await t.db
+			.insertInto("account_invitations")
+			.values({ email: invitee.email, display_name: "Mallory", role: "instructor" })
+			.execute();
+
+		for (let attempt = 0; attempt < 2; attempt++) {
+			expect(await signIn(invitee, NEW_ISSUER)).toEqual({
+				ok: false,
+				reason: "issuer_changed",
+			});
+		}
+		// The invitation still waits, so it works once the older account is carried over or removed.
+		const invitation = await t.db
+			.selectFrom("account_invitations")
+			.select(["claimed_at", "claimed_by", "revoked_at"])
+			.executeTakeFirstOrThrow();
+		expect(invitation).toEqual({
+			claimed_at: null,
+			claimed_by: null,
+			revoked_at: null,
+		});
+		// The older account keeps its grant and its binding, and gets no session.
+		expect(await account(old.subject)).toEqual(before);
+		expect(await sessionsOf(before.id)).toHaveLength(1);
+		// Administrators are told once, and the notice names both ways out.
+		const alerts = await t.db
+			.selectFrom("notifications")
+			.select(["title", "body"])
+			.where("site_alert", "=", true)
+			.execute();
+		expect(alerts).toHaveLength(1);
+		expect(alerts[0]?.body).toContain("carry accounts over");
+		expect(alerts[0]?.body).toContain("has to be removed");
+		expect(alerts[0]?.body).toContain("invitation");
+	});
+
 	test("a Portikus hostname change preserves upstream identity", async () => {
 		const old = await seed();
 		expect(upstreamIssuerOf(NEW_HOST, old)).toBe(upstreamIssuerOf(VIEW, old));
