@@ -3,7 +3,11 @@ import { longTime } from "./backups/model.js";
 import { MailSection } from "./notifications/MailSection.js";
 import { usePlatformSettings } from "./queries.js";
 import { AupSection } from "./settings/AupSection.js";
-import { GuardSection, StopSection } from "./settings/NumberSections.js";
+import {
+	GuardSection,
+	RetentionSection,
+	StopSection,
+} from "./settings/NumberSections.js";
 import { SectionIndex } from "./settings/SectionIndex.js";
 import { ToolsSection } from "./settings/ToolsSection.js";
 import { UnsavedChanges } from "./settings/unsaved.js";
@@ -12,7 +16,7 @@ import { UnsavedChanges } from "./settings/unsaved.js";
  * The platform-wide settings (SPEC.md section 20.1): when workspaces stop
  * (section 6.4), the resource guard (section 19.4), what students get in the
  * editor (sections 13.6 and 25.10), the acceptable-use statement (ADR 0032),
- * and mail and alerts (ADR 0052). Each section saves on its own, and nothing
+ * how long student data is kept (section 25.10), and mail and alerts (ADR 0052). Each section saves on its own, and nothing
  * saves on a click; leaving with unsaved changes asks first. The log level
  * lives on the Logs tab.
  */
@@ -37,6 +41,7 @@ export function SettingsTab() {
 							<GuardSection />
 							<ToolsSection />
 							<AupSection />
+							<RetentionSection />
 							<MailSection />
 						</div>
 					</div>

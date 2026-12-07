@@ -70,6 +70,15 @@ export function AccountRow({
 							{user.displayName}
 						</button>
 						<Markers markers={user.markers} workspace={workspace} />
+						{user.retentionHold ? (
+							<span
+								className="pk-tag"
+								title="Retention hold: this account's data is never deleted while the hold is on."
+								data-testid={`account-hold-${user.id}`}
+							>
+								Data held
+							</span>
+						) : null}
 					</span>
 					{/* w-0 min-w-full: the contact fills the column but never widens it; a long
 					    address wraps rather than pushing Activity and the menu out. */}

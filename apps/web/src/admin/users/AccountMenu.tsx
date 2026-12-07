@@ -16,6 +16,7 @@ import {
 	useRunLifecycle,
 } from "../workspace-detail/lifecycle.js";
 import { type BulkAction, bulkApplies } from "./BulkActions.js";
+import { holdApplies, holdMenuText, useRetentionHold } from "./retentionHold.js";
 
 /** The menu's words for the actions that open the confirm dialog. */
 const CONFIRM_LABEL: Record<BulkAction, string> = {
@@ -75,8 +76,9 @@ export function accountMenuTestId(userId: string): string {
 
 /**
  * A row's "more" menu (SPEC.md section 20.1): the detail panel's start, stop
- * and restart, and the same confirmed actions the bulk bar offers, for one
- * account. Radix gives it the menu keyboard and returns focus to the button.
+ * and restart, a student's retention hold (section 25.10), and the same
+ * confirmed actions the bulk bar offers, for one account. Radix gives it the
+ * menu keyboard and returns focus to the button.
  */
 export function AccountMenu({
 	user,
@@ -89,9 +91,11 @@ export function AccountMenu({
 }) {
 	// Lives in the row, not the menu, so the toast still shows after the menu closes.
 	const lifecycle = useRunLifecycle();
+	const hold = useRetentionHold();
 	const { lifecycle: actions, confirm } = accountMenuGroups(user, currentUserId);
 	const workspace = user.workspace;
-	if (actions.length === 0 && confirm.length === 0) return null;
+	const offersHold = holdApplies(user);
+	if (actions.length === 0 && confirm.length === 0 && !offersHold) return null;
 	const label = `Actions for ${user.displayName}`;
 	return (
 		<MenuRoot>
@@ -120,9 +124,22 @@ export function AccountMenu({
 							</MenuItem>
 						))
 					: null}
+				{offersHold ? (
+					<>
+						{actions.length > 0 ? <MenuSeparator /> : null}
+						<MenuItem
+							icon="shield"
+							unavailable={hold.pending}
+							testId="account-menu-retention-hold"
+							onSelect={() => hold.set(user, !user.retentionHold)}
+						>
+							{holdMenuText(user.retentionHold)}
+						</MenuItem>
+					</>
+				) : null}
 				{confirm.map((group, index) => (
 					<Fragment key={group.join()}>
-						{index > 0 || actions.length > 0 ? <MenuSeparator /> : null}
+						{index > 0 || actions.length > 0 || offersHold ? <MenuSeparator /> : null}
 						{group.map((action) => (
 							<MenuItem
 								key={action}
