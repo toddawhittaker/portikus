@@ -206,3 +206,30 @@ test("two simultaneous saves from one ETag yield exactly one success", async () 
 	const onDisk = await readFileFs(join(project, "notes.txt"), "utf8");
 	expect(sha256(onDisk)).toBe(winner.json().etag);
 });
+
+test("a download of a growing file stops at the size it started with", async () => {
+	const path = join(project, "growing.bin");
+	await writeFileFs(path, Buffer.alloc(1000, 0x61));
+	await growAfterStat(path, 1000, 64 * 1024);
+
+	const response = await app.inject({
+		method: "GET",
+		url: "/projects/alpha/file?path=growing.bin&download=1",
+		headers: { authorization: `Bearer ${TOKEN}` },
+	});
+
+	expect(response.statusCode).toBe(200);
+	expect(response.headers["content-length"]).toBe("1000");
+	expect(response.rawPayload.length).toBe(1000);
+});
+
+test("an empty download sends no bytes", async () => {
+	await writeFileFs(join(project, "empty.bin"), "");
+	const response = await app.inject({
+		method: "GET",
+		url: "/projects/alpha/file?path=empty.bin&download=1",
+		headers: { authorization: `Bearer ${TOKEN}` },
+	});
+	expect(response.statusCode).toBe(200);
+	expect(response.rawPayload.length).toBe(0);
+});

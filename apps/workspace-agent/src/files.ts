@@ -12,7 +12,7 @@ import {
 	unlink,
 } from "node:fs/promises";
 import { join } from "node:path";
-import type { Readable } from "node:stream";
+import { Readable } from "node:stream";
 import {
 	isSecretPath,
 	MAX_DOWNLOAD_BYTES,
@@ -261,7 +261,14 @@ export async function readFileAt(
 			// disagree with what the stream then sends.
 			const sample = Buffer.alloc(Math.min(SNIFF_BYTES, info.size));
 			await handle.read(sample, 0, sample.length, 0);
-			const stream = handle.createReadStream({ start: 0 });
+			// The end stops a file that grows mid-download at the announced size.
+			let stream: Readable;
+			if (info.size === 0) {
+				await handle.close();
+				stream = Readable.from([]);
+			} else {
+				stream = handle.createReadStream({ start: 0, end: info.size - 1 });
+			}
 			return { contentType: sniffContentType(sample), size: info.size, stream };
 		}
 		const body = await readEditorBytes(handle);
