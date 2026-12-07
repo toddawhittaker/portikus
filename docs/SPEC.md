@@ -1914,6 +1914,8 @@ At minimum, distinguish:
 
 Each changed file shows a coloured letter: M modified, U untracked, A added, D deleted, R renamed, and a conflict its own mark (section 12.8). An untracked file's name is also muted. A folder holding changes shows a dot coloured by the most important change below it (conflict, deleted, modified, renamed, then new), and a conflict folder shows the alert mark. The dot means the folder contains changes; its colour is a bonus and never the only cue. Every letter and dot carries the same words on hover as the row gives a screen reader.
 
+Reading status or a diff runs nothing the repository or its config names: content filters, hooks, the filesystem monitor, external diff and textconv commands, the pager, SSH commands and credential helpers are all off, and the read takes no optional lock, so refs and the index stay as they were. A file whose attributes name a filter shows as Git reports it without the filter. A submodule shows as changed only when its recorded commit differs; changes inside its work tree are not looked into. A repository whose filter configuration cannot be turned off safely reports a Git failure instead of a status.
+
 ### 12.2 Git source of truth
 
 Git status displayed by the platform must reflect actual repository state.
