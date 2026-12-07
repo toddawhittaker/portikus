@@ -2159,6 +2159,12 @@ The editor must:
 - keep unsaved text when a file pane remounts, as a move into or out of a split or a rename does, whether autosave is on or off (with autosave on it is saved at once; the undo history is not kept);
 - surface save failures clearly.
 
+Two saves from the same version cannot both succeed: the workspace agent
+compares the version and replaces the file one save at a time for each file,
+and the later save gets `FILE_CHANGED` (HTTP 412) with the winning version's
+ETag. The comparison reads the file on disk within the editor's size limit,
+so a file that has grown past it is refused as `FILE_TOO_LARGE`.
+
 A write that fails because the disk or quota is full (`ENOSPC` or `EDQUOT`)
 is `STORAGE_FULL` (HTTP 507) on every agent route, and the control plane
 relays it as such. A failed save then says "Your home folder is full. Delete
