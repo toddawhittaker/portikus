@@ -1507,3 +1507,80 @@ dbTest("a duplicate answers 202 and its operation names the source", async () =>
 	);
 	expect(done.project).toMatchObject({ slug: "orig-copy", source: "new" });
 });
+
+dbTest(
+	"an owner's destructive operation on a replaced directory is refused",
+	async () => {
+		const project = (
+			await createProject(alice, workspaceId, { name: "lab", source: "new" })
+		).json();
+		// The listing records the directory's identity on the row.
+		await listProjects(alice, workspaceId);
+		// The folder is removed and a different one made under the same name.
+		world.agent.projects.set("lab", { isGitRepo: false, directoryId: "replacement" });
+
+		const base = `/workspaces/${workspaceId}/projects/${project.id}`;
+		const attempts = [
+			{ method: "PUT", url: `${base}/file?path=a.txt`, payload: "x", ct: "text/plain" },
+			{ method: "POST", url: `${base}/git-init` },
+			{ method: "PATCH", url: base, payload: { name: "Renamed" } },
+			{ method: "GET", url: `${base}/download` },
+			{ method: "POST", url: `${base}/move`, payload: { from: "a", to: "b" } },
+		] as const;
+		for (const attempt of attempts) {
+			const res = await world.app.inject({
+				method: attempt.method,
+				url: attempt.url,
+				headers: {
+					...csrfHeaders(alice, PUBLIC_URL),
+					...("ct" in attempt
+						? { "content-type": attempt.ct, "if-none-match": "*" }
+						: {}),
+				},
+				...("payload" in attempt ? { payload: attempt.payload } : {}),
+			});
+			expect(res.statusCode, attempt.url).toBe(404);
+		}
+		const copy = await duplicateProject(alice, workspaceId, project.id, "Lab copy");
+		expect(copy.statusCode).toBe(404);
+		expect(world.agent.projects.has("lab-copy")).toBe(false);
+		expect(world.agent.projects.get("lab")?.isGitRepo).toBe(false);
+		expect(world.agent.projects.has("renamed")).toBe(false);
+
+		// Deleting the project removes its row and leaves the replacement alone.
+		const deleted = await world.app.inject({
+			method: "DELETE",
+			url: base,
+			headers: csrfHeaders(alice, PUBLIC_URL),
+			payload: { slug: "lab" },
+		});
+		expect(deleted.statusCode).toBe(204);
+		expect(world.agent.projects.get("lab")?.directoryId).toBe("replacement");
+	},
+);
+
+dbTest("a row whose directory was replaced reads as missing", async () => {
+	world.agent.projects.set("lab", { isGitRepo: true, directoryId: "7701" });
+	const first = (await listProjects(alice, workspaceId)).json().projects[0];
+	world.agent.projects.set("lab", { isGitRepo: true, directoryId: "7702" });
+
+	const listed = (await listProjects(alice, workspaceId)).json().projects as Array<
+		Record<string, unknown>
+	>;
+	expect(listed).toHaveLength(1);
+	expect(listed[0]).toMatchObject({ id: first.id, missing: true, isGitRepo: false });
+
+	// Once the old row is gone the replacement is discovered as a new project.
+	await world.app.inject({
+		method: "DELETE",
+		url: `/workspaces/${workspaceId}/projects/${first.id}`,
+		headers: csrfHeaders(alice, PUBLIC_URL),
+		payload: { slug: "lab" },
+	});
+	const after = (await listProjects(alice, workspaceId)).json().projects as Array<
+		Record<string, unknown>
+	>;
+	expect(after).toHaveLength(1);
+	expect(after[0]?.id).not.toBe(first.id);
+	expect(after[0]).toMatchObject({ slug: "lab", missing: false });
+});

@@ -41,6 +41,8 @@ export interface AgentTarget {
 	address: string;
 	port: number;
 	token: string;
+	/** Extra request headers, such as the directory identity a call expects. */
+	headers?: Record<string, string>;
 }
 
 /**
@@ -61,6 +63,7 @@ export async function callAgent(
 		response = await fetch(`http://${target.address}:${target.port}${path}`, {
 			method,
 			headers: {
+				...target.headers,
 				authorization: `Bearer ${target.token}`,
 				...(body === undefined ? {} : { "content-type": "application/json" }),
 			},

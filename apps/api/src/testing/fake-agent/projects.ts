@@ -1,5 +1,6 @@
 import {
 	type AgentErrorCode,
+	DIRECTORY_ID_HEADER,
 	MAX_DOWNLOAD_BYTES,
 	projectNameFromRepository,
 } from "@portikus/contracts";
@@ -38,6 +39,19 @@ export function registerProjectRoutes(app: FastifyInstance, s: FakeAgentState): 
 		fsOf,
 		fileError,
 	} = s;
+	// A request naming the directory it expects is refused when the
+	// directory at that slug carries another identity, as the real agent's
+	// check on its open handle does (SPEC.md §7.6).
+	app.addHook("preHandler", async (request, reply) => {
+		const expected = request.headers[DIRECTORY_ID_HEADER];
+		const slug = (request.params as { slug?: unknown } | undefined)?.slug;
+		if (typeof expected !== "string" || typeof slug !== "string") return;
+		const here = dirs(request).get(slug);
+		if (here?.directoryId !== undefined && here.directoryId !== expected) {
+			return projectNotFound(reply);
+		}
+	});
+
 	app.get("/projects", async (request) => ({
 		projects: [...dirs(request)].map(([slug, value]) => ({
 			directoryId: value.directoryId,

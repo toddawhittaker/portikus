@@ -15,7 +15,7 @@ import type { Kysely } from "kysely";
 import { z } from "zod";
 import { AgentCallError, type AgentClient } from "../agent-client.js";
 import type { ServerDeps } from "../deps.js";
-import { ProjectParam, parseOr400 } from "../http.js";
+import { ProjectParam, parseOr400, sendError } from "../http.js";
 import {
 	closeEndedLiveHelp,
 	type EndedLiveHelp,
@@ -41,7 +41,9 @@ import {
 import {
 	type AgentDirectory,
 	discoverProjects,
+	holdsOwnDirectory,
 	listDirectories,
+	ownedSlugs,
 	rowsInState,
 } from "../workspaces/project-discovery.js";
 import {
@@ -214,6 +216,35 @@ async function moveTerminalCwds(
 }
 
 /**
+ * Insert the row a duplicate will fill, under the workspace's budget lock:
+ * "limit" when the budget is spent, "taken" when a row already holds the
+ * slug (SPEC.md §7.6, §24.2).
+ */
+async function reserveProjectRow(
+	db: Kysely<Database>,
+	workspaceId: string,
+	slug: string,
+	name: string,
+): Promise<ProjectRow | "limit" | "taken"> {
+	return await db.transaction().execute(async (trx) => {
+		if ((await lockedProjectRoom(trx, workspaceId)) <= 0) return "limit";
+		const row = await trx
+			.insertInto("projects")
+			.values({
+				workspace_id: workspaceId,
+				slug,
+				name,
+				path: projectPath(slug),
+				source: "new",
+			})
+			.onConflict((oc) => oc.columns(["workspace_id", "slug"]).doNothing())
+			.returningAll()
+			.executeTakeFirst();
+		return row ?? "taken";
+	});
+}
+
+/**
  * Project management (SPEC.md §7, §26). The database row is the record; the
  * directory under `~/projects` belongs to the workspace agent, which the API
  * drives with the per-workspace bearer token (ADR 0009).
@@ -273,7 +304,12 @@ export function registerProjectRoutes(
 					"project budget reached; directories not added",
 				);
 			}
-			await markMissing(db, scope.workspaceId, [...directories.keys()], !truncated);
+			await markMissing(
+				db,
+				scope.workspaceId,
+				await ownedSlugs(db, scope.workspaceId, directories),
+				!truncated,
+			);
 			const pruned = await pruneMissing(db, scope.workspaceId);
 			if (pruned > 0) {
 				request.log.info(
@@ -298,7 +334,7 @@ export function registerProjectRoutes(
 				rows: rows.length,
 				discovered: directories ? directories.size : 0,
 				missing: directories
-					? rows.filter((row) => !directories.has(row.slug)).length
+					? rows.filter((row) => !holdsOwnDirectory(row, directories)).length
 					: 0,
 				truncated,
 			},
@@ -310,15 +346,18 @@ export function registerProjectRoutes(
 			db,
 			rows.map((row) => row.id),
 		);
+		const listed = (row: ProjectRow) => {
+			if (!directories) return toProject(row, null, null);
+			const own = holdsOwnDirectory(row, directories);
+			return toProject(
+				row,
+				own && (directories.get(row.slug)?.isGitRepo ?? false),
+				!own,
+			);
+		};
 		const body: ProjectList = {
 			projects: rows.map((row) => ({
-				...(directories
-					? toProject(
-							row,
-							directories.get(row.slug)?.isGitRepo ?? false,
-							!directories.has(row.slug),
-						)
-					: toProject(row, null, null)),
+				...listed(row),
 				sharedUntil: shares.get(row.id) ?? null,
 			})),
 		};
@@ -390,12 +429,16 @@ export function registerProjectRoutes(
 		// Record the folder's identity before moving it, so a crash between
 		// the move and the row update is healed by the next listing instead
 		// of the moved folder being discovered as a new project.
-		if (row.directory_id === null) {
+		let directoryId = row.directory_id;
+		if (directoryId === null) {
 			try {
 				const listed = await agent.listProjects();
 				const here = listed.projects.find((p) => p.slug === row.slug);
-				if (here?.directoryId) {
-					await recordDirectoryId(db, row.id, here.directoryId);
+				if (
+					here?.directoryId &&
+					(await recordDirectoryId(db, row.id, here.directoryId))
+				) {
+					directoryId = here.directoryId;
 				}
 			} catch (error) {
 				sendAgentError(reply, error);
@@ -403,7 +446,7 @@ export function registerProjectRoutes(
 			}
 		}
 		try {
-			await agent.renameProject(row.slug, slug);
+			await agent.forDirectory(directoryId).renameProject(row.slug, slug);
 		} catch (error) {
 			sendAgentError(reply, error);
 			return false;
@@ -594,44 +637,29 @@ export function registerProjectRoutes(
 			);
 			if (!claimed) return reply;
 			const operation = claimed.start(async (background) => {
-				try {
-					await agent.duplicateProject(row.slug, slug);
-				} catch (error) {
-					sendAgentError(background, error);
+				// The row is reserved under the budget lock before the copy starts,
+				// so a copy is never left on disk that the budget then refuses, and
+				// a poll that lists the half-copied folder finds the row already
+				// there rather than discovering it (SPEC.md §7.6, §24.2).
+				const copy = await reserveProjectRow(db, scope.workspaceId, slug, body.name);
+				if (copy === "limit") {
+					sendProjectLimit(background);
 					return null;
 				}
-				// The copy is a project the student made here, not a discovered one.
-				// A poll that listed the folder mid-copy has already inserted a
-				// discovered row for the slug; it becomes the student's project.
-				const copy = await db.transaction().execute(async (trx) => {
-					const room = await lockedProjectRoom(trx, scope.workspaceId);
-					const adopted = await trx
-						.selectFrom("projects")
-						.select("id")
-						.where("workspace_id", "=", scope.workspaceId)
-						.where("slug", "=", slug)
-						.executeTakeFirst();
-					if (room <= 0 && !adopted) return null;
-					return await trx
-						.insertInto("projects")
-						.values({
-							workspace_id: scope.workspaceId,
-							slug,
-							name: body.name,
-							path: projectPath(slug),
-							source: "new",
-						})
-						.onConflict((oc) =>
-							oc
-								.columns(["workspace_id", "slug"])
-								.doUpdateSet({ name: body.name, source: "new" })
-								.where("projects.source", "=", "discovered"),
-						)
-						.returningAll()
-						.executeTakeFirstOrThrow();
-				});
-				if (!copy) {
-					sendProjectLimit(background);
+				if (copy === "taken") {
+					sendError(
+						background,
+						409,
+						"PROJECT_EXISTS",
+						`A project called ${slug} already exists.`,
+					);
+					return null;
+				}
+				try {
+					await agent.forDirectory(row.directory_id).duplicateProject(row.slug, slug);
+				} catch (error) {
+					await db.deleteFrom("projects").where("id", "=", copy.id).execute();
+					sendAgentError(background, error);
 					return null;
 				}
 				return toProject(copy, null, false);
@@ -655,7 +683,7 @@ export function registerProjectRoutes(
 			const agent = requireAgent(scope, reply);
 			if (!agent) return;
 			try {
-				await agent.gitInit(row.slug);
+				await agent.forDirectory(row.directory_id).gitInit(row.slug);
 			} catch (error) {
 				return sendAgentError(reply, error);
 			}

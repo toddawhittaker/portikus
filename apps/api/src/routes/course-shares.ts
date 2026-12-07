@@ -22,9 +22,13 @@ import {
 	relayJson,
 } from "../workspaces/agent-relay.js";
 import {
+	claimRelay,
+	DOWNLOAD_IDLE_MS,
 	headersDeadline,
+	idleWatch,
 	inlineType,
 	queryPath,
+	sendEditorFile,
 	sendFile,
 	treeQuery,
 } from "../workspaces/file-relay.js";
@@ -69,7 +73,10 @@ async function streamSharedFile(
 	}
 	await scope.recordView();
 
-	const deadline = headersDeadline();
+	// The same relay slot and budgets as the owner's own read (SPEC.md §24.2).
+	const browserGone = claimRelay(scope.workspaceId, reply);
+	if (!browserGone) return;
+	const deadline = headersDeadline(browserGone);
 	let response: Response;
 	try {
 		response = await scope.agent.fetchRaw(
@@ -88,6 +95,7 @@ async function streamSharedFile(
 		deadline.clear();
 	}
 	if (!response.ok) return sendAgentError(reply, await readAgentError(response));
+	if (!inline) return sendEditorFile(reply, response, path);
 	if (!response.body) {
 		return sendError(
 			reply,
@@ -96,7 +104,8 @@ async function streamSharedFile(
 			"The workspace agent sent no response body.",
 		);
 	}
-	return sendFile(reply, response, response.body, path, false, inline);
+	const body = idleWatch(response.body, DOWNLOAD_IDLE_MS, deadline.abort);
+	return sendFile(reply, response, body, path, false, inline);
 }
 
 /** The checks of a shared project, without their commands. */

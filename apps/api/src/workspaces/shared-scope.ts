@@ -10,8 +10,10 @@ import { ownerInCourse } from "./project-share.js";
 
 /** The shared project one read works against. */
 export interface SharedScope {
+	/** Bound to the directory the row recorded, so a replacement is never read (SPEC.md §7.6). */
 	agent: AgentClient;
 	slug: string;
+	workspaceId: string;
 	/** Count this read as a view; call it only once the request is known good. */
 	recordView: () => Promise<void>;
 }
@@ -54,6 +56,8 @@ export async function sharedProject(
 			"project_shares.id as share_id",
 			"projects.slug",
 			"projects.name",
+			"projects.directory_id",
+			"projects.workspace_id",
 			"workspaces.owner_user_id",
 			"workspaces.state",
 			"workspaces.agent_address",
@@ -85,8 +89,9 @@ export async function sharedProject(
 	}
 
 	return {
-		agent,
+		agent: agent.forDirectory(row.directory_id),
 		slug: row.slug,
+		workspaceId: row.workspace_id,
 		recordView: () =>
 			recordView(db, {
 				shareId: row.share_id,

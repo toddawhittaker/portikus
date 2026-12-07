@@ -270,6 +270,28 @@ dbTest("restore puts the files back after a safety point", async () => {
 	expect(text).not.toContain(SLUG);
 });
 
+dbTest(
+	"a restore aimed at a replaced directory is refused and writes nothing",
+	async () => {
+		const pointId = (await create(alice)).json().id;
+		// A listing records the folder's identity on the project row.
+		await app.inject({
+			url: `/workspaces/${workspaceId}/projects`,
+			headers: { cookie: alice.cookieHeader() },
+		});
+		// The folder is removed and a different one made under the same name.
+		agent.projects.set(SLUG, { isGitRepo: true, directoryId: "replacement" });
+		writeFile("the replacement's own work");
+
+		const refused = await restore(alice, pointId);
+		expect(refused.statusCode).toBe(404);
+		expect(refused.json().code).toBe("PROJECT_NOT_FOUND");
+		expect(readFile()).toBe("the replacement's own work");
+		// No safety point was taken of the replacement either.
+		expect((await pointRows()).map((row) => row.reason)).toEqual(["manual"]);
+	},
+);
+
 dbTest("a double-clicked restore joins the first one", async () => {
 	const pointId = (await create(alice)).json().id;
 	writeFile("ruined by an agent");

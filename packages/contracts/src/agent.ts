@@ -121,6 +121,12 @@ export const AgentProject = z.object({
 });
 export type AgentProject = z.infer<typeof AgentProject>;
 
+/**
+ * The header a project-scoped agent request uses to name the directory
+ * identity it expects, in the form `directoryId` takes (SPEC.md §7.6).
+ */
+export const DIRECTORY_ID_HEADER = "x-portikus-directory-id";
+
 /** Response body for `GET /projects` on the agent. */
 export const AgentProjectList = z.object({
 	projects: z.array(AgentProject),
