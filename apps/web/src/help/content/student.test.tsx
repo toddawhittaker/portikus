@@ -410,9 +410,7 @@ test("student help states the retention schedule, the warning email and the down
 	expect(text).toContain("run out on their own schedule");
 });
 
-test("student help says voice stays off when the administrator turned it off and the settings cannot load", () => {
+test("student help says a failed settings load hides voice input", () => {
 	const text = topicText("student-voice").replace(/\s+/g, " ");
-	expect(text).toContain(
-		"the microphone stays hidden even when Portikus cannot load the site's settings",
-	);
+	expect(text).toContain("stays hidden while Portikus cannot load the site's settings");
 });
