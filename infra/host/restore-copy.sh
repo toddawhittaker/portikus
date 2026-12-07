@@ -128,20 +128,20 @@ case "$mac_rc" in
   *) die "could not check set ${STAMP}'s MAC; nothing was restored" ;;
 esac
 set +o pipefail
-decrypt MANIFEST | head -c $((MANIFEST_MAX + 1)) >MANIFEST
+decrypt MANIFEST | head -c $((MANIFEST_MAX + 1)) >MANIFEST.txt
 decrypt_rc=${PIPESTATUS[0]}
 set -o pipefail
-[ "$(stat -c %s MANIFEST)" -le "$MANIFEST_MAX" ] || die "refused by the host: the set's MANIFEST is larger than 4 MiB"
+[ "$(stat -c %s MANIFEST.txt)" -le "$MANIFEST_MAX" ] || die "refused by the host: the set's MANIFEST is larger than 4 MiB"
 [ "$decrypt_rc" = 0 ] || die "The restore key cannot open this set's MANIFEST."
 while IFS= read -r line; do
   [[ "$line" =~ $MANIFEST_LINE ]] || die "refused by the host: the set's MANIFEST is not in the expected form"
-done <MANIFEST
-head -1 MANIFEST | grep -qx 'portikus-backup 1' || die "refused by the host: unknown MANIFEST format"
-idmap=$(awk -v v="$VOL" '$1 == "volume" && $2 == v { print $5 }' MANIFEST)
+done <MANIFEST.txt
+head -1 MANIFEST.txt | grep -qx 'portikus-backup 1' || die "refused by the host: unknown MANIFEST format"
+idmap=$(awk -v v="$VOL" '$1 == "volume" && $2 == v { print $5 }' MANIFEST.txt)
 [ -n "$idmap" ] || die "refused by the host: set ${STAMP} does not hold ${VOL}"
 # The MAC covers the MANIFEST, and the MANIFEST these, so the files are checked against them.
-vol_sum=$(awk -v v="$VOL" '$1 == "volume" && $2 == v { print $3, $4 }' MANIFEST)
-index_sum=$(awk -v v="$VOL" '$1 == "index" && $2 == v { print $3, $4 }' MANIFEST)
+vol_sum=$(awk -v v="$VOL" '$1 == "volume" && $2 == v { print $3, $4 }' MANIFEST.txt)
+index_sum=$(awk -v v="$VOL" '$1 == "index" && $2 == v { print $3, $4 }' MANIFEST.txt)
 # The volume is checked before any of it is used.
 copy_in "${VOL}.age" "$(age_bound "${vol_sum%% *}")" || die "refused by the host: set ${STAMP} does not hold ${VOL}"
 [ "$(decrypt "$VOL" | size_sum)" = "$vol_sum" ] \
