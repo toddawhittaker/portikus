@@ -193,6 +193,7 @@ test("each call has its budget and sends it to the controller", async () => {
 		["usage", () => client.usage(), 30_000],
 		["setCpuAllowance", () => client.setCpuAllowance("ws-a", null), 30_000],
 		["processes", () => client.processes("ws-a"), 30_000],
+		["deleteWorkspace", () => client.deleteWorkspace("ws-a"), MAINTENANCE_BUDGET_MS],
 		[
 			"growVolumes",
 			() => client.growVolumes("ws-a", { homeGiB: 1, dockerGiB: 1 }),
@@ -239,6 +240,7 @@ test("the admin-operations calls use the controller's routes", async () => {
 	await client.setLimits(WS, { cpu: 2, memoryMiB: null, processes: 1000 });
 	await client.deleteSnapshot(`${WS}-home`, "pre-upgrade");
 	await client.deleteKeptHome(`${WS}-home-replaced-1790000000`);
+	await client.deleteWorkspace(WS);
 	answer = { status: 200, body: { image: "2026.09.9", packages: ["htop"] } };
 	expect(await client.addedPackages(WS)).toEqual({
 		image: "2026.09.9",
@@ -259,6 +261,7 @@ test("the admin-operations calls use the controller's routes", async () => {
 		],
 		["DELETE", `/volumes/${WS}-home/snapshots/pre-upgrade`, ""],
 		["DELETE", `/volumes/${WS}-home-replaced-1790000000`, ""],
+		["DELETE", `/instances/${WS}`, ""],
 		["GET", `/instances/${WS}/added-packages`, ""],
 		["GET", "/volumes/kept", ""],
 		["POST", `/instances/${WS}/replace-home`, ""],

@@ -280,6 +280,11 @@ export const PreChangeSnapshotName = z
 	.string()
 	.regex(/^pre-[a-z0-9][a-z0-9-]{0,62}$/, "Must be a pre-change snapshot");
 
+/** A workspace instance; the only kind the controller deletes whole (SPEC.md 24.9). */
+export const WorkspaceInstanceName = z
+	.string()
+	.regex(/^ws-[0-9a-f]{24}$/, "Must be a workspace instance");
+
 /** A home kept by Replace home, the only volume the controller deletes by name. */
 export const KeptHomeVolumeName = z
 	.string()

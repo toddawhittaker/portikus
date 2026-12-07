@@ -396,9 +396,10 @@ export async function deleteVolumeIfPresent(
 	client: IncusClient,
 	pool: string,
 	volume: string,
+	signal?: AbortSignal,
 ): Promise<void> {
 	try {
-		await client.request("DELETE", volumePath(pool, volume));
+		await client.request("DELETE", volumePath(pool, volume), { signal });
 	} catch (err) {
 		if (!(err instanceof IncusError && err.code === "NOT_FOUND")) throw err;
 	}

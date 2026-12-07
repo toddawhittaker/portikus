@@ -2693,6 +2693,67 @@ describe("admin operations", () => {
 		expect(state.volumes.has(kept)).toBe(false);
 	});
 
+	test("deleteWorkspace removes the instance, its volumes and kept homes, and repeats", async () => {
+		const state = opsState();
+		const other = "ws-89abcdef0123456789abcdef";
+		for (const volume of [
+			`${WS}-recovery`,
+			`${WS}-home-import`,
+			`${WS}-home-replaced-1790000000`,
+			`${other}-home`,
+			`${other}-home-replaced-1790000000`,
+		]) {
+			state.volumes.set(volume, []);
+		}
+		state.volumes.set(`${WS}-home`, ["pre-upgrade", "portikus-backup"]);
+		serveOps(state);
+		let exists = true;
+		const original = handler;
+		handler = (req, res) => {
+			if (new URL(req.url ?? "/", "http://incus").pathname === `/1.0/instances/${WS}`) {
+				state.requests.push(`${req.method} /1.0/instances/${WS}`);
+				if (!exists) return incusError(res, 404, "Instance not found");
+				if (req.method === "DELETE") {
+					exists = false;
+					return respond(res, 200, sync({}));
+				}
+			}
+			original(req, res);
+		};
+
+		await ops.deleteWorkspace(WS);
+		expect(exists).toBe(false);
+		expect([...state.volumes.keys()]).toEqual([
+			`${other}-home`,
+			`${other}-home-replaced-1790000000`,
+		]);
+
+		// Gone already: nothing left to delete, and no error.
+		state.requests.length = 0;
+		await ops.deleteWorkspace(WS);
+		expect(state.requests.filter((r) => r.startsWith("DELETE"))).toEqual(
+			["home", "docker", "recovery", "home-import"].map(
+				(kind) => `DELETE /1.0/storage-pools/mypool/volumes/custom/${WS}-${kind}`,
+			),
+		);
+	});
+
+	test("deleteWorkspace refuses a running instance and anything but a workspace", async () => {
+		const state = opsState();
+		state.status = "Running";
+		serveOps(state);
+		await expect(ops.deleteWorkspace(WS)).rejects.toBeInstanceOf(
+			InstanceNotStoppedError,
+		);
+		for (const name of ["ws-test", "portikus-seed-builder", `${WS}-home`]) {
+			await expect(ops.deleteWorkspace(name)).rejects.toMatchObject({
+				code: "INVALID_NAME",
+			});
+		}
+		expect(state.requests.filter((r) => !r.startsWith("GET"))).toEqual([]);
+		expect(state.volumes.has(`${WS}-home`)).toBe(true);
+	});
+
 	test("replaceHome refuses a running instance and touches nothing", async () => {
 		const state = opsState();
 		state.status = "Running";
