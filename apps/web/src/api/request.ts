@@ -65,6 +65,43 @@ async function proveFor(refusal: ApiError): Promise<void> {
 	if (!(await asked)) throw new StepUpCancelledError();
 }
 
+/** Calls in flight that may give the session a new ID (SPEC.md section 5.3). */
+const sessionChanges = new Set<Promise<Response>>();
+/** How many such calls have answered, so a request can tell one answered while it was out. */
+let sessionChangesAnswered = 0;
+
+/**
+ * Fetch `input`. A step-up proof gives the session a new ID, and a request
+ * sent before its answer set the new cookie is refused with 401 (SPEC.md
+ * section 5.3). Such a request is sent once more after the proof answers,
+ * rather than ending the session; a 401 with no proof under way is final.
+ */
+async function sendFollowingNewSession(
+	input: string,
+	init: RequestInit | undefined,
+	changesSession = false,
+): Promise<Response> {
+	const send = () => fetch(input, { credentials: "same-origin", ...init });
+	if (changesSession) {
+		const sent = send();
+		sessionChanges.add(sent);
+		try {
+			return await sent;
+		} finally {
+			sessionChanges.delete(sent);
+			sessionChangesAnswered += 1;
+		}
+	}
+	const answeredBefore = sessionChangesAnswered;
+	const response = await send();
+	if (response.status !== 401) return response;
+	if (sessionChanges.size === 0 && sessionChangesAnswered === answeredBefore) {
+		return response;
+	}
+	await Promise.allSettled([...sessionChanges]);
+	return send();
+}
+
 /**
  * Fetch `input` and parse the response through `schema`. A 204 resolves to
  * undefined, which is why callers of a no-content route pass a schema that
@@ -76,14 +113,16 @@ export async function request<T>(
 	schema: ZodType<T>,
 	input: string,
 	init?: RequestInit,
+	options: { changesSession?: boolean } = {},
 ): Promise<T> {
-	let response = await fetch(input, { credentials: "same-origin", ...init });
+	const send = () => sendFollowingNewSession(input, init, options.changesSession);
+	let response = await send();
 
 	if (!response.ok) {
 		const error = await toApiError(response);
 		if (!(error instanceof ApiError) || error.code !== "STEP_UP_REQUIRED") throw error;
 		await proveFor(error);
-		response = await fetch(input, { credentials: "same-origin", ...init });
+		response = await send();
 		if (!response.ok) throw await toApiError(response);
 	}
 
@@ -103,14 +142,19 @@ export function sendJson<T>(
 	input: string,
 	body: unknown,
 	method: "POST" | "PUT" | "PATCH" | "DELETE" = "POST",
-	options: { keepalive?: boolean } = {},
+	options: { keepalive?: boolean; changesSession?: boolean } = {},
 ): Promise<T> {
-	return request(schema, input, {
-		method,
-		headers: { "content-type": "application/json" },
-		body: JSON.stringify(body),
-		...(options.keepalive ? { keepalive: true } : {}),
-	});
+	return request(
+		schema,
+		input,
+		{
+			method,
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify(body),
+			...(options.keepalive ? { keepalive: true } : {}),
+		},
+		{ changesSession: options.changesSession ?? false },
+	);
 }
 
 /**

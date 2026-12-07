@@ -42,7 +42,7 @@ LAST=$(set -- $STEPS; echo $#)
 # there once the package has been installed (ansible-core depends on it).
 import_config_file() {
 	[ -r "$CONFIG_FILE" ] && command -v python3 >/dev/null 2>&1 || return 0
-	answers=$(python3 - "$CONFIG_FILE" <<'PY'
+	answers=$(python3 -I - "$CONFIG_FILE" <<'PY'
 
 import sys, yaml
 names = {
@@ -509,7 +509,7 @@ is_hostname() {
 is_cidr() {
 	case "$1" in */*) ;; *) return 1 ;; esac
 	if command -v python3 >/dev/null 2>&1; then
-		python3 -c 'import ipaddress, sys; ipaddress.ip_network(sys.argv[1], strict=False)' "$1" 2>/dev/null
+		python3 -I -c 'import ipaddress, sys; ipaddress.ip_network(sys.argv[1], strict=False)' "$1" 2>/dev/null
 	else
 		echo "$1" | grep -Eq '^[0-9A-Fa-f.:]+/[0-9]{1,3}$'
 	fi
@@ -526,7 +526,7 @@ is_everyone() {
 # apply the same rule.
 is_email() {
 	if command -v python3 >/dev/null 2>&1; then
-		python3 -c 'import re, sys; sys.exit(not re.fullmatch(sys.argv[2], sys.argv[1], re.ASCII))' "$1" \
+		python3 -I -c 'import re, sys; sys.exit(not re.fullmatch(sys.argv[2], sys.argv[1], re.ASCII))' "$1" \
 			"(?!\\.)(?!.*\\.\\.)[A-Za-z0-9_'+.-]*[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9-]*\\.)+[A-Za-z]{2,}"
 	else
 		# grep matches line by line, so a line break would let one good line
