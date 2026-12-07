@@ -1927,7 +1927,8 @@ path of §11.2 rather than the editor (§13.2).
 A download of a file, folder, or project is capped at 1 GiB (Epic 12b). The
 agent refuses a larger one before doing any work, with `FILE_TOO_LARGE`, and
 the API cuts off a relayed stream that runs past the cap plus a fixed zip
-allowance.
+allowance. Relayed reads and writes also have time budgets and a limit of
+four at once for each workspace (§24.2).
 
 A file read with `inline=1` is served for display in the browser (issue
 #816). It serves only PNG, JPEG, GIF, WebP, SVG and PDF files, with the
@@ -1974,7 +1975,7 @@ At minimum, distinguish:
 
 Each changed file shows a coloured letter: M modified, U untracked, A added, D deleted, R renamed, and a conflict its own mark (section 12.8). An untracked file's name is also muted. A folder holding changes shows a dot coloured by the most important change below it (conflict, deleted, modified, renamed, then new), and a conflict folder shows the alert mark. The dot means the folder contains changes; its colour is a bonus and never the only cue. Every letter and dot carries the same words on hover as the row gives a screen reader.
 
-Reading status or a diff runs nothing the repository or its config names: content filters, hooks, the filesystem monitor, external diff and textconv commands, the pager, SSH commands and credential helpers are all off, and the read takes no optional lock, so refs and the index stay as they were. A file whose attributes name a filter shows as Git reports it without the filter. A submodule shows as changed only when its recorded commit differs; changes inside its work tree are not looked into. A repository whose filter configuration cannot be turned off safely reports a Git failure instead of a status.
+Reading status or a diff runs nothing the repository or its config names: content filters, hooks, the filesystem monitor, external diff and textconv commands, the pager, SSH commands and credential helpers are all off, and the read takes no optional lock, so refs and the index stay as they were. A file whose attributes name a filter shows as Git reports it without the filter. A submodule shows as changed only when its recorded commit differs; changes inside its work tree are not looked into. A repository whose filter configuration cannot be turned off safely reports a Git failure instead of a status. The change review of an agent session (§12.7) reads under the same rule.
 
 ### 12.2 Git source of truth
 
@@ -2188,8 +2189,11 @@ The editor must:
 Two saves from the same version cannot both succeed: the workspace agent
 compares the version and replaces the file one save at a time for each file,
 and the later save gets `FILE_CHANGED` (HTTP 412) with the winning version's
-ETag. The comparison reads the file on disk within the editor's size limit,
-so a file that has grown past it is refused as `FILE_TOO_LARGE`.
+ETag. The comparison reads the file on disk within the editor's size limit.
+A file that has grown past it cannot match any version the editor holds, so
+the save answers `FILE_CHANGED` (412) with no ETag, and the conflict view's
+Keep mine then overwrites with `If-Match: *`, the deliberate replace that
+takes the same one-at-a-time turn.
 
 A write that fails because the disk or quota is full (`ENOSPC` or `EDQUOT`)
 is `STORAGE_FULL` (HTTP 507) on every agent route, and the control plane
@@ -2708,7 +2712,7 @@ mismatch, then lists the members and refuses any absolute or `..` path
 a name discovery ignores, deletes every non-excluded entry of the project
 without following links, moves the extracted entries in, and removes the
 staging directory. The project directory itself is never replaced, because
-its inode is the project's identity (§7.6). Excluded paths such as
+its identity is the project's (§7.6). Excluded paths such as
 `node_modules` are left as they are. The safety point made first is
 required, except when it fails because recovery storage is full; then the
 student may confirm again and restore without it.
@@ -3088,11 +3092,12 @@ less `inactive_file` from `memory.stat`, as the guard counts it (19.4).
 
 Added by the 2026-12 security review (#2444): the agent runs as the
 student, so its answer to an administrator's stop is the workspace's claim.
-The audit row records it as `reportedExited` with `source: "workspace"`,
-and a refusal or no answer tells the administrator to stop the whole workspace with Stop,
-which goes through the controller. The "protected" flags the agent adds to
-the administrator's process list are its claim too. A broker the student
-cannot impersonate is proposed in #2646.
+The audit row records it as `reportedExited` with `source: "workspace"`.
+A refusal, or no answer, points the administrator to stopping the whole
+workspace, which goes through the controller. The agent's own error text is
+capped at 500 characters and is never shown to an administrator. The
+"protected" flags the agent adds to the administrator's process list are its
+claim too. A broker the student cannot impersonate is proposed in #2646.
 
 In Monitor, a row whose process is `stoppable` has a Stop icon button named
 "Stop {name} (PID {pid})". It opens a confirmation, "Stop {name}?" with the
@@ -5646,7 +5651,7 @@ Two outbound paths do not use Node's fetch and have no row. Certificate issuing 
 
 **Operation risk classes and MCP sign-in** (#2468). In Portikus's own operation catalog, Portikus decides each operation's risk class, and an operation that writes or queues work is never `read`. Portikus's own MCP server accepts only scoped Portikus API keys until #2070 adds sign-in. MCP servers used inside a workspace sign in through the CLI there, which keeps the token in the workspace, and the URL broker never stores or logs sign-in URLs, codes or tokens (section 20.4).
 
-**Workspace agent replies** (#2444). Added by the 2026-12 security review (#2444): the workspace agent runs as the student, so its replies are untrusted claims for administrator actions. An administrator's process stop records the agent's answer as reported by the workspace, a refusal points to the workspace's own Stop, and the agent's own error text never reaches an administrator (section 18.3). A broker the student cannot impersonate is proposed in #2646.
+**Workspace agent replies** (#2444). The workspace agent runs as the student, so its replies are untrusted claims for administrator actions. An administrator's process stop records the agent's answer as reported by the workspace, a refusal points to stopping the whole workspace, and the agent's own error text never reaches an administrator (section 18.3). A broker the student cannot impersonate is proposed in #2646.
 
 **The built-in AI** (#2469, #2477). Secrets are scrubbed before anything reaches the provider, untrusted text is marked as data, approvals last 30 minutes and are bound to a session, every paid call checks the cap first, and the provider's own spending limit is the hard stop (section 20.5).
 
@@ -5684,14 +5689,15 @@ prefix `portikus-ws-`; the admin Logs tab shows them as Network warnings.
 Workspaces cannot reach the host's own address on ports 80 and 443: the
 host drops anything from the workspace bridge to those ports.
 
-A workspace's project rows are bounded too, so churning directories under
-`~/projects` cannot grow the control plane without limit (§7.6, "Project
-budget and retention").
+Added by the 2026-12 security review (#2445): a workspace's project rows are
+bounded too, so churning directories under `~/projects` cannot grow the
+control plane without limit (§7.6, "Project budget and retention").
 
 Added by the 2026-12 security review (#2470): the noisy-neighbour run of section 25.2 checks that a workspace flooding its own sockets, files, disk and messages within its quotas does not slow a neighbour.
 
-File relays through the API have their own budgets, so an agent that
-stalls or overruns cannot hold connections open. An editor read is buffered
+Added by the 2026-12 security review (#2441): file relays through the API
+have their own budgets, so an agent that stalls or overruns cannot hold
+connections open. An editor read is buffered
 under the 2 MiB editor cap and 30 seconds, whatever length the agent claims.
 A file or project download keeps its size rule and has no total time
 limit, but is dropped after 60 seconds without a byte. An upload's answer
@@ -5701,8 +5707,8 @@ streaming through the API at once; a fifth is answered 429
 `TOO_MANY_RELAYS`. When the browser goes away the agent request is dropped
 with it and the slot comes back.
 
-A workspace WebSocket has at most 20 of its messages parsed in any one
-second; the rest are dropped unread. Each socket has at most one database
+Added by the 2026-12 security review (#2440): a workspace WebSocket has at
+most 20 of its messages parsed in any one second; the rest are dropped unread. Each socket has at most one database
 operation in flight: messages that arrive meanwhile fold into one later
 update, which keeps an owner's activity report. The workspace watcher does
 not start a poll while its previous poll is still running.
@@ -5918,7 +5924,7 @@ One archive-name rule refuses an empty name, a NUL byte, an absolute name and
 any `..` segment, and zip extraction also refuses a drive prefix such as
 `C:`.
 
-Added by the 2026-12 security review: confinement rests on held directory
+Added by the 2026-12 security review (#2442, #2439): confinement rests on held directory
 handles, not on paths checked once and opened again. The workspace agent opens
 each path component from the handle of the folder above it with `O_NOFOLLOW`,
 through `/proc/self/fd/<n>`, so renaming a folder or swapping it for a link
@@ -5929,7 +5935,8 @@ on the handle that is read. A shared read, and an owner read of a
 secret-looking path, refuses a regular file with more than one link, answered
 as missing, so a hard link cannot show a hidden file under another name;
 owner reads of other files allow hard links. A project download walks the same
-way and leaves such a file out. "Extract here" inflates the zip itself into a
+way and leaves out a multi-link file under a secret-looking name, as it does a
+missing file. "Extract here" inflates the zip itself into a
 fresh staging folder beside the zip, counting bytes and created entries
 (implied folders included) against the caps while it decompresses, and renames
 the folder into place through the handle of the zip's folder; on any failure
@@ -5937,9 +5944,10 @@ nothing is left behind.
 
 Added by the 2026-12 security review (#2467): a shared read is checked against the share's one course. The viewer must still be an instructor of that course on every read, and ending a share stops further reads at once (section 5.2).
 
-A shared read, and every owner operation that changes or exports a project,
-names the directory identity the project row recorded, and the agent refuses
-it when the directory at the slug is another one (section 7.6). A share
+A shared read, and every owner file, Git, checks, archive, rename, duplicate,
+delete and restore call, names the directory identity the project row
+recorded, and the agent refuses it when the directory at the slug is another
+one (section 7.6). The owner-only live sockets do not send it. A share
 therefore never follows a folder name to a replacement directory. A shared
 file read takes one of the workspace's relay slots and the owner's read
 budgets (section 11.2): a file shown as text is read whole under the editor's
@@ -6068,7 +6076,7 @@ Added by Epic 69 (ADR 0080): the AI key is a provider's secret that the administ
 
 Added by the 2026-12 security review: in production no workspace receives a shared institutional provider key (#2419, section 10.6). Before anything reaches the AI provider, secret-looking values in tool results, log text and alert details are replaced with a marker, and the stored provider key is tied to the address it was saved with (#2469, section 20.5). A whole-server restore revokes every API key (#2424, section 24.9). Changing or turning off any alert destination requires the step-up proof (#2473, section 5.3).
 
-Added by Epic 88 (#2476): text a workspace wrote never reaches a platform log or a browser through an error. The API answers every workspace-agent failure with fixed wording for its code and never relays the agent's message; the one exception is the shared fixed sentence for an unknown Git ref, relayed only on an exact match. A request log line names the error code only, never the response body's message. The agent never logs Git's standard error (§7.6, STACK.md section 15, ADR 0012).
+Added by the 2026-12 security review (#2476, #2490): text a workspace wrote never reaches a platform log or a browser through an error. The API answers every workspace-agent failure with fixed wording for its code and never relays the agent's message; the only exceptions are two shared fixed sentences, one for an unknown Git ref and one for "This project is not a Git repository.", each relayed only on an exact match. A request log line names the error code only, never the response body's message. The agent never logs Git's standard error, at any level (§7.6, STACK.md section 15, ADR 0012).
 
 Added by Epic 85 (#2494): Ansible tasks that render files holding secrets (the API, worker and controller environment files) never show their content in Ansible's output or its `--diff`.
 
@@ -7342,6 +7350,10 @@ Migration `0024_process_snapshots` (section 20.1, Epic 21, ADR 0037): a new tabl
 - `0077_roster_daily_at` (section 5.2): `lti_contexts.roster_daily_at`, the daily roster job's last attempt, which only that job sets.
 - `0078_assistant_approval_session` (section 20.5): `assistant_approvals.session_id`, the session an approval is bound to, and expires every card still pending, writing the same events as the sweep.
 
+### Added by Epic 88
+
+- `0079_project_missing_since` (section 7.6): `projects.missing_since`, a nullable timestamp for when a listing first found the row's directory gone, cleared when it returns. Every existing row starts with none, so nothing is deleted on upgrade.
+
 ## 27. API principles
 
 The UI should communicate with the platform through documented APIs.
@@ -7358,6 +7370,8 @@ Requirements:
 - API schemas suitable for code generation where practical.
 
 Added by Epic 66 (section 10.8): the workspace agent's chat-switch errors are structured codes. `CHAT_BUSY` (409) means a reply, a card or a `!` command is running; the API shows it as 409 `BUSY`. `CHAT_SAME_AGENT` (409) means the chat already runs that agent; the API treats the switch as done. `CHAT_SWITCH_TIMEOUT` (504) means the host did not prepare the swap in time; the API shows it as 503 `AGENT_UNAVAILABLE`, "could not switch", not as busy. A second switch of the same chat while one is in progress gets 409 `BUSY` from the API.
+
+Added by the 2026-12 security review: `TOO_MANY_RELAYS` (429) means the workspace already has four file relays streaming through the API (section 24.2). `PROJECT_LIMIT` (409) means the workspace holds its 500 project rows (section 7.6). The workspace agent sorts a failed clone, template or `git init` into `GIT_AUTH_REQUIRED`, `GIT_REPO_NOT_FOUND`, `GIT_UNREACHABLE`, `GIT_TIMED_OUT`, `GIT_OUTPUT_TOO_LARGE` or `GIT_FAILED`; these are the agent's codes, and the API answers each as `GIT_FAILED` with a fixed message for that code (sections 7.6 and 24.8). A full disk stays `STORAGE_FULL`.
 
 OpenAPI or an equivalent machine-readable schema is strongly preferred for HTTP APIs.
 
