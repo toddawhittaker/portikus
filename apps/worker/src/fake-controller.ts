@@ -206,6 +206,14 @@ export class FakeControllerClient implements ControllerClient {
 		return this.replaceHomeResult;
 	}
 
+	/** Set to an Error to make workspace deletes fail. */
+	deleteWorkspaceError: Error | null = null;
+
+	async deleteWorkspace(name: string): Promise<void> {
+		this.calls.push({ method: "deleteWorkspace", args: [name] });
+		if (this.deleteWorkspaceError) throw this.deleteWorkspaceError;
+	}
+
 	egressResult: EgressApplyStatus | Error = {
 		appliedVersion: null,
 		appliedAt: null,
