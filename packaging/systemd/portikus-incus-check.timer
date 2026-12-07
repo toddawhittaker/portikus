@@ -1,0 +1,12 @@
+# Portikus daily Incus release check: runs portikus-incus-check.service.
+[Unit]
+Description=Daily Portikus check for a newer Incus release
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+OnBootSec=20min
+
+[Install]
+WantedBy=timers.target

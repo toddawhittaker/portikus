@@ -46,7 +46,7 @@ GRANT SELECT (triage_enabled, triage_forward) ON ai_settings TO "portikus-worker
 GRANT INSERT (id, shutdown_grace_seconds) ON settings TO "portikus-worker";
 GRANT UPDATE (egress_applied_version, egress_applied_at, egress_apply_error,
 	controller_checked_at, alert_reboot_raised, alert_signin_raised,
-	alert_root_fs_raised)
+	alert_root_fs_raised, alert_incus_raised)
 	ON settings TO "portikus-worker";
 
 GRANT SELECT, UPDATE ON workspaces, terminals, projects, backup_status

@@ -5812,6 +5812,8 @@ The host applies kernel hardening settings where workspace workloads
 allow, and the administrator is told when a security update needs a
 reboot (#1137). Added by Epic 58.2: the worker keeps whether that notice is raised in the `settings` row, so a restart of the worker does not repeat it, and a notice raised again after the need clears is sent once more.
 
+Incus comes from Zabbly's `stable` channel and is updated by the administrator, not automatically, because an untested release can break the controller or interrupt workspaces. The administrator is told when a newer one is available (#2404). A root timer, `portikus-incus-check`, runs daily after `apt-daily` and writes the installed and candidate versions of the `incus` package from apt's index to `/var/lib/portikus/incus/status.json`; it never refreshes the index or installs anything. The worker reads that file on its alert tick, which gives it no new permission. When the two versions differ it sends one warning that names both, and records that in `settings.alert_incus_raised`, so a restart of the worker does not repeat it and a newer candidate while the notice is raised does not send another. When the versions match again the flag clears, so the next release is announced. A missing or unreadable file changes nothing.
+
 ### 24.5 Nested Docker
 
 Nested Docker privileges must terminate at the workspace boundary.
@@ -7326,6 +7328,7 @@ Migration `0024_process_snapshots` (section 20.1, Epic 21, ADR 0037): a new tabl
 
 - `0052_terminal_kind` (Epic 58, ADR 0069): `terminals.kind`, text with a check constraint (`terminal` or `chat`, default `terminal`), so existing rows read as terminals. Nothing about a chat's content is stored.
 - `0054_alert_state` (Epic 58.2, sections 24.4 and 24.13): `settings.alert_reboot_raised`, `alert_signin_raised` and `alert_root_fs_raised`, boolean, not null, default false, so a raised administrator alert is not announced again after a worker restart.
+- `0082_alert_incus` (section 24.4): `settings.alert_incus_raised`, boolean, not null, default false, so a raised newer-Incus alert is not announced again after a worker restart.
 
 ### Added by Epic 68
 
@@ -8933,6 +8936,7 @@ Acceptance:
 
 - at 360, 420 and 800 px the work area fills the width, and each drawer traps focus, closes on Escape and returns focus to its button, while a toast and the chat announcer stay reachable;
 - a reboot, sign-in spike or full-disk alert is sent once across a worker restart, and again after it clears and returns;
+- a newer Incus release is announced once, naming both versions, and again only after the installed version has caught up; a missing or malformed status file sends nothing;
 - a link with any scheme but http or https stays plain text in the composer, and a fenced link target cannot start a second link;
 - a paste that was sent in a message is never deleted by a later double paste.
 
