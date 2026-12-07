@@ -47,10 +47,13 @@ let notifyFile: string;
 let controller: FakeControllerClient;
 let mail: { to: string; subject: string; text: string }[];
 let mailFails: boolean;
+/** Runs while the mail server takes a message, to change things mid-send. */
+let duringSend: (() => Promise<void>) | null;
 
 const factory = (() => ({
 	sendMail: async (message: { to: string; subject: string; text: string }) => {
 		if (mailFails) throw Object.assign(new Error("550 no"), { code: "EENVELOPE" });
+		await duringSend?.();
 		mail.push(message);
 		return {};
 	},
@@ -93,6 +96,7 @@ beforeEach(async () => {
 	controller = new FakeControllerClient();
 	mail = [];
 	mailFails = false;
+	duringSend = null;
 });
 
 let courseCount = 0;
@@ -141,6 +145,18 @@ async function setMonths(months: number): Promise<void> {
 		.set({ student_retention_months: months })
 		.where("id", "=", 1)
 		.execute();
+}
+
+/** Let `days` pass: every recorded date, closes and removals included, moves back. */
+async function passDays(days: number): Promise<void> {
+	const back = sql`make_interval(days => ${days})`;
+	await sql`update users set retention_warned_at = retention_warned_at - ${back}
+		where retention_warned_at is not null`.execute(tdb.db);
+	await sql`update lti_contexts set closed_at = closed_at - ${back}
+		where closed_at is not null`.execute(tdb.db);
+	await sql`update lti_membership_removals set removed_at = removed_at - ${back}`.execute(
+		tdb.db,
+	);
 }
 
 /** Move the recorded warning back, as if `days` had passed since it was sent. */
@@ -296,7 +312,13 @@ describe.skipIf(skip)("the warning", () => {
 		expect(mail[0]?.to).toBe("pat@example.edu");
 		expect(mail[0]?.subject).toBe("Your Portikus work will be deleted");
 		expect(mail[0]?.text).toContain("https://portikus.school.edu/course-closed");
-		const date = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+		// The date comes from the database's clock, the one the deletion uses.
+		const db = await sql<{
+			date: string;
+		}>`select to_char((now() + interval '30 days') at time zone 'UTC', 'YYYY-MM-DD') as date`.execute(
+			tdb.db,
+		);
+		const date = db.rows[0]?.date;
 		expect(mail[0]?.text).toContain(`on or after ${date} (UTC)`);
 		const notices = await tdb.db
 			.selectFrom("notifications")
@@ -325,6 +347,46 @@ describe.skipIf(skip)("the warning", () => {
 				"If you think this is a mistake, ask your instructor or administrator.",
 			].join("\n"),
 		);
+	});
+
+	test("administrators hear once per run how many were warned, with no names", async () => {
+		const admin = await insertTestUser(tdb.db, { role: "administrator" });
+		await student({ email: "one@example.edu" });
+		await student({ email: "two@example.edu" });
+		await runStudentRetention(deps());
+		await runStudentRetention(deps());
+
+		const notices = await tdb.db
+			.selectFrom("notifications")
+			.select(["tone", "title", "body"])
+			.where("user_id", "=", admin)
+			.execute();
+		expect(notices).toHaveLength(1);
+		expect(notices[0]).toMatchObject({
+			tone: "warning",
+			title: "Students warned of data deletion",
+		});
+		expect(notices[0]?.body).toMatch(
+			/^2 students were warned that their data will be deleted on or after \d{4}-\d{2}-\d{2} \(UTC\)/,
+		);
+		expect(notices[0]?.body).not.toMatch(/example\.edu/);
+	});
+
+	test("a warning the database did not record is not counted as given", async () => {
+		const admin = await insertTestUser(tdb.db, { role: "administrator" });
+		const id = await student();
+		// A hold lands while the mail server takes the email.
+		duringSend = async () => {
+			await tdb.db
+				.updateTable("users")
+				.set({ retention_hold: true })
+				.where("id", "=", id)
+				.execute();
+		};
+		const result = await runStudentRetention(deps());
+		expect(result).toMatchObject({ warned: 0, unwarned: 1 });
+		expect(await warnedAt(id)).toBeNull();
+		expect(await countFor("notifications", "user_id", admin)).toBe(0);
 	});
 
 	test("is sent once, not every day", async () => {
@@ -486,13 +548,45 @@ describe.skipIf(skip)("changing the setting", () => {
 		expect(await exists(id)).toBe(true);
 	});
 
-	test("a longer setting moves the date out, even for a student warned long ago", async () => {
+	test("a longer setting voids the warning; a fresh one comes 30 days before the new date", async () => {
 		const id = await student({ closedDaysAgo: 750 });
-		await runStudentRetention(deps());
-		await ageWarning(id, 40);
+		expect((await runStudentRetention(deps())).warned).toBe(1);
 		await setMonths(36);
-		expect((await runStudentRetention(deps())).deleted).toBe(0);
+
+		// Past the date the first email named: kept, and no new email yet.
+		await passDays(40);
+		expect(await runStudentRetention(deps())).toMatchObject({ warned: 0, deleted: 0 });
 		expect(await exists(id)).toBe(true);
+
+		// About 15 days before the new due date, a fresh warning goes out.
+		await passDays(300);
+		expect(await runStudentRetention(deps())).toMatchObject({ warned: 1, deleted: 0 });
+		expect(mail).toHaveLength(2);
+
+		// Past the new date, but the fresh warning is only 29 days old.
+		await passDays(29);
+		expect((await runStudentRetention(deps())).deleted).toBe(0);
+		await passDays(1);
+		expect((await runStudentRetention(deps())).deleted).toBe(1);
+		expect(await exists(id)).toBe(false);
+	});
+
+	test("a setting change waits for a deletion already under way", async () => {
+		const id = await student();
+		await runStudentRetention(deps());
+		await ageWarning(id, 31);
+		await tdb.db.transaction().execute(async (trx) => {
+			const claimed = await sql<{
+				ok: boolean;
+			}>`select public.retention_claim_student(${id}) as ok`.execute(trx);
+			expect(claimed.rows[0]?.ok).toBe(true);
+			await expect(
+				tdb.db.transaction().execute(async (other) => {
+					await sql`set local lock_timeout = '200ms'`.execute(other);
+					await sql`update settings set student_retention_months = 36`.execute(other);
+				}),
+			).rejects.toThrow(/lock timeout/);
+		});
 	});
 });
 
