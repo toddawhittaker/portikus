@@ -523,6 +523,122 @@ chmod +x "${work}/samesecond/date"
 expect "a replace that would overwrite a kept key is refused, and both keys stay" \
   "[ \"\$(cat '${work}/answer')\" = 'error busy' ] && grep -qx '${server_secret}' '${hdir}/${kept}' && grep -qx '${offsite_secret}' '${hdir}/age-key.txt'"
 
+echo "--- the backup key helper keeps the key and recipients together (SPEC.md 24.9) ---"
+# The nightly backup refuses to start unless the key it signs with is one of
+# the recipients, so every outcome below ends with a real backup start.
+pair_matches() { # the installed key's public half is in the recipients file
+  grep -qxF "$(age-keygen -y "${hdir}/age-key.txt")" "${hdir}/recipients.txt"
+}
+backup_starts() { # a backup runs to the end; its set is kept in last-set, and removed by the next call
+  rm -rf "${sets:?}/$(cat "${work}/last-set" 2>/dev/null)"
+  : >"${work}/last-set"
+  : >"${work}/before-backup"
+  FAKE_ROOT=1 PATH="${work}/bin:${PATH}" PORTIKUS_BACKUP_DIR="$backups" \
+    PORTIKUS_BACKUP_RECIPIENTS="${hdir}/recipients.txt" PORTIKUS_BACKUP_MAC_KEY="${hdir}/age-key.txt" \
+    bash "${lib}/portikus-backup" --local >"${work}/out" 2>&1 || return 1
+  find "$sets" -mindepth 1 -maxdepth 1 -type d -name '20*' -newer "${work}/before-backup" -printf '%f\n' | sort | tail -1 >"${work}/last-set"
+  [ -s "${work}/last-set" ]
+}
+# A real age-keygen that pauses after reading the installed key, which holds
+# one helper between its read and its writes while another request arrives.
+real_keygen=$(command -v age-keygen)
+mkdir -p "${work}/stall"
+cat >"${work}/stall/age-keygen" <<EOF
+#!/usr/bin/env bash
+"$real_keygen" "\$@"
+rc=\$?
+if [ -n "\${STALL_FOR:-}" ] && [ "\${*: -1}" = "\${STALL_KEY:-}" ]; then sleep "\$STALL_FOR"; fi
+exit \$rc
+EOF
+chmod +x "${work}/stall/age-keygen"
+stalled_helper() { # VERB FILE ANSWER -- the helper, paused after it reads the installed key
+  { printf '%s\n' "$1"; cat "$2"; } | PATH="${work}/stall:${PATH}" STALL_FOR=2 STALL_KEY="${hdir}/age-key.txt" \
+    PORTIKUS_BACKUP_KEY_DIR="$hdir" PORTIKUS_BACKUP_LOCK="$lockfile" bash "$helper" >"$3" 2>/dev/null &
+}
+
+# A same-key upload and a replacement arrive together, in each order.
+fresh_helper
+cp "${hdir}/age-key.txt" "${work}/server.txt"
+stalled_helper import "${work}/server.txt" "${work}/slow-answer"
+sleep 0.7
+run_helper import-replace "${work}/offsite.txt"
+fast=$(cat "${work}/answer")
+wait
+expect "concurrent_same_key_upload_and_replacement: a same-key upload held over its read leaves one matching pair" \
+  "pair_matches && [ \"\$(wc -l <'${hdir}/recipients.txt')\" = 1 ] && [[ '$fast' == 'ok installed '* || '$fast' == 'error busy' ]]"
+expect "...and a backup starts" "backup_starts"
+run_helper import-replace "${work}/offsite.txt"
+expect "...and the replacement, tried again, lands" \
+  "[[ \"\$(cat '${work}/answer')\" == 'ok '* ]] && pair_matches && grep -qx '${offsite_recipient}' '${hdir}/recipients.txt' && backup_starts"
+fresh_helper
+held_recipient=$(cat "${hdir}/recipients.txt")
+stalled_helper import-replace "${work}/offsite.txt" "${work}/slow-answer"
+sleep 0.7
+run_helper import "${work}/server.txt"
+fast=$(cat "${work}/answer")
+wait
+expect "concurrent_same_key_upload_and_replacement: a replacement held over its read leaves one matching pair" \
+  "pair_matches && [ \"\$(cat '${work}/slow-answer')\" = 'ok installed ${offsite_recipient} ${held_recipient}' ] && [ '$fast' = 'error busy' ] && [ \"\$(cat '${hdir}/recipients.txt')\" = '${offsite_recipient}' ]"
+expect "...and a backup starts" "backup_starts"
+
+# The replacement is killed just before each of its steps (the link to the
+# kept key, then the renames): the pair stays usable and a retry lands.
+cat >"${work}/stall/step" <<'EOF'
+#!/usr/bin/env bash
+# step REAL ARGS... -- run the real command, unless it is the numbered step to die at.
+n=$(($(cat "$STEP_COUNT" 2>/dev/null || echo 0) + 1))
+echo "$n" >"$STEP_COUNT"
+real=$1; shift
+[ "$n" != "${DIE_AT:-0}" ] || kill -9 "$PPID"
+exec "$real" "$@"
+EOF
+chmod +x "${work}/stall/step"
+for name in ln mv; do
+  # shellcheck disable=SC2016  # the wrapper expands these when it runs
+  printf '#!/usr/bin/env bash\nexec "%s/stall/step" "$(PATH=/usr/bin:/bin command -v %s)" "$@"\n' "$work" "$name" >"${work}/stall/${name}"
+  chmod +x "${work}/stall/${name}"
+done
+for die_at in 1 2 3 4; do
+  fresh_helper
+  : >"${work}/steps"
+  { printf 'import-replace\n'; cat "${work}/offsite.txt"; } | PATH="${work}/stall:${PATH}" DIE_AT=$die_at STEP_COUNT="${work}/steps" \
+    PORTIKUS_BACKUP_KEY_DIR="$hdir" PORTIKUS_BACKUP_LOCK="$lockfile" bash "$helper" >"${work}/answer" 2>/dev/null
+  expect "interrupted_key_replacement_keeps_a_usable_pair: killed before step ${die_at}, the pair matches" "pair_matches"
+  expect "...a backup starts" "backup_starts"
+  sleep 1
+  run_helper import-replace "${work}/offsite.txt"
+  expect "...and the replacement, tried again, lands with one recipient" \
+    "[[ \"\$(cat '${work}/answer')\" == 'ok '* ]] && pair_matches && [ \"\$(cat '${hdir}/recipients.txt')\" = '${offsite_recipient}' ] && backup_starts"
+done
+
+# What the code does with replaced keys: it keeps every one, root-only, and
+# never deletes it, so a set made before a replacement still restores.
+fresh_helper
+cp "${hdir}/age-key.txt" "${work}/server.txt"
+backup_starts
+made=$(cat "${work}/last-set")
+run_helper import-replace "${work}/offsite.txt"
+kept_old=$(find "$hdir" -maxdepth 1 -name 'age-key.txt.replaced-*' | head -1)
+copy_with() { # KEY -- restore-copy.sh --local of the set made before the replacement
+  : >"$log"
+  PATH="${work}/bin:${PATH}" PORTIKUS_BACKUP_KEY="$1" \
+    bash "${repo}/infra/host/restore-copy.sh" --local copy 127.0.0.1 "${sets}/${made}" "$INST" "restored-${made:0:4}-${made:4:2}-${made:6:2}-${made:9:4}" >"${work}/out" 2>&1
+}
+copy_with "${hdir}/age-key.txt"
+expect "the replacement key cannot open a set made before the replacement" "[ $? != 0 ] && ! grep -q 'does not match' '${work}/out'"
+copy_with "$kept_old"
+expect "a set made before a replacement restores through restore-copy.sh with the kept key" \
+  "[ $? = 0 ] && cmp -s '${fakes}/stream' '${work}/home.tar.gz'"
+fresh_helper
+for _ in 1 2; do
+  run_helper import-replace "${work}/offsite.txt"
+  sleep 1
+  run_helper import-replace "${work}/server.txt"
+  sleep 1
+done
+expect "no replaced key is ever deleted: four replacements leave four kept keys" \
+  "[ \"\$(find '$hdir' -maxdepth 1 -name 'age-key.txt.replaced-*' | wc -l)\" = 4 ]"
+
 rm -rf "$hdir"
 install -d -m 0700 "$hdir"
 run_helper export
