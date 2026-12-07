@@ -980,7 +980,8 @@ the student deletes the old row, which leaves the replacement in place, the
 next listing discovers it under the rule above. The control plane sends the
 row's recorded identity in `x-portikus-directory-id` with every agent call
 for that project: the owner's file, Git, checks, archive, rename, duplicate,
-Git init and delete calls, and every shared read (§5.2), so neither the owner
+Git init and delete calls, a recovery restore and the safety point taken
+before it, and every shared read (§5.2), so neither the owner
 nor an instructor holding the old project's share reaches the replacement. A
 row with no identity recorded yet is served as before until a listing records
 one.
