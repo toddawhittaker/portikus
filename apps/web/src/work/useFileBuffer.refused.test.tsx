@@ -77,3 +77,40 @@ it("still opens a conflict when the disk holds someone else's text", async () =>
 	expect(result.current.state.conflict).toEqual({ etag: "v3", text: "theirs" });
 	expect(result.current.state.text).toBe("ab");
 });
+
+/** Refuse the first save as `refusal` does, with `disk` on disk, and answer "Keep mine". */
+async function keepMineAfter(refusal: string, disk: object) {
+	mocks.mutateAsync
+		.mockRejectedValueOnce(new mocks.FileConflictError(refusal))
+		.mockResolvedValueOnce({ etag: "v9" });
+	mocks.refetch.mockResolvedValue({ data: disk });
+	const { result } = mount();
+	await act(async () => {});
+	act(() => result.current.onChange("mine"));
+	await act(async () => {
+		result.current.saveNow();
+	});
+	expect(result.current.state.status).toBe("conflict");
+	await act(async () => {
+		result.current.keepMine();
+	});
+	return result;
+}
+
+it("Keep mine overwrites a file grown past the editor limit, whose refusal names no version", async () => {
+	// Past the limit the file has no etag to save against, so the student's
+	// deliberate overwrite is the wildcard (SPEC.md §13.5).
+	const result = await keepMineAfter("", {
+		text: "",
+		etag: "",
+		size: 3_000_000,
+		tooLarge: true,
+	});
+	expect(mocks.mutateAsync).toHaveBeenLastCalledWith({ text: "mine", etag: "*" });
+	expect(result.current.state.status).toBe("saved");
+});
+
+it("Keep mine still saves against the version the conflict named", async () => {
+	await keepMineAfter("v3", { text: "theirs", etag: "v3", size: 6 });
+	expect(mocks.mutateAsync).toHaveBeenLastCalledWith({ text: "mine", etag: "v3" });
+});

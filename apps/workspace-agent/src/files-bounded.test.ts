@@ -149,10 +149,34 @@ test("a save's etag check stops at the byte limit when the file on disk grows", 
 		headers: { "if-match": sha256(original) },
 	});
 
-	expect(response.statusCode).toBe(413);
-	expect(response.json().error.code).toBe("FILE_TOO_LARGE");
+	// Past the budget the file can match no etag the editor holds: it changed,
+	// and the editor offers its reload-or-overwrite choice (SPEC.md §13.5).
+	expect(response.statusCode).toBe(412);
+	expect(response.json().error.code).toBe("FILE_CHANGED");
+	expect(response.headers.etag).toBeUndefined();
 	expect(reads.total).toBeLessThanOrEqual(MAX_EDITOR_FILE_BYTES + 1);
 	expect((await readFileFs(path)).length).toBe(start + 1024 * 1024);
+});
+
+test("a file that grows past the byte limit while a save is in flight answers FILE_CHANGED", async () => {
+	const path = join(project, "notes.txt");
+	await writeFileFs(path, "one");
+	const body = new PassThrough();
+	const saving = writeFileLib(homeDir, "alpha", "notes.txt", body, {
+		ifMatch: sha256("one"),
+	});
+	body.write("two");
+	// The temporary file appears once the first condition check has passed.
+	await vi.waitFor(async () => {
+		expect((await readdir(project)).some((name) => name.includes(".portikus-"))).toBe(
+			true,
+		);
+	});
+	await writeFileFs(path, Buffer.alloc(MAX_EDITOR_FILE_BYTES + 1, 0x61));
+	body.end();
+
+	await expect(saving).rejects.toMatchObject({ code: "FILE_CHANGED", etag: null });
+	expect((await readFileFs(path)).length).toBe(MAX_EDITOR_FILE_BYTES + 1);
 });
 
 test.skipIf(!haveMkfifo)(

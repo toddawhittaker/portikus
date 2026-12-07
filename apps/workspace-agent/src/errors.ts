@@ -14,12 +14,13 @@ export class AgentFailure extends Error {
 
 /**
  * A stale conditional write. It carries the file's current etag so the route
- * can return it as an ETag header and the editor can recover (SPEC.md §13.5).
+ * can return it as an ETag header and the editor can recover (SPEC.md §13.5),
+ * or null for a file past the editor's budget, which has no etag to offer.
  */
 export class FileChanged extends AgentFailure {
-	readonly etag: string;
+	readonly etag: string | null;
 
-	constructor(etag: string) {
+	constructor(etag: string | null) {
 		super("FILE_CHANGED", "the file changed on disk since it was read");
 		this.name = "FileChanged";
 		this.etag = etag;
@@ -179,7 +180,7 @@ export function sendError(
 	error: unknown,
 	fallback: AgentErrorCode = "INTERNAL",
 ) {
-	if (error instanceof FileChanged) {
+	if (error instanceof FileChanged && error.etag !== null) {
 		reply.header("etag", error.etag);
 	}
 	if (error instanceof AgentFailure) {
