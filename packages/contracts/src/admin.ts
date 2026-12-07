@@ -442,6 +442,12 @@ export type AdminProcessSnapshot = z.infer<typeof AdminProcessSnapshot>;
 export const NOT_INVITED_PATH = "/not-invited";
 
 /**
+ * Where a sign-in is sent when an account made under an earlier sign-in
+ * provider already has its ID (SPEC.md section 24.13).
+ */
+export const ACCOUNT_CONFLICT_PATH = "/account-conflict";
+
+/**
  * The body of `POST /admin/invitations`. `username` is an Entra user
  * principal name or an LDAP username, matched instead of email for those
  * providers; leave it out to match the email (SPEC.md section 24.13).

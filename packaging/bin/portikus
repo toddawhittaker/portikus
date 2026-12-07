@@ -17,6 +17,9 @@ RESTORE=/usr/lib/portikus/backup/portikus-restore
 CERTIFICATE_JOB=/usr/lib/portikus/certificate-job
 RESET_ADMIN_MAIN=/usr/lib/portikus/api/node_modules/@portikus/auth/dist/reset-admin-main.js
 NODE=/usr/lib/portikus/node/bin/node
+DEX=/usr/local/bin/dex
+IMAGES_DIR=/var/lib/portikus/images
+CODING_AGENTS_DIR=/var/lib/portikus/coding-agents
 ANSIBLE_DIR=/usr/share/portikus/ansible
 CONFIG_FILE=/etc/portikus/portikus.yaml
 SECRETS_FILE=/etc/portikus/secrets.yaml
@@ -30,6 +33,7 @@ usage() {
   cat <<EOF
 Usage: portikus setup [--follow]
        portikus status
+       portikus versions
        portikus reset-admin [--email ADDRESS] [--if-missing]
        portikus backup-channel pull|report
        portikus restore [--check] [--start-check] [--unverified] [--key FILE] STAMP
@@ -44,6 +48,12 @@ setup        Apply ${CONFIG_FILE} to this host with the shipped Ansible
                        succeeded, 1 otherwise
 status       Show the package version and the state of each unit the
              package ships or setup installs.
+
+versions     List the running version of the kernel, Incus, Caddy, Dex,
+             PostgreSQL, Node, the Portikus package, the workspace image
+             and Docker in it, and the Claude Code and Codex the
+             workspaces share, one per line.  A version that cannot be
+             read prints unknown, and the command exits 1.
 
 reset-admin  Give the local administrator a new one-time password, the
              administrator role, and a working account, and end its
@@ -243,6 +253,80 @@ status() {
     echo "The local administrator is made once the site serves its public certificate (checked hourly)."
     echo "Then read its one-time password with: sudo cat ${PASSWORD_FILE}"
   fi
+}
+
+# One line of `versions`; a value that holds no digit is not a version, and
+# a missing one ends the command with a failure once every line is printed.
+version_line() {
+  case "$2" in
+    *[0-9]*) ;;
+    *)
+      set -- "$1" unknown
+      versions_failed=1
+      ;;
+  esac
+  printf '%-16s %s\n' "$1" "$2"
+}
+
+# The first word of the first line of standard input.
+first_word() {
+  sed -n '1s/^[[:space:]]*\([^[:space:]]*\).*/\1/p'
+}
+
+# The value of "key" under "section" in the JSON file $1, as text, or nothing.
+json_value() {
+  python3 -c 'import json, sys
+try:
+    value = json.load(open(sys.argv[1]))
+    for key in sys.argv[2:]:
+        value = value[key]
+    if isinstance(value, str):
+        print(value)
+except (OSError, ValueError, KeyError, TypeError):
+    pass' "$@" 2>/dev/null || true
+}
+
+# The version a coding agent's `current` link names; its folder name was
+# checked as a version when the image job installed it, so nothing of the
+# agent runs here, as root.
+agent_version() {
+  target="$(readlink "${CODING_AGENTS_DIR}/$1/current" 2>/dev/null || true)"
+  printf '%s' "${target}" | grep -Ex '[0-9]{1,4}[.][0-9]{1,4}[.][0-9]{1,6}' || true
+}
+
+# What the server runs now, for the maintainer who must answer a published
+# vulnerability (docs/SPEC.md section 24.12). Each source is read with a
+# fixed command and prints one line; Docker is the workspace image's, since
+# the host runs none.
+versions() {
+  if [ "$(id -u)" != 0 ]; then
+    echo "portikus: versions must run as root: sudo portikus versions" >&2
+    exit 1
+  fi
+  if [ $# -ne 0 ]; then
+    usage >&2
+    exit 2
+  fi
+  versions_failed=0
+  image="$(json_value "${IMAGES_DIR}/aliases.json" default)"
+  # The name picks a folder, so only a version shaped like an image's may.
+  if printf '%s' "${image}" | grep -Eqx '[0-9]{4}[.][0-9]{2}[.][0-9]+([-][A-Za-z0-9.]+)?'; then
+    manifest="${IMAGES_DIR}/${image}/manifest.json"
+  else
+    image="" manifest=/nonexistent
+  fi
+  version_line kernel "$(uname -r 2>/dev/null || true)"
+  version_line incus "$(incus --version 2>/dev/null | first_word || true)"
+  version_line caddy "$(caddy version 2>/dev/null | first_word || true)"
+  version_line dex "$("${DEX}" version 2>/dev/null | sed -n 's/^Dex Version:[[:space:]]*//p' | first_word || true)"
+  version_line postgresql "$(runuser -u postgres -- psql -Atqc 'SHOW server_version' 2>/dev/null | first_word || true)"
+  version_line node "$("${NODE}" --version 2>/dev/null | first_word || true)"
+  version_line portikus "$(dpkg-query -W -f '${Version}' portikus 2>/dev/null || true)"
+  version_line workspace-image "${image}"
+  version_line docker "$(json_value "${manifest}" tools docker | sed -n 's/^Docker version \([^,[:space:]]*\).*/\1/p')"
+  version_line claude-code "$(agent_version claude)"
+  version_line codex "$(agent_version codex)"
+  exit "${versions_failed}"
 }
 
 # The host's backup timer calls this over SSH (SPEC.md section 24.9, ADR 0040).
@@ -475,6 +559,10 @@ case "${1:-}" in
     ;;
   status)
     status
+    ;;
+  versions)
+    shift
+    versions "$@"
     ;;
   reset-admin)
     shift

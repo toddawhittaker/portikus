@@ -32,7 +32,7 @@ dex_font_matches() {
 
 shellcheck_all() {
   find . -name '*.sh' -not -path './node_modules/*' -not -path './dist/*' -not -path './.claude/*' -print0 | xargs -0 shellcheck \
-    && shellcheck packaging/debian/config packaging/scripts/* packaging/bin/portikus packaging/backup/backup-key infra/host/portikus-backup-export
+    && shellcheck packaging/debian/config packaging/scripts/* packaging/bin/portikus packaging/incus/incus-check packaging/backup/backup-key infra/host/portikus-backup-export
 }
 
 run_group() {
@@ -116,7 +116,9 @@ run_group() {
       check bash packaging/tests/enable-units-test.sh
       check bash packaging/tests/prerm-units-test.sh
       check bash packaging/tests/status-units-test.sh
+      check bash packaging/tests/versions-test.sh
       check bash packaging/tests/systemd-hardening-test.sh
+      check bash packaging/tests/incus-check-test.sh
       check bash packaging/tests/agents-links-order-test.sh
       check bash packaging/tests/agent-tree-check-test.sh
       check bash packaging/tests/preview-site-warning-test.sh
