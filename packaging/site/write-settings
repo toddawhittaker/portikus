@@ -6,13 +6,15 @@ address or sign-in change from the admin page (SPEC.md section 21.12, ADR
 0059), so both write the same keys from the same answers.
 
 Usage:
-  write-settings [--etc DIR] [--public-port PORT]
+  write-settings [--etc DIR] [--public-port PORT] [--check-accounts]
       Read the answers from the environment: PK_<question> for each question
       in settings-keys, and PK_OWNED and PK_SECRET_KEYS, the keys this owns.
       Values come through the environment so no secret is ever an argument.
       Writes both files, keeping every key it does not own, and prints what
       is still missing, one item per line. --public-port sets
       portikus_public_port, which no question asks (443 removes it).
+      --check-accounts, which postinst passes, refuses a sign-in switch that
+      accounts are not carried over to, writing nothing and exiting 1.
   write-settings [--etc DIR] [--keys FILE] read
       Print the answers portikus.yaml holds, as JSON, the way the debconf
       config script reads them back: {"answers": {question: text},
@@ -20,9 +22,14 @@ Usage:
       Never a secret's value.
 """
 
+import base64
 import json
 import os
+import pwd
+import shutil
+import subprocess
 import sys
+import urllib.parse
 
 import yaml
 
@@ -72,6 +79,159 @@ SECRET_NAMES = {
 }
 # Blank means the first Cloudflare token covers the preview wildcard too.
 OPTIONAL_SECRETS = ("portikus_cloudflare_preview_api_token",)
+
+
+# packages/contracts DEX_ACCOUNT_ISSUER: the issuer every Dex account is stored under.
+DEX_ACCOUNT_ISSUER = "urn:portikus:dex"
+LDAP_DEFAULT_PORT = 636
+DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def issuer_key(raw):
+    """An OIDC issuer as the API keys it: scheme and host in lower case, no default port or trailing slash."""
+    trimmed = raw.strip()
+    url = urllib.parse.urlsplit(trimmed)
+    try:
+        port = url.port
+    except ValueError:
+        port = None
+    if not url.scheme or not url.hostname:
+        return trimmed.rstrip("/")
+    host = "[%s]" % url.hostname if ":" in url.hostname else url.hostname
+    if port is not None and port != DEFAULT_PORTS.get(url.scheme.lower()):
+        host += ":%d" % port
+    return "%s://%s%s%s" % (url.scheme.lower(), host, url.path.rstrip("/"), "?" + url.query if url.query else "")
+
+
+def ldap_key(host, user_base_dn):
+    """A directory as the API keys it: host:port in lower case (636 by default), the base DN normalised."""
+    host = host.strip().lower()
+    if not (":" in host and host.rsplit(":", 1)[1].isdigit()):
+        host += ":%d" % LDAP_DEFAULT_PORT
+    dn = ",".join("=".join(side.strip() for side in part.split("=")) for part in user_base_dn.lower().split(","))
+    return host + "/" + dn
+
+
+def namespace_of(settings):
+    """The upstream namespace accounts on this provider are bound to, as apps/api's providerNamespace
+    writes users.upstream_issuer (SPEC.md section 24.13)."""
+    provider = settings.get("portikus_dex_upstream") or "none"
+
+    def text(key):
+        return str(settings.get(key) or "")
+    if provider == "none":
+        return "local"
+    if provider == "oidc":
+        return "oidc:" + issuer_key(text("portikus_dex_upstream_issuer"))
+    if provider == "entra":
+        return "entra:" + text("portikus_entra_tenant_id").strip().lower()
+    if provider == "ldap":
+        return "ldap:" + ldap_key(text("portikus_ldap_host"), text("portikus_ldap_user_base_dn"))
+    return provider
+
+
+def read_varint(data, at):
+    value = 0
+    for i in range(4):
+        if at + i >= len(data):
+            return None, None
+        value |= (data[at + i] & 0x7F) << (7 * i)
+        if not data[at + i] & 0x80:
+            return value, at + i + 1
+    return None, None
+
+
+def dex_connector_id(subject):
+    """The connector inside a Dex subject, IDTokenSubject{user_id, conn_id} in base64url (ADR 0023)."""
+    try:
+        data = base64.urlsafe_b64decode(subject + "=" * (-len(subject) % 4))
+    except ValueError:
+        return None
+    if not data or base64.urlsafe_b64encode(data).decode().rstrip("=") != subject or data[0] != 0x0A:
+        return None
+    id_length, at = read_varint(data, 1)
+    if not id_length:
+        return None
+    at += id_length
+    if at >= len(data) or data[at] != 0x12:
+        return None
+    conn_length, at = read_varint(data, at + 1)
+    if not conn_length or at + conn_length != len(data):
+        return None
+    return data[at:].decode("utf-8", "replace")
+
+
+# Read-only; a server with no portikus database or no users table yet has no accounts.
+ACCOUNTS_SQL = """\
+SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'portikus') AS has_db \\gset
+\\if :has_db
+\\c portikus
+SELECT to_regclass('public.users') IS NOT NULL AS has_users \\gset
+\\if :has_users
+SELECT oidc_subject FROM users WHERE oidc_issuer = '%s'
+  AND (upstream_issuer IS NULL OR upstream_issuer <> :'namespace');
+\\endif
+\\endif
+""" % DEX_ACCOUNT_ISSUER
+
+
+def account_subjects(namespace):
+    """Subjects of Dex accounts not bound to `namespace`, or None when they cannot be read."""
+    try:
+        if shutil.which("psql") is None:
+            return []
+        pwd.getpwnam("postgres")
+    except KeyError:
+        return []
+    done = subprocess.run(
+        ["runuser", "-u", "postgres", "--", "psql", "-X", "-q", "-At", "-v", "ON_ERROR_STOP=1",
+         "-v", "namespace=" + namespace, "-d", "postgres"],
+        input=ACCOUNTS_SQL, capture_output=True, text=True, cwd="/", timeout=60)
+    return done.stdout.split() if done.returncode == 0 else None
+
+
+SWITCH_REFUSED = """
+Portikus did not save these answers. They change how people sign in, and
+{accounts} not yet carried over to the new {what}.
+Changed through setup, someone from the new {what} could reach an
+account that is not theirs.
+
+Make this change on the Admin page's Sign-in tab instead: it tries the new
+{what} first, and keeping it with "These are the same people" carries the
+accounts over. Or remove those accounts on the Admin page's Users tab first.
+Then run:
+  sudo dpkg-reconfigure portikus
+"""
+CONNECTOR_NAMES = {"entra": "Entra", "google": "Google", "ldap": "LDAP", "oidc": "OIDC"}
+
+UNREADABLE = """
+Portikus did not save these answers. They change how people sign in, and it
+could not read the accounts to check that none would pass to someone else.
+Check that PostgreSQL is running, or make this change on the Admin page's
+Sign-in tab. Then run:
+  sudo dpkg-reconfigure portikus
+"""
+
+
+def switch_refusal(current, settings):
+    """Why setup must not make this sign-in change, or None (SPEC.md section 24.13). Setup never
+    carries accounts over; the admin page's trial does."""
+    namespace = namespace_of(settings)
+    connector = settings.get("portikus_dex_upstream") or "none"
+    # A first install has no accounts, and local passwords never change namespace.
+    if not current or connector == "none" or namespace == namespace_of(current):
+        return None
+    subjects = account_subjects(namespace)
+    if subjects is None:
+        return UNREADABLE
+    # Only the new connector's accounts can be signed in to through it (carryOverAccounts' set).
+    count = sum(1 for s in subjects if dex_connector_id(s) == connector)
+    if count == 0:
+        return None
+    what = "directory" if connector == "ldap" else "provider"
+    name = CONNECTOR_NAMES.get(connector, connector)
+    accounts = "1 %s account is" % name if count == 1 else "%d %s accounts are" % (count, name)
+    return SWITCH_REFUSED.format(accounts=accounts, what=what)
 
 
 def certificate_is_seeded(etc):
@@ -247,7 +407,7 @@ def missing_items(config, secrets, wanted, needed, storage):
     return items
 
 
-def write_answers(etc, public_port=None, out=sys.stdout):
+def write_answers(etc, public_port=None, out=sys.stdout, check_accounts=False):
     config_file = etc + "/portikus.yaml"
     secrets_file = etc + "/secrets.yaml"
     tls = answer("tls") or "internal"
@@ -255,8 +415,12 @@ def write_answers(etc, public_port=None, out=sys.stdout):
     provider = answer("provider") or "dex"
     storage = answer("storage")
 
-    settings = settings_from_answers(tls, provider, storage,
-                                     load(config_file).get("portikus_preview_suffix"))
+    current_config = load(config_file)
+    settings = settings_from_answers(tls, provider, storage, current_config.get("portikus_preview_suffix"))
+    refusal = switch_refusal(current_config, settings) if check_accounts else None
+    if refusal:
+        print(refusal, file=sys.stderr)
+        return 1
     config = merged_config(config_file, settings, public_port)
     current = load(secrets_file)
     wanted = wanted_secrets(tls, provider, certificate_seeded)
@@ -272,6 +436,7 @@ def write_answers(etc, public_port=None, out=sys.stdout):
     needed = needed_settings(tls, provider, storage, certificate_seeded)
     for item in missing_items(config, secrets, wanted, needed, storage):
         print("- " + item, file=out)
+    return 0
 
 
 def read_keys(path):
@@ -318,6 +483,8 @@ def read_answers(etc, keys_file):
 
 def main(argv):
     etc, keys_file, public_port, args = ETC, KEYS_FILE, None, argv[1:]
+    check_accounts = "--check-accounts" in args
+    args = [a for a in args if a != "--check-accounts"]
     while args and args[0].startswith("--") and len(args) > 1:
         flag, value, args = args[0], args[1], args[2:]
         if flag == "--etc":
@@ -336,8 +503,7 @@ def main(argv):
     if args:
         print(__doc__, file=sys.stderr)
         return 2
-    write_answers(etc, public_port)
-    return 0
+    return write_answers(etc, public_port, check_accounts=check_accounts)
 
 
 if __name__ == "__main__":
