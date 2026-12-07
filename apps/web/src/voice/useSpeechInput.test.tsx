@@ -7,7 +7,6 @@ import {
 	MESSAGE_MS,
 	type Recognizer,
 	resetSpeechSupport,
-	SITE_VOICE_KEY,
 	sanitizeTranscript,
 	useSpeechInput,
 	voiceSupported,
@@ -16,9 +15,7 @@ import {
 afterEach(() => {
 	cleanup();
 	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
 	resetSpeechSupport();
-	localStorage.clear();
 });
 
 /** A provider whose cached settings carry the site's voice switch. */
@@ -235,26 +232,9 @@ async function failedLoad() {
 	return hook.result;
 }
 
-test("voice stays on when the settings cannot be loaded and nothing is remembered", async () => {
-	vi.stubGlobal("SpeechRecognition", FakeRecognition);
-	const result = await failedLoad();
-	act(() => result.current.start());
-	expect(fake().started).toBe(true);
-});
-
-test("reading the site's switch remembers it in this browser", () => {
-	vi.stubGlobal("SpeechRecognition", FakeRecognition);
-	renderHook(() => useSpeechInput(vi.fn()), { wrapper: settings(false) });
-	expect(localStorage.getItem(SITE_VOICE_KEY)).toBe("off");
-	cleanup();
-	renderHook(() => useSpeechInput(vi.fn()), { wrapper: settings(true) });
-	expect(localStorage.getItem(SITE_VOICE_KEY)).toBe("on");
-});
-
-test("a remembered off keeps voice off when the settings request fails", async () => {
+test("a failed settings load reads as off, since the site's switch is not known", async () => {
 	vi.stubGlobal("SpeechRecognition", FakeRecognition);
 	FakeRecognition.last = null;
-	localStorage.setItem(SITE_VOICE_KEY, "off");
 	const result = await failedLoad();
 	expect(result.current.state).toBe("unsupported");
 	expect(result.current.message).toBe("");
@@ -262,27 +242,16 @@ test("a remembered off keeps voice off when the settings request fails", async (
 	expect(FakeRecognition.last).toBeNull();
 });
 
-test("a remembered on keeps voice on when the settings request fails", async () => {
+test("settings loaded without the voice field read as on, the default", () => {
 	vi.stubGlobal("SpeechRecognition", FakeRecognition);
-	localStorage.setItem(SITE_VOICE_KEY, "on");
-	const result = await failedLoad();
-	expect(result.current.state).toBe("idle");
-});
-
-test("a browser that refuses storage falls back on the default, on", async () => {
-	vi.stubGlobal("SpeechRecognition", FakeRecognition);
-	vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
-		throw new Error("denied");
+	const client = new QueryClient();
+	client.setQueryData(editorSettingsKey, {});
+	const { result } = renderHook(() => useSpeechInput(vi.fn()), {
+		wrapper: ({ children }: { children: ReactNode }) => (
+			<QueryClientProvider client={client}>{children}</QueryClientProvider>
+		),
 	});
-	vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-		throw new Error("denied");
-	});
-	const result = await failedLoad();
 	expect(result.current.state).toBe("idle");
-	cleanup();
-	// Remembering fails quietly too.
-	const other = renderHook(() => useSpeechInput(vi.fn()), { wrapper: settings(false) });
-	expect(other.result.current.state).toBe("unsupported");
 });
 
 test("voiceSupported follows the API", () => {
