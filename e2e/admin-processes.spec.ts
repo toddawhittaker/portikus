@@ -210,7 +210,7 @@ test("an administrator reads the processes, stops one, and force-stops another",
 	await context.close();
 });
 
-test("a stop the workspace refuses points the administrator to Stop workspace", async ({
+test("a stop the workspace refuses points the administrator to the workspace's Stop", async ({
 	page,
 	browser,
 }) => {
@@ -224,7 +224,7 @@ test("a stop the workspace refuses points the administrator to Stop workspace", 
 	await answerRefresh(student.workspaceId);
 	await section.getByRole("button", { name: "About Protected processes" }).click();
 	await expect(openToggletip(page)).toContainText(
-		"as Portikus and the workspace report them. They cannot be stopped here; use Stop workspace instead.",
+		"as Portikus and the workspace report them. They cannot be stopped here; stop the whole workspace with Stop instead.",
 	);
 	await page.keyboard.press("Escape");
 
@@ -232,7 +232,7 @@ test("a stop the workspace refuses points the administrator to Stop workspace", 
 	const dialog = page.getByTestId("dialog-admin-stop-process");
 	await dialog.getByRole("button", { name: "Stop" }).click();
 	await expect(dialog).toContainText(
-		"The workspace refused to stop this process. Use Stop workspace instead.",
+		"The workspace refused to stop this process. Stop the whole workspace with Stop instead.",
 	);
 	await expect(section.getByTestId("process-row-42")).toBeVisible();
 	await student.context.close();

@@ -765,13 +765,13 @@ dbDescribe(
 				"a refusal",
 				[403, { error: { code: "PROCESS_PROTECTED", message: "zzsecret" } }],
 				403,
-				"The workspace refused to stop this process. Use Stop workspace instead.",
+				"The workspace refused to stop this process. Stop the whole workspace with Stop instead.",
 			],
 			[
 				"no usable answer",
 				[200, { pid: 7, exited: "yes", note: "zzsecret" }],
 				502,
-				"The workspace did not answer. Use Stop workspace instead.",
+				"The workspace did not answer. Stop the whole workspace with Stop instead.",
 			],
 			[
 				"an over-long refusal",
@@ -780,11 +780,11 @@ dbDescribe(
 					{ error: { code: "PROCESS_PROTECTED", message: "zzsecret".repeat(100) } },
 				],
 				502,
-				"The workspace did not answer. Use Stop workspace instead.",
+				"The workspace did not answer. Stop the whole workspace with Stop instead.",
 			],
 		];
 		for (const [name, answer, status, message] of pointers) {
-			test(`${name} points the administrator to Stop workspace`, async () => {
+			test(`${name} points the administrator to the workspace's Stop`, async () => {
 				hostile.behaviour.processStop = answer;
 				const response = await adminStop();
 				expect(response.statusCode).toBe(status);

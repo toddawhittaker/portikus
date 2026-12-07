@@ -368,9 +368,9 @@ dbTest("the agent's refusals pass through with no audit or notification", async 
 	const guarded = await stop(carol, 1, { startTicks: 1 });
 	expect(guarded.statusCode).toBe(403);
 	expect(guarded.json().code).toBe("PROCESS_PROTECTED");
-	// The workspace's refusal is its claim; Stop workspace goes through the platform.
+	// The workspace's refusal is its claim; the workspace's Stop goes through the platform.
 	expect(guarded.json().message).toBe(
-		"The workspace refused to stop this process. Use Stop workspace instead.",
+		"The workspace refused to stop this process. Stop the whole workspace with Stop instead.",
 	);
 	expect(await audits()).toEqual([]);
 	expect(await notificationsFor(await ownerOf(workspaceId))).toEqual([]);

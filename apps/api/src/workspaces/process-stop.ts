@@ -69,7 +69,7 @@ export async function actThroughAgent<T>(opts: {
 	call: () => Promise<T>;
 	audit: (answer: T) => ProcessAudit;
 	after?: (trx: Kysely<Database>, answer: T) => Promise<unknown>;
-	/** An administrator's refused or unanswered action points to Stop workspace. */
+	/** An administrator's refused or unanswered action points to the workspace's Stop. */
 	byAdmin?: boolean;
 }): Promise<T | undefined> {
 	const { db, workspaceId, actorId, reply, log, byAdmin = false } = opts;
@@ -113,7 +113,7 @@ export async function actThroughAgent<T>(opts: {
 			502,
 			"AGENT_UNAVAILABLE",
 			byAdmin
-				? `The workspace did not answer. ${USE_STOP_WORKSPACE}`
+				? `The workspace did not answer. ${USE_WORKSPACE_STOP}`
 				: "The workspace did not answer",
 		);
 		return undefined;
@@ -170,8 +170,8 @@ export async function stopThroughAgent(opts: {
 	});
 }
 
-/** Stop workspace goes through the controller, not the student's agent (SPEC.md §18.3). */
-const USE_STOP_WORKSPACE = "Use Stop workspace instead.";
+/** The workspace's own Stop goes through the controller, not the student's agent (SPEC.md §18.3). */
+const USE_WORKSPACE_STOP = "Stop the whole workspace with Stop instead.";
 
 /** Our own wording, so nothing the agent wrote reaches the browser. */
 function refusalMessage(code: ProcessStopErrorCode, byAdmin: boolean): string {
@@ -182,7 +182,7 @@ function refusalMessage(code: ProcessStopErrorCode, byAdmin: boolean): string {
 			return "That process ID now belongs to a different program.";
 		case "PROCESS_PROTECTED":
 			return byAdmin
-				? `The workspace refused to stop this process. ${USE_STOP_WORKSPACE}`
+				? `The workspace refused to stop this process. ${USE_WORKSPACE_STOP}`
 				: "This process cannot be stopped here.";
 	}
 }
