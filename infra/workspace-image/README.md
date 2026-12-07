@@ -2,9 +2,12 @@
 
 Distrobuilder definition for the Portikus student workspace (Debian trixie, container only).
 
-Built with `distrobuilder build-incus portikus.yaml` on the platform VM.
-The `VERSION` file holds the current image serial (e.g. `2026.09`).
-Published images are aliased `portikus-<version>` and `portikus` (latest).
+Built with `distrobuilder build-incus portikus.yaml` on the platform VM, by
+the image job (`packaging/image/image-job`), which `make
+build-workspace-image` and the admin page's rebuild both run.
+The `VERSION` file holds the current image version (now `2026.10.7`).
+Each image is aliased `portikus-<version>`; `portikus` points at the
+default image and `portikus-previous` at the one before it.
 
 The build finishes with `apt-get update`, so the image carries the apt
 package lists and the `command-not-found` database as of its build date. A

@@ -38,7 +38,7 @@ Threads are `ephemeral: true` unless noted.
 | `skills.jsonl` | `skills/list` for the project (one repo skill plus the system skills) and a `$probe-alpha go` turn. |
 | `mcp-approval.jsonl` | A local stdio MCP server `echo` with tool `echo_word`, `untrusted`. Three threads, each with `mcpServerStatus/list` first. The `mcpServer/elicitation/request` (`_meta.codex_approval_kind: "mcp_tool_call"`, `persist: ["session","always"]`) is answered: (1) `{action:"accept", content:{}, _meta:null}`; (2) `{action:"accept", content:{}, _meta:{persist:"session"}}`, followed by a second call in the same thread that runs with no new request; (3) `{action:"decline", content:null, _meta:null}`, which fails the tool call. |
 | `model-list.jsonl` | `model/list`. |
-| `token-usage.jsonl` | Two turns in one thread with `thread/tokenUsage/updated` after each (`total` grows, `last` is per turn). Recorded with the OTLP metrics exporter pointed at a local listener (see below). |
+| `token-usage.jsonl` | Two turns in one thread with `thread/tokenUsage/updated` after each (`total` grows, `last` is per turn). Recorded with the OTLP metrics exporter pointed at a local listener. |
 
 ## What was scrubbed
 

@@ -850,7 +850,7 @@ When the server is lost, or you move to a new one:
    old administrator password works again; the new one-time password does
    not. Add `--start-check` to also start one restored workspace and check
    its files from inside it.
-8. Check the **Workspaces** tab, then tell the students their workspaces
+8. Check the **Users** tab, then tell the students their workspaces
    are back. They start them as usual.
 
 Changes made after the backup are not in the restored data. If the old

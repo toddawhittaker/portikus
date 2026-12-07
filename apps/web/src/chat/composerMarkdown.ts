@@ -1,5 +1,5 @@
 /**
- * The composer's document as the Markdown text it sends (SPEC.md §10.8).
+ * The composer's document as the Markdown text it sends (SPEC.md §10.2).
  * Only what the composer's schema holds is written: paragraphs, headings,
  * quotes, separator lines, bold, italic, strikethrough, links, code spans,
  * code blocks, and bullet, numbered and task lists, nested. Text is never escaped, so a

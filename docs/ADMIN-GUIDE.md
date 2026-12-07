@@ -329,6 +329,11 @@ the **New tab** menu as Claude Code (GUI). **Roll back** on a tool's row
 goes back to its previous version, until the next **Update coding agents**
 moves forward again.
 
+A daily check marks a tool's row **Update available** when a newer release
+exists. The **Update automatically each night** switch, off by default,
+runs the same update once a night between 08:00 and 09:00 UTC when either
+tool has a newer release (docs/SPEC.md section 22.6).
+
 ### Deleting images
 
 The **Workspace image** tab lists the workspace images on this server. **Delete**
@@ -1032,6 +1037,8 @@ The **Root shell** tab opens a root shell on the server. **Use it with
 care: root can read every student's files and change anything.** The
 tab is there only when the server's operator has left root shells on.
 
+- Every shell you open asks for your second factor first, even if you
+  confirmed it a moment ago.
 - Open several shells and split or drag panes as in a workspace.
 - Nothing you type or see is recorded. Opening and closing each shell
   is audited, and the server's journal records it too.
@@ -1214,7 +1221,7 @@ the model's words.
 
 ### Model prices
 
-The **Pricing** tab keeps a table of what each model costs, which the
+The **Model prices** tab keeps a table of what each model costs, which the
 students' restart estimate reads. A check, which runs by itself about once a
 week and which you can start with a button, fetches the provider pricing
 pages in the list on the tab, asks the model to read the rows from them, and

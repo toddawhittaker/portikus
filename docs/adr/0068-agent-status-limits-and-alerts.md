@@ -1,6 +1,6 @@
 # 0068. Agent status from hooks, plan limits from the agents, and alerts that are not recorded
 
-- **Status**: Accepted (Epic 56)
+- **Status**: Accepted (Epic 56); reverses ADR 0057's "no student usage view" for the current day (item 6); item 1 is changed by ADR 0070 for the subagent hook script
 - **Date**: 2026-11-01
 - **References**: SPEC.md sections 8.5, 9.6, 9.7, 10.8, 24.1, 25.8, 25.10 and 26; STACK.md section 15; ADR 0012, ADR 0057; issues #1707, #1709, #1710
 

@@ -1,6 +1,6 @@
 # 0036. The admin Logs tab reads the journal through journalctl
 
-- **Status**: Accepted; built by Epic 19
+- **Status**: Accepted; built by Epic 19. Supersedes ADR 0012's "no log viewer" position
 - **Date**: 2026-09-26
 - **References**: STACK.md section 15, SPEC.md sections 24.11 and 25.6, ADR 0012, issue #476
 

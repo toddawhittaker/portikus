@@ -36,24 +36,29 @@ bash infra/host/dev-libvirt/bootstrap.sh
 ## 2. Prepare secrets
 
 Generate an age key pair and update `infra/secrets/.sops.yaml` with the
-public key. Then copy the OpenTofu variables example and put your SSH
-public key in it. The copy is git-ignored, so the key never sits in a
-tracked file.
+public key:
 
 ```
 age-keygen -o infra/secrets/age-key.txt
-cp infra/tofu/environments/dev-libvirt/terraform.tfvars.example \
-   infra/tofu/environments/dev-libvirt/terraform.tfvars
-$EDITOR infra/tofu/environments/dev-libvirt/terraform.tfvars
 ```
+
+The rehearsal VM, the default `TOFU_ENV`, takes your SSH public key from
+`~/.ssh/id_ed25519.pub` (`REHEARSAL_SSH_KEY=<file>` picks another), so it
+needs no variables file. Only the retired pilot's `dev-libvirt`
+environment reads one: copy
+`infra/tofu/environments/dev-libvirt/terraform.tfvars.example` to
+`terraform.tfvars` beside it and put the key there. The copy is
+git-ignored, so the key never sits in a tracked file.
 
 ## 3. Create the platform VM
 
-Review the plan, then apply it.
+Review the plan, then create the VM. `make rehearsal-up` applies it,
+waits for first boot, pins the VM's SSH host key and registers its mock
+LMS; `make infra-apply` applies it alone.
 
 ```
 make infra-plan
-make infra-apply
+make rehearsal-up
 ```
 
 OpenTofu creates the Debian VM with two virtual disks (OS and data),
@@ -75,7 +80,7 @@ The VM boots and runs cloud-init, which installs Python and creates the
 watch boot progress if needed:
 
 ```
-virsh console portikus
+virsh console portikus-rehearsal
 ```
 
 Alternatively, wait for the SSH port to open.

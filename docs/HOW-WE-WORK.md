@@ -333,8 +333,8 @@ A roster that works looks roughly like this.
 **A scout.** Cheap and small, read-only. Its whole job is to find where things
 are. It searches the project and reports file names, line numbers, and short
 quotes, then names anything it looked for and could not find, so that an absence
-is known to be real rather than assumed. Its instructions say: "You locate; you
-do not judge." The owner asked for this one by name: "I want a low-cost explorer
+is known to be real rather than assumed. Its instructions say: "It finds; it
+does not judge whether code is correct." The owner asked for this one by name: "I want a low-cost explorer
 agent that can figure out where things are and report those back to smarter,
 better agents."
 
@@ -745,8 +745,8 @@ and boot a throwaway machine from scratch, reported step by step.
 **Adversarial probes.** The first time a tester agent ran, it deliberately
 planted a fake password, a type error, and an unused variable to see whether the
 checks would notice. They found a real defect: the style checker was reporting
-success despite its own warnings. Those probes stayed in the tester's standing
-instructions.
+success despite its own warnings. Since then the style check fails on any
+warning.
 
 **Run it again.** The owner's summary of why all of this exists: "Every time
 we've run tests, we've found something. Let's run the battery again." And before

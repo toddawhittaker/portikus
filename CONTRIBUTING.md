@@ -6,7 +6,7 @@ on the approach before you write code.
 
 ## Setting up and running checks
 
-Follow [Running it locally](README.md#running-it-locally) in the README to
+Follow "Local development" in [docs/WORKFLOW.md](docs/WORKFLOW.md) to
 install the tools and start the apps. Before opening a pull request, run:
 
 ```sh

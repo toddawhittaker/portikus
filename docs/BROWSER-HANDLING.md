@@ -1,6 +1,6 @@
 # Portikus Browser Handling Specification
 
-**Status:** Design specification  
+**Status:** Design specification; phases A to C are built (section 24)  
 **Audience:** Software-development agents and human implementers  
 **Related documents:** `SPEC.md`, `STACK.md`  
 **Priority:** Application preview is P0 (Epic 8); URL brokering and provider-aware authentication are P0 (Epic 9). A remote-browser fallback is not planned.
@@ -152,6 +152,8 @@ Set-Cookie: __Host-portikus-preview=<opaque>;
 
 Top-level preview tabs may use an unpartitioned host-only cookie. The embedded and top-level cases may therefore need separate preview sessions. Portikus must run browser-compatibility tests before declaring this mode supported in a release. If a supported browser cannot establish the embedded partitioned session, Portikus must offer **Open in new tab** rather than weakening origin isolation.
 
+Added by Epic 76 (ADR 0085): this mode is supported. The cookie is chosen from the request's `Sec-Fetch-Site`: a cross-site embedded bootstrap gets `SameSite=None; Partitioned`, and every other case keeps `SameSite=Strict`. A refused cookie shows "Preview blocked by your browser" with **Open in new tab**. Real Safari is expected to take that fallback and has not been tried; STATUS.md keeps it as an open item.
+
 The embedded preview tells a blocked cookie from an ended session by timing. A session revoked, or a user signed out, within 60 seconds of the embedded preview opening shows "Preview blocked by your browser" instead of the sign-in page. A cookie the browser blocks after those 60 seconds, for example when the frame is reloaded later, shows the sign-in page.
 
 Added by the 2026-12 security review (#2466): an internet-facing production install puts previews on a registrable domain separate from the application's and used for nothing else, and setup warns when it is not. The same-site layout of section 7.1 stays supported for installs that cannot issue a second domain.
@@ -277,9 +279,9 @@ Suggested response:
 
 The bootstrap ticket must be random, stored hashed if persisted, bound to the authenticated user, workspace, port, exact preview host, and presentation mode, and invalid after first successful use. It must not be a self-contained copy of the main session cookie.
 
-The ticket appears briefly in a URL, so the bootstrap endpoint must set `Referrer-Policy: no-referrer`, return `Cache-Control: no-store`, consume the ticket before redirecting, and ensure edge/application access logs omit the query string. No page content or external subresource may be served before the redirect removes the ticket.
+The ticket appears briefly in a URL, so the bootstrap endpoint must set `Referrer-Policy: no-referrer`, return `Cache-Control: no-store`, consume the ticket before it answers, and ensure edge/application access logs omit the query string. No page content or external subresource may be served before the browser moves on from the ticket's address.
 
-After the cookie is set, the redirect target is `/` for a `top-level` grant and `/__portikus/frame/` for an `embedded` one (section 12.1).
+After the cookie is set, the bootstrap answers 200 with a small page whose meta refresh moves the browser on, not a 303 redirect: a redirect chain that began on the Portikus page counts as cross-site and would withhold the new `Strict` cookie (ADR 0085). The target is `/` for a `top-level` grant and `/__portikus/frame/` for an `embedded` one (section 12.1). Since Epic 84 an embedded preview's frame opens `/__portikus/frame/?b=<code>` itself after the fetch below, and never loads the bootstrap.
 
 The bootstrap answer's `frame-ancestors` also binds the ticket to its presentation, in every browser: `'none'` for a tab grant, the Portikus origin alone for an embedded one (SPEC.md section 24.3).
 
@@ -473,7 +475,7 @@ Reserved edge paths beginning with `/__portikus/` must be handled before proxyin
 
 ### 12.1 The Portikus wrapper page and pick mode
 
-An embedded preview (grant `presentation` of `embedded`) does not land on `/`. Its bootstrap redirects to the reserved path `/__portikus/frame/` on the preview origin. That page belongs to Portikus. It holds the student's application in a full-size inner frame whose address is `/`, and it carries the code that lets a student pick an element (ADR 0084). A preview opened in its own tab (`top-level`) is unchanged and goes straight to `/`. The wrapper makes no inner frame when it is the top window.
+An embedded preview (grant `presentation` of `embedded`) does not land on `/`. Its frame opens the reserved path `/__portikus/frame/` on the preview origin (section 9.1). That page belongs to Portikus. It holds the student's application in a full-size inner frame whose address is `/`, and it carries the code that lets a student pick an element (ADR 0084). A preview opened in its own tab (`top-level`) is unchanged and goes straight to `/`. The wrapper makes no inner frame when it is the top window.
 
 This is how pick mode keeps section 13's rule: the application's HTML is never rewritten, and no script tag is inserted into it. The picker runs in the wrapper's own document, beside the application's frame, not inside the application's page.
 
@@ -934,19 +936,18 @@ infra/ (workspace image)
 
 ## 23. Configuration
 
-Browser behavior must be configuration-driven. Suggested settings:
+Browser behavior must be configuration-driven. The settings, as built in `packages/config`:
 
 ```text
-PORTIKUS_APP_ORIGIN
-PORTIKUS_PREVIEW_SUFFIX
-PORTIKUS_PREVIEW_SITE_MODE=same-site|cross-site
-PORTIKUS_PREVIEW_PORT_MIN=1024
-PORTIKUS_PREVIEW_PORT_MAX=65535
-PORTIKUS_PREVIEW_DENIED_PORTS
-PORTIKUS_PREVIEW_TICKET_TTL_SECONDS=30
+PUBLIC_URL
+PREVIEW_SUFFIX
+PREVIEW_PORT_MIN=1024
+PREVIEW_PORT_MAX=65535
+PREVIEW_DENIED_PORTS=22,2375,2376,5432
+PREVIEW_TICKET_TTL_SECONDS=30
 ```
 
-The preview session has no lifetime setting of its own; it lives with the main session (section 9.2).
+There is no site-mode setting. Whether previews are a separate site is judged from `PUBLIC_URL` and `PREVIEW_SUFFIX` (section 7.4), and the cookie from each request's `Sec-Fetch-Site` (section 7.2). The preview session has no lifetime setting of its own; it lives with the main session (section 9.2).
 
 Production startup must fail if:
 
@@ -955,6 +956,8 @@ Production startup must fail if:
 - the preview suffix is missing or malformed;
 - wildcard routing would accept the application hostname;
 - management CIDR deny rules are absent.
+
+As built, the configuration check refuses a production start when `PREVIEW_SUFFIX` is unset, is not a lowercase DNS name of at least two labels, or equals or contains the `PUBLIC_URL` host, and when the port range is invalid. The session cookie is `__Host-` prefixed in code, so no setting can broaden it.
 
 ## 24. Delivery phases
 
@@ -1000,6 +1003,8 @@ Add:
 
 Phases A and B are `SPEC.md` Epic 8; phase C is Epic 9. There is no remote-browser phase.
 
+All three phases are built. Later epics added the element picker (Epic 75, ADR 0084), the separate preview domain (Epic 76, ADR 0085), and the helper relay and cookie clearing (Epic 84, ADR 0086).
+
 ## 25. Acceptance criteria
 
 ### 25.1 Application preview
@@ -1024,7 +1029,7 @@ Phases A and B are `SPEC.md` Epic 8; phase C is Epic 9. There is no remote-brows
 - Reset preview data clears supported stored state and establishes a fresh preview session.
 - An embedded preview loads through `/__portikus/frame/` and the application inside it behaves as before, including an application with a service worker at `/`; a preview in its own tab goes straight to `/`.
 - The wrapper page opened as an ordinary tab, without a preview session, or with a `Sec-Fetch-Dest` other than `iframe`, is refused; its asset files accept any `Sec-Fetch-Dest` and still need the preview session.
-- The browser tests' stand-in gateway answers the bootstrap with a `Refresh` header instead of a real 303, because Playwright cannot route a fulfilled redirect.
+- The bootstrap answers 200 with a meta-refresh page, never a 303 (ADR 0085); the browser tests' stand-in gateway passes the bootstrap to the API as Caddy does.
 - A pick sent from another origin, from the student's inner window, outside pick mode, or twice is refused.
 
 ### 25.2 URL broker
@@ -1079,8 +1084,8 @@ Use bounded-cardinality labels. Do not put workspace IDs, usernames, URLs, token
 
 The coding agent may begin phases A to C without resolving every item below. It must not silently choose one for production.
 
-1. **Cross-site embedded session compatibility:** confirm partitioned-cookie behavior in supported browsers and document the top-level fallback.
-2. **Dynamic Caddy upstream integration:** choose between trusted response metadata, a small Caddy module, or controlled dynamic configuration without allowing request-derived arbitrary upstreams.
+1. **Cross-site embedded session compatibility:** confirm partitioned-cookie behavior in supported browsers and document the top-level fallback. Settled by ADR 0085, except that real Safari is untried (section 7.2).
+2. **Dynamic Caddy upstream integration:** choose between trusted response metadata, a small Caddy module, or controlled dynamic configuration without allowing request-derived arbitrary upstreams. Settled: the authorization answer carries trusted response metadata (`X-Portikus-Upstream`, section 10).
 3. **Iframe permissions:** validate the minimum sandbox and Permissions Policy that supports course applications without granting unnecessary device access.
 
 ## 29. Implementation rules for coding agents

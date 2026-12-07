@@ -339,7 +339,8 @@ cannot show a certificate warning (infra/README.md, "Browser access").
   epic uses a dash for the point, as in `epic/3-5-<slug>`. It also changes
   only through a pull request.
 - Work happens on short-lived task branches cut from the epic branch, named
-  `<epic-slug>/<task>`. A task branch is merged into its epic by pull
+  `task/<n>-<short-name>`. The Release workflow publishes only merges from
+  `epic/` and `task/` branches, so other prefixes publish nothing. A task branch is merged into its epic by pull
   request, squash merge. The orchestrator turns on GitHub auto-merge for
   it once checked, so it lands and its branch is deleted when its CI is
   green; no person reviews a task pull request.
@@ -368,8 +369,9 @@ agent working from a checkout can read it.
   sentence on what it delivered, and any new open items) in its pull
   request body instead.
 - The fold task edits STATUS.md once, from those pull request bodies: it
-  adds the epic's entry of one or two sentences, adds the epic's new open
-  items at one line each, and removes the open items the epic fixed. No
+  adds the epic's one-sentence entry, adds the epic's new open items at
+  one line each, and removes the open items the epic fixed. It also adds
+  the epic's entry to SPEC.md section 29. No
   task lists, test counts or rehearsal logs; the pull requests hold those.
 - So `main` never holds a plan at a merge. Git history keeps it, and the
   epic pull request's commits show it to the reviewer.
@@ -486,13 +488,19 @@ lookup fails, everything runs.
   exist. It skips `docs/archive/`, web links and in-page anchors, and
   runs on every change. `make docs-check` runs it locally.
 - **Application checks**: `pnpm install --frozen-lockfile`, typecheck, lint,
-  tests with coverage (`pnpm test:coverage`), build. Skipped until
-  `pnpm-workspace.yaml` exists. The run fails if coverage drops below the
-  floors in `vitest.config.ts` (for example 80% of lines overall). The lcov
-  report is uploaded as the `coverage-lcov` artifact and kept for three days. `make check` runs the
-  same coverage command, so a local check catches the same failure.
+  build, and a build-only run of the Debian package build with `nfpm`
+  (ADR 0007); the package is not kept. Skipped until
+  `pnpm-workspace.yaml` exists.
+- **Unit tests**: Vitest with coverage, split across two shard jobs; a last
+  job named "Unit tests" merges their reports and fails if coverage drops
+  below the floors in `vitest.config.ts` (for example 80% of lines
+  overall). On a pull request it also runs
+  `scripts/check-changed-coverage.mjs`, which needs 80% of the changed
+  lines covered. The lcov report is uploaded as the `coverage-lcov`
+  artifact and kept for three days. `make check` runs `pnpm test:coverage`,
+  so a local check catches the same floor failure.
 - **Browser end-to-end tests**: `pnpm test:e2e` with Playwright, split
-  across five parallel jobs, each with its own database service.
+  across seven parallel jobs, each with its own database service.
   `scripts/e2e-shard-list.mjs` packs the spec files into shards by the
   measured times in `e2e/shard-timings.json`; a file with no timing counts
   as the average. To refresh the timings after tests are added or slowed,
@@ -504,10 +512,13 @@ lookup fails, everything runs.
   no run downloads Playwright's system packages; a guard fails the job
   if the runner image lacks a Chromium library.
   Skipped until the script exists.
-- **Infrastructure checks**: `tofu fmt` and `tofu validate`, ansible-lint,
-  shellcheck. Each skipped until the matching directory or files exist.
-- **Package build**: builds the control-plane Debian package with `nfpm`
-  (ADR 0007) and uploads it as a build artifact kept for seven days.
+- **Infrastructure checks**: `infra/tests/run-checks.sh` runs `tofu fmt`
+  and `tofu validate`, ansible-lint, shellcheck, the Python checks and the
+  backup tests. Each is skipped until the matching directory or files exist.
+- **Package install questions**: the debconf test of the package's install
+  questions, run when infra-side files change.
+- **Signed apt repository**: tests `scripts/publish-apt-repo.sh` in a
+  Debian 13 container.
 - **Dex sign-in**: signs in through a real Dex. It is a required check on
   the main and epic rulesets since Epic 54, and is skipped (which counts
   as passing) when neither app nor infra code changed.
@@ -534,15 +545,18 @@ root-level `*.md` files; and `infra`, true when any changed path is under
 the workflow file itself, or is under `.github/actions/` (a path under `scripts/` or `packaging/`, or any
 shell script, sets both outputs, since those are exercised by both the
 application build and the infrastructure shellcheck step; so does a path
-under `.github/actions/`, whose apt-install action both job sets use). The app, e2e,
+under `.github/actions/`, whose apt-install action both job sets use, and
+so do the `Makefile`, `mk/` and the few source folders the infrastructure
+tests read, listed in the job). The app, e2e,
 and infra jobs declare `needs: changes` and read these two outputs instead
 of running their own copy of the detection script. The heavy steps in each
 job (the installs, typecheck, lint, `test:coverage`, build, package build,
 Playwright, and the OpenTofu, Ansible, and shellcheck steps) only run when
 both the existing "does this input exist" detection and the matching
 `needs.changes.outputs.*` value are true. A pull request that only touches
-documentation, such as this paragraph, still gets four green checks (Secret
-scan, Application checks, Browser end-to-end tests, Infrastructure checks),
+documentation, such as this paragraph, still gets all seven required checks
+green (Secret scan, Docs links, Application checks, Unit tests, Browser
+end-to-end tests, Infrastructure checks, Dex sign-in),
 because path filters on the workflow trigger are not an option: GitHub never
 reports a status for a job a path filter skipped, and the branch protection
 rules that require these checks would then block the merge forever. Running
@@ -636,6 +650,7 @@ allowlisted in `.gitleaks.toml`.
 
 ## Dependencies
 
-Dependabot runs weekly and groups minor and patch updates into one pull
-request. Major updates get their own. Versions are pinned exactly and the
+Dependabot runs monthly. It groups npm minor and patch updates into one
+pull request and GitHub Actions updates into another; npm major updates
+get their own. Versions are pinned exactly and the
 lockfile is committed.

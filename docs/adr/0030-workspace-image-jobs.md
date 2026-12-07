@@ -1,6 +1,6 @@
 # 0030. Workspace image jobs run in a path-activated root unit
 
-- **Status**: Proposed
+- **Status**: Accepted (Epic 15); built, and relied on by ADRs 0038, 0039, 0046, 0056 and 0059
 - **Date**: 2026-09-24
 - **References**: SPEC.md sections 21.7, 21.8, 22 and 24.1;
   SPEC.md section 22.4

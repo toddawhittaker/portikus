@@ -4,7 +4,7 @@
 
 Only the latest release in the Portikus apt repository gets security fixes.
 Upgrade with `sudo apt update && sudo apt upgrade` before reporting, and
-check your version with `dpkg -s portikus` or the About page.
+check your version with `dpkg -s portikus`.
 
 ## Reporting a vulnerability
 

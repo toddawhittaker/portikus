@@ -29,9 +29,9 @@ To start working:
 1. Choose **+** beside Projects, then **New project…** or **Clone
    repository…**. If your course offers templates, **From template…** is
    there too. A project is a folder in `~/projects`.
-2. In the middle of the screen, choose **Open a terminal** or **Start Claude
-   Code**, which opens Claude Code in a terminal. If your course uses the
-   Traditional profile, only **Open a terminal** is there.
+2. In the middle of the screen, choose **Open a terminal**, **Claude Code**
+   or **Codex**; the last two open that agent's chat. If your course uses
+   the Traditional profile, only **Open a terminal** is there.
 3. Your files are listed on the right. Choose a file to open it in the
    editor.
 
@@ -69,8 +69,8 @@ Codex choices, and only **Terminal** and **Preview** are there.
   usage](#coding-agent-status-alerts-and-usage)).
 - **The work area**, in the middle, holds tabs: terminals, chats, files,
   diffs and previews. The **+** at the end of the tab bar, named New tab,
-  opens a terminal, Claude Code (TUI), Claude Code (GUI), Codex or a
-  preview in the project's folder.
+  opens a terminal, Claude Code (GUI), Claude Code (TUI), Codex (GUI),
+  Codex (TUI) or a preview in the project's folder.
 - **The right pane** has up to five tabs. **Files** shows the project's
   folders, with your Git changes listed underneath. **Checks** runs your
   project's checks, such as its tests. **Running** lists programs listening
@@ -239,9 +239,10 @@ line. Your choice sets the Permissions choice.
 it at its next step and it is marked "Sent while Claude was working". If
 Claude does not act on it, stop Claude and send it again.
 
-**Memory and changed files.** Under the Chat options button, Portikus shows how full
-Claude's memory of the chat is once it passes half, and how long until the
-prompt cache goes cold. While the cache is warm, your next message is
+**Memory and changed files.** Under the Chat options button, Portikus always
+shows how full Claude's memory of the chat is, such as "34.2k / 1M", and how
+long until the prompt cache goes cold. From 75 percent the meter says
+"nearly full". While the cache is warm, your next message is
 faster and uses less of your limit. When the memory is high, type
 `/compact`. `/clear` starts a fresh conversation in the same tab. When
 Claude edits files, a line under its reply says how many changed; open it
@@ -254,6 +255,13 @@ the speech, and code blocks are read as "code block". Your browser makes
 the voice. If it has only an online voice for your language, such as
 Chrome's Google voices, the reply's text goes to the browser's maker to be
 spoken.
+
+**Side questions.** To ask a quick question without disturbing the chat,
+type `/btw`, alone or followed by your question, or press **Side question**
+beside the microphone. A side conversation opens beside the chat. Claude
+answers from what the chat already knows, even while it is working, and
+cannot change your files there. Nothing you ask there joins the chat.
+Closing it, `/clear`, switching agents or stopping your workspace forgets it.
 
 **After a restart.** A chat tab keeps running when you close the browser.
 When the workspace has stopped and started again, choose **Resume chat** on
@@ -270,6 +278,9 @@ message box, `!` commands and Chat options. The differences:
   asking, shows a warning, and is never carried into a new chat.
 - Codex's skills start with `$`; type `$` at the start of a message to see
   them. Claude Code's start with `/`.
+- When Codex offers a plan, choose **Yes, in Auto** to let it carry the plan
+  out, **Yes, and ask first** to approve each change, or **No, keep
+  planning**.
 - A permission card offers **Allow once**, **Deny** and sometimes **Allow
   for this chat**, never "Always allow". The rules list does not show what
   you allowed for this chat; a new chat clears it.
@@ -286,6 +297,26 @@ so the next message may use more of your limit. Each tool call is reduced to
 a short summary, and if the conversation would not fit, the oldest turns are
 left out. A line in the conversation marks the switch. You cannot switch
 while a reply, a card or a `!` command is running.
+
+### Skills, MCP servers and plugins
+
+These work in a Claude Code (GUI) chat and a Codex (GUI) chat alike, and in
+a terminal, where you set them up.
+
+- **Skills.** Your own skills appear in the `/` menu: Claude Code's as
+  `/name` and Codex's as `$name`.
+- **MCP servers.** An MCP server gives the agent extra tools, such as one
+  for GitHub. Type `/mcp`, or open **Chat options**, to see your servers and
+  whether each is connected. The list is read-only: add, remove and sign in
+  to servers in a terminal, with `claude mcp` or `codex mcp`. A tool from an
+  MCP server asks on a card, "Allow *server* to run *tool*?", unless you
+  have allowed it for this chat.
+- **Plugins.** The skills and MCP servers of a plugin you have installed
+  work in a chat. Install and manage plugins in a terminal, with `/plugin`
+  in Claude Code or `/plugins` in Codex.
+- **Project trust.** A project's own MCP servers start only after you have
+  trusted the project in a terminal. Open a terminal tab in the project,
+  start the agent there, answer its trust question, then start a new chat.
 
 ## Coding agent status, alerts and usage
 
@@ -341,9 +372,11 @@ update about every five minutes.
   a few seconds after you stop typing. You can change the delay, or turn
   auto-save off, in Settings. **Ctrl+S** saves at once.
 - A Markdown file shows a preview beside the source.
-- A letter beside a file shows its Git state: **M** modified, **A** added,
-  **D** deleted, **R** renamed, **?** new and not yet tracked, **!** in
-  conflict. **Diff** shows what changed since your last commit.
+- A coloured letter beside a file shows its Git state: **M** modified,
+  **A** added, **D** deleted, **R** renamed, **U** new and not yet tracked,
+  **!** in conflict. A dot beside a folder means it contains changes. Hover
+  over a letter or a dot for the words. **Diff** shows what changed since
+  your last commit.
 - Right-click a file, or press **Shift+F10**, for new file, new folder,
   rename, move, download, upload and delete.
 - **Copy path**, in a file's menu, copies its full path, quoted for the
@@ -441,6 +474,26 @@ When your web app is listening on a port, it appears under **Running**.
   up, such as 3000 or 5173, then choose **Choose another port…** in the
   preview.
 
+### Picking an element for an agent
+
+**Pick an element** in the preview's toolbar sends one part of your page to
+an agent. Open an agent terminal or chat first; with more than one open, the
+button asks which one gets it.
+
+- Point at the page and click to pick what is outlined. Clicks go to the
+  picker, not your app, until you pick or stop.
+- From the keyboard, picking starts at whatever had focus in your app. The
+  Up arrow moves to the outer element, the Down arrow to the first one
+  inside, the Left and Right arrows to its neighbours, and Enter picks.
+  Escape stops, and so does pressing the button again.
+- The agent receives two files: `picked-element.md`, with the element's
+  HTML, the CSS rules that match it and its main computed styles, and
+  `picked-element.png`, a picture of it when one could be drawn. In a
+  terminal their paths are typed for you, without Enter; in a chat they are
+  attached.
+- The file says its content came from your page and is to be treated as
+  data, not as instructions.
+
 ## Container images with GitHub Actions
 
 Build and push your own images from GitHub Actions, then pull them in your
@@ -490,7 +543,7 @@ does, inside your workspace:
 
 Checks are commands your project lists in `.portikus/checks.json`, such as
 `npm test`. Open **Checks** and press the run button beside one to see its
-real output. The three-dots button, **Edit checks**, changes the list.
+real output. The pencil button, **Edit checks**, changes the list.
 
 ![The Checks tab: Tests has passed, and its output is shown underneath](images/student-checks.png)
 
@@ -549,21 +602,25 @@ any browser you sign in from.
 - **Profile** shows what your institution's sign-in provides, and lets you
   add a picture and links.
 - **Preferences** covers the color scheme, editor auto-save and word wrap,
-  terminal colors, screen reader mode, desktop notifications for coding
-  agents and your workspace's timezone.
+  terminal colors, desktop notifications for coding agents, accessibility
+  (screen reader mode, voice input, and the read-aloud volume and speed),
+  and your workspace's timezone.
 - **Password** appears when your account has a Portikus password, and
   changes it.
+- **Two-factor sign-in** appears with Password. It lists your sign-in
+  methods, adds an authenticator app or a passkey, and shows your recovery
+  codes.
 
 ![The Settings dialog open at Preferences](images/student-settings.png)
 
 ## On a phone or a narrow window
 
-On a phone or a narrow window the work area fills the screen, and the side panes become drawers. The
-**Projects** button, left of the Portikus name, slides your project list in
-from the left, and the **Files** button, at the right of the top bar,
-slides the right pane in from the right. Choosing a project or opening a
-file closes it again, and so do Escape, its close button and a tap outside
-it.
+On a phone or a narrow window the work area fills the screen, and the side
+panes become drawers. The bar along the foot of the screen has three
+buttons. **Projects** opens your project list on the left, **Files** opens
+the right pane on the right, and **Work** shows the work area again.
+Choosing a project or opening a file closes the drawer, and so do Escape,
+its close button and a tap outside it.
 
 ![The phone layout with the project drawer open, showing agent rows](images/student-phone.png)
 

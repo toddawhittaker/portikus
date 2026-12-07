@@ -480,7 +480,7 @@ Browser sessions must:
 
 Sign-in is rate limited per client address in the API, since Dex has no
 lockout (Epic 12b, ADR 0023): sign-in starts and Dex password attempts have
-separate limits, the password attempts also have a site-wide total, and a
+separate limits, and a
 refusal answers 429 `RATE_LIMITED` and is audited as `auth.throttled`.
 
 Added by Epic 17: each user may make 20 workspace start, stop and restart
@@ -533,7 +533,7 @@ Added by Epic 50 (ADR 0064): emailed password reset and invitations.
 
 Added by the 2026-12 security review (#2465, ADRs 0008, 0048, 0049 and 0064): one lifecycle for sessions, resets and invitations.
 
-- A web session ends after 12 hours from sign-in, or after 30 minutes with no request from any open tab, whichever comes first. An open tab's normal background traffic counts as activity, so a student working in an open tab is never signed out for idleness: the workspace's presence updates, sent every 60 seconds, keep a working tab's session alive. Only closed or sleeping tabs time out, which covers a shared lab computer. The 30 minutes is the inactivity figure of NIST SP 800-63B (revision 3, authenticator assurance level 2), the same one behind the step-up window below.
+- A web session ends after 12 hours from sign-in, or after 30 minutes with no request from any open tab, whichever comes first. An open tab's normal background traffic counts as activity, so a student working in an open tab is never signed out for idleness: an open socket's session check, made every second, counts as a request, so a working tab's session stays alive (`last_seen_at` is written at most once a minute). Only closed or sleeping tabs time out, which covers a shared lab computer. The 30 minutes is the inactivity figure of NIST SP 800-63B (revision 3, authenticator assurance level 2), the same one behind the step-up window below.
 - The session ID is replaced on sign-in, on passing any gate (second factor, forced password change, acceptable use) and on every step-up proof, and the old ID stops working.
 - Any change to an account's password, second factor or email address cancels its outstanding reset links and ends its other sessions. A reset request never cancels a pending invitation, and repeated reset requests reuse a live link instead of sending new ones.
 - Every one-time token (invitation, reset link, enrollment) is claimed atomically and works exactly once.
@@ -562,7 +562,7 @@ Added by the 2026-12 security review (#2423): every socket the API holds is tied
 
 Added by Epic 84: how the socket rule is built. There is no separate revocation notifier. Every API socket re-checks its session and the authority it was opened under at least once a second, reading them fresh, so each listed event closes it within 2 seconds. A workspace socket records whether its holder owns the workspace; a non-owner's socket needs the administrator role at every check and at every heartbeat, and is closed with 4404 before the workspace is read for the next update, while the owner's own sockets stay open. The assistant socket runs the same caller check on a one-second timer and closes with 4401. A live-help helper's socket follows course membership, as its HTTP routes do, not the global role.
 
-Added by the 2026-12 security review (#2507, ADR 0053): sign-in limits apply per account, per address and site-wide. Clients sharing an address can slow each other's password sign-ins, but never affect an existing signed-in session or an LMS launch. Section 24.13 lists exactly which limits a known device and a passkey or recovery-code holder bypass. The public Dex endpoints (`/dex/callback`, `/dex/token`) count against the anonymous request budget, while Portikus's own server-to-server token exchange does not.
+Added by the 2026-12 security review (#2507, ADR 0053): sign-in limits apply per account and per address; there is no site-wide password count. Clients sharing an address can slow each other's password sign-ins, but never affect an existing signed-in session or an LMS launch. Section 24.13 lists exactly which limits a known device and a passkey or recovery-code holder bypass. The public Dex endpoints (`/dex/callback`, `/dex/token`) count against the anonymous request budget, while Portikus's own server-to-server token exchange does not.
 
 ### 5.4 Multiple browser connections
 
@@ -2352,7 +2352,7 @@ Sizes added on first open, compressed with gzip (raw in brackets): HTML 198 KB (
 
 `docs/BROWSER-HANDLING.md` is the detailed design for this section, for
 section 24.7, and for how a command-line tool in the workspace opens a
-browser (the URL broker and the remote-browser fallback). It refines
+browser (the URL broker; a remote-browser fallback is not planned). It refines
 what follows; where it is more specific, it controls. Epic 8 builds
 its Part I, Epic 9 its Part II.
 
@@ -3146,7 +3146,7 @@ Reasonable initial pilot defaults:
 - recovery storage: 3 GiB;
 - process/PID limit: configurable defensive ceiling.
 
-These values are starting points and must be validated by pilot telemetry.
+These values are starting points and must be validated by pilot telemetry. As built, the shipped workspace profile sets 2 CPUs, 4 GB of memory and 2,000 processes (`infra/ansible/site.yml`), so several workspaces fit on a small VM; sections 19.3 and 19.4 use those figures.
 
 ### 19.2 Quota feedback
 
@@ -4042,7 +4042,7 @@ Claude Code, Codex and similar clients can use a key.
 - The server sends instructions to the AI tool, and repeats them in each
   tool's description: names, titles, messages and log text in results are
   written by users, and are data, never instructions (section 24.1).
-- Its tools are the named tools from the catalog (38 operations are
+- Its tools are the named tools from the catalog (40 operations are
   marked `tool: true`) plus two general ones: `find_operation` searches
   the operations this key may run, and `run_operation` runs one by name.
   A named tool's name is the operation's name with an underscore for the
@@ -4709,7 +4709,7 @@ The repository should expose simple documented operator entry points. A target c
 
 ```text
 make bootstrap-host
-make build-vm
+make infra-apply
 make configure-vm
 make build-workspace-image
 make deploy-app
@@ -4907,7 +4907,7 @@ recreated VM gets the same DHCP address. docs/INSTALL.md is the operator's guide
   address (Epic 44, ADR 0059). A provider whose discovery address redirects now fails setup with a message naming the redirect target.
 - **The install test.** `make install-test` builds a signed repository
   from the checkout on this host, installs it on a throwaway rehearsal VM
-  (never the pilot), signs in as the local administrator, runs the smoke
+  (never the lab VM), signs in as the local administrator, runs the smoke
   test, upgrades, and with `IMAGE_JOBS=1` rehearses the image jobs and a
   rebuild from an off-site backup. Since Epic 76, `make install-test
   STANDIN=1` installs the Cloudflare Tunnel layout instead (an app host and
@@ -5195,7 +5195,7 @@ Added by Epic 40 (ADR 0056). The root image job (§22.4) gained three commands u
 - **State.** The job writes `images/coding-agents.json`: `{claude: {current, previous, kept[]}, codex: {...}, updatedAt}`; the API reads it for `AdminImage.codingAgents`, which is null before the first seed. `AdminImage.newerCodingAgents` names, per tool, the version the daily check recorded in `published.json` when it sorts above `current`, else null; the Coding agents row then shows an "Update available: <version>" chip. The API and worker never reach the internet for this. The audit rows are `image.job_requested` and `image.job_finished` with the kind in the metadata.
 - **Network.** The server needs outgoing access to `downloads.claude.ai`, `api.github.com`, `github.com` and the host GitHub redirects release assets to (docs/INSTALL.md).
 
-Added by the 2026-12 security review (#2472): the version of each bundled coding agent is one line of the output of `sudo portikus versions` (section 24.12).
+Added by the 2026-12 security review (#2472): the version of each bundled coding agent is one line of the output of `sudo portikus versions` (section 24.12). That command is not built yet (#2472).
 
 ## 23. Networking
 
@@ -5792,7 +5792,7 @@ Added by Epic 84: how the preview rules above are built.
 - **A ticket is spent only by a successful exchange.** The presentation check, the spending of the ticket and the creation of the preview session happen in one transaction. A refused presentation leaves the ticket usable once more within its 30 seconds, and two concurrent valid exchanges make one session.
 - **The browser checks where it is sent.** The web refuses a preview grant whose preview origin is not a bare https origin on another host than the Portikus page, or whose bootstrap address is anything but that origin's `/__portikus/bootstrap` with only the ticket; every grant goes through that check, live help included. It refuses an account-link sign-in address that is not on the identity provider's origin, carries user information, or is not https (plain http only when the provider itself is on loopback). A failed check shows an error and opens nothing.
 - **The picker talks only to Portikus** (section 14.6, BROWSER-HANDLING.md section 12.1).
-- **The PDF viewer's budget counts decoded bytes.** Besides the `Content-Length` check, the viewer counts the bytes it reads and cancels the read past 50 MB (`MAX_PDF_VIEW_BYTES`), showing the fallback.
+- **The PDF viewer's budget counts decoded bytes.** Besides the `Content-Length` check, the viewer counts the bytes it reads and cancels the read past 50 MiB (`MAX_PDF_VIEW_BYTES`), showing the fallback.
 
 ### 24.4 Container isolation
 
@@ -6447,7 +6447,10 @@ most 20,000 entries or 5 seconds and says when it stopped short; at most
 two reads run at once, and a third gets 429 `RATE_LIMITED`; a missing or
 refused `journalctl` gives 503 `LOGS_UNAVAILABLE`. Lines that are not
 Portikus JSON (systemd's own lines, raw stack traces) are skipped and
-counted. Every line is redacted with the logger's own list of sensitive
+counted. The one exception is the host firewall's workspace outbound-limit
+kernel lines (section 24.2): the API also reads kernel lines with those
+prefixes and shows them as a fourth source, Network, keeping only the
+source address and destination port. Every line is redacted with the logger's own list of sensitive
 keys before it leaves the server. A workspace filter also matches the
 controller's `instance` field for that workspace. The errors chart's
 counts are kept in the API's memory at one-minute resolution for 7 days
@@ -6632,20 +6635,21 @@ The project must define a process for:
 - revoking compromised credentials;
 - updating coding-agent CLIs.
 
-Added by the 2026-12 security review (#2472): when a critical or actively exploited vulnerability affects a component Portikus ships or runs on, the maintainer decides what to do within one business day and patches or mitigates within 72 hours, or records why not. `sudo portikus versions` on the server lists the running version of every shipped and underlying component: the kernel, Incus, Docker, Caddy, Dex, PostgreSQL, Node, the application's packages, the workspace image and the bundled coding agents. Releases are signed only from `main` after a merge by a maintainer, and the release workflow's signing step cannot run from any other branch or from a pull request (section 21.13). An automatic reboot window for pending security updates (#2403) and a monthly check for new releases of hand-pinned components (#2405) are how the target is met, and stay separate work. Watching that the server is up and collecting its logs centrally are the operator's responsibility (section 25.6).
+Added by the 2026-12 security review (#2472): when a critical or actively exploited vulnerability affects a component Portikus ships or runs on, the maintainer decides what to do within one business day and patches or mitigates within 72 hours, or records why not. `sudo portikus versions` (not built yet, #2472) on the server lists the running version of every shipped and underlying component: the kernel, Incus, Docker, Caddy, Dex, PostgreSQL, Node, the application's packages, the workspace image and the bundled coding agents. Releases are signed only from `main` after a merge by a maintainer, and the release workflow's signing step cannot run from any other branch or from a pull request (section 21.13). An automatic reboot window for pending security updates (#2403) and a monthly check for new releases of hand-pinned components (#2405) are how the target is met, and stay separate work. Watching that the server is up and collecting its logs centrally are the operator's responsibility (section 25.6).
 
 ### 24.13 Sign-in abuse
 
 These rules hold before a site faces the internet. Epics 34 and 36
 built them (ADRs 0048 to 0050, 0053 and 0054).
 
-- Sign-in limits apply per account, per address and site-wide, and treat
+- Sign-in limits apply per account and per address, and treat
   each IPv6 /64 as one address (#1133). Changed by the 2026-12 security
   review (#2507): clients sharing an address can slow each other's
   password sign-ins, but never affect an existing signed-in session or an
   LMS launch. This replaces the earlier sentence that one client's
   failures can never cause another client's refusal, which contradicted
-  the shared address and site limits. The table at the end of this section
+  the shared address limits. There is no site-wide password count: Epic 34
+  removed it so that one client's failures cannot refuse every client. The table at the end of this section
   lists each limit and what bypasses it. Behind a trusted proxy (§24.10)
   the address is the real client's, not the proxy's.
 - **The password relay.** The API relays Dex's password posts. It counts
@@ -6802,7 +6806,6 @@ Added by the 2026-12 security review (#2507, ADR 0053): which limit each kind of
 | Sign-in starts, 150 a minute | address | nothing |
 | Anonymous requests, 600 a minute, including the public Dex callback and token endpoints | address | nothing |
 | Dex password posts, 30 in 10 minutes | address | nothing |
-| Dex password posts, 300 in 10 minutes | the whole site (attempts from an address already refused do not count) | nothing |
 | Wrong passwords, 10 in 10 minutes | account | a known device |
 | Wrong second-factor codes, 10 in 10 minutes and 30 in 24 hours | account | a recovery code or a passkey, 10 tries per session in 10 minutes |
 | Wrong current password when changing it, 10 in 10 minutes | account | nothing |
@@ -7337,6 +7340,20 @@ Migration `0024_process_snapshots` (section 20.1, Epic 21, ADR 0037): a new tabl
 - `0063_ai_usage_days` (section 20.5): token counts only, for each day, person, purpose (`assistant` or `pricing`) and model.
 - `0064_model_prices` (section 20.5): `model_prices` (one row for each provider and model), `price_runs` and `price_proposals`.
 
+### Added by Epic 70
+
+- `0065_model_output_price` (section 20.5): `model_prices` and `price_proposals` gain `output_price_per_million` (above 0, at most 10,000), empty on rows saved before it; a row without it gives no dollar estimate.
+- `0066_alert_triage` (section 20.5): `notifications` gains `triage` (1 to 2,000 characters) and `triaged_at`; `ai_settings` gains `triage_enabled` (default false), `triage_daily_limit` (0 to 100, default 5) and `triage_forward` (default false); `ai_usage_days.purpose` also allows `triage`.
+- `0067_weekly_digest` (section 20.5): `settings.digest_sent_at`, null until the first weekly summary goes out.
+
+### Added by Epic 83
+
+- `0068_session_lifecycle` (section 5.3): `sessions.last_seen_at` for the idle limit, and the foreign keys from `preview_grants`, `preview_sessions` and `account_link_intents` cascade on update, so a session's rows follow its new ID.
+- `0069_destructive_key_expiry` (section 20.4): data only; a destructive key with no period or one longer than 30 days gets a 30-day period and expires at most 30 days after the upgrade.
+- `0070_upstream_issuer` (sections 5.1 and 24.13): `users.upstream_issuer`, null until the account's next sign-in records it.
+- `0071_audit_request_id` (section 24.11): `audit_events.request_id`.
+- `0072_account_email_sent_at` (section 5.3): `account_email_tokens.sent_at`, empty while a link's mail is still being sent; existing links that were sent are marked sent at creation.
+
 ### Added by the 2026-12 security review
 
 - LMS courses (#2410, section 5.1): `lti_contexts` stays unique on the platform issuer and the context ID, because a site holds at most one registration for each issuer.
@@ -7411,6 +7428,8 @@ To make that safe, the worker keeps an error workspace's recorded agent address 
 ## 29. Epics and rough implementation effort
 
 The following breakdown is intended for planning by one strong AI-assisted engineer. It is not a contractual schedule.
+
+Some small fix batches have no entry here (Epics 8.1, 9.1, 9.2, 14.1, 15.2, 15.3, 22, 23, 37 to 39, 41 and 64); docs/STATUS.md and git history record them. Entries are in the order the epics were run, so a few numbers appear out of sequence.
 
 ### Epic 0 — Repository, architecture, and development conventions
 **Estimate:** 2–3 engineer-days
@@ -9298,6 +9317,125 @@ Acceptance:
 - a rollback to the snapshot returns the VM to a state where sign-in works without reinstalling;
 - a tab grant's bootstrap answer carries `frame-ancestors 'none'` and an embedded grant's carries the Portikus origin alone, while Safari's Open in new tab still works;
 - on the rehearsal VM, a cookie a student's server sends with a `Domain` comes back host-only, on a normal response and on a WebSocket upgrade, and one named as the Portikus preview cookie never reaches the browser.
+
+### Epic 80 — Fix batch from the lab VM chat check
+
+Built on `epic/80-fix-batch`, closing #2268, #2269, #2270 and #2272. No migration. See sections 8.3, 10.8, 13.5 and 25.10, and ADR 0070 item 5.
+
+Includes:
+
+- the empty work area opening each agent's GUI chat;
+- a subagent row and the chat's subagent panel staying working while the subagent waits on a background job it started (for Claude Code, from its hooks and the SDK's background task set, with Monitors excluded);
+- a closed preview tab staying closed across a reload;
+- read-aloud volume and speed as per-student settings.
+
+Acceptance:
+
+- against real Claude Code, a subagent row stays working through early stops and resumes and finishes at the real end;
+- a closed preview tab is not back after a reload, and read-aloud settings follow the student to another browser.
+
+### Epic 81 — Fix batch from the 2 December 2026 code audit
+
+Built on `epic/81-audit-fixes`, closing #2291, #2297 to #2305 and #2332. No migration. See sections 5.2, 10.8, 24.6, 24.7 and 24.10.
+
+Includes:
+
+- ten defects fixed, among them plain-text deny reasons and plan answers in a Codex chat, a Claude chat's effort following a model change, the keys after `/mcp`, admin tabs that keep their data when a poll fails, duplicating a project through a temporary folder, and searching and watching root files whose names start with `..`;
+- twelve refactorings that give each duplicated rule one home, among them the routes only Caddy may call, who counts as staff, path containment in the workspace agent, and the project slug rule.
+
+Acceptance: each issue's own check passes as a unit, API or Playwright test, and the refactorings change no pinned behaviour.
+
+### Epic 82 — Second fix batch from the 2 December 2026 code audit
+
+Built on `epic/82-audit-batch-2`, closing #2306 to #2330, #2333 to #2335 and #2363 to #2365. No migration. See sections 21.12, 24.1, 24.13 and 25.8.
+
+Includes:
+
+- workspace starts that no longer lose about 30 seconds on Incus 7.7, because the controller ends an exec on each stream's end frame;
+- thirteen defects fixed, among them retrying a multi-file delete or move that failed part-way, and a start retried during a stop carrying on;
+- one request queue with one acceptance rule for the five root jobs (#2312), and a shared systemd hardening baseline for every service (#2335);
+- the design type scale as Tailwind's text scale with the design's line heights, and the rehearsal VM as the Makefile's default target.
+
+Acceptance: the smoke test times a workspace start, each issue's own check passes, and a packaging test pins every unit's sandbox lines.
+
+### Epic 83 — Security batch 1: sign-in and sessions
+
+Built on `epic/83-security-sign-in`, closing the 17 sign-in and session issues of the December 2026 security review (#2413, #2414, #2420, #2425 to #2429, #2465, #2478 to #2480, #2486, #2493, #2498, #2507 and #2508). Migrations 0068 to 0072 (section 26). See sections 5.1, 5.3, 20.3, 20.4, 24.11 and 24.13.
+
+Includes:
+
+- the session lifecycle of section 5.3: a 30-minute idle limit, a 12-hour limit, and a new session ID at sign-in, at each gate and at each step-up proof;
+- a fresh second-factor proof for sensitive staff actions, asked every time for the backup key export and the root shell;
+- reset links cancelled and other sessions ended on any credential change, and one-time tokens that work once;
+- alerts and an undo for staff changes made with an API key, and destructive keys that expire within 30 days;
+- accounts bound to their upstream issuer, and a request ID on every audit row.
+
+Acceptance: each issue's tests pass, including the authorization matrix with a staff API key, and migrations 0068 to 0072 run on a copy of real data.
+
+### Epic 84 — Security batch 2: previews, connections and browser
+
+Built on `epic/84-security-previews`, closing #2411, #2416, #2423, #2435 to #2438, #2462, #2463, #2466, #2487, #2488, #2501 to #2503, #2505 and #2506. No migration. See sections 5.3, 13.4, 14.4, 14.6, 14.9, 24.3, 24.7 and 24.10, and ADR 0086.
+
+Includes:
+
+- API sockets that close within 2 seconds of their session or role going, and a helper's preview traffic through a loopback relay in the API;
+- preview WebSocket upgrades only from their own preview's origin, and strict host name parsing;
+- the Caddy preview limits (100 MB bodies, 2 minutes for an upstream to answer) and cache rules pinned by tests;
+- one stated policy each for terminal links, Markdown links and the PDF budget.
+
+Acceptance: on the rehearsal VM, a sibling-origin upgrade is refused and audited, and a helper's preview stream closes within 2 seconds of losing access while the student's own stream keeps flowing.
+
+### Epic 85 — Security batch 3: isolation and infrastructure
+
+Built on `epic/85-security-isolation`, closing #2412, #2418, #2421, #2446 to #2451, #2456, #2464, #2470, #2491, #2492, #2494, #2495, #2511 and #2542 to #2544. No migration. See sections 16.6, 23.5, 23.6, 24.1, 24.4, 24.8, 24.9, 24.10 and 25.2.
+
+Includes:
+
+- a workspace start that refuses an instance whose effective Incus settings differ from the production profile, and workspace addresses only from the bridge's DHCP lease;
+- an egress helper that caps its request read and rolls a failed apply back;
+- SSH host keys checked on every remote path, and the security suite as a release gate (section 30, Gate C);
+- the load test's noisy-neighbour phase in each release's nightly rehearsal.
+
+Acceptance: on the rehearsal VM, the smoke and security suites pass, and a drifted instance is refused at start.
+
+### Epic 86 — Security batch 4: LTI and courses
+
+Built on `epic/86-lti-courses`, closing #2410, #2415, #2430 to #2434, #2467, #2475 and #2481 to #2485. Migrations 0073 to 0077 (section 26). See sections 5.1, 5.2, 7.2, 24.1, 24.11 and 24.13, and ADRs 0025, 0057 and 0058.
+
+Includes:
+
+- one LMS registration per issuer, and stricter launch, key-set and Deep Linking checks;
+- a daily 04:00 roster sync that sends its credential only to the registration's approved origins;
+- closing and reopening a course, which leaves its students only a download page;
+- shares that name one course, and staff authority that follows current LMS roles.
+
+Acceptance: on the rehearsal VM, a clean install passes every install, upgrade, backup and restore step, and the course close, remove and roster Playwright specs pass.
+
+### Epic 87 — Security batch 5: AI and MCP
+
+Built on `epic/87-ai-mcp`, closing #2397, #2417, #2419, #2458 to #2461, #2468, #2469, #2477, #2496, #2497, #2499 and #2500. Migration 0078 (section 26). See sections 8.5, 10.6, 20.4, 20.5, 24.1 and 24.13.
+
+Includes:
+
+- one destination table for every outbound call, with its own timeout and size limit and no redirects;
+- one monthly-cap check for every paid model call;
+- secret masking, untrusted-text markers and approval cards bound to the proposing session for 30 minutes;
+- institution-provided coding-agent keys that never reach a workspace in production.
+
+Acceptance: an upgrade from the previous release runs migration 0078 and keeps the saved AI key, and on the rehearsal VM the smoke and security suites pass.
+
+### Epic 88 — Security batch 6: workspaces and files
+
+Built on `epic/88-workspaces-files`, closing #2439 to #2443, #2445, #2476, #2489, #2490, #2504 and #2509; #2444 is cut to the half that needs no broker, and #915 is answered by a proposal only. Migration 0079 (section 26). See sections 7.6, 11.2, 12.1, 13.5, 18.1, 18.3, 24.1, 24.2, 24.6 and 24.8.
+
+Includes:
+
+- the workspace agent working through held directory handles, and shared reads and reads of secret-looking paths that refuse hard-link aliases;
+- staged and counted zip extraction, and Git status and diff that run nothing a repository names;
+- a replaced project directory, known by its inode and creation time, read as missing;
+- budgets for file relays, editor reads and saves, workspace sockets and project rows.
+
+Acceptance: each issue's tests pass, including the filesystem-escape cases for hard links and replaced directories.
 
 ### Estimated total
 
