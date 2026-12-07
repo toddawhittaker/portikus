@@ -14,28 +14,14 @@ import { z } from "zod";
 import { readChatImage } from "./chat-image.js";
 import { AgentFailure, abortOnDisconnect, sendError } from "./errors.js";
 import { extractProgress, extractZip } from "./extract.js";
-import {
-	listDir,
-	mkdir,
-	move,
-	readFile,
-	remove,
-	resolveInProject,
-	writeFile,
-} from "./files.js";
+import { listDir, mkdir, move, readFile, remove, writeFile } from "./files.js";
+import { archiveProjectPaths, checkProjectDownload } from "./project-archive.js";
+import { fdPath, withProject } from "./project-dir.js";
 import {
 	excludeOnPortikusWrite,
 	PASTES_DIR,
 	removeOldPastes,
 } from "./project-files.js";
-import {
-	archiveDir,
-	archiveProject,
-	archiveSelection,
-	checkDownloadSize,
-	outermostPaths,
-	resolveProject,
-} from "./projects.js";
 
 /** File routes carry the project-relative path in the query; "" is the root. */
 const PathQuery = z.object({
@@ -97,23 +83,23 @@ export async function afterWrite(
 	path: string,
 ): Promise<void> {
 	if (path !== ".portikus" && !path.startsWith(".portikus/")) return;
-	let projectPath: string;
 	try {
-		projectPath = (await resolveProject(slug, homeDir)).path;
+		await withProject(homeDir, slug, async (project) => {
+			const projectPath = fdPath(project.dir);
+			try {
+				await excludeOnPortikusWrite(projectPath, path);
+			} catch (error) {
+				log.warn({ slug, err: error }, "could not update the exclude file");
+			}
+			if (!path.startsWith(`${PASTES_DIR}/`)) return;
+			try {
+				await removeOldPastes(projectPath);
+			} catch (error) {
+				log.warn({ slug, err: error }, "could not remove old pastes");
+			}
+		});
 	} catch (error) {
 		log.warn({ slug, err: error }, "could not update the exclude file");
-		return;
-	}
-	try {
-		await excludeOnPortikusWrite(projectPath, path);
-	} catch (error) {
-		log.warn({ slug, err: error }, "could not update the exclude file");
-	}
-	if (!path.startsWith(`${PASTES_DIR}/`)) return;
-	try {
-		await removeOldPastes(projectPath);
-	} catch (error) {
-		log.warn({ slug, err: error }, "could not remove old pastes");
 	}
 }
 
@@ -303,71 +289,16 @@ export async function filesRoutes(
 			const asked = parsed.data.path;
 			const paths = Array.isArray(asked) ? asked : [asked ?? ""];
 			if (parsed.data.check === "1") {
-				await checkArchiveSize(homeDir, slug, paths);
+				await withProject(homeDir, slug, (project) =>
+					checkProjectDownload(project, paths),
+				);
 				return reply.code(204).send();
 			}
-			archive = await buildArchive(homeDir, slug, paths, signal);
+			archive = await archiveProjectPaths(homeDir, slug, paths, signal);
 		} catch (error) {
 			return sendError(request, reply, error, "INTERNAL");
 		}
 		request.log.debug({ slug, operation: "archive" }, "project operation");
 		return reply.type("application/zip").send(archive);
 	});
-}
-
-/**
- * Refuse a download over the cap before it starts, so the browser can
- * explain a refusal first.
- */
-async function checkArchiveSize(
-	homeDir: string,
-	slug: string,
-	asked: readonly string[],
-): Promise<void> {
-	if (asked.length > 1) {
-		const paths = await resolveSelection(homeDir, slug, asked);
-		await checkDownloadSize(outermostPaths(paths));
-		return;
-	}
-	const target = await resolveInProject(homeDir, slug, asked[0] ?? "", {
-		mustExist: true,
-	});
-	await checkDownloadSize([target.path]);
-}
-
-/** The zip of a selection, one folder, or the whole project. */
-async function buildArchive(
-	homeDir: string,
-	slug: string,
-	asked: readonly string[],
-	signal: AbortSignal,
-): Promise<Readable> {
-	if (asked.length > 1) {
-		const paths = await resolveSelection(homeDir, slug, asked);
-		return archiveSelection(paths, signal);
-	}
-	const path = asked[0] ?? "";
-	if (path === "") return archiveProject(slug, homeDir, signal);
-	const target = await resolveInProject(homeDir, slug, path, { mustExist: true });
-	return archiveDir(target.path, signal);
-}
-
-/**
- * Confine each selected path to the project, keeping a selected symlink as
- * the link itself, which `zip -y` stores without following (SPEC.md §24.6).
- */
-async function resolveSelection(
-	homeDir: string,
-	slug: string,
-	relPaths: readonly string[],
-): Promise<string[]> {
-	const paths: string[] = [];
-	for (const relPath of relPaths) {
-		const target = await resolveInProject(homeDir, slug, relPath, {
-			mustExist: true,
-			linkOk: true,
-		});
-		paths.push(target.path);
-	}
-	return paths;
 }

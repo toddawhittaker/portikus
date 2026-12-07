@@ -15,11 +15,14 @@ import type { Readable } from "node:stream";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-/** Paths whose next lstat a test waits on, each with the waiter to wake. */
-const lstatWaiters = vi.hoisted(() => new Map<string, () => void>());
+/** File names whose lstats a test waits on: how many more to see, and the waiter to wake. */
+const lstatWaiters = vi.hoisted(
+	() => new Map<string, { remaining: number; wake: () => void }>(),
+);
 
 // lstat is passed through unchanged; it only tells a waiting test that a
-// path's metadata has been read.
+// file's metadata has been read. The walk reaches a file through its
+// folder's handle, so the name is matched, not the whole path.
 vi.mock("node:fs/promises", async (original) => {
 	const fs = await original<typeof import("node:fs/promises")>();
 	const lstat = fs.lstat as (...args: unknown[]) => ReturnType<typeof fs.lstat>;
@@ -27,16 +30,23 @@ vi.mock("node:fs/promises", async (original) => {
 		...fs,
 		lstat: async (path: string, ...rest: unknown[]) => {
 			const info = await lstat(path, ...rest);
-			lstatWaiters.get(String(path))?.();
-			lstatWaiters.delete(String(path));
+			const name = String(path).split("/").at(-1) ?? "";
+			const waiter = lstatWaiters.get(name);
+			if (waiter) {
+				waiter.remaining -= 1;
+				if (waiter.remaining === 0) {
+					lstatWaiters.delete(name);
+					waiter.wake();
+				}
+			}
 			return info;
 		},
 	};
 });
 
-/** Resolves once the next lstat of `path` has returned. */
-function nextLstat(path: string): Promise<void> {
-	return new Promise((resolve) => lstatWaiters.set(path, resolve));
+/** Resolves once `count` more lstats of a file named `name` have returned. */
+function nextLstat(name: string, count = 1): Promise<void> {
+	return new Promise((wake) => lstatWaiters.set(name, { remaining: count, wake }));
 }
 
 const { archiveDir, archiveSelection } = await import("./projects.js");
@@ -153,7 +163,7 @@ test("a file that changes size mid-download fails the stream instead of ending i
 	// The walk needs several file system round trips to get there, so it
 	// cannot have read grows.txt before this waiter is set.
 	const stream = await archiveDir(alpha, new AbortController().signal);
-	await nextLstat(grows);
+	await nextLstat("grows.txt");
 	await appendFile(grows, "x".repeat(10_000));
 	await expect(drain(stream)).rejects.toThrow(/unexpected number of bytes/);
 });
@@ -192,11 +202,15 @@ test("over HTTP, the zip's first bytes arrive and a failure mid-stream aborts th
 			"alpha/b.txt",
 		]);
 
+		// The request reads b.txt's size twice: the size check before the
+		// headers, then the zip walk recording the size it will check against.
+		// Growing it after the second read is a change mid-stream.
+		const recorded = nextLstat("b.txt", 2);
 		const response = await fetch(`${address}/projects/alpha/archive`, {
 			headers: { authorization: `Bearer ${TOKEN}` },
 		});
 		expect(response.status).toBe(200);
-		// The headers are out; now the second file grows past its recorded size.
+		await recorded;
 		await appendFile(join(project, "b.txt"), "x".repeat(10_000));
 		await expect(response.arrayBuffer()).rejects.toThrow();
 	} finally {

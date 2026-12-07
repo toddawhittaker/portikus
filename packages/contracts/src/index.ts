@@ -61,6 +61,7 @@ export * from "./project-operation.js";
 export * from "./recovery.js";
 export * from "./root-shell.js";
 export * from "./search.js";
+export * from "./secret-paths.js";
 export * from "./settings.js";
 export * from "./shares.js";
 export * from "./site.js";

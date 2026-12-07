@@ -1,6 +1,13 @@
 /** Download names yazl cannot store as they are, and files that vanish mid-download (SPEC.md §11.2). */
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import {
+	type FileHandle,
+	mkdir,
+	mkdtemp,
+	rm,
+	symlink,
+	writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
@@ -21,29 +28,28 @@ const UNREADABLE_LINK = "unreadable.link";
 
 vi.mock("node:fs/promises", async (original) => {
 	const fs = await original<typeof import("node:fs/promises")>();
+	const { createReadStream } = await import("node:fs");
+	const fail = (code: string) =>
+		Promise.reject(Object.assign(new Error(code), { code }));
 	return {
 		...fs,
 		readlink: (path: string, ...rest: unknown[]) => {
-			const fail = (code: string) =>
-				Promise.reject(Object.assign(new Error(code), { code }));
 			if (String(path).endsWith(VANISHING_LINK)) return fail("ENOENT");
 			if (String(path).endsWith(UNREADABLE_LINK)) return fail("EACCES");
 			return (fs.readlink as (...args: unknown[]) => Promise<string>)(path, ...rest);
 		},
-	};
-});
-
-vi.mock("node:fs", async (original) => {
-	const fs = await original<typeof import("node:fs")>();
-	const open = fs.createReadStream as (...args: unknown[]) => unknown;
-	return {
-		...fs,
-		createReadStream: (path: string, ...rest: unknown[]) => {
+		open: async (path: string, ...rest: unknown[]) => {
 			// Gone by the time it is opened: a real ENOENT.
-			if (path.endsWith(VANISHES)) return open(`${path}.gone`, ...rest);
+			if (String(path).endsWith(VANISHES)) return fs.open(`${path}.gone`);
+			const handle = await (fs.open as (...args: unknown[]) => Promise<FileHandle>)(
+				path,
+				...rest,
+			);
 			// Opens, then fails to read: a real EISDIR.
-			if (path.endsWith(UNREADABLE)) return open(tmpdir(), ...rest);
-			return open(path, ...rest);
+			if (String(path).endsWith(UNREADABLE)) {
+				handle.createReadStream = (() => createReadStream(tmpdir())) as never;
+			}
+			return handle;
 		},
 	};
 });

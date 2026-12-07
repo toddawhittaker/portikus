@@ -902,10 +902,17 @@ agent behind the per-workspace bearer token of §23.5 (ADR 0010).
 
 The slug names the directory and matches `^[a-z0-9][a-z0-9-]{0,62}$`. It is
 derived from the project name, so the same rule fits a DNS label and cannot
-contain a path separator. The agent resolves `~/projects/<slug>` with realpath
-and refuses the request unless the parent of the result is exactly the realpath
-of `~/projects`, which is what enforces §7.1. Child processes are started
-directly, never through a shell.
+contain a path separator. The agent opens `~/projects` as a directory handle
+and refuses it unless it is a real directory, not a link, owned by the agent's
+user; it then opens `<slug>` from that handle without following a link, which
+is what enforces §7.1. Every later step of the operation starts from those held
+handles (§24.6). Child processes are started directly, never through a shell.
+
+A project-scoped request may carry the header `x-portikus-directory-id` with
+the directory identity the control plane expects, in the form a listing
+reports. The agent compares it with the identity of the directory handle it
+opened and answers `PROJECT_NOT_FOUND` when they differ; a request without the
+header is served as before.
 
 The workspace agent exposes `GET /projects` (each entry is a slug, whether the
 directory holds a Git repository, and the directory's own identity), `GET /projects/:slug`,
@@ -1902,15 +1909,16 @@ entry with `..`, an absolute or drive-letter path, any symbolic link, a
 password, zip64, a `.git` path part, or a Unicode path field that does
 not match the name, and for a central directory that does not end
 exactly at the end record. The limits are 1 GiB declared size and 10,000
-entries, and free space is checked. unzip runs under `prlimit`, and is
-killed when the request aborts or when disk use passes the cap. A walk
-after extraction refuses any `.git` path part.
+entries, and free space is checked. The agent inflates stored and deflated
+entries itself into a staging folder, counting bytes and entries as it goes
+(§24.6), and stops when the request aborts or a cap is passed. A walk after
+extraction refuses any `.git` path part or link.
 
 The confinement rule is the one §7.6 already states for projects: the agent
-resolves the requested path with realpath and refuses unless the result lies
-inside the resolved `~/projects/<slug>`. For a path that does not exist yet the
-parent is resolved instead. Files are opened so that the kernel itself refuses
-to follow a final symbolic link (§24.6).
+walks the requested path from the held project directory, one component at a
+time, and refuses a link that leads outside `~/projects/<slug>`. For a path
+that does not exist yet the walk ends at its parent. Files are opened so that
+the kernel itself refuses to follow a final symbolic link (§24.6).
 
 ## 12. Git integration
 
@@ -5866,6 +5874,23 @@ with `..`, such as `..notes.md`, is inside; `root2` is not inside `root`.
 One archive-name rule refuses an empty name, a NUL byte, an absolute name and
 any `..` segment, and zip extraction also refuses a drive prefix such as
 `C:`.
+
+Added by the 2026-12 security review: confinement rests on held directory
+handles, not on paths checked once and opened again. The workspace agent opens
+each path component from the handle of the folder above it with `O_NOFOLLOW`,
+through `/proc/self/fd/<n>`, so renaming a folder or swapping it for a link
+after the walk cannot redirect the operation. The owner's reads follow a link
+by reading its target and walking it again from the project's handle, and are
+refused if it climbs out. Type, size and link count are checked with `fstat`
+on the handle that is read. A shared read, and an owner read of a
+secret-looking path, refuses a regular file with more than one link, answered
+as missing, so a hard link cannot show a hidden file under another name;
+owner reads of other files allow hard links. A project download walks the same
+way and leaves such a file out. "Extract here" inflates the zip itself into a
+fresh staging folder beside the zip, counting bytes and created entries
+(implied folders included) against the caps while it decompresses, and renames
+the folder into place through the handle of the zip's folder; on any failure
+nothing is left behind.
 
 Added by the 2026-12 security review (#2467): a shared read is checked against the share's one course. The viewer must still be an instructor of that course on every read, and ending a share stops further reads at once (section 5.2).
 
