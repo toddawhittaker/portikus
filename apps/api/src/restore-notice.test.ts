@@ -1,0 +1,266 @@
+import { randomUUID } from "node:crypto";
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { RestoreNotice } from "@portikus/contracts";
+import {
+	createTestDb,
+	dbDescribe,
+	insertTestUser,
+	type TestDb,
+} from "@portikus/db/testing";
+import { collectingLogger } from "@portikus/observability/testing";
+import {
+	afterAll,
+	afterEach,
+	beforeAll,
+	beforeEach,
+	describe,
+	expect,
+	test,
+} from "vitest";
+import {
+	copyRestoreMarker,
+	dismissRestoreNotice,
+	parseRestoreMarker,
+	readRestoreNotice,
+} from "./restore-notice.js";
+
+/**
+ * After a whole-server restore the API raises an administrator notice from
+ * root's marker file, once per restore, with the staff and disabled accounts
+ * read when it is shown (SPEC.md 24.9).
+ */
+
+function markerLine(
+	overrides: Partial<Record<"restore_id" | "backup_date" | "restored_at", string>> = {},
+) {
+	return `${JSON.stringify({
+		restore_id: randomUUID(),
+		backup_date: "2026-11-30T02:30:00Z",
+		restored_at: "2026-12-07T15:04:05Z",
+		...overrides,
+	})}\n`;
+}
+
+describe("parseRestoreMarker", () => {
+	test("takes exactly the three fields the restore writes", () => {
+		const id = randomUUID();
+		expect(parseRestoreMarker(markerLine({ restore_id: id }))).toEqual({
+			restore_id: id,
+			backup_date: "2026-11-30T02:30:00Z",
+			restored_at: "2026-12-07T15:04:05Z",
+		});
+	});
+
+	test.each([
+		["not JSON", "restored\n"],
+		["an empty file", ""],
+		["an array", "[]\n"],
+		[
+			"a missing field",
+			JSON.stringify({ restore_id: randomUUID(), backup_date: "2026-11-30T02:30:00Z" }),
+		],
+		["an extra field", JSON.stringify({ ...JSON.parse(markerLine()), note: "x" })],
+		["a restore id that is not a UUID", markerLine({ restore_id: "1234" })],
+		[
+			"a date with a zone offset",
+			markerLine({ backup_date: "2026-11-30T02:30:00+01:00" }),
+		],
+		[
+			"a date with milliseconds",
+			markerLine({ backup_date: "2026-11-30T02:30:00.000Z" }),
+		],
+		["a date that does not exist", markerLine({ backup_date: "2026-02-30T02:30:00Z" })],
+		[
+			"a number for a date",
+			JSON.stringify({ ...JSON.parse(markerLine()), restored_at: 1 }),
+		],
+		["two lines", `${markerLine()}${markerLine()}`],
+		["an over-long file", `${markerLine()}${" ".repeat(2000)}`],
+	])("refuses %s", (_name, text) => {
+		expect(parseRestoreMarker(text)).toBeNull();
+	});
+});
+
+dbDescribe("restore notice", () => {
+	let t: TestDb;
+	let dir = "";
+	let marker = "";
+
+	beforeAll(async () => {
+		t = await createTestDb();
+	});
+	afterAll(async () => {
+		await t?.close();
+	});
+	beforeEach(async () => {
+		await t.truncate();
+		await t.db
+			.insertInto("settings")
+			.values({ id: 1, shutdown_grace_seconds: 60 })
+			.execute();
+		dir = await mkdtemp(join(tmpdir(), "restore-notice-"));
+		marker = join(dir, "notice.json");
+	});
+	afterEach(async () => {
+		await rm(dir, { recursive: true, force: true });
+	});
+
+	async function stored() {
+		return t.db
+			.selectFrom("settings")
+			.select(["restore_id", "restore_dismissed_at", "restore_dismissed_by"])
+			.executeTakeFirstOrThrow();
+	}
+
+	test("no marker is the usual start: no notice and nothing logged", async () => {
+		const { logger, lines } = collectingLogger();
+		await copyRestoreMarker(t.db, logger, marker);
+		expect(await readRestoreNotice(t.db)).toBeNull();
+		expect(lines).toEqual([]);
+	});
+
+	test("a marker is copied once; later starts leave a dismissal alone", async () => {
+		const admin = await insertTestUser(t.db, { role: "administrator" });
+		const id = randomUUID();
+		await writeFile(marker, markerLine({ restore_id: id }));
+		const { logger } = collectingLogger();
+
+		await copyRestoreMarker(t.db, logger, marker);
+		const notice = await readRestoreNotice(t.db);
+		expect(notice).toMatchObject({
+			restoreId: id,
+			backupDate: "2026-11-30T02:30:00.000Z",
+			restoredAt: "2026-12-07T15:04:05.000Z",
+		});
+
+		expect(await dismissRestoreNotice(t.db, admin)).toBe(true);
+		await copyRestoreMarker(t.db, logger, marker);
+		expect(await readRestoreNotice(t.db)).toBeNull();
+		expect((await stored()).restore_dismissed_by).toBe(admin);
+	});
+
+	test("a second restore raises the notice again after a dismissal", async () => {
+		const admin = await insertTestUser(t.db, { role: "administrator" });
+		const { logger } = collectingLogger();
+		await writeFile(marker, markerLine());
+		await copyRestoreMarker(t.db, logger, marker);
+		await dismissRestoreNotice(t.db, admin);
+
+		const second = randomUUID();
+		await writeFile(
+			marker,
+			markerLine({ restore_id: second, backup_date: "2026-12-06T02:30:00Z" }),
+		);
+		await copyRestoreMarker(t.db, logger, marker);
+		expect(await readRestoreNotice(t.db)).toMatchObject({
+			restoreId: second,
+			backupDate: "2026-12-06T02:30:00.000Z",
+		});
+		expect(await stored()).toMatchObject({
+			restore_id: second,
+			restore_dismissed_at: null,
+			restore_dismissed_by: null,
+		});
+	});
+
+	test("a malformed marker is logged and raises nothing, leaving the stored one", async () => {
+		const id = randomUUID();
+		const { logger, lines } = collectingLogger();
+		await writeFile(marker, markerLine({ restore_id: id }));
+		await copyRestoreMarker(t.db, logger, marker);
+
+		await writeFile(marker, '{"restore_id":"x"}\n');
+		await copyRestoreMarker(t.db, logger, marker);
+		expect((await stored()).restore_id).toBe(id);
+		expect(lines.map((line) => line.msg)).toContain(
+			"restore notice marker malformed; no notice raised",
+		);
+	});
+
+	test("an unreadable marker is logged and raises nothing", async () => {
+		if (process.getuid?.() === 0) return;
+		const { logger, lines } = collectingLogger();
+		await writeFile(marker, markerLine());
+		await chmod(marker, 0o000);
+		await copyRestoreMarker(t.db, logger, marker);
+		expect(await readRestoreNotice(t.db)).toBeNull();
+		expect(lines.map((line) => line.msg)).toEqual(["restore notice marker unreadable"]);
+	});
+
+	test("the notice lists every staff account and every disabled account as they are now", async () => {
+		const admin = await insertTestUser(t.db, {
+			role: "administrator",
+			display_name: "Ada Admin",
+			email: "ada@example.edu",
+		});
+		const instructor = await insertTestUser(t.db, {
+			role: "instructor",
+			display_name: "Ian Instructor",
+		});
+		const gone = await insertTestUser(t.db, {
+			role: "instructor",
+			display_name: "Dora Disabled",
+			disabled_at: "2026-12-01T00:00:00Z",
+		});
+		const student = await insertTestUser(t.db, {
+			display_name: "Sam Student",
+			disabled_at: "2026-12-02T00:00:00Z",
+		});
+		await insertTestUser(t.db, { display_name: "Active Student" });
+		await writeFile(marker, markerLine());
+		await copyRestoreMarker(t.db, collectingLogger().logger, marker);
+
+		const notice = RestoreNotice.parse(await readRestoreNotice(t.db));
+		expect(notice.staff.map((a) => [a.id, a.role, a.disabledAt])).toEqual([
+			[admin, "administrator", null],
+			[gone, "instructor", "2026-12-01T00:00:00.000Z"],
+			[instructor, "instructor", null],
+		]);
+		expect(notice.staff[0]).toMatchObject({
+			displayName: "Ada Admin",
+			email: "ada@example.edu",
+		});
+		expect(notice.disabled.map((a) => a.id)).toEqual([gone, student]);
+
+		// Read at display time, not stored: a change since shows at once.
+		await t.db
+			.updateTable("users")
+			.set({ disabled_at: null })
+			.where("id", "=", student)
+			.execute();
+		expect((await readRestoreNotice(t.db))?.disabled.map((a) => a.id)).toEqual([gone]);
+	});
+
+	test("dismissal is audited once, and a second dismissal changes nothing", async () => {
+		const admin = await insertTestUser(t.db, { role: "administrator" });
+		const id = randomUUID();
+		await writeFile(marker, markerLine({ restore_id: id }));
+		await copyRestoreMarker(t.db, collectingLogger().logger, marker);
+
+		expect(await dismissRestoreNotice(t.db, admin)).toBe(true);
+		expect(await dismissRestoreNotice(t.db, admin)).toBe(false);
+		const rows = await t.db
+			.selectFrom("audit_events")
+			.select(["actor", "target", "action", "result", "metadata"])
+			.where("action", "=", "restore.notice_dismissed")
+			.execute();
+		expect(rows).toEqual([
+			{
+				actor: `user:${admin}`,
+				target: "settings",
+				action: "restore.notice_dismissed",
+				result: "ok",
+				metadata: { restoreId: id, backupDate: "2026-11-30T02:30:00.000Z" },
+			},
+		]);
+	});
+
+	test("with no restore there is nothing to dismiss and nothing audited", async () => {
+		const admin = await insertTestUser(t.db, { role: "administrator" });
+		expect(await dismissRestoreNotice(t.db, admin)).toBe(false);
+		const rows = await t.db.selectFrom("audit_events").select("id").execute();
+		expect(rows).toEqual([]);
+	});
+});

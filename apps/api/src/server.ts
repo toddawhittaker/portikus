@@ -48,6 +48,7 @@ import { registerAdminPackageRoutes } from "./routes/admin-packages.js";
 import { registerAdminPricingRoutes } from "./routes/admin-pricing.js";
 import { registerAdminProcessRoutes } from "./routes/admin-processes.js";
 import { registerAdminProxyHostRoutes } from "./routes/admin-proxy-hosts.js";
+import { registerAdminRestoreNoticeRoutes } from "./routes/admin-restore-notice.js";
 import { registerAdminRootShellRoutes } from "./routes/admin-root-shell.js";
 import { registerAdminSigninRoutes } from "./routes/admin-signin.js";
 import { registerAdminWorkspaceRoutes } from "./routes/admin-workspaces.js";
@@ -423,6 +424,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
 		registerAdminHealthRoutes(instance, routeDeps);
 		registerAdminBackupRoutes(instance, deps);
 		registerAdminBackupKeyRoutes(instance, deps);
+		registerAdminRestoreNoticeRoutes(instance, deps);
 		registerAdminPackageRoutes(instance, deps);
 		registerAdminImageRoutes(instance, deps);
 		registerAdminCertificateRoutes(instance, deps, nonces, deps.certificateNet);
