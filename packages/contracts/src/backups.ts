@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { Role } from "./auth.js";
 import {
 	KeptHomeVolumeName,
 	PreChangeSnapshotName,
@@ -375,3 +376,36 @@ export const BackupKeyUploadResult = z
 	})
 	.strict();
 export type BackupKeyUploadResult = z.infer<typeof BackupKeyUploadResult>;
+
+/** One account the restore notice lists. */
+export const RestoreNoticeAccount = z
+	.object({
+		id: z.string().uuid(),
+		displayName: z.string(),
+		email: z.string().nullable(),
+		role: Role,
+		disabledAt: Timestamp.nullable(),
+	})
+	.strict();
+export type RestoreNoticeAccount = z.infer<typeof RestoreNoticeAccount>;
+
+/**
+ * The notice after a whole-server restore (SPEC.md 24.9): the backup's date,
+ * and the accounts whose roles and state may have changed since, read now.
+ */
+export const RestoreNotice = z
+	.object({
+		restoreId: z.string().uuid(),
+		backupDate: Timestamp,
+		restoredAt: Timestamp,
+		staff: z.array(RestoreNoticeAccount),
+		disabled: z.array(RestoreNoticeAccount),
+	})
+	.strict();
+export type RestoreNotice = z.infer<typeof RestoreNotice>;
+
+/** `GET /admin/restore-notice`: null when there is none, or it was dismissed. */
+export const RestoreNoticeResponse = z
+	.object({ notice: RestoreNotice.nullable() })
+	.strict();
+export type RestoreNoticeResponse = z.infer<typeof RestoreNoticeResponse>;

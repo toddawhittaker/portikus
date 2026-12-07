@@ -492,6 +492,9 @@ export const ROUTE_POLICY: Record<string, RoutePolicy> = {
 	// Backups from the admin page (SPEC.md section 24.9, ADR 0024).
 	"GET /admin/backups": { access: "admin" },
 	"HEAD /admin/backups": { access: "admin" },
+	"GET /admin/restore-notice": { access: "admin" },
+	"HEAD /admin/restore-notice": { access: "admin" },
+	"POST /admin/restore-notice/dismiss": { access: "admin" },
 	"POST /admin/backups/run": { access: "admin" },
 	"DELETE /admin/backups/sets/:stamp": { access: "admin" },
 	"DELETE /admin/backups/dumps/:file": { access: "admin" },

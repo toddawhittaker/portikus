@@ -416,6 +416,25 @@ interface SettingsTable {
 	docker_seed_images_set: Generated<boolean>;
 	/** Whether the API runs the coding-agents update each night (SPEC.md section 22.6). */
 	coding_agents_auto_update: Generated<boolean>;
+	/** The last whole-server restore the API took from its marker file (SPEC.md 24.9). */
+	restore_id: ColumnType<string | null, string | null | undefined, string | null>;
+	restore_backup_date: ColumnType<
+		Date | null,
+		string | null | undefined,
+		string | null
+	>;
+	restored_at: ColumnType<Date | null, string | null | undefined, string | null>;
+	/** Null while the restore notice still shows. */
+	restore_dismissed_at: ColumnType<
+		Date | null,
+		string | null | undefined,
+		string | null
+	>;
+	restore_dismissed_by: ColumnType<
+		string | null,
+		string | null | undefined,
+		string | null
+	>;
 	updated_at: ColumnType<Date, string | undefined, string>;
 	updated_by: string | null;
 }
