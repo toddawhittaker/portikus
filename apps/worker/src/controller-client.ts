@@ -98,6 +98,11 @@ export interface ControllerClient {
 	deleteKeptHome(volume: string): Promise<void>;
 	/** Swap the imported home in on a stopped instance; repeatable. */
 	replaceHome(name: string): Promise<ReplaceHomeResponse>;
+	/**
+	 * Delete a stopped workspace with its volumes, their snapshots and its
+	 * kept homes, for retention (SPEC.md 24.9); one already gone succeeds.
+	 */
+	deleteWorkspace(name: string): Promise<void>;
 	/** Hand the expanded egress policy to the root helper and wait for it (ADR 0038). */
 	applyEgressPolicy(policy: EgressApplyPolicy): Promise<EgressApplyStatus>;
 	/** Start a Docker seed build; one at a time. */
@@ -343,6 +348,15 @@ export class HttpControllerClient implements ControllerClient {
 			MAINTENANCE_BUDGET_MS,
 		);
 		return ReplaceHomeResponseSchema.parse(res);
+	}
+
+	async deleteWorkspace(name: string): Promise<void> {
+		await this.request(
+			"DELETE",
+			`/instances/${encodeURIComponent(name)}`,
+			undefined,
+			MAINTENANCE_BUDGET_MS,
+		);
 	}
 
 	async applyEgressPolicy(policy: EgressApplyPolicy): Promise<EgressApplyStatus> {
