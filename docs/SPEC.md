@@ -6226,8 +6226,10 @@ itself up.
   two uploads never act on a key that has changed. While a key is
   replaced the recipients file lists the old and the new public key, and
   only the new one once the swap is done, so a swap that stops anywhere
-  still leaves a key and recipients a backup starts with. No replaced key
-  is ever deleted.
+  still leaves a key and recipients a backup starts with. A backup on the
+  server encrypts each set to the installed key's own public key alone,
+  so a swap stopped before its last step never leaves later sets readable
+  with the replaced key. No replaced key is ever deleted.
   The "not yet downloaded" reminder clears only after a download has been
   sent in full; an upload never clears it.
 - **Sets are authenticated.** Each set carries an HMAC-SHA256 of its
@@ -6240,15 +6242,21 @@ itself up.
   MACs restores only with root's explicit `--unverified`. A decrypted
   MANIFEST over 4 MiB is refused (ADR 0044, "Authenticated sets").
 - **A restore uses only the bytes it checked.** Both restores first copy
-  the key, the MANIFEST, its MAC and each file they need into a private
-  0700 folder beside the set, refusing links, special files and any file
-  larger than its MANIFEST entry allows, then check and decrypt only that
-  copy and never read the set again. A set that another account can still
-  write cannot hand PostgreSQL or Incus anything but what was checked.
-  The copy needs free space beside the set as large as the files it
-  copies, which a restore checks before copying anything; on ZFS, btrfs
-  and XFS the copy clones blocks and uses little of it. Each payload's
-  copy is deleted as soon as it has been used.
+  the encrypted MANIFEST, its MAC and each encrypted file they need into a
+  private 0700 folder beside the set, refusing links, special files and
+  any file larger than its MANIFEST entry allows, then check and decrypt
+  only that copy and never read the set again. A set that another account
+  can still write cannot hand PostgreSQL or Incus anything but what was
+  checked. The copy of the key and the decrypted MANIFEST go in a private
+  0700 folder on the runtime tmpfs instead (`/run`, or the account's own
+  runtime folder), so a crash or power loss never leaves either on a disk
+  beside the sets. Decrypted indexes (file names and checksums, which can
+  be large) stay in the folder beside the set, each only until it is
+  checked or its volume has been sampled. Once it has read the MANIFEST, and before copying any other file,
+  a restore checks that there is free space beside the set as large as
+  those files; on ZFS, btrfs and XFS the copy clones blocks and uses
+  little of it. Each payload's copy is deleted as soon as it has been
+  used.
 - **Git metadata never blocks a restore.** A set's index records each
   repository's HEAD only when it is a SHA-1 or SHA-256 object id, and
   otherwise none. A restore leaves an older set's uncheckable Git entry
@@ -6285,6 +6293,8 @@ itself up.
   the host's status, and the admin Backups tab shows it read-only as not
   set up, last copy succeeded (when, and the newest set sent) or last
   copy failed (when, and that the reason is in the server's journal).
+  A run after a failure that finds the newest set already sent records
+  success, so the failure does not linger once it is fixed.
   Nothing on the page changes the setup (#2540).
   Encryption of the server's live storage is
   the operator's duty (below).
@@ -6316,7 +6326,7 @@ Added by the 2026-12 security review (#2422): Portikus does not encrypt live sto
 
 Added by the 2026-12 security review (#2471): recovery from losing the server is the operator's responsibility, through backups of the whole server at the hypervisor or storage layer (for example Proxmox Backup Server) kept off the host. Portikus's own backups are a convenience for restoring workspaces and data inside the app; they are not required to be off-site, and the off-site copy feature is optional (section 25.5).
 
-Added by the 2026-12 security review (#2424): a whole-server restore (`sudo portikus restore`, which runs `infra/host/restore.sh`), before any Portikus service starts, revokes every API key, and cancels every pending invitation, password-reset link, account-link request and assistant approval in the restored data, in addition to sessions. It must cope with backups that predate some of those tables, and it records the backup's date. One SQL transaction marks those rows revoked, cancelled or expired the way the app does, deleting none, and looks for each table first, so a dump from before migration 0058 still restores. The date goes in a root-owned marker, `/var/lib/portikus/restore/notice.json` (mode 0644, written by rename), holding only `restore_id` (a new UUID per restore), `backup_date` (the set's UTC creation time, ISO 8601) and `restored_at`. On first start after a restore, Portikus shows administrators a notice naming the backup's date and listing every staff account and disabled account, so they can re-apply changes made after that date; the notice stays until an administrator dismisses it, and the dismissal is audited. The restore notice is also readable through the operation catalog as a read operation. An MCP client cannot run the whole-server restore, which replaces the database while the API is stopped and stays a root step on the host; it can re-apply changes made after the backup, because disabling accounts, removing roles and revoking invitations are catalog operations. Where the list of those changes comes from depends on the old server: when it still exists (a rollback or a move), its audit log since the backup date shows them (`audit.list`); when it is lost, changes made after the backup are lost with it. Because a restore revokes every key, the operator creates a fresh MCP key in the browser, with the step-up proof of section 5.3, before an agent starts. The restore guide (docs/INSTALL.md, "Rebuilding from an off-site backup", and docs/OPERATIONS.md, "Restore") describes re-applying changes from the old server's audit log, by hand or with an MCP client.
+Added by the 2026-12 security review (#2424): a whole-server restore (`sudo portikus restore`, which runs `infra/host/restore.sh`), before any Portikus service starts, revokes every API key, and cancels every pending invitation, password-reset link, account-link request and assistant approval in the restored data, in addition to sessions. It must cope with backups that predate some of those tables, and it records the backup's date. One SQL transaction marks those rows revoked, cancelled or expired the way the app does, deleting none, and looks for each table first, so a dump from before migration 0058 still restores. The date goes in a root-owned marker, `/var/lib/portikus/restore/notice.json` (mode 0644, written by rename), holding only `restore_id` (a new UUID per restore), `backup_date` (the set's UTC creation time, ISO 8601) and `restored_at`. On first start after a restore, Portikus shows administrators a notice naming the backup's date and listing every staff account and disabled account, so they can re-apply changes made after that date; the notice stays until an administrator dismisses it, and the dismissal is audited. Each time the API starts, after its migrations, it copies a marker whose `restore_id` differs from the one stored in the settings row, clearing any earlier dismissal, so a second restore raises the notice again; a marker that is not exactly that one line of three fields is logged and ignored. The settings row keeps only the restore id, the two dates and who dismissed it when; the staff and disabled accounts are read when the notice is shown. The notice is a banner at the top of every administration page, with each list behind a disclosure and a **Dismiss** button (`POST /admin/restore-notice/dismiss`, administrators only, no step-up proof because it grants nothing, not a catalog operation). The restore notice is also readable through the operation catalog as the read operation `restore.notice` (`GET /admin/restore-notice`, administrators only). An MCP client cannot run the whole-server restore, which replaces the database while the API is stopped and stays a root step on the host; it can re-apply changes made after the backup, because disabling accounts, removing roles and revoking invitations are catalog operations. Where the list of those changes comes from depends on the old server: when it still exists (a rollback or a move), its audit log since the backup date shows them (`audit.list`); when it is lost, changes made after the backup are lost with it. Because a restore revokes every key, the operator creates a fresh MCP key in the browser, with the step-up proof of section 5.3, before an agent starts. The restore guide (docs/INSTALL.md, "Rebuilding from an off-site backup", and docs/OPERATIONS.md, "Restore") describes re-applying changes from the old server's audit log, by hand or with an MCP client.
 
 Added by the 2026-12 security review (#2424): rolling the whole server back from a hypervisor backup (for example Proxmox Backup Server) is accepted and documented, with no extra tooling. Such a rollback brings back the database as it was: API keys revoked since then, old invitations and reset links, and removed roles. Portikus's own restore cleanup does not run in that case, so after a hypervisor rollback the operator reviews API keys, invitations and staff roles.
 
@@ -6556,7 +6566,10 @@ workspace's network address, or a name a workspace looked up.
   `backup.home_import_failed`, `backup.snapshot_deleted`,
   `backup.snapshot_delete_failed`, `backup.kept_home_deleted`,
   `backup.kept_home_delete_failed`, `workspace.home_replaced` and
-  `workspace.home_replace_failed`.
+  `workspace.home_replace_failed`. Dismissing the restore notice after a
+  whole-server restore (section 24.9) writes `restore.notice_dismissed`
+  (actor the administrator, target `settings`, with the restore id and
+  the backup's date).
 - Sign-in (Epic 34, section 24.13): `auth.password_failed`,
   `auth.second_factor_enrolled`, `auth.second_factor_verified`,
   `auth.second_factor_failed` (with `bypass: true` when it came through
@@ -6857,7 +6870,7 @@ Added by the 2026-12 security review (#2507, ADR 0053): which limit each kind of
 
 Added by the 2026-12 security review (#2465, section 5.3): the session lifecycle (a 30-minute idle limit, a new session ID at each gate and step-up, clean-up when credentials change, and single-use tokens) sits beside the limits above.
 
-Added by Epic 83: each account records the upstream identity namespace it signed in under (`users.upstream_issuer`): `oidc:` and the issuer with its scheme and host lower-cased and any default port and trailing slash removed, `entra:` and the tenant ID in lower case, `ldap:` and the directory's host and port (636 when none is given) with the user base DN in lower case, or the provider name alone for Google, whose subjects are unique across Google, and `local` for Dex local passwords. Portikus's own hostname is never part of it. A sign-in whose namespace differs from the account's is refused and audited, and alerts administrators once per account until accounts are carried over. The refused person is sent to the `/account-conflict` page, which says an older account uses this sign-in, that they are not signed in, and that their administrator has been told; this holds for someone with a waiting invitation too, whose invitation stays unclaimed and is never allowed to override the binding, and works once accounts are carried over or the older account is removed. The alert names both ways out. Starting a sign-in trial binds every account that has no namespace yet to the current one, and the trial's keep step has a "These are the same people" choice that moves every account on that connector to the new namespace, audited. Setup writes the site view, which names the provider in force, before Dex restarts on a new connector, so a sign-in in between is refused rather than mapped. A sign-in change is refused while the current LDAP view lacks its user base DN; running `sudo portikus setup` once after an upgrade fills it in. Setup never carries accounts over: when `dpkg-reconfigure portikus` changes the provider, the OIDC issuer, the Entra tenant, or the LDAP host or user base DN, and the database holds a Dex account on the new provider's connector that is not bound to the new namespace, it saves nothing, exits with an error and says to make the change on the admin Sign-in tab, whose trial carries accounts over, or to remove those accounts on the Users tab first. A first install, an unchanged namespace and a change to local passwords only are not checked. `sudo portikus setup` makes the same check before it changes anything, comparing `portikus.yaml` with the site view the last setup wrote, so a hand edit cannot skip it; it stops with the same explanation. The admin page's own change, which the root job writes through the same writer and applies with the same setup while its trial is open or rolled back, is not checked again.
+Added by Epic 83: each account records the upstream identity namespace it signed in under (`users.upstream_issuer`): `oidc:` and the issuer with its scheme and host lower-cased and any default port and trailing slash removed, `entra:` and the tenant ID in lower case, `ldap:` and the directory's host and port (636 when none is given) with the user base DN in lower case, or the provider name alone for Google, whose subjects are unique across Google, and `local` for Dex local passwords. Portikus's own hostname is never part of it. A sign-in whose namespace differs from the account's is refused and audited, and alerts administrators once per account until accounts are carried over. The refused person is sent to the `/account-conflict` page, which says an older account uses this sign-in, that they are not signed in, and that their administrator has been told; this holds for someone with a waiting invitation too, whose invitation stays unclaimed and is never allowed to override the binding, and works once accounts are carried over or the older account is removed. The alert names both ways out. Starting a sign-in trial binds every account that has no namespace yet to the current one, and the trial's keep step has a "These are the same people" choice that moves every account on that connector to the new namespace, audited. Setup writes the site view, which names the provider in force, before Dex restarts on a new connector, so a sign-in in between is refused rather than mapped. A sign-in change is refused while the current LDAP view lacks its user base DN; running `sudo portikus setup` once after an upgrade fills it in. Setup never carries accounts over: when `dpkg-reconfigure portikus` changes the provider, the OIDC issuer, the Entra tenant, or the LDAP host or user base DN, and the database holds a Dex account on the new provider's connector that is not bound to the new namespace, it saves nothing, exits with an error and says to make the change on the admin Sign-in tab, whose trial carries accounts over, or to remove those accounts on the Users tab first. An unchanged namespace and a change to local passwords only are not checked. With no settings in force to compare with (no `portikus.yaml` and no site view), every account is checked, so a reinstall that kept or restored the database cannot skip the check; a first install has no accounts. Setup refuses an OIDC issuer or LDAP host outside ASCII and asks for its `xn--` form, which keys the same in setup and the API. `sudo portikus setup` makes the same check before it changes anything, comparing `portikus.yaml` with the site view the last setup wrote, so a hand edit cannot skip it; it stops with the same explanation. The admin page's own change, which the root job writes through the same writer and applies with the same setup while its trial is open or rolled back, is not checked again.
 
 Added by Epic 82 (ADR 0012, STACK.md section 15): a failed single-sign-on
 sign-in logs only the identity library's error name and code. The library's own

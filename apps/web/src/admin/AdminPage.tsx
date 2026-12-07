@@ -24,6 +24,7 @@ import { ImageTab } from "./image/ImageTab.js";
 import { LogsTab } from "./logs/LogsTab.js";
 import { NetworkTab } from "./network/NetworkTab.js";
 import { PricingTab } from "./pricing/PricingTab.js";
+import { RestoreNotice } from "./RestoreNotice.js";
 import { RootShellTab } from "./root-shell/RootShellTab.js";
 import { useRootShellStatus } from "./root-shell/status.js";
 import { SettingsTab } from "./SettingsTab.js";
@@ -152,6 +153,7 @@ export function AdminPage() {
 								</p>
 								{/* Here, above the tabs, so an operation's end is announced on any tab (SPEC.md section 20.1). */}
 								<OperationEndToasts />
+								<RestoreNotice />
 								{help ? <AdminHelp titleId="admin-title" /> : null}
 								{/* The header shows "Administration"; the h1 keeps the outline. */}
 								{view ? (

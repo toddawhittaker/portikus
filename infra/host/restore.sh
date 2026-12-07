@@ -118,12 +118,13 @@ if [ -L "$SET" ] || [ -n "$(find "$SET" -type l -print -quit)" ]; then
   die "${SET} is or holds a symbolic link; refusing the set"
 fi
 # Set once Dex is stopped, and once a restored workspace is held running.
-dex_stopped=no ws_held=no stage=""
+dex_stopped=no ws_held=no stage="" private=""
 cleanup() {
   [ "$ws_held" = no ] || release
   # A restore that dies after stopping Dex must not leave sign-in down.
   [ "$dex_stopped" = no ] || vm sudo systemctl start portikus-dex || true
   [ -z "$stage" ] || rm -rf "$stage"
+  [ -z "$private" ] || rm -rf "$private"
 }
 trap cleanup EXIT
 # Another account may still be able to write the set, so everything the
@@ -132,20 +133,21 @@ trap cleanup EXIT
 SET=$(readlink -f -- "$SET") IDENTITY=$(readlink -f -- "$IDENTITY")
 stage=$(private_stage "$(dirname "$SET")" .restore) || die "could not make a private copy beside ${SET}; nothing was changed"
 cd "$stage"
-scratch=.
+# The key copy and everything decrypted to a file stay off the disk.
+private=$(private_runtime) || die "could not make a private folder in memory for the key and the checks; nothing was changed"
 STAGED=$(basename "$SET")
 mkdir "$STAGED"
 # copy_in NAME LIMIT -- the set's file NAME, into the private copy.
 copy_in() {
   stage_file "${SET}/$1" "${STAGED}/$1" "$2" || die "could not copy the set's $1 to check it; refusing the set. Nothing was changed"
 }
-stage_file "$IDENTITY" identity 65536 || die "${IDENTITY} is not a readable key file"
-IDENTITY=./identity
+key_copy="${private}/identity"
+stage_file "$IDENTITY" "$key_copy" 65536 || die "${IDENTITY} is not a readable key file"
 copy_in MANIFEST.age "$(age_bound "$MANIFEST_MAX")"
 [ ! -e "${SET}/MANIFEST.mac" ] || copy_in MANIFEST.mac 256
 # Before anything in the set is decrypted or read.
 mac_rc=0
-python3 "$MAC_SCRIPT" verify "$IDENTITY" "$STAGED" || mac_rc=$?
+python3 "$MAC_SCRIPT" verify "$key_copy" "$STAGED" || mac_rc=$?
 case "$mac_rc" in
   0) info "the set's MAC matches: it was made with this key" ;;
   3)
@@ -167,7 +169,7 @@ step() {
   step_start=$now
 }
 
-decrypt() { age -d -i "$IDENTITY" "${STAGED}/$1.age"; }
+decrypt() { age -d -i "$key_copy" "${STAGED}/$1.age"; }
 
 # check_index IN OUT -- paths in an index come from a student's home.  An
 # absolute path or a ".." part cannot come from an export, so the set is
@@ -197,7 +199,7 @@ EOF
 }
 
 # ── 1. Prove the key works and every file is whole ────────────────
-manifest="${scratch}/MANIFEST"
+manifest="${private}/MANIFEST"
 set +o pipefail
 decrypt MANIFEST | head -c $((MANIFEST_MAX + 1)) >"$manifest"
 decrypt_rc=${PIPESTATUS[0]}
@@ -236,14 +238,18 @@ while read -r kind name size sum _; do
     # A set made before index lines does not say how large its index is.
     index_size=${index_sums[$name]:-$OLD_INDEX_MAX}
     copy_in "${name}.index.age" "$(age_bound "${index_size%% *}")"
-    decrypt "${name}.index" >"${scratch}/${name}.index.raw"
+    # An index holds file names and checksums, not key material, and can be
+    # large, so it is kept beside the set rather than in memory, and only as
+    # long as it is needed.
+    decrypt "${name}.index" >"${name}.index.raw"
     # A set made before index lines has none to compare.
     if [ -n "${index_sums[$name]:-}" ]; then
-      got=$(size_sum <"${scratch}/${name}.index.raw")
+      got=$(size_sum <"${name}.index.raw")
       [ "$got" = "${index_sums[$name]}" ] || die "${name}.index: ${got}, the MANIFEST says ${index_sums[$name]}"
     fi
-    check_index "${scratch}/${name}.index.raw" "${scratch}/${name}.index" \
+    check_index "${name}.index.raw" "${name}.index" \
       || die "${name}.index is not in the expected form; refusing the set"
+    rm -f "${name}.index.raw"
   fi
 done <"$manifest"
 step "every file decrypts and matches the MANIFEST"
@@ -494,7 +500,7 @@ info "rows match: ${got}"
 
 # sample VOL -- up to SAMPLE regular files spread through the index, as "sha256 path".
 sample() {
-  python3 - "${scratch}/$1.index" "$SAMPLE" <<'EOF'
+  python3 - "$1.index" "$SAMPLE" <<'EOF'
 import json, sys
 files = [r for r in map(json.loads, open(sys.argv[1])) if "f" in r]
 step = max(1, len(files) // int(sys.argv[2]))
@@ -504,21 +510,28 @@ EOF
 }
 
 checked=0
+# With --start-check, the home with the most Git repositories shows the
+# most; only its index is kept past its own sample.
+home="" home_repos=-1
 for vol in "${volumes[@]}"; do
   while read -r sum path; do
     got=$(vm "incus storage volume file pull ${POOL} $(printf '%q' "${vol}/${path}") - --project ${PROJECT}" | sha256sum | cut -d' ' -f1)
     [ "$got" = "$sum" ] || die "${vol}: ${path} does not match the backup"
     checked=$((checked + 1))
   done < <(sample "$vol")
+  if [ "$start_check" = yes ] && [[ "$vol" == *-home ]]; then
+    repos=$(grep -c '"git"' "${vol}.index" || true)
+    if [ "$repos" -gt "$home_repos" ]; then
+      [ -z "$home" ] || rm -f "${home}.index"
+      home=$vol home_repos=$repos
+      continue
+    fi
+  fi
+  rm -f "${vol}.index"
 done
 step "${checked} sampled files match the backup's checksums"
 
 if [ "$start_check" = yes ]; then
-  # The workspace whose home has the most Git repositories shows the most.
-  home=$(for vol in "${volumes[@]}"; do
-    # An if, not &&: a last volume that is not a home would fail the loop under pipefail.
-    if [[ "$vol" == *-home ]]; then echo "$(grep -c '"git"' "${scratch}/${vol}.index" || true) ${vol}"; fi
-  done | sort -rn | awk 'NR == 1 { print $2 }')
   [ -n "$home" ] || die "no home volume to start"
   instance=${home%-home}
   ws=$(psql_vm "SELECT id FROM workspaces WHERE incus_instance_name = '${instance}' AND archived_at IS NULL")
@@ -555,7 +568,7 @@ if [ "$start_check" = yes ]; then
     got=$(in_ws "git -C $(printf '%q' "/home/student/${repo}") rev-parse HEAD" 2>/dev/null || true)
     [ "$got" = "$head" ] || { echo "  Git HEAD differs: ${repo} (${got:-unreadable}, backup ${head})"; bad=$((bad + 1)); }
     repos=$((repos + 1))
-  done < <(python3 -c 'import json, sys; [print(r["head"], r["git"]) for r in map(json.loads, open(sys.argv[1])) if "git" in r and r["head"]]' "${scratch}/${home}.index")
+  done < <(python3 -c 'import json, sys; [print(r["head"], r["git"]) for r in map(json.loads, open(sys.argv[1])) if "git" in r and r["head"]]' "${home}.index")
   # Stop it again rather than leave restored student work running.
   release
   [ "$bad" -eq 0 ] || die "${bad} files or repositories differ inside the started workspace"

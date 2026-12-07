@@ -32,6 +32,7 @@ import {
 	ImageJobRequest,
 	LtiPlatformsUpdate,
 	ProxyHostsUpdate,
+	RestoreNoticeResponse,
 	SeedImagesRequest,
 	SeedJobsResponse,
 } from "@portikus/contracts";
@@ -349,6 +350,16 @@ export const operations: OperationRecords = {
 		tool: true,
 		input: {},
 		output: AdminBackups,
+	},
+	"GET /admin/restore-notice": {
+		name: "restore.notice",
+		description:
+			"Shows the notice after a whole-server restore, until an administrator dismisses it: the backup's date, and every staff account and every disabled account as they are now, so changes made after that date can be re-applied.",
+		risk: "read",
+		audience: "administrator",
+		tool: true,
+		input: {},
+		output: RestoreNoticeResponse,
 	},
 	"POST /admin/backups/run": {
 		name: "backups.run",
