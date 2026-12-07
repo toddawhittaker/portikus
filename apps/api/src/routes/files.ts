@@ -35,6 +35,7 @@ import {
 	idleWatch,
 	inlineType,
 	queryPath,
+	relayedEtag,
 	sendEditorFile,
 	sendFile,
 	treeQuery,
@@ -67,7 +68,7 @@ async function relayFailure(reply: FastifyReply, response: Response) {
 	const error = await readAgentError(response);
 	// A stale write needs the current etag so the editor can recover
 	// (SPEC.md §13.5).
-	const etag = response.headers.get("etag");
+	const etag = relayedEtag(response.headers.get("etag"));
 	if (etag) reply.header("etag", etag);
 	return sendAgentError(reply, error);
 }
