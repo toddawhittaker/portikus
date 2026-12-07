@@ -226,6 +226,20 @@ contents:
       owner: root
       group: root
       mode: 0755
+  # The daily Incus release check; the worker reads its result and alerts the
+  # administrator. Enabled by Ansible, which creates the status folder.
+  - src: ./packaging/systemd/portikus-incus-check.service
+    dst: /usr/lib/systemd/system/portikus-incus-check.service
+    file_info: *unit_info
+  - src: ./packaging/systemd/portikus-incus-check.timer
+    dst: /usr/lib/systemd/system/portikus-incus-check.timer
+    file_info: *unit_info
+  - src: ./packaging/incus/incus-check
+    dst: /usr/lib/portikus/incus-check
+    file_info:
+      owner: root
+      group: root
+      mode: 0755
   # The root notification settings job and its trigger (ADR 0052).
   # Enabled by Ansible, which creates the job directory.
   - src: ./packaging/systemd/portikus-alerts-job.path
