@@ -8,6 +8,7 @@ import {
 	query,
 	routeApi,
 	SETTINGS_ROW_LOCK,
+	toast,
 } from "./helpers";
 
 /**
@@ -65,6 +66,8 @@ test.describe("after a restore, from the database", () => {
 	let disabledId = "";
 
 	test.beforeAll(async () => {
+		// The wait for other workers' holds counts against this hook.
+		test.setTimeout(600_000);
 		release = await lockSharedState(SETTINGS_ROW_LOCK);
 		restoreId = randomUUID();
 		const [row] = await query<{ id: string }>(
@@ -196,8 +199,6 @@ test("a failed dismissal keeps the notice and says so", async ({ page }) => {
 	await loginAs(page, "carol");
 	await page.goto("/admin/health");
 	await banner(page).getByRole("button", { name: "Dismiss" }).click();
-	await expect(
-		page.getByText("The restore notice could not be dismissed."),
-	).toBeVisible();
+	await expect(toast(page, "The restore notice could not be dismissed.")).toBeVisible();
 	await expect(banner(page)).toBeVisible();
 });
