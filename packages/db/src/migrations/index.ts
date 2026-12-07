@@ -80,6 +80,7 @@ import { down as down0077, up as up0077 } from "./0077_roster_daily_at.js";
 import { down as down0078, up as up0078 } from "./0078_assistant_approval_session.js";
 import { down as down0079, up as up0079 } from "./0079_project_missing_since.js";
 import { down as down0080, up as up0080 } from "./0080_restore_notice.js";
+import { down as down0082, up as up0082 } from "./0082_alert_incus.js";
 
 /**
  * Static migration map. Avoids a filesystem provider so the migrator works
@@ -164,4 +165,5 @@ export const migrations: Record<string, Migration> = {
 	"0078_assistant_approval_session": { up: up0078, down: down0078 },
 	"0079_project_missing_since": { up: up0079, down: down0079 },
 	"0080_restore_notice": { up: up0080, down: down0080 },
+	"0082_alert_incus": { up: up0082, down: down0082 },
 };

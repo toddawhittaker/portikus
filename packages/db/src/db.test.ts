@@ -658,6 +658,7 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 					"0078_assistant_approval_session",
 					"0079_project_missing_since",
 					"0080_restore_notice",
+					"0082_alert_incus",
 				]);
 				throw rollback;
 			}),
@@ -2058,10 +2059,12 @@ describe("resource guard migration", MIGRATION_TEST_TIMEOUT, () => {
 						"0078_assistant_approval_session",
 						"0079_project_missing_since",
 						"0080_restore_notice",
+						"0082_alert_incus",
 					]);
 					// It takes 0019 when it arrives.
 					expect(await migrateToLatest(trx, migrations)).toEqual(["0019_local_admin"]);
-					// Undo 0019, 0079 down to 0020, and 0018 (applied 0018, 0020 to 0079, 0019).
+					// Undo 0019, 0082 down to 0020, and 0018 (applied 0018, 0020 to 0082, 0019).
+					expect((await migrator.migrateDown()).error).toBeUndefined();
 					expect((await migrator.migrateDown()).error).toBeUndefined();
 					expect((await migrator.migrateDown()).error).toBeUndefined();
 					expect((await migrator.migrateDown()).error).toBeUndefined();
@@ -2188,6 +2191,7 @@ describe("resource guard migration", MIGRATION_TEST_TIMEOUT, () => {
 						"0078_assistant_approval_session",
 						"0079_project_missing_since",
 						"0080_restore_notice",
+						"0082_alert_incus",
 					]);
 					throw rollback;
 				}),

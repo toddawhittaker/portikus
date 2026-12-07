@@ -143,8 +143,9 @@ export const ROUTE_POLICY: Record<string, RoutePolicy> = {
 	// Two-step sign-in for Dex local passwords (SPEC.md section 24.13).
 	"GET /me/second-factor": { access: "self" },
 	"HEAD /me/second-factor": { access: "self" },
-	// Adding a factor or new recovery codes needs a recent proof from an
-	// existing factor; a first enrolment owes none (SPEC.md section 24.13).
+	// Adding, renaming or removing a factor, or new recovery codes, needs a
+	// recent proof from an existing factor; a first enrolment owes none
+	// (SPEC.md section 24.13).
 	"POST /me/second-factor/totp/start": selfStepUp,
 	"POST /me/second-factor/totp": selfStepUp,
 	"POST /me/second-factor/verify": { access: "self" },
@@ -158,8 +159,8 @@ export const ROUTE_POLICY: Record<string, RoutePolicy> = {
 	"HEAD /me/step-up": { access: "self" },
 	"POST /me/step-up": { access: "self" },
 	"POST /me/step-up/passkey/start": { access: "self" },
-	"PATCH /me/second-factor/:id": { access: "self" },
-	"DELETE /me/second-factor/:id": { access: "self" },
+	"PATCH /me/second-factor/:id": selfStepUp,
+	"DELETE /me/second-factor/:id": selfStepUp,
 
 	// API keys (SPEC.md section 24.13): the owner's own, in a signed-in browser.
 	"GET /me/api-keys": { access: "staff" },
