@@ -1,4 +1,4 @@
-import { MeResponse } from "@portikus/contracts";
+import { COURSE_CLOSED_PATH, MeResponse } from "@portikus/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, request, SessionEndedError } from "./api/request.js";
 import { editorSettingsKey } from "./editor/settingsQueries.js";
@@ -6,8 +6,7 @@ import { paneZoomsFor } from "./layout/paneZoomKeeper.js";
 
 export type MeUser = MeResponse;
 
-/** The post-course page, where a student whose courses are all closed downloads their work. */
-export const COURSE_CLOSED_PATH = "/course-closed";
+export { COURSE_CLOSED_PATH };
 
 export type MeState =
 	| { status: "loading" }

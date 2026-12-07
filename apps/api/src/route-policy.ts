@@ -369,6 +369,7 @@ export const ROUTE_POLICY: Record<string, RoutePolicy> = {
 	"GET /admin/users": { access: "admin" },
 	"HEAD /admin/users": { access: "admin" },
 	"PUT /admin/users/:id/settings": { access: "admin" },
+	"PUT /admin/users/:id/retention-hold": { access: "admin" },
 	"POST /admin/users/:id/disable": { access: "admin" },
 	// Re-enabling a staff account checks the step-up in the route.
 	"POST /admin/users/:id/enable": { access: "admin" },

@@ -57,6 +57,13 @@ export const MeResponse = AuthUser.extend({
 });
 export type MeResponse = z.infer<typeof MeResponse>;
 
+/**
+ * The post-course page, where a student whose courses are all closed
+ * downloads their work; the retention warning email links to it (SPEC.md
+ * sections 5.2 and 25.10).
+ */
+export const COURSE_CLOSED_PATH = "/course-closed";
+
 /** bcrypt, which Dex uses, reads at most 72 bytes. */
 const BCRYPT_MAX_BYTES = 72;
 

@@ -41,6 +41,7 @@ function row(
 		disabledAt: null,
 		shutdownGraceSeconds: null,
 		dexLocal: false,
+		retentionHold: false,
 		preferredUsername: null,
 		issuer: "https://login.example.edu/dex",
 		lastLoginAt: null,

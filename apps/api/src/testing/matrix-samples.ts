@@ -48,6 +48,7 @@ export const PAYLOADS: Record<string, object> = {
 	"PUT /courses/:courseId/profile": { profile: "traditional" },
 	"PUT /admin/courses/:courseId/profile": { profile: "traditional" },
 	"PUT /admin/users/:id/settings": { shutdownGraceSeconds: null },
+	"PUT /admin/users/:id/retention-hold": { hold: false },
 	"POST /admin/dex-users": {
 		name: "New Person",
 		email: "new@example.edu",
