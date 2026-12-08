@@ -103,6 +103,8 @@ ever turned on, re-check the uid after the read (SPEC.md section 24.11).
 
 ## Later note (Epic 38)
 
+Superseded by [ADR 0087](0087-admin-process-stop-through-the-controller.md): the worker no longer reads the agent's protected list, and the controller decides protection from host data alone.
+
 The rule above for the agent and terminals units is replaced. The oldest
 process in a unit's cgroup is not what the agent's stop refuses: it missed
 the pane shells and the agent's attach clients, which the stop does refuse,

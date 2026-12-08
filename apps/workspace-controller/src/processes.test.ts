@@ -351,6 +351,31 @@ describe("findInstanceProcess", () => {
 		expect(await findInstanceProcess(where(), 4242)).toBeNull();
 	});
 
+	test("the walk stops when the caller's signal aborts", async () => {
+		writeTree([INIT, proc({ hostPid: 6016, nsPid: 96, start: 60 })], 1000);
+		const ac = new AbortController();
+		ac.abort(new Error("caller left"));
+		await expect(findInstanceProcess(where(), 96, ac.signal)).rejects.toThrow(
+			"caller left",
+		);
+		// Aborted between processes, after the cgroup walk has finished.
+		let checks = 0;
+		await findInstanceProcess(where(), 4242, {
+			throwIfAborted: () => {
+				checks++;
+			},
+		} as AbortSignal);
+		const total = checks;
+		let seen = 0;
+		await expect(
+			findInstanceProcess(where(), 4242, {
+				throwIfAborted: () => {
+					if (++seen === total) throw new Error("caller left");
+				},
+			} as AbortSignal),
+		).rejects.toThrow("caller left");
+	});
+
 	test("a process outside the instance's cgroup tree is not found", async () => {
 		const outside = proc({ hostPid: 9000, nsPid: 77 });
 		writeTree([INIT], 1000);

@@ -11,13 +11,14 @@ import {
 	type MockOidcProvider,
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
-import { PROCESS_STOP_WAIT_MS, type ProcessStopOutcome } from "@portikus/contracts";
+import type { ProcessStopOutcome } from "@portikus/contracts";
 import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, vi } from "vitest";
 import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { STOP_WAIT_MS } from "../workspaces/process-stop.js";
 import { ADMIN_STOP_NOTIFICATION_TITLE } from "./admin-processes.js";
 
 const AGENT_TOKEN = "fake-agent-token";
@@ -453,7 +454,7 @@ dbTest(
 		const response = stop(carol, 7);
 		await expect.poll(async () => (await stopRequests()).length).toBe(1);
 		// The wait runs out: the API's clock jumps past it.
-		const later = Date.now() + PROCESS_STOP_WAIT_MS + 1000;
+		const later = Date.now() + STOP_WAIT_MS + 1000;
 		const clock = vi.spyOn(Date, "now").mockReturnValue(later);
 		try {
 			const answered = await response;

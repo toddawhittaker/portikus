@@ -3116,14 +3116,18 @@ line goes only to the student; it is never logged, audited or shown to an
 administrator. Memory used is the cgroup's working set: `memory.current`
 less `inactive_file` from `memory.stat`, as the guard counts it (19.4).
 
-Added by the 2026-12 security review (#2444): the agent runs as the
-student, so its answer to an administrator's stop is the workspace's claim.
-The audit row records it as `reportedExited` with `source: "workspace"`.
-A refusal, or no answer, points the administrator to stopping the whole
-workspace, which goes through the controller. The agent's own error text is
-capped at 500 characters and is never shown to an administrator. The
-"protected" flags the agent adds to the administrator's process list are its
-claim too. A broker the student cannot impersonate is proposed in #2646.
+Added by the 2026-12 security review (#2444) and Epic 91 (ADR 0087): the
+agent runs as the student, who can replace it, so nothing it answers
+decides an administrator's action. The administrator's stop and kill of a
+process go through the workspace controller (section 20.1), which judges
+the outcome from the host's `/proc`, and the audit row records what the
+host observed (`exited`, with `source: "host"`), never the workspace's
+claim. Whether a process is protected is decided from host data too (section
+20.1, 23.5), not from a list the agent supplies. A refusal, or no answer,
+points the administrator to stopping the whole workspace, which also goes
+through the controller. The agent's own error text never reaches an
+administrator. The agent's stop route above serves only the student's own
+stop and Monitor's tree stop, both through the API.
 
 In Monitor, a row whose process is `stoppable` has a Stop icon button named
 "Stop {name} (PID {pid})". It opens a confirmation, "Stop {name}?" with the
@@ -5737,7 +5741,7 @@ Two outbound paths do not use Node's fetch and have no row. Certificate issuing 
 
 **Operation risk classes and MCP sign-in** (#2468). In Portikus's own operation catalog, Portikus decides each operation's risk class, and an operation that writes or queues work is never `read`. Portikus's own MCP server accepts only scoped Portikus API keys until #2070 adds sign-in. MCP servers used inside a workspace sign in through the CLI there, which keeps the token in the workspace, and the URL broker never stores or logs sign-in URLs, codes or tokens (section 20.4).
 
-**Workspace agent replies** (#2444). The workspace agent runs as the student, so its replies are untrusted claims for administrator actions. An administrator's process stop records the agent's answer as reported by the workspace, a refusal points to stopping the whole workspace, and the agent's own error text never reaches an administrator (section 18.3). A broker the student cannot impersonate is proposed in #2646.
+**Workspace agent replies** (#2444). The workspace agent runs as the student, so everything it answers is untrusted data. No administrator action depends on it: an administrator's process stop and kill go through the workspace controller, the outcome recorded is what the host's `/proc` showed, and which processes are protected is decided from host data, never from a list the agent supplies (sections 18.3, 20.1, 23.5; ADR 0087). The other agent replies are reports about the student's own workspace and are treated as untrusted data: agent usage, the Docker inventory behind the administrator's Docker presence report, recovery sweep sizes, the administrator's detail usage probe, the `/health` probes, files, terminals and previews. None of them decides what an administrator may do or what the platform records as having happened.
 
 **The built-in AI** (#2469, #2477). Secrets are scrubbed before anything reaches the provider, untrusted text is marked as data, approvals last 30 minutes and are bound to a session, every paid call checks the cap first, and the provider's own spending limit is the hard stop (section 20.5).
 
