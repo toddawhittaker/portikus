@@ -34,7 +34,9 @@ import { OpenCards } from "./open-cards.js";
 import {
 	type ChatSwapState,
 	dropPendingSwitch,
+	readAutoHandoff,
 	readChatSession,
+	writeAutoHandoff,
 	writePendingSwitch,
 	writeSwapState,
 } from "./session-record.js";
@@ -255,13 +257,28 @@ export class ChatCore {
 	async start(): Promise<void> {
 		await privateDirectory(this.options.socketDir);
 		await unlink(this.socketPath).catch(() => undefined);
+		if (this.options.swap?.switched) await this.forgetOtherAgentFigures();
 		await this.agent.start(this.sink);
 		await this.adoptHandoff();
-		// A restarted host keeps the conversation's start size, which the automatic
-		// note needs; a swap's new agent starts its own count.
+		// A restarted host keeps the conversation's start size, which the automatic note needs.
 		const growth = await this.auto.load();
-		if (growth && !this.options.swap?.switched) this.growth = growth;
+		if (growth) this.growth = growth;
 		await this.listen();
+	}
+
+	/**
+	 * The saved figures and growth describe the other agent's cache and count,
+	 * so a swap drops them before anything seeds from them, now or after a
+	 * restart (SPEC.md §10.8). Notices and the written flag stay.
+	 */
+	private async forgetOtherAgentFigures(): Promise<void> {
+		const { homeDir, terminalId } = this.options;
+		const record = await readAutoHandoff(homeDir, terminalId);
+		if (!record) return;
+		const { growth: _, ...kept } = record;
+		await writeAutoHandoff(homeDir, terminalId, { ...kept, figures: null }).catch(() =>
+			this.options.log.warn("could not record the automatic handoff"),
+		);
 	}
 
 	private async listen(): Promise<void> {

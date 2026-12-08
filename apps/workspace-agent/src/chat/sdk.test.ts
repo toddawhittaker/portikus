@@ -31,3 +31,15 @@ test("Claude Code starts with the student's environment, not the agent's NODE_EN
 	expect(env?.PORTIKUS_CHAT_TAB).toBe("1");
 	expect(env?.PATH).toBe(process.env.PATH);
 });
+
+test("a caller's own env cannot replace the student's environment", () => {
+	vi.stubEnv("NODE_ENV", "production");
+	realSdk.query({
+		prompt: "hi",
+		options: { cwd: "/tmp", env: { NODE_ENV: "production", ONLY: "1" } },
+	});
+	const env = calls[0]?.options?.env;
+	expect(env?.NODE_ENV).toBeUndefined();
+	expect(env?.ONLY).toBeUndefined();
+	expect(env?.PATH).toBe(process.env.PATH);
+});

@@ -91,3 +91,43 @@ test("a resumed chat shows its saved count and says the cache has gone cold, bef
 		await expectNoViolations(page);
 	});
 });
+
+test("at 320 px wide the cold sentence wraps inside the chat pane, in both themes", async ({
+	page,
+	context,
+}) => {
+	test.setTimeout(90_000);
+	await page.setViewportSize({ width: 320, height: 800 });
+	const { id } = await makeChatTab(page, context);
+	await hostWithSavedFigures(page);
+	await page.reload();
+	const view = page.getByTestId(`chat-view-${id}`);
+	await expect(view).toBeVisible({ timeout: 15_000 });
+	const cache = view.getByTestId("composer-cache");
+	await expect(cache).toHaveAttribute("data-state", "cold");
+	await expect(cache).toContainText(
+		"Cache cold: your next message re-reads the whole chat once",
+	);
+
+	await inBothThemes(page, async () => {
+		const fits = await cache.locator(".pk-ctx-sight").evaluate((sight) => {
+			const pane = sight.closest('[data-testid^="chat-view-"]');
+			const text = sight.getBoundingClientRect();
+			const box = (pane ?? document.body).getBoundingClientRect();
+			return {
+				inPane: text.left >= box.left - 1 && text.right <= box.right + 1,
+				inWindow: text.right <= window.innerWidth + 1,
+				noPageScroll:
+					document.documentElement.scrollWidth <= window.innerWidth,
+				wrapped: text.height > 24,
+			};
+		});
+		expect(fits).toEqual({
+			inPane: true,
+			inWindow: true,
+			noPageScroll: true,
+			wrapped: true,
+		});
+		await expectNoViolations(page);
+	});
+});

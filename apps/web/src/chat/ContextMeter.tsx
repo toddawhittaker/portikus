@@ -41,7 +41,7 @@ const STEPS = [
 const WARN_AT_PERCENT = STEPS.find((step) => step.level === "warning")?.from ?? 75;
 /** What a cold cache means for the next message, said plainly (SPEC.md §10.8). */
 const COLD_COST = "your next message re-reads the whole chat once";
-export const CACHE_GONE_COLD = `The cache has gone cold: ${COLD_COST}.`;
+const CACHE_GONE_COLD = `The cache has gone cold: ${COLD_COST}.`;
 /** The cache timer turns to a warning for this long before it goes cold. */
 const SOON_SECONDS = 60;
 
@@ -222,9 +222,7 @@ function CacheClock({
 			</span>
 			{/* Stable until the cache goes cold; the digits above are not read. */}
 			<span className="sr-only">
-				{cold
-					? `Prompt cache: cold. ${CACHE_GONE_COLD}`
-					: `Prompt cache: warm, goes cold at ${when}`}
+				{cold ? CACHE_GONE_COLD : `Prompt cache: warm, goes cold at ${when}`}
 			</span>
 		</span>
 	);

@@ -191,10 +191,8 @@ class ClaudeAgent implements ChatAgent {
 	async start(sink: ChatSink): Promise<void> {
 		this.sink = sink;
 		// A restarted or resumed chat shows its saved size and cache until the next
-		// request (SPEC.md §10.8); a swap's figures belong to the other agent.
-		const saved = this.options.swap?.switched
-			? null
-			: await readSavedFigures(this.options.homeDir, this.options.terminalId);
+		// request (SPEC.md §10.8); a swap has already dropped the other agent's.
+		const saved = await readSavedFigures(this.options.homeDir, this.options.terminalId);
 		if (saved) this.context.seed(saved);
 		sink.modes([...CLAUDE_MODES]);
 		this.broadcastSettings();
