@@ -24,7 +24,11 @@ export function EndAllSessions() {
 	const toast = useToast();
 	return (
 		<>
-			<Button data-testid="end-all-sessions" onClick={() => setAsking(true)}>
+			<Button
+				id="end-all-sessions"
+				data-testid="end-all-sessions"
+				onClick={() => setAsking(true)}
+			>
 				End every session…
 			</Button>
 			{asking ? (

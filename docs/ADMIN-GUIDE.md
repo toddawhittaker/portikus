@@ -37,6 +37,18 @@ example, "Showing 50 of 312". **Next** and **Previous** change page.
 Choosing a filter or typing a search goes back to the first page. Bulk
 actions apply only to the rows you ticked on the page you are on.
 
+## Find a setting
+
+The **Search settings** box at the top of the rail finds a tab or a section
+by its name, or by what it does: type `smtp` or `mail` for **Email and
+alerts**, `idle` for **When workspaces stop**, or `incident` for **Incident
+controls**. Press `/` anywhere outside a text field to go to the box, the
+arrow keys to move through the results, and Enter to open one. The tab
+opens and the keyboard lands on the section, so a screen reader reads its
+heading. Escape clears the box, and the next Escape takes you back to where
+you were. The box searches only the names of the administration pages, in
+your browser, never people, logs or anything else on the site.
+
 ## Inviting people
 
 Nobody can sign up on their own. There are three ways to add people, all
@@ -157,7 +169,7 @@ workspace may use; a blank field uses the site value.
 means 20 up and 20 down. It limits everything the workspace sends or
 receives, including cached Docker pulls from Portikus's own cache. A blank
 field uses the site's value, 200 unless the operator changed it. The
-**Network** column on the Workspaces tab shows the value in force for each
+**Network** column on the Users tab shows the value in force for each
 workspace, and a student's Monitor shows it as "Network: up to N Mbit/s each
 way". A change takes effect within a few seconds.
 

@@ -542,3 +542,31 @@ test("the tabs sit under the app header and before main, and the h1 stays", asyn
 	const h1 = screen.getByRole("heading", { level: 1, name: "Administration" });
 	expect(main.getAttribute("aria-labelledby")).toBe(h1.id);
 });
+
+test("the rail starts with the search box, which finds a section and opens its tab", async () => {
+	stubAdmin(600);
+
+	const { router } = renderApp("/admin/users");
+
+	const nav = await screen.findByRole("navigation", { name: "Administration" });
+	const box = within(nav).getByRole("combobox", { name: "Search settings" });
+	box.focus();
+	fireEvent.change(box, { target: { value: "idle" } });
+	fireEvent.keyDown(box, { key: "Enter" });
+
+	await waitFor(() => expect(router.state.location.pathname).toBe("/admin/settings"));
+	expect(router.state.location.hash).toBe("settings-stop");
+	await waitFor(() => expect(document.activeElement?.id).toBe("settings-stop"));
+});
+
+test("an address with a section in it lands on that section when the page opens", async () => {
+	stubAdmin(600);
+	window.history.replaceState(null, "", "/admin/settings#settings-aup");
+
+	try {
+		renderApp("/admin/settings");
+		await waitFor(() => expect(document.activeElement?.id).toBe("settings-aup"));
+	} finally {
+		window.history.replaceState(null, "", "/");
+	}
+});

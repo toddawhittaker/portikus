@@ -28,6 +28,7 @@ import { RestoreNotice } from "./RestoreNotice.js";
 import { RootShellTab } from "./root-shell/RootShellTab.js";
 import { useRootShellStatus } from "./root-shell/status.js";
 import { SettingsTab } from "./SettingsTab.js";
+import { jumpToSection } from "./search/jump.js";
 import { SignInTab } from "./signin/SignInTab.js";
 import {
 	ADMIN_HELP_TAB,
@@ -104,6 +105,12 @@ export function AdminPage() {
 		if (lost) focusAdminHeading();
 	}, [view, label]);
 	const shellTab = view === "shell";
+	// An address with a section in it, such as the search makes, lands on that section when the page opens.
+	useEffect(() => {
+		const id = decodeURIComponent(window.location.hash.slice(1));
+		if (id === "" || window.location.pathname.endsWith(`/${ADMIN_HELP_TAB}`)) return;
+		return jumpToSection(id, false);
+	}, []);
 
 	// A gated account is on its way to the gate's page; a second redirect would fight it.
 	if (me.status === "loading" || gatePath(me) !== null) {

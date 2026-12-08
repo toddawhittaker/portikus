@@ -17,7 +17,7 @@ export const PANEL_HELP = {
 	storage:
 		"Home holds projects and files. Docker holds images and volumes. Recovery holds recovery points. Home and Docker can only grow.",
 	limits:
-		"The most CPU, memory and processes this workspace may use. A site value comes from the workspace profile, shown on the Health tab.",
+		"The most CPU, memory, processes and network speed this workspace may use. A site value comes from the workspace profile, shown on the Health tab.",
 	grace:
 		"How long this person's workspace keeps running after their last browser tab closes. Without an override, the site setting applies.",
 	cpu: "Throttled means the workspace's CPU use averaged above the threshold for the whole window, so it now gets a smaller share. It gets full speed back after a quiet spell, or now with Lift throttle.",

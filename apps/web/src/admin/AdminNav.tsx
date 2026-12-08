@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { useEffect, useId, useState } from "react";
 import { attentionOf } from "./health/attention.js";
 import { useHealthGlance } from "./health/queries.js";
+import { AdminSearch } from "./search/AdminSearch.js";
 import { ADMIN_TAB_GROUPS, ADMIN_TAB_LABEL, type AdminTab } from "./tabs.js";
 
 const TAB_ICON: Record<AdminTab, IconName> = {
@@ -28,8 +29,9 @@ const TAB_ICON: Record<AdminTab, IconName> = {
 /**
  * The tabs, as a grouped rail beside the admin content. They are links, so
  * each tab has an address. On a phone the rail folds into one control naming
- * the open tab, which opens the tabs as a grouped list. The Root shell tab shows only on a server that
- * offers root shells (ADR 0051).
+ * the open tab, which opens the tabs as a grouped list. A search box above
+ * them jumps to a tab or one of its sections (SPEC.md section 20.1). The Root
+ * shell tab shows only on a server that offers root shells (ADR 0051).
  */
 export function AdminNav({
 	tab,
@@ -59,6 +61,7 @@ export function AdminNav({
 				}
 			}}
 		>
+			<AdminSearch tab={tab} rootShell={rootShell} />
 			<button
 				type="button"
 				id={`${listId}-toggle`}

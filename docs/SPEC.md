@@ -3421,6 +3421,28 @@ The rail's entries are links, one per admin path, with `aria-current` on
 the current one. Each shows its icon and its whole name. In forced-colours
 mode the current entry, and the current workspace tab, carries a bar and
 is semibold, without shifting any entry.
+Added by Epic 91 (#2539): a **Search settings** box sits at the top of the
+rail (above the section control on a phone), in a `search` landmark. It
+searches a fixed index of the admin UI's own labels in the browser: each
+tab's name, the sections inside it, and a few synonyms ("mail" and "smtp"
+find Email and alerts, "idle" finds When workspaces stop); it reads no user
+data and sends nothing to a server. Matching ignores case and accents and
+ranks a whole name first, then a name's start, a later word, a synonym, and
+the tab's name; at most eight results show, and the Root shell entry shows
+only where root shells are offered. The box is an ARIA 1.2 combobox: focus
+stays in the input, the results are a `listbox` it names with
+`aria-activedescendant`, the arrow keys move through them (wrapping), Enter
+opens the active one (the first, when none was moved to), a polite status
+says "N results" or "No results", and Escape clears the box, then returns
+focus to where `/` found it (section 25.8). `/` focuses the box from
+anywhere except a text field, text area, select, editor, an open modal
+dialog, or with Ctrl, Alt or Command held (not Ctrl+K, which browsers use).
+Choosing a result opens `/admin/<tab>#<section id>` and puts focus on the
+section's heading, or on the control the entry names, such as **End every
+session…**; a section the site does not draw (the LDAP carry-over, while
+LDAP is not the provider) lands on the tab's heading. The ids are stable
+(`AdminGroup`'s `id`, the Settings `SECTIONS`), and a test renders every tab
+to check that each index entry's id is on it.
 Only the content inside the frame scrolls, compact in density, with a
 stable scrollbar gutter. The header and the rail never move. Table
 headers stick at the top of the scrolling content. Panels kept in view beside long lists cap their height to the
