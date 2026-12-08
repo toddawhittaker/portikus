@@ -4,12 +4,25 @@
  * student can influence is faked here, including hostile names.
  */
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { InstanceProcess } from "@portikus/contracts";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import {
+	AGENT,
+	BASE,
+	type FakeHost,
+	type FakeProc,
+	IDMAP,
+	INIT,
+	makeFakeHost,
+	proc,
+	stat,
+	TERMINALS,
+} from "./fake-proc.js";
+import {
 	cleanShortName,
+	findInstanceProcess,
+	hostProcessEnded,
 	mapHostUid,
 	parseIdmap,
 	parseStatLine,
@@ -17,108 +30,18 @@ import {
 	readInstanceProcesses,
 } from "./processes.js";
 
-/** A stat line with the fields the parser reads; the rest are zeros. */
-function stat(
-	pid: number,
-	name: string,
-	ticks: number,
-	start: number,
-	rss: number,
-): string {
-	const rest = Array.from({ length: 22 }, () => "0");
-	rest[0] = "R";
-	rest[11] = String(ticks);
-	rest[19] = String(start);
-	rest[21] = String(rss);
-	return `${pid} (${name}) ${rest.join(" ")}`;
-}
-
-const BASE = 1_000_000;
-const IDMAP = [{ Isuid: true, Hostid: BASE, Nsid: 0, Maprange: 1_000_000_000 }];
-const AGENT = "system.slice/portikus-workspace-agent.service";
-const TERMINALS = "system.slice/portikus-terminals.service";
-
-interface FakeProc {
-	hostPid: number;
-	/** PIDs from the host namespace inward, as in NSpid. */
-	nsPids: number[];
-	/** The uid inside the workspace; the fake stores it shifted like the kernel. */
-	uid: number;
-	name: string;
-	ticks: number;
-	start: number;
-	rssKiB: number;
-	cgroup: string;
-}
-
-let root: string;
+let host: FakeHost;
 let procRoot: string;
 let cgroupDir: string;
 
 beforeEach(() => {
-	root = fs.mkdtempSync(path.join(os.tmpdir(), "procs-test-"));
-	procRoot = path.join(root, "proc");
-	cgroupDir = path.join(root, "cgroup", "lxc.payload.p_ws");
-	fs.mkdirSync(procRoot, { recursive: true });
-	fs.mkdirSync(cgroupDir, { recursive: true });
+	host = makeFakeHost();
+	({ procRoot, cgroupDir } = host);
 });
 
-afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+afterEach(() => host.remove());
 
-function writeTree(procs: FakeProc[], uptime: number): void {
-	fs.writeFileSync(path.join(procRoot, "uptime"), `${uptime} 5.00\n`);
-	const byCgroup = new Map<string, number[]>();
-	for (const p of procs) {
-		const dir = path.join(procRoot, String(p.hostPid));
-		fs.mkdirSync(dir, { recursive: true });
-		fs.writeFileSync(
-			path.join(dir, "stat"),
-			`${stat(p.hostPid, p.name, p.ticks, p.start, 0)}\n`,
-		);
-		const hostUid = p.uid + BASE;
-		fs.writeFileSync(
-			path.join(dir, "status"),
-			[
-				`Name:\t${p.name.replace(/\n/g, "\\n")}`,
-				`Uid:\t${hostUid}\t${hostUid}\t${hostUid}\t${hostUid}`,
-				`NSpid:\t${p.nsPids.join("\t")}`,
-				`VmRSS:\t    ${p.rssKiB} kB`,
-				"",
-			].join("\n"),
-		);
-		byCgroup.set(p.cgroup, [...(byCgroup.get(p.cgroup) ?? []), p.hostPid]);
-	}
-	for (const cg of [...byCgroup.keys(), "", AGENT, TERMINALS]) {
-		const dir = cg === "" ? cgroupDir : path.join(cgroupDir, cg);
-		fs.mkdirSync(dir, { recursive: true });
-		fs.writeFileSync(
-			path.join(dir, "cgroup.procs"),
-			(byCgroup.get(cg) ?? []).map((pid) => `${pid}\n`).join(""),
-		);
-	}
-}
-
-function proc(over: Partial<FakeProc> & { hostPid: number; nsPid: number }): FakeProc {
-	return {
-		nsPids: [over.hostPid, over.nsPid],
-		uid: 1000,
-		name: "sh",
-		ticks: 0,
-		start: 100,
-		rssKiB: 0,
-		cgroup: "user.slice",
-		...over,
-	};
-}
-
-const INIT = proc({
-	hostPid: 5000,
-	nsPid: 1,
-	uid: 0,
-	name: "systemd",
-	start: 10,
-	cgroup: "init.scope",
-});
+const writeTree = (procs: FakeProc[], uptime: number) => host.writeTree(procs, uptime);
 
 /** Read with `second` written to the fake tree between the two samples. */
 function read(first: FakeProc[], second: FakeProc[] = first, cpuLimit = 2) {
@@ -244,7 +167,7 @@ describe("readInstanceProcesses", () => {
 		expect(row(rows, 30)?.name).toBe("a) (b??[31mlong");
 	});
 
-	test("protects only PID 1 and other uids; a student program in a platform unit is not (the agent says which are)", async () => {
+	test("protects PID 1, other uids, the platform units' main processes and their children, from host facts only", async () => {
 		const agent = proc({
 			hostPid: 6010,
 			nsPid: 90,
@@ -252,12 +175,14 @@ describe("readInstanceProcesses", () => {
 			start: 20,
 			cgroup: AGENT,
 		});
+		// An attach client: the agent's child.
 		const agentChild = proc({
 			hostPid: 6011,
 			nsPid: 91,
-			name: "bash",
+			name: "tmux",
 			start: 40,
 			cgroup: AGENT,
+			ppid: 6010,
 		});
 		const tmux = proc({
 			hostPid: 6012,
@@ -266,33 +191,50 @@ describe("readInstanceProcesses", () => {
 			start: 30,
 			cgroup: TERMINALS,
 		});
+		// A pane shell: the tmux server's child.
 		const shell = proc({
 			hostPid: 6013,
 			nsPid: 93,
 			name: "bash",
 			start: 50,
-			cgroup: `${TERMINALS}/sub`,
+			cgroup: TERMINALS,
+			ppid: 6012,
+		});
+		// What the student runs in the pane is theirs to have stopped.
+		const miner = proc({
+			hostPid: 6016,
+			nsPid: 96,
+			name: "miner",
+			start: 60,
+			cgroup: TERMINALS,
+			ppid: 6013,
 		});
 		const fakeTmux = proc({ hostPid: 6014, nsPid: 94, name: "tmux: server", start: 5 });
 		const rootOwned = proc({ hostPid: 6015, nsPid: 95, uid: 0, name: "cron" });
+		// Moved into the agent's unit later: not its oldest, not its child.
+		const moved = proc({ hostPid: 6017, nsPid: 97, start: 70, cgroup: AGENT });
 		const rows = await read([
 			INIT,
 			agent,
 			agentChild,
 			tmux,
 			shell,
+			miner,
 			fakeTmux,
 			rootOwned,
+			moved,
 		]);
 		const prot = Object.fromEntries(rows.map((r) => [r.pid, r.protected]));
 		expect(prot).toEqual({
 			1: true,
-			90: false,
-			91: false,
-			92: false,
-			93: false,
+			90: true,
+			91: true,
+			92: true,
+			93: true,
 			94: false,
 			95: true,
+			96: false,
+			97: false,
 		});
 	});
 
@@ -383,5 +325,49 @@ describe("readInstanceProcesses", () => {
 		for (let i = 25; i < 30; i++) expect(pids.has(100 + i)).toBe(true);
 		for (let i = 0; i < 5; i++) expect(pids.has(100 + i)).toBe(true);
 		expect(rows.length).toBeLessThanOrEqual(20);
+	});
+});
+
+describe("findInstanceProcess", () => {
+	const where = () => ({ procRoot, cgroupDir, initPid: INIT.hostPid, idmap: IDMAP });
+
+	test("finds a process by its workspace PID, with its host PID and protection", async () => {
+		const tmux = proc({ hostPid: 6012, nsPid: 92, start: 30, cgroup: TERMINALS });
+		const shell = proc({
+			hostPid: 6013,
+			nsPid: 93,
+			start: 50,
+			cgroup: TERMINALS,
+			ppid: 6012,
+		});
+		const miner = proc({ hostPid: 6016, nsPid: 96, start: 60, ppid: 6013 });
+		writeTree([INIT, tmux, shell, miner], 1000);
+		expect(await findInstanceProcess(where(), 96)).toMatchObject({
+			process: { pid: 96, hostPid: 6016, startTicks: 60, uid: 1000 },
+			protected: false,
+		});
+		expect((await findInstanceProcess(where(), 93))?.protected).toBe(true);
+		expect((await findInstanceProcess(where(), 1))?.protected).toBe(true);
+		expect(await findInstanceProcess(where(), 4242)).toBeNull();
+	});
+
+	test("a process outside the instance's cgroup tree is not found", async () => {
+		const outside = proc({ hostPid: 9000, nsPid: 77 });
+		writeTree([INIT], 1000);
+		host.writeStat(outside);
+		expect(await findInstanceProcess(where(), 77)).toBeNull();
+	});
+});
+
+describe("hostProcessEnded", () => {
+	test("gone, reused or a zombie is ended; still there is not", async () => {
+		const p = proc({ hostPid: 6016, nsPid: 96, start: 60 });
+		writeTree([INIT, p], 1000);
+		expect(await hostProcessEnded(procRoot, 6016, 60)).toBe(false);
+		expect(await hostProcessEnded(procRoot, 6016, 61)).toBe(true);
+		host.writeStat({ ...p, state: "Z" });
+		expect(await hostProcessEnded(procRoot, 6016, 60)).toBe(true);
+		fs.rmSync(path.join(procRoot, "6016"), { recursive: true });
+		expect(await hostProcessEnded(procRoot, 6016, 60)).toBe(true);
 	});
 });

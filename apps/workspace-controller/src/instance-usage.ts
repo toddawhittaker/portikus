@@ -13,7 +13,7 @@ import { errorMessage } from "@portikus/observability";
 import { parseIncusSize, readInactiveFileBytes } from "./host.js";
 import { IncusError } from "./incus.js";
 import { Instance, InstanceList, InstanceState } from "./incus-shapes.js";
-import { parseIdmap, readInstanceProcesses } from "./processes.js";
+import { type InstanceOnHost, parseIdmap, readInstanceProcesses } from "./processes.js";
 import {
 	enc,
 	type ProviderHost,
@@ -118,14 +118,15 @@ export async function instanceUsage(
 }
 
 /**
- * Read the instance's processes from the host's /proc and cgroup tree
- * (ADR 0037). Nothing runs inside the instance and nothing is written.
+ * Where a running instance's processes are on the host, from Incus's
+ * metadata only: its init's host PID, its cgroup directory, its idmap and
+ * CPU limit (ADR 0037).
  */
-export async function instanceProcesses(
+export async function instanceOnHost(
 	host: ProviderHost,
 	name: string,
 	signal?: AbortSignal,
-): Promise<InstanceProcess[]> {
+): Promise<InstanceOnHost & { cpuLimit: number }> {
 	validateName(name);
 	const inst = await host.client.get(`/1.0/instances/${enc(name)}`, Instance, signal);
 	const state = await host.client.get(
@@ -139,14 +140,28 @@ export async function instanceProcesses(
 	}
 	const scope =
 		host.client.project === "default" ? name : `${host.client.project}_${name}`;
+	return {
+		procRoot: host.procRoot,
+		cgroupDir: `${host.cgroupRoot}/lxc.payload.${scope}`,
+		initPid,
+		idmap: parseIdmap(inst.config?.["volatile.idmap.current"]),
+		cpuLimit: countIncusCpus(inst.expanded_config?.["limits.cpu"]) ?? host.hostCpuCount,
+	};
+}
+
+/**
+ * Read the instance's processes from the host's /proc and cgroup tree
+ * (ADR 0037). Nothing runs inside the instance and nothing is written.
+ */
+export async function instanceProcesses(
+	host: ProviderHost,
+	name: string,
+	signal?: AbortSignal,
+): Promise<InstanceProcess[]> {
+	const where = await instanceOnHost(host, name, signal);
 	try {
 		return await readInstanceProcesses({
-			procRoot: host.procRoot,
-			cgroupDir: `${host.cgroupRoot}/lxc.payload.${scope}`,
-			initPid,
-			idmap: parseIdmap(inst.config?.["volatile.idmap.current"]),
-			cpuLimit:
-				countIncusCpus(inst.expanded_config?.["limits.cpu"]) ?? host.hostCpuCount,
+			...where,
 			wait: () => sleep(1000, undefined, { signal }),
 			signal,
 		});

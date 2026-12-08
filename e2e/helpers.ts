@@ -148,6 +148,35 @@ export async function query<T extends pg.QueryResultRow = pg.QueryResultRow>(
 	}
 }
 
+/**
+ * Answer a workspace's pending administrator stop as the worker would, with
+ * the outcome the host saw (ADR 0087); the worker does not run here. Returns
+ * the signal that was asked for.
+ */
+export async function answerProcessStop(
+	workspaceId: string,
+	outcome: "not_found" | "changed" | "protected" | "exited" | "running" | "failed",
+): Promise<string> {
+	let id = "";
+	let signal = "";
+	await expect
+		.poll(async () => {
+			const rows = await query<{ id: string; signal: string }>(
+				"select id, signal from workspace_process_stops where workspace_id = $1 and done_at is null",
+				[workspaceId],
+			);
+			id = rows[0]?.id ?? "";
+			signal = rows[0]?.signal ?? "";
+			return id;
+		})
+		.not.toBe("");
+	await query(
+		"update workspace_process_stops set outcome = $2, done_at = now() where id = $1",
+		[id, outcome],
+	);
+	return signal;
+}
+
 /** Put code help back on for every language; call while holding the settings row lock. */
 export async function resetCodeHelpLanguages(): Promise<void> {
 	await query("update settings set code_help_languages = $1 where id = 1", [

@@ -36,6 +36,7 @@ const NAMED_ROUTES = [
 	["POST", "reset-docker"],
 	["POST", "rebuild"],
 	["GET", "processes"],
+	["POST", "processes/7/signal"],
 	["PUT", "cpu-allowance"],
 	["PUT", "limits"],
 	["GET", "added-packages"],

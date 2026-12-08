@@ -1,6 +1,6 @@
 # 0037. The administrator reads processes from the host and stops them through the agent
 
-- **Status**: Accepted (built in Epic 21, task T4; the read moved to the host in the Epic 21 security review)
+- **Status**: Accepted (built in Epic 21, task T4; the read moved to the host in the Epic 21 security review). Amended by 0087: Stop goes through the controller, and the protected rule is the host's alone.
 - **Date**: 2026-09-26
 - **References**: SPEC.md sections 20.1, 24.11 and 26; ADRs 0005, 0006, 0022, 0032; issue #595
 

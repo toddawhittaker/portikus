@@ -24,7 +24,7 @@ const POLL_MS = 1000;
 export const POLL_LIMIT_MS = 20_000;
 
 const PROTECTED_HELP =
-	"Protected processes are the workspace's system processes and Portikus's own, as Portikus and the workspace report them. They cannot be stopped here; stop the whole workspace with Stop instead.";
+	"Protected processes are the workspace's system processes and Portikus's own, as the host reports them. They cannot be stopped here; stop the whole workspace with Stop instead.";
 
 /** The workspace's student account; every other uid is shown as system. */
 const STUDENT_UID = 1000;
@@ -86,9 +86,9 @@ export function adminStopErrorText(error: unknown): string {
 		case "PROCESS_NOT_FOUND":
 		case "PROCESS_CHANGED":
 			return stopErrorText(error);
-		// The workspace's refusal is its own claim; the workspace's Stop goes through the platform.
+		// The host refused it (ADR 0087); the workspace's Stop always works.
 		case "PROCESS_PROTECTED":
-			return "The workspace refused to stop this process. Stop the whole workspace with Stop instead.";
+			return "Portikus protects this process. Stop the whole workspace with Stop instead.";
 		case "WORKSPACE_NOT_RUNNING":
 			return "The workspace is not running.";
 		case "STOP_IN_PROGRESS":
