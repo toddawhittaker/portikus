@@ -295,6 +295,7 @@ dbDescribe("account links and the role grant", () => {
 				ok: true,
 				platformIssuer: LMS,
 				archivedWorkspaceId: workspace,
+				removalsKept: [],
 			});
 
 			expect(await db.selectFrom("account_links").selectAll().execute()).toMatchObject([
@@ -555,6 +556,46 @@ dbDescribe("account links and the role grant", () => {
 			expect((await link(course, sso)).ok).toBe(true);
 			expect(await removed(c1, sso)).toBe(true);
 			expect(await removed(c1, course)).toBe(false);
+		});
+
+		test("a course the SSO account was removed from is not moved onto it, and the link names it", async () => {
+			const sso = await insertTestUser(db);
+			const course = await insertTestLtiUser(db, LMS);
+			const x = await insertTestLtiMembership(db, course, { contextId: "x" });
+			const y = await insertTestLtiMembership(db, course, { contextId: "y" });
+			await remove(x, sso);
+
+			const result = await link(course, sso);
+
+			const memberships = await db
+				.selectFrom("lti_memberships")
+				.select(["context_id", "user_id"])
+				.execute();
+			expect(memberships).toEqual([{ context_id: y, user_id: sso }]);
+			expect(await removed(x, sso)).toBe(true);
+			expect(await removed(y, sso)).toBe(false);
+			expect(result).toMatchObject({ ok: true, removalsKept: [x] });
+		});
+
+		test("a link that keeps no removal lists none", async () => {
+			const sso = await insertTestUser(db);
+			const course = await insertTestLtiUser(db, LMS);
+			await insertTestLtiMembership(db, course, { contextId: "x" });
+			expect(await link(course, sso)).toMatchObject({ ok: true, removalsKept: [] });
+		});
+
+		test("both accounts removed from one course keep one removal and name the course once", async () => {
+			const sso = await insertTestUser(db);
+			const course = await insertTestLtiUser(db, LMS);
+			const x = await insertTestLtiMembership(db, course, { contextId: "x" });
+			await remove(x, sso);
+			await remove(x, course);
+
+			const result = await link(course, sso);
+			expect(result).toMatchObject({ ok: true, removalsKept: [x] });
+			expect(await db.selectFrom("lti_memberships").selectAll().execute()).toEqual([]);
+			expect(await removed(x, sso)).toBe(true);
+			expect(await removed(x, course)).toBe(false);
 		});
 
 		test("lifting after the link lifts the moved removal", async () => {

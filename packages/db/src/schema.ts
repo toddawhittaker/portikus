@@ -89,6 +89,8 @@ export interface Database {
 	model_prices: ai.ModelPricesTable;
 	price_runs: ai.PriceRunsTable;
 	price_proposals: ai.PriceProposalsTable;
+	agent_provider_keys: AgentProviderKeysTable;
+	workspace_process_stops: WorkspaceProcessStopsTable;
 }
 
 interface UsersTable {
@@ -397,6 +399,10 @@ interface SettingsTable {
 	alert_signin_raised: Generated<boolean>;
 	alert_root_fs_raised: Generated<boolean>;
 	alert_incus_raised: Generated<boolean>;
+	/** Whether the daily audit pruning is paused for an incident (SPEC.md section 24.11). */
+	audit_retention_hold: Generated<boolean>;
+	/** Whether every account that is not staff is refused (SPEC.md section 5.1). */
+	staff_only: Generated<boolean>;
 	/** When the weekly administrator digest last went out; null until the first. */
 	digest_sent_at: ColumnType<Date | null, string | null | undefined, string | null>;
 	/** When the worker last found the workspace controller answering. */
@@ -650,6 +656,56 @@ interface WorkspaceProcessSnapshotsTable {
 	taken_at: ColumnType<Date | null, string | null | undefined, string | null>;
 	processes: ColumnType<unknown | null, string | null | undefined, string | null>;
 	error: string | null;
+}
+
+/**
+ * One administrator request to stop or kill a process in a workspace (SPEC.md
+ * sections 20.1 and 24.11). The API inserts it, the worker records `outcome`
+ * and `done_at` together; no text from the workspace is stored.
+ */
+interface WorkspaceProcessStopsTable {
+	id: Generated<string>;
+	workspace_id: string;
+	pid: number;
+	/** The process's start time in clock ticks, so a reused pid is not signalled. */
+	start_ticks: ColumnType<string, number | string, number | string>;
+	signal: "SIGTERM" | "SIGKILL";
+	requested_by: ColumnType<string | null, string | null | undefined, string | null>;
+	requested_at: Generated<Date>;
+	outcome: ColumnType<
+		ProcessStopOutcome | null,
+		ProcessStopOutcome | null | undefined,
+		ProcessStopOutcome | null
+	>;
+	done_at: ColumnType<
+		Date | null,
+		Date | string | null | undefined,
+		Date | string | null
+	>;
+}
+
+type ProcessStopOutcome =
+	| "not_found"
+	| "changed"
+	| "protected"
+	| "exited"
+	| "running"
+	| "failed";
+
+/**
+ * A student's coding-agent provider key, sealed with `sealSecret` (SPEC.md
+ * sections 10.6 and 24.8). One row per person and provider; a revoke deletes
+ * the row.
+ */
+interface AgentProviderKeysTable {
+	user_id: string;
+	provider: "anthropic" | "openai";
+	/** The key sealed with `sealSecret`; never sent to a browser. */
+	key_sealed: string;
+	/** The last four characters of the key, for display. */
+	key_hint: string;
+	issued_at: Generated<Date>;
+	issued_by: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 /**

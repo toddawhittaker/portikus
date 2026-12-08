@@ -43,11 +43,11 @@ async function markRunning(): Promise<void> {
 		.execute();
 }
 
-async function seed(packages: string[]): Promise<void> {
+async function seed(packages: string[], missing?: string[]): Promise<void> {
 	await fetch(`http://127.0.0.1:${world.agent.port}/__test/reinstall-note`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
-		body: JSON.stringify({ key: workspaceId, packages }),
+		body: JSON.stringify({ key: workspaceId, packages, missing }),
 	});
 }
 
@@ -64,7 +64,32 @@ dbTest("the owner gets the agent's note", async () => {
 	await seed(["python3-venv", "htop"]);
 	const response = await getNote(alice);
 	expect(response.statusCode).toBe(200);
-	expect(response.json()).toEqual({ packages: ["python3-venv", "htop"] });
+	expect(response.json()).toEqual({
+		packages: ["python3-venv", "htop"],
+		missing: ["python3-venv", "htop"],
+	});
+});
+
+dbTest("the list the dialog shows is passed through after a dismissal", async () => {
+	await markRunning();
+	await seed(["htop"], ["htop", "jq"]);
+	await world.app.inject({
+		method: "POST",
+		url: `/workspaces/${workspaceId}/reinstall-note/dismiss`,
+		headers: csrfHeaders(alice, PUBLIC_URL),
+	});
+	expect((await getNote(alice)).json()).toEqual({
+		packages: [],
+		missing: ["htop", "jq"],
+	});
+});
+
+dbTest("a name in the list that is not a package name is refused too", async () => {
+	await markRunning();
+	await seed([], ["htop", "-y; reboot"]);
+	const response = await getNote(alice);
+	expect(response.statusCode).toBe(503);
+	expect(response.body).not.toContain("reboot");
 });
 
 dbTest("another student and an administrator get 404", async () => {
@@ -96,7 +121,7 @@ dbTest("dismiss is passed to the agent", async () => {
 		headers: csrfHeaders(alice, PUBLIC_URL),
 	});
 	expect(response.statusCode).toBe(204);
-	expect((await getNote(alice)).json()).toEqual({ packages: [] });
+	expect((await getNote(alice)).json()).toEqual({ packages: [], missing: ["htop"] });
 });
 
 dbTest("dismiss by anyone else is a 404 and leaves the note", async () => {
@@ -108,5 +133,8 @@ dbTest("dismiss by anyone else is a 404 and leaves the note", async () => {
 		headers: csrfHeaders(carol, PUBLIC_URL),
 	});
 	expect(response.statusCode).toBe(404);
-	expect((await getNote(alice)).json()).toEqual({ packages: ["htop"] });
+	expect((await getNote(alice)).json()).toEqual({
+		packages: ["htop"],
+		missing: ["htop"],
+	});
 });

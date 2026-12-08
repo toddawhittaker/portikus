@@ -388,6 +388,8 @@ export const ApiErrorCode = z.enum([
 	// A closed course (SPEC.md section 5.2): the sign-in gate's 403 for a
 	// student with no open course, and the 409 of a share or live help start.
 	"COURSE_CLOSED",
+	// The staff-only switch is on (SPEC.md section 5.1): the sign-in gate's 403 for a student.
+	"STAFF_ONLY",
 ]);
 export type ApiErrorCode = z.infer<typeof ApiErrorCode>;
 
