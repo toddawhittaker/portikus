@@ -73,6 +73,8 @@ const REFUSED_BY_STATE: Record<string, number> = {
 	"POST /admin/pricing/rows": 400,
 	"PUT /admin/pricing/rows/:id": 400,
 	"DELETE /admin/pricing/rows/:id": 404,
+	// The matrix world holds no student provider keys.
+	"DELETE /admin/agent-keys/:userId/:provider": 404,
 	// The matrix sends no If-Match; a 412 still means the owner passed the gate.
 	"PUT /workspaces/:id/projects/:pid/layout": 412,
 	// No course launch has left a starter in the matrix world.
@@ -570,6 +572,7 @@ function sampleFor(
 		.replace(":courseId", world.courseId)
 		.replace(":courseUserId", world.a.userId)
 		.replace(":userId", world.a.userId)
+		.replace(":provider", "openai")
 		.replace(":rpid", pointId)
 		.replace(":runId", checkRunId)
 		.replace(":sid", liveHelpId)

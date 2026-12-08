@@ -121,6 +121,17 @@ const NOBODY = randomUUID();
 /** Every window action, with a request that reaches its step-up check. */
 const WINDOW_ACTIONS: Guarded[] = [
 	{
+		name: "upload students' provider keys",
+		key: "POST /admin/agent-keys/upload",
+		url: () => "/admin/agent-keys/upload",
+		body: { provider: "openai", csv: "login,key\r\nnobody@example.edu,short\r\n" },
+	},
+	{
+		name: "revoke a student's provider key",
+		key: "DELETE /admin/agent-keys/:userId/:provider",
+		url: () => `/admin/agent-keys/${NOBODY}/openai`,
+	},
+	{
 		name: "promote",
 		key: "POST /admin/users/:id/promote",
 		url: () => `/admin/users/${NOBODY}/promote`,

@@ -71,6 +71,9 @@ test("the consent text says what they see, that typing is off, and what typing g
 	expect(screen.getByTestId("live-help-typing-risk").textContent).toContain(
 		"your other terminals",
 	);
+	expect(screen.getByTestId("live-help-typing-risk").textContent).toContain(
+		"They can also read any provider key your coding agents use, including one your school pays for.",
+	);
 	expect(terms.textContent).toContain("At most 60 minutes");
 });
 

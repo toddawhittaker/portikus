@@ -398,6 +398,50 @@ exists. The **Update automatically each night** switch, off by default,
 runs the same update once a night between 08:00 and 09:00 UTC when either
 tool has a newer release (docs/SPEC.md section 22.6).
 
+### Coding agent keys paid for by the institution
+
+By default students sign Claude Code and Codex in to their own accounts.
+To pay for a student's use instead, issue that student a key of their own
+at the provider and upload it under **Coding agent keys** on the **AI**
+tab. Portikus never makes keys and never holds a key that could make them.
+
+1. At the provider, give each student their own key with its own hard
+   spending limit (below).
+2. Make a CSV file with the header `login,key` and one row per student:
+   their email or Portikus username, then their key. At most 2,000 rows
+   and 64 KB per file, one provider per upload.
+3. Choose the provider, choose the file, and press **Upload keys**. The
+   page lists each row's result. Rows for an unknown account, a staff
+   account, a repeated student or a key that is not the provider's are
+   refused on their own; the rest are stored. Uploading a new key for a
+   student replaces the old one.
+
+Keys are sealed in the database and shown only by their last four
+characters. A key goes only into coding agents the student starts in their
+own workspace; it never reaches anyone else's, and never a log. A student
+without a key gets no institution key. **Revoke…** removes a key from
+Portikus, and the next coding agent the student starts has none. A coding
+agent already running keeps the key until you also revoke it at the
+provider, so revoke it there too.
+
+A student who lets a live-help helper type gives that helper a shell as
+the student, so the helper can read any key the student's coding agents
+use. The live-help consent screen tells the student so.
+
+Spending caps, as both providers documented them on 8 December 2026:
+
+- **Anthropic** has no limit on a single key. Make one Claude Console
+  workspace per student, never the default workspace (a limit there may not
+  stop all usage), set its monthly spend limit, and create the student's
+  key in it. Once the limit is reached, Anthropic refuses that student's
+  requests until the next month or until you raise it.
+- **OpenAI** offers a monthly hard limit on each key, and on each project
+  with **Enforce a hard limit** turned on. Set one on every key, or use a
+  project per student. Once it is reached, OpenAI refuses the requests;
+  a little spending can pass the limit before it takes effect.
+
+Both are hard stops. Without such a limit, do not upload the key.
+
 ### Deleting images
 
 The **Workspace image** tab lists the workspace images on this server. **Delete**

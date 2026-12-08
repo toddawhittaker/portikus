@@ -10,6 +10,7 @@ import {
 
 const row = {
 	userId: "7b0f0d0e-6a38-4a52-8d0c-2f1f1b8d1a11",
+	email: "ada@example.edu",
 	name: "Ada Lovelace",
 	provider: "anthropic",
 	keyHint: "wxyz",

@@ -16,10 +16,21 @@ export const AGENT_KEY_UPLOAD_MAX_BYTES = 64 * 1024;
 /** At most this many rows per upload. */
 export const AGENT_KEY_UPLOAD_MAX_ROWS = 2000;
 
+/** The upload file's header, in order. */
+export const AGENT_KEY_COLUMNS = ["login", "key"] as const;
+
+/** Each launcher's provider and the variable its key travels in (SPEC.md section 10.6). */
+export const AGENT_KEY_TARGET = {
+	claude: { provider: "anthropic", variable: "ANTHROPIC_API_KEY" },
+	codex: { provider: "openai", variable: "OPENAI_API_KEY" },
+} as const;
+
 /** One stored key as the admin page lists it. */
 export const AgentKeyRow = z.object({
 	userId: z.string().uuid(),
 	name: z.string(),
+	/** The account's email, which a CSV login column may name. */
+	email: z.string().nullable(),
 	provider: AgentKeyProvider,
 	/** The last four characters of the key. */
 	keyHint: z.string().length(4),
