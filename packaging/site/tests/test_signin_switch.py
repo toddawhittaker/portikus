@@ -17,6 +17,7 @@ import json
 import os
 import secrets
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -79,7 +80,9 @@ OIDC = {
 NEW_DIRECTORY = "ldap:ad2.example.edu:636/ou=people,dc=example,dc=edu"
 
 
-class Guard(unittest.TestCase):
+class GuardCase(unittest.TestCase):
+    """postinst's call to write-settings, with the account query faked."""
+
     def setUp(self):
         self.etc = tempfile.mkdtemp(prefix="signinswitch-")
         self.addCleanup(shutil.rmtree, self.etc)
@@ -113,6 +116,8 @@ class Guard(unittest.TestCase):
         self.queries.clear()
         return self.config()
 
+
+class Guard(GuardCase):
     def test_a_first_install_has_no_accounts_to_carry_over(self):
         code, _, err = self.write(LDAP)
         self.assertEqual((code, err), (0, ""))
@@ -238,6 +243,82 @@ class Guard(unittest.TestCase):
         self.assertEqual(self.queries, [])
 
 
+def unbound_subjects(accounts, namespace):
+    """Run the guard's own query on `accounts`, (subject, upstream_issuer) pairs, in SQLite: the
+    same SQL with psql's :'namespace' as a bound parameter."""
+    query = ws.ACCOUNTS_SQL.split("\\if :has_users\n")[1].split("\\endif")[0]
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE users (oidc_issuer TEXT, oidc_subject TEXT, upstream_issuer TEXT)")
+    db.executemany("INSERT INTO users VALUES (?, ?, ?)",
+                   [(ws.DEX_ACCOUNT_ISSUER, subject, upstream) for subject, upstream in accounts])
+    return [row[0] for row in db.execute(query.replace(":'namespace'", ":namespace"),
+                                         {"namespace": namespace})]
+
+
+class WaysOut(GuardCase):
+    """A changed directory passes once its accounts are carried over on the Sign-in tab or removed
+    on the Users tab; the refusal names both (SPEC.md section 24.13)."""
+
+    OLD = "ldap:ad.example.edu:636/ou=people,dc=example,dc=edu"
+    NEW_DN = "ldap:ad.example.edu:636/ou=staff,dc=example,dc=edu"
+    ANN = dex_subject("uid=ann,ou=People,dc=example,dc=edu", "ldap")
+    BOB = dex_subject("uid=bob,ou=People,dc=example,dc=edu", "ldap")
+
+    def setUp(self):
+        super().setUp()
+        self.accounts = []
+
+    def fake_subjects(self, namespace):
+        self.queries.append(namespace)
+        return unbound_subjects(self.accounts, namespace)
+
+    def change_base_dn(self):
+        return self.write({**LDAP, "ldap_user_base_dn": "ou=Staff,dc=example,dc=edu"})
+
+    def test_a_base_dn_change_is_refused_naming_both_ways_out(self):
+        before = self.installed(LDAP)
+        self.accounts = [(self.ANN, self.OLD), (self.BOB, None)]
+        code, _, err = self.change_base_dn()
+        self.assertEqual(code, 1)
+        self.assertEqual(self.queries, [self.NEW_DN])
+        self.assertIn("2 LDAP accounts are not yet carried over to the new directory", err)
+        self.assertIn('"Carry accounts over"', err)
+        self.assertIn('"These are the same people"', err)
+        self.assertIn('"Remove user..."', err)
+        self.assertEqual(self.config(), before)
+
+    def test_it_passes_after_the_accounts_are_carried_over(self):
+        self.installed(LDAP)
+        # What the Sign-in tab's carry-over writes for that directory.
+        self.accounts = [(self.ANN, self.NEW_DN), (self.BOB, self.NEW_DN)]
+        code, _, err = self.change_base_dn()
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("portikus_ldap_user_base_dn: ou=Staff,dc=example,dc=edu\n", self.config())
+
+    def test_it_passes_after_the_accounts_are_removed(self):
+        self.installed(LDAP)
+        self.accounts = [(self.ANN, ws.REMOVED_NAMESPACE), (self.BOB, ws.REMOVED_NAMESPACE)]
+        code, _, err = self.change_base_dn()
+        self.assertEqual((code, err), (0, ""))
+
+    def test_one_carried_over_and_one_removed_passes(self):
+        self.installed(LDAP)
+        self.accounts = [(self.ANN, self.NEW_DN), (self.BOB, ws.REMOVED_NAMESPACE)]
+        self.assertEqual(self.change_base_dn()[0], 0)
+
+    def test_an_account_left_behind_still_refuses(self):
+        self.installed(LDAP)
+        self.accounts = [(self.ANN, self.NEW_DN), (self.BOB, self.OLD)]
+        code, _, err = self.change_base_dn()
+        self.assertEqual(code, 1)
+        self.assertIn("1 LDAP account is not yet carried over", err)
+
+    def test_carried_over_to_another_directory_still_refuses(self):
+        self.installed(LDAP)
+        self.accounts = [(self.ANN, "ldap:ad2.example.edu:636/ou=people,dc=example,dc=edu")]
+        self.assertEqual(self.change_base_dn()[0], 1)
+
+
 class SetupPath(unittest.TestCase):
     """`portikus setup` applying portikus.yaml, checked against the site view setup last wrote."""
 
@@ -335,6 +416,10 @@ class SharedTable(unittest.TestCase):
                 else:
                     self.assertEqual(ws.namespace_of(settings), row["namespace"])
 
+    def test_a_removed_account_holds_the_apis_value_and_no_namespace_takes_it(self):
+        self.assertEqual(ws.REMOVED_NAMESPACE, self.TABLE["removed"])
+        self.assertNotIn(ws.REMOVED_NAMESPACE, [row["namespace"] for row in self.TABLE["namespaces"]])
+
     def test_each_connector_is_the_apis(self):
         for row in self.TABLE["subjects"]:
             with self.subTest(subject=row["subject"]):
@@ -369,6 +454,7 @@ class Database(unittest.TestCase):
         self.assertEqual(argv[:4], ["runuser", "-u", "postgres", "--"])
         self.assertIn("namespace=" + NEW_DIRECTORY, argv)
         self.assertIn("upstream_issuer <> :'namespace'", kwargs["input"])
+        self.assertIn("upstream_issuer <> 'removed'", kwargs["input"])
         self.assertIn("urn:portikus:dex", kwargs["input"])
 
     def test_a_failed_query_cannot_count(self):

@@ -288,6 +288,8 @@ export const ApiErrorCode = z.enum([
 	"NOT_IMPLEMENTED",
 	// Dex user management (ADR 0028).
 	"DEX_USER_EXISTS",
+	// A removed single sign-on or LDAP account is never enabled again (SPEC.md section 24.13).
+	"ACCOUNT_REMOVED",
 	// Account email is switched off, or an administrator's email did not go out (SPEC.md section 5.3).
 	"ACCOUNT_EMAIL_OFF",
 	"EMAIL_NOT_SENT",

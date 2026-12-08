@@ -213,6 +213,11 @@ const WINDOW_ACTIONS: Guarded[] = [
 		key: "POST /admin/signin/rollback",
 		url: () => "/admin/signin/rollback",
 	},
+	{
+		name: "carry LDAP accounts over to a new directory",
+		key: "POST /admin/signin/ldap-carry-over",
+		url: () => "/admin/signin/ldap-carry-over",
+	},
 	{ name: "change LMS settings", key: "PUT /admin/lms", url: () => "/admin/lms" },
 	{
 		name: "link accounts",

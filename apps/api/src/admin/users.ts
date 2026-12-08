@@ -1,4 +1,4 @@
-import { localDexUserId } from "@portikus/auth";
+import { DEX_ACCOUNT_ISSUER, dexConnectorId, localDexUserId } from "@portikus/auth";
 import { type AdminUser, Role } from "@portikus/contracts";
 import { type Database, recordAudit } from "@portikus/db";
 import type { FastifyReply } from "fastify";
@@ -6,6 +6,7 @@ import type { Kysely } from "kysely";
 import { revokeAccountEmailTokens } from "../account-email/tokens.js";
 import type { ServerDeps } from "../deps.js";
 import { sendError } from "../http.js";
+import { REMOVED_NAMESPACE } from "../site/removed-namespace.js";
 import { countActiveByWorkspace } from "../workspaces/workspace-view.js";
 import { accountFlags, groupByEmail } from "./markers.js";
 import { loadImageFacts, toWorkspaceSummary } from "./workspace-summary.js";
@@ -40,7 +41,7 @@ function toAdminUser(row: {
 	oidc_issuer: string;
 	last_login_at: Date | null;
 	retention_hold: boolean;
-}): Omit<AdminUser, "markers" | "workspace" | "dexLocal"> {
+}): Omit<AdminUser, "markers" | "workspace" | "dexLocal" | "upstream"> {
 	return {
 		id: row.id,
 		displayName: row.display_name,
@@ -93,6 +94,29 @@ function isDexLocal(
 	return dexUserIds === "unknown" || dexUserIds.has(userId);
 }
 
+/**
+ * The Dex connector of a single sign-on or LDAP account, or null for a
+ * local password, a course account, or any other sign-in.
+ */
+export function upstreamConnector(user: {
+	oidc_issuer: string;
+	oidc_subject: string;
+}): string | null {
+	if (user.oidc_issuer !== DEX_ACCOUNT_ISSUER) return null;
+	const connector = dexConnectorId(user.oidc_subject);
+	return connector === null || connector === "local" ? null : connector;
+}
+
+/** Whether Remove may apply, or the account was removed already (SPEC.md section 24.13). */
+function upstreamState(user: {
+	oidc_issuer: string;
+	oidc_subject: string;
+	upstream_issuer: string | null;
+}): AdminUser["upstream"] {
+	if (upstreamConnector(user) === null) return null;
+	return user.upstream_issuer === REMOVED_NAMESPACE ? "removed" : "active";
+}
+
 /** Every account with its markers and workspace. */
 export async function listAdminUsers({
 	db,
@@ -102,7 +126,7 @@ export async function listAdminUsers({
 }: AdminUserDeps): Promise<AdminUser[]> {
 	const users = await db
 		.selectFrom("users")
-		.select([...USER_COLUMNS, "oidc_subject", "created_at"])
+		.select([...USER_COLUMNS, "oidc_subject", "upstream_issuer", "created_at"])
 		.orderBy("display_name")
 		.orderBy("id")
 		.execute();
@@ -143,6 +167,7 @@ export async function listAdminUsers({
 				...flag,
 			},
 			dexLocal: isDexLocal(user, dexUserIds),
+			upstream: upstreamState(user),
 			workspace: workspace
 				? toWorkspaceSummary(workspace, active.get(workspace.id) ?? 0, facts, defaults)
 				: null,

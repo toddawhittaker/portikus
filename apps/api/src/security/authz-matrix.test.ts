@@ -90,6 +90,8 @@ const REFUSED_BY_STATE: Record<string, number> = {
 	"POST /admin/dex-users/:id/reset-password": 404,
 	"POST /admin/dex-users/:id/reset-second-factor": 404,
 	"POST /admin/dex-users/:id/remove": 404,
+	// The matrix accounts sign in through no single sign-on or LDAP connector.
+	"POST /admin/users/:id/remove": 400,
 	"POST /admin/dex-users/:id/send-reset-link": 404,
 	"PATCH /admin/dex-users/:id": 404,
 	// The built-in AI is off in the matrix world.
@@ -191,6 +193,7 @@ const REFUSED_BY_STATE: Record<string, number> = {
 	"POST /admin/signin/keep": 404,
 	"POST /admin/signin/rollback": 404,
 	"POST /admin/signin/test": 404,
+	"POST /admin/signin/ldap-carry-over": 404,
 	// The sample names a key id that is nobody's; the staff-owned key routes use real keys below.
 	"POST /admin/api-keys/:id/expire": 404,
 	"POST /admin/api-keys/:id/revoke": 404,

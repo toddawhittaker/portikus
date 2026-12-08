@@ -51,6 +51,7 @@ import { registerAdminProxyHostRoutes } from "./routes/admin-proxy-hosts.js";
 import { registerAdminRestoreNoticeRoutes } from "./routes/admin-restore-notice.js";
 import { registerAdminRootShellRoutes } from "./routes/admin-root-shell.js";
 import { registerAdminSigninRoutes } from "./routes/admin-signin.js";
+import { registerAdminSsoUserRoutes } from "./routes/admin-sso-users.js";
 import { registerAdminWorkspaceRoutes } from "./routes/admin-workspaces.js";
 import { registerAgentMeterRoutes } from "./routes/agent-meter.js";
 import { registerAgentUsageRoutes } from "./routes/agent-usage.js";
@@ -411,6 +412,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
 		registerOpenApiRoute(instance, deps);
 		registerAdminRoutes(instance, deps);
 		registerAdminDexUserRoutes(instance, deps);
+		registerAdminSsoUserRoutes(instance, deps);
 		registerAdminInvitationRoutes(instance, deps);
 		registerAdminImportRoutes(instance, deps);
 		registerMaintenanceRoutes(instance, deps);

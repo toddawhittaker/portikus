@@ -9,7 +9,12 @@ import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import type { FastifyReply } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { toAuthOptions } from "../auth-options.js";
-import { carryOverAccounts, upstreamIssuerOf } from "../site/signin.js";
+import { REMOVED_NAMESPACE } from "../site/removed-namespace.js";
+import {
+	carryOverAccounts,
+	providerNamespace,
+	upstreamIssuerOf,
+} from "../site/signin.js";
 import { testConfig } from "../testing/test-support.js";
 import { completeSignIn } from "./start-session.js";
 
@@ -293,6 +298,37 @@ async function alertCount() {
 	return Number(row.n);
 }
 
+dbDescribe("a removed single sign-on account (SPEC.md section 24.13)", () => {
+	test("is refused as disabled under any provider, with no alert and nothing changed", async () => {
+		const old = await seed();
+		await t.db
+			.updateTable("users")
+			.set({
+				upstream_issuer: REMOVED_NAMESPACE,
+				disabled_at: new Date().toISOString(),
+			})
+			.where("oidc_subject", "=", old.subject)
+			.execute();
+		const before = await account(old.subject);
+		for (const view of [VIEW, NEW_ISSUER]) {
+			const result = await signIn(old, view);
+			expect(result).toEqual({ ok: false, reason: "disabled", userId: before?.id });
+		}
+		expect(await alertCount()).toBe(0);
+		expect(await sessionsOf(before?.id ?? "")).toEqual([]);
+		expect(await account(old.subject)).toEqual(before);
+		const denied = await t.db
+			.selectFrom("audit_events")
+			.select(["target", "metadata"])
+			.where("action", "=", "auth.login")
+			.execute();
+		expect(denied).toEqual([
+			{ target: before?.id, metadata: { reason: "removed" } },
+			{ target: before?.id, metadata: { reason: "removed" } },
+		]);
+	});
+});
+
 dbDescribe("the refused-sign-in alert", () => {
 	test("is raised once per account until the account is carried over", async () => {
 		const old = await seed();
@@ -323,7 +359,12 @@ dbDescribe("the refused-sign-in alert", () => {
 
 		// Carried over to the new issuer, then the issuer changes back: alert again.
 		const admin = await account(dexLocalSubject("local-admin"));
-		await carryOverAccounts(t.db, NEW_ISSUER, admin?.id ?? "", "trial-1");
+		await carryOverAccounts(
+			t.db,
+			{ namespace: providerNamespace(NEW_ISSUER) ?? "", connector: "oidc" },
+			admin?.id ?? "",
+			"trial-1",
+		);
 		expect((await signIn(old, VIEW)).ok).toBe(false);
 		expect(await alertCount()).toBe(3);
 		expect((await signIn(old, VIEW)).ok).toBe(false);
