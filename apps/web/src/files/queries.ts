@@ -422,7 +422,7 @@ const BUSY_READ_TRIES = 10;
  * more files at once than that, as a rename across up to 20 files does
  * (§13.6), waits a moment for a slot instead of failing the read.
  */
-function retryBusyRelay(failures: number, error: unknown): boolean {
+function retryBusyRelay(failures: number, error: Error): boolean {
 	return (
 		error instanceof ApiError &&
 		error.code === "TOO_MANY_RELAYS" &&
