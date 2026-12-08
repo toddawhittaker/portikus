@@ -956,10 +956,30 @@ dbTest(
 	},
 );
 
-dbTest("no preview cookie is 401", async () => {
+dbTest("no preview cookie is 401, saying a Portikus sign-in is needed", async () => {
 	const response = await authorize(null, previewHostFor(5173));
 	expect(response.statusCode).toBe(401);
 	expect(response.headers["x-portikus-upstream"]).toBeUndefined();
+	expect(response.body).toContain("Preview needs a Portikus sign-in");
+	expect(response.body).toContain(`href="${PUBLIC_URL}/help#student-preview-api"`);
+	expect(response.body).not.toContain("Preview session ended");
+});
+
+dbTest("an ended preview cookie is 401 and still says the session ended", async () => {
+	const token = await openPreview(5173);
+	await world.db
+		.updateTable("preview_sessions")
+		.set({ revoked_at: new Date().toISOString() })
+		.where("token_hash", "=", hashSessionToken(token))
+		.execute();
+	const response = await authorize(token, previewHostFor(5173));
+	expect(response.statusCode).toBe(401);
+	expect(response.body).toContain("Preview session ended");
+	expect(response.body).not.toContain("Preview needs a Portikus sign-in");
+	// A made-up cookie is not a missing one either.
+	const made = await authorize("synthetic-not-a-real-session", previewHostFor(5173));
+	expect(made.statusCode).toBe(401);
+	expect(made.body).toContain("Preview session ended");
 });
 
 dbTest(
@@ -2395,7 +2415,7 @@ dbTest(
 		for (const answer of answers) {
 			expect(answer.statusCode).toBe(401);
 			expect(answer.body).toBe(answers[0]?.body);
-			expect(answer.body).toContain("Preview session ended");
+			expect(answer.body).toContain("Preview needs a Portikus sign-in");
 			expect(answer.body).not.toContain(workspaceId);
 		}
 	},
@@ -2406,11 +2426,11 @@ dbTest("the code works only on its own host and only framed", async () => {
 	await embeddedBootstrap(host, FRAME_CODE);
 	expect(
 		(await framedWithoutCookie(previewHostFor(3000), `/?b=${FRAME_CODE}`)).body,
-	).toContain("Preview session ended");
+	).toContain("Preview needs a Portikus sign-in");
 	const page = await authorize(null, host, {
 		extra: { "sec-fetch-dest": "document", "x-forwarded-uri": `/?b=${FRAME_CODE}` },
 	});
-	expect(page.body).toContain("Preview session ended");
+	expect(page.body).toContain("Preview needs a Portikus sign-in");
 });
 
 dbTest("a tab bootstrap does not count as a blocked embedded cookie", async () => {
@@ -2422,10 +2442,10 @@ dbTest("a tab bootstrap does not count as a blocked embedded cookie", async () =
 		headers: { "x-forwarded-host": previewHostFor(5173), "sec-fetch-dest": "document" },
 	});
 	const response = await framedWithoutCookie(previewHostFor(5173), `/?b=${FRAME_CODE}`);
-	expect(response.body).toContain("Preview session ended");
+	expect(response.body).toContain("Preview needs a Portikus sign-in");
 });
 
-// ── WebSocket upgrades come from their own preview's origin (SPEC.md §24.3) ──
+// ── WebSocket upgrades come from a preview of the same workspace (SPEC.md §24.3) ──
 
 /** The origin a page on this preview host has: https, with the public port. */
 function originOf(host: string): string {
@@ -2457,10 +2477,10 @@ async function deniedReasons(): Promise<unknown[]> {
 }
 
 dbTest(
-	"an upgrade from a sibling preview's origin is refused and audited",
+	"an upgrade from another workspace's preview is refused and audited",
 	async () => {
 		const token = await openPreview(5173);
-		const response = await upgrade(token, originOf(previewHostFor(3000)));
+		const response = await upgrade(token, originOf(previewHostFor(3000, "someone")));
 		expect(response.statusCode).toBe(403);
 		// Refused before the upstream is named, so Caddy never contacts it.
 		expect(response.headers["x-portikus-upstream"]).toBeUndefined();
@@ -2468,24 +2488,73 @@ dbTest(
 	},
 );
 
+dbTest("an upgrade from another port of the same workspace is authorized", async () => {
+	const token = await openPreview(5173);
+	for (const port of [3000, 5173, 8000, 1024, 65535]) {
+		const response = await upgrade(token, originOf(previewHostFor(port)));
+		expect(response.statusCode, String(port)).toBe(200);
+		expect(response.headers["x-portikus-upstream"]).toBe("127.0.0.1:5173");
+	}
+	expect(await deniedReasons()).toEqual([]);
+});
+
+dbTest("an upgrade with no Origin, or a null one, is refused and audited", async () => {
+	const token = await openPreview(5173);
+	for (const origin of [null, "null"]) {
+		const response = await upgrade(token, origin);
+		expect(response.statusCode, String(origin)).toBe(403);
+		expect(response.headers["x-portikus-upstream"]).toBeUndefined();
+	}
+	// One throttled row counts both refusals (SPEC.md §24.11).
+	const rows = await world.db
+		.selectFrom("audit_events")
+		.select("metadata")
+		.where("action", "=", "preview.denied")
+		.execute();
+	expect(rows.map((row) => row.metadata)).toEqual([
+		expect.objectContaining({ reason: "origin_mismatch", count: 2 }),
+	]);
+});
+
 dbTest(
-	"an upgrade with no Origin, or one not exactly the preview's, is refused",
+	"an upgrade whose Origin is not exactly a preview of this workspace is refused",
 	async () => {
 		const token = await openPreview(5173);
+		const publicPort = new URL(PUBLIC_URL).port;
+		const sibling = previewHostFor(3000);
 		const own = originOf(previewHostFor(5173));
 		for (const origin of [
-			null,
-			"null",
 			"",
 			`${own}/`,
+			`${originOf(sibling)}/`,
 			own.toUpperCase(),
-			`http://${previewHostFor(5173)}:${new URL(PUBLIC_URL).port}`,
-			`https://${previewHostFor(5173)}`,
+			originOf(sibling).toUpperCase(),
+			`http://${sibling}:${publicPort}`,
+			`https://${sibling}`,
+			`https://${sibling}:443`,
+			`https://${sibling}:8443`,
+			`https://${sibling}:${publicPort}:${publicPort}`,
+			`https://user@${sibling}:${publicPort}`,
+			`https://${sibling}.:${publicPort}`,
+			`https://x.${sibling}:${publicPort}`,
 			new URL(PUBLIC_URL).origin,
-			originOf(previewHostFor(5173, "someone")),
+			// Labels that only start or end like this workspace's.
+			originOf(previewHostFor(3000, `${label}x`)),
+			originOf(previewHostFor(3000, `x${label}`)),
+			originOf(previewHostFor(3000, `${label}-3000`)),
+			originOf(`${label}.${SUFFIX}`),
+			// Ports outside the allowed range or on the deny list.
+			originOf(previewHostFor(22)),
+			originOf(previewHostFor(1023)),
+			originOf(`${label}-03000.${SUFFIX}`),
+			originOf(`${label}-70000.${SUFFIX}`),
+			// Another suffix, or the clearing host.
+			originOf(`${label}-3000.other.localhost`),
+			originOf(`${label}-3000.x${SUFFIX}`),
+			originOf(`clear.${SUFFIX}`),
 		]) {
 			const response = await upgrade(token, origin);
-			expect(response.statusCode, String(origin)).toBe(403);
+			expect(response.statusCode, origin).toBe(403);
 		}
 	},
 );
@@ -2511,7 +2580,7 @@ dbTest("a bridged upgrade from the preview's own origin is authorized", async ()
 dbTest("an ordinary request is not held to the upgrade's origin rule", async () => {
 	const token = await openPreview(5173);
 	const response = await authorize(token, previewHostFor(5173), {
-		extra: { origin: originOf(previewHostFor(3000)) },
+		extra: { origin: originOf(previewHostFor(3000, "someone")) },
 	});
 	expect(response.statusCode).toBe(200);
 });
@@ -2541,7 +2610,7 @@ dbTest(
 		const response = await authorize(token, previewHostFor(5173), {
 			extra: {
 				"x-forwarded-method": "CONNECT",
-				origin: originOf(previewHostFor(3000)),
+				origin: originOf(previewHostFor(3000, "someone")),
 			},
 		});
 		expect(response.statusCode).toBe(403);

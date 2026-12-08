@@ -182,7 +182,7 @@ These are accepted and not fixed by the gateway. A student's preview page is hos
 Added by the 2026-12 security review (#2466). Previews under one preview domain are one site to browsers, so Portikus mitigates that in the helper's browser:
 
 - a helper opening a different student's preview first has every cookie on the preview domain cleared in their browser (section 16.4);
-- preview WebSocket upgrades must come from the destination preview's own origin (#2411), which is permanent work and not a stopgap; and
+- preview WebSocket upgrades must come from a preview of the destination's own workspace (#2411, #2569; section 16.1), which is permanent work and not a stopgap; and
 - preview tickets never appear in Caddy, tunnel or CDN logs (section 16.5).
 
 Cross-student cookie sharing can only happen in a browser that opens several students' previews, which means an instructor or a live-help helper. A student only ever views their own previews. The accepted costs are that a helper switching students loses the previous student's preview session, including any sign-in inside that student's app, which is set up again when reopened, and that two students' previews cannot stay open side by side in one browser. The application's own cookies are on a different registrable domain and are not affected.
@@ -533,7 +533,7 @@ Portikus must support three deliberate patterns:
 
 1. **Preferred:** the frontend uses relative URLs such as `/api`, and its development server proxies those requests to the backend inside the workspace.
 2. **Same-origin Portikus bridge:** the frontend uses `/__portikus/ports/8000/api/users`; the edge authorizes the second port, strips the reserved prefix, and proxies it within the same workspace.
-3. **Sibling preview origin:** the application uses the API port's preview origin and configures CORS intentionally.
+3. **Sibling preview origin:** the application uses the API port's preview origin and configures CORS intentionally. A WebSocket to a sibling port of the same workspace is accepted too (section 16.1); one from another workspace's preview is refused.
 
 The same-origin bridge must:
 
@@ -589,7 +589,7 @@ Because preview hosts can be same-site with Portikus, the main API does not rely
 
 A refused write answers 403 and runs nothing. A browser sets both headers itself and page script cannot change them, so a preview page cannot forge either.
 
-A WebSocket upgrade is stricter. It is a `GET` that a cross-site page can open, so its `Origin` must equal the Portikus origin exactly, and Fetch Metadata is never enough. Preview upgrades are checked against the destination preview's own origin instead (section 7.4). Added by Epic 84: the preview authorization check sees the upgrade through `X-Portikus-Upgrade` (section 10), and a forwarded CONNECT also counts as one. `Origin` must then equal the destination preview's origin exactly, with the public port; a missing or different `Origin` gets 403, audited with reason `origin_mismatch`, before any upstream is named.
+A WebSocket upgrade is stricter. It is a `GET` that a cross-site page can open, so its `Origin` must equal the Portikus origin exactly, and Fetch Metadata is never enough. Preview upgrades are checked against the destination's workspace instead (section 7.4). Added by Epic 84: the preview authorization check sees the upgrade through `X-Portikus-Upgrade` (section 10), and a forwarded CONNECT also counts as one. Changed by Epic 90: `Origin` must then be a preview host of the same workspace, exactly `https://<label>-<port>.<suffix>` with the public port, where the label equals the destination's workspace label exactly and the port is allowed, so a student's own ports may open sockets to each other. A missing, `null` or any other `Origin`, another workspace's preview host included, gets 403, audited with reason `origin_mismatch`, before any upstream is named. A helper's sibling socket still goes through the relay (section 10).
 
 These are the only exceptions:
 
@@ -637,8 +637,9 @@ prevent either, so they are listed as remaining risks (section 7.4). The
 Public Suffix List is not available for Portikus preview domains, so a
 helper's browser is protected another way: before a helper opens a different
 student's preview, the preview domain's cookies are cleared (section 16.4).
-Preview WebSocket upgrades must come from the destination preview's own
-origin (SPEC.md section 24.3, #2411).
+Preview WebSocket upgrades must come from a preview host of the same
+workspace (SPEC.md section 24.3, #2411), so another student's preview
+cannot ride this host's cookie into a socket.
 
 Nothing more is filtered inbound. A `Cookie` header does not say which host
 set each cookie, so the gateway cannot tell a planted one from the host's
