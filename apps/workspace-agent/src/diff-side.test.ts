@@ -85,6 +85,15 @@ test("two identical sides are unchanged, not modified", () => {
 	expect(diff.after).toBe("same\n");
 });
 
+test("two identical binary sides are unchanged, with the bytes withheld", () => {
+	const bytes: Side = { content: Buffer.from([1, 0, 2]), tooLarge: false };
+	const diff = finishDiff(bytes, bytes, false, undefined);
+	expect(diff.status).toBe("unchanged");
+	expect(diff.binary).toBe(true);
+	expect(diff.before).toBeNull();
+	expect(diff.after).toBeNull();
+});
+
 test("two different sides are modified", () => {
 	expect(finishDiff(side("one\n"), side("two\n"), false, undefined).status).toBe("M");
 });

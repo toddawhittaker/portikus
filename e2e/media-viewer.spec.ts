@@ -100,12 +100,43 @@ test.describe("media in the file tab", () => {
 		const trap = "<html><body><script>top.mediaRan = true;</script></body></html>";
 		await openFileTab(page, student, "Trap", "trap.mp3", trap);
 
-		await expect(page.getByText("This audio file could not be played")).toBeVisible({
-			timeout: 15_000,
-		});
+		await expect(
+			page.getByRole("heading", { name: "This audio file could not be played" }),
+		).toBeVisible({ timeout: 15_000 });
 		await expect(page.getByRole("button", { name: "Download trap.mp3" })).toBeVisible();
 		expect(
 			await page.evaluate(() => (window as { mediaRan?: boolean }).mediaRan),
 		).toBeUndefined();
+	});
+
+	test("a player that fails while it has focus hands focus to the fallback heading", async ({
+		page,
+		context,
+	}) => {
+		const student = await createStudent(context);
+		// Hold the file back so the player can take focus before it fails.
+		let release: () => void = () => {};
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		await page.route(/[?&]inline=1/, async (route) => {
+			await gate;
+			await route.continue();
+		});
+		await openFileTab(page, student, "Broken", "broken.mp3", "this is not audio");
+
+		const player = page.getByTestId("file-audio-broken.mp3").locator("audio");
+		await expect(player).toBeVisible({ timeout: 15_000 });
+		await player.focus();
+		await expect(player).toBeFocused();
+		release();
+
+		const heading = page.getByRole("heading", {
+			name: "This audio file could not be played",
+		});
+		await expect(heading).toBeFocused({ timeout: 15_000 });
+		await expect(
+			page.getByRole("status").filter({ hasText: "could not be played" }),
+		).toHaveCount(1);
 	});
 });

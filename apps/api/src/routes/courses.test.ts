@@ -654,6 +654,27 @@ dbTest(
 );
 
 dbTest(
+	"a grouped removal is hidden while either of its accounts is an active member",
+	async () => {
+		const { ivy, sam, ada, cs101 } = await removeLinkedThenUnlink();
+		// Sam's course account launches again, so Sam is a member, not a removal.
+		await insertTestLtiMembership(world.db, sam, {
+			contextId: "cs101",
+			title: "CS 101",
+		});
+		const members = CourseMembersResponse.parse(
+			(await get(`/courses/${cs101}/members`, await cookieFor(ivy))).json(),
+		).members;
+		expect(members.filter((m) => m.status === "removed").map((m) => m.userId)).toEqual([
+			ada,
+		]);
+		expect(members.filter((m) => m.userId === sam).map((m) => m.status)).toEqual([
+			"active",
+		]);
+	},
+);
+
+dbTest(
 	"an administrator sees the pair once and lifting either account's id clears both",
 	async () => {
 		const { admin, sam, samSso, ada, cs101 } = await removeLinkedThenUnlink();

@@ -147,7 +147,7 @@ export function registerCourseRoutes(
 			.execute();
 		const activeIds = new Set(active.map((row) => row.id));
 		const removed = (await removedMembers(db, courseId, course.platform_issuer)).filter(
-			(row) => !row.userIds.every((id) => activeIds.has(id)),
+			(row) => !row.userIds.some((id) => activeIds.has(id)),
 		);
 		for (const row of removed)
 			for (const subject of row.subjects) launched.add(subject);

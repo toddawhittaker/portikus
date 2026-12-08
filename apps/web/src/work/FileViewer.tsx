@@ -5,7 +5,13 @@
  * so its frame never loads a document from the app's address. Audio and
  * video play in the browser's own `audio` and `video` players.
  */
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import {
+	type ReactNode,
+	type SyntheticEvent,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 import { baseName, displayName } from "../files/paths.js";
 import { formatBytes } from "../monitor/format.js";
 
@@ -220,35 +226,69 @@ export function MediaView({
 	fallback,
 }: MediaViewProps) {
 	const [failed, setFailed] = useState<string | null>(null);
+	// Whether the player had keyboard focus when it failed, so the panel that
+	// replaces it can take the focus over instead of dropping it on the page.
+	const heldFocus = useRef(false);
+	const panel = useRef<HTMLDivElement>(null);
 	const noun = kind === "audio" ? "audio file" : "video";
-	// An unknown size could be any size, so it is not loaded either.
-	if (size === undefined) {
-		return fallback(`This ${noun}'s size is unknown, so it is not played here`);
-	}
-	if (size > MAX_MEDIA_VIEW_BYTES)
-		return fallback(`This ${noun} is too large to play here`);
-	if (failed === src) return fallback(`This ${noun} could not be played`);
+	const playable = size !== undefined && size <= MAX_MEDIA_VIEW_BYTES;
+	const failedHere = playable && failed === src;
+	useEffect(() => {
+		if (!failedHere || !heldFocus.current) return;
+		heldFocus.current = false;
+		const heading = panel.current?.querySelector<HTMLElement>("h1,h2,h3,h4,h5,h6");
+		if (!heading) return;
+		heading.tabIndex = -1;
+		heading.focus();
+	}, [failedHere]);
 	const name = displayName(baseName(path));
 	const player = {
 		src,
 		controls: true,
 		preload: "metadata",
 		"aria-label": name,
-		onError: () => setFailed(src),
+		onError: (event: SyntheticEvent<HTMLMediaElement>) => {
+			heldFocus.current = event.currentTarget.contains(document.activeElement);
+			setFailed(src);
+		},
 	};
+	let body: ReactNode;
+	if (size === undefined) {
+		// An unknown size could be any size, so it is not loaded either.
+		body = fallback(`This ${noun}'s size is unknown, so it is not played here`);
+	} else if (size > MAX_MEDIA_VIEW_BYTES) {
+		body = fallback(`This ${noun} is too large to play here`);
+	} else if (failedHere) {
+		body = (
+			<div ref={panel} className="contents">
+				{fallback(`This ${noun} could not be played`)}
+			</div>
+		);
+	} else {
+		body = (
+			<div
+				className={`pk-file-viewer pk-file-viewer--${kind}`}
+				data-testid={`file-${kind}-${path}`}
+			>
+				<div className="pk-file-viewer-stage">
+					{/* A student's own file has no captions to offer. */}
+					{kind === "audio" ? <audio {...player} /> : <video {...player} />}
+				</div>
+				<div className="pk-file-viewer-bar">
+					<span>{formatBytes(size)}</span>
+					{download}
+				</div>
+			</div>
+		);
+	}
+	// The player vanishes without a word, so the replacement is announced
+	// from a region that was already on the page.
 	return (
-		<div
-			className={`pk-file-viewer pk-file-viewer--${kind}`}
-			data-testid={`file-${kind}-${path}`}
-		>
-			<div className="pk-file-viewer-stage">
-				{/* A student's own file has no captions to offer. */}
-				{kind === "audio" ? <audio {...player} /> : <video {...player} />}
-			</div>
-			<div className="pk-file-viewer-bar">
-				<span>{formatBytes(size)}</span>
-				{download}
-			</div>
-		</div>
+		<>
+			<p className="pk-visually-hidden" role="status" aria-live="polite">
+				{failedHere ? `This ${noun} could not be played` : ""}
+			</p>
+			{body}
+		</>
 	);
 }

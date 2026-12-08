@@ -222,6 +222,20 @@ test("a clean file says no changes instead of modified", async () => {
 	expect(screen.getByTestId(`diff-status-${PATH}`).textContent).toBe("No changes");
 });
 
+test("an unchanged binary file says only no changes, with no download", async () => {
+	answer = {
+		status: 200,
+		body: diff({ status: "unchanged", before: null, after: null, binary: true }),
+	};
+	renderLeaf();
+	expect((await screen.findByTestId(`diff-status-${PATH}`)).textContent).toBe(
+		"No changes",
+	);
+	expect(screen.queryByText("Binary file changed")).toBeNull();
+	expect(screen.queryByTestId(`diff-download-${PATH}`)).toBeNull();
+	expect(screen.queryByTestId(`diff-editor-${PATH}`)).toBeNull();
+});
+
 test("a rename shows the old path and the new one", async () => {
 	answer = { status: 200, body: diff({ status: "R", oldPath: "src/old.ts" }) };
 	renderLeaf();

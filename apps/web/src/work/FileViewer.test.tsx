@@ -19,6 +19,7 @@ afterEach(() => {
 });
 
 const fallback = (title: string) => <p>{title}</p>;
+const headingFallback = (title: string) => <h3>{title}</h3>;
 
 test("an image shows its dimensions once loaded, and its size", () => {
 	render(
@@ -320,13 +321,15 @@ test("a file the player cannot play falls back, and a new address tries again", 
 			path="a.mp4"
 			size={10}
 			download={null}
-			fallback={fallback}
+			fallback={headingFallback}
 		/>,
 	);
 	const video = container.querySelector("video");
 	if (!video) throw new Error("no video");
 	fireEvent.error(video);
-	expect(screen.getByText("This video could not be played")).not.toBeNull();
+	expect(
+		screen.getByRole("heading", { name: "This video could not be played" }),
+	).not.toBeNull();
 	rerender(
 		<MediaView
 			kind="video"
@@ -334,8 +337,76 @@ test("a file the player cannot play falls back, and a new address tries again", 
 			path="a.mp4"
 			size={10}
 			download={null}
-			fallback={fallback}
+			fallback={headingFallback}
 		/>,
 	);
 	expect(container.querySelector("video")).not.toBeNull();
+});
+
+test("a player that fails with focus hands focus to the fallback heading and says so", () => {
+	const { container } = render(
+		<MediaView
+			kind="audio"
+			src="/a.mp3"
+			path="a.mp3"
+			size={10}
+			download={null}
+			fallback={headingFallback}
+		/>,
+	);
+	const audio = container.querySelector("audio");
+	if (!audio) throw new Error("no audio");
+	// A real player takes focus on its controls; jsdom needs a tab stop to do the same.
+	audio.setAttribute("tabindex", "0");
+	audio.focus();
+	expect(document.activeElement).toBe(audio);
+	fireEvent.error(audio);
+	const heading = screen.getByRole("heading", {
+		name: "This audio file could not be played",
+	});
+	expect(heading.getAttribute("tabindex")).toBe("-1");
+	expect(document.activeElement).toBe(heading);
+	const status = screen.getByRole("status");
+	expect(status.textContent).toBe("This audio file could not be played");
+	expect(status.getAttribute("aria-live")).toBe("polite");
+});
+
+test("a player that fails without focus leaves focus where it was", () => {
+	const { container } = render(
+		<>
+			<button type="button">Elsewhere</button>
+			<MediaView
+				kind="audio"
+				src="/a.mp3"
+				path="a.mp3"
+				size={10}
+				download={null}
+				fallback={headingFallback}
+			/>
+		</>,
+	);
+	const button = screen.getByRole("button", { name: "Elsewhere" });
+	button.focus();
+	const audio = container.querySelector("audio");
+	if (!audio) throw new Error("no audio");
+	fireEvent.error(audio);
+	expect(document.activeElement).toBe(button);
+	// The announcement does not depend on who held focus.
+	expect(screen.getByRole("status").textContent).toBe(
+		"This audio file could not be played",
+	);
+});
+
+test("a file too large to play has nothing to announce", () => {
+	render(
+		<MediaView
+			kind="video"
+			src="/a.mp4"
+			path="a.mp4"
+			size={MAX_MEDIA_VIEW_BYTES + 1}
+			download={null}
+			fallback={headingFallback}
+		/>,
+	);
+	expect(screen.getByRole("status").textContent).toBe("");
 });

@@ -304,7 +304,7 @@ function CardMessages({ error, notice }: { error: string; notice: string }) {
 				{error}
 			</p>
 			{notice && !error ? (
-				<p className="pk-assistant-card-error" data-testid="approval-notice">
+				<p className="pk-assistant-card-notice" data-testid="approval-notice">
 					{notice}
 				</p>
 			) : null}
