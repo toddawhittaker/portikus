@@ -38,6 +38,7 @@ import type { ServerDeps } from "../deps.js";
 import { parseOr400, sendError, UuidParam } from "../http.js";
 import { requestMetadata } from "../sessions/start-session.js";
 import { requireStepUp } from "../sessions/step-up.js";
+import { REMOVED_NAMESPACE } from "../site/removed-namespace.js";
 import { knownCodeHelpLanguages } from "../site/switches.js";
 import { workspaceViews } from "../workspaces/workspace-view.js";
 import { closeLanguageServerSockets } from "./language-servers.js";
@@ -268,6 +269,8 @@ function applyAcceptableUse(
 }
 
 const adminOnly = { preHandler: requireRole("administrator") };
+
+const ACCOUNT_REMOVED = "This account was removed and cannot be enabled again.";
 
 /** Administrator-only views and settings (SPEC.md §5.2, §6.4). */
 export function registerAdminRoutes(app: FastifyInstance, deps: ServerDeps): void {
@@ -539,9 +542,12 @@ export function registerAdminRoutes(app: FastifyInstance, deps: ServerDeps): voi
 		const id = params.id;
 		const target = await db
 			.selectFrom("users")
-			.select(["role", "disabled_at"])
+			.select(["role", "disabled_at", "upstream_issuer"])
 			.where("id", "=", id)
 			.executeTakeFirst();
+		if (target?.upstream_issuer === REMOVED_NAMESPACE) {
+			return sendError(reply, 409, "ACCOUNT_REMOVED", ACCOUNT_REMOVED);
+		}
 		const staffReenable = isStaff(target?.role) && target?.disabled_at != null;
 		// Re-enabling a staff account is a listed sensitive action (SPEC.md section 5.3).
 		if (
@@ -556,6 +562,13 @@ export function registerAdminRoutes(app: FastifyInstance, deps: ServerDeps): voi
 				.updateTable("users")
 				.set({ disabled_at: null, updated_at: now })
 				.where("id", "=", id)
+				// A Remove that committed since the check above still wins.
+				.where((eb) =>
+					eb.or([
+						eb("upstream_issuer", "is", null),
+						eb("upstream_issuer", "!=", REMOVED_NAMESPACE),
+					]),
+				)
 				.returning(USER_COLUMNS)
 				.executeTakeFirst();
 			if (!row) return null;

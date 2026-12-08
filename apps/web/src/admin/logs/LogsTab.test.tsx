@@ -74,6 +74,7 @@ const ALICE_ROW = {
 		memoryFlag: null,
 	},
 	dexLocal: false,
+	upstream: null,
 	retentionHold: false,
 };
 

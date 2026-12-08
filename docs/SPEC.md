@@ -3321,6 +3321,20 @@ process names) but never its files, terminals, or process command lines.
 Logs stay in journald; since Epic 19 (ADR 0036) the admin page's Logs
 tab shows the platform's own lines from it (section 24.11).
 
+Added by Epic 91: a single sign-on or LDAP account (one Dex signs in
+through an upstream connector) has **Remove user…** last in its row menu
+on the Users tab, confirmed by typing the account's name
+(`POST /admin/users/:id/remove`). It has the safeguards of a Dex password's
+Remove: never the administrator's own account, the last enabled
+administrator or the install administrator. It disables the account,
+ending its sessions and preview sessions and revoking its API keys, and the
+workspace stays for an administrator to archive. The account's namespace
+becomes `removed` (section 24.13), so it never signs in again and is never
+enabled again: Enable answers 409 `ACCOUNT_REMOVED`, and neither the row
+menu nor the bulk bar offers Enable or Remove for it. The row stays,
+audited as `user.removed` with the connector. A course account and a Dex
+password are refused here; a Dex password keeps its own Remove.
+
 Added by Epic 14.3 (section 19.4, ADR 0032): administrators see throttled
 and flagged workspaces as **Throttled** and **High memory** tags in the
 Workspaces table and in a "Resource guard" section of the Health tab
@@ -6908,6 +6922,8 @@ Added by the 2026-12 security review (#2507, ADR 0053): which limit each kind of
 Added by the 2026-12 security review (#2465, section 5.3): the session lifecycle (a 30-minute idle limit, a new session ID at each gate and step-up, clean-up when credentials change, and single-use tokens) sits beside the limits above.
 
 Added by Epic 83: each account records the upstream identity namespace it signed in under (`users.upstream_issuer`): `oidc:` and the issuer with its scheme and host lower-cased and any default port and trailing slash removed, `entra:` and the tenant ID in lower case, `ldap:` and the directory's host and port (636 when none is given) with the user base DN in lower case, or the provider name alone for Google, whose subjects are unique across Google, and `local` for Dex local passwords. Portikus's own hostname is never part of it. A sign-in whose namespace differs from the account's is refused and audited, and alerts administrators once per account until accounts are carried over. The refused person is sent to the `/account-conflict` page, which says an older account uses this sign-in, that they are not signed in, and that their administrator has been told; this holds for someone with a waiting invitation too, whose invitation stays unclaimed and is never allowed to override the binding, and works once accounts are carried over or the older account is removed. The alert names both ways out. Starting a sign-in trial binds every account that has no namespace yet to the current one, and the trial's keep step has a "These are the same people" choice that moves every account on that connector to the new namespace, audited. Setup writes the site view, which names the provider in force, before Dex restarts on a new connector, so a sign-in in between is refused rather than mapped. A sign-in change is refused while the current LDAP view lacks its user base DN; running `sudo portikus setup` once after an upgrade fills it in. Setup never carries accounts over: when `dpkg-reconfigure portikus` changes the provider, the OIDC issuer, the Entra tenant, or the LDAP host or user base DN, and the database holds a Dex account on the new provider's connector that is not bound to the new namespace, it saves nothing, exits with an error and says to make the change on the admin Sign-in tab, whose trial carries accounts over, or to remove those accounts on the Users tab first. An unchanged namespace and a change to local passwords only are not checked. With no settings in force to compare with (no `portikus.yaml` and no site view), every account is checked, so a reinstall that kept or restored the database cannot skip the check; a first install has no accounts. Setup refuses an OIDC issuer or LDAP host outside ASCII and asks for its `xn--` form, which keys the same in setup and the API. `sudo portikus setup` makes the same check before it changes anything, comparing `portikus.yaml` with the site view the last setup wrote, so a hand edit cannot skip it; it stops with the same explanation. The admin page's own change, which the root job writes through the same writer and applies with the same setup while its trial is open or rolled back, is not checked again.
+
+Added by Epic 91: setup's refusal names two ways out. First, while LDAP is the provider in force, the Sign-in tab's "Moving to a new directory?" group takes the new directory server (a host with an optional port) and user base DN with the "These are the same people" box, and **Carry accounts over** (`POST /admin/signin/ldap-carry-over`, step-up, browser only) moves every LDAP account to that directory's namespace at once, audited as `settings.signin_accounts_carried` against `ldap`. It refuses the directory in force however it is written, and an LDAP view without its base DN. Setup's guard then passes for exactly that directory. Until `sudo portikus setup` applies it, LDAP sign-in is refused as a namespace mismatch, and the form says to run setup right after. Second, a single sign-on or LDAP account can be removed on the Users tab (section 20.1): its `upstream_issuer` becomes `removed`, a value no provider's namespace takes, so a sign-in to it is refused as a disabled account with no alert, no binding or carry-over ever moves it, and setup's guard does not count it.
 
 Added by Epic 82 (ADR 0012, STACK.md section 15): a failed single-sign-on
 sign-in logs only the identity library's error name and code. The library's own

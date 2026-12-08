@@ -1,5 +1,6 @@
 import { AdminSection } from "../AdminSection.js";
 import { CoursesGroup } from "./CoursesGroup.js";
+import { LdapCarryOver } from "./LdapCarryOver.js";
 import { LmsGroup } from "./LmsGroup.js";
 import { SsoGroup } from "./SsoGroup.js";
 
@@ -15,6 +16,7 @@ export function SignInTab() {
 	return (
 		<AdminSection title="Sign-in" intro={INTRO}>
 			<SsoGroup />
+			<LdapCarryOver />
 			<LmsGroup />
 			<CoursesGroup />
 		</AdminSection>

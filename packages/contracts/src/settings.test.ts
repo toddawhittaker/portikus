@@ -311,6 +311,7 @@ const sampleAdminUser = {
 	disabledAt: null,
 	shutdownGraceSeconds: null,
 	dexLocal: false,
+	upstream: null,
 	retentionHold: false,
 	preferredUsername: null,
 	issuer: null,

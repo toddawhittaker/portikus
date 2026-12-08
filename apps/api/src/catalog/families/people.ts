@@ -169,6 +169,15 @@ export const operations: OperationRecords = {
 		tool: false,
 		input: { params: UuidParam },
 	},
+	"POST /admin/users/:id/remove": {
+		name: "users.remove_sso",
+		description:
+			"Removes one person's single sign-on or LDAP account: it is disabled and can never sign in or be enabled again. The workspace stays.",
+		risk: "destructive",
+		audience: "administrator",
+		tool: false,
+		input: { params: UuidParam },
+	},
 	"POST /admin/dex-users/:id/send-reset-link": {
 		name: "users.send_reset_link",
 		description:
