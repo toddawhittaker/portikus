@@ -3017,6 +3017,7 @@ Requirements:
 - projects without configured checks must remain usable;
 - an agent may run the same commands directly, and resulting state should be reflected when practical;
 - test execution must obey ordinary workspace resource limits.
+- processes the workspace agent starts for a student (checks, the Running pane, terminals, language servers, chat agents and their commands, and git) get the student's environment, without the agent's own settings such as `NODE_ENV`, so a check behaves as it does from a terminal (Epic 90, #2599).
 - stopping a check stops its whole process tree as closing a terminal does
   (§9.7), and a check's output pauses for a slow watcher as a terminal's does.
 - a run the student ends with Stop is state `stopped`, shown with a neutral badge, even when its command catches the signal and exits on its own. Any other death by a signal (the out-of-memory killer, a `kill` from a shell) is `failed` with exit code 128 plus the signal number. The exit frame carries a `stopped` flag so the output panel can tell the two apart (Epic 40).
@@ -9536,6 +9537,19 @@ Includes:
 - step-up proofs for removing or renaming a second factor, an alert when a newer Incus is available, `sudo portikus versions`, and a monthly report of hand-pinned components behind upstream.
 
 Acceptance: each issue's tests pass, a restore on the rehearsal VM shows the notice and revokes the keys, and the retention job deletes only a warned, past-due student with no hold.
+
+### Epic 90 — Fix batch 90: bugs and small fixes
+
+Built on `epic/90-fix-batch`, closing #2369, #2406, #2538, #2568, #2569, #2593, #2598, #2599, #2601, #2619, #2622, #2636, #2664, #2665 and #2694; #2642 stays open. No migration. See sections 5.2, 5.3, 10.8, 11.6, 12.6, 14.6, 18.1, 20.4, 23.5, 24.3 and 25.8.
+
+Includes:
+
+- processes the agent starts for a student get the student's environment, without the agent's `NODE_ENV`, and a request refused for the cookie a sign-in gate just replaced is sent once more;
+- a resumed chat's context meter starts from its saved figures, an approval card's notice is said once, and a diff of an unchanged file says "No changes";
+- the file tab shows `ico`, `bmp`, `avif` and `apng` and plays common audio and video up to 50 MiB, and the Preview frame's backdrop follows the theme;
+- preview WebSockets between a workspace's own ports, a clear page for a request with no preview cookie, price sources that take a query string, a removed person listed once with one lift, and a create on an existing instance recognised from Incus 7.7's reply.
+
+Acceptance: each issue's tests pass, and on the rehearsal VM a check run from a project sees no `NODE_ENV` from the agent and re-provisioning a workspace whose instance exists logs no failure.
 
 ### Estimated total
 

@@ -57,6 +57,7 @@ that is not a gap in something built goes in a GitHub issue instead.
 - **Epic 87, security batch 5: AI and MCP.** One outbound destination table with limits, one monthly cost check, masked and bound assistant approvals, and no institution keys in production workspaces (SPEC.md sections 10.6, 20.4 and 20.5).
 - **Epic 88, security batch 6: workspaces and files.** Held directory handles, hard-link and zip limits, Git commands that run nothing a repository names, budgets on file relays and sockets, and no workspace text in logs or errors (SPEC.md sections 7.6, 11.2, 24.2 and 24.6).
 - **Epic 89, security batch 7: data and operations.** Restores that use only a checked private copy and void keys and invitations, a restore notice for administrators, the off-site copy's status on the Backups tab, student data deleted after an administrator's retention period unless held, step-up proofs for removing or renaming a second factor, a newer-Incus alert, `portikus versions` and a monthly pinned-versions report (SPEC.md sections 5.3, 24.4, 24.9, 24.12 and 25.10).
+- **Epic 90, fix batch.** Student processes no longer inherit the agent's `NODE_ENV`, a resumed chat's context meter starts from its saved figures, preview sockets work between a workspace's own ports, the file tab shows more image types and plays audio and video up to 50 MiB, price sources take a query string, a removed person is listed once, and a request caught by a sign-in gate's new session is sent again (SPEC.md sections 5.2, 5.3, 10.8, 11.6, 14.6, 18.1, 20.4 and 24.3).
 
 ## Open items
 
@@ -91,13 +92,13 @@ that is not a gap in something built goes in a GitHub issue instead.
 - Changing `PORTIKUS_ADMIN_EMAIL` after the local administrator exists does nothing; run `portikus reset-admin --email`.
 - A site has one Dex connector (SPEC.md section 5.1).
 - A roster host outside the registration's own addresses must be added to `serviceOrigins` and to the egress list by the operator (SPEC.md section 24.1).
-- After an account unlink, a removed person is listed twice and each removal needs its own lift (#2619).
+- Linking accounts can move a membership onto an account removed from that course (#2707).
 - Accepted: a course user who can edit their LMS email can choose their workspace label.
 - Three role checks that grant no data are written as "not a student": `apps/api/src/courses/profile.ts`, `packages/auth/src/dex-import.ts` and `packages/auth/src/sessions.ts`.
 
 ### Workspaces and resources
 
-- Re-provisioning a workspace whose instance exists logs a false provision failure (#2593).
+- In development mode the agent starts the tmux server itself, so terminals there still get the agent's environment, `NODE_ENV` included; production does not.
 - With 25 students starting within 48 seconds, start p95 was about 12.6 seconds against a 10-second target; the VM resize to 8 vCPUs and 16 GiB is not rehearsed or load tested, and 16 GiB misses the 2 GiB free-memory target at 25 Agentic students (`docs/CAPACITY.md`).
 - A script holding a session cookie can fake activity and avoid idle stop; the CPU throttle still applies.
 - The Docker slice's process cap is an accident guard a student can leave and ignores a per-workspace override; the Checks process cap counts all the student's processes, so a fork bomb in a check can starve terminals.
@@ -119,7 +120,7 @@ that is not a gap in something built goes in a GitHub issue instead.
 - A clone or template refused at the project limit in a race leaves its folder on disk without a row.
 - Clone URLs of the form `https://user@host` are refused, because any user name may be a token (SPEC.md section 7.6).
 - Undo history is lost when an editor remounts, and a layout change saved as the page closes can come back after a reload if the browser drops the reply (not seen in Chrome).
-- A PDF over 50 MB is offered as a download, and CSV view is read-only up to 1,000 rows and 200 columns.
+- A PDF, audio or video file over 50 MB is offered as a download, because file reads have no Range support and a player cannot seek past what it has loaded; CSV view is read-only up to 1,000 rows and 200 columns.
 - Screen-reader mode is off by default, because xterm.js then drops text that arrives without a key press, such as dictation.
 - HTML, CSS and JSON code help ignores the site's code-help switch, and HTML has no diagnostics in Monaco.
 - Only `e2e/terminal-webgl.spec.ts` covers the WebGL terminal renderer; the other Playwright projects run Chromium with 3D off.
@@ -156,7 +157,6 @@ that is not a gap in something built goes in a GitHub issue instead.
 - The shared Checkbox's unavailable look is faint in both themes, and a course profile change picked up on window focus can remove the focused control.
 - Audit has no date-range or result filter (both need an API change), and each course card asks for its own member and live help counts.
 - `useFocusFirstError` does not blur before focusing, unlike `focusField`.
-- An assistant approval card's alert may be read twice (#2636).
 
 ### Infrastructure, packaging and backups
 
@@ -179,7 +179,9 @@ that is not a gap in something built goes in a GitHub issue instead.
 - Clearing a helper's preview cookies between students is proved by Playwright only, because the rehearsal VM's previews share the app's domain.
 - `e2e/chat-context-meter.spec.ts` "the readouts fit the row and pass axe at 420 px" fails about half the time.
 - No browser test covers a side conversation ending on `/clear` or an agent swap, or Codex's read-only rows in the side pane.
-- Under heavy load some chat specs time out and pass alone, `e2e/guard-settings.spec.ts` once failed on retry, the sign-in or admin page sometimes never renders on repeat (#2642), and Docker churn can cause `net::ERR_NETWORK_CHANGED`. The workspace-agent unit suite depends on order under `--sequence.shuffle`.
+- Under heavy load some chat specs time out and pass alone, `e2e/guard-settings.spec.ts` once failed on retry, and Docker churn can cause `net::ERR_NETWORK_CHANGED`. The workspace-agent unit suite depends on order under `--sequence.shuffle`.
+- In Playwright the sign-in or admin page sometimes never renders under repeat load; it was not reproduced in Epic 90, and the diagnosis is on #2642.
+- The Preview frame's backdrop is checked only in Chromium, because WebKit is not installed on the test host.
 - Only the per-key rate limiter's 429 writes no audit row (accepted).
 - The rehearsal smoke skips one check, because a packaged host has no `workspace.sh`.
 - `infra/tests/first-signin-remote.sh` has not run against a VM; the nightly run cannot sign in to a release older than the first that ships it, and its GitHub report needs the desktop keyring unlocked.
