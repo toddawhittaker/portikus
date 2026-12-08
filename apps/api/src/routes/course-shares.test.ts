@@ -20,6 +20,7 @@ import {
 	PUBLIC_URL,
 	useApiWorld,
 } from "../testing/test-support.js";
+import { INLINE_CSP } from "../workspaces/file-relay.js";
 import { SHARE_VIEWED_TITLE } from "../workspaces/shared-scope.js";
 
 /**
@@ -261,6 +262,16 @@ dbDescribe("shared reads", () => {
 		expect(download.headers["content-disposition"]).toBeUndefined();
 		const inline = await asInstructor(sharedUrl("file?path=notes.txt&inline=1"));
 		expect(inline.statusCode).toBe(415);
+	});
+
+	test("a shared video is served inline as video, with nosniff and the sandbox", async () => {
+		await share(world.a.projectId);
+		await seedFile(world.a, "clip.mp4", "<html><script>1</script></html>");
+		const shown = await asInstructor(sharedUrl("file?path=clip.mp4&inline=1"));
+		expect(shown.statusCode).toBe(200);
+		expect(shown.headers["content-type"]).toBe("video/mp4");
+		expect(shown.headers["x-content-type-options"]).toBe("nosniff");
+		expect(shown.headers["content-security-policy"]).toBe(INLINE_CSP);
 	});
 
 	test("a student not in the instructor's course: 404", async () => {

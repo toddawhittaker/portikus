@@ -32,6 +32,14 @@ describe("the control-plane content security policy (SPEC.md section 24.3)", () 
 		expect(policy.get("form-action")).toEqual(["'self'"]);
 	});
 
+	// The file tab's players load the file route on this origin; nothing
+	// else may feed a media element, so media-src falls back to default-src.
+	it("lets audio and video load from this origin only", () => {
+		const policy = directives(contentSecurityPolicy());
+		expect(policy.has("media-src")).toBe(false);
+		expect(policy.get("default-src")).toEqual(["'self'"]);
+	});
+
 	it("leaves out frame-ancestors, which a meta tag cannot carry", () => {
 		expect(directives(contentSecurityPolicy()).has("frame-ancestors")).toBe(false);
 	});

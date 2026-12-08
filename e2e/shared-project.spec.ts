@@ -23,6 +23,7 @@ import {
 	type TestStudent,
 	WEB_ORIGIN,
 } from "./helpers";
+import { ico, mp3, mp4 } from "./media-fixtures";
 
 /** A one-pixel PNG, so the browser has a real image to draw. */
 const PIXEL = Buffer.from(
@@ -76,6 +77,7 @@ interface Shared {
 async function sharedProject(
 	browser: Browser,
 	colorScheme: "light" | "dark" = "light",
+	extraFiles: Record<string, string | Buffer> = {},
 ): Promise<Shared> {
 	const instructor = await browser.newContext({ baseURL: WEB_ORIGIN, colorScheme });
 	const student = await browser.newContext({ baseURL: WEB_ORIGIN });
@@ -107,6 +109,7 @@ async function sharedProject(
 		".env.example": "SECRET=\n",
 		id_rsa: "-----BEGIN KEY-----\n",
 		".portikus/checks.json": JSON.stringify(CHECKS),
+		...extraFiles,
 	};
 	for (const [path, content] of Object.entries(files)) {
 		await seedFile(owner.workspaceId, project.slug, path, content);
@@ -344,6 +347,47 @@ for (const colorScheme of ["light", "dark"] as const) {
 			await expect(page.getByTestId("shared-diff-sides")).toBeVisible();
 			await expect(page.getByTestId("shared-check-state-tests")).toHaveText("Passed");
 			await expectNoViolations(page);
+		} finally {
+			await close(shared);
+		}
+	});
+}
+
+for (const colorScheme of ["light", "dark"] as const) {
+	test(`an icon, an MP3 and an MP4 show as a picture and players (${colorScheme})`, async ({
+		browser,
+	}) => {
+		const media = {
+			"media/favicon.ico": ico(),
+			"media/beep.mp3": mp3(),
+			"media/demo.mp4": await mp4(browser),
+		};
+		const shared = await sharedProject(browser, colorScheme, media);
+		try {
+			const { page } = shared;
+			const tree = page.getByTestId("shared-tree");
+			await tree.getByTestId("shared-row-media").click();
+
+			await tree.getByTestId("shared-row-media/favicon.ico").click();
+			const image = page.getByRole("img", { name: "favicon.ico" });
+			await expect(image).toBeVisible({ timeout: 15_000 });
+			await expect
+				.poll(() => image.evaluate((node) => (node as HTMLImageElement).naturalWidth))
+				.toBe(16);
+
+			for (const [file, tag] of [
+				["beep.mp3", "audio"],
+				["demo.mp4", "video"],
+			] as const) {
+				await tree.getByTestId(`shared-row-media/${file}`).click();
+				const player = page.locator(tag);
+				await expect(player).toBeVisible({ timeout: 15_000 });
+				await expect(player).toHaveAccessibleName(file);
+				await expect
+					.poll(() => player.evaluate((node) => (node as HTMLMediaElement).readyState))
+					.toBeGreaterThanOrEqual(1);
+				await expectNoViolations(page);
+			}
 		} finally {
 			await close(shared);
 		}

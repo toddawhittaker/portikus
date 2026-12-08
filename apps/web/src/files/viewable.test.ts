@@ -32,6 +32,28 @@ test("images, SVG and PDF open in a viewer, whatever the case of the extension",
 	expect(viewerKind("brief.pdf")).toBe("pdf");
 });
 
+test("icons, bitmaps, AVIF and animated PNG open in the image viewer", () => {
+	for (const ext of ["ico", "bmp", "avif", "apng", "ICO"]) {
+		expect(viewerKind(`public/favicon.${ext}`), ext).toBe("image");
+	}
+});
+
+test("common audio and video files open in a player", () => {
+	for (const ext of ["mp3", "wav", "ogg", "oga", "m4a", "flac", "MP3"]) {
+		expect(viewerKind(`sounds/beep.${ext}`), ext).toBe("audio");
+	}
+	for (const ext of ["mp4", "webm", "ogv", "WebM"]) {
+		expect(viewerKind(`clips/demo.${ext}`), ext).toBe("video");
+	}
+});
+
+// Browsers cannot show these without a decoder or a codec they may lack.
+test("formats the browser cannot show reliably are left to the download panel", () => {
+	for (const ext of ["tiff", "tif", "heic", "mov", "mkv", "avi", "woff2"]) {
+		expect(viewerKind(`x.${ext}`), ext).toBeNull();
+	}
+});
+
 test("everything else is not a viewer file", () => {
 	expect(viewerKind("notes.md")).toBeNull();
 	expect(viewerKind("report.docx")).toBeNull();

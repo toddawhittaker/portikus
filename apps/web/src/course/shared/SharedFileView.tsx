@@ -1,13 +1,13 @@
 /**
- * One file of a shared project: its text read-only, or an image or PDF shown
- * inline (SPEC.md §5.2, ADR 0057). There is no Download here on purpose.
+ * One file of a shared project: its text read-only, or an image, PDF, audio
+ * or video file shown inline (SPEC.md §5.2, ADR 0057). There is no Download here on purpose.
  */
 import { EmptyState } from "@portikus/ui";
 import { lazy, type ReactNode, Suspense } from "react";
 import { ApiError, errorText } from "../../api/request.js";
 import { baseName, displayName, parentOf } from "../../files/paths.js";
-import { viewerKind } from "../../files/viewable.js";
-import { ImageView, PdfView } from "../../work/FileViewer.js";
+import { type ViewerKind, viewerKind } from "../../files/viewable.js";
+import { ImageView, MediaView, PdfView } from "../../work/FileViewer.js";
 import "../../work/work.css";
 import {
 	type ShareRef,
@@ -33,30 +33,45 @@ function fallback(title: string): ReactNode {
 
 export function SharedFileView({ share, path }: { share: ShareRef; path: string }) {
 	const kind = viewerKind(path);
-	if (kind !== null)
-		return <SharedPicture share={share} path={path} pdf={kind === "pdf"} />;
+	if (kind !== null) return <SharedViewer share={share} path={path} kind={kind} />;
 	return <SharedText share={share} path={path} />;
 }
 
 /**
- * An image or PDF. Its address carries the size and modified time from the
- * listing the tree already polls, so a changed file is a new address.
+ * An image, PDF, audio or video file. Its address carries the size and
+ * modified time from the listing the tree already polls, so a changed file
+ * is a new address.
  */
-function SharedPicture({
+function SharedViewer({
 	share,
 	path,
-	pdf,
+	kind,
 }: {
 	share: ShareRef;
 	path: string;
-	pdf: boolean;
+	kind: ViewerKind;
 }) {
 	const listing = useSharedTree(share, parentOf(path));
 	const entry = listing.data?.entries.find((item) => item.name === baseName(path));
 	const src = sharedInlineUrl(share, path, useSharedFileVersion(share, path));
-	return pdf ? (
-		<PdfView url={src} path={path} download={null} fallback={fallback} />
-	) : (
+	if (kind === "pdf") {
+		return <PdfView url={src} path={path} download={null} fallback={fallback} />;
+	}
+	if (kind === "audio" || kind === "video") {
+		// The player waits for the listing, so it never loads a file of unknown size.
+		if (!listing.isFetched) return <p className="pk-file-note">Loading…</p>;
+		return (
+			<MediaView
+				kind={kind}
+				src={src}
+				path={path}
+				size={entry?.size}
+				download={null}
+				fallback={fallback}
+			/>
+		);
+	}
+	return (
 		<ImageView
 			src={src}
 			path={path}
