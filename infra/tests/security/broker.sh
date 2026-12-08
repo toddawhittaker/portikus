@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The privileged broker lives outside the workspace (issue #2444, ADR 0087;
+# The privileged broker lives outside the workspace (ADR 0087;
 # SPEC.md 23.5 and 24.11).
 #
 # Sourced by infra/tests/security-test.sh once workspaces a and b are running.
@@ -15,7 +15,7 @@
 # shellcheck disable=SC2016  # the probe scripts expand inside the workspace
 
 echo ""
-echo "--- Privileged broker outside the workspace (#2444) ---"
+echo "--- Privileged broker outside the workspace (ADR 0087) ---"
 
 br_ws=$(sec_ws_id a)
 br_instance=$(sec_instance a)
