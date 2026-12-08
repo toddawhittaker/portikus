@@ -50,6 +50,10 @@ environment reads one: copy
 `terraform.tfvars` beside it and put the key there. The copy is
 git-ignored, so the key never sits in a tracked file.
 
+Both environments use libvirt provider 0.9. The pilot's `dev-libvirt`
+state was written by provider 0.8 and is not migrated, so never plan or
+apply that environment; its code is kept only so `tofu validate` passes.
+
 ## 3. Create the platform VM
 
 Review the plan, then create the VM. `make rehearsal-up` applies it,

@@ -7,7 +7,7 @@ terraform {
   required_providers {
     libvirt = {
       source  = "dmacvicar/libvirt"
-      version = "~> 0.8.0"
+      version = "0.9.9"
     }
   }
 }
@@ -18,18 +18,32 @@ resource "libvirt_pool" "portikus" {
   name = var.pool_name
   type = "dir"
 
-  target {
+  target = {
     path = var.pool_path
   }
 }
 
 # ── Network ─────────────────────────────────────────────────────
 
+# NAT with DHCP over the whole subnet; the host is its first address.
 resource "libvirt_network" "portikus" {
   name      = var.network_name
-  mode      = "nat"
   autostart = true
-  addresses = var.network_cidr
+
+  forward = {
+    mode = "nat"
+  }
+
+  ips = [{
+    address = cidrhost(var.network_cidr[0], 1)
+    prefix  = tonumber(split("/", var.network_cidr[0])[1])
+    dhcp = {
+      ranges = [{
+        start = cidrhost(var.network_cidr[0], 2)
+        end   = cidrhost(var.network_cidr[0], -2)
+      }]
+    }
+  }]
 }
 
 # ── Base image (download + SHA-512 verification) ───────────────
@@ -71,27 +85,48 @@ resource "terraform_data" "base_image_verified" {
 }
 
 resource "libvirt_volume" "base_image" {
-  name   = "${var.vm_name}-base.qcow2"
-  pool   = libvirt_pool.portikus.name
-  source = pathexpand(var.base_image_cache_path)
-  format = "qcow2"
+  name = "${var.vm_name}-base.qcow2"
+  pool = libvirt_pool.portikus.name
+
+  target = {
+    format = { type = "qcow2" }
+  }
+
+  create = {
+    content = { url = pathexpand(var.base_image_cache_path) }
+  }
 
   depends_on = [terraform_data.base_image_verified]
 }
 
+# Both disks are qcow2 compat 1.1 (libvirt's default is 0.10, where a guest's
+# trim frees nothing on the host for a disk with a backing file) and start
+# empty: allocation 0 asks libvirt for a sparse file, not a preallocated one.
+# The provider cannot change a volume in place, so capacity and allocation
+# are ignored after creation: grow-disk.sh grows a disk, and allocation is
+# what the guest has written.
+
 # ── OS disk (backed by the base image) ──────────────────────────
 
 resource "libvirt_volume" "os_disk" {
-  name           = "${var.vm_name}-os.qcow2"
-  pool           = libvirt_pool.portikus.name
-  base_volume_id = libvirt_volume.base_image.id
-  size           = var.os_disk_size_bytes
-  format         = "qcow2"
+  name       = "${var.vm_name}-os.qcow2"
+  pool       = libvirt_pool.portikus.name
+  capacity   = var.os_disk_size_bytes
+  allocation = 0
 
-  # A size change would replace the disk and with it the VM.  os_disk_size
-  # below grows it in place; cloud-init grows the root partition at boot.
+  target = {
+    format = { type = "qcow2" }
+    compat = "1.1"
+  }
+
+  backing_store = {
+    path   = libvirt_volume.base_image.path
+    format = { type = "qcow2" }
+  }
+
+  # cloud-init grows the root partition at boot; os_disk_size grows the disk.
   lifecycle {
-    ignore_changes = [size]
+    ignore_changes = [capacity, allocation]
   }
 }
 
@@ -114,15 +149,20 @@ resource "terraform_data" "os_disk_size" {
 # ── Workspace-data disk (blank, formatted inside the VM) ────────
 
 resource "libvirt_volume" "data_disk" {
-  name   = "${var.vm_name}-data.qcow2"
-  pool   = libvirt_pool.portikus.name
-  size   = var.data_disk_size_bytes
-  format = "qcow2"
+  name       = "${var.vm_name}-data.qcow2"
+  pool       = libvirt_pool.portikus.name
+  capacity   = var.data_disk_size_bytes
+  allocation = 0
 
-  # The provider replaces a volume whose size changes, which would erase
-  # every workspace.  data_disk_size below grows it in place instead.
+  target = {
+    format = { type = "qcow2" }
+    compat = "1.1"
+  }
+
+  # A replaced data disk would erase every workspace; data_disk_size grows
+  # it in place instead.
   lifecycle {
-    ignore_changes = [size]
+    ignore_changes = [capacity, allocation]
   }
 }
 
@@ -144,40 +184,41 @@ resource "terraform_data" "data_disk_size" {
   }
 }
 
-# Makes both disks compat 1.1 before the domain first boots, so the discard
-# setting in disk-as-file.xslt frees space on the host.  Runs again only when
-# a disk is replaced.
-resource "terraform_data" "disk_compat" {
-  triggers_replace = [libvirt_volume.os_disk.id, libvirt_volume.data_disk.id]
-
-  provisioner "local-exec" {
-    command = "bash ${path.module}/qcow2-compat.sh"
-    environment = {
-      LIBVIRT_URI = var.libvirt_uri
-      DOMAIN      = var.vm_name
-      DISKS       = "${libvirt_volume.os_disk.id} ${libvirt_volume.data_disk.id}"
-    }
-  }
-}
-
 # ── cloud-init ISO ──────────────────────────────────────────────
 
+# The provider writes the ISO under /tmp and the volume copies it into the
+# pool. cloud-init reads it only on a new OS disk's first boot, so the volume
+# is made again with each new OS disk and otherwise left alone, also when a
+# host reboot empties /tmp and the ISO is written again.
 resource "libvirt_cloudinit_disk" "init" {
-  name      = "${var.vm_name}-cloudinit.iso"
-  pool      = libvirt_pool.portikus.name
+  name      = "${var.vm_name}-cloudinit"
   user_data = var.cloud_init_user_data
+  meta_data = yamlencode({ instance-id = var.vm_name, local-hostname = var.vm_name })
+}
+
+resource "libvirt_volume" "cloudinit" {
+  name = "${var.vm_name}-cloudinit.iso"
+  pool = libvirt_pool.portikus.name
+
+  create = {
+    content = { url = libvirt_cloudinit_disk.init.path }
+  }
+
+  lifecycle {
+    ignore_changes       = [create]
+    replace_triggered_by = [libvirt_volume.os_disk]
+  }
 }
 
 # ── VM ──────────────────────────────────────────────────────────
 
 resource "libvirt_domain" "vm" {
-  name   = var.vm_name
-  vcpu   = var.vcpus
-  memory = var.memory_mb
-
-  cloudinit = libvirt_cloudinit_disk.init.id
-
-  depends_on = [terraform_data.disk_compat]
+  name        = var.vm_name
+  type        = "kvm"
+  vcpu        = var.vcpus
+  memory      = var.memory_mb
+  memory_unit = "MiB"
+  running     = true
 
   # A replaced OS disk keeps the same path, so nothing in the domain's own
   # arguments changes and the running VM would silently keep using the
@@ -186,41 +227,104 @@ resource "libvirt_domain" "vm" {
     replace_triggered_by = [libvirt_volume.os_disk]
   }
 
-  # See disk-as-file.xslt for why the generated XML is rewritten.
-  xml {
-    xslt = templatefile("${path.module}/disk-as-file.xslt", { pool_path = var.pool_path })
+  os = {
+    type      = "hvm"
+    type_arch = "x86_64"
   }
 
-  cpu {
+  features = {
+    acpi = true
+    apic = {}
+  }
+
+  cpu = {
     mode = "host-passthrough"
   }
 
-  network_interface {
-    network_id = libvirt_network.portikus.id
-    # A replaced domain must keep its MAC address: cloud-init's network
-    # configuration matches it.
-    mac            = var.mac_address != "" ? var.mac_address : null
-    wait_for_lease = true
+  devices = {
+    # File disks, not pool volumes: libvirt's AppArmor helper on Ubuntu and
+    # Pop!_OS does not resolve pool volumes to paths, so QEMU would be denied
+    # its disks and their backing image. discard and detect_zeroes pass the
+    # guest's trims and zeroed blocks through, so the host files shrink.
+    disks = [
+      {
+        device = "disk"
+        source = { file = { file = libvirt_volume.os_disk.path } }
+        target = { dev = "vda", bus = "virtio" }
+        driver = { name = "qemu", type = "qcow2", discard = "unmap", detect_zeros = "unmap" }
+      },
+      {
+        device = "disk"
+        source = { file = { file = libvirt_volume.data_disk.path } }
+        target = { dev = "vdb", bus = "virtio" }
+        driver = { name = "qemu", type = "qcow2", discard = "unmap", detect_zeros = "unmap" }
+      },
+      {
+        device    = "cdrom"
+        source    = { file = { file = libvirt_volume.cloudinit.path } }
+        target    = { dev = "hdc", bus = "ide" }
+        driver    = { name = "qemu", type = "raw" }
+        read_only = true
+      },
+    ]
+
+    interfaces = [{
+      model = { type = "virtio" }
+      # A replaced domain must keep its MAC address: cloud-init's network
+      # configuration matches it.
+      mac    = var.mac_address != "" ? { address = var.mac_address } : null
+      source = { network = { network = libvirt_network.portikus.name } }
+      wait_for_ip = {
+        source  = "lease"
+        network = var.network_cidr[0]
+      }
+    }]
+
+    # Serial console only (`virsh console <vm>`); no VNC listener.
+    consoles = [{
+      target = { type = "serial", port = 0 }
+    }]
+
+    # The Debian image's GRUB resets the VM in a loop when it has no video
+    # card, though nothing ever displays it.
+    videos = [{
+      model = { type = "vga" }
+    }]
+
+    rngs = [{
+      model   = "virtio"
+      backend = { random = "/dev/urandom" }
+    }]
+  }
+}
+
+# The provider cannot remove a domain that has snapshots, and make
+# rehearsal-snapshot leaves one, so they are deleted first whenever the
+# domain is destroyed or replaced.
+resource "terraform_data" "snapshot_cleanup" {
+  input = { uri = var.libvirt_uri, domain = libvirt_domain.vm.name }
+
+  # The UUID changes only when the domain is replaced, not on an in-place
+  # change such as more vCPUs, which keeps the snapshot.
+  lifecycle {
+    replace_triggered_by = [libvirt_domain.vm.uuid]
   }
 
-  disk {
-    volume_id = libvirt_volume.os_disk.id
+  provisioner "local-exec" {
+    when        = destroy
+    interpreter = ["/bin/bash", "-c"]
+    command     = <<-SCRIPT
+      set -euo pipefail
+      virsh_() { virsh -q -c '${self.input.uri}' "$@"; }
+      for s in $(virsh_ snapshot-list --name '${self.input.domain}' 2>/dev/null || true); do
+        echo "snapshot_cleanup: deleting snapshot $s of ${self.input.domain}"
+        virsh_ snapshot-delete '${self.input.domain}' "$s" >/dev/null || virsh_ snapshot-delete '${self.input.domain}' "$s" --metadata >/dev/null
+      done
+    SCRIPT
   }
+}
 
-  disk {
-    volume_id = libvirt_volume.data_disk.id
-  }
-
-  console {
-    type        = "pty"
-    target_type = "serial"
-    target_port = "0"
-  }
-
-  # No VNC listener — use `virsh console portikus` for serial access.
-  # Leaving a VNC socket open without authentication is a security risk.
-  graphics {
-    type        = "vnc"
-    listen_type = "none"
-  }
+data "libvirt_domain_interface_addresses" "vm" {
+  domain = libvirt_domain.vm.name
+  source = "lease"
 }

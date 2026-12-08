@@ -1775,7 +1775,12 @@ shares nothing with the retired pilot VM beside it.
 - `make rehearsal-up` creates or updates it and waits for it. It refuses
   when the host has less free memory than the VM needs.
   `REHEARSAL_VCPUS`, `REHEARSAL_MEMORY_MB` and `REHEARSAL_DATA_DISK_GB`
-  size it (8 vCPUs and 8 GiB by default). It pins the VM's SSH host key
+  size it (8 vCPUs and 8 GiB by default). The libvirt provider cannot
+  change a VM that has a snapshot, so before changing `REHEARSAL_VCPUS`
+  or `REHEARSAL_MEMORY_MB` on a kept VM, delete its snapshot
+  (`virsh -c qemu:///system snapshot-delete portikus-rehearsal ready`) and
+  take a new one afterwards. `make rehearsal-destroy` deletes the snapshot
+  itself. It pins the VM's SSH host key
   in ~/.ssh/known_hosts, read over the host's own network, and `make
   rehearsal-rollback` pins the snapshot's key again; every connection to
   it checks that key.
@@ -1862,20 +1867,24 @@ announcement, checked by its fingerprint, not from a package.
 Each VM's OS and data disks are qcow2 files under
 `/var/lib/libvirt/images/<vm>/`. When the guest frees space (its
 `fstrim` timer, a deleted workspace), the host file shrinks too. Two
-settings in `infra/tofu/modules/platform-vm` make that work:
+settings in `infra/tofu/modules/platform-vm` (libvirt provider 0.9) make
+that work:
 
-- `disk-as-file.xslt` sets `discard='unmap'` and `detect_zeroes='unmap'`
-  on both disks. Without them QEMU drops the guest's discards, and the
+- Both volumes are created as qcow2 compat 1.1 (`target.compat`) and
+  sparse (`allocation = 0`). libvirt's default is compat 0.10, where a
+  discard frees nothing on a disk with a backing file.
+- Both domain disks set `discard = "unmap"` and `detect_zeros = "unmap"`
+  on their driver. Without them QEMU drops the guest's discards, and the
   files only grow. The pilot's data disk once reached 122 GB on the host
   while Incus used 14 GB.
-- `qcow2-compat.sh` (the `disk_compat` resource) upgrades both disks to
-  qcow2 compat 1.1 before the VM first boots. libvirt creates them as
-  compat 0.10, where a discard frees nothing on a disk with a backing file.
-  It never rewrites a disk in use. On a VM made before this existed, the
-  apply stops and prints the one-time steps: shut the VM down, apply
-  again, and start it. Then run `make wait-vm` with the same `TOFU_ENV`.
-  That apply leaves no address in the state, so `wait-vm` and the other
-  targets take it from libvirt's DHCP lease for that environment's VM.
+
+The domain attaches the disks as plain files, not pool volumes, because
+libvirt's AppArmor helper on Ubuntu and Pop!_OS does not resolve pool
+volumes and would deny QEMU its disks.
+
+The retired pilot's `dev-libvirt` state was written by provider 0.8 and is
+not migrated: its code is upgraded so `tofu validate` passes, but it is
+never planned or applied. A VM made by 0.8 is not converted; recreate it.
 
 Check a disk with `sudo qemu-img info -U <file>` (look for `compat: 1.1`)
 and `sudo du -h <file>`.
