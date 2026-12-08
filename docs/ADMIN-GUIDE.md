@@ -39,7 +39,7 @@ actions apply only to the rows you ticked on the page you are on.
 
 ## Find a setting
 
-The **Search settings** box at the top of the rail finds a tab or a section
+The **Search settings** box in the header finds a tab or a section
 by its name, or by what it does: type `smtp` or `mail` for **Email and
 alerts**, `idle` for **When workspaces stop**, or `incident` for **Incident
 controls**. Press `/` anywhere outside a text field to go to the box, the

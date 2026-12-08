@@ -3421,8 +3421,12 @@ The rail's entries are links, one per admin path, with `aria-current` on
 the current one. Each shows its icon and its whole name. In forced-colours
 mode the current entry, and the current workspace tab, carries a bar and
 is semibold, without shifting any entry.
-Added by Epic 91 (#2539): a **Search settings** box sits at the top of the
-rail (above the section control on a phone), in a `search` landmark. It
+Added by Epic 91 (#2539): a **Search settings** box sits in the header,
+before the Assistant button, in a `search` landmark; its results hang under
+it as a menu does, and a click elsewhere or Escape closes them. Below 35rem
+the header has no room for it, so it moves to the top of the rail, above the
+section control, and its results take that control's place (the rail itself
+has no height to spare at 800 px). It
 searches a fixed index of the admin UI's own labels in the browser: each
 tab's name, the sections inside it, and a few synonyms ("mail" and "smtp"
 find Email and alerts, "idle" finds When workspaces stop); it reads no user

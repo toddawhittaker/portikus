@@ -16,7 +16,7 @@ import {
 } from "./helpers";
 
 /**
- * The admin search box (SPEC.md sections 20.1 and 25.8; issue #2539): type a
+ * The admin search box (SPEC.md sections 20.1 and 25.8): type a
  * setting's name or what it does, jump to its tab, and land with focus on the
  * section. Dark first, then light. The box searches a fixed index of the
  * admin UI's own labels in the browser and sends nothing to a server.
@@ -241,6 +241,27 @@ for (const colorScheme of ["dark", "light"] as const) {
 			await expectLanded(page, "settings-aup");
 		});
 
+		test("the results in the header float over the page, above the content", async ({
+			page,
+		}) => {
+			await openAdmin(page);
+			await box(page).fill("settings");
+			const list = page.getByRole("listbox", { name: "Search results" });
+			await expect(list).toBeVisible();
+			const area = await list.boundingBox();
+			expect(area?.y).toBeGreaterThan(40);
+			// The top of the list is what is hit there, not the page under it.
+			const hit = await page.evaluate(
+				({ x, y }) =>
+					document.elementFromPoint(x, y)?.closest("[role=listbox]") !== null,
+				{ x: (area?.x ?? 0) + 20, y: (area?.y ?? 0) + 12 },
+			);
+			expect(hit).toBe(true);
+			// Clicking the page closes it.
+			await page.getByTestId("admin-content").click({ position: { x: 5, y: 400 } });
+			await expect(list).toHaveCount(0);
+		});
+
 		test("the page with results open has no violations", async ({ page }) => {
 			await openAdmin(page);
 			await box(page).fill("settings");
@@ -262,11 +283,34 @@ for (const colorScheme of ["dark", "light"] as const) {
 			await expectNoViolations(page);
 		});
 
-		test("at 320 px the box and its results reflow without scrolling sideways", async ({
+		test("at 768 px and 1024 px the box sits in the header and its results stay in the window", async ({
+			page,
+		}) => {
+			await openAdmin(page);
+			for (const width of [1024, 768, 560]) {
+				await page.setViewportSize({ width, height: 800 });
+				await box(page).fill("settings");
+				const field = await box(page).boundingBox();
+				expect(field?.y, `${width}: in the header`).toBeLessThan(48);
+				expect((field?.x ?? 0) + (field?.width ?? 0)).toBeLessThanOrEqual(width);
+				await expect(results(page).first()).toBeVisible();
+				for (const option of await results(page).all()) {
+					const area = await option.boundingBox();
+					expect(area?.x).toBeGreaterThanOrEqual(0);
+					expect((area?.x ?? 0) + (area?.width ?? 0)).toBeLessThanOrEqual(width);
+				}
+				await box(page).press("Escape");
+			}
+		});
+
+		test("at 320 px the box moves into the rail, and its results reflow without scrolling sideways", async ({
 			page,
 		}) => {
 			await openAdmin(page);
 			await page.setViewportSize({ width: 320, height: 640 });
+			const rail = page.getByRole("navigation", { name: "Administration" });
+			await expect(rail.getByRole("combobox", BOX)).toBeVisible();
+			await expect(page.getByTestId("app-header").getByRole("combobox")).toHaveCount(0);
 			await box(page).fill("settings");
 			await expect(results(page).first()).toBeVisible();
 			await expectReflowAt320(page);
@@ -290,18 +334,24 @@ for (const colorScheme of ["dark", "light"] as const) {
 async function missingOn(page: Page, tab: string): Promise<string[]> {
 	await page.goto(`/admin/${tab}`);
 	await expect(page.locator("[data-admin-heading]")).toBeVisible({ timeout: 15_000 });
-	await page.waitForLoadState("networkidle");
 	const missing: string[] = [];
 	for (const entry of ADMIN_INDEX.filter((one) => one.tab === tab)) {
 		if (entry.id === null || entry.when) continue;
-		if ((await page.locator(`[id="${entry.id}"]`).count()) !== 1) {
-			missing.push(`${tab}: ${entry.label} (${entry.id})`);
-		}
+		// A section draws once its tab's data has arrived.
+		const there = await page
+			.locator(`[id="${entry.id}"]`)
+			.waitFor({ state: "attached", timeout: 10_000 })
+			.then(
+				() => true,
+				() => false,
+			);
+		if (!there) missing.push(`${tab}: ${entry.label} (${entry.id})`);
 	}
 	return missing;
 }
 
 test("every place the index names is on its tab", async ({ page }) => {
+	test.setTimeout(180_000);
 	// A renamed or removed section would leave a result that goes nowhere.
 	await page.emulateMedia({ colorScheme: "dark" });
 	await openAdmin(page);

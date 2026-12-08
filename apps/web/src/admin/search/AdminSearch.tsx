@@ -42,7 +42,8 @@ function resultCount(count: number): string {
 }
 
 /**
- * The search box at the top of the admin rail (SPEC.md section 20.1): type a
+ * The admin search box (SPEC.md section 20.1), in the page header, or at the
+ * top of the rail on a phone, which has no room for it in the header: type a
  * setting's name or what it does ("smtp", "idle") and jump to its tab and
  * section. An ARIA 1.2 combobox: focus stays in the input, the results are a
  * listbox the input names with aria-activedescendant, and a polite status
@@ -52,10 +53,16 @@ function resultCount(count: number): string {
 export function AdminSearch({
 	tab,
 	rootShell,
+	placement,
 }: {
 	/** The tab shown now; null on the help page, which is not a tab. */
 	tab: AdminTab | null;
 	rootShell: boolean;
+	/**
+	 * Where it sits: "header", with the results in a list below the box, or
+	 * "rail", on a phone, where they take the place of the section control.
+	 */
+	placement: "header" | "rail";
 }) {
 	const navigate = useNavigate();
 	const listId = useId();
@@ -134,7 +141,11 @@ export function AdminSearch({
 	}
 
 	return (
-		<search className="pk-adminsearch" data-open={open ? "" : undefined}>
+		<search
+			className="pk-adminsearch"
+			data-placement={placement}
+			data-open={open ? "" : undefined}
+		>
 			<div className="pk-adminsearch-field">
 				<Icon name="search" className="pk-adminsearch-icon" />
 				<input

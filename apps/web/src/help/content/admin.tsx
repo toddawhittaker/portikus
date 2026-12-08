@@ -86,8 +86,8 @@ export const ADMIN_HELP: HelpPart = {
 			title: "Find a setting",
 			body: (
 				<p>
-					The <strong>Search settings</strong> box at the top of the rail finds a tab or
-					a section by its name, or by what it does: type <em>smtp</em> or <em>mail</em>{" "}
+					The <strong>Search settings</strong> box in the header finds a tab or a
+					section by its name, or by what it does: type <em>smtp</em> or <em>mail</em>{" "}
 					for <strong>Email and alerts</strong>, <em>idle</em> for{" "}
 					<strong>When workspaces stop</strong>, or <em>incident</em> for{" "}
 					<strong>Incident controls</strong>. Press <kbd>/</kbd> anywhere outside a text

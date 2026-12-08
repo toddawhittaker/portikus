@@ -543,13 +543,15 @@ test("the tabs sit under the app header and before main, and the h1 stays", asyn
 	expect(main.getAttribute("aria-labelledby")).toBe(h1.id);
 });
 
-test("the rail starts with the search box, which finds a section and opens its tab", async () => {
+test("the header holds the search box, which finds a section and opens its tab", async () => {
 	stubAdmin(600);
 
 	const { router } = renderApp("/admin/users");
 
 	const nav = await screen.findByRole("navigation", { name: "Administration" });
-	const box = within(nav).getByRole("combobox", { name: "Search settings" });
+	const box = screen.getByRole("combobox", { name: "Search settings" });
+	expect(screen.getByTestId("app-header").contains(box)).toBe(true);
+	expect(nav.contains(box)).toBe(false);
 	box.focus();
 	fireEvent.change(box, { target: { value: "idle" } });
 	fireEvent.keyDown(box, { key: "Enter" });
@@ -569,4 +571,21 @@ test("an address with a section in it lands on that section when the page opens"
 	} finally {
 		window.history.replaceState(null, "", "/");
 	}
+});
+
+test("on a phone the search box moves from the header into the rail", async () => {
+	stubAdmin(600);
+	vi.stubGlobal("matchMedia", (query: string) => ({
+		matches: query === "(width < 35rem)",
+		media: query,
+		addEventListener: () => {},
+		removeEventListener: () => {},
+	}));
+
+	renderApp("/admin/users");
+
+	const nav = await screen.findByRole("navigation", { name: "Administration" });
+	const box = within(nav).getByRole("combobox", { name: "Search settings" });
+	expect(screen.getByTestId("app-header").contains(box)).toBe(false);
+	expect(screen.getAllByRole("combobox", { name: "Search settings" })).toHaveLength(1);
 });

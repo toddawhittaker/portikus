@@ -21,11 +21,11 @@ import { AdminSearch, isEditable } from "./AdminSearch.js";
 afterEach(() => vi.restoreAllMocks());
 
 /** A page with the search and, where the tab would be, the headings the index points at. */
-function renderSearch(rootShell = false) {
+function renderSearch(rootShell = false, placement: "header" | "rail" = "header") {
 	const root = createRootRoute({
 		component: () => (
 			<>
-				<AdminSearch tab="users" rootShell={rootShell} />
+				<AdminSearch tab="users" rootShell={rootShell} placement={placement} />
 				<input aria-label="A text field" />
 				<textarea aria-label="A text area" />
 				<input type="checkbox" aria-label="A checkbox" />
@@ -87,6 +87,12 @@ test("the box is a combobox with its list closed until something is typed", asyn
 	expect(input.getAttribute("aria-keyshortcuts")).toBe("/");
 	expect(screen.queryByRole("listbox")).toBeNull();
 	expect(document.querySelector("search")).not.toBeNull();
+});
+
+test("the box says where it sits, in the header or on a phone's rail", async () => {
+	renderSearch(false, "rail");
+	await box();
+	expect(document.querySelector("search")?.getAttribute("data-placement")).toBe("rail");
 });
 
 test("typing opens a listbox, names the first option and says how many matched", async () => {
