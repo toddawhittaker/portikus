@@ -54,8 +54,12 @@ for (const colorScheme of ["light", "dark"] as const) {
 
 		const frame = page.getByTestId("preview-frame");
 		const pane = page.getByTestId(`preview-pane-${port}`);
-		const frameColour = await frame.evaluate((el) => getComputedStyle(el).backgroundColor);
-		const paneColour = await pane.evaluate((el) => getComputedStyle(el).backgroundColor);
+		const frameColour = await frame.evaluate(
+			(el) => getComputedStyle(el).backgroundColor,
+		);
+		const paneColour = await pane.evaluate(
+			(el) => getComputedStyle(el).backgroundColor,
+		);
 		// The pane paints var(--surface); the frame matches it in both themes.
 		expect(frameColour).toBe(paneColour);
 		if (colorScheme === "dark") {
@@ -89,7 +93,9 @@ test("showing a hidden Preview tab repaints the page, it does not reload it", as
 	await expect(appFrameLocator(page).locator("h1")).toBeVisible();
 
 	expect(
-		await appFrame(page).evaluate(() => (window as unknown as { __kept?: string }).__kept),
+		await appFrame(page).evaluate(
+			() => (window as unknown as { __kept?: string }).__kept,
+		),
 	).toBe("still here");
 	expect(navigations).toEqual([]);
 });
