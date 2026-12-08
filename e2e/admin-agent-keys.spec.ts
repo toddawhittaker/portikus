@@ -145,14 +145,82 @@ test("a file with a bad header is refused whole, and nothing chosen names each f
 	await group.getByTestId("agent-keys-upload").click();
 	await expect(group.getByText("Choose a provider.")).toBeVisible();
 	await expect(group.getByText("Choose a CSV file.")).toBeVisible();
+	// Focus goes to the first field that failed, so its message is read with it.
+	const provider = page.getByRole("combobox", { name: "Provider" });
+	await expect(provider).toBeFocused();
+	await expect(provider).toHaveAccessibleDescription(/Choose a provider\./);
 	await chooseProvider(page, "OpenAI (Codex)");
+	await expect(provider).toBeFocused();
+	await group.getByTestId("agent-keys-upload").click();
+	await expect(group.getByTestId("agent-keys-file")).toBeFocused();
+	await expect(group.getByTestId("agent-keys-file")).toHaveAccessibleDescription(
+		/Choose a CSV file\./,
+	);
 	await group.getByTestId("agent-keys-file").setInputFiles({
 		name: "keys.csv",
 		mimeType: "text/csv",
 		buffer: Buffer.from("email,key\r\na@example.edu,b\r\n"),
 	});
 	await group.getByTestId("agent-keys-upload").click();
-	await expect(group.getByRole("status")).toContainText("The header must be login,key");
+	const problem = group.getByTestId("agent-keys-problem");
+	await expect(problem).toContainText("The header must be login,key");
+	await expect(problem).toHaveAttribute("role", "alert");
+});
+
+test("a second upload clears the first one's rows before it answers", async ({
+	page,
+}) => {
+	const group = await openKeys(page);
+	await chooseProvider(page, "Anthropic (Claude Code)");
+	const file = group.getByTestId("agent-keys-file");
+	await file.setInputFiles({
+		name: "keys.csv",
+		mimeType: "text/csv",
+		buffer: csv([student.email, anthropicKey()]),
+	});
+	await group.getByTestId("agent-keys-upload").click();
+	await expect(group.getByTestId("agent-keys-row-2")).toBeVisible();
+	await file.setInputFiles({
+		name: "keys.csv",
+		mimeType: "text/csv",
+		buffer: Buffer.from("email,key\r\na@example.edu,b\r\n"),
+	});
+	await group.getByTestId("agent-keys-upload").click();
+	await expect(group.getByTestId("agent-keys-problem")).toBeVisible();
+	await expect(group.getByTestId("agent-keys-row-2")).toBeHidden();
+	await expect(group.getByTestId("agent-keys-result")).toBeHidden();
+});
+
+test("Cancel is held off, with its reason, while a revoke is in flight", async ({
+	page,
+}) => {
+	await seed(page, anthropicKey());
+	const group = await openKeys(page);
+	let release: () => void = () => {};
+	const held = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	await page.route("**/admin/agent-keys/*/*", async (route) => {
+		if (route.request().method() !== "DELETE") return route.fallback();
+		await held;
+		return route.fallback();
+	});
+	const row = group.getByTestId(`agent-key-${student.id}-anthropic`);
+	await row.getByRole("button", { name: /Revoke/ }).click();
+	const dialog = page.getByTestId("dialog-revoke-agent-key");
+	await dialog.getByRole("button", { name: "Revoke key" }).click();
+	const cancel = dialog.getByRole("button", { name: "Cancel" });
+	await expect(cancel).toHaveAttribute("aria-disabled", "true");
+	await expect(dialog.getByTestId("dialog-cancel-disabled-reason")).toHaveText(
+		"Working…",
+	);
+	// aria-disabled, so Playwright would wait for it; the click is the point.
+	await cancel.click({ force: true });
+	await page.keyboard.press("Escape");
+	await expect(dialog).toBeVisible();
+	release();
+	await expect(row).toBeHidden();
+	await expect(dialog).toBeHidden();
 });
 
 test("Revoke asks first; Cancel keeps the key and Revoke key deletes it", async ({
@@ -227,6 +295,50 @@ test("the keyboard alone uploads and revokes", async ({ page }) => {
 	await confirm.focus();
 	await page.keyboard.press("Enter");
 	await expect(group.getByTestId(`agent-key-${student.id}-anthropic`)).toBeHidden();
+	// The row and its button are gone, so focus lands on the heading, not the page body.
+	await expect(group.getByRole("heading", { name: "Stored keys" })).toBeFocused();
+});
+
+test("after a revoke focus moves to the next row's Revoke button, then to the heading", async ({
+	page,
+}) => {
+	const otherEmail = `${randomUUID()}@example.edu`;
+	const [other] = await query<{ id: string }>(
+		`insert into users (oidc_issuer, oidc_subject, email, display_name, role)
+		 values ('urn:portikus:dex', $1, $2, 'Olive Other', 'student') returning id`,
+		[`e2e-keys-${randomUUID()}`, otherEmail],
+	);
+	try {
+		await seed(page, anthropicKey());
+		const res = await page.request.post("/admin/agent-keys/upload", {
+			headers: { origin: WEB_ORIGIN },
+			data: {
+				provider: "anthropic",
+				csv: `login,key\r\n${otherEmail},${anthropicKey()}\r\n`,
+			},
+		});
+		expect(res.ok(), await res.text()).toBe(true);
+		const group = await openKeys(page);
+		const buttons = group
+			.getByTestId("agent-keys-list")
+			.getByTestId("agent-key-revoke");
+		await expect(buttons).toHaveCount(2);
+		await buttons.first().focus();
+		await page.keyboard.press("Enter");
+		const dialog = page.getByTestId("dialog-revoke-agent-key");
+		await dialog.getByRole("button", { name: "Revoke key" }).focus();
+		await page.keyboard.press("Enter");
+		await expect(dialog).toBeHidden();
+		await expect(buttons).toHaveCount(1);
+		await expect(buttons.first()).toBeFocused();
+		await page.keyboard.press("Enter");
+		await dialog.getByRole("button", { name: "Revoke key" }).focus();
+		await page.keyboard.press("Enter");
+		await expect(group.getByTestId("agent-keys-empty")).toBeVisible();
+		await expect(group.getByRole("heading", { name: "Stored keys" })).toBeFocused();
+	} finally {
+		await query("delete from users where id = $1", [other?.id]);
+	}
 });
 
 for (const colorScheme of ["dark", "light"] as const) {
