@@ -116,6 +116,7 @@ export const PoolResources = z.object({
 /** `GET /1.0/profiles/<name>`. */
 export const Profile = z.object({
 	config: z.record(z.string(), z.unknown()).nullish(),
+	devices: z.record(z.string(), StringMap).nullish(),
 });
 
 /** `GET /1.0/networks/<name>`. */

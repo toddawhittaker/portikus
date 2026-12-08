@@ -169,6 +169,8 @@ export const Workspace = z.object({
 	keepRunningMaxHours: KeepRunningMaxHours,
 	/** False when the worker has not reached the controller lately, so state may be stale (SPEC.md §18.3). */
 	stateVerified: z.boolean(),
+	/** The bandwidth cap each way in Mbit/s: the override, else the profile's; null when unknown (SPEC.md section 19.4). */
+	networkMbit: z.number().positive().nullable(),
 	createdAt: z.string().datetime(),
 	updatedAt: z.string().datetime(),
 });

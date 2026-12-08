@@ -507,8 +507,8 @@ export function registerAdminWorkspaceRoutes(
 	);
 
 	/**
-	 * Set one workspace's CPU, memory and process limits; null uses the
-	 * profile, and the worker applies the change (SPEC.md section 20.1).
+	 * Set one workspace's CPU, memory, process and network limits; null uses
+	 * the profile, and the worker applies the change (SPEC.md sections 19.4, 20.1).
 	 */
 	app.put("/admin/workspaces/:id/limits", adminOnly, async (request, reply) => {
 		const actor = requireUser(request);
@@ -530,6 +530,7 @@ export function registerAdminWorkspaceRoutes(
 		if (body.cpu !== null) to.cpu = body.cpu;
 		if (body.memoryMiB !== null) to.memoryMiB = body.memoryMiB;
 		if (body.processes !== null) to.processes = body.processes;
+		if (typeof body.networkMbit === "number") to.networkMbit = body.networkMbit;
 
 		const found = await db.transaction().execute(async (trx) => {
 			const row = await trx
@@ -540,6 +541,10 @@ export function registerAdminWorkspaceRoutes(
 				.executeTakeFirst();
 			if (!row) return false;
 			const from: WorkspaceLimits = fromJson<WorkspaceLimits>(row.limits_config) ?? {};
+			// A body without the network cap keeps the stored one (SPEC.md section 19.4).
+			if (body.networkMbit === undefined && from.networkMbit !== undefined) {
+				to.networkMbit = from.networkMbit;
+			}
 			if (JSON.stringify(from) === JSON.stringify(to)) return true;
 			const changes: {
 				limits_config: string | null;

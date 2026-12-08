@@ -394,7 +394,7 @@ const ROUTES = [
 	{
 		method: "PUT",
 		path: "/instances/ws-abc/limits",
-		body: { cpu: 2, memoryMiB: 2048, processes: 500 },
+		body: { cpu: 2, memoryMiB: 2048, processes: 500, networkMbit: null },
 		budgetMs: CONTROLLER_SHORT_BUDGET_MS,
 		result: undefined,
 		shared: false,

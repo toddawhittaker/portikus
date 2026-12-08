@@ -570,6 +570,35 @@ dbTest("the account list carries identity, markers and the workspace", async () 
 		(user) => user.displayName === "Alice Student",
 	);
 	expect(aliceAgain?.workspace?.pendingOperation).toBe("rebuild");
+	// No health sample yet, so the profile's bandwidth cap is unknown (SPEC.md section 19.4).
+	expect(aliceAgain?.workspace?.networkMbit).toBeNull();
+
+	// The cap in effect: the override, else the profile's from the newest sample.
+	await world.db
+		.insertInto("health_samples")
+		.values({
+			sample: JSON.stringify({ host: { profileLimits: { network: "200Mbit" } } }),
+		})
+		.execute();
+	await world.db
+		.updateTable("workspaces")
+		.set({ limits_config: JSON.stringify({ networkMbit: 20 }) })
+		.where("id", "=", aliceRow?.workspace?.id ?? "")
+		.execute();
+	const third = await world.app.inject({
+		method: "GET",
+		url: "/admin/users",
+		headers: { cookie: carol.cookieHeader() },
+	});
+	const thirdByName = new Map(
+		(third.json().users as AdminUser[]).map((user) => [user.displayName, user]),
+	);
+	expect(thirdByName.get("Alice Student")?.workspace?.networkMbit).toBe(20);
+	expect(
+		[...thirdByName.values()]
+			.filter((user) => user.workspace && user.displayName !== "Alice Student")
+			.every((user) => user.workspace?.networkMbit === 200),
+	).toBe(true);
 });
 
 dbTest(

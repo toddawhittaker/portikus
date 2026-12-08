@@ -105,23 +105,30 @@ describe("the resource guard's controller contracts (ADR 0032)", () => {
 describe("the admin-operations controller contracts (SPEC.md §19.3, §20.1)", () => {
 	test("limits take whole numbers in range, or null, and nothing else", () => {
 		expect(
-			SetInstanceLimitsRequest.safeParse({ cpu: 64, memoryMiB: 512, processes: 32768 })
-				.success,
+			SetInstanceLimitsRequest.safeParse({
+				cpu: 64,
+				memoryMiB: 512,
+				processes: 32768,
+				networkMbit: 10000,
+			}).success,
 		).toBe(true);
 		expect(
 			SetInstanceLimitsRequest.safeParse({
 				cpu: null,
 				memoryMiB: null,
 				processes: null,
+				networkMbit: null,
 			}).success,
 		).toBe(true);
 		for (const bad of [
-			{ cpu: 65, memoryMiB: null, processes: null },
-			{ cpu: 1.5, memoryMiB: null, processes: null },
-			{ cpu: null, memoryMiB: 262145, processes: null },
-			{ cpu: null, memoryMiB: null, processes: 499 },
-			{ cpu: null, memoryMiB: null },
-			{ cpu: null, memoryMiB: null, processes: null, profile: "x" },
+			{ cpu: 65, memoryMiB: null, processes: null, networkMbit: null },
+			{ cpu: 1.5, memoryMiB: null, processes: null, networkMbit: null },
+			{ cpu: null, memoryMiB: 262145, processes: null, networkMbit: null },
+			{ cpu: null, memoryMiB: null, processes: 499, networkMbit: null },
+			{ cpu: null, memoryMiB: null, processes: null, networkMbit: 0 },
+			{ cpu: null, memoryMiB: null, processes: null, networkMbit: 10001 },
+			{ cpu: null, memoryMiB: null, processes: null },
+			{ cpu: null, memoryMiB: null, processes: null, networkMbit: null, profile: "x" },
 		]) {
 			expect(SetInstanceLimitsRequest.safeParse(bad).success, JSON.stringify(bad)).toBe(
 				false,

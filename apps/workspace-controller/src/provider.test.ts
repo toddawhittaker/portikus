@@ -1773,6 +1773,17 @@ test("start without a recovery size skips the recovery step entirely", async () 
 // Resource guard (ADR 0032): usage from one Incus listing, and the CPU
 // allowance written through the ETag-guarded PUT.
 
+/** The workspace profile's NIC as the Ansible template writes it. */
+const PROFILE_NIC: Record<string, string> = {
+	type: "nic",
+	nictype: "bridged",
+	parent: "portikus-ws",
+	"security.mac_filtering": "true",
+	"security.ipv4_filtering": "true",
+	"limits.ingress": "200Mbit",
+	"limits.egress": "200Mbit",
+};
+
 function usageProvider(cgroupRoot: string): IncusWorkspaceProvider {
 	return new IncusWorkspaceProvider({
 		client: new IncusClient({ socketPath, project: "portikus" }),
@@ -2553,14 +2564,24 @@ describe("admin operations", () => {
 		const state = opsState();
 		serveOps(state);
 
-		await ops.setLimits(WS, { cpu: 4, memoryMiB: 2048, processes: null });
+		await ops.setLimits(WS, {
+			cpu: 4,
+			memoryMiB: 2048,
+			processes: null,
+			networkMbit: null,
+		});
 		expect(state.config).toEqual({
 			"image.os": "debian",
 			"limits.cpu": "4",
 			"limits.memory": "2048MiB",
 		});
 
-		await ops.setLimits(WS, { cpu: null, memoryMiB: 2048, processes: 1000 });
+		await ops.setLimits(WS, {
+			cpu: null,
+			memoryMiB: 2048,
+			processes: 1000,
+			networkMbit: null,
+		});
 		expect(state.config).toEqual({
 			"image.os": "debian",
 			"limits.memory": "2048MiB",
@@ -2570,7 +2591,12 @@ describe("admin operations", () => {
 
 		// The same values again write nothing.
 		const puts = state.requests.filter((r) => r.startsWith("PUT")).length;
-		await ops.setLimits(WS, { cpu: null, memoryMiB: 2048, processes: 1000 });
+		await ops.setLimits(WS, {
+			cpu: null,
+			memoryMiB: 2048,
+			processes: 1000,
+			networkMbit: null,
+		});
 		expect(state.requests.filter((r) => r.startsWith("PUT")).length).toBe(puts);
 	});
 
@@ -2578,9 +2604,64 @@ describe("admin operations", () => {
 		const state = opsState();
 		serveOps(state);
 		await expect(
-			ops.setLimits(WS, { cpu: 9, memoryMiB: null, processes: null }),
+			ops.setLimits(WS, {
+				cpu: 9,
+				memoryMiB: null,
+				processes: null,
+				networkMbit: null,
+			}),
 		).rejects.toMatchObject({ code: "BAD_REQUEST" });
 		expect(state.requests).toEqual([]);
+	});
+
+	// SPEC.md 19.4: a cap is the instance's own eth0, the profile's copied in full, removed on clear.
+	test("setLimits caps the network on an own eth0 copied from the profile, and clears it", async () => {
+		const state = opsState();
+		state.status = "Running";
+		// The shared fake host serves the profile; its eth0 is read at call time.
+		hostNet.profile.devices = { eth0: { ...PROFILE_NIC, parent: "site-bridge" } };
+		serveOps(state);
+		const none = { cpu: null, memoryMiB: null, processes: null };
+
+		await ops.setLimits(WS, { ...none, networkMbit: 20 });
+		expect(state.devices.eth0).toEqual({
+			...PROFILE_NIC,
+			parent: "site-bridge",
+			"limits.ingress": "20Mbit",
+			"limits.egress": "20Mbit",
+		});
+		expect(state.devices.home?.source).toBe(`${WS}-home`);
+		expect(state.config["limits.cpu"]).toBeUndefined();
+
+		// The same cap again writes nothing.
+		const puts = () => state.requests.filter((r) => r.startsWith("PUT")).length;
+		const before = puts();
+		await ops.setLimits(WS, { ...none, networkMbit: 20 });
+		expect(puts()).toBe(before);
+
+		await ops.setLimits(WS, { ...none, networkMbit: 50 });
+		expect(state.devices.eth0?.["limits.egress"]).toBe("50Mbit");
+		expect(state.devices.eth0?.["security.mac_filtering"]).toBe("true");
+
+		// Clearing removes the instance's eth0 so the profile's applies; the profile is never written.
+		await ops.setLimits(WS, { ...none, networkMbit: null });
+		expect(state.devices.eth0).toBeUndefined();
+		expect(state.devices.home?.source).toBe(`${WS}-home`);
+		expect(hostNet.profile.devices?.eth0?.parent).toBe("site-bridge");
+	});
+
+	test("setLimits refuses a cap when the profile has no eth0 to copy", async () => {
+		const state = opsState();
+		serveOps(state);
+		await expect(
+			ops.setLimits(WS, {
+				cpu: null,
+				memoryMiB: null,
+				processes: null,
+				networkMbit: 20,
+			}),
+		).rejects.toMatchObject({ code: "OPERATION_FAILED" });
+		expect(state.requests.filter((r) => r.startsWith("PUT"))).toEqual([]);
 	});
 
 	test("start with an allowance sets it before the instance runs", async () => {

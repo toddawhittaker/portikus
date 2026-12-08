@@ -122,6 +122,23 @@ const HOME = {
 	path: "/home/student",
 };
 
+/**
+ * A workspace with a 20 Mbit/s cap: its own eth0 is the profile's copied in
+ * full, then `edit` applies (undefined removes a key).
+ */
+function cappedInstance(edit: Record<string, string | undefined>) {
+	const eth0: Record<string, string> = {
+		...PROFILE_DEVICES.eth0,
+		"limits.ingress": "20Mbit",
+		"limits.egress": "20Mbit",
+	};
+	for (const [key, value] of Object.entries(edit)) {
+		if (value === undefined) delete eth0[key];
+		else eth0[key] = value;
+	}
+	return isolatedInstance({ home: HOME, eth0 });
+}
+
 /** A production-profile workspace whose expanded settings are changed by `edit`. */
 function drifted(edit: (inst: ReturnType<typeof isolatedInstance>) => void) {
 	const inst = isolatedInstance({ home: HOME });
@@ -444,6 +461,31 @@ describe("the start refuses a workspace whose isolation drifted", () => {
 			}),
 			reason: "it has no ID map for its next start",
 		},
+		{
+			what: "a bandwidth cap's own eth0 without MAC filtering",
+			inst: cappedInstance({ "security.mac_filtering": undefined }),
+			reason: "eth0 has MAC filtering off",
+		},
+		{
+			what: "a bandwidth cap's own eth0 without IPv4 filtering",
+			inst: cappedInstance({ "security.ipv4_filtering": "false" }),
+			reason: "eth0 has IPv4 filtering off",
+		},
+		{
+			what: "a bandwidth cap's own eth0 on another bridge",
+			inst: cappedInstance({ parent: "otherbr" }),
+			reason: "eth0's parent otherbr is not the workspace bridge portikus-ws",
+		},
+		{
+			what: "an own eth0 whose cap the platform never writes",
+			inst: cappedInstance({ "limits.ingress": "1Gbit" }),
+			reason: "eth0 sets limits.ingress to 1Gbit, which the platform never writes",
+		},
+		{
+			what: "an own eth0 over the largest cap",
+			inst: cappedInstance({ "limits.egress": "20000Mbit" }),
+			reason: "eth0 sets limits.egress to 20000Mbit",
+		},
 	];
 
 	test.each(cases)("$what is refused before start", async ({ inst, host, reason }) => {
@@ -477,6 +519,14 @@ describe("the start refuses a workspace whose isolation drifted", () => {
 			{ "limits.memory": "2048MiB", "limits.processes": "1000" },
 		);
 		const fake = fakeIncus(inst, fakeHostNetwork());
+		await expect(provider(fake.client).start("ws-test", START)).resolves.toEqual({
+			ipv4: "127.0.0.1",
+		});
+	});
+
+	// SPEC.md 19.4: a cap is the instance's own eth0, a full copy of the profile's with the limits changed.
+	test("a workspace with a bandwidth cap's own eth0 starts", async () => {
+		const fake = fakeIncus(cappedInstance({}), fakeHostNetwork());
 		await expect(provider(fake.client).start("ws-test", START)).resolves.toEqual({
 			ipv4: "127.0.0.1",
 		});

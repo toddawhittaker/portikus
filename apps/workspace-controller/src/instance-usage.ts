@@ -12,7 +12,7 @@ import {
 import { errorMessage } from "@portikus/observability";
 import { parseIncusSize, readInactiveFileBytes } from "./host.js";
 import { IncusError } from "./incus.js";
-import { Instance, InstanceList, InstanceState } from "./incus-shapes.js";
+import { Instance, InstanceList, InstanceState, Profile } from "./incus-shapes.js";
 import { type InstanceOnHost, parseIdmap, readInstanceProcesses } from "./processes.js";
 import {
 	enc,
@@ -221,6 +221,10 @@ export async function setInstanceLimits(
 		"limits.memory": limits.memoryMiB === null ? null : `${limits.memoryMiB}MiB`,
 		"limits.processes": limits.processes === null ? null : String(limits.processes),
 	};
+	const nic =
+		limits.networkMbit === null
+			? null
+			: await cappedNic(host, limits.networkMbit, signal);
 	const path = `/1.0/instances/${enc(name)}`;
 	const { metadata: inst, etag } = await host.client.getWithEtag(
 		path,
@@ -235,10 +239,57 @@ export async function setInstanceLimits(
 		if (value === null) delete config[key];
 		else config[key] = value;
 	}
+	const devices = { ...(inst.devices ?? {}) };
+	if (!sameDevice(devices.eth0, nic)) {
+		changed = true;
+		if (nic === null) delete devices.eth0;
+		else devices.eth0 = nic;
+	}
 	if (!changed) return;
-	// PATCH cannot remove a config key, so write back as read, ETag-guarded.
-	await host.client.putIfMatch(path, { ...writableFields(inst), config }, etag, signal);
+	// PATCH cannot remove a config key or device, so write back as read, ETag-guarded.
+	await host.client.putIfMatch(
+		path,
+		{ ...writableFields(inst), config, devices },
+		etag,
+		signal,
+	);
 	host.log.info({ instance: name, ...limits }, "instance limits set");
+}
+
+/**
+ * The instance's own eth0 for a bandwidth cap (SPEC.md section 19.4): the profile's eth0
+ * copied in full, read now so its parent and filters are never hard-coded or
+ * stale, with one value for both directions. With no cap the instance has no
+ * eth0 of its own and the profile's applies. Only `limits.*` differ from the
+ * profile's device, which Incus updates on a running NIC in place.
+ */
+async function cappedNic(
+	host: ProviderHost,
+	mbit: number,
+	signal?: AbortSignal,
+): Promise<Record<string, string>> {
+	const profile = await host.client.get(
+		`/1.0/profiles/${enc(host.profile)}`,
+		Profile,
+		signal,
+	);
+	const eth0 = profile.devices?.eth0;
+	if (!eth0) {
+		throw new IncusError(
+			"OPERATION_FAILED",
+			`profile ${host.profile} has no eth0 to copy for a bandwidth cap`,
+		);
+	}
+	return { ...eth0, "limits.ingress": `${mbit}Mbit`, "limits.egress": `${mbit}Mbit` };
+}
+
+function sameDevice(
+	a: Record<string, string> | undefined,
+	b: Record<string, string> | null,
+): boolean {
+	if (!a || !b) return !a && !b;
+	const keys = Object.keys(a);
+	return keys.length === Object.keys(b).length && keys.every((k) => a[k] === b[k]);
 }
 
 /**
