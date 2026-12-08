@@ -8,18 +8,36 @@ export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 
 export class IncusError extends Error {
 	readonly code: ControllerErrorCode;
-	constructor(code: ControllerErrorCode, message: string) {
+	/** The `error_code` of the reply Incus sent, when the error came from one. */
+	readonly replyCode: number | undefined;
+	constructor(code: ControllerErrorCode, message: string, replyCode?: number) {
 		super(message);
 		this.name = "IncusError";
 		this.code = code;
+		this.replyCode = replyCode;
 	}
 }
 
-function failure(message: string): IncusError {
+/**
+ * Incus 7.7 refuses a create for an existing instance with a plain 500 error
+ * reply, not a 409. Exactly that reply for `name` counts as "already exists";
+ * any other 500 stays a failure.
+ */
+export function isInstanceAlreadyExists(err: unknown, name: string): boolean {
+	if (!(err instanceof IncusError)) return false;
+	if (err.code === "ALREADY_EXISTS") return true;
+	return (
+		err.code === "OPERATION_FAILED" &&
+		err.replyCode === 500 &&
+		err.message === `Instance "${name}" already exists`
+	);
+}
+
+function failure(message: string, replyCode?: number): IncusError {
 	if (message.includes("no space") || message.includes("not enough")) {
-		return new IncusError("STORAGE_FULL", message);
+		return new IncusError("STORAGE_FULL", message, replyCode);
 	}
-	return new IncusError("OPERATION_FAILED", message);
+	return new IncusError("OPERATION_FAILED", message, replyCode);
 }
 
 /** A reply in a shape the controller does not know is refused, not trusted. */
@@ -528,7 +546,7 @@ export class IncusClient {
 			return new IncusError("ALREADY_EXISTS", envelope.error ?? "already exists");
 		}
 		if (httpStatus >= 400 && envelope.error) {
-			return failure(envelope.error);
+			return failure(envelope.error, envelope.error_code);
 		}
 		return null;
 	}

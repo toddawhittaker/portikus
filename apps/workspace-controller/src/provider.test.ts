@@ -179,6 +179,57 @@ test("a full pool does not refuse adopting an instance that already exists", asy
 	expect(requests.some((r) => r.includes("/resources"))).toBe(false);
 });
 
+/** Incus 7.7's real reply to creating an instance that already exists. */
+const INCUS_ALREADY_EXISTS = JSON.parse(
+	fs.readFileSync(
+		new URL("./incus-already-exists.fixture.json", import.meta.url),
+		"utf8",
+	),
+) as { httpStatus: number; body: unknown };
+
+/** The pool handler, but the instance create gets `reply` as an HTTP error. */
+function createRefusedWith(status: number, reply: unknown) {
+	const base = poolAt(10, []);
+	return async (req: http.IncomingMessage, res: http.ServerResponse) => {
+		if (req.method === "POST" && req.url?.startsWith("/1.0/instances?")) {
+			await readBody(req);
+			respond(res, status, reply);
+		} else {
+			await base(req, res);
+		}
+	};
+}
+
+test("create on an existing instance takes the already-exists path on Incus 7.7's real reply", async () => {
+	handler = createRefusedWith(
+		INCUS_ALREADY_EXISTS.httpStatus,
+		INCUS_ALREADY_EXISTS.body,
+	);
+	const result = await provider.create("ws-v1dup", SIZES);
+	expect(result.created).toBe(false);
+});
+
+test("a 500 that names a different instance is still a failure", async () => {
+	handler = createRefusedWith(500, {
+		...(INCUS_ALREADY_EXISTS.body as object),
+		error: 'Instance "ws-other" already exists',
+	});
+	await expect(provider.create("ws-v1dup", SIZES)).rejects.toMatchObject({
+		code: "OPERATION_FAILED",
+	});
+});
+
+test("any other 500 on the instance create is still a failure", async () => {
+	handler = createRefusedWith(500, {
+		...(INCUS_ALREADY_EXISTS.body as object),
+		error:
+			'Failed creating instance "ws-v1dup": Instance "ws-v1dup" already exists later',
+	});
+	await expect(provider.create("ws-v1dup", SIZES)).rejects.toMatchObject({
+		code: "OPERATION_FAILED",
+	});
+});
+
 test("the instance create waits long enough for a slow first create, inside the worker's 300 s", async () => {
 	expect(INSTANCE_CREATE_WAIT_SECONDS).toBeGreaterThan(60);
 	expect(INSTANCE_CREATE_WAIT_SECONDS).toBeLessThan(300);
