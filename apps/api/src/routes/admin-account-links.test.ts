@@ -129,6 +129,31 @@ async function notices(userId: string) {
 }
 
 dbDescribe("Administrator linking", () => {
+	test("a course the SSO account was removed from is dropped and named in the audit row", async () => {
+		const carol = await signIn("carol");
+		const alice = await signIn("alice");
+		const course = await courseAccount();
+		const membership = await testDb.db
+			.selectFrom("lti_memberships")
+			.select("context_id")
+			.where("user_id", "=", course.id)
+			.executeTakeFirstOrThrow();
+		await testDb.db
+			.insertInto("lti_membership_removals")
+			.values({ context_id: membership.context_id, user_id: alice.id })
+			.execute();
+
+		const res = await call(carol.jar, "POST", `/admin/users/${alice.id}/links`, {
+			courseUserId: course.id,
+		});
+		expect(res.statusCode).toBe(200);
+		expect(await testDb.db.selectFrom("lti_memberships").selectAll().execute()).toEqual(
+			[],
+		);
+		const [linked] = await audits("user.linked");
+		expect(linked?.metadata).toMatchObject({ removalsKept: [membership.context_id] });
+	});
+
 	test("links, archives, ends sessions, audits with the administrator, and tells the holder", async () => {
 		const carol = await signIn("carol");
 		const alice = await signIn("alice");
@@ -163,6 +188,7 @@ dbDescribe("Administrator linking", () => {
 			result: "ok",
 			metadata: { by: "administrator", courseUserId: course.id, platform: "Test LMS" },
 		});
+		expect(linked?.metadata).not.toHaveProperty("removalsKept");
 		const [archived] = await audits("workspace.archived");
 		expect(archived).toMatchObject({
 			actor: `user:${carol.id}`,
