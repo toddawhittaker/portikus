@@ -53,7 +53,16 @@ test("a repository status accepts a null branch for detached HEAD", () => {
 	expect(parsed.success).toBe(true);
 });
 
-test("a diff status is one of the five kinds and both sides may be null", () => {
+test("a diff status is one of the six kinds and both sides may be null", () => {
+	expect(
+		GitDiff.safeParse({
+			status: "unchanged",
+			before: "same",
+			after: "same",
+			binary: false,
+			tooLarge: false,
+		}).success,
+	).toBe(true);
 	expect(
 		GitDiff.safeParse({
 			status: "A",

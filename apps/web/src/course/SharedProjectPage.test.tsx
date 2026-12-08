@@ -181,6 +181,24 @@ test("a file opens read-only and a change opens its diff", async () => {
 	).toBeDefined();
 });
 
+test("a clean file's diff says no changes in the share view", async () => {
+	serve({
+		[`${BASE}/git/diff?path=src%2Fapp.js`]: () =>
+			json(200, {
+				status: "unchanged",
+				before: "let a = 1;\n",
+				after: "let a = 1;\n",
+				binary: false,
+				tooLarge: false,
+			}),
+	});
+	renderApp(PATH);
+	fireEvent.click(await screen.findByTestId("shared-change-src/app.js"));
+	expect((await screen.findByTestId("shared-diff-status")).textContent).toContain(
+		"No changes",
+	);
+});
+
 test("the first changed file is on show until the instructor picks something", async () => {
 	serve();
 	renderApp(PATH);

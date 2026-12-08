@@ -2067,6 +2067,8 @@ P0 does **not** require graphical controls for:
 
 Students may perform those operations through the coding agent or Git CLI. Any resulting changes must be reflected in the Changes surface and file tree.
 
+A diff of a file whose two sides are byte-identical, such as a clean committed file opened from its tab, reports the status `unchanged` and the view says "No changes" in place of "Modified".
+
 A file's diff view has a small "Compare with" button in the file header. It opens a menu: Last commit (the default), A Git ref…, or A recovery point…. A ref or a point is asked for in a small dialog. The ref the student types The ref is at most 256 characters, with no leading `-`, no control characters and no `..`, and is resolved to a commit with `rev-parse --end-of-options`. A recovery point is read only when the student presses Compare, because the read can take up to a minute (§15.8). The choice is local to the view and is never saved in the layout. There is no Changes list against a ref.
 
 ### 12.7 Agent-session change review

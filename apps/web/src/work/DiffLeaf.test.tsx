@@ -212,6 +212,16 @@ test("a deleted file shows the HEAD side and offers no Open file", async () => {
 	expect(screen.queryByTestId(`diff-open-${PATH}`)).toBeNull();
 });
 
+test("a clean file says no changes instead of modified", async () => {
+	answer = {
+		status: 200,
+		body: diff({ status: "unchanged", before: "same\n", after: "same\n" }),
+	};
+	renderLeaf();
+	await screen.findByTestId(`diff-editor-${PATH}`);
+	expect(screen.getByTestId(`diff-status-${PATH}`).textContent).toBe("No changes");
+});
+
 test("a rename shows the old path and the new one", async () => {
 	answer = { status: 200, body: diff({ status: "R", oldPath: "src/old.ts" }) };
 	renderLeaf();

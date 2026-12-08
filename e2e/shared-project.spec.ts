@@ -238,6 +238,29 @@ test("nothing on the page writes, downloads, or opens a terminal or preview", as
 	}
 });
 
+test("a clean file's diff says no changes", async ({ browser }) => {
+	const shared = await sharedProject(browser);
+	try {
+		const { page, owner, project } = shared;
+		await seedGit(owner.workspaceId, project.slug, {
+			status: status([{ path: "src/app.js", x: ".", y: "M" }]),
+			diffs: {
+				"src/app.js": { ...APP_DIFF, status: "unchanged", before: APP_DIFF.after },
+			},
+		});
+		await page
+			.getByTestId("shared-changes")
+			.getByTestId("shared-change-src/app.js")
+			.click();
+		await expect(page.getByTestId("shared-diff-status")).toContainText("No changes", {
+			timeout: 15_000,
+		});
+		await expect(page.getByTestId("shared-diff-status")).not.toContainText("Modified");
+	} finally {
+		await close(shared);
+	}
+});
+
 test("a change in the workspace shows up on the next refresh", async ({ browser }) => {
 	const shared = await sharedProject(browser);
 	try {
