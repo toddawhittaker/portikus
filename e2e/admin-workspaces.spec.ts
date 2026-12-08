@@ -568,6 +568,11 @@ for (const scheme of ["light", "dark"] as const) {
 		await openAdmin(page);
 		const panel = await openQuotaDetail(page, student.name);
 		await expect(panel.getByTestId("detail-state")).toHaveText("Rebuilding…");
+		// Opening the panel scrolls the page, and a row left under the sticky header
+		// reads as a neighbour of its sort button; the scan is of the layout, not of where it stopped.
+		await page.locator("main").evaluate((main) => {
+			main.scrollTop = 0;
+		});
 		const results = await (await settledAxe(page)).withTags(WCAG_TAGS).analyze();
 		expect(results.violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
 	});
@@ -577,7 +582,7 @@ for (const scheme of ["light", "dark"] as const) {
 test.describe("the Users table layout", () => {
 	test.use({ viewport: { width: 1280, height: 600 } });
 
-	test("five columns, a sticky header, a centred checkbox, no sideways scroll", async ({
+	test("six columns, a sticky header, a centred checkbox, no sideways scroll", async ({
 		page,
 	}) => {
 		const tag = crypto.randomUUID().slice(0, 8);
@@ -597,6 +602,7 @@ test.describe("the Users table layout", () => {
 			"Account",
 			"Role",
 			"Workspace",
+			"Network",
 			"Activity",
 			"Actions",
 		]);
@@ -764,12 +770,16 @@ test.describe("the Users table layout", () => {
 		const table = page.getByTestId("admin-accounts");
 		const fit = await table.evaluate((t) => {
 			const wrap = (t.parentElement as HTMLElement).getBoundingClientRect();
-			const outside = [...t.querySelectorAll("th, td")].filter((cell) => {
+			// Network gives way below 50rem, and a hidden cell has no box to place.
+			const drawn = [...t.querySelectorAll("th, td")].filter(
+				(cell) => cell.getBoundingClientRect().width > 0,
+			);
+			const outside = drawn.filter((cell) => {
 				const box = cell.getBoundingClientRect();
 				return box.left < wrap.left - 0.5 || box.right > wrap.right + 0.5;
 			});
 			// A cell whose content is wider than the cell is clipped or spills.
-			const spilling = [...t.querySelectorAll("th, td")]
+			const spilling = drawn
 				.filter((cell) => cell.scrollWidth > cell.clientWidth + 1)
 				.map((cell) => cell.textContent);
 			// A tag has a fixed height now, so a break shows as a text node drawn on two lines.

@@ -341,6 +341,14 @@ test("the Network column steps aside where the table is narrow, and nothing scro
 		.click();
 	await expect(cell).toBeVisible();
 
+	// Between a phone and a wide window, the six columns do not fit whole: Network goes first, Activity stays.
+	const activity = page.getByTestId(`account-activity-${rows.overridden.userId}`);
+	await page.setViewportSize({ width: 1024, height: 768 });
+	await expect(cell).toBeHidden();
+	await expect(activity).toBeVisible();
+	await page.setViewportSize({ width: 1280, height: 720 });
+	await expect(cell).toBeVisible();
+
 	await expectReflowAt320(page);
 	await expect(cell).toBeHidden();
 	await expect(

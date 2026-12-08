@@ -300,6 +300,13 @@
 .pk-users-wrap {
 	container: users-table / inline-size;
 }
+/* Below 50rem the six columns do not fit whole, so Network gives way first; it is in the panel. */
+@container users-table (width < 50rem) {
+	.pk-table--stack thead th:nth-child(5),
+	.pk-table--stack tbody td:nth-child(5) {
+		display: none;
+	}
+}
 @container users-table (width < 42rem) {
 	.pk-table--stack thead tr {
 		display: flex;
