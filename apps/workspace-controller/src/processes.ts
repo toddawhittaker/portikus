@@ -350,14 +350,17 @@ function isProtected(
 /**
  * One process of the instance by its workspace PID, read on the host, with
  * whether it is protected; null when no process in the instance's cgroup tree
- * has that PID. Nothing runs inside the instance.
+ * has that PID. The walk stops when `signal` aborts, as the worker's budget
+ * ends (ADR 0034). Nothing runs inside the instance.
  */
 export async function findInstanceProcess(
 	src: InstanceOnHost,
 	pid: number,
+	signal?: AbortSignal,
 ): Promise<{ process: HostProcess; protected: boolean } | null> {
 	const level = await workspaceLevel(src);
-	for (const hostPid of await readCgroupMembers(src.cgroupDir)) {
+	for (const hostPid of await readCgroupMembers(src.cgroupDir, signal)) {
+		signal?.throwIfAborted();
 		const p = await readHostProcess(src.procRoot, hostPid, level, src.idmap);
 		if (p?.pid === pid) {
 			return { process: p, protected: isProtected(p, await platformMainPids(src)) };

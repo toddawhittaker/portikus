@@ -175,3 +175,60 @@ test("an abandoned call stops at once rather than watching on", async () => {
 		),
 	).rejects.toThrow("caller left");
 });
+
+test("a call abandoned while the host is watched answers what the host shows so far", async () => {
+	const ac = new AbortController();
+	onExec = async () => {
+		setTimeout(() => ac.abort(new Error("caller left")), 20);
+		return { status: 0 };
+	};
+	await expect(
+		signalInstanceProcess(
+			host(),
+			"ws",
+			96,
+			{ startTicks: 60, signal: "SIGTERM" },
+			ac.signal,
+			{ pollMs: 5 },
+		),
+	).resolves.toEqual({ outcome: "running" });
+});
+
+test("a call abandoned as the process ends is answered exited", async () => {
+	const ac = new AbortController();
+	onExec = async () => {
+		setTimeout(() => {
+			fake.writeStat({ ...MINER, state: "Z" });
+			ac.abort(new Error("caller left"));
+		}, 20);
+		return { status: 0 };
+	};
+	await expect(
+		signalInstanceProcess(
+			host(),
+			"ws",
+			96,
+			{ startTicks: 60, signal: "SIGTERM" },
+			ac.signal,
+			{ pollMs: 5 },
+		),
+	).resolves.toEqual({ outcome: "exited" });
+});
+
+test("a call abandoned after an exec that failed is answered failed", async () => {
+	const ac = new AbortController();
+	onExec = async () => {
+		setTimeout(() => ac.abort(new Error("caller left")), 20);
+		throw new IncusError("TIMEOUT", "exec timed out");
+	};
+	await expect(
+		signalInstanceProcess(
+			host(),
+			"ws",
+			96,
+			{ startTicks: 60, signal: "SIGTERM" },
+			ac.signal,
+			{ pollMs: 5 },
+		),
+	).resolves.toEqual({ outcome: "failed" });
+});

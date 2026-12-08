@@ -202,6 +202,40 @@ dbDescribe("LDAP carry-over", () => {
 		await app.close();
 	});
 
+	test("a mistaken carry-over can be carried back to the directory in force", async () => {
+		const ann = await person("ldap", OLD_NS);
+		const { app, carryOver } = await signIn("carol");
+		const wrong = await carryOver({ ...MOVE, host: "typo.example.edu" });
+		expect(wrong.statusCode, wrong.body).toBe(200);
+		const wrongNs = "ldap:typo.example.edu:636/ou=people,dc=example,dc=edu";
+		expect(await namespaceOf(ann.id)).toBe(wrongNs);
+		// Sign-in is refused now: the directory in force is not the one Ann is bound to.
+		const identity = { issuer: DEX_ACCOUNT_ISSUER, subject: ann.subject };
+		expect(upstreamIssuerOf(VIEW, identity)).not.toBe(await namespaceOf(ann.id));
+
+		const back = await carryOver({
+			host: "ad.example.edu",
+			userBaseDn: "ou=People,dc=example,dc=edu",
+			samePeople: true,
+		});
+		expect(back.statusCode, back.body).toBe(200);
+		expect(back.json()).toEqual({ accounts: 1 });
+		expect(await namespaceOf(ann.id)).toBe(OLD_NS);
+		expect(upstreamIssuerOf(VIEW, identity)).toBe(await namespaceOf(ann.id));
+		expect(await carriedRows()).toHaveLength(2);
+		await app.close();
+	});
+
+	test("a directory no account would move to is refused, whatever it is", async () => {
+		await person("ldap", NEW_NS);
+		const { app, carryOver } = await signIn("carol");
+		const res = await carryOver(MOVE);
+		expect(res.statusCode).toBe(400);
+		expect(res.json().message).toContain("nothing to carry over");
+		expect(await carriedRows()).toEqual([]);
+		await app.close();
+	});
+
 	test("refused while another provider is in force, before setup recorded the base DN, or off apt", async () => {
 		const ann = await person("ldap", OLD_NS);
 		await putView({

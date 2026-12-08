@@ -49,7 +49,7 @@ export async function signalInstanceProcess(
 	options: { pollMs?: number } = {},
 ): Promise<InstanceSignalResponse> {
 	const where = await instanceOnHost(host, name, signal);
-	const found = await findInstanceProcess(where, pid);
+	const found = await findInstanceProcess(where, pid, signal);
 	if (!found) return { outcome: "not_found" };
 	if (found.process.startTicks !== req.startTicks) return { outcome: "changed" };
 	if (found.protected) return { outcome: "protected" };
@@ -79,7 +79,17 @@ export async function signalInstanceProcess(
 			return { outcome: "exited" };
 		}
 		if (Date.now() >= deadline) break;
-		await sleep(pollMs, undefined, { signal });
+		try {
+			await sleep(pollMs, undefined, { signal });
+		} catch (err) {
+			if (!signal?.aborted) throw err;
+			// The caller's budget ran out while the signal was already sent:
+			// answer with what the host shows now, so the stop is still recorded.
+			if (await hostProcessEnded(where.procRoot, hostPid, startTicks)) {
+				return { outcome: "exited" };
+			}
+			break;
+		}
 	}
 	return { outcome: sent ? "running" : "failed" };
 }

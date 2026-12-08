@@ -175,7 +175,20 @@ export async function stopThroughAgent(opts: {
 }
 
 /** How often the API reads the stop request row while it waits. */
-const STOP_POLL_MS = 200;
+export const STOP_POLL_MS = 200;
+
+/** Room left over for clock skew and a slow write, beyond the worker's last possible answer. */
+export const STOP_WAIT_MARGIN_MS = 2000;
+
+/**
+ * How long the API waits for the worker's answer. The worker starts a request
+ * within `PROCESS_STOP_WAIT_MS - PROCESS_SIGNAL_BUDGET_MS` of its being made,
+ * and the controller then has `PROCESS_SIGNAL_BUDGET_MS`, so the worker's last
+ * possible answer is `PROCESS_STOP_WAIT_MS` after the request. The API reads
+ * the row once per `STOP_POLL_MS` and keeps a margin on top, so a stop the
+ * host carried out is never reported as unanswered, with no audit row.
+ */
+export const STOP_WAIT_MS = PROCESS_STOP_WAIT_MS + STOP_POLL_MS + STOP_WAIT_MARGIN_MS;
 
 /** The answer the worker wrote for a stop request, or null when it never came. */
 async function awaitOutcome(
@@ -231,7 +244,7 @@ export async function stopFromHost(opts: {
 			})
 			.returning("id")
 			.executeTakeFirstOrThrow();
-		outcome = await awaitOutcome(db, id, PROCESS_STOP_WAIT_MS);
+		outcome = await awaitOutcome(db, id, STOP_WAIT_MS);
 	} finally {
 		release();
 	}
