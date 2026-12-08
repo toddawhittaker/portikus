@@ -98,7 +98,7 @@ test("Remove user… is typed by name, disables the account for good and keeps i
 	await expect(confirm).toBeDisabled();
 	await dialog.getByLabel(`Type ${lee.name} to confirm`).fill(lee.name);
 	await confirm.click();
-	await expect(page.getByText(`${lee.name} removed`)).toBeVisible();
+	await expect(page.getByText(`${lee.name} removed`, { exact: true })).toBeVisible();
 	await expect(dialog).toHaveCount(0);
 	expect(await account(lee.id)).toMatchObject({
 		upstream_issuer: "removed",
