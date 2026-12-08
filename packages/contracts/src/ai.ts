@@ -40,24 +40,72 @@ export function aiAddressKey(address: string): string {
 	return `${url.protocol}//${aiHost(address)}${port}${url.pathname.replace(/\/+$/, "")}`;
 }
 
+const HTTPS_ONLY = "Give the page's https:// address.";
+const CREDENTIALS = "Leave out the user name and password.";
+
+function hasCredentials(value: string): boolean {
+	try {
+		const url = new URL(value);
+		return url.protocol === "https:" && (url.username !== "" || url.password !== "");
+	} catch {
+		return false;
+	}
+}
+
+/** Why an https address with a public host name on port 443 is not one, or null when it is. */
+function publicHostProblem(value: string): string | null {
+	if (!isHttpsUrl(value)) return hasCredentials(value) ? CREDENTIALS : HTTPS_ONLY;
+	const url = new URL(value);
+	// The URL parser drops a written ":443", so any port left is another one.
+	if (url.port !== "") return "Use port 443; the server's proxy opens no other port.";
+	const host = aiHost(value);
+	if (isIpLiteral(host)) return "Give a host name, not an IP address.";
+	if (isLocalOrPrivateHost(host))
+		return "That is a private or local host; the server reaches public hosts only.";
+	if (!host.includes(".")) return "Give a full host name, such as docs.example.com.";
+	return null;
+}
+
 /**
  * A hosted provider's base address: https on port 443, a host name (no IP
  * literal, no local or private host), no credentials, query or fragment.
- * The server proxy opens hosts on port 443 only. Pricing sources follow the
- * same rule (SPEC.md sections 20.5 and 24.1; private networks are out of
- * reach of the server proxy).
+ * The server proxy opens hosts on port 443 only (SPEC.md sections 20.5 and
+ * 24.1; private networks are out of reach of the server proxy).
  */
 export function isAiBaseUrl(value: string): boolean {
-	if (!isHttpsUrl(value) || value.includes("?") || value.includes("#")) return false;
-	// The URL parser drops a written ":443", so any port left is another one.
-	if (new URL(value).port !== "") return false;
-	const host = aiHost(value);
-	return !isIpLiteral(host) && !isLocalOrPrivateHost(host) && host.includes(".");
+	if (value.includes("?") || value.includes("#")) return false;
+	return publicHostProblem(value) === null;
+}
+
+/**
+ * What is wrong with a pricing page address, in plain words, or null when it
+ * will do. A page is only fetched, so unlike a base address it may carry a
+ * query string; a fragment never reaches the server and is refused. The host
+ * rules are the base address's (SPEC.md sections 20.4 and 24.1).
+ */
+export function priceSourceProblem(value: string): string | null {
+	if (value.includes("#")) {
+		return "Leave out everything from the # on; it never reaches the server.";
+	}
+	return publicHostProblem(value);
+}
+
+export function isPriceSourceUrl(value: string): boolean {
+	return priceSourceProblem(value) === null;
 }
 
 export const AiBaseUrl = z.string().trim().refine(isAiBaseUrl, {
 	message: "Give the provider's https:// address, by host name, on port 443",
 });
+
+/** A pricing page address; the message says what is wrong with it. */
+export const PriceSourceUrl = z
+	.string()
+	.trim()
+	.superRefine((value, ctx) => {
+		const problem = priceSourceProblem(value);
+		if (problem) ctx.addIssue({ code: "custom", message: problem });
+	});
 
 export const AiSettingsView = z.object({
 	enabled: z.boolean(),
@@ -107,7 +155,7 @@ export const UpdateAiSettingsRequest = z
 			.positive()
 			.max(MAX_AI_CONVERSATION_TOKEN_BUDGET)
 			.optional(),
-		priceSources: z.array(AiBaseUrl).max(MAX_AI_PRICE_SOURCES).optional(),
+		priceSources: z.array(PriceSourceUrl).max(MAX_AI_PRICE_SOURCES).optional(),
 		triageEnabled: z.boolean().optional(),
 		triageDailyLimit: z
 			.number()

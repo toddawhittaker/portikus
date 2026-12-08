@@ -146,7 +146,27 @@ test("the contract's limits come back as one message per field", () => {
 		sourceUrl: "https://docs.claude.com:8443/pricing",
 	});
 	expect("errors" in port && port.errors.sourceUrl).toBe(
-		"Give the pricing page's https:// address, by host name, on port 443.",
+		"Use port 443; the server's proxy opens no other port.",
+	);
+	for (const [sourceUrl, message] of [
+		["https://docs.claude.com/pricing#opus", /^Leave out everything from the #/],
+		["https://8.8.8.8/pricing", /^Give a host name, not an IP address/],
+		["https://localhost/pricing", /^That is a private or local host/],
+		["http://docs.claude.com/pricing", /^Give the page's https:\/\/ address/],
+	] as const) {
+		const bad = parseDraft({ ...GOOD, sourceUrl });
+		expect("errors" in bad && bad.errors.sourceUrl, sourceUrl).toMatch(message);
+	}
+});
+
+test("a source page address may carry a query string", () => {
+	const parsed = parseDraft({
+		...GOOD,
+		sourceUrl:
+			"https://developers.openai.com/api/docs/pricing?latest-pricing-expanded=true",
+	});
+	expect("row" in parsed && parsed.row.sourceUrl).toBe(
+		"https://developers.openai.com/api/docs/pricing?latest-pricing-expanded=true",
 	);
 });
 
