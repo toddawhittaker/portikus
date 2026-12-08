@@ -67,10 +67,14 @@ done
 if [ -s "${work}/signal" ]; then
   sig=\$(cat "${work}/signal")
   : >"${work}/signal"
+  # The terminal goes away first, as a dropped SSH session's does.
+  [ ! -s "${work}/reader-pid" ] || kill "\$(cat "${work}/reader-pid")"
   # setup execs the play, so its parent is rotate-secrets.
   kill -s "\${sig}" "\${PPID}"
   exit 130
 fi
+# A play whose output cannot be written dies, as ansible does on a hung-up terminal.
+echo "play output" || { echo "run \$(wc -l <"${work}/setup-runs")" >>"${work}/write-failures"; exit 7; }
 left=\$(cat "${work}/fail-runs" 2>/dev/null || echo 0)
 if [ "\${left}" -gt 0 ]; then
   echo \$((left - 1)) >"${work}/fail-runs"
@@ -98,7 +102,7 @@ EOF
 # A host after a good setup: each secret holds a value made now.
 installed() {
   rm -rf "${etc:?}" "${work:?}/setup-runs" "${work:?}/fail-runs" "${work:?}/ansible" \
-    "${work:?}/runuser-calls" "${work:?}/psql-fails" "${work:?}/signal" "${work:?}/events" "${work:?}/signal-at-delete"
+    "${work:?}/runuser-calls" "${work:?}/psql-fails" "${work:?}/signal" "${work:?}/events" "${work:?}/signal-at-delete" "${work:?}/write-failures" "${work:?}/reader-pid" "${work:?}/terminal"
   mkdir -p "${registry}" "${work}/ansible" "${work}/site-state"
   printf 'portikus_public_host: portikus.example.edu\n' >"${etc}/portikus.yaml"
   printf 'import sys\nsys.exit(0)\n' >"${work}/write-settings"
@@ -310,6 +314,41 @@ check "saying it stopped on an error" grep -q 'rotate-secrets stopped on an erro
 check "the session secret moved before it is back" unchanged session.secret
 check "the events token is untouched" unchanged events-token
 expect_eq "no old copy is left after an error" 0 "$(leftovers)"
+
+echo
+echo "--- a hung-up terminal does not stop the put-back ---"
+echo
+# The terminal is a pipe whose reader the play kills before it signals, so
+# every write after that fails, as it does after SIGHUP.
+installed
+echo HUP >"${work}/signal"
+mkfifo "${work}/terminal"
+cat <"${work}/terminal" >"${work}/out" &
+echo $! >"${work}/reader-pid"
+env PATH="${work}/bin:${PATH}" sh "${cli}" rotate-secrets session.secret events-token >"${work}/terminal" 2>&1
+expect_eq "it exits 1" 1 "$?"
+expect_eq "setup runs again" 2 "$(setup_runs)"
+check "the second setup could write its output" bash -c "[ ! -e '${work}/write-failures' ]"
+check "the old session secret is back" unchanged session.secret
+check "the old events token is back" unchanged events-token
+expect_eq "no old copy is left" 0 "$(leftovers)"
+log="${work}/site-state/rotate-secrets.log"
+wait
+: >"${work}/reader-pid"
+check "the log under the state directory holds the second setup's output" grep -q '^play output$' "${log}"
+check "and says the old secrets are back in force" grep -q 'the old secrets are back in force' "${log}"
+
+# A live terminal sees the same text, and the log is named.
+installed
+echo HUP >"${work}/signal"
+run rotate-secrets session.secret events-token
+check "the message names the log" grep -qF "${log}" "${work}/err"
+check "the terminal gets setup's output too" grep -q '^play output$' "${work}/err"
+check "the log holds it as well" grep -q '^play output$' "${log}"
+installed
+echo 1 >"${work}/fail-runs"
+run rotate-secrets controller.token
+check "a failed setup's put-back is logged as well" grep -q 'the old secrets are back in force' "${log}"
 
 echo
 echo "--- a restore keeps each file's owner, group and mode ---"

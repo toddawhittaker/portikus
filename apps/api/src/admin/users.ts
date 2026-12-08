@@ -198,7 +198,7 @@ export async function loadAdminUser(
 /** The answer to a Remove of an account that was removed already. */
 const ALREADY_REMOVED = "This account was removed already.";
 
-export type DisableRefusal = "self" | "not_found" | "last_administrator" | "removed";
+type DisableRefusal = "self" | "not_found" | "last_administrator" | "removed";
 
 /**
  * Disable an account: end its sessions and preview sessions, and those

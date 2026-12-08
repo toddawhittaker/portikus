@@ -1,12 +1,7 @@
 import type { ApiConfig } from "@portikus/config";
+import { AGENT_KEY_TARGET } from "@portikus/contracts";
 
 type Mode = ApiConfig["NODE_ENV"];
-
-/** The API's own provider-key variables, by the launcher that would use each (SPEC.md §10.6). */
-const PROVIDER_KEY_VARIABLES = {
-	claude: "ANTHROPIC_API_KEY",
-	codex: "OPENAI_API_KEY",
-} as const;
 
 /** A production launch or switch body that would carry a shared provider key. */
 export class InstitutionalKeyRefused extends Error {
@@ -21,17 +16,14 @@ export class InstitutionalKeyRefused extends Error {
 
 /** The provider keys this process itself holds; none may reach a workspace in production. */
 export function sharedProviderKeys(): string[] {
-	return Object.values(PROVIDER_KEY_VARIABLES)
-		.map((name) => process.env[name])
+	return Object.values(AGENT_KEY_TARGET)
+		.map(({ variable }) => process.env[variable])
 		.filter((key): key is string => Boolean(key));
 }
 
-/** `key` in the one variable this launcher reads its provider key from. */
-function keyEnv(
-	agent: "claude" | "codex",
-	key: string,
-): { ANTHROPIC_API_KEY: string } | { OPENAI_API_KEY: string } {
-	return agent === "claude" ? { ANTHROPIC_API_KEY: key } : { OPENAI_API_KEY: key };
+/** `key` in the one variable this launcher reads its provider key from (SPEC.md §10.6). */
+function keyEnv(agent: "claude" | "codex", key: string): Record<string, string> {
+	return { [AGENT_KEY_TARGET[agent].variable]: key };
 }
 
 /**
@@ -48,7 +40,7 @@ export function launcherFields(
 ) {
 	let keys: ReturnType<typeof keyEnv> | undefined;
 	if (agent !== undefined) {
-		const shared = process.env[PROVIDER_KEY_VARIABLES[agent]];
+		const shared = process.env[AGENT_KEY_TARGET[agent].variable];
 		if (ownerKey !== undefined) keys = keyEnv(agent, ownerKey);
 		else if (nodeEnv !== "production" && shared) keys = keyEnv(agent, shared);
 	}
@@ -93,9 +85,9 @@ export function warnProviderKeysInEnv(
 	warn: (message: string) => void,
 ): void {
 	if (nodeEnv !== "production") return;
-	const names = Object.values(PROVIDER_KEY_VARIABLES).filter(
-		(name) => process.env[name],
-	);
+	const names = Object.values(AGENT_KEY_TARGET)
+		.map(({ variable }) => variable)
+		.filter((name) => process.env[name]);
 	if (names.length === 0) return;
 	warn(
 		`${names.join(" and ")} set in production; no shared provider key reaches a workspace, so ${

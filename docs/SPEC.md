@@ -6639,7 +6639,7 @@ administrator stops a process (section 20.1), with `source: "host"` added
 (Epic 91, ADR 0087): `exited` is what the host's `/proc` showed, never the
 workspace's claim; the actor's role tells the two apart. A stop that failed,
 or that no worker answered, may still have sent a signal, so it writes the
-same action with `result` `error` or `no_answer`, `exited` false or null,
+same action with `result` `failed` or `no_answer`, `exited` false or null,
 and `source: "host"` (Epic 91, ADR 0087), and still no process name. An administrator's **Refresh** of a workspace's process list writes
 `workspace.processes_read` (actor `user:<id>`, target the workspace, no
 metadata), because it reads what the student is running.

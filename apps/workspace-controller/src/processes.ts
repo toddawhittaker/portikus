@@ -178,7 +178,7 @@ async function addCgroupProcs(dir: string, members: Set<number>): Promise<void> 
 	}
 }
 
-export interface HostProcess extends StatFields {
+interface HostProcess extends StatFields {
 	hostPid: number;
 	uid: number;
 	rssBytes: number;
@@ -228,7 +228,7 @@ export interface InstanceOnHost {
 	idmap: IdmapEntry[];
 }
 
-export interface HostProcessSource extends InstanceOnHost {
+interface HostProcessSource extends InstanceOnHost {
 	cpuLimit: number;
 	/** Waits between the two samples; one second in production. */
 	wait: () => Promise<void>;

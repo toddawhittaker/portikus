@@ -8,6 +8,7 @@ import {
 } from "@portikus/contracts";
 import { recordAudit } from "@portikus/db";
 import type { FastifyInstance } from "fastify";
+import { sql } from "kysely";
 import { z } from "zod";
 import { sealAgentKey } from "../agent-keys/store.js";
 import { checkKeyRows, KeyFileError, readKeyFile } from "../agent-keys/upload.js";
@@ -95,24 +96,20 @@ export function registerAdminAgentKeyRoutes(
 					continue;
 				}
 				const keyHint = row.key.slice(-4);
-				const existing = await trx
-					.selectFrom("agent_provider_keys")
-					.select("user_id")
-					.where("user_id", "=", row.userId)
-					.where("provider", "=", body.provider)
-					.forUpdate()
-					.executeTakeFirst();
 				const values = {
 					key_sealed: sealAgentKey(config, row.userId, body.provider, row.key),
 					key_hint: keyHint,
 					issued_at: new Date(),
 					issued_by: admin.id,
 				};
-				await trx
+				// One statement decides issued or replaced: a row a concurrent upload
+				// inserted first makes this one an update (xmax is 0 on a fresh row).
+				const { inserted } = await trx
 					.insertInto("agent_provider_keys")
 					.values({ user_id: row.userId, provider: body.provider, ...values })
 					.onConflict((oc) => oc.columns(["user_id", "provider"]).doUpdateSet(values))
-					.execute();
+					.returning(sql<boolean>`(xmax = 0)`.as("inserted"))
+					.executeTakeFirstOrThrow();
 				// The hint only: the key and its sealed form never reach an audit row.
 				await recordAudit(trx, {
 					actor: `user:${admin.id}`,
@@ -122,12 +119,12 @@ export function registerAdminAgentKeyRoutes(
 					metadata: {
 						provider: body.provider,
 						keyHint,
-						replaced: existing !== undefined,
+						replaced: !inserted,
 					},
 				});
 				out.push({
 					...pick(row),
-					outcome: existing ? "replaced" : "issued",
+					outcome: inserted ? "issued" : "replaced",
 					keyHint,
 					reason: null,
 				});

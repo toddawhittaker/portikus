@@ -447,7 +447,7 @@ dbTest(
 		// process name and no notification (SPEC.md 24.11).
 		expect(await audits()).toEqual([
 			expect.objectContaining({
-				result: "error",
+				result: "failed",
 				metadata: { pid: 7, signal: "SIGTERM", exited: false, source: "host" },
 			}),
 		]);
