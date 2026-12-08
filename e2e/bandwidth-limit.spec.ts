@@ -349,7 +349,11 @@ test("the Network column steps aside where the table is narrow, and nothing scro
 	await page.setViewportSize({ width: 1280, height: 720 });
 	await expect(cell).toBeVisible();
 
+	// Opening the panel narrowed the filter to that one name; widen it to the three again, as a phone shows them.
+	await page.getByTestId("admin-filter-text").fill(rows.word);
+	await expect(page.locator("[data-testid^=account-row-]")).toHaveCount(3);
 	await expectReflowAt320(page);
+	await expect(page.locator("[data-testid^=account-row-]")).toHaveCount(3);
 	await expect(cell).toBeHidden();
 	await expect(
 		page.getByRole("button", { name: `Show details for ${rows.onSite.name}` }),
