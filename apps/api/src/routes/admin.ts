@@ -563,15 +563,18 @@ export function registerAdminRoutes(app: FastifyInstance, deps: ServerDeps): voi
 				.set({ disabled_at: null, updated_at: now })
 				.where("id", "=", id)
 				// A Remove that committed since the check above still wins.
-				.where((eb) =>
-					eb.or([
-						eb("upstream_issuer", "is", null),
-						eb("upstream_issuer", "!=", REMOVED_NAMESPACE),
-					]),
-				)
+				.where("upstream_issuer", "is distinct from", REMOVED_NAMESPACE)
 				.returning(USER_COLUMNS)
 				.executeTakeFirst();
-			if (!row) return null;
+			if (!row) {
+				// The row is there but the guard held it: a Remove won the race.
+				const exists = await trx
+					.selectFrom("users")
+					.select("id")
+					.where("id", "=", id)
+					.executeTakeFirst();
+				return exists ? ("removed" as const) : null;
+			}
 			// No link sent before the disable comes back with the account.
 			await revokeAccountEmailTokens(trx, id);
 			await recordAudit(trx, {
@@ -593,6 +596,9 @@ export function registerAdminRoutes(app: FastifyInstance, deps: ServerDeps): voi
 			}
 			return row;
 		});
+		if (updated === "removed") {
+			return sendError(reply, 409, "ACCOUNT_REMOVED", ACCOUNT_REMOVED);
+		}
 		if (!updated) {
 			return sendError(reply, 404, "NOT_FOUND", "User not found");
 		}

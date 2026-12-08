@@ -16,7 +16,6 @@ import { REMOVED_NAMESPACE } from "../site/removed-namespace.js";
 
 const NOT_UPSTREAM =
 	"This account does not sign in through single sign-on or LDAP. A password account has its own Remove.";
-const ALREADY_REMOVED = "This account was removed already.";
 
 /**
  * Remove a single sign-on or LDAP account (SPEC.md sections 20.1, 24.13):
@@ -49,7 +48,7 @@ export function registerAdminSsoUserRoutes(
 			if (refused) return reply;
 			const row = await db
 				.selectFrom("users")
-				.select(["oidc_issuer", "oidc_subject", "upstream_issuer"])
+				.select(["oidc_issuer", "oidc_subject"])
 				.where("id", "=", id)
 				.executeTakeFirst();
 			if (!row) return sendError(reply, 404, "NOT_FOUND", "User not found");
@@ -57,14 +56,12 @@ export function registerAdminSsoUserRoutes(
 			if (connector === null) {
 				return sendError(reply, 400, "VALIDATION_FAILED", NOT_UPSTREAM);
 			}
-			if (row.upstream_issuer === REMOVED_NAMESPACE) {
-				return sendError(reply, 409, "ACCOUNT_REMOVED", ALREADY_REMOVED);
-			}
 			const metadata = requestMetadata(request);
 			const result = await disableUser(db, {
 				actorId: actor.id,
 				targetId: id,
 				metadata,
+				refuseRemoved: true,
 				alsoInTransaction: async (trx) => {
 					await revokeKeys(trx, { userId: id }, actor.id, {
 						reason: "user_disabled",

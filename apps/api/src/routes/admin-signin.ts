@@ -231,8 +231,8 @@ export function registerAdminSigninRoutes(
 		if (view.provider !== "ldap") {
 			return sendError(reply, 409, "SITE_UNAVAILABLE", NOT_LDAP);
 		}
-		const current = providerNamespace(view);
-		if (current === null) return sendError(reply, 409, "SITE_UNAVAILABLE", SETUP_FIRST);
+		if (providerNamespace(view) === null)
+			return sendError(reply, 409, "SITE_UNAVAILABLE", SETUP_FIRST);
 		const namespace = ldapNamespace(body.host, body.userBaseDn);
 		const accounts = await carryOverAccounts(
 			db,

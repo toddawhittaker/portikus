@@ -75,12 +75,13 @@ async function reinstallNote(
 	const image = await currentImage(options.imageVersionPath);
 	const installed = installedPackages(await readFile(options.dpkgStatusPath, "utf8"));
 	// The header is ignored here: the dialog lists these after a dismissal too.
+	// Both lists are capped, so the command a student copies stays bounded.
 	const missing = list.packages
 		.filter((name) => !installed.has(name))
 		.slice(0, REINSTALL_MISSING_MAX);
 	// Without both versions a rebuild cannot be told from a list never refreshed.
 	if (!image || !list.image || list.image === image) return { packages: [], missing };
-	return { packages: list.packages.filter((name) => !installed.has(name)), missing };
+	return { packages: missing, missing };
 }
 
 /** Rewrite the header to the running image, so the note does not come back. */

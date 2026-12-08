@@ -6,6 +6,7 @@ import type { Kysely } from "kysely";
 import { revokeAccountEmailTokens } from "../account-email/tokens.js";
 import type { ServerDeps } from "../deps.js";
 import { sendError } from "../http.js";
+import { endSessions } from "../sessions/end-sessions.js";
 import { REMOVED_NAMESPACE } from "../site/removed-namespace.js";
 import {
 	countActiveByWorkspace,
@@ -193,7 +194,10 @@ export async function loadAdminUser(
 	return (await listAdminUsers(deps)).find((user) => user.id === id) ?? null;
 }
 
-export type DisableRefusal = "self" | "not_found" | "last_administrator";
+/** The answer to a Remove of an account that was removed already. */
+const ALREADY_REMOVED = "This account was removed already.";
+
+export type DisableRefusal = "self" | "not_found" | "last_administrator" | "removed";
 
 /**
  * Disable an account: end its sessions and preview sessions, and those
@@ -208,6 +212,8 @@ export async function disableUser(
 		targetId: string;
 		/** The request's metadata, recorded on the audit row as `user.enabled` does. */
 		metadata: Record<string, unknown>;
+		/** Refuse an account removed already, decided on the locked row (SPEC.md section 24.13). */
+		refuseRemoved?: boolean;
 		alsoInTransaction?: (trx: Kysely<Database>) => Promise<void>;
 	},
 ): Promise<{ ok: true } | { ok: false; reason: DisableRefusal }> {
@@ -226,7 +232,7 @@ export async function disableUser(
 		// disabling each other at once cannot both succeed.
 		const locked = await trx
 			.selectFrom("users")
-			.select(["id", "role", "disabled_at"])
+			.select(["id", "role", "disabled_at", "upstream_issuer"])
 			.where((eb) =>
 				eb.or([
 					eb("id", "=", id),
@@ -237,6 +243,9 @@ export async function disableUser(
 			.forUpdate()
 			.execute();
 		const target = locked.find((user) => user.id === id);
+		if (input.refuseRemoved && target?.upstream_issuer === REMOVED_NAMESPACE) {
+			return { ok: false, reason: "removed" } as const;
+		}
 		const otherAdmins = locked.filter(
 			(user) =>
 				user.id !== id && user.role === "administrator" && user.disabled_at === null,
@@ -257,16 +266,7 @@ export async function disableUser(
 			.execute();
 		// A launch through a linked course account belongs to the SSO account; its
 		// preview sessions go with it (SPEC.md section 5.3).
-		await trx
-			.deleteFrom("sessions")
-			.where((eb) => eb.or([eb("user_id", "=", id), eb("course_user_id", "=", id)]))
-			.execute();
-		await trx
-			.updateTable("preview_sessions")
-			.set({ revoked_at: now })
-			.where("user_id", "=", id)
-			.where("revoked_at", "is", null)
-			.execute();
+		await endSessions(trx, { userId: id, includeCourseLaunches: true });
 		await trx
 			.updateTable("workspaces")
 			.set({ desired_state: "stopped", updated_at: now })
@@ -300,6 +300,8 @@ export function sendDisableRefusal(
 				"VALIDATION_FAILED",
 				"You cannot disable your own account.",
 			);
+		case "removed":
+			return sendError(reply, 409, "ACCOUNT_REMOVED", ALREADY_REMOVED);
 		case "last_administrator":
 			return sendError(
 				reply,

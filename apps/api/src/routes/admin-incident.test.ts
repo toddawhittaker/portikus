@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import { AuditEvent, EndSessionsResponse, IncidentSettings } from "@portikus/contracts";
 import { dbTest } from "@portikus/db/testing";
-import { beforeEach, expect } from "vitest";
+import { beforeEach, expect, vi } from "vitest";
 import { createPreviewLookupCache, createPreviewSession } from "../preview/store.js";
 import { localAdministrator, proveStepUp, sendAs } from "../testing/step-up.js";
 import { PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
@@ -12,12 +12,33 @@ import { PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
  * export, the audit retention hold, end every session and staff only.
  */
 
+/** Lets a test make the audit query fail after some batches, as a dropped database would. */
+const queries = vi.hoisted(() => ({
+	calls: 0,
+	failAfter: undefined as number | undefined,
+}));
+vi.mock("../admin/audit-rows.js", async (importOriginal) => {
+	const original = await importOriginal<typeof import("../admin/audit-rows.js")>();
+	return {
+		...original,
+		auditRows: async (...args: Parameters<typeof original.auditRows>) => {
+			queries.calls += 1;
+			if (queries.failAfter !== undefined && queries.calls > queries.failAfter) {
+				throw new Error("terminating connection due to administrator command");
+			}
+			return original.auditRows(...args);
+		},
+	};
+});
+
 const world = useApiWorld();
 
 let carol: CookieJar;
 let alice: CookieJar;
 
 beforeEach(async () => {
+	queries.calls = 0;
+	queries.failAfter = undefined;
 	carol = new CookieJar();
 	alice = new CookieJar();
 	await loginAs(world.app, "carol", carol);
@@ -204,6 +225,49 @@ dbTest(
 		expect(new Set(ids).size).toBe(ids.length);
 		expect(events.at(-1)?.metadata).toEqual({ n: 0 });
 		expect(events[1]?.targetName).toBe("Alice Student");
+	},
+);
+
+dbTest(
+	"an export that fails part way ends as a broken download, not a clean 200",
+	async () => {
+		const aliceId = await idOf("alice");
+		await world.db
+			.insertInto("audit_events")
+			.values(
+				Array.from({ length: 1500 }, () => ({
+					actor: "worker",
+					target: aliceId,
+					action: "workspace.started",
+					result: "ok",
+				})),
+			)
+			.execute();
+		// The first batch goes out; the second query fails.
+		queries.failAfter = 1;
+		const base = await world.app.listen({ port: 0, host: "127.0.0.1" });
+		const res = await fetch(`${base}/admin/audit/export`, {
+			method: "POST",
+			headers: {
+				...csrfHeaders(carol, PUBLIC_URL),
+				"content-type": "application/json",
+			},
+			body: "{}",
+		});
+		// The headers had gone, so the status is 200; the body must not end cleanly.
+		expect(res.status).toBe(200);
+		const reader = res.body?.getReader();
+		let received = 0;
+		const drain = async () => {
+			for (;;) {
+				const chunk = await reader?.read();
+				if (!chunk || chunk.done) return;
+				received += chunk.value.length;
+			}
+		};
+		await expect(drain()).rejects.toThrow();
+		// Part of the file did arrive, so a client that ignored the break would keep it.
+		expect(received).toBeGreaterThan(0);
 	},
 );
 

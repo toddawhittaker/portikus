@@ -20,6 +20,7 @@ import {
 import type { AdminUser, AdminUserList, Role } from "@portikus/contracts";
 import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
+import { sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { REMOVED_NAMESPACE } from "../site/removed-namespace.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
@@ -136,6 +137,20 @@ async function auditRows(action: string) {
 		.execute();
 }
 
+/** Waits until some statement of this database is blocked on a row lock. */
+async function waitForLockWaiter(): Promise<void> {
+	for (let i = 0; i < 100; i++) {
+		const { rows } = await sql<{ n: number }>`
+			select count(*)::int as n from pg_stat_activity
+			where datname = current_database() and wait_event_type = 'Lock'`.execute(
+			testDb.db,
+		);
+		if ((rows[0]?.n ?? 0) > 0) return;
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	}
+	throw new Error("no statement waited on a lock");
+}
+
 async function listed(jar: CookieJar, id: string): Promise<AdminUser | undefined> {
 	const res = await app.inject({
 		method: "GET",
@@ -239,6 +254,47 @@ dbDescribe("Remove for a single sign-on or LDAP account", () => {
 		expect(again.statusCode).toBe(409);
 		expect(again.json()).toMatchObject({ code: "ACCOUNT_REMOVED" });
 		expect(await auditRows("user.removed")).toHaveLength(1);
+	});
+
+	test("two Removes at once: one wins, the other is refused and writes nothing", async () => {
+		const carol = await adminJar();
+		const id = await account("ldap", { role: "student" });
+		const results = await Promise.all([
+			post(carol, `/admin/users/${id}/remove`),
+			post(carol, `/admin/users/${id}/remove`),
+		]);
+		expect(results.map((res) => res.statusCode).sort()).toEqual([200, 409]);
+		const refused = results.find((res) => res.statusCode === 409);
+		expect(refused?.json()).toMatchObject({ code: "ACCOUNT_REMOVED" });
+		expect(await auditRows("user.removed")).toHaveLength(1);
+		expect(await auditRows("user.disabled")).toHaveLength(1);
+		expect(await auditRows("api_key.revoked")).toHaveLength(1);
+	});
+
+	test("an Enable that loses the race with a Remove answers 409, not 404", async () => {
+		const carol = await adminJar();
+		const id = await account("ldap", { role: "student" });
+		let enable: ReturnType<typeof post> | undefined;
+		await testDb.db.transaction().execute(async (trx) => {
+			await trx
+				.selectFrom("users")
+				.select("id")
+				.where("id", "=", id)
+				.forUpdate()
+				.execute();
+			// The Enable passes its first check, then waits on the row this transaction holds.
+			enable = post(carol, `/admin/users/${id}/enable`);
+			await waitForLockWaiter();
+			await trx
+				.updateTable("users")
+				.set({ upstream_issuer: REMOVED_NAMESPACE })
+				.where("id", "=", id)
+				.execute();
+		});
+		const res = await enable;
+		expect(res?.statusCode, res?.body).toBe(409);
+		expect(res?.json()).toMatchObject({ code: "ACCOUNT_REMOVED" });
+		expect(await auditRows("user.enabled")).toEqual([]);
 	});
 
 	test("a local password, a course account and a missing account are refused", async () => {
