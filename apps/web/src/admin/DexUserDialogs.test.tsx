@@ -41,6 +41,7 @@ function row(
 		disabledAt: null,
 		shutdownGraceSeconds: null,
 		dexLocal: false,
+		upstream: null,
 		retentionHold: false,
 		preferredUsername: null,
 		issuer: "https://login.example.edu/dex",
@@ -56,6 +57,7 @@ const CAROL = row(ADMIN.id, "Carol Admin", {
 	role: "administrator",
 	providerRole: "administrator",
 	dexLocal: true,
+	upstream: null,
 });
 const SSO = row(USER.id, "Alice Example");
 
@@ -97,6 +99,7 @@ function stub({ dexUsers = true, accountEmail = false, refusal, dana }: Options 
 			if (url === "/admin/dex-users") {
 				const created = row("55555555-5555-4555-8555-555555555555", "Erin Example", {
 					dexLocal: true,
+					upstream: null,
 				});
 				users = [...users, created];
 				const emailed = JSON.parse(String(init.body)).sendLink === true;
@@ -113,6 +116,7 @@ function stub({ dexUsers = true, accountEmail = false, refusal, dana }: Options 
 				const removed = {
 					...DANA,
 					dexLocal: false,
+					upstream: null,
 					disabledAt: "2026-09-24T00:00:00.000Z",
 				};
 				users = users.map((user) => (user.id === DANA.id ? removed : user));

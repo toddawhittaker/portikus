@@ -8,7 +8,8 @@ import { fileURLToPath } from "node:url";
 import { DEX_ACCOUNT_ISSUER, dexConnectorId, dexSubject } from "@portikus/auth";
 import type { SiteView } from "@portikus/contracts";
 import { describe, expect, it } from "vitest";
-import { providerConnector, upstreamIssuerOf } from "./signin.js";
+import { REMOVED_NAMESPACE } from "./removed-namespace.js";
+import { ldapNamespace, providerConnector, upstreamIssuerOf } from "./signin.js";
 
 const FIXTURE = fileURLToPath(
 	new URL(
@@ -18,6 +19,7 @@ const FIXTURE = fileURLToPath(
 );
 
 interface Table {
+	removed: string;
 	namespaces: {
 		view: Partial<SiteView> & Pick<SiteView, "provider">;
 		namespace: string;
@@ -44,4 +46,23 @@ describe("the upstream namespace table shared with setup", () => {
 			expect(dexConnectorId(subject)).toBe(connector);
 		},
 	);
+
+	it("an LDAP carry-over keys a directory as the view of it does", () => {
+		for (const { view, namespace } of table.namespaces) {
+			if (
+				view.provider !== "ldap" ||
+				!view.ldapHost ||
+				view.ldapUserBaseDn === undefined
+			)
+				continue;
+			expect(ldapNamespace(view.ldapHost, view.ldapUserBaseDn)).toBe(namespace);
+		}
+	});
+
+	it("a removed account's value is setup's, and no provider's namespace", () => {
+		expect(REMOVED_NAMESPACE).toBe(table.removed);
+		expect(table.namespaces.map((row) => row.namespace)).not.toContain(
+			REMOVED_NAMESPACE,
+		);
+	});
 });

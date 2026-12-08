@@ -371,6 +371,7 @@ export const ROUTE_POLICY: Record<string, RoutePolicy> = {
 	"PUT /admin/users/:id/settings": { access: "admin" },
 	"PUT /admin/users/:id/retention-hold": { access: "admin" },
 	"POST /admin/users/:id/disable": { access: "admin" },
+	"POST /admin/users/:id/remove": { access: "admin" },
 	// Re-enabling a staff account checks the step-up in the route.
 	"POST /admin/users/:id/enable": { access: "admin" },
 	"POST /admin/users/:id/promote": adminStepUp,
@@ -393,6 +394,7 @@ export const ROUTE_POLICY: Record<string, RoutePolicy> = {
 	"POST /admin/signin": adminStepUp,
 	"POST /admin/signin/keep": adminStepUp,
 	"POST /admin/signin/rollback": adminStepUp,
+	"POST /admin/signin/ldap-carry-over": adminStepUp,
 	"POST /admin/signin/test": { access: "admin" },
 	"GET /admin/invitations": { access: "admin" },
 	"HEAD /admin/invitations": { access: "admin" },

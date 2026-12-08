@@ -297,6 +297,7 @@ export const NOT_EXPOSED: Readonly<Record<string, NotExposed>> = {
 			"POST /admin/signin/keep",
 			"POST /admin/signin/rollback",
 			"POST /admin/signin/test",
+			"POST /admin/signin/ldap-carry-over",
 		],
 		BROWSER_TRIAL,
 	),

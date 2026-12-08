@@ -298,6 +298,10 @@ def dex_connector_id(subject):
     return data[at:].decode("utf-8", "replace")
 
 
+# What a removed single sign-on or LDAP account holds in users.upstream_issuer: no namespace takes
+# it, so such an account never counts (apps/api's REMOVED_NAMESPACE, SPEC.md section 24.13).
+REMOVED_NAMESPACE = "removed"
+
 # Read-only; a server with no portikus database or no users table yet has no accounts.
 ACCOUNTS_SQL = """\
 SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'portikus') AS has_db \\gset
@@ -306,14 +310,16 @@ SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'portikus') AS has_db \
 SELECT to_regclass('public.users') IS NOT NULL AS has_users \\gset
 \\if :has_users
 SELECT oidc_subject FROM users WHERE oidc_issuer = '%s'
-  AND (upstream_issuer IS NULL OR upstream_issuer <> :'namespace');
+  AND (upstream_issuer IS NULL
+       OR (upstream_issuer <> :'namespace' AND upstream_issuer <> '%s'));
 \\endif
 \\endif
-""" % DEX_ACCOUNT_ISSUER
+""" % (DEX_ACCOUNT_ISSUER, REMOVED_NAMESPACE)
 
 
 def account_subjects(namespace):
-    """Subjects of Dex accounts not bound to `namespace`, or None when they cannot be read."""
+    """Subjects of Dex accounts neither bound to `namespace` nor removed, or None when they cannot be
+    read."""
     try:
         if shutil.which("psql") is None:
             return []
@@ -333,9 +339,14 @@ SWITCH_REFUSED = """
 Changed through setup, someone from the new {what} could reach an
 account that is not theirs.
 
-Make this change on the Admin page's Sign-in tab instead: it tries the new
-{what} first, and keeping it with "These are the same people" carries the
-accounts over. Or remove those accounts on the Admin page's Users tab first.
+Two ways out, on the Admin page:
+- Carry the accounts over on the Sign-in tab. For a new LDAP server or
+  base DN, use "Carry accounts over" and tick "These are the same people",
+  then run setup with the new values. For another provider, make the change
+  there: it tries the new {what} first, and keeping it with "These are the
+  same people" carries the accounts over.
+- Or remove those accounts on the Users tab ("Remove user..." in each
+  account's menu), when the new {what}'s people are not the same.
 {tail}
 """
 NON_ASCII = """

@@ -1,9 +1,17 @@
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { type Browser, expect, type Page, test } from "@playwright/test";
+import { dexSubject } from "../packages/auth/dist/dex-subject.js";
 import { MOCK_USERS } from "../packages/auth/dist/testing/mock-oidc.js";
 import type { SiteView } from "../packages/contracts/dist/site.js";
-import { expectNoViolations, loginAs, MOCK_ISSUER, openAdmin, query } from "./helpers";
+import {
+	expectNoViolations,
+	expectReflowAt320,
+	loginAs,
+	MOCK_ISSUER,
+	openAdmin,
+	query,
+} from "./helpers";
 import {
 	playSiteJob,
 	putInstallAnswers,
@@ -358,4 +366,155 @@ test("Keep without the box leaves accounts with the earlier issuer, and refuses 
 	);
 	expect(sessions).toEqual([]);
 	await olga.context.close();
+});
+
+// Carrying LDAP accounts over to a new directory server or user base DN
+// (SPEC.md sections 20.1, 24.13): the form shows only while LDAP is in force,
+// and setup's guard then passes for exactly that directory.
+const LDAP_ANSWERS =
+	"portikus_admin_email: admin@example.edu\nportikus_dex_upstream: ldap\n" +
+	"portikus_ldap_host: ad.example.edu\nportikus_ldap_user_base_dn: ou=People,dc=example,dc=edu\n" +
+	"portikus_public_host: portikus.example.edu\nportikus_storage: file\n" +
+	"portikus_storage_size: 100\nportikus_tls: internal\n";
+const LDAP_VIEW: SiteView = {
+	...DEX_VIEW,
+	provider: "ldap",
+	ldapHost: "ad.example.edu",
+	ldapUserBaseDn: "ou=People,dc=example,dc=edu",
+};
+const OLD_DIRECTORY = "ldap:ad.example.edu:636/ou=people,dc=example,dc=edu";
+const NEW_DIRECTORY = "ldap:ad2.example.edu:3269/ou=people,dc=example,dc=edu";
+const SHOTS = process.env.E2E_SHOTS_DIR;
+
+/** An LDAP account bound to the directory in force; returns its id. */
+async function ldapAccount(name: string): Promise<string> {
+	const subject = dexSubject(`uid=${name},ou=People,dc=example,dc=edu`, "ldap");
+	const [row] = await query<{ id: string }>(
+		`INSERT INTO users (oidc_issuer, oidc_subject, display_name, role, upstream_issuer)
+		 VALUES ('urn:portikus:dex', $1, $2, 'student', $3)
+		 ON CONFLICT (oidc_issuer, oidc_subject) DO UPDATE SET upstream_issuer = $3
+		 RETURNING id`,
+		[subject, name, OLD_DIRECTORY],
+	);
+	if (!row) throw new Error("no account");
+	return row.id;
+}
+
+async function namespaceOf(id: string): Promise<string | null> {
+	const [row] = await query<{ upstream_issuer: string | null }>(
+		"SELECT upstream_issuer FROM users WHERE id = $1",
+		[id],
+	);
+	return row?.upstream_issuer ?? null;
+}
+
+test("LDAP accounts carry over to a new directory, checked in dark mode first", async ({
+	page,
+}) => {
+	await putInstallAnswers(LDAP_ANSWERS);
+	await putView(LDAP_VIEW);
+	const ann = await ldapAccount(`ann-${Date.now()}`);
+	const bob = await ldapAccount(`bob-${Date.now()}`);
+	await page.emulateMedia({ colorScheme: "dark" });
+	await openAdmin(page);
+	await page.goto("/admin/signin");
+	const group = page.getByTestId("admin-signin-ldap");
+	await expect(group.getByRole("heading", { name: "Moving to a new directory?" })).toBeVisible();
+	await expect(group).toContainText("In use now: ad.example.edu");
+	await expect(group).toContainText("Users tab");
+	if (SHOTS) await group.screenshot({ path: `${SHOTS}/ldap-carry-dark.png` });
+	await expectNoViolations(page, "[data-testid=admin-signin-ldap]");
+
+	// Nothing filled: the host is first to fix, and takes the keyboard.
+	await group.getByTestId("ldap-carry-submit").click();
+	await expect(group.getByLabel("New directory server")).toBeFocused();
+	await expect(group.getByLabel("New directory server")).toHaveAttribute(
+		"aria-invalid",
+		"true",
+	);
+	await expect(group).toContainText("Give the user base DN");
+	// The same-people box is the confirmation; without it nothing is asked.
+	await group.getByLabel("New directory server").fill("ad2.example.edu:3269");
+	await group.getByLabel("New user base DN").fill("ou=People,dc=example,dc=edu");
+	await group.getByTestId("ldap-carry-submit").click();
+	const box = group.getByRole("checkbox", { name: "These are the same people" });
+	await expect(box).toBeFocused();
+	await expect(group.getByRole("alert")).toContainText("remove the old accounts");
+	if (SHOTS) await group.screenshot({ path: `${SHOTS}/ldap-carry-errors-dark.png` });
+	await expectNoViolations(page, "[data-testid=admin-signin-ldap]");
+	await page.emulateMedia({ colorScheme: "light" });
+	await expectNoViolations(page, "[data-testid=admin-signin-ldap]");
+	await page.emulateMedia({ colorScheme: "dark" });
+
+	// By keyboard: tick the box, then submit.
+	await page.keyboard.press("Space");
+	await expect(box).toBeChecked();
+	await group.getByTestId("ldap-carry-submit").press("Enter");
+	const dialog = page.getByTestId("ldap-carry-confirm");
+	await expect(dialog).toContainText("Carry LDAP accounts over to ad2.example.edu:3269?");
+	await expect(dialog).toContainText("LDAP sign-in is refused until you do");
+	if (SHOTS) await dialog.screenshot({ path: `${SHOTS}/ldap-carry-confirm-dark.png` });
+	await expectNoViolations(page, "[data-testid=ldap-carry-confirm]");
+	// Cancelled, nothing moves.
+	await page.keyboard.press("Escape");
+	await expect(dialog).toHaveCount(0);
+	expect(await namespaceOf(ann)).toBe(OLD_DIRECTORY);
+
+	await group.getByTestId("ldap-carry-submit").click();
+	await dialog.getByRole("button", { name: "Carry accounts over" }).click();
+	const done = group.getByTestId("ldap-carry-done");
+	await expect(done).toContainText(/\d+ LDAP accounts? now belong to ad2\.example\.edu:3269/);
+	await expect(done).toContainText("sudo portikus setup");
+	await expect(done).toBeFocused();
+	await expect(group.getByLabel("New directory server")).toHaveValue("");
+	if (SHOTS) await group.screenshot({ path: `${SHOTS}/ldap-carry-done-dark.png` });
+	await expectNoViolations(page, "[data-testid=admin-signin-ldap]");
+	await page.emulateMedia({ colorScheme: "light" });
+	if (SHOTS) await group.screenshot({ path: `${SHOTS}/ldap-carry-done-light.png` });
+	await expectNoViolations(page, "[data-testid=admin-signin-ldap]");
+
+	expect(await namespaceOf(ann)).toBe(NEW_DIRECTORY);
+	expect(await namespaceOf(bob)).toBe(NEW_DIRECTORY);
+	const [audit] = await query<{ target: string; metadata: Record<string, unknown> }>(
+		"SELECT target, metadata FROM audit_events WHERE action = 'settings.signin_accounts_carried' ORDER BY id DESC LIMIT 1",
+	);
+	expect(audit).toMatchObject({
+		target: "ldap",
+		metadata: { connector: "ldap", upstreamIssuer: NEW_DIRECTORY },
+	});
+	// The API asks no root job for it: setup applies the directory.
+	expect(await readdir(SITE_JOBS_DIR)).not.toContainEqual(
+		expect.stringMatching(/^request-/),
+	);
+});
+
+test("the directory in force is refused, and the form fits a phone", async ({ page }) => {
+	await putInstallAnswers(LDAP_ANSWERS);
+	await putView(LDAP_VIEW);
+	await page.emulateMedia({ colorScheme: "dark" });
+	await openAdmin(page);
+	await page.goto("/admin/signin");
+	const group = page.getByTestId("admin-signin-ldap");
+	await group.getByLabel("New directory server").fill("AD.Example.EDU:636");
+	await group.getByLabel("New user base DN").fill("OU=People, DC=example,dc=edu");
+	await group.getByRole("checkbox", { name: "These are the same people" }).check();
+	await group.getByTestId("ldap-carry-submit").click();
+	await page
+		.getByTestId("ldap-carry-confirm")
+		.getByRole("button", { name: "Carry accounts over" })
+		.click();
+	await expect(group.getByTestId("ldap-carry-error")).toContainText("directory in force");
+	await expect(group.getByTestId("ldap-carry-done")).toHaveCount(0);
+	await expectReflowAt320(page);
+	await expectNoViolations(page, "[data-testid=admin-signin-ldap]");
+});
+
+test("the carry-over form is not offered off LDAP", async ({ page }) => {
+	await putInstallAnswers(ANSWERS);
+	await putView(DEX_VIEW);
+	await openAdmin(page);
+	await page.goto("/admin/signin");
+	await expect(page.getByTestId("admin-signin-sso")).toBeVisible();
+	await expect(page.getByTestId("sso-current")).toContainText("Local accounts only");
+	await expect(page.getByTestId("admin-signin-ldap")).toHaveCount(0);
 });

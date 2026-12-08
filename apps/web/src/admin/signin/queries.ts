@@ -6,6 +6,8 @@ import {
 	CourseProfileResponse,
 	CourseRemovalsResponse,
 	isJobActive,
+	type LdapCarryOver,
+	LdapCarryOverResponse,
 	SITE_JOB_STALE_MS,
 	type SigninSettings,
 	SiteJobView,
@@ -170,5 +172,13 @@ export function useEndTrial() {
 				samePeople ? { trialId, samePeople } : { trialId },
 			),
 		onSuccess: () => client.invalidateQueries({ queryKey: signinKey }),
+	});
+}
+
+/** Carry every LDAP account over to the directory setup will be given next (SPEC.md section 24.13). */
+export function useLdapCarryOver() {
+	return useMutation({
+		mutationFn: (body: LdapCarryOver) =>
+			sendJson(LdapCarryOverResponse, "/admin/signin/ldap-carry-over", body),
 	});
 }
