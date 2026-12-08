@@ -4,14 +4,26 @@ import { PasskeyCredential } from "./auth.js";
 /**
  * The step-up proof for sensitive actions (SPEC.md section 5.3). Most listed
  * actions accept a proof made in the same session within the last 30
- * minutes ("window"); exporting the backup key and opening the root shell
- * take a single-use proof made just before, every time ("every_time").
+ * minutes ("window"); exporting the backup key, opening the root shell and
+ * the incident actions take a single-use proof made just before, every time
+ * ("every_time").
  */
 export const StepUpKind = z.enum(["window", "every_time"]);
 export type StepUpKind = z.infer<typeof StepUpKind>;
 
-/** The actions that ask for their own proof every time. */
-export const StepUpPurpose = z.enum(["backup_key_export", "root_shell"]);
+/**
+ * The actions that ask for their own proof every time: the backup key, the
+ * root shell and the four incident actions (audit export, audit retention
+ * hold, end every session, staff only).
+ */
+export const StepUpPurpose = z.enum([
+	"backup_key_export",
+	"root_shell",
+	"audit_export",
+	"audit_hold",
+	"end_sessions",
+	"staff_only",
+]);
 export type StepUpPurpose = z.infer<typeof StepUpPurpose>;
 
 /** What a refused action needs: any recent proof, or a proof made for this purpose. */

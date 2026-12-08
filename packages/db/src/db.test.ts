@@ -660,6 +660,9 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 					"0080_restore_notice",
 					"0081_student_retention",
 					"0082_alert_incus",
+					"0083_agent_provider_keys",
+					"0084_incident_settings",
+					"0085_workspace_process_stops",
 				]);
 				throw rollback;
 			}),
@@ -2062,10 +2065,16 @@ describe("resource guard migration", MIGRATION_TEST_TIMEOUT, () => {
 						"0080_restore_notice",
 						"0081_student_retention",
 						"0082_alert_incus",
+						"0083_agent_provider_keys",
+						"0084_incident_settings",
+						"0085_workspace_process_stops",
 					]);
 					// It takes 0019 when it arrives.
 					expect(await migrateToLatest(trx, migrations)).toEqual(["0019_local_admin"]);
-					// Undo 0019, 0082 down to 0020, and 0018 (applied 0018, 0020 to 0082, 0019).
+					// Undo 0019, 0085 down to 0020, and 0018 (applied 0018, 0020 to 0085, 0019).
+					expect((await migrator.migrateDown()).error).toBeUndefined();
+					expect((await migrator.migrateDown()).error).toBeUndefined();
+					expect((await migrator.migrateDown()).error).toBeUndefined();
 					expect((await migrator.migrateDown()).error).toBeUndefined();
 					expect((await migrator.migrateDown()).error).toBeUndefined();
 					expect((await migrator.migrateDown()).error).toBeUndefined();
@@ -2196,6 +2205,9 @@ describe("resource guard migration", MIGRATION_TEST_TIMEOUT, () => {
 						"0080_restore_notice",
 						"0081_student_retention",
 						"0082_alert_incus",
+						"0083_agent_provider_keys",
+						"0084_incident_settings",
+						"0085_workspace_process_stops",
 					]);
 					throw rollback;
 				}),

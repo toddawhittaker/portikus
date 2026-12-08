@@ -7458,6 +7458,12 @@ Migration `0024_process_snapshots` (section 20.1, Epic 21, ADR 0037): a new tabl
 - `0081` (sections 24.9 and 25.10): `settings.student_retention_months` (1 to 120, default 24), `users.retention_hold` and `users.retention_warned_at`, and the database functions the worker uses to select, warn and delete a student.
 - `0082_alert_incus` (section 24.4) is listed with the alert-state columns above.
 
+### Added by Epic 91
+
+- `0083_agent_provider_keys` (sections 10.6 and 24.8): `agent_provider_keys`, one row for each person and provider (`anthropic` or `openai`): `user_id` (cascades on delete), `key_sealed`, `key_hint` (the last four characters), `issued_at` and `issued_by` (set null on delete). A revoke deletes the row, so there is no revoked column. The worker has no grants on it.
+- `0084_incident_settings` (sections 5.1 and 24.11): `settings.audit_retention_hold` and `settings.staff_only`, boolean, not null, default false.
+- `0085_workspace_process_stops` (sections 20.1 and 24.11, ADR 0087): `workspace_process_stops`, an administrator's request to stop or kill one process: `workspace_id` (cascades on delete), `pid`, `start_ticks`, `signal` (`SIGTERM` or `SIGKILL`), `requested_by`, `requested_at`, and `outcome` with `done_at`, which are set together, once, by the worker. `outcome` is a fixed set and holds no text from the workspace.
+
 ## 27. API principles
 
 The UI should communicate with the platform through documented APIs.
