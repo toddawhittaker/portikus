@@ -86,7 +86,9 @@ GRANT USAGE ON SEQUENCE audit_events_id_seq, health_samples_id_seq,
 -- (SPEC.md section 25.10) goes through this function.  It runs as portikus,
 -- which owns audit_events, not as the postgres superuser that applies this
 -- file.  The 365-day cutoff is fixed here: the caller picks only the batch size, so it
--- cannot reach a recent row.  One call is one short statement.
+-- cannot reach a recent row.  One call is one short statement.  While the
+-- retention hold is on it deletes nothing, so a worker that skips its own
+-- check still cannot erase what the hold keeps (SPEC.md section 24.11).
 CREATE OR REPLACE FUNCTION public.prune_audit_events(batch_size integer)
 RETURNS integer
 LANGUAGE plpgsql
@@ -96,6 +98,9 @@ AS $$
 DECLARE
 	removed integer;
 BEGIN
+	IF coalesce((SELECT audit_retention_hold FROM public.settings WHERE id = 1), false) THEN
+		RETURN 0;
+	END IF;
 	WITH old AS (
 		SELECT id FROM public.audit_events
 		WHERE at < pg_catalog.now() - interval '365 days'

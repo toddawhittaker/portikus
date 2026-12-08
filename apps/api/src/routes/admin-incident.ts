@@ -13,6 +13,7 @@ import type { Kysely } from "kysely";
 import { auditRows } from "../admin/audit-rows.js";
 import type { ServerDeps } from "../deps.js";
 import { parseOr400, sendError } from "../http.js";
+import { clearPreviewLookups } from "../preview/store.js";
 import { sessionIdOf } from "../sessions/step-up.js";
 
 /** Rows read per query while an export streams, so a year of rows never sits in memory. */
@@ -124,6 +125,8 @@ export function registerAdminIncidentRoutes(
 			});
 			return ended;
 		});
+		// The gateway's cached lookups would let an ended preview run for two more seconds.
+		clearPreviewLookups();
 		return reply.send(body);
 	});
 }

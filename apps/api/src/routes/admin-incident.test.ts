@@ -3,6 +3,7 @@ import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import { AuditEvent, EndSessionsResponse, IncidentSettings } from "@portikus/contracts";
 import { dbTest } from "@portikus/db/testing";
 import { beforeEach, expect } from "vitest";
+import { createPreviewLookupCache, createPreviewSession } from "../preview/store.js";
 import { localAdministrator, proveStepUp, sendAs } from "../testing/step-up.js";
 import { PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
@@ -339,6 +340,36 @@ dbTest(
 			headers: { cookie: carol.cookieHeader() },
 		});
 		expect(carolMe.json().staffOnly).toBe(false);
+	},
+);
+
+dbTest(
+	"end every session forgets the gateway's cached preview lookups, so an ended preview stops at once (SPEC.md section 5.3)",
+	async () => {
+		const aliceId = await idOf("alice");
+		const workspace = await send(alice, "POST", "/workspaces");
+		const session = await world.db
+			.selectFrom("sessions")
+			.select("id")
+			.where("user_id", "=", aliceId)
+			.executeTakeFirstOrThrow();
+		const token = await createPreviewSession(world.db, {
+			userId: aliceId,
+			sessionId: session.id,
+			workspaceId: workspace.json().id as string,
+			port: 3000,
+			previewHost: "x.preview.localhost",
+		});
+		// The gateway's cache in this process, holding alice's live preview.
+		const lookups = createPreviewLookupCache(world.db, { PRESENCE_TTL_SECONDS: 60 });
+		expect((await lookups.get(token)).user?.id).toBe(aliceId);
+		expect(lookups.size).toBe(1);
+
+		const res = await send(carol, "POST", "/admin/incident/end-sessions");
+		expect(res.statusCode, res.body).toBe(200);
+
+		expect(lookups.size).toBe(0);
+		expect((await lookups.get(token)).session).toBeNull();
 	},
 );
 
