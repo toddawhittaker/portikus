@@ -6,6 +6,7 @@ import type { Kysely } from "kysely";
 import { revokeAccountEmailTokens } from "../account-email/tokens.js";
 import type { ServerDeps } from "../deps.js";
 import { sendError } from "../http.js";
+import { clearPreviewLookups } from "../preview/store.js";
 import { endSessions } from "../sessions/end-sessions.js";
 import { REMOVED_NAMESPACE } from "../site/removed-namespace.js";
 import {
@@ -227,7 +228,7 @@ export async function disableUser(
 	if (!before) return { ok: false, reason: "not_found" };
 
 	// Every effect and its audit row commit together (SPEC.md §24.11).
-	return db.transaction().execute(async (trx) => {
+	const result = await db.transaction().execute(async (trx) => {
 		// Lock every enabled administrator plus the target, so two administrators
 		// disabling each other at once cannot both succeed.
 		const locked = await trx
@@ -283,6 +284,10 @@ export async function disableUser(
 		await input.alsoInTransaction?.(trx);
 		return { ok: true } as const;
 	});
+	// Committed: the gateway's cached lookups would let an ended preview run
+	// for two more seconds, as End every session also avoids.
+	if (result.ok) clearPreviewLookups();
+	return result;
 }
 
 /** The answer to a refused disable, shared by Disable and Remove. */

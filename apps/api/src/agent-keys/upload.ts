@@ -36,8 +36,13 @@ const KEY_SHAPE = /^[\x21-\x7e]{16,400}$/;
 const ANTHROPIC_PREFIX = "sk-ant-";
 const OPENAI_PREFIX = "sk-";
 
-// What a provider key looks like anywhere in a cell: behind a quote, "Bearer " or other stray text.
-const KEY_INSIDE = /sk-[\w-]{8,}/i;
+// A provider key in a cell: a token that starts with sk- (not the tail of a
+// word, as in risk-management@uni.edu or disk-usage01) and has a key's length
+// and a digit, as every provider key does (sk-ant-api03-...). It may sit behind
+// a quote, "Bearer " or other stray text.
+const KEY_TOKEN = /(?<![A-Za-z0-9])sk-(?=[\w-]*\d)[\w-]{20,}/i;
+// Any long run after sk-, even glued to a word: never echoed back, whatever the cell is.
+const KEY_RUN = /sk-[\w-]{20,}/i;
 const EMAIL = /^[^\s@"'<>,]{1,64}@[^\s@"'<>,]{1,190}$/;
 const USERNAME = /^[A-Za-z0-9._-]{1,64}$/;
 
@@ -50,7 +55,7 @@ const LOGIN_NOT_SHOWN = "(not shown)";
  */
 function shownLogin(login: string): string {
 	if (login === "") return "";
-	if (KEY_INSIDE.test(login)) return LOGIN_NOT_SHOWN;
+	if (KEY_RUN.test(login)) return LOGIN_NOT_SHOWN;
 	return EMAIL.test(login) || USERNAME.test(login) ? login : LOGIN_NOT_SHOWN;
 }
 
@@ -175,7 +180,7 @@ export async function checkKeyRows(
 			refused,
 		});
 		// First, so a misplaced key gets the reason that names the mistake.
-		if (KEY_INSIDE.test(row.login)) {
+		if (KEY_TOKEN.test(row.login)) {
 			return refuse("The login column holds a key; the columns are login, then key.");
 		}
 		if (row.fieldCount !== AGENT_KEY_COLUMNS.length) {

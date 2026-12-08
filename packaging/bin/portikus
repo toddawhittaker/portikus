@@ -607,7 +607,10 @@ EOF
 # has creates:) and rewrites and restarts its readers.  A failed or
 # interrupted setup puts the old files back and runs setup again, so no
 # reader is left holding a secret the others do not.  A new session secret
-# also ends every session, since a session cookie is not signed with it.
+# also ends every session.  They end before setup starts, since the API takes
+# the new secret partway through setup and a stolen session must not outlive
+# that, and so that a failed or interrupted setup, which puts the old secret
+# back, has still signed everyone out.
 rotate_secrets() {
   if [ "$(id -u)" != 0 ]; then
     echo "portikus: rotate-secrets must run as root: sudo portikus rotate-secrets NAME..." >&2
@@ -648,6 +651,8 @@ rotate_secrets() {
   # From the first move until setup succeeds, an error or a signal puts back
   # what moved.  mv keeps each file's owner, group and mode.
   moved=""
+  sessions_ended=0
+  sessions_failed=0
   trap 'put_back "rotate-secrets was interrupted"' INT TERM HUP
   trap 'put_back "rotate-secrets stopped on an error"' EXIT
   for name in ${names}; do
@@ -655,6 +660,13 @@ rotate_secrets() {
     mv "${file}" "${file}.rotating"
     moved="${moved} ${name}"
   done
+  # Under the traps above, so no signal leaves the secret rotated and the
+  # sessions alive; a failed delete does not stop the rotation.
+  case " ${names} " in
+    *" session.secret "*)
+      if end_every_session; then sessions_ended=1; else sessions_failed=1; fi
+      ;;
+  esac
   # Its own process: setup ends in exec, and an if would turn off its set -e.
   if PORTIKUS_SETUP_LOCKED=1 sh "$0" setup; then
     trap - INT TERM HUP EXIT
@@ -668,9 +680,7 @@ rotate_secrets() {
         echo "Warning: the LTI tool key changed. LMS platforms must re-read the key set at ${public_url:-this site}/lti/jwks; deep links and roster syncs fail until they do."
         ;;
     esac
-    case " ${names} " in
-      *" session.secret "*) end_every_session ;;
-    esac
+    [ "${sessions_failed}" = 0 ] || exit 1
     exit 0
   fi
   put_back "setup failed"
@@ -683,6 +693,9 @@ put_back() {
   trap - EXIT
   set +e
   echo "portikus: $1, so the old secrets go back and setup runs again." >&2
+  if [ "${sessions_ended}" = 1 ]; then
+    echo "portikus: every session had already ended, and stays ended; everyone must sign in again." >&2
+  fi
   for name in ${moved}; do
     file="$(secret_path "${name}")"
     mv -f "${file}.rotating" "${file}"
@@ -695,14 +708,15 @@ put_back() {
   exit 1
 }
 
-# Deletes every session; each preview session goes with its session.
+# Deletes every session; each preview session goes with its session.  Returns
+# 1 when it could not.
 end_every_session() {
   if (cd / && runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 -d portikus \
     -c 'DELETE FROM sessions') >/dev/null; then
     echo "Every session has ended; everyone must sign in again."
   else
-    echo "portikus: the session secret is new, but the sessions could not be ended; end them with End every session on the admin page's Users tab." >&2
-    exit 1
+    echo "portikus: the sessions could not be ended; the rotation goes on, then end them with End every session on the admin page's Users tab." >&2
+    return 1
   fi
 }
 
