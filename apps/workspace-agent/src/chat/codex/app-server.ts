@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
+import { studentEnv } from "../../student-env.js";
 
 /**
  * A JSON-RPC client for one `codex app-server` child over its standard
@@ -48,7 +49,7 @@ export interface AppServerHandlers {
 export function spawnAppServer(command: string, cwd: string): AppServerProcess {
 	const child = spawn(command, ["app-server"], {
 		cwd,
-		env: process.env,
+		env: studentEnv(),
 		stdio: ["pipe", "pipe", "ignore"],
 	});
 	let exited = false;

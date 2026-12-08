@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import type { ChatSignIn } from "@portikus/contracts";
+import { studentEnv } from "../student-env.js";
 
 /** `claude auth status` answers at once; a hung one is given up on. */
 const AUTH_STATUS_TIMEOUT_MS = 10_000;
@@ -22,7 +23,7 @@ export function readClaudeSignIn(claudePath: string, cwd: string): Promise<ChatS
 			["auth", "status", "--json"],
 			{
 				cwd,
-				env: process.env,
+				env: studentEnv(),
 				timeout: AUTH_STATUS_TIMEOUT_MS,
 				maxBuffer: AUTH_STATUS_MAX_BYTES,
 			},

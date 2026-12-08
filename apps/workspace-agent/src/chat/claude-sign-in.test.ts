@@ -1,7 +1,7 @@
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { readClaudeSignIn } from "./claude-sign-in.js";
 
 let dir: string | null = null;
@@ -25,6 +25,22 @@ async function fakeClaude(output: string, code: number): Promise<string> {
 }
 
 describe("readClaudeSignIn", () => {
+	test("Claude Code runs without the agent's NODE_ENV", async () => {
+		dir = await mkdtemp(join(tmpdir(), "portikus-claude-auth-"));
+		const claude = join(dir, "claude");
+		await writeFile(
+			claude,
+			"#!/bin/sh\nprintenv NODE_ENV >/dev/null && exit 9\necho '{\"loggedIn\":true}'\n",
+		);
+		await chmod(claude, 0o755);
+		vi.stubEnv("NODE_ENV", "production");
+		try {
+			expect(await readClaudeSignIn(claude, tmpdir())).toBe("signedIn");
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+
 	test("signed in when Claude Code says loggedIn", async () => {
 		const claude = await fakeClaude(
 			JSON.stringify({ loggedIn: true, authMethod: "claude.ai", email: "a@b.edu" }),

@@ -52,7 +52,11 @@ function handle(message) {
 			send({
 				jsonrpc: "2.0",
 				id: message.id,
-				result: { path: process.env.PATH, cwd: process.cwd() },
+				result: {
+					path: process.env.PATH,
+					cwd: process.cwd(),
+					nodeEnv: process.env.NODE_ENV ?? null,
+				},
 			});
 			return;
 		case "test/crash":

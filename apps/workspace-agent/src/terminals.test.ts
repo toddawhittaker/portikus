@@ -117,6 +117,8 @@ interface Harness {
 	socket: FakeSocket;
 	id: string;
 	lines: Record<string, unknown>[];
+	/** The environment the PTY was spawned with. */
+	spawnEnv: () => Record<string, string> | undefined;
 }
 
 interface PendingHarness extends Omit<Harness, "pty"> {
@@ -135,13 +137,19 @@ async function startAttach(options: AttachOptions = {}): Promise<PendingHarness>
 	const id = makeId();
 	await createSession(id, homeDir, homeDir, "dark", "America/New_York", SERVER);
 	let pty: FakePty | null = null;
+	let env: Record<string, string> | undefined;
 	const { logger, lines } = collectingLogger();
 	const registry = new TerminalRegistry(
 		homeDir,
 		logger as unknown as FastifyBaseLogger,
 		SERVER,
-		((_file: string, args: string[], opts: { cols: number; rows: number }) => {
+		((
+			_file: string,
+			args: string[],
+			opts: { cols: number; rows: number; env?: Record<string, string> },
+		) => {
 			pty = new FakePty(opts.cols, opts.rows);
+			env = opts.env;
 			spawnArgs.push(...args);
 			return pty as unknown as IPty;
 		}) as unknown as typeof spawn,
@@ -149,7 +157,16 @@ async function startAttach(options: AttachOptions = {}): Promise<PendingHarness>
 	const socket = new FakeSocket();
 	const spawnArgs: string[] = [];
 	const attached = registry.attach(id, socket as unknown as WebSocket, options);
-	return { registry, socket, id, lines, attached, ptyOf: () => pty, spawnArgs };
+	return {
+		registry,
+		socket,
+		id,
+		lines,
+		attached,
+		ptyOf: () => pty,
+		spawnArgs,
+		spawnEnv: () => env,
+	};
 }
 
 async function attachFake(): Promise<Harness> {
@@ -188,6 +205,25 @@ test.skipIf(!haveTmux)(
 
 		registry.closeAll(id, 1000, "done");
 		await killSession(id, SERVER);
+	},
+);
+
+// The tmux client passes some of its variables into the session, so it gets
+// the student's environment, not the agent's (SPEC.md §18.1).
+test.skipIf(!haveTmux)(
+	"the attach client gets no NODE_ENV from the agent",
+	async () => {
+		vi.stubEnv("NODE_ENV", "production");
+		try {
+			const { registry, id, spawnEnv } = await attachFake();
+			expect(spawnEnv()).toBeDefined();
+			expect(spawnEnv()?.NODE_ENV).toBeUndefined();
+			expect(spawnEnv()?.TERM).toBe("xterm-256color");
+			registry.closeAll(id, 1000, "done");
+			await killSession(id, SERVER);
+		} finally {
+			vi.unstubAllEnvs();
+		}
 	},
 );
 

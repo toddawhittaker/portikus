@@ -211,6 +211,19 @@ describe("symlinked home", () => {
 });
 
 describe("environment", () => {
+	test("gets no NODE_ENV from the agent's own environment", async () => {
+		vi.stubEnv("NODE_ENV", "production");
+		try {
+			await start();
+			const { socket } = await ready("alpha", "python");
+			socket.send({ jsonrpc: "2.0", id: 2, method: "test/env" });
+			const result = (await socket.response(2)).result as { nodeEnv: string | null };
+			expect(result.nodeEnv).toBeNull();
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+
 	test("runs in the project with its .venv/bin first on PATH", async () => {
 		await mkdir(join(homeDir, "projects", "alpha", ".venv", "bin"), {
 			recursive: true,
