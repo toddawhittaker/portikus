@@ -6,6 +6,8 @@ import type {
 	EgressApplyPolicy,
 	GrowVolumesRequest,
 	InstanceProcess,
+	InstanceSignalRequest,
+	InstanceSignalResponse,
 	InstanceUsage,
 	ListInstancesResponse,
 	LogLevel,
@@ -32,10 +34,12 @@ import {
 	HostSnapshot,
 	INSTANCE_CREATE_BUDGET_MS,
 	InstanceProcessesResponse,
+	InstanceSignalResponse as InstanceSignalResponseSchema,
 	InstanceUsageResponse,
 	KeptVolumesResponse,
 	ListInstancesResponse as ListInstancesResponseSchema,
 	MAINTENANCE_BUDGET_MS,
+	PROCESS_SIGNAL_BUDGET_MS,
 	RebuildInstanceResponse as RebuildInstanceResponseSchema,
 	ReplaceHomeResponse as ReplaceHomeResponseSchema,
 	SeedBuildStatus,
@@ -86,6 +90,12 @@ export interface ControllerClient {
 	setCpuAllowance(name: string, allowance: string | null): Promise<void>;
 	/** The heaviest processes of a running instance, short names only (ADR 0037). */
 	processes(name: string, budgetMs?: number): Promise<InstanceProcess[]>;
+	/** Stop or kill one process; the outcome is what the host saw (ADR 0087). */
+	signalProcess(
+		name: string,
+		pid: number,
+		req: InstanceSignalRequest,
+	): Promise<InstanceSignalResponse>;
 	/** Set or, with null, remove a workspace's own CPU, memory and process limits. */
 	setLimits(name: string, req: SetInstanceLimitsRequest): Promise<void>;
 	/** The packages the student added with apt; an empty list with no image when there is none yet. */
@@ -291,6 +301,20 @@ export class HttpControllerClient implements ControllerClient {
 			budgetMs,
 		);
 		return InstanceProcessesResponse.parse(res).processes;
+	}
+
+	async signalProcess(
+		name: string,
+		pid: number,
+		req: InstanceSignalRequest,
+	): Promise<InstanceSignalResponse> {
+		const res = await this.request(
+			"POST",
+			`/instances/${encodeURIComponent(name)}/processes/${pid}/signal`,
+			req,
+			PROCESS_SIGNAL_BUDGET_MS,
+		);
+		return InstanceSignalResponseSchema.parse(res);
 	}
 
 	async setLimits(name: string, req: SetInstanceLimitsRequest): Promise<void> {

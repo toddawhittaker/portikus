@@ -22,6 +22,7 @@ import { startLoop, startSweepLoop } from "./loop.js";
 import { startNotificationPrune } from "./notifications.js";
 import { startPackageSurvey } from "./package-survey.js";
 import { startProcessSnapshots } from "./process-snapshots.js";
+import { startProcessStops } from "./process-stops.js";
 import { startQuotaSync } from "./quota.js";
 import { reconcile, type SweepResult } from "./reconcile.js";
 import { recoverySweep } from "./recovery.js";
@@ -119,7 +120,8 @@ async function main(): Promise<void> {
 		publicUrl: config.PUBLIC_URL,
 		stopTimeoutSeconds: config.STOP_TIMEOUT_SECONDS,
 	});
-	startProcessSnapshots({ db, controller, logger, agentPort: config.AGENT_PORT });
+	startProcessSnapshots({ db, controller, logger });
+	startProcessStops({ db, controller, logger });
 	startBackupVmLoop({ db, controller, logger });
 	startEgressSync({ db, controller, logger });
 	// Only the egress dnsmasq and the workspace Squid talk to this, on loopback (ADR 0038).

@@ -9,6 +9,8 @@ import {
 	type HostSnapshot,
 	INSTANCE_CREATE_WAIT_SECONDS,
 	type InstanceProcess,
+	type InstanceSignalRequest,
+	type InstanceSignalResponse,
 	type InstanceStatus,
 	type InstanceUsage,
 	type KeptVolumesResponse,
@@ -55,6 +57,7 @@ import {
 	listKeptVolumes,
 	replaceHome,
 } from "./kept-volumes.js";
+import { signalInstanceProcess } from "./process-signal.js";
 import { readUnitStartTime } from "./processes.js";
 import {
 	assertStopped,
@@ -129,6 +132,16 @@ export interface WorkspaceProvider {
 	): Promise<void>;
 	/** The heaviest processes of a running instance, short names only (ADR 0037). */
 	processes(name: string, signal?: AbortSignal): Promise<InstanceProcess[]>;
+	/**
+	 * Stop or kill one process by PID and start ticks through Incus exec,
+	 * judged from the host's /proc only (ADR 0087).
+	 */
+	signalProcess(
+		name: string,
+		pid: number,
+		req: InstanceSignalRequest,
+		signal?: AbortSignal,
+	): Promise<InstanceSignalResponse>;
 	/** Set or, with null, remove the instance's own CPU, memory and process limits. */
 	setLimits(
 		name: string,
@@ -592,6 +605,15 @@ export class IncusWorkspaceProvider implements WorkspaceProvider {
 	 */
 	async processes(name: string, signal?: AbortSignal): Promise<InstanceProcess[]> {
 		return instanceProcesses(this.host, name, signal);
+	}
+
+	async signalProcess(
+		name: string,
+		pid: number,
+		req: InstanceSignalRequest,
+		signal?: AbortSignal,
+	): Promise<InstanceSignalResponse> {
+		return signalInstanceProcess(this.host, name, pid, req, signal);
 	}
 
 	async seedInfo(signal?: AbortSignal): Promise<SeedInfo | null> {

@@ -9,6 +9,8 @@ import type {
 	FinishedCheckState,
 	NotificationTone,
 	PendingOperation,
+	ProcessStopOutcome,
+	ProcessStopSignal,
 	Role,
 	SessionMethod,
 	TerminalKind,
@@ -669,7 +671,7 @@ interface WorkspaceProcessStopsTable {
 	pid: number;
 	/** The process's start time in clock ticks, so a reused pid is not signalled. */
 	start_ticks: ColumnType<string, number | string, number | string>;
-	signal: "SIGTERM" | "SIGKILL";
+	signal: ProcessStopSignal;
 	requested_by: ColumnType<string | null, string | null | undefined, string | null>;
 	requested_at: Generated<Date>;
 	outcome: ColumnType<
@@ -683,14 +685,6 @@ interface WorkspaceProcessStopsTable {
 		Date | string | null
 	>;
 }
-
-type ProcessStopOutcome =
-	| "not_found"
-	| "changed"
-	| "protected"
-	| "exited"
-	| "running"
-	| "failed";
 
 /**
  * A student's coding-agent provider key, sealed with `sealSecret` (SPEC.md
