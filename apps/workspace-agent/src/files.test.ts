@@ -13,6 +13,7 @@ import {
 	truncate,
 	writeFile as writeFileFs,
 } from "node:fs/promises";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -863,6 +864,47 @@ test("a streaming write past the cap gets a 413, not a reset", async () => {
 	});
 	expect(await readdir(project)).not.toContain("big.txt");
 	expect(await tempLeftovers(project)).toEqual([]);
+});
+
+test("a write past the cap is never answered with a reset, even while the body still arrives", async () => {
+	// A socket closed with unread bytes makes the kernel send a reset, which
+	// discards any of the 413 not yet sent; on a busy machine fetch then saw
+	// ECONNRESET. A raw client sees the reset itself, on every run.
+	await withListeningAgent(async (base) => {
+		const { hostname, port } = new URL(base);
+		const socket = connect(Number(port), hostname);
+		const chunk = Buffer.alloc(256 * 1024, 0x61);
+		const errors: string[] = [];
+		let response = "";
+		let answered = false;
+		socket.on("error", (error: NodeJS.ErrnoException) => errors.push(error.code ?? ""));
+		socket.on("data", (data) => {
+			response += data.toString();
+			if (answered) return;
+			answered = true;
+			// Finish the body the way a client does that has heard the answer.
+			socket.end("0\r\n\r\n");
+		});
+		socket.write(
+			`PUT /projects/alpha/file?path=big.txt HTTP/1.1\r\nhost: ${hostname}\r\n` +
+				`authorization: ${auth().authorization}\r\ncontent-type: text/plain\r\n` +
+				"if-none-match: *\r\ntransfer-encoding: chunked\r\n\r\n",
+		);
+		// Keep the body coming until the answer arrives, as a slow reader would.
+		const sendChunk = () => {
+			if (answered || socket.destroyed) return;
+			socket.write(`${chunk.length.toString(16)}\r\n`);
+			socket.write(chunk);
+			if (socket.write("\r\n")) setImmediate(sendChunk);
+			else socket.once("drain", sendChunk);
+		};
+		sendChunk();
+		await new Promise((resolve) => socket.once("close", resolve));
+		expect(response).toMatch(/^HTTP\/1\.1 413 /);
+		expect(response).toContain("FILE_TOO_LARGE");
+		expect(errors).toEqual([]);
+	});
+	expect(await readdir(project)).not.toContain("big.txt");
 });
 
 test("a streaming write under the cap still succeeds", async () => {
