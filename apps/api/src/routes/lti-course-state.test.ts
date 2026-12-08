@@ -209,9 +209,13 @@ dbDescribe("a member removed from the course", () => {
 	}
 
 	const link = (courseUserId: string, userId: string) =>
-		testDb.db.transaction().execute((trx) => linkAccounts(trx, { courseUserId, userId }));
+		testDb.db
+			.transaction()
+			.execute((trx) => linkAccounts(trx, { courseUserId, userId }));
 	const unlink = (courseUserId: string, userId: string) =>
-		testDb.db.transaction().execute((trx) => unlinkAccount(trx, { userId, courseUserId }));
+		testDb.db
+			.transaction()
+			.execute((trx) => unlinkAccount(trx, { userId, courseUserId }));
 
 	test("removed while linked, neither account rejoins until one lift clears both", async () => {
 		await launch({ sub: "ivy-1", instructor: true }).then((ivy) => {
@@ -242,7 +246,9 @@ dbDescribe("a member removed from the course", () => {
 
 		// One lift, from the one entry the Course page shows.
 		const listed = await samOnCoursePage(sam);
-		expect(listed).toEqual([expect.objectContaining({ status: "removed", userId: sam })]);
+		expect(listed).toEqual([
+			expect.objectContaining({ status: "removed", userId: sam }),
+		]);
 		expect((await post(`${sam}/lift`)).statusCode).toBe(200);
 
 		// The SSO account first, so its membership comes from its own launch.

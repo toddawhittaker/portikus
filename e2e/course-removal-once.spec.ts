@@ -5,7 +5,13 @@
  * both (SPEC.md section 5.2). The course here belongs to this spec alone.
  */
 import { expect, test } from "@playwright/test";
-import { createSignedInUser, query, settledAxe, WCAG_TAGS, WEB_ORIGIN } from "./helpers";
+import {
+	createSignedInUser,
+	query,
+	settledAxe,
+	WCAG_TAGS,
+	WEB_ORIGIN,
+} from "./helpers";
 
 test("an unlinked pair's removal is one row, and one lift clears both accounts", async ({
 	browser,
@@ -118,9 +124,9 @@ test("an unlinked pair's removal is one row, and one lift clears both accounts",
 		// After a reload the lifted person is still listed nowhere.
 		await page.reload();
 		await expect(olaRow).toBeVisible();
-		await expect(table.getByRole("row", { name: /Pat Paired|Patricia SSO/ })).toHaveCount(
-			0,
-		);
+		await expect(
+			table.getByRole("row", { name: /Pat Paired|Patricia SSO/ }),
+		).toHaveCount(0);
 	} finally {
 		await context.close();
 	}

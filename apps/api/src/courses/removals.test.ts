@@ -16,7 +16,10 @@ const ids = (groups: Array<Array<{ id: string }>>) =>
 
 describe("groupRemovals", () => {
 	test("an SSO row and the course account's copy of it are one entry, course account first", () => {
-		const groups = groupRemovals([row("sso", MARK, SSO), row("course", MARK, LTI)], LTI);
+		const groups = groupRemovals(
+			[row("sso", MARK, SSO), row("course", MARK, LTI)],
+			LTI,
+		);
 		expect(ids(groups)).toEqual([["course", "sso"]]);
 	});
 
@@ -29,14 +32,12 @@ describe("groupRemovals", () => {
 	});
 
 	test("two course accounts, or two SSO accounts, with one mark are not one person", () => {
-		expect(ids(groupRemovals([row("a", MARK, LTI), row("b", MARK, LTI)], LTI))).toEqual([
-			["a"],
-			["b"],
-		]);
-		expect(ids(groupRemovals([row("a", MARK, SSO), row("b", MARK, SSO)], LTI))).toEqual([
-			["a"],
-			["b"],
-		]);
+		expect(ids(groupRemovals([row("a", MARK, LTI), row("b", MARK, LTI)], LTI))).toEqual(
+			[["a"], ["b"]],
+		);
+		expect(ids(groupRemovals([row("a", MARK, SSO), row("b", MARK, SSO)], LTI))).toEqual(
+			[["a"], ["b"]],
+		);
 	});
 
 	test("another platform's course account is not this course's pair", () => {
@@ -55,7 +56,12 @@ describe("groupRemovals", () => {
 
 	test("the order of the first row of each entry is kept", () => {
 		const groups = groupRemovals(
-			[row("x", "m1", SSO), row("sso", MARK, SSO), row("y", "m2", LTI), row("course", MARK, LTI)],
+			[
+				row("x", "m1", SSO),
+				row("sso", MARK, SSO),
+				row("y", "m2", LTI),
+				row("course", MARK, LTI),
+			],
 			LTI,
 		);
 		expect(ids(groups)).toEqual([["x"], ["course", "sso"], ["y"]]);

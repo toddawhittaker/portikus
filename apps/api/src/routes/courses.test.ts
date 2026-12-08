@@ -605,7 +605,9 @@ async function removeLinkedThenUnlink() {
 	await world.db
 		.transaction()
 		.execute((trx) => linkAccounts(trx, { courseUserId: sam, userId: samSso }));
-	const ada = await insertTestLtiUser(world.db, undefined, { display_name: "Ada Learner" });
+	const ada = await insertTestLtiUser(world.db, undefined, {
+		display_name: "Ada Learner",
+	});
 	await insertTestLtiMembership(world.db, ada, { contextId: "cs101", title: "CS 101" });
 	expect((await remove(cs101, samSso, await cookieFor(ivy))).statusCode).toBe(200);
 	expect((await remove(cs101, ada, await cookieFor(ivy))).statusCode).toBe(200);
@@ -675,13 +677,16 @@ dbTest(
 	},
 );
 
-dbTest("an unrelated removal is lifted alone, with no other account named", async () => {
-	const { ivy, sam, samSso, ada, cs101 } = await removeLinkedThenUnlink();
-	expect((await lift(cs101, ada, await cookieFor(ivy))).statusCode).toBe(200);
-	expect((await removalsOf(cs101)).map((row) => row.user_id).sort()).toEqual(
-		[sam, samSso].sort(),
-	);
-	const lifted = await auditRows("course.removal_lifted");
-	expect(lifted).toHaveLength(1);
-	expect(lifted[0]?.metadata).toEqual({ contextId: cs101 });
-});
+dbTest(
+	"an unrelated removal is lifted alone, with no other account named",
+	async () => {
+		const { ivy, sam, samSso, ada, cs101 } = await removeLinkedThenUnlink();
+		expect((await lift(cs101, ada, await cookieFor(ivy))).statusCode).toBe(200);
+		expect((await removalsOf(cs101)).map((row) => row.user_id).sort()).toEqual(
+			[sam, samSso].sort(),
+		);
+		const lifted = await auditRows("course.removal_lifted");
+		expect(lifted).toHaveLength(1);
+		expect(lifted[0]?.metadata).toEqual({ contextId: cs101 });
+	},
+);
