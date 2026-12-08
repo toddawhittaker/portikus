@@ -145,18 +145,14 @@ function CarryOverForm({ currentHost }: { currentHost: string | null }) {
 		n === 1 ? "1 LDAP account" : `${n} LDAP accounts`;
 
 	return (
-		<form
-			className="grid gap-5"
-			noValidate
-			aria-labelledby="admin-signin-ldap"
-			onSubmit={submit}
-		>
+		<form className="grid gap-5" noValidate onSubmit={submit}>
 			<p className="pk-text-compact m-0">{INTRO}</p>
 			{done ? (
 				<div
 					ref={resultRef}
 					tabIndex={-1}
-					className="outline-none"
+					role="status"
+					className="pk-focus-ring"
 					data-testid="ldap-carry-done"
 				>
 					<Notice tone="warning" id={RESULT_ID}>
@@ -196,6 +192,7 @@ function CarryOverForm({ currentHost }: { currentHost: string | null }) {
 						label="These are the same people"
 						description="Every LDAP account moves to the new directory, so the same IDs sign in to the same accounts."
 						checked={form.samePeople}
+						errorId={errors[SAME_ID] ? SAME_ID : undefined}
 						onChange={(event) => change({ samePeople: event.target.checked }, SAME_ID)}
 					/>
 					{errors[SAME_ID] ? (

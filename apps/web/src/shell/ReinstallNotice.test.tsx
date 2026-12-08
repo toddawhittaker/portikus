@@ -223,7 +223,11 @@ test("Run now cannot be pressed twice while its terminal is being made", async (
 	);
 	const run = await screen.findByRole("button", { name: "Run now" });
 	fireEvent.click(run);
-	await waitFor(() => expect((run as HTMLButtonElement).disabled).toBe(true));
+	await waitFor(() => expect(run.getAttribute("aria-disabled")).toBe("true"));
+	// Not natively disabled: focus would drop to the body.
+	expect((run as HTMLButtonElement).disabled).toBe(false);
+	run.focus();
+	expect(document.activeElement).toBe(run);
 	fireEvent.click(run);
 	release(json(201, NEW_TERMINAL));
 	await waitFor(() => expect(store.getState().focusedPaneId).toBe(NEW_TERMINAL.id));
@@ -257,7 +261,10 @@ test("a failed create leaves the layout alone and queues nothing", async () => {
 			"Something went wrong with the terminal. Please try again.",
 		),
 	).toBeTruthy();
-	await waitFor(() => expect((run as HTMLButtonElement).disabled).toBe(false));
+	await waitFor(() => expect(run.getAttribute("aria-disabled")).toBeNull());
+	// The student stays where they were: the button kept focus the whole time.
+	run.focus();
+	expect(document.activeElement).toBe(run);
 	expect(store.getState().layout.tabs).toHaveLength(0);
 	expect(takeTerminalInput(NEW_TERMINAL.id)).toBeUndefined();
 });
