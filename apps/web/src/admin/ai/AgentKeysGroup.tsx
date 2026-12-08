@@ -13,9 +13,11 @@ import {
 	Select,
 	useToast,
 } from "@portikus/ui";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { errorText } from "../../api/request.js";
 import { dateTimeText } from "../../course/time.js";
+import { focusField } from "../../second-factor/focusField.js";
 import { plural } from "../../text.js";
 import { AdminGroup as Group } from "../AdminSection.js";
 import { Notice } from "../Notice.js";
@@ -48,6 +50,13 @@ export const REVOKE_TEXT =
 const FILE_HINT = `A CSV file with the header login,key and one row per student: their email or Portikus username, then their key. At most ${AGENT_KEY_UPLOAD_MAX_ROWS} rows and 64 KB. Uploading a key for a student who has one replaces it.`;
 
 const UPLOAD_STATUS = "agent-keys-upload-status";
+const PROVIDER_ID = "agent-keys-provider";
+const FILE_ID = "agent-keys-file";
+
+/** A stored key's identity: one per student and provider. */
+function keyId(row: AgentKeyRow): string {
+	return `${row.userId}-${row.provider}`;
+}
 
 function uploadText(rows: AgentKeyUploadRow[]): string {
 	const stored = rows.filter((r) => r.outcome !== "refused").length;
@@ -95,11 +104,18 @@ function UploadForm() {
 			: file.size > AGENT_KEY_UPLOAD_MAX_BYTES
 				? "The file is larger than 64 KB."
 				: null;
-		setProviderError(noProvider);
-		setFileError(badFile);
+		// Rendered before focus moves, so the field is read with its new message.
+		flushSync(() => {
+			setProviderError(noProvider);
+			setFileError(badFile);
+		});
+		if (noProvider) focusField(PROVIDER_ID);
+		else if (badFile) focusField(FILE_ID);
 		if (provider === "" || !file || badFile) return;
-		const csv = await file.text();
+		// The last upload's rows must not sit beside this one's outcome.
+		setResult(null);
 		setFailure(null);
+		const csv = await file.text();
 		upload.mutate(
 			{ provider, csv },
 			{
@@ -117,7 +133,7 @@ function UploadForm() {
 	return (
 		<form className="grid gap-3" onSubmit={(event) => void submit(event)} noValidate>
 			<Select
-				id="agent-keys-provider"
+				id={PROVIDER_ID}
 				label="Provider"
 				placeholder="Choose a provider"
 				value={provider}
@@ -133,7 +149,7 @@ function UploadForm() {
 			/>
 			<FileInput
 				key={fileField}
-				id="agent-keys-file"
+				id={FILE_ID}
 				label="CSV file"
 				hint={FILE_HINT}
 				accept=".csv,text/csv"
@@ -155,14 +171,22 @@ function UploadForm() {
 					Upload keys
 				</Button>
 			</div>
-			<div id={UPLOAD_STATUS} role="status" className="grid gap-2">
+			<div id={UPLOAD_STATUS} className="grid gap-2">
+				{/* Always mounted, so the result is announced when it appears. */}
+				<div role="status">
+					{result ? (
+						<p className="m-0 text-sm" data-testid="agent-keys-result">
+							{uploadText(result)}
+						</p>
+					) : null}
+				</div>
 				{failure ? (
-					<p className="m-0 text-sm text-status-error" data-testid="agent-keys-problem">
+					<p
+						className="m-0 text-sm text-status-error"
+						role="alert"
+						data-testid="agent-keys-problem"
+					>
 						{failure}
-					</p>
-				) : result ? (
-					<p className="m-0 text-sm" data-testid="agent-keys-result">
-						{uploadText(result)}
 					</p>
 				) : null}
 			</div>
@@ -226,6 +250,10 @@ function KeyList() {
 	const revoke = useRevokeAgentKey();
 	const toast = useToast();
 	const [revoking, setRevoking] = useState<AgentKeyRow | null>(null);
+	const list = useRef<HTMLDivElement>(null);
+	const heading = useRef<HTMLHeadingElement>(null);
+	// Where focus goes once a revoke closes its dialog: the row that follows, else the heading.
+	const focusAfter = useRef<{ key: string | null } | null>(null);
 
 	if (keys.isError) {
 		return (
@@ -248,6 +276,9 @@ function KeyList() {
 			{ userId: row.userId, provider: row.provider },
 			{
 				onSuccess: () => {
+					const at = rows.indexOf(row);
+					const neighbour = rows[at + 1] ?? rows[at - 1];
+					focusAfter.current = { key: neighbour ? keyId(neighbour) : null };
 					setRevoking(null);
 					toast.show({ tone: "success", title: `Key revoked for ${row.name}` });
 				},
@@ -255,9 +286,25 @@ function KeyList() {
 		);
 	}
 
+	// The row's own Revoke button is gone after a revoke, so focus goes to a row that stays.
+	function focusTarget(): HTMLElement | null {
+		const after = focusAfter.current;
+		focusAfter.current = null;
+		// Null after Cancel or Escape: the dialog then returns focus to its opener.
+		if (!after) return null;
+		const button = after.key
+			? list.current?.querySelector<HTMLElement>(
+					`[data-testid="agent-key-${after.key}"] [data-testid="agent-key-revoke"]`,
+				)
+			: null;
+		return button ?? heading.current;
+	}
+
 	return (
-		<div className="grid gap-2">
-			<h4 className="m-0 text-md font-semibold">Stored keys</h4>
+		<div className="grid gap-2" ref={list}>
+			<h4 className="m-0 text-md font-semibold" ref={heading} tabIndex={-1}>
+				Stored keys
+			</h4>
 			<p className="pk-muted m-0 text-sm">{REVOKE_TEXT}</p>
 			{rows.length === 0 ? (
 				<p className="pk-muted m-0" data-testid="agent-keys-empty">
@@ -283,10 +330,7 @@ function KeyList() {
 						</thead>
 						<tbody>
 							{rows.map((row) => (
-								<tr
-									key={`${row.userId} ${row.provider}`}
-									data-testid={`agent-key-${row.userId}-${row.provider}`}
-								>
+								<tr key={keyId(row)} data-testid={`agent-key-${keyId(row)}`}>
 									<th scope="row">
 										<span className="block">{row.name}</span>
 										{row.email ? (
@@ -348,6 +392,9 @@ function KeyList() {
 						]}
 						confirmLabel="Revoke key"
 						pending={revoke.isPending}
+						cancelDisabled={revoke.isPending}
+						cancelDisabledReason="Working…"
+						returnFocusTo={focusTarget}
 						onCancel={() => setRevoking(null)}
 						onConfirm={() => confirm(revoking)}
 					/>
