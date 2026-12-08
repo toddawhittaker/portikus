@@ -3584,6 +3584,11 @@ Changed by Epic 25 (UI polish and help):
   session except the administrator's own (`POST /admin/incident/end-sessions`,
   answering `{sessions, previewSessions}`, the counts ended), in the
   destructive confirm style with a fresh second-factor proof (section 5.3).
+  The confirmation says the administrator's own session stays, that API
+  keys, accounts and workspaces are kept, and that a single sign-on
+  provider may sign people straight back in. The result is a notice that
+  stays until dismissed, giving the counts ("Ended 12 sessions and 3
+  preview sessions. Your own session stays.").
 - **Detail panel.** Its head holds the name, the state and the lifecycle
   actions that fit the state. During a transition the opposite action
   stays enabled (Stop and Restart while starting, Start while stopping),
@@ -3606,7 +3611,14 @@ Changed by Epic 25 (UI polish and help):
   24.11) and staff only (`PUT /admin/incident/staff-only {on}`, section
   5.1). Each answers 204, or 404 before the platform settings exist; each is
   confirmed in the destructive style with its own fresh second-factor proof
-  and saved on its own, not by the page's Save.
+  and saved on its own, not by the page's Save. A switch moves only once its
+  change is confirmed and proved; while one is on, a notice under it says so
+  in words. The confirmation and the proof each say which action they are
+  for, and cancelling the proof leaves the confirmation open. While staff
+  only is on, a student's pages all lead to `/staff-only`, titled "Staff
+  only", which shows the message and **Sign out** and links to nothing; the
+  page reads the session again when the window regains focus, and sends the
+  student on once the switch is off.
 - **Logs.** Filters sit in one block with Apply filters and Clear: level,
   service, time (a native select), text, a Person field that takes a
   name, email or username and sends the person's ID, and, when a link
@@ -3625,7 +3637,10 @@ Changed by Epic 25 (UI polish and help):
   first, one `AuditEvent` per line, as `application/x-ndjson` named
   `portikus-audit-<date>.jsonl`, read from the database 1,000 rows at a
   time. It asks for a fresh second-factor proof every time (section 5.3),
-  and the browser saves the answer as a file.
+  and the browser saves the answer as a file. The button asks first, in the
+  destructive confirm style, saying the file names people and what they did
+  and that Portikus records the download; the file is named from the answer
+  (`portikus-audit-<date>.jsonl`), and a failure is read in that dialog.
 - **Backups.** The tab groups the status, the sets and Back up now; then
   restored copies; then a Clean up section for snapshots, kept homes and
   dumps, which starts closed when all three are empty. A restore can also

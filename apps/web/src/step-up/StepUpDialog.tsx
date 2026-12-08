@@ -1,4 +1,4 @@
-import { type StepUpNeed, StepUpResult } from "@portikus/contracts";
+import { type StepUpNeed, type StepUpPurpose, StepUpResult } from "@portikus/contracts";
 import { ConfirmDialog, ConfirmDialogRoot } from "@portikus/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -13,15 +13,28 @@ import { STEP_UP_STATUS_KEY } from "./stepUpStatus.js";
 
 const CODE_ID = "step-up-code";
 
+/** Why an every-time action asks, by purpose, in the person's terms (SPEC.md section 5.3). */
+const EVERY_TIME_REASON: Record<StepUpPurpose, string> = {
+	backup_key_export:
+		"For your security, confirm it's you before exporting the backup key. The key unlocks every backup, so Portikus asks each time.",
+	root_shell:
+		"For your security, confirm it's you before opening a root shell. Portikus asks each time you open one.",
+	audit_export:
+		"For your security, confirm it's you before downloading the audit trail. It records everyone's sign-ins and changes, so Portikus asks each time.",
+	audit_hold:
+		"For your security, confirm it's you before changing the audit retention hold. It decides whether old audit records are kept, so Portikus asks each time.",
+	end_sessions:
+		"For your security, confirm it's you before ending every session. It signs everyone else out, so Portikus asks each time.",
+	staff_only:
+		"For your security, confirm it's you before changing staff-only mode. It decides whether students can use Portikus, so Portikus asks each time.",
+};
+
 /** Why the dialog asks, in the person's terms (SPEC.md section 5.3). */
 export function stepUpReason(need: StepUpNeed): string {
 	if (need.kind === "window") {
 		return "For your security, confirm it's you before making this change. It covers changes like this for the next 30 minutes.";
 	}
-	if (need.purpose === "backup_key_export") {
-		return "For your security, confirm it's you before exporting the backup key. The key unlocks every backup, so Portikus asks each time.";
-	}
-	return "For your security, confirm it's you before opening a root shell. Portikus asks each time you open one.";
+	return EVERY_TIME_REASON[need.purpose];
 }
 
 /**
