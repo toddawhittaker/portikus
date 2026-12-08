@@ -1,6 +1,11 @@
-import { createOidcClient } from "@portikus/auth";
+import { createOidcClient, linkAccounts, unlinkAccount } from "@portikus/auth";
 import { CourseMembersResponse } from "@portikus/contracts";
-import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
+import {
+	createTestDb,
+	dbDescribe,
+	insertTestUser,
+	type TestDb,
+} from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
@@ -192,6 +197,61 @@ dbDescribe("a member removed from the course", () => {
 		await removeSam();
 		await launch({ sub: "lee-1" });
 		expect(await membershipOf("lee-1")).toMatchObject({ role: "student" });
+	});
+
+	/** Membership rows of a user in the course. */
+	async function memberRow(userId: string) {
+		return testDb.db
+			.selectFrom("lti_memberships")
+			.select("role")
+			.where("user_id", "=", userId)
+			.executeTakeFirst();
+	}
+
+	const link = (courseUserId: string, userId: string) =>
+		testDb.db.transaction().execute((trx) => linkAccounts(trx, { courseUserId, userId }));
+	const unlink = (courseUserId: string, userId: string) =>
+		testDb.db.transaction().execute((trx) => unlinkAccount(trx, { userId, courseUserId }));
+
+	test("removed while linked, neither account rejoins until one lift clears both", async () => {
+		await launch({ sub: "ivy-1", instructor: true }).then((ivy) => {
+			ivyCookie = `portikus_session=${sessionCookieOf(ivy)}`;
+		});
+		await launch({ sub: "sam-1" });
+		const sam = await userIdOf("sam-1");
+		const samSso = await insertTestUser(testDb.db, { display_name: "Samuel Student" });
+		expect(await link(sam, samSso)).toMatchObject({ ok: true });
+		const { id: courseId } = await course();
+		const post = (path: string) =>
+			app.inject({
+				method: "POST",
+				url: `/courses/${courseId}/members/${path}`,
+				headers: { cookie: ivyCookie, origin: PUBLIC_URL },
+			});
+		expect((await post(`${samSso}/remove`)).statusCode).toBe(200);
+		expect(await unlink(sam, samSso)).not.toBeNull();
+
+		// The course account cannot launch back in.
+		await launch({ sub: "sam-1" });
+		expect(await memberRow(sam)).toBeUndefined();
+		// Nor can the SSO account, once linked again and launched as.
+		expect(await link(sam, samSso)).toMatchObject({ ok: true });
+		await launch({ sub: "sam-1" });
+		expect(await memberRow(samSso)).toBeUndefined();
+		expect(await unlink(sam, samSso)).not.toBeNull();
+
+		// One lift, from the one entry the Course page shows.
+		const listed = await samOnCoursePage(sam);
+		expect(listed).toEqual([expect.objectContaining({ status: "removed", userId: sam })]);
+		expect((await post(`${sam}/lift`)).statusCode).toBe(200);
+
+		// The SSO account first, so its membership comes from its own launch.
+		expect(await link(sam, samSso)).toMatchObject({ ok: true });
+		await launch({ sub: "sam-1" });
+		expect(await memberRow(samSso)).toMatchObject({ role: "student" });
+		expect(await unlink(sam, samSso)).not.toBeNull();
+		await launch({ sub: "sam-1" });
+		expect(await memberRow(sam)).toMatchObject({ role: "student" });
 	});
 });
 
