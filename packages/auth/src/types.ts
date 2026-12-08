@@ -35,6 +35,11 @@ export interface AuthUser {
 	 * download and start remain (SPEC.md section 5.2, "The post-course view").
 	 */
 	postCourse: boolean;
+	/**
+	 * The site is staff only and this account is not staff: nothing but the
+	 * staff-only page and sign-out remain (SPEC.md sections 5.1 and 24.11).
+	 */
+	staffOnly: boolean;
 }
 
 /** Everything the auth helpers need, validated by the service's config loader. */

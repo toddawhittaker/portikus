@@ -6,6 +6,7 @@ import {
 	totpCode,
 	totpStep,
 } from "@portikus/auth/testing";
+import type { StepUpPurpose } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import type { Kysely } from "kysely";
@@ -89,7 +90,7 @@ export async function ageProof(
 export async function proveStepUp(
 	app: FastifyInstance,
 	admin: LocalAdministrator,
-	purpose?: "backup_key_export" | "root_shell",
+	purpose?: StepUpPurpose,
 ): Promise<LightMyRequestResponse> {
 	const code = admin.codes.shift();
 	if (code === undefined) throw new Error("no recovery codes left");

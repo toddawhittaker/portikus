@@ -154,11 +154,12 @@ type GateCode =
 	| "SECOND_FACTOR_REQUIRED"
 	| "PASSWORD_CHANGE_REQUIRED"
 	| "ACCEPTABLE_USE_REQUIRED"
-	| "COURSE_CLOSED";
+	| "COURSE_CLOSED"
+	| "STAFF_ONLY";
 
 type GatedUser = Pick<
 	AuthUser,
-	"mustChangePassword" | "mustAcceptUse" | "secondFactor" | "postCourse"
+	"mustChangePassword" | "mustAcceptUse" | "secondFactor" | "postCourse" | "staffOnly"
 >;
 
 interface Gate {
@@ -202,9 +203,17 @@ const POST_COURSE_ROUTES = [
  * (SPEC.md sections 5.1, 5.3 and 24.13). The first unmet one wins. An
  * enrolled account proves its second factor before anything else, even a
  * password change, so a stolen password alone changes nothing; an account
- * with no factor yet enrols after choosing its own password.
+ * with no factor yet enrols after choosing its own password. Staff only
+ * comes first, so a student meets nothing else while it is on.
  */
 const GATES: Gate[] = [
+	{
+		code: "STAFF_ONLY",
+		message:
+			"Portikus is open to staff only right now. Your work is kept. Try again later.",
+		holds: (user) => user.staffOnly === true,
+		allows: [],
+	},
 	{
 		code: "SECOND_FACTOR_REQUIRED",
 		message: "Enter a code from your authenticator app to continue.",

@@ -480,6 +480,29 @@ export const ROUTE_POLICY: Record<string, RoutePolicy> = {
 	"PUT /admin/lms": adminStepUp,
 	"GET /admin/audit": { access: "admin" },
 	"HEAD /admin/audit": { access: "admin" },
+	// The incident actions (SPEC.md sections 5.3 and 24.11): each takes its own proof every time.
+	"GET /admin/incident": { access: "admin" },
+	"HEAD /admin/incident": { access: "admin" },
+	"POST /admin/audit/export": {
+		access: "admin",
+		stepUp: "every_time",
+		stepUpPurpose: "audit_export",
+	},
+	"PUT /admin/incident/audit-hold": {
+		access: "admin",
+		stepUp: "every_time",
+		stepUpPurpose: "audit_hold",
+	},
+	"POST /admin/incident/end-sessions": {
+		access: "admin",
+		stepUp: "every_time",
+		stepUpPurpose: "end_sessions",
+	},
+	"PUT /admin/incident/staff-only": {
+		access: "admin",
+		stepUp: "every_time",
+		stepUpPurpose: "staff_only",
+	},
 	"GET /admin/logs": { access: "admin" },
 	"HEAD /admin/logs": { access: "admin" },
 	"GET /admin/logs/counts": { access: "admin" },
