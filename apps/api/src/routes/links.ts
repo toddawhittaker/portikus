@@ -208,6 +208,9 @@ export function registerLinkRoutes(
 				metadata: {
 					platform: platformName(linked.platformIssuer),
 					courseUserId: intent.courseUserId,
+					...(linked.removalsKept.length > 0 && {
+						removalsKept: linked.removalsKept,
+					}),
 					...requestMetadata(request),
 				},
 			});

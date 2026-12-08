@@ -295,6 +295,7 @@ dbDescribe("account links and the role grant", () => {
 				ok: true,
 				platformIssuer: LMS,
 				archivedWorkspaceId: workspace,
+				removalsKept: [],
 			});
 
 			expect(await db.selectFrom("account_links").selectAll().execute()).toMatchObject([
