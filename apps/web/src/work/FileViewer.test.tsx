@@ -1,10 +1,16 @@
 /**
- * The image and PDF viewers of a file tab: what they show, and the
+ * The image, PDF, audio and video viewers of a file tab: what they show, and the
  * download panel they fall back to when they cannot show the file.
  */
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { ImageView, MAX_PDF_VIEW_BYTES, PdfView } from "./FileViewer.js";
+import {
+	ImageView,
+	MAX_MEDIA_VIEW_BYTES,
+	MAX_PDF_VIEW_BYTES,
+	MediaView,
+	PdfView,
+} from "./FileViewer.js";
 
 afterEach(() => {
 	cleanup();
@@ -234,4 +240,102 @@ test("a far larger stream is cut off at the limit, not read to its end", async (
 	await screen.findByText("This PDF is too large to show here");
 	expect(seen.pulled).toBeLessThanOrEqual(MAX_PDF_VIEW_BYTES + 2 * MIB);
 	expect(seen.cancelled).toBe(true);
+});
+
+test.each(["audio", "video"] as const)(
+	"an %s file plays in the browser's player, named by the file",
+	(kind) => {
+		const { container } = render(
+			<MediaView
+				kind={kind}
+				src="/clip?inline=1"
+				path={`media/clip.${kind === "audio" ? "mp3" : "mp4"}`}
+				size={2048}
+				download={<button type="button">Download</button>}
+				fallback={fallback}
+			/>,
+		);
+		const player = container.querySelector(kind);
+		expect(player?.getAttribute("src")).toBe("/clip?inline=1");
+		expect(player?.hasAttribute("controls")).toBe(true);
+		expect(player?.getAttribute("aria-label")).toBe(
+			kind === "audio" ? "clip.mp3" : "clip.mp4",
+		);
+		expect(screen.getByText("2.0 KB")).not.toBeNull();
+		expect(screen.getByRole("button", { name: "Download" })).not.toBeNull();
+	},
+);
+
+test("a media file past the limit is offered as a download, and never loaded", () => {
+	const { container } = render(
+		<MediaView
+			kind="video"
+			src="/big.mp4"
+			path="big.mp4"
+			size={MAX_MEDIA_VIEW_BYTES + 1}
+			download={null}
+			fallback={fallback}
+		/>,
+	);
+	expect(screen.getByText("This video is too large to play here")).not.toBeNull();
+	expect(container.querySelector("video")).toBeNull();
+});
+
+test("a media file at the limit still plays", () => {
+	const { container } = render(
+		<MediaView
+			kind="audio"
+			src="/a.mp3"
+			path="a.mp3"
+			size={MAX_MEDIA_VIEW_BYTES}
+			download={null}
+			fallback={fallback}
+		/>,
+	);
+	expect(container.querySelector("audio")).not.toBeNull();
+});
+
+test("a media file of unknown size is not loaded", () => {
+	const { container } = render(
+		<MediaView
+			kind="audio"
+			src="/a.mp3"
+			path="a.mp3"
+			size={undefined}
+			download={null}
+			fallback={fallback}
+		/>,
+	);
+	expect(
+		screen.getByText("This audio file's size is unknown, so it is not played here"),
+	).not.toBeNull();
+	expect(container.querySelector("audio")).toBeNull();
+});
+
+test("a file the player cannot play falls back, and a new address tries again", () => {
+	const { container, rerender } = render(
+		<MediaView
+			kind="video"
+			src="/a.mp4?v=1"
+			path="a.mp4"
+			size={10}
+			download={null}
+			fallback={fallback}
+		/>,
+	);
+	const video = container.querySelector("video");
+	if (!video) throw new Error("no video");
+	fireEvent.error(video);
+	expect(screen.getByText("This video could not be played")).not.toBeNull();
+	rerender(
+		<MediaView
+			kind="video"
+			src="/a.mp4?v=2"
+			path="a.mp4"
+			size={10}
+			download={null}
+			fallback={fallback}
+		/>,
+	);
+	expect(container.querySelector("video")).not.toBeNull();
 });

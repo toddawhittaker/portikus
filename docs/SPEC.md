@@ -1941,6 +1941,21 @@ Images, SVG included, are drawn only through `img`. A PDF is fetched and
 shown from an in-page blob, because Chrome's PDF viewer refuses a
 sandboxed frame.
 
+Changed by Epic 90 (#2598): the viewer and the inline read also cover
+images `ico` (`image/x-icon`), `bmp`, `avif` and `apng`, drawn through
+`img` like the others; audio `mp3`, `wav`, `ogg`, `oga`, `m4a` and `flac`
+in the browser's own `audio` player; and video `mp4`, `webm` and `ogv` in
+its own `video` player, with the same pinned type, `nosniff` and sandbox
+policy. Each player is named by the file name. Neither the API nor the
+workspace agent answers range requests, so a player cannot seek past
+what it has loaded; an audio or video file over 50 MiB
+(`MAX_MEDIA_VIEW_BYTES`), or of unknown size, is not loaded and gets the
+download panel instead (in a course share, the panel without Download).
+A file the player cannot play gets the same panel. The page's own
+policy has no `media-src`, so media loads only from its own origin
+through `default-src 'self'`. `tiff`, `heic`, `mov`, `mkv`, `avi` and
+fonts stay with the download panel: browsers cannot show them reliably.
+
 **Extract here** on a zip (issue #817) extracts into a new sibling folder
 named after the zip, `name-2`, `name-3` and so on when taken, and never
 `.git`; nothing is merged. Before extracting, the agent reads the whole
