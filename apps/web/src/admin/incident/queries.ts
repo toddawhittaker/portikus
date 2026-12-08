@@ -6,7 +6,7 @@ import {
 } from "@portikus/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
-import { request, sendJson, toApiError } from "../../api/request.js";
+import { ApiError, request, sendJson, toApiError } from "../../api/request.js";
 import { downloadBlob } from "../../common/download.js";
 import { confirmFirst } from "../../step-up/stepUpStatus.js";
 import type { AuditFilters } from "../audit/queries.js";
@@ -54,6 +54,10 @@ export function useEndAllSessions() {
 	});
 }
 
+/** What an export that broke off, before or while it was read, says; no file is saved. */
+export const EXPORT_INCOMPLETE =
+	"The export did not complete, so no file was saved. Try again.";
+
 /** The name the file is saved under when the answer names none. */
 const FALLBACK_FILE_NAME = "portikus-audit.jsonl";
 
@@ -75,22 +79,29 @@ export function exportBody(filters: AuditFilters): AuditExportRequest {
 /**
  * Save the audit trail that matches `filters` as a JSON Lines file. The proof
  * comes first, every time, and the answer is kept in memory and handed to the
- * browser as a file (docs/EPIC-91.md, ruling 10); nothing keeps a copy.
+ * browser as a file (SPEC.md section 24.11); nothing keeps a copy.
  */
 export function useExportAudit() {
 	return useMutation({
 		mutationFn: async (filters: AuditFilters): Promise<string> => {
 			await confirmFirst("audit_export");
+			// A connection that drops, or a stream the server aborts part way, is a
+			// failure: a partial file would read as a whole audit trail.
 			const response = await fetch("/admin/audit/export", {
 				method: "POST",
 				credentials: "same-origin",
 				cache: "no-store",
 				headers: { "content-type": "application/json" },
 				body: JSON.stringify(exportBody(filters)),
+			}).catch(() => {
+				throw new ApiError(502, EXPORT_INCOMPLETE);
 			});
 			if (!response.ok) throw await toApiError(response);
+			const file = await response.blob().catch(() => {
+				throw new ApiError(502, EXPORT_INCOMPLETE);
+			});
 			const name = exportFileName(response);
-			downloadBlob(name, await response.blob());
+			downloadBlob(name, file);
 			return name;
 		},
 	});

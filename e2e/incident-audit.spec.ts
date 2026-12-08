@@ -43,9 +43,11 @@ async function seed(workspaceId: string, count: number): Promise<number[]> {
 	return rows.map((row) => Number(row.id));
 }
 
-async function exportedRows(): Promise<number> {
+/** The exports of one made-up workspace, so another test's export is not counted. */
+async function exportedRows(workspaceId: string): Promise<number> {
 	const [row] = await query<{ n: string }>(
-		"select count(*)::text as n from audit_events where action = 'audit.exported'",
+		"select count(*)::text as n from audit_events where action = 'audit.exported' and metadata::text like $1",
+		[`%${workspaceId}%`],
 	);
 	return Number(row?.n ?? 0);
 }
@@ -83,11 +85,11 @@ test.describe("Download on the Audit tab", () => {
 		await page.emulateMedia({ colorScheme: "dark" });
 
 		// Escape asks nothing and gives focus back to the button.
-		const before = await exportedRows();
+		const before = await exportedRows(workspaceId);
 		await page.keyboard.press("Escape");
 		await expect(dialog).toBeHidden();
 		await expect(download).toBeFocused();
-		expect(await exportedRows()).toBe(before);
+		expect(await exportedRows(workspaceId)).toBe(before);
 
 		// Tab from Cancel reaches the confirm button; Enter asks for the proof.
 		await page.keyboard.press("Enter");
@@ -109,7 +111,7 @@ test.describe("Download on the Audit tab", () => {
 		await page.keyboard.press("Escape");
 		await expect(proof).toBeHidden();
 		await expect(dialog).toBeVisible();
-		expect(await exportedRows()).toBe(before);
+		expect(await exportedRows(workspaceId)).toBe(before);
 
 		// A wrong code is read on its field and saves nothing either.
 		await dialog.getByTestId("dialog-confirm").click();
@@ -117,7 +119,7 @@ test.describe("Download on the Audit tab", () => {
 		await codeField(page).press("Enter");
 		await expect(codeField(page)).toHaveAccessibleDescription(/That code is not right/);
 		await expect(codeField(page)).toBeFocused();
-		expect(await exportedRows()).toBe(before);
+		expect(await exportedRows(workspaceId)).toBe(before);
 
 		// The right code saves the file.
 		const saved = page.waitForEvent("download");
@@ -141,9 +143,10 @@ test.describe("Download on the Audit tab", () => {
 		await expect(download).toBeFocused();
 
 		// Portikus recorded it, with the filter.
-		expect(await exportedRows()).toBe(before + 1);
+		expect(await exportedRows(workspaceId)).toBe(before + 1);
 		const [recorded] = await query<{ metadata: unknown }>(
-			"select metadata from audit_events where action = 'audit.exported' order by id desc limit 1",
+			"select metadata from audit_events where action = 'audit.exported' and metadata::text like $1 order by id desc limit 1",
+			[`%${workspaceId}%`],
 		);
 		expect(JSON.stringify(recorded?.metadata)).toContain(workspaceId);
 
@@ -197,6 +200,49 @@ test.describe("Download on the Audit tab", () => {
 		await expectNoViolations(page, '[role="alertdialog"]');
 		await dialog.getByRole("button", { name: "Cancel" }).click();
 		await expect(dialog).toBeHidden();
+		await expect(exportButton(page)).toBeFocused();
+	});
+
+	test("an export that breaks off part way saves no partial file and says so", async ({
+		page,
+	}) => {
+		await loginAs(page, "carol");
+		const workspaceId = randomUUID();
+		await seed(workspaceId, 2);
+		await page.goto(`/admin/audit?workspace=${workspaceId}`);
+		await expect(page.locator("tbody tr")).toHaveCount(2, { timeout: 15_000 });
+		// The server aborts the stream after the first line, as a failed read would.
+		await page.evaluate(() => {
+			const real = window.fetch;
+			window.fetch = async (input, init) => {
+				if (!String(input).includes("/admin/audit/export")) return real(input, init);
+				const body = new ReadableStream({
+					start(controller) {
+						controller.enqueue(new TextEncoder().encode('{"id":2}\n'));
+						setTimeout(() => controller.error(new TypeError("network error")), 50);
+					},
+				});
+				return new Response(body, {
+					status: 200,
+					headers: { "content-type": "application/x-ndjson" },
+				});
+			};
+		});
+		let saved = false;
+		page.on("download", () => {
+			saved = true;
+		});
+		await exportButton(page).click();
+		const dialog = exportDialog(page);
+		await dialog.getByTestId("dialog-confirm").click();
+		await expect(dialog.getByRole("alert")).toHaveText(
+			"The export did not complete, so no file was saved. Try again.",
+		);
+		await shot(dialog, "audit-download-incomplete-dark");
+		await expectNoViolations(page, '[role="alertdialog"]');
+		expect(saved).toBe(false);
+		await expect(page.getByText("Audit trail downloaded")).toHaveCount(0);
+		await dialog.getByRole("button", { name: "Cancel" }).click();
 		await expect(exportButton(page)).toBeFocused();
 	});
 
@@ -359,7 +405,7 @@ test.describe("the audit retention hold on the Settings tab", () => {
 			timeout: 15_000,
 		});
 		await expectReflowAt320(page);
-		await shot(page.getByTestId("settings-incident"), "incident-controls-320-dark");
+		await shot(page, "incident-controls-320-dark");
 		await expectNoViolations(page, '[data-testid="settings-incident"]');
 	});
 });

@@ -46,9 +46,7 @@ test("is confirmed, proved every time and reported, by keyboard", async ({ page 
 	await expect(dialog).toContainText("single sign-on provider");
 	await expect(dialog.getByText("Will be removed")).toBeVisible();
 	await expect(dialog.getByText("Will be kept")).toBeVisible();
-	await expect(
-		dialog.getByText("API keys: revoke those on the API keys tab"),
-	).toBeVisible();
+	await expect(dialog.getByText("API keys", { exact: true })).toBeVisible();
 	await shot(dialog, "end-sessions-confirm-dark");
 	await expectNoViolations(page, '[role="alertdialog"]');
 	await page.emulateMedia({ colorScheme: "light" });

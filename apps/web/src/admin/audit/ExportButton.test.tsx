@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { setStepUpPrompt } from "../../api/stepUpPrompt.js";
 import { json, renderWithQuery, stubFetch } from "../../test-utils.js";
+import { EXPORT_INCOMPLETE } from "../incident/queries.js";
 import { ExportButton } from "./ExportButton.js";
 
 /**
@@ -163,4 +164,47 @@ test("Cancel closes the dialog and sends nothing", async () => {
 	await waitFor(() => expect(screen.queryByTestId("audit-export-dialog")).toBeNull());
 	expect(exported).toEqual([]);
 	expect(needs).toEqual([]);
+});
+
+test("a connection that drops before the answer saves nothing and says so", async () => {
+	renderWithQuery(<ExportButton filters={NONE} />);
+	const dialog = await openDialog();
+	stubFetch((url) => {
+		if (url === "/me/step-up") {
+			return json(200, { needed: false, windowExpiresAt: null, passkey: false });
+		}
+		throw new TypeError("network error");
+	});
+	fireEvent.click(within(dialog).getByTestId("dialog-confirm"));
+	const alert = await within(dialog).findByRole("alert");
+	expect(alert.textContent).toBe(EXPORT_INCOMPLETE);
+	expect(clicked).toEqual([]);
+});
+
+test("a stream that fails part way saves no partial file and says the export did not complete", async () => {
+	answer = () => {
+		const body = new ReadableStream({
+			start(controller) {
+				controller.enqueue(new TextEncoder().encode('{"id":2}\n'));
+				controller.error(new TypeError("network error"));
+			},
+		});
+		return new Response(body, {
+			status: 200,
+			headers: {
+				"content-type": "application/x-ndjson",
+				"content-disposition": 'attachment; filename="portikus-audit-2026-12-08.jsonl"',
+			},
+		});
+	};
+	renderWithQuery(<ExportButton filters={NONE} />);
+	const dialog = await openDialog();
+	fireEvent.click(within(dialog).getByTestId("dialog-confirm"));
+	const alert = await within(dialog).findByRole("alert");
+	expect(alert.textContent).toBe(EXPORT_INCOMPLETE);
+	expect(clicked).toEqual([]);
+	expect(URL.createObjectURL).not.toHaveBeenCalled();
+	expect(screen.queryByText("Audit trail downloaded")).toBeNull();
+	// The dialog stays, so it can be tried again.
+	expect(screen.getByTestId("audit-export-dialog")).toBe(dialog);
 });
