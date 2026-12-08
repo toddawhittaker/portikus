@@ -396,6 +396,9 @@ EOF
 		{ cat /tmp/install.log >&2; fail "the refusal did not name the account"; }
 	grep -qF "Admin page's Sign-in tab" /tmp/install.log || fail "the refusal did not name the admin page"
 	grep -qF 'These are the same people' /tmp/install.log || fail "the refusal did not say how to carry accounts over"
+	grep -qF 'Carry accounts over' /tmp/install.log || fail "the refusal did not name the LDAP carry-over"
+	grep -qF "Admin page's Users tab" /tmp/install.log || fail "the refusal did not name the Users tab"
+	grep -qF 'Remove user' /tmp/install.log || fail "the refusal did not say how to remove accounts"
 	expect "$CONFIG" portikus_ldap_host '"ad.example.edu"'
 	! setup_started || fail "setup was started after the refusal"
 	check_no_leak LDAP-PASSWORD-0123456789

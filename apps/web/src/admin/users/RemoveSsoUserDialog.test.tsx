@@ -3,15 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { json, renderApp, stubFetch } from "../../test-utils.js";
 import { accountMenuGroups, removeApplies } from "./AccountMenu.js";
 import { bulkApplies } from "./BulkActions.js";
-import {
-	ADMIN_ME,
-	account,
-	isUsersList,
-	listed,
-	NONE,
-	usersBody,
-	uuid,
-} from "./testRows.js";
+import { ADMIN_ME, account, isUsersList, listed, NONE, usersBody } from "./testRows.js";
 
 /** Remove for a single sign-on or LDAP account on the Users tab (SPEC.md sections 20.1, 24.13). */
 

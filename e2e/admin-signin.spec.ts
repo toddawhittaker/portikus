@@ -419,7 +419,9 @@ test("LDAP accounts carry over to a new directory, checked in dark mode first", 
 	await openAdmin(page);
 	await page.goto("/admin/signin");
 	const group = page.getByTestId("admin-signin-ldap");
-	await expect(group.getByRole("heading", { name: "Moving to a new directory?" })).toBeVisible();
+	await expect(
+		group.getByRole("heading", { name: "Moving to a new directory?" }),
+	).toBeVisible();
 	await expect(group).toContainText("In use now: ad.example.edu");
 	await expect(group).toContainText("Users tab");
 	if (SHOTS) await group.screenshot({ path: `${SHOTS}/ldap-carry-dark.png` });
@@ -451,7 +453,9 @@ test("LDAP accounts carry over to a new directory, checked in dark mode first", 
 	await expect(box).toBeChecked();
 	await group.getByTestId("ldap-carry-submit").press("Enter");
 	const dialog = page.getByTestId("ldap-carry-confirm");
-	await expect(dialog).toContainText("Carry LDAP accounts over to ad2.example.edu:3269?");
+	await expect(dialog).toContainText(
+		"Carry LDAP accounts over to ad2.example.edu:3269?",
+	);
 	await expect(dialog).toContainText("LDAP sign-in is refused until you do");
 	if (SHOTS) await dialog.screenshot({ path: `${SHOTS}/ldap-carry-confirm-dark.png` });
 	await expectNoViolations(page, "[data-testid=ldap-carry-confirm]");
@@ -463,7 +467,9 @@ test("LDAP accounts carry over to a new directory, checked in dark mode first", 
 	await group.getByTestId("ldap-carry-submit").click();
 	await dialog.getByRole("button", { name: "Carry accounts over" }).click();
 	const done = group.getByTestId("ldap-carry-done");
-	await expect(done).toContainText(/\d+ LDAP accounts? now belong to ad2\.example\.edu:3269/);
+	await expect(done).toContainText(
+		/\d+ LDAP accounts? now belong to ad2\.example\.edu:3269/,
+	);
 	await expect(done).toContainText("sudo portikus setup");
 	await expect(done).toBeFocused();
 	await expect(group.getByLabel("New directory server")).toHaveValue("");
@@ -488,7 +494,9 @@ test("LDAP accounts carry over to a new directory, checked in dark mode first", 
 	);
 });
 
-test("the directory in force is refused, and the form fits a phone", async ({ page }) => {
+test("the directory in force is refused, and the form fits a phone", async ({
+	page,
+}) => {
 	await putInstallAnswers(LDAP_ANSWERS);
 	await putView(LDAP_VIEW);
 	await page.emulateMedia({ colorScheme: "dark" });
@@ -503,7 +511,9 @@ test("the directory in force is refused, and the form fits a phone", async ({ pa
 		.getByTestId("ldap-carry-confirm")
 		.getByRole("button", { name: "Carry accounts over" })
 		.click();
-	await expect(group.getByTestId("ldap-carry-error")).toContainText("directory in force");
+	await expect(group.getByTestId("ldap-carry-error")).toContainText(
+		"directory in force",
+	);
 	await expect(group.getByTestId("ldap-carry-done")).toHaveCount(0);
 	await expectReflowAt320(page);
 	await expectNoViolations(page, "[data-testid=admin-signin-ldap]");

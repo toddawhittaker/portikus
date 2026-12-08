@@ -38,10 +38,10 @@ async function ldapAccount(): Promise<{ name: string; id: string }> {
 }
 
 async function account(id: string) {
-	const [row] = await query<{ upstream_issuer: string | null; disabled_at: Date | null }>(
-		"SELECT upstream_issuer, disabled_at FROM users WHERE id = $1",
-		[id],
-	);
+	const [row] = await query<{
+		upstream_issuer: string | null;
+		disabled_at: Date | null;
+	}>("SELECT upstream_issuer, disabled_at FROM users WHERE id = $1", [id]);
 	return row;
 }
 
@@ -114,10 +114,12 @@ test("Remove user… is typed by name, disables the account for good and keeps i
 	const row = page.getByTestId(`account-row-${lee.id}`);
 	await expect(row.getByText("Disabled", { exact: true })).toBeVisible();
 	const after = await openMenu(page, lee);
-	await expect(after.menu.getByRole("menuitem", { name: "Remove user…" })).toHaveCount(0);
-	await expect(after.menu.getByRole("menuitem", { name: "Enable account…" })).toHaveCount(
+	await expect(after.menu.getByRole("menuitem", { name: "Remove user…" })).toHaveCount(
 		0,
 	);
+	await expect(
+		after.menu.getByRole("menuitem", { name: "Enable account…" }),
+	).toHaveCount(0);
 	await page.keyboard.press("Escape");
 	await expectReflowAt320(page);
 
@@ -129,7 +131,9 @@ test("Remove user… is typed by name, disables the account for good and keeps i
 	expect(await enable.json()).toMatchObject({ code: "ACCOUNT_REMOVED" });
 });
 
-test("a refused Remove says why in the dialog and changes nothing", async ({ page }) => {
+test("a refused Remove says why in the dialog and changes nothing", async ({
+	page,
+}) => {
 	const lee = await ldapAccount();
 	await page.emulateMedia({ colorScheme: "dark" });
 	await openAdmin(page);
