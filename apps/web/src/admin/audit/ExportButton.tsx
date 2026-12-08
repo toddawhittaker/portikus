@@ -24,6 +24,7 @@ export function ExportButton({ filters }: { filters: AuditFilters }) {
 		<>
 			<Button
 				iconStart="download"
+				id="audit-export"
 				data-testid="audit-export"
 				onClick={() => setAsking(true)}
 			>

@@ -1,0 +1,165 @@
+/*
+ * The admin search: a box in the page header, whose results hang under it as
+ * a menu does. On a phone, where the header has no room, it sits above the
+ * section control and its results take that control's place (SPEC.md
+ * sections 20.1 and 25.8). Values are design tokens only.
+ */
+.pk-adminsearch {
+	display: grid;
+	gap: var(--space-2);
+	min-inline-size: 0;
+}
+/* In the header: a box beside the Assistant button; the results hang under it. */
+.pk-adminsearch[data-placement="header"] {
+	position: relative;
+	flex: 0 1 15rem;
+	min-inline-size: 7rem;
+}
+/* On a phone: above the section control, and the results take its place. */
+.pk-adminsearch[data-placement="rail"] {
+	margin-block-end: var(--space-2);
+	padding-block-start: var(--space-2);
+}
+.pk-adminsearch-field {
+	position: relative;
+	display: flex;
+	align-items: center;
+}
+.pk-adminsearch-icon {
+	position: absolute;
+	inset-inline-start: var(--space-3);
+	color: var(--ink-faint);
+	pointer-events: none;
+}
+.pk-adminsearch-input {
+	box-sizing: border-box;
+	inline-size: 100%;
+	min-block-size: var(--size-control-md);
+	padding-inline: var(--space-8) var(--space-8);
+	border: 1px solid var(--line-strong);
+	border-radius: var(--radius-sm);
+	background: var(--surface-raised);
+	color: var(--ink);
+	font: inherit;
+	font-size: var(--text-md);
+	line-height: var(--leading-md);
+}
+.pk-adminsearch-input::placeholder {
+	color: var(--ink-faint);
+}
+.pk-adminsearch-input:hover {
+	border-color: var(--ink-muted);
+}
+/* Inset, so the rail's own clip keeps the ring. */
+.pk-adminsearch-input:focus-visible {
+	outline: var(--ring-width) solid var(--focus);
+	outline-offset: var(--ring-offset-inset);
+}
+.pk-adminsearch-hint {
+	position: absolute;
+	inset-inline-end: var(--space-2);
+	pointer-events: none;
+}
+/* A phone has no `/` key to press, and the 44 px control matches the section control under it. */
+.pk-adminsearch[data-placement="rail"] .pk-adminsearch-input {
+	min-block-size: var(--size-control-lg);
+}
+.pk-adminsearch[data-placement="rail"] .pk-adminsearch-hint {
+	display: none;
+}
+/* A narrow header keeps the box and drops its hint. */
+@container (max-width: 40rem) {
+	.pk-adminsearch-hint {
+		display: none;
+	}
+}
+
+.pk-adminsearch-list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-0\.5);
+	margin: 0;
+	padding: 0;
+}
+.pk-adminsearch-option {
+	position: relative;
+	display: grid;
+	gap: 1px;
+	min-block-size: var(--size-control-md);
+	padding-block: var(--space-1\.5);
+	padding-inline: var(--space-3);
+	border-radius: var(--radius-sm);
+	cursor: pointer;
+}
+.pk-adminsearch-option[aria-selected="true"] {
+	background: var(--surface-selected);
+}
+/* The accent bar of the rail's open section: the one place the box and the rail agree on "here". */
+.pk-adminsearch-option[aria-selected="true"]::before {
+	content: "";
+	position: absolute;
+	inset-inline-start: 0;
+	inset-block: var(--space-1);
+	inline-size: 2px;
+	border-radius: 1px;
+	background: var(--accent);
+}
+.pk-adminsearch-label {
+	min-inline-size: 0;
+	overflow-wrap: anywhere;
+	color: var(--ink);
+	font-size: var(--text-md);
+	line-height: var(--leading-md);
+}
+.pk-adminsearch-where {
+	color: var(--ink-muted);
+	font-size: var(--text-xs);
+	line-height: var(--leading-xs);
+}
+.pk-adminsearch-none {
+	margin: 0;
+	padding-inline: var(--space-3);
+	color: var(--ink-muted);
+	font-size: var(--text-sm);
+	line-height: var(--leading-sm);
+	overflow-wrap: anywhere;
+}
+/* The header's results float over the page, as a menu does. */
+.pk-adminsearch[data-placement="header"]
+	:is(.pk-adminsearch-list, .pk-adminsearch-none) {
+	position: absolute;
+	inset-block-start: calc(100% + var(--space-1));
+	inset-inline-end: 0;
+	z-index: var(--z-menu);
+	box-sizing: border-box;
+	inline-size: 22rem;
+	max-inline-size: calc(100vw - var(--space-6));
+	max-block-size: calc(100dvh - var(--pk-appbar-height) - var(--space-6));
+	overflow-y: auto;
+	padding: var(--space-1);
+	border-radius: var(--radius-md);
+	background: var(--surface-raised);
+	box-shadow: var(--shadow-md);
+}
+.pk-adminsearch[data-placement="header"] .pk-adminsearch-none {
+	padding: var(--space-3);
+}
+@media (forced-colors: active) {
+	.pk-adminsearch-option[aria-selected="true"] {
+		forced-color-adjust: none;
+		background: Highlight;
+		color: HighlightText;
+	}
+	.pk-adminsearch-option[aria-selected="true"] > span {
+		color: HighlightText;
+	}
+	.pk-adminsearch-option[aria-selected="true"]::before {
+		display: none;
+	}
+}
+
+/* On a phone, results show in the rail's place. */
+.pk-adminnav:has(.pk-adminsearch[data-open])
+	> :is(.pk-adminnav-toggle, .pk-adminnav-list) {
+	display: none;
+}

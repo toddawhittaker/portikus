@@ -2,6 +2,7 @@ import { Navigate, useParams } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { AssistantProvider } from "../assistant/AssistantContext.js";
 import { AssistantButton, AssistantPanel } from "../assistant/AssistantPanel.js";
+import { useMediaQuery } from "../common/useMediaQuery.js";
 import { AdminHelp } from "../help/AdminHelp.js";
 import { ADMIN_HELP_TITLE } from "../help/titles.js";
 import { usePageTitle } from "../pageTitle.js";
@@ -28,6 +29,9 @@ import { RestoreNotice } from "./RestoreNotice.js";
 import { RootShellTab } from "./root-shell/RootShellTab.js";
 import { useRootShellStatus } from "./root-shell/status.js";
 import { SettingsTab } from "./SettingsTab.js";
+import { AdminSearch } from "./search/AdminSearch.js";
+import { jumpToSection } from "./search/jump.js";
+import { PHONE } from "./search/phone.js";
 import { SignInTab } from "./signin/SignInTab.js";
 import {
 	ADMIN_HELP_TAB,
@@ -104,6 +108,13 @@ export function AdminPage() {
 		if (lost) focusAdminHeading();
 	}, [view, label]);
 	const shellTab = view === "shell";
+	const phone = useMediaQuery(PHONE);
+	// An address with a section in it, such as the search makes, lands on that section when the page opens.
+	useEffect(() => {
+		const id = decodeURIComponent(window.location.hash.slice(1));
+		if (id === "" || window.location.pathname.endsWith(`/${ADMIN_HELP_TAB}`)) return;
+		return jumpToSection(id, false);
+	}, []);
 
 	// A gated account is on its way to the gate's page; a second redirect would fight it.
 	if (me.status === "loading" || gatePath(me) !== null) {
@@ -122,7 +133,14 @@ export function AdminPage() {
 					user={me.user}
 					workspace={null}
 					project={undefined}
-					actions={<AssistantButton />}
+					actions={
+						<>
+							{phone ? null : (
+								<AdminSearch tab={view} rootShell={rootShellOn} placement="header" />
+							)}
+							<AssistantButton />
+						</>
+					}
 				/>
 				{/* The frame stays still under the header: the section rail beside it, and only
 			    the content scrolls, as a workspace pane does (SPEC.md section 20.1). */}

@@ -82,6 +82,24 @@ export const ADMIN_HELP: HelpPart = {
 		},
 		REMOVE_TOPIC,
 		{
+			id: "admin-search",
+			title: "Find a setting",
+			body: (
+				<p>
+					The <strong>Search settings</strong> box in the header finds a tab or a
+					section by its name, or by what it does: type <em>smtp</em> or <em>mail</em>{" "}
+					for <strong>Email and alerts</strong>, <em>idle</em> for{" "}
+					<strong>When workspaces stop</strong>, or <em>incident</em> for{" "}
+					<strong>Incident controls</strong>. Press <kbd>/</kbd> anywhere outside a text
+					field to go to the box, the arrow keys to move through the results, and Enter
+					to open one: the tab opens and the keyboard lands on the section. Escape
+					clears the box, and the next Escape takes you back to where you were. It
+					searches the names of the administration pages only, never people, logs or
+					anything else on the site.
+				</p>
+			),
+		},
+		{
 			id: "admin-broken",
 			title: "When a student says their workspace is broken",
 			body: (
@@ -118,8 +136,8 @@ export const ADMIN_HELP: HelpPart = {
 					and network speed one workspace may use; a blank field uses the site value.{" "}
 					<strong>Network</strong> is in megabits a second, one value for both
 					directions, and cached Docker pulls count. The <strong>Network</strong> column
-					of the Workspaces tab shows the value in force. A change takes effect within a
-					few seconds.
+					of the Users tab shows the value in force. A change takes effect within a few
+					seconds.
 				</p>
 			),
 		},

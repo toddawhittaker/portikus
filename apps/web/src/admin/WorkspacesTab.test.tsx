@@ -219,9 +219,11 @@ test("the table shows each account's role label", async () => {
 		"Administrator (granted)",
 	);
 	// Badges in cells are not live regions; only the header's open-workspace
-	// status, the count, the bulk result and the sort announcement are.
+	// status, the count, the bulk result and the sort announcement are, and the
+	// admin search's result count, which is empty until something is typed.
 	expect(screen.getAllByRole("status").map((node) => node.dataset.testid)).toEqual([
 		"open-my-workspace-status",
+		"admin-search-status",
 		"admin-row-count",
 		"bulk-result",
 		"admin-sort-announce",
