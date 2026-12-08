@@ -29,6 +29,7 @@ import {
 	type ChatSwapState,
 	chatSessionsDir,
 	recordChatSession,
+	writeAutoHandoff,
 } from "./session-record.js";
 import { readLines } from "./wire.js";
 
@@ -1512,6 +1513,109 @@ describe("context usage", () => {
 			usedTokens: 522,
 			windowTokens: null,
 			cache: null,
+		});
+	});
+
+	describe("a chat resumed with saved figures (SPEC.md §10.8)", () => {
+		const saved = (cacheAt: number) => ({
+			usedTokens: 84_000,
+			windowTokens: 1_000_000,
+			cache: { at: cacheAt, ttlSeconds: 3600 as const },
+			model: "claude-opus-5-5",
+		});
+		const restart = async (cacheAt: number) => {
+			await host.stop();
+			queries = [];
+			await writeAutoHandoff(dir, ID, {
+				written: false,
+				figures: saved(cacheAt),
+				notices: [],
+			});
+			startWindow = 1_000_000;
+			host = makeHost();
+			await host.start();
+		};
+
+		test("before any new message, the context event carries the saved count, window, cache and model", async () => {
+			const at = Date.now() - 60_000;
+			await restart(at);
+			const a = await attach();
+			await vi.waitFor(() => expect(ofType(a, "context").length).toBeGreaterThan(0));
+			// Let a late window read land, which must not put the count back to 0.
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			for (const event of ofType(a, "context")) {
+				expect(event).toMatchObject(saved(at));
+			}
+		});
+
+		test("a saved cache whose cold time has passed is sent as it was, so the meter reads cold", async () => {
+			const at = Date.now() - 2 * 3600_000;
+			await restart(at);
+			const a = await attach();
+			await vi.waitFor(() => expect(ofType(a, "context").length).toBeGreaterThan(0));
+			const event = ofType(a, "context").at(-1);
+			expect(event?.cache).toEqual({ at, ttlSeconds: 3600 });
+			// Cold on the host's own clock, which the event carries for the browser.
+			expect((event?.cache?.at ?? 0) + 3600_000).toBeLessThan(event?.now ?? 0);
+		});
+
+		test("a record with no figures starts as before, from the transcript", async () => {
+			await host.stop();
+			queries = [];
+			await writeAutoHandoff(dir, ID, { written: false, figures: null, notices: [] });
+			host = makeHost();
+			await host.start();
+			const a = await attach();
+			await vi.waitFor(() => expect(ofType(a, "settings")).toHaveLength(1));
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(ofType(a, "context")).toEqual([]);
+		});
+
+		test("a swap from the other agent does not show that agent's saved figures", async () => {
+			await host.stop();
+			queries = [];
+			await writeAutoHandoff(dir, ID, {
+				written: false,
+				figures: saved(Date.now()),
+				notices: [],
+			});
+			host = new ChatHost({
+				terminalId: ID,
+				projectDir: join(dir, "projects", "demo"),
+				homeDir: dir,
+				socketDir: join(dir, "chat"),
+				log: silentLogger(),
+				postLimits: async () => undefined,
+				postTitle: async () => undefined,
+				sdk: sdk(),
+				swap: { state: null, switched: true },
+			});
+			await host.start();
+			const a = await attach();
+			await vi.waitFor(() => expect(ofType(a, "settings")).toHaveLength(1));
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(ofType(a, "context").map((event) => event.usedTokens)).not.toContain(
+				84_000,
+			);
+		});
+
+		test("the next request counts on from the saved figures", async () => {
+			await restart(Date.now() - 2 * 3600_000);
+			const a = await attach();
+			await vi.waitFor(() => expect(ofType(a, "context").length).toBeGreaterThan(0));
+			const before = ofType(a, "context").length;
+			(queries[0] as FakeQuery).emit(
+				assistant({
+					input_tokens: 10,
+					output_tokens: 5,
+					cache_creation_input_tokens: 90_000,
+				}),
+			);
+			await vi.waitFor(() => expect(ofType(a, "context").length).toBe(before + 1));
+			expect(ofType(a, "context").at(-1)).toMatchObject({
+				usedTokens: 90_015,
+				windowTokens: 1_000_000,
+			});
 		});
 	});
 

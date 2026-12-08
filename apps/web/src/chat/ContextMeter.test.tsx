@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { stopTime } from "../shell/useCountdown.js";
 import {
 	CACHE_EXPIRED,
+	CACHE_GONE_COLD,
 	COMPACT_HINT,
 	ContextMeter,
 	contextLevel,
@@ -283,6 +284,25 @@ test("at zero it reads cold, is announced once, and stops ticking", () => {
 test("a cache already cold when it first shows is not announced", () => {
 	show(report(10, 1000, { agoSeconds: 4000, ttlSeconds: 3600 }));
 	expect(screen.getByTestId("composer-cache").textContent).toContain("Cache cold");
+	expect(announced).toEqual([]);
+});
+
+test("a resumed chat whose saved cache went cold reads as cold in plain words, before any message (SPEC.md §10.8)", () => {
+	// The host sends the saved figures on attach: an hour-long cache written two hours ago.
+	show(report(84_000, 1_000_000, { agoSeconds: 7200, ttlSeconds: 3600 }));
+	expect(screen.getByTestId("composer-context").textContent).toContain("84.0k / 1M");
+	const cache = screen.getByTestId("composer-cache");
+	expect(cache.getAttribute("data-state")).toBe("cold");
+	const sight = cache.querySelector(".pk-ctx-sight");
+	expect(sight?.textContent).toBe(
+		"Cache cold: your next message re-reads the whole chat once",
+	);
+	expect(cache.querySelector(".sr-only")?.textContent).toBe(
+		`Prompt cache: cold. ${CACHE_GONE_COLD}`,
+	);
+	expect(CACHE_GONE_COLD).toBe(
+		"The cache has gone cold: your next message re-reads the whole chat once.",
+	);
 	expect(announced).toEqual([]);
 });
 

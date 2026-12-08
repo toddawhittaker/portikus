@@ -58,7 +58,7 @@ import { splitSuggestions } from "./permission-rules.js";
 import { PlanUsage } from "./plan-usage.js";
 import { type ChatSdk, realSdk, sideQuestionOf } from "./sdk.js";
 import { toSdkEffort, toSdkPermissionMode } from "./sdk-settings.js";
-import { chatSessionWriter } from "./session-record.js";
+import { chatSessionWriter, readSavedFigures } from "./session-record.js";
 import { SessionRules } from "./session-rules.js";
 import {
 	runningShell,
@@ -190,6 +190,12 @@ class ClaudeAgent implements ChatAgent {
 
 	async start(sink: ChatSink): Promise<void> {
 		this.sink = sink;
+		// A restarted or resumed chat shows its saved size and cache until the next
+		// request (SPEC.md §10.8); a swap's figures belong to the other agent.
+		const saved = this.options.swap?.switched
+			? null
+			: await readSavedFigures(this.options.homeDir, this.options.terminalId);
+		if (saved) this.context.seed(saved);
 		sink.modes([...CLAUDE_MODES]);
 		this.broadcastSettings();
 		void this.checkSignIn();
