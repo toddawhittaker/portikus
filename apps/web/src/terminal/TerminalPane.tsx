@@ -23,6 +23,7 @@ import {
 } from "../links.js";
 import { projectRoot } from "../projectRoot.js";
 import { useProjects } from "../projects/queries.js";
+import { takeTerminalInput } from "./pendingInput.js";
 import {
 	AGENT_UPGRADED_MESSAGE,
 	firstNoticeOf,
@@ -294,7 +295,13 @@ export function TerminalPane({
 					// size again. Without this tmux keeps repainting a taller
 					// screen than xterm.js has, which scrolls the shell prompt out
 					// of view and leaves a blank pane (SPEC.md §9.7).
-					onFirstOutput: sendSize,
+					onFirstOutput: () => {
+						sendSize();
+						// A line the browser queued for this terminal (Run now, SPEC.md
+						// §22.3) goes in once the shell is attached, and only once.
+						const queued = takeTerminalInput(terminalId);
+						if (queued) send({ type: "input", data: queued });
+					},
 					onExit: ended,
 					// The session went with a terminals restart: close the pane
 					// and say why, once per restart (SPEC.md §9.7).

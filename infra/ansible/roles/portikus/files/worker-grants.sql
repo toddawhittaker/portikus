@@ -52,7 +52,8 @@ GRANT UPDATE (egress_applied_version, egress_applied_at, egress_apply_error,
 GRANT SELECT, UPDATE ON workspaces, terminals, projects, backup_status
 	TO "portikus-worker";
 GRANT DELETE ON terminals TO "portikus-worker";
-GRANT SELECT, UPDATE, DELETE ON workspace_process_snapshots TO "portikus-worker";
+GRANT SELECT, UPDATE, DELETE ON workspace_process_snapshots, workspace_process_stops
+	TO "portikus-worker";
 GRANT SELECT, INSERT, UPDATE ON backup_requests, package_survey_counts
 	TO "portikus-worker";
 GRANT SELECT, INSERT, DELETE ON notifications, recovery_points,

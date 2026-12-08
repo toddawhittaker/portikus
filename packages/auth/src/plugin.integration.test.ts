@@ -312,6 +312,129 @@ dbDescribe("authPlugin's post-course gate", () => {
 });
 
 /**
+ * While the site is staff only, a student reaches nothing but sign-out and
+ * `GET /auth/me`, which says so; staff work as usual (SPEC.md sections 5.1
+ * and 24.11).
+ */
+dbDescribe("authPlugin's staff-only gate", () => {
+	let t: TestDb;
+	let app: FastifyInstance;
+	const REFUSED = [
+		"GET /workspaces",
+		"POST /workspaces",
+		"POST /workspaces/:id/start",
+		"POST /workspaces/:id/terminals",
+		"GET /workspaces/:id/projects/:pid/download",
+		"POST /workspaces/:id/preview/grants",
+		"GET /me/acceptable-use",
+		"GET /me/second-factor",
+	];
+
+	beforeAll(async () => {
+		t = await createTestDb();
+		app = Fastify({ logger: false });
+		await app.register(authPlugin, { db: t.db, auth });
+		app.get("/auth/me", async (request) => ({ user: request.user }));
+		app.post("/auth/logout", async () => ({ out: true }));
+		for (const key of REFUSED) {
+			const [method, url] = key.split(" ") as [string, string];
+			app.route({
+				method: method as "GET" | "POST",
+				url,
+				handler: async () => ({ reached: key }),
+			});
+		}
+		await app.ready();
+	});
+
+	afterAll(async () => {
+		await app?.close();
+		await t?.close();
+	});
+
+	beforeEach(async () => {
+		await t.truncate();
+		await t.db
+			.insertInto("settings")
+			.values({ id: 1, shutdown_grace_seconds: 30, staff_only: true })
+			.execute();
+	});
+
+	async function signedIn(role: "student" | "instructor" | "administrator") {
+		const user = await upsertUser(
+			t.db,
+			{
+				issuer: "https://idp.example.edu",
+				subject: role,
+				email: null,
+				displayName: role,
+				preferredUsername: role,
+			},
+			role,
+		);
+		const { token } = await createSession(t.db, user.id, 3600, {
+			method: "oidc",
+			courseUserId: null,
+		});
+		return `${SESSION_COOKIE}=${token}`;
+	}
+
+	function send(key: string, cookie: string, extra: Record<string, string> = {}) {
+		const [method, url] = key.split(" ") as ["GET" | "POST", string];
+		return app.inject({
+			method,
+			url: url.replace(":id", "w1").replace(":pid", "p1"),
+			headers: { cookie, origin: PUBLIC_URL, ...extra },
+		});
+	}
+
+	test.each(REFUSED)("a student's %s answers 403 STAFF_ONLY", async (key) => {
+		const res = await send(key, await signedIn("student"));
+		expect(res.statusCode).toBe(403);
+		expect(res.json()).toEqual({
+			code: "STAFF_ONLY",
+			message:
+				"Portikus is open to staff only right now. Your work is kept. Try again later.",
+		});
+	});
+
+	test("a student's WebSocket upgrade is refused", async () => {
+		const res = await send("GET /workspaces", await signedIn("student"), {
+			upgrade: "websocket",
+			connection: "upgrade",
+		});
+		expect(res.statusCode).toBe(403);
+		expect(res.json().code).toBe("STAFF_ONLY");
+	});
+
+	test("/auth/me and sign-out stay open, and /auth/me says staff only", async () => {
+		const cookie = await signedIn("student");
+		const me = await send("GET /auth/me", cookie);
+		expect(me.statusCode).toBe(200);
+		expect(me.json().user.staffOnly).toBe(true);
+		expect((await send("POST /auth/logout", cookie)).statusCode).toBe(200);
+	});
+
+	test.each(["instructor", "administrator"] as const)(
+		"an %s works as usual",
+		async (role) => {
+			const cookie = await signedIn(role);
+			for (const key of REFUSED.slice(0, 4)) {
+				expect((await send(key, cookie)).statusCode).toBe(200);
+			}
+			expect((await send("GET /auth/me", cookie)).json().user.staffOnly).toBe(false);
+		},
+	);
+
+	test("turning it off lets the student back in on the next request", async () => {
+		const cookie = await signedIn("student");
+		expect((await send("GET /workspaces", cookie)).statusCode).toBe(403);
+		await t.db.updateTable("settings").set({ staff_only: false }).execute();
+		expect((await send("GET /workspaces", cookie)).statusCode).toBe(200);
+	});
+});
+
+/**
  * Over HTTPS the session cookie is `__Host-` prefixed and Secure. A browser
  * ignores a deletion that lacks those attributes, so an ended session's
  * cookie must be cleared with them (SPEC.md section 5.3).

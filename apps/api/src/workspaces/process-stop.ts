@@ -1,4 +1,10 @@
-import { ProcessStopErrorCode, ProcessStopRequest } from "@portikus/contracts";
+import { setTimeout as sleep } from "node:timers/promises";
+import {
+	PROCESS_STOP_WAIT_MS,
+	ProcessStopErrorCode,
+	type ProcessStopOutcome,
+	ProcessStopRequest,
+} from "@portikus/contracts";
 import { type Database, recordAudit } from "@portikus/db";
 import type { FastifyBaseLogger, FastifyReply } from "fastify";
 import type { Kysely } from "kysely";
@@ -55,24 +61,17 @@ export interface ProcessAudit {
 }
 
 /**
- * Sends one process action through the agent's checked routes and writes the
- * audit row (SPEC.md §18.3, §24.11): the rate limit, one action per workspace
- * at a time, and the agent's refusals in our own words. `after` runs in the
- * audit row's transaction.
+ * Admit one process action under the shared rate limit and the "one action
+ * per workspace at a time" lock (SPEC.md §18.3), or answer 429 or 409 and
+ * return undefined. The caller must call the returned release when done.
  */
-export async function actThroughAgent<T>(opts: {
-	db: Kysely<Database>;
+function claimStop(opts: {
 	workspaceId: string;
 	actorId: string;
 	reply: FastifyReply;
 	log: FastifyBaseLogger;
-	call: () => Promise<T>;
-	audit: (answer: T) => ProcessAudit;
-	after?: (trx: Kysely<Database>, answer: T) => Promise<unknown>;
-	/** An administrator's refused or unanswered action points to the workspace's Stop. */
-	byAdmin?: boolean;
-}): Promise<T | undefined> {
-	const { db, workspaceId, actorId, reply, log, byAdmin = false } = opts;
+}): (() => void) | undefined {
+	const { workspaceId, actorId, reply, log } = opts;
 	if (overLimit(actorId)) {
 		log.warn({ workspaceId }, "process stop rate limit reached");
 		sendError(reply, 429, "RATE_LIMITED", "Too many stops just now. Wait a moment.");
@@ -88,6 +87,28 @@ export async function actThroughAgent<T>(opts: {
 		return undefined;
 	}
 	stopping.add(workspaceId);
+	return () => stopping.delete(workspaceId);
+}
+
+/**
+ * Sends one of the student's process actions through the agent's checked
+ * routes and writes the audit row (SPEC.md §18.3, §24.11): the rate limit,
+ * one action per workspace at a time, and the agent's refusals in our own
+ * words. `after` runs in the audit row's transaction.
+ */
+export async function actThroughAgent<T>(opts: {
+	db: Kysely<Database>;
+	workspaceId: string;
+	actorId: string;
+	reply: FastifyReply;
+	log: FastifyBaseLogger;
+	call: () => Promise<T>;
+	audit: (answer: T) => ProcessAudit;
+	after?: (trx: Kysely<Database>, answer: T) => Promise<unknown>;
+}): Promise<T | undefined> {
+	const { db, workspaceId, actorId, reply, log } = opts;
+	const release = claimStop(opts);
+	if (!release) return undefined;
 	let answer: T;
 	try {
 		answer = await opts.call();
@@ -101,24 +122,17 @@ export async function actThroughAgent<T>(opts: {
 				reply,
 				REFUSAL_STATUS[refusal.data],
 				refusal.data,
-				refusalMessage(refusal.data, byAdmin),
+				STUDENT_REFUSAL[refusal.data],
 			);
 			return undefined;
 		}
 		if (!(error instanceof AgentCallError)) {
 			log.error({ err: error }, "process stop failed");
 		}
-		sendError(
-			reply,
-			502,
-			"AGENT_UNAVAILABLE",
-			byAdmin
-				? `The workspace did not answer. ${USE_WORKSPACE_STOP}`
-				: "The workspace did not answer",
-		);
+		sendError(reply, 502, "AGENT_UNAVAILABLE", "The workspace did not answer");
 		return undefined;
 	} finally {
-		stopping.delete(workspaceId);
+		release();
 	}
 	const { action, metadata } = opts.audit(answer);
 	await db.transaction().execute(async (trx) => {
@@ -135,11 +149,8 @@ export async function actThroughAgent<T>(opts: {
 }
 
 /**
- * Sends one stop through the agent's checked route and writes the audit row
- * (SPEC.md §18.3, §24.11). `onExited` runs in the audit row's transaction
- * only when the agent says the process exited. Nothing here names the process.
- * The agent runs as the student (SPEC.md §24.1), so for an administrator's
- * stop the audit row keeps its answer as the workspace's claim, not as fact.
+ * Sends the student's stop through the agent's checked route and writes the
+ * audit row (SPEC.md §18.3, §24.11). Nothing here names the process.
  */
 export async function stopThroughAgent(opts: {
 	db: Kysely<Database>;
@@ -150,39 +161,145 @@ export async function stopThroughAgent(opts: {
 	body: ProcessStopRequest;
 	reply: FastifyReply;
 	log: FastifyBaseLogger;
-	onExited?: (trx: Kysely<Database>) => Promise<unknown>;
-	byAdmin?: boolean;
 }): Promise<{ pid: number; exited: boolean } | undefined> {
-	const { agent, pid, body, onExited, byAdmin } = opts;
+	const { agent, pid, body } = opts;
 	const signal = body.force ? "SIGKILL" : "SIGTERM";
 	return actThroughAgent({
 		...opts,
 		call: () => agent.stopProcess(pid, body),
 		audit: ({ exited }) => ({
 			action: "workspace.process_stopped",
-			metadata: byAdmin
-				? { pid, signal, reportedExited: exited, source: "workspace" }
-				: { pid, signal, exited },
+			metadata: { pid, signal, exited },
 		}),
-		after: async (trx, { exited }) => {
-			if (exited && onExited) await onExited(trx);
-		},
 	});
 }
 
-/** The workspace's own Stop goes through the controller, not the student's agent (SPEC.md §18.3). */
-const USE_WORKSPACE_STOP = "Stop the whole workspace with Stop instead.";
+/** How often the API reads the stop request row while it waits. */
+export const STOP_POLL_MS = 200;
 
-/** Our own wording, so nothing the agent wrote reaches the browser. */
-function refusalMessage(code: ProcessStopErrorCode, byAdmin: boolean): string {
-	switch (code) {
-		case "PROCESS_NOT_FOUND":
-			return "That process has already stopped.";
-		case "PROCESS_CHANGED":
-			return "That process ID now belongs to a different program.";
-		case "PROCESS_PROTECTED":
-			return byAdmin
-				? `The workspace refused to stop this process. ${USE_WORKSPACE_STOP}`
-				: "This process cannot be stopped here.";
+/** Room left over for clock skew and a slow write, beyond the worker's last possible answer. */
+export const STOP_WAIT_MARGIN_MS = 2000;
+
+/**
+ * How long the API waits for the worker's answer. The worker starts a request
+ * within `PROCESS_STOP_WAIT_MS - PROCESS_SIGNAL_BUDGET_MS` of its being made,
+ * and the controller then has `PROCESS_SIGNAL_BUDGET_MS`, so the worker's last
+ * possible answer is `PROCESS_STOP_WAIT_MS` after the request. The API reads
+ * the row once per `STOP_POLL_MS` and keeps a margin on top, so a stop the
+ * host carried out is never reported as unanswered, with no audit row.
+ */
+export const STOP_WAIT_MS = PROCESS_STOP_WAIT_MS + STOP_POLL_MS + STOP_WAIT_MARGIN_MS;
+
+/** The answer the worker wrote for a stop request, or null when it never came. */
+async function awaitOutcome(
+	db: Kysely<Database>,
+	id: string,
+	waitMs: number,
+): Promise<ProcessStopOutcome | null> {
+	const deadline = Date.now() + waitMs;
+	for (;;) {
+		const row = await db
+			.selectFrom("workspace_process_stops")
+			.select("outcome")
+			.where("id", "=", id)
+			.executeTakeFirst();
+		if (row?.outcome) return row.outcome;
+		if (Date.now() >= deadline) return null;
+		await sleep(STOP_POLL_MS);
 	}
 }
+
+/**
+ * An administrator's stop (ADR 0087; SPEC.md §20.1, §24.11). The API writes a
+ * request row and waits for the worker, which has the controller send the
+ * signal through Incus exec and judge the result from the host's /proc. The
+ * agent is never asked, so nothing the student controls decides the answer.
+ * The audit row records the host's observation; `onExited` runs in its
+ * transaction only when the host saw the process end.
+ */
+export async function stopFromHost(opts: {
+	db: Kysely<Database>;
+	workspaceId: string;
+	actorId: string;
+	pid: number;
+	body: ProcessStopRequest;
+	reply: FastifyReply;
+	log: FastifyBaseLogger;
+	onExited?: (trx: Kysely<Database>) => Promise<unknown>;
+}): Promise<{ pid: number; exited: boolean } | undefined> {
+	const { db, workspaceId, actorId, pid, body, reply, onExited } = opts;
+	const release = claimStop(opts);
+	if (!release) return undefined;
+	const signal = body.force ? "SIGKILL" : "SIGTERM";
+	let outcome: ProcessStopOutcome | null;
+	try {
+		const { id } = await db
+			.insertInto("workspace_process_stops")
+			.values({
+				workspace_id: workspaceId,
+				pid,
+				start_ticks: body.startTicks,
+				signal,
+				requested_by: actorId,
+			})
+			.returning("id")
+			.executeTakeFirstOrThrow();
+		outcome = await awaitOutcome(db, id, STOP_WAIT_MS);
+	} finally {
+		release();
+	}
+	switch (outcome) {
+		case "not_found":
+			sendError(reply, 404, "PROCESS_NOT_FOUND", "That process has already stopped.");
+			return undefined;
+		case "changed":
+			sendError(
+				reply,
+				409,
+				"PROCESS_CHANGED",
+				"That process ID now belongs to a different program.",
+			);
+			return undefined;
+		case "protected":
+			sendError(
+				reply,
+				403,
+				"PROCESS_PROTECTED",
+				`Portikus protects this process. ${USE_WORKSPACE_STOP}`,
+			);
+			return undefined;
+		case "exited":
+		case "running":
+			break;
+		default:
+			sendError(
+				reply,
+				502,
+				"CONTROLLER_UNAVAILABLE",
+				`The process could not be stopped. ${USE_WORKSPACE_STOP}`,
+			);
+			return undefined;
+	}
+	const exited = outcome === "exited";
+	await db.transaction().execute(async (trx) => {
+		await recordAudit(trx, {
+			actor: `user:${actorId}`,
+			target: workspaceId,
+			action: "workspace.process_stopped",
+			result: "ok",
+			metadata: { pid, signal, exited, source: "host" },
+		});
+		if (exited && onExited) await onExited(trx);
+	});
+	return { pid, exited };
+}
+
+/** The workspace's own Stop goes through the controller and always works (SPEC.md §18.3). */
+const USE_WORKSPACE_STOP = "Stop the whole workspace with Stop instead.";
+
+/** Our own wording for the agent's refusals, so nothing it wrote reaches the browser. */
+const STUDENT_REFUSAL: Record<ProcessStopErrorCode, string> = {
+	PROCESS_NOT_FOUND: "That process has already stopped.",
+	PROCESS_CHANGED: "That process ID now belongs to a different program.",
+	PROCESS_PROTECTED: "This process cannot be stopped here.",
+};

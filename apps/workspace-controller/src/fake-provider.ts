@@ -7,6 +7,8 @@ import {
 	type HostSnapshot,
 	InstanceName,
 	type InstanceProcess,
+	type InstanceSignalRequest,
+	type InstanceSignalResponse,
 	type InstanceStatus,
 	type InstanceUsage,
 	KeptHomeVolumeName,
@@ -346,6 +348,20 @@ export class FakeWorkspaceProvider implements WorkspaceProvider, SeedBuildHost {
 			throw new IncusError("OPERATION_FAILED", `instance ${name} is not running`);
 		}
 		return this.processRows;
+	}
+
+	/** What `signalProcess` answers, and the signals it was asked for. */
+	signalOutcome: InstanceSignalResponse["outcome"] = "exited";
+	signals: Array<{ name: string; pid: number } & InstanceSignalRequest> = [];
+
+	async signalProcess(
+		name: string,
+		pid: number,
+		req: InstanceSignalRequest,
+	): Promise<InstanceSignalResponse> {
+		await this.processes(name);
+		this.signals.push({ name, pid, ...req });
+		return { outcome: this.signalOutcome };
 	}
 
 	/** Add a custom volume, as the backup channel's import would. */

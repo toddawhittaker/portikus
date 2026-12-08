@@ -13,6 +13,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { createQueryClient } from "../api/queryClient.js";
 import { editorSettingsKey } from "../editor/settingsQueries.js";
 import { REFUSED_LINK_MESSAGE } from "../links.js";
+import { queueTerminalInput, takeTerminalInput } from "./pendingInput.js";
 import {
 	decodeOsc52,
 	MAX_CLIPBOARD_BYTES,
@@ -314,6 +315,43 @@ test("the first output frame makes the pane say its size again", async () => {
 		socket.onmessage?.({ data: new ArrayBuffer(4) });
 	});
 	expect(socket.sent.filter((raw) => raw.includes("resize"))).toHaveLength(1);
+});
+
+// Run now on the reinstall list opens a terminal and queues one line for it
+// (SPEC.md §22.3). The shell is attached once output arrives, so it goes then.
+test("a queued line is typed once, when the first output arrives", async () => {
+	queueTerminalInput(terminal.id, "sudo apt install -y htop\r");
+	renderPane();
+	await waitFor(() => expect(sockets).toHaveLength(1));
+	const socket = sockets[0];
+	if (!socket) throw new Error("no socket");
+	const inputs = () =>
+		socket.sent
+			.map((raw) => JSON.parse(raw) as { type: string; data?: string })
+			.filter((frame) => frame.type === "input");
+
+	act(() => socket.onopen?.());
+	// Opening the socket is not enough: the agent may not have started the PTY.
+	expect(inputs()).toEqual([]);
+	act(() => {
+		socket.onmessage?.({ data: new ArrayBuffer(5) });
+	});
+	expect(inputs()).toEqual([{ type: "input", data: "sudo apt install -y htop\r" }]);
+	// More output, and a later socket for the same terminal, type nothing more.
+	act(() => {
+		socket.onmessage?.({ data: new ArrayBuffer(4) });
+	});
+	expect(inputs()).toHaveLength(1);
+	expect(takeTerminalInput(terminal.id)).toBeUndefined();
+});
+
+test("a terminal with nothing queued is sent no input of its own", async () => {
+	renderPane();
+	await waitFor(() => expect(sockets).toHaveLength(1));
+	const socket = sockets[0];
+	if (!socket) throw new Error("no socket");
+	firstOutput(socket);
+	expect(socket.sent.filter((raw) => raw.includes('"input"'))).toEqual([]);
 });
 
 test("a drag of the pane edge sends one settled size, not every step", async () => {

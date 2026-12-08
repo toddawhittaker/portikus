@@ -944,6 +944,60 @@ test("GET /instances/:name/processes refuses bad names, unknown and stopped inst
 	expect(anonymous.statusCode).toBe(401);
 });
 
+test("POST /instances/:name/processes/:pid/signal answers the host's outcome and logs no process name", async () => {
+	await provider.create("ws-abc", { homeGiB: 25, dockerGiB: 20, recoveryGiB: 3 });
+	await provider.start("ws-abc", START_BODY);
+	provider.signalOutcome = "running";
+	const res = await app.inject({
+		method: "POST",
+		url: "/instances/ws-abc/processes/4242/signal",
+		headers: auth(),
+		payload: { startTicks: 90_000, signal: "SIGKILL" },
+	});
+	expect(res.statusCode).toBe(200);
+	expect(res.json()).toEqual({ outcome: "running" });
+	expect(provider.signals).toEqual([
+		{ name: "ws-abc", pid: 4242, startTicks: 90_000, signal: "SIGKILL" },
+	]);
+});
+
+test("POST /instances/:name/processes/:pid/signal refuses a bad pid, body, name or caller", async () => {
+	await provider.create("ws-abc", { homeGiB: 25, dockerGiB: 20, recoveryGiB: 3 });
+	await provider.start("ws-abc", START_BODY);
+	const send = (url: string, payload: object, headers = auth()) =>
+		app.inject({ method: "POST", url, headers, payload });
+	const good = { startTicks: 1, signal: "SIGTERM" };
+	for (const pid of ["0", "-1", "abc", "2147483648", "01"]) {
+		const res = await send(`/instances/ws-abc/processes/${pid}/signal`, good);
+		expect(res.statusCode, pid).toBe(400);
+		expect(res.json().code).toBe("BAD_REQUEST");
+	}
+	expect(
+		(await send("/instances/ws-abc/processes/7/signal", { ...good, signal: "SIGHUP" }))
+			.statusCode,
+	).toBe(400);
+	expect(
+		(await send("/instances/ws-abc/processes/7/signal", { ...good, extra: 1 }))
+			.statusCode,
+	).toBe(400);
+	expect((await send("/instances/NOT_OK/processes/7/signal", good)).json().code).toBe(
+		"INVALID_NAME",
+	);
+	expect((await send("/instances/ws-none/processes/7/signal", good)).statusCode).toBe(
+		404,
+	);
+	expect(
+		(
+			await app.inject({
+				method: "POST",
+				url: "/instances/ws-abc/processes/7/signal",
+				payload: good,
+			})
+		).statusCode,
+	).toBe(401);
+	expect(provider.signals).toEqual([]);
+});
+
 // Admin operations (SPEC.md §19.3, §20.1): limits, the package list, kept
 // volumes and Replace home.
 

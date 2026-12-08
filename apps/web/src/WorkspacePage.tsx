@@ -328,6 +328,7 @@ function WorkspaceShell({ workspaceId, user }: { workspaceId: string; user: MeUs
 						</span>
 						<ReinstallNotice
 							workspaceId={workspaceId}
+							projectId={project?.id}
 							running={running}
 							fallbackFocus={workRef}
 						/>

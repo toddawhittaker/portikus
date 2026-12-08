@@ -1,8 +1,8 @@
 /**
  * The administrator's process list and stop (ADR 0037; SPEC.md §20.1, §24.11).
- * Admin-only; Refresh only writes a request
- * row; the stop goes through the agent's checked route, writes an audit row
- * and tells the student, and nothing names a process or its command line.
+ * Admin-only; Refresh and Stop only write request rows (ADR 0087): a
+ * stand-in worker answers the stop with what the host saw, the agent is never
+ * asked, and nothing names a process or its command line.
  */
 import {
 	CookieJar,
@@ -11,12 +11,14 @@ import {
 	type MockOidcProvider,
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
+import type { ProcessStopOutcome } from "@portikus/contracts";
 import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, vi } from "vitest";
 import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { STOP_WAIT_MS } from "../workspaces/process-stop.js";
 import { ADMIN_STOP_NOTIFICATION_TITLE } from "./admin-processes.js";
 
 const AGENT_TOKEN = "fake-agent-token";
@@ -65,6 +67,10 @@ function stop(
 		headers: csrfHeaders(jar, PUBLIC_URL),
 		payload: payload as Record<string, unknown>,
 	});
+}
+
+async function stopRequests() {
+	return testDb.db.selectFrom("workspace_process_stops").selectAll().execute();
 }
 
 async function audits() {
@@ -277,7 +283,7 @@ dbTest("students get 403 on every admin process route", async () => {
 		expect((await refresh(jar)).statusCode).toBe(403);
 		expect((await stop(jar, 7)).statusCode).toBe(403);
 	}
-	expect(agent.processes.get("")?.map((p) => p.pid)).toEqual([1, 7, 8]);
+	expect(await stopRequests()).toEqual([]);
 });
 
 dbTest("a missing workspace is 404 and a stopped one 409", async () => {
@@ -290,23 +296,73 @@ dbTest("a missing workspace is 404 and a stopped one 409", async () => {
 	expect(refused.statusCode).toBe(409);
 	expect(refused.json().code).toBe("WORKSPACE_NOT_RUNNING");
 	expect((await stop(carol, 7, { startTicks: 100 }, stopped)).statusCode).toBe(409);
+	expect(await stopRequests()).toEqual([]);
 });
 
+/**
+ * Answer the pending stop request as the worker would, with what the
+ * host saw, and return the request.
+ */
+async function answerStop(outcome: ProcessStopOutcome) {
+	let id: string | undefined;
+	await expect
+		.poll(async () => {
+			const row = await testDb.db
+				.selectFrom("workspace_process_stops")
+				.select("id")
+				.where("done_at", "is", null)
+				.executeTakeFirst();
+			id = row?.id;
+			return id;
+		})
+		.toBeDefined();
+	return testDb.db
+		.updateTable("workspace_process_stops")
+		.set({ outcome, done_at: new Date() })
+		.where("id", "=", id as string)
+		.returningAll()
+		.executeTakeFirstOrThrow();
+}
+
+/** The admin's stop, answered by the stand-in worker. */
+async function stopAnswered(
+	outcome: ProcessStopOutcome,
+	pid: number,
+	payload: unknown = { startTicks: 100 },
+) {
+	const response = stop(carol, pid, payload);
+	const request = await answerStop(outcome);
+	return { response: await response, request };
+}
+
+/** Requests the fake agent saw to any process route. */
+function agentProcessCalls() {
+	return agent.requests.filter((r) => r.url.startsWith("/processes"));
+}
+
 dbTest(
-	"an administrator's stop audits, tells the student, and names no process",
+	"an administrator's stop asks the host, audits what it saw, tells the student, and names no process",
 	async () => {
-		const response = await stop(carol, 7);
+		const { response, request } = await stopAnswered("exited", 7);
 		expect(response.statusCode).toBe(200);
 		expect(response.json()).toEqual({ pid: 7, exited: true });
+		expect(request).toMatchObject({
+			workspace_id: workspaceId,
+			pid: 7,
+			start_ticks: "100",
+			signal: "SIGTERM",
+		});
+		expect(request.requested_by).not.toBeNull();
 		const rows = await audits();
 		expect(rows).toHaveLength(1);
 		expect(rows[0]?.metadata).toEqual({
 			pid: 7,
 			signal: "SIGTERM",
-			reportedExited: true,
-			source: "workspace",
+			exited: true,
+			source: "host",
 		});
 		const student = await ownerOf(workspaceId);
+		expect(rows[0]?.actor).toBe(`user:${request.requested_by}`);
 		expect(rows[0]?.actor).not.toBe(`user:${student}`);
 		const notes = await notificationsFor(student);
 		expect(notes).toHaveLength(1);
@@ -319,30 +375,101 @@ dbTest(
 	},
 );
 
-dbTest("Force stop goes through the agent with SIGKILL", async () => {
-	expect((await stop(carol, 8, { startTicks: 200 })).json()).toEqual({
-		pid: 8,
-		exited: false,
-	});
-	expect((await stop(carol, 8, { startTicks: 200, force: true })).json()).toEqual({
-		pid: 8,
-		exited: true,
-	});
+dbTest("the administrator's stop never calls the workspace agent", async () => {
+	const before = agentProcessCalls().length;
+	await stopAnswered("exited", 7);
+	await stopAnswered("protected", 1, { startTicks: 1 });
+	expect(agentProcessCalls()).toHaveLength(before);
+});
+
+dbTest("a hostile agent changes nothing: only the host's answer counts", async () => {
+	// The agent would claim pid 7 is gone and refuse everything else; the
+	// host says pid 8 is still running and pid 7 ended.
+	agent.processes.set("", []);
+	const survived = await stopAnswered("running", 8, { startTicks: 200 });
+	expect(survived.response.json()).toEqual({ pid: 8, exited: false });
+	const ended = await stopAnswered("exited", 7);
+	expect(ended.response.json()).toEqual({ pid: 7, exited: true });
 	expect((await audits()).map((row) => row.metadata)).toEqual(
 		expect.arrayContaining([
-			{ pid: 8, signal: "SIGTERM", reportedExited: false, source: "workspace" },
-			{ pid: 8, signal: "SIGKILL", reportedExited: true, source: "workspace" },
+			{ pid: 8, signal: "SIGTERM", exited: false, source: "host" },
+			{ pid: 7, signal: "SIGTERM", exited: true, source: "host" },
+		]),
+	);
+});
+
+dbTest("Force stop asks the host for SIGKILL", async () => {
+	const term = await stopAnswered("running", 8, { startTicks: 200 });
+	expect(term.response.json()).toEqual({ pid: 8, exited: false });
+	const kill = await stopAnswered("exited", 8, { startTicks: 200, force: true });
+	expect(kill.request.signal).toBe("SIGKILL");
+	expect(kill.response.json()).toEqual({ pid: 8, exited: true });
+	expect((await audits()).map((row) => row.metadata)).toEqual(
+		expect.arrayContaining([
+			{ pid: 8, signal: "SIGTERM", exited: false, source: "host" },
+			{ pid: 8, signal: "SIGKILL", exited: true, source: "host" },
 		]),
 	);
 	// Only the stop that ended the process tells the student.
 	expect(await notificationsFor(await ownerOf(workspaceId))).toHaveLength(1);
 });
 
-dbTest("a stop that did not end the process tells nobody", async () => {
-	expect((await stop(carol, 8, { startTicks: 200 })).json().exited).toBe(false);
+dbTest("a stop the process survived is audited but tells nobody", async () => {
+	expect((await stopAnswered("running", 8)).response.json().exited).toBe(false);
 	expect(await audits()).toHaveLength(1);
 	expect(await notificationsFor(await ownerOf(workspaceId))).toEqual([]);
 });
+
+dbTest(
+	"the host's refusals answer in our words, with no audit or notification",
+	async () => {
+		const gone = (await stopAnswered("not_found", 99)).response;
+		expect(gone.statusCode).toBe(404);
+		expect(gone.json().code).toBe("PROCESS_NOT_FOUND");
+		const changed = (await stopAnswered("changed", 7, { startTicks: 101 })).response;
+		expect(changed.statusCode).toBe(409);
+		expect(changed.json().code).toBe("PROCESS_CHANGED");
+		const guarded = (await stopAnswered("protected", 1, { startTicks: 1 })).response;
+		expect(guarded.statusCode).toBe(403);
+		expect(guarded.json()).toEqual({
+			code: "PROCESS_PROTECTED",
+			message:
+				"Portikus protects this process. Stop the whole workspace with Stop instead.",
+		});
+		const failed = (await stopAnswered("failed", 7)).response;
+		expect(failed.statusCode).toBe(502);
+		expect(failed.json()).toEqual({
+			code: "CONTROLLER_UNAVAILABLE",
+			message:
+				"The process could not be stopped. Stop the whole workspace with Stop instead.",
+		});
+		expect(await audits()).toEqual([]);
+		expect(await notificationsFor(await ownerOf(workspaceId))).toEqual([]);
+	},
+);
+
+dbTest(
+	"a stop the worker never answers fails after the wait, with no audit",
+	async () => {
+		const response = stop(carol, 7);
+		await expect.poll(async () => (await stopRequests()).length).toBe(1);
+		// The wait runs out: the API's clock jumps past it.
+		const later = Date.now() + STOP_WAIT_MS + 1000;
+		const clock = vi.spyOn(Date, "now").mockReturnValue(later);
+		try {
+			const answered = await response;
+			expect(answered.statusCode).toBe(502);
+			expect(answered.json().code).toBe("CONTROLLER_UNAVAILABLE");
+		} finally {
+			clock.mockRestore();
+		}
+		expect(await audits()).toEqual([]);
+		// The worker later answers the stale request "failed" unsent.
+		await answerStop("failed");
+		// The lock is released: the next stop is served.
+		expect((await stopAnswered("exited", 7)).response.statusCode).toBe(200);
+	},
+);
 
 dbTest("a student's and an administrator's stop share one lock", async () => {
 	const hold = agent.holdNextStop();
@@ -358,28 +485,13 @@ dbTest("a student's and an administrator's stop share one lock", async () => {
 	expect(second.json().code).toBe("STOP_IN_PROGRESS");
 	hold.release();
 	expect((await first).statusCode).toBe(200);
+	expect(await stopRequests()).toEqual([]);
 });
 
-dbTest("the agent's refusals pass through with no audit or notification", async () => {
-	expect((await stop(carol, 99)).json().code).toBe("PROCESS_NOT_FOUND");
-	expect((await stop(carol, 7, { startTicks: 101 })).json().code).toBe(
-		"PROCESS_CHANGED",
-	);
-	const guarded = await stop(carol, 1, { startTicks: 1 });
-	expect(guarded.statusCode).toBe(403);
-	expect(guarded.json().code).toBe("PROCESS_PROTECTED");
-	// The workspace's refusal is its claim; the workspace's Stop goes through the platform.
-	expect(guarded.json().message).toBe(
-		"The workspace refused to stop this process. Stop the whole workspace with Stop instead.",
-	);
-	expect(await audits()).toEqual([]);
-	expect(await notificationsFor(await ownerOf(workspaceId))).toEqual([]);
-});
-
-dbTest("a bad pid or body is refused before the agent", async () => {
+dbTest("a bad pid or body is refused before any request is written", async () => {
 	for (const pid of ["0", "-1", "abc", "99999999999"]) {
 		expect((await stop(carol, pid)).statusCode, pid).toBe(400);
 	}
 	expect((await stop(carol, 7, { startTicks: 100, extra: 1 })).statusCode).toBe(400);
-	expect(agent.processes.get("")?.map((p) => p.pid)).toEqual([1, 7, 8]);
+	expect(await stopRequests()).toEqual([]);
 });

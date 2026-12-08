@@ -19,6 +19,7 @@ import type { FastifyRequest } from "fastify";
 import type { Kysely } from "kysely";
 import { z } from "zod";
 import { requestMetadata } from "../sessions/start-session.js";
+import { REMOVED_NAMESPACE } from "./removed-namespace.js";
 
 /**
  * The sign-in provider's trial check (ADR 0059): a test
@@ -82,15 +83,14 @@ function issuerKey(raw: string): string {
 const LDAP_DEFAULT_PORT = 636;
 
 /**
- * An LDAP directory as one key: the host in lower case with its port
+ * An LDAP directory's namespace: the host in lower case with its port
  * always written, and the user base DN in lower case without spaces
- * around its separators. Null until setup has recorded the base DN.
+ * around its separators.
  */
-function ldapKey(view: SiteView): string | null {
-	if (!view.ldapHost || view.ldapUserBaseDn === undefined) return null;
-	const host = view.ldapHost.trim().toLowerCase();
+export function ldapNamespace(ldapHost: string, userBaseDn: string): string {
+	const host = ldapHost.trim().toLowerCase();
 	const hostPort = /:\d+$/.test(host) ? host : `${host}:${LDAP_DEFAULT_PORT}`;
-	const dn = view.ldapUserBaseDn
+	const dn = userBaseDn
 		.toLowerCase()
 		.split(",")
 		.map((part) =>
@@ -100,7 +100,7 @@ function ldapKey(view: SiteView): string | null {
 				.join("="),
 		)
 		.join(",");
-	return `${hostPort}/${dn}`;
+	return `ldap:${hostPort}/${dn}`;
 }
 
 /**
@@ -113,13 +113,14 @@ function ldapKey(view: SiteView): string | null {
  * Null when the view does not yet say enough to tell (an LDAP view written
  * before the base DN was recorded).
  */
-function providerNamespace(view: SiteView): string | null {
+export function providerNamespace(view: SiteView): string | null {
 	if (view.provider === "oidc") return `oidc:${issuerKey(view.oidcIssuer ?? "")}`;
 	if (view.provider === "entra")
 		return `entra:${(view.entraTenantId ?? "").trim().toLowerCase()}`;
 	if (view.provider === "ldap") {
-		const key = ldapKey(view);
-		return key === null ? null : `ldap:${key}`;
+		// Unknown until setup has recorded the base DN.
+		if (!view.ldapHost || view.ldapUserBaseDn === undefined) return null;
+		return ldapNamespace(view.ldapHost, view.ldapUserBaseDn);
 	}
 	return providerConnector(view.provider);
 }
@@ -151,7 +152,10 @@ export function namespaceUnknown(view: SiteView): boolean {
 	return providerNamespace(view) === null;
 }
 
-/** The ids of Dex accounts on a connector whose namespace differs from `namespace`. */
+/**
+ * The ids of Dex accounts on a connector whose namespace differs from
+ * `namespace`. A removed account is never bound again.
+ */
 async function accountsToBind(
 	db: Kysely<Database>,
 	connector: string,
@@ -167,7 +171,10 @@ async function accountsToBind(
 				? eb("upstream_issuer", "is", null)
 				: eb.or([
 						eb("upstream_issuer", "is", null),
-						eb("upstream_issuer", "!=", namespace),
+						eb.and([
+							eb("upstream_issuer", "!=", namespace),
+							eb("upstream_issuer", "!=", REMOVED_NAMESPACE),
+						]),
 					]),
 		)
 		.execute();
@@ -205,36 +212,41 @@ export async function bindUnboundAccounts(
 }
 
 /**
- * The administrator said the new issuer's people are the old one's: every
- * account on the provider's connector takes the trial's namespace, audited
- * as one row (ADR 0059). Returns how many accounts moved.
+ * The administrator said the new issuer's or directory's people are the old
+ * one's: every account on the connector takes `namespace`, audited as one
+ * row against `target`, the trial or the provider (ADR 0059). A removed
+ * account is never moved, even one removed while this runs. Returns how many
+ * accounts moved; with `skipIfNone`, a run that moves none writes no audit row.
  */
 export async function carryOverAccounts(
 	db: Kysely<Database>,
-	view: SiteView,
+	to: { namespace: string; connector: string },
 	adminId: string,
-	trialId: string,
+	target: string,
+	options: { skipIfNone?: boolean } = {},
 ): Promise<number> {
-	const namespace = providerNamespace(view);
-	if (namespace === null) return 0;
-	const connector = providerConnector(view.provider);
+	const { namespace, connector } = to;
 	return db.transaction().execute(async (trx) => {
 		const ids = await accountsToBind(trx, connector, namespace, false);
-		if (ids.length > 0) {
-			await trx
-				.updateTable("users")
-				.set({ upstream_issuer: namespace })
-				.where("id", "in", ids)
-				.execute();
-		}
+		const moved =
+			ids.length === 0
+				? []
+				: await trx
+						.updateTable("users")
+						.set({ upstream_issuer: namespace })
+						.where("id", "in", ids)
+						.where("upstream_issuer", "is distinct from", REMOVED_NAMESPACE)
+						.returning("id")
+						.execute();
+		if (moved.length === 0 && options.skipIfNone) return 0;
 		await recordAudit(trx, {
 			actor: `user:${adminId}`,
-			target: trialId,
+			target,
 			action: "settings.signin_accounts_carried",
 			result: "ok",
-			metadata: { connector, upstreamIssuer: namespace, accounts: ids.length },
+			metadata: { connector, upstreamIssuer: namespace, accounts: moved.length },
 		});
-		return ids.length;
+		return moved.length;
 	});
 }
 

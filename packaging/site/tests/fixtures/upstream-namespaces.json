@@ -1,5 +1,6 @@
 {
-	"_comment": "Shared by apps/api/src/site/signin.test.ts and packaging/site/tests/test_signin_switch.py: what apps/api's providerNamespace and @portikus/auth's dexConnectorId give, which packaging/site/write-settings must give too (SPEC.md section 24.13). A row with setupRefuses names a host outside ASCII, which setup refuses rather than key it differently from the API.",
+	"_comment": "Shared by apps/api/src/site/signin.test.ts and packaging/site/tests/test_signin_switch.py: what apps/api's providerNamespace and @portikus/auth's dexConnectorId give, which packaging/site/write-settings must give too (SPEC.md section 24.13). `removed` is what a removed single sign-on or LDAP account holds, a value no namespace takes. A row with setupRefuses names a host outside ASCII, which setup refuses rather than key it differently from the API.",
+	"removed": "removed",
 	"namespaces": [
 		{
 			"view": {

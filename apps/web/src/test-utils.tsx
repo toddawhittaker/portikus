@@ -21,6 +21,7 @@ export const USER = {
 	mustAcceptUse: false,
 	localPassword: false,
 	postCourse: false,
+	staffOnly: false,
 	secondFactor: null,
 };
 

@@ -37,7 +37,7 @@ has four sections:
 | [0006](0006-lifecycle-reconciler-on-postgres.md) | Lifecycle reconciler on Postgres |
 | [0007](0007-debian-package-for-control-plane.md) | Debian package for the control plane |
 | [0008](0008-server-side-sessions-and-mock-idp.md) | Server-side sessions and an in-repo mock identity provider (accepted; superseded in part by 0023 and 0031) |
-| [0009](0009-workspace-agent-transport.md) | Workspace agent transport and terminal model |
+| [0009](0009-workspace-agent-transport.md) | Workspace agent transport and terminal model (amended by 0087) |
 | [0010](0010-project-operations-in-the-agent.md) | Project operations run in the workspace agent |
 | [0011](0011-runtime-settings-in-postgres.md) | Runtime settings live in Postgres |
 | [0012](0012-structured-logging.md) | Structured logging with pino and a runtime log level (accepted; the "no log viewer" position is superseded by 0036) |
@@ -65,7 +65,7 @@ has four sections:
 | [0034](0034-platform-resilience.md) | Platform resilience: restarts, priority, background stops, cached preview checks and a fail-fast storage pool (accepted, Epic 17; amended by Epic 30) |
 | [0035](0035-terminals-in-their-own-unit.md) | Terminals run in their own systemd unit, and the agent's negative OOM score was dropped (accepted, Epic 16) |
 | [0036](0036-admin-log-viewer-reads-the-journal.md) | The admin Logs tab reads the journal through `journalctl` with fixed arguments, limits and redaction (accepted, Epic 19; supersedes the "no log viewer" position of 0012) |
-| [0037](0037-admin-process-list-through-incus.md) | The administrator reads processes from the host through the worker and stops them through the agent (accepted, Epic 21) |
+| [0037](0037-admin-process-list-through-incus.md) | The administrator reads processes from the host through the worker and stops them through the agent (accepted, Epic 21; amended by 0087) |
 | [0038](0038-workspace-egress-allow-list.md) | Workspace egress allow-list: our own resolver, a root-owned table, and Squid by name (accepted, Epic 24) |
 | [0039](0039-backup-channel-and-host-held-key.md) | Backup requests reach the host through a polling channel, and the host holds the restore key (accepted, Epic 24; supersedes the offline-key rule of 0024) |
 | [0040](0040-restore-one-workspace-and-replace-home.md) | Restoring one workspace into a side copy, and replacing a home (accepted, Epic 24) |
@@ -115,3 +115,4 @@ has four sections:
 | [0084](0084-preview-element-picker.md) | Picking an element in the application preview: a Portikus wrapper page at `/__portikus/frame/` on the preview origin, plain `postMessage` with origin, source and pick-mode checks and no secret, a screenshot drawn in the page, and prompt injection accepted with a "treat as data" header (accepted, Epic 75; the bootstrap redirect is replaced by 0085) |
 | [0085](0085-previews-on-a-separate-site.md) | Previews on a registrable domain of their own: the cookie's attributes come from the bootstrap's `Sec-Fetch-Site` (partitioned and `SameSite=None` when cross-site, otherwise `Strict`), a 200 bootstrap page, a refused cookie detected by a 60-second memory and answered with a new-tab link, no public-suffix list, and WebKit as an opt-in test only (accepted, Epic 76; replaces the redirect in 0084's first decision) |
 | [0086](0086-helper-preview-relay.md) | A helper's preview traffic goes through a loopback TCP relay in the API, one per preview session and port, closed when live help ends or a preview is reset and by a once-a-second uncached re-check with a 900 ms deadline; owners' streams go straight to the workspace and are not cut (accepted, Epic 84) |
+| [0087](0087-admin-process-stop-through-the-controller.md) | An administrator's process stop is a request row the worker serves through the controller, which signals by `incus exec` as the student and decides the outcome and protection from the host's /proc alone (accepted, Epic 91) |

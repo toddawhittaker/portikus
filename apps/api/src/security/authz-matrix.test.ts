@@ -90,6 +90,8 @@ const REFUSED_BY_STATE: Record<string, number> = {
 	"POST /admin/dex-users/:id/reset-password": 404,
 	"POST /admin/dex-users/:id/reset-second-factor": 404,
 	"POST /admin/dex-users/:id/remove": 404,
+	// The matrix accounts sign in through no single sign-on or LDAP connector.
+	"POST /admin/users/:id/remove": 400,
 	"POST /admin/dex-users/:id/send-reset-link": 404,
 	"PATCH /admin/dex-users/:id": 404,
 	// The built-in AI is off in the matrix world.
@@ -191,6 +193,7 @@ const REFUSED_BY_STATE: Record<string, number> = {
 	"POST /admin/signin/keep": 404,
 	"POST /admin/signin/rollback": 404,
 	"POST /admin/signin/test": 404,
+	"POST /admin/signin/ldap-carry-over": 404,
 	// The sample names a key id that is nobody's; the staff-owned key routes use real keys below.
 	"POST /admin/api-keys/:id/expire": 404,
 	"POST /admin/api-keys/:id/revoke": 404,
@@ -703,6 +706,25 @@ async function send(
 }
 
 /** Make A's workspace listen on 5173 and wait until the API has heard. */
+const ADMIN_STOP_KEY = "POST /admin/workspaces/:id/processes/:pid/stop";
+
+/**
+ * Answer every pending administrator stop "exited", as the worker would
+ * after the host saw the process end, until the returned function is called.
+ */
+function standInStopWorker(): () => void {
+	const timer = setInterval(() => {
+		void testDb.db
+			.updateTable("workspace_process_stops")
+			.set({ outcome: "exited", done_at: new Date() })
+			.where("done_at", "is", null)
+			.execute()
+			.catch(() => undefined);
+	}, 50);
+	timer.unref();
+	return () => clearInterval(timer);
+}
+
 async function seedListener(app: FastifyInstance, world: MatrixWorld): Promise<void> {
 	const key = world.a.agentToken.slice(AGENT_TOKEN.length + 1);
 	const seeded = await fetch(`http://127.0.0.1:${agent.port}/__test/listening`, {
@@ -1200,6 +1222,9 @@ dbDescribe("allowed callers get through", () => {
 					}
 
 					if (key.includes("/listening/")) await seedListener(app, world);
+					// The worker does not run here; answer an admin stop as it would (ADR 0087).
+					const stopWorker =
+						key === ADMIN_STOP_KEY ? standInStopWorker() : () => undefined;
 
 					switch (access) {
 						case "self": {
@@ -1246,6 +1271,7 @@ dbDescribe("allowed callers get through", () => {
 							break;
 						}
 					}
+					stopWorker();
 				});
 		});
 	}

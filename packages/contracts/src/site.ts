@@ -426,6 +426,37 @@ export const SigninKeep = z
 	.strict();
 export type SigninKeep = z.infer<typeof SigninKeep>;
 
+/**
+ * `POST /admin/signin/ldap-carry-over`: the directory setup is about to be
+ * given, whose people are the current directory's, so every LDAP account
+ * takes its namespace (SPEC.md section 24.13). The host is checked as the
+ * install questions check it.
+ */
+export const LdapCarryOver = z
+	.object({
+		host: z
+			.string()
+			.trim()
+			.regex(
+				/^[A-Za-z0-9.-]+(:[0-9]{1,5})?$/,
+				"Give a host name, optionally with :port, such as ad.example.edu:636.",
+			),
+		userBaseDn: z
+			.string()
+			.trim()
+			.min(1, "Give the user base DN, such as ou=People,dc=example,dc=edu.")
+			.max(1024)
+			// biome-ignore lint/suspicious/noControlCharactersInRegex: a DN on one line
+			.refine((dn) => !/[\u0000-\u001f]/.test(dn), "The base DN is one line."),
+		samePeople: z.literal(true),
+	})
+	.strict();
+export type LdapCarryOver = z.infer<typeof LdapCarryOver>;
+
+/** How many LDAP accounts took the new directory's namespace. */
+export const LdapCarryOverResponse = z.object({ accounts: z.number().int().min(0) });
+export type LdapCarryOverResponse = z.infer<typeof LdapCarryOverResponse>;
+
 const RequestHead = {
 	version: z.literal(1),
 	id: SiteJobId,

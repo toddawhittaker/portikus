@@ -7,8 +7,10 @@ import {
 	GrowVolumesRequest,
 	INSTANCE_CREATE_BUDGET_MS,
 	InstanceName,
+	InstanceSignalRequest,
 	KeptHomeVolumeName,
 	MAINTENANCE_BUDGET_MS,
+	PROCESS_SIGNAL_BUDGET_MS,
 	PreChangeSnapshotName,
 	RebuildInstanceRequest,
 	ResetDockerRequest,
@@ -464,6 +466,28 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
 			send: (reply, processes) => reply.code(200).send({ processes }),
 		}),
 	);
+
+	// The worker asks for this when an administrator stops one process
+	// (ADR 0087). The answer comes from the host's /proc, never the workspace.
+	app.post("/instances/:name/processes/:pid/signal", async (request, reply) => {
+		const raw = (request.params as { pid: string }).pid;
+		const pid = /^[1-9]\d{0,9}$/.test(raw) ? Number(raw) : 0;
+		if (!(pid > 0 && pid <= 2 ** 31 - 1)) {
+			return reply.code(400).send({ code: "BAD_REQUEST", message: "invalid pid" });
+		}
+		return instanceRoute({
+			body: InstanceSignalRequest,
+			budgetMs: PROCESS_SIGNAL_BUDGET_MS,
+			run: (name, body, signal) => provider.signalProcess(name, pid, body, signal),
+			send: (reply, result, { name, body, log, durationMs }) => {
+				log.info(
+					{ instance: name, signal: body.signal, outcome: result.outcome, durationMs },
+					"process signalled",
+				);
+				return reply.code(200).send(result);
+			},
+		})(request, reply);
+	});
 
 	app.put(
 		"/instances/:name/cpu-allowance",

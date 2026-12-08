@@ -23,6 +23,9 @@ CODING_AGENTS_DIR=/var/lib/portikus/coding-agents
 ANSIBLE_DIR=/usr/share/portikus/ansible
 CONFIG_FILE=/etc/portikus/portikus.yaml
 SECRETS_FILE=/etc/portikus/secrets.yaml
+# Where the generated secrets rotate-secrets replaces live.
+SECRET_DIR=/etc/portikus
+REGISTRY_SECRET_DIR=/etc/portikus/registry
 WRITE_SETTINGS=/usr/lib/portikus/write-settings
 # The root site job's record of the admin page's open trial.
 SITE_STATE_DIR=/var/lib/portikus/site-state
@@ -43,6 +46,7 @@ Usage: portikus setup [--follow]
        portikus reset-certificate
        portikus alert warning|danger TITLE TEXT
        portikus alert-failed UNIT
+       portikus rotate-secrets [NAME...]
 
 setup        Apply ${CONFIG_FILE} to this host with the shipped Ansible
              play, in the foreground.  Safe to run again.
@@ -103,6 +107,12 @@ alert TONE TITLE TEXT
 alert-failed UNIT
              What portikus-alert@.service runs when UNIT fails: one
              danger alert, then none for UNIT for 10 minutes.
+
+rotate-secrets [NAME...]
+             Replace the named generated secrets with new ones and run
+             setup, which restarts what reads them; with no names, list
+             the names and change nothing.  If setup fails, the old
+             secrets are put back and setup runs again.
 EOF
 }
 
@@ -546,6 +556,97 @@ alert_failed() {
     "systemd reports that ${unit} failed (${result:-reason unknown}). It restarts by itself if it can. Read its log with: sudo journalctl -u ${unit}"
 }
 
+# The file a rotatable secret's name stands for; fails for any other name.
+secret_path() {
+  case "$1" in
+    session.secret | controller.token | dex-client.secret | lti-tool-key.pem) printf '%s' "${SECRET_DIR}/$1" ;;
+    events-token) printf '%s' "${REGISTRY_SECRET_DIR}/$1" ;;
+    *) return 1 ;;
+  esac
+}
+
+list_secrets() {
+  cat <<EOF
+The generated secrets rotate-secrets replaces, and what each costs:
+  session.secret     every session ends; everyone signs in again
+  controller.token   workspaces cannot start or stop for a few seconds
+  dex-client.secret  a sign-in under way when it changes fails once
+  lti-tool-key.pem   LMS platforms must re-read the tool's key set
+  events-token       Docker cache pull counts stop for a few seconds
+Name one or more: sudo portikus rotate-secrets NAME...
+second-factor.key is never rotated: it seals every second factor and the AI and coding-agent keys.
+EOF
+}
+
+# Replaces generated secrets (SPEC.md section 24): each file moves
+# aside, and setup makes a new one with the task that made the first (each
+# has creates:) and rewrites and restarts its readers.  A failed setup puts
+# the old files back and runs setup again, so no reader is left holding a
+# secret the others do not.
+rotate_secrets() {
+  if [ "$(id -u)" != 0 ]; then
+    echo "portikus: rotate-secrets must run as root: sudo portikus rotate-secrets NAME..." >&2
+    exit 1
+  fi
+  if [ $# -eq 0 ]; then
+    list_secrets
+    exit 0
+  fi
+  # Every name is checked before any file moves.
+  names=""
+  for name in "$@"; do
+    case " ${names} " in *" ${name} "*) continue ;; esac
+    if [ "${name}" = second-factor.key ]; then
+      echo "portikus: second-factor.key is never rotated: it seals every second factor and the AI and coding-agent keys. Nothing was changed." >&2
+      exit 2
+    fi
+    if ! file="$(secret_path "${name}")"; then
+      echo "portikus: ${name} is not a secret rotate-secrets replaces. Nothing was changed." >&2
+      list_secrets >&2
+      exit 2
+    fi
+    if [ -e "${file}.rotating" ]; then
+      echo "portikus: ${file}.rotating is left from a rotation that did not finish. If sudo portikus setup has succeeded since, delete it; otherwise move it back to ${file}. Nothing was changed." >&2
+      exit 1
+    fi
+    if [ ! -f "${file}" ] || [ -L "${file}" ]; then
+      echo "portikus: ${file} is missing; run sudo portikus setup first. Nothing was changed." >&2
+      exit 1
+    fi
+    names="${names} ${name}"
+  done
+  for name in ${names}; do
+    file="$(secret_path "${name}")"
+    mv "${file}" "${file}.rotating"
+    chmod 0600 "${file}.rotating"
+  done
+  # Its own process: setup ends in exec, and an if would turn off its set -e.
+  if sh "$0" setup; then
+    for name in ${names}; do
+      rm -f "$(secret_path "${name}").rotating"
+      echo "Rotated ${name}."
+    done
+    case " ${names} " in
+      *" lti-tool-key.pem "*)
+        public_url="$(sed -n 's/^PUBLIC_URL=//p' "${API_ENV}" 2>/dev/null | tail -n 1)"
+        echo "Warning: the LTI tool key changed. LMS platforms must re-read the key set at ${public_url:-this site}/lti/jwks; deep links and roster syncs fail until they do."
+        ;;
+    esac
+    exit 0
+  fi
+  echo "portikus: setup failed, so the old secrets go back and setup runs again." >&2
+  for name in ${names}; do
+    file="$(secret_path "${name}")"
+    mv -f "${file}.rotating" "${file}"
+  done
+  if sh "$0" setup; then
+    echo "portikus: the old secrets are back in force and nothing was rotated; the first setup's errors are above." >&2
+  else
+    echo "portikus: the old secrets are back, but setup failed again; fix what it reports, then run: sudo portikus setup" >&2
+  fi
+  exit 1
+}
+
 case "${1:-}" in
   alert)
     shift
@@ -581,6 +682,10 @@ case "${1:-}" in
   restore)
     shift
     restore "$@"
+    ;;
+  rotate-secrets)
+    shift
+    rotate_secrets "$@"
     ;;
   -h | --help | help)
     usage

@@ -363,7 +363,9 @@ export function createFakeAgentState(token: string) {
 	}
 
 	// The reinstall note by workspace key (ADR 0042); empty until a test seeds one.
-	const reinstallNotes = new Map<string, string[]>();
+	// `packages` is the notice, which a dismissal empties; `missing` is the
+	// list on the student's file that dpkg lacks, which only an install empties.
+	const reinstallNotes = new Map<string, { packages: string[]; missing: string[] }>();
 
 	return {
 		token,

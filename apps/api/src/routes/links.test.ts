@@ -271,6 +271,7 @@ dbDescribe("the whole link, then unlink", () => {
 			platform: "Test LMS",
 			courseUserId: course.id,
 		});
+		expect(linked[0]?.metadata).not.toHaveProperty("removalsKept");
 		expect((await audits("workspace.archived"))[0]?.metadata).toEqual({
 			reason: "account_linked",
 		});
@@ -328,6 +329,29 @@ dbDescribe("the whole link, then unlink", () => {
 		for (const cookie of [oldCookie, course.jar.cookieHeader()]) {
 			expect(everything).not.toContain(cookie.split("=")[1]);
 		}
+	});
+
+	test("a course the SSO account was removed from is dropped and named in the audit row", async () => {
+		const alice = await ssoAccount("alice");
+		const course = await courseAccount();
+		const membership = await testDb.db
+			.selectFrom("lti_memberships")
+			.select("context_id")
+			.where("user_id", "=", course.id)
+			.executeTakeFirstOrThrow();
+		await testDb.db
+			.insertInto("lti_membership_removals")
+			.values({ context_id: membership.context_id, user_id: alice.id })
+			.execute();
+
+		await callback(await startAndPick(course.jar, "alice"), course.jar);
+		expect((await post("/me/links/confirm", course.jar)).statusCode).toBe(200);
+
+		expect(await testDb.db.selectFrom("lti_memberships").selectAll().execute()).toEqual(
+			[],
+		);
+		const [linked] = await audits("user.linked");
+		expect(linked?.metadata).toMatchObject({ removalsKept: [membership.context_id] });
 	});
 
 	test("unlinking someone else's link, or no link, is 404", async () => {

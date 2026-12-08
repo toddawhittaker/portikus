@@ -43,6 +43,7 @@ function person(id: string, displayName: string, email: string | null) {
 		disabledAt: null,
 		shutdownGraceSeconds: null,
 		dexLocal: false,
+		upstream: null,
 		retentionHold: false,
 		preferredUsername: null,
 		issuer: null,

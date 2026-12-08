@@ -1,6 +1,6 @@
 # 0037. The administrator reads processes from the host and stops them through the agent
 
-- **Status**: Accepted (built in Epic 21, task T4; the read moved to the host in the Epic 21 security review)
+- **Status**: Accepted (built in Epic 21, task T4; the read moved to the host in the Epic 21 security review). Amended by 0087: Stop goes through the controller, and the protected rule is the host's alone.
 - **Date**: 2026-09-26
 - **References**: SPEC.md sections 20.1, 24.11 and 26; ADRs 0005, 0006, 0022, 0032; issue #595
 
@@ -102,6 +102,8 @@ low-severity race, accepted while `/proc` has no `hidepid`. If `hidepid` is
 ever turned on, re-check the uid after the read (SPEC.md section 24.11).
 
 ## Later note (Epic 38)
+
+Superseded by [ADR 0087](0087-admin-process-stop-through-the-controller.md): the worker no longer reads the agent's protected list, and the controller decides protection from host data alone.
 
 The rule above for the agent and terminals units is replaced. The oldest
 process in a unit's cgroup is not what the agent's stop refuses: it missed

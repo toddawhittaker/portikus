@@ -340,6 +340,8 @@ Added by Epic 14.3 (ADR 0032): every account accepts the acceptable-use statemen
   So a new local administrator changes the password first, then accepts.
 
   Added by Epic 34 (section 24.13): a Dex-password account meets a second-factor gate (code `SECOND_FACTOR_REQUIRED`) in two places, so the full order is: verify a code, if the account already has a factor; change the password; set up a factor, if it has none; accept acceptable use. While a gate is unmet, every other API route answers 403 with that gate's code, except `GET /auth/me`, `POST /auth/logout` and the routes that need no session. New WebSocket upgrades are refused, and open sockets (terminal, workspace, project events and checks) are closed at their periodic session re-check. The preview gateway refuses the account. `loadSession` decides both gates in its one query, left-joining the settings row (`id = 1`) and treating a missing row as version 1. Added by Epic 86: a fifth gate, `COURSE_CLOSED`, comes after these for a student whose every course is closed, with its own allowed routes (section 5.2).
+
+  Added by Epic 91 (section 24.11): a staff-only gate, `STAFF_ONLY`, comes first of all, so a student meets nothing else while it holds. It holds every account whose effective role is not administrator or instructor while `settings.staff_only` is on; `loadSessionById` reads it in its one query, and a missing settings row means off. It allows only `GET /auth/me`, `POST /auth/logout` and the routes that need no session, with the message "Portikus is open to staff only right now. Your work is kept. Try again later." A student can still sign in, but every other route answers 403 `STAFF_ONLY`, new WebSocket upgrades are refused, open terminal, workspace and project-event sockets close at their next session re-check, and the preview gateway refuses the account. `GET /auth/me` carries `staffOnly`, which the web uses to send the student to `/staff-only`. Running workspaces keep running; idle stop and the disconnect grace stop them as usual. Turning it off lets students back in at their next request.
 - `GET /auth/me` carries `mustAcceptUse: boolean`, and the web sends every page to the first unmet gate. When any request answers with a gate code, the web fetches `/auth/me` again, so an open tab moves to the gate page. Both gate pages move focus to their heading on arrival. The acceptable-use page shows the text, its first paragraph as an introduction and the rest as a list, with **Accept and continue** and **Sign out** (Epic 25). Added by Epic 78: a gate page that is finished sends the browser on to the next unmet gate itself, not to `/`, so it never fights the router's own redirect to that gate.
 - `POST /me/acceptable-use {version}` is CSRF-checked. It is one conditional update of the account plus the audit row `user.acceptable_use_accepted` with `{version}`, in one transaction. When `version` is not the current one it answers 409 `ACCEPTABLE_USE_CHANGED` and records nothing, so nobody accepts a text they did not see.
 - The gate is checked on every request, so a text change reaches people already signed in at their next request. Their workspaces keep running. An administrator who saves a new text meets the gate too.
@@ -454,7 +456,7 @@ Added by Epic 86: how these rules are built.
 
 - **The daily job** (`apps/api/src/courses/daily-roster.ts`) starts with the API when LTI is configured. Every 10 minutes it picks the open courses with a roster URL whose `roster_daily_at` (the daily job's own last attempt, which nothing else sets) is before the latest 04:00 server local time, and syncs them one at a time as the platform. A failed attempt adds one to `lti_contexts.roster_failed_days` only when the course's previous daily attempt fell in the 04:00 window just before this one (otherwise the count starts again at 1), so only failures on consecutive days count; reaching 2 alerts administrators once, through the site's alert channels. Any success, a close and a reopen reset it to 0. A daily refusal because the roster would leave no instructor alerts administrators naming the course. Only the daily job raises these alerts and moves the count, so a course alerts at most once a day; the Course page's sync on visit and its **Sync roster** button stay, work on a closed course too, and never change the count. A daily attempt that stops as stale (below) counts as neither.
 - **Safe roster syncs.** The roster URL's origin must be one of the registration's approved origins (section 5.1) before any token is requested; otherwise the sync records `invalid` and asks for nothing. Every roster page must carry the launched course's `context.id`, or the whole fetch fails and nothing is written. A launch updates its membership and the course row in one transaction and moves `lti_contexts.updated_at`; a launch without the roster claim keeps the stored roster URL. Under the course lock a sync compares the course's roster URL, client ID and `updated_at` with what it read before fetching; on a difference it fetches once more, and if that is stale too it stops with no change, no recorded result, no audit row and no failure counted. A sync by hand that stops this way answers 409 `BUSY`, "The course changed during the sync. Try again."
-- **Removals.** Remove deletes the membership and writes an `lti_membership_removals` row in one transaction. A removed person who launches again is signed in but gets no membership, and lands on `/` without any starter; a sync never lists them as Not started. The members list shows them with `status: "removed"` and `removedAt`. An instructor lifts a removal with `POST /courses/:courseId/members/:userId/lift`, and an administrator lists removals with `GET /admin/courses/:courseId/removals` and lifts with `POST /admin/courses/:courseId/members/:userId/lift`. Lifting deletes the row, is audited `course.removal_lifted`, and the person's next launch or sync adds them back; lifting a removal that does not exist answers 200 and audits nothing, while the administrator route answers 404 for a course that does not exist. Removals follow account links (ADR 0026): linking moves the course account's removals to the SSO account, as memberships move, and unlinking copies the SSO account's removals in that platform's courses back to the course account, so neither account can launch back in. Both rows stay until lifted, but the person is one person: the Course page and the administrator's list show them once, under the course account's name, and lifting either account's removal lifts both in one transaction, audited once as `course.removal_lifted` with the other account in `alsoLifted`. Two removal rows are taken as one person when they share the course, the exact removal time and the remover, and one is this platform's course account while the other is not a course account; a remove writes one row per transaction, so only an unlink's copy matches this way.
+- **Removals.** Remove deletes the membership and writes an `lti_membership_removals` row in one transaction. A removed person who launches again is signed in but gets no membership, and lands on `/` without any starter; a sync never lists them as Not started. The members list shows them with `status: "removed"` and `removedAt`. An instructor lifts a removal with `POST /courses/:courseId/members/:userId/lift`, and an administrator lists removals with `GET /admin/courses/:courseId/removals` and lifts with `POST /admin/courses/:courseId/members/:userId/lift`. Lifting deletes the row, is audited `course.removal_lifted`, and the person's next launch or sync adds them back; lifting a removal that does not exist answers 200 and audits nothing, while the administrator route answers 404 for a course that does not exist. Removals follow account links (ADR 0026): linking moves the course account's removals to the SSO account, as memberships move, and unlinking copies the SSO account's removals in that platform's courses back to the course account, so neither account can launch back in. Linking never hands a removed account a membership: a course account's membership in a course the SSO account was removed from is dropped instead of moved, and the SSO account's own membership in a course the course account was removed from is dropped too, the link goes ahead, and the `user.linked` audit row names those courses in `metadata.removalsKept`. Both rows stay until lifted, but the person is one person: the Course page and the administrator's list show them once, under the course account's name, and lifting either account's removal lifts both in one transaction, audited once as `course.removal_lifted` with the other account in `alsoLifted`. Two removal rows are taken as one person when they share the course, the exact removal time and the remover, and one is this platform's course account while the other is not a course account; a remove writes one row per transaction, so only an unlink's copy matches this way.
 - **Close and reopen.** `POST /courses/:courseId/close` and `/reopen` for an instructor of the course, and `POST /admin/courses/:courseId/close` and `/reopen` for an administrator, answer `{ id, closedAt }`. One transaction locks the course row, sets or clears `lti_contexts.closed_at` and `closed_by`, audits `course.closed` or `course.reopened`, and on close ends the course's open live help sessions with the reason `course_closed`; helper sockets close after the commit. Closing a closed course or reopening an open one answers 200 with the current state and audits nothing. Share and live help starts lock the course row `FOR SHARE` and refuse a closed course with 409 `COURSE_CLOSED`, and the share and live help audiences list open courses only. Course lists and summaries carry `closedAt`. A student's launch into a closed course still signs in and refreshes the membership, but ignores any starter link and lands on `/`; an instructor's launch opens the starter as usual. On the web, the Course page head has **Close course** or **Reopen course**, each with a confirm dialog, and a closed course shows a **Closed** badge with its date; a removed row reads "Removed <time>" with **Lift removal** in its menu and leaves the Class now counts. The admin Courses group has the same Close and Reopen for each course and a **Removed students** disclosure that loads that course's removals with **Lift removal**. Live help ended by a close, and a 409 `COURSE_CLOSED` from a share or live help start, each get their own message.
 - **The post-course gate.** `COURSE_CLOSED` is the fifth sign-in gate (section 5.1), after the others. `loadSessionById` works out `postCourse` in its one query: the account's effective role is `student`, it holds at least one LTI membership, none of those courses is open, and it holds no instructor membership in any course (an instructor who linked a course account to a student-role SSO account carries instructor memberships on it). Staff and accounts with no membership are never gated. A gated student may reach only `POST /workspaces`, `GET /workspaces/:id`, `POST /workspaces/:id/start`, `GET /workspaces/:id/projects` (archived projects included) and `GET /workspaces/:id/projects/:pid/download`, each GET with its HEAD, plus `GET /auth/me`, `POST /auth/logout` and the routes that need no session. Everything else answers 403 `COURSE_CLOSED`; WebSocket upgrades are refused, open sockets close at their periodic re-check, and the preview gateway refuses the account. `GET /auth/me` carries `postCourse`, and the web sends such a student, after any other unmet gate, to `/course-closed`, a page titled "Course closed" that lists active and archived projects, each with **Download**, and **Sign out**; for a stopped workspace it starts it, polls until it runs, then downloads, saying so in a status line. It links to nothing else. A `COURSE_CLOSED` answer mid-session makes the web fetch `/auth/me` again, and once a course reopens the page sends the student back to `/`.
 - **Staff authority** (sections 20.4 and 24.13). A key owned by a course account (issuer `lti:`) is created, renewed, rotated and used only while its owner holds an instructor membership, closed courses included; otherwise it answers 401 like a revoked key, and creating or renewing answers 403. An SSO account never takes a key-bearing role from a linked course account (ADR 0026), so it needs no such check. Administrators are left out of every share and live help gate, audience and list, socket re-checks and the preview gateway included; the Course page, roster and profile still let an administrator see any course.
@@ -550,6 +552,8 @@ Added by the 2026-12 security review (#2414, ADRs 0026 and 0048): one step-up ru
 - adding, renaming or removing your own second factor, or replacing your recovery codes, once the account has a factor (#2428, #2545). Removing a factor would weaken every later proof for the account, so a stolen signed-in session cannot do it without a fresh proof.
 
 The window counts from the proof, not from activity, so a busy hijacked session cannot extend it, and a proof unlocks actions only in the session that made it. Two actions ask for their own proof every time, with no window: exporting the backup key, which unlocks every student's backups and is rare, and opening the root shell (section 20.3). Accounts without a Portikus second factor (SSO, LMS launch) are exempt and rely on their provider; this is an assumption of the rule. API keys and MCP are not affected: a key proved the factor when it was created, and staff changes made with a key raise an alert (section 20.4). The built-in assistant acts as the signed-in person, so its approval card for a listed action asks for the proof when the window has lapsed. The 30-minute window follows NIST SP 800-63B (revision 3), which at authenticator assurance level 2 requires a session to re-authenticate after 30 minutes of inactivity; one prompt covers a normal stretch of administrative work. Adding proof of upstream multi-factor for SSO staff was not chosen; revisit it if SSO staff are added.
+
+Added by Epic 91: four incident actions also ask for their own proof every time, each with its own purpose: the audit export (`audit_export`), the audit retention hold (`audit_hold`), ending every session (`end_sessions`) and the staff-only switch (`staff_only`), both ways for the two switches (sections 20.1 and 24.11). Ending every session deletes every session but the caller's and revokes their preview sessions in one transaction; open sockets close at their next re-check, as for a disabled account. API keys are untouched, since a key is not a session; the Keys tab revokes them. A single sign-on provider's own session may sign people straight back in, so the incident runbook pairs it with staff only or account disables.
 
 
 Added by Epic 83: how the rules above are built.
@@ -3112,14 +3116,18 @@ line goes only to the student; it is never logged, audited or shown to an
 administrator. Memory used is the cgroup's working set: `memory.current`
 less `inactive_file` from `memory.stat`, as the guard counts it (19.4).
 
-Added by the 2026-12 security review (#2444): the agent runs as the
-student, so its answer to an administrator's stop is the workspace's claim.
-The audit row records it as `reportedExited` with `source: "workspace"`.
-A refusal, or no answer, points the administrator to stopping the whole
-workspace, which goes through the controller. The agent's own error text is
-capped at 500 characters and is never shown to an administrator. The
-"protected" flags the agent adds to the administrator's process list are its
-claim too. A broker the student cannot impersonate is proposed in #2646.
+Added by the 2026-12 security review (#2444) and Epic 91 (ADR 0087): the
+agent runs as the student, who can replace it, so nothing it answers
+decides an administrator's action. The administrator's stop and kill of a
+process go through the workspace controller (section 20.1), which judges
+the outcome from the host's `/proc`, and the audit row records what the
+host observed (`exited`, with `source: "host"`), never the workspace's
+claim. Whether a process is protected is decided from host data too (section
+20.1, 23.5), not from a list the agent supplies. A refusal, or no answer,
+points the administrator to stopping the whole workspace, which also goes
+through the controller. The agent's own error text never reaches an
+administrator. The agent's stop route above serves only the student's own
+stop and Monitor's tree stop, both through the API.
 
 In Monitor, a row whose process is `stoppable` has a Stop icon button named
 "Stop {name} (PID {pid})". It opens a confirmation, "Stop {name}?" with the
@@ -3321,6 +3329,20 @@ process names) but never its files, terminals, or process command lines.
 Logs stay in journald; since Epic 19 (ADR 0036) the admin page's Logs
 tab shows the platform's own lines from it (section 24.11).
 
+Added by Epic 91: a single sign-on or LDAP account (one Dex signs in
+through an upstream connector) has **Remove user…** last in its row menu
+on the Users tab, confirmed by typing the account's name
+(`POST /admin/users/:id/remove`). It has the safeguards of a Dex password's
+Remove: never the administrator's own account, the last enabled
+administrator or the install administrator. It disables the account,
+ending its sessions and preview sessions and revoking its API keys, and the
+workspace stays for an administrator to archive. The account's namespace
+becomes `removed` (section 24.13), so it never signs in again and is never
+enabled again: Enable answers 409 `ACCOUNT_REMOVED`, and neither the row
+menu nor the bulk bar offers Enable or Remove for it. The row stays,
+audited as `user.removed` with the connector. A course account and a Dex
+password are refused here; a Dex password keeps its own Remove.
+
 Added by Epic 14.3 (section 19.4, ADR 0032): administrators see throttled
 and flagged workspaces as **Throttled** and **High memory** tags in the
 Workspaces table and in a "Resource guard" section of the Health tab
@@ -3345,16 +3367,25 @@ instance and writing nothing, and returns the top ten
 processes by CPU over one second and the top ten by resident memory,
 each with PID, uid, short name (control characters replaced, at most 15
 characters), start ticks, CPU percent of the instance's CPU limit,
-resident bytes and whether it is protected (PID 1, not uid 1000, or one of the
-processes the agent's stop refuses: the agent, its attach clients, the tmux
-server and the pane shells, which the worker reads from the agent's
-`GET /processes/protected` by PID and start ticks; if the agent does not
-answer, only the first two rules apply). `GET /admin/workspaces/:id/processes` returns
+resident bytes and whether it is protected (PID 1, not uid 1000, the
+oldest process of the agent's or the terminals' unit, or a child of one of
+those by the parent PID the host reports: the attach clients and the pane
+shells; ADR 0087). The agent is not asked. `GET /admin/workspaces/:id/processes` returns
 the latest snapshot, with `takenAt` null until it is served and `error`
 set to a code when it could not be read. Snapshots are deleted after an
 hour. **Stop** (`POST /admin/workspaces/:id/processes/:pid/stop`, body
-`{startTicks, force}`) goes through the agent's checked stop route with
-the same answers as the student's. The table sorts by CPU or memory, the
+`{startTicks, force}`) never calls the agent (ADR 0087, Epic 91). The API
+writes a `workspace_process_stops` row and waits up to 15 seconds; the
+worker, within a second, asks the controller
+(`POST /instances/:name/processes/:pid/signal`), which finds the process
+on the host by PID and start ticks, refuses a protected one, sends SIGTERM
+(or SIGKILL for `force`) with `kill` run through Incus exec as uid 1000,
+ignores the exec's own answer, and watches the host's `/proc` for up to 5
+seconds (1 for SIGKILL). The answers are 200 `{pid, exited}`, 404
+`PROCESS_NOT_FOUND`, 409 `PROCESS_CHANGED`, 403 `PROCESS_PROTECTED`, or 502
+`CONTROLLER_UNAVAILABLE` when the signal could not be sent or no answer
+came; the dialog then points to the workspace's Stop. A request the worker
+has not started within 3 seconds is answered as failed and never sent. The table sorts by CPU or memory, the
 sorted column's button shows an arrow, and a protected row says
 "Protected" in its Actions cell with the reason for screen readers. When
 the process exited, the student
@@ -3553,6 +3584,10 @@ Changed by Epic 25 (UI polish and help):
   (archived workspaces are hidden by default), or "N selected" with the
   bulk actions. Bulk Enable and Unarchive confirm in the neutral style,
   because they restore rather than destroy.
+  Added by Epic 91: **End every session…** ends every session and preview
+  session except the administrator's own (`POST /admin/incident/end-sessions`,
+  answering `{sessions, previewSessions}`, the counts ended), in the
+  destructive confirm style with a fresh second-factor proof (section 5.3).
 - **Detail panel.** Its head holds the name, the state and the lifecycle
   actions that fit the state. During a transition the opposite action
   stays enabled (Stop and Restart while starting, Start while stopping),
@@ -3569,6 +3604,13 @@ Changed by Epic 25 (UI polish and help):
 - **Settings.** One column. The guard settings are in four groups
   (section 19.4), and the disconnect grace is edited in minutes while the
   API keeps seconds. The service log level moved to the Logs tab.
+  Added by Epic 91: an "Incident controls" section holds two switches,
+  read with `GET /admin/incident` (`{auditRetentionHold, staffOnly}`):
+  the audit retention hold (`PUT /admin/incident/audit-hold {on}`, section
+  24.11) and staff only (`PUT /admin/incident/staff-only {on}`, section
+  5.1). Each answers 204, or 404 before the platform settings exist; each is
+  confirmed in the destructive style with its own fresh second-factor proof
+  and saved on its own, not by the page's Save.
 - **Logs.** Filters sit in one block with Apply filters and Clear: level,
   service, time (a native select), text, a Person field that takes a
   name, email or username and sends the person's ID, and, when a link
@@ -3581,6 +3623,13 @@ Changed by Epic 25 (UI polish and help):
   workspace shows its owner's), with the short ID under a named target. A
   target filter shows as "Only events about {name}" with **Show all
   targets**.
+  Added by Epic 91: **Download** exports the current filter as JSON Lines
+  (`POST /admin/audit/export`, body `{user?, workspace?, action?}`, the
+  `GET /admin/audit` filter without `before`): every matching row, newest
+  first, one `AuditEvent` per line, as `application/x-ndjson` named
+  `portikus-audit-<date>.jsonl`, read from the database 1,000 rows at a
+  time. It asks for a fresh second-factor proof every time (section 5.3),
+  and the browser saves the answer as a file.
 - **Backups.** The tab groups the status, the sets and Back up now; then
   restored copies; then a Clean up section for snapshots, kept homes and
   dumps, which starts closed when all three are empty. A restore can also
@@ -5037,6 +5086,23 @@ Epic 24 (issue #626, ADR 0042):
   agent. The note empties once dpkg shows the packages installed. Every
   name is checked against Debian's package-name form before it is shown
   or put in the command line.
+- **The list after a dismissal, and Run now** (issue #2716). The same
+  answer also carries `missing`: every package on the student's list that
+  dpkg does not show installed, whatever the header says, at most 500
+  names, each checked as above. A dismissal does not touch it. While it
+  is not empty, the "Your workspace" dialog's Rebuilds section shows
+  "Packages to reinstall" as a list, the same command with its copy icon
+  button, and **Run now**; the page asks again every 15 seconds so both
+  lists empty once dpkg shows the packages installed. The notice has
+  **Run now** as well. Run now opens a terminal named "Reinstall
+  packages" in the open project (not offered when none is open), gives it
+  the keyboard, and, when the terminal's first output arrives, types
+  `sudo apt install -y <names>` and Enter into it, so the student watches
+  it run and sees any error. The browser types the line; the API is only
+  asked for an ordinary new terminal and never takes a command (section
+  10.2). Every name is checked again just before, and one that is not a
+  Debian package name means no line is built at all. Both controls are
+  native buttons in the tab order (section 25.8).
 - **The survey.** Once per UTC day for each running workspace, the worker
   reads that file through the controller (`GET
   /instances/:name/added-packages`: the Incus file API, a regular file of
@@ -5270,6 +5336,8 @@ Inbound application access must traverse the authenticated preview gateway.
 Communication between the control plane and workspace agent must be mutually authenticated or otherwise protected by a strong per-workspace trust mechanism.
 
 A student must not be able to impersonate another workspace agent.
+
+Added by Epic 91 (#2444, ADR 0087): no administrator action depends on the agent's listener. The agent runs as the student, who can replace it, so everything it answers is untrusted input; an administrator's process stop and the process list's protected flags come from the controller and the host's `/proc`, never from tcp/7400.
 
 Added by the 2026-12 security review (#2418): a workspace's network address comes from the host side (the bridge's DHCP lease or the NIC's assigned address), never from the container's own report, so a student who adds another workspace's address inside their container changes neither the recorded address, the preview dial target nor the agent connection. Existing workspaces pick up the host-side address at their next start. The address is the bridge's DHCP lease for the workspace's network device, matched on its MAC address (`volatile.eth0.hwaddr`). With no lease, or more than one, the workspace has no recorded address and a start fails closed, and a preview dials only the address whose agent reported the listener it reaches.
 
@@ -5673,7 +5741,7 @@ Two outbound paths do not use Node's fetch and have no row. Certificate issuing 
 
 **Operation risk classes and MCP sign-in** (#2468). In Portikus's own operation catalog, Portikus decides each operation's risk class, and an operation that writes or queues work is never `read`. Portikus's own MCP server accepts only scoped Portikus API keys until #2070 adds sign-in. MCP servers used inside a workspace sign in through the CLI there, which keeps the token in the workspace, and the URL broker never stores or logs sign-in URLs, codes or tokens (section 20.4).
 
-**Workspace agent replies** (#2444). The workspace agent runs as the student, so its replies are untrusted claims for administrator actions. An administrator's process stop records the agent's answer as reported by the workspace, a refusal points to stopping the whole workspace, and the agent's own error text never reaches an administrator (section 18.3). A broker the student cannot impersonate is proposed in #2646.
+**Workspace agent replies** (#2444). The workspace agent runs as the student, so everything it answers is untrusted data. No administrator action depends on it: an administrator's process stop and kill go through the workspace controller, the outcome recorded is what the host's `/proc` showed, and which processes are protected is decided from host data, never from a list the agent supplies (sections 18.3, 20.1, 23.5; ADR 0087). The other agent replies are reports about the student's own workspace and are treated as untrusted data: agent usage, the Docker inventory behind the administrator's Docker presence report, recovery sweep sizes, the administrator's detail usage probe, the `/health` probes, files, terminals and previews. None of them decides what an administrator may do or what the platform records as having happened.
 
 **The built-in AI** (#2469, #2477). Secrets are scrubbed before anything reaches the provider, untrusted text is marked as data, approvals last 30 minutes and are bound to a session, every paid call checks the cap first, and the provider's own spending limit is the hard stop (section 20.5).
 
@@ -6436,6 +6504,8 @@ Added by the 2026-12 security review (#2413): a staff-authority change made with
 
 Added by the 2026-12 security review (#2473): keeping tamper-resistant copies of the audit trail is the operator's responsibility (section 25.6).
 
+Added by Epic 91 (#920): the incident actions are audited. `audit.exported` (target `audit`, with the `filter`) is written before the first exported row, so the export holds its own row when the filter matches it. `settings.audit_hold_updated` and `settings.staff_only_updated` (target `settings`, with `{from, to}`) are written only when the switch changes. `sessions.ended_all` (target `sessions`) records how many `sessions` and `previewSessions` were ended. While the audit retention hold is on, the daily sweep of section 25.10 deletes nothing and logs one line saying so; it reads the switch at each run, and the database function is unchanged. The four actions and `GET /admin/incident` are browser only: they are on the never list of section 20.4, so no API key, MCP tool or assistant tool reaches them, and each asks for its own proof every time (section 5.3).
+
 As built (Epic 11): a preview refusal that answers 403 is audited as
 `preview.denied`, at most once per workspace and reason per minute; 401 and
 503 answers are not audited. A role change is audited as `user.role_changed`
@@ -6537,8 +6607,9 @@ As built (Epic 21): each stop signal sent to a workspace process writes
 `workspace.process_stopped` (actor `user:<id>`, target the workspace) with
 `{pid, signal, exited}`. A refused stop is not audited. The row holds no
 process name or command line. The same row is written when an
-administrator stops a process (section 20.1); the actor's role tells the two
-apart. An administrator's **Refresh** of a workspace's process list writes
+administrator stops a process (section 20.1), with `source: "host"` added
+(Epic 91, ADR 0087): `exited` is what the host's `/proc` showed, never the
+workspace's claim; the actor's role tells the two apart. An administrator's **Refresh** of a workspace's process list writes
 `workspace.processes_read` (actor `user:<id>`, target the workspace, no
 metadata), because it reads what the student is running.
 
@@ -6891,6 +6962,8 @@ Added by the 2026-12 security review (#2507, ADR 0053): which limit each kind of
 Added by the 2026-12 security review (#2465, section 5.3): the session lifecycle (a 30-minute idle limit, a new session ID at each gate and step-up, clean-up when credentials change, and single-use tokens) sits beside the limits above.
 
 Added by Epic 83: each account records the upstream identity namespace it signed in under (`users.upstream_issuer`): `oidc:` and the issuer with its scheme and host lower-cased and any default port and trailing slash removed, `entra:` and the tenant ID in lower case, `ldap:` and the directory's host and port (636 when none is given) with the user base DN in lower case, or the provider name alone for Google, whose subjects are unique across Google, and `local` for Dex local passwords. Portikus's own hostname is never part of it. A sign-in whose namespace differs from the account's is refused and audited, and alerts administrators once per account until accounts are carried over. The refused person is sent to the `/account-conflict` page, which says an older account uses this sign-in, that they are not signed in, and that their administrator has been told; this holds for someone with a waiting invitation too, whose invitation stays unclaimed and is never allowed to override the binding, and works once accounts are carried over or the older account is removed. The alert names both ways out. Starting a sign-in trial binds every account that has no namespace yet to the current one, and the trial's keep step has a "These are the same people" choice that moves every account on that connector to the new namespace, audited. Setup writes the site view, which names the provider in force, before Dex restarts on a new connector, so a sign-in in between is refused rather than mapped. A sign-in change is refused while the current LDAP view lacks its user base DN; running `sudo portikus setup` once after an upgrade fills it in. Setup never carries accounts over: when `dpkg-reconfigure portikus` changes the provider, the OIDC issuer, the Entra tenant, or the LDAP host or user base DN, and the database holds a Dex account on the new provider's connector that is not bound to the new namespace, it saves nothing, exits with an error and says to make the change on the admin Sign-in tab, whose trial carries accounts over, or to remove those accounts on the Users tab first. An unchanged namespace and a change to local passwords only are not checked. With no settings in force to compare with (no `portikus.yaml` and no site view), every account is checked, so a reinstall that kept or restored the database cannot skip the check; a first install has no accounts. Setup refuses an OIDC issuer or LDAP host outside ASCII and asks for its `xn--` form, which keys the same in setup and the API. `sudo portikus setup` makes the same check before it changes anything, comparing `portikus.yaml` with the site view the last setup wrote, so a hand edit cannot skip it; it stops with the same explanation. The admin page's own change, which the root job writes through the same writer and applies with the same setup while its trial is open or rolled back, is not checked again.
+
+Added by Epic 91: setup's refusal names two ways out. First, while LDAP is the provider in force, the Sign-in tab's "Moving to a new directory?" group takes the new directory server (a host with an optional port) and user base DN with the "These are the same people" box, and **Carry accounts over** (`POST /admin/signin/ldap-carry-over`, step-up, browser only) moves every LDAP account to that directory's namespace at once, audited as `settings.signin_accounts_carried` against `ldap`. It refuses a directory that no account would move to (the directory in force, however it is written, when every account is on it already) and an LDAP view without its base DN, and writes no audit row then; so a mistaken carry-over is undone by carrying back to the directory in force. Setup's guard then passes for exactly that directory. Until `sudo portikus setup` applies it, LDAP sign-in is refused as a namespace mismatch, and the form says to run setup right after. Second, a single sign-on or LDAP account can be removed on the Users tab (section 20.1): its `upstream_issuer` becomes `removed`, a value no provider's namespace takes, so a sign-in to it is refused as a disabled account with no alert, no binding or carry-over ever moves it, and setup's guard does not count it.
 
 Added by Epic 82 (ADR 0012, STACK.md section 15): a failed single-sign-on
 sign-in logs only the identity library's error name and code. The library's own
@@ -7274,6 +7347,8 @@ days.
 
 Added by Epic 54: rows in `audit_events` older than 365 days are deleted by a daily worker sweep, one window for every action type, with no setting and no export. The sweep deletes in batches through the database function of section 24.9 and logs only the count (STACK.md section 15). Nightly database backups still hold older rows until they age out.
 
+Added by Epic 91: an administrator can now export the audit trail and pause the sweep (sections 20.1 and 24.11). While the audit retention hold is on, no audit row is deleted, however old; turning it off resumes deletion at the next daily run.
+
 Added by Epic 58: images pasted, dropped or attached to a chat are saved under `.portikus/pastes/<stamp>/` and sent as project-relative paths. The browser first redraws a picture over 2000 pixels on its long side or over 5 MiB (WebP, JPEG where WebP cannot be written, PNG when smaller; never enlarged; other files untouched). No prompt, reply, file or image is logged or stored by the platform.
 
 Added by Epic 59 (ADR 0071): reading a reply aloud uses the browser's `speechSynthesis`; Portikus never receives or keeps the text and logs none of it. Portikus prefers a voice on the student's device. A browser that has only an online voice for the language (Chrome's Google voices, for example) sends the reply text to the browser's maker; Help says so. Code blocks are read as "code block". The pasted text an Insert as text button puts in the box is held in memory only (ADR 0012). A `!` command and its output are never logged (ADR 0073). The subagent hook sends no prompt or reply (ADR 0070). Added by Epic 80: every spoken chunk sets the utterance's volume (the saved percentage divided by 100) and rate (the saved speed) from the student's settings, read when the reply starts.
@@ -7457,6 +7532,12 @@ Migration `0024_process_snapshots` (section 20.1, Epic 21, ADR 0037): a new tabl
 - `0080` (section 24.9): the settings row's restore notice, `restore_id`, `restore_backup_date`, `restored_at`, `restore_dismissed_at` and `restore_dismissed_by`, all null until a restore marker is copied.
 - `0081` (sections 24.9 and 25.10): `settings.student_retention_months` (1 to 120, default 24), `users.retention_hold` and `users.retention_warned_at`, and the database functions the worker uses to select, warn and delete a student.
 - `0082_alert_incus` (section 24.4) is listed with the alert-state columns above.
+
+### Added by Epic 91
+
+- `0083_agent_provider_keys` (sections 10.6 and 24.8): `agent_provider_keys`, one row for each person and provider (`anthropic` or `openai`): `user_id` (cascades on delete), `key_sealed`, `key_hint` (the last four characters), `issued_at` and `issued_by` (set null on delete). A revoke deletes the row, so there is no revoked column. The worker has no grants on it.
+- `0084_incident_settings` (sections 5.1 and 24.11): `settings.audit_retention_hold` and `settings.staff_only`, boolean, not null, default false.
+- `0085_workspace_process_stops` (sections 20.1 and 24.11, ADR 0087): `workspace_process_stops`, an administrator's request to stop or kill one process: `workspace_id` (cascades on delete), `pid`, `start_ticks`, `signal` (`SIGTERM` or `SIGKILL`), `requested_by`, `requested_at`, and `outcome` with `done_at`, which are set together, once, by the worker. `outcome` is a fixed set and holds no text from the workspace.
 
 ## 27. API principles
 

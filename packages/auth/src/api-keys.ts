@@ -188,8 +188,9 @@ export async function resolveApiKey(
 			mustAcceptUse: row.accepted_use_version !== (row.current_use_version ?? 1),
 			secondFactor: null,
 			secondFactorApplies: false,
-			// Keys are staff only, and staff are never post-course.
+			// Keys are staff only, and staff are never post-course or held by staff only.
 			postCourse: false,
+			staffOnly: false,
 		},
 		key: { id: row.key_id, scope: row.scope },
 	};

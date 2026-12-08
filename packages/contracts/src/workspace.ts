@@ -288,6 +288,8 @@ export const ApiErrorCode = z.enum([
 	"NOT_IMPLEMENTED",
 	// Dex user management (ADR 0028).
 	"DEX_USER_EXISTS",
+	// A removed single sign-on or LDAP account is never enabled again (SPEC.md section 24.13).
+	"ACCOUNT_REMOVED",
 	// Account email is switched off, or an administrator's email did not go out (SPEC.md section 5.3).
 	"ACCOUNT_EMAIL_OFF",
 	"EMAIL_NOT_SENT",
@@ -386,6 +388,8 @@ export const ApiErrorCode = z.enum([
 	// A closed course (SPEC.md section 5.2): the sign-in gate's 403 for a
 	// student with no open course, and the 409 of a share or live help start.
 	"COURSE_CLOSED",
+	// The staff-only switch is on (SPEC.md section 5.1): the sign-in gate's 403 for a student.
+	"STAFF_ONLY",
 ]);
 export type ApiErrorCode = z.infer<typeof ApiErrorCode>;
 

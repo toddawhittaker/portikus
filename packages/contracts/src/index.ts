@@ -14,6 +14,7 @@ export type HealthResponse = z.infer<typeof HealthResponse>;
 
 export * from "./admin.js";
 export * from "./agent.js";
+export * from "./agent-keys.js";
 export * from "./agent-log.js";
 export * from "./agent-usage.js";
 export * from "./ai.js";
@@ -43,6 +44,7 @@ export * from "./handoff-note.js";
 export * from "./health-series.js";
 export * from "./host.js";
 export * from "./image.js";
+export * from "./incident.js";
 export * from "./jobs.js";
 export * from "./language-servers.js";
 export * from "./links.js";

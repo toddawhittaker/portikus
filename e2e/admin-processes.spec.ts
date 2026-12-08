@@ -6,6 +6,7 @@ import {
 	test,
 } from "@playwright/test";
 import {
+	answerProcessStop,
 	createStudent,
 	openAdmin,
 	openDetail,
@@ -14,13 +15,13 @@ import {
 	type TestStudent,
 	workspacePath,
 } from "./helpers";
-import { FAKE_AGENT_URL } from "./ports";
 
 /**
  * The administrator's process list and stop (SPEC.md §20.1). The worker does
  * not run here, so each test writes the
- * snapshot the worker would once carol's Refresh has made its request row.
- * The stop goes through the fake agent, which checks it as the real one does.
+ * snapshot the worker would once carol's Refresh has made its request row,
+ * and answers each stop request with what the host would have seen (ADR 0087).
+ * The workspace agent plays no part.
  */
 
 const MINER = {
@@ -50,7 +51,7 @@ const AGENT = {
 	residentBytes: 2048,
 	protected: true,
 };
-/** A pane shell: the student's own uid, protected because the agent's stop refuses it (ADR 0037). */
+/** A pane shell: the student's own uid, protected as the tmux server's child (ADR 0087). */
 const PANE_SHELL = {
 	pid: 93,
 	uid: 1000,
@@ -73,33 +74,6 @@ async function studentIn(
 		name,
 	]);
 	return { ...student, name, context };
-}
-
-/** The fake agent's own list, so its stop checks match the snapshot. */
-async function seedAgent(workspaceId: string, minerStoppable = true): Promise<void> {
-	const response = await fetch(`${FAKE_AGENT_URL}/__test/processes`, {
-		method: "POST",
-		headers: { "content-type": "application/json" },
-		body: JSON.stringify({
-			key: workspaceId,
-			processes: [
-				{
-					...MINER,
-					command: MINER.name,
-					stoppable: minerStoppable,
-					commandLine: null,
-				},
-				{
-					...STUBBORN,
-					command: STUBBORN.name,
-					stoppable: true,
-					commandLine: null,
-					ignoresTerm: true,
-				},
-			],
-		}),
-	});
-	if (!response.ok) throw new Error(`the fake agent refused: ${response.status}`);
 }
 
 /** Wait for Refresh's request row, then answer it as the worker would. */
@@ -134,7 +108,6 @@ test("an administrator reads the processes, stops one, and force-stops another",
 	browser,
 }) => {
 	const student = await studentIn(browser);
-	await seedAgent(student.workspaceId);
 	const section = await openProcesses(page, student.name);
 	await expect(section).toContainText("Press Refresh to read the processes.");
 
@@ -180,16 +153,19 @@ test("an administrator reads the processes, stops one, and force-stops another",
 		"The student is told that an administrator stopped a process.",
 	);
 	await dialog.getByRole("button", { name: "Stop" }).click();
+	expect(await answerProcessStop(student.workspaceId, "exited")).toBe("SIGTERM");
 	await expect(dialog).toHaveCount(0);
 	await expect(section.getByTestId("process-row-42")).toHaveCount(0);
 	await expect(page.locator("#detail-processes")).toBeFocused();
 
 	await section.getByRole("button", { name: "Stop stubborn (PID 43)" }).click();
 	await dialog.getByRole("button", { name: "Stop" }).click();
+	await answerProcessStop(student.workspaceId, "running");
 	await expect(dialog.getByTestId("admin-stop-status")).toHaveText(
 		"stubborn is still running.",
 	);
 	await dialog.getByRole("button", { name: "Force stop" }).click();
+	expect(await answerProcessStop(student.workspaceId, "exited")).toBe("SIGKILL");
 	await expect(dialog).toHaveCount(0);
 	await expect(section.getByTestId("process-row-43")).toHaveCount(0);
 
@@ -210,13 +186,11 @@ test("an administrator reads the processes, stops one, and force-stops another",
 	await context.close();
 });
 
-test("a stop the workspace refuses points the administrator to the workspace's Stop", async ({
+test("a stop the host refuses points the administrator to the workspace's Stop", async ({
 	page,
 	browser,
 }) => {
 	const student = await studentIn(browser);
-	// The snapshot lists miner as stoppable, but the workspace refuses it.
-	await seedAgent(student.workspaceId, false);
 	const section = await openProcesses(page, student.name);
 	await section
 		.getByRole("button", { name: `Refresh processes in ${student.name}'s workspace` })
@@ -224,15 +198,17 @@ test("a stop the workspace refuses points the administrator to the workspace's S
 	await answerRefresh(student.workspaceId);
 	await section.getByRole("button", { name: "About Protected processes" }).click();
 	await expect(openToggletip(page)).toContainText(
-		"as Portikus and the workspace report them. They cannot be stopped here; stop the whole workspace with Stop instead.",
+		"as the host reports them. They cannot be stopped here; stop the whole workspace with Stop instead.",
 	);
 	await page.keyboard.press("Escape");
 
 	await section.getByRole("button", { name: "Stop <b>miner</b> (PID 42)" }).click();
 	const dialog = page.getByTestId("dialog-admin-stop-process");
 	await dialog.getByRole("button", { name: "Stop" }).click();
+	// The snapshot lists miner as stoppable, but by now the host protects it.
+	await answerProcessStop(student.workspaceId, "protected");
 	await expect(dialog).toContainText(
-		"The workspace refused to stop this process. Stop the whole workspace with Stop instead.",
+		"Portikus protects this process. Stop the whole workspace with Stop instead.",
 	);
 	await expect(section.getByTestId("process-row-42")).toBeVisible();
 	await student.context.close();
@@ -256,7 +232,6 @@ test("the keyboard alone reads the list and stops a process", async ({
 	browser,
 }) => {
 	const student = await studentIn(browser);
-	await seedAgent(student.workspaceId);
 	const section = await openProcesses(page, student.name);
 	const refresh = section.getByRole("button", { name: /Refresh processes/ });
 	await refresh.focus();
@@ -282,6 +257,7 @@ test("the keyboard alone reads the list and stops a process", async ({
 	await expect(dialog.getByRole("button", { name: "Stop" })).toBeVisible();
 	await dialog.getByRole("button", { name: "Stop" }).focus();
 	await page.keyboard.press("Enter");
+	await answerProcessStop(student.workspaceId, "exited");
 	await expect(section.getByTestId("process-row-42")).toHaveCount(0);
 	await expect(page.locator("#detail-processes")).toBeFocused();
 });

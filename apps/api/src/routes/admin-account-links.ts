@@ -125,6 +125,9 @@ export function registerAdminAccountLinkRoutes(
 					platform: platformName,
 					courseUserId,
 					by: "administrator",
+					...(linked.removalsKept.length > 0 && {
+						removalsKept: linked.removalsKept,
+					}),
 					...requestMetadata(request),
 				},
 			});

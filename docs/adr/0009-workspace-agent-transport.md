@@ -1,6 +1,6 @@
 # 0009. Workspace agent transport and terminal model
 
-- **Status**: Accepted
+- **Status**: Accepted. Amended by 0087: an administrator's process stop goes through the controller and is judged on the host, never through the agent.
 - **Date**: 2026-09-16
 - **References**: STACK.md §2, §10; SPEC.md §2.6, §6.3, §9, §23.5, §26
 
