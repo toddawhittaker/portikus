@@ -9689,6 +9689,20 @@ Includes:
 
 Acceptance: each issue's tests pass, and on the rehearsal VM a check run from a project sees no `NODE_ENV` from the agent and re-provisioning a workspace whose instance exists logs no failure.
 
+### Epic 91 — Fix batch 91: operations and hardening
+
+Built on `epic/91-operations-hardening`, closing #2716, #2707, #2690, #2646, #2624, #2539, #2444, #920, #915 and #767, and the roll-up #2510. Migrations 0083 to 0085 (section 26). See sections 5.1, 5.2, 5.3, 10.6, 18.3, 19.4, 20.1, 22.3, 23.5, 24.1, 24.2, 24.8, 24.11, 24.13, 25.8 and 25.10 and ADR 0087.
+
+Includes:
+
+- per-student coding-agent provider keys, uploaded as a CSV, sealed, revocable, and delivered only to the owner's own launch;
+- incident actions for administrators (an audit export, an audit retention hold, ending every session and a staff-only switch) and `sudo portikus rotate-secrets`;
+- an administrator's process stop and kill that go through the workspace controller and are judged from the host, with the agent's protected list gone;
+- LDAP carry-over to a new directory and removal of single sign-on and LDAP accounts, and linking accounts that keeps a course removal in force;
+- a per-workspace network bandwidth cap, the reinstall list that stays after a dismissal with Run now, a Search settings box with a `/` shortcut, and libvirt provider 0.9.
+
+Acceptance: each issue's tests pass, and on the rehearsal VM the smoke and security suites pass, an administrator's stop is judged from the host while a fake listener holds the agent's port, the bandwidth cap test passes, and each rotated secret is proved by its reader.
+
 ### Estimated total
 
 **Approximately 47–66 focused engineer-days** for a credible student pilot, depending heavily on how much UI polish, institutional identity integration, and infrastructure troubleshooting is required.
