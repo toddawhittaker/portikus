@@ -5,7 +5,7 @@ import { type Kysely, sql } from "kysely";
 import { dexLocalUserId } from "./dex-subject.js";
 import { sha256Hex } from "./hash.js";
 import { secondFactorApplies } from "./second-factor.js";
-import type { AuthUser, Role } from "./types.js";
+import { type AuthUser, isStaff, type Role } from "./types.js";
 
 export interface OidcIdentity {
 	issuer: string;
@@ -44,7 +44,11 @@ export async function upsertUser(
 	// Acceptance, the second factor and the course state are the session's business; loadSession decides them.
 	Omit<
 		AuthUser,
-		"mustAcceptUse" | "secondFactor" | "secondFactorApplies" | "postCourse"
+		| "mustAcceptUse"
+		| "secondFactor"
+		| "secondFactorApplies"
+		| "postCourse"
+		| "staffOnly"
 	> & {
 		disabledAt: string | null;
 		previousRole: Role | null;
@@ -258,6 +262,7 @@ export async function loadSessionById(
 			"sessions.method",
 			"sessions.second_factor_at",
 			"sessions.last_seen_at",
+			"settings.staff_only",
 		])
 		.select((eb) =>
 			eb
@@ -390,6 +395,8 @@ export async function loadSessionById(
 					: "enrol",
 		secondFactorApplies: applies,
 		postCourse: row.post_course,
+		// Never "not a student": a role nobody foresaw is refused too.
+		staffOnly: row.staff_only === true && !isStaff(row.role),
 	};
 }
 

@@ -41,6 +41,7 @@ import { registerAdminEgressRoutes } from "./routes/admin-egress.js";
 import { registerAdminHealthRoutes } from "./routes/admin-health.js";
 import { registerAdminImageRoutes } from "./routes/admin-image.js";
 import { registerAdminImportRoutes } from "./routes/admin-import.js";
+import { registerAdminIncidentRoutes } from "./routes/admin-incident.js";
 import { registerAdminInvitationRoutes } from "./routes/admin-invitations.js";
 import { registerAdminLmsRoutes } from "./routes/admin-lms.js";
 import { registerAdminLogRoutes } from "./routes/admin-logs.js";
@@ -421,6 +422,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
 		registerAdminRootShellRoutes(instance, deps, rootShells);
 		registerAdminEgressRoutes(instance, deps);
 		registerAdminAuditRoutes(instance, routeDeps);
+		registerAdminIncidentRoutes(instance, deps);
 		registerAdminLogRoutes(instance, deps);
 		registerAdminAlertRoutes(instance, deps);
 		registerAdminHealthRoutes(instance, routeDeps);

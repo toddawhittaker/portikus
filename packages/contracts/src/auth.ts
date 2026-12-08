@@ -54,6 +54,11 @@ export const MeResponse = AuthUser.extend({
 	 * download and start (SPEC.md section 5.2, "The post-course view").
 	 */
 	postCourse: z.boolean(),
+	/**
+	 * The site is staff only and this account is not staff: the web shows
+	 * only the staff-only page (SPEC.md sections 5.1 and 24.11).
+	 */
+	staffOnly: z.boolean(),
 });
 export type MeResponse = z.infer<typeof MeResponse>;
 

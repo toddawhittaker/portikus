@@ -146,7 +146,10 @@ test("AuthUser and MeResponse require every gate field (SPEC.md sections 5.1, 5.
 	};
 	expect(MeResponse.safeParse(held).success).toBe(false);
 	expect(MeResponse.safeParse({ ...held, secondFactor: null }).success).toBe(false);
-	const complete = { ...held, secondFactor: null, postCourse: false };
+	expect(
+		MeResponse.safeParse({ ...held, secondFactor: null, postCourse: false }).success,
+	).toBe(false);
+	const complete = { ...held, secondFactor: null, postCourse: false, staffOnly: false };
 	expect(MeResponse.safeParse(complete).success).toBe(true);
 	expect(MeResponse.safeParse({ ...complete, secondFactor: "verify" }).success).toBe(
 		true,

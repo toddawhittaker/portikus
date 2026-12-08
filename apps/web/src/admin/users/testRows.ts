@@ -74,6 +74,7 @@ export const ADMIN_ME = {
 	mustAcceptUse: false,
 	localPassword: false,
 	postCourse: false,
+	staffOnly: false,
 	secondFactor: null,
 };
 
