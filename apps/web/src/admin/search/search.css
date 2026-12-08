@@ -116,6 +116,14 @@
 	font-size: var(--text-xs);
 	line-height: var(--leading-xs);
 }
+.pk-adminsearch-none {
+	margin: 0;
+	padding-inline: var(--space-3);
+	color: var(--ink-muted);
+	font-size: var(--text-sm);
+	line-height: var(--leading-sm);
+	overflow-wrap: anywhere;
+}
 /* The header's results float over the page, as a menu does. */
 .pk-adminsearch[data-placement="header"]
 	:is(.pk-adminsearch-list, .pk-adminsearch-none) {
@@ -135,14 +143,6 @@
 }
 .pk-adminsearch[data-placement="header"] .pk-adminsearch-none {
 	padding: var(--space-3);
-}
-.pk-adminsearch-none {
-	margin: 0;
-	padding-inline: var(--space-3);
-	color: var(--ink-muted);
-	font-size: var(--text-sm);
-	line-height: var(--leading-sm);
-	overflow-wrap: anywhere;
 }
 @media (forced-colors: active) {
 	.pk-adminsearch-option[aria-selected="true"] {
