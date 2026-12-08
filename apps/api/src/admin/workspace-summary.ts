@@ -9,7 +9,11 @@ import {
 } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
 import type { Kysely } from "kysely";
-import { fromJson, type WorkspaceRow } from "../workspaces/workspace-view.js";
+import {
+	effectiveNetworkMbit,
+	fromJson,
+	type WorkspaceRow,
+} from "../workspaces/workspace-view.js";
 
 /** What the newest health sample says about images, or null without one. */
 export interface ImageFacts {
@@ -91,6 +95,7 @@ export function toWorkspaceSummary(
 	activeConnections: number,
 	facts: ImageFacts | null,
 	defaults: QuotaConfig,
+	siteNetworkMbit: number | null,
 ): AdminWorkspaceSummary {
 	return {
 		id: row.id,
@@ -106,5 +111,6 @@ export function toWorkspaceSummary(
 		pendingOperation: row.pending_operation,
 		cpuThrottle: fromJson<CpuThrottle>(row.cpu_throttle),
 		memoryFlag: fromJson<MemoryFlag>(row.memory_flag),
+		networkMbit: effectiveNetworkMbit(row, siteNetworkMbit),
 	};
 }

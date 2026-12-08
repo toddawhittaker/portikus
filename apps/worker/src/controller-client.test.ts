@@ -237,7 +237,12 @@ test("the admin-operations calls use the controller's routes", async () => {
 	const client = new HttpControllerClient(baseUrl, "tok");
 
 	answer = { status: 204, body: null };
-	await client.setLimits(WS, { cpu: 2, memoryMiB: null, processes: 1000 });
+	await client.setLimits(WS, {
+		cpu: 2,
+		memoryMiB: null,
+		processes: 1000,
+		networkMbit: 20,
+	});
 	await client.deleteSnapshot(`${WS}-home`, "pre-upgrade");
 	await client.deleteKeptHome(`${WS}-home-replaced-1790000000`);
 	await client.deleteWorkspace(WS);
@@ -257,7 +262,7 @@ test("the admin-operations calls use the controller's routes", async () => {
 		[
 			"PUT",
 			`/instances/${WS}/limits`,
-			JSON.stringify({ cpu: 2, memoryMiB: null, processes: 1000 }),
+			JSON.stringify({ cpu: 2, memoryMiB: null, processes: 1000, networkMbit: 20 }),
 		],
 		["DELETE", `/volumes/${WS}-home/snapshots/pre-upgrade`, ""],
 		["DELETE", `/volumes/${WS}-home-replaced-1790000000`, ""],

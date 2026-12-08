@@ -88,6 +88,7 @@ const ALICE_ROW = {
 		pendingOperation: null,
 		cpuThrottle: null,
 		memoryFlag: null,
+		networkMbit: 200,
 	},
 };
 

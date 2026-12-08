@@ -124,7 +124,7 @@ export class FakeWorkspaceProvider implements WorkspaceProvider, SeedBuildHost {
 			rebuilds: 0,
 			cpuAllowance: null,
 			docker: null,
-			limits: { cpu: null, memoryMiB: null, processes: null },
+			limits: { cpu: null, memoryMiB: null, processes: null, networkMbit: null },
 			homeVolume: `${name}-home`,
 			addedPackagesFile: null,
 		};
@@ -257,7 +257,7 @@ export class FakeWorkspaceProvider implements WorkspaceProvider, SeedBuildHost {
 				totalBytes: 90 * 2 ** 30,
 				metadataPercent: null,
 			},
-			profileLimits: { cpu: "2", memory: "4GB", processes: "2000" },
+			profileLimits: { cpu: "2", memory: "4GB", processes: "2000", network: "200Mbit" },
 			image: { fingerprint: "abc123", serial: "2026.09.9" },
 			instances: [...this.instances.values()].map((inst) => ({
 				name: inst.name,

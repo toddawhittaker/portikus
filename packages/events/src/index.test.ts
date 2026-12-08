@@ -29,6 +29,7 @@ const workspace = {
 	keepRunningUntil: null,
 	keepRunningMaxHours: 12,
 	stateVerified: true,
+	networkMbit: 200,
 	createdAt: "2026-01-01T00:00:00.000Z",
 	updatedAt: "2026-01-01T00:00:00.000Z",
 };

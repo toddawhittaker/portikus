@@ -1027,13 +1027,14 @@ test("PUT /instances/:name/limits sets and removes each limit", async () => {
 		method: "PUT",
 		url: `/instances/${WS}/limits`,
 		headers: auth(),
-		payload: { cpu: 2, memoryMiB: 4096, processes: null },
+		payload: { cpu: 2, memoryMiB: 4096, processes: null, networkMbit: 20 },
 	});
 	expect(res.statusCode).toBe(204);
 	expect(provider.instances.get(WS)?.limits).toEqual({
 		cpu: 2,
 		memoryMiB: 4096,
 		processes: null,
+		networkMbit: 20,
 	});
 });
 
@@ -1043,17 +1044,23 @@ test("limits refuses more CPUs than the host has, and values out of range", asyn
 		method: "PUT",
 		url: `/instances/${WS}/limits`,
 		headers: auth(),
-		payload: { cpu: provider.hostCpuCount + 1, memoryMiB: null, processes: null },
+		payload: {
+			cpu: provider.hostCpuCount + 1,
+			memoryMiB: null,
+			processes: null,
+			networkMbit: null,
+		},
 	});
 	expect(tooMany.statusCode).toBe(400);
 	expect(tooMany.json().code).toBe("BAD_REQUEST");
 
 	for (const payload of [
-		{ cpu: 0, memoryMiB: null, processes: null },
-		{ cpu: null, memoryMiB: 511, processes: null },
-		{ cpu: null, memoryMiB: null, processes: 32769 },
-		{ cpu: null, memoryMiB: null },
-		{ cpu: null, memoryMiB: null, processes: null, extra: 1 },
+		{ cpu: 0, memoryMiB: null, processes: null, networkMbit: null },
+		{ cpu: null, memoryMiB: 511, processes: null, networkMbit: null },
+		{ cpu: null, memoryMiB: null, processes: 32769, networkMbit: null },
+		{ cpu: null, memoryMiB: null, processes: null, networkMbit: 10001 },
+		{ cpu: null, memoryMiB: null, processes: null },
+		{ cpu: null, memoryMiB: null, processes: null, networkMbit: null, extra: 1 },
 	]) {
 		const res = await app.inject({
 			method: "PUT",
@@ -1067,7 +1074,7 @@ test("limits refuses more CPUs than the host has, and values out of range", asyn
 		method: "PUT",
 		url: "/instances/Bad_Name/limits",
 		headers: auth(),
-		payload: { cpu: 1, memoryMiB: null, processes: null },
+		payload: { cpu: 1, memoryMiB: null, processes: null, networkMbit: null },
 	});
 	expect(badName.json().code).toBe("INVALID_NAME");
 	expect(provider.instances.get(WS)?.limits.cpu).toBeNull();
