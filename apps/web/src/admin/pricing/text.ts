@@ -236,10 +236,6 @@ export function draftOf(row: AdminModelPrice | null): RowDraft {
 	};
 }
 
-/** The pricing page address rule, shared by the Sources list and the row form (SPEC.md section 20.5). */
-export const SOURCE_ADDRESS_ERROR =
-	"Give the pricing page's https:// address, by host name, on port 443.";
-
 const FIELD_ERRORS: Partial<Record<DraftField, string>> = {
 	model: "Give the model's name, or the part of its id every version shares.",
 	inputPricePerMillion:
@@ -254,7 +250,6 @@ const FIELD_ERRORS: Partial<Record<DraftField, string>> = {
 		"Give a whole number of tokens, or leave both surcharge fields empty.",
 	surchargeFactor:
 		"Give a multiple above 1 and at most 10, or leave both surcharge fields empty.",
-	sourceUrl: SOURCE_ADDRESS_ERROR,
 	sourceQuote: "Paste the sentence or table cell the price comes from.",
 };
 
@@ -295,7 +290,9 @@ export function parseDraft(
 	const errors: Partial<Record<DraftField, string>> = {};
 	for (const issue of parsed.error.issues) {
 		const field = issue.path[0] as DraftField | undefined;
-		if (field && field in FIELD_ERRORS) errors[field] ??= FIELD_ERRORS[field];
+		// The contract says what is wrong with the address; the other fields have one message each.
+		if (field === "sourceUrl") errors[field] ??= issue.message;
+		else if (field && field in FIELD_ERRORS) errors[field] ??= FIELD_ERRORS[field];
 		else {
 			// The surcharge rule names no field: mark the empty one.
 			const missing =

@@ -4311,7 +4311,7 @@ by default) through the proxy, turns the page into text, makes one model
 call whose only tool is `submit_rows`, checks the rows with Zod, retries once
 with the errors, and stores what changed as proposals. The model has no
 Portikus tools in that call and never picks an address; any other tool call
-is refused. Saving an address whose host is not on the proxy list offers to
+is refused. A page address is https, on port 443, by public host name (no IP literal, no private or local host, no user name or password) and may carry a query string, because a page is only fetched; a `#` fragment is refused, since it never reaches the server. A provider's base address keeps the stricter rule and takes no query string. The default OpenAI page is `https://developers.openai.com/api/docs/pricing?latest-pricing-expanded=true`, which also lists the models its plain page hides. The model is told to skip any model the page marks as deprecated or legacy. Saving an address whose host is not on the proxy list offers to
 add it, as for the base address. An administrator accepts or rejects each
 proposal on its own; only the newest proposal for a model stays pending. A check whose figures match the published row stamps that row as checked and, in the same transaction, supersedes every pending proposal for the model that differs from it; accepting or rejecting a proposal that is no longer pending answers 409. Rows
 can also be added, edited and deleted by hand, and a page that refuses the

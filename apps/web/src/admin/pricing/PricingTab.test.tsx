@@ -283,7 +283,9 @@ test("the default sources show when none are saved, and an unlisted host is offe
 	});
 	renderWithQuery(<PricingTab />);
 	const list = await screen.findByTestId("pricing-source-list");
-	expect(list.textContent).toMatch(/developers\.openai\.com\/api\/docs\/pricing/);
+	expect(list.textContent).toMatch(
+		/developers\.openai\.com\/api\/docs\/pricing\?latest-pricing-expanded=true/,
+	);
 	expect(list.textContent).toMatch(/platform\.claude\.com/);
 	const offer = await screen.findByTestId("pricing-proxy-offer");
 	expect(offer.textContent).toMatch(/reach developers\.openai\.com on port 443/);
@@ -293,12 +295,23 @@ test("the default sources show when none are saved, and an unlisted host is offe
 	});
 	fireEvent.click(screen.getByRole("button", { name: "Add" }));
 	expect(
-		await screen.findByText(
-			"Give the pricing page's https:// address, by host name, on port 443.",
-		),
+		await screen.findByText("Use port 443; the server's proxy opens no other port."),
 	).toBeTruthy();
+	// Each refusal says what is wrong; a query string is fine.
+	for (const [address, message] of [
+		["https://prices.example.com/llm#table", /^Leave out everything from the #/],
+		["https://8.8.8.8/llm", /^Give a host name, not an IP address/],
+		["https://localhost/llm", /^That is a private or local host/],
+		["http://prices.example.com/llm", /^Give the page's https:\/\/ address/],
+	] as const) {
+		fireEvent.change(screen.getByLabelText(/^Add a page/), {
+			target: { value: address },
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Add" }));
+		expect((await screen.findByText(message)).textContent, address).toMatch(message);
+	}
 	fireEvent.change(screen.getByLabelText(/^Add a page/), {
-		target: { value: "https://prices.example.com/llm" },
+		target: { value: "https://prices.example.com/llm?view=all" },
 	});
 	fireEvent.click(screen.getByRole("button", { name: "Add" }));
 	fireEvent.click(screen.getByTestId("pricing-sources-save"));
@@ -306,9 +319,9 @@ test("the default sources show when none are saved, and an unlisted host is offe
 		expect(sent.find((r) => r.url === "/admin/ai" && r.method === "PUT")?.body).toEqual(
 			{
 				priceSources: [
-					"https://developers.openai.com/api/docs/pricing",
+					"https://developers.openai.com/api/docs/pricing?latest-pricing-expanded=true",
 					"https://platform.claude.com/docs/en/about-claude/pricing",
-					"https://prices.example.com/llm",
+					"https://prices.example.com/llm?view=all",
 				],
 				addProxyHost: true,
 			},

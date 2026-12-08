@@ -1,5 +1,5 @@
 import type { ApiConfig } from "@portikus/config";
-import { isAiBaseUrl } from "@portikus/contracts";
+import { isPriceSourceUrl } from "@portikus/contracts";
 import {
 	createOutboundFetch,
 	OUTBOUND_DESTINATIONS,
@@ -109,7 +109,7 @@ export async function fetchSource(
 		// Each hop meets the rules a saved address does: https, a public host,
 		// and never this site itself (SPEC.md section 24.1).
 		const safe = (next: string) =>
-			isAiBaseUrl(next) && !isSiteOwnHost(next, options.site);
+			isPriceSourceUrl(next) && !isSiteOwnHost(next, options.site);
 		return await getPage(url, options.outbound, signal, safe);
 	} catch {
 		return { ok: false, error: signal.aborted ? "timeout" : "unreachable" };

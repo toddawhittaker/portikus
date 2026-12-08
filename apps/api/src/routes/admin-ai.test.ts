@@ -596,6 +596,24 @@ dbDescribe("PUT /admin/ai", () => {
 		});
 	});
 
+	test("saves a price source with a query string and refuses a fragment or a base address with a query", async () => {
+		await withApp(async (call) => {
+			const expanded =
+				"https://developers.openai.com/api/docs/pricing?latest-pricing-expanded=true";
+			const saved = await call("PUT", "/admin/ai", { priceSources: [expanded] });
+			expect(saved.statusCode).toBe(200);
+			expect(AiSettingsView.parse(saved.json()).priceSources).toEqual([expanded]);
+			const fragment = await call("PUT", "/admin/ai", {
+				priceSources: [`${expanded}#top`],
+			});
+			expect(fragment.statusCode).toBe(400);
+			const base = await call("PUT", "/admin/ai", {
+				baseUrl: `${BASE}?x=1`,
+			});
+			expect(base.statusCode).toBe(400);
+		});
+	});
+
 	test("refuses a body the contract does not accept, without echoing the key", async () => {
 		await withApp(async (call) => {
 			const cases: unknown[] = [
