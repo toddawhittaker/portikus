@@ -1223,11 +1223,29 @@ passes.
 Make the change on the **Sign-in** tab of the admin page instead. It tries
 the new provider first, and keeping it with **These are the same people**
 carries the accounts over. The tab does not take LDAP settings, so a move
-from LDAP to another provider goes through it, but changing the LDAP
-server itself is not possible while accounts are bound to the old one.
-Removing an account first (**Remove user…** on **Users**) works only for
-Portikus password accounts. A first install, a server where nobody has
-signed in, an unchanged provider and every other answer are not affected.
+from LDAP to another provider goes through it. For a new LDAP server or
+user base DN, use **Moving to a new directory?** on the same tab to carry
+the accounts over, then run `sudo portikus setup` right after; LDAP
+sign-in is refused in between (OPERATIONS.md, "LDAP and Active
+Directory"). The other way out is to remove the old accounts first, with
+**Remove user…** on **Users**, which works for single sign-on and LDAP
+accounts as well as Portikus passwords. A first install, a server where
+nobody has signed in, an unchanged provider and every other answer are not
+affected.
+
+**Replacing the generated secrets.** Setup makes five secrets for itself:
+the session secret, the controller token, the Dex client secret, the LTI
+tool key and the registry events token. After a leak, or as routine care,
+`sudo portikus rotate-secrets` with no names lists them and what each
+costs, and `sudo portikus rotate-secrets session.secret controller.token`
+(any names from the list) replaces those and runs setup to restart what
+reads them. If setup fails or the command is interrupted, the old secrets
+go back and setup runs again. A new session secret ends every session,
+yours included, and a new LTI tool key means each learning system must
+re-read the key set before launches work again. `second-factor.key` is
+never rotated: it seals every second factor and the AI and coding-agent
+keys. The incident steps are in OPERATIONS.md, "Responding to a security
+incident".
 
 ## Upgrades
 

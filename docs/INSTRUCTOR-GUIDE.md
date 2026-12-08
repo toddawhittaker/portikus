@@ -22,7 +22,8 @@ role, last launch and workspace state.
 **Remove from course**, in the menu at the end of a student's row, takes
 them out of the course. Their account, workspace and
 files stay. They stay removed even if they open Portikus from the course
-again, and their row shows when they were removed. **Lift removal** in
+again, or link their course account to their single sign-on account, and
+their row shows when they were removed. **Lift removal** in
 the row's menu undoes it; they come back the next time they open Portikus
 from the course or the roster syncs. Only
 students can be removed; instructors are changed in your learning system.

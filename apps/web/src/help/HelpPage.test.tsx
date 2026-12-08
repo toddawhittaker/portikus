@@ -161,6 +161,7 @@ test("the student part has one anchored topic per section, keyboard included", (
 		"student-layout",
 		"student-phone",
 		"student-keep-running",
+		"student-rebuild",
 		"student-terminals",
 		"student-claude-chat",
 		"student-codex-chat",

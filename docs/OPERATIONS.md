@@ -269,7 +269,9 @@ provider. See "The egress proxy", below.
 everyone a new, empty account. Adding, changing or removing a Dex
 connector does not change the issuer, which is always Dex's, but a
 person who signed in through one connector gets a new account when they
-sign in through another. No tool carries accounts from one to another.
+sign in through another. The Sign-in tab carries accounts over when you
+switch provider (ADMIN-GUIDE.md, "Sign-in"), and "LDAP and Active
+Directory", above, covers a new directory.
 The mock-to-Dex carry-over the
 pilot used once, on 2026-09-23, was removed with the users file, so a
 backup from before that date restores accounts that only the mock can
@@ -538,6 +540,49 @@ the members of one group:
 Test a filter with `ldapsearch` from a machine that can reach the
 directory before deploying it. Bad or missing settings stop the play
 before anything on the VM changes.
+
+**Moving to a new directory.** Accounts belong to the directory server and
+user base DN they signed in through. After people have signed in, setup
+refuses to change either one, so nobody from the new directory can reach
+an account that is not theirs. If the new directory holds the same people,
+carry their accounts over first, then apply the new directory:
+
+1. On the admin page's **Sign-in** tab, open **Moving to a new directory?**
+   (shown only while LDAP is the provider in force and no trial is open).
+   Enter the new host (with its port, if not 636) and user base DN, tick
+   **These are the same people**, and choose **Carry accounts over**.
+   Confirm with your second factor. Every LDAP account moves to the new
+   directory, and the audit log records `settings.signin_accounts_carried`.
+2. Right after, give setup the new values (`sudo dpkg-reconfigure
+   portikus`, or edit `/etc/portikus/portikus.yaml`) and run
+   `sudo portikus setup`.
+
+Between the two steps LDAP sign-in is refused, because the accounts now
+belong to a directory the server does not use yet. The local
+administrator's password always works. A carry-over to the wrong host or
+base DN can be carried back: run it again with the directory in force.
+It is refused only when no account would move.
+
+If the new directory holds different people, do not carry over. Remove the
+old accounts instead.
+
+**Removing a single sign-on or LDAP account.** In **Users**, an account
+from Entra, Google, LDAP or another provider has **Remove user…** last in
+its menu, as a Portikus password account does. Type the account's name to
+confirm. The account is disabled for good: it signs the person out
+everywhere, ends their previews, revokes their API keys, and can never be
+enabled again. Their workspace stays, to be archived like any other, and
+the audit log records `user.removed`. The install administrator, your own
+account, the last administrator and course (LTI) accounts cannot be
+removed. Use it when someone else now has the account's sign-in ID.
+
+**A removed account's sign-in ID can never come back**, even from a new
+directory or provider. Setup's check does not count removed accounts.
+
+**When setup refuses** a new directory because accounts of the old one
+remain, it saves nothing and names two ways out: carry the accounts over
+on the **Sign-in** tab (the steps above), or remove them on the **Users**
+tab with **Remove user…**. Run `sudo portikus setup` again afterwards.
 
 ### Dex's own passwords only
 
@@ -2402,6 +2447,14 @@ writes an audit row, so the **Audit** tab becomes the incident's timeline.
 Commands run on the server as an administrator with `sudo` (on the lab VM,
 through `ssh todd@10.20.30.30`). Write down the time you start.
 
+Five actions exist for an incident and for nothing else: **Download** on
+the Audit tab, the audit retention hold, **End every session…**, the
+staff-only switch, and `sudo portikus rotate-secrets`. Each of the four on
+the admin pages asks for a second-factor code every time, even if you
+proved one a minute ago, and each is offered only in a signed-in browser:
+never to an API key, the MCP server or the in-app assistant. The command
+runs only on the server, as root. Each of the four writes an audit row.
+
 ### Contain
 
 - **One account.** In **Users** (`/admin/users`), open the person's menu
@@ -2433,8 +2486,21 @@ through `ssh todd@10.20.30.30`). Write down the time you start.
   switch **Network** to **Allow-list** mode, turn every preset off and
   list no host or range. There is no switch for one workspace; archive it
   instead.
-- **Everyone's sessions, or all students.** There is no single button for
-  this yet (#920).
+- **Everyone's sessions.** On **Users** (`/admin/users`), choose **End
+  every session…** and confirm with your second factor. Every session and
+  every preview session ends except the one you are using. People are
+  signed out, and open terminals, workspace connections and previews close
+  within seconds. Accounts, workspaces and API keys are kept: revoke keys
+  on the **API keys** tab. A single sign-on provider may sign people
+  straight back in with its own session, so pair this step with the next
+  one, or disable the accounts.
+- **All students.** On **Settings**, **Incident controls**, turn on **Open
+  Portikus to staff only** and confirm with your second factor. Students
+  are refused on every page and tool and see only a message and **Sign
+  out**; their open terminals and previews close and new ones are refused.
+  Their work is kept and their workspaces keep running (idle stop and the
+  disconnect grace stop them as usual). Administrators and instructors work
+  as usual.
 
 ### Preserve evidence
 
@@ -2448,7 +2514,8 @@ Do this before you delete, rebuild or restore anything.
    ```
 
    The platform dump holds the audit trail (table `audit_events`). Audit
-   rows older than 365 days are deleted daily, so take the dump early.
+   rows older than 365 days are deleted daily, so take the dump early, or
+   pause the deletion first (step 5).
 2. **The workspace's volumes.** A workspace's Incus instance is `ws-`
    followed by the first 24 hexadecimal digits of its workspace id
    (`sudo incus list --project portikus` lists them). With it stopped or
@@ -2474,9 +2541,22 @@ Do this before you delete, rebuild or restore anything.
    **Person** or by **Action starts with**, such as `user.`, `api_key.` or
    `admin.root_shell`; choosing a row's target shows every event for that
    target. The **Via** column says whether a change came from a browser
-   session or an API key (with its first characters). There is no export
-   button: keep the database dump from step 1, or page the `audit.list`
-   operation with a read-scope key.
+   session or an API key (with its first characters).
+   - **Download**, the button in the Audit heading, saves every event that
+     matches the filters now applied, not only the page shown, as a JSON
+     Lines file (`portikus-audit-<date>.jsonl`: one event per line, newest
+     first). It names people and what they did, so store it privately. It
+     asks for your second factor, and the download is itself audited as
+     `audit.exported`, with the filter. The file is saved only if the whole
+     export arrives; if the connection drops, nothing is saved and the
+     dialog says so. To keep everything, clear the filters first.
+   - **The audit retention hold.** On **Settings**, **Incident controls**,
+     **Keep audit records past 365 days** pauses the daily deletion of
+     audit rows older than 365 days for as long as it is on. Turn it on
+     when the incident reaches back more than a year. Nothing already
+     deleted comes back, and turning the hold off lets the next daily run
+     delete every row then past that age. Each change is audited as
+     `settings.audit_hold_updated`.
 
 ### Eradicate
 
@@ -2487,6 +2567,11 @@ Do this before you delete, rebuild or restore anything.
   Pushover secrets under **Settings**, **Email and alerts**, and the
   provider key on **AI**. Make the new value at the provider first and
   revoke the old one there.
+- **Coding agent keys.** **Revoke…** under **Coding agent keys** on **AI**
+  removes a student's key from Portikus, but a coding agent already
+  running keeps it. Revoke the key at the provider too (ADMIN-GUIDE.md,
+  "Coding agent keys paid for by the institution"). A live-help helper
+  whom a student let type could have read the key.
 - **Install secrets.** For the client secrets, the LDAP bind password or
   the Cloudflare token, edit `/etc/portikus/secrets.yaml` and run
   `sudo portikus setup` (docs/INSTALL.md, "Changing your answers").
@@ -2497,12 +2582,36 @@ Do this before you delete, rebuild or restore anything.
   image and keeps projects and home; **Reset Docker** empties Docker. Do
   either only after step 2 above. Each start gives the workspace a new
   agent token, so an old one is worthless.
-- **Not rotatable today:** the session cookie secret, the controller
-  token, the Dex client secret, the LTI (Learning Tools Interoperability)
-  tool key and the registry events token. Never delete
-  `/etc/portikus/second-factor.key`: it seals every second factor and the
-  AI key. The database has no password; it accepts only local Unix-socket
-  connections.
+- **Generated secrets.** `sudo portikus rotate-secrets` replaces the five
+  secrets that setup makes for itself. Run it with no names to list them
+  and what each costs; that changes nothing. Name one or more to rotate
+  them, for example `sudo portikus rotate-secrets session.secret
+  controller.token`. Each named file is moved aside, setup runs and makes a
+  new one, and its readers are rewritten and restarted. The command then
+  prints `Rotated NAME.` for each.
+
+  | Name | What it replaces | What it costs |
+  |---|---|---|
+  | `session.secret` | The secret the API uses for sessions | Every session ends, yours too: everyone, administrators included, signs in again. The command ends them itself and says so. |
+  | `controller.token` | The token the API and worker present to the workspace controller | Workspaces cannot start or stop for a few seconds. |
+  | `dex-client.secret` | The secret between Dex and the API | A sign-in under way when it changes fails once. |
+  | `lti-tool-key.pem` | The LTI tool's signing key | Its key ID changes. **Every LMS platform must re-read the key set at `<site address>/lti/jwks`; deep links and roster syncs fail until they do.** The command prints this warning. |
+  | `events-token` | The token the Docker caches use to report pulls | Pull counts stop for a few seconds. |
+
+  `second-factor.key` is never rotated, and the command refuses it: it
+  seals every second factor and the AI and coding-agent keys, so a new one
+  would lock everyone out of their second factor and lose the keys. Never
+  delete it either. An unknown name is refused too, and no file changes.
+
+  If setup fails, or the command is interrupted (Ctrl-C, or the connection
+  drops), the old secrets are put back and setup runs again, so nothing is
+  left half rotated. The command exits with an error and says whether the
+  old secrets are back in force. A `.rotating` copy left beside a secret
+  file means a rotation did not finish: run `sudo portikus setup`, which
+  puts every reader on the file in place, then delete the `.rotating`
+  copy. A setup started from the admin page waits while a rotation runs.
+- **Not rotatable.** The database has no password; it accepts only local
+  Unix-socket connections.
 
 ### Recover
 
@@ -2512,11 +2621,16 @@ Do this before you delete, rebuild or restore anything.
 - **Their account.** **Unarchive workspace…** and **Enable account…**
   give access back. API keys revoked stay revoked; the person makes new
   ones.
-- **The whole server.** Restore runs only onto a fresh install, never
-  over a site in use: follow docs/INSTALL.md, "Rebuilding from an off-site
-  backup" (`sudo portikus restore --check STAMP`, then
-  `sudo portikus restore STAMP`). It revokes every API key, and everyone
-  signs in again.
+- **The whole server.** There is no whole-site rollback: to go back to an
+  earlier state, rebuild from backup onto a fresh server. Restore runs
+  only onto a fresh install, never over a site in use: follow
+  docs/INSTALL.md, "Rebuilding from an off-site backup" (`sudo portikus
+  restore --check STAMP`, then `sudo portikus restore STAMP`). It revokes
+  every API key, and everyone signs in again.
+- **Students back in.** Turn **Open Portikus to staff only** off once the
+  cause is closed; students can use Portikus again the next time they load
+  a page or return to the window. If you paused audit deletion, turn the
+  hold off when the institution no longer needs the old rows.
 
 ### Review
 

@@ -361,6 +361,7 @@ test("a student lands on the keyboard topic from its anchor", async ({ browser }
 		"The workspace layout",
 		"On a phone or a narrow window",
 		"Keep your workspace running while you are away",
+		"After your workspace is rebuilt",
 		"Terminals",
 		"Claude Code (GUI) and Claude Code (TUI)",
 		"Codex (GUI) and Codex (TUI)",
