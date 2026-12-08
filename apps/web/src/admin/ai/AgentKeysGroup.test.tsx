@@ -66,18 +66,24 @@ test("the list shows each student's provider and the key's last four characters"
 test("Revoke asks first and Cancel sends nothing", async () => {
 	const sent = serve(ONE);
 	renderWithQuery(<AgentKeysGroup />);
-	fireEvent.click(await screen.findByRole("button", { name: /Revoke Alice Student's/ }));
+	fireEvent.click(
+		await screen.findByRole("button", { name: /Revoke Alice Student's/ }),
+	);
 	const dialog = await screen.findByTestId("dialog-revoke-agent-key");
 	expect(dialog.textContent).toContain(REVOKE_TEXT);
 	fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-	await waitFor(() => expect(screen.queryByTestId("dialog-revoke-agent-key")).toBeNull());
+	await waitFor(() =>
+		expect(screen.queryByTestId("dialog-revoke-agent-key")).toBeNull(),
+	);
 	expect(sent.some((call) => call.method === "DELETE")).toBe(false);
 });
 
 test("a confirmed revoke deletes the key and the list empties", async () => {
 	const sent = serve(ONE);
 	renderWithQuery(<AgentKeysGroup />);
-	fireEvent.click(await screen.findByRole("button", { name: /Revoke Alice Student's/ }));
+	fireEvent.click(
+		await screen.findByRole("button", { name: /Revoke Alice Student's/ }),
+	);
 	const dialog = await screen.findByTestId("dialog-revoke-agent-key");
 	fireEvent.click(within(dialog).getByRole("button", { name: "Revoke key" }));
 	await screen.findByTestId("agent-keys-empty");

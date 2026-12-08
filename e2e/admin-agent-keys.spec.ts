@@ -132,7 +132,10 @@ test("an upload stores a student's key, refuses each bad row with its reason, an
 	expect(html).not.toContain(key);
 	expect(html).not.toContain(refusedKey);
 	expect(html).not.toContain(stored?.key_sealed);
-	await page.screenshot({ path: "test-results/agent-keys-upload-dark.png", fullPage: true });
+	await page.screenshot({
+		path: "test-results/agent-keys-upload-dark.png",
+		fullPage: true,
+	});
 });
 
 test("a file with a bad header is refused whole, and nothing chosen names each field", async ({
@@ -152,7 +155,9 @@ test("a file with a bad header is refused whole, and nothing chosen names each f
 	await expect(group.getByRole("status")).toContainText("The header must be login,key");
 });
 
-test("Revoke asks first; Cancel keeps the key and Revoke key deletes it", async ({ page }) => {
+test("Revoke asks first; Cancel keeps the key and Revoke key deletes it", async ({
+	page,
+}) => {
 	const key = anthropicKey();
 	await seed(page, key);
 	const group = await openKeys(page);
@@ -167,7 +172,10 @@ test("Revoke asks first; Cancel keeps the key and Revoke key deletes it", async 
 	await expect(row).toBeVisible();
 
 	await row.getByRole("button", { name: /Revoke/ }).click();
-	await page.getByTestId("dialog-revoke-agent-key").getByRole("button", { name: "Revoke key" }).click();
+	await page
+		.getByTestId("dialog-revoke-agent-key")
+		.getByRole("button", { name: "Revoke key" })
+		.click();
 	await expect(row).toBeHidden();
 	const left = await query("select 1 from agent_provider_keys where user_id = $1", [
 		student.id,
