@@ -47,19 +47,42 @@ export const AdminPackagesResponse = z.object({
 });
 export type AdminPackagesResponse = z.infer<typeof AdminPackagesResponse>;
 
+/** The most package names the reinstall list carries, so the command line stays bounded. */
+export const REINSTALL_MISSING_MAX = 500;
+
 /**
- * `GET /workspaces/:id/reinstall-note`: packages the student had added with
- * apt that a rebuild removed. An empty list means there is nothing to show.
+ * `GET /workspaces/:id/reinstall-note`: `packages` are those the student had
+ * added with apt that a rebuild removed, and they go away when the notice is
+ * dismissed. `missing` is every package on the student's list that dpkg does
+ * not show installed, dismissed or not, for the workspace dialog. An empty
+ * list means there is nothing to show. An agent from before `missing` answers
+ * without it, which reads as an empty list.
  */
 export const ReinstallNote = z.object({
 	packages: z.array(DebianPackageName),
+	missing: z.array(DebianPackageName).max(REINSTALL_MISSING_MAX).default([]),
 });
 export type ReinstallNote = z.infer<typeof ReinstallNote>;
 
-/** The line a student copies to put the packages back; bad names are left out. */
+/**
+ * The line a student copies to put the packages back; bad names are left out.
+ */
 export function reinstallCommand(packages: readonly string[]): string {
 	const names = packages.filter((name) => DebianPackageName.safeParse(name).success);
 	return `sudo apt install ${names.join(" ")}`;
+}
+
+/**
+ * The line Run now types into a terminal: the same names, `-y`, and a
+ * newline. Every name is checked again here, and a name that fails the check
+ * means no line at all rather than a shorter one, so what runs is never
+ * something other than what the student was shown. Null when the list is
+ * empty or any name is not a Debian package name.
+ */
+export function reinstallRunLine(packages: readonly string[]): string | null {
+	if (packages.length === 0) return null;
+	if (!packages.every((name) => DebianPackageName.safeParse(name).success)) return null;
+	return `sudo apt install -y ${packages.join(" ")}\r`;
 }
 
 const IMAGE_HEADER = /^# portikus-image: ([0-9A-Za-z.+~-]{1,64})$/;

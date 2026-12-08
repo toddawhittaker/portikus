@@ -3,8 +3,10 @@ import {
 	AdminPackagesResponse,
 	isBaseImageCandidate,
 	parseAptList,
+	REINSTALL_MISSING_MAX,
 	ReinstallNote,
 	reinstallCommand,
+	reinstallRunLine,
 } from "./packages.js";
 
 describe("the base-image candidate rule (ADR 0042)", () => {
@@ -36,6 +38,63 @@ describe("the reinstall command", () => {
 		expect(reinstallCommand(["htop", "x; reboot", "$(id)", "Bad"])).toBe(
 			"sudo apt install htop",
 		);
+	});
+});
+
+describe("the Run now line", () => {
+	test("is the command with -y and a carriage return", () => {
+		expect(reinstallRunLine(["python3-venv", "g++"])).toBe(
+			"sudo apt install -y python3-venv g++\r",
+		);
+	});
+
+	test("is no line at all when any name is not a package name", () => {
+		for (const bad of [
+			"x; reboot",
+			"$(id)",
+			"Bad",
+			"-y",
+			"--force-yes",
+			"a b",
+			"a\nb",
+			"a\rb",
+			"a&&b",
+			"",
+			"a",
+			"x".repeat(101),
+		]) {
+			expect(reinstallRunLine(["htop", bad])).toBeNull();
+		}
+	});
+
+	test("is no line for an empty list", () => {
+		expect(reinstallRunLine([])).toBeNull();
+	});
+});
+
+describe("the reinstall note", () => {
+	test("an agent from before the list answers without it, which reads as empty", () => {
+		expect(ReinstallNote.parse({ packages: ["htop"] })).toEqual({
+			packages: ["htop"],
+			missing: [],
+		});
+	});
+
+	test("the list holds only package names and at most the cap", () => {
+		expect(ReinstallNote.safeParse({ packages: [], missing: ["$(id)"] }).success).toBe(
+			false,
+		);
+		const names = (n: number) => Array.from({ length: n }, (_, i) => `pkg-${i}`);
+		expect(
+			ReinstallNote.safeParse({ packages: [], missing: names(REINSTALL_MISSING_MAX) })
+				.success,
+		).toBe(true);
+		expect(
+			ReinstallNote.safeParse({
+				packages: [],
+				missing: names(REINSTALL_MISSING_MAX + 1),
+			}).success,
+		).toBe(false);
 	});
 });
 

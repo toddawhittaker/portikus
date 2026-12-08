@@ -263,6 +263,7 @@ export function StatusBar({
 
 			<WorkspaceDialog
 				workspaceId={workspaceId}
+				projectId={project?.id}
 				workspace={workspace}
 				dialog={dialog}
 				onDialogChange={onDialogChange}
