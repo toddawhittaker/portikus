@@ -499,6 +499,11 @@ test("the directory in force is refused, and the form fits a phone", async ({
 }) => {
 	await putInstallAnswers(LDAP_ANSWERS);
 	await putView(LDAP_VIEW);
+	// Accounts an earlier test carried away would move back, so none is off the directory in force.
+	await query("UPDATE users SET upstream_issuer = $1 WHERE upstream_issuer = $2", [
+		OLD_DIRECTORY,
+		NEW_DIRECTORY,
+	]);
 	await page.emulateMedia({ colorScheme: "dark" });
 	await openAdmin(page);
 	await page.goto("/admin/signin");
