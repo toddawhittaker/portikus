@@ -14,6 +14,7 @@ import { startLogLevelSync } from "./log-level.js";
 import { JournalReader } from "./logs/journal.js";
 import { loadLtiDeps } from "./lti/deps.js";
 import { startWeeklyPriceTimer } from "./pricing/weekly.js";
+import { copyRestoreMarker } from "./restore-notice.js";
 import { buildServer } from "./server.js";
 import { closeOnSigterm } from "./shutdown.js";
 import { startTriageTimer } from "./triage/run.js";
@@ -29,6 +30,10 @@ const logger = createLogger({
 warnProviderKeysInEnv(config.NODE_ENV, (message) => logger.warn(message));
 const db = createDb(config.DATABASE_URL, undefined, (error) =>
 	logger.warn({ err: error }, "database connection lost"),
+);
+// Migrations ran in ExecStartPre; a failure here only delays the notice to the next start.
+await copyRestoreMarker(db, logger).catch((error: unknown) =>
+	logger.warn({ err: error }, "restore notice marker not copied"),
 );
 const oidc = createOidcClient(toAuthOptions(config));
 const lti = await loadLtiDeps(config, (message) =>

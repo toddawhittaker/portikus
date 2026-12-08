@@ -20,6 +20,7 @@ import {
 	StopInstanceRequest,
 	startBudgetMs,
 	stopBudgetMs,
+	WorkspaceInstanceName,
 	WorkspaceVolumeName,
 } from "@portikus/contracts";
 import {
@@ -551,6 +552,25 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
 		const signal = callerSignal(request, reply, MAINTENANCE_BUDGET_MS);
 		try {
 			await provider.deleteKeptHome(params.volume, signal);
+			return reply.code(204).send();
+		} catch (err) {
+			return sendError(reply, err, signal);
+		}
+	});
+
+	// Retention deletes a student's whole workspace (SPEC.md 24.9, 25.10).
+	app.delete("/instances/:name", async (request, reply) => {
+		const { name } = request.params as { name: string };
+		if (!WorkspaceInstanceName.safeParse(name).success) {
+			return reply
+				.code(400)
+				.send({ code: "INVALID_NAME", message: "not a workspace instance" });
+		}
+		const signal = callerSignal(request, reply, MAINTENANCE_BUDGET_MS);
+		try {
+			await singleFlight(`delete:${name}`, signal, (shared) =>
+				provider.deleteWorkspace(name, shared),
+			);
 			return reply.code(204).send();
 		} catch (err) {
 			return sendError(reply, err, signal);

@@ -26,6 +26,8 @@ mkdir "$work/ansible" "$work/bin"
 sed -e "s|^CONFIG_FILE=.*|CONFIG_FILE=$work/portikus.yaml|" \
 	-e "s|^SECRETS_FILE=.*|SECRETS_FILE=$work/secrets.yaml|" \
 	-e "s|^ANSIBLE_DIR=.*|ANSIBLE_DIR=$work/ansible|" \
+	-e "s|^WRITE_SETTINGS=.*|WRITE_SETTINGS=$root/site/write-settings|" \
+	-e "s|^SITE_STATE_DIR=.*|SITE_STATE_DIR=$work/state|" \
 	"$root/bin/portikus" >"$work/portikus"
 cat >"$work/bin/id" <<'SH'
 #!/bin/sh

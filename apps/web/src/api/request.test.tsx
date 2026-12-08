@@ -200,3 +200,93 @@ describe("a refusal for want of a step-up proof (SPEC.md section 5.3)", () => {
 		expect(prompt).not.toHaveBeenCalled();
 	});
 });
+
+describe("a request still carrying the cookie a step-up proof replaced (SPEC.md section 5.3)", () => {
+	const ended = () => json({ code: "UNAUTHORIZED", message: "no session" }, 401);
+	const proved = () => json({ ok: true }, 200);
+
+	test("refused while the proof is out, it is sent once more after the proof answers", async () => {
+		let answerProof: (response: Response) => void = () => {};
+		const fetchStub = vi.fn(async (input: string) => {
+			if (input === "/me/step-up") {
+				return new Promise<Response>((resolve) => {
+					answerProof = resolve;
+				});
+			}
+			return fetchStub.mock.calls.filter(([url]) => url === "/poll").length === 1
+				? ended()
+				: json({ ok: true }, 200);
+		});
+		vi.stubGlobal("fetch", fetchStub);
+
+		const proof = sendJson(schema, "/me/step-up", {}, "POST", { changesSession: true });
+		const poll = request(schema, "/poll");
+		await vi.waitFor(() => expect(fetchStub).toHaveBeenCalledTimes(2));
+		// The poll's 401 is in; it waits for the proof's new cookie rather than ending the session.
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		expect(fetchStub).toHaveBeenCalledTimes(2);
+
+		answerProof(proved());
+		await expect(proof).resolves.toEqual({ ok: true });
+		await expect(poll).resolves.toEqual({ ok: true });
+		expect(fetchStub.mock.calls.map(([url]) => url)).toEqual([
+			"/me/step-up",
+			"/poll",
+			"/poll",
+		]);
+	});
+
+	test("refused after a proof answered while it was out, it is sent once more", async () => {
+		let answerPoll: (response: Response) => void = () => {};
+		const fetchStub = vi
+			.fn()
+			.mockImplementationOnce(
+				() =>
+					new Promise<Response>((resolve) => {
+						answerPoll = resolve;
+					}),
+			)
+			.mockResolvedValueOnce(proved())
+			.mockResolvedValueOnce(json({ ok: true }, 200));
+		vi.stubGlobal("fetch", fetchStub);
+
+		const poll = request(schema, "/poll");
+		await sendJson(schema, "/me/step-up", {}, "POST", { changesSession: true });
+		answerPoll(ended());
+
+		await expect(poll).resolves.toEqual({ ok: true });
+		expect(fetchStub).toHaveBeenCalledTimes(3);
+	});
+
+	test("with no proof under way, a 401 ends the session at once", async () => {
+		const fetchStub = stubFetch(ended());
+
+		await expect(request(schema, "/poll")).rejects.toBeInstanceOf(SessionEndedError);
+		expect(fetchStub).toHaveBeenCalledTimes(1);
+	});
+
+	test("a 401 a second time ends the session", async () => {
+		const fetchStub = vi
+			.fn()
+			.mockImplementationOnce(async () => {
+				await sendJson(schema, "/me/step-up", {}, "POST", { changesSession: true });
+				return ended();
+			})
+			.mockResolvedValueOnce(proved())
+			.mockResolvedValue(ended());
+		vi.stubGlobal("fetch", fetchStub);
+
+		await expect(request(schema, "/poll")).rejects.toBeInstanceOf(SessionEndedError);
+		expect(fetchStub).toHaveBeenCalledTimes(3);
+	});
+
+	test("the proof's own 401 is not sent again", async () => {
+		const fetchStub = stubFetch(ended());
+
+		await expect(
+			sendJson(schema, "/me/step-up", {}, "POST", { changesSession: true }),
+		).rejects.toBeInstanceOf(SessionEndedError);
+		expect(fetchStub).toHaveBeenCalledTimes(1);
+		expect(fetchStub.mock.calls[0]?.[1]).not.toHaveProperty("changesSession");
+	});
+});

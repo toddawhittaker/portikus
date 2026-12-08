@@ -69,7 +69,9 @@ export function StepUpDialog({
 	}, []);
 
 	async function prove(proof: object) {
-		await sendJson(StepUpResult, "/me/step-up", { ...purpose, ...proof });
+		await sendJson(StepUpResult, "/me/step-up", { ...purpose, ...proof }, "POST", {
+			changesSession: true,
+		});
 		void client.invalidateQueries({ queryKey: STEP_UP_STATUS_KEY, exact: true });
 		onDone(true);
 	}

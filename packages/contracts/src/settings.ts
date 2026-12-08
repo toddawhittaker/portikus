@@ -28,6 +28,12 @@ export const LogLevel = z.enum(LOG_LEVELS);
 export type LogLevel = z.infer<typeof LogLevel>;
 
 /**
+ * Months a student's data is kept after their last course closes or they
+ * leave it (SPEC.md section 25.10); the database allows the same range.
+ */
+export const StudentRetentionMonths = z.number().int().min(1).max(120);
+
+/**
  * Platform-wide settings an administrator can change while the system runs
  * (SPEC.md §6.4). A grace period of 0 means a disconnected workspace keeps
  * running indefinitely. A null log level means each service uses its own
@@ -60,6 +66,16 @@ export const PlatformSettings = z.object({
 	acceptableUseText: z.string().nullable(),
 	/** Read-only: goes up by one whenever the text changes. */
 	acceptableUseVersion: z.number().int().positive(),
+	/** Default 24. A change never deletes anyone without a 30-day warning (SPEC.md §25.10). */
+	studentRetentionMonths: StudentRetentionMonths,
+	/**
+	 * Read-only: students due for deletion within 30 days who have no
+	 * counted warning yet. It includes students who became due since the
+	 * daily job last ran, whom its next run will email; a count that stays
+	 * above zero after a run means account email is off or failing. None
+	 * of them is deleted until warned.
+	 */
+	retentionUnwarnedCount: z.number().int().nonnegative(),
 	updatedAt: z.string().datetime().nullable(),
 });
 export type PlatformSettings = z.infer<typeof PlatformSettings>;
@@ -104,6 +120,7 @@ export const UpdatePlatformSettingsRequest = z
 			.optional(),
 		accountEmailEnabled: z.boolean().optional(),
 		codingAgentsAutoUpdate: z.boolean().optional(),
+		studentRetentionMonths: StudentRetentionMonths.optional(),
 		acceptableUseText: z
 			.string()
 			.trim()
@@ -149,8 +166,14 @@ export const AdminUser = z.object({
 	workspace: AdminWorkspaceSummary.nullable(),
 	/** A Dex local password this site manages: Reset password and Remove apply. */
 	dexLocal: z.boolean(),
+	/** An administrator's hold: retention never deletes this account (SPEC.md §25.10). */
+	retentionHold: z.boolean(),
 });
 export type AdminUser = z.infer<typeof AdminUser>;
+
+/** Body of `PUT /admin/users/:id/retention-hold`. */
+export const SetRetentionHoldRequest = z.object({ hold: z.boolean() }).strict();
+export type SetRetentionHoldRequest = z.infer<typeof SetRetentionHoldRequest>;
 
 export const AdminUserList = z.object({
 	users: z.array(AdminUser),

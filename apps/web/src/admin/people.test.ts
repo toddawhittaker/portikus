@@ -35,6 +35,7 @@ function user(id: string, displayName: string, email: string | null): AdminUser 
 		},
 		workspace: null,
 		dexLocal: false,
+		retentionHold: false,
 	} as AdminUser;
 }
 

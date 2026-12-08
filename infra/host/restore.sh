@@ -45,6 +45,38 @@ LOCAL_ADMIN_SUBJECT=Cgtsb2NhbC1hZG1pbhIFbG9jYWw
 UUID_PATTERN='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 # backup.sh never writes a larger one.
 MANIFEST_MAX=4194304
+# An index from before the MANIFEST listed index sizes: a million entries
+# (ADR 0039) of up to 4 KiB each.
+OLD_INDEX_MAX=$((4 << 30))
+# Run after the load and before any Portikus service starts: every
+# credential and pending request in the restored data is voided the way the
+# app voids it, with no row deleted, so the audit trail still reads
+# (SPEC.md section 24.9).  An older backup may lack any of the tables, so
+# each is looked for first.
+REVOKE_SQL=$(cat <<'EOF'
+BEGIN;
+DO $$
+BEGIN
+  IF to_regclass('public.api_keys') IS NOT NULL THEN
+    UPDATE api_keys SET revoked_at = now() WHERE revoked_at IS NULL;
+  END IF;
+  IF to_regclass('public.account_invitations') IS NOT NULL THEN
+    UPDATE account_invitations SET revoked_at = now() WHERE claimed_at IS NULL AND revoked_at IS NULL;
+  END IF;
+  IF to_regclass('public.account_email_tokens') IS NOT NULL THEN
+    UPDATE account_email_tokens SET revoked_at = now() WHERE used_at IS NULL AND revoked_at IS NULL;
+  END IF;
+  IF to_regclass('public.account_link_intents') IS NOT NULL THEN
+    UPDATE account_link_intents SET expires_at = now() WHERE expires_at > now();
+  END IF;
+  IF to_regclass('public.assistant_approvals') IS NOT NULL THEN
+    UPDATE assistant_approvals SET status = 'expired', decided_at = now() WHERE status = 'pending';
+  END IF;
+END
+$$;
+COMMIT;
+EOF
+)
 MAC_SCRIPT="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/portikus-backup-mac"
 # shellcheck source=/dev/null
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/portikus-backup-lib.sh"
@@ -85,9 +117,37 @@ fi
 if [ -L "$SET" ] || [ -n "$(find "$SET" -type l -print -quit)" ]; then
   die "${SET} is or holds a symbolic link; refusing the set"
 fi
+# Set once Dex is stopped, and once a restored workspace is held running.
+dex_stopped=no ws_held=no stage="" private=""
+cleanup() {
+  [ "$ws_held" = no ] || release
+  # A restore that dies after stopping Dex must not leave sign-in down.
+  [ "$dex_stopped" = no ] || vm sudo systemctl start portikus-dex || true
+  [ -z "$stage" ] || rm -rf "$stage"
+  [ -z "$private" ] || rm -rf "$private"
+}
+trap cleanup EXIT
+# Another account may still be able to write the set, so everything the
+# restore checks and then uses is a private copy (SPEC.md section 24.9):
+# the set is never read again after this.
+SET=$(readlink -f -- "$SET") IDENTITY=$(readlink -f -- "$IDENTITY")
+stage=$(private_stage "$(dirname "$SET")" .restore) || die "could not make a private copy beside ${SET}; nothing was changed"
+cd "$stage"
+# The key copy and everything decrypted to a file stay off the disk.
+private=$(private_runtime) || die "could not make a private folder in memory for the key and the checks; nothing was changed"
+STAGED=$(basename "$SET")
+mkdir "$STAGED"
+# copy_in NAME LIMIT -- the set's file NAME, into the private copy.
+copy_in() {
+  stage_file "${SET}/$1" "${STAGED}/$1" "$2" || die "could not copy the set's $1 to check it; refusing the set. Nothing was changed"
+}
+key_copy="${private}/identity"
+stage_file "$IDENTITY" "$key_copy" 65536 || die "${IDENTITY} is not a readable key file"
+copy_in MANIFEST.age "$(age_bound "$MANIFEST_MAX")"
+[ ! -e "${SET}/MANIFEST.mac" ] || copy_in MANIFEST.mac 256
 # Before anything in the set is decrypted or read.
 mac_rc=0
-python3 "$MAC_SCRIPT" verify "$IDENTITY" "$SET" || mac_rc=$?
+python3 "$MAC_SCRIPT" verify "$key_copy" "$STAGED" || mac_rc=$?
 case "$mac_rc" in
   0) info "the set's MAC matches: it was made with this key" ;;
   3)
@@ -100,16 +160,6 @@ case "$mac_rc" in
   5) die "${SET} is named for another time than it was made: its MANIFEST gives a different creation time. Refusing the set; nothing was changed" ;;
   *) die "could not check the set's MAC with ${IDENTITY}; nothing was changed" ;;
 esac
-scratch=$(mktemp -d)
-# Set once Dex is stopped, and once a restored workspace is held running.
-dex_stopped=no ws_held=no
-cleanup() {
-  [ "$ws_held" = no ] || release
-  # A restore that dies after stopping Dex must not leave sign-in down.
-  [ "$dex_stopped" = no ] || vm sudo systemctl start portikus-dex || true
-  rm -rf "$scratch"
-}
-trap cleanup EXIT
 t0=$(date +%s)
 step_start=$t0
 step() {
@@ -119,34 +169,37 @@ step() {
   step_start=$now
 }
 
-decrypt() { age -d -i "$IDENTITY" "${SET}/$1.age"; }
+decrypt() { age -d -i "$key_copy" "${STAGED}/$1.age"; }
 
 # check_index IN OUT -- paths in an index come from a student's home.  An
 # absolute path or a ".." part cannot come from an export, so the set is
 # refused.  A name with a control character is legal, so it is only left out
-# of OUT, the copy of the index the checks sample.
+# of OUT, the copy of the index the checks sample.  A Git HEAD that is not a
+# SHA-1 or SHA-256 object id cannot be checked, so its entry is left out
+# too: one repository must not make a whole set unrestorable.
 check_index() {
   python3 - "$1" "$2" <<'EOF'
-import json, sys
+import json, re, sys
 def relative(p):
     return isinstance(p, str) and p and not p.startswith("/") and ".." not in p.split("/")
 def plain(p):
     return not any(ord(c) < 32 or ord(c) == 127 for c in p)
+def checkable(h):
+    return h is None or (isinstance(h, str) and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", h))
 with open(sys.argv[2], "w") as out:
     for n, line in enumerate(open(sys.argv[1]), 1):
         r = json.loads(line)
         ok = (("f" in r and relative(r["f"]) and len(r.get("sha256", "")) == 64)
-              or ("git" in r and (r["git"] == "." or relative(r["git"]))
-                  and (r["head"] is None or (isinstance(r["head"], str) and len(r["head"]) == 40 and r["head"].isalnum()))))
+              or ("git" in r and (r["git"] == "." or relative(r["git"]))))
         if not ok:
             sys.exit(f"index line {n} is not in the expected form")
-        if plain(r.get("f", r.get("git"))):
+        if plain(r.get("f", r.get("git"))) and ("git" not in r or checkable(r.get("head"))):
             out.write(line)
 EOF
 }
 
 # ── 1. Prove the key works and every file is whole ────────────────
-manifest="${scratch}/MANIFEST"
+manifest="${private}/MANIFEST"
 set +o pipefail
 decrypt MANIFEST | head -c $((MANIFEST_MAX + 1)) >"$manifest"
 decrypt_rc=${PIPESTATUS[0]}
@@ -169,19 +222,34 @@ declare -A index_sums=()
 while read -r vol size sum; do
   index_sums[$vol]="$size $sum"
 done < <(awk '$1 == "index" { print $2, $3, $4 }' "$manifest")
+# The private copy needs room beside the set, so that is checked before
+# any payload is copied; each one is deleted once it has been used.
+need=$(awk '$1 == "file" || $1 == "volume" || $1 == "index" { n += $3 } END { print n + 0 }' "$manifest")
+room_for . "$need" \
+  || die "a restore first copies the set beside it and needs $((need / 1048576 + 1)) MiB free in $(dirname "$SET"); free that much, or copy the set to a disk with room and restore it from there. Nothing was changed"
+# used NAME -- the private copy of NAME is no longer needed.
+used() { rm -f "${STAGED}/$1.age"; }
 while read -r kind name size sum _; do
   case "$kind" in file | volume) ;; *) continue ;; esac
+  copy_in "${name}.age" "$(age_bound "$size")"
   got=$(decrypt "$name" | size_sum)
   [ "$got" = "$size $sum" ] || die "${name}: ${got}, the MANIFEST says ${size} ${sum}"
   if [ "$kind" = volume ]; then
-    decrypt "${name}.index" >"${scratch}/${name}.index.raw"
+    # A set made before index lines does not say how large its index is.
+    index_size=${index_sums[$name]:-$OLD_INDEX_MAX}
+    copy_in "${name}.index.age" "$(age_bound "${index_size%% *}")"
+    # An index holds file names and checksums, not key material, and can be
+    # large, so it is kept beside the set rather than in memory, and only as
+    # long as it is needed.
+    decrypt "${name}.index" >"${name}.index.raw"
     # A set made before index lines has none to compare.
     if [ -n "${index_sums[$name]:-}" ]; then
-      got=$(size_sum <"${scratch}/${name}.index.raw")
+      got=$(size_sum <"${name}.index.raw")
       [ "$got" = "${index_sums[$name]}" ] || die "${name}.index: ${got}, the MANIFEST says ${index_sums[$name]}"
     fi
-    check_index "${scratch}/${name}.index.raw" "${scratch}/${name}.index" \
+    check_index "${name}.index.raw" "${name}.index" \
       || die "${name}.index is not in the expected form; refusing the set"
+    rm -f "${name}.index.raw"
   fi
 done <"$manifest"
 step "every file decrypts and matches the MANIFEST"
@@ -282,10 +350,29 @@ info "portikus-api and portikus-worker stopped; they stay stopped if the restore
 # --create --clean drops and recreates the whole database, so no table a
 # newer release added survives to confuse the migrations.
 decrypt db.dump | vm_in "sudo runuser -u postgres -- pg_restore --create --clean --if-exists --exit-on-error -d postgres"
+used db.dump
 # Stopped, or every workspace running at backup time starts at once.  The
 # sessions go too, so a cookie stolen before the backup does not work here.
 psql_vm "BEGIN; UPDATE workspaces SET state = 'stopped', desired_state = 'stopped'; DELETE FROM preview_sessions; DELETE FROM sessions; COMMIT;"
 step "database restored, every workspace marked stopped, every session ended"
+psql_vm "$REVOKE_SQL"
+step "every API key revoked; pending invitations, reset and invitation links, account-link requests and assistant approvals cancelled"
+created=$(awk '$1 == "created" { print $2 }' "$manifest")
+# The marker's path is the one the API reads (SPEC.md section 24.9).
+put_notice=$(base64 -w0 <<'EOF'
+set -euo pipefail
+install -d -m 0755 /var/lib/portikus/restore
+tmp=$(mktemp /var/lib/portikus/restore/.notice.XXXXXX)
+trap 'rm -f "$tmp"' EXIT
+printf '{"restore_id": "%s", "backup_date": "%s", "restored_at": "%s"}\n' "$1" "$2" "$3" >"$tmp"
+chown root:root "$tmp"
+chmod 0644 "$tmp"
+mv "$tmp" /var/lib/portikus/restore/notice.json
+EOF
+)
+vm "sudo bash -c \"\$(echo ${put_notice} | base64 -d)\" restore-notice $(cat /proc/sys/kernel/random/uuid) ${created:0:4}-${created:4:2}-${created:6:2}T${created:9:2}:${created:11:2}:${created:13:2}Z $(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  || die "could not write the restore notice"
+step "the restore notice names the backup of ${created}"
 # Dex's accounts (ADR 0028), with Dex stopped so the
 # database can be replaced; a set from before Dex had storage has none.
 if grep -q '^file dex\.dump ' "$manifest"; then
@@ -293,6 +380,7 @@ if grep -q '^file dex\.dump ' "$manifest"; then
     dex_stopped=yes
     vm sudo systemctl stop portikus-dex
     decrypt dex.dump | vm_in "sudo runuser -u postgres -- pg_restore --create --clean --if-exists --exit-on-error -d postgres"
+    used dex.dump
     vm sudo systemctl start portikus-dex
     dex_stopped=no
     step "Dex's accounts restored"
@@ -312,7 +400,8 @@ fi
 
 # The key that seals second factors (SPEC.md section 24.13), written while
 # the API is stopped so it starts able to check the restored accounts'
-# codes.  The key travels on standard input, never in a command line.
+# codes.  The key travels on standard input, never in a command line, on
+# this machine or the VM.
 if grep -q '^file second-factor\.key ' "$manifest"; then
   put_key=$(base64 -w0 <<'EOF'
 set -euo pipefail
@@ -323,15 +412,26 @@ printf '%s\n' "$key" >/etc/portikus/second-factor.key.new
 chown root:root /etc/portikus/second-factor.key.new
 chmod 0600 /etc/portikus/second-factor.key.new
 mv /etc/portikus/second-factor.key.new /etc/portikus/second-factor.key
-if grep -q '^SECOND_FACTOR_KEY=' /etc/portikus/api.env; then
-  sed -i "s/^SECOND_FACTOR_KEY=.*/SECOND_FACTOR_KEY=${key}/" /etc/portikus/api.env
-else
-  printf 'SECOND_FACTOR_KEY=%s\n' "$key" >>/etc/portikus/api.env
-fi
+# api.env is rewritten with shell builtins alone, so the key is in no child
+# process's arguments, and replaced by rename with its owner and mode.
+tmp=$(mktemp /etc/portikus/.api.env.XXXXXX)
+trap 'rm -f "$tmp"' EXIT
+found=no
+while IFS= read -r line || [ -n "$line" ]; do
+  if [[ "$line" == SECOND_FACTOR_KEY=* ]]; then
+    line="SECOND_FACTOR_KEY=${key}" found=yes
+  fi
+  printf '%s\n' "$line"
+done </etc/portikus/api.env >"$tmp"
+[ "$found" = yes ] || printf 'SECOND_FACTOR_KEY=%s\n' "$key" >>"$tmp"
+chown --reference=/etc/portikus/api.env "$tmp"
+chmod --reference=/etc/portikus/api.env "$tmp"
+mv "$tmp" /etc/portikus/api.env
 EOF
 )
   decrypt second-factor.key | vm_in "sudo bash -c \"\$(echo ${put_key} | base64 -d)\"" \
     || die "could not put the second-factor key back"
+  used second-factor.key
   step "second-factor key restored"
 else
   info "the set holds no second-factor key; accounts with a second factor need it reset"
@@ -343,6 +443,7 @@ fi
 if grep -q '^file notify\.json ' "$manifest"; then
   decrypt notify.json | vm_in "sudo /usr/lib/portikus/alerts-job restore" \
     || die "could not put the notification settings back"
+  used notify.json
   step "notification settings restored"
 else
   info "the set holds no notification settings; set the alert channels on the admin page"
@@ -351,6 +452,7 @@ fi
 # ── 5. Volumes ────────────────────────────────────────────────────
 for vol in "${volumes[@]}"; do
   decrypt "$vol" | vm_in "incus storage volume import ${POOL} /dev/stdin ${vol} --project ${PROJECT} -q"
+  used "$vol"
   idmap=$(awk -v v="$vol" '$1 == "volume" && $2 == v { print $5 }' "$manifest")
   # The files keep the IDs of the old instance's map; telling Incus which map
   # that was lets it shift them to the new instance's map on first start.
@@ -398,7 +500,7 @@ info "rows match: ${got}"
 
 # sample VOL -- up to SAMPLE regular files spread through the index, as "sha256 path".
 sample() {
-  python3 - "${scratch}/$1.index" "$SAMPLE" <<'EOF'
+  python3 - "$1.index" "$SAMPLE" <<'EOF'
 import json, sys
 files = [r for r in map(json.loads, open(sys.argv[1])) if "f" in r]
 step = max(1, len(files) // int(sys.argv[2]))
@@ -408,21 +510,28 @@ EOF
 }
 
 checked=0
+# With --start-check, the home with the most Git repositories shows the
+# most; only its index is kept past its own sample.
+home="" home_repos=-1
 for vol in "${volumes[@]}"; do
   while read -r sum path; do
     got=$(vm "incus storage volume file pull ${POOL} $(printf '%q' "${vol}/${path}") - --project ${PROJECT}" | sha256sum | cut -d' ' -f1)
     [ "$got" = "$sum" ] || die "${vol}: ${path} does not match the backup"
     checked=$((checked + 1))
   done < <(sample "$vol")
+  if [ "$start_check" = yes ] && [[ "$vol" == *-home ]]; then
+    repos=$(grep -c '"git"' "${vol}.index" || true)
+    if [ "$repos" -gt "$home_repos" ]; then
+      [ -z "$home" ] || rm -f "${home}.index"
+      home=$vol home_repos=$repos
+      continue
+    fi
+  fi
+  rm -f "${vol}.index"
 done
 step "${checked} sampled files match the backup's checksums"
 
 if [ "$start_check" = yes ]; then
-  # The workspace whose home has the most Git repositories shows the most.
-  home=$(for vol in "${volumes[@]}"; do
-    # An if, not &&: a last volume that is not a home would fail the loop under pipefail.
-    if [[ "$vol" == *-home ]]; then echo "$(grep -c '"git"' "${scratch}/${vol}.index" || true) ${vol}"; fi
-  done | sort -rn | awk 'NR == 1 { print $2 }')
   [ -n "$home" ] || die "no home volume to start"
   instance=${home%-home}
   ws=$(psql_vm "SELECT id FROM workspaces WHERE incus_instance_name = '${instance}' AND archived_at IS NULL")
@@ -459,7 +568,7 @@ if [ "$start_check" = yes ]; then
     got=$(in_ws "git -C $(printf '%q' "/home/student/${repo}") rev-parse HEAD" 2>/dev/null || true)
     [ "$got" = "$head" ] || { echo "  Git HEAD differs: ${repo} (${got:-unreadable}, backup ${head})"; bad=$((bad + 1)); }
     repos=$((repos + 1))
-  done < <(python3 -c 'import json, sys; [print(r["head"], r["git"]) for r in map(json.loads, open(sys.argv[1])) if "git" in r and r["head"]]' "${scratch}/${home}.index")
+  done < <(python3 -c 'import json, sys; [print(r["head"], r["git"]) for r in map(json.loads, open(sys.argv[1])) if "git" in r and r["head"]]' "${home}.index")
   # Stop it again rather than leave restored student work running.
   release
   [ "$bad" -eq 0 ] || die "${bad} files or repositories differ inside the started workspace"

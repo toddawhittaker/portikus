@@ -28,6 +28,7 @@ import {
 	LogQuery,
 	PlatformSettings,
 	SetCourseProfileRequest,
+	SetRetentionHoldRequest,
 	TestAlertRequest,
 	TestAlertResponse,
 	TestSiteAlertRequest,
@@ -58,6 +59,16 @@ export const operations: OperationRecords = {
 		audience: "administrator",
 		tool: false,
 		input: { params: UuidParam, body: UpdateAdminUserSettingsRequest },
+		output: AdminUser,
+	},
+	"PUT /admin/users/:id/retention-hold": {
+		name: "users.set_retention_hold",
+		description:
+			"Sets or clears one person's retention hold, which keeps their account and workspace from deletion when their courses have ended, and returns the updated account.",
+		risk: "destructive",
+		audience: "administrator",
+		tool: false,
+		input: { params: UuidParam, body: SetRetentionHoldRequest },
 		output: AdminUser,
 	},
 	"POST /admin/users/:id/disable": {

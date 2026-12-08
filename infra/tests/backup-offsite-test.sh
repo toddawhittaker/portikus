@@ -18,10 +18,13 @@
 #     or reached outside incoming, and a second copy of a set already there
 #     does not replace it;
 #   - the target's prune moves finished sets in, at most one per UTC day,
-#     drops future-dated and stale unfinished ones, removes a set only when
-#     it is old and KEEP newer ones are there, so a flood of junk cannot
-#     push out genuine copies faster than a day at a time, and touches
-#     nothing else;
+#     drops future-dated and stale unfinished ones, records when each set
+#     moved in, removes a set only when it is old and newer ones moved in
+#     on KEEP different days, so a flood of junk, or a batch of sets named
+#     for past days, cannot push out genuine copies faster than a day at a
+#     time, and touches nothing else;
+#   - the first run on a target that predates that record gives every set
+#     it holds that run's time, so it removes nothing it would not have;
 #   - when incoming takes more than twice the disk of the median kept set
 #     (at least 1 GiB), holds more than 100,000 entries, or cannot be
 #     measured, everything there is removed, finished sets waiting their
@@ -38,7 +41,12 @@
 #     inside a kept set or an old one being removed do not stop the run;
 #   - a run that adds a set warns when a fake quota shows no disk or no
 #     file limit on DIR's filesystem, or when quota is not installed, and
-#     a run that adds nothing does not.
+#     a run that adds nothing does not;
+#   - each push that sends a set or fails records its result for the
+#     Backups tab (result, finish time, newest set on the target, target
+#     host, and nothing else: no user, path, key or error text, mode 0600),
+#     a push that is off or has nothing new records nothing, and a failure
+#     keeps the newest set already sent.
 #
 # Usage: ./infra/tests/backup-offsite-test.sh
 # shellcheck disable=SC2154  # pass and fail come from lib.sh
@@ -98,6 +106,23 @@ export PATH="${work}/fakebin:${PATH}"
 
 # stamp DATE -- a set name for a date(1) expression, such as "-2 days".
 stamp() { date -u -d "$1" +%Y%m%dT%H%M%SZ; }
+# promoted_on DIR SET... -- record each set as moved in on the date it names,
+# as if each had arrived the day it was taken.
+promoted_on() {
+  local d=$1 s
+  shift
+  for s in "$@"; do printf '%s %s\n' "$s" "$s" >>"${d}/promoted"; done
+}
+# a_day_passes DIR -- move every recorded promotion back one day, as if
+# the next run came a day later.
+a_day_passes() {
+  local s t
+  while read -r s t; do
+    t=$(date -u -d "${t:0:8} ${t:9:2}:${t:11:2}:${t:13:2} UTC -1 day" +%Y%m%dT%H%M%SZ)
+    printf '%s %s\n' "$s" "$t"
+  done <"${1}/promoted" >"${1}/promoted.next"
+  mv "${1}/promoted.next" "${1}/promoted"
+}
 
 # make_set NAME [unsigned|failed] -- a set as backup.sh leaves it.
 make_set() {
@@ -138,6 +163,11 @@ settings() { # TARGET
   printf 'target=%s\nport=%s\nbwlimit=0\n' "$1" "$port" >"${conf}/config"
 }
 pin() { echo "portikus-backup-offsite $(cut -d' ' -f1,2 "$1")" >"${conf}/known_hosts"; }
+result_file="${work}/state/result"
+# result_of KEY -- one field of the last push's result file.
+result_of() { sed -n "s/^$1=//p" "$result_file"; }
+# recorded_just_now -- the result's finish time is within the last minute.
+recorded_just_now() { local t; t=$(result_of finished_at); [[ "$t" =~ ^[0-9]+$ ]] && [ $(( $(date +%s) - t )) -lt 60 ]; }
 listing() { find "$1" -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//'; }
 me=$(id -un)
 good="${me}@127.0.0.1:${target}"
@@ -156,6 +186,7 @@ check "a good target is accepted" bash "$offsite" check
 settings ""
 out=$(bash "$offsite" push 2>&1)
 expect_eq "an empty target is off" "0 [backup-offsite] off: portikus_backup_offsite is empty" "$? ${out}"
+check "an off push records no result" test ! -e "$result_file"
 expect_eq "public-key needs a target" 1 "$(bash "$offsite" public-key >/dev/null 2>&1; echo $?)"
 
 echo "== the key"
@@ -182,6 +213,15 @@ out=$(bash "$offsite" push 2>&1)
 expect_eq "no pin: the push fails" 1 "$?"
 check "no pin: the message says how to pin" grep -q 'not pinned' <<<"$out"
 check "no pin: nothing reached the target" test -z "$(ls -A "$incoming")"
+expect_eq "no pin: the result says failed" failed "$(result_of result)"
+check "and when it finished" recorded_just_now
+expect_eq "and names only the target's host" 127.0.0.1 "$(result_of host)"
+expect_eq "and no set reached the target yet" "" "$(result_of newest_set)"
+expect_eq "the result holds only its four fields" "finished_at host newest_set result" \
+  "$(cut -d= -f1 "$result_file" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+check "and no user, path, key or reason" \
+  bash -c "! grep -qE '${me}|/|PRIVATE|ssh-|FAIL|pinned' '${result_file}'"
+expect_eq "the result is root-only (0600)" 600 "$(stat -c %a "$result_file")"
 check "a malformed pin is refused" bash -c "echo 'portikus-backup-offsite nonsense' >'${conf}/known_hosts'; ! bash '${offsite}' check"
 pin "${work}/sshd/other.pub"
 expect_eq "a wrong pin: the push fails" 1 "$(bash "$offsite" push >/dev/null 2>&1; echo $?)"
@@ -211,13 +251,22 @@ expect_eq "the copied files are 0600" 600 "$(stat -c %a "${incoming}/${newest}/h
 check "the unsigned set is named as skipped" grep -q 'skipping' <<<"$out"
 expect_eq "nothing outside incoming changed" incoming "$(listing "$target")"
 out=$(bash "$offsite" push 2>&1)
+expect_eq "the result says success" success "$(result_of result)"
+expect_eq "with the newest set sent" "$newest" "$(result_of newest_set)"
+expect_eq "and the target's host" 127.0.0.1 "$(result_of host)"
+check "and when it finished" recorded_just_now
+cp "$result_file" "${work}/result.first"
+out=$(bash "$offsite" push 2>&1)
 check "a second push sends nothing" grep -q 'already sent' <<<"$out"
+check "and leaves the last push's result as it was" diff "${work}/result.first" "$result_file"
 
 echo "== the target's prune"
 expect_eq "prune refuses a missing incoming folder" 1 "$(sh "$prune" "${work}/target" 3 >/dev/null 2>&1; echo $?)"
 expect_eq "prune refuses KEEP 0" 1 "$(sh "$prune" "$target" 0 >/dev/null 2>&1; echo $?)"
 check "prune runs" sh "$prune" "$target" 3
-expect_eq "the finished set moved in and its marker is gone" "${newest} incoming" "$(listing "$target")"
+expect_eq "the finished set moved in and its marker is gone" "${newest} incoming promoted" "$(listing "$target")"
+check "and when it moved in is recorded" \
+  bash -c "grep -Eqx '${newest} $(date -u +%Y%m%d)T[0-9]{6}Z' '${target}/promoted'"
 check "and it is read-only" test ! -w "${target}/${newest}/home.age"
 
 echo "== what the server's key cannot do"
@@ -263,6 +312,7 @@ echo "== pruning"
 for s in "$(stamp '-30 days')" "$(stamp '-20 days')" "$(stamp '-10 days')" "$old"; do
   mkdir "${target}/${s}"
 done
+promoted_on "$target" "$(stamp '-30 days')" "$(stamp '-20 days')" "$(stamp '-10 days')" "$old" "$newest"
 # Seven finished sets from today at once, the flood a broken-into server
 # could send.  Fixed times keep them on one UTC day whenever this runs.
 today=$(date -u +%Y%m%d)
@@ -314,6 +364,7 @@ expect_eq "fewer than KEEP sets: none is removed, however old" 2 "$(find "$quiet
 burst="${work}/burst"
 g1=$(stamp '-5 days') g2=$(stamp '-4 days')
 mkdir -p "${burst}/incoming" "${burst}/${g1}" "${burst}/${g2}"
+promoted_on "$burst" "$g1" "$g2"
 junk() { # DAY-EXPRESSION COUNT -- COUNT finished sets dated on one day.
   local day i
   day=$(date -u -d "$1" +%Y%m%d)
@@ -327,16 +378,67 @@ junk now 7
 sh "$prune" "$burst" 3 >/dev/null
 expect_eq "a burst of 7 sets in one day: one is accepted, the genuine copies stay" \
   "${g1} ${g2} ${today}T000001Z" "$(kept)"
+a_day_passes "$burst"
 junk '-1 day' 3
 sh "$prune" "$burst" 3 >/dev/null
 expect_eq "a second day of junk: one more is accepted; only the copy with 3 newer sets goes" \
   "${g2} $(date -u -d '-1 day' +%Y%m%d)T000001Z ${today}T000001Z" "$(kept)"
 expect_eq "the rest of the older burst is dropped from incoming" "" \
   "$(find "${burst}/incoming" -name "$(date -u -d '-1 day' +%Y%m%d)T*" -printf x)"
+a_day_passes "$burst"
 junk '-2 days' 1
 sh "$prune" "$burst" 3 >/dev/null
 expect_eq "with 3 newer sets accepted, the last genuine copy goes" \
   "$(date -u -d '-2 days' +%Y%m%d)T000001Z $(date -u -d '-1 day' +%Y%m%d)T000001Z ${today}T000001Z" "$(kept)"
+
+echo "== backfilled_sets_cannot_advance_retention_in_one_run"
+# The target missed three days.  A broken-into server sends sets named for
+# each of them in one batch: each is the first set of its day, so all move
+# in, but they arrived today and count as one newer day, not three.
+back="${work}/back"
+g1=$(stamp '-6 days') g2=$(stamp '-5 days')
+mkdir -p "${back}/incoming" "${back}/${g1}" "${back}/${g2}"
+promoted_on "$back" "$g1" "$g2"
+for n in 4 3 2; do
+  s=$(stamp "-${n} days")
+  mkdir "${back}/incoming/${s}"
+  : >"${back}/incoming/${s}.done"
+done
+sh "$prune" "$back" 3 >/dev/null
+expect_eq "all three backfilled sets move in" 5 "$(find "$back" -mindepth 1 -maxdepth 1 -name '2*' -type d | wc -l)"
+check "the aged genuine copies stay" bash -c "test -d '${back}/${g1}' && test -d '${back}/${g2}'"
+sh "$prune" "$back" 3 >/dev/null
+check "and stay on a second run the same day" bash -c "test -d '${back}/${g1}' && test -d '${back}/${g2}'"
+# arrive DIR SET -- SET arrives finished on the next run, a day later.
+arrive() {
+  a_day_passes "$1"
+  mkdir "${1}/incoming/${2}"
+  : >"${1}/incoming/${2}.done"
+  sh "$prune" "$1" 3 >/dev/null
+}
+arrive "$back" "$(stamp '-1 minute')"
+check "a day later only the older copy goes; the younger copy's day counts as one of its 3" \
+  bash -c "test ! -e '${back}/${g1}' && test -d '${back}/${g2}'"
+arrive "$back" "$(stamp '-1 day')"
+check "the younger copy goes a day after that" test ! -e "${back}/${g2}"
+
+echo "== the first run on a target from before promotions were recorded"
+upg="${work}/upgrade"
+mkdir -p "${upg}/incoming"
+for n in 10 9 8 7 6; do mkdir "${upg}/$(stamp "-${n} days")"; done
+sh "$prune" "$upg" 3 >/dev/null
+expect_eq "no set is removed, though two have 3 newer sets" 5 \
+  "$(find "$upg" -mindepth 1 -maxdepth 1 -name '2*' -type d | wc -l)"
+expect_eq "every set is recorded with this run's day" 5 \
+  "$(grep -Ec "^[0-9]{8}T[0-9]{6}Z $(date -u +%Y%m%d)T[0-9]{6}Z\$" "${upg}/promoted")"
+u1=$(stamp '-1 minute') u2=$(stamp '-1 day')
+arrive "$upg" "$u1"
+expect_eq "a day later, with newer sets on 2 days, still none is removed" 6 \
+  "$(find "$upg" -mindepth 1 -maxdepth 1 -name '2*' -type d | wc -l)"
+arrive "$upg" "$u2"
+expect_eq "two days later, with newer sets on 3 days, the old sets go as before" \
+  "$(stamp '-6 days' | cut -c1-8) ${u2} ${u1}" \
+  "$(find "$upg" -mindepth 1 -maxdepth 1 -name '2*' -type d -printf '%f\n' | sort | sed '1s/T.*//' | tr '\n' ' ' | sed 's/ $//')"
 
 echo "== the quota on incoming"
 quota="${work}/quota"
@@ -592,6 +694,22 @@ rm -rf "${work}/state"
 out=$(bash "$offsite" push 2>&1)
 expect_eq "a missing incoming folder fails the run" 1 "$?"
 check "and says what to check" grep -q 'incoming exists' <<<"$out"
+expect_eq "and the result says failed" failed "$(result_of result)"
+check "with no path or reason in it" bash -c "! grep -qE '/|incoming|rsync' '${result_file}'"
+printf '%s\n' "$old" >"${work}/state/sent"
+bash "$offsite" push >/dev/null 2>&1
+expect_eq "a later failure records failed" failed "$(result_of result)"
+expect_eq "and keeps the newest set already sent" "$old" "$(result_of newest_set)"
+# The operator fixes the cause, and the newest set had already gone.
+printf '%s\n' "$newest" >"${work}/state/sent"
+out=$(bash "$offsite" push 2>&1)
+check "a run after a failure that finds the newest set already sent" grep -q 'already sent' <<<"$out"
+expect_eq "records success, so the Backups tab stops showing the failure" success "$(result_of result)"
+expect_eq "with that set as the newest on the target" "$newest" "$(result_of newest_set)"
+recorded=$(result_of finished_at)
+sleep 1
+bash "$offsite" push >/dev/null 2>&1
+expect_eq "a further run with nothing to send keeps the time of the last result" "$recorded" "$(result_of finished_at)"
 
 echo
 echo "backup-offsite-test: ${pass} passed, ${fail} failed"

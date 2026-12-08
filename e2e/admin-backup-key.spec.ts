@@ -381,3 +381,83 @@ test("a local-password administrator proves the second factor for every export, 
 		OFFSITE_KEY.recipient,
 	);
 });
+
+test("a poll sent before the step-up proof, answered after it, does not end the session", async ({
+	page,
+}) => {
+	// One one-time code for setup and one for the proof.
+	test.setTimeout(120_000);
+	const userId = await createLocalPasswordAdmin(page.context(), {
+		prefix: "backup-key-poll",
+		displayName: "Backup Key Poll",
+		mustChange: false,
+	});
+	await gotoAdmin(page);
+	const app = await addAuthenticatorApp(page);
+	await page.goto("/admin/backups");
+	await expect(page.getByTestId("backups-key-group")).toBeVisible();
+	await lapseStepUp(userId);
+
+	// The proof gives the session a new ID, so a poll already on its way with the
+	// old cookie is refused with 401 (SPEC.md section 5.3). Hold one poll with
+	// the old cookie until the proof has answered, and the replace until it has.
+	let proofAnswered: () => void = () => {};
+	const proved = new Promise<void>((resolve) => {
+		proofAnswered = resolve;
+	});
+	let stalePollAnswered: () => void = () => {};
+	const stalePollDone = new Promise<void>((resolve) => {
+		stalePollAnswered = resolve;
+	});
+	let holding = false;
+	let staleStatus = 0;
+	await page.route(/\/admin\/backups$/, async (route) => {
+		if (!holding || route.request().method() !== "GET") return route.continue();
+		holding = false;
+		const cookies = await page.context().cookies();
+		const cookie = cookies.map(({ name, value }) => `${name}=${value}`).join("; ");
+		await proved;
+		const headers = { ...(await route.request().allHeaders()), cookie };
+		const response = await route.fetch({ headers });
+		staleStatus = response.status();
+		await route.fulfill({ response });
+		setTimeout(stalePollAnswered, 300);
+	});
+	let proofMade = false;
+	await page.route(/\/admin\/backups\/key$/, async (route) => {
+		if (proofMade && route.request().method() === "POST") await stalePollDone;
+		await route.continue();
+	});
+	page.on("response", (response) => {
+		if (response.url().endsWith("/me/step-up") && response.ok()) {
+			proofMade = true;
+			proofAnswered();
+		}
+	});
+
+	await page.getByTestId("backup-key-upload").click();
+	const upload = page.getByTestId("backup-key-upload-dialog");
+	await upload.getByLabel("Backup key file").setInputFiles({
+		name: "portikus-backup-key.txt",
+		mimeType: "text/plain",
+		buffer: Buffer.from(OFFSITE_KEY.file),
+	});
+	await upload.getByTestId("dialog-confirm").click();
+	await page
+		.getByTestId("backup-key-replace-dialog")
+		.getByTestId("dialog-confirm")
+		.click();
+	await expect(stepUpDialog(page)).toBeVisible();
+	holding = true;
+	await page.waitForRequest(
+		(sent) => /\/admin\/backups$/.test(sent.url()) && sent.method() === "GET",
+	);
+	await proveStepUp(page, app);
+
+	await expect(toast(page, "Backup key replaced")).toBeVisible();
+	expect(staleStatus).toBe(401);
+	await expect(page).toHaveURL(/\/admin\/backups$/);
+	await expect(page.getByTestId("backup-key-recipient")).toHaveText(
+		OFFSITE_KEY.recipient,
+	);
+});

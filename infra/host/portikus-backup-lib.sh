@@ -104,3 +104,63 @@ enough_free_space() {
   avail=$(df -B1 --output=avail "$BACKUP_DIR" | tail -1 | tr -d ' ')
   [ "$avail" -ge "$need" ]
 }
+
+# age_bound BYTES -- the most an age file of BYTES of plaintext can take:
+# its header, and a 16-byte tag for each 64 KiB chunk.
+age_bound() { echo $(($1 + ($1 / 65536 + 1) * 16 + 65536)); }
+
+# private_stage DIR PREFIX -- a new 0700 directory in DIR for the encrypted
+# copy of a set that a restore checks and then reads (SPEC.md section 24.9).  Beside
+# the set, since /tmp may be too small.  The caller works inside it by
+# relative paths, so another account that can write DIR cannot swap it out.
+private_stage() { (umask 077 && mktemp -d -p "$1" "${2}.XXXXXX"); }
+
+# private_runtime -- a new 0700 directory on the runtime tmpfs (/run for
+# root, the account's own runtime folder otherwise) for a restore's key copy
+# and decrypted scratch, so a crash or power loss never leaves either on a
+# disk, least of all beside the sets the key opens (SPEC.md section 24.9).
+private_runtime() {
+  local base=/run
+  [ "$EUID" = 0 ] || base=${XDG_RUNTIME_DIR:-/run/user/${EUID}}
+  (umask 077 && mktemp -d -p "$base" portikus-restore.XXXXXX)
+}
+
+# room_for DIR BYTES -- whether DIR's filesystem has BYTES free, so a
+# restore refuses up front rather than failing part way through its copy.
+room_for() { [ "$(df -B1 --output=avail "$1" | tail -1 | tr -d ' ')" -ge "$2" ]; }
+
+# stage_file SRC DEST LIMIT -- copy SRC to a new DEST, only when SRC is a
+# regular file of at most LIMIT bytes, opened without following a link.
+# What a restore checks and then consumes is DEST, never SRC again.
+stage_file() {
+  python3 -c 'import os, stat, sys
+src, dest, limit = sys.argv[1], sys.argv[2], int(sys.argv[3])
+try:
+    fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+except OSError as e:
+    sys.exit(f"{src}: {e.strerror}")
+st = os.fstat(fd)
+if not stat.S_ISREG(st.st_mode):
+    sys.exit(f"{src} is not a regular file")
+if st.st_size > limit:
+    sys.exit(f"{src} is larger than {limit} bytes")
+out = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+copied = 0
+while copied <= limit:
+    want = min(limit + 1 - copied, 1 << 30)
+    try:
+        # Clones the blocks where the filesystem can (ZFS, btrfs, XFS).
+        n = os.copy_file_range(fd, out, want)
+    except OSError:
+        data = os.read(fd, min(want, 1 << 20))
+        n = len(data)
+        view = memoryview(data)
+        while view:
+            view = view[os.write(out, view):]
+    if n == 0:
+        break
+    copied += n
+if copied > limit:
+    os.unlink(dest)
+    sys.exit(f"{src} grew past {limit} bytes while it was copied")' "$@"
+}

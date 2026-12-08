@@ -98,11 +98,10 @@ export interface SpeechInput {
 export function useSpeechInput(onFinal: (text: string) => void): SpeechInput {
 	const [supported, setSupported] = useState(voiceSupported);
 	// An administrator can turn voice off site-wide; then it reads as unsupported, with no message.
-	// Not yet loaded counts as off, so the microphone never flashes on a site with voice off;
-	// a failed load counts as on, because voice is on by default.
+	// Voice shows only once the site's settings say it is on: before they load, and when they
+	// cannot be read, it reads as off, since the browser cannot know the switch (SPEC.md §25.10).
 	const q = useEditorSettings();
-	const allowed =
-		q.isError || (q.data !== undefined && q.data.voiceInputEnabled !== false);
+	const allowed = q.data !== undefined && q.data.voiceInputEnabled !== false;
 	const allowedRef = useRef(allowed);
 	allowedRef.current = allowed;
 	const [state, setState] = useState<SpeechState>("idle");

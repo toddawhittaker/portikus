@@ -54,6 +54,78 @@ test("the status card shows the last run, failure, next run and key", async () =
 	expect(screen.queryByTestId("backups-host-stale")).toBeNull();
 });
 
+test.each([
+	{
+		name: "not set up",
+		offsite: { setUp: false, lastPush: null },
+		text: /^Not set up\. .*"Backups: copying them off the server" has the steps\.$/,
+	},
+	{
+		name: "set up, nothing sent",
+		offsite: { setUp: true, lastPush: null },
+		text: /^Set up; no copy sent yet\.$/,
+	},
+	{
+		name: "succeeded",
+		offsite: {
+			setUp: true,
+			lastPush: {
+				result: "success" as const,
+				finishedAt: "2026-09-27T03:05:00+00:00",
+				newestSet: NEW,
+				host: "backup.example.org",
+			},
+		},
+		text: /^Last copy succeeded to backup\.example\.org, .*2026.*\. Newest set sent: .*2026.*\.$/,
+	},
+	{
+		name: "succeeded, set and host unknown",
+		offsite: {
+			setUp: true,
+			lastPush: {
+				result: "success" as const,
+				finishedAt: "2026-09-27T03:05:00+00:00",
+				newestSet: null,
+				host: null,
+			},
+		},
+		text: /^Last copy succeeded, [^.]*2026[^.]*\.$/,
+	},
+	{
+		name: "failed",
+		offsite: {
+			setUp: true,
+			lastPush: {
+				result: "failed" as const,
+				finishedAt: "2026-09-27T03:05:00+00:00",
+				newestSet: NEW,
+				host: "backup.example.org",
+			},
+		},
+		text: /^Last copy failed to backup\.example\.org, .*journal: journalctl -u portikus-backup-offsite$/,
+	},
+])(
+	"the off-site copy reads $name, with nothing to change it",
+	async ({ offsite, text }) => {
+		const host = backups().host;
+		if (!host) throw new Error("no host");
+		stubBackups(backups({ host: { ...host, offsite } }));
+		renderApp("/admin/backups");
+		const row = await screen.findByTestId("backups-offsite");
+		expect(row.textContent).toMatch(text);
+		expect(within(row).queryAllByRole("button")).toEqual([]);
+		fireEvent.click(screen.getByRole("button", { name: "About the off-site copy" }));
+		expect(openToggletip().textContent).toContain("nothing on this page changes it");
+	},
+);
+
+test("a host that reports no off-site part shows no off-site row", async () => {
+	stubBackups(backups());
+	renderApp("/admin/backups");
+	await screen.findByTestId("backups-key");
+	expect(screen.queryByTestId("backups-offsite")).toBeNull();
+});
+
 test("Back up now records a request", async () => {
 	const writes = stubBackups(backups());
 	renderApp("/admin/backups");

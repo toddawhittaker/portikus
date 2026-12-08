@@ -105,7 +105,7 @@ done < <(grep -oE "awk '[^']+'" "$postinst" | sed -e "s/^awk '//" -e "s/'\$//")
 
 # postinst runs the packaged settings writer (ADR 0059).
 # shellcheck disable=SC2016  # the line as postinst holds it, not to expand
-grep -qxF 'missing=$(python3 /usr/lib/portikus/write-settings)' "$postinst" ||
+grep -qxF 'missing=$(python3 /usr/lib/portikus/write-settings --check-accounts)' "$postinst" ||
 	fail "postinst does not run /usr/lib/portikus/write-settings"
 
 # The writer, run on a scratch /etc/portikus, keeps a key set by hand

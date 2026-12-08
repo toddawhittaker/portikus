@@ -2,6 +2,7 @@ import type {
 	AdminBackups,
 	BackupRequestView,
 	HostBackupSet,
+	HostOffsiteStatus,
 } from "@portikus/contracts";
 import {
 	Button,
@@ -104,9 +105,59 @@ export function StatusPart({
 							? `Installed on ${local ? "this server" : "the host"}`
 							: `Not installed on ${local ? "this server" : "the host"}, so workspaces cannot be restored`}
 					</dd>
+					{host.offsite ? (
+						<>
+							<dt className="pk-muted flex items-center gap-1">
+								Off-site copy
+								<Toggletip label="the off-site copy">
+									An optional copy of the newest backup set on another machine, sent
+									every hour. A server administrator sets it up on the server; nothing
+									on this page changes it.
+								</Toggletip>
+							</dt>
+							<dd
+								className="m-0 [overflow-wrap:anywhere]"
+								data-testid="backups-offsite"
+							>
+								<OffsiteText offsite={host.offsite} />
+							</dd>
+						</>
+					) : null}
 				</dl>
 			</div>
 		</FocusCatchGroup>
+	);
+}
+
+/** Read-only: the off-site copy is set up on the server (SPEC.md §24.9, ADR 0050). */
+function OffsiteText({ offsite }: { offsite: HostOffsiteStatus }) {
+	const push = offsite.lastPush;
+	if (!offsite.setUp) {
+		return (
+			<>
+				Not set up. A server administrator can add one: the install guide's "Backups:
+				copying them off the server" has the steps.
+			</>
+		);
+	}
+	if (!push) return <>Set up; no copy sent yet.</>;
+	const to = push.host ? ` to ${push.host}` : "";
+	if (push.result === "success") {
+		return (
+			<>
+				Last copy succeeded{to}, {backupTime(push.finishedAt)}.
+				{push.newestSet ? ` Newest set sent: ${setTime(push.newestSet)}.` : null}
+			</>
+		);
+	}
+	return (
+		<>
+			Last copy failed{to}, {backupTime(push.finishedAt)}. The reason is in the server's
+			journal:{" "}
+			<code className="pk-mono-body [overflow-wrap:anywhere]">
+				journalctl -u portikus-backup-offsite
+			</code>
+		</>
 	);
 }
 

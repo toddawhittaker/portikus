@@ -58,8 +58,10 @@ done
 
 # Writes portikus.yaml and secrets.yaml, keeping every key it does not own,
 # and prints what is still missing, one item per line. The root site job
-# writes the same files with it (ADR 0059).
-missing=$(python3 /usr/lib/portikus/write-settings)
+# writes the same files with it (ADR 0059). Here it also refuses a sign-in
+# change that accounts are not carried over to, saying why and exiting 1,
+# which stops postinst (SPEC.md section 24.13).
+missing=$(python3 /usr/lib/portikus/write-settings --check-accounts)
 # portikus.yaml now holds these, so an answer from this run must not come
 # back after a hand edit deletes the key; only a fresh preseed marks them seen.
 db_fset portikus/preview_suffix seen false

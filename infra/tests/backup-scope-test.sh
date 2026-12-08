@@ -48,6 +48,9 @@ HOME_VOL=${INST}-home
 REC_VOL=${INST}-recovery
 log="${work}/calls.log"
 export FAKE_LOG="$log"
+# Where a restore keeps its key copy and plain text, in place of /run/user/<uid>.
+export XDG_RUNTIME_DIR="${work}/run"
+mkdir -m 0700 "$XDG_RUNTIME_DIR"
 
 mkdir -p "${work}/bin"
 # incus: logs every call; `list` shows every kind of volume there is.
@@ -174,7 +177,12 @@ printf 'ssh %s\n' "\$cmd" >>"\$FAKE_LOG"
 X=" portikus-backup-export"
 case "\$cmd" in
   "sudo bash -c \"\\\$(echo "*" | base64 -d)\"") cat >"${work}/restored-key" ;;
-  hostname) echo "\${FAKE_HOSTNAME:-portikus-rehearsal}" ;;
+  hostname)
+    # Another account that can write the set changes it once the checks are done.
+    if [ -n "\${FAKE_SWAP_SET:-}" ] && [ ! -e "\${FAKE_SWAP_SET}.swapped" ]; then
+      cp "\${FAKE_SWAP_FROM}"/* "\$FAKE_SWAP_SET"/ && : >"\${FAKE_SWAP_SET}.swapped"
+    fi
+    echo "\${FAKE_HOSTNAME:-portikus-rehearsal}" ;;
   dpkg-query*) printf '%s' "\${FAKE_VERSION:-0.1.348+g001e10e}" ;;
   *"\$X volumes")
     [ -n "\${FAKE_VOLUMES_FAIL:-}" ] && exit 255
@@ -207,10 +215,23 @@ case "\$cmd" in
     fi
     cat "${work}/volume.tar.gz" ;;
   "incus image show"*) ;;
+  "sudo systemctl stop portikus-api portikus-worker")
+    printf 'unchecked indexes left after the checks: %s\n' "\$(find "${work}" -path '*/.restore.*' -name '*.index.raw' | wc -l)" >>"\$FAKE_LOG"
+    # The restore is killed outright, as by a power loss, once its checks are done.
+    [ -z "\${FAKE_KILL_RESTORE:-}" ] || kill -9 "\$PPID" ;;
+  "sudo systemctl start portikus-api")
+    printf 'payloads still copied at API start: %s\n' "\$(find "${work}" -path '*/.restore.*/*.age' ! -name MANIFEST.age ! -name '*.index.age' | wc -l)" >>"\$FAKE_LOG" ;;
+  "incus storage volume file pull"*"${REC_VOL}/"*)
+    # The recovery volume is sampled last, so the home's index is done with.
+    printf 'home index left while the last volume is sampled: %s\n' "\$(find "${work}" -path '*/.restore.*' -name "${HOME_VOL}.index" | wc -l)" >>"\$FAKE_LOG"
+    path=\$(sed -E 's|^.* workspace-data ws-[0-9a-f]{24}-[a-z]+/(.*) - --project portikus\$|\1|' <<<"\$cmd")
+    tar -xzOf "${work}/volume.tar.gz" "backup/volume/\${path}" ;;
   "incus storage volume list"*) printf '%s\n' \${FAKE_EXISTING:-} ;;
   "incus storage volume file pull"*)
     path=\$(sed -E 's|^.* workspace-data ws-[0-9a-f]{24}-[a-z]+/(.*) - --project portikus\$|\1|' <<<"\$cmd")
-    tar -xzOf "${work}/volume.tar.gz" "backup/volume/\${path}" ;;
+    from="${work}/volume.tar.gz"
+    [ -z "\${FAKE_VOLUME_FILE_FOR:-}" ] || [[ "\$cmd" != *" \${FAKE_VOLUME_FILE_FOR}/"* ]] || from=\$FAKE_VOLUME_FILE
+    tar -xzOf "\$from" "backup/volume/\${path}" ;;
   *psql*)
     sql=\$(cat)
     printf 'sql %s\n' "\$sql" >>"\$FAKE_LOG"
@@ -222,9 +243,12 @@ case "\$cmd" in
     esac ;;
   *"systemctl cat portikus-dex"*) [ -n "\${FAKE_NO_DEX:-}" ] && echo no || echo yes ;;
   *pg_restore*)
-    dump=\$(cat)
-    [ -n "\${FAKE_DEX_RESTORE_FAILS:-}" ] && [[ "\$dump" == *"fake dex dump"* ]] && exit 1
+    cat >"${work}/consumed"
+    printf 'consumed pg_restore %s\n' "\$(sha256sum <"${work}/consumed" | cut -d' ' -f1)" >>"\$FAKE_LOG"
+    [ -n "\${FAKE_DEX_RESTORE_FAILS:-}" ] && grep -q "fake dex dump" "${work}/consumed" && exit 1
     true ;;
+  "incus storage volume import "*)
+    printf 'consumed import %s %s\n' "\$(cut -d' ' -f7 <<<"\$cmd")" "\$(sha256sum | cut -d' ' -f1)" >>"\$FAKE_LOG" ;;
   *) cat >/dev/null ;;
 esac
 EOF
@@ -469,9 +493,137 @@ expect "the notification settings are back before the API starts" \
 put_script=$(grep -m1 -oE 'echo [A-Za-z0-9+/=]+ \| base64 -d\)"$' "$log" | cut -d' ' -f2 | base64 -d)
 expect "the restored key file is root's alone and named in api.env" \
   "[[ \"\$put_script\" == *'chown root:root /etc/portikus/second-factor.key.new'* && \"\$put_script\" == *'chmod 0600 '* && \"\$put_script\" == *'SECOND_FACTOR_KEY='*'/etc/portikus/api.env'* ]]"
+# restore_key_stays_out_of_child_arguments: the script that puts the key
+# back runs here, against a copy of /etc/portikus, with a PATH of logging
+# stand-ins only, so every child process it starts is recorded with its
+# arguments; one it did not expect fails the run.
+etc="${work}/etc-portikus"
+shims="${work}/shims"
+mkdir -p "$etc" "$shims"
+for c in head tr mktemp chmod mv rm grep sed cat; do
+  printf '#!%s\nprintf "%%s " %s "$@" >>%q; echo >>%q\nexec %q "$@"\n' "$(command -v bash)" "$c" "${work}/argv.log" "${work}/argv.log" "$(command -v "$c")" >"${shims}/${c}"
+done
+# Only root may hand a file to root, so chown is recorded and not run.
+printf '#!%s\nprintf "%%s " chown "$@" >>%q; echo >>%q\n' "$(command -v bash)" "${work}/argv.log" "${work}/argv.log" >"${shims}/chown"
+chmod +x "${shims}/"*
+synthetic=$(printf 'e7%.0s' $(seq 32))
+# put_key ENV_FILE_CONTENT -- run the script on a fresh copy; its exit status.
+put_key() {
+  rm -rf "${etc:?}"/* "$etc"/.api.env.* && : >"${work}/argv.log"
+  printf '%s' "$1" >"${etc}/api.env"
+  chmod 0640 "${etc}/api.env"
+  # A command with no stand-in is recorded, arguments and all, as unexpected.
+  printf '%s\n' "$synthetic" | PATH="$shims" "$(command -v bash)" -c \
+    "command_not_found_handle() { echo \"unexpected \$*\" >>'${work}/argv.log'; return 127; }
+${put_script//\/etc\/portikus\//${etc}/}"
+}
+put_key $'DATABASE_URL=postgres:///portikus\nSECOND_FACTOR_KEY=0000\nWEB_ORIGIN=https://x\n'
+rc=$?
+expect "restore_key_stays_out_of_child_arguments: the script runs and starts only recorded children" \
+  "[ $rc = 0 ] && [ -s '${work}/argv.log' ] && ! grep -q '^unexpected' '${work}/argv.log'"
+expect "restore_key_stays_out_of_child_arguments: no child process gets the key as an argument" \
+  "! grep -q '$synthetic' '${work}/argv.log'"
+expect "restore_key_stays_out_of_child_arguments: the key is only in the key file and api.env" \
+  "[ \"\$(grep -rl '$synthetic' '$etc' | sort | tr '\n' ' ')\" = '${etc}/api.env ${etc}/second-factor.key ' ]"
+expect "api.env gets the key in place of the old line and keeps the others" \
+  "[ \"\$(cat '${etc}/api.env')\" = \$'DATABASE_URL=postgres:///portikus\nSECOND_FACTOR_KEY=${synthetic}\nWEB_ORIGIN=https://x' ]"
+expect "api.env is replaced by rename, with its old owner and mode" \
+  "[ \"\$(stat -c %a '${etc}/api.env')\" = 640 ] && grep -q '^chown --reference=${etc}/api.env ${etc}/.api.env.' '${work}/argv.log' && grep -q '^mv ${etc}/.api.env.[^ ]* ${etc}/api.env' '${work}/argv.log'"
+put_key $'DATABASE_URL=postgres:///portikus'
+expect "api.env without the line gets it added, its last line kept" \
+  "[ \"\$(cat '${etc}/api.env')\" = \$'DATABASE_URL=postgres:///portikus\nSECOND_FACTOR_KEY=${synthetic}' ] && ! grep -q '$synthetic' '${work}/argv.log'"
+
+echo "--- whole_restore_invalidates_api_keys ---"
+# The step itself, as sent: after the load, before the API starts, every
+# table checked first, and no row of these tables deleted.
+# shellcheck disable=SC2034  # read inside expect's eval
+revoke_line=$(grep -n "to_regclass('public.api_keys')" "$log" | head -1 | cut -d: -f1)
+expect "restore voids keys, invitations, links and approvals after the load and before the API starts" \
+  "[ -n '$revoke_line' ] && [ \$(grep -n pg_restore '$log' | head -1 | cut -d: -f1) -lt '$revoke_line' ] && [ '$revoke_line' -lt '$api_line' ]"
+expect "each table is checked before it is changed, so an older backup still restores" \
+  "[ \$(grep -cE \"to_regclass\\('public\\.(api_keys|account_invitations|account_email_tokens|account_link_intents|assistant_approvals)'\\) IS NOT NULL THEN\" '$log') = 5 ]"
+expect "no row of those tables is deleted" \
+  "! grep -qE 'DELETE FROM (api_keys|account_invitations|account_email_tokens|account_link_intents|assistant_approvals)' '$log'"
+# The same SQL in a real PostgreSQL, when Docker can start one.
+revoke_sql=$(sed -n "/^REVOKE_SQL=\$(cat <<'EOF'\$/,/^EOF\$/p" "${repo}/infra/host/restore.sh" | sed '1d;$d')
+pg=""
+if command -v docker >/dev/null && docker info >/dev/null 2>&1; then
+  pg=$(docker run -d --rm -e POSTGRES_PASSWORD=x mirror.gcr.io/library/postgres:17 2>/dev/null) || pg=""
+fi
+if [ -z "$pg" ]; then
+  echo "SKIP  the voiding SQL against a real PostgreSQL: Docker cannot start one here"
+else
+  for _ in $(seq 1 60); do docker exec "$pg" pg_isready -q -U postgres 2>/dev/null && break; sleep 1; done
+  sleep 2
+  in_pg() { docker exec -i "$pg" psql -X -q -t -A -v ON_ERROR_STOP=1 -U postgres -d "$1"; }
+  printf 'CREATE DATABASE old; CREATE DATABASE new;\n' | in_pg postgres
+  # A dump from before migration 0058: none of the tables exists.
+  printf 'CREATE TABLE users (id uuid PRIMARY KEY);\n' | in_pg old
+  expect "a backup from before migration 0058 still restores: the step succeeds without the tables" \
+    "printf '%s\n' \"\$revoke_sql\" | in_pg old"
+  # The columns each table has had since it was made (migrations 0016, 0038, 0049, 0058, 0062).
+  in_pg new <<'SQL'
+CREATE TABLE users (id uuid PRIMARY KEY);
+CREATE TABLE api_keys (id int PRIMARY KEY, revoked_at timestamptz, expires_at timestamptz);
+CREATE TABLE account_invitations (id int PRIMARY KEY, claimed_at timestamptz, revoked_at timestamptz);
+CREATE TABLE account_email_tokens (id int PRIMARY KEY, purpose text, used_at timestamptz, revoked_at timestamptz, expires_at timestamptz);
+CREATE TABLE account_link_intents (state_hash text PRIMARY KEY, expires_at timestamptz NOT NULL);
+CREATE TABLE assistant_approvals (id int PRIMARY KEY, status text, decided_at timestamptz);
+INSERT INTO api_keys VALUES (1, NULL, now() + interval '30 days'), (2, '2026-01-01', NULL);
+INSERT INTO account_invitations VALUES (1, NULL, NULL), (2, '2026-01-01', NULL);
+INSERT INTO account_email_tokens VALUES (1, 'reset', NULL, NULL, now() + interval '1 day'), (2, 'invite', NULL, NULL, now() + interval '7 days'), (3, 'reset', '2026-01-01', NULL, now());
+INSERT INTO account_link_intents VALUES ('a', now() + interval '10 minutes');
+INSERT INTO assistant_approvals VALUES (1, 'pending', NULL), (2, 'approved', '2026-01-01');
+SQL
+  printf '%s\n' "$revoke_sql" | in_pg new
+  # What packages/auth and the API accept (api-keys.ts, account-email/tokens.ts, invitations.ts).
+  expect "whole_restore_invalidates_api_keys: a restored live staff key no longer authenticates" \
+    "[ \"\$(echo 'SELECT count(*) FROM api_keys WHERE revoked_at IS NULL' | in_pg new)\" = 0 ]"
+  expect "a restored invitation no longer opens" \
+    "[ \"\$(echo 'SELECT count(*) FROM account_invitations WHERE claimed_at IS NULL AND revoked_at IS NULL' | in_pg new)\" = 0 ]"
+  expect "restored password-reset and invitation links no longer open" \
+    "[ \"\$(echo 'SELECT count(*) FROM account_email_tokens WHERE used_at IS NULL AND revoked_at IS NULL' | in_pg new)\" = 0 ]"
+  expect "account-link requests and assistant approvals are cancelled" \
+    "[ \"\$(echo \"SELECT (SELECT count(*) FROM account_link_intents WHERE expires_at > now()) + (SELECT count(*) FROM assistant_approvals WHERE status = 'pending')\" | in_pg new)\" = 0 ]"
+  expect "every row is kept, and an already used or decided one is left as it was" \
+    "[ \"\$(echo \"SELECT (SELECT count(*) FROM api_keys) + (SELECT count(*) FROM account_email_tokens) + (SELECT count(*) FROM assistant_approvals) || ' ' || (SELECT revoked_at IS NULL FROM account_email_tokens WHERE id = 3) || ' ' || (SELECT status FROM assistant_approvals WHERE id = 2) || ' ' || (SELECT revoked_at::date FROM api_keys WHERE id = 2)\" | in_pg new)\" = '7 true approved 2026-01-01' ]"
+  docker stop "$pg" >/dev/null 2>&1
+fi
+
+echo "--- the restore notice's marker ---"
+# shellcheck disable=SC2034  # read inside expect's eval
+notice_cmd=$(grep -m1 ' restore-notice ' "$log" | sed 's/^ssh //')
+expect "the marker is written before the API starts" \
+  "[ \$(grep -n ' restore-notice ' '$log' | head -1 | cut -d: -f1) -lt '$api_line' ]"
+notice_script=$(grep -m1 -oE 'echo [A-Za-z0-9+/=]+ \| base64 -d\)" restore-notice' "$log" | cut -d' ' -f2 | base64 -d)
+read -r -a notice_args <<<"${notice_cmd##*restore-notice }"
+notice_dir="${work}/notice"
+mkdir -p "$notice_dir"
+# As root on the VM; here only root's chown is left out.
+bash -c "chown() { :; }
+${notice_script//\/var\/lib\/portikus\/restore/${notice_dir}/restore}" restore-notice "${notice_args[@]}"
+stamp_of_newest=$(basename "$newest")
+expect "the marker holds a restore id, the backup's UTC date and the restore time, and nothing else" \
+  "python3 -c 'import json, re, sys; d = json.load(open(sys.argv[1])); assert sorted(d) == [\"backup_date\", \"restore_id\", \"restored_at\"]; assert d[\"backup_date\"] == sys.argv[2]; assert re.fullmatch(r\"[0-9a-f-]{36}\", d[\"restore_id\"]); assert re.fullmatch(r\"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\", d[\"restored_at\"])' '${notice_dir}/restore/notice.json' '${stamp_of_newest:0:4}-${stamp_of_newest:4:2}-${stamp_of_newest:6:2}T${stamp_of_newest:9:2}:${stamp_of_newest:11:2}:${stamp_of_newest:13:2}Z'"
+expect "the marker is root's, readable by the API, and put in place by rename" \
+  "[ \"\$(stat -c %a '${notice_dir}/restore/notice.json')\" = 644 ] && [[ \"\$notice_script\" == *'chown root:root'* && \"\$notice_script\" == *'mv '*'/var/lib/portikus/restore/notice.json'* ]]"
+expect "each payload's private copy is deleted once it has been used" \
+  "grep -qx 'payloads still copied at API start: 0' '$log'"
+expect "each decrypted index is deleted once checked, its checked copy once its volume is sampled" \
+  "grep -qx 'unchecked indexes left after the checks: 0' '$log' && grep -qx 'home index left while the last volume is sampled: 0' '$log'"
 expect "restore samples the plainly named file" "grep -q 'file pull .*projects/demo/a.txt' '$log'"
 expect "restore leaves the names with a tab or a newline out of the sample" "! grep -qE 'tab|line\\.txt' '$log'"
 
+# A disk without room for the private copy: refused before anything is copied or changed.
+: >"$log"
+if FAKE_FREE_BYTES=10 run_restore --target-name portikus-rehearsal 10.101.0.210 "$newest" >"${work}/refusal" 2>&1; then
+  bad "a restore without room beside the set for its private copy is refused up front"
+elif grep -q 'needs [0-9]* MiB free in' "${work}/refusal" && ! grep -qE 'systemctl|pg_restore|import' "$log" \
+  && ! find "$(dirname "$newest")" -maxdepth 1 -name '.restore.*' | grep -q .; then
+  ok "a restore without room beside the set for its private copy is refused up front"
+else
+  bad "a restore without room beside the set for its private copy is refused up front ($(tail -1 "${work}/refusal"))"
+fi
 : >"$log"
 if FAKE_NO_DEX=1 run_restore --target-name portikus-rehearsal 10.101.0.210 "$newest" >"${work}/restore.out" 2>&1 \
   && grep -q 'runs no Dex; skipped' "${work}/restore.out"; then
@@ -755,10 +907,116 @@ refuse_set "restore refuses an instance name that is not one" "$d"
 d=$(doctored m4)
 printf '%s\n' '{"f": "../../etc/shadow", "size": 1, "sha256": "'"$(printf x | sha256sum | cut -d' ' -f1)"'"}' | with_index "$d"
 refuse_set "restore refuses an index path that climbs out of the volume" "$d"
+
+echo "--- backup_round_trips_git_metadata ---"
+# One home holds a SHA-256 repository, one whose HEAD is not an object id
+# and one cut short; the recovery volume is ordinary.
+python3 - "${work}/gitmeta.tar.gz" <<'PY'
+import io, sys, tarfile
+g = "." + "git"
+with tarfile.open(sys.argv[1], "w:gz") as t:
+    for name, data in [("backup/volume/sha/a.txt", b"sha-256 work\n"),
+                       (f"backup/volume/sha/{g}/HEAD", b"ref: refs/heads/main\n"),
+                       (f"backup/volume/sha/{g}/refs/heads/main", b"a" * 64 + b"\n"),
+                       (f"backup/volume/odd/{g}/HEAD", b"not a commit at all\n"),
+                       (f"backup/volume/short/{g}/HEAD", b"1234abcd\n")]:
+        info = tarfile.TarInfo(name); info.size = len(data)
+        t.addfile(info, io.BytesIO(data))
+PY
+sleep 1
+git_env=(FAKE_VOLUME_FILE="${work}/gitmeta.tar.gz" FAKE_VOLUME_FILE_FOR="$HOME_VOL")
+env "${git_env[@]}" PATH="${work}/bin:${PATH}" PORTIKUS_BACKUP_DIR="$sets" PORTIKUS_BACKUP_RECIPIENTS="${work}/recipients.txt" \
+  bash "${repo}/infra/host/backup.sh" --vm-name portikus-rehearsal 10.101.0.210 >"${work}/backup.out" 2>&1
+gitset=$(find "$mine" -mindepth 1 -maxdepth 1 -type d -name '2*' | sort | tail -1)
+age -d -i "${work}/key.txt" "${gitset}/${HOME_VOL}.index.age" >"${work}/git-index" 2>/dev/null
+expect "backup_round_trips_git_metadata: the index keeps a SHA-256 HEAD" \
+  "grep -q '\"git\": \"sha\".*\"head\": \"$(printf 'a%.0s' $(seq 64))\"' '${work}/git-index'"
+expect "backup_round_trips_git_metadata: a HEAD that is no object id is recorded as none" \
+  "grep -q '\"git\": \"odd\".*\"head\": null' '${work}/git-index' && grep -q '\"git\": \"short\".*\"head\": null' '${work}/git-index'"
+if run_restore --check "$gitset" >"${work}/check.out" 2>&1; then
+  ok "backup_round_trips_git_metadata: the writer's set passes restore --check"
+else
+  bad "backup_round_trips_git_metadata: the writer's set passes restore --check ($(tail -1 "${work}/check.out"))"
+fi
+: >"$log"
+if env "${git_env[@]}" PATH="${work}/bin:${PATH}" PORTIKUS_BACKUP_IDENTITY="${work}/key.txt" \
+  bash "${repo}/infra/host/restore.sh" --target-name portikus-rehearsal 10.101.0.210 "$gitset" >"${work}/restore.out" 2>&1; then
+  ok "backup_round_trips_git_metadata: it restores both volumes"
+else
+  bad "backup_round_trips_git_metadata: it restores both volumes ($(tail -1 "${work}/restore.out"))"
+fi
+expect "backup_round_trips_git_metadata: file checksums are still checked in both volumes" \
+  "grep -q 'file pull .*${HOME_VOL}/sha/a.txt' '$log' && grep -q 'file pull .*${REC_VOL}/projects/demo/a.txt' '$log'"
+# A set made before the writer checked HEADs: those entries cannot be
+# checked, so they are left out, and the rest of the set still restores.
 d=$(doctored m5)
 # shellcheck disable=SC2016  # the command substitution is the attack
-printf '%s\n' '{"git": "projects/x", "ref": null, "head": "$(reboot)"}' | with_index "$d"
-refuse_set "restore refuses a Git HEAD that is not a commit id" "$d"
+{ printf '%s\n' '{"git": "projects/x", "ref": null, "head": "$(reboot)"}' '{"git": "projects/y", "ref": "refs/heads/main", "head": "abc"}'
+  grep '"f"' "${work}/index"; } | with_index "$d"
+if run_restore --check "$d" >"${work}/check.out" 2>&1; then
+  ok "an authenticated set with a HEAD that is not an object id still passes --check"
+else
+  bad "an authenticated set with a HEAD that is not an object id still passes --check ($(tail -1 "${work}/check.out"))"
+fi
+: >"$log"
+run_restore --target-name portikus-rehearsal 10.101.0.210 "$d" >"${work}/restore.out" 2>&1
+expect "and it restores, with its files still sampled and the HEAD in no command" \
+  "[ $? = 0 ] && grep -q 'file pull .*projects/demo/a.txt' '$log' && ! grep -q reboot '$log'"
+d=$(doctored m6)
+printf '%s\n' '{"git": "../x", "ref": null, "head": null}' | with_index "$d"
+refuse_set "restore still refuses a Git path that climbs out of the volume" "$d"
+
+echo "--- restore_uses_only_verified_bytes ---"
+# Once the set is checked, another account that can write it swaps in a
+# dump and a home of its own, encrypted to the public recipient.
+d=$(doctored swap)
+mkdir "${work}/swap-in"
+age -R "${work}/recipients.txt" -o "${work}/swap-in/db.dump.age" <<<"PGDMP swapped dump"
+printf 'swapped home' | gzip | age -R "${work}/recipients.txt" -o "${work}/swap-in/${HOME_VOL}.age"
+: >"$log"
+FAKE_SWAP_SET="$d" FAKE_SWAP_FROM="${work}/swap-in" \
+  run_restore --target-name portikus-rehearsal 10.101.0.210 "$d" >"${work}/restore.out" 2>&1
+# shellcheck disable=SC2034  # read inside expect's eval
+verified=$(for f in db.dump dex.dump "$HOME_VOL" "$REC_VOL"; do age -d -i "${work}/key.txt" "${newest}/${f}.age" | sha256sum | cut -d' ' -f1; done)
+expect "restore_uses_only_verified_bytes: the set changed after its checks" \
+  "[ -e '${d}.swapped' ] && cmp -s '${work}/swap-in/db.dump.age' '${d}/db.dump.age'"
+expect "restore_uses_only_verified_bytes: PostgreSQL and Incus get only the bytes that were verified" \
+  "[ \$(grep -c '^consumed ' '$log') = 4 ] && ! grep '^consumed ' '$log' | awk '{ print \$NF }' | grep -qvxF \"\$verified\""
+expect "restore_uses_only_verified_bytes: the restore's private copy is gone afterwards" \
+  "! find '$(dirname "$d")' -maxdepth 1 -name '.restore.*' | grep -q ."
+
+echo "--- restore_uses_only_verified_bytes ---"
+# Once the set is checked, another account that can write it swaps in a
+# dump and a home of its own, encrypted to the public recipient.
+d=$(doctored swap)
+mkdir "${work}/swap-in"
+age -R "${work}/recipients.txt" -o "${work}/swap-in/db.dump.age" <<<"PGDMP swapped dump"
+printf 'swapped home' | gzip | age -R "${work}/recipients.txt" -o "${work}/swap-in/${HOME_VOL}.age"
+: >"$log"
+FAKE_SWAP_SET="$d" FAKE_SWAP_FROM="${work}/swap-in" \
+  run_restore --target-name portikus-rehearsal 10.101.0.210 "$d" >"${work}/restore.out" 2>&1
+# shellcheck disable=SC2034  # read inside expect's eval
+verified=$(for f in db.dump dex.dump "$HOME_VOL" "$REC_VOL"; do age -d -i "${work}/key.txt" "${newest}/${f}.age" | sha256sum | cut -d' ' -f1; done)
+expect "restore_uses_only_verified_bytes: the set changed after its checks" \
+  "[ -e '${d}.swapped' ] && cmp -s '${work}/swap-in/db.dump.age' '${d}/db.dump.age'"
+expect "restore_uses_only_verified_bytes: PostgreSQL and Incus get only the bytes that were verified" \
+  "[ \$(grep -c '^consumed ' '$log') = 4 ] && ! grep '^consumed ' '$log' | awk '{ print \$NF }' | grep -qvxF \"\$verified\""
+expect "restore_uses_only_verified_bytes: the restore's private copy is gone afterwards" \
+  "! find '$(dirname "$d")' -maxdepth 1 -name '.restore.*' | grep -q ."
+
+echo "--- a killed restore leaves no key or plain text beside the set ---"
+d=$(doctored killed)
+FAKE_KILL_RESTORE=1 run_restore --target-name portikus-rehearsal 10.101.0.210 "$d" >/dev/null 2>&1
+left="$(dirname "$d")"
+expect "the killed restore left its encrypted copies beside the set" \
+  "find '$left' -path '*/.restore.*' -name 'db.dump.age' | grep -q ."
+expect "and no key copy or decrypted MANIFEST there, only checked indexes besides" \
+  "! find '$left' -path '*/.restore.*' -type f ! -name '*.age' ! -name MANIFEST.mac ! -name '*.index' | grep -q . && ! grep -rlq 'AGE-SECRET-KEY' '$left'"
+expect "its key copy and MANIFEST were in the private runtime folder, and no index" \
+  "grep -rlq 'AGE-SECRET-KEY' '$XDG_RUNTIME_DIR' && find '$XDG_RUNTIME_DIR' -name MANIFEST | grep -q . && ! find '$XDG_RUNTIME_DIR' -name '*.index*' | grep -q ."
+rm -rf "${XDG_RUNTIME_DIR:?}"/* "$left"/.restore.*
+run_restore --check "$newest" >/dev/null 2>&1
+expect "a restore that ends leaves nothing in the private runtime folder" "[ -z \"\$(ls -A '$XDG_RUNTIME_DIR')\" ]"
 
 echo "--- authenticated sets (ADR 0044) ---"
 # refuse_forged LABEL SET PATTERN -- refused by PATTERN, before anything on the VM changes.

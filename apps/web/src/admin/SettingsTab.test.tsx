@@ -26,6 +26,8 @@ const SETTINGS = {
 	acceptableUseText: null,
 	codingAgentsAutoUpdate: false,
 	acceptableUseVersion: 1,
+	studentRetentionMonths: 24,
+	retentionUnwarnedCount: 0,
 	updatedAt: "2026-10-14T15:02:00.000Z",
 };
 
@@ -130,7 +132,7 @@ async function openSettings() {
 }
 
 describe("the page", () => {
-	test("is five sections in order, each with a link in the index", async () => {
+	test("is six sections in order, each with a link in the index", async () => {
 		stubSettings();
 		await openSettings();
 
@@ -143,6 +145,7 @@ describe("the page", () => {
 			"Resource guard",
 			"Student tools",
 			"Acceptable use",
+			"Student data",
 			"Email and alerts",
 		]);
 		const index = screen.getByRole("navigation", { name: "Settings sections" });
@@ -163,6 +166,7 @@ describe("the page", () => {
 			"Save resource guard",
 			"Save student tools",
 			"Save and ask everyone to accept",
+			"Save student data",
 			"Save email and alerts",
 		]);
 		// No toggletips on this page; each row says what it does in a sentence.
@@ -624,6 +628,75 @@ describe("Acceptable use", () => {
 			expect(
 				(screen.getByLabelText("Statement") as HTMLTextAreaElement).value,
 			).toContain("Your Portikus workspace is for coursework"),
+		);
+	});
+});
+
+describe("Student data", () => {
+	test("says what the period does and the schedule, with its default and range", async () => {
+		stubSettings();
+		await openSettings();
+		const card = screen.getByTestId("settings-retention");
+		expect(card.textContent).toContain(
+			"Each day, students past this period are emailed 30 days ahead",
+		);
+		expect(card.textContent).toContain("a shorter period starts a fresh 30-day notice");
+		const box = input("settings-studentRetentionMonths");
+		expect(box.value).toBe("24");
+		expect(describedBy(box)).toContain("Default 24 months; 1 to 120.");
+		// Every due student was warned: no notice.
+		expect(screen.queryByTestId("settings-retention-unwarned")).toBeNull();
+	});
+
+	test("Save student data sends the months alone and says Saved", async () => {
+		const writes = stubSettings();
+		await openSettings();
+		fireEvent.change(input("settings-studentRetentionMonths"), {
+			target: { value: "5" },
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Save student data" }));
+		await waitFor(() =>
+			expect(screen.getByTestId("settings-retention-state").textContent).toBe("Saved."),
+		);
+		expect(writes).toEqual([{ studentRetentionMonths: 5 }]);
+		expect(input("settings-studentRetentionMonths").value).toBe("5");
+	});
+
+	test.each(["0", "121", "2.5", "six"])(
+		"%s months is refused before any request",
+		async (value) => {
+			const writes = stubSettings();
+			await openSettings();
+			const box = input("settings-studentRetentionMonths");
+			fireEvent.change(box, { target: { value } });
+			fireEvent.click(screen.getByRole("button", { name: "Save student data" }));
+			await waitFor(() => expect(document.activeElement).toBe(box));
+			expect(
+				document.getElementById("settings-studentRetentionMonths-err")?.textContent,
+			).toBe("Enter a whole number of months from 1 to 120.");
+			expect(writes).toEqual([]);
+		},
+	);
+
+	test("due students who could not be warned are counted, with a link to the email settings", async () => {
+		stubSettings({ settings: { ...SETTINGS, retentionUnwarnedCount: 3 } });
+		await openSettings();
+		const notice = screen.getByTestId("settings-retention-unwarned");
+		expect(notice.textContent).toContain(
+			"3 students are due for deletion but cannot be warned until email works",
+		);
+		const link = within(notice).getByRole("link", { name: "Email and alerts" });
+		expect(link.getAttribute("href")).toBe("#settings-mail");
+		expect(document.getElementById("settings-mail")?.textContent).toBe(
+			"Email and alerts",
+		);
+	});
+
+	test("one unwarned student reads in the singular", async () => {
+		stubSettings({ settings: { ...SETTINGS, retentionUnwarnedCount: 1 } });
+		await openSettings();
+		expect(screen.getByTestId("settings-retention-unwarned").textContent).toContain(
+			"1 student is due for deletion",
 		);
 	});
 });

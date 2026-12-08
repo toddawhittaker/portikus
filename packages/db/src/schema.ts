@@ -141,6 +141,10 @@ interface UsersTable {
 		string | null | undefined,
 		string | null
 	>;
+	/** An administrator's hold: retention never deletes this account (SPEC.md section 25.10). */
+	retention_hold: Generated<boolean>;
+	/** When the retention warning email was accepted; set only by the retention functions, cleared by a hold. */
+	retention_warned_at: ColumnType<Date | null, never, null>;
 	created_at: ColumnType<Date, string | undefined, never>;
 	updated_at: ColumnType<Date, string | undefined, string>;
 }
@@ -386,10 +390,13 @@ interface SettingsTable {
 	code_help_languages: Generated<string[]>;
 	/** Whether the site emails reset and invitation links (SPEC.md section 5.3). */
 	account_email_enabled: Generated<boolean>;
+	/** Months a student's data is kept after their last course closes or they leave it (SPEC.md section 25.10). */
+	student_retention_months: Generated<number>;
 	/** Whether each administrator alert is raised now (SPEC.md sections 24.4 and 24.13). */
 	alert_reboot_raised: Generated<boolean>;
 	alert_signin_raised: Generated<boolean>;
 	alert_root_fs_raised: Generated<boolean>;
+	alert_incus_raised: Generated<boolean>;
 	/** When the weekly administrator digest last went out; null until the first. */
 	digest_sent_at: ColumnType<Date | null, string | null | undefined, string | null>;
 	/** When the worker last found the workspace controller answering. */
@@ -416,6 +423,25 @@ interface SettingsTable {
 	docker_seed_images_set: Generated<boolean>;
 	/** Whether the API runs the coding-agents update each night (SPEC.md section 22.6). */
 	coding_agents_auto_update: Generated<boolean>;
+	/** The last whole-server restore the API took from its marker file (SPEC.md 24.9). */
+	restore_id: ColumnType<string | null, string | null | undefined, string | null>;
+	restore_backup_date: ColumnType<
+		Date | null,
+		string | null | undefined,
+		string | null
+	>;
+	restored_at: ColumnType<Date | null, string | null | undefined, string | null>;
+	/** Null while the restore notice still shows. */
+	restore_dismissed_at: ColumnType<
+		Date | null,
+		string | null | undefined,
+		string | null
+	>;
+	restore_dismissed_by: ColumnType<
+		string | null,
+		string | null | undefined,
+		string | null
+	>;
 	updated_at: ColumnType<Date, string | undefined, string>;
 	updated_by: string | null;
 }

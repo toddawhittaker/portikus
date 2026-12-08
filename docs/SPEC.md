@@ -545,14 +545,16 @@ Added by the 2026-12 security review (#2414, ADRs 0026 and 0048): one step-up ru
 - resetting another user's password or second factor;
 - replacing the backup key;
 - changing sign-in, LMS, account-link or alert-channel settings, which includes changing or turning off an alert destination (#2473);
-- creating, renewing or rotating an API key.
+- creating, renewing or rotating an API key;
+- changing how many months student data is kept (#2474, section 25.10);
+- adding, renaming or removing your own second factor, or replacing your recovery codes, once the account has a factor (#2428, #2545). Removing a factor would weaken every later proof for the account, so a stolen signed-in session cannot do it without a fresh proof.
 
 The window counts from the proof, not from activity, so a busy hijacked session cannot extend it, and a proof unlocks actions only in the session that made it. Two actions ask for their own proof every time, with no window: exporting the backup key, which unlocks every student's backups and is rare, and opening the root shell (section 20.3). Accounts without a Portikus second factor (SSO, LMS launch) are exempt and rely on their provider; this is an assumption of the rule. API keys and MCP are not affected: a key proved the factor when it was created, and staff changes made with a key raise an alert (section 20.4). The built-in assistant acts as the signed-in person, so its approval card for a listed action asks for the proof when the window has lapsed. The 30-minute window follows NIST SP 800-63B (revision 3), which at authenticator assurance level 2 requires a session to re-authenticate after 30 minutes of inactivity; one prompt covers a normal stretch of administrative work. Adding proof of upstream multi-factor for SSO staff was not chosen; revisit it if SSO staff are added.
 
 
 Added by Epic 83: how the rules above are built.
 
-- A refusal for a missing or stale proof answers 403 with the code `STEP_UP_REQUIRED`, saying whether the action takes the 30-minute window or a proof every time; it is distinct from the sign-in gate's `SECOND_FACTOR_REQUIRED`. `GET /me/step-up` reports the window, and `POST /me/step-up` takes a code, a recovery code or a passkey. A route opts in through its entry in the route policy, and the API refuses to start if a route marked there is not covered by the check. Staff invitations, staff re-enables, an instructor row in an account import, an email change for a Dex account, a password-reset link sent by an administrator, a backup-key upload that replaces a key, and turning emailed resets on or off are checked inside their routes. Adding a second factor or replacing recovery codes, once the account has a factor, takes the window too.
+- A refusal for a missing or stale proof answers 403 with the code `STEP_UP_REQUIRED`, saying whether the action takes the 30-minute window or a proof every time; it is distinct from the sign-in gate's `SECOND_FACTOR_REQUIRED`. `GET /me/step-up` reports the window, and `POST /me/step-up` takes a code, a recovery code or a passkey. A route opts in through its entry in the route policy, and the API refuses to start if a route marked there is not covered by the check. Staff invitations, staff re-enables, an instructor row in an account import, an email change for a Dex account, a password-reset link sent by an administrator, a backup-key upload that replaces a key, turning emailed resets on or off, and changing the student data retention period are checked inside their routes. Adding, renaming or removing a second factor, or replacing recovery codes, once the account has a factor, takes the window too (a first enrolment owes none; removal still leaves at least one factor).
 - The window is `sessions.second_factor_at`. The second-factor gate at sign-in counts as a proof; enrolling a further factor does not reset it. A proof for an every-time action is held in the API's memory for about 60 seconds and unlocks one use.
 - The session ID changes in place, in the same statement that records a proof. Terminal and workspace sockets already open follow the new ID for their re-checks; assistant sockets opened under the old ID close with code 4417 and the web app reconnects with the new cookie, re-showing open approval cards. A request still in flight with the replaced cookie gets 401 without clearing the new cookie.
 - The idle limit is a fixed 30 minutes; `sessions.last_seen_at` is written at most once a minute.
@@ -3263,9 +3265,9 @@ Added by Epic 50 (ADR 0064): in the Users detail panel, with account email on (s
 
 Added by Epic 52 (ADRs 0065 and 0066): the Sign-in tab has a Courses group, beside the LMS group, that lists the LTI courses with their profile (`GET /admin/courses`) and sets one (`PUT /admin/courses/:courseId/profile`, section 8.7). Each change writes an audit row (section 24.11).
 
-As built (Epic 53): the Settings tab has five sections, in this order: "When workspaces stop" (section 6.4), "Resource guard" (section 19.4), "Student tools", "Acceptable use" and "Email and alerts". A sticky index links to them, and becomes a wrapped row of links when the page is narrow.
+As built (Epic 53): the Settings tab has five sections, and Epic 89 added a sixth, "Student data" (section 25.10), so the order is: "When workspaces stop" (section 6.4), "Resource guard" (section 19.4), "Student tools", "Acceptable use", "Student data" and "Email and alerts". A sticky index links to them, and becomes a wrapped row of links when the page is narrow.
 
-- Each section is its own form with its own Save, named for it: **Save stop times**, **Save resource guard**, **Save student tools**, **Save and ask everyone to accept** and **Save email and alerts**. Nothing saves on a click. A changed field shows "Not saved. Was …", the footer counts the unsaved changes and says "Saved." after a save, and **Discard changes** puts the saved values back. A save sends only the fields that changed, so it never rewrites another administrator's concurrent change to another field. A value the browser can check is named under its field; a server refusal shows in the footer and keeps every edit. Save has `aria-disabled` and says why when there is nothing to save. A field edited while its save is in flight stays unsaved.
+- Each section is its own form with its own Save, named for it: **Save stop times**, **Save resource guard**, **Save student tools**, **Save and ask everyone to accept**, **Save student data** and **Save email and alerts**. Nothing saves on a click. A changed field shows "Not saved. Was …", the footer counts the unsaved changes and says "Saved." after a save, and **Discard changes** puts the saved values back. A save sends only the fields that changed, so it never rewrites another administrator's concurrent change to another field. A value the browser can check is named under its field; a server refusal shows in the footer and keeps every edit. Save has `aria-disabled` and says why when there is nothing to save. A field edited while its save is in flight stays unsaved.
 - The one action that saves without its section's Save is "Restore built-in text…" on Acceptable use, after its confirm, which stores null as Reset to default did.
 - Email and alerts saves the account-email box first, then the notification job; if the second fails, the footer says which part was saved. The mail server is its own group and is set whenever any of its fields is filled in. The SMTP password and the ntfy token are never shown again, never quoted in a "Was" line and never in the leave dialog.
 - Leaving the Settings tab with unsaved changes opens a "Leave without saving?" dialog that names the sections and how many changes each holds, never their values. The section index's `#` links do not ask, and closing or reloading the browser tab gets the browser's own prompt.
@@ -5195,7 +5197,7 @@ Added by Epic 40 (ADR 0056). The root image job (§22.4) gained three commands u
 - **State.** The job writes `images/coding-agents.json`: `{claude: {current, previous, kept[]}, codex: {...}, updatedAt}`; the API reads it for `AdminImage.codingAgents`, which is null before the first seed. `AdminImage.newerCodingAgents` names, per tool, the version the daily check recorded in `published.json` when it sorts above `current`, else null; the Coding agents row then shows an "Update available: <version>" chip. The API and worker never reach the internet for this. The audit rows are `image.job_requested` and `image.job_finished` with the kind in the metadata.
 - **Network.** The server needs outgoing access to `downloads.claude.ai`, `api.github.com`, `github.com` and the host GitHub redirects release assets to (docs/INSTALL.md).
 
-Added by the 2026-12 security review (#2472): the version of each bundled coding agent is one line of the output of `sudo portikus versions` (section 24.12). That command is not built yet (#2472).
+Added by the 2026-12 security review (#2472): the version of each bundled coding agent is one line of the output of `sudo portikus versions` (section 24.12). That command lists each tool's version from the folder name its `current` link names, never by running the tool as root.
 
 ## 23. Networking
 
@@ -5812,6 +5814,8 @@ The host applies kernel hardening settings where workspace workloads
 allow, and the administrator is told when a security update needs a
 reboot (#1137). Added by Epic 58.2: the worker keeps whether that notice is raised in the `settings` row, so a restart of the worker does not repeat it, and a notice raised again after the need clears is sent once more.
 
+Incus comes from Zabbly's `stable` channel and is updated by the administrator, not automatically, because an untested release can break the controller or interrupt workspaces. The administrator is told when a newer one is available (#2404). A root timer, `portikus-incus-check`, runs daily after `apt-daily` and writes the installed and candidate versions of the `incus` package from apt's index to `/var/lib/portikus/incus-check/status.json`; it never refreshes the index or installs anything. The worker reads that file on its alert tick, which gives it no new permission. When the two versions differ it sends one warning that names both, and records that in `settings.alert_incus_raised`, so a restart of the worker does not repeat it and a newer candidate while the notice is raised does not send another. When the versions match again the flag clears, so the next release is announced. A missing or unreadable file changes nothing.
+
 ### 24.5 Nested Docker
 
 Nested Docker privileges must terminate at the workspace boundary.
@@ -6121,7 +6125,12 @@ restored from the admin Backups tab (section 20.1).
   claimed 15 minutes after the host last said it was running is marked
   failed ("interrupted"). Deleting `pre-*` snapshots and kept homes is
   VM work, done by the worker through the controller, which refuses any
-  other snapshot or volume name. Pre-change dumps live in
+  other snapshot or volume name. Retention (section 25.10) deletes a
+  whole workspace through the controller's `DELETE /instances/:name`,
+  which accepts only a workspace name (`ws-` and 24 hex digits) and
+  refuses a running instance; it removes the instance, its home, Docker,
+  recovery and import volumes with their snapshots, and its kept homes,
+  and answers 204 when they are already gone. Pre-change dumps live in
   `/var/backups/portikus/<VM name>/dumps/`.
 - **Host-side bounds.** The host, not the request, sets every limit. A
   delete through the channel always keeps the newest 3 complete nightly
@@ -6212,6 +6221,15 @@ itself up.
   tab sends only after a confirmation; a replace waits while a backup
   runs, and keeps the replaced key root-only as
   `age-key.txt.replaced-<unix time>`, never overwriting an earlier one.
+  Every upload, a same-key one included, takes the backup lock before it
+  reads the installed key and answers `busy` while a backup holds it, so
+  two uploads never act on a key that has changed. While a key is
+  replaced the recipients file lists the old and the new public key, and
+  only the new one once the swap is done, so a swap that stops anywhere
+  still leaves a key and recipients a backup starts with. A backup on the
+  server encrypts each set to the installed key's own public key alone,
+  so a swap stopped before its last step never leaves later sets readable
+  with the replaced key. No replaced key is ever deleted.
   The "not yet downloaded" reminder clears only after a download has been
   sent in full; an upload never clears it.
 - **Sets are authenticated.** Each set carries an HMAC-SHA256 of its
@@ -6223,6 +6241,27 @@ itself up.
   not verified and cannot be restored from the tab; a set made before
   MACs restores only with root's explicit `--unverified`. A decrypted
   MANIFEST over 4 MiB is refused (ADR 0044, "Authenticated sets").
+- **A restore uses only the bytes it checked.** Both restores first copy
+  the encrypted MANIFEST, its MAC and each encrypted file they need into a
+  private 0700 folder beside the set, refusing links, special files and
+  any file larger than its MANIFEST entry allows, then check and decrypt
+  only that copy and never read the set again. A set that another account
+  can still write cannot hand PostgreSQL or Incus anything but what was
+  checked. The copy of the key and the decrypted MANIFEST go in a private
+  0700 folder on the runtime tmpfs instead (`/run`, or the account's own
+  runtime folder), so a crash or power loss never leaves either on a disk
+  beside the sets. Decrypted indexes (file names and checksums, which can
+  be large) stay in the folder beside the set, each only until it is
+  checked or its volume has been sampled. Once it has read the MANIFEST, and before copying any other file,
+  a restore checks that there is free space beside the set as large as
+  those files; on ZFS, btrfs and XFS the copy clones blocks and uses
+  little of it. Each payload's copy is deleted as soon as it has been
+  used.
+- **Git metadata never blocks a restore.** A set's index records each
+  repository's HEAD only when it is a SHA-1 or SHA-256 object id, and
+  otherwise none. A restore leaves an older set's uncheckable Git entry
+  out of its checks, while every path and file checksum is still checked,
+  so one repository cannot make a whole set unrestorable.
 - **Whole-server restore** is `sudo portikus restore <set>` on the
   server, with the same empty-target checks as `restore.sh`.
 - **The MAC checks the set's name.** A set's MANIFEST must name its own
@@ -6240,9 +6279,24 @@ itself up.
   by rsync over SSH, with a dedicated key and a pinned host key. The key
   is write-only: the target's `authorized_keys` runs `rrsync -wo` into an
   `incoming` folder. The target's own `portikus-offsite-prune` moves
-  finished sets in, accepts at most one set per UTC day, never replaces a
-  set, and removes a set only once it is more than KEEP days old with
-  KEEP newer sets present. Encryption of the server's live storage is
+  finished sets in, accepts at most one set for each UTC day a set's
+  name gives, never replaces a set, and records in `promoted`, beside
+  `incoming`, the UTC time by its own clock that each set moved in. It
+  removes a set only once it is more than KEEP days old and newer sets
+  moved in on KEEP different UTC days, so dates the server supplies, a
+  batch of backfilled days included, push genuine copies out at most one
+  a day (#2453). A set with no recorded time, as on the first run after
+  an upgrade, is given that run's time, which only delays removal.
+  Each push that sends a set or fails records its result, finish time,
+  the newest set on the target and the target's host, and nothing else
+  (no user, path, key or error text); the backup channel carries it in
+  the host's status, and the admin Backups tab shows it read-only as not
+  set up, last copy succeeded (when, and the newest set sent) or last
+  copy failed (when, and that the reason is in the server's journal).
+  A run after a failure that finds the newest set already sent records
+  success, so the failure does not linger once it is fixed.
+  Nothing on the page changes the setup (#2540).
+  Encryption of the server's live storage is
   the operator's duty (below).
 - **A restore keeps file owners and modes** (#1138). Tests check owners,
   modes and the marker for a whole restore, a side copy and Replace
@@ -6272,7 +6326,7 @@ Added by the 2026-12 security review (#2422): Portikus does not encrypt live sto
 
 Added by the 2026-12 security review (#2471): recovery from losing the server is the operator's responsibility, through backups of the whole server at the hypervisor or storage layer (for example Proxmox Backup Server) kept off the host. Portikus's own backups are a convenience for restoring workspaces and data inside the app; they are not required to be off-site, and the off-site copy feature is optional (section 25.5).
 
-Added by the 2026-12 security review (#2424): a whole-server restore (`sudo portikus restore`, which runs `infra/host/restore.sh`), before any Portikus service starts, revokes every API key, and cancels every pending invitation, password-reset link, account-link request and assistant approval in the restored data, in addition to sessions. It must cope with backups that predate some of those tables, and it records the backup's date. On first start after a restore, Portikus shows administrators a notice naming the backup's date and listing every staff account and disabled account, so they can re-apply changes made after that date; the notice stays until an administrator dismisses it, and the dismissal is audited. The restore notice is also readable through the operation catalog as a read operation. An MCP client cannot run the whole-server restore, which replaces the database while the API is stopped and stays a root step on the host; it can re-apply changes made after the backup, because disabling accounts, removing roles and revoking invitations are catalog operations. Where the list of those changes comes from depends on the old server: when it still exists (a rollback or a move), its audit log since the backup date shows them (`audit.list`); when it is lost, changes made after the backup are lost with it. Because a restore revokes every key, the operator creates a fresh MCP key in the browser, with the step-up proof of section 5.3, before an agent starts. The restore guide (docs/INSTALL.md, "Rebuilding from an off-site backup", and docs/OPERATIONS.md, "Restore") describes re-applying changes from the old server's audit log, by hand or with an MCP client.
+Added by the 2026-12 security review (#2424): a whole-server restore (`sudo portikus restore`, which runs `infra/host/restore.sh`), before any Portikus service starts, revokes every API key, and cancels every pending invitation, password-reset link, account-link request and assistant approval in the restored data, in addition to sessions. It must cope with backups that predate some of those tables, and it records the backup's date. One SQL transaction marks those rows revoked, cancelled or expired the way the app does, deleting none, and looks for each table first, so a dump from before migration 0058 still restores. The date goes in a root-owned marker, `/var/lib/portikus/restore/notice.json` (mode 0644, written by rename), holding only `restore_id` (a new UUID per restore), `backup_date` (the set's UTC creation time, ISO 8601) and `restored_at`. On first start after a restore, Portikus shows administrators a notice naming the backup's date and listing every staff account and disabled account, so they can re-apply changes made after that date; the notice stays until an administrator dismisses it, and the dismissal is audited. Each time the API starts, after its migrations, it copies a marker whose `restore_id` differs from the one stored in the settings row, clearing any earlier dismissal, so a second restore raises the notice again; a marker that is not exactly that one line of three fields is logged and ignored. When a start raises a new notice, the API also sends every administrator one alert, "Server restored from a backup", that names the backup's UTC date and points to the notice; a start that copies no new marker alerts nobody. The settings row keeps only the restore id, the two dates and who dismissed it when; the staff and disabled accounts are read when the notice is shown. The notice is a banner at the top of every administration page, with each list behind a disclosure and a **Dismiss** button (`POST /admin/restore-notice/dismiss`, administrators only, no step-up proof because it grants nothing, not a catalog operation). The restore notice is also readable through the operation catalog as the read operation `restore.notice` (`GET /admin/restore-notice`, administrators only). An MCP client cannot run the whole-server restore, which replaces the database while the API is stopped and stays a root step on the host; it can re-apply changes made after the backup, because disabling accounts, removing roles and revoking invitations are catalog operations. Where the list of those changes comes from depends on the old server: when it still exists (a rollback or a move), its audit log since the backup date shows them (`audit.list`); when it is lost, changes made after the backup are lost with it. Because a restore revokes every key, the operator creates a fresh MCP key in the browser, with the step-up proof of section 5.3, before an agent starts. The restore guide (docs/INSTALL.md, "Rebuilding from an off-site backup", and docs/OPERATIONS.md, "Restore") describes re-applying changes from the old server's audit log, by hand or with an MCP client.
 
 Added by the 2026-12 security review (#2424): rolling the whole server back from a hypervisor backup (for example Proxmox Backup Server) is accepted and documented, with no extra tooling. Such a rollback brings back the database as it was: API keys revoked since then, old invitations and reset links, and removed roles. Portikus's own restore cleanup does not run in that case, so after a hypervisor rollback the operator reviews API keys, invitations and staff roles.
 
@@ -6512,7 +6566,10 @@ workspace's network address, or a name a workspace looked up.
   `backup.home_import_failed`, `backup.snapshot_deleted`,
   `backup.snapshot_delete_failed`, `backup.kept_home_deleted`,
   `backup.kept_home_delete_failed`, `workspace.home_replaced` and
-  `workspace.home_replace_failed`.
+  `workspace.home_replace_failed`. Dismissing the restore notice after a
+  whole-server restore (section 24.9) writes `restore.notice_dismissed`
+  (actor the administrator, target `settings`, with the restore id and
+  the backup's date).
 - Sign-in (Epic 34, section 24.13): `auth.password_failed`,
   `auth.second_factor_enrolled`, `auth.second_factor_verified`,
   `auth.second_factor_failed` (with `bypass: true` when it came through
@@ -6635,7 +6692,7 @@ The project must define a process for:
 - revoking compromised credentials;
 - updating coding-agent CLIs.
 
-Added by the 2026-12 security review (#2472): when a critical or actively exploited vulnerability affects a component Portikus ships or runs on, the maintainer decides what to do within one business day and patches or mitigates within 72 hours, or records why not. `sudo portikus versions` (not built yet, #2472) on the server lists the running version of every shipped and underlying component: the kernel, Incus, Docker, Caddy, Dex, PostgreSQL, Node, the application's packages, the workspace image and the bundled coding agents. Releases are signed only from `main` after a merge by a maintainer, and the release workflow's signing step cannot run from any other branch or from a pull request (section 21.13). An automatic reboot window for pending security updates (#2403) and a monthly check for new releases of hand-pinned components (#2405) are how the target is met, and stay separate work. Watching that the server is up and collecting its logs centrally are the operator's responsibility (section 25.6).
+Added by the 2026-12 security review (#2472): when a critical or actively exploited vulnerability affects a component Portikus ships or runs on, the maintainer decides what to do within one business day and patches or mitigates within 72 hours, or records why not. `sudo portikus versions` on the server lists the running version of every shipped and underlying component, one line each: the kernel, Incus, Docker (the workspace image's, read from its manifest, since the host runs none), Caddy, Dex, PostgreSQL (the running server's), Node, the application's package, the workspace image and the bundled coding agents. Each is read with a fixed command or file as root; one that cannot be read prints `unknown` and the command exits 1, so the smoke test fails on it. Releases are signed only from `main` after a merge by a maintainer, and the release workflow's signing step cannot run from any other branch or from a pull request (section 21.13). An automatic reboot window for pending security updates (#2403) is how the target is met for the system's packages, and stays separate work. A monthly workflow (`.github/workflows/pinned-versions.yml`, #2405) compares the hand-pinned Caddy, xcaddy, caddy-dns plugin and Debian image versions with upstream and opens or updates one issue titled "Hand-pinned components behind upstream", and closes it once every pin is current; it only reports, and a bump stays a hand-made pull request. Watching that the server is up and collecting its logs centrally are the operator's responsibility (section 25.6).
 
 ### 24.13 Sign-in abuse
 
@@ -6715,7 +6772,8 @@ built them (ADRs 0048 to 0050, 0053 and 0054).
   ten minutes and 30 in 24 hours, after which the holder gets a kept
   notice. Linking an LMS account to a Dex-password account needs a passed
   second factor (a code or a recovery code). A session that came from an
-  LMS launch cannot add or remove factors. TOTP secrets are sealed with
+  LMS launch cannot add or remove factors. Adding, renaming or removing a
+  factor needs the step-up proof of section 5.3 (#2428, #2545). TOTP secrets are sealed with
   `/etc/portikus/second-factor.key` (root, 0600), which backups carry and
   restore writes back before the API starts. Recovery codes are not
   sealed: they are long and random, so only a SHA-256 hash of each is
@@ -6812,7 +6870,7 @@ Added by the 2026-12 security review (#2507, ADR 0053): which limit each kind of
 
 Added by the 2026-12 security review (#2465, section 5.3): the session lifecycle (a 30-minute idle limit, a new session ID at each gate and step-up, clean-up when credentials change, and single-use tokens) sits beside the limits above.
 
-Added by Epic 83: each account records the upstream identity namespace it signed in under (`users.upstream_issuer`): `oidc:` and the issuer with its scheme and host lower-cased and any default port and trailing slash removed, `entra:` and the tenant ID in lower case, `ldap:` and the directory's host and port (636 when none is given) with the user base DN in lower case, or the provider name alone for Google, whose subjects are unique across Google, and `local` for Dex local passwords. Portikus's own hostname is never part of it. A sign-in whose namespace differs from the account's is refused and audited, and alerts administrators once per account until accounts are carried over. Starting a sign-in trial binds every account that has no namespace yet to the current one, and the trial's keep step has a "These are the same people" choice that moves every account on that connector to the new namespace, audited. Setup writes the site view, which names the provider in force, before Dex restarts on a new connector, so a sign-in in between is refused rather than mapped. A sign-in change is refused while the current LDAP view lacks its user base DN; running `sudo portikus setup` once after an upgrade fills it in.
+Added by Epic 83: each account records the upstream identity namespace it signed in under (`users.upstream_issuer`): `oidc:` and the issuer with its scheme and host lower-cased and any default port and trailing slash removed, `entra:` and the tenant ID in lower case, `ldap:` and the directory's host and port (636 when none is given) with the user base DN in lower case, or the provider name alone for Google, whose subjects are unique across Google, and `local` for Dex local passwords. Portikus's own hostname is never part of it. A sign-in whose namespace differs from the account's is refused and audited, and alerts administrators once per account until accounts are carried over. The refused person is sent to the `/account-conflict` page, which says an older account uses this sign-in, that they are not signed in, and that their administrator has been told; this holds for someone with a waiting invitation too, whose invitation stays unclaimed and is never allowed to override the binding, and works once accounts are carried over or the older account is removed. The alert names both ways out. Starting a sign-in trial binds every account that has no namespace yet to the current one, and the trial's keep step has a "These are the same people" choice that moves every account on that connector to the new namespace, audited. Setup writes the site view, which names the provider in force, before Dex restarts on a new connector, so a sign-in in between is refused rather than mapped. A sign-in change is refused while the current LDAP view lacks its user base DN; running `sudo portikus setup` once after an upgrade fills it in. Setup never carries accounts over: when `dpkg-reconfigure portikus` changes the provider, the OIDC issuer, the Entra tenant, or the LDAP host or user base DN, and the database holds a Dex account on the new provider's connector that is not bound to the new namespace, it saves nothing, exits with an error and says to make the change on the admin Sign-in tab, whose trial carries accounts over, or to remove those accounts on the Users tab first. An unchanged namespace and a change to local passwords only are not checked. With no settings in force to compare with (no `portikus.yaml` and no site view), every account is checked, so a reinstall that kept or restored the database cannot skip the check; a first install has no accounts. Setup refuses an OIDC issuer or LDAP host outside ASCII and asks for its `xn--` form, which keys the same in setup and the API. `sudo portikus setup` makes the same check before it changes anything, comparing `portikus.yaml` with the site view the last setup wrote, so a hand edit cannot skip it; it stops with the same explanation. The admin page's own change, which the root job writes through the same writer and applies with the same setup while its trial is open or rolled back, is not checked again.
 
 Added by Epic 82 (ADR 0012, STACK.md section 15): a failed single-sign-on
 sign-in logs only the identity library's error name and code. The library's own
@@ -7173,9 +7231,11 @@ Institutional deployments must be able to define data-retention policy.
 
 Added by the 2026-12 security review (#2474, ADRs 0055, 0057, 0071 and 0081): an administrator sets how many months student data is kept after a student's last course closes (section 5.2) or they leave it; the default is 24. A daily worker job finds students past that point who are in no open course, hold no staff role and have no administrator hold, emails them 30 days ahead with a link to the download-only view (section 5.2), then deletes their account, workspace (its volumes, kept home folders and recovery points), shares, notifications and usage counts, and records the deletion in the audit log. A student who joins a new course in between is not deleted. Changing the setting moves the dates without deleting anyone early: a shorter setting starts a fresh 30-day notice and never deletes at once. Deleted data leaves in-app backups as those expire, and whole-server backups follow the operator's own retention. Help states the schedule.
 
+How this is built (#2474). Migration 0081 adds `settings.student_retention_months` (1 to 120, default 24), `users.retention_hold` and `users.retention_warned_at`. A student's clock starts at the latest `closed_at` of their courses or the latest removal from one; a student with any membership in an open course, any instructor membership, a staff role, a hold, or no LMS membership or removal at all (a local account) is never selected. The due date is the clock start plus the setting. The daily job emails a student once their due date is within 30 days, through the account email switch and SMTP server (section 5.3), naming the deletion date (30 days on, by the database's clock, which the deletion also uses) and linking to `/course-closed`, and leaves an in-app notification. A run that warns anyone also tells administrators once, with the number of students warned and the earliest date, never names. The warning counts only when the mail server accepted the email, the database recorded it, and it was sent after the clock started and no earlier than 30 days before the current due date, so raising the setting voids it and a fresh warning goes out about 30 days before the new date: with account email off, no SMTP server, no address, no site address or a refused send, nothing is recorded, the student is never deleted, and the job tries again the next day. A student is deleted only when their warning is at least 30 days old and they are still past due on the current setting, so on upgrade every student starts unwarned and nobody is deleted until 30 days after their first email. Joining an open course clears the warning, and setting a hold drops it, so a later deletion needs a fresh notice. The worker stops the workspace and deletes it through the controller (`DELETE /instances/:name`: the instance, its home, Docker, recovery and import volumes with their snapshots, and its kept homes), then, with the account locked, and the settings row held against a change of the period, since before the controller call, deletes the account and every row that names it in one transaction and writes one `account.retention_delete` audit row carrying only the user id; a controller failure leaves the rows for the next day. Audit rows that name the student stay under the audit log's own 365-day retention. The worker's database role reads no course table and writes no user row: it selects, warns and deletes through database functions that run as the tables' owner and check the rule again themselves, with the database's own clock. `GET /admin/settings` carries `studentRetentionMonths` and `retentionUnwarnedCount` (due students with no warning yet); changing the period needs a recent second-factor proof (section 5.3) and is audited `settings.student_retention_updated`. `PUT /admin/users/:id/retention-hold` with `{ hold }` sets or clears the hold, audited `user.retention_hold_updated`, and the admin user list carries `retentionHold`. The deletion does not touch `lti_roster_members`: those rows mirror the LMS roster by course and LMS subject, are not linked to users and are replaced at the next roster sync, so a closed course keeps the roster rows of a student whose account retention deleted until its roster is next replaced.
+
 Added by the 2026-12 security review (#2467): the share dialog tells the student that instructors will see every file, Git change and check output in the project (section 5.2). Added by the 2026-12 security review (#2469): secret-looking values are replaced with a marker before tool results, log text and alert details reach the AI provider (section 20.5).
 
-Voice input uses the browser's own speech recognition, in terminals and in editable text files. In a file, the microphone sits in the file header and Alt+Shift+M held in the editor does the same. Each final phrase is inserted at the cursor, replacing any selection, as one undo step, and marks the file unsaved as typing does. It gets one leading space when the character before it is not whitespace and not the start of a line. A Markdown tab dictates into the editor side. There is no microphone on images, view-only files, the CSV table, the SVG picture, the diff or conflict view. Errors also show as a visible line under the file header. The audio goes to the browser vendor's service (Google for Chrome, Microsoft for Edge, Apple for Safari), not to Portikus. Portikus sends nothing to its server and logs nothing, and types only final phrases with every control character removed, so dictation never presses Enter. Errors and hints show on the pane and in a polite status region. A browser without the API, or whose service fails with a network error (Brave), shows no microphone and says so (ADR 0055). An administrator switch on the Settings tab (`settings.voice_input_enabled`, migration 0047, on by default) hides the microphone everywhere, with no message, and the student Settings dialog says the administrator turned voice input off. It is a site default enforced in the browser, not a control: it reads as off until the settings load. Changed by the 2026-12 security review (#2474): voice input is on by default, and each student still chooses through their browser's microphone permission; if an administrator has turned voice input off, the browser treats it as off whenever the site setting cannot be read.
+Voice input uses the browser's own speech recognition, in terminals and in editable text files. In a file, the microphone sits in the file header and Alt+Shift+M held in the editor does the same. Each final phrase is inserted at the cursor, replacing any selection, as one undo step, and marks the file unsaved as typing does. It gets one leading space when the character before it is not whitespace and not the start of a line. A Markdown tab dictates into the editor side. There is no microphone on images, view-only files, the CSV table, the SVG picture, the diff or conflict view. Errors also show as a visible line under the file header. The audio goes to the browser vendor's service (Google for Chrome, Microsoft for Edge, Apple for Safari), not to Portikus. Portikus sends nothing to its server and logs nothing, and types only final phrases with every control character removed, so dictation never presses Enter. Errors and hints show on the pane and in a polite status region. A browser without the API, or whose service fails with a network error (Brave), shows no microphone and says so (ADR 0055). An administrator switch on the Settings tab (`settings.voice_input_enabled`, migration 0047, on by default) hides the microphone everywhere, with no message, and the student Settings dialog says the administrator turned voice input off. It is a site default enforced in the browser, not a control: it reads as off until the settings load. Changed by the 2026-12 security review (#2474): voice input is on by default, and each student still chooses through their browser's microphone permission; if an administrator has turned voice input off, the browser treats it as off whenever the site setting cannot be read. As built (Epic 89): the browser cannot know the switch when the settings fail to load, so a failed load hides voice input even when the administrator left it on.
 
 Added by Epic 42 (ADR 0057): coding-agent usage is collected as counts
 only: sessions, input, output and cache tokens, Claude Code's estimated
@@ -7326,6 +7386,7 @@ Migration `0024_process_snapshots` (section 20.1, Epic 21, ADR 0037): a new tabl
 
 - `0052_terminal_kind` (Epic 58, ADR 0069): `terminals.kind`, text with a check constraint (`terminal` or `chat`, default `terminal`), so existing rows read as terminals. Nothing about a chat's content is stored.
 - `0054_alert_state` (Epic 58.2, sections 24.4 and 24.13): `settings.alert_reboot_raised`, `alert_signin_raised` and `alert_root_fs_raised`, boolean, not null, default false, so a raised administrator alert is not announced again after a worker restart.
+- `0082_alert_incus` (section 24.4): `settings.alert_incus_raised`, boolean, not null, default false, so a raised newer-Incus alert is not announced again after a worker restart.
 
 ### Added by Epic 68
 
@@ -7370,6 +7431,12 @@ Migration `0024_process_snapshots` (section 20.1, Epic 21, ADR 0037): a new tabl
 ### Added by Epic 88
 
 - `0079_project_missing_since` (section 7.6): `projects.missing_since`, a nullable timestamp for when a listing first found the row's directory gone, cleared when it returns. Every existing row starts with none, so nothing is deleted on upgrade.
+
+### Added by Epic 89
+
+- `0080` (section 24.9): the settings row's restore notice, `restore_id`, `restore_backup_date`, `restored_at`, `restore_dismissed_at` and `restore_dismissed_by`, all null until a restore marker is copied.
+- `0081` (sections 24.9 and 25.10): `settings.student_retention_months` (1 to 120, default 24), `users.retention_hold` and `users.retention_warned_at`, and the database functions the worker uses to select, warn and delete a student.
+- `0082_alert_incus` (section 24.4) is listed with the alert-state columns above.
 
 ## 27. API principles
 
@@ -8792,7 +8859,7 @@ Built on `epic/53-settings-redesign`, issues #1653, #1651, #1649 and #1650. Migr
 
 Includes:
 
-- Administration > Settings as five sections, each with its own Save, "Not saved. Was …" marks, Discard changes, a leave guard, designed loading and error states, units and defaults in place, and one "Last changed" line;
+- Administration > Settings as five sections (six since Epic 89), each with its own Save, "Not saved. Was …" marks, Discard changes, a leave guard, designed loading and error states, units and defaults in place, and one "Last changed" line;
 - code help chosen per language, with a live estimate of memory per student and students per server, and "Coming later" rows for the languages not shipped;
 - the language set stored in `settings.code_help_languages`, refused per language at the API with DISABLED, and followed by the editor;
 - the Keep running fields and the storage meters lined up, and the editor's right-click menu fixed after a round trip through the diff view;
@@ -8933,6 +9000,7 @@ Acceptance:
 
 - at 360, 420 and 800 px the work area fills the width, and each drawer traps focus, closes on Escape and returns focus to its button, while a toast and the chat announcer stay reachable;
 - a reboot, sign-in spike or full-disk alert is sent once across a worker restart, and again after it clears and returns;
+- a newer Incus release is announced once, naming both versions, and again only after the installed version has caught up; a missing or malformed status file sends nothing;
 - a link with any scheme but http or https stays plain text in the composer, and a fenced link target cannot start a second link;
 - a paste that was sent in a message is never deleted by a later double paste.
 
@@ -9436,6 +9504,19 @@ Includes:
 - budgets for file relays, editor reads and saves, workspace sockets and project rows.
 
 Acceptance: each issue's tests pass, including the filesystem-escape cases for hard links and replaced directories.
+
+### Epic 89 — Security batch 7: data and operations
+
+Built on `epic/89-data-operations`, closing #2404, #2405, #2422, #2424, #2452 to #2455, #2457, #2471 to #2474 and #2540 to #2547; #2403 and #920 are answered by a proposal only, and #2541 stays open for the VM 140 load test. Migrations 0080 to 0082 (section 26). See sections 5.3, 24.4, 24.9, 24.12, 24.13 and 25.10.
+
+Includes:
+
+- restores that check and consume only a private copy of the set, keep the second-factor key out of process arguments, void keys, invitations and reset links, and raise a restore notice for administrators;
+- the Backups tab's read-only status of the off-site copy, and backup key uploads that keep the key and its recipients together;
+- student data deleted after an administrator's retention period, with a warning 30 days ahead and a hold per student;
+- step-up proofs for removing or renaming a second factor, an alert when a newer Incus is available, `sudo portikus versions`, and a monthly report of hand-pinned components behind upstream.
+
+Acceptance: each issue's tests pass, a restore on the rehearsal VM shows the notice and revokes the keys, and the retention job deletes only a warned, past-due student with no hold.
 
 ### Estimated total
 

@@ -385,3 +385,32 @@ test("both chat topics promise a side conversation can't change files, not that 
 		"Tools that their own server marks read-only can still run there, as they do in the main chat.",
 	);
 });
+
+test("student help says removing or renaming a sign-in method asks for a code, and explains the account-conflict page", () => {
+	const settings = topicText("student-settings").replace(/\s+/g, " ");
+	expect(settings).toContain(
+		"Adding, renaming or removing a sign-in method asks you to confirm with a code first",
+	);
+	expect(settings).toContain("You cannot remove your last method.");
+	const trouble = topicText("student-trouble").replace(/\s+/g, " ");
+	expect(trouble).toContain("An older account uses this sign-in");
+	expect(trouble).toContain("You are not signed in. Ask your administrator");
+});
+
+test("student help states the retention schedule, the warning email and the download-only page", () => {
+	const text = topicText("student-retention").replace(/\s+/g, " ");
+	expect(text).toContain("24 months unless they change it");
+	expect(text).toContain(
+		"About 30 days before that period ends, Portikus emails you the deletion date",
+	);
+	expect(text).toContain("only after sending that email and waiting 30 days");
+	expect(text).toContain("If you join a new course before then, nothing is deleted.");
+	expect(text).toContain("Course closed");
+	expect(text).toContain("There is no terminal, editor or chat there.");
+	expect(text).toContain("run out on their own schedule");
+});
+
+test("student help says a failed settings load hides voice input", () => {
+	const text = topicText("student-voice").replace(/\s+/g, " ");
+	expect(text).toContain("stays hidden while Portikus cannot load the site's settings");
+});

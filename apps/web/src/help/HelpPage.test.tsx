@@ -177,6 +177,7 @@ test("the student part has one anchored topic per section, keyboard included", (
 		"student-live-help",
 		"student-agent-usage",
 		"student-settings",
+		"student-retention",
 		"student-keyboard",
 		"student-trouble",
 	]);

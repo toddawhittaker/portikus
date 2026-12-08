@@ -305,6 +305,10 @@ export const NOT_EXPOSED: Readonly<Record<string, NotExposed>> = {
 		"A step of a certificate change no key may make",
 	),
 	...group(["GET /admin/certificate/root.crt"], "A file download for a browser"),
+	...group(
+		["POST /admin/restore-notice/dismiss"],
+		"Hides the restore notice from every administrator; one of them does it in person after re-checking the accounts",
+	),
 
 	// The holder's own preferences.
 	...group(

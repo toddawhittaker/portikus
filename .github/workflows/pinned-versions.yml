@@ -1,0 +1,39 @@
+name: Pinned versions
+
+# Once a month, reports hand-pinned components that are behind upstream as one
+# issue (docs/SPEC.md section 24). It only reports; it never edits a pin or
+# opens a pull request. When every pin is current again it closes that issue.
+on:
+  schedule:
+    - cron: "17 6 3 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: pinned-versions
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check the pins
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Report pins that are behind
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          site=infra/ansible/site.yml
+          variables=infra/tofu/modules/platform-vm/variables.tf
+          upstream="$RUNNER_TEMP/upstream"
+          bash scripts/pinned-versions.sh fetch "$site" "$variables" "$upstream"
+          bash scripts/pinned-versions.sh report "$site" "$variables" "$upstream" > "$RUNNER_TEMP/body.md"
+          bash scripts/pinned-versions.sh sync "$RUNNER_TEMP/body.md"

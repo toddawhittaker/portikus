@@ -11,6 +11,7 @@ const PAGES = [
 	{ path: "/", testId: "page-signin" },
 	{ path: "/session-ended", testId: "page-session-ended" },
 	{ path: "/not-invited", testId: "page-not-invited" },
+	{ path: "/account-conflict", testId: "page-account-conflict" },
 	{ path: "/unlinked", testId: "page-unlinked" },
 	{ path: "/not-authorized", testId: "page-not-authorized" },
 	{ path: "/no-such-page", testId: "page-not-found" },
@@ -20,7 +21,7 @@ for (const colorScheme of ["light", "dark"] as const) {
 	test(`the signed-out standalone pages fit 320 px (${colorScheme})`, async ({
 		page,
 	}) => {
-		// Six pages, each loaded and checked with axe, in one test.
+		// Seven pages, each loaded and checked with axe, in one test.
 		test.slow();
 		await page.emulateMedia({ colorScheme });
 		for (const { path, testId } of PAGES) {

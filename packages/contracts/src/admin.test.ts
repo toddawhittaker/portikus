@@ -144,6 +144,7 @@ describe("admin contracts", () => {
 			disabledAt: null,
 			shutdownGraceSeconds: null,
 			dexLocal: false,
+			retentionHold: false,
 			preferredUsername: "alice",
 			issuer: "https://idp.example.edu",
 			lastLoginAt: now,

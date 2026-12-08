@@ -71,7 +71,7 @@ IDMAP_PATTERN='^\[[][{}":,A-Za-z0-9]{0,4096}\]$'
 # small: tarfile's member list is cleared as it goes, and only the first
 # bytes of Git HEAD and ref files are kept.
 INDEXER='
-import hashlib, json, sys, tarfile
+import hashlib, json, re, sys, tarfile
 mode, sum_path = sys.argv[1], sys.argv[2]
 budget, over_path = int(sys.argv[4]), sys.argv[5]
 max_path, max_entries = int(sys.argv[6]), int(sys.argv[7])
@@ -161,6 +161,10 @@ if mode == "tar":
         for repo, head in sorted(heads.items()):
             ref = head[5:].strip() if head.startswith("ref:") else None
             commit = refs.get((repo, ref)) if ref else head
+            # Only a SHA-1 or SHA-256 object id can be checked after a
+            # restore; anything else is recorded as no HEAD to check.
+            if not (commit and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit)):
+                commit = None
             record(index, {"git": repo, "ref": ref, "head": commit})
 while tee.read():
     pass
@@ -269,6 +273,16 @@ budget=$(( $(df -B1 --output=avail "$BACKUP_DIR" | tail -1 | tr -d ' ') - MIN_FR
 used=$((5 * FILE_OVERHEAD))
 install -d -m 0700 "$work" "$scratch"
 manifest="${scratch}/MANIFEST"
+# On a server the key helper lists only the installed key in the recipients
+# file, and the replaced one too only while it swaps them; a swap stopped
+# between its last two renames leaves both listed.  So each set here is
+# encrypted to the installed key alone, or every later one would still open
+# with the replaced key (SPEC.md section 24.9).  The unit cannot write /etc,
+# so the file itself is put right by the helper's next upload.
+if [ "$local_mode" = yes ]; then
+  python3 "$MAC_SCRIPT" recipient "$MAC_KEY" >"${scratch}/recipients" || die "cannot read the signing key ${MAC_KEY}"
+  RECIPIENTS="${scratch}/recipients"
+fi
 
 # Each listing is read with $(...), not through a pipe, so a failed listing
 # stops the run instead of reading as an empty one.

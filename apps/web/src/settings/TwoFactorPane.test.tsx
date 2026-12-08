@@ -1,6 +1,7 @@
 /** Settings, Two-factor sign-in (SPEC.md section 24.13). */
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { setStepUpPrompt } from "../api/stepUpPrompt.js";
 import { json, renderWithQuery, stubFetch } from "../test-utils.js";
 import { TwoFactorPane } from "./TwoFactorPane.js";
 
@@ -31,10 +32,14 @@ const KEY = {
 const CODES = ["AAAA-BBBB-CCCC-DDDD", "EEEE-FFFF-GGGG-HHHH"];
 
 let factors: object[];
+let refuseRename = false;
+let failRename = false;
 let calls: { url: string; method: string; body: unknown }[];
 
 beforeEach(() => {
 	factors = [APP];
+	refuseRename = false;
+	failRename = false;
 	calls = [];
 	stubFetch((url, init) => {
 		const method = init?.method ?? "GET";
@@ -59,6 +64,14 @@ beforeEach(() => {
 				message: "Add another way to sign in before you remove this one.",
 			});
 		if (url === `/me/second-factor/${APP.id}` && method === "PATCH") {
+			if (failRename)
+				return json(500, { code: "FAILED", message: "The name was not saved." });
+			if (refuseRename)
+				return json(403, {
+					code: "STEP_UP_REQUIRED",
+					message: "Confirm it is you first.",
+					stepUp: { kind: "window" },
+				});
 			factors = [{ ...APP, label: "Work phone" }];
 			return new Response(null, { status: 204 });
 		}
@@ -66,7 +79,10 @@ beforeEach(() => {
 	});
 });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+	vi.unstubAllGlobals();
+	setStepUpPrompt(null);
+});
 
 test("each factor shows its name, kind, when it was added and last used", async () => {
 	factors = [APP, KEY];
@@ -109,6 +125,37 @@ test("a factor is renamed in place", async () => {
 			screen.getByRole("button", { name: "Rename Work phone" }),
 		),
 	);
+});
+
+test("cancelling the proof for a rename is announced and focus stays on the field", async () => {
+	refuseRename = true;
+	setStepUpPrompt(async () => false);
+	renderWithQuery(<TwoFactorPane highlightId={null} />);
+	fireEvent.click(await screen.findByRole("button", { name: "Rename Phone" }));
+	const field = screen.getByLabelText("Name");
+	fireEvent.change(field, { target: { value: "Work phone" } });
+	fireEvent.click(screen.getByRole("button", { name: "Save name" }));
+	await waitFor(() =>
+		expect(screen.getByRole("status").textContent).toBe(
+			"Cancelled. Nothing was changed.",
+		),
+	);
+	expect(document.activeElement).toBe(field);
+	expect(field.getAttribute("aria-invalid")).toBeNull();
+	expect(screen.getByRole("button", { name: "Save name" })).toBeTruthy();
+});
+
+test("a rename the server refuses is shown on the field, not as a cancelled proof", async () => {
+	failRename = true;
+	renderWithQuery(<TwoFactorPane highlightId={null} />);
+	fireEvent.click(await screen.findByRole("button", { name: "Rename Phone" }));
+	const field = screen.getByLabelText("Name");
+	fireEvent.change(field, { target: { value: "Work phone" } });
+	fireEvent.click(screen.getByRole("button", { name: "Save name" }));
+	await waitFor(() => expect(field.getAttribute("aria-invalid")).toBe("true"));
+	expect(field.getAttribute("aria-describedby")).toContain("-err");
+	expect(document.activeElement).toBe(field);
+	expect(screen.getByRole("status").textContent).toBe("");
 });
 
 test("an empty name is refused on the field", async () => {

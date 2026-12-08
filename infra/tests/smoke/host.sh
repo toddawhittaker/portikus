@@ -77,7 +77,7 @@ check "the storage volume group has a physical volume" test -n "${STORAGE_PVS}"
 #     own and removes it at exit.
 WORKSPACE_SCRIPT="/var/lib/portikus/incus/workspace.sh"
 repo_script_sum=$(sha256sum "${TESTS_DIR}/../incus/workspace.sh" | cut -d' ' -f1)
-if ssh_cmd test -d /var/lib/portikus/incus; then
+if ssh_cmd test -f "${WORKSPACE_SCRIPT}"; then
   vm_script_sum=$(ssh_cmd "sha256sum ${WORKSPACE_SCRIPT}" 2>/dev/null | cut -d' ' -f1)
   if [ -n "$repo_script_sum" ] && [ "$vm_script_sum" = "$repo_script_sum" ]; then
     ok "the VM's workspace.sh matches this checkout's"
@@ -89,6 +89,19 @@ else
   ssh_cmd_stdin "cat >${WORKSPACE_SCRIPT}" <"${TESTS_DIR}/../incus/workspace.sh"
   skip "the VM's workspace.sh (a packaged host has none; this run uses ${WORKSPACE_SCRIPT})"
 fi
+
+# 13. `sudo portikus versions` (docs/SPEC.md section 24.12) names a version
+#     for the kernel, Incus, Caddy, Dex, PostgreSQL, Node, the package, the
+#     workspace image, Docker in it, and both coding agents. It prints
+#     `unknown` and exits non-zero for any it cannot read.
+VERSIONS_OUT=$(ssh_cmd sudo -n portikus versions 2>&1)
+VERSIONS_RC=$?
+for component in kernel incus caddy dex postgresql node portikus workspace-image docker claude-code codex; do
+  check "portikus versions lists ${component} with a version" \
+    grep -Eq "^${component} +[^ ]*[0-9]" <<<"${VERSIONS_OUT}"
+done
+versions_all_known() { [ "${VERSIONS_RC}" = 0 ] && ! grep -q unknown <<<"${VERSIONS_OUT}"; }
+check "portikus versions names nothing unknown and exits 0" versions_all_known
 
 echo ""
 echo "--- Host results: ${pass} passed, ${fail} failed ---"

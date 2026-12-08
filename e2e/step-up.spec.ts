@@ -1,4 +1,5 @@
 import * as crypto from "node:crypto";
+import { readdir } from "node:fs/promises";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
 	addAuthenticatorApp,
@@ -7,6 +8,7 @@ import {
 	expectNoViolations,
 	gotoAdmin,
 	lapseStepUp,
+	lockSharedState,
 	openAdmin,
 	openDetail,
 	proveStepUp,
@@ -14,6 +16,13 @@ import {
 	stepUpDialog,
 	type TestAuthenticator,
 } from "./helpers";
+import {
+	ALERTS_JOBS_DIR,
+	playAlertsJob,
+	putNotifyFile,
+	readNotifyFile,
+	resetNotifyStore,
+} from "./notify-jobs";
 
 /**
  * The step-up proof for sensitive actions (SPEC.md section 5.3): a Dex
@@ -200,6 +209,177 @@ test("switching account email after the window lapses asks for the second factor
 	}
 });
 
+async function secondFactorCount(userId: string): Promise<number> {
+	const [row] = await query<{ n: string }>(
+		"select count(*) as n from user_second_factors where user_id = $1",
+		[userId],
+	);
+	return Number(row?.n ?? 0);
+}
+
+/** A local administrator with two authenticator apps, signed in and with Settings closed. */
+async function adminWithTwoFactors(
+	page: Page,
+	prefix: string,
+): Promise<{ userId: string; first: TestAuthenticator }> {
+	const { userId, app: first } = await localAdmin(page, prefix);
+	await addAuthenticatorApp(page);
+	expect(await secondFactorCount(userId)).toBe(2);
+	return { userId, first };
+}
+
+test("removing a second factor asks for the proof; Cancel keeps it, a code removes it", async ({
+	page,
+}) => {
+	const { userId, first } = await adminWithTwoFactors(page, "step-up-remove");
+	await lapseStepUp(userId);
+	const settings = await openSettings(page, "Two-factor sign-in");
+	const rows = settings.getByTestId("factor-totp");
+	await expect(rows).toHaveCount(2);
+
+	// Without a proof, nothing is removed.
+	await rows
+		.nth(1)
+		.getByRole("button", { name: /^Remove / })
+		.click();
+	const dialog = stepUpDialog(page);
+	await expect(dialog).toBeVisible();
+	await page.keyboard.press("Escape");
+	await expect(dialog).toBeHidden();
+	await expect(settings.getByTestId("factor-remove-error")).toHaveText(
+		"Cancelled. Nothing was changed.",
+	);
+	expect(await secondFactorCount(userId)).toBe(2);
+
+	// A wrong code does not count as a proof either.
+	await rows
+		.nth(1)
+		.getByRole("button", { name: /^Remove / })
+		.click();
+	await dialog.getByLabel("Two-step sign-in code").fill("000000");
+	await dialog.getByRole("button", { name: "Confirm" }).click();
+	await expect(dialog.getByLabel("Two-step sign-in code")).toHaveAccessibleDescription(
+		/That code is not right/,
+	);
+	expect(await secondFactorCount(userId)).toBe(2);
+
+	// With a proof, it goes.
+	await proveStepUp(page, first);
+	await expect(rows).toHaveCount(1);
+	expect(await secondFactorCount(userId)).toBe(1);
+	await expect(settings.getByTestId("factor-remove-error")).toHaveCount(0);
+
+	// The window is now open, so a second removal would ask nothing; the last factor stays.
+	await rows
+		.first()
+		.getByRole("button", { name: /^Remove / })
+		.click();
+	await expect(stepUpDialog(page)).toHaveCount(0);
+	await expect(settings.getByTestId("factor-remove-error")).toContainText(
+		"Add another way to sign in",
+	);
+	expect(await secondFactorCount(userId)).toBe(1);
+});
+
+test("renaming a second factor asks for the proof; Cancel keeps the name, a code renames it", async ({
+	page,
+}) => {
+	const { userId, first } = await adminWithTwoFactors(page, "step-up-rename");
+	await lapseStepUp(userId);
+	const settings = await openSettings(page, "Two-factor sign-in");
+	const row = settings.getByTestId("factor-totp").nth(1);
+	const nameOf = async () =>
+		(
+			await query<{ label: string }>(
+				"select label from user_second_factors where user_id = $1 order by created_at desc limit 1",
+				[userId],
+			)
+		)[0]?.label;
+	const before = await nameOf();
+
+	await row.getByRole("button", { name: /^Rename / }).click();
+	await row.getByLabel("Name").fill("Work phone");
+	await row.getByRole("button", { name: "Save name" }).click();
+	const dialog = stepUpDialog(page);
+	await expect(dialog).toBeVisible();
+	await dialog.getByRole("button", { name: "Cancel" }).click();
+	await expect(dialog).toBeHidden();
+	// The message is announced, and focus lands on the field it is about.
+	await expect(row.getByRole("status")).toHaveText("Cancelled. Nothing was changed.");
+	await page.waitForTimeout(300); // the dialog hands focus back on its own timer
+	await expect(row.getByLabel("Name")).toBeFocused();
+	expect(await nameOf()).toBe(before);
+
+	await row.getByRole("button", { name: "Save name" }).click();
+	await proveStepUp(page, first);
+	await expect(row).toContainText("Work phone");
+	expect(await nameOf()).toBe("Work phone");
+});
+
+test.describe("alert destinations", () => {
+	test.describe.configure({ mode: "serial" });
+
+	// Every worker shares the one fake store, so this block holds it alone.
+	let release: (() => Promise<void>) | undefined;
+	test.beforeAll(async () => {
+		test.setTimeout(600_000);
+		release = await lockSharedState("e2e-notify-store");
+	});
+	test.afterAll(async () => {
+		await release?.();
+	});
+
+	test("turning off a destination asks for the proof; Cancel writes nothing, a code saves", async ({
+		page,
+	}) => {
+		await resetNotifyStore();
+		await putNotifyFile({
+			version: 1,
+			smtp: null,
+			alerts: {
+				email: null,
+				pushover: null,
+				webhook: { url: "https://hooks.example.invalid/fake-step-up-path" },
+				ntfy: null,
+				teams: null,
+			},
+			rootShellOpenedAlert: false,
+		});
+		const { userId, app } = await localAdmin(page, "step-up-alerts");
+		await lapseStepUp(userId);
+		await page.goto("/admin/settings");
+		await expect(page.getByTestId("notify-loading")).toHaveCount(0, {
+			timeout: 15_000,
+		});
+		const section = page.getByTestId("settings-mail");
+		const webhook = section.getByRole("checkbox", {
+			name: "Send alerts to a webhook",
+		});
+		await expect(webhook).toBeChecked();
+		await section.getByText("Send alerts to a webhook", { exact: true }).click();
+		await expect(webhook).not.toBeChecked();
+		await section.getByRole("button", { name: "Save email and alerts" }).click();
+
+		const dialog = stepUpDialog(page);
+		await expect(dialog).toBeVisible();
+		await dialog.getByRole("button", { name: "Cancel" }).click();
+		await expect(dialog).toBeHidden();
+		// No request reached the root job, and the destination is still in force.
+		expect(await readdir(ALERTS_JOBS_DIR)).toEqual([]);
+		expect((await readNotifyFile()).alerts.webhook).not.toBeNull();
+
+		await section.getByRole("button", { name: "Save email and alerts" }).click();
+		await proveStepUp(page, app);
+		const job = await playAlertsJob();
+		expect(job.settings.alerts.webhook).toBeNull();
+		await expect(section.getByTestId("notify-job")).toContainText(
+			"The new settings are in use.",
+			{ timeout: 10_000 },
+		);
+		expect((await readNotifyFile()).alerts.webhook).toBeNull();
+	});
+});
+
 test("API keys: a fresh window skips the in-form proof; a lapsed one asks for it again", async ({
 	page,
 }) => {
@@ -281,6 +461,31 @@ test("the dialog passes the automated checks in the light theme", async ({ page 
 	await expect(stepUpDialog(page)).toBeVisible();
 	await expectNoViolations(page, '[data-testid="step-up-dialog"]');
 	await page.keyboard.press("Escape");
+});
+
+test("the rename and remove prompts and their cancelled messages pass the automated checks in the light theme", async ({
+	page,
+}) => {
+	await page.emulateMedia({ colorScheme: "light" });
+	const { userId } = await adminWithTwoFactors(page, "step-up-light-factor");
+	await lapseStepUp(userId);
+	const settings = await openSettings(page, "Two-factor sign-in");
+	const row = settings.getByTestId("factor-totp").nth(1);
+	const dialog = stepUpDialog(page);
+
+	await row.getByRole("button", { name: /^Remove / }).click();
+	await expect(dialog).toBeVisible();
+	await expectNoViolations(page, '[data-testid="step-up-dialog"]');
+	await dialog.getByRole("button", { name: "Cancel" }).click();
+	await expect(settings.getByTestId("factor-remove-error")).toBeVisible();
+	await expectNoViolations(page, '[data-testid="dialog-editor-settings"]');
+
+	await row.getByRole("button", { name: /^Rename / }).click();
+	await row.getByRole("button", { name: "Save name" }).click();
+	await expect(dialog).toBeVisible();
+	await dialog.getByRole("button", { name: "Cancel" }).click();
+	await expect(row.getByRole("status")).toHaveText("Cancelled. Nothing was changed.");
+	await expectNoViolations(page, '[data-testid="dialog-editor-settings"]');
 });
 
 test("an SSO administrator is never asked", async ({ page }) => {

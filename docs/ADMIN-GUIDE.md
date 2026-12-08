@@ -164,9 +164,9 @@ running by its owner until …".
 
 ## Site settings
 
-**Settings** holds the site-wide rules in five sections: **When workspaces
-stop**, **Resource guard**, **Student tools**, **Acceptable use** and
-**Email and alerts**. Each section has its own Save button, and nothing is
+**Settings** holds the site-wide rules in six sections: **When workspaces
+stop**, **Resource guard**, **Student tools**, **Acceptable use**,
+**Student data** and **Email and alerts**. Each section has its own Save button, and nothing is
 saved until you press it. A changed field says it is not saved and what it
 was; **Discard changes** puts the saved values back. Leaving the tab with
 unsaved changes asks first. Most rules can be changed for one workspace
@@ -187,7 +187,71 @@ opens in the editor, plainly. Languages marked **Coming later** cannot be
 ticked yet. The same section turns voice input on or off. Students see a
 change when they next load the page or return to the window. Course
 interfaces do not change this, and each change is written to the audit
-log.
+log. If a student's browser cannot read the settings, voice input stays hidden,
+because the browser cannot know whether you left it on.
+
+### Student data
+
+**Keep student data for** sets how many months a student's account,
+workspace and projects are kept after their last course closes or they leave
+it: 1 to 120, 24 unless you change it. Saving asks for your second-factor
+code, unless you confirmed one in the last 30 minutes. Course closing is
+under "Closing and reopening a course" below. For "six months after the
+course ends", with courses closed about a month after they end, enter 5.
+
+How it runs, once a day:
+
+- **A student is due** when the period has passed since their last course
+  closed or they were removed from it. A student in an open course, anyone
+  who teaches a course, administrators and instructors, accounts with no
+  course (local accounts) and accounts with a hold (below) are never due.
+  Joining an open course again clears a warning already sent.
+- **They are warned by email first**, about 30 days before the deletion
+  date: the email gives the date and a link to the **Course closed** page,
+  where they download their projects (see "Closing and reopening a
+  course"). Portikus also leaves a notice in their account. The email has
+  nothing else in it.
+- **They are deleted only after the warning.** Portikus deletes a student
+  at least 30 days after an email the mail server accepted, and only if they
+  are still past due on the current setting. If account email is off, no
+  mail server is set, the student has no address or the server refuses the
+  message, nothing is recorded as sent and the student is kept; the next day
+  it tries again. Check **Email and alerts**, and "Emailed links" under
+  "Inviting people".
+- **The deletion** removes the account, the workspace with its home folder,
+  Docker data and recovery points, projects, shares, notifications, usage
+  counts and API keys. One audit entry, `account.retention_delete`, holds the
+  person's account ID and nothing else. Entries that already name them stay
+  in the audit log for its own 365 days. The course roster the learning
+  system sent also stays with the course.
+- **You are told when warnings go out.** A run that warns anyone sends
+  administrators one notice with the number warned and the earliest deletion
+  date. It names no one.
+- **Changing the period never deletes anyone at once.** A longer period
+  voids a warning already sent, and a fresh one goes out about 30 days
+  before the new date. A shorter one never deletes at once either: students
+  not yet warned get their 30-day notice, and nobody is deleted less than 30
+  days after their warning. On an upgrade, every student starts unwarned,
+  so nothing is deleted until 30 days after the first email.
+
+If students are due but cannot be warned, the section shows a notice, for
+example "3 students are due for deletion but cannot be warned until email
+works, so their data is kept", linking to **Email and alerts**. Turn on
+account email and set a mail server and they are warned the next day. The
+setup must also know the site's web address: until the worker has one, no
+warning goes out and nothing is deleted.
+
+**Keeping one student's data.** Open the row's menu on **Users** and choose
+**Hold student data**. The row shows **Data held**, and that account is never
+deleted while the hold is on. Setting a hold also drops a warning already
+sent. **Release data hold** lets retention apply again, with a fresh 30-day
+email first. Both are written to the audit log.
+
+**What is deleted, and what is not.** The deletion is permanent. Portikus's
+own backups expire on their own schedule, so a deleted student's files leave
+them as those sets are pruned. Whole-server backups follow the operator's
+own retention (docs/INSTALL.md, "Backups: copying them off the server").
+Students' Help states this schedule too.
 
 ## Internet access
 
@@ -401,8 +465,31 @@ a password manager: copies of the backups kept elsewhere cannot be restored
 without it. **Upload backup key** is for rebuilding a lost server from such
 a copy; replacing a different key asks first, because that key is then
 gone. docs/INSTALL.md, "Rebuilding from an off-site backup", has the steps.
+Replacing the key asks, if you sign in with a Portikus password, for your second-factor code first. While a backup is
+running, an upload waits and the tab says so; try again when it ends. The
+server keeps the key it replaced, readable only by root, and never deletes
+it, so backups made with it can still be restored by an operator on the
+server.
 
 ![The Backups tab: the host is reporting, the restore key is installed, and a week of complete sets](images/admin-backups.png)
+
+**Copies off the server.** A server that backs itself up can also copy its
+newest backup set to another machine every hour. This is optional, and
+whoever runs the server sets it up there (docs/INSTALL.md, "Backups: copying
+them off the server"). The tab shows it under **Recovery readiness**, as
+**Off-site copy**, in one of three states:
+
+- **Not set up.** No target is configured.
+- **Last copy succeeded.** It shows when, the target's host name, and the
+  newest set it holds. Right after setup it reads "Set up; no copy sent
+  yet" until the first copy goes.
+- **Last copy failed.** It shows when and the host name, not why. Ask the
+  operator to read `sudo journalctl -u portikus-backup-offsite`. The row
+  turns back to succeeded after the next successful hourly run.
+
+Nothing on the page changes the setup, and a failure also sends an alert.
+Recovery from losing the whole server is the operator's job, through
+whole-server backups at the hypervisor.
 
 To restore someone's files:
 
@@ -421,6 +508,34 @@ The operator takes a snapshot by hand before a risky change, such as a
 rebuild on a new image, and saves a database dump on the backup host before
 each deploy. Nothing deletes them on its own; delete them once the change
 checks out.
+
+### After a whole-server restore
+
+Restoring a whole server is a step the operator takes on the server, with
+`sudo portikus restore` (docs/INSTALL.md, "Rebuilding from an off-site
+backup"). It revokes every API key, and cancels every pending invitation,
+password-reset and invitation email link, account-link request and
+assistant approval, before any service starts. Everyone signs in again.
+Make fresh API keys on **API keys** before an agent or MCP client starts.
+Changes made after the backup are not in it: if the old server still
+exists, read its **Audit** tab from the backup's date on and re-apply them.
+Review the API keys, invitations and staff roles after any restore,
+and after a rollback from a hypervisor backup, which restores revoked keys
+and old invitations as they were.
+
+**The restore notice.** The next time you open Administration after such a
+restore, a notice at the top of every tab says "Restored from a backup of"
+the backup's date and time, and lists, behind two disclosures, every staff
+account (administrators and instructors) and every disabled account as they
+are now. Re-check them, and re-apply what the old server's audit log shows
+after that date: disabled accounts, removed roles and revoked invitations.
+Then choose **Dismiss**. The notice goes for every administrator, and the
+dismissal is written to the audit log with your name. It does not ask for a
+code. It stays until someone dismisses it, and a later restore raises a
+new one. Raising it also sends every administrator one alert, "Server
+restored from a backup". An MCP client with an administrator's key can read the same notice
+as `restore.notice`, so it can help you compare; dismissing is done in the
+browser only.
 
 ### Deleting several at once
 
@@ -833,7 +948,10 @@ providers", has the setup steps on the provider's side.
 
 If the server uses LDAP, the page shows that as read-only. LDAP is still
 changed with `sudo dpkg-reconfigure portikus`. You can switch from LDAP to
-another provider on the page.
+another provider on the page. Once people have signed in, setup refuses to
+change the provider, issuer, tenant or LDAP server itself, because accounts
+are not carried over to the new one; make a switch of provider on this tab
+(docs/INSTALL.md, "Changing your answers").
 
 **Help me set this up**, beside the group's title, opens a read-only
 conversation about this group. It reads your current sign-in settings and the
@@ -857,6 +975,30 @@ The local administrator's Dex password always works, so you cannot lock
 yourself out. Only one trial can be open at a time, and a trial cannot start
 while another change is running. This works only on servers installed with
 apt.
+
+**A sign-in was refused after a change of provider.** Accounts are tied to
+the provider's issuer or tenant. If someone signs in with an ID that an
+account made under the earlier provider already has, Portikus does not let
+them in, even when they hold an invitation. They land on a page titled "An
+older account uses this sign-in", which says they are not signed in and
+that you have been told. You get one notice, "A sign-in was refused: the
+account belongs to the earlier provider", the first time it happens for
+that account. Nothing about the old account changes, and the invitation
+stays unused. To fix it:
+
+- If they are the same people, change the sign-in settings again and tick
+  **These are the same people** to carry the accounts over.
+- If the earlier account belongs to someone else, it has to be removed
+  before the invitation can be used. There is no remove button for single
+  sign-on accounts yet.
+
+Once it is sorted out, tell the person to sign in again.
+
+**Your own second factor.** Adding, renaming or removing a sign-in method
+under **Settings**, **Two-factor sign-in** asks for a code from one of your
+existing methods first, unless you confirmed one in the last 30 minutes. You
+cannot remove your last method. This applies to accounts with a Portikus
+password. Single sign-on accounts rely on their provider.
 
 ## LMS platforms and courses
 
@@ -916,7 +1058,7 @@ is also in an open course keeps normal access, and staff, anyone who teaches
 a course and people with no course are never put in this view. An
 instructor's starter links in a closed course still work for the
 instructor. The close date also starts the clock for
-deleting the student's data (see the retention setting).
+deleting the student's data (see "Student data" under "Site settings").
 
 ### Removed students
 
@@ -1024,6 +1166,19 @@ user name clears its password, and changing the ntfy host clears its
 token, unless you enter a new one. Each save is audited and every
 administrator gets a notice. The page shows when the change has been
 applied. Then use the channel's own **Send test** button.
+
+Changing or turning off any of these destinations asks for your
+second-factor code first, unless you confirmed one in the last 30 minutes,
+so someone who finds your browser open cannot quietly send alerts
+elsewhere. **Send test** changes nothing and asks for none. Accounts that
+sign in through a provider are not asked.
+
+**A newer Incus release is available.** A daily check compares the
+installed Incus with the one apt offers and alerts once when they differ,
+naming both. Incus is the isolation boundary for workspaces, so it is not
+updated for you. docs/OPERATIONS.md, "Upgrading Incus", has the steps. The
+alert is not repeated while the difference lasts, and clears when the
+versions match.
 
 **Alert when a root shell opens** sends a warning to every channel each
 time someone opens a root shell. It is off by default.
@@ -1475,6 +1630,7 @@ keys, or on every key.
   keys for good. Use it for a key that leaked, for a person who should no
   longer have access, or for a key nobody can account for.
 
+A whole-server restore revokes every key; make new ones afterwards.
 Portikus revokes all of a person's keys when you disable them (this
 includes removing a Portikus password account), when their password or
 second factor is reset (a forgot-password reset too), when you change the

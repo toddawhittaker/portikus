@@ -1473,11 +1473,18 @@ what is where.
   the key itself is in no log. The "not yet downloaded" reminder clears
   only once a download has been sent in full; an upload never clears it.
   An upload of a different key replaces it only after a confirmation, and
-  only while no backup runs. The key it replaces is kept beside it as
+  only while no backup runs. An upload of the key already installed also
+  waits while a backup runs. The key it replaces is kept beside it as
   `age-key.txt.replaced-<unix time>`, root-only, so sets made with it can
   still be opened: restore one with `sudo portikus restore --key
   /etc/portikus-backup/age-key.txt.replaced-<unix time> <timestamp>`
-  (add `--check` first to prove the key opens the set). Delete a kept key by hand once no set needs it. If the tab
+  (add `--check` first to prove the key opens the set). Delete a kept key by hand once no set needs it. A
+  backup on the server encrypts only to the public key derived from the
+  installed `age-key.txt`, not to `recipients.txt`, so a key swap that was
+  killed part-way never leaves later sets readable with the replaced key.
+  `recipients.txt` can then be stale until the helper's next upload puts it
+  right; it is harmless, and the backup service cannot rewrite it because
+  `/etc` is read-only there. If the tab
   says the helper did not answer, check `systemctl status
   portikus-backup-key.socket`.
 - **Whole-server restore.** `sudo portikus restore --check <timestamp>`
@@ -1486,18 +1493,34 @@ what is where.
   administrator (`--start-check` also starts one workspace and checks it).
   It pauses both timers while it runs, and removes the set's `REQUESTED`
   marker, so a set copied back in does not count against the limit on
-  requested backups.
+  requested backups. It needs free space beside the set about the size of
+  the set, and says how many MiB it lacks if there is not enough ("Restore",
+  below).
 - **Off-server copies of the sets are optional.** Recovery from losing the
   server is the operator's job, through whole-server backups at the
   hypervisor (docs/SPEC.md section 24.9). With
   `portikus_backup_offsite` set, `portikus-backup-offsite.timer` pushes
   the newest verified set every hour with a write-only key: the target
   runs it through `rrsync -wo` into `incoming`, and the target's own
-  `portikus-offsite-prune` moves sets in, at most one per UTC day (ADR
-  0050). Watch a run with `journalctl -u portikus-backup-offsite.service`;
+  `portikus-offsite-prune` moves sets in, at most one per UTC day, and
+  counts a set as newer for retention only once per UTC day it moved in,
+  by the target's clock, in its `promoted` file (ADR 0050). After an
+  upgrade, copy the new script to the target (docs/INSTALL.md, "Upgrading
+  the target's prune script"). Watch a run with `journalctl -u portikus-backup-offsite.service`;
   a failure sends an alert. docs/INSTALL.md, "Backups: copying them off
   the server", has the setup, and also shows a manual rsync or object
   storage copy. The target never needs the key.
+- **Off-site status.** After each push that sends a set or fails,
+  `backup-offsite.sh` writes `/var/lib/portikus-backup-offsite/result` (root,
+  0600): `result` (success or failed), `finished_at`, `newest_set` and
+  `host`, the target's host name only, never a user, path, key or reason.
+  `portikus-backup-channel` adds it to its report, and the Backups tab
+  shows it as **Off-site copy**: not set up (no target configured), set up
+  with no copy sent yet, last copy succeeded, or last copy failed, which
+  points to the unit's journal. A run that finds the newest set already on
+  the target changes nothing, except that it records success after a
+  failure. An old result is not shown while the copy is off. The row
+  appears only on a server that backs itself up, not on a dev host's VM.
 - **Restoring from the off-site copy.** The server's key cannot read the
   target, so pull sets back from a machine that can log in there. Copy
   the set folders from the target's folder (not `incoming`) onto the
@@ -1688,15 +1711,52 @@ apt-installed server is lost, follow docs/INSTALL.md, "Rebuilding from an
 off-site backup", on a new server with the same web address and port, so
 the database's recorded Dex issuer still matches.
 
+**What a whole-server restore needs and does.** It first copies the set
+into a private folder beside it and works only from that copy. The disk
+therefore needs free space about the size of the set (every dump, volume
+and index it holds); if there is not enough, it stops before changing
+anything and says how many MiB it needs. Each copied file is deleted once
+it has been used. Only encrypted files go beside the set: the key's copy,
+the decrypted MANIFEST and the indexes live in a private 0700 folder in
+memory, under `/run` for root or `$XDG_RUNTIME_DIR` for an operator
+account, and the same exit trap removes it. An operator run with neither
+stops with a message instead of using the disk. A crash can leave that
+folder until the next reboot, in memory only. Before any service starts, it revokes every API key and
+cancels every pending invitation, password-reset and invitation email
+link, account-link request and assistant approval, as it ends every
+session. Nothing is deleted, so the audit trail stays readable. A backup
+made before API keys existed restores the same way. It is a root step on
+the host that no key or MCP client can run. Afterwards, make a fresh API
+key in the browser, with the second-factor check the page asks for, before
+an agent starts.
+
+**The restore notice.** On restart the API copies a small marker the
+restore leaves at `/var/lib/portikus/restore/notice.json` into the
+settings. The marker holds a restore id, the backup's date and the restore
+time, and nothing else. The next time an administrator opens **Admin**, a
+notice at the top of every page says "Restored from a backup of" that date,
+and lists every staff account (administrators and instructors) and every
+disabled account, as they are at that moment. It stays until an
+administrator chooses **Dismiss**; the notice then goes for all
+administrators, and `restore.notice_dismissed` is written to the audit log
+with who dismissed it. Dismissal asks for no second-factor check, because
+it grants nothing. A second restore raises a new notice. The marker is
+never changed or deleted, and a marker that is not exactly one line of the
+three expected fields is logged and ignored. An MCP client reads the same
+notice with the `restore.notice` operation (administrator keys only); use a
+fresh key, because the restore revoked every older one. Dismissing is not
+an MCP operation. Tell the administrators to read the lists against the
+old server's audit log before dismissing (docs/SPEC.md section 24.9).
+
 **After a restore.** Changes made after the backup are not in the restored
-data. If the old server still exists, re-apply them from its audit log by
-hand. Review the API keys, the invitations and the staff roles.
+data. If the old server still exists, read its audit log since the
+backup's date, on its **Audit** tab or through `audit.list` with a
+read-scope key made there, and re-apply the changes on the restored server:
+disable accounts, remove roles and revoke invitations again, by hand or
+through an MCP client that uses a fresh key made on the restored server. If
+the old server is lost, those changes are lost with it. Review the API
+keys, the invitations and the staff roles.
 docs/INSTALL.md, "Rebuilding from an off-site backup", has the steps.
-Planned (#2424): a restore will void every API key and cancel every pending
-invitation, password-reset link, account-link request and assistant approval
-before any service starts, and the first administrator view will show a
-notice with the backup's date and the staff and disabled accounts, readable
-by an MCP client too.
 
 **After a hypervisor rollback.** Putting the whole server back from a
 hypervisor backup (for example Proxmox Backup Server) is accepted, with no
@@ -2176,6 +2236,10 @@ the page.
 - A malformed `notify.json` does not break the page. It shows every
   channel as off, with a notice, and the next save replaces the file.
 - Backups carry `notify.json`.
+- Changing or turning off any alert destination asks an administrator
+  with a Portikus password for the second-factor check first, unless one
+  was made in the last 30 minutes (docs/SPEC.md section 5.3). Sending a
+  test alert changes nothing and asks for none.
 
 ## Logs
 
@@ -2277,6 +2341,179 @@ task's scripted turns. It needs PostgreSQL as `pnpm test:e2e` does
 (`TEST_DATABASE_URL`, see WORKFLOW.md). Every task must pass, and the AI
 settings must end as they began.
 
+## Upgrading Incus
+
+Incus is the isolation boundary for workspaces, so it is never upgraded
+on its own. The administrator alert "A newer Incus release is available"
+means apt holds a newer `incus` package than the one installed. A root
+timer, `portikus-incus-check.timer`, looks once a day after apt's own
+refresh and writes `/var/lib/portikus/incus-check/status.json`; the worker reads
+it and alerts once while the two versions differ. It never refreshes the
+package index or installs anything. `sudo systemctl start
+portikus-incus-check.service` runs the check at once.
+
+A new Incus release can break the controller or interrupt workspaces, and
+Incus migrates its own database one way, so apt cannot roll it back.
+Upgrade in place, in this order:
+
+1. Install the new release on the rehearsal VM first and run the smoke
+   test there ("The rehearsal VM").
+2. Take a hypervisor snapshot of the production VM (for the lab VM,
+   a Proxmox snapshot of VM 140). It is the way back.
+3. At a quiet time, on the VM, run `sudo apt-get install --only-upgrade
+   incus`. Running workspaces may restart. This is an in-place upgrade,
+   not a rebuild.
+4. Check that workspaces start. Run the security test again ("Workspace
+   egress"), on the rehearsal VM once the class has started, since it is
+   never run on the lab VM then. The alert clears after the next daily
+   check.
+
+Delete the snapshot once the upgrade checks out.
+
+## Component versions
+
+`sudo portikus versions` prints one line per component the server ships
+or runs on, each read with a fixed command or file as root: the kernel,
+Incus, Caddy, Dex, PostgreSQL (the running server), Node, the `portikus`
+package, the workspace image, Docker (the workspace image's, read from its
+manifest, since the host runs none), Claude Code and Codex (the folder
+their `current` link names). A component it cannot read prints `unknown`,
+and the command exits 1 after printing every line, so the smoke test fails
+on it. Run it to find out whether a published vulnerability reaches this
+server. SECURITY.md gives the response target.
+
+## Responding to a security incident
+
+Use this when an account, a workspace, a key or the server may be in the
+wrong hands. Work in this order: contain, preserve evidence, eradicate,
+recover, review. Every step below exists today. Each admin-page action
+writes an audit row, so the **Audit** tab becomes the incident's timeline.
+Commands run on the server as an administrator with `sudo` (on the lab VM,
+through `ssh todd@10.20.30.30`). Write down the time you start.
+
+### Contain
+
+- **One account.** In **Users** (`/admin/users`), open the person's menu
+  and choose **Disable account…**. In one step this ends every session and
+  preview session of the account, stops its workspace, revokes its API
+  keys and emailed links, and writes `user.disabled`. Open terminal and
+  workspace connections close at their next session check, within a
+  second. For several people, tick their rows and choose **Disable…**.
+  You cannot disable yourself, the last administrator, or the install
+  administrator.
+- **The install administrator (`admin`).** No other administrator can
+  disable it. On the server run `sudo portikus reset-admin`: it sets a new
+  one-time password in `/etc/portikus/admin-password`, clears its second
+  factor and ends its sessions ("The local administrator").
+- **One workspace, keeping the account.** In the person's menu choose
+  **Archive workspace…**. The workspace stops and cannot be started again
+  until you choose **Unarchive workspace…**. Plain **Stop** is not enough:
+  the student can start it again.
+- **API keys and MCP clients.** The **API keys** tab (`/admin/keys`) lists
+  every key. Use **Revoke…** for one key, **Revoke all of …'s keys…** for
+  one person, or **Revoke every key…** when you cannot tell which leaked.
+  The MCP (Model Context Protocol) server takes only these keys, so this
+  also cuts off Claude Code and Codex clients.
+- **The root shell.** If an administrator account is suspect, set
+  `portikus_root_shell: false` in `/etc/portikus/portikus.yaml` and run
+  `sudo portikus setup`. Setup ends every open root shell and hides the
+  tab ("The root shell").
+- **Workspace internet.** To cut every workspace off from the internet,
+  switch **Network** to **Allow-list** mode, turn every preset off and
+  list no host or range. There is no switch for one workspace; archive it
+  instead.
+- **Everyone's sessions, or all students.** There is no single button for
+  this yet (#920).
+
+### Preserve evidence
+
+Do this before you delete, rebuild or restore anything.
+
+1. **Database.** Dump the platform and Dex databases off the server:
+
+   ```
+   sudo runuser -u postgres -- pg_dump -Fc portikus > portikus-incident-$(date +%F).dump
+   sudo runuser -u postgres -- pg_dump -Fc dex > dex-incident-$(date +%F).dump
+   ```
+
+   The platform dump holds the audit trail (table `audit_events`). Audit
+   rows older than 365 days are deleted daily, so take the dump early.
+2. **The workspace's volumes.** A workspace's Incus instance is `ws-`
+   followed by the first 24 hexadecimal digits of its workspace id
+   (`sudo incus list --project portikus` lists them). With it stopped or
+   archived, snapshot its home, Docker and recovery volumes (`X` is the
+   instance name):
+
+   ```
+   for v in X-home X-docker X-recovery; do sudo incus storage volume snapshot create workspace-data "$v" incident-$(date +%F) --project portikus; done
+   ```
+
+   Nothing deletes them on its own; they show under **Clean up** on
+   **Backups**.
+3. **A backup set.** On **Backups**, choose **Back up now**.
+4. **Logs.** Save the journal for the window of the incident, with
+   `<start>` the time you wrote down:
+
+   ```
+   sudo journalctl -u portikus-api -u portikus-worker -u portikus-controller -u portikus-dex -u caddy --since "<start>" -o json > journal-incident.json
+   sudo journalctl -u 'portikus-root-shell@*' --since "<start>" > root-shell-incident.txt
+   ```
+
+5. **The audit trail.** On **Audit** (`/admin/audit`), filter by
+   **Person** or by **Action starts with**, such as `user.`, `api_key.` or
+   `admin.root_shell`; choosing a row's target shows every event for that
+   target. The **Via** column says whether a change came from a browser
+   session or an API key (with its first characters). There is no export
+   button: keep the database dump from step 1, or page the `audit.list`
+   operation with a read-scope key.
+
+### Eradicate
+
+- **Secrets an admin page holds.** Each is write-only; enter a new value
+  to replace it: the client secret and Google service-account key on
+  **Sign-in**, the Docker Hub credential on **Docker**, the DNS credential
+  on **Certificate**, the SMTP password and the webhook, Teams, ntfy and
+  Pushover secrets under **Settings**, **Email and alerts**, and the
+  provider key on **AI**. Make the new value at the provider first and
+  revoke the old one there.
+- **Install secrets.** For the client secrets, the LDAP bind password or
+  the Cloudflare token, edit `/etc/portikus/secrets.yaml` and run
+  `sudo portikus setup` (docs/INSTALL.md, "Changing your answers").
+- **Passwords.** For a Dex password account, **Reset password…** in its
+  menu makes a new one and signs the person out everywhere; they must
+  change it at the next sign-in.
+- **Workspace.** **Rebuild workspace** recreates it from the current
+  image and keeps projects and home; **Reset Docker** empties Docker. Do
+  either only after step 2 above. Each start gives the workspace a new
+  agent token, so an old one is worthless.
+- **Not rotatable today:** the session cookie secret, the controller
+  token, the Dex client secret, the LTI (Learning Tools Interoperability)
+  tool key and the registry events token. Never delete
+  `/etc/portikus/second-factor.key`: it seals every second factor and the
+  AI key. The database has no password; it accepts only local Unix-socket
+  connections.
+
+### Recover
+
+- **One person's files.** In their panel, **Restore from backup** puts a
+  backup copy beside their live files; **Replace home** swaps the whole
+  home and keeps the old one ("Restore").
+- **Their account.** **Unarchive workspace…** and **Enable account…**
+  give access back. API keys revoked stay revoked; the person makes new
+  ones.
+- **The whole server.** Restore runs only onto a fresh install, never
+  over a site in use: follow docs/INSTALL.md, "Rebuilding from an off-site
+  backup" (`sudo portikus restore --check STAMP`, then
+  `sudo portikus restore STAMP`). It revokes every API key, and everyone
+  signs in again.
+
+### Review
+
+Read the **Audit** tab for the whole window again, write down what was
+done and when, and file an issue for anything this runbook lacked. Delete
+the incident snapshots and dumps once the institution no longer needs
+them.
+
 ## Routine checks
 
 **Daily, on the lab VM:**
@@ -2294,11 +2531,15 @@ settings must end as they began.
 - Run `sudo portikus restore --check <timestamp>` on the lab VM for the
   newest set, to prove the key still opens it.
 - Look for workspaces in `error` on the admin page.
+- If an administrator alert says a newer Incus release is available, see
+  "Upgrading Incus".
 - Until the class starts, run `make security-test` on the lab VM with the
   variables in "The lab VM". Once it starts, never run it there.
 
 **Monthly** (SPEC.md section 24.12):
 
+- Run `sudo portikus versions` on the lab VM and read the list against
+  the vulnerability notices you follow (SECURITY.md has the target).
 - Check for new Dex releases. An upgrade is a pull request that bumps
   `dex_version` and `dex_commit` in `infra/ansible/site.yml` together,
   after reading the release notes. CI's Dex sign-in job tests it, then

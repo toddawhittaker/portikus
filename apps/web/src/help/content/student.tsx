@@ -277,8 +277,10 @@ export const STUDENT_HELP: HelpPart = {
 						Apple for Safari. Portikus does not receive the audio and keeps no record of
 						what you said. Firefox and Brave do not offer voice input, so the button
 						does not appear there, and neither does it when your administrator has
-						turned voice input off. The first time, the browser asks to use your
-						microphone.
+						turned voice input off. The microphone also stays hidden while Portikus
+						cannot load the site's settings, because your browser cannot know whether
+						your administrator turned it off. The first time, the browser asks to use
+						your microphone.
 					</p>
 				</>
 			),
@@ -719,7 +721,47 @@ export const STUDENT_HELP: HelpPart = {
 							<strong>Password</strong> appears when your account has a Portikus
 							password, and changes it.
 						</li>
+						<li>
+							<strong>Two-factor sign-in</strong> appears with Password. It lists your
+							sign-in methods, adds an authenticator app or a passkey, and shows your
+							recovery codes. Adding, renaming or removing a sign-in method asks you to
+							confirm with a code first, unless you did in the last 30 minutes. This
+							protects your account if someone else gets hold of a signed-in browser.
+							You cannot remove your last method.
+						</li>
 					</ul>
+				</>
+			),
+		},
+		{
+			id: "student-retention",
+			group: "Settings and support",
+			title: "How long your work is kept",
+			body: (
+				<>
+					<p>
+						When all your courses have closed, or you have left them, Portikus keeps
+						your account, workspace and projects for a period your administrator sets
+						(24 months unless they change it). About 30 days before that period ends,
+						Portikus emails you the deletion date and a link to a page where you can
+						download your projects. The email says nothing else. Portikus deletes your
+						work only after sending that email and waiting 30 days, and never without
+						it. If you join a new course before then, nothing is deleted.
+					</p>
+					<p>
+						Once your courses have closed, signing in shows a{" "}
+						<strong>Course closed</strong> page instead of your workspace. It lists your
+						projects, archived ones included, with a <strong>Download</strong> button
+						for each, which gives you a zip. There is no terminal, editor or chat there.
+						Download what you want to keep before the date in the email.
+					</p>
+					<p>
+						After the date, your account and workspace are gone and Portikus cannot
+						bring them back for you. Copies in Portikus's backups run out on their own
+						schedule, and your administrator may keep whole-server backups longer.
+						Instructors and administrators are not deleted this way, and an
+						administrator can ask that your data be kept.
+					</p>
 				</>
 			),
 		},
@@ -816,6 +858,12 @@ export const STUDENT_HELP: HelpPart = {
 					<li>
 						<strong>Your session ended</strong>: sign in again. Your projects are where
 						you left them.
+					</li>
+					<li>
+						<strong>An older account uses this sign-in</strong>: your site changed its
+						sign-in provider, and an account made under the old one has the same ID as
+						you. You are not signed in. Ask your administrator, who has been told. If
+						you have an invitation, it works once this is sorted out.
 					</li>
 					<li>
 						<strong>Something else</strong>: every message that pops up is kept in{" "}

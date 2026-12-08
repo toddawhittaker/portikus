@@ -1,4 +1,4 @@
-import { access, statfs } from "node:fs/promises";
+import { access, readFile, statfs } from "node:fs/promises";
 import { type Database, notifyAdministrators } from "@portikus/db";
 import { errorMessage, type Logger } from "@portikus/observability";
 import type { Kysely } from "kysely";
@@ -15,6 +15,12 @@ const ALERT_SOURCES_SECONDS = 60;
 /** Debian's flag file for an update that needs a reboot (SPEC.md section 24.4). */
 const REBOOT_REQUIRED_FILE = "/run/reboot-required";
 
+/** Written daily by the root Incus check; the worker only reads it (SPEC.md section 24.4). */
+const INCUS_STATUS_FILE = "/var/lib/portikus/incus-check/status.json";
+
+/** A Debian version as apt prints it; the root check applies the same rule. */
+const DEB_VERSION = /^[0-9][A-Za-z0-9.+~:-]{0,99}$/;
+
 /** Failed sign-ins counted over this window... */
 export const SIGNIN_WINDOW_MINUTES = 15;
 /** ...raise an alert when they reach this many. */
@@ -28,6 +34,7 @@ export interface AlertSourceOptions {
 	logger: Logger;
 	now?: () => Date;
 	rebootFile?: string;
+	incusStatusFile?: string;
 	/** Percent of the root filesystem in use; replaceable in tests. */
 	rootFsPercent?: () => Promise<number>;
 }
@@ -38,6 +45,22 @@ export async function rootFsUsedPercent(): Promise<number> {
 	const used = s.blocks - s.bfree;
 	const total = used + s.bavail;
 	return total === 0 ? 0 : (used / total) * 100;
+}
+
+/** The installed and candidate Incus versions, or null when the file is missing or not as written. */
+async function readIncusStatus(
+	path: string,
+): Promise<{ installed: string; candidate: string } | null> {
+	try {
+		const parsed: unknown = JSON.parse(await readFile(path, "utf8"));
+		if (typeof parsed !== "object" || parsed === null) return null;
+		const { installed, candidate } = parsed as Record<string, unknown>;
+		if (typeof installed !== "string" || !DEB_VERSION.test(installed)) return null;
+		if (typeof candidate !== "string" || !DEB_VERSION.test(candidate)) return null;
+		return { installed, candidate };
+	} catch {
+		return null;
+	}
 }
 
 async function fileExists(path: string): Promise<boolean> {
@@ -79,7 +102,11 @@ export async function countSignInFailures(
 	return Number(row.n);
 }
 
-type AlertFlag = "alert_reboot_raised" | "alert_signin_raised" | "alert_root_fs_raised";
+type AlertFlag =
+	| "alert_reboot_raised"
+	| "alert_signin_raised"
+	| "alert_root_fs_raised"
+	| "alert_incus_raised";
 
 /**
  * Build the tick. Whether each alert is raised is kept in the settings row, so
@@ -93,12 +120,18 @@ export function createAlertSources(options: AlertSourceOptions): () => Promise<v
 	const now = options.now ?? (() => new Date());
 	const rebootFile = options.rebootFile ?? REBOOT_REQUIRED_FILE;
 	const rootFsPercent = options.rootFsPercent ?? rootFsUsedPercent;
+	const incusStatusFile = options.incusStatusFile ?? INCUS_STATUS_FILE;
 
 	async function raisedFlags(): Promise<Record<AlertFlag, boolean>> {
 		// A missing row throws, so the tick logs it instead of re-announcing every time.
 		return db
 			.selectFrom("settings")
-			.select(["alert_reboot_raised", "alert_signin_raised", "alert_root_fs_raised"])
+			.select([
+				"alert_reboot_raised",
+				"alert_signin_raised",
+				"alert_root_fs_raised",
+				"alert_incus_raised",
+			])
 			.where("id", "=", 1)
 			.executeTakeFirstOrThrow();
 	}
@@ -175,6 +208,24 @@ export function createAlertSources(options: AlertSourceOptions): () => Promise<v
 					);
 				},
 			);
+
+			// No usable file means no news either way, so the flag keeps its value.
+			const incus = await readIncusStatus(incusStatusFile);
+			if (incus) {
+				await track(
+					"alert_incus_raised",
+					incus.installed !== incus.candidate,
+					raised.alert_incus_raised,
+					async () => {
+						await notifyAdministrators(db, {
+							tone: "warning",
+							title: `A newer Incus release is available: ${incus.candidate}`,
+							body: `This server runs ${incus.installed}. Incus is the isolation boundary for workspaces, so it is updated by hand; the operator runbook has the steps.`,
+						});
+						logger.info(incus, "newer Incus release alert raised");
+					},
+				);
+			}
 		} catch (e) {
 			logger.warn({ error: errorMessage(e) }, "alert source check failed");
 		}
