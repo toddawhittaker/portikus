@@ -117,8 +117,7 @@ test("at 320 px wide the cold sentence wraps inside the chat pane, in both theme
 			return {
 				inPane: text.left >= box.left - 1 && text.right <= box.right + 1,
 				inWindow: text.right <= window.innerWidth + 1,
-				noPageScroll:
-					document.documentElement.scrollWidth <= window.innerWidth,
+				noPageScroll: document.documentElement.scrollWidth <= window.innerWidth,
 				wrapped: text.height > 24,
 			};
 		});
