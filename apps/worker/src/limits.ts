@@ -20,8 +20,8 @@ export interface LimitsSyncOptions {
 }
 
 /**
- * Build the tick that sets each workspace's own CPU, memory and process
- * limits on its instance (SPEC.md section 20.1). The API writes
+ * Build the tick that sets each workspace's own CPU, memory, process and
+ * network limits on its instance (SPEC.md sections 19.4, 20.1). The API writes
  * `limits_config`; this compares it with `limits_applied`, asks the
  * controller to set the instance keys (a missing key removes the instance's
  * own value, so the profile applies), and records the result. Incus applies
@@ -77,6 +77,7 @@ export function createLimitsSync(options: LimitsSyncOptions): () => Promise<void
 				cpu: wanted.cpu ?? null,
 				memoryMiB: wanted.memoryMiB ?? null,
 				processes: wanted.processes ?? null,
+				networkMbit: wanted.networkMbit ?? null,
 			});
 		} catch (e) {
 			const errorCode = controllerErrorCode(e);

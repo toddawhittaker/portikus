@@ -11,7 +11,8 @@ import { DraftFields } from "./DraftFields.js";
 /** The terminals unit's own TasksMax, which a higher process limit does not raise (SPEC.md section 19.3). */
 const TERMINALS_TASKS_MAX = 1700;
 
-export type LimitKey = keyof UpdateLimitsRequest;
+/** The network field is not in this dialog yet (SPEC.md section 19.4); a save without it keeps the stored cap. */
+export type LimitKey = Exclude<keyof UpdateLimitsRequest, "networkMbit">;
 
 const LIMIT_FIELDS: {
 	key: LimitKey;

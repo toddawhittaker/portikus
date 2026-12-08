@@ -1125,6 +1125,54 @@ describe("per-workspace limits", () => {
 		expect((await storedLimits()).limits_config).toBeNull();
 	});
 
+	// SPEC.md 19.4: one cap for both directions, in the same limits set.
+	dbTest(
+		"a network cap is stored, kept by a body without it, cleared by null, and shown in effect",
+		async () => {
+			await testDb.db
+				.insertInto("health_samples")
+				.values({
+					sample: JSON.stringify(
+						sample({
+							profileLimits: {
+								cpu: "2",
+								memory: "4GiB",
+								processes: "2000",
+								network: "200Mbit",
+							},
+						}),
+					),
+				})
+				.execute();
+			expect((await detail()).json().workspace.networkMbit).toBe(200);
+
+			expect((await putLimits({ ...NO_LIMITS, networkMbit: 20 })).statusCode).toBe(204);
+			expect((await storedLimits()).limits_config).toEqual({ networkMbit: 20 });
+			const body = (await detail()).json();
+			expect(body.limitsConfig).toEqual({ networkMbit: 20 });
+			expect(body.workspace.networkMbit).toBe(20);
+
+			// A body without the field, as the dialog sends before it has one, keeps the cap.
+			expect((await putLimits({ ...NO_LIMITS, cpu: 2 })).statusCode).toBe(204);
+			expect((await storedLimits()).limits_config).toEqual({ cpu: 2, networkMbit: 20 });
+
+			expect((await putLimits({ ...NO_LIMITS, networkMbit: null })).statusCode).toBe(
+				204,
+			);
+			expect((await storedLimits()).limits_config).toBeNull();
+			expect((await detail()).json().workspace.networkMbit).toBe(200);
+
+			for (const networkMbit of [0, 10001, 2.5, "20"]) {
+				const res = await putLimits({ ...NO_LIMITS, networkMbit });
+				expect(res.statusCode).toBe(400);
+			}
+			expect((await putLimits({ ...NO_LIMITS, networkMbit: 10000 })).statusCode).toBe(
+				204,
+			);
+			expect((await putLimits({ ...NO_LIMITS, networkMbit: 1 })).statusCode).toBe(204);
+		},
+	);
+
 	dbTest("more CPUs than the host has are refused", async () => {
 		await testDb.db
 			.insertInto("health_samples")

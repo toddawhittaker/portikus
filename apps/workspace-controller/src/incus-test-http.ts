@@ -128,7 +128,10 @@ export function isolatedInstance(
 export interface FakeHostNetwork {
 	bridge: { type: string; managed: boolean; config: Record<string, string> };
 	/** The workspace profile as Incus serves it. */
-	profile: { config: Record<string, string> };
+	profile: {
+		config: Record<string, string>;
+		devices?: Record<string, Record<string, string>>;
+	};
 	leases: Array<{ hwaddr: string; address: string; type?: string }>;
 	/** Null leaves the instance list to the test's own handler. */
 	others: Array<{

@@ -3255,6 +3255,8 @@ Added by Epic 14.3 (ADR 0032). The guard slows a workspace that keeps its CPUs b
 
 **Per-workspace limits (Epic 24).** An administrator can set one workspace's CPU count (1 to 64), memory (512 to 262,144 MiB) and process ceiling (500 to 32,768) in the nullable jsonb column `workspaces.limits_config`; a missing key uses the Incus profile. A worker sync, like the quota sync, applies the change and records it in `limits_applied`. The controller sets or removes `limits.cpu`, `limits.memory` and `limits.processes` on the instance, never on the profile, and Incus applies them live to a running workspace. The controller refuses more CPUs than the host has. Lowering memory below what the workspace uses makes the kernel stop its biggest process (section 19.3), and the dialog says so before Save. A CPU change while throttled rewrites the throttle's allowance from its share in the same transaction; clearing the CPU override recomputes it from the profile's CPU count (a CPU set such as `0-3` counts as four), or the host's when none is readable. A process ceiling above 1,700 does not raise the terminals unit's own `TasksMax` (section 19.3), and the dialog says so. The guard's averages use the instance's own CPU limit, so an override counts.
 
+Added by Epic 91 (#915): the same set holds a network cap, `networkMbit`, from 1 to 10,000 Mbit/s, one value for both directions. Without it the workspace profile's `eth0` limits apply, 200 Mbit/s each way (`workspace_network_limit`, set by Ansible; docs/CAPACITY.md, "Network bandwidth"). Incus cannot override one key of a profile device, so the controller gives the instance an `eth0` of its own: the profile's `eth0` copied in full when the cap is set, its parent and both `security.*_filtering` keys included, with `limits.ingress` and `limits.egress` set to the cap. Clearing the cap removes that device, so the profile's applies again; the profile itself is never written. Incus updates only the limits of an existing NIC, so a change applies to a running workspace without a restart; `infra/tests/bandwidth.sh` checks on the rehearsal VM that the NIC stays up. The start's isolation check (section 24.4) checks the instance's `eth0` as it checks the profile's: a bridged NIC on the workspace bridge with both filters on, and an instance's own limits only in whole Mbit/s within that range. Incus limits a NIC, not a destination, so traffic to the Docker pull cache, Squid and dnsmasq on the VM counts too. `PUT /admin/workspaces/:id/limits` without `networkMbit` keeps the stored cap. The cap is a fixed limit, not a penalty, so it raises no notice: the owner's workspace view and the admin workspace list carry the cap in effect (`networkMbit`, the override or else the profile's from the newest host sample, null when unknown), shown in the student's Monitor as "Network: up to N Mbit/s each way" and in the Workspaces table.
+
 Added by the 2026-12 security review (#2470): the noisy-neighbour run of section 25.2 checks that these controls keep one abusive workspace from slowing its neighbours.
 
 ## 20. Administration
@@ -5747,6 +5749,12 @@ every egress mode and survives an nftables restart.
 | Mail (TCP 25, 465, 587) | blocked unless `portikus_workspace_mail_allowed` is set |
 | New connections | 20 a second per workspace |
 | Packets outside established TCP | 5,000 a second per workspace |
+| Bandwidth | 200 Mbit/s each way (Incus NIC limits, per-workspace override, section 19.4) |
+
+The bandwidth cap is set on the workspace's network interface by Incus,
+not by this table. Established TCP streams skip the packet meter because
+the cap meters them, and the upload cap runs before the bridge's
+prerouting hook, so the table only sees packets that passed it.
 
 Drops are counted per workspace and logged at a limited rate with the
 prefix `portikus-ws-`; the admin Logs tab shows them as Network warnings.

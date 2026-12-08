@@ -30,6 +30,7 @@ export function summary(
 		pendingOperation: null,
 		cpuThrottle: null,
 		memoryFlag: null,
+		networkMbit: 200,
 		...overrides,
 	};
 }

@@ -101,6 +101,7 @@ export async function readHostSnapshot(
 			cpu: str(profile.config?.["limits.cpu"]),
 			memory: str(profile.config?.["limits.memory"]),
 			processes: str(profile.config?.["limits.processes"]),
+			network: str(profile.devices?.eth0?.["limits.egress"]),
 		},
 		image,
 		instances: instances.map((inst) => ({

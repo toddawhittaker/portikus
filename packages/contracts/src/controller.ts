@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { InstanceProcess, LimitCpu, LimitMemoryMiB, LimitProcesses } from "./admin.js";
+import {
+	InstanceProcess,
+	LimitCpu,
+	LimitMemoryMiB,
+	LimitNetworkMbit,
+	LimitProcesses,
+} from "./admin.js";
 import { WorkspaceDockerConfig } from "./docker-cache.js";
 import { Timezone } from "./settings.js";
 
@@ -301,6 +307,8 @@ export const SetInstanceLimitsRequest = z
 		cpu: LimitCpu.nullable(),
 		memoryMiB: LimitMemoryMiB.nullable(),
 		processes: LimitProcesses.nullable(),
+		/** Set on the instance's own eth0, a copy of the profile's (SPEC.md section 19.4). */
+		networkMbit: LimitNetworkMbit.nullable(),
 	})
 	.strict();
 export type SetInstanceLimitsRequest = z.infer<typeof SetInstanceLimitsRequest>;

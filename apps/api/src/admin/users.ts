@@ -7,7 +7,10 @@ import { revokeAccountEmailTokens } from "../account-email/tokens.js";
 import type { ServerDeps } from "../deps.js";
 import { sendError } from "../http.js";
 import { REMOVED_NAMESPACE } from "../site/removed-namespace.js";
-import { countActiveByWorkspace } from "../workspaces/workspace-view.js";
+import {
+	countActiveByWorkspace,
+	loadSiteNetworkMbit,
+} from "../workspaces/workspace-view.js";
 import { accountFlags, groupByEmail } from "./markers.js";
 import { loadImageFacts, toWorkspaceSummary } from "./workspace-summary.js";
 
@@ -137,6 +140,7 @@ export async function listAdminUsers({
 	const active = await countActiveByWorkspace(db, config);
 	const byOwner = new Map(workspaces.map((row) => [row.owner_user_id, row]));
 	const facts = await loadImageFacts(db);
+	const siteNetworkMbit = await loadSiteNetworkMbit(db);
 	const defaults = {
 		homeGiB: config.WORKSPACE_HOME_SIZE_GIB,
 		dockerGiB: config.WORKSPACE_DOCKER_SIZE_GIB,
@@ -169,7 +173,13 @@ export async function listAdminUsers({
 			dexLocal: isDexLocal(user, dexUserIds),
 			upstream: upstreamState(user),
 			workspace: workspace
-				? toWorkspaceSummary(workspace, active.get(workspace.id) ?? 0, facts, defaults)
+				? toWorkspaceSummary(
+						workspace,
+						active.get(workspace.id) ?? 0,
+						facts,
+						defaults,
+						siteNetworkMbit,
+					)
 				: null,
 		};
 	});

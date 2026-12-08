@@ -86,6 +86,15 @@ beforeEach(() => {
 					"limits.processes": "2000",
 					"security.nesting": "true",
 				},
+				devices: {
+					eth0: {
+						type: "nic",
+						nictype: "bridged",
+						parent: "portikus-ws",
+						"limits.ingress": "200Mbit",
+						"limits.egress": "200Mbit",
+					},
+				},
 			}),
 		},
 		"GET /1.0/images/aliases/portikus": {
@@ -173,7 +182,7 @@ test("the snapshot reads the host, pool, profile, image and instances", async ()
 			totalBytes: 96439631872,
 			metadataPercent: 12.5,
 		},
-		profileLimits: { cpu: "2", memory: "4GB", processes: "2000" },
+		profileLimits: { cpu: "2", memory: "4GB", processes: "2000", network: "200Mbit" },
 		image: { fingerprint: FP, serial: "2026.09.9" },
 		instances: [
 			{ name: "ws-aaaaaaaaaaaa", imageFingerprint: FP, imageSerial: "2026.09.9" },
@@ -202,7 +211,12 @@ test("missing profile limits and resource figures fall back safely", async () =>
 	routes["GET /1.0/profiles/workspace"] = { status: 200, body: sync({ config: {} }) };
 	routes["GET /1.0/resources"] = { status: 200, body: sync({}) };
 	const snap = await provider().hostSnapshot();
-	expect(snap.profileLimits).toEqual({ cpu: null, memory: null, processes: null });
+	expect(snap.profileLimits).toEqual({
+		cpu: null,
+		memory: null,
+		processes: null,
+		network: null,
+	});
 	expect(snap.cpuCount).toBe(1);
 	expect(snap.memory).toEqual({ usedBytes: 0, totalBytes: 0 });
 });

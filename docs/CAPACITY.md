@@ -285,6 +285,8 @@ The heavy security tests check this. Workspaces `a` and `b` each fill their CPUs
 
 Each workspace's network interface is limited to 200 Mbit/s in each direction, about 25 MB/s (`workspace_network_limit` in `infra/ansible/site.yml`, set as `limits.ingress` and `limits.egress` on the workspace profile's `eth0`). No single workspace can then fill the VM's uplink, which every student shares to reach the site and each other's previews, while Docker image pulls and previews stay comfortable. Changing the value and running `make configure-vm` applies it to running workspaces too.
 
+An administrator can give one workspace a different cap, from 1 to 10,000 Mbit/s, in its Limits dialog (SPEC.md section 19.4). It is one value for both directions, set as the workspace's own copy of the profile's `eth0` with the new limits; clearing it goes back to the profile's value. A workspace with its own cap keeps it when the site value changes. The cap counts everything that crosses the workspace's interface, including cached Docker pulls from the pull cache on the VM, because Incus limits an interface, not a destination; at 200 Mbit/s a cached pull is still quick. The student's Monitor shows the cap in effect, and the admin Workspaces table shows it for each workspace. `infra/tests/bandwidth.sh` measures the cap on the rehearsal VM: a download through Squid, a cached pull and an upload, a live change, clearing it, and a restart.
+
 The connection-tracking table (262,144 entries) and the DNS and DHCP service on the workspace bridge are still shared by all workspaces. There is no sign of pressure on either, so neither has a per-workspace limit.
 
 ## When the storage pool fills
