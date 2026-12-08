@@ -13,12 +13,15 @@ export interface AdminIndexEntry {
 	/** Other names for it: what a person might type that the label does not say. */
 	keywords: readonly string[];
 	/**
-	 * Set when the section is drawn only in some states of the site, in words
-	 * ("while LDAP is the provider"). A result for it lands on the tab's
-	 * heading when the section is not there, and the render test skips it.
+	 * Set when the section is drawn only in some states of the site. The
+	 * search offers it only in that state (`reachableEntries`), and the
+	 * render test skips it.
 	 */
-	when?: string;
+	when?: SiteState;
 }
+
+/** A state of the site that decides whether a section is drawn. */
+type SiteState = "ldap";
 
 /** One section of a tab. */
 function section(
@@ -26,7 +29,7 @@ function section(
 	id: string,
 	label: string,
 	keywords: readonly string[] = [],
-	when?: string,
+	when?: SiteState,
 ): AdminIndexEntry {
 	return when === undefined
 		? { tab, id, label, keywords }
@@ -55,6 +58,12 @@ export const ADMIN_INDEX: readonly AdminIndexEntry[] = [
 		"workspaces",
 		"invite",
 		"roles",
+		// The Network column steps aside in a narrow table, so its figure has no section to land on.
+		"network limit",
+		"bandwidth",
+		"speed",
+		"throttle",
+		"mbit",
 	]),
 	section("users", "end-all-sessions", "End every session", [
 		"incident",
@@ -62,13 +71,6 @@ export const ADMIN_INDEX: readonly AdminIndexEntry[] = [
 		"log out",
 		"sessions",
 		"revoke",
-	]),
-	section("users", "admin-users-network", "Network limit", [
-		"column",
-		"bandwidth",
-		"speed",
-		"throttle",
-		"mbit",
 	]),
 	tabEntry("keys", ["api keys", "tokens", "revoke", "expire", "access tokens"]),
 	tabEntry("health", ["status", "disk", "memory", "cpu", "incident", "attention"]),
@@ -108,12 +110,17 @@ export const ADMIN_INDEX: readonly AdminIndexEntry[] = [
 		"health",
 	]),
 	section("backups", "backups-sets-title", "Backup sets", ["nightly", "delete"]),
-	section("backups", "backups-snapshots-title", "Pre-change snapshots", ["rollback"]),
-	section("backups", "backups-kept-title", "Kept homes", [
+	// Snapshots, kept homes and database dumps sit inside the closed "Clean up" disclosure, so they are found at its heading.
+	section("backups", "backups-cleanup-title", "Clean up", [
+		"pre-change snapshots",
+		"rollback",
+		"kept homes",
 		"deleted students",
 		"archive",
+		"pre-change database dumps",
+		"database",
+		"delete",
 	]),
-	section("backups", "backups-dumps-title", "Pre-change database dumps", ["database"]),
 	section("backups", "backups-restores-title", "Restores", ["restore", "recover"]),
 	tabEntry("image", ["base image", "rebuild", "packages", "versions"]),
 	section("image", "image-packages-title", "Packages students add", [
@@ -151,7 +158,7 @@ export const ADMIN_INDEX: readonly AdminIndexEntry[] = [
 		"admin-signin-ldap",
 		"Moving to a new directory?",
 		["ldap", "carry over", "directory", "migrate", "link accounts"],
-		"LDAP is the sign-in provider in force",
+		"ldap",
 	),
 	tabEntry("address", ["domain", "hostname", "dns", "url", "ip address"]),
 	tabEntry("ai", ["assistant", "model", "provider", "chat"]),
@@ -240,10 +247,22 @@ export const ADMIN_INDEX: readonly AdminIndexEntry[] = [
 
 /**
  * The entries a signed-in administrator can reach: the Root shell tab shows
- * only on a server that offers root shells (ADR 0051), so its entry does too.
+ * only on a server that offers root shells (ADR 0051), so its entry does too,
+ * and a section drawn only while LDAP is the sign-in provider is offered only
+ * then, so no result goes to a section that is not there.
  */
-export function reachableEntries(rootShell: boolean): readonly AdminIndexEntry[] {
-	return ADMIN_INDEX.filter((entry) => entry.tab !== "shell" || rootShell);
+export function reachableEntries(
+	rootShell: boolean,
+	ldap: boolean,
+): readonly AdminIndexEntry[] {
+	return ADMIN_INDEX.filter(
+		(entry) => (entry.tab !== "shell" || rootShell) && (entry.when !== "ldap" || ldap),
+	);
+}
+
+/** True when `id` is a section of `tab` the index names; an address names nothing else. */
+export function isIndexId(tab: AdminTab, id: string): boolean {
+	return ADMIN_INDEX.some((entry) => entry.tab === tab && entry.id === id);
 }
 
 /** The rail group a tab belongs to, such as "Site" for Settings. */

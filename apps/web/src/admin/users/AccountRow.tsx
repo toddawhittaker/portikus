@@ -118,21 +118,41 @@ export function AccountRow({
 				className="py-2 whitespace-nowrap text-sm text-ink-muted"
 				data-testid={`account-network-${user.id}`}
 			>
-				{workspace?.networkMbit
-					? `${workspace.networkMbit.toLocaleString("en-US")} Mbit/s`
-					: "—"}
+				{workspace?.networkMbit ? (
+					`${workspace.networkMbit.toLocaleString("en-US")} Mbit/s`
+				) : (
+					<Dash meaning={workspace ? "Not known" : "No workspace"} />
+				)}
 			</td>
 			<td
 				className="py-2 whitespace-normal text-sm text-ink-muted"
 				data-testid={`account-activity-${user.id}`}
 			>
-				{workspace ? activityText(workspace, now) : "—"}
+				{workspace ? (
+					<ActivityText text={activityText(workspace, now)} />
+				) : (
+					<Dash meaning="No workspace" />
+				)}
 			</td>
 			<td className="pk-cell-actions py-2">
 				<AccountMenu user={user} currentUserId={currentUserId} onConfirm={onConfirm} />
 			</td>
 		</tr>
 	);
+}
+
+/** A dash that a screen reader can say what it stands for. */
+function Dash({ meaning }: { meaning: string }) {
+	return (
+		<span role="img" aria-label={meaning}>
+			—
+		</span>
+	);
+}
+
+/** Activity text; the dash it is when nobody has opened the workspace says so. */
+function ActivityText({ text }: { text: string }) {
+	return text === "—" ? <Dash meaning="Never opened" /> : text;
 }
 
 /** "Administrator (from SSO)": the role on the first line, where it came from under it in the quiet style. */

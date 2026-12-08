@@ -94,10 +94,12 @@ function UploadForm() {
 	// Kept here, not in the mutation, which is reset so the file's keys leave the cache.
 	const [result, setResult] = useState<AgentKeyUploadRow[] | null>(null);
 	const [failure, setFailure] = useState<string | null>(null);
+	// Set before the file is read, so a second click while it is being read sends nothing.
+	const sending = useRef(false);
 
 	async function submit(event: React.FormEvent) {
 		event.preventDefault();
-		if (upload.isPending) return;
+		if (sending.current || upload.isPending) return;
 		const noProvider = provider === "" ? "Choose a provider." : null;
 		const badFile = !file
 			? "Choose a CSV file."
@@ -115,7 +117,15 @@ function UploadForm() {
 		// The last upload's rows must not sit beside this one's outcome.
 		setResult(null);
 		setFailure(null);
-		const csv = await file.text();
+		sending.current = true;
+		let csv: string;
+		try {
+			csv = await file.text();
+		} catch (error) {
+			sending.current = false;
+			setFailure(errorText(error));
+			return;
+		}
 		upload.mutate(
 			{ provider, csv },
 			{
@@ -125,7 +135,10 @@ function UploadForm() {
 					setFileField((n) => n + 1);
 				},
 				onError: (error) => setFailure(errorText(error)),
-				onSettled: () => upload.reset(),
+				onSettled: () => {
+					sending.current = false;
+					upload.reset();
+				},
 			},
 		);
 	}

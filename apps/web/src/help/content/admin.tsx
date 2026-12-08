@@ -134,9 +134,9 @@ export const ADMIN_HELP: HelpPart = {
 					<strong>Edit quotas</strong> grows the home or Docker allocation. Sizes can
 					only grow. <strong>Edit limits</strong> sets the most CPU, memory, processes
 					and network speed one workspace may use; a blank field uses the site value.{" "}
-					<strong>Network</strong> is in megabits a second, one value for both
-					directions, and cached Docker pulls count. The <strong>Network</strong> column
-					of the Users tab shows the value in force. A change takes effect within a few
+					<strong>Network</strong> is in megabits a second, one value that applies each
+					way, and cached Docker pulls count. The <strong>Network</strong> column of the
+					Users tab shows the value in force. A change takes effect within a few
 					seconds.
 				</p>
 			),

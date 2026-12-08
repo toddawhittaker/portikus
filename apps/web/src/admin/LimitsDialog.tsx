@@ -44,7 +44,7 @@ const LIMIT_FIELDS: {
 		unit: "Mbit/s",
 		min: 1,
 		max: 10000,
-		hint: "Both directions. Cached Docker pulls count too.",
+		hint: "Up to this much each way. Cached Docker pulls count too.",
 	},
 ];
 

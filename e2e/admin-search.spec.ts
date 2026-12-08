@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { ADMIN_INDEX } from "../apps/web/src/admin/search/adminIndex";
+import { ADMIN_INDEX, whereOf } from "../apps/web/src/admin/search/adminIndex";
 import { ADMIN_TABS } from "../apps/web/src/admin/tabs";
 import {
 	BACKUP_CHANNEL_LOCK,
@@ -38,6 +38,40 @@ async function openAdmin(page: Page, path = "/admin/users") {
 	await page.goto(path);
 	await expect(page.getByRole("heading", { level: 2 }).first()).toBeVisible({
 		timeout: 15_000,
+	});
+}
+
+/** The site's sign-in provider is LDAP as far as the page can tell; no file or setting of the site is touched. */
+async function withLdap(page: Page) {
+	await page.route("**/admin/signin", async (route) => {
+		const request = route.request();
+		if (request.method() !== "GET" || request.resourceType() === "document") {
+			return route.continue();
+		}
+		const response = await route.fetch();
+		const body = await response.json();
+		return route.fulfill({
+			response,
+			json: {
+				...body,
+				job: null,
+				current: {
+					provider: "ldap",
+					entraTenantId: null,
+					googleDomains: [],
+					oidcIssuer: null,
+					clientId: null,
+					clientSecretSet: false,
+					groupsClaim: null,
+					groups: {
+						student: "portikus-students",
+						instructor: "portikus-instructors",
+						admin: "portikus-administrators",
+					},
+					ldapHost: "ad.example.edu",
+				},
+			},
+		});
 	});
 }
 
@@ -148,7 +182,6 @@ for (const colorScheme of ["dark", "light"] as const) {
 					"ai-agent-keys-title",
 				],
 				["end every session", /\/admin\/users#end-all-sessions$/, "end-all-sessions"],
-				["network limit", /\/admin\/users#admin-users-network$/, "admin-users-network"],
 				["download audit", /\/admin\/audit#audit-export$/, "audit-export"],
 			];
 			for (const [query, url, id] of places) {
@@ -159,26 +192,65 @@ for (const colorScheme of ["dark", "light"] as const) {
 			}
 		});
 
-		test("a section this site does not draw lands on its tab's heading", async ({
+		test("the LDAP carry-over is not offered where LDAP is not the provider", async ({
 			page,
 		}) => {
-			// The LDAP carry-over shows only while LDAP is the provider in force.
+			await openAdmin(page);
+			await box(page).fill("new directory");
+			await expect(page.getByTestId("admin-search-none")).toContainText(
+				"new directory",
+			);
+			await expect(results(page)).toHaveCount(0);
+			await expect(page.getByTestId("admin-search-status")).toHaveText("No results");
+			// It is not on the Sign-in tab either, so no result could have landed on it.
+			await page.goto("/admin/signin");
+			await expect(page.locator("[data-admin-heading]")).toBeVisible();
+			await expect(page.locator("[id='admin-signin-ldap']")).toHaveCount(0);
+		});
+
+		test("where LDAP is the provider the carry-over is found, and takes focus", async ({
+			page,
+		}) => {
+			await withLdap(page);
 			await openAdmin(page);
 			await box(page).fill("new directory");
 			await expect(results(page).first()).toHaveText(/Moving to a new directory/);
 			await box(page).press("Enter");
 			await expect(page).toHaveURL(/\/admin\/signin#admin-signin-ldap$/);
-			await expect(page.locator("[id='admin-signin-ldap']")).toHaveCount(0);
-			await expect(page.locator("[data-admin-heading]")).toBeFocused({
-				timeout: 15_000,
-			});
-			await expect(page.locator("[data-admin-heading]")).toHaveText("Sign-in");
+			const group = page.locator("[id='admin-signin-ldap']");
+			await expect(group).toBeVisible({ timeout: 15_000 });
+			await expectLanded(page, "admin-signin-ldap");
 		});
+
+		for (const width of [1500, 1000, 700]) {
+			test(`the network limit is found at the Users tab at ${width} px, with the Network column drawn or not`, async ({
+				page,
+			}) => {
+				await page.setViewportSize({ width, height: 800 });
+				await openAdmin(page);
+				// The column steps aside in a table narrower than 50rem.
+				const column = page.getByTestId("admin-network-heading");
+				if (width >= 1500) await expect(column).toBeVisible();
+				else await expect(column).toBeHidden();
+
+				await box(page).fill("bandwidth");
+				await expect(results(page)).toHaveCount(1);
+				await expect(results(page).first()).toHaveText(/Users/);
+				await box(page).press("Enter");
+				await expect(page).toHaveURL(/\/admin\/users$/);
+				const heading = page.locator("[data-admin-heading]");
+				await expect(heading).toBeFocused({ timeout: 15_000 });
+				await expect(heading).toBeVisible();
+				await expect(heading).toHaveText("Users");
+			});
+		}
 
 		test("`/` opens the box from the page, but not from a text field", async ({
 			page,
 		}) => {
 			await openAdmin(page);
+			// With focus on a link in the rail.
+			await page.getByTestId("admin-tab-logs").focus();
 			await page.keyboard.press("/");
 			await expect(box(page)).toBeFocused();
 			await expect(box(page)).toHaveValue("");
@@ -192,6 +264,46 @@ for (const colorScheme of ["dark", "light"] as const) {
 			// On a link, it is the shortcut.
 			await page.getByTestId("admin-tab-keys").focus();
 			await page.keyboard.press("/");
+			await expect(box(page)).toBeFocused();
+		});
+
+		test("`/` does nothing with focus on the page body (WCAG 2.1.4)", async ({
+			page,
+		}) => {
+			await openAdmin(page);
+			await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+			await page.keyboard.press("/");
+			await expect(box(page)).not.toBeFocused();
+			// With focus in the content, it is the shortcut.
+			await page.getByTestId("admin-tab-keys").focus();
+			await page.keyboard.press("/");
+			await expect(box(page)).toBeFocused();
+		});
+
+		test("`/` is left alone while a confirm dialog is open", async ({ page }) => {
+			await openAdmin(page);
+			await page.getByTestId("end-all-sessions").click();
+			const dialog = page.getByRole("alertdialog").or(page.getByRole("dialog"));
+			await expect(dialog).toBeVisible();
+			await page.keyboard.press("/");
+			// The page behind a modal is hidden from the accessibility tree, so the box is found by its test id.
+			await expect(page.getByTestId("admin-search")).not.toBeFocused();
+			await expect(dialog).toBeVisible();
+			await page.keyboard.press("Escape");
+			await expect(dialog).toHaveCount(0);
+		});
+
+		test("Escape on an empty box that a click reached keeps focus in the box", async ({
+			page,
+		}) => {
+			await openAdmin(page);
+			await box(page).click();
+			await page.keyboard.press("Escape");
+			await expect(box(page)).toBeFocused();
+			await box(page).fill("keys");
+			await page.keyboard.press("Escape");
+			await expect(box(page)).toHaveValue("");
+			await page.keyboard.press("Escape");
 			await expect(box(page)).toBeFocused();
 		});
 
@@ -239,6 +351,40 @@ for (const colorScheme of ["dark", "light"] as const) {
 		}) => {
 			await openAdmin(page, "/admin/settings#settings-aup");
 			await expectLanded(page, "settings-aup");
+		});
+
+		test("Back to an address with a section jumps to it again", async ({ page }) => {
+			await openAdmin(page, "/admin/settings#settings-aup");
+			await expectLanded(page, "settings-aup");
+
+			await box(page).fill("smtp");
+			await box(page).press("Enter");
+			await expect(page).toHaveURL(/#settings-mail$/);
+			await expectLanded(page, "settings-mail");
+
+			await page.goBack();
+			await expect(page).toHaveURL(/#settings-aup$/);
+			await expectLanded(page, "settings-aup");
+			await page.goForward();
+			await expectLanded(page, "settings-mail");
+		});
+
+		test("an address that cannot be decoded still opens the page", async ({ page }) => {
+			await openAdmin(page, "/admin/settings#100%");
+			await expect(page.locator("[data-admin-heading]")).toHaveText("Settings", {
+				timeout: 15_000,
+			});
+			await expect(box(page)).toBeVisible();
+		});
+
+		test("an address naming something that is not a section of the index takes no focus", async ({
+			page,
+		}) => {
+			await openAdmin(page, "/admin/settings#admin-title");
+			await expect(page.locator("[data-admin-heading]")).toHaveText("Settings");
+			// Long enough for a jump to have landed, had there been one.
+			await page.waitForTimeout(1500);
+			await expect(page.locator("[id='admin-title']")).not.toBeFocused();
 		});
 
 		test("the results in the header float over the page, above the content", async ({
@@ -330,28 +476,65 @@ for (const colorScheme of ["dark", "light"] as const) {
 	});
 }
 
-/** Every id of a tab, once its data has arrived; the ones drawn only in some states of the site are not asked for. */
-async function missingOn(page: Page, tab: string): Promise<string[]> {
+/** The entries on `tab` the search offers on a site with no LDAP, or the ones that need it. */
+function entriesOn(tab: string, ldap: boolean) {
+	return ADMIN_INDEX.filter(
+		(entry) =>
+			entry.tab === tab && entry.id !== null && (entry.when === "ldap") === ldap,
+	);
+}
+
+/**
+ * What is wrong with the places the index names on one tab, once its data has
+ * arrived: each must be on the page, and a search for it must offer it once,
+ * land with focus on it, and leave it drawn.
+ */
+async function problemsOn(page: Page, tab: string, ldap = false): Promise<string[]> {
 	await page.goto(`/admin/${tab}`);
 	await expect(page.locator("[data-admin-heading]")).toBeVisible({ timeout: 15_000 });
-	const missing: string[] = [];
-	for (const entry of ADMIN_INDEX.filter((one) => one.tab === tab)) {
-		if (entry.id === null || entry.when) continue;
-		// A section draws once its tab's data has arrived.
-		const there = await page
-			.locator(`[id="${entry.id}"]`)
-			.waitFor({ state: "attached", timeout: 10_000 })
+	const problems: string[] = [];
+	for (const entry of entriesOn(tab, ldap)) {
+		const name = `${tab}: ${entry.label} (${entry.id})`;
+		const target = page.locator(`[id="${entry.id}"]`);
+		const there = await target.waitFor({ state: "attached", timeout: 10_000 }).then(
+			() => true,
+			() => false,
+		);
+		if (!there) {
+			problems.push(`${name} is not on the tab`);
+			continue;
+		}
+		await box(page).fill(entry.label);
+		const offered = results(page)
+			.filter({ has: page.locator(".pk-adminsearch-label", { hasText: entry.label }) })
+			.filter({ has: page.getByText(whereOf(entry), { exact: true }) });
+		// A label may be inside another ("Test" in "Test a host"): the one named exactly.
+		const exact = offered.filter({
+			has: page.getByText(entry.label, { exact: true }),
+		});
+		if ((await exact.count()) !== 1) {
+			problems.push(`${name} is not offered once`);
+			await box(page).fill("");
+			continue;
+		}
+		await exact.click();
+		const focused = await expect(target)
+			.toBeFocused({ timeout: 10_000 })
 			.then(
 				() => true,
 				() => false,
 			);
-		if (!there) missing.push(`${tab}: ${entry.label} (${entry.id})`);
+		if (!focused) problems.push(`${name} did not take focus`);
+		else if (!(await target.isVisible())) problems.push(`${name} is not visible`);
+		else if (!(await target.isEnabled())) problems.push(`${name} is disabled`);
 	}
-	return missing;
+	return problems;
 }
 
-test("every place the index names is on its tab", async ({ page }) => {
-	test.setTimeout(180_000);
+test("every place the index names is on its tab, offered, drawn and takes focus", async ({
+	page,
+}) => {
+	test.setTimeout(300_000);
 	// A renamed or removed section would leave a result that goes nowhere.
 	await page.emulateMedia({ colorScheme: "dark" });
 	await openAdmin(page);
@@ -359,14 +542,27 @@ test("every place the index names is on its tab", async ({ page }) => {
 		.getByTestId("admin-frame")
 		.getByRole("link")
 		.allInnerTexts();
-	const missing: string[] = [];
+	const problems: string[] = [];
 	for (const tab of ADMIN_TABS) {
 		// Backups draws its groups once a host has reported; the next test seeds that.
 		if (tab === "backups") continue;
 		if (tab === "shell" && !present.includes("Root shell")) continue;
-		missing.push(...(await missingOn(page, tab)));
+		problems.push(...(await problemsOn(page, tab)));
 	}
-	expect(missing).toEqual([]);
+	expect(problems).toEqual([]);
+});
+
+test("the places that need LDAP are offered, drawn and take focus where LDAP is the provider", async ({
+	page,
+}) => {
+	await withLdap(page);
+	await page.emulateMedia({ colorScheme: "dark" });
+	await openAdmin(page);
+	// Every state-dependent entry is for LDAP; a new state needs its own case here.
+	expect(ADMIN_INDEX.filter((entry) => entry.when).map((entry) => entry.when)).toEqual([
+		"ldap",
+	]);
+	expect(await problemsOn(page, "signin", true)).toEqual([]);
 });
 
 test.describe("with a backup host reporting", () => {
@@ -380,11 +576,12 @@ test.describe("with a backup host reporting", () => {
 	});
 
 	test("every place the index names on the Backups tab is there", async ({ page }) => {
+		test.setTimeout(180_000);
 		await resetBackups();
 		hostReport(hostStatus({ sets: [backupSet("20260920T023000Z", [])] }));
 		await page.emulateMedia({ colorScheme: "dark" });
 		await openAdmin(page);
-		await expect(await missingOn(page, "backups")).toEqual([]);
+		expect(await problemsOn(page, "backups")).toEqual([]);
 		await resetBackups();
 	});
 });

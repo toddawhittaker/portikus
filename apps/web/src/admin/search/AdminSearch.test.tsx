@@ -1,3 +1,4 @@
+import { Dialog, DialogRoot } from "@portikus/ui";
 import {
 	createMemoryHistory,
 	createRootRoute,
@@ -7,28 +8,34 @@ import {
 	RouterProvider,
 	useParams,
 } from "@tanstack/react-router";
-import {
-	act,
-	fireEvent,
-	render,
-	screen,
-	waitFor,
-	within,
-} from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { AdminSearch, isEditable } from "./AdminSearch.js";
 
 afterEach(() => vi.restoreAllMocks());
 
 /** A page with the search and, where the tab would be, the headings the index points at. */
-function renderSearch(rootShell = false, placement: "header" | "rail" = "header") {
+function renderSearch(
+	rootShell = false,
+	placement: "header" | "rail" = "header",
+	ldap = false,
+) {
 	const root = createRootRoute({
 		component: () => (
 			<>
-				<AdminSearch tab="users" rootShell={rootShell} placement={placement} />
-				<input aria-label="A text field" />
-				<textarea aria-label="A text area" />
-				<input type="checkbox" aria-label="A checkbox" />
+				<AdminSearch
+					tab="users"
+					rootShell={rootShell}
+					ldap={ldap}
+					placement={placement}
+				/>
+				{/* The page's own content, where `/` is the shortcut, and what is outside it. */}
+				<div data-admin-scope="">
+					<input aria-label="A text field" />
+					<textarea aria-label="A text area" />
+					<input type="checkbox" aria-label="A checkbox" />
+				</div>
+				<button type="button">Outside the page</button>
 				<Outlet />
 			</>
 		),
@@ -40,7 +47,7 @@ function renderSearch(rootShell = false, placement: "header" | "rail" = "header"
 			// Each tab draws its own heading, as the real tabs do.
 			const { tab: shown } = useParams({ strict: false });
 			return (
-				<main>
+				<main data-admin-scope="">
 					<h2 key={shown} data-admin-heading tabIndex={-1}>
 						A tab
 					</h2>
@@ -203,11 +210,26 @@ test("Escape clears the box, then gives focus back to where `/` found it", async
 	expect(document.activeElement).toBe(before);
 });
 
-test("`/` focuses the box from the page, but is a character in a text field", async () => {
+test("Escape on an empty box that Tab or a click reached keeps focus in the box", async () => {
 	renderSearch();
 	const input = await box();
+	input.focus();
 
-	expect(press("/", document.body)).toBe(false);
+	press("Escape");
+	expect(document.activeElement).toBe(input);
+	type(input, "mail");
+	press("Escape");
+	press("Escape");
+	expect(document.activeElement).toBe(input);
+});
+
+test("`/` focuses the box from the page's content, but is a character in a text field", async () => {
+	renderSearch();
+	const input = await box();
+	const checkbox = screen.getByRole("checkbox", { name: "A checkbox" });
+	checkbox.focus();
+
+	expect(press("/")).toBe(false);
 	expect(document.activeElement).toBe(input);
 	expect(input.value).toBe("");
 
@@ -218,33 +240,91 @@ test("`/` focuses the box from the page, but is a character in a text field", as
 		expect(press("/")).toBe(true);
 		expect(document.activeElement).toBe(field);
 	}
+});
+
+test("`/` does nothing with focus on the body or outside the page's content and rail (WCAG 2.1.4)", async () => {
+	renderSearch();
+	const input = await box();
+	const outside = screen.getByRole("button", { name: "Outside the page" });
+	outside.focus();
+
+	expect(press("/", outside)).toBe(true);
+	expect(press("/", document.body)).toBe(true);
+	expect(document.activeElement).not.toBe(input);
+});
+
+test("`/` with a modifier is left alone", async () => {
+	renderSearch();
+	const input = await box();
 	const checkbox = screen.getByRole("checkbox", { name: "A checkbox" });
 	checkbox.focus();
-	expect(press("/")).toBe(false);
+
+	fireEvent.keyDown(checkbox, { key: "/", ctrlKey: true });
+	fireEvent.keyDown(checkbox, { key: "/", metaKey: true });
+	fireEvent.keyDown(checkbox, { key: "/", altKey: true });
+	fireEvent.keyDown(checkbox, { key: "/", repeat: true });
+	expect(document.activeElement).not.toBe(input);
+
+	fireEvent.keyDown(checkbox, { key: "/" });
 	expect(document.activeElement).toBe(input);
 });
 
-test("`/` with a modifier, or while a modal dialog is open, is left alone", async () => {
+test("`/` is left alone while a real dialog or an open menu is up", async () => {
 	renderSearch();
 	const input = await box();
-	const main = document.body;
+	const checkbox = screen.getByRole("checkbox", { name: "A checkbox" });
+	const { rerender } = render(
+		<DialogRoot open={true}>
+			<Dialog title="End every session" role="alertdialog">
+				<p>Sure?</p>
+			</Dialog>
+		</DialogRoot>,
+	);
+	// The app's dialog is a Radix one: a role, and no aria-modal.
+	const dialog = await screen.findByRole("alertdialog");
+	expect(dialog.getAttribute("aria-modal")).toBeNull();
 
-	fireEvent.keyDown(main, { key: "/", ctrlKey: true });
-	fireEvent.keyDown(main, { key: "/", metaKey: true });
-	fireEvent.keyDown(main, { key: "/", altKey: true });
+	expect(fireEvent.keyDown(checkbox, { key: "/" })).toBe(true);
 	expect(document.activeElement).not.toBe(input);
 
-	const dialog = document.createElement("div");
-	dialog.setAttribute("aria-modal", "true");
-	document.body.append(dialog);
-	fireEvent.keyDown(main, { key: "/" });
-	expect(document.activeElement).not.toBe(input);
-	dialog.remove();
+	rerender(
+		<DialogRoot open={true}>
+			<Dialog title="Edit limits">
+				<p>Limits</p>
+			</Dialog>
+		</DialogRoot>,
+	);
+	await screen.findByRole("dialog");
+	expect(fireEvent.keyDown(checkbox, { key: "/" })).toBe(true);
 
-	act(() => {
-		fireEvent.keyDown(main, { key: "/" });
-	});
+	rerender(<DialogRoot open={false} />);
+	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+	const menu = document.createElement("div");
+	menu.setAttribute("role", "menu");
+	document.body.append(menu);
+	expect(fireEvent.keyDown(checkbox, { key: "/" })).toBe(true);
+	expect(document.activeElement).not.toBe(input);
+	menu.remove();
+
+	expect(fireEvent.keyDown(checkbox, { key: "/" })).toBe(false);
 	expect(document.activeElement).toBe(input);
+});
+
+test("the LDAP carry-over is offered only where LDAP is the sign-in provider", async () => {
+	renderSearch(false, "header", false);
+	type(await box(), "new directory");
+	expect(
+		screen.queryByRole("option", { name: /Moving to a new directory/ }),
+	).toBeNull();
+	expect(screen.getByTestId("admin-search-none")).toBeTruthy();
+});
+
+test("with LDAP the carry-over is found", async () => {
+	renderSearch(false, "header", true);
+	type(await box(), "new directory");
+	expect(
+		screen.getByRole("option", { name: /Moving to a new directory/ }),
+	).toBeTruthy();
 });
 
 test("the Root shell entry shows only when root shells are on", async () => {

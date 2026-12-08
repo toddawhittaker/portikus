@@ -165,8 +165,8 @@ disable the accounts. The steps for a whole incident are in OPERATIONS.md,
 **Edit limits** sets the most CPU, memory, processes and network speed one
 workspace may use; a blank field uses the site value.
 
-**Network** is in megabits a second, one value for both directions, so 20
-means 20 up and 20 down. It limits everything the workspace sends or
+**Network** is in megabits a second, one value that applies each way, so 20
+means up to 20 down and up to 20 up. It limits everything the workspace sends or
 receives, including cached Docker pulls from Portikus's own cache. A blank
 field uses the site's value, 200 unless the operator changed it. The
 **Network** column on the Users tab shows the value in force for each

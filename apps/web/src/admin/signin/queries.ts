@@ -44,9 +44,10 @@ const ACTIVE_POLL_MS = 2000;
 const TRIAL_POLL_MS = 15_000;
 
 /** The provider in force, the current job and the newest test sign-in. */
-export function useAdminSignin() {
+export function useAdminSignin(enabled = true) {
 	return useQuery({
 		queryKey: signinKey,
+		enabled,
 		queryFn: () => request(AdminSignin, "/admin/signin"),
 		refetchInterval: (query) => {
 			const job = query.state.data?.job;

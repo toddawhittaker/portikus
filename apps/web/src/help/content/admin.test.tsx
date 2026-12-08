@@ -148,7 +148,7 @@ test("the Processes topic says the host decides, and how long a stop may take", 
 test("the Storage topic describes the Network limit", () => {
 	const text = topicText("admin-storage");
 	expect(text).toContain("processes and network speed");
-	expect(text).toContain("one value for both directions");
+	expect(text).toContain("one value that applies each way");
 	expect(text).toContain("cached Docker pulls count");
 	expect(text).toContain("takes effect within a few seconds");
 });

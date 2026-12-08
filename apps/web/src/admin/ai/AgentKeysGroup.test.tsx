@@ -283,3 +283,79 @@ test("a failed upload is an alert and the previous upload's rows are gone", asyn
 	expect(screen.queryByTestId("agent-keys-row-2")).toBeNull();
 	expect(screen.queryByTestId("agent-keys-result")).toBeNull();
 });
+
+test("a double click on Upload sends the file once", async () => {
+	let posts = 0;
+	stubFetch((url, init) => {
+		if (url === "/admin/agent-keys/upload" && init?.method === "POST") {
+			posts += 1;
+			return json(200, {
+				rows: [
+					{
+						line: 2,
+						login: "alice@example.edu",
+						outcome: "issued",
+						keyHint: "9999",
+						reason: null,
+					},
+				],
+			});
+		}
+		return json(200, { keys: [] });
+	});
+	renderWithQuery(<AgentKeysGroup />);
+	fireEvent.click(await screen.findByLabelText("Provider"));
+	fireEvent.click(
+		await screen.findByRole("option", { name: "Anthropic (Claude Code)" }),
+	);
+	fireEvent.change(screen.getByTestId("agent-keys-file"), {
+		target: { files: [new File(["login,key\r\n"], "keys.csv", { type: "text/csv" })] },
+	});
+
+	// Both clicks come before the file has been read.
+	const upload = screen.getByTestId("agent-keys-upload");
+	fireEvent.click(upload);
+	fireEvent.click(upload);
+
+	await screen.findByTestId("agent-keys-result");
+	expect(posts).toBe(1);
+
+	// A later upload is not held back by the first.
+	fireEvent.change(screen.getByTestId("agent-keys-file"), {
+		target: { files: [new File(["login,key\r\n"], "more.csv", { type: "text/csv" })] },
+	});
+	fireEvent.click(screen.getByTestId("agent-keys-upload"));
+	await waitFor(() => expect(posts).toBe(2));
+});
+
+test("a file that cannot be read is an alert, and a second try is not held back", async () => {
+	let posts = 0;
+	stubFetch((url, init) => {
+		if (url === "/admin/agent-keys/upload" && init?.method === "POST") {
+			posts += 1;
+			return json(200, { rows: [] });
+		}
+		return json(200, { keys: [] });
+	});
+	renderWithQuery(<AgentKeysGroup />);
+	fireEvent.click(await screen.findByLabelText("Provider"));
+	fireEvent.click(
+		await screen.findByRole("option", { name: "Anthropic (Claude Code)" }),
+	);
+	const gone = new File(["login,key\r\n"], "keys.csv", { type: "text/csv" });
+	gone.text = () => Promise.reject(new Error("The file could not be read."));
+	fireEvent.change(screen.getByTestId("agent-keys-file"), {
+		target: { files: [gone] },
+	});
+	fireEvent.click(screen.getByTestId("agent-keys-upload"));
+	expect((await screen.findByTestId("agent-keys-problem")).getAttribute("role")).toBe(
+		"alert",
+	);
+	expect(posts).toBe(0);
+
+	fireEvent.change(screen.getByTestId("agent-keys-file"), {
+		target: { files: [new File(["login,key\r\n"], "ok.csv", { type: "text/csv" })] },
+	});
+	fireEvent.click(screen.getByTestId("agent-keys-upload"));
+	await waitFor(() => expect(posts).toBe(1));
+});

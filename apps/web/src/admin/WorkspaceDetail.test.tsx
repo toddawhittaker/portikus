@@ -1757,7 +1757,7 @@ test("the Limits dialog refuses a bad value, then sends numbers and nulls", asyn
 	);
 	expect(hint("CPUs")).toBe("Site value: 2. At most the host's CPU count.");
 	expect(hint("Network")).toBe(
-		"Site value: 200 Mbit/s. Both directions. Cached Docker pulls count too.",
+		"Site value: 200 Mbit/s. Up to this much each way. Cached Docker pulls count too.",
 	);
 	const cpu = within(dialog).getByLabelText("CPUs") as HTMLInputElement;
 	expect(cpu.value).toBe("2");

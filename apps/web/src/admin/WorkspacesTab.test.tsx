@@ -126,6 +126,17 @@ test("the table has seven columns: selection, Account, Role, Workspace, Network,
 	expect(screen.getByTestId(`account-activity-${uuid(2)}`).textContent).toBe("—");
 	// No workspace, no activity.
 	expect(screen.getByTestId(`account-activity-${uuid(3)}`).textContent).toBe("—");
+	// A screen reader is told what each dash stands for.
+	expect(
+		within(screen.getByTestId(`account-activity-${uuid(2)}`)).getByRole("img", {
+			name: "Never opened",
+		}),
+	).toBeTruthy();
+	expect(
+		within(screen.getByTestId(`account-activity-${uuid(3)}`)).getByRole("img", {
+			name: "No workspace",
+		}),
+	).toBeTruthy();
 });
 
 test("Network shows each workspace's effective cap, and a dash where there is none", async () => {
@@ -158,6 +169,11 @@ test("Network shows each workspace's effective cap, and a dash where there is no
 	expect(cell(3)).toBe("—");
 	expect(cell(9)).toBe("—");
 	expect(cell(4)).toBe("2,500 Mbit/s");
+	// A dash is named for a screen reader: no workspace, or a cap the host has not reported.
+	const dash = (n: number) =>
+		within(screen.getByTestId(`account-network-${uuid(n)}`)).getByRole("img");
+	expect(dash(3).getAttribute("aria-label")).toBe("Not known");
+	expect(dash(9).getAttribute("aria-label")).toBe("No workspace");
 });
 
 test("the Account cell is the name, then the email or else the username", async () => {

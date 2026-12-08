@@ -392,11 +392,7 @@ export function WorkspacesTab({ currentUserId }: { currentUserId: string }) {
 											home stay.
 										</Toggletip>
 									</SortHeader>
-									<th
-										scope="col"
-										id="admin-users-network"
-										data-testid="admin-network-heading"
-									>
+									<th scope="col" data-testid="admin-network-heading">
 										Network
 									</th>
 									<SortHeader

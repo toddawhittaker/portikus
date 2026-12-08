@@ -3438,15 +3438,26 @@ stays in the input, the results are a `listbox` it names with
 `aria-activedescendant`, the arrow keys move through them (wrapping), Enter
 opens the active one (the first, when none was moved to), a polite status
 says "N results" or "No results", and Escape clears the box, then returns
-focus to where `/` found it (section 25.8). `/` focuses the box from
-anywhere except a text field, text area, select, editor, an open modal
-dialog, or with Ctrl, Alt or Command held (not Ctrl+K, which browsers use).
+focus to where `/` found it, or leaves it in the box when Tab or a click
+brought it there (section 25.8). `/` focuses the box only while keyboard
+focus is inside the page's content or its rail, and not from a text field,
+text area, select or editor, while a dialog or a menu is open, or with
+Ctrl, Alt or Command held (not Ctrl+K, which browsers use); section 25.8
+gives the reason.
 Choosing a result opens `/admin/<tab>#<section id>` and puts focus on the
 section's heading, or on the control the entry names, such as **End every
-session…**; a section the site does not draw (the LDAP carry-over, while
-LDAP is not the provider) lands on the tab's heading. The ids are stable
-(`AdminGroup`'s `id`, the Settings `SECTIONS`), and a test renders every tab
-to check that each index entry's id is on it.
+session…**. The LDAP carry-over is offered only while LDAP is the sign-in
+provider in force. A section that has no box on the page at the width shown
+lands on the tab's heading once the wait for it ends, and focus a person has
+moved elsewhere in the meantime is never taken. The Users tab's network limit
+is found at the tab itself ("bandwidth", "network limit"), because its column
+steps aside in a narrow table (below 50rem). Back and Forward to an address
+with a section jump to it, and an address names only a section the index
+knows of the tab it is on; any other address, or one that does not decode,
+names nothing. The ids are stable (`AdminGroup`'s `id`, the Settings
+`SECTIONS`). A unit test checks that each index entry's id is written as an
+`id` in its own tab's code, and the browser tests visit every tab and check
+that each section is drawn and takes focus after a jump.
 Only the content inside the frame scrolls, compact in density, with a
 stable scrollbar gutter. The header and the rail never move. Table
 headers stick at the top of the scrolling content. Panels kept in view beside long lists cap their height to the
@@ -7360,6 +7371,20 @@ Added by Epic 82: after Escape closes a submenu, the pointer resting on its
 trigger does not reopen it. The submenu opens again when the pointer leaves the
 trigger and returns, or from the keyboard, and a second Escape closes the
 parent menu.
+
+Added by Epic 91 (#2539): the admin search box's `/` shortcut is a single
+printable character, so it follows WCAG 2.1.4 (Character Key Shortcuts) by
+working only while keyboard focus is inside the admin page's own content or
+its rail. With focus on the page body, the header's other controls or the
+browser's own controls, `/` is left to the browser, so speech input that
+produces a "/" or Firefox's Quick Find is never taken over. It is never a
+shortcut in a text field, text area, select or editor, with Ctrl, Alt or
+Command held, or while a dialog (`role="dialog"` or `"alertdialog"`) or a
+menu is open. The box itself is always visible and reached by Tab, so
+nothing depends on the key, and it carries `aria-keyshortcuts="/"`. Escape
+on an empty box returns focus to where `/` found it, and leaves it in the
+box when Tab or a click brought it there, so focus is never dropped to the
+page.
 
 ### 25.9 Browser support
 
