@@ -249,11 +249,24 @@ test.describe("code help and the project boundary", () => {
 					names.map((path) => [serverUriOf(project, path), [edit()]]),
 				),
 			});
+			// Opening 19 files at once passes the workspace's four file relays
+			// (SPEC.md §24.2); a read refused as busy waits for a slot. Refuse one
+			// here so the run does not depend on how fast the reads finish.
+			let refused = 0;
+			await page.route("**/file?path=src%2Ff5.ts", (route) => {
+				if (route.request().method() !== "GET" || refused > 0) return route.fallback();
+				refused += 1;
+				return route.fulfill({
+					status: 429,
+					json: { code: "TOO_MANY_RELAYS", message: "Too many file transfers." },
+				});
+			});
 
 			await renameTo(page, "ignored");
 			await expect(editorMessage(page)).toHaveText("Renamed in 20 files.", {
 				timeout: 90_000,
 			});
+			expect(refused).toBe(1);
 			for (const path of ["src/f0.ts", "src/f18.ts"]) {
 				await expect
 					.poll(async () => readSeededFile(student.workspaceId, project.slug, path), {

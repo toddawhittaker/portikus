@@ -167,6 +167,53 @@ describe("upload", () => {
 	});
 
 	dbTest(
+		"a login that merely contains sk- (risk-management@..., disk-usage01) is a login, not a key",
+		async () => {
+			await loginAs(world.app, "erin", new CookieJar());
+			await world.db
+				.updateTable("users")
+				.set({ email: "risk-management@uni.edu" })
+				.where("oidc_subject", "=", "alice")
+				.execute();
+			await world.db
+				.updateTable("users")
+				.set({ email: "ask-me@x.org" })
+				.where("oidc_subject", "=", "erin")
+				.execute();
+			await world.db
+				.updateTable("users")
+				.set({ oidc_issuer: DEX_ACCOUNT_ISSUER, preferred_username: "disk-usage01" })
+				.where("oidc_subject", "=", "bob")
+				.execute();
+			const res = await upload(
+				carol,
+				"anthropic",
+				csv(
+					["risk-management@uni.edu", anthropicKey()],
+					["ask-me@x.org", anthropicKey()],
+					["disk-usage01", anthropicKey()],
+					// Glued to a word, so no key: refused as an unknown login, but its
+					// long run after sk- is never echoed.
+					["brisk-management-and-compliance-office@uni.edu", anthropicKey()],
+				),
+			);
+			expect(res.statusCode, res.body).toBe(200);
+			const rows = res.json().rows as {
+				login: string;
+				outcome: string;
+				reason: string | null;
+			}[];
+			expect(rows.map((r) => [r.login, r.outcome, r.reason])).toEqual([
+				["risk-management@uni.edu", "issued", null],
+				["ask-me@x.org", "issued", null],
+				["disk-usage01", "issued", null],
+				["(not shown)", "refused", "No account has this login."],
+			]);
+			expect(await stored()).toHaveLength(3);
+		},
+	);
+
+	dbTest(
 		"each bad row is refused on its own and the good rows are stored",
 		async () => {
 			await world.db

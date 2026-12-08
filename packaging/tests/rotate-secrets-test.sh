@@ -60,6 +60,7 @@ fake_play() {
   cat >"${work}/bin/ansible-playbook" <<EOF
 #!/bin/sh
 echo run >>"${work}/setup-runs"
+echo setup >>"${work}/events"
 for file in ${etc}/session.secret ${etc}/controller.token ${etc}/dex-client.secret ${etc}/lti-tool-key.pem ${registry}/events-token ${etc}/second-factor.key; do
   [ -e "\${file}" ] || od -An -tx1 -N32 /dev/urandom | tr -d ' \\n' >"\${file}"
 done
@@ -82,6 +83,13 @@ EOF
   cat >"${work}/bin/runuser" <<EOF
 #!/bin/sh
 echo "\$*" >>"${work}/runuser-calls"
+echo delete >>"${work}/events"
+# As Ctrl-C reaches rotate-secrets: the oldest process of this command.
+if [ -e "${work}/signal-at-delete" ]; then
+  rm -f "${work}/signal-at-delete"
+  pkill -o -INT -f "sh ${cli} rotate-secrets"
+  sleep 0.3
+fi
 [ ! -e "${work}/psql-fails" ]
 EOF
   chmod +x "${work}/bin/id" "${work}/bin/ansible-playbook" "${work}/bin/runuser"
@@ -90,7 +98,7 @@ EOF
 # A host after a good setup: each secret holds a value made now.
 installed() {
   rm -rf "${etc:?}" "${work:?}/setup-runs" "${work:?}/fail-runs" "${work:?}/ansible" \
-    "${work:?}/runuser-calls" "${work:?}/psql-fails" "${work:?}/signal"
+    "${work:?}/runuser-calls" "${work:?}/psql-fails" "${work:?}/signal" "${work:?}/events" "${work:?}/signal-at-delete"
   mkdir -p "${registry}" "${work}/ansible" "${work}/site-state"
   printf 'portikus_public_host: portikus.example.edu\n' >"${etc}/portikus.yaml"
   printf 'import sys\nsys.exit(0)\n' >"${work}/write-settings"
@@ -238,18 +246,29 @@ run rotate-secrets session.secret
 expect_eq "it exits 0" 0 "$?"
 check "it deletes every session row as postgres" sessions_deleted
 check "it says everyone must sign in again" grep -qx 'Every session has ended; everyone must sign in again.' "${work}/out"
+expect_eq "the sessions end before setup starts, once each" "delete setup" "$(tr '\n' ' ' <"${work}/events" | sed 's/ $//')"
 installed
 run rotate-secrets controller.token
 check "no other secret ends a session" bash -c "[ ! -e '${work}/runuser-calls' ] && ! grep -q 'sign in again' '${work}/out'"
 installed
 echo 1 >"${work}/fail-runs"
 run rotate-secrets session.secret
-check "a rotation put back ends no session" bash -c "[ ! -e '${work}/runuser-calls' ]"
+check "a failed setup has still ended every session" sessions_deleted
+check "and says the sessions stay ended" grep -q 'every session had already ended, and stays ended' "${work}/err"
+check "and the old secret is back" unchanged session.secret
+installed
+echo 1 >"${work}/fail-runs"
+run rotate-secrets controller.token
+check "a put-back of another secret ends no session" bash -c "[ ! -e '${work}/runuser-calls' ] && ! grep -q 'stays ended' '${work}/err'"
+installed
+run rotate-secrets session.secret controller.token
+expect_eq "the sessions end before setup starts" "delete setup" "$(tr '\n' ' ' <"${work}/events" | sed 's/ $//')"
 installed
 touch "${work}/psql-fails"
 run rotate-secrets session.secret
 expect_eq "when the sessions cannot be ended, it exits 1" 1 "$?"
 check "the session secret is still new" changed session.secret
+expect_eq "setup still ran once" 1 "$(setup_runs)"
 check "and it says to end them from the Users tab" grep -q 'end them with End every session on the admin page' "${work}/err"
 check "the list still says a session secret ends every session" bash -c "env PATH='${work}/bin:${PATH}' sh '${cli}' rotate-secrets 2>/dev/null | grep -q 'session.secret     every session ends; everyone signs in again'"
 
@@ -267,8 +286,19 @@ for sig in INT TERM HUP; do
   expect_eq "${sig}: no old copy is left" 0 "$(leftovers)"
   check "${sig}: it says it was interrupted" grep -q 'rotate-secrets was interrupted, so the old secrets go back and setup runs again' "${work}/err"
   check "${sig}: and that the old secrets are in force" grep -q 'the old secrets are back in force' "${work}/err"
-  check "${sig}: no session is ended" bash -c "[ ! -e '${work}/runuser-calls' ]"
+  check "${sig}: the sessions had ended before setup, and stay ended" sessions_deleted
 done
+
+# Ctrl-C between the moves and setup, while the sessions are being ended.
+installed
+: >"${work}/signal-at-delete"
+run rotate-secrets session.secret events-token
+expect_eq "an interrupt while the sessions end exits 1" 1 "$?"
+check "the old session secret is back" unchanged session.secret
+check "the old events token is back" unchanged events-token
+expect_eq "no old copy is left" 0 "$(leftovers)"
+check "it says it was interrupted" grep -q 'rotate-secrets was interrupted, so the old secrets go back' "${work}/err"
+check "and no secret is rotated" bash -c "! grep -q '^Rotated' '${work}/out'"
 
 installed
 chmod 0500 "${registry}"

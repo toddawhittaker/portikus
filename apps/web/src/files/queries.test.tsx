@@ -12,6 +12,7 @@ import {
 	fileKeys,
 	selectionDownloadUrl,
 	useExtractProgress,
+	useFile,
 	useSaveFile,
 } from "./queries.js";
 
@@ -86,4 +87,59 @@ test("extraction progress is read from the agent while it is shown", async () =>
 		`/workspaces/${WORKSPACE}/projects/${PROJECT}/extract/progress`,
 		expect.anything(),
 	);
+});
+
+/**
+ * A workspace streams at most four file reads through the API at once and
+ * answers a fifth 429 TOO_MANY_RELAYS (SPEC.md §24.2). A rename that opens
+ * up to 19 files at once (§13.6) must wait for a slot, not fail the read.
+ */
+test("a file read refused because the workspace's relays are busy is tried again", async () => {
+	const busy = () =>
+		new Response(
+			JSON.stringify({ code: "TOO_MANY_RELAYS", message: "Too many file transfers." }),
+			{ status: 429, headers: { "content-type": "application/json" } },
+		);
+	const fetchMock = vi
+		.fn()
+		.mockResolvedValueOnce(busy())
+		.mockResolvedValueOnce(busy())
+		.mockResolvedValue(
+			new Response("hello\n", {
+				status: 200,
+				headers: { "content-type": "text/plain; charset=utf-8", etag: "v1" },
+			}),
+		);
+	vi.stubGlobal("fetch", fetchMock);
+	const queryClient = createQueryClient();
+	const wrapper = ({ children }: { children: React.ReactNode }) => (
+		<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+	);
+
+	const { result } = renderHook(() => useFile(WORKSPACE, PROJECT, PATH), { wrapper });
+
+	await waitFor(() => expect(result.current.data?.text).toBe("hello\n"), {
+		timeout: 5_000,
+	});
+	expect(fetchMock).toHaveBeenCalledTimes(3);
+});
+
+test("a file read refused for another reason is not tried again", async () => {
+	const fetchMock = vi.fn(
+		async () =>
+			new Response(JSON.stringify({ code: "RATE_LIMITED", message: "Slow down." }), {
+				status: 429,
+				headers: { "content-type": "application/json" },
+			}),
+	);
+	vi.stubGlobal("fetch", fetchMock);
+	const queryClient = createQueryClient();
+	const wrapper = ({ children }: { children: React.ReactNode }) => (
+		<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+	);
+
+	const { result } = renderHook(() => useFile(WORKSPACE, PROJECT, PATH), { wrapper });
+
+	await waitFor(() => expect(result.current.isError).toBe(true));
+	expect(fetchMock).toHaveBeenCalledTimes(1);
 });
