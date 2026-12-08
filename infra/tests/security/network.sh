@@ -157,13 +157,13 @@ if [ -z "$net_lan_ip" ] && [ "$SEC_MODE" = host ]; then
 elif [ -z "$net_lan_ip" ]; then
   bad "the public site's name resolves to the host's LAN address"
 else
-  # A hand-made forward of this port to another VM sends the control
-  # request there, so it says nothing about the VM under test.
+  # The site reaches this host's LAN address only through a forward to the
+  # VM; one to another VM, or none, says nothing about the VM under test.
   net_forward=""
   if [ "$SEC_MODE" = vm ]; then net_forward=$(sec_forward_target "$net_lan_ip" "$SEC_PUBLIC_PORT"); fi
-  if [ -n "$net_forward" ] && [ "$net_forward" != "$SEC_VM" ]; then
+  if [ "$SEC_MODE" = vm ] && [ "$net_forward" != "$SEC_VM" ]; then
     sec_na "this host reaches the public site at ${net_lan_ip}:${SEC_PUBLIC_PORT} (probe control)" \
-      "this host forwards ${net_lan_ip}:${SEC_PUBLIC_PORT} to ${net_forward}, not to the VM under test ${SEC_VM}"
+      "this host forwards ${net_lan_ip}:${SEC_PUBLIC_PORT} to ${net_forward:-nothing}, not to the VM under test ${SEC_VM}"
   else
     check_output "this host reaches the public site at ${net_lan_ip}:${SEC_PUBLIC_PORT} (probe control)" "200" \
       curl -s -o /dev/null -w '%{http_code}' --max-time 5 -k \

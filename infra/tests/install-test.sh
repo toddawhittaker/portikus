@@ -46,7 +46,8 @@
 # Usage: install-test.sh   (through `make install-test`)
 # Environment:
 #   IMAGE_JOBS=1         also run the workspace image rehearsal (about 90 min)
-#   KEEP_VM=1            leave the VM running at the end, for debugging
+#   KEEP_VM=1            leave the VM running at the end, without the apt
+#                        source for this host's repository
 #   UPGRADE_FROM_PUBLISHED=1  install the newest published release first, and
 #                        upgrade from it to this checkout's build; the smoke
 #                        test then runs after the upgrade, not before it
@@ -144,6 +145,10 @@ finish() {
     step "destroy the upgrade's test workspace" destroy_agent_ws || rc=1
     set +e
   fi
+  if [ -n "${KEEP_VM:-}" ] && [ -n "$IP" ]; then
+    step "remove this host's apt source from the kept VM" drop_test_source || rc=1
+    set +e
+  fi
   if [ -n "${KEEP_VM:-}" ]; then
     echo "KEEP_VM is set: the rehearsal VM stays at ${IP:-<no address>}; remove it with make rehearsal-destroy."
   else
@@ -154,6 +159,13 @@ finish() {
   if [ "$rc" -eq 0 ]; then echo "Install test passed."; else echo "Install test FAILED."; fi
   exit "$rc"
 }
+
+# The repository this host serves goes away with the test, and the next
+# package installed on a kept VM brings the archive key, so a source left
+# pointing here fails that package's setup at apt update.  Removed rather
+# than pointed at the published archive: the kept VM still trusts only the
+# throwaway key, and its package must change only when someone deploys one.
+drop_test_source() { vm "sudo rm -f /etc/apt/sources.list.d/portikus.list"; }
 
 # OpenTofu asks before it applies or destroys; the targets refuse any state
 # that holds the pilot, so the answer is always yes here.
