@@ -181,7 +181,6 @@ that is not a gap in something built goes in a GitHub issue instead.
 - No browser test covers a side conversation ending on `/clear` or an agent swap, or Codex's read-only rows in the side pane.
 - Under heavy load some chat specs time out and pass alone, `e2e/guard-settings.spec.ts` once failed on retry, and Docker churn can cause `net::ERR_NETWORK_CHANGED`. The workspace-agent unit suite depends on order under `--sequence.shuffle`.
 - In Playwright the sign-in or admin page sometimes never renders under repeat load; it was not reproduced in Epic 90, and the diagnosis is on #2642.
-- The Preview frame's backdrop is checked only in Chromium, because WebKit is not installed on the test host.
 - Only the per-key rate limiter's 429 writes no audit row (accepted).
 - The rehearsal smoke skips one check, because a packaged host has no `workspace.sh`.
 - `infra/tests/first-signin-remote.sh` has not run against a VM; the nightly run cannot sign in to a release older than the first that ships it, and its GitHub report needs the desktop keyring unlocked.
