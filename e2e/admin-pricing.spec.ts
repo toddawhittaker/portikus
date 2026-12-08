@@ -444,7 +444,7 @@ test("a page address with a query string is saved and still listed after a reloa
 	await page.getByRole("button", { name: "Add", exact: true }).click();
 	await expect(list).toContainText(expanded);
 	await page.getByTestId("pricing-sources-save").click();
-	await expect(page.getByText("Sources saved")).toBeVisible();
+	await expect(page.getByText("Sources saved", { exact: true })).toBeVisible();
 
 	await page.reload();
 	await expect(page.getByTestId("pricing-source-list")).toContainText(expanded, {
