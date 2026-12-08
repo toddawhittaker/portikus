@@ -141,3 +141,145 @@ test("after an upload the result stays on the page and the file's text leaves th
 		expect(held.join("")).not.toContain("sk-ant-test-");
 	});
 });
+
+const BOB = "6f1c1e1e-0000-4000-8000-000000000002";
+
+const TWO: AgentKeyList = {
+	keys: [
+		ONE.keys[0] as AgentKeyList["keys"][number],
+		{
+			userId: BOB,
+			name: "Bob Student",
+			email: "bob@example.edu",
+			provider: "openai",
+			keyHint: "ABCD",
+			issuedAt: "2026-12-02T10:00:00.000Z",
+		},
+	],
+};
+
+/** Serves the list and drops a key from it when its DELETE comes. */
+function serveRemovable(list: AgentKeyList) {
+	let current = list.keys;
+	stubFetch((url, init) => {
+		if ((init?.method ?? "GET") === "DELETE") {
+			current = current.filter((key) => !url.includes(`/${key.userId}/`));
+			return json(204, null);
+		}
+		return json(200, { keys: current });
+	});
+}
+
+async function revokeKey(name: RegExp) {
+	fireEvent.click(await screen.findByRole("button", { name }));
+	const dialog = await screen.findByTestId("dialog-revoke-agent-key");
+	fireEvent.click(within(dialog).getByRole("button", { name: "Revoke key" }));
+}
+
+test("after a revoke focus moves to the next row's Revoke button, never the page body", async () => {
+	serveRemovable(TWO);
+	renderWithQuery(<AgentKeysGroup />);
+	await revokeKey(/Revoke Alice Student's/);
+	await waitFor(() =>
+		expect(screen.queryByTestId(`agent-key-${ALICE}-anthropic`)).toBeNull(),
+	);
+	const next = screen.getByRole("button", { name: /Revoke Bob Student's/ });
+	await waitFor(() => expect(document.activeElement).toBe(next));
+});
+
+test("after the last key is revoked focus moves to the Stored keys heading", async () => {
+	serveRemovable(ONE);
+	renderWithQuery(<AgentKeysGroup />);
+	await revokeKey(/Revoke Alice Student's/);
+	await screen.findByTestId("agent-keys-empty");
+	const heading = screen.getByRole("heading", { name: "Stored keys" });
+	expect(heading.getAttribute("tabindex")).toBe("-1");
+	await waitFor(() => expect(document.activeElement).toBe(heading));
+});
+
+test("Cancel cannot close the revoke confirm while the delete is pending, and says why", async () => {
+	stubFetch((_url, init) =>
+		(init?.method ?? "GET") === "DELETE"
+			? new Promise<Response>(() => {})
+			: json(200, ONE),
+	);
+	renderWithQuery(<AgentKeysGroup />);
+	fireEvent.click(
+		await screen.findByRole("button", { name: /Revoke Alice Student's/ }),
+	);
+	const dialog = await screen.findByTestId("dialog-revoke-agent-key");
+	fireEvent.click(within(dialog).getByRole("button", { name: "Revoke key" }));
+	const cancel = await within(dialog).findByRole("button", { name: "Cancel" });
+	await waitFor(() => expect(cancel.getAttribute("aria-disabled")).toBe("true"));
+	expect(within(dialog).getByTestId("dialog-cancel-disabled-reason").textContent).toBe(
+		"Working…",
+	);
+	fireEvent.click(cancel);
+	expect(screen.queryByTestId("dialog-revoke-agent-key")).not.toBeNull();
+});
+
+test("an upload with no provider focuses the provider; with no file, the file field", async () => {
+	serve({ keys: [] });
+	renderWithQuery(<AgentKeysGroup />);
+	fireEvent.click(await screen.findByTestId("agent-keys-upload"));
+	await screen.findByText("Choose a provider.");
+	expect(document.activeElement).toBe(
+		screen.getByRole("combobox", { name: "Provider" }),
+	);
+	fireEvent.click(await screen.findByLabelText("Provider"));
+	fireEvent.click(
+		await screen.findByRole("option", { name: "Anthropic (Claude Code)" }),
+	);
+	// The list hands focus back to its trigger as it closes; the upload comes after.
+	await waitFor(() =>
+		expect(document.activeElement).toBe(
+			screen.getByRole("combobox", { name: "Provider" }),
+		),
+	);
+	fireEvent.click(screen.getByTestId("agent-keys-upload"));
+	await screen.findByText("Choose a CSV file.");
+	expect(document.activeElement).toBe(screen.getByTestId("agent-keys-file"));
+});
+
+test("a failed upload is an alert and the previous upload's rows are gone", async () => {
+	let posts = 0;
+	stubFetch((url, init) => {
+		if (url === "/admin/agent-keys/upload" && init?.method === "POST") {
+			posts += 1;
+			return posts === 1
+				? json(200, {
+						rows: [
+							{
+								line: 2,
+								login: "alice@example.edu",
+								outcome: "issued",
+								keyHint: "9999",
+								reason: null,
+							},
+						],
+					})
+				: json(400, { code: "BAD_REQUEST", message: "The header must be login,key" });
+		}
+		return json(200, { keys: [] });
+	});
+	renderWithQuery(<AgentKeysGroup />);
+	fireEvent.click(await screen.findByLabelText("Provider"));
+	fireEvent.click(
+		await screen.findByRole("option", { name: "Anthropic (Claude Code)" }),
+	);
+	const choose = () =>
+		fireEvent.change(screen.getByTestId("agent-keys-file"), {
+			target: {
+				files: [new File(["login,key\r\n"], "keys.csv", { type: "text/csv" })],
+			},
+		});
+	choose();
+	fireEvent.click(screen.getByTestId("agent-keys-upload"));
+	await screen.findByTestId("agent-keys-row-2");
+	choose();
+	fireEvent.click(screen.getByTestId("agent-keys-upload"));
+	const problem = await screen.findByTestId("agent-keys-problem");
+	expect(problem.getAttribute("role")).toBe("alert");
+	expect(screen.queryByTestId("agent-keys-row-2")).toBeNull();
+	expect(screen.queryByTestId("agent-keys-result")).toBeNull();
+});

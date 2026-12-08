@@ -14,6 +14,7 @@ import { auditRows } from "../admin/audit-rows.js";
 import type { ServerDeps } from "../deps.js";
 import { parseOr400, sendError } from "../http.js";
 import { clearPreviewLookups } from "../preview/store.js";
+import { endSessions } from "../sessions/end-sessions.js";
 import { sessionIdOf } from "../sessions/step-up.js";
 
 /** Rows read per query while an export streams, so a year of rows never sits in memory. */
@@ -100,22 +101,11 @@ export function registerAdminIncidentRoutes(
 		const admin = requireUser(request);
 		const own = sessionIdOf(request);
 		const body = await db.transaction().execute(async (trx) => {
-			// Revoked first, so the count is right: deleting a session deletes its previews.
-			const previews = await trx
-				.updateTable("preview_sessions")
-				.set({ revoked_at: new Date().toISOString() })
-				.where("revoked_at", "is", null)
-				.where("session_id", "<>", own)
-				.execute();
 			// Open sockets close at their next session re-check (SPEC.md section 5.3).
-			const sessions = await trx
-				.deleteFrom("sessions")
-				.where("id", "<>", own)
-				.execute();
-			const ended: EndSessionsResponse = {
-				sessions: Number(sessions[0]?.numDeletedRows ?? 0),
-				previewSessions: Number(previews[0]?.numUpdatedRows ?? 0),
-			};
+			const ended: EndSessionsResponse = await endSessions(trx, {
+				everyone: true,
+				exceptSessionId: own,
+			});
 			await recordAudit(trx, {
 				actor: `user:${admin.id}`,
 				target: "sessions",

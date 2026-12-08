@@ -109,7 +109,8 @@ test("an embedded grant is spent by this page's fetch, then framed without its t
 	expect(code).toMatch(/^[A-Za-z0-9_-]{22}$/);
 	expect(frame).toBe(`${ORIGIN}/__portikus/frame/?b=${code}`);
 	expect(frame).not.toContain("t=");
-	expect(frame).not.toContain("abc");
+	// The random code may spell "abc" by chance, so look for the ticket outside it.
+	expect(frame.replace(code, "")).not.toContain("abc");
 });
 
 test("every embedded bootstrap gets a code of its own", async () => {

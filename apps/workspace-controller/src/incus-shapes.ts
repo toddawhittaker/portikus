@@ -130,3 +130,13 @@ export const Network = z.object({
 export const NetworkLeases = z
 	.array(z.object({ hwaddr: z.string(), address: z.string() }))
 	.nullable();
+
+/** Two device property maps with the same keys and values; both absent counts as the same. */
+export function sameProps(
+	a: Record<string, string> | null | undefined,
+	b: Record<string, string> | null | undefined,
+): boolean {
+	if (!a || !b) return !a && !b;
+	const keys = Object.keys(a);
+	return keys.length === Object.keys(b).length && keys.every((k) => a[k] === b[k]);
+}

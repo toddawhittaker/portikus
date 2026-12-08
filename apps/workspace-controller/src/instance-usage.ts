@@ -12,7 +12,13 @@ import {
 import { errorMessage } from "@portikus/observability";
 import { parseIncusSize, readInactiveFileBytes } from "./host.js";
 import { IncusError } from "./incus.js";
-import { Instance, InstanceList, InstanceState, Profile } from "./incus-shapes.js";
+import {
+	Instance,
+	InstanceList,
+	InstanceState,
+	Profile,
+	sameProps,
+} from "./incus-shapes.js";
 import { type InstanceOnHost, parseIdmap, readInstanceProcesses } from "./processes.js";
 import {
 	enc,
@@ -240,7 +246,7 @@ export async function setInstanceLimits(
 		else config[key] = value;
 	}
 	const devices = { ...(inst.devices ?? {}) };
-	if (!sameDevice(devices.eth0, nic)) {
+	if (!sameProps(devices.eth0, nic)) {
 		changed = true;
 		if (nic === null) delete devices.eth0;
 		else devices.eth0 = nic;
@@ -281,15 +287,6 @@ async function cappedNic(
 		);
 	}
 	return { ...eth0, "limits.ingress": `${mbit}Mbit`, "limits.egress": `${mbit}Mbit` };
-}
-
-function sameDevice(
-	a: Record<string, string> | undefined,
-	b: Record<string, string> | null,
-): boolean {
-	if (!a || !b) return !a && !b;
-	const keys = Object.keys(a);
-	return keys.length === Object.keys(b).length && keys.every((k) => a[k] === b[k]);
 }
 
 /**

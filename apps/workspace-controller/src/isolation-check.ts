@@ -6,7 +6,7 @@ import {
 } from "./coding-agent-links.js";
 import { type VolumeExpectation, volumeProblem } from "./host.js";
 import { IncusError } from "./incus.js";
-import { Instance, InstanceList, Network, Profile } from "./incus-shapes.js";
+import { Instance, InstanceList, Network, Profile, sameProps } from "./incus-shapes.js";
 import { type IdmapEntry, parseIdmap } from "./processes.js";
 import {
 	dockerDevice,
@@ -221,11 +221,6 @@ function ownNicProblem(own: Record<string, string> | undefined): string | null {
 		}
 	}
 	return null;
-}
-
-function sameProps(a: Record<string, string>, b: Record<string, string>): boolean {
-	const keys = Object.keys(a);
-	return keys.length === Object.keys(b).length && keys.every((k) => a[k] === b[k]);
 }
 
 /**

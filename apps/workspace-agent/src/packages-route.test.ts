@@ -158,6 +158,14 @@ describe("GET /packages/reinstall-note", () => {
 		const answer = await note();
 		expect(answer.missing).toEqual(names.slice(0, 500));
 	});
+
+	test("after a rebuild the notice's list is cut at 500 names too", async () => {
+		const names = Array.from({ length: 520 }, (_, i) => `pkg-${i}`);
+		await setList(`# portikus-image: 2026.09.9\n${names.join("\n")}\n`);
+		const answer = await note();
+		expect(answer.packages).toEqual(names.slice(0, 500));
+		expect(answer.missing).toEqual(names.slice(0, 500));
+	});
 });
 
 describe("POST /packages/reinstall-note/dismiss", () => {
