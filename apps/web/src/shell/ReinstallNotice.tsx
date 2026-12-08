@@ -227,7 +227,7 @@ export function RunNowButton({
 			size="sm"
 			className="self-start justify-self-start"
 			data-testid={testId}
-			disabled={busy}
+			aria-disabled={busy || undefined}
 			onClick={() => {
 				if (busy) return;
 				setBusy(true);

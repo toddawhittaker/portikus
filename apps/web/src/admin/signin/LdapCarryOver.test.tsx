@@ -83,6 +83,16 @@ test.each([
 	expect(screen.queryByTestId("admin-signin-ldap")).toBeNull();
 });
 
+test("the form does not repeat the group's name as a second landmark", async () => {
+	serve({ current: LDAP, job: null, lastTest: null });
+	renderWithQuery(<LdapCarryOver />);
+	await screen.findByTestId("admin-signin-ldap");
+	expect(
+		screen.getAllByRole("region", { name: "Moving to a new directory?" }),
+	).toHaveLength(1);
+	expect(screen.queryByRole("form")).toBeNull();
+});
+
 test("shown while LDAP is in force, naming the directory in use and the other way out", async () => {
 	serve({ current: LDAP, job: null, lastTest: null });
 	renderWithQuery(<LdapCarryOver />);
@@ -112,7 +122,13 @@ test("asks for a host, a base DN and the same-people box, focusing the first gap
 	fireEvent.click(screen.getByTestId("ldap-carry-submit"));
 	const box = screen.getByRole("checkbox", { name: "These are the same people" });
 	await waitFor(() => expect(document.activeElement).toBe(box));
-	expect(screen.getByRole("alert").textContent).toContain("Users tab");
+	const alert = screen.getByRole("alert");
+	expect(alert.textContent).toContain("Users tab");
+	// A screen reader reads the error when focus lands on the box.
+	expect(box.getAttribute("aria-invalid")).toBe("true");
+	expect(box.getAttribute("aria-describedby")?.split(" ")).toContain(alert.id);
+	fireEvent.click(box);
+	expect(box.getAttribute("aria-invalid")).toBeNull();
 	expect(screen.queryByRole("alertdialog")).toBeNull();
 	expect(posts).toEqual([]);
 });
@@ -141,6 +157,9 @@ test("confirmed, it carries the accounts over and says to run setup next", async
 	);
 	expect(done.textContent).toContain("LDAP sign-in is refused until you do");
 	await waitFor(() => expect(document.activeElement).toBe(done));
+	expect(done.getAttribute("role")).toBe("status");
+	expect(done.className).toContain("pk-focus-ring");
+	expect(done.className).not.toContain("outline-none");
 	expect(
 		(screen.getByLabelText("New directory server") as HTMLInputElement).value,
 	).toBe("");
