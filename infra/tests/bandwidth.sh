@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The per-workspace bandwidth cap (SPEC.md 19.4 and 24.2, #915), on the
+# The per-workspace bandwidth cap (SPEC.md 19.4 and 24.2), on the
 # rehearsal VM.
 #
 # Usage: ./infra/tests/bandwidth.sh <rehearsal-vm-ip> [--sweep]
