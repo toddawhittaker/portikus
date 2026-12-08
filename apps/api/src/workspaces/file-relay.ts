@@ -127,7 +127,7 @@ function pinnedType(value: string | null): string {
  * the extensions of `viewerKind` in the web app. Nothing else is ever
  * served inline, and never as HTML.
  */
-const INLINE_TYPES: Record<string, string> = {
+export const INLINE_TYPES: Record<string, string> = {
 	png: "image/png",
 	jpg: "image/jpeg",
 	jpeg: "image/jpeg",

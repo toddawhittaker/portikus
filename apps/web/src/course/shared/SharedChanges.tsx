@@ -114,7 +114,7 @@ export function SharedDiffView({ share, path }: { share: ShareRef; path: string 
 					? ` Renamed from ${displayName(data.oldPath)}`
 					: null}
 			</p>
-			{data.binary ? (
+			{data.status === "unchanged" && data.binary ? null : data.binary ? (
 				<EmptyState icon="file" title="Binary file changed">
 					{name} is not text, so its changes cannot be shown side by side.
 				</EmptyState>

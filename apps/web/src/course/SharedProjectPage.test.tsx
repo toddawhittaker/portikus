@@ -199,6 +199,25 @@ test("a clean file's diff says no changes in the share view", async () => {
 	);
 });
 
+test("an unchanged binary file says only no changes in the share view", async () => {
+	serve({
+		[`${BASE}/git/diff?path=src%2Fapp.js`]: () =>
+			json(200, {
+				status: "unchanged",
+				before: null,
+				after: null,
+				binary: true,
+				tooLarge: false,
+			}),
+	});
+	renderApp(PATH);
+	fireEvent.click(await screen.findByTestId("shared-change-src/app.js"));
+	expect((await screen.findByTestId("shared-diff-status")).textContent).toContain(
+		"No changes",
+	);
+	expect(screen.queryByText("Binary file changed")).toBeNull();
+});
+
 test("the first changed file is on show until the instructor picks something", async () => {
 	serve();
 	renderApp(PATH);

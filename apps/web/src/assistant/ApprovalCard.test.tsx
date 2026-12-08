@@ -49,6 +49,8 @@ test("a notice is shown as plain text, not in a live region, and the card's own 
 	const notice = screen.getByTestId("approval-notice");
 	expect(notice.textContent).toBe("Ask again here.");
 	expect(notice.closest("[role], [aria-live]")).toBeNull();
+	// It is not an error, so it does not wear the error red.
+	expect(notice.className).toBe("pk-assistant-card-notice");
 	expect(screen.getByRole("alert").textContent).toBe("");
 	// An error of the card's own replaces the notice, in the alert.
 	fireEvent.click(screen.getByRole("button", { name: "Approve" }));
