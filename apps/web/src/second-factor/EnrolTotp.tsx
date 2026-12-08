@@ -31,7 +31,9 @@ export function EnrolTotp({ onEnrolled }: { onEnrolled: (codes: string[]) => voi
 	});
 	const confirm = useMutation({
 		mutationFn: (body: { token: string; code: string }) =>
-			sendJson(TotpEnrolDone, "/me/second-factor/totp", body),
+			sendJson(TotpEnrolDone, "/me/second-factor/totp", body, "POST", {
+				changesSession: true,
+			}),
 	});
 
 	function showError(message: string) {

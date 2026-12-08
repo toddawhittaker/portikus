@@ -71,10 +71,11 @@ const sessionChanges = new Set<Promise<Response>>();
 let sessionChangesAnswered = 0;
 
 /**
- * Fetch `input`. A step-up proof gives the session a new ID, and a request
- * sent before its answer set the new cookie is refused with 401 (SPEC.md
- * section 5.3). Such a request is sent once more after the proof answers,
- * rather than ending the session; a 401 with no proof under way is final.
+ * Fetch `input`. A step-up proof, and passing a sign-in gate (second factor,
+ * password change, acceptable use), give the session a new ID, and a request
+ * sent before that answer set the new cookie is refused with 401 (SPEC.md
+ * section 5.3). Such a request is sent once more after the change answers,
+ * rather than ending the session; a 401 with no change under way is final.
  */
 async function sendFollowingNewSession(
 	input: string,
