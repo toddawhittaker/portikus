@@ -21,7 +21,7 @@ import {
 	useQueryClient,
 } from "@tanstack/react-query";
 import { z } from "zod";
-import { request, sendJson, toApiError } from "../api/request.js";
+import { ApiError, request, sendJson, toApiError } from "../api/request.js";
 import { isFileExists } from "./errors.js";
 import { isDescendant, parentOf } from "./paths.js";
 
@@ -413,6 +413,28 @@ const NO_READ_ETAG =
 const NO_WRITE_ETAG =
 	"The server did not say which version it saved, so this file cannot be saved safely.";
 
+/** Tries of a read the workspace's busy relays refused, before the tab shows the error. */
+const BUSY_READ_TRIES = 10;
+
+/**
+ * A workspace streams at most four file reads and writes through the API at
+ * once and refuses a fifth with 429 TOO_MANY_RELAYS (SPEC.md §24.2). Opening
+ * more files at once than that, as a rename across up to 20 files does
+ * (§13.6), waits a moment for a slot instead of failing the read.
+ */
+function retryBusyRelay(failures: number, error: Error): boolean {
+	return (
+		error instanceof ApiError &&
+		error.code === "TOO_MANY_RELAYS" &&
+		failures < BUSY_READ_TRIES
+	);
+}
+
+/** 200 to 600 ms, spread so refused reads do not all come back together. */
+function busyRelayDelay(): number {
+	return 200 + Math.random() * 400;
+}
+
 /**
  * One file's text. Nothing polls any more: an edit made by a coding agent or
  * a shell arrives on the project events socket, which refetches this file
@@ -421,6 +443,8 @@ const NO_WRITE_ETAG =
 export function useFile(workspaceId: string, projectId: string, path: string) {
 	return useQuery({
 		queryKey: fileKeys.file(workspaceId, projectId, path),
+		retry: retryBusyRelay,
+		retryDelay: busyRelayDelay,
 		queryFn: async (): Promise<FileContent> => {
 			const response = await fetch(fileUrl(workspaceId, projectId, path), {
 				credentials: "same-origin",
