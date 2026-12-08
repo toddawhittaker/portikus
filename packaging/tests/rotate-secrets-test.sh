@@ -286,6 +286,7 @@ echo "--- a restore keeps each file's owner, group and mode ---"
 echo
 installed
 echo 1 >"${work}/fail-runs"
+# shellcheck disable=SC2086 # every name, split on purpose
 run rotate-secrets ${all}
 expect_eq "it exits 1" 1 "$?"
 for name in ${all}; do
@@ -311,6 +312,7 @@ run setup
 expect_eq "setup started meanwhile runs once the lock is free" 0 "$?"
 check "after waiting for it" bash -c "[ \$(( \$(date +%s) - ${started} )) -ge 1 ]"
 check "saying it waits" grep -q 'another setup or a rotate-secrets is running; this setup starts when it ends' "${work}/err"
+wait "${holder}"
 installed
 run rotate-secrets controller.token
 expect_eq "a rotation's own setup does not wait for its own lock" 0 "$?"

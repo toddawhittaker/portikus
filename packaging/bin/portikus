@@ -223,7 +223,10 @@ for key in ("portikus_public_host", "portikus_preview_suffix"):
 # inherit, so the lock lasts until the run ends.  The play keeps the
 # directory root-only.
 open_setup_lock() {
-  mkdir -p -m 0700 "${SITE_STATE_DIR}"
+  if [ ! -d "${SITE_STATE_DIR}" ]; then
+    mkdir -p "${SITE_STATE_DIR%/*}"
+    mkdir -m 0700 "${SITE_STATE_DIR}"
+  fi
   exec 9>"${SITE_STATE_DIR}/${SETUP_LOCK_NAME}"
 }
 
