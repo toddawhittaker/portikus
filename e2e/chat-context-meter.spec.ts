@@ -203,7 +203,7 @@ test("the last minute warns in words and an icon, then it goes cold and is annou
 	await expect(cache).toHaveAttribute("data-state", "cold", { timeout: 10_000 });
 	await expect(cache).toContainText("Cache cold");
 	await expect(status).toContainText("The prompt cache went cold at");
-	expect(await spoken(cache)).toContain("Prompt cache: cold");
+	expect(await spoken(cache)).toContain("The cache has gone cold");
 });
 
 test("a cache already cold on opening is shown but not announced", async ({

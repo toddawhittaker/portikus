@@ -28,6 +28,7 @@ import { ChatHost, type ChatSdk } from "./host.js";
 import {
 	type ChatSwapState,
 	chatSessionsDir,
+	readAutoHandoff,
 	recordChatSession,
 	writeAutoHandoff,
 } from "./session-record.js";
@@ -1595,6 +1596,19 @@ describe("context usage", () => {
 			await vi.waitFor(() => expect(ofType(a, "settings")).toHaveLength(1));
 			await new Promise((resolve) => setTimeout(resolve, 20));
 			expect(ofType(a, "context").map((event) => event.usedTokens)).not.toContain(
+				84_000,
+			);
+
+			// A restart before the new agent's first turn seeds nothing either.
+			await host.stop();
+			expect((await readAutoHandoff(dir, ID))?.figures ?? null).toBeNull();
+			queries = [];
+			host = makeHost();
+			await host.start();
+			const b = await attach();
+			await vi.waitFor(() => expect(ofType(b, "settings")).toHaveLength(1));
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(ofType(b, "context").map((event) => event.usedTokens)).not.toContain(
 				84_000,
 			);
 		});

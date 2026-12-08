@@ -209,10 +209,8 @@ export class CodexAgent implements ChatAgent {
 	async start(sink: ChatSink): Promise<void> {
 		this.sink = sink;
 		// A restarted or resumed chat shows its saved size and cache until the next
-		// turn (SPEC.md §10.8); a swap's figures belong to the other agent.
-		const saved = this.options.swap?.switched
-			? null
-			: await readSavedFigures(this.options.homeDir, this.options.terminalId);
+		// turn (SPEC.md §10.8); a swap has already dropped the other agent's.
+		const saved = await readSavedFigures(this.options.homeDir, this.options.terminalId);
 		if (saved) {
 			this.context = saved;
 			this.usageReported = saved.usedTokens > 0;

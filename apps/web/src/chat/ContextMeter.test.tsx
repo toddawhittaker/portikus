@@ -4,7 +4,6 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { stopTime } from "../shell/useCountdown.js";
 import {
 	CACHE_EXPIRED,
-	CACHE_GONE_COLD,
 	COMPACT_HINT,
 	ContextMeter,
 	contextLevel,
@@ -272,7 +271,7 @@ test("at zero it reads cold, is announced once, and stops ticking", () => {
 	tick(3);
 	expect(cache.getAttribute("data-state")).toBe("cold");
 	expect(cache.textContent).toContain("Cache cold");
-	expect(cache.textContent).toContain("Prompt cache: cold");
+	expect(cache.textContent).toContain("The cache has gone cold");
 	expect(cache.querySelector("svg")).toBeNull();
 	expect(announced).toHaveLength(1);
 	expect(announced[0]).toContain("The prompt cache went cold at");
@@ -297,10 +296,8 @@ test("a resumed chat whose saved cache went cold reads as cold in plain words, b
 	expect(sight?.textContent).toBe(
 		"Cache cold: your next message re-reads the whole chat once",
 	);
+	// Said once, in the plain sentence, not "cold" twice.
 	expect(cache.querySelector(".sr-only")?.textContent).toBe(
-		`Prompt cache: cold. ${CACHE_GONE_COLD}`,
-	);
-	expect(CACHE_GONE_COLD).toBe(
 		"The cache has gone cold: your next message re-reads the whole chat once.",
 	);
 	expect(announced).toEqual([]);

@@ -302,6 +302,13 @@
 	font-variant-numeric: tabular-nums;
 }
 
+/* The cold sentence is long, so it wraps in a narrow pane rather than overflow (WCAG 1.4.10). */
+.pk-ctx.is-cold {
+	block-size: auto;
+	min-block-size: var(--size-control-sm);
+	white-space: normal;
+}
+
 .pk-ctx-sight {
 	display: inline-flex;
 	align-items: center;

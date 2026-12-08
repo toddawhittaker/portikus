@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { gitDiff } from "./git.js";
-import { readGit } from "./git-runner.js";
+import { readGit, runGit } from "./git-runner.js";
 
 const spawned = vi.hoisted(() => [] as string[][]);
 
@@ -77,4 +77,21 @@ test("any other read lists the filters first", async () => {
 		true,
 	);
 	expect(listings()).toBe(1);
+});
+
+test("git and the drivers a repository names get the student's environment, not the agent's NODE_ENV", async () => {
+	vi.stubEnv("NODE_ENV", "production");
+	try {
+		// A shell alias stands in for a diff or textconv driver the repository configures.
+		const result = await runGit(["showenv"], project, 1 << 20, undefined, {
+			config: ["alias.showenv=!env"],
+		});
+		expect(result.ok).toBe(true);
+		const env = result.stdout.toString();
+		expect(env).not.toMatch(/^NODE_ENV=/m);
+		expect(env).toMatch(/^GIT_TERMINAL_PROMPT=0$/m);
+		expect(env).toMatch(/^PATH=/m);
+	} finally {
+		vi.unstubAllEnvs();
+	}
 });

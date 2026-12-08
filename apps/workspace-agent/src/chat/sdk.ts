@@ -30,9 +30,9 @@ export interface ChatSdk {
 
 export const realSdk: ChatSdk = {
 	// Claude Code and the commands it runs get the student's environment,
-	// not the agent's.
+	// not the agent's, whatever env a caller passes.
 	query: (params) =>
-		query({ ...params, options: { env: studentEnv(), ...params.options } }),
+		query({ ...params, options: { ...params.options, env: studentEnv() } }),
 	sessionExists: async (id, dir) => (await getSessionInfo(id, { dir })) !== undefined,
 	sessionMessages: (id, dir) => getSessionMessages(id, { dir }),
 	sessionTitle: async (id, dir) => {
