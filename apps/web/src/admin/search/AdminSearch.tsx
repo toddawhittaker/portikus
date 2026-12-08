@@ -7,6 +7,18 @@ import { jumpToSection } from "./jump.js";
 import { matchAdmin } from "./match.js";
 import "./search.css";
 
+/** Narrower than this the rail folds into one control (admin-frame.css), and the search box moves into it. */
+export const PHONE = "(width < 35rem)";
+
+/**
+ * The parts of the admin page whose own keyboard `/` belongs to (WCAG 2.1.4):
+ * the content and the rail. It is a single character, so it works only with
+ * focus in one of them, never from the page behind or the browser's own
+ * controls, where a person's dictation or Quick Find may mean it as a
+ * character (SPEC.md section 25.8).
+ */
+const SHORTCUT_SCOPE = "[data-admin-scope]";
+
 /** Input types a person does not type text into, so `/` is still a shortcut there. */
 const NOT_TEXT = new Set([
 	"button",
@@ -32,9 +44,17 @@ export function isEditable(target: EventTarget | null): boolean {
 	return role === "textbox" || role === "combobox" || role === "searchbox";
 }
 
-/** A modal dialog is open: the page behind it is not the keyboard's to take. */
+/**
+ * A modal dialog or an open menu is up: the page behind it is not the
+ * keyboard's to take. The app's dialogs (Radix) carry a role and no
+ * aria-modal, and an open menu is mounted only while it is open.
+ */
 function modalOpen(): boolean {
-	return document.querySelector('dialog[open], [aria-modal="true"]') !== null;
+	return (
+		document.querySelector(
+			'dialog[open], [aria-modal="true"], [role="dialog"], [role="alertdialog"], [role="menu"]',
+		) !== null
+	);
 }
 
 function resultCount(count: number): string {
@@ -47,17 +67,21 @@ function resultCount(count: number): string {
  * setting's name or what it does ("smtp", "idle") and jump to its tab and
  * section. An ARIA 1.2 combobox: focus stays in the input, the results are a
  * listbox the input names with aria-activedescendant, and a polite status
- * says how many matched (section 25.8). `/` focuses it from anywhere but a
- * text field. The index is fixed in the browser; nothing is sent to a server.
+ * says how many matched (section 25.8). `/` focuses it from the page's
+ * content or rail, but not from a text field. The index is fixed in the
+ * browser; nothing is sent to a server.
  */
 export function AdminSearch({
 	tab,
 	rootShell,
+	ldap,
 	placement,
 }: {
 	/** The tab shown now; null on the help page, which is not a tab. */
 	tab: AdminTab | null;
 	rootShell: boolean;
+	/** LDAP is the sign-in provider in force, so its carry-over section is drawn. */
+	ldap: boolean;
 	/**
 	 * Where it sits: "header", with the results in a list below the box, or
 	 * "rail", on a phone, where they take the place of the section control.
@@ -74,7 +98,7 @@ export function AdminSearch({
 	const [focused, setFocused] = useState(false);
 	const [active, setActive] = useState(0);
 
-	const entries = useMemo(() => reachableEntries(rootShell), [rootShell]);
+	const entries = useMemo(() => reachableEntries(rootShell, ldap), [rootShell, ldap]);
 	const results = useMemo(() => matchAdmin(query, entries), [query, entries]);
 	const typed = query.trim() !== "";
 	const open = focused && typed;
@@ -86,6 +110,9 @@ export function AdminSearch({
 			if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey) return;
 			if (event.defaultPrevented || event.isComposing || event.repeat) return;
 			if (isEditable(event.target) || modalOpen()) return;
+			if (!(event.target instanceof Element) || !event.target.closest(SHORTCUT_SCOPE)) {
+				return;
+			}
 			event.preventDefault();
 			returnTo.current = document.activeElement;
 			input.current?.focus();
@@ -114,11 +141,11 @@ export function AdminSearch({
 		stopWaiting.current = jumpToSection(entry.id, opening);
 	}
 
+	/** Gives focus back to where `/` found it; a box reached by Tab or a click keeps it. */
 	function leave() {
 		const back = returnTo.current;
 		returnTo.current = null;
 		if (back instanceof HTMLElement && back.isConnected) back.focus();
-		else input.current?.blur();
 	}
 
 	function onKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {

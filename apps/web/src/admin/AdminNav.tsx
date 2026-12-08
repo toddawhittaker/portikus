@@ -4,8 +4,7 @@ import { useEffect, useId, useState } from "react";
 import { useMediaQuery } from "../common/useMediaQuery.js";
 import { attentionOf } from "./health/attention.js";
 import { useHealthGlance } from "./health/queries.js";
-import { AdminSearch } from "./search/AdminSearch.js";
-import { PHONE } from "./search/phone.js";
+import { AdminSearch, PHONE } from "./search/AdminSearch.js";
 import { ADMIN_TAB_GROUPS, ADMIN_TAB_LABEL, type AdminTab } from "./tabs.js";
 
 const TAB_ICON: Record<AdminTab, IconName> = {
@@ -38,9 +37,11 @@ const TAB_ICON: Record<AdminTab, IconName> = {
 export function AdminNav({
 	tab,
 	rootShell,
+	ldap,
 }: {
 	tab: AdminTab | null;
 	rootShell: boolean;
+	ldap: boolean;
 }) {
 	const listId = useId();
 	const phone = useMediaQuery(PHONE);
@@ -56,6 +57,7 @@ export function AdminNav({
 		<nav
 			aria-label="Administration"
 			className="pk-adminnav"
+			data-admin-scope=""
 			data-open={open ? "" : undefined}
 			onKeyDown={(event) => {
 				if (event.key === "Escape" && open) {
@@ -64,7 +66,9 @@ export function AdminNav({
 				}
 			}}
 		>
-			{phone ? <AdminSearch tab={tab} rootShell={rootShell} placement="rail" /> : null}
+			{phone ? (
+				<AdminSearch tab={tab} rootShell={rootShell} ldap={ldap} placement="rail" />
+			) : null}
 			<button
 				type="button"
 				id={`${listId}-toggle`}

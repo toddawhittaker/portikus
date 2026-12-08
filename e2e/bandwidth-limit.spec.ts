@@ -95,7 +95,7 @@ for (const scheme of SCHEMES) {
 		const network = dialog.getByRole("textbox", { name: "Network", exact: true });
 		// The unit is read first, then the site value, then what the number covers.
 		await expect(network).toHaveAccessibleDescription(
-			"Mbit/s Site value: 200 Mbit/s. Both directions. Cached Docker pulls count too.",
+			"Mbit/s Site value: 200 Mbit/s. Up to this much each way. Cached Docker pulls count too.",
 		);
 		await expect(network).toHaveValue("");
 		// Whether a change waits for the next start is decided by one constant; off here.

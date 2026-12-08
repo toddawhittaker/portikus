@@ -212,7 +212,7 @@ function networkHint(
 	};
 }
 
-test("the network field is in Mbit/s, says it covers both directions and shows the site value", () => {
+test("the network field is in Mbit/s, says it applies each way and shows the site value", () => {
 	const { hint, unit, network } = networkHint({
 		site: { cpu: 2, memoryMiB: 4096, processes: 2000, networkMbit: 200 },
 	});
@@ -221,12 +221,14 @@ test("the network field is in Mbit/s, says it covers both directions and shows t
 		"limits-networkMbit-unit limits-networkMbit-hint",
 	);
 	expect(hint).toBe(
-		"Site value: 200 Mbit/s. Both directions. Cached Docker pulls count too.",
+		"Site value: 200 Mbit/s. Up to this much each way. Cached Docker pulls count too.",
 	);
 });
 
 test("without a site value, the network hint is the two sentences alone", () => {
-	expect(networkHint().hint).toBe("Both directions. Cached Docker pulls count too.");
+	expect(networkHint().hint).toBe(
+		"Up to this much each way. Cached Docker pulls count too.",
+	);
 });
 
 test("a live change needs no note: the hint never mentions the next start", () => {

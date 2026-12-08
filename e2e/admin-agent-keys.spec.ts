@@ -191,6 +191,31 @@ test("a second upload clears the first one's rows before it answers", async ({
 	await expect(group.getByTestId("agent-keys-result")).toBeHidden();
 });
 
+test("a double click on Upload sends the file once", async ({ page }) => {
+	const group = await openKeys(page);
+	await chooseProvider(page, "Anthropic (Claude Code)");
+	await group.getByTestId("agent-keys-file").setInputFiles({
+		name: "keys.csv",
+		mimeType: "text/csv",
+		buffer: csv([student.email, anthropicKey()]),
+	});
+	let sent = 0;
+	page.on("request", (request) => {
+		if (
+			request.method() === "POST" &&
+			request.url().endsWith("/admin/agent-keys/upload")
+		) {
+			sent += 1;
+		}
+	});
+	await group.getByTestId("agent-keys-upload").dblclick();
+
+	await expect(group.getByTestId("agent-keys-result")).toHaveText(
+		"1 key stored, 0 rows refused.",
+	);
+	expect(sent).toBe(1);
+});
+
 test("Cancel is held off, with its reason, while a revoke is in flight", async ({
 	page,
 }) => {

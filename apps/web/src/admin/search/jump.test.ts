@@ -124,3 +124,83 @@ test("stopping it ends the wait", () => {
 	wait(500);
 	expect(document.activeElement).toBe(document.body);
 });
+
+test("a section on the page with no box counts as not drawn, so the tab's heading takes focus", () => {
+	// The Users table hides a column at a narrow width: the element is there, and focus() on it does nothing.
+	const heading = draw("<h2 data-admin-heading tabindex='-1'>Users</h2>");
+	const column = draw('<h3 id="hidden-column">Network</h3>');
+	column.checkVisibility = () => false;
+
+	jumpToSection("hidden-column", false);
+	wait(3900);
+	expect(document.activeElement).toBe(document.body);
+	wait(300);
+	expect(document.activeElement).toBe(heading);
+});
+
+test("a section that is drawn once it gets a box takes focus", () => {
+	const column = draw('<h3 id="hidden-column">Network</h3>');
+	let shown = false;
+	column.checkVisibility = () => shown;
+	jumpToSection("hidden-column", false);
+	wait(500);
+	expect(document.activeElement).toBe(document.body);
+
+	shown = true;
+	wait(50);
+	expect(document.activeElement).toBe(column);
+});
+
+test("the fallback to the tab's heading leaves focus alone once a person has moved it", () => {
+	const search = draw('<input id="search">');
+	const field = draw('<input id="elsewhere">');
+	search.focus();
+	jumpToSection("admin-signin-ldap", false);
+
+	field.focus();
+	const heading = draw("<h2 data-admin-heading tabindex='-1'>Sign-in</h2>");
+	wait(4300);
+	expect(document.activeElement).toBe(field);
+	expect(document.activeElement).not.toBe(heading);
+});
+
+test("the fallback takes focus when it is still on the search box, or nowhere", () => {
+	const search = draw('<input id="search">');
+	search.focus();
+	jumpToSection("admin-signin-ldap", false);
+	const heading = draw("<h2 data-admin-heading tabindex='-1'>Sign-in</h2>");
+	wait(4300);
+	expect(document.activeElement).toBe(heading);
+});
+
+test("a section that arrives late does not take focus from a field a person has gone to", () => {
+	const search = draw('<input id="search">');
+	const field = draw('<input id="elsewhere">');
+	search.focus();
+	jumpToSection("settings-stop", false);
+
+	field.focus();
+	draw('<h3 id="settings-stop" tabindex="-1">Stop</h3>');
+	wait(100);
+	expect(document.activeElement).toBe(field);
+});
+
+test("the tab's own heading, which the page puts focus on when it changes tab, does not count as a person's move", () => {
+	const heading = draw("<h2 data-admin-heading tabindex='-1'>Settings</h2>");
+	heading.focus();
+	jumpToSection("settings-stop", false);
+	const section = draw('<h3 id="settings-stop" tabindex="-1">Stop</h3>');
+	wait(50);
+	expect(document.activeElement).toBe(section);
+});
+
+test("a new jump ends the one before it", () => {
+	jumpToSection("settings-stop", false);
+	jumpToSection("settings-mail", false);
+	draw('<h3 id="settings-stop" tabindex="-1">Stop</h3>');
+	wait(50);
+	expect(document.activeElement).toBe(document.body);
+	const mail = draw('<h3 id="settings-mail" tabindex="-1">Mail</h3>');
+	wait(50);
+	expect(document.activeElement).toBe(mail);
+});

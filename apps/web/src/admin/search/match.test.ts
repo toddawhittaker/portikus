@@ -43,7 +43,9 @@ test("this epic's new places are found by their own names", () => {
 	expect(labels("coding agent keys")[0]).toBe("Coding agent keys");
 	expect(labels("new directory")[0]).toBe("Moving to a new directory?");
 	expect(labels("end every session")[0]).toBe("End every session");
-	expect(labels("network limit")[0]).toBe("Network limit");
+	// The Users tab's Network column steps aside at a narrow width, so the limit is found at the tab itself.
+	expect(labels("network limit")[0]).toBe("Users");
+	expect(labels("bandwidth")).toEqual(["Users"]);
 	expect(labels("download audit")[0]).toBe("Download the audit trail");
 });
 

@@ -1,4 +1,4 @@
-import { LdapCarryOver as CarryOverBody } from "@portikus/contracts";
+import { type AdminSignin, LdapCarryOver as CarryOverBody } from "@portikus/contracts";
 import {
 	Button,
 	Checkbox,
@@ -24,6 +24,11 @@ const INTRO =
 const AFTER =
 	"Run sudo portikus setup with the new values right after. LDAP sign-in is refused until you do; the local administrator's password always works.";
 
+/** The carry-over is drawn: LDAP is the provider in force and no sign-in trial is open. */
+export function carryOverShown(data: AdminSignin | undefined): boolean {
+	return data?.current?.provider === "ldap" && openTrial(data.job) === null;
+}
+
 /**
  * Carrying LDAP accounts over to a new directory server or user base DN
  * before setup applies it (SPEC.md sections 20.1, 24.13). Shown only while
@@ -32,7 +37,7 @@ const AFTER =
 export function LdapCarryOver() {
 	const signin = useAdminSignin();
 	const data = signin.data;
-	if (data?.current?.provider !== "ldap" || openTrial(data.job) !== null) return null;
+	if (!data || !carryOverShown(data)) return null;
 	return (
 		<AdminGroup
 			id="admin-signin-ldap"
@@ -40,7 +45,7 @@ export function LdapCarryOver() {
 			description="Carry LDAP accounts over before setup changes the server or user base DN."
 			testId="admin-signin-ldap"
 		>
-			<CarryOverForm currentHost={data.current.ldapHost ?? null} />
+			<CarryOverForm currentHost={data.current?.ldapHost ?? null} />
 		</AdminGroup>
 	);
 }
