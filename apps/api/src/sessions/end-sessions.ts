@@ -3,13 +3,13 @@ import type { Kysely } from "kysely";
 import { revokeAccountEmailTokens } from "../account-email/tokens.js";
 
 /** How many platform sessions were deleted and preview sessions revoked. */
-export interface EndedSessions {
+interface EndedSessions {
 	sessions: number;
 	previewSessions: number;
 }
 
 /** Whose sessions end: one account's, or everyone's, sparing `exceptSessionId`. */
-export type EndSessionsScope =
+type EndSessionsScope =
 	| {
 			userId: string;
 			/** Also the sessions launched through this account as a linked course account. */

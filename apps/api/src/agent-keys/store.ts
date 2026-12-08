@@ -46,7 +46,7 @@ export function openAgentKey(
 }
 
 /** The person's stored key for a provider, or null. */
-export async function keyFor(
+async function keyFor(
 	db: Kysely<Database>,
 	config: SealConfig,
 	userId: string,

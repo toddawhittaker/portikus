@@ -260,7 +260,7 @@ export async function stopFromHost(opts: {
 			actor: `user:${actorId}`,
 			target: workspaceId,
 			action: "workspace.process_stopped",
-			result: outcome === null ? "no_answer" : "error",
+			result: outcome === null ? "no_answer" : "failed",
 			metadata: {
 				pid,
 				signal,

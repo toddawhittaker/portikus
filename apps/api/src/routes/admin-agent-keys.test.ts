@@ -8,7 +8,7 @@ import {
 } from "@portikus/contracts";
 import { dbTest } from "@portikus/db/testing";
 import { beforeEach, describe, expect } from "vitest";
-import { keyFor, openAgentKey, sealAgentKey } from "../agent-keys/store.js";
+import { openAgentKey, sealAgentKey } from "../agent-keys/store.js";
 import {
 	ageProof,
 	localAdministrator,
@@ -77,6 +77,20 @@ function revoke(jar: CookieJar, userId: string, provider: string) {
 		url: `/admin/agent-keys/${userId}/${provider}`,
 		headers: csrfHeaders(jar, PUBLIC_URL),
 	});
+}
+
+/** The stored key for a student and provider, opened, or null when there is none. */
+async function keyFor(
+	userId: string,
+	provider: "anthropic" | "openai",
+): Promise<string | null> {
+	const row = await world.db
+		.selectFrom("agent_provider_keys")
+		.select("key_sealed")
+		.where("user_id", "=", userId)
+		.where("provider", "=", provider)
+		.executeTakeFirst();
+	return row ? openAgentKey(CONFIG, userId, provider, row.key_sealed) : null;
 }
 
 function csv(...rows: string[][]): string {
@@ -152,8 +166,35 @@ describe("upload", () => {
 		const [row] = await stored();
 		expect(row?.key_sealed).not.toBe(first?.key_sealed);
 		expect(row?.issued_at.getTime()).toBeGreaterThan(Date.parse("2026-01-02"));
-		expect(await keyFor(world.db, CONFIG, await idOf("alice"), "openai")).toBe(next);
+		expect(await keyFor(await idOf("alice"), "openai")).toBe(next);
 	});
+
+	dbTest(
+		"two uploads for one student at once give one issued and one replaced, each audited as such (SPEC.md 24.8)",
+		async () => {
+			const alice = await idOf("alice");
+			for (let round = 0; round < 6; round++) {
+				await world.db.deleteFrom("agent_provider_keys").execute();
+				await world.db
+					.deleteFrom("audit_events")
+					.where("action", "=", "agent_key.issued")
+					.execute();
+				const results = await Promise.all([
+					upload(carol, "openai", csv(["alice@example.edu", openaiKey()])),
+					upload(carol, "openai", csv(["alice@example.edu", openaiKey()])),
+				]);
+				const outcomes = results.map((res) => res.json().rows[0].outcome).sort();
+				expect(outcomes, `round ${round}`).toEqual(["issued", "replaced"]);
+				const audit = await auditOf("agent_key.issued");
+				expect(
+					audit.map((row) => row.metadata?.replaced).sort(),
+					`round ${round}`,
+				).toEqual([false, true]);
+				expect(await stored()).toHaveLength(1);
+				expect((await stored())[0]?.user_id).toBe(alice);
+			}
+		},
+	);
 
 	dbTest("a Portikus account may be named by its username", async () => {
 		await world.db
@@ -429,7 +470,7 @@ describe("list and revoke", () => {
 			const res = await revoke(carol, alice, "anthropic");
 			expect(res.statusCode).toBe(204);
 			expect((await stored()).map((r) => r.provider)).toEqual(["openai"]);
-			expect(await keyFor(world.db, CONFIG, alice, "anthropic")).toBeNull();
+			expect(await keyFor(alice, "anthropic")).toBeNull();
 			expect(await auditOf("agent_key.revoked")).toEqual([
 				{
 					actor: `user:${await idOf("carol")}`,
@@ -508,7 +549,7 @@ describe("sealing", () => {
 				key_hint: "abcd",
 			})
 			.execute();
-		expect(await keyFor(world.db, CONFIG, bob, "anthropic")).toBeNull();
+		expect(await keyFor(bob, "anthropic")).toBeNull();
 		const other = { SECOND_FACTOR_KEY: "6a".repeat(32) };
 		expect(openAgentKey(other, alice, "anthropic", sealed)).toBeNull();
 	});

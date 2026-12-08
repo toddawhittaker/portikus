@@ -31,6 +31,8 @@ WRITE_SETTINGS=/usr/lib/portikus/write-settings
 SITE_STATE_DIR=/var/lib/portikus/site-state
 # Held by setup and by a whole rotate-secrets run, so the two never overlap.
 SETUP_LOCK_NAME=setup.lock
+# What a put-back writes, beside the lock, in the root-only state directory.
+ROTATE_LOG_NAME=rotate-secrets.log
 SETUP_UNIT=portikus-setup.service
 UNIT_DIR=/usr/lib/systemd/system
 # Where setup installs the units the package does not ship.
@@ -687,25 +689,43 @@ rotate_secrets() {
 }
 
 # Puts the moved secrets back and runs setup again; ends rotate-secrets.  A
-# second signal does not stop it, and the new setup ignores one too.
+# second signal does not stop it, and the new setup ignores one too.  After a
+# hang-up the terminal is gone, and a write to it would end this function or
+# the play, leaving readers on new secrets the old files no longer match; so
+# every message and the setup's output also go to a log file, and a write
+# that fails is ignored.
 put_back() {
-  trap '' INT TERM HUP
+  trap '' INT TERM HUP PIPE
   trap - EXIT
   set +e
-  echo "portikus: $1, so the old secrets go back and setup runs again." >&2
+  log="${SITE_STATE_DIR}/${ROTATE_LOG_NAME}"
+  note "portikus: $1, so the old secrets go back and setup runs again; this is logged in ${log}."
   if [ "${sessions_ended}" = 1 ]; then
-    echo "portikus: every session had already ended, and stays ended; everyone must sign in again." >&2
+    note "portikus: every session had already ended, and stays ended; everyone must sign in again."
   fi
   for name in ${moved}; do
     file="$(secret_path "${name}")"
     mv -f "${file}.rotating" "${file}"
   done
-  if PORTIKUS_SETUP_LOCKED=1 sh "$0" setup; then
-    echo "portikus: the old secrets are back in force and nothing was rotated; the first setup's errors are above." >&2
+  status_file="${SITE_STATE_DIR}/${ROTATE_LOG_NAME}.status"
+  rm -f "${status_file}"
+  { PORTIKUS_SETUP_LOCKED=1 sh "$0" setup 2>&1; echo $? >"${status_file}"; } \
+    | tee --output-error=warn -a "${log}" >&2 2>/dev/null
+  if [ "$(cat "${status_file}" 2>/dev/null)" = 0 ]; then
+    note "portikus: the old secrets are back in force and nothing was rotated; the first setup's errors are above."
   else
-    echo "portikus: the old secrets are back, but setup failed again; fix what it reports, then run: sudo portikus setup" >&2
+    note "portikus: the old secrets are back, but setup failed again; fix what it reports, then run: sudo portikus setup (this run is logged in ${log})"
   fi
+  rm -f "${status_file}"
   exit 1
+}
+
+# One line to the rotate-secrets log and, when the terminal still takes it, to
+# stderr.
+note() {
+  echo "$1" >>"${log}" 2>/dev/null
+  echo "$1" >&2 2>/dev/null
+  return 0
 }
 
 # Deletes every session; each preview session goes with its session.  Returns

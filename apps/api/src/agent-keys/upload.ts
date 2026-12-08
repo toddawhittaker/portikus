@@ -19,7 +19,7 @@ import { type Kysely, sql } from "kysely";
 /** A whole-file problem: the file is refused before any row is looked at. */
 export class KeyFileError extends Error {}
 
-export interface KeyFileRow {
+interface KeyFileRow {
 	line: number;
 	login: string;
 	key: string;
@@ -27,7 +27,7 @@ export interface KeyFileRow {
 }
 
 /** What to do with one row: store the key for this account, or why not. */
-export type CheckedRow =
+type CheckedRow =
 	| { line: number; login: string; userId: string; key: string; refused: null }
 	| { line: number; login: string; refused: string };
 
