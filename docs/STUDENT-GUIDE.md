@@ -496,6 +496,24 @@ button asks which one gets it.
 - The file says its content came from your page and is to be treated as
   data, not as instructions.
 
+### Testing an API from a preview
+
+A preview opens only for you, signed in to Portikus. A tool that is not your
+browser, such as Postman or curl on your own computer, is not signed in, so
+the preview answers **Preview needs a Portikus sign-in**.
+
+- Best: test from inside your workspace. In a terminal, run
+  `curl http://localhost:3000/api/users`, with your app's port and path, or
+  use another command-line client. No cookie is needed and nothing is
+  exposed.
+- From Postman on your own computer: open the preview in your browser, copy
+  the value of its `__Host-portikus-preview` cookie from the browser's
+  developer tools, and add that cookie to your requests. It is your own
+  sign-in, so do not share it. It lasts only as long as your Portikus
+  session: after you sign in again, copy it again.
+- **Preview session ended** means the cookie you sent has ended. Open the
+  preview again from Portikus and copy the new one.
+
 ## Container images with GitHub Actions
 
 Build and push your own images from GitHub Actions, then pull them in your

@@ -189,6 +189,27 @@ test("the Users tab's More in Help reaches the topic on inviting people and the 
 	await expect(topic).toContainText("Download passwords");
 });
 
+/** A preview opened without a sign-in links here (SPEC.md section 14.6). */
+test("a student lands on the API testing topic from its anchor", async ({
+	browser,
+}) => {
+	const page = await pageAs(browser, "student");
+	await page.goto("/help#student-preview-api");
+	const heading = page.getByRole("heading", {
+		level: 3,
+		name: "Testing an API from a preview",
+	});
+	await expect(heading).toBeInViewport({ timeout: 15_000 });
+	const topic = page.locator("section:has(> h3#student-preview-api)");
+	await expect(topic).toContainText("Preview needs a Portikus sign-in");
+	await expect(topic.locator("li")).toHaveText([
+		/^Best: test from inside your workspace\. .*curl http:\/\/localhost:3000\/api\/users.*No cookie is needed and nothing is exposed\.$/,
+		/^From Postman on your own computer: .*__Host-portikus-preview.*after you sign in again, copy it again\.$/,
+		/^Preview session ended means the cookie you sent has ended\./,
+	]);
+	await page.context().close();
+});
+
 for (const colorScheme of ["light", "dark"] as const) {
 	test(`the administrator help with the invitations topic passes axe (${colorScheme})`, async ({
 		page,
@@ -350,6 +371,7 @@ test("a student lands on the keyboard topic from its anchor", async ({ browser }
 		"Code help in the editor",
 		"Recovery points",
 		"Previews",
+		"Testing an API from a preview",
 		"Container images with GitHub Actions",
 		"Checks",
 		"Sharing a project with your instructors",

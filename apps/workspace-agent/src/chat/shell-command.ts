@@ -6,6 +6,7 @@ import {
 	MAX_CHAT_SHELL_COMMAND_CHARS,
 	MAX_CHAT_SHELL_OUTPUT_CHARS,
 } from "@portikus/contracts";
+import { studentEnv } from "../student-env.js";
 
 /** How long a `!` command may run before its process group is killed (ADR 0073). */
 const SHELL_TIME_LIMIT_MS = 2 * 60 * 1000;
@@ -86,6 +87,7 @@ export function runShellCommand(
 		// One pipe for both streams keeps them in the order they were written.
 		const child = spawn(shell, ["-lc", `exec 2>&1\n${command}`], {
 			cwd: options.cwd,
+			env: studentEnv(),
 			detached: true,
 			stdio: ["ignore", "pipe", "pipe"],
 		});

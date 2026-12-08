@@ -21,6 +21,9 @@ export type GitDecorationKind =
 	| "untracked"
 	| "conflict";
 
+/** A diff header's kind: a decoration kind, or a clean file's no-change answer. */
+export type DiffKind = GitDecorationKind | "unchanged";
+
 export interface GitDecoration {
 	/** The single letter shown at the end of the row. */
 	letter: string;
@@ -57,13 +60,14 @@ export const LETTER: Record<GitDecorationKind, string> = {
 	conflict: "!",
 };
 
-export const WORD: Record<GitDecorationKind, string> = {
+export const WORD: Record<DiffKind, string> = {
 	added: "Added",
 	modified: "Modified",
 	deleted: "Deleted",
 	renamed: "Renamed",
 	untracked: "Untracked",
 	conflict: "Conflict",
+	unchanged: "No changes",
 };
 
 /** The hover and screen-reader text for each kind, before any staged note. */
@@ -265,10 +269,11 @@ function upstreamParts(status: GitStatus): string[] {
  * it reads as added; the note under the header says which. Calling it
  * untracked would mislabel a file the student has already staged.
  */
-export const DIFF_KIND: Record<GitDiff["status"], GitDecorationKind> = {
+export const DIFF_KIND = {
 	M: "modified",
 	A: "added",
 	D: "deleted",
 	R: "renamed",
 	U: "conflict",
-};
+	unchanged: "unchanged",
+} as const satisfies Record<GitDiff["status"], DiffKind>;

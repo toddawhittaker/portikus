@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+	DEFAULT_PRICE_SOURCES,
 	normalizePriceModel,
 	normalizePriceRow,
 	PriceProposalDecision,
@@ -40,6 +41,23 @@ describe("PriceRowInput", () => {
 		expect(
 			PriceRowInput.safeParse({ ...row, sourceUrl: "http://claude.com" }).success,
 		).toBe(false);
+	});
+
+	test("a row's source may carry a query string but not a fragment", () => {
+		const url =
+			"https://developers.openai.com/api/docs/pricing?latest-pricing-expanded=true";
+		expect(PriceRowInput.safeParse({ ...row, sourceUrl: url }).success).toBe(true);
+		expect(PriceRowInput.safeParse({ ...row, sourceUrl: `${url}#a` }).success).toBe(
+			false,
+		);
+	});
+
+	test("the default OpenAI source is the expanded page", () => {
+		expect(DEFAULT_PRICE_SOURCES).toContain(
+			"https://developers.openai.com/api/docs/pricing?latest-pricing-expanded=true",
+		);
+		for (const source of DEFAULT_PRICE_SOURCES)
+			expect(PriceRowInput.shape.sourceUrl.safeParse(source).success).toBe(true);
 	});
 
 	test("refuses half a surcharge", () => {

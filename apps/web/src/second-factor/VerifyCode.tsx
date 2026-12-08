@@ -26,7 +26,9 @@ export function VerifyCode({ onVerified }: { onVerified: () => void | Promise<vo
 	const hasPasskey = status.data?.factors.some((f) => f.kind === "webauthn") ?? false;
 	const verify = useMutation({
 		mutationFn: (body: { code: string }) =>
-			sendJson(z.undefined(), "/me/second-factor/verify", body),
+			sendJson(z.undefined(), "/me/second-factor/verify", body, "POST", {
+				changesSession: true,
+			}),
 	});
 
 	function showError(message: string) {

@@ -21,7 +21,7 @@ import type {
 } from "../agent.js";
 import { ChatCore, type ChatCoreOptions } from "../core.js";
 import type { Handoff } from "../handoff.js";
-import { chatSessionWriter } from "../session-record.js";
+import { chatSessionWriter, readSavedFigures } from "../session-record.js";
 import { SHELL_RUNNING_MESSAGE, shellRefusal } from "../shell-command.js";
 import { ChatTitle } from "../titles.js";
 import {
@@ -208,6 +208,13 @@ export class CodexAgent implements ChatAgent {
 
 	async start(sink: ChatSink): Promise<void> {
 		this.sink = sink;
+		// A restarted or resumed chat shows its saved size and cache until the next
+		// turn (SPEC.md §10.8); a swap has already dropped the other agent's.
+		const saved = await readSavedFigures(this.options.homeDir, this.options.terminalId);
+		if (saved) {
+			this.context = saved;
+			this.usageReported = saved.usedTokens > 0;
+		}
 		this.sink.modes(CODEX_MODES);
 		this.publishCommands();
 		// The socket opens either way; a send tries again and tells the student why it failed.

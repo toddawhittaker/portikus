@@ -4,6 +4,7 @@ import { AGENT_STATUS_TOPIC } from "./studentAgentStatus.js";
 import { AGENT_TOOLS_TOPIC } from "./studentAgentTools.js";
 import { CLAUDE_CHAT_TOPIC } from "./studentClaudeChat.js";
 import { CODEX_CHAT_TOPIC } from "./studentCodexChat.js";
+import { PREVIEW_API_TOPIC } from "./studentPreviewApi.js";
 
 /** The keys that are hard to discover (moved here from Settings). */
 const KEYS: readonly { keys: string; what: string }[] = [
@@ -552,6 +553,7 @@ export const STUDENT_HELP: HelpPart = {
 				</>
 			),
 		},
+		PREVIEW_API_TOPIC,
 		{
 			id: "student-container-images",
 			title: "Container images with GitHub Actions",

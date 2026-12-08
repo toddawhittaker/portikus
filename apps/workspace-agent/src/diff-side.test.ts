@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MAX_DIFF_SIDE_BYTES } from "@portikus/contracts";
 import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
-import { MISSING, readWorkingTree } from "./diff-side.js";
+import { finishDiff, MISSING, readWorkingTree, type Side } from "./diff-side.js";
 
 let dir: string;
 
@@ -74,4 +74,36 @@ test("a file that grows during the read stays within the diff budget", async () 
 	});
 	expect(await readWorkingTree(path)).toEqual({ content: null, tooLarge: true });
 	expect(bytesRead).toBeLessThanOrEqual(MAX_DIFF_SIDE_BYTES + 1);
+});
+
+const side = (text: string): Side => ({ content: Buffer.from(text), tooLarge: false });
+
+test("two identical sides are unchanged, not modified", () => {
+	const diff = finishDiff(side("same\n"), side("same\n"), false, undefined);
+	expect(diff.status).toBe("unchanged");
+	expect(diff.before).toBe("same\n");
+	expect(diff.after).toBe("same\n");
+});
+
+test("two identical binary sides are unchanged, with the bytes withheld", () => {
+	const bytes: Side = { content: Buffer.from([1, 0, 2]), tooLarge: false };
+	const diff = finishDiff(bytes, bytes, false, undefined);
+	expect(diff.status).toBe("unchanged");
+	expect(diff.binary).toBe(true);
+	expect(diff.before).toBeNull();
+	expect(diff.after).toBeNull();
+});
+
+test("two different sides are modified", () => {
+	expect(finishDiff(side("one\n"), side("two\n"), false, undefined).status).toBe("M");
+});
+
+test("an unmerged or renamed file is never reported unchanged", () => {
+	expect(finishDiff(side("x"), side("x"), true, undefined).status).toBe("U");
+	expect(finishDiff(side("x"), side("x"), false, "old.txt").status).toBe("R");
+});
+
+test("a side too large to read is never compared as equal", () => {
+	const big: Side = { content: null, tooLarge: true };
+	expect(finishDiff(big, big, false, undefined).status).toBe("M");
 });

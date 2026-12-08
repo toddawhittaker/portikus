@@ -754,3 +754,30 @@ test("the finished runs can be narrowed to one check and a time", async () => {
 		(await call("GET", `/projects/${SLUG}/checks/finished?after=yesterday`)).statusCode,
 	).toBe(400);
 }, 15_000);
+
+test("a real check gets no NODE_ENV from the agent's own environment", async () => {
+	// The agent runs with NODE_ENV=production; a dev server a check starts
+	// must not (SPEC.md §18.1). The check passes only if its shell sees none.
+	vi.stubEnv("NODE_ENV", "production");
+	try {
+		await writeChecks(
+			JSON.stringify({
+				checks: [{ id: "env", name: "Env", command: "! printenv NODE_ENV" }],
+			}),
+		);
+		await call("POST", `/projects/${SLUG}/checks/env/runs`);
+		const envRun = async () =>
+			(await call("GET", `/projects/${SLUG}/checks`))
+				.json()
+				.runs.find((run: { checkId: string }) => run.checkId === "env");
+		await vi.waitFor(
+			async () => {
+				expect(["passed", "failed"]).toContain((await envRun())?.state);
+			},
+			{ timeout: 10_000 },
+		);
+		expect((await envRun()).state).toBe("passed");
+	} finally {
+		vi.unstubAllEnvs();
+	}
+});

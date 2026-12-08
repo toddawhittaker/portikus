@@ -451,6 +451,31 @@ dbDescribe("the helper relay", () => {
 		expect(again.statusCode).not.toBe(200);
 	});
 
+	test("a helper's upgrade from a sibling port is relayed and closed when live help ends", async () => {
+		const port = await echoingPort();
+		const sid = await startedId();
+		const token = await helperPreview(sid);
+		const sibling = `https://${world.a.label}-${port}.${SUFFIX}:${new URL(PUBLIC_URL).port}`;
+		const upgraded = await apiWorld.app.inject({
+			url: "/preview/authorize",
+			remoteAddress: "127.0.0.1",
+			headers: {
+				"x-forwarded-host": host(),
+				"x-forwarded-method": "GET",
+				"x-forwarded-uri": `/__portikus/ports/${port}/ws`,
+				"x-forwarded-proto": "https",
+				"x-portikus-upgrade": "websocket",
+				origin: sibling,
+				cookie: `${COOKIE}=${token}`,
+			},
+		});
+		expect(upgraded.statusCode, upgraded.body).toBe(200);
+		expect(upgraded.headers["x-portikus-viewer"]).toBe("helper");
+		const stream = await throughRelay(upgraded.headers["x-portikus-relay"]);
+		await studentStops();
+		await closesWithin(stream, 2000);
+	});
+
 	test("revoking one helper session closes only its relays", async () => {
 		const port = await echoingPort();
 		const sid = await startedId();

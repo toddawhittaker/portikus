@@ -1,5 +1,6 @@
+import { readFileSync } from "node:fs";
 import { afterEach, expect, test, vi } from "vitest";
-import { idleWatch, relayedEtag, relayedLength } from "./file-relay.js";
+import { INLINE_TYPES, idleWatch, relayedEtag, relayedLength } from "./file-relay.js";
 
 /**
  * A download has no total time limit, but one that stops sending for the
@@ -61,4 +62,18 @@ test("only a content-length of plain digits from the agent is passed on", () => 
 	expect(relayedLength("-1")).toBeNull();
 	expect(relayedLength("42, 42")).toBeNull();
 	expect(relayedLength(null)).toBeNull();
+});
+
+// The file tab shows exactly what this relay serves inline: an extension on
+// one list and not the other is either a viewer that gets a download or a
+// type served that nothing shows (SPEC.md §11.6, §24.3).
+test("the web viewer's extensions are the ones served inline", () => {
+	const source = readFileSync(
+		new URL("../../../web/src/files/viewable.ts", import.meta.url),
+		"utf8",
+	);
+	const block = /const KINDS[^=]*=\s*\{([^}]*)\}/.exec(source)?.[1] ?? "";
+	const viewable = [...block.matchAll(/^\s*(\w+):/gm)].map((match) => match[1]);
+	expect(viewable.length).toBeGreaterThan(0);
+	expect(viewable.sort()).toEqual(Object.keys(INLINE_TYPES).sort());
 });

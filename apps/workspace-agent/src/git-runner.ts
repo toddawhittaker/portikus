@@ -6,6 +6,7 @@
 import { spawn } from "node:child_process";
 import { GIT_TIMEOUT_MS } from "@portikus/contracts";
 import { AgentFailure } from "./errors.js";
+import { studentEnv } from "./student-env.js";
 
 /** How much git stderr is kept: enough tail to sort a failure, never shown or logged. */
 const STDERR_LIMIT = 2048;
@@ -59,8 +60,9 @@ export async function runGit(
 			stdio: [options.input ? "pipe" : "ignore", "pipe", "pipe"],
 			// Its own process group, so a kill reaches helpers too.
 			detached: true,
+			// Drivers a repository configures are student code (SPEC.md §18.1).
 			env: {
-				...process.env,
+				...studentEnv(),
 				// Reading status must never write the index or ask for a password.
 				GIT_OPTIONAL_LOCKS: "0",
 				GIT_TERMINAL_PROMPT: "0",

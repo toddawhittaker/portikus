@@ -835,6 +835,53 @@ test.describe("the preview in a real browser", () => {
 		await app.close();
 	});
 
+	test("a browser with no preview cookie is told to sign in and led to the API guide", async ({
+		page,
+		context,
+		browser,
+	}) => {
+		const student = await createStudent(context);
+		await previewGateway(context);
+		const app = await startPreview(student.workspaceId, "Signed in");
+		await openPreviewTab(page, student.workspaceId, app.port);
+		await expect(appHeading(page)).toHaveText("Signed in", { timeout: 20_000 });
+		const origin = await previewOrigin(page);
+
+		// Another browser, as Postman would be: signed in to nothing on the
+		// preview host, so it carries no preview cookie at all.
+		const other = await browser.newContext({ baseURL: WEB_ORIGIN });
+		try {
+			await createStudent(other);
+			await previewGateway(other);
+			const outside = await other.newPage();
+			const answer = await outside.goto(`${origin}/`);
+			expect(answer?.status()).toBe(401);
+			await expect(outside.locator("h1")).toHaveText(
+				"Preview needs a Portikus sign-in",
+			);
+			await expect(outside).toHaveTitle("Preview needs a Portikus sign-in");
+			await expect(outside.locator("body")).not.toContainText("Signed in");
+			await expect(outside.locator("body")).not.toContainText("session has ended");
+			const guide = outside.getByRole("link", {
+				name: "Testing an API from a preview",
+			});
+			await expect(guide).toHaveAttribute(
+				"href",
+				`${WEB_ORIGIN}/help#student-preview-api`,
+			);
+			await guide.click();
+			await expect(
+				outside.getByRole("heading", {
+					level: 3,
+					name: "Testing an API from a preview",
+				}),
+			).toBeInViewport({ timeout: 15_000 });
+		} finally {
+			await other.close();
+			await app.close();
+		}
+	});
+
 	/**
 	 * A development server that refuses the preview host is explained, with
 	 * the exact line to paste.

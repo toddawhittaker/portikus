@@ -6,6 +6,7 @@
  * code.
  */
 
+import { PREVIEW_API_HELP_TOPIC } from "@portikus/contracts";
 import { escapeHtml } from "../http.js";
 
 /** A minimal self-contained page; previews load no Portikus subresources. */
@@ -49,6 +50,22 @@ export function signInPage(): string {
 	return previewPage(
 		"Preview session ended",
 		"This preview session has ended. Open the preview again from Portikus.",
+	);
+}
+
+/**
+ * A request that carries no preview cookie at all, as from Postman or curl
+ * on the student's own computer. The way in is a Portikus sign-in, and the
+ * Help topic explains testing an API (SPEC.md §14.6).
+ */
+export function noCookiePage(publicUrl: string): string {
+	const help = `${publicUrl.replace(/\/$/, "")}/help#${PREVIEW_API_HELP_TOPIC}`;
+	return previewPage(
+		"Preview needs a Portikus sign-in",
+		"This preview needs you to be signed in to Portikus. Open it from Portikus. " +
+			"To test an API from another tool, such as Postman, read the Help topic.",
+		"",
+		`<p><a href="${escapeHtml(help)}">Testing an API from a preview</a></p>`,
 	);
 }
 

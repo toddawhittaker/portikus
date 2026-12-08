@@ -31,13 +31,19 @@ import {
 	cookieBlockedPage,
 	inactiveServicePage,
 	missLimitPage,
+	noCookiePage,
 	refusedPage,
 	resetPage,
 	signInPage,
 	stoppedWorkspacePage,
 	tooManyRequestsPage,
 } from "../preview/pages.js";
-import { portAllowed, previewOriginFor, requestHost } from "../preview/policy.js";
+import {
+	portAllowed,
+	previewOriginFor,
+	requestHost,
+	sameWorkspacePreviewOrigin,
+} from "../preview/policy.js";
 import type { ListeningRegistry } from "../preview/registry.js";
 import {
 	type createPreviewLookupCache,
@@ -184,13 +190,13 @@ export function registerPreviewEdgeRoutes(
 	 * The page for a request with no preview cookie at all: one refusal for
 	 * everyone but the frame whose bootstrap just set the cookie.
 	 */
-	function noCookiePage(request: FastifyRequest, reply: FastifyReply, host: string) {
+	function withoutCookie(request: FastifyRequest, reply: FastifyReply, host: string) {
 		const framed = request.headers["sec-fetch-dest"] === "iframe";
 		const code = frameCodeOf(request.headers["x-forwarded-uri"]);
 		const entry =
 			code === null ? undefined : recentEmbedded.get(embeddedKey(host, code));
 		if (!framed || !entry || Date.now() - entry.at >= BLOCKED_COOKIE_WINDOW_MS) {
-			return page(reply, 401, signInPage());
+			return page(reply, 401, noCookiePage(config.PUBLIC_URL));
 		}
 		// A live-help preview is opened from the instructor's page, not this route.
 		const openUrl = entry.liveHelp
@@ -424,7 +430,7 @@ export function registerPreviewEdgeRoutes(
 		if (!parsed) return { refused: page(reply, 403, refusedPage()) };
 
 		const token = request.cookies[cookieName];
-		if (!token) return { refused: noCookiePage(request, reply, host) };
+		if (!token) return { refused: withoutCookie(request, reply, host) };
 		// The rows may be up to two seconds old; every check below still runs
 		// on each request (ADR 0034 rulings 10 and 11).
 		const { session, user, workspace, liveHelp } = await lookups.get(token);
@@ -622,9 +628,10 @@ export function registerPreviewEdgeRoutes(
 		const { workspace, agentAddress, access, port, bridged } = found.ok;
 		const headers = request.headers as Record<string, unknown>;
 
-		// A preview WebSocket must come from its own preview's page, so a sibling
-		// preview cannot ride this host's cookie into it (SPEC.md §24.3,
-		// BROWSER-HANDLING.md §16.1). Same-origin HMR and bridged sockets pass.
+		// A preview WebSocket must come from a preview page of this same
+		// workspace, so another student's preview cannot ride this host's
+		// cookie into it, while the student's own ports may talk to each other
+		// (SPEC.md §24.3, BROWSER-HANDLING.md §16.1).
 		// Caddy marks every upgrade, CONNECT included; a CONNECT counts even
 		// without the mark, so the check cannot be lost to a missing header.
 		const upgrade = headerValue(headers["x-portikus-upgrade"]);
@@ -633,7 +640,7 @@ export function registerPreviewEdgeRoutes(
 			headerValue(headers["x-forwarded-method"])?.toUpperCase() === "CONNECT";
 		if (
 			isUpgrade &&
-			headerValue(headers.origin) !== previewOriginFor(config, signedIn.ok.host)
+			!sameWorkspacePreviewOrigin(config, headerValue(headers.origin), workspace.label)
 		) {
 			return denied(request, reply, session, "origin_mismatch");
 		}

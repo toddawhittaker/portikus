@@ -49,10 +49,11 @@ export type GitStatus = z.infer<typeof GitStatus>;
 /**
  * One file's diff, HEAD version against the working tree (SPEC.md §12.6).
  * Both sides are null when the content is binary or too large; the flags say
- * which, so the UI can explain it.
+ * which, so the UI can explain it. "unchanged" means both sides are
+ * byte-identical, as for a clean committed file opened from its tab.
  */
 export const GitDiff = z.object({
-	status: z.enum(["M", "A", "D", "R", "U"]),
+	status: z.enum(["M", "A", "D", "R", "U", "unchanged"]),
 	oldPath: z.string().min(1).optional(),
 	before: z.string().nullable(),
 	after: z.string().nullable(),

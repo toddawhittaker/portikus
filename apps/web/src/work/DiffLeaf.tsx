@@ -440,6 +440,8 @@ export function DiffLeaf({
 			if (pointBase !== null) return null;
 			return <p className="pk-file-note">Loading…</p>;
 		}
+		// The header already says "No changes"; nothing else is left to show.
+		if (data.status === "unchanged" && data.binary) return null;
 		// A deleted binary has nothing left on disk to download.
 		if (data.binary) return binaryState(data.status === "D");
 		if (data.tooLarge) return tooLargeState();

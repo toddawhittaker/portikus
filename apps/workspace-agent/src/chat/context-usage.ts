@@ -7,7 +7,7 @@
 export interface ContextFigures {
 	usedTokens: number;
 	windowTokens: number | null;
-	cache: { at: number; ttlSeconds: 300 | 3600 } | null;
+	cache: { at: number; ttlSeconds: 300 | 1800 | 3600 } | null;
 	/** The model id the agent reported on its last request; absent until one has. */
 	model?: string;
 }
@@ -142,6 +142,13 @@ export class ContextTracker {
 	/** The model of the last main-thread request, to read its window. */
 	lastModel: string | null = null;
 	private counted: string | undefined;
+
+	/** Start from figures an earlier host saved, so a resumed chat shows them before any request. */
+	seed(saved: ContextFigures): void {
+		this.figures = saved;
+		this.windowTokens = saved.windowTokens;
+		this.lastModel = saved.model ?? null;
+	}
 
 	/** The new figures after this message, or null when nothing changed. */
 	request(

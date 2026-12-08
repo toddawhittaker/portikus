@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AiBaseUrl, type AiUsageCounts } from "./ai.js";
+import { type AiUsageCounts, PriceSourceUrl } from "./ai.js";
 
 /** Whose API price list a row comes from; prices are API prices only. */
 export const PriceProvider = z.enum(["anthropic", "openai"]);
@@ -7,7 +7,7 @@ export type PriceProvider = z.infer<typeof PriceProvider>;
 
 /** Read when the AI settings list no pricing sources: the providers' own API price pages. */
 export const DEFAULT_PRICE_SOURCES: readonly string[] = [
-	"https://developers.openai.com/api/docs/pricing",
+	"https://developers.openai.com/api/docs/pricing?latest-pricing-expanded=true",
 	"https://platform.claude.com/docs/en/about-claude/pricing",
 ];
 
@@ -34,7 +34,7 @@ const PriceFigures = z.object({
 	cacheTtlSeconds: z.number().int().positive().max(86_400),
 	surchargeAboveTokens: z.number().int().positive().nullable(),
 	surchargeFactor: z.number().gt(1).max(10).nullable(),
-	sourceUrl: AiBaseUrl,
+	sourceUrl: PriceSourceUrl,
 	/** The sentence or table cell the figures were read from. */
 	sourceQuote: z.string().trim().min(1).max(2000),
 });

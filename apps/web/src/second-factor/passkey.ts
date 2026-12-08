@@ -34,9 +34,13 @@ export async function registerPasskey(): Promise<string[]> {
 	const credential = await startRegistration({
 		optionsJSON: options as unknown as PublicKeyCredentialCreationOptionsJSON,
 	});
-	const done = await sendJson(TotpEnrolDone, "/me/second-factor/webauthn", {
-		credential,
-	});
+	const done = await sendJson(
+		TotpEnrolDone,
+		"/me/second-factor/webauthn",
+		{ credential },
+		"POST",
+		{ changesSession: true },
+	);
 	return done.recoveryCodes;
 }
 
@@ -51,5 +55,11 @@ export async function passkeyAssertion(startPath: string) {
 /** Pass the sign-in check with one of the account's passkeys. */
 export async function verifyWithPasskey(): Promise<void> {
 	const credential = await passkeyAssertion("/me/second-factor/webauthn/verify/start");
-	await sendJson(z.undefined(), "/me/second-factor/webauthn/verify", { credential });
+	await sendJson(
+		z.undefined(),
+		"/me/second-factor/webauthn/verify",
+		{ credential },
+		"POST",
+		{ changesSession: true },
+	);
 }

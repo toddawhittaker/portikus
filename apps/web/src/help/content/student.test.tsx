@@ -414,3 +414,13 @@ test("student help says a failed settings load hides voice input", () => {
 	const text = topicText("student-voice").replace(/\s+/g, " ");
 	expect(text).toContain("stays hidden while Portikus cannot load the site's settings");
 });
+
+test("the API testing topic gives both routes and says when to copy the cookie again", () => {
+	const text = topicText("student-preview-api").replace(/\s+/g, " ");
+	expect(text).toContain("Preview needs a Portikus sign-in");
+	expect(text).toContain("curl http://localhost:3000/api/users");
+	expect(text).toContain("No cookie is needed and nothing is exposed");
+	expect(text).toContain("__Host-portikus-preview");
+	expect(text).toContain("after you sign in again, copy it again");
+	expect(text).toContain("Preview session ended");
+});

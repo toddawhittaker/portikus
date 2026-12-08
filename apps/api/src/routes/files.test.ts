@@ -573,6 +573,25 @@ dbTest("a chat image path that is not an image or traverses is refused", async (
 	}
 });
 
+// SPEC.md §24.3: the type comes from the name and is never sniffed, so an
+// HTML page renamed to .mp3 is only ever audio to the browser, and the
+// sandbox keeps it from running if it is opened on its own.
+dbTest(
+	"an inline audio file is pinned to its type with nosniff and the sandbox",
+	async () => {
+		seed("lab", "sounds/page.mp3", "<html><script>parent.ran = true</script></html>");
+		const shown = await get(alice, "file", "?path=sounds/page.mp3&inline=1");
+		expect(shown.statusCode).toBe(200);
+		expect(shown.headers["content-type"]).toBe("audio/mpeg");
+		expect(shown.headers["x-content-type-options"]).toBe("nosniff");
+		expect(shown.headers["content-security-policy"]).toBe(INLINE_CSP);
+		expect(String(shown.headers["content-security-policy"])).toMatch(
+			/^sandbox; default-src 'none'/,
+		);
+		expect(shown.headers["content-disposition"]).toBeUndefined();
+	},
+);
+
 dbTest("an inline PDF past the editor limit still streams (#816)", async () => {
 	seed("lab", "brief.pdf", `%PDF-1.4\n${"x".repeat(MAX_EDITOR_FILE_BYTES + 1)}`);
 	const shown = await get(alice, "file", "?path=brief.pdf&inline=1");
@@ -600,6 +619,23 @@ test("the inline type comes from the file name, and only for known types", () =>
 	expect(inlineType("x.webp")).toBe("image/webp");
 	expect(inlineType("x.svg")).toBe("image/svg+xml");
 	expect(inlineType("x.pdf")).toBe("application/pdf");
+	expect(inlineType("public/favicon.ico")).toBe("image/x-icon");
+	expect(inlineType("x.bmp")).toBe("image/bmp");
+	expect(inlineType("x.avif")).toBe("image/avif");
+	expect(inlineType("x.apng")).toBe("image/apng");
+	expect(inlineType("x.mp3")).toBe("audio/mpeg");
+	expect(inlineType("x.wav")).toBe("audio/wav");
+	expect(inlineType("x.ogg")).toBe("audio/ogg");
+	expect(inlineType("x.oga")).toBe("audio/ogg");
+	expect(inlineType("x.m4a")).toBe("audio/mp4");
+	expect(inlineType("x.flac")).toBe("audio/flac");
+	expect(inlineType("Demo.MP4")).toBe("video/mp4");
+	expect(inlineType("x.webm")).toBe("video/webm");
+	expect(inlineType("x.ogv")).toBe("video/ogg");
+	// No decoder in most browsers, or a codec they may lack.
+	for (const ext of ["tiff", "heic", "mov", "mkv", "avi"]) {
+		expect(inlineType(`x.${ext}`), ext).toBeNull();
+	}
 	expect(inlineType("x.html")).toBeNull();
 	expect(inlineType("x.svgz")).toBeNull();
 	expect(inlineType(".png")).toBeNull();
