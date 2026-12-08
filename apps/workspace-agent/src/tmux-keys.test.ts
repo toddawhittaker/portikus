@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readlink, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -119,9 +119,10 @@ test.skipIf(!haveTmux)(
 				institutionalEnv: { OPENAI_API_KEY: key("sk-test-") },
 			});
 			expect(made.cwd).toBe(odd);
-			expect(
-				await tmux("display-message", "-p", "-t", `pk-${id}`, "#{session_path}"),
-			).toBe(odd);
+			// The directory the process runs in, not tmux's display of it: tmux
+			// 3.4 prints a backslash before each `$` in format output.
+			const pid = await tmux("display-message", "-p", "-t", `pk-${id}`, "#{pane_pid}");
+			expect(await readlink(`/proc/${pid}/cwd`)).toBe(odd);
 		} finally {
 			await closeSession(id, SERVER).catch(() => undefined);
 		}
