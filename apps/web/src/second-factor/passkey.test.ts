@@ -12,7 +12,11 @@ vi.mock("@simplewebauthn/browser", () => ({
 		rawId: "key",
 		type: "public-key",
 	})),
-	startRegistration: vi.fn(async () => ({ id: "new", rawId: "new", type: "public-key" })),
+	startRegistration: vi.fn(async () => ({
+		id: "new",
+		rawId: "new",
+		type: "public-key",
+	})),
 }));
 
 afterEach(() => vi.unstubAllGlobals());
@@ -79,7 +83,11 @@ async function checkWhileOut(
 
 test("a request refused while the passkey sign-in check is out is sent once more", async () => {
 	await expect(
-		checkWhileOut("/me/second-factor/webauthn/verify", json(204, null), verifyWithPasskey),
+		checkWhileOut(
+			"/me/second-factor/webauthn/verify",
+			json(204, null),
+			verifyWithPasskey,
+		),
 	).resolves.toEqual({ ok: true });
 });
 

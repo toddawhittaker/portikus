@@ -236,7 +236,10 @@ test("a session check refused while accepting the statement changes the session 
 	});
 });
 
-test("a 401 with no gate under way still ends the session", async ({ page, context }) => {
+test("a 401 with no gate under way still ends the session", async ({
+	page,
+	context,
+}) => {
 	const student = await createStudent(context);
 	await query(
 		"update users set acceptable_use_version = null, acceptable_use_accepted_at = null where id = $1",
