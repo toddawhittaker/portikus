@@ -32,9 +32,12 @@ import "./right-pane.css";
 export function FilesPane({
 	workspaceId,
 	project,
+	networkMbit = null,
 }: {
 	workspaceId: string;
 	project: Project | undefined;
+	/** The workspace's bandwidth cap each way, for the Monitor line. */
+	networkMbit?: number | null;
 }) {
 	const [searching, setSearching] = useState(false);
 	// The chosen surface lives above this pane, because a Preview tab can ask
@@ -154,7 +157,7 @@ export function FilesPane({
 				</TabsContent>
 				<TabsContent value="monitor" className="pk-pane-panel">
 					<aside className="pk-pane pk-pane--right" aria-label="Monitor">
-						<MonitorPane workspaceId={workspaceId} />
+						<MonitorPane workspaceId={workspaceId} networkMbit={networkMbit} />
 					</aside>
 				</TabsContent>
 				{hasProblems ? (
@@ -189,7 +192,7 @@ export function FilesPane({
 			</TabsContent>
 			<TabsContent value="monitor" className="pk-pane-panel">
 				<aside className="pk-pane pk-pane--right" aria-label="Monitor">
-					<MonitorPane workspaceId={workspaceId} />
+					<MonitorPane workspaceId={workspaceId} networkMbit={networkMbit} />
 				</aside>
 			</TabsContent>
 			<TabsContent value="files" className="pk-pane-panel">

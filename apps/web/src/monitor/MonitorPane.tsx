@@ -46,7 +46,14 @@ import {
 import { descendantsOf } from "./tree.js";
 import { cpuLoad, type LoadLevel, loadLevel, useWorkspaceUsage } from "./usage.js";
 
-export function MonitorPane({ workspaceId }: { workspaceId: string }) {
+export function MonitorPane({
+	workspaceId,
+	networkMbit = null,
+}: {
+	workspaceId: string;
+	/** The workspace's bandwidth cap each way; null hides the line (SPEC.md section 19.4). */
+	networkMbit?: number | null;
+}) {
 	const query = useWorkspaceUsage(workspaceId, true);
 	const usage = query.data;
 	return (
@@ -58,7 +65,7 @@ export function MonitorPane({ workspaceId }: { workspaceId: string }) {
 			</div>
 			<div className="pk-pane-body pk-monitor" data-testid="monitor">
 				{usage ? (
-					<Figures workspaceId={workspaceId} usage={usage} />
+					<Figures workspaceId={workspaceId} usage={usage} networkMbit={networkMbit} />
 				) : (
 					<p className="pk-hint" data-testid="monitor-status">
 						{query.isError ? "Usage could not be read." : "Reading usage…"}
@@ -111,9 +118,11 @@ function treeOf(stopping: Stopping): UsageProcess[] | null {
 function Figures({
 	workspaceId,
 	usage,
+	networkMbit,
 }: {
 	workspaceId: string;
 	usage: WorkspaceUsage;
+	networkMbit: number | null;
 }) {
 	const { monitorSort: sort, setMonitorSort } = useRightPaneState();
 	// The sort lives in the right pane, so a notice can open Monitor sorted; only a press is spoken.
@@ -298,6 +307,14 @@ function Figures({
 					<span>{formatBytes(usage.disk.usedBytes)}</span> /{" "}
 					<span>{formatBytes(usage.disk.totalBytes)}</span>
 				</dd>
+				{networkMbit === null ? null : (
+					<>
+						<dt>Network</dt>
+						<dd data-testid="monitor-network-limit">
+							up to <span>{networkMbit.toLocaleString("en-US")} Mbit/s</span> each way
+						</dd>
+					</>
+				)}
 				<dt>Receive</dt>
 				<dd data-testid="monitor-receive">
 					{formatRate(usage.network.receiveBytesPerSecond)}

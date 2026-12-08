@@ -1,6 +1,7 @@
 import {
 	countIncusCpus,
 	type HealthReport,
+	incusMbit,
 	type UpdateLimitsRequest,
 	type WorkspaceLimits,
 } from "@portikus/contracts";
@@ -11,8 +12,14 @@ import { DraftFields } from "./DraftFields.js";
 /** The terminals unit's own TasksMax, which a higher process limit does not raise (SPEC.md section 19.3). */
 const TERMINALS_TASKS_MAX = 1700;
 
-/** The network field is not in this dialog yet (SPEC.md section 19.4); a save without it keeps the stored cap. */
-export type LimitKey = Exclude<keyof UpdateLimitsRequest, "networkMbit">;
+/**
+ * Whether a changed network cap waits for the workspace's next start, which
+ * adds "Applies at the next start." under the field. Off: Incus applies the
+ * new limits to the running workspace's network at once (SPEC.md section 19.4).
+ */
+export const NETWORK_APPLIES_AT_NEXT_START = false;
+
+export type LimitKey = keyof UpdateLimitsRequest;
 
 const LIMIT_FIELDS: {
 	key: LimitKey;
@@ -37,6 +44,14 @@ const LIMIT_FIELDS: {
 		min: 500,
 		max: 32768,
 		hint: `Above ${TERMINALS_TASKS_MAX.toLocaleString("en-US")}, terminals keep their own limit of ${TERMINALS_TASKS_MAX.toLocaleString("en-US")}.`,
+	},
+	{
+		key: "networkMbit",
+		label: "Network",
+		unit: "Mbit/s",
+		min: 1,
+		max: 10000,
+		hint: "Both directions. Cached Docker pulls count too.",
 	},
 ];
 
@@ -70,11 +85,12 @@ export function incusMemoryMiB(value: string | null): number | null {
 /** The site values a blank field falls back to, from the Health report's host sample. */
 export function siteLimits(host: HealthReport["host"] | undefined): SiteLimits | null {
 	if (!host) return null;
-	const { cpu, memory, processes } = host.profileLimits;
+	const { cpu, memory, processes, network } = host.profileLimits;
 	return {
 		cpu: countIncusCpus(cpu),
 		memoryMiB: incusMemoryMiB(memory),
 		processes: processes && /^\d+$/.test(processes.trim()) ? Number(processes) : null,
+		networkMbit: incusMbit(network),
 	};
 }
 
@@ -90,16 +106,18 @@ export function memoryText(mib: number): string {
 	return mib < 1024 ? `${count(mib)} MiB` : `${count(mib)} MiB (${gibText(mib)})`;
 }
 
-/** One limit as a phrase: "2 CPUs", "4 GiB memory", "2,000 processes". */
+/** One limit as a phrase: "2 CPUs", "4 GiB memory", "2,000 processes", "200 Mbit/s network". */
 export function limitPhrase(key: LimitKey, value: number): string {
 	if (key === "cpu") return `${count(value)} ${value === 1 ? "CPU" : "CPUs"}`;
 	if (key === "memoryMiB") return `${gibText(value)} memory`;
+	if (key === "networkMbit") return `${count(value)} Mbit/s network`;
 	return `${count(value)} processes`;
 }
 
 function siteHint(key: LimitKey, site: SiteLimits | null): string | null {
 	const value = site?.[key] ?? null;
 	if (value === null) return null;
+	if (key === "networkMbit") return `Site value: ${count(value)} Mbit/s.`;
 	return `Site value: ${key === "memoryMiB" ? memoryText(value) : count(value)}.`;
 }
 
@@ -136,10 +154,11 @@ export function limitDrafts(config: WorkspaceLimits | null): LimitDrafts {
 		cpu: config?.cpu === undefined ? "" : String(config.cpu),
 		memoryMiB: config?.memoryMiB === undefined ? "" : String(config.memoryMiB),
 		processes: config?.processes === undefined ? "" : String(config.processes),
+		networkMbit: config?.networkMbit === undefined ? "" : String(config.networkMbit),
 	};
 }
 
-/** Set one workspace's CPU, memory and process limits (SPEC.md section 20.1). */
+/** Set one workspace's CPU, memory, process and network limits (SPEC.md sections 19.4, 20.1). */
 export function LimitsDialog({
 	open,
 	onOpenChange,
@@ -149,6 +168,7 @@ export function LimitsDialog({
 	pending,
 	serverError,
 	onSave,
+	networkNextStart = NETWORK_APPLIES_AT_NEXT_START,
 }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
@@ -159,6 +179,8 @@ export function LimitsDialog({
 	pending: boolean;
 	serverError: string | null;
 	onSave: (body: UpdateLimitsRequest) => void;
+	/** Say that a changed network cap applies at the next start; see NETWORK_APPLIES_AT_NEXT_START. */
+	networkNextStart?: boolean;
 }) {
 	const [drafts, setDrafts] = useState<LimitDrafts>(() => limitDrafts(current));
 	const [errors, setErrors] = useState<Partial<Record<LimitKey, string>>>({});
@@ -178,7 +200,7 @@ export function LimitsDialog({
 			<Dialog
 				testId="limits-dialog"
 				title={`Limits for ${ownerName}'s workspace`}
-				description="The most CPU, memory and processes this workspace may use. Leave a field blank to use the site value."
+				description="The most CPU, memory, processes and network this workspace may use. Leave a field blank to use the site value."
 				footer={
 					<>
 						<Button onClick={() => onOpenChange(false)}>Cancel</Button>
@@ -200,7 +222,13 @@ export function LimitsDialog({
 					setDrafts={setDrafts}
 					errors={errors}
 					hint={(key) =>
-						[siteHint(key, site), LIMIT_FIELDS.find((f) => f.key === key)?.hint]
+						[
+							siteHint(key, site),
+							LIMIT_FIELDS.find((f) => f.key === key)?.hint,
+							key === "networkMbit" && networkNextStart
+								? "Applies at the next start."
+								: null,
+						]
 							.filter(Boolean)
 							.join(" ")
 					}

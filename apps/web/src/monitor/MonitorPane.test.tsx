@@ -57,14 +57,14 @@ function json(body: unknown): Response {
 	});
 }
 
-function renderPane() {
+function renderPane(networkMbit?: number | null) {
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	});
 	return render(
 		<QueryClientProvider client={client}>
 			<ToastProvider>
-				<MonitorPane workspaceId={WORKSPACE} />
+				<MonitorPane workspaceId={WORKSPACE} networkMbit={networkMbit} />
 			</ToastProvider>
 		</QueryClientProvider>,
 	);
@@ -93,6 +93,39 @@ test("shows CPU, memory, disk, network rates and the process list", async () => 
 	expect(rows[0]?.textContent).toContain("node");
 	expect(rows[1]?.textContent).toContain("python");
 	expect(screen.getByTestId("monitor").textContent).not.toContain("btop");
+});
+
+test("a workspace with a bandwidth cap says so, beside the network rates", async () => {
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async () => json(USAGE)),
+	);
+	renderPane(2500);
+	const line = await screen.findByTestId("monitor-network-limit");
+	expect(line.textContent).toBe("up to 2,500 Mbit/s each way");
+	// Read as "Network, up to 2,500 Mbit/s each way", ahead of the live rates.
+	expect(line.previousElementSibling?.textContent).toBe("Network");
+	expect(line.nextElementSibling?.nextElementSibling).toBe(
+		screen.getByTestId("monitor-receive"),
+	);
+	// A fixed limit is not a warning: no notice, no alert.
+	expect(screen.queryByRole("alert")).toBeNull();
+	expect(screen.getByTestId("monitor").textContent).not.toContain("at its limit");
+});
+
+test("with no known cap the Monitor has no network limit line", async () => {
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async () => json(USAGE)),
+	);
+	renderPane(null);
+	await screen.findByTestId("monitor-cpu");
+	expect(screen.queryByTestId("monitor-network-limit")).toBeNull();
+	expect(screen.queryByText("Network")).toBeNull();
+	cleanup();
+	renderPane();
+	await screen.findByTestId("monitor-cpu");
+	expect(screen.queryByTestId("monitor-network-limit")).toBeNull();
 });
 
 test("clicking a column sorts it, and clicking again reverses it", async () => {
