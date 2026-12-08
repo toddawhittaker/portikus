@@ -123,17 +123,31 @@ function pinnedType(value: string | null): string {
 }
 
 /**
- * The types the file viewer shows in the page, by file extension.
- * Nothing else is ever served inline, and never as HTML.
+ * The types the file viewer shows in the page, by file extension, exactly
+ * the extensions of `viewerKind` in the web app. Nothing else is ever
+ * served inline, and never as HTML.
  */
-const INLINE_TYPES: Record<string, string> = {
+export const INLINE_TYPES: Record<string, string> = {
 	png: "image/png",
 	jpg: "image/jpeg",
 	jpeg: "image/jpeg",
 	gif: "image/gif",
 	webp: "image/webp",
+	ico: "image/x-icon",
+	bmp: "image/bmp",
+	avif: "image/avif",
+	apng: "image/apng",
 	svg: "image/svg+xml",
 	pdf: "application/pdf",
+	mp3: "audio/mpeg",
+	wav: "audio/wav",
+	ogg: "audio/ogg",
+	oga: "audio/ogg",
+	m4a: "audio/mp4",
+	flac: "audio/flac",
+	mp4: "video/mp4",
+	webm: "video/webm",
+	ogv: "video/ogg",
 };
 
 /** The inline content type for `path`, or null when the viewer does not show it. */

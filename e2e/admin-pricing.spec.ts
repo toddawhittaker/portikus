@@ -401,16 +401,58 @@ test("the sources list the saved pages", async ({ page }) => {
 	await add.fill("https://prices.example.com:8443/llm");
 	await page.getByRole("button", { name: "Add", exact: true }).click();
 	await expect(
-		page.getByText(
-			"Give the pricing page's https:// address, by host name, on port 443.",
-		),
+		page.getByText("Use port 443; the server's proxy opens no other port."),
 	).toBeVisible();
+	await expect(list).not.toContainText("prices.example.com");
+	// Each other refusal names what is wrong.
+	for (const [address, sentence] of [
+		["https://prices.example.com/llm#table", "Leave out everything from the # on"],
+		["https://8.8.8.8/llm", "Give a host name, not an IP address."],
+		["https://localhost/llm", "That is a private or local host"],
+		["http://prices.example.com/llm", "Give the page's https:// address."],
+	] as const) {
+		await add.fill(address);
+		await page.getByRole("button", { name: "Add", exact: true }).click();
+		await expect(page.getByText(sentence)).toBeVisible();
+	}
 	await expect(list).not.toContainText("prices.example.com");
 	await page.screenshot({ path: `${SHOTS}/sources-dark.png`, fullPage: true });
 	await expectNoViolations(page, "main");
 	await page.emulateMedia({ colorScheme: "light" });
 	await expectNoViolations(page, "main");
 	await page.screenshot({ path: `${SHOTS}/sources-light.png`, fullPage: true });
+});
+
+test("a page address with a query string is saved and still listed after a reload", async ({
+	page,
+}) => {
+	// A real host offer writes a root site job; what the page sent is not what this checks.
+	await page.route("**/admin/ai", async (route) => {
+		const request = route.request();
+		if (request.method() !== "PUT") return route.fallback();
+		const { addProxyHost: _, ...rest } = request.postDataJSON() as Record<
+			string,
+			unknown
+		>;
+		await route.fallback({ postData: JSON.stringify(rest) });
+	});
+	const expanded =
+		"https://developers.openai.com/api/docs/pricing?latest-pricing-expanded=true";
+	await openPricing(page);
+	const list = page.getByTestId("pricing-source-list");
+	await page.getByLabel(/^Add a page/).fill(expanded);
+	await page.getByRole("button", { name: "Add", exact: true }).click();
+	await expect(list).toContainText(expanded);
+	await page.getByTestId("pricing-sources-save").click();
+	await expect(page.getByText("Sources saved", { exact: true })).toBeVisible();
+
+	await page.reload();
+	await expect(page.getByTestId("pricing-source-list")).toContainText(expanded, {
+		timeout: 15_000,
+	});
+	const view = await page.request.get("/admin/ai");
+	expect((await view.json()).priceSources).toContain(expanded);
+	await expectNoViolations(page, "main");
 });
 
 async function instructorPage(browser: Browser): Promise<Page> {

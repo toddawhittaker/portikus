@@ -1,7 +1,8 @@
-import { createSession } from "@portikus/auth";
+import { createSession, linkAccounts, unlinkAccount } from "@portikus/auth";
 import {
 	CourseCloseResponse,
 	CourseMembersResponse,
+	CourseRemovalsResponse,
 	CoursesResponse,
 } from "@portikus/contracts";
 import {
@@ -589,5 +590,124 @@ dbTest(
 		).toBe(403);
 		expect(await removalsOf(cs101)).toHaveLength(1);
 		expect(await auditRows("course.removal_lifted")).toEqual([]);
+	},
+);
+
+/**
+ * Sam's SSO account, linked to Sam's course account, is removed from CS 101;
+ * then the link is undone, which copies the removal to the course account.
+ * Ada is removed separately.
+ */
+async function removeLinkedThenUnlink() {
+	const world0 = await seed();
+	const { ivy, sam, cs101 } = world0;
+	const samSso = await insertTestUser(world.db, { display_name: "Samuel Student" });
+	await world.db
+		.transaction()
+		.execute((trx) => linkAccounts(trx, { courseUserId: sam, userId: samSso }));
+	const ada = await insertTestLtiUser(world.db, undefined, {
+		display_name: "Ada Learner",
+	});
+	await insertTestLtiMembership(world.db, ada, { contextId: "cs101", title: "CS 101" });
+	expect((await remove(cs101, samSso, await cookieFor(ivy))).statusCode).toBe(200);
+	expect((await remove(cs101, ada, await cookieFor(ivy))).statusCode).toBe(200);
+	const unlinked = await world.db
+		.transaction()
+		.execute((trx) => unlinkAccount(trx, { userId: samSso, courseUserId: sam }));
+	expect(unlinked).not.toBeNull();
+	expect((await removalsOf(cs101)).map((row) => row.user_id).sort()).toEqual(
+		[sam, samSso, ada].sort(),
+	);
+	return { ...world0, samSso, ada };
+}
+
+// SPEC.md 5.2: a person removed under both accounts of an unlinked pair is listed and lifted once.
+dbTest(
+	"after an unlink the removed person is one entry, and one lift clears both accounts",
+	async () => {
+		const { ivy, tom, sam, samSso, ada, cs101 } = await removeLinkedThenUnlink();
+		const res = await get(`/courses/${cs101}/members`, await cookieFor(ivy));
+		const removed = CourseMembersResponse.parse(res.json()).members.filter(
+			(m) => m.status === "removed",
+		);
+		expect(removed.map((m) => [m.userId, m.displayName]).sort()).toEqual(
+			[
+				[sam, "Sam Student"],
+				[ada, "Ada Learner"],
+			].sort(),
+		);
+
+		expect((await lift(cs101, sam, await cookieFor(tom))).statusCode).toBe(200);
+		expect((await removalsOf(cs101)).map((row) => row.user_id)).toEqual([ada]);
+		const lifted = await auditRows("course.removal_lifted");
+		expect(lifted).toHaveLength(1);
+		expect(lifted[0]).toMatchObject({
+			actor: `user:${tom}`,
+			target: sam,
+			metadata: { contextId: cs101, alsoLifted: [samSso] },
+		});
+		const after = CourseMembersResponse.parse(
+			(await get(`/courses/${cs101}/members`, await cookieFor(ivy))).json(),
+		).members.filter((m) => m.status === "removed");
+		expect(after.map((m) => m.userId)).toEqual([ada]);
+	},
+);
+
+dbTest(
+	"a grouped removal is hidden while either of its accounts is an active member",
+	async () => {
+		const { ivy, sam, ada, cs101 } = await removeLinkedThenUnlink();
+		// Sam's course account launches again, so Sam is a member, not a removal.
+		await insertTestLtiMembership(world.db, sam, {
+			contextId: "cs101",
+			title: "CS 101",
+		});
+		const members = CourseMembersResponse.parse(
+			(await get(`/courses/${cs101}/members`, await cookieFor(ivy))).json(),
+		).members;
+		expect(members.filter((m) => m.status === "removed").map((m) => m.userId)).toEqual([
+			ada,
+		]);
+		expect(members.filter((m) => m.userId === sam).map((m) => m.status)).toEqual([
+			"active",
+		]);
+	},
+);
+
+dbTest(
+	"an administrator sees the pair once and lifting either account's id clears both",
+	async () => {
+		const { admin, sam, samSso, ada, cs101 } = await removeLinkedThenUnlink();
+		const cookie = await cookieFor(admin);
+		const list = await get(`/admin/courses/${cs101}/removals`, cookie);
+		expect(
+			CourseRemovalsResponse.parse(list.json())
+				.map((r) => r.userId)
+				.sort(),
+		).toEqual([sam, ada].sort());
+
+		const res = await postAs(`/admin/courses/${cs101}/members/${samSso}/lift`, cookie);
+		expect(res.statusCode).toBe(200);
+		expect((await removalsOf(cs101)).map((row) => row.user_id)).toEqual([ada]);
+		const lifted = await auditRows("course.removal_lifted");
+		expect(lifted).toHaveLength(1);
+		expect(lifted[0]).toMatchObject({
+			target: samSso,
+			metadata: { contextId: cs101, alsoLifted: [sam] },
+		});
+	},
+);
+
+dbTest(
+	"an unrelated removal is lifted alone, with no other account named",
+	async () => {
+		const { ivy, sam, samSso, ada, cs101 } = await removeLinkedThenUnlink();
+		expect((await lift(cs101, ada, await cookieFor(ivy))).statusCode).toBe(200);
+		expect((await removalsOf(cs101)).map((row) => row.user_id).sort()).toEqual(
+			[sam, samSso].sort(),
+		);
+		const lifted = await auditRows("course.removal_lifted");
+		expect(lifted).toHaveLength(1);
+		expect(lifted[0]?.metadata).toEqual({ contextId: cs101 });
 	},
 );

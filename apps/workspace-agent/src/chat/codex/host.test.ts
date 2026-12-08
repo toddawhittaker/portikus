@@ -19,7 +19,7 @@ import type {
 	ChatSettings,
 	ContextFigures,
 } from "../agent.js";
-import { chatSessionsDir } from "../session-record.js";
+import { chatSessionsDir, writeAutoHandoff } from "../session-record.js";
 import { readLines } from "../wire.js";
 import { FakeAppServer, Refuse, recordedResult, segment } from "./fake-app-server.js";
 import {
@@ -147,6 +147,8 @@ async function setup(
 		terminalId?: string;
 		modelsCache?: string;
 		codexHome?: string;
+		/** Figures an earlier host of this tab saved. */
+		saved?: ContextFigures;
 	} = {},
 ) {
 	// A developer's own CODEX_HOME must not leak into the tests.
@@ -166,6 +168,12 @@ async function setup(
 	const states: PostedState[] = [];
 	const { logger, lines } = collectingLogger();
 	const terminalId = options.terminalId ?? randomUUID();
+	if (options.saved)
+		await writeAutoHandoff(home, terminalId, {
+			written: false,
+			figures: options.saved,
+			notices: [],
+		});
 	const agent = new CodexAgent({
 		terminalId,
 		...(options.sessionId ? { sessionId: options.sessionId } : {}),
@@ -307,6 +315,28 @@ describe("starting context", () => {
 		const count = got.contexts.length;
 		await agent.set({ model: "other" });
 		expect(got.contexts).toHaveLength(count);
+	});
+});
+
+describe("a chat resumed with saved figures (SPEC.md §10.8)", () => {
+	const saved: ContextFigures = {
+		usedTokens: 120_000,
+		windowTokens: 475_000,
+		cache: { at: 1_000, ttlSeconds: 1800 },
+		model: "gpt-6.1-sol",
+	};
+
+	test("shows the saved count, window and cache before any turn, not 0", async () => {
+		const { agent, got } = await setup({ modelsCache: CACHE, saved });
+		expect(got.contexts).toEqual([]);
+		expect((await agent.history(false)).context).toEqual(saved);
+	});
+
+	test("a model change before the next turn leaves the saved figures alone", async () => {
+		const { agent, got } = await setup({ modelsCache: CACHE, saved });
+		await agent.set({ model: "other" });
+		expect(got.contexts).toEqual([]);
+		expect((await agent.history(false)).context).toEqual(saved);
 	});
 });
 

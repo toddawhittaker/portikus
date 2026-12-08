@@ -5,6 +5,9 @@ import {
 	AiUsageResponse,
 	aiAddressKey,
 	aiHost,
+	isAiBaseUrl,
+	PriceSourceUrl,
+	priceSourceProblem,
 	UpdateAiSettingsRequest,
 } from "./ai.js";
 
@@ -42,6 +45,62 @@ describe("AI base address", () => {
 		"https://./v1",
 	])("refuses %s", (url) => {
 		expect(AiBaseUrl.safeParse(url).success).toBe(false);
+	});
+});
+
+describe("price source address", () => {
+	test.each([
+		"https://developers.openai.com/api/docs/pricing",
+		"https://developers.openai.com/api/docs/pricing?latest-pricing-expanded=true",
+		"https://platform.claude.com/docs/en/about-claude/pricing?a=1&b=2",
+		"https://prices.example.com:443/llm?x=y",
+	])("accepts %s", (url) => {
+		expect(PriceSourceUrl.safeParse(url).success).toBe(true);
+		expect(priceSourceProblem(url)).toBeNull();
+	});
+
+	test.each([
+		["https://prices.example.com/llm#table", /#/],
+		["https://prices.example.com/llm?x=y#table", /#/],
+		["https://8.8.8.8/pricing?x=y", /IP address/],
+		["https://[2001:db8::1]/pricing", /IP address/],
+		["https://127.0.0.1/pricing", /IP address/],
+		["https://localhost/pricing?x=y", /private or local/],
+		["https://models.localhost/pricing", /private or local/],
+		["https://localhost./pricing", /private or local/],
+		["http://prices.example.com/llm?x=y", /https/],
+		["not a url", /https/],
+		["https://user:pass@prices.example.com/llm", /user name/],
+		["https://prices.example.com:8443/llm?x=y", /port 443/],
+		["https://intranet/pricing?x=y", /full host name/],
+	])("refuses %s and says why", (url, reason) => {
+		expect(PriceSourceUrl.safeParse(url).success).toBe(false);
+		expect(priceSourceProblem(url)).toMatch(reason);
+	});
+
+	test("the error message of the schema is the reason", () => {
+		const parsed = PriceSourceUrl.safeParse("https://8.8.8.8/pricing");
+		expect(parsed.error?.issues[0]?.message).toBe(
+			priceSourceProblem("https://8.8.8.8/pricing"),
+		);
+	});
+
+	test("a provider base address with a query string is still refused", () => {
+		const url = "https://api.openai.com/v1?x=y";
+		expect(isAiBaseUrl(url)).toBe(false);
+		expect(AiBaseUrl.safeParse(url).success).toBe(false);
+		expect(UpdateAiSettingsRequest.safeParse({ baseUrl: url }).success).toBe(false);
+	});
+
+	test("the settings request takes a price source with a query string", () => {
+		const url =
+			"https://developers.openai.com/api/docs/pricing?latest-pricing-expanded=true";
+		expect(UpdateAiSettingsRequest.safeParse({ priceSources: [url] }).success).toBe(
+			true,
+		);
+		expect(
+			UpdateAiSettingsRequest.safeParse({ priceSources: [`${url}#t`] }).success,
+		).toBe(false);
 	});
 });
 

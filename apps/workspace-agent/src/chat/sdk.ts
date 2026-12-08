@@ -8,6 +8,7 @@ import {
 	renameSession,
 	type SessionMessage,
 } from "@anthropic-ai/claude-agent-sdk";
+import { studentEnv } from "../student-env.js";
 
 /** The SDK calls the host makes, so tests can stand in for them. */
 export interface ChatSdk {
@@ -28,7 +29,10 @@ export interface ChatSdk {
 }
 
 export const realSdk: ChatSdk = {
-	query,
+	// Claude Code and the commands it runs get the student's environment,
+	// not the agent's, whatever env a caller passes.
+	query: (params) =>
+		query({ ...params, options: { ...params.options, env: studentEnv() } }),
 	sessionExists: async (id, dir) => (await getSessionInfo(id, { dir })) !== undefined,
 	sessionMessages: (id, dir) => getSessionMessages(id, { dir }),
 	sessionTitle: async (id, dir) => {

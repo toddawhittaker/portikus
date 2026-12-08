@@ -589,6 +589,7 @@ we_set_blocked() {
 
 we_restore() {
   local body
+  [ -n "$we_changed" ] || return 0
   echo "Restoring the egress policy: ${we_start_mode}, presets ${we_start_presets:-none}, and the blocked sites"
   we_put /admin/egress/mode "{\"version\":@VERSION@,\"mode\":\"${we_start_mode}\"}" || true
   we_put /admin/egress/presets "{\"version\":@VERSION@,\"presets\":$(we_presets_json "$we_start_presets")}" || true
@@ -599,9 +600,25 @@ we_restore() {
   if we_wait_applied; then ok "the egress policy is back as it was"; else bad "the egress policy is back as it was (not applied)"; fi
   check_output "the blocked sites are exactly as they were" "$we_start_blocked" \
     sec_psql "SELECT '{\"version\":@VERSION@,\"value\":' || to_json(value) || ',\"label\":' || to_json(label) || '}' FROM egress_blocked_entries ORDER BY value"
+  we_changed=""
   # A VM that had never applied a policy now has one applied: the same open
   # mode, which the helper loads as the empty table a fresh site runs with.
 }
+
+# Set once this run changes the policy, until we_restore has put it back.
+we_changed=""
+# A run stopped while the policy is changed would leave every workspace in
+# allow-list mode for the next run, so the restore also runs on exit, ahead
+# of the suite's own exit handler, whose cleanup removes the administrator
+# the restore signs in as.  INT and TERM exit, so they reach it too.
+eval "we_suite_exit=($(trap -p EXIT))"
+we_on_exit() {
+  we_restore
+  [ -z "${we_suite_exit[2]:-}" ] || eval "${we_suite_exit[2]}"
+}
+trap we_on_exit EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # The applied policy blocks sites in open mode when Squid's switch is on.
 we_blocks_applied() { sec_ssh "test -s /var/lib/portikus/egress-state/open.txt"; }
@@ -619,6 +636,7 @@ if [ "$we_start_mode" = "open" ] && [ "$we_others" != "0" ]; then
   sec_na "workspace egress with the run's blocked sites and in allow-list mode" \
     "changing the policy would change ${we_others} other workspace(s)' network; run on a VM with none"
 elif [ "$we_start_mode" = "open" ]; then
+  we_changed=1
   # Open mode with no blocked site is exactly the open mode before blocked sites existed.
   if ! we_clear_blocked || ! we_wait_applied; then
     bad "the administrator empties the blocked sites through the API, and it is applied"

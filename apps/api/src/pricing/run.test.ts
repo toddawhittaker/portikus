@@ -442,6 +442,33 @@ dbDescribe("a price run", () => {
 		);
 	});
 
+	test("reads a page whose address has a query string, and tells the model to skip deprecated and legacy models", async () => {
+		const expanded = `${OPENAI}?latest-pricing-expanded=true`;
+		const legacyQuote = "Model Z input $30.00 per million";
+		await testDb.db
+			.updateTable("ai_settings")
+			.set({ price_sources: [expanded] })
+			.execute();
+		state.pages = {
+			[expanded]: {
+				ok: true,
+				html: `<h2>Current models</h2><p>${QUOTE}</p><h2>Deprecated models</h2><p>${legacyQuote}</p>`,
+			},
+		};
+		// The fake model does what the prompt asks: it reports the current model only.
+		const out = await run([submit([{ ...ROW, sourceUrl: expanded }])]);
+		expect(state.fetched).toEqual([expanded]);
+		expect(out.outcome).toEqual({ status: "done", proposals: 1 });
+		expect(out.proposals.map((p) => [p.model, p.source_url])).toEqual([
+			["model-a", expanded],
+		]);
+		const req = out.client.requests[0];
+		expect(req?.system).toMatch(/deprecated or legacy/);
+		expect(req?.system).toMatch(/skip/i);
+		const page = req?.messages[0];
+		expect(page?.role === "user" && page.text).toContain("Deprecated models");
+	});
+
 	test("an address with no known provider is skipped", async () => {
 		await testDb.db
 			.updateTable("ai_settings")

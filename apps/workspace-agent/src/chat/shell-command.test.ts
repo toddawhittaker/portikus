@@ -6,7 +6,7 @@ import {
 	MAX_CHAT_SHELL_COMMAND_CHARS,
 	MAX_CHAT_SHELL_OUTPUT_CHARS,
 } from "@portikus/contracts";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
 	bashInputText,
 	bashOutputText,
@@ -30,6 +30,19 @@ afterEach(async () => {
 });
 
 describe("running a command", () => {
+	test("it gets no NODE_ENV from the agent's own environment", async () => {
+		vi.stubEnv("NODE_ENV", "production");
+		try {
+			const run = await runShellCommand("printenv NODE_ENV || echo unset", {
+				cwd: dir,
+				shell: "/bin/bash",
+			});
+			expect(run.output).toBe("unset\n");
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+
 	test("it runs in the project folder and keeps stdout and stderr in arrival order", async () => {
 		const run = await runShellCommand("pwd; echo out; echo err >&2; echo again", {
 			cwd: dir,

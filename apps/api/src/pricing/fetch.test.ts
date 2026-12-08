@@ -53,6 +53,22 @@ describe("fetchSource", () => {
 		expect(seen[0]?.redirect).toBe("manual");
 	});
 
+	test("fetches an address with a query string, and follows a redirect that carries one", async () => {
+		const start =
+			"https://developers.openai.com/api/docs/pricing?latest-pricing-expanded=true";
+		const moved =
+			"https://developers.openai.com/api/docs/pricing/full?expanded=true&v=2";
+		const { outbound, seen } = fakeOutbound({
+			[start]: { status: 302, location: moved },
+			[moved]: { status: 200, body: "<p>all models</p>" },
+		});
+		expect(await fetchSource(start, { outbound, site: SITE })).toEqual({
+			ok: true,
+			html: "<p>all models</p>",
+		});
+		expect(seen.map((s) => s.url)).toEqual([start, moved]);
+	});
+
 	test("refuses plain http before any request", async () => {
 		const { outbound, seen } = fakeOutbound({});
 		expect(await fetchSource("http://openai.com/p", { outbound, site: SITE })).toEqual({
@@ -137,6 +153,8 @@ describe("fetchSource", () => {
 			"https://169.254.169.254/latest/meta-data",
 			"https://localhost/p",
 			"https://intranet/p",
+			"https://169.254.169.254/latest/meta-data?x=1",
+			"https://localhost/p?x=1",
 			"https://portikus.school.edu/admin",
 			"https://app-5173.preview.school.edu/p",
 		]) {

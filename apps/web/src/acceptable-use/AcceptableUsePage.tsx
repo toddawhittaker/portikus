@@ -60,7 +60,9 @@ export function AcceptableUsePage() {
 	});
 	const accept = useMutation({
 		mutationFn: (version: number) =>
-			sendJson(z.undefined(), "/me/acceptable-use", { version }),
+			sendJson(z.undefined(), "/me/acceptable-use", { version }, "POST", {
+				changesSession: true,
+			}),
 		onSuccess: async () => {
 			// The gate is clear now; refetch so the router stops sending pages here.
 			await client.refetchQueries({ queryKey: ["me"] });

@@ -1802,7 +1802,9 @@ shares nothing with the retired pilot VM beside it.
   and upgrades from it to the local build instead.
   `IMAGE_JOBS=1` adds the workspace image rehearsal
   (`infra/tests/image-job-rehearsal.py`, about 90 minutes more), and
-  `KEEP_VM=1` leaves the VM for debugging. It refuses to start when a
+  `KEEP_VM=1` leaves the VM for debugging, with the apt source for the
+  test's own repository removed, since that repository stops being
+  served when the test ends. It refuses to start when a
   rehearsal VM already exists. The image comes from the newest CI build
   of `infra/workspace-image/`, downloaded once into
   `~/.cache/portikus/rehearsal-image/`; CI keeps that build for one day,

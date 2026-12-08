@@ -53,6 +53,11 @@ export async function recordChatSession(
 	const from = old ?? tab;
 	const sessionId = (await readRecord(dir, from)) ?? from;
 	await writeChatSession(homeDir, tab, sessionId);
+	// The resumed conversation keeps the ended tab's context figures and timer state.
+	if (old !== undefined && old !== tab && !(await readAutoHandoff(homeDir, tab))) {
+		const record = await readAutoHandoff(homeDir, old);
+		if (record) await writeAutoHandoff(homeDir, tab, record);
+	}
 	return sessionId;
 }
 
@@ -286,6 +291,14 @@ export const AutoHandoffRecord = z.object({
 export type AutoHandoffRecord = z.infer<typeof AutoHandoffRecord>;
 
 const autoFile = (dir: string, tab: string) => join(dir, `${tab}.auto-handoff.json`);
+
+/** The context figures an earlier host of this tab saved, for the meter on resume; null when none. */
+export async function readSavedFigures(
+	homeDir: string,
+	tabId: string,
+): Promise<AutoHandoffRecord["figures"]> {
+	return (await readAutoHandoff(homeDir, tabId))?.figures ?? null;
+}
 
 /** The tab's automatic handoff state, or null when it has none or it is unreadable. */
 export function readAutoHandoff(

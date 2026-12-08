@@ -38,7 +38,7 @@ import {
 	readPoolUse,
 	volumePath,
 } from "./host.js";
-import { type IncusClient, IncusError } from "./incus.js";
+import { type IncusClient, IncusError, isInstanceAlreadyExists } from "./incus.js";
 import { ImageAlias, Instance, InstanceList } from "./incus-shapes.js";
 import { type StartOptions, startInstance } from "./instance-start.js";
 import {
@@ -304,7 +304,7 @@ export class IncusWorkspaceProvider implements WorkspaceProvider {
 				waitSeconds: INSTANCE_CREATE_WAIT_SECONDS,
 			});
 		} catch (err) {
-			if (err instanceof IncusError && err.code === "ALREADY_EXISTS") {
+			if (isInstanceAlreadyExists(err, name)) {
 				return { created: false, imageFingerprint, quota };
 			}
 			throw err;

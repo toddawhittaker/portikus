@@ -249,7 +249,7 @@ test.describe("another user in the browser", () => {
 			const direct = await page.goto(`https://${host}/`);
 			expect(direct?.status()).toBeGreaterThanOrEqual(400);
 			await expect(page.locator("h1")).toHaveText(
-				/Preview session ended|Preview not available/,
+				/Preview needs a Portikus sign-in|Preview session ended|Preview not available/,
 			);
 			await expect(page.locator("body")).not.toContainText("A private app");
 

@@ -231,8 +231,10 @@ test("an approval from another sign-in is told so, and the card stays", async ({
 		await expect(seen).toBeVisible(SOON);
 		await seen.getByRole("button", { name: "Approve" }).click();
 
-		const alert = seen.getByRole("alert");
-		await expect(alert).toHaveText(OTHER_SIGN_IN_TEXT, SOON);
+		await expect(seen.getByTestId("approval-notice")).toHaveText(
+			OTHER_SIGN_IN_TEXT,
+			SOON,
+		);
 		await expect(other.getByTestId("assistant-announcer")).toHaveText(
 			OTHER_SIGN_IN_TEXT,
 		);

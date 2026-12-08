@@ -19,6 +19,7 @@ import type { FastifyBaseLogger } from "fastify";
 import { LANGUAGE_SERVERS, type LanguageServerEntry } from "./language-server-table.js";
 import { killProcessTree, readStartTime } from "./process-tree.js";
 import { encodeMessage, FramingError, MessageReader } from "./stdio-messages.js";
+import { studentEnv } from "./student-env.js";
 
 // Same reasons and values as a Check (checks-route.ts, ADR 0035): the
 // kernel picks a server before the agent when memory runs out, and a fork
@@ -298,7 +299,7 @@ export class LanguageServerHost {
 			],
 			{
 				cwd: target.projectPath,
-				env: { ...process.env, ...command.env },
+				env: { ...studentEnv(), ...command.env },
 				stdio: ["pipe", "pipe", "pipe"],
 				// Its own session, so killing the tree also reaches what it started.
 				detached: true,

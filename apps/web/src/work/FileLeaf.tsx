@@ -36,7 +36,7 @@ import { VoiceButton } from "../voice/VoiceButton.js";
 import { CsvView } from "./CsvView.js";
 import { DiffLeaf } from "./DiffLeaf.js";
 import { FileHeader } from "./FilePane.js";
-import { ImageView, PdfView } from "./FileViewer.js";
+import { ImageView, MediaView, PdfView } from "./FileViewer.js";
 import { type BufferStatus, useFileBuffer } from "./useFileBuffer.js";
 
 // Monaco is large, so it is its own chunk and is only fetched when a file tab
@@ -149,7 +149,7 @@ function FileTab({
 	const { file, readError, gone } = buffer;
 	const { text, etag, status, conflict, showConflict, conflictEdits, saveError } =
 		buffer.state;
-	// An image, SVG or PDF is shown rather than edited.
+	// An image, SVG, PDF, audio or video file is shown rather than edited.
 	const kind = viewerKind(path);
 	// The listing gives a large viewed file the size and modified time its
 	// read has no etag for; a change on disk refetches it.
@@ -328,7 +328,7 @@ function FileTab({
 		);
 	}
 
-	/** A file shown rather than edited: an image, an SVG, a PDF, or a download panel. */
+	/** A file shown rather than edited: a picture, a PDF, a player, or a download panel. */
 	function viewerBody(data: NonNullable<typeof file.data>) {
 		const inlineUrl = fileInlineUrl(
 			workspaceId,
@@ -342,6 +342,19 @@ function FileTab({
 					src={inlineUrl}
 					path={path}
 					size={data.size}
+					download={downloadButton}
+					fallback={downloadPanel}
+				/>
+			);
+		}
+		if (kind === "audio" || kind === "video") {
+			return (
+				<MediaView
+					kind={kind}
+					src={inlineUrl}
+					path={path}
+					// A file past the editor limit reads as size 0, so the listing says.
+					size={listed?.size ?? (data.tooLarge ? undefined : data.size)}
 					download={downloadButton}
 					fallback={downloadPanel}
 				/>
@@ -606,12 +619,11 @@ function fileModes(
 	svg: boolean,
 	csv: boolean,
 ) {
-	// A PDF or raster image is shown even when it happens to hold no NUL byte
-	// and the server calls it text.
+	// Every viewer file but an SVG is known by its name, so it is shown even
+	// when it happens to hold no NUL byte and the server calls it text.
+	const named = kind !== null && kind !== "svg";
 	const viewer =
-		data?.tooLarge === true ||
-		data?.binary === true ||
-		(data !== undefined && (kind === "image" || kind === "pdf"));
+		data?.tooLarge === true || data?.binary === true || (data !== undefined && named);
 	// An SVG small enough to edit has a picture view and a text view.
 	const svgModes = svg && !viewer;
 	// So does a CSV file: its table and its text.
@@ -621,10 +633,9 @@ function fileModes(
 		svgModes,
 		csvModes,
 		viewModes: svgModes || csvModes,
-		// An image, a PDF, or a file too large or not text is only looked at: it
+		// A viewer file, or a file too large or not text, is only looked at: it
 		// has no other view, and its diff would only say it changed in binary.
-		// A raster image or PDF is known by its name before it loads.
-		viewOnly: viewer || kind === "image" || kind === "pdf",
+		viewOnly: viewer || named,
 	};
 }
 

@@ -1,11 +1,11 @@
 /**
- * Which files the file tab shows as a picture or a PDF rather than as text
- * or a download. The API serves these same extensions inline, and
+ * Which files the file tab shows as a picture, a PDF or a player rather
+ * than as text or a download. The API serves these same extensions inline, and
  * nothing else.
  */
 import { parentOf } from "./paths.js";
 
-export type ViewerKind = "image" | "svg" | "pdf";
+export type ViewerKind = "image" | "svg" | "pdf" | "audio" | "video";
 
 const KINDS: Record<string, ViewerKind> = {
 	png: "image",
@@ -13,8 +13,21 @@ const KINDS: Record<string, ViewerKind> = {
 	jpeg: "image",
 	gif: "image",
 	webp: "image",
+	ico: "image",
+	bmp: "image",
+	avif: "image",
+	apng: "image",
 	svg: "svg",
 	pdf: "pdf",
+	mp3: "audio",
+	wav: "audio",
+	ogg: "audio",
+	oga: "audio",
+	m4a: "audio",
+	flac: "audio",
+	mp4: "video",
+	webm: "video",
+	ogv: "video",
 };
 
 /**

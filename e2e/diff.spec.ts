@@ -99,6 +99,18 @@ test.describe("diff tab", () => {
 		await expect(page.getByTestId("diff-note")).toHaveCount(0);
 	});
 
+	test("a clean file says no changes, not modified", async ({ page, context }) => {
+		const student = await createStudent(context);
+		await openDiffTab(page, student, "Clean", {
+			[PATH]: diff({ status: "unchanged", before: "same\n", after: "same\n" }),
+		});
+
+		await expect(page.getByTestId(`diff-status-${PATH}`)).toHaveText("No changes");
+		await expect(page.getByTestId(`diff-editor-${PATH}`)).toContainText("same", {
+			timeout: 60_000,
+		});
+	});
+
 	test("a new file is shown as added", async ({ page, context }) => {
 		const student = await createStudent(context);
 		await openDiffTab(page, student, "Added", {

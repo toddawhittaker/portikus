@@ -1,0 +1,13 @@
+{
+	"note": "Incus 7.7 reply to a repeated POST /1.0/instances for an existing instance, captured with curl on the Incus unix socket of the rehearsal VM on 2026-12-07.",
+	"httpStatus": 500,
+	"body": {
+		"type": "error",
+		"status": "",
+		"status_code": 0,
+		"operation": "",
+		"error_code": 500,
+		"error": "Instance \"ws-v1dup\" already exists",
+		"metadata": null
+	}
+}
