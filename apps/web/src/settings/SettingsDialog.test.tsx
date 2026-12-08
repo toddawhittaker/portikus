@@ -535,6 +535,7 @@ test("every control label on the section list is a search hit", async () => {
 		role: "administrator",
 		localPassword: true,
 		postCourse: false,
+		staffOnly: false,
 	});
 	renderWithQuery(<SettingsDialog onClose={() => {}} />);
 	await waitFor(() => expect(screen.getByLabelText("Search")).toBeTruthy());

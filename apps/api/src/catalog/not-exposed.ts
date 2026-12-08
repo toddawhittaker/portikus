@@ -307,6 +307,17 @@ export const NOT_EXPOSED: Readonly<Record<string, NotExposed>> = {
 	),
 	...group(["GET /admin/certificate/root.crt"], "A file download for a browser"),
 	...group(
+		[
+			"GET /admin/incident",
+			"POST /admin/audit/export",
+			"PUT /admin/incident/audit-hold",
+			"POST /admin/incident/end-sessions",
+			"PUT /admin/incident/staff-only",
+		],
+		"Incident actions stay in a signed-in browser, each with its own second-factor proof",
+		true,
+	),
+	...group(
 		["POST /admin/restore-notice/dismiss"],
 		"Hides the restore notice from every administrator; one of them does it in person after re-checking the accounts",
 	),

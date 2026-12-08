@@ -68,7 +68,10 @@ test("after a dismissal the dialog still lists what dpkg lacks, with the command
 	expect(
 		within(list).getByRole("heading", { level: 4, name: "Packages to reinstall" }),
 	).toBeTruthy();
-	const items = within(within(list).getByRole("list")).getAllByRole("listitem");
+	const names = within(list).getByRole("list");
+	// list-none drops the list role in Safari with VoiceOver, so it is stated.
+	expect(names.getAttribute("role")).toBe("list");
+	const items = within(names).getAllByRole("listitem");
 	expect(items.map((item) => item.textContent)).toEqual(["python3-venv", "htop"]);
 	expect(screen.getByTestId("reinstall-dialog-command").textContent).toBe(
 		"sudo apt install python3-venv htop",

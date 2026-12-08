@@ -340,6 +340,8 @@ Added by Epic 14.3 (ADR 0032): every account accepts the acceptable-use statemen
   So a new local administrator changes the password first, then accepts.
 
   Added by Epic 34 (section 24.13): a Dex-password account meets a second-factor gate (code `SECOND_FACTOR_REQUIRED`) in two places, so the full order is: verify a code, if the account already has a factor; change the password; set up a factor, if it has none; accept acceptable use. While a gate is unmet, every other API route answers 403 with that gate's code, except `GET /auth/me`, `POST /auth/logout` and the routes that need no session. New WebSocket upgrades are refused, and open sockets (terminal, workspace, project events and checks) are closed at their periodic session re-check. The preview gateway refuses the account. `loadSession` decides both gates in its one query, left-joining the settings row (`id = 1`) and treating a missing row as version 1. Added by Epic 86: a fifth gate, `COURSE_CLOSED`, comes after these for a student whose every course is closed, with its own allowed routes (section 5.2).
+
+  Added by Epic 91 (section 24.11): a staff-only gate, `STAFF_ONLY`, comes first of all, so a student meets nothing else while it holds. It holds every account whose effective role is not administrator or instructor while `settings.staff_only` is on; `loadSessionById` reads it in its one query, and a missing settings row means off. It allows only `GET /auth/me`, `POST /auth/logout` and the routes that need no session, with the message "Portikus is open to staff only right now. Your work is kept. Try again later." A student can still sign in, but every other route answers 403 `STAFF_ONLY`, new WebSocket upgrades are refused, open terminal, workspace and project-event sockets close at their next session re-check, and the preview gateway refuses the account. `GET /auth/me` carries `staffOnly`, which the web uses to send the student to `/staff-only`. Running workspaces keep running; idle stop and the disconnect grace stop them as usual. Turning it off lets students back in at their next request.
 - `GET /auth/me` carries `mustAcceptUse: boolean`, and the web sends every page to the first unmet gate. When any request answers with a gate code, the web fetches `/auth/me` again, so an open tab moves to the gate page. Both gate pages move focus to their heading on arrival. The acceptable-use page shows the text, its first paragraph as an introduction and the rest as a list, with **Accept and continue** and **Sign out** (Epic 25). Added by Epic 78: a gate page that is finished sends the browser on to the next unmet gate itself, not to `/`, so it never fights the router's own redirect to that gate.
 - `POST /me/acceptable-use {version}` is CSRF-checked. It is one conditional update of the account plus the audit row `user.acceptable_use_accepted` with `{version}`, in one transaction. When `version` is not the current one it answers 409 `ACCEPTABLE_USE_CHANGED` and records nothing, so nobody accepts a text they did not see.
 - The gate is checked on every request, so a text change reaches people already signed in at their next request. Their workspaces keep running. An administrator who saves a new text meets the gate too.
@@ -550,6 +552,8 @@ Added by the 2026-12 security review (#2414, ADRs 0026 and 0048): one step-up ru
 - adding, renaming or removing your own second factor, or replacing your recovery codes, once the account has a factor (#2428, #2545). Removing a factor would weaken every later proof for the account, so a stolen signed-in session cannot do it without a fresh proof.
 
 The window counts from the proof, not from activity, so a busy hijacked session cannot extend it, and a proof unlocks actions only in the session that made it. Two actions ask for their own proof every time, with no window: exporting the backup key, which unlocks every student's backups and is rare, and opening the root shell (section 20.3). Accounts without a Portikus second factor (SSO, LMS launch) are exempt and rely on their provider; this is an assumption of the rule. API keys and MCP are not affected: a key proved the factor when it was created, and staff changes made with a key raise an alert (section 20.4). The built-in assistant acts as the signed-in person, so its approval card for a listed action asks for the proof when the window has lapsed. The 30-minute window follows NIST SP 800-63B (revision 3), which at authenticator assurance level 2 requires a session to re-authenticate after 30 minutes of inactivity; one prompt covers a normal stretch of administrative work. Adding proof of upstream multi-factor for SSO staff was not chosen; revisit it if SSO staff are added.
+
+Added by Epic 91: four incident actions also ask for their own proof every time, each with its own purpose: the audit export (`audit_export`), the audit retention hold (`audit_hold`), ending every session (`end_sessions`) and the staff-only switch (`staff_only`), both ways for the two switches (sections 20.1 and 24.11). Ending every session deletes every session but the caller's and revokes their preview sessions in one transaction; open sockets close at their next re-check, as for a disabled account. API keys are untouched, since a key is not a session; the Keys tab revokes them. A single sign-on provider's own session may sign people straight back in, so the incident runbook pairs it with staff only or account disables.
 
 
 Added by Epic 83: how the rules above are built.
@@ -3578,6 +3582,10 @@ Changed by Epic 25 (UI polish and help):
   (archived workspaces are hidden by default), or "N selected" with the
   bulk actions. Bulk Enable and Unarchive confirm in the neutral style,
   because they restore rather than destroy.
+  Added by Epic 91: **End every session…** ends every session and preview
+  session except the administrator's own (`POST /admin/incident/end-sessions`,
+  answering `{sessions, previewSessions}`, the counts ended), in the
+  destructive confirm style with a fresh second-factor proof (section 5.3).
 - **Detail panel.** Its head holds the name, the state and the lifecycle
   actions that fit the state. During a transition the opposite action
   stays enabled (Stop and Restart while starting, Start while stopping),
@@ -3594,6 +3602,13 @@ Changed by Epic 25 (UI polish and help):
 - **Settings.** One column. The guard settings are in four groups
   (section 19.4), and the disconnect grace is edited in minutes while the
   API keeps seconds. The service log level moved to the Logs tab.
+  Added by Epic 91: an "Incident controls" section holds two switches,
+  read with `GET /admin/incident` (`{auditRetentionHold, staffOnly}`):
+  the audit retention hold (`PUT /admin/incident/audit-hold {on}`, section
+  24.11) and staff only (`PUT /admin/incident/staff-only {on}`, section
+  5.1). Each answers 204, or 404 before the platform settings exist; each is
+  confirmed in the destructive style with its own fresh second-factor proof
+  and saved on its own, not by the page's Save.
 - **Logs.** Filters sit in one block with Apply filters and Clear: level,
   service, time (a native select), text, a Person field that takes a
   name, email or username and sends the person's ID, and, when a link
@@ -3606,6 +3621,13 @@ Changed by Epic 25 (UI polish and help):
   workspace shows its owner's), with the short ID under a named target. A
   target filter shows as "Only events about {name}" with **Show all
   targets**.
+  Added by Epic 91: **Download** exports the current filter as JSON Lines
+  (`POST /admin/audit/export`, body `{user?, workspace?, action?}`, the
+  `GET /admin/audit` filter without `before`): every matching row, newest
+  first, one `AuditEvent` per line, as `application/x-ndjson` named
+  `portikus-audit-<date>.jsonl`, read from the database 1,000 rows at a
+  time. It asks for a fresh second-factor proof every time (section 5.3),
+  and the browser saves the answer as a file.
 - **Backups.** The tab groups the status, the sets and Back up now; then
   restored copies; then a Clean up section for snapshots, kept homes and
   dumps, which starts closed when all three are empty. A restore can also
@@ -6486,6 +6508,8 @@ Added by the 2026-12 security review (#2413): a staff-authority change made with
 
 Added by the 2026-12 security review (#2473): keeping tamper-resistant copies of the audit trail is the operator's responsibility (section 25.6).
 
+Added by Epic 91 (#920): the incident actions are audited. `audit.exported` (target `audit`, with the `filter`) is written before the first exported row, so the export holds its own row when the filter matches it. `settings.audit_hold_updated` and `settings.staff_only_updated` (target `settings`, with `{from, to}`) are written only when the switch changes. `sessions.ended_all` (target `sessions`) records how many `sessions` and `previewSessions` were ended. While the audit retention hold is on, the daily sweep of section 25.10 deletes nothing and logs one line saying so; it reads the switch at each run, and the database function is unchanged. The four actions and `GET /admin/incident` are browser only: they are on the never list of section 20.4, so no API key, MCP tool or assistant tool reaches them, and each asks for its own proof every time (section 5.3).
+
 As built (Epic 11): a preview refusal that answers 403 is audited as
 `preview.denied`, at most once per workspace and reason per minute; 401 and
 503 answers are not audited. A role change is audited as `user.role_changed`
@@ -7326,6 +7350,8 @@ day ahead and at most 48 boot ids per user per day. They are kept 365
 days.
 
 Added by Epic 54: rows in `audit_events` older than 365 days are deleted by a daily worker sweep, one window for every action type, with no setting and no export. The sweep deletes in batches through the database function of section 24.9 and logs only the count (STACK.md section 15). Nightly database backups still hold older rows until they age out.
+
+Added by Epic 91: an administrator can now export the audit trail and pause the sweep (sections 20.1 and 24.11). While the audit retention hold is on, no audit row is deleted, however old; turning it off resumes deletion at the next daily run.
 
 Added by Epic 58: images pasted, dropped or attached to a chat are saved under `.portikus/pastes/<stamp>/` and sent as project-relative paths. The browser first redraws a picture over 2000 pixels on its long side or over 5 MiB (WebP, JPEG where WebP cannot be written, PNG when smaller; never enlarged; other files untouched). No prompt, reply, file or image is logged or stored by the platform.
 

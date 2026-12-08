@@ -209,6 +209,7 @@ describe("users and sessions", () => {
 			secondFactor: null,
 			secondFactorApplies: false,
 			postCourse: false,
+			staffOnly: false,
 		});
 	});
 
@@ -895,6 +896,64 @@ describe("users and sessions", () => {
 					await replaceSessionToken(t.db, old.token, { secondFactorPassed: true }),
 				).toBeNull();
 				expect(await proofAt()).toBeNull();
+			},
+		);
+	});
+
+	describe("staff only (SPEC.md sections 5.1 and 24.11)", () => {
+		async function setStaffOnly(on: boolean) {
+			await t.db
+				.insertInto("settings")
+				.values({ id: 1, shutdown_grace_seconds: 30, staff_only: on })
+				.onConflict((oc) => oc.column("id").doUpdateSet({ staff_only: on }))
+				.execute();
+		}
+
+		async function signIn(userId: string) {
+			const { token } = await createSession(t.db, userId, 3600, {
+				method: "oidc",
+				courseUserId: null,
+			});
+			return async () => (await loadSession(t.db, token))?.staffOnly;
+		}
+
+		dbTest(
+			"a student is held while the switch is on, and freed when it goes off",
+			async () => {
+				const student = await upsertUser(t.db, identity, "student");
+				const staffOnly = await signIn(student.id);
+				expect(await staffOnly()).toBe(false);
+				await setStaffOnly(true);
+				expect(await staffOnly()).toBe(true);
+				await setStaffOnly(false);
+				expect(await staffOnly()).toBe(false);
+			},
+		);
+
+		dbTest("no settings row means the switch is off", async () => {
+			const student = await upsertUser(t.db, identity, "student");
+			expect(await (await signIn(student.id))()).toBe(false);
+		});
+
+		dbTest(
+			"staff are never held, whether the role came from the provider or a grant",
+			async () => {
+				await setStaffOnly(true);
+				const instructor = await upsertUser(t.db, identity, "instructor");
+				expect(await (await signIn(instructor.id))()).toBe(false);
+				const admin = await upsertUser(
+					t.db,
+					{ ...identity, subject: "admin" },
+					"administrator",
+				);
+				expect(await (await signIn(admin.id))()).toBe(false);
+				const granted = await upsertUser(
+					t.db,
+					{ ...identity, subject: "granted" },
+					"student",
+				);
+				await grant(granted.id, "instructor");
+				expect(await (await signIn(granted.id))()).toBe(false);
 			},
 		);
 	});

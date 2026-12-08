@@ -441,7 +441,16 @@ test("LDAP accounts carry over to a new directory, checked in dark mode first", 
 	await group.getByTestId("ldap-carry-submit").click();
 	const box = group.getByRole("checkbox", { name: "These are the same people" });
 	await expect(box).toBeFocused();
-	await expect(group.getByRole("alert")).toContainText("remove the old accounts");
+	const sameError = group.getByRole("alert");
+	await expect(sameError).toContainText("remove the old accounts");
+	// The error is the box's own: read when focus lands on it.
+	await expect(box).toHaveAttribute("aria-invalid", "true");
+	await expect(box).toHaveAccessibleDescription(/remove the old accounts/);
+	// The group is the one landmark; its form takes no second name.
+	await expect(
+		page.getByRole("region", { name: "Moving to a new directory?" }),
+	).toHaveCount(1);
+	await expect(group.locator("form")).not.toHaveAttribute("aria-labelledby");
 	if (SHOTS) await group.screenshot({ path: `${SHOTS}/ldap-carry-errors-dark.png` });
 	await expectNoViolations(page, "[data-testid=admin-signin-ldap]");
 	await page.emulateMedia({ colorScheme: "light" });
@@ -465,13 +474,17 @@ test("LDAP accounts carry over to a new directory, checked in dark mode first", 
 	expect(await namespaceOf(ann)).toBe(OLD_DIRECTORY);
 
 	await group.getByTestId("ldap-carry-submit").click();
-	await dialog.getByRole("button", { name: "Carry accounts over" }).click();
+	// By keyboard, so the result's focus ring is the keyboard one.
+	await dialog.getByRole("button", { name: "Carry accounts over" }).focus();
+	await page.keyboard.press("Enter");
 	const done = group.getByTestId("ldap-carry-done");
 	await expect(done).toContainText(
 		/\d+ LDAP accounts? now belong to ad2\.example\.edu:3269/,
 	);
 	await expect(done).toContainText("sudo portikus setup");
 	await expect(done).toBeFocused();
+	await expect(done).toHaveAttribute("role", "status");
+	await expect(done).toHaveCSS("outline-style", "solid");
 	await expect(group.getByLabel("New directory server")).toHaveValue("");
 	if (SHOTS) await group.screenshot({ path: `${SHOTS}/ldap-carry-done-dark.png` });
 	await expectNoViolations(page, "[data-testid=admin-signin-ldap]");

@@ -1107,6 +1107,28 @@ dbTest(
 );
 
 dbTest(
+	"a student gets no preview while the site is staff only, and gets it back after (SPEC.md section 5.1)",
+	async () => {
+		const token = await openPreview(5173);
+		expect((await authorize(token, previewHostFor(5173))).statusCode).toBe(200);
+
+		await world.db
+			.insertInto("settings")
+			.values({ id: 1, shutdown_grace_seconds: 900, staff_only: true })
+			.execute();
+		try {
+			await waitOutLookupCache();
+			expect((await authorize(token, previewHostFor(5173))).statusCode).toBe(403);
+			await world.db.updateTable("settings").set({ staff_only: false }).execute();
+			await waitOutLookupCache();
+			expect((await authorize(token, previewHostFor(5173))).statusCode).toBe(200);
+		} finally {
+			await world.db.deleteFrom("settings").execute();
+		}
+	},
+);
+
+dbTest(
 	"a student whose only course closes gets no preview (SPEC.md section 5.2)",
 	async () => {
 		const aliceId = (

@@ -12,6 +12,8 @@ export interface CheckboxProps {
 	disabled?: boolean;
 	/** Unavailable but focusable: drawn muted, announced as unavailable; the caller ignores changes. */
 	ariaDisabled?: boolean;
+	/** The id of an error the caller renders outside the label: marks the box invalid and describes it by that line. */
+	errorId?: string;
 	onChange?: React.ChangeEventHandler<HTMLInputElement>;
 	className?: string;
 }
@@ -28,6 +30,7 @@ export function Checkbox({
 	indeterminate = false,
 	disabled,
 	ariaDisabled,
+	errorId,
 	onChange,
 	className,
 }: CheckboxProps): React.ReactElement {
@@ -56,7 +59,11 @@ export function Checkbox({
 				disabled={disabled}
 				aria-disabled={ariaDisabled || undefined}
 				aria-labelledby={labelId}
-				aria-describedby={description ? descriptionId : undefined}
+				aria-invalid={errorId ? true : undefined}
+				aria-describedby={
+					[description ? descriptionId : null, errorId].filter(Boolean).join(" ") ||
+					undefined
+				}
 				onChange={onChange}
 				// Space would otherwise tick the box before the caller ignores the change.
 				onClick={ariaDisabled ? (event) => event.preventDefault() : undefined}
