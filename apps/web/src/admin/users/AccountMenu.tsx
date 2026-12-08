@@ -104,7 +104,14 @@ export function AccountMenu({
 	const workspace = user.workspace;
 	const offersHold = holdApplies(user);
 	const offersRemove = removeApplies(user, currentUserId);
-	if (actions.length === 0 && confirm.length === 0 && !offersHold && !offersRemove)
+	// A removal that leaves no action behind must not unmount the dialog that is still open.
+	if (
+		actions.length === 0 &&
+		confirm.length === 0 &&
+		!offersHold &&
+		!offersRemove &&
+		!removing
+	)
 		return null;
 	const label = `Actions for ${user.displayName}`;
 	return (

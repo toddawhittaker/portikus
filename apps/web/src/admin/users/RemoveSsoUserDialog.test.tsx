@@ -1,7 +1,11 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { ToastProvider } from "@portikus/ui";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { createQueryClient } from "../../api/queryClient.js";
+import { setSessionEndedHandler } from "../../api/sessionEnded.js";
 import { json, renderApp, stubFetch } from "../../test-utils.js";
-import { accountMenuGroups, removeApplies } from "./AccountMenu.js";
+import { AccountMenu, accountMenuGroups, removeApplies } from "./AccountMenu.js";
 import { bulkApplies } from "./BulkActions.js";
 import { ADMIN_ME, account, isUsersList, listed, NONE, usersBody } from "./testRows.js";
 
@@ -130,4 +134,36 @@ test("a removed account's menu offers neither Remove nor Enable, a password acco
 	expect(names(password)).not.toContain("Remove user…");
 	// Carol is signed in, has no workspace, and her own account offers nothing.
 	expect(screen.queryByTestId(`account-menu-${ME.id}`)).toBeNull();
+});
+
+test("the dialog stays open while the account turns removed under it, and the menu goes after it closes", async () => {
+	setSessionEndedHandler(() => {});
+	// A staff account without a workspace: Remove is the last action it offers.
+	const staff = listed(1, "Lee Staff", {
+		role: "instructor",
+		providerRole: "instructor",
+		upstream: "active",
+	});
+	const client = createQueryClient();
+	const tree = (user: typeof staff) => (
+		<QueryClientProvider client={client}>
+			<ToastProvider>
+				<AccountMenu user={user} currentUserId="me" onConfirm={() => {}} />
+			</ToastProvider>
+		</QueryClientProvider>
+	);
+	const view = render(tree(staff));
+	fireEvent.keyDown(screen.getByTestId(`account-menu-${staff.id}`), { key: "Enter" });
+	const menu = await screen.findByRole("menu", { name: "Actions for Lee Staff" });
+	fireEvent.click(within(menu).getByText("Remove user…"));
+	await screen.findByRole("alertdialog", { name: "Remove Lee Staff?" });
+
+	// The list refetches as removed, and no action is left: the dialog must not unmount.
+	view.rerender(
+		tree({ ...staff, upstream: "removed", disabledAt: "2026-12-08T00:00:00.000Z" }),
+	);
+	const dialog = screen.getByRole("alertdialog", { name: "Remove Lee Staff?" });
+	fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+	await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+	expect(screen.queryByTestId(`account-menu-${staff.id}`)).toBeNull();
 });
