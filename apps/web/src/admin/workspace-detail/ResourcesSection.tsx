@@ -49,26 +49,28 @@ const LIMIT_NOUN: Record<LimitKey, string> = {
 	cpu: "CPUs",
 	memoryMiB: "Memory",
 	processes: "Processes",
+	networkMbit: "Network",
 };
 
+const LIMIT_KEYS = ["cpu", "memoryMiB", "processes", "networkMbit"] as const;
+
 /**
- * "4 CPUs · 4 GiB memory (site value) · 2,000 processes (site value)": each
- * limit, marking the ones that come from the site's profile.
+ * "4 CPUs · 4 GiB memory (site value) · 2,000 processes (site value) · 200
+ * Mbit/s network (site value)": each limit, marking the ones that come from
+ * the site's profile.
  */
 export function limitsText(
 	config: WorkspaceLimits | null,
 	site: SiteLimits | null,
 ): string {
-	return (["cpu", "memoryMiB", "processes"] as const)
-		.map((key) => {
-			const own = config?.[key];
-			if (own !== undefined) return limitPhrase(key, own);
-			const fallback = site?.[key] ?? null;
-			return fallback === null
-				? `${LIMIT_NOUN[key]} (site value)`
-				: `${limitPhrase(key, fallback)} (site value)`;
-		})
-		.join(" · ");
+	return LIMIT_KEYS.map((key) => {
+		const own = config?.[key];
+		if (own !== undefined) return limitPhrase(key, own);
+		const fallback = site?.[key] ?? null;
+		return fallback === null
+			? `${LIMIT_NOUN[key]} (site value)`
+			: `${limitPhrase(key, fallback)} (site value)`;
+	}).join(" · ");
 }
 
 /** True while the worker has not yet set the limits an administrator asked for. */
@@ -76,9 +78,7 @@ export function limitsPending(
 	config: WorkspaceLimits | null,
 	applied: WorkspaceLimits | null,
 ): boolean {
-	return (["cpu", "memoryMiB", "processes"] as const).some(
-		(key) => config?.[key] !== applied?.[key],
-	);
+	return LIMIT_KEYS.some((key) => config?.[key] !== applied?.[key]);
 }
 
 /** What an administrator can do when a class is nearly full; the student's steps are NEXT_STEP. */
@@ -341,9 +341,7 @@ export function ResourcesSection({
 
 /** True when any limit falls back to the site's profile. */
 function usesSiteLimit(config: WorkspaceLimits | null): boolean {
-	return (["cpu", "memoryMiB", "processes"] as const).some(
-		(key) => config?.[key] === undefined,
-	);
+	return LIMIT_KEYS.some((key) => config?.[key] === undefined);
 }
 
 /** The one line saying a storage or limits change is saved and on its way. */

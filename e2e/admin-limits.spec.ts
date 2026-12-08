@@ -32,7 +32,7 @@ const HEALTH = {
 		cpuCount: 4,
 		memory: { usedBytes: 4 * GIB, totalBytes: 16 * GIB },
 		pool: { usedBytes: 40 * GIB, totalBytes: 100 * GIB, metadataPercent: 10 },
-		profileLimits: { cpu: "2", memory: "4GiB", processes: "2000" },
+		profileLimits: { cpu: "2", memory: "4GiB", processes: "2000", network: "200Mbit" },
 		image: { fingerprint: null, serial: null },
 	},
 	workspacesByState: {},
@@ -50,7 +50,7 @@ const HEALTH = {
 };
 
 const ALL_SITE =
-	"2 CPUs (site value) · 4 GiB memory (site value) · 2,000 processes (site value)";
+	"2 CPUs (site value) · 4 GiB memory (site value) · 2,000 processes (site value) · 200 Mbit/s network (site value)";
 
 /** The admin page with a canned health answer. */
 async function openLimitsAdmin(page: Page): Promise<void> {
@@ -107,7 +107,7 @@ test("an administrator sets limits, sees them pending, then applied", async ({
 	await expect(open).toBeFocused();
 
 	await expect(limits).toHaveText(
-		"3 CPUs · 6 GiB memory · 2,000 processes (site value)",
+		"3 CPUs · 6 GiB memory · 2,000 processes (site value) · 200 Mbit/s network (site value)",
 	);
 	await expect(panel.getByTestId("detail-limits-pending")).toHaveText(
 		"Limits saved. They take effect within a minute.",
@@ -150,7 +150,7 @@ test("blank fields return a workspace to the site limits", async ({
 	await openLimitsAdmin(page);
 	const panel = await openDetail(page, student.name, { readyRegion: "Resources" });
 	await expect(panel.getByTestId("detail-limits")).toHaveText(
-		"2 CPUs (site value) · 4 GiB memory (site value) · 2,000 processes",
+		"2 CPUs (site value) · 4 GiB memory (site value) · 2,000 processes · 200 Mbit/s network (site value)",
 	);
 	await panel
 		.getByRole("button", { name: `Edit limits for ${student.name}'s workspace` })

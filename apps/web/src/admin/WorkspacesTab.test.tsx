@@ -103,7 +103,7 @@ test("any filter away from its default counts as filtering", () => {
 	expect(isFiltered({ ...NO_FILTERS, showArchived: true })).toBe(true);
 });
 
-test("the table has six columns: selection, Account, Role, Workspace, Activity and actions", async () => {
+test("the table has seven columns: selection, Account, Role, Workspace, Network, Activity and actions", async () => {
 	stubUsers();
 	await openTable();
 	const table = screen.getByTestId("admin-accounts");
@@ -116,6 +116,7 @@ test("the table has six columns: selection, Account, Role, Workspace, Activity a
 		"Account",
 		"Role",
 		"Workspace",
+		"Network",
 		"Activity",
 		"Actions",
 	]);
@@ -125,6 +126,38 @@ test("the table has six columns: selection, Account, Role, Workspace, Activity a
 	expect(screen.getByTestId(`account-activity-${uuid(2)}`).textContent).toBe("—");
 	// No workspace, no activity.
 	expect(screen.getByTestId(`account-activity-${uuid(3)}`).textContent).toBe("—");
+});
+
+test("Network shows each workspace's effective cap, and a dash where there is none", async () => {
+	// Alice has the site value, Bob an override, Carol no workspace, Sam a workspace with an unknown cap.
+	const rows = ROWS.map((row, index) => {
+		if (index === 1) {
+			return { ...row, workspace: { ...row.workspace, networkMbit: 20 } };
+		}
+		if (index === 2) {
+			return { ...row, workspace: summary({ id: uuid(7), networkMbit: null }) };
+		}
+		if (index === 4) {
+			return { ...row, workspace: summary({ id: uuid(8), networkMbit: 2500 }) };
+		}
+		return row;
+	});
+	stubFetch((url) => {
+		if (url === "/auth/me") return json(200, ADMIN_ME);
+		if (isUsersList(url)) return usersBody(url, rows, false);
+		if (url === "/admin/settings") {
+			return json(200, { shutdownGraceSeconds: 600, logLevel: null, updatedAt: null });
+		}
+		throw new Error(`unexpected request: ${url}`);
+	});
+	await openTable();
+	const cell = (n: number) =>
+		screen.getByTestId(`account-network-${uuid(n)}`).textContent;
+	expect(cell(1)).toBe("200 Mbit/s");
+	expect(cell(2)).toBe("20 Mbit/s");
+	expect(cell(3)).toBe("—");
+	expect(cell(9)).toBe("—");
+	expect(cell(4)).toBe("2,500 Mbit/s");
 });
 
 test("the Account cell is the name, then the email or else the username", async () => {

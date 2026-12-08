@@ -115,6 +115,14 @@ export function AccountRow({
 				)}
 			</td>
 			<td
+				className="py-2 whitespace-nowrap text-sm text-ink-muted"
+				data-testid={`account-network-${user.id}`}
+			>
+				{workspace?.networkMbit
+					? `${workspace.networkMbit.toLocaleString("en-US")} Mbit/s`
+					: "—"}
+			</td>
+			<td
 				className="py-2 whitespace-normal text-sm text-ink-muted"
 				data-testid={`account-activity-${user.id}`}
 			>

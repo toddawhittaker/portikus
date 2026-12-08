@@ -295,10 +295,17 @@
  * open detail panel) the Users table becomes a stack of rows: the name and
  * its menu on top, the address under it, then the workspace and its state,
  * so no column is cut off. Sorting and select-all keep their places in the
- * head row; Activity is in the panel.
+ * head row; Network and Activity are in the panel.
  */
 .pk-users-wrap {
 	container: users-table / inline-size;
+}
+/* Below 50rem the six columns do not fit whole, so Network gives way first; it is in the panel. */
+@container users-table (width < 50rem) {
+	.pk-table--stack thead th:nth-child(5),
+	.pk-table--stack tbody td:nth-child(5) {
+		display: none;
+	}
 }
 @container users-table (width < 42rem) {
 	.pk-table--stack thead tr {
@@ -353,10 +360,11 @@
 		align-items: center;
 		gap: var(--space-2);
 	}
-	.pk-table--stack tbody td:nth-child(5) {
+	.pk-table--stack tbody td:nth-child(5),
+	.pk-table--stack tbody td:nth-child(6) {
 		display: none;
 	}
-	.pk-table--stack tbody td:nth-child(6) {
+	.pk-table--stack tbody td:nth-child(7) {
 		grid-column: 3;
 		grid-row: 1 / span 3;
 	}

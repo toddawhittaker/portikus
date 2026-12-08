@@ -381,7 +381,11 @@ function WorkspaceShell({ workspaceId, user }: { workspaceId: string; user: MeUs
 						opener={filesButton}
 					>
 						{running ? (
-							<FilesPane workspaceId={workspaceId} project={project} />
+							<FilesPane
+								workspaceId={workspaceId}
+								project={project}
+								networkMbit={workspace?.networkMbit ?? null}
+							/>
 						) : loading ? (
 							<PaneSkeleton label="Files" side="right" rows={9} />
 						) : (
