@@ -74,7 +74,7 @@ export function ChangePasswordForm({
 	const [errors, setErrors] = useState<Errors>({});
 	const change = useMutation({
 		mutationFn: (body: { currentPassword: string; newPassword: string }) =>
-			sendJson(z.undefined(), "/me/password", body),
+			sendJson(z.undefined(), "/me/password", body, "POST", { changesSession: true }),
 	});
 
 	function showErrors(found: Errors) {
