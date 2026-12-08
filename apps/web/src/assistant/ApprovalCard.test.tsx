@@ -42,6 +42,23 @@ const DESTRUCTIVE: ApprovalCardData = {
 	confirmText: "users_delete",
 };
 
+test("a notice is shown as plain text, not in a live region, and the card's own errors still use the alert", () => {
+	const { rerender } = render(
+		<ApprovalCard card={CHANGE} onAnswer={() => false} notice="Ask again here." />,
+	);
+	const notice = screen.getByTestId("approval-notice");
+	expect(notice.textContent).toBe("Ask again here.");
+	expect(notice.closest("[role], [aria-live]")).toBeNull();
+	expect(screen.getByRole("alert").textContent).toBe("");
+	// An error of the card's own replaces the notice, in the alert.
+	fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+	expect(screen.getByRole("alert").textContent).toMatch(/not connected/);
+	expect(screen.queryByTestId("approval-notice")).toBeNull();
+	// The panel clearing the notice takes it off the card.
+	rerender(<ApprovalCard card={CHANGE} onAnswer={() => false} notice="" />);
+	expect(screen.queryByTestId("approval-notice")).toBeNull();
+});
+
 test("a change card is drawn from the card's fields: title, risk, operation and an inputs table", () => {
 	render(<ApprovalCard card={CHANGE} onAnswer={() => true} />);
 	expect(

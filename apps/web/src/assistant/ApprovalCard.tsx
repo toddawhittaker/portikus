@@ -216,7 +216,7 @@ export interface ApprovalCardProps {
 	expired?: boolean;
 	/** Cards waiting behind this one. */
 	waiting?: number;
-	/** Why the card has fresh buttons, shown where its errors go (the panel announces it). */
+	/** Why the card has fresh buttons, shown where its errors go as plain text: the panel's announcer says it, so the card must not. */
 	notice?: string;
 }
 
@@ -292,6 +292,26 @@ function ExpiredText() {
 	);
 }
 
+/**
+ * The card's own errors go in the alert, which is always present so a message
+ * added later is announced. The notice is plain text: the panel's announcer says
+ * it, and an alert that arrived already filled would be read a second time.
+ */
+function CardMessages({ error, notice }: { error: string; notice: string }) {
+	return (
+		<>
+			<p className="pk-assistant-card-error" role="alert" aria-live="assertive">
+				{error}
+			</p>
+			{notice && !error ? (
+				<p className="pk-assistant-card-error" data-testid="approval-notice">
+					{notice}
+				</p>
+			) : null}
+		</>
+	);
+}
+
 /** The longest a timer may wait; a longer one fires at once. */
 const MAX_TIMER_MS = 2_147_483_647;
 
@@ -364,7 +384,7 @@ export function ApprovalCard({
 	const heading = useRef<HTMLHeadingElement | null>(null);
 	const [typed, setTyped] = useState("");
 	const [chosen, setChosen] = useState<string | null>(null);
-	const [error, setError] = useState(notice);
+	const [error, setError] = useState("");
 	const [checking, setChecking] = useState(false);
 	const destructive = card.risk === "destructive";
 	// A change batch carries its row count and a destructive batch the operation name as confirmText; a destructive card always asks.
@@ -468,9 +488,7 @@ export function ApprovalCard({
 							onChange={(event) => setTyped(event.target.value)}
 						/>
 					) : null}
-					<p className="pk-assistant-card-error" role="alert" aria-live="assertive">
-						{error}
-					</p>
+					<CardMessages error={error} notice={notice} />
 					<div className="pk-assistant-card-actions">
 						<Button
 							type="submit"

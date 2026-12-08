@@ -553,9 +553,16 @@ test("an approval the server refused for a step-up, then cancelled, is announced
 			"Not approved. Approve again when you are ready to confirm it's you.",
 		),
 	);
+	// The card shows the words as plain text; its own alert stays empty so they are not read twice.
+	const card = within(panel).getByTestId("approval-card");
+	expect(within(card).getByTestId("approval-notice").textContent).toBe(
+		"Not approved. Approve again when you are ready to confirm it's you.",
+	);
+	expect(within(card).getByRole("alert").textContent).toBe("");
 	// Answering again clears it.
 	fireEvent.click(await within(panel).findByRole("button", { name: "Approve" }));
 	await waitFor(() => expect(announcer.textContent).not.toContain("Not approved"));
+	expect(within(card).queryByTestId("approval-notice")).toBeNull();
 	setStepUpPrompt(null);
 });
 
@@ -616,10 +623,12 @@ test("an approval from another sign-in is told so, and the card keeps its button
 	);
 	const card = await within(panel).findByTestId("approval-card");
 	await waitFor(() =>
-		expect(within(card).getByRole("alert").textContent).toBe(
+		expect(within(card).getByTestId("approval-notice").textContent).toBe(
 			"This card was shown in another sign-in. Ask again here.",
 		),
 	);
+	// The announcer is the only live region that says it; the card's alert stays empty.
+	expect(within(card).getByRole("alert").textContent).toBe("");
 	expect(screen.getByTestId("assistant-announcer").textContent).toBe(
 		"This card was shown in another sign-in. Ask again here.",
 	);
@@ -742,8 +751,11 @@ test("an answer held for a reconnect that never comes is shown as not sent once 
 	act(() => second.onclose?.({ code: 1008 } as CloseEvent));
 	const card = await within(panel).findByTestId("approval-card");
 	await waitFor(() =>
-		expect(within(card).getByRole("alert").textContent).toContain("was not sent"),
+		expect(within(card).getByTestId("approval-notice").textContent).toContain(
+			"was not sent",
+		),
 	);
+	expect(within(card).getByRole("alert").textContent).toBe("");
 	expect(screen.getByTestId("assistant-announcer").textContent).toContain(
 		"was not sent",
 	);
