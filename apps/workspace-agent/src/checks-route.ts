@@ -31,6 +31,7 @@ import { type BoundedRead, readBounded } from "./bounded-read.js";
 import { AgentFailure, isMissing, sendError } from "./errors.js";
 import { killProcessTree, readStartTime } from "./process-tree.js";
 import { resolveProject } from "./projects.js";
+import { studentEnv } from "./student-env.js";
 
 /** Close code for a socket asking about a run that does not exist. */
 const NOT_FOUND_CLOSE = 4404;
@@ -180,7 +181,7 @@ export class CheckRunner {
 					cols: CHECK_COLS,
 					rows: CHECK_ROWS,
 					cwd: options.cwd,
-					env: { ...process.env } as Record<string, string>,
+					env: studentEnv(),
 				},
 			);
 		} catch (error) {

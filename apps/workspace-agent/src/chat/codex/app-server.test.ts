@@ -83,6 +83,28 @@ test("when the process ends, waiting requests fail and later ones are refused", 
 	expect(exits()).toBe(1);
 });
 
+test("Codex runs without the agent's NODE_ENV", async () => {
+	const script = join(dir, "fake-codex-env");
+	await writeFile(
+		script,
+		'#!/bin/sh\nread line\nv=$(printenv NODE_ENV || echo unset)\necho "{\\"id\\":1,\\"result\\":{\\"nodeEnv\\":\\"$v\\"}}"\nsleep 5\n',
+	);
+	await chmod(script, 0o755);
+	vi.stubEnv("NODE_ENV", "production");
+	let rpc: AppServerClient;
+	try {
+		rpc = new AppServerClient(spawnAppServer(script, dir), {
+			notification: () => undefined,
+			request: () => undefined,
+			exit: () => undefined,
+		});
+	} finally {
+		vi.unstubAllEnvs();
+	}
+	await expect(rpc.request("initialize")).resolves.toEqual({ nodeEnv: "unset" });
+	rpc.stop();
+});
+
 test("a real child speaks over its pipes, and one that cannot start ends", async () => {
 	const script = join(dir, "fake-codex");
 	await writeFile(

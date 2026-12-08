@@ -14,6 +14,7 @@ import { type IPty, spawn } from "node-pty";
 import { type Hold, holdWhileBackedUp } from "./backpressure.js";
 import { type PaneWatcher, watchPanes } from "./cwd.js";
 import { AgentFailure } from "./errors.js";
+import { studentEnv } from "./student-env.js";
 import {
 	attachArgs,
 	captureHistory,
@@ -259,7 +260,7 @@ export class TerminalRegistry {
 				cols,
 				rows,
 				cwd: this.homeDir,
-				env: { ...process.env, TERM: "xterm-256color" } as Record<string, string>,
+				env: { ...studentEnv(), TERM: "xterm-256color" },
 			},
 		);
 		attachment.pendingResize = null;
