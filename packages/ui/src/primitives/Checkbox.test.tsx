@@ -95,6 +95,28 @@ describe("Checkbox", () => {
 		expect(fireEvent.click(input)).toBe(true);
 	});
 
+	it("points at a caller's error line, after the description, and marks the box invalid", () => {
+		render(
+			<>
+				<Checkbox label="Go" description="Why." errorId="go-err" />
+				<p id="go-err">Tick it.</p>
+			</>,
+		);
+		const box = screen.getByRole("checkbox", { name: "Go" });
+		expect(box.getAttribute("aria-invalid")).toBe("true");
+		const ids = (box.getAttribute("aria-describedby") ?? "").split(" ");
+		expect(ids).toHaveLength(2);
+		expect(ids[1]).toBe("go-err");
+		expect(box.getAttribute("aria-describedby")).toContain(ids[0]);
+	});
+
+	it("is valid and undescribed when no error is given", () => {
+		render(<Checkbox label="Go" />);
+		const box = screen.getByRole("checkbox", { name: "Go" });
+		expect(box.getAttribute("aria-invalid")).toBeNull();
+		expect(box.getAttribute("aria-describedby")).toBeNull();
+	});
+
 	it("draws the unavailable box and its label muted", () => {
 		const { container } = render(<Checkbox label="Go" ariaDisabled />);
 		const box = container.querySelector(".pk-check-box");

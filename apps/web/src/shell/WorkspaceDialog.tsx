@@ -251,6 +251,8 @@ function RebuildSection({
 						Packages to reinstall
 					</h4>
 					<ul
+						// biome-ignore lint/a11y/noRedundantRoles: list-style none drops the list role in Safari with VoiceOver, so it is stated
+						role="list"
 						aria-labelledby="reinstall-list-title"
 						className="m-0 flex list-none flex-wrap gap-x-2 gap-y-1 p-0"
 					>

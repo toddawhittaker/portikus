@@ -602,6 +602,42 @@ test("a second press while the terminal is being made opens only one", async ({
 	expect(await terminalIds(student.workspaceId, project.id)).toHaveLength(1);
 });
 
+test("Run now keeps keyboard focus while its terminal is made, and after a failed create", async ({
+	page,
+	context,
+}) => {
+	await page.emulateMedia({ colorScheme: "dark" });
+	const { student, project } = await openProject(page, context, ["htop"]);
+	const run = page
+		.getByTestId("reinstall-notice")
+		.getByRole("button", { name: "Run now" });
+	await expect(run).toBeVisible({ timeout: 15_000 });
+	let refuse: () => void = () => {};
+	const held = new Promise<void>((resolve) => {
+		refuse = resolve;
+	});
+	await page.route(/\/terminals$/, async (route) => {
+		if (route.request().method() !== "POST") return route.fallback();
+		await held;
+		await route.fulfill({
+			status: 500,
+			contentType: "application/json",
+			body: JSON.stringify({ error: { code: "INTERNAL", message: "no" } }),
+		});
+	});
+	await run.focus();
+	await page.keyboard.press("Enter");
+	// Busy: announced as unavailable, yet still the focused element.
+	await expect(run).toHaveAttribute("aria-disabled", "true");
+	await expect(run).not.toHaveAttribute("disabled");
+	await expect(run).toBeFocused();
+	await page.keyboard.press("Enter");
+	refuse();
+	await expect(run).not.toHaveAttribute("aria-disabled", "true");
+	await expect(run).toBeFocused();
+	expect(await terminalIds(student.workspaceId, project.id)).toHaveLength(0);
+});
+
 test("with no project open the notice offers the command but not Run now", async ({
 	page,
 	context,
