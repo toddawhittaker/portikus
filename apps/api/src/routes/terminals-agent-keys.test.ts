@@ -222,6 +222,28 @@ dbTest(
 	},
 );
 
+dbTest("an owner who is no longer a student gets no key", async () => {
+	await upload("anthropic", "alice@example.edu", key("sk-ant-test-"));
+	await testDb.db
+		.updateTable("users")
+		.set({ role: "instructor", granted_role: "instructor" })
+		.where("oidc_subject", "=", "alice")
+		.execute();
+	const owner = await idOf("alice");
+	expect(
+		await ownerAgentKey(
+			testDb.db,
+			testConfig(mock.issuer),
+			{ owner_user_id: owner },
+			owner,
+			"claude",
+		),
+	).toBeUndefined();
+	const created = await launch(alice, workspaceId, "claude");
+	expect(created.statusCode, created.body).toBe(201);
+	expect(agent.terminals.get(created.json().id)?.institutionalEnv).toBeUndefined();
+});
+
 dbTest("the key is looked up only when the caller owns the workspace", async () => {
 	await upload("anthropic", "alice@example.edu", key("sk-ant-test-"));
 	const owner = await idOf("alice");

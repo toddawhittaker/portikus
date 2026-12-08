@@ -99,6 +99,9 @@ test("start with consent, let them type, stop typing, then End", async ({
 	await expect(dialog.getByTestId("live-help-typing-risk")).toContainText(
 		"your other terminals",
 	);
+	await expect(dialog.getByTestId("live-help-typing-risk")).toContainText(
+		"They can also read any provider key your coding agents use, including one your school pays for.",
+	);
 	await expect(terms).toContainText("At most 60 minutes");
 	// Nothing starts until the student presses Start.
 	expect(await openRow(student.workspaceId)).toEqual([]);

@@ -153,7 +153,8 @@ export function StartLiveHelpDialog({
 							<dd data-testid="live-help-typing-risk">
 								They have a full shell as you. That includes your Git, Claude, Codex and
 								SSH credentials, every file in your workspace, and your other terminals.
-								Turn typing on only while you are watching.
+								They can also read any provider key your coding agents use, including one
+								your school pays for. Turn typing on only while you are watching.
 							</dd>
 							<dt>How long</dt>
 							<dd>

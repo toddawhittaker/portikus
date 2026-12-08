@@ -34,6 +34,25 @@ export type CheckedRow =
 // Printable ASCII without spaces, as every provider key is.
 const KEY_SHAPE = /^[\x21-\x7e]{16,400}$/;
 const ANTHROPIC_PREFIX = "sk-ant-";
+const OPENAI_PREFIX = "sk-";
+
+// What a provider key looks like anywhere in a cell: behind a quote, "Bearer " or other stray text.
+const KEY_INSIDE = /sk-[\w-]{8,}/i;
+const EMAIL = /^[^\s@"'<>,]{1,64}@[^\s@"'<>,]{1,190}$/;
+const USERNAME = /^[A-Za-z0-9._-]{1,64}$/;
+
+/** What a result shows for a login that is not a plain email or username. */
+const LOGIN_NOT_SHOWN = "(not shown)";
+
+/**
+ * The login as the upload result may show it: only an email or a username.
+ * Anything else, a key put in the wrong column above all, is never sent back.
+ */
+function shownLogin(login: string): string {
+	if (login === "") return "";
+	if (KEY_INSIDE.test(login)) return LOGIN_NOT_SHOWN;
+	return EMAIL.test(login) || USERNAME.test(login) ? login : LOGIN_NOT_SHOWN;
+}
 
 /** The data rows of a key file, or KeyFileError for a bad file. */
 export function readKeyFile(text: string): KeyFileRow[] {
@@ -84,6 +103,9 @@ function keyProblem(
 	}
 	if (provider === "openai" && key.startsWith(ANTHROPIC_PREFIX)) {
 		return "This is an Anthropic key, not an OpenAI key.";
+	}
+	if (provider === "openai" && !key.startsWith(OPENAI_PREFIX)) {
+		return "This is not an OpenAI key; OpenAI keys start with sk-.";
 	}
 	if (sharedKeys.includes(key)) {
 		return "This is the server's own shared key; each student needs a key of their own.";
@@ -149,21 +171,17 @@ export async function checkKeyRows(
 	return rows.map((row) => {
 		const refuse = (refused: string): CheckedRow => ({
 			line: row.line,
-			login: row.login,
+			login: shownLogin(row.login),
 			refused,
 		});
+		// First, so a misplaced key gets the reason that names the mistake.
+		if (KEY_INSIDE.test(row.login)) {
+			return refuse("The login column holds a key; the columns are login, then key.");
+		}
 		if (row.fieldCount !== AGENT_KEY_COLUMNS.length) {
 			return refuse(`The row has ${row.fieldCount} fields; the header has 2.`);
 		}
 		if (!row.login) return refuse("The login is empty.");
-		// Columns swapped: never echo a key back, even to the administrator.
-		if (row.login.startsWith("sk-")) {
-			return {
-				line: row.line,
-				login: `…${row.login.slice(-4)}`,
-				refused: "The login column holds a key; the columns are login, then key.",
-			};
-		}
 		const login = row.login.toLowerCase();
 		const earlier = seen.get(login);
 		if (earlier !== undefined) return refuse(`Repeats row ${earlier}.`);

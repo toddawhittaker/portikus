@@ -226,6 +226,78 @@ describe("upload", () => {
 		expect(await stored()).toEqual([]);
 	});
 
+	dbTest("an OpenAI key must start with sk-", async () => {
+		const res = await upload(
+			carol,
+			"openai",
+			csv(["alice@example.edu", `proj_${randomBytes(20).toString("hex")}`]),
+		);
+		expect(res.json().rows[0]).toMatchObject({
+			outcome: "refused",
+			reason: "This is not an OpenAI key; OpenAI keys start with sk-.",
+		});
+		expect(await stored()).toEqual([]);
+	});
+
+	dbTest(
+		"a key in the login column is never sent back, whatever else is wrong with the row",
+		async () => {
+			const keys = [
+				anthropicKey(),
+				anthropicKey(),
+				anthropicKey(),
+				anthropicKey(),
+				anthropicKey(),
+			];
+			const text = [
+				"login,key",
+				// A row that is only the key.
+				keys[0],
+				// The key first, then the login and an empty column.
+				`${keys[1]},alice@example.edu,`,
+				// The key behind a stray quote, and behind "Bearer ".
+				`'${keys[2]},alice@example.edu`,
+				`Bearer ${keys[3]},alice@example.edu`,
+				// Not a login of any shape: shown as a placeholder.
+				`x${keys[4]}y!,alice@example.edu`,
+				"<b>odd</b>,short",
+				"",
+			].join("\r\n");
+			const res = await upload(carol, "anthropic", text);
+			expect(res.statusCode, res.body).toBe(200);
+			for (const key of keys) expect(res.body).not.toContain(key.slice(12));
+			const rows = res.json().rows as {
+				login: string;
+				outcome: string;
+				reason: string;
+			}[];
+			expect(rows.map((r) => r.outcome)).toEqual(Array(6).fill("refused"));
+			expect(rows.map((r) => r.login)).toEqual(Array(6).fill("(not shown)"));
+			expect(rows[2]?.reason).toBe(
+				"The login column holds a key; the columns are login, then key.",
+			);
+			expect(rows[3]?.reason).toBe(
+				"The login column holds a key; the columns are login, then key.",
+			);
+			expect(await stored()).toEqual([]);
+		},
+	);
+
+	dbTest(
+		"a refused login that looks like an email or a username is shown",
+		async () => {
+			const res = await upload(
+				carol,
+				"anthropic",
+				csv(["nobody@example.edu", anthropicKey()], ["some.user_1", anthropicKey()]),
+			);
+			expect(res.json().rows.map((r: { login: string }) => r.login)).toEqual([
+				"nobody@example.edu",
+				"some.user_1",
+			]);
+		},
+	);
+
 	dbTest("the server's own shared key is refused for a student", async () => {
 		const shared = anthropicKey();
 		process.env.ANTHROPIC_API_KEY = shared;

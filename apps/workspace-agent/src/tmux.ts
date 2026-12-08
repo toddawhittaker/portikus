@@ -94,13 +94,19 @@ const MISSING =
 /** Thrown for a missing session or server, so callers can tell it from a real failure. */
 class TmuxMissing extends AgentFailure {}
 
-async function tmux(args: string[], server: TmuxServer): Promise<string> {
+async function tmux(
+	args: string[],
+	server: TmuxServer,
+	input?: string,
+): Promise<string> {
 	try {
-		const { stdout } = await run("tmux", [...serverArgs(server), ...args], {
+		const running = run("tmux", [...serverArgs(server), ...args], {
 			maxBuffer: TMUX_MAX_OUTPUT_BYTES,
 			timeout: TMUX_TIMEOUT_MS,
 			killSignal: "SIGKILL",
 		});
+		if (input !== undefined) running.child.stdin?.end(input);
+		const { stdout } = await running;
 		return stdout;
 	} catch (error) {
 		const failure = error as { stderr?: unknown; killed?: boolean; signal?: unknown };
@@ -328,8 +334,8 @@ export interface SessionLaunch {
 	/** Argv tmux runs instead of a login shell. Absent for an ordinary terminal. */
 	command?: readonly string[];
 	/**
-	 * Institution keys for this session only. Passed to tmux with `-e` and
-	 * never written down.
+	 * Institution keys for this session only. Passed to tmux with `-e` on
+	 * standard input, never on a command line, and never written down.
 	 */
 	institutionalEnv?: {
 		ANTHROPIC_API_KEY?: string;
@@ -346,6 +352,38 @@ const EMPTY_BASELINE: SessionBaseline = {
 	baselineObjectId: null,
 	baselineHead: null,
 };
+
+/**
+ * One argument in tmux's command language, for a command read from standard
+ * input. Inside double quotes tmux still reads `\\`, `"`, `$` and a leading
+ * `~`, so each is escaped; a line break would end the command.
+ */
+function tmuxWord(arg: string): string {
+	if (/[\0\n\r]/.test(arg)) {
+		throw new AgentFailure("BAD_REQUEST", "invalid argument");
+	}
+	return `"${arg.replace(/[\\"$~]/g, (c) => `\\${c}`)}"`;
+}
+
+/**
+ * Run one tmux command that carries a key without putting the key in any
+ * process's argv (SPEC.md §10.6, §24.8): the command goes to tmux on standard
+ * input. A tmux server keeps the argv of the command that started it for its
+ * whole life, and every process can read argv, so `-e KEY=value` on the
+ * command line would show the key to anyone who runs `ps`. `start` first
+ * starts the server, which reading commands does not do on its own.
+ */
+async function tmuxKeyed(
+	command: string[],
+	server: TmuxServer,
+	start: string[] = [],
+): Promise<void> {
+	await tmux(
+		[...start, ...(start.length > 0 ? ["start-server", ";"] : []), "source-file", "-"],
+		server,
+		`${command.map(tmuxWord).join(" ")}\n`,
+	);
+}
 
 /** `-e` flags for the two institutional keys, and nothing else. */
 function credentialArgs(env: SessionLaunch["institutionalEnv"]): string[] {
@@ -466,40 +504,38 @@ async function createTmuxSession(
 	command: readonly string[] | undefined,
 	launch: SessionLaunch | undefined,
 ): Promise<void> {
-	await tmux(
-		[
-			...serverOptionArgs(),
-			"new-session",
-			"-d",
-			"-s",
-			name,
-			"-c",
-			real,
-			// Programs that pick a theme by auto-detection, Claude Code among
-			// them, read COLORFGBG. The value is the foreground and background as
-			// ANSI colour numbers, so a light terminal is dark text on light.
-			// A shell already running keeps what it started with; only a new
-			// terminal gets the new value.
-			"-e",
-			`COLORFGBG=${theme === "light" ? "0;15" : "15;0"}`,
-			// The shell runs in the owner's zone. A terminal opened after the
-			// setting changed gets it without a restart; one already
-			// running keeps the zone it started with.
-			"-e",
-			`TZ=${timezone}`,
-			// Marks everything the terminal starts, so closing it can find a
-			// `setsid` child that left its session (SPEC.md §9.7).
-			"-e",
-			terminalMark(name),
-			// Keys ride on this session only, and only for an agent command
-			// (SPEC.md §10.6).
-			...(command ? credentialArgs(launch?.institutionalEnv) : []),
-			// An ordinary terminal starts in the wrapper, which clears TMUX and
-			// survives a ~/.bashrc that exits (SPEC.md §9.7).
-			...(command ?? [SHELL_WRAPPER]),
-		],
-		server,
-	);
+	// Keys ride on this session only, and only for an agent command (SPEC.md §10.6).
+	const keys = command ? credentialArgs(launch?.institutionalEnv) : [];
+	const session = [
+		"new-session",
+		"-d",
+		"-s",
+		name,
+		"-c",
+		real,
+		// Programs that pick a theme by auto-detection, Claude Code among
+		// them, read COLORFGBG. The value is the foreground and background as
+		// ANSI colour numbers, so a light terminal is dark text on light.
+		// A shell already running keeps what it started with; only a new
+		// terminal gets the new value.
+		"-e",
+		`COLORFGBG=${theme === "light" ? "0;15" : "15;0"}`,
+		// The shell runs in the owner's zone. A terminal opened after the
+		// setting changed gets it without a restart; one already
+		// running keeps the zone it started with.
+		"-e",
+		`TZ=${timezone}`,
+		// Marks everything the terminal starts, so closing it can find a
+		// `setsid` child that left its session (SPEC.md §9.7).
+		"-e",
+		terminalMark(name),
+		...keys,
+		// An ordinary terminal starts in the wrapper, which clears TMUX and
+		// survives a ~/.bashrc that exits (SPEC.md §9.7).
+		...(command ?? [SHELL_WRAPPER]),
+	];
+	if (keys.length > 0) await tmuxKeyed(session, server, serverOptionArgs());
+	else await tmux([...serverOptionArgs(), ...session], server);
 	// `latest` sizes the session to the most recent client, so a second
 	// attachment does not shrink the terminal to the smallest window.
 	await tmux(["set-option", "-t", name, "window-size", "latest"], server);
@@ -529,18 +565,18 @@ export async function respawnChatHost(
 	for (const key of ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]) {
 		await tmux(["set-environment", "-t", name, "-u", key], server);
 	}
-	await tmux(
-		[
-			"respawn-pane",
-			"-k",
-			"-t",
-			name,
-			...(cwd === "" ? [] : ["-c", cwd]),
-			...credentialArgs(institutionalEnv),
-			...command,
-		],
-		server,
-	);
+	const keys = credentialArgs(institutionalEnv);
+	const respawn = [
+		"respawn-pane",
+		"-k",
+		"-t",
+		name,
+		...(cwd === "" ? [] : ["-c", cwd]),
+		...keys,
+		...command,
+	];
+	if (keys.length > 0) await tmuxKeyed(respawn, server);
+	else await tmux(respawn, server);
 }
 
 /**

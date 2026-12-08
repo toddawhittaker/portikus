@@ -424,6 +424,10 @@ Portikus, and the next coding agent the student starts has none. A coding
 agent already running keeps the key until you also revoke it at the
 provider, so revoke it there too.
 
+A student who lets a live-help helper type gives that helper a shell as
+the student, so the helper can read any key the student's coding agents
+use. The live-help consent screen tells the student so.
+
 Spending caps, as both providers documented them on 8 December 2026:
 
 - **Anthropic** has no limit on a single key. Make one Claude Console

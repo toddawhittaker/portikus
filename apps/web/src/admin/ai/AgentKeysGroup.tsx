@@ -82,7 +82,9 @@ function UploadForm() {
 	const [fileError, setFileError] = useState<string | null>(null);
 	// A new key remounts the file field, so a sent file is not kept in the page.
 	const [fileField, setFileField] = useState(0);
-	const result = upload.data?.rows ?? null;
+	// Kept here, not in the mutation, which is reset so the file's keys leave the cache.
+	const [result, setResult] = useState<AgentKeyUploadRow[] | null>(null);
+	const [failure, setFailure] = useState<string | null>(null);
 
 	async function submit(event: React.FormEvent) {
 		event.preventDefault();
@@ -97,13 +99,17 @@ function UploadForm() {
 		setFileError(badFile);
 		if (provider === "" || !file || badFile) return;
 		const csv = await file.text();
+		setFailure(null);
 		upload.mutate(
 			{ provider, csv },
 			{
-				onSuccess: () => {
+				onSuccess: (data) => {
+					setResult(data.rows);
 					setFile(null);
 					setFileField((n) => n + 1);
 				},
+				onError: (error) => setFailure(errorText(error)),
+				onSettled: () => upload.reset(),
 			},
 		);
 	}
@@ -150,9 +156,9 @@ function UploadForm() {
 				</Button>
 			</div>
 			<div id={UPLOAD_STATUS} role="status" className="grid gap-2">
-				{upload.isError ? (
+				{failure ? (
 					<p className="m-0 text-sm text-status-error" data-testid="agent-keys-problem">
-						{errorText(upload.error)}
+						{failure}
 					</p>
 				) : result ? (
 					<p className="m-0 text-sm" data-testid="agent-keys-result">

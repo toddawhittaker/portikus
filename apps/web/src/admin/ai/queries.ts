@@ -90,6 +90,8 @@ export function useUploadAgentKeys() {
 	return useMutation({
 		mutationFn: (body: AgentKeyUploadRequest) =>
 			sendJson(AgentKeyUploadResult, "/admin/agent-keys/upload", body),
+		// The body holds every key in the file; drop it as soon as nothing watches it.
+		gcTime: 0,
 		onSettled: () => client.invalidateQueries({ queryKey: agentKeysKey }),
 	});
 }

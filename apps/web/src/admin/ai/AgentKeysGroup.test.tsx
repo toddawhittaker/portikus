@@ -101,3 +101,43 @@ test("Upload with nothing chosen names each missing field and sends nothing", as
 	expect(screen.getByText("Choose a CSV file.")).toBeTruthy();
 	expect(sent.some((call) => call.method === "POST")).toBe(false);
 });
+
+test("after an upload the result stays on the page and the file's text leaves the query cache", async () => {
+	const text = `login,key\r\nalice@example.edu,sk-ant-test-${"9".repeat(24)}\r\n`;
+	stubFetch((url, init) => {
+		if (url === "/admin/agent-keys/upload" && init?.method === "POST") {
+			return json(200, {
+				rows: [
+					{
+						line: 2,
+						login: "alice@example.edu",
+						outcome: "issued",
+						keyHint: "9999",
+						reason: null,
+					},
+				],
+			});
+		}
+		return json(200, { keys: [] });
+	});
+	const client = renderWithQuery(<AgentKeysGroup />);
+	fireEvent.click(await screen.findByLabelText("Provider"));
+	fireEvent.click(
+		await screen.findByRole("option", { name: "Anthropic (Claude Code)" }),
+	);
+	fireEvent.change(screen.getByTestId("agent-keys-file"), {
+		target: { files: [new File([text], "keys.csv", { type: "text/csv" })] },
+	});
+	fireEvent.click(screen.getByTestId("agent-keys-upload"));
+	expect((await screen.findByTestId("agent-keys-result")).textContent).toBe(
+		"1 key stored, 0 rows refused.",
+	);
+	expect(screen.getByTestId("agent-keys-row-2").textContent).toContain("9999");
+	await waitFor(() => {
+		const held = client
+			.getMutationCache()
+			.getAll()
+			.map((mutation) => JSON.stringify(mutation.state.variables ?? null));
+		expect(held.join("")).not.toContain("sk-ant-test-");
+	});
+});

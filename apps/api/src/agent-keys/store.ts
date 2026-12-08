@@ -63,8 +63,9 @@ export async function keyFor(
 
 /**
  * The key a launch or switch of `agent` may carry: the workspace owner's,
- * and only when the caller is that owner. Anyone else acting in the
- * workspace never causes a key to be sent, and the workspace never chooses.
+ * only when the caller is that owner, and only while the owner is a student
+ * (keys are for students alone). Anyone else acting in the workspace never
+ * causes a key to be sent, and the workspace never chooses.
  */
 export async function ownerAgentKey(
 	db: Kysely<Database>,
@@ -74,6 +75,12 @@ export async function ownerAgentKey(
 	agent: keyof typeof AGENT_KEY_TARGET,
 ): Promise<string | undefined> {
 	if (workspace.owner_user_id !== callerId) return undefined;
+	const owner = await db
+		.selectFrom("users")
+		.select("role")
+		.where("id", "=", workspace.owner_user_id)
+		.executeTakeFirst();
+	if (owner?.role !== "student") return undefined;
 	const key = await keyFor(
 		db,
 		config,
