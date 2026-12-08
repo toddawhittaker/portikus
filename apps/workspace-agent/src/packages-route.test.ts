@@ -41,7 +41,7 @@ async function note() {
 		headers: auth,
 	});
 	expect(response.statusCode).toBe(200);
-	return response.json() as { packages: string[] };
+	return response.json() as { packages: string[]; missing: string[] };
 }
 
 beforeEach(async () => {
@@ -89,37 +89,74 @@ describe("GET /packages/reinstall-note", () => {
 
 	test("after a rebuild, lists the packages that are missing now", async () => {
 		await setList("# portikus-image: 2026.09.9\ngit\nhtop\npython3-venv\n");
-		expect(await note()).toEqual({ packages: ["htop", "python3-venv"] });
+		expect(await note()).toEqual({
+			packages: ["htop", "python3-venv"],
+			missing: ["htop", "python3-venv"],
+		});
 	});
 
-	test("on the same image there is no note", async () => {
+	test("on the same image there is no notice, but the list is still there", async () => {
 		await setList("# portikus-image: 2026.09.10\nhtop\n");
-		expect(await note()).toEqual({ packages: [] });
+		expect(await note()).toEqual({ packages: [], missing: ["htop"] });
 	});
 
 	test("with nothing missing there is no note", async () => {
 		await setList("# portikus-image: 2026.09.9\ngit\n");
-		expect(await note()).toEqual({ packages: [] });
+		expect(await note()).toEqual({ packages: [], missing: [] });
 	});
 
-	test("without a list, or when either version is unknown, there is no note", async () => {
-		expect(await note()).toEqual({ packages: [] });
+	test("without a list there is nothing; unknown versions leave the notice off", async () => {
+		expect(await note()).toEqual({ packages: [], missing: [] });
 		await setList("# portikus-image: unknown\nhtop\n");
-		expect(await note()).toEqual({ packages: [] });
+		expect(await note()).toEqual({ packages: [], missing: ["htop"] });
 		await setList("# portikus-image: 2026.09.9\nhtop\n");
 		await setImage("unknown");
-		expect(await note()).toEqual({ packages: [] });
+		expect(await note()).toEqual({ packages: [], missing: ["htop"] });
 	});
 
 	test("a list that is a link is not read", async () => {
 		await writeFile(join(dir, "elsewhere"), "# portikus-image: 2026.09.9\nhtop\n");
 		await symlink(join(dir, "elsewhere"), join(home, ".portikus", "apt-packages.txt"));
-		expect(await note()).toEqual({ packages: [] });
+		expect(await note()).toEqual({ packages: [], missing: [] });
 	});
 
 	test("an oversized list is not read", async () => {
 		await setList(`# portikus-image: 2026.09.9\nhtop\n${"a".repeat(LIST_MAX_BYTES)}\n`);
-		expect(await note()).toEqual({ packages: [] });
+		expect(await note()).toEqual({ packages: [], missing: [] });
+	});
+
+	test("after a dismissal the list still names what dpkg lacks", async () => {
+		await setList("# portikus-image: 2026.09.9\ngit\nhtop\npython3-venv\n");
+		const dismissed = await app.inject({
+			method: "POST",
+			url: "/packages/reinstall-note/dismiss",
+			headers: auth,
+		});
+		expect(dismissed.statusCode).toBe(204);
+		expect(await note()).toEqual({
+			packages: [],
+			missing: ["htop", "python3-venv"],
+		});
+		// Once dpkg shows one installed, it leaves the list.
+		await setInstalled(stanza("git"), stanza("htop"));
+		expect(await note()).toEqual({ packages: [], missing: ["python3-venv"] });
+	});
+
+	test("a line that is not a Debian package name never reaches the list", async () => {
+		await setList(
+			"# portikus-image: 2026.09.9\nhtop\nfoo; rm -rf ~\n$(reboot)\n-y\nUpper\n--force-yes\npython3-venv\n",
+		);
+		expect(await note()).toEqual({
+			packages: ["htop", "python3-venv"],
+			missing: ["htop", "python3-venv"],
+		});
+	});
+
+	test("the list is cut at 500 names", async () => {
+		const names = Array.from({ length: 520 }, (_, i) => `pkg-${i}`);
+		await setList(`# portikus-image: 2026.09.10\n${names.join("\n")}\n`);
+		const answer = await note();
+		expect(answer.missing).toEqual(names.slice(0, 500));
 	});
 });
 
@@ -135,7 +172,7 @@ describe("POST /packages/reinstall-note/dismiss", () => {
 		expect(await readFile(join(home, ".portikus", "apt-packages.txt"), "utf8")).toBe(
 			"# portikus-image: 2026.09.10\nhtop\npython3-venv\n",
 		);
-		expect(await note()).toEqual({ packages: [] });
+		expect(await note()).toEqual({ packages: [], missing: ["htop", "python3-venv"] });
 	});
 
 	test("never writes through a planted link", async () => {

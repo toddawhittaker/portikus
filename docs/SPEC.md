@@ -5037,6 +5037,23 @@ Epic 24 (issue #626, ADR 0042):
   agent. The note empties once dpkg shows the packages installed. Every
   name is checked against Debian's package-name form before it is shown
   or put in the command line.
+- **The list after a dismissal, and Run now** (issue #2716). The same
+  answer also carries `missing`: every package on the student's list that
+  dpkg does not show installed, whatever the header says, at most 500
+  names, each checked as above. A dismissal does not touch it. While it
+  is not empty, the "Your workspace" dialog's Rebuilds section shows
+  "Packages to reinstall" as a list, the same command with its copy icon
+  button, and **Run now**; the page asks again every 15 seconds so both
+  lists empty once dpkg shows the packages installed. The notice has
+  **Run now** as well. Run now opens a terminal named "Reinstall
+  packages" in the open project (not offered when none is open), gives it
+  the keyboard, and, when the terminal's first output arrives, types
+  `sudo apt install -y <names>` and Enter into it, so the student watches
+  it run and sees any error. The browser types the line; the API is only
+  asked for an ordinary new terminal and never takes a command (section
+  10.2). Every name is checked again just before, and one that is not a
+  Debian package name means no line is built at all. Both controls are
+  native buttons in the tab order (section 25.8).
 - **The survey.** Once per UTC day for each running workspace, the worker
   reads that file through the controller (`GET
   /instances/:name/added-packages`: the Incus file API, a regular file of

@@ -18,6 +18,7 @@ import { DialogError } from "../common/DialogError.js";
 import { useCourseProfile } from "../editor/settingsQueries.js";
 import { useResetDocker } from "../recovery/queries.js";
 import { KeepRunningSection } from "./KeepRunning.js";
+import { ReinstallCommand, RunNowButton, useReinstallNote } from "./ReinstallNotice.js";
 import { StorageMeters } from "./StorageMeters.js";
 
 /** What the status shows while a maintenance operation waits or runs (SPEC.md §27). */
@@ -65,6 +66,7 @@ function shortImage(imageVersion: string | null): string {
  */
 export function WorkspaceDialog({
 	workspaceId,
+	projectId,
 	workspace,
 	dialog,
 	onDialogChange,
@@ -72,6 +74,8 @@ export function WorkspaceDialog({
 	warningDetail,
 }: {
 	workspaceId: string;
+	/** The open project, where Run now opens its terminal. */
+	projectId: string | undefined;
 	workspace: Workspace | null;
 	dialog: WorkspaceDialogMode;
 	onDialogChange: (mode: WorkspaceDialogMode) => void;
@@ -185,21 +189,12 @@ export function WorkspaceDialog({
 								<DialogError error={resetDocker.error} />
 							</section>
 						)}
-						<section
-							className="flex flex-col gap-2"
-							aria-labelledby="workspace-rebuild-title"
-						>
-							<h3 id="workspace-rebuild-title" className="pk-text-heading m-0">
-								Rebuilds
-							</h3>
-							<p
-								className="pk-text-compact m-0 text-ink-muted"
-								data-testid="rebuild-note"
-							>
-								An administrator can rebuild the workspace system. Your home folder and
-								projects are kept; programs installed with sudo apt are not.
-							</p>
-						</section>
+						<RebuildSection
+							workspaceId={workspaceId}
+							projectId={projectId}
+							running={workspace?.state === "running"}
+							onClose={() => setStatusOpen(false)}
+						/>
 						<details className="group" data-testid="workspace-status-details">
 							<TechnicalSummary />
 							<dl className="pk-techdetail mt-2 grid min-w-0 grid-cols-[max-content_minmax(0,1fr)] gap-x-6 gap-y-1">
@@ -221,6 +216,64 @@ export function WorkspaceDialog({
 				</Dialog>
 			)}
 		</DialogRoot>
+	);
+}
+
+/**
+ * What a rebuild does to the student's apt packages, and, when dpkg lacks any
+ * on their list, the list and the line to put them back, still there after
+ * the notice is dismissed (SPEC.md §22.3).
+ */
+function RebuildSection({
+	workspaceId,
+	projectId,
+	running,
+	onClose,
+}: {
+	workspaceId: string;
+	projectId: string | undefined;
+	running: boolean;
+	onClose: () => void;
+}) {
+	const { missing } = useReinstallNote(workspaceId, running);
+	return (
+		<section className="flex flex-col gap-2" aria-labelledby="workspace-rebuild-title">
+			<h3 id="workspace-rebuild-title" className="pk-text-heading m-0">
+				Rebuilds
+			</h3>
+			<p className="pk-text-compact m-0 text-ink-muted" data-testid="rebuild-note">
+				An administrator can rebuild the workspace system. Your home folder and projects
+				are kept; programs installed with sudo apt are not.
+			</p>
+			{running && missing.length > 0 ? (
+				<div className="flex flex-col gap-2" data-testid="reinstall-list">
+					<h4 id="reinstall-list-title" className="pk-text-compact m-0 font-semibold">
+						Packages to reinstall
+					</h4>
+					<ul
+						aria-labelledby="reinstall-list-title"
+						className="m-0 flex list-none flex-wrap gap-x-2 gap-y-1 p-0"
+					>
+						{missing.map((name) => (
+							<li
+								key={name}
+								className="min-w-0 [overflow-wrap:anywhere] [&:not(:last-child)]:after:content-[',']"
+							>
+								<code className="font-mono text-sm">{name}</code>
+							</li>
+						))}
+					</ul>
+					<ReinstallCommand packages={missing} testIdPrefix="reinstall-dialog" />
+					<RunNowButton
+						packages={missing}
+						workspaceId={workspaceId}
+						projectId={projectId}
+						testId="reinstall-dialog-run"
+						beforeRun={onClose}
+					/>
+				</div>
+			) : null}
+		</section>
 	);
 }
 
