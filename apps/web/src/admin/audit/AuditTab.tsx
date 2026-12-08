@@ -14,6 +14,7 @@ import { AdminSection } from "../AdminSection.js";
 import { useAdminApiKeys } from "../api-keys/queries.js";
 import { personLabel, personOptions, resolvePerson } from "../people.js";
 import { useAdminUsers } from "../queries.js";
+import { ExportButton } from "./ExportButton.js";
 import { type AuditFilters, useAuditPage } from "./queries.js";
 import "../logs/logs.css";
 import "./audit.css";
@@ -107,6 +108,7 @@ export function AuditTab() {
 	return (
 		<AdminSection
 			title="Audit"
+			actions={<ExportButton filters={filters} />}
 			intro={{
 				id: "admin-audit",
 				lead: "A record of every sign-in and every change to accounts, workspaces and settings, and who made it.",

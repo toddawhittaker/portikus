@@ -1,4 +1,5 @@
 /** The step-up dialog and the retry it drives (SPEC.md section 5.3). */
+import type { StepUpNeed } from "@portikus/contracts";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { z } from "zod";
@@ -90,6 +91,25 @@ test("says why it asks, for the window and for each every-time action", () => {
 	expect(stepUpReason({ kind: "every_time", purpose: "root_shell" })).toMatch(
 		/before opening a root shell/,
 	);
+	// Each incident purpose names its own action, never the root shell's.
+	const named: [StepUpNeed, RegExp][] = [
+		[
+			{ kind: "every_time", purpose: "audit_export" },
+			/before downloading the audit trail/,
+		],
+		[
+			{ kind: "every_time", purpose: "audit_hold" },
+			/before changing the audit retention hold/,
+		],
+		[{ kind: "every_time", purpose: "end_sessions" }, /before ending every session/],
+		[{ kind: "every_time", purpose: "staff_only" }, /before changing staff-only mode/],
+	];
+	for (const [need, pattern] of named) {
+		const reason = stepUpReason(need);
+		expect(reason).toMatch(pattern);
+		expect(reason).toMatch(/asks each time/);
+		expect(reason).not.toMatch(/root shell/);
+	}
 });
 
 test("an empty code is refused on the field, and nothing is sent", async () => {

@@ -53,6 +53,7 @@ const SECTIONS = [
 	"Acceptable use",
 	"Student data",
 	"Email and alerts",
+	"Incident controls",
 ];
 
 // The admin rail takes about 256 px beside the content, so 1440 px is the
@@ -60,7 +61,7 @@ const SECTIONS = [
 test.describe("at 1440 px", () => {
 	test.use({ viewport: { width: 1440, height: 900 } });
 
-	test("six cards in one column, the index beside them, rows label left and box right", async ({
+	test("seven cards in one column, the index beside them, rows label left and box right", async ({
 		page,
 	}) => {
 		await open(page);

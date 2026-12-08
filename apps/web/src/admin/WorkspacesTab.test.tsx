@@ -163,6 +163,18 @@ test("the heading row carries the account count", async () => {
 	expect(heading.parentElement?.textContent).toContain("5 accounts");
 });
 
+test("the heading row offers End every session…, beside the ways to add people", async () => {
+	stubUsers();
+	await openTable();
+	const actions = screen.getByTestId("end-all-sessions").parentElement;
+	expect(actions?.textContent).toContain("End every session…");
+	expect(
+		actions?.querySelector(
+			"[data-testid='invite-user'], [data-testid='users-add-more']",
+		),
+	).toBeTruthy();
+});
+
 test("the table shows each account's role label", async () => {
 	stubUsers();
 	await openTable();

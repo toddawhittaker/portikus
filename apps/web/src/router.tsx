@@ -44,7 +44,7 @@ import { OpenPreviewPage } from "./preview/OpenPreviewPage.js";
 import { ProjectIndex } from "./projects/ProjectIndex.js";
 import { useProjects } from "./projects/queries.js";
 import { SecondFactorPage } from "./second-factor/SecondFactorPage.js";
-import { COURSE_CLOSED_PATH, gatePath, useMe } from "./useMe.js";
+import { COURSE_CLOSED_PATH, gatePath, STAFF_ONLY_PATH, useMe } from "./useMe.js";
 import { WorkspacePage } from "./WorkspacePage.js";
 import { WorkArea } from "./work/WorkArea.js";
 
@@ -75,6 +75,10 @@ const LiveHelpPage = lazyPage(
 const LiveSessionPage = lazyPage(
 	() => import("./course/live/LiveSessionPage.js"),
 	(module) => module.LiveSessionPage,
+);
+const StaffOnlyPage = lazyPage(
+	() => import("./staff-only/StaffOnlyPage.js"),
+	(module) => module.StaffOnlyPage,
 );
 const CourseClosedPage = lazyPage(
 	() => import("./course-closed/CourseClosedPage.js"),
@@ -173,6 +177,17 @@ const courseClosedRoute = createRoute({
 	component: () => (
 		<Lazy>
 			<CourseClosedPage />
+		</Lazy>
+	),
+});
+
+/** A student meets only this page while the site is staff only (SPEC.md section 5.1). */
+const staffOnlyRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: STAFF_ONLY_PATH,
+	component: () => (
+		<Lazy>
+			<StaffOnlyPage />
 		</Lazy>
 	),
 });
@@ -537,6 +552,7 @@ export const routeTree = rootRoute.addChildren([
 	secondFactorRoute,
 	acceptableUseRoute,
 	courseClosedRoute,
+	staffOnlyRoute,
 	unlinkedRoute,
 	linkRoute,
 	linkStartRoute,

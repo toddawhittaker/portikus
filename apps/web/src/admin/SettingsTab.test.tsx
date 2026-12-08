@@ -85,6 +85,9 @@ function stubSettings({
 	stubFetch((url, init) => {
 		if (url === "/auth/me") return json(200, { ...USER, role: "administrator" });
 		if (url === "/admin/root-shell") return json(200, { enabled: false });
+		if (url === "/admin/incident") {
+			return json(200, { auditRetentionHold: false, staffOnly: false });
+		}
 		if (url === "/admin/health") {
 			return healthGate
 				? healthGate.then(() => json(200, health(memory)))
@@ -132,7 +135,7 @@ async function openSettings() {
 }
 
 describe("the page", () => {
-	test("is six sections in order, each with a link in the index", async () => {
+	test("is seven sections in order, each with a link in the index", async () => {
 		stubSettings();
 		await openSettings();
 
@@ -147,6 +150,7 @@ describe("the page", () => {
 			"Acceptable use",
 			"Student data",
 			"Email and alerts",
+			"Incident controls",
 		]);
 		const index = screen.getByRole("navigation", { name: "Settings sections" });
 		for (const link of within(index).getAllByRole("link")) {
@@ -169,6 +173,10 @@ describe("the page", () => {
 			"Save student data",
 			"Save email and alerts",
 		]);
+		// The incident switches are not saved by a Save: each is confirmed and proved on its own.
+		const incident = within(column).getByTestId("settings-incident");
+		expect(within(incident).getAllByRole("switch")).toHaveLength(2);
+		expect(within(incident).queryByRole("button", { name: /^Save/ })).toBeNull();
 		// No toggletips on this page; each row says what it does in a sentence.
 		expect(screen.queryByRole("button", { name: /^About / })).toBeNull();
 		expect(screen.queryByTestId("log-level-select")).toBeNull();
