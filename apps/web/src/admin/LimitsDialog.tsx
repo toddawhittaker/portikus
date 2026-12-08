@@ -12,13 +12,6 @@ import { DraftFields } from "./DraftFields.js";
 /** The terminals unit's own TasksMax, which a higher process limit does not raise (SPEC.md section 19.3). */
 const TERMINALS_TASKS_MAX = 1700;
 
-/**
- * Whether a changed network cap waits for the workspace's next start, which
- * adds "Applies at the next start." under the field. Off: Incus applies the
- * new limits to the running workspace's network at once (SPEC.md section 19.4).
- */
-export const NETWORK_APPLIES_AT_NEXT_START = false;
-
 export type LimitKey = keyof UpdateLimitsRequest;
 
 const LIMIT_FIELDS: {
@@ -168,7 +161,6 @@ export function LimitsDialog({
 	pending,
 	serverError,
 	onSave,
-	networkNextStart = NETWORK_APPLIES_AT_NEXT_START,
 }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
@@ -179,8 +171,6 @@ export function LimitsDialog({
 	pending: boolean;
 	serverError: string | null;
 	onSave: (body: UpdateLimitsRequest) => void;
-	/** Say that a changed network cap applies at the next start; see NETWORK_APPLIES_AT_NEXT_START. */
-	networkNextStart?: boolean;
 }) {
 	const [drafts, setDrafts] = useState<LimitDrafts>(() => limitDrafts(current));
 	const [errors, setErrors] = useState<Partial<Record<LimitKey, string>>>({});
@@ -222,13 +212,7 @@ export function LimitsDialog({
 					setDrafts={setDrafts}
 					errors={errors}
 					hint={(key) =>
-						[
-							siteHint(key, site),
-							LIMIT_FIELDS.find((f) => f.key === key)?.hint,
-							key === "networkMbit" && networkNextStart
-								? "Applies at the next start."
-								: null,
-						]
+						[siteHint(key, site), LIMIT_FIELDS.find((f) => f.key === key)?.hint]
 							.filter(Boolean)
 							.join(" ")
 					}

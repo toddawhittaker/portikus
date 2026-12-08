@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, test } from "vitest";
 import {
 	incusMemoryMiB,
@@ -6,7 +6,6 @@ import {
 	limitDrafts,
 	limitsRequest,
 	memoryText,
-	NETWORK_APPLIES_AT_NEXT_START,
 	type SiteLimits,
 	siteLimits,
 } from "./LimitsDialog.js";
@@ -203,7 +202,6 @@ function networkHint(
 			pending={false}
 			serverError={null}
 			onSave={() => undefined}
-			networkNextStart={props.networkNextStart}
 		/>,
 	);
 	const network = screen.getByLabelText("Network");
@@ -231,14 +229,8 @@ test("without a site value, the network hint is the two sentences alone", () => 
 	expect(networkHint().hint).toBe("Both directions. Cached Docker pulls count too.");
 });
 
-test("the next-start note is off by default and one switch adds it", () => {
-	expect(NETWORK_APPLIES_AT_NEXT_START).toBe(false);
-	cleanup();
+test("a live change needs no note: the hint never mentions the next start", () => {
 	expect(networkHint().hint).not.toContain("next start");
-	cleanup();
-	expect(networkHint({ networkNextStart: true }).hint).toBe(
-		"Both directions. Cached Docker pulls count too. Applies at the next start.",
-	);
 });
 
 test("a typed cap is sent, and a blanked one is sent as null", () => {
