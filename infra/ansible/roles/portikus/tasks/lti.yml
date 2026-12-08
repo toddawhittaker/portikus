@@ -3,8 +3,8 @@
 # always names both files; no platforms file at the default path means LTI is off.
 # lti_load.yml has already read the file on the Ansible host.
 
-# The tool key is generated once and never replaced, because every LMS
-# registration pins its public half.
+# The tool key is generated once and replaced only by rotate-secrets, because
+# every LMS registration pins its public half.  The API reads it at start.
 - name: Generate the LTI tool key
   ansible.builtin.shell:
     cmd: >-
@@ -12,6 +12,7 @@
       -out {{ portikus_lti_tool_key_path }}
     creates: "{{ portikus_lti_tool_key_path }}"
   no_log: true
+  notify: Restart portikus-api
 
 - name: Set LTI tool key permissions
   ansible.builtin.file:
