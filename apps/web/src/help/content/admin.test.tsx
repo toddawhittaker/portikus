@@ -4,12 +4,12 @@ import { ADMIN_HELP } from "./admin.js";
 
 afterEach(cleanup);
 
-test("the Agent usage topic says institution-provided coding-agent access is off", () => {
+test("the Agent usage topic says institution-paid coding-agent access uses a key issued to each student", () => {
 	const topic = ADMIN_HELP.topics.find((item) => item.id === "admin-agents");
 	if (!topic) throw new Error("no topic admin-agents");
 	const text = render(<div>{topic.body}</div>).container.textContent ?? "";
 	expect(text.replace(/\s+/g, " ")).toContain(
-		"Institution-provided coding-agent access is off: Portikus does not yet issue a key to each student, and a shared key is never placed in a workspace. Students sign in with their own accounts.",
+		"Institution-paid coding-agent access uses a key issued to each student, uploaded under Coding agent keys on the AI tab. A student without a key signs in with their own account, and a shared key is never placed in a workspace.",
 	);
 });
 
@@ -69,7 +69,7 @@ test("the Backups topic names the off-site copy's states and the restore notice"
 
 test("the Settings topic states the retention schedule and what never deletes anyone", () => {
 	const text = topicText("admin-settings");
-	expect(text).toContain("six sections");
+	expect(text).toContain("seven sections");
 	expect(text).toContain("voice input stays hidden, because the browser cannot know");
 	expect(text).toContain("1 to 120, 24 unless you change it");
 	expect(text).toContain("about 30 days before deleting them");
@@ -91,4 +91,75 @@ test("the Users topic explains the retention hold", () => {
 	expect(text).toContain("Data held");
 	expect(text).toContain("Release data hold");
 	expect(text).toContain("a fresh 30-day email");
+});
+
+test("the removal topic says what Remove does for single sign-on and LDAP accounts, and what End every session leaves", () => {
+	const text = topicText("admin-removing");
+	expect(text).toContain("single sign-on and LDAP accounts, not for course accounts");
+	expect(text).toContain("it can never be enabled again");
+	expect(text).toContain("sign-in ID can never come back, even from a new directory");
+	expect(text).toContain("signs everyone out at once except you");
+	expect(text).toContain("asks for your second-factor code every time");
+	expect(text).toContain("Accounts, workspaces and API keys are kept");
+	expect(text).toContain("may sign people straight back in");
+});
+
+test("the Sign-in topic explains the LDAP carry-over, carrying back, and removal", () => {
+	const text = topicText("admin-signin");
+	expect(text).toContain("Moving to a new directory?");
+	expect(text).toContain("Carry accounts over");
+	expect(text).toContain("sudo portikus setup");
+	expect(text).toContain("LDAP sign-in is refused until you do");
+	expect(text).toContain("can be carried back");
+	expect(text).toContain("Remove user…");
+	expect(text).not.toContain("no remove button");
+});
+
+test("the Incident controls topic says both switches, the second factor and that no key or assistant reaches them", () => {
+	const text = topicText("admin-incident");
+	expect(text).toContain("Keep audit records past 365 days");
+	expect(text).toContain("Open Portikus to staff only");
+	expect(text).toContain("their workspaces keep running");
+	expect(text).toContain("asks for your second-factor code every time");
+	expect(text).toContain(
+		"Neither is offered to an API key, the MCP server or the assistant",
+	);
+	expect(text).toContain("sudo portikus rotate-secrets");
+});
+
+test("the Audit topic describes Download and the retention hold", () => {
+	const text = topicText("admin-audit");
+	expect(text).toContain("unless the audit retention hold");
+	expect(text).toContain(
+		"every event that matches the filters now applied, not only the page shown",
+	);
+	expect(text).toContain("JSON Lines");
+	expect(text).toContain("asks for your second-factor code every time");
+});
+
+test("the Processes topic says the host decides, and how long a stop may take", () => {
+	const text = topicText("admin-processes");
+	expect(text).toContain("from what the host sees");
+	expect(text).toContain("Force stop");
+	expect(text).toContain("Protected");
+	expect(text).toContain("up to about 19 seconds");
+});
+
+test("the Storage topic describes the Network limit", () => {
+	const text = topicText("admin-storage");
+	expect(text).toContain("processes and network speed");
+	expect(text).toContain("one value for both directions");
+	expect(text).toContain("cached Docker pulls count");
+	expect(text).toContain("takes effect within a few seconds");
+});
+
+test("the AI topic explains coding agent keys", () => {
+	const text = topicText("admin-ai");
+	expect(text).toContain("Coding agent keys");
+	expect(text).toContain("login,key");
+	expect(text).toContain("Upload keys");
+	expect(text).toContain("keeps it until you revoke it at the provider too");
+	expect(text).toContain(
+		"A student who lets a live-help helper type gives that helper the key",
+	);
 });

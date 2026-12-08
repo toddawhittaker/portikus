@@ -367,12 +367,12 @@ test("topic ids stay unique, because each is a link target", () => {
 	expect(new Set(ids).size).toBe(ids.length);
 });
 
-const INSTITUTION_OFF =
-	"Institution-provided coding-agent access is off: Portikus does not yet issue a key to each student, and a shared key is never placed in a workspace. Students sign in with their own accounts.";
+const INSTITUTION_ACCESS =
+	"If your administrator has issued you a coding-agent key, Claude Code and Codex in your own workspace use it, so you do not need to sign in to your own account. Without one you sign in with your own account. A shared key is never placed in a workspace.";
 
-test("getting started says institution-provided coding-agent access is off", () => {
+test("getting started says a student with an issued key does not sign in to their own account", () => {
 	expect(topicText("student-getting-started").replace(/\s+/g, " ")).toContain(
-		INSTITUTION_OFF,
+		INSTITUTION_ACCESS,
 	);
 });
 
@@ -423,4 +423,38 @@ test("the API testing topic gives both routes and says when to copy the cookie a
 	expect(text).toContain("__Host-portikus-preview");
 	expect(text).toContain("after you sign in again, copy it again");
 	expect(text).toContain("Preview session ended");
+});
+
+function plain(id: string): string {
+	return topicText(id).replace(/\s+/g, " ");
+}
+
+test("the rebuild topic keeps the reinstall list in the workspace dialog and explains Run now", () => {
+	const text = plain("student-rebuild");
+	expect(text).toContain("Packages to reinstall");
+	expect(text).toContain(
+		"The notice goes away when you dismiss it, but the list does not",
+	);
+	expect(text).toContain("Run now");
+	expect(text).toContain('a new terminal named "Reinstall packages"');
+	expect(text).toContain("types the command and runs it");
+});
+
+test("the layout topic names the Monitor network line", () => {
+	expect(plain("student-layout")).toContain(
+		'its line "Network: up to N Mbit/s each way" is the most your workspace can send or receive',
+	);
+});
+
+test("the live-help topic says a helper who types can read provider keys", () => {
+	expect(plain("student-live-help")).toContain(
+		"They can also read any provider key your coding agents use, including one your school pays for.",
+	);
+});
+
+test("the trouble topic explains the staff-only page", () => {
+	const text = plain("student-trouble");
+	expect(text).toContain("Portikus is open to staff only right now");
+	expect(text).toContain("Your work is kept");
+	expect(text).toContain("Sign out");
 });

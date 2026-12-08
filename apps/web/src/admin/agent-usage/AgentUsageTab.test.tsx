@@ -220,11 +220,11 @@ test("the assistant section asks for the chosen period and says when nothing was
 	expect(screen.queryByRole("table", { name: /Built-in assistant/ })).toBeNull();
 });
 
-test("the tab says institution-provided access is off, as static text that needs no data", () => {
+test("the tab says how institution-paid access works, as static text that needs no data", () => {
 	stubFetch(() => json(500, {}));
 	renderWithQuery(<AgentUsageTab />);
 	// Shown at once and whatever the requests do.
 	expect(screen.getByTestId("agent-usage-institution-access").textContent).toBe(
-		"Institution-provided coding-agent access is off: Portikus does not yet issue a key to each student, and a shared key is never placed in a workspace. Students sign in with their own accounts.",
+		"Institution-paid coding-agent access uses a key issued to each student, uploaded under Coding agent keys on the AI tab. A student without a key signs in with their own account, and a shared key is never placed in a workspace.",
 	);
 });

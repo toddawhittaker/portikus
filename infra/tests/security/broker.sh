@@ -106,10 +106,14 @@ check_output "the root process still runs" "alive" br_alive "$br_pid"
 sec_exec a root "kill $br_pid" >/dev/null 2>&1
 
 # Put a's agent back for the modules after this one.
-sec_exec a root "pkill -f /tmp/br-fake.js; rm -f /tmp/br-fake.js; systemctl start portikus-workspace-agent.service" >/dev/null 2>&1
+# The pattern is anchored so it cannot match this shell's own command line,
+# which would kill the shell before the agent starts.
+sec_exec a root "pkill -f '^node /tmp/br-fake[.]js'; rm -f /tmp/br-fake.js; systemctl start portikus-workspace-agent.service" >/dev/null 2>&1
 for ((br_i = 0; br_i < 60; br_i += 2)); do
   [ "$(sec_ssh "curl -s -o /dev/null -w '%{http_code}' --max-time 3 -H @${SEC_REMOTE_DIR}/a.agent http://$(sec_ws_ip a):7400/health" 2>/dev/null)" = "200" ] && break
   sleep 2
 done
+check_output "a's agent unit is active again" "active" \
+  sec_exec a root "systemctl is-active portikus-workspace-agent.service"
 check_output "a's own agent answers again" "200" \
   sec_ssh "curl -s -o /dev/null -w '%{http_code}' --max-time 3 -H @${SEC_REMOTE_DIR}/a.agent http://$(sec_ws_ip a):7400/health"

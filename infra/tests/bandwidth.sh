@@ -19,7 +19,9 @@
 #      the end);
 #   2. a cached `docker pull` from the Docker Hub cache on the VM;
 #   3. an upload with `curl -T`.
-# a stays at or below the cap plus 10% every second, and b is not held to it.
+# a stays at or below the cap plus 10% (SPEC.md 19.4): download every second,
+# upload on its average over the run, with a per-second peak of up to 25% over
+# the cap.  b is not held to it.
 # Then:
 #   4. a's cap goes to 40 Mbit/s while a download runs: the rate moves within
 #      5 s of the worker applying it, and the NIC stays up (same host veth,
@@ -34,7 +36,10 @@
 #
 # Environment: PORTIKUS_PUBLIC_HOST, PORTIKUS_PUBLIC_PORT as for the smoke
 # test; BW_DOWNLOAD_URL, BW_UPLOAD_URL and BW_PULL_IMAGE replace the defaults
-# below.  Internet transfers depend on this site's own link: when b cannot
+# below.  The default download is 50 MB because speed.cloudflare.com answers
+# 403 above about that size; the transfer script repeats the download until
+# its time is up, and a download that fails at once (an HTTP error) fails the
+# run with its status.  Internet transfers depend on this site's own link: when b cannot
 # beat a's cap the b check is reported as not applicable, not failed.
 # shellcheck disable=SC2154  # pass, fail and the SEC_ globals come from lib.sh
 # shellcheck disable=SC2016  # the scripts expand on the VM or in the workspace
@@ -44,7 +49,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=/dev/null
 . "${here}/security/lib.sh"
 
-BW_DOWNLOAD_URL="${BW_DOWNLOAD_URL:-https://speed.cloudflare.com/__down?bytes=1000000000}"
+BW_DOWNLOAD_URL="${BW_DOWNLOAD_URL:-https://speed.cloudflare.com/__down?bytes=50000000}"
 BW_UPLOAD_URL="${BW_UPLOAD_URL:-https://speed.cloudflare.com/__up}"
 BW_PULL_IMAGE="${BW_PULL_IMAGE:-python:3.13-slim}"
 BW_CAP=20
@@ -109,9 +114,10 @@ bw_applied_ms() {
 }
 
 # The transfer scripts run as the student for SECONDS, repeating until then.
+# The download script prints one line and stops if a download fails at once.
 bw_script() { # download|pull|upload SECONDS
   case "$1" in
-    download) printf 'end=$((SECONDS + %d)); while [ "$SECONDS" -lt "$end" ]; do curl -s -o /dev/null --max-time $((end - SECONDS + 1)) %q; done' "$2" "$BW_DOWNLOAD_URL" ;;
+    download) printf 'end=$((SECONDS + %d)); while [ "$SECONDS" -lt "$end" ]; do code=$(curl -s -o /dev/null -w "%%{http_code}" --max-time $((end - SECONDS + 1)) %q); rc=$?; if [ "$code" -ge 400 ] || { [ "$code" = 000 ] && [ "$rc" != 28 ]; }; then echo "HTTP $code, curl exit $rc"; break; fi; done' "$2" "$BW_DOWNLOAD_URL" ;;
     pull) printf 'end=$((SECONDS + %d)); while [ "$SECONDS" -lt "$end" ]; do docker pull -q %q >/dev/null 2>&1; docker rmi -f %q >/dev/null 2>&1; done' "$2" "$BW_PULL_IMAGE" "$BW_PULL_IMAGE" ;;
     upload) printf 'end=$((SECONDS + %d)); while [ "$SECONDS" -lt "$end" ]; do head -c 1000000000 /dev/zero | curl -s -o /dev/null --max-time $((end - SECONDS + 1)) -X POST -T - %q; done' "$2" "$BW_UPLOAD_URL" ;;
   esac
@@ -136,17 +142,21 @@ bw_sample() { # SECONDS
 }
 
 # bw_measure TRANSFER KEY... -- runs TRANSFER in each KEY's workspace and sets
-# bw_rows to BW_SECONDS samples, taken from two seconds after the start.
+# bw_rows to BW_SECONDS samples, taken from two seconds after the start.  A
+# transfer that fails at once is a test failure with its status.
 bw_measure() {
   local transfer="$1" pids=() key
   shift
   for key in "$@"; do
-    sec_exec "$key" student "timeout $((BW_SECONDS + 5)) bash -c $(printf '%q' "$(bw_script "$transfer" $((BW_SECONDS + 3)))")" >/dev/null 2>&1 &
+    sec_exec "$key" student "timeout $((BW_SECONDS + 5)) bash -c $(printf '%q' "$(bw_script "$transfer" $((BW_SECONDS + 3)))")" >"${SEC_LOCAL_DIR}/xfer-${key}" 2>/dev/null &
     pids+=("$!")
   done
   sleep 2
   bw_rows=$(bw_sample "$BW_SECONDS")
   wait "${pids[@]}" 2>/dev/null
+  for key in "$@"; do
+    [ -s "${SEC_LOCAL_DIR}/xfer-${key}" ] && bad "the ${transfer} in ${key} did not fail at once ($(head -1 "${SEC_LOCAL_DIR}/xfer-${key}"))"
+  done
   printf '%s\n' "$bw_rows" | awk '{ printf "      %2d s  a %6.1f down %6.1f up   b %6.1f down %6.1f up  Mbit/s\n", NR, $2 / 1000, $3 / 1000, $4 / 1000, $5 / 1000 }'
 }
 
@@ -156,17 +166,24 @@ bw_avg() { printf '%s\n' "$bw_rows" | awk -v c="$1" '{ s += $c; n++ } END { prin
 bw_le() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a <= b) }'; }
 bw_gt() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a > b) }'; }
 
-# bw_judge LABEL A_COL B_COL CAP STRICT_B -- a within the cap plus 10% and
-# carrying traffic; b beyond 1.5 times a's cap, or N/A when STRICT_B is no.
+# bw_judge LABEL A_COL B_COL CAP STRICT_B [PEAK_PERCENT] -- a's average within
+# the cap plus 10%, every second within the cap plus PEAK_PERCENT (default 10),
+# and carrying at least half the cap; b beyond 1.5 times a's cap, or N/A when
+# STRICT_B is no.  Upload passes 25: Incus applies the limit with a policer
+# that lets short bursts through.  Measured on a 20 Mbit/s cap, download held
+# at 19.2 while upload peaked at 24.1 for single seconds, averaging 21.7 over
+# 15 s.  So upload is judged on its average, and its peak may reach 25% over
+# the cap (SPEC.md 19.4); download keeps the per-second rule.
 bw_judge() {
-  local label="$1" a_max a_avg b_avg ceiling floor
+  local label="$1" a_max a_avg b_avg ceiling avg_ceiling floor pct="${6:-10}"
   a_max=$(bw_max "$2"); a_avg=$(bw_avg "$2"); b_avg=$(bw_avg "$3")
-  ceiling=$(awk -v c="$4" 'BEGIN { print c * 1.1 }')
+  ceiling=$(awk -v c="$4" -v p="$pct" 'BEGIN { print c * (100 + p) / 100 }')
+  avg_ceiling=$(awk -v c="$4" 'BEGIN { print c * 1.1 }')
   floor=$(awk -v c="$4" 'BEGIN { print c * 0.5 }')
-  if bw_le "$a_max" "$ceiling" && bw_gt "$a_avg" "$floor"; then
-    ok "${label}: a stays within ${4} Mbit/s plus 10% (peak ${a_max}, average ${a_avg})"
+  if bw_le "$a_max" "$ceiling" && bw_le "$a_avg" "$avg_ceiling" && bw_gt "$a_avg" "$floor"; then
+    ok "${label}: a stays within ${4} Mbit/s (average within 10%, peak within ${pct}%; peak ${a_max}, average ${a_avg})"
   else
-    bad "${label}: a stays within ${4} Mbit/s plus 10% and carries at least half of it (peak ${a_max}, average ${a_avg})"
+    bad "${label}: a stays within ${4} Mbit/s (average within 10%, peak within ${pct}%) and carries at least half of it (peak ${a_max}, average ${a_avg})"
   fi
   if bw_gt "$b_avg" "$(awk -v c="$4" 'BEGIN { print c * 1.5 }')"; then
     ok "${label}: b is not held to a's cap (average ${b_avg} Mbit/s)"
@@ -266,7 +283,7 @@ bw_measure pull a b
 bw_judge "cached docker pull" 2 4 "$BW_CAP" yes
 echo "Upload with curl -T:"
 bw_measure upload a b
-bw_judge "upload" 3 5 "$BW_CAP" no
+bw_judge "upload" 3 5 "$BW_CAP" no 25
 
 # ── A live change ────────────────────────────────────────────────
 
@@ -277,7 +294,7 @@ bw_ip_before=$(sec_ws_ip a); bw_ifindex_before=$(bw_ifindex a)
 bw_live=$((BW_SECONDS * 2 + 10))
 sec_exec a root "timeout $((bw_live + 2)) ip -o monitor link" >"${SEC_LOCAL_DIR}/monitor" 2>/dev/null &
 bw_monitor_pid=$!
-sec_exec a student "curl -s -o /dev/null --max-time ${bw_live} $(printf '%q' "$BW_DOWNLOAD_URL"); echo \$?" >"${SEC_LOCAL_DIR}/curl-exit" 2>/dev/null &
+sec_exec a student "timeout $((bw_live + 1)) bash -c $(printf '%q' "$(bw_script download "$bw_live")")" >"${SEC_LOCAL_DIR}/curl-exit" 2>/dev/null &
 bw_curl_pid=$!
 sleep 2
 bw_sample "$((bw_live - 4))" >"${SEC_LOCAL_DIR}/live" &
@@ -309,10 +326,7 @@ bw_replug=""
 [ "$(sec_ws_ip a)" = "$bw_ip_before" ] || bw_replug="${bw_replug} address"
 [ "$(bw_ifindex a)" = "$bw_ifindex_before" ] || bw_replug="${bw_replug} ifindex"
 grep -qE 'eth0.*(state DOWN|NO-CARRIER)|^Deleted' "${SEC_LOCAL_DIR}/monitor" && bw_replug="${bw_replug} link-change"
-case "$(tail -1 "${SEC_LOCAL_DIR}/curl-exit")" in
-  0 | 28) ;;
-  *) bw_replug="${bw_replug} download-broken" ;;
-esac
+[ -s "${SEC_LOCAL_DIR}/curl-exit" ] && bw_replug="${bw_replug} download-broken($(head -1 "${SEC_LOCAL_DIR}/curl-exit"))"
 if [ -z "$bw_replug" ]; then
   ok "a live cap change updates a's NIC in place (same veth, MAC, address and index; no link change; the download kept going)"
   echo "VERDICT: a live change does not replug the NIC; the cap applies live."
@@ -348,7 +362,7 @@ echo "--- a restarted with a ${BW_CAP} Mbit/s cap ---"
 bw_put_cap a "$BW_CAP" || bad "the worker applies a's ${BW_CAP} Mbit/s cap again"
 bw_since=$(sec_ssh "date -u '+%Y-%m-%d %H:%M:%S'")
 bw_status=$(sec_http a POST "/workspaces/$(sec_ws_id a)/restart")
-check_output "a's owner restarts the workspace" "200" echo "$bw_status"
+check_output "a's owner restarts the workspace" "202" echo "$bw_status"
 for ((i = 0; i < 30; i++)); do [ "$(sec_ws_state a)" != running ] && break; sleep 1; done
 if sec_wait_state a running 240; then
   ok "a starts again with its own eth0, so the isolation check accepted it"

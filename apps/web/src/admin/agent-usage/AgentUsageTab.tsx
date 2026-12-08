@@ -6,9 +6,9 @@ import { AiUsageSection } from "./AiUsageSection.js";
 import { useAgentUsage } from "./queries.js";
 import { UsagePeriodSelect, UsageTables } from "./UsageTables.js";
 
-/** Static text: no per-student keys exist yet, so the access is off. */
-const INSTITUTION_ACCESS_OFF =
-	"Institution-provided coding-agent access is off: Portikus does not yet issue a key to each student, and a shared key is never placed in a workspace. Students sign in with their own accounts.";
+/** Static text: what institution-paid access is and where its keys are uploaded (SPEC.md 10.6). */
+const INSTITUTION_ACCESS =
+	"Institution-paid coding-agent access uses a key issued to each student, uploaded under Coding agent keys on the AI tab. A student without a key signs in with their own account, and a shared key is never placed in a workspace.";
 
 /** The Agent usage tab of the admin page (SPEC.md section 25.10): everyone's totals, counts only. */
 export function AgentUsageTab() {
@@ -26,7 +26,7 @@ export function AgentUsageTab() {
 			}}
 		>
 			<p className="pk-text-body pk-muted" data-testid="agent-usage-institution-access">
-				{INSTITUTION_ACCESS_OFF}
+				{INSTITUTION_ACCESS}
 			</p>
 			<UsagePeriodSelect
 				id="agent-usage-days"

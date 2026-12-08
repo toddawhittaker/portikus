@@ -75,8 +75,10 @@ Codex choices, and only **Terminal** and **Preview** are there.
   folders, with your Git changes listed underneath. **Checks** runs your
   project's checks, such as its tests. **Running** lists programs listening
   on a port. **Monitor** shows CPU, memory, disk and network use, and the
-  processes running; **Stop** ends one of your programs, and the programs
-  it started if you tick the box, or lowers its priority instead.
+  processes running; its line "Network: up to N Mbit/s each way" is the
+  most your workspace can send or receive. **Stop** ends one of your
+  programs, and the programs it started if you tick the box, or lowers its
+  priority instead.
   **Problems** lists the errors and warnings in the files you have open. It
   appears only while code help is on for at least one language.
 - **The status bar**, at the bottom, shows the project folder, the Git
@@ -102,6 +104,20 @@ press the button again. To let the workspace stop as usual again, press
 **Don't keep running**. Afterwards the workspace stops as usual, with the
 "Still working?" warning first. If your administrator has turned the
 feature off, the section is not shown.
+
+## After your workspace is rebuilt
+
+An administrator can rebuild your workspace from a newer system. Your home
+folder and projects are kept, but programs you installed with `sudo apt`
+are not. Portikus tells you which ones, with the command to put them back.
+The notice goes away when you dismiss it, but the list does not: open
+**Your workspace** from the status bar and look under **Rebuilds**, at
+**Packages to reinstall**. It shows each package, the command, a copy
+button, and **Run now**, which opens a new terminal named "Reinstall
+packages" in your open project, types the command for you and runs it, so
+you can watch it and read any error. The notice has **Run now** too. Or copy
+the command and run it yourself. The list empties once the packages are
+installed again.
 
 ## Terminals
 
@@ -598,7 +614,9 @@ They get a notification.
   on, and **Stop typing** turns it off at once.
 - Letting them type gives them a full shell as you. That includes your Git,
   Claude, Codex and SSH credentials, every file in your workspace, and your
-  other terminals. Turn it on only while you are watching.
+  other terminals. They can also read any provider key your coding agents
+  use, including one your school pays for. Turn it on only while you are
+  watching.
 - Live help lasts at most 60 minutes. **End live help** in the bar ends it
   at once. It also ends when the instructor leaves or the project is
   archived. One session can be open at a time.
@@ -753,6 +771,12 @@ What the terminal and editor cannot do:
   and choose **Recovery points…** (see [Recovery points](#recovery-points)).
   Portikus saves the current state as a new recovery point before a
   restore, so you can go back.
+- **Portikus is open to staff only right now**: an administrator has turned
+  students away for a while, usually to deal with a problem. You stay
+  signed in but see only this message and **Sign out**; your terminals and
+  previews close. Your work is kept, and your workspace and projects have
+  not changed. Try again later. The page checks again when you return to the
+  window, and lets you back in once the switch is off.
 - **Your session ended**: sign in again. Your projects are where you left
   them.
 - **Something else**: every message that pops up is kept in
