@@ -1,5 +1,9 @@
 import type { ApiConfig } from "@portikus/config";
-import type { PreviewGrantResponse } from "@portikus/contracts";
+import {
+	type PreviewGrantResponse,
+	parsePreviewHost,
+	previewHost,
+} from "@portikus/contracts";
 
 /**
  * How many preview requests one student may make in a minute, counting
@@ -40,6 +44,33 @@ function previewPublicPort(config: ApiConfig): number | null {
 export function previewOriginFor(config: ApiConfig, host: string): string {
 	const port = previewPublicPort(config);
 	return `https://${host}${port === null ? "" : `:${port}`}`;
+}
+
+/**
+ * Whether `origin` is exactly the origin of a preview host of the workspace
+ * labelled `label`, on an allowed port: the origin a WebSocket upgrade must
+ * carry (SPEC.md §24.3). Rebuilding the origin from its parsed parts and
+ * comparing the whole string refuses any other case, scheme, port, suffix,
+ * or a label that only starts or ends like this one.
+ */
+export function sameWorkspacePreviewOrigin(
+	config: ApiConfig,
+	origin: string | undefined,
+	label: string,
+): boolean {
+	if (!origin) return false;
+	const match = /^https:\/\/([A-Za-z0-9.-]+)(?::[0-9]+)?$/.exec(origin);
+	if (!match) return false;
+	const parsed = parsePreviewHost(match[1] ?? "", config.PREVIEW_SUFFIX);
+	if (!parsed || parsed.label !== label || !portAllowed(config, parsed.port)) {
+		return false;
+	}
+	const host = previewHost(
+		parsed.label,
+		parsed.port,
+		config.PREVIEW_SUFFIX.toLowerCase(),
+	);
+	return origin === previewOriginFor(config, host);
 }
 
 /**

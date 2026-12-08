@@ -57,6 +57,12 @@ export const BOOTSTRAP_PATH = "/__portikus/bootstrap";
 /** The wrapper page an embedded preview frames (BROWSER-HANDLING.md §12.1). */
 export const WRAPPER_PATH = "/__portikus/frame/";
 
+/**
+ * The student Help topic on testing an API from a preview, which a preview
+ * request with no preview cookie points to (SPEC.md §14.6).
+ */
+export const PREVIEW_API_HELP_TOPIC = "student-preview-api";
+
 /** The clearing page a helper's tab stops at, on the clearing host (BROWSER-HANDLING.md §7.4). */
 export const CLEAR_COOKIES_PATH = "/__portikus/clear-cookies";
 
