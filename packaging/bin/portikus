@@ -29,6 +29,8 @@ REGISTRY_SECRET_DIR=/etc/portikus/registry
 WRITE_SETTINGS=/usr/lib/portikus/write-settings
 # The root site job's record of the admin page's open trial.
 SITE_STATE_DIR=/var/lib/portikus/site-state
+# Held by setup and by a whole rotate-secrets run, so the two never overlap.
+SETUP_LOCK_NAME=setup.lock
 SETUP_UNIT=portikus-setup.service
 UNIT_DIR=/usr/lib/systemd/system
 # Where setup installs the units the package does not ship.
@@ -111,8 +113,10 @@ alert-failed UNIT
 rotate-secrets [NAME...]
              Replace the named generated secrets with new ones and run
              setup, which restarts what reads them; with no names, list
-             the names and change nothing.  If setup fails, the old
-             secrets are put back and setup runs again.
+             the names and change nothing.  If setup fails or the
+             command is interrupted, the old secrets are put back and
+             setup runs again.  A new session.secret ends every
+             session.  Setup started meanwhile waits for it to end.
 EOF
 }
 
@@ -215,6 +219,14 @@ for key in ("portikus_public_host", "portikus_preview_suffix"):
   warn_preview_site "$(printf '%s\n' "${settings}" | sed -n 1p)" "$(printf '%s\n' "${settings}" | sed -n 2p)"
 }
 
+# Opens the setup lock on descriptor 9, which every child and the play's exec
+# inherit, so the lock lasts until the run ends.  The play keeps the
+# directory root-only.
+open_setup_lock() {
+  mkdir -p -m 0700 "${SITE_STATE_DIR}"
+  exec 9>"${SITE_STATE_DIR}/${SETUP_LOCK_NAME}"
+}
+
 # Runs the play against this host (docs/SPEC.md section 21.12, ADR 0029).
 setup() {
   case "${1:-}" in
@@ -236,6 +248,15 @@ setup() {
     exit 1
   fi
   check_yaml_mapping "${CONFIG_FILE}" || exit 1
+  # A run that rotate-secrets starts already holds the lock.  Any other run,
+  # such as the one the admin page starts, waits for a rotation to end.
+  if [ "${PORTIKUS_SETUP_LOCKED:-}" != 1 ]; then
+    open_setup_lock
+    if ! flock -n 9; then
+      echo "portikus: another setup or a rotate-secrets is running; this setup starts when it ends" >&2
+      flock 9
+    fi
+  fi
   # Refuses, before anything changes, a sign-in change that accounts are not
   # carried over to, saying why (SPEC.md section 24.13).
   python3 -I "${WRITE_SETTINGS}" --etc "$(dirname "${CONFIG_FILE}")" --state "${SITE_STATE_DIR}" check-signin || exit 1
@@ -580,9 +601,10 @@ EOF
 
 # Replaces generated secrets (SPEC.md section 24): each file moves
 # aside, and setup makes a new one with the task that made the first (each
-# has creates:) and rewrites and restarts its readers.  A failed setup puts
-# the old files back and runs setup again, so no reader is left holding a
-# secret the others do not.
+# has creates:) and rewrites and restarts its readers.  A failed or
+# interrupted setup puts the old files back and runs setup again, so no
+# reader is left holding a secret the others do not.  A new session secret
+# also ends every session, since a session cookie is not signed with it.
 rotate_secrets() {
   if [ "$(id -u)" != 0 ]; then
     echo "portikus: rotate-secrets must run as root: sudo portikus rotate-secrets NAME..." >&2
@@ -591,6 +613,11 @@ rotate_secrets() {
   if [ $# -eq 0 ]; then
     list_secrets
     exit 0
+  fi
+  open_setup_lock
+  if ! flock -n 9; then
+    echo "portikus: setup or another rotate-secrets is running; try again when it ends (follow setup with: sudo portikus setup --follow). Nothing was changed." >&2
+    exit 1
   fi
   # Every name is checked before any file moves.
   names=""
@@ -606,7 +633,7 @@ rotate_secrets() {
       exit 2
     fi
     if [ -e "${file}.rotating" ]; then
-      echo "portikus: ${file}.rotating is left from a rotation that did not finish. If sudo portikus setup has succeeded since, delete it; otherwise move it back to ${file}. Nothing was changed." >&2
+      echo "portikus: ${file}.rotating is left from a rotation that did not finish. Run sudo portikus setup, which puts every reader on ${file}, then delete ${file}.rotating. Nothing was changed." >&2
       exit 1
     fi
     if [ ! -f "${file}" ] || [ -L "${file}" ]; then
@@ -615,13 +642,19 @@ rotate_secrets() {
     fi
     names="${names} ${name}"
   done
+  # From the first move until setup succeeds, an error or a signal puts back
+  # what moved.  mv keeps each file's owner, group and mode.
+  moved=""
+  trap 'put_back "rotate-secrets was interrupted"' INT TERM HUP
+  trap 'put_back "rotate-secrets stopped on an error"' EXIT
   for name in ${names}; do
     file="$(secret_path "${name}")"
     mv "${file}" "${file}.rotating"
-    chmod 0600 "${file}.rotating"
+    moved="${moved} ${name}"
   done
   # Its own process: setup ends in exec, and an if would turn off its set -e.
-  if sh "$0" setup; then
+  if PORTIKUS_SETUP_LOCKED=1 sh "$0" setup; then
+    trap - INT TERM HUP EXIT
     for name in ${names}; do
       rm -f "$(secret_path "${name}").rotating"
       echo "Rotated ${name}."
@@ -632,19 +665,42 @@ rotate_secrets() {
         echo "Warning: the LTI tool key changed. LMS platforms must re-read the key set at ${public_url:-this site}/lti/jwks; deep links and roster syncs fail until they do."
         ;;
     esac
+    case " ${names} " in
+      *" session.secret "*) end_every_session ;;
+    esac
     exit 0
   fi
-  echo "portikus: setup failed, so the old secrets go back and setup runs again." >&2
-  for name in ${names}; do
+  put_back "setup failed"
+}
+
+# Puts the moved secrets back and runs setup again; ends rotate-secrets.  A
+# second signal does not stop it, and the new setup ignores one too.
+put_back() {
+  trap '' INT TERM HUP
+  trap - EXIT
+  set +e
+  echo "portikus: $1, so the old secrets go back and setup runs again." >&2
+  for name in ${moved}; do
     file="$(secret_path "${name}")"
     mv -f "${file}.rotating" "${file}"
   done
-  if sh "$0" setup; then
+  if PORTIKUS_SETUP_LOCKED=1 sh "$0" setup; then
     echo "portikus: the old secrets are back in force and nothing was rotated; the first setup's errors are above." >&2
   else
     echo "portikus: the old secrets are back, but setup failed again; fix what it reports, then run: sudo portikus setup" >&2
   fi
   exit 1
+}
+
+# Deletes every session; each preview session goes with its session.
+end_every_session() {
+  if (cd / && runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 -d portikus \
+    -c 'DELETE FROM sessions') >/dev/null; then
+    echo "Every session has ended; everyone must sign in again."
+  else
+    echo "portikus: the session secret is new, but the sessions could not be ended; end them with End every session on the admin page's Users tab." >&2
+    exit 1
+  fi
 }
 
 case "${1:-}" in

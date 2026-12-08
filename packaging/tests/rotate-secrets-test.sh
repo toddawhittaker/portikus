@@ -4,7 +4,10 @@
 # deleted; second-factor.key and unknown names are refused before anything
 # changes; an LTI key rotation warns that LMS platforms must re-read the key
 # set; a failed setup puts the old files back and runs setup again; no names
-# lists the secrets and changes nothing.  Setup is a fake ansible-playbook
+# lists the secrets and changes nothing.  A new session secret ends every
+# session; an interrupted rotation is put back like a failed one; a restore
+# keeps each file's owner, group and mode; a rotation and setup never run at
+# once.  Setup is a fake ansible-playbook
 # that makes each missing secret, as the play's creates: tasks do.  The
 # last part checks that the play restarts each secret's readers.  Every
 # secret is made at run time.  Needs no VM and no root.  `make infra-check`
@@ -48,7 +51,9 @@ random_hex() { od -An -tx1 -N32 /dev/urandom | tr -d ' \n'; }
 
 # The fake play: counts its runs, fails while the fail-runs file holds a
 # number above zero, and before that makes every missing secret, as the
-# real play's creates: tasks do before a later task fails.
+# real play's creates: tasks do before a later task fails.  While the
+# signal file names a signal, it sends that signal to rotate-secrets once
+# and dies, as Ctrl-C or a dropped SSH session stops the play.
 fake_play() {
   mkdir -p "${work}/bin"
   printf '#!/bin/sh\necho 0\n' >"${work}/bin/id"
@@ -58,6 +63,13 @@ echo run >>"${work}/setup-runs"
 for file in ${etc}/session.secret ${etc}/controller.token ${etc}/dex-client.secret ${etc}/lti-tool-key.pem ${registry}/events-token ${etc}/second-factor.key; do
   [ -e "\${file}" ] || od -An -tx1 -N32 /dev/urandom | tr -d ' \\n' >"\${file}"
 done
+if [ -s "${work}/signal" ]; then
+  sig=\$(cat "${work}/signal")
+  : >"${work}/signal"
+  # setup execs the play, so its parent is rotate-secrets.
+  kill -s "\${sig}" "\${PPID}"
+  exit 130
+fi
 left=\$(cat "${work}/fail-runs" 2>/dev/null || echo 0)
 if [ "\${left}" -gt 0 ]; then
   echo \$((left - 1)) >"${work}/fail-runs"
@@ -65,12 +77,20 @@ if [ "\${left}" -gt 0 ]; then
   exit 2
 fi
 EOF
-  chmod +x "${work}/bin/id" "${work}/bin/ansible-playbook"
+  # runuser -u postgres -- psql ...: records the command, and fails while
+  # the psql-fails file exists.
+  cat >"${work}/bin/runuser" <<EOF
+#!/bin/sh
+echo "\$*" >>"${work}/runuser-calls"
+[ ! -e "${work}/psql-fails" ]
+EOF
+  chmod +x "${work}/bin/id" "${work}/bin/ansible-playbook" "${work}/bin/runuser"
 }
 
 # A host after a good setup: each secret holds a value made now.
 installed() {
-  rm -rf "${etc:?}" "${work:?}/setup-runs" "${work:?}/fail-runs" "${work:?}/ansible"
+  rm -rf "${etc:?}" "${work:?}/setup-runs" "${work:?}/fail-runs" "${work:?}/ansible" \
+    "${work:?}/runuser-calls" "${work:?}/psql-fails" "${work:?}/signal"
   mkdir -p "${registry}" "${work}/ansible" "${work}/site-state"
   printf 'portikus_public_host: portikus.example.edu\n' >"${etc}/portikus.yaml"
   printf 'import sys\nsys.exit(0)\n' >"${work}/write-settings"
@@ -79,8 +99,12 @@ installed() {
   for name in ${all} second-factor.key; do
     random_hex >"$(path_of "${name}")"
   done
+  # As the play leaves them: events-token and the LTI key are group-readable.
+  chmod 0640 "$(path_of events-token)" "$(path_of lti-tool-key.pem)"
+  chmod 0600 "$(path_of session.secret)" "$(path_of controller.token)" "$(path_of dex-client.secret)"
   for name in ${all} second-factor.key; do
     cp "$(path_of "${name}")" "${work}/before-${name}"
+    stat -c '%a %U %G' "$(path_of "${name}")" >"${work}/stat-${name}"
   done
 }
 
@@ -90,6 +114,8 @@ run() {
 setup_runs() { [ -f "${work}/setup-runs" ] && wc -l <"${work}/setup-runs" | tr -d ' ' || echo 0; }
 unchanged() { cmp -s "${work}/before-$1" "$(path_of "$1")"; }
 changed() { [ -s "$(path_of "$1")" ] && ! cmp -s "${work}/before-$1" "$(path_of "$1")"; }
+same_mode() { [ "$(stat -c '%a %U %G' "$(path_of "$1")")" = "$(cat "${work}/stat-$1")" ]; }
+sessions_deleted() { grep -qx -- '-u postgres -- psql -X -q -v ON_ERROR_STOP=1 -d portikus -c DELETE FROM sessions' "${work}/runuser-calls" 2>/dev/null; }
 leftovers() { find "${etc}" -name '*.rotating' | wc -l | tr -d ' '; }
 
 fake_play
@@ -203,6 +229,93 @@ run rotate-secrets controller.token
 expect_eq "when the second setup fails too, it exits 1" 1 "$?"
 check "the old controller token is still back" unchanged controller.token
 check "and it says to fix setup and run it" grep -q 'setup failed again; fix what it reports, then run: sudo portikus setup' "${work}/err"
+
+echo
+echo "--- a new session secret ends every session ---"
+echo
+installed
+run rotate-secrets session.secret
+expect_eq "it exits 0" 0 "$?"
+check "it deletes every session row as postgres" sessions_deleted
+check "it says everyone must sign in again" grep -qx 'Every session has ended; everyone must sign in again.' "${work}/out"
+installed
+run rotate-secrets controller.token
+check "no other secret ends a session" bash -c "[ ! -e '${work}/runuser-calls' ] && ! grep -q 'sign in again' '${work}/out'"
+installed
+echo 1 >"${work}/fail-runs"
+run rotate-secrets session.secret
+check "a rotation put back ends no session" bash -c "[ ! -e '${work}/runuser-calls' ]"
+installed
+touch "${work}/psql-fails"
+run rotate-secrets session.secret
+expect_eq "when the sessions cannot be ended, it exits 1" 1 "$?"
+check "the session secret is still new" changed session.secret
+check "and it says to end them from the Users tab" grep -q 'end them with End every session on the admin page' "${work}/err"
+check "the list still says a session secret ends every session" bash -c "env PATH='${work}/bin:${PATH}' sh '${cli}' rotate-secrets 2>/dev/null | grep -q 'session.secret     every session ends; everyone signs in again'"
+
+echo
+echo "--- an interrupted rotation puts the old secrets back ---"
+echo
+for sig in INT TERM HUP; do
+  installed
+  echo "${sig}" >"${work}/signal"
+  run rotate-secrets session.secret events-token
+  expect_eq "${sig}: it exits 1" 1 "$?"
+  expect_eq "${sig}: setup runs again" 2 "$(setup_runs)"
+  check "${sig}: the old session secret is back" unchanged session.secret
+  check "${sig}: the old events token is back" unchanged events-token
+  expect_eq "${sig}: no old copy is left" 0 "$(leftovers)"
+  check "${sig}: it says it was interrupted" grep -q 'rotate-secrets was interrupted, so the old secrets go back and setup runs again' "${work}/err"
+  check "${sig}: and that the old secrets are in force" grep -q 'the old secrets are back in force' "${work}/err"
+  check "${sig}: no session is ended" bash -c "[ ! -e '${work}/runuser-calls' ]"
+done
+
+installed
+chmod 0500 "${registry}"
+run rotate-secrets session.secret events-token
+status=$?
+chmod 0700 "${registry}"
+expect_eq "a move that fails stops it with 1" 1 "${status}"
+check "saying it stopped on an error" grep -q 'rotate-secrets stopped on an error, so the old secrets go back' "${work}/err"
+check "the session secret moved before it is back" unchanged session.secret
+check "the events token is untouched" unchanged events-token
+expect_eq "no old copy is left after an error" 0 "$(leftovers)"
+
+echo
+echo "--- a restore keeps each file's owner, group and mode ---"
+echo
+installed
+echo 1 >"${work}/fail-runs"
+run rotate-secrets ${all}
+expect_eq "it exits 1" 1 "$?"
+for name in ${all}; do
+  check "${name}: back with its owner, group and mode ($(cat "${work}/stat-${name}"))" same_mode "${name}"
+  check "${name}: and its old value" unchanged "${name}"
+done
+
+echo
+echo "--- setup and a rotation never run at once ---"
+echo
+installed
+flock "${work}/site-state/setup.lock" sleep 3 &
+holder=$!
+sleep 0.5
+run rotate-secrets session.secret
+expect_eq "a rotation while setup runs is refused with 1" 1 "$?"
+check "saying what runs and to try again" grep -q 'setup or another rotate-secrets is running; try again when it ends' "${work}/err"
+check "the session secret is untouched" unchanged session.secret
+expect_eq "nothing is moved aside" 0 "$(leftovers)"
+expect_eq "setup does not run" 0 "$(setup_runs)"
+started=$(date +%s)
+run setup
+expect_eq "setup started meanwhile runs once the lock is free" 0 "$?"
+check "after waiting for it" bash -c "[ \$(( \$(date +%s) - ${started} )) -ge 1 ]"
+check "saying it waits" grep -q 'another setup or a rotate-secrets is running; this setup starts when it ends' "${work}/err"
+installed
+run rotate-secrets controller.token
+expect_eq "a rotation's own setup does not wait for its own lock" 0 "$?"
+check "so it says nothing about waiting" bash -c "! grep -q 'is running' '${work}/err'"
+check "the lock file is in the root-only state directory" test -f "${work}/site-state/setup.lock"
 
 echo
 echo "--- no names ---"
