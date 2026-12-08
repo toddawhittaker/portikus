@@ -332,11 +332,9 @@ for (const { agent, name } of AGENTS) {
 			await page.keyboard.press("Enter");
 			await expect(view.getByTestId("side-panel")).toHaveCount(0);
 			await expect(view.getByTestId("chat-composer-input")).toBeFocused();
-			expect((await sideFrames(id)).map((f) => f.type)).toEqual([
-				"side.ask",
-				"side.stop",
-				"side.end",
-			]);
+			await expect
+				.poll(async () => (await sideFrames(id)).map((f) => f.type))
+				.toEqual(["side.ask", "side.stop", "side.end"]);
 		});
 
 		test("a dropped socket comes back with the pane open, its draft and the keyboard kept", async ({
