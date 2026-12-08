@@ -18,8 +18,8 @@ export const PROCESS_SNAPSHOT_MAX_AGE_MS = 60 * 60 * 1000;
  * Serve every pending administrator Refresh once (ADR 0037): read the
  * processes from Incus through the controller, or record why not. Which
  * rows are protected comes from the host alone; the agent is not asked
- * (ADR 0087). Rows
- * older than an hour are deleted. Process names are never logged.
+ * (ADR 0087). Rows older than an hour are deleted. Process names are never
+ * logged.
  */
 export async function serveProcessSnapshots(
 	db: Kysely<Database>,

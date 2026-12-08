@@ -6,6 +6,8 @@ import {
 	INSTANCE_CREATE_BUDGET_MS,
 	INSTANCE_CREATE_WAIT_SECONDS,
 	MAINTENANCE_BUDGET_MS,
+	PROCESS_SIGNAL_BUDGET_MS,
+	PROCESS_SIGNAL_REPLY_GRACE_MS,
 	startBudgetMs,
 	stopBudgetMs,
 } from "@portikus/contracts";
@@ -213,6 +215,28 @@ test("each call has its budget and sends it to the controller", async () => {
 		await vi.advanceTimersByTimeAsync(1);
 		expect(((await caught) as ControllerClientError).code, name).toBe("TIMEOUT");
 	}
+});
+
+test("a signal is sent with the controller's budget and waited on a little longer", async () => {
+	vi.useFakeTimers();
+	const headers: unknown[] = [];
+	vi.stubGlobal("fetch", hangingFetch(headers));
+	const client = new HttpControllerClient("http://controller", "tok");
+	const caught = client
+		.signalProcess("ws-a", 7, { startTicks: 9, signal: "SIGTERM" })
+		.catch((e: unknown) => e);
+	// The controller's own deadline is the header; the worker's is later, so
+	// the controller's answer to an abandoned stop still arrives.
+	expect(headers).toEqual([
+		expect.objectContaining({
+			[CONTROLLER_BUDGET_HEADER]: String(PROCESS_SIGNAL_BUDGET_MS),
+		}),
+	]);
+	const waitMs = PROCESS_SIGNAL_BUDGET_MS + PROCESS_SIGNAL_REPLY_GRACE_MS;
+	await vi.advanceTimersByTimeAsync(waitMs - 1);
+	expect(await Promise.race([caught, Promise.resolve("pending")])).toBe("pending");
+	await vi.advanceTimersByTimeAsync(1);
+	expect(((await caught) as ControllerClientError).code).toBe("TIMEOUT");
 });
 
 test("a caller's own budget is sent and enforced", async () => {

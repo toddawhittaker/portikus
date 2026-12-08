@@ -1,5 +1,6 @@
 import {
 	PROCESS_SIGNAL_BUDGET_MS,
+	PROCESS_SIGNAL_REPLY_GRACE_MS,
 	PROCESS_STOP_WAIT_MS,
 	type ProcessStopOutcome,
 } from "@portikus/contracts";
@@ -22,7 +23,7 @@ export const PROCESS_STOP_MAX_AGE_MS = 60 * 60 * 1000;
  * "failed" unsent.
  */
 export const PROCESS_STOP_START_WINDOW_MS =
-	PROCESS_STOP_WAIT_MS - PROCESS_SIGNAL_BUDGET_MS;
+	PROCESS_STOP_WAIT_MS - PROCESS_SIGNAL_BUDGET_MS - PROCESS_SIGNAL_REPLY_GRACE_MS;
 
 /**
  * Serve every pending administrator stop once (ADR 0087): the controller
@@ -49,21 +50,27 @@ export async function serveProcessStops(
 		.select("id")
 		.where("done_at", "is", null)
 		.execute();
-	await Promise.all(pending.map(({ id }) => serveOne(db, controller, logger, id)));
-	return pending.length;
+	const served = await Promise.all(
+		pending.map(({ id }) => serveOne(db, controller, logger, id)),
+	);
+	return served.filter(Boolean).length;
 }
 
 /**
  * Serve one request under a row lock held until its outcome is written, so a
- * later tick, or a second worker, skips it and never signals twice.
+ * later tick, or a second worker, skips it and never signals twice. Answers
+ * whether this call served it. The lock holds one pooled connection for as
+ * long as the controller takes (at most the budget and its grace), because the
+ * table has no column to claim a row with and its outcome check forbids a
+ * marker.
  */
 async function serveOne(
 	db: Kysely<Database>,
 	controller: ControllerClient,
 	logger: Logger,
 	id: string,
-): Promise<void> {
-	await db.transaction().execute(async (trx) => {
+): Promise<boolean> {
+	return db.transaction().execute(async (trx) => {
 		const row = await trx
 			.selectFrom("workspace_process_stops as s")
 			.innerJoin("workspaces as w", "w.id", "s.workspace_id")
@@ -83,7 +90,7 @@ async function serveOne(
 			.forUpdate("s")
 			.skipLocked()
 			.executeTakeFirst();
-		if (!row) return;
+		if (!row) return false;
 		let outcome: ProcessStopOutcome = "failed";
 		if (row.fresh && row.state === "running" && row.incus_instance_name) {
 			try {
@@ -107,6 +114,7 @@ async function serveOne(
 			.set({ outcome, done_at: sql`now()` })
 			.where("id", "=", id)
 			.execute();
+		return true;
 	});
 }
 

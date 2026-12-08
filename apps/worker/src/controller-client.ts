@@ -40,6 +40,7 @@ import {
 	ListInstancesResponse as ListInstancesResponseSchema,
 	MAINTENANCE_BUDGET_MS,
 	PROCESS_SIGNAL_BUDGET_MS,
+	PROCESS_SIGNAL_REPLY_GRACE_MS,
 	RebuildInstanceResponse as RebuildInstanceResponseSchema,
 	ReplaceHomeResponse as ReplaceHomeResponseSchema,
 	SeedBuildStatus,
@@ -207,9 +208,12 @@ export class HttpControllerClient implements ControllerClient {
 		path: string,
 		body: unknown,
 		budgetMs: number,
+		graceMs = 0,
 	): Promise<unknown> {
 		const budget = new AbortController();
-		const timer = setTimeout(() => budget.abort(), budgetMs);
+		// The controller is told `budgetMs`; the worker waits `graceMs` longer, so
+		// the controller's own deadline passes first and its answer still arrives.
+		const timer = setTimeout(() => budget.abort(), budgetMs + graceMs);
 		try {
 			let res: Response;
 			try {
@@ -313,6 +317,7 @@ export class HttpControllerClient implements ControllerClient {
 			`/instances/${encodeURIComponent(name)}/processes/${pid}/signal`,
 			req,
 			PROCESS_SIGNAL_BUDGET_MS,
+			PROCESS_SIGNAL_REPLY_GRACE_MS,
 		);
 		return InstanceSignalResponseSchema.parse(res);
 	}
