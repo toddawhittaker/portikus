@@ -122,7 +122,7 @@ test("stop refusals use Monitor's words, and a refusing workspace points to the 
 		"That program has already stopped.",
 	);
 	expect(adminStopErrorText(new ApiError(403, "x", "PROCESS_PROTECTED"))).toBe(
-		"The workspace refused to stop this process. Stop the whole workspace with Stop instead.",
+		"Portikus protects this process. Stop the whole workspace with Stop instead.",
 	);
 	expect(adminStopErrorText(new ApiError(502, "x", "AGENT_UNAVAILABLE"))).toBe(
 		"That program could not be stopped. Try again, or stop the whole workspace with Stop.",

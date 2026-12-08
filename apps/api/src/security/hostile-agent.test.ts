@@ -731,65 +731,69 @@ dbTest("an agent refusal's own message never reaches the browser", async () => {
 });
 
 dbDescribe(
-	"an administrator's stop treats the agent's answer as a claim (SPEC.md §18.3, §24.1)",
+	"an administrator's stop never asks the agent, so a hostile one changes nothing (ADR 0087; #2444)",
 	() => {
 		let carol: CookieJar;
 		beforeEach(async () => {
 			carol = new CookieJar();
 			await loginAs(world.app, "carol", carol);
 		});
-		const adminStop = () =>
-			world.app.inject({
+
+		/** The admin's stop, answered by a stand-in worker with what the host saw. */
+		async function adminStop(outcome: "running" | "exited") {
+			const response = world.app.inject({
 				method: "POST",
 				url: `/admin/workspaces/${workspaceId}/processes/7/stop`,
 				headers: csrfHeaders(carol, PUBLIC_URL),
 				payload: { startTicks: 100 },
 			});
-
-		test("an exit the agent claims is audited as reported by the workspace", async () => {
-			// The hostile agent answers exited without ending anything.
-			const response = await adminStop();
-			expect(response.statusCode).toBe(200);
-			const audits = await world.db
-				.selectFrom("audit_events")
-				.select("metadata")
-				.where("action", "=", "workspace.process_stopped")
+			let id: string | undefined;
+			await expect
+				.poll(async () => {
+					id = (
+						await world.db
+							.selectFrom("workspace_process_stops")
+							.select("id")
+							.where("done_at", "is", null)
+							.executeTakeFirst()
+					)?.id;
+					return id;
+				})
+				.toBeDefined();
+			await world.db
+				.updateTable("workspace_process_stops")
+				.set({ outcome, done_at: new Date() })
+				.where("id", "=", id as string)
 				.execute();
-			expect(audits.map((row) => row.metadata)).toEqual([
-				{ pid: 7, signal: "SIGTERM", reportedExited: true, source: "workspace" },
-			]);
-		});
+			return response;
+		}
 
-		const pointers: [string, [number, unknown], number, string][] = [
+		const claims: [string, [number, unknown]][] = [
+			["an exit it never caused", [200, { pid: 7, exited: true }]],
 			[
 				"a refusal",
 				[403, { error: { code: "PROCESS_PROTECTED", message: "zzsecret" } }],
-				403,
-				"The workspace refused to stop this process. Stop the whole workspace with Stop instead.",
 			],
-			[
-				"no usable answer",
-				[200, { pid: 7, exited: "yes", note: "zzsecret" }],
-				502,
-				"The workspace did not answer. Stop the whole workspace with Stop instead.",
-			],
-			[
-				"an over-long refusal",
-				[
-					403,
-					{ error: { code: "PROCESS_PROTECTED", message: "zzsecret".repeat(100) } },
-				],
-				502,
-				"The workspace did not answer. Stop the whole workspace with Stop instead.",
-			],
+			["no usable answer", [200, { pid: 7, exited: "yes", note: "zzsecret" }]],
 		];
-		for (const [name, answer, status, message] of pointers) {
-			test(`${name} points the administrator to the workspace's Stop`, async () => {
+		for (const [name, answer] of claims) {
+			test(`an agent ready with ${name} is not asked; the host's answer stands`, async () => {
 				hostile.behaviour.processStop = answer;
-				const response = await adminStop();
-				expect(response.statusCode).toBe(status);
-				expect(response.json().message).toBe(message);
+				const response = await adminStop("running");
+				expect(response.statusCode).toBe(200);
+				expect(response.json()).toEqual({ pid: 7, exited: false });
 				expect(response.body).not.toContain("zzsecret");
+				const audits = await world.db
+					.selectFrom("audit_events")
+					.select("metadata")
+					.where("action", "=", "workspace.process_stopped")
+					.execute();
+				expect(audits.map((row) => row.metadata)).toEqual([
+					{ pid: 7, signal: "SIGTERM", exited: false, source: "host" },
+				]);
+				expect(hostile.calls.filter((call) => call.startsWith("/processes"))).toEqual(
+					[],
+				);
 			});
 		}
 	},

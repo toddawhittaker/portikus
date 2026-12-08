@@ -33,6 +33,10 @@ export function cleanShortName(raw: string): string {
 interface StatFields {
 	pid: number;
 	name: string;
+	/** The one-letter state; `Z` and `X` mean the process has ended. */
+	state: string;
+	/** The parent's PID, in the namespace of the /proc that was read. */
+	ppid: number;
 	ticks: number;
 	startTicks: number;
 }
@@ -52,17 +56,22 @@ export function parseStatLine(line: string): StatFields | null {
 		.slice(close + 1)
 		.trim()
 		.split(" ");
-	// Fields 3 onwards; field 22 (starttime) is rest[19].
+	// Fields 3 onwards: field 3 (state) is rest[0], field 4 (ppid) rest[1],
+	// field 22 (starttime) rest[19].
 	if (rest.length < 20) return null;
+	const state = rest[0] ?? "";
+	const ppid = rest[1] ?? "";
 	const utime = rest[11] ?? "";
 	const stime = rest[12] ?? "";
 	const start = rest[19] ?? "";
-	if (![utime, stime, start].every((f) => DIGITS.test(f))) return null;
+	if (![ppid, utime, stime, start].every((f) => DIGITS.test(f))) return null;
 	const pid = Number(pidText);
 	if (!Number.isSafeInteger(pid) || pid < 1) return null;
 	return {
 		pid,
 		name: cleanShortName(line.slice(open + 1, close)),
+		state,
+		ppid: Number(ppid),
 		ticks: Number(utime) + Number(stime),
 		startTicks: Number(start),
 	};
@@ -169,7 +178,7 @@ async function addCgroupProcs(dir: string, members: Set<number>): Promise<void> 
 	}
 }
 
-interface HostProcess extends StatFields {
+export interface HostProcess extends StatFields {
 	hostPid: number;
 	uid: number;
 	rssBytes: number;
@@ -208,7 +217,8 @@ interface Sample {
 	processes: HostProcess[];
 }
 
-export interface HostProcessSource {
+/** Where one instance's processes are on the host. */
+export interface InstanceOnHost {
 	/** The host's /proc; tests point it elsewhere. */
 	procRoot: string;
 	/** The instance's own cgroup directory on the host. */
@@ -216,6 +226,9 @@ export interface HostProcessSource {
 	/** The host PID of the instance's init, from Incus's state. */
 	initPid: number;
 	idmap: IdmapEntry[];
+}
+
+export interface HostProcessSource extends InstanceOnHost {
 	cpuLimit: number;
 	/** Waits between the two samples; one second in production. */
 	wait: () => Promise<void>;
@@ -246,18 +259,11 @@ async function takeSample(src: HostProcessSource, level: number): Promise<Sample
 export async function readInstanceProcesses(
 	src: HostProcessSource,
 ): Promise<InstanceProcess[]> {
-	const initStatus = parseStatus(
-		await readFile(`${src.procRoot}/${src.initPid}/status`, "utf8"),
-	);
-	// The workspace's PID namespace is the one where its init is PID 1; nested
-	// containers add deeper levels that must not be used.
-	const level = (initStatus?.nsPids.length ?? 0) - 1;
-	if (!initStatus || level < 1 || initStatus.nsPids[level] !== 1) {
-		throw new Error("instance init is not PID 1 in its namespace");
-	}
+	const level = await workspaceLevel(src);
 	const first = await takeSample(src, level);
 	await src.wait();
 	const second = await takeSample(src, level);
+	const mains = await platformMainPids(src);
 
 	const before = new Map<string, number>();
 	for (const p of first.processes) before.set(`${p.hostPid}:${p.startTicks}`, p.ticks);
@@ -276,8 +282,7 @@ export async function readInstanceProcesses(
 			startTicks: p.startTicks,
 			cpuPercent: Math.round(percent * 10) / 10,
 			residentBytes: p.rssBytes,
-			// The agent's own set is added by the worker (ADR 0037).
-			protected: p.pid === 1 || p.uid !== STUDENT_UID,
+			protected: isProtected(p, mains),
 		};
 	});
 
@@ -293,6 +298,122 @@ export async function readInstanceProcesses(
 }
 
 /**
+ * The level of NSpid that is the workspace's own PID namespace: the one where
+ * its init is PID 1. Nested containers add deeper levels that must not be used.
+ */
+async function workspaceLevel(src: InstanceOnHost): Promise<number> {
+	const initStatus = parseStatus(
+		await readFile(`${src.procRoot}/${src.initPid}/status`, "utf8"),
+	);
+	const level = (initStatus?.nsPids.length ?? 0) - 1;
+	if (!initStatus || level < 1 || initStatus.nsPids[level] !== 1) {
+		throw new Error("instance init is not PID 1 in its namespace");
+	}
+	return level;
+}
+
+/** The platform's two units inside every workspace, below its cgroup. */
+const PLATFORM_UNITS = [
+	"system.slice/portikus-workspace-agent.service",
+	"system.slice/portikus-terminals.service",
+];
+
+/**
+ * The host PIDs of the main processes of the agent and terminals units: the
+ * oldest process in each unit's cgroup, since every other one descends from
+ * it (ADR 0087). A unit that is gone or empty adds none.
+ */
+async function platformMainPids(src: InstanceOnHost): Promise<Set<number>> {
+	const mains = new Set<number>();
+	for (const unit of PLATFORM_UNITS) {
+		const oldest = await oldestInCgroup(src.procRoot, `${src.cgroupDir}/${unit}`);
+		if (oldest) mains.add(oldest.hostPid);
+	}
+	return mains;
+}
+
+/**
+ * Whether an administrator may not stop this process, from host facts only
+ * (ADR 0087): the workspace's PID 1, any uid but the student's, the agent's
+ * and the terminals' main processes, and their children (the agent's attach
+ * clients and the pane shells), found by the parent PID the host reports.
+ */
+function isProtected(
+	p: Pick<HostProcess, "pid" | "uid" | "hostPid" | "ppid">,
+	mains: ReadonlySet<number>,
+): boolean {
+	return (
+		p.pid === 1 || p.uid !== STUDENT_UID || mains.has(p.hostPid) || mains.has(p.ppid)
+	);
+}
+
+/**
+ * One process of the instance by its workspace PID, read on the host, with
+ * whether it is protected; null when no process in the instance's cgroup tree
+ * has that PID. Nothing runs inside the instance.
+ */
+export async function findInstanceProcess(
+	src: InstanceOnHost,
+	pid: number,
+): Promise<{ process: HostProcess; protected: boolean } | null> {
+	const level = await workspaceLevel(src);
+	for (const hostPid of await readCgroupMembers(src.cgroupDir)) {
+		const p = await readHostProcess(src.procRoot, hostPid, level, src.idmap);
+		if (p?.pid === pid) {
+			return { process: p, protected: isProtected(p, await platformMainPids(src)) };
+		}
+	}
+	return null;
+}
+
+/**
+ * Whether the host process that had these start ticks has ended: its /proc
+ * entry is gone, the PID now belongs to another process, or it is a zombie
+ * waiting for its parent.
+ */
+export async function hostProcessEnded(
+	procRoot: string,
+	hostPid: number,
+	startTicks: number,
+): Promise<boolean> {
+	const text = await readFile(`${procRoot}/${hostPid}/stat`, "utf8").catch(() => "");
+	const stat = parseStatLine(text.trim());
+	return (
+		!stat ||
+		stat.pid !== hostPid ||
+		stat.startTicks !== startTicks ||
+		stat.state === "Z" ||
+		stat.state === "X"
+	);
+}
+
+/** The oldest process in a cgroup tree, or null when it is gone or empty. */
+async function oldestInCgroup(
+	procRoot: string,
+	dir: string,
+): Promise<{ hostPid: number; startTicks: number } | null> {
+	let members: Set<number>;
+	try {
+		members = await readCgroupMembers(dir);
+	} catch {
+		return null;
+	}
+	let oldest: { hostPid: number; startTicks: number } | null = null;
+	for (const hostPid of members) {
+		const text = await readFile(`${procRoot}/${hostPid}/stat`, "utf8").catch(() => "");
+		const stat = parseStatLine(text.trim());
+		if (
+			stat &&
+			stat.pid === hostPid &&
+			(!oldest || stat.startTicks < oldest.startTicks)
+		) {
+			oldest = { hostPid, startTicks: stat.startTicks };
+		}
+	}
+	return oldest;
+}
+
+/**
  * When the oldest process in a unit's cgroup started, read from the host's
  * /proc, or null when the cgroup is gone or empty. Nothing is
  * read inside the instance.
@@ -301,20 +422,7 @@ export async function readUnitStartTime(
 	procRoot: string,
 	unitCgroupDir: string,
 ): Promise<Date | null> {
-	let members: Set<number>;
-	try {
-		members = await readCgroupMembers(unitCgroupDir);
-	} catch {
-		return null;
-	}
-	let oldest: number | null = null;
-	for (const hostPid of members) {
-		const text = await readFile(`${procRoot}/${hostPid}/stat`, "utf8").catch(() => "");
-		const stat = parseStatLine(text.trim());
-		if (stat && stat.pid === hostPid && (oldest === null || stat.startTicks < oldest)) {
-			oldest = stat.startTicks;
-		}
-	}
+	const oldest = (await oldestInCgroup(procRoot, unitCgroupDir))?.startTicks ?? null;
 	if (oldest === null) return null;
 	const procStat = await readFile(`${procRoot}/stat`, "utf8");
 	const btime = /^btime (\d+)$/m.exec(procStat)?.[1];

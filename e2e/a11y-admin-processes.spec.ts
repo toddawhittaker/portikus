@@ -4,8 +4,13 @@
  * stop dialog at its Force stop step, in the light and dark themes.
  */
 import { expect, type Locator, test } from "@playwright/test";
-import { createStudent, expectNoViolations, openAdmin, query } from "./helpers";
-import { FAKE_AGENT_URL } from "./ports";
+import {
+	answerProcessStop,
+	createStudent,
+	expectNoViolations,
+	openAdmin,
+	query,
+} from "./helpers";
 
 const STUBBORN = {
 	pid: 43,
@@ -70,24 +75,6 @@ for (const scheme of ["light", "dark"] as const) {
 			student.userId,
 			name,
 		]);
-		const seeded = await fetch(`${FAKE_AGENT_URL}/__test/processes`, {
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify({
-				key: student.workspaceId,
-				processes: [
-					{
-						...STUBBORN,
-						command: STUBBORN.name,
-						stoppable: true,
-						commandLine: null,
-						ignoresTerm: true,
-					},
-				],
-			}),
-		});
-		expect(seeded.ok).toBe(true);
-
 		await openAdmin(page);
 		await page.getByTestId("admin-filter-text").fill(name);
 		await page.getByRole("button", { name: `Show details for ${name}` }).click();
@@ -176,6 +163,7 @@ for (const scheme of ["light", "dark"] as const) {
 		await section.getByRole("button", { name: "Stop stubborn (PID 43)" }).click();
 		const dialog = page.getByTestId("dialog-admin-stop-process");
 		await dialog.getByRole("button", { name: "Stop" }).click();
+		await answerProcessStop(student.workspaceId, "running");
 		await expect(dialog.getByRole("button", { name: "Force stop" })).toBeVisible();
 		await expectNoViolations(page);
 	});

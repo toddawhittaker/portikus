@@ -3363,16 +3363,25 @@ instance and writing nothing, and returns the top ten
 processes by CPU over one second and the top ten by resident memory,
 each with PID, uid, short name (control characters replaced, at most 15
 characters), start ticks, CPU percent of the instance's CPU limit,
-resident bytes and whether it is protected (PID 1, not uid 1000, or one of the
-processes the agent's stop refuses: the agent, its attach clients, the tmux
-server and the pane shells, which the worker reads from the agent's
-`GET /processes/protected` by PID and start ticks; if the agent does not
-answer, only the first two rules apply). `GET /admin/workspaces/:id/processes` returns
+resident bytes and whether it is protected (PID 1, not uid 1000, the
+oldest process of the agent's or the terminals' unit, or a child of one of
+those by the parent PID the host reports: the attach clients and the pane
+shells; ADR 0087). The agent is not asked. `GET /admin/workspaces/:id/processes` returns
 the latest snapshot, with `takenAt` null until it is served and `error`
 set to a code when it could not be read. Snapshots are deleted after an
 hour. **Stop** (`POST /admin/workspaces/:id/processes/:pid/stop`, body
-`{startTicks, force}`) goes through the agent's checked stop route with
-the same answers as the student's. The table sorts by CPU or memory, the
+`{startTicks, force}`) never calls the agent (ADR 0087, Epic 91). The API
+writes a `workspace_process_stops` row and waits up to 15 seconds; the
+worker, within a second, asks the controller
+(`POST /instances/:name/processes/:pid/signal`), which finds the process
+on the host by PID and start ticks, refuses a protected one, sends SIGTERM
+(or SIGKILL for `force`) with `kill` run through Incus exec as uid 1000,
+ignores the exec's own answer, and watches the host's `/proc` for up to 5
+seconds (1 for SIGKILL). The answers are 200 `{pid, exited}`, 404
+`PROCESS_NOT_FOUND`, 409 `PROCESS_CHANGED`, 403 `PROCESS_PROTECTED`, or 502
+`CONTROLLER_UNAVAILABLE` when the signal could not be sent or no answer
+came; the dialog then points to the workspace's Stop. A request the worker
+has not started within 3 seconds is answered as failed and never sent. The table sorts by CPU or memory, the
 sorted column's button shows an arrow, and a protected row says
 "Protected" in its Actions cell with the reason for screen readers. When
 the process exited, the student
@@ -5324,6 +5333,8 @@ Communication between the control plane and workspace agent must be mutually aut
 
 A student must not be able to impersonate another workspace agent.
 
+Added by Epic 91 (#2444, ADR 0087): no administrator action depends on the agent's listener. The agent runs as the student, who can replace it, so everything it answers is untrusted input; an administrator's process stop and the process list's protected flags come from the controller and the host's `/proc`, never from tcp/7400.
+
 Added by the 2026-12 security review (#2418): a workspace's network address comes from the host side (the bridge's DHCP lease or the NIC's assigned address), never from the container's own report, so a student who adds another workspace's address inside their container changes neither the recorded address, the preview dial target nor the agent connection. Existing workspaces pick up the host-side address at their next start. The address is the bridge's DHCP lease for the workspace's network device, matched on its MAC address (`volatile.eth0.hwaddr`). With no lease, or more than one, the workspace has no recorded address and a start fails closed, and a preview dials only the address whose agent reported the listener it reaches.
 
 ### 23.6 Egress policy
@@ -6592,8 +6603,9 @@ As built (Epic 21): each stop signal sent to a workspace process writes
 `workspace.process_stopped` (actor `user:<id>`, target the workspace) with
 `{pid, signal, exited}`. A refused stop is not audited. The row holds no
 process name or command line. The same row is written when an
-administrator stops a process (section 20.1); the actor's role tells the two
-apart. An administrator's **Refresh** of a workspace's process list writes
+administrator stops a process (section 20.1), with `source: "host"` added
+(Epic 91, ADR 0087): `exited` is what the host's `/proc` showed, never the
+workspace's claim; the actor's role tells the two apart. An administrator's **Refresh** of a workspace's process list writes
 `workspace.processes_read` (actor `user:<id>`, target the workspace, no
 metadata), because it reads what the student is running.
 

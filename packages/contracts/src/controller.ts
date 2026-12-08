@@ -234,6 +234,57 @@ export const InstanceProcessesResponse = z.object({
 });
 export type InstanceProcessesResponse = z.infer<typeof InstanceProcessesResponse>;
 
+/** The two signals an administrator's stop sends: Stop, then Force stop. */
+export const ProcessStopSignal = z.enum(["SIGTERM", "SIGKILL"]);
+export type ProcessStopSignal = z.infer<typeof ProcessStopSignal>;
+
+/**
+ * The worker's budget for one administrator stop: the exec's 5 s, up to 5 s
+ * watching the host for the process to end, and the reads around them.
+ */
+export const PROCESS_SIGNAL_BUDGET_MS = 12_000;
+
+/**
+ * How long the API waits for the worker to answer an administrator's stop
+ * request. The worker answers an older request "failed" without sending
+ * anything, so a stop the administrator was told failed never happens later.
+ */
+export const PROCESS_STOP_WAIT_MS = 15_000;
+
+/**
+ * Request body for `POST /instances/:name/processes/:pid/signal` (ADR 0087).
+ * The PID is the one the workspace sees; the start ticks refuse a reused PID.
+ */
+export const InstanceSignalRequest = z
+	.object({
+		startTicks: z.number().int().nonnegative(),
+		signal: ProcessStopSignal,
+	})
+	.strict();
+export type InstanceSignalRequest = z.infer<typeof InstanceSignalRequest>;
+
+/**
+ * What an administrator's stop came to, decided from the host's `/proc`
+ * only (ADR 0087): gone before the signal, a different program under the
+ * PID, refused as protected, ended, still running after the wait, or the
+ * signal could not be sent. The same fixed set is the stop row's `outcome`.
+ */
+export const ProcessStopOutcome = z.enum([
+	"not_found",
+	"changed",
+	"protected",
+	"exited",
+	"running",
+	"failed",
+]);
+export type ProcessStopOutcome = z.infer<typeof ProcessStopOutcome>;
+
+/** Response body for `POST /instances/:name/processes/:pid/signal`. */
+export const InstanceSignalResponse = z
+	.object({ outcome: ProcessStopOutcome })
+	.strict();
+export type InstanceSignalResponse = z.infer<typeof InstanceSignalResponse>;
+
 /** Request body for `PUT /instances/:name/cpu-allowance`; null removes it. */
 export const SetCpuAllowanceRequest = z
 	.object({ allowance: CpuAllowance.nullable() })
