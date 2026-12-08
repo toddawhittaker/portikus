@@ -64,6 +64,12 @@ export type MeResponse = z.infer<typeof MeResponse>;
  */
 export const COURSE_CLOSED_PATH = "/course-closed";
 
+/**
+ * The page a student meets while the site is staff only (SPEC.md sections 5.1
+ * and 24.11): the message and a sign-out, nothing else.
+ */
+export const STAFF_ONLY_PATH = "/staff-only";
+
 /** bcrypt, which Dex uses, reads at most 72 bytes. */
 const BCRYPT_MAX_BYTES = 72;
 
