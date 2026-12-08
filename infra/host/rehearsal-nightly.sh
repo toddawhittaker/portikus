@@ -22,7 +22,8 @@
 # rehearsal-destroy also lock) for the whole run.  It skips when the lock is
 # held, when the VM exists without a "ready" snapshot or the kept VM has no
 # sign-in file or a hold under 12 hours old (make rehearsal-hold), and, with no VM at the start, when one appears just before
-# the create.  The third skip in a row sends one Pushover notice.  The make
+# the create.  On the kept VM it skips a release older than the snapshot's
+# build rather than downgrade.  The third skip in a row sends one Pushover notice.  The make
 # targets run from a clone of its own, so a developer's checkout is never
 # touched.
 #
@@ -250,10 +251,21 @@ EOF
   echo "installed $(cat "${RUN}/installed.version")"
 }
 
+# The kept VM's snapshot may hold a local build newer than the release.
+# Installing the release would downgrade the code over a newer database
+# schema, which no operator does, so that night is not a test: the step
+# leaves the snapshot's version in RUN for the caller to skip on.
+compare_versions() { # VERSION
+  local held
+  held=$(vm "dpkg-query -W -f '\${Version}' portikus")
+  echo "the kept VM holds ${held}; the release is $1"
+  if dpkg --compare-versions "$1" lt "$held"; then echo "$held" >"${RUN}/snapshot-newer"; fi
+}
+
 # The kept VM: the release, checked against the archive key by the
 # release's own fetch-published-deb.sh, installed over main's state.  A
 # reinstall, so a release equal to the snapshot's version still runs the
-# upgrade's setup; no downgrade, so a release older than main fails here.
+# upgrade's setup.
 upgrade_package() {
   local deb="${RUN}/portikus.deb"
   bash "${CHECKOUT}/packaging/tests/fetch-published-deb.sh" "$deb"
@@ -397,7 +409,7 @@ note_skip() {
   echo "$n" >"${STATE}/skips"
   if [ "$n" -eq "$SKIPS_BEFORE_NOTICE" ]; then
     pushover "Portikus rehearsal skipped" \
-      "The scheduled rehearsal run has skipped ${n} nights in a row: $1. Look for a rehearsal VM left up or a stuck make rehearsal-up."
+      "The scheduled rehearsal run has skipped ${n} nights in a row: $1. Look for a rehearsal VM left up, a stuck make rehearsal-up, or a ready snapshot newer than the release."
   fi
 }
 
@@ -437,7 +449,7 @@ run_steps() { # VERSION
   step "fetch the checkout at the release's commit" prepare_checkout "$1" || return 0
   step "install the checkout's dependencies" install_dependencies || return 0
   if [ -n "$KEPT" ]; then
-    kept_steps || return 0
+    kept_steps "$1" || return 0
   else
     fresh_steps || return 0
   fi
@@ -447,13 +459,21 @@ run_steps() { # VERSION
   step "noisy-neighbour run (make load-test N=5)" noisy_neighbour || true
 }
 
-# The kept VM, from its "ready" snapshot of main.  A failed step returns
-# non-zero, so the suites do not run.
-kept_steps() {
+# The kept VM, from its "ready" snapshot of main.  A failed step, or a
+# snapshot newer than the release, returns non-zero, so the suites do not run.
+kept_steps() { # VERSION
+  local held
   [ -n "$DRY_RUN" ] || ROLLED=1
   step "roll the kept VM back to ${SNAPSHOT} (make rehearsal-rollback)" rollback_vm || return 1
   step "check the VM and its address" vm_address || return 1
   [ -n "$DRY_RUN" ] || IP=$(cat "${RUN}/vm.ip")
+  step "compare the release with the kept VM's version" compare_versions "$1" || return 1
+  if [ -z "$DRY_RUN" ] && [ -f "${RUN}/snapshot-newer" ]; then
+    held=$(cat "${RUN}/snapshot-newer")
+    log "not tested: the kept VM holds ${held}, newer than the release $1; take a new ${SNAPSHOT} snapshot from the release or an older build to test it"
+    SKIPPED="the kept VM's ${SNAPSHOT} snapshot is newer than the release"
+    return 1
+  fi
   step "upgrade to the release (apt install of the published package)" upgrade_package || return 1
   step "follow setup to its end" follow_setup || return 1
 }

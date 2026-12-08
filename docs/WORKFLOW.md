@@ -286,8 +286,11 @@ half of the new VM's sign-in is `infra/tests/first-signin-remote.sh`, which
 own checkout; the run's checkout is at the release's commit, so the flow
 matches the release under test. A release built before that file existed
 fails the sign-in step with a message saying so. On the kept VM, a release
-older than the snapshot's version fails the upgrade step, because apt does
-not downgrade there.
+older than the version the "ready" snapshot holds (a local epic build, for
+example) is not installed: a downgrade over a newer database schema is not
+an upgrade any operator makes. The night is a skip logged as "not tested",
+with both versions; it rolls back, runs no suite, reports nothing and
+records nothing, so the next newer release is tested.
 
 A skip sends nothing, except that the third night in a row that skips,
 for any of the reasons above, sends one Pushover notice (the count is

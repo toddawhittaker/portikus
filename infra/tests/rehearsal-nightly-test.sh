@@ -16,6 +16,9 @@
 #     to the release with apt, smoke, security and noisy-neighbour tested, and
 #     rolled back again on every exit path; it is never destroyed and its
 #     snapshot is never replaced;
+#   - a kept VM whose snapshot holds a build newer than the release is not
+#     downgraded: the night is a skip that says so, runs no suite, reports
+#     nothing, records nothing and rolls back;
 #   - the third skip in a row sends one Pushover notice, and a run that
 #     does not skip starts the count again;
 #   - the run destroys the VM only when its own create began from no VM;
@@ -83,7 +86,7 @@ case "$*" in
   *apt-get*)
     [ ! -e "${FAKE}/fail-upgrade" ] || { echo "E: dependency problems"; exit 100; }
     echo "Portikus setup is running in the background" ;;
-  *dpkg-query*) echo 0.1.1999+g6d02cbc3 ;;
+  *dpkg-query*) cat "${FAKE}/vm-version" 2>/dev/null || echo 0.1.1999+g6d02cbc3 ;;
   *ActiveState*) echo inactive ;;
 esac
 exit 0
@@ -169,7 +172,7 @@ Filename: pool/main/p/portikus/portikus_0.1.1901+gabcdef12_amd64.deb
 EOF
 
 reset() {
-  rm -rf "$calls" "$PORTIKUS_NIGHTLY_STATE" "${work}/vm-exists" "${work}/vm-snapshot" "${work}/fail-upgrade" "$PORTIKUS_NIGHTLY_SIGNIN" "${work}/open-issue" "${work}/fail-up" "${work}/fail-git" "${work}/fail-git-fetch" "${work}/fail-load" "$HOLD"
+  rm -rf "$calls" "$PORTIKUS_NIGHTLY_STATE" "${work}/vm-exists" "${work}/vm-snapshot" "${work}/fail-upgrade" "$PORTIKUS_NIGHTLY_SIGNIN" "${work}/open-issue" "${work}/fail-up" "${work}/fail-git" "${work}/fail-git-fetch" "${work}/fail-load" "${work}/vm-version" "$HOLD"
   mkdir -p "$calls"
 }
 # HOME is a temporary one, so the kept VM's run never writes the real known_hosts.
@@ -295,6 +298,18 @@ expect "a failed upgrade on the kept VM skips the suites, rolls back, and destro
   "[ $rc -eq 1 ] && [ \"\$(make_targets)\" = 'rehearsal-rollback rehearsal-rollback ' ] && ! grep -q rehearsal-destroy '${calls}/make'"
 expect "the failed upgrade is reported and records nothing" \
   "grep -q -- '- upgrade to the release' '${calls}/gh-body' && [ ! -e '${PORTIKUS_NIGHTLY_STATE}/last-tested' ]"
+
+reset
+kept_vm
+echo 0.1.2193+g84fb3051+upgrade >"${work}/vm-version"
+nightly
+rc=$?
+expect "a snapshot newer than the release is a skip that names both versions and exits 0" \
+  "[ $rc -eq 0 ] && grep -q 'not tested: the kept VM holds 0.1.2193+g84fb3051+upgrade, newer than the release 0.1.1999+g6d02cbc3' '${work}/out'"
+expect "a snapshot newer than the release is never downgraded and runs no suite, but rolls back" \
+  "[ \"\$(make_targets)\" = 'rehearsal-rollback rehearsal-rollback ' ] && ! grep -q 'apt-get install' '${calls}/ssh' && [ ! -e '${calls}/fetch' ]"
+expect "a snapshot newer than the release reports nothing, records nothing and counts a skip" \
+  "[ ! -e '${calls}/gh' ] && [ ! -e '${PORTIKUS_NIGHTLY_STATE}/last-tested' ] && [ \"\$(cat '${PORTIKUS_NIGHTLY_STATE}/skips')\" = 1 ]"
 
 reset
 kept_vm
