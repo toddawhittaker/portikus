@@ -86,6 +86,12 @@ function diffStatus(
 	if (origPath) return "R";
 	if (before.content === null && !before.tooLarge) return "A";
 	if (after.content === null && !after.tooLarge) return "D";
+	if (
+		before.content !== null &&
+		after.content !== null &&
+		before.content.equals(after.content)
+	)
+		return "unchanged";
 	return "M";
 }
 
