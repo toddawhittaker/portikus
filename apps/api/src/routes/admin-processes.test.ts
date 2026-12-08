@@ -443,7 +443,14 @@ dbTest(
 			message:
 				"The process could not be stopped. Stop the whole workspace with Stop instead.",
 		});
-		expect(await audits()).toEqual([]);
+		// The failed stop may still have signalled: its row says so, with no
+		// process name and no notification (SPEC.md 24.11).
+		expect(await audits()).toEqual([
+			expect.objectContaining({
+				result: "error",
+				metadata: { pid: 7, signal: "SIGTERM", exited: false, source: "host" },
+			}),
+		]);
 		expect(await notificationsFor(await ownerOf(workspaceId))).toEqual([]);
 	},
 );
@@ -463,7 +470,13 @@ dbTest(
 		} finally {
 			clock.mockRestore();
 		}
-		expect(await audits()).toEqual([]);
+		// No answer: a signal may have gone out, so the row says "no_answer".
+		expect(await audits()).toEqual([
+			expect.objectContaining({
+				result: "no_answer",
+				metadata: { pid: 7, signal: "SIGTERM", exited: null, source: "host" },
+			}),
+		]);
 		// The worker later answers the stale request "failed" unsent.
 		await answerStop("failed");
 		// The lock is released: the next stop is served.
