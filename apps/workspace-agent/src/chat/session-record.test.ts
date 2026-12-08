@@ -254,3 +254,29 @@ test("a write that fails does not stop the ones after it", async () => {
 	await good;
 	expect(await readChatSession(home, A)).toBe(B);
 });
+
+test("a resumed chat takes up the ended tab's automatic handoff state, so its figures come back (SPEC.md §10.8)", async () => {
+	const record = {
+		written: true,
+		figures: {
+			usedTokens: 84_000,
+			windowTokens: 1_000_000,
+			cache: { at: 1_000, ttlSeconds: 3600 as const },
+			model: "claude-opus-5-5",
+		},
+		notices: [],
+	};
+	await recordChatSession(home, A);
+	await writeAutoHandoff(home, A, record);
+	await recordChatSession(home, B, A);
+	expect(await readAutoHandoff(home, B)).toEqual(record);
+	// A tab that already has its own keeps it.
+	const own = { ...record, figures: null };
+	await writeAutoHandoff(home, C, own);
+	await recordChatSession(home, C, A);
+	expect(await readAutoHandoff(home, C)).toEqual(own);
+	// An ended tab with none leaves the new one with none.
+	await writeAutoHandoff(home, C, null);
+	await recordChatSession(home, D, C);
+	expect(await readAutoHandoff(home, D)).toBeNull();
+});
