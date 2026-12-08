@@ -7,6 +7,7 @@
 import {
 	type InstanceSignalRequest,
 	PROCESS_SIGNAL_BUDGET_MS,
+	PROCESS_SIGNAL_REPLY_GRACE_MS,
 	PROCESS_STOP_WAIT_MS,
 	type WorkspaceState,
 } from "@portikus/contracts";
@@ -98,7 +99,7 @@ const signalCalls = () => controller.calls.filter((c) => c.method === "signalPro
 
 test("the start window leaves the API's wait room for the controller's budget", () => {
 	expect(PROCESS_STOP_START_WINDOW_MS).toBe(
-		PROCESS_STOP_WAIT_MS - PROCESS_SIGNAL_BUDGET_MS,
+		PROCESS_STOP_WAIT_MS - PROCESS_SIGNAL_BUDGET_MS - PROCESS_SIGNAL_REPLY_GRACE_MS,
 	);
 	expect(PROCESS_STOP_START_WINDOW_MS).toBeGreaterThanOrEqual(2000);
 });
@@ -197,7 +198,8 @@ test.skipIf(skip)(
 				.where("id", "=", id)
 				.forUpdate()
 				.execute();
-			await serveProcessStops(tdb.db, controller, logger);
+			// A row held elsewhere is skipped, so it is not counted as served.
+			expect(await serveProcessStops(tdb.db, controller, logger)).toBe(0);
 		});
 		expect(signalCalls()).toEqual([]);
 		expect((await stopRow(id))?.outcome).toBeNull();

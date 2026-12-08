@@ -251,11 +251,21 @@ export type ProcessStopSignal = z.infer<typeof ProcessStopSignal>;
 export const PROCESS_SIGNAL_BUDGET_MS = 12_000;
 
 /**
- * How long the API waits for the worker to answer an administrator's stop
- * request. The worker answers an older request "failed" without sending
- * anything, so a stop the administrator was told failed never happens later.
+ * How much longer the worker waits for the controller's answer than the
+ * controller's own deadline (`PROCESS_SIGNAL_BUDGET_MS`). The controller's
+ * deadline must come first: only then does its answer to an abandoned stop,
+ * what the host shows, reach the worker instead of a timeout.
  */
-export const PROCESS_STOP_WAIT_MS = 15_000;
+export const PROCESS_SIGNAL_REPLY_GRACE_MS = 1_500;
+
+/**
+ * How long after an administrator's stop request the worker's answer is
+ * written at the latest: the start window, the controller's budget and the
+ * reply grace. The worker answers an older request "failed" without sending
+ * anything, so a stop the administrator was told failed never happens later.
+ * The API waits a little longer than this (`STOP_WAIT_MS`).
+ */
+export const PROCESS_STOP_WAIT_MS = 16_500;
 
 /**
  * Request body for `POST /instances/:name/processes/:pid/signal` (ADR 0087).

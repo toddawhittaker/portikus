@@ -3377,8 +3377,10 @@ the latest snapshot, with `takenAt` null until it is served and `error`
 set to a code when it could not be read. Snapshots are deleted after an
 hour. **Stop** (`POST /admin/workspaces/:id/processes/:pid/stop`, body
 `{startTicks, force}`) never calls the agent (ADR 0087, Epic 91). The API
-writes a `workspace_process_stops` row and waits up to 15 seconds; the
-worker, within a second, asks the controller
+writes a `workspace_process_stops` row and waits up to 18.7 seconds (the
+worker's 3-second start window, the controller's 12-second deadline, 1.5
+seconds more for the worker to hear it, a poll tick and 2 seconds of margin);
+the worker, within a second, asks the controller
 (`POST /instances/:name/processes/:pid/signal`), which finds the process
 on the host by PID and start ticks, refuses a protected one, sends SIGTERM
 (or SIGKILL for `force`) with `kill` run through Incus exec as uid 1000,
@@ -3386,7 +3388,8 @@ ignores the exec's own answer, and watches the host's `/proc` for up to 5
 seconds (1 for SIGKILL). The answers are 200 `{pid, exited}`, 404
 `PROCESS_NOT_FOUND`, 409 `PROCESS_CHANGED`, 403 `PROCESS_PROTECTED`, or 502
 `CONTROLLER_UNAVAILABLE` when the signal could not be sent or no answer
-came; the dialog then points to the workspace's Stop. A request the worker
+came, which is audited too (section 24.11); the dialog then points to the
+workspace's Stop. A request the worker
 has not started within 3 seconds is answered as failed and never sent. The table sorts by CPU or memory, the
 sorted column's button shows an arrow, and a protected row says
 "Protected" in its Actions cell with the reason for screen readers. When
@@ -6617,7 +6620,10 @@ As built (Epic 21): each stop signal sent to a workspace process writes
 process name or command line. The same row is written when an
 administrator stops a process (section 20.1), with `source: "host"` added
 (Epic 91, ADR 0087): `exited` is what the host's `/proc` showed, never the
-workspace's claim; the actor's role tells the two apart. An administrator's **Refresh** of a workspace's process list writes
+workspace's claim; the actor's role tells the two apart. A stop that failed,
+or that no worker answered, may still have sent a signal, so it writes the
+same action with `result` `error` or `no_answer`, `exited` false or null,
+and `source: "host"` (Epic 91, ADR 0087), and still no process name. An administrator's **Refresh** of a workspace's process list writes
 `workspace.processes_read` (actor `user:<id>`, target the workspace, no
 metadata), because it reads what the student is running.
 

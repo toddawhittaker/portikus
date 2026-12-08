@@ -182,11 +182,11 @@ export const STOP_WAIT_MARGIN_MS = 2000;
 
 /**
  * How long the API waits for the worker's answer. The worker starts a request
- * within `PROCESS_STOP_WAIT_MS - PROCESS_SIGNAL_BUDGET_MS` of its being made,
- * and the controller then has `PROCESS_SIGNAL_BUDGET_MS`, so the worker's last
- * possible answer is `PROCESS_STOP_WAIT_MS` after the request. The API reads
- * the row once per `STOP_POLL_MS` and keeps a margin on top, so a stop the
- * host carried out is never reported as unanswered, with no audit row.
+ * within the start window of its being made, then waits the controller's
+ * `PROCESS_SIGNAL_BUDGET_MS` and the reply grace after it, so its last possible
+ * answer is `PROCESS_STOP_WAIT_MS` after the request. The API reads the row
+ * once per `STOP_POLL_MS` and keeps a margin on top, so a stop the host carried
+ * out is never reported as unanswered.
  */
 export const STOP_WAIT_MS = PROCESS_STOP_WAIT_MS + STOP_POLL_MS + STOP_WAIT_MARGIN_MS;
 
@@ -248,37 +248,33 @@ export async function stopFromHost(opts: {
 	} finally {
 		release();
 	}
-	switch (outcome) {
-		case "not_found":
-			sendError(reply, 404, "PROCESS_NOT_FOUND", "That process has already stopped.");
-			return undefined;
-		case "changed":
-			sendError(
-				reply,
-				409,
-				"PROCESS_CHANGED",
-				"That process ID now belongs to a different program.",
-			);
-			return undefined;
-		case "protected":
-			sendError(
-				reply,
-				403,
-				"PROCESS_PROTECTED",
-				`Portikus protects this process. ${USE_WORKSPACE_STOP}`,
-			);
-			return undefined;
-		case "exited":
-		case "running":
-			break;
-		default:
-			sendError(
-				reply,
-				502,
-				"CONTROLLER_UNAVAILABLE",
-				`The process could not be stopped. ${USE_WORKSPACE_STOP}`,
-			);
-			return undefined;
+	const refusal = outcome ? HOST_REFUSAL[outcome] : undefined;
+	if (refusal) {
+		sendError(reply, REFUSAL_STATUS[refusal], refusal, HOST_REFUSAL_MESSAGE[refusal]);
+		return undefined;
+	}
+	if (outcome !== "exited" && outcome !== "running") {
+		// A signal may have gone out before the worker failed or went quiet, so
+		// the attempt is audited too (SPEC.md 24.11). The row names no process.
+		await recordAudit(db, {
+			actor: `user:${actorId}`,
+			target: workspaceId,
+			action: "workspace.process_stopped",
+			result: outcome === null ? "no_answer" : "error",
+			metadata: {
+				pid,
+				signal,
+				exited: outcome === null ? null : false,
+				source: "host",
+			},
+		});
+		sendError(
+			reply,
+			502,
+			"CONTROLLER_UNAVAILABLE",
+			`The process could not be stopped. ${USE_WORKSPACE_STOP}`,
+		);
+		return undefined;
 	}
 	const exited = outcome === "exited";
 	await db.transaction().execute(async (trx) => {
@@ -302,4 +298,17 @@ const STUDENT_REFUSAL: Record<ProcessStopErrorCode, string> = {
 	PROCESS_NOT_FOUND: "That process has already stopped.",
 	PROCESS_CHANGED: "That process ID now belongs to a different program.",
 	PROCESS_PROTECTED: "This process cannot be stopped here.",
+};
+
+/** What the host's answer for a process that cannot be stopped means as a refusal. */
+const HOST_REFUSAL: Partial<Record<ProcessStopOutcome, ProcessStopErrorCode>> = {
+	not_found: "PROCESS_NOT_FOUND",
+	changed: "PROCESS_CHANGED",
+	protected: "PROCESS_PROTECTED",
+};
+
+/** An administrator's refusals, ours too, but pointing to the workspace's Stop when protected. */
+const HOST_REFUSAL_MESSAGE: Record<ProcessStopErrorCode, string> = {
+	...STUDENT_REFUSAL,
+	PROCESS_PROTECTED: `Portikus protects this process. ${USE_WORKSPACE_STOP}`,
 };
