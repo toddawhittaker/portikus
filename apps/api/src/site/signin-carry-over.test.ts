@@ -1,5 +1,10 @@
 import { DEX_ACCOUNT_ISSUER, dexSubject } from "@portikus/auth";
-import { createTestDb, dbDescribe, insertTestUser, type TestDb } from "@portikus/db/testing";
+import {
+	createTestDb,
+	dbDescribe,
+	insertTestUser,
+	type TestDb,
+} from "@portikus/db/testing";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { afterFirstUnlockedSelect } from "../testing/after-first-select.js";
 import { REMOVED_NAMESPACE } from "./removed-namespace.js";
@@ -79,7 +84,9 @@ dbDescribe("carryOverAccounts", () => {
 				.where("action", "=", "settings.signin_accounts_carried")
 				.execute();
 
-		expect(await carryOverAccounts(t.db, to, admin, "ldap", { skipIfNone: true })).toBe(0);
+		expect(await carryOverAccounts(t.db, to, admin, "ldap", { skipIfNone: true })).toBe(
+			0,
+		);
 		expect(await audits()).toEqual([]);
 		// A kept trial records the choice even when no account moves.
 		expect(await carryOverAccounts(t.db, to, admin, "trial-1")).toBe(0);

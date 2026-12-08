@@ -209,8 +209,9 @@ export type LinkRefusal =
  * course workspace unless it is archived already, moves course
  * memberships and removals, and ends every session and preview session of
  * the course account. A membership in a course the SSO account was removed
- * from is dropped, not moved, so the removal stays in force (SPEC.md section
- * 5.2); `removalsKept` names those courses for the audit row.
+ * from is dropped, not moved, and so is the SSO account's own membership in a
+ * course the course account was removed from, so the removal stays in force
+ * (SPEC.md section 5.2); `removalsKept` names those courses for the audit row.
  */
 export async function linkAccounts(
 	trx: Kysely<Database>,
@@ -295,6 +296,19 @@ export async function linkAccounts(
 		.returning("context_id")
 		.execute();
 
+	// The reverse holds too: a course the course account was removed from takes the SSO account's own membership with it.
+	const keptOwn = await trx
+		.deleteFrom("lti_memberships")
+		.where("user_id", "=", sso.id)
+		.where("context_id", "in", (eb) =>
+			eb
+				.selectFrom("lti_membership_removals")
+				.select("context_id")
+				.where("user_id", "=", course.id),
+		)
+		.returning("context_id")
+		.execute();
+
 	await sql`insert into lti_memberships (context_id, user_id, role, last_launch_at)
 		select context_id, ${sso.id}, role, last_launch_at from lti_memberships
 		where user_id = ${course.id}
@@ -319,7 +333,9 @@ export async function linkAccounts(
 		ok: true,
 		platformIssuer,
 		archivedWorkspaceId: archived?.id ?? null,
-		removalsKept: kept.map((row) => row.context_id).sort(),
+		removalsKept: [
+			...new Set([...kept, ...keptOwn].map((row) => row.context_id)),
+		].sort(),
 	};
 }
 
