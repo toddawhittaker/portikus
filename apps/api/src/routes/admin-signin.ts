@@ -48,8 +48,8 @@ const SECRET_REQUIRED =
 const TEST_REQUIRED = "Run a test sign-in that passes before keeping this change.";
 const NOT_LDAP =
 	"Accounts carry over to a new directory only while LDAP is the sign-in provider.";
-const SAME_DIRECTORY =
-	"That is the directory in force already, so there is nothing to carry over.";
+const NOTHING_TO_MOVE =
+	"No LDAP account would move to that directory, for example because it is the directory in force already, so there is nothing to carry over.";
 const KEY_REQUIRED =
 	"Upload the service account's key: Google group checks need one, and none is stored.";
 
@@ -234,15 +234,16 @@ export function registerAdminSigninRoutes(
 		const current = providerNamespace(view);
 		if (current === null) return sendError(reply, 409, "SITE_UNAVAILABLE", SETUP_FIRST);
 		const namespace = ldapNamespace(body.host, body.userBaseDn);
-		if (namespace === current) {
-			return sendError(reply, 400, "VALIDATION_FAILED", SAME_DIRECTORY);
-		}
 		const accounts = await carryOverAccounts(
 			db,
 			{ namespace, connector: "ldap" },
 			admin.id,
 			"ldap",
+			{ skipIfNone: true },
 		);
+		if (accounts === 0) {
+			return sendError(reply, 400, "VALIDATION_FAILED", NOTHING_TO_MOVE);
+		}
 		const out: LdapCarryOverResponse = { accounts };
 		return out;
 	});

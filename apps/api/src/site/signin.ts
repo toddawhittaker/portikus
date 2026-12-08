@@ -214,33 +214,39 @@ export async function bindUnboundAccounts(
 /**
  * The administrator said the new issuer's or directory's people are the old
  * one's: every account on the connector takes `namespace`, audited as one
- * row against `target`, the trial or the provider (ADR 0059). Returns how
- * many accounts moved.
+ * row against `target`, the trial or the provider (ADR 0059). A removed
+ * account is never moved, even one removed while this runs. Returns how many
+ * accounts moved; with `skipIfNone`, a run that moves none writes no audit row.
  */
 export async function carryOverAccounts(
 	db: Kysely<Database>,
 	to: { namespace: string; connector: string },
 	adminId: string,
 	target: string,
+	options: { skipIfNone?: boolean } = {},
 ): Promise<number> {
 	const { namespace, connector } = to;
 	return db.transaction().execute(async (trx) => {
 		const ids = await accountsToBind(trx, connector, namespace, false);
-		if (ids.length > 0) {
-			await trx
-				.updateTable("users")
-				.set({ upstream_issuer: namespace })
-				.where("id", "in", ids)
-				.execute();
-		}
+		const moved =
+			ids.length === 0
+				? []
+				: await trx
+						.updateTable("users")
+						.set({ upstream_issuer: namespace })
+						.where("id", "in", ids)
+						.where("upstream_issuer", "is distinct from", REMOVED_NAMESPACE)
+						.returning("id")
+						.execute();
+		if (moved.length === 0 && options.skipIfNone) return 0;
 		await recordAudit(trx, {
 			actor: `user:${adminId}`,
 			target,
 			action: "settings.signin_accounts_carried",
 			result: "ok",
-			metadata: { connector, upstreamIssuer: namespace, accounts: ids.length },
+			metadata: { connector, upstreamIssuer: namespace, accounts: moved.length },
 		});
-		return ids.length;
+		return moved.length;
 	});
 }
 

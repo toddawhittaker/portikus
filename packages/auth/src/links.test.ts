@@ -577,6 +577,25 @@ dbDescribe("account links and the role grant", () => {
 			expect(result).toMatchObject({ ok: true, removalsKept: [x] });
 		});
 
+		test("the SSO account's own membership in a course the course account was removed from is dropped too", async () => {
+			const sso = await insertTestUser(db);
+			const course = await insertTestLtiUser(db, LMS);
+			const x = await insertTestLtiMembership(db, sso, { contextId: "x" });
+			const y = await insertTestLtiMembership(db, sso, { contextId: "y" });
+			await remove(x, course);
+
+			const result = await link(course, sso);
+
+			const memberships = await db
+				.selectFrom("lti_memberships")
+				.select(["context_id", "user_id"])
+				.execute();
+			expect(memberships).toEqual([{ context_id: y, user_id: sso }]);
+			expect(await removed(x, sso)).toBe(true);
+			expect(await removed(x, course)).toBe(false);
+			expect(result).toMatchObject({ ok: true, removalsKept: [x] });
+		});
+
 		test("a link that keeps no removal lists none", async () => {
 			const sso = await insertTestUser(db);
 			const course = await insertTestLtiUser(db, LMS);

@@ -16,8 +16,10 @@ const PROCESS_STOP_TICK_MS = 1000;
 export const PROCESS_STOP_MAX_AGE_MS = 60 * 60 * 1000;
 
 /**
- * A request is signalled only this soon after it was made, so the answer
- * reaches the API within its wait; a later one is answered "failed" unsent.
+ * A request is signalled only this soon after it was made, so the worker's
+ * answer is written within `PROCESS_STOP_WAIT_MS` of the request, inside the
+ * longer wait the API keeps (`STOP_WAIT_MS`); a later one is answered
+ * "failed" unsent.
  */
 export const PROCESS_STOP_START_WINDOW_MS =
 	PROCESS_STOP_WAIT_MS - PROCESS_SIGNAL_BUDGET_MS;

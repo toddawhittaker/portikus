@@ -238,10 +238,11 @@ export async function disableUser(
 		) {
 			return { ok: false, reason: "last_administrator" } as const;
 		}
+		// The locked row decides: an Enable that committed since the first read must not be kept.
 		const now = new Date().toISOString();
 		await trx
 			.updateTable("users")
-			.set({ disabled_at: before.disabled_at ? undefined : now, updated_at: now })
+			.set({ disabled_at: target?.disabled_at ? undefined : now, updated_at: now })
 			.where("id", "=", id)
 			.execute();
 		// A launch through a linked course account belongs to the SSO account; its

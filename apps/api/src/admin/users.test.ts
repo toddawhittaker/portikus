@@ -7,6 +7,7 @@ import {
 	type TestDb,
 } from "@portikus/db/testing";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterFirstUnlockedSelect } from "../testing/after-first-select.js";
 import { disableUser } from "./users.js";
 
 /** Disabling a linked course account (SPEC.md sections 5.2, 5.3 and 20.1). */
@@ -83,3 +84,83 @@ dbDescribe("disableUser on a linked course account", () => {
 		expect(after.disabled_at).toBeNull();
 	});
 });
+
+dbDescribe(
+	"disableUser decides from the locked row (SPEC.md sections 20.1, 24.13)",
+	() => {
+		let t: TestDb;
+
+		beforeAll(async () => {
+			t = await createTestDb();
+		});
+		afterAll(async () => {
+			await t?.close();
+		});
+		beforeEach(async () => {
+			await t.truncate();
+		});
+
+		test("an account enabled after the first read still ends up disabled by Remove", async () => {
+			const db = t.db;
+			const admin = await insertTestUser(db, { role: "administrator" });
+			const target = await insertTestUser(db);
+			await db
+				.updateTable("users")
+				.set({ disabled_at: new Date().toISOString() })
+				.where("id", "=", target)
+				.execute();
+			const racing = afterFirstUnlockedSelect(db, async () => {
+				await db
+					.updateTable("users")
+					.set({ disabled_at: null })
+					.where("id", "=", target)
+					.execute();
+			});
+
+			const result = await disableUser(racing, {
+				actorId: admin,
+				targetId: target,
+				metadata: {},
+				alsoInTransaction: async (trx) => {
+					await trx
+						.updateTable("users")
+						.set({ upstream_issuer: "removed" })
+						.where("id", "=", target)
+						.execute();
+				},
+			});
+
+			expect(result).toEqual({ ok: true });
+			const row = await db
+				.selectFrom("users")
+				.select(["disabled_at", "upstream_issuer"])
+				.where("id", "=", target)
+				.executeTakeFirstOrThrow();
+			expect(row.upstream_issuer).toBe("removed");
+			expect(row.disabled_at).not.toBeNull();
+		});
+
+		test("disabling an account that is already disabled keeps its first time", async () => {
+			const db = t.db;
+			const admin = await insertTestUser(db, { role: "administrator" });
+			const target = await insertTestUser(db);
+			const first = "2026-01-02T03:04:05.000Z";
+			await db
+				.updateTable("users")
+				.set({ disabled_at: first })
+				.where("id", "=", target)
+				.execute();
+			expect(
+				await disableUser(db, { actorId: admin, targetId: target, metadata: {} }),
+			).toEqual({
+				ok: true,
+			});
+			const row = await db
+				.selectFrom("users")
+				.select("disabled_at")
+				.where("id", "=", target)
+				.executeTakeFirstOrThrow();
+			expect(new Date(row.disabled_at ?? 0).toISOString()).toBe(first);
+		});
+	},
+);
