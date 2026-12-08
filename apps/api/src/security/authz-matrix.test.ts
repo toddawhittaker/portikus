@@ -703,6 +703,25 @@ async function send(
 }
 
 /** Make A's workspace listen on 5173 and wait until the API has heard. */
+const ADMIN_STOP_KEY = "POST /admin/workspaces/:id/processes/:pid/stop";
+
+/**
+ * Answer every pending administrator stop "exited", as the worker would
+ * after the host saw the process end, until the returned function is called.
+ */
+function standInStopWorker(): () => void {
+	const timer = setInterval(() => {
+		void testDb.db
+			.updateTable("workspace_process_stops")
+			.set({ outcome: "exited", done_at: new Date() })
+			.where("done_at", "is", null)
+			.execute()
+			.catch(() => undefined);
+	}, 50);
+	timer.unref();
+	return () => clearInterval(timer);
+}
+
 async function seedListener(app: FastifyInstance, world: MatrixWorld): Promise<void> {
 	const key = world.a.agentToken.slice(AGENT_TOKEN.length + 1);
 	const seeded = await fetch(`http://127.0.0.1:${agent.port}/__test/listening`, {
@@ -1200,6 +1219,9 @@ dbDescribe("allowed callers get through", () => {
 					}
 
 					if (key.includes("/listening/")) await seedListener(app, world);
+					// The worker does not run here; answer an admin stop as it would (ADR 0087).
+					const stopWorker =
+						key === ADMIN_STOP_KEY ? standInStopWorker() : () => undefined;
 
 					switch (access) {
 						case "self": {
@@ -1246,6 +1268,7 @@ dbDescribe("allowed callers get through", () => {
 							break;
 						}
 					}
+					stopWorker();
 				});
 		});
 	}
