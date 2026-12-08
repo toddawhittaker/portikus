@@ -19,32 +19,39 @@ export class InstitutionalKeyRefused extends Error {
 	}
 }
 
-/**
- * The one institutional key this agent kind may receive outside production
- * (SPEC.md §10.6). Only a variable this process actually has is forwarded,
- * and only for the launcher that uses it. The value is never stored or logged.
- */
-function institutionalEnv(
-	agent: "claude" | "codex" | undefined,
-): { ANTHROPIC_API_KEY: string } | { OPENAI_API_KEY: string } | undefined {
-	if (agent === "claude") {
-		const key = process.env.ANTHROPIC_API_KEY;
-		if (key) return { ANTHROPIC_API_KEY: key };
-	}
-	if (agent === "codex") {
-		const key = process.env.OPENAI_API_KEY;
-		if (key) return { OPENAI_API_KEY: key };
-	}
-	return undefined;
+/** The provider keys this process itself holds; none may reach a workspace in production. */
+export function sharedProviderKeys(): string[] {
+	return Object.values(PROVIDER_KEY_VARIABLES)
+		.map((name) => process.env[name])
+		.filter((key): key is string => Boolean(key));
+}
+
+/** `key` in the one variable this launcher reads its provider key from. */
+function keyEnv(
+	agent: "claude" | "codex",
+	key: string,
+): { ANTHROPIC_API_KEY: string } | { OPENAI_API_KEY: string } {
+	return agent === "claude" ? { ANTHROPIC_API_KEY: key } : { OPENAI_API_KEY: key };
 }
 
 /**
- * The API does not choose the CLI. It forwards the launcher kind and, outside
- * production, the matching institutional key. In production it never builds a
- * key into a launch or chat-switch contract (SPEC.md §10.2, §10.6, §24.8).
+ * The API does not choose the CLI. It forwards the launcher kind and the key
+ * that launcher may use: the workspace owner's own per-student key when the
+ * caller passes one, which the caller looked up only for the owner (SPEC.md
+ * §10.6). Without one, production sends no key, and outside production the
+ * matching key this process has is forwarded. No value is stored or logged.
  */
-export function launcherFields(agent: "claude" | "codex" | undefined, nodeEnv: Mode) {
-	const keys = nodeEnv === "production" ? undefined : institutionalEnv(agent);
+export function launcherFields(
+	agent: "claude" | "codex" | undefined,
+	nodeEnv: Mode,
+	ownerKey?: string,
+) {
+	let keys: ReturnType<typeof keyEnv> | undefined;
+	if (agent !== undefined) {
+		const shared = process.env[PROVIDER_KEY_VARIABLES[agent]];
+		if (ownerKey !== undefined) keys = keyEnv(agent, ownerKey);
+		else if (nodeEnv !== "production" && shared) keys = keyEnv(agent, shared);
+	}
 	return {
 		...(agent === undefined ? {} : { agent }),
 		...(keys === undefined ? {} : { institutionalEnv: keys }),
@@ -53,17 +60,25 @@ export function launcherFields(agent: "claude" | "codex" | undefined, nodeEnv: M
 
 /**
  * The last check before a launch or switch body is sent: in production a body
- * that carries a key is refused whatever built it (SPEC.md §10.6).
+ * may carry only the owner's own keys, passed as `ownerKeys`, and never a key
+ * this process holds itself, whatever built the body (SPEC.md §10.6).
  */
-export function refuseInstitutionalKey(body: object, nodeEnv: Mode): void {
+export function refuseInstitutionalKey(
+	body: object,
+	nodeEnv: Mode,
+	ownerKeys: readonly (string | undefined)[] = [],
+): void {
+	if (nodeEnv !== "production") return;
 	const keys = body as {
-		institutionalEnv?: unknown;
-		previousInstitutionalEnv?: unknown;
+		institutionalEnv?: Record<string, string>;
+		previousInstitutionalEnv?: Record<string, string>;
 	};
-	if (
-		nodeEnv === "production" &&
-		(keys.institutionalEnv !== undefined || keys.previousInstitutionalEnv !== undefined)
-	) {
+	const carried = [
+		...Object.values(keys.institutionalEnv ?? {}),
+		...Object.values(keys.previousInstitutionalEnv ?? {}),
+	];
+	const shared = sharedProviderKeys();
+	if (carried.some((key) => shared.includes(key) || !ownerKeys.includes(key))) {
 		throw new InstitutionalKeyRefused();
 	}
 }

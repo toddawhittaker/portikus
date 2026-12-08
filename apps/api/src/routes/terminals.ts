@@ -21,6 +21,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { type Kysely, sql } from "kysely";
 import { z } from "zod";
 import { AgentCallError, type AgentClient, agentClientFor } from "../agent-client.js";
+import { ownerAgentKey } from "../agent-keys/store.js";
 import type { ServerDeps } from "../deps.js";
 import {
 	parseOr400,
@@ -310,15 +311,16 @@ async function startSession(
 	body: CreateTerminalRequest,
 	session: { id: string; cwd: string; theme: TerminalTheme; timezone: string },
 	nodeEnv: ApiConfig["NODE_ENV"],
+	ownerKey: string | undefined,
 ): Promise<{ objectId: string | null; head: string | null }> {
 	const resumeChatOf = body.resumeChatOf;
 	const launch = {
 		...session,
-		...launcherFields(body.agent, nodeEnv),
+		...launcherFields(body.agent, nodeEnv, ownerKey),
 		...(body.kind === "chat" ? { kind: "chat" as const } : {}),
 		...(resumeChatOf && { resumeChatOf }),
 	};
-	refuseInstitutionalKey(launch, nodeEnv);
+	refuseInstitutionalKey(launch, nodeEnv, [ownerKey]);
 	const created = await agent.createTerminal(launch);
 	return {
 		objectId: gitObjectOrNull(created.baselineObjectId),
@@ -506,6 +508,9 @@ export function registerTerminalRoutes(
 					timezone: settings.timezone,
 				},
 				config.NODE_ENV,
+				body.agent === undefined
+					? undefined
+					: await ownerAgentKey(db, config, workspace, user.id, body.agent),
 			);
 		} catch (error) {
 			// The row only means something if the agent has the tmux session.
@@ -555,6 +560,7 @@ export function registerTerminalRoutes(
 				db,
 				config,
 				workspace,
+				user.id,
 				params.tid,
 				body.agent,
 				async (agent, projectId) => {

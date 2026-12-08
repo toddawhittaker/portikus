@@ -1,0 +1,194 @@
+import { DEX_ACCOUNT_ISSUER } from "@portikus/auth";
+import {
+	AGENT_KEY_COLUMNS,
+	AGENT_KEY_UPLOAD_MAX_BYTES,
+	AGENT_KEY_UPLOAD_MAX_ROWS,
+	type AgentKeyProvider,
+	CsvError,
+	parseCsv,
+} from "@portikus/contracts";
+import type { Database } from "@portikus/db";
+import { type Kysely, sql } from "kysely";
+
+/**
+ * Reading and checking a key upload (SPEC.md section 10.6). A row names an
+ * account by the email or Portikus username the account import uses, and
+ * carries that student's key for the upload's provider. Nothing here writes.
+ */
+
+/** A whole-file problem: the file is refused before any row is looked at. */
+export class KeyFileError extends Error {}
+
+export interface KeyFileRow {
+	line: number;
+	login: string;
+	key: string;
+	fieldCount: number;
+}
+
+/** What to do with one row: store the key for this account, or why not. */
+export type CheckedRow =
+	| { line: number; login: string; userId: string; key: string; refused: null }
+	| { line: number; login: string; refused: string };
+
+// Printable ASCII without spaces, as every provider key is.
+const KEY_SHAPE = /^[\x21-\x7e]{16,400}$/;
+const ANTHROPIC_PREFIX = "sk-ant-";
+
+/** The data rows of a key file, or KeyFileError for a bad file. */
+export function readKeyFile(text: string): KeyFileRow[] {
+	if (Buffer.byteLength(text, "utf8") > AGENT_KEY_UPLOAD_MAX_BYTES) {
+		throw new KeyFileError("The file is larger than 64 KB.");
+	}
+	let records: string[][];
+	try {
+		records = parseCsv(text);
+	} catch (err) {
+		if (err instanceof CsvError) throw new KeyFileError(err.message);
+		throw err;
+	}
+	const [header, ...data] = records;
+	if (!header) throw new KeyFileError("The file is empty.");
+	const names = header.map((cell) => cell.trim().toLowerCase());
+	if (names.join(",") !== AGENT_KEY_COLUMNS.join(",")) {
+		throw new KeyFileError(
+			`The header must be ${AGENT_KEY_COLUMNS.join(",")}, with no other columns.`,
+		);
+	}
+	if (data.length === 0)
+		throw new KeyFileError("The file has no rows after the header.");
+	if (data.length > AGENT_KEY_UPLOAD_MAX_ROWS) {
+		throw new KeyFileError(
+			`The file has ${data.length} rows; at most ${AGENT_KEY_UPLOAD_MAX_ROWS} are allowed.`,
+		);
+	}
+	return data.map((record, index) => ({
+		line: index + 2,
+		login: (record[0] ?? "").trim(),
+		key: (record[1] ?? "").trim(),
+		fieldCount: record.length,
+	}));
+}
+
+/** Why the key cannot be this provider's, or null. Never repeats the key. */
+function keyProblem(
+	key: string,
+	provider: AgentKeyProvider,
+	sharedKeys: readonly string[],
+): string | null {
+	if (!KEY_SHAPE.test(key)) {
+		return "The key must be 16 to 400 characters with no spaces.";
+	}
+	if (provider === "anthropic" && !key.startsWith(ANTHROPIC_PREFIX)) {
+		return "This is not an Anthropic key; Anthropic keys start with sk-ant-.";
+	}
+	if (provider === "openai" && key.startsWith(ANTHROPIC_PREFIX)) {
+		return "This is an Anthropic key, not an OpenAI key.";
+	}
+	if (sharedKeys.includes(key)) {
+		return "This is the server's own shared key; each student needs a key of their own.";
+	}
+	return null;
+}
+
+interface Account {
+	id: string;
+	role: string;
+}
+
+/** Accounts each login names: by email, or by a Portikus account's username. */
+async function accountsByLogin(
+	db: Kysely<Database>,
+	logins: string[],
+): Promise<Map<string, Account[]>> {
+	const found = new Map<string, Account[]>();
+	if (logins.length === 0) return found;
+	const rows = await db
+		.selectFrom("users")
+		.select([
+			"id",
+			"role",
+			sql<string | null>`lower(email)`.as("email"),
+			sql<string | null>`case when oidc_issuer = ${DEX_ACCOUNT_ISSUER}
+				then lower(preferred_username) end`.as("username"),
+		])
+		.where((eb) =>
+			eb.or([
+				eb(sql`lower(email)`, "in", logins),
+				eb.and([
+					eb("oidc_issuer", "=", DEX_ACCOUNT_ISSUER),
+					eb(sql`lower(preferred_username)`, "in", logins),
+				]),
+			]),
+		)
+		.execute();
+	for (const row of rows) {
+		for (const login of new Set([row.email, row.username])) {
+			if (login === null || !logins.includes(login)) continue;
+			found.set(login, [...(found.get(login) ?? []), { id: row.id, role: row.role }]);
+		}
+	}
+	return found;
+}
+
+/**
+ * Check every row: the shape of its key, the account it names, and that the
+ * account is a student's. Keys are only for students, since a key reaches
+ * only its owner's own workspace and staff have no course spending to cap.
+ */
+export async function checkKeyRows(
+	db: Kysely<Database>,
+	provider: AgentKeyProvider,
+	rows: KeyFileRow[],
+	sharedKeys: readonly string[],
+): Promise<CheckedRow[]> {
+	const logins = [...new Set(rows.map((r) => r.login.toLowerCase()).filter(Boolean))];
+	const accounts = await accountsByLogin(db, logins);
+	const seen = new Map<string, number>();
+	const seenAccount = new Map<string, number>();
+	return rows.map((row) => {
+		const refuse = (refused: string): CheckedRow => ({
+			line: row.line,
+			login: row.login,
+			refused,
+		});
+		if (row.fieldCount !== AGENT_KEY_COLUMNS.length) {
+			return refuse(`The row has ${row.fieldCount} fields; the header has 2.`);
+		}
+		if (!row.login) return refuse("The login is empty.");
+		// Columns swapped: never echo a key back, even to the administrator.
+		if (row.login.startsWith("sk-")) {
+			return {
+				line: row.line,
+				login: `…${row.login.slice(-4)}`,
+				refused: "The login column holds a key; the columns are login, then key.",
+			};
+		}
+		const login = row.login.toLowerCase();
+		const earlier = seen.get(login);
+		if (earlier !== undefined) return refuse(`Repeats row ${earlier}.`);
+		seen.set(login, row.line);
+		const problem = keyProblem(row.key, provider, sharedKeys);
+		if (problem) return refuse(problem);
+		const matches = accounts.get(login) ?? [];
+		if (matches.length === 0) return refuse("No account has this login.");
+		if (matches.length > 1) {
+			return refuse("More than one account has this login.");
+		}
+		const [account] = matches as [Account];
+		if (account.role !== "student")
+			return refuse("Keys are only for student accounts.");
+		const sameAccount = seenAccount.get(account.id);
+		if (sameAccount !== undefined) {
+			return refuse(`Names the same account as row ${sameAccount}.`);
+		}
+		seenAccount.set(account.id, row.line);
+		return {
+			line: row.line,
+			login: row.login,
+			userId: account.id,
+			key: row.key,
+			refused: null,
+		};
+	});
+}

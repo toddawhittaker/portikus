@@ -136,6 +136,15 @@ export const NOT_EXPOSED: Readonly<Record<string, NotExposed>> = {
 	),
 	...group(
 		[
+			"GET /admin/agent-keys",
+			"POST /admin/agent-keys/upload",
+			"DELETE /admin/agent-keys/:userId/:provider",
+		],
+		"Students' coding-agent provider keys are secrets an administrator uploads and revokes in person; a key is write-only",
+		true,
+	),
+	...group(
+		[
 			"GET /admin/pricing",
 			"POST /admin/pricing/refresh",
 			"POST /admin/pricing/proposals/:id/decision",

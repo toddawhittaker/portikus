@@ -1,8 +1,10 @@
+import { randomBytes } from "node:crypto";
 import { afterEach, expect, test, vi } from "vitest";
 import {
 	InstitutionalKeyRefused,
 	launcherFields,
 	refuseInstitutionalKey,
+	sharedProviderKeys,
 	warnProviderKeysInEnv,
 } from "./launcher-env.js";
 
@@ -106,4 +108,64 @@ test("outside production the start check says nothing", () => {
 	const lines: string[] = [];
 	warnProviderKeysInEnv("development", (message) => lines.push(message));
 	expect(lines).toEqual([]);
+});
+
+/** A per-student key made at run time, so no key-shaped literal is committed. */
+function studentKey(prefix: string): string {
+	return `${prefix}${randomBytes(18).toString("hex")}`;
+}
+
+test("an owner's own key goes to the launcher of its provider, in production too", () => {
+	withKeys();
+	const own = studentKey("sk-ant-test-");
+	expect(launcherFields("claude", "production", own)).toEqual({
+		agent: "claude",
+		institutionalEnv: { ANTHROPIC_API_KEY: own },
+	});
+	const openai = studentKey("sk-test-");
+	expect(launcherFields("codex", "production", openai)).toEqual({
+		agent: "codex",
+		institutionalEnv: { OPENAI_API_KEY: openai },
+	});
+	// Outside production the owner's key wins over this process's own.
+	expect(launcherFields("claude", "development", own).institutionalEnv).toEqual({
+		ANTHROPIC_API_KEY: own,
+	});
+});
+
+test("in production the guard lets through only the owner's keys, never this process's own", () => {
+	withKeys();
+	const own = studentKey("sk-ant-test-");
+	const other = studentKey("sk-ant-test-");
+	const launch = { agent: "claude", institutionalEnv: { ANTHROPIC_API_KEY: own } };
+	expect(() => refuseInstitutionalKey(launch, "production", [own])).not.toThrow();
+	expect(() => refuseInstitutionalKey(launch, "production", [other])).toThrow(
+		InstitutionalKeyRefused,
+	);
+	expect(() => refuseInstitutionalKey(launch, "production", [undefined])).toThrow(
+		InstitutionalKeyRefused,
+	);
+	const shared = {
+		agent: "claude",
+		institutionalEnv: { ANTHROPIC_API_KEY: CLAUDE_KEY },
+	};
+	expect(() => refuseInstitutionalKey(shared, "production", [CLAUDE_KEY])).toThrow(
+		InstitutionalKeyRefused,
+	);
+	const swap = {
+		agent: "codex",
+		previousInstitutionalEnv: { ANTHROPIC_API_KEY: own },
+	};
+	expect(() =>
+		refuseInstitutionalKey(swap, "production", [undefined, own]),
+	).not.toThrow();
+	expect(() => refuseInstitutionalKey(swap, "production", [])).toThrow(
+		InstitutionalKeyRefused,
+	);
+});
+
+test("the shared keys are only the provider variables this process has", () => {
+	vi.stubEnv("ANTHROPIC_API_KEY", "");
+	vi.stubEnv("OPENAI_API_KEY", CODEX_KEY);
+	expect(sharedProviderKeys()).toEqual([CODEX_KEY]);
 });

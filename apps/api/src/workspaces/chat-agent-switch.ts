@@ -3,6 +3,7 @@ import type { CodingAgent } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
 import type { Kysely } from "kysely";
 import { AgentCallError, type AgentClient, agentClientFor } from "../agent-client.js";
+import { ownerAgentKey } from "../agent-keys/store.js";
 import {
 	InstitutionalKeyRefused,
 	launcherFields,
@@ -13,15 +14,16 @@ import type { WorkspaceRow } from "./workspace-view.js";
 /**
  * Swap the coding agent of an open chat tab (SPEC.md §10.8): the agent
  * replaces the chat's host with the other agent's, which is handed the
- * conversation and only its own institutional key (§10.6). The row is
+ * conversation and only its own provider key (§10.6). The row is
  * claimed first, so of two swaps at once only one reaches the chat, and
  * given back if the swap fails. `beforeSwitch` runs once the claim holds
  * and before the new agent starts. Null when it worked; else why not.
  */
 export async function switchChatAgent(
 	db: Kysely<Database>,
-	config: Pick<ApiConfig, "AGENT_PORT" | "NODE_ENV">,
+	config: Pick<ApiConfig, "AGENT_PORT" | "NODE_ENV" | "SECOND_FACTOR_KEY">,
 	workspace: WorkspaceRow,
+	callerId: string,
 	terminalId: string,
 	to: CodingAgent,
 	beforeSwitch: (agent: AgentClient, projectId: string | null) => Promise<unknown>,
@@ -60,14 +62,17 @@ export async function switchChatAgent(
 	}
 	await beforeSwitch(agent, row.project_id);
 	// Only to start the running agent again if the new one cannot start.
-	const previous = launcherFields(from, config.NODE_ENV).institutionalEnv;
+	// Each agent gets only its own provider's key, and only the owner's (§10.6).
+	const toKey = await ownerAgentKey(db, config, workspace, callerId, to);
+	const fromKey = await ownerAgentKey(db, config, workspace, callerId, from);
+	const previous = launcherFields(from, config.NODE_ENV, fromKey).institutionalEnv;
 	const contract = {
 		agent: to,
-		...launcherFields(to, config.NODE_ENV),
+		...launcherFields(to, config.NODE_ENV, toKey),
 		...(previous ? { previousInstitutionalEnv: previous } : {}),
 	};
 	try {
-		refuseInstitutionalKey(contract, config.NODE_ENV);
+		refuseInstitutionalKey(contract, config.NODE_ENV, [toKey, fromKey]);
 		await agent.switchChatAgent(terminalId, contract);
 		return null;
 	} catch (error) {

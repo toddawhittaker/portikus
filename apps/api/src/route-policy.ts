@@ -447,6 +447,11 @@ export const ROUTE_POLICY: Record<string, RoutePolicy> = {
 	"POST /admin/ai/test": { access: "admin" },
 	"GET /admin/ai/models": { access: "admin" },
 	"HEAD /admin/ai/models": { access: "admin" },
+	// Per-student provider keys (SPEC.md sections 10.6 and 24.8): secrets, so a fresh proof to change.
+	"GET /admin/agent-keys": { access: "admin" },
+	"HEAD /admin/agent-keys": { access: "admin" },
+	"POST /admin/agent-keys/upload": adminStepUp,
+	"DELETE /admin/agent-keys/:userId/:provider": adminStepUp,
 	"GET /admin/ai-usage": { access: "admin" },
 	"HEAD /admin/ai-usage": { access: "admin" },
 	// The model price table and its checks (SPEC.md sections 10.8 and 20.4).

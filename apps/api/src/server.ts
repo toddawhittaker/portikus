@@ -27,6 +27,7 @@ import { registerAcceptableUseRoutes } from "./routes/acceptable-use.js";
 import { registerAdminRoutes } from "./routes/admin.js";
 import { registerAdminAccountLinkRoutes } from "./routes/admin-account-links.js";
 import { registerAdminAddressRoutes } from "./routes/admin-address.js";
+import { registerAdminAgentKeyRoutes } from "./routes/admin-agent-keys.js";
 import { registerAdminAiRoutes } from "./routes/admin-ai.js";
 import { registerAdminAiUsageRoutes } from "./routes/admin-ai-usage.js";
 import { registerAdminAlertRoutes } from "./routes/admin-alerts.js";
@@ -423,6 +424,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
 		registerAdminEgressRoutes(instance, deps);
 		registerAdminAuditRoutes(instance, routeDeps);
 		registerAdminIncidentRoutes(instance, deps);
+		registerAdminAgentKeyRoutes(instance, deps);
 		registerAdminLogRoutes(instance, deps);
 		registerAdminAlertRoutes(instance, deps);
 		registerAdminHealthRoutes(instance, routeDeps);
