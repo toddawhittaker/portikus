@@ -488,6 +488,13 @@ A newer push to the same epic branch cancels that branch's older push
 run, so a burst of task merges costs one full run; a red push run then
 points at the merges since the last green one, not at a single merge.
 Push runs on `main` are never cancelled.
+A task pull request into an epic branch skips the browser end-to-end
+shards (the required check passes on the skip), so several task runs fit
+in the 20 concurrent jobs GitHub's free runners allow. Such a run records
+no passing tree, so the epic's push run after the merge runs the browser
+tests in full, as does the epic's pull request into `main`. Task agents
+still run the specs for every page they touch before opening a pull
+request.
 
 - **Secret scan**: gitleaks over the full history of the branch.
 - **Docs links**: `scripts/check-docs-links.py` fails when a relative link

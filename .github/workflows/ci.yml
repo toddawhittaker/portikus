@@ -319,6 +319,10 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 40
     needs: changes
+    # A task pull request into an epic branch skips the browser tests, so
+    # the 20 shared runners carry several task runs at once; the epic's
+    # push run after each merge and its pull request into main run them all.
+    if: github.event_name != 'pull_request' || !startsWith(github.base_ref, 'epic/')
     strategy:
       fail-fast: false
       matrix:
@@ -410,8 +414,13 @@ jobs:
       - name: Check every shard passed
         env:
           RESULT: ${{ needs.e2e-shard.result }}
+          INTO_EPIC: ${{ github.event_name == 'pull_request' && startsWith(github.base_ref, 'epic/') }}
         run: |
           echo "Shards: $RESULT"
+          if [ "$INTO_EPIC" = "true" ] && [ "$RESULT" = "skipped" ]; then
+            echo "A pull request into an epic: the epic's push run and its pull request into main run the browser tests."
+            exit 0
+          fi
           [ "$RESULT" = "success" ]
 
   # Sign-in through a real Dex at the commit site.yml pins, configured by the
@@ -865,7 +874,9 @@ jobs:
   # push run after a squash merge to reuse. An artifact, not actions/cache,
   # because a cache saved on the pull request's merge ref cannot be read
   # from the base branch; artifacts are listable repo-wide. Uploaded only
-  # when every job succeeded or was skipped by the changed-files logic.
+  # when every job succeeded or was skipped by the changed-files logic, and
+  # never by a run into an epic that skipped the browser tests, so the
+  # epic's push run always runs them.
   record-pass:
     name: Record a passing tree
     runs-on: ubuntu-26.04
@@ -873,6 +884,7 @@ jobs:
     needs: [reuse, secrets, docs, changes, app, unit-shard, unit, e2e-shard, e2e, dex-signin, debconf, infra, apt-repo]
     if: >-
       always() && github.event_name == 'pull_request' &&
+      needs.e2e-shard.result != 'skipped' &&
       !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
