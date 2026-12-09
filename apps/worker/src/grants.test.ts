@@ -206,9 +206,15 @@ describe("worker-grants.sql", () => {
 			expect(updatable?.has(flag), flag).toBe(true);
 	});
 
-	test("lets the worker move the kept-alert mark in settings (SPEC.md section 20.3)", () => {
-		const updatable = grantedColumns().get("settings")?.get("UPDATE");
-		expect(updatable?.has("alert_kept_forwarded_at")).toBe(true);
+	test("lets the worker mark a kept alert as forwarded, and nothing else of a notification (SPEC.md section 20.3)", () => {
+		const updatable = grantedColumns().get("notifications")?.get("UPDATE");
+		expect(updatable ? [...updatable] : updatable).toEqual([
+			"forwarded_to_operator_at",
+		]);
+		// 0090's mark in settings is no longer read, so the worker may not move it.
+		expect(
+			grantedColumns().get("settings")?.get("UPDATE")?.has("alert_kept_forwarded_at"),
+		).toBe(false);
 	});
 
 	test("drops the membership in portikus before, not inside, its transaction", () => {
@@ -412,6 +418,46 @@ describe.skipIf(skip)("the worker's role", () => {
 		})();
 		expect(JSON.stringify(lines)).not.toMatch(/permission denied|could not be read/i);
 		expect(sent).toEqual([["b", "The controller stopped."]]);
+	});
+
+	test("a kept alert is sent and marked as forwarded as the restricted role", async () => {
+		await insertTestUser(tdb.db, { role: "administrator" });
+		await notifyAdministrators(
+			tdb.db,
+			{ tone: "danger", title: "Kept as worker", body: "b" },
+			{ kept: true },
+		);
+		const { logger, lines } = collectingLogger("debug");
+		const sent: string[] = [];
+		const tick = createAlertForwarder({
+			db: worker,
+			logger,
+			loadChannels: async () => ({
+				pushoverUserKey: "",
+				pushoverAppToken: "",
+				webhookUrl: "",
+			}),
+			loadOperatorChannels: async () => ({
+				pushoverUserKey: "user",
+				pushoverAppToken: "app",
+				webhookUrl: "",
+			}),
+			send: async (alert) => {
+				sent.push(alert.title);
+				return [{ channel: "pushover", ok: true }];
+			},
+		});
+		await tick();
+		await tick();
+		expect(JSON.stringify(lines)).not.toMatch(/permission denied/i);
+		expect(sent.filter((t) => t === "Kept as worker")).toHaveLength(1);
+		const unmarked = await tdb.db
+			.selectFrom("notifications")
+			.select("id")
+			.where("title", "=", "Kept as worker")
+			.where("forwarded_to_operator_at", "is", null)
+			.execute();
+		expect(unmarked).toEqual([]);
 	});
 
 	test("an alert tick saves its raised flag as the restricted role", async () => {

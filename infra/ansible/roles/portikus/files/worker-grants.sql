@@ -48,8 +48,6 @@ GRANT UPDATE (egress_applied_version, egress_applied_at, egress_apply_error,
 	controller_checked_at, alert_reboot_raised, alert_signin_raised,
 	alert_root_fs_raised, alert_incus_raised)
 	ON settings TO "portikus-worker";
--- The mark of the newest kept alert sent off the site (SPEC.md section 20.3).
-GRANT UPDATE (alert_kept_forwarded_at) ON settings TO "portikus-worker";
 
 GRANT SELECT, UPDATE ON workspaces, terminals, projects, backup_status
 	TO "portikus-worker";
@@ -60,6 +58,8 @@ GRANT SELECT, INSERT, UPDATE ON backup_requests, package_survey_counts
 	TO "portikus-worker";
 GRANT SELECT, INSERT, DELETE ON notifications, recovery_points,
 	workspace_usage_samples TO "portikus-worker";
+-- Each kept alert's mark of having been sent off the site (SPEC.md section 20.3).
+GRANT UPDATE (forwarded_to_operator_at) ON notifications TO "portikus-worker";
 GRANT SELECT, INSERT, UPDATE, DELETE ON workspace_connections, health_samples,
 	egress_blocked_names, package_survey_days TO "portikus-worker";
 
@@ -94,6 +94,9 @@ GRANT USAGE ON SEQUENCE audit_events_id_seq, health_samples_id_seq,
 -- It reads the hold FOR SHARE and keeps that lock through its delete, so a
 -- hold the administrator is setting (FOR UPDATE on the same row) is either
 -- committed before the batch reads it or waits until the batch is done.
+-- That lock also makes every other write to settings row 1 (the worker's
+-- alert flags, an administrator's settings save) wait for the batch, which
+-- is why the batch size is capped and each call stays short.
 CREATE OR REPLACE FUNCTION public.prune_audit_events(batch_size integer)
 RETURNS integer
 LANGUAGE plpgsql

@@ -664,6 +664,8 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 					"0084_incident_settings",
 					"0085_workspace_process_stops",
 					"0090_alert_kept_forwarded",
+					"0091_kept_alert_forwarded_mark",
+					"0092_reapply_workspace_limits",
 				]);
 				throw rollback;
 			}),
@@ -2070,10 +2072,14 @@ describe("resource guard migration", MIGRATION_TEST_TIMEOUT, () => {
 						"0084_incident_settings",
 						"0085_workspace_process_stops",
 						"0090_alert_kept_forwarded",
+						"0091_kept_alert_forwarded_mark",
+						"0092_reapply_workspace_limits",
 					]);
 					// It takes 0019 when it arrives.
 					expect(await migrateToLatest(trx, migrations)).toEqual(["0019_local_admin"]);
-					// Undo 0019, 0090 down to 0020, and 0018 (applied 0018, 0020 to 0090, 0019).
+					// Undo 0019, 0092 down to 0020, and 0018 (applied 0018, 0020 to 0092, 0019).
+					expect((await migrator.migrateDown()).error).toBeUndefined();
+					expect((await migrator.migrateDown()).error).toBeUndefined();
 					expect((await migrator.migrateDown()).error).toBeUndefined();
 					expect((await migrator.migrateDown()).error).toBeUndefined();
 					expect((await migrator.migrateDown()).error).toBeUndefined();
@@ -2212,6 +2218,8 @@ describe("resource guard migration", MIGRATION_TEST_TIMEOUT, () => {
 						"0084_incident_settings",
 						"0085_workspace_process_stops",
 						"0090_alert_kept_forwarded",
+						"0091_kept_alert_forwarded_mark",
+						"0092_reapply_workspace_limits",
 					]);
 					throw rollback;
 				}),
