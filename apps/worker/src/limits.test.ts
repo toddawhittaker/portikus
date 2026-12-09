@@ -200,19 +200,32 @@ test.skipIf(skip)("a stopped workspace gets its limits too", async () => {
 	expect(await applied(ws.id)).toEqual({ processes: 1000 });
 });
 
-test.skipIf(skip)(
-	"matching, unset, provisioning and errored rows are left alone",
-	async () => {
-		await insertWorkspace({ config: { cpu: 2 }, applied: { cpu: 2 } });
-		await insertWorkspace({ config: null, applied: null });
-		await insertWorkspace({ config: {}, applied: null });
-		await insertWorkspace({ config: { cpu: 2 }, applied: null, state: "provisioning" });
-		await insertWorkspace({ config: { cpu: 2 }, applied: null, state: "error" });
-		const { tick, sets } = build();
-		await tick();
-		expect(sets()).toEqual([]);
-	},
-);
+// SPEC.md 24.4, 19.4: a start the isolation check refused leaves the row in
+// error after its retries; its stale capped eth0 must still be rewritten, or
+// it can never start again.
+test.skipIf(skip)("an errored workspace gets its limits too", async () => {
+	const ws = await insertWorkspace({
+		config: { networkMbit: 20 },
+		applied: null,
+		state: "error",
+	});
+	const { tick, sets } = build();
+	await tick();
+	expect(sets().map((c) => c.args)).toEqual([
+		[ws.instance, { cpu: null, memoryMiB: null, processes: null, networkMbit: 20 }],
+	]);
+	expect(await applied(ws.id)).toEqual({ networkMbit: 20 });
+});
+
+test.skipIf(skip)("matching, unset and provisioning rows are left alone", async () => {
+	await insertWorkspace({ config: { cpu: 2 }, applied: { cpu: 2 } });
+	await insertWorkspace({ config: null, applied: null });
+	await insertWorkspace({ config: {}, applied: null });
+	await insertWorkspace({ config: { cpu: 2 }, applied: null, state: "provisioning" });
+	const { tick, sets } = build();
+	await tick();
+	expect(sets()).toEqual([]);
+});
 
 test.skipIf(skip)("a row with no instance name is left alone", async () => {
 	const ws = await insertWorkspace({ config: { cpu: 2 }, applied: null });

@@ -26,7 +26,10 @@ export interface LimitsSyncOptions {
  * controller to set the instance keys (a missing key removes the instance's
  * own value, so the profile applies), and records the result. Incus applies
  * the keys live to a running container, so any state is applied except
- * `provisioning` and `error`, where the instance may not exist yet.
+ * `provisioning`, where the instance may not exist yet. An `error` row is
+ * included: a start the isolation check refused over a stale capped eth0
+ * ends there, and only this write can fix it (SPEC.md 24.4). If its instance
+ * is gone, the write fails and is audited and rested like any other failure.
  *
  * A failure is audited once for each wanted set and retried after
  * LIMITS_RETRY_SECONDS, so a broken controller is not hammered.
@@ -42,7 +45,7 @@ export function createLimitsSync(options: LimitsSyncOptions): () => Promise<void
 				.selectFrom("workspaces")
 				.select(["id", "incus_instance_name", "limits_config", "limits_applied"])
 				.where("incus_instance_name", "is not", null)
-				.where("state", "not in", ["provisioning", "error"])
+				.where("state", "!=", "provisioning")
 				.where(
 					sql<boolean>`coalesce(limits_config, '{}'::jsonb) is distinct from coalesce(limits_applied, '{}'::jsonb)`,
 				)
