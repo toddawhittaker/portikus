@@ -33,6 +33,12 @@ const DRAIN_POLL_MS = 50;
 /** Input a browser may send before the agent socket is open. */
 const MAX_QUEUED_BYTES = 64 * 1024;
 
+/**
+ * Frames a browser may queue before the agent socket is open, so a flood of
+ * tiny frames is capped as well as their bytes (SPEC.md §24.1).
+ */
+export const MAX_QUEUED_FRAMES = 256;
+
 /** How long an agent socket may take to answer the upgrade. */
 export const AGENT_HANDSHAKE_TIMEOUT_MS = 5000;
 
@@ -42,6 +48,38 @@ export function safeCloseCode(code: number): number {
 	if (code >= 1007 && code <= 1011) return code;
 	if (code >= 3000 && code <= 4999) return code;
 	return 1000;
+}
+
+/**
+ * A fixed name for why an agent socket failed, for the log line. The error
+ * itself is never logged: Node keeps the agent's raw reply bytes on a parse
+ * error as `rawPacket` (STACK.md §15, ADR 0012).
+ */
+export function agentSocketFailure(error: Error): string {
+	const code = (error as { code?: unknown }).code;
+	if (typeof code !== "string") return "other";
+	if (code === "WS_ERR_UNSUPPORTED_MESSAGE_LENGTH") return "frame too large";
+	if (code.startsWith("HPE_")) return "malformed handshake";
+	if (code.startsWith("WS_ERR_")) return "protocol error";
+	if (code === "ECONNREFUSED") return "connection refused";
+	if (code === "ECONNRESET") return "connection reset";
+	return "other";
+}
+
+/**
+ * The words a browser hears when the agent closes its terminal. The agent is
+ * student-controlled, so its own reason is never relayed (SPEC.md §24.1).
+ */
+const TERMINAL_CLOSE_REASONS: ReadonlyMap<number, string> = new Map([
+	[1000, "terminal closed"],
+	[1001, "agent going away"],
+	[1008, "terminal refused"],
+	[1009, "frame too large"],
+	[1011, "agent error"],
+]);
+
+function terminalCloseReason(code: number): string {
+	return TERMINAL_CLOSE_REASONS.get(code) ?? "terminal closed";
 }
 
 interface PipeOptions {
@@ -301,9 +339,10 @@ export async function pipeTerminal(options: PipeOptions): Promise<void> {
 			inbound.apply();
 			return;
 		}
-		if (upstream.readyState !== WebSocketClient.CONNECTING) return;
+		// An empty frame carries nothing, so it is not held (SPEC.md §24.1).
+		if (upstream.readyState !== WebSocketClient.CONNECTING || text === "") return;
 		queuedBytes += Buffer.byteLength(text);
-		if (queuedBytes > MAX_QUEUED_BYTES) {
+		if (queuedBytes > MAX_QUEUED_BYTES || queued.length >= MAX_QUEUED_FRAMES) {
 			endBrowser(1009, "too much input before the terminal was ready");
 			return;
 		}
@@ -382,16 +421,18 @@ export async function pipeTerminal(options: PipeOptions): Promise<void> {
 		upstream.on("open", () => {
 			for (const frame of queued.splice(0)) upstream.send(frame);
 			queuedBytes = 0;
+			inbound.apply();
 		});
 
 		upstream.on("message", sendToBrowser);
 
-		upstream.on("close", (code: number, reason: Buffer) => {
+		upstream.on("close", (code: number) => {
 			// The agent closes straight after saying the session is gone, so
 			// the explanation must reach the browser before the close does.
 			void explaining.then(() => {
 				if (socket.readyState === socket.OPEN) {
-					socket.close(safeCloseCode(code), reason.toString());
+					const safe = safeCloseCode(code);
+					socket.close(safe, terminalCloseReason(safe));
 				}
 				finish();
 			});
@@ -400,7 +441,12 @@ export async function pipeTerminal(options: PipeOptions): Promise<void> {
 		upstream.on("error", (error: Error) => {
 			// The browser closing first aborts a still-connecting agent socket,
 			// which is the normal path and not a failure.
-			const line = { err: error, workspaceId, terminalId, connectionId };
+			const line = {
+				failure: agentSocketFailure(error),
+				workspaceId,
+				terminalId,
+				connectionId,
+			};
 			if (closed || inputStopped) log.info(line, "terminal agent socket failed");
 			else log.error(line, "terminal agent socket failed");
 			if (socket.readyState === socket.OPEN) {

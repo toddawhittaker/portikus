@@ -47,6 +47,7 @@ beforeEach(async () => {
 	world.agent.baselineReply = { baselineObjectId: null, baselineHead: null };
 	world.agent.received.length = 0;
 	world.agent.failCreateWith = null;
+	world.agent.refusedCwds.clear();
 	await world.app.listen({ port: 0, host: "127.0.0.1" });
 	alice = new CookieJar();
 	await loginAs(world.app, "alice", alice);
@@ -531,6 +532,25 @@ dbTest("a bad working directory is a 400 and leaves no row", async () => {
 	const rows = await world.db.selectFrom("terminals").selectAll().execute();
 	expect(rows).toHaveLength(0);
 });
+
+// The agent is student-controlled, so its words never reach the browser
+// (SPEC.md §24.1, §24.8): the API answers with its own.
+dbTest(
+	"a refused working directory answers in the API's words, not the agent's",
+	async () => {
+		const sentinel = "AGENT-SENTINEL-cwd-7f3a OPENAI_API_KEY=leaked";
+		world.agent.refusedCwds.set("/home/student/projects/gone", sentinel);
+		const refused = await create(alice, workspaceId, {
+			cwd: "/home/student/projects/gone",
+		});
+		expect(refused.statusCode).toBe(400);
+		expect(refused.json()).toEqual({
+			code: "VALIDATION_FAILED",
+			message: "That folder is not available in your workspace.",
+		});
+		expect(refused.body).not.toContain("AGENT-SENTINEL");
+	},
+);
 
 dbTest("renaming a terminal that does not exist is 404", async () => {
 	const renamed = await world.app.inject({

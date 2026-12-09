@@ -8,7 +8,9 @@ import WebSocketClient, { type RawData } from "ws";
 import { loadOpenSession } from "../sessions/rotate.js";
 import {
 	AGENT_HANDSHAKE_TIMEOUT_MS,
+	agentSocketFailure,
 	MAX_AGENT_FRAME_BYTES,
+	MAX_QUEUED_FRAMES,
 	pipeBackpressure,
 	SESSION_CHECK_INTERVAL_MS,
 	safeCloseCode,
@@ -90,6 +92,7 @@ export async function pipeMessages(options: MessagePipeOptions): Promise<void> {
 	function sendQueued(): void {
 		for (const frame of queued.splice(0)) upstream.send(frame);
 		queuedBytes = 0;
+		inbound.apply();
 	}
 
 	function endBrowser(code: number, reason: string): void {
@@ -129,9 +132,10 @@ export async function pipeMessages(options: MessagePipeOptions): Promise<void> {
 			if (upstream.readyState === WebSocketClient.OPEN) {
 				upstream.send(text);
 				inbound.apply();
-			} else if (upstream.readyState === WebSocketClient.CONNECTING) {
+			} else if (upstream.readyState === WebSocketClient.CONNECTING && text !== "") {
+				// An empty frame carries nothing, so it is not held (SPEC.md §24.1).
 				queuedBytes += Buffer.byteLength(text);
-				if (queuedBytes > MAX_QUEUED_BYTES) {
+				if (queuedBytes > MAX_QUEUED_BYTES || queued.length >= MAX_QUEUED_FRAMES) {
 					endBrowser(1009, "too much input before the server was ready");
 					return;
 				}
@@ -184,7 +188,8 @@ export async function pipeMessages(options: MessagePipeOptions): Promise<void> {
 
 		upstream.on("error", (error: Error) => {
 			// A refused upgrade or the browser closing first is the normal path.
-			const line = { err: error, workspaceId };
+			// Never the error itself: it can hold the agent's raw bytes.
+			const line = { failure: agentSocketFailure(error), workspaceId };
 			if (closed || refused || inputStopped) log.info(line, options.failureMessage);
 			else log.error(line, options.failureMessage);
 			if (socket.readyState === socket.OPEN) {
