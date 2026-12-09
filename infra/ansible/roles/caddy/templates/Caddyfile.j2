@@ -202,6 +202,12 @@ import {{ caddy_certificate_dir }}/tls.caddy
 		~^(.*):([0-9]+)$ "${1}" "${2}"
 		default "" ""
 	}
+	# The helper's relay the same way, for the relay proxies' address lookup.
+	# Only a loopback relay is split; anything else leaves both empty.
+	map {http.request.header.X-Portikus-Relay} {portikus_relay_host} {portikus_relay_port} {
+		~^(127\.0\.0\.1):([0-9]{1,5})$ "${1}" "${2}"
+		default "" ""
+	}
 
 	# BROWSER-HANDLING 16.2: the preview session cookie is Portikus routing
 	# state and must not reach the student application.  The pair is cut out
@@ -252,6 +258,15 @@ import {{ caddy_certificate_dir }}/tls.caddy
 	# server's live reload) open, for the reason given at /workspaces*.
 	stream_close_delay 1h
 
+	# Open requests to one address, WebSockets and event streams included
+	# for as long as they stay open, are capped, and one past the cap is
+	# refused with a 503 rather than queued (SPEC 24.7).  Each proxy dials
+	# through an address lookup, so Caddy keeps a separate count for each
+	# workspace port and each helper relay; a plain upstream address would
+	# share one count across every workspace.  This bounds one port, not a
+	# whole workspace, which can listen on many (SPEC 24.7).
+	unhealthy_request_count {{ caddy_preview_stream_limit }}
+
 	# A redirect the application sends to its own address is the one URL
 	# rewrite allowed (BROWSER-HANDLING 13).  Every 3xx is inspected; the
 	# new Location is only written when the old one names localhost,
@@ -281,9 +296,9 @@ import {{ caddy_certificate_dir }}/tls.caddy
 	}
 }
 
-# Proxy to the authorized upstream.  The upstream placeholder reads the
-# header forward_auth has just copied off the authorization response, never
-# client text.  A transport is fixed per reverse_proxy, so a port that
+# Proxy to the authorized upstream.  Its address and port are split out of
+# the header forward_auth has just copied off the authorization response,
+# never client text, and the lookup of a literal address is no DNS query.  A transport is fixed per reverse_proxy, so a port that
 # speaks TLS (ADR 0041) gets a second proxy chosen by the scheme header, which
 # also comes only from the authorization response.  Everything else falls
 # to the plain proxy.
@@ -348,7 +363,10 @@ import {{ caddy_certificate_dir }}/tls.caddy
 		header X-Portikus-Viewer helper
 		header X-Portikus-Upstream-Scheme https
 	}
-	reverse_proxy @portikus_helper_tls {http.request.header.X-Portikus-Relay} {
+	reverse_proxy @portikus_helper_tls {
+		dynamic a {portikus_relay_host} {portikus_relay_port} {
+			versions ipv4
+		}
 		import portikus_preview_proxy_rules {args[0]}
 		transport http {
 			tls
@@ -358,7 +376,10 @@ import {{ caddy_certificate_dir }}/tls.caddy
 			response_header_timeout {{ caddy_preview_response_header_timeout }}
 		}
 	}
-	reverse_proxy @portikus_helper {http.request.header.X-Portikus-Relay} {
+	reverse_proxy @portikus_helper {
+		dynamic a {portikus_relay_host} {portikus_relay_port} {
+			versions ipv4
+		}
 		import portikus_preview_proxy_rules {args[0]}
 		transport http {
 			response_header_timeout {{ caddy_preview_response_header_timeout }}
@@ -366,7 +387,10 @@ import {{ caddy_certificate_dir }}/tls.caddy
 	}
 
 	@portikus_tls_upstream header X-Portikus-Upstream-Scheme https
-	reverse_proxy @portikus_tls_upstream {http.request.header.X-Portikus-Upstream} {
+	reverse_proxy @portikus_tls_upstream {
+		dynamic a {portikus_upstream_host} {portikus_upstream_port} {
+			versions ipv4
+		}
 		import portikus_preview_proxy_rules {args[0]}
 		# The student's certificate is self-signed for localhost, so it is
 		# not checked on this hop only; the target is the registry's, and the
@@ -381,7 +405,10 @@ import {{ caddy_certificate_dir }}/tls.caddy
 			response_header_timeout {{ caddy_preview_response_header_timeout }}
 		}
 	}
-	reverse_proxy {http.request.header.X-Portikus-Upstream} {
+	reverse_proxy {
+		dynamic a {portikus_upstream_host} {portikus_upstream_port} {
+			versions ipv4
+		}
 		import portikus_preview_proxy_rules {args[0]}
 		transport http {
 			response_header_timeout {{ caddy_preview_response_header_timeout }}
