@@ -10,7 +10,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import WebSocketClient, { WebSocketServer } from "ws";
 import type { AgentClient } from "../agent-client.js";
 import { pipeMessages } from "./message-pipe.js";
-import { pipeTerminal } from "./terminal-pipe.js";
+import { agentSocketFailure, pipeTerminal } from "./terminal-pipe.js";
 
 vi.mock("@portikus/auth", () => ({
 	loadSession: async () => ({}),
@@ -275,3 +275,16 @@ for (const [name, makePipe] of Object.entries(pipes)) {
 		await expect.poll(() => apiSocket().isPaused).toBe(true);
 	});
 }
+
+test.each([
+	["HPE_INVALID_HEADER_TOKEN", "malformed handshake"],
+	["WS_ERR_UNSUPPORTED_MESSAGE_LENGTH", "frame too large"],
+	["WS_ERR_INVALID_CLOSE_CODE", "protocol error"],
+	["ECONNREFUSED", "connection refused"],
+	["ECONNRESET", "connection reset"],
+	[`${SENTINEL}`, "other"],
+	[undefined, "other"],
+])("an agent socket error with code %s is logged as %s", (code, failure) => {
+	const error = Object.assign(new Error(SENTINEL), { code });
+	expect(agentSocketFailure(error)).toBe(failure);
+});
