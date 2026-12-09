@@ -9,3 +9,6 @@
       - { name: digitalocean, module: github.com/caddy-dns/digitalocean, version: v0.0.0-20250606074528-04bde2867106 }
       # v2 speaks the Hetzner Cloud DNS API that replaced dns.hetzner.com.
       - { name: hetzner, module: github.com/caddy-dns/hetzner/v2, version: v2.0.1 }
+    image_builder_distrobuilder_commit: "86713967673400934b605a0a24f45ceb5c371082"
+    dex_version: v2.45.1
+    dex_commit: 11d2eeb52b42e1980e14cb91e69dd9e3faab2076
