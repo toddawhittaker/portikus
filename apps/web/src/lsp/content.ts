@@ -32,6 +32,10 @@ function childrenOf(token: Token): Token[] {
 	];
 }
 
+function holdsRefused(token: Token): boolean {
+	return isRefused(token) || childrenOf(token).some(holdsRefused);
+}
+
 type Found = { token: Token; at: number } | "unplaced" | undefined;
 
 /**
@@ -44,7 +48,11 @@ function firstRefused(tokens: Token[], source: string, offset: number): Found {
 	let cursor = 0;
 	for (const token of tokens) {
 		const at = source.indexOf(token.raw, cursor);
-		if (at < 0) return "unplaced";
+		// An http(s) autolink's text comes back HTML-escaped; only a refused link must be placed.
+		if (at < 0) {
+			if (holdsRefused(token)) return "unplaced";
+			continue;
+		}
 		if (isRefused(token)) return { token, at: offset + at };
 		const inner = firstRefused(childrenOf(token), token.raw, offset + at);
 		if (inner) return inner;

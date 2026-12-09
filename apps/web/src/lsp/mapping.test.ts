@@ -255,6 +255,12 @@ test("a refused link is rewritten where it stands, not in a code span holding th
 		"link https://d.example.test",
 	]);
 	expect(table?.value).toContain("`x@y.co`");
+	// An allowed autolink's parsed text is HTML-escaped, so it is not in the source as written.
+	const [plain] = toMarkdown({
+		kind: "plaintext",
+		value: '<img src="https://i.example.test/a.png"> **b**',
+	});
+	expect(new Marked().parse(plain?.value ?? "")).toContain("**b**");
 });
 
 test("a web link beside a refused one is still a link", () => {
