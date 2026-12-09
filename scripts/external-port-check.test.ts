@@ -83,8 +83,8 @@ describe("external-port-check", () => {
 				"udp-192.0.2.10": ports("192.0.2.10", "161/open/udp//snmp///"),
 			},
 		});
-		expect(out).toContain("FAIL  tcp/8443 on 192.0.2.10");
-		expect(out).toContain("FAIL  udp/161 on 192.0.2.10");
+		expect(out).toContain("FAIL  tcp/8443 answers on 192.0.2.10");
+		expect(out).toContain("FAIL  udp/161 answers on 192.0.2.10");
 		expect(out).not.toContain("PASS");
 		expect(status).toBe(1);
 	});
@@ -139,7 +139,7 @@ describe("external-port-check", () => {
 		]);
 		expect(tcp[2]).toMatch(/^-6 /);
 		expect(tcp[0]).not.toMatch(/(^| )-6 /);
-		expect(out).toContain("FAIL  tcp/9090 on 2001:db8::10");
+		expect(out).toContain("FAIL  tcp/9090 answers on 2001:db8::10");
 		expect(out).not.toContain("PASS");
 		expect(status).toBe(1);
 	});

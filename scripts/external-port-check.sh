@@ -105,12 +105,12 @@ for address in "${addresses[@]}"; do
         'timeout 3 bash -c "exec 3<>/dev/tcp/$0/{}" 2>/dev/null && echo {}' "${address}" | sort -n)
   fi
   for port in "${open_tcp[@]}"; do
-    if is_allowed "${port}"; then echo "ok    tcp/${port} on ${address} answers (allowed)"
-    else echo "FAIL  tcp/${port} on ${address} answers and is not allowed"; status=1; fi
+    if is_allowed "${port}"; then echo "ok    tcp/${port} answers on ${address} (allowed)"
+    else echo "FAIL  tcp/${port} answers on ${address} and is not allowed"; status=1; fi
   done
   for port in "${open_udp[@]}"; do
-    if is_allowed "${port}"; then echo "ok    udp/${port} on ${address} answers (allowed)"
-    else echo "FAIL  udp/${port} on ${address} answers and is not allowed"; status=1; fi
+    if is_allowed "${port}"; then echo "ok    udp/${port} answers on ${address} (allowed)"
+    else echo "FAIL  udp/${port} answers on ${address} and is not allowed"; status=1; fi
   done
   if [ $(( ${#open_tcp[@]} + ${#open_udp[@]} )) -eq 0 ]; then
     echo "FAIL  nothing answered on ${address}; check the address and that this machine can reach it."
