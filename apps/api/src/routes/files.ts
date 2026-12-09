@@ -292,12 +292,23 @@ export function registerFileRoutes(
 			if (!parsed.success || type === null) {
 				return sendError(reply, 400, "VALIDATION_FAILED", "that is not an image path");
 			}
+			// An image takes one of the same relay slots a file read takes, so a
+			// student cannot pile up 5 MiB buffers (SPEC.md §24.2). The slot is
+			// held until the response closes, and the agent read is dropped with
+			// the browser. The timeout covers the body read as well as the headers.
+			const browserGone = claimRelay(scope.workspaceId, reply);
+			if (!browserGone) return;
 			let response: Response;
 			try {
 				response = await scope.agent.fetchRaw(
 					"GET",
 					agentUrl(scope.slug, "image", { path: parsed.data }),
-					{ signal: AbortSignal.timeout(AGENT_TIMEOUT_MS) },
+					{
+						signal: AbortSignal.any([
+							browserGone,
+							AbortSignal.timeout(AGENT_TIMEOUT_MS),
+						]),
+					},
 				);
 			} catch (error) {
 				return sendAgentError(reply, error);

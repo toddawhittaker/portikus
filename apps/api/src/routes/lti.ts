@@ -271,6 +271,13 @@ export function registerLtiRoutes(
 				.where("user_id", "=", userId)
 				.executeTakeFirst();
 			if (removal) return false;
+			// The course row lock above keeps this read current until the write.
+			const before = await trx
+				.selectFrom("lti_memberships")
+				.select("role")
+				.where("context_id", "=", course.id)
+				.where("user_id", "=", userId)
+				.executeTakeFirst();
 			await trx
 				.insertInto("lti_memberships")
 				.values({
@@ -285,6 +292,21 @@ export function registerLtiRoutes(
 						.doUpdateSet({ role: launch.role, last_launch_at: now }),
 				)
 				.execute();
+			if (before && before.role !== launch.role) {
+				// Ids and roles only (SPEC.md 24.11, ADR 0012).
+				await recordAudit(trx, {
+					actor: `user:${userId}`,
+					target: userId,
+					action: "course.role_changed",
+					result: "ok",
+					metadata: {
+						contextId: course.id,
+						from: before.role,
+						to: launch.role,
+						source: "launch",
+					},
+				});
+			}
 			// A closed course does not freeze its instructors (SPEC.md 5.2).
 			return course.closed_at === null || launch.role === "instructor";
 		});

@@ -1171,6 +1171,77 @@ dbTest(
 	30000,
 );
 
+// SPEC.md §24.2: a chat image takes one of the workspace's four relay slots,
+// the same four an ordinary file read takes, and gives it back when the
+// browser goes away.
+dbTest(
+	"chat image reads share the four relay slots and give one back when the browser leaves",
+	async () => {
+		let open = 0;
+		const stub = await startStub((request, response) => {
+			if (request.url?.includes("slow.png")) {
+				open += 1;
+				response.socket?.once("close", () => {
+					open -= 1;
+				});
+				// Headers, then a body that never ends.
+				response.writeHead(200, { "content-type": "image/png" });
+				response.write("start");
+				return;
+			}
+			response.writeHead(200, { "content-type": "image/png" });
+			response.end("done");
+		});
+		const port = (stub.address() as AddressInfo).port;
+		const other = await appAgainst(port);
+		const base = `${other.origin}/workspaces/${workspaceId}/projects/${projectId}`;
+		const waiting: { leave: () => void }[] = [];
+		try {
+			for (let i = 0; i < 4; i += 1) {
+				// The route answers only once it has the whole image, so there
+				// are no headers to wait for: the request just stays open.
+				const request = httpGet(`${base}/image?path=slow.png`, {
+					agent: false,
+					headers: { cookie: alice.cookieHeader() },
+				});
+				request.on("error", () => {});
+				waiting.push({ leave: () => request.destroy() });
+			}
+			await vi.waitFor(() => expect(open).toBe(4));
+
+			// A fifth image, and an ordinary file read, are both refused.
+			const fifth = await fetch(`${base}/image?path=ok.png`, {
+				headers: { cookie: alice.cookieHeader() },
+			});
+			expect(fifth.status).toBe(429);
+			expect(((await fifth.json()) as { code: string }).code).toBe("TOO_MANY_RELAYS");
+			const file = await fetch(`${base}/file?path=ok.txt`, {
+				headers: { cookie: alice.cookieHeader() },
+			});
+			expect(file.status).toBe(429);
+			await file.body?.cancel();
+			expect(open).toBe(4);
+
+			// The browser goes away: every upstream read is dropped with it.
+			for (const request of waiting) request.leave();
+			await vi.waitFor(() => expect(open).toBe(0));
+
+			// The slots came back.
+			const next = await fetch(`${base}/image?path=ok.png`, {
+				headers: { cookie: alice.cookieHeader() },
+			});
+			expect(next.status).toBe(200);
+			expect(await next.text()).toBe("done");
+		} finally {
+			for (const request of waiting) request.leave();
+			await other.close();
+			stub.closeAllConnections();
+			await new Promise<void>((resolve) => stub.close(() => resolve()));
+		}
+	},
+	30000,
+);
+
 // --- The fake agent's own behaviour ---------------------------------------
 
 dbTest("the fake agent takes only a literal * as If-None-Match", async () => {

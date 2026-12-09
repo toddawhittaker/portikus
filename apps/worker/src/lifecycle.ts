@@ -7,6 +7,8 @@ import {
 	isSystemTimezone,
 	type PendingOperation,
 	STOP_FAILED_ERROR_CODE,
+	type StartInstanceResponse,
+	type StopInstanceResponse,
 	type WorkspaceState,
 } from "@portikus/contracts";
 import { type Database, recordAudit } from "@portikus/db";
@@ -246,9 +248,9 @@ export async function createWorkspace(
 		recoveryGiB: recoveryGiBOf(ws.quota_config, config),
 	};
 	for (let attempt = 0; ; attempt++) {
+		let result: CreateInstanceResponse;
 		try {
-			const result = await controller.create(request);
-			return await markProvisioned(db, ws.id, result, request.recoveryGiB, attempt + 1);
+			result = await controller.create(request);
 		} catch (e) {
 			const err = toControllerError(e);
 			const delay = retryDelaysMs[attempt];
@@ -259,6 +261,8 @@ export async function createWorkspace(
 			if (err.code === "POOL_FULL") return await refuseForFullPool(db, ws, err);
 			return await markProvisionFailed(db, ws.id, err, attempt + 1);
 		}
+		// Outside the try: a database error here is not a failed create (SPEC.md §24.11).
+		return await markProvisioned(db, ws.id, result, request.recoveryGiB, attempt + 1);
 	}
 }
 
@@ -270,36 +274,38 @@ async function markProvisioned(
 	recoveryGiB: number,
 	attempts: number,
 ): Promise<string | null> {
-	const updated = await casUpdate(
-		db,
-		id,
-		"provisioning",
-		{
-			state: "stopped",
-			image_version: result.imageFingerprint,
-			quota_config: JSON.stringify({
-				...result.quota,
-				recoveryGiB,
-			}),
-			quota_applied: JSON.stringify(result.quota),
-			error_code: null,
-			error_message: null,
-		},
-		new Date(),
-	);
-	if (!updated) return null;
-	await recordAudit(db, {
-		actor: "worker",
-		target: id,
-		action: "workspace.provisioned",
-		result: "ok",
-		metadata: {
-			imageFingerprint: result.imageFingerprint,
-			created: result.created,
-			attempts,
-		},
+	return db.transaction().execute(async (trx) => {
+		const updated = await casUpdate(
+			trx,
+			id,
+			"provisioning",
+			{
+				state: "stopped",
+				image_version: result.imageFingerprint,
+				quota_config: JSON.stringify({
+					...result.quota,
+					recoveryGiB,
+				}),
+				quota_applied: JSON.stringify(result.quota),
+				error_code: null,
+				error_message: null,
+			},
+			new Date(),
+		);
+		if (!updated) return null;
+		await recordAudit(trx, {
+			actor: "worker",
+			target: id,
+			action: "workspace.provisioned",
+			result: "ok",
+			metadata: {
+				imageFingerprint: result.imageFingerprint,
+				created: result.created,
+				attempts,
+			},
+		});
+		return result.created ? "created" : "adopted existing instance";
 	});
-	return result.created ? "created" : "adopted existing instance";
 }
 
 /** Record a full storage pool on a row that stays in provisioning. */
@@ -310,24 +316,26 @@ async function refuseForFullPool(
 ): Promise<string | null> {
 	// Audit only the first refusal, so a long wait is one row, not one per sweep.
 	if (ws.error_code === "POOL_FULL") return null;
-	const refused = await casUpdate(
-		db,
-		ws.id,
-		"provisioning",
-		{ error_code: err.code, error_message: userMessage(err.code) },
-		new Date(),
-	);
-	if (!refused) return null;
-	await recordAudit(db, {
-		actor: "worker",
-		target: ws.id,
-		action: "workspace.provision_refused",
-		result: "refused",
-		metadata: {
-			errorCode: err.code,
-		},
+	return db.transaction().execute(async (trx) => {
+		const refused = await casUpdate(
+			trx,
+			ws.id,
+			"provisioning",
+			{ error_code: err.code, error_message: userMessage(err.code) },
+			new Date(),
+		);
+		if (!refused) return null;
+		await recordAudit(trx, {
+			actor: "worker",
+			target: ws.id,
+			action: "workspace.provision_refused",
+			result: "refused",
+			metadata: {
+				errorCode: err.code,
+			},
+		});
+		return "create refused: storage pool full";
 	});
-	return "create refused: storage pool full";
 }
 
 /** Move a row whose create failed to error and audit it. */
@@ -337,30 +345,32 @@ async function markProvisionFailed(
 	err: ControllerClientError,
 	attempts: number,
 ): Promise<string | null> {
-	const updated = await casUpdate(
-		db,
-		id,
-		"provisioning",
-		{
-			state: "error",
-			error_code: err.code,
-			error_message: userMessage(err.code),
-		},
-		new Date(),
-	);
-	if (!updated) return null;
-	await recordAudit(db, {
-		actor: "worker",
-		target: id,
-		action: "workspace.provision_failed",
-		result: "failed",
-		metadata: {
-			errorCode: err.code,
-			message: err.message,
-			attempts,
-		},
+	return db.transaction().execute(async (trx) => {
+		const updated = await casUpdate(
+			trx,
+			id,
+			"provisioning",
+			{
+				state: "error",
+				error_code: err.code,
+				error_message: userMessage(err.code),
+			},
+			new Date(),
+		);
+		if (!updated) return null;
+		await recordAudit(trx, {
+			actor: "worker",
+			target: id,
+			action: "workspace.provision_failed",
+			result: "failed",
+			metadata: {
+				errorCode: err.code,
+				message: err.message,
+				attempts,
+			},
+		});
+		return "create failed";
 	});
-	return "create failed";
 }
 
 /**
@@ -415,8 +425,9 @@ export async function startInstance(
 	// agent is about to be given.
 	const agentToken = await rotateAgentToken(db, ws.id);
 
+	let result: StartInstanceResponse;
 	try {
-		const result = await controller.start(ws.incus_instance_name, {
+		result = await controller.start(ws.incus_instance_name, {
 			timeoutSeconds: config.START_TIMEOUT_SECONDS,
 			agentToken,
 			hostname: ws.label,
@@ -427,52 +438,58 @@ export async function startInstance(
 			cpuAllowance: await heldAllowance(db, ws.id),
 			docker: await dockerStartConfig(db),
 		});
-		const updated = await casUpdate(
-			db,
-			ws.id,
-			"starting",
-			{ state: "running", agent_address: result.ipv4, ...startedNow(new Date()) },
-			new Date(),
-		);
-		if (updated) {
-			await recordAudit(db, {
-				actor: "worker",
-				target: ws.id,
-				action: "workspace.start",
-				result: "ok",
-				metadata: { ipv4: result.ipv4 },
-			});
-		}
 	} catch (e) {
 		const err = toControllerError(e);
-		const failed = await casUpdate(
-			db,
-			ws.id,
-			"starting",
-			{
-				state: "error",
-				error_code: err.code,
-				error_message: userMessage(err.code),
-			},
-			new Date(),
-		);
+		const failed = await db.transaction().execute(async (trx) => {
+			const moved = await casUpdate(
+				trx,
+				ws.id,
+				"starting",
+				{
+					state: "error",
+					error_code: err.code,
+					error_message: userMessage(err.code),
+				},
+				new Date(),
+			);
+			await recordAudit(trx, {
+				actor: "worker",
+				target: ws.id,
+				action: "workspace.start_failed",
+				result: "failed",
+				metadata: {
+					errorCode: err.code,
+					message: err.message,
+				},
+			});
+			return moved;
+		});
 		if (failed && lastRetry) {
 			log.warn(
 				{ workspaceId: ws.id, retries: MAX_START_RETRIES, errorCode: err.code },
 				"no more automatic start retries",
 			);
 		}
-		await recordAudit(db, {
+		return;
+	}
+	// Outside the try: a database error here is not a failed start (SPEC.md §24.11).
+	await db.transaction().execute(async (trx) => {
+		const updated = await casUpdate(
+			trx,
+			ws.id,
+			"starting",
+			{ state: "running", agent_address: result.ipv4, ...startedNow(new Date()) },
+			new Date(),
+		);
+		if (!updated) return;
+		await recordAudit(trx, {
 			actor: "worker",
 			target: ws.id,
-			action: "workspace.start_failed",
-			result: "failed",
-			metadata: {
-				errorCode: err.code,
-				message: err.message,
-			},
+			action: "workspace.start",
+			result: "ok",
+			metadata: { ipv4: result.ipv4 },
 		});
-	}
+	});
 }
 
 /**
@@ -586,13 +603,42 @@ export async function doStop(
 	ws: { id: string; incus_instance_name: string | null },
 ): Promise<void> {
 	if (!ws.incus_instance_name) return;
+	let result: StopInstanceResponse;
 	try {
-		const result = await controller.stop(
-			ws.incus_instance_name,
-			config.STOP_TIMEOUT_SECONDS,
-		);
+		result = await controller.stop(ws.incus_instance_name, config.STOP_TIMEOUT_SECONDS);
+	} catch (e) {
+		const err = toControllerError(e);
+		await db.transaction().execute(async (trx) => {
+			await casUpdate(
+				trx,
+				ws.id,
+				"stopping",
+				{
+					state: "error",
+					// The sweep does not retry a failed stop by itself (SPEC.md §6.5).
+					error_code: STOP_FAILED_ERROR_CODE,
+					error_message: userMessage(err.code),
+				},
+				// The stop may have taken minutes; stamp when it ended.
+				new Date(),
+			);
+			await recordAudit(trx, {
+				actor: "worker",
+				target: ws.id,
+				action: "workspace.stop_failed",
+				result: "failed",
+				metadata: {
+					errorCode: err.code,
+					message: err.message,
+				},
+			});
+		});
+		return;
+	}
+	// Outside the try: a database error here is not a failed stop (SPEC.md §24.11).
+	await db.transaction().execute(async (trx) => {
 		await casUpdate(
-			db,
+			trx,
 			ws.id,
 			"stopping",
 			{
@@ -606,48 +652,23 @@ export async function doStop(
 		);
 		// The stop happened, so record it even if another pass already
 		// moved the row out of 'stopping' (SPEC.md §6.5).
-		await recordAudit(db, {
+		await recordAudit(trx, {
 			actor: "worker",
 			target: ws.id,
 			action: "workspace.stop",
 			result: "ok",
 			metadata: { forced: result.forced },
 		});
-		await clearGuardAtStop(db, ws.id);
 		if (result.forced) {
-			await recordAudit(db, {
+			await recordAudit(trx, {
 				actor: "worker",
 				target: ws.id,
 				action: "workspace.force_stop",
 				result: "ok",
 			});
 		}
-	} catch (e) {
-		const err = toControllerError(e);
-		await casUpdate(
-			db,
-			ws.id,
-			"stopping",
-			{
-				state: "error",
-				// The sweep does not retry a failed stop by itself (SPEC.md §6.5).
-				error_code: STOP_FAILED_ERROR_CODE,
-				error_message: userMessage(err.code),
-			},
-			// The stop may have taken minutes; stamp when it ended.
-			new Date(),
-		);
-		await recordAudit(db, {
-			actor: "worker",
-			target: ws.id,
-			action: "workspace.stop_failed",
-			result: "failed",
-			metadata: {
-				errorCode: err.code,
-				message: err.message,
-			},
-		});
-	}
+	});
+	await clearGuardAtStop(db, ws.id);
 }
 
 /** What the student sees when a replace fails after the home was touched (SPEC.md §28). */
@@ -668,7 +689,9 @@ const OPERATION_FAILED_MESSAGE: Record<PendingOperation, string> = {
  * Run one maintenance operation on a stopped or errored workspace, clear it,
  * and audit the result (SPEC.md §16.4, §17.2, §24.11; ADR 0021). A failure
  * clears it too, so a broken controller is not retried every second, and
- * leaves the workspace in error with a message for the student.
+ * leaves the workspace in error with a message for the student. Each outcome
+ * and its audit row commit together; if they cannot, the operation stays
+ * pending and the next sweep runs it again (SPEC.md §24.11).
  */
 export async function runOperation(
 	db: Kysely<Database>,
@@ -692,8 +715,8 @@ export async function runOperation(
 		operation: ws.pending_operation,
 		requestedBy: ws.pending_operation_by,
 	};
+	let imageFingerprint: string | null = null;
 	try {
-		let imageFingerprint: string | null = null;
 		if (isReset) {
 			await controller.resetDocker(ws.incus_instance_name, {
 				dockerGiB: ws.dockerGiB,
@@ -705,8 +728,35 @@ export async function runOperation(
 			});
 			imageFingerprint = result.imageFingerprint;
 		}
+	} catch (e) {
+		const err = toControllerError(e);
+		await db.transaction().execute(async (trx) => {
+			await casUpdate(
+				trx,
+				ws.id,
+				ws.state,
+				{
+					...clear,
+					state: "error",
+					error_code: err.code,
+					error_message: OPERATION_FAILED_MESSAGE[ws.pending_operation],
+				},
+				new Date(),
+			);
+			await recordAudit(trx, {
+				actor: "worker",
+				target: ws.id,
+				action: isReset ? "workspace.docker_reset_failed" : "workspace.rebuild_failed",
+				result: "failed",
+				metadata: { ...metadata, errorCode: err.code },
+			});
+		});
+		return;
+	}
+	// Outside the try: a database error here is not a failed operation (SPEC.md §24.11).
+	await db.transaction().execute(async (trx) => {
 		await casUpdate(
-			db,
+			trx,
 			ws.id,
 			ws.state,
 			{
@@ -718,33 +768,12 @@ export async function runOperation(
 			},
 			new Date(),
 		);
-		await recordAudit(db, {
+		await recordAudit(trx, {
 			actor: "worker",
 			target: ws.id,
 			action: isReset ? "workspace.docker_reset" : "workspace.rebuilt",
 			result: "ok",
 			metadata: imageFingerprint ? { ...metadata, imageFingerprint } : metadata,
 		});
-	} catch (e) {
-		const err = toControllerError(e);
-		await casUpdate(
-			db,
-			ws.id,
-			ws.state,
-			{
-				...clear,
-				state: "error",
-				error_code: err.code,
-				error_message: OPERATION_FAILED_MESSAGE[ws.pending_operation],
-			},
-			new Date(),
-		);
-		await recordAudit(db, {
-			actor: "worker",
-			target: ws.id,
-			action: isReset ? "workspace.docker_reset_failed" : "workspace.rebuild_failed",
-			result: "failed",
-			metadata: { ...metadata, errorCode: err.code },
-		});
-	}
+	});
 }

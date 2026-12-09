@@ -2,6 +2,7 @@
  * Routing, protocol mapping and the untrusted-content rules (SPEC.md §13.6).
  */
 import type * as Monaco from "monaco-editor";
+import { Marked } from "monaco-editor/base/common/marked/marked.js";
 import { expect, test } from "vitest";
 import { sanitizeMarkdown } from "../markdown/sanitize.js";
 import { statusView, TOO_LARGE_MESSAGE } from "./CodeHelpStatus.js";
@@ -184,6 +185,71 @@ test("a link after a literal backslash is still filtered", () => {
 	expect(sanitizeMarkdown("!\\\\[a](file:///x)")).toBe("!\\\\a");
 	// An image with a non-http target keeps its alt text and loses the target.
 	expect(sanitizeMarkdown("![a](file:///x)")).toBe("!a");
+});
+
+/** Every link and image target Monaco's own Markdown parser finds. */
+function targetsMonacoSees(markdown: string): string[] {
+	const marked = new Marked();
+	const targets: string[] = [];
+	marked.walkTokens(marked.lexer(markdown, { ...marked.defaults }), (token) => {
+		if (token.type === "link" || token.type === "image") {
+			targets.push(`${token.type} ${token.href}`);
+		}
+	});
+	return targets;
+}
+
+test("a link Monaco would draw to anything but http(s) is plain text", () => {
+	// Email autolinks become mailto: links in Monaco, and link text with
+	// brackets or code in it gets past a pattern match on the source.
+	for (const [markdown, shown] of [
+		["write to <student@example.test>", "student@example.test"],
+		["write to bare@example.test today", "bare@example.test"],
+		["<MAILTO:x@example.test>", "x@example.test"],
+		["[outer [nested] link](file:///etc/hosts)", "outer [nested] link"],
+		["[escaped \\] bracket](file:///etc/hosts)", "escaped ] bracket"],
+		["[`]` code](command:x)", "]"],
+		["[r][ref]\n\n[ref]:\n  file:///etc/hosts", "r"],
+	] as const) {
+		const [part] = toMarkdown({ kind: "markdown", value: markdown });
+		expect(targetsMonacoSees(part?.value ?? ""), markdown).toEqual([]);
+		expect(new Marked().parse(part?.value ?? ""), markdown).toContain(shown);
+	}
+	for (const content of ["mail bare@example.test", ["mail bare@example.test"]]) {
+		const [part] = toMarkdown(content);
+		expect(targetsMonacoSees(part?.value ?? "")).toEqual([]);
+	}
+	const [plain] = toMarkdown({ kind: "plaintext", value: "mail bare@example.test" });
+	expect(targetsMonacoSees(plain?.value ?? "")).toEqual([]);
+});
+
+test("a refused link that cannot be found in the source makes the whole part text", () => {
+	// A list item's lines are read without their indent, so the link's source
+	// is not in the text as written; and past the rewrite limit, nothing is left to chance.
+	for (const markdown of [
+		"- [a [x]\n  b](file:///etc/hosts) **bold**",
+		Array.from({ length: 101 }, (_, n) => `<user${n}@example.test>`).join(" "),
+	]) {
+		const [part] = toMarkdown({ kind: "markdown", value: markdown });
+		expect(targetsMonacoSees(part?.value ?? ""), markdown).toEqual([]);
+		expect(part?.value).not.toMatch(/(^|[^\\])[[<]/);
+	}
+	const [list] = toMarkdown({
+		kind: "markdown",
+		value: "- [a [x]\n  b](file:///etc/hosts) **bold**",
+	});
+	expect(list?.value).toContain("\\*\\*bold\\*\\*");
+});
+
+test("a web link beside a refused one is still a link", () => {
+	const [part] = toMarkdown({
+		kind: "markdown",
+		value: "**see** [docs](https://docs.example.test) or <a@example.test>",
+	});
+	expect(targetsMonacoSees(part?.value ?? "")).toEqual([
+		"link https://docs.example.test",
+	]);
+	expect(part?.value).toContain("**see**");
 });
 
 test("plain text and code blocks cannot become links or HTML", () => {

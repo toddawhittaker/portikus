@@ -23,6 +23,7 @@ import {
 	type RootShellPipe,
 	rootShellSessionValid,
 	SESSION_CHECK_INTERVAL_MS,
+	SESSION_DEADLINE_MS,
 } from "./pipe.js";
 
 /**
@@ -107,7 +108,10 @@ beforeEach(async () => {
 	auth.sessionGate.mockReturnValue(null);
 	const dir = mkdtempSync(join(tmpdir(), "portikus-root-shell-"));
 	fake = await startFakeRootShell(join(dir, "helper.sock"));
-	vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setInterval", "Date"] });
+	vi.useFakeTimers({
+		shouldAdvanceTime: true,
+		toFake: ["setInterval", "Date", "performance"],
+	});
 	helper = await connectRootShellHelper(fake.socketPath);
 	helper.write(
 		encodeJsonFrame(FrameType.OPEN, {
@@ -250,6 +254,60 @@ test("a failing database ends the shell only after about a minute of failed chec
 	expect(fake.connections[0]?.frames).toEqual([]);
 });
 
+/** A session check that never settles, as a database connection that went silent. */
+function stallChecks(): void {
+	auth.loadSession.mockReturnValue(new Promise(() => {}));
+}
+
+test("a session check that never settles still ends the shell at the deadline, as a hang-up", async () => {
+	stallChecks();
+	await vi.advanceTimersByTimeAsync(SESSION_DEADLINE_MS - SESSION_CHECK_INTERVAL_MS);
+	expect(browser.closeCode).toBeNull();
+	await vi.advanceTimersByTimeAsync(SESSION_CHECK_INTERVAL_MS * 2);
+	await until(() => browser.closeCode !== null);
+	// Only a hang-up: no end frame, so a tmux running database maintenance survives.
+	expect(browser.closeCode).toBe(CloseCode.SERVER_ERROR);
+	browser.type("after\r");
+	expect(await pipe.done).toBe("database_lost");
+	expect(fake.connections[0]?.endReason).toBeNull();
+	expect(fake.connections[0]?.frames).toEqual([]);
+	expect(browser.output()).not.toContain("after");
+});
+
+test("at most one session check is in flight, whatever the ticks and keystrokes", async () => {
+	stallChecks();
+	for (let i = 0; i < 5; i += 1) {
+		await vi.advanceTimersByTimeAsync(SESSION_CHECK_INTERVAL_MS);
+		browser.type("x");
+	}
+	expect(auth.loadSession).toHaveBeenCalledTimes(1);
+	pipe.stop();
+	await pipe.done;
+});
+
+test("input is dropped once the deadline has passed, before the next tick", async () => {
+	stallChecks();
+	await vi.advanceTimersByTimeAsync(SESSION_CHECK_INTERVAL_MS * 2);
+	const start = performance.now();
+	const now = vi.spyOn(performance, "now").mockReturnValue(start + SESSION_DEADLINE_MS);
+	browser.type("late\r");
+	expect(browser.closeCode).toBe(CloseCode.SERVER_ERROR);
+	now.mockRestore();
+	expect(await pipe.done).toBe("database_lost");
+	expect(browser.output()).not.toContain("late");
+});
+
+test("an explicit revocation answering while an earlier check is pending still sends end at once", async () => {
+	let settle: (user: AuthUser | null) => void = () => {};
+	auth.loadSession.mockReturnValue(new Promise((resolve) => (settle = resolve)));
+	await vi.advanceTimersByTimeAsync(SESSION_CHECK_INTERVAL_MS * 3);
+	settle(null);
+	await until(() => browser.closeCode !== null);
+	expect(browser.closeCode).toBe(CloseCode.SESSION_ENDED);
+	expect(await pipe.done).toBe("session_ended");
+	expect(fake.connections[0]?.frames).toEqual(["end"]);
+});
+
 test("revocation resumes a helper paused by a lagging browser before sending end", async () => {
 	browser.bufferedAmount = 10 * 1024 * 1024;
 	browser.type("x");
@@ -273,9 +331,9 @@ test("revocation resumes a helper paused by a lagging browser before sending end
 	expect(fake.connections[0]?.endReason).toBe("session_ended");
 });
 
-test("one good check resets the failure count", async () => {
+test("one good check restarts the deadline", async () => {
 	auth.loadSession.mockRejectedValue(new Error("database down"));
-	for (let i = 1; i < MAX_FAILED_CHECKS; i += 1) {
+	for (let i = 2; i < MAX_FAILED_CHECKS; i += 1) {
 		await vi.advanceTimersByTimeAsync(SESSION_CHECK_INTERVAL_MS);
 	}
 	auth.loadSession.mockResolvedValueOnce(ADMIN);
