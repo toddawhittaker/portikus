@@ -495,6 +495,11 @@ no passing tree, so the epic's push run after the merge runs the browser
 tests in full, as does the epic's pull request into `main`. Task agents
 still run the specs for every page they touch before opening a pull
 request.
+When several task pull requests into one epic are ready at once, the
+orchestrator lands them as one merge train (a branch merging them all,
+one pull request, the originals closed) so they share one run instead of
+queuing behind the runner limit (`.claude/skills/epic-run/SKILL.md`,
+step 8).
 
 - **Secret scan**: gitleaks over the full history of the branch.
 - **Docs links**: `scripts/check-docs-links.py` fails when a relative link
