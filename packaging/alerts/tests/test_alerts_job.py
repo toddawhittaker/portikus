@@ -622,8 +622,10 @@ class Seed(Host):
         self.assertEqual(code, 0)
         self.assertIn("notify.json kept", out)
         self.assertEqual(Path(self.path(aj.NOTIFY_FILE)).read_text(), before)
-        self.assertEqual(Path(self.proxy()).read_text(), aj.render_proxy(full_settings()))
-        code, out = self.seed({})
+        # The setup value goes to the install-time file, whose host the proxy also allows.
+        operator = aj.legacy_file("", "", "https://other.example.com/x")
+        self.assertEqual(Path(self.proxy()).read_text(), aj.render_proxy(full_settings(), operator))
+        code, out = self.seed({"webhookUrl": "https://other.example.com/x"})
         self.assertIn("alerts.conf unchanged", out)
 
     def test_bad_values_write_nothing(self):
@@ -632,7 +634,88 @@ class Seed(Host):
             code, _ = self.seed(given)
             self.assertEqual(code, 2, given)
             self.assertFalse(os.path.exists(self.path(aj.NOTIFY_FILE)))
+            self.assertFalse(os.path.exists(self.path(aj.OPERATOR_FILE)))
         self.assert_no_secret(self.journal.getvalue())
+
+
+class OperatorFile(Host):
+    """SPEC.md section 20.3: the install-time channels kept alerts also go to.
+
+    Setup writes notify-operator.json from secrets.yaml or alerts.env only;
+    nothing the Notifications page sends rewrites it, and the proxy keeps its
+    hosts open whatever the page asks for.
+    """
+
+    OPERATOR_HOOK = "https://operator.example.com/fake-webhook-secret"
+
+    def seed(self, given):
+        out = io.StringIO()
+        with contextlib.redirect_stderr(self.journal):
+            code = self.runner.run_seed(io.StringIO(json.dumps(given)), out)
+        return code, out.getvalue()
+
+    def operator(self):
+        return json.loads(Path(self.path(aj.OPERATOR_FILE)).read_text())
+
+    def test_setup_writes_it_from_secrets_yaml_even_when_the_page_owns_notify_json(self):
+        self.store(aj.OFF)
+        code, out = self.seed({"pushoverUserKey": USER_KEY, "pushoverAppToken": APP_TOKEN,
+                               "webhookUrl": self.OPERATOR_HOOK})
+        self.assertEqual(code, 0)
+        self.assertIn("notify.json kept", out)
+        self.assertIn("notify-operator.json changed", out)
+        self.assertEqual(self.notify(), aj.OFF)
+        self.assertEqual(self.operator(), aj.legacy_file(USER_KEY, APP_TOKEN, self.OPERATOR_HOOK))
+        self.assertEqual(stat.S_IMODE(os.stat(self.path(aj.OPERATOR_FILE)).st_mode), 0o640)
+        self.assertIn("dstdomain -n api.pushover.net operator.example.com", Path(self.proxy()).read_text())
+        code, out = self.seed({"pushoverUserKey": USER_KEY, "pushoverAppToken": APP_TOKEN,
+                               "webhookUrl": self.OPERATOR_HOOK})
+        self.assertIn("notify-operator.json unchanged", out)
+        self.assert_no_secret(out + self.journal.getvalue())
+
+    def test_setup_falls_back_to_alerts_env_and_follows_a_change(self):
+        Path(self.path(aj.ALERTS_ENV)).write_text(f"ALERT_WEBHOOK_URL={self.OPERATOR_HOOK}\n")
+        self.seed({})
+        self.assertEqual(self.operator()["alerts"]["webhook"], {"url": self.OPERATOR_HOOK})
+        self.seed({"pushoverUserKey": USER_KEY, "pushoverAppToken": APP_TOKEN})
+        self.assertEqual(self.operator(), aj.legacy_file(USER_KEY, APP_TOKEN, ""))
+        os.remove(self.path(aj.ALERTS_ENV))
+        self.seed({})
+        self.assertEqual(self.operator(), aj.OFF)
+
+    def test_a_page_request_never_rewrites_it_and_keeps_its_hosts_open(self):
+        self.seed({"webhookUrl": self.OPERATOR_HOOK})
+        before = Path(self.path(aj.OPERATOR_FILE)).read_text()
+        # An administrator turns every channel off, then points one elsewhere.
+        self.request(update_from(aj.OFF))
+        self.assertEqual(self.run_pending(), 0)
+        self.assertEqual(self.job_status()["state"], "succeeded")
+        self.assertEqual(self.notify(), aj.OFF)
+        self.assertEqual(Path(self.path(aj.OPERATOR_FILE)).read_text(), before)
+        self.assertIn("dstdomain -n operator.example.com", Path(self.proxy()).read_text())
+        settings = json.loads(json.dumps(aj.OFF))
+        settings["alerts"]["teams"] = {"url": TEAMS}
+        self.request(update_from(settings), JOB2)
+        self.run_pending()
+        self.assertEqual(Path(self.path(aj.OPERATOR_FILE)).read_text(), before)
+        self.assertIn("dstdomain -n operator.example.com teams.example.net", Path(self.proxy()).read_text())
+
+    def test_a_restore_never_rewrites_it_and_keeps_its_hosts_open(self):
+        self.seed({"webhookUrl": self.OPERATOR_HOOK})
+        before = Path(self.path(aj.OPERATOR_FILE)).read_text()
+        with contextlib.redirect_stderr(self.journal):
+            code = self.runner.run_restore(io.StringIO(json.dumps(aj.OFF)), io.StringIO())
+        self.assertEqual(code, 0)
+        self.assertEqual(Path(self.path(aj.OPERATOR_FILE)).read_text(), before)
+        self.assertIn("dstdomain -n operator.example.com", Path(self.proxy()).read_text())
+
+    def test_an_unreadable_operator_file_still_lets_the_page_change(self):
+        Path(self.path(aj.OPERATOR_FILE)).write_text("{")
+        self.request(update_from(full_settings()))
+        self.run_pending()
+        self.assertEqual(self.job_status()["state"], "succeeded")
+        self.assertEqual(Path(self.proxy()).read_text(), aj.render_proxy(full_settings()))
+        self.assertIn("notify-operator.json is not a valid settings file", self.journal.getvalue())
 
 
 class Restore(Host):

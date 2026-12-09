@@ -407,6 +407,11 @@ interface SettingsTable {
 	staff_only: Generated<boolean>;
 	/** When the weekly administrator digest last went out; null until the first. */
 	digest_sent_at: ColumnType<Date | null, string | null | undefined, string | null>;
+	/**
+	 * The time of the newest kept administrator alert the worker has sent off
+	 * the site (SPEC.md section 20.3); it moves only after a send succeeds.
+	 */
+	alert_kept_forwarded_at: ColumnType<Date, string | undefined, string>;
 	/** When the worker last found the workspace controller answering. */
 	controller_checked_at: ColumnType<
 		Date | null,

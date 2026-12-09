@@ -140,6 +140,7 @@ describe("instructor feature tables", () => {
 					"0083_agent_provider_keys",
 					"0084_incident_settings",
 					"0085_workspace_process_stops",
+					"0090_alert_kept_forwarded",
 				]);
 				expect((await tables.execute(trx)).rows[0]?.n).toBe(6);
 				expect((await contextColumns.execute(trx)).rows[0]?.n).toBe(4);

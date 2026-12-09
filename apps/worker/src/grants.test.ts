@@ -206,6 +206,11 @@ describe("worker-grants.sql", () => {
 			expect(updatable?.has(flag), flag).toBe(true);
 	});
 
+	test("lets the worker move the kept-alert mark in settings (SPEC.md section 20.3)", () => {
+		const updatable = grantedColumns().get("settings")?.get("UPDATE");
+		expect(updatable?.has("alert_kept_forwarded_at")).toBe(true);
+	});
+
 	test("drops the membership in portikus before, not inside, its transaction", () => {
 		const [before, after] = grantsSql.split(/^BEGIN;$/m);
 		expect(before).toMatch(/REVOKE portikus FROM "portikus-worker"/);

@@ -3966,6 +3966,8 @@ Added by the 2026-12 security review (#2420): opening the root shell asks for a 
 
 Added by the 2026-12 security review (#2413): the immediate alert for a staff-authority change made with an API key or through MCP (section 20.4) goes to the alert channels the operator configured at install. A signed-in administrator cannot switch that alert off or silence it.
 
+Added by Epic 93 (#2767): setup writes those channels to `/etc/portikus/notify-operator.json` (root:portikus-notify, 0640) on every run, from the Pushover keys and webhook URL in `secrets.yaml`, or else the old `alerts.env`; nothing the Notifications page or a backup restore does rewrites it. The worker sends a kept alert to the channels in that file and in `notify.json`, once to a channel the two share, and the egress proxy always lets the install-time hosts through. The worker sends every kept alert newer than `settings.alert_kept_forwarded_at`, oldest first, and moves that mark only once an install-time channel took the alert (a page channel when the file sets none), so an alert raised while the worker is down goes out when it starts, and a failed send is tried again at each tick (every 30 seconds) while later kept alerts wait behind it. Within one run a retry goes only to the install-time channels; a worker restart during a retry may send it to the page's channels again. When neither file sets a channel the alert is passed over, as other alerts are. There is no delivery queue.
+
 ### 20.4 API keys, the operation catalog and the MCP server
 
 Added by Epic 68 (ADRs 0077, 0078 and 0079). An administrator or an
@@ -7620,6 +7622,10 @@ Migration `0024_process_snapshots` (section 20.1, Epic 21, ADR 0037): a new tabl
 - `0083_agent_provider_keys` (sections 10.6 and 24.8): `agent_provider_keys`, one row for each person and provider (`anthropic` or `openai`): `user_id` (cascades on delete), `key_sealed`, `key_hint` (the last four characters), `issued_at` and `issued_by` (set null on delete). A revoke deletes the row, so there is no revoked column. The worker has no grants on it.
 - `0084_incident_settings` (sections 5.1 and 24.11): `settings.audit_retention_hold` and `settings.staff_only`, boolean, not null, default false.
 - `0085_workspace_process_stops` (sections 20.1 and 24.11, ADR 0087): `workspace_process_stops`, an administrator's request to stop or kill one process: `workspace_id` (cascades on delete), `pid`, `start_ticks`, `signal` (`SIGTERM` or `SIGKILL`), `requested_by`, `requested_at`, and `outcome` with `done_at`, which are set together, once, by the worker. `outcome` is a fixed set and holds no text from the workspace.
+
+### Added by Epic 93
+
+- `0090_alert_kept_forwarded` (section 20.3): `settings.alert_kept_forwarded_at`, timestamptz, not null, default `now()`: the time of the newest kept administrator alert the worker has sent off the site. It starts at the upgrade, so no older kept alert is sent again. The worker has an update grant on this column.
 
 ## 27. API principles
 
