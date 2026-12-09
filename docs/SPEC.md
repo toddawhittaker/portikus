@@ -6569,6 +6569,8 @@ Audit logs must not contain secrets or full agent prompts by default.
 
 Added by the 2026-12 security review (#2508): the events this section lists must be audited. Every audit row carries the request ID that also appears on that request's journal log lines, so the two can be joined in central logging. Role grants, credential resets, trust and sign-in settings, backup-key access and the root shell write their audit row in the same transaction as the action, and the action does not happen if the row cannot be written. The authorization test matrix includes a valid staff API key and uses real IDs belonging to another user (section 30, Gate C).
 
+Added by Epic 92 (#2792): the worker writes each workspace provision, start, stop, rebuild and Docker reset outcome in the same transaction as the state change it records. If the two cannot be written, neither is: the row stays in its in-between state for the next sweep to resolve, and a database error after a good controller call is not recorded as a failed operation.
+
 Added by Epic 83: the audit table's `request_id` column holds the API's request ID for the request that wrote the row, the same `reqId` the journal lines carry, and is empty for rows written outside a request. Site jobs, certificate jobs and backup-key uploads write their request row before the request file or the helper call, and a request whose row cannot be written does not run; a request file that cannot be written leaves a `failed` row for the same job.
 
 Added by the 2026-12 security review (#2413): a staff-authority change made with an API key or through MCP also raises an immediate alert, besides its audit rows, and undoing it from a revoke or expire dialog writes audit rows of its own (section 20.4).
