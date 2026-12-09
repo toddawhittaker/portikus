@@ -457,6 +457,88 @@ dbTest("the owner ends a hold early; a second end changes nothing", async () => 
 	expect(row.last_activity_at).not.toBeNull();
 });
 
+// ── Holds spend the lifecycle budget (SPEC.md 6.4, 24.13) ──
+
+dbTest(
+	"setting a hold spends the lifecycle budget; ending one never does",
+	async () => {
+		const id = (await post("/workspaces", alice)).json().id;
+		const until = inHours(8);
+		// Twenty real changes: each moves the end, so each writes and audits.
+		for (let i = 0; i < 20; i++) {
+			const res = await keepRunning(id, alice, "PUT", {
+				until: new Date(Date.parse(until) + i * 1_000).toISOString(),
+			});
+			expect(res.statusCode).toBe(200);
+		}
+		const refused = await keepRunning(id, alice, "PUT", { until: inHours(9) });
+		expect(refused.statusCode).toBe(429);
+		expect(refused.json().code).toBe("RATE_LIMITED");
+		expect(Number(refused.headers["retry-after"])).toBeGreaterThan(0);
+		expect((await keepRunningAudits(id)).length).toBe(20);
+
+		// Start, stop and restart share the one budget.
+		expect((await post(`/workspaces/${id}/start`, alice)).statusCode).toBe(429);
+
+		// Ending the hold is never refused, even with the budget spent.
+		const ended = await keepRunning(id, alice, "DELETE");
+		expect(ended.statusCode).toBe(200);
+		expect(ended.json().keepRunningUntil).toBeNull();
+		const audits = await keepRunningAudits(id);
+		expect(audits.length).toBe(21);
+		expect(audits[20]?.[0]).toBe("workspace.keep_running_ended");
+	},
+);
+
+dbTest("a hold equal to the stored one writes and audits nothing", async () => {
+	const id = (await post("/workspaces", alice)).json().id;
+	const until = inHours(8);
+	const first = await keepRunning(id, alice, "PUT", { until });
+	expect(first.statusCode).toBe(200);
+	const before = await world.db
+		.selectFrom("workspaces")
+		.select(["updated_at", "last_activity_at", "idle_stop_at"])
+		.where("id", "=", id)
+		.executeTakeFirstOrThrow();
+	await world.db
+		.updateTable("workspaces")
+		.set({ idle_stop_at: inHours(0.05) })
+		.where("id", "=", id)
+		.execute();
+
+	const same = await keepRunning(id, alice, "PUT", { until });
+	expect(same.statusCode).toBe(200);
+	expect(same.json().keepRunningUntil).toBe(until);
+
+	const after = await world.db
+		.selectFrom("workspaces")
+		.select(["updated_at", "last_activity_at", "idle_stop_at"])
+		.where("id", "=", id)
+		.executeTakeFirstOrThrow();
+	expect(after.updated_at).toEqual(before.updated_at);
+	expect(after.last_activity_at).toEqual(before.last_activity_at);
+	// The repeat did not answer a "Still working?" either: it touched nothing.
+	expect(after.idle_stop_at).not.toBeNull();
+	expect((await keepRunningAudits(id)).length).toBe(1);
+});
+
+dbTest("ending a hold that is not there writes and audits nothing", async () => {
+	const id = (await post("/workspaces", alice)).json().id;
+	const before = await world.db
+		.selectFrom("workspaces")
+		.select(["updated_at", "last_activity_at"])
+		.where("id", "=", id)
+		.executeTakeFirstOrThrow();
+	expect((await keepRunning(id, alice, "DELETE")).statusCode).toBe(200);
+	const after = await world.db
+		.selectFrom("workspaces")
+		.select(["updated_at", "last_activity_at"])
+		.where("id", "=", id)
+		.executeTakeFirstOrThrow();
+	expect(after).toEqual(before);
+	expect(await keepRunningAudits(id)).toEqual([]);
+});
+
 dbTest("only the owner may set or end a hold", async () => {
 	const id = (await post("/workspaces", alice)).json().id;
 	const bob = new CookieJar();
