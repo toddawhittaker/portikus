@@ -447,6 +447,39 @@ for port in range(20000, 20600):
   fi
   check "the connection limit logs the workspace's address" test "$(net_logged portikus-ws-conn-limit)" -ge 1
 
+  # DNS to the VM's shared resolver has its own budget, in every egress mode:
+  # 5,000 queries for example.org from one UDP socket, then ten DNS-over-TCP
+  # connections held open at once, of which only the cap may connect.
+  net_dns_before=$(net_meter dns_over)
+  sec_exec a student "python3 -c '
+import socket
+q = bytes.fromhex(\"123401000001000000000000076578616d706c65036f72670000010001\")
+u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+for _ in range(5000):
+    u.sendto(q, (\"${net_bridge}\", 53))
+'" >/dev/null 2>&1
+  net_dns_after=$(net_meter dns_over)
+  if [ $((net_dns_after - net_dns_before)) -ge 1000 ]; then
+    ok "a flood of 5,000 DNS queries from a is cut at the per-workspace DNS limit (meter ${net_dns_before} to ${net_dns_after})"
+  else
+    bad "a flood of 5,000 DNS queries from a is cut at the per-workspace DNS limit (meter ${net_dns_before} to ${net_dns_after})"
+  fi
+  check "the DNS limit logs the workspace's address" test "$(net_logged portikus-ws-dns-limit)" -ge 1
+  sleep 6
+  net_dns_tcp_cap=$(printf '%s\n' "$net_limits_table" | grep -o 'add @dns_tcp { ip saddr ct count over [0-9]*' | awk '{ print $NF }')
+  check_output "a holds at most ${net_dns_tcp_cap:-?} DNS-over-TCP connections to the VM at once" "${net_dns_tcp_cap:-none}" \
+    sec_exec a student "python3 -c '
+import socket
+held = []
+for _ in range(10):
+    s = socket.socket(); s.settimeout(2)
+    try:
+        s.connect((\"${net_bridge}\", 53)); held.append(s)
+    except OSError:
+        pass
+print(len(held))
+'"
+
   # The limits hold per workspace and refill: b was never limited, and a recovers.
   check "b still reaches the npm registry while a is limited" \
     sec_exec b student "curl -sS -o /dev/null --max-time 20 https://registry.npmjs.org/"
