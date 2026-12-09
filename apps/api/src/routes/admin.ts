@@ -554,7 +554,7 @@ export function registerAdminRoutes(app: FastifyInstance, deps: ServerDeps): voi
 			// Re-enabling a staff account is a listed sensitive action (SPEC.md section 5.3).
 			if (
 				isStaff(target.role) &&
-				!(await requireStepUp(db, request, reply, { kind: "window" }))
+				!(await requireStepUp(trx, request, reply, { kind: "window" }))
 			) {
 				return "refused" as const;
 			}

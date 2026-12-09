@@ -468,6 +468,17 @@ describe("nextLink", () => {
 	])("%s gives %s", (header, expected) => {
 		expect(nextLink(header, page)).toBe(expected);
 	});
+
+	test("a next link not in the expected form is bad_shape, not the last page", () => {
+		for (const header of [
+			'https://lms/members?page=2; rel="next"',
+			"<https://a/1>; rel=prev, https://a/3; rel=next",
+		]) {
+			expect(() => nextLink(header, page), header).toThrow(
+				expect.objectContaining({ kind: "bad_shape" }),
+			);
+		}
+	});
 });
 
 describe("logging", () => {

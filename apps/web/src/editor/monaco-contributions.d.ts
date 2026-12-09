@@ -56,6 +56,11 @@ declare module "monaco-editor/base/common/marked/marked.js" {
 		raw: string;
 		text?: string;
 		href?: string;
+		/** Inline children, list items, and a table's header and row cells. */
+		tokens?: Token[];
+		items?: Token[];
+		header?: { tokens: Token[] }[];
+		rows?: { tokens: Token[] }[][];
 	}
 	export class Marked {
 		defaults: object;

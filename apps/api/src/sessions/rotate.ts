@@ -33,11 +33,15 @@ interface Lineage {
 }
 
 const SWEEP_EVERY_MS = 60_000;
+/** How long after a new ID a sign-out with the replaced cookie still ends the session. */
+const SIGN_OUT_FOLLOW_MS = 30_000;
 
 /** Every replaced token, to the session it now belongs to. */
 const byOldToken = new Map<string, Lineage>();
 /** Each replaced session by its current ID. */
 const byCurrentId = new Map<string, Lineage>();
+/** When each replaced token was replaced, for sign-out's short window. */
+const replacedAt = new Map<string, number>();
 /** What to run when a token is replaced, by token. */
 const onReplaced = new Map<string, Set<() => void>>();
 let lastSweep = 0;
@@ -78,6 +82,9 @@ function sweep(now: number): void {
 			if (ended(lineage, now)) map.delete(key);
 		}
 	}
+	for (const [token, at] of replacedAt) {
+		if (now - at > SIGN_OUT_FOLLOW_MS) replacedAt.delete(token);
+	}
 }
 
 /** The live lineage under `key`, marked as used; an ended one is dropped. */
@@ -111,6 +118,7 @@ function remember(old: string, next: { token: string; expiresAt: Date }): void {
 	lineage.expiresAt = next.expiresAt.getTime();
 	lineage.lastUsedAt = now;
 	byOldToken.set(old, lineage);
+	replacedAt.set(old, now);
 	byCurrentId.set(hashSessionToken(next.token), lineage);
 }
 
@@ -201,13 +209,18 @@ export function stableSessionKey(sessionId: string): string {
 /**
  * End the session this token was issued for, at its newest ID: `end` gets
  * that token. For sign-out, which a browser can send with a cookie a new ID
- * has just replaced; every other use of a replaced token stays refused.
+ * has just replaced, so only within 30 seconds of that replacement; every
+ * other use of a replaced token stays refused.
  */
 export function endCurrentSession<T>(
 	token: string,
 	end: (current: string) => Promise<T>,
 ): Promise<T> {
-	return oneAtATime(token, () => end(currentToken(token)));
+	return oneAtATime(token, () => {
+		const at = replacedAt.get(token);
+		const recent = at !== undefined && Date.now() - at <= SIGN_OUT_FOLLOW_MS;
+		return end(recent ? currentToken(token) : token);
+	});
 }
 
 /**

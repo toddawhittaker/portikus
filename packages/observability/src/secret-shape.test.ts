@@ -126,6 +126,18 @@ describe("masking secrets in text", () => {
 		).toBe(true);
 	});
 
+	test("a private_key field escaped twice, inside a JSON string inside another", () => {
+		const value = "MIIEvQIBADANBgkq";
+		const text = JSON.stringify({
+			result: JSON.stringify({
+				message: JSON.stringify({ private_key: value, client_email: "a@b.c" }),
+			}),
+		});
+		expect(text).toContain('\\\\\\"private_key\\\\\\"');
+		expect(looksLikeSecret(text)).toBe(true);
+		expect(maskSecrets(text)).not.toContain(value);
+	});
+
 	test("text with no secret is returned unchanged", () => {
 		const text =
 			"the sk-learn import failed; see https://example.edu/a and the bearer of bad news";

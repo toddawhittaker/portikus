@@ -12,11 +12,13 @@
 # address it resolves to (through getent), and each address must answer.
 # A server reached through a tunnel has an origin address too: run the
 # check against that address as well.
-# Uses nmap when installed, otherwise bash's /dev/tcp for TCP only.
+# Uses nmap when installed, otherwise bash's /dev/tcp for TCP only, which
+# cannot tell a closed port from a filtered one, so it never passes.
 #
 # Exit status: 0 only allowed ports answer, 1 another port answers,
 # 2 bad usage or a name that does not resolve, 3 an address answered
-# nothing, so nothing was proved there, 4 a scan did not finish.
+# nothing, so nothing was proved there, 4 a scan did not finish, or
+# nmap was not used and the coverage is partial.
 set -euo pipefail
 
 usage() { echo "usage: $0 [--ports RANGE] [--no-nmap] HOST" >&2; exit 2; }
@@ -126,4 +128,8 @@ fi
 [ "${status}" = 0 ] || exit 1
 [ "${incomplete}" = 0 ] || exit 4
 [ "${silent}" = 0 ] || exit 3
+if [ "${use_nmap}" = 0 ]; then
+  echo "INCOMPLETE  only ${allowed[*]} answered on ${addresses[*]} (TCP ${ports}), but coverage is partial: without nmap a closed port and a filtered one look the same. Install nmap for a full check."
+  exit 4
+fi
 echo "PASS  only ${allowed[*]} answer on ${addresses[*]} (TCP ${ports})."
