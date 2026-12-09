@@ -288,6 +288,7 @@
     # /etc/portikus/secrets.yaml.  The webhook must be https.  They only
     # seed /etc/portikus/notify.json while it is missing; the admin page
     # owns it after that (ADR 0052).
+    # They also set /etc/portikus/notify-operator.json, the install-time channels file.
     portikus_alert_pushover_user_key: "{{ lookup('env', 'PORTIKUS_ALERT_PUSHOVER_USER_KEY') }}"
     portikus_alert_pushover_app_token: "{{ lookup('env', 'PORTIKUS_ALERT_PUSHOVER_APP_TOKEN') }}"
     portikus_alert_webhook_url: "{{ lookup('env', 'PORTIKUS_ALERT_WEBHOOK_URL') }}"
