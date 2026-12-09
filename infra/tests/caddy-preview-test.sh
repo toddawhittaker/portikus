@@ -1885,12 +1885,16 @@ PY
     "plain:ping" "$(python3 "${work}/ws.py" "plain-5173.${PREVIEW_SUFFIX}" "${live_public}" 2>&1)"
   settle
   expect_eq "a request is refused while the limit's worth of sockets are open" 503 "$(
+    # Wait for these sockets by process id: a bare wait would also wait for
+    # the stand-ins and Caddy, which run until the end of the test.
+    sockets=()
     for _ in $(seq "${LIVE_STREAM_LIMIT}"); do
       WS_HOLD=2 python3 "${work}/ws.py" "plain-5173.${PREVIEW_SUFFIX}" "${live_public}" >/dev/null 2>&1 &
+      sockets+=("$!")
     done
     sleep 0.7
     code plain /page
-    wait
+    wait "${sockets[@]}"
   )"
 
   echo ""
