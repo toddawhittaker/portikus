@@ -48,6 +48,7 @@
       security.syscalls.intercept.mknod: "true"
       security.syscalls.intercept.setxattr: "true"
       security.guestapi: "false"
+      boot.autostart: "false"
       limits.cpu: "{{ workspace_cpu_limit }}"
       limits.memory: "{{ workspace_memory_limit }}"
       limits.processes: "{{ workspace_process_limit }}"

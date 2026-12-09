@@ -97,6 +97,7 @@ const PROFILE_CONFIG: Record<string, string> = {
 	"security.syscalls.intercept.mknod": "true",
 	"security.syscalls.intercept.setxattr": "true",
 	"security.guestapi": "false",
+	"boot.autostart": "false",
 	"limits.cpu": "4",
 	"limits.memory": "6GiB",
 	"limits.processes": "2000",

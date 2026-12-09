@@ -47,6 +47,15 @@ export const SECURITY_KEYS: Record<string, { value: string; required: boolean }>
 };
 
 /**
+ * Keys outside `security.*` the effective config must hold with exactly this
+ * value. With autostart off, Incus never starts a workspace when its daemon
+ * starts, so after a reboot every workspace starts only through this check.
+ */
+export const REQUIRED_CONFIG: Record<string, string> = {
+	"boot.autostart": "false",
+};
+
+/**
  * Limits the profile must set. An instance may set its own only in the form
  * and range an administrator's per-workspace limit is written in (SPEC.md
  * 20.1). The worker writes `limits.cpu` itself, so that one is not here.
@@ -145,6 +154,11 @@ function configProblem(
 	}
 	for (const [key, allowed] of Object.entries(SECURITY_KEYS)) {
 		if (allowed.required && expanded[key] === undefined) return `${key} is not set`;
+	}
+	for (const [key, want] of Object.entries(REQUIRED_CONFIG)) {
+		const value = expanded[key];
+		if (value === undefined) return `${key} is not ${want}`;
+		if (value !== want) return `${key} is ${value}, not ${want}`;
 	}
 	// Another profile on the instance could raise a limit the workspace profile sets.
 	for (const key of PROFILE_LIMITS) {

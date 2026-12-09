@@ -445,8 +445,9 @@ we_check_nftables_restart() {
 # ── Reboots (PORTIKUS_SECURITY_HEAVY=1) ──────────────────────────
 
 # Reboots the VM, waits for the platform, and puts back what the run keeps
-# in the VM's /tmp, which a reboot empties; then holds both workspaces again.
-we_reboot() {
+# in the VM's /tmp, which a reboot empties.  Incus starts no workspace by
+# itself (boot.autostart is false, SPEC.md 24.4).
+we_reboot_only() {
   local i key
   echo "Rebooting the VM..."
   sec_ssh "sudo systemctl reboot" >/dev/null 2>&1 || true
@@ -460,7 +461,31 @@ we_reboot() {
     printf 'Cookie: %s\n' "$(cat "${SEC_LOCAL_DIR}/${key}.cookie")" \
       | sec_ssh_stdin "umask 077; cat > ${SEC_REMOTE_DIR}/${key}.cookie"
   done
+}
+
+# Starts both workspaces the way a student does, through the API, which
+# runs the controller's isolation check, and holds them.
+we_start_through_api() {
+  local key
+  for key in a b; do
+    sec_http "$key" POST "/workspaces/$(sec_ws_id "$key")/start" >/dev/null
+  done
   sec_hold_presence a && sec_hold_presence b
+}
+
+we_reboot() { we_reboot_only && we_start_through_api; }
+
+# Whether KEY's instance last started after the controller did, so its start
+# went through the isolation check rather than Incus's own boot.
+we_started_after_controller() {
+  sec_ssh "c=\$(date -d \"\$(systemctl show portikus-controller -p ActiveEnterTimestamp --value)\" +%s); \
+    u=\$(date -d \"\$(sudo -n incus query --project ${SEC_PROJECT} /1.0/instances/$(sec_instance "$1") \
+      | python3 -c 'import json, sys; print(json.load(sys.stdin)[\"last_used_at\"])')\" +%s); \
+    [ \"\$u\" -ge \"\$c\" ]"
+}
+
+we_instance_status() {
+  sec_ssh "sudo -n incus list --project ${SEC_PROJECT} -c s --format csv ^$(sec_instance "$1")\$"
 }
 
 # we_forwarding CMD-CONTEXT -- "open" when a reaches anything outside, "dropped" otherwise.
@@ -481,7 +506,25 @@ we_check_reboots() {
     'a = json.load(open("/var/lib/portikus/egress-state/applied.json"))' \
     'json.dump({"requestId": "sectest-boot", **a["policy"]}, open("/var/lib/portikus/egress-request/request.json", "w"))' \
     | sec_ssh_stdin "sudo python3 -"
-  we_reboot || { bad "the workspaces run again after a reboot in allow-list mode"; return; }
+  # b gets an instance-level memory limit in a form the platform never
+  # writes, which the isolation check refuses.  If Incus restored running
+  # workspaces at boot, b would run without the check.
+  sec_ssh "sudo -n incus config set --project ${SEC_PROJECT} $(sec_instance b) limits.memory=4000MB"
+  check "the workspace profile turns Incus's own autostart off" \
+    sec_ssh "[ \"\$(sudo -n incus config get --expanded --project ${SEC_PROJECT} $(sec_instance a) boot.autostart)\" = false ]"
+  we_reboot_only
+  sec_http a POST "/workspaces/$(sec_ws_id a)/start" >/dev/null
+  sec_http b POST "/workspaces/$(sec_ws_id b)/start" >/dev/null
+  if sec_hold_presence a; then
+    check "after a reboot, a started only after the controller, through its check" we_started_after_controller a
+  else
+    bad "the workspaces run again after a reboot in allow-list mode"
+  fi
+  check_output "after a reboot, b, whose isolation drifted, stays stopped though started through the API" \
+    "STOPPED" we_instance_status b
+  sec_ssh "sudo -n incus config unset --project ${SEC_PROJECT} $(sec_instance b) limits.memory"
+  sec_http b POST "/workspaces/$(sec_ws_id b)/start" >/dev/null
+  sec_hold_presence b || { bad "b starts through the API once its drift is undone"; return; }
   for ((i = 0; i < 60; i += 3)); do
     sec_ssh "systemctl is-active --quiet portikus-egress-dns" >/dev/null 2>&1 && break
     sleep 3

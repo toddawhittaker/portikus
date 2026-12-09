@@ -18,6 +18,7 @@ import {
 	HOST_MOUNTS,
 	NIC_KEYS,
 	PROFILE_LIMITS,
+	REQUIRED_CONFIG,
 	ROOT_KEYS,
 	SECURITY_KEYS,
 } from "./isolation-check.js";
@@ -188,6 +189,21 @@ describe("the start refuses a workspace whose isolation drifted", () => {
 				i.expanded_config["security.syscalls.intercept.mount"] = "true";
 			}),
 			reason: "security.syscalls.intercept.mount is set",
+		},
+		{
+			what: "a profile that lets Incus start the workspace at boot, before this check",
+			inst: drifted((i) => {
+				delete i.expanded_config["boot.autostart"];
+			}),
+			reason: "boot.autostart is not false",
+		},
+		{
+			what: "an instance that turns autostart on for itself",
+			inst: drifted((i) => {
+				i.config["boot.autostart"] = "true";
+				i.expanded_config["boot.autostart"] = "true";
+			}),
+			reason: "boot.autostart is true, not false",
 		},
 		{
 			what: "a raw LXC override",
@@ -661,6 +677,12 @@ describe("the start check matches the installed profile template", () => {
 		expect(Object.fromEntries(keys)).toEqual(
 			Object.fromEntries(Object.entries(SECURITY_KEYS).map(([k, v]) => [k, v.value])),
 		);
+	});
+
+	test("the template sets every key the check requires, with the required value", () => {
+		for (const [key, value] of Object.entries(REQUIRED_CONFIG)) {
+			expect(template.config[key]).toBe(value);
+		}
 	});
 
 	test("the template sets every limit the check pins to the profile", () => {
