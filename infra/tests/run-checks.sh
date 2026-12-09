@@ -58,6 +58,7 @@ run_group() {
       check ansible-playbook infra/tests/apt-failures-test.yml
       check ansible-playbook infra/tests/workspace-image-test.yml
       check ansible-playbook infra/tests/registry-cache-size-test.yml
+      check ansible-playbook infra/tests/go-rebuild-test.yml
       check python3 -B infra/tests/secret-templates-test.py
       check dex_font_matches
       ;;

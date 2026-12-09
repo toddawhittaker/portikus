@@ -557,7 +557,10 @@ class Helper:
         """Check the stored credential when its last check is a day old (or it had none); remove it if refused.
 
         An account's scope can grow after it was accepted, so the same check runs again on the
-        status timer's schedule, and a refusal takes the same remove-and-clear path.
+        status timer's schedule, and a refusal takes the same remove-and-clear path.  A check that
+        could not be made (Docker Hub unreachable or answering unexpectedly) keeps an accepted
+        credential and its last check time, so the next run tries again (SPEC.md 24.5); a credential an
+        earlier release stored, never accepted and so never used, is still removed then.
         """
         doc = self.stored_credential()
         if doc is None or not self.check_due(doc):
@@ -565,10 +568,13 @@ class Helper:
         username, token = doc.get("username"), doc.get("token")
         if isinstance(username, str) and USERNAME_RE.fullmatch(username) \
                 and isinstance(token, str) and TOKEN_RE.fullmatch(token):
-            reason = hubcheck.private_reason(username, token, self.hub_api)
+            result, reason = hubcheck.check(username, token, self.hub_api)
         else:
-            reason = "The stored account could not be read."
-        if reason is None:
+            result, reason = hubcheck.REFUSED, "The stored account could not be read."
+        if result == hubcheck.UNCHECKED and self.credential() is not None:
+            journal(f"could not check the stored Docker Hub credential, kept it until the next run: {reason}")
+            return True
+        if result == hubcheck.ACCEPTED:
             write_file(self.path("hub-credential.json"),
                        json.dumps({**doc, "checked": True, "checkedAt": now_iso()}), 0o600)
             journal("checked the stored Docker Hub credential: it reads no private repository")
