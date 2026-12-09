@@ -16,7 +16,9 @@
 #   - purge stops and disables Squid and Caddy, which setup configured only
 #     for Portikus, and deletes setup's helpers under /usr/local, which postrm
 #     lists exactly as the roles install them, and /usr/local/share/portikus
-#     (SPEC.md section 21.12).
+#     (SPEC.md section 21.12);
+#   - purge deletes /etc/portikus-dex, Dex's rendered configuration and the
+#     Google service-account key with it, and remove keeps it (SPEC.md 24.8).
 # Usage: packaging/tests/prerm-units-test.sh
 set -euo pipefail
 
@@ -205,7 +207,7 @@ fake_postrm() { # ROOT
 # file with setup's site address line.
 make_host() { # ROOT
 	local r=$1 file unit
-	mkdir -p "$r/run/systemd/system" "$r/etc/portikus" "$r/etc/portikus-workspace-proxy" \
+	mkdir -p "$r/run/systemd/system" "$r/etc/portikus" "$r/etc/portikus-workspace-proxy" "$r/etc/portikus-dex" \
 		"$r/etc/systemd/system/multi-user.target.wants"
 	while read -r file; do
 		mkdir -p "$r/etc/systemd/system/$(dirname "$file")"
@@ -237,6 +239,8 @@ make_host() { # ROOT
 	echo "import /etc/portikus/certificate/tls.caddy" >"$r/etc/caddy/Caddyfile"
 	echo "x: 1" >"$r/etc/portikus/portikus.yaml"
 	echo key >"$r/etc/portikus-workspace-proxy/bump.key"
+	echo "staticClients: []" >"$r/etc/portikus-dex/config.yaml"
+	echo '{"type":"service_account"}' >"$r/etc/portikus-dex/google-service-account.json"
 	cat >"$r/etc/hosts" <<-'EOF'
 		127.0.0.1 localhost
 		127.0.0.1 portikus.example.org # portikus site address
@@ -276,6 +280,7 @@ grep -qx 'daemon-reload' "$calls" || fail "remove does not reload systemd"
 [ ! -e "$etc/multi-user.target.wants/portikus-api.service" ] || fail "remove left the API's enable link"
 [ -L "$etc/multi-user.target.wants/caddy.service" ] || fail "remove dropped Caddy's enable link"
 [ -e "$host/etc/portikus/portikus.yaml" ] || fail "remove deleted /etc/portikus"
+[ -e "$host/etc/portikus-dex/google-service-account.json" ] || fail "remove deleted Dex's configuration"
 while read -r file; do
 	[ -e "$host$file" ] || fail "remove deleted $file"
 done <<<"$helpers"
@@ -300,6 +305,7 @@ done
 	|| fail "purge did not drop exactly the site address line from /etc/hosts: $(paste -sd'|' "$host/etc/hosts")"
 [ ! -e "$host/etc/portikus" ] || fail "purge left /etc/portikus"
 [ ! -e "$host/etc/portikus-workspace-proxy" ] || fail "purge left the workspace proxy's key"
+[ ! -e "$host/etc/portikus-dex" ] || fail "purge left /etc/portikus-dex, Dex's secrets and the Google key"
 grep -qx 'daemon-reload' "$calls" || fail "purge does not reload systemd"
 grep -qx 'stop squid.service' "$calls" || fail "purge does not stop Squid"
 grep -qx 'disable squid.service' "$calls" || fail "purge does not disable Squid"
