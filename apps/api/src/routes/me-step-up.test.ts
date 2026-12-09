@@ -716,7 +716,7 @@ dbDescribe("the proof itself", () => {
 });
 
 dbDescribe("a session that vanishes before the step-up check", () => {
-	const REVOKE = "/admin/agent-keys/" + NOBODY + "/openai";
+	const REVOKE = `/admin/agent-keys/${NOBODY}/openai`;
 
 	/**
 	 * A server whose database deletes the caller's session row right after the
