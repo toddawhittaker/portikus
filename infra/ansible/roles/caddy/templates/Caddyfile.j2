@@ -31,7 +31,10 @@ import {{ caddy_certificate_dir }}/tls.caddy
 	# Caddy 2.11: once a connection is upgraded, neither read_body nor idle
 	# applies, and read_body does not cut a long response, so terminals,
 	# events and zip downloads stay open.  A write timeout would cut those
-	# downloads, so none is set.  read_body bounds a whole upload: the
+	# downloads, so none is set.  Since 2.11.6 Caddy also ends a body read or
+	# a response write that makes no progress at all for a minute (its
+	# read_body_idle and write_idle defaults); a pause between writes, as on
+	# a quiet terminal, is not counted.  read_body bounds a whole upload: the
 	# largest is a 50 MiB file (MAX_UPLOAD_BYTES), which at 15 minutes still
 	# fits a 0.5 Mbit/s uplink.  64 KB of headers fits the largest real
 	# cookie set many times over; the sign-in URI is capped at 1 KB below.
