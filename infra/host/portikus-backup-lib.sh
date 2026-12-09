@@ -119,7 +119,9 @@ earns_credit() {
   [ -n "$1" ] || return 1
   python3 -c '
 import glob, hmac, importlib.machinery, importlib.util, os, re, stat, subprocess, sys
-# The MAC script itself, so the check and portikus-backup-mac never drift apart.
+# The MAC script itself, so the check and portikus-backup-mac never drift
+# apart; no bytecode is written beside it, under /usr/lib.
+sys.dont_write_bytecode = True
 loader = importlib.machinery.SourceFileLoader("backup_mac", sys.argv[1])
 mac = importlib.util.module_from_spec(importlib.util.spec_from_loader("backup_mac", loader))
 loader.exec_module(mac)

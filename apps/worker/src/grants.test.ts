@@ -648,6 +648,54 @@ describe.skipIf(skip)("the worker's role", () => {
 			}
 		});
 
+		test("a hold committed while a batch waits on the settings row stops that batch (SPEC.md sections 24.9, 24.11)", async () => {
+			await addEvent(400);
+			await addEvent(1);
+			await tdb.db
+				.insertInto("settings")
+				.values({ id: 1, shutdown_grace_seconds: 600, audit_retention_hold: false })
+				.onConflict((oc) =>
+					oc.column("id").doUpdateSet({ audit_retention_hold: false }),
+				)
+				.execute();
+			let settled = false;
+			let prune: Promise<number | undefined> | undefined;
+			try {
+				// The administrator's switch, on its own connection: it locks the
+				// row, turns the hold on, and commits only after the batch started.
+				await tdb.db.transaction().execute(async (trx) => {
+					await trx
+						.selectFrom("settings")
+						.select("id")
+						.where("id", "=", 1)
+						.forUpdate()
+						.execute();
+					await trx
+						.updateTable("settings")
+						.set({ audit_retention_hold: true })
+						.where("id", "=", 1)
+						.execute();
+					prune = sql<{ n: number }>`select public.prune_audit_events(10000) as n`
+						.execute(worker)
+						.then((r) => r.rows[0]?.n)
+						.finally(() => {
+							settled = true;
+						});
+					await new Promise((resolve) => setTimeout(resolve, 300));
+					// The batch waits on the row rather than reading the hold before it commits.
+					expect(settled).toBe(false);
+				});
+				expect(await prune).toBe(0);
+				expect(await ages()).toEqual([1, 400]);
+			} finally {
+				await prune?.catch(() => undefined);
+				await tdb.db
+					.updateTable("settings")
+					.set({ audit_retention_hold: false })
+					.execute();
+			}
+		});
+
 		test("deletes every old row when the batch size is zero", async () => {
 			for (let n = 0; n < 4; n++) await addEvent(400 + n);
 			await addEvent(1);
