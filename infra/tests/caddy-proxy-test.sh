@@ -66,6 +66,7 @@ render() {
     -e "dex_port=5556" \
     -e "caddy_preview_max_body=$(role_default caddy_preview_max_body)" \
     -e "caddy_preview_response_header_timeout=$(role_default caddy_preview_response_header_timeout)" \
+    -e "caddy_preview_stream_limit=$(role_default caddy_preview_stream_limit)" \
     -e "caddy_certificate_dir=${work}/certificate" \
     -e "caddy_challenge_port=8796" \
     -e "{\"portikus_trusted_proxies\": ${4}, \"portikus_tunnel\": ${5:-false}}" \
