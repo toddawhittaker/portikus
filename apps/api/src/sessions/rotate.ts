@@ -42,6 +42,27 @@ const byCurrentId = new Map<string, Lineage>();
 const onReplaced = new Map<string, Set<() => void>>();
 let lastSweep = 0;
 
+/** The last step queued for each session, by its ID before its first replacement. */
+const queued = new Map<string, Promise<unknown>>();
+
+/**
+ * Run `step` after any new ID or ending already under way for this token's
+ * session, so a sign-out never deletes an ID a new one has just replaced
+ * (SPEC.md section 5.3).
+ */
+async function oneAtATime<T>(token: string, step: () => Promise<T>): Promise<T> {
+	const key =
+		follow(byOldToken, token)?.firstId ?? stableSessionKey(hashSessionToken(token));
+	const mine = (queued.get(key) ?? Promise.resolve()).then(step, step);
+	const settled = mine.catch(() => undefined);
+	queued.set(key, settled);
+	try {
+		return await mine;
+	} finally {
+		if (queued.get(key) === settled) queued.delete(key);
+	}
+}
+
 /** Past its session's end, or nobody followed it for as long as a session may idle. */
 function ended(lineage: Lineage, now: number): boolean {
 	return (
@@ -88,7 +109,7 @@ export async function rotateSession(
 ): Promise<boolean> {
 	const old = request.sessionToken;
 	if (!old) return false;
-	const replaced = await replaceSessionToken(db, old, options);
+	const replaced = await oneAtATime(old, () => replaceSessionToken(db, old, options));
 	if (!replaced) return false;
 
 	const now = Date.now();
@@ -166,6 +187,18 @@ export function whenReplaced(token: string, run: () => void): () => void {
  */
 export function stableSessionKey(sessionId: string): string {
 	return follow(byCurrentId, sessionId)?.firstId ?? sessionId;
+}
+
+/**
+ * End the session this token was issued for, at its newest ID: `end` gets
+ * that token. For sign-out, which a browser can send with a cookie a new ID
+ * has just replaced; every other use of a replaced token stays refused.
+ */
+export function endCurrentSession<T>(
+	token: string,
+	end: (current: string) => Promise<T>,
+): Promise<T> {
+	return oneAtATime(token, () => end(currentToken(token)));
 }
 
 /**

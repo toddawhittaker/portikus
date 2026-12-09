@@ -30,6 +30,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { toAuthOptions } from "../auth-options.js";
 import type { ServerDeps } from "../deps.js";
 import { revokeSessionPreviewSessions } from "../preview/store.js";
+import { endCurrentSession, isReplacedToken } from "../sessions/rotate.js";
 import {
 	completeSignIn,
 	refuseBoundElsewhere,
@@ -394,20 +395,27 @@ export function registerAuthRoutes(
 		return reply.redirect("/link", 302);
 	}
 
-	async function endSession(token: string): Promise<void> {
-		// A preview session lives with the main one, so ending it ends that
-		// too (BROWSER-HANDLING.md §9.2). The row would go with the cascade
-		// below anyway; revoking first makes the intent explicit and leaves
-		// no window where the preview still authorizes.
-		await revokeSessionPreviewSessions(db, token);
-		await deleteSession(db, token);
+	/** End the token's session at its newest ID; the account's id, or null when there was none. */
+	function endSession(token: string): Promise<string | null> {
+		return endCurrentSession(token, async (current) => {
+			// A preview session lives with the main one, so ending it ends that
+			// too (BROWSER-HANDLING.md §9.2). The row would go with the cascade
+			// below anyway; revoking first makes the intent explicit and leaves
+			// no window where the preview still authorizes.
+			await revokeSessionPreviewSessions(db, current);
+			return deleteSession(db, current);
+		});
 	}
 
 	app.post("/auth/logout", async (request, reply) => {
-		const user = request.user;
-		if (request.sessionToken) await endSession(request.sessionToken);
-		if (user) {
-			await audit(request, "auth.logout", `user:${user.id}`, user.id, "ok");
+		// A cookie a new ID has just replaced still ends its session, as the
+		// browser may have sent it before the new cookie arrived (SPEC.md §5.3).
+		const cookie = request.cookies[sessionCookie];
+		const token =
+			request.sessionToken ?? (cookie && isReplacedToken(cookie) ? cookie : null);
+		const userId = token ? await endSession(token) : null;
+		if (userId) {
+			await audit(request, "auth.logout", `user:${userId}`, userId, "ok");
 		}
 		reply.clearCookie(sessionCookie, sessionCookieOptions(auth));
 		return reply.redirect("/", 303);
