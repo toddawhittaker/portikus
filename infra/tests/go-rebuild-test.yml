@@ -1,0 +1,89 @@
+---
+# Dex and Caddy are built from source with a pinned Go release; moving only
+# that pin must rebuild the binary, or the old standard library stays in
+# service (docs/SPEC.md section 24.12).  This evaluates each role's real
+# rebuild condition, read from its task file, against installed markers,
+# with no VM.  `make infra-check` runs it.
+- name: Check that a new Go pin rebuilds Dex and Caddy
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+
+  vars_files:
+    - ../ansible/roles/dex/defaults/main.yml
+    - ../ansible/roles/caddy/defaults/main.yml
+
+  vars:
+    dex_commit: 0123456789abcdef0123456789abcdef01234567
+    caddy_version: v2.11.9
+    caddy_dns_plugins: []
+    go_rebuild_dex_tasks: "{{ lookup('ansible.builtin.file', '../ansible/roles/dex/tasks/main.yml') | from_yaml }}"
+    go_rebuild_caddy_tasks: "{{ lookup('ansible.builtin.file', '../ansible/roles/caddy/tasks/plugin.yml') | from_yaml }}"
+
+  tasks:
+    - name: Make a scratch directory
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: go-rebuild-test-
+      register: go_rebuild_dir
+
+    # The conditions are written out and rendered as templates, so the
+    # role's own expressions are what is tested.
+    - name: Write out the Dex and Caddy rebuild conditions
+      vars:
+        dex_steps: "{{ go_rebuild_dex_tasks | selectattr('block', 'defined') | map(attribute='block') | flatten }}"
+        dex_decide: "{{ dex_steps | selectattr('name', 'equalto', 'Decide whether Dex needs building') | first }}"
+        caddy_build: "{{ go_rebuild_caddy_tasks | selectattr('name', 'equalto', 'Build and install Caddy with the DNS plugins') | first }}"
+      ansible.builtin.copy:
+        dest: "{{ go_rebuild_dir.path }}/{{ item.name }}.j2"
+        content: "{{ item.expr }}"
+        mode: "0600"
+      loop:
+        - name: dex
+          expr: "{{ dex_decide['ansible.builtin.set_fact'].dex_needs_build }}"
+        - name: caddy
+          expr: "{{ '{{ (' ~ caddy_build.when ~ ') }}' }}"
+
+    - name: Decide each case
+      ansible.builtin.set_fact:
+        go_rebuild_dex: >-
+          {{ go_rebuild_dex | default({}) | combine({item.key: lookup('ansible.builtin.template',
+             go_rebuild_dir.path ~ '/dex.j2', template_vars={
+               'dex_binary': {'stat': {'exists': true}},
+               'dex_web_templates': {'stat': {'exists': true}},
+               'dex_marker_file': {'content': item.value | b64encode}}) | trim | bool}) }}
+      loop: "{{ cases | dict2items }}"
+      vars:
+        cases:
+          current: "{{ dex_commit }} {{ dex_go_toolchain }}\n"
+          older_toolchain: "{{ dex_commit }} go1.0.0\n"
+          commit_only: "{{ dex_commit }}\n"
+          older_commit: "fedcba {{ dex_go_toolchain }}\n"
+
+    - name: Decide each Caddy case
+      ansible.builtin.set_fact:
+        go_rebuild_caddy: >-
+          {{ go_rebuild_caddy | default({}) | combine({item.key: lookup('ansible.builtin.template',
+             go_rebuild_dir.path ~ '/caddy.j2', template_vars={
+               'caddy_modules': {'stdout': caddy_version ~ ' h1:x=', 'stdout_lines': [caddy_version ~ ' h1:x=']},
+               'caddy_wanted_modules': [],
+               'caddy_toolchain_marker': item.value}) | trim | bool}) }}
+      loop: "{{ cases | dict2items }}"
+      vars:
+        cases:
+          current: {content: "{{ (caddy_go_toolchain ~ '\n') | b64encode }}"}
+          older_toolchain: {content: "{{ 'go1.0.0\n' | b64encode }}"}
+          no_marker: {failed: true}
+
+    - name: Check that only the current pin skips the build
+      ansible.builtin.assert:
+        that:
+          - "go_rebuild_dex == {'current': false, 'older_toolchain': true, 'commit_only': true, 'older_commit': true}"
+          - "go_rebuild_caddy == {'current': false, 'older_toolchain': true, 'no_marker': true}"
+        fail_msg: "Dex {{ go_rebuild_dex }}, Caddy {{ go_rebuild_caddy }}"
+
+    - name: Remove the scratch directory
+      ansible.builtin.file:
+        path: "{{ go_rebuild_dir.path }}"
+        state: absent

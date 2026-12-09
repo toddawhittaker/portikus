@@ -20,6 +20,8 @@ caddy_build_output: /root/go/caddy.new
 # allows (go1.26.0 for v2.11.9), whose standard library Trivy flags; this is
 # the newest stable release from go.dev (docs/SPEC.md section 24.12).
 caddy_go_toolchain: go1.27.5
+# Holds the caddy_go_toolchain the installed build was compiled with.
+caddy_toolchain_marker_path: /usr/local/share/portikus/caddy-go-toolchain
 # The largest request body a student application is sent, and how long it may
 # take to start answering before the edge gives up with a 504 (docs/SPEC.md
 # section 24.7).  A stream that has begun is not cut by the second.
