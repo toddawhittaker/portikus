@@ -5722,6 +5722,8 @@ Accepted risk (ADR 0065): opening a Python file starts pyright with the project'
 
 Backpressure: in the terminal pipe and in the language-server pipe the API stops reading the browser socket while more than 1 MiB waits to be sent to the agent, and reads again below 256 KiB, so a stalled agent cannot make the API buffer browser frames without limit.
 
+Added by Epic 92 (#2771, #2781, #2783): the terminal and message pipes treat everything the workspace agent says as untrusted text. A terminal create that the agent refuses for its folder (`INVALID_CWD`) answers with the fixed message "That folder is not available in your workspace." and the same status and code as before; an agent-supplied error string never reaches a response. An upstream terminal close code maps through an allowlist to a fixed reason. Both pipes log a fixed failure class and trusted IDs, never the upstream error object, close reason or parser error text. Before the handshake with the agent completes, empty frames are dropped and the queue of browser frames holds at most 256 frames as well as its byte limit; going over either closes the socket as the byte limit does, and the flush at the handshake obeys the same backpressure check.
+
 Added by Epic 58 (ADR 0069): the chat socket is owner-only, copying the language-server socket: administrators, instructors, share viewers and live-help helpers are refused, a helper sees no chat tab, and the API answers 404 before the upgrade for a missing, other-workspace or non-chat terminal. This holds at the API; it is not a guarantee against other processes of the same user inside the workspace, which can reach the host's socket. The platform logs and stores no prompt, answer, file content or image of a chat (STACK.md section 15, ADR 0012); history lives only in Claude's own transcripts in the workspace. Assistant Markdown is untrusted: raw HTML is shown as text, only http and https links are kept, and an image is drawn only from the student's own files through the owner-only image route (a remote or `data:` image is named, never loaded), so a prompt-injected image link cannot send data out. These rules apply to the parsed document, so code keeps image and link syntax as written.
 
 Added by Epic 62 (ADR 0074): a chat's title is drawn from the student's prompts; it is held in memory and shown to the owner only, never logged or stored by Portikus. A subagent's conversation, sent only to a socket that asked to watch it, is held the same way.
@@ -9765,6 +9767,21 @@ Includes:
 - a per-workspace network bandwidth cap, the reinstall list that stays after a dismissal with Run now, a Search settings box with a `/` shortcut, and libvirt provider 0.9.
 
 Acceptance: each issue's tests pass, and on the rehearsal VM the smoke and security suites pass, an administrator's stop is judged from the host while a fake listener holds the agent's port, the bandwidth cap test passes, and each rotated secret is proved by its reader.
+
+### Epic 92 — Security batch 8: app code
+
+Built on `epic/92-security-batch-8`, closing #2753, #2754, #2757, #2759 to #2766, #2768 to #2772, #2779 to #2784, #2789, #2792, #2795 and #2801; #2786 and #2803 are served in part (the infrastructure part of #2786 and the Go toolchain line of #2803 are Epic 93's). Migrations 0086 and 0087 (section 26). See sections 5.2, 5.3, 6.4, 10.6, 13.6, 20.3, 24.1, 24.2, 24.3, 24.5 to 24.9, 24.11 to 24.13 and 25.10.
+
+Includes:
+
+- status pushes to a browser socket through one bounded sender, chat-image reads that take a file relay slot, workspace-agent folder upkeep and chat-image reads that walk from held directory handles, and terminal and message pipes that keep agent text out of responses and logs and cap the frames queued before the handshake;
+- sessions and sign-in: a step-up check that refuses a session whose row has gone, a link that checks the upstream namespace and a sign-in that fails closed on an unreadable site view, a sign-out that ends a just-rotated session, a re-enable that reads a locked row, and throttle audit rows that carry the request ID;
+- LTI and courses: a launch that cannot undo a course removal, a roster with an unreadable next page that fails safely, per-member `course.role_changed` audit rows and the 30-second key-set backoff; a retention claim that locks the student's course rows without blocking a launch;
+- coding-agent keys that refuse a key reused or built in, the escaped `private_key` form masked, and denied MCP audit rows that keep no free-text name or raw user agent;
+- a root shell that hangs up 60 seconds after its last good session check even when a check never answers, a lifecycle transition that writes its state and its audit row in one transaction, a workspace hold that spends the lifecycle budget, and a preview registry that clears its listener list when the agent connection closes;
+- Monaco's `dompurify` at 3.5.0 and code-help links limited to http and https, a monthly pinned-versions report that also covers Dex, the bundled Node line and distrobuilder, and an external port check that scans every address and fails when a scan does not finish.
+
+Acceptance: each issue's tests pass, and the epic head's push run and the epic pull request's run pass in full, including the browser tests.
 
 ### Estimated total
 
