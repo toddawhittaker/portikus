@@ -1,0 +1,12 @@
+[
+	{
+		"version": "v27.0.0-alpha.0.2.0",
+		"date": "2026-11-25",
+		"lts": false,
+		"security": false
+	},
+	{ "version": "v25.4.0", "date": "2026-11-20", "lts": false, "security": false },
+	{ "version": "v24.22.2", "date": "2026-11-18", "lts": "Krypton", "security": true },
+	{ "version": "v24.22.1", "date": "2026-11-02", "lts": "Krypton", "security": false },
+	{ "version": "v22.30.0", "date": "2026-10-20", "lts": "Jod", "security": false }
+]
