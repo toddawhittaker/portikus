@@ -342,7 +342,8 @@ dbDescribe("run_operation and the named tools", () => {
 			expect(result.isError).toBe(true);
 			expect(JSON.parse(result.text).code).toBe("NOT_AVAILABLE_TO_API_KEYS");
 			expect(innerSince(before)).toEqual([]);
-			expect(await usedRows(name)).toEqual([
+			// None is a catalog name, so the row keeps only its length.
+			expect(await usedRows("unknown")).toEqual([
 				{
 					actor: `user:${admin.id}`,
 					target: admin.id,
@@ -350,7 +351,8 @@ dbDescribe("run_operation and the named tools", () => {
 					via: "api_key",
 					api_key_id: key.id,
 					metadata: expect.objectContaining({
-						operation: name,
+						operation: "unknown",
+						operationLength: name.length,
 						code: "NOT_AVAILABLE_TO_API_KEYS",
 					}),
 				},
@@ -627,7 +629,7 @@ dbDescribe("one audit row for each MCP request", () => {
 		await new Promise((done) => setTimeout(done, 200));
 		return (await read()).map((row) => ({
 			result: row.result,
-			...(row.metadata as { operation: string; code?: string }),
+			...(row.metadata as { operation: string; code?: string; userAgent?: string }),
 		}));
 	}
 
@@ -671,12 +673,48 @@ dbDescribe("one audit row for each MCP request", () => {
 		expect(await usedAfter(1)).toEqual([
 			{
 				result: "denied",
-				operation: "no_such.operation",
+				operation: "unknown",
+				operationLength: "no_such.operation".length,
 				code: "NOT_AVAILABLE_TO_API_KEYS",
 				ip: expect.any(String),
 				userAgent: "lightMyRequest",
 			},
 		]);
+	});
+
+	test("a denied row keeps no credential from the operation name or user agent (SPEC.md section 24.11)", async () => {
+		const admin = await signIn("carol");
+		const key = await keyFor(admin.id, "destructive");
+		// Built at run time so no key-shaped text sits in the source.
+		const planted = `portikus_${"Z".repeat(43)}`;
+		const res = await app.inject({
+			method: "POST",
+			url: "/mcp",
+			headers: {
+				authorization: `Bearer ${key.secret}`,
+				...HEADERS,
+				"user-agent": `agent/1.0 Bearer ${planted} ${"x".repeat(400)}`,
+			},
+			payload: JSON.stringify({
+				jsonrpc: "2.0",
+				id: 1,
+				method: "tools/call",
+				params: { name: "run_operation", arguments: { operation: planted } },
+			}),
+		});
+		expect(res.statusCode).toBe(200);
+		const [row] = await usedAfter(1);
+		expect(row).toMatchObject({
+			result: "denied",
+			operation: "unknown",
+			operationLength: planted.length,
+			code: "NOT_AVAILABLE_TO_API_KEYS",
+		});
+		const userAgent = row?.userAgent ?? "";
+		expect(userAgent.startsWith("agent/1.0 Bearer [secret removed] ")).toBe(true);
+		expect(userAgent).toHaveLength(200);
+		expect(JSON.stringify(row)).not.toContain(planted);
+		expect(JSON.stringify(row)).not.toContain(key.secret);
 	});
 
 	test("a key revoked after the outer sign-in still gets one denied row for the call", async () => {

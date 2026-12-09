@@ -80,7 +80,8 @@ export function sealAiKey(
 	);
 }
 
-function openAiKey(
+/** The built-in AI's key, unsealed, or null when the seal does not open. */
+export function openAiKey(
 	config: Pick<ApiConfig, "SECOND_FACTOR_KEY">,
 	sealed: string,
 ): string | null {

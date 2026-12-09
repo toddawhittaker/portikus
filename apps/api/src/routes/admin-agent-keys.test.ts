@@ -9,6 +9,7 @@ import {
 import { dbTest } from "@portikus/db/testing";
 import { beforeEach, describe, expect } from "vitest";
 import { openAgentKey, sealAgentKey } from "../agent-keys/store.js";
+import { sealAiKey } from "../ai/settings.js";
 import {
 	ageProof,
 	localAdministrator,
@@ -397,6 +398,55 @@ describe("upload", () => {
 		}
 		expect(await stored()).toEqual([]);
 	});
+
+	dbTest("a key repeated within the file is refused on every later row", async () => {
+		const key = anthropicKey();
+		const res = await upload(
+			carol,
+			"anthropic",
+			csv(["alice@example.edu", key], ["bob@example.edu", key]),
+		);
+		const rows = AgentKeyUploadResult.parse(res.json()).rows;
+		expect(rows.map((r) => r.outcome)).toEqual(["issued", "refused"]);
+		expect(rows[1]?.reason).toBe(
+			"The same key is on row 2; each student needs a key of their own.",
+		);
+		expect(await keyFor(await idOf("bob"), "anthropic")).toBeNull();
+	});
+
+	dbTest("the built-in AI's key, unsealed from settings, is refused", async () => {
+		const key = openaiKey();
+		await world.db
+			.updateTable("ai_settings")
+			.set({ key_sealed: sealAiKey(CONFIG, key), key_hint: key.slice(-4) })
+			.execute();
+		const res = await upload(carol, "openai", csv(["alice@example.edu", key]));
+		const [row] = AgentKeyUploadResult.parse(res.json()).rows;
+		expect(row?.outcome).toBe("refused");
+		expect(row?.reason).toBe(
+			"This is the built-in AI's key; each student needs a key of their own.",
+		);
+		expect(await stored()).toEqual([]);
+	});
+
+	dbTest(
+		"a key another student already holds is refused, and its holder may be issued it again",
+		async () => {
+			const key = anthropicKey();
+			await upload(carol, "anthropic", csv(["alice@example.edu", key]));
+			const bob = await upload(carol, "anthropic", csv(["bob@example.edu", key]));
+			const [refused] = AgentKeyUploadResult.parse(bob.json()).rows;
+			expect(refused?.outcome).toBe("refused");
+			expect(refused?.reason).toBe(
+				"Another student already holds this key; each student needs a key of their own.",
+			);
+			expect(await keyFor(await idOf("bob"), "anthropic")).toBeNull();
+			const again = await upload(carol, "anthropic", csv(["alice@example.edu", key]));
+			expect(AgentKeyUploadResult.parse(again.json()).rows[0]?.outcome).toBe(
+				"replaced",
+			);
+		},
+	);
 
 	dbTest(
 		"a bad provider, a bad header, an empty file, and a file too big or too long are refused whole",

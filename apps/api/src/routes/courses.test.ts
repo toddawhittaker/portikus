@@ -11,6 +11,7 @@ import {
 	insertTestLtiUser,
 	insertTestUser,
 } from "@portikus/db/testing";
+import { sql } from "kysely";
 import { expect } from "vitest";
 import { PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
@@ -273,6 +274,66 @@ dbTest(
 		expect(events).toEqual([]);
 	},
 );
+
+/** Resolves once some session of this database waits on a row lock. */
+async function someoneWaitsOnALock(): Promise<void> {
+	for (let i = 0; i < 250; i += 1) {
+		const { rows } = await sql<{ waiting: number }>`
+			select count(*)::int as waiting from pg_stat_activity
+			 where datname = current_database() and wait_event_type = 'Lock'`.execute(
+			world.db,
+		);
+		if ((rows[0]?.waiting ?? 0) > 0) return;
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	}
+	throw new Error("no session waited on a lock");
+}
+
+// SPEC.md 5.2, "Removals": a launch in flight when an instructor removes the
+// student cannot put the membership back beside the removal.
+dbTest("a launch racing a removal ends with the removal in force", async () => {
+	const { ivy, sam, cs101 } = await seed();
+	const cookie = await cookieFor(ivy);
+	let removing: ReturnType<typeof remove> | undefined;
+	// What a launch writes in its one transaction (routes/lti.ts,
+	// recordMembership): touch the course, find no removal, refresh the
+	// membership. The removal arrives between the check and the write.
+	await world.db.transaction().execute(async (trx) => {
+		const now = new Date().toISOString();
+		await trx
+			.updateTable("lti_contexts")
+			.set({ updated_at: now })
+			.where("id", "=", cs101)
+			.execute();
+		const removal = await trx
+			.selectFrom("lti_membership_removals")
+			.select("user_id")
+			.where("context_id", "=", cs101)
+			.where("user_id", "=", sam)
+			.executeTakeFirst();
+		expect(removal).toBeUndefined();
+		removing = remove(cs101, sam, cookie);
+		// The removal runs as far as it can: to its end, or to a wait on this launch.
+		await Promise.race([removing, someoneWaitsOnALock()]);
+		await trx
+			.insertInto("lti_memberships")
+			.values({ context_id: cs101, user_id: sam, role: "student", last_launch_at: now })
+			.onConflict((oc) =>
+				oc
+					.columns(["context_id", "user_id"])
+					.doUpdateSet({ role: "student", last_launch_at: now }),
+			)
+			.execute();
+	});
+	expect((await removing)?.statusCode).toBe(200);
+	expect(await memberIds(cs101)).not.toContain(sam);
+	const removals = await world.db
+		.selectFrom("lti_membership_removals")
+		.select("user_id")
+		.where("context_id", "=", cs101)
+		.execute();
+	expect(removals).toEqual([{ user_id: sam }]);
+});
 
 function setProfile(
 	courseId: string,

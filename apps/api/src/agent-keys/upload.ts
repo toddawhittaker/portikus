@@ -1,4 +1,5 @@
 import { DEX_ACCOUNT_ISSUER } from "@portikus/auth";
+import type { ApiConfig } from "@portikus/config";
 import {
 	AGENT_KEY_COLUMNS,
 	AGENT_KEY_UPLOAD_MAX_BYTES,
@@ -9,6 +10,8 @@ import {
 } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
 import { type Kysely, sql } from "kysely";
+import { openAiKey } from "../ai/settings.js";
+import { openAgentKey } from "./store.js";
 
 /**
  * Reading and checking a key upload (SPEC.md section 10.6). A row names an
@@ -98,7 +101,7 @@ export function readKeyFile(text: string): KeyFileRow[] {
 function keyProblem(
 	key: string,
 	provider: AgentKeyProvider,
-	sharedKeys: readonly string[],
+	inUse: KeysInUse,
 ): string | null {
 	if (!KEY_SHAPE.test(key)) {
 		return "The key must be 16 to 400 characters with no spaces.";
@@ -112,10 +115,58 @@ function keyProblem(
 	if (provider === "openai" && !key.startsWith(OPENAI_PREFIX)) {
 		return "This is not an OpenAI key; OpenAI keys start with sk-.";
 	}
-	if (sharedKeys.includes(key)) {
-		return "This is the server's own shared key; each student needs a key of their own.";
+	if (inUse.shared.includes(key)) {
+		return `This is the server's own shared key; ${OWN_KEY}`;
+	}
+	if (key === inUse.builtIn) {
+		return `This is the built-in AI's key; ${OWN_KEY}`;
 	}
 	return null;
+}
+
+/** Keys a student's upload must not repeat (SPEC.md section 10.6). */
+export interface KeysInUse {
+	/** The API's own shared keys, from its environment. */
+	shared: readonly string[];
+	/** The built-in AI's key, unsealed from its settings, if one opens. */
+	builtIn: string | null;
+	/** Each key this provider's students hold now, to the student holding it. */
+	held: ReadonlyMap<string, string>;
+}
+
+const OWN_KEY = "each student needs a key of their own.";
+
+/**
+ * The keys in use that an upload for this provider must not hand out again:
+ * the shared and built-in AI keys, and every student's stored key for the
+ * provider, unsealed (an institution holds hundreds at most).
+ */
+export async function keysInUse(
+	db: Kysely<Database>,
+	config: Pick<ApiConfig, "SECOND_FACTOR_KEY">,
+	provider: AgentKeyProvider,
+	shared: readonly string[],
+): Promise<KeysInUse> {
+	const settings = await db
+		.selectFrom("ai_settings")
+		.select("key_sealed")
+		.executeTakeFirst();
+	const sealed = settings?.key_sealed ?? null;
+	const rows = await db
+		.selectFrom("agent_provider_keys")
+		.select(["user_id", "key_sealed"])
+		.where("provider", "=", provider)
+		.execute();
+	const held = new Map<string, string>();
+	for (const row of rows) {
+		const key = openAgentKey(config, row.user_id, provider, row.key_sealed);
+		if (key !== null) held.set(key, row.user_id);
+	}
+	return {
+		shared,
+		builtIn: sealed === null ? null : openAiKey(config, sealed),
+		held,
+	};
 }
 
 interface Account {
@@ -159,19 +210,21 @@ async function accountsByLogin(
 }
 
 /**
- * Check every row: the shape of its key, the account it names, and that the
- * account is a student's. Keys are only for students, since a key reaches
+ * Check every row: the shape of its key, that no other row, student, shared
+ * or built-in AI key has it, the account it names, and that the account is a
+ * student's. Keys are only for students, since a key reaches
  * only its owner's own workspace and staff have no course spending to cap.
  */
 export async function checkKeyRows(
 	db: Kysely<Database>,
 	provider: AgentKeyProvider,
 	rows: KeyFileRow[],
-	sharedKeys: readonly string[],
+	inUse: KeysInUse,
 ): Promise<CheckedRow[]> {
 	const logins = [...new Set(rows.map((r) => r.login.toLowerCase()).filter(Boolean))];
 	const accounts = await accountsByLogin(db, logins);
 	const seen = new Map<string, number>();
+	const seenKey = new Map<string, number>();
 	const seenAccount = new Map<string, number>();
 	return rows.map((row) => {
 		const refuse = (refused: string): CheckedRow => ({
@@ -191,8 +244,13 @@ export async function checkKeyRows(
 		const earlier = seen.get(login);
 		if (earlier !== undefined) return refuse(`Repeats row ${earlier}.`);
 		seen.set(login, row.line);
-		const problem = keyProblem(row.key, provider, sharedKeys);
+		const problem = keyProblem(row.key, provider, inUse);
 		if (problem) return refuse(problem);
+		const sameKey = seenKey.get(row.key);
+		if (sameKey !== undefined) {
+			return refuse(`The same key is on row ${sameKey}; ${OWN_KEY}`);
+		}
+		seenKey.set(row.key, row.line);
 		const matches = accounts.get(login) ?? [];
 		if (matches.length === 0) return refuse("No account has this login.");
 		if (matches.length > 1) {
@@ -206,6 +264,10 @@ export async function checkKeyRows(
 			return refuse(`Names the same account as row ${sameAccount}.`);
 		}
 		seenAccount.set(account.id, row.line);
+		const holder = inUse.held.get(row.key);
+		if (holder !== undefined && holder !== account.id) {
+			return refuse(`Another student already holds this key; ${OWN_KEY}`);
+		}
 		return {
 			line: row.line,
 			login: row.login,
