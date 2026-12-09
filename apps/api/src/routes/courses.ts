@@ -223,6 +223,15 @@ export function registerCourseRoutes(
 		}
 
 		const removed = await db.transaction().execute(async (trx) => {
+			// The course row first: a launch holds it from its removal check to
+			// its membership write, so the two run one after the other and a
+			// launch in flight cannot put the membership back (SPEC.md 5.2).
+			await trx
+				.selectFrom("lti_contexts")
+				.select("id")
+				.where("id", "=", courseId)
+				.forUpdate()
+				.execute();
 			// Only students are removed; an instructor's membership is the LMS's to change.
 			const target = await trx
 				.selectFrom("lti_memberships")

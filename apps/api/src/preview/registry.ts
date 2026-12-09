@@ -404,6 +404,13 @@ export function createListeningRegistry(deps: RegistryDeps): ListeningRegistry {
 		socket.on("close", () => {
 			if (entry.closed || stopped) return;
 			entry.socket = null;
+			// A list the lost connection reported must not authorize a preview:
+			// the address may be reassigned before the row catches up. The
+			// reconnected agent's first list restores it (SPEC.md 24.7).
+			if (entry.services.length > 0) {
+				entry.services = [];
+				notify(workspaceId, entry.services);
+			}
 			entry.attempts += 1;
 			const wait = Math.min(
 				RECONNECT_MIN_MS * 2 ** (entry.attempts - 1),

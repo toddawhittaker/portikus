@@ -37,6 +37,8 @@ export interface RosterLms {
 	/** The course id each page names; another value plays a wrong-course answer. */
 	contextId: string | null;
 	members: RosterEntry[];
+	/** A Link header for the memberships answer, or none. */
+	link: string | null;
 	tokenHits: number;
 	memberHits: number;
 	/** Hold the next memberships answer; `reached` resolves once that request arrives. */
@@ -55,6 +57,7 @@ export async function startRosterLms(): Promise<RosterLms> {
 		membersStatus: 200,
 		contextId: LMS_CONTEXT_ID,
 		members: [],
+		link: null,
 		tokenHits: 0,
 		memberHits: 0,
 		hold() {
@@ -78,6 +81,7 @@ export async function startRosterLms(): Promise<RosterLms> {
 				membersStatus: 200,
 				contextId: LMS_CONTEXT_ID,
 				members: [],
+				link: null,
 				tokenHits: 0,
 				memberHits: 0,
 			});
@@ -115,7 +119,10 @@ export async function startRosterLms(): Promise<RosterLms> {
 			pending.arrived();
 			await pending.gate;
 		}
-		res.writeHead(status, { "content-type": "application/json" });
+		res.writeHead(status, {
+			"content-type": "application/json",
+			...(lms.link === null ? {} : { link: lms.link }),
+		});
 		res.end(body);
 	}
 

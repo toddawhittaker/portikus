@@ -175,12 +175,15 @@ function remoteKeySet(
 			return Promise.reject(new KeySetUnavailable("keyset failed recently"));
 		}
 		attemptedAt = clock();
+		// A set that cannot be built, such as one with a malformed entry,
+		// fails like a fetch that failed and waits out the same 30 seconds.
 		inflight = fetchKeySet(url, fetchKeys)
+			.then(createLocalJWKSet)
 			.then(
-				(jwks) => {
-					keys = createLocalJWKSet(jwks);
+				(set) => {
+					keys = set;
 					fetchedAt = clock();
-					return keys;
+					return set;
 				},
 				(error: unknown) => {
 					failedAt = clock();

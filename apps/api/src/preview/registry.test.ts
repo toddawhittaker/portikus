@@ -411,3 +411,41 @@ test("a known listener relisted as unknown with the same hint is probed again", 
 		await close();
 	}
 });
+
+/**
+ * SPEC.md §24.7: the gateway authorizes a preview only against a list an
+ * agent connection has just supplied. When the agent's socket closes, its
+ * last list is dropped, so a port that was listed before the loss is refused
+ * until the reconnected agent sends its first list.
+ */
+test("a closed agent connection clears the listener list until the agent reconnects", async () => {
+	const WORKSPACE = "55555555-5555-4555-8555-555555555555";
+	const TOKEN = "registry-disconnect";
+	const { agent, registry, seed, until } = await watchedWorkspace(TOKEN, WORKSPACE);
+	let replacement: FakeAgent | null = null;
+	try {
+		await seed([{ port: 5173 }]);
+		registry.start();
+		await until(() => registry.service(WORKSPACE, 5173) !== undefined);
+
+		// The agent goes away, as when its container is deleted from outside.
+		const agentPort = agent.port;
+		await agent.close();
+		await until(() => registry.services(WORKSPACE).length === 0);
+		expect(registry.service(WORKSPACE, 5173)).toBeUndefined();
+		expect(await registry.serviceWithProtocol(WORKSPACE, 5173)).toBeUndefined();
+
+		// A new agent on the same address supplies its own list; only that counts.
+		replacement = await startFakeAgent(TOKEN, { port: agentPort });
+		await fetch(`http://127.0.0.1:${agentPort}/__test/listening`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ key: WORKSPACE, services: [{ port: 3000 }] }),
+		});
+		await until(() => registry.service(WORKSPACE, 3000) !== undefined);
+		expect(registry.service(WORKSPACE, 5173)).toBeUndefined();
+	} finally {
+		await registry.stop();
+		await replacement?.close();
+	}
+});
