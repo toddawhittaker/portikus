@@ -2,6 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NOTIFY_FILE_OFF, type NotifySmtp } from "@portikus/contracts";
+import { createPool, type Database } from "@portikus/db";
 import {
 	createTestDb,
 	hasTestDb,
@@ -12,7 +13,7 @@ import {
 } from "@portikus/db/testing";
 import type { MailTransportFactory } from "@portikus/observability";
 import { collectingLogger } from "@portikus/observability/testing";
-import { sql } from "kysely";
+import { Kysely, PostgresDialect, sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { ControllerClientError } from "./controller-client.js";
 import { FakeControllerClient } from "./fake-controller.js";
@@ -587,6 +588,95 @@ describe.skipIf(skip)("changing the setting", () => {
 				}),
 			).rejects.toThrow(/lock timeout/);
 		});
+	});
+});
+
+describe.skipIf(skip)("a purge under way", () => {
+	/** Hold the controller's delete until `release` is called; resolves `entered` when it starts. */
+	function holdDelete(): { entered: Promise<void>; release: () => void } {
+		let release = () => {};
+		let enter = () => {};
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const entered = new Promise<void>((resolve) => {
+			enter = resolve;
+		});
+		controller.deleteWorkspace = async (name: string) => {
+			controller.calls.push({ method: "deleteWorkspace", args: [name] });
+			enter();
+			await gate;
+		};
+		return { entered, release };
+	}
+
+	test("a course reopen waits for the purge, which finishes", async () => {
+		const id = await student();
+		const course = (
+			await tdb.db.selectFrom("lti_contexts").select("id").executeTakeFirstOrThrow()
+		).id;
+		await giveWorkspace(id, "ws-race");
+		await runStudentRetention(deps());
+		await ageWarning(id, 31);
+		const hold = holdDelete();
+
+		try {
+			const purge = runStudentRetention(deps());
+			await hold.entered;
+			let reopened = false;
+			const reopen = tdb.db
+				.transaction()
+				.execute(async (trx) => {
+					// The way the API reopens a course: lock the row, then update it.
+					await trx
+						.selectFrom("lti_contexts")
+						.select("id")
+						.where("id", "=", course)
+						.forUpdate()
+						.execute();
+					await trx
+						.updateTable("lti_contexts")
+						.set({ closed_at: null })
+						.where("id", "=", course)
+						.execute();
+				})
+				.then(() => {
+					reopened = true;
+				});
+			await new Promise((resolve) => setTimeout(resolve, 500));
+			expect(reopened).toBe(false);
+
+			hold.release();
+			expect((await purge).deleted).toBe(1);
+			await reopen;
+			expect(reopened).toBe(true);
+			expect(await exists(id)).toBe(false);
+			expect(await countFor("workspaces", "owner_user_id", id)).toBe(0);
+		} finally {
+			hold.release();
+		}
+	});
+
+	test("a slow controller delete does not lose the claim to the idle-transaction timeout", async () => {
+		const id = await student();
+		await giveWorkspace(id, "ws-slow");
+		await runStudentRetention(deps());
+		await ageWarning(id, 31);
+		// A pool as the worker's, but ending an idle transaction after one second.
+		const pool = createPool(process.env.TEST_DATABASE_URL ?? "", 2);
+		pool.options.idle_in_transaction_session_timeout = 1000;
+		const short = new Kysely<Database>({ dialect: new PostgresDialect({ pool }) });
+		try {
+			const hold = holdDelete();
+			const purge = runStudentRetention(deps({ db: short }));
+			await hold.entered;
+			await new Promise((resolve) => setTimeout(resolve, 1600));
+			hold.release();
+			expect((await purge).deleted).toBe(1);
+			expect(await exists(id)).toBe(false);
+		} finally {
+			await short.destroy();
+		}
 	});
 });
 
