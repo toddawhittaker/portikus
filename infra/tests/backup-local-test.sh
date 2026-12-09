@@ -16,7 +16,12 @@
 #     student, on this machine;
 #   - the key helper hands out the key only on stdout, installs only a real
 #     age identity, refuses to replace a different key without consent,
-#     keeps its files root-only, and waits for a running backup.
+#     keeps its files root-only, and waits for a running backup; an export
+#     during a replacement hands out a key whose recipient is the one it
+#     reports;
+#   - backup.sh --local's retention gives a set credit only when its MAC
+#     verifies with the server's key or a replaced one, its MANIFEST names
+#     its folder and lists no failed volume, and every payload is there.
 #
 # Usage: ./infra/tests/backup-local-test.sh
 # shellcheck disable=SC2154  # pass and fail come from lib.sh
@@ -589,6 +594,24 @@ expect "concurrent_same_key_upload_and_replacement: a replacement held over its 
   "pair_matches && [ \"\$(cat '${work}/slow-answer')\" = 'ok installed ${offsite_recipient} ${held_recipient}' ] && [ '$fast' = 'error busy' ] && [ \"\$(cat '${hdir}/recipients.txt')\" = '${offsite_recipient}' ]"
 expect "...and a backup starts" "backup_starts"
 
+# An export paused after it works out the recipient, while a replacement
+# lands: the key it hands out must be the one whose recipient it reports.
+answer_matches() { # FILE -- the "ok RECIPIENT" line names the key that follows it
+  local said
+  said=$(head -1 "$1")
+  [[ "$said" == "ok age1"* ]] && [ "${said#ok }" = "$(tail -n +2 "$1" | age-keygen -y 2>/dev/null)" ]
+}
+for stall_on in "${hdir}/age-key.txt" -y; do
+  fresh_helper
+  { printf 'export\n'; } | PATH="${work}/stall:${PATH}" STALL_FOR=2 STALL_KEY="$stall_on" \
+    PORTIKUS_BACKUP_KEY_DIR="$hdir" PORTIKUS_BACKUP_LOCK="$lockfile" bash "$helper" >"${work}/slow-answer" 2>/dev/null &
+  sleep 0.7
+  run_helper import-replace "${work}/offsite.txt"
+  wait
+  expect "concurrent_export_and_replacement: the key handed out matches the recipient reported (paused on ${stall_on##*/})" \
+    "answer_matches '${work}/slow-answer'"
+done
+
 # The replacement is killed just before each of its steps (the link to the
 # kept key, then the renames): the pair stays usable and a retry lands.
 cat >"${work}/stall/step" <<'EOF'
@@ -673,6 +696,39 @@ ln -s "$keydir" "$hdir"
 run_helper export
 expect "a key directory that is a link is refused" "[ \"\$(cat '${work}/answer')\" = 'error no-key-dir' ]"
 rm -f "$hdir"
+
+echo "--- only a verified, whole set earns retention credit (SPEC.md 24.9) ---"
+ago() { date -u -d "-$1 days" +%Y%m%dT%H%M%SZ; }
+local_retention() { # a local backup with KEEP 1 and a floor of three sets, no age floor
+  FAKE_ROOT=1 PORTIKUS_BACKUP_KEEP=1 PORTIKUS_BACKUP_KEEP_COMPLETE=3 PORTIKUS_BACKUP_MIN_AGE_DAYS=0 run_backup --local
+}
+rm -rf "$sets"
+mkdir -p "$sets"
+v2=$(ago 20) v1=$(ago 10)
+u_mac=$(ago 6) u_tamper=$(ago 5) u_payload=$(ago 4) u_failed=$(ago 3) u_name=$(ago 2) u_bare=$(ago 1)
+for st in "$v2" "$v1" "$u_mac" "$u_tamper" "$u_payload" "$u_failed"; do clone "$st"; done
+rm -f "${sets}/${u_mac}/MANIFEST.mac"
+age -d -i "$key" "${sets}/${u_tamper}/MANIFEST.age" | age -R "${keydir}/recipients.txt" -o "${work}/remade" && mv "${work}/remade" "${sets}/${u_tamper}/MANIFEST.age"
+rm -f "${sets}/${u_payload}/db.dump.age"
+age -d -i "$key" "${sets}/${u_failed}/MANIFEST.age" | sed '$a failed '"${INST}"'-recovery' \
+  | age -R "${keydir}/recipients.txt" -o "${sets}/${u_failed}/MANIFEST.age"
+python3 "${repo}/infra/host/portikus-backup-mac" sign "$key" "${sets}/${u_failed}"
+cp -r "${sets}/${v1}" "${sets}/${u_name}"
+mkdir "${sets}/${u_bare}"
+local_retention
+expect "older_verified_sets_kept: the two older verified sets keep their place in the floor" "[ $? = 0 ] && [ -d '${sets}/${v2}' ] && [ -d '${sets}/${v1}' ]"
+expect "...while newer sets with no MAC, a changed MANIFEST, a missing payload, a failed volume, another folder's MANIFEST or nothing earn no credit" \
+  "[ ! -e '${sets}/${u_mac}' ] && [ ! -e '${sets}/${u_tamper}' ] && [ ! -e '${sets}/${u_payload}' ] && [ ! -e '${sets}/${u_failed}' ] && [ ! -e '${sets}/${u_name}' ] && [ ! -e '${sets}/${u_bare}' ]"
+# Sets made before the server's key was replaced keep their credit.
+rm -rf "$sets"
+mkdir -p "$sets"
+for st in "$v2" "$v1"; do clone "$st"; done
+mv "$key" "${key}.replaced-1790000000"
+(umask 077 && age-keygen -o "$key" 2>/dev/null)
+age-keygen -y "$key" >"${keydir}/recipients.txt"
+local_retention
+expect "replaced_key_sets_keep_credit: sets signed by a kept replaced key stay in the floor beside the new key's set" \
+  "[ $? = 0 ] && [ -d '${sets}/${v2}' ] && [ -d '${sets}/${v1}' ] && [ \"\$(find '$sets' -mindepth 1 -maxdepth 1 -type d | wc -l)\" = 3 ]"
 
 echo ""
 echo "--- backup local: ${pass} passed, ${fail} failed ---"
