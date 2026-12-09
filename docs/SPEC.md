@@ -6097,6 +6097,17 @@ fresh staging folder beside the zip, counting bytes and created entries
 the folder into place through the handle of the zip's folder; on any failure
 nothing is left behind.
 
+Added by the 2026-12 security review (#2779, #2782): the upkeep after a
+write under `.portikus/` walks the same way. The `.git/info/exclude` update
+opens `.git`, `.git/info` and the file each from the folder above without
+following a link, and writes only a regular file with one link and at most
+1 MiB; the paste cleanup lists and deletes from held handles and never
+enters a linked folder. A chat image (section 24.1) is walked from a held
+handle on the home folder, or from the project's handle for a relative
+path; a link on the way is resolved again from the home folder's handle
+and refused if it leaves the home folder. An absolute image path must be
+written inside the home folder.
+
 Added by the 2026-12 security review (#2467): a shared read is checked against the share's one course. The viewer must still be an instructor of that course on every read, and ending a share stops further reads at once (section 5.2).
 
 A shared read, and every owner file, Git, checks, archive, rename, duplicate,
