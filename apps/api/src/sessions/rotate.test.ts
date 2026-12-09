@@ -325,7 +325,7 @@ dbDescribe("signing out across a new session ID (SPEC.md section 5.3)", () => {
 	});
 
 	test("sign-out racing a new ID still ends the session", async () => {
-		for (let round = 0; round < 10; round++) {
+		for (let round = 0; round < 50; round++) {
 			await world.db.deleteFrom("sessions").execute();
 			const jar = await signedIn();
 			const token = tokenOf(jar);

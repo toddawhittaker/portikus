@@ -94,6 +94,26 @@ function follow(map: Map<string, Lineage>, key: string): Lineage | undefined {
 	return lineage;
 }
 
+/** Remember that `old` now leads to `next`, for open sockets and sign-out. */
+function remember(old: string, next: { token: string; expiresAt: Date }): void {
+	const now = Date.now();
+	lastSweep = 0;
+	sweep(now);
+	const oldId = hashSessionToken(old);
+	const lineage = byCurrentId.get(oldId) ?? {
+		token: old,
+		firstId: oldId,
+		expiresAt: 0,
+		lastUsedAt: now,
+	};
+	byCurrentId.delete(oldId);
+	lineage.token = next.token;
+	lineage.expiresAt = next.expiresAt.getTime();
+	lineage.lastUsedAt = now;
+	byOldToken.set(old, lineage);
+	byCurrentId.set(hashSessionToken(next.token), lineage);
+}
+
 /**
  * Give the request's session a new ID and set the new cookie. Later code
  * in the same request sees the new token. With `secondFactorPassed` the
@@ -109,25 +129,14 @@ export async function rotateSession(
 ): Promise<boolean> {
 	const old = request.sessionToken;
 	if (!old) return false;
-	const replaced = await oneAtATime(old, () => replaceSessionToken(db, old, options));
+	// The new ID is remembered in the same queued step, so a sign-out queued
+	// behind it always finds where the old token went.
+	const replaced = await oneAtATime(old, async () => {
+		const next = await replaceSessionToken(db, old, options);
+		if (next) remember(old, next);
+		return next;
+	});
 	if (!replaced) return false;
-
-	const now = Date.now();
-	lastSweep = 0;
-	sweep(now);
-	const oldId = hashSessionToken(old);
-	const lineage = byCurrentId.get(oldId) ?? {
-		token: old,
-		firstId: oldId,
-		expiresAt: 0,
-		lastUsedAt: now,
-	};
-	byCurrentId.delete(oldId);
-	lineage.token = replaced.token;
-	lineage.expiresAt = replaced.expiresAt.getTime();
-	lineage.lastUsedAt = now;
-	byOldToken.set(old, lineage);
-	byCurrentId.set(hashSessionToken(replaced.token), lineage);
 
 	request.sessionToken = replaced.token;
 	reply.setCookie(sessionCookieName(auth), replaced.token, {

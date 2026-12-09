@@ -30,7 +30,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { toAuthOptions } from "../auth-options.js";
 import type { ServerDeps } from "../deps.js";
 import { revokeSessionPreviewSessions } from "../preview/store.js";
-import { endCurrentSession, isReplacedToken } from "../sessions/rotate.js";
+import { endCurrentSession } from "../sessions/rotate.js";
 import {
 	completeSignIn,
 	refuseBoundElsewhere,
@@ -408,11 +408,11 @@ export function registerAuthRoutes(
 	}
 
 	app.post("/auth/logout", async (request, reply) => {
-		// A cookie a new ID has just replaced still ends its session, as the
-		// browser may have sent it before the new cookie arrived (SPEC.md §5.3).
-		const cookie = request.cookies[sessionCookie];
-		const token =
-			request.sessionToken ?? (cookie && isReplacedToken(cookie) ? cookie : null);
+		// A cookie a new ID has just replaced, or is replacing, still ends its
+		// session, as the browser may have sent it before the new cookie
+		// arrived (SPEC.md §5.3). Any other cookie that found no session ends
+		// nothing.
+		const token = request.sessionToken ?? request.cookies[sessionCookie] ?? null;
 		const userId = token ? await endSession(token) : null;
 		if (userId) {
 			await audit(request, "auth.logout", `user:${userId}`, userId, "ok");
