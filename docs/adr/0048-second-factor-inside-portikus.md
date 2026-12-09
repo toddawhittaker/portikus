@@ -10,7 +10,7 @@
 
 Every Dex local-password account must have a second factor before a site
 faces the internet. Dex has multi-factor support only in unreleased code,
-and the pinned Dex (v2.45.1) has none for its own passwords.
+and the pinned Dex has none enabled for its own passwords.
 
 ## Decision
 

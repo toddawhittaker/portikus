@@ -3,8 +3,10 @@
 ## Supported versions
 
 Only the latest release in the Portikus apt repository gets security fixes.
-Upgrade with `sudo apt update && sudo apt upgrade` before reporting, and
-check your version with `dpkg -s portikus`.
+Upgrade with `sudo apt update && sudo apt install --only-upgrade portikus`
+before reporting, and check your version with `dpkg -s portikus`. Setup
+holds the Incus packages, so a general `sudo apt upgrade` leaves Incus where
+it is; upgrade it only through "Upgrading Incus" in docs/OPERATIONS.md.
 
 ## Reporting a vulnerability
 

@@ -5074,7 +5074,11 @@ Added by Epic 15.
   `/usr/share/keyrings/`.
 - The release workflow runs on a push to `main`, checks the live
   repository's signature before adding to it, and waits for the matching
-  image release before publishing.
+  image release before publishing. After a key rotation, a manual Release
+  run with `fresh_repository` set, from `main` only, skips the check of the
+  published index, which the new key cannot verify and a stolen key may have
+  signed, and publishes a repository holding only the release it builds,
+  signed with the committed key.
 - Added by the 2026-12 security review (#2472): releases are signed only
   from `main` after a merge by a maintainer; the release workflow's signing
   step cannot run from any other branch or from a pull request. A separate

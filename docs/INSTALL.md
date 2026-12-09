@@ -426,8 +426,16 @@ from one address. Kernel settings in `/etc/sysctl.d/90-portikus-hardening.conf`
 hide kernel addresses and the kernel log and close off features students'
 code has no need for. To prove from outside that only SSH, HTTP and HTTPS
 answer, run `make external-port-check HOST=<your server>` from a checkout of
-the Portikus repository on another machine; with nmap installed and run
-as root it checks UDP too.
+the Portikus repository on another machine. Given a name, the check scans
+every IPv4 and IPv6 address the name resolves to, and fails if any address
+answers nothing, so run it from a machine that reaches both. If the server
+sits behind a tunnel, run it again with `HOST=<origin address>` for the
+server's own public address. With nmap installed and run as root it also
+checks a fixed list of UDP ports (DNS, DHCP, NTP, SNMP, IPsec, mDNS, SSDP,
+memcached, WireGuard, HTTP/3 and the egress resolver); it cannot prove the
+other UDP ports closed, so also confirm with `sudo nft list ruleset` on the
+server that the input chain accepts nothing else. Exit status 4 means a scan
+did not finish, so the result proves nothing.
 
 ## First sign-in
 
@@ -499,12 +507,25 @@ makes a new one (docs/OPERATIONS.md, "The local administrator").
   server with `sudo portikus alert warning "Test" "Sent from the server"`.
   The settings live in `/etc/portikus/notify.json`, which the page owns.
 
-  The older keys in `/etc/portikus/secrets.yaml`
+  The keys in `/etc/portikus/secrets.yaml`
   (`portikus_alert_pushover_user_key`,
-  `portikus_alert_pushover_app_token` and `portikus_alert_webhook_url`)
-  still work, but only to fill `notify.json` once, when setup runs and
-  the file does not exist yet. After that, setup never changes the
-  file; change alerts on the page.
+  `portikus_alert_pushover_app_token` and `portikus_alert_webhook_url`),
+  or on an old install `/etc/portikus/alerts.env`, are the install-time
+  channels. Setup copies them to `/etc/portikus/notify-operator.json`
+  every time it runs, and the page can never change that file. They also
+  fill `notify.json` once, when setup runs and the file does not exist
+  yet; after that the page owns `notify.json` and setup never changes it.
+
+  **Put the channels that must always hear about a staff change in
+  `secrets.yaml` (or `alerts.env`) before you run `sudo portikus setup`.**
+  An alert about a staff change made with an API key or through MCP always
+  goes to the install-time channels as well as the page's, and the egress
+  proxy always lets their hosts through, so an administrator who turns
+  every channel off on the page cannot silence it. If the send fails, the
+  worker tries again every 30 seconds, also after a restart, until an
+  install-time channel takes it. To change the install-time channels, edit
+  `secrets.yaml` and run `sudo portikus setup`. If they are empty, these
+  alerts go only to the page's channels.
 
   The alert that a service failed runs through the worker's bundled
   Node, so a broken worker install can also stop that alert from being
@@ -1057,9 +1078,14 @@ cannot stay open side by side in one browser (docs/SPEC.md section 24.3).
   `cloudflared`'s access logs) that records full addresses with their query
   strings on the preview domain, or keep the query string out of what it
   records.
-- **Turn off Web Analytics** on both names. It injects a script that
-  Portikus's Content Security Policy blocks, so it only fills browser
-  consoles with errors.
+- **Turn off Web Analytics** on both zones, in particular its automatic
+  setup. It injects a script into every page Cloudflare serves, including
+  student preview pages, where it would be third-party code running in
+  a student's session. Portikus's Content Security Policy blocks it on the
+  site, so there it only fills browser consoles with errors.
+- **Set the minimum TLS version to 1.2** on both zones (SSL/TLS, Edge
+  Certificates), so a browser cannot connect to Cloudflare with an older,
+  weaker version.
 - **No Cloudflare Access** on either name: it blocks LTI launches and
   API-key clients. Leave bot-blocking features off on the preview domain.
 - **Firewall.** Answer Yes to `portikus/tunnel` (asked at medium
@@ -1252,8 +1278,13 @@ incident".
 ```
 tmux
 sudo apt update
-sudo apt upgrade
+sudo apt install --only-upgrade portikus
 ```
+
+Setup holds the Incus packages (`incus`, `incus-base` and `incus-client`),
+so a general `sudo apt upgrade` leaves Incus where it is. Upgrade Incus
+only through "Upgrading Incus" in docs/OPERATIONS.md, which rehearses it
+first and keeps a way back.
 
 Run upgrades inside `tmux`, above all from the admin page's root shell:
 an upgrade restarts the API, which ends every root shell, and dpkg would
@@ -1318,7 +1349,13 @@ before the upgrade.
 
 `sudo apt remove portikus` stops Portikus's services and keeps your data and
 configuration. `sudo apt purge portikus` also deletes `/etc/portikus`, the
-unit files setup wrote, and the helpers setup put under `/usr/local`. Purge
+unit files setup wrote, and the helpers setup put under `/usr/local`. It
+also deletes `/etc/portikus-dex`, which holds Dex's configuration with the
+upstream client secret or LDAP bind password, and the Google
+service-account key; `apt remove` keeps that folder. Deleting the files
+does not revoke those credentials. Before you retire a server or hand it
+to someone else, revoke them at the identity provider: the client secret,
+the LDAP bind account and the Google service-account key. Purge
 stops and disables Squid and Caddy, because setup configured them for Portikus.
 Purge leaves `/etc/squid/squid.conf` as setup wrote it, and that file
 still includes `/etc/portikus`, so Squid would fail to start. To use Squid
@@ -1380,6 +1417,10 @@ Do not rely on an upgrade to bring the new key either. The package writes
 its own copy of the key file on every upgrade, and a package signed with a
 stolen key could write any key there. Only a key whose fingerprint you
 checked against the announcement is safe.
+
+The project moves to a new key by publishing a fresh repository that holds
+only the newest release, signed with the new key. After that, apt can
+install that release and later ones, but not an older version.
 
 ## Example: an OVH dedicated server
 
