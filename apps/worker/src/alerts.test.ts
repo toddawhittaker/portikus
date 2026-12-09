@@ -30,6 +30,7 @@ import {
 	ALERTS_PER_HOUR,
 	AlertGate,
 	createAlertForwarder,
+	KEPT_ALERT_TRIES,
 	TRIAGE_WAIT_MS,
 } from "./alerts.js";
 
@@ -699,22 +700,69 @@ describe.skipIf(skip)("kept alerts and the install-time channels", () => {
 		);
 	});
 
-	test("a later kept alert waits behind one that has not gone out yet", async () => {
+	test("one install-time channel refusing an alert does not hold back later kept alerts from the page's channels", async () => {
 		const f = forwarder(
-			() => off,
+			() => adminHook,
 			async () => operator,
 		);
 		f.failing.operator = true;
 		await keyAlert("one");
 		await f.tick();
 		await keyAlert("two");
+		await f.tick();
+		const toPage = f.sent.filter(([, to]) => to.webhookUrl !== "");
+		expect(toPage.map(([text]) => text)).toEqual(["one", "two"]);
 		f.failing.operator = false;
 		await f.tick();
 		await f.tick();
-		expect(f.sent.map(([text]) => text)).toEqual(["one", "one", "two"]);
+		const toOperator = f.sent.filter(([, to]) => to.pushoverUserKey !== "");
+		expect(toOperator.map(([text]) => text)).toEqual([
+			"one",
+			"one",
+			"two",
+			"one",
+			"two",
+		]);
 	});
 
-	test("an unreadable install-time file holds kept alerts until it reads", async () => {
+	test("a kept alert that commits after a newer one was sent is still sent", async () => {
+		const f = forwarder(
+			() => off,
+			async () => operator,
+		);
+		await keyAlert("newer");
+		await f.tick();
+		// A transaction that began earlier commits now: its rows carry the earlier start time.
+		await keyAlert("older");
+		await sql`update notifications set created_at = created_at - interval '1 minute'
+			where body = 'older'`.execute(tdb.db);
+		await f.tick();
+		await f.tick();
+		expect(f.sent.map(([text]) => text)).toEqual(["newer", "older"]);
+	});
+
+	test(`an alert no install-time channel takes is retried ${KEPT_ALERT_TRIES} times, then given up with one log line`, async () => {
+		const f = forwarder(
+			() => off,
+			async () => operator,
+		);
+		f.failing.operator = true;
+		await keyAlert("granted administrator to someone");
+		for (let i = 0; i < KEPT_ALERT_TRIES + 3; i++) await f.tick();
+		expect(f.sent).toHaveLength(KEPT_ALERT_TRIES);
+		const given = f.lines.filter((l) => JSON.stringify(l).includes("given up"));
+		expect(given).toHaveLength(1);
+		expect(JSON.stringify(given)).not.toContain("someone");
+		expect(JSON.stringify(given)).not.toContain("operator-user");
+		const restarted = forwarder(
+			() => off,
+			async () => operator,
+		);
+		await restarted.tick();
+		expect(restarted.sent).toEqual([]);
+	});
+
+	test("an unreadable install-time file holds kept alerts for those channels until it reads, while the page's channels get them at once", async () => {
 		let broken = true;
 		const f = forwarder(
 			() => adminHook,
@@ -725,14 +773,19 @@ describe.skipIf(skip)("kept alerts and the install-time channels", () => {
 		);
 		await keyAlert("held");
 		await notifyAdministrators(tdb.db, { tone: "warning", title: "Disk", body: "b" });
-		await f.tick();
-		expect(f.sent.map(([text]) => text)).toEqual(["b"]);
+		// Ticks with the file unreadable try no install-time send, so they do not count against the alert.
+		for (let i = 0; i < KEPT_ALERT_TRIES + 1; i++) await f.tick();
+		expect(f.sent.map(([text, to]) => [text, to.webhookUrl])).toEqual([
+			["held", adminHook.webhookUrl],
+			["b", adminHook.webhookUrl],
+		]);
 		expect(JSON.stringify(f.lines)).toContain(
 			"install-time alert channels could not be read",
 		);
 		broken = false;
 		await f.tick();
-		expect(f.sent.map(([text]) => text)).toEqual(["b", "held", "held"]);
+		await f.tick();
+		expect(f.sent.slice(2)).toEqual([["held", operator]]);
 	});
 
 	test("with neither file set, a kept alert is passed over, as before", async () => {

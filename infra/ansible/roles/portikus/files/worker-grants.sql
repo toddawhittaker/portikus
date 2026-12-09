@@ -48,8 +48,6 @@ GRANT UPDATE (egress_applied_version, egress_applied_at, egress_apply_error,
 	controller_checked_at, alert_reboot_raised, alert_signin_raised,
 	alert_root_fs_raised, alert_incus_raised)
 	ON settings TO "portikus-worker";
--- The mark of the newest kept alert sent off the site (SPEC.md section 20.3).
-GRANT UPDATE (alert_kept_forwarded_at) ON settings TO "portikus-worker";
 
 GRANT SELECT, UPDATE ON workspaces, terminals, projects, backup_status
 	TO "portikus-worker";
@@ -60,6 +58,8 @@ GRANT SELECT, INSERT, UPDATE ON backup_requests, package_survey_counts
 	TO "portikus-worker";
 GRANT SELECT, INSERT, DELETE ON notifications, recovery_points,
 	workspace_usage_samples TO "portikus-worker";
+-- Each kept alert's mark of having been sent off the site (SPEC.md section 20.3).
+GRANT UPDATE (forwarded_to_operator_at) ON notifications TO "portikus-worker";
 GRANT SELECT, INSERT, UPDATE, DELETE ON workspace_connections, health_samples,
 	egress_blocked_names, package_survey_days TO "portikus-worker";
 

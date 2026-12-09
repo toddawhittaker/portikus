@@ -408,8 +408,8 @@ interface SettingsTable {
 	/** When the weekly administrator digest last went out; null until the first. */
 	digest_sent_at: ColumnType<Date | null, string | null | undefined, string | null>;
 	/**
-	 * The time of the newest kept administrator alert the worker has sent off
-	 * the site (SPEC.md section 20.3); it moves only after a send succeeds.
+	 * Migration 0090's mark of kept administrator alerts sent off the site.
+	 * No longer read: each kept row carries its own mark since 0091.
 	 */
 	alert_kept_forwarded_at: ColumnType<Date, string | undefined, string>;
 	/** When the worker last found the workspace controller answering. */
@@ -651,6 +651,15 @@ export interface NotificationsTable {
 	/** A model's short explanation of an administrator alert, once written. */
 	triage: ColumnType<string | null, string | null | undefined, string | null>;
 	triaged_at: ColumnType<Date | null, string | null | undefined, string | null>;
+	/**
+	 * When the worker was done sending a kept administrator alert off the
+	 * site (SPEC.md section 20.3); null while it is still to be sent.
+	 */
+	forwarded_to_operator_at: ColumnType<
+		Date | null,
+		string | null | undefined,
+		string | null
+	>;
 }
 
 /**
