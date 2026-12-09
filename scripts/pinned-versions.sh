@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # Reports hand-pinned components that are behind upstream (SPEC.md section 24).
 # Dependabot covers GitHub Actions and npm only, so the Caddy, xcaddy and
-# caddy-dns pins in the Ansible play and the Debian image URL in the OpenTofu
-# module are checked here. It only reports; it never edits a pin.
+# caddy-dns pins, Dex and the distrobuilder commit in the Ansible play, the
+# Debian image URL in the OpenTofu module, and the bundled Node in the package
+# build script are checked here. It only reports; it never edits a pin.
 #
 # Usage:
-#   pinned-versions.sh pins   SITE_YML VARIABLES_TF        print each pin as a tab-separated line
-#   pinned-versions.sh fetch  SITE_YML VARIABLES_TF DIR    save upstream's answers into DIR
-#   pinned-versions.sh report SITE_YML VARIABLES_TF DIR    print an issue body, or nothing if all are current
-#   pinned-versions.sh sync   BODY_FILE                    open, rewrite or close the issue to match BODY_FILE
+#   pinned-versions.sh pins   SITE_YML VARIABLES_TF BUILD_DEB       print each pin as a tab-separated line
+#   pinned-versions.sh fetch  SITE_YML VARIABLES_TF BUILD_DEB DIR   save upstream's answers into DIR
+#   pinned-versions.sh report SITE_YML VARIABLES_TF BUILD_DEB DIR   print an issue body, or nothing if all are current
+#   pinned-versions.sh sync   BODY_FILE                             open, rewrite or close the issue to match BODY_FILE
 set -euo pipefail
 
 die() {
@@ -18,21 +19,30 @@ die() {
 
 # One line per pin: kind, name, module ("-" unless a plugin), current version.
 pins() {
-  local site=$1 variables=$2 caddy xcaddy image
+  local site=$1 variables=$2 build_deb=$3 caddy xcaddy image dex distrobuilder node
   caddy="$(sed -nE 's/^ *caddy_version: *([^ #]+).*/\1/p' "$site")"
   xcaddy="$(sed -nE 's/^ *caddy_xcaddy_version: *([^ #]+).*/\1/p' "$site")"
   image="$(sed -nE 's#.*cloud\.debian\.org/images/cloud/trixie/([0-9]{8}-[0-9]+)/.*#\1#p' "$variables")"
+  dex="$(sed -nE 's/^ *dex_version: *([^ #]+).*/\1/p' "$site")"
+  distrobuilder="$(sed -nE 's/^ *image_builder_distrobuilder_commit: *"?([0-9a-f]{40})"?.*/\1/p' "$site")"
+  node="$(sed -nE 's/^NODE_VERSION="([0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' "$build_deb")"
   [[ -n "$caddy" ]] || die "no caddy_version in $site"
   [[ -n "$xcaddy" ]] || die "no caddy_xcaddy_version in $site"
   [[ -n "$image" ]] || die "no dated Debian image URL in $variables"
+  [[ -n "$dex" ]] || die "no dex_version in $site"
+  [[ -n "$distrobuilder" ]] || die "no image_builder_distrobuilder_commit in $site"
+  [[ -n "$node" ]] || die "no NODE_VERSION in $build_deb"
   printf 'caddy\tcaddy\t-\t%s\n' "$caddy"
   printf 'xcaddy\txcaddy\t-\t%s\n' "$xcaddy"
   sed -nE 's/^ *- \{ name: ([^ ,]+), module: ([^ ,]+), version: ([^ ,}]+) \}.*/plugin\t\1\t\2\t\3/p' "$site"
   printf 'image\tdebian\t-\t%s\n' "$image"
+  printf 'dex\tdex\t-\t%s\n' "$dex"
+  printf 'node\tnode\t-\t%s\n' "$node"
+  printf 'distrobuilder\tdistrobuilder\t-\t%s\n' "$distrobuilder"
 }
 
 fetch() {
-  local site=$1 variables=$2 dir=$3 kind name module current
+  local site=$1 variables=$2 build_deb=$3 dir=$4 kind name module current tag
   mkdir -p "$dir"
   while IFS=$'\t' read -r kind name module current; do
     case "$kind" in
@@ -40,8 +50,16 @@ fetch() {
       xcaddy) gh api repos/caddyserver/xcaddy/releases/latest >"$dir/xcaddy.json" ;;
       plugin) curl -fsS --retry 3 "https://proxy.golang.org/$module/@latest" >"$dir/plugin-$name.json" ;;
       image) curl -fsS --retry 3 "https://cloud.debian.org/images/cloud/trixie/" >"$dir/debian.html" ;;
+      dex) gh api repos/dexidp/dex/releases/latest >"$dir/dex.json" ;;
+      node) curl -fsS --retry 3 "https://nodejs.org/dist/index.json" >"$dir/node.json" ;;
+      distrobuilder)
+        gh api repos/lxc/distrobuilder/releases/latest >"$dir/distrobuilder.json"
+        tag="$(json_field tag_name "$dir/distrobuilder.json")"
+        # Where the pinned commit stands against the latest release tag.
+        gh api "repos/lxc/distrobuilder/compare/$tag...$current" >"$dir/distrobuilder-compare.json"
+        ;;
     esac
-  done < <(pins "$site" "$variables")
+  done < <(pins "$site" "$variables" "$build_deb")
 }
 
 # True when LATEST is a different, higher version than CURRENT.
@@ -66,6 +84,16 @@ latest_image() {
   printf '%s' "$value"
 }
 
+# The newest release of MAJOR's line (an entry of the Node release index, such as
+# "version":"v24.22.2"); a prerelease has a suffix, so it never matches.
+latest_node() {
+  local major=$1 file=$2 value
+  [[ -s "$file" ]] || die "missing upstream answer $file"
+  value="$(grep -oE "\"version\": *\"v$major\.[0-9]+\.[0-9]+\"" "$file" | sed -E 's/.*"v([^"]+)"/\1/' | sort -V | tail -n 1 || true)"
+  [[ -n "$value" ]] || die "no Node $major release in $file"
+  printf '%s' "$value"
+}
+
 # A plugin's release notes live on its GitHub releases page; a pseudo-version
 # (no release tag yet) has none, so link the commits instead.
 plugin_link() {
@@ -79,7 +107,7 @@ plugin_link() {
 }
 
 report() {
-  local site=$1 variables=$2 dir=$3 kind name module current latest where link
+  local site=$1 variables=$2 build_deb=$3 dir=$4 kind name module current latest where link status
   local lines=""
   while IFS=$'\t' read -r kind name module current; do
     case "$kind" in
@@ -107,17 +135,38 @@ report() {
         link="https://cloud.debian.org/images/cloud/trixie/$latest/"
         name='Debian cloud image'
         ;;
+      dex)
+        latest="$(json_field tag_name "$dir/dex.json")"
+        where="\`dex_version\` in \`infra/ansible/site.yml\`"
+        link="https://github.com/dexidp/dex/releases/tag/$latest"
+        name=Dex
+        ;;
+      node)
+        latest="$(latest_node "${current%%.*}" "$dir/node.json")"
+        where="\`NODE_VERSION\` in \`scripts/build-deb.sh\`"
+        link="https://nodejs.org/en/blog/release/v$latest"
+        name="Node ${current%%.*}"
+        ;;
+      distrobuilder)
+        # Compared with the latest release tag, not every new commit upstream.
+        latest="$(json_field tag_name "$dir/distrobuilder.json")"
+        status="$(json_field status "$dir/distrobuilder-compare.json")"
+        if [[ "$status" == behind || "$status" == diverged ]]; then
+          lines+="- **distrobuilder** (\`image_builder_distrobuilder_commit\` in \`infra/ansible/site.yml\`): pinned commit ${current:0:12} does not contain latest release $latest. [Release notes](https://github.com/lxc/distrobuilder/releases/tag/$latest)"$'\n'
+        fi
+        continue
+        ;;
     esac
     if behind "$current" "$latest"; then
       lines+="- **$name** ($where): pinned $current, latest $latest. [Release notes]($link)"$'\n'
     fi
-  done < <(pins "$site" "$variables")
+  done < <(pins "$site" "$variables" "$build_deb")
   [[ -n "$lines" ]] || return 0
   cat <<BODY
 These hand-pinned components are behind upstream. A monthly workflow rewrites this list; it only reports and never edits a pin.
 
 $lines
-A Caddy bump is a hand-made pull request that changes the version and the \`.deb\` SHA-512. A Debian image bump also changes \`base_image_sha512\`.
+A Caddy bump is a hand-made pull request that changes the version and the \`.deb\` SHA-512. A Debian image bump also changes \`base_image_sha512\`. A Dex bump changes \`dex_version\` and \`dex_commit\` together. A Node bump changes \`NODE_VERSION\` and \`NODE_SHA256\` (and \`.nvmrc\` if the major changes). A distrobuilder bump moves the pinned commit to the release's commit.
 BODY
 }
 
@@ -141,9 +190,9 @@ sync() {
 }
 
 case "${1:-}" in
-  pins) [[ $# -eq 3 ]] || die "usage: pins SITE_YML VARIABLES_TF"; pins "$2" "$3" ;;
-  fetch) [[ $# -eq 4 ]] || die "usage: fetch SITE_YML VARIABLES_TF DIR"; fetch "$2" "$3" "$4" ;;
-  report) [[ $# -eq 4 ]] || die "usage: report SITE_YML VARIABLES_TF DIR"; report "$2" "$3" "$4" ;;
+  pins) [[ $# -eq 4 ]] || die "usage: pins SITE_YML VARIABLES_TF BUILD_DEB"; pins "$2" "$3" "$4" ;;
+  fetch) [[ $# -eq 5 ]] || die "usage: fetch SITE_YML VARIABLES_TF BUILD_DEB DIR"; fetch "$2" "$3" "$4" "$5" ;;
+  report) [[ $# -eq 5 ]] || die "usage: report SITE_YML VARIABLES_TF BUILD_DEB DIR"; report "$2" "$3" "$4" "$5" ;;
   sync) [[ $# -eq 2 ]] || die "usage: sync BODY_FILE"; sync "$2" ;;
   *) die "usage: pins | fetch | report | sync" ;;
 esac

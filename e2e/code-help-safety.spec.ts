@@ -45,6 +45,10 @@ test.describe("code help refuses what a server must not do", () => {
 		// A shortcut reference image, whose definition is an allowed https target.
 		"![shortcut]",
 		`[shortcut]: ${IMAGES}/shortcut.png`,
+		// Monaco makes mailto: links of email addresses, and a link whose text
+		// holds brackets once slipped past a pattern match on the source.
+		"mail <student@example.test> or bare@example.test",
+		"[outer [nested] link](file:///etc/hosts)",
 	].join("\n\n");
 
 	async function openTs(page: Page, content = CONTENT) {
@@ -99,6 +103,9 @@ test.describe("code help refuses what a server must not do", () => {
 		expect(shown.text).toContain("script link");
 		expect(shown.text).toContain("command link");
 		expect(shown.text).toContain("html bold");
+		expect(shown.text).toContain("student@example.test");
+		expect(shown.text).toContain("bare@example.test");
+		expect(shown.text).toContain("outer [nested] link");
 	}
 
 	async function expectNothingRan(page: Page, images: string[]) {
@@ -108,28 +115,31 @@ test.describe("code help refuses what a server must not do", () => {
 		).toBeUndefined();
 	}
 
-	test("hover text is rendered as text with only web links and no images", async ({
-		page,
-	}) => {
-		const images = await watchImages(page);
-		const { wire } = await openTs(page);
-		wire.rewrite(({ method }) =>
-			method === "textDocument/hover"
-				? { contents: { kind: "markdown", value: HOSTILE }, range: FIRST_CHARACTER }
-				: undefined,
-		);
-		await ready(page);
+	for (const scheme of ["dark", "light"] as const) {
+		test(`hover text is rendered as text with only web links and no images (${scheme})`, async ({
+			page,
+		}) => {
+			await page.emulateMedia({ colorScheme: scheme });
+			const images = await watchImages(page);
+			const { wire } = await openTs(page);
+			wire.rewrite(({ method }) =>
+				method === "textDocument/hover"
+					? { contents: { kind: "markdown", value: HOSTILE }, range: FIRST_CHARACTER }
+					: undefined,
+			);
+			await ready(page);
 
-		await page
-			.getByTestId(`editor-${PATH}`)
-			.locator(".view-line")
-			.first()
-			.hover({ position: { x: 2, y: 6 } });
-		await expect(hoverWidget(page)).toContainText("web link");
-		expectSafe(await inspect(hoverWidget(page)));
-		await page.waitForTimeout(1000);
-		await expectNothingRan(page, images);
-	});
+			await page
+				.getByTestId(`editor-${PATH}`)
+				.locator(".view-line")
+				.first()
+				.hover({ position: { x: 2, y: 6 } });
+			await expect(hoverWidget(page)).toContainText("web link");
+			expectSafe(await inspect(hoverWidget(page)));
+			await page.waitForTimeout(1000);
+			await expectNothingRan(page, images);
+		});
+	}
 
 	test("a web link in a hover opens in a window that cannot reach the page", async ({
 		page,
@@ -212,6 +222,7 @@ test.describe("code help refuses what a server must not do", () => {
 	test("completion text is rendered as text with only web links and no images", async ({
 		page,
 	}) => {
+		await page.emulateMedia({ colorScheme: "dark" });
 		const images = await watchImages(page);
 		const { wire } = await openTs(page);
 		wire.rewrite(({ method }) =>
