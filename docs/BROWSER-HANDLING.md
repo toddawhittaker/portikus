@@ -687,7 +687,7 @@ Added by Epic 84: how this is built.
 
 ### 16.5 Logging
 
-Preview logs may include user ID, workspace ID, port, request method, normalized path class, status, byte counts, and timing. They must not include:
+Preview logs may include user ID, workspace ID, port, request method, the request path without its query, status, byte counts, and timing. They must not include:
 
 - bootstrap tickets;
 - preview session cookies;
@@ -695,9 +695,12 @@ Preview logs may include user ID, workspace ID, port, request method, normalized
 - request or response bodies;
 - authorization headers;
 - student application cookies; or
-- full URLs known to contain provider authentication data.
+- full URLs known to contain provider authentication data;
+- request or response headers.
 
 Added by the 2026-12 security review (#2466): a preview ticket never appears in Caddy's logs, a tunnel's logs or a CDN's logs. docs/INSTALL.md lists the tunnel and Cloudflare log settings that keep query strings out of logs.
+
+Changed by Epic 93 (#2758): the preview and clearing-host access logs drop every request and response header (an application's own key header, or a sign-in code in a redirect's `Location`, never reaches them), and keep the path as requested, without its query. Caddy's error logger, which writes a failed proxy's full request to the default log that no site's log block reaches, goes through a global filter on that default log: no query string and no request headers, for every site. The Caddy test stops the stand-in API and checks that no ticket sent to either ticket route, a preview page or the sign-in callback reaches any Caddy output, and that a synthetic credential in an application request header, a redirect `Location` and an application response header is not logged.
 
 Added by Epic 84: the Caddy test sends a synthetic ticket to `/__portikus/bootstrap` and `/__portikus/clear-cookies` and checks that it never appears in the preview log. Picked content is never logged (section 12.1), and a slow relay re-check is logged with its duration only, without session or workspace IDs.
 

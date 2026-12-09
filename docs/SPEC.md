@@ -6175,6 +6175,8 @@ Added by Epic 84 (ADR 0086): how the gateway rules above are built.
 - **The relay re-check.** Once a second while any relay is open, the API re-checks each relay's preview session with rows read uncached: the session is live, its main session's user matches and is not gated, the workspace is running and the viewer is still a helper. The checks run in parallel. A check that fails, errors, or has not answered within 900 ms closes that session's relays, so a relay closes within 2 seconds of its access ending. A failed check does not bar new relays; only an explicit end of the session does, so a brief database error does not lock a helper out. A check slower than 500 ms is logged with its duration only.
 - **Host names.** The preview host is checked as ASCII over the whole authority before it is lowercased. A trailing dot, non-ASCII text and any port but the public one are refused, and a host with no port is accepted. There is no IDNA conversion; `xn--` labels are matched literally (BROWSER-HANDLING.md section 8).
 
+Added by Epic 93 (#2758): Caddy's logs hold no preview ticket, cookie or credential header. The preview and clearing-host access logs drop the query and every request and response header. Caddy's error logger writes a failed proxy's full request to the default log, which no site's log block reaches, so the default log has its own filter: no query and no request headers, for every site. A ticket sent while the API is down therefore stays out of the journal (BROWSER-HANDLING.md section 16.5).
+
 ### 24.8 Secrets
 
 Sensitive credentials must not appear in:

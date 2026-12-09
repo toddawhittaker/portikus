@@ -27,6 +27,21 @@ import {{ caddy_certificate_dir }}/tls.caddy
 	pki {
 		ca local
 	}
+	# A failed proxy is logged by Caddy's error logger with the request's
+	# full URI and headers, and no site's log block reaches it: only the
+	# default log does.  So the default log keeps no query string (a
+	# preview ticket or a sign-in code travels in one) and no request
+	# headers (BROWSER-HANDLING 16.5, STACK.md section 15).
+	log default {
+		output stderr
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp "\?.*" ""
+				request>headers delete
+			}
+		}
+	}
 	# Slow clients may not hold connections open (SPEC 24.13).  Measured on
 	# Caddy 2.11: once a connection is upgraded, neither read_body nor idle
 	# applies, and read_body does not cut a long response, so terminals,
@@ -626,17 +641,18 @@ https://*.{{ portikus_preview_suffix }}:{{ portikus_public_port }} {
 		?Cache-Control private
 	}
 
-	# BROWSER-HANDLING 16.5: preview access logs must carry no query string
-	# (the bootstrap ticket travels in one) and no cookies.
+	# BROWSER-HANDLING 16.5: preview access logs carry no query string (the
+	# bootstrap ticket travels in one) and no headers either way: a request
+	# header may hold a cookie or an application's own key, and a response
+	# header such as Location an application's sign-in code.
 	log {
 		output stderr
 		format filter {
 			wrap json
 			fields {
 				request>uri regexp "\?.*" ""
-				request>headers>Cookie delete
-				request>headers>Referer delete
-				request>headers>Authorization delete
+				request>headers delete
+				resp_headers delete
 			}
 		}
 	}
@@ -782,16 +798,15 @@ https://clear.{{ portikus_preview_suffix }}:{{ portikus_public_port }} {
 	}
 
 	# The page's query carries a bootstrap ticket, so this log is the preview
-	# log's: no query string and no cookies (BROWSER-HANDLING 16.5).
+	# log's: no query string and no headers (BROWSER-HANDLING 16.5).
 	log {
 		output stderr
 		format filter {
 			wrap json
 			fields {
 				request>uri regexp "\?.*" ""
-				request>headers>Cookie delete
-				request>headers>Referer delete
-				request>headers>Authorization delete
+				request>headers delete
+				resp_headers delete
 			}
 		}
 	}
