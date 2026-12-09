@@ -239,7 +239,19 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
 	});
 
 	// One megabyte is the largest frame a browser may send us (SPEC.md §9.7).
-	app.register(websocket, { options: { maxPayload: 1024 * 1024 } });
+	app.register(websocket, {
+		options: { maxPayload: 1024 * 1024 },
+		errorHandler(error, socket, request) {
+			request.log.error(error);
+			// On a protocol error such as an oversized frame, ws has already sent
+			// its close (1009) and ends the socket itself, within its close
+			// timeout. Destroying it now, with the rest of the frame unread, makes
+			// the kernel send a reset that can discard that close: the browser
+			// then heard 1006 (SPEC.md §24.2).
+			if (socket.readyState === socket.CLOSING) return;
+			socket.terminate();
+		},
+	});
 	// Every socket this server accepts faces a browser, so each one is kept alive.
 	app.after(() => {
 		app.websocketServer.on("connection", (socket: WebSocket) => keepAlive(socket));

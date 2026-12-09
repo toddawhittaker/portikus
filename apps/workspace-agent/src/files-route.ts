@@ -1,3 +1,4 @@
+import type { IncomingMessage } from "node:http";
 import { basename } from "node:path";
 import type { Readable } from "node:stream";
 import {
@@ -76,6 +77,28 @@ function unquote(value: string): string {
  * adds the exclude lines (SPEC.md §7.2), and a paste removes old pastes
  * (SPEC.md §9.6). A failure here must never fail the write itself.
  */
+
+/** How long a refused upload may keep sending before its socket is destroyed. */
+const LINGER_MS = 5_000;
+
+/**
+ * Close the connection of a request whose body was not read to the end.
+ * Node ends the socket after a `Connection: close` answer and destroys it as
+ * soon as that end is written, and a socket closed with unread bytes makes
+ * the kernel send a reset that discards any of the answer it has not yet
+ * sent: on a busy machine the client saw ECONNRESET instead of the 413.
+ * Instead the rest of the body is read and dropped until the client closes
+ * its side or LINGER_MS pass (SPEC.md §13.5, §24.2).
+ */
+function lingerThenClose(request: IncomingMessage): void {
+	const { socket } = request;
+	socket.removeListener("finish", socket.destroy);
+	const timer = setTimeout(() => socket.destroy(), LINGER_MS);
+	socket.once("end", () => socket.destroy());
+	socket.once("close", () => clearTimeout(timer));
+	request.resume();
+}
+
 export async function afterWrite(
 	log: FastifyBaseLogger,
 	homeDir: string,
@@ -191,13 +214,10 @@ export async function filesRoutes(
 					error.code === "FILE_TOO_LARGE" &&
 					!request.raw.readableEnded
 				) {
-					// The rest of the body is never read, so the connection cannot be
-					// reused; say so, and only tear the socket down once the 413 has
-					// gone out, or the client sees a reset instead (SPEC.md §13.5).
+					// The connection cannot be reused; say so, and close it without a
+					// reset once the 413 has gone out (SPEC.md §13.5).
 					reply.header("connection", "close");
-					reply.raw.once("finish", () => {
-						request.raw.destroy();
-					});
+					reply.raw.once("finish", () => lingerThenClose(request.raw));
 				}
 				return sendError(request, reply, error, "INTERNAL");
 			}
