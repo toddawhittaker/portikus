@@ -10,6 +10,7 @@ import {
 	totpCode,
 	totpStep,
 } from "@portikus/auth/testing";
+import { createDb } from "@portikus/db";
 import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
@@ -790,6 +791,35 @@ dbDescribe("a session that vanishes before the step-up check", () => {
 });
 
 dbDescribe("a re-enable that races a role change (SPEC.md section 5.3, #2761)", () => {
+	test("the step-up check reads on the re-enable's own connection, so one free connection is enough", async () => {
+		const admin = await localAdministrator(app, testDb.db);
+		await ageProof(testDb.db, admin.id);
+		const target = await staffTarget();
+		const config = testConfig(mock.issuer);
+		const oneConnection = createDb(process.env.TEST_DATABASE_URL as string, 1);
+		const narrow = buildServer({
+			db: oneConnection,
+			config,
+			logger: collectingLogger("debug").logger,
+			oidc: createOidcClient(toAuthOptions(config)),
+			dex: stubDex().dex,
+		});
+		await narrow.ready();
+		try {
+			// A second pool connection taken while the row lock is held would wait out the pool timeout.
+			const res = await sendAs(
+				narrow,
+				admin.jar,
+				"POST",
+				`/admin/users/${target}/enable`,
+			);
+			expect(res.json().code, res.body).toBe("STEP_UP_REQUIRED");
+		} finally {
+			await narrow.close();
+			await oneConnection.destroy();
+		}
+	});
+
 	test("a student made staff while the re-enable waits still needs a proof", async () => {
 		const admin = await localAdministrator(app, testDb.db);
 		await ageProof(testDb.db, admin.id);
