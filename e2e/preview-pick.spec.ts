@@ -802,9 +802,9 @@ test.describe("the wrapper page", () => {
 		// Only the page that frames the preview, never a wildcard.
 		expect(policy["frame-ancestors"]).toBe(new URL(page.url()).origin);
 		expect(policy["frame-ancestors"]).toBe(WEB_ORIGIN);
-		expect(seen.wrapper?.["cache-control"]).toBe("no-cache");
-		expect(seen.asset?.["cache-control"]).toContain("max-age=31536000");
-		expect(seen.asset?.["cache-control"]).toContain("immutable");
+		// Behind the login check, so only the browser may keep either (SPEC.md 24.10).
+		expect(seen.wrapper?.["cache-control"]).toBe("private, no-cache");
+		expect(seen.asset?.["cache-control"]).toBe("private, max-age=31536000, immutable");
 	});
 
 	test("is refused as a page of its own: with no cookie, and as a document", async ({

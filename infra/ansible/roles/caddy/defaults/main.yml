@@ -15,6 +15,11 @@ caddy_allow_internal_on_public_file: /etc/portikus/allow-internal-ca-on-public-a
 caddy_deb: "caddy_{{ caddy_version | regex_replace('^v', '') }}_linux_amd64.deb"
 # The xcaddy build, checked here before it replaces /usr/bin/caddy.
 caddy_build_output: /root/go/caddy.new
+# The Go release the build compiles with, passed to go_build as
+# go_build_toolchain.  With auto, Go picks the oldest release Caddy's go.mod
+# allows (go1.26.0 for v2.11.9), whose standard library Trivy flags; this is
+# the newest stable release from go.dev (docs/SPEC.md section 24.12).
+caddy_go_toolchain: go1.27.5
 # The largest request body a student application is sent, and how long it may
 # take to start answering before the edge gives up with a 504 (docs/SPEC.md
 # section 24.7).  A stream that has begun is not cut by the second.

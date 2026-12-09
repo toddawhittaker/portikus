@@ -27,11 +27,29 @@ import {{ caddy_certificate_dir }}/tls.caddy
 	pki {
 		ca local
 	}
+	# A failed proxy is logged by Caddy's error logger with the request's
+	# full URI and headers, and no site's log block reaches it: only the
+	# default log does.  So the default log keeps no query string (a
+	# preview ticket or a sign-in code travels in one) and no request
+	# headers (BROWSER-HANDLING 16.5, STACK.md section 15).
+	log default {
+		output stderr
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp "\?.*" ""
+				request>headers delete
+			}
+		}
+	}
 	# Slow clients may not hold connections open (SPEC 24.13).  Measured on
 	# Caddy 2.11: once a connection is upgraded, neither read_body nor idle
 	# applies, and read_body does not cut a long response, so terminals,
 	# events and zip downloads stay open.  A write timeout would cut those
-	# downloads, so none is set.  read_body bounds a whole upload: the
+	# downloads, so none is set.  Since 2.11.6 Caddy also ends a body read or
+	# a response write that makes no progress at all for a minute (its
+	# read_body_idle and write_idle defaults); a pause between writes, as on
+	# a quiet terminal, is not counted.  read_body bounds a whole upload: the
 	# largest is a 50 MiB file (MAX_UPLOAD_BYTES), which at 15 minutes still
 	# fits a 0.5 Mbit/s uplink.  64 KB of headers fits the largest real
 	# cookie set many times over; the sign-in URI is capped at 1 KB below.
@@ -395,6 +413,13 @@ https://{{ portikus_public_host }}:{{ portikus_public_port }} {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options nosniff
 		Referrer-Policy same-origin
+		# Chat's voice input records on this origin; nothing here needs a
+		# camera or a location, and no frame of another origin gets any.
+		Permissions-Policy "camera=(), microphone=(self), geolocation=()"
+		# A page that opened Portikus cannot script it.  Not same-origin:
+		# the page keeps a handle on the preview and linked-account tabs it
+		# opens, to send them on and to close them.
+		Cross-Origin-Opener-Policy same-origin-allow-popups
 		-Server
 	}
 	# frame-ancestors 'none' keeps the control plane out of any iframe,
@@ -623,17 +648,18 @@ https://*.{{ portikus_preview_suffix }}:{{ portikus_public_port }} {
 		?Cache-Control private
 	}
 
-	# BROWSER-HANDLING 16.5: preview access logs must carry no query string
-	# (the bootstrap ticket travels in one) and no cookies.
+	# BROWSER-HANDLING 16.5: preview access logs carry no query string (the
+	# bootstrap ticket travels in one) and no headers either way: a request
+	# header may hold a cookie or an application's own key, and a response
+	# header such as Location an application's sign-in code.
 	log {
 		output stderr
 		format filter {
 			wrap json
 			fields {
 				request>uri regexp "\?.*" ""
-				request>headers>Cookie delete
-				request>headers>Referer delete
-				request>headers>Authorization delete
+				request>headers delete
+				resp_headers delete
 			}
 		}
 	}
@@ -719,10 +745,12 @@ https://*.{{ portikus_preview_suffix }}:{{ portikus_public_port }} {
 			uri strip_prefix /__portikus/frame
 
 			header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; frame-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors {{ portikus_public_origin }}"
+			# Every answer here passed the login check, so only the browser
+			# may keep it, as for the application's own responses.
 			@portikus_frame_assets path /assets/*
-			header @portikus_frame_assets Cache-Control "public, max-age=31536000, immutable"
+			header @portikus_frame_assets Cache-Control "private, max-age=31536000, immutable"
 			@portikus_frame_page not path /assets/*
-			header @portikus_frame_page Cache-Control no-cache
+			header @portikus_frame_page Cache-Control "private, no-cache"
 			# The one origin the wrapper may talk to besides its own.  It is
 			# a page by the rule above, so it is checked on every load and a
 			# changed public address shows at once.
@@ -779,16 +807,15 @@ https://clear.{{ portikus_preview_suffix }}:{{ portikus_public_port }} {
 	}
 
 	# The page's query carries a bootstrap ticket, so this log is the preview
-	# log's: no query string and no cookies (BROWSER-HANDLING 16.5).
+	# log's: no query string and no headers (BROWSER-HANDLING 16.5).
 	log {
 		output stderr
 		format filter {
 			wrap json
 			fields {
 				request>uri regexp "\?.*" ""
-				request>headers>Cookie delete
-				request>headers>Referer delete
-				request>headers>Authorization delete
+				request>headers delete
+				resp_headers delete
 			}
 		}
 	}

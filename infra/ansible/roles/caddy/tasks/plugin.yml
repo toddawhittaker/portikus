@@ -30,6 +30,7 @@
       ansible.builtin.import_tasks: ../../go_build/tasks/main.yml
       vars:
         go_build_name: caddy
+        go_build_toolchain: "{{ caddy_go_toolchain }}"
         go_build_commands:
           - [go, install, "github.com/caddyserver/xcaddy/cmd/xcaddy@{{ caddy_xcaddy_version }}"]
           - >-

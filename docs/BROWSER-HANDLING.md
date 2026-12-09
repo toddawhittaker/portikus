@@ -484,8 +484,8 @@ Request rules, enforced by Caddy for `/__portikus/frame/*`:
 - The route sits behind the same preview login check as the application. Caddy does not rewrite the request's path; it tells the check that the address is `/` plus the request's query string (`X-Forwarded-Uri`), so the frame code `b` (section 9.1) reaches the check. A request without a valid preview session gets the same refusal as the application would give. A stopped workspace shows the usual stopped page inside the frame.
 - The wrapper page, and only the page, is refused when its `Sec-Fetch-Dest` header is present and is not `iframe`. Otherwise another site could open the wrapper as an ordinary tab, and its inner frame would carry the preview cookie and run the application outside the sandbox. The request is the one a student's own click causes, so it carries `Sec-Fetch-User` and activity (ADR 0032) still counts. The page's script and style files under `assets/` are fetched with other `Sec-Fetch-Dest` values, so they accept any value, and they still pass the login check.
 - Only GET and HEAD are allowed.
-- `GET /__portikus/frame/config.json` is answered by Caddy itself, behind the same login check, with `{"portikusOrigin":"<the public origin, with its port when not 443>"}` and `Cache-Control: no-cache`.
-- Headers: a Content Security Policy that allows only the wrapper's own scripts and styles, images from itself, `data:` and `blob:`, frames from itself, connections to itself (`connect-src 'self'`, which the screenshot library's file fetches need), no base URI and no form posts, with `frame-ancestors` set to the Portikus origin (with its port when not 443); `Cache-Control: no-cache` on the HTML page and long caching on the hashed asset files.
+- `GET /__portikus/frame/config.json` is answered by Caddy itself, behind the same login check, with `{"portikusOrigin":"<the public origin, with its port when not 443>"}` and `Cache-Control: private, no-cache`.
+- Headers: a Content Security Policy that allows only the wrapper's own scripts and styles, images from itself, `data:` and `blob:`, frames from itself, connections to itself (`connect-src 'self'`, which the screenshot library's file fetches need), no base URI and no form posts, with `frame-ancestors` set to the Portikus origin (with its port when not 443); `Cache-Control: private, no-cache` on the HTML page and `private, max-age=31536000, immutable` on the hashed asset files. Every wrapper response has passed the login check, so, like the application's own responses (SPEC.md 24.7), only the browser may keep it.
 - The application's catch-all route refuses any path beginning `/__portikus/` (case-insensitive, after dot segments are cleaned) with a 404, so a path such as `/__portikus/frame/../x` never reaches the student's application.
 - The files are served from `/usr/lib/portikus/preview-frame`, which the Debian package installs from `apps/web/dist-frame`. It is kept out of the main site's bundle so the main site never serves it. `apps/web/vite.frame.config.ts` builds it from `apps/web/preview-frame.html`, with the code in `apps/web/src/preview/frame/`.
 
@@ -687,7 +687,7 @@ Added by Epic 84: how this is built.
 
 ### 16.5 Logging
 
-Preview logs may include user ID, workspace ID, port, request method, normalized path class, status, byte counts, and timing. They must not include:
+Preview logs may include user ID, workspace ID, port, request method, the request path without its query, status, byte counts, and timing. They must not include:
 
 - bootstrap tickets;
 - preview session cookies;
@@ -695,9 +695,12 @@ Preview logs may include user ID, workspace ID, port, request method, normalized
 - request or response bodies;
 - authorization headers;
 - student application cookies; or
-- full URLs known to contain provider authentication data.
+- full URLs known to contain provider authentication data;
+- request or response headers.
 
 Added by the 2026-12 security review (#2466): a preview ticket never appears in Caddy's logs, a tunnel's logs or a CDN's logs. docs/INSTALL.md lists the tunnel and Cloudflare log settings that keep query strings out of logs.
+
+Changed by Epic 93 (#2758): the preview and clearing-host access logs drop every request and response header (an application's own key header, or a sign-in code in a redirect's `Location`, never reaches them), and keep the path as requested, without its query. Caddy's error logger, which writes a failed proxy's full request to the default log that no site's log block reaches, goes through a global filter on that default log: no query string and no request headers, for every site. The Caddy test stops the stand-in API and checks that no ticket sent to either ticket route, a preview page or the sign-in callback reaches any Caddy output, and that a synthetic credential in an application request header, a redirect `Location` and an application response header is not logged.
 
 Added by Epic 84: the Caddy test sends a synthetic ticket to `/__portikus/bootstrap` and `/__portikus/clear-cookies` and checks that it never appears in the preview log. Picked content is never logged (section 12.1), and a slow relay re-check is logged with its duration only, without session or workspace IDs.
 

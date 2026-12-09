@@ -5954,6 +5954,8 @@ Added by Epic 84: how the preview rules above are built.
 - **The picker talks only to Portikus** (section 14.6, BROWSER-HANDLING.md section 12.1).
 - **The PDF viewer's budget counts decoded bytes.** Besides the `Content-Length` check, the viewer counts the bytes it reads and cancels the read past 50 MiB (`MAX_PDF_VIEW_BYTES`), showing the fallback.
 
+Added by Epic 93 (#2802): the application host sends `Permissions-Policy: camera=(), microphone=(self), geolocation=()`, because chat's voice input records on that origin and nothing there needs a camera or a location, and `Cross-Origin-Opener-Policy: same-origin-allow-popups`, so a page that opened Portikus cannot script it while Portikus keeps its handles on the preview and linked-account tabs it opens. Preview hosts send neither; a preview frame keeps its own `allow` list (BROWSER-HANDLING.md section 12.1).
+
 ### 24.4 Container isolation
 
 Student LXC containers must be unprivileged.
@@ -6184,6 +6186,8 @@ Added by Epic 84 (ADR 0086): how the gateway rules above are built.
 - **Helper relays.** For a helper, the API opens one loopback TCP relay per preview session and target port and tracks every socket on it. Every authorization answer names the viewer: `X-Portikus-Viewer` is `owner` or `helper`, and a helper's answer adds `X-Portikus-Relay`. Caddy sends a helper only to the relay and answers 502 when the relay is missing; an answer with no viewer is also a 502. Neither header, nor a client's copy of one, reaches the student's app. The relay is a plain TCP pipe, so Caddy's TLS to an https upstream runs through it under the workspace's host name. Ending live help or a preview reset closes the session's relays and their sockets at once, and an ended session never gets a relay again; a workspace stop, a sign-out or any other loss of access is caught by the re-check below.
 - **The relay re-check.** Once a second while any relay is open, the API re-checks each relay's preview session with rows read uncached: the session is live, its main session's user matches and is not gated, the workspace is running and the viewer is still a helper. The checks run in parallel. A check that fails, errors, or has not answered within 900 ms closes that session's relays, so a relay closes within 2 seconds of its access ending. A failed check does not bar new relays; only an explicit end of the session does, so a brief database error does not lock a helper out. A check slower than 500 ms is logged with its duration only.
 - **Host names.** The preview host is checked as ASCII over the whole authority before it is lowercased. A trailing dot, non-ASCII text and any port but the public one are refused, and a host with no port is accepted. There is no IDNA conversion; `xn--` labels are matched literally (BROWSER-HANDLING.md section 8).
+
+Added by Epic 93 (#2758): Caddy's logs hold no preview ticket, cookie or credential header. The preview and clearing-host access logs drop the query and every request and response header. Caddy's error logger writes a failed proxy's full request to the default log, which no site's log block reaches, so the default log has its own filter: no query and no request headers, for every site. A ticket sent while the API is down therefore stays out of the journal (BROWSER-HANDLING.md section 16.5).
 
 ### 24.8 Secrets
 
@@ -6550,6 +6554,8 @@ including a missing `/assets/` file, get `no-cache`. Preview responses are
 covered by §24.7.
 
 Added by the 2026-12 security review (#2416): every response that depends on who is signed in, and every preview response, carries `Cache-Control: private` or `no-store` at the final hop, with CDN-only cache headers removed. The only responses a shared cache may store are the web app's fingerprinted static files. A Caddy test pins these rules, and the deployment smoke test confirms through the real edge that a private response is not served from the edge cache. docs/INSTALL.md, "Behind a Cloudflare Tunnel", points here.
+
+Changed by Epic 93 (#2788): the element picker's wrapper on the preview host passes the login check, so it is private too: its page and `config.json` get `private, no-cache` and its hashed assets `private, max-age=31536000, immutable`.
 
 Added by Epic 84: `infra/tests/caddy-preview-test.sh` checks that a preview app's `public, max-age` and missing header both arrive `private`, that the CDN-only headers are gone, that API answers are `no-store` and that the web app's fingerprinted files stay `public, immutable`. The smoke test (`infra/tests/smoke/preview-edge.sh`) requests `/auth/me` with the signed-in jar and a `.js` file on the smoke preview host twice each through the public address, and fails on `cf-cache-status: HIT` or on a response that is neither `private` nor `no-store`.
 
