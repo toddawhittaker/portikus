@@ -5818,8 +5818,8 @@ The system must assume it may:
 - produce extremely large files;
 - intentionally or accidentally attack platform services.
 
-Workspaces cannot send outbound mail by default. Their new-connection and
-packet rates are limited, and outbound rates are counted so
+Workspaces cannot send outbound mail by default. Their new-connection,
+packet and DNS rates are limited, and outbound rates are counted so
 administrators can see outliers (#1134; alerts #918).
 
 As built (Epic 34): the table `inet portikus_workspace_limits` holds in
@@ -5830,6 +5830,7 @@ every egress mode and survives an nftables restart.
 | Mail (TCP 25, 465, 587) | blocked unless `portikus_workspace_mail_allowed` is set |
 | New connections | 20 a second per workspace |
 | Packets outside established TCP | 5,000 a second per workspace |
+| DNS to the VM's resolver (TCP and UDP 53, every egress mode) | 100 packets a second per workspace, burst 500; at most 4 open DNS-over-TCP connections per workspace |
 | Bandwidth | 200 Mbit/s each way (Incus NIC limits, per-workspace override, section 19.4) |
 
 The bandwidth cap is set on the workspace's network interface by Incus,
@@ -5840,7 +5841,13 @@ prerouting hook, so the table only sees packets that passed it.
 Drops are counted per workspace and logged at a limited rate with the
 prefix `portikus-ws-`; the admin Logs tab shows them as Network warnings.
 Workspaces cannot reach the host's own address on ports 80 and 443: the
-host drops anything from the workspace bridge to those ports.
+host drops anything from the workspace bridge to those ports, and the
+egress redirect never hands a connection to any of the VM's own addresses
+to the workspace proxy, so the proxy cannot reach those listeners for a
+workspace either.
+
+Disk space is bounded by the root, home, Docker and recovery volume
+quotas. Disk throughput is not limited per workspace (docs/CAPACITY.md).
 
 Added by the 2026-12 security review (#2445): a workspace's project rows are
 bounded too, so churning directories under `~/projects` cannot grow the
@@ -5959,7 +5966,7 @@ Do not mount Incus or host-Docker sockets.
 
 Do not grant arbitrary host devices.
 
-Added by the 2026-12 security review (#2418, ADR 0009): workspace containers must be unprivileged, with a host ID map disjoint from every other workspace's, no host Incus or Docker socket, host mounts read-only, and only the devices of the production profile: the bridged network device, the root disk, the read-only workspace-agent and coding-agents folders, and the workspace's own home, Docker and recovery volumes. Before starting an existing workspace, the controller checks its effective configuration against the profile (the unprivileged setting, the isolated ID map disjoint from every other workspace's, the guest API off, no raw overrides and no security settings on the instance itself, only allowed devices and mounts, MAC and IPv4 filtering on the network device, which must sit on the workspace bridge named by the controller's `INCUS_NETWORK` setting, a bridge with exactly the workspace ACL, default drop actions and no IPv6, no kernel modules, no memory or kernel limit settings on the instance itself except an administrator's per-workspace memory and process limits in the form and range the platform writes them, and effective memory and process limits equal to the instance's own value or else the profile's) and refuses to start one that differs, with a clear reason for administrators. A workspace's network address comes from the host side (section 23.5). The security suite (`make security-test`) must pass on a rehearsal VM before each release, and on the production VM before a class starts (section 30).
+Added by the 2026-12 security review (#2418, ADR 0009): workspace containers must be unprivileged, with a host ID map disjoint from every other workspace's, no host Incus or Docker socket, host mounts read-only, and only the devices of the production profile: the bridged network device, the root disk, the read-only workspace-agent and coding-agents folders, and the workspace's own home, Docker and recovery volumes. Before starting an existing workspace, the controller checks its effective configuration against the profile (the unprivileged setting, the isolated ID map disjoint from every other workspace's, the guest API off, no raw overrides and no security settings on the instance itself, Incus's own autostart off (`boot.autostart` false), only allowed devices and mounts, MAC, IPv4 and IPv6 filtering on the network device, which must sit on the workspace bridge named by the controller's `INCUS_NETWORK` setting, a bridge with exactly the workspace ACL, default drop actions and no IPv6, no kernel modules, no memory or kernel limit settings on the instance itself except an administrator's per-workspace memory and process limits in the form and range the platform writes them, and effective memory and process limits equal to the instance's own value or else the profile's) and refuses to start one that differs, with a clear reason for administrators. With autostart off, Incus starts no workspace when the host boots; each one starts only through the controller and this check. Setup sets both bridge netfilter switches (`net.bridge.bridge-nf-call-iptables` and `net.bridge.bridge-nf-call-ip6tables`) explicitly rather than relying on the kernel's default. A workspace's network address comes from the host side (section 23.5). The security suite (`make security-test`) must pass on a rehearsal VM before each release, and on the production VM before a class starts (section 30).
 
 The host applies kernel hardening settings where workspace workloads
 allow, and the administrator is told when a security update needs a
