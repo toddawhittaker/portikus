@@ -5022,7 +5022,8 @@ recreated VM gets the same DHCP address. docs/INSTALL.md is the operator's guide
   disables every unit setup wrote into `/etc/systemd/system` and deletes
   the alert drop-ins, but keeps the boot units that Incus needs (storage
   attach and the workspace limits), which stay enabled. Purge also
-  deletes the unit files, the other drop-ins, `/etc/portikus-workspace-proxy`
+  deletes the unit files, the other drop-ins, `/etc/portikus-workspace-proxy`,
+  `/etc/portikus-dex` (Dex's secrets and the Google service-account key)
   and the site's `/etc/hosts` line. It also stops and disables Squid
   and Caddy (leaving `squid.conf` and the Caddyfile) and deletes setup's helpers under `/usr/local`
   (Epic 46). It keeps the `docker-registry` mask
