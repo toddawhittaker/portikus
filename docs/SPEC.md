@@ -3944,9 +3944,11 @@ a logind scope and entries in `who`, `last` and wtmp. Setup installs
   `end` frame and closes the browser socket with 4401. On `end` the
   helper ends the shell's logind session and kills every process left
   in it with SIGKILL, with no grace period.
-- When the database cannot be reached for about 60 seconds of checks,
-  the API closes the shell with 1011 but sends no `end`, so the shell is
-  only hung up and tmux survives. This is deliberate (#2543): the root
+- When no session check has succeeded for 60 seconds, whether the
+  database refuses it or a check never answers, the API drops further
+  input and closes the shell with 1011 but sends no `end`, so the shell
+  is only hung up and tmux survives. At most one check is in flight, and
+  the 60 seconds run on a monotonic clock from the last success. This is deliberate (#2543): the root
   shell is where an administrator restores or upgrades the database
   (ADR 0051), so a database loss must not kill that work. Section 24
   records the accepted risk.
