@@ -5975,7 +5975,7 @@ Do not mount Incus or host-Docker sockets.
 
 Do not grant arbitrary host devices.
 
-Added by the 2026-12 security review (#2418, ADR 0009): workspace containers must be unprivileged, with a host ID map disjoint from every other workspace's, no host Incus or Docker socket, host mounts read-only, and only the devices of the production profile: the bridged network device, the root disk, the read-only workspace-agent and coding-agents folders, and the workspace's own home, Docker and recovery volumes. Before starting an existing workspace, the controller checks its effective configuration against the profile (the unprivileged setting, the isolated ID map disjoint from every other workspace's, the guest API off, no raw overrides and no security settings on the instance itself, Incus's own autostart off (`boot.autostart` false), only allowed devices and mounts, MAC, IPv4 and IPv6 filtering on the network device, which must sit on the workspace bridge named by the controller's `INCUS_NETWORK` setting, a bridge with exactly the workspace ACL, default drop actions and no IPv6, no kernel modules, no memory or kernel limit settings on the instance itself except an administrator's per-workspace memory and process limits in the form and range the platform writes them, and effective memory and process limits equal to the instance's own value or else the profile's) and refuses to start one that differs, with a clear reason for administrators. With autostart off, Incus starts no workspace when the host boots; each one starts only through the controller and this check. A bandwidth cap is the instance's own copy of the profile's network device (section 19.4), so a copy made before the profile turned IPv6 filtering on fails this check; migration 0092 clears every workspace's record of applied limits, and the worker's next limits sweep writes each one again from the current profile (#2773). Setup sets both bridge netfilter switches (`net.bridge.bridge-nf-call-iptables` and `net.bridge.bridge-nf-call-ip6tables`) explicitly rather than relying on the kernel's default. A workspace's network address comes from the host side (section 23.5). The security suite (`make security-test`) must pass on a rehearsal VM before each release, and on the production VM before a class starts (section 30).
+Added by the 2026-12 security review (#2418, ADR 0009): workspace containers must be unprivileged, with a host ID map disjoint from every other workspace's, no host Incus or Docker socket, host mounts read-only, and only the devices of the production profile: the bridged network device, the root disk, the read-only workspace-agent and coding-agents folders, and the workspace's own home, Docker and recovery volumes. Before starting an existing workspace, the controller checks its effective configuration against the profile (the unprivileged setting, the isolated ID map disjoint from every other workspace's, the guest API off, no raw overrides and no security settings on the instance itself, Incus's own autostart off (`boot.autostart` false), only allowed devices and mounts, MAC, IPv4 and IPv6 filtering on the network device, which must sit on the workspace bridge named by the controller's `INCUS_NETWORK` setting, a bridge with exactly the workspace ACL, default drop actions and no IPv6, no kernel modules, no memory or kernel limit settings on the instance itself except an administrator's per-workspace memory and process limits in the form and range the platform writes them, and effective memory and process limits equal to the instance's own value or else the profile's) and refuses to start one that differs, with a clear reason for administrators. With autostart off, Incus starts no workspace when the host boots; each one starts only through the controller and this check. A bandwidth cap is the instance's own copy of the profile's network device (section 19.4), so a copy made before the profile turned IPv6 filtering on fails this check; migration 0092 clears every workspace's record of applied limits, and the worker's next limits sweep writes each one again from the current profile (#2773). The sweep includes a workspace in error, so one whose start was refused before the sweep reached it starts on its next try. Setup sets both bridge netfilter switches (`net.bridge.bridge-nf-call-iptables` and `net.bridge.bridge-nf-call-ip6tables`) explicitly rather than relying on the kernel's default. A workspace's network address comes from the host side (section 23.5). The security suite (`make security-test`) must pass on a rehearsal VM before each release, and on the production VM before a class starts (section 30).
 
 The host applies kernel hardening settings where workspace workloads
 allow, and the administrator is told when a security update needs a
@@ -6320,6 +6320,9 @@ restored from the admin Backups tab (section 20.1).
   its own retention checks the MAC alone. The `FAILED` and `REQUESTED`
   markers are not signed: they can withhold that credit, never grant it,
   so an older verified set keeps its place when newer sets do not verify.
+  The status report applies the same rule: it calls a set complete only
+  when the set earns that credit, so the Backups tab and the API's delete
+  guard count the same sets the host does.
   With no key to check sets with, the channel refuses every delete. `backup.sh`'s own
   retention keeps the newest 3 complete sets and every set younger than 14
   days. Each report carries the channel's keep count and which sets were
@@ -6422,8 +6425,10 @@ itself up.
   the MANIFEST lists the size and SHA-256 of every other file, index files
   included. Every restore and the tab's listing check the MAC before
   trusting anything in the set, so someone who knows only the public key
-  cannot make a set that restores. A set without a valid MAC is shown as
-  not verified and cannot be restored from the tab; a set made before
+  cannot make a set that restores. A set without a valid MAC under the
+  installed key, or with no `FAILED` marker that does not earn that
+  credit (a payload missing, say), is shown as not verified and cannot be
+  restored from the tab; a set made before
   MACs restores only with root's explicit `--unverified`. A decrypted
   MANIFEST over 4 MiB is refused (ADR 0044, "Authenticated sets").
 - **A restore uses only the bytes it checked.** Both restores first copy
@@ -9767,6 +9772,20 @@ Includes:
 - a per-workspace network bandwidth cap, the reinstall list that stays after a dismissal with Run now, a Search settings box with a `/` shortcut, and libvirt provider 0.9.
 
 Acceptance: each issue's tests pass, and on the rehearsal VM the smoke and security suites pass, an administrator's stop is judged from the host while a fake listener holds the agent's port, the bandwidth cap test passes, and each rotated secret is proved by its reader.
+
+### Epic 93 — Security batch 9: infrastructure
+
+Built on `epic/93-security-batch-9`, closing #2755, #2756, #2758, #2767, #2773 to #2777, #2785, #2786 (with Epic 92's part), #2788, #2790, #2791, #2793, #2794, #2796 to #2800 and #2802; #2787 is fixed in part (#2832 follows) and #2778 stays open. Migrations 0090 to 0092 (section 26). See sections 19.4, 20.3, 21.13, 24.2 to 24.5, 24.7 to 24.10 and 24.12.
+
+Includes:
+
+- Caddy v2.11.9 and Dex v2.46.1, Dex built on a pinned Go toolchain, Caddy logs with no ticket, query or credential header, the main site's `Permissions-Policy` and `Cross-Origin-Opener-Policy`, a private element-picker wrapper and a bound of 512 open preview requests per workspace port or helper relay;
+- workspace isolation: IPv6 filtering, no Squid relay to the VM's own addresses, no Incus autostart checked at each start, and a per-workspace DNS budget;
+- a daily re-check of a stored Docker Hub credential, and kept staff-change alerts that also reach the install-time channels in `notify-operator.json`, retried from a per-row mark;
+- backup retention credit only for a set whose signed manifest verifies and whose payloads are present, a key export that reads the key once, and an audit purge that honours a hold committed while it runs;
+- Incus held back from routine upgrades, Node without npm, `sudo portikus versions` reporting the running binaries, a purge that removes Dex's directory, and a release workflow with a fresh-repository path for rotating the apt signing key.
+
+Acceptance: each issue's tests pass, and on the rehearsal VM the smoke and security suites pass and each proof the plan named holds.
 
 ### Estimated total
 

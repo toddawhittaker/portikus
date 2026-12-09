@@ -13,7 +13,8 @@
 #     floor (the newest complete sets not made on request; a hand delete has
 #     no age floor); only a set whose MAC verifies with the installed key or
 #     a replaced one, and whose MANIFEST names its folder, lists no failed
-#     volume and every payload is there, counts toward the floor;
+#     volume and every payload is there, counts toward the floor, and only
+#     such a set is reported complete (and verified, under the installed key);
 #   - a restore into an instance whose home is not in the set, or onto a VM
 #     with another hostname, is refused; a side copy runs as uid 1000 inside
 #     the workspace, refuses an existing folder and a copy larger than the
@@ -324,7 +325,7 @@ expect "with no request the run exits cleanly" "[ $rc = 0 ]"
 expect "it reports once, with no request" "[ \"\$(field \"r['request']\")\" = None ]"
 expect "the report has the contract's shape" shape_ok
 expect "it lists the four sets, newest first" "[ \"\$(field \"[s['stamp'] for s in r['status']['sets']]\")\" = \"['${BROKEN}', '${NEWEST}', '${GOOD}', '${OLD}']\" ]"
-expect "a set with a FAILED file is incomplete and names the volume" "[ \"\$(field \"(r['status']['sets'][0]['complete'], r['status']['sets'][0]['failedVolumes'])\")\" = \"(False, ['${OTHER}-home'])\" ]"
+expect "a set with a FAILED file is incomplete and names the volume, and stays verified so one workspace can still be copied from it" "[ \"\$(field \"(r['status']['sets'][0]['complete'], r['status']['sets'][0]['failedVolumes'], r['status']['sets'][0]['verified'])\")\" = \"(False, ['${OTHER}-home'], True)\" ]"
 echo 2 >"${sets}/${NEWEST}/SKIPPED"
 run_channel
 expect "a set's SKIPPED count is reported, and 0 without one" "[ \"\$(field \"[s['skippedVolumes'] for s in r['status']['sets']]\")\" = '[0, 2, 0, 0]' ]"
@@ -668,6 +669,13 @@ del "$v3"
 KEEP=3 run_channel
 expect "unverified_sets_earn_no_credit: newer sets with no MAC, a changed MANIFEST, a missing payload, a failed volume, another folder's MANIFEST or nothing at all do not push the third verified set out of the floor" \
   "floor_refused && [ -d '${sets}/${v3}' ]"
+set_flags() { # STAMP... -- each set's [complete, verified] in the last report
+  local st out=""
+  for st in "$@"; do out+="$(field "[[x['complete'], x['verified']] for x in r['status']['sets'] if x['stamp'] == '${st}']") "; done
+  echo "$out"
+}
+expect "unverified_sets_report_no_credit: the report marks those sets neither complete nor verified, and the three signed ones both" \
+  "[ \"\$(set_flags '$u_bare' '$u_name' '$u_failed' '$u_payload' '$u_tamper' '$u_mac' '$v1' '$v2' '$v3')\" = '[[False, False]] [[False, False]] [[False, False]] [[False, False]] [[False, False]] [[False, False]] [[True, True]] [[True, True]] [[True, True]] ' ]"
 del "$u_bare"
 KEEP=3 run_channel
 expect "...and the newest of them, unverified, is not kept as the newest nightly set" "[ \"\$(field \"r['request']['state']\")\" = done ] && [ ! -e '${sets}/${u_bare}' ]"
@@ -683,6 +691,8 @@ make_set "$u_name"
 del "$v3"
 KEEP=4 run_channel
 expect "replaced_key_sets_keep_credit: a set signed by a kept replaced key still counts toward the floor" "floor_refused && [ -d '${sets}/${v3}' ]"
+expect "...and the report marks it complete but not verified, since a restore checks the current key only" \
+  "[ \"\$(set_flags '$v3' '$u_name')\" = '[[True, False]] [[True, True]] ' ]"
 rm -f "${key}.replaced-1790000000"
 del "$v3"
 KEEP=4 run_channel
