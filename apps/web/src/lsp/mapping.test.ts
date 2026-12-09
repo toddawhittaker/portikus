@@ -241,6 +241,22 @@ test("a refused link that cannot be found in the source makes the whole part tex
 	expect(list?.value).toContain("\\*\\*bold\\*\\*");
 });
 
+test("a refused link is rewritten where it stands, not in a code span holding the same text", () => {
+	const [part] = toMarkdown({ kind: "markdown", value: "`a@b.co` mails a@b.co" });
+	expect(targetsMonacoSees(part?.value ?? "")).toEqual([]);
+	expect(part?.value).toBe("`a@b.co` mails a\\@b\\.co");
+	expect(new Marked().parse(part?.value ?? "")).toContain("<code>a@b.co</code>");
+	const [table] = toMarkdown({
+		kind: "markdown",
+		value:
+			"| `x@y.co` | mail |\n| --- | --- |\n| x@y.co | [d](https://d.example.test) |",
+	});
+	expect(targetsMonacoSees(table?.value ?? "")).toEqual([
+		"link https://d.example.test",
+	]);
+	expect(table?.value).toContain("`x@y.co`");
+});
+
 test("a web link beside a refused one is still a link", () => {
 	const [part] = toMarkdown({
 		kind: "markdown",
