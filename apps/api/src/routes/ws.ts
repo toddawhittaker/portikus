@@ -16,6 +16,7 @@ import {
 	workspaceUpgradeGuard,
 } from "../workspaces/presence.js";
 import { createSocketSlots } from "../workspaces/socket-slots.js";
+import { createStatusSender, type StatusSender } from "../workspaces/status-sender.js";
 import { layoutMessage, type WorkspaceHub } from "../workspaces/workspace-hub.js";
 import { workspaceView } from "../workspaces/workspace-view.js";
 
@@ -38,6 +39,7 @@ export const MAX_MESSAGES_PER_SECOND = 20;
 
 interface Subscriber {
 	socket: WebSocket;
+	status: StatusSender;
 	connectionId: string;
 	sessionToken: string | null;
 	/** Opened as the workspace's owner; any other viewer is an administrator. */
@@ -148,23 +150,28 @@ export function registerWorkspaceSocket(
 		return workspaceView(db, config, row);
 	}
 
-	function send(socket: WebSocket, workspace: Workspace): void {
+	// Every push below goes through the socket's status sender, so a flood of
+	// updates cannot pile up on a socket that never reads (SPEC.md §24.2).
+	function send(status: StatusSender, workspace: Workspace): void {
 		const message: ServerMessage = { type: "workspace", workspace };
-		socket.send(JSON.stringify(message));
+		status.push("workspace", () => JSON.stringify(message));
 	}
 
 	/** What is listening inside the workspace right now (BH §11.1). */
-	function sendListening(socket: WebSocket, services: ListeningService[]): void {
-		if (socket.readyState !== socket.OPEN) return;
+	function sendListening(status: StatusSender, services: ListeningService[]): void {
 		const message: ServerMessage = { type: "listening-services", services };
-		socket.send(JSON.stringify(message));
+		status.push("listening-services", () => JSON.stringify(message));
 	}
 
 	/**
 	 * A function that sends the workspace's current agent states to one socket.
-	 * Sends run one at a time, so an older list is never delivered after a newer one.
+	 * Reads run one at a time, so an older list is never queued after a newer one.
 	 */
-	function codingAgentsSender(socket: WebSocket, workspaceId: string): () => void {
+	function codingAgentsSender(
+		socket: WebSocket,
+		status: StatusSender,
+		workspaceId: string,
+	): () => void {
 		return oneAtATime(track, async function sendOnce(): Promise<void> {
 			try {
 				if (socket.readyState !== socket.OPEN) return;
@@ -176,7 +183,7 @@ export function registerWorkspaceSocket(
 				);
 				if (socket.readyState !== socket.OPEN) return;
 				const message: ServerMessage = { type: "coding-agents", terminals };
-				socket.send(JSON.stringify(message));
+				status.push("coding-agents", () => JSON.stringify(message));
 			} catch (error) {
 				logger.error({ err: error, workspaceId }, "coding agents send failed");
 			}
@@ -185,7 +192,7 @@ export function registerWorkspaceSocket(
 
 	/** Each project's layout version, so a reconnecting browser catches up (SPEC.md §7.5). */
 	async function sendLayoutVersions(
-		socket: WebSocket,
+		status: StatusSender,
 		workspaceId: string,
 	): Promise<void> {
 		const rows = await db
@@ -193,10 +200,12 @@ export function registerWorkspaceSocket(
 			.select(["id", "layout_version"])
 			.where("workspace_id", "=", workspaceId)
 			.execute();
-		for (const row of rows) {
-			if (socket.readyState !== socket.OPEN) return;
-			socket.send(layoutMessage(row.id, row.layout_version));
-		}
+		for (const row of rows) sendLayout(status, row.id, row.layout_version);
+	}
+
+	/** One project's layout version; each project is its own kind, so none is lost. */
+	function sendLayout(status: StatusSender, projectId: string, version: number): void {
+		status.push(`layout:${projectId}`, () => layoutMessage(projectId, version));
 	}
 
 	/**
@@ -207,21 +216,27 @@ export function registerWorkspaceSocket(
 	 */
 	async function subscribeOwner(
 		socket: WebSocket,
+		status: StatusSender,
 		workspaceId: string,
 	): Promise<() => void> {
-		sendListening(socket, registry.services(workspaceId));
+		sendListening(status, registry.services(workspaceId));
 		const unsubscribeListening = registry.subscribe(workspaceId, (services) => {
-			sendListening(socket, services);
+			sendListening(status, services);
 		});
 		// Agent states go to the owner only, like the layout version.
 		// Until the agent's first frame there is no list to give; that frame
 		// reaches the socket through the subscription.
-		const sendAgents = codingAgentsSender(socket, workspaceId);
+		const sendAgents = codingAgentsSender(socket, status, workspaceId);
 		const unsubscribeAgents = registry.subscribeCodingAgents(workspaceId, sendAgents);
 		if (registry.codingAgents(workspaceId) !== null) sendAgents();
 		// Join before reading, so a save in between is announced, not lost.
-		socket.once("close", workspaceHub.add(workspaceId, socket));
-		await sendLayoutVersions(socket, workspaceId);
+		socket.once(
+			"close",
+			workspaceHub.add(workspaceId, (projectId, version) =>
+				sendLayout(status, projectId, version),
+			),
+		);
+		await sendLayoutVersions(status, workspaceId);
 		return (): void => {
 			unsubscribeListening();
 			unsubscribeAgents();
@@ -283,7 +298,7 @@ export function registerWorkspaceSocket(
 				if (next === watcher.signature) return;
 				watcher.signature = next;
 				for (const subscriber of watcher.sockets) {
-					send(subscriber.socket, workspace);
+					send(subscriber.status, workspace);
 				}
 			} catch (error) {
 				logger.error({ err: error, workspaceId }, "workspace watcher poll failed");
@@ -382,13 +397,16 @@ export function registerWorkspaceSocket(
 
 				const workspace = await readWorkspace(workspaceId);
 				if (abandoned()) return;
-				if (workspace) send(socket, workspace);
+				const status = createStatusSender(socket);
+				socket.once("close", status.stop);
+				if (workspace) send(status, workspace);
 				const unsubscribe = present
-					? await subscribeOwner(socket, workspaceId)
+					? await subscribeOwner(socket, status, workspaceId)
 					: (): void => {};
 
 				const subscriber: Subscriber = {
 					socket,
+					status,
 					connectionId,
 					sessionToken: request.sessionToken,
 					owner: present,
