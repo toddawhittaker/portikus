@@ -181,6 +181,7 @@ that is not a gap in something built goes in a GitHub issue instead.
 - `e2e/chat-context-meter.spec.ts` "the readouts fit the row and pass axe at 420 px" fails about half the time.
 - No browser test covers a side conversation ending on `/clear` or an agent swap, or Codex's read-only rows in the side pane.
 - Under heavy load some chat specs time out and pass alone, `e2e/guard-settings.spec.ts` once failed on retry, and Docker churn can cause `net::ERR_NETWORK_CHANGED`. The workspace-agent unit suite depends on order under `--sequence.shuffle`.
+- `e2e/terminal-webgl.spec.ts` "box-drawing characters fill their cells" failed in two full runs but passes 10 of 10 alone and in its project at 4 workers, and "a link in the output is found and opened on the canvas" failed once in a 4-worker mixed run; both read as load flakes. `e2e/admin-backup-key.spec.ts` now holds the backup channel lock, since a host report from another spec mid-test closed its upload dialog.
 - In Playwright the sign-in or admin page sometimes never renders under repeat load; it was not reproduced in Epic 90, and the diagnosis is on #2642.
 - Only the per-key rate limiter's 429 writes no audit row (accepted).
 - The rehearsal smoke skips one check, because a packaged host has no `workspace.sh`.

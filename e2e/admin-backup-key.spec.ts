@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
+import { BACKUP_CHANNEL_LOCK } from "./backup-channel";
 import { OFFSITE_KEY, resetKey, SERVER_KEY } from "./backup-key";
 import {
 	addAuthenticatorApp,
@@ -7,6 +8,7 @@ import {
 	expectNoViolations,
 	gotoAdmin,
 	lapseStepUp,
+	lockSharedState,
 	loginAs,
 	proveStepUp,
 	query,
@@ -23,6 +25,23 @@ import {
  * one key, so everything that uses it runs here, in order.
  */
 test.describe.configure({ mode: "serial" });
+
+// The Backups tab draws the key section in one place while no backup host has
+// reported and in another once one has, so a host report from another spec
+// mid-test remounts it and drops an open upload dialog with its answer. The
+// channel's lock keeps those specs out, and keeps a second copy of this file
+// (--repeat-each) off the one key.
+let release: (() => Promise<void>) | undefined;
+
+test.beforeAll(async () => {
+	// Another holder may run a whole file first, one-time-code waits and all.
+	test.setTimeout(300_000);
+	release = await lockSharedState(BACKUP_CHANNEL_LOCK);
+});
+
+test.afterAll(async () => {
+	await release?.();
+});
 
 test.beforeEach(() => {
 	resetKey();
