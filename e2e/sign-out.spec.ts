@@ -4,7 +4,7 @@ import { createStudent, query, WEB_ORIGIN } from "./helpers";
 /**
  * Sign out from the header ends the session, even when the browser sends
  * the cookie a new session ID has just replaced: the session it became ends
- * too, and nothing signs back in (SPEC.md section 5.3, #2760). The
+ * too, and nothing signs back in (SPEC.md section 5.3). The
  * acceptable-use gate gives the session its new ID.
  */
 
