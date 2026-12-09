@@ -50,3 +50,13 @@ workspace_egress_connection_burst: 200
 # video call; a UDP or ICMP flood worth reporting needs far more.
 workspace_egress_packet_rate: 5000
 workspace_egress_packet_burst: 10000
+
+# DNS packets per workspace to the VM's shared resolver, and its open
+# DNS-over-TCP connections.  A guest caches answers, so even a cold package
+# install asks a few names a second; 100 a second with a burst of 500 never
+# touches that, while one workspace can no longer take the resolver's
+# shared slots from the rest.  dnsmasq serves at most 20 TCP clients at once
+# for everyone, so one workspace may hold 4.
+workspace_egress_dns_rate: 100
+workspace_egress_dns_burst: 500
+workspace_egress_dns_tcp_connections: 4

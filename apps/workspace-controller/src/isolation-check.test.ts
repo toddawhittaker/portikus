@@ -18,6 +18,7 @@ import {
 	HOST_MOUNTS,
 	NIC_KEYS,
 	PROFILE_LIMITS,
+	REQUIRED_CONFIG,
 	ROOT_KEYS,
 	SECURITY_KEYS,
 } from "./isolation-check.js";
@@ -190,6 +191,21 @@ describe("the start refuses a workspace whose isolation drifted", () => {
 			reason: "security.syscalls.intercept.mount is set",
 		},
 		{
+			what: "a profile that lets Incus start the workspace at boot, before this check",
+			inst: drifted((i) => {
+				delete i.expanded_config["boot.autostart"];
+			}),
+			reason: "boot.autostart is not false",
+		},
+		{
+			what: "an instance that turns autostart on for itself",
+			inst: drifted((i) => {
+				i.config["boot.autostart"] = "true";
+				i.expanded_config["boot.autostart"] = "true";
+			}),
+			reason: "boot.autostart is true, not false",
+		},
+		{
 			what: "a raw LXC override",
 			inst: drifted((i) => {
 				i.expanded_config["raw.lxc"] = "lxc.apparmor.profile=unconfined";
@@ -233,6 +249,16 @@ describe("the start refuses a workspace whose isolation drifted", () => {
 				};
 			}),
 			reason: "eth0 has IPv4 filtering off",
+		},
+		{
+			what: "eth0 with IPv6 filtering off",
+			inst: drifted((i) => {
+				i.expanded_devices.eth0 = {
+					...PROFILE_DEVICES.eth0,
+					"security.ipv6_filtering": "false",
+				};
+			}),
+			reason: "eth0 has IPv6 filtering off",
 		},
 		{
 			what: "eth0 with a fixed address",
@@ -472,6 +498,11 @@ describe("the start refuses a workspace whose isolation drifted", () => {
 			reason: "eth0 has IPv4 filtering off",
 		},
 		{
+			what: "a bandwidth cap's own eth0 without IPv6 filtering",
+			inst: cappedInstance({ "security.ipv6_filtering": undefined }),
+			reason: "eth0 has IPv6 filtering off",
+		},
+		{
 			what: "a bandwidth cap's own eth0 on another bridge",
 			inst: cappedInstance({ parent: "otherbr" }),
 			reason: "eth0's parent otherbr is not the workspace bridge portikus-ws",
@@ -646,6 +677,12 @@ describe("the start check matches the installed profile template", () => {
 		expect(Object.fromEntries(keys)).toEqual(
 			Object.fromEntries(Object.entries(SECURITY_KEYS).map(([k, v]) => [k, v.value])),
 		);
+	});
+
+	test("the template sets every key the check requires, with the required value", () => {
+		for (const [key, value] of Object.entries(REQUIRED_CONFIG)) {
+			expect(template.config[key]).toBe(value);
+		}
 	});
 
 	test("the template sets every limit the check pins to the profile", () => {

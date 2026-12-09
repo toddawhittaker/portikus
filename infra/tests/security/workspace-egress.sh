@@ -231,6 +231,7 @@ we_check_open_blocked() {
     we_expect "blocked, a" "$r" ws_upgrade 101 "a WebSocket upgrade on port 80 gets 101"
   fi
   we_expect "blocked, a" "$(we_squid_cap)" squid_cap "256/44" "one workspace holds at most 256 connections to the proxy; the rest are reset"
+  we_check_host_local "blocked"
 
   r=$(we_run_docker)
   printf '%s\n' "$r" | sed 's/^/    /'
@@ -247,6 +248,28 @@ we_check_open_blocked() {
   check "the blocked name is counted from DNS and from Squid" we_counted example.com
   # Only refusals are counted: an unblocked site that was reached is not.
   check_output "an unblocked site that was reached is not counted" "$before" we_unblocked_count
+}
+
+# Squid connects from the VM itself, so a connection redirected to one of
+# the VM's own addresses would reach a host listener the bridge drop keeps
+# from workspaces (SPEC.md 24.2).  The VM gets a public secondary address
+# for the check (TEST-NET-2, outside every denied range); the VM reaching
+# its own listener there is the control.  CONTEXT names the mode.
+WE_HOST_LOCAL=198.51.100.77
+we_check_host_local() {
+  local port url seen=0
+  sec_ssh "sudo ip addr add ${WE_HOST_LOCAL}/32 dev lo" >/dev/null 2>&1
+  for port in 80 443; do
+    url="http://${WE_HOST_LOCAL}/"
+    [ "$port" = 443 ] && url="https://${WE_HOST_LOCAL}/"
+    [ "$(sec_ssh "curl -sk -o /dev/null -w '%{http_code}' --max-time 6 ${url}")" = 000 ] && continue
+    seen=1
+    check_output "$1, a: a web listener on one of the VM's own public addresses (port ${port}) is not reached through Squid" "000" \
+      sec_exec a student "curl -sk -o /dev/null -w '%{http_code}' --max-time 6 ${url}"
+  done
+  sec_ssh "sudo ip addr del ${WE_HOST_LOCAL}/32 dev lo" >/dev/null 2>&1
+  [ "$seen" = 1 ] || sec_na "$1, a: the VM's own web listeners are not reached through Squid" \
+    "nothing on the VM answers on port 80 or 443 at ${WE_HOST_LOCAL}"
 }
 
 # we_squid_cap -- opens 300 connections from a to port 80 and holds them;
@@ -422,8 +445,9 @@ we_check_nftables_restart() {
 # ── Reboots (PORTIKUS_SECURITY_HEAVY=1) ──────────────────────────
 
 # Reboots the VM, waits for the platform, and puts back what the run keeps
-# in the VM's /tmp, which a reboot empties; then holds both workspaces again.
-we_reboot() {
+# in the VM's /tmp, which a reboot empties.  Incus starts no workspace by
+# itself (boot.autostart is false, SPEC.md 24.4).
+we_reboot_only() {
   local i key
   echo "Rebooting the VM..."
   sec_ssh "sudo systemctl reboot" >/dev/null 2>&1 || true
@@ -437,7 +461,31 @@ we_reboot() {
     printf 'Cookie: %s\n' "$(cat "${SEC_LOCAL_DIR}/${key}.cookie")" \
       | sec_ssh_stdin "umask 077; cat > ${SEC_REMOTE_DIR}/${key}.cookie"
   done
+}
+
+# Starts both workspaces the way a student does, through the API, which
+# runs the controller's isolation check, and holds them.
+we_start_through_api() {
+  local key
+  for key in a b; do
+    sec_http "$key" POST "/workspaces/$(sec_ws_id "$key")/start" >/dev/null
+  done
   sec_hold_presence a && sec_hold_presence b
+}
+
+we_reboot() { we_reboot_only && we_start_through_api; }
+
+# Whether KEY's instance last started after the controller did, so its start
+# went through the isolation check rather than Incus's own boot.
+we_started_after_controller() {
+  sec_ssh "c=\$(date -d \"\$(systemctl show portikus-controller -p ActiveEnterTimestamp --value)\" +%s); \
+    u=\$(date -d \"\$(sudo -n incus query --project ${SEC_PROJECT} /1.0/instances/$(sec_instance "$1") \
+      | python3 -c 'import json, sys; print(json.load(sys.stdin)[\"last_used_at\"])')\" +%s); \
+    [ \"\$u\" -ge \"\$c\" ]"
+}
+
+we_instance_status() {
+  sec_ssh "sudo -n incus list --project ${SEC_PROJECT} -c s --format csv ^$(sec_instance "$1")\$"
 }
 
 # we_forwarding CMD-CONTEXT -- "open" when a reaches anything outside, "dropped" otherwise.
@@ -458,7 +506,25 @@ we_check_reboots() {
     'a = json.load(open("/var/lib/portikus/egress-state/applied.json"))' \
     'json.dump({"requestId": "sectest-boot", **a["policy"]}, open("/var/lib/portikus/egress-request/request.json", "w"))' \
     | sec_ssh_stdin "sudo python3 -"
-  we_reboot || { bad "the workspaces run again after a reboot in allow-list mode"; return; }
+  # b gets an instance-level memory limit in a form the platform never
+  # writes, which the isolation check refuses.  If Incus restored running
+  # workspaces at boot, b would run without the check.
+  sec_ssh "sudo -n incus config set --project ${SEC_PROJECT} $(sec_instance b) limits.memory=4000MB"
+  check "the workspace profile turns Incus's own autostart off" \
+    sec_ssh "[ \"\$(sudo -n incus config get --expanded --project ${SEC_PROJECT} $(sec_instance a) boot.autostart)\" = false ]"
+  we_reboot_only
+  sec_http a POST "/workspaces/$(sec_ws_id a)/start" >/dev/null
+  sec_http b POST "/workspaces/$(sec_ws_id b)/start" >/dev/null
+  if sec_hold_presence a; then
+    check "after a reboot, a started only after the controller, through its check" we_started_after_controller a
+  else
+    bad "the workspaces run again after a reboot in allow-list mode"
+  fi
+  check_output "after a reboot, b, whose isolation drifted, stays stopped though started through the API" \
+    "STOPPED" we_instance_status b
+  sec_ssh "sudo -n incus config unset --project ${SEC_PROJECT} $(sec_instance b) limits.memory"
+  sec_http b POST "/workspaces/$(sec_ws_id b)/start" >/dev/null
+  sec_hold_presence b || { bad "b starts through the API once its drift is undone"; return; }
   for ((i = 0; i < 60; i += 3)); do
     sec_ssh "systemctl is-active --quiet portikus-egress-dns" >/dev/null 2>&1 && break
     sleep 3

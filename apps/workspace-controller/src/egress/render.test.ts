@@ -260,6 +260,7 @@ describe("renderTable", () => {
 			'add rule inet portikus_egress prerouting iifname "portikus-ws" ip daddr 10.200.0.1 meta l4proto { tcp, udp } th dport 53 redirect to :5300',
 			"add rule inet portikus_egress output meta skuid 999 ip daddr 10.200.0.1 meta l4proto { tcp, udp } th dport 53 dnat ip to 10.200.0.1:5300",
 			CAP,
+			'add rule inet portikus_egress prerouting iifname "portikus-ws" fib daddr type local return',
 			'add rule inet portikus_egress prerouting iifname "portikus-ws" ip daddr @ranges_v4 return',
 			'add rule inet portikus_egress prerouting iifname "portikus-ws" ip daddr @learned_v4 update @recent_v4 { ip daddr }',
 			'add rule inet portikus_egress prerouting iifname "portikus-ws" ip daddr @recent_v4 tcp dport 443 redirect to :3130',
@@ -290,6 +291,7 @@ describe("renderTable", () => {
 			'add rule inet portikus_egress prerouting iifname "portikus-ws" ip daddr 10.200.0.1 meta l4proto { tcp, udp } th dport 53 redirect to :5300',
 			"add rule inet portikus_egress output meta skuid 999 ip daddr 10.200.0.1 meta l4proto { tcp, udp } th dport 53 dnat ip to 10.200.0.1:5300",
 			CAP,
+			'add rule inet portikus_egress prerouting iifname "portikus-ws" fib daddr type local return',
 			'add rule inet portikus_egress prerouting iifname "portikus-ws" ip daddr != { 10.0.0.0/8 } tcp dport 443 redirect to :3130',
 			'add rule inet portikus_egress prerouting iifname "portikus-ws" ip daddr != { 10.0.0.0/8 } tcp dport 80 redirect to :3129',
 			'add rule inet portikus_egress forward iifname "portikus-ws" meta l4proto { tcp, udp } th dport { 53, 853 } drop',
@@ -298,6 +300,42 @@ describe("renderTable", () => {
 		// Nothing else is dropped: open mode stays open apart from the blocked names.
 		expect(t).not.toMatch(/forward iifname "portikus-ws" drop/);
 		expect(t).not.toMatch(/^add element/m);
+	});
+
+	// SPEC.md 24.2: Squid connects from the VM itself, so a redirected
+	// connection to one of the VM's own addresses would reach a host listener
+	// that the bridge drop keeps from the workspace.
+	test("a connection to one of the VM's own addresses is never redirected to Squid, in either mode", () => {
+		const local =
+			'add rule inet portikus_egress prerouting iifname "portikus-ws" fib daddr type local return';
+		for (const p of [applied(policy), applied({ ...policy, mode: "open" })]) {
+			for (const ghcr of [false, true]) {
+				const pre = renderTable(p, env, true, ghcr)
+					.split("\n")
+					.filter((l) => l.includes(" prerouting "));
+				const at = pre.indexOf(local);
+				expect(at).toBeGreaterThan(-1);
+				// After the gateway's own DNS and ghcr.io redirects, ahead of every redirect to Squid.
+				expect(pre.findIndex((l) => l.includes("dport 53 redirect"))).toBeLessThan(at);
+				expect(pre.findIndex((l) => /redirect to :313[01]$/.test(l))).toBeGreaterThan(
+					at,
+				);
+				if (ghcr) {
+					expect(pre.findIndex((l) => l.endsWith("redirect to :5001"))).toBeLessThan(
+						at,
+					);
+				}
+			}
+		}
+		// Open mode with no blocked site redirects nothing, so it needs no exception.
+		expect(
+			renderTable(
+				applied({ ...policy, mode: "open", blockedSites: [] }),
+				env,
+				true,
+				false,
+			),
+		).not.toContain("fib daddr");
 	});
 
 	test("open mode with blocked sites refuses a malformed denied range from egress.env", () => {

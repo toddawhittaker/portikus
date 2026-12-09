@@ -4,6 +4,10 @@
   device added by hand is removed too.  Every value is quoted: Incus keeps
   them as strings.
 
+  Autostart is off: after a reboot Incus starts no workspace by itself, so
+  each one starts only through the controller, which runs the isolation
+  check first (SPEC.md 24.4).
+
   Nesting is enabled only as far as nested Docker requires.  Resource limits
   come from site.yml; SPEC 19.1 suggests 4 vCPU and 6 GiB for a real pilot,
   and the defaults are lower because the pilot VM has only 8 GB in all.
@@ -15,6 +19,7 @@ config:
   security.syscalls.intercept.mknod: "true"
   security.syscalls.intercept.setxattr: "true"
   security.guestapi: "false"
+  boot.autostart: "false"
   limits.cpu: "{{ workspace_cpu_limit }}"
   limits.memory: "{{ workspace_memory_limit }}"
   limits.processes: "{{ workspace_process_limit }}"
@@ -22,6 +27,9 @@ devices:
   # Anti-spoofing on the bridged NIC (SPEC.md 23.5): a student must not be
   # able to take another workspace's address and impersonate its agent.
   # Incus installs the filter rules from the address it manages for the NIC.
+  # The bridge has no IPv6, so IPv6 filtering drops every IPv6 frame the
+  # workspace sends, link-local included, without relying on the host's
+  # bridge netfilter switch (SPEC.md 24.4).
   # The bandwidth limits keep one workspace from filling the VM's uplink
   # (docs/CAPACITY.md).
   eth0:
@@ -30,6 +38,7 @@ devices:
     parent: "{{ incus_network_name }}"
     security.mac_filtering: "true"
     security.ipv4_filtering: "true"
+    security.ipv6_filtering: "true"
     limits.ingress: "{{ workspace_network_limit }}"
     limits.egress: "{{ workspace_network_limit }}"
   root:

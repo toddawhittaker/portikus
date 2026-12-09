@@ -269,7 +269,7 @@ if ! bw_put_cap a "$BW_CAP"; then
 fi
 check_output "a's own eth0 carries the cap" "${BW_CAP}Mbit" bw_own a
 check_output "b has no eth0 of its own" "none" bw_own b
-for bw_key in security.mac_filtering security.ipv4_filtering; do
+for bw_key in security.mac_filtering security.ipv4_filtering security.ipv6_filtering; do
   check_output "a's own eth0 keeps ${bw_key}, copied from the profile" "true" bw_own a "$bw_key"
 done
 check_output "a's own eth0 has the profile's parent" \
