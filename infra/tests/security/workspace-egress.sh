@@ -479,7 +479,7 @@ we_reboot() { we_reboot_only && we_start_through_api; }
 # went through the isolation check rather than Incus's own boot.
 we_started_after_controller() {
   sec_ssh "c=\$(date -d \"\$(systemctl show portikus-controller -p ActiveEnterTimestamp --value)\" +%s); \
-    u=\$(date -d \"\$(sudo -n incus query --project ${SEC_PROJECT} /1.0/instances/$(sec_instance "$1") \
+    u=\$(date -d \"\$(sudo -n incus query '/1.0/instances/$(sec_instance "$1")?project=${SEC_PROJECT}' \
       | python3 -c 'import json, sys; print(json.load(sys.stdin)[\"last_used_at\"])')\" +%s); \
     [ \"\$u\" -ge \"\$c\" ]"
 }
