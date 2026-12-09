@@ -388,6 +388,12 @@ echo ""
 echo "--- Application virtual host is unchanged ---"
 
 has "the control plane still refuses to be framed" "frame-ancestors 'none'" "${app}"
+# Voice input in chat records on the main origin; nothing else needs a device.
+has "the control plane allows the microphone to itself alone, no camera or location" \
+  '^[[:space:]]+Permissions-Policy "camera=\(\), microphone=\(self\), geolocation=\(\)"$' "${app}"
+# Not same-origin: the page keeps handles on the preview and linked-account tabs it opens.
+has "the control plane is isolated from a page that opened it" \
+  '^[[:space:]]+Cross-Origin-Opener-Policy same-origin-allow-popups$' "${app}"
 
 echo ""
 echo "--- LTI launch and the Course page (ADR 0025) ---"

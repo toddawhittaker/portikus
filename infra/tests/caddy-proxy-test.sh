@@ -514,6 +514,20 @@ done
 expect_eq "an API response's own Cache-Control is kept" "max-age=5" "$(acc /me/cached)"
 
 echo ""
+echo "--- Live: the application host limits devices and its opener (SPEC 24.3, 24.10) ---"
+# ah PATH NAME — the value of that header on an application-host response.
+ah() { app "$1" -D - -o /dev/null | tr -d '\r' | sed -n "s/^$2: //Ip"; }
+# A page, an API answer, a download path and the LMS launch: one header set for the site.
+for p in / /me/settings /workspaces/w1/files/a.txt /lti/launch; do
+  expect_eq "${p}: only the page itself may use the microphone; no camera or location" \
+    "camera=(), microphone=(self), geolocation=()" "$(ah "${p}" Permissions-Policy)"
+  expect_eq "${p}: an opener page cannot script it, and it keeps its own popups" \
+    "same-origin-allow-popups" "$(ah "${p}" Cross-Origin-Opener-Policy)"
+done
+expect_eq "a preview response carries neither" "0" \
+  "$(preview /plain -D - -o /dev/null | tr -d '\r' | grep -ciE '^(permissions-policy|cross-origin-opener-policy):' || true)"
+
+echo ""
 echo "--- Live: the browser bundle is cached by file name, the page is always checked ---"
 expect_eq "a hashed bundle file is cached for a year" "public, max-age=31536000, immutable" "$(acc /assets/app-3fa9c1.js)"
 expect_eq "the entry page is checked on every load" "no-cache" "$(acc /index.html)"

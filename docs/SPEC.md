@@ -5947,6 +5947,8 @@ Added by Epic 84: how the preview rules above are built.
 - **The picker talks only to Portikus** (section 14.6, BROWSER-HANDLING.md section 12.1).
 - **The PDF viewer's budget counts decoded bytes.** Besides the `Content-Length` check, the viewer counts the bytes it reads and cancels the read past 50 MiB (`MAX_PDF_VIEW_BYTES`), showing the fallback.
 
+Added by Epic 93 (#2802): the application host sends `Permissions-Policy: camera=(), microphone=(self), geolocation=()`, because chat's voice input records on that origin and nothing there needs a camera or a location, and `Cross-Origin-Opener-Policy: same-origin-allow-popups`, so a page that opened Portikus cannot script it while Portikus keeps its handles on the preview and linked-account tabs it opens. Preview hosts send neither; a preview frame keeps its own `allow` list (BROWSER-HANDLING.md section 12.1).
+
 ### 24.4 Container isolation
 
 Student LXC containers must be unprivileged.

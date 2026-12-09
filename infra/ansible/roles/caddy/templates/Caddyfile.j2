@@ -413,6 +413,13 @@ https://{{ portikus_public_host }}:{{ portikus_public_port }} {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options nosniff
 		Referrer-Policy same-origin
+		# Chat's voice input records on this origin; nothing here needs a
+		# camera or a location, and no frame of another origin gets any.
+		Permissions-Policy "camera=(), microphone=(self), geolocation=()"
+		# A page that opened Portikus cannot script it.  Not same-origin:
+		# the page keeps a handle on the preview and linked-account tabs it
+		# opens, to send them on and to close them.
+		Cross-Origin-Opener-Policy same-origin-allow-popups
 		-Server
 	}
 	# frame-ancestors 'none' keeps the control plane out of any iframe,
