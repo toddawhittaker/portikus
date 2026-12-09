@@ -8,6 +8,16 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      # For a signing key rotation (docs/OPERATIONS.md, "The package signing
+      # key"). The new key cannot verify the index the old key signed, and after
+      # a theft that index must not be trusted anyway, so the run starts from
+      # nothing and publishes only the release it builds. Normal releases
+      # keep every check.
+      fresh_repository:
+        description: Publish a repository holding only this release, signed with the committed key (key rotation; main only)
+        type: boolean
+        default: false
   # The signed index expires 30 days after it is made (Valid-Until), so it
   # is signed again weekly even when nothing is released.
   schedule:
@@ -254,9 +264,20 @@ jobs:
         uses: ./.github/actions/apt-install
         with:
           packages: apt-utils
+      # The gate already runs only on main, so this is a second lock on the
+      # same door: a fresh repository replaces the whole site.
+      - name: Refuse a fresh repository outside main
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.fresh_repository }}
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          [ "$REF" = refs/heads/main ] || { echo "A fresh repository is published only from main, not $REF." >&2; exit 1; }
       # The live Pages site is the only state this stateless job has. Trust it
       # only through InRelease signed by our key, and fail closed otherwise.
+      # A fresh repository skips it: after a key change the old index cannot
+      # be verified, and it is never checked with the old key instead.
       - name: Download the published packages
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.fresh_repository) }}
         run: |
           mkdir -p site/apt
           dist="$APT_URL/dists/trixie"

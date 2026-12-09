@@ -205,7 +205,8 @@ the Course page.
   can only view, Tab moves out of it too.
 - **Previews** lists what the student's workspace is serving. Each opens in
   a new tab. It is the student's code running in your browser, so open only
-  what you need.
+  what you need. Close a student's preview tabs before you help the next
+  student.
 - If you are also an administrator, help students from a separate account
   that is only an instructor, unless your site serves previews on a domain
   of their own. Otherwise a preview runs the student's code in your browser
