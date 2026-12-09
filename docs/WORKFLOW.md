@@ -484,6 +484,10 @@ has an open pull request into `main`, a push to it skips the heavy jobs
 too: the same push starts that pull request's run, which tests the branch
 merged onto `main` and is the run the ruleset reads. If the pull request
 lookup fails, everything runs.
+A newer push to the same epic branch cancels that branch's older push
+run, so a burst of task merges costs one full run; a red push run then
+points at the merges since the last green one, not at a single merge.
+Push runs on `main` are never cancelled.
 
 - **Secret scan**: gitleaks over the full history of the branch.
 - **Docs links**: `scripts/check-docs-links.py` fails when a relative link
