@@ -157,7 +157,11 @@ export async function requestNrpsToken(input: NrpsTokenInput): Promise<string> {
 	return parsed.data.access_token;
 }
 
-/** The `rel="next"` target of a Link header, resolved against the page it came on. */
+/**
+ * The `rel="next"` target of a Link header, resolved against the page it
+ * came on; null only when there is none. A next target that is not a URL
+ * is `bad_shape`, so the pages after it are never taken as absent.
+ */
 export function nextLink(header: string | null, pageUrl: string): string | null {
 	if (!header) return null;
 	for (const match of header.matchAll(/<([^>]*)>([^,<]*)/g)) {
@@ -168,7 +172,7 @@ export function nextLink(header: string | null, pageUrl: string): string | null 
 			try {
 				return new URL(match[1] ?? "", pageUrl).toString();
 			} catch {
-				return null;
+				throw new NrpsError("bad_shape", "next page link is not a URL");
 			}
 		}
 	}
