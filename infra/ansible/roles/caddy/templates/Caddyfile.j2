@@ -745,10 +745,12 @@ https://*.{{ portikus_preview_suffix }}:{{ portikus_public_port }} {
 			uri strip_prefix /__portikus/frame
 
 			header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; frame-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors {{ portikus_public_origin }}"
+			# Every answer here passed the login check, so only the browser
+			# may keep it, as for the application's own responses.
 			@portikus_frame_assets path /assets/*
-			header @portikus_frame_assets Cache-Control "public, max-age=31536000, immutable"
+			header @portikus_frame_assets Cache-Control "private, max-age=31536000, immutable"
 			@portikus_frame_page not path /assets/*
-			header @portikus_frame_page Cache-Control no-cache
+			header @portikus_frame_page Cache-Control "private, no-cache"
 			# The one origin the wrapper may talk to besides its own.  It is
 			# a page by the rule above, so it is checked on every load and a
 			# changed public address shows at once.

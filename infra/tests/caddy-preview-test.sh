@@ -690,8 +690,8 @@ lacks "the wrapper lists no directories" 'browse' "${frame}"
 has "only the Portikus origin may frame the wrapper" \
   "frame-ancestors https://${PUBLIC_HOST}:${PUBLIC_PORT}\"\$" "${frame}"
 has "the wrapper's policy allows nothing by default" "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; frame-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none';" "${frame}"
-has "the hashed assets are cached for good" 'Cache-Control "public, max-age=31536000, immutable"' "${frame}"
-has "the page itself is never cached stale" '^[[:space:]]+header @portikus_frame_page Cache-Control no-cache$' "${frame}"
+has "the hashed assets are cached for good, by the browser alone" 'Cache-Control "private, max-age=31536000, immutable"' "${frame}"
+has "the page itself is never cached stale, by the browser alone" '^[[:space:]]+header @portikus_frame_page Cache-Control "private, no-cache"$' "${frame}"
 lacks "previews carry no X-Frame-Options of Portikus's own" 'X-Frame-Options' "${preview}"
 
 echo ""
@@ -1360,15 +1360,15 @@ print(*(s.getsockname()[1] for s in held))')
   expect "the wrapper page carries its policy" \
     "content-security-policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; frame-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors https://${PUBLIC_HOST}:${live_public}" \
     "${frame_headers}"
-  expect "the wrapper page is never cached stale" "cache-control: no-cache" "${frame_headers}"
+  expect "the wrapper page is never cached stale" "cache-control: private, no-cache" "${frame_headers}"
   frame_case "a wrapper asset is served" 200 -- plain /__portikus/frame/assets/app-1234.js
   expect "the asset is the file on disk" "wrapper-asset" "$(cat "${work}/frame-body")"
-  expect "a wrapper asset is cached for good" "cache-control: public, max-age=31536000, immutable" \
+  expect "a wrapper asset is cached for good" "cache-control: private, max-age=31536000, immutable" \
     "$(get plain /__portikus/frame/assets/app-1234.js -D - -o /dev/null | tr -d '\r' | tr '[:upper:]' '[:lower:]')"
   for dest in script style document; do
     frame_case "a wrapper asset fetched as ${dest} is served" 200 -- \
       plain /__portikus/frame/assets/app-1234.js -H "Sec-Fetch-Dest: ${dest}"
-    expect "a wrapper asset fetched as ${dest} is cached for good" "cache-control: public, max-age=31536000, immutable" \
+    expect "a wrapper asset fetched as ${dest} is cached for good" "cache-control: private, max-age=31536000, immutable" \
       "$(get plain /__portikus/frame/assets/app-1234.js -H "Sec-Fetch-Dest: ${dest}" -D - -o /dev/null | tr -d '\r' | tr '[:upper:]' '[:lower:]')"
   done
   frame_case "the wrapper page fetched as a script is refused" 403 -- \
@@ -1734,7 +1734,7 @@ print(*(s.getsockname()[1] for s in held))')
   expect_eq "config.json names the public origin" "{\"portikusOrigin\":\"https://${PUBLIC_HOST}:${live_public}\"}" \
     "$(get plain /__portikus/frame/config.json -H 'Sec-Fetch-Dest: empty')"
   expect "config.json is JSON" "content-type: application/json" "${cfg_heads}"
-  expect "config.json is checked on every load" "cache-control: no-cache" "${cfg_heads}"
+  expect "config.json is checked on every load" "cache-control: private, no-cache" "${cfg_heads}"
   expect "config.json is served to the wrapper's own fetch" "200" \
     "$(get plain /__portikus/frame/config.json -H 'Sec-Fetch-Dest: empty' -o /dev/null -w '%{http_code}')"
   expect "config.json is refused when authorize refuses" "403 api-refused" \
