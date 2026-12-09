@@ -94,6 +94,9 @@ GRANT USAGE ON SEQUENCE audit_events_id_seq, health_samples_id_seq,
 -- It reads the hold FOR SHARE and keeps that lock through its delete, so a
 -- hold the administrator is setting (FOR UPDATE on the same row) is either
 -- committed before the batch reads it or waits until the batch is done.
+-- That lock also makes every other write to settings row 1 (the worker's
+-- alert flags, an administrator's settings save) wait for the batch, which
+-- is why the batch size is capped and each call stays short.
 CREATE OR REPLACE FUNCTION public.prune_audit_events(batch_size integer)
 RETURNS integer
 LANGUAGE plpgsql
