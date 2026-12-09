@@ -82,6 +82,11 @@ afterAll(async () => {
 beforeEach(async () => {
 	if (skip) return;
 	await tdb.truncate();
+	// The worker seeds this row at start; the kept-alert mark lives in it.
+	await tdb.db
+		.insertInto("settings")
+		.values({ id: 1, shutdown_grace_seconds: 30 })
+		.execute();
 });
 
 describe.skipIf(skip)("forwarding", () => {
@@ -368,7 +373,7 @@ describe.skipIf(skip)("alert explanations", () => {
 			},
 			send: async (alert, to) => {
 				sent.push([alert, to]);
-				return [];
+				return [{ channel: "webhook", ok: true }];
 			},
 		});
 		return { tick, sent, waited: () => waited };
@@ -560,5 +565,189 @@ describe.skipIf(skip)("alert explanations", () => {
 		await notifyAdministrators(tdb.db, { tone: "danger", title: "Down", body: "b" });
 		await f.tick();
 		expect(f.sent.map(([a]) => a.text)).toEqual(["b", "b"]);
+	});
+});
+
+// SPEC.md section 20.3: a staff change made with a key reaches the channels
+// the operator set at install, whatever the Notifications page now says, and
+// is retried until a send succeeds, across a worker restart, but never twice.
+describe.skipIf(skip)("kept alerts and the install-time channels", () => {
+	const operator: AlertChannels = {
+		pushoverUserKey: "operator-user",
+		pushoverAppToken: "operator-app",
+		webhookUrl: "",
+		email: null,
+		ntfy: null,
+		teamsUrl: "",
+	};
+	const off: AlertChannels = {
+		pushoverUserKey: "",
+		pushoverAppToken: "",
+		webhookUrl: "",
+	};
+	const adminHook: AlertChannels = {
+		...off,
+		webhookUrl: "https://admin.example.com/hook",
+	};
+
+	const keyAlert = (body: string) =>
+		notifyAdministrators(
+			tdb.db,
+			{ tone: "danger", title: "A staff change was made with an API key", body },
+			{ kept: true },
+		);
+
+	/** A forwarder whose send fails, channel by channel, while `failing` says so. */
+	function forwarder(live: () => AlertChannels, install: () => Promise<AlertChannels>) {
+		const sent: [string, AlertChannels][] = [];
+		const failing = { operator: false };
+		const { logger, lines } = collectingLogger();
+		const tick = createAlertForwarder({
+			db: tdb.db,
+			logger,
+			loadChannels: async () => live(),
+			loadOperatorChannels: install,
+			now: () => new Date(Date.now() - 1000),
+			send: async (alert, to) => {
+				sent.push([alert.text, to]);
+				const ok = !(failing.operator && to.pushoverUserKey === "operator-user");
+				return [{ channel: to.pushoverUserKey ? "pushover" : "webhook", ok }];
+			},
+		});
+		return { tick, sent, failing, lines };
+	}
+
+	beforeEach(async () => {
+		await insertTestUser(tdb.db, { role: "administrator" });
+	});
+
+	test("an administrator who turns every channel off still has a key's staff change sent to the install-time channels", async () => {
+		const f = forwarder(
+			() => off,
+			async () => operator,
+		);
+		await keyAlert("granted administrator");
+		await f.tick();
+		expect(f.sent).toEqual([["granted administrator", operator]]);
+	});
+
+	test("it goes to the union of both files, and a channel in both is sent once", async () => {
+		let live = adminHook;
+		const f = forwarder(
+			() => live,
+			async () => operator,
+		);
+		await keyAlert("first");
+		await f.tick();
+		expect(
+			f.sent.map(([text, to]) => [text, to.pushoverUserKey, to.webhookUrl]),
+		).toEqual([
+			["first", "operator-user", ""],
+			["first", "", "https://admin.example.com/hook"],
+		]);
+		f.sent.length = 0;
+		live = { ...adminHook, ...operator, webhookUrl: adminHook.webhookUrl };
+		await keyAlert("second");
+		await f.tick();
+		expect(
+			f.sent.map(([text, to]) => [text, to.pushoverUserKey, to.webhookUrl]),
+		).toEqual([
+			["second", "operator-user", ""],
+			["second", "", "https://admin.example.com/hook"],
+		]);
+	});
+
+	test("an alert raised while the worker was down is sent after it starts, and only once", async () => {
+		await keyAlert("while down");
+		const first = forwarder(
+			() => off,
+			async () => operator,
+		);
+		await first.tick();
+		await first.tick();
+		expect(first.sent.map(([text]) => text)).toEqual(["while down"]);
+		const restarted = forwarder(
+			() => off,
+			async () => operator,
+		);
+		await restarted.tick();
+		expect(restarted.sent).toEqual([]);
+	});
+
+	test("a failed send is retried, also after a restart, and within one run the channels that took it are not sent it again", async () => {
+		const f = forwarder(
+			() => adminHook,
+			async () => operator,
+		);
+		f.failing.operator = true;
+		await keyAlert("granted administrator");
+		await f.tick();
+		await f.tick();
+		expect(f.sent.map(([, to]) => to.pushoverUserKey || to.webhookUrl)).toEqual([
+			"operator-user",
+			"https://admin.example.com/hook",
+			"operator-user",
+		]);
+		const restarted = forwarder(
+			() => adminHook,
+			async () => operator,
+		);
+		await restarted.tick();
+		await restarted.tick();
+		expect(restarted.sent.map(([, to]) => to.pushoverUserKey || to.webhookUrl)).toEqual(
+			["operator-user", "https://admin.example.com/hook"],
+		);
+	});
+
+	test("a later kept alert waits behind one that has not gone out yet", async () => {
+		const f = forwarder(
+			() => off,
+			async () => operator,
+		);
+		f.failing.operator = true;
+		await keyAlert("one");
+		await f.tick();
+		await keyAlert("two");
+		f.failing.operator = false;
+		await f.tick();
+		await f.tick();
+		expect(f.sent.map(([text]) => text)).toEqual(["one", "one", "two"]);
+	});
+
+	test("an unreadable install-time file holds kept alerts until it reads", async () => {
+		let broken = true;
+		const f = forwarder(
+			() => adminHook,
+			async () => {
+				if (broken) throw new Error("cannot read /etc/portikus/notify-operator.json");
+				return operator;
+			},
+		);
+		await keyAlert("held");
+		await notifyAdministrators(tdb.db, { tone: "warning", title: "Disk", body: "b" });
+		await f.tick();
+		expect(f.sent.map(([text]) => text)).toEqual(["b"]);
+		expect(JSON.stringify(f.lines)).toContain(
+			"install-time alert channels could not be read",
+		);
+		broken = false;
+		await f.tick();
+		expect(f.sent.map(([text]) => text)).toEqual(["b", "held", "held"]);
+	});
+
+	test("with neither file set, a kept alert is passed over, as before", async () => {
+		const f = forwarder(
+			() => off,
+			async () => off,
+		);
+		await keyAlert("nowhere");
+		await f.tick();
+		expect(f.sent).toEqual([]);
+		const restarted = forwarder(
+			() => adminHook,
+			async () => off,
+		);
+		await restarted.tick();
+		expect(restarted.sent).toEqual([]);
 	});
 });

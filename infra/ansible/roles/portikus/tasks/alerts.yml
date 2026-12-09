@@ -1,7 +1,10 @@
 ---
 # The notification settings in /etc/portikus/notify.json and the root job
 # that applies the admin page's changes to them (ADR 0052).  Setup writes
-# the file only while it is missing; after that the page owns it.
+# the file only while it is missing; after that the page owns it.  Setup
+# also writes /etc/portikus/notify-operator.json, the install-time channels
+# kept staff-change alerts always go to (SPEC.md section 20.3), from the
+# same values on every run; nothing the page does rewrites it.
 
 # A package from before the notification settings has neither job nor units.
 - name: Look for the alerts job
@@ -9,10 +12,11 @@
     path: /usr/lib/portikus/alerts-job
   register: portikus_alerts_job
 
-# A file left by an older setup's alerts.env can still seed it.  The values
-# reach the job on standard input, never in its arguments.  It also brings the egress proxy's alerts.conf in line with the
-# file and reloads the proxy when that changes.
-- name: Create notify.json if it is missing, from secrets.yaml or alerts.env
+# A file left by an older setup's alerts.env can still seed them.  The values
+# reach the job on standard input, never in its arguments.  It also brings the
+# egress proxy's alerts.conf in line with both files and reloads the proxy
+# when that changes.
+- name: Write notify-operator.json, and notify.json if it is missing, from secrets.yaml or alerts.env
   ansible.builtin.command:
     argv: [/usr/lib/portikus/alerts-job, seed]
     stdin: >-
@@ -20,7 +24,10 @@
           'pushoverAppToken': portikus_alert_pushover_app_token,
           'webhookUrl': portikus_alert_webhook_url} | to_json }}
   register: portikus_alerts_seed
-  changed_when: "'created' in portikus_alerts_seed.stdout or 'alerts.conf changed' in portikus_alerts_seed.stdout"
+  changed_when: >-
+    'created' in portikus_alerts_seed.stdout
+    or 'alerts.conf changed' in portikus_alerts_seed.stdout
+    or 'notify-operator.json changed' in portikus_alerts_seed.stdout
   when: portikus_alerts_job.stat.exists
   no_log: true
 
