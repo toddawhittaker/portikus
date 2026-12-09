@@ -214,8 +214,8 @@
       {{ lookup('env', 'PORTIKUS_LDAP_IP_ALLOW') | replace(',', ' ') | split | select | list }}
     # Dex is built from source at this upstream commit (docs/adr/0023).
     # Bump both together, after reading the upstream release notes.
-    dex_version: v2.45.1
-    dex_commit: 11d2eeb52b42e1980e14cb91e69dd9e3faab2076
+    dex_version: v2.46.1
+    dex_commit: 75eb19238e10fc4750e7efb05a4031b254b04029
     portikus_dex_issuer: "{{ portikus_public_url }}/dex"
     # Loopback only; Caddy serves it at /dex.
     dex_port: 5556

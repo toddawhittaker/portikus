@@ -90,6 +90,7 @@
           ansible.builtin.import_tasks: ../../go_build/tasks/main.yml
           vars:
             go_build_name: dex
+            go_build_toolchain: "{{ dex_go_toolchain }}"
             go_build_chdir: "{{ dex_src_dir }}"
             go_build_commands:
               - [go, build, -trimpath, -ldflags, "-w -X main.version={{ dex_version }}", -o, /usr/local/bin/dex.new, ./cmd/dex]
