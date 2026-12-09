@@ -788,3 +788,49 @@ dbDescribe("a session that vanishes before the step-up check", () => {
 		expect(res.json().code).toBe("STEP_UP_REQUIRED");
 	});
 });
+
+dbDescribe("a re-enable that races a role change (SPEC.md section 5.3, #2761)", () => {
+	test("a student made staff while the re-enable waits still needs a proof", async () => {
+		const admin = await localAdministrator(app, testDb.db);
+		await ageProof(testDb.db, admin.id);
+		const target = await staffTarget("student");
+		let res: Awaited<ReturnType<typeof sendAs>> | undefined;
+		await testDb.db.transaction().execute(async (trx) => {
+			await trx
+				.selectFrom("users")
+				.select("id")
+				.where("id", "=", target)
+				.forUpdate()
+				.execute();
+			const sent = sendAs(app, admin.jar, "POST", `/admin/users/${target}/enable`);
+			sent.then((r) => {
+				res = r;
+			});
+			// Wait until the request is held by the row lock, then make the target staff.
+			await vi.waitFor(
+				async () => {
+					const { rows } = await sql<{ n: number }>`select count(*)::int as n
+						from pg_stat_activity
+						where datname = current_database() and wait_event_type = 'Lock'`.execute(
+						testDb.db,
+					);
+					expect(rows[0]?.n ?? 0).toBeGreaterThan(0);
+				},
+				{ timeout: 5000 },
+			);
+			await trx
+				.updateTable("users")
+				.set({ role: "instructor" })
+				.where("id", "=", target)
+				.execute();
+		});
+		await vi.waitFor(() => expect(res).toBeDefined(), { timeout: 5000 });
+		expect(res?.json().code, res?.body).toBe("STEP_UP_REQUIRED");
+		const row = await testDb.db
+			.selectFrom("users")
+			.select("disabled_at")
+			.where("id", "=", target)
+			.executeTakeFirstOrThrow();
+		expect(row.disabled_at).not.toBeNull();
+	});
+});

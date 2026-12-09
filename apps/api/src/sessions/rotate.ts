@@ -42,6 +42,27 @@ const byCurrentId = new Map<string, Lineage>();
 const onReplaced = new Map<string, Set<() => void>>();
 let lastSweep = 0;
 
+/** The last step queued for each session, by its ID before its first replacement. */
+const queued = new Map<string, Promise<unknown>>();
+
+/**
+ * Run `step` after any new ID or ending already under way for this token's
+ * session, so a sign-out never deletes an ID a new one has just replaced
+ * (SPEC.md section 5.3).
+ */
+async function oneAtATime<T>(token: string, step: () => Promise<T>): Promise<T> {
+	const key =
+		follow(byOldToken, token)?.firstId ?? stableSessionKey(hashSessionToken(token));
+	const mine = (queued.get(key) ?? Promise.resolve()).then(step, step);
+	const settled = mine.catch(() => undefined);
+	queued.set(key, settled);
+	try {
+		return await mine;
+	} finally {
+		if (queued.get(key) === settled) queued.delete(key);
+	}
+}
+
 /** Past its session's end, or nobody followed it for as long as a session may idle. */
 function ended(lineage: Lineage, now: number): boolean {
 	return (
@@ -73,6 +94,26 @@ function follow(map: Map<string, Lineage>, key: string): Lineage | undefined {
 	return lineage;
 }
 
+/** Remember that `old` now leads to `next`, for open sockets and sign-out. */
+function remember(old: string, next: { token: string; expiresAt: Date }): void {
+	const now = Date.now();
+	lastSweep = 0;
+	sweep(now);
+	const oldId = hashSessionToken(old);
+	const lineage = byCurrentId.get(oldId) ?? {
+		token: old,
+		firstId: oldId,
+		expiresAt: 0,
+		lastUsedAt: now,
+	};
+	byCurrentId.delete(oldId);
+	lineage.token = next.token;
+	lineage.expiresAt = next.expiresAt.getTime();
+	lineage.lastUsedAt = now;
+	byOldToken.set(old, lineage);
+	byCurrentId.set(hashSessionToken(next.token), lineage);
+}
+
 /**
  * Give the request's session a new ID and set the new cookie. Later code
  * in the same request sees the new token. With `secondFactorPassed` the
@@ -88,25 +129,14 @@ export async function rotateSession(
 ): Promise<boolean> {
 	const old = request.sessionToken;
 	if (!old) return false;
-	const replaced = await replaceSessionToken(db, old, options);
+	// The new ID is remembered in the same queued step, so a sign-out queued
+	// behind it always finds where the old token went.
+	const replaced = await oneAtATime(old, async () => {
+		const next = await replaceSessionToken(db, old, options);
+		if (next) remember(old, next);
+		return next;
+	});
 	if (!replaced) return false;
-
-	const now = Date.now();
-	lastSweep = 0;
-	sweep(now);
-	const oldId = hashSessionToken(old);
-	const lineage = byCurrentId.get(oldId) ?? {
-		token: old,
-		firstId: oldId,
-		expiresAt: 0,
-		lastUsedAt: now,
-	};
-	byCurrentId.delete(oldId);
-	lineage.token = replaced.token;
-	lineage.expiresAt = replaced.expiresAt.getTime();
-	lineage.lastUsedAt = now;
-	byOldToken.set(old, lineage);
-	byCurrentId.set(hashSessionToken(replaced.token), lineage);
 
 	request.sessionToken = replaced.token;
 	reply.setCookie(sessionCookieName(auth), replaced.token, {
@@ -166,6 +196,18 @@ export function whenReplaced(token: string, run: () => void): () => void {
  */
 export function stableSessionKey(sessionId: string): string {
 	return follow(byCurrentId, sessionId)?.firstId ?? sessionId;
+}
+
+/**
+ * End the session this token was issued for, at its newest ID: `end` gets
+ * that token. For sign-out, which a browser can send with a cookie a new ID
+ * has just replaced; every other use of a replaced token stays refused.
+ */
+export function endCurrentSession<T>(
+	token: string,
+	end: (current: string) => Promise<T>,
+): Promise<T> {
+	return oneAtATime(token, () => end(currentToken(token)));
 }
 
 /**

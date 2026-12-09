@@ -153,3 +153,43 @@ dbDescribe("an invitation holder at an earlier provider's ID", () => {
 		expect(denied).toHaveLength(3);
 	});
 });
+
+dbDescribe("a production install whose site view cannot be read", () => {
+	/** Restart the server in production with no site view file. */
+	async function withoutView(): Promise<void> {
+		await app.close();
+		app = buildTestServer(testDb.db, mock.issuer, {
+			SITE_VIEW_FILE: join(dir, "missing.json"),
+			NODE_ENV: "production",
+		});
+	}
+
+	test("refuses an upstream sign-in, creates no account and audits why", async () => {
+		await withoutView();
+		await testDb.db
+			.insertInto("account_invitations")
+			.values({
+				email: MOCK_USERS.olga?.email ?? "",
+				display_name: "Olga",
+				role: "student",
+			})
+			.execute();
+		const result = await loginAs(app, "olga", new CookieJar());
+		expect(result.status).toBe(503);
+		const users = await testDb.db.selectFrom("users").select("id").execute();
+		expect(users).toHaveLength(0);
+		const denied = await testDb.db
+			.selectFrom("audit_events")
+			.select("metadata")
+			.where("action", "=", "auth.login")
+			.where("result", "=", "denied")
+			.executeTakeFirstOrThrow();
+		expect(denied.metadata).toMatchObject({ reason: "site_view_unreadable" });
+	});
+
+	test("still lets a local password sign in, so the administrator can repair it", async () => {
+		await withoutView();
+		const result = await loginAs(app, "admin", new CookieJar());
+		expect(result).toEqual({ status: 302, location: "/" });
+	});
+});

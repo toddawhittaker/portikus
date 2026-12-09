@@ -1,14 +1,25 @@
-import { createOidcClient, createSession, type LtiPlatform } from "@portikus/auth";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+	createOidcClient,
+	createSession,
+	DEX_ACCOUNT_ISSUER,
+	type LtiPlatform,
+} from "@portikus/auth";
 import {
 	base32Decode,
 	CookieJar,
 	loginAs,
+	MOCK_USERS,
 	type MockOidcProvider,
 	SoftPasskey,
 	startMockOidcProvider,
 	totpCode,
 	totpStep,
 } from "@portikus/auth/testing";
+import type { ApiConfig } from "@portikus/config";
+import type { SiteView } from "@portikus/contracts";
 import {
 	createTestDb,
 	dbDescribe,
@@ -55,9 +66,9 @@ afterAll(async () => {
 	await mock.close();
 });
 
-beforeEach(async () => {
-	await testDb.truncate();
-	const config = testConfig(mock.issuer);
+/** Build the server under test, with any config overrides. */
+async function startApp(overrides: Partial<ApiConfig> = {}): Promise<void> {
+	const config = testConfig(mock.issuer, overrides);
 	const collected = collectingLogger("debug");
 	lines = collected.lines;
 	app = buildServer({
@@ -68,6 +79,11 @@ beforeEach(async () => {
 		lti: { platforms: [platform], toolKeyPem: null },
 	});
 	await app.ready();
+}
+
+beforeEach(async () => {
+	await testDb.truncate();
+	await startApp();
 	return () => app.close();
 });
 
@@ -903,3 +919,119 @@ dbDescribe("linking with a passkey", () => {
 		expect(await linkCount()).toBe(0);
 	});
 });
+
+const VIEW: SiteView = {
+	version: 1,
+	apt: true,
+	host: "portikus.example.edu",
+	port: 443,
+	previewSuffix: "preview.portikus.example.edu",
+	previewSuffixSetByHand: false,
+	provider: "oidc",
+	entraTenantId: null,
+	googleDomains: [],
+	oidcIssuer: "https://login.example.edu",
+	clientId: "portikus",
+	clientSecretSet: true,
+	groupsClaim: "groups",
+	groups: { student: "students", instructor: "teachers", admin: "admins" },
+	certificateSource: "internal",
+};
+const CURRENT = "oidc:https://login.example.edu";
+
+dbDescribe(
+	"the link callback checks the upstream namespace as sign-in does (SPEC.md 24.13)",
+	() => {
+		let dir = "";
+
+		/** Restart the server with a site view file, or none, in production or test. */
+		async function restart(view: SiteView | null, nodeEnv: "test" | "production") {
+			await app.close();
+			dir = await mkdtemp(join(tmpdir(), "link-namespace-"));
+			const file = join(dir, "site-view.json");
+			if (view) await writeFile(file, JSON.stringify(view));
+			await startApp({ SITE_VIEW_FILE: file, NODE_ENV: nodeEnv });
+			return async () => rm(dir, { recursive: true, force: true });
+		}
+
+		/** Olga's instructor account, bound to `upstream`. */
+		async function olgaAccount(upstream: string): Promise<string> {
+			const row = await testDb.db
+				.insertInto("users")
+				.values({
+					oidc_issuer: DEX_ACCOUNT_ISSUER,
+					oidc_subject: MOCK_USERS.olga?.sub ?? "",
+					email: "earlier.olga@example.edu",
+					display_name: "Earlier Olga",
+					role: "instructor",
+					granted_role: "instructor",
+					upstream_issuer: upstream,
+				})
+				.returning("id")
+				.executeTakeFirstOrThrow();
+			return row.id;
+		}
+
+		async function deniedLogins() {
+			const rows = await audits("auth.login");
+			return rows
+				.filter((row) => row.result === "denied")
+				.map((row) => (row.metadata as { reason?: string }).reason);
+		}
+
+		test("an account bound to an earlier upstream is refused, audited and not bound", async () => {
+			const cleanup = await restart(VIEW, "test");
+			try {
+				const olga = await olgaAccount("oidc:https://old-login.example.edu");
+				const course = await courseAccount();
+				const res = await callback(await startAndPick(course.jar, "olga"), course.jar);
+				expect(res.headers.location).toBe("/link?error=not_authorized");
+				expect((await get("/me/links/pending", course.jar)).statusCode).toBe(404);
+				expect(await deniedLogins()).toEqual(["issuer_changed"]);
+				const [linked] = await audits("user.linked");
+				expect(linked).toMatchObject({ result: "denied", target: olga });
+			} finally {
+				await cleanup();
+			}
+		});
+
+		test("a removed account is refused", async () => {
+			const cleanup = await restart(VIEW, "test");
+			try {
+				await olgaAccount("removed");
+				const course = await courseAccount();
+				const res = await callback(await startAndPick(course.jar, "olga"), course.jar);
+				expect(res.headers.location).toBe("/link?error=not_authorized");
+				expect(await deniedLogins()).toEqual(["removed"]);
+			} finally {
+				await cleanup();
+			}
+		});
+
+		test("an account bound to the current upstream links", async () => {
+			const cleanup = await restart(VIEW, "test");
+			try {
+				await olgaAccount(CURRENT);
+				const course = await courseAccount();
+				const res = await callback(await startAndPick(course.jar, "olga"), course.jar);
+				expect(res.headers.location).toBe("/link");
+				expect((await get("/me/links/pending", course.jar)).statusCode).toBe(200);
+			} finally {
+				await cleanup();
+			}
+		});
+
+		test("in production an unreadable site view refuses the link", async () => {
+			const cleanup = await restart(null, "production");
+			try {
+				await olgaAccount(CURRENT);
+				const course = await courseAccount();
+				const res = await callback(await startAndPick(course.jar, "olga"), course.jar);
+				expect(res.headers.location).toBe("/link?error=not_authorized");
+				expect(await deniedLogins()).toEqual(["site_view_unreadable"]);
+			} finally {
+				await cleanup();
+			}
+		});
+	},
+);
