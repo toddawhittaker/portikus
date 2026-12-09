@@ -6320,6 +6320,9 @@ restored from the admin Backups tab (section 20.1).
   its own retention checks the MAC alone. The `FAILED` and `REQUESTED`
   markers are not signed: they can withhold that credit, never grant it,
   so an older verified set keeps its place when newer sets do not verify.
+  The status report applies the same rule: it calls a set complete only
+  when the set earns that credit, so the Backups tab and the API's delete
+  guard count the same sets the host does.
   With no key to check sets with, the channel refuses every delete. `backup.sh`'s own
   retention keeps the newest 3 complete sets and every set younger than 14
   days. Each report carries the channel's keep count and which sets were
@@ -6422,8 +6425,10 @@ itself up.
   the MANIFEST lists the size and SHA-256 of every other file, index files
   included. Every restore and the tab's listing check the MAC before
   trusting anything in the set, so someone who knows only the public key
-  cannot make a set that restores. A set without a valid MAC is shown as
-  not verified and cannot be restored from the tab; a set made before
+  cannot make a set that restores. A set without a valid MAC under the
+  installed key, or with no `FAILED` marker that does not earn that
+  credit (a payload missing, say), is shown as not verified and cannot be
+  restored from the tab; a set made before
   MACs restores only with root's explicit `--unverified`. A decrypted
   MANIFEST over 4 MiB is refused (ADR 0044, "Authenticated sets").
 - **A restore uses only the bytes it checked.** Both restores first copy
