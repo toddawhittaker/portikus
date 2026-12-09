@@ -3,8 +3,11 @@
 The shared cache serves public images only, so a credential is used as the
 cache would use it: it lists the repositories it can see in the account's own
 namespace and in every organization the account belongs to, and any private
-one refuses it.  Every answer must have the documented shape, or the
-credential is refused too: the check fails closed.
+one refuses it.  Docker Hub refusing the token (401 or 403) refuses it too.
+Every other answer must have the documented shape; when one does not, or
+Docker Hub cannot be reached in time, the check could not be made.  A
+credential being entered is refused then (it fails closed); a stored one is
+kept and checked again on the next run (#2775).
 
 Endpoints, on https://hub.docker.com:
   POST /v2/auth/token                         Docker Hub API reference, AuthCreateAccessToken
@@ -34,8 +37,15 @@ NAMESPACE_RE = re.compile(r"[a-z0-9]+(?:[_-][a-z0-9]+)*")
 NAMESPACE_MAX = 255
 
 
+ACCEPTED, REFUSED, UNCHECKED = "accepted", "refused", "unchecked"
+
+
+class Refused(Exception):
+    """Docker Hub refused the token, or it can read a private repository."""
+
+
 class Unchecked(Exception):
-    """The check could not finish, so the credential is refused."""
+    """No answer settled the check: Docker Hub was unreachable, slow or answered unexpectedly."""
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -90,6 +100,8 @@ class _Hub:
         """Every entry of a paged list, its pages counted here rather than followed from `next`."""
         for page in range(1, PAGES_MAX + 1):
             status, doc = self.call("GET", f"{path}?page_size={PAGE_SIZE}&page={page}", None, step)
+            if status in (401, 403):
+                raise Refused(f"Docker Hub refused the account while {step}.")
             if status != 200 or not isinstance(doc, dict) or not isinstance(doc.get("results"), list):
                 raise Unchecked(self.unexpected(step))
             yield from doc["results"]
@@ -102,44 +114,53 @@ def _namespace(name):
     return isinstance(name, str) and len(name) <= NAMESPACE_MAX and NAMESPACE_RE.fullmatch(name) is not None
 
 
-def private_reason(username, token, base=HUB_API):
-    """None when the credential can read no private repository; otherwise why it is refused."""
-    reason = _reason(username, token, base)
-    return reason[:REASON_MAX] if reason is not None else None
-
-
-def _reason(username, token, base):
-    hub = _Hub(base, time.monotonic() + CHECK_SECONDS)
+def check(username, token, base=HUB_API):
+    """(ACCEPTED, None), (REFUSED, why) or (UNCHECKED, why the check could not be made)."""
     try:
-        step = "signing in"
-        status, doc = hub.call("POST", "/v2/auth/token", {"identifier": username, "secret": token}, step)
-        if status in (401, 403):
-            return "Docker Hub did not accept that username and access token."
-        if status != 200 or not isinstance(doc, dict) or not isinstance(doc.get("access_token"), str) \
-                or not doc["access_token"]:
-            raise Unchecked(hub.unexpected(step))
-        hub.bearer = doc["access_token"]
-
-        namespaces = [username]
-        step = "listing the account's organizations"
-        for org in hub.pages("/v2/user/orgs/", step):
-            name = org.get("orgname") if isinstance(org, dict) else None
-            if not _namespace(name):
-                raise Unchecked(hub.unexpected(step))
-            if name not in namespaces:
-                namespaces.append(name)
-            if len(namespaces) > ORGANIZATIONS_MAX + 1:
-                raise Unchecked(f"The account belongs to more than {ORGANIZATIONS_MAX} organizations to check.")
-
-        for namespace in namespaces:
-            step = f"listing the repositories of {namespace}"
-            for repo in hub.pages(f"/v2/namespaces/{namespace}/repositories", step):
-                private = repo.get("is_private") if isinstance(repo, dict) else None
-                if not isinstance(private, bool):
-                    raise Unchecked(hub.unexpected(step))
-                if private:
-                    return (f"The account can read a private repository in {namespace}. "
-                            "Use an account that can read no private repositories.")
-        return None
+        _check(username, token, base)
+    except Refused as err:
+        return REFUSED, str(err)[:REASON_MAX]
     except Unchecked as err:
-        return str(err)
+        return UNCHECKED, str(err)[:REASON_MAX]
+    return ACCEPTED, None
+
+
+def private_reason(username, token, base=HUB_API):
+    """None when the credential can read no private repository; otherwise why it is refused.
+
+    A check that could not be made refuses too: this is the check at credential entry.
+    """
+    return check(username, token, base)[1]
+
+
+def _check(username, token, base):
+    hub = _Hub(base, time.monotonic() + CHECK_SECONDS)
+    step = "signing in"
+    status, doc = hub.call("POST", "/v2/auth/token", {"identifier": username, "secret": token}, step)
+    if status in (401, 403):
+        raise Refused("Docker Hub did not accept that username and access token.")
+    if status != 200 or not isinstance(doc, dict) or not isinstance(doc.get("access_token"), str) \
+            or not doc["access_token"]:
+        raise Unchecked(hub.unexpected(step))
+    hub.bearer = doc["access_token"]
+
+    namespaces = [username]
+    step = "listing the account's organizations"
+    for org in hub.pages("/v2/user/orgs/", step):
+        name = org.get("orgname") if isinstance(org, dict) else None
+        if not _namespace(name):
+            raise Unchecked(hub.unexpected(step))
+        if name not in namespaces:
+            namespaces.append(name)
+        if len(namespaces) > ORGANIZATIONS_MAX + 1:
+            raise Unchecked(f"The account belongs to more than {ORGANIZATIONS_MAX} organizations to check.")
+
+    for namespace in namespaces:
+        step = f"listing the repositories of {namespace}"
+        for repo in hub.pages(f"/v2/namespaces/{namespace}/repositories", step):
+            private = repo.get("is_private") if isinstance(repo, dict) else None
+            if not isinstance(private, bool):
+                raise Unchecked(hub.unexpected(step))
+            if private:
+                raise Refused(f"The account can read a private repository in {namespace}. "
+                              "Use an account that can read no private repositories.")
