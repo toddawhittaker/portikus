@@ -249,14 +249,25 @@ fi
 # answer on b's own link-local address; only then does "closed" count.  The
 # inner Docker default bridge is left out: its eth0 is Docker's, not the
 # workspace network.
+# Guest root can turn IPv6 on, so the probe does that itself rather than
+# skipping a workspace that has it off; a link-local address then appears
+# once duplicate address detection ends.
 net_ll() { sec_exec "$1" root "ip -6 -o addr show dev eth0 scope link" 2>/dev/null | awk '{ split($4, x, "/"); print x[1]; exit }'; }
-net_a_ll=$(net_ll a)
-net_b_ll=$(net_ll b)
+net_ll_on() {
+  local i addr
+  sec_exec "$1" root "sysctl -qw net.ipv6.conf.all.disable_ipv6=0 net.ipv6.conf.eth0.disable_ipv6=0" >/dev/null 2>&1
+  for ((i = 0; i < 10; i++)); do
+    addr=$(net_ll "$1")
+    [ -n "$addr" ] && { printf '%s' "$addr"; return; }
+    sleep 1
+  done
+}
+net_a_ll=$(net_ll_on a)
+net_b_ll=$(net_ll_on b)
 net_bridge_v6=$(sec_ssh "sudo -n incus network get portikus-ws ipv6.address")
 echo "Link-local addresses: a ${net_a_ll:-(none)}, b ${net_b_ll:-(none)}; bridge ipv6.address ${net_bridge_v6:-(unset)}"
 if [ -z "$net_a_ll" ] || [ -z "$net_b_ll" ]; then
-  sec_na "the other workspace is unreachable over IPv6 link-local" \
-    "a workspace has no IPv6 link-local address on eth0, so there is no such path"
+  bad "both workspaces have an IPv6 link-local address on eth0 once guest IPv6 is on (the peer probe cannot run)"
 else
   net_ll_own="${net_a_ll}%eth0,5173"
   net_ll_peer="${net_b_ll}%eth0,5173 ${net_b_ll}%eth0,7400"
