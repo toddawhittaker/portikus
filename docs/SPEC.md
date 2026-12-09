@@ -6050,6 +6050,16 @@ review, as built:
   bounded at 1,024 services by the contract and compared with the
   previous list in linear time, so a replaced agent cannot stall the
   shared API with large frames (section 14.5).
+- **Status pushes (Epic 92, #2753).** Every status message the API pushes
+  on a workspace socket (the workspace view, listening services,
+  coding-agent states and layout versions) goes through one sender per
+  socket. It keeps only the newest waiting message of each kind, sends at
+  most once every 250 ms, drops a message equal to the last one sent of its
+  kind, and sends nothing while more than 1 MiB waits on the socket. A
+  socket that stays behind for 5 seconds with news waiting is closed with
+  code 1008, and the browser reconnects and gets the current state. So an
+  agent that floods updates at a socket that never reads cannot grow the
+  API's memory.
 - **Shared cache availability (SEC5).** Clearing is an administrator's
   action, but one student can fill the shared cache past 90 percent and so
   set off the automatic clear, which wipes it for everyone. That costs
