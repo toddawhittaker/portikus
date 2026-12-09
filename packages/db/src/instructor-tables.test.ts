@@ -141,6 +141,7 @@ describe("instructor feature tables", () => {
 					"0084_incident_settings",
 					"0085_workspace_process_stops",
 					"0086_retention_claim_courses",
+					"0087_retention_claim_key_share",
 				]);
 				expect((await tables.execute(trx)).rows[0]?.n).toBe(6);
 				expect((await contextColumns.execute(trx)).rows[0]?.n).toBe(4);
