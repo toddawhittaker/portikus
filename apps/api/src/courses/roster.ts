@@ -227,6 +227,19 @@ async function applyRoster(
 			.where("context_id", "=", course.id)
 			.where("user_id", "=", membership.userId)
 			.execute();
+		// Ids and roles only (SPEC.md 24.11, ADR 0012).
+		await recordAudit(trx, {
+			actor,
+			target: membership.userId,
+			action: "course.role_changed",
+			result: "ok",
+			metadata: {
+				contextId: course.id,
+				from: membership.role,
+				to: membership.newRole,
+				source: "roster",
+			},
+		});
 		roleChanged += 1;
 	}
 
