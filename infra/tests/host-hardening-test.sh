@@ -127,7 +127,7 @@ sleep 0.5
 range="${base_port}-$(( base_port + 9 ))"
 
 ALLOWED_PORTS="${base_port} $(( base_port + 5 ))" bash "${port_check}" --no-nmap --ports "${range}" 127.0.0.1 >"${work}/out"
-expect_eq "passes when only allowed ports answer" "0" "$?"
+expect_eq "without nmap, reports partial coverage when only allowed ports answer" "4" "$?"
 
 ALLOWED_PORTS="${base_port}" bash "${port_check}" --no-nmap --ports "${range}" 127.0.0.1 >"${work}/out"
 expect_eq "fails when another port answers" "1" "$?"

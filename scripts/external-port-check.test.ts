@@ -6,6 +6,7 @@ import {
 	readFileSync,
 	writeFileSync,
 } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
@@ -33,6 +34,7 @@ cat "$f"
 type Setup = {
 	root?: boolean;
 	files?: Record<string, string>;
+	allowed?: string;
 };
 
 function run(args: string[], setup: Setup = {}) {
@@ -49,7 +51,11 @@ function run(args: string[], setup: Setup = {}) {
 	}
 	const result = spawnSync("bash", [script, ...args], {
 		encoding: "utf8",
-		env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, ALLOWED_PORTS: "" },
+		env: {
+			...process.env,
+			PATH: `${dir}:${process.env.PATH}`,
+			ALLOWED_PORTS: setup.allowed ?? "",
+		},
 	});
 	const callsFile = join(dir, "calls");
 	const calls = existsSync(callsFile)
@@ -183,5 +189,26 @@ describe("external-port-check", () => {
 		expect(calls.some((line) => line.includes("-sU"))).toBe(false);
 		expect(out).toContain("UDP was not checked");
 		expect(status).toBe(0);
+	});
+
+	test("without nmap, a clean TCP probe reports partial coverage, not a pass", async () => {
+		// /dev/tcp cannot tell a closed port from a filtered one.
+		const server = createServer().listen(0, "127.0.0.1");
+		await new Promise((resolve) => server.once("listening", resolve));
+		const address = server.address();
+		const port = typeof address === "object" && address ? address.port : 0;
+		try {
+			const { out, status, calls } = run(
+				["--no-nmap", "--ports", `${port}-${port}`, "127.0.0.1"],
+				{ allowed: String(port) },
+			);
+			expect(calls).toEqual([]);
+			expect(out).toContain(`ok    tcp/${port} answers on 127.0.0.1 (allowed)`);
+			expect(out).toMatch(/INCOMPLETE .*partial/);
+			expect(out).not.toContain("PASS");
+			expect(status).toBe(4);
+		} finally {
+			server.close();
+		}
 	});
 });
