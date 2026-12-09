@@ -263,8 +263,10 @@ import {{ caddy_certificate_dir }}/tls.caddy
 	# refused with a 503 rather than queued (SPEC 24.7).  Each proxy dials
 	# through an address lookup, so Caddy keeps a separate count for each
 	# workspace port and each helper relay; a plain upstream address would
-	# share one count across every workspace.  This bounds one port, not a
-	# whole workspace, which can listen on many (SPEC 24.7).
+	# share one count across every workspace.  Caddy drops an address's
+	# count after an hour with no new request to it, so this limits how
+	# fast streams are added, not how many stay open, and it covers one
+	# port, not a whole workspace, which can listen on many (SPEC 24.7).
 	unhealthy_request_count {{ caddy_preview_stream_limit }}
 
 	# A redirect the application sends to its own address is the one URL
@@ -298,10 +300,11 @@ import {{ caddy_certificate_dir }}/tls.caddy
 
 # Proxy to the authorized upstream.  Its address and port are split out of
 # the header forward_auth has just copied off the authorization response,
-# never client text, and the lookup of a literal address is no DNS query.  A transport is fixed per reverse_proxy, so a port that
-# speaks TLS (ADR 0041) gets a second proxy chosen by the scheme header, which
-# also comes only from the authorization response.  Everything else falls
-# to the plain proxy.
+# never client text, and the lookup of a literal address is no DNS query.
+# A transport is fixed per reverse_proxy, so a port that speaks TLS (ADR
+# 0041) gets a second proxy chosen by the scheme header, which also comes
+# only from the authorization response.  Everything else falls to the
+# plain proxy.
 (portikus_preview_proxy) {
 	# SPEC 24.3: a server-set cookie stays on the preview host that set it.
 	# The preview suffix need not be on the Public Suffix List, so a Domain
