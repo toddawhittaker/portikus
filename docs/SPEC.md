@@ -543,7 +543,7 @@ Added by the 2026-12 security review (#2465, ADRs 0008, 0048, 0049 and 0064): on
 
 Added by the 2026-12 security review (#2414, ADRs 0026 and 0048): one step-up rule for a named list of sensitive actions. These actions require a second-factor proof made in the same session within the last 30 minutes:
 
-- granting a staff role, inviting staff or re-enabling a staff account;
+- granting a staff role, inviting staff or re-enabling a staff account (whether the account is staff is read from its row, locked in the re-enable's own transaction, so a role change racing the re-enable cannot skip the proof, a key's alert or the undo record, #2761);
 - resetting another user's password or second factor;
 - replacing the backup key;
 - changing sign-in, LMS, account-link or alert-channel settings, which includes changing or turning off an alert destination (#2473);
