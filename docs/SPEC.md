@@ -2939,7 +2939,7 @@ are kept 120 days, never less than the report's window (Epic 28, issue
 
 Added by the 2026-12 security review (#2421): the production shared registry cache serves only public repositories. It uses anonymous upstream access or a public-read-only token. Configuration refuses any token that can read a private repository, and checks this when the credential is set. Authorization covers both manifests and blobs, including cached objects. Seed builds use verified public image digests. docs/INSTALL.md explains why: every workspace can use the shared cache and list its contents, so a credential that reads private repositories could give every student access to private images and any code or credentials inside them.
 
-Added by Epic 85 (#2421): the check runs in the root cache helper, against Docker Hub, when a credential is set and once for a credential an earlier release stored. It signs in with the token, lists the organizations the account belongs to, and lists the repositories in the account's own namespace and in each organization; any private repository refuses the token. The check fails closed: a refused sign-in, an unreachable or slow Docker Hub, an unexpected answer, a redirect or too many pages refuses the token too. A refused token is not stored, the reason shows on the admin Docker tab, and an earlier release's token that fails is removed and the cache is cleared once. Two limits are accepted. Access as a collaborator on another user's private repository cannot be detected, because Docker Hub offers no way to list it, so the operator must use a "Public Repo Read-only" token from an account that owns no private repositories and is a collaborator on none (docs/INSTALL.md says so). The organization list uses Docker Hub's `/v2/user/orgs/` endpoint, which its API reference does not document; if Docker Hub refuses it, every token is refused. The Docker Hub and ghcr.io caches run as separate system users, each able to read only its own configuration and write only its own storage.
+Added by Epic 85 (#2421): the check runs in the root cache helper, against Docker Hub, when a credential is set, once for a credential an earlier release stored, and again once a day for a stored credential (the status timer's runs find it due; #2775). It signs in with the token, lists the organizations the account belongs to, and lists the repositories in the account's own namespace and in each organization; any private repository refuses the token. The check fails closed: a refused sign-in, an unreachable or slow Docker Hub, an unexpected answer, a redirect or too many pages refuses the token too. A refused token is not stored, the reason shows on the admin Docker tab, and a stored token that fails, on an earlier release's first check or a daily one, is removed and the cache is cleared once. Two limits are accepted. Access as a collaborator on another user's private repository cannot be detected, because Docker Hub offers no way to list it, so the operator must use a "Public Repo Read-only" token from an account that owns no private repositories and is a collaborator on none (docs/INSTALL.md says so). The organization list uses Docker Hub's `/v2/user/orgs/` endpoint, which its API reference does not document; if Docker Hub refuses it, every token is refused. The Docker Hub and ghcr.io caches run as separate system users, each able to read only its own configuration and write only its own storage.
 
 ## 17. Workspace reset and rebuild
 
@@ -3965,6 +3965,8 @@ a logind scope and entries in `who`, `last` and wtmp. Setup installs
 Added by the 2026-12 security review (#2420): opening the root shell asks for a second-factor proof every time, with no 30-minute window, the same as exporting the backup key (section 5.3). Accounts without a Portikus second factor (SSO, LMS launch) are exempt, as section 5.3 states.
 
 Added by the 2026-12 security review (#2413): the immediate alert for a staff-authority change made with an API key or through MCP (section 20.4) goes to the alert channels the operator configured at install. A signed-in administrator cannot switch that alert off or silence it.
+
+Added by Epic 93 (#2767): setup writes those channels to `/etc/portikus/notify-operator.json` (root:portikus-notify, 0640) on every run, from the Pushover keys and webhook URL in `secrets.yaml`, or else the old `alerts.env`; nothing the Notifications page or a backup restore does rewrites it. The worker sends a kept alert to the channels in that file and in `notify.json`, once to a channel the two share, and the egress proxy always lets the install-time hosts through. The worker sends every kept alert newer than `settings.alert_kept_forwarded_at`, oldest first, and moves that mark only once an install-time channel took the alert (a page channel when the file sets none), so an alert raised while the worker is down goes out when it starts, and a failed send is tried again at each tick (every 30 seconds) while later kept alerts wait behind it. Within one run a retry goes only to the install-time channels; a worker restart during a retry may send it to the page's channels again. When neither file sets a channel the alert is passed over, as other alerts are. There is no delivery queue.
 
 ### 20.4 API keys, the operation catalog and the MCP server
 
@@ -5022,7 +5024,8 @@ recreated VM gets the same DHCP address. docs/INSTALL.md is the operator's guide
   disables every unit setup wrote into `/etc/systemd/system` and deletes
   the alert drop-ins, but keeps the boot units that Incus needs (storage
   attach and the workspace limits), which stay enabled. Purge also
-  deletes the unit files, the other drop-ins, `/etc/portikus-workspace-proxy`
+  deletes the unit files, the other drop-ins, `/etc/portikus-workspace-proxy`,
+  `/etc/portikus-dex` (Dex's secrets and the Google service-account key)
   and the site's `/etc/hosts` line. It also stops and disables Squid
   and Caddy (leaving `squid.conf` and the Caddyfile) and deletes setup's helpers under `/usr/local`
   (Epic 46). It keeps the `docker-registry` mask
@@ -5071,7 +5074,11 @@ Added by Epic 15.
   `/usr/share/keyrings/`.
 - The release workflow runs on a push to `main`, checks the live
   repository's signature before adding to it, and waits for the matching
-  image release before publishing.
+  image release before publishing. After a key rotation, a manual Release
+  run with `fresh_repository` set, from `main` only, skips the check of the
+  published index, which the new key cannot verify and a stolen key may have
+  signed, and publishes a repository holding only the release it builds,
+  signed with the committed key.
 - Added by the 2026-12 security review (#2472): releases are signed only
   from `main` after a merge by a maintainer; the release workflow's signing
   step cannot run from any other branch or from a pull request. A separate
@@ -6009,7 +6016,10 @@ review, as built:
   (#2421): without a credential the cache uses anonymous upstream access; a
   credential, if set, must be a personal access token with
   public-repository read-only scope, and configuration refuses a token that
-  can read a private repository, checking when it is set (section 16.6). The
+  can read a private repository, checking when it is set and again once a day
+  on the status timer, which removes a credential that has since gained access
+  to a private repository and clears the cache it filled (section 16.6). The
+  collaborator case stays the accepted limit described there. The
   API writes a mode 0600 request
   file that a root helper reads and deletes; the API keeps no copy and
   answers only whether one is set. Setting, changing or clearing it
@@ -6295,7 +6305,15 @@ restored from the admin Backups tab (section 20.1).
   which backup.sh writes before the set is moved into place, does not
   count toward the 3 and can itself be deleted, so asking for backups
   cannot push nightly sets out. When no nightly set is complete, the
-  delete keeps the newest complete set of any kind. `backup.sh`'s own
+  delete keeps the newest complete set of any kind. A set counts as
+  complete only when its MAC verifies with the installed key or a kept
+  replaced key and, where the host holds the private key, its MANIFEST
+  names the set's folder, lists no failed volume, and every payload it
+  lists is present; a VM host's backup account holds only the MAC key, so
+  its own retention checks the MAC alone. The `FAILED` and `REQUESTED`
+  markers are not signed: they can withhold that credit, never grant it,
+  so an older verified set keeps its place when newer sets do not verify.
+  With no key to check sets with, the channel refuses every delete. `backup.sh`'s own
   retention keeps the newest 3 complete sets and every set younger than 14
   days. Each report carries the channel's keep count and which sets were
   requested, so the Backups tab can mark the sets it keeps; that copy is
@@ -6373,7 +6391,10 @@ itself up.
   (`backup.key_downloaded`, `backup.key_uploaded` with `ok` or
   `refused`), recording only the key's public half; the key is in no log.
   The download is `Cache-Control: no-store`, named
-  `portikus-backup-key.txt`. An upload must be one age identity of at most
+  `portikus-backup-key.txt`. The helper reads the key file once and works
+  out the public half it reports from those same bytes, so a replacement
+  landing during a download never pairs one key with the other's public
+  half in the audit row. An upload must be one age identity of at most
   4 KiB, and replacing a different key needs `replace: true`, which the
   tab sends only after a confirmation; a replace waits while a backup
   runs, and keeps the replaced key root-only as
@@ -6857,7 +6878,7 @@ The project must define a process for:
 - revoking compromised credentials;
 - updating coding-agent CLIs.
 
-Added by the 2026-12 security review (#2472): when a critical or actively exploited vulnerability affects a component Portikus ships or runs on, the maintainer decides what to do within one business day and patches or mitigates within 72 hours, or records why not. `sudo portikus versions` on the server lists the running version of every shipped and underlying component, one line each: the kernel, Incus, Docker (the workspace image's, read from its manifest, since the host runs none), Caddy, Dex, PostgreSQL (the running server's), Node, the application's package, the workspace image and the bundled coding agents. Each is read with a fixed command or file as root; one that cannot be read prints `unknown` and the command exits 1, so the smoke test fails on it. Releases are signed only from `main` after a merge by a maintainer, and the release workflow's signing step cannot run from any other branch or from a pull request (section 21.13). An automatic reboot window for pending security updates (#2403) is how the target is met for the system's packages, and stays separate work. A monthly workflow (`.github/workflows/pinned-versions.yml`, #2405) compares the hand-pinned Caddy, xcaddy, caddy-dns plugin and Debian image versions with upstream and opens or updates one issue titled "Hand-pinned components behind upstream", and closes it once every pin is current; it only reports, and a bump stays a hand-made pull request. Watching that the server is up and collecting its logs centrally are the operator's responsibility (section 25.6).
+Added by the 2026-12 security review (#2472): when a critical or actively exploited vulnerability affects a component Portikus ships or runs on, the maintainer decides what to do within one business day and patches or mitigates within 72 hours, or records why not. `sudo portikus versions` on the server lists the running version of every shipped and underlying component, one line each: the kernel, Incus, Docker (the workspace image's, read from its manifest, since the host runs none), Caddy, Dex, PostgreSQL (the running server's), Node, the application's package, the workspace image and the bundled coding agents. Each is read with a fixed command or file as root. Incus is read from its daemon, and Caddy, Dex and Node from the executable of their service's systemd main process (`/proc/<pid>/exe`), which still runs the old binary after a package replaced it; when the installed version differs, the line names both and the unit to restart, and the command exits 1. One that cannot be read prints `unknown` and the command exits 1, so the smoke test fails on it. Releases are signed only from `main` after a merge by a maintainer, and the release workflow's signing step cannot run from any other branch or from a pull request (section 21.13). An automatic reboot window for pending security updates (#2403) is how the target is met for the system's packages, and stays separate work. A monthly workflow (`.github/workflows/pinned-versions.yml`, #2405) compares the hand-pinned Caddy, xcaddy, caddy-dns plugin and Debian image versions with upstream and opens or updates one issue titled "Hand-pinned components behind upstream", and closes it once every pin is current; it only reports, and a bump stays a hand-made pull request. Watching that the server is up and collecting its logs centrally are the operator's responsibility (section 25.6).
 
 ### 24.13 Sign-in abuse
 
@@ -7626,6 +7647,10 @@ Migration `0024_process_snapshots` (section 20.1, Epic 21, ADR 0037): a new tabl
 - `0083_agent_provider_keys` (sections 10.6 and 24.8): `agent_provider_keys`, one row for each person and provider (`anthropic` or `openai`): `user_id` (cascades on delete), `key_sealed`, `key_hint` (the last four characters), `issued_at` and `issued_by` (set null on delete). A revoke deletes the row, so there is no revoked column. The worker has no grants on it.
 - `0084_incident_settings` (sections 5.1 and 24.11): `settings.audit_retention_hold` and `settings.staff_only`, boolean, not null, default false.
 - `0085_workspace_process_stops` (sections 20.1 and 24.11, ADR 0087): `workspace_process_stops`, an administrator's request to stop or kill one process: `workspace_id` (cascades on delete), `pid`, `start_ticks`, `signal` (`SIGTERM` or `SIGKILL`), `requested_by`, `requested_at`, and `outcome` with `done_at`, which are set together, once, by the worker. `outcome` is a fixed set and holds no text from the workspace.
+
+### Added by Epic 93
+
+- `0090_alert_kept_forwarded` (section 20.3): `settings.alert_kept_forwarded_at`, timestamptz, not null, default `now()`: the time of the newest kept administrator alert the worker has sent off the site. It starts at the upgrade, so no older kept alert is sent again. The worker has an update grant on this column.
 
 ## 27. API principles
 

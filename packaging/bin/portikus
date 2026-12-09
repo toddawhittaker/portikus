@@ -18,6 +18,8 @@ CERTIFICATE_JOB=/usr/lib/portikus/certificate-job
 RESET_ADMIN_MAIN=/usr/lib/portikus/api/node_modules/@portikus/auth/dist/reset-admin-main.js
 NODE=/usr/lib/portikus/node/bin/node
 DEX=/usr/local/bin/dex
+# Where a running process's executable is read from.
+PROC=/proc
 IMAGES_DIR=/var/lib/portikus/images
 CODING_AGENTS_DIR=/var/lib/portikus/coding-agents
 ANSIBLE_DIR=/usr/share/portikus/ansible
@@ -64,7 +66,9 @@ versions     List the running version of the kernel, Incus, Caddy, Dex,
              PostgreSQL, Node, the Portikus package, the workspace image
              and Docker in it, and the Claude Code and Codex the
              workspaces share, one per line.  A version that cannot be
-             read prints unknown, and the command exits 1.
+             read prints unknown, and the command exits 1.  So does a
+             daemon running an older version than the one installed,
+             whose line names both and the unit to restart.
 
 reset-admin  Give the local administrator a new one-time password, the
              administrator role, and a working account, and end its
@@ -310,6 +314,54 @@ version_line() {
   printf '%-16s %s\n' "$1" "$2"
 }
 
+# The executable the main process of unit $1 runs, or nothing.  It still
+# runs the file the process started from after a package replaced it.
+running_exe() {
+  pid="$(systemctl show --property MainPID --value "$1" 2>/dev/null || true)"
+  case "${pid}" in
+    '' | 0 | *[!0-9]*) return 0 ;;
+  esac
+  [ -x "${PROC}/${pid}/exe" ] && printf '%s' "${PROC}/${pid}/exe"
+  return 0
+}
+
+# One line of `versions` for a daemon: NAME RUNNING INSTALLED UNIT.  When the
+# installed version is not the one running, the line names both and the unit
+# to restart, and the command fails, so a deferred restart never passes for
+# a patch (docs/SPEC.md section 24.12).
+live_line() {
+  case "$2" in
+    *[0-9]*) ;;
+    *)
+      version_line "$1" unknown
+      return
+      ;;
+  esac
+  if [ "$2" = "$3" ]; then
+    version_line "$1" "$2"
+    return
+  fi
+  case "$3" in
+    *[0-9]*) ;;
+    *) set -- "$1" "$2" unknown "$4" ;;
+  esac
+  versions_failed=1
+  printf '%-16s %s  RESTART NEEDED: %s is installed; restart %s\n' "$1" "$2" "$3" "$4"
+}
+
+# The version EXECUTABLE prints for ARGS, as the first word after PREFIX on
+# its output (no PREFIX: the first word); nothing when EXECUTABLE is empty.
+exe_version() { # EXECUTABLE PREFIX ARGS...
+  exe="$1" prefix="$2"
+  shift 2
+  [ -n "${exe}" ] || return 0
+  if [ -n "${prefix}" ]; then
+    "${exe}" "$@" 2>/dev/null | sed -n "s/^${prefix}[[:space:]]*//p" | first_word || true
+  else
+    "${exe}" "$@" 2>/dev/null | first_word || true
+  fi
+}
+
 # The first word of the first line of standard input.
 first_word() {
   sed -n '1s/^[[:space:]]*\([^[:space:]]*\).*/\1/p'
@@ -358,11 +410,18 @@ versions() {
     image="" manifest=/nonexistent
   fi
   version_line kernel "$(uname -r 2>/dev/null || true)"
-  version_line incus "$(incus --version 2>/dev/null | first_word || true)"
-  version_line caddy "$(caddy version 2>/dev/null | first_word || true)"
-  version_line dex "$("${DEX}" version 2>/dev/null | sed -n 's/^Dex Version:[[:space:]]*//p' | first_word || true)"
+  # Incus's client and daemon come from one release, so the client's version
+  # is the installed one and the daemon's the running one.
+  incus_out="$(incus version 2>/dev/null || true)"
+  live_line incus "$(printf '%s\n' "${incus_out}" | sed -n 's/^Server version:[[:space:]]*//p' | first_word || true)" \
+    "$(printf '%s\n' "${incus_out}" | sed -n 's/^Client version:[[:space:]]*//p' | first_word || true)" incus.service
+  live_line caddy "$(exe_version "$(running_exe caddy.service)" '' version)" \
+    "$(exe_version caddy '' version)" caddy.service
+  live_line dex "$(exe_version "$(running_exe portikus-dex.service)" 'Dex Version:' version)" \
+    "$(exe_version "${DEX}" 'Dex Version:' version)" portikus-dex.service
   version_line postgresql "$(runuser -u postgres -- psql -Atqc 'SHOW server_version' 2>/dev/null | first_word || true)"
-  version_line node "$("${NODE}" --version 2>/dev/null | first_word || true)"
+  live_line node "$(exe_version "$(running_exe portikus-api.service)" '' --version)" \
+    "$(exe_version "${NODE}" '' --version)" portikus-api.service
   version_line portikus "$(dpkg-query -W -f '${Version}' portikus 2>/dev/null || true)"
   version_line workspace-image "${image}"
   version_line docker "$(json_value "${manifest}" tools docker | sed -n 's/^Docker version \([^,[:space:]]*\).*/\1/p')"

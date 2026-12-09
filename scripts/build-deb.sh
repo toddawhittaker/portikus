@@ -43,8 +43,8 @@ nfpm_bin="$(find_nfpm)"
 
 # The Node the units run, bundled so the package needs nothing outside Debian
 # (docs/SPEC.md section 21.12). Keep the major in step with .nvmrc.
-NODE_VERSION="24.22.2"
-NODE_SHA256="48cc0e21e048790e54c0cf5749c2725005313d652651c40b7a21feb9697aaf75"
+NODE_VERSION="24.24.0"
+NODE_SHA256="e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17"
 
 if [ "${NODE_VERSION%%.*}" != "$(tr -d '[:space:]v' < .nvmrc)" ]; then
 	echo "NODE_VERSION ${NODE_VERSION} does not match .nvmrc" >&2
@@ -200,6 +200,9 @@ bash scripts/check-agent-tree.sh dist/deploy/workspace-agent
 
 mkdir -p dist/deploy/node
 tar -xJf "$node_archive" -C dist/deploy/node --strip-components=1
+# Nothing on the server runs npm or npx, and npm's own dependencies are what
+# scanners flag in the runtime (SPEC.md 24.12). Corepack stays.
+rm -rf dist/deploy/node/lib/node_modules/npm dist/deploy/node/bin/npm dist/deploy/node/bin/npx
 chmod -R u=rwX,go=rX dist/deploy/node
 
 # The play, its roles and collections, run by `portikus setup` (ADR 0029).
@@ -251,6 +254,14 @@ for guide in "${guides[@]}"; do
 		exit 1
 	fi
 done
+
+# npm left out of the bundled Node must stay out (SPEC.md 24.12).
+npm_files="$(grep -E '^\./usr/lib/portikus/node/(lib/node_modules/npm(/|$)|bin/(npm|npx)$)' <<<"$listing" || true)"
+if [ -n "$npm_files" ]; then
+	echo "npm is in the package's Node:" >&2
+	echo "$npm_files" | head -5 >&2
+	exit 1
+fi
 
 # The mock LMS signs launches as anyone, so it must never reach the VM
 # (ADR 0025). Nothing depends on it; this proves it.

@@ -1,3 +1,4 @@
+import { dirname, join } from "node:path";
 import { loadConfig, WorkerConfigSchema } from "@portikus/config";
 import { createDb, type Database } from "@portikus/db";
 import { createLogger, errorMessage, readAlertChannels } from "@portikus/observability";
@@ -107,6 +108,12 @@ async function main(): Promise<void> {
 		logger,
 		loadChannels: () =>
 			readAlertChannels(config.NOTIFY_FILE, config.OUTBOUND_PROXY_URL),
+		// Setup writes it beside notify.json from the install-time values; the page never does.
+		loadOperatorChannels: () =>
+			readAlertChannels(
+				join(dirname(config.NOTIFY_FILE), "notify-operator.json"),
+				config.OUTBOUND_PROXY_URL,
+			),
 	});
 	startTerminalPrune({ db, logger });
 	startStudentRetention({

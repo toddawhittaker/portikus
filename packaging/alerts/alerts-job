@@ -5,6 +5,12 @@ It owns /etc/portikus/notify.json, the administrator alert settings (ADR
 0052), and /etc/portikus/egress-proxy.d/alerts.conf, the egress proxy rules
 that let the API and the worker reach the alert hosts those settings name.
 
+Setup also has it write /etc/portikus/notify-operator.json, the channels the
+operator set at install, from secrets.yaml or the old alerts.env only. Kept
+alerts (a staff change made with a key) go to them as well as to notify.json's
+(SPEC.md section 20.3). No request or restore rewrites that file, and
+alerts.conf always lets its hosts through.
+
 Request files. The API writes request-<id>.json, mode 0600, into the job
 directory, and the path unit starts this job:
 
@@ -30,11 +36,12 @@ argument-list subprocesses.
 
 Usage:
   alerts-job            take and apply pending requests (the path unit)
-  alerts-job seed       setup: create notify.json when it is missing, from
-                        the secrets.yaml values on standard input
+  alerts-job seed       setup: write notify-operator.json from the
+                        secrets.yaml values on standard input
                         ({"pushoverUserKey", "pushoverAppToken", "webhookUrl"})
-                        or else from the old alerts.env; then bring
-                        alerts.conf in line with notify.json
+                        or else from the old alerts.env; create notify.json
+                        from the same values when it is missing; then bring
+                        alerts.conf in line with both files
   alerts-job restore    a backup restore: a whole notify.json on standard
                         input replaces the current one
 """
@@ -60,6 +67,8 @@ from portikus_rootjob import (  # noqa: E402
     UUID_RE, api_uid, drain, drop_old_jobs, no_duplicates, read_at, remove_at, take, write_at)
 
 NOTIFY_FILE = "/etc/portikus/notify.json"
+# The install-time channels; only setup writes it (SPEC.md section 20.3).
+OPERATOR_FILE = "/etc/portikus/notify-operator.json"
 NOTIFY_GROUP = "portikus-notify"
 # Written by setup up to Epic 35; read once, to seed notify.json.
 ALERTS_ENV = "/etc/portikus/alerts.env"
@@ -364,10 +373,15 @@ def proxy_hosts(settings):
     return ports
 
 
-def render_proxy(settings):
-    lines = ["# Written by the alerts job from /etc/portikus/notify.json (ADR 0052); do not edit.",
+def render_proxy(settings, operator=OFF):
+    """The proxy rules for the hosts of both settings files."""
+    ports = proxy_hosts(settings)
+    for port, hosts in proxy_hosts(operator).items():
+        ports[port] = sorted(set(ports.get(port, [])) | set(hosts))
+    lines = ["# Written by the alerts job from /etc/portikus/notify.json and notify-operator.json"
+             " (ADR 0052); do not edit.",
              "# CONNECT only, each host on its channel's one port."]
-    for port, hosts in sorted(proxy_hosts(settings).items()):
+    for port, hosts in sorted(ports.items()):
         name = f"portikus_alerts_{port}"
         lines += [f"acl {name} dstdomain -n {' '.join(hosts)}",
                   f"acl {name}_port port {port}",
@@ -422,6 +436,7 @@ def read_env_file(data):
 class Runner:
     def __init__(self, root="", run_=None, clock=time.time):
         self.notify_file = root + NOTIFY_FILE
+        self.operator_file = root + OPERATOR_FILE
         self.alerts_env = root + ALERTS_ENV
         self.proxy_dir = root + PROXY_DIR
         self.squid_conf = root + SQUID_CONF
@@ -442,11 +457,11 @@ class Runner:
             journal(f"the {NOTIFY_GROUP} group is missing; reinstall the portikus package")
             raise JobFailed("write_failed")
 
-    def stored(self):
-        """The settings in force, or None when the file is missing or not valid."""
-        fd = open_dir(os.path.dirname(self.notify_file))
+    def read_settings(self, path):
+        """The settings file at path, or None when it is missing or not valid."""
+        fd = open_dir(os.path.dirname(path))
         try:
-            raw = read_at(fd, os.path.basename(self.notify_file), MAX_REQUEST_BYTES)
+            raw = read_at(fd, os.path.basename(path), MAX_REQUEST_BYTES)
         finally:
             os.close(fd)
         if raw is None:
@@ -454,17 +469,31 @@ class Runner:
         try:
             return validate_file(parse_json(raw))
         except Refused:
-            journal("notify.json is not a valid settings file; reading it as all off")
+            journal(f"{os.path.basename(path)} is not a valid settings file; reading it as all off")
             return None
 
-    def write_notify(self, settings):
+    def stored(self):
+        """The settings in force, or None when the file is missing or not valid."""
+        return self.read_settings(self.notify_file)
+
+    def operator(self):
+        """The install-time channels, all off when the file is missing or not valid."""
+        return self.read_settings(self.operator_file) or OFF
+
+    def write_settings(self, path, settings):
+        """Write path as root, readable by the worker's group; True when its content changed."""
         gid = self.notify_gid()
-        fd = open_dir(os.path.dirname(self.notify_file))
+        content = json.dumps(settings, indent=2) + "\n"
+        fd = open_dir(os.path.dirname(path))
         try:
-            write_at(fd, os.path.basename(self.notify_file), json.dumps(settings, indent=2) + "\n",
-                     0o640, 0, gid, self.own)
+            old = read_at(fd, os.path.basename(path), MAX_REQUEST_BYTES)
+            write_at(fd, os.path.basename(path), content, 0o640, 0, gid, self.own)
         finally:
             os.close(fd)
+        return old is None or old.decode("utf-8", "replace") != content
+
+    def write_notify(self, settings):
+        self.write_settings(self.notify_file, settings)
 
     # -- alerts.conf: swap, parse, roll back (ADR 0052) --
 
@@ -507,7 +536,7 @@ class Runner:
 
     def apply(self, settings, write_file=True):
         """Put settings in force: alerts.conf, then notify.json, then a proxy reload. Returns True if alerts.conf changed."""
-        content = render_proxy(settings)
+        content = render_proxy(settings, self.operator())
         dir_fd = self.proxy_fd()
         try:
             current = read_at(dir_fd, PROXY_FILE, MAX_REQUEST_BYTES)
@@ -664,7 +693,8 @@ class Runner:
         return OFF, "nothing set"
 
     def run_seed(self, stdin, out):
-        """Setup: notify.json only when it is missing (the page owns it after that), then alerts.conf."""
+        """Setup: notify-operator.json always, notify.json only when it is missing (the page owns
+        it after that), then alerts.conf."""
         try:
             given = parse_json(stdin.read(MAX_REQUEST_BYTES + 1))
             _keys(given, [], ["pushoverUserKey", "pushoverAppToken", "webhookUrl"])
@@ -675,14 +705,19 @@ class Runner:
             return 2
         lock = self.locked()
         try:
+            try:
+                settings, source = self.seed_source(given)
+            except Refused as err:
+                journal(f"seed: the alert settings are refused: {err.code}")
+                return 2
+            changed = self.write_settings(self.operator_file, settings)
+            print(f"notify-operator.json {'changed' if changed else 'unchanged'}", file=out)
+            if changed:
+                journal(f"seed: wrote notify-operator.json from {source}; "
+                        f"channels {', '.join(channels(settings)) or 'none'}")
             if os.path.lexists(self.notify_file):
                 print("notify.json kept", file=out)
             else:
-                try:
-                    settings, source = self.seed_source(given)
-                except Refused as err:
-                    journal(f"seed: the alert settings are refused: {err.code}")
-                    return 2
                 self.write_notify(settings)
                 print(f"notify.json created from {source}", file=out)
                 journal(f"seed: created notify.json from {source}; channels {', '.join(channels(settings)) or 'none'}")

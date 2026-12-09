@@ -118,8 +118,10 @@ of each earlier line.
 ## Deploying
 
 **A server installed with apt** (docs/INSTALL.md), the lab VM included, is
-upgraded with `sudo apt update && sudo apt upgrade`, which installs the
-new release and reruns setup on its own. `sudo dpkg-reconfigure portikus`
+upgraded with `sudo apt update && sudo apt install --only-upgrade portikus`,
+which installs the new release and reruns setup on its own. Setup holds the
+Incus packages, so a general `sudo apt upgrade` leaves Incus where it is
+("Upgrading Incus"). `sudo dpkg-reconfigure portikus`
 changes the install answers, and `sudo portikus setup` reapplies them.
 Until the class starts, follow an upgrade of the lab VM with `make smoke-test`
 from the host, with the variables in "The lab VM".
@@ -136,6 +138,17 @@ a short "Portikus was updated" notice. A workspace on an image older than
 controller logs it at warn with "runs the old workspace agent", and it
 gets the new agent at its next start. A `make deploy-app` or
 `configure-vm` restarts the controller too, so the same applies there.
+
+**After a host reboot, Incus starts no workspace by itself.** The workspace
+profile sets `boot.autostart` to `false`, and the controller refuses to
+start a workspace whose effective value is anything else. Each workspace
+starts only through the controller's checked start (SPEC.md section 24.4),
+which verifies its isolation first. A workspace whose desired state was
+still "running" is started again by the worker's next sweep. Any other
+workspace starts when its student opens it or an administrator starts it.
+A workspace whose configuration drifted stays stopped, and administrators
+see the isolation error. Right after a reboot, `sudo incus list --project
+portikus -c ns` therefore shows workspaces stopped for a short while.
 
 **Claude Code and Codex are updated from the admin page, not by an image.**
 They live in `/var/lib/portikus/coding-agents` on the server, which setup
@@ -510,7 +523,7 @@ The ID becomes the person's Portikus identity, and their workspace hangs
 off it. OpenLDAP's `entryUUID` is never reused, so a new person who is
 later given an old username gets a new, empty account. Active Directory
 has no text attribute like that: its `objectGUID` is binary, and Dex
-v2.45.1 copies it into the token's subject as raw bytes, which fail to
+v2.46.1 copies it into the token's subject as raw bytes, which fail to
 encode for most accounts. So under AD the ID is the username, and **a
 reused username inherits the old account, its workspace and its role.**
 Disable a departed person's AD account; never delete it and give the
@@ -862,7 +875,7 @@ A move like these follows the same steps:
 3. Rehearse on the rehearsal VM with the lab VM's newest backup restored
    ("Restore"), and check with SQL that every account still owns its
    workspace.
-4. Upgrade the lab VM (`sudo apt upgrade`, or `sudo portikus setup` for a
+4. Upgrade the lab VM (`sudo apt install --only-upgrade portikus`, or `sudo portikus setup` for a
    settings change).
 5. Check the same SQL on the lab VM. Until the class starts, run
    `make smoke-test` and `make security-test`, and have people sign in.
@@ -1496,7 +1509,18 @@ what is where.
   sends (ADR 0039): it refuses the newest 3 nightly sets
   (`PORTIKUS_BACKUP_KEEP_COMPLETE`), or the newest complete set of any
   kind when no nightly set is complete, and the page marks those rows as
-  unavailable with the reason. Sets made with **Back up now** do not count
+  unavailable with the reason. A set counts as complete, here and in the
+  nightly clean-up, only when it has no `FAILED` marker and earns credit:
+  its `MANIFEST.mac` verifies with the current key or a kept
+  `age-key.txt.replaced-<unix time>`, its MANIFEST names the set's own
+  folder and lists no failed volume, and every payload it lists is
+  present. A set copied in by hand with a payload missing, or without its
+  MAC, therefore never pushes a verified set out of the newest three or
+  out of the 14. A set made before MACs existed earns no credit. On a VM
+  with a separate backup host, the backup account holds only the derived
+  MAC key, so its own clean-up checks the MAC alone, and the channel on the
+  server checks the whole set. With no key at all the channel refuses every
+  delete. Sets made with **Back up now** do not count
   toward the 3 and can be deleted. The nightly clean-up keeps the newest
   14 complete sets and never removes a set younger than 14 days.
 - **Requested backups.** **Back up now** is limited by a log the host
@@ -1514,8 +1538,10 @@ what is where.
   The tab's **Download backup key** and **Upload backup key** reach it
   only through `portikus-backup-key.socket`, which starts a root helper
   for each request (`/usr/lib/portikus/backup/portikus-backup-key`). Each
-  download and upload is in the audit log with the key's public half;
-  the key itself is in no log. The "not yet downloaded" reminder clears
+  download and upload is in the audit log with the key's public half,
+  which a download derives from the same single read of the key file it
+  sends, so the audited recipient is always the key's own; the key itself
+  is in no log. The "not yet downloaded" reminder clears
   only once a download has been sent in full; an upload never clears it.
   An upload of a different key replaces it only after a confirmation, and
   only while no backup runs. An upload of the key already installed also
@@ -1891,15 +1917,29 @@ release (docs/SPEC.md section 21.13). Its fingerprint is
    revocation-certificate.asc`), then export the revoked public key.
 3. Make a new key pair that does not expire, and its revocation
    certificate, on the same offline machine. Put the new private key in
-   `APT_SIGNING_KEY`, and commit the new public key as
-   `packaging/portikus-archive-keyring.asc`.
-4. Cut a release. The release job signs the whole repository again with
-   the new key, which covers every package, since packages are published
-   only there. Sign each workspace image release still in use again too:
-   sign its `SHA256SUMS` with the new key (`gpg --armor --detach-sign`) and replace
+   `APT_SIGNING_KEY`.
+4. Commit the new public key as `packaging/portikus-archive-keyring.asc`
+   by pull request and merge it. The release run that the merge starts
+   stops at "Download the published packages", because the new key cannot
+   verify the index the old key signed. That is expected. The old index is
+   never checked with the old key, since a stolen key may have signed it.
+5. In GitHub, open Actions, Release, Run workflow. Choose `main` and tick
+   "Publish a repository holding only this release". The run builds from
+   `main`, skips the download step, signs with the new key, and replaces
+   the whole site, so it holds only that release. The run refuses any ref
+   but `main`.
+6. Check it from a machine that trusts only the new key: `apt update` shows
+   no signature error and `apt install portikus` installs the new version.
+   The weekly re-sign then works against the new repository without a
+   change.
+7. Sign each workspace image release still in use again too: sign its
+   `SHA256SUMS` with the new key (`gpg --armor --detach-sign`) and replace
    `SHA256SUMS.asc` with `gh release upload <tag> SHA256SUMS.asc --clobber`.
-5. Publish the revoked old key beside the new one, and announce both, with
-   the new fingerprint, on the project's GitHub page.
+   Then publish the revoked old key beside the new one, and announce both,
+   with the new fingerprint, on the project's GitHub page.
+
+A fresh repository holds one version, so servers cannot install an older
+one from it. Normal releases never use the option.
 
 Operators then move to the new key by hand, as docs/INSTALL.md, "If the
 signing key is ever compromised", says. That is deliberate. Servers trust
@@ -2263,7 +2303,7 @@ Opening each shell asks for the administrator's second factor every time
   - Anything that restarts the API (an upgrade, `systemctl restart
     portikus-api`) ends every root shell. The close reason is
     `api_stopped`. A Caddy reload does not.
-- **Run upgrades inside tmux.** `apt upgrade portikus` typed straight
+- **Run upgrades inside tmux.** `apt install --only-upgrade portikus` typed straight
   into a root shell would cut dpkg off when the API restarts. Start
   `tmux` first, and do database maintenance inside it too. Reattach with
   `tmux attach` from a new pane.
@@ -2289,6 +2329,20 @@ the page.
   upgrade does the same before the services restart, and warns, without
   failing, when the old settings are refused, such as a webhook not on
   port 443. After that the page owns the file.
+- Those same keys are also the install-time channels. Setup writes them to
+  `/etc/portikus/notify-operator.json` (root:portikus-notify, 0640) on every
+  run, and neither the page nor a restore changes that file. A staff change
+  made with an API key or through MCP is a kept alert: it goes to the
+  install-time channels and to the page's channels, and the egress proxy
+  always allows the install-time hosts, so turning every page channel off
+  cannot silence it. The worker tries again every 30 seconds, also after a
+  restart, until an install-time channel takes it. If the worker journal
+  says "install-time alert channels could not be read", that file is
+  unreadable or invalid. Kept alerts are held, not lost, until `sudo portikus
+  setup` writes it again. A revoked Pushover token or dead webhook in
+  `secrets.yaml` holds them the same way, with a warning each tick, until
+  you fix it and run setup. To change these channels, edit `secrets.yaml`
+  and run `sudo portikus setup`.
 - A malformed `notify.json` does not break the page. It shows every
   channel as off, with a notice, and the next save replaces the file.
 - Backups carry `notify.json`.
@@ -2400,7 +2454,9 @@ settings must end as they began.
 ## Upgrading Incus
 
 Incus is the isolation boundary for workspaces, so it is never upgraded
-on its own. The administrator alert "A newer Incus release is available"
+on its own: setup holds its packages (`incus`, `incus-base` and
+`incus-client`), and a general `sudo apt upgrade` leaves them where they
+are. The administrator alert "A newer Incus release is available"
 means apt holds a newer `incus` package than the one installed. A root
 timer, `portikus-incus-check.timer`, looks once a day after apt's own
 refresh and writes `/var/lib/portikus/incus-check/status.json`; the worker reads
@@ -2413,13 +2469,18 @@ Incus migrates its own database one way, so apt cannot roll it back.
 Upgrade in place, in this order:
 
 1. Install the new release on the rehearsal VM first and run the smoke
-   test there ("The rehearsal VM").
+   test there ("The rehearsal VM"). The hold applies there too, so lift it
+   the same way (step 3).
 2. Take a hypervisor snapshot of the production VM (for the lab VM,
    a Proxmox snapshot of VM 140). It is the way back.
-3. At a quiet time, on the VM, run `sudo apt-get install --only-upgrade
-   incus`. Running workspaces may restart. This is an in-place upgrade,
-   not a rebuild.
-4. Check that workspaces start. Run the security test again ("Workspace
+3. At a quiet time, on the VM, lift the hold with `sudo apt-mark unhold
+   incus incus-base incus-client`, then run `sudo apt-get install
+   --only-upgrade incus`. Running workspaces may restart. This is an
+   in-place upgrade, not a rebuild.
+4. Hold the packages again with `sudo apt-mark hold incus incus-base
+   incus-client`. `sudo portikus setup` also sets the hold again. Check
+   with `apt-mark showhold`.
+5. Check that workspaces start. Run the security test again ("Workspace
    egress"), on the rehearsal VM once the class has started, since it is
    never run on the lab VM then. The alert clears after the next daily
    check.
@@ -2433,10 +2494,15 @@ or runs on, each read with a fixed command or file as root: the kernel,
 Incus, Caddy, Dex, PostgreSQL (the running server), Node, the `portikus`
 package, the workspace image, Docker (the workspace image's, read from its
 manifest, since the host runs none), Claude Code and Codex (the folder
-their `current` link names). A component it cannot read prints `unknown`,
-and the command exits 1 after printing every line, so the smoke test fails
-on it. Run it to find out whether a published vulnerability reaches this
-server. SECURITY.md gives the response target.
+their `current` link names). Incus is read from its daemon, and Caddy, Dex
+and Node from the program each service is running now, not the file on
+disk. If a package was upgraded but its service not restarted, the line
+shows the running version, then `RESTART NEEDED`, the installed version and
+the unit to restart, and the command exits 1. Restart that unit and run it
+again. A component it cannot read prints `unknown`, and the command exits 1
+after printing every line, so the smoke test fails on it. Run it to find
+out whether a published vulnerability reaches this server. SECURITY.md
+gives the response target.
 
 ## Responding to a security incident
 
