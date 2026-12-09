@@ -32,13 +32,28 @@ export async function pruneAuditEvents(
 	}
 }
 
-function createAuditRetention(options: {
+/** Whether an administrator has paused the deletion for an incident (SPEC.md section 24.11). */
+async function retentionHeld(db: Kysely<Database>): Promise<boolean> {
+	const row = await db
+		.selectFrom("settings")
+		.select("audit_retention_hold")
+		.where("id", "=", 1)
+		.executeTakeFirst();
+	return row?.audit_retention_hold === true;
+}
+
+/** One daily sweep, skipped while the retention hold is on; errors are logged, never thrown. */
+export function createAuditRetention(options: {
 	db: Kysely<Database>;
 	logger: Logger;
 }): () => Promise<void> {
 	const { db, logger } = options;
 	return async () => {
 		try {
+			if (await retentionHeld(db)) {
+				logger.info("audit retention is on hold; no audit rows were deleted");
+				return;
+			}
 			// Only the count is logged, never row contents (STACK.md section 15).
 			const deleted = await pruneAuditEvents(db);
 			if (deleted > 0) logger.info({ deleted }, "pruned audit events");

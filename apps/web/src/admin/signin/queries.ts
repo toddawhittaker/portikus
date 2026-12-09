@@ -6,6 +6,8 @@ import {
 	CourseProfileResponse,
 	CourseRemovalsResponse,
 	isJobActive,
+	type LdapCarryOver,
+	LdapCarryOverResponse,
 	SITE_JOB_STALE_MS,
 	type SigninSettings,
 	SiteJobView,
@@ -42,9 +44,10 @@ const ACTIVE_POLL_MS = 2000;
 const TRIAL_POLL_MS = 15_000;
 
 /** The provider in force, the current job and the newest test sign-in. */
-export function useAdminSignin() {
+export function useAdminSignin(enabled = true) {
 	return useQuery({
 		queryKey: signinKey,
+		enabled,
 		queryFn: () => request(AdminSignin, "/admin/signin"),
 		refetchInterval: (query) => {
 			const job = query.state.data?.job;
@@ -170,5 +173,13 @@ export function useEndTrial() {
 				samePeople ? { trialId, samePeople } : { trialId },
 			),
 		onSuccess: () => client.invalidateQueries({ queryKey: signinKey }),
+	});
+}
+
+/** Carry every LDAP account over to the directory setup will be given next (SPEC.md section 24.13). */
+export function useLdapCarryOver() {
+	return useMutation({
+		mutationFn: (body: LdapCarryOver) =>
+			sendJson(LdapCarryOverResponse, "/admin/signin/ldap-carry-over", body),
 	});
 }

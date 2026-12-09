@@ -385,6 +385,63 @@ dbTest("a revoked session closes the socket with 4401", async () => {
 	}
 });
 
+/** Run `act` with a listening server whose session re-check timer is faked. */
+async function withRecheck(act: () => Promise<void>): Promise<void> {
+	// Only intervals are faked, so the sockets and the database keep real IO.
+	vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setInterval"] });
+	const fresh = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
+	const previous = app;
+	try {
+		await fresh.listen({ port: 0, host: "127.0.0.1" });
+		app = fresh;
+		await act();
+	} finally {
+		app = previous;
+		await fresh.close();
+		vi.useRealTimers();
+		await testDb.db.deleteFrom("settings").execute();
+	}
+}
+
+dbTest(
+	"staff only closes a student's socket at the next re-check and refuses a new one (SPEC.md section 5.1)",
+	async () => {
+		await withRecheck(async () => {
+			const socket = await openEvents(workspaceId, projectId, alice);
+			expect(JSON.parse(await socket.next())).toEqual(READY);
+			await testDb.db
+				.insertInto("settings")
+				.values({ id: 1, shutdown_grace_seconds: 900, staff_only: true })
+				.execute();
+			vi.advanceTimersByTime(1500);
+			expect((await socket.closed).code).toBe(4401);
+			await expect(openEvents(workspaceId, projectId, alice)).rejects.toEqual({
+				status: 403,
+			});
+		});
+	},
+);
+
+dbTest(
+	"ending every session closes a student's socket at the next re-check (SPEC.md section 5.3)",
+	async () => {
+		await withRecheck(async () => {
+			const socket = await openEvents(workspaceId, projectId, alice);
+			expect(JSON.parse(await socket.next())).toEqual(READY);
+			const carol = new CookieJar();
+			await loginAs(app, "carol", carol);
+			const ended = await app.inject({
+				method: "POST",
+				url: "/admin/incident/end-sessions",
+				headers: csrfHeaders(carol, PUBLIC_URL),
+			});
+			expect(ended.statusCode, ended.body).toBe(200);
+			vi.advanceTimersByTime(1500);
+			expect((await socket.closed).code).toBe(4401);
+		});
+	},
+);
+
 dbTest(
 	"a new acceptable-use statement closes the socket at the next re-check",
 	async () => {

@@ -4,9 +4,11 @@ import {
 	DEFAULT_KEEP_RUNNING_MAX_HOURS,
 	type GuardConfig,
 	idleLift,
+	incusMbit,
 	keepRunningMaxHours,
 	type QuotaConfig,
 	type Workspace,
+	type WorkspaceLimits,
 } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
 import { type Kysely, type Selectable, sql } from "kysely";
@@ -84,12 +86,40 @@ function iso(value: Date | null): string | null {
 	return value ? value.toISOString() : null;
 }
 
+/**
+ * The workspace profile's bandwidth cap in Mbit/s, from the newest health
+ * sample; null when there is none or it does not say (SPEC.md section 19.4).
+ */
+export async function loadSiteNetworkMbit(
+	db: Kysely<Database>,
+): Promise<number | null> {
+	const row = await db
+		.selectFrom("health_samples")
+		.select(
+			sql<string | null>`sample->'host'->'profileLimits'->>'network'`.as("network"),
+		)
+		.orderBy("observed_at", "desc")
+		.orderBy("id", "desc")
+		.limit(1)
+		.executeTakeFirst();
+	return incusMbit(row?.network);
+}
+
+/** The cap in effect each way: the administrator's override, else the profile's. */
+export function effectiveNetworkMbit(
+	row: Pick<WorkspaceRow, "limits_config">,
+	siteNetworkMbit: number | null,
+): number | null {
+	return fromJson<WorkspaceLimits>(row.limits_config)?.networkMbit ?? siteNetworkMbit;
+}
+
 /** Map a workspaces row to the Workspace contract shape. */
 export function toWorkspace(
 	row: WorkspaceRow,
 	activeConnections: number,
 	config: ApiConfig,
 	settings: WorkspaceSettings | undefined,
+	siteNetworkMbit: number | null,
 	now: Date = new Date(),
 ): Workspace {
 	const checked = settings?.controller_checked_at ?? null;
@@ -128,6 +158,7 @@ export function toWorkspace(
 			fromJson<GuardConfig>(row.guard_config),
 		),
 		stateVerified,
+		networkMbit: effectiveNetworkMbit(row, siteNetworkMbit),
 		createdAt: row.created_at.toISOString(),
 		updatedAt: row.updated_at.toISOString(),
 	};
@@ -215,7 +246,13 @@ export async function workspaceView(
 	row: WorkspaceRow,
 ): Promise<Workspace> {
 	const active = await countActive(db, row.id, config);
-	return toWorkspace(row, active, config, await loadWorkspaceSettings(db));
+	return toWorkspace(
+		row,
+		active,
+		config,
+		await loadWorkspaceSettings(db),
+		await loadSiteNetworkMbit(db),
+	);
 }
 
 /** Many workspaces as Workspace views, with one settings read and one count query. */
@@ -225,6 +262,9 @@ export async function workspaceViews(
 	rows: WorkspaceRow[],
 ): Promise<Workspace[]> {
 	const settings = await loadWorkspaceSettings(db);
+	const site = await loadSiteNetworkMbit(db);
 	const active = await countActiveByWorkspace(db, config);
-	return rows.map((row) => toWorkspace(row, active.get(row.id) ?? 0, config, settings));
+	return rows.map((row) =>
+		toWorkspace(row, active.get(row.id) ?? 0, config, settings, site),
+	);
 }

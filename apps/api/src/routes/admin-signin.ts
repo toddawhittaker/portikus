@@ -6,6 +6,8 @@ import {
 } from "@portikus/auth";
 import {
 	type AdminSignin,
+	LdapCarryOver,
+	type LdapCarryOverResponse,
 	SITE_JOB_STALE_MS,
 	SigninKeep,
 	SigninSettings,
@@ -23,10 +25,12 @@ import {
 	bindUnboundAccounts,
 	carryOverAccounts,
 	latestSigninTest,
+	ldapNamespace,
 	namespaceUnknown,
 	needsGoogleKey,
 	needsNewSecret,
 	providerConnector,
+	providerNamespace,
 	type SigninTestMarker,
 } from "../site/signin.js";
 import { submitSiteJob } from "../site/submit.js";
@@ -42,6 +46,10 @@ const NO_TRIAL = "That sign-in trial is no longer open.";
 const SECRET_REQUIRED =
 	"Enter the client secret: a changed provider, tenant, issuer or client ID never gets the old one.";
 const TEST_REQUIRED = "Run a test sign-in that passes before keeping this change.";
+const NOT_LDAP =
+	"Accounts carry over to a new directory only while LDAP is the sign-in provider.";
+const NOTHING_TO_MOVE =
+	"No LDAP account would move to that directory, for example because it is the directory in force already, so there is nothing to carry over.";
 const KEY_REQUIRED =
 	"Upload the service account's key: Google group checks need one, and none is stored.";
 
@@ -174,8 +182,14 @@ export function registerAdminSigninRoutes(
 		);
 		if (!job) return reply;
 		const { samePeople } = SigninKeep.parse(request.body);
-		if (samePeople && view && view.provider !== "dex") {
-			await carryOverAccounts(db, view, admin.id, trial.id);
+		const namespace = view ? providerNamespace(view) : null;
+		if (samePeople && view && view.provider !== "dex" && namespace !== null) {
+			await carryOverAccounts(
+				db,
+				{ namespace, connector: providerConnector(view.provider) },
+				admin.id,
+				trial.id,
+			);
 		}
 		return reply.status(202).send(job);
 	});
@@ -199,6 +213,39 @@ export function registerAdminSigninRoutes(
 		);
 		if (!job) return reply;
 		return reply.status(202).send(job);
+	});
+
+	/**
+	 * The administrator says a new LDAP server or user base DN holds the same
+	 * people: every LDAP account takes the new directory's namespace now, so
+	 * setup's guard passes for exactly that directory. LDAP sign-in is refused
+	 * until setup applies it (SPEC.md section 24.13).
+	 */
+	app.post("/admin/signin/ldap-carry-over", adminOnly, async (request, reply) => {
+		if (!jobsDir) return sendError(reply, 404, "NOT_FOUND", "Not found.");
+		const admin = requireUser(request);
+		const body = parseFieldsOr400(LdapCarryOver, request.body ?? {}, reply);
+		if (!body) return reply;
+		const view = await readSiteView(config.SITE_VIEW_FILE);
+		if (!view?.apt) return sendError(reply, 409, "SITE_UNAVAILABLE", UNAVAILABLE);
+		if (view.provider !== "ldap") {
+			return sendError(reply, 409, "SITE_UNAVAILABLE", NOT_LDAP);
+		}
+		if (providerNamespace(view) === null)
+			return sendError(reply, 409, "SITE_UNAVAILABLE", SETUP_FIRST);
+		const namespace = ldapNamespace(body.host, body.userBaseDn);
+		const accounts = await carryOverAccounts(
+			db,
+			{ namespace, connector: "ldap" },
+			admin.id,
+			"ldap",
+			{ skipIfNone: true },
+		);
+		if (accounts === 0) {
+			return sendError(reply, 400, "VALIDATION_FAILED", NOTHING_TO_MOVE);
+		}
+		const out: LdapCarryOverResponse = { accounts };
+		return out;
 	});
 
 	/**

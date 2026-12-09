@@ -19,6 +19,11 @@ export const ProfileLimits = z.object({
 	cpu: z.string().nullable(),
 	memory: z.string().nullable(),
 	processes: z.string().nullable(),
+	/**
+	 * The profile eth0's `limits.egress`, such as `200Mbit`, the same each
+	 * way. Optional because samples written before it existed lack it.
+	 */
+	network: z.string().nullish(),
 });
 
 /** The image an Incus alias points to. */
@@ -162,16 +167,30 @@ export type UpdateGuardRequest = z.infer<typeof UpdateGuardRequest>;
 export const LimitCpu = z.number().int().min(1).max(64);
 export const LimitMemoryMiB = z.number().int().min(512).max(262144);
 export const LimitProcesses = z.number().int().min(500).max(32768);
+/** One value for both directions, in Mbit/s (SPEC.md section 19.4). */
+export const LimitNetworkMbit = z.number().int().min(1).max(10000);
+
+/**
+ * Mbit/s from an Incus NIC limit such as `200Mbit` or `1Gbit`; null when
+ * unset or in another form.
+ */
+export function incusMbit(value: string | null | undefined): number | null {
+	const match = /^(\d+)(Mbit|Gbit)$/.exec(value ?? "");
+	if (!match) return null;
+	const n = Number(match[1]) * (match[2] === "Gbit" ? 1000 : 1);
+	return n > 0 ? n : null;
+}
 
 /**
  * Body of `PUT /admin/workspaces/:id/limits`: the whole set, null where the
- * Incus profile's value applies.
+ * Incus profile's value applies. A missing `networkMbit` keeps the stored one.
  */
 export const UpdateLimitsRequest = z
 	.object({
 		cpu: LimitCpu.nullable(),
 		memoryMiB: LimitMemoryMiB.nullable(),
 		processes: LimitProcesses.nullable(),
+		networkMbit: LimitNetworkMbit.nullable().optional(),
 	})
 	.strict();
 export type UpdateLimitsRequest = z.infer<typeof UpdateLimitsRequest>;
@@ -182,6 +201,7 @@ export const WorkspaceLimits = z
 		cpu: LimitCpu.optional(),
 		memoryMiB: LimitMemoryMiB.optional(),
 		processes: LimitProcesses.optional(),
+		networkMbit: LimitNetworkMbit.optional(),
 	})
 	.strict();
 export type WorkspaceLimits = z.infer<typeof WorkspaceLimits>;
@@ -215,6 +235,8 @@ export const AdminWorkspaceSummary = z.object({
 	/** The Throttled and High memory tags (ADR 0032). */
 	cpuThrottle: CpuThrottle.nullable(),
 	memoryFlag: MemoryFlag.nullable(),
+	/** The bandwidth cap each way in Mbit/s: the override, else the profile's; null when unknown. */
+	networkMbit: z.number().positive().nullable(),
 });
 export type AdminWorkspaceSummary = z.infer<typeof AdminWorkspaceSummary>;
 
@@ -306,7 +328,7 @@ export const AdminWorkspaceDetail = z.object({
 	effectiveGuard: EffectiveGuard,
 	cpuThrottle: CpuThrottle.nullable(),
 	memoryFlag: MemoryFlag.nullable(),
-	/** The administrator's CPU, memory and process limits; null uses the profile. */
+	/** The administrator's CPU, memory, process and network limits; null uses the profile. */
 	limitsConfig: WorkspaceLimits.nullable(),
 	/** What the worker last set on the instance; differs from limitsConfig while pending. */
 	limitsApplied: WorkspaceLimits.nullable(),

@@ -371,6 +371,7 @@ export const ROUTE_POLICY: Record<string, RoutePolicy> = {
 	"PUT /admin/users/:id/settings": { access: "admin" },
 	"PUT /admin/users/:id/retention-hold": { access: "admin" },
 	"POST /admin/users/:id/disable": { access: "admin" },
+	"POST /admin/users/:id/remove": { access: "admin" },
 	// Re-enabling a staff account checks the step-up in the route.
 	"POST /admin/users/:id/enable": { access: "admin" },
 	"POST /admin/users/:id/promote": adminStepUp,
@@ -393,6 +394,7 @@ export const ROUTE_POLICY: Record<string, RoutePolicy> = {
 	"POST /admin/signin": adminStepUp,
 	"POST /admin/signin/keep": adminStepUp,
 	"POST /admin/signin/rollback": adminStepUp,
+	"POST /admin/signin/ldap-carry-over": adminStepUp,
 	"POST /admin/signin/test": { access: "admin" },
 	"GET /admin/invitations": { access: "admin" },
 	"HEAD /admin/invitations": { access: "admin" },
@@ -445,6 +447,11 @@ export const ROUTE_POLICY: Record<string, RoutePolicy> = {
 	"POST /admin/ai/test": { access: "admin" },
 	"GET /admin/ai/models": { access: "admin" },
 	"HEAD /admin/ai/models": { access: "admin" },
+	// Per-student provider keys (SPEC.md sections 10.6 and 24.8): secrets, so a fresh proof to change.
+	"GET /admin/agent-keys": { access: "admin" },
+	"HEAD /admin/agent-keys": { access: "admin" },
+	"POST /admin/agent-keys/upload": adminStepUp,
+	"DELETE /admin/agent-keys/:userId/:provider": adminStepUp,
 	"GET /admin/ai-usage": { access: "admin" },
 	"HEAD /admin/ai-usage": { access: "admin" },
 	// The model price table and its checks (SPEC.md sections 10.8 and 20.4).
@@ -478,6 +485,29 @@ export const ROUTE_POLICY: Record<string, RoutePolicy> = {
 	"PUT /admin/lms": adminStepUp,
 	"GET /admin/audit": { access: "admin" },
 	"HEAD /admin/audit": { access: "admin" },
+	// The incident actions (SPEC.md sections 5.3 and 24.11): each takes its own proof every time.
+	"GET /admin/incident": { access: "admin" },
+	"HEAD /admin/incident": { access: "admin" },
+	"POST /admin/audit/export": {
+		access: "admin",
+		stepUp: "every_time",
+		stepUpPurpose: "audit_export",
+	},
+	"PUT /admin/incident/audit-hold": {
+		access: "admin",
+		stepUp: "every_time",
+		stepUpPurpose: "audit_hold",
+	},
+	"POST /admin/incident/end-sessions": {
+		access: "admin",
+		stepUp: "every_time",
+		stepUpPurpose: "end_sessions",
+	},
+	"PUT /admin/incident/staff-only": {
+		access: "admin",
+		stepUp: "every_time",
+		stepUpPurpose: "staff_only",
+	},
 	"GET /admin/logs": { access: "admin" },
 	"HEAD /admin/logs": { access: "admin" },
 	"GET /admin/logs/counts": { access: "admin" },

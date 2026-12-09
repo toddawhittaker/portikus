@@ -1,5 +1,6 @@
 import type { WebSocket } from "@fastify/websocket";
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { installFromInput } from "./packages.js";
 import type { FakeAgentState } from "./state.js";
 
 /** Terminals and their attach sockets, like the agent's terminals.ts (SPEC.md §9). */
@@ -204,6 +205,7 @@ export function registerTerminalRoutes(app: FastifyInstance, s: FakeAgentState):
 				socket.close(4404, "no such terminal");
 				return;
 			}
+			const noteKey = keyOf(request);
 			flags.openAttachments += 1;
 			const peers = attached.get(id) ?? new Set<WebSocket>();
 			peers.add(socket);
@@ -264,6 +266,8 @@ export function registerTerminalRoutes(app: FastifyInstance, s: FakeAgentState):
 				const inputData = (parsed as { data?: unknown }).data;
 				if (parsed.type === "input" && typeof inputData === "string") {
 					if (inputData.includes("\u0003")) broadcast("^C");
+					// The fake dpkg: an apt install typed here lands in the reinstall note.
+					installFromInput(s, noteKey, inputData);
 					// A `cd` moves the terminal, which the real agent notices by
 					// polling tmux and reports as a cwd frame (SPEC.md §9.3).
 					const moved = /cd\s+(\S+)/.exec(inputData);

@@ -7,6 +7,7 @@ import {
 } from "@portikus/db/testing";
 import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 import {
+	loadSiteNetworkMbit,
 	loadWorkspaceSettings,
 	toWorkspace,
 	workspaceView,
@@ -69,7 +70,13 @@ dbTest(
 	"a throttle shows when it lifts, never the average or the allowance",
 	async () => {
 		const row = await workspaceRow({ cpu_throttle: JSON.stringify(throttle) });
-		const view = await toWorkspace(row, 0, config, await loadWorkspaceSettings(tdb.db));
+		const view = await toWorkspace(
+			row,
+			0,
+			config,
+			await loadWorkspaceSettings(tdb.db),
+			null,
+		);
 		expect(view.cpuThrottle).toEqual({
 			at,
 			thresholdPercent: 80,
@@ -88,7 +95,7 @@ dbTest("the lift facts follow the settings, and are null when off", async () => 
 		.set({ cpu_idle_lift_minutes: 12, cpu_idle_lift_percent: 3 })
 		.execute();
 	expect(
-		(await toWorkspace(row, 0, config, await loadWorkspaceSettings(tdb.db)))
+		(await toWorkspace(row, 0, config, await loadWorkspaceSettings(tdb.db), null))
 			.cpuThrottle,
 	).toMatchObject({
 		idleLiftMinutes: 12,
@@ -96,7 +103,7 @@ dbTest("the lift facts follow the settings, and are null when off", async () => 
 	});
 	await tdb.db.updateTable("settings").set({ cpu_idle_lift_percent: 0 }).execute();
 	expect(
-		(await toWorkspace(row, 0, config, await loadWorkspaceSettings(tdb.db)))
+		(await toWorkspace(row, 0, config, await loadWorkspaceSettings(tdb.db), null))
 			.cpuThrottle,
 	).toMatchObject({
 		idleLiftMinutes: null,
@@ -109,7 +116,7 @@ dbTest("a small share lowers the quiet percent to half of it", async () => {
 		cpu_throttle: JSON.stringify({ ...throttle, sharePercent: 5 }),
 	});
 	expect(
-		(await toWorkspace(row, 0, config, await loadWorkspaceSettings(tdb.db)))
+		(await toWorkspace(row, 0, config, await loadWorkspaceSettings(tdb.db), null))
 			.cpuThrottle,
 	).toMatchObject({
 		idleLiftPercent: 2,
@@ -122,7 +129,13 @@ dbTest(
 		const row = await workspaceRow({
 			cpu_throttle: JSON.stringify({ ...throttle, held: { count: 3, hours: 24 } }),
 		});
-		const view = await toWorkspace(row, 0, config, await loadWorkspaceSettings(tdb.db));
+		const view = await toWorkspace(
+			row,
+			0,
+			config,
+			await loadWorkspaceSettings(tdb.db),
+			null,
+		);
 		expect(view.cpuThrottle?.held).toEqual({ count: 3, hours: 24 });
 		expect(view.cpuThrottle).not.toHaveProperty("allowance");
 	},
@@ -130,14 +143,26 @@ dbTest(
 
 dbTest("the memory flag reaches the owner's view", async () => {
 	const row = await workspaceRow({ memory_flag: JSON.stringify(flag) });
-	const view = await toWorkspace(row, 0, config, await loadWorkspaceSettings(tdb.db));
+	const view = await toWorkspace(
+		row,
+		0,
+		config,
+		await loadWorkspaceSettings(tdb.db),
+		null,
+	);
 	expect(view.memoryFlag).toEqual(flag);
 	expect(view.cpuThrottle).toBeNull();
 });
 
 dbTest("with neither set, both are null", async () => {
 	const row = await workspaceRow({});
-	const view = await toWorkspace(row, 0, config, await loadWorkspaceSettings(tdb.db));
+	const view = await toWorkspace(
+		row,
+		0,
+		config,
+		await loadWorkspaceSettings(tdb.db),
+		null,
+	);
 	expect(view.cpuThrottle).toBeNull();
 	expect(view.memoryFlag).toBeNull();
 });
@@ -177,7 +202,7 @@ dbTest(
 				.set({ controller_checked_at: checked?.toISOString() ?? null })
 				.where("id", "=", 1)
 				.execute();
-			return toWorkspace(row, 0, config, await loadWorkspaceSettings(tdb.db), now)
+			return toWorkspace(row, 0, config, await loadWorkspaceSettings(tdb.db), null, now)
 				.stateVerified;
 		};
 		expect(await verifiedAt(new Date(now.getTime() - 119_000))).toBe(true);
@@ -186,6 +211,40 @@ dbTest(
 		// A check in the future means the clock was stepped back.
 		expect(await verifiedAt(new Date(now.getTime() + 1_000))).toBe(false);
 		expect(await verifiedAt(now)).toBe(true);
-		expect(toWorkspace(row, 0, config, undefined, now).stateVerified).toBe(false);
+		expect(toWorkspace(row, 0, config, undefined, null, now).stateVerified).toBe(false);
+	},
+);
+
+// SPEC.md 19.4: the student's Monitor and the admin list show the cap in effect each way.
+dbTest(
+	"the network cap is the override, else the profile's from the newest sample",
+	async () => {
+		const plain = await workspaceRow({});
+		const capped = await workspaceRow({
+			limits_config: JSON.stringify({ networkMbit: 20 }),
+		});
+		// No sample yet: the profile's cap is unknown, the override still shows.
+		expect((await workspaceView(tdb.db, config, plain)).networkMbit).toBeNull();
+		expect((await workspaceView(tdb.db, config, capped)).networkMbit).toBe(20);
+
+		const sample = (network: string | undefined) =>
+			JSON.stringify({ host: { profileLimits: { cpu: "2", network } } });
+		await tdb.db
+			.insertInto("health_samples")
+			.values([
+				{ observed_at: "2026-12-08T10:00:00Z", sample: sample("1Gbit") },
+				{ observed_at: "2026-12-08T10:01:00Z", sample: sample("200Mbit") },
+			])
+			.execute();
+		expect(await loadSiteNetworkMbit(tdb.db)).toBe(200);
+		const views = await workspaceViews(tdb.db, config, [plain, capped]);
+		expect(views.map((v) => v.networkMbit)).toEqual([200, 20]);
+
+		// A sample from before the field existed says nothing.
+		await tdb.db
+			.insertInto("health_samples")
+			.values({ observed_at: "2026-12-08T10:02:00Z", sample: sample(undefined) })
+			.execute();
+		expect((await workspaceView(tdb.db, config, plain)).networkMbit).toBeNull();
 	},
 );

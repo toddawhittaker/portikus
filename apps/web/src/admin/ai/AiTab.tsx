@@ -2,6 +2,7 @@ import type { AiSettingsView } from "@portikus/contracts";
 import { Skeleton, useToast } from "@portikus/ui";
 import { errorText } from "../../api/request.js";
 import { AdminSection, AdminGroup as Group } from "../AdminSection.js";
+import { AgentKeysGroup } from "./AgentKeysGroup.js";
 import { LimitsGroup } from "./LimitsGroup.js";
 import { NoticeGroup } from "./NoticeGroup.js";
 import { ProviderGroup } from "./ProviderGroup.js";
@@ -57,6 +58,7 @@ export function AiTab() {
 			<TestGroup />
 			<SwitchGroup view={view} />
 			<TriageGroup view={view} />
+			<AgentKeysGroup />
 		</AdminSection>
 	);
 }

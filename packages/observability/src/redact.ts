@@ -17,6 +17,8 @@ export const SENSITIVE_KEYS: readonly string[] = [
 	"institutionalEnv",
 	"ANTHROPIC_API_KEY",
 	"OPENAI_API_KEY",
+	// A student's sealed provider key (SPEC.md section 10.6).
+	"key_sealed",
 	"set-cookie",
 	"secret",
 	"password",

@@ -30,6 +30,7 @@ export function summary(
 		pendingOperation: null,
 		cpuThrottle: null,
 		memoryFlag: null,
+		networkMbit: 200,
 		...overrides,
 	};
 }
@@ -49,6 +50,7 @@ export function account(
 		disabledAt: null,
 		shutdownGraceSeconds: null,
 		dexLocal: false,
+		upstream: null,
 		retentionHold: false,
 		preferredUsername: displayName.toLowerCase(),
 		issuer: null,
@@ -73,6 +75,7 @@ export const ADMIN_ME = {
 	mustAcceptUse: false,
 	localPassword: false,
 	postCourse: false,
+	staffOnly: false,
 	secondFactor: null,
 };
 

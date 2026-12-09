@@ -21,7 +21,7 @@ import {
 	useQueryClient,
 } from "@tanstack/react-query";
 import { z } from "zod";
-import { request, sendJson, toApiError } from "../api/request.js";
+import { ApiError, request, sendJson, toApiError } from "../api/request.js";
 import { isFileExists } from "./errors.js";
 import { isDescendant, parentOf } from "./paths.js";
 
@@ -413,6 +413,48 @@ const NO_READ_ETAG =
 const NO_WRITE_ETAG =
 	"The server did not say which version it saved, so this file cannot be saved safely.";
 
+/** How long a read or save the workspace's busy relays refused is tried again. */
+const BUSY_RELAY_LIMIT_MS = 30_000;
+
+/** The wait after the first refusal, doubled each time up to the cap. */
+const BUSY_RELAY_FIRST_WAIT_MS = 250;
+const BUSY_RELAY_MAX_WAIT_MS = 2_000;
+
+/**
+ * A workspace streams at most four file reads and writes through the API at
+ * once and refuses a fifth with 429 TOO_MANY_RELAYS (SPEC.md §24.2). The
+ * refusal comes before the API reads a byte of a write or the agent is
+ * called, so trying again is safe for a read and for a save. Opening more
+ * files at once than four, as a rename across up to 20 files does (§13.6),
+ * waits for a slot with a growing, jittered pause for up to 30 seconds
+ * instead of failing the read; a save made meanwhile waits the same way.
+ */
+async function whileRelaysBusy<T>(
+	attempt: () => Promise<T>,
+	signal?: AbortSignal,
+): Promise<T> {
+	const started = Date.now();
+	for (let failures = 0; ; failures++) {
+		try {
+			return await attempt();
+		} catch (error) {
+			if (!(error instanceof ApiError) || error.code !== "TOO_MANY_RELAYS") {
+				throw error;
+			}
+			const ceiling = Math.min(
+				BUSY_RELAY_FIRST_WAIT_MS * 2 ** failures,
+				BUSY_RELAY_MAX_WAIT_MS,
+			);
+			// Half to all of the step, so refused reads do not all come back together.
+			const wait = ceiling * (0.5 + Math.random() / 2);
+			if (signal?.aborted || Date.now() - started + wait > BUSY_RELAY_LIMIT_MS) {
+				throw error;
+			}
+			await new Promise((resolve) => setTimeout(resolve, wait));
+		}
+	}
+}
+
 /**
  * One file's text. Nothing polls any more: an edit made by a coding agent or
  * a shell arrives on the project events socket, which refetches this file
@@ -421,10 +463,15 @@ const NO_WRITE_ETAG =
 export function useFile(workspaceId: string, projectId: string, path: string) {
 	return useQuery({
 		queryKey: fileKeys.file(workspaceId, projectId, path),
-		queryFn: async (): Promise<FileContent> => {
-			const response = await fetch(fileUrl(workspaceId, projectId, path), {
-				credentials: "same-origin",
-			});
+		queryFn: async ({ signal }): Promise<FileContent> => {
+			const response = await whileRelaysBusy(async () => {
+				const answer = await fetch(fileUrl(workspaceId, projectId, path), {
+					credentials: "same-origin",
+					signal,
+				});
+				if (answer.status === 429) throw await toApiError(answer);
+				return answer;
+			}, signal);
 			const size = Number(response.headers.get("content-length") ?? 0);
 			if (response.status === 413) {
 				return { text: "", etag: "", size: 0, tooLarge: true };
@@ -471,11 +518,15 @@ export function useSaveFile(workspaceId: string, projectId: string, path: string
 			});
 		},
 		mutationFn: async ({ text, etag }: SaveFileInput): Promise<{ etag: string }> => {
-			const response = await fetch(fileUrl(workspaceId, projectId, path), {
-				method: "PUT",
-				credentials: "same-origin",
-				headers: writeHeaders(etag),
-				body: text,
+			const response = await whileRelaysBusy(async () => {
+				const answer = await fetch(fileUrl(workspaceId, projectId, path), {
+					method: "PUT",
+					credentials: "same-origin",
+					headers: writeHeaders(etag),
+					body: text,
+				});
+				if (answer.status === 429) throw await toApiError(answer);
+				return answer;
 			});
 			if (response.status === 412) {
 				throw new FileConflictError(response.headers.get("etag") ?? "");

@@ -1,4 +1,7 @@
 import { ACCOUNT_IMPORT_MAX_ROWS } from "@portikus/contracts";
+import { INCIDENT_TOPIC, PROCESSES_TOPIC, REMOVE_TOPIC } from "./adminActions.js";
+import { BACKUPS_TOPIC } from "./adminBackups.js";
+import { SIGNIN_TOPIC } from "./adminSignin.js";
 import type { HelpPart } from "./part.js";
 
 /**
@@ -77,6 +80,25 @@ export const ADMIN_HELP: HelpPart = {
 				</>
 			),
 		},
+		REMOVE_TOPIC,
+		{
+			id: "admin-search",
+			title: "Find a setting",
+			body: (
+				<p>
+					The <strong>Search settings</strong> box in the header finds a tab or a
+					section by its name, or by what it does: type <em>smtp</em> or <em>mail</em>{" "}
+					for <strong>Email and alerts</strong>, <em>idle</em> for{" "}
+					<strong>When workspaces stop</strong>, or <em>incident</em> for{" "}
+					<strong>Incident controls</strong>. Press <kbd>/</kbd> anywhere outside a text
+					field to go to the box, the arrow keys to move through the results, and Enter
+					to open one: the tab opens and the keyboard lands on the section. Escape
+					clears the box, and the next Escape takes you back to where you were. It
+					searches the names of the administration pages only, never people, logs or
+					anything else on the site.
+				</p>
+			),
+		},
 		{
 			id: "admin-broken",
 			title: "When a student says their workspace is broken",
@@ -110,8 +132,12 @@ export const ADMIN_HELP: HelpPart = {
 			body: (
 				<p>
 					<strong>Edit quotas</strong> grows the home or Docker allocation. Sizes can
-					only grow. <strong>Edit limits</strong> sets the most CPU, memory and
-					processes one workspace may use; a blank field uses the site value.
+					only grow. <strong>Edit limits</strong> sets the most CPU, memory, processes
+					and network speed one workspace may use; a blank field uses the site value.{" "}
+					<strong>Network</strong> is in megabits a second, one value that applies each
+					way, and cached Docker pulls count. The <strong>Network</strong> column of the
+					Users tab shows the value in force. A change takes effect within a few
+					seconds.
 				</p>
 			),
 		},
@@ -174,63 +200,7 @@ export const ADMIN_HELP: HelpPart = {
 				</p>
 			),
 		},
-		{
-			id: "admin-signin",
-			title: "Sign-in and learning systems",
-			body: (
-				<>
-					<p>
-						<strong>Single sign-on</strong> chooses Local accounts only, Microsoft Entra
-						ID, Google Workspace, or Another OpenID Connect provider. A server that uses
-						LDAP or Active Directory shows that choice read-only. A change is a trial.
-						Choose <strong>Apply as a trial</strong>, then <strong>Test sign-in</strong>
-						, then <strong>Keep</strong> once the test passes. A trial that is not kept
-						is put back after 30 minutes. While a bad trial is open, students may not be
-						able to sign in; the local administrator's Dex password always works. A
-						saved client secret is never shown: leave the box empty to keep it, and type
-						a new one if you change the tenant, issuer or client ID. LDAP is changed
-						with <code>sudo dpkg-reconfigure portikus</code>. Once people have signed
-						in, setup refuses to change the provider, issuer, tenant or LDAP server
-						itself, because their accounts would not be carried over; switch provider on
-						this tab instead.
-					</p>
-					<p>
-						<strong>A sign-in was refused</strong> is a notice that someone signed in
-						with an ID that an account made under the earlier provider already has. They
-						are not signed in, even with an invitation, and they see a page called "An
-						older account uses this sign-in". Nothing about the old account changes. If
-						they are the same people, change the sign-in settings again and tick{" "}
-						<strong>These are the same people</strong>. If the earlier account belongs
-						to someone else, it has to be removed before the invitation can be used;
-						single sign-on accounts have no remove button yet.
-					</p>
-					<p>
-						In your own <strong>Settings</strong>, under{" "}
-						<strong>Two-factor sign-in</strong>, adding, renaming or removing a sign-in
-						method asks for a code from one of your existing methods first, unless you
-						confirmed one in the last 30 minutes. You cannot remove your last method.
-						This applies to accounts with a Portikus password.
-					</p>
-					<p>
-						<strong>Learning management systems</strong> registers the platforms that
-						may open Portikus through LTI: name, issuer, client ID, login, keyset and
-						optional token addresses (all HTTPS on the default port) and deployment IDs.
-						Saving restarts the API, which ends root shells and reconnects sockets. You
-						can add up to 20; the operator's own platforms show read-only.
-					</p>
-					<p>
-						<strong>Courses</strong> lists every course that has opened Portikus through
-						LTI and the interface its students get. <strong>Agentic</strong> is the
-						whole interface. <strong>Traditional</strong> hides the Claude Code and
-						Codex launchers, the Docker controls and the system ports in the Running
-						pane. It only hides controls and never blocks anything. The course's
-						instructor can set the same choice from the Course page, and you can change
-						any course here. Each change is written to the audit log. Students see it
-						the next time they load the page or return to the window.
-					</p>
-				</>
-			),
-		},
+		SIGNIN_TOPIC,
 		{
 			id: "admin-address",
 			title: "Changing the site address",
@@ -280,6 +250,19 @@ export const ADMIN_HELP: HelpPart = {
 						only their owner can see them, and backups keep them until each backup
 						expires. The monthly token cap stops the assistant for the rest of the month
 						once it is reached.
+					</p>
+					<p>
+						<strong>Coding agent keys</strong>, at the end of the page, pay for
+						students' Claude Code and Codex. At the provider, give each student a key of
+						their own with a hard spending limit. Make a CSV file with the columns{" "}
+						<code className="pk-mono-body">login,key</code>, choose the provider and the
+						file, and choose <strong>Upload keys</strong>; each row's result is listed.
+						A key is sealed, shown only by its last four characters, and sent only into
+						coding agents its owner starts. <strong>Revoke…</strong> removes it from
+						Portikus; an agent already running keeps it until you revoke it at the
+						provider too. A student who lets a live-help helper type gives that helper
+						the key. Upload and revoke ask for your second-factor code, unless you
+						confirmed one in the last 30 minutes.
 					</p>
 				</>
 			),
@@ -338,103 +321,8 @@ export const ADMIN_HELP: HelpPart = {
 				</p>
 			),
 		},
-		{
-			id: "admin-backups",
-			title: "Backups and restores",
-			body: (
-				<>
-					<p>
-						Each night the platform database and every workspace's home and recovery
-						points are copied and encrypted, either by the server itself (a server
-						installed with apt) or by a separate backup host that runs the platform's
-						virtual machine. Docker data is not backed up, because Reset Docker and
-						Rebuild recreate it. Until backups report to this platform, the tab says
-						backups are not connected.
-					</p>
-					<p>
-						A restore needs the <strong>restore key</strong>, the private key that
-						decrypts backups, installed on the server or the backup host. The status at
-						the top of the tab says whether it is.
-					</p>
-					<p>
-						On a server that backs itself up, the <strong>Backup key</strong> section
-						lets you download that key. Do it once and keep the file off the server:
-						copies of the backups kept elsewhere cannot be restored without it. To
-						rebuild a lost server, install a new one, choose{" "}
-						<strong>Upload backup key</strong>, copy the backups onto it, and restore
-						them as the install guide describes. Replacing the key asks for your
-						second-factor code first if you sign in with a Portikus password, and an
-						upload waits while a backup is running. The server keeps the key it replaced
-						and never deletes it, so older backups can still be restored.
-					</p>
-					<p>
-						A whole-server restore is a step the operator takes on the server. It
-						revokes every API key and cancels every pending invitation, password-reset
-						and invitation email link, account-link request and assistant approval, and
-						everyone signs in again. Make fresh API keys afterwards. Changes made after
-						the backup are not in it: if the old server still exists, read its Audit tab
-						from the backup's date and re-apply them. Review the API keys, invitations
-						and staff roles after any restore, and after a rollback from a hypervisor
-						backup.
-					</p>
-					<p>
-						After a whole-server restore, a notice at the top of every administration
-						tab names the backup's date and lists every staff account and every disabled
-						account as they are now, behind two disclosures. Re-check them, re-apply
-						anything the old server's audit log shows after that date, then choose{" "}
-						<strong>Dismiss</strong>. It goes for every administrator, the dismissal is
-						written to the audit log, and it stays until someone dismisses it. A later
-						restore shows a new one, and sends every administrator one alert, "Server
-						restored from a backup". An MCP client can read the same notice as{" "}
-						<code>restore.notice</code>, using a fresh key.
-					</p>
-					<p>
-						A server that backs itself up can also copy its newest set to another
-						machine every hour; whoever runs the server sets that up (install guide,
-						"Backups: copying them off the server"). Under{" "}
-						<strong>Recovery readiness</strong>, <strong>Off-site copy</strong> reads{" "}
-						<strong>Not set up</strong>, last copy succeeded (when, the target's host
-						name and the newest set it holds), or last copy failed (when and the host
-						name). Right after setup it reads "Set up; no copy sent yet". If the last
-						copy failed, ask whoever runs the server to read{" "}
-						<code>sudo journalctl -u portikus-backup-offsite</code>. The row turns back
-						to succeeded after the next hourly run that works. You cannot change the
-						off-site copy from this page.
-					</p>
-					<p>
-						To restore someone's files, choose <strong>Restore from backup</strong> on
-						the <strong>Overview</strong> tab of their panel, or{" "}
-						<strong>Restore…</strong> beside a set on <strong>Backups</strong>. A set's{" "}
-						<strong>Delete set…</strong> is in the menu at the end of its row. Their
-						workspace must be running. The files arrive in a new folder in their home,
-						next to their current files; nothing is overwritten. If they need their
-						whole home back, choose <strong>Replace home</strong> beside that restored
-						copy. It swaps their whole home folder for the one in the same backup set,
-						and you confirm by typing their workspace label. The workspace stops during
-						the swap and starts again afterwards. Their previous home is kept, and
-						listed under <strong>Clean up</strong> until you delete it.
-					</p>
-					<p>
-						<strong>Clean up</strong> also lists pre-change snapshots, which the
-						operator takes by hand before a risky change such as a rebuild on a new
-						image, and pre-change database dumps, which the operator saves on the backup
-						host before each deploy. Nothing deletes them on its own; delete them once
-						the change checks out.
-					</p>
-					<p>
-						To delete several at once, tick their rows, in one list or across lists, or
-						tick the box at the top of a list to select all of it, then choose{" "}
-						<strong>Delete N selected</strong> beside any list with ticked rows. One
-						confirmation covers them all. If some cannot be deleted, the confirmation
-						says which and why, and they stay ticked. The server always keeps its newest
-						complete nightly backup sets (three unless the operator set another number),
-						so those cannot be ticked, and each says why. Sets taken with Back up now do
-						not count toward them and can be deleted, except when no nightly set is
-						complete: then the newest complete Back up now set is kept instead.
-					</p>
-				</>
-			),
-		},
+		PROCESSES_TOPIC,
+		BACKUPS_TOPIC,
 		{
 			id: "admin-health",
 			title: "Health",
@@ -466,7 +354,11 @@ export const ADMIN_HELP: HelpPart = {
 					<code className="pk-mono-body">workspace.start_requested</code>. Type{" "}
 					<code className="pk-mono-body">workspace.</code> in{" "}
 					<strong>Action starts with</strong> to see every workspace action. Audit
-					records are kept for 365 days, then deleted.
+					records are kept for 365 days, then deleted, unless the audit retention hold
+					under <strong>Settings</strong> is on. <strong>Download</strong> saves every
+					event that matches the filters now applied, not only the page shown, as a JSON
+					Lines file named for the date. The file names people, so keep it private. It
+					asks for your second-factor code every time and is audited.
 				</p>
 			),
 		},
@@ -489,9 +381,10 @@ export const ADMIN_HELP: HelpPart = {
 						limit.
 					</p>
 					<p>
-						Institution-provided coding-agent access is off: Portikus does not yet issue
-						a key to each student, and a shared key is never placed in a workspace.
-						Students sign in with their own accounts.
+						Institution-paid coding-agent access uses a key issued to each student,
+						uploaded under <strong>Coding agent keys</strong> on the AI tab. A student
+						without a key signs in with their own account, and a shared key is never
+						placed in a workspace.
 					</p>
 				</>
 			),
@@ -671,14 +564,14 @@ export const ADMIN_HELP: HelpPart = {
 			body: (
 				<>
 					<p>
-						<strong>Settings</strong> holds the site-wide rules in six sections: when
+						<strong>Settings</strong> holds the site-wide rules in seven sections: when
 						workspaces stop, the resource guard, student tools, the acceptable-use
-						statement, student data, and email and alerts. Each section has its own Save
-						button, and nothing is saved until you press it. A changed field says it is
-						not saved and what it was; <strong>Discard changes</strong> puts the saved
-						values back. If you leave the tab with unsaved changes, Portikus asks first.
-						Most rules can be changed for one workspace from its panel on{" "}
-						<strong>Users</strong>.
+						statement, student data, email and alerts, and incident controls. Each
+						section but the last has its own Save button, and nothing is saved until you
+						press it. A changed field says it is not saved and what it was;{" "}
+						<strong>Discard changes</strong> puts the saved values back. If you leave
+						the tab with unsaved changes, Portikus asks first. Most rules can be changed
+						for one workspace from its panel on <strong>Users</strong>.
 					</p>
 					<p>
 						Saving a new acceptable-use statement asks everyone, you included, to accept
@@ -737,6 +630,7 @@ export const ADMIN_HELP: HelpPart = {
 				</>
 			),
 		},
+		INCIDENT_TOPIC,
 		{
 			id: "admin-notifications",
 			title: "Alerts",

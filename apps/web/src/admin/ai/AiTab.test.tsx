@@ -53,6 +53,7 @@ function serve(view: AiSettingsView, extra?: (url: string) => Response | null) {
 		const answer = extra?.(url);
 		if (answer) return answer;
 		if (url === "/admin/ai/models") return json(200, { models: null });
+		if (url === "/admin/agent-keys") return json(200, { keys: [] });
 		if (url === "/admin/ai/notice") {
 			current = {
 				...current,
@@ -272,6 +273,7 @@ test("the test shows the stages reached and a plain message, never the reply", a
 test("a refused switch shows the API's reason", async () => {
 	stubFetch((url, init) => {
 		if (url === "/admin/ai/models") return json(200, { models: null });
+		if (url === "/admin/agent-keys") return json(200, { keys: [] });
 		if (init?.method === "PUT")
 			return json(409, { code: "AI_KEY_REQUIRED", message: "Set a key first." });
 		return json(200, READY);

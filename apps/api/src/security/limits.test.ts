@@ -134,18 +134,25 @@ function fill(url: string): string {
 async function open(
 	path: string,
 	server: FastifyInstance = app,
-): Promise<{ ws: WebSocketClient; closed: Promise<number> }> {
+): Promise<{ ws: WebSocketClient; closed: Promise<number>; resets: string[] }> {
 	const address = server.server.address();
 	const port = typeof address === "object" && address ? address.port : 0;
 	const ws = new WebSocketClient(`ws://127.0.0.1:${port}${path}`, {
 		headers: { origin: new URL(PUBLIC_URL).origin, cookie: alice.cookieHeader() },
 	});
 	const closed = new Promise<number>((resolve) => ws.on("close", resolve));
+	// ws swallows a reset on its socket and reports 1006; listen on the socket itself.
+	const resets: string[] = [];
+	ws.on("upgrade", (response) =>
+		response.socket.on("error", (error: NodeJS.ErrnoException) =>
+			resets.push(error.code ?? ""),
+		),
+	);
 	await new Promise<void>((resolve, reject) => {
 		ws.on("open", () => resolve());
 		ws.on("error", reject);
 	});
-	return { ws, closed };
+	return { ws, closed, resets };
 }
 
 const SOCKETS = [
@@ -170,6 +177,8 @@ for (const pattern of SOCKETS) {
 			await new Promise((resolve) => socket.ws.once("message", resolve));
 			socket.ws.send("x".repeat(MIB + 1));
 			expect(await socket.closed).toBe(1009);
+			// A reset, not a close, could have thrown the 1009 away (1006).
+			expect(socket.resets).toEqual([]);
 			expect((await api.inject({ method: "GET", url: "/health" })).statusCode).toBe(
 				200,
 			);

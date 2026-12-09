@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { InstanceProcess, LimitCpu, LimitMemoryMiB, LimitProcesses } from "./admin.js";
+import {
+	InstanceProcess,
+	LimitCpu,
+	LimitMemoryMiB,
+	LimitNetworkMbit,
+	LimitProcesses,
+} from "./admin.js";
 import { WorkspaceDockerConfig } from "./docker-cache.js";
 import { Timezone } from "./settings.js";
 
@@ -234,6 +240,67 @@ export const InstanceProcessesResponse = z.object({
 });
 export type InstanceProcessesResponse = z.infer<typeof InstanceProcessesResponse>;
 
+/** The two signals an administrator's stop sends: Stop, then Force stop. */
+export const ProcessStopSignal = z.enum(["SIGTERM", "SIGKILL"]);
+export type ProcessStopSignal = z.infer<typeof ProcessStopSignal>;
+
+/**
+ * The worker's budget for one administrator stop: the exec's 5 s, up to 5 s
+ * watching the host for the process to end, and the reads around them.
+ */
+export const PROCESS_SIGNAL_BUDGET_MS = 12_000;
+
+/**
+ * How much longer the worker waits for the controller's answer than the
+ * controller's own deadline (`PROCESS_SIGNAL_BUDGET_MS`). The controller's
+ * deadline must come first: only then does its answer to an abandoned stop,
+ * what the host shows, reach the worker instead of a timeout.
+ */
+export const PROCESS_SIGNAL_REPLY_GRACE_MS = 1_500;
+
+/**
+ * How long after an administrator's stop request the worker's answer is
+ * written at the latest: the start window, the controller's budget and the
+ * reply grace. The worker answers an older request "failed" without sending
+ * anything, so a stop the administrator was told failed never happens later.
+ * The API waits a little longer than this (`STOP_WAIT_MS`).
+ */
+export const PROCESS_STOP_WAIT_MS = 16_500;
+
+/**
+ * Request body for `POST /instances/:name/processes/:pid/signal` (ADR 0087).
+ * The PID is the one the workspace sees; the start ticks refuse a reused PID.
+ */
+export const InstanceSignalRequest = z
+	.object({
+		startTicks: z.number().int().nonnegative(),
+		signal: ProcessStopSignal,
+	})
+	.strict();
+export type InstanceSignalRequest = z.infer<typeof InstanceSignalRequest>;
+
+/**
+ * What an administrator's stop came to, decided from the host's `/proc`
+ * only (ADR 0087): gone before the signal, a different program under the
+ * PID, refused as protected, ended, still running after the wait, or the
+ * signal could not be sent. The same fixed set is the stop row's `outcome`.
+ */
+export const ProcessStopOutcome = z.enum([
+	"not_found",
+	"changed",
+	"protected",
+	"exited",
+	"running",
+	"failed",
+]);
+export type ProcessStopOutcome = z.infer<typeof ProcessStopOutcome>;
+
+/** Response body for `POST /instances/:name/processes/:pid/signal`. */
+export const InstanceSignalResponse = z
+	.object({ outcome: ProcessStopOutcome })
+	.strict();
+export type InstanceSignalResponse = z.infer<typeof InstanceSignalResponse>;
+
 /** Request body for `PUT /instances/:name/cpu-allowance`; null removes it. */
 export const SetCpuAllowanceRequest = z
 	.object({ allowance: CpuAllowance.nullable() })
@@ -250,6 +317,8 @@ export const SetInstanceLimitsRequest = z
 		cpu: LimitCpu.nullable(),
 		memoryMiB: LimitMemoryMiB.nullable(),
 		processes: LimitProcesses.nullable(),
+		/** Set on the instance's own eth0, a copy of the profile's (SPEC.md section 19.4). */
+		networkMbit: LimitNetworkMbit.nullable(),
 	})
 	.strict();
 export type SetInstanceLimitsRequest = z.infer<typeof SetInstanceLimitsRequest>;

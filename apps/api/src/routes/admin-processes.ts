@@ -3,10 +3,9 @@ import { type AdminProcessSnapshot, InstanceProcess } from "@portikus/contracts"
 import { recordAudit, recordNotification } from "@portikus/db";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { agentClientFor } from "../agent-client.js";
 import type { ServerDeps } from "../deps.js";
 import { parseOr400, sendError, sendWorkspaceNotFound, UuidParam } from "../http.js";
-import { parseStop, stopThroughAgent } from "../workspaces/process-stop.js";
+import { parseStop, stopFromHost } from "../workspaces/process-stop.js";
 
 const adminOnly = { preHandler: requireRole("administrator") };
 const Rows = z.array(InstanceProcess);
@@ -16,21 +15,22 @@ export const ADMIN_STOP_NOTIFICATION_TITLE =
 	"An administrator stopped a process in your workspace";
 
 /**
- * The administrator's process list and stop (ADR 0037; SPEC.md §20.1, §24.11).
- * The list is read from Incus by the worker, never from the agent, and the API
- * never calls the controller: Refresh writes a request row and the browser
- * polls. The stop goes through the agent's checked route, as the student's does.
+ * The administrator's process list and stop (ADRs 0037 and 0087; SPEC.md
+ * §20.1, §24.11). Neither asks the workspace agent, and the API never calls
+ * the controller: Refresh writes a request row and the browser polls; Stop
+ * writes a request row and waits for the worker's answer, which the host's
+ * /proc decided.
  */
 export function registerAdminProcessRoutes(
 	app: FastifyInstance,
 	deps: ServerDeps,
 ): void {
-	const { db, config } = deps;
+	const { db } = deps;
 
 	async function loadWorkspace(id: string) {
 		return db
 			.selectFrom("workspaces")
-			.select(["id", "owner_user_id", "state", "agent_address", "agent_token"])
+			.select(["id", "owner_user_id", "state"])
 			.where("id", "=", id)
 			.executeTakeFirst();
 	}
@@ -119,22 +119,10 @@ export function registerAdminProcessRoutes(
 					"The workspace is not running",
 				);
 			}
-			const agent = agentClientFor(row, config.AGENT_PORT);
-			if (!agent) {
-				return sendError(
-					reply,
-					503,
-					"AGENT_UNAVAILABLE",
-					"The workspace agent is not reachable.",
-				);
-			}
-			// The student hears only of a stop their workspace reports (SPEC.md
-			// §20.1). Only that student's own agent can claim a false exit, and
-			// the notice goes only to them, so the claim grants nothing.
-			return stopThroughAgent({
-				byAdmin: true,
+			// The student hears only of a stop the host saw end the process
+			// (SPEC.md §20.1); nothing the workspace says is asked.
+			return stopFromHost({
 				db,
-				agent,
 				workspaceId: row.id,
 				actorId: admin.id,
 				pid: parsed.pid,

@@ -12,8 +12,14 @@ import {
 import { errorMessage } from "@portikus/observability";
 import { parseIncusSize, readInactiveFileBytes } from "./host.js";
 import { IncusError } from "./incus.js";
-import { Instance, InstanceList, InstanceState } from "./incus-shapes.js";
-import { parseIdmap, readInstanceProcesses } from "./processes.js";
+import {
+	Instance,
+	InstanceList,
+	InstanceState,
+	Profile,
+	sameProps,
+} from "./incus-shapes.js";
+import { type InstanceOnHost, parseIdmap, readInstanceProcesses } from "./processes.js";
 import {
 	enc,
 	type ProviderHost,
@@ -118,14 +124,15 @@ export async function instanceUsage(
 }
 
 /**
- * Read the instance's processes from the host's /proc and cgroup tree
- * (ADR 0037). Nothing runs inside the instance and nothing is written.
+ * Where a running instance's processes are on the host, from Incus's
+ * metadata only: its init's host PID, its cgroup directory, its idmap and
+ * CPU limit (ADR 0037).
  */
-export async function instanceProcesses(
+export async function instanceOnHost(
 	host: ProviderHost,
 	name: string,
 	signal?: AbortSignal,
-): Promise<InstanceProcess[]> {
+): Promise<InstanceOnHost & { cpuLimit: number }> {
 	validateName(name);
 	const inst = await host.client.get(`/1.0/instances/${enc(name)}`, Instance, signal);
 	const state = await host.client.get(
@@ -139,14 +146,28 @@ export async function instanceProcesses(
 	}
 	const scope =
 		host.client.project === "default" ? name : `${host.client.project}_${name}`;
+	return {
+		procRoot: host.procRoot,
+		cgroupDir: `${host.cgroupRoot}/lxc.payload.${scope}`,
+		initPid,
+		idmap: parseIdmap(inst.config?.["volatile.idmap.current"]),
+		cpuLimit: countIncusCpus(inst.expanded_config?.["limits.cpu"]) ?? host.hostCpuCount,
+	};
+}
+
+/**
+ * Read the instance's processes from the host's /proc and cgroup tree
+ * (ADR 0037). Nothing runs inside the instance and nothing is written.
+ */
+export async function instanceProcesses(
+	host: ProviderHost,
+	name: string,
+	signal?: AbortSignal,
+): Promise<InstanceProcess[]> {
+	const where = await instanceOnHost(host, name, signal);
 	try {
 		return await readInstanceProcesses({
-			procRoot: host.procRoot,
-			cgroupDir: `${host.cgroupRoot}/lxc.payload.${scope}`,
-			initPid,
-			idmap: parseIdmap(inst.config?.["volatile.idmap.current"]),
-			cpuLimit:
-				countIncusCpus(inst.expanded_config?.["limits.cpu"]) ?? host.hostCpuCount,
+			...where,
 			wait: () => sleep(1000, undefined, { signal }),
 			signal,
 		});
@@ -206,6 +227,10 @@ export async function setInstanceLimits(
 		"limits.memory": limits.memoryMiB === null ? null : `${limits.memoryMiB}MiB`,
 		"limits.processes": limits.processes === null ? null : String(limits.processes),
 	};
+	const nic =
+		limits.networkMbit === null
+			? null
+			: await cappedNic(host, limits.networkMbit, signal);
 	const path = `/1.0/instances/${enc(name)}`;
 	const { metadata: inst, etag } = await host.client.getWithEtag(
 		path,
@@ -220,10 +245,48 @@ export async function setInstanceLimits(
 		if (value === null) delete config[key];
 		else config[key] = value;
 	}
+	const devices = { ...(inst.devices ?? {}) };
+	if (!sameProps(devices.eth0, nic)) {
+		changed = true;
+		if (nic === null) delete devices.eth0;
+		else devices.eth0 = nic;
+	}
 	if (!changed) return;
-	// PATCH cannot remove a config key, so write back as read, ETag-guarded.
-	await host.client.putIfMatch(path, { ...writableFields(inst), config }, etag, signal);
+	// PATCH cannot remove a config key or device, so write back as read, ETag-guarded.
+	await host.client.putIfMatch(
+		path,
+		{ ...writableFields(inst), config, devices },
+		etag,
+		signal,
+	);
 	host.log.info({ instance: name, ...limits }, "instance limits set");
+}
+
+/**
+ * The instance's own eth0 for a bandwidth cap (SPEC.md section 19.4): the profile's eth0
+ * copied in full, read now so its parent and filters are never hard-coded or
+ * stale, with one value for both directions. With no cap the instance has no
+ * eth0 of its own and the profile's applies. Only `limits.*` differ from the
+ * profile's device, which Incus updates on a running NIC in place.
+ */
+async function cappedNic(
+	host: ProviderHost,
+	mbit: number,
+	signal?: AbortSignal,
+): Promise<Record<string, string>> {
+	const profile = await host.client.get(
+		`/1.0/profiles/${enc(host.profile)}`,
+		Profile,
+		signal,
+	);
+	const eth0 = profile.devices?.eth0;
+	if (!eth0) {
+		throw new IncusError(
+			"OPERATION_FAILED",
+			`profile ${host.profile} has no eth0 to copy for a bandwidth cap`,
+		);
+	}
+	return { ...eth0, "limits.ingress": `${mbit}Mbit`, "limits.egress": `${mbit}Mbit` };
 }
 
 /**

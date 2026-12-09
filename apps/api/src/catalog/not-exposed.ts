@@ -136,6 +136,15 @@ export const NOT_EXPOSED: Readonly<Record<string, NotExposed>> = {
 	),
 	...group(
 		[
+			"GET /admin/agent-keys",
+			"POST /admin/agent-keys/upload",
+			"DELETE /admin/agent-keys/:userId/:provider",
+		],
+		"Students' coding-agent provider keys are secrets an administrator uploads and revokes in person; a key is write-only",
+		true,
+	),
+	...group(
+		[
 			"GET /admin/pricing",
 			"POST /admin/pricing/refresh",
 			"POST /admin/pricing/proposals/:id/decision",
@@ -297,6 +306,7 @@ export const NOT_EXPOSED: Readonly<Record<string, NotExposed>> = {
 			"POST /admin/signin/keep",
 			"POST /admin/signin/rollback",
 			"POST /admin/signin/test",
+			"POST /admin/signin/ldap-carry-over",
 		],
 		BROWSER_TRIAL,
 	),
@@ -305,6 +315,17 @@ export const NOT_EXPOSED: Readonly<Record<string, NotExposed>> = {
 		"A step of a certificate change no key may make",
 	),
 	...group(["GET /admin/certificate/root.crt"], "A file download for a browser"),
+	...group(
+		[
+			"GET /admin/incident",
+			"POST /admin/audit/export",
+			"PUT /admin/incident/audit-hold",
+			"POST /admin/incident/end-sessions",
+			"PUT /admin/incident/staff-only",
+		],
+		"Incident actions stay in a signed-in browser, each with its own second-factor proof",
+		true,
+	),
 	...group(
 		["POST /admin/restore-notice/dismiss"],
 		"Hides the restore notice from every administrator; one of them does it in person after re-checking the accounts",

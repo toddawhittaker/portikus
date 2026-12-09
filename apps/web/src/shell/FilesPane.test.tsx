@@ -179,12 +179,49 @@ test("the Monitor tab sits with the others and shows usage", async () => {
 			});
 		}),
 	);
-	renderWithQuery(<FilesPane workspaceId={WORKSPACE} project={project()} />);
+	renderWithQuery(
+		<FilesPane workspaceId={WORKSPACE} project={project()} networkMbit={20} />,
+	);
 	fireEvent.click(screen.getByTestId("right-pane-tab-monitor"));
 	await waitFor(() =>
 		expect(screen.getByTestId("monitor-cpu").textContent).toBe("3.0%"),
 	);
+	expect(screen.getByTestId("monitor-network-limit").textContent).toBe(
+		"up to 20 Mbit/s each way",
+	);
 	expect(screen.queryByTestId("file-tree-body")).toBeNull();
+});
+
+test("with no project open, the Monitor tab still carries the bandwidth cap", async () => {
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (input: RequestInfo | URL) => {
+			const body = String(input).includes("/usage")
+				? {
+						observedAt: "2026-01-01T00:00:00.000Z",
+						cpuPercent: 3,
+						memory: { usedBytes: 1024, totalBytes: 2048 },
+						disk: { usedBytes: 1024, totalBytes: 4096 },
+						network: { receiveBytesPerSecond: null, transmitBytesPerSecond: null },
+						processes: [],
+						storage: { home: null, docker: null, recovery: null },
+					}
+				: { entries: [], truncated: false };
+			return new Response(JSON.stringify(body), {
+				status: 200,
+				headers: { "content-type": "application/json" },
+			});
+		}),
+	);
+	renderWithQuery(
+		<FilesPane workspaceId={WORKSPACE} project={undefined} networkMbit={200} />,
+	);
+	fireEvent.click(screen.getByTestId("right-pane-tab-monitor"));
+	await waitFor(() =>
+		expect(screen.getByTestId("monitor-network-limit").textContent).toBe(
+			"up to 200 Mbit/s each way",
+		),
+	);
 });
 
 /** Answers every request with an empty listing, so the tree renders. */

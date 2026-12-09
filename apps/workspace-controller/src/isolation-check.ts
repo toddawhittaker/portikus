@@ -1,12 +1,12 @@
 // Before a start: the instance's effective Incus settings must match the production profile (SPEC.md 24.4, 24.5).
-import { LimitMemoryMiB, LimitProcesses } from "@portikus/contracts";
+import { LimitMemoryMiB, LimitNetworkMbit, LimitProcesses } from "@portikus/contracts";
 import {
 	CODING_AGENTS_HOST_DIR,
 	CODING_AGENTS_WORKSPACE_DIR,
 } from "./coding-agent-links.js";
 import { type VolumeExpectation, volumeProblem } from "./host.js";
 import { IncusError } from "./incus.js";
-import { Instance, InstanceList, Network, Profile } from "./incus-shapes.js";
+import { Instance, InstanceList, Network, Profile, sameProps } from "./incus-shapes.js";
 import { type IdmapEntry, parseIdmap } from "./processes.js";
 import {
 	dockerDevice,
@@ -172,6 +172,8 @@ function devicesProblem(
 	};
 	if (!devices.eth0) return "it has no eth0 network device";
 	if (!devices.root) return "it has no root disk";
+	const ownNic = ownNicProblem(inst.devices?.eth0);
+	if (ownNic !== null) return ownNic;
 	for (const [device, props] of Object.entries(devices)) {
 		const expected = HOST_MOUNTS[device] ?? volumes[device];
 		if (expected) {
@@ -204,9 +206,21 @@ function nicProblem(props: Record<string, string>): string | null {
 	return null;
 }
 
-function sameProps(a: Record<string, string>, b: Record<string, string>): boolean {
-	const keys = Object.keys(a);
-	return keys.length === Object.keys(b).length && keys.every((k) => a[k] === b[k]);
+/**
+ * The instance's own eth0, a bandwidth cap (SPEC.md section 19.4), replaces the profile's
+ * whole, so the expanded checks cover its type, parent and filters. Its
+ * limits must also be in the form and range the platform writes.
+ */
+function ownNicProblem(own: Record<string, string> | undefined): string | null {
+	for (const key of ["limits.ingress", "limits.egress"]) {
+		const value = own?.[key];
+		if (value === undefined) continue;
+		const mbit = /^(\d+)Mbit$/.exec(value)?.[1];
+		if (mbit === undefined || !LimitNetworkMbit.safeParse(Number(mbit)).success) {
+			return `eth0 sets ${key} to ${value}, which the platform never writes`;
+		}
+	}
+	return null;
 }
 
 /**

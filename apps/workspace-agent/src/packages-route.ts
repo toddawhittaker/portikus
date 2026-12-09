@@ -9,7 +9,11 @@
 import { randomBytes } from "node:crypto";
 import { lstat, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { parseAptList, type ReinstallNote } from "@portikus/contracts";
+import {
+	parseAptList,
+	REINSTALL_MISSING_MAX,
+	type ReinstallNote,
+} from "@portikus/contracts";
 import type { FastifyInstance } from "fastify";
 import { sendError } from "./errors.js";
 
@@ -66,13 +70,18 @@ async function reinstallNote(
 	options: Required<PackagesRouteOptions>,
 ): Promise<ReinstallNote> {
 	const text = await readList(options.homeDir);
-	if (text === null) return { packages: [] };
+	if (text === null) return { packages: [], missing: [] };
 	const list = parseAptList(text);
 	const image = await currentImage(options.imageVersionPath);
-	// Without both versions a rebuild cannot be told from a list never refreshed.
-	if (!image || !list.image || list.image === image) return { packages: [] };
 	const installed = installedPackages(await readFile(options.dpkgStatusPath, "utf8"));
-	return { packages: list.packages.filter((name) => !installed.has(name)) };
+	// The header is ignored here: the dialog lists these after a dismissal too.
+	// Both lists are capped, so the command a student copies stays bounded.
+	const missing = list.packages
+		.filter((name) => !installed.has(name))
+		.slice(0, REINSTALL_MISSING_MAX);
+	// Without both versions a rebuild cannot be told from a list never refreshed.
+	if (!image || !list.image || list.image === image) return { packages: [], missing };
+	return { packages: missing, missing };
 }
 
 /** Rewrite the header to the running image, so the note does not come back. */

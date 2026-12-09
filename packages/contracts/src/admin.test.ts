@@ -10,6 +10,7 @@ import {
 	EffectiveGuard,
 	GuardConfig,
 	HealthReport,
+	incusMbit,
 	isQuotaGrowOnly,
 	MAX_QUOTA_GIB,
 	STALE_AFTER_DAYS,
@@ -48,6 +49,7 @@ const workspace: Workspace = {
 	keepRunningUntil: null,
 	keepRunningMaxHours: 12,
 	stateVerified: true,
+	networkMbit: 200,
 	createdAt: now,
 	updatedAt: now,
 };
@@ -144,6 +146,7 @@ describe("admin contracts", () => {
 			disabledAt: null,
 			shutdownGraceSeconds: null,
 			dexLocal: false,
+			upstream: null,
 			retentionHold: false,
 			preferredUsername: "alice",
 			issuer: "https://idp.example.edu",
@@ -174,6 +177,7 @@ describe("admin contracts", () => {
 				pendingOperation: null,
 				cpuThrottle: null,
 				memoryFlag: null,
+				networkMbit: 200,
 			},
 		};
 		expect(AdminUser.parse(user)).toEqual(user);
@@ -374,6 +378,7 @@ describe("admin contracts", () => {
 			pendingOperation: "rebuild",
 			cpuThrottle: throttle,
 			memoryFlag: flag,
+			networkMbit: 20,
 		};
 		expect(AdminWorkspaceSummary.parse(row)).toEqual(row);
 		expect(
@@ -415,11 +420,36 @@ describe("admin contracts", () => {
 		).toBeTruthy();
 	});
 
-	test("stored limits hold only the three keys, each optional", () => {
+	test("stored limits hold only the four keys, each optional", () => {
 		expect(WorkspaceLimits.parse({})).toEqual({});
 		expect(WorkspaceLimits.parse({ processes: 500 })).toEqual({ processes: 500 });
+		expect(WorkspaceLimits.parse({ networkMbit: 20 })).toEqual({ networkMbit: 20 });
 		expect(WorkspaceLimits.safeParse({ cpu: null }).success).toBe(false);
 		expect(WorkspaceLimits.safeParse({ gpu: 1 }).success).toBe(false);
+	});
+
+	// SPEC.md 19.4: one value for both directions, 1 to 10,000 Mbit/s; absent keeps the stored cap.
+	test("a network cap is whole Mbit/s from 1 to 10,000, null for the profile, or absent", () => {
+		const none = { cpu: null, memoryMiB: null, processes: null };
+		for (const networkMbit of [1, 10000, null]) {
+			expect(UpdateLimitsRequest.parse({ ...none, networkMbit }).networkMbit).toBe(
+				networkMbit,
+			);
+		}
+		expect(UpdateLimitsRequest.parse(none).networkMbit).toBeUndefined();
+		for (const networkMbit of [0, 10001, 2.5, "20"]) {
+			expect(UpdateLimitsRequest.safeParse({ ...none, networkMbit }).success).toBe(
+				false,
+			);
+		}
+	});
+
+	test("an Incus NIC limit reads as Mbit/s only in the forms the profile uses", () => {
+		expect(incusMbit("200Mbit")).toBe(200);
+		expect(incusMbit("1Gbit")).toBe(1000);
+		for (const other of ["0Mbit", "200mbit", "1.5Gbit", "25MB", "", null, undefined]) {
+			expect(incusMbit(other)).toBeNull();
+		}
 	});
 
 	test("re-provisioning a workspace not in error has its own error code", () => {

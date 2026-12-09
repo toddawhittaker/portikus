@@ -208,13 +208,22 @@ export type LinkRefusal =
  * confirm transaction. Locks both users rows, inserts the link, archives the
  * course workspace unless it is archived already, moves course
  * memberships and removals, and ends every session and preview session of
- * the course account.
+ * the course account. A membership in a course the SSO account was removed
+ * from is dropped, not moved, and so is the SSO account's own membership in a
+ * course the course account was removed from, so the removal stays in force
+ * (SPEC.md section 5.2); `removalsKept` names those courses for the audit row.
  */
 export async function linkAccounts(
 	trx: Kysely<Database>,
 	input: { courseUserId: string; userId: string },
 ): Promise<
-	| { ok: true; platformIssuer: string; archivedWorkspaceId: string | null }
+	| {
+			ok: true;
+			platformIssuer: string;
+			archivedWorkspaceId: string | null;
+			/** Courses whose membership was dropped because the SSO account is removed from them. */
+			removalsKept: string[];
+	  }
 	| { ok: false; reason: LinkRefusal }
 > {
 	const users = await trx
@@ -274,6 +283,32 @@ export async function linkAccounts(
 		})
 		.execute();
 
+	// Linking never hands a removed account a membership in the course it was removed from (SPEC.md section 5.2).
+	const kept = await trx
+		.deleteFrom("lti_memberships")
+		.where("user_id", "=", course.id)
+		.where("context_id", "in", (eb) =>
+			eb
+				.selectFrom("lti_membership_removals")
+				.select("context_id")
+				.where("user_id", "=", sso.id),
+		)
+		.returning("context_id")
+		.execute();
+
+	// The reverse holds too: a course the course account was removed from takes the SSO account's own membership with it.
+	const keptOwn = await trx
+		.deleteFrom("lti_memberships")
+		.where("user_id", "=", sso.id)
+		.where("context_id", "in", (eb) =>
+			eb
+				.selectFrom("lti_membership_removals")
+				.select("context_id")
+				.where("user_id", "=", course.id),
+		)
+		.returning("context_id")
+		.execute();
+
 	await sql`insert into lti_memberships (context_id, user_id, role, last_launch_at)
 		select context_id, ${sso.id}, role, last_launch_at from lti_memberships
 		where user_id = ${course.id}
@@ -294,7 +329,14 @@ export async function linkAccounts(
 
 	await trx.deleteFrom("sessions").where("user_id", "=", course.id).execute();
 
-	return { ok: true, platformIssuer, archivedWorkspaceId: archived?.id ?? null };
+	return {
+		ok: true,
+		platformIssuer,
+		archivedWorkspaceId: archived?.id ?? null,
+		removalsKept: [
+			...new Set([...kept, ...keptOwn].map((row) => row.context_id)),
+		].sort(),
+	};
 }
 
 /**

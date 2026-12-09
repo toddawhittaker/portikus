@@ -1,4 +1,4 @@
-import { localDexUserId } from "@portikus/auth";
+import { DEX_ACCOUNT_ISSUER, dexConnectorId, localDexUserId } from "@portikus/auth";
 import { type AdminUser, Role } from "@portikus/contracts";
 import { type Database, recordAudit } from "@portikus/db";
 import type { FastifyReply } from "fastify";
@@ -6,7 +6,13 @@ import type { Kysely } from "kysely";
 import { revokeAccountEmailTokens } from "../account-email/tokens.js";
 import type { ServerDeps } from "../deps.js";
 import { sendError } from "../http.js";
-import { countActiveByWorkspace } from "../workspaces/workspace-view.js";
+import { clearPreviewLookups } from "../preview/store.js";
+import { endSessions } from "../sessions/end-sessions.js";
+import { REMOVED_NAMESPACE } from "../site/removed-namespace.js";
+import {
+	countActiveByWorkspace,
+	loadSiteNetworkMbit,
+} from "../workspaces/workspace-view.js";
 import { accountFlags, groupByEmail } from "./markers.js";
 import { loadImageFacts, toWorkspaceSummary } from "./workspace-summary.js";
 
@@ -40,7 +46,7 @@ function toAdminUser(row: {
 	oidc_issuer: string;
 	last_login_at: Date | null;
 	retention_hold: boolean;
-}): Omit<AdminUser, "markers" | "workspace" | "dexLocal"> {
+}): Omit<AdminUser, "markers" | "workspace" | "dexLocal" | "upstream"> {
 	return {
 		id: row.id,
 		displayName: row.display_name,
@@ -93,6 +99,29 @@ function isDexLocal(
 	return dexUserIds === "unknown" || dexUserIds.has(userId);
 }
 
+/**
+ * The Dex connector of a single sign-on or LDAP account, or null for a
+ * local password, a course account, or any other sign-in.
+ */
+export function upstreamConnector(user: {
+	oidc_issuer: string;
+	oidc_subject: string;
+}): string | null {
+	if (user.oidc_issuer !== DEX_ACCOUNT_ISSUER) return null;
+	const connector = dexConnectorId(user.oidc_subject);
+	return connector === null || connector === "local" ? null : connector;
+}
+
+/** Whether Remove may apply, or the account was removed already (SPEC.md section 24.13). */
+function upstreamState(user: {
+	oidc_issuer: string;
+	oidc_subject: string;
+	upstream_issuer: string | null;
+}): AdminUser["upstream"] {
+	if (upstreamConnector(user) === null) return null;
+	return user.upstream_issuer === REMOVED_NAMESPACE ? "removed" : "active";
+}
+
 /** Every account with its markers and workspace. */
 export async function listAdminUsers({
 	db,
@@ -102,7 +131,7 @@ export async function listAdminUsers({
 }: AdminUserDeps): Promise<AdminUser[]> {
 	const users = await db
 		.selectFrom("users")
-		.select([...USER_COLUMNS, "oidc_subject", "created_at"])
+		.select([...USER_COLUMNS, "oidc_subject", "upstream_issuer", "created_at"])
 		.orderBy("display_name")
 		.orderBy("id")
 		.execute();
@@ -113,6 +142,7 @@ export async function listAdminUsers({
 	const active = await countActiveByWorkspace(db, config);
 	const byOwner = new Map(workspaces.map((row) => [row.owner_user_id, row]));
 	const facts = await loadImageFacts(db);
+	const siteNetworkMbit = await loadSiteNetworkMbit(db);
 	const defaults = {
 		homeGiB: config.WORKSPACE_HOME_SIZE_GIB,
 		dockerGiB: config.WORKSPACE_DOCKER_SIZE_GIB,
@@ -143,8 +173,15 @@ export async function listAdminUsers({
 				...flag,
 			},
 			dexLocal: isDexLocal(user, dexUserIds),
+			upstream: upstreamState(user),
 			workspace: workspace
-				? toWorkspaceSummary(workspace, active.get(workspace.id) ?? 0, facts, defaults)
+				? toWorkspaceSummary(
+						workspace,
+						active.get(workspace.id) ?? 0,
+						facts,
+						defaults,
+						siteNetworkMbit,
+					)
 				: null,
 		};
 	});
@@ -158,7 +195,10 @@ export async function loadAdminUser(
 	return (await listAdminUsers(deps)).find((user) => user.id === id) ?? null;
 }
 
-export type DisableRefusal = "self" | "not_found" | "last_administrator";
+/** The answer to a Remove of an account that was removed already. */
+const ALREADY_REMOVED = "This account was removed already.";
+
+type DisableRefusal = "self" | "not_found" | "last_administrator" | "removed";
 
 /**
  * Disable an account: end its sessions and preview sessions, and those
@@ -173,6 +213,8 @@ export async function disableUser(
 		targetId: string;
 		/** The request's metadata, recorded on the audit row as `user.enabled` does. */
 		metadata: Record<string, unknown>;
+		/** Refuse an account removed already, decided on the locked row (SPEC.md section 24.13). */
+		refuseRemoved?: boolean;
 		alsoInTransaction?: (trx: Kysely<Database>) => Promise<void>;
 	},
 ): Promise<{ ok: true } | { ok: false; reason: DisableRefusal }> {
@@ -186,12 +228,12 @@ export async function disableUser(
 	if (!before) return { ok: false, reason: "not_found" };
 
 	// Every effect and its audit row commit together (SPEC.md §24.11).
-	return db.transaction().execute(async (trx) => {
+	const result = await db.transaction().execute(async (trx) => {
 		// Lock every enabled administrator plus the target, so two administrators
 		// disabling each other at once cannot both succeed.
 		const locked = await trx
 			.selectFrom("users")
-			.select(["id", "role", "disabled_at"])
+			.select(["id", "role", "disabled_at", "upstream_issuer"])
 			.where((eb) =>
 				eb.or([
 					eb("id", "=", id),
@@ -202,6 +244,9 @@ export async function disableUser(
 			.forUpdate()
 			.execute();
 		const target = locked.find((user) => user.id === id);
+		if (input.refuseRemoved && target?.upstream_issuer === REMOVED_NAMESPACE) {
+			return { ok: false, reason: "removed" } as const;
+		}
 		const otherAdmins = locked.filter(
 			(user) =>
 				user.id !== id && user.role === "administrator" && user.disabled_at === null,
@@ -213,24 +258,16 @@ export async function disableUser(
 		) {
 			return { ok: false, reason: "last_administrator" } as const;
 		}
+		// The locked row decides: an Enable that committed since the first read must not be kept.
 		const now = new Date().toISOString();
 		await trx
 			.updateTable("users")
-			.set({ disabled_at: before.disabled_at ? undefined : now, updated_at: now })
+			.set({ disabled_at: target?.disabled_at ? undefined : now, updated_at: now })
 			.where("id", "=", id)
 			.execute();
 		// A launch through a linked course account belongs to the SSO account; its
 		// preview sessions go with it (SPEC.md section 5.3).
-		await trx
-			.deleteFrom("sessions")
-			.where((eb) => eb.or([eb("user_id", "=", id), eb("course_user_id", "=", id)]))
-			.execute();
-		await trx
-			.updateTable("preview_sessions")
-			.set({ revoked_at: now })
-			.where("user_id", "=", id)
-			.where("revoked_at", "is", null)
-			.execute();
+		await endSessions(trx, { userId: id, includeCourseLaunches: true });
 		await trx
 			.updateTable("workspaces")
 			.set({ desired_state: "stopped", updated_at: now })
@@ -247,6 +284,10 @@ export async function disableUser(
 		await input.alsoInTransaction?.(trx);
 		return { ok: true } as const;
 	});
+	// Committed: the gateway's cached lookups would let an ended preview run
+	// for two more seconds, as End every session also avoids.
+	if (result.ok) clearPreviewLookups();
+	return result;
 }
 
 /** The answer to a refused disable, shared by Disable and Remove. */
@@ -264,6 +305,8 @@ export function sendDisableRefusal(
 				"VALIDATION_FAILED",
 				"You cannot disable your own account.",
 			);
+		case "removed":
+			return sendError(reply, 409, "ACCOUNT_REMOVED", ALREADY_REMOVED);
 		case "last_administrator":
 			return sendError(
 				reply,

@@ -76,6 +76,14 @@ const NEVER = [
 	"POST /admin/ai/notice",
 	"POST /admin/ai/test",
 	"GET /admin/ai/models",
+	"GET /admin/incident",
+	"GET /admin/agent-keys",
+	"POST /admin/agent-keys/upload",
+	"DELETE /admin/agent-keys/:userId/:provider",
+	"POST /admin/audit/export",
+	"PUT /admin/incident/audit-hold",
+	"POST /admin/incident/end-sessions",
+	"PUT /admin/incident/staff-only",
 ];
 
 const ACCESS_AUDIENCES: Record<AccessClass, readonly Audience[]> = {

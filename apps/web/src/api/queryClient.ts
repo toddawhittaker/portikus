@@ -10,6 +10,8 @@ const GATE_CODES = new Set([
 	// Also the 409 of a share or live help start in a closed course; refetching
 	// the session then changes nothing, so it is harmless.
 	"COURSE_CLOSED",
+	// Staff only was turned on mid-session (SPEC.md section 5.1).
+	"STAFF_ONLY",
 ]);
 
 /**

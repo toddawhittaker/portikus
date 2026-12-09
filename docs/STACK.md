@@ -1144,7 +1144,7 @@ The required logical resources are:
 - cloud-init seed/configuration;
 - provider-specific network resources required to make the VM reachable.
 
-For the reference development environment, OpenTofu uses the **libvirt provider** and therefore owns resources such as the libvirt network and VM definition.
+For the reference development environment, OpenTofu uses the **libvirt provider** (`dmacvicar/libvirt` 0.9.9, pinned exactly in the module and both environments) and therefore owns resources such as the libvirt network and VM definition.
 
 A future deployment may use a different provider without changing the Portikus application architecture.
 
@@ -1155,7 +1155,8 @@ infra/tofu/
 ├── modules/
 │   └── platform-vm/
 └── environments/
-    └── dev-libvirt/
+    ├── dev-libvirt/          # the retired pilot; validated, never applied
+    └── rehearsal-libvirt/    # the rehearsal VM
 ```
 
 Future environments may be added only when needed, for example:

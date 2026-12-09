@@ -1,4 +1,8 @@
 import {
+	AgentKeyList,
+	type AgentKeyProvider,
+	type AgentKeyUploadRequest,
+	AgentKeyUploadResult,
 	AiSettingsView,
 	ModelListResponse,
 	TestAiResult,
@@ -6,6 +10,7 @@ import {
 	type UpdateAiSettingsRequest,
 } from "@portikus/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { z } from "zod";
 import { request, sendJson } from "../../api/request.js";
 import { notificationsKey } from "../../notifications/queries.js";
 
@@ -66,5 +71,46 @@ export function useTestSiteAlert() {
 		mutationFn: () =>
 			sendJson(TestSiteAlertResponse, "/admin/alerts/test-site-alert", {}),
 		onSuccess: () => client.invalidateQueries({ queryKey: notificationsKey }),
+	});
+}
+
+const agentKeysKey = ["admin", "agent-keys"] as const;
+
+/** Students' coding-agent provider keys, by hint only (SPEC.md section 10.6). */
+export function useAgentKeys() {
+	return useQuery({
+		queryKey: agentKeysKey,
+		queryFn: () => request(AgentKeyList, "/admin/agent-keys"),
+		retry: false,
+	});
+}
+
+export function useUploadAgentKeys() {
+	const client = useQueryClient();
+	return useMutation({
+		mutationFn: (body: AgentKeyUploadRequest) =>
+			sendJson(AgentKeyUploadResult, "/admin/agent-keys/upload", body),
+		// The body holds every key in the file; drop it as soon as nothing watches it.
+		gcTime: 0,
+		onSettled: () => client.invalidateQueries({ queryKey: agentKeysKey }),
+	});
+}
+
+export function useRevokeAgentKey() {
+	const client = useQueryClient();
+	return useMutation({
+		mutationFn: ({
+			userId,
+			provider,
+		}: {
+			userId: string;
+			provider: AgentKeyProvider;
+		}) =>
+			request(
+				z.undefined(),
+				`/admin/agent-keys/${encodeURIComponent(userId)}/${provider}`,
+				{ method: "DELETE" },
+			),
+		onSettled: () => client.invalidateQueries({ queryKey: agentKeysKey }),
 	});
 }

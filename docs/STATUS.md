@@ -58,6 +58,7 @@ that is not a gap in something built goes in a GitHub issue instead.
 - **Epic 88, security batch 6: workspaces and files.** Held directory handles, hard-link and zip limits, Git commands that run nothing a repository names, budgets on file relays and sockets, and no workspace text in logs or errors (SPEC.md sections 7.6, 11.2, 24.2 and 24.6).
 - **Epic 89, security batch 7: data and operations.** Restores that use only a checked private copy and void keys and invitations, a restore notice for administrators, the off-site copy's status on the Backups tab, student data deleted after an administrator's retention period unless held, step-up proofs for removing or renaming a second factor, a newer-Incus alert, `portikus versions` and a monthly pinned-versions report (SPEC.md sections 5.3, 24.4, 24.9, 24.12 and 25.10).
 - **Epic 90, fix batch.** Student processes no longer inherit the agent's `NODE_ENV`, a resumed chat's context meter starts from its saved figures, preview sockets work between a workspace's own ports, the file tab shows more image types and plays audio and video up to 50 MiB, price sources take a query string, a removed person is listed once, and a request caught by a sign-in gate's new session is sent again (SPEC.md sections 5.2, 5.3, 10.8, 11.6, 14.6, 18.1, 20.4 and 24.3).
+- **Epic 91, operations and hardening.** Per-student coding-agent provider keys, incident response actions (audit export and hold, end every session, staff only) and `portikus rotate-secrets`, an administrator's process stop and kill judged by the host through the controller (ADR 0087), LDAP carry-over and removal of single sign-on accounts, a per-workspace bandwidth cap, the reinstall list with Run now, admin search, linking that keeps a course removal in force, and libvirt provider 0.9 (SPEC.md sections 5.1 to 5.3, 10.6, 19.4, 20.1, 22.3, 24.8, 24.11 and 24.13).
 
 ## Open items
 
@@ -70,7 +71,6 @@ that is not a gap in something built goes in a GitHub issue instead.
 - A cross-site preview reset clears only partitioned storage, so a service worker survives it, and a student app's cookies in a cross-site frame work only if it sets `SameSite=None; Partitioned`.
 - Accepted (Epic 84): preview tabs bootstrap by navigation, so a service worker can see that ticket; a preview page can clear a helper's preview cookies; and a relay port reused within milliseconds could carry one helper request to another app (ADR 0086).
 - API-to-agent traffic is plain HTTP on the workspace bridge, protected by a per-workspace token and the network ACL; the student can read that token, and the control plane trusts none of the agent's claims (BROWSER-HANDLING.md section 11.2).
-- #2444 stays open: no broker the student cannot impersonate exists for decisions that trust an agent's reply; a proposal is #2646.
 - Accepted: an owner's reads of ordinary files follow a hard link out of the project; shared reads and secret-looking paths refuse multi-link files (SPEC.md section 24.6).
 - Accepted: a student with sudo can shield a program from the administrator's Stop by running it as root, or slow the process list with empty control groups (ADR 0037).
 - Blocking sites in open egress mode is best effort, domain fronting stays open in allow-list mode (ADRs 0038 and 0043), and while `nftables.service` is stopped only the Incus ACL protects the gateway.
@@ -79,11 +79,10 @@ that is not a gap in something built goes in a GitHub issue instead.
 - Some counters live in one API process and reset on restart: the log alerts' hourly counts, the certificate ask count, the per-workspace administrator-socket count, and the open language-server sockets.
 - Agent usage counts come from the workspace and can be forged, so they are for reporting only; the secret filter on shared projects is a deny list.
 - Accepted: Codex downloads rely on GitHub's digest and checksum file, with no signature check (ADR 0056).
-- Incident response for administrators: `docs/OPERATIONS.md` has a runbook for the actions that exist today, the inventory and proposal for the rest wait for the maintainer on #920, and the threat model stays private until Todd decides to publish it.
+- An open preview WebSocket outlives the session that opened it (#2728).
 
 ### Sign-in and courses
 
-- There is no LDAP carry-over and no SSO account removal, so setup refuses a directory change, and after an upstream issuer change a person whose subject matches an old account cannot claim an invitation until the administrator carries accounts over or removes the old one (#2690).
 - Stale LTI roster rows (`lti_roster_members`) for closed courses are kept after a student's retention deletion: they mirror the LMS, are replaced on the next sync and are not linked to users.
 - An account whose Portikus email differs from its Dex address cannot request a password reset.
 - Invitations have no course field, so bulk invitations add students without course membership.
@@ -92,7 +91,6 @@ that is not a gap in something built goes in a GitHub issue instead.
 - Changing `PORTIKUS_ADMIN_EMAIL` after the local administrator exists does nothing; run `portikus reset-admin --email`.
 - A site has one Dex connector (SPEC.md section 5.1).
 - A roster host outside the registration's own addresses must be added to `serviceOrigins` and to the egress list by the operator (SPEC.md section 24.1).
-- Linking accounts can move a membership onto an account removed from that course (#2707).
 - Accepted: a course user who can edit their LMS email can choose their workspace label.
 - Three role checks that grant no data are written as "not a student": `apps/api/src/courses/profile.ts`, `packages/auth/src/dex-import.ts` and `packages/auth/src/sessions.ts`.
 
@@ -108,6 +106,8 @@ that is not a gap in something built goes in a GitHub issue instead.
 - An abort during the Docker seed copy or instance create does not cancel the Incus operation, though a retry adopts it (ADR 0034); an in-container edit that times out runs until it exits.
 - Files in the workspace's tmpfs `/tmp` count as memory and can raise the memory flag, and the language servers' output buffers in the agent are unbounded; the harm stays in the student's container.
 - The grace and idle stops leave a workspace with no instance name in stopping until the stop timeout.
+- The worker holds a database connection for each in-flight administrator stop (up to about 13.5 s); a `claimed_at` column would let it call the controller outside the transaction.
+- On tmux 3.4 hosts, a chat agent switch in a directory containing `$` starts in the home directory (the image's tmux 3.5a is not affected).
 - Recovery storage is measured two ways: the API sums raw bytes, the worker's retention counts block-rounded sizes.
 
 ### Files, editor and terminals
@@ -146,7 +146,6 @@ that is not a gap in something built goes in a GitHub issue instead.
 
 - A model on the institution's own network cannot be reached, because the proxy refuses private ranges and plain HTTP (#2097, not planned).
 - The MCP server accepts only API keys; Dex sign-in for OAuth clients is #2070.
-- Institution-provided coding-agent access is off in production until per-student provider keys exist (#2624).
 - The price check sends fetched pricing text to the model unmasked; it is public, and the administrator accepts each proposal.
 
 ### Interface and accessibility
@@ -165,8 +164,10 @@ that is not a gap in something built goes in a GitHub issue instead.
 - Purge keeps setup's `squid.conf`, so Squid stays disabled until restored, and keeps `distrobuilder`; a connection to a newly blocked site already through Squid keeps working until it closes.
 - Accepted: setup fetches a provider's discovery document directly as root, not through Squid (ADR 0059).
 - The shared coding-agent tools arrive only when setup runs, about two minutes after an upgrade restart.
+- The setup lock's file descriptor is inherited by children of the play; harmless today, but a long-lived child would block later setups.
+- A vCPU or memory change to a libvirt VM that has a snapshot fails and leaves the VM shut off; delete the snapshot first (provider 0.9).
+- pve1-dev's `make infra-check` fails debconf scenario `ui-cache-existing-file` on its ZFS-backed Docker storage (host only; CI passes).
 - Certificates: only Cloudflare DNS-01 is tested end to end, re-applying the same settings keeps the old certificate until renewal, split-horizon DNS can make a public name read as private, and the internal authority's 12-hour certificates show the red expiry notice.
-- The debconf scenario `ui-cache-existing-file` fails on a development host, depending on free disk.
 - The alerts job and `postinst` still read an old `alerts.env` on upgrade, though no install has one.
 - The full-class load test on the empty production VM has not run, and no nightly rehearsal has yet run the noisy-neighbour phase.
 - The local backup units, the image job and the lvm role's units keep weaker sandboxes until a rehearsal tests the shared baseline (SPEC.md section 24.1).
@@ -180,9 +181,11 @@ that is not a gap in something built goes in a GitHub issue instead.
 - `e2e/chat-context-meter.spec.ts` "the readouts fit the row and pass axe at 420 px" fails about half the time.
 - No browser test covers a side conversation ending on `/clear` or an agent swap, or Codex's read-only rows in the side pane.
 - Under heavy load some chat specs time out and pass alone, `e2e/guard-settings.spec.ts` once failed on retry, and Docker churn can cause `net::ERR_NETWORK_CHANGED`. The workspace-agent unit suite depends on order under `--sequence.shuffle`.
+- `e2e/terminal-webgl.spec.ts` "box-drawing characters fill their cells" failed in two full runs but passes 10 of 10 alone and in its project at 4 workers, and "a link in the output is found and opened on the canvas" failed once in a 4-worker mixed run; both read as load flakes. `e2e/admin-backup-key.spec.ts` now holds the backup channel lock, since a host report from another spec mid-test closed its upload dialog.
 - In Playwright the sign-in or admin page sometimes never renders under repeat load; it was not reproduced in Epic 90, and the diagnosis is on #2642.
 - Only the per-key rate limiter's 429 writes no audit row (accepted).
 - The rehearsal smoke skips one check, because a packaged host has no `workspace.sh`.
+- `make install-test KEEP_VM=1` leaves the restored backup's workspace on the kept VM.
 - `infra/tests/first-signin-remote.sh` has not run against a VM; the nightly run cannot sign in to a release older than the first that ships it, and its GitHub report needs the desktop keyring unlocked.
 - Nothing checks that the guides and the in-app Help agree, and the documentation images show scripted data.
 - The build script for `design/mockups/portikus-console.css` is not committed, and `design/system/components/index.d.ts` still declares the deleted `DialogTrigger`.

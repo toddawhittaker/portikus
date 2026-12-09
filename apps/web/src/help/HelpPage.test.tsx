@@ -161,6 +161,7 @@ test("the student part has one anchored topic per section, keyboard included", (
 		"student-layout",
 		"student-phone",
 		"student-keep-running",
+		"student-rebuild",
 		"student-terminals",
 		"student-claude-chat",
 		"student-codex-chat",
@@ -292,4 +293,31 @@ test("the admin help explains invitations and the CSV import, right after findin
 	]) {
 		expect(text).toContain(phrase);
 	}
+});
+
+test("the admin help says how to find a setting, and names the Users tab for the Network column", async () => {
+	const ids = ADMIN_HELP.topics.map((topic) => topic.id);
+	expect(ids.indexOf("admin-search")).toBeGreaterThan(ids.indexOf("admin-invitations"));
+
+	stub("administrator");
+	renderApp("/admin/help");
+	const find = await screen.findByRole("heading", { level: 3, name: "Find a setting" });
+	expect(find.id).toBe("admin-search");
+	const text = find.closest("section")?.textContent ?? "";
+	for (const phrase of [
+		"Search settings",
+		"smtp",
+		"idle",
+		"/",
+		"Escape",
+		"never people",
+	]) {
+		expect(text, phrase).toContain(phrase);
+	}
+
+	const storage = (
+		await screen.findByRole("heading", { level: 3, name: "Storage and limits" })
+	).closest("section")?.textContent;
+	expect(storage).toContain("column of the Users tab");
+	expect(storage).not.toContain("Workspaces tab");
 });

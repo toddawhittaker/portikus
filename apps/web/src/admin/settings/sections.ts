@@ -6,6 +6,7 @@ export const SECTIONS = {
 	aup: { id: "settings-aup", title: "Acceptable use" },
 	retention: { id: "settings-retention", title: "Student data" },
 	mail: { id: "settings-mail", title: "Email and alerts" },
+	incident: { id: "settings-incident", title: "Incident controls" },
 } as const;
 
 export type SettingsSection = (typeof SECTIONS)[keyof typeof SECTIONS];

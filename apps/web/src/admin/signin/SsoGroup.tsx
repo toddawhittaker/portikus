@@ -252,12 +252,7 @@ function SsoChange({ view, busy }: { view: SigninView; busy: boolean }) {
 	}
 
 	return (
-		<form
-			className="grid gap-5"
-			noValidate
-			aria-labelledby="admin-signin-sso"
-			onSubmit={submit}
-		>
+		<form className="grid gap-5" noValidate onSubmit={submit}>
 			<SsoFields
 				form={form}
 				view={view}

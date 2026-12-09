@@ -166,6 +166,12 @@ export const AdminUser = z.object({
 	workspace: AdminWorkspaceSummary.nullable(),
 	/** A Dex local password this site manages: Reset password and Remove apply. */
 	dexLocal: z.boolean(),
+	/**
+	 * A single sign-on or LDAP account through Dex: Remove applies while it is
+	 * "active", and a "removed" one can never be enabled again (SPEC.md
+	 * section 24.13). Null for any other account.
+	 */
+	upstream: z.enum(["active", "removed"]).nullable(),
 	/** An administrator's hold: retention never deletes this account (SPEC.md §25.10). */
 	retentionHold: z.boolean(),
 });

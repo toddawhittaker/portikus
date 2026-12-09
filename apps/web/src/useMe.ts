@@ -1,4 +1,4 @@
-import { COURSE_CLOSED_PATH, MeResponse } from "@portikus/contracts";
+import { COURSE_CLOSED_PATH, MeResponse, STAFF_ONLY_PATH } from "@portikus/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, request, SessionEndedError } from "./api/request.js";
 import { editorSettingsKey } from "./editor/settingsQueries.js";
@@ -6,7 +6,7 @@ import { paneZoomsFor } from "./layout/paneZoomKeeper.js";
 
 export type MeUser = MeResponse;
 
-export { COURSE_CLOSED_PATH };
+export { COURSE_CLOSED_PATH, STAFF_ONLY_PATH };
 
 export type MeState =
 	| { status: "loading" }
@@ -60,8 +60,11 @@ export function gatePath(
 	| "/change-password"
 	| "/acceptable-use"
 	| typeof COURSE_CLOSED_PATH
+	| typeof STAFF_ONLY_PATH
 	| null {
 	if (me.status !== "authenticated") return null;
+	// First, as on the server: a student meets nothing else while the site is staff only.
+	if (me.user.staffOnly) return STAFF_ONLY_PATH;
 	if (me.user.secondFactor === "verify") return "/second-factor";
 	if (me.user.mustChangePassword) return "/change-password";
 	if (me.user.secondFactor === "enrol") return "/second-factor";

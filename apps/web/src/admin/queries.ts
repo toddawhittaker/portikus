@@ -355,6 +355,13 @@ export function useRemoveDexUser() {
 	);
 }
 
+/** Remove a single sign-on or LDAP account for good (SPEC.md section 24.13). */
+export function useRemoveSsoUser() {
+	return useDexWrite(({ userId }: { userId: string }) =>
+		request(AdminUser, `/admin/users/${userId}/remove`, { method: "POST" }),
+	);
+}
+
 export function useUpdateQuota() {
 	return useAdminWrite(
 		({ workspaceId, quota }: { workspaceId: string; quota: QuotaConfig }) => ({

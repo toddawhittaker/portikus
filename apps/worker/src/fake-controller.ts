@@ -8,6 +8,8 @@ import type {
 	GrowVolumesResponse,
 	HostSnapshot,
 	InstanceProcess,
+	InstanceSignalRequest,
+	InstanceSignalResponse,
 	InstanceUsage,
 	KeptVolumesResponse,
 	ListInstancesResponse,
@@ -111,7 +113,7 @@ export class FakeControllerClient implements ControllerClient {
 			totalBytes: 90 * 2 ** 30,
 			metadataPercent: null,
 		},
-		profileLimits: { cpu: "2", memory: "4GB", processes: "2000" },
+		profileLimits: { cpu: "2", memory: "4GB", processes: "2000", network: "200Mbit" },
 		image: { fingerprint: "abc123", serial: "2026.09.9" },
 		instances: [],
 		rates: null,
@@ -157,6 +159,18 @@ export class FakeControllerClient implements ControllerClient {
 		this.calls.push({ method: "processes", args: [name, budgetMs] });
 		if (this.processesResult instanceof Error) throw this.processesResult;
 		return this.processesResult;
+	}
+
+	signalResult: InstanceSignalResponse | Error = { outcome: "exited" };
+
+	async signalProcess(
+		name: string,
+		pid: number,
+		req: InstanceSignalRequest,
+	): Promise<InstanceSignalResponse> {
+		this.calls.push({ method: "signalProcess", args: [name, pid, req] });
+		if (this.signalResult instanceof Error) throw this.signalResult;
+		return this.signalResult;
 	}
 
 	/** Set to an Error to make limit writes fail. */

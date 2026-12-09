@@ -13,6 +13,7 @@ import { type Database, notifyAdministrators, recordAudit } from "@portikus/db";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { type Kysely, sql } from "kysely";
 import { revokeKeysAtSignIn } from "../api-keys/actions.js";
+import { REMOVED_NAMESPACE } from "../site/removed-namespace.js";
 import { claimInvitation } from "./invitations.js";
 
 /**
@@ -79,7 +80,7 @@ const ISSUER_CHANGED_ALERT = {
 async function boundElsewhere(
 	db: Kysely<Database>,
 	input: SignInInput,
-): Promise<string | null> {
+): Promise<{ id: string; removed: boolean } | null> {
 	const { identity, upstreamIssuer } = input;
 	if (input.method !== "oidc" || !upstreamIssuer) return null;
 	const bound = await db
@@ -89,7 +90,8 @@ async function boundElsewhere(
 		.where("oidc_subject", "=", identity.subject)
 		.executeTakeFirst();
 	if (!bound || bound.upstream_issuer === null) return null;
-	return bound.upstream_issuer === upstreamIssuer ? null : bound.id;
+	if (bound.upstream_issuer === upstreamIssuer) return null;
+	return { id: bound.id, removed: bound.upstream_issuer === REMOVED_NAMESPACE };
 }
 
 /**
@@ -156,8 +158,20 @@ export async function completeSignIn(
 	input: SignInInput,
 ): Promise<SignInResult> {
 	const { identity, role, loginMetadata } = input;
-	const heldBy = await boundElsewhere(db, input);
-	if (heldBy !== null) {
+	const bound = await boundElsewhere(db, input);
+	// A removed account is refused as a disabled one: there is nothing to carry over.
+	if (bound?.removed) {
+		await recordAudit(db, {
+			actor: `user:${bound.id}`,
+			target: bound.id,
+			action: "auth.login",
+			result: "denied",
+			metadata: { ...loginMetadata, reason: "removed" },
+		});
+		return { ok: false, reason: "disabled", userId: bound.id };
+	}
+	if (bound !== null) {
+		const heldBy = bound.id;
 		const alerted = await refusedSinceCarryOver(db, heldBy);
 		await recordAudit(db, {
 			actor: `subject:${identity.subject}`,

@@ -185,6 +185,7 @@ describe("sessionGate (SPEC.md sections 5.1, 5.3 and 24.13)", () => {
 		mustAcceptUse: false,
 		secondFactor: null,
 		postCourse: false,
+		staffOnly: false,
 	} as const;
 	const gate = (user: Partial<Parameters<typeof sessionGate>[0]>) =>
 		sessionGate({ ...clear, ...user })?.code;
@@ -199,6 +200,22 @@ describe("sessionGate (SPEC.md sections 5.1, 5.3 and 24.13)", () => {
 		expect(gate({ secondFactor: "enrol" })).toBe("SECOND_FACTOR_REQUIRED");
 		expect(gate({ secondFactor: "verify" })).toBe("SECOND_FACTOR_REQUIRED");
 		expect(gate({ postCourse: true })).toBe("COURSE_CLOSED");
+		expect(gate({ staffOnly: true })).toBe("STAFF_ONLY");
+	});
+
+	test("the staff-only gate comes before every other gate, with its message", () => {
+		const all = {
+			mustChangePassword: true,
+			mustAcceptUse: true,
+			secondFactor: "verify",
+			postCourse: true,
+			staffOnly: true,
+		} as const;
+		expect(sessionGate(all)).toEqual({
+			code: "STAFF_ONLY",
+			message:
+				"Portikus is open to staff only right now. Your work is kept. Try again later.",
+		});
 	});
 
 	test("the post-course gate comes after every sign-in gate", () => {

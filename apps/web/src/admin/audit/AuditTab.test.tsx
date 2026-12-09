@@ -43,6 +43,7 @@ function person(id: string, displayName: string, email: string | null) {
 		disabledAt: null,
 		shutdownGraceSeconds: null,
 		dexLocal: false,
+		upstream: null,
 		retentionHold: false,
 		preferredUsername: null,
 		issuer: null,
@@ -659,4 +660,45 @@ test("the Via column shows the key's start for a row made with an API key", asyn
 		within(screen.getByTestId("audit-row-10")).getByTestId("audit-via").textContent,
 	).toBe("Assistant");
 	expect(screen.getByRole("columnheader", { name: /^Via/ })).toBeDefined();
+});
+
+test("Download exports the filters now applied, not the page and not unapplied typing", async () => {
+	const fetch = stubAudit((url) => {
+		if (url === "/me/step-up") {
+			return json(200, { needed: false, windowExpiresAt: null, passkey: false });
+		}
+		if (url === "/admin/audit/export") {
+			return new Response('{"id":7}\n', {
+				status: 200,
+				headers: {
+					"content-type": "application/x-ndjson",
+					"content-disposition":
+						'attachment; filename="portikus-audit-2026-12-08.jsonl"',
+				},
+			});
+		}
+		return json(200, { events: [event(7)], nextBefore: 7 });
+	});
+	URL.createObjectURL = vi.fn(() => "blob:audit");
+	URL.revokeObjectURL = vi.fn();
+	const saved = vi
+		.spyOn(HTMLAnchorElement.prototype, "click")
+		.mockImplementation(() => {});
+
+	renderTab("/admin/audit?action=workspace.");
+	await screen.findByTestId("audit-row-7");
+	// Typing a different filter without applying it does not change what is exported.
+	fireEvent.change(screen.getByTestId("audit-filter-action"), {
+		target: { value: "user." },
+	});
+	fireEvent.click(screen.getByTestId("audit-export"));
+	const dialog = await screen.findByTestId("audit-export-dialog");
+	expect(dialog.textContent).toContain("matches the filters now applied");
+	fireEvent.click(within(dialog).getByTestId("dialog-confirm"));
+	await waitFor(() => expect(saved).toHaveBeenCalledTimes(1));
+
+	const sent = fetch.mock.calls.find((call) => call[0] === "/admin/audit/export");
+	expect(sent?.[1]?.method).toBe("POST");
+	expect(JSON.parse(String(sent?.[1]?.body))).toEqual({ action: "workspace." });
+	saved.mockRestore();
 });

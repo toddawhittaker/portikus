@@ -35,6 +35,7 @@ import {
 	type BulkConfirm,
 	olderImageTargets,
 } from "./users/BulkActions.js";
+import { EndAllSessions } from "./users/EndAllSessions.js";
 import { type AccountFilters, isFiltered, NO_FILTERS } from "./users/filters.js";
 import { ImportAccounts } from "./users/ImportAccounts.js";
 import { InvitedRows, InviteUser } from "./users/Invitations.js";
@@ -200,6 +201,7 @@ export function WorkspacesTab({ currentUserId }: { currentUserId: string }) {
 							Rebuild all on older images…
 						</Button>
 					) : null}
+					<EndAllSessions />
 					<AddPeople dexUsers={users.data?.dexUsers === true} />
 				</>
 			}
@@ -390,6 +392,9 @@ export function WorkspacesTab({ currentUserId }: { currentUserId: string }) {
 											home stay.
 										</Toggletip>
 									</SortHeader>
+									<th scope="col" data-testid="admin-network-heading">
+										Network
+									</th>
 									<SortHeader
 										column="activity"
 										label="Activity"

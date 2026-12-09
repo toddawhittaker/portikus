@@ -45,10 +45,16 @@ export const PAYLOADS: Record<string, object> = {
 	"PUT /me/profile": { github: null },
 	"PUT /admin/settings": { logLevel: null },
 	"POST /admin/ai/notice": { noticeVersion: AI_NOTICE_VERSION },
+	"POST /admin/agent-keys/upload": {
+		provider: "openai",
+		csv: "login,key\r\nnobody@example.edu,short\r\n",
+	},
 	"PUT /courses/:courseId/profile": { profile: "traditional" },
 	"PUT /admin/courses/:courseId/profile": { profile: "traditional" },
 	"PUT /admin/users/:id/settings": { shutdownGraceSeconds: null },
 	"PUT /admin/users/:id/retention-hold": { hold: false },
+	"PUT /admin/incident/audit-hold": { on: false },
+	"PUT /admin/incident/staff-only": { on: false },
 	"POST /admin/dex-users": {
 		name: "New Person",
 		email: "new@example.edu",

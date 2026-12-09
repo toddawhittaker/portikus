@@ -112,7 +112,8 @@ export function bulkApplies(
 		case "disable":
 			return user.disabledAt === null && user.id !== currentUserId;
 		case "enable":
-			return user.disabledAt !== null;
+			// A removed single sign-on or LDAP account is never enabled again (SPEC.md section 24.13).
+			return user.disabledAt !== null && user.upstream !== "removed";
 		case "archive":
 			return user.workspace !== null && user.workspace.archivedAt === null;
 		case "unarchive":

@@ -1,8 +1,10 @@
 import { Icon, type IconName } from "@portikus/ui";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useId, useState } from "react";
+import { useMediaQuery } from "../common/useMediaQuery.js";
 import { attentionOf } from "./health/attention.js";
 import { useHealthGlance } from "./health/queries.js";
+import { AdminSearch, PHONE } from "./search/AdminSearch.js";
 import { ADMIN_TAB_GROUPS, ADMIN_TAB_LABEL, type AdminTab } from "./tabs.js";
 
 const TAB_ICON: Record<AdminTab, IconName> = {
@@ -28,17 +30,21 @@ const TAB_ICON: Record<AdminTab, IconName> = {
 /**
  * The tabs, as a grouped rail beside the admin content. They are links, so
  * each tab has an address. On a phone the rail folds into one control naming
- * the open tab, which opens the tabs as a grouped list. The Root shell tab shows only on a server that
- * offers root shells (ADR 0051).
+ * the open tab, which opens the tabs as a grouped list, with the search box
+ * above it (elsewhere the search box is in the header, SPEC.md section 20.1).
+ * The Root shell tab shows only on a server that offers root shells (ADR 0051).
  */
 export function AdminNav({
 	tab,
 	rootShell,
+	ldap,
 }: {
 	tab: AdminTab | null;
 	rootShell: boolean;
+	ldap: boolean;
 }) {
 	const listId = useId();
+	const phone = useMediaQuery(PHONE);
 	const [open, setOpen] = useState(false);
 	// A chosen tab closes the phone menu.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: closes on a tab change only
@@ -51,6 +57,7 @@ export function AdminNav({
 		<nav
 			aria-label="Administration"
 			className="pk-adminnav"
+			data-admin-scope=""
 			data-open={open ? "" : undefined}
 			onKeyDown={(event) => {
 				if (event.key === "Escape" && open) {
@@ -59,6 +66,9 @@ export function AdminNav({
 				}
 			}}
 		>
+			{phone ? (
+				<AdminSearch tab={tab} rootShell={rootShell} ldap={ldap} placement="rail" />
+			) : null}
 			<button
 				type="button"
 				id={`${listId}-toggle`}

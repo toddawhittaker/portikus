@@ -20,7 +20,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vit
 import { pruneAgentUsage, storeAgentUsage } from "./agent-usage.js";
 import { createAlertSources } from "./alert-sources.js";
 import { createAlertForwarder } from "./alerts.js";
-import { pruneAuditEvents, startAuditRetention } from "./audit-retention.js";
+import {
+	createAuditRetention,
+	pruneAuditEvents,
+	startAuditRetention,
+} from "./audit-retention.js";
 import { backupVmTick, pullRequest } from "./backups.js";
 import { createEgressSync } from "./egress.js";
 import { FakeControllerClient } from "./fake-controller.js";
@@ -241,12 +245,14 @@ beforeAll(async () => {
 	await sql
 		.raw(`DROP ROLE IF EXISTS "${role}"; CREATE ROLE "${role}" NOLOGIN`)
 		.execute(tdb.db);
-	// The owner stands in for portikus, which migrates and so owns the tables.
+	// The owner stands in for portikus, which migrates and so owns the tables;
+	// the retention function deletes from audit_events and reads the hold in settings.
 	await sql
 		.raw(
 			`DROP ROLE IF EXISTS "${owner}"; CREATE ROLE "${owner}" NOLOGIN;
 			GRANT CREATE ON SCHEMA public TO "${owner}";
-			ALTER TABLE audit_events OWNER TO "${owner}"`,
+			ALTER TABLE audit_events OWNER TO "${owner}";
+			ALTER TABLE settings OWNER TO "${owner}"`,
 		)
 		.execute(tdb.db);
 	for (const part of grantsFor(role, owner)) await sql.raw(part).execute(tdb.db);
@@ -573,6 +579,68 @@ describe.skipIf(skip)("the worker's role", () => {
 			await expect(worker.deleteFrom("audit_events").execute()).rejects.toThrow(
 				/permission denied/,
 			);
+		});
+
+		test("the daily sweep deletes nothing while the retention hold is on (SPEC.md section 24.11)", async () => {
+			await addEvent(400);
+			await addEvent(1);
+			await tdb.db
+				.insertInto("settings")
+				.values({ id: 1, shutdown_grace_seconds: 600, audit_retention_hold: true })
+				.onConflict((oc) => oc.column("id").doUpdateSet({ audit_retention_hold: true }))
+				.execute();
+			const { logger, lines } = collectingLogger();
+			try {
+				await createAuditRetention({ db: worker, logger })();
+				expect(await ages()).toEqual([1, 400]);
+				expect(lines.map((l) => l.msg)).toEqual([
+					"audit retention is on hold; no audit rows were deleted",
+				]);
+
+				await tdb.db
+					.updateTable("settings")
+					.set({ audit_retention_hold: false })
+					.execute();
+				await createAuditRetention({ db: worker, logger })();
+				expect(await ages()).toEqual([1]);
+			} finally {
+				await tdb.db
+					.updateTable("settings")
+					.set({ audit_retention_hold: false })
+					.execute();
+			}
+		});
+
+		test("the function itself deletes nothing while the retention hold is on, so the worker cannot get past the hold (SPEC.md sections 24.9, 24.11)", async () => {
+			await addEvent(400);
+			await addEvent(1);
+			const call = async () =>
+				(
+					await sql<{
+						n: number;
+					}>`select public.prune_audit_events(10000) as n`.execute(worker)
+				).rows[0]?.n;
+			await tdb.db
+				.insertInto("settings")
+				.values({ id: 1, shutdown_grace_seconds: 600, audit_retention_hold: true })
+				.onConflict((oc) => oc.column("id").doUpdateSet({ audit_retention_hold: true }))
+				.execute();
+			try {
+				expect(await call()).toBe(0);
+				expect(await ages()).toEqual([1, 400]);
+
+				await tdb.db
+					.updateTable("settings")
+					.set({ audit_retention_hold: false })
+					.execute();
+				expect(await call()).toBe(1);
+				expect(await ages()).toEqual([1]);
+			} finally {
+				await tdb.db
+					.updateTable("settings")
+					.set({ audit_retention_hold: false })
+					.execute();
+			}
 		});
 
 		test("deletes every old row when the batch size is zero", async () => {

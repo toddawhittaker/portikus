@@ -84,6 +84,14 @@ test("LDAP shows read-only with the dpkg-reconfigure note", async () => {
 	expect(screen.queryByRole("radio", { name: /LDAP/ })).toBeNull();
 });
 
+test("the form does not repeat the group's name as a second landmark", async () => {
+	serve({ current: CURRENT, job: null, lastTest: null });
+	renderWithQuery(<SsoGroup />);
+	await screen.findByLabelText("Client secret");
+	expect(screen.getAllByRole("region", { name: "Single sign-on" })).toHaveLength(1);
+	expect(screen.queryByRole("form")).toBeNull();
+});
+
 test("the secret is write-only and Apply asks first, naming the lockout risk", async () => {
 	const fetch = serve({ current: CURRENT, job: null, lastTest: null });
 	renderWithQuery(<SsoGroup />);

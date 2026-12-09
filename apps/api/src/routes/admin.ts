@@ -38,6 +38,7 @@ import type { ServerDeps } from "../deps.js";
 import { parseOr400, sendError, UuidParam } from "../http.js";
 import { requestMetadata } from "../sessions/start-session.js";
 import { requireStepUp } from "../sessions/step-up.js";
+import { REMOVED_NAMESPACE } from "../site/removed-namespace.js";
 import { knownCodeHelpLanguages } from "../site/switches.js";
 import { workspaceViews } from "../workspaces/workspace-view.js";
 import { closeLanguageServerSockets } from "./language-servers.js";
@@ -268,6 +269,8 @@ function applyAcceptableUse(
 }
 
 const adminOnly = { preHandler: requireRole("administrator") };
+
+const ACCOUNT_REMOVED = "This account was removed and cannot be enabled again.";
 
 /** Administrator-only views and settings (SPEC.md §5.2, §6.4). */
 export function registerAdminRoutes(app: FastifyInstance, deps: ServerDeps): void {
@@ -539,9 +542,12 @@ export function registerAdminRoutes(app: FastifyInstance, deps: ServerDeps): voi
 		const id = params.id;
 		const target = await db
 			.selectFrom("users")
-			.select(["role", "disabled_at"])
+			.select(["role", "disabled_at", "upstream_issuer"])
 			.where("id", "=", id)
 			.executeTakeFirst();
+		if (target?.upstream_issuer === REMOVED_NAMESPACE) {
+			return sendError(reply, 409, "ACCOUNT_REMOVED", ACCOUNT_REMOVED);
+		}
 		const staffReenable = isStaff(target?.role) && target?.disabled_at != null;
 		// Re-enabling a staff account is a listed sensitive action (SPEC.md section 5.3).
 		if (
@@ -556,9 +562,19 @@ export function registerAdminRoutes(app: FastifyInstance, deps: ServerDeps): voi
 				.updateTable("users")
 				.set({ disabled_at: null, updated_at: now })
 				.where("id", "=", id)
+				// A Remove that committed since the check above still wins.
+				.where("upstream_issuer", "is distinct from", REMOVED_NAMESPACE)
 				.returning(USER_COLUMNS)
 				.executeTakeFirst();
-			if (!row) return null;
+			if (!row) {
+				// The row is there but the guard held it: a Remove won the race.
+				const exists = await trx
+					.selectFrom("users")
+					.select("id")
+					.where("id", "=", id)
+					.executeTakeFirst();
+				return exists ? ("removed" as const) : null;
+			}
 			// No link sent before the disable comes back with the account.
 			await revokeAccountEmailTokens(trx, id);
 			await recordAudit(trx, {
@@ -580,6 +596,9 @@ export function registerAdminRoutes(app: FastifyInstance, deps: ServerDeps): voi
 			}
 			return row;
 		});
+		if (updated === "removed") {
+			return sendError(reply, 409, "ACCOUNT_REMOVED", ACCOUNT_REMOVED);
+		}
 		if (!updated) {
 			return sendError(reply, 404, "NOT_FOUND", "User not found");
 		}

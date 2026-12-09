@@ -53,6 +53,7 @@ const STUDENT_ROW = {
 	disabledAt: null,
 	shutdownGraceSeconds: 30,
 	dexLocal: false,
+	upstream: null,
 	retentionHold: false,
 	preferredUsername: null,
 	issuer: null,
@@ -78,6 +79,7 @@ const ADMIN_ROW = {
 	disabledAt: "2026-01-01T00:00:00.000Z",
 	shutdownGraceSeconds: null,
 	dexLocal: false,
+	upstream: null,
 	retentionHold: false,
 	preferredUsername: null,
 	issuer: null,
@@ -539,4 +541,132 @@ test("the tabs sit under the app header and before main, and the h1 stays", asyn
 	// The outline still starts with an h1 that names <main>.
 	const h1 = screen.getByRole("heading", { level: 1, name: "Administration" });
 	expect(main.getAttribute("aria-labelledby")).toBe(h1.id);
+});
+
+test("the header holds the search box, which finds a section and opens its tab", async () => {
+	stubAdmin(600);
+
+	const { router } = renderApp("/admin/users");
+
+	const nav = await screen.findByRole("navigation", { name: "Administration" });
+	const box = screen.getByRole("combobox", { name: "Search settings" });
+	expect(screen.getByTestId("app-header").contains(box)).toBe(true);
+	expect(nav.contains(box)).toBe(false);
+	box.focus();
+	fireEvent.change(box, { target: { value: "idle" } });
+	fireEvent.keyDown(box, { key: "Enter" });
+
+	await waitFor(() => expect(router.state.location.pathname).toBe("/admin/settings"));
+	expect(router.state.location.hash).toBe("settings-stop");
+	await waitFor(() => expect(document.activeElement?.id).toBe("settings-stop"));
+});
+
+test("an address with a section in it lands on that section when the page opens", async () => {
+	stubAdmin(600);
+
+	renderApp("/admin/settings#settings-aup");
+
+	await waitFor(() => expect(document.activeElement?.id).toBe("settings-aup"));
+});
+
+test("an address that does not decode opens the page and names no section", async () => {
+	stubAdmin(600);
+
+	renderApp("/admin/settings#100%");
+
+	expect(
+		await screen.findByRole("heading", { level: 2, name: "Settings" }),
+	).toBeTruthy();
+	expect(screen.getByRole("combobox", { name: "Search settings" })).toBeTruthy();
+	expect(document.activeElement?.id).not.toBe("100%");
+});
+
+test("an address names only a section the index knows, of the tab it is on", async () => {
+	stubAdmin(600);
+
+	// The page's own title has an id, and so does a section of another tab.
+	renderApp("/admin/settings#admin-title");
+	await screen.findByRole("heading", { level: 2, name: "Settings" });
+	await new Promise((resolve) => setTimeout(resolve, 100));
+	expect(document.activeElement?.id).not.toBe("admin-title");
+});
+
+test("Back and Forward to an address with a section land on it", async () => {
+	stubAdmin(600);
+	const { router } = renderApp("/admin/settings#settings-aup");
+	await waitFor(() => expect(document.activeElement?.id).toBe("settings-aup"));
+
+	await act(() =>
+		router.navigate({
+			to: "/admin/$tab",
+			params: { tab: "settings" },
+			hash: "settings-mail",
+		}),
+	);
+	await waitFor(() => expect(document.activeElement?.id).toBe("settings-mail"));
+
+	act(() => router.history.back());
+	await waitFor(() => expect(document.activeElement?.id).toBe("settings-aup"));
+});
+
+test("a slow sign-in check does not use up the wait for the section", async () => {
+	const answer = stubAdmin(600).getMockImplementation();
+	let release = () => {};
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+			if (String(input) === "/auth/me") await gate;
+			return answer?.(input, init);
+		}),
+	);
+	vi.useFakeTimers({
+		toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance"],
+	});
+	try {
+		renderApp("/admin/settings#settings-aup");
+		// Longer than the wait for a section, before the page is drawn at all.
+		act(() => {
+			vi.advanceTimersByTime(6000);
+		});
+		release();
+		await waitFor(() => {
+			act(() => {
+				vi.advanceTimersByTime(50);
+			});
+			expect(document.activeElement?.id).toBe("settings-aup");
+		});
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+test("the LDAP carry-over is searchable only when LDAP is the provider in force", async () => {
+	stubAdmin(600);
+	renderApp("/admin/users");
+	const box = await screen.findByRole("combobox", { name: "Search settings" });
+	box.focus();
+	fireEvent.change(box, { target: { value: "new directory" } });
+	expect(
+		screen.queryByRole("option", { name: /Moving to a new directory/ }),
+	).toBeNull();
+});
+
+test("on a phone the search box moves from the header into the rail", async () => {
+	stubAdmin(600);
+	vi.stubGlobal("matchMedia", (query: string) => ({
+		matches: query === "(width < 35rem)",
+		media: query,
+		addEventListener: () => {},
+		removeEventListener: () => {},
+	}));
+
+	renderApp("/admin/users");
+
+	const nav = await screen.findByRole("navigation", { name: "Administration" });
+	const box = within(nav).getByRole("combobox", { name: "Search settings" });
+	expect(screen.getByTestId("app-header").contains(box)).toBe(false);
+	expect(screen.getAllByRole("combobox", { name: "Search settings" })).toHaveLength(1);
 });

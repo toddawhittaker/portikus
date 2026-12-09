@@ -27,6 +27,7 @@ import { registerAcceptableUseRoutes } from "./routes/acceptable-use.js";
 import { registerAdminRoutes } from "./routes/admin.js";
 import { registerAdminAccountLinkRoutes } from "./routes/admin-account-links.js";
 import { registerAdminAddressRoutes } from "./routes/admin-address.js";
+import { registerAdminAgentKeyRoutes } from "./routes/admin-agent-keys.js";
 import { registerAdminAiRoutes } from "./routes/admin-ai.js";
 import { registerAdminAiUsageRoutes } from "./routes/admin-ai-usage.js";
 import { registerAdminAlertRoutes } from "./routes/admin-alerts.js";
@@ -41,6 +42,7 @@ import { registerAdminEgressRoutes } from "./routes/admin-egress.js";
 import { registerAdminHealthRoutes } from "./routes/admin-health.js";
 import { registerAdminImageRoutes } from "./routes/admin-image.js";
 import { registerAdminImportRoutes } from "./routes/admin-import.js";
+import { registerAdminIncidentRoutes } from "./routes/admin-incident.js";
 import { registerAdminInvitationRoutes } from "./routes/admin-invitations.js";
 import { registerAdminLmsRoutes } from "./routes/admin-lms.js";
 import { registerAdminLogRoutes } from "./routes/admin-logs.js";
@@ -51,6 +53,7 @@ import { registerAdminProxyHostRoutes } from "./routes/admin-proxy-hosts.js";
 import { registerAdminRestoreNoticeRoutes } from "./routes/admin-restore-notice.js";
 import { registerAdminRootShellRoutes } from "./routes/admin-root-shell.js";
 import { registerAdminSigninRoutes } from "./routes/admin-signin.js";
+import { registerAdminSsoUserRoutes } from "./routes/admin-sso-users.js";
 import { registerAdminWorkspaceRoutes } from "./routes/admin-workspaces.js";
 import { registerAgentMeterRoutes } from "./routes/agent-meter.js";
 import { registerAgentUsageRoutes } from "./routes/agent-usage.js";
@@ -236,7 +239,19 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
 	});
 
 	// One megabyte is the largest frame a browser may send us (SPEC.md §9.7).
-	app.register(websocket, { options: { maxPayload: 1024 * 1024 } });
+	app.register(websocket, {
+		options: { maxPayload: 1024 * 1024 },
+		errorHandler(error, socket, request) {
+			request.log.error(error);
+			// On a protocol error such as an oversized frame, ws has already sent
+			// its close (1009) and ends the socket itself, within its close
+			// timeout. Destroying it now, with the rest of the frame unread, makes
+			// the kernel send a reset that can discard that close: the browser
+			// then heard 1006 (SPEC.md §24.2).
+			if (socket.readyState === socket.CLOSING) return;
+			socket.terminate();
+		},
+	});
 	// Every socket this server accepts faces a browser, so each one is kept alive.
 	app.after(() => {
 		app.websocketServer.on("connection", (socket: WebSocket) => keepAlive(socket));
@@ -411,6 +426,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
 		registerOpenApiRoute(instance, deps);
 		registerAdminRoutes(instance, deps);
 		registerAdminDexUserRoutes(instance, deps);
+		registerAdminSsoUserRoutes(instance, deps);
 		registerAdminInvitationRoutes(instance, deps);
 		registerAdminImportRoutes(instance, deps);
 		registerMaintenanceRoutes(instance, deps);
@@ -419,6 +435,8 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
 		registerAdminRootShellRoutes(instance, deps, rootShells);
 		registerAdminEgressRoutes(instance, deps);
 		registerAdminAuditRoutes(instance, routeDeps);
+		registerAdminIncidentRoutes(instance, deps);
+		registerAdminAgentKeyRoutes(instance, deps);
 		registerAdminLogRoutes(instance, deps);
 		registerAdminAlertRoutes(instance, deps);
 		registerAdminHealthRoutes(instance, routeDeps);

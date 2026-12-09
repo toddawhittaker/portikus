@@ -321,6 +321,7 @@ function InvitationRow({ invitation }: { invitation: Invitation }) {
 			<td className="py-2">
 				<span className="pk-muted">No workspace</span>
 			</td>
+			<td className="py-2 text-sm text-ink-muted">—</td>
 			<td className="py-2 whitespace-normal">Not signed in yet</td>
 			<td className="pk-cell-actions py-2">
 				{accountEmail ? (

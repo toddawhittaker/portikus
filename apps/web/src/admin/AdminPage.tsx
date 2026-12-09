@@ -1,7 +1,8 @@
-import { Navigate, useParams } from "@tanstack/react-router";
+import { Navigate, useLocation, useParams } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { AssistantProvider } from "../assistant/AssistantContext.js";
 import { AssistantButton, AssistantPanel } from "../assistant/AssistantPanel.js";
+import { useMediaQuery } from "../common/useMediaQuery.js";
 import { AdminHelp } from "../help/AdminHelp.js";
 import { ADMIN_HELP_TITLE } from "../help/titles.js";
 import { usePageTitle } from "../pageTitle.js";
@@ -28,6 +29,11 @@ import { RestoreNotice } from "./RestoreNotice.js";
 import { RootShellTab } from "./root-shell/RootShellTab.js";
 import { useRootShellStatus } from "./root-shell/status.js";
 import { SettingsTab } from "./SettingsTab.js";
+import { AdminSearch, PHONE } from "./search/AdminSearch.js";
+import { isIndexId } from "./search/adminIndex.js";
+import { jumpToSection } from "./search/jump.js";
+import { carryOverShown } from "./signin/LdapCarryOver.js";
+import { useAdminSignin } from "./signin/queries.js";
 import { SignInTab } from "./signin/SignInTab.js";
 import {
 	ADMIN_HELP_TAB,
@@ -79,12 +85,22 @@ function tabContent(view: AdminTab | null, currentUserId: string) {
 	}
 }
 
+/** The section an address names, or null: an address that does not decode names nothing. */
+function sectionOf(hash: string): string | null {
+	try {
+		return decodeURIComponent(hash.replace(/^#/, "")) || null;
+	} catch {
+		return null;
+	}
+}
+
 /** The administration screen. Students never get here (SPEC.md §5.2, §6.4). */
 export function AdminPage() {
 	const me = useMe();
 	const isAdmin = me.status === "authenticated" && me.user.role === "administrator";
 	const rootShell = useRootShellStatus(isAdmin);
 	const rootShellOn = rootShell.data?.enabled === true;
+	const ldap = carryOverShown(useAdminSignin(isAdmin).data);
 	const params = useParams({ from: "/admin/$tab" });
 	// The administrator help is not a tab, so no tab is current while it shows.
 	const help = params.tab === ADMIN_HELP_TAB;
@@ -104,6 +120,18 @@ export function AdminPage() {
 		if (lost) focusAdminHeading();
 	}, [view, label]);
 	const shellTab = view === "shell";
+	const phone = useMediaQuery(PHONE);
+	// The page is drawn for an administrator; before that the tab has no content to look in.
+	const ready = isAdmin && gatePath(me) === null && !rootShell.isPending;
+	const hash = useLocation({ select: (location) => location.hash });
+	// An address with a section of the open tab in it, such as the search makes, lands on that
+	// section when the page opens and when Back or Forward comes to one. The wait for the section
+	// starts once the page is drawn, not while the account is still loading.
+	useEffect(() => {
+		const id = sectionOf(hash);
+		if (!ready || view === null || id === null || !isIndexId(view, id)) return;
+		return jumpToSection(id, false);
+	}, [ready, view, hash]);
 
 	// A gated account is on its way to the gate's page; a second redirect would fight it.
 	if (me.status === "loading" || gatePath(me) !== null) {
@@ -122,16 +150,29 @@ export function AdminPage() {
 					user={me.user}
 					workspace={null}
 					project={undefined}
-					actions={<AssistantButton />}
+					actions={
+						<>
+							{phone ? null : (
+								<AdminSearch
+									tab={view}
+									rootShell={rootShellOn}
+									ldap={ldap}
+									placement="header"
+								/>
+							)}
+							<AssistantButton />
+						</>
+					}
 				/>
 				{/* The frame stays still under the header: the section rail beside it, and only
 			    the content scrolls, as a workspace pane does (SPEC.md section 20.1). */}
 				<div className="pk-adminframe-row">
 					<div className="pk-adminframe" data-testid="admin-frame">
-						<AdminNav tab={view} rootShell={rootShellOn} />
+						<AdminNav tab={view} rootShell={rootShellOn} ldap={ldap} />
 						<main
 							className="pk-adminframe-scroll scroll-pt-16"
 							data-testid="page-admin"
+							data-admin-scope=""
 							data-density="compact"
 							data-controls="console"
 							aria-labelledby="admin-title"

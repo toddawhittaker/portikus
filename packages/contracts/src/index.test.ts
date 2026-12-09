@@ -42,6 +42,7 @@ const sampleWorkspace = {
 	keepRunningUntil: null,
 	keepRunningMaxHours: 12,
 	stateVerified: true,
+	networkMbit: 200,
 	createdAt: "2026-01-01T00:00:00.000Z",
 	updatedAt: "2026-01-01T00:00:00.000Z",
 };
@@ -89,6 +90,7 @@ test("Workspace round-trips a complete response", () => {
 		keepRunningUntil: null,
 		keepRunningMaxHours: 12,
 		stateVerified: true,
+		networkMbit: 200,
 		createdAt: now,
 		updatedAt: now,
 	};
@@ -146,7 +148,10 @@ test("AuthUser and MeResponse require every gate field (SPEC.md sections 5.1, 5.
 	};
 	expect(MeResponse.safeParse(held).success).toBe(false);
 	expect(MeResponse.safeParse({ ...held, secondFactor: null }).success).toBe(false);
-	const complete = { ...held, secondFactor: null, postCourse: false };
+	expect(
+		MeResponse.safeParse({ ...held, secondFactor: null, postCourse: false }).success,
+	).toBe(false);
+	const complete = { ...held, secondFactor: null, postCourse: false, staffOnly: false };
 	expect(MeResponse.safeParse(complete).success).toBe(true);
 	expect(MeResponse.safeParse({ ...complete, secondFactor: "verify" }).success).toBe(
 		true,

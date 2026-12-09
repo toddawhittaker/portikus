@@ -54,6 +54,11 @@ export const MeResponse = AuthUser.extend({
 	 * download and start (SPEC.md section 5.2, "The post-course view").
 	 */
 	postCourse: z.boolean(),
+	/**
+	 * The site is staff only and this account is not staff: the web shows
+	 * only the staff-only page (SPEC.md sections 5.1 and 24.11).
+	 */
+	staffOnly: z.boolean(),
 });
 export type MeResponse = z.infer<typeof MeResponse>;
 
@@ -63,6 +68,12 @@ export type MeResponse = z.infer<typeof MeResponse>;
  * sections 5.2 and 25.10).
  */
 export const COURSE_CLOSED_PATH = "/course-closed";
+
+/**
+ * The page a student meets while the site is staff only (SPEC.md sections 5.1
+ * and 24.11): the message and a sign-out, nothing else.
+ */
+export const STAFF_ONLY_PATH = "/staff-only";
 
 /** bcrypt, which Dex uses, reads at most 72 bytes. */
 const BCRYPT_MAX_BYTES = 72;

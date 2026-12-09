@@ -37,6 +37,18 @@ example, "Showing 50 of 312". **Next** and **Previous** change page.
 Choosing a filter or typing a search goes back to the first page. Bulk
 actions apply only to the rows you ticked on the page you are on.
 
+## Find a setting
+
+The **Search settings** box in the header finds a tab or a section
+by its name, or by what it does: type `smtp` or `mail` for **Email and
+alerts**, `idle` for **When workspaces stop**, or `incident` for **Incident
+controls**. Press `/` anywhere outside a text field to go to the box, the
+arrow keys to move through the results, and Enter to open one. The tab
+opens and the keyboard lands on the section, so a screen reader reads its
+heading. Escape clears the box, and the next Escape takes you back to where
+you were. The box searches only the names of the administration pages, in
+your browser, never people, logs or anything else on the site.
+
 ## Inviting people
 
 Nobody can sign up on their own. There are three ways to add people, all
@@ -112,6 +124,29 @@ is never emailed a link or edited by another administrator; recover it on
 the server with `portikus reset-admin`. The audit log records which fields
 changed, never the addresses.
 
+## Removing accounts and ending sessions
+
+**Remove user…** is last in a person's menu on **Users**. It works for
+Portikus password accounts and for single sign-on and LDAP accounts (not
+for course accounts, which have no directory identity). Type the person's
+name to confirm. The account is disabled for good: its sessions and
+previews end, its API keys are revoked, and it can never be enabled again.
+The workspace stays; archive it from the same menu when it is no longer
+needed. You cannot remove yourself, the last administrator or the install
+administrator. A removed single sign-on or LDAP account's sign-in ID can
+never come back, even from a new directory. Use it when someone else now
+holds a sign-in ID, or when you must move to a new directory with
+different people (see "Sign-in", below).
+
+**End every session…**, in the **Users** toolbar, signs everyone out at
+once, you excepted, and closes every preview. Open terminals and workspace
+connections close within seconds. It asks for your second-factor code every
+time. Accounts, workspaces and API keys are kept; revoke keys on the **API
+keys** tab. A single sign-on provider may sign people straight back in, so
+pair it with **Open Portikus to staff only** (see "Site settings") or
+disable the accounts. The steps for a whole incident are in OPERATIONS.md,
+"Responding to a security incident".
+
 ## When a student says their workspace is broken
 
 1. Open their panel. If it shows **Error**, read the message.
@@ -127,8 +162,31 @@ changed, never the addresses.
 ## Storage and limits
 
 **Edit quotas** grows the home or Docker allocation. Sizes can only grow.
-**Edit limits** sets the most CPU, memory and processes one workspace may
-use; a blank field uses the site value.
+**Edit limits** sets the most CPU, memory, processes and network speed one
+workspace may use; a blank field uses the site value.
+
+**Network** is in megabits a second, one value that applies each way, so 20
+means up to 20 down and up to 20 up. It limits everything the workspace sends or
+receives, including cached Docker pulls from Portikus's own cache. A blank
+field uses the site's value, 200 unless the operator changed it. The
+**Network** column on the Users tab shows the value in force for each
+workspace, and a student's Monitor shows it as "Network: up to N Mbit/s each
+way". A change takes effect within a few seconds.
+
+## Processes
+
+A running workspace's panel lists its processes on the **Activity** tab,
+under **Processes**; **Refresh** reads them. **Stop** asks a process to
+finish. If it does not, the dialog offers **Force stop**, which ends it at
+once with no chance to clean up. The student is told that an administrator
+stopped a process.
+
+Portikus decides what is protected, and whether a process has exited, from
+what the host sees, never from what the workspace says about itself. System
+processes and Portikus's own cannot be stopped here; the row says
+**Protected**, and **Stop** for the whole workspace is the way. A stop may
+take up to about 19 seconds to be answered. A stop that could not be
+carried out is audited too.
 
 ## The resource guard
 
@@ -164,9 +222,10 @@ running by its owner until …".
 
 ## Site settings
 
-**Settings** holds the site-wide rules in six sections: **When workspaces
+**Settings** holds the site-wide rules in seven sections: **When workspaces
 stop**, **Resource guard**, **Student tools**, **Acceptable use**,
-**Student data** and **Email and alerts**. Each section has its own Save button, and nothing is
+**Student data**, **Email and alerts** and **Incident controls**. Each
+section but the last has its own Save button, and nothing is
 saved until you press it. A changed field says it is not saved and what it
 was; **Discard changes** puts the saved values back. Leaving the tab with
 unsaved changes asks first. Most rules can be changed for one workspace
@@ -252,6 +311,25 @@ own backups expire on their own schedule, so a deleted student's files leave
 them as those sets are pruned. Whole-server backups follow the operator's
 own retention (docs/INSTALL.md, "Backups: copying them off the server").
 Students' Help states this schedule too.
+
+### Incident controls
+
+Two switches for an emergency, at the end of **Settings**. Each is
+confirmed and saved on its own, not by a Save button, and each asks for
+your second-factor code every time, even if you proved one a minute ago.
+Neither is offered to an API key, the MCP server or the assistant. Both are
+audited. OPERATIONS.md, "Responding to a security incident", says when to
+use them.
+
+- **Keep audit records past 365 days** pauses the daily deletion of old
+  audit records while it is on. Nothing already deleted comes back, and
+  turning it off lets the next daily run delete every record then past
+  that age.
+- **Open Portikus to staff only** turns students away. They stay signed in
+  but see a message and **Sign out**, and nothing else; their open
+  terminals and previews close and new ones are refused. Their work is
+  kept, and their workspaces keep running (idle stop and the disconnect
+  grace still stop them). Administrators and instructors work as usual.
 
 ## Internet access
 
@@ -397,6 +475,54 @@ A daily check marks a tool's row **Update available** when a newer release
 exists. The **Update automatically each night** switch, off by default,
 runs the same update once a night between 08:00 and 09:00 UTC when either
 tool has a newer release (docs/SPEC.md section 22.6).
+
+### Coding agent keys paid for by the institution
+
+By default students sign Claude Code and Codex in to their own accounts.
+To pay for a student's use instead, issue that student a key of their own
+at the provider and upload it under **Coding agent keys** on the **AI**
+tab. Portikus never makes keys and never holds a key that could make them.
+
+1. At the provider, give each student their own key with its own hard
+   spending limit (below).
+2. Make a CSV file with the header `login,key` and one row per student:
+   their email or Portikus username, then their key. At most 2,000 rows
+   and 64 KB per file, one provider per upload.
+3. Choose the provider, choose the file, and press **Upload keys**. The
+   page lists each row's result. Rows for an unknown account, a staff
+   account, a repeated student or a key that is not the provider's are
+   refused on their own; the rest are stored. Uploading a new key for a
+   student replaces the old one.
+
+Upload and **Revoke…** ask for your second-factor code, unless you confirmed
+one in the last 30 minutes, and are not offered to an API key or the
+assistant.
+
+Keys are sealed in the database and shown only by their last four
+characters. A key goes only into coding agents the student starts in their
+own workspace; it never reaches anyone else's, and never a log. A student
+without a key gets no institution key. **Revoke…** removes a key from
+Portikus, and the next coding agent the student starts has none. A coding
+agent already running keeps the key until you also revoke it at the
+provider, so revoke it there too.
+
+A student who lets a live-help helper type gives that helper a shell as
+the student, so the helper can read any key the student's coding agents
+use. The live-help consent screen tells the student so.
+
+Spending caps, as both providers documented them on 8 December 2026:
+
+- **Anthropic** has no limit on a single key. Make one Claude Console
+  workspace per student, never the default workspace (a limit there may not
+  stop all usage), set its monthly spend limit, and create the student's
+  key in it. Once the limit is reached, Anthropic refuses that student's
+  requests until the next month or until you raise it.
+- **OpenAI** offers a monthly hard limit on each key, and on each project
+  with **Enforce a hard limit** turned on. Set one on every key, or use a
+  project per student. Once it is reached, OpenAI refuses the requests;
+  a little spending can pass the limit before it takes effect.
+
+Both are hard stops. Without such a limit, do not upload the key.
 
 ### Deleting images
 
@@ -953,6 +1079,17 @@ change the provider, issuer, tenant or LDAP server itself, because accounts
 are not carried over to the new one; make a switch of provider on this tab
 (docs/INSTALL.md, "Changing your answers").
 
+**Moving to a new directory?** While LDAP is the provider and no trial is
+open, this group appears under **Single sign-on**. For a new LDAP server or
+user base DN, enter them, tick **These are the same people**, and choose
+**Carry accounts over**. It asks for your second-factor code. Then run
+`sudo portikus setup` with the new values right away: LDAP sign-in is
+refused until you do, though the local administrator's password always
+works. If you carried over to the wrong directory, carry over again to the
+right one. If the new directory holds different people, do not carry over;
+remove the old accounts on **Users** instead. Setup's refusal names both
+ways out.
+
 **Help me set this up**, beside the group's title, opens a read-only
 conversation about this group. It reads your current sign-in settings and the
 site address, looks at recent error lines, checks them against this guide and
@@ -989,8 +1126,9 @@ stays unused. To fix it:
 - If they are the same people, change the sign-in settings again and tick
   **These are the same people** to carry the accounts over.
 - If the earlier account belongs to someone else, it has to be removed
-  before the invitation can be used. There is no remove button for single
-  sign-on accounts yet.
+  before the invitation can be used: choose **Remove user…** in its menu on
+  **Users**. Single sign-on and LDAP accounts have it too. A removed
+  account's sign-in ID can never come back.
 
 Once it is sorted out, tell the person to sign in again.
 
@@ -1140,7 +1278,15 @@ never include students' files, commands or terminal output.
 settings, and who made it. Each action is named for its area and then the
 event, such as `workspace.start_requested`. Type `workspace.` in **Action
 starts with** to see every workspace action. Audit rows are kept for 365
-days, then deleted.
+days, then deleted, unless the audit retention hold under **Settings**,
+**Incident controls**, is on.
+
+**Download**, in the Audit heading, saves every event that matches the
+filters now applied, not only the page shown, as a JSON Lines file
+(`portikus-audit-<date>.jsonl`, one event per line, newest first). The file
+names people and what they did, so keep it private. It asks for your
+second-factor code every time, is audited as `audit.exported`, and is saved
+only if the whole export arrives.
 
 ![The Audit tab: sign-ins, a throttled workspace, a quota change and a failed start](images/admin-audit.png)
 

@@ -30,7 +30,12 @@ beforeEach(async () => {
 	await tdb.truncate();
 });
 
-type Limits = { cpu?: number; memoryMiB?: number; processes?: number };
+type Limits = {
+	cpu?: number;
+	memoryMiB?: number;
+	processes?: number;
+	networkMbit?: number;
+};
 
 async function insertWorkspace(opts: {
 	config: Limits | null;
@@ -96,7 +101,7 @@ test.skipIf(skip)(
 
 		// A missing key is sent as null, so the instance's own value goes and the profile applies.
 		expect(sets().map((c) => c.args)).toEqual([
-			[ws.instance, { cpu: 2, memoryMiB: 4096, processes: null }],
+			[ws.instance, { cpu: 2, memoryMiB: 4096, processes: null, networkMbit: null }],
 		]);
 		expect(await applied(ws.id)).toEqual({ cpu: 2, memoryMiB: 4096 });
 		expect(await audits(ws.id)).toEqual([
@@ -115,7 +120,7 @@ test.skipIf(skip)("clearing every limit removes them from the instance", async (
 	const { tick, sets } = build();
 	await tick();
 	expect(sets().map((c) => c.args)).toEqual([
-		[ws.instance, { cpu: null, memoryMiB: null, processes: null }],
+		[ws.instance, { cpu: null, memoryMiB: null, processes: null, networkMbit: null }],
 	]);
 	expect(await applied(ws.id)).toEqual({});
 	expect((await audits(ws.id))[0]?.metadata).toEqual({
@@ -147,9 +152,39 @@ test.skipIf(skip)(
 			.execute();
 		await tick();
 		expect(sets().map((c) => c.args)).toEqual([
-			[ws.instance, { cpu: 2, memoryMiB: null, processes: null }],
+			[ws.instance, { cpu: 2, memoryMiB: null, processes: null, networkMbit: null }],
 		]);
 		expect(await applied(ws.id)).toEqual({ cpu: 2 });
+	},
+);
+
+// SPEC.md 19.4: the network cap goes through the same sync, set and cleared like the others.
+test.skipIf(skip)(
+	"a network cap is set on the instance and cleared again",
+	async () => {
+		const ws = await insertWorkspace({ config: { networkMbit: 20 }, applied: null });
+		const { tick, sets } = build();
+		await tick();
+		expect(sets().map((c) => c.args)).toEqual([
+			[ws.instance, { cpu: null, memoryMiB: null, processes: null, networkMbit: 20 }],
+		]);
+		expect(await applied(ws.id)).toEqual({ networkMbit: 20 });
+
+		await tdb.db
+			.updateTable("workspaces")
+			.set({ limits_config: null })
+			.where("id", "=", ws.id)
+			.execute();
+		await tick();
+		expect(sets().map((c) => c.args)[1]).toEqual([
+			ws.instance,
+			{ cpu: null, memoryMiB: null, processes: null, networkMbit: null },
+		]);
+		expect(await applied(ws.id)).toEqual({});
+		expect((await audits(ws.id)).map((a) => a.metadata)).toEqual([
+			{ from: {}, to: { networkMbit: 20 } },
+			{ from: { networkMbit: 20 }, to: {} },
+		]);
 	},
 );
 
