@@ -12,7 +12,7 @@ does not edit `infra/`, `packaging/`, `Caddyfile.j2`, `site.yml`,
 `docs/INSTALL.md` or `docs/OPERATIONS.md`. Where a fix here needs one of
 those, the task comments on the named Epic 93 issue instead.
 
-Machines: L = linux-dev (this host, owns the rehearsal VM), P = pve1-dev
+Machines: L = linux-dev (this host), P = pve1-dev
 (at most 4 tasks at once), D = the desktop (WSL).
 
 ## Unverified issues
@@ -63,8 +63,7 @@ orchestrator then starts that part after T9.
 | T13 Monaco Markdown | #2801, then #2772 | builder, Opus medium | D | `pnpm-workspace.yaml` (`overrides`, and `minimumReleaseAgeExclude` only if 3.5.0 is too new), `pnpm-lock.yaml`, `apps/web/src/lsp/content.ts`, `apps/web/src/markdown/sanitize.ts`, their tests, `e2e/code-help-safety.spec.ts`; SPEC.md 13.6 or 24.3 sentence on link schemes | none | none |
 | T14 pinned-versions check | #2803 | builder, Sonnet high | D | `scripts/pinned-versions.sh`, `scripts/pinned-versions.test.ts`, its fixtures, `.github/workflows/pinned-versions.yml` (arguments only); SPEC.md 24.12 sentence listing the checked pins | none | none |
 | T15 external port check | #2795 | builder, Opus medium | L | `scripts/external-port-check.sh` and a test beside it (new if none exists, in the style of `scripts/pinned-versions.test.ts`) | none | none |
-| V1 rehearsal VM round | proof of the epic head, migration 0086 | infra, Opus medium | L, owns the VM | none (verification only) | every code task |
-| T16 fold | all | builder, Sonnet high | L | docs/STATUS.md, SPEC.md section 29, this plan (deleted) | none | every task and V1 |
+| T16 fold | all | builder, Sonnet high | L | docs/STATUS.md, SPEC.md section 29, this plan (deleted) | none | every task |
 
 Only T13 touches `package.json`, `pnpm-workspace.yaml` or `pnpm-lock.yaml`.
 Only T9 touches `packages/db/src/migrations/`. SPEC.md edits stay inside
@@ -72,7 +71,7 @@ each task's named sections.
 
 Waves, only as a way to read the table: T1 to T3 are running; T5, T7, T8,
 T9, T10, T11, T13, T14 and T15 start now; T4 starts when T1 and T3 have
-merged, T6 when T1 has, T12 when T2 has; then V1; then T16.
+merged, T6 when T1 has, T12 when T2 has; then T16.
 
 ## What done means, per task
 
@@ -219,11 +218,10 @@ a stub nmap. The install guide's wording goes to Epic 93 issue #2796 as a
 comment (run the check once per public address; the firewall review covers
 the other UDP ports).
 
-**V1 rehearsal VM round.** Done when, on the epic head after every code
-task has merged: `make rehearsal-hold`, `make install-test KEEP_VM=1`
-(migration 0086 is new), `make rehearsal-snapshot`, the full smoke with
-the kept Dex sign-in file and `make security-test`, all with 0 failures,
-then `make rehearsal-release`. Never the lab VM.
+**No rehearsal VM (Todd's ruling).** Epic 92 is verified with GitHub CI,
+`make check` and `pnpm test:e2e` with a fresh test database (migration
+0086 included). The one lab VM step is the VM 140 deploy of the epic head
+after T1-T3 merge, run by the orchestrator with the lab-deploy skill.
 
 **T16 fold.** Done when: STATUS.md has the epic's one-sentence entry, its
 new open items one line each, and the fixed ones removed; SPEC.md section
@@ -284,7 +282,6 @@ second pass covers what lands after.
 
 - Run `.github/workflows/pinned-versions.yml` once by hand
   (`workflow_dispatch`), as #2803 asks.
-- Refresh the rehearsal snapshot to main (epic-run step 15).
 
 ## Risks and cross-epic notes
 
@@ -336,7 +333,7 @@ second pass covers what lands after.
   "Choices to confirm". Do not merge or wait for the merge; report as
   soon as it is open.
 - Stay inside your listed files; name any exception in the report.
-- Never touch the lab VM (VM 140) or the retired pilot VM. Only V1 uses
+- Never touch the lab VM (VM 140) or the retired pilot VM. No task uses
   the rehearsal VM.
 - Report: PR number, head commit, what was built and left out, which
   unverified issues were confirmed or not, test commands with results.
