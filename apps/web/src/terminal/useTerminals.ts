@@ -42,10 +42,10 @@ export interface Terminals {
 	refetch: () => void;
 }
 
-/** What to tell the user when a terminal call fails. */
 /** The API's fixed answer when the agent refuses a terminal's folder (apps/api/src/routes/terminals.ts). */
 const FOLDER_UNAVAILABLE = "That folder is not available in your workspace.";
 
+/** What to tell the user when a terminal call fails. */
 export function terminalFailureMessage(error: unknown): string {
 	if (error instanceof ApiError && error.code === "TERMINAL_LIMIT") {
 		return `You can have up to ${MAX_TERMINALS_PER_WORKSPACE} terminals open at once. Close one to open another.`;
