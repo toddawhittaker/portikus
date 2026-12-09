@@ -291,6 +291,11 @@ for (const colorScheme of ["dark", "light"] as const) {
 		} finally {
 			await context.close();
 			await resetSiteStore();
+			// The admin sign-in spec's trial expects Olga to have no account.
+			await query("DELETE FROM users WHERE oidc_issuer = $1 AND oidc_subject = $2", [
+				DEX_ACCOUNT_ISSUER,
+				MOCK_USERS.olga?.sub,
+			]);
 		}
 	});
 }
