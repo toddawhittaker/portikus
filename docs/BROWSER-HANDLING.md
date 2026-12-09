@@ -396,7 +396,7 @@ The data plane must support:
 - long requests under a configurable development timeout; and
 - backpressure without buffering an entire response in the control plane.
 
-Added by Epic 84: the limits are Caddy role defaults, not settings. A request body to the app or the bridge is capped at 100 MB (`caddy_preview_max_body`) and answered 413 past it; an upstream that sends no response headers within 2 minutes (`caddy_preview_response_header_timeout`) is answered 504. A stream already begun, such as server-sent events or HMR, is not cut.
+Added by Epic 84: the limits are Caddy role defaults, not settings. A request body to the app or the bridge is capped at 100 MB (`caddy_preview_max_body`) and answered 413 past it; an upstream that sends no response headers within 2 minutes (`caddy_preview_response_header_timeout`) is answered 504. A stream already begun, such as server-sent events or HMR, is not cut. Added by Epic 93 (#2787): one workspace port, or one helper relay, may have at most 512 requests open at once, WebSockets and event streams included for as long as they stay open (`caddy_preview_stream_limit`); one more is refused with 503, not queued, and live reload is unaffected below it. This bounds a port, not a workspace, which can listen on many; #2832 tracks a per-workspace limit.
 
 ## 11. Reaching services inside the workspace
 
