@@ -443,13 +443,16 @@ mv -T "$work" "${HOST_DIR}/${stamp}"
 # Complete sets are counted apart, so nights of failed exports never push
 # out the last good copy of a volume, and cannot fill the disk either.
 # The floor wins over KEEP: a set younger than MIN_AGE_DAYS, or among the
-# newest KEEP_COMPLETE complete sets, is never removed.
+# newest KEEP_COMPLETE complete sets, is never removed.  Complete means the
+# set earns credit (portikus-backup-lib.sh): a newer set that does not verify
+# never pushes an older verified one out (SPEC.md section 24.9).
 now=$(date +%s)
 mapfile -t sets < <(find "$HOST_DIR" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | grep -E "$SET_PATTERN" | sort -r)
 complete=0
 incomplete=0
 for set in "${sets[@]}"; do
-  if [ ! -e "${HOST_DIR}/${set}/FAILED" ] && { [ "$complete" -lt "$KEEP" ] || [ "$complete" -lt "$KEEP_COMPLETE" ]; }; then
+  if { [ "$complete" -lt "$KEEP" ] || [ "$complete" -lt "$KEEP_COMPLETE" ]; } \
+    && [ ! -e "${HOST_DIR}/${set}/FAILED" ] && earns_credit "$MAC_KEY" "${HOST_DIR}/${set}"; then
     complete=$((complete + 1))
     continue
   fi

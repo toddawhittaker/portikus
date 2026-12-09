@@ -105,6 +105,67 @@ enough_free_space() {
   [ "$avail" -ge "$need" ]
 }
 
+# earns_credit KEYFILE SET-DIR -- whether a set counts as complete for
+# retention and the delete floor (SPEC.md section 24.9).  Its MAC must
+# verify with KEYFILE or with a key the helper replaced, kept beside it as
+# KEYFILE.replaced-<unix time>.  With an age identity the MANIFEST is also
+# opened: it must name the set's folder, list no failed volume, and every
+# payload it lists must be there, no smaller than its plain text.  A MAC key
+# file, all a VM host's backup account holds, can check the MAC alone.  The
+# FAILED and REQUESTED markers are not signed, so they can withhold credit
+# (the callers check them) but never grant it.
+BACKUP_MAC_CMD="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/portikus-backup-mac"
+earns_credit() {
+  [ -n "$1" ] || return 1
+  python3 -c '
+import glob, hmac, importlib.machinery, importlib.util, os, re, stat, subprocess, sys
+# The MAC script itself, so the check and portikus-backup-mac never drift apart.
+loader = importlib.machinery.SourceFileLoader("backup_mac", sys.argv[1])
+mac = importlib.util.module_from_spec(importlib.util.spec_from_loader("backup_mac", loader))
+loader.exec_module(mac)
+key_file, set_dir = sys.argv[2], sys.argv[3]
+PAYLOAD = {"file": ".age", "volume": ".age", "index": ".index.age"}
+
+def payloads_present(key_path):
+    out = subprocess.run(["age", "-d", "-i", key_path, os.path.join(set_dir, "MANIFEST.age")],
+                         stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+    if out.returncode != 0 or len(out.stdout) > 4 << 20:
+        return False
+    lines = out.stdout.decode("utf-8", "replace").splitlines()
+    if [ln for ln in lines if ln.startswith("created ")] != ["created " + os.path.basename(os.path.normpath(set_dir))]:
+        return False
+    for ln in lines:
+        words = ln.split(" ")
+        if words[0] == "failed":
+            return False
+        if words[0] not in PAYLOAD or len(words) < 3 or "/" in words[1] or not words[2].isdigit():
+            continue
+        try:
+            st = os.lstat(os.path.join(set_dir, words[1] + PAYLOAD[words[0]]))
+        except OSError:
+            return False
+        if not stat.S_ISREG(st.st_mode) or st.st_size <= int(words[2]):
+            return False
+    return True
+
+def credited(key_path):
+    try:
+        key, _ = mac.read_key(key_path)
+        want = mac.mac_of(key, set_dir)
+        stored = mac.read_regular(os.path.join(set_dir, "MANIFEST.mac"), 256)
+        m = mac.MAC_LINE.fullmatch(stored.decode("ascii", "replace")) if stored else None
+        if want is None or m is None or not hmac.compare_digest(m.group(1), want):
+            return False
+        return not mac.identity_file(key_path) or payloads_present(key_path)
+    except (SystemExit, OSError, subprocess.TimeoutExpired):
+        return False
+
+kept = [k for k in sorted(glob.glob(glob.escape(key_file) + ".replaced-*"))
+        if re.fullmatch(r"[0-9]{1,12}", k.rsplit("-", 1)[1]) and stat.S_ISREG(os.lstat(k).st_mode)]
+sys.exit(0 if any(credited(k) for k in [key_file] + kept) else 1)
+' "$BACKUP_MAC_CMD" "$1" "$2" 2>/dev/null
+}
+
 # age_bound BYTES -- the most an age file of BYTES of plaintext can take:
 # its header, and a 16-byte tag for each 64 KiB chunk.
 age_bound() { echo $(($1 + ($1 / 65536 + 1) * 16 + 65536)); }

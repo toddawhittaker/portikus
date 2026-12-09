@@ -270,12 +270,21 @@ age-keygen -y "${work}/key.txt" >"${work}/recipients.txt"
 # The host's backup account signs with the derived MAC key, never the identity.
 python3 "${repo}/infra/host/portikus-backup-mac" derive "${work}/key.txt" >"${work}/mac-key.txt"
 export PORTIKUS_BACKUP_MAC_KEY="${work}/mac-key.txt"
+# signed_set DIR -- an older set as backup.sh leaves one, a MANIFEST and a
+# payload, signed, so retention gives it credit (SPEC.md section 24.9).
+signed_set() {
+  mkdir -p "$1"
+  echo x | age -R "${work}/recipients.txt" -o "${1}/db.dump.age"
+  printf 'portikus-backup 1\ncreated %s\nfile db.dump 2 %s\n' "${1##*/}" "$(echo x | sha256sum | cut -d' ' -f1)" \
+    | age -R "${work}/recipients.txt" -o "${1}/MANIFEST.age"
+  python3 "${repo}/infra/host/portikus-backup-mac" sign "${work}/key.txt" "$1"
+}
 sets="${work}/sets"
 mine="${sets}/portikus-rehearsal"
 mkdir -m 0700 "$sets" "$mine" "${sets}/portikus"
 # Fifteen older sets and one directory that is not a set, for this VM; a set
 # of another VM's, and one left at the top level by an older backup.sh.
-for i in $(seq -w 1 15); do mkdir "${mine}/202601${i}T000000Z"; done
+for i in $(seq -w 1 15); do signed_set "${mine}/202601${i}T000000Z"; done
 mkdir "${mine}/keep-me" "${sets}/portikus/20250101T000000Z" "${sets}/20250101T000000Z"
 
 run_backup() {
@@ -381,7 +390,8 @@ expect "an incomplete set does not count toward the fourteen" "[ \$(set_count) =
 # A VM whose export fails every night: incomplete sets are capped at the
 # newest fourteen too, and the last complete set is never removed.
 flaky="${sets}/portikus-flaky"
-mkdir -m 0700 "$flaky" "${flaky}/20250101T000000Z"
+mkdir -m 0700 "$flaky"
+signed_set "${flaky}/20250101T000000Z"
 for i in $(seq -w 1 20); do mkdir "${flaky}/202601${i}T000000Z" && echo x >"${flaky}/202601${i}T000000Z/FAILED"; done
 FAKE_HOSTNAME=portikus-flaky FAKE_VOLUME_FAILS="$HOME_VOL" PATH="${work}/bin:${PATH}" PORTIKUS_BACKUP_DIR="$sets" \
   PORTIKUS_BACKUP_RECIPIENTS="${work}/recipients.txt" \
@@ -402,18 +412,31 @@ ago() { date -u -d "-$1 days" +%Y%m%dT%H%M%SZ; }
 floor="${sets}/portikus-floor"
 mkdir -m 0700 "$floor"
 young1=$(ago 1) young5=$(ago 5) old30=$(ago 30)
-mkdir "${floor}/${young1}" "${floor}/${young5}" "${floor}/${old30}"
+for st in "$young1" "$young5" "$old30"; do signed_set "${floor}/${st}"; done
 for _ in 1 2 3; do sleep 1; floor_run; done
 expect "repeated backups never remove a set younger than the minimum age" "[ -d '${floor}/${young1}' ] && [ -d '${floor}/${young5}' ]"
 expect "an old set beyond the floor is still pruned" "[ ! -d '${floor}/${old30}' ]"
 rm -rf "$floor"
 mkdir -m 0700 "$floor"
 old10=$(ago 10) old20=$(ago 20) old40=$(ago 40)
-mkdir "${floor}/${old10}" "${floor}/${old20}" "${floor}/${old40}"
+for st in "$old10" "$old20" "$old40"; do signed_set "${floor}/${st}"; done
 sleep 1
 floor_run PORTIKUS_BACKUP_MIN_AGE_DAYS=0
 expect "the newest three complete sets are kept even with KEEP at one" \
   "[ -d '${floor}/${old10}' ] && [ -d '${floor}/${old20}' ] && [ ! -d '${floor}/${old40}' ] && [ \$(find '$floor' -mindepth 1 -maxdepth 1 -type d | wc -l) = 3 ]"
+# The host's backup account holds only the MAC key: a newer set whose MAC
+# is missing or wrong earns no credit, so it never pushes a signed set out.
+rm -rf "$floor"
+mkdir -m 0700 "$floor"
+u_mac=$(ago 2) u_tamper=$(ago 1)
+for st in "$old10" "$old20" "$u_mac" "$u_tamper"; do signed_set "${floor}/${st}"; done
+rm -f "${floor}/${u_mac}/MANIFEST.mac"
+echo "created ${u_tamper}" | age -R "${work}/recipients.txt" -o "${floor}/${u_tamper}/MANIFEST.age"
+mkdir "${floor}/$(ago 0)"
+sleep 1
+floor_run PORTIKUS_BACKUP_MIN_AGE_DAYS=0
+expect "unsigned_sets_earn_no_credit: newer sets without a valid MAC do not push older signed sets out of the floor" \
+  "[ -d '${floor}/${old10}' ] && [ -d '${floor}/${old20}' ] && [ ! -e '${floor}/${u_mac}' ] && [ ! -e '${floor}/${u_tamper}' ] && [ \$(find '$floor' -mindepth 1 -maxdepth 1 -type d | wc -l) = 3 ]"
 
 echo "--- restore ---"
 run_restore() {

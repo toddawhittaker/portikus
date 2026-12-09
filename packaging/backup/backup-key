@@ -7,8 +7,9 @@
 #   status          answers "ok" and one JSON line: whether a key is
 #                   installed, its public half (the recipient), and the
 #                   recipient last downloaded, with the time
-#   export          answers "ok <recipient>", then the key file; it records
-#                   nothing, since the download may still fail on its way
+#   export          answers "ok <recipient>", then the key file, both from
+#                   one read of it; it records nothing, since the download
+#                   may still fail on its way
 #   mark-downloaded RECIPIENT
 #                   records that the admin now holds the installed key,
 #                   sent by the API only once the whole download has gone;
@@ -80,12 +81,17 @@ status() {
     "${handed_at:-null}"
 }
 
+# The key file is read once and the recipient worked out from those same
+# bytes, so a replacement landing meanwhile can never pair one key's
+# recipient with the other key (SPEC.md section 24.9).
 export_key() {
-  local r
-  r=$(current_recipient)
-  [ -n "$r" ] || refuse "no-key"
+  local key r
+  installed || refuse "no-key"
+  key=$(head -c "$MAX_BYTES" "$KEY") || refuse "no-key"
+  r=$(printf '%s\n' "$key" | age-keygen -y 2>/dev/null | head -1) || true
+  [[ "$r" =~ $RECIPIENT_PATTERN ]] || refuse "no-key"
   printf 'ok %s\n' "$r"
-  cat "$KEY"
+  printf '%s\n' "$key"
   log "handed the backup key for ${r} to the admin page"
 }
 

@@ -419,6 +419,18 @@ list_sets() {
   find "$HOST_DIR" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | { grep -E "$SET_PATTERN" || true; } | sort -r
 }
 
+# The key that checks a set for the floor: the installed identity, or the
+# MAC key backup.sh signs with when none is installed; empty when neither.
+credit_key() {
+  if key_installed; then echo "$KEY"; else echo "$MAC_KEY"; fi
+}
+
+# complete SET -- whether the set counts toward the floor: no FAILED marker,
+# and it earns credit (portikus-backup-lib.sh, SPEC.md section 24.9).
+complete() {
+  [ ! -e "${HOST_DIR}/${1}/FAILED" ] && earns_credit "$(credit_key)" "${HOST_DIR}/${1}"
+}
+
 # Requested sets do not count, so a VM cannot push nightly sets out of the
 # floor by asking for backups (ADR 0039).  With no complete nightly set, the
 # newest complete set of any kind is kept instead.
@@ -427,7 +439,7 @@ newest_nightly_set() {
   s=$(newest_nightly_sets 1)
   if [ -z "$s" ]; then
     for s in $(list_sets); do
-      [ -e "${HOST_DIR}/${s}/FAILED" ] || { echo "$s"; return 0; }
+      if complete "$s"; then echo "$s"; return 0; fi
     done
     return 0
   fi
@@ -439,7 +451,8 @@ newest_nightly_sets() {
   local s n=0
   for s in $(list_sets); do
     [ "$n" -lt "$1" ] || return 0
-    [ -e "${HOST_DIR}/${s}/FAILED" ] || [ -e "${HOST_DIR}/${s}/REQUESTED" ] || { echo "$s"; n=$((n + 1)); }
+    [ ! -e "${HOST_DIR}/${s}/REQUESTED" ] || continue
+    if complete "$s"; then echo "$s"; n=$((n + 1)); fi
   done
 }
 
@@ -519,14 +532,18 @@ run_backup() {
 }
 
 run_delete_set() {
-  local stamp=$1 dir="${HOST_DIR}/${1}"
+  local stamp=$1 dir="${HOST_DIR}/${1}" floor
   [[ "$stamp" =~ $SET_PATTERN ]] || { job_fail "refused by the host: not a set name"; return; }
   if [ -L "$dir" ] || [ ! -d "$dir" ]; then job_fail "refused by the host: there is no set ${stamp}"; return; fi
+  # Without a key no set can be checked, so the floor is unknown.
+  if [ -z "$(credit_key)" ]; then job_fail "refused by the host: there is no backup key to check the sets with"; return; fi
   if [ "$stamp" = "$(newest_nightly_set)" ]; then
     job_fail "refused by the host: ${stamp} is the newest nightly set, or the newest complete one when no nightly set is complete"
     return
   fi
-  if newest_nightly_sets "$KEEP_COMPLETE" | grep -qx "$stamp"; then
+  # Listed in full first: grep -q in a pipe would cut the slow listing off with SIGPIPE.
+  floor=$(newest_nightly_sets "$KEEP_COMPLETE")
+  if grep -qx "$stamp" <<<"$floor"; then
     job_fail "refused by the host: retention floor (the newest ${KEEP_COMPLETE} nightly sets are kept)"
     return
   fi

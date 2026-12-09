@@ -6301,7 +6301,15 @@ restored from the admin Backups tab (section 20.1).
   which backup.sh writes before the set is moved into place, does not
   count toward the 3 and can itself be deleted, so asking for backups
   cannot push nightly sets out. When no nightly set is complete, the
-  delete keeps the newest complete set of any kind. `backup.sh`'s own
+  delete keeps the newest complete set of any kind. A set counts as
+  complete only when its MAC verifies with the installed key or a kept
+  replaced key and, where the host holds the private key, its MANIFEST
+  names the set's folder, lists no failed volume, and every payload it
+  lists is present; a VM host's backup account holds only the MAC key, so
+  its own retention checks the MAC alone. The `FAILED` and `REQUESTED`
+  markers are not signed: they can withhold that credit, never grant it,
+  so an older verified set keeps its place when newer sets do not verify.
+  With no key to check sets with, the channel refuses every delete. `backup.sh`'s own
   retention keeps the newest 3 complete sets and every set younger than 14
   days. Each report carries the channel's keep count and which sets were
   requested, so the Backups tab can mark the sets it keeps; that copy is
@@ -6379,7 +6387,10 @@ itself up.
   (`backup.key_downloaded`, `backup.key_uploaded` with `ok` or
   `refused`), recording only the key's public half; the key is in no log.
   The download is `Cache-Control: no-store`, named
-  `portikus-backup-key.txt`. An upload must be one age identity of at most
+  `portikus-backup-key.txt`. The helper reads the key file once and works
+  out the public half it reports from those same bytes, so a replacement
+  landing during a download never pairs one key with the other's public
+  half in the audit row. An upload must be one age identity of at most
   4 KiB, and replacing a different key needs `replace: true`, which the
   tab sends only after a confirmation; a replace waits while a backup
   runs, and keeps the replaced key root-only as
