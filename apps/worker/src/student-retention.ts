@@ -20,7 +20,7 @@ import { startLoop } from "./loop.js";
 
 /** How often the job runs. */
 const RETENTION_INTERVAL_SECONDS = 24 * 60 * 60;
-
+/** The controller's allowance for deleting one instance (INSTANCE_DELETE_WAIT_SECONDS in apps/workspace-controller/src/workspace-delete.ts). */
 /** The controller's allowance for deleting one instance (workspace-delete.ts). */
 const CONTROLLER_DELETE_SECONDS = 300;
 /** Slack on top of the stop and delete allowances. */
