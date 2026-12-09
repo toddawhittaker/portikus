@@ -6,6 +6,7 @@ Run: python3 -m unittest discover -s packaging/registry/tests
 """
 
 import contextlib
+import datetime
 import importlib.machinery
 import importlib.util
 import io
@@ -678,6 +679,58 @@ class CredentialTest(Base):
         self.helper.run_status(self.lock)
         self.assertEqual(len(self.hub.requests), asked)
 
+    def store_checked(self, hours_ago):
+        """An accepted credential whose last check was `hours_ago` hours before now."""
+        at = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=hours_ago)
+        (self.config / "hub-credential.json").write_text(json.dumps({
+            "username": "portikus", "token": TOKEN, "checked": True,
+            "checkedAt": at.isoformat(timespec="milliseconds").replace("+00:00", "Z")}))
+
+    def test_an_accepted_credential_records_when_it_was_checked(self):
+        self.hub.account("portikus", TOKEN, repos={"portikus": [False]})
+        self.write_request({"kind": "set-hub-credential", "username": "portikus", "token": TOKEN})
+        self.run_pending()
+        doc = json.loads((self.config / "hub-credential.json").read_text())
+        self.assertRegex(doc["checkedAt"], rj.DATETIME_RE)
+
+    def test_a_credential_checked_within_a_day_is_not_checked_again(self):
+        self.store_checked(hours_ago=23)
+        self.assertEqual(self.helper.run_status(self.lock), 0)
+        self.assertEqual(self.hub.requests, [])
+        self.assertTrue(self.status()["hubCredentialSet"])
+
+    def test_a_credential_that_has_since_gained_private_access_is_removed_after_a_day(self):
+        # SPEC.md 24.5 S5: the scope is checked again on a schedule, not only when it is set.
+        self.store_checked(hours_ago=25)
+        self.hub.account("portikus", TOKEN, repos={"portikus": [True]})
+        self.assertEqual(self.helper.run_status(self.lock), 0)
+        self.assertFalse((self.config / "hub-credential.json").exists())
+        self.assertEqual(self.mkfs_count(), 1)
+        status = self.status()
+        self.assertFalse(status["hubCredentialSet"])
+        self.assertEqual(status["lastClearReason"], "credential")
+        self.assertIn("can read a private repository", status["hubCredentialRefusal"]["reason"])
+        self.assertNotIn("password", self.hub_config()["proxy"])
+
+    def test_a_credential_that_still_passes_after_a_day_is_kept_and_its_time_moves_on(self):
+        self.store_checked(hours_ago=25)
+        self.hub.account("portikus", TOKEN, repos={"portikus": [False]})
+        self.assertEqual(self.helper.run_status(self.lock), 0)
+        self.assertEqual(self.mkfs_count(), 0)
+        self.assertTrue(self.status()["hubCredentialSet"])
+        self.assertEqual(self.hub_config()["proxy"]["password"], TOKEN)
+        asked = len(self.hub.requests)
+        self.assertGreater(asked, 0)
+        self.helper.run_status(self.lock)
+        self.assertEqual(len(self.hub.requests), asked)
+
+    def test_a_checked_credential_with_no_recorded_time_is_checked_once_more(self):
+        (self.config / "hub-credential.json").write_text(
+            json.dumps({"username": "portikus", "token": TOKEN, "checked": True}))
+        self.hub.account("portikus", TOKEN, repos={"portikus": [True]})
+        self.helper.run_status(self.lock)
+        self.assertFalse((self.config / "hub-credential.json").exists())
+
     def test_an_earlier_releases_credential_that_fails_is_removed_and_the_cache_cleared(self):
         self.store_unchecked()
         self.hub.account("portikus", TOKEN, repos={"portikus": [True]})
@@ -689,7 +742,7 @@ class CredentialTest(Base):
         self.assertFalse(status["hubCredentialSet"])
         self.assertEqual(status["lastClearReason"], "credential")
         reason = status["hubCredentialRefusal"]["reason"]
-        self.assertTrue(reason.startswith("The Docker Hub account stored before this check was removed."), reason)
+        self.assertTrue(reason.startswith("The stored Docker Hub account was removed when it was checked again."), reason)
         self.assertNotIn("password", self.hub_config()["proxy"])
 
     def test_an_earlier_releases_credential_is_removed_when_docker_hub_cannot_be_reached(self):
