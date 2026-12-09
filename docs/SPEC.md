@@ -6167,6 +6167,8 @@ Caddy's API paths in the same change.
 
 Added by the 2026-12 security review (#2423): the 2-second lag above covers new requests. A helper's preview traffic, requests and upgrades alike, always goes through the session-tracked bridge, which closes it within 2 seconds when that access ends and leaves other authorized streams to the same port open. A student's own preview connections to their own app are not re-checked once open; they end when the page closes (sections 5.3 and 14.4, docs/BROWSER-HANDLING.md sections 9.2 and 10).
 
+Added by the 2026-12 security review (#2786): the gateway reaches a port only when the control plane's listener list for the workspace came from an agent connection that is still open. When that connection closes, the list is cleared, so a previously listed port is refused until the reconnected agent sends its first list. The address the list came from therefore cannot authorize a route after the agent is gone.
+
 Added by the 2026-12 security review (#2416): the rule that every preview response is private at the final hop (section 24.10) is pinned by a Caddy test, and the deployment smoke test confirms through the real edge that a preview asset is not served from the edge cache.
 
 Added by Epic 84 (ADR 0086): how the gateway rules above are built.
