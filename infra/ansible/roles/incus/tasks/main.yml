@@ -52,6 +52,16 @@
     name: incus
     state: present
 
+# Incus is the workspace boundary, so a routine `apt upgrade` must not move
+# it; the "Upgrading Incus" runbook lifts the hold for a rehearsed upgrade
+# (SPEC.md 24.12).  incus pins incus-base and incus-client to its own
+# version, so all three are held rather than left to apt's resolver.
+- name: Hold the Incus packages
+  ansible.builtin.dpkg_selections:
+    name: "{{ item }}"
+    selection: hold
+  loop: [incus, incus-base, incus-client]
+
 - name: Enable and start Incus
   ansible.builtin.systemd:
     name: incus
