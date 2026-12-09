@@ -108,9 +108,10 @@ const DOCKER_SPECS = /admin-docker(-seed|-sizes)?\.spec\.ts$/;
 // The site page specs share the fake site job's directory, view and page
 // files (e2e/site-jobs.ts), so they run one file at a time. assistant-setup
 // resets that store before each test, so it runs here too. The issuer
-// conflict spec writes the view and uses the same mock account.
+// conflict spec writes the view and uses the same mock account, and so does
+// the account-link spec's refusal of an account bound to an earlier provider.
 const SITE_SPECS =
-	/(admin-(lms|proxy-hosts|address|signin)|site-jobs|assistant-setup|invitation-issuer-conflict)\.spec\.ts$/;
+	/(admin-(lms|proxy-hosts|address|signin)|site-jobs|assistant-setup|invitation-issuer-conflict|account-link)\.spec\.ts$/;
 // The terminal draws on a WebGL canvas where the browser has one, and the
 // other specs read terminal text from the DOM renderer's rows. They run with
 // WebGL off, which is the fallback path; this spec runs with it on.
