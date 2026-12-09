@@ -9768,6 +9768,20 @@ Includes:
 
 Acceptance: each issue's tests pass, and on the rehearsal VM the smoke and security suites pass, an administrator's stop is judged from the host while a fake listener holds the agent's port, the bandwidth cap test passes, and each rotated secret is proved by its reader.
 
+### Epic 93 — Security batch 9: infrastructure
+
+Built on `epic/93-security-batch-9`, closing #2755, #2756, #2758, #2767, #2773 to #2777, #2785, #2786 (with Epic 92's part), #2788, #2790, #2791, #2793, #2794, #2796 to #2800 and #2802; #2787 is fixed in part (#2832 follows) and #2778 stays open. Migrations 0090 to 0092 (section 26). See sections 19.4, 20.3, 21.13, 24.2 to 24.5, 24.7 to 24.10 and 24.12.
+
+Includes:
+
+- Caddy v2.11.9 and Dex v2.46.1, Dex built on a pinned Go toolchain, Caddy logs with no ticket, query or credential header, the main site's `Permissions-Policy` and `Cross-Origin-Opener-Policy`, a private element-picker wrapper and a bound of 512 open preview requests per workspace port or helper relay;
+- workspace isolation: IPv6 filtering, no Squid relay to the VM's own addresses, no Incus autostart checked at each start, and a per-workspace DNS budget;
+- a daily re-check of a stored Docker Hub credential, and kept staff-change alerts that also reach the install-time channels in `notify-operator.json`, retried from a per-row mark;
+- backup retention credit only for a set whose signed manifest verifies and whose payloads are present, a key export that reads the key once, and an audit purge that honours a hold committed while it runs;
+- Incus held back from routine upgrades, Node without npm, `sudo portikus versions` reporting the running binaries, a purge that removes Dex's directory, and a release workflow with a fresh-repository path for rotating the apt signing key.
+
+Acceptance: each issue's tests pass, and on the rehearsal VM the smoke and security suites pass and each proof the plan named holds.
+
 ### Estimated total
 
 **Approximately 47–66 focused engineer-days** for a credible student pilot, depending heavily on how much UI polish, institutional identity integration, and infrastructure troubleshooting is required.

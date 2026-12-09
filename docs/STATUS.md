@@ -59,6 +59,7 @@ that is not a gap in something built goes in a GitHub issue instead.
 - **Epic 89, security batch 7: data and operations.** Restores that use only a checked private copy and void keys and invitations, a restore notice for administrators, the off-site copy's status on the Backups tab, student data deleted after an administrator's retention period unless held, step-up proofs for removing or renaming a second factor, a newer-Incus alert, `portikus versions` and a monthly pinned-versions report (SPEC.md sections 5.3, 24.4, 24.9, 24.12 and 25.10).
 - **Epic 90, fix batch.** Student processes no longer inherit the agent's `NODE_ENV`, a resumed chat's context meter starts from its saved figures, preview sockets work between a workspace's own ports, the file tab shows more image types and plays audio and video up to 50 MiB, price sources take a query string, a removed person is listed once, and a request caught by a sign-in gate's new session is sent again (SPEC.md sections 5.2, 5.3, 10.8, 11.6, 14.6, 18.1, 20.4 and 24.3).
 - **Epic 91, operations and hardening.** Per-student coding-agent provider keys, incident response actions (audit export and hold, end every session, staff only) and `portikus rotate-secrets`, an administrator's process stop and kill judged by the host through the controller (ADR 0087), LDAP carry-over and removal of single sign-on accounts, a per-workspace bandwidth cap, the reinstall list with Run now, admin search, linking that keeps a course removal in force, and libvirt provider 0.9 (SPEC.md sections 5.1 to 5.3, 10.6, 19.4, 20.1, 22.3, 24.8, 24.11 and 24.13).
+- **Epic 93, security batch 9: infrastructure.** Caddy v2.11.9 and Dex v2.46.1 are built on a pinned Go toolchain, Caddy's logs hold no ticket, query or credential header and the main site sends `Permissions-Policy` and `Cross-Origin-Opener-Policy`, workspaces get IPv6 filtering, no Squid relay to the VM's own addresses, no Incus autostart and a DNS budget, a backup set earns retention credit only when its signed manifest verifies and the audit purge honours a hold made meanwhile, kept staff-change alerts also reach install-time channels, Incus is held back from routine upgrades, Node ships without npm, `portikus versions` reports running binaries, the release workflow has a fresh-repository path for rotating the apt signing key, and the docs follow (SPEC.md sections 19.4, 20.3, 21.13, 24.2 to 24.5, 24.7 to 24.10 and 24.12).
 
 ## Open items
 
@@ -80,6 +81,8 @@ that is not a gap in something built goes in a GitHub issue instead.
 - Agent usage counts come from the workspace and can be forged, so they are for reporting only; the secret filter on shared projects is a deny list.
 - Accepted: Codex downloads rely on GitHub's digest and checksum file, with no signature check (ADR 0056).
 - An open preview WebSocket outlives the session that opened it (#2728).
+- The preview stream limit is per workspace port and helper relay, not per workspace, and forgets streams held open through an idle hour (#2832).
+- The app cannot close a live-help helper's previous-student preview tab, because the window's opener is cut; the clearing page would have to cut it itself, so helpers are told to close it (#2819).
 
 ### Sign-in and courses
 
@@ -109,6 +112,7 @@ that is not a gap in something built goes in a GitHub issue instead.
 - The worker holds a database connection for each in-flight administrator stop (up to about 13.5 s); a `claimed_at` column would let it call the controller outside the transaction.
 - On tmux 3.4 hosts, a chat agent switch in a directory containing `$` starts in the home directory (the image's tmux 3.5a is not affected).
 - Recovery storage is measured two ways: the API sums raw bytes, the worker's retention counts block-rounded sizes.
+- A workspace's disk throughput is not limited, so one can slow the shared storage for the others; left for later until measured on VM 140 (#2778).
 
 ### Files, editor and terminals
 
@@ -172,6 +176,7 @@ that is not a gap in something built goes in a GitHub issue instead.
 - The full-class load test on the empty production VM has not run, and no nightly rehearsal has yet run the noisy-neighbour phase.
 - The local backup units, the image job and the lvm role's units keep weaker sandboxes until a rehearsal tests the shared baseline (SPEC.md section 24.1).
 - The rehearsal VM cannot test a real ACME certificate or an offsite backup.
+- Dex v2.46.1 and Caddy v2.11.9 still carry high advisories in their own Go module pins (#2837).
 - The reboot-window proposal for #2403 is posted and waits for the maintainer.
 - Backup storage sizing (#2541) waits on the VM 140 load test.
 
