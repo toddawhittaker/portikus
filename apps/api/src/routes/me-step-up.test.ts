@@ -13,7 +13,7 @@ import {
 import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
-import { sql } from "kysely";
+import { SelectQueryNode, sql, TableNode } from "kysely";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { toAuthOptions } from "../auth-options.js";
 import { ROUTE_POLICY } from "../route-policy.js";
@@ -712,5 +712,79 @@ dbDescribe("the proof itself", () => {
 		expect(res.json().code).toBe("SECOND_FACTOR_REQUIRED");
 		const id = hashSessionToken(jar.get("portikus_session") ?? "");
 		expect((await stepUpState(testDb.db, id)).owed).toBe(false);
+	});
+});
+
+dbDescribe("a session that vanishes before the step-up check", () => {
+	const REVOKE = `/admin/agent-keys/${NOBODY}/openai`;
+
+	/**
+	 * A server whose database deletes the caller's session row right after the
+	 * auth hook has read it: the gap between the auth hook and the step-up
+	 * preHandler (SPEC.md section 5.3).
+	 */
+	async function appThatRevokesMidRequest(userId: string) {
+		const config = testConfig(mock.issuer);
+		const sessionReads = new Set<unknown>();
+		let revoked = false;
+		const racing = buildServer({
+			db: testDb.db.withPlugin({
+				transformQuery({ node, queryId }) {
+					if (
+						SelectQueryNode.is(node) &&
+						node.from?.froms.some(
+							(from) => TableNode.is(from) && from.table.identifier.name === "sessions",
+						)
+					) {
+						sessionReads.add(queryId);
+					}
+					return node;
+				},
+				async transformResult({ result, queryId }) {
+					if (!revoked && sessionReads.has(queryId)) {
+						revoked = true;
+						await testDb.db
+							.deleteFrom("sessions")
+							.where("user_id", "=", userId)
+							.execute();
+					}
+					return result;
+				},
+			}),
+			config,
+			logger: collectingLogger("debug").logger,
+			oidc: createOidcClient(toAuthOptions(config)),
+			dex: stubDex().dex,
+		});
+		await racing.ready();
+		return racing;
+	}
+
+	test("a session revoked mid-request is refused, not let through", async () => {
+		const admin = await localAdministrator(app, testDb.db);
+		const racing = await appThatRevokesMidRequest(admin.id);
+		try {
+			const res = await sendAs(racing, admin.jar, "DELETE", REVOKE);
+			expect(res.statusCode, res.body).toBe(401);
+			expect(res.json().code).toBe("UNAUTHORIZED");
+		} finally {
+			await racing.close();
+		}
+	});
+
+	test("a session that is present and stepped up still passes", async () => {
+		const admin = await localAdministrator(app, testDb.db);
+		await proveStepUp(app, admin);
+		const res = await sendAs(app, admin.jar, "DELETE", REVOKE);
+		expect(res.statusCode, res.body).toBe(404);
+		expect(res.json().code).toBe("NOT_FOUND");
+	});
+
+	test("a session that is present and not stepped up gets the step-up answer", async () => {
+		const admin = await localAdministrator(app, testDb.db);
+		await ageProof(testDb.db, admin.id);
+		const res = await sendAs(app, admin.jar, "DELETE", REVOKE);
+		expect(res.statusCode, res.body).toBe(403);
+		expect(res.json().code).toBe("STEP_UP_REQUIRED");
 	});
 });

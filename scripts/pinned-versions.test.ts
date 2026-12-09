@@ -1,5 +1,12 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	copyFileSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
@@ -15,10 +22,11 @@ function run(...args: string[]) {
 
 const site = `${fixtures}site.yml`;
 const variables = `${fixtures}variables.tf`;
+const buildDeb = `${fixtures}build-deb.sh`;
 
 describe("pinned-versions pins", () => {
-	test("reads Caddy, xcaddy, every plugin and the image date from the files", () => {
-		const { out, status } = run("pins", site, variables);
+	test("reads Caddy, xcaddy, every plugin, the image date, Dex, Node and distrobuilder from the files", () => {
+		const { out, status } = run("pins", site, variables, buildDeb);
 		expect(status).toBe(0);
 		expect(out.trim().split("\n")).toEqual([
 			"caddy\tcaddy\t-\tv2.11.4",
@@ -28,6 +36,9 @@ describe("pinned-versions pins", () => {
 			"plugin\tdigitalocean\tgithub.com/caddy-dns/digitalocean\tv0.0.0-20250606074528-04bde2867106",
 			"plugin\thetzner\tgithub.com/caddy-dns/hetzner/v2\tv2.0.1",
 			"image\tdebian\t-\t20261130-2678",
+			"dex\tdex\t-\tv2.45.1",
+			"node\tnode\t-\t24.22.2",
+			"distrobuilder\tdistrobuilder\t-\t86713967673400934b605a0a24f45ceb5c371082",
 		]);
 	});
 
@@ -36,6 +47,7 @@ describe("pinned-versions pins", () => {
 			"pins",
 			`${repo}infra/ansible/site.yml`,
 			`${repo}infra/tofu/modules/platform-vm/variables.tf`,
+			`${repo}scripts/build-deb.sh`,
 		);
 		expect(status).toBe(0);
 		const kinds = out
@@ -45,6 +57,9 @@ describe("pinned-versions pins", () => {
 		expect(kinds.filter((kind) => kind === "caddy")).toHaveLength(1);
 		expect(kinds.filter((kind) => kind === "xcaddy")).toHaveLength(1);
 		expect(kinds.filter((kind) => kind === "image")).toHaveLength(1);
+		expect(kinds.filter((kind) => kind === "dex")).toHaveLength(1);
+		expect(kinds.filter((kind) => kind === "node")).toHaveLength(1);
+		expect(kinds.filter((kind) => kind === "distrobuilder")).toHaveLength(1);
 		const listed = readFileSync(`${repo}infra/ansible/site.yml`, "utf8").match(
 			/^ *- \{ name: .*module: .*version: .* \}/gm,
 		);
@@ -54,15 +69,27 @@ describe("pinned-versions pins", () => {
 	});
 
 	test("fails when a pin is missing", () => {
-		const { status, err } = run("pins", variables, variables);
+		const { status, err } = run("pins", variables, variables, variables);
 		expect(status).not.toBe(0);
 		expect(err).toContain("no caddy_version");
+	});
+
+	test("fails when the bundled Node line is missing from the build script", () => {
+		const { status, err } = run("pins", site, variables, variables);
+		expect(status).not.toBe(0);
+		expect(err).toContain("no NODE_VERSION");
 	});
 });
 
 describe("pinned-versions report", () => {
 	test("lists every pin that is behind, with both versions and a release link", () => {
-		const { out, status } = run("report", site, variables, `${fixtures}behind`);
+		const { out, status } = run(
+			"report",
+			site,
+			variables,
+			buildDeb,
+			`${fixtures}behind`,
+		);
 		expect(status).toBe(0);
 		expect(out).toContain("pinned v2.11.4, latest v2.12.0");
 		expect(out).toContain("https://github.com/caddyserver/caddy/releases/tag/v2.12.0");
@@ -77,25 +104,86 @@ describe("pinned-versions report", () => {
 		);
 	});
 
+	test("reports Dex behind, with the release link", () => {
+		const { out } = run("report", site, variables, buildDeb, `${fixtures}behind`);
+		expect(out).toContain("**Dex**");
+		expect(out).toContain("pinned v2.45.1, latest v2.46.1");
+		expect(out).toContain("https://github.com/dexidp/dex/releases/tag/v2.46.1");
+	});
+
+	test("compares Node only within its own major line, newest by number", () => {
+		const { out } = run("report", site, variables, buildDeb, `${fixtures}behind`);
+		expect(out).toContain("**Node 24**");
+		// v24.23.0, not v25.4.0, v27 alpha, or v24.9.0 (which sorts last as text).
+		expect(out).toContain("pinned 24.22.2, latest 24.23.0");
+		expect(out).not.toContain("25.4.0");
+		expect(out).not.toContain("27.0.0");
+	});
+
+	test("reports distrobuilder when the pinned commit lacks the latest release tag", () => {
+		const { out } = run("report", site, variables, buildDeb, `${fixtures}behind`);
+		expect(out).toContain("**distrobuilder**");
+		expect(out).toContain(
+			"pinned commit 867139676734 does not contain latest release v3.5.0",
+		);
+		expect(out).toContain("https://github.com/lxc/distrobuilder/releases/tag/v3.5.0");
+	});
+
+	test("stays quiet about distrobuilder and Node and Dex when they are current", () => {
+		const { out } = run("report", site, variables, buildDeb, `${fixtures}current`);
+		expect(out).not.toMatch(/Dex|Node|distrobuilder/);
+	});
+
 	test("links a pseudo-version's commits, not a release tag it does not have", () => {
-		const { out } = run("report", site, variables, `${fixtures}behind`);
+		const { out } = run("report", site, variables, buildDeb, `${fixtures}behind`);
 		expect(out).toContain("https://github.com/caddy-dns/digitalocean/commits");
 		expect(out).not.toContain("digitalocean/releases");
 	});
 
 	test("leaves a plugin that is current out of the list", () => {
-		const { out } = run("report", site, variables, `${fixtures}behind`);
+		const { out } = run("report", site, variables, buildDeb, `${fixtures}behind`);
 		expect(out).not.toContain("route53");
 	});
 
 	test("prints nothing when every pin is current", () => {
-		const { out, status } = run("report", site, variables, `${fixtures}current`);
+		const { out, status } = run(
+			"report",
+			site,
+			variables,
+			buildDeb,
+			`${fixtures}current`,
+		);
 		expect(status).toBe(0);
 		expect(out).toBe("");
 	});
 
+	test("treats an identical distrobuilder commit as current", () => {
+		const dir = mkdtempSync(join(tmpdir(), "pinned-versions-"));
+		for (const name of readdirSync(`${fixtures}current`)) {
+			copyFileSync(`${fixtures}current/${name}`, join(dir, name));
+		}
+		writeFileSync(
+			join(dir, "distrobuilder-compare.json"),
+			'{ "status": "identical", "ahead_by": 0, "behind_by": 0 }',
+		);
+		const { out, status } = run("report", site, variables, buildDeb, dir);
+		expect(status).toBe(0);
+		expect(out).toBe("");
+	});
+
+	test("fails when the Node index has no release in the pinned major line", () => {
+		const dir = mkdtempSync(join(tmpdir(), "pinned-versions-"));
+		for (const name of readdirSync(`${fixtures}current`)) {
+			copyFileSync(`${fixtures}current/${name}`, join(dir, name));
+		}
+		writeFileSync(join(dir, "node.json"), '[{"version":"v25.4.0"}]');
+		const { status, err } = run("report", site, variables, buildDeb, dir);
+		expect(status).not.toBe(0);
+		expect(err).toContain("no Node 24 release");
+	});
+
 	test("fails instead of reporting current when an upstream answer is missing", () => {
-		const { status, err } = run("report", site, variables, fixtures);
+		const { status, err } = run("report", site, variables, buildDeb, fixtures);
 		expect(status).not.toBe(0);
 		expect(err).toContain("missing upstream answer");
 	});
@@ -174,6 +262,12 @@ describe("pinned-versions workflow", () => {
 		expect(workflow).toContain(
 			'bash scripts/pinned-versions.sh sync "$RUNNER_TEMP/body.md"',
 		);
+	});
+
+	test("passes the package build script to the fetch and the report", () => {
+		expect(workflow).toContain("build_deb=scripts/build-deb.sh");
+		expect(workflow).toContain('fetch "$site" "$variables" "$build_deb" "$upstream"');
+		expect(workflow).toContain('report "$site" "$variables" "$build_deb" "$upstream"');
 	});
 
 	test("only reports: it never edits files or opens a pull request", () => {

@@ -1,8 +1,9 @@
 import { McpServer, type McpServerFactory } from "@modelcontextprotocol/server";
 import { auditArrival, type Database, recordAudit } from "@portikus/db";
+import { maskSecrets } from "@portikus/observability";
 import type { FastifyInstance } from "fastify";
 import type { Kysely } from "kysely";
-import { OPERATIONS, type Operation } from "../catalog/index.js";
+import { OPERATIONS, type Operation, operationByName } from "../catalog/index.js";
 import { runOperation } from "../catalog/run.js";
 import { splitKey } from "../route-policy.js";
 import { fromAuthInfo, type McpCaller, mayRun } from "./caller.js";
@@ -37,6 +38,19 @@ function annotationsOf(operation: Operation) {
 	return { readOnlyHint: false, destructiveHint: operation.risk === "destructive" };
 }
 
+/** The most of a caller's user agent a denied row keeps. */
+const USER_AGENT_MAX = 200;
+
+/**
+ * What a denied row says the call asked for: a catalog name as given, and
+ * anything else only as `unknown` with its length, since a caller may put any
+ * text there, a credential included (SPEC.md section 24.11).
+ */
+function namedOperation(name: string): Record<string, unknown> {
+	if (operationByName(name)) return { operation: name };
+	return { operation: "unknown", operationLength: name.length };
+}
+
 /**
  * Run an operation as the caller. A refusal the runner makes itself never
  * reaches a route, so no route or gate row names it; this writes the one
@@ -59,10 +73,13 @@ function runner(app: FastifyInstance, db: Kysely<Database>, caller: McpCaller): 
 					action: "api_key.used",
 					result: "denied",
 					metadata: {
-						operation: name,
+						...namedOperation(name),
 						...metadata,
 						ip: caller.ip,
-						userAgent: caller.userAgent ?? null,
+						userAgent:
+							caller.userAgent === undefined
+								? null
+								: maskSecrets(caller.userAgent).slice(0, USER_AGENT_MAX),
 					},
 				}),
 			);
