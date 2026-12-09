@@ -324,6 +324,23 @@ dbDescribe("signing out across a new session ID (SPEC.md section 5.3)", () => {
 		expect(audited).toEqual([{ result: "ok" }]);
 	});
 
+	test("a cookie replaced more than 30 seconds ago ends nothing", async () => {
+		const jar = await signedIn();
+		const old = tokenOf(jar);
+		const start = Date.now();
+		vi.useFakeTimers({ now: start, toFake: ["Date"] });
+		try {
+			const next = await rotate(jar);
+			vi.setSystemTime(start + 31_000);
+			const res = await logout(old);
+			expect(res.statusCode).toBe(303);
+			expect((await me(next)).statusCode).toBe(200);
+			expect(await liveSessions()).toBe(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	test("sign-out racing a new ID still ends the session", async () => {
 		for (let round = 0; round < 50; round++) {
 			await world.db.deleteFrom("sessions").execute();
