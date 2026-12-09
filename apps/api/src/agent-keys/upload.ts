@@ -125,7 +125,7 @@ function keyProblem(
 }
 
 /** Keys a student's upload must not repeat (SPEC.md section 10.6). */
-export interface KeysInUse {
+interface KeysInUse {
 	/** The API's own shared keys, from its environment. */
 	shared: readonly string[];
 	/** The built-in AI's key, unsealed from its settings, if one opens. */

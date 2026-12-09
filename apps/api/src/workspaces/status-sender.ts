@@ -13,7 +13,7 @@ export const STATUS_HIGH_WATER_BYTES = 1024 * 1024;
 const STATUS_BEHIND_CLOSE_MS = 5000;
 
 /** The part of a browser socket the sender needs; tests pass a stand-in. */
-export interface StatusSocket {
+interface StatusSocket {
 	readonly readyState: number;
 	readonly OPEN: number;
 	readonly bufferedAmount: number;
