@@ -15,6 +15,22 @@ the same main. Epic 93 never edits `package.json` files,
 `pnpm-lock.yaml` or `scripts/pinned-versions.sh`; the overlaps that
 remain are listed under "Overlap with Epic 92".
 
+## Orchestrator changes to this plan (2026-12-09)
+
+- #2786's app part (clearing the listener list in
+  `apps/api/src/preview/registry.ts`) moves to Epic 92, as a task after
+  Epic 92's #2753 lands, because #2753 edits the same file and Todd's rule
+  is that no two agents edit the same file across the epics. T5 here does
+  #2785 only. #2786 closes when both parts are on main.
+- Machines rebalanced: pve1-dev already runs three Epic 92 tasks, so only
+  T1 goes there; T2, T4 and T8 run on linux-dev.
+- Cross-epic append-only conflicts (the migration list, `schema.ts`,
+  `db.test.ts`, `worker-grants.sql`, `grants.test.ts`, SPEC.md section
+  24 sentences) are accepted: whichever epic merges into main second
+  merges main in and resolves them. Parallel SPEC.md edits in distinct
+  sections follow Todd's rule that each fix updates the spec in its own
+  task.
+
 ## Not independently verified: confirm first
 
 These issues carry "Not independently verified". Their task first shows
@@ -233,13 +249,13 @@ T10, T11.
 | Id | Issues (in order) | Agent, model | Machine | Files | Migration | Starts after |
 |---|---|---|---|---|---|---|
 | T1 | #2755 | infra, Opus medium | pve1-dev | `infra/ansible/site.yml` (`dex_version`, `dex_commit` only); `infra/ansible/roles/dex/**`; `infra/ansible/roles/go_build/tasks/main.yml` (the `GOTOOLCHAIN` line only); `packaging/tests/versions-test.sh` (Dex fixture only if needed) | none | none |
-| T2 | #2756, #2758, #2802, #2785 (Caddy: none), #2787, #2788 | infra, Opus medium | pve1-dev | `infra/ansible/roles/caddy/**` (Caddyfile.j2 included); `infra/ansible/site.yml` (the `caddy_*` version and checksum lines only); `infra/tests/caddy-*.sh`; `packaging/tests/versions-test.sh` (Caddy fixture); `docs/BROWSER-HANDLING.md` 12.1, 16.5; SPEC.md 24.3, 24.7, 24.10 | none | `site.yml`, `versions-test.sh`: after T1 |
+| T2 | #2756, #2758, #2802, #2785 (Caddy: none), #2787, #2788 | infra, Opus medium | linux-dev | `infra/ansible/roles/caddy/**` (Caddyfile.j2 included); `infra/ansible/site.yml` (the `caddy_*` version and checksum lines only); `infra/tests/caddy-*.sh`; `packaging/tests/versions-test.sh` (Caddy fixture); `docs/BROWSER-HANDLING.md` 12.1, 16.5; SPEC.md 24.3, 24.7, 24.10 | none | `site.yml`, `versions-test.sh`: after T1 |
 | T3 | #2773, #2774, #2776, #2777, #2778, #2786 (profile part) | infra, Opus medium | linux-dev | `infra/ansible/roles/incus_network/**`; `infra/ansible/roles/portikus_workspace_profile/**`; `infra/ansible/roles/firewall/templates/nftables.conf.j2`; `infra/ansible/roles/workspace_egress/**` (squid.conf.j2, workspace-limits.nft.j2); `apps/workspace-controller/src/isolation-check.ts`, `egress/render.ts`, `provider-host.ts`, the per-instance eth0 writer, and their tests; `infra/tests/security/network.sh`, `workspace-egress.sh`, and new security tests; `docs/CAPACITY.md`; SPEC.md 24.2, 24.4 | none | none |
-| T4 | #2775 | infra, Sonnet high | pve1-dev | `packaging/registry/registry-job`, `packaging/registry/portikus_hubcheck.py` (only if needed), `packaging/registry/tests/**`; SPEC.md 24.5 (S5, S6 paragraph) | none | none |
-| T5 | #2785 (app), #2786 (app) | builder, Sonnet high | desktop | `apps/web/src/course/live/previews.ts` + test; `e2e/live-help-preview-switch.spec.ts`; `apps/api/src/preview/registry.ts` + test; `docs/INSTRUCTOR-GUIDE.md` and `apps/web/src/help/content/instructor.tsx` (one line each) | none | none |
+| T4 | #2775 | infra, Sonnet high | linux-dev | `packaging/registry/registry-job`, `packaging/registry/portikus_hubcheck.py` (only if needed), `packaging/registry/tests/**`; SPEC.md 24.5 (S5, S6 paragraph) | none | none |
+| T5 | #2785 (app) | builder, Sonnet high | desktop | `apps/web/src/course/live/previews.ts` + test; `e2e/live-help-preview-switch.spec.ts`; `docs/INSTRUCTOR-GUIDE.md` and `apps/web/src/help/content/instructor.tsx` (one line each) | none | none |
 | T6 | #2767 | builder, Opus medium | linux-dev | `apps/worker/src/alerts.ts`, `apps/worker/src/index.ts` (channel loading only) + tests; `packages/db/src/migrations/0090_alert_kept_forwarded.ts` + test, `migrations/index.ts`, `packages/db/src/schema.ts`, `packages/db/src/db.test.ts` (name list); `infra/ansible/roles/portikus/tasks/alerts.yml`; `packaging/alerts/alerts-job` + `packaging/alerts/tests/**`; `infra/ansible/roles/portikus/files/worker-grants.sql` (one grant), `apps/worker/src/grants.test.ts`; SPEC.md 20.3, 26 (migration list) | 0090 | none |
 | T7 | #2790, #2791, #2793 | infra, Opus medium | linux-dev | `infra/host/backup.sh`, `backup-channel.sh`, `portikus-backup-lib.sh`, `offsite-prune.sh` (only if it counts sets) and their tests; the backup-scope-test fixtures; `packaging/backup/backup-key` + its tests; `infra/ansible/roles/portikus/files/worker-grants.sql` (`prune_audit_events` only), `apps/worker/src/grants.test.ts`; SPEC.md 24.9 | none | `worker-grants.sql`, `grants.test.ts`: after T6 |
-| T8 | #2796 (code), #2797, #2798, #2800 | infra, Sonnet high | pve1-dev | `infra/ansible/roles/incus/tasks/main.yml` (the hold); `packaging/bin/portikus` (`versions` only); `packaging/tests/versions-test.sh`; `packaging/scripts/postrm` + its test; `scripts/build-deb.sh` (`NODE_VERSION`, `NODE_SHA256`, leaving npm out); a packaging check that npm is absent; SPEC.md 24.12 (versions sentence) | none | `versions-test.sh`: after T2 |
+| T8 | #2796 (code), #2797, #2798, #2800 | infra, Sonnet high | linux-dev | `infra/ansible/roles/incus/tasks/main.yml` (the hold); `packaging/bin/portikus` (`versions` only); `packaging/tests/versions-test.sh`; `packaging/scripts/postrm` + its test; `scripts/build-deb.sh` (`NODE_VERSION`, `NODE_SHA256`, leaving npm out); a packaging check that npm is absent; SPEC.md 24.12 (versions sentence) | none | `versions-test.sh`: after T2 |
 | T9 | #2794 (workflow) | infra, Sonnet high | desktop | `.github/workflows/release.yml`; `scripts/publish-apt-repo.sh` only if the fresh path needs it; a rehearsal record in the PR body, not in the repo | none | none |
 | T10 | #2796, #2797, #2798, #2799, #2794 (runbook), #2767, #2776, #2755 (docs) | builder, Sonnet high | desktop | `docs/INSTALL.md`, `docs/OPERATIONS.md`, `SECURITY.md`; SPEC.md 21.13 (key rotation sentence) | none | T1, T3, T6, T8, T9 |
 | R | rehearsal proofs for all | infra, Opus medium | linux-dev | none in the repo; fixes found go back to the owning task's agent as a new PR | none | T1 to T9 merged |
