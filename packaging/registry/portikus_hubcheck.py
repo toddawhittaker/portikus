@@ -7,7 +7,7 @@ one refuses it.  Docker Hub refusing the token (401 or 403) refuses it too.
 Every other answer must have the documented shape; when one does not, or
 Docker Hub cannot be reached in time, the check could not be made.  A
 credential being entered is refused then (it fails closed); a stored one is
-kept and checked again on the next run (#2775).
+kept and checked again on the next run (SPEC.md section 24.5).
 
 Endpoints, on https://hub.docker.com:
   POST /v2/auth/token                         Docker Hub API reference, AuthCreateAccessToken

@@ -559,7 +559,7 @@ class Helper:
         An account's scope can grow after it was accepted, so the same check runs again on the
         status timer's schedule, and a refusal takes the same remove-and-clear path.  A check that
         could not be made (Docker Hub unreachable or answering unexpectedly) keeps an accepted
-        credential and its last check time, so the next run tries again (#2775); a credential an
+        credential and its last check time, so the next run tries again (SPEC.md 24.5); a credential an
         earlier release stored, never accepted and so never used, is still removed then.
         """
         doc = self.stored_credential()

@@ -580,7 +580,7 @@ class HubCheckTest(unittest.TestCase):
         return rj.hubcheck.check("teacher01", TOKEN, base or self.hub.base)
 
     def test_check_says_accepted_refused_or_could_not_check(self):
-        # The daily check removes a stored credential only on a real refusal (#2775).
+        # The daily check removes a stored credential only on a real refusal (SPEC.md 24.5).
         self.hub.account("teacher01", TOKEN, repos={"teacher01": [False]})
         self.assertEqual(self.check(), (rj.hubcheck.ACCEPTED, None))
         self.hub.account("teacher01", TOKEN, repos={"teacher01": [True]})
@@ -771,7 +771,7 @@ class CredentialTest(Base):
         self.assertFalse((self.config / "hub-credential.json").exists())
 
     def test_a_daily_check_that_cannot_reach_docker_hub_keeps_the_credential_and_tries_again(self):
-        # #2775: an outage is not a refusal; the credential stays, unchanged, and the next run checks again.
+        # SPEC.md 24.5: an outage is not a refusal; the credential stays, unchanged, and the next run checks again.
         self.store_checked(hours_ago=25)
         before = (self.config / "hub-credential.json").read_text()
         self.helper.hub_api = UNREACHABLE
