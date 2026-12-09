@@ -134,6 +134,17 @@ function squidCapRule(env: EgressEnv): string {
 	return `add rule ${TABLE} input iifname "${env.bridge}" tcp dport { ${SQUID_HTTP_PORT}, ${SQUID_TLS_PORT} } ct state new add @squid_conns { ip saddr ct count over ${SQUID_CONNECTIONS_PER_WORKSPACE} } reject with tcp reset`;
 }
 
+/**
+ * Squid connects from the VM itself, past the bridge drop that keeps
+ * workspaces off the VM's own web listeners, so a connection to any address
+ * the VM owns is never redirected to it (SPEC.md 24.2). It then reaches the
+ * firewall's input chain, which drops it. Placed after the gateway's own
+ * DNS and ghcr.io redirects.
+ */
+function hostLocalReturnRule(env: EgressEnv): string {
+	return `add rule ${TABLE} prerouting iifname "${env.bridge}" fib daddr type local return`;
+}
+
 function covers(entry: string, host: string): boolean {
 	return host === entry || host.endsWith(`.${entry}`);
 }
@@ -201,7 +212,9 @@ export function renderTable(
 	const lines = [...declareTable(), ...resetTable(flushNames)];
 	lines.push(...registryGateRules(policy, env));
 	if (ghcrEnabled) lines.push(ghcrRedirectRule(env));
-	if (usesOurResolver(policy)) lines.push(...ownResolverRules(env), squidCapRule(env));
+	if (usesOurResolver(policy)) {
+		lines.push(...ownResolverRules(env), squidCapRule(env), hostLocalReturnRule(env));
+	}
 	if (policy.mode === "allow-list") {
 		const ws = `iifname "${env.bridge}"`;
 		if (ranges.length > 0) {

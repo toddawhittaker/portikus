@@ -231,6 +231,7 @@ we_check_open_blocked() {
     we_expect "blocked, a" "$r" ws_upgrade 101 "a WebSocket upgrade on port 80 gets 101"
   fi
   we_expect "blocked, a" "$(we_squid_cap)" squid_cap "256/44" "one workspace holds at most 256 connections to the proxy; the rest are reset"
+  we_check_host_local "blocked"
 
   r=$(we_run_docker)
   printf '%s\n' "$r" | sed 's/^/    /'
@@ -247,6 +248,28 @@ we_check_open_blocked() {
   check "the blocked name is counted from DNS and from Squid" we_counted example.com
   # Only refusals are counted: an unblocked site that was reached is not.
   check_output "an unblocked site that was reached is not counted" "$before" we_unblocked_count
+}
+
+# Squid connects from the VM itself, so a connection redirected to one of
+# the VM's own addresses would reach a host listener the bridge drop keeps
+# from workspaces (SPEC.md 24.2).  The VM gets a public secondary address
+# for the check (TEST-NET-2, outside every denied range); the VM reaching
+# its own listener there is the control.  CONTEXT names the mode.
+WE_HOST_LOCAL=198.51.100.77
+we_check_host_local() {
+  local port url seen=0
+  sec_ssh "sudo ip addr add ${WE_HOST_LOCAL}/32 dev lo" >/dev/null 2>&1
+  for port in 80 443; do
+    url="http://${WE_HOST_LOCAL}/"
+    [ "$port" = 443 ] && url="https://${WE_HOST_LOCAL}/"
+    [ "$(sec_ssh "curl -sk -o /dev/null -w '%{http_code}' --max-time 6 ${url}")" = 000 ] && continue
+    seen=1
+    check_output "$1, a: a web listener on one of the VM's own public addresses (port ${port}) is not reached through Squid" "000" \
+      sec_exec a student "curl -sk -o /dev/null -w '%{http_code}' --max-time 6 ${url}"
+  done
+  sec_ssh "sudo ip addr del ${WE_HOST_LOCAL}/32 dev lo" >/dev/null 2>&1
+  [ "$seen" = 1 ] || sec_na "$1, a: the VM's own web listeners are not reached through Squid" \
+    "nothing on the VM answers on port 80 or 443 at ${WE_HOST_LOCAL}"
 }
 
 # we_squid_cap -- opens 300 connections from a to port 80 and holds them;
