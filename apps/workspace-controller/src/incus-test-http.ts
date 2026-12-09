@@ -71,6 +71,7 @@ export const PROFILE_DEVICES: Record<string, Record<string, string>> = {
 		parent: TEST_BRIDGE,
 		"security.mac_filtering": "true",
 		"security.ipv4_filtering": "true",
+		"security.ipv6_filtering": "true",
 		"limits.ingress": "100Mbit",
 		"limits.egress": "100Mbit",
 	},

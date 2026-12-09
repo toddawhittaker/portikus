@@ -62,13 +62,14 @@ function platformLimit(key: string, value: string): boolean {
 	return /^\d+$/.test(value) && LimitProcesses.safeParse(Number(value)).success;
 }
 
-/** The keys the workspace NIC may carry; the two filters are required. */
+/** The keys the workspace NIC may carry; the three filters are required. */
 export const NIC_KEYS = new Set([
 	"type",
 	"nictype",
 	"parent",
 	"security.mac_filtering",
 	"security.ipv4_filtering",
+	"security.ipv6_filtering",
 	"limits.ingress",
 	"limits.egress",
 ]);
@@ -203,6 +204,7 @@ function nicProblem(props: Record<string, string>): string | null {
 	}
 	if (props["security.mac_filtering"] !== "true") return "eth0 has MAC filtering off";
 	if (props["security.ipv4_filtering"] !== "true") return "eth0 has IPv4 filtering off";
+	if (props["security.ipv6_filtering"] !== "true") return "eth0 has IPv6 filtering off";
 	return null;
 }
 

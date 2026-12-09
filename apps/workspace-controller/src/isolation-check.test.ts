@@ -235,6 +235,16 @@ describe("the start refuses a workspace whose isolation drifted", () => {
 			reason: "eth0 has IPv4 filtering off",
 		},
 		{
+			what: "eth0 with IPv6 filtering off",
+			inst: drifted((i) => {
+				i.expanded_devices.eth0 = {
+					...PROFILE_DEVICES.eth0,
+					"security.ipv6_filtering": "false",
+				};
+			}),
+			reason: "eth0 has IPv6 filtering off",
+		},
+		{
 			what: "eth0 with a fixed address",
 			inst: drifted((i) => {
 				i.expanded_devices.eth0 = {
@@ -470,6 +480,11 @@ describe("the start refuses a workspace whose isolation drifted", () => {
 			what: "a bandwidth cap's own eth0 without IPv4 filtering",
 			inst: cappedInstance({ "security.ipv4_filtering": "false" }),
 			reason: "eth0 has IPv4 filtering off",
+		},
+		{
+			what: "a bandwidth cap's own eth0 without IPv6 filtering",
+			inst: cappedInstance({ "security.ipv6_filtering": undefined }),
+			reason: "eth0 has IPv6 filtering off",
 		},
 		{
 			what: "a bandwidth cap's own eth0 on another bridge",

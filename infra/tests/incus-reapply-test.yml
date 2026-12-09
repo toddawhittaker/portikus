@@ -58,6 +58,7 @@
         parent: portikus-ws
         security.mac_filtering: "true"
         security.ipv4_filtering: "true"
+        security.ipv6_filtering: "true"
         limits.ingress: "{{ workspace_network_limit }}"
         limits.egress: "{{ workspace_network_limit }}"
       root:

@@ -1780,6 +1780,7 @@ const PROFILE_NIC: Record<string, string> = {
 	parent: "portikus-ws",
 	"security.mac_filtering": "true",
 	"security.ipv4_filtering": "true",
+	"security.ipv6_filtering": "true",
 	"limits.ingress": "200Mbit",
 	"limits.egress": "200Mbit",
 };
