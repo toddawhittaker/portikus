@@ -142,6 +142,7 @@ describe("instructor feature tables", () => {
 					"0085_workspace_process_stops",
 					"0090_alert_kept_forwarded",
 					"0091_kept_alert_forwarded_mark",
+					"0092_reapply_workspace_limits",
 				]);
 				expect((await tables.execute(trx)).rows[0]?.n).toBe(6);
 				expect((await contextColumns.execute(trx)).rows[0]?.n).toBe(4);

@@ -563,6 +563,48 @@ describe("the start refuses a workspace whose isolation drifted", () => {
 		});
 	});
 
+	// SPEC.md 24.4: a cap written before the profile set IPv6 filtering is refused at start until the
+	// worker applies the limits again, which copies the profile's eth0 afresh (migration 0092).
+	test("a cap's own eth0 copied from an older profile is rewritten by a limits apply, then starts", async () => {
+		const inst = cappedInstance({ "security.ipv6_filtering": undefined });
+		const net = fakeHostNetwork();
+		net.profile.devices = { eth0: { ...PROFILE_DEVICES.eth0 } };
+		const fake = fakeIncus(inst, net);
+		const client = {
+			...fake.client,
+			async getWithEtag() {
+				const writable = {
+					architecture: "x86_64",
+					ephemeral: false,
+					profiles: ["workspace"],
+					stateful: false,
+					description: "",
+				};
+				return { metadata: { ...writable, ...inst }, etag: "e1" };
+			},
+			async putIfMatch(_path: string, body: { devices: typeof inst.devices }) {
+				inst.devices = body.devices;
+				inst.expanded_devices = { ...PROFILE_DEVICES, ...body.devices };
+			},
+		};
+		const ws = provider(client);
+		await expect(ws.start("ws-test", START)).rejects.toThrow(
+			"eth0 has IPv6 filtering off",
+		);
+		await ws.setLimits("ws-test", {
+			cpu: null,
+			memoryMiB: null,
+			processes: null,
+			networkMbit: 20,
+		});
+		expect(inst.devices.eth0).toEqual({
+			...PROFILE_DEVICES.eth0,
+			"limits.ingress": "20Mbit",
+			"limits.egress": "20Mbit",
+		});
+		await expect(ws.start("ws-test", START)).resolves.toEqual({ ipv4: "127.0.0.1" });
+	});
+
 	test("an instance-level CPU limit is allowed, since the worker writes CPU allowances", async () => {
 		const inst = isolatedInstance({ home: HOME }, { "limits.cpu": "2" });
 		const fake = fakeIncus(inst, fakeHostNetwork());
