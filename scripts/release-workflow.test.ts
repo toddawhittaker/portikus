@@ -133,3 +133,62 @@ describe("release signing runs only from main (SPEC.md sections 21.13 and 24.12)
 		expect(step?.[1]).toContain("secrets.APT_SIGNING_KEY");
 	});
 });
+
+// One step of a job, from its "- name:" line to the next step.
+function step(job: string, name: string): string {
+	const match = new RegExp(
+		`- name: ${name}\\n([\\s\\S]*?)(?=\\n {6}- (?:name|uses|id):|$)`,
+	).exec(job);
+	if (!match) throw new Error(`no step ${name}`);
+	return match[1] ?? "";
+}
+
+describe("fresh repository for a signing key rotation (SPEC.md sections 21.13 and 24.12)", () => {
+	const signing = jobBlock("apt-repo");
+	const fresh = "github.event_name == 'workflow_dispatch' && inputs.fresh_repository";
+
+	test("a manual run can ask for a fresh repository, off unless it does", () => {
+		const input = workflow.slice(
+			workflow.indexOf("      fresh_repository:"),
+			workflow.indexOf("  # The signed index"),
+		);
+		expect(input).toMatch(/type: boolean/);
+		expect(input).toMatch(/default: false/);
+	});
+
+	test("a fresh repository is refused on any ref but main, before anything is built from it", () => {
+		const refuse = step(signing, "Refuse a fresh repository outside main");
+		expect(refuse).toContain("github.ref");
+		expect(refuse).toContain("refs/heads/main");
+		expect(refuse).toMatch(/exit 1/);
+		expect(refuse).toContain(fresh);
+		expect(signing.indexOf("Refuse a fresh repository")).toBeLessThan(
+			signing.indexOf("Download the published packages"),
+		);
+	});
+
+	test("only the download of the published repository is skipped", () => {
+		expect(step(signing, "Download the published packages")).toContain(
+			`if: \${{ !(${fresh}) }}`,
+		);
+		for (const name of [
+			"Wait for an unfinished re-sign",
+			"Download the package",
+			"Install apt-ftparchive",
+			"Build and sign the repository",
+		]) {
+			expect(step(signing, name), name).not.toContain("fresh_repository");
+		}
+	});
+
+	test("the published index is never checked with any key but the committed one", () => {
+		const download = step(signing, "Download the published packages");
+		expect(download.match(/gpgv /g)).toHaveLength(1);
+		expect(download).toContain("packaging/portikus-archive-keyring.asc");
+	});
+
+	test("a fresh repository needs the new release: signing stops with no package", () => {
+		const sign = step(signing, "Build and sign the repository");
+		expect(sign).toContain("#debs[@]} = 0");
+	});
+});
