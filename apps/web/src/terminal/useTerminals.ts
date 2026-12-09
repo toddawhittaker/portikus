@@ -43,9 +43,21 @@ export interface Terminals {
 }
 
 /** What to tell the user when a terminal call fails. */
+/** The API's fixed answer when the agent refuses a terminal's folder (apps/api/src/routes/terminals.ts). */
+const FOLDER_UNAVAILABLE = "That folder is not available in your workspace.";
+
 export function terminalFailureMessage(error: unknown): string {
 	if (error instanceof ApiError && error.code === "TERMINAL_LIMIT") {
 		return `You can have up to ${MAX_TERMINALS_PER_WORKSPACE} terminals open at once. Close one to open another.`;
+	}
+	// Only these exact words: another validation message can quote the request.
+	if (
+		error instanceof ApiError &&
+		error.status === 400 &&
+		error.code === "VALIDATION_FAILED" &&
+		error.message === FOLDER_UNAVAILABLE
+	) {
+		return FOLDER_UNAVAILABLE;
 	}
 	return "Something went wrong with the terminal. Please try again.";
 }

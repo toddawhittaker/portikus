@@ -53,8 +53,11 @@ for (const colorScheme of ["dark", "light"] as const) {
 			message: "That folder is not available in your workspace.",
 		});
 
-		const shown = toast(page, "Something went wrong with the terminal");
+		const shown = toast(page, "That folder is not available in your workspace.");
 		await expect(shown).toBeVisible();
+		await expect(page.locator("body")).not.toContainText(
+			"Something went wrong with the terminal",
+		);
 		await expect(page.locator("body")).not.toContainText(SENTINEL);
 		await expectNoViolations(page, ".pk-toast");
 		await page.screenshot({
