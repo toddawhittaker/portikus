@@ -60,3 +60,10 @@ test("a python route is watched to its package folders only", () => {
 	).toBe(true);
 	stop();
 });
+
+test("a server with no routes watches nothing", () => {
+	created.length = 0;
+	const stop = watchDependencies("/work/alpha", [], () => {}, log);
+	expect(created).toHaveLength(0);
+	stop();
+});

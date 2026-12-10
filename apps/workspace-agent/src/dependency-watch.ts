@@ -72,6 +72,8 @@ export function watchDependencies(
 	onChanges: (changes: Map<string, FileChangeType>) => void,
 	log: FastifyBaseLogger,
 ): () => void {
+	// A server with no routes (a linter) has no installs to hear about.
+	if (routes.length === 0) return () => {};
 	let pending = new Map<string, FileChangeType>();
 	let timer: NodeJS.Timeout | null = null;
 	let stopped = false;
