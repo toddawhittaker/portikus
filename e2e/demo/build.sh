@@ -7,8 +7,9 @@
 #   - timeline-final.json: every scene, beat, key and held frame in the
 #     finished video;
 #   - the narration, each beat's clip laid at the beat's own start, with a
-#     soft typing tap under every key typed at normal speed (DEMO_KEYS=0
-#     leaves them out), evened out to -14 LUFS with peaks under -1 dBFS;
+#     recording of real typing under each run of keys typed at normal speed
+#     (DEMO_KEYS=0 leaves it out), evened out to -14 LUFS with peaks under
+#     -1 dBFS;
 #   - portikus-walkthrough.mp4 (1920 x 1080, 60 fps, H.264 and AAC), a
 #     contact sheet, and the subtitles and chapters from narrate.py.
 # Usage: build.sh <narration manifest>
@@ -101,7 +102,7 @@ loudness() { ffmpeg -nostats -i "$1" -af ebur128 -f null - 2>&1 | awk '/^ +I:/ {
 # not the gaps between keys, sets the typing level.
 loudest() { ffmpeg -nostats -i "$1" -af ebur128 -f null - 2>&1 | awk '/ S: / { for (i = 1; i < NF; i++) if ($i == "S:" && $(i + 1) ~ /^-?[0-9.]+$/ && $(i + 1) + 0 > m) m = $(i + 1) + 0 } BEGIN { m = -200 } END { print m }'; }
 
-# The typing taps, mixed in with their busiest stretch 18 dB under the narration.
+# The typing, mixed in with its busiest stretch 18 dB under the narration.
 if [ "${DEMO_KEYS:-1}" != 0 ] && [ "$(jq '.keys | length' timeline-final.json)" -gt 0 ]; then
   python3 "$repo/e2e/demo/sounds/keytrack.py" timeline-final.json "$manifest" "$total" keys.wav
   gain=$(awk -v v="$(loudness narration.wav)" -v k="$(loudest keys.wav)" 'BEGIN { print (v - 18) - k }')
