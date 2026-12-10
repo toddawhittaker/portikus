@@ -122,7 +122,8 @@ third-year computer science undergraduate (he/him).
   about appear (Todd, 2026-12-09: many approvals are tiresome to watch).
   `~/.claude/settings.json` gets `permissions.allow` for read-only and
   build commands: `git status`, `git diff`, `git log`, `ls`, `cat`,
-  `npm run lint`, `npm run build`, `npx tsc`, `npx vitest`. Not allowed,
+  `npm run lint`, `npm run build`, `npx tsc`, `npx vitest`, `docker
+  build`, `docker run`, `docker ps`, `docker images`. Not allowed,
   so they still ask on camera: `npm test` (scene 9's card), `git commit`
   and `git push` (scene 16's two cards). The prompts also tell Claude
   what not to run. Target: in the whole video, only scene 9's plan
@@ -370,39 +371,35 @@ preview reloads with the internship at the top of the list.
 > lives and adds it, in the right order. There it is at the top of the
 > list.
 
-### 12. Build and run it in a Docker container (100 s)
+### 12. Claude packages it in a Docker container (90 s)
 
 *On screen:* in the chat: `Write a Dockerfile that builds the site with
 node:24-alpine and serves it with nginx:alpine, and a .dockerignore.
-Don't build or run it, and don't add checks; I'll do that.` In **Accept
-edits** this turn only writes files, so Claude never stops for a
-permission card and keeps "Working" while the student is away. While Claude works, the
-student switches to the terminal tab. The agent's row under the project
-shows "Working". The student types `docker version`. A message pops up
-when Claude finishes; **F8** jumps to it and back to the chat. Claude
-wrote a two-stage `Dockerfile` and a `.dockerignore`; the student opens
-the `Dockerfile` for a moment. In the terminal: `docker build -t
-portfolio .` (about 13 seconds on the rehearsal VM, sped up only if
-slower), then `docker run -d -p 8080:80 portfolio`.
-**Running** lists port 8080 with a **Docker** tag. **Preview** on it
-shows the built site, dark mode switch and all. Then `docker ps`.
+Then build the image as portfolio and run it on port 8080. Don't add
+checks.` The `docker build`, `docker run` and `docker ps` commands are in
+the allow list, so this turn needs no permission card and Claude stays
+"Working" while the student is away. While Claude works, the student
+switches to the Preview tab of the dev server and opens the Videos page.
+The agent's row under the project shows "Working". A message pops up
+when Claude finishes; **F8** jumps to it and back to the chat. Claude's
+reply says the container is running on 8080; the student opens the
+`Dockerfile` for a moment. **Running** lists port 8080 with a **Docker**
+tag. **Preview** on it shows the built site, dark mode switch and all.
 
 > Your workspace has Docker, so you can package your work the way it
-> would ship. I'll ask Claude for a Dockerfile that builds the site and
-> serves it with nginx.
+> would ship. Most of the time you'll just ask Claude. I'll ask it to
+> write a Dockerfile, build the image and run it.
 >
 > You don't have to watch Claude work. Under your project on the left,
 > each agent has a row that shows whether it's working, finished, or
-> waiting for you. Meanwhile, I'll check Docker is there.
+> waiting for you. Meanwhile, I'll look around the site.
 >
 > When Claude finishes or needs you, a message pops up. Press F8 to jump
 > to it from anywhere, even from inside a terminal.
 >
 > The Dockerfile has two stages: one with Node to build the site, and a
-> small nginx image that only serves the result.
->
-> Now build the image in the terminal, then run it, mapping
-> port 8080 to nginx inside the container.
+> small nginx image that only serves the result. Claude built it and
+> started it on port 8080.
 >
 > **Running** shows the container's port, marked Docker, and **Preview** opens
 > it just like the dev server. This is the built site, not the
@@ -588,12 +585,11 @@ all and measure before changing anything.
 - **Privacy:** Riley Chen and his internship are made up. Initech and
   the Y2K38 fixes are a nod to *Office Space*. No real student, course or
   email on screen.
-- **Docker base images:** scene 12 pulls `node:24-alpine` and
-  `nginx:alpine` through the VM's registry cache, and the build runs
-  `npm ci` against the npm registry. Both work. Steer Claude toward those
-  tags so takes match. The base images do not appear in `docker images`
-  (the build keeps them in its own cache), so the scene shows `docker
-  ps`, not `docker images`.
+- **Docker base images:** in scene 12 Claude's build pulls
+  `node:24-alpine` and `nginx:alpine` through the VM's registry cache,
+  and runs `npm ci` against the npm registry. Both work. The prompt names
+  those tags so takes match. Students mostly drive Docker through Claude
+  (Todd, 2026-12-09), so the video types no Docker commands itself.
 - **Rehearsal VM check, 2026-12-09 (Portikus 0.1.2260, def7e803):** all
   passed: the private clone through Portikus's clone path using the
   student's credential store, sudo apt, fastfetch and btop, npm install,
