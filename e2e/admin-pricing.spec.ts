@@ -467,7 +467,7 @@ test("an instructor gets no Model prices tab and no admin price routes", async (
 }) => {
 	const page = await instructorPage(browser);
 	await page.goto("/admin/pricing");
-	await expect(page).toHaveURL(/\/not-authorized$/, { timeout: 15_000 });
+	await expect(page).toHaveURL(/\/for-administrators$/, { timeout: 15_000 });
 	await expect(page.getByRole("link", { name: "Model prices" })).toHaveCount(0);
 	expect((await page.request.get("/admin/pricing")).status()).toBe(403);
 	await page.context().close();
