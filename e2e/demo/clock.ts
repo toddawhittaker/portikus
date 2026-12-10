@@ -66,7 +66,7 @@ export function lateBy(stamp: number, shown: number): number | undefined {
 }
 
 // The video's frame length: a frame shown for less never reaches the screen.
-export const videoFrame = 1 / 60;
+const videoFrame = 1 / 60;
 
 // Each frame's time on screen, from the video time it was drawn to the next
 // one's. Frames closer than a video frame (a sped-up span packs hundreds
