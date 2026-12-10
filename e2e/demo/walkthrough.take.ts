@@ -1,0 +1,82 @@
+/// <reference types="node" />
+// The student walk-through video, scene by scene (e2e/demo/STORYBOARD.md),
+// recorded against the rehearsal VM that setup-take.sh prepared.
+// `make demo-check` runs it without recording and saves a screenshot after
+// each scene in .cache/demo/shots; `make demo` records it (DEMO_RECORD=1)
+// and build.sh assembles the video.
+//
+// Controls are found by role and name as the e2e tests do, so a renamed
+// control stops the run at that scene instead of recording the wrong thing.
+// Claude's replies differ between takes, so its scenes wait on outcomes (a
+// file changed, the tests pass, a commit on GitHub), never on its words.
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "@playwright/test";
+import { renderCards } from "./cards";
+import { Director, overlay } from "./director";
+import { claudeScenes } from "./scenes-claude";
+import { tourScenes } from "./scenes-tour";
+import { asStudent, out, repo, take, warmSocket } from "./take";
+
+const record = process.env.DEMO_RECORD === "1";
+const narration = process.env.DEMO_NARRATION || "draft";
+
+// 1440 x 810 CSS pixels at 4/3 scale: 1920 x 1080 frames with readable text.
+const viewport = { width: 1440, height: 810 };
+const scale = 4 / 3;
+
+// Each scene's narration length, which a recorded scene must last.
+function clipSeconds(): Map<string, number> {
+	const file = join(out, "narration", narration, "manifest.json");
+	if (!existsSync(file)) {
+		if (record)
+			throw new Error(`no narration at ${file}; run make demo-narration first`);
+		return new Map();
+	}
+	const manifest: { scenes: { id: string; seconds: number }[] } = JSON.parse(
+		readFileSync(file, "utf8"),
+	);
+	return new Map(manifest.scenes.map((s) => [s.id, s.seconds]));
+}
+
+const scenes = [...tourScenes, ...claudeScenes];
+
+test("the student walk-through", async ({ browser }) => {
+	test.setTimeout(90 * 60_000);
+	for (const dir of ["shots", "frames"]) {
+		rmSync(join(out, dir), { recursive: true, force: true });
+		mkdirSync(join(out, dir), { recursive: true });
+	}
+	const clips = clipSeconds();
+	if (record) {
+		const cardPage = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
+		await renderCards(cardPage, repo, out);
+		await cardPage.close();
+	}
+	const ctx = await browser.newContext({
+		baseURL: `https://${take.site}`,
+		storageState: join(out, "storage-state.json"),
+		ignoreHTTPSErrors: true,
+		colorScheme: "dark",
+		viewport,
+		deviceScaleFactor: scale,
+	});
+	await ctx.addInitScript(overlay);
+	const page = await ctx.newPage();
+	page.setDefaultTimeout(30_000);
+	const d = new Director(page, record, out, clips);
+	try {
+		await page.goto(
+			`/workspaces/${take.workspaceId}/projects/${take.projects["lab-02-html"]}`,
+		);
+		await page.getByRole("region", { name: "Starting your workspace" }).waitFor();
+		await d.start();
+		for (const scene of scenes) {
+			await test.step(scene.id, () => d.scene(scene.id, scene.run));
+		}
+		await d.finish();
+	} finally {
+		await asStudent(`tmux -L ${warmSocket} kill-server`).catch(() => "");
+		await ctx.close();
+	}
+});

@@ -1674,6 +1674,11 @@ OIDC provider on the rehearsal VM at `https://<site>/oidc-mock`, or take it
 away, for the smoke test's sign-in trial. The address comes from the
 rehearsal state only, and each reruns setup.
 
+`make demo-setup`, `make demo-check` and `make demo` prepare, check and
+record the student walk-through video on the rehearsal VM, and `make
+demo-narration` and `make demo-narration-final` voice its script
+(e2e/demo/STORYBOARD.md).
+
 Underlying tools remain independently usable, but humans and coding agents should prefer the repository's documented Make targets.
 
 `CLAUDE.md` explicitly instructs coding agents not to invent deployment commands when a Make target already exists.

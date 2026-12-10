@@ -398,7 +398,7 @@ not.` Claude's turn sped up; it edits the README, and the files-changed list sho
 The student opens it; the Markdown preview shows a new line about the
 light and dark switch and a "Run it in Docker" section with the build
 and run commands. Then types `/` to show the command menu, closes
-it, and sends `! npm test`; the output shows in the chat.
+it, and sends `! git status`; the output shows in the chat.
 
 > Typing an at sign lets you point Claude at a file by name. A slash at
 > the start of a message lists Claude's commands.
