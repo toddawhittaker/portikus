@@ -112,6 +112,32 @@ describe("masking secrets in text", () => {
 		expect(maskSecrets(text)).toBe(masked);
 	});
 
+	test("a private_key field nested in a JSON string, its quotes escaped (SPEC.md section 20.5)", () => {
+		// A log line holding a key file, serialized again as a tool result is.
+		const value = "MIIEvQIBADANBgkq";
+		const text = JSON.stringify({
+			message: JSON.stringify({ private_key: value, client_email: "a@b.c" }),
+		});
+		expect(looksLikeSecret(text)).toBe(true);
+		const masked = maskSecrets(text);
+		expect(masked).not.toContain(value);
+		expect(
+			masked.startsWith(`{"message":"{\\"private_key\\":\\"${SECRET_MARKER}`),
+		).toBe(true);
+	});
+
+	test("a private_key field escaped twice, inside a JSON string inside another", () => {
+		const value = "MIIEvQIBADANBgkq";
+		const text = JSON.stringify({
+			result: JSON.stringify({
+				message: JSON.stringify({ private_key: value, client_email: "a@b.c" }),
+			}),
+		});
+		expect(text).toContain('\\\\\\"private_key\\\\\\"');
+		expect(looksLikeSecret(text)).toBe(true);
+		expect(maskSecrets(text)).not.toContain(value);
+	});
+
 	test("text with no secret is returned unchanged", () => {
 		const text =
 			"the sk-learn import failed; see https://example.edu/a and the bearer of bad news";

@@ -248,6 +248,23 @@ dbDescribe("an open socket across a new session ID", () => {
 		expect(await closed).toBe(4401);
 	});
 
+	test("closes when the browser signs out with the cookie the new ID replaced", async () => {
+		const jar = await signedIn();
+		const oldJar = new CookieJar();
+		oldJar.capture(jar.cookieHeader().split("; "));
+		const { socket } = await openOne(jar);
+		await rotate(jar);
+		const out = await world.app.inject({
+			method: "POST",
+			url: "/auth/logout",
+			headers: csrfHeaders(oldJar, PUBLIC_URL),
+		});
+		expect(out.statusCode).toBe(303);
+		const closed = nextClose(socket);
+		socket.ws.send(JSON.stringify({ type: "heartbeat" }));
+		expect(await closed).toBe(4401);
+	});
+
 	test("its session checks count as activity, so the session never goes idle", async () => {
 		const jar = await signedIn();
 		const { socket } = await openOne(jar);
@@ -270,5 +287,67 @@ dbDescribe("an open socket across a new session ID", () => {
 		);
 		expect(socket.ws.readyState).toBe(WebSocket.OPEN);
 		await socket.close();
+	});
+});
+
+dbDescribe("signing out across a new session ID (SPEC.md section 5.3)", () => {
+	function logout(token: string) {
+		const jar = new CookieJar();
+		jar.capture([`${COOKIE}=${token}`]);
+		return world.app.inject({
+			method: "POST",
+			url: "/auth/logout",
+			headers: csrfHeaders(jar, PUBLIC_URL),
+		});
+	}
+
+	async function liveSessions(): Promise<number> {
+		const rows = await world.db.selectFrom("sessions").select("id").execute();
+		return rows.length;
+	}
+
+	test("a just-replaced cookie ends the session it became, and opens nothing else", async () => {
+		const jar = await signedIn();
+		const old = tokenOf(jar);
+		const next = await rotate(jar);
+		expect((await me(old)).statusCode).toBe(401);
+
+		const res = await logout(old);
+		expect(res.statusCode).toBe(303);
+		expect((await me(next)).statusCode).toBe(401);
+		expect(await liveSessions()).toBe(0);
+		const audited = await world.db
+			.selectFrom("audit_events")
+			.select("result")
+			.where("action", "=", "auth.logout")
+			.execute();
+		expect(audited).toEqual([{ result: "ok" }]);
+	});
+
+	test("a cookie replaced more than 30 seconds ago ends nothing", async () => {
+		const jar = await signedIn();
+		const old = tokenOf(jar);
+		const start = Date.now();
+		vi.useFakeTimers({ now: start, toFake: ["Date"] });
+		try {
+			const next = await rotate(jar);
+			vi.setSystemTime(start + 31_000);
+			const res = await logout(old);
+			expect(res.statusCode).toBe(303);
+			expect((await me(next)).statusCode).toBe(200);
+			expect(await liveSessions()).toBe(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test("sign-out racing a new ID still ends the session", async () => {
+		for (let round = 0; round < 50; round++) {
+			await world.db.deleteFrom("sessions").execute();
+			const jar = await signedIn();
+			const token = tokenOf(jar);
+			await Promise.all([rotate(jar).catch(() => null), logout(token)]);
+			expect(await liveSessions()).toBe(0);
+		}
 	});
 });

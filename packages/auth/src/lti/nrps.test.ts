@@ -407,6 +407,22 @@ describe("fetchNrpsMembers", () => {
 		expect(elsewhere.hits).toEqual([]);
 	});
 
+	// SPEC.md 5.2, "A failed or partial sync changes nothing": a next link
+	// that cannot be read is not the end of the roster.
+	test("a next link that cannot be read is bad_shape, not the end of the list", async () => {
+		lms.handle((req, res) =>
+			req.url === "/members"
+				? json(
+						res,
+						{ context: CONTEXT, members: [{ user_id: "u1", roles: [LEARNER] }] },
+						{ link: '<http://[not-a-host/p2>; rel="next"' },
+					)
+				: json(res, { context: CONTEXT, members: [] }),
+		);
+		expect(await kindOf(members())).toBe("bad_shape");
+		expect(lms.hits).toEqual(["/members"]);
+	});
+
 	test("a redirect is not followed", async () => {
 		lms.handle((_req, res) =>
 			res.writeHead(302, { location: `${elsewhere.url}/steal` }).end(),
@@ -451,6 +467,17 @@ describe("nextLink", () => {
 		["garbage", null],
 	])("%s gives %s", (header, expected) => {
 		expect(nextLink(header, page)).toBe(expected);
+	});
+
+	test("a next link not in the expected form is bad_shape, not the last page", () => {
+		for (const header of [
+			'https://lms/members?page=2; rel="next"',
+			"<https://a/1>; rel=prev, https://a/3; rel=next",
+		]) {
+			expect(() => nextLink(header, page), header).toThrow(
+				expect.objectContaining({ kind: "bad_shape" }),
+			);
+		}
 	});
 });
 

@@ -144,6 +144,8 @@ export function createFakeAgentState(token: string) {
 	const lastSearches = new Map<string, SearchQuery>();
 	const eventSockets = new Map<string, Set<WebSocket>>();
 	const watchFailures = new Set<string>();
+	// Working directories a create refuses as INVALID_CWD, with the agent's message.
+	const refusedCwds = new Map<string, string>();
 	const eventCloses: Array<{ code: number; reason: string }> = [];
 
 	const flags = {
@@ -387,6 +389,7 @@ export function createFakeAgentState(token: string) {
 		eventSockets,
 		hiddenEventSockets,
 		watchFailures,
+		refusedCwds,
 		eventCloses,
 		pendingFsPaths,
 		pendingFsTimers,

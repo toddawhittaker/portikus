@@ -154,9 +154,11 @@ export function registerWorkspaceRoutes(
 	});
 
 	// Hold the workspace up until a time.
-	// Only the owner: an administrator's hold would be impersonation.
+	// Only the owner: an administrator's hold would be impersonation. Setting
+	// one spends the lifecycle budget, as start and stop do (SPEC.md 6.4, 24.13).
 	app.put("/workspaces/:id/keep-running", async (request, reply) => {
 		const user = requireUser(request);
+		if (!(await limitLifecycle(request, reply))) return;
 		const params = parseOr400(UuidParam, request.params, reply);
 		if (!params) return;
 		const row = await findWorkspaceOwnedBy(db, params.id, user.id);
@@ -201,6 +203,10 @@ export function registerWorkspaceRoutes(
 			Math.min(requested.getTime(), now.getTime() + maxHours * 3_600_000),
 		);
 		const previous = row.keep_running_until as Date | null;
+		// The same end again changes nothing, so it writes and audits nothing.
+		if (previous && previous > now && previous.getTime() === until.getTime()) {
+			return workspaceView(db, config, row);
+		}
 		// Setting a hold is the student acting, so any "Still working?" is answered.
 		const updated = await db
 			.updateTable("workspaces")
@@ -227,9 +233,10 @@ export function registerWorkspaceRoutes(
 		return workspaceView(db, config, updated);
 	});
 
-	// End the hold early. The
-	// timers start again from now, as if the student had just acted. With no
-	// hold left (it may have just expired) nothing changes.
+	// End the hold early. The timers start again from now, as if the student
+	// had just acted. With no hold left (it may have just expired) nothing
+	// changes. Never counted against the lifecycle budget: a student whose
+	// budget is spent can still release the hold (SPEC.md 6.4).
 	// jscpd:ignore-start -- each route spells out its own checks, in order.
 	app.delete("/workspaces/:id/keep-running", async (request, reply) => {
 		const user = requireUser(request);

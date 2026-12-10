@@ -403,8 +403,13 @@ export async function loadSessionById(
 export async function deleteSession(
 	db: Kysely<Database>,
 	token: string,
-): Promise<void> {
-	await db.deleteFrom("sessions").where("id", "=", hashSessionToken(token)).execute();
+): Promise<string | null> {
+	const row = await db
+		.deleteFrom("sessions")
+		.where("id", "=", hashSessionToken(token))
+		.returning("user_id")
+		.executeTakeFirst();
+	return row?.user_id ?? null;
 }
 
 /** How the session with this id started, or null when there is none. */

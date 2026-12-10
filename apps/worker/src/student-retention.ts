@@ -20,6 +20,10 @@ import { startLoop } from "./loop.js";
 
 /** How often the job runs. */
 const RETENTION_INTERVAL_SECONDS = 24 * 60 * 60;
+/** The controller's allowance for deleting one instance (INSTANCE_DELETE_WAIT_SECONDS in apps/workspace-controller/src/workspace-delete.ts). */
+const CONTROLLER_DELETE_SECONDS = 300;
+/** Slack on top of the stop and delete allowances. */
+const IDLE_MARGIN_SECONDS = 60;
 
 export interface RetentionDeps {
 	db: Kysely<Database>;
@@ -174,15 +178,22 @@ async function warn(deps: RetentionDeps, student: RetentionStudent): Promise<boo
 
 /**
  * Remove the workspace through the controller, then the account's rows and
- * the audit row in one transaction. The account stays locked from the check
- * to the delete, so a course launch in between waits and then finds no
- * account, rather than an account whose workspace is gone. Any failure
- * rolls back and the next day tries again.
+ * the audit row in one transaction. The account and its courses stay locked
+ * from the check to the delete, so a course launch or reopen in between waits
+ * and then finds no account, rather than an account whose workspace is gone.
+ * Any failure rolls back and the next day tries again.
  */
 async function deleteStudent(deps: RetentionDeps, userId: string): Promise<boolean> {
 	const { controller } = deps;
 	try {
 		return await deps.db.transaction().execute(async (trx) => {
+			// The pool ends a transaction idle for 60 s, which drops the claim's
+			// locks; the controller's stop and delete may take much longer.
+			const idleSeconds =
+				deps.stopTimeoutSeconds + CONTROLLER_DELETE_SECONDS + IDLE_MARGIN_SECONDS;
+			await sql`select set_config('idle_in_transaction_session_timeout', ${`${idleSeconds * 1000}`}, true)`.execute(
+				trx,
+			);
 			const claimed = await sql<{
 				ok: boolean;
 			}>`select public.retention_claim_student(${userId}) as ok`.execute(trx);
