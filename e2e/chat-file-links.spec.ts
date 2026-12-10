@@ -139,6 +139,8 @@ for (const colorScheme of ["light", "dark"] as const) {
 
 		await workTabs(page).getByRole("tab", { name: "Claude Code (GUI)" }).click();
 		await reply.getByRole("button", { name: `Open ${ROOT}/index.html` }).press("Space");
-		await expect(page.getByTestId("editor-index.html")).toBeVisible({ timeout: 15_000 });
+		await expect(page.getByTestId("editor-index.html")).toBeVisible({
+			timeout: 15_000,
+		});
 	});
 }
