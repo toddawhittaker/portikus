@@ -293,6 +293,9 @@ export async function addAuthenticatorApp(page: Page): Promise<TestAuthenticator
 	await page.getByRole("menuitem", { name: "Settings" }).click();
 	const dialog = page.getByTestId("dialog-editor-settings");
 	await dialog.getByRole("button", { name: "Two-factor sign-in" }).click();
+	// The list replacing "Loading…" moves the Add button up; a click aimed before
+	// that lands beside it, so wait for the list first.
+	await expect(dialog.getByRole("list", { name: "Your sign-in methods" })).toBeAttached();
 	await dialog.getByRole("button", { name: "Add an authenticator app" }).click();
 	const key = (await dialog.getByTestId("totp-secret").textContent()) ?? "";
 	const app = TestAuthenticator.fromKey(key);
