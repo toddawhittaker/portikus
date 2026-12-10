@@ -4,6 +4,7 @@
  * §15.8). The fake agent makes a "slow-motion" clone url or project slug take
  * a few seconds, long enough to see the progress and to reload part way.
  */
+import { randomUUID } from "node:crypto";
 import { expect, type Page, test } from "@playwright/test";
 import {
 	createProject,
@@ -15,6 +16,17 @@ import {
 	toast,
 	workspacePath,
 } from "./helpers";
+import { FAKE_AGENT_URL } from "./ports";
+
+/** Let the fake agent finish a clone whose url carries `held-<key>`. */
+async function releaseHeld(key: string): Promise<void> {
+	const response = await fetch(`${FAKE_AGENT_URL}/__test/release-held`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ key }),
+	});
+	if (!response.ok) throw new Error(`release-held answered ${response.status}`);
+}
 
 async function projectAction(page: Page, projectId: string, action: string) {
 	await page.getByTestId(`project-menu-${projectId}`).click();
@@ -70,12 +82,24 @@ test("a reload during a slow clone finds it again and offers the project", async
 	// Open on a project, so an empty workspace's jump to its first project does not interfere.
 	const lab = await createProject(student.workspaceId, { name: "lab" });
 	await page.goto(workspacePath(student.workspaceId, lab.id));
-	await startClone(page, "Reload Clone", "https://example.com/slow-motion.git");
+	// Held until released, so the clone is still running however long the reload takes.
+	const key = randomUUID();
+	await startClone(page, "Reload Clone", `https://example.com/held-${key}.git`);
 	await expect(page.getByTestId("dialog-confirm")).toHaveText("Cloning…");
+	// The page has read the answer and noted that it started this clone.
+	await expect
+		.poll(() =>
+			page.evaluate(() => sessionStorage.getItem("portikus.started-project-operation")),
+		)
+		.not.toBeNull();
 
-	await page.reload();
+	try {
+		await page.reload();
+		await expect(toast(page, "Still creating your project…")).toBeVisible();
+	} finally {
+		await releaseHeld(key);
+	}
 	const url = page.url();
-	await expect(toast(page, "Still creating your project…")).toBeVisible();
 	const done = toast(page, "Reload Clone created");
 	await expect(done).toBeVisible({ timeout: 15_000 });
 	const ids = (await projectIds(student.workspaceId)).filter((id) => id !== lab.id);
@@ -124,6 +148,35 @@ test("closing the dialog during a slow clone still announces how it went", async
 	);
 	await done.getByRole("button", { name: "Open project" }).click();
 	await expect(page).toHaveURL(new RegExp(`/projects/${projectId}`));
+});
+
+test("closing the dialog before the clone's start is answered still announces how it went", async ({
+	page,
+	context,
+}) => {
+	const student = await createStudent(context);
+	const lab = await createProject(student.workspaceId, { name: "lab" });
+	await page.goto(workspacePath(student.workspaceId, lab.id));
+	// The clone request waits in the browser until the dialog has gone.
+	let send!: () => void;
+	const closed = new Promise<void>((resolve) => {
+		send = resolve;
+	});
+	await page.route(
+		(url) => url.pathname.endsWith("/projects"),
+		async (route) => {
+			if (route.request().method() !== "POST") return route.fallback();
+			await closed;
+			await route.fallback();
+		},
+	);
+	await startClone(page, "Early Close", "https://example.com/early-close.git");
+	await expect(page.getByTestId("dialog-confirm")).toHaveText("Cloning…");
+	await page.keyboard.press("Escape");
+	await expect(page.getByTestId("dialog-create-project")).toHaveCount(0);
+	send();
+
+	await expect(toast(page, "Early Close created")).toBeVisible({ timeout: 15_000 });
 });
 
 test("a slow clone that fails shows the same error as before", async ({

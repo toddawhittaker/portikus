@@ -13,7 +13,7 @@ import {
 	rekeyTree,
 	removeTree,
 } from "./fs-model.js";
-import { slowMotionIfMarked } from "./slow-motion.js";
+import { holdIfMarked, releaseHeld, slowMotionIfMarked } from "./slow-motion.js";
 import { emptyStatus, type FakeAgentState } from "./state.js";
 
 /** The url markers that make a clone or template fail, and the code each answers. */
@@ -64,6 +64,13 @@ export function registerProjectRoutes(app: FastifyInstance, s: FakeAgentState): 
 		}
 	});
 
+	// Lets a clone whose url carries `held-<key>` finish.
+	app.post("/__test/release-held", async (request, reply) => {
+		const body = (request.body ?? {}) as { key?: string };
+		releaseHeld(body.key ?? "");
+		return reply.status(204).send();
+	});
+
 	app.get("/projects", async (request) => ({
 		projects: [...dirs(request)].map(([slug, value]) => ({
 			directoryId: value.directoryId,
@@ -103,6 +110,7 @@ export function registerProjectRoutes(app: FastifyInstance, s: FakeAgentState): 
 			});
 		}
 		await slowMotionIfMarked(body.url);
+		await holdIfMarked(body.url);
 		// A url the test marks as failing stands in for a clone that goes wrong.
 		// The message echoes the url, as Git's own output does; the API must
 		// not pass it on.
