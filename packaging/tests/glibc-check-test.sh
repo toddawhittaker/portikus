@@ -2,7 +2,7 @@
 # Checks that scripts/check-glibc.sh passes a tree whose ELF files need no
 # glibc newer than Debian 13's, and fails one with a file that needs more:
 # the workspace agent's pty.node built on a newer glibc stops every
-# workspace agent on a trixie workspace (#2866).
+# workspace agent on a trixie workspace.
 # Usage: packaging/tests/glibc-check-test.sh
 set -euo pipefail
 

@@ -3,7 +3,7 @@
 # tree (an unpacked portikus package) needs a glibc newer than Debian 13's
 # 2.41. The package runs on a trixie VM and its workspace agent in trixie
 # workspaces, so a native module built on a newer glibc, such as node-pty's
-# pty.node, cannot load there (#2866).
+# pty.node, cannot load there.
 # Usage: check-glibc.sh <tree>
 set -euo pipefail
 

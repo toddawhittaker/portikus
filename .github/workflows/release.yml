@@ -152,7 +152,7 @@ jobs:
     name: Build the Debian package
     # Not the ubuntu-26.04 image the CI checks use: node-gyp builds node-pty's
     # pty.node against the runner's glibc, and 26.04's 2.42 is newer than the
-    # 2.41 of the Debian 13 VM and workspaces that load it (#2866).
+    # 2.41 of the Debian 13 VM and workspaces that load it.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     # The package must never name a workspace image that was not published,
