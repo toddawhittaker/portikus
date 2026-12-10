@@ -1,8 +1,11 @@
 import { describe, expect, test } from "vitest";
 import {
+	inactiveServicePage,
 	missLimitPage,
 	noCookiePage,
+	refusedPage,
 	signInPage,
+	stoppedWorkspacePage,
 	tooManyRequestsPage,
 	tooManyStreamsPage,
 } from "./pages.js";
@@ -35,6 +38,20 @@ describe("preview refusal pages", () => {
 		expect(html).toContain("<title>Preview session ended</title>");
 		expect(html).toContain("This preview session has ended.");
 		expect(html).not.toContain("/help#");
+	});
+});
+
+describe("every preview page", () => {
+	test.each([
+		["inactive service", inactiveServicePage(5173)],
+		["stopped workspace", stoppedWorkspacePage()],
+		["ended session", signInPage()],
+		["no cookie", noCookiePage("https://portikus.example.edu/")],
+		["refused", refusedPage()],
+		["too many connections", tooManyStreamsPage()],
+	])("the %s page puts its heading and text in one main landmark", (_name, html) => {
+		expect(html.match(/<main>/g)).toHaveLength(1);
+		expect(html).toMatch(/<body><main><h1>[^<]+<\/h1><p>.*<\/main><\/body>/);
 	});
 });
 

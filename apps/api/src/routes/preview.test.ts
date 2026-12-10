@@ -1,4 +1,4 @@
-import { type AddressInfo, connect, createServer, type Socket } from "node:net";
+import { type AddressInfo, connect, createServer, Server, type Socket } from "node:net";
 import { hashSessionToken } from "@portikus/auth";
 import {
 	CookieJar,
@@ -8,7 +8,7 @@ import {
 } from "@portikus/auth/testing";
 import { dbTest, insertTestLtiMembership } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
-import { beforeEach, expect } from "vitest";
+import { beforeEach, expect, vi } from "vitest";
 import {
 	PREVIEW_CONNECTIONS_PER_WORKSPACE,
 	RELAYS_PER_WORKSPACE,
@@ -2806,13 +2806,85 @@ async function aliceId(): Promise<string> {
 	return row.id;
 }
 
+/** The relay re-check asked about one session, as one viewer. */
+function relayCheck(db: typeof world.db = world.db) {
+	const check = previewRelayCheck(db, testConfig(world.mock.issuer));
+	return async (sessionId: string, viewer: "owner" | "helper") =>
+		(await check([{ sessionId, viewer }])).has(sessionId);
+}
+
 dbTest("the relay re-check allows a live owner only as the owner", async () => {
-	const check = previewRelayCheck(world.db, testConfig(world.mock.issuer));
+	const check = relayCheck();
 	const id = await previewSessionId(await openPreview(5173));
 	expect(await check(id, "owner")).toBe(true);
 	expect(await check(id, "helper")).toBe(false);
 	expect(await check("00000000-0000-4000-8000-000000000000", "owner")).toBe(false);
 });
+
+dbTest(
+	"the relay re-check asks about every session in the same few statements, however many there are",
+	async () => {
+		let statements = 0;
+		const counted = world.db.withPlugin({
+			transformQuery: (args) => {
+				statements += 1;
+				return args.node;
+			},
+			transformResult: async (args) => args.result,
+		});
+		const check = previewRelayCheck(counted, testConfig(world.mock.issuer));
+		const ids: string[] = [];
+		for (let i = 0; i < 6; i += 1) {
+			ids.push(await previewSessionId(await openPreview(5173)));
+		}
+
+		statements = 0;
+		const one = await check([{ sessionId: ids[0] ?? "", viewer: "owner" }]);
+		const forOne = statements;
+		expect([...one]).toEqual([ids[0]]);
+
+		statements = 0;
+		const all = await check([
+			...ids.map((sessionId) => ({ sessionId, viewer: "owner" as const })),
+			{ sessionId: "00000000-0000-4000-8000-000000000000", viewer: "owner" },
+		]);
+		expect(new Set(all)).toEqual(new Set(ids));
+		expect(statements).toBe(forOne);
+		expect(forOne).toBeLessThanOrEqual(2);
+		// A batch that asks for one session as the wrong viewer refuses only it.
+		const mixed = await check([
+			{ sessionId: ids[0] ?? "", viewer: "helper" },
+			{ sessionId: ids[1] ?? "", viewer: "owner" },
+		]);
+		expect([...mixed]).toEqual([ids[1]]);
+	},
+);
+
+dbTest(
+	"a relay that cannot listen gets the too-many-connections page, not the sign-in page",
+	async () => {
+		const token = await openPreview(5173);
+		const listen = vi
+			.spyOn(Server.prototype, "listen")
+			.mockImplementationOnce(function (this: Server) {
+				const error = Object.assign(new Error("listen EMFILE"), { code: "EMFILE" });
+				process.nextTick(() => this.emit("error", error));
+				return this;
+			});
+		try {
+			const refused = await authorize(token, previewHostFor(5173));
+			expect(refused.statusCode).toBe(503);
+			expect(refused.headers["retry-after"]).toBe("5");
+			expect(refused.headers["x-portikus-relay"]).toBeUndefined();
+			expect(refused.body).toContain("<title>Too many open connections</title>");
+			expect(refused.body).not.toContain("Preview session ended");
+		} finally {
+			listen.mockRestore();
+		}
+		// The session was not closed: the next request gets a relay.
+		expect((await authorize(token, previewHostFor(5173))).statusCode).toBe(200);
+	},
+);
 
 /**
  * Each way access can end, which the re-check must see uncached: the rows
@@ -2890,7 +2962,7 @@ const accessEnds: [string, () => Promise<unknown>][] = [
 
 for (const [when, end] of accessEnds) {
 	dbTest(`the relay re-check refuses the owner at once when ${when}`, async () => {
-		const check = previewRelayCheck(world.db, testConfig(world.mock.issuer));
+		const check = relayCheck();
 		const id = await previewSessionId(await openPreview(5173));
 		expect(await check(id, "owner")).toBe(true);
 		try {

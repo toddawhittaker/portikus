@@ -25,9 +25,10 @@ import {
 } from "../preview/audit-throttle.js";
 import {
 	type BridgeForwards,
-	type PreviewViewer,
 	parseBridgeUri,
+	type RelayCheck,
 	RelayLimitError,
+	RelayListenError,
 } from "../preview/bridge.js";
 import { previewCookieOptions } from "../preview/cookie.js";
 import { upstreamScheme } from "../preview/embeddable.js";
@@ -54,7 +55,7 @@ import type { ListeningRegistry } from "../preview/registry.js";
 import {
 	type createPreviewLookupCache,
 	exchangeGrant,
-	loadPreviewLookupById,
+	loadPreviewLookupsByIds,
 	loadPreviewSession,
 	type PreviewLookup,
 	type PreviewSessionRow,
@@ -693,9 +694,12 @@ export function registerPreviewEdgeRoutes(
 				upstream: { host: agentAddress, port },
 			});
 		} catch (error) {
-			if (error instanceof RelayLimitError) return tooManyStreams(reply);
-			// A session whose relays were already closed lands here, and so
-			// does a relay that could not listen; either way there is no route.
+			// A relay that could not listen means the gateway is short of
+			// connections for now, the same advice as the limits: retry soon.
+			if (error instanceof RelayLimitError || error instanceof RelayListenError) {
+				return tooManyStreams(reply);
+			}
+			// A session whose relays were closed on purpose has no route.
 			return page(reply, 401, signInPage());
 		}
 
@@ -752,22 +756,31 @@ function headerValue(raw: unknown): string | undefined {
 }
 
 /**
- * Whether a preview session may still reach its workspace as the viewer its
- * relay was opened for, read from the database uncached: the same checks
- * `/preview/authorize` makes, so the bridge's once-a-second re-check closes
- * the session's relays within 2 seconds of any of them failing (SPEC.md
- * §24.7).
+ * Which preview sessions may still reach their workspace as the viewer each
+ * relay was opened for, read from the database uncached in one batch: the
+ * same checks `/preview/authorize` makes, so the bridge's once-a-second
+ * re-check closes a session's relays within 2 seconds of any of them failing
+ * (SPEC.md §24.7).
  */
 export function previewRelayCheck(
 	db: Kysely<Database>,
 	config: ApiConfig,
-): (previewSessionId: string, viewer: PreviewViewer) => Promise<boolean> {
-	return async (previewSessionId, viewer) => {
-		const lookup = await loadPreviewLookupById(db, config, previewSessionId);
-		const { session, user, workspace } = lookup;
-		if (!session || sessionUserRefusal(session, user) !== null) return false;
-		if (workspace?.state !== "running") return false;
-		return previewAccess(lookup) === viewer;
+): (checks: RelayCheck[]) => Promise<Set<string>> {
+	return async (checks) => {
+		const lookups = await loadPreviewLookupsByIds(
+			db,
+			config,
+			checks.map((check) => check.sessionId),
+		);
+		const allowed = new Set<string>();
+		for (const { sessionId, viewer } of checks) {
+			const lookup = lookups.get(sessionId);
+			if (!lookup?.session) continue;
+			if (sessionUserRefusal(lookup.session, lookup.user) !== null) continue;
+			if (lookup.workspace?.state !== "running") continue;
+			if (previewAccess(lookup) === viewer) allowed.add(sessionId);
+		}
+		return allowed;
 	};
 }
 
