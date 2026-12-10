@@ -235,7 +235,8 @@ the tabs; then the pointer clicks into Files, the other way out.
 *On screen:* **+** beside Projects, **Clone repository…**. Pastes the
 GitHub URL; the name fills in as "Demo Portfolio", and the student
 selects it and types "Riley Chen: portfolio", the name every later scene
-shows. **Clone**. Cloning sped up. The project
+shows. The folder follows the name, `~/projects/riley-chen-portfolio`.
+**Clone**. Cloning sped up. The project
 opens; the status bar shows `main`; Files lists the tree.
 
 > Some of your coursework might start from a Git repository. Choose the

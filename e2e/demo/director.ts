@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CDPSession, Locator, Page } from "@playwright/test";
-import { lateBy, readClock, spanSpeed, VideoClock } from "./clock";
+import { lateBy, readClock, showFrames, spanSpeed, VideoClock } from "./clock";
 
 // Before a hold, the ripple, a key's sound and the last frame settle.
 const settleMs = 600;
@@ -423,13 +423,12 @@ export class Director {
 			.sort((a, b) => a.t - b.t);
 		if (kept.length === 0) throw new Error("the screencast recorded no frames");
 		const lines: string[] = [];
-		kept.forEach((frame, i) => {
-			const next = kept[i + 1]?.t ?? end;
-			lines.push(
-				`file '${frame.file}'`,
-				`duration ${Math.max(this.at(next) - this.at(frame.t), 0.001).toFixed(4)}`,
-			);
-		});
+		for (const frame of showFrames(
+			kept.map((f) => ({ file: f.file, at: this.at(f.t) })),
+			this.at(end),
+		)) {
+			lines.push(`file '${frame.file}'`, `duration ${frame.seconds.toFixed(6)}`);
+		}
 		lines.push(lines[lines.length - 2] ?? "");
 		writeFileSync(join(this.out, "concat.txt"), `${lines.join("\n")}\n`);
 	}

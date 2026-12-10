@@ -28,8 +28,9 @@ START_TAG=demo-start
 # Riley's account lives under its own issuer, so nothing here can match a real person.
 ISSUER=urn:portikus:demo
 SUBJECT=riley
-# The folder the clone in scene 3 makes; Claude Code trusts it in advance.
-PORTFOLIO_DIR=/home/student/projects/demo-portfolio
+# The folder the clone in scene 3 makes, named after the project name typed
+# there ("Riley Chen: portfolio"); Claude Code trusts it in advance.
+PORTFOLIO_DIR=/home/student/projects/riley-chen-portfolio
 # Where the hidden warm-up turn runs (walkthrough.take.ts): no project, so no agent row.
 WARM_DIR=/home/student/.cache/demo-warm
 

@@ -529,8 +529,19 @@ export const claudeScenes: Scene[] = [
 			if (!said)
 				throw new Error("the commit and push: Claude never asked before committing");
 			await d.click(rightTab(p, "Files"), 400);
-			const changes = p.getByRole("button", { name: /^Changes \(0\)/ });
-			await d.fast(() => changes.waitFor({ timeout: 30_000 }));
+			// Claude may leave Portikus's own .portikus folder out of the commit.
+			const cleared = p.getByRole("button", { name: /^Changes \(0\)/ });
+			const changes = p.getByRole("button", { name: /^Changes \(\d+\)/ });
+			const allClear = await d.fast(() =>
+				cleared.waitFor({ timeout: 15_000 }).then(
+					() => true,
+					() => false,
+				),
+			);
+			if (!allClear)
+				console.log(
+					`demo: after the commit Files still lists ${await changes.textContent()}`,
+				);
 			await d.say(3);
 			await d.point(changes, 600);
 			await d.wait(400);

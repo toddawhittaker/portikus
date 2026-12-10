@@ -6,6 +6,7 @@ import {
 	lateBy,
 	quietTail,
 	readClock,
+	showFrames,
 	spanSpeed,
 	VideoClock,
 } from "./clock.ts";
@@ -80,4 +81,34 @@ test("a frame's lateness comes from its stamp and the clock it shows", () => {
 	assert.ok(early !== undefined && Math.abs(early + 0.1) < 1e-6);
 	// Far ahead of its stamp is a misread.
 	assert.equal(lateBy(1_700_000_007.0, 2.6), undefined);
+});
+
+test("frames add up to the video's length exactly, however tightly packed", () => {
+	// A sped-up span: 600 frames in one second of video, then normal frames.
+	const frames = [
+		...Array.from({ length: 600 }, (_, i) => ({ file: `a${i}`, at: 10 + i / 600 })),
+		{ file: "b", at: 11 },
+		{ file: "c", at: 11.5 },
+	];
+	const shown = showFrames(frames, 12);
+	const total = shown.reduce((sum, f) => sum + f.seconds, 0);
+	assert.ok(Math.abs(total - 12) < 1e-9);
+	assert.ok(shown.slice(0, -1).every((f) => f.seconds >= 1 / 60 - 1e-9));
+	// The packed second keeps about one frame per video frame, the newest of each.
+	assert.ok(shown.length > 55 && shown.length < 65);
+	assert.equal(shown.at(-1)?.file, "c");
+});
+
+test("a frame's time on screen runs to the next frame's", () => {
+	const shown = showFrames(
+		[
+			{ file: "x", at: 0.2 },
+			{ file: "y", at: 1 },
+		],
+		3,
+	);
+	assert.deepEqual(shown, [
+		{ file: "x", seconds: 1 },
+		{ file: "y", seconds: 2 },
+	]);
 });

@@ -64,3 +64,30 @@ export function lateBy(stamp: number, shown: number): number | undefined {
 	if (late > 4.7) late -= 5;
 	return late > 3.5 ? undefined : late;
 }
+
+// The video's frame length: a frame shown for less never reaches the screen.
+export const videoFrame = 1 / 60;
+
+// Each frame's time on screen, from the video time it was drawn to the next
+// one's. Frames closer than a video frame (a sped-up span packs hundreds
+// into a second) give their slot to the newest of them, so every duration
+// is real and they add up exactly to `end`. Rounding each tiny duration up
+// instead added a few seconds over a take, and the picture fell behind the
+// sound. The first frame shows from 0.
+export function showFrames(
+	frames: { file: string; at: number }[],
+	end: number,
+): { file: string; seconds: number }[] {
+	const shown: { file: string; at: number }[] = [];
+	for (const frame of frames) {
+		const last = shown.at(-1);
+		if (last && frame.at - last.at < videoFrame) last.file = frame.file;
+		else shown.push({ ...frame });
+	}
+	const first = shown[0];
+	if (first) first.at = 0;
+	return shown.map((frame, i) => ({
+		file: frame.file,
+		seconds: Math.max((shown[i + 1]?.at ?? end) - frame.at, 0),
+	}));
+}

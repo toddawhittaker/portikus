@@ -16,7 +16,8 @@ import sys
 
 SCALE = 4 / 3  # CSS pixels to video pixels: 1440 x 810 recorded, 1920 x 1080 shown
 FPS = 60
-BEFORE = 0.5  # seconds of video read before the key, the first frame being the baseline
+BEFORE = 0.5  # seconds of video read before the key
+BASELINE = 0.1  # the frame this long before the key is the "before" picture
 AFTER = 2.5
 PIXEL_STEP = 40  # a grey change this large counts
 MIN_PIXELS = 120  # more than a blinking caret
@@ -50,8 +51,11 @@ def offset(video: str, start: float, box: dict) -> float | None:
     seq = frames(video, start - BEFORE, video_box(box))
     if not seq:
         return None
-    base = seq[0]
-    for i in range(1, len(seq) - 6):
+    # The baseline is just before the key: clicking into a field, which
+    # happens earlier, already shows a focus ring and the pointer.
+    first = int((BEFORE - BASELINE) * FPS)
+    base = seq[first]
+    for i in range(first + 1, len(seq) - 6):
         if changed(seq[i], base) >= MIN_PIXELS and changed(seq[i + 6], base) >= MIN_PIXELS:
             return i / FPS - BEFORE
     return None

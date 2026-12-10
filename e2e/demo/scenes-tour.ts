@@ -2,7 +2,7 @@
 // workspace, a terminal, the clone, files, checks and meeting Claude Code.
 import type { Page } from "@playwright/test";
 import type { Director } from "./director";
-import { asStudent, portfolioUrl, startWarmTurn, warmSocket } from "./take";
+import { asStudent, portfolioUrl, startWarmTurn, take, warmSocket } from "./take";
 import {
 	chat,
 	closeTab,
@@ -229,7 +229,8 @@ export const tourScenes: Scene[] = [
 					.getByRole("menu", { name: "New tab" })
 					.getByRole("menuitem", { name: "Terminal" }),
 			);
-			await termShows(p, /demo-portfolio\$/, 20_000);
+			const folder = take.portfolioDir.split("/").pop() ?? "";
+			await termShows(p, new RegExp(`${folder}\\$`), 20_000);
 			await d.wait(1500);
 			await d.say(2);
 			await runToPrompt(d, "sudo apt install -y tree");
