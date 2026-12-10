@@ -152,9 +152,8 @@ function readEscape(input: string, start: number): { end: number; sgr: string | 
 	// sequence stops before it and the character is kept.
 	let at = start + 1;
 	while (at < input.length && /[\x20-\x2f]/.test(input[at] as string)) at += 1;
-	if (at < input.length && /[\x00-\x1f\x7f]/.test(input[at] as string)) {
-		return { end: at, sgr: null };
-	}
+	const next = input.charCodeAt(at);
+	if (next < 0x20 || next === 0x7f) return { end: at, sgr: null };
 	return { end: Math.min(at + 1, input.length), sgr: null };
 }
 
