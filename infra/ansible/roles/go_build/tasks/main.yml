@@ -8,9 +8,11 @@
 #   go_build_commands  argv lists, run in order; go_build_dir is the scratch path
 #   go_build_chdir     where they run (default the scratch directory)
 #   go_build_gobin     GOBIN (default <scratch>/bin)
+#   go_build_toolchain GOTOOLCHAIN (default auto, the version go.mod names)
 
 # Trixie's Go is only the bootstrap: GOTOOLCHAIN=auto fetches the version
-# go.mod names, verified against Go's checksum database (docs/adr/0004).
+# go.mod names, and a named toolchain that one, each verified against Go's
+# checksum database (docs/adr/0004).
 - name: Install Go
   ansible.builtin.apt:
     name: golang-go
@@ -48,7 +50,7 @@
         GOCACHE: "{{ go_build_dir }}/cache"
         GOMODCACHE: "{{ go_build_dir }}/pkg/mod"
         GOFLAGS: -buildvcs=false
-        GOTOOLCHAIN: auto
+        GOTOOLCHAIN: "{{ go_build_toolchain | default('auto') }}"
       loop: "{{ go_build_commands }}"
       changed_when: true
 

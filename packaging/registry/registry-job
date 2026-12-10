@@ -23,8 +23,9 @@ own config and write only its own storage (SPEC.md section 24.5, S1 and S5).
 The cache serves public images only (SPEC.md section 16.6): it pulls from
 Docker Hub anonymously, or with a credential portikus_hubcheck found can read
 no private repository.  A refused credential is never stored; its reason goes
-in the status file.  One an earlier release stored, unchecked, is checked on
-the next run and, if refused, removed and the cache it filled cleared.  The
+in the status file.  A stored credential is checked again once a day, on the
+status timer's runs (and one an earlier release stored, unchecked, on the next
+run); if refused it is removed and the cache it filled cleared.  The
 Hub token is written only into the Hub config, never logged.
 Standard library only; the configs are JSON, which the registry reads as YAML.
 """
@@ -79,6 +80,7 @@ EVENTS_DEFAULT_PORT = 8792
 EVENTS_PATH = "/registry/events"
 EVENTS_TOKEN_HEADER = "X-Portikus-Registry-Token"
 AUTO_CLEAR_PERCENT = 90
+CREDENTIAL_RECHECK_SECONDS = 24 * 60 * 60
 
 MAX_REQUEST_BYTES = 4096
 
@@ -527,7 +529,7 @@ class Helper:
             self.note_refusal(reason)
             return True
         write_file(self.path("hub-credential.json"),
-                   json.dumps({"username": username, "token": token, "checked": True}), 0o600)
+                   json.dumps({"username": username, "token": token, "checked": True, "checkedAt": now_iso()}), 0o600)
         self.note_refusal(None)
         return self.clear("credential")
 
@@ -541,23 +543,44 @@ class Helper:
         self.note_refusal(reason)
         return self.clear("credential")
 
+    def check_due(self, doc):
+        """True when the stored credential was never checked, or not within CREDENTIAL_RECHECK_SECONDS."""
+        if self.credential() is None:
+            return True
+        at = doc.get("checkedAt")
+        if not isinstance(at, str) or not DATETIME_RE.fullmatch(at):
+            return True
+        age = datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(at)
+        return age.total_seconds() >= CREDENTIAL_RECHECK_SECONDS
+
     def check_stored_credential(self):
-        """Check a credential stored before the check existed; remove it if it is refused."""
+        """Check the stored credential when its last check is a day old (or it had none); remove it if refused.
+
+        An account's scope can grow after it was accepted, so the same check runs again on the
+        status timer's schedule, and a refusal takes the same remove-and-clear path.  A check that
+        could not be made (Docker Hub unreachable or answering unexpectedly) keeps an accepted
+        credential and its last check time, so the next run tries again (SPEC.md 24.5); a credential an
+        earlier release stored, never accepted and so never used, is still removed then.
+        """
         doc = self.stored_credential()
-        if doc is None or self.credential() is not None:
+        if doc is None or not self.check_due(doc):
             return True
         username, token = doc.get("username"), doc.get("token")
         if isinstance(username, str) and USERNAME_RE.fullmatch(username) \
                 and isinstance(token, str) and TOKEN_RE.fullmatch(token):
-            reason = hubcheck.private_reason(username, token, self.hub_api)
+            result, reason = hubcheck.check(username, token, self.hub_api)
         else:
-            reason = "The stored account could not be read."
-        if reason is None:
-            write_file(self.path("hub-credential.json"), json.dumps({**doc, "checked": True}), 0o600)
+            result, reason = hubcheck.REFUSED, "The stored account could not be read."
+        if result == hubcheck.UNCHECKED and self.credential() is not None:
+            journal(f"could not check the stored Docker Hub credential, kept it until the next run: {reason}")
+            return True
+        if result == hubcheck.ACCEPTED:
+            write_file(self.path("hub-credential.json"),
+                       json.dumps({**doc, "checked": True, "checkedAt": now_iso()}), 0o600)
             journal("checked the stored Docker Hub credential: it reads no private repository")
             return True
         journal(f"removed the stored Docker Hub credential: {reason}")
-        return self.remove_credential(f"The Docker Hub account stored before this check was removed. {reason}")
+        return self.remove_credential(f"The stored Docker Hub account was removed when it was checked again. {reason}")
 
     def apply(self, request):
         kind = request["kind"]

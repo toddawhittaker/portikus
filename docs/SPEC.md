@@ -2940,7 +2940,7 @@ are kept 120 days, never less than the report's window (Epic 28, issue
 
 Added by the 2026-12 security review (#2421): the production shared registry cache serves only public repositories. It uses anonymous upstream access or a public-read-only token. Configuration refuses any token that can read a private repository, and checks this when the credential is set. Authorization covers both manifests and blobs, including cached objects. Seed builds use verified public image digests. docs/INSTALL.md explains why: every workspace can use the shared cache and list its contents, so a credential that reads private repositories could give every student access to private images and any code or credentials inside them.
 
-Added by Epic 85 (#2421): the check runs in the root cache helper, against Docker Hub, when a credential is set and once for a credential an earlier release stored. It signs in with the token, lists the organizations the account belongs to, and lists the repositories in the account's own namespace and in each organization; any private repository refuses the token. The check fails closed: a refused sign-in, an unreachable or slow Docker Hub, an unexpected answer, a redirect or too many pages refuses the token too. A refused token is not stored, the reason shows on the admin Docker tab, and an earlier release's token that fails is removed and the cache is cleared once. Two limits are accepted. Access as a collaborator on another user's private repository cannot be detected, because Docker Hub offers no way to list it, so the operator must use a "Public Repo Read-only" token from an account that owns no private repositories and is a collaborator on none (docs/INSTALL.md says so). The organization list uses Docker Hub's `/v2/user/orgs/` endpoint, which its API reference does not document; if Docker Hub refuses it, every token is refused. The Docker Hub and ghcr.io caches run as separate system users, each able to read only its own configuration and write only its own storage.
+Added by Epic 85 (#2421): the check runs in the root cache helper, against Docker Hub, when a credential is set, once for a credential an earlier release stored, and again once a day for a stored credential (the status timer's runs find it due; #2775). It signs in with the token, lists the organizations the account belongs to, and lists the repositories in the account's own namespace and in each organization; any private repository refuses the token. When a token is entered, the check fails closed: a refused sign-in, an unreachable or slow Docker Hub, an unexpected answer, a redirect or too many pages refuses the token too. A refused token is not stored, and the reason shows on the admin Docker tab. A stored token is removed and the cache cleared once only on a real refusal: Docker Hub answering 401 or 403, or a private repository found (an earlier release's never-accepted token is also removed when its first check cannot be made). When the daily check cannot be made, because Docker Hub is unreachable or slow or answers unexpectedly or with a redirect, the stored token is kept, the helper logs why, and the next status run checks it again (#2775). Two limits are accepted. Access as a collaborator on another user's private repository cannot be detected, because Docker Hub offers no way to list it, so the operator must use a "Public Repo Read-only" token from an account that owns no private repositories and is a collaborator on none (docs/INSTALL.md says so). The organization list uses Docker Hub's `/v2/user/orgs/` endpoint, which its API reference does not document; if Docker Hub refuses it, every token is refused. The Docker Hub and ghcr.io caches run as separate system users, each able to read only its own configuration and write only its own storage.
 
 ## 17. Workspace reset and rebuild
 
@@ -3968,6 +3968,8 @@ a logind scope and entries in `who`, `last` and wtmp. Setup installs
 Added by the 2026-12 security review (#2420): opening the root shell asks for a second-factor proof every time, with no 30-minute window, the same as exporting the backup key (section 5.3). Accounts without a Portikus second factor (SSO, LMS launch) are exempt, as section 5.3 states.
 
 Added by the 2026-12 security review (#2413): the immediate alert for a staff-authority change made with an API key or through MCP (section 20.4) goes to the alert channels the operator configured at install. A signed-in administrator cannot switch that alert off or silence it.
+
+Added by Epic 93 (#2767): setup writes those channels to `/etc/portikus/notify-operator.json` (root:portikus-notify, 0640) on every run, from the Pushover keys and webhook URL in `secrets.yaml`, or else the old `alerts.env`; nothing the Notifications page or a backup restore does rewrites it. The worker sends a kept alert to the channels in that file and in `notify.json`, once to a channel the two share, and the egress proxy always lets the install-time hosts through. Each kept notification row carries its own mark, `notifications.forwarded_to_operator_at`. The worker sends every kept alert with unmarked rows, oldest first, and marks those rows only once an install-time channel took the alert (a page channel when the file sets none), so an alert raised while the worker is down goes out when it starts, and one whose transaction commits after a newer alert was sent still goes. The page's channels are sent each kept alert once per run whatever the install-time channels do, and an alert that fails never holds back a later one. A failed send is tried again at each tick (every 30 seconds) for at most 20 ticks; then the worker marks the alert, stops trying and logs one line naming only the notification's id and tone. Within one run a retry goes only to the install-time channels; a worker restart during a retry may send it to the page's channels again, and starts the count of tries afresh. While the install-time file cannot be read, the page's channels still get the alert, and the tick does not count as a try. When neither file sets a channel the alert is passed over, as other alerts are. There is no delivery queue.
 
 ### 20.4 API keys, the operation catalog and the MCP server
 
@@ -5028,7 +5030,8 @@ recreated VM gets the same DHCP address. docs/INSTALL.md is the operator's guide
   disables every unit setup wrote into `/etc/systemd/system` and deletes
   the alert drop-ins, but keeps the boot units that Incus needs (storage
   attach and the workspace limits), which stay enabled. Purge also
-  deletes the unit files, the other drop-ins, `/etc/portikus-workspace-proxy`
+  deletes the unit files, the other drop-ins, `/etc/portikus-workspace-proxy`,
+  `/etc/portikus-dex` (Dex's secrets and the Google service-account key)
   and the site's `/etc/hosts` line. It also stops and disables Squid
   and Caddy (leaving `squid.conf` and the Caddyfile) and deletes setup's helpers under `/usr/local`
   (Epic 46). It keeps the `docker-registry` mask
@@ -5077,7 +5080,11 @@ Added by Epic 15.
   `/usr/share/keyrings/`.
 - The release workflow runs on a push to `main`, checks the live
   repository's signature before adding to it, and waits for the matching
-  image release before publishing.
+  image release before publishing. After a key rotation, a manual Release
+  run with `fresh_repository` set, from `main` only, skips the check of the
+  published index, which the new key cannot verify and a stolen key may have
+  signed, and publishes a repository holding only the release it builds,
+  signed with the committed key.
 - Added by the 2026-12 security review (#2472): releases are signed only
   from `main` after a merge by a maintainer; the release workflow's signing
   step cannot run from any other branch or from a pull request. A separate
@@ -5826,8 +5833,8 @@ The system must assume it may:
 - produce extremely large files;
 - intentionally or accidentally attack platform services.
 
-Workspaces cannot send outbound mail by default. Their new-connection and
-packet rates are limited, and outbound rates are counted so
+Workspaces cannot send outbound mail by default. Their new-connection,
+packet and DNS rates are limited, and outbound rates are counted so
 administrators can see outliers (#1134; alerts #918).
 
 As built (Epic 34): the table `inet portikus_workspace_limits` holds in
@@ -5838,6 +5845,7 @@ every egress mode and survives an nftables restart.
 | Mail (TCP 25, 465, 587) | blocked unless `portikus_workspace_mail_allowed` is set |
 | New connections | 20 a second per workspace |
 | Packets outside established TCP | 5,000 a second per workspace |
+| DNS to the VM's resolver (TCP and UDP 53, every egress mode) | 100 packets a second per workspace, burst 500; at most 4 open DNS-over-TCP connections per workspace |
 | Bandwidth | 200 Mbit/s each way (Incus NIC limits, per-workspace override, section 19.4) |
 
 The bandwidth cap is set on the workspace's network interface by Incus,
@@ -5848,7 +5856,13 @@ prerouting hook, so the table only sees packets that passed it.
 Drops are counted per workspace and logged at a limited rate with the
 prefix `portikus-ws-`; the admin Logs tab shows them as Network warnings.
 Workspaces cannot reach the host's own address on ports 80 and 443: the
-host drops anything from the workspace bridge to those ports.
+host drops anything from the workspace bridge to those ports, and the
+egress redirect never hands a connection to any of the VM's own addresses
+to the workspace proxy, so the proxy cannot reach those listeners for a
+workspace either.
+
+Disk space is bounded by the root, home, Docker and recovery volume
+quotas. Disk throughput is not limited per workspace (docs/CAPACITY.md).
 
 Added by the 2026-12 security review (#2445): a workspace's project rows are
 bounded too, so churning directories under `~/projects` cannot grow the
@@ -5942,7 +5956,7 @@ Changed by the 2026-12 security review (#2466, ADR 0085): the Public Suffix List
 - preview WebSocket upgrades must come from a preview of the destination's own workspace (#2411, #2569), which is permanent work and not a stopgap;
 - preview tickets never appear in Caddy, tunnel or CDN logs.
 
-Clearing works because cross-student cookie sharing can only happen in a browser that opens several students' previews, which means an instructor or a live-help helper; a student only ever views their own previews. Before a helper opens a different student's preview, Portikus answers from a page it controls on the preview domain with `Clear-Site-Data: "cookies"`. Browsers apply that to the whole preview domain, which is exactly why student apps may not send it (#2435), so anything one student's app planted is gone before the next student's app loads. The application's own cookies are on a different registrable domain and are not affected. The accepted costs are that a helper switching students loses the previous student's preview session, including any sign-in inside that student's app, and that two students' previews cannot stay open side by side in one browser. Where the preview suffix is not a registrable domain separate from the application's, the same `"cookies"` answer would sign the helper out of Portikus, so it is not sent there and the risk stays accepted (docs/BROWSER-HANDLING.md sections 7.4 and 16.4). Linked: #2463 keeps the preview ticket away from a preview's service worker.
+Clearing works because cross-student cookie sharing can only happen in a browser that opens several students' previews, which means an instructor or a live-help helper; a student only ever views their own previews. Before a helper opens a different student's preview, Portikus answers from a page it controls on the preview domain with `Clear-Site-Data: "cookies"`. Browsers apply that to the whole preview domain, which is exactly why student apps may not send it (#2435), so anything one student's app planted is gone before the next student's app loads. The clearing runs once, so a previous student's page that is still open in another tab can set a cookie for the whole preview suffix again after the switch. That is accepted as low risk (#2785): it reaches only the next student's application in the helper's browser, and the helper guidance tells helpers to close a student's preview tabs before helping the next. Portikus does not close them itself, because the tab is opened without an opener, so that student code cannot reach the helper's Portikus tab, and a browser will not let the page close a cross-site tab it opened that way. The application's own cookies are on a different registrable domain and are not affected. The accepted costs are that a helper switching students loses the previous student's preview session, including any sign-in inside that student's app, and that two students' previews cannot stay open side by side in one browser. Where the preview suffix is not a registrable domain separate from the application's, the same `"cookies"` answer would sign the helper out of Portikus, so it is not sent there and the risk stays accepted (docs/BROWSER-HANDLING.md sections 7.4 and 16.4). Linked: #2463 keeps the preview ticket away from a preview's service worker.
 
 Added by Epic 84: how the preview rules above are built.
 
@@ -5954,6 +5968,8 @@ Added by Epic 84: how the preview rules above are built.
 - **The browser checks where it is sent.** The web refuses a preview grant whose preview origin is not a bare https origin on another host than the Portikus page, or whose bootstrap address is anything but that origin's `/__portikus/bootstrap` with only the ticket; every grant goes through that check, live help included. It refuses an account-link sign-in address that is not on the identity provider's origin, carries user information, or is not https (plain http only when the provider itself is on loopback). A failed check shows an error and opens nothing.
 - **The picker talks only to Portikus** (section 14.6, BROWSER-HANDLING.md section 12.1).
 - **The PDF viewer's budget counts decoded bytes.** Besides the `Content-Length` check, the viewer counts the bytes it reads and cancels the read past 50 MiB (`MAX_PDF_VIEW_BYTES`), showing the fallback.
+
+Added by Epic 93 (#2802): the application host sends `Permissions-Policy: camera=(), microphone=(self), geolocation=()`, because chat's voice input records on that origin and nothing there needs a camera or a location, and `Cross-Origin-Opener-Policy: same-origin-allow-popups`, so a page that opened Portikus cannot script it while Portikus keeps its handles on the preview and linked-account tabs it opens. Preview hosts send neither; a preview frame keeps its own `allow` list (BROWSER-HANDLING.md section 12.1).
 
 ### 24.4 Container isolation
 
@@ -5967,7 +5983,7 @@ Do not mount Incus or host-Docker sockets.
 
 Do not grant arbitrary host devices.
 
-Added by the 2026-12 security review (#2418, ADR 0009): workspace containers must be unprivileged, with a host ID map disjoint from every other workspace's, no host Incus or Docker socket, host mounts read-only, and only the devices of the production profile: the bridged network device, the root disk, the read-only workspace-agent and coding-agents folders, and the workspace's own home, Docker and recovery volumes. Before starting an existing workspace, the controller checks its effective configuration against the profile (the unprivileged setting, the isolated ID map disjoint from every other workspace's, the guest API off, no raw overrides and no security settings on the instance itself, only allowed devices and mounts, MAC and IPv4 filtering on the network device, which must sit on the workspace bridge named by the controller's `INCUS_NETWORK` setting, a bridge with exactly the workspace ACL, default drop actions and no IPv6, no kernel modules, no memory or kernel limit settings on the instance itself except an administrator's per-workspace memory and process limits in the form and range the platform writes them, and effective memory and process limits equal to the instance's own value or else the profile's) and refuses to start one that differs, with a clear reason for administrators. A workspace's network address comes from the host side (section 23.5). The security suite (`make security-test`) must pass on a rehearsal VM before each release, and on the production VM before a class starts (section 30).
+Added by the 2026-12 security review (#2418, ADR 0009): workspace containers must be unprivileged, with a host ID map disjoint from every other workspace's, no host Incus or Docker socket, host mounts read-only, and only the devices of the production profile: the bridged network device, the root disk, the read-only workspace-agent and coding-agents folders, and the workspace's own home, Docker and recovery volumes. Before starting an existing workspace, the controller checks its effective configuration against the profile (the unprivileged setting, the isolated ID map disjoint from every other workspace's, the guest API off, no raw overrides and no security settings on the instance itself, Incus's own autostart off (`boot.autostart` false), only allowed devices and mounts, MAC, IPv4 and IPv6 filtering on the network device, which must sit on the workspace bridge named by the controller's `INCUS_NETWORK` setting, a bridge with exactly the workspace ACL, default drop actions and no IPv6, no kernel modules, no memory or kernel limit settings on the instance itself except an administrator's per-workspace memory and process limits in the form and range the platform writes them, and effective memory and process limits equal to the instance's own value or else the profile's) and refuses to start one that differs, with a clear reason for administrators. With autostart off, Incus starts no workspace when the host boots; each one starts only through the controller and this check. A bandwidth cap is the instance's own copy of the profile's network device (section 19.4), so a copy made before the profile turned IPv6 filtering on fails this check; migration 0092 clears every workspace's record of applied limits, and the worker's next limits sweep writes each one again from the current profile (#2773). The sweep includes a workspace in error, so one whose start was refused before the sweep reached it starts on its next try. Setup sets both bridge netfilter switches (`net.bridge.bridge-nf-call-iptables` and `net.bridge.bridge-nf-call-ip6tables`) explicitly rather than relying on the kernel's default. A workspace's network address comes from the host side (section 23.5). The security suite (`make security-test`) must pass on a rehearsal VM before each release, and on the production VM before a class starts (section 30).
 
 The host applies kernel hardening settings where workspace workloads
 allow, and the administrator is told when a security update needs a
@@ -6015,7 +6031,10 @@ review, as built:
   (#2421): without a credential the cache uses anonymous upstream access; a
   credential, if set, must be a personal access token with
   public-repository read-only scope, and configuration refuses a token that
-  can read a private repository, checking when it is set (section 16.6). The
+  can read a private repository, checking when it is set and again once a day
+  on the status timer, which removes a credential that has since gained access
+  to a private repository and clears the cache it filled (section 16.6). The
+  collaborator case stays the accepted limit described there. The
   API writes a mode 0600 request
   file that a root helper reads and deletes; the API keeps no copy and
   answers only whether one is set. Setting, changing or clearing it
@@ -6201,10 +6220,12 @@ Added by the 2026-12 security review (#2416): the rule that every preview respon
 
 Added by Epic 84 (ADR 0086): how the gateway rules above are built.
 
-- **Limits.** A request body to a student's app or the bridge is capped at 100 MB and gets 413 past it, and an upstream that sends no response headers within 2 minutes gets 504. Both are Caddy role defaults (`caddy_preview_max_body`, `caddy_preview_response_header_timeout`), not settings. A stream that has already started, such as server-sent events or HMR, is not cut by the deadline.
+- **Limits.** A request body to a student's app or the bridge is capped at 100 MB and gets 413 past it, and an upstream that sends no response headers within 2 minutes gets 504. Both are Caddy role defaults (`caddy_preview_max_body`, `caddy_preview_response_header_timeout`), not settings. A stream that has already started, such as server-sent events or HMR, is not cut by the deadline. Added by Epic 93 (#2787): Caddy counts the open requests to each workspace port, and to each helper relay, WebSockets and event streams included for as long as they stay open, and refuses one past 512 (`caddy_preview_stream_limit`) with 503, not queued; live reload is unaffected below it. The count limits how fast streams are added, not how many stay open: Caddy forgets an address's count once no new request has reached it for an hour, so streams held open through an idle hour let another 512 open. It is also per port, not per workspace, which can listen on many; #2832 tracks a per-workspace limit that covers both.
 - **Helper relays.** For a helper, the API opens one loopback TCP relay per preview session and target port and tracks every socket on it. Every authorization answer names the viewer: `X-Portikus-Viewer` is `owner` or `helper`, and a helper's answer adds `X-Portikus-Relay`. Caddy sends a helper only to the relay and answers 502 when the relay is missing; an answer with no viewer is also a 502. Neither header, nor a client's copy of one, reaches the student's app. The relay is a plain TCP pipe, so Caddy's TLS to an https upstream runs through it under the workspace's host name. Ending live help or a preview reset closes the session's relays and their sockets at once, and an ended session never gets a relay again; a workspace stop, a sign-out or any other loss of access is caught by the re-check below.
 - **The relay re-check.** Once a second while any relay is open, the API re-checks each relay's preview session with rows read uncached: the session is live, its main session's user matches and is not gated, the workspace is running and the viewer is still a helper. The checks run in parallel. A check that fails, errors, or has not answered within 900 ms closes that session's relays, so a relay closes within 2 seconds of its access ending. A failed check does not bar new relays; only an explicit end of the session does, so a brief database error does not lock a helper out. A check slower than 500 ms is logged with its duration only.
 - **Host names.** The preview host is checked as ASCII over the whole authority before it is lowercased. A trailing dot, non-ASCII text and any port but the public one are refused, and a host with no port is accepted. There is no IDNA conversion; `xn--` labels are matched literally (BROWSER-HANDLING.md section 8).
+
+Added by Epic 93 (#2758): Caddy's logs hold no preview ticket, cookie or credential header. The preview and clearing-host access logs drop the query and every request and response header. Caddy's error logger writes a failed proxy's full request to the default log, which no site's log block reaches, so the default log has its own filter: no query and no request headers, for every site. A ticket sent while the API is down therefore stays out of the journal (BROWSER-HANDLING.md section 16.5).
 
 ### 24.8 Secrets
 
@@ -6322,7 +6343,18 @@ restored from the admin Backups tab (section 20.1).
   which backup.sh writes before the set is moved into place, does not
   count toward the 3 and can itself be deleted, so asking for backups
   cannot push nightly sets out. When no nightly set is complete, the
-  delete keeps the newest complete set of any kind. `backup.sh`'s own
+  delete keeps the newest complete set of any kind. A set counts as
+  complete only when its MAC verifies with the installed key or a kept
+  replaced key and, where the host holds the private key, its MANIFEST
+  names the set's folder, lists no failed volume, and every payload it
+  lists is present; a VM host's backup account holds only the MAC key, so
+  its own retention checks the MAC alone. The `FAILED` and `REQUESTED`
+  markers are not signed: they can withhold that credit, never grant it,
+  so an older verified set keeps its place when newer sets do not verify.
+  The status report applies the same rule: it calls a set complete only
+  when the set earns that credit, so the Backups tab and the API's delete
+  guard count the same sets the host does.
+  With no key to check sets with, the channel refuses every delete. `backup.sh`'s own
   retention keeps the newest 3 complete sets and every set younger than 14
   days. Each report carries the channel's keep count and which sets were
   requested, so the Backups tab can mark the sets it keeps; that copy is
@@ -6400,7 +6432,10 @@ itself up.
   (`backup.key_downloaded`, `backup.key_uploaded` with `ok` or
   `refused`), recording only the key's public half; the key is in no log.
   The download is `Cache-Control: no-store`, named
-  `portikus-backup-key.txt`. An upload must be one age identity of at most
+  `portikus-backup-key.txt`. The helper reads the key file once and works
+  out the public half it reports from those same bytes, so a replacement
+  landing during a download never pairs one key with the other's public
+  half in the audit row. An upload must be one age identity of at most
   4 KiB, and replacing a different key needs `replace: true`, which the
   tab sends only after a confirmation; a replace waits while a backup
   runs, and keeps the replaced key root-only as
@@ -6421,8 +6456,10 @@ itself up.
   the MANIFEST lists the size and SHA-256 of every other file, index files
   included. Every restore and the tab's listing check the MAC before
   trusting anything in the set, so someone who knows only the public key
-  cannot make a set that restores. A set without a valid MAC is shown as
-  not verified and cannot be restored from the tab; a set made before
+  cannot make a set that restores. A set without a valid MAC under the
+  installed key, or with no `FAILED` marker that does not earn that
+  credit (a payload missing, say), is shown as not verified and cannot be
+  restored from the tab; a set made before
   MACs restores only with root's explicit `--unverified`. A decrypted
   MANIFEST over 4 MiB is refused (ADR 0044, "Authenticated sets").
 - **A restore uses only the bytes it checked.** Both restores first copy
@@ -6560,6 +6597,8 @@ including a missing `/assets/` file, get `no-cache`. Preview responses are
 covered by §24.7.
 
 Added by the 2026-12 security review (#2416): every response that depends on who is signed in, and every preview response, carries `Cache-Control: private` or `no-store` at the final hop, with CDN-only cache headers removed. The only responses a shared cache may store are the web app's fingerprinted static files. A Caddy test pins these rules, and the deployment smoke test confirms through the real edge that a private response is not served from the edge cache. docs/INSTALL.md, "Behind a Cloudflare Tunnel", points here.
+
+Changed by Epic 93 (#2788): the element picker's wrapper on the preview host passes the login check, so it is private too: its page and `config.json` get `private, no-cache` and its hashed assets `private, max-age=31536000, immutable`.
 
 Added by Epic 84: `infra/tests/caddy-preview-test.sh` checks that a preview app's `public, max-age` and missing header both arrive `private`, that the CDN-only headers are gone, that API answers are `no-store` and that the web app's fingerprinted files stay `public, immutable`. The smoke test (`infra/tests/smoke/preview-edge.sh`) requests `/auth/me` with the signed-in jar and a `.js` file on the smoke preview host twice each through the public address, and fails on `cf-cache-status: HIT` or on a response that is neither `private` nor `no-store`.
 
@@ -6889,7 +6928,7 @@ The project must define a process for:
 - revoking compromised credentials;
 - updating coding-agent CLIs.
 
-Added by the 2026-12 security review (#2472): when a critical or actively exploited vulnerability affects a component Portikus ships or runs on, the maintainer decides what to do within one business day and patches or mitigates within 72 hours, or records why not. `sudo portikus versions` on the server lists the running version of every shipped and underlying component, one line each: the kernel, Incus, Docker (the workspace image's, read from its manifest, since the host runs none), Caddy, Dex, PostgreSQL (the running server's), Node, the application's package, the workspace image and the bundled coding agents. Each is read with a fixed command or file as root; one that cannot be read prints `unknown` and the command exits 1, so the smoke test fails on it. Releases are signed only from `main` after a merge by a maintainer, and the release workflow's signing step cannot run from any other branch or from a pull request (section 21.13). An automatic reboot window for pending security updates (#2403) is how the target is met for the system's packages, and stays separate work. A monthly workflow (`.github/workflows/pinned-versions.yml`, #2405) compares the hand-pinned Caddy, xcaddy, caddy-dns plugin, Debian image, Dex and bundled Node versions with upstream, and the pinned distrobuilder commit with upstream's latest release tag (#2803; the Go toolchain follows once it is pinned) and opens or updates one issue titled "Hand-pinned components behind upstream", and closes it once every pin is current; it only reports, and a bump stays a hand-made pull request. Watching that the server is up and collecting its logs centrally are the operator's responsibility (section 25.6).
+Added by the 2026-12 security review (#2472): when a critical or actively exploited vulnerability affects a component Portikus ships or runs on, the maintainer decides what to do within one business day and patches or mitigates within 72 hours, or records why not. `sudo portikus versions` on the server lists the running version of every shipped and underlying component, one line each: the kernel, Incus, Docker (the workspace image's, read from its manifest, since the host runs none), Caddy, Dex, PostgreSQL (the running server's), Node, the application's package, the workspace image and the bundled coding agents. Each is read with a fixed command or file as root. Incus is read from its daemon, and Caddy, Dex and Node from the executable of their service's systemd main process (`/proc/<pid>/exe`), which still runs the old binary after a package replaced it; when the installed version differs, the line names both and the unit to restart, and the command exits 1. One that cannot be read prints `unknown` and the command exits 1, so the smoke test fails on it. Releases are signed only from `main` after a merge by a maintainer, and the release workflow's signing step cannot run from any other branch or from a pull request (section 21.13). An automatic reboot window for pending security updates (#2403) is how the target is met for the system's packages, and stays separate work. A monthly workflow (`.github/workflows/pinned-versions.yml`, #2405) compares the hand-pinned Caddy, xcaddy, caddy-dns plugin, Debian image, Dex and bundled Node versions with upstream, and the pinned distrobuilder commit with upstream's latest release tag (#2803; the Go toolchain follows once it is pinned) and opens or updates one issue titled "Hand-pinned components behind upstream", and closes it once every pin is current; it only reports, and a bump stays a hand-made pull request. Dex and Caddy are compiled from source with a pinned Go release (`dex_go_toolchain`, `caddy_go_toolchain`); each build records that release in a marker under `/usr/local/share/portikus`, so moving only the Go pin rebuilds the binary on the next configuration run. Watching that the server is up and collecting its logs centrally are the operator's responsibility (section 25.6).
 
 ### 24.13 Sign-in abuse
 
@@ -7660,6 +7699,12 @@ Migration `0024_process_snapshots` (section 20.1, Epic 21, ADR 0037): a new tabl
 - `0085_workspace_process_stops` (sections 20.1 and 24.11, ADR 0087): `workspace_process_stops`, an administrator's request to stop or kill one process: `workspace_id` (cascades on delete), `pid`, `start_ticks`, `signal` (`SIGTERM` or `SIGKILL`), `requested_by`, `requested_at`, and `outcome` with `done_at`, which are set together, once, by the worker. `outcome` is a fixed set and holds no text from the workspace.
 - `0086_retention_claim_courses` (sections 24.9 and 25.10): replaces `retention_claim_student` so the claim also share-locks the student's course rows.
 - `0087_retention_claim_key_share` (section 24.9): replaces `retention_claim_student` so the course-row lock is a key-share lock, which a launch's course upsert does not wait on.
+
+### Added by Epic 93
+
+- `0090_alert_kept_forwarded` (section 20.3): `settings.alert_kept_forwarded_at`, timestamptz, not null, default `now()`. It was the time of the newest kept administrator alert the worker had sent; since 0091 nothing reads it, and the worker has no grant on it.
+- `0091_kept_alert_forwarded_mark` (section 20.3): `notifications.forwarded_to_operator_at`, timestamptz, null: when the worker was done sending a kept administrator alert off the site. Kept rows already in the table get the upgrade's time, so no older kept alert is sent again. The worker has an update grant on this column only.
+- `0092_reapply_workspace_limits` (sections 19.4 and 24.4): no schema change. It sets `workspaces.limits_applied` to null wherever `limits_config` is set, so the worker applies every workspace's limits again and a bandwidth cap's own network device is copied afresh from the current profile. Its down step does nothing.
 
 ## 27. API principles
 
@@ -9782,6 +9827,20 @@ Includes:
 - Monaco's `dompurify` at 3.5.0 and code-help links limited to http and https, a monthly pinned-versions report that also covers Dex, the bundled Node line and distrobuilder, and an external port check that scans every address and fails when a scan does not finish.
 
 Acceptance: each issue's tests pass, and the epic head's push run and the epic pull request's run pass in full, including the browser tests.
+
+### Epic 93 — Security batch 9: infrastructure
+
+Built on `epic/93-security-batch-9`, closing #2755, #2756, #2758, #2767, #2773 to #2777, #2785, #2786 (with Epic 92's part), #2788, #2790, #2791, #2793, #2794, #2796 to #2800 and #2802; #2787 is fixed in part (#2832 follows) and #2778 stays open. Migrations 0090 to 0092 (section 26). See sections 19.4, 20.3, 21.13, 24.2 to 24.5, 24.7 to 24.10 and 24.12.
+
+Includes:
+
+- Caddy v2.11.9 and Dex v2.46.1, Dex built on a pinned Go toolchain, Caddy logs with no ticket, query or credential header, the main site's `Permissions-Policy` and `Cross-Origin-Opener-Policy`, a private element-picker wrapper and a bound of 512 open preview requests per workspace port or helper relay;
+- workspace isolation: IPv6 filtering, no Squid relay to the VM's own addresses, no Incus autostart checked at each start, and a per-workspace DNS budget;
+- a daily re-check of a stored Docker Hub credential, and kept staff-change alerts that also reach the install-time channels in `notify-operator.json`, retried from a per-row mark;
+- backup retention credit only for a set whose signed manifest verifies and whose payloads are present, a key export that reads the key once, and an audit purge that honours a hold committed while it runs;
+- Incus held back from routine upgrades, Node without npm, `sudo portikus versions` reporting the running binaries, a purge that removes Dex's directory, and a release workflow with a fresh-repository path for rotating the apt signing key.
+
+Acceptance: each issue's tests pass, and on the rehearsal VM the smoke and security suites pass and each proof the plan named holds.
 
 ### Estimated total
 

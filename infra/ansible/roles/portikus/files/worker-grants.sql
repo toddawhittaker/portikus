@@ -58,6 +58,8 @@ GRANT SELECT, INSERT, UPDATE ON backup_requests, package_survey_counts
 	TO "portikus-worker";
 GRANT SELECT, INSERT, DELETE ON notifications, recovery_points,
 	workspace_usage_samples TO "portikus-worker";
+-- Each kept alert's mark of having been sent off the site (SPEC.md section 20.3).
+GRANT UPDATE (forwarded_to_operator_at) ON notifications TO "portikus-worker";
 GRANT SELECT, INSERT, UPDATE, DELETE ON workspace_connections, health_samples,
 	egress_blocked_names, package_survey_days TO "portikus-worker";
 
@@ -89,6 +91,12 @@ GRANT USAGE ON SEQUENCE audit_events_id_seq, health_samples_id_seq,
 -- cannot reach a recent row.  One call is one short statement.  While the
 -- retention hold is on it deletes nothing, so a worker that skips its own
 -- check still cannot erase what the hold keeps (SPEC.md section 24.11).
+-- It reads the hold FOR SHARE and keeps that lock through its delete, so a
+-- hold the administrator is setting (FOR UPDATE on the same row) is either
+-- committed before the batch reads it or waits until the batch is done.
+-- That lock also makes every other write to settings row 1 (the worker's
+-- alert flags, an administrator's settings save) wait for the batch, which
+-- is why the batch size is capped and each call stays short.
 CREATE OR REPLACE FUNCTION public.prune_audit_events(batch_size integer)
 RETURNS integer
 LANGUAGE plpgsql
@@ -98,7 +106,7 @@ AS $$
 DECLARE
 	removed integer;
 BEGIN
-	IF coalesce((SELECT audit_retention_hold FROM public.settings WHERE id = 1), false) THEN
+	IF coalesce((SELECT audit_retention_hold FROM public.settings WHERE id = 1 FOR SHARE), false) THEN
 		RETURN 0;
 	END IF;
 	WITH old AS (

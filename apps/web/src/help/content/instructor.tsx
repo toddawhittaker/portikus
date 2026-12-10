@@ -157,7 +157,8 @@ export const INSTRUCTOR_HELP: HelpPart = {
 						<li>
 							<strong>Previews</strong> lists what the student's workspace is serving.
 							Each opens in a new tab. It is the student's code running in your browser,
-							so open only what you need.
+							so open only what you need. Close a student's preview tabs before you help
+							the next student.
 						</li>
 						<li>
 							If you are also an administrator and the site has no separate preview

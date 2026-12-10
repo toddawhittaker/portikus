@@ -20,9 +20,18 @@
       {{ caddy_dns_plugins | map(attribute='name') | map('regex_replace', '^', 'dns.providers.')
          | zip(caddy_dns_plugins | map(attribute='version')) | map('join', ' ') | list }}
 
+# The Go release the installed build was compiled with, so moving only
+# caddy_go_toolchain rebuilds it too (docs/SPEC.md section 24.12).
+- name: Read the installed Caddy toolchain marker
+  ansible.builtin.slurp:
+    src: "{{ caddy_toolchain_marker_path }}"
+  register: caddy_toolchain_marker
+  failed_when: false
+
 - name: Build and install Caddy with the DNS plugins
   when: >-
     not caddy_modules.stdout.startswith(caddy_version ~ ' ')
+    or (caddy_toolchain_marker.content | default('') | b64decode | trim) != caddy_go_toolchain
     or caddy_wanted_modules | reject('in', caddy_modules.stdout_lines) | list | length > 0
   block:
     # Built outside the scratch directory, which go_build removes.
@@ -30,6 +39,7 @@
       ansible.builtin.import_tasks: ../../go_build/tasks/main.yml
       vars:
         go_build_name: caddy
+        go_build_toolchain: "{{ caddy_go_toolchain }}"
         go_build_commands:
           - [go, install, "github.com/caddyserver/xcaddy/cmd/xcaddy@{{ caddy_xcaddy_version }}"]
           - >-
@@ -67,6 +77,22 @@
         group: root
         mode: "0755"
       notify: Restart caddy
+
+    - name: Create the marker directory
+      ansible.builtin.file:
+        path: "{{ caddy_toolchain_marker_path | dirname }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Record the Go release Caddy was built with
+      ansible.builtin.copy:
+        dest: "{{ caddy_toolchain_marker_path }}"
+        content: "{{ caddy_go_toolchain }}\n"
+        owner: root
+        group: root
+        mode: "0644"
 
   # A failed check must not leave the staging binary behind.
   always:

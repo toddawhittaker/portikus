@@ -18,6 +18,7 @@ import {
 	HOST_MOUNTS,
 	NIC_KEYS,
 	PROFILE_LIMITS,
+	REQUIRED_CONFIG,
 	ROOT_KEYS,
 	SECURITY_KEYS,
 } from "./isolation-check.js";
@@ -190,6 +191,21 @@ describe("the start refuses a workspace whose isolation drifted", () => {
 			reason: "security.syscalls.intercept.mount is set",
 		},
 		{
+			what: "a profile that lets Incus start the workspace at boot, before this check",
+			inst: drifted((i) => {
+				delete i.expanded_config["boot.autostart"];
+			}),
+			reason: "boot.autostart is not false",
+		},
+		{
+			what: "an instance that turns autostart on for itself",
+			inst: drifted((i) => {
+				i.config["boot.autostart"] = "true";
+				i.expanded_config["boot.autostart"] = "true";
+			}),
+			reason: "boot.autostart is true, not false",
+		},
+		{
 			what: "a raw LXC override",
 			inst: drifted((i) => {
 				i.expanded_config["raw.lxc"] = "lxc.apparmor.profile=unconfined";
@@ -233,6 +249,16 @@ describe("the start refuses a workspace whose isolation drifted", () => {
 				};
 			}),
 			reason: "eth0 has IPv4 filtering off",
+		},
+		{
+			what: "eth0 with IPv6 filtering off",
+			inst: drifted((i) => {
+				i.expanded_devices.eth0 = {
+					...PROFILE_DEVICES.eth0,
+					"security.ipv6_filtering": "false",
+				};
+			}),
+			reason: "eth0 has IPv6 filtering off",
 		},
 		{
 			what: "eth0 with a fixed address",
@@ -472,6 +498,11 @@ describe("the start refuses a workspace whose isolation drifted", () => {
 			reason: "eth0 has IPv4 filtering off",
 		},
 		{
+			what: "a bandwidth cap's own eth0 without IPv6 filtering",
+			inst: cappedInstance({ "security.ipv6_filtering": undefined }),
+			reason: "eth0 has IPv6 filtering off",
+		},
+		{
 			what: "a bandwidth cap's own eth0 on another bridge",
 			inst: cappedInstance({ parent: "otherbr" }),
 			reason: "eth0's parent otherbr is not the workspace bridge portikus-ws",
@@ -530,6 +561,48 @@ describe("the start refuses a workspace whose isolation drifted", () => {
 		await expect(provider(fake.client).start("ws-test", START)).resolves.toEqual({
 			ipv4: "127.0.0.1",
 		});
+	});
+
+	// SPEC.md 24.4: a cap written before the profile set IPv6 filtering is refused at start until the
+	// worker applies the limits again, which copies the profile's eth0 afresh (migration 0092).
+	test("a cap's own eth0 copied from an older profile is rewritten by a limits apply, then starts", async () => {
+		const inst = cappedInstance({ "security.ipv6_filtering": undefined });
+		const net = fakeHostNetwork();
+		net.profile.devices = { eth0: { ...PROFILE_DEVICES.eth0 } };
+		const fake = fakeIncus(inst, net);
+		const client = {
+			...fake.client,
+			async getWithEtag() {
+				const writable = {
+					architecture: "x86_64",
+					ephemeral: false,
+					profiles: ["workspace"],
+					stateful: false,
+					description: "",
+				};
+				return { metadata: { ...writable, ...inst }, etag: "e1" };
+			},
+			async putIfMatch(_path: string, body: { devices: typeof inst.devices }) {
+				inst.devices = body.devices;
+				inst.expanded_devices = { ...PROFILE_DEVICES, ...body.devices };
+			},
+		};
+		const ws = provider(client);
+		await expect(ws.start("ws-test", START)).rejects.toThrow(
+			"eth0 has IPv6 filtering off",
+		);
+		await ws.setLimits("ws-test", {
+			cpu: null,
+			memoryMiB: null,
+			processes: null,
+			networkMbit: 20,
+		});
+		expect(inst.devices.eth0).toEqual({
+			...PROFILE_DEVICES.eth0,
+			"limits.ingress": "20Mbit",
+			"limits.egress": "20Mbit",
+		});
+		await expect(ws.start("ws-test", START)).resolves.toEqual({ ipv4: "127.0.0.1" });
 	});
 
 	test("an instance-level CPU limit is allowed, since the worker writes CPU allowances", async () => {
@@ -646,6 +719,12 @@ describe("the start check matches the installed profile template", () => {
 		expect(Object.fromEntries(keys)).toEqual(
 			Object.fromEntries(Object.entries(SECURITY_KEYS).map(([k, v]) => [k, v.value])),
 		);
+	});
+
+	test("the template sets every key the check requires, with the required value", () => {
+		for (const [key, value] of Object.entries(REQUIRED_CONFIG)) {
+			expect(template.config[key]).toBe(value);
+		}
 	});
 
 	test("the template sets every limit the check pins to the profile", () => {

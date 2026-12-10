@@ -15,6 +15,7 @@ Usage:
   portikus-backup-mac recipient KEYFILE       print the age recipient it signs for
   portikus-backup-mac sign KEYFILE SET-DIR    write SET-DIR/MANIFEST.mac
   portikus-backup-mac verify KEYFILE SET-DIR  exit 0 when the MAC is right
+  portikus-backup-mac credit KEYFILE SET-DIR  exit 0 when the set earns retention credit
 
 KEYFILE is an age identity file, or for sign a file `derive` wrote: a
 host's backup account signs with that, so it can make sets without being
@@ -24,7 +25,17 @@ renamed to look newer is refused by its `created` line.  verify exits 3
 when the set has no MAC (a set made before MACs), 4 when the MAC is wrong
 or unreadable, and 5 when the MANIFEST was made for another folder name;
 1 is any other error.
+
+credit decides whether a set counts as complete for retention and the
+delete floor (SPEC.md section 24.9).  Its MAC must verify with KEYFILE or
+with a key the helper replaced, kept beside it as KEYFILE.replaced-<unix
+time>.  With an age identity the MANIFEST is also opened: it must name the
+set's folder, list no failed volume, and every payload it lists must be
+there, no smaller than its plain text.  A MAC key file, all a VM host's
+backup account holds, can check the MAC alone.  It exits 0 for credit and
+1 for none.
 """
+import glob
 import hashlib
 import hmac
 import os
@@ -41,6 +52,8 @@ LABEL = b"portikus-backup-mac-v1\n"
 # The restores refuse a MANIFEST over 4 MiB; this leaves room for age's framing.
 MAX_MANIFEST_AGE = (4 << 20) + (64 << 10)
 NO_MAC, BAD_MAC, WRONG_NAME = 3, 4, 5
+# The payload file each MANIFEST line kind names, by its suffix.
+PAYLOAD = {"file": ".age", "volume": ".age", "index": ".index.age"}
 
 
 def die(message, code=1):
@@ -98,18 +111,70 @@ def mac_of(key, set_dir):
     return hmac.new(key, b"portikus-backup-set 1\n" + data, hashlib.sha256).hexdigest()
 
 
-def created_matches(key_path, set_dir):
-    """Whether the MANIFEST's created line names the set's folder."""
+def stored_mac_matches(mac, set_dir):
+    """Whether MANIFEST.mac holds mac; False when either is missing or unreadable."""
+    stored = read_regular(os.path.join(set_dir, "MANIFEST.mac"), 256)
+    m = MAC_LINE.fullmatch(stored.decode("ascii", "replace")) if stored else None
+    return mac is not None and m is not None and hmac.compare_digest(m.group(1), mac)
+
+
+def manifest_lines(key_path, set_dir):
+    """The MANIFEST's lines, opened with the identity; None when it cannot be."""
     try:
         out = subprocess.run(["age", "-d", "-i", key_path, os.path.join(set_dir, "MANIFEST.age")],
                              stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired):
-        return False
+        return None
     if out.returncode != 0 or len(out.stdout) > 4 << 20:
+        return None
+    return out.stdout.decode("utf-8", "replace").splitlines()
+
+
+def created_matches(key_path, set_dir, lines=None):
+    """Whether the MANIFEST's created line names the set's folder."""
+    if lines is None:
+        lines = manifest_lines(key_path, set_dir)
+    if lines is None:
         return False
     name = os.path.basename(os.path.normpath(set_dir))
-    lines = out.stdout.decode("utf-8", "replace").splitlines()
     return [ln for ln in lines if ln.startswith("created ")] == [f"created {name}"]
+
+
+def payloads_present(lines, set_dir):
+    """No failed volume, and every listed payload a regular file larger than its plain text."""
+    for ln in lines:
+        words = ln.split(" ")
+        if words[0] == "failed":
+            return False
+        if words[0] not in PAYLOAD or len(words) < 3 or "/" in words[1] or not words[2].isdigit():
+            continue
+        try:
+            st = os.lstat(os.path.join(set_dir, words[1] + PAYLOAD[words[0]]))
+        except OSError:
+            return False
+        if not stat.S_ISREG(st.st_mode) or st.st_size <= int(words[2]):
+            return False
+    return True
+
+
+def credited(key_path, set_dir):
+    """Whether the set earns credit under this one key file."""
+    try:
+        key, _ = read_key(key_path)
+        if not stored_mac_matches(mac_of(key, set_dir), set_dir):
+            return False
+        if not identity_file(key_path):
+            return True
+    except (SystemExit, OSError):
+        return False
+    lines = manifest_lines(key_path, set_dir)
+    return lines is not None and created_matches(key_path, set_dir, lines) and payloads_present(lines, set_dir)
+
+
+def credit(key_file, set_dir):
+    kept = [k for k in sorted(glob.glob(glob.escape(key_file) + ".replaced-*"))
+            if re.fullmatch(r"[0-9]{1,12}", k.rsplit("-", 1)[1]) and stat.S_ISREG(os.lstat(k).st_mode)]
+    return 0 if any(credited(k, set_dir) for k in [key_file] + kept) else 1
 
 
 def main(argv):
@@ -120,8 +185,10 @@ def main(argv):
     if len(argv) == 2 and argv[0] == "recipient":
         print(read_key(argv[1], with_recipient=True)[1])
         return 0
+    if len(argv) == 3 and argv[0] == "credit":
+        return credit(argv[1], argv[2])
     if len(argv) != 3 or argv[0] not in ("sign", "verify"):
-        die("usage: portikus-backup-mac derive|recipient KEYFILE | sign|verify KEYFILE SET-DIR")
+        die("usage: portikus-backup-mac derive|recipient KEYFILE | sign|verify|credit KEYFILE SET-DIR")
     verb, key_path, set_dir = argv
     key, _ = read_key(key_path)
     if verb == "verify" and not identity_file(key_path):
@@ -135,12 +202,9 @@ def main(argv):
             f.write(f"portikus-backup-mac 1 {mac}\n")
         os.rename(tmp, os.path.join(set_dir, "MANIFEST.mac"))
         return 0
-    path = os.path.join(set_dir, "MANIFEST.mac")
-    if not os.path.lexists(path):
+    if not os.path.lexists(os.path.join(set_dir, "MANIFEST.mac")):
         return NO_MAC
-    stored = read_regular(path, 256)
-    m = MAC_LINE.fullmatch(stored.decode("ascii", "replace")) if stored else None
-    if mac is None or m is None or not hmac.compare_digest(m.group(1), mac):
+    if not stored_mac_matches(mac, set_dir):
         return BAD_MAC
     if not created_matches(key_path, set_dir):
         return WRONG_NAME

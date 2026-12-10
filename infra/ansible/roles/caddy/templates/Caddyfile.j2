@@ -27,11 +27,29 @@ import {{ caddy_certificate_dir }}/tls.caddy
 	pki {
 		ca local
 	}
+	# A failed proxy is logged by Caddy's error logger with the request's
+	# full URI and headers, and no site's log block reaches it: only the
+	# default log does.  So the default log keeps no query string (a
+	# preview ticket or a sign-in code travels in one) and no request
+	# headers (BROWSER-HANDLING 16.5, STACK.md section 15).
+	log default {
+		output stderr
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp "\?.*" ""
+				request>headers delete
+			}
+		}
+	}
 	# Slow clients may not hold connections open (SPEC 24.13).  Measured on
 	# Caddy 2.11: once a connection is upgraded, neither read_body nor idle
 	# applies, and read_body does not cut a long response, so terminals,
 	# events and zip downloads stay open.  A write timeout would cut those
-	# downloads, so none is set.  read_body bounds a whole upload: the
+	# downloads, so none is set.  Since 2.11.6 Caddy also ends a body read or
+	# a response write that makes no progress at all for a minute (its
+	# read_body_idle and write_idle defaults); a pause between writes, as on
+	# a quiet terminal, is not counted.  read_body bounds a whole upload: the
 	# largest is a 50 MiB file (MAX_UPLOAD_BYTES), which at 15 minutes still
 	# fits a 0.5 Mbit/s uplink.  64 KB of headers fits the largest real
 	# cookie set many times over; the sign-in URI is capped at 1 KB below.
@@ -184,6 +202,12 @@ import {{ caddy_certificate_dir }}/tls.caddy
 		~^(.*):([0-9]+)$ "${1}" "${2}"
 		default "" ""
 	}
+	# The helper's relay the same way, for the relay proxies' address lookup.
+	# Only a loopback relay is split; anything else leaves both empty.
+	map {http.request.header.X-Portikus-Relay} {portikus_relay_host} {portikus_relay_port} {
+		~^(127\.0\.0\.1):([0-9]{1,5})$ "${1}" "${2}"
+		default "" ""
+	}
 
 	# BROWSER-HANDLING 16.2: the preview session cookie is Portikus routing
 	# state and must not reach the student application.  The pair is cut out
@@ -234,6 +258,17 @@ import {{ caddy_certificate_dir }}/tls.caddy
 	# server's live reload) open, for the reason given at /workspaces*.
 	stream_close_delay 1h
 
+	# Open requests to one address, WebSockets and event streams included
+	# for as long as they stay open, are capped, and one past the cap is
+	# refused with a 503 rather than queued (SPEC 24.7).  Each proxy dials
+	# through an address lookup, so Caddy keeps a separate count for each
+	# workspace port and each helper relay; a plain upstream address would
+	# share one count across every workspace.  Caddy drops an address's
+	# count after an hour with no new request to it, so this limits how
+	# fast streams are added, not how many stay open, and it covers one
+	# port, not a whole workspace, which can listen on many (SPEC 24.7).
+	unhealthy_request_count {{ caddy_preview_stream_limit }}
+
 	# A redirect the application sends to its own address is the one URL
 	# rewrite allowed (BROWSER-HANDLING 13).  Every 3xx is inspected; the
 	# new Location is only written when the old one names localhost,
@@ -263,12 +298,13 @@ import {{ caddy_certificate_dir }}/tls.caddy
 	}
 }
 
-# Proxy to the authorized upstream.  The upstream placeholder reads the
-# header forward_auth has just copied off the authorization response, never
-# client text.  A transport is fixed per reverse_proxy, so a port that
-# speaks TLS (ADR 0041) gets a second proxy chosen by the scheme header, which
-# also comes only from the authorization response.  Everything else falls
-# to the plain proxy.
+# Proxy to the authorized upstream.  Its address and port are split out of
+# the header forward_auth has just copied off the authorization response,
+# never client text, and the lookup of a literal address is no DNS query.
+# A transport is fixed per reverse_proxy, so a port that speaks TLS (ADR
+# 0041) gets a second proxy chosen by the scheme header, which also comes
+# only from the authorization response.  Everything else falls to the
+# plain proxy.
 (portikus_preview_proxy) {
 	# SPEC 24.3: a server-set cookie stays on the preview host that set it.
 	# The preview suffix need not be on the Public Suffix List, so a Domain
@@ -330,7 +366,10 @@ import {{ caddy_certificate_dir }}/tls.caddy
 		header X-Portikus-Viewer helper
 		header X-Portikus-Upstream-Scheme https
 	}
-	reverse_proxy @portikus_helper_tls {http.request.header.X-Portikus-Relay} {
+	reverse_proxy @portikus_helper_tls {
+		dynamic a {portikus_relay_host} {portikus_relay_port} {
+			versions ipv4
+		}
 		import portikus_preview_proxy_rules {args[0]}
 		transport http {
 			tls
@@ -340,7 +379,10 @@ import {{ caddy_certificate_dir }}/tls.caddy
 			response_header_timeout {{ caddy_preview_response_header_timeout }}
 		}
 	}
-	reverse_proxy @portikus_helper {http.request.header.X-Portikus-Relay} {
+	reverse_proxy @portikus_helper {
+		dynamic a {portikus_relay_host} {portikus_relay_port} {
+			versions ipv4
+		}
 		import portikus_preview_proxy_rules {args[0]}
 		transport http {
 			response_header_timeout {{ caddy_preview_response_header_timeout }}
@@ -348,7 +390,10 @@ import {{ caddy_certificate_dir }}/tls.caddy
 	}
 
 	@portikus_tls_upstream header X-Portikus-Upstream-Scheme https
-	reverse_proxy @portikus_tls_upstream {http.request.header.X-Portikus-Upstream} {
+	reverse_proxy @portikus_tls_upstream {
+		dynamic a {portikus_upstream_host} {portikus_upstream_port} {
+			versions ipv4
+		}
 		import portikus_preview_proxy_rules {args[0]}
 		# The student's certificate is self-signed for localhost, so it is
 		# not checked on this hop only; the target is the registry's, and the
@@ -363,7 +408,10 @@ import {{ caddy_certificate_dir }}/tls.caddy
 			response_header_timeout {{ caddy_preview_response_header_timeout }}
 		}
 	}
-	reverse_proxy {http.request.header.X-Portikus-Upstream} {
+	reverse_proxy {
+		dynamic a {portikus_upstream_host} {portikus_upstream_port} {
+			versions ipv4
+		}
 		import portikus_preview_proxy_rules {args[0]}
 		transport http {
 			response_header_timeout {{ caddy_preview_response_header_timeout }}
@@ -395,6 +443,13 @@ https://{{ portikus_public_host }}:{{ portikus_public_port }} {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options nosniff
 		Referrer-Policy same-origin
+		# Chat's voice input records on this origin; nothing here needs a
+		# camera or a location, and no frame of another origin gets any.
+		Permissions-Policy "camera=(), microphone=(self), geolocation=()"
+		# A page that opened Portikus cannot script it.  Not same-origin:
+		# the page keeps a handle on the preview and linked-account tabs it
+		# opens, to send them on and to close them.
+		Cross-Origin-Opener-Policy same-origin-allow-popups
 		-Server
 	}
 	# frame-ancestors 'none' keeps the control plane out of any iframe,
@@ -623,17 +678,18 @@ https://*.{{ portikus_preview_suffix }}:{{ portikus_public_port }} {
 		?Cache-Control private
 	}
 
-	# BROWSER-HANDLING 16.5: preview access logs must carry no query string
-	# (the bootstrap ticket travels in one) and no cookies.
+	# BROWSER-HANDLING 16.5: preview access logs carry no query string (the
+	# bootstrap ticket travels in one) and no headers either way: a request
+	# header may hold a cookie or an application's own key, and a response
+	# header such as Location an application's sign-in code.
 	log {
 		output stderr
 		format filter {
 			wrap json
 			fields {
 				request>uri regexp "\?.*" ""
-				request>headers>Cookie delete
-				request>headers>Referer delete
-				request>headers>Authorization delete
+				request>headers delete
+				resp_headers delete
 			}
 		}
 	}
@@ -719,10 +775,12 @@ https://*.{{ portikus_preview_suffix }}:{{ portikus_public_port }} {
 			uri strip_prefix /__portikus/frame
 
 			header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; frame-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors {{ portikus_public_origin }}"
+			# Every answer here passed the login check, so only the browser
+			# may keep it, as for the application's own responses.
 			@portikus_frame_assets path /assets/*
-			header @portikus_frame_assets Cache-Control "public, max-age=31536000, immutable"
+			header @portikus_frame_assets Cache-Control "private, max-age=31536000, immutable"
 			@portikus_frame_page not path /assets/*
-			header @portikus_frame_page Cache-Control no-cache
+			header @portikus_frame_page Cache-Control "private, no-cache"
 			# The one origin the wrapper may talk to besides its own.  It is
 			# a page by the rule above, so it is checked on every load and a
 			# changed public address shows at once.
@@ -779,16 +837,15 @@ https://clear.{{ portikus_preview_suffix }}:{{ portikus_public_port }} {
 	}
 
 	# The page's query carries a bootstrap ticket, so this log is the preview
-	# log's: no query string and no cookies (BROWSER-HANDLING 16.5).
+	# log's: no query string and no headers (BROWSER-HANDLING 16.5).
 	log {
 		output stderr
 		format filter {
 			wrap json
 			fields {
 				request>uri regexp "\?.*" ""
-				request>headers>Cookie delete
-				request>headers>Referer delete
-				request>headers>Authorization delete
+				request>headers delete
+				resp_headers delete
 			}
 		}
 	}

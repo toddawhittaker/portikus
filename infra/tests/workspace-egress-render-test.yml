@@ -387,10 +387,36 @@
             'update @conn_rate { ip saddr limit rate over 20/second burst 200 packets } goto conn_over' in limits_rules
           - >-
             'update @packet_rate { ip saddr limit rate over 5000/second burst 10000 packets } goto packet_over' in limits_rules
-          - log_rules | length == 3
+          - log_rules | length == 4
           - >-
             log_rules | reject('search', 'limit rate 1/minute burst 1 packets } limit rate 20/minute log prefix "portikus-ws-') | list == []
           - >-
-            log_rules | select('search', 'prefix "portikus-ws-(mail-blocked|conn-limit|packet-limit): "') | list | length == 3
+            log_rules | select('search', 'prefix "portikus-ws-(mail-blocked|conn-limit|packet-limit|dns-limit): "') | list | length == 4
+          # DNS to the VM's own resolvers, in every egress mode, has a budget per
+          # workspace ahead of the exemption for the VM's own addresses.
+          - >-
+            limits_rules.index('fib daddr type local meta l4proto { tcp, udp } th dport 53 jump dns')
+            < limits_rules.index('fib daddr type { local, broadcast, multicast } return')
+          - >-
+            'tcp dport 53 ct state new add @dns_tcp { ip saddr ct count over 4 } goto dns_over' in limits_rules
+          - >-
+            'update @dns_rate { ip saddr limit rate over 100/second burst 500 packets } goto dns_over' in limits_rules
           # Nothing in the table accepts, so it can only narrow what the firewall allows.
           - limits_rules | select('search', 'accept') | reject('search', 'policy accept;') | list == []
+
+    - name: Check the workspace outbound limits' syntax with nft
+      ansible.builtin.shell:
+        cmd: |
+          set -eo pipefail
+          if ! command -v nft >/dev/null; then echo "skipped: nft is not installed"; exit 0; fi
+          if ! unshare -rn true 2>/dev/null; then echo "skipped: no user namespace for nft"; exit 0; fi
+          unshare -rn nft -c -f /dev/stdin
+          echo "nft accepts the ruleset"
+        executable: /bin/bash
+        stdin: "{{ limits_rules | join('\n') }}"
+      register: limits_nft
+      changed_when: false
+
+    - name: Show the nft result for the outbound limits
+      ansible.builtin.debug:
+        msg: "{{ limits_nft.stdout }}"

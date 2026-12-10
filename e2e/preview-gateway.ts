@@ -192,7 +192,7 @@ export async function frameAnswer(
 			headers: {
 				"content-type": "application/json",
 				"content-security-policy": frameContentSecurityPolicy(),
-				"cache-control": "no-cache",
+				"cache-control": "private, no-cache",
 			},
 			body:
 				request.method === "HEAD"
@@ -217,7 +217,9 @@ export async function frameAnswer(
 		headers: {
 			"content-type": CONTENT_TYPES[extname(file)] ?? "application/octet-stream",
 			"content-security-policy": frameContentSecurityPolicy(),
-			"cache-control": asset ? "public, max-age=31536000, immutable" : "no-cache",
+			"cache-control": asset
+				? "private, max-age=31536000, immutable"
+				: "private, no-cache",
 		},
 		body: request.method === "HEAD" ? Buffer.alloc(0) : body,
 	};

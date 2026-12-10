@@ -214,8 +214,8 @@
       {{ lookup('env', 'PORTIKUS_LDAP_IP_ALLOW') | replace(',', ' ') | split | select | list }}
     # Dex is built from source at this upstream commit (docs/adr/0023).
     # Bump both together, after reading the upstream release notes.
-    dex_version: v2.45.1
-    dex_commit: 11d2eeb52b42e1980e14cb91e69dd9e3faab2076
+    dex_version: v2.46.1
+    dex_commit: 75eb19238e10fc4750e7efb05a4031b254b04029
     portikus_dex_issuer: "{{ portikus_public_url }}/dex"
     # Loopback only; Caddy serves it at /dex.
     dex_port: 5556
@@ -288,6 +288,7 @@
     # /etc/portikus/secrets.yaml.  The webhook must be https.  They only
     # seed /etc/portikus/notify.json while it is missing; the admin page
     # owns it after that (ADR 0052).
+    # They also set /etc/portikus/notify-operator.json, the install-time channels file.
     portikus_alert_pushover_user_key: "{{ lookup('env', 'PORTIKUS_ALERT_PUSHOVER_USER_KEY') }}"
     portikus_alert_pushover_app_token: "{{ lookup('env', 'PORTIKUS_ALERT_PUSHOVER_APP_TOKEN') }}"
     portikus_alert_webhook_url: "{{ lookup('env', 'PORTIKUS_ALERT_WEBHOOK_URL') }}"
@@ -371,11 +372,11 @@
     # offers (packages/contracts/src/certificate.ts, DNS_PROVIDER_FIELDS).
     # CI's Caddy tests run this version too and read it and the tarball checksum below
     # from here (.github/workflows/ci.yml).
-    caddy_version: v2.11.4
-    # caddy_2.11.4_linux_amd64.tar.gz, from the same checksums file; only CI uses it.
-    caddy_tarball_sha512: "8220d1f013b6f27510247b2360c9e0ca9f018feebd82515f07635318b34ff9777ccc8fd0b6e6f2486ce3a33fe389fbb7db12d05baa474f4587509fb4f5ebf1c9"
-    # caddy_2.11.4_linux_amd64.deb, from the release's caddy_2.11.4_checksums.txt.
-    caddy_deb_sha512: "1c6f5404f3622e46d401d81f4af59677d46b886229c6694d60fd936b87c72d3bb5d1fcf42b55c8d555769fa75acf434ab618fc7e0df2c79cf8512ee580d38d06"
+    caddy_version: v2.11.9
+    # caddy_2.11.9_linux_amd64.tar.gz, from the same checksums file; only CI uses it.
+    caddy_tarball_sha512: "0e85544340290a16ce4bfb76fe7d65e9de1bf3a6e67f5ccfff30b30d27ea4c73e078077b7bf3e58ae60b6b12e44327705287059c775bca5782e8ee85ea7edd75"
+    # caddy_2.11.9_linux_amd64.deb, from the release's caddy_2.11.9_checksums.txt.
+    caddy_deb_sha512: "3379dbb17ecce723b6cb07a3341a9b921bd38548b370df65f6cdae0eb8b6424d1fd1db37cb4ee02649d253d06cba0580e9d649d3f54e895ae10066e88ae127f9"
     caddy_xcaddy_version: v0.4.7
     caddy_dns_plugins:
       - { name: cloudflare, module: github.com/caddy-dns/cloudflare, version: v0.2.4 }

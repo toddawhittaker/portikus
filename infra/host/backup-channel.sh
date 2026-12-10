@@ -205,17 +205,29 @@ def size_of(top):
             if st and stat.S_ISREG(st.st_mode):
                 total += st.st_size
     return total
-# Whether the MAC of the set shows the installed key made it (ADR 0044); a
-# set without one, or with no key to check it, is shown as not verified.
-def verified(top):
-    if os.environ.get("CH_KEY_INSTALLED") != "yes":
+# Whether the MAC script says yes about the set: credit (complete) with the
+# key the floor checks sets with, verify with the installed key.
+def mac_says(verb, key, top):
+    if not key:
         return False
     try:
-        r = subprocess.run(["python3", os.environ["CH_MAC_CMD"], "verify", os.environ["CH_KEY"], top],
-                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+        r = subprocess.run(["python3", os.environ["CH_MAC_CMD"], verb, key, top],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
     except (OSError, KeyError, subprocess.TimeoutExpired):
         return False
     return r.returncode == 0
+# A set is complete only when it earns credit, the rule retention and the
+# delete floor use (SPEC.md section 24.9), so the tab and the API floor guard
+# count the same sets the host does.  It is verified, so offered for a
+# restore, only when its MAC shows the installed key made it (ADR 0044) and,
+# unless it is marked FAILED (a copy of one workspace can still come from
+# such a set), it is complete too: a set missing a payload is neither.
+def complete(top, failed_marker):
+    return failed_marker is None and mac_says("credit", os.environ.get("CH_CREDIT_KEY", ""), top)
+def verified(top, failed_marker, is_complete):
+    if os.environ.get("CH_KEY_INSTALLED") != "yes" or not (is_complete or failed_marker is not None):
+        return False
+    return mac_says("verify", os.environ["CH_KEY"], top)
 sets = []
 st = lstat(host_dir)
 if st and stat.S_ISDIR(st.st_mode):
@@ -233,7 +245,8 @@ if st and stat.S_ISDIR(st.st_mode):
         if sst and stat.S_ISREG(sst.st_mode) and sst.st_size <= 16:
             text = read(os.path.join(top, "SKIPPED")).strip()
             skipped = int(text) if text.isdigit() and len(text) <= 7 else 0
-        sets.append({"stamp": name, "complete": fst is None, "sizeBytes": size_of(top), "instances": instances, "failedVolumes": failed, "skippedVolumes": skipped, "verified": verified(top), "requested": os.path.isfile(os.path.join(top, "REQUESTED"))})
+        done = complete(top, fst)
+        sets.append({"stamp": name, "complete": done, "sizeBytes": size_of(top), "instances": instances, "failedVolumes": failed, "skippedVolumes": skipped, "verified": verified(top, fst, done), "requested": os.path.isfile(os.path.join(top, "REQUESTED"))})
 dumps = []
 ddir = os.path.join(host_dir, "dumps")
 st = lstat(ddir)
@@ -385,7 +398,8 @@ record_nightly_failure() {
 report() {
   local out="${scratch}/report.$$.${RANDOM}.json"
   if key_installed; then export CH_KEY_INSTALLED=yes; else export CH_KEY_INSTALLED=no; fi
-  export CH_KEY="$KEY" CH_MAC_CMD="$MAC_CMD" CH_KEEP_COMPLETE="$KEEP_COMPLETE"
+  CH_CREDIT_KEY=$(credit_key)
+  export CH_KEY="$KEY" CH_CREDIT_KEY CH_MAC_CMD="$MAC_CMD" CH_KEEP_COMPLETE="$KEEP_COMPLETE"
   # Only a server that backs itself up pushes its sets off-site.
   if [ "$LOCAL" = yes ]; then export CH_OFFSITE_DIR="$OFFSITE_DIR" CH_OFFSITE_STATE="$OFFSITE_STATE"; fi
   python3 -c "$BUILD_REPORT" "$HOST_DIR" "$VM_NAME" "$STATE" "$1" "${scratch}/nightly" "${2:-}" 262144 "$WS_NAME" >"$out"
@@ -419,6 +433,18 @@ list_sets() {
   find "$HOST_DIR" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | { grep -E "$SET_PATTERN" || true; } | sort -r
 }
 
+# The key that checks a set for the floor: the installed identity, or the
+# MAC key backup.sh signs with when none is installed; empty when neither.
+credit_key() {
+  if key_installed; then echo "$KEY"; else echo "$MAC_KEY"; fi
+}
+
+# complete SET -- whether the set counts toward the floor: no FAILED marker,
+# and it earns credit (portikus-backup-lib.sh, SPEC.md section 24.9).
+complete() {
+  [ ! -e "${HOST_DIR}/${1}/FAILED" ] && earns_credit "$(credit_key)" "${HOST_DIR}/${1}"
+}
+
 # Requested sets do not count, so a VM cannot push nightly sets out of the
 # floor by asking for backups (ADR 0039).  With no complete nightly set, the
 # newest complete set of any kind is kept instead.
@@ -427,7 +453,7 @@ newest_nightly_set() {
   s=$(newest_nightly_sets 1)
   if [ -z "$s" ]; then
     for s in $(list_sets); do
-      [ -e "${HOST_DIR}/${s}/FAILED" ] || { echo "$s"; return 0; }
+      if complete "$s"; then echo "$s"; return 0; fi
     done
     return 0
   fi
@@ -439,7 +465,8 @@ newest_nightly_sets() {
   local s n=0
   for s in $(list_sets); do
     [ "$n" -lt "$1" ] || return 0
-    [ -e "${HOST_DIR}/${s}/FAILED" ] || [ -e "${HOST_DIR}/${s}/REQUESTED" ] || { echo "$s"; n=$((n + 1)); }
+    [ ! -e "${HOST_DIR}/${s}/REQUESTED" ] || continue
+    if complete "$s"; then echo "$s"; n=$((n + 1)); fi
   done
 }
 
@@ -519,14 +546,18 @@ run_backup() {
 }
 
 run_delete_set() {
-  local stamp=$1 dir="${HOST_DIR}/${1}"
+  local stamp=$1 dir="${HOST_DIR}/${1}" floor
   [[ "$stamp" =~ $SET_PATTERN ]] || { job_fail "refused by the host: not a set name"; return; }
   if [ -L "$dir" ] || [ ! -d "$dir" ]; then job_fail "refused by the host: there is no set ${stamp}"; return; fi
+  # Without a key no set can be checked, so the floor is unknown.
+  if [ -z "$(credit_key)" ]; then job_fail "refused by the host: there is no backup key to check the sets with"; return; fi
   if [ "$stamp" = "$(newest_nightly_set)" ]; then
     job_fail "refused by the host: ${stamp} is the newest nightly set, or the newest complete one when no nightly set is complete"
     return
   fi
-  if newest_nightly_sets "$KEEP_COMPLETE" | grep -qx "$stamp"; then
+  # Listed in full first: grep -q in a pipe would cut the slow listing off with SIGPIPE.
+  floor=$(newest_nightly_sets "$KEEP_COMPLETE")
+  if grep -qx "$stamp" <<<"$floor"; then
     job_fail "refused by the host: retention floor (the newest ${KEEP_COMPLETE} nightly sets are kept)"
     return
   fi

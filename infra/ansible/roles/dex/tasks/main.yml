@@ -30,6 +30,8 @@
 
     # ── Build at the pinned commit ───────────────────────────────
 
+    # The marker holds the commit and the Go release it was built with, so
+    # moving only dex_go_toolchain rebuilds it too (docs/SPEC.md section 24.12).
     - name: Read the installed Dex commit marker
       ansible.builtin.slurp:
         src: "{{ dex_marker }}"
@@ -51,7 +53,7 @@
         dex_needs_build: >-
           {{ not dex_binary.stat.exists
              or not dex_web_templates.stat.exists
-             or (dex_marker_file.content | default('') | b64decode | trim) != dex_commit }}
+             or (dex_marker_file.content | default('') | b64decode | trim) != dex_commit ~ ' ' ~ dex_go_toolchain }}
 
     - name: Build Dex
       when: dex_needs_build | bool
@@ -90,6 +92,7 @@
           ansible.builtin.import_tasks: ../../go_build/tasks/main.yml
           vars:
             go_build_name: dex
+            go_build_toolchain: "{{ dex_go_toolchain }}"
             go_build_chdir: "{{ dex_src_dir }}"
             go_build_commands:
               - [go, build, -trimpath, -ldflags, "-w -X main.version={{ dex_version }}", -o, /usr/local/bin/dex.new, ./cmd/dex]
@@ -144,7 +147,7 @@
         - name: Record the installed Dex commit
           ansible.builtin.copy:
             dest: "{{ dex_marker }}"
-            content: "{{ dex_commit }}\n"
+            content: "{{ dex_commit }} {{ dex_go_toolchain }}\n"
             owner: root
             group: root
             mode: "0644"

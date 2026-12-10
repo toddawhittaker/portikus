@@ -48,6 +48,7 @@
       security.syscalls.intercept.mknod: "true"
       security.syscalls.intercept.setxattr: "true"
       security.guestapi: "false"
+      boot.autostart: "false"
       limits.cpu: "{{ workspace_cpu_limit }}"
       limits.memory: "{{ workspace_memory_limit }}"
       limits.processes: "{{ workspace_process_limit }}"
@@ -58,6 +59,7 @@
         parent: portikus-ws
         security.mac_filtering: "true"
         security.ipv4_filtering: "true"
+        security.ipv6_filtering: "true"
         limits.ingress: "{{ workspace_network_limit }}"
         limits.egress: "{{ workspace_network_limit }}"
       root:

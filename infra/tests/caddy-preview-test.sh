@@ -27,10 +27,13 @@ CADDY_DEFAULTS="${REPO_ROOT}/infra/ansible/roles/caddy/defaults/main.yml"
 # The role's own defaults, so the static checks pin what an install gets.
 MAX_BODY="$(sed -n 's/^caddy_preview_max_body: *//p' "${CADDY_DEFAULTS}")"
 HEADER_TIMEOUT="$(sed -n 's/^caddy_preview_response_header_timeout: *//p' "${CADDY_DEFAULTS}")"
+STREAM_LIMIT="$(sed -n 's/^caddy_preview_stream_limit: *//p' "${CADDY_DEFAULTS}")"
 # The live Caddy runs with a small body cap and a short deadline, so the
 # checks need no large upload and no long wait.
 LIVE_MAX_BODY=1MB
 LIVE_HEADER_TIMEOUT=1s
+# Small enough that a handful of held streams reaches it.
+LIVE_STREAM_LIMIT=4
 
 # shellcheck source=/dev/null
 . "${REPO_ROOT}/infra/tests/lib.sh"
@@ -44,6 +47,11 @@ has() {
 # Comments are skipped: they are allowed to name what is deliberately absent.
 lacks() {
   if grep -vE '^[[:space:]]*#' "$3" | grep -qE -- "$2"; then bad "$1"; else ok "$1"; fi
+}
+
+# count_is LABEL N PATTERN FILE — exactly N lines of the file match PATTERN.
+count_is() {
+  if [ "$(grep -cE -- "$3" "$4")" = "$2" ]; then ok "$1"; else bad "$1"; fi
 }
 
 # Caddy's `*` in a site address matches exactly one DNS label.  So a host is
@@ -74,6 +82,7 @@ render() {
     -e "dex_port=5556" \
     -e "caddy_preview_max_body=${MAX_BODY}" \
     -e "caddy_preview_response_header_timeout=${HEADER_TIMEOUT}" \
+    -e "caddy_preview_stream_limit=${STREAM_LIMIT}" \
     -e "caddy_certificate_dir=${work}/certificate" \
     -e "caddy_challenge_port=${CHALLENGE_PORT}" "${@:2}" >"${work}/render.log" 2>&1 || {
     echo "error: rendering ${TEMPLATE} failed" >&2
@@ -229,8 +238,26 @@ has "the application never sees the upstream scheme header" \
   '^[[:space:]]+header_up -X-Portikus-Upstream-Scheme$' "${preview}"
 has "only an https answer selects the TLS proxy" \
   '^[[:space:]]+@portikus_tls_upstream header X-Portikus-Upstream-Scheme https$' "${preview}"
-has "the TLS proxy dials the same copied upstream" \
-  '^[[:space:]]+reverse_proxy @portikus_tls_upstream \{http\.request\.header\.X-Portikus-Upstream\} \{$' "${preview}"
+has "the TLS proxy is chosen by the scheme answer" \
+  '^[[:space:]]+reverse_proxy @portikus_tls_upstream \{$' "${preview}"
+# Each proxy dials through a per-address lookup, so Caddy counts open
+# requests per workspace port and per relay (SPEC 24.7).
+count_is "the plain and TLS proxies dial the authorized upstream's address and port" 2 \
+  '^[[:space:]]+dynamic a \{portikus_upstream_host\} \{portikus_upstream_port\} \{$' "${preview}"
+count_is "both relay proxies dial the authorized relay's address and port" 2 \
+  '^[[:space:]]+dynamic a \{portikus_relay_host\} \{portikus_relay_port\} \{$' "${preview}"
+count_is "every lookup takes the literal IPv4 address and nothing else" 4 '^[[:space:]]+versions ipv4$' "${preview}"
+has "the upstream's address and port come only from the authorization answer" \
+  '^[[:space:]]+map \{http\.request\.header\.X-Portikus-Upstream\} \{portikus_upstream_host\} \{portikus_upstream_port\} \{$' "${preview}"
+has "the relay's address and port come only from the authorization answer, on loopback only" \
+  '^[[:space:]]+~\^\(127\\\.0\\\.0\\\.1\):\(\[0-9\]\{1,5\}\)\$ "\$\{1\}" "\$\{2\}"$' "${preview}"
+has "open requests to one address are limited, at the role default" \
+  "^[[:space:]]+unhealthy_request_count ${STREAM_LIMIT}\$" "${preview}"
+if [ -n "${STREAM_LIMIT}" ] && [ "${STREAM_LIMIT}" -ge 512 ]; then
+  ok "the default limit is far above what a dev server and live reload hold"
+else
+  bad "the default limit is far above what a dev server and live reload hold (${STREAM_LIMIT})"
+fi
 # Certificate checks are off for the student's hop and nowhere else.
 if [ "$(grep -cE '^[[:space:]]+tls_insecure_skip_verify$' "${rendered}")" = "2" ] &&
   [ "$(grep -cE '^[[:space:]]+tls_insecure_skip_verify$' "${preview}")" = "2" ]; then
@@ -245,13 +272,21 @@ else
 fi
 has "the authorization subrequest is a plain request, not an upgrade" \
   '^[[:space:]]+header_up -Upgrade$' "${preview}"
-has "the proxy dials the copied upstream and nothing else" \
-  '^[[:space:]]+reverse_proxy \{http\.request\.header\.X-Portikus-Upstream\}' "${preview}"
+lacks "no preview proxy dials a header directly" 'reverse_proxy .*\{http\.request\.header' "${preview}"
 
 has "preview access logs drop the query string" \
   'request>uri regexp' "${preview}"
-has "preview access logs drop cookies" \
-  'request>headers>Cookie delete' "${preview}"
+has "preview access logs drop every request header" \
+  '^[[:space:]]+request>headers delete$' "${preview}"
+has "preview access logs drop every response header" \
+  '^[[:space:]]+resp_headers delete$' "${preview}"
+# Caddy's error loggers write to the default log, which no site's log block
+# reaches, so the default log has its own filter (BROWSER-HANDLING 16.5).
+global="${work}/global"
+awk '/^\{$/ { on = 1 } on { print } on && /^\}$/ { exit }' "${rendered}" >"${global}"
+has "the default log is filtered" '^[[:space:]]+log default \{$' "${global}"
+has "the default log drops the query string" '^[[:space:]]+request>uri regexp "\\\?\.\*" ""$' "${global}"
+has "the default log drops every request header" '^[[:space:]]+request>headers delete$' "${global}"
 
 echo ""
 echo "--- The preview session cookie never reaches the application (16.2) ---"
@@ -273,7 +308,7 @@ has "the empty-Cookie matcher is defined on the preview host" \
 # cookie, and before the proxy, which must never see it.
 authorize_line="$(grep -n 'forward_auth 127' "${preview}" | head -1 | cut -d: -f1)"
 cut_line="$(grep -n 'request_header Cookie' "${preview}" | head -1 | cut -d: -f1)"
-proxy_line="$(grep -n 'reverse_proxy .*{http.request.header.X-Portikus-Upstream}' "${preview}" | head -1 | cut -d: -f1)"
+proxy_line="$(grep -n 'dynamic a {portikus_' "${preview}" | head -1 | cut -d: -f1)"
 if [ -n "${authorize_line}" ] && [ -n "${cut_line}" ] && [ -n "${proxy_line}" ] &&
   [ "${authorize_line}" -lt "${cut_line}" ] && [ "${cut_line}" -lt "${proxy_line}" ]; then
   ok "the cookie is cut after the authorization and before the proxy"
@@ -379,6 +414,12 @@ echo ""
 echo "--- Application virtual host is unchanged ---"
 
 has "the control plane still refuses to be framed" "frame-ancestors 'none'" "${app}"
+# Voice input in chat records on the main origin; nothing else needs a device.
+has "the control plane allows the microphone to itself alone, no camera or location" \
+  '^[[:space:]]+Permissions-Policy "camera=\(\), microphone=\(self\), geolocation=\(\)"$' "${app}"
+# Not same-origin: the page keeps handles on the preview and linked-account tabs it opens.
+has "the control plane is isolated from a page that opened it" \
+  '^[[:space:]]+Cross-Origin-Opener-Policy same-origin-allow-popups$' "${app}"
 
 echo ""
 echo "--- LTI launch and the Course page (ADR 0025) ---"
@@ -549,11 +590,6 @@ has "PREVIEW_SUFFIX is written beside PUBLIC_URL" \
 echo ""
 echo "--- The certificate is the admin page's (docs/SPEC.md section 21.12) ---"
 
-# count_is LABEL N PATTERN FILE — exactly N lines of the file match PATTERN.
-count_is() {
-  if [ "$(grep -cE -- "$3" "$4")" = "$2" ]; then ok "$1"; else bad "$1"; fi
-}
-
 has "the certificate snippet file is imported before the global options" \
   "^import ${work}/certificate/tls\.caddy$" "${rendered}"
 if [ "$(grep -nE '^import .*/tls\.caddy$' "${rendered}" | cut -d: -f1)" -lt "$(grep -nE '^\{$' "${rendered}" | head -1 | cut -d: -f1)" ]; then
@@ -652,7 +688,8 @@ else
   bad "the clearing host has exactly one proxy"
 fi
 has "the clearing host's log keeps no query string" 'request>uri regexp "\\\?\.\*" ""' "${clearing}"
-has "the clearing host's log drops cookies" 'request>headers>Cookie delete' "${clearing}"
+has "the clearing host's log drops every request header" '^[[:space:]]+request>headers delete$' "${clearing}"
+has "the clearing host's log drops every response header" '^[[:space:]]+resp_headers delete$' "${clearing}"
 
 echo ""
 echo "--- The element picker's wrapper page (ADR 0084, SPEC 24) ---"
@@ -674,8 +711,8 @@ lacks "the wrapper lists no directories" 'browse' "${frame}"
 has "only the Portikus origin may frame the wrapper" \
   "frame-ancestors https://${PUBLIC_HOST}:${PUBLIC_PORT}\"\$" "${frame}"
 has "the wrapper's policy allows nothing by default" "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; frame-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none';" "${frame}"
-has "the hashed assets are cached for good" 'Cache-Control "public, max-age=31536000, immutable"' "${frame}"
-has "the page itself is never cached stale" '^[[:space:]]+header @portikus_frame_page Cache-Control no-cache$' "${frame}"
+has "the hashed assets are cached for good, by the browser alone" 'Cache-Control "private, max-age=31536000, immutable"' "${frame}"
+has "the page itself is never cached stale, by the browser alone" '^[[:space:]]+header @portikus_frame_page Cache-Control "private, no-cache"$' "${frame}"
 lacks "previews carry no X-Frame-Options of Portikus's own" 'X-Frame-Options' "${preview}"
 
 echo ""
@@ -889,6 +926,14 @@ def upstream(name, port):
                     for h in ("CDN-Cache-Control", "Cloudflare-CDN-Cache-Control", "Surrogate-Control"):
                         self.send_header(h, "max-age=600")
                 self.send_header("Content-Length", "0"); self.end_headers(); return
+            if self.path.startswith("/redirect-secret?c="):
+                # An application's sign-in redirect elsewhere, carrying a code
+                # in its Location and a token in a header of its own.
+                secret = self.path.split("=", 1)[1]
+                self.send_response(302)
+                self.send_header("Location", "https://auth.example.test/callback?code=" + secret)
+                self.send_header("X-App-Token", secret)
+                self.send_header("Content-Length", "0"); self.end_headers(); return
             if self.path == "/redirect":
                 self.send_response(302)
                 self.send_header("Location", "http://localhost:%s/landed" % port)
@@ -1012,7 +1057,7 @@ PY
   # path and prints the upgrade answer's header lines instead, unless
   # WS_ECHO is set; further arguments are extra request header lines.
   cat >"${work}/ws.py" <<'PY'
-import os, socket, ssl, sys
+import os, socket, ssl, sys, time
 host, port = sys.argv[1], int(sys.argv[2])
 path = sys.argv[3] if len(sys.argv) > 3 else "/socket"
 extra = "".join(h + "\r\n" for h in sys.argv[4:])
@@ -1026,6 +1071,8 @@ while b"\r\n\r\n" not in head:
     if not chunk: sys.exit("closed before the upgrade answer")
     head += chunk
 if not head.startswith(b"HTTP/1.1 101"): sys.exit(head.split(b"\r\n")[0].decode())
+# WS_HOLD=N keeps the open socket quiet for N seconds first, as a live-reload socket is.
+if os.environ.get("WS_HOLD"): time.sleep(float(os.environ["WS_HOLD"]))
 if len(sys.argv) > 3 and not os.environ.get("WS_ECHO"):
     print(head.decode().replace("\r", ""), end="")
     sys.exit(0)
@@ -1130,6 +1177,7 @@ print(*(s.getsockname()[1] for s in held))')
     -e "dex_port=${live_dex}" \
     -e "caddy_preview_max_body=${LIVE_MAX_BODY}" \
     -e "caddy_preview_response_header_timeout=${LIVE_HEADER_TIMEOUT}" \
+    -e "caddy_preview_stream_limit=${LIVE_STREAM_LIMIT}" \
     -e '{"portikus_trusted_proxies": ["127.0.0.1/32"]}' \
     -e "caddy_certificate_dir=${work}/certificate" \
     -e "caddy_challenge_port=${live_challenge}" >"${work}/render.log" 2>&1
@@ -1336,15 +1384,15 @@ print(*(s.getsockname()[1] for s in held))')
   expect "the wrapper page carries its policy" \
     "content-security-policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; frame-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors https://${PUBLIC_HOST}:${live_public}" \
     "${frame_headers}"
-  expect "the wrapper page is never cached stale" "cache-control: no-cache" "${frame_headers}"
+  expect "the wrapper page is never cached stale" "cache-control: private, no-cache" "${frame_headers}"
   frame_case "a wrapper asset is served" 200 -- plain /__portikus/frame/assets/app-1234.js
   expect "the asset is the file on disk" "wrapper-asset" "$(cat "${work}/frame-body")"
-  expect "a wrapper asset is cached for good" "cache-control: public, max-age=31536000, immutable" \
+  expect "a wrapper asset is cached for good" "cache-control: private, max-age=31536000, immutable" \
     "$(get plain /__portikus/frame/assets/app-1234.js -D - -o /dev/null | tr -d '\r' | tr '[:upper:]' '[:lower:]')"
   for dest in script style document; do
     frame_case "a wrapper asset fetched as ${dest} is served" 200 -- \
       plain /__portikus/frame/assets/app-1234.js -H "Sec-Fetch-Dest: ${dest}"
-    expect "a wrapper asset fetched as ${dest} is cached for good" "cache-control: public, max-age=31536000, immutable" \
+    expect "a wrapper asset fetched as ${dest} is cached for good" "cache-control: private, max-age=31536000, immutable" \
       "$(get plain /__portikus/frame/assets/app-1234.js -H "Sec-Fetch-Dest: ${dest}" -D - -o /dev/null | tr -d '\r' | tr '[:upper:]' '[:lower:]')"
   done
   frame_case "the wrapper page fetched as a script is refused" 403 -- \
@@ -1710,7 +1758,7 @@ print(*(s.getsockname()[1] for s in held))')
   expect_eq "config.json names the public origin" "{\"portikusOrigin\":\"https://${PUBLIC_HOST}:${live_public}\"}" \
     "$(get plain /__portikus/frame/config.json -H 'Sec-Fetch-Dest: empty')"
   expect "config.json is JSON" "content-type: application/json" "${cfg_heads}"
-  expect "config.json is checked on every load" "cache-control: no-cache" "${cfg_heads}"
+  expect "config.json is checked on every load" "cache-control: private, no-cache" "${cfg_heads}"
   expect "config.json is served to the wrapper's own fetch" "200" \
     "$(get plain /__portikus/frame/config.json -H 'Sec-Fetch-Dest: empty' -o /dev/null -w '%{http_code}')"
   expect "config.json is refused when authorize refuses" "403 api-refused" \
@@ -1735,6 +1783,25 @@ print(*(s.getsockname()[1] for s in held))')
     bad "no ticket reaches the preview log"
   else
     ok "no ticket reaches the preview log"
+  fi
+
+  echo ""
+  echo "--- Live: an application's credentials never reach the preview log (BROWSER-HANDLING 16.5) ---"
+
+  # Made up at run time, so the marker can only be in the log if Caddy wrote it.
+  secret="app-secret-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+  expect "a redirect elsewhere keeps its Location" "location: https://auth.example.test/callback?code=${secret}" \
+    "$(get plain "/redirect-secret?c=${secret}" -H "X-App-Key: ${secret}" -D - -o /dev/null | tr -d '\r' | tr '[:upper:]' '[:lower:]')"
+  get plain "/redirect-secret?c=${secret}" -o /dev/null
+  for _ in $(seq 25); do
+    [ "$(grep -c '/redirect-secret' "${work}/caddy.log")" -ge 2 ] && break
+    sleep 0.2
+  done
+  expect "the preview log holds the redirect request" "/redirect-secret" "$(cat "${work}/caddy.log")"
+  if grep -q "${secret}" "${work}/caddy.log"; then
+    bad "no request header, Location or response header value reaches the preview log"
+  else
+    ok "no request header, Location or response header value reaches the preview log"
   fi
 
   echo ""
@@ -1794,6 +1861,69 @@ PY
   expect_eq "non-ASCII text is never asked about" "HTTP/1.1 400 Bad Request: malformed Host header | " \
     "$(host_form "plän-5173.${S}:${live_public}")"
   expect_eq "an extra label is never asked about" "HTTP/1.1 200 OK | " "$(host_form "a.plain-5173.${S}:${live_public}")"
+
+  echo ""
+  echo "--- Live: open requests to one workspace port are limited (SPEC 24.7) ---"
+
+  # hold LABEL N — N event streams held open on that preview, about two seconds each.
+  # held collects their process ids; settle waits for those alone.
+  held=()
+  hold() {
+    for _ in $(seq "$2"); do get "$1" /sse -N -o /dev/null & held+=("$!"); done
+    sleep 0.5
+  }
+  settle() { wait "${held[@]}" 2>/dev/null; held=(); }
+  code() { get "$1" "$2" -o /dev/null -w '%{http_code}'; }
+  hold plain "${LIVE_STREAM_LIMIT}"
+  expect_eq "a request past the limit is refused, not queued" 503 "$(code plain /page)"
+  expect_eq "another port of the same address keeps its own count" 200 "$(code tls /page)"
+  expect_eq "a helper's relay keeps its own count" 200 "$(code helper /page)"
+  settle
+  expect_eq "the port answers again once its streams end" 200 "$(code plain /page)"
+  hold plain "$((LIVE_STREAM_LIMIT - 1))"
+  expect "live reload's socket still opens beside streams under the limit" \
+    "plain:ping" "$(python3 "${work}/ws.py" "plain-5173.${PREVIEW_SUFFIX}" "${live_public}" 2>&1)"
+  settle
+  expect_eq "a request is refused while the limit's worth of sockets are open" 503 "$(
+    # Wait for these sockets by process id: a bare wait would also wait for
+    # the stand-ins and Caddy, which run until the end of the test.
+    sockets=()
+    for _ in $(seq "${LIVE_STREAM_LIMIT}"); do
+      WS_HOLD=2 python3 "${work}/ws.py" "plain-5173.${PREVIEW_SUFFIX}" "${live_public}" >/dev/null 2>&1 &
+      sockets+=("$!")
+    done
+    sleep 0.7
+    code plain /page
+    wait "${sockets[@]}"
+  )"
+
+  echo ""
+  echo "--- Live: with the API down, no ticket reaches Caddy's error log (BROWSER-HANDLING 16.5, SPEC 24.7) ---"
+
+  # Last, because it stops every stand-in.  A proxy failure is logged by
+  # Caddy's error logger, which no site's log block reaches.
+  kill "${stubs_pid}" 2>/dev/null
+  wait "${stubs_pid}" 2>/dev/null
+  ticket="ticket-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+  : >"${work}/down-codes"
+  for p in "/__portikus/bootstrap?t=${ticket}" "/page?t=${ticket}"; do
+    get plain "${p}" -H "Authorization: Bearer ${ticket}" -o /dev/null -w '%{http_code}\n' >>"${work}/down-codes"
+  done
+  getc "/__portikus/clear-cookies?t=${ticket}" -H "Cookie: c=${ticket}" -o /dev/null -w '%{http_code}\n' >>"${work}/down-codes"
+  curl -sk --max-time 5 --resolve "${PUBLIC_HOST}:${live_public}:127.0.0.1" -H "Cookie: c=${ticket}" \
+    -o /dev/null -w '%{http_code}\n' "https://${PUBLIC_HOST}:${live_public}/auth/callback?code=${ticket}" >>"${work}/down-codes"
+  expect_eq "every request fails at the proxy" "502 502 502 502" "$(tr '\n' ' ' <"${work}/down-codes" | sed 's/ $//')"
+  for _ in $(seq 25); do
+    [ "$(grep -c '"logger":"http.log.error' "${work}/caddy.log")" -ge 4 ] && break
+    sleep 0.2
+  done
+  expect "the error log holds the failed bootstrap" '"uri":"/__portikus/bootstrap"' "$(grep '"logger":"http.log.error' "${work}/caddy.log")"
+  expect "the error log holds the failed sign-in callback" '"uri":"/auth/callback"' "$(grep '"logger":"http.log.error' "${work}/caddy.log")"
+  if grep -q "${ticket}" "${work}/caddy.log"; then
+    bad "no ticket, cookie or authorization reaches any Caddy log with the API down"
+  else
+    ok "no ticket, cookie or authorization reaches any Caddy log with the API down"
+  fi
 
   if [ "${fail}" -gt 0 ]; then
     echo "--- caddy log ---" >&2

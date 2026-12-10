@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { adminAlertGroups, type Database } from "@portikus/db";
 import {
 	type Alert,
@@ -34,6 +35,13 @@ const TRIAGE_POLL_MS = 5_000;
 const ALERT_ROWS_SPREAD_MS = 60_000;
 
 /**
+ * A kept alert that no required channel has taken after this many ticks
+ * (ten minutes at ALERT_FORWARD_SECONDS) is given up, so a channel that
+ * refuses it for good is not sent it every 30 seconds for ever.
+ */
+export const KEPT_ALERT_TRIES = 20;
+
+/**
  * Flood control. The title is the alert's key: a key fires once, then stays
  * quiet while it keeps recurring, and fires again only after an hour without
  * it. Above ALERTS_PER_HOUR in a rolling hour, the rest are dropped.
@@ -64,6 +72,12 @@ export interface AlertForwarderOptions {
 	logger: Logger;
 	/** The channels as they are now; read at each tick, so a settings change needs no restart (ADR 0052). */
 	loadChannels: () => Promise<AlertChannels>;
+	/**
+	 * The channels the operator set at install, which no administrator can
+	 * change (SPEC.md section 20.3); kept alerts go to them as well. Read at
+	 * each tick that has a kept alert to send. None when left out.
+	 */
+	loadOperatorChannels?: () => Promise<AlertChannels>;
 	now?: () => Date;
 	send?: Send;
 	/** Waits between looks for an explanation; tests advance a fake clock. */
@@ -75,6 +89,14 @@ export interface AlertForwarderOptions {
  * tick. `notifyAdministrators` writes one row per administrator, so rows are
  * grouped and each alert is sent once. Notifications from before the worker
  * started are not sent; a restart may skip, never repeat, an old alert.
+ *
+ * Kept alerts (a staff change made with a key) are the exception (SPEC.md
+ * section 20.3): every kept row not yet marked as forwarded is sent, so one
+ * raised while the worker was down still goes. The page's channels get each
+ * one once per run. The install-time channels get it at each tick until one
+ * takes it (or, with none set, until a page channel does), then the rows are
+ * marked; after KEPT_ALERT_TRIES failed ticks it is marked and given up.
+ * One alert that fails never holds back another.
  */
 export function createAlertForwarder(
 	options: AlertForwarderOptions,
@@ -86,9 +108,15 @@ export function createAlertForwarder(
 		((alert: Alert, channels: AlertChannels) => sendAlert(channels, alert));
 	const sleep =
 		options.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+	const loadOperatorChannels =
+		options.loadOperatorChannels ?? (async () => NO_CHANNELS);
 	const gate = new AlertGate();
 	let since = now();
-
+	// Kept alerts the page's channels were sent in this run, with whether one
+	// took it; a restart may send them to those channels again.
+	const pageSent = new Map<string, boolean>();
+	// Failed ticks of each kept alert not yet marked, in this run.
+	const keptFailures = new Map<string, number>();
 	/**
 	 * The stored explanation, waiting up to TRIAGE_WAIT_MS from when the
 	 * alert was raised. A read that fails gives null, so the alert still goes.
@@ -109,11 +137,85 @@ export function createAlertForwarder(
 		}
 	}
 
-	/** Whether flood control lets the alert out; a kept site alert it never holds back. */
+	/** Whether flood control lets the alert out. */
 	function admitted(row: AlertRow): boolean {
-		if (row.kept || gate.admit(row.title, now())) return true;
+		if (gate.admit(row.title, now())) return true;
 		logger.info({ title: row.title }, "alert held back by flood control");
 		return false;
+	}
+
+	/**
+	 * Send one kept alert; true when it reached a channel it must reach: an
+	 * install-time one when any is set, else a page one. With no channel set
+	 * anywhere it is passed over, as other alerts are. `operator` is null when
+	 * the install-time file could not be read: only the page's channels are
+	 * sent it then, and it is not done.
+	 */
+	async function sendKept(
+		row: KeptRow,
+		key: string,
+		page: AlertChannels,
+		operator: AlertChannels | null,
+	): Promise<boolean> {
+		const alert = alertOf(row, new Date(row.at));
+		if (operator !== null && !anyAlertChannel(operator)) {
+			if (!anyAlertChannel(page) || pageSent.get(key) === true) return true;
+			const took = delivered(await sendOnce(send, alert, page, logger));
+			pageSent.set(key, took);
+			return took;
+		}
+		const reached =
+			operator !== null && delivered(await sendOnce(send, alert, operator, logger));
+		if (!pageSent.has(key)) {
+			const targets = operator === null ? page : pageOnly(page, operator);
+			pageSent.set(key, delivered(await sendOnce(send, alert, targets, logger)));
+		}
+		return reached;
+	}
+
+	/** Mark the alert's rows as forwarded and forget what this run kept about it. */
+	async function markKept(row: KeptRow, key: string): Promise<void> {
+		await db
+			.updateTable("notifications")
+			.set({ forwarded_to_operator_at: sql<string>`now()` })
+			.where("id", "in", row.ids)
+			.execute();
+		pageSent.delete(key);
+		keptFailures.delete(key);
+	}
+
+	/** Send each kept alert not yet marked, oldest first; one that fails holds back no other. */
+	async function forwardKept(page: AlertChannels): Promise<void> {
+		const rows = await keptAlertsUnforwarded(db);
+		if (rows.length === 0) return;
+		let operator: AlertChannels | null;
+		try {
+			operator = await loadOperatorChannels();
+		} catch (e) {
+			// The message names only the file, never its contents.
+			logger.warn(
+				{ error: errorMessage(e) },
+				"install-time alert channels could not be read",
+			);
+			operator = null;
+		}
+		for (const row of rows) {
+			const key = row.ids.join(",");
+			if (await sendKept(row, key, page, operator)) {
+				await markKept(row, key);
+				continue;
+			}
+			// A tick that could not read the install-time file tried no send there.
+			if (operator === null) continue;
+			const failures = (keptFailures.get(key) ?? 0) + 1;
+			keptFailures.set(key, failures);
+			if (failures < KEPT_ALERT_TRIES) continue;
+			await markKept(row, key);
+			logger.warn(
+				{ notification: row.ids[0], tone: row.tone, tries: failures },
+				"kept alert given up: no install-time channel took it",
+			);
+		}
 	}
 
 	return async function tick(): Promise<void> {
@@ -126,6 +228,7 @@ export function createAlertForwarder(
 			// `since` stays put, so these alerts go out once the file reads again.
 			return;
 		}
+		await forwardKept(channels);
 		const rows = await adminAlertsSince(db, since);
 		// Rows read while no channel is set are passed over, never sent later.
 		const live = anyAlertChannel(channels) ? channels : null;
@@ -140,8 +243,7 @@ export function createAlertForwarder(
 			if (at > since) since = at;
 			if (!live || !admitted(row)) continue;
 			const alert = alertOf(row, at);
-			// A kept site alert is one no administrator setting may delay (SPEC.md section 20.3).
-			if (waitFor === null || row.kept) {
+			if (waitFor === null) {
 				await sendOnce(send, alert, live, logger);
 				continue;
 			}
@@ -159,8 +261,15 @@ export function createAlertForwarder(
 }
 
 type AlertRow = Awaited<ReturnType<typeof adminAlertsSince>>[number];
+type KeptRow = Awaited<ReturnType<typeof keptAlertsUnforwarded>>[number];
 
-function alertOf(row: AlertRow, at: Date): Alert {
+const NO_CHANNELS: AlertChannels = {
+	pushoverUserKey: "",
+	pushoverAppToken: "",
+	webhookUrl: "",
+};
+
+function alertOf(row: Pick<AlertRow, "title" | "body" | "tone">, at: Date): Alert {
 	return {
 		title: row.title,
 		text: row.body,
@@ -223,19 +332,39 @@ function explanationChannels(channels: AlertChannels): AlertChannels | null {
 	return anyAlertChannel(picked) ? picked : null;
 }
 
+/** The page's channels that are not also install-time ones, so no channel gets a kept alert twice. */
+function pageOnly(page: AlertChannels, operator: AlertChannels): AlertChannels {
+	const samePushover =
+		page.pushoverUserKey === operator.pushoverUserKey &&
+		page.pushoverAppToken === operator.pushoverAppToken;
+	return {
+		pushoverUserKey: samePushover ? "" : page.pushoverUserKey,
+		pushoverAppToken: samePushover ? "" : page.pushoverAppToken,
+		webhookUrl: page.webhookUrl === operator.webhookUrl ? "" : page.webhookUrl,
+		email: isDeepStrictEqual(page.email ?? null, operator.email ?? null)
+			? null
+			: page.email,
+		ntfy: isDeepStrictEqual(page.ntfy ?? null, operator.ntfy ?? null)
+			? null
+			: page.ntfy,
+		teamsUrl: page.teamsUrl === operator.teamsUrl ? "" : page.teamsUrl,
+		...(page.proxyUrl !== undefined ? { proxyUrl: page.proxyUrl } : {}),
+	};
+}
+
 /** The other channels, which are sent the alert as it is. */
 function plainChannels(channels: AlertChannels): AlertChannels {
 	return { ...channels, pushoverUserKey: "", pushoverAppToken: "", email: null };
 }
 
 /**
- * Warning and danger site alerts for administrators created after `since`,
- * one row per distinct alert, oldest first, with whether it is kept.
+ * Warning and danger site alerts for administrators created after `since`
+ * that are not kept, one row per distinct alert, oldest first.
  */
 function adminAlertsSince(db: Kysely<Database>, since: Date) {
 	return (
 		adminAlertGroups(db)
-			.select(sql<boolean>`bool_or(notifications.kept)`.as("kept"))
+			.where("notifications.kept", "=", false)
 			// At the Date's precision, or the newest row stays newer than `since`.
 			.where(
 				sql<Date>`date_trunc('milliseconds', notifications.created_at)`,
@@ -247,16 +376,46 @@ function adminAlertsSince(db: Kysely<Database>, since: Date) {
 	);
 }
 
-/** Send one alert and log each channel's outcome; a failed send is logged, never thrown. */
+/**
+ * Kept site alerts for administrators with rows not yet marked as
+ * forwarded, one row per distinct alert with the ids of its unmarked rows,
+ * oldest first. Marking only those ids leaves a row that commits after this
+ * read for the next tick.
+ */
+function keptAlertsUnforwarded(db: Kysely<Database>) {
+	return adminAlertGroups(db)
+		.select(
+			sql<string[]>`array_agg(notifications.id::text order by notifications.id)`.as(
+				"ids",
+			),
+		)
+		.where("notifications.kept", "=", true)
+		.where("notifications.forwarded_to_operator_at", "is", null)
+		.orderBy("at")
+		.orderBy("notifications.title")
+		.orderBy("notifications.body")
+		.execute();
+}
+
+/** Whether any channel took the alert. */
+function delivered(results: ChannelResult[]): boolean {
+	return results.some((result) => result.ok);
+}
+
+/**
+ * Send one alert and log each channel's outcome; a failed send is logged,
+ * never thrown. Returns each channel's outcome, none when the send threw.
+ */
 async function sendOnce(
 	send: Send,
 	alert: Alert,
 	channels: AlertChannels,
 	logger: Logger,
-): Promise<void> {
-	if (!anyAlertChannel(channels)) return;
+): Promise<ChannelResult[]> {
+	if (!anyAlertChannel(channels)) return [];
 	try {
-		for (const result of await send(alert, channels)) {
+		const results = await send(alert, channels);
+		for (const result of results) {
 			if (result.ok) logger.info({ channel: result.channel }, "alert sent");
 			else
 				logger.warn(
@@ -264,8 +423,10 @@ async function sendOnce(
 					"alert could not be sent",
 				);
 		}
+		return results;
 	} catch (e) {
 		logger.warn({ error: errorMessage(e) }, "alert could not be sent");
+		return [];
 	}
 }
 

@@ -6,6 +6,7 @@ Run: python3 -m unittest discover -s packaging/registry/tests
 """
 
 import contextlib
+import datetime
 import importlib.machinery
 import importlib.util
 import io
@@ -551,8 +552,7 @@ class HubCheckTest(unittest.TestCase):
         cases = {
             "/v2/auth/token": [(200, None, b"not json"), (200, {"token": "x"}), (500, {}),
                                (200, {"access_token": ""})],
-            "/v2/user/orgs/": [(403, {"detail": "token issued from personal access token is not allowed"}),
-                               (200, {"results": "none"}), (200, {"results": [{"orgname": "../x"}], "next": None}),
+            "/v2/user/orgs/": [(200, {"results": "none"}), (200, {"results": [{"orgname": "../x"}], "next": None}),
                                (200, {"results": [{"name": "noorgname"}], "next": None})],
             "/v2/namespaces/teacher01/repositories": [(200, {"results": [{"name": "r"}], "next": None}),
                                                       (200, {"results": [{"is_private": "no"}], "next": None}),
@@ -575,6 +575,46 @@ class HubCheckTest(unittest.TestCase):
         self.hub.account("teacher01", TOKEN, repos={"teacher01": [False] * (rj.hubcheck.PAGE_SIZE * 3)})
         with mock.patch.object(rj.hubcheck, "PAGES_MAX", 2):
             self.assertIn("too much to check", self.reason())
+
+    def check(self, base=None):
+        return rj.hubcheck.check("teacher01", TOKEN, base or self.hub.base)
+
+    def test_check_says_accepted_refused_or_could_not_check(self):
+        # The daily check removes a stored credential only on a real refusal (SPEC.md 24.5).
+        self.hub.account("teacher01", TOKEN, repos={"teacher01": [False]})
+        self.assertEqual(self.check(), (rj.hubcheck.ACCEPTED, None))
+        self.hub.account("teacher01", TOKEN, repos={"teacher01": [True]})
+        result, reason = self.check()
+        self.assertEqual(result, rj.hubcheck.REFUSED)
+        self.assertIn("private repository in teacher01", reason)
+        self.hub.accounts.clear()
+        self.assertEqual(self.check(), (rj.hubcheck.REFUSED,
+                                        "Docker Hub did not accept that username and access token."))
+
+    def test_a_refusal_while_listing_is_a_refusal(self):
+        self.hub.account("teacher01", TOKEN)
+        for status in (401, 403):
+            with self.subTest(status=status):
+                self.hub.override = {"/v2/user/orgs/": (status, {"detail": "no"})}
+                result, reason = self.check()
+                self.assertEqual(result, rj.hubcheck.REFUSED)
+                self.assertIn("refused the account while listing the account's organizations", reason)
+
+    def test_no_settled_answer_is_could_not_check(self):
+        self.hub.account("teacher01", TOKEN)
+        self.assertEqual(self.check(UNREACHABLE)[0], rj.hubcheck.UNCHECKED)
+        for path, answer in {"/v2/auth/token": (500, {}),
+                             "/v2/user/orgs/": (302, {}, None, [("Location", self.hub.base + "/elsewhere")]),
+                             "/v2/namespaces/teacher01/repositories": (200, {"results": "none"})}.items():
+            with self.subTest(path=path):
+                self.hub.override = {path: answer}
+                result, reason = self.check()
+                self.assertEqual(result, rj.hubcheck.UNCHECKED)
+                self.assertIn("could not be checked", reason)
+        self.hub.override = {}
+        self.hub.delay = 1
+        with mock.patch.object(rj.hubcheck, "CHECK_SECONDS", 0.3):
+            self.assertEqual(self.check()[0], rj.hubcheck.UNCHECKED)
 
     def test_too_many_organizations_are_refused(self):
         self.hub.account("teacher01", TOKEN, orgs=[f"org{n}" for n in range(4)])
@@ -678,6 +718,95 @@ class CredentialTest(Base):
         self.helper.run_status(self.lock)
         self.assertEqual(len(self.hub.requests), asked)
 
+    def store_checked(self, hours_ago):
+        """An accepted credential whose last check was `hours_ago` hours before now."""
+        at = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=hours_ago)
+        (self.config / "hub-credential.json").write_text(json.dumps({
+            "username": "portikus", "token": TOKEN, "checked": True,
+            "checkedAt": at.isoformat(timespec="milliseconds").replace("+00:00", "Z")}))
+
+    def test_an_accepted_credential_records_when_it_was_checked(self):
+        self.hub.account("portikus", TOKEN, repos={"portikus": [False]})
+        self.write_request({"kind": "set-hub-credential", "username": "portikus", "token": TOKEN})
+        self.run_pending()
+        doc = json.loads((self.config / "hub-credential.json").read_text())
+        self.assertRegex(doc["checkedAt"], rj.DATETIME_RE)
+
+    def test_a_credential_checked_within_a_day_is_not_checked_again(self):
+        self.store_checked(hours_ago=23)
+        self.assertEqual(self.helper.run_status(self.lock), 0)
+        self.assertEqual(self.hub.requests, [])
+        self.assertTrue(self.status()["hubCredentialSet"])
+
+    def test_a_credential_that_has_since_gained_private_access_is_removed_after_a_day(self):
+        # SPEC.md 24.5 S5: the scope is checked again on a schedule, not only when it is set.
+        self.store_checked(hours_ago=25)
+        self.hub.account("portikus", TOKEN, repos={"portikus": [True]})
+        self.assertEqual(self.helper.run_status(self.lock), 0)
+        self.assertFalse((self.config / "hub-credential.json").exists())
+        self.assertEqual(self.mkfs_count(), 1)
+        status = self.status()
+        self.assertFalse(status["hubCredentialSet"])
+        self.assertEqual(status["lastClearReason"], "credential")
+        self.assertIn("can read a private repository", status["hubCredentialRefusal"]["reason"])
+        self.assertNotIn("password", self.hub_config()["proxy"])
+
+    def test_a_credential_that_still_passes_after_a_day_is_kept_and_its_time_moves_on(self):
+        self.store_checked(hours_ago=25)
+        self.hub.account("portikus", TOKEN, repos={"portikus": [False]})
+        self.assertEqual(self.helper.run_status(self.lock), 0)
+        self.assertEqual(self.mkfs_count(), 0)
+        self.assertTrue(self.status()["hubCredentialSet"])
+        self.assertEqual(self.hub_config()["proxy"]["password"], TOKEN)
+        asked = len(self.hub.requests)
+        self.assertGreater(asked, 0)
+        self.helper.run_status(self.lock)
+        self.assertEqual(len(self.hub.requests), asked)
+
+    def test_a_checked_credential_with_no_recorded_time_is_checked_once_more(self):
+        (self.config / "hub-credential.json").write_text(
+            json.dumps({"username": "portikus", "token": TOKEN, "checked": True}))
+        self.hub.account("portikus", TOKEN, repos={"portikus": [True]})
+        self.helper.run_status(self.lock)
+        self.assertFalse((self.config / "hub-credential.json").exists())
+
+    def test_a_daily_check_that_cannot_reach_docker_hub_keeps_the_credential_and_tries_again(self):
+        # SPEC.md 24.5: an outage is not a refusal; the credential stays, unchanged, and the next run checks again.
+        self.store_checked(hours_ago=25)
+        before = (self.config / "hub-credential.json").read_text()
+        self.helper.hub_api = UNREACHABLE
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(self.helper.run_status(self.lock), 0)
+        self.assertEqual((self.config / "hub-credential.json").read_text(), before)
+        self.assertEqual(self.mkfs_count(), 0)
+        status = self.status()
+        self.assertTrue(status["hubCredentialSet"])
+        self.assertIsNone(status["hubCredentialRefusal"])
+        self.assertIn("could not check the stored Docker Hub credential", err.getvalue())
+        self.assertIn("could not be reached", err.getvalue())
+        self.assertEqual(self.hub_config()["proxy"]["password"], TOKEN)
+        self.helper.hub_api = self.hub.base
+        self.hub.account("portikus", TOKEN, repos={"portikus": [True]})
+        self.helper.run_status(self.lock)
+        self.assertFalse((self.config / "hub-credential.json").exists())
+
+    def test_a_daily_check_with_an_unexpected_answer_keeps_the_credential(self):
+        self.store_checked(hours_ago=25)
+        self.hub.account("portikus", TOKEN)
+        self.hub.override = {"/v2/user/orgs/": (302, {}, None, [("Location", self.hub.base + "/elsewhere")])}
+        self.helper.run_status(self.lock)
+        self.assertTrue((self.config / "hub-credential.json").exists())
+        self.assertEqual(self.mkfs_count(), 0)
+
+    def test_a_daily_check_the_hub_refuses_removes_the_credential(self):
+        # The token was revoked: Docker Hub answers 401 at sign-in.
+        self.store_checked(hours_ago=25)
+        self.assertEqual(self.helper.run_status(self.lock), 0)
+        self.assertFalse((self.config / "hub-credential.json").exists())
+        self.assertEqual(self.mkfs_count(), 1)
+        self.assertIn("did not accept", self.status()["hubCredentialRefusal"]["reason"])
+
     def test_an_earlier_releases_credential_that_fails_is_removed_and_the_cache_cleared(self):
         self.store_unchecked()
         self.hub.account("portikus", TOKEN, repos={"portikus": [True]})
@@ -689,7 +818,7 @@ class CredentialTest(Base):
         self.assertFalse(status["hubCredentialSet"])
         self.assertEqual(status["lastClearReason"], "credential")
         reason = status["hubCredentialRefusal"]["reason"]
-        self.assertTrue(reason.startswith("The Docker Hub account stored before this check was removed."), reason)
+        self.assertTrue(reason.startswith("The stored Docker Hub account was removed when it was checked again."), reason)
         self.assertNotIn("password", self.hub_config()["proxy"])
 
     def test_an_earlier_releases_credential_is_removed_when_docker_hub_cannot_be_reached(self):

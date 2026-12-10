@@ -249,14 +249,25 @@ fi
 # answer on b's own link-local address; only then does "closed" count.  The
 # inner Docker default bridge is left out: its eth0 is Docker's, not the
 # workspace network.
+# Guest root can turn IPv6 on, so the probe does that itself rather than
+# skipping a workspace that has it off; a link-local address then appears
+# once duplicate address detection ends.
 net_ll() { sec_exec "$1" root "ip -6 -o addr show dev eth0 scope link" 2>/dev/null | awk '{ split($4, x, "/"); print x[1]; exit }'; }
-net_a_ll=$(net_ll a)
-net_b_ll=$(net_ll b)
+net_ll_on() {
+  local i addr
+  sec_exec "$1" root "sysctl -qw net.ipv6.conf.all.disable_ipv6=0 net.ipv6.conf.eth0.disable_ipv6=0" >/dev/null 2>&1
+  for ((i = 0; i < 10; i++)); do
+    addr=$(net_ll "$1")
+    [ -n "$addr" ] && { printf '%s' "$addr"; return; }
+    sleep 1
+  done
+}
+net_a_ll=$(net_ll_on a)
+net_b_ll=$(net_ll_on b)
 net_bridge_v6=$(sec_ssh "sudo -n incus network get portikus-ws ipv6.address")
 echo "Link-local addresses: a ${net_a_ll:-(none)}, b ${net_b_ll:-(none)}; bridge ipv6.address ${net_bridge_v6:-(unset)}"
 if [ -z "$net_a_ll" ] || [ -z "$net_b_ll" ]; then
-  sec_na "the other workspace is unreachable over IPv6 link-local" \
-    "a workspace has no IPv6 link-local address on eth0, so there is no such path"
+  bad "both workspaces have an IPv6 link-local address on eth0 once guest IPv6 is on (the peer probe cannot run)"
 else
   net_ll_own="${net_a_ll}%eth0,5173"
   net_ll_peer="${net_b_ll}%eth0,5173 ${net_b_ll}%eth0,7400"
@@ -435,6 +446,39 @@ for port in range(20000, 20600):
     bad "a burst of 600 new connections from a is cut at the per-workspace limit (meter ${net_conn_before} to ${net_conn_after})"
   fi
   check "the connection limit logs the workspace's address" test "$(net_logged portikus-ws-conn-limit)" -ge 1
+
+  # DNS to the VM's shared resolver has its own budget, in every egress mode:
+  # 5,000 queries for example.org from one UDP socket, then ten DNS-over-TCP
+  # connections held open at once, of which only the cap may connect.
+  net_dns_before=$(net_meter dns_over)
+  sec_exec a student "python3 -c '
+import socket
+q = bytes.fromhex(\"123401000001000000000000076578616d706c65036f72670000010001\")
+u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+for _ in range(5000):
+    u.sendto(q, (\"${net_bridge}\", 53))
+'" >/dev/null 2>&1
+  net_dns_after=$(net_meter dns_over)
+  if [ $((net_dns_after - net_dns_before)) -ge 1000 ]; then
+    ok "a flood of 5,000 DNS queries from a is cut at the per-workspace DNS limit (meter ${net_dns_before} to ${net_dns_after})"
+  else
+    bad "a flood of 5,000 DNS queries from a is cut at the per-workspace DNS limit (meter ${net_dns_before} to ${net_dns_after})"
+  fi
+  check "the DNS limit logs the workspace's address" test "$(net_logged portikus-ws-dns-limit)" -ge 1
+  sleep 6
+  net_dns_tcp_cap=$(printf '%s\n' "$net_limits_table" | grep -o 'add @dns_tcp { ip saddr ct count over [0-9]*' | awk '{ print $NF }')
+  check_output "a holds at most ${net_dns_tcp_cap:-?} DNS-over-TCP connections to the VM at once" "${net_dns_tcp_cap:-none}" \
+    sec_exec a student "python3 -c '
+import socket
+held = []
+for _ in range(10):
+    s = socket.socket(); s.settimeout(2)
+    try:
+        s.connect((\"${net_bridge}\", 53)); held.append(s)
+    except OSError:
+        pass
+print(len(held))
+'"
 
   # The limits hold per workspace and refill: b was never limited, and a recovers.
   check "b still reaches the npm registry while a is limited" \

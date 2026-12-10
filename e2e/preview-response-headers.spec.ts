@@ -325,7 +325,7 @@ test.describe("the stand-in's edge rules (BROWSER-HANDLING.md sections 10, 14)",
 		});
 		expect(config).toEqual({
 			status: 200,
-			cache: "no-cache",
+			cache: "private, no-cache",
 			body: { portikusOrigin: WEB_ORIGIN },
 		});
 

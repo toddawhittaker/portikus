@@ -6,6 +6,10 @@ dex_config_dir: /etc/portikus-dex
 dex_client_secret_file: /etc/portikus/dex-client.secret
 dex_src_dir: /root/go/src/dex
 dex_marker: /usr/local/share/portikus/dex-commit
+# The Go toolchain Dex is built with, so its standard library is current
+# whatever the go.mod of the pinned commit asks for (SPEC.md section 24.12).
+# It must be at least that go.mod's go line (go 1.27.0 at v2.46.1).
+dex_go_toolchain: go1.27.5
 # The pinned build's pages, with the Portikus theme and accessibility fixes; Dex reads them from frontend.dir.
 dex_web_dir: /usr/local/share/portikus/dex-web
 # The bcrypt shape allowed: cost 10 to 12, as higher costs let counted
@@ -26,7 +30,7 @@ dex_import_input: /run/portikus-dex-import.json
 dex_ldap_root_ca_path: "{{ dex_config_dir }}/ldap-ca.crt"
 # The id becomes the Portikus account's subject, so it must never be reused.
 # OpenLDAP's entryUUID is not.  AD's objectGUID is binary, which Dex
-# v2.45.1 cannot put in a subject, so AD keeps sAMAccountName: disable a
+# v2.46.1 cannot put in a subject, so AD keeps sAMAccountName: disable a
 # departed account, never delete it (docs/OPERATIONS.md).
 dex_ldap_attributes:
   ad:

@@ -11,7 +11,10 @@
 #   - a delete never removes the newest nightly set, a symbolic link, or
 #     anything outside this VM's directory, and keeps the host's retention
 #     floor (the newest complete sets not made on request; a hand delete has
-#     no age floor);
+#     no age floor); only a set whose MAC verifies with the installed key or
+#     a replaced one, and whose MANIFEST names its folder, lists no failed
+#     volume and every payload is there, counts toward the floor, and only
+#     such a set is reported complete (and verified, under the installed key);
 #   - a restore into an instance whose home is not in the set, or onto a VM
 #     with another hostname, is refused; a side copy runs as uid 1000 inside
 #     the workspace, refuses an existing folder and a copy larger than the
@@ -195,6 +198,7 @@ make_set() {
     echo "volume ${INST}-home $(stat -c %s "${work}/home.tar.gz") $(sha256sum <"${work}/home.tar.gz" | cut -d' ' -f1) [{\"Isuid\":true,\"Hostid\":1000000,\"Nsid\":0,\"Maprange\":65536}]"
     echo "volume ${INST}-recovery 100 $(printf 'b%.0s' {1..64}) -"
     [ -z "${SET_SKIPPED:-}" ] || echo "skipped ${SET_SKIPPED}"
+    [ -z "${SET_FAILED:-}" ] || echo "failed ${SET_FAILED}"
     echo "seconds 5"
   } | enc - "${d}/MANIFEST.age"
   enc - "${d}/${INST}-home.age" <"${work}/home.tar.gz"
@@ -321,7 +325,7 @@ expect "with no request the run exits cleanly" "[ $rc = 0 ]"
 expect "it reports once, with no request" "[ \"\$(field \"r['request']\")\" = None ]"
 expect "the report has the contract's shape" shape_ok
 expect "it lists the four sets, newest first" "[ \"\$(field \"[s['stamp'] for s in r['status']['sets']]\")\" = \"['${BROKEN}', '${NEWEST}', '${GOOD}', '${OLD}']\" ]"
-expect "a set with a FAILED file is incomplete and names the volume" "[ \"\$(field \"(r['status']['sets'][0]['complete'], r['status']['sets'][0]['failedVolumes'])\")\" = \"(False, ['${OTHER}-home'])\" ]"
+expect "a set with a FAILED file is incomplete and names the volume, and stays verified so one workspace can still be copied from it" "[ \"\$(field \"(r['status']['sets'][0]['complete'], r['status']['sets'][0]['failedVolumes'], r['status']['sets'][0]['verified'])\")\" = \"(False, ['${OTHER}-home'], True)\" ]"
 echo 2 >"${sets}/${NEWEST}/SKIPPED"
 run_channel
 expect "a set's SKIPPED count is reported, and 0 without one" "[ \"\$(field \"[s['skippedVolumes'] for s in r['status']['sets']]\")\" = '[0, 2, 0, 0]' ]"
@@ -643,6 +647,66 @@ expect "with no complete nightly set, the newest complete requested set is kept"
 del "$q1"
 KEEP=3 run_channel
 expect "and an older requested set can still go" "[ \"\$(field \"r['request']['state']\")\" = done ] && [ ! -e '${sets}/${q1}' ]"
+# Only a set whose signed MANIFEST verifies, and whose payloads are all
+# there, earns a place in the floor; the markers can withhold it, never
+# grant it (SPEC.md section 24.9).
+only_sets() { # STAMP... -- this VM's directory holds only these sets, made fresh
+  rm -rf "${sets:?}"/20*
+  local st
+  for st in "$@"; do make_set "$st"; done
+}
+v3=$(ago 30); v2=$(ago 20); v1=$(ago 10)
+u_mac=$(ago 6); u_tamper=$(ago 5); u_payload=$(ago 4); u_failed=$(ago 3); u_name=$(ago 2); u_bare=$(ago 1)
+reset
+only_sets "$v3" "$v2" "$v1" "$u_mac" "$u_tamper" "$u_payload"
+SET_FAILED="${INST}-recovery" make_set "$u_failed"
+rm -f "${sets}/${u_mac}/MANIFEST.mac"
+echo "created ${u_tamper}" | enc - "${sets}/${u_tamper}/MANIFEST.age"
+rm -f "${sets}/${u_payload}/${INST}-recovery.age"
+cp -r "${sets}/${v1}" "${sets}/${u_name}"
+mkdir "${sets}/${u_bare}"
+del "$v3"
+KEEP=3 run_channel
+expect "unverified_sets_earn_no_credit: newer sets with no MAC, a changed MANIFEST, a missing payload, a failed volume, another folder's MANIFEST or nothing at all do not push the third verified set out of the floor" \
+  "floor_refused && [ -d '${sets}/${v3}' ]"
+set_flags() { # STAMP... -- each set's [complete, verified] in the last report
+  local st out=""
+  for st in "$@"; do out+="$(field "[[x['complete'], x['verified']] for x in r['status']['sets'] if x['stamp'] == '${st}']") "; done
+  echo "$out"
+}
+expect "unverified_sets_report_no_credit: the report marks those sets neither complete nor verified, and the three signed ones both" \
+  "[ \"\$(set_flags '$u_bare' '$u_name' '$u_failed' '$u_payload' '$u_tamper' '$u_mac' '$v1' '$v2' '$v3')\" = '[[False, False]] [[False, False]] [[False, False]] [[False, False]] [[False, False]] [[False, False]] [[True, True]] [[True, True]] [[True, True]] ' ]"
+del "$u_bare"
+KEEP=3 run_channel
+expect "...and the newest of them, unverified, is not kept as the newest nightly set" "[ \"\$(field \"r['request']['state']\")\" = done ] && [ ! -e '${sets}/${u_bare}' ]"
+# Sets made before the key was replaced keep their credit with the kept key.
+cp -p "$key" "${work}/key-before"
+cp -p "${work}/recipients" "${work}/recipients-before"
+reset
+only_sets "$v3" "$v2" "$v1"
+mv "$key" "${key}.replaced-1790000000"
+(umask 077 && age-keygen -o "$key" 2>/dev/null)
+age-keygen -y "$key" >"${work}/recipients"
+make_set "$u_name"
+del "$v3"
+KEEP=4 run_channel
+expect "replaced_key_sets_keep_credit: a set signed by a kept replaced key still counts toward the floor" "floor_refused && [ -d '${sets}/${v3}' ]"
+expect "...and the report marks it complete but not verified, since a restore checks the current key only" \
+  "[ \"\$(set_flags '$v3' '$u_name')\" = '[[True, False]] [[True, True]] ' ]"
+rm -f "${key}.replaced-1790000000"
+del "$v3"
+KEEP=4 run_channel
+expect "...and without that key it earns none" "[ \"\$(field \"r['request']['state']\")\" = done ] && [ ! -e '${sets}/${v3}' ]"
+cp -p "${work}/key-before" "$key"
+cp -p "${work}/recipients-before" "${work}/recipients"
+# With no key to check a set, the host cannot tell the floor, so it deletes nothing.
+reset
+chmod 0644 "$key"
+del "$OLD"
+KEEP=0 run_channel
+expect "with no installed key a delete is refused and the set stays" \
+  "refused && field \"r['request']['error']\" | grep -q 'no backup key to check the sets with' && [ -d '${sets}/${OLD}' ]"
+chmod 0600 "$key"
 
 echo "--- side copy ---"
 copy_req="{\"id\":\"${ID}\",\"kind\":\"restore_copy\",\"args\":{\"stamp\":\"${GOOD}\",\"instance\":\"${INST}\",\"dir\":\"restored-2026-09-24-0230\"}}"

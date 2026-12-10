@@ -105,6 +105,17 @@ enough_free_space() {
   [ "$avail" -ge "$need" ]
 }
 
+# earns_credit KEYFILE SET-DIR -- whether a set counts as complete for
+# retention and the delete floor (SPEC.md section 24.9): the MAC script's
+# credit check, which says what it requires.  The FAILED and REQUESTED
+# markers are not signed, so they can withhold credit (the callers check
+# them) but never grant it.
+BACKUP_MAC_CMD="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/portikus-backup-mac"
+earns_credit() {
+  [ -n "$1" ] || return 1
+  python3 "$BACKUP_MAC_CMD" credit "$1" "$2" 2>/dev/null
+}
+
 # age_bound BYTES -- the most an age file of BYTES of plaintext can take:
 # its header, and a 16-byte tag for each 64 KiB chunk.
 age_bound() { echo $(($1 + ($1 / 65536 + 1) * 16 + 65536)); }

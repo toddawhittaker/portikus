@@ -1,7 +1,7 @@
 #!/bin/sh
 # portikus postrm: forget the units, turn off what setup added to systemd,
-# and on purge drop the config and helpers setup installed (docs/SPEC.md
-# section 21.12).
+# and on purge drop the config, Dex's included, and helpers setup installed
+# (docs/SPEC.md sections 21.12 and 24.8).
 # The service users are never deleted: other files may still be owned by them.
 # /var/lib/portikus is never removed: the image builder and the workspace
 # script keep their own subdirectories there.
@@ -90,7 +90,9 @@ if [ "$1" = "purge" ]; then
 	for dropin in $SETUP_ALERT_DROPINS $SETUP_DROPINS; do
 		rmdir "$UNIT_DIR/${dropin%/*}" 2>/dev/null || true
 	done
-	rm -rf /etc/portikus /etc/portikus-workspace-proxy
+	# Dex's configuration holds the upstream client secret or LDAP bind
+	# password, and the Google service-account key sits beside it (SPEC.md 24.8).
+	rm -rf /etc/portikus /etc/portikus-workspace-proxy /etc/portikus-dex
 	# Setup's site address line.  Written through, not replaced, because
 	# /etc/hosts may be a bind mount; a failure must not stop the purge.
 	if grep -q '# portikus site address$' /etc/hosts 2>/dev/null; then

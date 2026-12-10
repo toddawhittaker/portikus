@@ -66,6 +66,7 @@ render() {
     -e "dex_port=5556" \
     -e "caddy_preview_max_body=$(role_default caddy_preview_max_body)" \
     -e "caddy_preview_response_header_timeout=$(role_default caddy_preview_response_header_timeout)" \
+    -e "caddy_preview_stream_limit=$(role_default caddy_preview_stream_limit)" \
     -e "caddy_certificate_dir=${work}/certificate" \
     -e "caddy_challenge_port=8796" \
     -e "{\"portikus_trusted_proxies\": ${4}, \"portikus_tunnel\": ${5:-false}}" \
@@ -512,6 +513,20 @@ for p in /health /auth/me /me/settings /workspaces/w1/files/a.txt /admin/setting
   expect_eq "an API response to ${p} without Cache-Control is private, no-store" "private, no-store" "$(acc "${p}")"
 done
 expect_eq "an API response's own Cache-Control is kept" "max-age=5" "$(acc /me/cached)"
+
+echo ""
+echo "--- Live: the application host limits devices and its opener (SPEC 24.3, 24.10) ---"
+# ah PATH NAME — the value of that header on an application-host response.
+ah() { app "$1" -D - -o /dev/null | tr -d '\r' | sed -n "s/^$2: //Ip"; }
+# A page, an API answer, a download path and the LMS launch: one header set for the site.
+for p in / /me/settings /workspaces/w1/files/a.txt /lti/launch; do
+  expect_eq "${p}: only the page itself may use the microphone; no camera or location" \
+    "camera=(), microphone=(self), geolocation=()" "$(ah "${p}" Permissions-Policy)"
+  expect_eq "${p}: an opener page cannot script it, and it keeps its own popups" \
+    "same-origin-allow-popups" "$(ah "${p}" Cross-Origin-Opener-Policy)"
+done
+expect_eq "a preview response carries neither" "0" \
+  "$(preview /plain -D - -o /dev/null | tr -d '\r' | grep -ciE '^(permissions-policy|cross-origin-opener-policy):' || true)"
 
 echo ""
 echo "--- Live: the browser bundle is cached by file name, the page is always checked ---"

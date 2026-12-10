@@ -206,6 +206,17 @@ describe("worker-grants.sql", () => {
 			expect(updatable?.has(flag), flag).toBe(true);
 	});
 
+	test("lets the worker mark a kept alert as forwarded, and nothing else of a notification (SPEC.md section 20.3)", () => {
+		const updatable = grantedColumns().get("notifications")?.get("UPDATE");
+		expect(updatable ? [...updatable] : updatable).toEqual([
+			"forwarded_to_operator_at",
+		]);
+		// 0090's mark in settings is no longer read, so the worker may not move it.
+		expect(
+			grantedColumns().get("settings")?.get("UPDATE")?.has("alert_kept_forwarded_at"),
+		).toBe(false);
+	});
+
 	test("drops the membership in portikus before, not inside, its transaction", () => {
 		const [before, after] = grantsSql.split(/^BEGIN;$/m);
 		expect(before).toMatch(/REVOKE portikus FROM "portikus-worker"/);
@@ -407,6 +418,46 @@ describe.skipIf(skip)("the worker's role", () => {
 		})();
 		expect(JSON.stringify(lines)).not.toMatch(/permission denied|could not be read/i);
 		expect(sent).toEqual([["b", "The controller stopped."]]);
+	});
+
+	test("a kept alert is sent and marked as forwarded as the restricted role", async () => {
+		await insertTestUser(tdb.db, { role: "administrator" });
+		await notifyAdministrators(
+			tdb.db,
+			{ tone: "danger", title: "Kept as worker", body: "b" },
+			{ kept: true },
+		);
+		const { logger, lines } = collectingLogger("debug");
+		const sent: string[] = [];
+		const tick = createAlertForwarder({
+			db: worker,
+			logger,
+			loadChannels: async () => ({
+				pushoverUserKey: "",
+				pushoverAppToken: "",
+				webhookUrl: "",
+			}),
+			loadOperatorChannels: async () => ({
+				pushoverUserKey: "user",
+				pushoverAppToken: "app",
+				webhookUrl: "",
+			}),
+			send: async (alert) => {
+				sent.push(alert.title);
+				return [{ channel: "pushover", ok: true }];
+			},
+		});
+		await tick();
+		await tick();
+		expect(JSON.stringify(lines)).not.toMatch(/permission denied/i);
+		expect(sent.filter((t) => t === "Kept as worker")).toHaveLength(1);
+		const unmarked = await tdb.db
+			.selectFrom("notifications")
+			.select("id")
+			.where("title", "=", "Kept as worker")
+			.where("forwarded_to_operator_at", "is", null)
+			.execute();
+		expect(unmarked).toEqual([]);
 	});
 
 	test("an alert tick saves its raised flag as the restricted role", async () => {
@@ -636,6 +687,54 @@ describe.skipIf(skip)("the worker's role", () => {
 				expect(await call()).toBe(1);
 				expect(await ages()).toEqual([1]);
 			} finally {
+				await tdb.db
+					.updateTable("settings")
+					.set({ audit_retention_hold: false })
+					.execute();
+			}
+		});
+
+		test("a hold committed while a batch waits on the settings row stops that batch (SPEC.md sections 24.9, 24.11)", async () => {
+			await addEvent(400);
+			await addEvent(1);
+			await tdb.db
+				.insertInto("settings")
+				.values({ id: 1, shutdown_grace_seconds: 600, audit_retention_hold: false })
+				.onConflict((oc) =>
+					oc.column("id").doUpdateSet({ audit_retention_hold: false }),
+				)
+				.execute();
+			let settled = false;
+			let prune: Promise<number | undefined> | undefined;
+			try {
+				// The administrator's switch, on its own connection: it locks the
+				// row, turns the hold on, and commits only after the batch started.
+				await tdb.db.transaction().execute(async (trx) => {
+					await trx
+						.selectFrom("settings")
+						.select("id")
+						.where("id", "=", 1)
+						.forUpdate()
+						.execute();
+					await trx
+						.updateTable("settings")
+						.set({ audit_retention_hold: true })
+						.where("id", "=", 1)
+						.execute();
+					prune = sql<{ n: number }>`select public.prune_audit_events(10000) as n`
+						.execute(worker)
+						.then((r) => r.rows[0]?.n)
+						.finally(() => {
+							settled = true;
+						});
+					await new Promise((resolve) => setTimeout(resolve, 300));
+					// The batch waits on the row rather than reading the hold before it commits.
+					expect(settled).toBe(false);
+				});
+				expect(await prune).toBe(0);
+				expect(await ages()).toEqual([1, 400]);
+			} finally {
+				await prune?.catch(() => undefined);
 				await tdb.db
 					.updateTable("settings")
 					.set({ audit_retention_hold: false })

@@ -16,12 +16,18 @@
     state: present
     persistent: present
 
+# Both switches are set, not left to the kernel's default: the firewall's
+# IPv6 denies on the bridge depend on the second as much as the IPv4 rules
+# depend on the first (SPEC.md 24.4).
 - name: Filter bridged traffic with the firewall
   ansible.posix.sysctl:
-    name: net.bridge.bridge-nf-call-iptables
+    name: "{{ item }}"
     value: "1"
     sysctl_set: true
     reload: true
+  loop:
+    - net.bridge.bridge-nf-call-iptables
+    - net.bridge.bridge-nf-call-ip6tables
 
 - name: Enable IPv4 forwarding
   ansible.posix.sysctl:
