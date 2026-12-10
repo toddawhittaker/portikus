@@ -107,8 +107,8 @@ class TextCleanUps(unittest.TestCase):
                          'Open "[Projects](+2)," then go.')
 
     def test_kokoro_keeps_multi_word_names_and_drops_backticks(self):
-        self.assertEqual(narrate.kokoro_paragraph("**Chat options** runs `npm install`."),
-                         '"[Chat options](+2)," runs npm install.')
+        self.assertEqual(narrate.kokoro_paragraph("**Chat options** runs `make install`."),
+                         '"[Chat options](+2)," runs make install.')
 
     def test_plain_removes_bold_and_backticks_only(self):
         self.assertEqual(narrate.plain_paragraph("Open **Projects**, then `/compact` it."),
@@ -126,18 +126,74 @@ class TextCleanUps(unittest.TestCase):
                 self.assertNotIn("**", narrate.kokoro_paragraph(paragraph), scene.id)
                 self.assertNotIn(",,", narrate.kokoro_paragraph(paragraph), scene.id)
 
-    def test_target_length_uses_quentins_measured_pace(self):
-        sentence = " ".join(["word"] * 116)
-        self.assertAlmostEqual(narrate.target_seconds(sentence), 40.594, places=6)
-        self.assertAlmostEqual(narrate.target_seconds("one two"), 2 * 40.594 / 116, places=6)
-
-    def test_target_length_counts_plain_words(self):
-        self.assertAlmostEqual(narrate.target_seconds(narrate.plain_paragraph("**Ask** `npm install`")),
-                               3 * narrate.SECONDS_PER_WORD)
-
     def test_sentences_split_on_sentence_ends(self):
         self.assertEqual(narrate.split_sentences("One. Two! Three? Four"),
                          ["One.", "Two!", "Three?", "Four"])
+
+
+class Pronunciation(unittest.TestCase):
+    def test_readme_is_read_me_for_both_voices(self):
+        raw = "Open `README.md`, then the README."
+        self.assertEqual(narrate.eleven_paragraph(raw), "Open read me dot M D, then the read me.")
+        self.assertEqual(narrate.kokoro_paragraph(raw),
+                         "Open [read me](/ɹˈid mˌi/) dot M D, then the [read me](/ɹˈid mˌi/).")
+
+    def test_resume_file_is_a_resume_not_continue(self):
+        raw = "It lives in `resume.ts`."
+        self.assertEqual(narrate.eleven_paragraph(raw), "It lives in résumé dot T S.")
+        self.assertEqual(narrate.kokoro_paragraph(raw), "It lives in [résumé](/ɹˈɛzumˌA/) dot T S.")
+
+    def test_any_ts_or_md_file_has_its_extension_spelled(self):
+        self.assertEqual(narrate.eleven_paragraph("Notice `main.ts` and notes.md."),
+                         "Notice main dot T S and notes dot M D.")
+
+    def test_initech_is_in_uh_tek(self):
+        raw = "Interning at Initech, fixing bugs."
+        self.assertEqual(narrate.eleven_paragraph(raw), "Interning at Innuh-tek, fixing bugs.")
+        self.assertEqual(narrate.kokoro_paragraph(raw), "Interning at [Innuh-tek](/ˈɪnətˌɛk/), fixing bugs.")
+        self.assertEqual(narrate.plain_paragraph(raw), raw)
+
+    def test_slash_commands_say_slash(self):
+        self.assertEqual(narrate.eleven_paragraph("`/compact` or `/clear`, not and/clear."),
+                         "slash compact or slash clear, not and/clear.")
+
+    def test_elevenlabs_text_has_no_phoneme_markup(self):
+        for scene in narrate.load_scenes():
+            for paragraph in scene.paragraphs:
+                text = narrate.eleven_paragraph(paragraph)
+                self.assertNotIn("](", text, scene.id)
+                self.assertNotIn("/ɹ", text, scene.id)
+
+    def test_subtitles_and_manifest_keep_the_written_words(self):
+        raw = "Open the README and `resume.ts`."
+        self.assertEqual(narrate.plain_paragraph(raw), "Open the README and resume.ts.")
+
+    def test_bold_names_still_get_kokoro_stress_beside_a_pronunciation(self):
+        self.assertEqual(narrate.kokoro_paragraph("**Files** shows the README."),
+                         '"[Files](+2)," shows the [read me](/ɹˈid mˌi/).')
+
+    def test_spoken_text_changes_the_draft_cache_name(self):
+        written = narrate.beats_of([narrate.Scene("s05", "A", ["Open the README."])])[0]
+        respelled = narrate.beats_of([narrate.Scene("s05", "A", ["Open the read me."])])[0]
+        self.assertNotEqual(narrate.draft_hash(written), narrate.draft_hash(respelled))
+
+    def test_final_mode_sends_the_spoken_text(self):
+        scenes = [narrate.Scene(i, i, ["Open the README."]) for i in narrate.EXPECTED_IDS]
+        sent = []
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(narrate, "CACHE", Path(tmp)), \
+                mock.patch.object(narrate, "load_scenes", return_value=scenes), \
+                mock.patch.object(narrate, "read_api_key", return_value="k"), \
+                mock.patch.object(narrate, "remaining_characters", return_value=20000), \
+                mock.patch.object(narrate, "synthesize", side_effect=lambda k, t: sent.append(t) or b""), \
+                mock.patch.object(narrate, "run_ffmpeg", side_effect=lambda *a, **k: Path(str(a[-1])).write_bytes(b"x")), \
+                mock.patch.object(narrate, "probe_seconds", return_value=1.0), \
+                mock.patch.dict(os.environ, {"NARRATION": "final"}), \
+                redirect_stdout(io.StringIO()):
+            self.assertEqual(narrate.cmd_final(yes=True, dry_run=False), 0)
+            manifest = (Path(tmp) / "final" / "manifest.json").read_text()
+        self.assertEqual(set(sent), {"Open the read me."})
+        self.assertIn('"text": "Open the README."', manifest)
 
 
 class Subtitles(unittest.TestCase):
@@ -353,7 +409,7 @@ class FinalMode(unittest.TestCase):
             store = Path(tmp) / "final" / "by-hash"
             store.mkdir(parents=True)
             for beat in narrate.beats_of(scenes):
-                (store / f"{narrate.final_hash(narrate.plain_paragraph(beat.paragraph))}.wav").write_bytes(b"x")
+                (store / f"{narrate.final_hash(narrate.eleven_paragraph(beat.paragraph))}.wav").write_bytes(b"x")
             out = io.StringIO()
             with redirect_stdout(out):
                 self.assertEqual(narrate.cmd_final(yes=False, dry_run=True), 0)

@@ -31,11 +31,10 @@ STORYBOARD = HERE.parent / "STORYBOARD.md"
 CACHE = REPO / ".cache" / "demo" / "narration"
 VENV = REPO / ".cache" / "demo" / "kokoro-venv"
 
-# Quentin's measured pace: 116 words in 40.594 seconds.
-SECONDS_PER_WORD = 40.594 / 116
-
 KOKORO_VOICE = "am_fenrir"
-KOKORO_SPEED = 1.16
+# One pace for every beat, never stretched: about Quentin's measured 2.86
+# words a second (116 words in 40.6 s) across the whole script.
+KOKORO_SPEED = 1.1
 KOKORO_RATE = 24000
 SENTENCE_GAP = 0.45
 ESPEAK_LIBRARY = "/usr/lib/x86_64-linux-gnu/libespeak-ng.so.1"
@@ -149,13 +148,53 @@ def plain_text(paragraphs: list[str]) -> str:
     return "\n\n".join(plain_paragraph(p) for p in paragraphs)
 
 
+@dataclass
+class Say:
+    """How a written word is said: a plain respelling both voices read, and
+    for Kokoro, optionally, exact phonemes (misaki's [word](/phonemes/))."""
+    written: re.Pattern
+    respelling: str
+    phonemes: str | None = None
+
+
+# A file's extension is read out letter by letter: main.ts, "main dot T S".
+EXTENSION = re.compile(r"\b([\w-]+)\.(ts|md)\b")
+# Applied after EXTENSION, so README.md becomes "read me dot M D".
+PRONUNCIATIONS = [
+    Say(re.compile(r"\bREADME\b"), "read me", "ɹˈid mˌi"),
+    # The file and the document are both a résumé, never "resume" as in continue.
+    Say(re.compile(r"\bresume\b"), "résumé", "ɹˈɛzumˌA"),
+    # Said "IN-uh-tek", as in Office Space.
+    Say(re.compile(r"\bInitech\b"), "Innuh-tek", "ˈɪnətˌɛk"),
+    Say(re.compile(r"(?<![\w/])/(compact|handoff|clear)\b"), r"slash \1"),
+    Say(re.compile(r"\bF8\b"), "F eight"),
+    Say(re.compile(r"\bnpm\b"), "N P M"),
+    Say(re.compile(r"\bbtop\b"), "B top"),
+    Say(re.compile(r"\bfastfetch\b"), "fast fetch"),
+    Say(re.compile(r"\bnginx\b"), "engine X"),
+    Say(re.compile(r"\bDockerfile\b"), "Docker file"),
+    Say(re.compile(r"\b8080\b"), "eighty eighty"),
+]
+
+
+def spoken(text: str, phonemes: bool) -> str:
+    """The words as a voice should say them; subtitles keep the written text."""
+    text = EXTENSION.sub(lambda m: f"{m.group(1)} dot {' '.join(m.group(2).upper())}", text)
+    for say in PRONUNCIATIONS:
+        def replace(m: re.Match, say: Say = say) -> str:
+            words = m.expand(say.respelling)
+            return f"[{words}](/{say.phonemes}/)" if phonemes and say.phonemes else words
+        text = say.written.sub(replace, text)
+    return text
+
+
 def kokoro_paragraph(raw: str) -> str:
     # A comma that already follows the name moves inside the quotes, so there is only one.
-    return BOLD.sub(lambda m: f'"[{m.group(1)}](+2),"', raw).replace("`", "")
+    return BOLD.sub(lambda m: f'"[{m.group(1)}](+2),"', spoken(raw.replace("`", ""), True))
 
 
-def target_seconds(plain: str) -> float:
-    return len(plain.split()) * SECONDS_PER_WORD
+def eleven_paragraph(raw: str) -> str:
+    return spoken(plain_paragraph(raw), False)
 
 
 def split_sentences(paragraph: str) -> list[str]:
@@ -230,7 +269,6 @@ def draft_hash(beat: Beat) -> str:
         "voice": KOKORO_VOICE,
         "speed": KOKORO_SPEED,
         "sentence_gap": SENTENCE_GAP,
-        "target_seconds": round(target_seconds(plain_paragraph(beat.paragraph)), 3),
         "output_rate": OUTPUT_RATE,
     })
 
@@ -302,16 +340,12 @@ class _KokoroVoice:
                 pieces.append(audio.detach().cpu().numpy())
         samples = np.concatenate(pieces)
 
-        target = target_seconds(plain_paragraph(beat.paragraph))
-        tempo = (len(samples) / KOKORO_RATE) / target
-        if not 0.5 <= tempo <= 2.0:
-            raise SystemExit(f"{beat.id}: needs tempo {tempo:.2f}, outside ffmpeg atempo's 0.5 to 2.0")
         with tempfile.TemporaryDirectory(dir=store_file.parent) as tmp:
             raw = Path(tmp) / "raw.wav"
-            fitted = Path(tmp) / "fitted.wav"
+            resampled = Path(tmp) / "resampled.wav"
             soundfile.write(raw, samples, KOKORO_RATE)
-            run_ffmpeg("-i", raw, "-af", f"atempo={tempo:.6f}", "-ar", OUTPUT_RATE, "-ac", 1, fitted)
-            fitted.replace(store_file)
+            run_ffmpeg("-i", raw, "-ar", OUTPUT_RATE, "-ac", 1, resampled)
+            resampled.replace(store_file)
 
     def _silence(self, seconds: float):
         return self.numpy.zeros(int(KOKORO_RATE * seconds), dtype=self.numpy.float32)
@@ -368,7 +402,7 @@ def cmd_final(yes: bool, dry_run: bool) -> int:
     beats = beats_of(scenes)
     out_dir = CACHE / "final"
     store_dir = out_dir / "by-hash"
-    texts = {b.id: plain_paragraph(b.paragraph) for b in beats}
+    texts = {b.id: eleven_paragraph(b.paragraph) for b in beats}
     stores = {b.id: store_dir / f"{final_hash(texts[b.id])}.wav" for b in beats}
     todo = [b for b in beats if not stores[b.id].exists()]
     characters = sum(len(texts[b.id]) for b in todo)
