@@ -1,0 +1,505 @@
+#!/usr/bin/env python3
+"""Narration tooling for the Portikus walk-through video (see ../STORYBOARD.md).
+
+  draft      voice every scene with the free local Kokoro voice
+  final      voice every scene with ElevenLabs (spends paid credit)
+  subtitles  write the .srt file and the YouTube chapter list
+
+Only `draft` needs the Kokoro virtual environment; it re-runs itself inside it.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
+STORYBOARD = HERE.parent / "STORYBOARD.md"
+CACHE = REPO / ".cache" / "demo" / "narration"
+VENV = REPO / ".cache" / "demo" / "kokoro-venv"
+
+# Quentin's measured pace: 116 words in 40.594 seconds.
+SECONDS_PER_WORD = 40.594 / 116
+
+KOKORO_VOICE = "am_fenrir"
+KOKORO_SPEED = 1.16
+KOKORO_RATE = 24000
+SENTENCE_GAP = 0.45
+PARAGRAPH_GAP = 0.8
+ESPEAK_LIBRARY = "/usr/lib/x86_64-linux-gnu/libespeak-ng.so.1"
+ESPEAK_DATA = "/usr/lib/x86_64-linux-gnu/espeak-ng-data"
+
+ELEVEN_VOICE = "Aa6nEBJJMKJwJkCx8VU2"
+ELEVEN_MODEL = "eleven_v4"
+ELEVEN_SETTINGS = {
+    "stability": 0.5,
+    "similarity_boost": 0.75,
+    "style": 0,
+    "use_speaker_boost": True,
+    "speed": 1.0,
+}
+ELEVEN_KEY_FILE = Path.home() / ".config" / "foreman" / "elevenlabs.env"
+ELEVEN_API = "https://api.elevenlabs.io/v1"
+
+OUTPUT_RATE = 48000
+CUE_LINE_WIDTH = 42
+MIN_CHAPTER_SECONDS = 10
+MIN_CHAPTERS = 3
+SPECIAL_CHAPTER_TITLES = {"title": "Introduction", "end": "Wrapping up"}
+
+BOLD = re.compile(r"\*\*(.+?)\*\*(,?)")
+HEADING = re.compile(r"^### (?:(Title card)|(End card)|(\d+)\. (.+?))(?: \(\d+ s\))?$")
+SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+EXPECTED_IDS = ["title"] + [f"s{n:02d}" for n in range(1, 21)] + ["end"]
+
+
+@dataclass
+class Scene:
+    id: str
+    title: str
+    paragraphs: list[str]  # raw Markdown, one string per paragraph
+
+
+# ---------------------------------------------------------------- storyboard
+
+
+def parse_storyboard(text: str) -> list[Scene]:
+    headings: list[Scene] = []
+    narration: list[list[str]] = []  # narration lines of each scene, in step with headings
+    inside_scenes = False
+    for line in text.splitlines():
+        if line.startswith("### "):
+            headings.append(_scene_from_heading(line))
+            narration.append([])
+            inside_scenes = True
+        elif line.startswith("## "):
+            inside_scenes = False
+        elif inside_scenes and line.startswith(">"):
+            narration[-1].append(line[1:].strip())
+
+    found = [s.id for s in headings]
+    if found != EXPECTED_IDS:
+        raise ValueError(f"storyboard scene headings are {found}, expected {EXPECTED_IDS}")
+    for scene, lines in zip(headings, narration):
+        scene.paragraphs = _paragraphs(lines)
+        if not scene.paragraphs:
+            raise ValueError(f"scene {scene.id} has no narration")
+    return headings
+
+
+def _scene_from_heading(heading: str) -> Scene:
+    match = HEADING.match(heading)
+    if not match:
+        raise ValueError(f"unrecognised scene heading: {heading!r}")
+    title_card, end_card, number, title = match.groups()
+    if title_card:
+        return Scene("title", "Title card", [])
+    if end_card:
+        return Scene("end", "End card", [])
+    return Scene(f"s{int(number):02d}", title, [])
+
+
+def _paragraphs(lines: list[str]) -> list[str]:
+    paragraphs: list[str] = []
+    current: list[str] = []
+    for line in lines + [""]:
+        if line:
+            current.append(line)
+        elif current:
+            paragraphs.append(" ".join(current))
+            current = []
+    return paragraphs
+
+
+# ------------------------------------------------------------ text clean-ups
+
+
+def plain_paragraph(raw: str) -> str:
+    return BOLD.sub(lambda m: m.group(1) + m.group(2), raw).replace("`", "")
+
+
+def plain_text(paragraphs: list[str]) -> str:
+    return "\n\n".join(plain_paragraph(p) for p in paragraphs)
+
+
+def kokoro_paragraph(raw: str) -> str:
+    # A comma that already follows the name moves inside the quotes, so there is only one.
+    return BOLD.sub(lambda m: f'"[{m.group(1)}](+2),"', raw).replace("`", "")
+
+
+def target_seconds(plain: str) -> float:
+    return len(plain.split()) * SECONDS_PER_WORD
+
+
+def split_sentences(paragraph: str) -> list[str]:
+    return [s for s in SENTENCE_END.split(paragraph.strip()) if s]
+
+
+# ------------------------------------------------------------ shared helpers
+
+
+def digest(parts: dict) -> str:
+    return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
+
+
+def run_ffmpeg(*args: str | Path, stdin: bytes | None = None) -> None:
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *map(str, args)],
+                   input=stdin, check=True)
+
+
+def probe_seconds(path: Path) -> float:
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+         "-of", "default=nw=1:nk=1", str(path)],
+        capture_output=True, text=True, check=True)
+    return float(out.stdout.strip())
+
+
+def publish(store_file: Path, out_file: Path) -> None:
+    out_file.unlink(missing_ok=True)
+    try:
+        os.link(store_file, out_file)
+    except OSError:
+        out_file.write_bytes(store_file.read_bytes())
+
+
+def write_manifest(mode: str, scenes: list[Scene], out_dir: Path, stores: dict[str, Path]) -> Path:
+    entries = []
+    for scene in scenes:
+        clip = out_dir / f"{scene.id}.wav"
+        publish(stores[scene.id], clip)
+        entries.append({
+            "id": scene.id,
+            "title": scene.title,
+            "text": plain_text(scene.paragraphs),
+            "seconds": probe_seconds(clip),
+            "file": str(clip),
+        })
+    manifest = out_dir / "manifest.json"
+    manifest.write_text(json.dumps({"mode": mode, "scenes": entries}, indent=2) + "\n")
+    return manifest
+
+
+def load_scenes() -> list[Scene]:
+    return parse_storyboard(STORYBOARD.read_text())
+
+
+# --------------------------------------------------------------------- draft
+
+
+def draft_hash(scene: Scene) -> str:
+    return digest({
+        "engine": "kokoro-0.9.4",
+        "text": [kokoro_paragraph(p) for p in scene.paragraphs],
+        "voice": KOKORO_VOICE,
+        "speed": KOKORO_SPEED,
+        "sentence_gap": SENTENCE_GAP,
+        "paragraph_gap": PARAGRAPH_GAP,
+        "target_seconds": round(target_seconds(plain_text(scene.paragraphs)), 3),
+        "output_rate": OUTPUT_RATE,
+    })
+
+
+def ensure_kokoro_env() -> None:
+    """Re-run this command inside the Kokoro virtual environment."""
+    if Path(sys.prefix).resolve() == VENV.resolve():
+        return
+    if not (VENV / "bin" / "python").exists():
+        subprocess.run([str(HERE / "setup.sh")], check=True)
+    python = str(VENV / "bin" / "python")
+    os.execv(python, [python, str(Path(__file__).resolve()), *sys.argv[1:]])
+
+
+def cmd_draft() -> int:
+    ensure_kokoro_env()
+    started = time.monotonic()
+    scenes = load_scenes()
+    out_dir = CACHE / "draft"
+    store_dir = out_dir / "by-hash"
+    store_dir.mkdir(parents=True, exist_ok=True)
+
+    stores = {s.id: store_dir / f"{draft_hash(s)}.wav" for s in scenes}
+    todo = [s for s in scenes if not stores[s.id].exists()]
+    print(f"{len(scenes) - len(todo)} clips cached, {len(todo)} to voice")
+
+    if todo:
+        voice = _KokoroVoice()
+        for scene in todo:
+            voice.render(scene, stores[scene.id])
+            print(f"  {scene.id}: voiced", flush=True)
+
+    manifest = write_manifest("draft", scenes, out_dir, stores)
+    total = sum(s["seconds"] for s in json.loads(manifest.read_text())["scenes"])
+    print(f"wrote {manifest}")
+    print(f"total {total:.1f} s in {time.monotonic() - started:.1f} s")
+    return 0
+
+
+class _KokoroVoice:
+    def __init__(self) -> None:
+        import numpy
+        import torch
+        from kokoro import KPipeline
+        from phonemizer.backend.espeak.wrapper import EspeakWrapper
+
+        if not Path(ESPEAK_LIBRARY).exists():
+            raise SystemExit(f"{ESPEAK_LIBRARY} not found; install it with: sudo apt install espeak-ng")
+        # espeakng_loader bakes in a data path that does not exist here.
+        EspeakWrapper.set_library(ESPEAK_LIBRARY)
+        EspeakWrapper.set_data_path(ESPEAK_DATA)
+
+        self.numpy = numpy
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        print(f"Kokoro on {device}", flush=True)
+        self.pipeline = KPipeline(lang_code=KOKORO_VOICE[0], device=device)
+
+    def render(self, scene: Scene, store_file: Path) -> None:
+        import soundfile
+
+        np = self.numpy
+        pieces = []
+        for number, paragraph in enumerate(scene.paragraphs):
+            if number:
+                pieces.append(self._silence(PARAGRAPH_GAP))
+            for index, sentence in enumerate(split_sentences(kokoro_paragraph(paragraph))):
+                if index:
+                    pieces.append(self._silence(SENTENCE_GAP))
+                for _, _, audio in self.pipeline(sentence, voice=KOKORO_VOICE, speed=KOKORO_SPEED,
+                                                 split_pattern=None):
+                    pieces.append(audio.detach().cpu().numpy())
+        samples = np.concatenate(pieces)
+
+        target = target_seconds(plain_text(scene.paragraphs))
+        tempo = (len(samples) / KOKORO_RATE) / target
+        if not 0.5 <= tempo <= 2.0:
+            raise SystemExit(f"{scene.id}: needs tempo {tempo:.2f}, outside ffmpeg atempo's 0.5 to 2.0")
+        with tempfile.TemporaryDirectory(dir=store_file.parent) as tmp:
+            raw = Path(tmp) / "raw.wav"
+            fitted = Path(tmp) / "fitted.wav"
+            soundfile.write(raw, samples, KOKORO_RATE)
+            run_ffmpeg("-i", raw, "-af", f"atempo={tempo:.6f}", "-ar", OUTPUT_RATE, "-ac", 1, fitted)
+            fitted.replace(store_file)
+
+    def _silence(self, seconds: float):
+        return self.numpy.zeros(int(KOKORO_RATE * seconds), dtype=self.numpy.float32)
+
+
+# --------------------------------------------------------------------- final
+
+
+def final_hash(text: str) -> str:
+    return digest({"text": text, "voice": ELEVEN_VOICE, "model": ELEVEN_MODEL,
+                   "settings": ELEVEN_SETTINGS})
+
+
+def read_api_key() -> str:
+    for line in ELEVEN_KEY_FILE.read_text().splitlines():
+        name, _, value = line.removeprefix("export ").partition("=")
+        if name.strip() == "ELEVENLABS_API_KEY":
+            return value.strip().strip("'\"")
+    raise SystemExit(f"ELEVENLABS_API_KEY not found in {ELEVEN_KEY_FILE}")
+
+
+def _request(key: str, url: str, body: dict | None = None) -> bytes:
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(body).encode() if body is not None else None,
+        headers={"xi-api-key": key, "Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=300) as response:
+            return response.read()
+    except urllib.error.HTTPError as error:
+        raise SystemExit(f"ElevenLabs answered {error.code}: {error.read()[:300].decode(errors='replace')}")
+
+
+def remaining_characters(key: str) -> int:
+    info = json.loads(_request(key, f"{ELEVEN_API}/user/subscription"))
+    return info["character_limit"] - info["character_count"]
+
+
+def synthesize(key: str, text: str) -> bytes:
+    return _request(
+        key,
+        f"{ELEVEN_API}/text-to-speech/{ELEVEN_VOICE}?output_format=mp3_44100_128",
+        {"text": text, "model_id": ELEVEN_MODEL, "voice_settings": ELEVEN_SETTINGS},
+    )
+
+
+def cmd_final(yes: bool, dry_run: bool) -> int:
+    if os.environ.get("NARRATION") != "final":
+        print("final spends ElevenLabs credit. Set NARRATION=final to run it.", file=sys.stderr)
+        return 2
+
+    scenes = load_scenes()
+    out_dir = CACHE / "final"
+    store_dir = out_dir / "by-hash"
+    texts = {s.id: plain_text(s.paragraphs) for s in scenes}
+    stores = {s.id: store_dir / f"{final_hash(texts[s.id])}.wav" for s in scenes}
+    todo = [s for s in scenes if not stores[s.id].exists()]
+    characters = sum(len(texts[s.id]) for s in todo)
+
+    for scene in scenes:
+        state = "would voice" if scene in todo else "cached"
+        print(f"  {scene.id:6} {len(texts[scene.id]):5} characters  {state}")
+    print(f"{len(todo)} of {len(scenes)} scenes to voice: {characters} characters")
+
+    if todo:
+        key = read_api_key()
+        left = remaining_characters(key)
+        print(f"account has {left} characters left")
+        if dry_run:
+            return 0
+        if characters > left:
+            print("not enough characters left; nothing sent", file=sys.stderr)
+            return 1
+        if not yes:
+            print("add --yes to send them", file=sys.stderr)
+            return 2
+    elif dry_run:
+        return 0
+
+    store_dir.mkdir(parents=True, exist_ok=True)
+    for scene in todo:
+        mp3 = synthesize(key, texts[scene.id])
+        partial = stores[scene.id].with_suffix(".partial.wav")
+        run_ffmpeg("-i", "pipe:0", "-ar", OUTPUT_RATE, "-ac", 1, partial, stdin=mp3)
+        partial.replace(stores[scene.id])
+        print(f"  {scene.id}: voiced", flush=True)
+
+    manifest = write_manifest("final", scenes, out_dir, stores)
+    print(f"wrote {manifest}")
+    return 0
+
+
+# ----------------------------------------------------------------- subtitles
+
+
+def wrap_cue(text: str) -> str | None:
+    """Return the text on one or two lines of at most 42 characters, or None."""
+    if len(text) <= CUE_LINE_WIDTH:
+        return text
+    best = None
+    for match in re.finditer(" ", text):
+        first, second = text[:match.start()], text[match.end():]
+        if max(len(first), len(second)) <= CUE_LINE_WIDTH:
+            if best is None or max(len(first), len(second)) < best[0]:
+                best = (max(len(first), len(second)), f"{first}\n{second}")
+    return best[1] if best else None
+
+
+def split_cue(sentence: str) -> list[str]:
+    """Split a sentence into pieces that each fit on two lines."""
+    if wrap_cue(sentence) is not None:
+        return [sentence]
+    middle = len(sentence) / 2
+    # Prefer a comma, unless it would leave a very short piece.
+    commas = [m.end() for m in re.finditer(",", sentence) if 20 <= m.end() <= len(sentence) - 20]
+    spaces = [m.end() for m in re.finditer(" ", sentence)]
+    cut = min(commas or spaces, key=lambda position: abs(position - middle))
+    return split_cue(sentence[:cut].strip()) + split_cue(sentence[cut:].strip())
+
+
+def scene_cues(text: str) -> list[str]:
+    cues = []
+    for paragraph in text.split("\n\n"):
+        for sentence in split_sentences(paragraph):
+            cues.extend(split_cue(sentence))
+    return cues
+
+
+def srt_time(milliseconds: int) -> str:
+    seconds, ms = divmod(milliseconds, 1000)
+    minutes, seconds = divmod(seconds, 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours:02}:{minutes:02}:{seconds:02},{ms:03}"
+
+
+def build_srt(timeline: list[dict], clips: dict[str, dict]) -> str:
+    blocks = []
+    for entry in timeline:
+        clip = clips[entry["id"]]
+        cues = scene_cues(clip["text"])
+        weights = [len(c) for c in cues]
+        total = sum(weights)
+        done = 0
+        previous = round(entry["start"] * 1000)
+        for cue, weight in zip(cues, weights):
+            done += weight
+            end = round((entry["start"] + clip["seconds"] * done / total) * 1000)
+            blocks.append(f"{len(blocks) + 1}\n{srt_time(previous)} --> {srt_time(end)}\n{wrap_cue(cue)}\n")
+            previous = end
+    return "\n".join(blocks)
+
+
+def build_chapters(timeline: list[dict], clips: dict[str, dict]) -> list[tuple[int, str]]:
+    """Return (start second, title) pairs that YouTube accepts as chapters."""
+    end_of_video = timeline[-1]["end"]
+    chapters: list[tuple[float, str]] = []
+    for index, entry in enumerate(timeline):
+        following = timeline[index + 1]["start"] if index + 1 < len(timeline) else end_of_video
+        title = SPECIAL_CHAPTER_TITLES.get(entry["id"], clips[entry["id"]]["title"])
+        # A short scene joins the chapter before it; a short first scene joins the next one.
+        if following - entry["start"] < MIN_CHAPTER_SECONDS and chapters:
+            continue
+        chapters.append((entry["start"], title))
+    if len(chapters) > 1 and chapters[1][0] - chapters[0][0] < MIN_CHAPTER_SECONDS:
+        del chapters[1]
+    if len(chapters) < MIN_CHAPTERS:
+        raise SystemExit(f"only {len(chapters)} chapters of at least {MIN_CHAPTER_SECONDS} s; YouTube needs {MIN_CHAPTERS}")
+    return [(0 if i == 0 else int(start), title) for i, (start, title) in enumerate(chapters)]
+
+
+def chapter_line(start: int, title: str) -> str:
+    return f"{start // 60}:{start % 60:02} {title}"
+
+
+def cmd_subtitles(timeline_path: Path, manifest_path: Path, out_srt: Path, out_chapters: Path) -> int:
+    timeline = json.loads(timeline_path.read_text())["scenes"]
+    clips = {s["id"]: s for s in json.loads(manifest_path.read_text())["scenes"]}
+    missing = [e["id"] for e in timeline if e["id"] not in clips]
+    if missing:
+        raise SystemExit(f"timeline scenes missing from the manifest: {missing}")
+    out_srt.write_text(build_srt(timeline, clips))
+    chapters = build_chapters(timeline, clips)
+    out_chapters.write_text("\n".join(chapter_line(s, t) for s, t in chapters) + "\n")
+    print(f"wrote {out_srt} and {out_chapters}")
+    return 0
+
+
+# ---------------------------------------------------------------------- main
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("draft", help="voice every scene with Kokoro (free, local)")
+    final = commands.add_parser("final", help="voice every scene with ElevenLabs (spends credit)")
+    final.add_argument("--yes", action="store_true", help="send the text after seeing the cost")
+    final.add_argument("--dry-run", action="store_true", help="list what would be voiced and stop")
+    subtitles = commands.add_parser("subtitles", help="write the .srt file and chapter list")
+    subtitles.add_argument("--timeline", type=Path, required=True)
+    subtitles.add_argument("--manifest", type=Path, required=True)
+    subtitles.add_argument("--out-srt", type=Path, required=True)
+    subtitles.add_argument("--out-chapters", type=Path, required=True)
+    args = parser.parse_args(argv)
+
+    if args.command == "draft":
+        return cmd_draft()
+    if args.command == "final":
+        return cmd_final(args.yes, args.dry_run)
+    return cmd_subtitles(args.timeline, args.manifest, args.out_srt, args.out_chapters)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
