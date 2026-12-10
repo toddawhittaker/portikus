@@ -14,7 +14,7 @@ test.describe("running details", () => {
 				addresses: ["127.0.0.1"],
 				process: {
 					pid: 4242,
-					command: "MainThread",
+					command: "python",
 					commandLine: "python server.py",
 				},
 			},
@@ -41,7 +41,7 @@ test.describe("running details", () => {
 		await expect(details).toContainText("3000");
 		await expect(details).toContainText("127.0.0.1");
 		await expect(details).toContainText("4242");
-		await expect(details).toContainText("MainThread");
+		await expect(details).toContainText("python");
 		await expect(details).toContainText("python server.py");
 
 		await page

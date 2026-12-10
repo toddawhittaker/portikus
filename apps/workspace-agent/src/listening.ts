@@ -57,6 +57,17 @@ function probeAddress(address: string): string {
 	return address;
 }
 
+/**
+ * The program name for a student's own process: the basename of the command
+ * line's first word, with no arguments. `/proc/<pid>/comm` is a thread name, so
+ * every Node server reads `MainThread`; the command line says `node`.
+ */
+function programLabel(commandLine: string | undefined): string | undefined {
+	const first = commandLine?.split(" ", 1)[0];
+	const name = first?.slice(first.lastIndexOf("/") + 1);
+	return name ? name : undefined;
+}
+
 /** What one scan read, shared by every port's row. */
 interface ScanFacts {
 	owners: Map<string, SocketOwner | null>;
@@ -564,7 +575,7 @@ export class ListeningMonitor {
 				? {
 						process: {
 							pid: owner.pid,
-							command: owner.command,
+							command: programLabel(commandLine) ?? owner.command,
 							...(commandLine !== undefined ? { commandLine } : {}),
 						},
 					}

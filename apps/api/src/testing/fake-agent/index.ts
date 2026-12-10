@@ -105,6 +105,8 @@ export interface FakeAgent {
 	search: Map<string, SearchMatch[]>;
 	/** Searches the fake saw cancelled by the caller hanging up. */
 	readonly searchAborted: number;
+	/** Download size checks the fake saw cancelled by the caller hanging up. */
+	readonly downloadChecksAborted: number;
 	/** How many `GET /health` calls the fake answered. */
 	readonly healthHits: number;
 	/** How many `GET /terminals/last-exit` calls the fake answered. */
@@ -358,6 +360,9 @@ export async function startFakeAgent(
 		logLevels,
 		get searchAborted() {
 			return flags.searchAborted;
+		},
+		get downloadChecksAborted() {
+			return flags.downloadChecksAborted;
 		},
 		get healthHits() {
 			return flags.healthHits;
