@@ -10,10 +10,11 @@ import {
 	totpCode,
 	totpStep,
 } from "@portikus/auth/testing";
+import { createDb } from "@portikus/db";
 import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
-import { sql } from "kysely";
+import { SelectQueryNode, sql, TableNode } from "kysely";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { toAuthOptions } from "../auth-options.js";
 import { ROUTE_POLICY } from "../route-policy.js";
@@ -712,5 +713,154 @@ dbDescribe("the proof itself", () => {
 		expect(res.json().code).toBe("SECOND_FACTOR_REQUIRED");
 		const id = hashSessionToken(jar.get("portikus_session") ?? "");
 		expect((await stepUpState(testDb.db, id)).owed).toBe(false);
+	});
+});
+
+dbDescribe("a session that vanishes before the step-up check", () => {
+	const REVOKE = `/admin/agent-keys/${NOBODY}/openai`;
+
+	/**
+	 * A server whose database deletes the caller's session row right after the
+	 * auth hook has read it: the gap between the auth hook and the step-up
+	 * preHandler (SPEC.md section 5.3).
+	 */
+	async function appThatRevokesMidRequest(userId: string) {
+		const config = testConfig(mock.issuer);
+		const sessionReads = new Set<unknown>();
+		let revoked = false;
+		const racing = buildServer({
+			db: testDb.db.withPlugin({
+				transformQuery({ node, queryId }) {
+					if (
+						SelectQueryNode.is(node) &&
+						node.from?.froms.some(
+							(from) => TableNode.is(from) && from.table.identifier.name === "sessions",
+						)
+					) {
+						sessionReads.add(queryId);
+					}
+					return node;
+				},
+				async transformResult({ result, queryId }) {
+					if (!revoked && sessionReads.has(queryId)) {
+						revoked = true;
+						await testDb.db
+							.deleteFrom("sessions")
+							.where("user_id", "=", userId)
+							.execute();
+					}
+					return result;
+				},
+			}),
+			config,
+			logger: collectingLogger("debug").logger,
+			oidc: createOidcClient(toAuthOptions(config)),
+			dex: stubDex().dex,
+		});
+		await racing.ready();
+		return racing;
+	}
+
+	test("a session revoked mid-request is refused, not let through", async () => {
+		const admin = await localAdministrator(app, testDb.db);
+		const racing = await appThatRevokesMidRequest(admin.id);
+		try {
+			const res = await sendAs(racing, admin.jar, "DELETE", REVOKE);
+			expect(res.statusCode, res.body).toBe(401);
+			expect(res.json().code).toBe("UNAUTHORIZED");
+		} finally {
+			await racing.close();
+		}
+	});
+
+	test("a session that is present and stepped up still passes", async () => {
+		const admin = await localAdministrator(app, testDb.db);
+		await proveStepUp(app, admin);
+		const res = await sendAs(app, admin.jar, "DELETE", REVOKE);
+		expect(res.statusCode, res.body).toBe(404);
+		expect(res.json().code).toBe("NOT_FOUND");
+	});
+
+	test("a session that is present and not stepped up gets the step-up answer", async () => {
+		const admin = await localAdministrator(app, testDb.db);
+		await ageProof(testDb.db, admin.id);
+		const res = await sendAs(app, admin.jar, "DELETE", REVOKE);
+		expect(res.statusCode, res.body).toBe(403);
+		expect(res.json().code).toBe("STEP_UP_REQUIRED");
+	});
+});
+
+dbDescribe("a re-enable that races a role change (SPEC.md section 5.3, #2761)", () => {
+	test("the step-up check reads on the re-enable's own connection, so one free connection is enough", async () => {
+		const admin = await localAdministrator(app, testDb.db);
+		await ageProof(testDb.db, admin.id);
+		const target = await staffTarget();
+		const config = testConfig(mock.issuer);
+		const oneConnection = createDb(process.env.TEST_DATABASE_URL as string, 1);
+		const narrow = buildServer({
+			db: oneConnection,
+			config,
+			logger: collectingLogger("debug").logger,
+			oidc: createOidcClient(toAuthOptions(config)),
+			dex: stubDex().dex,
+		});
+		await narrow.ready();
+		try {
+			// A second pool connection taken while the row lock is held would wait out the pool timeout.
+			const res = await sendAs(
+				narrow,
+				admin.jar,
+				"POST",
+				`/admin/users/${target}/enable`,
+			);
+			expect(res.json().code, res.body).toBe("STEP_UP_REQUIRED");
+		} finally {
+			await narrow.close();
+			await oneConnection.destroy();
+		}
+	});
+
+	test("a student made staff while the re-enable waits still needs a proof", async () => {
+		const admin = await localAdministrator(app, testDb.db);
+		await ageProof(testDb.db, admin.id);
+		const target = await staffTarget("student");
+		let res: Awaited<ReturnType<typeof sendAs>> | undefined;
+		await testDb.db.transaction().execute(async (trx) => {
+			await trx
+				.selectFrom("users")
+				.select("id")
+				.where("id", "=", target)
+				.forUpdate()
+				.execute();
+			const sent = sendAs(app, admin.jar, "POST", `/admin/users/${target}/enable`);
+			sent.then((r) => {
+				res = r;
+			});
+			// Wait until the request is held by the row lock, then make the target staff.
+			await vi.waitFor(
+				async () => {
+					const { rows } = await sql<{ n: number }>`select count(*)::int as n
+						from pg_stat_activity
+						where datname = current_database() and wait_event_type = 'Lock'`.execute(
+						testDb.db,
+					);
+					expect(rows[0]?.n ?? 0).toBeGreaterThan(0);
+				},
+				{ timeout: 5000 },
+			);
+			await trx
+				.updateTable("users")
+				.set({ role: "instructor" })
+				.where("id", "=", target)
+				.execute();
+		});
+		await vi.waitFor(() => expect(res).toBeDefined(), { timeout: 5000 });
+		expect(res?.json().code, res?.body).toBe("STEP_UP_REQUIRED");
+		const row = await testDb.db
+			.selectFrom("users")
+			.select("disabled_at")
+			.where("id", "=", target)
+			.executeTakeFirstOrThrow();
+		expect(row.disabled_at).not.toBeNull();
 	});
 });

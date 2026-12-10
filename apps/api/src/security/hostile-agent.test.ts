@@ -1,3 +1,4 @@
+import type { Socket } from "node:net";
 import { Readable } from "node:stream";
 import websocket from "@fastify/websocket";
 import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
@@ -49,6 +50,8 @@ interface Behaviour {
 	eventsFrame: string | null;
 	/** Sent over and over on the listening events socket. */
 	listeningFrame: string | null;
+	/** Builds a new listening frame for each send, several per tick, when set. */
+	listeningFlood: ((n: number) => string) | null;
 	forwardAddress: string;
 	/** The status and body `POST /processes/:pid/stop` answers with. */
 	processStop: [number, unknown];
@@ -67,6 +70,7 @@ function calm(): Behaviour {
 		attachFrame: null,
 		eventsFrame: null,
 		listeningFrame: null,
+		listeningFlood: null,
 		forwardAddress: "127.0.0.1",
 		processStop: [200, { pid: 7, exited: true }],
 		asides: { folders: [] },
@@ -168,9 +172,15 @@ async function startHostileAgent(host: string, port = 0): Promise<HostileAgent> 
 	});
 	app.get("/listening/events", { websocket: true }, (socket) => {
 		// The API may connect before a test sets the list, so keep repeating it.
+		let sent = 0;
 		const timer = setInterval(() => {
 			if (agent.behaviour.listeningFrame !== null) {
 				socket.send(agent.behaviour.listeningFrame);
+			}
+			const flood = agent.behaviour.listeningFlood;
+			// Stay under the API's read speed, so the flood lands on its send side.
+			if (flood && socket.bufferedAmount < 4 * MIB) {
+				for (let i = 0; i < 5; i += 1) socket.send(flood(sent++));
 			}
 		}, 50);
 		socket.on("close", () => clearInterval(timer));
@@ -583,6 +593,95 @@ dbTest(
 		const authorized = await authorize();
 		expect(authorized.statusCode).toBe(200);
 		expect(authorized.headers["x-portikus-upstream"]).toBe("127.0.0.1:3000");
+	},
+);
+
+/** A list of 900 listeners, about 0.9 MB, different for every `n`. */
+function bigListeningFrame(n: number): string {
+	const at = new Date().toISOString();
+	return JSON.stringify({
+		type: "workspace.listening-services.changed",
+		observedAt: at,
+		services: Array.from({ length: 900 }, (_, index) => ({
+			port: 1000 + index,
+			addresses: ["0.0.0.0"],
+			protocolHint: "http",
+			previewReachability: "reachable",
+			process: {
+				pid: 7,
+				command: "node",
+				commandLine: `serve ${n} ${"x".repeat(780)}`,
+			},
+			observedAt: at,
+		})),
+	});
+}
+
+/** What the API has queued on its browser sockets, and how many are still open. */
+function apiSocketState(): { buffered: number; open: number } {
+	let buffered = 0;
+	let open = 0;
+	for (const client of world.app.websocketServer.clients) {
+		buffered += client.bufferedAmount;
+		if (client.readyState === client.OPEN) open += 1;
+	}
+	return { buffered, open };
+}
+
+dbTest(
+	"a listening flood to a socket that never reads stays bounded and closes it",
+	{ timeout: 40_000 },
+	async () => {
+		const path = `/workspaces/${workspaceId}/ws`;
+		const stalled = await browserSocket(path, alice);
+		const reader = await browserSocket(path, alice);
+		// The stalled browser stops reading: nothing it is sent is taken off the wire.
+		(stalled.ws as unknown as { _socket: Socket })._socket.pause();
+
+		let peak = 0;
+		const sample = setInterval(() => {
+			peak = Math.max(peak, apiSocketState().buffered);
+		}, 20);
+		try {
+			hostile.behaviour.listeningFlood = bigListeningFrame;
+			// Only the reader is left open: the stalled socket fell behind and was closed.
+			await expect
+				.poll(() => apiSocketState().open, { timeout: 25_000, interval: 100 })
+				.toBe(1);
+		} finally {
+			hostile.behaviour.listeningFlood = null;
+			clearInterval(sample);
+		}
+		// One held-back send per socket at most: the high-water mark plus a frame each.
+		expect(peak).toBeLessThan(8 * MIB);
+		await healthy();
+
+		// The socket that reads still ends on the newest list.
+		const listed = async () =>
+			(
+				await world.app.inject({
+					method: "GET",
+					url: `/workspaces/${workspaceId}/listening`,
+					headers: { cookie: alice.cookieHeader() },
+				})
+			).json().services;
+		const lastListing = () => {
+			for (const frame of [...reader.frames].reverse()) {
+				const message = JSON.parse(frame.toString());
+				if (message.type === "listening-services") return message.services;
+			}
+			return null;
+		};
+		await expect
+			.poll(
+				async () => JSON.stringify(lastListing()) === JSON.stringify(await listed()),
+				{
+					timeout: 5000,
+				},
+			)
+			.toBe(true);
+		reader.ws.close();
+		stalled.ws.terminate();
 	},
 );
 

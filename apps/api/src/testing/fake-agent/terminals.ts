@@ -16,6 +16,7 @@ export function registerTerminalRoutes(app: FastifyInstance, s: FakeAgentState):
 		buildOf,
 		terminalsExit,
 		keyOf,
+		refusedCwds,
 	} = s;
 	// The terminals unit's exit record, per workspace key (SPEC.md §9.7). A
 	// test stages a restart: the record is written and the terminals are gone.
@@ -82,6 +83,13 @@ export function registerTerminalRoutes(app: FastifyInstance, s: FakeAgentState):
 		})),
 	}));
 
+	// A browser test names a folder the agent refuses, and the words it uses.
+	app.post("/__test/refused-cwd", async (request, reply) => {
+		const body = request.body as { cwd: string; message: string };
+		refusedCwds.set(body.cwd, body.message);
+		return reply.status(204).send();
+	});
+
 	app.post("/terminals", async (request, reply) => {
 		if (flags.failCreateWith) {
 			const code = flags.failCreateWith;
@@ -98,6 +106,12 @@ export function registerTerminalRoutes(app: FastifyInstance, s: FakeAgentState):
 			agent?: string;
 			institutionalEnv?: Record<string, string>;
 		};
+		const refusal = refusedCwds.get(body.cwd);
+		if (refusal !== undefined) {
+			return reply
+				.status(400)
+				.send({ error: { code: "INVALID_CWD", message: refusal } });
+		}
 		creates.push(body);
 		// The theme is kept so a test can check it reached here.
 		terminals.set(body.id, {

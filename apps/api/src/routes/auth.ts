@@ -30,11 +30,21 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { toAuthOptions } from "../auth-options.js";
 import type { ServerDeps } from "../deps.js";
 import { revokeSessionPreviewSessions } from "../preview/store.js";
-import { completeSignIn, requestMetadata } from "../sessions/start-session.js";
+import { endCurrentSession } from "../sessions/rotate.js";
+import {
+	completeSignIn,
+	refuseBoundElsewhere,
+	requestMetadata,
+} from "../sessions/start-session.js";
 import { finishSigninTest, signinTestOf, upstreamIssuerOf } from "../site/signin.js";
 import { readSiteView } from "../site/view.js";
 
 const DENIED_MESSAGE = "Your account is not authorized to use Portikus";
+const SIGNIN_UNAVAILABLE_MESSAGE =
+	"Sign-in is unavailable: the install's sign-in settings cannot be read. Tell your administrator.";
+
+/** A production install whose site view cannot be read, so the upstream cannot be checked. */
+const UNREADABLE = Symbol("site view unreadable");
 
 /** Log the library's error name and code, never its message, which can carry a code or token (STACK.md section 15). */
 function logOidcFailure(request: FastifyRequest, error: OidcError): void {
@@ -202,6 +212,11 @@ export function registerAuthRoutes(
 			return fail(reply, 403, "FORBIDDEN", DENIED_MESSAGE);
 		}
 
+		const upstream = await upstreamNamespace(identity);
+		if (upstream === UNREADABLE) {
+			await siteViewRefusal(request, identity);
+			return fail(reply, 503, "INTERNAL", SIGNIN_UNAVAILABLE_MESSAGE);
+		}
 		const signedIn = await completeSignIn(db, auth, reply, {
 			identity,
 			role,
@@ -209,10 +224,7 @@ export function registerAuthRoutes(
 			loginMetadata: requestMetadata(request),
 			roleChangeMetadata: { source: "oidc" },
 			emailVerified: claims.email_verified === true,
-			upstreamIssuer: upstreamIssuerOf(
-				await readSiteView(config.SITE_VIEW_FILE),
-				identity,
-			),
+			upstreamIssuer: upstream,
 		});
 		// The web app's page tells them to ask for an invitation (SPEC.md §24.13).
 		if (!signedIn.ok && signedIn.reason === "not_invited") {
@@ -227,6 +239,46 @@ export function registerAuthRoutes(
 		if (request.sessionToken) await endSession(request.sessionToken);
 		rememberConnector(reply, identity);
 		return reply.redirect("/", 302);
+	}
+
+	/**
+	 * The upstream namespace a sign-in comes through (SPEC.md §24.13), or
+	 * UNREADABLE when production cannot read the site view to tell. A local
+	 * password is always `local`, so the local administrator can still sign
+	 * in to repair the install. A development install has no view and checks
+	 * nothing.
+	 */
+	async function upstreamNamespace(identity: {
+		issuer: string;
+		subject: string;
+	}): Promise<string | null | typeof UNREADABLE> {
+		const view = await readSiteView(config.SITE_VIEW_FILE);
+		if (view || config.NODE_ENV !== "production") {
+			return upstreamIssuerOf(view, identity);
+		}
+		if (identity.issuer !== DEX_ACCOUNT_ISSUER) return null;
+		const connector = dexConnectorId(identity.subject);
+		if (connector === null) return null;
+		return connector === "local" ? "local" : UNREADABLE;
+	}
+
+	/** Audit and log a sign-in refused because the site view could not be read. */
+	async function siteViewRefusal(
+		request: FastifyRequest,
+		identity: { subject: string },
+	): Promise<void> {
+		request.log.error(
+			{ file: config.SITE_VIEW_FILE },
+			"sign-in refused: the site view is missing or unreadable",
+		);
+		// Prefix the subject so a crafted one cannot look like `user:<uuid>`.
+		await recordAudit(db, {
+			actor: `subject:${identity.subject}`,
+			target: identity.subject,
+			action: "auth.login",
+			result: "denied",
+			metadata: { ...requestMetadata(request), reason: "site_view_unreadable" },
+		});
 	}
 
 	/** Remember the Dex connector this person used, for the next sign-in. */
@@ -306,6 +358,19 @@ export function registerAuthRoutes(
 			.executeTakeFirst();
 		if (!sso) return refuse("no_account", "denied", null);
 		if (sso.disabled_at !== null) return refuse("not_authorized", "denied", sso.id);
+		// The account must belong to this upstream, as at sign-in (SPEC.md §24.13).
+		const upstream = await upstreamNamespace(completed.identity);
+		if (upstream === UNREADABLE) {
+			await siteViewRefusal(request, completed.identity);
+			return refuse("not_authorized", "denied", sso.id);
+		}
+		const elsewhere = await refuseBoundElsewhere(
+			db,
+			completed.identity,
+			upstream,
+			requestMetadata(request),
+		);
+		if (elsewhere) return refuse("not_authorized", "denied", sso.id);
 
 		const course = await db
 			.selectFrom("users")
@@ -330,20 +395,27 @@ export function registerAuthRoutes(
 		return reply.redirect("/link", 302);
 	}
 
-	async function endSession(token: string): Promise<void> {
-		// A preview session lives with the main one, so ending it ends that
-		// too (BROWSER-HANDLING.md §9.2). The row would go with the cascade
-		// below anyway; revoking first makes the intent explicit and leaves
-		// no window where the preview still authorizes.
-		await revokeSessionPreviewSessions(db, token);
-		await deleteSession(db, token);
+	/** End the token's session at its newest ID; the account's id, or null when there was none. */
+	function endSession(token: string): Promise<string | null> {
+		return endCurrentSession(token, async (current) => {
+			// A preview session lives with the main one, so ending it ends that
+			// too (BROWSER-HANDLING.md §9.2). The row would go with the cascade
+			// below anyway; revoking first makes the intent explicit and leaves
+			// no window where the preview still authorizes.
+			await revokeSessionPreviewSessions(db, current);
+			return deleteSession(db, current);
+		});
 	}
 
 	app.post("/auth/logout", async (request, reply) => {
-		const user = request.user;
-		if (request.sessionToken) await endSession(request.sessionToken);
-		if (user) {
-			await audit(request, "auth.logout", `user:${user.id}`, user.id, "ok");
+		// A cookie a new ID has just replaced, or is replacing, still ends its
+		// session, as the browser may have sent it before the new cookie
+		// arrived (SPEC.md §5.3). Any other cookie that found no session ends
+		// nothing.
+		const token = request.sessionToken ?? request.cookies[sessionCookie] ?? null;
+		const userId = token ? await endSession(token) : null;
+		if (userId) {
+			await audit(request, "auth.logout", `user:${userId}`, userId, "ok");
 		}
 		reply.clearCookie(sessionCookie, sessionCookieOptions(auth));
 		return reply.redirect("/", 303);

@@ -65,7 +65,30 @@ export async function locate(
 	options: { follow: boolean; noLinks?: boolean },
 ): Promise<Located> {
 	if (relPath !== "" && !ProjectPath.safeParse(relPath).success) throw invalid();
-	const walk = new Walk(project, segments(relPath));
+	return walkTo(new Walk(project, segments(relPath)), options);
+}
+
+/** A held folder that walks stay inside, and that closes what they open. */
+export type WalkRoot = Pick<OpenProject, "dir" | "adopt">;
+
+/**
+ * Find `relPath`, following every link, in a folder `walked` (names below
+ * `root`) that is already held open as `start`. Links are resolved from held
+ * handles the same way as in a project, so nothing outside `root` is
+ * reached, and a folder swapped for a link mid-walk is never entered.
+ */
+export async function locateFrom(
+	root: WalkRoot,
+	start: { dir: FileHandle; walked: readonly string[] },
+	relPath: string,
+): Promise<Located> {
+	return walkTo(new Walk(root, segments(relPath), start), { follow: true });
+}
+
+async function walkTo(
+	walk: Walk,
+	options: { follow: boolean; noLinks?: boolean },
+): Promise<Located> {
 	for (let name = walk.next(); name !== undefined; name = walk.next()) {
 		if (name === "..") {
 			await walk.up();
@@ -105,14 +128,19 @@ export async function locate(
 /** Where a walk has got to: the real folders passed, and the names still to go. */
 class Walk {
 	current: FileHandle;
-	private readonly walked: string[] = [];
+	private readonly walked: string[];
 	private hops = 0;
 
 	constructor(
-		private readonly project: OpenProject,
+		private readonly project: WalkRoot,
 		private pending: string[],
+		start: { dir: FileHandle; walked: readonly string[] } = {
+			dir: project.dir,
+			walked: [],
+		},
 	) {
-		this.current = project.dir;
+		this.current = start.dir;
+		this.walked = [...start.walked];
 	}
 
 	next(): string | undefined {
@@ -175,7 +203,7 @@ async function openDir(parent: FileHandle, name: string): Promise<FileHandle> {
 
 /** The folder `walked` below the project, opened again from the project's handle. */
 async function reopen(
-	project: OpenProject,
+	project: WalkRoot,
 	walked: readonly string[],
 ): Promise<FileHandle> {
 	let current = project.dir;

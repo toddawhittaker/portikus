@@ -429,3 +429,61 @@ dbDescribe("revoking or expiring a key lists and undoes its staff changes", () =
 		expect(res.statusCode).toBe(403);
 	});
 });
+
+dbDescribe(
+	"a key's re-enable that races a role change (SPEC.md sections 20.4, 24.11, #2761)",
+	() => {
+		test("a student made staff while it waits is alerted and can be undone", async () => {
+			const carol = await signIn("carol");
+			const ivy = await signIn("ivy");
+			await testDb.db
+				.updateTable("users")
+				.set({
+					role: "student",
+					granted_role: null,
+					disabled_at: new Date().toISOString(),
+				})
+				.where("id", "=", ivy.id)
+				.execute();
+			const key = await makeKey(carol.id);
+			let status: number | undefined;
+			await testDb.db.transaction().execute(async (trx) => {
+				await trx
+					.selectFrom("users")
+					.select("id")
+					.where("id", "=", ivy.id)
+					.forUpdate()
+					.execute();
+				withKey(key.secret, `/admin/users/${ivy.id}/enable`).then((r) => {
+					status = r.statusCode;
+				});
+				// Wait until the request is held by the row lock, then make the target staff.
+				await expect
+					.poll(
+						async () => {
+							const { rows } = await sql<{ n: number }>`select count(*)::int as n
+							from pg_stat_activity
+							where datname = current_database() and wait_event_type = 'Lock'`.execute(
+								testDb.db,
+							);
+							return rows[0]?.n ?? 0;
+						},
+						{ timeout: 5000 },
+					)
+					.toBeGreaterThan(0);
+				await trx
+					.updateTable("users")
+					.set({ role: "instructor" })
+					.where("id", "=", ivy.id)
+					.execute();
+			});
+			await expect.poll(() => status, { timeout: 5000 }).toBe(200);
+			const bodies = (await keyAlerts(carol.id)).map((a) => a.body);
+			expect(bodies).toEqual([
+				expect.stringContaining("re-enabled the staff account of"),
+			]);
+			const listed = await listKeyStaffChanges(testDb.db, { keyId: key.id });
+			expect(listed.map((c) => c.kind)).toEqual(["reenable"]);
+		});
+	},
+);

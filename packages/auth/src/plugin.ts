@@ -4,7 +4,6 @@ import {
 	ASSISTANT_MARK,
 	type AuditArrival,
 	auditArrival,
-	auditRequestId,
 	type Database,
 } from "@portikus/db";
 import type { FastifyReply, FastifyRequest, preHandlerAsyncHookHandler } from "fastify";
@@ -350,8 +349,8 @@ export const authPlugin = fp<AuthPluginOptions>(
 		app.decorateRequest("apiKey", null);
 		app.decorate("sessionCookieName", sessionCookie);
 
-		// Every audit row written while serving the request records how it arrived
-		// and the request's ID, the `reqId` on its log lines.
+		// Every audit row written while serving the request records how it arrived.
+		// The API's first hook already set the request's ID for audit rows.
 		// Callback style, so the store covers the later hooks and the handler.
 		app.addHook("onRequest", (request, _reply, done) => {
 			// Checked first and removed, so no route or later hook ever sees the mark.
@@ -365,7 +364,7 @@ export const authPlugin = fp<AuthPluginOptions>(
 						: "api_key",
 				apiKeyId: null,
 			};
-			auditRequestId.run(request.id, () => auditArrival.run(arrival, done));
+			auditArrival.run(arrival, done);
 		});
 
 		/** Set the request's user from its cookie; false when the request was answered. */

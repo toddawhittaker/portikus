@@ -7,6 +7,9 @@ allowBuilds:
   node-pty: true
   # protobufjs only prints a version notice on install; nothing to build.
   protobufjs: false
+# Monaco pins a dompurify that pnpm audit flags; 3.5.0 has the fixes.
+overrides:
+  dompurify: 3.5.0
 minimumReleaseAgeExclude:
   - '@vitest/mocker@5.0.1'
   - '@vitest/spy@5.0.1'

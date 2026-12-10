@@ -93,6 +93,8 @@ export interface StepUpState {
 	owed: boolean;
 	/** When the open window closes; null when none is open. */
 	windowExpiresAt: Date | null;
+	/** The session row no longer exists: the session was signed out or replaced. */
+	sessionGone?: true;
 }
 
 /**
@@ -126,12 +128,8 @@ export async function stepUpState(
 		)
 		.where("sessions.id", "=", sessionId)
 		.executeTakeFirst();
-	if (
-		!row ||
-		row.second_factor_at === null ||
-		!row.has_factor ||
-		!secondFactorApplies(row)
-	) {
+	if (!row) return { owed: false, windowExpiresAt: null, sessionGone: true };
+	if (row.second_factor_at === null || !row.has_factor || !secondFactorApplies(row)) {
 		return { owed: false, windowExpiresAt: null };
 	}
 	const closes = new Date(row.second_factor_at).getTime() + STEP_UP_WINDOW_MS;
@@ -188,7 +186,9 @@ function refuseStepUp(reply: FastifyReply, need: StepUpNeed) {
 
 /**
  * Check a listed action's step-up proof (SPEC.md section 5.3). API keys
- * proved the factor when they were made, so they pass. Returns whether
+ * proved the factor when they were made, so they pass. A session whose row
+ * is gone since the request was authenticated (signed out or replaced
+ * mid-request) is refused with 401. Returns whether
  * the action may go on; on a refusal the reply is already sent.
  */
 export async function requireStepUp(
@@ -200,6 +200,10 @@ export async function requireStepUp(
 	if (request.apiKey || !request.user || !request.sessionToken) return true;
 	const sessionId = sessionIdOf(request);
 	const state = await stepUpState(db, sessionId);
+	if (state.sessionGone) {
+		fail(reply, 401, "UNAUTHORIZED", "authentication required");
+		return false;
+	}
 	if (!state.owed) return true;
 	const proved =
 		need.kind === "window"

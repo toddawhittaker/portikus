@@ -140,6 +140,8 @@ describe("instructor feature tables", () => {
 					"0083_agent_provider_keys",
 					"0084_incident_settings",
 					"0085_workspace_process_stops",
+					"0086_retention_claim_courses",
+					"0087_retention_claim_key_share",
 					"0090_alert_kept_forwarded",
 					"0091_kept_alert_forwarded_mark",
 					"0092_reapply_workspace_limits",

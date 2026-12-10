@@ -15,7 +15,9 @@
 const SECRET_SHAPES: readonly RegExp[] = [
 	// A PEM block to its footer; with no footer, to the end of the JSON string or text it sits in.
 	/-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----|[^"]*)/,
-	/(?<="private_key"\s*:\s*")(?:[^"\\]|\\.)*/,
+	// The field as written, or with its quotes escaped once or more inside other
+	// JSON strings, where the value then runs to the outer string's end.
+	/(?<=\\*"private_key\\*"\s*:\s*\\*")(?:[^"\\]|\\.)*/,
 	/(?<=\bBearer\s+)[A-Za-z0-9._~+/-]{16,}=*/,
 	/(?<=:\/\/)[^/@\s:]+:[^/@\s]+(?=@)/,
 	// Entra client secret (the gitleaks Azure rule): 3 characters, a digit, "Q~", 31 to 34 more.

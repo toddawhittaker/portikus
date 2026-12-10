@@ -113,6 +113,8 @@ export interface FakeAgent {
 	eventLimit: boolean;
 	/** Projects whose watcher fails, keyed like the Git answers. */
 	watchFailures: Set<string>;
+	/** Working directories a create refuses as INVALID_CWD, with the message the agent sends. */
+	refusedCwds: Map<string, string>;
 	/** Frames the fake received on its events sockets, which must stay zero. */
 	readonly eventsReceived: number;
 	/** How each events socket was closed by the caller, in order. */
@@ -348,6 +350,7 @@ export async function startFakeAgent(
 		git: gitAnswers,
 		search: searchAnswers,
 		watchFailures,
+		refusedCwds: s.refusedCwds,
 		eventCloses,
 		pushEvent,
 		pushOversizedEvent,

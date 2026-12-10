@@ -7,7 +7,10 @@
  * Lin (mock LMS), erin, frank and lars (mock OIDC) exist for this spec alone,
  * so a link never sends another spec's launch into the wrong account.
  */
+import { writeFile } from "node:fs/promises";
 import { type Browser, expect, type Page, test } from "@playwright/test";
+import { MOCK_USERS } from "../packages/auth/dist/testing/mock-oidc.js";
+import type { SiteView } from "../packages/contracts/dist/site.js";
 import {
 	apiLoginAs,
 	DEX_ACCOUNT_ISSUER,
@@ -20,6 +23,7 @@ import {
 	WEB_ORIGIN,
 } from "./helpers";
 import { launchAs, ltiUsers, type PersonKey } from "./lti-helpers";
+import { resetSiteStore, SITE_VIEW_FILE } from "./site-jobs";
 import { SoftPasskey, useSoftPasskey } from "./soft-passkey";
 
 const PERSON: PersonKey = "lin";
@@ -231,6 +235,70 @@ test("a link to an SSO identity with no account is refused", async ({ browser })
 		await context.close();
 	}
 });
+
+/** The site's provider now, an upstream OIDC issuer (SPEC.md section 24.13). */
+const OIDC_VIEW: SiteView = {
+	version: 1,
+	apt: true,
+	host: "portikus.example.edu",
+	port: 443,
+	previewSuffix: "preview.portikus.example.edu",
+	previewSuffixSetByHand: false,
+	provider: "oidc",
+	entraTenantId: null,
+	googleDomains: [],
+	oidcIssuer: "https://login.example.edu",
+	clientId: "portikus-dex",
+	clientSecretSet: true,
+	groupsClaim: "groups",
+	groups: {
+		student: "portikus-students",
+		instructor: "portikus-instructors",
+		admin: "portikus-administrators",
+	},
+	certificateSource: "internal",
+};
+
+for (const colorScheme of ["dark", "light"] as const) {
+	test(`a link to an account bound to an earlier provider is refused (${colorScheme})`, async ({
+		browser,
+	}) => {
+		test.setTimeout(120_000);
+		await resetSiteStore();
+		await writeFile(SITE_VIEW_FILE, JSON.stringify(OIDC_VIEW));
+		// Olga's subject names an instructor's account from the earlier provider.
+		await query(
+			`INSERT INTO users (oidc_issuer, oidc_subject, email, display_name, role, granted_role, upstream_issuer)
+			 VALUES ($1, $2, 'olga@example.edu', 'Olga Upstream', 'instructor', 'instructor', $3)
+			 ON CONFLICT (oidc_issuer, oidc_subject) DO UPDATE SET upstream_issuer = $3`,
+			[DEX_ACCOUNT_ISSUER, MOCK_USERS.olga?.sub, "oidc:https://old-login.example.edu"],
+		);
+		const context = await browser.newContext({ baseURL: WEB_ORIGIN, colorScheme });
+		try {
+			const page = await context.newPage();
+			await launchAs(page, { person: PERSON });
+			const courseId = await courseUserId();
+
+			const tab = await linkAs(page, "olga");
+			expect(new URL(tab.url()).searchParams.get("error")).toBe("not_authorized");
+			await expect(tab.getByRole("alert")).toContainText(
+				"does not have access to Portikus, so it cannot be linked",
+			);
+			await expectNoViolations(tab);
+			// Nothing was bound, and the course session is untouched.
+			expect((await tab.request.get("/me/links/pending")).status()).toBe(404);
+			expect((await me(page)).id).toBe(courseId);
+		} finally {
+			await context.close();
+			await resetSiteStore();
+			// The admin sign-in spec's trial expects Olga to have no account.
+			await query("DELETE FROM users WHERE oidc_issuer = $1 AND oidc_subject = $2", [
+				DEX_ACCOUNT_ISSUER,
+				MOCK_USERS.olga?.sub,
+			]);
+		}
+	});
+}
 
 test("a sign-in address off the identity provider's origin is refused and never opened", async ({
 	browser,
