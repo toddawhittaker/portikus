@@ -10,7 +10,7 @@ export type Hold = { t: number; seconds: number };
 // How much faster a fast-forward plays when the narrator has more to say.
 export const fastSpeed = 8;
 // Seconds a fast-forward may run on after the narrator falls silent.
-export const quietTail = 1;
+export const quietTail = 0.6;
 
 export class VideoClock {
 	readonly spans: Span[] = [];
@@ -42,4 +42,25 @@ export class VideoClock {
 export function spanSpeed(real: number, talkLeft: number): number {
 	const longest = Math.max(talkLeft, 0) + quietTail;
 	return real / fastSpeed <= longest ? fastSpeed : real / longest;
+}
+
+// The page's clock as drawn by the overlay: two greys, the milliseconds as
+// 20 + ms / 1000 * 215 and the second modulo 5 as 20 + s * 50. Returns
+// seconds modulo 5, or undefined for greys that are not the overlay's.
+export function readClock(msGrey: number, secondGrey: number): number | undefined {
+	const second = Math.round((secondGrey - 20) / 50);
+	if (second < 0 || second > 4 || Math.abs(secondGrey - (20 + second * 50)) > 12)
+		return undefined;
+	if (msGrey < 12 || msGrey > 243) return undefined;
+	const ms = Math.min(Math.max(((msGrey - 20) / 215) * 1000, 0), 999);
+	return second + ms / 1000;
+}
+
+// How late a frame stamped at `stamp` (epoch seconds) is, given the page
+// clock it shows (seconds modulo 5): from 0.3 s early to 3.5 s late, or
+// undefined in between, which only a misread grey gives.
+export function lateBy(stamp: number, shown: number): number | undefined {
+	let late = (((stamp - shown) % 5) + 5) % 5;
+	if (late > 4.7) late -= 5;
+	return late > 3.5 ? undefined : late;
 }

@@ -3,10 +3,11 @@
 // typist's pace, fast-forwards and held frames, the DevTools screencast that
 // records the frames, each scene's start, end and narration beats, the
 // moments a key is typed, and the files build.sh reads.
+import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CDPSession, Locator, Page } from "@playwright/test";
-import { spanSpeed, VideoClock } from "./clock";
+import { lateBy, readClock, spanSpeed, VideoClock } from "./clock";
 
 // Before a hold, the ripple, a key's sound and the last frame settle.
 const settleMs = 600;
@@ -14,6 +15,29 @@ const settleMs = 600;
 const glanceMs = 600;
 
 type Frame = { t: number; file: string };
+type Box = { x: number; y: number; width: number; height: number };
+
+// Keys closer together than this are one typing burst.
+const burstGap = 0.5;
+
+// Where the page draws its own clock (overlay), in CSS pixels, inside the
+// status bar's empty middle; build.sh paints it out. Two squares, each
+// holding one aligned 8 x 8 block that JPEG keeps as a single grey: the
+// first gives the milliseconds, the second the second, modulo 5.
+export const clockMark = { x: 486, y: 790, size: 12, gap: 4 };
+// The aligned blocks inside the two squares, as read back from the frames.
+const markBlocks = { x: 488, y: 792, second: 504 };
+
+// The box being typed into: the focused field, or for a terminal, whose
+// focus is a hidden one-character textarea, the row it sits on.
+const typedBox = (): Box | undefined => {
+	const el = document.activeElement as HTMLElement | null;
+	if (!el || el === document.body) return undefined;
+	const r = el.getBoundingClientRect();
+	if (el.classList.contains("xterm-helper-textarea"))
+		return { x: r.x - 4, y: r.y - 4, width: 420, height: r.height + 8 };
+	return { x: r.x, y: r.y, width: r.width, height: r.height };
+};
 type Beat = { n: number; t: number };
 type SceneTimes = { id: string; start: number; end: number; beats: Beat[] };
 type Demo = {
@@ -28,6 +52,10 @@ export class Director {
 	private readonly scenes: SceneTimes[] = [];
 	private readonly casts = new Map<Page, CDPSession>();
 	private clock = new VideoClock(0);
+	// The first key of each typing burst and the box typed into, for the
+	// sound and picture check (sync-check.py).
+	private readonly bursts: { t: number; box: Box }[] = [];
+	private lastKey = 0;
 	private current: SceneTimes | undefined;
 	private inFast = false;
 	// Moments a key was typed at normal speed, and which of them were Enter or space.
@@ -107,6 +135,10 @@ export class Director {
 	// Types at the keyboard's focus, such as a terminal, one key at a time,
 	// noting each key for the typing sound.
 	async keys(text: string, delay = 45) {
+		if (!this.inFast && now() - this.lastKey > burstGap) {
+			const box = await this.page.evaluate(typedBox).catch(() => undefined);
+			if (box) this.bursts.push({ t: now(), box });
+		}
 		for (const key of text) {
 			this.keyTyped(key === " ");
 			await this.page.keyboard.type(key);
@@ -125,6 +157,7 @@ export class Director {
 	private keyTyped(heavy: boolean) {
 		if (this.inFast) return;
 		const t = now();
+		this.lastKey = t;
 		this.keyTimes.push(t);
 		if (heavy) this.heavyKeyTimes.push(t);
 	}
@@ -304,12 +337,61 @@ export class Director {
 		await cdp.detach().catch(() => {});
 	}
 
+	// Places every frame at the moment its picture was drawn in the page, not
+	// when Chrome sent it. Under load the screencast shows the page a second
+	// or more late, which put the picture behind the typing and narration;
+	// the page's own clock, drawn into each frame by the overlay, says how
+	// late. A frame whose clock cannot be read keeps the last lateness seen.
+	private placeFramesByContent() {
+		if (this.frames.length === 0) return;
+		const raw = execFileSync(
+			"ffmpeg",
+			[
+				"-loglevel",
+				"error",
+				"-f",
+				"image2",
+				"-i",
+				join(this.out, "frames", "f%06d.jpg"),
+				"-vf",
+				`crop=24:8:${markBlocks.x}:${markBlocks.y},format=gray`,
+				"-f",
+				"rawvideo",
+				"-",
+			],
+			{ maxBuffer: 1 << 30 },
+		);
+		const mean = (frame: number, from: number) => {
+			let sum = 0;
+			for (let row = 0; row < 8; row++)
+				for (let col = from; col < from + 8; col++)
+					sum += raw[frame * 192 + row * 24 + col] ?? 0;
+			return sum / 64;
+		};
+		let late = 0;
+		let unread = 0;
+		const lates: number[] = [];
+		this.frames.forEach((frame, i) => {
+			const shown = readClock(mean(i, 0), mean(i, markBlocks.second - markBlocks.x));
+			const lateness = shown === undefined ? undefined : lateBy(frame.t, shown);
+			if (lateness === undefined) unread++;
+			else late = lateness;
+			lates.push(late);
+			frame.t -= late;
+		});
+		lates.sort((a, b) => a - b);
+		console.log(
+			`demo: frames showed the page late by ${lates[lates.length >> 1]?.toFixed(3)} s typically, ${lates.at(-1)?.toFixed(3)} s at worst; ${unread} of ${this.frames.length} frames had no readable clock`,
+		);
+	}
+
 	// Writes timeline.json (scene, beat, key and hold times in walk-through
 	// seconds), cards.json, and, when recording, concat.txt, ffmpeg's frame
 	// list with each fast-forward shortened and each held frame lengthened.
 	async finish() {
 		const end = now();
 		for (const page of [...this.casts.keys()]) await this.unwatch(page);
+		if (this.record) this.placeFramesByContent();
 		const at = (t: number) => Number(this.at(t).toFixed(3));
 		const timeline = {
 			scenes: this.scenes.map((s) => ({
@@ -320,6 +402,8 @@ export class Director {
 			})),
 			keys: this.keyTimes.map(at),
 			heavyKeys: this.heavyKeyTimes.map(at),
+			bursts: this.bursts.map((b) => ({ start: at(b.t), box: b.box })),
+			clockMark,
 			holds: this.clock.holds.map((h) => ({
 				start: at(h.t),
 				seconds: Number(h.seconds.toFixed(3)),
@@ -353,8 +437,29 @@ export class Director {
 
 // Runs in every top-level page: a drawn mouse pointer, since a scripted
 // browser shows none, kept across page loads in sessionStorage.
-export function overlay() {
+export function overlay(mark: typeof clockMark) {
 	if (window.top !== window) return;
+	// The page's clock, drawn on every animation frame (clock.ts, readClock).
+	const drawClock = () => {
+		if (document.getElementById("demo-clock-ms")) return;
+		const squares = ["demo-clock-ms", "demo-clock-s"].map((id, i) => {
+			const el = document.createElement("div");
+			el.id = id;
+			el.style.cssText = `position:fixed;left:${mark.x + i * (mark.size + mark.gap)}px;top:${mark.y}px;width:${mark.size}px;height:${mark.size}px;z-index:2147483646;pointer-events:none`;
+			document.documentElement.appendChild(el);
+			return el;
+		});
+		const tick = () => {
+			const t = Date.now();
+			const ms = Math.round(20 + ((t % 1000) / 1000) * 215);
+			const s = 20 + (Math.floor(t / 1000) % 5) * 50;
+			const [a, b] = squares;
+			if (a) a.style.background = `rgb(${ms},${ms},${ms})`;
+			if (b) b.style.background = `rgb(${s},${s},${s})`;
+			requestAnimationFrame(tick);
+		};
+		requestAnimationFrame(tick);
+	};
 	const key = "__demo";
 	const state = (): { x?: number; y?: number } => {
 		try {
@@ -427,7 +532,11 @@ export function overlay() {
 			setTimeout(() => r.remove(), 600);
 		},
 	};
-	if (document.readyState === "loading")
+	if (document.readyState === "loading") {
 		document.addEventListener("DOMContentLoaded", build);
-	else build();
+		document.addEventListener("DOMContentLoaded", drawClock);
+	} else {
+		build();
+		drawClock();
+	}
 }

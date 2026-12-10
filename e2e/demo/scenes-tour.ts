@@ -24,6 +24,10 @@ import {
 
 export type Scene = { id: string; run: (d: Director) => Promise<void> };
 
+// The name the student gives the cloned project in scene 3, which every
+// later scene's project menu shows.
+const projectName = "Riley Chen: portfolio";
+
 // The checks scene 7 sets up, in order: name and command.
 const checks = [
 	["Tests", "npm test"],
@@ -58,7 +62,7 @@ export async function runChecks(d: Director, ids: string[]) {
 		await d.wait(150);
 	}
 	// Long enough for each to start, so an earlier run's result is not taken for this one.
-	await d.wait(1200);
+	await d.wait(700);
 	await d.fast(async () => {
 		for (const id of ids) {
 			await p.getByTestId(`check-run-${id}`).waitFor({ timeout: 180_000 });
@@ -108,20 +112,20 @@ export const tourScenes: Scene[] = [
 			await d.click(p.locator(".pk-termgroup:not([hidden]) .xterm-screen").first());
 			await run(d, "fastfetch");
 			await termShows(p, /OS: /, 15_000);
-			await d.linger(1200);
+			await d.linger(700);
 			// Narrow both side panes, so fastfetch and btop each have room beside the other.
 			sideDrags.projects = await d.drag(
 				p.getByRole("separator", { name: "Resize project list" }),
 				-200,
-				450,
+				350,
 			);
-			await d.wait(150);
+			await d.wait(100);
 			sideDrags.files = await d.drag(
 				p.getByRole("separator", { name: "Resize file tree" }),
 				300,
-				450,
+				350,
 			);
-			await d.wait(300);
+			await d.wait(150);
 			await d.say(2);
 			await d.click(p.getByRole("button", { name: /^Actions for Terminal/ }).first());
 			await d.wait(500);
@@ -152,7 +156,7 @@ export const tourScenes: Scene[] = [
 				if (i === 8) throw new Error("btop still has no room after zooming out");
 				await zoomOut(d, 1);
 			}
-			await d.wait(2000);
+			await d.wait(600);
 			await d.say(3);
 			// The tip about Alt+Shift+Q comes in the second half of the beat.
 			await d.wait(share(d, 3, 2, 2500));
@@ -178,7 +182,16 @@ export const tourScenes: Scene[] = [
 				.getByRole("textbox", { name: "Repository URL" })
 				.fill(`${portfolioUrl}.git`);
 			await d.wait(1200);
-			await d.point(dialog.getByRole("textbox", { name: "Project name" }));
+			// The suggested name is replaced by the one every later scene shows,
+			// as the narrator says so.
+			const name = dialog.getByRole("textbox", { name: "Project name" });
+			await d.point(name);
+			await d.say(2);
+			await d.click(name, 300);
+			await p.keyboard.press("ControlOrMeta+A");
+			await d.wait(400);
+			await d.keys(projectName, 60);
+			if ((await name.inputValue()) !== projectName) await name.fill(projectName);
 			await d.wait(1200);
 			await d.click(dialog.getByTestId("dialog-confirm"));
 			await d.fast(async () => {
@@ -197,9 +210,9 @@ export const tourScenes: Scene[] = [
 				500,
 			);
 			await d.wait(800);
-			await d.say(2);
+			await d.say(3);
 			await d.point(fileTree(p), 800);
-			await d.wait(share(d, 2, 2, 1500));
+			await d.wait(share(d, 3, 2, 1500));
 			await d.point(statusBar(p).getByText(/^main/), 800);
 			await d.wait(2000);
 		},
@@ -258,15 +271,15 @@ export const tourScenes: Scene[] = [
 			await d.type(p.getByTestId("search-input"), "Projects");
 			await d.press("Enter");
 			await d.linger(3500);
-			await d.click(p.getByRole("button", { name: "Close search" }), 400);
-			await d.wait(300);
+			await d.click(p.getByRole("button", { name: "Close search" }), 350);
+			await d.wait(150);
 		},
 	},
 	{
 		id: "s06",
 		run: async (d) => {
 			const p = d.page;
-			await openFile(d, "src/main.ts");
+			await openFile(d, "src/main.ts", 400);
 			// Code help marks an unused import as a warning, not an error.
 			const underline = editor(p).locator(".squiggly-warning").first();
 			await d.fast(() => underline.waitFor({ timeout: 90_000 }));
@@ -385,37 +398,37 @@ export const tourScenes: Scene[] = [
 			if (!chatTabDomId) throw new Error("the new chat tab has no id");
 			await d.wait(1500);
 			await d.point(plan, 800);
-			await d.wait(3000);
-			await d.say(2);
 			const options = view.getByTestId("composer-options");
+			await d.untilQuiet();
 			if ((await options.getAttribute("aria-expanded")) !== "true")
 				await d.click(options);
 			await view.getByTestId("composer-picks").waitFor();
-			// The model, the effort, then the five modes, in the narration's order.
-			// Nine parts for seven points, so the last finishes inside the beat.
-			const step = share(d, 2, 9, 1500);
-			await d.wait(600);
+			await d.say(2);
 			await d.point(view.getByTestId("composer-model"));
-			await d.wait(step);
+			await d.wait(share(d, 2, 2, 1500));
 			await d.point(view.getByTestId("composer-effort"));
-			await d.wait(step);
+			// The menu opens before the modes' beats; each mode is pointed at, and
+			// its beat starts, once the beat before has finished.
+			await d.untilQuiet();
 			await d.click(view.getByTestId("composer-mode"));
 			const modes = p.getByRole("menu", { name: /^Permissions / });
-			for (const mode of [
+			for (const [i, mode] of [
 				"Ask",
 				"Accept edits",
 				"Plan",
 				"Auto",
 				"Bypass permissions",
-			]) {
+			].entries()) {
+				if (i > 0) await d.untilQuiet();
 				await d.point(
 					modes.getByRole("menuitemradio", { name: mode, exact: true }),
-					600,
+					500,
 				);
-				await d.wait(step);
+				await d.wait(200);
+				await d.say(3 + i);
 			}
+			await d.untilQuiet();
 			await p.keyboard.press("Escape");
-			await d.linger(1000);
 		},
 	},
 ];

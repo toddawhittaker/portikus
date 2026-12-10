@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "@playwright/test";
 import { renderCards } from "./cards";
-import { Director, overlay } from "./director";
+import { clockMark, Director, overlay } from "./director";
 import { claudeScenes } from "./scenes-claude";
 import { tourScenes } from "./scenes-tour";
 import { asStudent, out, repo, take, warmSocket } from "./take";
@@ -61,9 +61,25 @@ test("the student walk-through", async ({ browser }) => {
 		viewport,
 		deviceScaleFactor: scale,
 	});
-	await ctx.addInitScript(overlay);
+	await ctx.addInitScript(overlay, clockMark);
 	const page = await ctx.newPage();
 	page.setDefaultTimeout(30_000);
+	// A diff that fails to load is reported with its status and error, never
+	// the file's contents, which only a successful answer carries.
+	const isDiff = (url: string) => /\/git\/diff\?/.test(url);
+	page.on("response", async (r) => {
+		if (!isDiff(r.url()) || r.status() < 400) return;
+		const body = (await r.text().catch(() => "")).slice(0, 200);
+		console.log(
+			`demo: git diff answered ${r.status()} at ${new Date().toISOString()}: ${body}`,
+		);
+	});
+	page.on("requestfailed", (r) => {
+		if (isDiff(r.url()))
+			console.log(
+				`demo: git diff request failed at ${new Date().toISOString()}: ${r.failure()?.errorText}`,
+			);
+	});
 	const d = new Director(page, record, out, clips);
 	try {
 		await page.goto(

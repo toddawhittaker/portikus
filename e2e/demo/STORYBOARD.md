@@ -23,7 +23,10 @@ narration instead of music, and no on-screen captions.
    that scene instead of recording the wrong thing.
 2. **Chrome records its own frames** through the DevTools screencast at
    1440 x 810 CSS pixels and 4/3 scale, which gives 1920 x 1080 frames
-   with readable text. The workspace is in the dark theme.
+   with readable text. The workspace is in the dark theme. A busy page
+   can draw a second or more after its content changed, so a beat starts
+   only once the page has drawn what it names (`painted()` in
+   `director.ts`).
 3. **A drawn pointer** glides to each control and ripples on a click,
    because a scripted browser shows no mouse.
 4. **Narration sets each scene's length, but Quentin is voiced only
@@ -230,12 +233,16 @@ the tabs; then the pointer clicks into Files, the other way out.
 ### 3. Clone a repository (40 s)
 
 *On screen:* **+** beside Projects, **Clone repository…**. Pastes the
-GitHub URL; the name fills in. **Clone**. Cloning sped up. The project
+GitHub URL; the name fills in as "Demo Portfolio", and the student
+selects it and types "Riley Chen: portfolio", the name every later scene
+shows. **Clone**. Cloning sped up. The project
 opens; the status bar shows `main`; Files lists the tree.
 
 > Some of your coursework might start from a Git repository. Choose the
 > plus beside **Projects**, then **Clone repository**, and paste the address.
-> Portikus fills in the project name for you.
+>
+> Portikus suggests a project name from the address, and you can change
+> it. I'll call it Riley Chen: portfolio.
 >
 > This is Riley's portfolio site, a small web page with a résumé and a
 > few projects. Once it's cloned, it opens as its own project. The status
@@ -323,21 +330,27 @@ and **Running** lists port 5173. **Preview** opens the site in a tab.
 *On screen:* the pointer rests on the Claude plan figure in the status
 bar, such as "Claude 26%". **+** on the tab bar; the menu shows its six choices,
 Codex's two among them. Chooses **Claude Code (GUI)**. Opens **Chat
-options**; points at the model, the effort and each permission mode in
-turn.
+options**; points at the model and the effort, then opens the permission
+menu and points at each mode as its own beat starts.
 
 > Now let's bring in Claude Code. You can run it in a terminal, or as a
 > chat tab with buttons and formatted replies. We'll use the chat. The
 > status bar shows how much of your Claude plan you've used this week.
 >
 > **Chat options** sets the model, how hard Claude thinks, and how much it
-> can do without asking you. **Ask** checks with you before every edit and
-> command. **Accept edits** lets it change files but asks before running
-> commands. **Plan** lets it read and plan, but change nothing until you
-> approve. **Auto**, where a new chat starts, runs what Claude judges safe
-> and asks about the rest. **Bypass** never asks; leave it alone until you
-> know why you'd want it. Start careful. You can always give Claude more
-> room later.
+> can do without asking you.
+>
+> **Ask** checks with you before every edit and command.
+>
+> **Accept edits** lets it change files but asks before running commands.
+>
+> **Plan** lets it read and plan, but change nothing until you approve.
+>
+> **Auto**, where a new chat starts, runs what Claude judges safe and asks
+> about the rest.
+>
+> **Bypass** never asks; leave it alone until you know why you'd want it.
+> Start careful. You can always give Claude more room later.
 
 ### 9. Plan a dark mode switch (75 s)
 

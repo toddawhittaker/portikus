@@ -42,8 +42,11 @@ title=$(card_seconds title)
 end_card=$(card_seconds end)
 card title "$title"
 card end "$end_card"
+# The page's clock squares in the status bar (director.ts, clockMark), painted
+# out from the pixels around them; the frames are 1440 wide, the video 1920.
+mark=$(jq -r '.clockMark | "x=\((.x * 4 / 3 - 3) | floor):y=\((.y * 4 / 3 - 3) | floor):w=\(((2 * .size + .gap) * 4 / 3 + 6) | ceil):h=\((.size * 4 / 3 + 6) | ceil)"' timeline.json)
 ffmpeg -loglevel error -y -f concat -safe 0 -i concat.txt \
-  -vf "fps=60,scale=1920:1080:flags=lanczos,fade=t=in:d=0.4,format=yuv420p" \
+  -vf "fps=60,scale=1920:1080:flags=lanczos,delogo=${mark},fade=t=in:d=0.4,format=yuv420p" \
   -c:v libx264 -preset slow -crf 16 -tune animation walk.mp4
 walk=$(duration walk.mp4)
 printf "file '%s'\n" card-title.mp4 walk.mp4 card-end.mp4 >parts.txt
@@ -59,6 +62,7 @@ jq --argjson title "$title" --argjson walk "$walk" --argjson end "$end_card" '
         beats: [{n: 1, start: ($title + $walk)}]}]),
    keys: [.keys[] | . + $title],
    heavyKeys: [.heavyKeys[] | . + $title],
+   bursts: [(.bursts // [])[] | {start: (.start + $title), box}],
    holds: [(.holds // [])[] | {start: (.start + $title), seconds}]}' \
   timeline.json >timeline-final.json
 
@@ -131,3 +135,6 @@ else
   echo "build.sh: warning: e2e/demo/narration/narrate.py is not there yet, so no subtitles or chapters"
 fi
 printf '%s: %s seconds\n' "$out/$name.mp4" "$(duration "$name.mp4")"
+# Every typing burst's first key against the first change on screen where it
+# is typed; fails the build if sound and picture are more than 150 ms apart.
+python3 "$repo/e2e/demo/sync-check.py" "$out/timeline-final.json" "$out/$name.mp4"

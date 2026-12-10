@@ -8,7 +8,7 @@ and ffprobe. The draft voice also needs `espeak-ng` (`sudo apt install espeak-ng
 
     narrate.py draft
 
-Free. Voices every beat (one paragraph of a scene's narration; 58 in all)
+Free. Voices every beat (one paragraph of a scene's narration; 64 in all)
 with the local Kokoro voice (`am_fenrir`) at one fixed speed, about
 Quentin's pace on average. Clips are never stretched, so each beat's length
 is simply how long the voice takes to say it. On first use it runs
@@ -43,7 +43,7 @@ joins its neighbour). `timeline-final.json` is `{"scenes": [{"id", "start",
 Both voices read a respelled copy of each beat: a `.ts` or `.md` file
 name has its extension spelled out ("main dot T S"), and the words in
 `PRONUNCIATIONS` (`README`, `resume`, `Initech` ("IN-uh-tek"), the slash commands, `F8`,
-`npm`, `btop`, `fastfetch`, `nginx`, `Dockerfile`, `8080`) are replaced by
+`sudo` ("SOO-doo"), `npm`, `btop`, `fastfetch`, `nginx`, `Dockerfile`, `8080`) are replaced by
 how a person says them. Kokoro gets misaki's exact phonemes where an entry
 has them (`[read me](/ɹˈid mˌi/)`); ElevenLabs gets only the plain
 respelling, which it can read. The subtitles and the manifest's `text`

@@ -153,6 +153,12 @@ class Pronunciation(unittest.TestCase):
         self.assertEqual(narrate.kokoro_paragraph(raw), "Interning at [Innuh-tek](/ˈɪnətˌɛk/), fixing bugs.")
         self.assertEqual(narrate.plain_paragraph(raw), raw)
 
+    def test_sudo_rhymes_with_voodoo(self):
+        raw = "Install programs with sudo, just as at home."
+        self.assertEqual(narrate.eleven_paragraph(raw), "Install programs with soo-doo, just as at home.")
+        self.assertEqual(narrate.kokoro_paragraph(raw), "Install programs with [soo-doo](/sˈudu/), just as at home.")
+        self.assertEqual(narrate.plain_paragraph(raw), raw)
+
     def test_slash_commands_say_slash(self):
         self.assertEqual(narrate.eleven_paragraph("`/compact` or `/clear`, not and/clear."),
                          "slash compact or slash clear, not and/clear.")

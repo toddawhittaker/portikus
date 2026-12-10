@@ -168,6 +168,8 @@ PRONUNCIATIONS = [
     Say(re.compile(r"\bInitech\b"), "Innuh-tek", "ˈɪnətˌɛk"),
     Say(re.compile(r"(?<![\w/])/(compact|handoff|clear)\b"), r"slash \1"),
     Say(re.compile(r"\bF8\b"), "F eight"),
+    # "SOO-doo", rhyming with voodoo.
+    Say(re.compile(r"\bsudo\b"), "soo-doo", "sˈudu"),
     Say(re.compile(r"\bnpm\b"), "N P M"),
     Say(re.compile(r"\bbtop\b"), "B top"),
     Say(re.compile(r"\bfastfetch\b"), "fast fetch"),

@@ -134,7 +134,10 @@ export const claudeScenes: Scene[] = [
 						await d.say(++asked + 1);
 						return false;
 					}
-					if (/npm test/.test(card.text) && asked === 1) {
+					if (
+						/\bnpm(\s+--prefix\s+\S+)?\s+test(?![a-z:-])/.test(card.text) &&
+						asked === 1
+					) {
 						await d.say(++asked + 1);
 						// The beat is about this card: it stays up until the beat ends.
 						return true;
@@ -257,22 +260,21 @@ export const claudeScenes: Scene[] = [
 			await claudeTurn(d, "the internship", async () =>
 				(await changedFiles(p)).includes("resume.ts"),
 			);
-			await d.wait(300);
-			await d.click(workTab(p, /^Preview 5173/));
+			await d.click(workTab(p, /^Preview 5173/), 450);
 			const firstJob = previewFrame(p)
 				.getByText(/Software Engineering Intern/)
 				.first();
 			await d.fast(() => firstJob.waitFor({ timeout: 30_000 }));
 			// The new entry lands at the foot of the frame: an eased scroll,
 			// the pointer resting over the page, brings it to the middle.
-			await d.point(firstJob, 600, false);
+			await d.point(firstJob, 400, false);
 			await firstJob.evaluate((title) =>
 				(title.closest("li, article") ?? title).scrollIntoView({
 					behavior: "smooth",
 					block: "center",
 				}),
 			);
-			await d.wait(1000);
+			await d.wait(900);
 			await d.say(3);
 			await d.point(firstJob, 700, false);
 		},
@@ -348,9 +350,16 @@ export const claudeScenes: Scene[] = [
 			}
 			await d.click(chatTab(p));
 			await d.wait(500);
-			await claudeTurn(d, "the Docker image", async () =>
-				(await changedFiles(p)).includes("Dockerfile"),
-			);
+			// Claude has stopped; only a card or a question left waiting needs the turn helper.
+			const dockerDone = async () => (await changedFiles(p)).includes("Dockerfile");
+			const waiting = chat(p)
+				.locator("[data-testid=chat-permission-card], [data-testid=chat-question-card]")
+				.filter({ visible: true });
+			if (await waiting.count()) await claudeTurn(d, "the Docker image", dockerDone);
+			else if (!(await dockerDone()))
+				throw new Error(
+					"the Docker image: Claude stopped without writing a Dockerfile",
+				);
 			if (d.cards.length > cardsBefore)
 				console.log("demo: Claude stopped for a permission card in the Docker turn");
 			await d.click(rightTab(p, "Files"));
@@ -456,19 +465,25 @@ export const claudeScenes: Scene[] = [
 			await d.say(1);
 			await d.point(view.getByTestId("composer-context").first(), 800);
 			await d.say(2);
+			const started = Date.now();
 			await d.click(view.getByTestId("chat-composer-input"));
 			await d.keys("/", 60);
 			const commands = view.getByRole("listbox", { name: "Commands" });
 			await commands.waitFor();
-			const step = share(d, 2, 3, 1800);
-			await d.wait(800);
-			for (const name of ["/compact", "/handoff", "/clear"]) {
+			// Each command is pointed at as its sentence starts, as fractions of the beat.
+			const length = Math.max(d.beatLength(2) * 1000, 6000);
+			for (const [name, at] of [
+				["/compact", 0.1],
+				["/handoff", 0.33],
+				["/clear", 0.8],
+			] as const) {
+				const due = started + at * length - Date.now();
+				if (due > 0) await d.wait(due);
 				await d.point(
 					commands.getByRole("option", { name: new RegExp(`^${name}\\b`) }),
 					600,
 					false,
 				);
-				await d.wait(step);
 			}
 			await d.say(3);
 			await d.keys("clear", 90);
@@ -502,26 +517,29 @@ export const claudeScenes: Scene[] = [
 				"the commit and push",
 				githubMoved,
 				async (card) => {
-					if (!said && /\bgit (-C \S+ )?commit\b/.test(card.text)) {
+					if (!said && /\bgit (-C \S+ )?commit(?![a-z-])/.test(card.text)) {
 						said = true;
 						await d.say(2);
 						return false;
 					}
-					return said && /\bgit (-C \S+ )?push\b/.test(card.text);
+					return said && /\bgit (-C \S+ )?push(?![a-z-])/.test(card.text);
 				},
 				"Include it",
 			);
 			if (!said)
 				throw new Error("the commit and push: Claude never asked before committing");
-			await d.click(rightTab(p, "Files"));
+			await d.click(rightTab(p, "Files"), 400);
 			const changes = p.getByRole("button", { name: /^Changes \(0\)/ });
 			await d.fast(() => changes.waitFor({ timeout: 30_000 }));
 			await d.say(3);
-			await d.point(changes, 700);
-			await d.wait(1200);
+			await d.point(changes, 600);
+			await d.wait(400);
 			// The repository is private, so the terminal shows the commit on GitHub's main.
-			await d.click(workTab(p, /^Terminal/));
-			await d.click(p.locator(".pk-termgroup:not([hidden]) .xterm-screen").first());
+			await d.click(workTab(p, /^Terminal/), 400);
+			await d.click(
+				p.locator(".pk-termgroup:not([hidden]) .xterm-screen").first(),
+				350,
+			);
 			await runToPrompt(d, "clear && git log --oneline --decorate -3");
 			await d.say(4);
 			await d.point(terminalRows(p).first(), 700, false);

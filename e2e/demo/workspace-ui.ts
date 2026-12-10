@@ -66,18 +66,18 @@ export async function runToPrompt(d: Director, command: string, timeout = 180_00
 			await d.page.waitForTimeout(250);
 		}
 	};
-	await d.wait(1500);
+	await d.wait(500);
 	if (!idlePrompt.test(await lastLine(d.page))) await d.fast(back);
 }
 
 // Opens a file from the Files tree, opening the folders on its path first.
-export async function openFile(d: Director, path: string) {
+export async function openFile(d: Director, path: string, ms?: number) {
 	const parts = path.split("/");
 	for (const [i, name] of parts.entries()) {
 		const item = treeItem(d.page, name);
 		if (i < parts.length - 1 && (await item.getAttribute("aria-expanded")) === "true")
 			continue;
-		await d.click(item);
+		await d.click(item, ms);
 		await d.wait(600);
 	}
 }
@@ -134,7 +134,8 @@ export async function claudeTurn(
 	const until = Date.now() + minutes * 60_000;
 	const lastWords = async () =>
 		((await view.textContent().catch(() => "")) ?? "").replace(/\s+/g, " ").slice(-600);
-	await stop.waitFor({ timeout: 30_000 }).catch(() => {});
+	// Sped up: if Claude has already finished, nothing comes and the wait is dead air.
+	await d.fast(() => stop.waitFor({ timeout: 30_000 }).catch(() => {}));
 	for (;;) {
 		const state = await d.fast(async () => {
 			for (;;) {
@@ -182,9 +183,12 @@ export async function claudeTurn(
 		await d.point(card, 700);
 		await d.wait(2000);
 		if (keep) await d.untilQuiet();
-		await d.click(isPlan ? plan : card.getByRole("button", { name: "Allow once" }));
+		await d.click(
+			isPlan ? plan : card.getByRole("button", { name: "Allow once" }),
+			450,
+		);
 		await card.waitFor({ state: "detached", timeout: 15_000 }).catch(() => {});
-		await d.wait(800);
+		await d.wait(300);
 	}
 	if (!(await done()))
 		throw new Error(
