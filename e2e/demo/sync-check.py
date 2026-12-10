@@ -20,7 +20,7 @@ BEFORE = 0.5  # seconds of video read before the key
 BASELINE = 0.1  # the frame this long before the key is the "before" picture
 AFTER = 2.5
 PIXEL_STEP = 40  # a grey change this large counts
-MIN_PIXELS = 120  # more than a blinking caret
+MIN_PIXELS = 50  # one small character; a text caret is about 35
 LIMIT = 0.15
 
 

@@ -343,13 +343,13 @@ export const claudeScenes: Scene[] = [
 			await d.say(3);
 			await d.wait(share(d, 3, 2, 1500));
 			await d.press("F8");
-			await d.wait(1500);
+			await d.wait(900);
 			if (await popup.isVisible()) {
-				await d.point(popup, 600, false);
-				await d.wait(1500);
+				await d.point(popup, 500, false);
+				await d.wait(900);
 			}
-			await d.click(chatTab(p));
-			await d.wait(500);
+			await d.click(chatTab(p), 450);
+			await d.wait(200);
 			// Claude has stopped; only a card or a question left waiting needs the turn helper.
 			const dockerDone = async () => (await changedFiles(p)).includes("Dockerfile");
 			const waiting = chat(p)
@@ -362,8 +362,8 @@ export const claudeScenes: Scene[] = [
 				);
 			if (d.cards.length > cardsBefore)
 				console.log("demo: Claude stopped for a permission card in the Docker turn");
-			await d.click(rightTab(p, "Files"));
-			await openFile(d, "Dockerfile");
+			await d.click(rightTab(p, "Files"), 400);
+			await openFile(d, "Dockerfile", 450);
 			await d.say(4);
 			// The beat ends on the port, so Running comes in for its last sentence.
 			await d.wait(Math.max(d.beatLength(4) * 1000 - 3500, 3000));

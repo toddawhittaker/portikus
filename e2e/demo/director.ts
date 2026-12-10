@@ -29,13 +29,19 @@ export const clockMark = { x: 486, y: 790, size: 12, gap: 4 };
 const markBlocks = { x: 488, y: 792, second: 504 };
 
 // The box being typed into: the focused field, or for a terminal, whose
-// focus is a hidden one-character textarea, the row it sits on.
+// focus is a hidden textarea that ignores the terminal's zoom, the row from
+// the drawn cursor to the screen's right edge.
 const typedBox = (): Box | undefined => {
 	const el = document.activeElement as HTMLElement | null;
 	if (!el || el === document.body) return undefined;
+	const cursor = el.closest(".xterm")?.querySelector(".xterm-cursor");
+	const screen = el.closest(".xterm")?.querySelector(".xterm-screen");
+	if (cursor && screen) {
+		const c = cursor.getBoundingClientRect();
+		const s = screen.getBoundingClientRect();
+		return { x: c.x - 2, y: c.y - 2, width: s.right - c.x, height: c.height + 4 };
+	}
 	const r = el.getBoundingClientRect();
-	if (el.classList.contains("xterm-helper-textarea"))
-		return { x: r.x - 4, y: r.y - 4, width: 420, height: r.height + 8 };
 	return { x: r.x, y: r.y, width: r.width, height: r.height };
 };
 type Beat = { n: number; t: number };
