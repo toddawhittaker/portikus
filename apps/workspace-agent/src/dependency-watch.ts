@@ -84,37 +84,34 @@ export function watchDependencies(
 	const stop = (): void => {
 		stopped = true;
 		if (timer !== null) clearTimeout(timer);
-		for (const watcher of watchers) void watcher.close().catch(() => {});
+		void watcher.close().catch(() => {});
 	};
-	// One watcher per route, because its depth is what keeps the packages
-	// themselves from being watched.
-	const watchers: FSWatcher[] = routes.map((route) =>
-		watch(root, {
-			ignoreInitial: true,
-			followSymlinks: false,
-			depth: route.length - 1,
-			ignored: (path: string) => offRoute(root, route, path),
-		}),
-	);
-	for (const watcher of watchers) {
-		watcher.on("all", (event, path) => {
-			const type = CHANGE_TYPE[event];
-			const rel = relative(root, path);
-			if (type === undefined || rel === "") return;
-			// A later event for the same path is the one that holds.
-			pending.delete(rel);
-			pending.set(rel, type);
-			if (timer === null) {
-				timer = setTimeout(flush, FS_EVENT_BATCH_MS);
-				timer.unref();
-			}
-		});
-		watcher.on("error", (error) => {
-			// Code help goes on without these events; the path is never logged.
-			const code = (error as NodeJS.ErrnoException | null)?.code ?? "UNKNOWN";
-			log.warn({ code }, "dependency watcher failed");
-			stop();
-		});
-	}
+	// One watcher for every route: its depth reaches the longest route and
+	// anything off all of them is ignored, which keeps the packages themselves
+	// from being watched.
+	const watcher: FSWatcher = watch(root, {
+		ignoreInitial: true,
+		followSymlinks: false,
+		depth: Math.max(...routes.map((route) => route.length)) - 1,
+		ignored: (path: string) => routes.every((route) => offRoute(root, route, path)),
+	});
+	watcher.on("all", (event, path) => {
+		const type = CHANGE_TYPE[event];
+		const rel = relative(root, path);
+		if (type === undefined || rel === "") return;
+		// A later event for the same path is the one that holds.
+		pending.delete(rel);
+		pending.set(rel, type);
+		if (timer === null) {
+			timer = setTimeout(flush, FS_EVENT_BATCH_MS);
+			timer.unref();
+		}
+	});
+	watcher.on("error", (error) => {
+		// Code help goes on without these events; the path is never logged.
+		const code = (error as NodeJS.ErrnoException | null)?.code ?? "UNKNOWN";
+		log.warn({ code }, "dependency watcher failed");
+		stop();
+	});
 	return stop;
 }
