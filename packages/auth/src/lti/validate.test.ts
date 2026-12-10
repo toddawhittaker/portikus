@@ -787,6 +787,28 @@ describe("the key set fetch", () => {
 		expect(hits).toBe(2);
 	});
 
+	test("a key set with a malformed entry is a failed fetch, held off for 30 seconds", async () => {
+		const run = launcher();
+		answer = (res) => {
+			res.setHeader("content-type", "application/json");
+			res.end('{"keys": [1]}');
+		};
+		for (let i = 0; i < 5; i += 1) {
+			expect(await run(token(claims()))).toMatchObject({
+				reason: "keyset_unavailable",
+			});
+		}
+		expect(hits).toBe(1);
+
+		answer = serveKeys(jwkOf(good.publicKey, "good"));
+		clock += 29_000;
+		expect(await run(token(claims()))).toMatchObject({ reason: "keyset_unavailable" });
+		expect(hits).toBe(1);
+		clock += 1_000;
+		expect((await run(token(claims()))).ok).toBe(true);
+		expect(hits).toBe(2);
+	});
+
 	test("concurrent launches share one fetch", async () => {
 		const run = launcher();
 		answer = serveKeys(jwkOf(good.publicKey, "good"));

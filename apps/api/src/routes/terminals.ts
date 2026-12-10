@@ -190,8 +190,15 @@ function terminalProject(
 function createFailed(reply: FastifyReply, error: unknown) {
 	// A broken rule of the platform, not a failure of the agent: it must be seen.
 	if (error instanceof InstitutionalKeyRefused) throw error;
+	// The agent is student-controlled, so the words are ours, never its own
+	// message (SPEC.md §24.1, §24.8).
 	if (error instanceof AgentCallError && error.code === "INVALID_CWD") {
-		return sendError(reply, 400, "VALIDATION_FAILED", error.message);
+		return sendError(
+			reply,
+			400,
+			"VALIDATION_FAILED",
+			"That folder is not available in your workspace.",
+		);
 	}
 	return sendError(
 		reply,

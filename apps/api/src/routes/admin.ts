@@ -540,41 +540,32 @@ export function registerAdminRoutes(app: FastifyInstance, deps: ServerDeps): voi
 		const params = parseOr400(UuidParam, request.params, reply);
 		if (!params) return;
 		const id = params.id;
-		const target = await db
-			.selectFrom("users")
-			.select(["role", "disabled_at", "upstream_issuer"])
-			.where("id", "=", id)
-			.executeTakeFirst();
-		if (target?.upstream_issuer === REMOVED_NAMESPACE) {
-			return sendError(reply, 409, "ACCOUNT_REMOVED", ACCOUNT_REMOVED);
-		}
-		const staffReenable = isStaff(target?.role) && target?.disabled_at != null;
-		// Re-enabling a staff account is a listed sensitive action (SPEC.md section 5.3).
-		if (
-			isStaff(target?.role) &&
-			!(await requireStepUp(db, request, reply, { kind: "window" }))
-		) {
-			return reply;
-		}
 		const updated = await db.transaction().execute(async (trx) => {
+			// Locked, so a role change or a Remove cannot land between this read
+			// and the write; the proof, alert and undo marker all follow it.
+			const target = await trx
+				.selectFrom("users")
+				.select(["role", "disabled_at", "upstream_issuer"])
+				.where("id", "=", id)
+				.forUpdate()
+				.executeTakeFirst();
+			if (!target) return null;
+			if (target.upstream_issuer === REMOVED_NAMESPACE) return "removed" as const;
+			// Re-enabling a staff account is a listed sensitive action (SPEC.md section 5.3).
+			if (
+				isStaff(target.role) &&
+				!(await requireStepUp(trx, request, reply, { kind: "window" }))
+			) {
+				return "refused" as const;
+			}
+			const staffReenable = isStaff(target.role) && target.disabled_at !== null;
 			const now = new Date().toISOString();
 			const row = await trx
 				.updateTable("users")
 				.set({ disabled_at: null, updated_at: now })
 				.where("id", "=", id)
-				// A Remove that committed since the check above still wins.
-				.where("upstream_issuer", "is distinct from", REMOVED_NAMESPACE)
 				.returning(USER_COLUMNS)
-				.executeTakeFirst();
-			if (!row) {
-				// The row is there but the guard held it: a Remove won the race.
-				const exists = await trx
-					.selectFrom("users")
-					.select("id")
-					.where("id", "=", id)
-					.executeTakeFirst();
-				return exists ? ("removed" as const) : null;
-			}
+				.executeTakeFirstOrThrow();
 			// No link sent before the disable comes back with the account.
 			await revokeAccountEmailTokens(trx, id);
 			await recordAudit(trx, {
@@ -596,6 +587,7 @@ export function registerAdminRoutes(app: FastifyInstance, deps: ServerDeps): voi
 			}
 			return row;
 		});
+		if (updated === "refused") return reply;
 		if (updated === "removed") {
 			return sendError(reply, 409, "ACCOUNT_REMOVED", ACCOUNT_REMOVED);
 		}

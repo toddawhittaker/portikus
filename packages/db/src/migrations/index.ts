@@ -85,6 +85,8 @@ import { down as down0082, up as up0082 } from "./0082_alert_incus.js";
 import { down as down0083, up as up0083 } from "./0083_agent_provider_keys.js";
 import { down as down0084, up as up0084 } from "./0084_incident_settings.js";
 import { down as down0085, up as up0085 } from "./0085_workspace_process_stops.js";
+import { down as down0086, up as up0086 } from "./0086_retention_claim_courses.js";
+import { down as down0087, up as up0087 } from "./0087_retention_claim_key_share.js";
 import { down as down0090, up as up0090 } from "./0090_alert_kept_forwarded.js";
 import { down as down0091, up as up0091 } from "./0091_kept_alert_forwarded_mark.js";
 import { down as down0092, up as up0092 } from "./0092_reapply_workspace_limits.js";
@@ -177,6 +179,8 @@ export const migrations: Record<string, Migration> = {
 	"0083_agent_provider_keys": { up: up0083, down: down0083 },
 	"0084_incident_settings": { up: up0084, down: down0084 },
 	"0085_workspace_process_stops": { up: up0085, down: down0085 },
+	"0086_retention_claim_courses": { up: up0086, down: down0086 },
+	"0087_retention_claim_key_share": { up: up0087, down: down0087 },
 	"0090_alert_kept_forwarded": { up: up0090, down: down0090 },
 	"0091_kept_alert_forwarded_mark": { up: up0091, down: down0091 },
 	"0092_reapply_workspace_limits": { up: up0092, down: down0092 },

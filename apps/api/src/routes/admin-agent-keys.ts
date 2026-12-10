@@ -11,7 +11,12 @@ import type { FastifyInstance } from "fastify";
 import { sql } from "kysely";
 import { z } from "zod";
 import { sealAgentKey } from "../agent-keys/store.js";
-import { checkKeyRows, KeyFileError, readKeyFile } from "../agent-keys/upload.js";
+import {
+	checkKeyRows,
+	KeyFileError,
+	keysInUse,
+	readKeyFile,
+} from "../agent-keys/upload.js";
 import type { ServerDeps } from "../deps.js";
 import { parseOr400, sendError } from "../http.js";
 import { sharedProviderKeys } from "../workspaces/launcher-env.js";
@@ -73,11 +78,12 @@ export function registerAdminAgentKeyRoutes(
 		if (!body) return reply;
 		let checked: Awaited<ReturnType<typeof checkKeyRows>>;
 		try {
+			const rows = readKeyFile(body.csv);
 			checked = await checkKeyRows(
 				db,
 				body.provider,
-				readKeyFile(body.csv),
-				sharedProviderKeys(),
+				rows,
+				await keysInUse(db, config, body.provider, sharedProviderKeys()),
 			);
 		} catch (err) {
 			if (!(err instanceof KeyFileError)) throw err;

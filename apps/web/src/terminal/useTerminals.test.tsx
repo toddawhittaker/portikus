@@ -103,6 +103,20 @@ test("TERMINAL_LIMIT names the limit and other failures stay generic", () => {
 	);
 });
 
+// The API's fixed words for a folder the workspace refused are shown as they are;
+// any other validation message, which can quote the request, is not.
+test("a refused folder shows the API's fixed message", () => {
+	const folder = "That folder is not available in your workspace.";
+	expect(terminalFailureMessage(new ApiError(400, folder, "VALIDATION_FAILED"))).toBe(
+		folder,
+	);
+	expect(
+		terminalFailureMessage(
+			new ApiError(400, '[{"path":["cwd"]}]', "VALIDATION_FAILED"),
+		),
+	).toBe("Something went wrong with the terminal. Please try again.");
+});
+
 test("a refused create is a toast, not the inline error", async () => {
 	vi.stubGlobal(
 		"fetch",

@@ -1,12 +1,32 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MAX_CHAT_IMAGE_BYTES } from "@portikus/contracts";
 import Fastify from "fastify";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { readChatImage, sniffImageType } from "./chat-image.js";
 import { filesRoutes } from "./files-route.js";
+
+/** Run once, just before the next open of a file named `shot.png`; a test arms it to swap a folder. */
+const beforeShotOpen = vi.hoisted(() => ({
+	run: null as (() => Promise<void>) | null,
+}));
+
+vi.mock("node:fs/promises", async (original) => {
+	const real = await original<typeof import("node:fs/promises")>();
+	return {
+		...real,
+		open: async (...args: Parameters<typeof real.open>) => {
+			if (String(args[0]).endsWith("shot.png")) {
+				const run = beforeShotOpen.run;
+				beforeShotOpen.run = null;
+				await run?.();
+			}
+			return real.open(...args);
+		},
+	};
+});
 
 /**
  * SPEC.md §24.1: an assistant reply may show png, jpeg, gif or webp files
@@ -121,4 +141,49 @@ test("the route serves an image and maps a refusal to its status", async () => {
 	const missing = await app.inject({ url: "/projects/demo/image?path=nope.png" });
 	expect(missing.statusCode).toBe(404);
 	await app.close();
+});
+
+// SPEC.md §24.1, §24.6: a folder swapped for a link between the home-folder
+// check and the open never serves a file from outside the home folder.
+async function swapForOutside(folder: string): Promise<Buffer> {
+	const outside = join(root, "outside");
+	await mkdir(outside, { recursive: true });
+	const secret = Buffer.concat([PNG, Buffer.from("outside")]);
+	await writeFile(join(outside, "shot.png"), secret);
+	beforeShotOpen.run = async () => {
+		await rename(folder, `${folder}-held`);
+		await symlink(outside, folder);
+	};
+	return secret;
+}
+
+test("an absolute path's folder swapped for a link after the check is never followed out", async () => {
+	await mkdir(join(home, "pics"));
+	await writeFile(join(home, "pics", "shot.png"), PNG);
+	const secret = await swapForOutside(join(home, "pics"));
+	const served = await readChatImage(
+		home,
+		"demo",
+		join(home, "pics", "shot.png"),
+	).catch(() => null);
+	expect(served?.body.equals(secret)).not.toBe(true);
+});
+
+test("a project folder swapped for a link after the check is never followed out", async () => {
+	await mkdir(join(project, "img"));
+	await writeFile(join(project, "img", "shot.png"), PNG);
+	const secret = await swapForOutside(join(project, "img"));
+	const served = await readChatImage(home, "demo", "img/shot.png").catch(() => null);
+	expect(served?.body.equals(secret)).not.toBe(true);
+});
+
+test("a link inside the home folder is still followed", async () => {
+	await mkdir(join(home, "pics"));
+	await writeFile(join(home, "pics", "real.png"), PNG);
+	await symlink(join(home, "pics", "real.png"), join(project, "abs.png"));
+	await symlink("../../pics/real.png", join(project, "rel.png"));
+	await symlink(join(home, "pics"), join(home, "pics-link"));
+	expect(await code("abs.png")).toBe("served");
+	expect(await code("rel.png")).toBe("served");
+	expect(await code(join(home, "pics-link", "real.png"))).toBe("served");
 });

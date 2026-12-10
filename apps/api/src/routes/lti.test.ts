@@ -490,6 +490,39 @@ dbDescribe("a good launch", () => {
 		});
 	});
 
+	test("a launch that changes the course role audits it per member; one that keeps it does not", async () => {
+		const courseChanges = () =>
+			testDb.db
+				.selectFrom("audit_events")
+				.select(["actor", "target", "result", "metadata"])
+				.where("action", "=", "course.role_changed")
+				.execute();
+		// The first launch adds the membership: no change to audit.
+		await launch({ sub: "ivy", roles: [`${ROLE}Instructor`] });
+		await launch({ sub: "ivy", roles: [`${ROLE}Instructor`] });
+		expect(await courseChanges()).toEqual([]);
+
+		await launch({ sub: "ivy", roles: [`${ROLE}Learner`] });
+		const membership = await testDb.db
+			.selectFrom("lti_memberships")
+			.select(["user_id", "context_id", "role"])
+			.executeTakeFirstOrThrow();
+		expect(membership.role).toBe("student");
+		expect(await courseChanges()).toEqual([
+			{
+				actor: `user:${membership.user_id}`,
+				target: membership.user_id,
+				result: "ok",
+				metadata: {
+					contextId: membership.context_id,
+					from: "instructor",
+					to: "student",
+					source: "launch",
+				},
+			},
+		]);
+	});
+
 	test("an institution Administrator becomes an instructor, never an administrator", async () => {
 		await launch({
 			sub: "ada",

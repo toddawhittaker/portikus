@@ -25,10 +25,18 @@ import {
 export const SESSION_CHECK_INTERVAL_MS = 1000;
 
 /**
- * Consecutive failed re-checks, about a minute's worth, after which a shell
- * ends because its session can no longer be confirmed (ADR 0051).
+ * Checks' worth of a minute: how long a shell may go without one successful
+ * re-check before it ends because its session can no longer be confirmed
+ * (ADR 0051).
  */
 export const MAX_FAILED_CHECKS = 60;
+
+/**
+ * The monotonic deadline since the last successful re-check, kept whether a
+ * check fails, hangs or has not answered yet, so a database connection that
+ * goes silent cannot extend the grace (SPEC.md §20.3).
+ */
+export const SESSION_DEADLINE_MS = MAX_FAILED_CHECKS * SESSION_CHECK_INTERVAL_MS;
 
 /**
  * How long the helper gets to close its end after the API closes its own;
@@ -81,8 +89,10 @@ export function pipeRootShell(options: RootShellPipeOptions): RootShellPipe {
 	// Set once the shell is ending: ws keeps delivering browser frames until
 	// the close handshake finishes, and none may reach a root shell (SPEC.md §24).
 	let inputStopped = false;
-	let lastSessionCheck = Date.now();
-	let failedChecks = 0;
+	let lastSessionCheck = performance.now();
+	let lastGoodCheck = lastSessionCheck;
+	// A check that never settles must not be joined by another each second.
+	let checkInFlight = false;
 	const decoder = new FrameDecoder();
 	const backpressure = pipeBackpressure(socket, helper);
 
@@ -129,28 +139,37 @@ export function pipeRootShell(options: RootShellPipeOptions): RootShellPipe {
 		socket.close(CloseCode.SERVER_ERROR, "session cannot be checked");
 	}
 
+	/** True, after hanging up, once no check has succeeded for the whole deadline. */
+	function deadlinePassed(): boolean {
+		if (performance.now() - lastGoodCheck < SESSION_DEADLINE_MS) return false;
+		abandon();
+		return true;
+	}
+
 	async function checkSession(): Promise<void> {
-		lastSessionCheck = Date.now();
+		if (checkInFlight) return;
+		checkInFlight = true;
+		lastSessionCheck = performance.now();
 		let valid: boolean;
 		try {
 			valid = await rootShellSessionValid(db, sessionToken);
 		} catch {
-			failedChecks += 1;
-			if (failedChecks >= MAX_FAILED_CHECKS) abandon();
 			return;
+		} finally {
+			checkInFlight = false;
 		}
-		failedChecks = 0;
+		lastGoodCheck = performance.now();
 		if (!valid) revoke();
 	}
 
 	const sessionTimer = setInterval(() => {
-		void checkSession();
+		if (!deadlinePassed()) void checkSession();
 	}, SESSION_CHECK_INTERVAL_MS);
 
 	function toHelper(data: RawData, isBinary: boolean): void {
-		if (inputStopped) return;
+		if (inputStopped || deadlinePassed()) return;
 		// A stream of keystrokes triggers at most one check a second (SPEC.md §5.3).
-		if (Date.now() - lastSessionCheck >= SESSION_CHECK_INTERVAL_MS) {
+		if (performance.now() - lastSessionCheck >= SESSION_CHECK_INTERVAL_MS) {
 			void checkSession();
 		}
 		const parsed = isBinary

@@ -118,6 +118,27 @@ dbTest(
 	},
 );
 
+dbTest(
+	"a roster whose next page link cannot be read is invalid and removes nobody",
+	async () => {
+		const { ivy, sam, courseId } = await seedRosterCourse(testDb.db, lms);
+		// Sam is on the page the link fails to name; read as the whole roster,
+		// this first page would remove him.
+		lms.members = [ivyOnRoster];
+		lms.link = '<http://[not-a-host/p2>; rel="next"';
+		const run = await sync(courseId);
+		expect(run.outcome).toBe("invalid");
+		expect(await courseMemberships(testDb.db, courseId)).toEqual({
+			[ivy]: "instructor",
+			[sam]: "student",
+		});
+		expect((await course(courseId)).roster_sync_result).toBe("invalid");
+		expect(await syncAudits()).toEqual([
+			{ result: "failed", metadata: { result: "invalid" } },
+		]);
+	},
+);
+
 dbTest("an origin the registration lists in serviceOrigins is approved", async () => {
 	const { courseId } = await seedRosterCourse(testDb.db, lms);
 	// The same server under another name is another origin.

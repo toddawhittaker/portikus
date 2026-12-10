@@ -456,3 +456,58 @@ dbDescribe("a shared address with its password budget spent", () => {
 		expect(sessionCookieOf(launch)).toBeDefined();
 	});
 });
+
+dbDescribe(
+	"a throttled sign-in start's audit row (SPEC.md section 24.11, #2762)",
+	() => {
+		let testDb: TestDb;
+		let app: FastifyInstance;
+		let lines: Record<string, unknown>[];
+
+		beforeAll(async () => {
+			testDb = await createTestDb();
+		});
+
+		afterAll(async () => {
+			await testDb.close();
+		});
+
+		beforeEach(async () => {
+			await testDb.truncate();
+			const config = testConfig("http://127.0.0.1:1/unused", {
+				SIGNIN_START_LIMIT_PER_MINUTE: 1,
+			});
+			const collected = collectingLogger("debug");
+			lines = collected.lines;
+			app = buildServer({
+				db: testDb.db,
+				config,
+				logger: collected.logger,
+				oidc: createOidcClient(toAuthOptions(config)),
+			});
+			await app.ready();
+			return () => app.close();
+		});
+
+		test("carries the request ID of the refused request's log line", async () => {
+			const ask = () =>
+				app.inject({
+					url: "/edge/signin-throttle?scope=start",
+					headers: {
+						"x-forwarded-for": "203.0.113.40",
+						"x-forwarded-uri": "/dex/auth/local",
+					},
+				});
+			expect((await ask()).statusCode).toBe(204);
+			expect((await ask()).statusCode).toBe(429);
+			const row = await testDb.db
+				.selectFrom("audit_events")
+				.select("request_id")
+				.where("action", "=", "auth.throttled")
+				.executeTakeFirstOrThrow();
+			const refused = lines.find((l) => l.msg === "request" && l.status === 429);
+			expect(refused?.reqId).toEqual(expect.any(String));
+			expect(row.request_id).toBe(refused?.reqId);
+		});
+	},
+);

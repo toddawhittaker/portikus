@@ -1,7 +1,7 @@
 import websocket from "@fastify/websocket";
 import { authPlugin } from "@portikus/auth";
 import { type ApiError, HealthResponse } from "@portikus/contracts";
-import { isDatabaseUnavailable } from "@portikus/db";
+import { auditRequestId, isDatabaseUnavailable } from "@portikus/db";
 import { quietLogController, registerRequestLogging } from "@portikus/observability";
 import Fastify, { type FastifyBaseLogger, type FastifyInstance } from "fastify";
 import type { WebSocket } from "ws";
@@ -176,6 +176,12 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
 		},
 	);
 
+	// First of all, so an audit row any hook writes, a sign-in throttle's
+	// refusal included, carries the request's ID (SPEC.md section 24.11).
+	// Callback style, so the store covers the later hooks and the handler.
+	app.addHook("onRequest", (request, _reply, done) => {
+		auditRequestId.run(request.id, done);
+	});
 	// The cheap per-address count runs first, so a refused request reaches no
 	// later count (SPEC.md section 24.13).
 	const sessionGuard = registerAnonymousLimit(app, deps.config);

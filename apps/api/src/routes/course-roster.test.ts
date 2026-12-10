@@ -291,6 +291,30 @@ dbTest(
 			expect(row.actor).toBe(`user:${ivy}`);
 			expect(row.metadata).toEqual({ contextId: cs101, source: "roster" });
 		}
+		// Sam's course role change is audited per member, ids and roles only
+		// (SPEC.md 24.11); the counts row stays.
+		const changed = await audits("course.role_changed");
+		expect(
+			changed.map(({ actor, target, result, metadata }) => ({
+				actor,
+				target,
+				result,
+				metadata,
+			})),
+		).toEqual([
+			{
+				actor: `user:${ivy}`,
+				target: sam,
+				result: "ok",
+				metadata: {
+					contextId: cs101,
+					from: "student",
+					to: "instructor",
+					source: "roster",
+				},
+			},
+		]);
+		expect(await audits("course.roster_synced")).toHaveLength(1);
 
 		// Accounts, account roles and workspaces stay as they were (ADR 0025).
 		const users = await testDb.db

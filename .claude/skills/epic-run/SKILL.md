@@ -55,7 +55,24 @@ Do not put epic status in memory.
 8. **Land by auto-merge.** The repository allows auto-merge. Once a task
    PR passes step 7, run `gh pr merge <n> --auto --squash --delete-branch`.
    GitHub merges it when its CI is green. The epic rulesets do not require
-   a branch to be up to date, so green PRs land in parallel. A task PR
+   a branch to be up to date, so green PRs land in parallel.
+
+   **Fast CI is a standing rule (Todd).** GitHub's free runners allow 20
+   jobs at once, so CI throughput, not test speed, sets how fast an epic
+   lands. A task PR into an epic skips the browser shards (about 4 jobs);
+   the epic push run and the epic PR into main run them. So:
+   - **Trains.** Whenever two or more reviewed PRs into the same epic are
+     waiting, merge their branches into one `train/<n>-<letter>` branch,
+     check `pnpm typecheck` and `pnpm lint` on it, open one PR listing
+     what it lands, set it to auto-merge, then close the originals and
+     cancel their runs (`gh run cancel`). A lone PR goes on its own. Do
+     not queue many PRs individually just because each run is small.
+   - **Never let runs queue.** Check `gh run list` when you queue work; if
+     runs are queued behind the 20-job limit, batch or cancel before
+     adding more.
+   - **A green run on a chosen head** (a lab deploy, the epic PR): a newer
+     push to the epic cancels the older push run, so hold new merges into
+     that epic until the run you need has finished. A task PR
    into the epic has no human review; Todd reviews once, at the epic
    level. Never use auto-merge on a PR into main; Todd merges main.
    Main-into-epic and epic-into-main use merge commits.
@@ -72,11 +89,11 @@ Do not put epic status in memory.
    result, and failing checks on the epic PR. Chase a red result the
    moment it arrives: a red PR blocks every task that starts after it, and
    nothing else wakes the orchestrator. PRs are not tested together, so a
-   red epic push run comes first, before any new task starts. When
-   several PRs land close together, read the push run for each merge
-   commit (`gh run list --branch epic/<n>-<name> --commit <merge
-   commit>`), not only the newest, so a red run is traced to the merge
-   that caused it.
+   red epic push run comes first, before any new task starts. A newer push
+   to the epic cancels the older push run, so a red run points at every
+   merge since the last green one: bisect that range (read each task's
+   own run, then rerun the browser specs it touches) rather than expecting
+   one push run per merge commit.
 9. **Reviews** start as soon as the first large share of the epic has
    landed (for example waves one and two), on a read-only worktree at that
    epic head, while the last tasks still run. When those land, the same
@@ -212,7 +229,10 @@ docs/EPIC-<n>.md on the epic branch; read your task's row.
   files, and `node scripts/check-changed-coverage.mjs` against the epic
   branch (CI's bar is 80% of changed lines). Run every Playwright spec for
   each page your change touches, including help pages and text-only edits,
-  and including specs other tasks wrote for that page.
+  and including specs other tasks wrote for that page. CI does not run the
+  browser tests on a task PR into an epic, so this local run is the only
+  browser check before your PR merges: list each spec with its counts in
+  your report.
 - A failure near your code is yours until it is shown to fail the same way
   on the base without your change. "Passes when run alone" does not prove
   a flake.

@@ -79,10 +79,9 @@ const ISSUER_CHANGED_ALERT = {
  */
 async function boundElsewhere(
 	db: Kysely<Database>,
-	input: SignInInput,
+	identity: SignInInput["identity"],
+	upstreamIssuer: string,
 ): Promise<{ id: string; removed: boolean } | null> {
-	const { identity, upstreamIssuer } = input;
-	if (input.method !== "oidc" || !upstreamIssuer) return null;
 	const bound = await db
 		.selectFrom("users")
 		.select(["id", "upstream_issuer"])
@@ -118,6 +117,43 @@ async function refusedSinceCarryOver(
 		.limit(1)
 		.executeTakeFirst();
 	return row !== undefined;
+}
+
+/**
+ * Refuse an OIDC sign-in, or the sign-in that finds a link's SSO account,
+ * whose account is bound to another upstream namespace, and write the
+ * denial audit (SPEC.md §24.13). A removed account is refused as a disabled
+ * one: there is nothing to carry over. Null lets the sign-in go on.
+ */
+export async function refuseBoundElsewhere(
+	db: Kysely<Database>,
+	identity: SignInInput["identity"],
+	upstreamIssuer: string | null | undefined,
+	loginMetadata: Record<string, unknown>,
+): Promise<Extract<SignInResult, { ok: false }> | null> {
+	if (!upstreamIssuer) return null;
+	const bound = await boundElsewhere(db, identity, upstreamIssuer);
+	if (bound === null) return null;
+	if (bound.removed) {
+		await recordAudit(db, {
+			actor: `user:${bound.id}`,
+			target: bound.id,
+			action: "auth.login",
+			result: "denied",
+			metadata: { ...loginMetadata, reason: "removed" },
+		});
+		return { ok: false, reason: "disabled", userId: bound.id };
+	}
+	const alerted = await refusedSinceCarryOver(db, bound.id);
+	await recordAudit(db, {
+		actor: `subject:${identity.subject}`,
+		target: bound.id,
+		action: "auth.login",
+		result: "denied",
+		metadata: { ...loginMetadata, reason: "issuer_changed" },
+	});
+	if (!alerted) await notifyAdministrators(db, ISSUER_CHANGED_ALERT);
+	return { ok: false, reason: "issuer_changed" };
 }
 
 /**
@@ -158,30 +194,14 @@ export async function completeSignIn(
 	input: SignInInput,
 ): Promise<SignInResult> {
 	const { identity, role, loginMetadata } = input;
-	const bound = await boundElsewhere(db, input);
-	// A removed account is refused as a disabled one: there is nothing to carry over.
-	if (bound?.removed) {
-		await recordAudit(db, {
-			actor: `user:${bound.id}`,
-			target: bound.id,
-			action: "auth.login",
-			result: "denied",
-			metadata: { ...loginMetadata, reason: "removed" },
-		});
-		return { ok: false, reason: "disabled", userId: bound.id };
-	}
-	if (bound !== null) {
-		const heldBy = bound.id;
-		const alerted = await refusedSinceCarryOver(db, heldBy);
-		await recordAudit(db, {
-			actor: `subject:${identity.subject}`,
-			target: heldBy,
-			action: "auth.login",
-			result: "denied",
-			metadata: { ...loginMetadata, reason: "issuer_changed" },
-		});
-		if (!alerted) await notifyAdministrators(db, ISSUER_CHANGED_ALERT);
-		return { ok: false, reason: "issuer_changed" };
+	if (input.method === "oidc") {
+		const refused = await refuseBoundElsewhere(
+			db,
+			identity,
+			input.upstreamIssuer,
+			loginMetadata,
+		);
+		if (refused) return refused;
 	}
 	if (input.method === "oidc" && !(await admitted(db, input))) {
 		// Prefix the subject so a crafted one cannot look like `user:<uuid>`.

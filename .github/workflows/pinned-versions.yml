@@ -33,7 +33,8 @@ jobs:
           set -euo pipefail
           site=infra/ansible/site.yml
           variables=infra/tofu/modules/platform-vm/variables.tf
+          build_deb=scripts/build-deb.sh
           upstream="$RUNNER_TEMP/upstream"
-          bash scripts/pinned-versions.sh fetch "$site" "$variables" "$upstream"
-          bash scripts/pinned-versions.sh report "$site" "$variables" "$upstream" > "$RUNNER_TEMP/body.md"
+          bash scripts/pinned-versions.sh fetch "$site" "$variables" "$build_deb" "$upstream"
+          bash scripts/pinned-versions.sh report "$site" "$variables" "$build_deb" "$upstream" > "$RUNNER_TEMP/body.md"
           bash scripts/pinned-versions.sh sync "$RUNNER_TEMP/body.md"

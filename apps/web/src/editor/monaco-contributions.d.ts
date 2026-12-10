@@ -44,3 +44,28 @@ declare module "monaco-editor/editor/contrib/rename/browser/rename.js";
 declare module "monaco-editor/editor/contrib/format/browser/formatActions.js";
 declare module "monaco-editor/editor/contrib/gotoError/browser/gotoError.js";
 declare module "monaco-editor/editor/contrib/message/browser/messageController.js";
+
+/**
+ * The Markdown parser Monaco draws hovers and suggestion details with, used
+ * to check which links it would make (SPEC.md §24.3). Only what is used is
+ * declared.
+ */
+declare module "monaco-editor/base/common/marked/marked.js" {
+	export interface Token {
+		type: string;
+		raw: string;
+		text?: string;
+		href?: string;
+		/** Inline children, list items, and a table's header and row cells. */
+		tokens?: Token[];
+		items?: Token[];
+		header?: { tokens: Token[] }[];
+		rows?: { tokens: Token[] }[][];
+	}
+	export class Marked {
+		defaults: object;
+		lexer(markdown: string, options?: object): Token[];
+		parse(markdown: string): string;
+		walkTokens(tokens: Token[], callback: (token: Token) => void): unknown;
+	}
+}

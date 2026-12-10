@@ -6,19 +6,21 @@
  */
 import { constants } from "node:fs";
 import {
-	appendFile,
+	type FileHandle,
 	lstat,
 	mkdir,
 	open,
 	readdir,
-	readFile,
-	rm,
 	rmdir,
+	unlink,
 	writeFile,
 } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import { HANDOFF_NOTES_DIR } from "@portikus/contracts";
+import { readBounded } from "./bounded-read.js";
+import { errorCode } from "./errors.js";
 import { isInside, relativeInside } from "./inside.js";
+import { fdPath, lstatAt, openDirAt, openDirectory } from "./project-dir.js";
 
 /** Everything under `.portikus/` is working data except these two files. */
 export const PORTIKUS_IGNORE_LINES = [
@@ -80,24 +82,65 @@ add a check that always passes. Do not remove a student's checks without
 saying so.
 `;
 
+/** The largest exclude file read; Git's own is a few hundred bytes. */
+const MAX_EXCLUDE_BYTES = 1024 * 1024;
+
 /**
  * Add the ignore lines to `.git/info/exclude`, which Git never tracks, so a
  * repository's own `.gitignore` is left alone. Adding them twice is
- * avoided by looking for the first line.
+ * avoided by looking for the first line. `.git`, `.git/info` and the file
+ * are each opened from the folder above without following a link, and the
+ * file must be a regular file of one link, so a link or a hard link planted
+ * in the project cannot redirect the write outside it (SPEC.md §24.6). A
+ * project whose `.git` is not a real directory is left alone.
  */
 export async function excludePortikusFiles(projectPath: string): Promise<void> {
-	const info = join(projectPath, ".git", "info");
-	const file = join(info, "exclude");
-	await mkdir(info, { recursive: true });
-	let current = "";
+	const held: FileHandle[] = [];
 	try {
-		current = await readFile(file, "utf8");
-	} catch {
-		// No exclude file yet.
+		const project = await openDirectory(projectPath);
+		held.push(project);
+		const git = await openDirAt(project, ".git").catch(unlessNotADirectory);
+		if (git === null) return;
+		held.push(git);
+		await mkdir(fdPath(git, "info")).catch((error: unknown) => {
+			if (errorCode(error) !== "EEXIST") throw error;
+		});
+		const info = await openDirAt(git, "info");
+		held.push(info);
+		const file = await open(
+			fdPath(info, "exclude"),
+			constants.O_RDWR |
+				constants.O_CREAT |
+				constants.O_APPEND |
+				constants.O_NOFOLLOW |
+				constants.O_NONBLOCK |
+				constants.O_NOCTTY,
+			0o644,
+		);
+		held.push(file);
+		await appendIgnoreLines(file);
+	} finally {
+		await Promise.all(held.map((handle) => handle.close()));
 	}
+}
+
+async function appendIgnoreLines(file: FileHandle): Promise<void> {
+	if ((await file.stat()).nlink > 1)
+		throw new Error("the exclude file has other links");
+	const read = await readBounded(file, MAX_EXCLUDE_BYTES);
+	if (read.status !== "ok")
+		throw new Error("the exclude file is not a small regular file");
+	const current = read.bytes.toString("utf8");
 	if (current.split("\n").includes(PORTIKUS_IGNORE_LINES[0] as string)) return;
 	const gap = current === "" || current.endsWith("\n") ? "" : "\n";
-	await appendFile(file, `${gap}${PORTIKUS_IGNORE_LINES.join("\n")}\n`);
+	await file.write(`${gap}${PORTIKUS_IGNORE_LINES.join("\n")}\n`);
+}
+
+/** A missing name, or one that is not a real directory, answers null. */
+function unlessNotADirectory(error: unknown): null {
+	const code = errorCode(error);
+	if (code === "ENOENT" || code === "ENOTDIR") return null;
+	throw error;
 }
 
 /**
@@ -110,11 +153,6 @@ export async function excludeOnPortikusWrite(
 	relPath: string,
 ): Promise<void> {
 	if (!isInside(join(projectPath, ".portikus"), join(projectPath, relPath))) return;
-	try {
-		if (!(await lstat(join(projectPath, ".git"))).isDirectory()) return;
-	} catch {
-		return;
-	}
 	await excludePortikusFiles(projectPath);
 }
 
@@ -145,51 +183,77 @@ const DROP_FOLDER = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}(-\d+)?$/;
 export const PASTES_DIR = ".portikus/pastes";
 const PASTE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
-/** Delete the regular files in a drop folder older than the cap, then the folder if it is empty and old. */
-async function removeOldDrops(folder: string, now: number): Promise<void> {
-	const folderOld = now - (await lstat(folder)).mtimeMs > PASTE_MAX_AGE_MS;
-	for (const name of await readdir(folder)) {
-		const file = join(folder, name);
-		const info = await lstat(file);
-		if (info.isFile() && now - info.mtimeMs > PASTE_MAX_AGE_MS) {
-			await rm(file);
+/**
+ * Delete the regular files in the drop folder `name` older than the cap,
+ * then the folder if it is empty and old. The folder is held open, so one
+ * swapped for a link is never entered.
+ */
+async function removeOldDrops(
+	pastes: FileHandle,
+	name: string,
+	now: number,
+): Promise<void> {
+	const folder = await openDirAt(pastes, name).catch(unlessNotADirectory);
+	if (folder === null) return;
+	let folderOld: boolean;
+	try {
+		folderOld = now - (await folder.stat()).mtimeMs > PASTE_MAX_AGE_MS;
+		for (const child of await readdir(fdPath(folder))) {
+			const info = await lstatAt(folder, child);
+			if (info?.isFile() && now - info.mtimeMs > PASTE_MAX_AGE_MS) {
+				await unlink(fdPath(folder, child)).catch(ignoreMissing);
+			}
 		}
+	} finally {
+		await folder.close();
 	}
 	// A folder changed within the cap may be mid-drop, so only old ones go.
 	if (!folderOld) return;
 	try {
-		await rmdir(folder);
+		await rmdir(fdPath(pastes, name));
 	} catch (error) {
-		const code = (error as NodeJS.ErrnoException).code;
-		if (code !== "ENOTEMPTY" && code !== "ENOENT") throw error;
+		const code = errorCode(error);
+		if (code !== "ENOTEMPTY" && code !== "ENOENT" && code !== "ENOTDIR") throw error;
 	}
+}
+
+function ignoreMissing(error: unknown): void {
+	if (errorCode(error) !== "ENOENT") throw error;
 }
 
 /**
  * Delete pastes in `<project>/.portikus/pastes` last modified more than 7
  * days before `now`: pasted images, and the files inside the dated folders
- * that dropped files go to. Only regular files with those names go; a
- * symlinked folder or file is never followed.
+ * that dropped files go to. Only regular files with those names go. Each
+ * folder is held open and every name is looked up and removed from it, so
+ * a folder that is, or becomes, a link is never followed (SPEC.md §24.6).
  */
 export async function removeOldPastes(
 	projectPath: string,
 	now = Date.now(),
 ): Promise<void> {
-	const portikus = join(projectPath, ".portikus");
-	const pastes = join(projectPath, PASTES_DIR);
-	for (const dir of [portikus, pastes]) {
-		if (!(await lstat(dir)).isDirectory()) return;
-	}
-	for (const name of await readdir(pastes)) {
-		const path = join(pastes, name);
-		if (PASTE_NAME.test(name)) {
-			const info = await lstat(path);
-			if (info.isFile() && now - info.mtimeMs > PASTE_MAX_AGE_MS) {
-				await rm(path);
+	const held: FileHandle[] = [];
+	try {
+		const project = await openDirectory(projectPath);
+		held.push(project);
+		const portikus = await openDirAt(project, ".portikus").catch(unlessNotADirectory);
+		if (portikus === null) return;
+		held.push(portikus);
+		const pastes = await openDirAt(portikus, "pastes").catch(unlessNotADirectory);
+		if (pastes === null) return;
+		held.push(pastes);
+		for (const name of await readdir(fdPath(pastes))) {
+			const info = await lstatAt(pastes, name);
+			if (PASTE_NAME.test(name)) {
+				if (info?.isFile() && now - info.mtimeMs > PASTE_MAX_AGE_MS) {
+					await unlink(fdPath(pastes, name)).catch(ignoreMissing);
+				}
+			} else if (DROP_FOLDER.test(name) && info?.isDirectory()) {
+				await removeOldDrops(pastes, name, now);
 			}
-		} else if (DROP_FOLDER.test(name) && (await lstat(path)).isDirectory()) {
-			await removeOldDrops(path, now);
 		}
+	} finally {
+		await Promise.all(held.map((handle) => handle.close()));
 	}
 }
 
