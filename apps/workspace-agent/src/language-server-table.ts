@@ -8,6 +8,11 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { LanguageServerId } from "@portikus/contracts";
+import {
+	type DependencyRoute,
+	NODE_PACKAGES,
+	PYTHON_PACKAGES,
+} from "./dependency-watch.js";
 import { isDirectory } from "./fs-helpers.js";
 
 /** How to start one server for one project. */
@@ -26,6 +31,8 @@ export interface LanguageServerEntry {
 	initializationOptions: Record<string, unknown>;
 	/** Merged over the browser's client capabilities; ours win. */
 	clientCapabilities: Record<string, unknown>;
+	/** Where installs land, so the server hears of new packages (SPEC.md §13.6). */
+	dependencies: readonly DependencyRoute[];
 	/** The command for a project, or null when the server is not installed. */
 	resolve: (projectPath: string) => Promise<ServerCommand | null>;
 }
@@ -115,6 +122,7 @@ export const LANGUAGE_SERVERS: Record<LanguageServerId, LanguageServerEntry> = {
 		counted: true,
 		initializationOptions: {},
 		clientCapabilities: {},
+		dependencies: PYTHON_PACKAGES,
 		resolve: resolvePyright,
 	},
 	typescript: {
@@ -127,6 +135,7 @@ export const LANGUAGE_SERVERS: Record<LanguageServerId, LanguageServerEntry> = {
 			userPreferences: { automaticTypeAcquisitionEnabled: false },
 		},
 		clientCapabilities: { workspace: { configuration: false } },
+		dependencies: NODE_PACKAGES,
 		resolve: resolveTypeScript,
 	},
 	ruff: {
@@ -134,6 +143,7 @@ export const LANGUAGE_SERVERS: Record<LanguageServerId, LanguageServerEntry> = {
 		counted: false,
 		initializationOptions: { settings: { lint: { enable: false } } },
 		clientCapabilities: {},
+		dependencies: [],
 		resolve: resolveRuff,
 	},
 };
