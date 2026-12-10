@@ -12,6 +12,7 @@ import type { Kysely } from "kysely";
 import WebSocketClient, { type RawData } from "ws";
 import { AgentCallError, type AgentClient, agentClientFor } from "../agent-client.js";
 import { portAllowed } from "./policy.js";
+import { ReadBudget } from "./read-budget.js";
 import { revokeWorkspacePreviewSessions } from "./store.js";
 
 /** How often the registry looks for workspaces that started or stopped. */
@@ -61,6 +62,11 @@ interface Entry {
 	opening: Map<number, Promise<void>>;
 	/** True once the entry has been dropped, so a late callback does nothing. */
 	closed: boolean;
+	/**
+	 * How fast this workspace's frames are parsed. It outlives a reconnect,
+	 * so a flooding agent gains no fresh burst by dropping its socket.
+	 */
+	budget: ReadBudget;
 }
 
 type ListeningListener = (services: ListeningService[]) => void;
@@ -369,6 +375,20 @@ export function createListeningRegistry(deps: RegistryDeps): ListeningRegistry {
 		}
 	}
 
+	function onFrame(workspaceId: string, entry: Entry, raw: RawData): void {
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(raw.toString());
+		} catch {
+			return; // A malformed frame from the container is ignored.
+		}
+		if (isCodingAgentsFrame(parsed)) {
+			onCodingAgentsFrame(workspaceId, entry, parsed);
+			return;
+		}
+		onServicesFrame(workspaceId, entry, parsed);
+	}
+
 	function connect(workspaceId: string, entry: Entry): void {
 		if (stopped || entry.closed) return;
 		const socket = new WebSocketClient(entry.client.listeningEventsUrl(), {
@@ -382,18 +402,42 @@ export function createListeningRegistry(deps: RegistryDeps): ListeningRegistry {
 			entry.attempts = 0;
 		});
 
+		// Frames past the read budget wait here while the socket is paused, so
+		// TCP holds a flood back in the agent and none is lost. The queue holds
+		// at most what the socket had read before the pause (SPEC.md §24.2).
+		const waiting: RawData[] = [];
+		let resumeTimer: NodeJS.Timeout | null = null;
+		let warned = false;
+		const drain = (): void => {
+			while (waiting.length > 0) {
+				if (entry.closed || entry.socket !== socket) return;
+				const raw = waiting[0] as RawData;
+				const wait = entry.budget.take(frameBytes(raw));
+				if (wait > 0) {
+					socket.pause();
+					if (!warned) {
+						warned = true;
+						logger.warn(
+							{ workspaceId },
+							"agent frames over the read budget; reading paused",
+						);
+					}
+					resumeTimer = setTimeout(() => {
+						resumeTimer = null;
+						drain();
+					}, wait);
+					resumeTimer.unref?.();
+					return;
+				}
+				waiting.shift();
+				onFrame(workspaceId, entry, raw);
+			}
+			socket.resume();
+		};
+
 		socket.on("message", (raw: RawData) => {
-			let parsed: unknown;
-			try {
-				parsed = JSON.parse(raw.toString());
-			} catch {
-				return; // A malformed frame from the container is ignored.
-			}
-			if (isCodingAgentsFrame(parsed)) {
-				onCodingAgentsFrame(workspaceId, entry, parsed);
-				return;
-			}
-			onServicesFrame(workspaceId, entry, parsed);
+			waiting.push(raw);
+			if (!resumeTimer) drain();
 		});
 
 		socket.on("error", () => {
@@ -402,6 +446,9 @@ export function createListeningRegistry(deps: RegistryDeps): ListeningRegistry {
 		});
 
 		socket.on("close", () => {
+			waiting.length = 0;
+			if (resumeTimer) clearTimeout(resumeTimer);
+			resumeTimer = null;
 			if (entry.closed || stopped) return;
 			entry.socket = null;
 			// A list the lost connection reported must not authorize a preview:
@@ -457,6 +504,7 @@ export function createListeningRegistry(deps: RegistryDeps): ListeningRegistry {
 			codingAgentsTimer: null,
 			opening: new Map(),
 			closed: false,
+			budget: new ReadBudget(),
 		};
 	}
 
@@ -647,4 +695,10 @@ export function createListeningRegistry(deps: RegistryDeps): ListeningRegistry {
 			while (pending.size > 0) await Promise.allSettled([...pending]);
 		},
 	};
+}
+
+/** A frame's size in bytes, whichever form the socket delivered it in. */
+function frameBytes(raw: RawData): number {
+	if (Array.isArray(raw)) return raw.reduce((sum, part) => sum + part.byteLength, 0);
+	return raw.byteLength;
 }

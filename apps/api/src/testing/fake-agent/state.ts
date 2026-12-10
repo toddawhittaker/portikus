@@ -155,6 +155,7 @@ export function createFakeAgentState(token: string) {
 		openAttachments: 0,
 		failLogLevel: false,
 		searchAborted: 0,
+		downloadChecksAborted: 0,
 		healthHits: 0,
 		lastExitHits: 0,
 		eventLimit: false,

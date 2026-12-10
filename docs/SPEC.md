@@ -5882,7 +5882,9 @@ is read under 64 KiB and 30 seconds, and an agent error body under 16 KiB
 and 10 seconds. One workspace may have at most 4 file reads, writes and chat-image reads
 streaming through the API at once; a fifth is answered 429
 `TOO_MANY_RELAYS`. When the browser goes away the agent request is dropped
-with it and the slot comes back.
+with it and the slot comes back. A download's size check takes no slot, but
+it too is dropped when the browser goes away, and the agent stops walking
+the project.
 
 Added by the 2026-12 security review (#2440): a workspace WebSocket has at
 most 20 of its messages parsed in any one second; the rest are dropped unread. Each socket has at most one database
@@ -6074,7 +6076,16 @@ review, as built:
 - **Listening frames (Epic 28).** An agent's listening-services frame is
   bounded at 1,024 services by the contract and compared with the
   previous list in linear time, so a replaced agent cannot stall the
-  shared API with large frames (section 14.5).
+  shared API with large frames (section 14.5). The API reads each
+  workspace's agent socket under a budget of 20 frames and 1 MiB a second,
+  with a burst of 100 frames and 2 MiB. An honest agent sends a listening
+  list at most once a second and a coding-agent list per state change, a
+  few dozen frames in its largest burst, so it never reaches the budget.
+  Past it the API stops reading the socket until the budget refills, so TCP
+  holds a flood back in the agent: no frame is lost, the connection stays
+  open, and the parse work a flood costs is capped at the budget. A student
+  whose own processes flood the agent's hook port only delays their own
+  workspace's status.
 - **Status pushes (Epic 92, #2753).** Every status message the API pushes
   on a workspace socket (the workspace view, listening services,
   coding-agent states and layout versions) goes through one sender per
@@ -6896,7 +6907,8 @@ workspace's network address, or a name a workspace looked up.
   row. `assistant.used`, one row for each operation
   the built-in assistant runs as the signed-in person (section 20.4),
   with the operation name, the status, the refusal code if any and the
-  result, never the inputs or the conversation. Every audit row also carries `via`
+  result, never the inputs or the conversation; its user agent has
+  secret-shaped values masked and is cut to 200 characters. Every audit row also carries `via`
   (`session`, `api_key` or `assistant`) and `api_key_id`, filled from the request, so a
   row for a change made by a key can be told from one made in the browser;
   rows written by the worker leave both empty.

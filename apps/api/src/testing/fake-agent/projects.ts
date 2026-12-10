@@ -224,7 +224,29 @@ export function registerProjectRoutes(app: FastifyInstance, s: FakeAgentState): 
 				new FakeFileError("FILE_TOO_LARGE", "that download is over the size limit"),
 			);
 		}
-		if (query.check === "1") return reply.status(204).send();
+		if (query.check === "1") {
+			// A slug the test marks as slow stands in for a size check still
+			// walking a large tree when the browser gives up.
+			if (slug.includes("slow-check")) {
+				await new Promise<void>((resolve) => {
+					const onClose = () => {
+						s.flags.downloadChecksAborted += 1;
+						clearTimeout(timer);
+						resolve();
+					};
+					const timer = setTimeout(() => {
+						request.raw.off("close", onClose);
+						resolve();
+					}, 5000);
+					request.raw.on("close", onClose);
+				});
+				if (request.raw.destroyed) {
+					reply.hijack();
+					return;
+				}
+			}
+			return reply.status(204).send();
+		}
 		if (paths.length > 1) {
 			return reply
 				.header("content-type", "application/zip")

@@ -4,6 +4,7 @@ import { collectingLogger } from "@portikus/observability/testing";
 import type { Kysely } from "kysely";
 import { expect, test } from "vitest";
 import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
+import { AGENT_FRAME_RATE } from "./read-budget.js";
 import { createListeningRegistry, type ListeningRegistry } from "./registry.js";
 
 /**
@@ -170,9 +171,12 @@ test("a burst of differing frames is throttled and ends on the newest list", asy
 		registry.subscribeCodingAgents(WORKSPACE, () => {
 			seen.push(registry.codingAgents(WORKSPACE)?.[0]?.since ?? "");
 		});
-		// Every frame differs, as a workspace trying to flood the API would send.
+		// Every frame differs. A burst the read budget lets through at once is
+		// still coalesced into a few notifications; a longer flood is paced by
+		// the read budget itself (registry.test.ts).
 		const started = Date.now();
-		for (let i = 0; i < 1000; i++) {
+		const frames = AGENT_FRAME_RATE.burst;
+		for (let i = 0; i < frames; i++) {
 			await setAgents([
 				{
 					terminalId: TERMINAL,
@@ -183,11 +187,11 @@ test("a burst of differing frames is throttled and ends on the newest list", asy
 			]);
 		}
 		const elapsed = Date.now() - started;
-		const newest = new Date(1_000_000 + 999).toISOString();
+		const newest = new Date(1_000_000 + frames - 1).toISOString();
 		await waitFor(() => seen.at(-1) === newest);
 		// At most four a second, plus the one that ends the burst.
 		expect(seen.length).toBeLessThanOrEqual(Math.ceil(elapsed / 250) + 1);
-		expect(seen.length).toBeLessThan(50);
+		expect(seen.length).toBeLessThan(frames / 2);
 	});
 });
 
