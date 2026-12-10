@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -32,6 +33,8 @@ REPO = HERE.parents[2]
 STORYBOARD = HERE.parent / "STORYBOARD.md"
 CACHE = REPO / ".cache" / "demo" / "narration"
 VENV = REPO / ".cache" / "demo" / "kokoro-venv"
+# The paid ElevenLabs clips, committed so they never have to be bought again.
+COMMITTED_FINAL = HERE / "final"
 
 KOKORO_VOICE = "am_fenrir"
 # One pace for every beat, never stretched: about Quentin's measured 2.86
@@ -268,6 +271,7 @@ def write_manifest(mode: str, scenes: list[Scene], out_dir: Path, stores: dict[s
                 "text": plain_paragraph(beat.paragraph),
                 "seconds": probe_seconds(clip),
                 "speechEnd": speech_end(clip),
+                "hash": stores[beat.id].stem,
                 "file": str(clip),
             })
         entries.append({"id": scene.id, "title": scene.title, "beats": beats})
@@ -384,6 +388,20 @@ def final_hash(text: str) -> str:
                    "settings": ELEVEN_SETTINGS})
 
 
+def reuse_committed(stores: dict[str, Path], committed: Path) -> None:
+    """Copy into the cache each missing clip whose hash matches a committed one."""
+    manifest = committed / "manifest.json"
+    if not manifest.exists():
+        return
+    by_hash = {b["hash"]: committed / b["file"]
+               for s in json.loads(manifest.read_text())["scenes"] for b in s["beats"] if "hash" in b}
+    for store in stores.values():
+        source = by_hash.get(store.stem)
+        if not store.exists() and source and source.exists():
+            store.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, store)
+
+
 def read_api_key() -> str:
     for line in ELEVEN_KEY_FILE.read_text().splitlines():
         name, _, value = line.removeprefix("export ").partition("=")
@@ -429,6 +447,7 @@ def cmd_final(yes: bool, dry_run: bool) -> int:
     store_dir = out_dir / "by-hash"
     texts = {b.id: eleven_paragraph(b.paragraph) for b in beats}
     stores = {b.id: store_dir / f"{final_hash(texts[b.id])}.wav" for b in beats}
+    reuse_committed(stores, COMMITTED_FINAL)
     todo = [b for b in beats if not stores[b.id].exists()]
     characters = sum(len(texts[b.id]) for b in todo)
 

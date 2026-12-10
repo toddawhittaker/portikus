@@ -3,6 +3,7 @@
 
 import array
 import io
+import json
 import os
 import tempfile
 import unittest
@@ -195,6 +196,7 @@ class Pronunciation(unittest.TestCase):
         sent = []
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(narrate, "CACHE", Path(tmp)), \
+                mock.patch.object(narrate, "COMMITTED_FINAL", Path(tmp) / "committed"), \
                 mock.patch.object(narrate, "load_scenes", return_value=scenes), \
                 mock.patch.object(narrate, "read_api_key", return_value="k"), \
                 mock.patch.object(narrate, "remaining_characters", return_value=20000), \
@@ -404,6 +406,7 @@ class FinalMode(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(narrate, "CACHE", Path(tmp)), \
+                mock.patch.object(narrate, "COMMITTED_FINAL", Path(tmp) / "committed"), \
                 mock.patch.object(narrate, "read_api_key", return_value="k"), \
                 mock.patch.object(narrate, "remaining_characters", return_value=20000), \
                 mock.patch.object(narrate, "synthesize", side_effect=AssertionError("credit spent")), \
@@ -429,6 +432,8 @@ class FinalMode(unittest.TestCase):
             out, err = io.StringIO(), io.StringIO()
             with tempfile.TemporaryDirectory() as tmp, \
                     mock.patch.object(narrate, "CACHE", Path(tmp)), \
+                    mock.patch.object(narrate, "COMMITTED_FINAL", Path(tmp) / "committed"), \
+                mock.patch.object(narrate, "COMMITTED_FINAL", Path(tmp) / "committed"), \
                     mock.patch.object(narrate, "read_api_key", return_value="k"), \
                     mock.patch.object(narrate, "synthesize", side_effect=AssertionError("credit spent")), \
                     mock.patch.dict(os.environ, {"NARRATION": "final"}), \
@@ -439,6 +444,7 @@ class FinalMode(unittest.TestCase):
         scenes = narrate.load_scenes()
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(narrate, "CACHE", Path(tmp)), \
+                mock.patch.object(narrate, "COMMITTED_FINAL", Path(tmp) / "committed"), \
                 mock.patch.object(narrate, "synthesize", side_effect=AssertionError("requested again")), \
                 mock.patch.dict(os.environ, {"NARRATION": "final"}):
             store = Path(tmp) / "final" / "by-hash"
@@ -449,6 +455,44 @@ class FinalMode(unittest.TestCase):
             with redirect_stdout(out):
                 self.assertEqual(narrate.cmd_final(yes=False, dry_run=True), 0)
             self.assertIn(f"0 of {BEATS} beats to voice: 0 characters", out.getvalue())
+
+    def test_a_committed_clip_is_copied_into_the_cache_instead_of_bought(self):
+        scenes = narrate.load_scenes()
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(narrate, "CACHE", Path(tmp) / "cache"), \
+                mock.patch.object(narrate, "COMMITTED_FINAL", Path(tmp) / "committed"), \
+                mock.patch.object(narrate, "read_api_key", side_effect=AssertionError("key read")), \
+                mock.patch.object(narrate, "synthesize", side_effect=AssertionError("credit spent")), \
+                mock.patch.dict(os.environ, {"NARRATION": "final"}):
+            committed = Path(tmp) / "committed"
+            committed.mkdir()
+            entries = []
+            for beat in narrate.beats_of(scenes):
+                name = f"{beat.id}.wav"
+                (committed / name).write_bytes(beat.id.encode())
+                entries.append({"n": beat.n, "file": name,
+                                "hash": narrate.final_hash(narrate.eleven_paragraph(beat.paragraph))})
+            # A clip for text the script no longer has must not stand in for anything.
+            (committed / "old.wav").write_bytes(b"old")
+            entries.append({"n": 99, "file": "old.wav", "hash": narrate.final_hash("Old words.")})
+            (committed / "manifest.json").write_text(
+                json.dumps({"mode": "final", "scenes": [{"id": "all", "beats": entries}]}))
+            out = io.StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(narrate.cmd_final(yes=False, dry_run=True), 0)
+            self.assertIn(f"0 of {BEATS} beats to voice: 0 characters", out.getvalue())
+            store = Path(tmp) / "cache" / "final" / "by-hash"
+            first = narrate.beats_of(scenes)[0]
+            copied = store / f"{narrate.final_hash(narrate.eleven_paragraph(first.paragraph))}.wav"
+            self.assertEqual(copied.read_bytes(), first.id.encode())
+            self.assertEqual(len(list(store.glob("*.wav"))), BEATS)
+
+    def test_every_committed_clip_is_in_the_repository(self):
+        manifest = json.loads((narrate.COMMITTED_FINAL / "manifest.json").read_text())
+        for scene in manifest["scenes"]:
+            for beat in scene["beats"]:
+                self.assertTrue(beat["hash"])
+                self.assertTrue((narrate.COMMITTED_FINAL / beat["file"]).is_file(), beat["file"])
 
 
 if __name__ == "__main__":

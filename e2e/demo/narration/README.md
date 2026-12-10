@@ -27,6 +27,14 @@ nothing until `--yes` is given. The key is read from
 voice, model and settings, and a clip that already exists is never requested
 again. Change the script text and only the changed beats cost credit.
 
+The paid clips are committed in `final/` beside this file, with a
+`manifest.json` that lists each clip's hash. Before it counts the cost,
+`final` copies into the cache every committed clip whose hash matches a
+beat, so a fresh clone voices nothing and needs no key. After a paid run,
+copy the new clips and the manifest into `final/` (file paths relative to
+the manifest, formatted with `pnpm exec biome format --write`) and commit
+them, so they are never bought again.
+
     narrate.py subtitles --timeline timeline-final.json --manifest manifest.json \
         --out-srt video.srt --out-chapters chapters.txt
 
@@ -52,7 +60,9 @@ the beats it touches are voiced again.
 
 ## Where files go
 
-Everything is under `<repo>/.cache/demo/`:
+The finished video, its subtitles, its chapters and the README's poster
+frame are committed in `docs/video/`; copy them there from `.cache/demo/`
+after a final build. Everything else is under `<repo>/.cache/demo/`:
 
 - `narration/draft/` and `narration/final/`: `<id>.<n>.wav` per beat
   (48 kHz mono), such as `s09.2.wav`, `manifest.json`, and `by-hash/`
@@ -61,7 +71,9 @@ Everything is under `<repo>/.cache/demo/`:
 
 Scene ids are `title`, `s01` to `s20`, and `end`. `manifest.json` is
 `{"mode", "scenes": [{"id", "title", "beats": [{"n", "text", "seconds",
-"file"}]}]}`, in storyboard order; `text` is plain words.
+"speechEnd", "hash", "file"}]}]}`, in storyboard order; `text` is plain
+words, `speechEnd` is where the words stop inside the clip, and a relative
+`file` is read from the manifest's folder.
 
 ## Tests
 
