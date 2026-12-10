@@ -3,6 +3,7 @@
  * plan limits store (SPEC.md §10.8, ADR 0057): contract-shaped input only,
  * bounded in size and count.
  */
+import type { SDKRateLimitInfo } from "@anthropic-ai/claude-agent-sdk";
 import { MAX_CODING_AGENT_TERMINALS } from "@portikus/contracts";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { AgentLimitsStore } from "./agent-limits-route.js";
@@ -14,6 +15,7 @@ import {
 	CODING_AGENT_TITLE_PATH,
 	MAX_SIGNAL_BODY_BYTES,
 } from "./agent-usage.js";
+import { PlanUsage } from "./chat/plan-usage.js";
 import { CodingAgentBoard } from "./coding-agent-status.js";
 
 const NOW = new Date("2027-01-15T07:00:00.000Z");
@@ -375,6 +377,31 @@ describe("the Claude limits route", () => {
 		const response = await post(CLAUDE_LIMITS_PATH, body);
 		expect(response.statusCode).toBe(400);
 		expect((await limits.report()).providers).toEqual([]);
+	});
+
+	test("a chat's figure-less rate-limit event leaves the status line's figure in place", async () => {
+		const { limits, post } = receiver();
+		await post(CLAUDE_LIMITS_PATH, {
+			seven_day: { used_percentage: 27, resets_at: WEEK_RESET },
+		});
+		const plan = new PlanUsage(async (windows) => {
+			await post(CLAUDE_LIMITS_PATH, windows);
+		});
+		plan.rateLimit({
+			status: "allowed",
+			rateLimitType: "seven_day",
+		} as SDKRateLimitInfo);
+		await vi.waitFor(async () => {
+			const report = await limits.report();
+			expect(report.providers.map((one) => [one.id, one.usedPercent])).toEqual([
+				["claude", 27],
+			]);
+		});
+		// Give a wrongly sent post time to land before the assertion above is trusted.
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect((await limits.report()).providers.map((one) => one.usedPercent)).toEqual([
+			27,
+		]);
 	});
 
 	test("an oversized body is refused", async () => {
