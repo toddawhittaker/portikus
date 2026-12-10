@@ -255,13 +255,14 @@ export const tourScenes: Scene[] = [
 			await d.wait(600);
 			await openFile(d, "README.md");
 			await p.getByTestId("markdown-preview").first().waitFor();
-			await d.say(2);
+			// The beat names resume.ts, so it starts once the file is on screen.
 			await openFile(d, "src/data/resume.ts");
-			await editor(p).waitFor();
-			await d.wait(800);
 			const job = editor(p)
 				.locator(".view-line", { hasText: "export interface Job" })
 				.getByText("Job", { exact: true });
+			await job.waitFor();
+			await d.say(2);
+			await d.wait(800);
 			await d.point(job, 800);
 			await d.fast(() =>
 				p.locator(".monaco-hover:not(.hidden)").first().waitFor({ timeout: 90_000 }),
@@ -335,12 +336,14 @@ export const tourScenes: Scene[] = [
 			await d.wait(400);
 			await d.click(dialog.getByTestId("dialog-confirm"), 400);
 			await dialog.waitFor({ state: "detached" });
-			await d.say(2);
+			// The beat names the file, so it starts once checks.json is on screen.
 			await d.click(rightTab(p, "Files"));
 			const folder = treeItem(p, ".portikus");
 			if ((await folder.getAttribute("aria-expanded")) !== "true")
 				await d.click(folder);
-			await d.wait(600);
+			await treeItem(p, "checks.json").waitFor();
+			await d.wait(300);
+			await d.say(2);
 			await d.point(treeItem(p, "checks.json"), 700);
 			await d.say(3);
 			await d.click(rightTab(p, "Checks"));

@@ -515,7 +515,7 @@ already passed; don't run them again. Run each command on its own; don't
 chain commands.` Claude runs `git status` and `git
 diff` (sped up), shows the message it plans to use, and asks permission
 for `git commit`, then for `git push`: a permission card each time,
-**Allow**. Files' change marks clear. The repository is private, so instead of a GitHub tab the student runs
+**Allow**. The change marks on Claude's files clear. The repository is private, so instead of a GitHub tab the student runs
 `git log --oneline --decorate -3` in the terminal, which shows the new
 commit on `origin/main`.
 
@@ -528,8 +528,8 @@ commit on `origin/main`.
 > sends your work to GitHub, where others can see it, so it's worth that
 > second look.
 >
-> The change marks in Files have cleared. Let's check that GitHub has
-> the commit.
+> Claude's changes are committed, so their marks in Files have cleared.
+> Let's check that GitHub has the commit.
 >
 > The log shows it on origin's main branch, so it's on GitHub now.
 
