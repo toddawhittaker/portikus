@@ -1,5 +1,5 @@
 import { Button } from "@portikus/ui";
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { useMe } from "../useMe.js";
 import { StandalonePage } from "./StandalonePage.js";
 
@@ -11,12 +11,14 @@ import { StandalonePage } from "./StandalonePage.js";
 export function NotAuthorized() {
 	const me = useMe();
 	const signOutForm = useRef<HTMLFormElement>(null);
+	const heading = useRef<HTMLHeadingElement>(null);
+	useEffect(() => heading.current?.focus(), []);
 	const user = me.status === "authenticated" ? me.user : null;
 
 	return (
 		<StandalonePage title="Not authorized" testId="page-not-authorized">
 			<div className="flex flex-col gap-2">
-				<h1 id="page-title" className="pk-text-display">
+				<h1 id="page-title" className="pk-text-display" tabIndex={-1} ref={heading}>
 					You don't have access to Portikus
 				</h1>
 				<p className="pk-text-body">

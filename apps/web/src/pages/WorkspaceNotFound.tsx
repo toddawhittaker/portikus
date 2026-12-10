@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { useEffect, useRef } from "react";
 import { StandalonePage } from "./StandalonePage.js";
 
 /**
@@ -7,10 +8,12 @@ import { StandalonePage } from "./StandalonePage.js";
  * never a workspace, so it never reveals which (SPEC.md §5.2).
  */
 export function WorkspaceNotFound({ administrator }: { administrator: boolean }) {
+	const heading = useRef<HTMLHeadingElement>(null);
+	useEffect(() => heading.current?.focus(), []);
 	return (
 		<StandalonePage title="Workspace not found" testId="page-workspace-not-found">
 			<div className="flex flex-col gap-2">
-				<h1 id="page-title" className="pk-text-display">
+				<h1 id="page-title" className="pk-text-display" tabIndex={-1} ref={heading}>
 					Workspace not found
 				</h1>
 				<p className="pk-text-body">
