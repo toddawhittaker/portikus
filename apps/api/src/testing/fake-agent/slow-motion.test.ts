@@ -30,10 +30,14 @@ test("a held url waits until its key is released, and every waiter goes then", a
 test("a key released before anything waits on it does not wait", async () => {
 	const key = randomUUID();
 	releaseHeld(key);
-	expect(await stateOf(holdIfMarked(`https://example.com/held-${key}.git`))).toBe("done");
+	expect(await stateOf(holdIfMarked(`https://example.com/held-${key}.git`))).toBe(
+		"done",
+	);
 });
 
 test("a url with no held marker goes at once", async () => {
-	expect(await stateOf(holdIfMarked("https://example.com/slow-motion.git"))).toBe("done");
+	expect(await stateOf(holdIfMarked("https://example.com/slow-motion.git"))).toBe(
+		"done",
+	);
 	expect(await stateOf(holdIfMarked(undefined))).toBe("done");
 });
