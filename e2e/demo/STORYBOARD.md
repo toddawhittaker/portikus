@@ -49,9 +49,13 @@ narration instead of music, and no on-screen captions.
      removed, since Quentin stressed these names well on plain text. The
      subtitles get plain words.
 
-   The spec reads each clip's length and paces its scene so the scene
-   lasts at least as long as its clip, holding on the result if the
-   actions finish early.
+   - *Beats:* each paragraph of a scene's narration (the `>` blocks
+     split by a blank `>` line) is its own clip, a "beat". The scene
+     script starts each beat at the moment its action begins on screen
+     (`d.say(n)`), waits for the previous beat to finish before starting
+     the next, and holds on the result if the actions finish early. So
+     the narrator always talks about what is on screen at that moment.
+     The storyboard's paragraphs are written in the order things happen.
 5. **Slow waits are sped up.** A wait wrapped in `d.fast(...)` plays eight
    times faster (`npm install`, a Claude turn). The narration keeps
    talking over it at normal speed, and the narrator says so.
@@ -114,6 +118,15 @@ third-year computer science undergraduate (he/him).
     project folder marked trusted (`projects.<path>.hasTrustDialogAccepted`;
     the trust key is not yet tested), so Claude Code in a terminal opens
     signed in with no first-run menu or trust prompt.
+- Claude's allow rules, so only the permission cards the narration talks
+  about appear (Todd, 2026-12-09: many approvals are tiresome to watch).
+  `~/.claude/settings.json` gets `permissions.allow` for read-only and
+  build commands: `git status`, `git diff`, `git log`, `ls`, `cat`,
+  `npm run lint`, `npm run build`, `npx tsc`, `npx vitest`. Not allowed,
+  so they still ask on camera: `npm test` (scene 9's card), `git commit`
+  and `git push` (scene 16's two cards). The prompts also tell Claude
+  what not to run. Target: in the whole video, only scene 9's plan
+  approval and test card and scene 16's commit and push cards.
 - The plan figure in the status bar ("Claude 26%"): this token cannot
   read plan usage, so the chat alone leaves it blank. One Claude Code turn
   in a terminal fills it, through its status line, but the figure is lost
@@ -205,23 +218,7 @@ opens; the status bar shows `main`; Files lists the tree.
 > few projects. Once it's cloned, it opens as its own project. The status
 > bar shows we're on the main branch.
 
-### 4. Look around the files (60 s)
-
-*On screen:* `README.md` opens with its Markdown preview beside it.
-`src/data/resume.ts` opens. Pointer rests on `Job`; the code help hover
-shows its type. **Find in files** for `Projects`.
-
-> **Files** on the right shows the project's folders. Choose a file to open
-> it. A Markdown file like the README shows a preview next to the source.
->
-> The site's content lives in `resume.ts`. For TypeScript and Python, the
-> editor helps as you go: rest the pointer on a name to see what it is,
-> and you get suggestions as you type. The editor saves on its own a few
-> seconds after you stop typing.
->
-> The magnifier at the top of Files searches every file in the project.
-
-### 5. A terminal in your project, and sudo (55 s)
+### 4. A terminal in your project, and sudo (55 s)
 
 *On screen:* **+** on the tab bar, **Terminal**. A new terminal opens in
 the portfolio's folder (the btop terminal stays with `lab-02-html`).
@@ -240,13 +237,29 @@ the portfolio's folder (the btop terminal stays with `lab-02-html`).
 > Before the site can run, it needs its packages: `npm install` fetches
 > them.
 
+### 5. Look around the files (60 s)
+
+*On screen:* `README.md` opens with its Markdown preview beside it.
+`src/data/resume.ts` opens. Pointer rests on `Job`; the code help hover
+shows its type. **Find in files** for `Projects`.
+
+> **Files** on the right shows the project's folders. Choose a file to open
+> it. A Markdown file like the README shows a preview next to the source.
+>
+> The site's content lives in `resume.ts`. For TypeScript and Python, the
+> editor helps as you go: rest the pointer on a name to see what it is,
+> and you get suggestions as you type. The editor saves on its own a few
+> seconds after you stop typing.
+>
+> The magnifier at the top of Files searches every file in the project.
+
 ### 6. Problems, fixed by hand (40 s)
 
-*On screen:* `src/main.ts` open. A red underline on an import. The
+*On screen:* `src/main.ts` open. An underline on an import. The
 **Problems** tab lists it. Choosing it jumps to the line. The student
 deletes the line. The error clears.
 
-> Notice the red underline in `main.ts`. The **Problems** tab lists every
+> Notice the underline in `main.ts`. The **Problems** tab lists every
 > error and warning in the files you have open. Choose one to jump to it.
 >
 > This import is never used, and this project treats that as an error,
@@ -302,7 +315,9 @@ turn.
 ### 9. Plan a dark mode switch (75 s)
 
 *On screen:* sets **Plan**. Types: `Add a light/dark mode switch to the
-site header. It should remember the choice.` Claude reads files (sped
+site header. It should remember the choice. Keep it small: colour
+settings in style.css and one button. To check it, run npm test and
+nothing else.` Claude reads files (sped
 up, folded into "Worked for"). The plan appears with an approval card.
 Chooses **Yes, and accept edits**. Claude edits files.
 It asks to run `npm test`; a permission card; **Allow**. The reply lands
@@ -341,7 +356,8 @@ section. It lands in the chat. Types: `Add my summer internship:
 Software Engineering Intern at Initech in Austin, Texas, May to August
 2026. I fixed
 Y2K38 bugs, moving 32-bit timestamps to 64-bit in the billing system,
-and wrote tests that set the clock to 2038.` Claude's turn sped up. The
+and wrote tests that set the clock to 2038. Just update the data file;
+don't run anything.` Claude's turn sped up. The
 preview reloads with the internship at the top of the list.
 
 > Sometimes it's easier to point than to explain. **Pick an element** lets
@@ -356,8 +372,11 @@ preview reloads with the internship at the top of the list.
 
 ### 12. Build and run it in a Docker container (100 s)
 
-*On screen:* in the chat: `Write a Dockerfile that builds the site and
-serves it with nginx. Keep the image small.` While Claude works, the
+*On screen:* in the chat: `Write a Dockerfile that builds the site with
+node:24-alpine and serves it with nginx:alpine, and a .dockerignore.
+Don't build or run it, and don't add checks; I'll do that.` In **Accept
+edits** this turn only writes files, so Claude never stops for a
+permission card and keeps "Working" while the student is away. While Claude works, the
 student switches to the terminal tab. The agent's row under the project
 shows "Working". The student types `docker version`. A message pops up
 when Claude finishes; **F8** jumps to it and back to the chat. Claude
@@ -394,7 +413,7 @@ shows the built site, dark mode switch and all. Then `docker ps`.
 *On screen:* types `Check `, then `@` opens the file list and picks
 `README.md`, then finishes the message: `matches what the site does now,
 including the dark mode switch and the Docker image, and update it if
-not.` Claude's turn sped up; it edits the README, and the files-changed list shows `README.md`.
+not. Don't run anything.` Claude's turn sped up; it edits the README, and the files-changed list shows `README.md`.
 The student opens it; the Markdown preview shows a new line about the
 light and dark switch and a "Run it in Docker" section with the build
 and run commands. Then types `/` to show the command menu, closes
@@ -448,8 +467,9 @@ clear message, then push to GitHub.` Claude runs `git status` and `git
 diff` (sped up), shows the message it plans to use, and asks permission
 for `git commit`, then for `git push`: a permission card each time,
 **Allow**. Files' change marks clear. The status bar still shows `main`.
-A new browser tab opens the repository on GitHub with the new commit on
-top, then closes.
+The repository is private, so instead of a GitHub tab the student runs
+`git log --oneline --decorate -3` in the terminal, which shows the new
+commit on `origin/main`.
 
 > Portikus never commits or pushes for you. When you're ready, that's
 > your call, and here I'll ask Claude to do it. It looks at what changed
@@ -460,8 +480,8 @@ top, then closes.
 > sends your work to GitHub, where others can see it, so it's worth that
 > second look.
 >
-> The change marks in Files clear, and on GitHub the new commit is at
-> the top.
+> The change marks in Files clear, and the log shows the commit is on
+> GitHub now, on origin's main branch.
 
 ### 17. Watch your workspace (35 s)
 
@@ -482,16 +502,17 @@ stopping it. Status bar memory and disk.
 ### 18. Recovery points (45 s)
 
 *On screen:* project menu, **Recovery points…**. The list shows a point
-made before the Claude session started. Opens its diff against now.
-Closes without restoring.
+made before the Claude session started. The pointer rests on its
+**Restore…** button. Closes without restoring.
 
 > Portikus quietly saves a copy of each project every fifteen minutes
 > while it changes, and always before a Claude session starts. You
 > find them in the project's menu, under **Recovery points**.
 >
-> If something goes badly wrong, you can see what changed since a point
-> and put the whole project back the way it was. It's a safety net, not
-> a replacement for Git.
+> If something goes badly wrong, pick a point and restore it, and the
+> whole project goes back the way it was. Portikus saves where you are
+> first, so you can change your mind. It's a safety net, not a
+> replacement for Git.
 
 ### 19. Share with your instructor (40 s)
 
@@ -542,6 +563,11 @@ all and measure before changing anything.
   the preview shows the switch, the tests pass), not on exact text. A
   take that wanders is re-recorded. The narration never quotes Claude's
   words.
+- **Tabs:** close finished tabs as the video goes (the README after
+  scene 5, old terminals, the first chat after `/clear`), so tab names
+  are never cut short.
+- **Chapters:** the title card is short, so it merges into scene 1's
+  chapter, which keeps scene 1's title ("The workspace at a glance").
 - **Voice:** ElevenLabs voice library, **Quentin**, voice ID
   `Aa6nEBJJMKJwJkCx8VU2`
   ([library page](https://elevenlabs.io/app/voice-library?voiceId=Aa6nEBJJMKJwJkCx8VU2)),
