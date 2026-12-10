@@ -48,8 +48,8 @@ const PYTEST = [
 	" * Running on all addresses (0.0.0.0)",
 	" * Running on http://127.0.0.1:5000",
 	"Press CTRL+C to quit",
-	'127.0.0.1 - - [10/Nov/2026 10:42:07] "GET /?city=Columbus HTTP/1.1" 200 -',
-	'127.0.0.1 - - [10/Nov/2026 10:42:31] "GET /static/style.css HTTP/1.1" 200 -',
+	'127.0.0.1 - - [10/Dec/2026 10:42:07] "GET /?city=Columbus HTTP/1.1" 200 -',
+	'127.0.0.1 - - [10/Dec/2026 10:42:31] "GET /static/style.css HTTP/1.1" 200 -',
 ];
 
 /** Maya's workspace with the weather project open, a shell and two agents. */
@@ -142,7 +142,7 @@ for (const colorScheme of SCHEMES) {
 		await shoot(page, imageName("student-shell", colorScheme));
 		if (colorScheme === "light") {
 			await shoot(page, "student-agent-rows.png", {
-				clip: { x: 0, y: 0, width: 720, height: 400 },
+				clip: { x: 0, y: 0, width: 720, height: 440 },
 			});
 			// The needs-input toast, when it has appeared, sits over the status bar
 			// and would take the click; it does not always appear in time.
@@ -155,7 +155,7 @@ for (const colorScheme of SCHEMES) {
 			await page.getByTestId("agent-meter-claude").press("Enter");
 			await expect(page.getByTestId("agent-meter-claude-details")).toBeVisible();
 			await shoot(page, "student-agent-meter.png", {
-				clip: { x: 720, y: 600, width: 720, height: 300 },
+				clip: { x: 900, y: 750, width: 540, height: 150 },
 			});
 			await page.keyboard.press("Escape");
 			await page.getByTestId("launcher").click();

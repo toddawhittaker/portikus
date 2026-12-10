@@ -289,6 +289,15 @@ Model prices, Settings) and Shell (Root shell, only where the server offers
 it). The addresses are still `/admin/<page>`. On a phone
 the rail folds into one control that names the open page.
 
+**Admin search (Epic 91).** A **Search settings** box sits in the admin
+header, beside the assistant button; on a phone it moves into the folded
+rail, above the list of pages. It matches the names of pages and sections, and
+words for what they do, never people, logs or settings values, and choosing a result opens
+that page and scrolls to the section. The `/` key focuses it, but only
+while focus is in the page's content or the rail and not in a text field,
+a dialog or a menu, so dictation and the browser's own find keep the
+character (SPEC.md section 25.8).
+
 ## 10. Which Monaco features are on
 
 Pilot feedback asked for the stock editor rather than a stripped-down one

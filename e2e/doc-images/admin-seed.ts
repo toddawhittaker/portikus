@@ -7,9 +7,11 @@
 import crypto from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { Page } from "@playwright/test";
+import { AI_NOTICE_VERSION } from "../../packages/contracts/dist/ai.js";
 import type { SiteView } from "../../packages/contracts/dist/site.js";
 import { backupSet, hostReport, hostStatus, resetBackups } from "../backup-channel";
-import { query } from "../helpers";
+import { query, WEB_ORIGIN } from "../helpers";
 import {
 	IMAGE_JOBS_DIR,
 	putCodingAgents,
@@ -166,7 +168,7 @@ export async function seedAgentUsage(people: Person[]) {
 				`insert into agent_usage_days
 				   (user_id, boot_id, day, agent, model, sessions, input_tokens, output_tokens,
 				    cache_read_tokens, cache_write_tokens, cost_usd, lines_added, lines_removed)
-				 values ($1, $2, current_date - $3::int, 'claude', 'claude-sonnet-4-5', $4,
+				 values ($1, $2, current_date - $3::int, 'claude', 'claude-sonnet-5-5', $4,
 				         $5, $6, $7, $8, $9, $10, $11)`,
 				[
 					one.userId,
@@ -188,7 +190,7 @@ export async function seedAgentUsage(people: Person[]) {
 					`insert into agent_usage_days
 					   (user_id, boot_id, day, agent, model, sessions, input_tokens, output_tokens,
 					    cache_read_tokens, cache_write_tokens, cost_usd, lines_added, lines_removed)
-					 values ($1, $2, current_date - $3::int, 'codex', 'gpt-5-codex', 1,
+					 values ($1, $2, current_date - $3::int, 'codex', 'gpt-6-codex', 1,
 					         $4, $5, $6, 0, null, $7, $8)`,
 					[
 						one.userId,
@@ -291,6 +293,126 @@ export async function seedDocker(people: Person[]) {
 			 ($1, 'docker.io/library/node:22', true, $2),
 			 ($1, 'docker.io/library/postgres:17', true, false)`,
 			[one.workspaceId, index % 2 === 0],
+		);
+	}
+}
+
+/** The built-in assistant set up and on, with a placeholder key that shows only its last four characters. */
+export async function seedAi(page: Page) {
+	const headers = { origin: WEB_ORIGIN };
+	const put = await page.request.put("/admin/ai", {
+		headers,
+		data: {
+			providerKind: "openai-compatible",
+			baseUrl: "https://api.openai.com/v1",
+			model: "gpt-6.1",
+			key: "sk-demo-placeholder-a91f",
+			monthlyTokenCap: 5_000_000,
+			conversationTokenBudget: 200_000,
+		},
+	});
+	if (!put.ok()) throw new Error(`could not save the AI settings: ${await put.text()}`);
+	const notice = await page.request.post("/admin/ai/notice", {
+		headers,
+		data: { noticeVersion: AI_NOTICE_VERSION },
+	});
+	if (!notice.ok())
+		throw new Error(`could not accept the notice: ${await notice.text()}`);
+	const on = await page.request.put("/admin/ai", { headers, data: { enabled: true } });
+	if (!on.ok()) throw new Error(`could not turn the assistant on: ${await on.text()}`);
+}
+
+const PRICE_SOURCES = {
+	anthropic: "https://platform.claude.com/docs/en/about-claude/pricing",
+	openai: "https://developers.openai.com/api/docs/pricing",
+};
+
+/** Dollars per million tokens for the models the class uses. */
+const PRICES = [
+	// provider, model, input, output, cache read, cache write, one-hour write,
+	// cache seconds, surcharge above tokens, surcharge factor
+	["anthropic", "claude-opus-5-5", 5, 25, 0.05, 1.25, 2, 300, null, null],
+	["anthropic", "claude-sonnet-5-5", 3, 15, 0.05, 1.25, 2, 300, null, null],
+	["anthropic", "claude-haiku-5-5", 1, 5, 0.1, 1.25, 2, 300, 100_000, 5],
+	["openai", "gpt-6.1", 2, 16, 0.05, 1.25, null, 1800, 272_000, 2],
+	["openai", "gpt-6-codex", 1.25, 10, 0.1, 1.25, null, 1800, null, null],
+	["openai", "gpt-6", 1.25, 10, 0.1, 1.25, null, 1800, null, null],
+] as const;
+
+/** Six priced models and one finished weekly check with no proposal waiting. */
+export async function seedPrices() {
+	await query("delete from price_proposals");
+	await query("delete from price_runs");
+	await query("delete from model_prices");
+	await query("update ai_settings set price_sources = $1 where id = 1", [
+		[PRICE_SOURCES.anthropic, PRICE_SOURCES.openai],
+	]);
+	for (const [index, row] of PRICES.entries()) {
+		const [provider, model, input, output, read, write, hour, ttl, above, factor] = row;
+		await query(
+			`insert into model_prices
+			   (provider, model, input_price_per_million, output_price_per_million,
+			    cache_read_ratio, cache_write_ratio, cache_write_one_hour_ratio,
+			    cache_ttl_seconds, surcharge_above_tokens, surcharge_factor,
+			    source_url, source_quote, checked_at)
+			 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
+			         now() - make_interval(days => $13))`,
+			[
+				provider,
+				model,
+				input,
+				output,
+				read,
+				write,
+				hour,
+				ttl,
+				above,
+				factor,
+				PRICE_SOURCES[provider],
+				`${model}: $${input} per million input tokens, $${output} per million output tokens.`,
+				index < 3 ? 2 : 3,
+			],
+		);
+	}
+	await query(
+		`insert into price_runs (trigger, status, started_at, finished_at)
+		 values ('weekly', 'done', now() - interval '2 days',
+		         now() - interval '2 days' + interval '40 seconds')`,
+	);
+}
+
+/** Keys of three staff in each state and access level. Only a short display prefix is stored, so no key text exists. */
+export async function seedApiKeys(ownerIds: string[]) {
+	await query("delete from api_keys");
+	// Owner, name, display prefix, access, days to expiry, minutes since last use, revoked.
+	const keys: [number, string, string, string, number, number | null, boolean][] = [
+		[0, "Course roster export", "portikus_k7Qm", "read", 24, 95, false],
+		[0, "Lab setup script", "portikus_Hd3v", "write", 11, 60 * 30, false],
+		[1, "Grading notebook", "portikus_pW5t", "read", 3, 60 * 24 * 4, false],
+		[1, "Old demo key", "portikus_Zc9b", "write", -6, 60 * 24 * 12, false],
+		[2, "Semester cleanup", "portikus_Qe6m", "destructive", 28, null, false],
+		[2, "Retired laptop", "portikus_Ts2g", "read", 15, 60 * 24 * 40, true],
+	];
+	for (const [owner, name, prefix, scope, days, used, revoked] of keys) {
+		const userId = ownerIds[owner];
+		if (!userId) throw new Error("a key needs an owner");
+		await query(
+			`insert into api_keys (user_id, name, token_hash, display_prefix, scope, period_days,
+			   created_at, expires_at, last_used_at, revoked_at)
+			 values ($1, $2, $3, $4, $5, 30, now() - interval '20 days',
+			   now() + make_interval(days => $6::int),
+			   case when $7::int is null then null else now() - make_interval(mins => $7::int) end,
+			   case when $8::boolean then now() - interval '5 days' else null end)`,
+			[
+				userId,
+				name,
+				crypto.randomBytes(32).toString("hex"),
+				prefix,
+				scope,
+				days,
+				used,
+				revoked,
+			],
 		);
 	}
 }

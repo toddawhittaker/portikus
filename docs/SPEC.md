@@ -5001,21 +5001,36 @@ recreated VM gets the same DHCP address. docs/INSTALL.md is the operator's guide
   Caddy's internal root, any uploaded chain), restarting the API only
   when the bundle changes. WebSocket routes carry `stream_close_delay
   1h`, so a reload does not drop terminals.
-- **Node is bundled** at `/usr/lib/portikus/node`, the exact version in
-  `.nvmrc`, checked against nodejs.org's SHA-256 at build time. The host
-  has no NodeSource Node. A Node security fix therefore needs a Portikus
-  release.
+- **Node is bundled** at `/usr/lib/portikus/node`, the exact version
+  pinned in `scripts/build-deb.sh` (in the major line `.nvmrc` names),
+  checked against nodejs.org's SHA-256 at build time. The host has no
+  NodeSource Node. A Node security fix therefore needs a Portikus
+  release. Changed by Epic 93 (#2800): the bundled Node has no `npm` or
+  `npx`, since nothing on the server runs them, and the build fails if
+  they come back; Corepack stays.
 - **Dependencies** are Debian-archive packages only. Setup adds Incus
   from Zabbly and Caddy from its pinned, checksum-verified GitHub release
-  package, and builds Dex and distrobuilder
-  from their pinned commits, so the first run needs the internet.
+  package, whose binary it replaces with an xcaddy build carrying the DNS
+  plugins (section 24.12 names the pinned Go release), and builds Dex and
+  distrobuilder from their pinned commits, so the first run needs the
+  internet.
+  Added by Epic 93 (#2796): setup holds the `incus`, `incus-base` and
+  `incus-client` packages, so a routine `apt upgrade` cannot move the
+  workspace boundary before an upgrade is rehearsed; docs/OPERATIONS.md,
+  "Upgrading Incus", lifts the hold for one upgrade.
 - **The `portikus` command** has `setup` (in the foreground), `setup
   --follow` (follows the current or last run and exits 0 or 1),
   `status`, `reset-admin`, `restore` (section 24.9) and, since Epic 27,
   `reset-certificate`, which puts Caddy's internal authority back, keeps
   the old settings and secrets as the previous generation for Roll back,
   reloads (or restarts) Caddy, prints the root certificate's path, and
-  writes a `reset` job the API audits.
+  writes a `reset` job the API audits. Epic 89 added `versions`, which lists the running version of every
+  component (section 24.12), and Epic 91 added `rotate-secrets`, which
+  replaces the named secrets setup generated (the session secret, the
+  controller token, the Dex client secret, the LTI tool key and the
+  events token, never `second-factor.key`) and puts the old ones back if
+  setup fails or the command is interrupted (docs/OPERATIONS.md,
+  "Responding to a security incident").
 - **Unattended install.** `debconf-set-selections` with a preseed file,
   then a noninteractive install. The package ships
   `/usr/share/doc/portikus/preseed.example`, which lists every question.
@@ -7688,8 +7703,8 @@ Migration `0024_process_snapshots` (section 20.1, Epic 21, ADR 0037): a new tabl
 
 ### Added by Epic 89
 
-- `0080` (section 24.9): the settings row's restore notice, `restore_id`, `restore_backup_date`, `restored_at`, `restore_dismissed_at` and `restore_dismissed_by`, all null until a restore marker is copied.
-- `0081` (sections 24.9 and 25.10): `settings.student_retention_months` (1 to 120, default 24), `users.retention_hold` and `users.retention_warned_at`, and the database functions the worker uses to select, warn and delete a student.
+- `0080_restore_notice` (section 24.9): the settings row's restore notice, `restore_id`, `restore_backup_date`, `restored_at`, `restore_dismissed_at` and `restore_dismissed_by`, all null until a restore marker is copied.
+- `0081_student_retention` (sections 24.9 and 25.10): `settings.student_retention_months` (1 to 120, default 24), `users.retention_hold` and `users.retention_warned_at`, and the database functions the worker uses to select, warn and delete a student.
 - `0082_alert_incus` (section 24.4) is listed with the alert-state columns above.
 
 ### Added by Epic 91
@@ -7697,6 +7712,9 @@ Migration `0024_process_snapshots` (section 20.1, Epic 21, ADR 0037): a new tabl
 - `0083_agent_provider_keys` (sections 10.6 and 24.8): `agent_provider_keys`, one row for each person and provider (`anthropic` or `openai`): `user_id` (cascades on delete), `key_sealed`, `key_hint` (the last four characters), `issued_at` and `issued_by` (set null on delete). A revoke deletes the row, so there is no revoked column. The worker has no grants on it.
 - `0084_incident_settings` (sections 5.1 and 24.11): `settings.audit_retention_hold` and `settings.staff_only`, boolean, not null, default false.
 - `0085_workspace_process_stops` (sections 20.1 and 24.11, ADR 0087): `workspace_process_stops`, an administrator's request to stop or kill one process: `workspace_id` (cascades on delete), `pid`, `start_ticks`, `signal` (`SIGTERM` or `SIGKILL`), `requested_by`, `requested_at`, and `outcome` with `done_at`, which are set together, once, by the worker. `outcome` is a fixed set and holds no text from the workspace.
+
+### Added by Epic 92
+
 - `0086_retention_claim_courses` (sections 24.9 and 25.10): replaces `retention_claim_student` so the claim also share-locks the student's course rows.
 - `0087_retention_claim_key_share` (section 24.9): replaces `retention_claim_student` so the course-row lock is a key-share lock, which a launch's course upsert does not wait on.
 

@@ -22,6 +22,11 @@ stay in it between sessions. The workspace keeps running for a while after
 you close its last browser tab, then stops. Opening Portikus starts it
 again.
 
+To see a first session from start to finish, watch the [11-minute
+walk-through video](https://youtu.be/BrxBbqJsLeE) on YouTube. It clones a
+repository, runs its checks, has Claude Code plan and make a change, reads
+the diff, then commits, shares the project and uses recovery points.
+
 ![The Portikus workspace: projects with agent and subagent rows on the left, a terminal in the middle, the five right-pane tabs, and plan-usage meters in the status bar](images/student-shell.png)
 
 To start working:
@@ -187,7 +192,7 @@ terminal continues it.
 
 ### The chat tab
 
-![A chat with Claude Code: a folded group of tool steps and a permission card](images/student-chat.png)
+![A chat with Claude Code: a group of four tool steps and a permission card](images/student-chat.png)
 
 Replies appear as formatted text, Claude's work is folded into a "Worked
 for" row, and when it needs a permission or asks a question you answer on a
@@ -261,7 +266,9 @@ Claude does not act on it, stop Claude and send it again.
 shows how full Claude's memory of the chat is, such as "34.2k / 1M", and how
 long until the prompt cache goes cold. From 75 percent the meter says
 "nearly full". While the cache is warm, your next message is
-faster and uses less of your limit. When the memory is high, type
+faster and uses less of your limit. Once it reads "Cache cold", your next
+message re-reads the whole chat once. A resumed chat's meter starts from
+the figures it had before. When the memory is high, type
 `/compact`. `/clear` starts a fresh conversation in the same tab. When
 Claude edits files, a line under its reply says how many changed; open it
 to see each file.
@@ -384,17 +391,24 @@ update about every five minutes.
 
 ## Files and the editor
 
-![The editor with README.md open and its Markdown preview beside it](images/student-editor.png)
+![The editor with app.py open, the Edit and Diff switch above it, and the file list and changes on the right](images/student-editor.png)
 
 - Choose a file in Files, or press Enter on it, to open it. The editor saves
   a few seconds after you stop typing. You can change the delay, or turn
   auto-save off, in Settings. **Ctrl+S** saves at once.
 - A Markdown file shows a preview beside the source.
+- Pictures (PNG, JPEG, GIF, WebP, SVG, ICO, BMP, AVIF and APNG) open as a
+  picture instead of text, and a PDF up to 50 MiB opens as a document. Audio (MP3, WAV, Ogg,
+  M4A and FLAC) and video (MP4, WebM and Ogg video) play in the file tab
+  up to 50 MiB; a larger one is offered as a download.
+- The editor zooms like a terminal: hold **Ctrl** (**Cmd** on a Mac) and
+  turn the wheel over it, pinch, or use the zoom buttons beside the bar
+  under the file. A file keeps one zoom for both Edit and Diff.
 - A coloured letter beside a file shows its Git state: **M** modified,
   **A** added, **D** deleted, **R** renamed, **U** new and not yet tracked,
   **!** in conflict. A dot beside a folder means it contains changes. Hover
   over a letter or a dot for the words. **Diff** shows what changed since
-  your last commit.
+  your last commit, or says **No changes** when nothing did.
 - Right-click a file, or press **Shift+F10**, for new file, new folder,
   rename, move, download, upload and delete.
 - **Copy path**, in a file's menu, copies its full path, quoted for the

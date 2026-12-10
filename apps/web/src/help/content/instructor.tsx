@@ -37,9 +37,10 @@ export const INSTRUCTOR_HELP: HelpPart = {
 						<li>
 							<strong>Remove from course</strong>, in the menu at the end of a student's
 							row, takes them out of the course. Their account, workspace and files
-							stay. They stay removed, even if they open Portikus from the course again,
-							until you choose <strong>Lift removal</strong> in the same menu. Only
-							students can be removed; instructors are changed in your learning system.
+							stay. They stay removed, even if they open Portikus from the course again
+							or link their course account to their single sign-on account, until you
+							choose <strong>Lift removal</strong> in the same menu. Only students can
+							be removed; instructors are changed in your learning system.
 						</li>
 						<li>
 							<strong>Close course</strong>, at the top of the page, ends the course at

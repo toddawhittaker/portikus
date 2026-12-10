@@ -210,6 +210,19 @@ test("a student lands on the API testing topic from its anchor", async ({
 	await page.context().close();
 });
 
+test("a student's Getting started topic links the walk-through video in a new tab", async ({
+	browser,
+}) => {
+	const page = await pageAs(browser, "student");
+	await page.goto("/help#student-getting-started");
+	const topic = page.locator("section:has(> h3#student-getting-started)");
+	const link = topic.getByRole("link", { name: "11-minute walk-through video" });
+	await expect(link).toHaveAttribute("href", "https://youtu.be/BrxBbqJsLeE");
+	await expect(link).toHaveAttribute("target", "_blank");
+	await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+	await page.context().close();
+});
+
 for (const colorScheme of ["light", "dark"] as const) {
 	test(`the administrator help with the invitations topic passes axe (${colorScheme})`, async ({
 		page,
