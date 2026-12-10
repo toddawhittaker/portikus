@@ -220,3 +220,77 @@ test("a `!` sent from the composer runs as a command, starts no turn, and surviv
 	await expect(view.getByTestId("chat-shell")).toHaveCount(1, { timeout: 15_000 });
 	await expect(view.getByTestId("chat-shell-output")).toHaveText("ran ls -la");
 });
+
+const ESC = "\u001b";
+
+/** What a tool that forces colour prints: Vitest's header, a progress line, a title, a hyperlink. */
+const COLOURED = {
+	id: "sh-colour",
+	command: "npm test",
+	output: [
+		`${ESC}[1m${ESC}[46m RUN ${ESC}[49m${ESC}[22m ${ESC}[36mv5.1.2 ${ESC}[39m${ESC}[90m/home/student/demo${ESC}[39m`,
+		`${ESC}]0;npm test\u0007${ESC}[32m✓${ESC}[39m ${ESC}[2mdim note${ESC}[22m ${ESC}[91mbright red${ESC}[0m`,
+		`${ESC}[41;30m FAIL ${ESC}[0m ${ESC}[38;5;208m256-colour${ESC}[0m ${ESC}[38;2;1;2;3mtruecolour${ESC}[0m`,
+		`${ESC}[2K${ESC}[1Gprogress 50%\rprogress 100%`,
+		`${ESC}]8;;https://example.com${ESC}\\a link${ESC}]8;;${ESC}\\ and <script>window.__pwned = 1</script>`,
+		"",
+	].join("\n"),
+	exitCode: 1,
+	truncated: false,
+	state: "done",
+};
+
+for (const colorScheme of ["light", "dark"] as const) {
+	test(`coloured output shows as coloured text with no escape characters (${colorScheme})`, async ({
+		page,
+		context,
+	}) => {
+		test.setTimeout(90_000);
+		await page.emulateMedia({ colorScheme });
+		const { id } = await makeChatTab(page, context);
+		const { view } = await openScriptedChat(page, id, [["shell", COLOURED]]);
+		const output = view.getByTestId("chat-shell-output");
+		await expect(output).toBeVisible();
+
+		// Not one escape or other control character reaches the page; the text reads cleanly.
+		const shown = (await output.textContent()) ?? "";
+		// biome-ignore lint/suspicious/noControlCharactersInRegex: the test looks for control characters
+		expect(shown).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/);
+		expect(shown).not.toContain("[1m");
+		expect(shown).not.toContain("]0;");
+		expect(shown).not.toContain("example.com");
+		expect(shown).toContain(" RUN  v5.1.2 /home/student/demo");
+		expect(shown).toContain("✓ dim note bright red");
+		expect(shown).toContain(" FAIL  256-colour truecolour");
+		expect(shown).toContain("progress 100%");
+		expect(shown).not.toContain("progress 50%");
+
+		// Styled runs are spans with classes, drawn in different colours.
+		const colour = (name: string) =>
+			output
+				.locator(`span.${name}`)
+				.first()
+				.evaluate((node) => getComputedStyle(node).color);
+		await expect(output.locator("span.pk-ansi-fg-cyan")).toHaveText("v5.1.2 ");
+		await expect(output.locator("span.pk-ansi-bg-cyan")).toHaveText(" RUN ");
+		await expect(output.locator("span.pk-ansi-bold")).toHaveCount(1);
+		await expect(output.locator("span.pk-ansi-dim")).toHaveText("dim note");
+		const plain = await output.evaluate((node) => getComputedStyle(node).color);
+		const cyan = await colour("pk-ansi-fg-cyan");
+		const green = await colour("pk-ansi-fg-green");
+		const red = await colour("pk-ansi-fg-bright-red");
+		expect(new Set([plain, cyan, green, red]).size).toBe(4);
+		const background = await output
+			.locator("span.pk-ansi-bg-red")
+			.evaluate((node) => getComputedStyle(node).backgroundColor);
+		expect(background).not.toBe("rgba(0, 0, 0, 0)");
+
+		// Markup in the output stays text.
+		await expect(output).toContainText("<script>window.__pwned = 1</script>");
+		await expect(output.locator("script")).toHaveCount(0);
+		expect(await page.evaluate(() => "__pwned" in window)).toBe(false);
+		await expect(output.locator("*:not(span)")).toHaveCount(0);
+
+		await expectNoViolations(page, `[data-testid="chat-view-${id}"]`);
+	});
+}
