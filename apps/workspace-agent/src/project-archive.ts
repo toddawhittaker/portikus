@@ -75,12 +75,16 @@ async function projectItems(
 	});
 }
 
-/** Refuse a download of these project paths over the cap, before any zipping. */
+/**
+ * Refuse a download of these project paths over the cap, before any zipping.
+ * Aborting `signal` stops the walk, as when the caller hangs up.
+ */
 export async function checkProjectDownload(
 	project: OpenProject,
 	asked: readonly string[],
+	signal: AbortSignal,
 ): Promise<void> {
-	await checkItemsSize(await projectItems(project, asked));
+	await checkItemsSize(await projectItems(project, asked), signal);
 }
 
 /**
@@ -139,7 +143,7 @@ async function archiveEntries(
 	release: () => Promise<void>,
 ): Promise<Readable> {
 	try {
-		await checkItemsSize(items);
+		await checkItemsSize(items, signal);
 	} catch (error) {
 		await release();
 		throw error;
@@ -385,7 +389,10 @@ class ArchiveWalk {
  * walked from handles without following symlinks, and the walk stops as
  * soon as the cap is passed. A symlink named directly counts its target file.
  */
-async function checkItemsSize(items: readonly ArchiveItem[]): Promise<void> {
+async function checkItemsSize(
+	items: readonly ArchiveItem[],
+	signal: AbortSignal,
+): Promise<void> {
 	let total = 0;
 	const count = (bytes: number) => {
 		total += bytes;
@@ -393,7 +400,9 @@ async function checkItemsSize(items: readonly ArchiveItem[]): Promise<void> {
 			throw new AgentFailure("FILE_TOO_LARGE", "that download is over the size limit");
 		}
 	};
-	for (const item of items) await countEntry(item.parent, item.name, true, count);
+	for (const item of items) {
+		await countEntry(item.parent, item.name, true, count, signal);
+	}
 }
 
 /** Count a file's bytes, or walk a directory's children from its handle. */
@@ -402,9 +411,11 @@ async function countEntry(
 	name: string,
 	named: boolean,
 	count: (bytes: number) => void,
+	signal: AbortSignal,
 ): Promise<void> {
+	signal.throwIfAborted();
 	if (name === "") {
-		await countChildren(parent, count);
+		await countChildren(parent, count, signal);
 		return;
 	}
 	let info: Awaited<ReturnType<typeof lstat>>;
@@ -433,7 +444,7 @@ async function countEntry(
 		throw error;
 	}
 	try {
-		await countChildren(dir, count);
+		await countChildren(dir, count, signal);
 	} finally {
 		await dir.close();
 	}
@@ -442,6 +453,7 @@ async function countEntry(
 async function countChildren(
 	dir: FileHandle,
 	count: (bytes: number) => void,
+	signal: AbortSignal,
 ): Promise<void> {
 	let names: string[];
 	try {
@@ -450,5 +462,5 @@ async function countChildren(
 		if (errorCode(error) === "EACCES") return;
 		throw error;
 	}
-	for (const child of names) await countEntry(dir, child, false, count);
+	for (const child of names) await countEntry(dir, child, false, count, signal);
 }

@@ -42,12 +42,20 @@ export function registerProjectDownloadRoute(
 		subPaths: readonly string[],
 		reply: FastifyReply,
 	) {
+		// A browser that gives up must not leave the agent walking the tree.
+		const gone = new AbortController();
+		reply.raw.once("close", () => gone.abort());
 		let checked: Response;
 		try {
 			checked = await agent.fetchRaw(
 				"GET",
 				`/projects/${encodeURIComponent(slug)}/archive${archiveQuery(subPaths, true)}`,
-				{ signal: AbortSignal.timeout(AGENT_DOWNLOAD_HEADERS_TIMEOUT_MS) },
+				{
+					signal: AbortSignal.any([
+						gone.signal,
+						AbortSignal.timeout(AGENT_DOWNLOAD_HEADERS_TIMEOUT_MS),
+					]),
+				},
 			);
 		} catch (error) {
 			return sendAgentError(reply, error);

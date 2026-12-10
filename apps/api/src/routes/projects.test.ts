@@ -1,3 +1,4 @@
+import type { AddressInfo } from "node:net";
 import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import {
 	MAX_DOWNLOAD_BYTES,
@@ -835,6 +836,30 @@ dbTest(
 			headers: { cookie: alice.cookieHeader() },
 		});
 		expect(download.statusCode).toBe(413);
+	},
+);
+
+dbTest(
+	"a size check the browser hangs up on is cancelled at the agent too",
+	async () => {
+		const project = (
+			await createProject(alice, workspaceId, { name: "slow-check", source: "new" })
+		).json();
+		const before = world.agent.downloadChecksAborted;
+		const address = world.app.server.address() as AddressInfo;
+		const controller = new AbortController();
+		const pending = fetch(
+			`http://127.0.0.1:${address.port}/workspaces/${workspaceId}/projects/${project.id}/download?check=1`,
+			{ headers: { cookie: alice.cookieHeader() }, signal: controller.signal },
+		);
+		// Give the request time to reach the fake agent before hanging up.
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		controller.abort();
+		await expect(pending).rejects.toThrow();
+
+		await expect
+			.poll(() => world.agent.downloadChecksAborted, { timeout: 3000 })
+			.toBeGreaterThan(before);
 	},
 );
 
