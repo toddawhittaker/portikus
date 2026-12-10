@@ -25,7 +25,7 @@ const variables = `${fixtures}variables.tf`;
 const buildDeb = `${fixtures}build-deb.sh`;
 
 describe("pinned-versions pins", () => {
-	test("reads Caddy, xcaddy, every plugin, the image date, Dex, Node and distrobuilder from the files", () => {
+	test("reads Caddy, xcaddy, every plugin, the image date, Dex, both Go pins, Node and distrobuilder from the files", () => {
 		const { out, status } = run("pins", site, variables, buildDeb);
 		expect(status).toBe(0);
 		expect(out.trim().split("\n")).toEqual([
@@ -37,6 +37,8 @@ describe("pinned-versions pins", () => {
 			"plugin\thetzner\tgithub.com/caddy-dns/hetzner/v2\tv2.0.1",
 			"image\tdebian\t-\t20261130-2678",
 			"dex\tdex\t-\tv2.45.1",
+			"go\tdex\t-\tgo1.27.5",
+			"go\tcaddy\t-\tgo1.27.5",
 			"node\tnode\t-\t24.22.2",
 			"distrobuilder\tdistrobuilder\t-\t86713967673400934b605a0a24f45ceb5c371082",
 		]);
@@ -58,6 +60,7 @@ describe("pinned-versions pins", () => {
 		expect(kinds.filter((kind) => kind === "xcaddy")).toHaveLength(1);
 		expect(kinds.filter((kind) => kind === "image")).toHaveLength(1);
 		expect(kinds.filter((kind) => kind === "dex")).toHaveLength(1);
+		expect(kinds.filter((kind) => kind === "go")).toHaveLength(2);
 		expect(kinds.filter((kind) => kind === "node")).toHaveLength(1);
 		expect(kinds.filter((kind) => kind === "distrobuilder")).toHaveLength(1);
 		const listed = readFileSync(`${repo}infra/ansible/site.yml`, "utf8").match(
@@ -72,6 +75,14 @@ describe("pinned-versions pins", () => {
 		const { status, err } = run("pins", variables, variables, variables);
 		expect(status).not.toBe(0);
 		expect(err).toContain("no caddy_version");
+	});
+
+	test("fails when a Go toolchain pin is missing from the role defaults", () => {
+		const dir = mkdtempSync(join(tmpdir(), "pinned-versions-"));
+		copyFileSync(site, join(dir, "site.yml"));
+		const { status, err } = run("pins", join(dir, "site.yml"), variables, buildDeb);
+		expect(status).not.toBe(0);
+		expect(err).toContain("no dex_go_toolchain");
 	});
 
 	test("fails when the bundled Node line is missing from the build script", () => {
@@ -111,6 +122,29 @@ describe("pinned-versions report", () => {
 		expect(out).toContain("https://github.com/dexidp/dex/releases/tag/v2.46.1");
 	});
 
+	test("compares Go only within the pinned minor line, newest by number", () => {
+		const { out } = run("report", site, variables, buildDeb, `${fixtures}behind`);
+		expect(out).toContain("**Go for the Dex build**");
+		expect(out).toContain("**Go for the Caddy build**");
+		// go1.27.10, not go1.28.1, the go1.28rc1 candidate, or go1.27.9 (which sorts last as text).
+		expect(out).toContain("pinned go1.27.5, latest go1.27.10");
+		expect(out).toContain(
+			"`caddy_go_toolchain` in `infra/ansible/roles/caddy/defaults/main.yml`",
+		);
+		expect(out).not.toContain("go1.28");
+	});
+
+	test("fails when the Go list has no release in the pinned minor line", () => {
+		const dir = mkdtempSync(join(tmpdir(), "pinned-versions-"));
+		for (const name of readdirSync(`${fixtures}current`)) {
+			copyFileSync(`${fixtures}current/${name}`, join(dir, name));
+		}
+		writeFileSync(join(dir, "go.json"), '[{"version":"go1.28.1"}]');
+		const { status, err } = run("report", site, variables, buildDeb, dir);
+		expect(status).not.toBe(0);
+		expect(err).toContain("no Go 1.27 release");
+	});
+
 	test("compares Node only within its own major line, newest by number", () => {
 		const { out } = run("report", site, variables, buildDeb, `${fixtures}behind`);
 		expect(out).toContain("**Node 24**");
@@ -129,9 +163,9 @@ describe("pinned-versions report", () => {
 		expect(out).toContain("https://github.com/lxc/distrobuilder/releases/tag/v3.5.0");
 	});
 
-	test("stays quiet about distrobuilder and Node and Dex when they are current", () => {
+	test("stays quiet about distrobuilder, Node, Dex and Go when they are current", () => {
 		const { out } = run("report", site, variables, buildDeb, `${fixtures}current`);
-		expect(out).not.toMatch(/Dex|Node|distrobuilder/);
+		expect(out).not.toMatch(/Dex|Node|Go|distrobuilder/);
 	});
 
 	test("links a pseudo-version's commits, not a release tag it does not have", () => {

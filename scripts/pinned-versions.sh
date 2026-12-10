@@ -2,8 +2,9 @@
 # Reports hand-pinned components that are behind upstream (SPEC.md section 24).
 # Dependabot covers GitHub Actions and npm only, so the Caddy, xcaddy and
 # caddy-dns pins, Dex and the distrobuilder commit in the Ansible play, the
-# Debian image URL in the OpenTofu module, and the bundled Node in the package
-# build script are checked here. It only reports; it never edits a pin.
+# Debian image URL in the OpenTofu module, the Go toolchain pins in the dex and
+# caddy role defaults (under roles/ next to SITE_YML), and the bundled Node in
+# the package build script are checked here. It only reports; it never edits a pin.
 #
 # Usage:
 #   pinned-versions.sh pins   SITE_YML VARIABLES_TF BUILD_DEB       print each pin as a tab-separated line
@@ -19,24 +20,31 @@ die() {
 
 # One line per pin: kind, name, module ("-" unless a plugin), current version.
 pins() {
-  local site=$1 variables=$2 build_deb=$3 caddy xcaddy image dex distrobuilder node
+  local site=$1 variables=$2 build_deb=$3 caddy xcaddy image dex distrobuilder node roles go_dex go_caddy
+  roles="$(dirname "$site")/roles"
   caddy="$(sed -nE 's/^ *caddy_version: *([^ #]+).*/\1/p' "$site")"
   xcaddy="$(sed -nE 's/^ *caddy_xcaddy_version: *([^ #]+).*/\1/p' "$site")"
   image="$(sed -nE 's#.*cloud\.debian\.org/images/cloud/trixie/([0-9]{8}-[0-9]+)/.*#\1#p' "$variables")"
   dex="$(sed -nE 's/^ *dex_version: *([^ #]+).*/\1/p' "$site")"
   distrobuilder="$(sed -nE 's/^ *image_builder_distrobuilder_commit: *"?([0-9a-f]{40})"?.*/\1/p' "$site")"
+  go_dex="$(sed -nE 's/^dex_go_toolchain: *(go[0-9.]+).*/\1/p' "$roles/dex/defaults/main.yml" 2>/dev/null || true)"
+  go_caddy="$(sed -nE 's/^caddy_go_toolchain: *(go[0-9.]+).*/\1/p' "$roles/caddy/defaults/main.yml" 2>/dev/null || true)"
   node="$(sed -nE 's/^NODE_VERSION="([0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' "$build_deb")"
   [[ -n "$caddy" ]] || die "no caddy_version in $site"
   [[ -n "$xcaddy" ]] || die "no caddy_xcaddy_version in $site"
   [[ -n "$image" ]] || die "no dated Debian image URL in $variables"
   [[ -n "$dex" ]] || die "no dex_version in $site"
   [[ -n "$distrobuilder" ]] || die "no image_builder_distrobuilder_commit in $site"
+  [[ -n "$go_dex" ]] || die "no dex_go_toolchain in $roles/dex/defaults/main.yml"
+  [[ -n "$go_caddy" ]] || die "no caddy_go_toolchain in $roles/caddy/defaults/main.yml"
   [[ -n "$node" ]] || die "no NODE_VERSION in $build_deb"
   printf 'caddy\tcaddy\t-\t%s\n' "$caddy"
   printf 'xcaddy\txcaddy\t-\t%s\n' "$xcaddy"
   sed -nE 's/^ *- \{ name: ([^ ,]+), module: ([^ ,]+), version: ([^ ,}]+) \}.*/plugin\t\1\t\2\t\3/p' "$site"
   printf 'image\tdebian\t-\t%s\n' "$image"
   printf 'dex\tdex\t-\t%s\n' "$dex"
+  printf 'go\tdex\t-\t%s\n' "$go_dex"
+  printf 'go\tcaddy\t-\t%s\n' "$go_caddy"
   printf 'node\tnode\t-\t%s\n' "$node"
   printf 'distrobuilder\tdistrobuilder\t-\t%s\n' "$distrobuilder"
 }
@@ -51,6 +59,7 @@ fetch() {
       plugin) curl -fsS --retry 3 "https://proxy.golang.org/$module/@latest" >"$dir/plugin-$name.json" ;;
       image) curl -fsS --retry 3 "https://cloud.debian.org/images/cloud/trixie/" >"$dir/debian.html" ;;
       dex) gh api repos/dexidp/dex/releases/latest >"$dir/dex.json" ;;
+      go) curl -fsS --retry 3 "https://go.dev/dl/?mode=json" >"$dir/go.json" ;;
       node) curl -fsS --retry 3 "https://nodejs.org/dist/index.json" >"$dir/node.json" ;;
       distrobuilder)
         gh api repos/lxc/distrobuilder/releases/latest >"$dir/distrobuilder.json"
@@ -91,6 +100,18 @@ latest_node() {
   [[ -s "$file" ]] || die "missing upstream answer $file"
   value="$(grep -oE "\"version\": *\"v$major\.[0-9]+\.[0-9]+\"" "$file" | sed -E 's/.*"v([^"]+)"/\1/' | sort -V | tail -n 1 || true)"
   [[ -n "$value" ]] || die "no Node $major release in $file"
+  printf '%s' "$value"
+}
+
+# The newest release of CURRENT's minor line from go.dev's stable list (an entry
+# such as "version": "go1.27.5"; a line's first release has no patch number, and
+# a release candidate has a suffix, so it never matches).
+latest_go() {
+  local current=$1 file=$2 line value
+  [[ -s "$file" ]] || die "missing upstream answer $file"
+  line="$(sed -E 's/^go([0-9]+\.[0-9]+).*/\1/' <<<"$current")"
+  value="$(grep -oE "\"version\": *\"go${line//./\\.}(\.[0-9]+)?\"" "$file" | sed -E 's/.*"(go[^"]+)"/\1/' | sort -V | tail -n 1 || true)"
+  [[ -n "$value" ]] || die "no Go $line release in $file"
   printf '%s' "$value"
 }
 
@@ -141,6 +162,12 @@ report() {
         link="https://github.com/dexidp/dex/releases/tag/$latest"
         name=Dex
         ;;
+      go)
+        latest="$(latest_go "$current" "$dir/go.json")"
+        where="\`${name}_go_toolchain\` in \`infra/ansible/roles/$name/defaults/main.yml\`"
+        link="https://go.dev/doc/devel/release#$latest"
+        name="Go for the ${name^} build"
+        ;;
       node)
         latest="$(latest_node "${current%%.*}" "$dir/node.json")"
         where="\`NODE_VERSION\` in \`scripts/build-deb.sh\`"
@@ -166,7 +193,7 @@ report() {
 These hand-pinned components are behind upstream. A monthly workflow rewrites this list; it only reports and never edits a pin.
 
 $lines
-A Caddy bump is a hand-made pull request that changes the version and the \`.deb\` SHA-512. A Debian image bump also changes \`base_image_sha512\`. A Dex bump changes \`dex_version\` and \`dex_commit\` together. A Node bump changes \`NODE_VERSION\` and \`NODE_SHA256\` (and \`.nvmrc\` if the major changes). A distrobuilder bump moves the pinned commit to the release's commit.
+A Caddy bump is a hand-made pull request that changes the version and the \`.deb\` SHA-512. A Debian image bump also changes \`base_image_sha512\`. A Dex bump changes \`dex_version\` and \`dex_commit\` together. A Node bump changes \`NODE_VERSION\` and \`NODE_SHA256\` (and \`.nvmrc\` if the major changes). A Go bump changes the toolchain pin in the role's defaults, and the next configuration run rebuilds the binary. A distrobuilder bump moves the pinned commit to the release's commit.
 BODY
 }
 
