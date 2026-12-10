@@ -60,9 +60,9 @@ the beats it touches are voiced again.
 
 ## Where files go
 
-The finished video, its subtitles, its chapters and the README's poster
-frame are committed in `docs/video/`; copy them there from `.cache/demo/`
-after a final build. Everything else is under `<repo>/.cache/demo/`:
+The finished video, its subtitles and its chapters are committed in
+`docs/video/`; copy them there from `.cache/demo/` after a final build. The
+published copy is on YouTube at https://youtu.be/BrxBbqJsLeE. Everything else is under `<repo>/.cache/demo/`:
 
 - `narration/draft/` and `narration/final/`: `<id>.<n>.wav` per beat
   (48 kHz mono), such as `s09.2.wav`, `manifest.json`, and `by-hash/`

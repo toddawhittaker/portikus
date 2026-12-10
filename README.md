@@ -1,6 +1,6 @@
-<a href="docs/video/portikus-walkthrough.mp4"><img src="docs/video/portikus-walkthrough-poster.jpg" width="640" alt="A Portikus workspace in the browser: Claude Code shows its plan for a light and dark mode switch and waits for the student to approve it"></a>
+<a href="https://youtu.be/BrxBbqJsLeE"><img src="docs/video/portikus-thumbnail.png" width="640" alt="Portikus walk-through video on YouTube: Claude Code in your browser, a first session, 11 minutes"></a>
 
-[▶ Watch the 11-minute walk-through](docs/video/portikus-walkthrough.mp4) of a first session, from cloning a project to pushing a change. It has [subtitles](docs/video/portikus-walkthrough.srt) and [chapters](docs/video/chapters.txt).
+[▶ Watch the 11-minute walk-through on YouTube](https://youtu.be/BrxBbqJsLeE)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="design/system/assets/Logos/portikus-wordmark-paper.svg">

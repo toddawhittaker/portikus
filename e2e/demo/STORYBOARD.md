@@ -97,13 +97,13 @@ narration instead of music, and no on-screen captions.
 8. **`make demo-check`** runs the scenes without recording and saves a
    screenshot of each, for quick review before a full take.
 9. **The finished video is committed** in [docs/video/](../../docs/video/)
-   with its subtitles, chapters, the README's poster frame and the YouTube
-   thumbnail (made from [thumbnail/](thumbnail/thumb.html)), and the paid
+   with its subtitles, chapters and YouTube thumbnail (made from
+   [thumbnail/](thumbnail/thumb.html)), and the paid
    narration in [narration/final/](narration/final/manifest.json). To
    rebuild it, run `make demo DEMO_NARRATION=final`: it reuses the
    committed clips, so only a beat whose words changed costs credit
-   ([narration/README.md](narration/README.md)). The
-   `demo-video` skill holds the edit loop.
+   ([narration/README.md](narration/README.md)). It is published at
+   https://youtu.be/BrxBbqJsLeE. The `demo-video` skill holds the edit loop.
 
 ## The portfolio site
 

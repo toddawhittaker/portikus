@@ -33,9 +33,11 @@ those files.
   if typing sound and picture drift over 150 ms.
 - `e2e/demo/sounds/`: the typing recording, Dustin Davis's CC0 clip at 15
   keys a second (Todd's pick); sources in `SOURCES.md`.
-- `docs/video/`: the committed video, `.srt` subtitles, `chapters.txt`,
-  the README's poster frame `portikus-walkthrough-poster.jpg` (the top of
-  README.md links them), and the YouTube thumbnail `portikus-thumbnail.png`.
+- `docs/video/`: the original video, `.srt` subtitles, `chapters.txt`, and
+  the YouTube thumbnail `portikus-thumbnail.png`. The published video is
+  https://youtu.be/BrxBbqJsLeE; the top of README.md shows the thumbnail
+  linked to it. A new version is uploaded to YouTube by Todd, who then gives
+  the new URL for the README.
 - `e2e/demo/thumbnail/`: the thumbnail's source. `thumb.html` lays out two
   crops of the video, `plan.png` (Claude's plan card, scene 9) and
   `diff.png` (the diff, scene 10), beside the title; `shot.mjs` renders it.
@@ -54,16 +56,14 @@ those files.
    his go-ahead.
 6. `make demo DEMO_NARRATION=final`: the final take, then the checks again.
 7. Copy the video, `.srt` and `chapters.txt` from `.cache/demo/` to
-   `docs/video/`, and remake the poster if the scene it shows changed. Copy
+   `docs/video/`. Copy
    new clips from `.cache/demo/narration/final/` into
    `e2e/demo/narration/final/` as real files (not hard links), with the
    manifest's `file` paths made relative and each entry's `hash` kept, then
    format it with `pnpm exec biome format --write` so lint passes.
-   Make a new poster with `ffmpeg -ss <seconds> -i <video> -frames:v 1
-   -vf scale=1280:-1 -q:v 2 docs/video/portikus-walkthrough-poster.jpg`
-   (under 300 KB), choosing a frame that shows the workspace well.
 8. If the plan card or the diff changed, remake the thumbnail: pull a full
-   1920 x 1080 frame of each with ffmpeg (as above, without the scale),
+   1920 x 1080 frame of each with `ffmpeg -ss <seconds> -i <video>
+   -frames:v 1 <out.png>`,
    crop it to the part worth showing (`-vf crop=w:h:x:y`, about 1060 x 440
    for the plan and 1080 x 330 for the diff), save the crops over
    `e2e/demo/thumbnail/plan.png` and `diff.png`, then run
