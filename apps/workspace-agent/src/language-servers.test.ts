@@ -52,6 +52,7 @@ function fakeEntry(
 		counted,
 		initializationOptions: { ours: { a: 1 }, flag: true },
 		clientCapabilities: { workspace: { configuration: false } },
+		dependencies: LANGUAGE_SERVERS[id].dependencies,
 		resolve: async (projectPath) => ({
 			command: process.execPath,
 			args: [FAKE],
@@ -182,6 +183,101 @@ describe("initialize", () => {
 		const socket = await open("alpha", "python");
 		socket.ws.send(new Uint8Array([1, 2, 3]));
 		expect((await socket.closed).code).toBe(CloseCode.POLICY);
+	});
+});
+
+describe("dependency installs", () => {
+	type Change = { uri: string; type: number };
+
+	/** The file events the server has received, once `match` holds for them. */
+	async function watched(
+		socket: LspSocket,
+		match: (changes: Change[]) => boolean,
+	): Promise<Change[]> {
+		let id = 100;
+		let changes: Change[] = [];
+		await vi.waitFor(
+			async () => {
+				id += 1;
+				socket.send({ jsonrpc: "2.0", id, method: "test/watched" });
+				changes = (await socket.response(id)).result as Change[];
+				expect(match(changes)).toBe(true);
+			},
+			{ timeout: 5000, interval: 100 },
+		);
+		return changes;
+	}
+
+	async function initialized(slug: string, server: string): Promise<LspSocket> {
+		const { socket } = await ready(slug, server);
+		socket.send({ jsonrpc: "2.0", method: "initialized", params: {} });
+		// A round trip, so the watcher has had the server's start-up to get ready.
+		socket.send({ jsonrpc: "2.0", id: 2, method: "test/echo" });
+		await socket.response(2);
+		return socket;
+	}
+
+	test("TypeScript hears node_modules packages created and deleted, and nothing inside them", async () => {
+		await start();
+		const socket = await initialized("alpha", "typescript");
+		const root = join(homeDir, "projects", "alpha");
+		const uri = (rel: string) => pathToFileURL(join(root, rel)).href;
+		await mkdir(join(root, "node_modules", "left-pad", "lib"), { recursive: true });
+		await writeFile(join(root, "node_modules", "left-pad", "index.js"), "");
+		await mkdir(join(root, "node_modules", "@types", "node"), { recursive: true });
+		await writeFile(join(root, "package-lock.json"), "{}");
+
+		const created = await watched(socket, (changes) =>
+			changes.some((one) => one.uri === uri("node_modules/@types/node")),
+		);
+		expect(created).toContainEqual({ uri: uri("node_modules"), type: 1 });
+		expect(created).toContainEqual({ uri: uri("node_modules/left-pad"), type: 1 });
+		expect(created).toContainEqual({ uri: uri("node_modules/@types/node"), type: 1 });
+		const uris = created.map((one) => one.uri);
+		expect(uris).not.toContain(uri("node_modules/left-pad/index.js"));
+		expect(uris).not.toContain(uri("node_modules/left-pad/lib"));
+		expect(uris).not.toContain(uri("package-lock.json"));
+
+		await rm(join(root, "node_modules", "left-pad"), { recursive: true });
+		await watched(socket, (changes) =>
+			changes.some((one) => one.uri === uri("node_modules/left-pad") && one.type === 3),
+		);
+	}, 15_000);
+
+	test("pyright hears packages created in the venv's site-packages", async () => {
+		await start();
+		const socket = await initialized("alpha", "python");
+		const root = join(homeDir, "projects", "alpha");
+		const uri = (rel: string) => pathToFileURL(join(root, rel)).href;
+		const sitePackages = ".venv/lib/python3.12/site-packages";
+		await mkdir(join(root, sitePackages, "requests", "adapters"), { recursive: true });
+		await writeFile(join(root, sitePackages, "six.py"), "");
+
+		const created = await watched(socket, (changes) =>
+			changes.some((one) => one.uri === uri(`${sitePackages}/six.py`)),
+		);
+		expect(created).toContainEqual({ uri: uri(`${sitePackages}/requests`), type: 1 });
+		expect(created.map((one) => one.uri)).not.toContain(
+			uri(`${sitePackages}/requests/adapters`),
+		);
+	}, 15_000);
+
+	test("nothing is sent before the browser's initialized, nor to ruff", async () => {
+		await start();
+		const { socket } = await ready("alpha", "typescript");
+		const ruff = await initialized("beta", "ruff");
+		await mkdir(join(homeDir, "projects", "alpha", "node_modules", "early"), {
+			recursive: true,
+		});
+		await mkdir(join(homeDir, "projects", "beta", "node_modules", "skipped"), {
+			recursive: true,
+		});
+		await mkdir(join(homeDir, "projects", "beta", ".venv", "lib"), { recursive: true });
+		await new Promise((resolve) => setTimeout(resolve, 500));
+		socket.send({ jsonrpc: "2.0", id: 3, method: "test/watched" });
+		expect((await socket.response(3)).result).toEqual([]);
+		ruff.send({ jsonrpc: "2.0", id: 3, method: "test/watched" });
+		expect((await ruff.response(3)).result).toEqual([]);
 	});
 });
 

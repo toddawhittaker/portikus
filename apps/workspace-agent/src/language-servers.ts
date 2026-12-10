@@ -3,8 +3,10 @@
  * and server id, started by the browser's socket and stopped when it is no
  * longer used. The agent reads only the first browser message; every other
  * message passes through unread, and none is ever logged (STACK.md §15).
+ * The agent adds one message of its own: file events for package installs.
  */
 import { type ChildProcess, spawn } from "node:child_process";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { WebSocket } from "@fastify/websocket";
 import {
@@ -16,6 +18,7 @@ import {
 } from "@portikus/contracts";
 import { errorMessage } from "@portikus/observability";
 import type { FastifyBaseLogger } from "fastify";
+import { type FileChangeType, watchDependencies } from "./dependency-watch.js";
 import { LANGUAGE_SERVERS, type LanguageServerEntry } from "./language-server-table.js";
 import { killProcessTree, readStartTime } from "./process-tree.js";
 import { encodeMessage, FramingError, MessageReader } from "./stdio-messages.js";
@@ -79,6 +82,8 @@ interface Session {
 	stopping: boolean;
 	exited: Promise<void>;
 	idleTimer: NodeJS.Timeout | null;
+	/** Stops the dependency watcher. */
+	unwatch: () => void;
 }
 
 function sessionKey(slug: string, server: LanguageServerId): string {
@@ -167,6 +172,26 @@ export class EarlyMessages {
 	}
 }
 
+/**
+ * The server's own file-event notification, with URIs under the root the
+ * browser sent in `initialize`, as the server knows the project by it.
+ */
+function didChangeWatchedFiles(
+	rootPath: string,
+	changes: Map<string, FileChangeType>,
+): string {
+	return JSON.stringify({
+		jsonrpc: "2.0",
+		method: "workspace/didChangeWatchedFiles",
+		params: {
+			changes: [...changes].map(([rel, type]) => ({
+				uri: pathToFileURL(join(rootPath, rel)).href,
+				type,
+			})),
+		},
+	});
+}
+
 /** Every language server this agent runs, keyed by project and server id. */
 export class LanguageServerHost {
 	private readonly sessions = new Map<string, Session>();
@@ -201,6 +226,8 @@ export class LanguageServerHost {
 		const queued: Buffer[] = [];
 		let session: Session | null = null;
 		let initialized = false;
+		// Set once the browser's second message, LSP's `initialized`, is on its way.
+		let serverReady = false;
 		let socketClosed = false;
 
 		const deliver = (data: Buffer): void => {
@@ -209,6 +236,7 @@ export class LanguageServerHost {
 			this.armIdle(session);
 			if (initialized) {
 				this.write(session, data.toString("utf8"));
+				serverReady = true;
 				return;
 			}
 			const rewritten = rewriteInitialize(data.toString("utf8"), {
@@ -315,6 +343,7 @@ export class LanguageServerHost {
 			stopping: false,
 			exited: new Promise((resolve) => child.once("exit", () => resolve())),
 			idleTimer: null,
+			unwatch: () => {},
 		};
 		this.sessions.set(key, started);
 		session = started;
@@ -364,6 +393,16 @@ export class LanguageServerHost {
 			}
 		});
 
+		started.unwatch = watchDependencies(
+			target.projectPath,
+			entry.dependencies,
+			(changes) => {
+				if (!serverReady || started.stopping) return;
+				this.write(started, didChangeWatchedFiles(target.rootPath, changes));
+			},
+			this.log,
+		);
+
 		this.armIdle(started);
 		if (socketClosed) {
 			started.socket = null;
@@ -410,6 +449,7 @@ export class LanguageServerHost {
 
 	private forget(session: Session): void {
 		if (session.idleTimer) clearTimeout(session.idleTimer);
+		session.unwatch();
 		if (this.sessions.get(session.key) === session) this.sessions.delete(session.key);
 	}
 
