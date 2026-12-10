@@ -117,6 +117,8 @@ const SITE_SPECS =
 // WebGL off, which is the fallback path; this spec runs with it on.
 const WEBGL_SPECS = /terminal-webgl\.spec\.ts$/;
 const NO_WEBGL = { launchOptions: { args: ["--disable-3d-apis"] } };
+// The walk-through video records against the rehearsal VM, never in these runs.
+const DEMO = /e2e\/demo\//;
 
 export default defineConfig({
 	testDir: "./e2e",
@@ -124,6 +126,7 @@ export default defineConfig({
 	forbidOnly: !!process.env.CI,
 	retries: process.env.CI ? 1 : 0,
 	reporter: "list",
+	testIgnore: DEMO,
 	use: {
 		baseURL: WEB_URL,
 		trace: "on-first-retry",
@@ -133,7 +136,7 @@ export default defineConfig({
 		{ name: "setup", testMatch: /environment\.setup\.ts$/ },
 		{
 			name: "chromium",
-			testIgnore: [DOCKER_SPECS, SITE_SPECS, WEBGL_SPECS],
+			testIgnore: [DOCKER_SPECS, SITE_SPECS, WEBGL_SPECS, DEMO],
 			use: { ...devices["Desktop Chrome"], ...NO_WEBGL },
 			dependencies: ["setup"],
 		},
