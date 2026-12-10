@@ -74,25 +74,22 @@ export function authorizeHeaders(request: {
 }
 
 /**
- * Where an authorized request goes (what the API tells Caddy). The answer
- * must name its viewer: an owner goes to the upstream, a helper to the relay
- * the answer names, and a helper with no relay, an unknown viewer, or none at
- * all fails closed with 502. The scheme is the one the upstream speaks.
+ * Where an authorized request goes (what the API tells Caddy). Every request,
+ * the owner's and a helper's, goes to the loopback relay the answer names, as
+ * the Caddyfile's `@portikus_without_relay` rule demands; an answer with no
+ * relay, or one that is not a loopback address and port, fails closed with
+ * 502 (SPEC.md §24.7, ADR 0088). The scheme is the one the upstream speaks,
+ * spoken through the relay.
  */
 export function authorizedTarget(
 	answer: Headers,
 ): { address: string; scheme: "http" | "https" } | { status: 502 } {
-	const viewer = answer.get("x-portikus-viewer");
-	if (viewer !== "owner" && viewer !== "helper") return { status: 502 };
+	const relay = answer.get("x-portikus-relay");
+	if (relay === null || !/^127\.0\.0\.1:[0-9]{1,5}$/.test(relay))
+		return { status: 502 };
 	const scheme =
 		answer.get("x-portikus-upstream-scheme") === "https" ? "https" : "http";
-	if (viewer === "helper") {
-		const relay = answer.get("x-portikus-relay");
-		return relay ? { address: relay, scheme } : { status: 502 };
-	}
-	const upstream = answer.get("x-portikus-upstream");
-	if (!upstream) throw new Error("the authorization answer named no upstream");
-	return { address: upstream, scheme };
+	return { address: relay, scheme };
 }
 
 /** Where the same-origin bridge to another workspace port starts. */

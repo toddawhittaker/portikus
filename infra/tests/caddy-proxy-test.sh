@@ -66,7 +66,6 @@ render() {
     -e "dex_port=5556" \
     -e "caddy_preview_max_body=$(role_default caddy_preview_max_body)" \
     -e "caddy_preview_response_header_timeout=$(role_default caddy_preview_response_header_timeout)" \
-    -e "caddy_preview_stream_limit=$(role_default caddy_preview_stream_limit)" \
     -e "caddy_certificate_dir=${work}/certificate" \
     -e "caddy_challenge_port=8796" \
     -e "{\"portikus_trusted_proxies\": ${4}, \"portikus_tunnel\": ${5:-false}}" \
@@ -91,11 +90,11 @@ check "a trusted proxy's ranges are listed" \
 check "only CF-Connecting-IP is read for the client address" \
   grep -qE '^[[:space:]]+client_ip_headers CF-Connecting-IP$' "${work}/on"
 # Every proxy but the ACME challenge's sends the client address and drops
-# the proxy's header.  The four student application proxies (plain, TLS and
-# the two relay ones) share one import.
+# the proxy's header.  The two student application proxies (plain and TLS,
+# both through the relay) share one import.
 proxies="$(grep -cE '^[[:space:]]*(reverse_proxy|forward_auth) ' "${work}/on")"
 imports="$(grep -c 'import portikus_client_address' "${work}/on")"
-expect_eq "every proxy but the challenge's sends only the client address" "$((proxies - 4))" "${imports}"
+expect_eq "every proxy but the challenge's sends only the client address" "$((proxies - 2))" "${imports}"
 
 echo ""
 echo "--- Behind a tunnel every site checks the connector's CF-Connecting-IP ---"
@@ -240,8 +239,9 @@ fi
 # The stand-in API logs every path it is asked for and echoes the forwarded
 # headers it was sent, on any path and
 # over a WebSocket, and authorizes every preview to the stand-in
-# application.  The application echoes the same headers and sends the
-# Cache-Control its path names.
+# application, which it also names as the relay: the edge needs one, and
+# what the relay does is caddy-preview-test.sh's to check.  The application
+# echoes the same headers and sends the Cache-Control its path names.
 cat >"${work}/stubs.py" <<'PY'
 import base64, hashlib, http.server, sys, threading
 
@@ -271,7 +271,7 @@ def handler(name):
                     f.write(seen(self.headers))
                 self.send_response(200)
                 self.send_header("X-Portikus-Upstream", "127.0.0.1:" + app_port)
-                self.send_header("X-Portikus-Viewer", "owner")
+                self.send_header("X-Portikus-Relay", "127.0.0.1:" + app_port)
                 self.send_header("Content-Length", "0"); self.end_headers(); return
             body = ("%s %s" % (name, seen(self.headers))).encode()
             self.send_response(200)

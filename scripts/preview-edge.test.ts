@@ -80,58 +80,41 @@ describe("authorizedTarget", () => {
 			new Headers({ "x-portikus-upstream": "10.0.0.2:5173", ...headers }),
 		);
 
-	it("sends an owner to the upstream", () => {
-		expect(answer({ "x-portikus-viewer": "owner" })).toEqual({
-			address: "10.0.0.2:5173",
+	it("sends every request to the relay the answer names, never to the upstream", () => {
+		expect(answer({ "x-portikus-relay": "127.0.0.1:41000" })).toEqual({
+			address: "127.0.0.1:41000",
 			scheme: "http",
 		});
 	});
 
-	it("sends a helper to the relay, and never reads a relay for an owner", () => {
-		expect(
-			answer({ "x-portikus-viewer": "helper", "x-portikus-relay": "127.0.0.1:41000" }),
-		).toEqual({ address: "127.0.0.1:41000", scheme: "http" });
-		expect(
-			answer({ "x-portikus-viewer": "owner", "x-portikus-relay": "127.0.0.1:41000" }),
-		).toEqual({ address: "10.0.0.2:5173", scheme: "http" });
-	});
-
-	it("fails closed with 502 for a helper with no relay", () => {
-		expect(answer({ "x-portikus-viewer": "helper" })).toEqual({ status: 502 });
-	});
-
-	it("fails closed with 502 when the answer names no viewer", () => {
+	it("fails closed with 502 when the answer names no relay", () => {
 		expect(answer({})).toEqual({ status: 502 });
-		expect(answer({ "x-portikus-relay": "127.0.0.1:41000" })).toEqual({ status: 502 });
 	});
 
-	it.each(["", "admin", "Owner", "helper2"])(
-		"fails closed with 502 for the viewer %j",
-		(viewer) => {
-			expect(answer({ "x-portikus-viewer": viewer })).toEqual({ status: 502 });
+	it.each(["", "10.0.0.2:5173", "localhost:41000", "127.0.0.1", "127.0.0.1:41000x"])(
+		"fails closed with 502 for the relay %j",
+		(relay) => {
+			expect(answer({ "x-portikus-relay": relay })).toEqual({ status: 502 });
 		},
 	);
 
-	it("carries the scheme the upstream speaks, for an owner and for a helper", () => {
-		expect(
-			answer({ "x-portikus-viewer": "owner", "x-portikus-upstream-scheme": "https" }),
-		).toEqual({ address: "10.0.0.2:5173", scheme: "https" });
+	it("ignores a viewer, which nothing routes on", () => {
+		expect(answer({ "x-portikus-viewer": "owner" })).toEqual({ status: 502 });
+	});
+
+	it("carries the scheme the upstream speaks through the relay", () => {
 		expect(
 			answer({
-				"x-portikus-viewer": "helper",
 				"x-portikus-relay": "127.0.0.1:41000",
 				"x-portikus-upstream-scheme": "https",
 			}),
 		).toEqual({ address: "127.0.0.1:41000", scheme: "https" });
 		expect(
-			answer({ "x-portikus-viewer": "owner", "x-portikus-upstream-scheme": "ftp" }),
+			answer({
+				"x-portikus-relay": "127.0.0.1:41000",
+				"x-portikus-upstream-scheme": "ftp",
+			}),
 		).toMatchObject({ scheme: "http" });
-	});
-
-	it("throws when an owner's answer names no upstream", () => {
-		expect(() =>
-			authorizedTarget(new Headers({ "x-portikus-viewer": "owner" })),
-		).toThrow("no upstream");
 	});
 });
 

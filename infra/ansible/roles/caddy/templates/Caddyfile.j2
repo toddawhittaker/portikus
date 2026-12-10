@@ -124,13 +124,12 @@ import {{ caddy_certificate_dir }}/tls.caddy
 # client copy of either header goes too.  Every route on the preview host imports this
 # first, including the two that only talk to the API: the API reads
 # X-Forwarded-Host to decide which preview host a request is for.  The
-# application host imports it once for the whole site.  The viewer, the
-# relay and the upgrade are the edge's too: the first two come only from the
-# authorization answer, the third only from the request's own Upgrade header.
+# application host imports it once for the whole site.  The relay and the
+# upgrade are the edge's too: the first comes only from the authorization
+# answer, the second only from the request's own Upgrade header.
 (portikus_forget_forwarded) {
 	request_header -X-Portikus-Upstream
 	request_header -X-Portikus-Upstream-Scheme
-	request_header -X-Portikus-Viewer
 	request_header -X-Portikus-Relay
 	request_header -X-Portikus-Upgrade
 	request_header -X-Forwarded-For
@@ -186,7 +185,7 @@ import {{ caddy_certificate_dir }}/tls.caddy
 		uri /preview/authorize
 		import portikus_client_address
 		header_up X-Forwarded-Uri {portikus_authorize_uri}
-		copy_headers X-Portikus-Upstream X-Portikus-Upstream-Scheme X-Portikus-Viewer X-Portikus-Relay
+		copy_headers X-Portikus-Upstream X-Portikus-Upstream-Scheme X-Portikus-Relay
 		# Without these two lines an upgrade request would ask the API for a
 		# WebSocket it never opens, and the authorization would hang.
 		header_up -Connection
@@ -195,14 +194,14 @@ import {{ caddy_certificate_dir }}/tls.caddy
 	# The application never sees it, and neither does a relay.
 	request_header -X-Portikus-Upgrade
 
-	# The compatibility rewrites below need the workspace address and its
-	# port apart.  They come from the authorization answer, never from the
-	# request.
+	# The redirect rewrite and the TLS server name below need the workspace
+	# address and its port apart.  They come from the authorization answer,
+	# never from the request.
 	map {http.request.header.X-Portikus-Upstream} {portikus_upstream_host} {portikus_upstream_port} {
 		~^(.*):([0-9]+)$ "${1}" "${2}"
 		default "" ""
 	}
-	# The helper's relay the same way, for the relay proxies' address lookup.
+	# The relay the same way, for the proxies' address lookup.
 	# Only a loopback relay is split; anything else leaves both empty.
 	map {http.request.header.X-Portikus-Relay} {portikus_relay_host} {portikus_relay_port} {
 		~^(127\.0\.0\.1):([0-9]{1,5})$ "${1}" "${2}"
@@ -232,7 +231,6 @@ import {{ caddy_certificate_dir }}/tls.caddy
 	# The student application never sees the internal address or scheme.
 	header_up -X-Portikus-Upstream
 	header_up -X-Portikus-Upstream-Scheme
-	header_up -X-Portikus-Viewer
 	header_up -X-Portikus-Relay
 	import portikus_client_address
 
@@ -257,17 +255,6 @@ import {{ caddy_certificate_dir }}/tls.caddy
 	# A reload keeps a student application's WebSockets (such as a dev
 	# server's live reload) open, for the reason given at /workspaces*.
 	stream_close_delay 1h
-
-	# Open requests to one address, WebSockets and event streams included
-	# for as long as they stay open, are capped, and one past the cap is
-	# refused with a 503 rather than queued (SPEC 24.7).  Each proxy dials
-	# through an address lookup, so Caddy keeps a separate count for each
-	# workspace port and each helper relay; a plain upstream address would
-	# share one count across every workspace.  Caddy drops an address's
-	# count after an hour with no new request to it, so this limits how
-	# fast streams are added, not how many stay open, and it covers one
-	# port, not a whole workspace, which can listen on many (SPEC 24.7).
-	unhealthy_request_count {{ caddy_preview_stream_limit }}
 
 	# A redirect the application sends to its own address is the one URL
 	# rewrite allowed (BROWSER-HANDLING 13).  Every 3xx is inspected; the
@@ -298,13 +285,14 @@ import {{ caddy_certificate_dir }}/tls.caddy
 	}
 }
 
-# Proxy to the authorized upstream.  Its address and port are split out of
-# the header forward_auth has just copied off the authorization response,
-# never client text, and the lookup of a literal address is no DNS query.
-# A transport is fixed per reverse_proxy, so a port that speaks TLS (ADR
-# 0041) gets a second proxy chosen by the scheme header, which also comes
-# only from the authorization response.  Everything else falls to the
-# plain proxy.
+# Proxy to the API's loopback relay for this preview session and port, which
+# pipes to the workspace and counts and cuts open connections (SPEC 24.7).
+# Its address is split out of the header forward_auth has just copied off
+# the authorization response, never client text, and the lookup of a
+# literal address is no DNS query.  A transport is fixed per reverse_proxy,
+# so a port that speaks TLS (ADR 0041) gets a second proxy chosen by the
+# scheme header, which also comes only from the authorization response.
+# Everything else falls to the plain proxy.
 (portikus_preview_proxy) {
 	# SPEC 24.3: a server-set cookie stays on the preview host that set it.
 	# The preview suffix need not be on the Public Suffix List, so a Domain
@@ -339,59 +327,18 @@ import {{ caddy_certificate_dir }}/tls.caddy
 		max_size {{ caddy_preview_max_body }}
 	}
 
-	# The authorization answer names who is looking (X-Portikus-Viewer) and,
-	# for a helper, the loopback relay the API opened for that helper
-	# (X-Portikus-Relay), which is the only place a helper's request goes.
-	# A helper with no usable relay, or an answer whose viewer is missing or
-	# one this edge does not know, fails closed rather than falling through
-	# to the student's own application.
-	@portikus_viewer_unknown {
-		not {
-			header X-Portikus-Viewer owner
-			header X-Portikus-Viewer helper
-		}
-	}
-	respond @portikus_viewer_unknown 502
-	@portikus_helper header X-Portikus-Viewer helper
-	@portikus_helper_without_relay {
-		header X-Portikus-Viewer helper
-		not header_regexp X-Portikus-Relay ^127\.0\.0\.1:[0-9]{1,5}$
-	}
-	respond @portikus_helper_without_relay 502
+	# Every request goes to the relay the authorization answer names
+	# (X-Portikus-Relay), so the API holds every open preview connection.
+	# An answer with no loopback relay fails closed rather than dialling the
+	# workspace directly.
+	@portikus_without_relay not header_regexp X-Portikus-Relay ^127\.0\.0\.1:[0-9]{1,5}$
+	respond @portikus_without_relay 502
 	# The relay is a plain TCP pipe to the workspace, so an application that
 	# speaks TLS is still spoken to in TLS across it, under the workspace's
-	# own name rather than the relay's address (the same unchecked
-	# certificate as below).
-	@portikus_helper_tls {
-		header X-Portikus-Viewer helper
-		header X-Portikus-Upstream-Scheme https
-	}
-	reverse_proxy @portikus_helper_tls {
-		dynamic a {portikus_relay_host} {portikus_relay_port} {
-			versions ipv4
-		}
-		import portikus_preview_proxy_rules {args[0]}
-		transport http {
-			tls
-			tls_insecure_skip_verify
-			tls_server_name {portikus_upstream_host}
-			versions 1.1
-			response_header_timeout {{ caddy_preview_response_header_timeout }}
-		}
-	}
-	reverse_proxy @portikus_helper {
-		dynamic a {portikus_relay_host} {portikus_relay_port} {
-			versions ipv4
-		}
-		import portikus_preview_proxy_rules {args[0]}
-		transport http {
-			response_header_timeout {{ caddy_preview_response_header_timeout }}
-		}
-	}
-
+	# own name rather than the relay's address.
 	@portikus_tls_upstream header X-Portikus-Upstream-Scheme https
 	reverse_proxy @portikus_tls_upstream {
-		dynamic a {portikus_upstream_host} {portikus_upstream_port} {
+		dynamic a {portikus_relay_host} {portikus_relay_port} {
 			versions ipv4
 		}
 		import portikus_preview_proxy_rules {args[0]}
@@ -404,12 +351,13 @@ import {{ caddy_certificate_dir }}/tls.caddy
 		transport http {
 			tls
 			tls_insecure_skip_verify
+			tls_server_name {portikus_upstream_host}
 			versions 1.1
 			response_header_timeout {{ caddy_preview_response_header_timeout }}
 		}
 	}
 	reverse_proxy {
-		dynamic a {portikus_upstream_host} {portikus_upstream_port} {
+		dynamic a {portikus_relay_host} {portikus_relay_port} {
 			versions ipv4
 		}
 		import portikus_preview_proxy_rules {args[0]}
