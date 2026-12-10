@@ -109,6 +109,9 @@ export function initializeParams(root: string, name: string): InitializeParams {
 				workspaceFolders: true,
 				// Without this the TypeScript server turns its own file watching off.
 				didChangeWatchedFiles: { dynamicRegistration: true },
+				// Without this the TypeScript server never asks for a new pull
+				// when a file it watches changes, so a fixed error stays shown.
+				diagnostics: { refreshSupport: true },
 			},
 		},
 	};

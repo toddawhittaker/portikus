@@ -193,7 +193,7 @@ const AssistantMessage = memo(function AssistantMessage({
 			data-testid="chat-assistant-message"
 			aria-busy={message.streaming || undefined}
 		>
-			<ChatMarkdown text={message.markdown} />
+			<ChatMarkdown text={message.markdown} files />
 			{/* Read aloud comes first: the Copy status grows rightward and must not move it. */}
 			{message.streaming || message.markdown.trim() === "" ? null : (
 				<SpeakButton id={message.id} markdown={message.markdown} />

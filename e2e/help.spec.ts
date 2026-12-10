@@ -108,7 +108,7 @@ test("a student sees only the workspace part and cannot open the administrator h
 	await expect(page.getByRole("link", { name: "For administrators" })).toHaveCount(0);
 
 	await page.goto("/admin/help#admin-users");
-	await expect(page).toHaveURL(/\/not-authorized$/, { timeout: 15_000 });
+	await expect(page).toHaveURL(/\/for-administrators$/, { timeout: 15_000 });
 	await expect(page.locator("#admin-users")).toHaveCount(0);
 	await page.context().close();
 });
@@ -122,7 +122,7 @@ test("an instructor sees the workspace and instructor parts, and no administrato
 	await expect(page.locator("#admin-users")).toHaveCount(0);
 
 	await page.goto("/admin/help");
-	await expect(page).toHaveURL(/\/not-authorized$/, { timeout: 15_000 });
+	await expect(page).toHaveURL(/\/for-administrators$/, { timeout: 15_000 });
 	await page.context().close();
 });
 

@@ -180,10 +180,15 @@ export function onOperationHandOff(listener: HandOff): () => void {
 	return () => handOffListeners.delete(listener);
 }
 
+function handOff(workspaceId: string, operation: ProjectOperation): void {
+	for (const listener of handOffListeners) listener(workspaceId, operation);
+}
+
 /**
  * For a mutation a dialog runs: gives each run a cancel signal, and when the
  * dialog closes while its operation still runs, stops following it there and
- * hands it to the page, which announces the outcome instead.
+ * hands it to the page, which announces the outcome instead. A dialog that
+ * closes before the start is answered hands the operation over once it is.
  */
 export function useHandOffOnClose(workspaceId: string): () => Following & {
 	finish: () => void;
@@ -191,6 +196,7 @@ export function useHandOffOnClose(workspaceId: string): () => Following & {
 	const live = useRef<{
 		controller: AbortController;
 		operation: ProjectOperation | null;
+		closedIn: string | null;
 	} | null>(null);
 	useEffect(
 		() => () => {
@@ -198,8 +204,8 @@ export function useHandOffOnClose(workspaceId: string): () => Following & {
 			live.current = null;
 			if (!current) return;
 			current.controller.abort();
-			if (!current.operation) return;
-			for (const listener of handOffListeners) listener(workspaceId, current.operation);
+			current.closedIn = workspaceId;
+			if (current.operation) handOff(workspaceId, current.operation);
 		},
 		[workspaceId],
 	);
@@ -207,12 +213,14 @@ export function useHandOffOnClose(workspaceId: string): () => Following & {
 		const entry = {
 			controller: new AbortController(),
 			operation: null as ProjectOperation | null,
+			closedIn: null as string | null,
 		};
 		live.current = entry;
 		return {
 			signal: entry.controller.signal,
 			onStarted: (operation: ProjectOperation) => {
 				entry.operation = operation;
+				if (entry.closedIn !== null) handOff(entry.closedIn, operation);
 			},
 			finish: () => {
 				if (live.current === entry) live.current = null;

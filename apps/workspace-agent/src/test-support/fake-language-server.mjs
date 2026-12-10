@@ -5,6 +5,7 @@ import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 
 let pending = Buffer.alloc(0);
+const watched = [];
 
 function send(message) {
 	const body = Buffer.from(JSON.stringify(message));
@@ -29,6 +30,12 @@ function handle(message) {
 				id: message.id,
 				result: { capabilities: {}, received: message.params },
 			});
+			return;
+		case "workspace/didChangeWatchedFiles":
+			watched.push(...message.params.changes);
+			return;
+		case "test/watched":
+			send({ jsonrpc: "2.0", id: message.id, result: watched });
 			return;
 		case "test/echo":
 			send({ jsonrpc: "2.0", id: message.id, result: message.params });

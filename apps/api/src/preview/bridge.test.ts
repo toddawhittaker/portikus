@@ -8,7 +8,13 @@ import {
 } from "node:net";
 import { collectingLogger } from "@portikus/observability/testing";
 import { afterEach, describe, expect, test } from "vitest";
-import { createBridgeForwards, parseBridgeUri } from "./bridge.js";
+import {
+	createBridgeForwards,
+	type PreviewViewer,
+	parseBridgeUri,
+	RelayLimitError,
+	type RelayLimits,
+} from "./bridge.js";
 import type { ListeningRegistry } from "./registry.js";
 
 /** BROWSER-HANDLING.md §14, pattern 2: the reserved same-origin prefix. */
@@ -68,7 +74,7 @@ describe("parseBridgeUri leaves other requests alone", () => {
 	});
 });
 
-// ── The helper relay (SPEC.md §14.4, §24.7; BROWSER-HANDLING.md §10) ──
+// ── The preview relay (SPEC.md §14.4, §24.7; BROWSER-HANDLING.md §10; ADR 0088) ──
 
 /** An upstream that echoes every byte back, standing in for a student's app. */
 async function echoServer(): Promise<{ port: number; server: Server }> {
@@ -115,34 +121,38 @@ function closesWithin(socket: Socket, ms: number): Promise<void> {
 	});
 }
 
-describe("the helper relay", () => {
-	const opened: { close(): unknown }[] = [];
-	afterEach(async () => {
-		for (const one of opened.splice(0)) await one.close();
+const opened: { close(): unknown }[] = [];
+afterEach(async () => {
+	for (const one of opened.splice(0)) await one.close();
+});
+
+function bridgeWith(
+	stillAllowed: (sessionId: string, viewer: PreviewViewer) => Promise<boolean>,
+	limits?: Partial<RelayLimits>,
+) {
+	const bridge = createBridgeForwards({
+		// The relay never asks the registry anything.
+		registry: {} as ListeningRegistry,
+		logger: collectingLogger().logger,
+		stillAllowed,
+		limits,
 	});
+	opened.push(bridge);
+	return bridge;
+}
 
-	function bridgeWith(stillAllowed: (sessionId: string) => Promise<boolean>) {
-		const bridge = createBridgeForwards({
-			// The relay never asks the registry anything.
-			registry: {} as ListeningRegistry,
-			logger: collectingLogger().logger,
-			stillAllowed,
-		});
-		opened.push(bridge);
-		return bridge;
-	}
+async function upstream() {
+	const echo = await echoServer();
+	opened.push({ close: () => new Promise((done) => echo.server.close(done)) });
+	return { host: "127.0.0.1", port: echo.port };
+}
 
-	async function upstream() {
-		const echo = await echoServer();
-		opened.push({ close: () => new Promise((done) => echo.server.close(done)) });
-		return { host: "127.0.0.1", port: echo.port };
-	}
+function client(socket: Socket): Socket {
+	opened.push({ close: () => socket.destroy() });
+	return socket;
+}
 
-	function client(socket: Socket): Socket {
-		opened.push({ close: () => socket.destroy() });
-		return socket;
-	}
-
+describe("a helper's preview relay", () => {
 	test("listens on loopback and carries bytes both ways", async () => {
 		const bridge = bridgeWith(async () => true);
 		const target = await upstream();
@@ -150,6 +160,7 @@ describe("the helper relay", () => {
 			sessionId: "s1",
 			workspaceId: "w1",
 			port: 5173,
+			viewer: "helper",
 			upstream: target,
 		});
 		expect(address).toMatch(/^127\.0\.0\.1:[1-9][0-9]*$/);
@@ -159,7 +170,13 @@ describe("the helper relay", () => {
 	test("one relay per preview session and port", async () => {
 		const bridge = bridgeWith(async () => true);
 		const target = await upstream();
-		const input = { sessionId: "s1", workspaceId: "w1", port: 5173, upstream: target };
+		const input = {
+			sessionId: "s1",
+			workspaceId: "w1",
+			port: 5173,
+			viewer: "helper" as const,
+			upstream: target,
+		};
 		const first = await bridge.relay(input);
 		expect(await bridge.relay(input)).toBe(first);
 		expect(await bridge.relay({ ...input, port: 8000 })).not.toBe(first);
@@ -175,6 +192,7 @@ describe("the helper relay", () => {
 					sessionId: "s1",
 					workspaceId: "w1",
 					port: 5173,
+					viewer: "helper",
 					upstream: target,
 				}),
 			),
@@ -185,6 +203,7 @@ describe("the helper relay", () => {
 					sessionId: "s2",
 					workspaceId: "w1",
 					port: 5173,
+					viewer: "helper",
 					upstream: target,
 				}),
 			),
@@ -197,7 +216,13 @@ describe("the helper relay", () => {
 	test("a closed session never gets a relay again", async () => {
 		const bridge = bridgeWith(async () => true);
 		const target = await upstream();
-		const input = { sessionId: "s1", workspaceId: "w1", port: 5173, upstream: target };
+		const input = {
+			sessionId: "s1",
+			workspaceId: "w1",
+			port: 5173,
+			viewer: "helper" as const,
+			upstream: target,
+		};
 		await bridge.relay(input);
 		await bridge.closeForSession("s1");
 		await expect(bridge.relay(input)).rejects.toThrow();
@@ -213,6 +238,7 @@ describe("the helper relay", () => {
 					sessionId: "s1",
 					workspaceId: "w1",
 					port: 5173,
+					viewer: "helper",
 					upstream: target,
 				}),
 			),
@@ -223,6 +249,7 @@ describe("the helper relay", () => {
 					sessionId: "s2",
 					workspaceId: "w1",
 					port: 5173,
+					viewer: "helper",
 					upstream: target,
 				}),
 			),
@@ -239,7 +266,13 @@ describe("the helper relay", () => {
 			return true;
 		});
 		const target = await upstream();
-		const input = { sessionId: "s1", workspaceId: "w1", port: 5173, upstream: target };
+		const input = {
+			sessionId: "s1",
+			workspaceId: "w1",
+			port: 5173,
+			viewer: "helper" as const,
+			upstream: target,
+		};
 		const socket = client(await connectThrough(await bridge.relay(input)));
 		await closesWithin(socket, 2000);
 
@@ -251,7 +284,13 @@ describe("the helper relay", () => {
 		let allowed = false;
 		const bridge = bridgeWith(async () => allowed);
 		const target = await upstream();
-		const input = { sessionId: "s1", workspaceId: "w1", port: 5173, upstream: target };
+		const input = {
+			sessionId: "s1",
+			workspaceId: "w1",
+			port: 5173,
+			viewer: "helper" as const,
+			upstream: target,
+		};
 		const socket = client(await connectThrough(await bridge.relay(input)));
 		await closesWithin(socket, 2000);
 
@@ -266,6 +305,7 @@ describe("the helper relay", () => {
 			sessionId: "s1",
 			workspaceId: "w1",
 			port: 5173,
+			viewer: "helper",
 			upstream: target,
 		});
 		const outcome = Promise.race([
@@ -286,18 +326,25 @@ describe("the helper relay", () => {
 			return allowed.has(id);
 		});
 		const target = await upstream();
-		await bridge.relay({
-			sessionId: "s1",
-			workspaceId: "w1",
-			port: 5173,
-			upstream: target,
-		});
+		// The slow session holds a connection, so it is checked too.
+		client(
+			await connectThrough(
+				await bridge.relay({
+					sessionId: "s1",
+					workspaceId: "w1",
+					port: 5173,
+					viewer: "owner",
+					upstream: target,
+				}),
+			),
+		);
 		const revoked = client(
 			await connectThrough(
 				await bridge.relay({
 					sessionId: "s2",
 					workspaceId: "w1",
 					port: 5173,
+					viewer: "helper",
 					upstream: target,
 				}),
 			),
@@ -313,7 +360,13 @@ describe("the helper relay", () => {
 			return new Promise<boolean>(() => undefined);
 		});
 		const target = await upstream();
-		const input = { sessionId: "s1", workspaceId: "w1", port: 5173, upstream: target };
+		const input = {
+			sessionId: "s1",
+			workspaceId: "w1",
+			port: 5173,
+			viewer: "helper" as const,
+			upstream: target,
+		};
 		const socket = client(await connectThrough(await bridge.relay(input)));
 		await closesWithin(socket, 2000);
 
@@ -331,7 +384,13 @@ describe("the helper relay", () => {
 			return false;
 		});
 		const target = await upstream();
-		const input = { sessionId: "s1", workspaceId: "w1", port: 5173, upstream: target };
+		const input = {
+			sessionId: "s1",
+			workspaceId: "w1",
+			port: 5173,
+			viewer: "helper" as const,
+			upstream: target,
+		};
 		const first = client(await connectThrough(await bridge.relay(input)));
 		await closesWithin(first, 2000);
 		const reopened = client(await connectThrough(await bridge.relay(input)));
@@ -346,12 +405,17 @@ describe("the helper relay", () => {
 			return new Promise<boolean>(() => undefined);
 		});
 		const target = await upstream();
-		await bridge.relay({
-			sessionId: "s1",
-			workspaceId: "w1",
-			port: 5173,
-			upstream: target,
-		});
+		client(
+			await connectThrough(
+				await bridge.relay({
+					sessionId: "s1",
+					workspaceId: "w1",
+					port: 5173,
+					viewer: "owner",
+					upstream: target,
+				}),
+			),
+		);
 		await new Promise((resolve) => setTimeout(resolve, 1500));
 		expect(asked).toBe(1);
 	});
@@ -366,14 +430,19 @@ describe("the helper relay", () => {
 		});
 		opened.push(bridge);
 		const target = await upstream();
-		await bridge.relay({
-			sessionId: "s1",
-			workspaceId: "w1",
-			port: 5173,
-			upstream: target,
-		});
+		client(
+			await connectThrough(
+				await bridge.relay({
+					sessionId: "s1",
+					workspaceId: "w1",
+					port: 5173,
+					viewer: "helper",
+					upstream: target,
+				}),
+			),
+		);
 		await new Promise((resolve) => setTimeout(resolve, 2000));
-		const slow = lines.find((line) => line.msg === "helper relay check was slow");
+		const slow = lines.find((line) => line.msg === "preview relay check was slow");
 		expect(slow).toBeDefined();
 		expect(slow?.durationMs).toBeGreaterThanOrEqual(500);
 		expect(JSON.stringify(slow)).not.toContain("s1");
@@ -388,6 +457,7 @@ describe("the helper relay", () => {
 					sessionId: "s1",
 					workspaceId: "w1",
 					port: 5173,
+					viewer: "helper",
 					upstream: target,
 				}),
 			),
@@ -398,6 +468,7 @@ describe("the helper relay", () => {
 					sessionId: "s2",
 					workspaceId: "w2",
 					port: 5173,
+					viewer: "helper",
 					upstream: target,
 				}),
 			),
@@ -416,11 +487,350 @@ describe("the helper relay", () => {
 				sessionId: "s1",
 				workspaceId: "w1",
 				port: 5173,
+				viewer: "helper",
 				upstream: gone,
 			})
 		).split(":");
 		const socket = client(connect(Number(port), host));
 		socket.on("error", () => undefined);
 		await closesWithin(socket, 2000);
+	});
+});
+
+/** Wait until `done` is true, polling, failing after `ms`. */
+async function until(done: () => boolean, ms = 3000): Promise<void> {
+	const started = Date.now();
+	while (!done()) {
+		if (Date.now() - started > ms) throw new Error(`not true after ${ms} ms`);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	}
+}
+
+/**
+ * What a dial to an address meets: nothing bound ("refused"), a listener
+ * that accepts and drops the connection at once ("dropped"), or a
+ * connection that stays up ("open").
+ */
+function dial(address: string): Promise<"refused" | "dropped" | "open"> {
+	const [host, port] = address.split(":");
+	const socket = client(connect(Number(port), host));
+	return new Promise((resolve) => {
+		let connected = false;
+		const timer = setTimeout(() => resolve("open"), 500);
+		socket.on("connect", () => {
+			connected = true;
+		});
+		socket.on("error", () => undefined);
+		socket.on("close", () => {
+			clearTimeout(timer);
+			resolve(connected ? "dropped" : "refused");
+		});
+	});
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+describe("an owner's preview relay", () => {
+	const owner = (sessionId: string, target: { host: string; port: number }) => ({
+		sessionId,
+		workspaceId: "w1",
+		port: 5173,
+		viewer: "owner" as const,
+		upstream: target,
+	});
+
+	test("the re-check asks as the viewer the relay was opened for", async () => {
+		const asked: string[] = [];
+		const bridge = bridgeWith(async (id, viewer) => {
+			asked.push(`${id}:${viewer}`);
+			return true;
+		});
+		client(await connectThrough(await bridge.relay(owner("s1", await upstream()))));
+		await until(() => asked.length > 0);
+		expect(asked[0]).toBe("s1:owner");
+	});
+
+	test("closes within 2 seconds when access ends, and leaves another session's relay to the same port", async () => {
+		const allowed = new Set(["s1", "s2"]);
+		const bridge = bridgeWith(async (id) => allowed.has(id));
+		const target = await upstream();
+		const revoked = client(
+			await connectThrough(await bridge.relay(owner("s1", target))),
+		);
+		const kept = client(await connectThrough(await bridge.relay(owner("s2", target))));
+		allowed.delete("s1");
+		await closesWithin(revoked, 2000);
+		await echoes(kept);
+	});
+
+	test("a check that fails leaves the streams open until a check refuses", async () => {
+		let answer: "error" | "no" = "error";
+		const bridge = bridgeWith(async () => {
+			if (answer === "error") throw new Error("database unavailable");
+			return false;
+		});
+		const socket = client(
+			await connectThrough(await bridge.relay(owner("s1", await upstream()))),
+		);
+		await sleep(2500);
+		await echoes(socket);
+		answer = "no";
+		await closesWithin(socket, 2000);
+	});
+
+	test("a check that misses its deadline leaves the streams open until a check refuses", async () => {
+		let answering = false;
+		const bridge = bridgeWith(async () => {
+			if (answering) return false;
+			return new Promise<boolean>(() => undefined);
+		});
+		const socket = client(
+			await connectThrough(await bridge.relay(owner("s1", await upstream()))),
+		);
+		await sleep(2500);
+		await echoes(socket);
+		answering = true;
+		await closesWithin(socket, 2000);
+	});
+
+	test("a session with no open connection is not checked", async () => {
+		let asked = 0;
+		const bridge = bridgeWith(async () => {
+			asked += 1;
+			return true;
+		});
+		const address = await bridge.relay(owner("s1", await upstream()));
+		await sleep(1500);
+		expect(asked).toBe(0);
+		client(await connectThrough(address));
+		await until(() => asked > 0);
+	});
+});
+
+describe("the preview connection limits", () => {
+	/** A connection the relay refused: accepted, then dropped with nothing carried. */
+	async function refusedThrough(address: string): Promise<void> {
+		expect(await dial(address)).toBe("dropped");
+	}
+
+	const at = (
+		sessionId: string,
+		workspaceId: string,
+		port: number,
+		target: { host: string; port: number },
+	) => ({ sessionId, workspaceId, port, viewer: "owner" as const, upstream: target });
+
+	test("one workspace is held to its limit across sessions and ports, and the gateway to its own", async () => {
+		const bridge = bridgeWith(async () => true, {
+			connectionsPerWorkspace: 3,
+			connectionsTotal: 5,
+		});
+		const target = await upstream();
+		const a = await bridge.relay(at("s1", "w1", 5173, target));
+		const b = await bridge.relay(at("s2", "w1", 8000, target));
+		client(await connectThrough(a));
+		client(await connectThrough(a));
+		expect(bridge.full("w1")).toBe(false);
+		client(await connectThrough(b));
+		expect(bridge.full("w1")).toBe(true);
+		await refusedThrough(a);
+		await refusedThrough(b);
+
+		// Another workspace still connects, up to the gateway's total.
+		const c = await bridge.relay(at("s3", "w2", 5173, target));
+		client(await connectThrough(c));
+		expect(bridge.full("w2")).toBe(false);
+		client(await connectThrough(c));
+		expect(bridge.full("w2")).toBe(true);
+		await refusedThrough(c);
+	});
+
+	test("a refusal is logged once a minute per workspace, with no session or address", async () => {
+		const { logger, lines } = collectingLogger();
+		const bridge = createBridgeForwards({
+			registry: {} as ListeningRegistry,
+			logger,
+			stillAllowed: async () => true,
+			limits: { connectionsPerWorkspace: 1 },
+		});
+		opened.push(bridge);
+		const address = await bridge.relay(at("s1", "w1", 5173, await upstream()));
+		client(await connectThrough(address));
+		await refusedThrough(address);
+		expect(bridge.full("w1")).toBe(true);
+		const logged = lines.filter(
+			(line) => line.msg === "preview connection limit reached",
+		);
+		expect(logged).toHaveLength(1);
+		expect(logged[0]).toMatchObject({ workspaceId: "w1", limit: "workspace" });
+		expect(JSON.stringify(logged[0])).not.toContain("s1");
+		expect(JSON.stringify(logged[0])).not.toContain(address);
+	});
+
+	/**
+	 * Fill a workspace's one-connection limit, end that connection the given
+	 * way, and show the count came back to zero exactly once: one connection
+	 * fits again, and a second is still refused.
+	 */
+	async function releasedBy(
+		end: (ctx: {
+			bridge: ReturnType<typeof bridgeWith>;
+			socket: Socket;
+			upstreamSockets: Set<Socket>;
+			allowed: { value: boolean };
+		}) => Promise<void> | void,
+	): Promise<void> {
+		const allowed = { value: true };
+		const bridge = bridgeWith(async () => allowed.value, {
+			connectionsPerWorkspace: 1,
+		});
+		const upstreamSockets = new Set<Socket>();
+		const server = createServer((socket) => {
+			upstreamSockets.add(socket);
+			socket.pipe(socket);
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		opened.push({
+			close: () => {
+				for (const one of upstreamSockets) one.destroy();
+				return new Promise((done) => server.close(done));
+			},
+		});
+		const target = { host: "127.0.0.1", port: (server.address() as AddressInfo).port };
+		const address = await bridge.relay(at("s1", "w1", 5173, target));
+		const socket = client(await connectThrough(address));
+		expect(bridge.full("w1")).toBe(true);
+
+		await end({ bridge, socket, upstreamSockets, allowed });
+		await until(() => !bridge.full("w1"));
+		// A second release of the same connection must not push the count below zero.
+		await sleep(100);
+		allowed.value = true;
+		const again = await bridge.relay(at("s9", "w1", 5173, target));
+		client(await connectThrough(again));
+		expect(bridge.full("w1")).toBe(true);
+		await refusedThrough(again);
+	}
+
+	test("the count is released when the client closes", async () => {
+		await releasedBy(({ socket }) => {
+			socket.destroy();
+		});
+	});
+
+	test("the count is released when the upstream closes", async () => {
+		await releasedBy(({ upstreamSockets }) => {
+			for (const one of upstreamSockets) one.destroy();
+		});
+	});
+
+	test("the count is released when the session is closed", async () => {
+		await releasedBy(({ bridge }) => bridge.closeForSession("s1"));
+	});
+
+	test("the count is released when the workspace is closed", async () => {
+		await releasedBy(({ bridge }) => bridge.closeForWorkspace("w1"));
+	});
+
+	test("the count is released when a re-check refuses", async () => {
+		await releasedBy(async ({ socket, allowed }) => {
+			allowed.value = false;
+			await closesWithin(socket, 2000);
+		});
+	});
+
+	test("the count is released when the dial to the workspace fails", async () => {
+		const bridge = bridgeWith(async () => true, { connectionsPerWorkspace: 1 });
+		const gone = await upstream();
+		await opened.pop()?.close();
+		const address = await bridge.relay(at("s1", "w1", 5173, gone));
+		expect(await dial(address)).toBe("dropped");
+		await until(() => !bridge.full("w1"));
+		const live = await bridge.relay(at("s2", "w1", 5173, await upstream()));
+		client(await connectThrough(live));
+		expect(bridge.full("w1")).toBe(true);
+		await refusedThrough(live);
+	});
+
+	test("a workspace may have only so many relays, and an idle one makes room", async () => {
+		const bridge = bridgeWith(async () => true, {
+			relaysPerWorkspace: 2,
+			idleCloseMs: 200,
+		});
+		const target = await upstream();
+		await bridge.relay(at("s1", "w1", 5173, target));
+		await bridge.relay(at("s1", "w1", 8000, target));
+		await expect(bridge.relay(at("s2", "w1", 5173, target))).rejects.toBeInstanceOf(
+			RelayLimitError,
+		);
+		// The same relay again is not a new one, and another workspace is unaffected.
+		await bridge.relay(at("s1", "w1", 5173, target));
+		await bridge.relay(at("s3", "w2", 5173, target));
+		await sleep(1500);
+		client(await connectThrough(await bridge.relay(at("s2", "w1", 5173, target))));
+	});
+
+	test("the default limits are the ones SPEC.md section 24.7 names", async () => {
+		const bridge = await import("./bridge.js");
+		expect(bridge.PREVIEW_CONNECTIONS_PER_WORKSPACE).toBe(512);
+		expect(bridge.PREVIEW_CONNECTIONS_TOTAL).toBe(4096);
+		expect(bridge.RELAYS_PER_WORKSPACE).toBe(64);
+		expect(bridge.RELAY_IDLE_CLOSE_MS).toBe(60_000);
+		expect(bridge.RELAY_PORT_HOLD_MS).toBe(10_000);
+	});
+});
+
+describe("a relay's idle close and port hold", () => {
+	const input = (target: { host: string; port: number }) => ({
+		sessionId: "s1",
+		workspaceId: "w1",
+		port: 5173,
+		viewer: "owner" as const,
+		upstream: target,
+	});
+
+	test("a relay with no connection and no request closes after the idle time", async () => {
+		const bridge = bridgeWith(async () => true, { idleCloseMs: 300 });
+		const target = await upstream();
+		const first = await bridge.relay(input(target));
+		await sleep(1500);
+		expect(await dial(first)).toBe("dropped");
+		expect(await bridge.relay(input(target))).not.toBe(first);
+	});
+
+	test("each request starts the idle time again", async () => {
+		const bridge = bridgeWith(async () => true, { idleCloseMs: 400 });
+		const target = await upstream();
+		const first = await bridge.relay(input(target));
+		for (let step = 0; step < 8; step += 1) {
+			await sleep(200);
+			expect(await bridge.relay(input(target))).toBe(first);
+		}
+	});
+
+	test("an open connection keeps the relay, however quiet", async () => {
+		const bridge = bridgeWith(async () => true, { idleCloseMs: 300 });
+		const target = await upstream();
+		const first = await bridge.relay(input(target));
+		const socket = client(await connectThrough(first));
+		await sleep(1500);
+		await echoes(socket);
+		expect(await bridge.relay(input(target))).toBe(first);
+	});
+
+	test("a closed relay's port refuses every connection for the hold, and no new relay takes it", async () => {
+		const bridge = bridgeWith(async () => true, { portHoldMs: 1500 });
+		const target = await upstream();
+		const first = await bridge.relay(input(target));
+		await bridge.closeForSession("s1");
+		expect(await dial(first)).toBe("dropped");
+		const fresh = await Promise.all(
+			Array.from({ length: 20 }, (_, n) =>
+				bridge.relay({ ...input(target), sessionId: `other-${n}` }),
+			),
+		);
+		expect(fresh).not.toContain(first);
+		await sleep(1600);
+		expect(await dial(first)).toBe("refused");
 	});
 });

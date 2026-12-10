@@ -14,6 +14,7 @@ import { setCourseClosed } from "./close.js";
 const bridge: BridgeForwards = {
 	ensure: async () => {},
 	relay: async () => "",
+	full: () => false,
 	closeForSession: async () => {},
 	closeForWorkspace: async () => {},
 	close: async () => {},

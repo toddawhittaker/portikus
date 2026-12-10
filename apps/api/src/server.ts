@@ -87,7 +87,7 @@ import { registerNotificationRoutes } from "./routes/notifications.js";
 import { registerOpenApiRoute } from "./routes/openapi.js";
 import { registerPasswordResetRoutes } from "./routes/password-reset.js";
 import { registerPreviewRoutes } from "./routes/preview.js";
-import { helperRelayCheck, registerPreviewEdgeRoutes } from "./routes/preview-edge.js";
+import { previewRelayCheck, registerPreviewEdgeRoutes } from "./routes/preview-edge.js";
 import { registerProcessRoutes } from "./routes/processes.js";
 import { registerProjectEventsSocket } from "./routes/project-events.js";
 import { registerProjectShareRoutes } from "./routes/project-shares.js";
@@ -321,12 +321,12 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
 	const workspaceHub = createWorkspaceHub();
 	// One preview budget per user across the student and live help grant routes.
 	const overPreviewLimit = createPreviewRequestLimit();
-	// One bridge, so ending live help closes the forwards and helper relays
+	// One bridge, so ending live help closes the forwards and preview relays
 	// the preview routes opened.
 	const bridge = createBridgeForwards({
 		registry,
 		logger: deps.logger,
-		stillAllowed: helperRelayCheck(deps.db, deps.config),
+		stillAllowed: previewRelayCheck(deps.db, deps.config),
 	});
 	app.addHook("onClose", async () => bridge.close());
 	// One lookup cache, so a reset on the main origin drops what the edge cached.

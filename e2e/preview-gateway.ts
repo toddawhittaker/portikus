@@ -35,7 +35,7 @@ import {
  *   - on the clearing host only the clearing page goes to the API and every
  *     other path is a 404 (BROWSER-HANDLING.md §7.4);
  *   - every other path is authorized by the API's `/preview/authorize`
- *     subrequest and then proxied to the upstream that answer names, which is
+ *     subrequest and then proxied through the relay that answer names to
  *     the little application the fake agent is really running.
  *
  * The bootstrap's page is handed to the browser as it is, so the browser
@@ -44,9 +44,9 @@ import {
  *
  * It also copies the rest of what the edge does (BROWSER-HANDLING.md
  * sections 10, 12, 14 and 16.4): the authorize subrequest carries `X-Portikus-Upgrade` and the
- * browser's `Origin`; `X-Portikus-Viewer` and `X-Portikus-Relay` in the
- * answer decide whether a request goes to the upstream or to a helper's
- * relay, and neither reaches the application; the wrapper's authorize is
+ * browser's `Origin`; every request and upgrade goes to the loopback relay
+ * the answer names in `X-Portikus-Relay`, an answer with none is a 502, and
+ * the header never reaches the application; the wrapper's authorize is
  * asked about `/` plus the query; `/__portikus/frame/config.json` names the
  * Portikus origin; and `Clear-Site-Data` is removed from every student
  * response (SPEC.md section 24.3, BROWSER-HANDLING.md section 16.4).
@@ -451,10 +451,19 @@ export async function previewGateway(
 		/** Drop the partitioned cookie of an embedded bootstrap, as Safari does. */
 		refusePartitioned?: boolean;
 	} = {},
-): Promise<{ app: number; answered: GatewayAnswer[] }> {
+): Promise<{
+	app: number;
+	answered: GatewayAnswer[];
+	/** The preview cookie the edge holds for a host, as a `Cookie` header. */
+	cookieFor(host: string): string;
+}> {
 	requireFrameBuild();
-	const counts: { app: number; answered: GatewayAnswer[] } = { app: 0, answered: [] };
 	const edgeJar = edgeCookieJar();
+	const counts = {
+		app: 0,
+		answered: [] as GatewayAnswer[],
+		cookieFor: (host: string) => edgeJar.withJar(host, ""),
+	};
 	// With browser cookies the browser alone keeps the preview cookie, as it
 	// does in a deployment, and the API sees the Fetch Metadata it decides by.
 	const jar = options.browserCookies
@@ -667,4 +676,66 @@ export async function previewGateway(
 	);
 
 	return counts;
+}
+
+/** An event stream held open through the edge, as a dev server's live reload is. */
+export interface EdgeStream {
+	/** When the stream closed, or null while it is open. */
+	closedAt(): number | null;
+	close(): void;
+}
+
+/**
+ * Open a long-lived request to a preview through the edge the way Caddy
+ * would, from Node rather than the browser, since a route handler cannot
+ * stream a response: authorize it, then send it to the relay the answer
+ * names. Resolves with the held stream once its first bytes arrive, or with
+ * the status of a refusal.
+ */
+export async function edgeStream(request: {
+	host: string;
+	path: string;
+	cookie: string;
+}): Promise<EdgeStream | { status: number }> {
+	const authorized = await fetch(`${API_ORIGIN}/preview/authorize`, {
+		headers: authorizeHeaders({
+			host: request.host,
+			uri: request.path,
+			cookie: request.cookie,
+			origin: null,
+			upgrade: null,
+		}),
+		redirect: "manual",
+	});
+	await authorized.arrayBuffer();
+	if (!authorized.ok) return { status: authorized.status };
+	const target = authorizedTarget(authorized.headers);
+	if ("status" in target) return target;
+	const [relayHost, relayPort] = target.address.split(":");
+	return new Promise((resolve, reject) => {
+		let closed: number | null = null;
+		const sent = httpRequest(
+			{
+				host: relayHost,
+				port: Number(relayPort),
+				path: request.path,
+				headers: { host: request.host },
+				agent: false,
+			},
+			(answer) => {
+				const stream: EdgeStream = {
+					closedAt: () => closed,
+					close: () => sent.destroy(),
+				};
+				answer.once("data", () => resolve(stream));
+				answer.on("error", () => undefined);
+			},
+		);
+		sent.on("close", () => {
+			closed ??= Date.now();
+			reject(new Error("the stream closed before it said anything"));
+		});
+		sent.on("error", () => undefined);
+		sent.end();
+	});
 }

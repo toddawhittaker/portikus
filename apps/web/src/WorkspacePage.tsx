@@ -13,6 +13,7 @@ import { LayoutStoreContext, useLayoutStore } from "./layout/store.js";
 import { LaunchNotice } from "./link/LaunchNotice.js";
 import { LiveHelpBar } from "./livehelp/LiveHelpBar.js";
 import { CodeHelpContext, useCodeHelpManager } from "./lsp/context.js";
+import { WorkspaceNotFound } from "./pages/WorkspaceNotFound.js";
 import { usePageTitle } from "./pageTitle.js";
 import { ProjectPane } from "./projects/ProjectPane.js";
 import { useProjects } from "./projects/queries.js";
@@ -105,10 +106,8 @@ function WorkspaceShell({ workspaceId, user }: { workspaceId: string; user: MeUs
 		projects.data,
 		workRef,
 	);
-	const { workspace, listening, reconnect, sendActivity } = useWorkspaceSocket(
-		workspaceId,
-		handleCodingAgents,
-	);
+	const { workspace, listening, notFound, reconnect, sendActivity } =
+		useWorkspaceSocket(workspaceId, handleCodingAgents);
 	useEffect(() => {
 		const refresh = () => agentStatus.refresh();
 		window.addEventListener("focus", refresh);
@@ -415,6 +414,9 @@ function WorkspaceShell({ workspaceId, user }: { workspaceId: string; user: MeUs
 			/>
 		</div>
 	);
+
+	if (notFound)
+		return <WorkspaceNotFound administrator={user.role === "administrator"} />;
 
 	return (
 		<LayoutStoreContext.Provider value={projectId ? layoutStore : null}>

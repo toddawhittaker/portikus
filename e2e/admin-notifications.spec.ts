@@ -414,7 +414,7 @@ test("students see no Settings tab and the API refuses them", async ({
 }) => {
 	await createStudent(context);
 	await page.goto("/admin/settings");
-	await expect(page).toHaveURL(/\/not-authorized$/, { timeout: 15_000 });
+	await expect(page).toHaveURL(/\/for-administrators$/, { timeout: 15_000 });
 
 	const headers = { origin: WEB_ORIGIN };
 	expect((await page.request.get(`${API_ORIGIN}/admin/notifications`)).status()).toBe(

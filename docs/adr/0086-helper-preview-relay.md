@@ -1,6 +1,6 @@
 # 0086. A helper's preview traffic goes through a relay in the API
 
-- **Status**: Accepted (Epic 84)
+- **Status**: Accepted (Epic 84). Amended by ADR 0088: owners' traffic now goes through the relay too, the relay counts open connections, and a closed relay's port is held for 10 seconds.
 - **Date**: 2026-12-04
 - **References**: SPEC.md sections 5.3, 14.4 and 24.7; BROWSER-HANDLING.md sections 9.2 and 10; ADR 0063, ADR 0085; issues #2423 and #2438
 

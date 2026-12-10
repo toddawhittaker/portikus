@@ -386,7 +386,7 @@ async function instructorPage(browser: Browser): Promise<Page> {
 test("an instructor gets no AI tab and no AI settings", async ({ browser }) => {
 	const page = await instructorPage(browser);
 	await page.goto("/admin/ai");
-	await expect(page).toHaveURL(/\/not-authorized$/, { timeout: 15_000 });
+	await expect(page).toHaveURL(/\/for-administrators$/, { timeout: 15_000 });
 	await expect(page.getByRole("link", { name: "AI", exact: true })).toHaveCount(0);
 	const api = await page.request.get("/admin/ai");
 	expect(api.status()).toBe(403);

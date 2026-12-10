@@ -173,13 +173,15 @@ test.describe("administration", () => {
 		await expect(page.getByTestId("log-level-select")).toHaveValue("default");
 	});
 
-	test("a student asking for /admin is turned away", async ({ page }) => {
+	test("a student asking for /admin is told the page is for administrators", async ({
+		page,
+	}) => {
 		await loginAs(page, "bob");
 
 		await page.goto("/admin");
 
-		await expect(page).toHaveURL(/\/not-authorized$/, { timeout: 15_000 });
-		await expect(page.getByTestId("page-not-authorized")).toBeVisible();
+		await expect(page).toHaveURL(/\/for-administrators$/, { timeout: 15_000 });
+		await expect(page.getByTestId("page-administrators-only")).toBeVisible();
 	});
 
 	test("only an administrator sees the Administration link", async ({ page }) => {

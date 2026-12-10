@@ -39,6 +39,12 @@ export interface WorkspaceSocket {
 	 * `listening-services` message, or null before the first (SPEC.md §18.2).
 	 */
 	listening: ListeningService[] | null;
+	/**
+	 * True once the server has said there is no such workspace for this person, which
+	 * also stops the reconnecting. Another person's workspace and an unknown id look
+	 * the same (SPEC.md §5.2).
+	 */
+	notFound: boolean;
 	/** Drop the socket and connect again now, without waiting for the backoff. */
 	reconnect: () => void;
 	/** Report activity now, as Keep working does (ADR 0032). */
@@ -56,6 +62,7 @@ export function useWorkspaceSocket(
 ): WorkspaceSocket {
 	const [workspace, setWorkspace] = useState<Workspace | null>(null);
 	const [listening, setListening] = useState<ListeningService[] | null>(null);
+	const [notFound, setNotFound] = useState(false);
 	const [attempt, setAttempt] = useState(0);
 
 	const reconnect = useCallback(() => setAttempt((value) => value + 1), []);
@@ -93,6 +100,7 @@ export function useWorkspaceSocket(
 	// reconnect() does, and re-running the effect is how the socket is replaced.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: restart trigger
 	useEffect(() => {
+		setNotFound(false);
 		if (!workspaceId) {
 			setWorkspace(null);
 			setListening(null);
@@ -152,15 +160,21 @@ export function useWorkspaceSocket(
 					return;
 				}
 				if (!opened) {
-					// The upgrade was refused. Ask once whether we are still signed
-					// in, then back off rather than hammering the server.
+					// The upgrade was refused, and a browser cannot see why. Ask the
+					// workspace itself: 401 means the session is gone, 404 that there
+					// is no such workspace for this person, so retrying is pointless.
+					// Anything else may pass, so back off rather than hammer the server.
 					const wait = backoffMs;
 					backoffMs = Math.min(backoffMs * 2, MAX_RECONNECT_MS);
-					void fetch("/auth/me", { credentials: "same-origin" })
+					void fetch(`/workspaces/${id}`, { credentials: "same-origin" })
 						.then((response) => {
 							if (stopped) return;
 							if (response.status === 401) {
 								sessionEnded();
+								return;
+							}
+							if (response.status === 404) {
+								setNotFound(true);
 								return;
 							}
 							retry = setTimeout(() => connect(id), wait);
@@ -184,5 +198,5 @@ export function useWorkspaceSocket(
 		};
 	}, [workspaceId, attempt]);
 
-	return { workspace, listening, reconnect, sendActivity };
+	return { workspace, listening, notFound, reconnect, sendActivity };
 }
