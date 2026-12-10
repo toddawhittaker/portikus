@@ -64,7 +64,7 @@ export function registerProjectRoutes(app: FastifyInstance, s: FakeAgentState): 
 		}
 	});
 
-	// Lets a clone whose url carries `held-<key>` finish.
+	// Lets one clone, duplicate or restore marked `held-<key>` finish.
 	app.post("/__test/release-held", async (request, reply) => {
 		const body = (request.body ?? {}) as { key?: string };
 		releaseHeld(body.key ?? "");
@@ -187,6 +187,7 @@ export function registerProjectRoutes(app: FastifyInstance, s: FakeAgentState): 
 		const project = here.get(slug);
 		if (!project) return projectNotFound(reply);
 		await slowMotionIfMarked(slug);
+		await holdIfMarked(slug);
 		if (here.has(to)) {
 			return reply
 				.status(409)

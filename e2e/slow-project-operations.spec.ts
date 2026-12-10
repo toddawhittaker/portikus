@@ -2,7 +2,8 @@
  * Clone, duplicate and restore answer at once and finish on the server, so
  * none waits past a proxy's 100-second response timeout (SPEC.md §7.2, §7.3,
  * §15.8). The fake agent makes a "slow-motion" clone url or project slug take
- * a few seconds, long enough to see the progress and to reload part way.
+ * a few seconds, long enough to see the progress. A "held-<key>" one waits
+ * until the test releases it, so a reload part way finds it still running.
  */
 import { randomUUID } from "node:crypto";
 import { expect, type Page, test } from "@playwright/test";
@@ -26,6 +27,18 @@ async function releaseHeld(key: string): Promise<void> {
 		body: JSON.stringify({ key }),
 	});
 	if (!response.ok) throw new Error(`release-held answered ${response.status}`);
+}
+
+/** The operation this tab last started, as the page recorded it. */
+function startedHere(page: Page): Promise<string | null> {
+	return page.evaluate(() =>
+		sessionStorage.getItem("portikus.started-project-operation"),
+	);
+}
+
+/** Wait until the page has read the start's answer and recorded a new operation. */
+async function waitForStart(page: Page, before: string | null): Promise<void> {
+	await expect.poll(() => startedHere(page)).not.toBe(before);
 }
 
 async function projectAction(page: Page, projectId: string, action: string) {
@@ -86,12 +99,7 @@ test("a reload during a slow clone finds it again and offers the project", async
 	const key = randomUUID();
 	await startClone(page, "Reload Clone", `https://example.com/held-${key}.git`);
 	await expect(page.getByTestId("dialog-confirm")).toHaveText("Cloning…");
-	// The page has read the answer and noted that it started this clone.
-	await expect
-		.poll(() =>
-			page.evaluate(() => sessionStorage.getItem("portikus.started-project-operation")),
-		)
-		.not.toBeNull();
+	await waitForStart(page, null);
 
 	try {
 		await page.reload();
@@ -197,16 +205,23 @@ test("a slow duplicate shows Duplicating…, survives a reload, and offers the c
 	context,
 }) => {
 	const student = await createStudent(context);
-	const project = await createProject(student.workspaceId, { name: "slow-motion lab" });
+	// Held until released, so the copy is still running however long the reload takes.
+	const key = randomUUID().slice(0, 8);
+	const project = await createProject(student.workspaceId, { name: `held-${key}` });
 	await page.goto(workspacePath(student.workspaceId, project.id));
 
 	await projectAction(page, project.id, "Duplicate");
 	await page.getByTestId("field-name").fill("Lab Copy");
 	await page.getByTestId("dialog-confirm").click();
 	await expect(page.getByTestId("dialog-confirm")).toHaveText("Duplicating…");
+	await waitForStart(page, null);
 
-	await page.reload();
-	await expect(toast(page, "Still duplicating your project…")).toBeVisible();
+	try {
+		await page.reload();
+		await expect(toast(page, "Still duplicating your project…")).toBeVisible();
+	} finally {
+		await releaseHeld(key);
+	}
 	await expect(toast(page, "Lab Copy duplicated")).toBeVisible({ timeout: 15_000 });
 	await expect.poll(async () => (await projectIds(student.workspaceId)).length).toBe(2);
 	await expect(page.getByTestId("project-list")).toContainText("Lab Copy");
@@ -217,9 +232,9 @@ test("a slow restore keeps its dialog busy, then reports, and survives a reload"
 	context,
 }) => {
 	const student = await createStudent(context);
-	const project = await createProject(student.workspaceId, {
-		name: "slow-motion notes",
-	});
+	// Each restore is held until the test releases it.
+	const key = randomUUID().slice(0, 8);
+	const project = await createProject(student.workspaceId, { name: `held-${key}` });
 	await seedFile(student.workspaceId, project.slug, "notes.txt", "first draft\n");
 	await page.goto(workspacePath(student.workspaceId, project.id));
 
@@ -254,6 +269,7 @@ test("a slow restore keeps its dialog busy, then reports, and survives a reload"
 		.getByTestId("dialog-restore-point")
 		.getByRole("button", { name: /^Restore…?$/ });
 	await expect(confirm).toHaveAttribute("aria-busy", "true");
+	await releaseHeld(key);
 	await expect(toast(page, `${project.name} restored`)).toBeVisible({
 		timeout: 15_000,
 	});
@@ -263,10 +279,16 @@ test("a slow restore keeps its dialog busy, then reports, and survives a reload"
 
 	// Reloaded part way: the page finds the restore and says when it is done.
 	await seedFile(student.workspaceId, project.slug, "notes.txt", "broken again\n");
+	const first = await startedHere(page);
 	await restoreFirstPoint();
 	await expect(confirm).toHaveAttribute("aria-busy", "true");
-	await page.reload();
-	await expect(toast(page, "Still restoring your project…")).toBeVisible();
+	await waitForStart(page, first);
+	try {
+		await page.reload();
+		await expect(toast(page, "Still restoring your project…")).toBeVisible();
+	} finally {
+		await releaseHeld(key);
+	}
 	await expect(toast(page, "Project restored")).toBeVisible({ timeout: 15_000 });
 	await expect
 		.poll(() => readSeededFile(student.workspaceId, project.slug, "notes.txt"))

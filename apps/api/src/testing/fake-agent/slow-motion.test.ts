@@ -13,10 +13,12 @@ async function stateOf(promise: Promise<void>): Promise<"done" | "waiting"> {
 		: "done";
 }
 
-test("a held url waits until its key is released, and every waiter goes then", async () => {
+const held = (key: string) => holdIfMarked(`https://example.com/held-${key}.git`);
+
+test("a held value waits until its key is released, and each release lets one go", async () => {
 	const key = randomUUID();
-	const first = holdIfMarked(`https://example.com/held-${key}.git`);
-	const second = holdIfMarked(`https://example.com/held-${key}.git`);
+	const first = held(key);
+	const second = held(key);
 	expect(await stateOf(first)).toBe("waiting");
 
 	releaseHeld(randomUUID());
@@ -24,18 +26,22 @@ test("a held url waits until its key is released, and every waiter goes then", a
 
 	releaseHeld(key);
 	expect(await stateOf(first)).toBe("done");
+	expect(await stateOf(second)).toBe("waiting");
+	releaseHeld(key);
 	expect(await stateOf(second)).toBe("done");
 });
 
-test("a key released before anything waits on it does not wait", async () => {
+test("a release that comes before the operation lets the next one go, and only that one", async () => {
 	const key = randomUUID();
 	releaseHeld(key);
-	expect(await stateOf(holdIfMarked(`https://example.com/held-${key}.git`))).toBe(
-		"done",
-	);
+	expect(await stateOf(held(key))).toBe("done");
+	const later = held(key);
+	expect(await stateOf(later)).toBe("waiting");
+	releaseHeld(key);
+	expect(await stateOf(later)).toBe("done");
 });
 
-test("a url with no held marker goes at once", async () => {
+test("a value with no held marker goes at once", async () => {
 	expect(await stateOf(holdIfMarked("https://example.com/slow-motion.git"))).toBe(
 		"done",
 	);
