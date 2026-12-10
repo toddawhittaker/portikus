@@ -116,8 +116,9 @@ export async function claudeTurn(
 	d: Director,
 	what: string,
 	done: () => Promise<boolean>,
-	// Called as each card appears, before it is answered, such as to start a beat.
-	onCard?: (card: { plan: boolean; text: string }) => Promise<void>,
+	// Called as each card appears, before it is answered, such as to start a
+	// beat. Returning true keeps the card up until that beat has finished.
+	onCard?: (card: { plan: boolean; text: string }) => Promise<boolean | undefined>,
 	// The option to choose if Claude asks a question; without one, a question fails the scene.
 	answer?: string,
 	minutes = 6,
@@ -176,10 +177,11 @@ export async function claudeTurn(
 			.trim()
 			.slice(0, 200);
 		d.cardSeen(isPlan ? `plan approval: ${text}` : text);
-		if (onCard) await onCard({ plan: isPlan, text });
+		const keep = onCard ? await onCard({ plan: isPlan, text }) : false;
 		await d.wait(1500);
 		await d.point(card, 700);
 		await d.wait(2000);
+		if (keep) await d.untilQuiet();
 		await d.click(isPlan ? plan : card.getByRole("button", { name: "Allow once" }));
 		await card.waitFor({ state: "detached", timeout: 15_000 }).catch(() => {});
 		await d.wait(800);
@@ -229,11 +231,11 @@ export async function closeTab(d: Director, tab: Locator) {
 	const id = await tab.getAttribute("data-testid");
 	const close = id ? d.page.getByTestId(`${id}-close`) : undefined;
 	if (close && (await close.count())) {
-		await d.click(close);
+		await d.click(close, 400);
 	} else {
-		await d.click(tab);
+		await d.click(tab, 400);
 		await d.press("Delete");
 	}
 	await tab.waitFor({ state: "detached", timeout: 10_000 });
-	await d.wait(500);
+	await d.wait(300);
 }

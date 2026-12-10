@@ -48,6 +48,28 @@ let warm: Promise<string> | undefined;
 export const share = (d: Director, n: number, parts: number, least: number) =>
 	Math.max(least, (d.beatLength(n) * 1000) / parts);
 
+// Starts the checks together, as a student would, and waits for all to pass.
+export async function runChecks(d: Director, ids: string[]) {
+	const p = d.page;
+	for (const id of ids) {
+		if (!(await p.getByTestId(`check-run-${id}`).count()))
+			throw new Error(`no ${id} check`);
+		await d.click(p.getByTestId(`check-run-${id}`), 400);
+		await d.wait(150);
+	}
+	// Long enough for each to start, so an earlier run's result is not taken for this one.
+	await d.wait(1200);
+	await d.fast(async () => {
+		for (const id of ids) {
+			await p.getByTestId(`check-run-${id}`).waitFor({ timeout: 180_000 });
+			await p
+				.getByTestId(`check-state-${id}`)
+				.getByText("Passed")
+				.waitFor({ timeout: 180_000 });
+		}
+	});
+}
+
 export const tourScenes: Scene[] = [
 	{
 		id: "s01",
@@ -79,17 +101,6 @@ export const tourScenes: Scene[] = [
 		id: "s02",
 		run: async (d) => {
 			const p = d.page;
-			// Narrow both side panes, so fastfetch and btop each have room beside the other.
-			sideDrags.projects = await d.drag(
-				p.getByRole("separator", { name: "Resize project list" }),
-				-200,
-			);
-			await d.wait(400);
-			sideDrags.files = await d.drag(
-				p.getByRole("separator", { name: "Resize file tree" }),
-				300,
-			);
-			await d.wait(600);
 			await d.say(1);
 			await d.click(p.getByRole("button", { name: "Open a terminal" }));
 			await termShows(p, /student@riley:~.*\$/, 20_000);
@@ -97,7 +108,20 @@ export const tourScenes: Scene[] = [
 			await d.click(p.locator(".pk-termgroup:not([hidden]) .xterm-screen").first());
 			await run(d, "fastfetch");
 			await termShows(p, /OS: /, 15_000);
-			await d.wait(2500);
+			await d.linger(1200);
+			// Narrow both side panes, so fastfetch and btop each have room beside the other.
+			sideDrags.projects = await d.drag(
+				p.getByRole("separator", { name: "Resize project list" }),
+				-200,
+				450,
+			);
+			await d.wait(150);
+			sideDrags.files = await d.drag(
+				p.getByRole("separator", { name: "Resize file tree" }),
+				300,
+				450,
+			);
+			await d.wait(300);
 			await d.say(2);
 			await d.click(p.getByRole("button", { name: /^Actions for Terminal/ }).first());
 			await d.wait(500);
@@ -165,10 +189,12 @@ export const tourScenes: Scene[] = [
 			await d.drag(
 				p.getByRole("separator", { name: "Resize file tree" }),
 				-sideDrags.files,
+				500,
 			);
 			await d.drag(
 				p.getByRole("separator", { name: "Resize project list" }),
 				-sideDrags.projects,
+				500,
 			);
 			await d.wait(800);
 			await d.say(2);
@@ -196,24 +222,29 @@ export const tourScenes: Scene[] = [
 			await runToPrompt(d, "sudo apt install -y tree");
 			await d.wait(1000);
 			await runToPrompt(d, "tree -L 2 -I node_modules");
-			await d.wait(3000);
+			await d.linger(3000);
 			await d.say(3);
 			await runToPrompt(d, "npm install");
-			await d.wait(2000);
+			await d.linger(2000);
 		},
 	},
 	{
 		id: "s05",
 		run: async (d) => {
 			const p = d.page;
+			// The folders open as the narrator names them, so the file the
+			// second beat names opens with one click.
 			await d.say(1);
+			await d.click(treeItem(p, "src"));
+			await d.wait(400);
+			await d.click(treeItem(p, "data"));
+			await d.wait(600);
 			await openFile(d, "README.md");
 			await p.getByTestId("markdown-preview").first().waitFor();
-			await d.wait(3000);
 			await d.say(2);
 			await openFile(d, "src/data/resume.ts");
 			await editor(p).waitFor();
-			await d.wait(1500);
+			await d.wait(800);
 			const job = editor(p)
 				.locator(".view-line", { hasText: "export interface Job" })
 				.getByText("Job", { exact: true });
@@ -221,17 +252,14 @@ export const tourScenes: Scene[] = [
 			await d.fast(() =>
 				p.locator(".monaco-hover:not(.hidden)").first().waitFor({ timeout: 90_000 }),
 			);
-			await d.wait(4000);
+			await d.wait(2000);
 			await d.say(3);
 			await d.click(p.getByRole("button", { name: "Find in files" }));
 			await d.type(p.getByTestId("search-input"), "Projects");
 			await d.press("Enter");
-			await d.wait(3500);
-			await d.click(p.getByRole("button", { name: "Close search" }));
-			await d.wait(800);
-			// Finished with, so later tab names have room.
-			await closeTab(d, workTab(p, "README.md"));
-			await closeTab(d, workTab(p, "resume.ts"));
+			await d.linger(3500);
+			await d.click(p.getByRole("button", { name: "Close search" }), 400);
+			await d.wait(300);
 		},
 	},
 	{
@@ -246,10 +274,10 @@ export const tourScenes: Scene[] = [
 			await d.point(underline, 800);
 			await d.wait(share(d, 1, 2, 2500));
 			await d.click(rightTab(p, "Problems"));
-			await d.wait(1500);
+			await d.wait(1000);
 			const problem = p.getByRole("button", { name: /formatRange/ });
 			await d.click(problem);
-			await d.wait(1200);
+			await d.wait(1000);
 			await d.say(2);
 			await d.wait(share(d, 2, 2, 800));
 			// The cursor is on the unused import: select the whole line and delete it.
@@ -258,7 +286,11 @@ export const tourScenes: Scene[] = [
 			await d.wait(500);
 			await d.press("Backspace");
 			await problem.waitFor({ state: "detached", timeout: 60_000 });
-			await d.wait(2500);
+			await d.wait(1000);
+			// Finished with, so later tab names have room; main.ts last, once it has saved.
+			await closeTab(d, workTab(p, "README.md"));
+			await closeTab(d, workTab(p, "resume.ts"));
+			await d.wait(800);
 			await closeTab(d, workTab(p, "main.ts"));
 		},
 	},
@@ -268,27 +300,27 @@ export const tourScenes: Scene[] = [
 			const p = d.page;
 			await d.say(1);
 			await d.click(rightTab(p, "Checks"));
-			await d.wait(1500);
+			await d.wait(800);
 			await d.click(p.getByTestId("checks-empty-edit"));
 			const dialog = p.getByTestId("dialog-edit-checks");
 			await dialog.waitFor();
-			await d.wait(600);
+			await d.wait(300);
+			// A quick hand, so the dev server is typed as the narrator names it.
 			for (const [i, [name, command]] of checks.entries()) {
-				if (i > 0) await d.click(dialog.getByTestId("check-add"));
+				if (i > 0) await d.click(dialog.getByTestId("check-add"), 350);
 				for (const [field, text] of [
 					[dialog.getByTestId(`check-name-${i}`), name],
 					[dialog.getByTestId(`check-command-${i}`), command],
 				] as const) {
 					await field.fill("");
-					await d.type(field, text);
+					await d.type(field, text, 40, 350);
 					if ((await field.inputValue()) !== text) await field.fill(text);
 				}
-				await d.wait(400);
+				await d.wait(200);
 			}
-			await d.wait(800);
-			await d.click(dialog.getByTestId("dialog-confirm"));
+			await d.wait(400);
+			await d.click(dialog.getByTestId("dialog-confirm"), 400);
 			await dialog.waitFor({ state: "detached" });
-			await d.wait(1000);
 			await d.say(2);
 			await d.click(rightTab(p, "Files"));
 			const folder = treeItem(p, ".portikus");
@@ -296,21 +328,13 @@ export const tourScenes: Scene[] = [
 				await d.click(folder);
 			await d.wait(600);
 			await d.point(treeItem(p, "checks.json"), 700);
-			await d.wait(share(d, 2, 1, 2500));
 			await d.say(3);
 			await d.click(rightTab(p, "Checks"));
-			await d.wait(800);
-			for (const id of ["tests", "lint", "build"]) {
-				await d.click(p.getByTestId(`check-run-${id}`));
-				await d.fast(() =>
-					p
-						.getByTestId(`check-state-${id}`)
-						.getByText("Passed")
-						.waitFor({ timeout: 120_000 }),
-				);
-				await d.wait(1500);
-			}
+			await d.wait(500);
+			await runChecks(d, ["tests", "lint", "build"]);
 			await d.say(4);
+			await d.point(p.getByTestId("check-state-build"), 600);
+			await d.say(5);
 			await d.click(p.getByTestId("check-run-dev-server"));
 			await d.fast(() =>
 				p
@@ -318,11 +342,11 @@ export const tourScenes: Scene[] = [
 					.getByText(/localhost:5173/)
 					.waitFor({ timeout: 60_000 }),
 			);
-			await d.wait(2500);
+			await d.wait(share(d, 5, 4, 2500));
 			await d.click(rightTab(p, "Running"));
 			const port = p.getByRole("button", { name: "Preview port 5173" });
 			await d.fast(() => port.waitFor({ timeout: 60_000 }));
-			await d.wait(1500);
+			await d.wait(share(d, 5, 4, 1500));
 			await d.click(port);
 			await d.fast(() =>
 				previewFrame(p).getByText("Riley Chen").first().waitFor({ timeout: 60_000 }),
@@ -338,9 +362,9 @@ export const tourScenes: Scene[] = [
 			await warm;
 			const plan = statusBar(p).getByText(/^Claude/);
 			await d.fast(() => plan.waitFor({ timeout: 120_000 }));
-			await asStudent(`tmux -L ${warmSocket} kill-server`).catch(() => "");
 			// The narration names the terminal and the chat first, then the plan figure.
 			await d.say(1);
+			asStudent(`tmux -L ${warmSocket} kill-server`).catch(() => "");
 			await d.click(p.getByTestId("launcher"));
 			await d.wait(2500);
 			await d.click(
@@ -368,7 +392,8 @@ export const tourScenes: Scene[] = [
 				await d.click(options);
 			await view.getByTestId("composer-picks").waitFor();
 			// The model, the effort, then the five modes, in the narration's order.
-			const step = share(d, 2, 8, 2000);
+			// Nine parts for seven points, so the last finishes inside the beat.
+			const step = share(d, 2, 9, 1500);
 			await d.wait(600);
 			await d.point(view.getByTestId("composer-model"));
 			await d.wait(step);
@@ -390,7 +415,7 @@ export const tourScenes: Scene[] = [
 				await d.wait(step);
 			}
 			await p.keyboard.press("Escape");
-			await d.wait(1000);
+			await d.linger(1000);
 		},
 	},
 ];

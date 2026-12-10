@@ -1,17 +1,19 @@
 // The recorder's camera crew for the walk-through video (STORYBOARD.md, "How
 // it gets made"): a drawn pointer that glides and ripples, typing at a
-// typist's pace, fast-forward marks, the DevTools screencast that records the
-// frames, each scene's start, end and narration beats, the moments a key is
-// typed, and the files build.sh reads.
+// typist's pace, fast-forwards and held frames, the DevTools screencast that
+// records the frames, each scene's start, end and narration beats, the
+// moments a key is typed, and the files build.sh reads.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CDPSession, Locator, Page } from "@playwright/test";
+import { spanSpeed, VideoClock } from "./clock";
 
-// How much faster the video plays a wait wrapped in `fast`.
-const speedUp = 8;
+// Before a hold, the ripple, a key's sound and the last frame settle.
+const settleMs = 600;
+// The least a `linger` lets the viewer look once the narrator is done.
+const glanceMs = 600;
 
 type Frame = { t: number; file: string };
-type Mark = { name: "fast-start" | "fast-end"; t: number };
 type Beat = { n: number; t: number };
 type SceneTimes = { id: string; start: number; end: number; beats: Beat[] };
 type Demo = {
@@ -23,10 +25,9 @@ const now = () => Date.now() / 1000;
 export class Director {
 	page: Page;
 	readonly frames: Frame[] = [];
-	private readonly marks: Mark[] = [];
 	private readonly scenes: SceneTimes[] = [];
 	private readonly casts = new Map<Page, CDPSession>();
-	private startedAt = 0;
+	private clock = new VideoClock(0);
 	private current: SceneTimes | undefined;
 	private inFast = false;
 	// Moments a key was typed at normal speed, and which of them were Enter or space.
@@ -78,7 +79,7 @@ export class Director {
 	// Drags a control sideways by dx pixels, the drawn pointer moving with it.
 	// Returns how far it really moved, since a pane stops at its limit.
 	async drag(loc: Locator, dx: number, ms = 700): Promise<number> {
-		await this.point(loc);
+		await this.point(loc, ms);
 		const box = await loc.boundingBox();
 		if (!box) throw new Error(`nothing on screen to drag: ${loc}`);
 		const x = box.x + box.width / 2;
@@ -98,8 +99,8 @@ export class Director {
 	}
 
 	// Clicks a field and types into it at a typist's pace.
-	async type(loc: Locator, text: string, delay = 45) {
-		await this.click(loc);
+	async type(loc: Locator, text: string, delay = 45, ms?: number) {
+		await this.click(loc, ms);
 		await this.keys(text, delay);
 	}
 
@@ -152,11 +153,49 @@ export class Director {
 		return this.beatSeconds.get(this.current.id)?.[n - 1] ?? 0;
 	}
 
+	// Video seconds until a beat's clip has finished; 0 or less once it has.
+	private talkLeft(id: string, beat: Beat): number {
+		const seconds = this.beatSeconds.get(id)?.[beat.n - 1] ?? 0;
+		return this.at(beat.t) + seconds - this.at(now());
+	}
+
+	// Video seconds of the current scene's narration still to play.
+	private currentTalkLeft(): number {
+		const scene = this.current;
+		const beat = scene?.beats.at(-1);
+		return this.record && scene && beat ? this.talkLeft(scene.id, beat) : 0;
+	}
+
 	// Waits, at normal speed, until a beat's clip has finished in video time.
 	private async untilBeatEnds(id: string, beat: Beat) {
-		const seconds = this.beatSeconds.get(id)?.[beat.n - 1] ?? 0;
-		const left = this.at(beat.t) + seconds - this.at(now());
+		const left = this.talkLeft(id, beat);
 		if (left > 0) await this.wait(left * 1000);
+	}
+
+	// Waits, at normal speed, until the current beat has finished.
+	async untilQuiet() {
+		const scene = this.current;
+		const beat = scene?.beats.at(-1);
+		if (this.record && scene && beat) await this.untilBeatEnds(scene.id, beat);
+	}
+
+	// Lets the viewer look for up to ms, but only a glance once the narrator
+	// has finished: an idle screen with no voice is dead air.
+	linger(ms: number) {
+		const left = this.currentTalkLeft() * 1000;
+		return this.wait(Math.min(ms, Math.max(left, 0) + glanceMs));
+	}
+
+	// Freezes the picture until the current beat has finished: the video
+	// holds this frame while the take carries on, so Claude or a build can
+	// keep changing the screen without running ahead of the narrator. Call it
+	// when the screen is calm: the new thing drawn and the pointer at rest.
+	async hold() {
+		if (this.inFast) throw new Error("a hold inside a sped-up span");
+		if (!this.record || !this.current?.beats.length) return;
+		await this.wait(settleMs);
+		const left = this.currentTalkLeft();
+		if (left > 0.05) this.clock.holds.push({ t: now(), seconds: left });
 	}
 
 	// A permission card Claude showed, kept for the report.
@@ -166,41 +205,31 @@ export class Director {
 		console.log(`demo: permission card in ${scene}: ${text}`);
 	}
 
-	// A wait the video plays `speedUp` times faster.
+	// A wait the video fast-forwards: eight times faster while the narrator
+	// talks over it, and faster still if it would outlast the narration.
 	async fast<T>(fn: () => Promise<T>): Promise<T> {
 		if (this.inFast) return fn();
-		this.marks.push({ name: "fast-start", t: now() });
+		const from = now();
+		const talkLeft = this.currentTalkLeft();
 		this.inFast = true;
 		try {
 			return await fn();
 		} finally {
 			this.inFast = false;
-			this.marks.push({ name: "fast-end", t: now() });
+			const to = now();
+			this.clock.spans.push({ from, to, speed: spanSpeed(to - from, talkLeft) });
 		}
-	}
-
-	// Seconds of finished video between two moments, after fast-forwarding.
-	private videoSeconds(from: number, to: number): number {
-		let seconds = to - from;
-		for (let i = 0; i < this.marks.length; i++) {
-			const mark = this.marks[i];
-			if (mark?.name !== "fast-start") continue;
-			const a = Math.max(mark.t, from);
-			const b = Math.min(this.marks[i + 1]?.t ?? to, to);
-			if (b > a) seconds -= (b - a) * (1 - 1 / speedUp);
-		}
-		return seconds;
 	}
 
 	// A moment as seconds of the walk-through video.
 	private at(t: number): number {
-		return this.videoSeconds(this.startedAt, t);
+		return this.clock.at(t);
 	}
 
 	// Starts the recording clock; scene times count from here.
 	async start() {
 		await this.watch(this.page);
-		this.startedAt = now();
+		this.clock = new VideoClock(now());
 	}
 
 	// Runs one scene. Every beat of its narration must be said; recording, the
@@ -275,10 +304,9 @@ export class Director {
 		await cdp.detach().catch(() => {});
 	}
 
-	// Writes timeline.json (scene, beat and key times in walk-through seconds),
-	// cards.json, and, when
-	// recording, the frames and concat.txt, ffmpeg's frame list with each
-	// fast-forward span shortened.
+	// Writes timeline.json (scene, beat, key and hold times in walk-through
+	// seconds), cards.json, and, when recording, concat.txt, ffmpeg's frame
+	// list with each fast-forward shortened and each held frame lengthened.
 	async finish() {
 		const end = now();
 		for (const page of [...this.casts.keys()]) await this.unwatch(page);
@@ -292,6 +320,10 @@ export class Director {
 			})),
 			keys: this.keyTimes.map(at),
 			heavyKeys: this.heavyKeyTimes.map(at),
+			holds: this.clock.holds.map((h) => ({
+				start: at(h.t),
+				seconds: Number(h.seconds.toFixed(3)),
+			})),
 		};
 		writeFileSync(
 			join(this.out, "cards.json"),
@@ -303,7 +335,7 @@ export class Director {
 		);
 		if (!this.record) return;
 		const kept = this.frames
-			.filter((f) => f.t >= this.startedAt - 0.05 && f.t <= end)
+			.filter((f) => f.t >= this.clock.start - 0.05 && f.t <= end)
 			.sort((a, b) => a.t - b.t);
 		if (kept.length === 0) throw new Error("the screencast recorded no frames");
 		const lines: string[] = [];

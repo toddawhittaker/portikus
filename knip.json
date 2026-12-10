@@ -20,6 +20,7 @@
 				"e2e/doc-images/*.capture.ts",
 				"e2e/demo/playwright.config.ts",
 				"e2e/demo/*.take.ts",
+				"e2e/demo/*.test.ts",
 				"scripts/model-check/run.ts",
 				"scripts/model-check/dry-run/playwright.config.ts",
 				"scripts/model-check/dry-run/*.dryrun.ts"

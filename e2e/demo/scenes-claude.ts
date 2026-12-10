@@ -1,8 +1,9 @@
 // Scenes 9 to 20 of the walk-through video (e2e/demo/STORYBOARD.md): work
 // with Claude Code, Docker, checks again, the commit, and the workspace's
 // safety nets.
-import type { Page } from "@playwright/test";
-import { chatTab, chatTabId, type Scene, share } from "./scenes-tour";
+import type { Locator, Page } from "@playwright/test";
+import type { Director } from "./director";
+import { chatTab, chatTabId, runChecks, type Scene, share } from "./scenes-tour";
 import { githubMoved } from "./take";
 import {
 	ask,
@@ -17,25 +18,91 @@ import {
 	projectsNav,
 	rightTab,
 	runToPrompt,
-	statusBar,
+	terminalRows,
 	themeSwitch,
 	workTab,
 } from "./workspace-ui";
 
-// The prompts, word for word from the storyboard.
+// The prompts, word for word from the storyboard. A chained command is not
+// covered by the allow rules, so prompts that run commands ask for one at a time.
+const oneAtATime = " Run each command on its own; don't chain commands.";
 const darkModePrompt =
 	"Add a light/dark mode switch to the site header. It should remember the choice. " +
-	"Keep it small: colour settings in style.css and one button. To check it, run npm test and nothing else.";
+	"Keep it small: colour settings in style.css and one button. To check it, run npm test and nothing else." +
+	oneAtATime;
 const internshipPrompt =
 	"Add my summer internship: Software Engineering Intern at Initech in Austin, Texas, May to August 2026. " +
 	"I fixed Y2K38 bugs, moving 32-bit timestamps to 64-bit in the billing system, and wrote tests that set the clock to 2038. " +
 	"Just update the data file; don't run anything.";
 const dockerPrompt =
 	"Write a Dockerfile that builds the site with node:24-alpine and serves it with nginx:alpine, and a .dockerignore. " +
-	"Then build the image as portfolio and run it on port 8080. Don't add checks.";
+	"Then build the image as portfolio and run it on port 8080. Don't add checks." +
+	oneAtATime;
 const readmeRest =
 	" matches what the site does now, including the dark mode switch and the Docker image, and update it if not. Don't run anything.";
-const commitPrompt = "Commit these changes with a clear message, then push to GitHub.";
+const commitPrompt =
+	"Commit these changes with a clear message, then push to GitHub as a separate command. " +
+	"The checks already passed; don't run them again." +
+	oneAtATime;
+
+// The changed project files in the order their diffs are worth trying:
+// with removed lines first, fewest changes first so they fit on one screen;
+// then main.ts, whose diff against the last commit also shows the import
+// deleted in scene 6; then the rest, most added lines first. Claude's own
+// plan file is outside the project and has no button, so it never shows.
+async function diffCandidates(changed: Locator): Promise<Locator[]> {
+	const rows = await changed
+		.getByTestId("chat-changed-file")
+		.filter({ has: changed.page().getByRole("button") })
+		.all();
+	const ranked: { open: Locator; rank: number }[] = [];
+	for (const row of rows) {
+		const text = (await row.textContent()) ?? "";
+		const added = Number(/\+(\d+)/.exec(text)?.[1] ?? 0);
+		const removed = Number(/\u2212(\d+)/.exec(text)?.[1] ?? 0);
+		const rank =
+			removed > 0
+				? added + removed
+				: /\bmain\.ts\b/.test(text)
+					? 100_000
+					: 200_000 - added;
+		ranked.push({ open: row.getByRole("button"), rank });
+	}
+	if (!ranked.length)
+		throw new Error("no changed file in the project to show a diff of");
+	return ranked.sort((a, b) => a.rank - b.rank).map((r) => r.open);
+}
+
+// Whether the diff on screen shows a removed and an added line. A diff that
+// fails to load once (it is not retried on its own) is read again by
+// switching the tab to Edit and back to Diff, as a student would.
+async function showsRedAndGreen(d: Director, diff: Locator): Promise<boolean> {
+	const p = d.page;
+	const red = diff.locator(".line-delete, .char-delete").first();
+	const green = diff.locator(".line-insert, .char-insert").first();
+	const failed = p.getByTestId("diff-failed").filter({ visible: true }).first();
+	const toggle = (name: string) =>
+		p.getByRole("button", { name, exact: true }).filter({ visible: true }).first();
+	for (let attempt = 0; attempt < 3; attempt++) {
+		const outcome = await d.fast(() =>
+			Promise.any([
+				red.waitFor({ timeout: 10_000 }).then(() => "red"),
+				failed.waitFor({ timeout: 10_000 }).then(() => "failed"),
+			]).catch(() => "nothing"),
+		);
+		if (outcome === "red")
+			return green.waitFor({ timeout: 3_000 }).then(
+				() => true,
+				() => false,
+			);
+		if (outcome !== "failed") return false;
+		console.log("demo: the diff failed to load; reading it again");
+		await d.click(toggle("Edit"), 500);
+		await d.wait(600);
+		await d.click(toggle("Diff"), 400);
+	}
+	return false;
+}
 
 // The agent row under the project, which shows working, finished or needs input.
 const agentRow = (p: Page) =>
@@ -55,7 +122,7 @@ export const claudeScenes: Scene[] = [
 					.getByRole("menu", { name: /^Permissions / })
 					.getByRole("menuitemradio", { name: "Plan", exact: true }),
 			);
-			await d.wait(800);
+			await d.wait(400);
 			await ask(d, darkModePrompt);
 			let asked = 0;
 			await claudeTurn(
@@ -63,54 +130,85 @@ export const claudeScenes: Scene[] = [
 				"the dark mode switch",
 				async () => (await changedFiles(p)).length > 0,
 				async (card) => {
-					if (card.plan && asked === 0) await d.say(++asked + 1);
-					else if (/npm test/.test(card.text) && asked === 1) await d.say(++asked + 1);
+					if (card.plan && asked === 0) {
+						await d.say(++asked + 1);
+						return false;
+					}
+					if (/npm test/.test(card.text) && asked === 1) {
+						await d.say(++asked + 1);
+						// The beat is about this card: it stays up until the beat ends.
+						return true;
+					}
+					return false;
 				},
 			);
 			if (asked < 2)
 				throw new Error(
 					`the dark mode switch: Claude showed ${asked} of the plan and npm test cards`,
 				);
-			await d.wait(1000);
 			await d.say(4);
 			await d.point(view.getByTestId("chat-files-changed").last(), 700);
-			await d.wait(2500);
+			await d.linger(2500);
 		},
 	},
 	{
 		id: "s10",
 		run: async (d) => {
 			const p = d.page;
-			// The list starts folded: open it, then the first file's diff.
+			// The list starts folded: open it, then the diff of a project file
+			// with removed and added lines, never Claude's own plan file.
 			const changed = chat(p).getByTestId("chat-files-changed").last();
-			await d.say(1);
 			if (!(await changed.evaluate((e) => (e as HTMLDetailsElement).open)))
 				await d.click(changed.locator("summary"));
-			await d.wait(1200);
-			await d.click(changed.getByTestId("chat-changed-file").first());
-			// The diff may open in a tab of its own; if so, it is closed afterwards.
+			await d.wait(600);
+			await d.say(1);
+			// Each candidate's diff is opened until one shows red and green lines.
+			const diff = p.locator(".monaco-diff-editor").filter({ visible: true }).first();
 			const selected = p
 				.getByRole("tablist", { name: /^Open tabs in / })
 				.getByRole("tab", { selected: true });
-			const diffId = (await selected.getAttribute("id")) ?? "";
-			const diffTab =
-				diffId === chatTabId() ? undefined : p.locator(`[role=tab][id="${diffId}"]`);
+			let diffTab: Locator | undefined;
+			let redAndGreen = false;
+			for (const open of await diffCandidates(changed)) {
+				const name = (await open.textContent()) ?? "";
+				if (diffTab) {
+					await closeTab(d, diffTab);
+					await d.click(chatTab(p), 400);
+				}
+				await d.click(open, 600);
+				// The diff may open in a tab of its own; if so, it is closed afterwards.
+				const diffId = (await selected.getAttribute("id")) ?? "";
+				diffTab =
+					diffId === chatTabId() ? undefined : p.locator(`[role=tab][id="${diffId}"]`);
+				redAndGreen = await showsRedAndGreen(d, diff);
+				if (redAndGreen) break;
+				console.log(`demo: ${name} shows no red and green lines`);
+			}
+			if (!redAndGreen)
+				console.log(
+					"demo: no diff shows removed and added lines, but the narration names both",
+				);
+			// The colours are named only once both are on screen.
+			await d.say(2);
+			await d
+				.point(diff.locator(".line-delete, .char-delete").first(), 600, false)
+				.catch(() => {});
 			await d.wait(4000);
 			await d.click(rightTab(p, "Files"));
-			await d.wait(800);
+			await d.wait(500);
 			const modified = fileTree(p).getByText("M", { exact: true }).first();
 			await d.point(modified, 700);
-			await d.wait(2500);
-			await d.say(2);
+			await d.linger(2500);
 			await d.click(workTab(p, /^Preview 5173/));
-			await d.wait(1500);
+			await d.wait(500);
+			await d.say(3);
 			const before = await pageLook(p);
 			await d.click(themeSwitch(p));
-			await d.wait(2500);
+			await d.wait(1500);
 			if ((await pageLook(p)) === before)
 				throw new Error("the new switch did not change the page");
 			await d.click(themeSwitch(p));
-			await d.wait(2500);
+			await d.wait(1500);
 			// The diff tab is finished with.
 			if (diffTab) await closeTab(d, diffTab);
 		},
@@ -124,10 +222,10 @@ export const claudeScenes: Scene[] = [
 				.getByRole("heading", { name: /^experience$/i })
 				.first();
 			await heading.scrollIntoViewIfNeeded();
-			await d.wait(1000);
+			await d.wait(300);
 			await d.say(1);
 			await d.click(p.getByRole("button", { name: "Pick an element" }));
-			await d.wait(share(d, 1, 1, 1000));
+			await d.wait(1000);
 			await d.say(2);
 			// The pointer outlines the heading; Up moves to its section, as the pick layer says.
 			await d.point(heading, 800);
@@ -159,15 +257,24 @@ export const claudeScenes: Scene[] = [
 			await claudeTurn(d, "the internship", async () =>
 				(await changedFiles(p)).includes("resume.ts"),
 			);
-			await d.wait(1000);
+			await d.wait(300);
 			await d.click(workTab(p, /^Preview 5173/));
 			const firstJob = previewFrame(p)
 				.getByText(/Software Engineering Intern/)
 				.first();
 			await d.fast(() => firstJob.waitFor({ timeout: 30_000 }));
-			await firstJob.scrollIntoViewIfNeeded();
-			await d.point(firstJob, 800);
-			await d.wait(3000);
+			// The new entry lands at the foot of the frame: an eased scroll,
+			// the pointer resting over the page, brings it to the middle.
+			await d.point(firstJob, 600, false);
+			await firstJob.evaluate((title) =>
+				(title.closest("li, article") ?? title).scrollIntoView({
+					behavior: "smooth",
+					block: "center",
+				}),
+			);
+			await d.wait(1000);
+			await d.say(3);
+			await d.point(firstJob, 700, false);
 		},
 	},
 	{
@@ -176,23 +283,44 @@ export const claudeScenes: Scene[] = [
 			const p = d.page;
 			const cardsBefore = d.cards.length;
 			await d.click(chatTab(p));
-			await d.wait(800);
+			await d.wait(400);
 			await d.say(1);
-			await ask(d, dockerPrompt);
-			// The beat about the agent row starts only once the row says so.
+			const view = chat(p);
+			await d.click(view.getByTestId("chat-composer-input"));
+			await d.keys(dockerPrompt, 28);
+			await d.wait(600);
+			// Sent with Enter and the chat left at once: a stop or a question
+			// Claude raises while its tab is in view counts as seen and pops up
+			// nothing (SPEC.md 8.5, 10.8), so it must happen out of sight.
+			const preview = workTab(p, /^Preview 5173/);
+			await d.point(preview, 650, false);
 			const row = agentRow(p);
+			await p.keyboard.press("Enter");
+			await preview.click();
+			await d.ripple();
+			// The row may still show the last turn's "Finished" for a moment;
+			// only a question already waiting means the pop-up is lost.
+			const early = (await row.textContent()) ?? "";
+			if (/needs input/i.test(early))
+				throw new Error(
+					`the Docker image: Claude stopped before the chat was out of sight, so no pop-up will come: ${early}`,
+				);
 			await row.getByText(/working/i).waitFor({ timeout: 30_000 });
 			await d.say(2);
 			await d.point(row, 800);
 			await d.wait(share(d, 2, 2, 2500));
-			await d.click(workTab(p, /^Preview 5173/));
-			await d.wait(1000);
 			await d.click(
 				previewFrame(p).getByRole("link", { name: "Videos", exact: true }).first(),
 			);
-			await d.wait(3000);
-			// Claude builds and runs the image meanwhile, sped up.
-			await d.fast(async () => {
+			await d.wait(1500);
+			// Claude works on in real time while the narrator finishes; the
+			// picture waits on the Videos page.
+			await d.hold();
+			const popup = p
+				.getByRole("region", { name: /^Notifications/ })
+				.getByRole("listitem")
+				.first();
+			const popped = await d.fast(async () => {
 				const until = Date.now() + 8 * 60_000;
 				while (/working/i.test((await row.textContent()) ?? "")) {
 					if (Date.now() > until)
@@ -201,23 +329,17 @@ export const claudeScenes: Scene[] = [
 						);
 					await p.waitForTimeout(500);
 				}
+				return popup.waitFor({ timeout: 15_000 }).then(
+					() => true,
+					() => false,
+				);
 			});
-			// The pop-up for a chat in this project has no button of its own:
-			// F8 reaches it, and the chat tab is one click away.
-			const popup = p
-				.getByRole("region", { name: /^Notifications/ })
-				.getByRole("listitem")
-				.first();
-			const popped = await popup.waitFor({ timeout: 15_000 }).then(
-				() => true,
-				() => false,
-			);
 			if (!popped)
 				console.log(
 					`demo: no pop-up when Claude stopped; the row says ${(await row.textContent())?.replace(/\s+/g, " ")}`,
 				);
 			await d.say(3);
-			await d.wait(1500);
+			await d.wait(share(d, 3, 2, 1500));
 			await d.press("F8");
 			await d.wait(1500);
 			if (await popup.isVisible()) {
@@ -225,28 +347,28 @@ export const claudeScenes: Scene[] = [
 				await d.wait(1500);
 			}
 			await d.click(chatTab(p));
-			await d.wait(1000);
+			await d.wait(500);
 			await claudeTurn(d, "the Docker image", async () =>
 				(await changedFiles(p)).includes("Dockerfile"),
 			);
 			if (d.cards.length > cardsBefore)
 				console.log("demo: Claude stopped for a permission card in the Docker turn");
-			await d.say(4);
 			await d.click(rightTab(p, "Files"));
 			await openFile(d, "Dockerfile");
-			await d.wait(share(d, 4, 1, 4000));
+			await d.say(4);
+			// The beat ends on the port, so Running comes in for its last sentence.
+			await d.wait(Math.max(d.beatLength(4) * 1000 - 3500, 3000));
 			await closeTab(d, workTab(p, "Dockerfile"));
-			await d.say(5);
 			await d.click(rightTab(p, "Running"));
 			const container = p.getByTestId("running-row-8080");
 			await d.fast(() => container.getByText("Docker").waitFor({ timeout: 60_000 }));
+			await d.say(5);
 			await d.point(container.getByText("Docker"), 700);
-			await d.wait(2000);
+			await d.wait(share(d, 5, 3, 2000));
 			await d.click(p.getByRole("button", { name: "Preview port 8080" }));
 			await d.fast(() =>
 				previewFrame(p).getByText("Riley Chen").first().waitFor({ timeout: 60_000 }),
 			);
-			await d.wait(3500);
 		},
 	},
 	{
@@ -261,20 +383,19 @@ export const claudeScenes: Scene[] = [
 			await d.keys("@", 60);
 			const files = view.getByRole("listbox", { name: "Files" });
 			await files.waitFor();
-			await d.wait(1000);
+			await d.wait(600);
 			await d.keys("READ", 90);
 			const readme = files.getByRole("option", { name: "README.md", exact: true });
 			await d.point(readme, 500, false);
 			await d.wait(600);
 			await d.press("Enter");
+			await d.say(2);
 			await d.keys(readmeRest, 28);
 			await d.wait(600);
-			await d.say(2);
 			await d.click(view.getByTestId("chat-composer-send"));
 			await claudeTurn(d, "the README", async () =>
 				(await changedFiles(p)).includes("README.md"),
 			);
-			await d.wait(1000);
 			await d.click(rightTab(p, "Files"));
 			await openFile(d, "README.md");
 			const docker = p
@@ -284,20 +405,22 @@ export const claudeScenes: Scene[] = [
 				.first();
 			await docker.waitFor();
 			await docker.scrollIntoViewIfNeeded();
-			await d.point(docker, 700);
-			await d.wait(3500);
-			await closeTab(d, workTab(p, "README.md"));
-			await d.click(chatTab(p));
 			await d.say(3);
-			await d.click(view.getByTestId("chat-composer-input"));
+			await d.point(docker, 700);
+			// The README stays up for most of its beat; the slash menu opens as it ends.
+			await d.wait(Math.max(d.beatLength(3) * 1000 - 3000, 1500));
+			await closeTab(d, workTab(p, "README.md"));
+			await d.click(chatTab(p), 400);
+			await d.click(view.getByTestId("chat-composer-input"), 400);
 			await d.keys("/", 60);
 			await view.getByRole("listbox", { name: "Commands" }).waitFor();
-			await d.wait(2500);
+			await d.say(4);
+			await d.wait(2800);
 			await d.press("Escape");
 			await d.press("Backspace");
-			await d.wait(600);
+			await d.wait(400);
 			await d.keys("! git status", 70);
-			await d.wait(500);
+			await d.wait(400);
 			await d.press("Enter");
 			const shell = view.getByTestId("chat-shell-output").last();
 			await d.fast(() =>
@@ -307,7 +430,6 @@ export const claudeScenes: Scene[] = [
 					.waitFor({ timeout: 120_000 }),
 			);
 			await d.point(shell, 700);
-			await d.wait(3000);
 		},
 	},
 	{
@@ -316,18 +438,10 @@ export const claudeScenes: Scene[] = [
 			const p = d.page;
 			await d.say(1);
 			await d.click(rightTab(p, "Checks"));
-			await d.wait(1000);
-			for (const id of ["tests", "lint", "build"]) {
-				const state = p.getByTestId(`check-state-${id}`);
-				if (!(await p.getByTestId(`check-run-${id}`).count()))
-					throw new Error(`no ${id} check`);
-				await d.click(p.getByTestId(`check-run-${id}`));
-				await d.wait(1000);
-				await d.fast(() => state.getByText("Passed").waitFor({ timeout: 180_000 }));
-				await d.wait(1000);
-			}
+			await d.wait(500);
+			await runChecks(d, ["tests", "lint", "build"]);
+			await d.say(2);
 			await d.point(p.getByTestId("check-state-dev-server"), 700);
-			await d.wait(2500);
 		},
 	},
 	{
@@ -341,7 +455,6 @@ export const claudeScenes: Scene[] = [
 				await d.click(options);
 			await d.say(1);
 			await d.point(view.getByTestId("composer-context").first(), 800);
-			await d.wait(3500);
 			await d.say(2);
 			await d.click(view.getByTestId("chat-composer-input"));
 			await d.keys("/", 60);
@@ -370,9 +483,9 @@ export const claudeScenes: Scene[] = [
 				.getByTestId("chat-files-changed")
 				.first()
 				.waitFor({ state: "detached", timeout: 30_000 });
-			await d.wait(1500);
+			await d.wait(800);
 			await d.point(view.getByTestId("composer-context").first(), 800);
-			await d.wait(3000);
+			await d.linger(3000);
 		},
 	},
 	{
@@ -382,34 +495,36 @@ export const claudeScenes: Scene[] = [
 			await d.say(1);
 			await ask(d, commitPrompt);
 			let said = false;
-			// Beat 2 is about the commit card, whatever Claude asks first.
+			// Beat 2 is about the commit card, whatever Claude asks first, and
+			// ends on the push card, which stays up until the beat has finished.
 			await claudeTurn(
 				d,
 				"the commit and push",
 				githubMoved,
 				async (card) => {
-					if (said || !/git commit/.test(card.text)) return;
-					said = true;
-					await d.say(2);
+					if (!said && /\bgit (-C \S+ )?commit\b/.test(card.text)) {
+						said = true;
+						await d.say(2);
+						return false;
+					}
+					return said && /\bgit (-C \S+ )?push\b/.test(card.text);
 				},
 				"Include it",
 			);
 			if (!said)
 				throw new Error("the commit and push: Claude never asked before committing");
-			await d.wait(1000);
-			await d.say(3);
 			await d.click(rightTab(p, "Files"));
 			const changes = p.getByRole("button", { name: /^Changes \(0\)/ });
 			await d.fast(() => changes.waitFor({ timeout: 30_000 }));
+			await d.say(3);
 			await d.point(changes, 700);
-			await d.wait(2000);
-			await d.point(statusBar(p).getByText(/^main/), 700);
-			await d.wait(1500);
+			await d.wait(1200);
 			// The repository is private, so the terminal shows the commit on GitHub's main.
 			await d.click(workTab(p, /^Terminal/));
 			await d.click(p.locator(".pk-termgroup:not([hidden]) .xterm-screen").first());
 			await runToPrompt(d, "clear && git log --oneline --decorate -3");
-			await d.wait(4000);
+			await d.say(4);
+			await d.point(terminalRows(p).first(), 700, false);
 		},
 	},
 	{
@@ -422,17 +537,24 @@ export const claudeScenes: Scene[] = [
 			// row is the clearest one to stop.
 			const stop = p.getByRole("button", { name: /^Stop npm run dev / });
 			await stop.waitFor({ timeout: 30_000 });
-			await d.wait(3000);
 			await d.say(2);
-			const step = share(d, 2, 4, 2000);
-			await d.point(p.getByRole("button", { name: /^Memory / }), 700);
-			await d.wait(step);
-			await d.point(p.getByRole("button", { name: /^Disk / }), 700);
-			await d.wait(step);
-			await d.point(p.getByRole("row").filter({ has: stop }), 700);
-			await d.wait(step);
-			await d.point(stop, 600);
-			await d.wait(2500);
+			// Each point lands as its sentence starts, as fractions of the beat:
+			// limits, the status bar, a runaway program, Stop, then Your workspace,
+			// where Reset Docker lives.
+			const length = Math.max(d.beatLength(2) * 1000, 10_000);
+			const started = Date.now();
+			const points: [Locator, number, boolean][] = [
+				[p.getByRole("button", { name: /^Memory / }), 0, true],
+				[p.getByRole("button", { name: /^Disk / }), 0.12, true],
+				[p.getByRole("row").filter({ has: stop }), 0.27, true],
+				[stop, 0.45, true],
+				[p.getByTestId("workspace-status"), 0.75, false],
+			];
+			for (const [target, at, mouse] of points) {
+				const due = started + at * length - Date.now();
+				if (due > 0) await d.wait(due);
+				await d.point(target, 650, mouse);
+			}
 		},
 	},
 	{
@@ -440,6 +562,8 @@ export const claudeScenes: Scene[] = [
 		run: async (d) => {
 			const p = d.page;
 			await d.say(1);
+			// The menu opens as the narrator names it, about halfway through.
+			await d.wait(Math.max(d.beatLength(1) * 500, 1000));
 			await d.click(
 				projectsNav(p).getByRole("button", { name: /^Actions for Riley Chen/ }),
 			);
@@ -460,10 +584,9 @@ export const claudeScenes: Scene[] = [
 				? before
 				: dialog.getByTestId("recovery-list").getByRole("row").nth(1);
 			await d.point(session, 700);
-			await d.wait(2500);
 			await d.say(2);
 			await d.point(session.getByRole("button", { name: /^Restore to / }), 600);
-			await d.wait(share(d, 2, 1, 2500));
+			await d.wait(Math.max(share(d, 2, 1, 2500) - 2000, 1500));
 			await d.click(dialog.getByRole("button", { name: "Close" }));
 			await dialog.waitFor({ state: "detached" });
 			await d.wait(800);
@@ -490,7 +613,7 @@ export const claudeScenes: Scene[] = [
 			const tag = projectsNav(p).getByText("Shared", { exact: true });
 			await tag.waitFor();
 			await d.point(tag, 700);
-			await d.wait(2500);
+			await d.linger(2500);
 		},
 	},
 	{
@@ -513,7 +636,7 @@ export const claudeScenes: Scene[] = [
 			await d.wait(1000);
 			await d.press("Escape");
 			await dialog.waitFor({ state: "detached" });
-			await d.wait(1500);
+			await d.linger(1500);
 		},
 	},
 ];

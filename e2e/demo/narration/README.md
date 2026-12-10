@@ -8,9 +8,10 @@ and ffprobe. The draft voice also needs `espeak-ng` (`sudo apt install espeak-ng
 
     narrate.py draft
 
-Free. Voices every beat (one paragraph of a scene's narration; 52 in all)
-with the local Kokoro voice (`am_fenrir`) and stretches each clip to the
-length Quentin would take. On first use it runs
+Free. Voices every beat (one paragraph of a scene's narration; 58 in all)
+with the local Kokoro voice (`am_fenrir`) at one fixed speed, about
+Quentin's pace on average. Clips are never stretched, so each beat's length
+is simply how long the voice takes to say it. On first use it runs
 `setup.sh`, which builds a virtual environment at `.cache/demo/kokoro-venv`
 (a few gigabytes, mostly PyTorch), then re-runs itself inside it. Only changed
 beats are voiced again.
@@ -34,8 +35,20 @@ characters, timed by character count inside each beat's clip, from the
 beat's start) and the YouTube chapter list (`M:SS Title`; the title card
 opens scene 1's chapter under scene 1's title, and a scene under 10 seconds
 joins its neighbour). `timeline-final.json` is `{"scenes": [{"id", "start",
-"end", "beats": [{"n", "start"}]}], "keys", "heavyKeys"}` in seconds of the
-finished video.
+"end", "beats": [{"n", "start"}]}], "keys", "heavyKeys", "holds": [{"start",
+"seconds"}]}` in seconds of the finished video.
+
+## Pronunciation
+
+Both voices read a respelled copy of each beat: a `.ts` or `.md` file
+name has its extension spelled out ("main dot T S"), and the words in
+`PRONUNCIATIONS` (`README`, `resume`, `Initech` ("IN-uh-tek"), the slash commands, `F8`,
+`npm`, `btop`, `fastfetch`, `nginx`, `Dockerfile`, `8080`) are replaced by
+how a person says them. Kokoro gets misaki's exact phonemes where an entry
+has them (`[read me](/ɹˈid mˌi/)`); ElevenLabs gets only the plain
+respelling, which it can read. The subtitles and the manifest's `text`
+keep the written words. A changed entry changes the spoken text, so only
+the beats it touches are voiced again.
 
 ## Where files go
 
@@ -53,5 +66,8 @@ Scene ids are `title`, `s01` to `s20`, and `end`. `manifest.json` is
 ## Tests
 
     python3 e2e/demo/narration/test_narrate.py
+    node --test e2e/demo/clock.test.ts
 
-They never call ElevenLabs and never run Kokoro.
+They never call ElevenLabs and never run Kokoro. The second checks the
+recorder's clock: how fast-forwards and held frames map the take onto the
+finished video.

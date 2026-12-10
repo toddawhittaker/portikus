@@ -4,7 +4,8 @@
 #   - the title card, the walk-through (concat.txt, with the fast-forward
 #     spans already shortened) and the end card, each card lasting its
 #     narration and at least four seconds;
-#   - timeline-final.json: every scene, beat and key time in the finished video;
+#   - timeline-final.json: every scene, beat, key and held frame in the
+#     finished video;
 #   - the narration, each beat's clip laid at the beat's own start, with a
 #     soft typing tap under every key typed at normal speed (DEMO_KEYS=0
 #     leaves them out), evened out to -14 LUFS with peaks under -1 dBFS;
@@ -49,7 +50,7 @@ printf "file '%s'\n" card-title.mp4 walk.mp4 card-end.mp4 >parts.txt
 ffmpeg -loglevel error -y -f concat -safe 0 -i parts.txt -c copy video.mp4
 total=$(duration video.mp4)
 
-# Every scene, beat and key in finished-video seconds: the cards around the walk-through.
+# Every scene, beat, key and hold in finished-video seconds: the cards around the walk-through.
 jq --argjson title "$title" --argjson walk "$walk" --argjson end "$end_card" '
   {scenes: ([{id: "title", start: 0, end: $title, beats: [{n: 1, start: 0}]}]
     + [.scenes[] | {id, start: (.start + $title), end: (.end + $title),
@@ -57,7 +58,8 @@ jq --argjson title "$title" --argjson walk "$walk" --argjson end "$end_card" '
     + [{id: "end", start: ($title + $walk), end: ($title + $walk + $end),
         beats: [{n: 1, start: ($title + $walk)}]}]),
    keys: [.keys[] | . + $title],
-   heavyKeys: [.heavyKeys[] | . + $title]}' \
+   heavyKeys: [.heavyKeys[] | . + $title],
+   holds: [(.holds // [])[] | {start: (.start + $title), seconds}]}' \
   timeline.json >timeline-final.json
 
 # The narration: one input per beat, delayed to the beat's start and mixed.
