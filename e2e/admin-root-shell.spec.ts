@@ -261,7 +261,7 @@ test("students see no Root shell tab and the API refuses them", async ({
 }) => {
 	await createStudent(context);
 	await page.goto("/admin/shell");
-	await expect(page).toHaveURL(/\/not-authorized$/, { timeout: 15_000 });
+	await expect(page).toHaveURL(/\/for-administrators$/, { timeout: 15_000 });
 	await expect(page.getByTestId("admin-tab-shell")).toHaveCount(0);
 
 	const status = await page.request.get(`${API_ORIGIN}/admin/root-shell`);
@@ -316,13 +316,13 @@ function upgradeStatus(cookie: string): Promise<number> {
 	});
 }
 
-test("an administrator demoted while a shell is open goes to the not-authorized page", async ({
+test("an administrator demoted while a shell is open goes to the for-administrators page", async ({
 	page,
 }) => {
 	const userId = await openRootShellTab(page);
 	await openShell(page);
 	await query("update users set role = 'student' where id = $1", [userId]);
-	await expect(page).toHaveURL(/\/not-authorized$/, { timeout: 20_000 });
+	await expect(page).toHaveURL(/\/for-administrators$/, { timeout: 20_000 });
 });
 
 test("an administrator signed out before a shell opens goes to the session-ended page", async ({
@@ -334,13 +334,13 @@ test("an administrator signed out before a shell opens goes to the session-ended
 	await expect(page).toHaveURL(/\/session-ended$/, { timeout: 15_000 });
 });
 
-test("an administrator demoted before a shell opens goes to the not-authorized page", async ({
+test("an administrator demoted before a shell opens goes to the for-administrators page", async ({
 	page,
 }) => {
 	const userId = await openRootShellTab(page);
 	await query("update users set role = 'student' where id = $1", [userId]);
 	await page.getByRole("button", { name: "Open a root shell" }).click();
-	await expect(page).toHaveURL(/\/not-authorized$/, { timeout: 15_000 });
+	await expect(page).toHaveURL(/\/for-administrators$/, { timeout: 15_000 });
 });
 
 test("with root shells off the tab is hidden and its address says so", async ({

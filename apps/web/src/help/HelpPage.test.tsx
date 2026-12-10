@@ -112,10 +112,12 @@ test("/admin/help shows only the admin part, under the admin tabs, with every co
 	}
 });
 
-test("a student sent to /admin/help lands on the not-authorized page", async () => {
+test("a student sent to /admin/help is told the page is for administrators", async () => {
 	stub("student");
 	const { router } = renderApp("/admin/help");
-	await waitFor(() => expect(router.state.location.pathname).toBe("/not-authorized"));
+	await waitFor(() =>
+		expect(router.state.location.pathname).toBe("/for-administrators"),
+	);
 });
 
 test("every admin tab's intro has an anchor on the admin help to land on", () => {

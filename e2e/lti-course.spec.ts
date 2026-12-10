@@ -124,8 +124,8 @@ test("an instructor is refused every administrator page and route", async ({
 		}
 
 		await ivy.goto("/admin");
-		await expect(ivy).toHaveURL(/\/not-authorized$/, { timeout: 15_000 });
-		await expect(ivy.getByTestId("page-not-authorized")).toBeVisible();
+		await expect(ivy).toHaveURL(/\/for-administrators$/, { timeout: 15_000 });
+		await expect(ivy.getByTestId("page-administrators-only")).toBeVisible();
 	} finally {
 		await ivy.context().close();
 	}

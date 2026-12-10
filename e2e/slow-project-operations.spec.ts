@@ -127,7 +127,8 @@ test("a reload during a slow clone finds it again and offers the project", async
 	await other.goto(workspacePath(student.workspaceId));
 	await expect(other.getByTestId(`project-item-${ids[0]}`)).toBeVisible();
 	await expect(toast(other, "Reload Clone created")).toHaveCount(0);
-	await expect(other).not.toHaveURL(new RegExp(`/projects/${ids[0]}`));
+	// It opens the project last opened in this browser, which is the clone.
+	await expect(other).toHaveURL(new RegExp(`/projects/${ids[0]}`));
 	await other.close();
 });
 

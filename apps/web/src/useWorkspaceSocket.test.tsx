@@ -1,7 +1,8 @@
 import { act, fireEvent, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { setSessionEndedHandler } from "./api/sessionEnded.js";
 import { createAgentStatusStore } from "./terminal/codingAgentStatus.js";
-import { WORKSPACE } from "./test-utils.js";
+import { json, stubFetch, WORKSPACE } from "./test-utils.js";
 import { ACTIVITY_MS, useWorkspaceSocket } from "./useWorkspaceSocket.js";
 
 class RecordingSocket {
@@ -129,4 +130,78 @@ test("every coding-agents list reaches the store once, even two in one tick", ()
 	]);
 	// The agent is working again, so nothing is unread.
 	expect(store.getSnapshot().unread.has(T)).toBe(false);
+});
+
+/** A refused upgrade: the socket closes without ever opening. */
+function refuseUpgrade(socket: RecordingSocket) {
+	act(() => socket.onclose?.({ code: 1006 }));
+}
+
+test("a refused upgrade for a workspace that is not found stops the retrying", async () => {
+	vi.useFakeTimers();
+	const fetch = stubFetch((url) => {
+		if (url === `/workspaces/${WORKSPACE.id}`) {
+			return json(404, { code: "WORKSPACE_NOT_FOUND", message: "Workspace not found" });
+		}
+		throw new Error(`unexpected request: ${url}`);
+	});
+	const hook = renderHook(() => useWorkspaceSocket(WORKSPACE.id));
+	const first = RecordingSocket.last as RecordingSocket;
+	expect(hook.result.current.notFound).toBe(false);
+
+	refuseUpgrade(first);
+	await act(() => vi.advanceTimersByTimeAsync(0));
+
+	expect(hook.result.current.notFound).toBe(true);
+	expect(fetch).toHaveBeenCalledTimes(1);
+	// No backoff, however long the page waits: nothing connects again.
+	await act(() => vi.advanceTimersByTimeAsync(5 * 60_000));
+	expect(RecordingSocket.last).toBe(first);
+	expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+test("a refused upgrade for a workspace that exists connects again after the backoff", async () => {
+	vi.useFakeTimers();
+	stubFetch(() => json(200, WORKSPACE));
+	const hook = renderHook(() => useWorkspaceSocket(WORKSPACE.id));
+	const first = RecordingSocket.last as RecordingSocket;
+
+	refuseUpgrade(first);
+	await act(() => vi.advanceTimersByTimeAsync(0));
+	expect(hook.result.current.notFound).toBe(false);
+	expect(RecordingSocket.last).toBe(first);
+
+	await act(() => vi.advanceTimersByTimeAsync(3_000));
+	expect(RecordingSocket.last).not.toBe(first);
+});
+
+test("a refused upgrade with the session gone ends the session and does not retry", async () => {
+	vi.useFakeTimers();
+	const ended = vi.fn();
+	setSessionEndedHandler(ended);
+	stubFetch(() => json(401, { code: "UNAUTHORIZED", message: "no" }));
+	const hook = renderHook(() => useWorkspaceSocket(WORKSPACE.id));
+	const first = RecordingSocket.last as RecordingSocket;
+
+	refuseUpgrade(first);
+	await act(() => vi.advanceTimersByTimeAsync(60_000));
+
+	expect(ended).toHaveBeenCalledTimes(1);
+	expect(hook.result.current.notFound).toBe(false);
+	expect(RecordingSocket.last).toBe(first);
+	setSessionEndedHandler(() => {});
+});
+
+test("a socket that opened and later closed is not asked about the workspace", async () => {
+	vi.useFakeTimers();
+	const fetch = stubFetch(() =>
+		json(404, { code: "WORKSPACE_NOT_FOUND", message: "no" }),
+	);
+	const { hook, socket } = openSocket();
+
+	act(() => socket.onclose?.({ code: 1006 }));
+	await act(() => vi.advanceTimersByTimeAsync(3_000));
+
+	expect(fetch).not.toHaveBeenCalled();
+	expect(hook.result.current.notFound).toBe(false);
 });

@@ -367,6 +367,16 @@ Another user's workspace, project, file, or terminal answers 404, never 403,
 so its existence is not revealed (Epic 12a). An administrator gets the same
 404 for a student's terminals, files, projects, previews, and checks.
 
+Added by Epic 94: the browser cannot see the status of a refused WebSocket
+upgrade, so when the workspace socket is refused the page asks
+`GET /workspaces/:id`. On 404 it stops retrying and shows "Workspace not
+found" with "This workspace doesn't exist or isn't available to you." and a
+link to the person's own workspace; another person's workspace and an id
+that never existed look the same. A signed-in student or instructor who opens
+an administration address sees "This page is for administrators" with an
+"Open my workspace" link and no Sign out button. The not-authorized page
+(only Sign out) stays for an account with no access to Portikus at all.
+
 Authorization may be based on:
 
 - configured identity-provider group claims;
@@ -819,6 +829,12 @@ response timeout. The starter route answers 200 at once for an existing
 project, and 202 for a clone or copy; the same starter sent again while it
 runs (a reload) joins the running operation. The starter is used up only once
 the project exists, so a failed clone keeps it.
+
+Opening a workspace (`/workspaces/$id` with no project chosen) opens the last
+project opened in this browser, else the first. The browser keeps the last
+project per workspace in `localStorage`; a remembered project that is no longer
+active, or storage that is blocked, gives the first active project (the oldest).
+With no active project it offers to create one.
 
 ### 7.3 Project operations
 
