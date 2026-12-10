@@ -5,7 +5,9 @@
  * tab. Every image goes through `ChatImage`: it is drawn only from the
  * student's own files, through the owner-only image route (SPEC.md §24.1);
  * a remote or data: image is named, never loaded. The rules work on the
- * parsed document, so code keeps the text as written.
+ * parsed document, so code keeps the text as written. In a reply, text
+ * written like a path is marked on the parsed document and opens the file
+ * when the project has it (SPEC.md §10.8, `fileRefs.ts`).
  */
 import { ChatImagePath, chatImageType } from "@portikus/contracts";
 import { type ComponentPropsWithoutRef, memo, useId, useRef, useState } from "react";
@@ -15,10 +17,13 @@ import "../editor/markdown.css";
 import { isSafeLink } from "../markdown/sanitize.js";
 import { HighlightedCode } from "./CodeBlocks.js";
 import { CopyButton } from "./CopyButton.js";
+import { FileMention } from "./FileLinks.js";
+import { FILE_MARK, rehypeFileMarks } from "./fileRefs.js";
 import { fenceTag, languageFor } from "./highlight.js";
 import { useChatImages } from "./ImageViewer.js";
 
 const PLUGINS = [remarkGfm];
+const FILE_PLUGINS = [rehypeFileMarks];
 
 export type ImageTarget =
 	| { kind: "local"; path: string }
@@ -117,7 +122,7 @@ interface HastNode {
 	type?: string;
 	tagName?: string;
 	value?: string;
-	properties?: { className?: unknown };
+	properties?: { className?: unknown; [FILE_MARK]?: unknown };
 	children?: HastNode[];
 }
 
@@ -197,13 +202,32 @@ function Image({ src, alt }: ComponentPropsWithoutRef<"img"> & { node?: unknown 
 	return <ChatImage target={typeof src === "string" ? src : ""} alt={alt ?? ""} />;
 }
 
-const COMPONENTS = { a: Link, img: Image, pre: Pre };
+/** A span is only ever one the file step marked: raw HTML is never parsed. */
+function Span({
+	node,
+	children,
+	...props
+}: ComponentPropsWithoutRef<"span"> & { node?: unknown }) {
+	const written = (node as HastNode | undefined)?.properties?.[FILE_MARK];
+	if (typeof written !== "string") return <span {...props}>{children}</span>;
+	return <FileMention text={written}>{children}</FileMention>;
+}
 
-export const ChatMarkdown = memo(function ChatMarkdown({ text }: { text: string }) {
+const COMPONENTS = { a: Link, img: Image, pre: Pre, span: Span };
+
+/** `files`: a reply's path-like text opens the file it names. */
+export const ChatMarkdown = memo(function ChatMarkdown({
+	text,
+	files = false,
+}: {
+	text: string;
+	files?: boolean;
+}) {
 	return (
 		<div className="pk-markdown pk-chat-md">
 			<Markdown
 				remarkPlugins={PLUGINS}
+				rehypePlugins={files ? FILE_PLUGINS : undefined}
 				urlTransform={chatUrlFor}
 				components={COMPONENTS}
 			>

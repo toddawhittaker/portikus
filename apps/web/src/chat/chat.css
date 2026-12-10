@@ -802,3 +802,17 @@ details[open] > summary > .pk-chat-chevron {
 	gap: var(--space-1\.5);
 	padding: var(--space-2) var(--pk-chat-gutter) var(--space-2);
 }
+
+/* A file a reply names opens it; it reads as a link in the reply's text. */
+.pk-markdown.pk-chat-md .pk-chat-file {
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--accent-text);
+	font: inherit;
+	text-align: inherit;
+	text-decoration: underline;
+	text-underline-offset: 2px;
+	cursor: pointer;
+	overflow-wrap: anywhere;
+}
