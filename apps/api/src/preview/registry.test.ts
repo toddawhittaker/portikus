@@ -568,3 +568,23 @@ test("an agent within the read budget has every frame read promptly", async () =
 		await agent.close();
 	}
 });
+
+/**
+ * A socket the read budget has paused cannot read the agent's half of a
+ * close handshake, so stopping the registry must not wait on one: the
+ * connection ends at once rather than after the library's close timeout.
+ */
+test("a stop ends an agent connection the read budget has paused", async () => {
+	const WORKSPACE = "88888888-8888-4888-8888-888888888888";
+	const agent = await floodingAgent(WORKSPACE, 5000);
+	try {
+		agent.registry.start();
+		await vi.waitFor(() =>
+			expect(agent.read()).toBeGreaterThanOrEqual(AGENT_FRAME_RATE.burst),
+		);
+		await agent.registry.stop();
+		await vi.waitFor(() => expect(agent.closedByApi()).toBe(true), { timeout: 2000 });
+	} finally {
+		await agent.close();
+	}
+});

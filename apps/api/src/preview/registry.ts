@@ -475,7 +475,9 @@ export function createListeningRegistry(deps: RegistryDeps): ListeningRegistry {
 		entry.closed = true;
 		if (entry.timer) clearTimeout(entry.timer);
 		if (entry.codingAgentsTimer) clearTimeout(entry.codingAgentsTimer);
-		entry.socket?.close();
+		// Ended at once: a socket the read budget paused cannot read the
+		// agent's half of a close handshake, so close() would wait it out.
+		entry.socket?.terminate();
 		entries.delete(workspaceId);
 		probeGuard.forget(workspaceId);
 		// A stopped workspace has nothing listening, and the UI must be told.
