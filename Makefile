@@ -6,7 +6,8 @@
        publish-vm unpublish-vm rehearsal-up rehearsal-destroy rehearsal-snapshot rehearsal-snapshot-run rehearsal-rollback rehearsal-rollback-run rehearsal-pin-host-key rehearsal-oidc-mock rehearsal-oidc-mock-remove rehearsal-oidc-mock-run rehearsal-hold rehearsal-release rehearsal-nightly-install rehearsal-preflight rehearsal-lti tofu-destroy install-test \
        build-deb install-screens screenshots model-check deploy-app build-workspace-image workspace-create workspace-destroy \
        backup-setup backup backup-install-timer backup-install-channel backup-install-key restore \
-       mock-lms lti-mock-register lti-mock-unregister external-port-check
+       mock-lms lti-mock-register lti-mock-unregister external-port-check \
+       demo-setup demo-check demo demo-narration demo-narration-final
 
 help: ## Show the available targets
 	@grep -hE '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) \
@@ -604,6 +605,41 @@ install-screens: ## Capture the install screens in docs/INSTALL.md as PNGs under
 
 screenshots: ## Take the documentation images in docs/images from the end-to-end stack with demo data (needs Docker unless TEST_DATABASE_URL is set, and ImageMagick; never run in CI)
 	e2e/doc-images/run.sh
+
+# The student walk-through video (e2e/demo/STORYBOARD.md), recorded against
+# the rehearsal VM. demo-setup rolls the VM back to "ready" and prepares a
+# take; demo-check then runs every scene without recording and saves a
+# screenshot of each in .cache/demo/shots; demo records a fresh take and
+# builds .cache/demo/portikus-walkthrough.mp4 with draft narration, or the
+# final voice with DEMO_NARRATION=final, which takes its clips from the
+# committed ones in e2e/demo/narration/final and sends nothing to ElevenLabs
+# without NARRATE_ARGS=--yes on demo-narration-final; DEMO_KEYS=0 leaves out
+# the typing sound. Both hold the rehearsal VM (make
+# rehearsal-release ends the hold). Each take uses a few real Claude Code
+# turns on the demo token; the narration targets never touch the VM.
+DEMO_NARRATION ?= draft
+demo-setup: ## Roll the rehearsal VM back and prepare one take of the walk-through video (needs the demo GitHub and Claude tokens)
+	$(MAKE) --no-print-directory rehearsal-hold WHY="walk-through video take"
+	e2e/demo/setup-take.sh
+
+demo-check: demo-setup ## Run the walk-through video's scenes on the rehearsal VM without recording; screenshots in .cache/demo/shots
+	DEMO_RECORD=0 pnpm exec playwright test -c e2e/demo
+
+demo: ## Record the walk-through video on the rehearsal VM and build .cache/demo/portikus-walkthrough.mp4 (DEMO_NARRATION=draft or final; needs ffmpeg)
+ifeq ($(DEMO_NARRATION),final)
+	NARRATION=final python3 e2e/demo/narration/narrate.py final
+else
+	@test -f .cache/demo/narration/draft/manifest.json || { echo "$@: no draft narration yet; run make demo-narration"; exit 1; }
+endif
+	$(MAKE) --no-print-directory demo-setup
+	DEMO_RECORD=1 DEMO_NARRATION=$(DEMO_NARRATION) pnpm exec playwright test -c e2e/demo
+	e2e/demo/build.sh .cache/demo/narration/$(DEMO_NARRATION)/manifest.json
+
+demo-narration: ## Voice the walk-through script with the free local draft voice (e2e/demo/narration/README.md)
+	python3 e2e/demo/narration/narrate.py draft
+
+demo-narration-final: ## Voice it with ElevenLabs: shows the cost and sends nothing until NARRATE_ARGS=--yes (spends credit)
+	NARRATION=final python3 e2e/demo/narration/narrate.py final $(NARRATE_ARGS)
 
 # The paid check costs money at two providers, so it runs only with the
 # owner's go-ahead; DRY_RUN=1 is free (docs/OPERATIONS.md, "The model check").

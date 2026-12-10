@@ -81,8 +81,10 @@ export const AGENT_STATUS_TOPIC: HelpPart["topics"][number] = {
 				the details. A message warns you once when a limit passes 85 percent. If you
 				sign in to an agent with an API key, which has no plan limit, the bar shows your
 				tokens and cost for today instead. Today is counted by the clock in UTC, and the
-				numbers update about every five minutes. A course that hides Claude Code and
-				Codex hides this too.
+				numbers update about every five minutes. If you signed in to Claude Code with{" "}
+				<code>claude setup-token</code>, the Claude figure updates only from Claude Code
+				in a terminal, so it can lag behind. A course that hides Claude Code and Codex
+				hides this too.
 			</p>
 		</>
 	),

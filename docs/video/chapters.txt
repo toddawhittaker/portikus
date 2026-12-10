@@ -1,0 +1,19 @@
+0:00 The workspace at a glance
+0:47 A real Linux terminal
+1:23 Clone a repository
+1:52 A terminal in your project, and sudo
+2:25 Look around the files
+2:58 Problems, fixed by hand
+3:23 Set up and run checks, including the dev server
+4:18 Meet Claude Code
+5:08 Plan a dark mode switch
+5:45 Read the diff
+6:09 Point at what you want changed
+6:41 Claude packages it in a Docker container
+7:36 Keep the README current with @, and run a command with !
+8:19 Keep Claude's memory fresh
+9:02 Commit and push with Claude
+9:43 Watch your workspace
+10:15 Recovery points
+10:42 Share with your instructor
+11:00 Leaving for the day
