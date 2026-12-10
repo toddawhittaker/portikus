@@ -1,0 +1,649 @@
+{
+	"mode": "final",
+	"scenes": [
+		{
+			"id": "title",
+			"title": "Title card",
+			"beats": [
+				{
+					"n": 1,
+					"text": "In this video we'll walk through a first session in Portikus, from cloning a project to pushing a finished change to GitHub.",
+					"seconds": 7.210875,
+					"speechEnd": 7.201,
+					"hash": "982f4e5f314544f36ed55d51f85c4abd3a51b9195c16c2d12dd7a9dbef2daf52",
+					"file": "title.1.wav"
+				}
+			]
+		},
+		{
+			"id": "s01",
+			"title": "The workspace at a glance",
+			"beats": [
+				{
+					"n": 1,
+					"text": "Portikus gives you your own Linux machine that you use from the browser. When you open Portikus, your workspace starts up. It usually takes a few seconds. It stops on its own a while after you leave, and your files stay there between sessions, so you can pick up where you left off from any computer.",
+					"seconds": 17.215771,
+					"speechEnd": 16.926,
+					"hash": "756935f505664c928c91035c1cd78c1b2710e407fa4450b46d860c0c402e8fb6",
+					"file": "s01.1.wav"
+				},
+				{
+					"n": 2,
+					"text": "On the left are your projects. Each project is a folder. The middle is where your work happens: terminals, files, chats with Claude, and previews of your web apps. On the right are your files, your checks, the programs you have running, and a monitor. Along the bottom, the status bar shows your project and your Git branch.",
+					"seconds": 20.481083,
+					"speechEnd": 20.291,
+					"hash": "877816c0441149935deedfa66c68afdfe002d5cccabaac8163ff677b8a3d15e3",
+					"file": "s01.2.wav"
+				}
+			]
+		},
+		{
+			"id": "s02",
+			"title": "A real Linux terminal",
+			"beats": [
+				{
+					"n": 1,
+					"text": "Let's open a terminal. This is a real shell, not a simulation. fastfetch shows what you're running on.",
+					"seconds": 6.505563,
+					"speechEnd": 6.286,
+					"hash": "c07fdfd600712cfd6b96b779135e6d7117c276c83768c32d8e99d72c36839633",
+					"file": "s02.1.wav"
+				},
+				{
+					"n": 2,
+					"text": "You can split a terminal to see two things at once. I'll split right and start btop, which shows what the machine is doing, live.",
+					"seconds": 8.020667,
+					"speechEnd": 7.831,
+					"hash": "02f9e3e1f8dc4574ea24277c3a71d1dafcb58dbf80d6b5f6e8792c4720d23aec",
+					"file": "s02.2.wav"
+				},
+				{
+					"n": 3,
+					"text": "Full-screen programs like this work just as they would on your own computer. One tip: while you're in a terminal, the Tab key belongs to the shell. To move out of it, press Alt, Shift and Q, or just click somewhere else with the mouse.",
+					"seconds": 15.282708,
+					"speechEnd": 15.073,
+					"hash": "3fd8497f1366b836b2591b9c2b82e6209a0d6e2dee9b6ae55fd16e768811fe34",
+					"file": "s02.3.wav"
+				}
+			]
+		},
+		{
+			"id": "s03",
+			"title": "Clone a repository",
+			"beats": [
+				{
+					"n": 1,
+					"text": "Some of your coursework might start from a Git repository. Choose the plus beside Projects, then Clone repository, and paste the address.",
+					"seconds": 9.065563,
+					"speechEnd": 9.046,
+					"hash": "5f57ab7aa8d04bb80626cb87fa86577feb3db065599621963721ddc537a039ea",
+					"file": "s03.1.wav"
+				},
+				{
+					"n": 2,
+					"text": "Portikus suggests a project name from the address, and you can change it. I'll call it Riley Chen: portfolio.",
+					"seconds": 7.289229,
+					"speechEnd": 7.079,
+					"hash": "dfdee817b5233e3031b202284ce8d9d6240ada3d0cc6950addb6b7e3b912a623",
+					"file": "s03.2.wav"
+				},
+				{
+					"n": 3,
+					"text": "This is Riley's portfolio site, a small web page with a r\u00e9sum\u00e9 and a few projects. Once it's cloned, it opens as its own project. The status bar shows we're on the main branch.",
+					"seconds": 11.442708,
+					"speechEnd": 11.243,
+					"hash": "8a2ff8f27cfc7c1bce3f2b4e76804d163f66f43e7613776c046bd7b53a449e22",
+					"file": "s03.3.wav"
+				}
+			]
+		},
+		{
+			"id": "s04",
+			"title": "A terminal in your project, and sudo",
+			"beats": [
+				{
+					"n": 1,
+					"text": "Each project has its own tabs, so let's open a terminal here. It starts in the project's folder.",
+					"seconds": 6.165979,
+					"speechEnd": 5.986,
+					"hash": "fdca0352101d59819739d294908e6b1029c8cfddf74a611dbaea5b6993283e61",
+					"file": "s04.1.wav"
+				},
+				{
+					"n": 2,
+					"text": "You can install Linux programs with sudo, just as on your own machine. I'll add tree, which draws a folder as a tree. One thing to know: if your workspace is ever rebuilt, programs you added this way are not kept. Portikus tells you which ones, and gives you the command to put them back.",
+					"seconds": 18.025563,
+					"speechEnd": 17.856,
+					"hash": "2324e7bee179c57b7273ce725e0b69f7864446ba5ef05326409093513b2bb295",
+					"file": "s04.2.wav"
+				},
+				{
+					"n": 3,
+					"text": "Before the site can run, it needs its packages: npm install fetches them.",
+					"seconds": 5.539042,
+					"speechEnd": 5.289,
+					"hash": "1a872e7aa646d315bc8474be127c41fbe984f3d2e7f6412297a0bc8da97fdcdd",
+					"file": "s04.3.wav"
+				}
+			]
+		},
+		{
+			"id": "s05",
+			"title": "Look around the files",
+			"beats": [
+				{
+					"n": 1,
+					"text": "Files on the right shows the project's folders. Choose a file to open it. A Markdown file like the README shows a preview next to the source.",
+					"seconds": 8.725979,
+					"speechEnd": 8.536,
+					"hash": "8e32ba2a9f58332706c8c1b54810e9f3abe1762f578d530234baa2f0e55d1944",
+					"file": "s05.1.wav"
+				},
+				{
+					"n": 2,
+					"text": "The site's content lives in resume.ts. For TypeScript and Python, the editor helps as you go: rest the pointer on a name to see what it is, and you get suggestions as you type. The editor saves on its own a few seconds after you stop typing.",
+					"seconds": 15.543938,
+					"speechEnd": 15.334,
+					"hash": "f0585cc31cde269e04320dffbbda673c1bd69cdd06ae00e2a17cef49b54c1f2f",
+					"file": "s05.2.wav"
+				},
+				{
+					"n": 3,
+					"text": "The magnifier at the top of Files searches every file in the project, and lists each match.",
+					"seconds": 5.8525,
+					"speechEnd": 5.612,
+					"hash": "55413b241774241e1a2983aaf72181abecf24e849c0daaa8fe3262ef593cc819",
+					"file": "s05.3.wav"
+				}
+			]
+		},
+		{
+			"id": "s06",
+			"title": "Problems, fixed by hand",
+			"beats": [
+				{
+					"n": 1,
+					"text": "Notice the underline in main.ts. The Problems tab lists every error and warning in the files you have open. Choose one to jump to it.",
+					"seconds": 9.770875,
+					"speechEnd": 9.511,
+					"hash": "4dc2df4067ef016dc0ce813b2725c4673ced8eb940e88f9f0f32026f9953ca81",
+					"file": "s06.1.wav"
+				},
+				{
+					"n": 2,
+					"text": "This import is never used, and this project treats that as an error, so the build would fail. That's a quick fix, so I'll just delete the line. You don't need an AI for everything.",
+					"seconds": 11.442708,
+					"speechEnd": 11.443,
+					"hash": "ece2d644f3ef08445a37401f251eb3c1899f9b718776d98125ae4f9906be580f",
+					"file": "s06.2.wav"
+				}
+			]
+		},
+		{
+			"id": "s07",
+			"title": "Set up and run checks, including the dev server",
+			"beats": [
+				{
+					"n": 1,
+					"text": "Checks are the commands you run over and over, such as your tests. Open Checks and choose the pencil to set them up. I'll add the tests, the linter, the build, and one more: the development server.",
+					"seconds": 13.5325,
+					"speechEnd": 13.303,
+					"hash": "6e5e9748e2832814bcf32dc7a4c6492cf9230207ed61dd0345dd187659d578bf",
+					"file": "s07.1.wav"
+				},
+				{
+					"n": 2,
+					"text": "They're saved in a file in your project, so they travel with it in Git. The U beside it means Git hasn't seen this file before.",
+					"seconds": 7.942292,
+					"speechEnd": 7.692,
+					"hash": "4e038ab90724126c897adf141695cb257916c94b44f4e184cb94099e43ef2cdb",
+					"file": "s07.2.wav"
+				},
+				{
+					"n": 3,
+					"text": "Now each one runs with a click, and you see its real output.",
+					"seconds": 4.180667,
+					"speechEnd": 3.971,
+					"hash": "462bba4d0ea222981e3fddfcfa382c05e62b7d17d8c8176e08da42b64c681308",
+					"file": "s07.3.wav"
+				},
+				{
+					"n": 4,
+					"text": "Tests, lint and build all pass. That's our starting point.",
+					"seconds": 4.259042,
+					"speechEnd": 4.039,
+					"hash": "c13463acbf7c0ac70ad48bd7821b9aed77190f909c318d2a4d5b62a0208ed8e5",
+					"file": "s07.4.wav"
+				},
+				{
+					"n": 5,
+					"text": "A check doesn't have to finish. The dev server keeps running here until you stop it, and you can still read its output. As soon as something is listening on a port, it shows up under Running. Choose Preview to open it in a tab. Only you can open your previews, after signing in; there are no public links.",
+					"seconds": 18.495771,
+					"speechEnd": 18.296,
+					"hash": "afac709f0075f329ad979d977f252a23e7aed97e150c92c76d6f39e0bdeea558",
+					"file": "s07.5.wav"
+				}
+			]
+		},
+		{
+			"id": "s08",
+			"title": "Meet Claude Code",
+			"beats": [
+				{
+					"n": 1,
+					"text": "Now let's bring in Claude Code. You can run it in a terminal, or as a chat tab with buttons and formatted replies. We'll use the chat. The status bar shows how much of your Claude plan you've used this week.",
+					"seconds": 12.017396,
+					"speechEnd": 11.717,
+					"hash": "98367e245dc620eb1dea47772827dc66b72f97676a98b4a1c73f5fb5da6cf33d",
+					"file": "s08.1.wav"
+				},
+				{
+					"n": 2,
+					"text": "Chat options sets the model, how hard Claude thinks, and how much it can do without asking you.",
+					"seconds": 6.087604,
+					"speechEnd": 5.898,
+					"hash": "2a5581e16e56626c99673a83f2c08e70a45d361b79b1dba5dbaf4e43b1d6613e",
+					"file": "s08.2.wav"
+				},
+				{
+					"n": 3,
+					"text": "Ask checks with you before every edit and command.",
+					"seconds": 3.135771,
+					"speechEnd": 2.956,
+					"hash": "73c2b88e4cec0ec1fbc9e74bacce0c5dc3d7ccc55c60127a1ada5055db679480",
+					"file": "s08.3.wav"
+				},
+				{
+					"n": 4,
+					"text": "Accept edits lets it change files but asks before running commands.",
+					"seconds": 4.729229,
+					"speechEnd": 4.569,
+					"hash": "dc7c016748d067bedfea0c59cb23e42d2ee6e51c963765c092e255dd3ce2c7f3",
+					"file": "s08.4.wav"
+				},
+				{
+					"n": 5,
+					"text": "Plan lets it read and plan, but change nothing until you approve.",
+					"seconds": 4.807604,
+					"speechEnd": 4.598,
+					"hash": "ad908b0c9a5233a89c86b50bad6c3899ac19d35a157dba82f70f2b9f3d659d2d",
+					"file": "s08.5.wav"
+				},
+				{
+					"n": 6,
+					"text": "Auto, where a new chat starts, runs what Claude judges safe and asks about the rest.",
+					"seconds": 5.774146,
+					"speechEnd": 5.604,
+					"hash": "7668757d7e528cead8ffbaf99eac0933bf47015b1e1fc7cf307ff99efd8a8400",
+					"file": "s08.6.wav"
+				},
+				{
+					"n": 7,
+					"text": "Bypass never asks; leave it alone until you know why you'd want it. Start careful. You can always give Claude more room later.",
+					"seconds": 8.725979,
+					"speechEnd": 8.456,
+					"hash": "0bb68368760c374e87e6f06a83b2d64dceec25a31eb0c3aa3b691a209efba775",
+					"file": "s08.7.wav"
+				}
+			]
+		},
+		{
+			"id": "s09",
+			"title": "Plan a dark mode switch",
+			"beats": [
+				{
+					"n": 1,
+					"text": "Let's ask for something bigger: a light and dark mode switch. In Plan mode, Claude reads the code and proposes what it will do, without changing anything yet. We'll speed through its reading.",
+					"seconds": 11.521083,
+					"speechEnd": 11.521,
+					"hash": "a7e6e43915c103cdfa6361cf56893854b5dddd7be7c565319e6f65d6401e1fd3",
+					"file": "s09.1.wav"
+				},
+				{
+					"n": 2,
+					"text": "Here's the plan. It's short and it touches the files I'd expect. I'll approve it and switch to Accept edits in the same click, so Claude can make the edits.",
+					"seconds": 9.065563,
+					"speechEnd": 8.896,
+					"hash": "81fcacc6d779df1ca756147782e47ac79bdb7371bc93755f8569828e48adf6a7",
+					"file": "s09.2.wav"
+				},
+				{
+					"n": 3,
+					"text": "Now it wants to run the tests. Because we're in Accept edits, it asks first. That card is your chance to say no.",
+					"seconds": 8.099042,
+					"speechEnd": 7.869,
+					"hash": "938b677bf7702612a438b2a0c241283a08809ca7db985d375baafa18ccdca8dd",
+					"file": "s09.3.wav"
+				},
+				{
+					"n": 4,
+					"text": "When it's done, you get a summary and a list of the files it changed.",
+					"seconds": 4.102292,
+					"speechEnd": 3.862,
+					"hash": "57c532e16893155691b5fd3fd06570702248845d53e2baedec82524995b673f4",
+					"file": "s09.4.wav"
+				}
+			]
+		},
+		{
+			"id": "s10",
+			"title": "Read the diff",
+			"beats": [
+				{
+					"n": 1,
+					"text": "Always read what an agent changed before you keep it.",
+					"seconds": 3.449229,
+					"speechEnd": 3.229,
+					"hash": "79f31619a73e3a548568739cda13d901fbc575afd8eb72b1bdb0134386765c08",
+					"file": "s10.1.wav"
+				},
+				{
+					"n": 2,
+					"text": "Choose a file to see its diff: red is removed, green is added. In Files, an M means modified, and a dot on a folder means something inside it changed.",
+					"seconds": 11.207604,
+					"speechEnd": 11.048,
+					"hash": "0183ba635678c22feb4f93807e7f5f61ccbc385dd17a41874e1c3fb04a3212be",
+					"file": "s10.2.wav"
+				},
+				{
+					"n": 3,
+					"text": "And here it is in the preview. The switch works, and the page updated on its own.",
+					"seconds": 4.964333,
+					"speechEnd": 4.714,
+					"hash": "47c1238d97e003dcb243d2533022220dc6fd43c20979ea9327c4c46d1a61637f",
+					"file": "s10.3.wav"
+				}
+			]
+		},
+		{
+			"id": "s11",
+			"title": "Point at what you want changed",
+			"beats": [
+				{
+					"n": 1,
+					"text": "Sometimes it's easier to point than to explain. Pick an element lets you click part of your page and send it to Claude, so it knows exactly what you mean.",
+					"seconds": 9.143938,
+					"speechEnd": 8.944,
+					"hash": "19172ae0a643d3b02bf20a380a5bb655c3906b256aacf2e689a55c716170f788",
+					"file": "s11.1.wav"
+				},
+				{
+					"n": 2,
+					"text": "Riley spent the summer interning at Initech, fixing the year 2038 bug, when old 32-bit clocks run out. I'll pick the Experience section and describe the job in plain words. Claude finds where the content lives and adds it, in the right order.",
+					"seconds": 14.969229,
+					"speechEnd": 14.709,
+					"hash": "c00fb203d0f17b8c7557ba06132ef6aed10e868eafa36d2cc34011c2ecbc4b3b",
+					"file": "s11.2.wav"
+				},
+				{
+					"n": 3,
+					"text": "There it is at the top of the list.",
+					"seconds": 2.482708,
+					"speechEnd": 2.323,
+					"hash": "b637255e31d45239eff50688476adb6c642a1f658ce422b9fa0305e99e3346f3",
+					"file": "s11.3.wav"
+				}
+			]
+		},
+		{
+			"id": "s12",
+			"title": "Claude packages it in a Docker container",
+			"beats": [
+				{
+					"n": 1,
+					"text": "Your workspace has Docker, so you can package your work the way it would ship. Most of the time you'll just ask Claude. I'll ask it to write a Dockerfile, build the image and run it.",
+					"seconds": 10.084333,
+					"speechEnd": 9.834,
+					"hash": "26b38708c0974a3d2621114d90221e1669cbf43b15aa4b599c36fb13cc5c8d8b",
+					"file": "s12.1.wav"
+				},
+				{
+					"n": 2,
+					"text": "You don't have to watch Claude work. Under your project on the left, each agent has a row that shows whether it's working, finished, or waiting for you. Meanwhile, I'll look around the site.",
+					"seconds": 10.502292,
+					"speechEnd": 10.232,
+					"hash": "9925af3ab7b04a5a67d1fe5f91bcc18955731cba3a0004c1d1d465c2dc05e32a",
+					"file": "s12.2.wav"
+				},
+				{
+					"n": 3,
+					"text": "When Claude finishes or needs you, a message pops up. Press F8 to jump to it from anywhere, even from inside a terminal.",
+					"seconds": 8.255771,
+					"speechEnd": 7.976,
+					"hash": "c3fcfe119a2d8cc315fa3e1b380f2da75408608527d74880ba7dcd70a2a92aff",
+					"file": "s12.3.wav"
+				},
+				{
+					"n": 4,
+					"text": "The Dockerfile has two stages: one with Node to build the site, and a small nginx image that only serves the result. Claude built it and started it on port 8080.",
+					"seconds": 10.815771,
+					"speechEnd": 10.576,
+					"hash": "a422b1cd7ef89076f891e9174e244b8a761ec6285de3b6421f0b08e8bc59205f",
+					"file": "s12.4.wav"
+				},
+				{
+					"n": 5,
+					"text": "Running shows the container's port, marked Docker, and Preview opens it just like the dev server. This is the built site, not the development version.",
+					"seconds": 9.300667,
+					"speechEnd": 9.151,
+					"hash": "4d39b28ca96ae9e933eb35c04e5e9542882f313dab7707126a01a4b0047c1130",
+					"file": "s12.5.wav"
+				}
+			]
+		},
+		{
+			"id": "s13",
+			"title": "Keep the README current with @, and run a command with !",
+			"beats": [
+				{
+					"n": 1,
+					"text": "Typing an at sign lets you point Claude at a file by name.",
+					"seconds": 4.102292,
+					"speechEnd": 3.822,
+					"hash": "f276eb0e7faa13225d10e277c245acf0449573b0aa3e10cc81e74d1a85f76e0e",
+					"file": "s13.1.wav"
+				},
+				{
+					"n": 2,
+					"text": "Here's a good habit: when the code changes, check the documentation still matches. I'll ask Claude to compare the README with what the site does now.",
+					"seconds": 8.804333,
+					"speechEnd": 8.604,
+					"hash": "224fed6a9525a0bbae26b0b431096190bb76792ca22820147c6708409db9b079",
+					"file": "s13.2.wav"
+				},
+				{
+					"n": 3,
+					"text": "It adds a line about the dark mode switch, and a section on building and running the Docker image.",
+					"seconds": 5.460667,
+					"speechEnd": 5.441,
+					"hash": "c9042006bac00832a99ce2640473d4956e6f4d139f91e936f31d2582e64bbb4b",
+					"file": "s13.3.wav"
+				},
+				{
+					"n": 4,
+					"text": "A slash at the start of a message lists Claude's commands. And if you want to run a quick command without leaving the chat, start your message with an exclamation mark. The output appears here, and Claude sees it with your next message.",
+					"seconds": 13.062292,
+					"speechEnd": 12.832,
+					"hash": "8ee8733e8e35a4075b60d2330bae6ef70e2adf8c5a8855a94b5459a3de79f1b6",
+					"file": "s13.4.wav"
+				}
+			]
+		},
+		{
+			"id": "s14",
+			"title": "Green again",
+			"beats": [
+				{
+					"n": 1,
+					"text": "Before we keep any of this, run the checks again.",
+					"seconds": 3.135771,
+					"speechEnd": 2.926,
+					"hash": "edc796813c083290f6bb4f0fdd4bee70081fad4d83dd51d52fee855e2aad5544",
+					"file": "s14.1.wav"
+				},
+				{
+					"n": 2,
+					"text": "Tests, lint and build all pass. Now it's safe to commit.",
+					"seconds": 4.5725,
+					"speechEnd": 4.393,
+					"hash": "c23d336904ad407551874a086ac918d86385edf677a98b0fe0669a3507285fe5",
+					"file": "s14.2.wav"
+				}
+			]
+		},
+		{
+			"id": "s15",
+			"title": "Keep Claude's memory fresh",
+			"beats": [
+				{
+					"n": 1,
+					"text": "Under Chat options is a meter for Claude's memory of this chat: how much of its context window we've used. Everything in the conversation gets sent again with each message, so a long chat costs more of your plan and Claude gets less sharp. From three quarters full, the meter says so.",
+					"seconds": 17.137396,
+					"speechEnd": 16.917,
+					"hash": "ae367eb01db7e71aa4c92ccc329d36f144096a197d2406641dc7909f587f062a",
+					"file": "s15.1.wav"
+				},
+				{
+					"n": 2,
+					"text": "You have three ways out. /compact squeezes the conversation down and keeps going. /handoff has Claude write a note about where things stand, which you review, and then starts fresh from that note. And /clear simply starts over.",
+					"seconds": 16.484333,
+					"speechEnd": 16.244,
+					"hash": "5159742398339d562c65d9b2b28cd5d23fc061e39eb75209119bd28c6d965754",
+					"file": "s15.2.wav"
+				},
+				{
+					"n": 3,
+					"text": "Committing is a new task, and Git already knows what changed, so I'll start fresh.",
+					"seconds": 5.460667,
+					"speechEnd": 5.241,
+					"hash": "e9c38525bd9214f415897bb018755111a355868c1ea177484adf23260c405373",
+					"file": "s15.3.wav"
+				}
+			]
+		},
+		{
+			"id": "s16",
+			"title": "Commit and push with Claude",
+			"beats": [
+				{
+					"n": 1,
+					"text": "Portikus never commits or pushes for you. When you're ready, that's your call, and here I'll ask Claude to do it. It looks at what changed and writes a commit message that says what we did.",
+					"seconds": 11.521083,
+					"speechEnd": 11.341,
+					"hash": "d4eabdfb7c0ad8c226ef524609460469882ce972332b258da2b3a95975598de3",
+					"file": "s16.1.wav"
+				},
+				{
+					"n": 2,
+					"text": "Even with a fresh chat, Claude reads what changed straight from Git. Notice it asks before it commits, and again before it pushes. Pushing sends your work to GitHub, where others can see it, so it's worth that second look.",
+					"seconds": 13.924333,
+					"speechEnd": 13.694,
+					"hash": "eb4a10e36aee931f2d737b6fcc1b4a1563cf88d535a49dc3ff9190f869447340",
+					"file": "s16.2.wav"
+				},
+				{
+					"n": 3,
+					"text": "Claude's changes are committed, so their marks in Files have cleared. Let's check that GitHub has the commit.",
+					"seconds": 6.165979,
+					"speechEnd": 5.986,
+					"hash": "20e4f96002d75f42b51f1e5cdfd0ab5f46f8594016fa088f00b839a24c57dff0",
+					"file": "s16.3.wav"
+				},
+				{
+					"n": 4,
+					"text": "The log shows it on origin's main branch, so it's on GitHub now.",
+					"seconds": 4.180667,
+					"speechEnd": 3.951,
+					"hash": "7f503ac19719ecfb98982fc736c978ab4d807dec27394c3139246f42c19e3aef",
+					"file": "s16.4.wav"
+				}
+			]
+		},
+		{
+			"id": "s17",
+			"title": "Watch your workspace",
+			"beats": [
+				{
+					"n": 1,
+					"text": "Monitor shows how hard your workspace is working, and which programs are using the most.",
+					"seconds": 5.303938,
+					"speechEnd": 5.124,
+					"hash": "49231336cbe2fb5928592f76ff34b773cea6bd24335813ebf678f84ba3f842ab",
+					"file": "s17.1.wav"
+				},
+				{
+					"n": 2,
+					"text": "Your workspace has limits on memory and disk, which your school sets. The status bar shows how close you are. If memory runs out, the biggest program is stopped, so if something runs away with your memory, end it here with Stop, and the programs it started if you tick the box. If Docker fills its storage, Reset Docker, under Your workspace, frees it without touching your projects.",
+					"seconds": 23.929229,
+					"speechEnd": 23.929,
+					"hash": "1683e3933bcaa215548931d3421fa6fad9928ccf835a79f0fe79304097adb9f7",
+					"file": "s17.2.wav"
+				}
+			]
+		},
+		{
+			"id": "s18",
+			"title": "Recovery points",
+			"beats": [
+				{
+					"n": 1,
+					"text": "Portikus quietly saves a copy of each project every fifteen minutes while it changes, and always before a Claude session starts. You find them in the project's menu, under Recovery points.",
+					"seconds": 11.703938,
+					"speechEnd": 11.474,
+					"hash": "a66473736eadda81112dfb85010a477499bc41a62dbe89e60e574524ab1e31e7",
+					"file": "s18.1.wav"
+				},
+				{
+					"n": 2,
+					"text": "If something goes badly wrong, pick a point and restore it, and the whole project goes back the way it was. Portikus saves where you are first, so you can change your mind. It's a safety net, not a replacement for Git.",
+					"seconds": 13.062292,
+					"speechEnd": 12.872,
+					"hash": "7ce0a5fd2ba6f636c7ae5a80159e72ba2e5838928d647ae0c7ef5f3c3f93ad12",
+					"file": "s18.2.wav"
+				}
+			]
+		},
+		{
+			"id": "s19",
+			"title": "Share with your instructor",
+			"beats": [
+				{
+					"n": 1,
+					"text": "If you're stuck and want your instructor to look, share the project. They can see its files, its Git changes and your check results, but never your terminals or secret files, and they can't change anything. Sharing ends on its own after a day, or when you stop it.",
+					"seconds": 16.327604,
+					"speechEnd": 16.058,
+					"hash": "973a88738a8e8657977d3d52a37940a4b6b2c59ac88c0046eefb42de3d1bafa4",
+					"file": "s19.1.wav"
+				}
+			]
+		},
+		{
+			"id": "s20",
+			"title": "Leaving for the day",
+			"beats": [
+				{
+					"n": 1,
+					"text": "When you close the tab, your workspace keeps running for a while, then stops to save resources. Your files are kept. If you want Claude to keep working while you're away, Keep running holds it on until a time you choose.",
+					"seconds": 13.219042,
+					"speechEnd": 12.989,
+					"hash": "4544f1bb923d2286518b5c8633bcc675a778d7b55a907668e583056889c251a1",
+					"file": "s20.1.wav"
+				}
+			]
+		},
+		{
+			"id": "end",
+			"title": "End card",
+			"beats": [
+				{
+					"n": 1,
+					"text": "That's a first session in Portikus. The Student guide, under Help, covers everything we saw and more. Have fun building.",
+					"seconds": 8.099042,
+					"speechEnd": 7.829,
+					"hash": "f3000f5fec73efbc0734481eb8a98cf0f44f2bedfd3596e0f49f27a655b6f942",
+					"file": "end.1.wav"
+				}
+			]
+		}
+	]
+}

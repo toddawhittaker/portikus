@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<style>
+@font-face{font-family:"Public Sans";src:url(../../../packages/ui/src/fonts/PublicSans-Variable.woff2) format("woff2");font-weight:100 900}
+:root{--tile:#23857a;--spark:#f4b942;--stone:#fffaf0;--ink:#0c1413}
+*{margin:0;box-sizing:border-box}
+html,body{width:1280px;height:720px;overflow:hidden;background:var(--ink)}
+body{font-family:"Public Sans",sans-serif;position:relative;
+  background:
+    radial-gradient(900px 600px at 85% 30%,rgba(35,133,122,.55),transparent 70%),
+    radial-gradient(500px 400px at 10% 100%,rgba(244,185,66,.18),transparent 70%),
+    linear-gradient(160deg,#0f1c1a 0%,#0a1110 100%)}
+.shot{position:absolute;border-radius:14px;overflow:hidden;
+  box-shadow:0 30px 70px rgba(0,0,0,.65),0 0 0 2px rgba(255,250,240,.12)}
+.shot img{display:block;width:100%}
+.diff{width:700px;right:-30px;top:438px;transform:rotate(2.5deg)}
+.plan{width:730px;right:36px;top:96px;transform:rotate(-2deg)}
+.plan::after{content:"";position:absolute;inset:0;border-radius:14px;box-shadow:inset 0 0 0 3px var(--spark)}
+.left{position:absolute;left:64px;top:60px;width:520px}
+.brand{height:52px;display:block;margin-bottom:56px}
+h1{color:var(--stone);font-weight:850;font-size:92px;line-height:.98;letter-spacing:-2.5px}
+h1 em{font-style:normal;color:var(--spark);display:block}
+.sub{margin-top:30px;display:inline-flex;align-items:center;gap:14px;
+  background:var(--tile);color:var(--stone);font-weight:750;font-size:34px;
+  padding:14px 26px;border-radius:999px;box-shadow:0 10px 30px rgba(0,0,0,.4)}
+.sub b{display:inline-grid;place-items:center;width:40px;height:40px;border-radius:50%;
+  background:var(--stone);color:var(--tile);font-size:20px;padding-left:4px}
+</style></head><body>
+<div class="shot diff"><img src="diff.png" alt=""></div>
+<div class="shot plan"><img src="plan.png" alt=""></div>
+<div class="left">
+  <img class="brand" src="../../../design/system/assets/Logos/portikus-wordmark-paper.svg" alt="Portikus">
+  <h1>Claude Code<em>in your browser</em></h1>
+  <div class="sub"><b>▶</b>First session, 11 min</div>
+</div>
+</body></html>

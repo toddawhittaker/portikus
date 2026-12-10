@@ -32,6 +32,7 @@ does belong under `docs/`, cited by file and section, never here.
 - `docs/BROWSER-HANDLING.md`: application preview and the URL broker for
   CLI browser requests (Epics 8 and 9).
 - `docs/adr/`: decision records, one for any choice a reader asks "why" of.
+- `docs/video/`: the walk-through video; its script is `e2e/demo/STORYBOARD.md`.
 
 Before implementing any subsystem, read the SPEC.md and STACK.md sections
 that cover it. Cite sections by number in prompts, commits, and reports.
@@ -130,7 +131,8 @@ Orchestration rules:
 - Running an epic (task PRs and how they land, which reviewers run, the
   fold, the epic PR) follows the `epic-run` skill; a code quality audit
   follows `refactor-audit`; slow CI follows `ci-speed`; deploying to the
-  lab VM follows `lab-deploy`.
+  lab VM follows `lab-deploy`; changing the walk-through video follows
+  `demo-video`.
 
 ## Design defaults
 

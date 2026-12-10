@@ -31,7 +31,7 @@ dex_font_matches() {
 }
 
 shellcheck_all() {
-  find . -name '*.sh' -not -path './node_modules/*' -not -path './dist/*' -not -path './.claude/*' -print0 | xargs -0 shellcheck \
+  find . -name '*.sh' -not -path './node_modules/*' -not -path './dist/*' -not -path './.claude/*' -not -path './.cache/*' -print0 | xargs -0 shellcheck \
     && shellcheck packaging/debian/config packaging/scripts/* packaging/bin/portikus packaging/incus/incus-check packaging/backup/backup-key infra/host/portikus-backup-export
 }
 

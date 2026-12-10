@@ -48,3 +48,7 @@ terraform.tfvars
 
 # The resume point of unfinished work; local to one machine
 /HANDOFF.md
+
+# Local caches: the demo video take, frames and narration
+.cache/
+__pycache__/
