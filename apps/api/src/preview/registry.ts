@@ -12,7 +12,7 @@ import type { Kysely } from "kysely";
 import WebSocketClient, { type RawData } from "ws";
 import { AgentCallError, type AgentClient, agentClientFor } from "../agent-client.js";
 import { portAllowed } from "./policy.js";
-import { ReadBudget } from "./read-budget.js";
+import { AGENT_FRAME_RATE, ReadBudget } from "./read-budget.js";
 import { revokeWorkspacePreviewSessions } from "./store.js";
 
 /** How often the registry looks for workspaces that started or stopped. */
@@ -403,11 +403,14 @@ export function createListeningRegistry(deps: RegistryDeps): ListeningRegistry {
 		});
 
 		// Frames past the read budget wait here while the socket is paused, so
-		// TCP holds a flood back in the agent and none is lost. The queue holds
-		// at most what the socket had read before the pause (SPEC.md §24.2).
+		// TCP holds a flood back in the agent and none is lost. The library still
+		// delivers every frame of the chunk it had already read, which can be
+		// thousands of tiny ones, so a queue past the burst ends the connection
+		// and the agent reconnects (SPEC.md §24.2).
 		const waiting: RawData[] = [];
 		let resumeTimer: NodeJS.Timeout | null = null;
 		let warned = false;
+		let overflowed = false;
 		const drain = (): void => {
 			while (waiting.length > 0) {
 				if (entry.closed || entry.socket !== socket) return;
@@ -436,8 +439,22 @@ export function createListeningRegistry(deps: RegistryDeps): ListeningRegistry {
 		};
 
 		socket.on("message", (raw: RawData) => {
+			// The rest of the chunk that overflowed still arrives after terminate.
+			if (overflowed) return;
 			waiting.push(raw);
-			if (!resumeTimer) drain();
+			if (!resumeTimer) {
+				drain();
+				return;
+			}
+			if (waiting.length > AGENT_FRAME_RATE.burst) {
+				logger.warn(
+					{ workspaceId },
+					"agent frames queued past the burst while paused; connection closed",
+				);
+				overflowed = true;
+				waiting.length = 0;
+				socket.terminate();
+			}
 		});
 
 		socket.on("error", () => {

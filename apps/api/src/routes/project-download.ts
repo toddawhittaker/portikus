@@ -45,6 +45,9 @@ export function registerProjectDownloadRoute(
 		// A browser that gives up must not leave the agent walking the tree.
 		const gone = new AbortController();
 		reply.raw.once("close", () => gone.abort());
+		// A browser that left during the awaits before this point has already
+		// closed, and will not say so again.
+		if (reply.raw.destroyed) gone.abort();
 		let checked: Response;
 		try {
 			checked = await agent.fetchRaw(
@@ -113,6 +116,7 @@ export function registerProjectDownloadRoute(
 		// A browser that gives up must not leave the agent zipping.
 		const cancel = new AbortController();
 		reply.raw.once("close", () => cancel.abort());
+		if (reply.raw.destroyed) cancel.abort();
 		let upstream: Response;
 		try {
 			upstream = await agent.downloadProject(row.slug, subPaths, cancel.signal);
