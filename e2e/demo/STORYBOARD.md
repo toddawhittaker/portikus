@@ -73,9 +73,14 @@ A small private repository made for the video,
 one-page personal portfolio for a made-up student, **Riley Chen**, a
 third-year computer science undergraduate (he/him).
 
-- Vite and TypeScript. The page's content lives in `src/data/resume.ts`:
-  an About blurb, an Experience list (jobs and responsibilities) and a
-  Projects list. `src/render.ts` turns it into the page.
+- Vite and TypeScript, with the Inter font. The page's content lives in
+  `src/data/resume.ts`: name, headline, contact line, an About section,
+  an Experience timeline (each job has a title, employer, location,
+  dates and points), Projects cards, Education and Skills.
+  `src/render.ts` turns it into the page. Riley studies at Franklin
+  University in Columbus, Ohio (Todd's institution).
+- A profile photo, `src/assets/riley-chen.jpg`: an invented person made
+  by Codex's image generator, shown as a circle beside his name.
 - The Experience list holds two older jobs, both before summer 2026, so
   the internship added in scene 11 goes on top.
 - Vitest tests check that every job and project appears and that jobs are
@@ -333,7 +338,8 @@ the preview; clicks the new switch; the site flips to light and back.
 
 *On screen:* preview toolbar, **Pick an element**; clicks the Experience
 section. It lands in the chat. Types: `Add my summer internship:
-Software Engineering Intern at Initech, May to August 2026. I fixed
+Software Engineering Intern at Initech in Austin, Texas, May to August
+2026. I fixed
 Y2K38 bugs, moving 32-bit timestamps to 64-bit in the billing system,
 and wrote tests that set the clock to 2038.` Claude's turn sped up. The
 preview reloads with the internship at the top of the list.
