@@ -359,6 +359,27 @@ dbDescribe("runOperation as a signed-in person", () => {
 		]);
 	});
 
+	test("the assistant.used row keeps the user agent masked and cut short", async () => {
+		const planted = `portikus_${"Z".repeat(43)}`;
+		const result = await runOperation(
+			server,
+			testDb.db,
+			{
+				...asPerson(world.instructor),
+				userAgent: `browser/2 Bearer ${planted} ${"x".repeat(400)}`,
+			},
+			"courses.list",
+			{},
+		);
+		expect(result.ok).toBe(true);
+		const [row] = await auditRows("assistant.used");
+		const metadata = row?.metadata as { userAgent?: string } | undefined;
+		const userAgent = metadata?.userAgent ?? "";
+		expect(userAgent.startsWith("browser/2 Bearer [secret removed] ")).toBe(true);
+		expect(userAgent).toHaveLength(200);
+		expect(JSON.stringify(row)).not.toContain(planted);
+	});
+
 	test("the same change made in the browser says via session", async () => {
 		const answer = await overHttp(
 			world.instructor,

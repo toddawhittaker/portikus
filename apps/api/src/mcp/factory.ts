@@ -1,8 +1,8 @@
 import { McpServer, type McpServerFactory } from "@modelcontextprotocol/server";
 import { auditArrival, type Database, recordAudit } from "@portikus/db";
-import { maskSecrets } from "@portikus/observability";
 import type { FastifyInstance } from "fastify";
 import type { Kysely } from "kysely";
+import { auditedUserAgent } from "../audited-user-agent.js";
 import { OPERATIONS, type Operation, operationByName } from "../catalog/index.js";
 import { runOperation } from "../catalog/run.js";
 import { splitKey } from "../route-policy.js";
@@ -37,9 +37,6 @@ function annotationsOf(operation: Operation) {
 	if (operation.risk === "read") return { readOnlyHint: true };
 	return { readOnlyHint: false, destructiveHint: operation.risk === "destructive" };
 }
-
-/** The most of a caller's user agent a denied row keeps. */
-const USER_AGENT_MAX = 200;
 
 /**
  * What a denied row says the call asked for: a catalog name as given, and
@@ -76,10 +73,7 @@ function runner(app: FastifyInstance, db: Kysely<Database>, caller: McpCaller): 
 						...namedOperation(name),
 						...metadata,
 						ip: caller.ip,
-						userAgent:
-							caller.userAgent === undefined
-								? null
-								: maskSecrets(caller.userAgent).slice(0, USER_AGENT_MAX),
+						userAgent: auditedUserAgent(caller.userAgent),
 					},
 				}),
 			);

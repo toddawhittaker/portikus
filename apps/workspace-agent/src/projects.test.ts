@@ -769,9 +769,24 @@ test("a symlink to a file past the download cap is refused", async () => {
 	await symlink("big.bin", join(alpha, "link.bin"));
 	await expect(
 		withProject(homeDir, "alpha", (project) =>
-			checkProjectDownload(project, ["link.bin"]),
+			checkProjectDownload(project, ["link.bin"], new AbortController().signal),
 		),
 	).rejects.toMatchObject({ code: "FILE_TOO_LARGE" });
+});
+
+test("a size check stops walking once its caller hangs up", async () => {
+	const alpha = join(projectsRoot, "alpha");
+	for (let n = 0; n < 50; n += 1) {
+		await mkdir(join(alpha, `d${n}`), { recursive: true });
+		await writeFile(join(alpha, `d${n}`, "a.txt"), "a\n");
+	}
+	const controller = new AbortController();
+	const checking = withProject(homeDir, "alpha", (project) =>
+		checkProjectDownload(project, [], controller.signal),
+	);
+	// The walk is still under way: the call has only begun opening the project.
+	controller.abort();
+	await expect(checking).rejects.toThrow(/aborted/);
 });
 
 test("the project archive route refuses a project past the cap with FILE_TOO_LARGE", async () => {

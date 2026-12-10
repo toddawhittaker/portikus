@@ -3,6 +3,7 @@ import { ASSISTANT_MARK, auditArrival, type Database, recordAudit } from "@porti
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import type { Kysely } from "kysely";
 import { MCP_RUN_MARK } from "../api-keys/gate.js";
+import { auditedUserAgent } from "../audited-user-agent.js";
 import { splitKey } from "../route-policy.js";
 import { operationByName } from "./index.js";
 
@@ -130,7 +131,7 @@ async function auditAssistantCall(
 					status,
 					code: refusalCode(response),
 					ip: caller.ip,
-					userAgent: caller.userAgent ?? null,
+					userAgent: auditedUserAgent(caller.userAgent),
 				},
 			}),
 		);

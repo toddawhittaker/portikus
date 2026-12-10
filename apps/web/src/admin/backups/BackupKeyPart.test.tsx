@@ -2,7 +2,8 @@ import type { AdminBackups, BackupKeyStatus } from "@portikus/contracts";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { setStepUpPrompt } from "../../api/stepUpPrompt.js";
-import { json, renderApp, stubFetch, USER } from "../../test-utils.js";
+import { json, renderApp, renderWithQuery, stubFetch, USER } from "../../test-utils.js";
+import { BackupsTab } from "./BackupsTab.js";
 
 /**
  * The Backups tab's backup key on a server that backs itself up (ADR 0044):
@@ -390,6 +391,56 @@ test("the not-downloaded reminder is an attention row with its action, not a pla
 	expect(reminder.classList.contains("pk-attention")).toBe(true);
 	expect(reminder.classList.contains("pk-card")).toBe(false);
 	expect(within(reminder).getByTestId("backup-key-download")).toBeTruthy();
+});
+
+test("a host's first report during an upload keeps the dialog and its success message", async () => {
+	// The page starts as "not connected"; the host reports while the key is going up.
+	let served: AdminBackups = {
+		...HOST,
+		host: null,
+		hostReportedAt: null,
+		hostStale: true,
+	};
+	let finishUpload: () => void = () => {};
+	const uploadHeld = new Promise<void>((resolve) => {
+		finishUpload = resolve;
+	});
+	stubFetch(async (url, init) => {
+		const method = init?.method ?? "GET";
+		if (url === "/auth/me") return json(200, { ...USER, role: "administrator" });
+		if (url === "/admin/backups") return json(200, served);
+		if (url === "/me/step-up") return json(200, stepUp);
+		if (url === "/admin/backups/key" && method === "GET") return json(200, status());
+		if (url === "/admin/backups/key" && method === "POST") {
+			await uploadHeld;
+			return json(200, {
+				outcome: "installed",
+				replacedRecipient: null,
+				key: status({ recipient: OTHER }),
+			});
+		}
+		return json(200, {});
+	});
+	const queryClient = renderWithQuery(<BackupsTab />);
+	fireEvent.click(await screen.findByTestId("backup-key-upload"));
+	const dialog = await screen.findByTestId("backup-key-upload-dialog");
+	chooseFile(dialog, KEY_TEXT);
+	const confirm = within(dialog).getByTestId("dialog-confirm");
+	await waitFor(() => expect(confirm.getAttribute("aria-disabled")).toBeNull());
+	fireEvent.click(confirm);
+
+	// The layout switches while the upload is in flight.
+	served = HOST;
+	await queryClient.refetchQueries({ queryKey: ["admin", "backups"] });
+	await screen.findByTestId("backups-status");
+	expect(screen.queryByTestId("backups-not-connected")).toBeNull();
+	expect(screen.getByTestId("backup-key-upload-dialog")).toBe(dialog);
+
+	finishUpload();
+	expect(await screen.findByText("Backup key uploaded")).toBeTruthy();
+	await waitFor(() =>
+		expect(screen.queryByTestId("backup-key-upload-dialog")).toBeNull(),
+	);
 });
 
 describe("the export's own proof (SPEC.md section 5.3)", () => {

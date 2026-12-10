@@ -234,18 +234,41 @@ test("a service carries the command line when /proc has one", async () => {
 	const services = await monitorFor().refresh();
 	expect(services[0]?.process).toEqual({
 		pid: 42,
-		command: "MainThread",
+		command: "python",
 		commandLine: "python server.py",
 	});
 });
 
-test("a system listener carries no command line, even one the student's uid runs", async () => {
+test("a student's Node server is labelled node, not the thread name MainThread", async () => {
+	await writeProcNet([HEADER, row("0100007F:1388", "0A", "34567")].join("\n"));
+	await fakeProcess(42, "MainThread", [34567], "node\x00server.js\x00");
+	const services = await monitorFor().refresh();
+	expect(services[0]?.process).toEqual({
+		pid: 42,
+		command: "node",
+		commandLine: "node server.js",
+	});
+});
+
+test("the label is the program's basename, without its path or arguments", async () => {
+	await writeProcNet([HEADER, row("0100007F:1388", "0A", "34567")].join("\n"));
+	await fakeProcess(
+		42,
+		"MainThread",
+		[34567],
+		"/usr/local/bin/node\x00--token\x00s3cret\x00app.js\x00",
+	);
+	const services = await monitorFor().refresh();
+	expect(services[0]?.process?.command).toBe("node");
+});
+
+test("a system listener keeps its process name and carries no command line, even one the student's uid runs", async () => {
 	await writeProcNet([HEADER, row("0100007F:1F90", "0A", "34567")].join("\n"));
 	// The agent itself runs as the student but is a system listener.
-	await fakeProcess(42, "node", [34567], "node\x00agent.js\x00");
+	await fakeProcess(42, "MainThread", [34567], "node\x00agent.js\x00");
 	const services = await monitorFor({ selfPid: 42 }).refresh();
 	expect(services[0]?.system).toBe(true);
-	expect(services[0]?.process).toEqual({ pid: 42, command: "node" });
+	expect(services[0]?.process).toEqual({ pid: 42, command: "MainThread" });
 });
 
 test("a Docker listener carries no command line", async () => {
