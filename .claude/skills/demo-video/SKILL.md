@@ -33,9 +33,12 @@ those files.
   if typing sound and picture drift over 150 ms.
 - `e2e/demo/sounds/`: the typing recording, Dustin Davis's CC0 clip at 15
   keys a second (Todd's pick); sources in `SOURCES.md`.
-- `docs/video/`: the committed video, `.srt` subtitles, `chapters.txt`, and
+- `docs/video/`: the committed video, `.srt` subtitles, `chapters.txt`,
   the README's poster frame `portikus-walkthrough-poster.jpg` (the top of
-  README.md links them).
+  README.md links them), and the YouTube thumbnail `portikus-thumbnail.png`.
+- `e2e/demo/thumbnail/`: the thumbnail's source. `thumb.html` lays out two
+  crops of the video, `plan.png` (Claude's plan card, scene 9) and
+  `diff.png` (the diff, scene 10), beside the title; `shot.mjs` renders it.
 
 ## The edit loop
 
@@ -56,7 +59,17 @@ those files.
    `e2e/demo/narration/final/` as real files (not hard links), with the
    manifest's `file` paths made relative and each entry's `hash` kept, then
    format it with `pnpm exec biome format --write` so lint passes.
-8. Commit, staging paths explicitly, and open a pull request.
+   Make a new poster with `ffmpeg -ss <seconds> -i <video> -frames:v 1
+   -vf scale=1280:-1 -q:v 2 docs/video/portikus-walkthrough-poster.jpg`
+   (under 300 KB), choosing a frame that shows the workspace well.
+8. If the plan card or the diff changed, remake the thumbnail: pull a full
+   1920 x 1080 frame of each with ffmpeg (as above, without the scale),
+   crop it to the part worth showing (`-vf crop=w:h:x:y`, about 1060 x 440
+   for the plan and 1080 x 330 for the diff), save the crops over
+   `e2e/demo/thumbnail/plan.png` and `diff.png`, then run
+   `node e2e/demo/thumbnail/shot.mjs` from the repository root. Look at
+   the result before committing it.
+9. Commit, staging paths explicitly, and open a pull request.
 
 ## Remix-only fixes, without a new take
 

@@ -22,6 +22,7 @@
 				"e2e/demo/playwright.config.ts",
 				"e2e/demo/*.take.ts",
 				"e2e/demo/*.test.ts",
+				"e2e/demo/thumbnail/shot.mjs",
 				"scripts/model-check/run.ts",
 				"scripts/model-check/dry-run/playwright.config.ts",
 				"scripts/model-check/dry-run/*.dryrun.ts"
