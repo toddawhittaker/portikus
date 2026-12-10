@@ -13,8 +13,8 @@ Status: draft for review. No code is written yet.
 
 ## How it gets made
 
-The recording method comes from Foreman's demo
-([../foreman/e2e/demo/](../../../foreman/e2e/demo/)), with two changes:
+The recording method comes from Foreman's demo (`e2e/demo/` in the
+separate Foreman project), with two changes:
 narration instead of music, and no on-screen captions.
 
 1. **A Playwright spec drives the real app** (`e2e/demo/walkthrough.take.ts`).
