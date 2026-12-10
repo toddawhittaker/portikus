@@ -44,11 +44,11 @@ export function spanSpeed(real: number, talkLeft: number): number {
 	return real / fastSpeed <= longest ? fastSpeed : real / longest;
 }
 
-// The freeze-frame hold that tops the silence between one scene's last
-// words, ending at video second `speechEnd`, and the next scene's first beat,
-// at `nextBeat`, up to `pause` seconds. A longer silence is left alone.
-export function pauseHold(speechEnd: number, nextBeat: number, pause: number): number {
-	return Math.max(pause - (nextBeat - speechEnd), 0);
+// How much longer the silence from the last words, ending at video second
+// `speechEnd`, to the next beat at `next` must last to reach `least`
+// seconds: a hold or wait that tops it up. A longer silence is left alone.
+export function topUp(speechEnd: number, next: number, least: number): number {
+	return Math.max(least - (next - speechEnd), 0);
 }
 
 // The page's clock as drawn by the overlay: two greys, the milliseconds as

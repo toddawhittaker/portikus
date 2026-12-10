@@ -4,11 +4,11 @@ import { test } from "node:test";
 import {
 	fastSpeed,
 	lateBy,
-	pauseHold,
 	quietTail,
 	readClock,
 	showFrames,
 	spanSpeed,
+	topUp,
 	VideoClock,
 } from "./clock.ts";
 
@@ -115,12 +115,17 @@ test("a frame's time on screen runs to the next frame's", () => {
 });
 
 test("a pause between scenes is topped up to its length by a hold", () => {
-	assert.equal(pauseHold(100, 100.5, 2), 1.5);
-	assert.equal(pauseHold(100, 100, 2.5), 2.5);
+	assert.equal(topUp(100, 100.5, 2), 1.5);
+	assert.equal(topUp(100, 100, 2.5), 2.5);
 });
 
 test("a silence already as long as the pause, or longer, gets no hold", () => {
-	assert.equal(pauseHold(100, 102, 2), 0);
-	assert.equal(pauseHold(100, 104, 2), 0);
-	assert.equal(pauseHold(100, 100.3, 0), 0);
+	assert.equal(topUp(100, 102, 2), 0);
+	assert.equal(topUp(100, 104, 2), 0);
+	assert.equal(topUp(100, 100.3, 0), 0);
+});
+
+test("a beat said right after the last words waits out the breath", () => {
+	assert.ok(Math.abs(topUp(100, 100.1, 0.6) - 0.5) < 1e-9);
+	assert.equal(topUp(100, 100.8, 0.6), 0);
 });

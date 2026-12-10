@@ -39,7 +39,11 @@ card() { # ID SECONDS
     -c:v libx264 -preset slow -crf 16 -r 60 "card-$1.mp4"
 }
 
-title=$(card_seconds title)
+# The title card also leaves the recorder's breath (timeline.json) after its
+# words before the walk-through's first beat.
+title_speech=$(jq -r '[.scenes[] | select(.id == "title") | .beats[] | .speechEnd // .seconds] | add // 0' "$manifest")
+title=$(awk -v c="$(card_seconds title)" -v s="$title_speech" -v b="$(jq -r '.breath // 0' timeline.json)" \
+  'BEGIN { t = s + b; print (t > c ? t : c) }')
 end_card=$(card_seconds end)
 card title "$title"
 card end "$end_card"

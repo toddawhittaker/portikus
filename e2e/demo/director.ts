@@ -7,14 +7,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CDPSession, Locator, Page } from "@playwright/test";
-import {
-	lateBy,
-	pauseHold,
-	readClock,
-	showFrames,
-	spanSpeed,
-	VideoClock,
-} from "./clock";
+import { lateBy, readClock, showFrames, spanSpeed, topUp, VideoClock } from "./clock";
 
 // Before a hold, the ripple, a key's sound and the last frame settle.
 const settleMs = 600;
@@ -90,6 +83,8 @@ export class Director {
 		private readonly out: string,
 		// Each scene's narration clips, beat 1 first; empty without narration.
 		private readonly clips: Map<string, Clip[]>,
+		// The least silence, in seconds, from one beat's last words to the next beat.
+		private readonly breath: number,
 	) {
 		this.page = page;
 	}
@@ -195,12 +190,17 @@ export class Director {
 		if (this.inFast)
 			throw new Error(`${scene.id}: beat ${n} would start inside a sped-up span`);
 		const previous = scene.beats.at(-1);
-		if (this.record && previous) await this.untilBeatEnds(scene.id, previous);
+		if (this.record && previous) {
+			await this.untilBeatEnds(scene.id, previous);
+			const speechEnd = this.clips.get(scene.id)?.[previous.n - 1]?.speechEnd ?? 0;
+			const wait = topUp(this.at(previous.t) + speechEnd, this.at(now()), this.breath);
+			if (wait > 0) await this.wait(wait * 1000);
+		}
 		const t = now();
 		const pause = this.pause;
 		if (n === 1 && pause) {
 			this.pause = undefined;
-			const hold = pauseHold(
+			const hold = topUp(
 				this.at(pause.last.t) + pause.speechEnd,
 				this.at(t),
 				pause.seconds,
@@ -444,6 +444,7 @@ export class Director {
 			heavyKeys: this.heavyKeyTimes.map(at),
 			bursts: this.bursts.map((b) => ({ start: at(b.t), box: b.box })),
 			clockMark,
+			breath: this.breath,
 			holds: this.clock.holds.map((h) => ({
 				start: at(h.t),
 				seconds: Number(h.seconds.toFixed(3)),

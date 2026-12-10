@@ -70,6 +70,11 @@ const pauseAfter: Record<string, number> = {
 	s19: 2,
 };
 
+// The least silence, in seconds, from one beat's last words to the next beat
+// in a scene, and after the title card's words; build.sh reads it from
+// timeline.json.
+const breath = 0.6;
+
 test("the student walk-through", async ({ browser }) => {
 	test.setTimeout(90 * 60_000);
 	for (const dir of ["shots", "frames"]) {
@@ -109,7 +114,7 @@ test("the student walk-through", async ({ browser }) => {
 				`demo: git diff request failed at ${new Date().toISOString()}: ${r.failure()?.errorText}`,
 			);
 	});
-	const d = new Director(page, record, out, clips);
+	const d = new Director(page, record, out, clips, breath);
 	try {
 		await page.goto(
 			`/workspaces/${take.workspaceId}/projects/${take.projects["lab-02-html"]}`,

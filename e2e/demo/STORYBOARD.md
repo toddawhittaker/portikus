@@ -78,6 +78,8 @@ narration instead of music, and no on-screen captions.
      seconds of silence (two and a half before Claude arrives in scene
      8), made by holding its last frame; scenes that flow into the next
      have none. The list is `pauseAfter` in `walkthrough.take.ts`.
+     Within a scene, and after the title card, a beat starts at least
+     `breath` (0.6 s) after the last one's words end.
 5. **Slow waits are sped up.** A wait wrapped in `d.fast(...)` plays eight
    times faster (`npm install`, a Claude turn). The narration keeps
    talking over it at normal speed, and the narrator says so. If the wait
