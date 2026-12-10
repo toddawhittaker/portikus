@@ -333,7 +333,7 @@ test("the Settings tab shows a settings read failure", async () => {
 	).toContain("These settings could not be loaded.");
 });
 
-test("a student sent to /admin lands on the not-authorized page", async () => {
+test("a student sent to /admin is told the page is for administrators", async () => {
 	stubFetch((url) => {
 		if (url === "/auth/me") return json(200, USER);
 		if (url === "/admin/notifications") {
@@ -348,7 +348,9 @@ test("a student sent to /admin lands on the not-authorized page", async () => {
 
 	const { router } = renderApp("/admin");
 
-	await waitFor(() => expect(router.state.location.pathname).toBe("/not-authorized"));
+	await waitFor(() =>
+		expect(router.state.location.pathname).toBe("/for-administrators"),
+	);
 });
 
 test("the page title names the tab (SPEC.md section 20.1)", async () => {
