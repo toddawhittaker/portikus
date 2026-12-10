@@ -662,7 +662,8 @@ export const claudeScenes: Scene[] = [
 				await d.point(choice, 500);
 				await d.wait(900);
 			}
-			await d.wait(1000);
+			// The dialog stays up until the narrator has finished with it.
+			await d.hold();
 			await d.press("Escape");
 			await dialog.waitFor({ state: "detached" });
 			await d.linger(1500);
