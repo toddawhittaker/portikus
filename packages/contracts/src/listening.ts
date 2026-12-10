@@ -29,7 +29,10 @@ export const ListeningService = z.object({
 	process: z
 		.object({
 			pid: z.number().int().optional(),
-			/** `/proc/<pid>/comm`. A thread name, so Python often reads MainThread. */
+			/**
+			 * The student's own process: the program name from its command line.
+			 * Any other: `/proc/<pid>/comm`, a thread name that Node reads as MainThread.
+			 */
 			command: z.string().optional(),
 			/**
 			 * `/proc/<pid>/cmdline` with the NUL separators turned into spaces.
