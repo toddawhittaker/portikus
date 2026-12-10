@@ -255,6 +255,8 @@ export const tourScenes: Scene[] = [
 			await d.wait(600);
 			await openFile(d, "README.md");
 			await p.getByTestId("markdown-preview").first().waitFor();
+			// The preview stays on screen until the narrator has finished with it.
+			await d.hold();
 			// The beat names resume.ts, so it starts once the file is on screen.
 			await openFile(d, "src/data/resume.ts");
 			const job = editor(p)
