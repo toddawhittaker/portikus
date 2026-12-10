@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Narration tooling for the Portikus walk-through video (see ../STORYBOARD.md).
 
-  draft      voice every scene with the free local Kokoro voice
-  final      voice every scene with ElevenLabs (spends paid credit)
+  draft      voice every beat with the free local Kokoro voice
+  final      voice every beat with ElevenLabs (spends paid credit)
+
+A beat is one paragraph of a scene's narration, voiced as its own clip, so
+the recorder can start it when its action begins (STORYBOARD.md, "Beats").
   subtitles  write the .srt file and the YouTube chapter list
 
 Only `draft` needs the Kokoro virtual environment; it re-runs itself inside it.
@@ -35,7 +38,6 @@ KOKORO_VOICE = "am_fenrir"
 KOKORO_SPEED = 1.16
 KOKORO_RATE = 24000
 SENTENCE_GAP = 0.45
-PARAGRAPH_GAP = 0.8
 ESPEAK_LIBRARY = "/usr/lib/x86_64-linux-gnu/libespeak-ng.so.1"
 ESPEAK_DATA = "/usr/lib/x86_64-linux-gnu/espeak-ng-data"
 
@@ -55,7 +57,7 @@ OUTPUT_RATE = 48000
 CUE_LINE_WIDTH = 42
 MIN_CHAPTER_SECONDS = 10
 MIN_CHAPTERS = 3
-SPECIAL_CHAPTER_TITLES = {"title": "Introduction", "end": "Wrapping up"}
+SPECIAL_CHAPTER_TITLES = {"end": "Wrapping up"}
 
 BOLD = re.compile(r"\*\*(.+?)\*\*(,?)")
 HEADING = re.compile(r"^### (?:(Title card)|(End card)|(\d+)\. (.+?))(?: \(\d+ s\))?$")
@@ -68,6 +70,21 @@ class Scene:
     id: str
     title: str
     paragraphs: list[str]  # raw Markdown, one string per paragraph
+
+
+@dataclass
+class Beat:
+    scene: Scene
+    n: int  # 1-based, in storyboard paragraph order
+    paragraph: str  # raw Markdown
+
+    @property
+    def id(self) -> str:
+        return f"{self.scene.id}.{self.n}"
+
+
+def beats_of(scenes: list[Scene]) -> list[Beat]:
+    return [Beat(scene, n, p) for scene in scenes for n, p in enumerate(scene.paragraphs, 1)]
 
 
 # ---------------------------------------------------------------- storyboard
@@ -174,17 +191,26 @@ def publish(store_file: Path, out_file: Path) -> None:
 
 
 def write_manifest(mode: str, scenes: list[Scene], out_dir: Path, stores: dict[str, Path]) -> Path:
+    """Publish each beat's clip as <scene>.<n>.wav and list them by scene."""
     entries = []
+    kept = set()
     for scene in scenes:
-        clip = out_dir / f"{scene.id}.wav"
-        publish(stores[scene.id], clip)
-        entries.append({
-            "id": scene.id,
-            "title": scene.title,
-            "text": plain_text(scene.paragraphs),
-            "seconds": probe_seconds(clip),
-            "file": str(clip),
-        })
+        beats = []
+        for beat in beats_of([scene]):
+            clip = out_dir / f"{beat.id}.wav"
+            publish(stores[beat.id], clip)
+            kept.add(clip.name)
+            beats.append({
+                "n": beat.n,
+                "text": plain_paragraph(beat.paragraph),
+                "seconds": probe_seconds(clip),
+                "file": str(clip),
+            })
+        entries.append({"id": scene.id, "title": scene.title, "beats": beats})
+    # Clips from an older script, such as whole-scene ones, would only mislead.
+    for old in out_dir.glob("*.wav"):
+        if old.name not in kept:
+            old.unlink()
     manifest = out_dir / "manifest.json"
     manifest.write_text(json.dumps({"mode": mode, "scenes": entries}, indent=2) + "\n")
     return manifest
@@ -197,15 +223,14 @@ def load_scenes() -> list[Scene]:
 # --------------------------------------------------------------------- draft
 
 
-def draft_hash(scene: Scene) -> str:
+def draft_hash(beat: Beat) -> str:
     return digest({
         "engine": "kokoro-0.9.4",
-        "text": [kokoro_paragraph(p) for p in scene.paragraphs],
+        "text": kokoro_paragraph(beat.paragraph),
         "voice": KOKORO_VOICE,
         "speed": KOKORO_SPEED,
         "sentence_gap": SENTENCE_GAP,
-        "paragraph_gap": PARAGRAPH_GAP,
-        "target_seconds": round(target_seconds(plain_text(scene.paragraphs)), 3),
+        "target_seconds": round(target_seconds(plain_paragraph(beat.paragraph)), 3),
         "output_rate": OUTPUT_RATE,
     })
 
@@ -224,22 +249,23 @@ def cmd_draft() -> int:
     ensure_kokoro_env()
     started = time.monotonic()
     scenes = load_scenes()
+    beats = beats_of(scenes)
     out_dir = CACHE / "draft"
     store_dir = out_dir / "by-hash"
     store_dir.mkdir(parents=True, exist_ok=True)
 
-    stores = {s.id: store_dir / f"{draft_hash(s)}.wav" for s in scenes}
-    todo = [s for s in scenes if not stores[s.id].exists()]
-    print(f"{len(scenes) - len(todo)} clips cached, {len(todo)} to voice")
+    stores = {b.id: store_dir / f"{draft_hash(b)}.wav" for b in beats}
+    todo = [b for b in beats if not stores[b.id].exists()]
+    print(f"{len(beats) - len(todo)} beats cached, {len(todo)} to voice")
 
     if todo:
         voice = _KokoroVoice()
-        for scene in todo:
-            voice.render(scene, stores[scene.id])
-            print(f"  {scene.id}: voiced", flush=True)
+        for beat in todo:
+            voice.render(beat, stores[beat.id])
+            print(f"  {beat.id}: voiced", flush=True)
 
     manifest = write_manifest("draft", scenes, out_dir, stores)
-    total = sum(s["seconds"] for s in json.loads(manifest.read_text())["scenes"])
+    total = sum(b["seconds"] for s in json.loads(manifest.read_text())["scenes"] for b in s["beats"])
     print(f"wrote {manifest}")
     print(f"total {total:.1f} s in {time.monotonic() - started:.1f} s")
     return 0
@@ -263,26 +289,23 @@ class _KokoroVoice:
         print(f"Kokoro on {device}", flush=True)
         self.pipeline = KPipeline(lang_code=KOKORO_VOICE[0], device=device)
 
-    def render(self, scene: Scene, store_file: Path) -> None:
+    def render(self, beat: Beat, store_file: Path) -> None:
         import soundfile
 
         np = self.numpy
         pieces = []
-        for number, paragraph in enumerate(scene.paragraphs):
-            if number:
-                pieces.append(self._silence(PARAGRAPH_GAP))
-            for index, sentence in enumerate(split_sentences(kokoro_paragraph(paragraph))):
-                if index:
-                    pieces.append(self._silence(SENTENCE_GAP))
-                for _, _, audio in self.pipeline(sentence, voice=KOKORO_VOICE, speed=KOKORO_SPEED,
-                                                 split_pattern=None):
-                    pieces.append(audio.detach().cpu().numpy())
+        for index, sentence in enumerate(split_sentences(kokoro_paragraph(beat.paragraph))):
+            if index:
+                pieces.append(self._silence(SENTENCE_GAP))
+            for _, _, audio in self.pipeline(sentence, voice=KOKORO_VOICE, speed=KOKORO_SPEED,
+                                             split_pattern=None):
+                pieces.append(audio.detach().cpu().numpy())
         samples = np.concatenate(pieces)
 
-        target = target_seconds(plain_text(scene.paragraphs))
+        target = target_seconds(plain_paragraph(beat.paragraph))
         tempo = (len(samples) / KOKORO_RATE) / target
         if not 0.5 <= tempo <= 2.0:
-            raise SystemExit(f"{scene.id}: needs tempo {tempo:.2f}, outside ffmpeg atempo's 0.5 to 2.0")
+            raise SystemExit(f"{beat.id}: needs tempo {tempo:.2f}, outside ffmpeg atempo's 0.5 to 2.0")
         with tempfile.TemporaryDirectory(dir=store_file.parent) as tmp:
             raw = Path(tmp) / "raw.wav"
             fitted = Path(tmp) / "fitted.wav"
@@ -342,17 +365,18 @@ def cmd_final(yes: bool, dry_run: bool) -> int:
         return 2
 
     scenes = load_scenes()
+    beats = beats_of(scenes)
     out_dir = CACHE / "final"
     store_dir = out_dir / "by-hash"
-    texts = {s.id: plain_text(s.paragraphs) for s in scenes}
-    stores = {s.id: store_dir / f"{final_hash(texts[s.id])}.wav" for s in scenes}
-    todo = [s for s in scenes if not stores[s.id].exists()]
-    characters = sum(len(texts[s.id]) for s in todo)
+    texts = {b.id: plain_paragraph(b.paragraph) for b in beats}
+    stores = {b.id: store_dir / f"{final_hash(texts[b.id])}.wav" for b in beats}
+    todo = [b for b in beats if not stores[b.id].exists()]
+    characters = sum(len(texts[b.id]) for b in todo)
 
-    for scene in scenes:
-        state = "would voice" if scene in todo else "cached"
-        print(f"  {scene.id:6} {len(texts[scene.id]):5} characters  {state}")
-    print(f"{len(todo)} of {len(scenes)} scenes to voice: {characters} characters")
+    for beat in beats:
+        state = "would voice" if beat in todo else "cached"
+        print(f"  {beat.id:6} {len(texts[beat.id]):5} characters  {state}")
+    print(f"{len(todo)} of {len(beats)} beats to voice: {characters} characters")
 
     if todo:
         key = read_api_key()
@@ -370,12 +394,12 @@ def cmd_final(yes: bool, dry_run: bool) -> int:
         return 0
 
     store_dir.mkdir(parents=True, exist_ok=True)
-    for scene in todo:
-        mp3 = synthesize(key, texts[scene.id])
-        partial = stores[scene.id].with_suffix(".partial.wav")
+    for beat in todo:
+        mp3 = synthesize(key, texts[beat.id])
+        partial = stores[beat.id].with_suffix(".partial.wav")
         run_ffmpeg("-i", "pipe:0", "-ar", OUTPUT_RATE, "-ac", 1, partial, stdin=mp3)
-        partial.replace(stores[scene.id])
-        print(f"  {scene.id}: voiced", flush=True)
+        partial.replace(stores[beat.id])
+        print(f"  {beat.id}: voiced", flush=True)
 
     manifest = write_manifest("final", scenes, out_dir, stores)
     print(f"wrote {manifest}")
@@ -410,11 +434,10 @@ def split_cue(sentence: str) -> list[str]:
     return split_cue(sentence[:cut].strip()) + split_cue(sentence[cut:].strip())
 
 
-def scene_cues(text: str) -> list[str]:
+def beat_cues(text: str) -> list[str]:
     cues = []
-    for paragraph in text.split("\n\n"):
-        for sentence in split_sentences(paragraph):
-            cues.extend(split_cue(sentence))
+    for sentence in split_sentences(text):
+        cues.extend(split_cue(sentence))
     return cues
 
 
@@ -426,33 +449,41 @@ def srt_time(milliseconds: int) -> str:
 
 
 def build_srt(timeline: list[dict], clips: dict[str, dict]) -> str:
+    """Cues for each beat, from the beat's start, timed by character count inside its clip."""
     blocks = []
     for entry in timeline:
-        clip = clips[entry["id"]]
-        cues = scene_cues(clip["text"])
-        weights = [len(c) for c in cues]
-        total = sum(weights)
-        done = 0
-        previous = round(entry["start"] * 1000)
-        for cue, weight in zip(cues, weights):
-            done += weight
-            end = round((entry["start"] + clip["seconds"] * done / total) * 1000)
-            blocks.append(f"{len(blocks) + 1}\n{srt_time(previous)} --> {srt_time(end)}\n{wrap_cue(cue)}\n")
-            previous = end
+        beats = {b["n"]: b for b in clips[entry["id"]]["beats"]}
+        for placed in entry["beats"]:
+            beat = beats[placed["n"]]
+            cues = beat_cues(beat["text"])
+            weights = [len(c) for c in cues]
+            total = sum(weights)
+            done = 0
+            previous = round(placed["start"] * 1000)
+            for cue, weight in zip(cues, weights):
+                done += weight
+                end = round((placed["start"] + beat["seconds"] * done / total) * 1000)
+                blocks.append(f"{len(blocks) + 1}\n{srt_time(previous)} --> {srt_time(end)}\n{wrap_cue(cue)}\n")
+                previous = end
     return "\n".join(blocks)
 
 
 def build_chapters(timeline: list[dict], clips: dict[str, dict]) -> list[tuple[int, str]]:
-    """Return (start second, title) pairs that YouTube accepts as chapters."""
+    """Return (start second, title) pairs that YouTube accepts as chapters.
+
+    The title card is short, so it opens scene 1's chapter under scene 1's
+    title (STORYBOARD.md, "Chapters").
+    """
     end_of_video = timeline[-1]["end"]
+    scenes = [e for e in timeline if e["id"] != "title"]
     chapters: list[tuple[float, str]] = []
-    for index, entry in enumerate(timeline):
-        following = timeline[index + 1]["start"] if index + 1 < len(timeline) else end_of_video
+    for index, entry in enumerate(scenes):
+        following = scenes[index + 1]["start"] if index + 1 < len(scenes) else end_of_video
         title = SPECIAL_CHAPTER_TITLES.get(entry["id"], clips[entry["id"]]["title"])
         # A short scene joins the chapter before it; a short first scene joins the next one.
         if following - entry["start"] < MIN_CHAPTER_SECONDS and chapters:
             continue
-        chapters.append((entry["start"], title))
+        chapters.append((0 if not chapters else entry["start"], title))
     if len(chapters) > 1 and chapters[1][0] - chapters[0][0] < MIN_CHAPTER_SECONDS:
         del chapters[1]
     if len(chapters) < MIN_CHAPTERS:
@@ -483,8 +514,8 @@ def cmd_subtitles(timeline_path: Path, manifest_path: Path, out_srt: Path, out_c
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("draft", help="voice every scene with Kokoro (free, local)")
-    final = commands.add_parser("final", help="voice every scene with ElevenLabs (spends credit)")
+    commands.add_parser("draft", help="voice every beat with Kokoro (free, local)")
+    final = commands.add_parser("final", help="voice every beat with ElevenLabs (spends credit)")
     final.add_argument("--yes", action="store_true", help="send the text after seeing the cost")
     final.add_argument("--dry-run", action="store_true", help="list what would be voiced and stop")
     subtitles = commands.add_parser("subtitles", help="write the .srt file and chapter list")

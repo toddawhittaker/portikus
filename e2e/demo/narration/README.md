@@ -8,11 +8,12 @@ and ffprobe. The draft voice also needs `espeak-ng` (`sudo apt install espeak-ng
 
     narrate.py draft
 
-Free. Voices all 22 scenes with the local Kokoro voice (`am_fenrir`) and
-stretches each clip to the length Quentin would take. On first use it runs
+Free. Voices every beat (one paragraph of a scene's narration; 52 in all)
+with the local Kokoro voice (`am_fenrir`) and stretches each clip to the
+length Quentin would take. On first use it runs
 `setup.sh`, which builds a virtual environment at `.cache/demo/kokoro-venv`
 (a few gigabytes, mostly PyTorch), then re-runs itself inside it. Only changed
-scenes are voiced again.
+beats are voiced again.
 
     NARRATION=final narrate.py final --dry-run
     NARRATION=final narrate.py final --yes
@@ -23,29 +24,31 @@ characters it would send and the characters left on the account, and sends
 nothing until `--yes` is given. The key is read from
 `~/.config/foreman/elevenlabs.env`. A clip is saved under a hash of its text,
 voice, model and settings, and a clip that already exists is never requested
-again. Change the script text and only the changed scenes cost credit.
+again. Change the script text and only the changed beats cost credit.
 
     narrate.py subtitles --timeline timeline-final.json --manifest manifest.json \
         --out-srt video.srt --out-chapters chapters.txt
 
 Writes the `.srt` file (one sentence per cue, at most two lines of 42
-characters, timed by character count inside each clip) and the YouTube
-chapter list (`M:SS Title`; a scene under 10 seconds joins its neighbour).
-`timeline-final.json` is `{"scenes": [{"id", "start", "end"}]}` in seconds of
-the finished video.
+characters, timed by character count inside each beat's clip, from the
+beat's start) and the YouTube chapter list (`M:SS Title`; the title card
+opens scene 1's chapter under scene 1's title, and a scene under 10 seconds
+joins its neighbour). `timeline-final.json` is `{"scenes": [{"id", "start",
+"end", "beats": [{"n", "start"}]}], "keys", "heavyKeys"}` in seconds of the
+finished video.
 
 ## Where files go
 
 Everything is under `<repo>/.cache/demo/`:
 
-- `narration/draft/` and `narration/final/`: `<id>.wav` per scene
-  (48 kHz mono), `manifest.json`, and `by-hash/` holding the cached clips.
-  The `<id>.wav` files are hard links into `by-hash/`.
+- `narration/draft/` and `narration/final/`: `<id>.<n>.wav` per beat
+  (48 kHz mono), such as `s09.2.wav`, `manifest.json`, and `by-hash/`
+  holding the cached clips. The beat files are hard links into `by-hash/`.
 - `kokoro-venv/`: the draft voice's environment.
 
-Scene ids are `title`, `s01` to `s20`, and `end`. `manifest.json` lists them
-in storyboard order with `id`, `title`, `text` (plain words), `seconds` and
-`file`.
+Scene ids are `title`, `s01` to `s20`, and `end`. `manifest.json` is
+`{"mode", "scenes": [{"id", "title", "beats": [{"n", "text", "seconds",
+"file"}]}]}`, in storyboard order; `text` is plain words.
 
 ## Tests
 

@@ -3,10 +3,11 @@
 # .cache/demo (STORYBOARD.md, "How it gets made"):
 #   - the title card, the walk-through (concat.txt, with the fast-forward
 #     spans already shortened) and the end card, each card lasting its
-#     narration clip and at least four seconds;
-#   - timeline-final.json: every scene's start and end in the finished video;
-#   - the narration, each clip laid at its scene's start, evened out to
-#     -14 LUFS with peaks under -1 dBFS;
+#     narration and at least four seconds;
+#   - timeline-final.json: every scene, beat and key time in the finished video;
+#   - the narration, each beat's clip laid at the beat's own start, with a
+#     soft typing tap under every key typed at normal speed (DEMO_KEYS=0
+#     leaves them out), evened out to -14 LUFS with peaks under -1 dBFS;
 #   - portikus-walkthrough.mp4 (1920 x 1080, 60 fps, H.264 and AAC), a
 #     contact sheet, and the subtitles and chapters from narrate.py.
 # Usage: build.sh <narration manifest>
@@ -23,7 +24,7 @@ for f in concat.txt timeline.json card-title/0000.jpg card-end/0000.jpg; do
   [ -e "$f" ] || { echo "build.sh: $out/$f is missing; record a take first (make demo)"; exit 1; }
 done
 
-clip_seconds() { jq -r --arg id "$1" '[.scenes[] | select(.id == $id) | .seconds][0] // 0' "$manifest"; }
+clip_seconds() { jq -r --arg id "$1" '[.scenes[] | select(.id == $id) | .beats[].seconds] | add // 0' "$manifest"; }
 card_seconds() { awk -v s="$(clip_seconds "$1")" 'BEGIN { print (s > 4 ? s : 4) }'; }
 duration() { ffprobe -v error -show_entries format=duration -of csv=p=0 "$1"; }
 
@@ -48,30 +49,34 @@ printf "file '%s'\n" card-title.mp4 walk.mp4 card-end.mp4 >parts.txt
 ffmpeg -loglevel error -y -f concat -safe 0 -i parts.txt -c copy video.mp4
 total=$(duration video.mp4)
 
-# Every scene in finished-video seconds: the cards around the walk-through.
+# Every scene, beat and key in finished-video seconds: the cards around the walk-through.
 jq --argjson title "$title" --argjson walk "$walk" --argjson end "$end_card" '
-  {scenes: ([{id: "title", start: 0, end: $title}]
-    + [.scenes[] | {id, start: (.start + $title), end: (.end + $title)}]
-    + [{id: "end", start: ($title + $walk), end: ($title + $walk + $end)}])}' \
+  {scenes: ([{id: "title", start: 0, end: $title, beats: [{n: 1, start: 0}]}]
+    + [.scenes[] | {id, start: (.start + $title), end: (.end + $title),
+        beats: [.beats[] | {n, start: (.start + $title)}]}]
+    + [{id: "end", start: ($title + $walk), end: ($title + $walk + $end),
+        beats: [{n: 1, start: ($title + $walk)}]}]),
+   keys: [.keys[] | . + $title],
+   heavyKeys: [.heavyKeys[] | . + $title]}' \
   timeline.json >timeline-final.json
 
-# The narration: one input per clip, delayed to its scene's start and mixed.
+# The narration: one input per beat, delayed to the beat's start and mixed.
 inputs=()
 filters=""
 labels=""
 n=0
-while IFS=$'\t' read -r id file; do
+while IFS=$'\t' read -r id beat file; do
   [ -n "$file" ] || continue
   case "$file" in /*) ;; *) file="$(dirname "$manifest")/$file" ;; esac
-  [ -f "$file" ] || { echo "build.sh: the clip for $id, $file, is missing"; exit 1; }
-  start=$(jq -r --arg id "$id" '.scenes[] | select(.id == $id) | .start' timeline-final.json)
-  [ -n "$start" ] || { echo "build.sh: scene $id is not in the timeline"; exit 1; }
+  [ -f "$file" ] || { echo "build.sh: the clip for $id beat $beat, $file, is missing"; exit 1; }
+  start=$(jq -r --arg id "$id" --argjson n "$beat" '.scenes[] | select(.id == $id) | .beats[] | select(.n == $n) | .start' timeline-final.json)
+  [ -n "$start" ] || { echo "build.sh: beat $beat of $id was never said in the take"; exit 1; }
   ms=$(awk -v s="$start" 'BEGIN { printf "%d", s * 1000 }')
   inputs+=(-i "$file")
   filters+="[$n:a]aresample=48000,adelay=${ms}:all=1[a$n];"
   labels+="[a$n]"
   n=$((n + 1))
-done < <(jq -r '.scenes[] | [.id, (.file // "")] | @tsv' "$manifest")
+done < <(jq -r '.scenes[] | .id as $id | .beats[] | [$id, .n, (.file // "")] | @tsv' "$manifest")
 
 # Mixed first, then measured and lifted to -14 LUFS in one gain, with a
 # limiter keeping peaks under -1 dBFS: a one-pass loudnorm lands low on speech
@@ -85,6 +90,22 @@ else
   ffmpeg -loglevel error -y -f lavfi -i anullsrc=r=48000:cl=stereo -t "$total" narration.wav
 fi
 loudness() { ffmpeg -nostats -i "$1" -af ebur128 -f null - 2>&1 | awk '/^ +I:/ { v = $2 } END { print v }'; }
+
+# The loudest three seconds of a track (EBU short-term), so busy typing,
+# not the gaps between keys, sets the typing level.
+loudest() { ffmpeg -nostats -i "$1" -af ebur128 -f null - 2>&1 | awk '/ S: / { for (i = 1; i < NF; i++) if ($i == "S:" && $(i + 1) ~ /^-?[0-9.]+$/ && $(i + 1) + 0 > m) m = $(i + 1) + 0 } BEGIN { m = -200 } END { print m }'; }
+
+# The typing taps, mixed in with their busiest stretch 18 dB under the narration.
+if [ "${DEMO_KEYS:-1}" != 0 ] && [ "$(jq '.keys | length' timeline-final.json)" -gt 0 ]; then
+  python3 "$repo/e2e/demo/sounds/keytrack.py" timeline-final.json "$manifest" "$total" keys.wav
+  gain=$(awk -v v="$(loudness narration.wav)" -v k="$(loudest keys.wav)" 'BEGIN { print (v - 18) - k }')
+  echo "build.sh: typing at its busiest is set 18 dB under the narration (${gain} dB applied)"
+  ffmpeg -loglevel error -y -i narration.wav -i keys.wav \
+    -filter_complex "[1]volume=${gain}dB[k];[0][k]amix=inputs=2:normalize=0:duration=first" \
+    -ar 48000 narration-keys.wav
+  mv narration-keys.wav narration.wav
+  rm keys.wav
+fi
 # The limiter takes back some of each gain, so the gain is repeated until the
 # level is within 0.3 LU of the target; silence is left alone.
 for _ in 1 2 3; do

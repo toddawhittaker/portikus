@@ -1,7 +1,8 @@
 // The recorder's camera crew for the walk-through video (STORYBOARD.md, "How
 // it gets made"): a drawn pointer that glides and ripples, typing at a
 // typist's pace, fast-forward marks, the DevTools screencast that records the
-// frames, each scene's start and end, and the files build.sh reads.
+// frames, each scene's start, end and narration beats, the moments a key is
+// typed, and the files build.sh reads.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CDPSession, Locator, Page } from "@playwright/test";
@@ -11,7 +12,8 @@ const speedUp = 8;
 
 type Frame = { t: number; file: string };
 type Mark = { name: "fast-start" | "fast-end"; t: number };
-type SceneTimes = { id: string; start: number; end: number };
+type Beat = { n: number; t: number };
+type SceneTimes = { id: string; start: number; end: number; beats: Beat[] };
 type Demo = {
 	__demo: { move(x: number, y: number, ms: number): Promise<void>; ripple(): void };
 };
@@ -25,13 +27,20 @@ export class Director {
 	private readonly scenes: SceneTimes[] = [];
 	private readonly casts = new Map<Page, CDPSession>();
 	private startedAt = 0;
+	private current: SceneTimes | undefined;
+	private inFast = false;
+	// Moments a key was typed at normal speed, and which of them were Enter or space.
+	private readonly keyTimes: number[] = [];
+	private readonly heavyKeyTimes: number[] = [];
+	// Every permission card Claude showed, for the report (cards.json).
+	readonly cards: { scene: string; text: string }[] = [];
 
 	constructor(
 		page: Page,
 		private readonly record: boolean,
 		private readonly out: string,
-		// Each scene's narration length in seconds; a recorded scene lasts at least that long.
-		private readonly clipSeconds: Map<string, number>,
+		// Each scene's beat lengths in seconds, beat 1 first; empty without narration.
+		private readonly beatSeconds: Map<string, number[]>,
 	) {
 		this.page = page;
 	}
@@ -91,26 +100,81 @@ export class Director {
 	// Clicks a field and types into it at a typist's pace.
 	async type(loc: Locator, text: string, delay = 45) {
 		await this.click(loc);
-		await loc.pressSequentially(text, { delay });
+		await this.keys(text, delay);
 	}
 
-	// Types at the keyboard's focus, such as a terminal.
+	// Types at the keyboard's focus, such as a terminal, one key at a time,
+	// noting each key for the typing sound.
 	async keys(text: string, delay = 45) {
-		await this.page.keyboard.type(text, { delay });
+		for (const key of text) {
+			this.keyTyped(key === " ");
+			await this.page.keyboard.type(key);
+			await this.wait(delay);
+		}
 	}
 
 	// A key press, with a ripple where the pointer rests so the viewer sees it.
 	async press(key: string) {
 		await this.ripple();
+		this.keyTyped(key === "Enter" || key === " ");
 		await this.page.keyboard.press(key);
+	}
+
+	// A key in a sped-up span gets no sound.
+	private keyTyped(heavy: boolean) {
+		if (this.inFast) return;
+		const t = now();
+		this.keyTimes.push(t);
+		if (heavy) this.heavyKeyTimes.push(t);
+	}
+
+	// Starts narration beat n of the scene (STORYBOARD.md, "Beats"), once the
+	// previous beat has finished playing in the video. Scenes call it as the
+	// action the paragraph talks about begins, in paragraph order.
+	async say(n: number) {
+		const scene = this.current;
+		if (!scene) throw new Error(`beat ${n} said outside a scene`);
+		if (n !== scene.beats.length + 1)
+			throw new Error(
+				`${scene.id}: beat ${n} said, but beat ${scene.beats.length + 1} is next`,
+			);
+		if (this.inFast)
+			throw new Error(`${scene.id}: beat ${n} would start inside a sped-up span`);
+		const previous = scene.beats.at(-1);
+		if (this.record && previous) await this.untilBeatEnds(scene.id, previous);
+		scene.beats.push({ n, t: now() });
+	}
+
+	// Beat n's length in seconds while recording, so a scene can spread its
+	// pointing across what the narrator says; 0 when checking.
+	beatLength(n: number): number {
+		if (!this.record || !this.current) return 0;
+		return this.beatSeconds.get(this.current.id)?.[n - 1] ?? 0;
+	}
+
+	// Waits, at normal speed, until a beat's clip has finished in video time.
+	private async untilBeatEnds(id: string, beat: Beat) {
+		const seconds = this.beatSeconds.get(id)?.[beat.n - 1] ?? 0;
+		const left = this.at(beat.t) + seconds - this.at(now());
+		if (left > 0) await this.wait(left * 1000);
+	}
+
+	// A permission card Claude showed, kept for the report.
+	cardSeen(text: string) {
+		const scene = this.current?.id ?? "?";
+		this.cards.push({ scene, text });
+		console.log(`demo: permission card in ${scene}: ${text}`);
 	}
 
 	// A wait the video plays `speedUp` times faster.
 	async fast<T>(fn: () => Promise<T>): Promise<T> {
+		if (this.inFast) return fn();
 		this.marks.push({ name: "fast-start", t: now() });
+		this.inFast = true;
 		try {
 			return await fn();
 		} finally {
+			this.inFast = false;
 			this.marks.push({ name: "fast-end", t: now() });
 		}
 	}
@@ -128,18 +192,30 @@ export class Director {
 		return seconds;
 	}
 
+	// A moment as seconds of the walk-through video.
+	private at(t: number): number {
+		return this.videoSeconds(this.startedAt, t);
+	}
+
 	// Starts the recording clock; scene times count from here.
 	async start() {
 		await this.watch(this.page);
 		this.startedAt = now();
 	}
 
-	// Runs one scene. Recording, it holds on the result until the scene's
-	// narration has had its time; checking, it saves a screenshot instead.
+	// Runs one scene. Every beat of its narration must be said; recording, the
+	// scene holds on the result until the last beat has finished, and
+	// checking, it saves a screenshot instead.
 	async scene(id: string, run: (d: Director) => Promise<void>) {
-		const start = now();
+		const scene: SceneTimes = { id, start: now(), end: 0, beats: [] };
+		this.current = scene;
 		try {
 			await run(this);
+			const beats = this.beatSeconds.get(id);
+			if (beats && beats.length !== scene.beats.length)
+				throw new Error(
+					`${id}: ${scene.beats.length} beats said, but the narration has ${beats.length}`,
+				);
 		} catch (error) {
 			await this.page
 				.screenshot({ path: join(this.out, "shots", `${id}-failed.png`) })
@@ -151,13 +227,12 @@ export class Director {
 			writeFileSync(join(this.out, "shots", `${id}-failed.txt`), tree);
 			throw error;
 		}
-		if (this.record) {
-			const left = (this.clipSeconds.get(id) ?? 0) - this.videoSeconds(start, now());
-			if (left > 0) await this.wait(left * 1000);
-		} else {
-			await this.shot(id);
-		}
-		this.scenes.push({ id, start, end: now() });
+		const last = scene.beats.at(-1);
+		if (this.record && last) await this.untilBeatEnds(id, last);
+		if (!this.record) await this.shot(id);
+		scene.end = now();
+		this.scenes.push(scene);
+		this.current = undefined;
 	}
 
 	async shot(name: string) {
@@ -200,20 +275,28 @@ export class Director {
 		await cdp.detach().catch(() => {});
 	}
 
-	// Writes timeline.json (scene times in walk-through seconds) and, when
+	// Writes timeline.json (scene, beat and key times in walk-through seconds),
+	// cards.json, and, when
 	// recording, the frames and concat.txt, ffmpeg's frame list with each
 	// fast-forward span shortened.
 	async finish() {
 		const end = now();
 		for (const page of [...this.casts.keys()]) await this.unwatch(page);
-		const at = (t: number) => this.videoSeconds(this.startedAt, t);
+		const at = (t: number) => Number(this.at(t).toFixed(3));
 		const timeline = {
 			scenes: this.scenes.map((s) => ({
 				id: s.id,
-				start: Number(at(s.start).toFixed(3)),
-				end: Number(at(s.end).toFixed(3)),
+				start: at(s.start),
+				end: at(s.end),
+				beats: s.beats.map((b) => ({ n: b.n, start: at(b.t) })),
 			})),
+			keys: this.keyTimes.map(at),
+			heavyKeys: this.heavyKeyTimes.map(at),
 		};
+		writeFileSync(
+			join(this.out, "cards.json"),
+			`${JSON.stringify(this.cards, null, 2)}\n`,
+		);
 		writeFileSync(
 			join(this.out, "timeline.json"),
 			`${JSON.stringify(timeline, null, 2)}\n`,
@@ -228,7 +311,7 @@ export class Director {
 			const next = kept[i + 1]?.t ?? end;
 			lines.push(
 				`file '${frame.file}'`,
-				`duration ${Math.max(at(next) - at(frame.t), 0.001).toFixed(4)}`,
+				`duration ${Math.max(this.at(next) - this.at(frame.t), 0.001).toFixed(4)}`,
 			);
 		});
 		lines.push(lines[lines.length - 2] ?? "");

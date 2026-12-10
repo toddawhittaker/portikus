@@ -25,18 +25,18 @@ const narration = process.env.DEMO_NARRATION || "draft";
 const viewport = { width: 1440, height: 810 };
 const scale = 4 / 3;
 
-// Each scene's narration length, which a recorded scene must last.
-function clipSeconds(): Map<string, number> {
+// Each scene's beat lengths, beat 1 first (STORYBOARD.md, "Beats").
+function beatSeconds(): Map<string, number[]> {
 	const file = join(out, "narration", narration, "manifest.json");
 	if (!existsSync(file)) {
 		if (record)
 			throw new Error(`no narration at ${file}; run make demo-narration first`);
 		return new Map();
 	}
-	const manifest: { scenes: { id: string; seconds: number }[] } = JSON.parse(
-		readFileSync(file, "utf8"),
-	);
-	return new Map(manifest.scenes.map((s) => [s.id, s.seconds]));
+	const manifest: {
+		scenes: { id: string; beats: { n: number; seconds: number }[] }[];
+	} = JSON.parse(readFileSync(file, "utf8"));
+	return new Map(manifest.scenes.map((s) => [s.id, s.beats.map((b) => b.seconds)]));
 }
 
 const scenes = [...tourScenes, ...claudeScenes];
@@ -47,7 +47,7 @@ test("the student walk-through", async ({ browser }) => {
 		rmSync(join(out, dir), { recursive: true, force: true });
 		mkdirSync(join(out, dir), { recursive: true });
 	}
-	const clips = clipSeconds();
+	const clips = beatSeconds();
 	if (record) {
 		const cardPage = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
 		await renderCards(cardPage, repo, out);

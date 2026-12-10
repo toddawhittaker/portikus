@@ -611,7 +611,8 @@ screenshots: ## Take the documentation images in docs/images from the end-to-end
 # take; demo-check then runs every scene without recording and saves a
 # screenshot of each in .cache/demo/shots; demo records a fresh take and
 # builds .cache/demo/portikus-walkthrough.mp4 with draft narration, or the
-# final voice with DEMO_NARRATION=final. Both hold the rehearsal VM (make
+# final voice with DEMO_NARRATION=final; DEMO_KEYS=0 leaves out the typing
+# sound. Both hold the rehearsal VM (make
 # rehearsal-release ends the hold). Each take uses a few real Claude Code
 # turns on the demo token; the narration targets never touch the VM.
 DEMO_NARRATION ?= draft

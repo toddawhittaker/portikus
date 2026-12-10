@@ -1,6 +1,6 @@
 // The Portikus controls the walk-through scenes share, found by role and
 // name as the e2e tests find them, and the waits that go with them.
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import type { Director } from "./director";
 
 export const statusBar = (p: Page) => p.getByTestId("status-bar");
@@ -116,6 +116,10 @@ export async function claudeTurn(
 	d: Director,
 	what: string,
 	done: () => Promise<boolean>,
+	// Called as each card appears, before it is answered, such as to start a beat.
+	onCard?: (card: { plan: boolean; text: string }) => Promise<void>,
+	// The option to choose if Claude asks a question; without one, a question fails the scene.
+	answer?: string,
 	minutes = 6,
 ) {
 	const p = d.page;
@@ -147,18 +151,36 @@ export async function claudeTurn(
 				await p.waitForTimeout(400);
 			}
 		});
-		if (state === "question")
-			throw new Error(
-				`${what}: Claude asked a question instead of working: ${await lastWords()}`,
-			);
+		if (state === "question") {
+			const asked = question.first();
+			const text = ((await asked.textContent()) ?? "")
+				.replace(/\s+/g, " ")
+				.trim()
+				.slice(0, 200);
+			if (!answer)
+				throw new Error(`${what}: Claude asked a question instead of working: ${text}`);
+			d.cardSeen(`question, answered "${answer}": ${text}`);
+			await d.wait(1500);
+			await d.click(asked.getByText(answer, { exact: true }));
+			await d.wait(600);
+			await d.click(asked.getByRole("button", { name: /^Submit/ }));
+			await asked.waitFor({ state: "detached", timeout: 15_000 }).catch(() => {});
+			await d.wait(800);
+			continue;
+		}
 		if (state === "stopped") break;
-		await d.wait(1500);
 		const plan = card.getByRole("button", { name: "Yes, and accept edits" });
+		const isPlan = (await plan.count()) > 0;
+		const text = ((await card.textContent()) ?? "")
+			.replace(/\s+/g, " ")
+			.trim()
+			.slice(0, 200);
+		d.cardSeen(isPlan ? `plan approval: ${text}` : text);
+		if (onCard) await onCard({ plan: isPlan, text });
+		await d.wait(1500);
 		await d.point(card, 700);
 		await d.wait(2000);
-		await d.click(
-			(await plan.count()) ? plan : card.getByRole("button", { name: "Allow once" }),
-		);
+		await d.click(isPlan ? plan : card.getByRole("button", { name: "Allow once" }));
 		await card.waitFor({ state: "detached", timeout: 15_000 }).catch(() => {});
 		await d.wait(800);
 	}
@@ -201,3 +223,17 @@ export const pageLook = (p: Page) =>
 			(html) =>
 				`${html.outerHTML.slice(0, html.outerHTML.indexOf(">"))} ${getComputedStyle(document.body).backgroundColor}`,
 		);
+
+// Closes a finished tab with its close button, so later tab names are never cut short.
+export async function closeTab(d: Director, tab: Locator) {
+	const id = await tab.getAttribute("data-testid");
+	const close = id ? d.page.getByTestId(`${id}-close`) : undefined;
+	if (close && (await close.count())) {
+		await d.click(close);
+	} else {
+		await d.click(tab);
+		await d.press("Delete");
+	}
+	await tab.waitFor({ state: "detached", timeout: 10_000 });
+	await d.wait(500);
+}

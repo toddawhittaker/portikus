@@ -26,6 +26,29 @@ def sample_ids(first_heading="### 1. First scene (50 s)"):
     return "\n".join(lines)
 
 
+BEATS = len(narrate.beats_of(narrate.load_scenes()))
+
+
+class Beats(unittest.TestCase):
+    def test_each_paragraph_is_a_beat_numbered_from_one(self):
+        scene = narrate.Scene("s09", "Plan", ["First.", "Second.", "Third."])
+        beats = narrate.beats_of([scene])
+        self.assertEqual([b.id for b in beats], ["s09.1", "s09.2", "s09.3"])
+        self.assertEqual([b.paragraph for b in beats], ["First.", "Second.", "Third."])
+
+    def test_cards_have_one_beat_each(self):
+        scenes = {s.id: s for s in narrate.load_scenes()}
+        self.assertEqual([b.id for b in narrate.beats_of([scenes["title"], scenes["end"]])],
+                         ["title.1", "end.1"])
+
+    def test_draft_cache_name_is_per_beat_text(self):
+        scene = narrate.Scene("s01", "A", ["One two.", "Three four."])
+        first, second = narrate.beats_of([scene])
+        self.assertNotEqual(narrate.draft_hash(first), narrate.draft_hash(second))
+        moved = narrate.beats_of([narrate.Scene("s02", "B", ["One two."])])[0]
+        self.assertEqual(narrate.draft_hash(first), narrate.draft_hash(moved))
+
+
 class ParseStoryboard(unittest.TestCase):
     def test_real_storyboard_has_twenty_two_scenes_in_order(self):
         scenes = narrate.load_scenes()
@@ -118,13 +141,13 @@ class TextCleanUps(unittest.TestCase):
 
 
 class Subtitles(unittest.TestCase):
-    def test_short_sentences_are_one_cue_each_across_paragraphs(self):
-        self.assertEqual(narrate.scene_cues("One. Two.\n\nThree."), ["One.", "Two.", "Three."])
+    def test_short_sentences_are_one_cue_each(self):
+        self.assertEqual(narrate.beat_cues("One. Two. Three."), ["One.", "Two.", "Three."])
 
     def test_long_sentence_splits_at_a_comma_and_every_cue_fits_two_lines(self):
         sentence = ("When you close the tab, your workspace keeps running for a while, "
                     "then stops to save resources and keeps your files safe.")
-        cues = narrate.scene_cues(sentence)
+        cues = narrate.beat_cues(sentence)
         self.assertGreater(len(cues), 1)
         self.assertTrue(cues[0].endswith(","))
         for cue in cues:
@@ -137,14 +160,14 @@ class Subtitles(unittest.TestCase):
 
     def test_long_sentence_without_commas_splits_between_words(self):
         sentence = " ".join(["alpha"] * 30)
-        cues = narrate.scene_cues(sentence)
+        cues = narrate.beat_cues(sentence)
         self.assertGreater(len(cues), 1)
         self.assertEqual(" ".join(cues), sentence)
         self.assertTrue(all(narrate.wrap_cue(c) for c in cues))
 
     def test_real_storyboard_cues_all_fit(self):
-        for scene in narrate.load_scenes():
-            for cue in narrate.scene_cues(narrate.plain_text(scene.paragraphs)):
+        for beat in narrate.beats_of(narrate.load_scenes()):
+            for cue in narrate.beat_cues(narrate.plain_paragraph(beat.paragraph)):
                 wrapped = narrate.wrap_cue(cue)
                 self.assertIsNotNone(wrapped, cue)
                 self.assertTrue(all(len(line) <= 42 for line in wrapped.split("\n")), cue)
@@ -156,30 +179,40 @@ class Subtitles(unittest.TestCase):
     def test_srt_time_format(self):
         self.assertEqual(narrate.srt_time(3723045), "01:02:03,045")
 
-    def test_cues_are_timed_by_character_count_inside_the_clip(self):
-        timeline = [{"id": "a", "start": 10.0, "end": 30.0}]
-        clips = {"a": {"text": "Aaaa.\n\nBbbbbbbbbbbbb.", "seconds": 18.0, "title": "A"}}
+    def test_cues_are_timed_by_character_count_inside_each_beat(self):
+        timeline = [{"id": "a", "start": 10.0, "end": 60.0,
+                     "beats": [{"n": 1, "start": 10.0}, {"n": 2, "start": 40.0}]}]
+        clips = {"a": {"title": "A", "beats": [
+            {"n": 1, "text": "Aaaa. Bbbbbbbbbbbbb.", "seconds": 18.0},
+            {"n": 2, "text": "Cc.", "seconds": 2.0}]}}
         srt = narrate.build_srt(timeline, clips)
-        # 5 and 14 characters share 18 seconds: the first cue takes 5/19 of them.
+        # 5 and 14 characters share the first beat's 18 seconds; the second beat starts at its own time.
         first_end = narrate.srt_time(round((10 + 18 * 5 / 19) * 1000))
         self.assertEqual(srt, f"1\n00:00:10,000 --> {first_end}\nAaaa.\n\n"
-                              f"2\n{first_end} --> 00:00:28,000\nBbbbbbbbbbbbb.\n")
+                              f"2\n{first_end} --> 00:00:28,000\nBbbbbbbbbbbbb.\n\n"
+                              f"3\n00:00:40,000 --> 00:00:42,000\nCc.\n")
 
-    def test_cues_never_pass_the_clip_end_and_are_consecutive(self):
+    def test_cues_never_pass_their_beat_and_are_consecutive(self):
         scenes = narrate.load_scenes()[:4]
-        clips = {s.id: {"text": narrate.plain_text(s.paragraphs), "seconds": 17.3, "title": s.title}
-                 for s in scenes}
-        timeline = [{"id": s.id, "start": 20.0 * i + 1.234, "end": 20.0 * (i + 1) + 1.234}
-                    for i, s in enumerate(scenes)]
+        clips = {s.id: {"title": s.title, "beats": [
+            {"n": n, "text": narrate.plain_paragraph(p), "seconds": 9.5}
+            for n, p in enumerate(s.paragraphs, 1)]} for s in scenes}
+        timeline, start = [], 1.234
+        for s in scenes:
+            beats = []
+            for n in range(1, len(s.paragraphs) + 1):
+                beats.append({"n": n, "start": start})
+                start += 10.0
+            timeline.append({"id": s.id, "start": beats[0]["start"], "end": start, "beats": beats})
         srt = narrate.build_srt(timeline, clips)
-        times = [line for line in srt.splitlines() if " --> " in line]
-        stamps = [[_seconds(t) for t in line.split(" --> ")] for line in times]
+        stamps = [[_seconds(t) for t in line.split(" --> ")] for line in srt.splitlines() if " --> " in line]
         for (start, end), (next_start, _) in zip(stamps, stamps[1:]):
             self.assertLessEqual(start, end)
             self.assertLessEqual(end, next_start + 1e-9)
         for entry in timeline:
-            ends = [e for s, e in stamps if entry["start"] - 1e-9 <= s < entry["start"] + 17.3]
-            self.assertAlmostEqual(max(ends), entry["start"] + 17.3, places=3)
+            for beat in entry["beats"]:
+                ends = [e for s, e in stamps if beat["start"] - 1e-9 <= s < beat["start"] + 9.5]
+                self.assertAlmostEqual(max(ends), beat["start"] + 9.5, places=3)
 
 
 def _seconds(stamp):
@@ -199,27 +232,27 @@ def timeline_of(durations):
 
 
 class Chapters(unittest.TestCase):
-    def test_one_line_per_scene_with_special_first_and_last_titles(self):
-        entries, clips = timeline_of([12, 30, 65, 20])
+    def test_title_card_opens_scene_ones_chapter_and_end_card_is_wrapping_up(self):
+        entries, clips = timeline_of([5, 30, 65, 20])
         entries[-1]["id"] = "end"
         clips["end"] = {"title": "End card"}
         chapters = narrate.build_chapters(entries, clips)
         self.assertEqual([narrate.chapter_line(s, t) for s, t in chapters],
-                         ["0:00 Introduction", "0:12 Title s01", "0:42 Title s02", "1:47 Wrapping up"])
+                         ["0:00 Title s01", "0:35 Title s02", "1:40 Wrapping up"])
 
     def test_short_scene_merges_into_the_one_before(self):
         entries, clips = timeline_of([20, 30, 6, 30, 30])
         chapters = narrate.build_chapters(entries, clips)
-        self.assertEqual([t for _, t in chapters], ["Introduction", "Title s01", "Title s03", "Title s04"])
+        self.assertEqual([t for _, t in chapters], ["Title s01", "Title s03", "Title s04"])
 
     def test_short_first_scene_merges_into_the_next(self):
-        entries, clips = timeline_of([5, 40, 40, 40])
+        entries, clips = timeline_of([5, 3, 40, 40, 40])
         chapters = narrate.build_chapters(entries, clips)
-        self.assertEqual(chapters[0], (0, "Introduction"))
-        self.assertEqual([s for s, _ in chapters], [0, 45, 85])
+        self.assertEqual(chapters[0], (0, "Title s01"))
+        self.assertEqual([s for s, _ in chapters], [0, 48, 88])
 
     def test_short_last_scene_merges_into_the_one_before(self):
-        entries, clips = timeline_of([20, 30, 40, 7])
+        entries, clips = timeline_of([5, 20, 30, 40, 7])
         entries[-1]["id"] = "end"
         clips["end"] = {"title": "End card"}
         chapters = narrate.build_chapters(entries, clips)
@@ -227,7 +260,7 @@ class Chapters(unittest.TestCase):
         self.assertNotIn("Wrapping up", [t for _, t in chapters])
 
     def test_fewer_than_three_chapters_fails(self):
-        entries, clips = timeline_of([20, 30])
+        entries, clips = timeline_of([5, 20, 30])
         with self.assertRaises(SystemExit):
             narrate.build_chapters(entries, clips)
 
@@ -291,14 +324,14 @@ class FinalMode(unittest.TestCase):
     def test_without_yes_it_shows_the_cost_and_sends_nothing(self):
         code, out, err = self.final_with_fake_account([])
         self.assertEqual(code, 2)
-        self.assertIn("22 of 22 scenes to voice", out)
+        self.assertIn(f"{BEATS} of {BEATS} beats to voice", out)
         self.assertIn("20000 characters left", out)
         self.assertIn("--yes", err)
 
     def test_dry_run_shows_the_cost_and_sends_nothing(self):
         code, out, _ = self.final_with_fake_account(["--dry-run"])
         self.assertEqual(code, 0)
-        self.assertIn("22 of 22 scenes to voice", out)
+        self.assertIn(f"{BEATS} of {BEATS} beats to voice", out)
 
     def test_it_stops_when_the_account_has_too_few_characters(self):
         with mock.patch.object(narrate, "remaining_characters", return_value=100):
@@ -319,12 +352,12 @@ class FinalMode(unittest.TestCase):
                 mock.patch.dict(os.environ, {"NARRATION": "final"}):
             store = Path(tmp) / "final" / "by-hash"
             store.mkdir(parents=True)
-            for scene in scenes:
-                (store / f"{narrate.final_hash(narrate.plain_text(scene.paragraphs))}.wav").write_bytes(b"x")
+            for beat in narrate.beats_of(scenes):
+                (store / f"{narrate.final_hash(narrate.plain_paragraph(beat.paragraph))}.wav").write_bytes(b"x")
             out = io.StringIO()
             with redirect_stdout(out):
                 self.assertEqual(narrate.cmd_final(yes=False, dry_run=True), 0)
-            self.assertIn("0 of 22 scenes to voice: 0 characters", out.getvalue())
+            self.assertIn(f"0 of {BEATS} beats to voice: 0 characters", out.getvalue())
 
 
 if __name__ == "__main__":

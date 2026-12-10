@@ -5,6 +5,7 @@ import type { Director } from "./director";
 import { asStudent, portfolioUrl, startWarmTurn, warmSocket } from "./take";
 import {
 	chat,
+	closeTab,
 	editor,
 	fileTree,
 	openFile,
@@ -17,6 +18,7 @@ import {
 	terminalRows,
 	termShows,
 	treeItem,
+	workTab,
 	zoomOut,
 } from "./workspace-ui";
 
@@ -32,8 +34,9 @@ const checks = [
 
 // The chat tab scene 8 opens, found by its id from then on.
 // Set in scene 8.
-let chatTabId = "";
-export const chatTab = (p: Page) => p.locator(`[role=tab][id="${chatTabId}"]`);
+let chatTabDomId = "";
+export const chatTab = (p: Page) => p.locator(`[role=tab][id="${chatTabDomId}"]`);
+export const chatTabId = () => chatTabDomId;
 
 // How far scene 2 dragged the side panes' dividers, so scene 3 can put them back.
 const sideDrags = { projects: 0, files: 0 };
@@ -41,26 +44,34 @@ const sideDrags = { projects: 0, files: 0 };
 // The warm-up turn, started in scene 1 and checked in scene 8.
 let warm: Promise<string> | undefined;
 
+// A pause long enough for a share of beat n, or `least` ms when checking.
+export const share = (d: Director, n: number, parts: number, least: number) =>
+	Math.max(least, (d.beatLength(n) * 1000) / parts);
+
 export const tourScenes: Scene[] = [
 	{
 		id: "s01",
 		run: async (d) => {
 			const p = d.page;
-			// The page opened on the starting screen before the clock started.
+			// The page opened on the starting screen before the clock started; the
+			// narrator talks over the start, sped up if it is slow.
+			await d.say(1);
 			await d.wait(2500);
 			const ready = p.getByTestId("work-tabs");
 			if (!(await ready.isVisible()))
 				await d.fast(() => ready.waitFor({ timeout: 180_000 }));
 			warm = startWarmTurn();
 			await d.wait(1500);
-			for (const area of [
+			await d.say(2);
+			const areas = [
 				projectsNav(p),
 				p.getByRole("main", { name: "Work area" }),
 				p.getByRole("tablist", { name: /^Files, checks/ }),
 				statusBar(p),
-			]) {
+			];
+			for (const area of areas) {
 				await d.point(area, 900);
-				await d.wait(1800);
+				await d.wait(share(d, 2, areas.length, 1800) - 900);
 			}
 		},
 	},
@@ -79,6 +90,7 @@ export const tourScenes: Scene[] = [
 				300,
 			);
 			await d.wait(600);
+			await d.say(1);
 			await d.click(p.getByRole("button", { name: "Open a terminal" }));
 			await termShows(p, /student@riley:~.*\$/, 20_000);
 			await zoomOut(d, 3);
@@ -86,6 +98,7 @@ export const tourScenes: Scene[] = [
 			await run(d, "fastfetch");
 			await termShows(p, /OS: /, 15_000);
 			await d.wait(2500);
+			await d.say(2);
 			await d.click(p.getByRole("button", { name: /^Actions for Terminal/ }).first());
 			await d.wait(500);
 			// The keyboard opens the submenu: a mouse path to it would cross Split down.
@@ -115,9 +128,12 @@ export const tourScenes: Scene[] = [
 				if (i === 8) throw new Error("btop still has no room after zooming out");
 				await zoomOut(d, 1);
 			}
-			await d.wait(5000);
+			await d.wait(2000);
+			await d.say(3);
+			// The tip about Alt+Shift+Q comes in the second half of the beat.
+			await d.wait(share(d, 3, 2, 2500));
 			await d.press("Alt+Shift+Q");
-			await d.wait(1500);
+			await d.wait(2000);
 			await d.click(rightTab(p, "Files"));
 			await d.wait(1000);
 		},
@@ -126,13 +142,14 @@ export const tourScenes: Scene[] = [
 		id: "s03",
 		run: async (d) => {
 			const p = d.page;
+			await d.say(1);
 			await d.click(p.getByRole("button", { name: "New project" }));
 			await d.wait(500);
 			await d.click(p.getByRole("menuitem", { name: "Clone repository…" }));
 			const dialog = p.getByRole("dialog", { name: "Clone repository" });
 			await d.wait(600);
 			await d.click(dialog.getByRole("textbox", { name: "Repository URL" }));
-			// Pasted, as a student would.
+			// Pasted, as a student would, so no typing sound.
 			await dialog
 				.getByRole("textbox", { name: "Repository URL" })
 				.fill(`${portfolioUrl}.git`);
@@ -153,20 +170,47 @@ export const tourScenes: Scene[] = [
 				p.getByRole("separator", { name: "Resize project list" }),
 				-sideDrags.projects,
 			);
-			await d.wait(1200);
+			await d.wait(800);
+			await d.say(2);
+			await d.point(fileTree(p), 800);
+			await d.wait(share(d, 2, 2, 1500));
 			await d.point(statusBar(p).getByText(/^main/), 800);
 			await d.wait(2000);
-			await d.point(fileTree(p), 800);
-			await d.wait(1500);
 		},
 	},
 	{
 		id: "s04",
 		run: async (d) => {
 			const p = d.page;
+			await d.say(1);
+			await d.click(p.getByTestId("launcher"));
+			await d.wait(500);
+			await d.click(
+				p
+					.getByRole("menu", { name: "New tab" })
+					.getByRole("menuitem", { name: "Terminal" }),
+			);
+			await termShows(p, /demo-portfolio\$/, 20_000);
+			await d.wait(1500);
+			await d.say(2);
+			await runToPrompt(d, "sudo apt install -y tree");
+			await d.wait(1000);
+			await runToPrompt(d, "tree -L 2 -I node_modules");
+			await d.wait(3000);
+			await d.say(3);
+			await runToPrompt(d, "npm install");
+			await d.wait(2000);
+		},
+	},
+	{
+		id: "s05",
+		run: async (d) => {
+			const p = d.page;
+			await d.say(1);
 			await openFile(d, "README.md");
 			await p.getByTestId("markdown-preview").first().waitFor();
 			await d.wait(3000);
+			await d.say(2);
 			await openFile(d, "src/data/resume.ts");
 			await editor(p).waitFor();
 			await d.wait(1500);
@@ -178,33 +222,16 @@ export const tourScenes: Scene[] = [
 				p.locator(".monaco-hover:not(.hidden)").first().waitFor({ timeout: 90_000 }),
 			);
 			await d.wait(4000);
+			await d.say(3);
 			await d.click(p.getByRole("button", { name: "Find in files" }));
 			await d.type(p.getByTestId("search-input"), "Projects");
-			await p.keyboard.press("Enter");
+			await d.press("Enter");
 			await d.wait(3500);
 			await d.click(p.getByRole("button", { name: "Close search" }));
 			await d.wait(800);
-		},
-	},
-	{
-		id: "s05",
-		run: async (d) => {
-			const p = d.page;
-			await d.click(p.getByTestId("launcher"));
-			await d.wait(500);
-			await d.click(
-				p
-					.getByRole("menu", { name: "New tab" })
-					.getByRole("menuitem", { name: "Terminal" }),
-			);
-			await termShows(p, /demo-portfolio\$/, 20_000);
-			await d.wait(800);
-			await runToPrompt(d, "sudo apt install -y tree");
-			await d.wait(1000);
-			await runToPrompt(d, "tree -L 2 -I node_modules");
-			await d.wait(3000);
-			await runToPrompt(d, "npm install");
-			await d.wait(2000);
+			// Finished with, so later tab names have room.
+			await closeTab(d, workTab(p, "README.md"));
+			await closeTab(d, workTab(p, "resume.ts"));
 		},
 	},
 	{
@@ -215,13 +242,16 @@ export const tourScenes: Scene[] = [
 			// Code help marks an unused import as a warning, not an error.
 			const underline = editor(p).locator(".squiggly-warning").first();
 			await d.fast(() => underline.waitFor({ timeout: 90_000 }));
+			await d.say(1);
 			await d.point(underline, 800);
-			await d.wait(2500);
+			await d.wait(share(d, 1, 2, 2500));
 			await d.click(rightTab(p, "Problems"));
 			await d.wait(1500);
 			const problem = p.getByRole("button", { name: /formatRange/ });
 			await d.click(problem);
 			await d.wait(1200);
+			await d.say(2);
+			await d.wait(share(d, 2, 2, 800));
 			// The cursor is on the unused import: select the whole line and delete it.
 			await p.keyboard.press("Home");
 			await p.keyboard.press("Shift+ArrowDown");
@@ -229,12 +259,14 @@ export const tourScenes: Scene[] = [
 			await d.press("Backspace");
 			await problem.waitFor({ state: "detached", timeout: 60_000 });
 			await d.wait(2500);
+			await closeTab(d, workTab(p, "main.ts"));
 		},
 	},
 	{
 		id: "s07",
 		run: async (d) => {
 			const p = d.page;
+			await d.say(1);
 			await d.click(rightTab(p, "Checks"));
 			await d.wait(1500);
 			await d.click(p.getByTestId("checks-empty-edit"));
@@ -257,10 +289,15 @@ export const tourScenes: Scene[] = [
 			await d.click(dialog.getByTestId("dialog-confirm"));
 			await dialog.waitFor({ state: "detached" });
 			await d.wait(1000);
+			await d.say(2);
 			await d.click(rightTab(p, "Files"));
-			const checksFile = treeItem(p, ".portikus");
-			await d.point(checksFile, 700);
-			await d.wait(2500);
+			const folder = treeItem(p, ".portikus");
+			if ((await folder.getAttribute("aria-expanded")) !== "true")
+				await d.click(folder);
+			await d.wait(600);
+			await d.point(treeItem(p, "checks.json"), 700);
+			await d.wait(share(d, 2, 1, 2500));
+			await d.say(3);
 			await d.click(rightTab(p, "Checks"));
 			await d.wait(800);
 			for (const id of ["tests", "lint", "build"]) {
@@ -273,6 +310,7 @@ export const tourScenes: Scene[] = [
 				);
 				await d.wait(1500);
 			}
+			await d.say(4);
 			await d.click(p.getByTestId("check-run-dev-server"));
 			await d.fast(() =>
 				p
@@ -280,7 +318,7 @@ export const tourScenes: Scene[] = [
 					.getByText(/localhost:5173/)
 					.waitFor({ timeout: 60_000 }),
 			);
-			await d.wait(2000);
+			await d.wait(2500);
 			await d.click(rightTab(p, "Running"));
 			const port = p.getByRole("button", { name: "Preview port 5173" });
 			await d.fast(() => port.waitFor({ timeout: 60_000 }));
@@ -301,8 +339,8 @@ export const tourScenes: Scene[] = [
 			const plan = statusBar(p).getByText(/^Claude/);
 			await d.fast(() => plan.waitFor({ timeout: 120_000 }));
 			await asStudent(`tmux -L ${warmSocket} kill-server`).catch(() => "");
-			await d.point(plan, 800);
-			await d.wait(3000);
+			// The narration names the terminal and the chat first, then the plan figure.
+			await d.say(1);
 			await d.click(p.getByTestId("launcher"));
 			await d.wait(2500);
 			await d.click(
@@ -315,22 +353,27 @@ export const tourScenes: Scene[] = [
 				.getByTestId("composer-model")
 				.waitFor({ state: "attached", timeout: 60_000 });
 			// Its title becomes the conversation's after the first turn, so keep its id.
-			chatTabId =
+			chatTabDomId =
 				(await p
 					.getByRole("tablist", { name: /^Open tabs in / })
 					.getByRole("tab", { selected: true })
 					.getAttribute("id")) ?? "";
-			if (!chatTabId) throw new Error("the new chat tab has no id");
+			if (!chatTabDomId) throw new Error("the new chat tab has no id");
 			await d.wait(1500);
+			await d.point(plan, 800);
+			await d.wait(3000);
+			await d.say(2);
 			const options = view.getByTestId("composer-options");
 			if ((await options.getAttribute("aria-expanded")) !== "true")
 				await d.click(options);
 			await view.getByTestId("composer-picks").waitFor();
-			await d.wait(1000);
+			// The model, the effort, then the five modes, in the narration's order.
+			const step = share(d, 2, 8, 2000);
+			await d.wait(600);
 			await d.point(view.getByTestId("composer-model"));
-			await d.wait(2000);
+			await d.wait(step);
 			await d.point(view.getByTestId("composer-effort"));
-			await d.wait(2000);
+			await d.wait(step);
 			await d.click(view.getByTestId("composer-mode"));
 			const modes = p.getByRole("menu", { name: /^Permissions / });
 			for (const mode of [
@@ -344,7 +387,7 @@ export const tourScenes: Scene[] = [
 					modes.getByRole("menuitemradio", { name: mode, exact: true }),
 					600,
 				);
-				await d.wait(2200);
+				await d.wait(step);
 			}
 			await p.keyboard.press("Escape");
 			await d.wait(1000);
