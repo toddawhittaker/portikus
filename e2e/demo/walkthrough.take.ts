@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "@playwright/test";
 import { renderCards } from "./cards";
-import { clockMark, Director, overlay } from "./director";
+import { type Clip, clockMark, Director, overlay } from "./director";
 import { claudeScenes } from "./scenes-claude";
 import { tourScenes } from "./scenes-tour";
 import { asStudent, out, repo, take, warmSocket } from "./take";
@@ -25,8 +25,9 @@ const narration = process.env.DEMO_NARRATION || "draft";
 const viewport = { width: 1440, height: 810 };
 const scale = 4 / 3;
 
-// Each scene's beat lengths, beat 1 first (STORYBOARD.md, "Beats").
-function beatSeconds(): Map<string, number[]> {
+// Each scene's narration clips, beat 1 first (STORYBOARD.md, "Beats"). A
+// manifest written before speech ends were measured counts the whole clip.
+function narrationClips(): Map<string, Clip[]> {
 	const file = join(out, "narration", narration, "manifest.json");
 	if (!existsSync(file)) {
 		if (record)
@@ -34,12 +35,40 @@ function beatSeconds(): Map<string, number[]> {
 		return new Map();
 	}
 	const manifest: {
-		scenes: { id: string; beats: { n: number; seconds: number }[] }[];
+		scenes: {
+			id: string;
+			beats: { n: number; seconds: number; speechEnd?: number }[];
+		}[];
 	} = JSON.parse(readFileSync(file, "utf8"));
-	return new Map(manifest.scenes.map((s) => [s.id, s.beats.map((b) => b.seconds)]));
+	return new Map(
+		manifest.scenes.map((s) => [
+			s.id,
+			s.beats.map((b) => ({ seconds: b.seconds, speechEnd: b.speechEnd ?? b.seconds })),
+		]),
+	);
 }
 
 const scenes = [...tourScenes, ...claudeScenes];
+
+// Seconds of silence after a scene that ends a topic, before the next one
+// speaks; scenes that flow into the next have none. Bringing in Claude is
+// the biggest change of all.
+const pauseAfter: Record<string, number> = {
+	s01: 2,
+	s02: 2,
+	s04: 2,
+	s06: 2,
+	s07: 2.5,
+	s10: 2,
+	s11: 2,
+	s12: 2,
+	s14: 2,
+	s15: 2,
+	s16: 2,
+	s17: 2,
+	s18: 2,
+	s19: 2,
+};
 
 test("the student walk-through", async ({ browser }) => {
 	test.setTimeout(90 * 60_000);
@@ -47,7 +76,7 @@ test("the student walk-through", async ({ browser }) => {
 		rmSync(join(out, dir), { recursive: true, force: true });
 		mkdirSync(join(out, dir), { recursive: true });
 	}
-	const clips = beatSeconds();
+	const clips = narrationClips();
 	if (record) {
 		const cardPage = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
 		await renderCards(cardPage, repo, out);
@@ -88,7 +117,9 @@ test("the student walk-through", async ({ browser }) => {
 		await page.getByRole("region", { name: "Starting your workspace" }).waitFor();
 		await d.start();
 		for (const scene of scenes) {
-			await test.step(scene.id, () => d.scene(scene.id, scene.run));
+			await test.step(scene.id, () =>
+				d.scene(scene.id, scene.run, pauseAfter[scene.id]),
+			);
 		}
 		await d.finish();
 	} finally {

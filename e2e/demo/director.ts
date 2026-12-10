@@ -7,7 +7,14 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CDPSession, Locator, Page } from "@playwright/test";
-import { lateBy, readClock, showFrames, spanSpeed, VideoClock } from "./clock";
+import {
+	lateBy,
+	pauseHold,
+	readClock,
+	showFrames,
+	spanSpeed,
+	VideoClock,
+} from "./clock";
 
 // Before a hold, the ripple, a key's sound and the last frame settle.
 const settleMs = 600;
@@ -45,6 +52,8 @@ const typedBox = (): Box | undefined => {
 	return { x: r.x, y: r.y, width: r.width, height: r.height };
 };
 type Beat = { n: number; t: number };
+// A beat's narration clip: its length, and where its speech stops inside it.
+export type Clip = { seconds: number; speechEnd: number };
 type SceneTimes = { id: string; start: number; end: number; beats: Beat[] };
 type Demo = {
 	__demo: { move(x: number, y: number, ms: number): Promise<void>; ripple(): void };
@@ -64,6 +73,11 @@ export class Director {
 	private lastKey = 0;
 	private current: SceneTimes | undefined;
 	private inFast = false;
+	// The pause owed after the last scene: topped up by a hold at its end once
+	// the next scene's first beat starts.
+	private pause:
+		| { t: number; last: Beat; speechEnd: number; seconds: number }
+		| undefined;
 	// Moments a key was typed at normal speed, and which of them were Enter or space.
 	private readonly keyTimes: number[] = [];
 	private readonly heavyKeyTimes: number[] = [];
@@ -74,8 +88,8 @@ export class Director {
 		page: Page,
 		private readonly record: boolean,
 		private readonly out: string,
-		// Each scene's beat lengths in seconds, beat 1 first; empty without narration.
-		private readonly beatSeconds: Map<string, number[]>,
+		// Each scene's narration clips, beat 1 first; empty without narration.
+		private readonly clips: Map<string, Clip[]>,
 	) {
 		this.page = page;
 	}
@@ -182,19 +196,30 @@ export class Director {
 			throw new Error(`${scene.id}: beat ${n} would start inside a sped-up span`);
 		const previous = scene.beats.at(-1);
 		if (this.record && previous) await this.untilBeatEnds(scene.id, previous);
-		scene.beats.push({ n, t: now() });
+		const t = now();
+		const pause = this.pause;
+		if (n === 1 && pause) {
+			this.pause = undefined;
+			const hold = pauseHold(
+				this.at(pause.last.t) + pause.speechEnd,
+				this.at(t),
+				pause.seconds,
+			);
+			if (hold > 0.05) this.clock.holds.push({ t: pause.t, seconds: hold });
+		}
+		scene.beats.push({ n, t });
 	}
 
 	// Beat n's length in seconds while recording, so a scene can spread its
 	// pointing across what the narrator says; 0 when checking.
 	beatLength(n: number): number {
 		if (!this.record || !this.current) return 0;
-		return this.beatSeconds.get(this.current.id)?.[n - 1] ?? 0;
+		return this.clips.get(this.current.id)?.[n - 1]?.seconds ?? 0;
 	}
 
 	// Video seconds until a beat's clip has finished; 0 or less once it has.
 	private talkLeft(id: string, beat: Beat): number {
-		const seconds = this.beatSeconds.get(id)?.[beat.n - 1] ?? 0;
+		const seconds = this.clips.get(id)?.[beat.n - 1]?.seconds ?? 0;
 		return this.at(beat.t) + seconds - this.at(now());
 	}
 
@@ -273,13 +298,15 @@ export class Director {
 
 	// Runs one scene. Every beat of its narration must be said; recording, the
 	// scene holds on the result until the last beat has finished, and
-	// checking, it saves a screenshot instead.
-	async scene(id: string, run: (d: Director) => Promise<void>) {
+	// checking, it saves a screenshot instead. After a change of topic,
+	// `pauseAfter` seconds of silence follow its last words: its final frame
+	// is held for whatever the next scene's lead-in leaves short.
+	async scene(id: string, run: (d: Director) => Promise<void>, pauseAfter = 0) {
 		const scene: SceneTimes = { id, start: now(), end: 0, beats: [] };
 		this.current = scene;
 		try {
 			await run(this);
-			const beats = this.beatSeconds.get(id);
+			const beats = this.clips.get(id);
 			if (beats && beats.length !== scene.beats.length)
 				throw new Error(
 					`${id}: ${scene.beats.length} beats said, but the narration has ${beats.length}`,
@@ -299,6 +326,13 @@ export class Director {
 		if (this.record && last) await this.untilBeatEnds(id, last);
 		if (!this.record) await this.shot(id);
 		scene.end = now();
+		const clip = last && this.clips.get(id)?.[last.n - 1];
+		// The hold goes a millisecond before the end, so a next scene that
+		// speaks at once still comes after it.
+		this.pause =
+			this.record && last && clip && pauseAfter > 0
+				? { t: scene.end - 0.001, last, speechEnd: clip.speechEnd, seconds: pauseAfter }
+				: undefined;
 		this.scenes.push(scene);
 		this.current = undefined;
 	}

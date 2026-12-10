@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Tests for narrate.py. They never call ElevenLabs and never run Kokoro."""
 
+import array
 import io
 import os
 import tempfile
 import unittest
+import wave
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
@@ -159,6 +161,11 @@ class Pronunciation(unittest.TestCase):
         self.assertEqual(narrate.kokoro_paragraph(raw), "Install programs with [soo-doo](/sˈudu/), just as at home.")
         self.assertEqual(narrate.plain_paragraph(raw), raw)
 
+    def test_github_is_stressed_on_git_for_kokoro_only(self):
+        raw = "Let's check that GitHub has the commit."
+        self.assertEqual(narrate.eleven_paragraph(raw), raw)
+        self.assertEqual(narrate.kokoro_paragraph(raw), "Let's check that [GitHub](/ɡˈɪthʌb/) has the commit.")
+
     def test_slash_commands_say_slash(self):
         self.assertEqual(narrate.eleven_paragraph("`/compact` or `/clear`, not and/clear."),
                          "slash compact or slash clear, not and/clear.")
@@ -194,12 +201,34 @@ class Pronunciation(unittest.TestCase):
                 mock.patch.object(narrate, "synthesize", side_effect=lambda k, t: sent.append(t) or b""), \
                 mock.patch.object(narrate, "run_ffmpeg", side_effect=lambda *a, **k: Path(str(a[-1])).write_bytes(b"x")), \
                 mock.patch.object(narrate, "probe_seconds", return_value=1.0), \
+                mock.patch.object(narrate, "speech_end", return_value=0.5), \
                 mock.patch.dict(os.environ, {"NARRATION": "final"}), \
                 redirect_stdout(io.StringIO()):
             self.assertEqual(narrate.cmd_final(yes=True, dry_run=False), 0)
             manifest = (Path(tmp) / "final" / "manifest.json").read_text()
         self.assertEqual(set(sent), {"Open the read me."})
         self.assertIn('"text": "Open the README."', manifest)
+
+
+class SpeechEnd(unittest.TestCase):
+    def clip(self, tmp, loud_until, seconds, rate=24000):
+        path = Path(tmp) / "clip.wav"
+        with wave.open(str(path), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(rate)
+            loud = int(loud_until * rate)
+            w.writeframes(array.array("h", (8000 if i < loud and i % 2 else 0
+                                            for i in range(int(seconds * rate)))).tobytes())
+        return path
+
+    def test_speech_ends_where_the_trailing_silence_starts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertAlmostEqual(narrate.speech_end(self.clip(tmp, 1.2, 1.7)), 1.2, delta=0.011)
+
+    def test_a_silent_clip_ends_at_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(narrate.speech_end(self.clip(tmp, 0, 1.0)), 0.0)
 
 
 class Subtitles(unittest.TestCase):

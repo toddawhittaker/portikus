@@ -12,6 +12,7 @@ Only `draft` needs the Kokoro virtual environment; it re-runs itself inside it.
 """
 
 import argparse
+import array
 import hashlib
 import json
 import os
@@ -22,6 +23,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import wave
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -170,6 +172,8 @@ PRONUNCIATIONS = [
     Say(re.compile(r"\bF8\b"), "F eight"),
     # "SOO-doo", rhyming with voodoo.
     Say(re.compile(r"\bsudo\b"), "soo-doo", "sˈudu"),
+    # "GIT-hub": Kokoro stresses "hub"; ElevenLabs already says it right.
+    Say(re.compile(r"\bGitHub\b"), "GitHub", "ɡˈɪthʌb"),
     Say(re.compile(r"\bnpm\b"), "N P M"),
     Say(re.compile(r"\bbtop\b"), "B top"),
     Say(re.compile(r"\bfastfetch\b"), "fast fetch"),
@@ -223,6 +227,24 @@ def probe_seconds(path: Path) -> float:
     return float(out.stdout.strip())
 
 
+def speech_end(path: Path) -> float:
+    """Seconds into a 16-bit WAV clip where speech stops: the end of its last
+    10 ms with a peak over -40 dBFS. The voices leave silence after it, which
+    the recorder's pauses between scenes must not count twice."""
+    with wave.open(str(path)) as w:
+        if w.getsampwidth() != 2:
+            raise SystemExit(f"{path} is not 16-bit")
+        rate, channels = w.getframerate(), w.getnchannels()
+        samples = array.array("h")
+        samples.frombytes(w.readframes(w.getnframes()))
+    samples = samples[::channels]
+    hop = rate // 100
+    for end in range(len(samples), 0, -hop):
+        if max(abs(s) for s in samples[max(0, end - hop):end]) > 328:
+            return round(end / rate, 3)
+    return 0.0
+
+
 def publish(store_file: Path, out_file: Path) -> None:
     out_file.unlink(missing_ok=True)
     try:
@@ -245,6 +267,7 @@ def write_manifest(mode: str, scenes: list[Scene], out_dir: Path, stores: dict[s
                 "n": beat.n,
                 "text": plain_paragraph(beat.paragraph),
                 "seconds": probe_seconds(clip),
+                "speechEnd": speech_end(clip),
                 "file": str(clip),
             })
         entries.append({"id": scene.id, "title": scene.title, "beats": beats})

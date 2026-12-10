@@ -74,6 +74,10 @@ narration instead of music, and no on-screen captions.
      frame until the beat has finished, then carries on. The freeze is
      added after recording, in the frame list, with no effect on it, and
      no typing sound falls inside one.
+   - *Pauses:* a scene that ends a topic is followed by at least two
+     seconds of silence (two and a half before Claude arrives in scene
+     8), made by holding its last frame; scenes that flow into the next
+     have none. The list is `pauseAfter` in `walkthrough.take.ts`.
 5. **Slow waits are sped up.** A wait wrapped in `d.fast(...)` plays eight
    times faster (`npm install`, a Claude turn). The narration keeps
    talking over it at normal speed, and the narrator says so. If the wait

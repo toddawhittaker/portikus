@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
 	fastSpeed,
 	lateBy,
+	pauseHold,
 	quietTail,
 	readClock,
 	showFrames,
@@ -111,4 +112,15 @@ test("a frame's time on screen runs to the next frame's", () => {
 		{ file: "x", seconds: 1 },
 		{ file: "y", seconds: 2 },
 	]);
+});
+
+test("a pause between scenes is topped up to its length by a hold", () => {
+	assert.equal(pauseHold(100, 100.5, 2), 1.5);
+	assert.equal(pauseHold(100, 100, 2.5), 2.5);
+});
+
+test("a silence already as long as the pause, or longer, gets no hold", () => {
+	assert.equal(pauseHold(100, 102, 2), 0);
+	assert.equal(pauseHold(100, 104, 2), 0);
+	assert.equal(pauseHold(100, 100.3, 0), 0);
 });
