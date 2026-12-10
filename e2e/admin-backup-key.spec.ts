@@ -1,6 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
-import { BACKUP_CHANNEL_LOCK } from "./backup-channel";
+import {
+	BACKUP_CHANNEL_LOCK,
+	hostReport,
+	hostStatus,
+	resetBackups,
+} from "./backup-channel";
 import { OFFSITE_KEY, resetKey, SERVER_KEY } from "./backup-key";
 import {
 	addAuthenticatorApp,
@@ -26,11 +31,8 @@ import {
  */
 test.describe.configure({ mode: "serial" });
 
-// The Backups tab draws the key section in one place while no backup host has
-// reported and in another once one has, so a host report from another spec
-// mid-test remounts it and drops an open upload dialog with its answer. The
-// channel's lock keeps those specs out, and keeps a second copy of this file
-// (--repeat-each) off the one key.
+// The channel's lock keeps the specs that report as the backup host out, and
+// keeps a second copy of this file (--repeat-each) off the one key.
 let release: (() => Promise<void>) | undefined;
 
 test.beforeAll(async () => {
@@ -43,8 +45,9 @@ test.afterAll(async () => {
 	await release?.();
 });
 
-test.beforeEach(() => {
+test.beforeEach(async () => {
 	resetKey();
+	await resetBackups();
 });
 
 async function openTab(page: Page) {
@@ -197,6 +200,36 @@ test("uploading another server's key asks before replacing this one", async ({
 			},
 		},
 	]);
+});
+
+test("a backup host's first report while the upload dialog is open leaves the dialog and its answer alone", async ({
+	page,
+}) => {
+	await openTab(page);
+	await expect(page.getByTestId("backups-not-connected")).toBeVisible();
+	await page.getByTestId("backup-key-upload").click();
+	const upload = page.getByTestId("backup-key-upload-dialog");
+	await upload.getByLabel("Backup key file").setInputFiles({
+		name: "portikus-backup-key.txt",
+		mimeType: "text/plain",
+		buffer: Buffer.from(OFFSITE_KEY.file),
+	});
+
+	// The page polls every 5 seconds; the report switches it to the host's layout.
+	hostReport(hostStatus());
+	await expect(page.getByTestId("backups-status")).toBeVisible({ timeout: 15_000 });
+	await expect(page.getByTestId("backups-not-connected")).toHaveCount(0);
+	await expect(upload).toBeVisible();
+
+	await upload.getByTestId("dialog-confirm").click();
+	await page
+		.getByTestId("backup-key-replace-dialog")
+		.getByTestId("dialog-confirm")
+		.click();
+	await expect(toast(page, "Backup key replaced")).toBeVisible();
+	await expect(page.getByTestId("backup-key-recipient")).toHaveText(
+		OFFSITE_KEY.recipient,
+	);
 });
 
 test("a file that is not a key is refused in the dialog", async ({ page }) => {

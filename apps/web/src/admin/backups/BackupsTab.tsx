@@ -70,21 +70,38 @@ export function BackupsTab() {
 			</AdminSection>
 		);
 	}
-	if (!backups.data.host) {
-		return (
-			<AdminSection title="Backups" intro={INTRO}>
-				<div className="pk-card" data-testid="backups-not-connected">
-					<EmptyState icon="info" title="Backups are not connected on this site">
-						{key
-							? "The server's backup service has not reported yet. It reports within a minute of setup; if this stays, see the Backups section of the operations guide."
-							: "No backup host has reported to this platform. Backups are taken by a separate host that runs the platform; see the Backups section of the operations guide."}
-					</EmptyState>
-				</div>
-				{key ? <KeyGroup status={key} /> : null}
-			</AdminSection>
-		);
-	}
-	return <BackupsView data={backups.data} host={backups.data.host} keyStatus={key} />;
+	const { host } = backups.data;
+	// A key not yet kept off the server is the page's one call to act, so it comes first.
+	const keyFirst = key?.installed === true && !key.downloaded;
+	const keyGroup = key ? <KeyGroup key="key" status={key} /> : null;
+	// The key group keeps one key and one parent whichever layout shows, so a host's
+	// first report, or the key being downloaded, moves it without remounting it and
+	// closing an open upload dialog.
+	return (
+		<AdminSection title="Backups" intro={INTRO}>
+			{[
+				keyFirst ? keyGroup : null,
+				host ? (
+					<BackupsView
+						key="body"
+						data={backups.data}
+						host={host}
+						keyStatus={key}
+						keyFirst={keyFirst}
+					/>
+				) : (
+					<div className="pk-card" key="body" data-testid="backups-not-connected">
+						<EmptyState icon="info" title="Backups are not connected on this site">
+							{key
+								? "The server's backup service has not reported yet. It reports within a minute of setup; if this stays, see the Backups section of the operations guide."
+								: "No backup host has reported to this platform. Backups are taken by a separate host that runs the platform; see the Backups section of the operations guide."}
+						</EmptyState>
+					</div>
+				),
+				keyFirst ? null : keyGroup,
+			]}
+		</AdminSection>
+	);
 }
 
 function KeyGroup({ status }: { status: BackupKeyStatus }) {
@@ -104,10 +121,12 @@ function BackupsView({
 	data,
 	host,
 	keyStatus,
+	keyFirst,
 }: {
 	data: AdminBackups;
 	host: Host;
 	keyStatus: BackupKeyStatus | null;
+	keyFirst: boolean;
 }) {
 	const { requests, workspaces } = data;
 	const toast = useToast();
@@ -195,11 +214,8 @@ function BackupsView({
 		});
 	}
 
-	// A key not yet kept off the server is the page's one call to act, so it comes first.
-	const keyFirst = keyStatus?.installed === true && !keyStatus.downloaded;
 	return (
-		<AdminSection title="Backups" intro={INTRO}>
-			{keyFirst && keyStatus ? <KeyGroup status={keyStatus} /> : null}
+		<>
 			{data.hostStale && data.hostReportedAt ? (
 				<Notice tone="warning" testId="backups-host-stale">
 					<strong>
@@ -253,8 +269,6 @@ function BackupsView({
 					selection={selection}
 				/>
 			</FocusCatchGroup>
-
-			{keyStatus && !keyFirst ? <KeyGroup status={keyStatus} /> : null}
 
 			<ActivityGroups
 				requests={requests}
@@ -315,6 +329,6 @@ function BackupsView({
 					})
 				}
 			/>
-		</AdminSection>
+		</>
 	);
 }
