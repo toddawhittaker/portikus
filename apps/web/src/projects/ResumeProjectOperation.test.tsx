@@ -203,6 +203,27 @@ test("an operation a closed dialog left running is announced by the page", async
 	expect(navigate).not.toHaveBeenCalled();
 });
 
+test("a dialog closed before its operation's start is answered still hands it to the page", async () => {
+	const made = project({ name: "lab copy" });
+	serve(null, { ...RUNNING, state: "succeeded", project: made });
+	let run: Run | undefined;
+	renderWithQuery(
+		<PageWithDialog
+			started={(started) => {
+				run = started;
+			}}
+		/>,
+	);
+	fireEvent.click(screen.getByRole("button", { name: "start" }));
+	fireEvent.click(screen.getByRole("button", { name: "close" }));
+	expect(run?.signal?.aborted).toBe(true);
+	// The 202 arrives after the dialog has gone.
+	act(() => run?.onStarted?.(RUNNING));
+	expect(
+		await screen.findByText("lab copy duplicated", {}, { timeout: 3000 }),
+	).toBeDefined();
+});
+
 test("a stopped workspace is not asked", () => {
 	const fetchMock = serve(null);
 	show(false);

@@ -34,7 +34,10 @@ test.describe("right pane accessibility", () => {
 		await expect(checks).toHaveAttribute("aria-selected", "true");
 		await expect(page.getByRole("tabpanel", { name: "Checks" })).toBeVisible();
 
+		// Radix moves focus in a timer after the keydown, so a second key pressed
+		// before it fires lands on the same tab. Wait for each move.
 		await page.keyboard.press("ArrowRight");
+		await expect(page.getByRole("tab", { name: "Running" })).toBeFocused();
 		await page.keyboard.press("ArrowRight");
 		await expect(page.getByRole("tab", { name: "Monitor" })).toBeFocused();
 		await page.keyboard.press("Home");
