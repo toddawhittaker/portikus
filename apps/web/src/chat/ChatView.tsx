@@ -43,6 +43,7 @@ import { Composer, type ComposerHandle } from "./Composer.js";
 import { AgentSwitchReported } from "./ComposerPickers.js";
 import { ChatAgentContext } from "./chatAgent.js";
 import { type ChatState, isEmptyChat, sideBusy } from "./chatStore.js";
+import { ChatFilesProvider, useChatFiles } from "./FileLinks.js";
 import { askNotePrompt } from "./freshStart.js";
 import { type FreshStartActions, FreshStartContext } from "./HandoffDivider.js";
 import { HandoffReviewCard } from "./HandoffReviewCard.js";
@@ -426,6 +427,7 @@ function ChatViewBody({
 		[readingAloud, setReadAloud],
 	);
 	const opener = useFileOpener(workspaceId, projectId);
+	const files = useChatFiles(workspaceId, projectId, opener?.slug);
 	const freshStart = useFreshStartActions(store);
 	const empty = useStore(store, isEmptyChat);
 	const switchAgent = useAgentSwitch(workspaceId, projectId, terminalId, empty);
@@ -606,184 +608,186 @@ function ChatViewBody({
 	return (
 		// The conversation's byline, cards and notes name this chat's agent.
 		<ChatAgentContext.Provider value={state.settings?.agent ?? "claude"}>
-			{/* biome-ignore lint/a11y/noStaticElementInteractions: one shortcut for the whole chat, as a terminal has */}
-			<div
-				ref={root}
-				className="pk-chat"
-				data-testid={`chat-view-${terminalId}`}
-				onKeyDown={(event) => {
-					// Escape stops the speech, unless a menu or dialog is open and it is theirs.
-					if (event.key === "Escape" && speakingId() !== null && !overlayOpen()) {
-						stopReading();
-					}
-					if (!isLeaveShortcut(event.nativeEvent)) return;
-					event.preventDefault();
-					onLeave();
-				}}
-			>
-				<Group
-					className={`pk-split pk-chat-split${wide ? "" : " is-stacked"}`}
-					orientation={wide ? "horizontal" : "vertical"}
+			<ChatFilesProvider value={files}>
+				{/* biome-ignore lint/a11y/noStaticElementInteractions: one shortcut for the whole chat, as a terminal has */}
+				<div
+					ref={root}
+					className="pk-chat"
+					data-testid={`chat-view-${terminalId}`}
+					onKeyDown={(event) => {
+						// Escape stops the speech, unless a menu or dialog is open and it is theirs.
+						if (event.key === "Escape" && speakingId() !== null && !overlayOpen()) {
+							stopReading();
+						}
+						if (!isLeaveShortcut(event.nativeEvent)) return;
+						event.preventDefault();
+						onLeave();
+					}}
 				>
-					<Panel id={`chat-${terminalId}`} className="pk-split-panel" minSize="30%">
-						<div className="pk-chat-body">
-							<div className="pk-chat-main" data-subagent={subagent ? "" : undefined}>
-								<div
-									ref={log}
-									className="pk-chat-scroll"
-									data-testid="chat-scroll"
-									onScroll={follow.onScroll}
-									// The subagent card floats over the log; the keyboard stays out from behind it.
-									inert={subagent !== null}
-								>
-									<div ref={content} className="pk-chat-column">
-										{!state.loaded ? (
-											<div className="pk-chat-loading" data-testid="chat-loading">
-												<span className="sr-only">Loading the conversation…</span>
-												<Skeleton lines={3} width="60%" />
-											</div>
-										) : state.items.length === 0 && state.currentTurnId === null ? (
-											<div className="pk-chat-empty" data-testid="chat-empty">
-												<p className="pk-chat-empty-title">No messages yet</p>
-												<p className="pk-chat-muted">
-													Ask {program} about this project below, or start from one of
-													these. The conversation is kept in your workspace, not by
-													Portikus.
-												</p>
-												<ul className="pk-chat-starters">
-													{STARTERS.map((starter) => (
-														<li key={starter}>
-															<button
-																type="button"
-																className="pk-chat-starter pk-focus-ring"
-																onClick={() => composer.current?.fill(starter)}
-															>
-																{starter}
-															</button>
-														</li>
-													))}
-												</ul>
-											</div>
-										) : (
-											<SubagentOpenerContext.Provider value={openSubagent}>
-												<FreshStartContext.Provider value={freshStart}>
-													<MessageList
-														items={state.items}
-														turns={state.turns}
-														currentTurnId={state.currentTurnId}
-														truncated={state.truncated}
-														asking={asking}
-														opener={opener}
-													/>
-												</FreshStartContext.Provider>
-											</SubagentOpenerContext.Provider>
-										)}
+					<Group
+						className={`pk-split pk-chat-split${wide ? "" : " is-stacked"}`}
+						orientation={wide ? "horizontal" : "vertical"}
+					>
+						<Panel id={`chat-${terminalId}`} className="pk-split-panel" minSize="30%">
+							<div className="pk-chat-body">
+								<div className="pk-chat-main" data-subagent={subagent ? "" : undefined}>
+									<div
+										ref={log}
+										className="pk-chat-scroll"
+										data-testid="chat-scroll"
+										onScroll={follow.onScroll}
+										// The subagent card floats over the log; the keyboard stays out from behind it.
+										inert={subagent !== null}
+									>
+										<div ref={content} className="pk-chat-column">
+											{!state.loaded ? (
+												<div className="pk-chat-loading" data-testid="chat-loading">
+													<span className="sr-only">Loading the conversation…</span>
+													<Skeleton lines={3} width="60%" />
+												</div>
+											) : state.items.length === 0 && state.currentTurnId === null ? (
+												<div className="pk-chat-empty" data-testid="chat-empty">
+													<p className="pk-chat-empty-title">No messages yet</p>
+													<p className="pk-chat-muted">
+														Ask {program} about this project below, or start from one of
+														these. The conversation is kept in your workspace, not by
+														Portikus.
+													</p>
+													<ul className="pk-chat-starters">
+														{STARTERS.map((starter) => (
+															<li key={starter}>
+																<button
+																	type="button"
+																	className="pk-chat-starter pk-focus-ring"
+																	onClick={() => composer.current?.fill(starter)}
+																>
+																	{starter}
+																</button>
+															</li>
+														))}
+													</ul>
+												</div>
+											) : (
+												<SubagentOpenerContext.Provider value={openSubagent}>
+													<FreshStartContext.Provider value={freshStart}>
+														<MessageList
+															items={state.items}
+															turns={state.turns}
+															currentTurnId={state.currentTurnId}
+															truncated={state.truncated}
+															asking={asking}
+															opener={opener}
+														/>
+													</FreshStartContext.Provider>
+												</SubagentOpenerContext.Provider>
+											)}
+										</div>
 									</div>
-								</div>
-								{subagent ? (
-									<SubagentPanel
-										chat={store}
-										target={subagent}
-										opener={opener}
-										onClose={() => setSubagent(null)}
-									/>
-								) : null}
-								{follow.away && !subagent ? (
-									<div className="pk-chat-jump">
-										<IconButton
-											icon="chevron-down"
-											label="Jump to latest"
-											variant="secondary"
-											className="pk-chat-jump-button"
-											data-testid="chat-jump"
-											data-fresh={follow.fresh || undefined}
-											aria-describedby={follow.fresh ? `${ids}-fresh` : undefined}
-											onClick={jumpToLatest}
+									{subagent ? (
+										<SubagentPanel
+											chat={store}
+											target={subagent}
+											opener={opener}
+											onClose={() => setSubagent(null)}
 										/>
-										{follow.fresh ? (
-											<>
-												<span className="pk-chat-jump-dot" aria-hidden={true} />
-												<span id={`${ids}-fresh`} className="sr-only">
-													Something new arrived below
-												</span>
-											</>
-										) : null}
-									</div>
-								) : null}
-							</div>
-							<p
-								className="pk-chat-notice"
-								role="status"
-								aria-live="polite"
-								data-testid="chat-connection"
-							>
-								{notice}
-							</p>
-							<CardDock
-								store={store}
-								state={state}
-								takeFocus={takeFocus}
-								takeReviewFocus={takeReviewFocus}
-								onFocus={() => {
-									cardsHadFocus.current = true;
-								}}
-							/>
-							<SessionRules store={store} />
-							<div className="pk-chat-composer">
-								{state.signIn === "signedOut" && state.settings ? (
-									<SignInBanner
+									) : null}
+									{follow.away && !subagent ? (
+										<div className="pk-chat-jump">
+											<IconButton
+												icon="chevron-down"
+												label="Jump to latest"
+												variant="secondary"
+												className="pk-chat-jump-button"
+												data-testid="chat-jump"
+												data-fresh={follow.fresh || undefined}
+												aria-describedby={follow.fresh ? `${ids}-fresh` : undefined}
+												onClick={jumpToLatest}
+											/>
+											{follow.fresh ? (
+												<>
+													<span className="pk-chat-jump-dot" aria-hidden={true} />
+													<span id={`${ids}-fresh`} className="sr-only">
+														Something new arrived below
+													</span>
+												</>
+											) : null}
+										</div>
+									) : null}
+								</div>
+								<p
+									className="pk-chat-notice"
+									role="status"
+									aria-live="polite"
+									data-testid="chat-connection"
+								>
+									{notice}
+								</p>
+								<CardDock
+									store={store}
+									state={state}
+									takeFocus={takeFocus}
+									takeReviewFocus={takeReviewFocus}
+									onFocus={() => {
+										cardsHadFocus.current = true;
+									}}
+								/>
+								<SessionRules store={store} />
+								<div className="pk-chat-composer">
+									{state.signIn === "signedOut" && state.settings ? (
+										<SignInBanner
+											store={store}
+											agent={state.settings.agent}
+											onOpenTerminal={
+												openAgentTerminal
+													? () => {
+															const agent = state.settings?.agent;
+															if (agent) void openAgentTerminal(agent);
+														}
+													: undefined
+											}
+										/>
+									) : null}
+									<Composer
 										store={store}
-										agent={state.settings.agent}
-										onOpenTerminal={
-											openAgentTerminal
-												? () => {
-														const agent = state.settings?.agent;
-														if (agent) void openAgentTerminal(agent);
-													}
-												: undefined
-										}
+										readAloud={readAloud}
+										workspaceId={workspaceId}
+										projectId={projectId}
+										terminalId={terminalId}
+										onSwitchAgent={switchAgent ?? undefined}
+										onSide={openSide}
+										handle={composer}
 									/>
-								) : null}
-								<Composer
-									store={store}
-									readAloud={readAloud}
-									workspaceId={workspaceId}
-									projectId={projectId}
-									terminalId={terminalId}
-									onSwitchAgent={switchAgent ?? undefined}
-									onSide={openSide}
-									handle={composer}
-								/>
+								</div>
 							</div>
-						</div>
-					</Panel>
-					{state.sideOpen ? (
-						<>
-							<PaneHandle
-								orientation={wide ? "vertical" : "horizontal"}
-								label="Resize the side conversation"
-							/>
-							<Panel
-								id={`side-${terminalId}`}
-								className="pk-split-panel"
-								defaultSize="40%"
-								minSize="20%"
-							>
-								<SidePanel
-									store={store}
-									chatName={chatName}
-									opener={opener}
-									handle={side}
-									onClose={closeSide}
+						</Panel>
+						{state.sideOpen ? (
+							<>
+								<PaneHandle
+									orientation={wide ? "vertical" : "horizontal"}
+									label="Resize the side conversation"
 								/>
-							</Panel>
-						</>
-					) : null}
-				</Group>
-				<p className="sr-only" aria-live="polite" data-testid="chat-announcer">
-					{announcement(state)}
-				</p>
-			</div>
+								<Panel
+									id={`side-${terminalId}`}
+									className="pk-split-panel"
+									defaultSize="40%"
+									minSize="20%"
+								>
+									<SidePanel
+										store={store}
+										chatName={chatName}
+										opener={opener}
+										handle={side}
+										onClose={closeSide}
+									/>
+								</Panel>
+							</>
+						) : null}
+					</Group>
+					<p className="sr-only" aria-live="polite" data-testid="chat-announcer">
+						{announcement(state)}
+					</p>
+				</div>
+			</ChatFilesProvider>
 		</ChatAgentContext.Provider>
 	);
 }
