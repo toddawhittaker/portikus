@@ -140,3 +140,15 @@ export function tooManyRequestsPage(): string {
 			"seconds, then reload it.",
 	);
 }
+
+/**
+ * The preview's workspace, or the whole gateway, has as many connections
+ * open as it may (SPEC.md §24.7).
+ */
+export function tooManyStreamsPage(): string {
+	return previewPage(
+		"Too many open connections",
+		"This preview has too many open connections. Close some tabs or stop " +
+			"what is holding them open, then reload.",
+	);
+}

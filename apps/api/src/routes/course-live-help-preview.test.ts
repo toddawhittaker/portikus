@@ -17,8 +17,10 @@ import {
 	MATRIX_MOCK_USERS,
 	type MatrixWorld,
 	PUBLIC_URL,
+	testConfig,
 	useApiWorld,
 } from "../testing/test-support.js";
+import { previewRelayCheck } from "./preview-edge.js";
 
 /**
  * The helper's previews during live help (ADR 0063, SPEC.md §24.7): the
@@ -362,7 +364,7 @@ dbDescribe("the gateway's live checks on the helper", () => {
 	});
 });
 
-// ── The helper relay (SPEC.md §14.4, §24.7; BROWSER-HANDLING.md §10) ──
+// ── The preview relay for a helper (SPEC.md §14.4, §24.7; BROWSER-HANDLING.md §10) ──
 
 /** A port of A's workspace that echoes bytes back, listed as listening. */
 async function echoingPort(): Promise<number> {
@@ -421,12 +423,12 @@ function closesWithin(socket: Socket, ms: number): Promise<void> {
 }
 
 dbDescribe("the helper relay", () => {
-	test("the helper's answer says helper and names a loopback relay", async () => {
+	test("the helper's answer names a loopback relay and no viewer", async () => {
 		const sid = await startedId();
 		const token = await helperPreview(sid);
 		const res = await authorize(token);
 		expect(res.statusCode, res.body).toBe(200);
-		expect(res.headers["x-portikus-viewer"]).toBe("helper");
+		expect(res.headers["x-portikus-viewer"]).toBeUndefined();
 		expect(res.headers["x-portikus-relay"]).toMatch(/^127\.0\.0\.1:[1-9][0-9]*$/);
 		// The upstream still drives Caddy's rewrites.
 		expect(res.headers["x-portikus-upstream"]).toBe(`127.0.0.1:${PORT}`);
@@ -470,7 +472,6 @@ dbDescribe("the helper relay", () => {
 			},
 		});
 		expect(upgraded.statusCode, upgraded.body).toBe(200);
-		expect(upgraded.headers["x-portikus-viewer"]).toBe("helper");
 		const stream = await throughRelay(upgraded.headers["x-portikus-relay"]);
 		await studentStops();
 		await closesWithin(stream, 2000);
@@ -497,7 +498,21 @@ dbDescribe("the helper relay", () => {
 		await echoes(kept);
 	});
 
-	test("the student's own preview stays direct and open after live help ends", async () => {
+	test("the relay re-check allows a helper's session only as a helper", async () => {
+		const sid = await startedId();
+		const token = await helperPreview(sid);
+		const row = await apiWorld.db
+			.selectFrom("preview_sessions")
+			.select("id")
+			.where("token_hash", "=", hashSessionToken(token))
+			.executeTakeFirstOrThrow();
+		const check = previewRelayCheck(apiWorld.db, testConfig(apiWorld.mock.issuer));
+		expect(await check(row.id, "helper")).toBe(true);
+		expect(await check(row.id, "owner")).toBe(false);
+	});
+
+	test("the student's own preview goes through its own relay and stays open after live help ends", async () => {
+		const port = await echoingPort();
 		const sid = await startedId();
 		await helperPreview(sid);
 		const created = await apiWorld.app.inject({
@@ -516,10 +531,15 @@ dbDescribe("the helper relay", () => {
 			(done.cookies as { name: string; value: string }[]).find(
 				(one) => one.name === COOKIE,
 			)?.value ?? "";
+		const bridged = await authorize(own, host(), false, `/__portikus/ports/${port}/ws`);
+		expect(bridged.statusCode, bridged.body).toBe(200);
+		const stream = await throughRelay(bridged.headers["x-portikus-relay"]);
 		await studentStops();
+		// Several re-checks pass, and the owner's stream is still carried.
+		await new Promise((resolve) => setTimeout(resolve, 2500));
+		await echoes(stream);
 		const res = await authorize(own);
 		expect(res.statusCode, res.body).toBe(200);
-		expect(res.headers["x-portikus-viewer"]).toBe("owner");
-		expect(res.headers["x-portikus-relay"]).toBeUndefined();
+		expect(res.headers["x-portikus-relay"]).toMatch(/^127\.0\.0\.1:[1-9][0-9]*$/);
 	});
 });

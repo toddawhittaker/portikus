@@ -27,13 +27,10 @@ CADDY_DEFAULTS="${REPO_ROOT}/infra/ansible/roles/caddy/defaults/main.yml"
 # The role's own defaults, so the static checks pin what an install gets.
 MAX_BODY="$(sed -n 's/^caddy_preview_max_body: *//p' "${CADDY_DEFAULTS}")"
 HEADER_TIMEOUT="$(sed -n 's/^caddy_preview_response_header_timeout: *//p' "${CADDY_DEFAULTS}")"
-STREAM_LIMIT="$(sed -n 's/^caddy_preview_stream_limit: *//p' "${CADDY_DEFAULTS}")"
 # The live Caddy runs with a small body cap and a short deadline, so the
 # checks need no large upload and no long wait.
 LIVE_MAX_BODY=1MB
 LIVE_HEADER_TIMEOUT=1s
-# Small enough that a handful of held streams reaches it.
-LIVE_STREAM_LIMIT=4
 
 # shellcheck source=/dev/null
 . "${REPO_ROOT}/infra/tests/lib.sh"
@@ -82,7 +79,6 @@ render() {
     -e "dex_port=5556" \
     -e "caddy_preview_max_body=${MAX_BODY}" \
     -e "caddy_preview_response_header_timeout=${HEADER_TIMEOUT}" \
-    -e "caddy_preview_stream_limit=${STREAM_LIMIT}" \
     -e "caddy_certificate_dir=${work}/certificate" \
     -e "caddy_challenge_port=${CHALLENGE_PORT}" "${@:2}" >"${work}/render.log" 2>&1 || {
     echo "error: rendering ${TEMPLATE} failed" >&2
@@ -218,7 +214,7 @@ if [ "$(grep -c 'import portikus_forget_forwarded' "${clearing}")" = "1" ]; then
 else
   bad "the clearing host's one API route forgets them too"
 fi
-for h in Upgrade Viewer Relay; do
+for h in Upgrade Relay; do
   has "a client-supplied X-Portikus-${h} is deleted" \
     "^[[:space:]]+request_header -X-Portikus-${h}\$" "${preview}"
 done
@@ -226,10 +222,14 @@ done
 has "every request is authorized by the API" \
   "forward_auth 127\.0\.0\.1:${API_PORT} \{" "${preview}"
 has "the authorization subrequest asks /preview/authorize" '^[[:space:]]+uri /preview/authorize$' "${preview}"
-has "the upstream, its scheme, the viewer and the relay are copied off the authorization response" \
-  '^[[:space:]]+copy_headers X-Portikus-Upstream X-Portikus-Upstream-Scheme X-Portikus-Viewer X-Portikus-Relay$' "${preview}"
-has "the application never sees the viewer header" \
-  '^[[:space:]]+header_up -X-Portikus-Viewer$' "${preview}"
+has "the upstream, its scheme and the relay are copied off the authorization response" \
+  '^[[:space:]]+copy_headers X-Portikus-Upstream X-Portikus-Upstream-Scheme X-Portikus-Relay$' "${preview}"
+# Nothing routes on who is looking any more: every viewer goes to a relay.
+if grep -q 'X-Portikus-Viewer' "${TEMPLATE}"; then
+  bad "the template never names a viewer header, not even in a comment"
+else
+  ok "the template never names a viewer header, not even in a comment"
+fi
 has "the application never sees the relay header" \
   '^[[:space:]]+header_up -X-Portikus-Relay$' "${preview}"
 has "a client-supplied upstream scheme header is deleted" \
@@ -240,35 +240,51 @@ has "only an https answer selects the TLS proxy" \
   '^[[:space:]]+@portikus_tls_upstream header X-Portikus-Upstream-Scheme https$' "${preview}"
 has "the TLS proxy is chosen by the scheme answer" \
   '^[[:space:]]+reverse_proxy @portikus_tls_upstream \{$' "${preview}"
-# Each proxy dials through a per-address lookup, so Caddy counts open
-# requests per workspace port and per relay (SPEC 24.7).
-count_is "the plain and TLS proxies dial the authorized upstream's address and port" 2 \
-  '^[[:space:]]+dynamic a \{portikus_upstream_host\} \{portikus_upstream_port\} \{$' "${preview}"
-count_is "both relay proxies dial the authorized relay's address and port" 2 \
+# Every preview request goes to the API's relay, which counts and cuts open
+# connections (SPEC 24.7); nothing dials the workspace directly.
+count_is "there are exactly two preview proxies, plain and TLS" 2 \
+  '^[[:space:]]+reverse_proxy (@portikus_tls_upstream )?\{$' "${preview}"
+count_is "both preview proxies dial the authorized relay's address and port" 2 \
   '^[[:space:]]+dynamic a \{portikus_relay_host\} \{portikus_relay_port\} \{$' "${preview}"
-count_is "every lookup takes the literal IPv4 address and nothing else" 4 '^[[:space:]]+versions ipv4$' "${preview}"
+lacks "no preview proxy dials the workspace's address directly" \
+  'dynamic a \{portikus_upstream_host\}' "${preview}"
+count_is "every lookup takes the literal IPv4 address and nothing else" 2 '^[[:space:]]+versions ipv4$' "${preview}"
 has "the upstream's address and port come only from the authorization answer" \
   '^[[:space:]]+map \{http\.request\.header\.X-Portikus-Upstream\} \{portikus_upstream_host\} \{portikus_upstream_port\} \{$' "${preview}"
 has "the relay's address and port come only from the authorization answer, on loopback only" \
   '^[[:space:]]+~\^\(127\\\.0\\\.0\\\.1\):\(\[0-9\]\{1,5\}\)\$ "\$\{1\}" "\$\{2\}"$' "${preview}"
-has "open requests to one address are limited, at the role default" \
-  "^[[:space:]]+unhealthy_request_count ${STREAM_LIMIT}\$" "${preview}"
-if [ -n "${STREAM_LIMIT}" ] && [ "${STREAM_LIMIT}" -ge 512 ]; then
-  ok "the default limit is far above what a dev server and live reload hold"
+has "an answer with no loopback relay is matched" \
+  '^[[:space:]]+@portikus_without_relay not header_regexp X-Portikus-Relay \^127\\\.0\\\.0\\\.1:\[0-9\]\{1,5\}\$$' "${preview}"
+has "an answer with no loopback relay is a 502" '^[[:space:]]+respond @portikus_without_relay 502$' "${preview}"
+# The refusal has to come before both proxies, or a request would fall
+# through to one of them with no relay to dial.
+no_relay_line="$(grep -n 'respond @portikus_without_relay 502' "${preview}" | head -1 | cut -d: -f1)"
+first_proxy_line="$(grep -nE '^[[:space:]]+reverse_proxy (@portikus_tls_upstream )?\{$' "${preview}" | head -1 | cut -d: -f1)"
+if [ -n "${no_relay_line}" ] && [ -n "${first_proxy_line}" ] && [ "${no_relay_line}" -lt "${first_proxy_line}" ]; then
+  ok "the no-relay 502 comes before both proxies"
 else
-  bad "the default limit is far above what a dev server and live reload hold (${STREAM_LIMIT})"
+  bad "the no-relay 502 comes before both proxies"
+fi
+has "the TLS server name across the relay is the workspace's" \
+  '^[[:space:]]+tls_server_name \{portikus_upstream_host\}$' "${preview}"
+# The connection limits live in the API's relay, not in Caddy (SPEC 24.7).
+lacks "Caddy keeps no stream count of its own" 'unhealthy_request_count' "${preview}"
+if grep -q 'caddy_preview_stream_limit' "${CADDY_DEFAULTS}"; then
+  bad "the role defaults hold no stream limit"
+else
+  ok "the role defaults hold no stream limit"
 fi
 # Certificate checks are off for the student's hop and nowhere else.
-if [ "$(grep -cE '^[[:space:]]+tls_insecure_skip_verify$' "${rendered}")" = "2" ] &&
-  [ "$(grep -cE '^[[:space:]]+tls_insecure_skip_verify$' "${preview}")" = "2" ]; then
-  ok "certificate checks are skipped only on the TLS preview hops, the application's and the relay's"
+if [ "$(grep -cE '^[[:space:]]+tls_insecure_skip_verify$' "${rendered}")" = "1" ] &&
+  [ "$(grep -cE '^[[:space:]]+tls_insecure_skip_verify$' "${preview}")" = "1" ]; then
+  ok "certificate checks are skipped only on the TLS preview hop"
 else
-  bad "certificate checks are skipped only on the TLS preview hops, the application's and the relay's"
+  bad "certificate checks are skipped only on the TLS preview hop"
 fi
-if [ "$(grep -c 'import portikus_preview_proxy_rules' "${preview}")" = "4" ]; then
-  ok "the plain, TLS and both relay proxies share one set of header rules"
+if [ "$(grep -c 'import portikus_preview_proxy_rules' "${preview}")" = "2" ]; then
+  ok "the plain and TLS proxies share one set of header rules"
 else
-  bad "the plain, TLS and both relay proxies share one set of header rules"
+  bad "the plain and TLS proxies share one set of header rules"
 fi
 has "the authorization subrequest is a plain request, not an upgrade" \
   '^[[:space:]]+header_up -Upgrade$' "${preview}"
@@ -388,10 +404,10 @@ has "the role defaults cap a preview request body at 100 MB" '^caddy_preview_max
 has "the role defaults wait 2 minutes for a preview's response headers" \
   '^caddy_preview_response_header_timeout: 2m$' "${CADDY_DEFAULTS}"
 has "a preview request body is capped" "^[[:space:]]+max_size ${MAX_BODY}\$" "${preview}"
-if [ "$(grep -cE "^[[:space:]]+response_header_timeout ${HEADER_TIMEOUT}\$" "${preview}")" = 4 ]; then
-  ok "the plain, TLS and both relay transports give up on an upstream that sends no headers"
+if [ "$(grep -cE "^[[:space:]]+response_header_timeout ${HEADER_TIMEOUT}\$" "${preview}")" = 2 ]; then
+  ok "the plain and TLS transports give up on an upstream that sends no headers"
 else
-  bad "the plain, TLS and both relay transports give up on an upstream that sends no headers"
+  bad "the plain and TLS transports give up on an upstream that sends no headers"
 fi
 # A 101 is answered before header_down rules run, so the removal has to be
 # in the deferred block, which covers it.
@@ -752,7 +768,10 @@ else
   # A stand-in API answers /preview/authorize by the first label of the
   # preview host, as the real API answers from its registry: "tls" names a
   # self-signed HTTPS upstream, "plain" a plain one, "old" a plain one with
-  # no scheme header at all.  Each upstream echoes what it was sent.
+  # no scheme header at all.  Each answer names a stand-in relay, a TCP pipe
+  # to that upstream, and an upstream address no one can dial, so a request
+  # that arrives proves it went through the relay.  Each upstream echoes
+  # what it was sent.
   cat >"${work}/stubs.py" <<'PY'
 import base64, hashlib, http.server, socket, ssl, sys, threading, time
 
@@ -761,18 +780,17 @@ api_port, plain_port, tls_port, cert, key, seen, challenge_port, dex_port, relay
 # throttle asks pass, later ones are refused.
 ASK_BUDGET = 3
 asks = {}
-# label -> upstream port, scheme, viewer and relay the authorization answer names.
+# label -> upstream port, scheme and relay the authorization answer names.
 RELAY = "127.0.0.1:" + relay_port
 RELAY_TLS = "127.0.0.1:" + relay_tls_port
-# The workspace's own name, which only the relay path ever dials.
+# The workspace's own name, which does not resolve here: only a relay
+# reaches the upstream, and the TLS hop's server name is this.
 WORKSPACE_NAME = "ws-test.internal"
 UPSTREAMS = {
-    "tls": (tls_port, "https", "owner", None), "plain": (plain_port, "http", "owner", None),
-    "old": (plain_port, None, "owner", None), "owner": (plain_port, "http", "owner", None),
-    "noviewer": (plain_port, "http", None, None),
-    "helper": (plain_port, "http", "helper", RELAY), "helpertls": (tls_port, "https", "helper", RELAY_TLS),
-    "norelay": (plain_port, "http", "helper", None), "badrelay": (plain_port, "http", "helper", "10.0.0.5:80"),
-    "oddviewer": (plain_port, "http", "Helper", RELAY),
+    "tls": (tls_port, "https", RELAY_TLS), "plain": (plain_port, "http", RELAY),
+    "old": (plain_port, None, RELAY),
+    "norelay": (plain_port, "http", None), "badrelay": (plain_port, "http", "10.0.0.5:80"),
+    "nearrelay": (plain_port, "http", "127.0.0.2:" + relay_port),
 }
 
 class Api(http.server.BaseHTTPRequestHandler):
@@ -816,15 +834,13 @@ class Api(http.server.BaseHTTPRequestHandler):
             body = b"api-refused"
             self.send_response(403); self.send_header("Content-Length", str(len(body))); self.end_headers()
             self.wfile.write(body); return
-        port, scheme, viewer, relay = UPSTREAMS.get(label, (None, None, None, None))
+        port, scheme, relay = UPSTREAMS.get(label, (None, None, None))
         if not self.path.startswith("/preview/authorize") or port is None:
             self.send_response(403); self.send_header("Content-Length", "0"); self.end_headers(); return
         self.send_response(200)
-        self.send_header("X-Portikus-Upstream", ("%s:%s" % (WORKSPACE_NAME, port)) if label == "helpertls" else "127.0.0.1:" + port)
+        self.send_header("X-Portikus-Upstream", "%s:%s" % (WORKSPACE_NAME, port))
         if scheme:
             self.send_header("x-portikus-upstream-scheme", scheme)
-        if viewer:
-            self.send_header("X-Portikus-Viewer", viewer)
         if relay:
             self.send_header("X-Portikus-Relay", relay)
         self.send_header("Content-Length", "0"); self.end_headers()
@@ -960,12 +976,11 @@ def upstream(name, port):
                                "my-portikus-preview=1; Path=/"):
                     self.send_header("Set-Cookie", cookie)
                 self.send_header("Content-Length", "0"); self.end_headers(); return
-            body = ("upstream=%s path=%s scheme-header=%s upstream-header=%s cookie=%s viewer-header=%s relay-header=%s upgrade-header=%s\n" % (
+            body = ("upstream=%s path=%s scheme-header=%s upstream-header=%s cookie=%s relay-header=%s upgrade-header=%s\n" % (
                 name, self.path,
                 self.headers.get("X-Portikus-Upstream-Scheme", "none"),
                 self.headers.get("X-Portikus-Upstream", "none"),
                 self.headers.get("Cookie", "none"),
-                self.headers.get("X-Portikus-Viewer", "none"),
                 self.headers.get("X-Portikus-Relay", "none"),
                 self.headers.get("X-Portikus-Upgrade", "none"))).encode()
             self.send_response(200)
@@ -976,9 +991,8 @@ def upstream(name, port):
                 "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
             self.send_response(101)
             # What the application was sent, for the upgrade checks.
-            self.send_header("X-Seen-Portikus", "upgrade=%s viewer=%s relay=%s" % (
-                self.headers.get("X-Portikus-Upgrade", "none"), self.headers.get("X-Portikus-Viewer", "none"),
-                self.headers.get("X-Portikus-Relay", "none")))
+            self.send_header("X-Seen-Portikus", "upgrade=%s relay=%s" % (
+                self.headers.get("X-Portikus-Upgrade", "none"), self.headers.get("X-Portikus-Relay", "none")))
             if self.path.startswith("/socket-csd"):
                 self.send_header("Clear-Site-Data", '"cookies"')
             if self.path.startswith("/socket-cookies"):
@@ -1009,7 +1023,6 @@ servers = [http.server.ThreadingHTTPServer(("127.0.0.1", int(api_port)), Api),
            http.server.ThreadingHTTPServer(("127.0.0.1", int(plain_port)), upstream("plain", plain_port)),
            http.server.ThreadingHTTPServer(("127.0.0.1", int(tls_port)), upstream("tls", tls_port)),
            http.server.ThreadingHTTPServer(("127.0.0.1", int(dex_port)), Dex),
-           http.server.ThreadingHTTPServer(("127.0.0.1", int(relay_port)), upstream("relay", plain_port)),
            http.server.ThreadingHTTPServer(("127.0.0.1", int(challenge_port)), upstream("challenge", challenge_port))]
 ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(cert, key)
 
@@ -1041,10 +1054,14 @@ def relay_pipe(listen_port, target_port):
     def run():
         while True:
             client, _ = srv.accept()
+            # Every connection a relay takes, so a test can tell none arrived.
+            with open(seen + ".relay", "a") as f:
+                f.write(listen_port + "\n")
             target = socket.create_connection(("127.0.0.1", int(target_port)))
             threading.Thread(target=pipe, args=(client, target), daemon=True).start()
             threading.Thread(target=pipe, args=(target, client), daemon=True).start()
     threading.Thread(target=run, daemon=True).start()
+relay_pipe(relay_port, plain_port)
 relay_pipe(relay_tls_port, tls_port)
 servers[2].socket = ctx.wrap_socket(servers[2].socket, server_side=True)
 for s in servers[:-1]:
@@ -1071,8 +1088,6 @@ while b"\r\n\r\n" not in head:
     if not chunk: sys.exit("closed before the upgrade answer")
     head += chunk
 if not head.startswith(b"HTTP/1.1 101"): sys.exit(head.split(b"\r\n")[0].decode())
-# WS_HOLD=N keeps the open socket quiet for N seconds first, as a live-reload socket is.
-if os.environ.get("WS_HOLD"): time.sleep(float(os.environ["WS_HOLD"]))
 if len(sys.argv) > 3 and not os.environ.get("WS_ECHO"):
     print(head.decode().replace("\r", ""), end="")
     sys.exit(0)
@@ -1177,7 +1192,6 @@ print(*(s.getsockname()[1] for s in held))')
     -e "dex_port=${live_dex}" \
     -e "caddy_preview_max_body=${LIVE_MAX_BODY}" \
     -e "caddy_preview_response_header_timeout=${LIVE_HEADER_TIMEOUT}" \
-    -e "caddy_preview_stream_limit=${LIVE_STREAM_LIMIT}" \
     -e '{"portikus_trusted_proxies": ["127.0.0.1/32"]}' \
     -e "caddy_certificate_dir=${work}/certificate" \
     -e "caddy_challenge_port=${live_challenge}" >"${work}/render.log" 2>&1
@@ -1573,48 +1587,77 @@ print(*(s.getsockname()[1] for s in held))')
     "$(tail -1 "${work}/api-paths.authz")"
 
   echo ""
-  echo "--- Live: who is viewing, and where a helper goes (BROWSER-HANDLING 10) ---"
+  echo "--- Live: every request goes through the relay the answer names (SPEC 24.7, BROWSER-HANDLING 10) ---"
 
-  none_seen() { # LABEL — neither the application nor the relay was sent anything
+  none_seen() { # LABEL — the application was sent nothing
     if [ -s "${work}/api-paths.app" ]; then
-      bad "$1: nothing reached the application or the relay (got: $(tr '\n' ' ' <"${work}/api-paths.app"))"
+      bad "$1: nothing reached the application (got: $(tr '\n' ' ' <"${work}/api-paths.app"))"
     else
-      ok "$1: nothing reached the application or the relay"
+      ok "$1: nothing reached the application"
     fi
   }
-  expect "an owner goes to the application" "upstream=plain path=/page" "$(get owner /page)"
-  expect "neither header reaches the application of an owner" "viewer-header=none relay-header=none" "$(get owner /page)"
-  expect "a helper goes to the relay" "upstream=relay path=/page" "$(get helper /page)"
-  expect "neither header reaches the relay" "viewer-header=none relay-header=none" "$(get helper /page)"
-  # The relay is a plain TCP pipe, so TLS runs across it, under the workspace's name.
-  : >"${work}/api-paths.sni"
-  expect "a helper reaches a TLS application through the relay, in TLS" "upstream=tls path=/page" "$(get helpertls /page)"
-  expect "the TLS handshake across the relay names the workspace, not the relay" "ws-test.internal" \
-    "$(tail -1 "${work}/api-paths.sni")"
-  expect "neither header reaches a TLS application behind the relay" "viewer-header=none relay-header=none" "$(get helpertls /page)"
-  expect "a helper's bridge path reaches a TLS application through the relay" "upstream=tls path=/inner" \
-    "$(get helpertls /__portikus/ports/5174/inner)"
-  expect "a helper on the bridge path goes to the relay with the prefix stripped" "upstream=relay path=/inner" \
-    "$(get helper /__portikus/ports/5174/inner)"
-  expect "a helper's WebSocket goes to the relay" "relay:ping" \
-    "$(python3 "${work}/ws.py" "helper-5173.${S}" "${live_public}" 2>&1)"
-  expect "an owner's WebSocket still goes to the application" "plain:ping" \
-    "$(python3 "${work}/ws.py" "owner-5173.${S}" "${live_public}" 2>&1)"
-  expect "a redirect on the helper's path is still rewritten from the upstream port" \
-    "location: https://helper-5173.${S}:${live_public}/landed" \
-    "$(heads helper /redirect | tr '[:upper:]' '[:lower:]')"
-  # A client's own copies change nothing.
-  expect "a client-sent viewer and relay do not send an owner to a relay" "upstream=plain path=/page" \
-    "$(get plain /page -H 'X-Portikus-Viewer: helper' -H "X-Portikus-Relay: 127.0.0.1:${live_relay}")"
-  expect "a client-sent viewer does not stop a helper reaching the relay" "upstream=relay path=/page" \
-    "$(get helper /page -H 'X-Portikus-Viewer: owner' -H "X-Portikus-Relay: 127.0.0.1:${live_plain}")"
-  # Fail closed: a helper with no usable relay, or a viewer the edge does not know.
-  for label in norelay badrelay oddviewer noviewer; do
+  no_relay_dialled() { # LABEL — no relay took a connection
+    if [ -s "${work}/api-paths.relay" ]; then
+      bad "$1: no relay was dialled (got: $(tr '\n' ' ' <"${work}/api-paths.relay"))"
+    else
+      ok "$1: no relay was dialled"
+    fi
+  }
+  # The answers name an upstream that does not resolve, so every request
+  # that arrives went through a relay; the relays' logs say which.
+  expect "a page goes through the relay to the application" "upstream=plain path=/page" "$(get plain /page)"
+  if grep -qx "${live_relay}" "${work}/api-paths.relay"; then
+    ok "the plain relay took connections"
+  else
+    bad "the plain relay took connections"
+  fi
+  expect "the relay header never reaches the application" "relay-header=none" "$(get plain /page)"
+  # The relay is a plain TCP pipe, so TLS runs across it, under the workspace's
+  # name.  Caddy reuses its connections, so every handshake so far is checked.
+  expect "an https application is reached through the relay, in TLS" "upstream=tls path=/page" "$(get tls /page)"
+  expect_eq "every TLS handshake across the relay names the workspace, not the relay" "ws-test.internal" \
+    "$(sort -u "${work}/api-paths.sni" | tr '\n' ' ' | sed 's/ $//')"
+  if grep -qx "${live_relay_tls}" "${work}/api-paths.relay"; then
+    ok "the TLS relay took connections"
+  else
+    bad "the TLS relay took connections"
+  fi
+  expect "the bridge path reaches an https application through the relay" "upstream=tls path=/inner" \
+    "$(get tls /__portikus/ports/5174/inner)"
+  expect "the bridge path goes through the relay with the prefix stripped" "upstream=plain path=/inner" \
+    "$(get plain /__portikus/ports/5174/inner)"
+  expect "a WebSocket echo goes through the relay" "plain:ping" \
+    "$(python3 "${work}/ws.py" "plain-5173.${S}" "${live_public}" 2>&1)"
+  expect "a WebSocket echo goes through the TLS relay" "tls:ping" \
+    "$(python3 "${work}/ws.py" "tls-5173.${S}" "${live_public}" 2>&1)"
+  expect "a redirect through the relay is still rewritten from the upstream port" \
+    "location: https://plain-5173.${S}:${live_public}/landed" \
+    "$(heads plain /redirect | tr '[:upper:]' '[:lower:]')"
+  # A client's own relay header is thrown away: sent to the TLS relay, a
+  # plain request would fail there.
+  expect "a client-sent relay does not move the target" "upstream=plain path=/page" \
+    "$(get plain /page -H "X-Portikus-Relay: 127.0.0.1:${live_relay_tls}")"
+  # Fail closed: an answer with no relay, or one off loopback, never dials anything.
+  for label in norelay badrelay nearrelay; do
     : >"${work}/api-paths.app"
-    expect "${label}: a helper with no usable relay, or a missing or unknown viewer, gets 502" "502" \
+    : >"${work}/api-paths.relay"
+    expect "${label}: an answer with no loopback relay gets 502" "502" \
       "$(get "${label}" /page -o /dev/null -w '%{http_code}')"
     none_seen "${label}"
+    no_relay_dialled "${label}"
   done
+  : >"${work}/api-paths.app"
+  : >"${work}/api-paths.relay"
+  expect "a client-sent relay does not stand in for a missing one" "502" \
+    "$(get norelay /page -H "X-Portikus-Relay: 127.0.0.1:${live_relay}" -o /dev/null -w '%{http_code}')"
+  none_seen "a client-sent relay on an answer with none"
+  no_relay_dialled "a client-sent relay on an answer with none"
+  : >"${work}/api-paths.app"
+  : >"${work}/api-paths.relay"
+  expect "an upgrade with no relay in the answer gets no WebSocket" "502" \
+    "$(python3 "${work}/ws.py" "norelay-5173.${S}" "${live_public}" / 2>&1 | head -1)"
+  none_seen "an upgrade with no relay in the answer"
+  no_relay_dialled "an upgrade with no relay in the answer"
 
   echo ""
   echo "--- Live: no student response clears another origin's cookies (SPEC 24.3, BROWSER-HANDLING 16.4) ---"
@@ -1630,9 +1673,7 @@ print(*(s.getsockname()[1] for s in held))')
   csd_case "a redirect over the plain hop" plain /csd-redirect
   csd_case "a redirect over the TLS hop" tls /csd-redirect
   csd_case "a redirect on the bridge path" plain /__portikus/ports/5174/csd-redirect
-  csd_case "a response that went through the helper's relay" helper /csd
-  for socket in "plain-5173.${S} /socket-csd" "tls-5173.${S} /socket-csd" "plain-5173.${S} /__portikus/ports/5174/socket-csd" \
-    "helper-5173.${S} /socket-csd"; do
+  for socket in "plain-5173.${S} /socket-csd" "tls-5173.${S} /socket-csd" "plain-5173.${S} /__portikus/ports/5174/socket-csd"; do
     # shellcheck disable=SC2086  # host and path are two words
     expect "a 101 from ${socket% *} ${socket#* }" "clear-site-data-lines=0" \
       "clear-site-data-lines=$(header_count clear-site-data "$(python3 "${work}/ws.py" ${socket% *} "${live_public}" ${socket#* } 2>&1)")"
@@ -1673,7 +1714,7 @@ print(*(s.getsockname()[1] for s in held))')
     "upstream=none" \
     "upstream=$(: >"${work}/api-paths.clear"; getc "/__portikus/clear-cookies?h=${clear_h}&t=abc" -o /dev/null \
       -H "X-Portikus-Upstream: 127.0.0.1:${live_plain}" -H 'X-Portikus-Upstream-Scheme: https' \
-      -H 'X-Portikus-Viewer: helper' -H "X-Portikus-Relay: 127.0.0.1:${live_relay}" \
+      -H "X-Portikus-Relay: 127.0.0.1:${live_relay}" \
       -H 'X-Forwarded-Host: plain-5173.'"${S}"; tail -1 "${work}/api-paths.clear" | sed -E 's/.* upstream=//')"
   expect "a forged forwarded host never reaches the API as the clearing host's own" "xfh=${clear_host}:${live_public}" \
     "$(tail -1 "${work}/api-paths.clear")"
@@ -1738,8 +1779,6 @@ print(*(s.getsockname()[1] for s in held))')
     "$(WS_ECHO=1 python3 "${work}/ws.py" "plain-5173.${S}" "${live_public}" /socket-late 2>&1)"
   expect "a WebSocket that is quiet past the deadline still works, TLS hop" "tls:ping" \
     "$(WS_ECHO=1 python3 "${work}/ws.py" "tls-5173.${S}" "${live_public}" /socket-late 2>&1)"
-  expect "a helper's request over the cap is a 413 at the edge too" "413" \
-    "$(get helper /upload -X POST -H 'Expect:' --data-binary @"${work}/big-upload" -o /dev/null -w '%{http_code}')"
 
   echo ""
   echo "--- Live: the wrapper's authorize query and config.json (BROWSER-HANDLING 10) ---"
@@ -1808,7 +1847,7 @@ print(*(s.getsockname()[1] for s in held))')
   echo "--- Live: a preview response is private on both transports and every path (SPEC 24.7, 24.10) ---"
 
   cache_control() { heads "$@" | sed -n 's/^cache-control: //Ip'; }
-  for hop in "plain /" "tls /" "plain /__portikus/ports/5174/" "helper /"; do
+  for hop in "plain /" "tls /" "plain /__portikus/ports/5174/" "tls /__portikus/ports/5174/"; do
     hop_label="${hop% *}"
     hop_prefix="${hop#* }"
     case "${hop_prefix}" in / ) hop_name="${hop_label}" ;; *) hop_name="${hop_label} on the bridge path" ;; esac
@@ -1861,41 +1900,6 @@ PY
   expect_eq "non-ASCII text is never asked about" "HTTP/1.1 400 Bad Request: malformed Host header | " \
     "$(host_form "plän-5173.${S}:${live_public}")"
   expect_eq "an extra label is never asked about" "HTTP/1.1 200 OK | " "$(host_form "a.plain-5173.${S}:${live_public}")"
-
-  echo ""
-  echo "--- Live: open requests to one workspace port are limited (SPEC 24.7) ---"
-
-  # hold LABEL N — N event streams held open on that preview, about two seconds each.
-  # held collects their process ids; settle waits for those alone.
-  held=()
-  hold() {
-    for _ in $(seq "$2"); do get "$1" /sse -N -o /dev/null & held+=("$!"); done
-    sleep 0.5
-  }
-  settle() { wait "${held[@]}" 2>/dev/null; held=(); }
-  code() { get "$1" "$2" -o /dev/null -w '%{http_code}'; }
-  hold plain "${LIVE_STREAM_LIMIT}"
-  expect_eq "a request past the limit is refused, not queued" 503 "$(code plain /page)"
-  expect_eq "another port of the same address keeps its own count" 200 "$(code tls /page)"
-  expect_eq "a helper's relay keeps its own count" 200 "$(code helper /page)"
-  settle
-  expect_eq "the port answers again once its streams end" 200 "$(code plain /page)"
-  hold plain "$((LIVE_STREAM_LIMIT - 1))"
-  expect "live reload's socket still opens beside streams under the limit" \
-    "plain:ping" "$(python3 "${work}/ws.py" "plain-5173.${PREVIEW_SUFFIX}" "${live_public}" 2>&1)"
-  settle
-  expect_eq "a request is refused while the limit's worth of sockets are open" 503 "$(
-    # Wait for these sockets by process id: a bare wait would also wait for
-    # the stand-ins and Caddy, which run until the end of the test.
-    sockets=()
-    for _ in $(seq "${LIVE_STREAM_LIMIT}"); do
-      WS_HOLD=2 python3 "${work}/ws.py" "plain-5173.${PREVIEW_SUFFIX}" "${live_public}" >/dev/null 2>&1 &
-      sockets+=("$!")
-    done
-    sleep 0.7
-    code plain /page
-    wait "${sockets[@]}"
-  )"
 
   echo ""
   echo "--- Live: with the API down, no ticket reaches Caddy's error log (BROWSER-HANDLING 16.5, SPEC 24.7) ---"

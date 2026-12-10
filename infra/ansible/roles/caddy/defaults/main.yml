@@ -27,9 +27,3 @@ caddy_toolchain_marker_path: /usr/local/share/portikus/caddy-go-toolchain
 # section 24.7).  A stream that has begun is not cut by the second.
 caddy_preview_max_body: 100MB
 caddy_preview_response_header_timeout: 2m
-# The most requests one workspace port, or one helper relay, may have open at
-# once, WebSockets and event streams included (docs/SPEC.md section 24.7).
-# One browser opens at most about 250 at a time to one preview host (the
-# HTTP/2 stream limit), a dev server's live reload holds one or two, and 512
-# leaves room for the owner in two browsers.  Past it a request gets a 503.
-caddy_preview_stream_limit: 512

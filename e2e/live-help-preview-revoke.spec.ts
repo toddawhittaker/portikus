@@ -12,10 +12,11 @@ import { appFrame, appFrameLocator, previewGateway } from "./preview-gateway";
 
 /**
  * A helper's preview streams end with their access (SPEC.md §14.4, §24.7;
- * BROWSER-HANDLING.md §9.2, §10). The instructor's preview traffic goes
- * through a relay the API holds, so when live help ends their open
- * WebSockets, direct and bridged, close within 2 seconds. The student's own
- * preview is never cut: its socket stays open and its page keeps loading.
+ * BROWSER-HANDLING.md §9.2, §10). Every preview's traffic goes through a
+ * relay the API holds, one per preview session, so when live help ends the
+ * instructor's open WebSockets, direct and bridged, close within 2 seconds.
+ * The student's own preview is not cut while the student's access holds:
+ * its socket stays open and its page keeps loading.
  */
 
 const PREVIEW_SUFFIX = ".preview.localhost";
