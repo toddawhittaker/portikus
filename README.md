@@ -1,3 +1,7 @@
+<a href="docs/video/portikus-walkthrough.mp4"><img src="docs/video/portikus-walkthrough-poster.jpg" width="640" alt="A Portikus workspace in the browser: Claude Code shows its plan for a light and dark mode switch and waits for the student to approve it"></a>
+
+[▶ Watch the 11-minute walk-through](docs/video/portikus-walkthrough.mp4) of a first session, from cloning a project to pushing a change. It has [subtitles](docs/video/portikus-walkthrough.srt) and [chapters](docs/video/chapters.txt).
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="design/system/assets/Logos/portikus-wordmark-paper.svg">
   <img alt="Portikus" src="design/system/assets/Logos/portikus-wordmark-ink.svg" width="300">

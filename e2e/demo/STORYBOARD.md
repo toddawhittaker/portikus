@@ -17,7 +17,7 @@ The recording method comes from Foreman's demo
 ([../foreman/e2e/demo/](../../../foreman/e2e/demo/)), with two changes:
 narration instead of music, and no on-screen captions.
 
-1. **A Playwright spec drives the real app** (`e2e/demo/demo.spec.ts`).
+1. **A Playwright spec drives the real app** (`e2e/demo/walkthrough.take.ts`).
    Each scene is a function that clicks and types. Controls are found by
    role and label, as the tests do, so a renamed button stops the run at
    that scene instead of recording the wrong thing.
@@ -96,6 +96,13 @@ narration instead of music, and no on-screen captions.
    viewers can turn captions on and jump to a part.
 8. **`make demo-check`** runs the scenes without recording and saves a
    screenshot of each, for quick review before a full take.
+9. **The finished video is committed** in [docs/video/](../../docs/video/)
+   with its subtitles, chapters and the README's poster frame, and the paid
+   narration in [narration/final/](narration/final/manifest.json). To
+   rebuild it, run `make demo DEMO_NARRATION=final`: it reuses the
+   committed clips, so only a beat whose words changed costs credit
+   ([narration/README.md](narration/README.md)). The
+   `demo-video` skill holds the edit loop.
 
 ## The portfolio site
 
