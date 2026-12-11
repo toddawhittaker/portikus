@@ -259,6 +259,13 @@ if ssh_cmd sudo -n incus image info portikus --project portikus >/dev/null 2>&1;
   check "gh --version"                          ws_student "gh --version"
   check "node --version"                        ws_student "node --version"
   check "python3 --version"                     ws_student "python3 --version"
+  # npm's update notifier is off in its global config, for any process.
+  if image_older_than 2026.12.1; then
+    skip "npm update notifier off (image ${image_version} predates it)"
+  else
+    check_output "npm update notifier off in a plain shell" "false" \
+      ws_exec "su -s /bin/sh student -c 'npm config get update-notifier'"
+  fi
 
   # 17a. The image turns off the Claude Code self-updater, which cannot
   # write the read-only shared coding-agents folder (SPEC.md 10).
