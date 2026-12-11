@@ -332,7 +332,9 @@ test.skipIf(skip)(
 		// The row says what the instance has, so it still differs from what is wanted.
 		expect(await applied(ws.id)).toEqual({ cpu: 2 });
 		await tick();
-		expect(sets().map((c) => c.args[1].cpu)).toEqual([2, 3]);
+		expect(sets().map((c) => (c.args[1] as { cpu: number | null }).cpu)).toEqual([
+			2, 3,
+		]);
 		expect(await applied(ws.id)).toEqual({ cpu: 3 });
 	},
 );
