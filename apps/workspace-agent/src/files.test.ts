@@ -2,8 +2,8 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import {
-	mkdir,
 	type FileHandle,
+	mkdir,
 	mkdtemp,
 	open,
 	readdir,
@@ -663,7 +663,9 @@ test("a short write never replaces the file: STORAGE_FULL, original kept, temp r
 
 test("a write that stalls partway is STORAGE_FULL, not a truncated file", async () => {
 	await writeFileFs(join(project, "notes.txt"), "keep me");
-	await shortenWrites((call, remaining) => (call === 1 ? Math.floor(remaining / 2) : 0));
+	await shortenWrites((call, remaining) =>
+		call === 1 ? Math.floor(remaining / 2) : 0,
+	);
 	const response = await writeFile("notes.txt", "y".repeat(4096), {
 		"if-match": sha256("keep me"),
 	});

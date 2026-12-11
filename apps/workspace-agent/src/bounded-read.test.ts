@@ -117,5 +117,8 @@ test("noFollow refuses a symbolic link and still reads a plain file", async () =
 		bytes: Buffer.from("hi"),
 	});
 	// Without the option a link is followed, as before.
-	expect(await readBounded(link, 5)).toEqual({ status: "ok", bytes: Buffer.from("hi") });
+	expect(await readBounded(link, 5)).toEqual({
+		status: "ok",
+		bytes: Buffer.from("hi"),
+	});
 });

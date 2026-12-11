@@ -5,8 +5,8 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-	lstat,
 	type FileHandle,
+	lstat,
 	mkdir,
 	mkdtemp,
 	open,
@@ -137,7 +137,10 @@ describe("returnHomeInstructions", () => {
 		const readWhole = vi.spyOn(Object.getPrototypeOf(probe) as FileHandle, "readFile");
 		const big = Buffer.alloc(10 * 1024 * 1024, 0x61);
 		await writeFile(join(home, CODEX_INSTRUCTIONS), big);
-		await writeFile(join(home, CLAUDE_INSTRUCTIONS), Buffer.concat([big, Buffer.from("\n")]));
+		await writeFile(
+			join(home, CLAUDE_INSTRUCTIONS),
+			Buffer.concat([big, Buffer.from("\n")]),
+		);
 		expect(await returnHomeInstructions(home)).toEqual([]);
 		expect((await lstat(join(home, CODEX_INSTRUCTIONS))).size).toBe(big.length);
 		expect((await lstat(join(home, CLAUDE_INSTRUCTIONS))).size).toBe(big.length + 1);
