@@ -642,7 +642,7 @@ The system must not rely on browser `beforeunload` events to determine disconnec
 
 Connection presence must be determined server-side using active WebSocket/session state and heartbeat/timeout behavior.
 
-Added by Epic 76: a project zip download that is streaming counts as a connection. The API records it when the stream starts, refreshes it every 15 seconds like a socket, and drops it when the stream closes or fails, so neither the disconnect timer nor idle stop can stop a workspace in the middle of a large download.
+Added by Epic 76: a project zip download that is streaming counts as a connection. The API records it when the stream starts, refreshes it every 15 seconds like a socket, and drops it when the stream closes or fails, so the disconnect timer cannot stop a workspace in the middle of a large download. The download also counts as activity (below), so idle stop cannot either.
 
 The grace period is an administrator setting, not a deployment constant. There is one platform-wide default and an optional override for each user; a user's override wins over the default. An administrator changes either value while the platform runs, and the change takes effect immediately, including for workspaces that are already disconnected and counting down. Shortening the value below the time a workspace has already been disconnected stops it on the next sweep.
 
@@ -653,13 +653,14 @@ Added by Epic 14.3 (ADR 0032): a second timer, **idle stop**, stops a running wo
 - Activity is something the workspace's owner did on purpose, never something an administrator did while looking at the workspace:
   - a key press, click or paste anywhere in the Portikus page, which covers typing in a terminal and the editor. The web app sends `{type: "activity"}` on the workspace socket at most once a minute;
   - a write through the API's file routes (save, delete, new folder, move);
+  - a project zip download while it streams, written when it starts and on its 15-second refresh. Only the owner can download, and an open tab's own connection is not activity;
   - a page load in a preview that the person started: the preview authorization check sees `Sec-Fetch-Dest` of `document` or `iframe` together with `Sec-Fetch-User: ?1`. A new tab or the embedded Preview tab counts; a page reloading itself, a dev server's live reload, assets and fetches do not.
 - Nothing else counts. Terminal output and frames are not inspected, because the browser's terminal answers some program queries on its own. The workspace agent reports nothing, because anything inside the workspace can make it say anything. So an unattended coding agent is stopped with its workspace like anything else.
 - The API writes `workspaces.last_activity_at` at most once a minute per workspace and clears `idle_stop_at` in the same statement. The worker sets `last_activity_at` to the start time whenever it records a start, so a workspace never starts already idle.
 - The idle time is an administrator setting, `settings.idle_stop_minutes`, default **60**, 0 (never) or 10 to 1440 minutes. Each workspace may override it with the key `idleStopMinutes` in `workspaces.guard_config` (section 19.4); the override wins, and 0 at either level turns idle stop off.
 - In the reconcile sweep, a running workspace whose idle time is above 0 and whose `last_activity_at` plus the idle time has passed gets `idle_stop_at` set five minutes ahead. The five minutes is fixed. When `idle_stop_at` passes, the workspace is stopped by the usual stop path and `workspace.idle_stopped` is audited with `{idleMinutes}`.
 - While `idle_stop_at` is set, the workspace view carries `idleStopAt` and the work area shows "Still working?" with the stop time and a **Keep working** button that takes focus and sends an activity message. Any other activity also answers it. If the workspace then stops while the tab is open, the stopped screen says it stopped after that many minutes without activity.
-- A changed setting or override takes effect on the next sweep. Lowering the idle time below how long a workspace has already been idle shows the warning on the next sweep; it never stops the workspace at once.
+- A changed setting or override takes effect on the next sweep. Lowering the idle time below how long a workspace has already been idle shows the warning on the next sweep; it never stops the workspace at once. Raising it above how long a workspace has been idle withdraws a warning already shown.
 - The grace period above is unchanged and runs beside idle stop; whichever fires first stops the workspace. A new connection still starts a stopped workspace.
 
 Added by Epic 28 (issue #955): **Keep running until.** The owner can hold a running workspace up until a time, from the "Keep running" section of the workspace dialog, for example while a coding agent works overnight.
