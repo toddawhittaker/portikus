@@ -254,6 +254,9 @@ Each run:
 3. Reads the newest `portikus` version from the published apt repository,
    the source `packaging/tests/fetch-published-deb.sh` uses, and stops
    when it is not newer than `~/.local/state/portikus/rehearsal-nightly/last-tested`.
+   On the kept VM, a release older than the "ready" snapshot's build is
+   skipped as "not tested" rather than downgraded, and the third skip in a
+   row sends one Pushover notice (both described after this list).
 4. Fetches its own clone, `~/.local/share/portikus/rehearsal-nightly/checkout`,
    and resets it to the commit the release was built from (the `+g<hash>`
    in its version), or to `origin/main` when that commit is missing. The
@@ -597,6 +600,19 @@ gets the release with `apt upgrade` and rolls back with
 `sudo apt install --allow-downgrades portikus=<version>`. Task branches
 publish too, so a change that lands outside an epic still gives servers a
 release to install.
+
+A manual run with `fresh_repository` ticked publishes a repository that
+holds only the release it builds, signed with the committed key, without
+reading the published index first. It is for rotating the apt signing key
+(docs/OPERATIONS.md, "The package signing key"), and it refuses to run
+from any branch but `main`.
+
+`.github/workflows/pinned-versions.yml` runs monthly and by hand. It
+compares the hand-pinned Caddy, Dex, Node and other versions with
+upstream, keeps one issue titled "Hand-pinned components behind upstream"
+open while any pin is behind, and closes it once every pin is current. It
+only reports; a bump is a pull request made by hand (SPEC.md section
+24.12).
 
 Before a major release, meaning the first release of a new major.minor
 line (for example the first 0.2 release), run the security-reviewer agent

@@ -19,7 +19,7 @@ other. A
 small **?** button beside a label explains that one item in a sentence or
 two; press Escape to close it.
 
-![The About note at the top of the Users tab, and the explanation behind the ? button beside Image](images/admin-intro-toggletip.png)
+![The explanation behind the ? button beside the Account heading on the Users tab, which covers the Stale, Linked, Throttled, Held and High memory marks](images/admin-intro-toggletip.png)
 
 ## Find a person and their workspace
 
@@ -42,7 +42,8 @@ actions apply only to the rows you ticked on the page you are on.
 The **Search settings** box in the header finds a tab or a section
 by its name, or by what it does: type `smtp` or `mail` for **Email and
 alerts**, `idle` for **When workspaces stop**, or `incident` for **Incident
-controls**. Press `/` anywhere outside a text field to go to the box, the
+controls**. Press `/` to go to the box while the keyboard is on the page or its
+list of tabs, outside a text field, a dialog or a menu; the
 arrow keys to move through the results, and Enter to open one. The tab
 opens and the keyboard lands on the section, so a screen reader reads its
 heading. Escape clears the box, and the next Escape takes you back to where
@@ -354,6 +355,8 @@ of images that new workspaces and Reset Docker start with; the **Seed
 size** meter shows its size on disk against its limit. A meter adds "nearly
 full" and an alert icon near its limit, and "over the limit" past it.
 
+![The Docker tab: the pull cache at 6.4 GB of 20.0 GB used, the ghcr.io cache switch, and the Docker Hub account](images/admin-docker.png)
+
 Every image row shows a **Download size**: the compressed size for this
 server, from what the cache already holds. A dash means the cache has never
 held that image. The seed limit counts unpacked images, which are larger
@@ -363,6 +366,20 @@ When there was not enough free space at setup, setup turns the pull cache
 off, and the tab says so and why. **Clear cache** then does nothing. To turn
 the cache back on, free space on the main disk and run
 `sudo dpkg-reconfigure portikus`.
+
+**Docker Hub account.** Without an account the cache pulls anonymously, and
+Docker Hub limits how many anonymous pulls one server can make. An account
+raises that limit. Give a **Docker Hub username** and an **Access token**, a
+personal access token with the "Public Repo Read-only" scope, then choose
+**Save account**. Every student can pull any image the account can read, so
+use an account with no private repositories. The cache checks the account
+when you save it and refuses one that can read a private repository, or one
+it cannot check; the card then says why and keeps what it had. It checks a
+saved account again once a day, and removes it, emptying the cache, if it
+can now read a private repository. A check that cannot reach Docker Hub
+keeps the account. Saving, replacing (**Replace account**) or removing
+(**Remove account…**) the account empties the cache. The token is never
+shown again.
 
 On a new install the seed list starts with the official slim Node and
 Python images that match the default workspace image, such as
@@ -448,6 +465,8 @@ the project has published and checks its signature. **Rebuild with latest
 packages** builds a new image on this server with today's Debian packages,
 and lets you pick Node 24 or 26 and whether to add Python 3.14. A rebuild
 takes about 20 minutes; the page shows each step and the log while it runs.
+
+![The Workspace image tab: the default and previous images, the Claude Code and Codex versions, and the latest job](images/admin-image.png)
 
 Each new image gets a health check, and you see what changed against the
 default. Only an image that passed can be made the default. The old
@@ -558,6 +577,8 @@ student could change the numbers: use them to see who is using the tools,
 not to enforce a limit. Instructors see the same counts for their own
 courses on the Course page ([INSTRUCTOR-GUIDE.md](INSTRUCTOR-GUIDE.md)).
 
+![The Agent usage tab: totals for the last 7 days, tokens per day, and a row for each person and coding agent](images/admin-agents.png)
+
 Below the coding-agent tables, **Built-in assistant** shows the built-in AI's
 tokens for each person, purpose and model (the weekly price check and the
 alert explanations are each their own line) and this month's use against the
@@ -597,7 +618,7 @@ server keeps the key it replaced, readable only by root, and never deletes
 it, so backups made with it can still be restored by an operator on the
 server.
 
-![The Backups tab: the host is reporting, the restore key is installed, and a week of complete sets](images/admin-backups.png)
+![The Backups tab: the backup key with its not-yet-downloaded warning, and recovery readiness showing 7 of 13 recent nights with a complete set](images/admin-backups.png)
 
 **Copies off the server.** A server that backs itself up can also copy its
 newest backup set to another machine every hour. This is optional, and
@@ -686,7 +707,7 @@ certificates. Browsers warn about the internal one until each computer
 trusts its root certificate. Choose a trusted certificate here once the
 site is up. The installer and later setup runs never change it.
 
-![The Certificate tab: an ACME change with DNS-01 and Cloudflare](images/admin-certificate.png)
+![The Certificate tab: the certificate in use, from Let's Encrypt with DNS-01 through Cloudflare, and the start of the change form with ACME chosen](images/admin-certificate.png)
 
 ### Before you start
 
@@ -1241,6 +1262,8 @@ The **Site address** tab changes the host name and port people use to reach
 Portikus. It is a guided switch, because a wrong address can make the site
 unreachable.
 
+![The Site address tab: the current address, a new host name and port, and four DNS checks that passed](images/admin-address.png)
+
 1. **Plan.** Enter the **New host name** and **Port**. The page shows what
    will change: the site name, the preview names (`preview.<host>`, unless an
    operator set the suffix by hand, in which case it stays), and the
@@ -1267,7 +1290,7 @@ port changed, also edit `portikus_public_port` in
 **Health** shows the host and the platform now and over time. Read it first
 when many students report trouble.
 
-![The top of the Health tab: the platform, the resource guard, failures in the last day, and workspaces by state](images/admin-health.png)
+![The top of the Health tab: a throttled workspace needing attention, running workspaces, memory and storage, failures in the last 24 hours, workspaces by state, and platform details](images/admin-health.png)
 
 **Logs** shows the platform's own error, warning, info and debug lines. They
 never include students' files, commands or terminal output.
@@ -1329,6 +1352,18 @@ versions match.
 **Alert when a root shell opens** sends a warning to every channel each
 time someone opens a root shell. It is off by default.
 
+**A staff change was made with an API key** is sent when an API key, used
+directly or through the MCP server, grants the administrator or instructor role, invites staff,
+turns a staff account back on, or changes sign-in, learning system or
+account-link trust. It names the key, the change and the person. It goes
+out at once, and clearing notifications does not remove it. Besides the
+channels on this page, it always goes to the channels the operator gave at
+install (Pushover or a webhook, in `secrets.yaml`), which nothing on this
+page can change, so a stolen key cannot hide its own alert. A send that
+fails is tried again every 30 seconds, up to 20 times. To undo the change,
+revoke or expire the key on the **API keys** tab (see "Keys across the
+site").
+
 If the settings file on the server is damaged, the page shows every
 channel as off with a notice; saving replaces the file.
 
@@ -1337,6 +1372,8 @@ channel as off with a notice; saving replaces the file.
 The **Root shell** tab opens a root shell on the server. **Use it with
 care: root can read every student's files and change anything.** The
 tab is there only when the server's operator has left root shells on.
+
+![The Root shell tab: a warning that the shell is root on the server, and one open shell with two commands run](images/admin-shell.png)
 
 - Every shell you open asks for your second factor first, even if you
   confirmed it a moment ago.
@@ -1362,6 +1399,8 @@ students", and the assistant looks things up and proposes changes. It is
 for administrators and instructors. Students never see it. It is off until
 you set it up on the **AI** tab, under **Site**, and it costs real money at
 your AI provider, so read this section first.
+
+![The AI tab: the privacy notice accepted, the provider, model and key, and the monthly limits](images/admin-ai.png)
 
 ### What it can and cannot do
 
@@ -1535,6 +1574,14 @@ offers to allow it, as for the provider. The check uses tokens from the same
 monthly cap, and its model has no access to your site's data. Without a row
 for a model, Portikus uses its built-in numbers.
 
+![The Model prices tab: the last weekly check and a table of input and output prices for six Claude and OpenAI models](images/admin-model-prices.png)
+
+A source must be an `https://` address by host name on port 443, and may
+carry a query string, as the default OpenAI page does to show its expanded
+price table. When an address is refused, the message says what is wrong
+with it. A check asks the model to skip any model the page marks as deprecated or
+legacy.
+
 Each row has an **input price** and an **output price**, both for a million
 tokens, and the cache ratios. You must give an output price whenever you save
 a row. A row saved before the output price existed may show it empty until you
@@ -1661,6 +1708,8 @@ what your own account may not. Only administrators and instructors can make
 keys. Students cannot make or hold one. Keys are made, renewed and revoked
 in a signed-in browser, never by a key.
 
+![The API keys tab: six keys with their owners, access, state, expiry and last use](images/admin-api-keys.png)
+
 ### Scopes
 
 A key has one scope, and each scope includes the ones before it.
@@ -1775,6 +1824,14 @@ keys, or on every key.
 - **Revoke…**, **Revoke all of …'s keys…** and **Revoke every key…** end
   keys for good. Use it for a key that leaked, for a person who should no
   longer have access, or for a key nobody can account for.
+
+If a key was used to give someone the administrator or instructor role, to
+invite staff, or to turn a staff account back on, the Expire or Revoke
+confirmation lists each of those changes that is still in effect, under
+**Staff changes made with this key** (or **these keys**), with a box ticked to undo it. Undoing
+takes the role back, cancels the invitation, or turns the account off
+again. Untick the ones to keep. The result says how many changes were
+undone, and lists any that could not be, with the reason.
 
 A whole-server restore revokes every key; make new ones afterwards.
 Portikus revokes all of a person's keys when you disable them (this

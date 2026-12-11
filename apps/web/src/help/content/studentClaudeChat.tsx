@@ -122,7 +122,8 @@ export const CLAUDE_CHAT_TOPIC: HelpPart["topics"][number] = {
 					90 percent. From 75 percent it adds an alert and "nearly full". While the
 					cache is warm, your next message is faster and uses less of your limit. In the
 					last minute it says "soon", and when it says "Cache cold" the next message
-					re-reads the whole chat. When the memory is high, type{" "}
+					re-reads the whole chat once. A resumed chat's meter starts from the figures
+					it had before. When the memory is high, type{" "}
 					<code className="pk-mono-body">/compact</code>. Your screen reader hears only
 					when the cache goes cold and when the memory reaches 75 and then 90 percent.
 				</li>

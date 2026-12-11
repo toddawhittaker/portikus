@@ -90,6 +90,18 @@ export const STUDENT_HELP: HelpPart = {
 						in it between sessions. It keeps running for a while after you close its
 						last browser tab, then stops, and opening Portikus starts it again.
 					</p>
+					<p>
+						To see a first session from start to finish, watch the{" "}
+						<a
+							href="https://youtu.be/BrxBbqJsLeE"
+							target="_blank"
+							rel="noopener noreferrer"
+						>
+							11-minute walk-through video
+						</a>{" "}
+						on YouTube. It clones a repository, has Claude Code plan and make a change,
+						reads the diff, then commits, shares the project and uses recovery points.
+					</p>
 					<ol>
 						<li>
 							Choose <strong>+</strong> beside Projects, then{" "}
@@ -306,6 +318,12 @@ export const STUDENT_HELP: HelpPart = {
 					</li>
 					<li>A Markdown file shows a preview beside the source.</li>
 					<li>
+						Pictures (PNG, JPEG, GIF, WebP, SVG, ICO, BMP, AVIF and APNG) open as a
+						picture instead of text, and a PDF up to 50 MiB opens as a document. Audio
+						(MP3, WAV, Ogg, M4A and FLAC) and video (MP4, WebM and Ogg video) play in
+						the file tab up to 50 MiB; a larger one is offered as a download.
+					</li>
+					<li>
 						A coloured letter beside a file shows its Git state: <strong>M</strong>{" "}
 						modified, <strong>A</strong> added, <strong>D</strong> deleted,{" "}
 						<strong>R</strong> renamed, <strong>U</strong> new and not yet tracked,{" "}
@@ -313,7 +331,8 @@ export const STUDENT_HELP: HelpPart = {
 						changes; its colour follows the most important one. Hover over a letter or a
 						dot for the words. Each kind of file, such as code, web pages, styles, data,
 						Markdown, images and archives, has its own icon. <strong>Diff</strong> shows
-						what changed since your last commit.
+						what changed since your last commit, or says <strong>No changes</strong>{" "}
+						when nothing did.
 					</li>
 					<li>
 						Right-click a file, or press <kbd className="pk-mono-body">Shift+F10</kbd>,

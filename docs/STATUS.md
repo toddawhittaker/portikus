@@ -61,6 +61,7 @@ that is not a gap in something built goes in a GitHub issue instead.
 - **Epic 91, operations and hardening.** Per-student coding-agent provider keys, incident response actions (audit export and hold, end every session, staff only) and `portikus rotate-secrets`, an administrator's process stop and kill judged by the host through the controller (ADR 0087), LDAP carry-over and removal of single sign-on accounts, a per-workspace bandwidth cap, the reinstall list with Run now, admin search, linking that keeps a course removal in force, and libvirt provider 0.9 (SPEC.md sections 5.1 to 5.3, 10.6, 19.4, 20.1, 22.3, 24.8, 24.11 and 24.13).
 - **Epic 92, security batch 8: app code.** The 27 audit findings in app code are fixed: socket status pushes bounded, relay and path checks, session and sign-in races, LTI roster safety, key and secret masking, lifecycle audit atomicity, a root-shell deadline, and DOMPurify 3.5.0 (SPEC.md sections 5.3, 24.1, 24.2, 24.5 to 24.9 and 24.11 to 24.13).
 - **Epic 93, security batch 9: infrastructure.** Caddy v2.11.9 and Dex v2.46.1 are built on a pinned Go toolchain, Caddy's logs hold no ticket, query or credential header and the main site sends `Permissions-Policy` and `Cross-Origin-Opener-Policy`, workspaces get IPv6 filtering, no Squid relay to the VM's own addresses, no Incus autostart and a DNS budget, a backup set earns retention credit only when its signed manifest verifies and the audit purge honours a hold made meanwhile, kept staff-change alerts also reach install-time channels, Incus is held back from routine upgrades, Node ships without npm, `portikus versions` reports running binaries, the release workflow has a fresh-repository path for rotating the apt signing key, and the docs follow (SPEC.md sections 19.4, 20.3, 21.13, 24.2 to 24.5, 24.7 to 24.10 and 24.12).
+- **Student walk-through video.** An 11-minute video of a student's first session, published on YouTube and linked from the README, with its recorder and build in `e2e/demo/`, the finished files in `docs/video/`, the `make demo*` targets and the `demo-video` skill for rebuilding it.
 
 ## Open items
 
@@ -181,7 +182,6 @@ that is not a gap in something built goes in a GitHub issue instead.
 - The local backup units, the image job and the lvm role's units keep weaker sandboxes until a rehearsal tests the shared baseline (SPEC.md section 24.1).
 - The rehearsal VM cannot test a real ACME certificate or an offsite backup.
 - Dex v2.46.1 and Caddy v2.11.9 still carry high advisories in their own Go module pins (#2837).
-- The reboot-window proposal for #2403 is posted and waits for the maintainer.
 - Backup storage sizing (#2541) waits on the VM 140 load test.
 
 ### Tests and docs

@@ -205,6 +205,22 @@ the first registered platform and posts tokens nobody signed; each must be
 refused and audited, and none may create a user or a session. While a mock
 LMS is registered, the run prints a warning naming it.
 
+### Bandwidth test
+
+```
+./infra/tests/bandwidth.sh <rehearsal-vm-ip>
+```
+
+This checks the per-workspace bandwidth cap (SPEC.md sections 19.4 and
+24.2) on the rehearsal VM: it caps one test workspace, measures a download,
+a cached Docker pull and an upload in it and in an uncapped one, then
+changes, clears and restarts the cap. Unlike the security suite it restarts
+a workspace and may change the egress policy for the run, so it refuses a
+VM that holds any other workspace. `--sweep` also removes test users and
+workspaces an earlier run left. Set `PORTIKUS_PUBLIC_HOST` and
+`PORTIKUS_PUBLIC_PORT` as for the smoke test when the site uses them.
+docs/CAPACITY.md, "Network bandwidth", has the figures.
+
 ## 8. Create a test workspace
 
 ```
@@ -470,7 +486,7 @@ The settings, all read from the environment by `make configure-vm`:
 | `PORTIKUS_LDAP_HOST`, `PORTIKUS_LDAP_SCHEMA`, `PORTIKUS_LDAP_BIND_DN`, `PORTIKUS_LDAP_BIND_PASSWORD`, `PORTIKUS_LDAP_USER_BASE_DN`, `PORTIKUS_LDAP_USER_FILTER`, `PORTIKUS_LDAP_GROUP_BASE_DN`, `PORTIKUS_LDAP_ROOT_CA`, `PORTIKUS_LDAP_IP_ALLOW` | Dex's `ldap` connector | The directory. The user filter and the directory's addresses are required. |
 | `PORTIKUS_EGRESS_EXTRA_HOSTS` | any | More hosts the API may reach through the egress proxy, as `host` or `host:port`. |
 | `PORTIKUS_USERS_FILE` | any | The retired users file, imported once (below). |
-| `PORTIKUS_ALERT_PUSHOVER_USER_KEY`, `PORTIKUS_ALERT_PUSHOVER_APP_TOKEN`, `PORTIKUS_ALERT_WEBHOOK_URL` | any | Where administrator alerts go (STACK.md section 15): both Pushover keys or neither, and an `https://` webhook. They seed `/etc/portikus/notify.json` only while it is missing; after that the admin page owns the settings (ADR 0052). |
+| `PORTIKUS_ALERT_PUSHOVER_USER_KEY`, `PORTIKUS_ALERT_PUSHOVER_APP_TOKEN`, `PORTIKUS_ALERT_WEBHOOK_URL` | any | Where administrator alerts go (STACK.md section 15): both Pushover keys or neither, and an `https://` webhook. They seed `/etc/portikus/notify.json` only while it is missing; after that the admin page owns the settings (ADR 0052). They also set `/etc/portikus/notify-operator.json`, the install-time channels, on every run. |
 
 The Makefile exports these to Ansible from the environment, so the
 secrets never appear in a recipe line. Keep them out of shell history too:
@@ -501,7 +517,12 @@ builds it on the VM from the upstream commit pinned in `site.yml`
 (`dex_version` and `dex_commit`), the same way distrobuilder is built. The
 first run needs GitHub and the Go module proxy and takes a few minutes. A
 later run builds nothing unless the pin changed, and a failed build leaves
-the running binary in place. Dex listens on `127.0.0.1:5556` and Caddy
+the running binary in place. The build uses the Go release named by
+`dex_go_toolchain` (go1.27.5), not the oldest one Dex's `go.mod` allows,
+so its standard library is current; Caddy's build is pinned the same way
+with `caddy_go_toolchain`. Changing only a
+Go pin rebuilds that program, since setup records the toolchain beside the
+commit. Dex listens on `127.0.0.1:5556` and Caddy
 serves it at `https://<public-host>:<port>/dex`, which is also its issuer.
 Before a password form post reaches Dex, its own or the LDAP connector's,
 Caddy asks the API's sign-in throttle, because Dex has no lockout of its
