@@ -403,6 +403,10 @@ export function registerWorkspaceSocket(
 				const unsubscribe = present
 					? await subscribeOwner(socket, status, workspaceId)
 					: (): void => {};
+				if (abandoned()) {
+					unsubscribe();
+					return;
+				}
 
 				const subscriber: Subscriber = {
 					socket,
