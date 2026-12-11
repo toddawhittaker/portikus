@@ -1,6 +1,6 @@
 import type { AddressInfo } from "node:net";
 import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
-import type { GitDiff, GitStatus } from "@portikus/contracts";
+import { type GitDiff, type GitStatus, MAX_DIFF_REPLY_BYTES } from "@portikus/contracts";
 import { dbTest } from "@portikus/db/testing";
 import { beforeEach, expect } from "vitest";
 import { PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
@@ -170,6 +170,45 @@ dbTest("git diff comes back for the owner", async () => {
 	);
 	expect(response.statusCode).toBe(200);
 	expect(response.json()).toEqual(DIFF);
+});
+
+dbTest("a diff with both sides near the side limit still comes back", async () => {
+	// Each side is within the limit, so together they pass the usual reply cap
+	// of one side (SPEC.md §12.6, §24.6).
+	const side = (letter: string) => `${letter.repeat(940_000)}\n`;
+	const big: GitDiff = {
+		status: "M",
+		before: side("a"),
+		after: side("b"),
+		binary: false,
+		tooLarge: false,
+	};
+	world.agent.git.set(`/${slug}`, {
+		status: STATUS,
+		diffs: { "package-lock.json": big },
+	});
+	const response = await get(
+		alice,
+		workspaceId,
+		projectId,
+		"git/diff",
+		"?path=package-lock.json",
+	);
+	expect(response.statusCode).toBe(200);
+	expect(response.json()).toEqual(big);
+});
+
+dbTest("a diff reply past two sides and the framing is still refused", async () => {
+	const huge: GitDiff = {
+		status: "M",
+		before: "a".repeat(MAX_DIFF_REPLY_BYTES),
+		after: "b",
+		binary: false,
+		tooLarge: false,
+	};
+	world.agent.git.set(`/${slug}`, { status: STATUS, diffs: { "huge.txt": huge } });
+	const response = await get(alice, workspaceId, projectId, "git/diff", "?path=huge.txt");
+	expect(response.statusCode).toBeGreaterThanOrEqual(500);
 });
 
 dbTest("a diff of an unknown path is an empty addition", async () => {
