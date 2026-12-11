@@ -4,7 +4,6 @@ import {
 	DEFAULT_KEEP_RUNNING_MAX_HOURS,
 	type DesiredState,
 	deriveWorkspaceLabel,
-	type GuardConfig,
 	keepRunningMaxHours,
 	keepRunningRefusal,
 	MAX_WORKSPACE_LABEL_LENGTH,
@@ -20,7 +19,6 @@ import { lifecycleLimit } from "../rate-limit.js";
 import {
 	findOwnedWorkspace,
 	findWorkspaceOwnedBy,
-	fromJson,
 	workspaceView,
 } from "../workspaces/workspace-view.js";
 
@@ -174,7 +172,7 @@ export function registerWorkspaceRoutes(
 			.executeTakeFirst();
 		const maxHours = keepRunningMaxHours(
 			settings?.keep_running_max_hours ?? DEFAULT_KEEP_RUNNING_MAX_HOURS,
-			fromJson<GuardConfig>(row.guard_config),
+			row.guard_config,
 		);
 		const now = new Date();
 		const requested = new Date(body.until);

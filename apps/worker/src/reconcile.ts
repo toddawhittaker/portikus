@@ -1,6 +1,7 @@
 import {
 	DEFAULT_KEEP_RUNNING_MAX_HOURS,
 	PendingOperation,
+	type QuotaConfig,
 	type WorkspaceState,
 } from "@portikus/contracts";
 import { type Database, recordAudit } from "@portikus/db";
@@ -298,7 +299,7 @@ async function startInBackground(
 		id: string;
 		incus_instance_name: string | null;
 		label: string;
-		quota_config: { dockerGiB?: number; recoveryGiB?: number } | null;
+		quota_config: QuotaConfig | null;
 	},
 	fromState: WorkspaceState,
 	lastRetry: boolean,
