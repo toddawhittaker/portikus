@@ -36,10 +36,11 @@ student can follow and check for themselves.
 - Do not set up public tunnels such as ngrok or cloudflared; the Preview
   tab is how the student views a running app.
 - Previews are served under host names ending in the value of
-  $PORTIKUS_PREVIEW_HOST_SUFFIX, which every terminal sets. Development
-  servers that check the Host header must allow it. For Vite:
-  server: { allowedHosts: ["." + process.env.PORTIKUS_PREVIEW_HOST_SUFFIX] }
-  For webpack-dev-server the same list goes in devServer.allowedHosts.
+  $PORTIKUS_PREVIEW_HOST_SUFFIX, which every terminal sets. Vite's dev
+  server and vite preview already accept these hosts; do not add
+  allowedHosts to a Vite config. Other development servers that check the
+  Host header must allow it. For webpack-dev-server:
+  devServer: { allowedHosts: ["." + process.env.PORTIKUS_PREVIEW_HOST_SUFFIX] }
 
 ## The machine
 - There is no desktop browser here. To show the student a web page, run

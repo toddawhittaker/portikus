@@ -9,11 +9,11 @@ import { PREVIEW_API_TOPIC } from "./studentPreviewApi.js";
 import { REBUILD_TOPIC } from "./studentRebuild.js";
 import { TROUBLE_TOPIC } from "./studentTrouble.js";
 
-/** The keys that are hard to discover (moved here from Settings). */
 /** The one line webpack-dev-server needs to accept a preview host. */
 const WEBPACK_ALLOWED_HOSTS =
 	'devServer: { allowedHosts: ["." + process.env.PORTIKUS_PREVIEW_HOST_SUFFIX] }';
 
+/** The keys that are hard to discover (moved here from Settings). */
 const KEYS: readonly { keys: string; what: string }[] = [
 	{
 		keys: "Alt+Shift+Q",
