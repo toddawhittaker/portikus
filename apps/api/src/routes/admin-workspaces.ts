@@ -46,7 +46,7 @@ import {
 const adminOnly = { preHandler: requireRole("administrator") };
 
 /** How long the detail view waits for the workspace agent. */
-const AGENT_PROBE_TIMEOUT_MS = 2000;
+const AGENT_ANSWER_TIMEOUT_MS = 2000;
 
 /** How many audit rows the detail panel shows. */
 const RECENT_AUDIT_LIMIT = 10;
@@ -66,7 +66,7 @@ async function probeAgent(agent: AgentClient): Promise<{
 }> {
 	try {
 		const response = await agent.fetchRaw("GET", "/usage", {
-			signal: AbortSignal.timeout(AGENT_PROBE_TIMEOUT_MS),
+			signal: AbortSignal.timeout(AGENT_ANSWER_TIMEOUT_MS),
 		});
 		if (!response.ok) {
 			await response.body?.cancel();
