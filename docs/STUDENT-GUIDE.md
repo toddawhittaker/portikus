@@ -385,7 +385,9 @@ limit you have used and when it resets, for example "Claude 91% resets Thu
 7:21 PM". Choose it for the details. A message warns you once when a limit
 passes 85 percent. If you sign in with an API key, which has no plan limit,
 the bar shows your tokens and cost for today (in UTC) instead. The numbers
-update about every five minutes.
+update about every five minutes. If you signed in to Claude Code with
+`claude setup-token`, the Claude figure updates only from Claude Code in a
+terminal, so it can lag behind.
 
 ![The plan-usage popover opened from the status bar](images/student-agent-meter.png)
 

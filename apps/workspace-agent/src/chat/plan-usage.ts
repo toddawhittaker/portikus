@@ -10,7 +10,7 @@ const PLAN_USAGE_TIMEOUT_MS = 10_000;
 
 /**
  * The plan's limit windows for one chat tab, posted to the loopback
- * receiver as they change (SPEC.md §10.8). One usage request runs at a
+ * receiver, only when the windows change (SPEC.md §10.8). One usage request runs at a
  * time and a slow one is given up, so an older answer can never land after
  * a newer one.
  */
@@ -25,7 +25,10 @@ export class PlanUsage {
 
 	/** A `rate_limit_event` from the session. */
 	rateLimit(info: SDKRateLimitInfo): void {
-		this.limits = mergeRateLimits(this.limits, info);
+		const merged = mergeRateLimits(this.limits, info);
+		// An event with no seven-day figure must not post: an empty report would replace the status line's figure.
+		if (merged === this.limits) return;
+		this.limits = merged;
 		void this.post(this.limits).catch(() => undefined);
 	}
 
