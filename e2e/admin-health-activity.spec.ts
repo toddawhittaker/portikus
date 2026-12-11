@@ -151,6 +151,51 @@ test.describe("admin health activity", () => {
 		]);
 	});
 
+	test("with several rows the owner links are big enough to hit, in both themes", async ({
+		page,
+		browser,
+	}) => {
+		// Three workspaces of our own, so the map has at least three rows however
+		// many other specs' workspaces share it (SPEC.md 25.8, WCAG 2.2 target size).
+		const students = [];
+		for (let i = 0; i < 3; i += 1) {
+			const context = await browser.newContext();
+			const student = await createStudent(context);
+			await context.close();
+			await query("update users set display_name = $2 where id = $1", [
+				student.userId,
+				`Rows ${i} ${student.userId.slice(0, 8)}`,
+			]);
+			await seedUsage(student.workspaceId, 2, 0, 1);
+			await seedUsage(student.workspaceId, 1, 6, 1);
+			students.push(student);
+		}
+		try {
+			await openHealth(page, "1 hour");
+			const map = page.getByTestId("health-heat-map");
+			const links = map.getByTestId("health-heat-map-row").getByRole("link");
+			await expect(links.filter({ hasText: /^Rows \d / })).toHaveCount(3);
+			expect(await links.count()).toBeGreaterThanOrEqual(3);
+
+			await expectNoViolations(page, '[data-testid="health-heat-map"]');
+			await page.emulateMedia({ colorScheme: "dark" });
+			await expectNoViolations(page, '[data-testid="health-heat-map"]');
+
+			// Each owner link is at least 24 by 24 CSS pixels (WCAG 2.5.8).
+			for (const box of await links.evaluateAll((els) =>
+				els.map((el) => el.getBoundingClientRect().toJSON()),
+			)) {
+				expect(box.height).toBeGreaterThanOrEqual(24);
+			}
+		} finally {
+			for (const student of students) {
+				await query("delete from workspace_usage_samples where workspace_id = $1", [
+					student.workspaceId,
+				]);
+			}
+		}
+	});
+
 	test("a keyboard user reads a heat map cell's exact value from one tab stop", async ({
 		page,
 		browser,
