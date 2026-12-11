@@ -344,7 +344,7 @@ test("the Previews topic says which dev servers need allowedHosts", async ({
 	await page.goto("/help#student-previews");
 	const heading = page.getByRole("heading", { level: 3, name: "Previews" });
 	await expect(heading).toBeInViewport({ timeout: 15_000 });
-	const topic = page.locator("section", { has: heading });
+	const topic = page.locator("section:has(> h3#student-previews)");
 	await expect(topic).toContainText(
 		"Vite works with no change: the workspace already allows the preview host.",
 	);
