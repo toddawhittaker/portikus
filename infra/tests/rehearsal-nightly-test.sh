@@ -13,7 +13,9 @@
 #     VM's run a skip that never rolls back; a stale hold is ignored, with a
 #     log line; make rehearsal-release removes the hold;
 #   - the kept VM (one with a "ready" snapshot) is rolled back to it, upgraded
-#     to the release with apt, smoke, security and noisy-neighbour tested, and
+#     to the release with apt, given the mock OIDC provider and then the mock
+#     LMS (the OIDC placement reruns setup), smoke, security and
+#     noisy-neighbour tested, and
 #     rolled back again on every exit path; it is never destroyed and its
 #     snapshot is never replaced;
 #   - a kept VM whose snapshot holds a build newer than the release is not
@@ -125,6 +127,9 @@ case "$*" in
     if [ -e "${FAKE}/fail-load" ]; then echo "FAIL  noisy sign-in max 6123 (limit 5000)"; exit 1; fi ;;
   *rehearsal-up*) cat >/dev/null; [ ! -e "${FAKE}/fail-up" ] ;;
   *rehearsal-destroy*) cat >"${FAKE}/calls/destroy-stdin" ;;
+  *rehearsal-oidc-mock*)
+    echo "held=${REHEARSAL_LOCK_HELD:-}" >"${FAKE}/calls/oidc-env"
+    [ ! -e "${FAKE}/fail-oidc" ] || { echo "placing the mock failed"; exit 1; } ;;
   *rehearsal-address*) echo 10.0.0.9 ;;
 esac
 EOF
@@ -172,7 +177,7 @@ Filename: pool/main/p/portikus/portikus_0.1.1901+gabcdef12_amd64.deb
 EOF
 
 reset() {
-  rm -rf "$calls" "$PORTIKUS_NIGHTLY_STATE" "${work}/vm-exists" "${work}/vm-snapshot" "${work}/fail-upgrade" "$PORTIKUS_NIGHTLY_SIGNIN" "${work}/open-issue" "${work}/fail-up" "${work}/fail-git" "${work}/fail-git-fetch" "${work}/fail-load" "${work}/vm-version" "$HOLD"
+  rm -rf "$calls" "$PORTIKUS_NIGHTLY_STATE" "${work}/vm-exists" "${work}/vm-snapshot" "${work}/fail-upgrade" "$PORTIKUS_NIGHTLY_SIGNIN" "${work}/open-issue" "${work}/fail-up" "${work}/fail-git" "${work}/fail-git-fetch" "${work}/fail-load" "${work}/fail-oidc" "${work}/vm-version" "$HOLD"
   mkdir -p "$calls"
 }
 # HOME is a temporary one, so the kept VM's run never writes the real known_hosts.
@@ -262,6 +267,7 @@ rc=$?
 expect "--dry-run with the kept VM names the rollback, the upgrade, the suites and the final rollback" \
   "[ $rc -eq 0 ] && grep -q 'testing 0.1.1999+g6d02cbc3 on the kept VM' '${work}/out' \
    && grep -q 'would run: roll the kept VM back to ready' '${work}/out' && grep -q 'would run: upgrade to the release' '${work}/out' \
+   && grep -q 'would run: place the mock OIDC provider' '${work}/out' && grep -q 'would run: trust the mock LMS' '${work}/out' \
    && grep -q 'would run: smoke test' '${work}/out' && grep -q 'would run: security suite' '${work}/out' \
    && grep -q 'on every exit path; never destroy it or replace its snapshot' '${work}/out'"
 expect "--dry-run with the kept VM names no create, install, snapshot or destroy" \
@@ -277,8 +283,10 @@ nightly
 rc=$?
 # The targets the run made, in order; the address lookups are left out.
 make_targets() { grep -v ' -s ' "${calls}/make" | sed -n 's/.*TOFU_ENV=rehearsal-libvirt \([a-z-]*\).*/\1/p' | tr '\n' ' '; }
-expect "the kept VM: rollback, the suites, and rollback again, in that order, and the run passes" \
-  "[ $rc -eq 0 ] && [ \"\$(make_targets)\" = 'rehearsal-rollback smoke-test security-test load-test rehearsal-rollback ' ]"
+expect "the kept VM: rollback, the mock OIDC provider, the mock LMS, the suites, and rollback again, in that order, and the run passes" \
+  "[ $rc -eq 0 ] && [ \"\$(make_targets)\" = 'rehearsal-rollback rehearsal-oidc-mock lti-mock-register smoke-test security-test load-test rehearsal-rollback ' ]"
+expect "the mock OIDC make runs under the run's own lock, so it does not wait on it" \
+  "[ \"\$(cat '${calls}/oidc-env')\" = held=1 ]"
 expect "the kept VM is never created, destroyed or snapshotted" \
   "! grep -q -e rehearsal-up -e rehearsal-destroy -e rehearsal-snapshot -e build-workspace-image '${calls}/make'"
 expect "the kept VM is upgraded with the published package that the release's fetch-published-deb.sh checked" \
@@ -298,6 +306,15 @@ expect "a failed upgrade on the kept VM skips the suites, rolls back, and destro
   "[ $rc -eq 1 ] && [ \"\$(make_targets)\" = 'rehearsal-rollback rehearsal-rollback ' ] && ! grep -q rehearsal-destroy '${calls}/make'"
 expect "the failed upgrade is reported and records nothing" \
   "grep -q -- '- upgrade to the release' '${calls}/gh-body' && [ ! -e '${PORTIKUS_NIGHTLY_STATE}/last-tested' ]"
+
+reset
+kept_vm
+touch "${work}/fail-oidc"
+nightly
+rc=$?
+expect "a failed mock OIDC placement skips the mock LMS and the suites, rolls back, and is reported" \
+  "[ $rc -eq 1 ] && [ \"\$(make_targets)\" = 'rehearsal-rollback rehearsal-oidc-mock rehearsal-rollback ' ] \
+   && grep -q -- '- place the mock OIDC provider' '${calls}/gh-body' && [ ! -e '${PORTIKUS_NIGHTLY_STATE}/last-tested' ]"
 
 reset
 kept_vm
@@ -337,7 +354,7 @@ touch -d '13 hours ago' "$HOLD"
 nightly
 rc=$?
 expect "a hold older than 12 hours is stale: logged, ignored, and the kept VM is tested" \
-  "[ $rc -eq 0 ] && grep -q 'ignoring the stale hold' '${work}/out' && [ \"\$(make_targets)\" = 'rehearsal-rollback smoke-test security-test load-test rehearsal-rollback ' ]"
+  "[ $rc -eq 0 ] && grep -q 'ignoring the stale hold' '${work}/out' && [ \"\$(make_targets)\" = 'rehearsal-rollback rehearsal-oidc-mock lti-mock-register smoke-test security-test load-test rehearsal-rollback ' ]"
 
 reset
 printf 'who: tester\n' >"$HOLD"

@@ -265,7 +265,12 @@ Each run:
 5. On the kept VM: `make rehearsal-rollback`, then installs the release
    over main's state as an upgrade (`fetch-published-deb.sh` from that
    checkout downloads and checks the package, and apt installs it), and
-   follows setup. It uses a private copy of the kept sign-in file.
+   follows setup. Then it puts the mock OIDC provider on the VM (`make
+   rehearsal-oidc-mock`, which reruns setup, under the lock the run already
+   holds) and trusts the mock LMS (`make lti-mock-register`), so the smoke
+   test's sign-in trial and LTI checks run instead of skipping. The snapshot
+   carries neither mock, so the run places both each night. It uses a
+   private copy of the kept sign-in file.
    With no VM: it checks for the VM a second time right before it creates
    one, runs `make rehearsal-up`, installs the release with apt as
    docs/INSTALL.md describes, follows setup, signs in as the administrator
