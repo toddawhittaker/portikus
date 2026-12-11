@@ -274,6 +274,10 @@ const SPECIAL = [
 	"noisy-sparse.bin",
 	"noisy-big.bin",
 ];
+// A plain file read is the editor's, capped at 2 MiB and refused with 413 for
+// anything bigger; only a download streams the gigabyte (SPEC.md 11.6).
+const BIG_DOWNLOAD = "file?path=noisy-big.bin&download=1";
+const FLOODS = 4;
 const OUTPUT_FLOOD = "while :; do head -c 1000000 /dev/urandom | base64; done\r";
 const BUFFER_CAP = 1048576;
 
@@ -345,7 +349,7 @@ export class Abuser {
 			"the abusive workspace's big file",
 			async () =>
 				(
-					await request(this.url("file?path=noisy-big.bin"), {
+					await request(this.url(BIG_DOWNLOAD), {
 						method: "HEAD",
 						headers: this.headers(),
 					})
@@ -354,9 +358,12 @@ export class Abuser {
 		);
 
 		// Sockets: every terminal it may have, several sockets on each, and
-		// presence sockets on top; the API's caps refuse the rest.
+		// presence sockets on top; the API's caps refuse the rest. Terminal and
+		// presence sockets share one per-workspace cap, so the output floods open
+		// first and the presence sockets next, or the cap would leave the floods
+		// or the messages with no socket at all.
+		const ids = [];
 		for (let i = 0; i < this.terminals; i++) {
-			let id;
 			try {
 				const res = await request(`${s.api}/workspaces/${s.id}/terminals`, {
 					method: "POST",
@@ -364,30 +371,32 @@ export class Abuser {
 					body: "{}",
 				});
 				this.count(res.status);
-				if (res.status !== 201) {
-					this.stats.socketsRefused += 1;
-					continue;
-				}
-				id = JSON.parse(res.body).id;
+				if (res.status === 201) ids.push(JSON.parse(res.body).id);
+				else this.stats.socketsRefused += 1;
 			} catch {
 				this.stats.socketsRefused += 1;
-				continue;
 			}
-			for (let j = 0; j < this.socketsPerTerminal; j++) {
-				const socket = await this.socket(
-					`${wss(s.api)}/workspaces/${s.id}/terminals/${id}/ws`,
-				);
-				if (!socket) continue;
-				this.terminalSockets.push(socket);
-				// Four terminals run an endless output flood.
-				if (j === 0 && i < 4)
-					socket.send(JSON.stringify({ type: "input", data: OUTPUT_FLOOD }));
-			}
+		}
+		const terminalSocket = async (id) => {
+			const socket = await this.socket(
+				`${wss(s.api)}/workspaces/${s.id}/terminals/${id}/ws`,
+			);
+			if (socket) this.terminalSockets.push(socket);
+			return socket;
+		};
+		const floods = ids.slice(0, FLOODS);
+		for (const id of floods) {
+			const socket = await terminalSocket(id);
+			socket?.send(JSON.stringify({ type: "input", data: OUTPUT_FLOOD }));
 		}
 		const presence = [];
 		for (let i = 0; i < this.presenceSockets; i++) {
 			const socket = await this.socket(`${wss(s.api)}/workspaces/${s.id}/ws`);
 			if (socket) presence.push(socket);
+		}
+		for (const id of ids) {
+			const opened = floods.includes(id) ? 1 : 0;
+			for (let j = opened; j < this.socketsPerTerminal; j++) await terminalSocket(id);
 		}
 
 		for (let i = 0; i < this.downloads; i++) await this.holdOne();
@@ -396,10 +405,7 @@ export class Abuser {
 
 	async holdOne() {
 		try {
-			const held = await holdDownload(
-				this.url("file?path=noisy-big.bin"),
-				this.headers(),
-			);
+			const held = await holdDownload(this.url(BIG_DOWNLOAD), this.headers());
 			this.held.push(held);
 			this.stats.downloadsHeld += 1;
 		} catch (error) {
@@ -426,10 +432,15 @@ export class Abuser {
 	// Uploads just under the cap, over four files, so the disk use is bounded.
 	async writes() {
 		const body = Buffer.alloc(this.bigBytes, 120);
+		// A write refused before its file exists leaves nothing to overwrite, so
+		// each slot creates until one of its writes lands.
+		const created = new Set();
 		let i = 0;
 		while (!this.stopping) {
 			const slot = i % 4;
-			const precondition = i < 4 ? { "if-none-match": "*" } : { "if-match": "*" };
+			const precondition = created.has(slot)
+				? { "if-match": "*" }
+				: { "if-none-match": "*" };
 			i += 1;
 			try {
 				const res = await request(this.url(`file?path=noisy-upload-${slot}.bin`), {
@@ -442,6 +453,8 @@ export class Abuser {
 					timeoutMs: 60000,
 				});
 				this.count(res.status);
+				if (res.status === 200 || res.status === 201 || res.status === 412)
+					created.add(slot);
 				if (res.status === 200 || res.status === 201) this.stats.bigWrites += 1;
 				else {
 					this.stats.writesRefused += 1;

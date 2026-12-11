@@ -20,7 +20,14 @@ import {
 
 // ── A fake API ──────────────────────────────────────────────────────
 
-const fake = { delayMs: {}, status: {}, seen: [], streams: 0 };
+const fake = {
+	delayMs: {},
+	status: {},
+	seen: [],
+	streams: 0,
+	files: new Set(),
+	refusePuts: 0,
+};
 const server = http.createServer(async (req, res) => {
 	const route = `${req.method} ${req.url.split("?")[0].replace(/\/[0-9a-f-]{8,}/g, "/:id")}`;
 	fake.seen.push(route);
@@ -36,8 +43,33 @@ const server = http.createServer(async (req, res) => {
 		res.writeHead(302, { location: "/dex/auth" }).end();
 	} else if (route === "GET /auth/me") {
 		res.writeHead(req.headers.cookie ? 200 : 401).end("{}");
+	} else if (
+		route === "PUT /workspaces/:id/projects/:id/file" &&
+		req.url.includes("noisy-upload")
+	) {
+		// The product's conditional write, behind a relay cap that is full at first.
+		const path = new URL(req.url, "http://x").searchParams.get("path");
+		const exists = fake.files.has(path);
+		if (fake.refusePuts > 0) {
+			fake.refusePuts -= 1;
+			res.writeHead(429).end();
+		} else if (req.headers["if-match"] === "*" && !exists) {
+			res.writeHead(404).end();
+		} else if (req.headers["if-none-match"] === "*" && exists) {
+			res.writeHead(412).end();
+		} else {
+			fake.files.add(path);
+			res.writeHead(200).end("{}");
+		}
 	} else if (route === "POST /workspaces/:id/terminals") {
 		res.writeHead(201).end(JSON.stringify({ id: "t-1" }));
+	} else if (
+		["GET", "HEAD"].some((m) => route === `${m} /workspaces/:id/projects/:id/file`) &&
+		req.url.includes("noisy-big.bin") &&
+		!req.url.includes("download=1")
+	) {
+		// As the product does: an editor read of a file over 2 MiB is refused.
+		res.writeHead(413).end();
 	} else if (
 		route === "GET /workspaces/:id/projects/:id/file" &&
 		req.url.includes("noisy-big.bin")
@@ -68,10 +100,15 @@ after(() => {
 	server.close();
 });
 
-/** A socket that echoes terminal input, the way a shell shows what is typed. */
-function fakeSocket({ refuse = false } = {}) {
+/**
+ * A socket that echoes terminal input, the way a shell shows what is typed.
+ * cap refuses sockets past that many, as the per-workspace connection cap does.
+ */
+function fakeSocket({ refuse = false, cap = Infinity } = {}) {
+	let opened = 0;
 	return async () => {
-		if (refuse) throw new Error("socket error 429");
+		if (refuse || opened >= cap) throw new Error("socket error 429");
+		opened += 1;
 		const target = new EventTarget();
 		target.sent = [];
 		target.bufferedAmount = 0;
@@ -215,7 +252,7 @@ test("a refused slow connection is counted as failed, not opened", async () => {
 // ── A download held open ────────────────────────────────────────────
 
 test("a held download reads one chunk, then holds the connection without reading", async () => {
-	const url = `${api}/workspaces/0123456789abcdef/projects/fedcba9876543210/file?path=noisy-big.bin`;
+	const url = `${api}/workspaces/0123456789abcdef/projects/fedcba9876543210/file?path=noisy-big.bin&download=1`;
 	const held = await holdDownload(url, {});
 	await sleep(100);
 	assert.equal(fake.streams, 1, "the server still has the download open");
@@ -304,6 +341,63 @@ test("refused sockets and writes are counted, not fatal", async () => {
 	assert.equal(abuser.stats.bigWrites, 0);
 	assert.ok(abuser.stats.statuses["429"] > 0);
 	fake.status = {};
+});
+
+test("a write refused before its file exists still creates the file later", async () => {
+	fake.status = {};
+	fake.files = new Set();
+	fake.refusePuts = 4;
+	const terminal = await fakeSocket()();
+	const abuser = new Abuser(
+		{ ...student(), terminal },
+		{
+			openSocket: fakeSocket(),
+			bigBytes: 1024,
+			terminals: 0,
+			presenceSockets: 0,
+			downloads: 0,
+		},
+	);
+	await abuser.start();
+	await sleep(1000);
+	await abuser.stop();
+	assert.ok(abuser.stats.statuses["429"] >= 4, "the first writes were refused");
+	assert.ok(
+		abuser.stats.bigWrites > 0,
+		`writes landed: ${JSON.stringify(abuser.stats)}`,
+	);
+	assert.equal(
+		abuser.stats.statuses["404"],
+		undefined,
+		"no overwrite of a missing file",
+	);
+});
+
+test("under the shared socket cap, the output floods and the messages still get sockets", async () => {
+	fake.status = {};
+	fakeSocket.opened = [];
+	const terminal = await fakeSocket()();
+	const abuser = new Abuser(
+		{ ...student(), terminal },
+		{
+			openSocket: fakeSocket({ cap: 6 }),
+			bigBytes: 1024,
+			terminals: 5,
+			socketsPerTerminal: 3,
+			presenceSockets: 2,
+			downloads: 0,
+		},
+	);
+	await abuser.start();
+	await sleep(100);
+	await abuser.stop();
+	const floods = fakeSocket.opened.filter((socket) =>
+		socket.sent.some((m) => JSON.parse(m).data?.includes("/dev/urandom")),
+	);
+	assert.equal(floods.length, 4, "four terminals run the output flood");
+	assert.ok(abuser.stats.messagesSent > 0, "the presence sockets carry messages");
+	assert.equal(abuser.stats.socketsOpened, 6);
+	assert.ok(abuser.stats.socketsRefused > 0, "the cap refused the rest");
 });
 
 // ── Reading the API's memory and queues ─────────────────────────────
