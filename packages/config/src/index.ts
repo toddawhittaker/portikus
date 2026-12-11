@@ -501,7 +501,7 @@ export const ControllerConfigSchema = BaseConfig.extend({
 	// Incus's form for a disk limit: bytes per second, or IOPS (SPEC.md 25.2).
 	WORKSPACE_DISK_IO_LIMIT: z
 		.string()
-		.regex(/^[1-9][0-9]*(kB|MB|GB|iops)$/)
+		.regex(/^[1-9][0-9]*(kB|MB|GB|KiB|MiB|GiB|iops)$/)
 		.default(DEFAULT_WORKSPACE_DISK_IO_LIMIT),
 }).refine(
 	requireProductionSecret("CONTROLLER_TOKEN", DEV_TOKEN),

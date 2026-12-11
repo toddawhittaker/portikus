@@ -109,7 +109,7 @@ export function recoveryDevice(
 	return volumeDevice(host, name, "recovery", RECOVERY_PATH);
 }
 
-const VOLUME_DEVICES = {
+export const VOLUME_DEVICES = {
 	home: homeDevice,
 	docker: dockerDevice,
 	recovery: recoveryDevice,

@@ -8,13 +8,7 @@ import { type VolumeExpectation, volumeProblem } from "./host.js";
 import { IncusError } from "./incus.js";
 import { Instance, InstanceList, Network, Profile, sameProps } from "./incus-shapes.js";
 import { type IdmapEntry, parseIdmap } from "./processes.js";
-import {
-	dockerDevice,
-	enc,
-	homeDevice,
-	type ProviderHost,
-	recoveryDevice,
-} from "./provider-host.js";
+import { enc, type ProviderHost, VOLUME_DEVICES } from "./provider-host.js";
 
 /** The read-only host trees the production profile mounts, by device name. */
 export const HOST_MOUNTS: Record<string, Record<string, string>> = {
@@ -187,11 +181,9 @@ function devicesProblem(
 	inst: Instance,
 ): string | null {
 	const devices = inst.expanded_devices ?? {};
-	const volumes: Record<string, Record<string, string>> = {
-		home: homeDevice(host, name),
-		docker: dockerDevice(host, name),
-		recovery: recoveryDevice(host, name),
-	};
+	const volumes = Object.fromEntries(
+		Object.entries(VOLUME_DEVICES).map(([kind, device]) => [kind, device(host, name)]),
+	);
 	if (!devices.eth0) return "it has no eth0 network device";
 	if (!devices.root) return "it has no root disk";
 	const ownNic = ownNicProblem(inst.devices?.eth0);
@@ -205,13 +197,28 @@ function devicesProblem(
 			const nic = nicProblem(props);
 			if (nic !== null) return nic;
 		} else if (device === "root") {
-			const extra = Object.keys(props).find((k) => !ROOT_KEYS.has(k));
-			if (extra !== undefined) return `root disk sets ${extra}`;
-			if (props.type !== "disk" || props.path !== "/" || props.pool !== host.pool) {
-				return "root disk is not on the workspace pool";
-			}
+			const root = rootDiskProblem(host, props);
+			if (root !== null) return root;
 		} else {
 			return `device ${device} is not in the production profile`;
+		}
+	}
+	return null;
+}
+
+/** The root disk keeps only the allowed keys, sits on the workspace pool, and carries the site's disk limit (SPEC.md 24.2). */
+function rootDiskProblem(
+	host: ProviderHost,
+	props: Record<string, string>,
+): string | null {
+	const extra = Object.keys(props).find((k) => !ROOT_KEYS.has(k));
+	if (extra !== undefined) return `root disk sets ${extra}`;
+	if (props.type !== "disk" || props.path !== "/" || props.pool !== host.pool) {
+		return "root disk is not on the workspace pool";
+	}
+	for (const key of ["limits.read", "limits.write"]) {
+		if (props[key] !== host.diskIoLimit) {
+			return `root disk ${key} is ${props[key] ?? "not set"}, not the ${host.diskIoLimit} the site sets`;
 		}
 	}
 	return null;

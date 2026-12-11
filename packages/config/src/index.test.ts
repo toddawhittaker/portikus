@@ -211,7 +211,7 @@ test("ControllerConfig applies Incus defaults", () => {
 
 // SPEC.md 25.2: the per-volume disk limit is written into Incus as given.
 test("ControllerConfig takes a disk limit in bytes or IOPS and refuses anything else", () => {
-	for (const value of ["50MB", "500kB", "2GB", "300iops"]) {
+	for (const value of ["50MB", "500kB", "2GB", "300iops", "50MiB", "2GiB"]) {
 		expect(
 			loadConfig(ControllerConfigSchema, { WORKSPACE_DISK_IO_LIMIT: value })
 				.WORKSPACE_DISK_IO_LIMIT,

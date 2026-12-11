@@ -172,7 +172,8 @@ describe("the start refuses a workspace whose isolation drifted", () => {
 	});
 
 	// SPEC.md 25.2: a workspace made before the disk limit gets it on its
-	// volumes at its next start, and the check then holds it to the limit.
+	// volumes at its next start, and the check then holds those volumes and
+	// the root disk to the limit.
 	test("a workspace made before the disk limit gets it on its home volume, then starts", async () => {
 		const fake = fakeIncus(
 			isolatedInstance({ home: HOME_UNLIMITED }),
@@ -315,6 +316,29 @@ describe("the start refuses a workspace whose isolation drifted", () => {
 				delete i.expanded_devices.root;
 			}),
 			reason: "it has no root disk",
+		},
+		{
+			what: "a root disk without the read limit",
+			inst: drifted((i) => {
+				const root = { ...PROFILE_DEVICES.root };
+				delete root["limits.read"];
+				i.expanded_devices.root = root;
+			}),
+			reason: "root disk limits.read is not set, not the 50MB the site sets",
+		},
+		{
+			what: "a root disk with a raised write limit",
+			inst: drifted((i) => {
+				i.expanded_devices.root = { ...PROFILE_DEVICES.root, "limits.write": "500MB" };
+			}),
+			reason: "root disk limits.write is 500MB, not the 50MB the site sets",
+		},
+		{
+			what: "a root disk with the read limit lifted to 0",
+			inst: drifted((i) => {
+				i.expanded_devices.root = { ...PROFILE_DEVICES.root, "limits.read": "0" };
+			}),
+			reason: "root disk limits.read is 0, not the 50MB the site sets",
 		},
 		{
 			what: "IPv6 enabled on the bridge",
