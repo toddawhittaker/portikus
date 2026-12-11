@@ -1,5 +1,8 @@
 import { availableParallelism } from "node:os";
-import { DEFAULT_INCUS_NETWORK } from "@portikus/config";
+import {
+	DEFAULT_INCUS_NETWORK,
+	DEFAULT_WORKSPACE_DISK_IO_LIMIT,
+} from "@portikus/config";
 import {
 	type AddedPackagesResponse,
 	AGENT_RESTART_TIMEOUT_SECONDS,
@@ -180,6 +183,8 @@ export class IncusWorkspaceProvider implements WorkspaceProvider {
 		network?: string;
 		imageAlias: string;
 		agentPort: number;
+		/** Each volume's read and write limit; tests leave it at the default. */
+		diskIoLimit?: string;
 		logger?: Logger;
 		/** Where the host's cgroup tree is mounted; tests point it elsewhere. */
 		cgroupRoot?: string;
@@ -206,6 +211,7 @@ export class IncusWorkspaceProvider implements WorkspaceProvider {
 			network: opts.network ?? DEFAULT_INCUS_NETWORK,
 			imageAlias: opts.imageAlias,
 			agentPort: opts.agentPort,
+			diskIoLimit: opts.diskIoLimit ?? DEFAULT_WORKSPACE_DISK_IO_LIMIT,
 			log: opts.logger ?? silentLogger(),
 			cgroupRoot: opts.cgroupRoot ?? "/sys/fs/cgroup",
 			procRoot: opts.procRoot ?? "/proc",

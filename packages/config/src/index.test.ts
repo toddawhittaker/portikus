@@ -206,6 +206,22 @@ test("ControllerConfig applies Incus defaults", () => {
 	expect(config.INCUS_PROFILE).toBe("workspace");
 	expect(config.INCUS_NETWORK).toBe("portikus-ws");
 	expect(config.INCUS_IMAGE_ALIAS).toBe("portikus");
+	expect(config.WORKSPACE_DISK_IO_LIMIT).toBe("50MB");
+});
+
+// SPEC.md 25.2: the per-volume disk limit is written into Incus as given.
+test("ControllerConfig takes a disk limit in bytes or IOPS and refuses anything else", () => {
+	for (const value of ["50MB", "500kB", "2GB", "300iops", "50MiB", "2GiB"]) {
+		expect(
+			loadConfig(ControllerConfigSchema, { WORKSPACE_DISK_IO_LIMIT: value })
+				.WORKSPACE_DISK_IO_LIMIT,
+		).toBe(value);
+	}
+	for (const value of ["", "fast", "0MB", "50 MB", "50MB; x", "-1iops"]) {
+		expect(() =>
+			loadConfig(ControllerConfigSchema, { WORKSPACE_DISK_IO_LIMIT: value }),
+		).toThrow(ConfigError);
+	}
 });
 
 test("ControllerConfig rejects a short token in production", () => {
