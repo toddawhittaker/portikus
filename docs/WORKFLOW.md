@@ -570,16 +570,21 @@ branch), and exposes two job outputs, set by the first rule a path matches:
 
 - Under `docs/`, `design/`, `screenshots/` or `.claude/`, and root-level `*.md`
   files: neither output.
-- Under `scripts/` or `packaging/`, any `*.sh` file anywhere (including under
-  `infra/`), the workflow file itself, `.github/actions/`, the `Makefile`,
-  `mk/`, and the sources the infrastructure tests read: both outputs, since the
-  application job and the infrastructure job both exercise them. The sources
-  the infrastructure tests read are `infra/tests/fixtures/`,
-  `infra/tests/smoke/`, `infra/tests/load/`, the font, egress, contracts and
-  mock LMS source folders listed in the job. The application job runs the
-  chat-probe tests from `infra/tests`, which is why a change to a shell script
-  there sets `app` too.
-- Any other path under `infra/`: only `infra`.
+- The infra files the application, unit and browser jobs run or read: both
+  outputs. These are `infra/tests/run-checks.sh`, `chat-probe-test.sh`,
+  `lib.sh`, `smoke/chat-probe.mjs`, `fixtures/fake-chat-server.mjs`,
+  `fixtures/users.sample.json`, the three `load/` files the noisy-load test
+  imports, `infra/ansible/requirements.yml` and `site.yml`, the egress,
+  Caddyfile, worker-grants, workspace-profile and controller environment
+  templates under `infra/ansible/roles/`, the Dex theme, the tofu `platform-vm`
+  variables, and `infra/workspace-image/portikus.yaml`. The job lists each
+  one with the job that reads it.
+- Any other path under `infra/`, including its shell scripts: only `infra`.
+- Under `scripts/` or `packaging/`, any `*.sh` file outside `infra/`, the
+  workflow file itself, `.github/actions/`, the `Makefile`, `mk/`, and the
+  source folders the infrastructure tests read (fonts, egress, contracts, mock
+  LMS): both outputs, since the application job and the infrastructure job
+  both exercise them.
 - Any other path: only `app`.
 
 The app, e2e,

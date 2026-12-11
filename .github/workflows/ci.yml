@@ -116,18 +116,27 @@ jobs:
             [ -z "$path" ] && continue
             case "$path" in
               docs/*|design/*|screenshots/*|.claude/*) ;;
-              # Shell scripts come first: the application job runs the chat-probe
-              # tests from infra/tests, so a script under infra/ sets both.
-              scripts/*|packaging/*|*.sh)
-                app=true
-                infra=true
-                ;;
-              # The rest of what the chat-probe and noisy-load tests run.
-              infra/tests/fixtures/*|infra/tests/smoke/*|infra/tests/load/*)
+              # Infra files the application, unit and browser jobs run or read
+              # (a path under infra/ only matters to those jobs if listed here):
+              #   app job: run-checks.sh runs chat-probe-test.sh, which sources
+              #     lib.sh, starts fixtures/fake-chat-server.mjs and runs
+              #     smoke/chat-probe.mjs; load/noisy.test.mjs imports noisy.mjs
+              #     and http.mjs; build-deb.sh installs ansible/requirements.yml.
+              #   unit job: the tests read ansible/site.yml, the egress
+              #     nftables templates, the Caddyfile template, the worker
+              #     grants SQL, the workspace profile and controller.env
+              #     templates, workspace-image/portikus.yaml, the tofu
+              #     platform-vm variables and fixtures/users.sample.json.
+              #   browser job: the Dex theme under ansible/roles/dex/files/theme.
+              infra/tests/run-checks.sh|infra/tests/chat-probe-test.sh|infra/tests/lib.sh|infra/tests/smoke/chat-probe.mjs|infra/tests/fixtures/fake-chat-server.mjs|infra/tests/fixtures/users.sample.json|infra/tests/load/noisy.test.mjs|infra/tests/load/noisy.mjs|infra/tests/load/http.mjs|infra/ansible/requirements.yml|infra/ansible/site.yml|infra/ansible/roles/workspace_egress/templates/egress-drop-all.nft.j2|infra/ansible/roles/workspace_egress/templates/workspace-limits.nft.j2|infra/ansible/roles/caddy/templates/Caddyfile.j2|infra/ansible/roles/portikus/files/worker-grants.sql|infra/ansible/roles/portikus/templates/controller.env.j2|infra/ansible/roles/portikus_workspace_profile/templates/workspace-profile.yaml.j2|infra/ansible/roles/dex/files/theme/*|infra/tofu/modules/platform-vm/variables.tf|infra/workspace-image/portikus.yaml)
                 app=true
                 infra=true
                 ;;
               infra/*)
+                infra=true
+                ;;
+              scripts/*|packaging/*|*.sh)
+                app=true
                 infra=true
                 ;;
               *.md)
