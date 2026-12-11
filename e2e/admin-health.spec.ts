@@ -394,6 +394,49 @@ test.describe("admin health", () => {
 		);
 	});
 
+	/** SPEC.md section 25.6, 25.8: the range's four buttons show whole at their real size, in both themes. */
+	for (const colorScheme of ["dark", "light"] as const) {
+		test(`the Trends range buttons are not clipped (${colorScheme})`, async ({ page }) => {
+			await seedSample(40, 0);
+			await page.emulateMedia({ colorScheme });
+			await openHealth(page);
+
+			const range = page.getByRole("group", { name: "Time range" });
+			await expect(range).toBeVisible();
+			const buttons = await range.getByRole("button").all();
+			expect(buttons).toHaveLength(4);
+			const frame = await range.boundingBox();
+			for (const button of buttons) {
+				const box = await button.boundingBox();
+				const label = await button.textContent();
+				expect(box?.height ?? 0, `${label} is at least 24 px high`).toBeGreaterThanOrEqual(
+					24,
+				);
+				expect(box?.x ?? 0, `${label} starts inside the control`).toBeGreaterThanOrEqual(
+					(frame?.x ?? 0) - 1,
+				);
+				expect(
+					(box?.x ?? 0) + (box?.width ?? 0),
+					`${label} ends inside the control`,
+				).toBeLessThanOrEqual((frame?.x ?? 0) + (frame?.width ?? 0) + 1);
+				expect(
+					(box?.y ?? 0) + (box?.height ?? 0),
+					`${label} ends inside the control`,
+				).toBeLessThanOrEqual((frame?.y ?? 0) + (frame?.height ?? 0) + 1);
+			}
+			// Nothing inside the control is cut off.
+			expect(
+				await range.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+				"the control's contents fit its width",
+			).toBe(true);
+			expect(
+				await range.evaluate((el) => el.scrollHeight <= el.clientHeight + 1),
+				"the control's contents fit its height",
+			).toBe(true);
+			await range.screenshot({ path: `screenshots/health-range-${colorScheme}.png` });
+		});
+	}
+
 	test("the chart's readout works from the keyboard", async ({ page }) => {
 		// Two samples, so the bucket before the newest has data even when the
 		// page loads just after a minute boundary.
