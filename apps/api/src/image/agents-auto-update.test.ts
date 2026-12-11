@@ -4,12 +4,21 @@
  * check recorded a newer version, and no image job waits or runs, and it
  * tries once a night.
  */
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+	chmod,
+	mkdir,
+	mkdtemp,
+	readdir,
+	readFile,
+	rm,
+	writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ImageJobView } from "@portikus/contracts";
 import { createTestDb, dbDescribe, hasTestDb, type TestDb } from "@portikus/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { failAuditFor } from "../testing/fail-audit.js";
 import {
 	AUTO_UPDATE_HOUR,
 	decideAgentsAutoUpdate,
@@ -210,6 +219,48 @@ dbDescribe("runAgentsAutoUpdate", () => {
 		);
 		expect(await requestFiles()).toHaveLength(1);
 	});
+
+	test("a lost audit row leaves no request file, and the lock is then free", async () => {
+		await setting(true);
+		const undo = await failAuditFor(t.db, "image.job_requested");
+		try {
+			await expect(
+				runAgentsAutoUpdate(t.db, jobsDir, imagesDir, log, TONIGHT),
+			).rejects.toThrow(/audit refused/);
+		} finally {
+			await undo();
+		}
+		expect(await readdir(jobsDir)).toEqual([]);
+		expect(imageJobLock.held).toBe(false);
+	});
+
+	// Root writes through the mode, so the failure cannot be staged as root.
+	test.skipIf(process.getuid?.() === 0)(
+		"a request that cannot be written leaves the row, then a failed row for the same job",
+		async () => {
+			await setting(true);
+			await chmod(jobsDir, 0o500);
+			try {
+				await expect(
+					runAgentsAutoUpdate(t.db, jobsDir, imagesDir, log, TONIGHT),
+				).rejects.toThrow(/EACCES/);
+			} finally {
+				await chmod(jobsDir, 0o700);
+			}
+			const rows = await t.db
+				.selectFrom("audit_events")
+				.select(["actor", "target", "result", "metadata"])
+				.where("action", "=", "image.job_requested")
+				.orderBy("id")
+				.execute();
+			expect(rows.map((r) => [r.actor, r.result, r.metadata])).toEqual([
+				["system", "ok", { kind: "agents-update" }],
+				["system", "failed", { kind: "agents-update" }],
+			]);
+			expect(rows[1]?.target).toBe(rows[0]?.target);
+			expect(await requestFiles()).toEqual([]);
+		},
+	);
 
 	test("leaves a running job alone", async () => {
 		await setting(true);

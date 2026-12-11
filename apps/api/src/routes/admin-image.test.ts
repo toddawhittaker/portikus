@@ -30,6 +30,7 @@ import {
 import { createTestDb, dbDescribe, hasTestDb, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { imageJobLock } from "../image/image-jobs.js";
 import { tailLines } from "../job-files.js";
 import { failAuditFor } from "../testing/fail-audit.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
@@ -513,6 +514,22 @@ dbDescribe("POST /admin/image/jobs", () => {
 		const res = await send(carol, "POST", "/admin/image/jobs", { kind: "fetch" });
 		expect(res.statusCode).toBe(202);
 		expect(await requestFiles()).toEqual([`request-${res.json().id}.json`]);
+	});
+
+	test("refuses a request while another is being written", async () => {
+		imageJobLock.held = true;
+		try {
+			const res = await send(carol, "POST", "/admin/image/jobs", { kind: "fetch" });
+			expect(res.statusCode).toBe(409);
+			expect(res.json()).toEqual({
+				code: "IMAGE_JOB_BUSY",
+				message: "An image job is already waiting or running.",
+			});
+		} finally {
+			imageJobLock.held = false;
+		}
+		expect(await requestFiles()).toHaveLength(0);
+		expect(await audits("image.job_requested")).toEqual([]);
 	});
 
 	test("refuses a request while a job runs", async () => {
