@@ -234,152 +234,145 @@ export async function loadSession(
 }
 
 /**
- * `loadSession` by the session's id, the token's hash. The preview gateway
- * holds only the id, and must apply the same rules.
+ * The rows `loadSession` judges, before any session filter: one per live,
+ * unretired session, with its user and the site settings.
  */
-export async function loadSessionById(
-	db: Kysely<Database>,
-	id: string,
-): Promise<AuthUser | null> {
-	const row = await db
-		.selectFrom("sessions")
-		.innerJoin("users", "users.id", "sessions.user_id")
-		.leftJoin("settings", (join) => join.on("settings.id", "=", 1))
-		.select([
-			"sessions.expires_at",
-			"users.id as user_id",
-			"users.email",
-			"users.display_name",
-			"users.role",
-			"users.granted_role",
-			"sessions.created_at",
-			"users.disabled_at",
-			"users.must_change_password",
-			"users.acceptable_use_version as accepted_use_version",
-			"settings.acceptable_use_version as current_use_version",
-			"users.oidc_issuer",
-			"users.oidc_subject",
-			"sessions.method",
-			"sessions.second_factor_at",
-			"sessions.last_seen_at",
-			"settings.staff_only",
-		])
-		.select((eb) =>
-			eb
-				.exists(
-					eb
-						.selectFrom("user_second_factors")
-						.select("user_second_factors.id")
-						.whereRef("user_second_factors.user_id", "=", "users.id"),
-				)
-				.as("has_second_factor"),
-		)
-		.select((eb) =>
-			eb
-				.exists(
-					eb
+function sessionRows(db: Kysely<Database>) {
+	return (
+		db
+			.selectFrom("sessions")
+			.innerJoin("users", "users.id", "sessions.user_id")
+			.leftJoin("settings", (join) => join.on("settings.id", "=", 1))
+			.select([
+				"sessions.id as session_id",
+				"sessions.expires_at",
+				"users.id as user_id",
+				"users.email",
+				"users.display_name",
+				"users.role",
+				"users.granted_role",
+				"sessions.created_at",
+				"users.disabled_at",
+				"users.must_change_password",
+				"users.acceptable_use_version as accepted_use_version",
+				"settings.acceptable_use_version as current_use_version",
+				"users.oidc_issuer",
+				"users.oidc_subject",
+				"sessions.method",
+				"sessions.second_factor_at",
+				"sessions.last_seen_at",
+				"settings.staff_only",
+			])
+			.select((eb) =>
+				eb
+					.exists(
+						eb
+							.selectFrom("user_second_factors")
+							.select("user_second_factors.id")
+							.whereRef("user_second_factors.user_id", "=", "users.id"),
+					)
+					.as("has_second_factor"),
+			)
+			.select((eb) =>
+				eb
+					.exists(
+						eb
+							.selectFrom("lti_memberships")
+							.select("lti_memberships.user_id")
+							// Memberships always live on the account a session belongs to after linking (ADR 0026).
+							.whereRef("lti_memberships.user_id", "=", "users.id")
+							.where("lti_memberships.role", "=", "instructor"),
+					)
+					.$castTo<boolean>()
+					.as("lms_instructor"),
+			)
+			// Post-course (SPEC.md section 5.2): a student whose every course is closed and
+			// who teaches none; closing a course does not freeze instructors.
+			.select((eb) => {
+				// Memberships always live on the account a session belongs to after linking (ADR 0026).
+				const memberships = (kind: "any" | "open" | "instructor") => {
+					const held = eb
 						.selectFrom("lti_memberships")
+						.innerJoin("lti_contexts", "lti_contexts.id", "lti_memberships.context_id")
 						.select("lti_memberships.user_id")
-						// Memberships always live on the account a session belongs to after linking (ADR 0026).
-						.whereRef("lti_memberships.user_id", "=", "users.id")
-						.where("lti_memberships.role", "=", "instructor"),
-				)
-				.$castTo<boolean>()
-				.as("lms_instructor"),
-		)
-		// Post-course (SPEC.md section 5.2): a student whose every course is closed and
-		// who teaches none; closing a course does not freeze instructors.
-		.select((eb) => {
-			// Memberships always live on the account a session belongs to after linking (ADR 0026).
-			const memberships = (kind: "any" | "open" | "instructor") => {
-				const held = eb
-					.selectFrom("lti_memberships")
-					.innerJoin("lti_contexts", "lti_contexts.id", "lti_memberships.context_id")
-					.select("lti_memberships.user_id")
-					.whereRef("lti_memberships.user_id", "=", "users.id");
-				return eb.exists(
-					kind === "open"
-						? held.where("lti_contexts.closed_at", "is", null)
-						: kind === "instructor"
-							? held.where("lti_memberships.role", "=", "instructor")
-							: held,
-				);
-			};
-			return eb
-				.and([
-					eb("users.role", "=", "student"),
-					memberships("any"),
-					eb.not(memberships("open")),
-					eb.not(memberships("instructor")),
-				])
-				.$castTo<boolean>()
-				.as("post_course");
-		})
-		.where("sessions.id", "=", id)
-		.where((eb) =>
-			eb.or([
-				eb("sessions.method", "<>", "lti"),
-				eb("users.role", "<>", "administrator"),
-			]),
-		)
-		.where(({ not, exists, selectFrom }) =>
-			not(
-				exists(
-					selectFrom("account_links")
-						.select("account_links.course_user_id")
-						.whereRef("account_links.course_user_id", "=", "users.id"),
+						.whereRef("lti_memberships.user_id", "=", "users.id");
+					return eb.exists(
+						kind === "open"
+							? held.where("lti_contexts.closed_at", "is", null)
+							: kind === "instructor"
+								? held.where("lti_memberships.role", "=", "instructor")
+								: held,
+					);
+				};
+				return eb
+					.and([
+						eb("users.role", "=", "student"),
+						memberships("any"),
+						eb.not(memberships("open")),
+						eb.not(memberships("instructor")),
+					])
+					.$castTo<boolean>()
+					.as("post_course");
+			})
+			.where((eb) =>
+				eb.or([
+					eb("sessions.method", "<>", "lti"),
+					eb("users.role", "<>", "administrator"),
+				]),
+			)
+			.where(({ not, exists, selectFrom }) =>
+				not(
+					exists(
+						selectFrom("account_links")
+							.select("account_links.course_user_id")
+							.whereRef("account_links.course_user_id", "=", "users.id"),
+					),
 				),
-			),
-		)
-		// A launch session dies with its link, even one resolved just before an
-		// unlink, and with its course account's disable (SPEC.md section 5.3).
-		.where((eb) =>
-			eb.or([
-				eb("sessions.method", "<>", "lti"),
-				eb("sessions.course_user_id", "is", null),
-				eb.exists(
-					eb
-						.selectFrom("account_links as own_link")
-						.innerJoin("users as source", "source.id", "own_link.course_user_id")
-						.select("own_link.course_user_id")
-						.whereRef("own_link.course_user_id", "=", "sessions.course_user_id")
-						.whereRef("own_link.user_id", "=", "sessions.user_id")
-						.where("source.disabled_at", "is", null),
-				),
-			]),
-		)
-		.executeTakeFirst();
+			)
+			// A launch session dies with its link, even one resolved just before an
+			// unlink, and with its course account's disable (SPEC.md section 5.3).
+			.where((eb) =>
+				eb.or([
+					eb("sessions.method", "<>", "lti"),
+					eb("sessions.course_user_id", "is", null),
+					eb.exists(
+						eb
+							.selectFrom("account_links as own_link")
+							.innerJoin("users as source", "source.id", "own_link.course_user_id")
+							.select("own_link.course_user_id")
+							.whereRef("own_link.course_user_id", "=", "sessions.course_user_id")
+							.whereRef("own_link.user_id", "=", "sessions.user_id")
+							.where("source.disabled_at", "is", null),
+					),
+				]),
+			)
+	);
+}
 
-	if (!row) {
-		return null;
-	}
+type SessionRow = Awaited<
+	ReturnType<ReturnType<typeof sessionRows>["executeTakeFirstOrThrow"]>
+>;
 
-	const now = Date.now();
+/**
+ * What one session row comes to: ended (to be deleted), refused, or its
+ * user, with whether `last_seen_at` is due a write.
+ */
+function judgeSession(
+	row: SessionRow,
+	now: number,
+): { ended: true } | { ended: false; user: AuthUser | null; touch: boolean } {
 	const idleMs = now - new Date(row.last_seen_at).getTime();
 	const ended =
 		new Date(row.expires_at).getTime() <= now ||
 		idleMs >= SESSION_IDLE_SECONDS * 1000 ||
 		(roleFromProvider(row) &&
 			now - new Date(row.created_at).getTime() >= ELEVATED_SESSION_MAX_SECONDS * 1000);
-	if (ended) {
-		await db.deleteFrom("sessions").where("id", "=", id).execute();
-		return null;
-	}
+	if (ended) return { ended: true };
+	if (row.disabled_at !== null) return { ended: false, user: null, touch: false };
 
-	if (row.disabled_at !== null) {
-		return null;
-	}
-
-	if (idleMs >= SESSION_SEEN_WRITE_SECONDS * 1000) {
-		await db
-			.updateTable("sessions")
-			.set({ last_seen_at: new Date(now).toISOString() })
-			.where("id", "=", id)
-			.execute();
-	}
-
+	const touch = idleMs >= SESSION_SEEN_WRITE_SECONDS * 1000;
 	const applies = secondFactorApplies(row);
-	return {
+	const user: AuthUser = {
 		id: row.user_id,
 		email: row.email,
 		displayName: row.display_name,
@@ -398,6 +391,59 @@ export async function loadSessionById(
 		// Never "not a student": a role nobody foresaw is refused too.
 		staffOnly: row.staff_only === true && !isStaff(row.role),
 	};
+	return { ended: false, user, touch };
+}
+
+/**
+ * `loadSession` by the session's id, the token's hash. The preview gateway
+ * holds only the id, and must apply the same rules.
+ */
+export async function loadSessionById(
+	db: Kysely<Database>,
+	id: string,
+): Promise<AuthUser | null> {
+	return (await loadSessionsByIds(db, [id])).get(id) ?? null;
+}
+
+/**
+ * `loadSessionById` for many sessions in one query, keyed by session id; a
+ * session that `loadSessionById` would refuse is missing. Ended sessions are
+ * deleted and due `last_seen_at` writes made, one statement each.
+ */
+export async function loadSessionsByIds(
+	db: Kysely<Database>,
+	ids: readonly string[],
+): Promise<Map<string, AuthUser>> {
+	const users = new Map<string, AuthUser>();
+	if (ids.length === 0) return users;
+	const rows = await sessionRows(db)
+		.where("sessions.id", "in", [...ids])
+		.execute();
+
+	const now = Date.now();
+	const ended: string[] = [];
+	const touched: string[] = [];
+	for (const row of rows) {
+		const judged = judgeSession(row, now);
+		if (judged.ended) {
+			ended.push(row.session_id);
+			continue;
+		}
+		if (judged.user === null) continue;
+		if (judged.touch) touched.push(row.session_id);
+		users.set(row.session_id, judged.user);
+	}
+	if (ended.length > 0) {
+		await db.deleteFrom("sessions").where("id", "in", ended).execute();
+	}
+	if (touched.length > 0) {
+		await db
+			.updateTable("sessions")
+			.set({ last_seen_at: new Date(now).toISOString() })
+			.where("id", "in", touched)
+			.execute();
+	}
+	return users;
 }
 
 export async function deleteSession(

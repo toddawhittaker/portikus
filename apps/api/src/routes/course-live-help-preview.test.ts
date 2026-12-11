@@ -507,8 +507,36 @@ dbDescribe("the helper relay", () => {
 			.where("token_hash", "=", hashSessionToken(token))
 			.executeTakeFirstOrThrow();
 		const check = previewRelayCheck(apiWorld.db, testConfig(apiWorld.mock.issuer));
-		expect(await check(row.id, "helper")).toBe(true);
-		expect(await check(row.id, "owner")).toBe(false);
+		expect(await check([{ sessionId: row.id, viewer: "helper" }])).toEqual(
+			new Set([row.id]),
+		);
+		expect(await check([{ sessionId: row.id, viewer: "owner" }])).toEqual(new Set());
+	});
+
+	test("the relay re-check refuses the helper once the student leaves or they no longer share the course", async () => {
+		const check = previewRelayCheck(apiWorld.db, testConfig(apiWorld.mock.issuer));
+		const idOf = async (token: string) =>
+			(
+				await apiWorld.db
+					.selectFrom("preview_sessions")
+					.select("id")
+					.where("token_hash", "=", hashSessionToken(token))
+					.executeTakeFirstOrThrow()
+			).id;
+		const id = await idOf(await helperPreview(await startedId()));
+		const asHelper = [{ sessionId: id, viewer: "helper" as const }];
+		expect(await check(asHelper)).toEqual(new Set([id]));
+
+		await apiWorld.db.deleteFrom("workspace_connections").execute();
+		expect(await check(asHelper)).toEqual(new Set());
+		await studentConnected();
+		expect(await check(asHelper)).toEqual(new Set([id]));
+
+		await apiWorld.db
+			.deleteFrom("lti_memberships")
+			.where("user_id", "=", world.a.userId)
+			.execute();
+		expect(await check(asHelper)).toEqual(new Set());
 	});
 
 	test("the student's own preview goes through its own relay and stays open after live help ends", async () => {

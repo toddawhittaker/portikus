@@ -173,6 +173,7 @@ export {
 	hashSessionToken,
 	loadSession,
 	loadSessionById,
+	loadSessionsByIds,
 	replaceSessionToken,
 	roleFromProvider,
 	SESSION_IDLE_SECONDS,

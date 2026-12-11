@@ -1,19 +1,15 @@
 import { once } from "node:events";
-import {
-	type AddressInfo,
-	connect,
-	createServer,
-	type Server,
-	type Socket,
-} from "node:net";
+import { type AddressInfo, connect, createServer, Server, type Socket } from "node:net";
 import { collectingLogger } from "@portikus/observability/testing";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import {
 	createBridgeForwards,
 	type PreviewViewer,
 	parseBridgeUri,
+	type RelayCheck,
 	RelayLimitError,
 	type RelayLimits,
+	RelayListenError,
 } from "./bridge.js";
 import type { ListeningRegistry } from "./registry.js";
 
@@ -126,6 +122,23 @@ afterEach(async () => {
 	for (const one of opened.splice(0)) await one.close();
 });
 
+/**
+ * The batched re-check built from a per-session answer, asked in turn, so
+ * a session that never answers holds up the whole batch, as one slow query
+ * does.
+ */
+function batchOf(
+	stillAllowed: (sessionId: string, viewer: PreviewViewer) => Promise<boolean>,
+): (checks: RelayCheck[]) => Promise<Set<string>> {
+	return async (checks) => {
+		const allowed = new Set<string>();
+		for (const { sessionId, viewer } of checks) {
+			if (await stillAllowed(sessionId, viewer)) allowed.add(sessionId);
+		}
+		return allowed;
+	};
+}
+
 function bridgeWith(
 	stillAllowed: (sessionId: string, viewer: PreviewViewer) => Promise<boolean>,
 	limits?: Partial<RelayLimits>,
@@ -134,7 +147,7 @@ function bridgeWith(
 		// The relay never asks the registry anything.
 		registry: {} as ListeningRegistry,
 		logger: collectingLogger().logger,
-		stillAllowed,
+		stillAllowed: batchOf(stillAllowed),
 		limits,
 	});
 	opened.push(bridge);
@@ -319,40 +332,6 @@ describe("a helper's preview relay", () => {
 		expect(await outcome).toBe("rejected");
 	});
 
-	test("one slow check does not delay another session's close", async () => {
-		const allowed = new Set(["s1", "s2"]);
-		const bridge = bridgeWith(async (id) => {
-			if (id === "s1") return new Promise<boolean>(() => undefined);
-			return allowed.has(id);
-		});
-		const target = await upstream();
-		// The slow session holds a connection, so it is checked too.
-		client(
-			await connectThrough(
-				await bridge.relay({
-					sessionId: "s1",
-					workspaceId: "w1",
-					port: 5173,
-					viewer: "owner",
-					upstream: target,
-				}),
-			),
-		);
-		const revoked = client(
-			await connectThrough(
-				await bridge.relay({
-					sessionId: "s2",
-					workspaceId: "w1",
-					port: 5173,
-					viewer: "helper",
-					upstream: target,
-				}),
-			),
-		);
-		allowed.delete("s2");
-		await closesWithin(revoked, 2000);
-	});
-
 	test("a check that never answers closes the session's relays without a ban", async () => {
 		let answering = false;
 		const bridge = bridgeWith(async () => {
@@ -374,7 +353,7 @@ describe("a helper's preview relay", () => {
 		client(await connectThrough(await bridge.relay(input)));
 	});
 
-	test("a late answer from a check that missed its deadline is ignored", async () => {
+	test("a late no from a check that missed its deadline still closes the session", async () => {
 		let asked = 0;
 		const bridge = bridgeWith(async () => {
 			asked += 1;
@@ -394,18 +373,13 @@ describe("a helper's preview relay", () => {
 		const first = client(await connectThrough(await bridge.relay(input)));
 		await closesWithin(first, 2000);
 		const reopened = client(await connectThrough(await bridge.relay(input)));
-		await new Promise((resolve) => setTimeout(resolve, 1000));
-		await echoes(reopened);
+		await closesWithin(reopened, 2000);
 	});
 
-	test("a session whose check is still running is not asked again before its deadline", async () => {
-		let asked = 0;
-		const bridge = bridgeWith(async () => {
-			asked += 1;
-			return new Promise<boolean>(() => undefined);
-		});
+	test("a helper whose relay opens while an earlier check is stalled is cut at the deadline", async () => {
+		const bridge = bridgeWith(async () => new Promise<boolean>(() => undefined));
 		const target = await upstream();
-		client(
+		const owner = client(
 			await connectThrough(
 				await bridge.relay({
 					sessionId: "s1",
@@ -416,8 +390,20 @@ describe("a helper's preview relay", () => {
 				}),
 			),
 		);
-		await new Promise((resolve) => setTimeout(resolve, 1500));
-		expect(asked).toBe(1);
+		await sleep(2000);
+		const helper = client(
+			await connectThrough(
+				await bridge.relay({
+					sessionId: "s2",
+					workspaceId: "w1",
+					port: 5173,
+					viewer: "helper",
+					upstream: target,
+				}),
+			),
+		);
+		await closesWithin(helper, 2000);
+		await echoes(owner);
 	});
 
 	test("a check that takes over half a second is logged", async () => {
@@ -425,8 +411,9 @@ describe("a helper's preview relay", () => {
 		const bridge = createBridgeForwards({
 			registry: {} as ListeningRegistry,
 			logger,
-			stillAllowed: () =>
-				new Promise((resolve) => setTimeout(() => resolve(true), 600)),
+			stillAllowed: batchOf(
+				() => new Promise((resolve) => setTimeout(() => resolve(true), 600)),
+			),
 		});
 		opened.push(bridge);
 		const target = await upstream();
@@ -578,19 +565,99 @@ describe("an owner's preview relay", () => {
 		await closesWithin(socket, 2000);
 	});
 
-	test("a check that misses its deadline leaves the streams open until a check refuses", async () => {
-		let answering = false;
+	test("a check that misses its deadline leaves the streams open until its answer refuses", async () => {
 		const bridge = bridgeWith(async () => {
-			if (answering) return false;
-			return new Promise<boolean>(() => undefined);
+			await sleep(2500);
+			return false;
 		});
 		const socket = client(
 			await connectThrough(await bridge.relay(owner("s1", await upstream()))),
 		);
-		await sleep(2500);
+		// The first check starts within a tick and passes its deadline at about 1.9 s.
+		await sleep(2000);
 		await echoes(socket);
-		answering = true;
-		await closesWithin(socket, 2000);
+		await closesWithin(socket, 2500);
+	});
+
+	test("a slow but working check that says no closes the streams as soon as it answers", async () => {
+		let allowed = true;
+		const answeredAt: number[] = [];
+		const bridge = bridgeWith(async () => {
+			const answer = allowed;
+			await sleep(1200);
+			answeredAt.push(Date.now());
+			return answer;
+		});
+		const socket = client(
+			await connectThrough(await bridge.relay(owner("s1", await upstream()))),
+		);
+		await sleep(1500);
+		await echoes(socket);
+		allowed = false;
+		const revokedAt = Date.now();
+		await closesWithin(socket, 4000);
+		const closedAt = Date.now();
+		// It closed when the first answer given after the revocation arrived,
+		// not at a later tick.
+		const answer = answeredAt.find((at) => at >= revokedAt + 1200);
+		expect(answer).toBeDefined();
+		expect(closedAt - (answer ?? 0)).toBeLessThan(200);
+	});
+
+	test("one check a tick asks about every session with an open connection", async () => {
+		const batches: RelayCheck[][] = [];
+		const bridge = createBridgeForwards({
+			registry: {} as ListeningRegistry,
+			logger: collectingLogger().logger,
+			stillAllowed: async (checks) => {
+				batches.push(checks);
+				return new Set(checks.map((check) => check.sessionId));
+			},
+		});
+		opened.push(bridge);
+		const target = await upstream();
+		for (const id of ["s1", "s2", "s3", "s4", "s5"]) {
+			client(await connectThrough(await bridge.relay(owner(id, target))));
+		}
+		client(
+			await connectThrough(
+				await bridge.relay({ ...owner("s6", target), viewer: "helper" }),
+			),
+		);
+		await sleep(1100);
+		await until(() => batches.length > 0);
+		const all = batches.find((batch) => batch.length === 6);
+		expect(all).toBeDefined();
+		expect(new Set(all?.map((check) => `${check.sessionId}:${check.viewer}`))).toEqual(
+			new Set([
+				"s1:owner",
+				"s2:owner",
+				"s3:owner",
+				"s4:owner",
+				"s5:owner",
+				"s6:helper",
+			]),
+		);
+		const started = batches.length;
+		await sleep(1050);
+		expect(batches.length - started).toBeLessThanOrEqual(1);
+	});
+
+	test("a stalled check is reported once, not once a tick", async () => {
+		const { logger, lines } = collectingLogger();
+		const bridge = createBridgeForwards({
+			registry: {} as ListeningRegistry,
+			logger,
+			stillAllowed: () => new Promise(() => undefined),
+		});
+		opened.push(bridge);
+		client(await connectThrough(await bridge.relay(owner("s1", await upstream()))));
+		client(await connectThrough(await bridge.relay(owner("s2", await upstream()))));
+		await sleep(4500);
+		const late = lines.filter(
+			(line) => line.msg === "preview relay check did not answer in time",
+		);
+		expect(late).toHaveLength(1);
 	});
 
 	test("a session with no open connection is not checked", async () => {
@@ -624,6 +691,7 @@ describe("the preview connection limits", () => {
 		const bridge = bridgeWith(async () => true, {
 			connectionsPerWorkspace: 3,
 			connectionsTotal: 5,
+			connectionsFloor: 0,
 		});
 		const target = await upstream();
 		const a = await bridge.relay(at("s1", "w1", 5173, target));
@@ -645,12 +713,51 @@ describe("the preview connection limits", () => {
 		await refusedThrough(c);
 	});
 
+	test("a full gateway never refuses a workspace below its floor", async () => {
+		// Two workspaces at their own limit fill the gateway, as eight at 512
+		// fill 4,096; a third still gets its floor, and no more.
+		const bridge = bridgeWith(async () => true, {
+			connectionsPerWorkspace: 3,
+			connectionsTotal: 6,
+			connectionsFloor: 2,
+		});
+		const target = await upstream();
+		for (const workspace of ["w1", "w2"]) {
+			const address = await bridge.relay(at(`s-${workspace}`, workspace, 5173, target));
+			for (let i = 0; i < 3; i += 1) client(await connectThrough(address));
+		}
+		expect(bridge.full("w1")).toBe(true);
+
+		const third = await bridge.relay(at("s3", "w3", 5173, target));
+		expect(bridge.full("w3")).toBe(false);
+		client(await connectThrough(third));
+		client(await connectThrough(third));
+		expect(bridge.full("w3")).toBe(true);
+		await refusedThrough(third);
+	});
+
+	test("above its floor a workspace is refused while the gateway is full", async () => {
+		const bridge = bridgeWith(async () => true, {
+			connectionsPerWorkspace: 4,
+			connectionsTotal: 4,
+			connectionsFloor: 1,
+		});
+		const target = await upstream();
+		const first = await bridge.relay(at("s1", "w1", 5173, target));
+		for (let i = 0; i < 3; i += 1) client(await connectThrough(first));
+		const second = await bridge.relay(at("s2", "w2", 5173, target));
+		client(await connectThrough(second));
+		// The gateway is full: w1, above its floor, is refused below its own limit.
+		expect(bridge.full("w1")).toBe(true);
+		await refusedThrough(first);
+	});
+
 	test("a refusal is logged once a minute per workspace, with no session or address", async () => {
 		const { logger, lines } = collectingLogger();
 		const bridge = createBridgeForwards({
 			registry: {} as ListeningRegistry,
 			logger,
-			stillAllowed: async () => true,
+			stillAllowed: batchOf(async () => true),
 			limits: { connectionsPerWorkspace: 1 },
 		});
 		opened.push(bridge);
@@ -770,10 +877,32 @@ describe("the preview connection limits", () => {
 		client(await connectThrough(await bridge.relay(at("s2", "w1", 5173, target))));
 	});
 
+	test("a relay that cannot listen fails with its own error, not as a closed session", async () => {
+		const bridge = bridgeWith(async () => true);
+		const target = await upstream();
+		const listen = vi
+			.spyOn(Server.prototype, "listen")
+			.mockImplementationOnce(function (this: Server) {
+				const error = Object.assign(new Error("listen EMFILE"), { code: "EMFILE" });
+				process.nextTick(() => this.emit("error", error));
+				return this;
+			});
+		try {
+			await expect(bridge.relay(at("s1", "w1", 5173, target))).rejects.toBeInstanceOf(
+				RelayListenError,
+			);
+		} finally {
+			listen.mockRestore();
+		}
+		// The session is not closed: the next try gets a working relay.
+		client(await connectThrough(await bridge.relay(at("s1", "w1", 5173, target))));
+	});
+
 	test("the default limits are the ones SPEC.md section 24.7 names", async () => {
 		const bridge = await import("./bridge.js");
 		expect(bridge.PREVIEW_CONNECTIONS_PER_WORKSPACE).toBe(512);
 		expect(bridge.PREVIEW_CONNECTIONS_TOTAL).toBe(4096);
+		expect(bridge.PREVIEW_CONNECTIONS_FLOOR).toBe(32);
 		expect(bridge.RELAYS_PER_WORKSPACE).toBe(64);
 		expect(bridge.RELAY_IDLE_CLOSE_MS).toBe(60_000);
 		expect(bridge.RELAY_PORT_HOLD_MS).toBe(10_000);

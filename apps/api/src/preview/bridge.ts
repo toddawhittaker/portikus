@@ -56,8 +56,9 @@ const SLOW_CHECK_MS = 500;
 
 /**
  * A re-check still unanswered after this long counts as one that could not
- * be made. With the tick above, the 2-second budget holds: at most one tick
- * to start the check, then this long to answer.
+ * be made, for the sessions that fail closed. With the tick above, the
+ * 2-second budget holds: at most one tick to start the check, then this
+ * long to answer.
  */
 const CHECK_DEADLINE_MS = 900;
 
@@ -73,6 +74,13 @@ export const PREVIEW_CONNECTIONS_PER_WORKSPACE = 512;
 
 /** Relayed connections the whole gateway may have open at once (SPEC.md §24.7). */
 export const PREVIEW_CONNECTIONS_TOTAL = 4096;
+
+/**
+ * Relayed connections each workspace may open even when the gateway is
+ * full, so a few workspaces at their own limit cannot lock every other
+ * student out (SPEC.md §24.7, ADR 0088).
+ */
+export const PREVIEW_CONNECTIONS_FLOOR = 32;
 
 /** Relay listeners one workspace may have, bounding file descriptors. */
 export const RELAYS_PER_WORKSPACE = 64;
@@ -94,6 +102,7 @@ const FULL_LOG_INTERVAL_MS = 60_000;
 export interface RelayLimits {
 	connectionsPerWorkspace: number;
 	connectionsTotal: number;
+	connectionsFloor: number;
 	relaysPerWorkspace: number;
 	idleCloseMs: number;
 	portHoldMs: number;
@@ -102,6 +111,7 @@ export interface RelayLimits {
 const DEFAULT_LIMITS: RelayLimits = {
 	connectionsPerWorkspace: PREVIEW_CONNECTIONS_PER_WORKSPACE,
 	connectionsTotal: PREVIEW_CONNECTIONS_TOTAL,
+	connectionsFloor: PREVIEW_CONNECTIONS_FLOOR,
 	relaysPerWorkspace: RELAYS_PER_WORKSPACE,
 	idleCloseMs: RELAY_IDLE_CLOSE_MS,
 	portHoldMs: RELAY_PORT_HOLD_MS,
@@ -116,6 +126,23 @@ export class RelayLimitError extends Error {
 		super("this workspace has too many preview relays");
 		this.name = "RelayLimitError";
 	}
+}
+
+/**
+ * A relay that could not start listening, such as when the process is out
+ * of file descriptors. The session is fine; there is just no relay now.
+ */
+export class RelayListenError extends Error {
+	constructor() {
+		super("the preview relay could not listen");
+		this.name = "RelayListenError";
+	}
+}
+
+/** One session the re-check asks about, as the viewer its relay was opened for. */
+export interface RelayCheck {
+	sessionId: string;
+	viewer: PreviewViewer;
 }
 
 /** Where a preview relay sends its bytes: the workspace port being previewed. */
@@ -144,7 +171,8 @@ export interface BridgeForwards {
 	/**
 	 * The loopback address of this session's relay to a port, opened on first
 	 * use. Throws `RelayLimitError` when the workspace has too many relays,
-	 * and another error for a session this process has already closed.
+	 * `RelayListenError` when the relay could not listen, and another error
+	 * for a session this process has already closed.
 	 */
 	relay(target: RelayTarget): Promise<string>;
 	/**
@@ -178,7 +206,7 @@ interface Relay {
 	upstream: { host: string; port: number };
 	address: Promise<string>;
 	/** Fails `address` for a caller still waiting when the relay closes. */
-	abandon: () => void;
+	abandon: (error?: Error) => void;
 	/** When the relay last had a request or a connection ended, for the idle close. */
 	usedAt: number;
 	/** Set once the relay is closed; its listener may still be held. */
@@ -188,8 +216,11 @@ interface Relay {
 export function createBridgeForwards(deps: {
 	registry: ListeningRegistry;
 	logger: Logger;
-	/** Whether a preview session may still reach its workspace as this viewer. */
-	stillAllowed: (previewSessionId: string, viewer: PreviewViewer) => Promise<boolean>;
+	/**
+	 * Which of these preview sessions may still reach their workspace as the
+	 * viewer named, in one query; a session left out is refused.
+	 */
+	stillAllowed: (checks: RelayCheck[]) => Promise<Set<string>>;
 	/** Only tests pass this. */
 	limits?: Partial<RelayLimits>;
 }): BridgeForwards {
@@ -205,8 +236,9 @@ export function createBridgeForwards(deps: {
 	// not lock a viewer out until restart.
 	const closedSessions = new Set<string>();
 	let recheck: NodeJS.Timeout | null = null;
-	// Sessions with a re-check still running; each is asked once at a time.
-	const checking = new Map<string, { expired: boolean }>();
+	// The re-check still running, if any. A new one starts only once it has
+	// settled, so a stalled database never gets a pile of queries.
+	let pending: { expired: boolean } | null = null;
 	// Relayed connections open now, per workspace and in all.
 	const openByWorkspace = new Map<string, number>();
 	let openTotal = 0;
@@ -248,11 +280,15 @@ export function createBridgeForwards(deps: {
 		watchers.set(workspaceId, off);
 	}
 
-	/** Which limit, if any, the workspace or the gateway has reached. */
+	/**
+	 * Which limit, if any, the workspace or the gateway has reached. Below
+	 * its floor a workspace is never held to the gateway's limit, so the
+	 * gateway's count may pass its limit by at most the floor per workspace.
+	 */
 	function limitReached(workspaceId: string): "workspace" | "gateway" | null {
-		if ((openByWorkspace.get(workspaceId) ?? 0) >= limits.connectionsPerWorkspace) {
-			return "workspace";
-		}
+		const open = openByWorkspace.get(workspaceId) ?? 0;
+		if (open >= limits.connectionsPerWorkspace) return "workspace";
+		if (open < limits.connectionsFloor) return null;
 		if (openTotal >= limits.connectionsTotal) return "gateway";
 		return null;
 	}
@@ -363,15 +399,14 @@ export function createBridgeForwards(deps: {
 	}
 
 	/**
-	 * Whether one session may still reach its workspace as this viewer, or
+	 * Which sessions may still reach their workspace as their viewer, or
 	 * "unknown" when the check could not be made.
 	 */
-	async function sessionStillAllowed(
-		sessionId: string,
-		viewer: PreviewViewer,
-	): Promise<boolean | "unknown"> {
+	async function sessionsStillAllowed(
+		checks: RelayCheck[],
+	): Promise<Set<string> | "unknown"> {
 		const started = Date.now();
-		const allowed = await stillAllowed(sessionId, viewer).catch((error) => {
+		const allowed = await stillAllowed(checks).catch((error) => {
 			logger.warn({ err: error }, "preview relay check failed");
 			return "unknown" as const;
 		});
@@ -382,45 +417,62 @@ export function createBridgeForwards(deps: {
 		return allowed;
 	}
 
-	/**
-	 * Re-check every session with an open relayed connection, all at once, so
-	 * a slow one delays no other. A session that is refused loses its relays.
-	 * A check that fails or has not answered by the deadline closes a
-	 * helper's relays and leaves an owner's open, as a terminal's re-check
-	 * does (SPEC.md §24.7, ADR 0088). A late answer is ignored, and the next
-	 * tick asks again.
-	 */
-	function recheckRelays(): void {
+	/** The sessions with an open relayed connection, and the viewer of each. */
+	function sessionsWithConnections(): Map<string, PreviewViewer> {
 		const sessions = new Map<string, PreviewViewer>();
 		for (const relay of relays.values()) {
 			if (relay.sockets.size > 0) sessions.set(relay.sessionId, relay.viewer);
 		}
-		for (const [sessionId, viewer] of sessions) {
-			if (checking.has(sessionId)) continue;
-			const mine = { expired: false };
-			checking.set(sessionId, mine);
-			const release = () => {
-				if (checking.get(sessionId) === mine) checking.delete(sessionId);
-			};
-			const deadline = setTimeout(() => {
-				mine.expired = true;
-				logger.warn({ viewer }, "preview relay check did not answer in time");
-				if (viewer === "helper") closeSessionRelays(sessionId);
-				release();
-			}, CHECK_DEADLINE_MS);
-			deadline.unref();
-			void sessionStillAllowed(sessionId, viewer)
-				.then((allowed) => {
-					if (mine.expired) return;
-					if (allowed === false || (allowed === "unknown" && viewer === "helper")) {
-						closeSessionRelays(sessionId);
-					}
-				})
-				.finally(() => {
-					clearTimeout(deadline);
-					release();
-				});
+		return sessions;
+	}
+
+	/** Close the relays of every helper session with an open connection. */
+	function closeHelpers(): void {
+		for (const [sessionId, viewer] of sessionsWithConnections()) {
+			if (viewer === "helper") closeSessionRelays(sessionId);
 		}
+	}
+
+	/**
+	 * Re-check every session with an open relayed connection in one query.
+	 * A session refused loses its relays, whenever the answer arrives. A
+	 * check that fails, or is still unanswered at the deadline, closes
+	 * helpers' relays and leaves owners' open, as a terminal's re-check does
+	 * (SPEC.md §24.7, ADR 0088). No new check starts while one is pending;
+	 * until it settles, each tick past the deadline closes any helper's
+	 * relays, since no check can be made for them either.
+	 */
+	function recheckRelays(): void {
+		if (pending !== null) {
+			if (pending.expired) closeHelpers();
+			return;
+		}
+		const sessions = sessionsWithConnections();
+		if (sessions.size === 0) return;
+		const mine = { expired: false };
+		pending = mine;
+		const deadline = setTimeout(() => {
+			mine.expired = true;
+			logger.warn(
+				{ sessions: sessions.size },
+				"preview relay check did not answer in time",
+			);
+			closeHelpers();
+		}, CHECK_DEADLINE_MS);
+		deadline.unref();
+		const checks = [...sessions].map(([sessionId, viewer]) => ({ sessionId, viewer }));
+		void sessionsStillAllowed(checks)
+			.then((allowed) => {
+				for (const { sessionId, viewer } of checks) {
+					const refused =
+						allowed === "unknown" ? viewer === "helper" : !allowed.has(sessionId);
+					if (refused) closeSessionRelays(sessionId);
+				}
+			})
+			.finally(() => {
+				clearTimeout(deadline);
+				if (pending === mine) pending = null;
+			});
 	}
 
 	/** Close relays with no connection and no request for the idle time. */
@@ -443,12 +495,13 @@ export function createBridgeForwards(deps: {
 		}
 		const server = createServer();
 		server.listen(0, "127.0.0.1");
-		let abandon = () => {};
+		let abandon: (error?: Error) => void = () => {};
 		const address = new Promise<string>((resolve, reject) => {
 			server.once("listening", () =>
 				resolve(`127.0.0.1:${(server.address() as AddressInfo).port}`),
 			);
-			abandon = () => reject(new Error("the relay closed before it was listening"));
+			abandon = (error) =>
+				reject(error ?? new Error("the relay closed before it was listening"));
 		});
 		// A caller that has gone is not left with an unhandled rejection.
 		address.catch(() => undefined);
@@ -467,6 +520,8 @@ export function createBridgeForwards(deps: {
 		server.on("connection", (client) => accept(relay, client));
 		server.on("error", (error) => {
 			logger.warn({ err: error }, "preview relay failed");
+			// Before it listens, the caller learns the relay could not start.
+			relay.abandon(new RelayListenError());
 			closeRelay(key, relay);
 		});
 		relays.set(key, relay);
