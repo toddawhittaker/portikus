@@ -405,7 +405,7 @@ test("student help states the retention schedule, the warning email and the down
 	);
 	expect(text).toContain("only after sending that email and waiting 30 days");
 	expect(text).toContain("If you join a new course before then, nothing is deleted.");
-	expect(text).toContain("Course closed");
+	expect(text).toContain("Your course has ended");
 	expect(text).toContain("There is no terminal, editor or chat there.");
 	expect(text).toContain("run out on their own schedule");
 });
@@ -457,4 +457,40 @@ test("the trouble topic explains the staff-only page", () => {
 	expect(text).toContain("Portikus is open to staff only right now");
 	expect(text).toContain("Your work is kept");
 	expect(text).toContain("Sign out");
+});
+
+test("voice input works in a terminal, the editor and a chat's message box", () => {
+	const text = plain("student-voice");
+	expect(text).toContain("in a terminal, in the editor and in a chat's message box");
+	expect(text).toContain(
+		"while the terminal, the editor or the message box has the keyboard",
+	);
+	expect(text).toContain("sends a message");
+});
+
+test("terminal zoom is saved with the student's settings, not kept for the tab", () => {
+	const text = plain("student-terminals");
+	expect(text).toContain("saves the zoom with your settings");
+	expect(text).not.toContain("this browser tab only");
+});
+
+test("settings covers linked accounts and the editor color scheme", () => {
+	const text = plain("student-settings");
+	expect(text).toContain("Link to my SSO account");
+	expect(text).toContain("archived, not deleted");
+	expect(text).toContain("Unlink");
+	expect(text).toContain("editor color scheme");
+});
+
+test("when something goes wrong covers a forgotten password", () => {
+	const text = plain("student-trouble");
+	expect(text).toContain("Forgot your password?");
+	expect(text).toContain("Email me a link");
+	expect(text).toContain("lasts 30 minutes");
+	expect(text).toContain("at least 15 characters");
+});
+
+test("agent status says chat tabs show it as terminals do", () => {
+	const text = plain("student-agent-status");
+	expect(text).toContain("a terminal or a chat, shows what the agent is doing");
 });

@@ -8,7 +8,9 @@ import { ChatCore, SWITCH_BUSY_MESSAGE, SWITCH_SAME_AGENT_MESSAGE } from "./core
 import type { Handoff } from "./handoff.js";
 import {
 	type ChatSwapState,
+	readChatSession,
 	readSwapState,
+	recordChatSession,
 	takeSwapState,
 	writeChatSession,
 } from "./session-record.js";
@@ -329,5 +331,28 @@ describe("agent swaps", () => {
 		await vi.waitFor(async () => expect(await readSwapState(dir, ID)).toBeNull());
 		const client = await attached();
 		expect(types(client)).not.toContain("handoff");
+	});
+
+	test("a swap back to Claude after a reset under Codex starts a new Claude session, never the cleared one", async () => {
+		// A new Claude chat's first session is the tab's own id.
+		await writeChatSession(dir, ID, ID);
+		const asker = await attached();
+		asker.send({ type: "agent.switch", agent: "codex" });
+		await asker.closed;
+		const taken = await takeSwapState(dir, ID, "codex");
+		expect(taken.state?.sessions).toEqual({ claude: ID });
+		await startAfter(taken.state as ChatSwapState, true);
+		// Codex records its thread, then the student starts a new conversation.
+		await writeChatSession(dir, ID, OTHER);
+		agent.sink.conversationReset(null);
+		await vi.waitFor(async () => expect(await readSwapState(dir, ID)).toBeNull());
+		const back = await attached();
+		back.send({ type: "agent.switch", agent: "claude" });
+		await back.closed;
+		expect((await takeSwapState(dir, ID, "claude")).switched).toBe(true);
+		const session = await recordChatSession(dir, ID);
+		expect(session).not.toBe(ID);
+		expect(session).not.toBe(OTHER);
+		expect(await readChatSession(dir, ID)).toBe(session);
 	});
 });

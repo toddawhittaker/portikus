@@ -247,6 +247,7 @@ export const ApiErrorCode = z.enum([
 	"INVALID_SLUG",
 	"INVALID_URL",
 	"GIT_FAILED",
+	"COPY_FAILED",
 	"PATH_INVALID",
 	"FILE_NOT_FOUND",
 	"FILE_EXISTS",

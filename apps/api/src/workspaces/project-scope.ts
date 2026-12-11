@@ -114,6 +114,11 @@ const AGENT_ERRORS: Partial<Record<AgentErrorCode, [number, ApiErrorCode, string
 	GIT_TIMED_OUT: [400, "GIT_FAILED", GIT_MESSAGE.GIT_TIMED_OUT],
 	GIT_OUTPUT_TOO_LARGE: [400, "GIT_FAILED", GIT_MESSAGE.GIT_OUTPUT_TOO_LARGE],
 	GIT_FAILED: [400, "GIT_FAILED", GIT_MESSAGE.GIT_FAILED],
+	COPY_FAILED: [
+		500,
+		"COPY_FAILED",
+		"The project could not be copied. A file or folder in it could not be read.",
+	],
 	PATH_INVALID: [400, "PATH_INVALID", "That path is not allowed."],
 	FILE_NOT_FOUND: [404, "FILE_NOT_FOUND", "That file or folder was not found."],
 	FILE_EXISTS: [409, "FILE_EXISTS", "Something with that name already exists."],

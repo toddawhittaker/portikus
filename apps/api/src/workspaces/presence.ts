@@ -4,6 +4,7 @@ import type { ApiConfig } from "@portikus/config";
 import type { Database } from "@portikus/db";
 import type { preHandlerAsyncHookHandler } from "fastify";
 import type { Kysely } from "kysely";
+import { recordActivity } from "../activity.js";
 import { sendWorkspaceNotFound, UuidParam } from "../http.js";
 import {
 	countActive,
@@ -67,8 +68,11 @@ export async function touchPresence(
 
 /**
  * Hold presence while `stream` is open: a zip download streaming with no page
- * open must not be cut off by the idle stop (SPEC.md §6.4, §11.2). The row is
- * refreshed like a socket's and dropped when the stream ends or is aborted.
+ * open must not be cut off by the disconnect timer or the idle stop (SPEC.md
+ * §6.4, §11.2). The row is refreshed like a socket's and dropped when the
+ * stream ends or is aborted. Only the owner can start a download, so each
+ * refresh also counts as their activity; presence alone never holds off the
+ * idle stop, or a forgotten tab would.
  */
 export async function holdPresenceWhile(
 	db: Kysely<Database>,
@@ -90,12 +94,14 @@ export async function holdPresenceWhile(
 	stream.once("error", release);
 	await openPresence(db, workspaceId, connectionId);
 	opened = true;
+	await recordActivity(db, workspaceId);
 	if (ended) {
 		await dropPresence(db, connectionId);
 		return;
 	}
 	timer = setInterval(() => {
 		void touchPresence(db, connectionId).catch(() => {});
+		void recordActivity(db, workspaceId).catch(() => {});
 	}, PRESENCE_INTERVAL_MS);
 	timer.unref();
 }

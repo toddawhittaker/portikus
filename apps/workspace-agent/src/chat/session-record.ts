@@ -232,9 +232,12 @@ export async function takeSwapState(
 	if (pending && pending.to === agent) {
 		const state = pending.state as ChatSwapState;
 		await writeSwapState(homeDir, tab, state);
-		// Codex starts a fresh thread with the conversation; Claude resumes its own.
-		const own = agent === "claude" ? state.sessions.claude : undefined;
-		await writeChatSession(homeDir, tab, own ?? tab);
+		// Codex starts a fresh thread with the conversation (the tab id in the
+		// record means no thread yet). Claude resumes its own session, or with
+		// none recorded starts a new one: the tab id may name the session a
+		// reset under Codex left behind, which must not come back (SPEC.md §10.2).
+		const session = agent === "claude" ? (state.sessions.claude ?? randomUUID()) : tab;
+		await writeChatSession(homeDir, tab, session);
 		return { state, switched: true };
 	}
 	if (resumeOf !== undefined) {
