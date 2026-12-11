@@ -26,6 +26,8 @@ async function expectAdministratorsOnly(page: Page): Promise<void> {
 	await expect(page.getByRole("heading", { level: 1 })).toHaveText(
 		"This page is for administrators",
 	);
+	// The page replaced what was open, so focus starts at its heading (WCAG 2.4.3).
+	await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
 	await expect(page.getByTestId("open-my-workspace")).toHaveText("Open my workspace");
 	// Nothing to sign out of, and nothing about groups: the account has access.
 	await expect(page.getByRole("button", { name: "Sign out" })).toHaveCount(0);
@@ -78,6 +80,8 @@ test("another student's workspace and an unknown one give the same not-found pag
 		await expect(page.getByRole("heading", { level: 1 })).toHaveText(
 			"Workspace not found",
 		);
+		// It replaced the workspace shell, so focus must not fall to the body (WCAG 2.4.3).
+		await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
 		await expect(view).toContainText(NOT_FOUND_TEXT);
 		seen.push(((await view.textContent()) ?? "").trim());
 		// It stopped retrying: no connecting screen comes back.

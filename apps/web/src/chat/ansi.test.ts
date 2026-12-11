@@ -221,3 +221,24 @@ describe("parseAnsi: output is only ever text", () => {
 		expect(text(big)).toBe("line\n".repeat(5000));
 	});
 });
+
+describe("parseAnsi: an escape sequence stops at a control character", () => {
+	it("keeps the newline after an ESC that ends a line", () => {
+		expect(text(`A${ESC}\nB`)).toBe("A\nB");
+		expect(text(`A${ESC}\r\nB`)).toBe("A\nB");
+	});
+
+	it("keeps the newline after an ESC with intermediate bytes", () => {
+		expect(text(`A${ESC}(\nB`)).toBe("A\nB");
+	});
+
+	it("keeps a newline that cuts off a CSI sequence", () => {
+		expect(text(`A${ESC}[12\nB`)).toBe("A\nB");
+	});
+
+	it("starts a new sequence at a second ESC", () => {
+		expect(parseAnsi(`${ESC}${ESC}[31mred`)).toEqual([
+			{ text: "red", className: "pk-ansi-fg-red" },
+		]);
+	});
+});
