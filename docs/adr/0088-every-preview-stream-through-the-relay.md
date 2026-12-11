@@ -86,7 +86,10 @@ superseded.
   and reloads the page. A restart already refused every new preview request,
   so the preview was down either way.
 - A revocation during a database stall reaches an owner's open streams when
-  the pending check answers, at most about 35 seconds later.
+  the pending check answers, at most about 35 seconds later: a stalled check
+  can leave an owner's streams unchecked for up to about 35 seconds (5 seconds
+  of pool wait plus the 30-second statement timeout). Helpers still close at
+  every tick.
 - Caddy's idle keep-alive connections to a relay count toward the workspace's
   limit until Caddy drops them, within about 2 minutes.
 - The workspace agent, the preview session and grant model, and the

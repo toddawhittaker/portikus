@@ -9876,6 +9876,22 @@ Includes:
 
 Acceptance: each issue's tests pass, and on the rehearsal VM the smoke and security suites pass and each proof the plan named holds.
 
+### Epic 94 — Fix batch 94: bugs, small features and preview streams
+
+Built on `epic/94-fix-batch`, closing #2862, #2871, #2749, #2845, #2846, #2847, #2863, #2747, #2857, #2868, #2869, #2872, #2728, #2832, #2787 and #2867. No migrations. See sections 5.1, 5.2, 7.2, 10.8, 13.6, 18.2, 20.1, 24.2, 24.6, 24.7, 24.10, 24.11 and 25.8.
+
+Includes:
+
+- chat shell output that renders ANSI colours, bold and dim as styled text and drops every other control sequence, and file names in Claude's replies that open the file;
+- code help that clears missing-module errors after a dependency install, through one watcher for each TypeScript session;
+- Running pane labels that use the program name for a student's own processes, and a backup host's first report that keeps an open key upload dialog;
+- an admin-only page, a workspace-not-found view and the last project opened, and standalone pages that focus their heading;
+- a project download size check that stops with the browser, a masked and capped user agent on the `assistant.used` audit row, and a read budget on each agent's status socket;
+- every preview stream, the owner's and a helper's, through the API relay, closed when its session or a gate ends, with a limit per workspace and a gateway limit that never refuses a workspace below 32 open connections (ADR 0088);
+- stable tests for the right pane, step-up, slow project operations and element picking.
+
+Acceptance: each issue's tests pass, and the epic head's push run and the epic pull request's run pass in full, including the browser tests; on the rehearsal VM the smoke and security suites pass.
+
 ### Estimated total
 
 **Approximately 47–66 focused engineer-days** for a credible student pilot, depending heavily on how much UI polish, institutional identity integration, and infrastructure troubleshooting is required.
