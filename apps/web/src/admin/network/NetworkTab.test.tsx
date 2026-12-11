@@ -749,5 +749,12 @@ describe("a dialog saves against the version it opened with (SPEC.md section 20.
 		await waitFor(() => expect(calls).toHaveLength(1));
 		expect(calls[0]?.body).toEqual({ version: 3, ports: [443] });
 		expect((await screen.findByRole("alert")).textContent).toBe(REFUSED);
+		// The refusal reloaded the policy, so trying again carries the current version.
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		});
+		fireEvent.click(screen.getByTestId("egress-ports-save"));
+		await waitFor(() => expect(calls).toHaveLength(2));
+		expect(calls[1]?.body).toEqual({ version: 4, ports: [443] });
 	});
 });
