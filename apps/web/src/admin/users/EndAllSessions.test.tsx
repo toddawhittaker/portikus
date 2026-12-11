@@ -1,5 +1,6 @@
 import type { StepUpNeed } from "@portikus/contracts";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { TOAST_DURATION_MS } from "@portikus/ui";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { setStepUpPrompt } from "../../api/stepUpPrompt.js";
 import { json, renderWithQuery, stubFetch } from "../../test-utils.js";
@@ -89,6 +90,27 @@ test("confirming asks for the end_sessions proof, then reports the counts", asyn
 	await waitFor(() =>
 		expect(screen.queryByTestId("end-all-sessions-dialog")).toBeNull(),
 	);
+});
+
+test("the counts stay on screen past the usual toast time until dismissed", async () => {
+	// The clock is fake from the start, so the toast's own timer is the one advanced.
+	vi.useFakeTimers({ shouldAdvanceTime: true });
+	try {
+		renderWithQuery(<EndAllSessions />);
+		const dialog = await openDialog();
+		fireEvent.click(within(dialog).getByTestId("dialog-confirm"));
+		await screen.findByText("Every other session has ended");
+		act(() => {
+			vi.advanceTimersByTime(TOAST_DURATION_MS.success + 10_000);
+		});
+		expect(screen.getByText("Every other session has ended")).toBeTruthy();
+		fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+		await waitFor(() =>
+			expect(screen.queryByText("Every other session has ended")).toBeNull(),
+		);
+	} finally {
+		vi.useRealTimers();
+	}
 });
 
 test("cancelling the proof ends nothing and leaves the dialog open", async () => {

@@ -95,8 +95,7 @@ test("is confirmed, proved every time and reported, by keyboard", async ({ page 
 	await page.emulateMedia({ colorScheme: "light" });
 	await expectNoViolations(page);
 	await page.emulateMedia({ colorScheme: "dark" });
-	// The counts wait to be read: the toast stays until it is dismissed.
-	await page.waitForTimeout(1500);
+	// The toast stays until it is dismissed (its timing is pinned in EndAllSessions.test.tsx).
 	await expect(toast).toBeVisible();
 	await toast.getByRole("button", { name: "Dismiss" }).click();
 	await expect(toast).toBeHidden();
