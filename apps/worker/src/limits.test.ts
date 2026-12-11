@@ -378,3 +378,35 @@ test.skipIf(skip)(
 		expect(await audits(ws.id)).toHaveLength(1);
 	},
 );
+
+test.skipIf(skip)(
+	"a revert that lands while the new limits are being set still converges on the reverted limits",
+	async () => {
+		const ws = await insertWorkspace({ config: { cpu: 4 }, applied: { cpu: 2 } });
+		const { controller, tick, sets } = build();
+		const setLimits = controller.setLimits.bind(controller);
+		let reverted = false;
+		controller.setLimits = async (name, req) => {
+			await setLimits(name, req);
+			if (reverted) return;
+			reverted = true;
+			// The administrator puts the old count back while cpu 4 is being applied.
+			await tdb.db
+				.updateTable("workspaces")
+				.set({ limits_config: JSON.stringify({ cpu: 2 }) })
+				.where("id", "=", ws.id)
+				.execute();
+		};
+
+		await tick();
+		await tick();
+		await tick();
+
+		// The instance ends on what the administrator last asked for, and the row says so.
+		expect(sets().map((c) => c.args[1])).toEqual([
+			{ cpu: 4, memoryMiB: null, processes: null, networkMbit: null },
+			{ cpu: 2, memoryMiB: null, processes: null, networkMbit: null },
+		]);
+		expect(await applied(ws.id)).toEqual({ cpu: 2 });
+	},
+);
