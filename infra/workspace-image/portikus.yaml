@@ -1938,9 +1938,13 @@ files:
     # The agent's starting log level; the control plane can change it at
     # runtime through PUT /log-level (ADR 0012).
     Environment=LOG_LEVEL=info
-    # Nothing writes this file today. It is an override hook: an operator
-    # can drop settings here, and the dash keeps the unit starting when
-    # the file is absent.
+    # workspace.env is written by the platform at every start (the preview
+    # variables a login shell also gets), so the chat and every process the
+    # agent starts see them. agent.env comes after it and wins: nothing
+    # writes it today, and an operator can drop settings there. The dash
+    # keeps the unit starting when either file is absent, as on an image
+    # made before workspace.env existed.
+    EnvironmentFile=-/etc/portikus/workspace.env
     EnvironmentFile=-/etc/portikus/agent.env
     # /run is root-owned mode 0755, so the student cannot mkdir this.
     RuntimeDirectory=portikus

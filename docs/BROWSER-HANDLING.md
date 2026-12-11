@@ -558,9 +558,12 @@ PORTIKUS_PORT_BRIDGE_PREFIX=/__portikus/ports
 Do not inject long-lived credentials into these values.
 
 Two of these are provided today: the workspace controller writes
-`/etc/profile.d/portikus.sh` into the container on every start, so every
-login shell exports `PORTIKUS_PREVIEW=true` and
-`PORTIKUS_PREVIEW_HOST_SUFFIX=<suffix>` (issue #263).
+`/etc/profile.d/portikus.sh` and `/etc/portikus/workspace.env` into the
+container on every start. Every login shell exports, and the workspace
+agent's unit (and so the coding agent's chat) sets, `PORTIKUS_PREVIEW=true`
+and `PORTIKUS_PREVIEW_HOST_SUFFIX=<suffix>`, along with Vite's allowed-hosts
+variable (issue #263). An operator's `/etc/portikus/agent.env` is read
+after `workspace.env` and wins.
 
 ## 15. Terminal URL detection
 
