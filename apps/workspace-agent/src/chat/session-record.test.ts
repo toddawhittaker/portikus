@@ -129,6 +129,15 @@ test("a swap back to Claude resumes Claude's own session", async () => {
 	expect(await recordChatSession(home, A)).toBe(B);
 });
 
+test("a swap to Claude with no Claude session recorded starts a new one, not the tab's", async () => {
+	await writeChatSession(home, A, C);
+	await writePendingSwitch(home, A, "claude", { ...STATE, sessions: {} });
+	expect((await takeSwapState(home, A, "claude")).switched).toBe(true);
+	const session = await recordChatSession(home, A);
+	expect([A, C]).not.toContain(session);
+	expect(session).toMatch(/^[0-9a-f-]{36}$/);
+});
+
 test("a swap prepared for the other agent, which never started, is dropped", async () => {
 	await writePendingSwitch(home, A, "codex", STATE);
 	expect(await takeSwapState(home, A, "claude")).toEqual({
