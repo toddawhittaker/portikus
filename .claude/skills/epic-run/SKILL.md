@@ -59,7 +59,7 @@ Do not put epic status in memory.
 
    **Fast CI is a standing rule (Todd).** GitHub's free runners allow 20
    jobs at once, so CI throughput, not test speed, sets how fast an epic
-   lands. A task PR into an epic skips the browser shards (about 4 jobs);
+   lands. A task PR into an epic skips the seven browser shard jobs;
    the epic push run and the epic PR into main run them. So:
    - **Trains.** Whenever two or more reviewed PRs into the same epic are
      waiting, merge their branches into one `train/<n>-<letter>` branch,

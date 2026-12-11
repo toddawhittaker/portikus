@@ -17,7 +17,7 @@ amber waiting for help, red failed and a hollow ring stopped. **Live help**
 sits beside it. Below, **Members** lists the course's people with their
 role, last launch and workspace state.
 
-![The Course page: the student interface control, the Live help link, and the course's people with their workspace states](images/instructor-course.png)
+![The Course page: a class summary, the Live help requests with Join buttons, and the course's members with their workspace states](images/instructor-course.png)
 
 **Remove from course**, in the menu at the end of a student's row, takes
 them out of the course. Their account, workspace and
@@ -177,6 +177,8 @@ your own. While a share is open, the Course page shows a **Shared project**
 link on that student's row. Opening it shows the project's files, Git
 status and changes, and the latest check results.
 
+![A student's shared project, read only: the file list, the changes and the check results beside app.py](images/instructor-share.png)
+
 - The view is read-only. You cannot change files, run anything, or see the
   student's terminals, previews or secret files such as `.env`.
 - The share ends after 24 hours or when the student stops it. The student
@@ -190,6 +192,8 @@ A student can ask you for live help in one of their projects. Only the
 student can start it, and only for an instructor of one of their courses.
 You get a notification, and the session is listed under **Live help** on
 the Course page.
+
+![The Live help list: three students waiting, each with project, mode and workspace state, and the next student's details with a Join session button](images/instructor-live.png)
 
 ![The live-help session page: the student's terminal, the mode it is in, and the Previews list](images/instructor-live-help.png)
 

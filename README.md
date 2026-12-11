@@ -150,6 +150,7 @@ branching, pull requests and CI.
 | [docs/WORKFLOW.md](docs/WORKFLOW.md) | Development, branching, review and CI |
 | [docs/HOW-WE-WORK.md](docs/HOW-WE-WORK.md) | How this project works with AI agents |
 | [docs/adr/](docs/adr) | Decision records |
+| [docs/video/](docs/video) | The student walk-through video, with its subtitles and chapters |
 
 The same help for students, instructors and administrators is built into
 Portikus on its Help page.
@@ -158,6 +159,17 @@ Portikus on its Help page.
 
 [docs/STATUS.md](docs/STATUS.md) summarizes each epic and lists the open
 items.
+
+## The name
+
+Portikus takes its name from the Latin *porticus*, a portico: a roofed
+colonnade open along one side. In the ancient world such porches were
+places of teaching. About 300 BC, Zeno of Citium taught in the Stoa
+Poikile, the Painted Porch on the north side of the Athenian Agora, and
+his followers were named Stoics after it. Romans used *porticus* the same
+way, as a name for the Stoic school, and Roman schoolteachers sometimes
+held class in the city's public colonnades. Portikus aims to be that kind
+of place: an open, shared space where students learn by doing the work.
 
 ## Contributing and security
 
