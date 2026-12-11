@@ -1,6 +1,6 @@
 # 0016. Automatic task merges with epic-level review
 
-- **Status**: Accepted
+- **Status**: Accepted. The "merger agent merges one at a time" mechanism is superseded: the orchestrator turns on GitHub auto-merge for each task pull request (docs/WORKFLOW.md, "Pull requests"); the merger agent now handles only red runs and branches that fell behind.
 - **Date**: 2026-09-18
 - **References**: SPEC.md §29; STACK.md §31; CLAUDE.md "Review and merge rules"; `.claude/skills/epic-run/SKILL.md`, steps 8 to 10
 
@@ -39,3 +39,7 @@ reaches the epic branch before any human has seen it; the epic-level review
 and the full local test battery are what catch it, and `main` stays
 protected because only an epic pull request, reviewed and merged by the
 user, ever changes it.
+
+## Update, 2026-12-11
+
+The decision's core stands: a task pull request into an epic branch merges without a person's review, and the user reviews once at the epic level. Its mechanism changed. A task pull request now lands through GitHub auto-merge (squash) once its checks are green, not through the merger agent merging them one at a time. The merger agent is called only when a task pull request's run is red or its branch fell behind with conflicts, and it never edits code to make a check pass (docs/WORKFLOW.md).
