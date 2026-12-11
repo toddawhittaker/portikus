@@ -1291,6 +1291,37 @@ describe("the file tree", () => {
 		);
 	});
 
+	/** SPEC.md §11.2: the Replace toast answers once; choosing it closes it, so it cannot repeat the overwrite. */
+	it("closes the Replace toast once it is chosen, so a second click cannot overwrite again", async () => {
+		const puts: (string | null)[] = [];
+		stubFetch((url, init) => {
+			if (init?.method === "PUT") {
+				const headers = new Headers(init.headers);
+				puts.push(headers.get("if-match"));
+				if (headers.get("if-match") === "*") {
+					return json(200, { size: 3, mtimeMs: 0 });
+				}
+				return json(409, { code: "FILE_EXISTS", message: "that name is already taken" });
+			}
+			if (url.includes("/terminals")) return json(200, { terminals: [] });
+			if (url.includes("/git/status")) return json(200, gitStatus);
+			if (url.includes("/tree?path=")) return json(200, ROOT);
+			throw new Error(`unexpected request: ${url}`);
+		});
+		renderPane();
+		await screen.findByText("README.md");
+		fireEvent.change(screen.getByTestId("files-upload-input"), {
+			target: { files: [new File(["new"], "README.md")] },
+		});
+
+		const replace = await screen.findByTestId("upload-replace");
+		fireEvent.click(replace);
+		fireEvent.click(replace);
+
+		await waitFor(() => expect(screen.queryByTestId("upload-replace")).toBeNull());
+		expect(puts.filter((condition) => condition === "*")).toHaveLength(1);
+	});
+
 	/** SPEC.md §11.2: a rename onto an existing file asks before replacing it. */
 	it("asks before a rename replaces a file, then sends the replace flag", async () => {
 		const moves: { replace?: boolean }[] = [];
