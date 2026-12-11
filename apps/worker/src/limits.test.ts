@@ -311,22 +311,31 @@ test.skipIf(skip)("a new wanted value is tried at once after a failure", async (
 	expect(await applied(ws.id)).toEqual({ cpu: 4 });
 });
 
-test.skipIf(skip)("a change made during the write is not marked applied", async () => {
-	const ws = await insertWorkspace({ config: { cpu: 2 }, applied: null });
-	const { controller, tick } = build();
-	const original = controller.setLimits.bind(controller);
-	controller.setLimits = async (name, req) => {
-		await original(name, req);
-		await tdb.db
-			.updateTable("workspaces")
-			.set({ limits_config: JSON.stringify({ cpu: 3 }) })
-			.where("id", "=", ws.id)
-			.execute();
-	};
-	await tick();
-	expect(await applied(ws.id)).toBeNull();
-	expect(await audits(ws.id)).toEqual([]);
-});
+test.skipIf(skip)(
+	"a change made during the write is recorded as not yet applied and set on the next tick",
+	async () => {
+		const ws = await insertWorkspace({ config: { cpu: 2 }, applied: null });
+		const { controller, tick, sets } = build();
+		const original = controller.setLimits.bind(controller);
+		let changed = false;
+		controller.setLimits = async (name, req) => {
+			await original(name, req);
+			if (changed) return;
+			changed = true;
+			await tdb.db
+				.updateTable("workspaces")
+				.set({ limits_config: JSON.stringify({ cpu: 3 }) })
+				.where("id", "=", ws.id)
+				.execute();
+		};
+		await tick();
+		// The row says what the instance has, so it still differs from what is wanted.
+		expect(await applied(ws.id)).toEqual({ cpu: 2 });
+		await tick();
+		expect(sets().map((c) => c.args[1].cpu)).toEqual([2, 3]);
+		expect(await applied(ws.id)).toEqual({ cpu: 3 });
+	},
+);
 
 test.skipIf(skip)("a database failure is logged and the next tick runs", async () => {
 	const { logger, lines } = collectingLogger();
