@@ -561,20 +561,28 @@ the pipeline is green on a repo with no code and starts enforcing as code
 lands. Do not remove the detection steps; remove the skip once a check is
 expected to always run.
 
-A `changes` job runs once, before the app, e2e, and infra jobs, and does
-nothing but check out full history and detect what changed. It lists the
-files changed in the pull request (against the base branch) or the push
-(against the commit before it, or every tracked file on a brand new
-branch), and exposes two job outputs: `app`, true when any changed path
-falls outside `docs/`, `design/`, `screenshots/`, `.claude/`, and
-root-level `*.md` files; and `infra`, true when any changed path is under
-`infra/`, under `scripts/` or `packaging/`, is any other `*.sh` file, is
-the workflow file itself, or is under `.github/actions/` (a path under `scripts/` or `packaging/`, or any
-shell script, sets both outputs, since those are exercised by both the
-application build and the infrastructure shellcheck step; so does a path
-under `.github/actions/`, whose apt-install action both job sets use, and
-so do the `Makefile`, `mk/` and the few source folders the infrastructure
-tests read, listed in the job). The app, e2e,
+A `changes` job runs once, before the app, e2e, and infra jobs. It checks
+out full history and detects what changed, and it also runs the comment-history
+check (`scripts/check-comment-history.mjs`) on every change, not only app ones.
+It lists the files changed in the pull request (against the base branch) or the
+push (against the commit before it, or every tracked file on a brand new
+branch), and exposes two job outputs, set by the first rule a path matches:
+
+- Under `docs/`, `design/`, `screenshots/` or `.claude/`, and root-level `*.md`
+  files: neither output.
+- Under `scripts/` or `packaging/`, any `*.sh` file anywhere (including under
+  `infra/`), the workflow file itself, `.github/actions/`, the `Makefile`,
+  `mk/`, and the sources the infrastructure tests read: both outputs, since the
+  application job and the infrastructure job both exercise them. The sources
+  the infrastructure tests read are `infra/tests/fixtures/`,
+  `infra/tests/smoke/`, `infra/tests/load/`, the font, egress, contracts and
+  mock LMS source folders listed in the job. The application job runs the
+  chat-probe tests from `infra/tests`, which is why a change to a shell script
+  there sets `app` too.
+- Any other path under `infra/`: only `infra`.
+- Any other path: only `app`.
+
+The app, e2e,
 and infra jobs declare `needs: changes` and read these two outputs instead
 of running their own copy of the detection script. The heavy steps in each
 job (the installs, typecheck, lint, `test:coverage`, build, package build,

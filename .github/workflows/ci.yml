@@ -116,11 +116,18 @@ jobs:
             [ -z "$path" ] && continue
             case "$path" in
               docs/*|design/*|screenshots/*|.claude/*) ;;
-              infra/*)
-                infra=true
-                ;;
+              # Shell scripts come first: the application job runs the chat-probe
+              # tests from infra/tests, so a script under infra/ sets both.
               scripts/*|packaging/*|*.sh)
                 app=true
+                infra=true
+                ;;
+              # The rest of what the chat-probe and noisy-load tests run.
+              infra/tests/fixtures/*|infra/tests/smoke/*|infra/tests/load/*)
+                app=true
+                infra=true
+                ;;
+              infra/*)
                 infra=true
                 ;;
               *.md)
