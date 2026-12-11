@@ -128,7 +128,8 @@ prune_tree() {
 	rm -rf "$tree/dist/security"
 	find "$tree" \( -path "$tree/dist/*" -o -path '*/@portikus/*/dist/*' \) \
 		! -path '*/@portikus/*/node_modules/*' \
-		\( -name 'fake-*' -o -name 'test-support.*' -o -name testing -o -name 'testing.*' \) \
+		\( -name 'fake-*' -o -name 'test-support' -o -name 'test-support.*' -o -name 'test-fixtures' \
+		-o -name testing -o -name 'testing.*' -o -name 'migrate-testing.*' \) \
 		-prune -exec rm -rf {} +
 	# The package ships read-only files owned by root.
 	chmod -R u=rwX,go=rX "$tree"
@@ -240,7 +241,7 @@ ours="$({
 	grep -v 'node_modules/' <<<"$listing"
 	grep 'node_modules/@portikus/' <<<"$listing" | grep -v 'node_modules/@portikus/[^/]*/node_modules/'
 } || true)"
-test_only='/dist/(.*/)?(fake-|test-support\.|testing(/|\.|$))|/dist/security(/|$)|\.test\.(js|d\.ts)$'
+test_only='/dist/(.*/)?(fake-|test-support(/|\.|$)|test-fixtures(/|$)|migrate-testing\.|testing(/|\.|$))|/dist/security(/|$)|\.test\.(js|d\.ts)$'
 found="$(grep -E "$test_only" <<<"$ours" || true)"
 if [ -n "$found" ]; then
 	echo "Test-only files are in the package:" >&2
