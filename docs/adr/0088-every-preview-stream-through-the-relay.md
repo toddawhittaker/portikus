@@ -53,11 +53,11 @@ open longer let another 512 open (#2832, #2787).
    socket and its upstream socket) counts from accept until either side
    closes, the dial to the workspace fails, or the relay is closed, released
    exactly once. One workspace may have 512 open across all its ports,
-   sessions and viewers, and the whole gateway 4,096. Each workspace has a
-   floor of 32 that the gateway limit never refuses, so eight workspaces at
+   sessions and viewers, and the whole gateway 2,048. Each workspace has a
+   floor of 32 that the gateway limit never refuses, so four workspaces at
    512 cannot lock every other student out; above its floor, a workspace is
    refused while the gateway is full. The gateway's count can therefore pass
-   4,096 by at most 32 per workspace with connections open. Past a limit,
+   2,048 by at most 32 per workspace with connections open. Past a limit,
    `/preview/authorize` answers 503 with a "Too many open connections" page
    and `Retry-After: 5`, and the relay destroys a connection it accepts past
    the limit. A relay that cannot start listening, such as when the API is
@@ -73,6 +73,14 @@ open longer let another 512 open (#2832, #2787).
    and close for every student.
 
 The limits are constants in `apps/api/src/preview/bridge.ts`, not settings.
+
+The gateway limit was first 4,096. A rehearsal run on 2026-12-10 held 512
+open streams on one workspace and measured the memory each process gained:
+the API about 44 MiB and Caddy about 115 MiB. A gateway of 4,096 means eight
+workspaces at 512, and 8 x 115 MiB is about 920 MiB, more than half of
+Caddy's 1 GB memory cap, so the limit is 2,048 (four workspaces at 512, about
+460 MiB in Caddy). The per-workspace limit of 512 and the floor of 32 are
+unchanged.
 Caddy's own per-port limit (`caddy_preview_stream_limit`) is removed as
 superseded.
 
@@ -80,8 +88,8 @@ superseded.
 
 - Every student's preview bytes pass through the API process: one extra
   loopback hop and a Node callback per chunk, well under a millisecond per
-  request. In the deliberate worst case, 4,096 connections each with a full
-  read chunk and write buffer, the API holds about 330 MB.
+  request. In the deliberate worst case, 2,048 connections each with a full
+  read chunk and write buffer, the API holds about 165 MB.
 - An API restart drops open preview streams; a development server reconnects
   and reloads the page. A restart already refused every new preview request,
   so the preview was down either way.

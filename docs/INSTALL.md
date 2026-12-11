@@ -110,7 +110,7 @@ answer. A stream that has already started, such as live reload or
 server-sent events, is not cut. Both are Caddy defaults
 (`caddy_preview_max_body` and `caddy_preview_response_header_timeout`), not
 setup questions (docs/SPEC.md section 24.7). The limits on open preview
-connections, 512 per workspace and 4,096 across the server, live in the API
+connections, 512 per workspace and 2,048 across the server, live in the API
 and are not settings; one more gets a 503 "Too many open connections" page.
 
 Check the first record from your own computer before going on:
