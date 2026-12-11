@@ -302,12 +302,12 @@ const HeatRow = memo(function HeatRow({
 	const peak = present.length > 0 ? Math.max(...present) : null;
 	return (
 		<tr data-testid="health-heat-map-row">
-			<th scope="row" className="truncate py-0.5 pr-2 text-left font-normal">
+			<th scope="row" className="truncate py-0 pr-2 text-left font-normal">
 				<Link
 					to="/admin/$tab"
 					params={{ tab: "users" }}
 					search={{ user: row.owner.id }}
-					className="pk-link"
+					className="pk-link pk-heat-owner"
 				>
 					{row.owner.displayName}
 				</Link>

@@ -207,3 +207,13 @@ td.pk-attention-who > svg {
 		padding-inline: var(--space-1);
 	}
 }
+
+/*
+ * A heat map row's owner link: 24 px high, the WCAG 2.2 minimum target size
+ * (SPEC.md 25.8). Rows are 24 px apart, so the links never crowd one another.
+ */
+.pk-heat-owner {
+	display: inline-flex;
+	align-items: center;
+	min-block-size: 1.5rem;
+}
