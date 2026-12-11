@@ -86,6 +86,9 @@ async function openHealth(page: Page, range: "1 hour" | "1 day"): Promise<void> 
 		"aria-pressed",
 		"true",
 	);
+	// The previous range's charts stay on screen, busy, until the chosen range loads;
+	// a key pressed before then lands on the old range's buckets.
+	await expect(page.getByTestId("health-trends")).toHaveAttribute("aria-busy", "false");
 }
 
 test.describe("admin health activity", () => {
