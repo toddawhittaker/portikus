@@ -7,6 +7,7 @@ import {
 	type ProjectList,
 	ProjectState,
 	type ProjectTemplateList,
+	slugify,
 	UpdateProjectRequest,
 } from "@portikus/contracts";
 import { type Database, isUniqueViolation, recordAudit } from "@portikus/db";
@@ -30,7 +31,11 @@ import {
 	planProject,
 	replyWithBackgroundCreate,
 } from "../workspaces/create-project.js";
-import { claimOperation, currentOperation } from "../workspaces/long-operation.js";
+import {
+	claimOperation,
+	currentOperation,
+	runningOperation,
+} from "../workspaces/long-operation.js";
 import {
 	lockedProjectRoom,
 	markMissing,
@@ -413,13 +418,16 @@ export function registerProjectRoutes(
 			// so it is answered at once and finished in the background.
 			const plan = await planProject(db, config, scope, reply, body);
 			if (!plan) return;
+			// Only a true retry joins (SPEC.md §7.3): the same name from another
+			// url or template is a different request.
+			const from = body.source === "template" ? body.template : plan.url;
 			return replyWithBackgroundCreate(
 				db,
 				request,
 				reply,
 				scope,
 				plan,
-				`create:${plan.slug}`,
+				`create:${body.source}:${from}:${plan.slug}`,
 			);
 		},
 	);
@@ -638,12 +646,17 @@ export function registerProjectRoutes(
 			const agent = requireAgent(scope, reply);
 			if (!agent) return;
 
+			// A running copy has already reserved its slug, so a retry joins it
+			// before the slug check would refuse it (SPEC.md §7.3).
+			const key = `duplicate:${row.id}:${slugify(body.name)}`;
+			const running = runningOperation(scope.workspaceId, key);
+			if (running) return reply.status(202).send(running);
+
 			const slug = await claimableSlug(db, scope.workspaceId, body.name, reply);
 			if (slug === null) return reply;
 			if ((await projectRoom(db, scope.workspaceId)) <= 0)
 				return sendProjectLimit(reply);
 
-			const key = `duplicate:${row.id}:${slug}`;
 			const claimed = claimOperation(
 				{
 					workspaceId: scope.workspaceId,
