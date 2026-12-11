@@ -362,10 +362,11 @@ The built-in assistant and the price check call an AI model with a key the insti
 | Package | Version | What it is for |
 |---|---|---|
 | `ai` | 7.0.184 | Streaming a model call and turning its parts into text, tool calls and token counts |
+| `@ai-sdk/openai` | 4.0.125 | OpenAI's own API, through its Responses interface |
 | `@ai-sdk/openai-compatible` | 3.0.96 | Any server that speaks the Chat Completions API: a base address, a key and a model name |
 | `@ai-sdk/anthropic` | 4.0.111 | Anthropic's own API, with prompt caching and its usage figures |
 
-All three are Apache-2.0 and need Node 22 or later. `ai` accepts the repository's Zod 4.
+All four are Apache-2.0 and need Node 22 or later. `ai` accepts the repository's Zod 4.
 
 - **One module.** Only `apps/api/src/ai/model.ts` imports `ai` or `@ai-sdk/*`, and a Biome `noRestrictedImports` rule fails the build for any other file. The module's interface is one streamed step: a system prompt, messages and tools in; text, tool calls and a token total out; and `listModels()`. A fake client of the same interface replays scripted steps in unit tests.
 - **We use a small part.** Our own loop (ADR 0080) decides what runs and when to ask a person. We do not use the SDK's tool loop, its approval option, its message format or its React package (`@ai-sdk/react`): nothing waits in memory, conversations are stored as our own events, and the browser reuses the chat store.
@@ -426,9 +427,9 @@ Use **REST/HTTP** for durable resource operations:
 ```text
 POST /workspaces/:id/start
 POST /workspaces/:id/stop
-POST /projects
-GET  /projects/:id/changes
-POST /projects/:id/recovery-points
+POST /workspaces/:id/projects
+GET  /workspaces/:id/projects/:pid/git/status
+POST /workspaces/:id/projects/:pid/recovery-points
 ```
 
 Use **WebSockets** for continuous event streams:
@@ -787,13 +788,11 @@ Caddy should own:
 - browser-facing HTTP;
 - WebSocket forwarding;
 - preview-host routing;
-- forwarding traffic to the appropriate service.
+- forwarding traffic to the API's relay for the workspace.
 
 ### Preview authorization
 
-Do not put arbitrary student application traffic through the Fastify process unless necessary.
-
-Preferred pattern:
+Caddy asks the API whether each preview request is allowed, and the API answers with the relay Caddy must use:
 
 ```text
 Browser
@@ -801,17 +800,19 @@ Browser
 Caddy
    ↓
 authorization subrequest → Portikus API
-   ↓ allowed
+   ↓ allowed, with X-Portikus-Relay: 127.0.0.1:<port>
 Caddy
+   ↓
+the API's loopback relay (apps/api/src/preview/bridge.ts)
    ↓
 workspace:port
 ```
 
-The API answers the authorization question.
+The API answers the authorization question and names the relay.
 
-Caddy moves the application traffic.
+Caddy carries the browser-facing traffic and dials only that relay; an answer with no loopback relay is a 502.
 
-This avoids turning the Node control plane into a general-purpose proxy for untrusted student workloads.
+The relay is a plain loopback TCP pipe in the API process. It gives the API an open count and a way to close one session's streams the moment its access ends; it parses no application bytes. Every stream, the owner's as well as a helper's, goes through it (ADR 0086, ADR 0088). Because every student's preview bytes pass through the Node process, the API caps open connections at 512 for each workspace and 2,048 in all (with a floor of 32 for each workspace), and answers 503 past them.
 
 ### Origin separation
 
@@ -1270,7 +1271,7 @@ Once Ansible can connect to the Debian VM over the supported management path, it
 
 This makes Ansible the common configuration layer below the deployment-provider boundary.
 
-Suggested roles:
+The roles, as they are in the repository:
 
 ```text
 infra/ansible/
@@ -1282,14 +1283,16 @@ infra/ansible/
 │   ├── incus_network/
 │   ├── portikus_workspace_profile/
 │   ├── caddy/
+│   ├── go_build/                # a pinned Go toolchain for building Caddy and Dex
+│   ├── dex/
 │   ├── postgresql/
-│   ├── node/            # Node runtime only, no pnpm
-│   ├── portikus-api/
-│   ├── portikus-worker/
-│   ├── portikus-controller/
-│   ├── monitoring/
-│   ├── backup/
-│   └── hardening/
+│   ├── portikus/                # installs the .deb, renders environment files
+│   ├── egress_proxy/
+│   ├── workspace_egress/
+│   ├── registry_cache/
+│   ├── image_builder/
+│   ├── workspace_image/
+│   └── backup/
 └── site.yml
 ```
 
@@ -1308,10 +1311,10 @@ Ansible configures:
 - firewall policy;
 - Caddy;
 - PostgreSQL;
-- Node, the runtime only. There is no pnpm and no build toolchain on the
-  VM;
 - Portikus services, installed from the versioned `.deb` described in
-  ADR 0007 (the package owns the service users, `/etc/portikus`,
+  ADR 0007. The package ships its own Node runtime under
+  `/usr/lib/portikus/node`, so Ansible installs no Node and the VM has no
+  pnpm and no build toolchain (the package owns the service users, `/etc/portikus`,
   `/var/lib/portikus`, and the systemd units; Ansible renders the
   environment files and secrets);
 - systemd units;
@@ -1448,10 +1451,12 @@ The image should include:
 - common build tools;
 - ripgrep;
 - tmux;
-- Claude Code;
-- Codex;
-- workspace-agent;
-- required service definitions.
+- required service definitions, including the workspace agent's unit.
+
+The image does not hold Claude Code, Codex or the workspace agent itself.
+The coding agents live in a shared read-only folder that every workspace
+mounts (section 11, ADR 0056), and the agent is bind-mounted from the
+platform (section 10), so each can change without a new image.
 
 Workspace images must be versioned.
 
@@ -1800,6 +1805,7 @@ Zod
 OpenAPI (built from the operation catalog with z.toJSONSchema)
 @modelcontextprotocol/server
 ai (the Vercel AI SDK, server half only)
+@ai-sdk/openai
 @ai-sdk/openai-compatible
 @ai-sdk/anthropic
 

@@ -33,7 +33,9 @@ Constraints:
 volumes and root filesystems are not: Reset Docker and Rebuild recreate
 them, and SPEC.md section 17.3 already says user-installed system packages
 are not kept. The Dex users file on the host
-(`~/.config/portikus/users.json`) is copied into each set when it exists.
+(`~/.config/portikus/users.json`) is copied into each set when it exists
+(no longer: ADR 0028 moved Dex's accounts into PostgreSQL, and a backup now
+carries Dex's database).
 
 **Where it goes.** The host pulls everything over SSH as the `deploy` user
 and writes it to `/var/backups/portikus/<VM name>/<UTC timestamp>/`.
@@ -271,3 +273,5 @@ database with an empty one; it refuses a VM named
   whose recorded map differs from the instance's. The rehearsal restore
   proved it with Incus 7.4; an Incus upgrade that changes this would show
   up as files owned by `nobody` in the start check.
+
+**Amended 2026-12-11:** a backup set no longer carries the Dex users file. Dex's accounts live in PostgreSQL (ADR 0028), and a set carries `dex.dump`, a dump of Dex's own database, when Dex has one (`infra/host/backup.sh`).

@@ -1,6 +1,6 @@
 # 0051. Administrators get a root shell in the admin area
 
-- **Status**: Accepted (Epic 35)
+- **Status**: Accepted (Epic 35). Amended 2026-12-11 (#2414, #2420, ADR 0048): opening a root shell now asks for a second-factor proof every time; decision 1, the accepted-risk barriers and the Rejected list say so.
 - **Date**: 2026-10-05
 - **References**: SPEC.md sections 20.3, 24.1, 24.11, 24.13; ADRs 0012, 0030, 0044, 0052; issue #1063
 
@@ -18,8 +18,12 @@ contents, journal lines from the helper, and a banner.
 ## Decision
 
 1. **On by default.** Every signed-in administrator can open a root
-   shell. There is no step-up check, no password prompt, no address
-   restriction and no per-shell or site-wide limit. An operator turns
+   shell. There is no password prompt, no address restriction and no
+   per-shell or site-wide limit. *Amended 2026-12-11:* opening a shell
+   asks for a second-factor proof every time, with no 30-minute window
+   (the route's `stepUp` is `every_time`; ADR 0048, SPEC.md sections 5.3
+   and 20.3); an account without a Portikus second factor, such as an SSO
+   account, is exempt and relies on its provider. An operator turns
    the feature off with `portikus_root_shell: false` in `portikus.yaml`.
    Setup then runs `systemctl disable --now` on the socket, ends the
    logind sessions of the shells (`loginctl terminate-session`), stops
@@ -180,7 +184,8 @@ coding agents run untrusted code. Root on the host means every student's files, 
 backup and second-factor keys, and Incus. The remaining barriers are the
 session rules, the WebSocket origin check, the content security policy
 `script-src 'self'`, the second-factor gate at sign-in for Dex-password
-accounts, and the 12-hour provider-role limit. A compromised API can
+accounts, the second-factor proof asked for every time a shell opens
+(added 2026-12-11), and the 12-hour provider-role limit. A compromised API can
 turn the open alert off or open shells without it. That changes
 nothing, because a compromised API is already root through the socket,
 and the helper's and PAM's journal lines still record each shell. Todd
@@ -201,6 +206,9 @@ accepts this risk for in-browser administration.
 - Cockpit, or SSH only: Todd chose administration inside Portikus.
 - A second factor or a code enrolled on the host: ruled out, and
   inconsistent for SSO administrators, who have no Portikus password.
+  Amended 2026-12-11: a second-factor proof inside Portikus, asked for
+  every time a shell opens, was added afterwards (ADR 0048); it is not a
+  code enrolled on the host, and SSO administrators are exempt.
 - Address ranges, an idle timeout and a hard time cap: ruled out.
 - A Node helper with node-pty: a native module running as root, and
   heavier per pane.
