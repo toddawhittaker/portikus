@@ -2,7 +2,10 @@ import { readFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { DEFAULT_INCUS_NETWORK } from "@portikus/config";
+import {
+	DEFAULT_INCUS_NETWORK,
+	DEFAULT_WORKSPACE_DISK_IO_LIMIT,
+} from "@portikus/config";
 import { silentLogger } from "@portikus/observability";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { IncusClient } from "./incus.js";
@@ -36,6 +39,7 @@ function fakeIncus(
 ) {
 	const state = { status: "Stopped" };
 	const actions: string[] = [];
+	const patches: unknown[] = [];
 	const client = {
 		project: "portikus",
 		async get(path: string): Promise<unknown> {
@@ -55,6 +59,14 @@ function fakeIncus(
 				actions.push(action);
 				state.status = action === "start" ? "Running" : "Stopped";
 				return {};
+			}
+			if (method === "PATCH" && path.startsWith("/1.0/instances/")) {
+				// Incus merges a PATCH's devices into the instance's own.
+				const devices =
+					(opts?.body as { devices?: typeof inst.devices } | undefined)?.devices ?? {};
+				patches.push(devices);
+				Object.assign(inst.devices, devices);
+				Object.assign(inst.expanded_devices, devices);
 			}
 			if (method !== "GET") {
 				actions.push(`${method} ${path}`);
@@ -80,7 +92,7 @@ function fakeIncus(
 			return { status: 0, stdout: Buffer.alloc(0), tooLarge: false };
 		},
 	};
-	return { client, actions };
+	return { client, actions, patches };
 }
 
 let agent: http.Server;
@@ -116,12 +128,15 @@ const START = {
 	timezone: "Europe/London",
 };
 
-const HOME = {
+/** The home volume as the controller wrote it before volumes had a disk limit. */
+const HOME_UNLIMITED = {
 	type: "disk",
 	pool: "mypool",
 	source: "ws-test-home",
 	path: "/home/student",
 };
+
+const HOME = { ...HOME_UNLIMITED, "limits.read": "50MB", "limits.write": "50MB" };
 
 /**
  * A workspace with a 20 Mbit/s cap: its own eth0 is the profile's copied in
@@ -154,6 +169,30 @@ describe("the start refuses a workspace whose isolation drifted", () => {
 			ipv4: "127.0.0.1",
 		});
 		expect(fake.actions).toContain("start");
+	});
+
+	// SPEC.md 25.2: a workspace made before the disk limit gets it on its
+	// volumes at its next start, and the check then holds it to the limit.
+	test("a workspace made before the disk limit gets it on its home volume, then starts", async () => {
+		const fake = fakeIncus(
+			isolatedInstance({ home: HOME_UNLIMITED }),
+			fakeHostNetwork(),
+		);
+		await provider(fake.client).start("ws-test", START);
+		expect(fake.patches[0]).toEqual({ home: HOME });
+		expect(fake.actions).toContain("start");
+	});
+
+	test("a home volume on another workspace's source is refused, not corrected", async () => {
+		const fake = fakeIncus(
+			isolatedInstance({ home: { ...HOME, source: "ws-other-home" } }),
+			fakeHostNetwork(),
+		);
+		await expect(provider(fake.client).start("ws-test", START)).rejects.toThrow(
+			"device home is not as the profile sets it",
+		);
+		expect(fake.patches).toEqual([]);
+		expect(fake.actions).not.toContain("start");
 	});
 
 	const cases: Array<{
@@ -746,6 +785,18 @@ describe("the start check matches the installed profile template", () => {
 
 	test("the root disk sets only the allowed keys", () => {
 		expect(new Set(Object.keys(template.devices.root ?? {}))).toEqual(ROOT_KEYS);
+	});
+
+	test("the root disk and the controller's volumes take the same site disk limit", () => {
+		const root = template.devices.root ?? {};
+		expect(root["limits.read"]).toBe("{{ workspace_disk_io_limit }}");
+		expect(root["limits.write"]).toBe("{{ workspace_disk_io_limit }}");
+		const env = readFileSync(
+			join(ANSIBLE, "roles/portikus/templates/controller.env.j2"),
+			"utf8",
+		);
+		expect(env).toContain("WORKSPACE_DISK_IO_LIMIT={{ workspace_disk_io_limit }}");
+		expect(siteVar("workspace_disk_io_limit")).toBe(DEFAULT_WORKSPACE_DISK_IO_LIMIT);
 	});
 
 	test("the host mounts are the same, with site.yml's coding-agents folder", () => {

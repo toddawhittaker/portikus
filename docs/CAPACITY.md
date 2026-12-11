@@ -280,6 +280,20 @@ Memory works in a similar way. `MemoryLow` asks the kernel to reclaim a group's 
 
 Disk is not weighted. Weights for disk I/O only take effect with the BFQ disk scheduler, which the VM's virtual disks do not use. PostgreSQL and the journal are on the root disk, and workspaces are on the data disk, so they do not compete for the same device inside the VM. The workspace profile sets no `limits.cpu.priority` either; the slice weight alone gives the platform its priority.
 
+Workspaces do share the data disk with each other, so each workspace volume has a throughput limit instead: 50 MB/s of reads and 50 MB/s of writes on the root disk and on the home, Docker and recovery volumes (`workspace_disk_io_limit` in `infra/ansible/site.yml`). The profile sets it on the root disk, and the controller sets it on the three volumes it creates and brings older workspaces up to the current value at their next start. Incus writes it into the workspace's cgroup `io.max` for each volume's own LVM thin device, which works on the LVM pool when the instance starts; Incus refuses to change a custom volume's limit while the workspace runs. A changed value reaches the root disk of every workspace at the next `make configure-vm`, and the other volumes at each workspace's next start.
+
+The value was measured on the rehearsal VM (8 vCPUs, the thin pool on a 100 GB virtual disk) on 2026-12-11, with two workspaces. One ran `fio` for 5 minutes with direct I/O on its root disk and home volume, each with a 4 KiB random read and write job (queue depth 32) and a 1 MiB sequential read and write job (queue depth 8). The other, every 2 seconds, signed in, saved a file, opened a terminal and echoed in it (the load test's peer probes), and wrote 1 MiB synchronously to its home volume from the terminal (`dd` with `oflag=direct,dsync`). Times in milliseconds, median and highest:
+
+| Peer action | No load | Load, no limit | Load, 50 MB/s limit |
+|---|---|---|---|
+| Sign-in | 8, 27 | 4, 180 | 4, 17 |
+| Save a file | 12, 39 | 6, 189 | 6, 52 |
+| Open a terminal and echo | 126, 192 | 421, 2015 | 72, 368 |
+| 1 MiB synchronous write | 122, 325 | 2212, 5926 (7 of 64 over 5 s) | 140, 503 |
+| Abusive workspace's total throughput | | about 980 MiB/s, 4,900 IOPS | about 180 MiB/s, 1,100 IOPS |
+
+Without a limit, the API's own actions stayed within 5 seconds, but a neighbour's disk work slowed about twentyfold and passed 5 seconds. With the limit, every peer action stayed near its unloaded time. 50 MB/s is twice the workspace's 200 Mbit/s network limit, so a download, a `docker pull` or an `npm install` is still limited by the network rather than the disk.
+
 The heavy security tests check this. Workspaces `a` and `b` each fill their CPUs and write to disk for 45 seconds, while `/health` through the edge and a terminal echo in `b` must each answer within one second. This contends the platform only when the two workspaces' CPUs cover the whole VM, as on the retired pilot VM's 4 vCPUs.
 
 ## Network bandwidth

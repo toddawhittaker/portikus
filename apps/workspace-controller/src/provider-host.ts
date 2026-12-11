@@ -3,7 +3,12 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { InstanceName } from "@portikus/contracts";
 import type { Logger } from "@portikus/observability";
 import { checked, type IncusClient, IncusError } from "./incus.js";
-import { type Instance, InstanceState, WritableInstance } from "./incus-shapes.js";
+import {
+	type Instance,
+	InstanceState,
+	sameProps,
+	WritableInstance,
+} from "./incus-shapes.js";
 import { RECOVERY_PATH } from "./start-setup.js";
 
 /** The host and paths every part of the provider works against. */
@@ -15,6 +20,8 @@ export interface ProviderHost {
 	network: string;
 	imageAlias: string;
 	agentPort: number;
+	/** Incus `limits.read` and `limits.write` on each volume (SPEC.md 25.2). */
+	diskIoLimit: string;
 	log: Logger;
 	cgroupRoot: string;
 	procRoot: string;
@@ -71,34 +78,71 @@ export function enc(name: string): string {
 	return encodeURIComponent(name);
 }
 
-export function homeDevice(host: ProviderHost, name: string): Record<string, string> {
+function volumeDevice(
+	host: ProviderHost,
+	name: string,
+	kind: string,
+	path: string,
+): Record<string, string> {
 	return {
 		type: "disk",
 		pool: host.pool,
-		source: `${name}-home`,
-		path: "/home/student",
+		source: `${name}-${kind}`,
+		path,
+		"limits.read": host.diskIoLimit,
+		"limits.write": host.diskIoLimit,
 	};
 }
 
+export function homeDevice(host: ProviderHost, name: string): Record<string, string> {
+	return volumeDevice(host, name, "home", "/home/student");
+}
+
 export function dockerDevice(host: ProviderHost, name: string): Record<string, string> {
-	return {
-		type: "disk",
-		pool: host.pool,
-		source: `${name}-docker`,
-		path: "/var/lib/docker",
-	};
+	return volumeDevice(host, name, "docker", "/var/lib/docker");
 }
 
 export function recoveryDevice(
 	host: ProviderHost,
 	name: string,
 ): Record<string, string> {
-	return {
-		type: "disk",
-		pool: host.pool,
-		source: `${name}-recovery`,
-		path: RECOVERY_PATH,
-	};
+	return volumeDevice(host, name, "recovery", RECOVERY_PATH);
+}
+
+const VOLUME_DEVICES = {
+	home: homeDevice,
+	docker: dockerDevice,
+	recovery: recoveryDevice,
+};
+
+function withoutLimits(props: Record<string, string>): Record<string, string> {
+	const { "limits.read": _read, "limits.write": _write, ...rest } = props;
+	return rest;
+}
+
+/**
+ * The volume devices whose only difference from what the controller writes
+ * is their disk limits: a workspace made before the limit, or before the
+ * site changed it. Any other difference is drift the isolation check refuses.
+ */
+export function volumeDevicesToUpdate(
+	host: ProviderHost,
+	name: string,
+	devices: Record<string, Record<string, string>>,
+): Record<string, Record<string, string>> {
+	const update: Record<string, Record<string, string>> = {};
+	for (const [kind, device] of Object.entries(VOLUME_DEVICES)) {
+		const have = devices[kind];
+		const want = device(host, name);
+		if (
+			have &&
+			!sameProps(have, want) &&
+			sameProps(withoutLimits(have), withoutLimits(want))
+		) {
+			update[kind] = want;
+		}
+	}
+	return update;
 }
 
 export async function instanceStatus(

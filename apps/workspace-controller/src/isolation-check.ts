@@ -83,7 +83,14 @@ export const NIC_KEYS = new Set([
 	"limits.egress",
 ]);
 
-export const ROOT_KEYS = new Set(["type", "path", "pool", "size"]);
+export const ROOT_KEYS = new Set([
+	"type",
+	"path",
+	"pool",
+	"size",
+	"limits.read",
+	"limits.write",
+]);
 
 /**
  * Refuse to start a workspace whose effective settings differ from the
