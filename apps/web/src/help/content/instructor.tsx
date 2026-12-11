@@ -1,3 +1,4 @@
+import { API_KEYS_TOPIC, ASSISTANT_TOPIC, STARTERS_TOPIC } from "./instructorTools.js";
 import type { HelpPart } from "./part.js";
 
 /** For instructors, and for administrators, who can teach too. */
@@ -15,7 +16,9 @@ export const INSTRUCTOR_HELP: HelpPart = {
 						<strong>Course</strong> link appears in the header of your workspace. It
 						opens the course's page in a new tab. At the top, <strong>Class now</strong>{" "}
 						sums up your students in a sentence and a row of dots, one per student:
-						green running, amber waiting for help, red failed and a hollow ring stopped.{" "}
+						amber waiting for help, red a workspace error, green running, blue starting
+						or stopping, a hollow ring stopped and a dashed ring with no workspace yet.
+						A student waiting for help shows amber whatever their workspace is doing.{" "}
 						<strong>Live help</strong> sits beside it. Below, <strong>Members</strong>{" "}
 						lists the course's people with their role, last launch and workspace state.
 					</p>
@@ -92,9 +95,10 @@ export const INSTRUCTOR_HELP: HelpPart = {
 				<p>
 					The Course page shows how much each person in the course used Claude Code and
 					Codex over the last 7, 30 or 90 days: sessions, tokens, the estimated cost and
-					lines added and removed. These are counts only. You never see anyone's
-					prompts, the agents' answers or their code. Students are told that instructors
-					see these counts.
+					lines added and removed. The counts cover each person's use across all their
+					work, including work outside this course. These are counts only. You never see
+					anyone's prompts, the agents' answers or their code. Students are told that
+					instructors see these counts.
 				</p>
 			),
 		},
@@ -180,5 +184,8 @@ export const INSTRUCTOR_HELP: HelpPart = {
 				</>
 			),
 		},
+		STARTERS_TOPIC,
+		ASSISTANT_TOPIC,
+		API_KEYS_TOPIC,
 	],
 };
