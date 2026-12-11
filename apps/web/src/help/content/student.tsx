@@ -475,7 +475,7 @@ export const STUDENT_HELP: HelpPart = {
 						sets up the project:
 					</p>
 					<div className="pk-table-wrap">
-						<table className="pk-table [&_code]:break-words [&_td]:whitespace-normal [&_td]:py-2 [&_td]:align-top">
+						<table className="pk-table [&_code]:wrap-anywhere [&_td]:whitespace-normal [&_td]:py-2 [&_td]:align-top">
 							<caption className="pk-text-label pk-muted text-left">
 								Dev servers that need one line in their config
 							</caption>
