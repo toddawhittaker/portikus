@@ -532,8 +532,11 @@ test("start writes its files before the container runs, then waits for agent hea
 	// its subdomains). It is owned by root, world readable, and has no secret.
 	expect(profilePush.url).toContain("path=%2Fetc%2Fprofile.d%2Fportikus.sh");
 	expect(profilePush.body).toBe(
-		"export PORTIKUS_PREVIEW=true\nexport PORTIKUS_PREVIEW_HOST_SUFFIX=preview.portikus.example.edu\n" +
-			"export __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=.preview.portikus.example.edu\n" +
+		"export PORTIKUS_PREVIEW='true'\nexport PORTIKUS_PREVIEW_HOST_SUFFIX='preview.portikus.example.edu'\n" +
+			"export __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS='.preview.portikus.example.edu'\n" +
+			"export NG_ALLOWED_HOSTS='*.preview.portikus.example.edu'\n" +
+			"export RAILS_DEVELOPMENT_HOSTS='.preview.portikus.example.edu'\n" +
+			"export WDS_SOCKET_PORT='0'\nexport FORWARDED_ALLOW_IPS='*'\n" +
 			// biome-ignore lint/suspicious/noTemplateCurlyInString: shell syntax, not a placeholder
 			'export TZ="${TZ:-America/New_York}"\n',
 	);
@@ -547,7 +550,10 @@ test("start writes its files before the container runs, then waits for agent hea
 	expect(workspaceEnvPush.url).toContain("path=%2Fetc%2Fportikus%2Fworkspace.env");
 	expect(workspaceEnvPush.body).toBe(
 		"PORTIKUS_PREVIEW=true\nPORTIKUS_PREVIEW_HOST_SUFFIX=preview.portikus.example.edu\n" +
-			"__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=.preview.portikus.example.edu\n",
+			"__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=.preview.portikus.example.edu\n" +
+			"NG_ALLOWED_HOSTS=*.preview.portikus.example.edu\n" +
+			"RAILS_DEVELOPMENT_HOSTS=.preview.portikus.example.edu\n" +
+			"WDS_SOCKET_PORT=0\nFORWARDED_ALLOW_IPS=*\n",
 	);
 	expect(workspaceEnvPush.headers["x-incus-uid"]).toBe("0");
 	expect(workspaceEnvPush.headers["x-incus-gid"]).toBe("0");

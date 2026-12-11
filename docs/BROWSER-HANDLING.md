@@ -561,9 +561,19 @@ Two of these are provided today: the workspace controller writes
 `/etc/profile.d/portikus.sh` and `/etc/portikus/workspace.env` into the
 container on every start. Every login shell exports, and the workspace
 agent's unit (and so the coding agent's chat) sets, `PORTIKUS_PREVIEW=true`
-and `PORTIKUS_PREVIEW_HOST_SUFFIX=<suffix>`, along with Vite's allowed-hosts
-variable (issue #263). An operator's `/etc/portikus/agent.env` is read
-after `workspace.env` and wins.
+and `PORTIKUS_PREVIEW_HOST_SUFFIX=<suffix>`, along with the variables
+development servers read to accept the preview host without a Host rewrite
+(section 13): `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=.<suffix>` (Vite),
+`NG_ALLOWED_HOSTS=*.<suffix>` (Angular server-side rendering),
+`RAILS_DEVELOPMENT_HOSTS=.<suffix>` (Rails), `WDS_SOCKET_PORT=0` (Create
+React App hot reload) and `FORWARDED_ALLOW_IPS=*` (uvicorn's https URLs;
+only the gateway reaches a workspace port). The workspace image adds
+`/etc/jupyter/jupyter_server_config.json` with
+`{"ServerApp": {"allow_remote_access": true}}` for Jupyter. Next.js 16,
+webpack-dev-server, Django and Laravel take one config line each, which the
+coding agent's instructions and the student guide give (SPEC.md 14.5). An
+operator's `/etc/portikus/agent.env` is read after `workspace.env` and
+wins.
 
 ## 15. Terminal URL detection
 

@@ -57,6 +57,15 @@ function workspaceVariables(previewHostSuffix: string): Array<[string, string]> 
 		// own variable adds this one entry to its default allowed hosts;
 		// the leading dot makes every preview host match.
 		["__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS", `.${previewHostSuffix}`],
+		// Angular's server-side rendering checks Host on its own list, written `*.`.
+		["NG_ALLOWED_HOSTS", `*.${previewHostSuffix}`],
+		// Rails' development host check; a leading dot matches every subdomain.
+		["RAILS_DEVELOPMENT_HOSTS", `.${previewHostSuffix}`],
+		// Create React App's hot reload dials the page's own port, not the dev port.
+		["WDS_SOCKET_PORT", "0"],
+		// uvicorn (FastAPI) then trusts X-Forwarded-Proto and builds https URLs.
+		// Only the preview gateway can reach a workspace's ports (SPEC.md §24).
+		["FORWARDED_ALLOW_IPS", "*"],
 	];
 }
 
@@ -98,7 +107,8 @@ export async function writeStartFiles(
 		// zone and a login shell sources this file afterwards, so a student
 		// who changes their timezone must not get the start-time zone back.
 		// The zone was validated against the system list.
-		variables.map(([key, value]) => `export ${key}=${value}\n`).join("") +
+		// Single quotes, so a shell never expands the `*` in a value.
+		variables.map(([key, value]) => `export ${key}='${value}'\n`).join("") +
 			`export TZ="\${TZ:-${opts.timezone}}"\n`,
 		ROOT_FILE,
 		signal,

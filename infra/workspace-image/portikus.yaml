@@ -1474,6 +1474,17 @@ files:
       unset _pw_cache _pw_dir _pw_link
     fi
 
+# Jupyter Server refuses any Host but localhost unless remote access is on.
+# The preview keeps the student's preview host as Host and only the gateway
+# can reach a workspace port (BROWSER-HANDLING.md 13, SPEC.md 24), so this
+# turns that one check off; the token login stays.  It must be this file:
+# jupyter_server_config.d is not read for this setting.
+- path: /etc/jupyter/jupyter_server_config.json
+  generator: dump
+  mode: "0644"
+  content: |-
+    {"ServerApp": {"allow_remote_access": true}}
+
 # Coding-agent settings for every student login shell.  The CLIs come from
 # the read-only shared folder, so Claude Code's updater would fail on every
 # launch.  Versions move with the admin page's update job instead

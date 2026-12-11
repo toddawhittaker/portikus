@@ -47,7 +47,7 @@ export const PreviewEmbeddableResponse = z.object({
 	 * add.
 	 */
 	refusedHost: z.string().optional(),
-	refusedServer: z.enum(["vite", "webpack-dev-server"]).optional(),
+	refusedServer: z.enum(["vite", "webpack-dev-server", "django", "rails"]).optional(),
 });
 export type PreviewEmbeddableResponse = z.infer<typeof PreviewEmbeddableResponse>;
 
