@@ -12,7 +12,9 @@ import { expectTokenFill } from "./token-colour";
 /**
  * The Health tab (SPEC.md §25.6). No worker runs in e2e, so each test writes
  * the `health_samples` rows the worker would. The tests share that table, so
- * they run one after another; `--repeat-each` needs `--workers=1` here.
+ * they run one after another, and the "health" project in
+ * playwright.config.ts runs one copy of the file at a time under
+ * `--repeat-each`.
  */
 test.describe.configure({ mode: "serial" });
 
