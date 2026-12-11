@@ -21,7 +21,14 @@ ps_attempts=600
 ps_pool_slack=16
 # SPEC.md 5.1: an open stream closes within 2 seconds of access ending.
 ps_close_ms=2000
+# /preview/authorize caches its lookups for 2 seconds by design (SPEC.md
+# 24.7, ADR 0034), so a page asked sooner than this after an action may still be
+# answered from the cache.  The old session's check waits past it.
+ps_authorize_cache_s=2.5
 ps_ports=(5191 5192 5193)
+# Matches the server's own command line only, anchored so it cannot match the
+# shell that runs the pkill, whose command line holds this text too.
+ps_server_pattern='^python3 /tmp/sectest-ps-server[.]py'
 ps_dir="${SEC_REMOTE_DIR}"
 
 # A server that streams forever: an event stream at /sse, and a WebSocket
@@ -174,7 +181,7 @@ ps_stop_client() { sec_ssh "touch ${ps_dir}/$1.stop" >/dev/null 2>&1; }
 ps_start_server() {
   local key="$1"
   shift
-  sec_exec "$key" student "pkill -f sectest-ps-server.py; echo ${ps_server_b64} | base64 -d > /tmp/sectest-ps-server.py && \
+  sec_exec "$key" student "pkill -f '${ps_server_pattern}'; echo ${ps_server_b64} | base64 -d > /tmp/sectest-ps-server.py && \
     (setsid nohup python3 /tmp/sectest-ps-server.py ${key} $* >/dev/null 2>&1 &) ; sleep 1" >/dev/null 2>&1
 }
 
@@ -410,6 +417,7 @@ else
     ps_hold ps-hold || return
     answer=$(ps_act "$@")
     check_output "${label}: both streams close within 2 seconds" closed ps_closes ps-hold "$answer"
+    sleep "$ps_authorize_cache_s"
     check "${label}: the old preview session gets no page while the gate holds" \
       test "$(ps_page "$ps_cookie" "$ps_origin" | cut -d' ' -f1)" != 200
     eval "$undo"
@@ -465,5 +473,5 @@ trap -- "${ps_prev_exit}" EXIT
 sec_ssh "touch ${ps_dir}/ps-flood.stop ${ps_dir}/ps-hold.stop ${ps_dir}/ps-control.stop; \
   rm -f ${ps_dir}/ps-*.cookie ${ps_dir}/ps-client.mjs" >/dev/null 2>&1
 for key in a b; do
-  sec_exec "$key" student "pkill -f sectest-ps-server.py; rm -f /tmp/sectest-ps-server.py" >/dev/null 2>&1
+  sec_exec "$key" student "pkill -f '${ps_server_pattern}'; rm -f /tmp/sectest-ps-server.py" >/dev/null 2>&1
 done

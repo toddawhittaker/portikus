@@ -73,7 +73,7 @@ const CLOSED_SESSIONS_MAX = 10_000;
 export const PREVIEW_CONNECTIONS_PER_WORKSPACE = 512;
 
 /** Relayed connections the whole gateway may have open at once (SPEC.md §24.7). */
-export const PREVIEW_CONNECTIONS_TOTAL = 4096;
+export const PREVIEW_CONNECTIONS_TOTAL = 2048;
 
 /**
  * Relayed connections each workspace may open even when the gateway is

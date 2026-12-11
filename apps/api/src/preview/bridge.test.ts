@@ -714,8 +714,8 @@ describe("the preview connection limits", () => {
 	});
 
 	test("a full gateway never refuses a workspace below its floor", async () => {
-		// Two workspaces at their own limit fill the gateway, as eight at 512
-		// fill 4,096; a third still gets its floor, and no more.
+		// Two workspaces at their own limit fill the gateway, as four at 512
+		// fill 2,048; a third still gets its floor, and no more.
 		const bridge = bridgeWith(async () => true, {
 			connectionsPerWorkspace: 3,
 			connectionsTotal: 6,
@@ -901,7 +901,7 @@ describe("the preview connection limits", () => {
 	test("the default limits are the ones SPEC.md section 24.7 names", async () => {
 		const bridge = await import("./bridge.js");
 		expect(bridge.PREVIEW_CONNECTIONS_PER_WORKSPACE).toBe(512);
-		expect(bridge.PREVIEW_CONNECTIONS_TOTAL).toBe(4096);
+		expect(bridge.PREVIEW_CONNECTIONS_TOTAL).toBe(2048);
 		expect(bridge.PREVIEW_CONNECTIONS_FLOOR).toBe(32);
 		expect(bridge.RELAYS_PER_WORKSPACE).toBe(64);
 		expect(bridge.RELAY_IDLE_CLOSE_MS).toBe(60_000);
