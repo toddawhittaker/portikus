@@ -127,9 +127,10 @@ for (const colorScheme of ["dark", "light"] as const) {
 			expect(box, `${name} help has a box`).not.toBeNull();
 			expect(box?.width ?? 0, `${name} help width`).toBeGreaterThanOrEqual(24);
 			expect(box?.height ?? 0, `${name} help height`).toBeGreaterThanOrEqual(24);
-			expect(box?.x ?? -1, `${name} help starts inside the window`).toBeGreaterThanOrEqual(
-				0,
-			);
+			expect(
+				box?.x ?? -1,
+				`${name} help starts inside the window`,
+			).toBeGreaterThanOrEqual(0);
 			expect(
 				(box?.x ?? 0) + (box?.width ?? 0),
 				`${name} help ends inside the window`,
@@ -152,7 +153,9 @@ for (const colorScheme of ["dark", "light"] as const) {
 		await expect(cost).toBeFocused();
 		await page.keyboard.press("Enter");
 		await expect(openToggletip(page)).toContainText("not what a subscription pays");
-		await page.screenshot({ path: `screenshots/agent-usage-help-375-${colorScheme}.png` });
+		await page.screenshot({
+			path: `screenshots/agent-usage-help-375-${colorScheme}.png`,
+		});
 	});
 }
 

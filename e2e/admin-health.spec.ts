@@ -396,7 +396,9 @@ test.describe("admin health", () => {
 
 	/** SPEC.md section 25.6, 25.8: the range's four buttons show whole at their real size, in both themes. */
 	for (const colorScheme of ["dark", "light"] as const) {
-		test(`the Trends range buttons are not clipped (${colorScheme})`, async ({ page }) => {
+		test(`the Trends range buttons are not clipped (${colorScheme})`, async ({
+			page,
+		}) => {
 			await seedSample(40, 0);
 			await page.emulateMedia({ colorScheme });
 			await openHealth(page);
@@ -409,12 +411,14 @@ test.describe("admin health", () => {
 			for (const button of buttons) {
 				const box = await button.boundingBox();
 				const label = await button.textContent();
-				expect(box?.height ?? 0, `${label} is at least 24 px high`).toBeGreaterThanOrEqual(
-					24,
-				);
-				expect(box?.x ?? 0, `${label} starts inside the control`).toBeGreaterThanOrEqual(
-					(frame?.x ?? 0) - 1,
-				);
+				expect(
+					box?.height ?? 0,
+					`${label} is at least 24 px high`,
+				).toBeGreaterThanOrEqual(24);
+				expect(
+					box?.x ?? 0,
+					`${label} starts inside the control`,
+				).toBeGreaterThanOrEqual((frame?.x ?? 0) - 1);
 				expect(
 					(box?.x ?? 0) + (box?.width ?? 0),
 					`${label} ends inside the control`,

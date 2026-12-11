@@ -1301,7 +1301,10 @@ describe("the file tree", () => {
 				if (headers.get("if-match") === "*") {
 					return json(200, { size: 3, mtimeMs: 0 });
 				}
-				return json(409, { code: "FILE_EXISTS", message: "that name is already taken" });
+				return json(409, {
+					code: "FILE_EXISTS",
+					message: "that name is already taken",
+				});
 			}
 			if (url.includes("/terminals")) return json(200, { terminals: [] });
 			if (url.includes("/git/status")) return json(200, gitStatus);

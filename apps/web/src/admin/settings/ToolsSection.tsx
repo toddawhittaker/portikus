@@ -151,8 +151,8 @@ export function ToolsSection() {
 						description={
 							<>
 								Students can dictate into terminals, files and the chat box with the
-								browser's own speech recognition. The audio goes to the browser vendor, never to
-								Portikus. When off, no microphone is shown.
+								browser's own speech recognition. The audio goes to the browser vendor,
+								never to Portikus. When off, no microphone is shown.
 								{draft.isChanged("voiceInputEnabled") ? (
 									<NotSaved was={onOff(saved.voiceInputEnabled)} />
 								) : null}
