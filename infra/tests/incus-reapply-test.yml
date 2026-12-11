@@ -26,6 +26,7 @@
     workspace_memory_limit: "{{ site_vars.workspace_memory_limit }}"
     workspace_process_limit: "{{ site_vars.workspace_process_limit }}"
     workspace_network_limit: "{{ site_vars.workspace_network_limit }}"
+    workspace_disk_io_limit: "{{ site_vars.workspace_disk_io_limit }}"
     workspace_egress_denied_ranges: "{{ site_vars.workspace_egress_denied_ranges }}"
     workspace_egress_http_port: "{{ site_vars.workspace_egress_http_port }}"
     workspace_egress_https_port: "{{ site_vars.workspace_egress_https_port }}"
@@ -67,6 +68,8 @@
         pool: "{{ incus_storage_pool_name }}"
         path: /
         size: "{{ workspace_root_disk_quota }}"
+        limits.read: "{{ workspace_disk_io_limit }}"
+        limits.write: "{{ workspace_disk_io_limit }}"
       agent:
         type: disk
         source: /usr/lib/portikus/workspace-agent

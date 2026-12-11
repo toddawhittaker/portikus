@@ -55,6 +55,10 @@
     workspace_process_limit: "2000"
     # Each workspace's bandwidth, in and out, so none fills the VM's uplink.
     workspace_network_limit: 200Mbit
+    # Each workspace volume's disk read and write limit, so none takes the
+    # shared disk's throughput from the others (docs/CAPACITY.md). Units:
+    # kB, MB, GB, KiB, MiB, GiB (bytes per second) or iops.
+    workspace_disk_io_limit: 50MB
     # distrobuilder is built from source at this upstream commit (docs/adr/0004).
     image_builder_distrobuilder_commit: "3aa171971097eb033f187e7f75ac492c8283512c"
     # The network the host itself sits on, which workspaces must not reach.

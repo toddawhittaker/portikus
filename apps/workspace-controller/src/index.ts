@@ -24,6 +24,7 @@ const provider = new IncusWorkspaceProvider({
 	network: config.INCUS_NETWORK,
 	imageAlias: config.INCUS_IMAGE_ALIAS,
 	agentPort: config.AGENT_PORT,
+	diskIoLimit: config.WORKSPACE_DISK_IO_LIMIT,
 	logger,
 });
 const seedHost = new IncusSeedBuilder({

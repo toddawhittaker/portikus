@@ -481,6 +481,9 @@ export type WorkerConfig = z.infer<typeof WorkerConfigSchema>;
 /** The workspace bridge the infra creates; its ACL is named `<bridge>-acl`. */
 export const DEFAULT_INCUS_NETWORK = "portikus-ws";
 
+/** site.yml's `workspace_disk_io_limit`, for a controller run without Ansible. */
+export const DEFAULT_WORKSPACE_DISK_IO_LIMIT = "50MB";
+
 /**
  * Environment contract for the workspace controller process
  * (STACK.md §5, §9).
@@ -495,6 +498,11 @@ export const ControllerConfigSchema = BaseConfig.extend({
 	INCUS_NETWORK: z.string().min(1).default(DEFAULT_INCUS_NETWORK),
 	INCUS_IMAGE_ALIAS: z.string().min(1).default("portikus"),
 	AGENT_PORT: SharedWorkspaceFields.AGENT_PORT,
+	// Incus's form for a disk limit: bytes per second, or IOPS (SPEC.md 25.2).
+	WORKSPACE_DISK_IO_LIMIT: z
+		.string()
+		.regex(/^[1-9][0-9]*(kB|MB|GB|KiB|MiB|GiB|iops)$/)
+		.default(DEFAULT_WORKSPACE_DISK_IO_LIMIT),
 }).refine(
 	requireProductionSecret("CONTROLLER_TOKEN", DEV_TOKEN),
 	productionSecretMessage("CONTROLLER_TOKEN"),

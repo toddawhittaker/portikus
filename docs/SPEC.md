@@ -7233,6 +7233,8 @@ Added by the 2026-12 security review (#2470): two checks, because one cannot ans
 
 Added by Epic 85 (#2470): "bounded" means the API stays at or under three quarters of its cgroup memory limit, has no new out-of-memory kill, never fills its accept queue, and has at most 1 MiB queued on its sockets after a 30-second drain; every kind of abuse must actually happen, so the phase cannot pass by doing nothing. The load test refuses every target but the rehearsal VM unless a one-time override names the target's exact address, and then only while the server holds no workspace but the load test's own and has no record of an earlier production run, which the run writes before it creates anything.
 
+Added by Epic 95 (#2778): every workspace volume, the root disk and the home, Docker and recovery volumes, may read and write at most 50 MB/s each (`workspace_disk_io_limit` in `infra/ansible/site.yml`, as Incus `limits.read` and `limits.write`), so one workspace's disk load cannot hold up a neighbour's file and terminal work past 5 seconds. docs/CAPACITY.md, "When the VM is busy", has the measurement behind the value.
+
 ### 25.3 Reliability
 
 A browser disconnect must not immediately kill a workspace process.
