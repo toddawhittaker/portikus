@@ -501,6 +501,7 @@ async function floodingAgent(workspaceId: string, frames: number) {
 			}),
 		}),
 	} as unknown as Kysely<Database>;
+	const { logger, lines } = collectingLogger();
 	const registry = createListeningRegistry({
 		db,
 		config: {
@@ -509,7 +510,7 @@ async function floodingAgent(workspaceId: string, frames: number) {
 			PREVIEW_PORT_MAX: 65535,
 			previewDeniedPorts: [],
 		} as unknown as ApiConfig,
-		logger: collectingLogger().logger,
+		logger,
 		pollIntervalMs: 5,
 	});
 	let read = 0;
@@ -525,31 +526,46 @@ async function floodingAgent(workspaceId: string, frames: number) {
 		registry,
 		read: () => read,
 		closedByApi: () => closedByApi,
+		warnings: () => lines.filter((line) => line.level === "warn"),
 		close,
 	};
 }
 
 /**
  * A flooding agent costs the API no more parse work than the read budget
- * allows: past the burst, frames are read at the sustained rate, and the
- * connection is paused rather than closed (SPEC.md §24.2).
+ * allows: past the burst, frames are read at the sustained rate. One socket
+ * read can hold thousands of tiny frames and the library delivers every one
+ * of them even after the pause, so a read that leaves more than the burst
+ * waiting ends the connection and the agent reconnects (SPEC.md §24.2).
  */
-test("a flood of agent frames is read no faster than the read budget", async () => {
+test("a single read of thousands of tiny frames ends the agent connection", async () => {
 	const WORKSPACE = "66666666-6666-4666-8666-666666666666";
 	const agent = await floodingAgent(WORKSPACE, 5000);
 	try {
 		const started = Date.now();
 		agent.registry.start();
-		await vi.waitFor(() => expect(agent.read()).toBeGreaterThan(0));
-		await new Promise((resolve) => setTimeout(resolve, 500));
+		await vi.waitFor(() => expect(agent.closedByApi()).toBe(true), { timeout: 2000 });
 		const seconds = (Date.now() - started) / 1000;
+		// Whatever was read before the close stayed within the budget.
 		const bound = AGENT_FRAME_RATE.burst + AGENT_FRAME_RATE.perSecond * seconds + 2;
-		const first = agent.read();
-		expect(first).toBeLessThanOrEqual(bound);
-		// Reading goes on at the sustained rate, on the same connection.
-		await vi.waitFor(() => expect(agent.read()).toBeGreaterThan(first), {
-			timeout: 2000,
-		});
+		expect(agent.read()).toBeLessThanOrEqual(bound);
+		expect(agent.warnings().length).toBeGreaterThan(0);
+	} finally {
+		await agent.close();
+	}
+});
+
+/**
+ * Frames past the burst that are within what the socket can hold back are
+ * only paced, never refused: the connection stays open and every frame is read.
+ */
+test("a burst a little over the budget is read at the sustained rate, not refused", async () => {
+	const WORKSPACE = "99999999-9999-4999-8999-999999999999";
+	const frames = AGENT_FRAME_RATE.burst + 40;
+	const agent = await floodingAgent(WORKSPACE, frames);
+	try {
+		agent.registry.start();
+		await vi.waitFor(() => expect(agent.read()).toBe(frames), { timeout: 5000 });
 		expect(agent.closedByApi()).toBe(false);
 	} finally {
 		await agent.close();

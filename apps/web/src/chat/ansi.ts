@@ -148,8 +148,12 @@ function readEscape(input: string, start: number): { end: number; sgr: string | 
 		return { end: readString(input, start + 2), sgr: null };
 	}
 	// Intermediate bytes then one final byte: a character set, a keypad mode.
+	// A control character (a newline, another ESC) is never part of it, so the
+	// sequence stops before it and the character is kept.
 	let at = start + 1;
 	while (at < input.length && /[\x20-\x2f]/.test(input[at] as string)) at += 1;
+	const next = input.charCodeAt(at);
+	if (next < 0x20 || next === 0x7f) return { end: at, sgr: null };
 	return { end: Math.min(at + 1, input.length), sgr: null };
 }
 

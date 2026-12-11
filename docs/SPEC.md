@@ -6100,9 +6100,12 @@ review, as built:
   few dozen frames in its largest burst, so it never reaches the budget.
   Past it the API stops reading the socket until the budget refills, so TCP
   holds a flood back in the agent: no frame is lost, the connection stays
-  open, and the parse work a flood costs is capped at the budget. A student
-  whose own processes flood the agent's hook port only delays their own
-  workspace's status.
+  open, and the parse work a flood costs is capped at the budget. One socket
+  read can still hold thousands of tiny frames, and the library delivers all
+  of them after the pause, so a read that leaves more than the burst waiting
+  closes the connection, logs one warning, and the agent reconnects. A
+  student whose own processes flood the agent's hook port only delays their
+  own workspace's status.
 - **Status pushes (Epic 92, #2753).** Every status message the API pushes
   on a workspace socket (the workspace view, listening services,
   coding-agent states and layout versions) goes through one sender per

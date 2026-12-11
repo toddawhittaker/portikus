@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { useEffect, useRef } from "react";
 import { StandalonePage } from "./StandalonePage.js";
 
 /**
@@ -7,10 +8,12 @@ import { StandalonePage } from "./StandalonePage.js";
  * offers their workspace, with no Sign out and nothing about groups.
  */
 export function AdministratorsOnly() {
+	const heading = useRef<HTMLHeadingElement>(null);
+	useEffect(() => heading.current?.focus(), []);
 	return (
 		<StandalonePage title="For administrators" testId="page-administrators-only">
 			<div className="flex flex-col gap-2">
-				<h1 id="page-title" className="pk-text-display">
+				<h1 id="page-title" className="pk-text-display" tabIndex={-1} ref={heading}>
 					This page is for administrators
 				</h1>
 				<p className="pk-text-body">
