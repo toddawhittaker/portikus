@@ -2540,9 +2540,14 @@ the platform's certificate.
 
 The gateway passes the browser's `Host` header through unchanged, so a
 development server that checks it sees the preview host. Every workspace
-therefore exports Vite's `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS` as the
+therefore sets Vite's `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS` as the
 preview suffix with a leading dot, so Vite 6 accepts every preview host
-with no change to the student's config; the student guide and the in-app
+with no change to the student's config. The controller writes it, with
+`PORTIKUS_PREVIEW` and `PORTIKUS_PREVIEW_HOST_SUFFIX`, into
+`/etc/profile.d/portikus.sh` for login shells and into
+`/etc/portikus/workspace.env` for the workspace agent's unit, so the coding
+agent's chat and the processes it starts get them too (an operator's
+`/etc/portikus/agent.env` is read after it and wins); the student guide and the in-app
 Help show webpack-dev-server and the Angular dev server how to allow it.
 
 ### 14.6 Preview tab

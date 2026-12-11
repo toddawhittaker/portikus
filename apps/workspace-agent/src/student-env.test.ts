@@ -27,6 +27,19 @@ describe("studentEnv", () => {
 		});
 	});
 
+	test("keeps the preview variables the platform sets for the whole workspace", () => {
+		const env = studentEnv({
+			PORTIKUS_PREVIEW: "true",
+			PORTIKUS_PREVIEW_HOST_SUFFIX: "preview.example.org",
+			__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS: ".preview.example.org",
+		});
+		expect(env).toEqual({
+			PORTIKUS_PREVIEW: "true",
+			PORTIKUS_PREVIEW_HOST_SUFFIX: "preview.example.org",
+			__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS: ".preview.example.org",
+		});
+	});
+
 	test("every setting the agent's config reads is agent-only", () => {
 		for (const name of [
 			"NODE_ENV",
