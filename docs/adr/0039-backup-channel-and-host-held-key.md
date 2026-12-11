@@ -112,7 +112,7 @@ volume cannot stop everyone's backups. The indexer clears tarfile's member
 list as it reads, keeps only the first 100 bytes of Git HEAD and ref
 files, and keeps at most 100,000 Git entries or 64 MB in total, past
 which it silently stops recording them, since they only verify a restore; and both units set `MemoryMax=1G`. SSH
-to the VM uses a 30-second keepalive, so a hung connection ends the run.
+to the VM uses a keepalive of 15 seconds with four missed replies allowed (`ServerAliveInterval=15`, `ServerAliveCountMax=4`), so a hung connection ends the run after about 60 seconds.
 Restore and the side copy accept the `skipped` MANIFEST line. Each file the run
 writes also counts a fixed 8 KiB. Scratch files live in a
 `.partial-scratch-*` directory beside the set, inside the budget, and
@@ -208,3 +208,5 @@ and a delete the host refused or that failed, ends the run, so long jobs
 stay one per run. The success-only rule is deliberate: if a refused delete
 also continued the run, a hostile VM could repeat one without end and keep
 the host busy. The VM side, the API and the timer did not change.
+
+**Amended 2026-12-11:** the SSH keepalive is 15 seconds with four misses allowed, not 30 seconds (`infra/host/portikus-backup-lib.sh`).
