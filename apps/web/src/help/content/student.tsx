@@ -10,6 +10,10 @@ import { REBUILD_TOPIC } from "./studentRebuild.js";
 import { TROUBLE_TOPIC } from "./studentTrouble.js";
 
 /** The keys that are hard to discover (moved here from Settings). */
+/** The one line webpack-dev-server needs to accept a preview host. */
+const WEBPACK_ALLOWED_HOSTS =
+	'devServer: { allowedHosts: ["." + process.env.PORTIKUS_PREVIEW_HOST_SUFFIX] }';
+
 const KEYS: readonly { keys: string; what: string }[] = [
 	{
 		keys: "Alt+Shift+Q",
@@ -427,9 +431,13 @@ export const STUDENT_HELP: HelpPart = {
 							links.
 						</li>
 						<li>
-							If Vite or webpack-dev-server refuses the preview host, the preview shows
-							one line to add to its config file. Add it, restart the server, then
-							choose <strong>Retry</strong>.
+							Vite works with no change: the workspace already allows the preview host.
+							Some other dev servers refuse a host they were not told about. For
+							webpack-dev-server, set <code>{WEBPACK_ALLOWED_HOSTS}</code>. For the
+							Angular dev server, run{" "}
+							<code>ng serve --allowed-hosts .$PORTIKUS_PREVIEW_HOST_SUFFIX</code>. If a
+							server refuses the host, the preview shows one line to add to its config
+							file. Add it, restart the server, then choose <strong>Retry</strong>.
 						</li>
 						<li>
 							Ports below 1024 cannot be previewed, and neither can a few reserved ones

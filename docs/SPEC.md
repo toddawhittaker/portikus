@@ -2538,6 +2538,13 @@ for that hop only, WebSocket upgrades included. The API's framing probe
 speaks HTTPS to the same registry target. The browser still sees only
 the platform's certificate.
 
+The gateway passes the browser's `Host` header through unchanged, so a
+development server that checks it sees the preview host. Every workspace
+therefore exports Vite's `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS` as the
+preview suffix with a leading dot, so Vite 6 accepts every preview host
+with no change to the student's config; the student guide and the in-app
+Help show webpack-dev-server and the Angular dev server how to allow it.
+
 ### 14.6 Preview tab
 
 The center pane must support an application Preview tab.

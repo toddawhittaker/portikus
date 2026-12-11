@@ -514,7 +514,7 @@ X-Forwarded-For
 
 It must strip client-supplied copies before setting trusted values.
 
-Default behavior should preserve the public preview host as `Host`. Some development servers validate `Host` or WebSocket `Origin`; Portikus templates must configure the exact preview suffix safely. Do not solve host validation by globally disabling it in all workspaces.
+Default behavior should preserve the public preview host as `Host`. Some development servers validate `Host` or WebSocket `Origin`; Portikus templates must configure the exact preview suffix safely. Do not solve host validation by globally disabling it in all workspaces. The workspace profile sets Vite's `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS` to the preview suffix with a leading dot, so Vite 6 accepts every preview host; other servers need their own allowed-hosts setting.
 
 Compatibility behavior may rewrite only these narrowly defined cases:
 
