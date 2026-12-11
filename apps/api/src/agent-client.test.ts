@@ -250,7 +250,36 @@ test("an ordinary call still gives up after five seconds", async () => {
 	expect(budgets).toEqual([AGENT_TIMEOUT_MS]);
 }, 20_000);
 
-test("a protocol probe gives up after a second and a half, not five", async () => {
+test("a protocol probe that takes two and a half seconds still answers", async () => {
+	// The agent's own probe may use 3 s (2 s plain HTTP, then 1 s TLS), so the
+	// API's wait must outlast a plain-HTTP server's slow first compile
+	// (SPEC.md section 14).
+	const port = await startUpstream((_request, response) => {
+		setTimeout(() => {
+			response.writeHead(200, { "content-type": "application/json" });
+			response.end(
+				JSON.stringify({
+					service: {
+						port: 5173,
+						protocol: "tcp",
+						addresses: ["127.0.0.1"],
+						protocolHint: "http",
+						protocolKnown: true,
+						previewReachability: "reachable",
+						system: false,
+						observedAt: new Date().toISOString(),
+					},
+				}),
+			);
+		}, 2500);
+	});
+	const client = new AgentClient("127.0.0.1", port, "token");
+
+	const service = await client.probeProtocol(5173);
+	expect(service.protocolKnown).toBe(true);
+}, 20_000);
+
+test("a protocol probe gives up after three and a half seconds, not five", async () => {
 	const budgets = recordBudgets();
 	const port = await startUpstream(() => {
 		// Never answer.
@@ -262,7 +291,7 @@ test("a protocol probe gives up after a second and a half, not five", async () =
 	expect(error).toBeInstanceOf(AgentCallError);
 	expect(Date.now() - started).toBeLessThan(AGENT_TIMEOUT_MS);
 	expect(budgets).toEqual([AGENT_PROBE_TIMEOUT_MS]);
-	expect(AGENT_PROBE_TIMEOUT_MS).toBe(1500);
+	expect(AGENT_PROBE_TIMEOUT_MS).toBe(3500);
 }, 20_000);
 
 test("an agent error answer carries its HTTP status", async () => {

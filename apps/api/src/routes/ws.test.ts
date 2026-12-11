@@ -1,3 +1,4 @@
+import type { AddressInfo } from "node:net";
 import {
 	CookieJar,
 	csrfHeaders,
@@ -8,6 +9,7 @@ import {
 import type { WorkspaceState } from "@portikus/contracts";
 import { dbTest } from "@portikus/db/testing";
 import { beforeEach, expect, vi } from "vitest";
+import NodeWebSocket from "ws";
 import { PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 import { MAX_WORKSPACE_SOCKETS_PER_USER } from "./ws.js";
 
@@ -80,6 +82,64 @@ dbTest("the owner receives a workspace message and is counted present", async ()
 
 	await socket.close();
 });
+
+dbTest(
+	"a socket dropped while setup reads the layout versions leaves no presence row behind",
+	async () => {
+		// Hold the owner's layout-version read until the browser has gone.
+		let reached: () => void = () => {};
+		const reading = new Promise<void>((resolve) => {
+			reached = resolve;
+		});
+		let release: () => void = () => {};
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const select = world.db.selectFrom.bind(world.db);
+		const held = (builder: object): object =>
+			new Proxy(builder, {
+				get(target, key) {
+					const value = Reflect.get(target, key);
+					if (typeof value !== "function") return value;
+					if (key === "execute") {
+						return async () => {
+							reached();
+							await gate;
+							return value.call(target);
+						};
+					}
+					return (...args: unknown[]) => held(value.apply(target, args));
+				},
+			});
+		const spy = vi
+			.spyOn(world.db, "selectFrom")
+			.mockImplementation(((table: Parameters<typeof select>[0]) =>
+				table === "projects" ? held(select(table)) : select(table)) as never);
+		try {
+			const { port } = world.app.server.address() as AddressInfo;
+			const socket = new NodeWebSocket(
+				`ws://127.0.0.1:${port}/workspaces/${workspaceId}/ws`,
+				{
+					headers: { origin: new URL(PUBLIC_URL).origin, cookie: alice.cookieHeader() },
+				},
+			);
+			await reading;
+			expect(await countConnections()).toBe(1);
+			// The tab is gone without a closing handshake, as when a laptop sleeps.
+			const closed = new Promise((resolve) => socket.once("close", resolve));
+			socket.terminate();
+			await closed;
+			// Let the server see the dropped connection before setup goes on.
+			await new Promise((resolve) => setTimeout(resolve, 100));
+			release();
+			// Presence is the owner's open socket only (SPEC.md §20.2).
+			await vi.waitFor(async () => expect(await countConnections()).toBe(0));
+		} finally {
+			release();
+			spy.mockRestore();
+		}
+	},
+);
 
 dbTest("a heartbeat refreshes last_seen_at", async () => {
 	const socket = await openWorkspaceSocket(world.app, workspaceId, alice, PUBLIC_URL);

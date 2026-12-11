@@ -15,6 +15,11 @@ export type BoundedRead =
 	| { status: "not-regular" }
 	| { status: "too-large" };
 
+export interface BoundedReadOptions {
+	/** Refuse a path whose last part is a symbolic link, as "not-regular". */
+	noFollow?: boolean;
+}
+
 /**
  * Read a whole regular file of at most `limit` bytes, from a path or from an
  * already-open handle (read from its start and left open). A missing path
@@ -23,16 +28,23 @@ export type BoundedRead =
 export async function readBounded(
 	source: string | FileHandle,
 	limit: number,
+	options: BoundedReadOptions = {},
 ): Promise<BoundedRead> {
 	if (typeof source !== "string") return readHandle(source, limit);
 	let handle: FileHandle;
 	try {
 		// O_NONBLOCK keeps a named pipe from holding the open until a writer
 		// appears; a regular file ignores it.
-		handle = await open(source, constants.O_RDONLY | constants.O_NONBLOCK);
+		const flags = constants.O_RDONLY | constants.O_NONBLOCK;
+		handle = await open(
+			source,
+			options.noFollow ? flags | constants.O_NOFOLLOW : flags,
+		);
 	} catch (error) {
+		const code = errorCode(error);
 		// A socket cannot be opened at all.
-		if (errorCode(error) === "ENXIO") return { status: "not-regular" };
+		if (code === "ENXIO") return { status: "not-regular" };
+		if (code === "ELOOP" && options.noFollow) return { status: "not-regular" };
 		throw error;
 	}
 	try {

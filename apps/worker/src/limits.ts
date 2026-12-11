@@ -102,14 +102,13 @@ export function createLimitsSync(options: LimitsSyncOptions): () => Promise<void
 		}
 		gate.clear(id);
 
-		// Only record what was applied if nobody changed the wanted limits meanwhile.
-		const updated = await db
+		// Record what the instance now has even if the wanted limits changed
+		// meanwhile: a revert to the old values then still differs and is applied.
+		await db
 			.updateTable("workspaces")
 			.set({ limits_applied: key })
 			.where("id", "=", id)
-			.where(sql<boolean>`coalesce(limits_config, '{}'::jsonb) = ${key}::jsonb`)
-			.executeTakeFirst();
-		if (Number(updated.numUpdatedRows) === 0) return;
+			.execute();
 
 		logger.info({ workspaceId: id, ...wanted }, "limits applied");
 		await recordAudit(db, {

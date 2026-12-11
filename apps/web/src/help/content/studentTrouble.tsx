@@ -61,6 +61,19 @@ export const TROUBLE_TOPIC: HelpPart["topics"][number] = {
 				left them.
 			</li>
 			<li>
+				<strong>You forgot your password</strong>: this works only when your account has
+				a Portikus password and your site sends account email. If you sign in through
+				your school's own sign-in page, your school handles forgotten passwords. On the
+				sign-in page, choose <strong>Forgot your password?</strong>, enter the email
+				address you sign in with and choose <strong>Email me a link</strong>. The page
+				gives the same answer whatever address you type. The link works once and lasts
+				30 minutes, and asking again sends a new link and stops the older one. Choose a
+				new password of at least 15 characters, type it twice and save it. Saving signs
+				out every session of your account, on every device, and an email tells you the
+				password was changed. If you use two-factor sign-in, you still need your code or
+				passkey. If no email arrives, ask your administrator.
+			</li>
+			<li>
 				<strong>An older account uses this sign-in</strong>: your site changed its
 				sign-in provider, and an account made under the old one has the same ID as you.
 				You are not signed in. Ask your administrator, who has been told. If you have an

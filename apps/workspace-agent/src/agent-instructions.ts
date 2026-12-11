@@ -9,6 +9,12 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, unlink } from "node:fs/promises";
 import { join } from "node:path";
+import { MAX_EDITOR_FILE_BYTES } from "@portikus/contracts";
+import { type BoundedRead, readBounded } from "./bounded-read.js";
+import { errorCode } from "./errors.js";
+
+/** The most an instruction file may hold and still be read (the editor's cap). */
+const MAX_INSTRUCTION_FILE_BYTES = MAX_EDITOR_FILE_BYTES;
 
 /** Codex's global instructions file, relative to the home folder. */
 export const CODEX_INSTRUCTIONS = ".codex/AGENTS.md";
@@ -28,22 +34,21 @@ const PAST_TEMPLATE_HASHES: readonly string[] = [
 	"d1a0de6225863daf3555d18c40511eeb926fce732d61523d47849cbc9e1349bf",
 ];
 
-/** Read a regular file without following a symbolic link; null if absent or not plain. */
+/**
+ * Read a regular file without following a symbolic link. Null if it is absent,
+ * not a plain file (a pipe, a device, a link, a folder), or larger than an
+ * instruction file can be: the home folder is the student's, and none of
+ * these may block the agent's start or fill its memory (SPEC.md §24.2).
+ */
 async function readPlainFile(path: string): Promise<string | null> {
-	let handle: Awaited<ReturnType<typeof open>>;
+	let read: BoundedRead;
 	try {
-		handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+		read = await readBounded(path, MAX_INSTRUCTION_FILE_BYTES, { noFollow: true });
 	} catch (error) {
-		const code = (error as NodeJS.ErrnoException).code;
-		if (code === "ENOENT" || code === "ELOOP") return null;
+		if (errorCode(error) === "ENOENT") return null;
 		throw error;
 	}
-	try {
-		if (!(await handle.stat()).isFile()) return null;
-		return await handle.readFile("utf8");
-	} finally {
-		await handle.close();
-	}
+	return read.status === "ok" ? read.bytes.toString("utf8") : null;
 }
 
 /** Unlink only if the path is still a regular file, never a link. */

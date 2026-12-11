@@ -79,6 +79,7 @@ export interface SentMessage {
 	error?: unknown;
 }
 
+/** A handler's answer; a promise is answered when it settles, as a slow server would. */
 type Handler = (params: Record<string, unknown>) => unknown;
 
 /** A handler that answers with a JSON-RPC error. */
@@ -100,13 +101,19 @@ export class FakeAppServer implements AppServerProcess {
 			if (message.method === undefined || message.id === undefined) return;
 			const handler = this.handlers[message.method];
 			if (!handler) return;
+			const id = message.id;
 			const result = handler(message.params ?? {});
-			this.push(
-				result instanceof Refuse
-					? { id: message.id, error: { code: -32000, message: result.message } }
-					: { id: message.id, result },
-			);
+			if (result instanceof Promise) void result.then((late) => this.answer(id, late));
+			else this.answer(id, result);
 		});
+	}
+
+	private answer(id: number | string, result: unknown): void {
+		this.push(
+			result instanceof Refuse
+				? { id, error: { code: -32000, message: result.message } }
+				: { id, result },
+		);
 	}
 
 	push(message: Record<string, unknown>): void {
@@ -157,5 +164,42 @@ export function forkHandler(ids: readonly string[]): Handler {
 			reasoningEffort: "medium",
 			sandbox: { type: "readOnly", networkAccess: false },
 		};
+	};
+}
+
+/**
+ * `turn/start`, `turn/steer` and `thread/turns/list` handlers that keep each
+ * student message as Codex does: under an item id the server makes, with
+ * the client's own id only as `clientId`. So a test sees the live and the
+ * rebuilt ids come from different sides, as they do with a real Codex.
+ */
+export function recordingThread(): Record<string, Handler> {
+	const turns: { id: string; status: string; items: unknown[] }[] = [];
+	let made = 0;
+	const userItem = (params: Record<string, unknown>) => ({
+		type: "userMessage",
+		id: `server-item-${++made}`,
+		clientId:
+			typeof params.clientUserMessageId === "string"
+				? params.clientUserMessageId
+				: null,
+		content: params.input,
+	});
+	return {
+		"turn/start": (params) => {
+			const turn = {
+				id: `server-turn-${++made}`,
+				status: "completed",
+				items: [userItem(params)],
+			};
+			turns.push(turn);
+			return { turn: { id: turn.id } };
+		},
+		"turn/steer": (params) => {
+			const turn = turns.at(-1);
+			turn?.items.push(userItem(params));
+			return { turnId: turn?.id };
+		},
+		"thread/turns/list": () => ({ data: [...turns].reverse(), nextCursor: null }),
 	};
 }

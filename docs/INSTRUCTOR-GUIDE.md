@@ -12,8 +12,10 @@ Portikus has the same help built in: **For instructors** on the Help page.
 Once you open Portikus from a course you teach in your learning system, a
 **Course** link appears in the header of your workspace. It opens the
 course's page in a new tab. At the top, **Class now** sums up your
-students in a sentence and a row of dots, one per student: green running,
-amber waiting for help, red failed and a hollow ring stopped. **Live help**
+students in a sentence and a row of dots, one per student: amber waiting
+for help, red a workspace error, green running, blue starting or stopping,
+a hollow ring stopped and a dashed ring with no workspace yet. A student
+waiting for help shows amber whatever their workspace is doing. **Live help**
 sits beside it. Below, **Members** lists the course's people with their
 role, last launch and workspace state.
 
@@ -68,7 +70,7 @@ At the end of term, **Close course** at the top of the Course page closes
 it, after you confirm. The page then shows a **Closed** badge and the date.
 Closing ends the course's live help, and students can no longer share
 projects or ask for live help in it. A student whose every course is closed
-sees only a **Course closed** page listing their projects, each with
+sees only a **Your course has ended** page listing their projects, each with
 **Download** for a zip file. A student who is also in an open course keeps
 normal access. You keep the Course page, its roster, history and existing
 shares, and your own starter links still work for you. **Reopen course**
@@ -162,7 +164,9 @@ publish it. Coding agents make mistakes, so do the run in step 4 every time.
 The Course page shows how much each person in the course used Claude Code
 and Codex over the last 7, 30 or 90 days: sessions, tokens, the estimated
 cost and lines added and removed. The cost is what the same use would cost
-at API prices, not what a subscription pays; Codex shows no cost.
+at API prices, not what a subscription pays; Codex shows no cost. The counts
+cover each person's use across all their work, including work outside
+this course, not only what they did for it.
 
 These are counts only. You never see anyone's prompts, the agents' answers
 or their code. The counts come from the student's own workspace, so a
@@ -296,12 +300,15 @@ cannot be undone and rarely applies to a course.
    Give it a **Name** for what uses it, pick its **Access** (the scope) and
    **Expires after**, then choose **Create key**. A key from a course or
    single sign-in session lasts 30 days. If you sign in with a Portikus
-   password, you choose 7, 30 or 90 days, or never, and enter a code in
+   password, you choose 7, 30 or 90 days, or never (7 or 30 for a
+   **Destructive** key, which lasts 30 days at most), and enter a code in
    **Two-step sign-in code** or use a passkey.
 2. Choose **Copy secret** now. It starts with `portikus_` and is shown only
    once. **I have saved it, continue** closes the screen.
 3. **Renew** restarts a key's time and keeps the same secret, so nothing in
-   your client changes. You can renew an expired key at any time, as long
+   your client changes. If you sign in with a Portikus password and have not
+   confirmed a second factor in the last 30 minutes, **Confirm it's you**
+   first asks for a code or a passkey. You can renew an expired key at any time, as long
    as you are signed in and Portikus has you as an instructor. If you teach
    again next semester, sign in and renew.
 4. **Renew with a new secret…** also changes the secret. Use it if a key
