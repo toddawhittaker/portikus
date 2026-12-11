@@ -1,6 +1,6 @@
 # 0025. LTI 1.3 launch: state row and per-login cookie, file-registered platforms, and the instructor role
 
-- **Status**: Accepted
+- **Status**: Accepted. The scope's "roster sync and Deep Linking are left out" is superseded by ADR 0058 (Epic 42).
 - **Date**: 2026-09-23
 - **References**: SPEC.md sections 5.1, 5.2, 14.3, 24, 29 (Epic 13), 31;
   docs/archive/epics/EPIC-13.md; ADR 0008, ADR 0023
@@ -134,3 +134,5 @@ that does not parse is logged and skipped. Page platforms alone turn LTI on.
 **Amended 2026-12-03 by #2410:** Portikus serves one institution, so a site registers at most one LMS platform for each issuer. Setup and the admin LMS page refuse a second registration with an issuer that is already registered, and launches from different deployments that carry the same context ID within one registration are the same course. Scoping courses and accounts by registration and deployment is the upgrade path if Portikus ever serves more than one school (SPEC.md section 5.1).
 
 **Amended 2026-12-06 by Epic 86:** the "already registered issuer with a different `keysetUrl`" rule above is replaced by one registration per issuer, refused by every writer. The API's loader at start is the one lenient reader: it loads the first entry for an issuer and skips and logs a later one, with the operator's file winning, so a site that already holds a duplicate keeps starting and nothing is rewritten. A launch issues a session only to a top-level document (`Sec-Fetch-Dest: document`), and the login state binds the launch's target and deployment hint (SPEC.md section 5.1).
+
+**Amended 2026-12-11:** the scope above left out roster sync and Deep Linking. ADR 0058 (Epic 42) added both: a roster sync through NRPS and Deep Linking to a template or public repository.

@@ -97,7 +97,7 @@ alternative are listed briefly at the end.
 ## The plain settings
 
 7. Every worker-to-controller call has a time budget: stop
-   `2 x STOP_TIMEOUT_SECONDS + 15` s, start `START_TIMEOUT_SECONDS + 30` s,
+   `2 x STOP_TIMEOUT_SECONDS + 15` s (the code now uses `+ 25`; see the note at the end), start `START_TIMEOUT_SECONDS + 30` s,
    create 480 s (the 240 s instance wait, three 60 s volume creates and a
    60 s margin), list and log level 30 s, rebuild and reset-Docker 15
    minutes. Over budget is `ControllerClientError("TIMEOUT")`. The worker
@@ -197,3 +197,5 @@ rebuild. SPEC.md section 6.5 states the rule.
   instance create is cancelled by an abort, so a retry that finds
   "already exists" can adopt a volume or instance Incus has not
   finished, the same as after the 60 s copy timeout.
+
+**Amended 2026-12-11:** the stop budget in decision 7 is `2 x STOP_TIMEOUT_SECONDS + 25` seconds, not `+ 15` (`stopBudgetMs` in `packages/contracts/src/controller.ts`).

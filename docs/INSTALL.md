@@ -111,7 +111,10 @@ server-sent events, is not cut. Both are Caddy defaults
 (`caddy_preview_max_body` and `caddy_preview_response_header_timeout`), not
 setup questions (docs/SPEC.md section 24.7). The limits on open preview
 connections, 512 per workspace and 2,048 across the server, live in the API
-and are not settings; one more gets a 503 "Too many open connections" page.
+and are not settings. The 2,048 is not a hard ceiling: each workspace may
+always open 32, however full the server is, so a few busy workspaces cannot
+lock every other student out. One more past a limit gets a 503 "Too many
+open connections" page.
 
 Check the first record from your own computer before going on:
 
@@ -343,7 +346,15 @@ mirrored or there is only one, choose the file.
 
 ![The storage file size screen, asking for the size in GiB and suggesting half the free space](images/install/08-storage-size.png)
 
-### 7. Save these answers and start setup?
+### 7. Size of the Docker image cache
+
+Asks for the **Size of the Docker image cache, in GiB**, after the storage
+questions, with 20 as the suggestion. Workspaces pull Docker Hub and
+ghcr.io images through a cache on this server; "The Docker image cache",
+below, says what it holds and what happens when the disk is short of room.
+Press Enter to take 20.
+
+### 8. Save these answers and start setup?
 
 A summary of every answer except secrets:
 
@@ -385,8 +396,9 @@ setup succeeded; when setup failed it says so, with how to read the log
 and rerun it with `sudo portikus setup`. Pressing Ctrl-C only stops the
 watching, not setup.
 
-In rehearsal on a fresh Debian 13 machine with 12 processor cores, setup
-took six to seven minutes; allow up to fifteen on a slower machine or network
+Setup takes about ten minutes, as the screen above says: in rehearsal on a
+fresh Debian 13 machine with 12 processor cores it took six to seven, and
+a slower machine or network can take up to fifteen
 (docs/OPERATIONS.md, "The rehearsal VM"). It uses
 the Ansible roles shipped in the package to set up, on this server: the
 nftables firewall, the student storage pool, Incus (the container system
@@ -414,8 +426,12 @@ also needs outgoing access from the server, now and later, to:
   redirect and checks the file against GitHub's digest, so if GitHub moves
   it again, allow the new name.
 
-The firewall setup installs allows SSH, HTTP (port 80) and HTTPS (port
-443) in, and nothing else. For SSH it opens whichever ports the SSH server
+The firewall setup installs lets three kinds of traffic reach the server
+from outside: SSH, HTTP (port 80) and HTTPS (port 443). It also accepts
+ICMP and ICMPv6, for diagnostics such as ping. Apart from that, it accepts
+only what students' workspaces ask of the server on their own network
+bridge: DHCP and DNS, the workspace egress proxy and its resolver, and the
+Docker image caches. Nothing else is open. For SSH it opens whichever ports the SSH server
 itself reports through `sshd -T`, so a server that runs SSH on a port
 other than 22 keeps its connection. Port 80 redirects browsers to HTTPS, and it also answers the HTTP-01
 check if you later choose that way of getting a certificate.
@@ -436,7 +452,7 @@ server's own public address. With nmap installed and run as root it also
 checks a fixed list of UDP ports (DNS, DHCP, NTP, SNMP, IPsec, mDNS, SSDP,
 memcached, WireGuard, HTTP/3 and the egress resolver); it cannot prove the
 other UDP ports closed, so also confirm with `sudo nft list ruleset` on the
-server that the input chain accepts nothing else. Exit status 4 means a scan
+server that the input chain accepts only what is described above. Exit status 4 means a scan
 did not finish, so the result proves nothing.
 
 ## First sign-in
@@ -566,7 +582,7 @@ makes a new one (docs/OPERATIONS.md, "The local administrator").
 
 ## The Docker image cache
 
-Setup asks one more question after storage: **Size of the Docker image
+Setup asks one more question after storage (screen 7 above): **Size of the Docker image
 cache, in GiB** (20 by default). Workspaces pull Docker Hub and ghcr.io
 images through a cache on this server. It is one file of that size on the
 main disk, reserved when it is made. Choose a smaller size with
@@ -1157,8 +1173,8 @@ portikus portikus/storage_confirm boolean true
 ```
 
 Then install as under "Unattended installs", and delete the preseed file.
-The install took about 13 minutes on a server with 16 cores, a little
-longer than the usual ten.
+The install took about 13 minutes on a server with 16 cores, inside the
+fifteen setup can take.
 
 - **Certificates.** Let's Encrypt proves the names through DNS records at
   Cloudflare, so nothing needs to reach the server from the internet. One

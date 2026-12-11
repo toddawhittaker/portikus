@@ -238,7 +238,8 @@ make workspace-destroy NAME=alice
 The control plane ships as a versioned Debian package named `portikus`
 (ADR 0007). The package contains the prebuilt API, worker, and workspace
 controller, and it owns the two service users, `/etc/portikus`,
-`/var/lib/portikus`, and the three systemd units. Ansible installs the
+`/var/lib/portikus`, and its systemd units (about 35 files in
+`packaging/systemd/`: services, timers, paths and sockets). Ansible installs the
 package and renders only the environment files and the controller token.
 
 `make configure-vm` therefore deploys the control plane; there is no
@@ -327,9 +328,9 @@ workstation and installs it on the VM directly. It does not go through a
 release, so use it only while developing. The next `make configure-vm` puts
 the newest release back.
 
-The three systemd units (`portikus-api`, `portikus-worker`,
-`portikus-controller`) are enabled by the package but will not start until
-their environment file exists (guarded by `ConditionPathExists`). Ansible
+Of those units, three long-running services (`portikus-api`,
+`portikus-worker`, `portikus-controller`) are enabled by the package but
+will not start until their environment file exists (guarded by `ConditionPathExists`). Ansible
 renders those files and starts the units, after which they start on boot.
 The package enables them only on a first install and on a reinstall after
 `apt remove`, so an upgrade keeps an administrator's `systemctl disable`.
