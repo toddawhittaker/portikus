@@ -63,6 +63,7 @@ that is not a gap in something built goes in a GitHub issue instead.
 - **Epic 93, security batch 9: infrastructure.** Caddy v2.11.9 and Dex v2.46.1 are built on a pinned Go toolchain, Caddy's logs hold no ticket, query or credential header and the main site sends `Permissions-Policy` and `Cross-Origin-Opener-Policy`, workspaces get IPv6 filtering, no Squid relay to the VM's own addresses, no Incus autostart and a DNS budget, a backup set earns retention credit only when its signed manifest verifies and the audit purge honours a hold made meanwhile, kept staff-change alerts also reach install-time channels, Incus is held back from routine upgrades, Node ships without npm, `portikus versions` reports running binaries, the release workflow has a fresh-repository path for rotating the apt signing key, and the docs follow (SPEC.md sections 19.4, 20.3, 21.13, 24.2 to 24.5, 24.7 to 24.10 and 24.12).
 - **Student walk-through video.** An 11-minute video of a student's first session, published on YouTube and linked from the README, with its recorder and build in `e2e/demo/`, the finished files in `docs/video/`, the `make demo*` targets and the `demo-video` skill for rebuilding it.
 - **Epic 94, fix batch.** Chat shell output shows colours and file names in Claude's replies open the file, code help clears missing-module errors after a dependency install, a student's own Node servers are labelled `node` in the Running pane, admin-only, workspace-not-found and last-project pages go to the right place, three API hardening fixes (a size check that stops with the browser, a masked audit user agent, a read budget on agent status frames), flaky tests are fixed, and every preview stream goes through the API relay, with per-workspace and gateway connection limits (SPEC.md sections 5.2, 7.2, 10.8, 13.6, 18.2, 24.2, 24.7 and 24.10, ADR 0088).
+- **Epic 95, fix batch.** Student dev servers preview with no change for the common frameworks: every workspace sets the allowed-host variables for Vite and the frameworks built on it, Angular, Rails, Create React App and uvicorn in its login profile and in a platform-owned `/etc/portikus/workspace.env` the coding agents also read, Jupyter allows the preview host, and the preview hint, student guide, Help and agent instructions give the one line Django, Next.js 16, webpack, Vue CLI and Laravel need; the Health heat map's owner links meet the 24 px target size, and two Health test flakes are fixed (SPEC.md sections 14.5 and 25.8, docs/BROWSER-HANDLING.md sections 12 to 14).
 
 ## Open items
 
@@ -115,6 +116,7 @@ that is not a gap in something built goes in a GitHub issue instead.
 - On tmux 3.4 hosts, a chat agent switch in a directory containing `$` starts in the home directory (the image's tmux 3.5a is not affected).
 - Recovery storage is measured two ways: the API sums raw bytes, the worker's retention counts block-rounded sizes.
 - A workspace's disk throughput is not limited, so one can slow the shared storage for the others; left for later until measured on VM 140 (#2778).
+- The preview hint cannot recognise a refusal from Jupyter or Next.js 16, because both refuse only paths other than `/`; the Jupyter config file and the guide cover them. SvelteKit's `vite preview` refuses form posts through the https preview.
 
 ### Files, editor and terminals
 
@@ -159,7 +161,7 @@ that is not a gap in something built goes in a GitHub issue instead.
 
 - After a workspace socket closes with 4404, the web reconnects every few seconds instead of leaving the view.
 - A toast can cover a focused row near a drawer's bottom (WCAG 2.4.11), and the plan meter popover can cover a toast.
-- Refreshing admin tabs do not announce new rows, and the Health heat map's values are not readable by keyboard.
+- Refreshing admin tabs do not announce new rows.
 - The shared Checkbox's unavailable look is faint in both themes, and a course profile change picked up on window focus can remove the focused control.
 - Audit has no date-range or result filter (both need an API change), and each course card asks for its own member and live help counts.
 - `useFocusFirstError` does not blur before focusing, unlike `focusField`.
@@ -189,7 +191,6 @@ that is not a gap in something built goes in a GitHub issue instead.
 - No browser test covers a side conversation ending on `/clear` or an agent swap, or Codex's read-only rows in the side pane.
 - Under heavy load some chat specs time out and pass alone, `e2e/guard-settings.spec.ts` once failed on retry, and Docker churn can cause `net::ERR_NETWORK_CHANGED`. The workspace-agent unit suite depends on order under `--sequence.shuffle`.
 - `e2e/terminal-webgl.spec.ts` "box-drawing characters fill their cells" failed in two full runs but passes 10 of 10 alone and in its project at 4 workers, and "a link in the output is found and opened on the canvas" failed once in a 4-worker mixed run; both read as load flakes. `e2e/admin-backup-key.spec.ts` now holds the backup channel lock, since a host report from another spec mid-test closed its upload dialog.
-- In Playwright the sign-in or admin page sometimes never renders under repeat load; it was not reproduced in Epic 90, and the diagnosis is on #2642.
 - Only the per-key rate limiter's 429 writes no audit row (accepted).
 - The rehearsal smoke skips one check, because a packaged host has no `workspace.sh`.
 - `make install-test KEEP_VM=1` leaves the restored backup's workspace on the kept VM.

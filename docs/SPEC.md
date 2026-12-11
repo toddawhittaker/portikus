@@ -9936,6 +9936,19 @@ Includes:
 
 Acceptance: each issue's tests pass, and the epic head's push run and the epic pull request's run pass in full, including the browser tests; on the rehearsal VM the smoke and security suites pass.
 
+### Epic 95 — Fix batch 95: framework previews and Health tests
+
+Built on `epic/95-fix-batch`, closing #2895 and #2875 (#2642 was closed as not reproducible). No migrations. #2903 and #2778 landed as their own pull request into main (#2911). See sections 14.5 and 25.8, and docs/BROWSER-HANDLING.md sections 12 to 14.
+
+Includes:
+
+- a platform-owned `/etc/portikus/workspace.env`, written at every start from the same list as the login profile and read by the workspace agent's unit before the operator's `agent.env`, so the coding agents' processes get the preview variables;
+- allowed-host variables for Vite (and Angular, Nuxt, SvelteKit, Astro and React Router on it), Angular server rendering, Rails, Create React App and uvicorn, and a Jupyter config that allows the preview host;
+- preview refusal hints for Django, Rails and webpack-dev-server 4, and one line each for Next.js 16, webpack, Vue CLI, Django and Laravel in the student guide, Help and agent instructions;
+- Health heat map owner links at the 24 px target size, and stable heat map and pool chart tests.
+
+Acceptance: each issue's tests pass, and the epic head's push run and the epic pull request's run pass in full, including the browser tests; on the rehearsal VM the smoke and security suites pass, and a Vite dev server started from a login shell or with only the agent's environment answers its preview.
+
 ### Estimated total
 
 **Approximately 47–66 focused engineer-days** for a credible student pilot, depending heavily on how much UI polish, institutional identity integration, and infrastructure troubleshooting is required.
