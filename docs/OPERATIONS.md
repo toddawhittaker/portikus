@@ -973,6 +973,15 @@ change it.
   which Ansible writes; the helper refuses the file if anyone but root
   could change it. The Network tab shows whether the last change applied,
   and `status.json` in the state directory says why one did not.
+- **Limits that hold in both modes.** A workspace's connection to any of
+  the VM's own addresses is never handed to the workspace proxy, so the
+  proxy cannot reach the VM's listeners for it; the firewall drops it.
+  Each workspace may send 100 DNS packets a second (burst 500) and hold 4
+  DNS-over-TCP connections to the VM's resolver; the excess is dropped and
+  logged as `portikus-ws-dns-limit` (docs/CAPACITY.md, "Network
+  bandwidth"). The workspace's network device also filters IPv6
+  (`security.ipv6_filtering`), because the bridge carries none, and the
+  controller's start check refuses a workspace without it.
 - **At boot** the helper runs before Incus starts any workspace and loads
   the last applied policy from `applied.json`. If that was an allow-list
   and it cannot be loaded, it drops all workspace traffic to the outside
@@ -1302,7 +1311,11 @@ the operator's:
   Squid includes.
 - `/etc/portikus/site-view.json` is written by setup. It tells the pages what
   the server is set to now. It never holds a secret, only whether a client
-  secret exists.
+  secret exists. In production, if it is missing or unreadable, every single
+  sign-on and LDAP sign-in is refused with "Sign-in is unavailable: the
+  install's sign-in settings cannot be read. Tell your administrator." and
+  audited as `site_view_unreadable`. A Portikus password still signs in, so
+  the install can be repaired.
 
 The operator's Squid list and `portikus_lti_platforms_file` stay yours, and
 the pages show them read-only. Page files are root:portikus, mode 0640.
@@ -2336,12 +2349,14 @@ the page.
   install-time channels and to the page's channels, and the egress proxy
   always allows the install-time hosts, so turning every page channel off
   cannot silence it. The worker tries again every 30 seconds, also after a
-  restart, until an install-time channel takes it. If the worker journal
+  restart, until an install-time channel takes it, and gives the alert up
+  after 20 failed tries (about ten minutes), logging "kept alert given
+  up". If the worker journal
   says "install-time alert channels could not be read", that file is
   unreadable or invalid. Kept alerts are held, not lost, until `sudo portikus
   setup` writes it again. A revoked Pushover token or dead webhook in
-  `secrets.yaml` holds them the same way, with a warning each tick, until
-  you fix it and run setup. To change these channels, edit `secrets.yaml`
+  `secrets.yaml` fails each try, so the alert is given up after 20 of
+  them; fix it and run setup before the next staff change. To change these channels, edit `secrets.yaml`
   and run `sudo portikus setup`.
 - A malformed `notify.json` does not break the page. It shows every
   channel as off, with a notice, and the next save replaces the file.
@@ -2380,6 +2395,14 @@ days. A daily worker job deletes older rows, for every action, with no
 setting and no export, and logs only how many it removed. The worker's
 database role cannot delete rows any other way. Nightly backups still
 hold rows older than 365 days until those backups are pruned.
+
+**Student data retention.** A second daily worker job warns students whose
+data is past the retention period set on **Settings** (24 months by
+default), and deletes it at least 30 days after an accepted warning email
+(docs/ADMIN-GUIDE.md, "Student data"). The warning's link comes from
+`PUBLIC_URL` in `/etc/portikus/worker.env`, which setup writes; until the
+worker has one, it warns and deletes no one. In-app backups lose the data
+as they are pruned, and whole-server backups follow your own retention.
 
 ## The model check
 
@@ -2731,6 +2754,12 @@ them.
 
 - Run `sudo portikus versions` on the lab VM and read the list against
   the vulnerability notices you follow (SECURITY.md has the target).
+- Read the GitHub issue "Hand-pinned components behind upstream". A
+  workflow (`.github/workflows/pinned-versions.yml`) opens or updates it on
+  the 3rd of each month, listing Caddy, xcaddy and its plugins, Dex, the
+  bundled Node, distrobuilder and the Debian image when upstream has a
+  newer one, and closes it when every pin is current. It only reports; it
+  never changes a pin.
 - Check for new Dex releases. An upgrade is a pull request that bumps
   `dex_version` and `dex_commit` in `infra/ansible/site.yml` together,
   after reading the release notes. CI's Dex sign-in job tests it, then

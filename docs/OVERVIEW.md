@@ -9,8 +9,8 @@ server, follow `docs/INSTALL.md`.
 ## Current state
 
 `docs/STATUS.md` holds a one-sentence summary of each epic and the open
-items. Epics 0 through 88, the last of the December 2026 security
-batches, have landed on `main`. Portikus installs on a Debian 13 server with
+items. Epics 0 through 93, ending with security batch 9 of the December
+2026 reviews, have landed on `main`. Portikus installs on a Debian 13 server with
 `apt install portikus` (`docs/INSTALL.md`), and lab VM 140 is the test
 target until it becomes the production install (`docs/OPERATIONS.md`,
 "The lab VM").

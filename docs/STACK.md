@@ -101,7 +101,8 @@ portikus/
 │   ├── observability/
 │   └── ui/
 │
-├── e2e/                   # Playwright tests
+├── e2e/                   # Playwright tests; demo/ records the walk-through video,
+│                          # doc-images/ takes the documentation images
 ├── infra/
 │   ├── ansible/
 │   ├── cloud-init/
@@ -114,6 +115,8 @@ portikus/
 │   └── workspace-image/
 ├── packaging/             # the Debian package (nfpm) and its root helpers
 ├── scripts/               # repository scripts used by CI and Make
+├── mk/                    # Make fragments the Makefile includes
+├── design/                # the design system and mockups (docs/DESIGN.md)
 │
 ├── docs/
 │   ├── OVERVIEW.md
@@ -848,6 +851,10 @@ commit's first parent, and push runs skip it.
 Use **Playwright**.
 
 This is mandatory for Portikus because important behavior crosses many subsystem boundaries.
+
+`playwright.config.ts` leaves out `e2e/demo/`, the walk-through video's
+recorder, which runs only through `make demo-check` and `make demo`
+against the rehearsal VM (section 31).
 
 Representative E2E scenario:
 
@@ -1677,7 +1684,10 @@ rehearsal state only, and each reruns setup.
 `make demo-setup`, `make demo-check` and `make demo` prepare, check and
 record the student walk-through video on the rehearsal VM, and `make
 demo-narration` and `make demo-narration-final` voice its script
-(e2e/demo/STORYBOARD.md).
+(e2e/demo/STORYBOARD.md). The build needs ffmpeg; the draft voice is a
+free local Kokoro voice, and the final voice is paid ElevenLabs narration
+whose clips are committed so that none is bought twice
+(e2e/demo/narration/README.md).
 
 Underlying tools remain independently usable, but humans and coding agents should prefer the repository's documented Make targets.
 

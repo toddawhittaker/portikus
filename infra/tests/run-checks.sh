@@ -122,6 +122,7 @@ run_group() {
       check bash packaging/tests/incus-check-test.sh
       check bash packaging/tests/agents-links-order-test.sh
       check bash packaging/tests/agent-tree-check-test.sh
+      check bash packaging/tests/glibc-check-test.sh
       check bash packaging/tests/preview-site-warning-test.sh
       check bash packaging/tests/rotate-secrets-test.sh
       ;;

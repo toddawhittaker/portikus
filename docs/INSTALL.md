@@ -525,7 +525,8 @@ makes a new one (docs/OPERATIONS.md, "The local administrator").
   proxy always lets their hosts through, so an administrator who turns
   every channel off on the page cannot silence it. If the send fails, the
   worker tries again every 30 seconds, also after a restart, until an
-  install-time channel takes it. To change the install-time channels, edit
+  install-time channel takes it. If none does after 20 tries (about ten
+  minutes), it gives that alert up and logs "kept alert given up". To change the install-time channels, edit
   `secrets.yaml` and run `sudo portikus setup`. If they are empty, these
   alerts go only to the page's channels.
 
@@ -607,9 +608,13 @@ organization the account belongs to, and refuses the token if any is
 private, or if the check cannot finish. The Docker tab says why a token was
 refused. The check cannot see a private repository that another user owns
 and has added the account to as a collaborator, so use an account that has
-no private repositories and is a collaborator on none. A token stored by an
-earlier release is checked the same way when you upgrade; if it is refused,
-it is removed and the cache is emptied once (docs/SPEC.md section 16.6).
+no private repositories and is a collaborator on none. A stored token is
+checked the same way again once a day, because an account can gain a
+private repository after it was accepted, and a token stored by an earlier
+release is checked when you upgrade. If Docker Hub refuses it, or shows it
+a private repository, the token is removed and the cache is emptied once;
+if Docker Hub cannot be reached, the token is kept and checked again on the
+next run (docs/SPEC.md section 16.6).
 The Docker Hub cache and the ghcr.io cache each run as their own user,
 `portikus-registry-hub` and `portikus-registry-ghcr`, which can read only
 their own configuration and write only their own storage.
@@ -1381,7 +1386,10 @@ purge, write your own /etc/caddy/Caddyfile, then run
 ## Troubleshooting
 
 - **Is it running?** `sudo portikus status` prints the package version and
-  whether setup and each Portikus service is active.
+  whether setup and each Portikus service is active. `sudo portikus
+  versions` lists the running version of each component and exits 1 when
+  one cannot be read or a service still runs an older version than the one
+  installed (docs/OPERATIONS.md, "Component versions").
 - **Setup failed.** Read the log with `sudo portikus setup --follow` (or
   `sudo journalctl -u portikus-setup.service` to page through it). The
   failed task is marked `fatal:` and says why. Fix the cause, then run

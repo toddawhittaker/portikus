@@ -26,11 +26,14 @@ import {
 	CURRENT_FINGERPRINT,
 	OLD_FINGERPRINT,
 	seedAgentUsage,
+	seedAi,
+	seedApiKeys,
 	seedBackups,
 	seedDocker,
 	seedHealth,
 	seedImage,
 	seedNetwork,
+	seedPrices,
 	seedSite,
 } from "./admin-seed";
 import {
@@ -62,6 +65,7 @@ const CLASS: [string, string, string][] = [
 
 let people: Person[] = [];
 let instructor: Person;
+let extraInstructor: Person;
 let courseId = "";
 
 const SCHEMES = ["light", "dark"] as const;
@@ -89,6 +93,9 @@ test.beforeAll(async () => {
 		people.push(await person(name, username, { state }));
 	}
 	instructor = await person("Dr. Ivy Okafor", "okafor", { role: "instructor" });
+	extraInstructor = await person("Prof. Marcus Lindqvist", "mlindqvist", {
+		role: "instructor",
+	});
 	courseId = await course(
 		"CS 1210: Programming for the Web",
 		instructor.userId,
@@ -355,6 +362,48 @@ for (const colorScheme of SCHEMES) {
 		await expect(page.getByTestId("docker-cache")).toBeVisible({ timeout: 15_000 });
 		await page.waitForTimeout(1500);
 		await shoot(page, imageName("admin-docker", colorScheme));
+	});
+}
+
+for (const colorScheme of SCHEMES) {
+	test(`ai (${colorScheme})`, async ({ page }) => {
+		// Tall enough to show the provider, limits and test groups.
+		await page.setViewportSize({ width: 1440, height: 1500 });
+		await asAdmin(page, "/admin/ai", colorScheme);
+		await expect(
+			page.getByRole("heading", { level: 2, name: "AI", exact: true }),
+		).toBeVisible({ timeout: 15_000 });
+		await seedAi(page);
+		await page.goto("/admin/ai");
+		await expect(page.getByTestId("ai-key-state")).toBeVisible({ timeout: 15_000 });
+		await page.waitForTimeout(1000);
+		await shoot(page, imageName("admin-ai", colorScheme));
+	});
+}
+
+for (const colorScheme of SCHEMES) {
+	test(`model prices (${colorScheme})`, async ({ page }) => {
+		// Wide enough for every column of the price table, tall enough for its six rows.
+		await page.setViewportSize({ width: 1760, height: 1000 });
+		await seedPrices();
+		await asAdmin(page, "/admin/pricing", colorScheme);
+		await expect(page.getByTestId("price-rows")).toBeVisible({ timeout: 15_000 });
+		await page.waitForTimeout(1000);
+		await shoot(page, imageName("admin-model-prices", colorScheme));
+	});
+}
+
+for (const colorScheme of SCHEMES) {
+	test(`api keys (${colorScheme})`, async ({ page }) => {
+		await asAdmin(page, "/admin/keys", colorScheme);
+		const [carol] = await query<{ id: string }>(
+			"select id from users where email = 'carol@example.edu'",
+		);
+		await seedApiKeys([instructor.userId, carol?.id ?? "", extraInstructor.userId]);
+		await page.goto("/admin/keys");
+		await expect(page.getByTestId("api-keys-table")).toBeVisible({ timeout: 15_000 });
+		await page.waitForTimeout(1000);
+		await shoot(page, imageName("admin-api-keys", colorScheme));
 	});
 }
 

@@ -90,12 +90,13 @@ export const ADMIN_HELP: HelpPart = {
 					section by its name, or by what it does: type <em>smtp</em> or <em>mail</em>{" "}
 					for <strong>Email and alerts</strong>, <em>idle</em> for{" "}
 					<strong>When workspaces stop</strong>, or <em>incident</em> for{" "}
-					<strong>Incident controls</strong>. Press <kbd>/</kbd> anywhere outside a text
-					field to go to the box, the arrow keys to move through the results, and Enter
-					to open one: the tab opens and the keyboard lands on the section. Escape
-					clears the box, and the next Escape takes you back to where you were. It
-					searches the names of the administration pages only, never people, logs or
-					anything else on the site.
+					<strong>Incident controls</strong>. Press <kbd>/</kbd> to go to the box while
+					the keyboard is on the page or its list of tabs, outside a text field, a
+					dialog or a menu; the arrow keys to move through the results, and Enter to
+					open one: the tab opens and the keyboard lands on the section. Escape clears
+					the box, and the next Escape takes you back to where you were. It searches the
+					names of the administration pages only, never people, logs or anything else on
+					the site.
 				</p>
 			),
 		},
@@ -290,7 +291,10 @@ export const ADMIN_HELP: HelpPart = {
 						The server fetches the source pages itself, through its proxy. When a page's
 						host is not on the server proxy host list, saving the sources offers to add
 						it; the host is allowed once that site change finishes. A page that refuses
-						the request can still be priced by hand.
+						the request can still be priced by hand. A source must be an{" "}
+						<code className="pk-mono-body">https://</code> address on port 443 and may
+						carry a query string; a refused address says what is wrong with it. A check
+						skips models the page marks as deprecated or legacy.
 					</p>
 				</>
 			),
@@ -497,7 +501,9 @@ export const ADMIN_HELP: HelpPart = {
 						it back on. An optional <strong>Docker Hub account</strong>, given as a
 						personal access token with the "Public Repo Read-only" scope, raises the
 						limit. Every student can pull what that account can read, so use one with no
-						private repositories. Saving or removing it empties the cache.
+						private repositories. The cache checks the account when you save it and
+						again once a day, and removes one that can now read a private repository.
+						Saving or removing it empties the cache.
 					</p>
 					<p>
 						The <strong>ghcr.io cache</strong> is on by default. Students build and push
@@ -659,6 +665,15 @@ export const ADMIN_HELP: HelpPart = {
 						first, unless you confirmed one in the last 30 minutes. Sending a test
 						changes nothing and asks for none. Accounts that sign in through a provider
 						are not asked.
+					</p>
+					<p>
+						<strong>A staff change was made with an API key</strong> is sent at once
+						when a key grants the administrator or instructor role, invites staff, turns
+						a staff account back on, or changes sign-in, learning system or account-link
+						trust. Besides these channels, it always goes to the channels the operator
+						set at install, which nothing here can change, and a failed send is tried
+						again every 30 seconds, up to 20 times. Revoking or expiring the key offers
+						to undo the change.
 					</p>
 					<p>
 						<strong>A newer Incus release is available</strong> is a warning, sent once,
