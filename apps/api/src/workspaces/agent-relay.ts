@@ -24,7 +24,8 @@ export const GIT_DIFF_BUDGET_MS = GIT_TIMEOUT_MS * 2 + AGENT_TIMEOUT_MS;
  * Call the agent and relay its JSON, checked against the contract. Anything
  * the contract does not accept is the agent's fault, not the student's.
  * Returns undefined after answering. With `body` the call is a POST of that
- * JSON, for a read whose input should stay out of URLs.
+ * JSON, for a read whose input should stay out of URLs. `limitBytes` raises
+ * the cap on the reply for the one route that needs it (a diff).
  */
 export async function relayJson<T extends z.ZodTypeAny>(
 	reply: FastifyReply,
@@ -34,6 +35,7 @@ export async function relayJson<T extends z.ZodTypeAny>(
 	schema: T,
 	signal: AbortSignal,
 	body?: unknown,
+	limitBytes?: number,
 ): Promise<z.infer<T> | undefined> {
 	let response: Response;
 	try {
@@ -53,7 +55,7 @@ export async function relayJson<T extends z.ZodTypeAny>(
 		sendAgentError(reply, await readAgentError(response));
 		return undefined;
 	}
-	const parsed = schema.safeParse(await readJson(response));
+	const parsed = schema.safeParse(await readJson(response, limitBytes));
 	if (!parsed.success) {
 		// Only where the answer went wrong is logged; the values are student
 		// content and never reach a log (STACK.md §15).

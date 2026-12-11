@@ -1,6 +1,10 @@
 import type { AddressInfo } from "node:net";
 import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
-import { type GitDiff, type GitStatus, MAX_DIFF_REPLY_BYTES } from "@portikus/contracts";
+import {
+	type GitDiff,
+	type GitStatus,
+	MAX_DIFF_REPLY_BYTES,
+} from "@portikus/contracts";
 import { dbTest } from "@portikus/db/testing";
 import { beforeEach, expect } from "vitest";
 import { PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
@@ -207,7 +211,13 @@ dbTest("a diff reply past two sides and the framing is still refused", async () 
 		tooLarge: false,
 	};
 	world.agent.git.set(`/${slug}`, { status: STATUS, diffs: { "huge.txt": huge } });
-	const response = await get(alice, workspaceId, projectId, "git/diff", "?path=huge.txt");
+	const response = await get(
+		alice,
+		workspaceId,
+		projectId,
+		"git/diff",
+		"?path=huge.txt",
+	);
 	expect(response.statusCode).toBeGreaterThanOrEqual(500);
 });
 
