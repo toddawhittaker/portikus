@@ -307,6 +307,9 @@ register_mock_lms() {
   M lti-mock-register
 }
 
+# So the smoke test's sign-in trial runs rather than skips; it reruns setup.
+place_mock_oidc() { M rehearsal-oidc-mock; }
+
 build_image() { M build-workspace-image; }
 snapshot() { M rehearsal-snapshot; }
 
@@ -476,6 +479,11 @@ kept_steps() { # VERSION
   fi
   step "upgrade to the release (apt install of the published package)" upgrade_package || return 1
   step "follow setup to its end" follow_setup || return 1
+  # The upgrade leaves the snapshot's settings, which carry neither mock.
+  # The OIDC placement reruns setup and keeps every other setting, so the LMS
+  # registration goes last and both are in force for the suites.
+  step "place the mock OIDC provider (make rehearsal-oidc-mock)" place_mock_oidc || return 1
+  step "trust the mock LMS on the VM (make lti-mock-register)" register_mock_lms || return 1
 }
 
 # A fresh VM.  A failed step returns non-zero, so the suites do not run.
