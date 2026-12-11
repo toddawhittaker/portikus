@@ -45,9 +45,11 @@ student can follow and check for themselves.
 - When the student starts or opens one of these, add its line yourself,
   reading S from the environment rather than writing it out:
   - Next.js 16, next.config: allowedDevOrigins: ["*." + S]
-  - webpack-dev-server or Vue CLI, devServer: allowedHosts: ["." + S],
-    client: { webSocketURL: "auto://0.0.0.0:0/ws" }
-  - Django, settings.py: ALLOWED_HOSTS = ["." + S] and
+  - webpack-dev-server in webpack.config.js, or Vue CLI in vue.config.js,
+    devServer: { allowedHosts: ["." + S],
+    client: { webSocketURL: "auto://0.0.0.0:0/ws" } }
+  - Django, settings.py (needs `import os` at the top, to read S with
+    os.environ): ALLOWED_HOSTS += ["." + S] and
     CSRF_TRUSTED_ORIGINS = ["https://*." + S]
   - Laravel, bootstrap/app.php: $middleware->trustProxies(at: '*');
 

@@ -536,7 +536,7 @@ test("start writes its files before the container runs, then waits for agent hea
 			"export __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS='.preview.portikus.example.edu'\n" +
 			"export NG_ALLOWED_HOSTS='*.preview.portikus.example.edu'\n" +
 			"export RAILS_DEVELOPMENT_HOSTS='.preview.portikus.example.edu'\n" +
-			"export WDS_SOCKET_PORT='0'\nexport FORWARDED_ALLOW_IPS='*'\n" +
+			"export WDS_SOCKET_PORT='0'\nexport DANGEROUSLY_DISABLE_HOST_CHECK='true'\nexport FORWARDED_ALLOW_IPS='*'\n" +
 			// biome-ignore lint/suspicious/noTemplateCurlyInString: shell syntax, not a placeholder
 			'export TZ="${TZ:-America/New_York}"\n',
 	);
@@ -553,7 +553,7 @@ test("start writes its files before the container runs, then waits for agent hea
 			"__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=.preview.portikus.example.edu\n" +
 			"NG_ALLOWED_HOSTS=*.preview.portikus.example.edu\n" +
 			"RAILS_DEVELOPMENT_HOSTS=.preview.portikus.example.edu\n" +
-			"WDS_SOCKET_PORT=0\nFORWARDED_ALLOW_IPS=*\n",
+			"WDS_SOCKET_PORT=0\nDANGEROUSLY_DISABLE_HOST_CHECK=true\nFORWARDED_ALLOW_IPS=*\n",
 	);
 	expect(workspaceEnvPush.headers["x-incus-uid"]).toBe("0");
 	expect(workspaceEnvPush.headers["x-incus-gid"]).toBe("0");

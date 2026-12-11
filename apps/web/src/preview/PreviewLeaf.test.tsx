@@ -390,12 +390,12 @@ test.each([
 		"webpack-dev-server",
 		"alice-8080.preview.portikus.example.edu",
 		'devServer: { allowedHosts: [".preview.portikus.example.edu"], client: { webSocketURL: "auto://0.0.0.0:0/ws" } }',
-		"webpack.config.js",
+		"webpack.config.js, or vue.config.js for Vue CLI",
 	],
 	[
 		"django",
 		"alice-8000.preview.portikus.example.edu",
-		'ALLOWED_HOSTS = [".preview.portikus.example.edu"]; CSRF_TRUSTED_ORIGINS = ["https://*.preview.portikus.example.edu"]',
+		'ALLOWED_HOSTS += [".preview.portikus.example.edu"]; CSRF_TRUSTED_ORIGINS = ["https://*.preview.portikus.example.edu"]',
 		"settings.py",
 	],
 	[

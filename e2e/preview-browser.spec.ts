@@ -945,12 +945,12 @@ test.describe("the preview in a real browser", () => {
 			"django",
 			"Django",
 			"settings.py",
-			`ALLOWED_HOSTS = ["${PREVIEW_SUFFIX}"]; CSRF_TRUSTED_ORIGINS = ["https://*${PREVIEW_SUFFIX}"]`,
+			`ALLOWED_HOSTS += ["${PREVIEW_SUFFIX}"]; CSRF_TRUSTED_ORIGINS = ["https://*${PREVIEW_SUFFIX}"]`,
 		],
 		[
 			"webpack4",
 			"webpack-dev-server",
-			"webpack.config.js",
+			"webpack.config.js, or vue.config.js for Vue CLI",
 			`devServer: { allowedHosts: ["${PREVIEW_SUFFIX}"], client: { webSocketURL: "auto://0.0.0.0:0/ws" } }`,
 		],
 	] as const) {

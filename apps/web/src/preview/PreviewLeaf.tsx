@@ -106,8 +106,9 @@ const ALLOWED_HOSTS_SETTING: Record<
 	RefusedServer,
 	{ name: string; file: string; line: (suffix: string) => string }
 > = {
-	// Vite 6.1 and later read the workspace's allow-list variable, so only an
-	// older Vite or a server started without it gets here.
+	// Vite 6.0.9 and later (also 5.4.12 and 4.5.6) read the workspace's
+	// allow-list variable, so only an older Vite or a server started without
+	// it gets here.
 	vite: {
 		name: "Vite",
 		file: "vite.config.js",
@@ -116,7 +117,7 @@ const ALLOWED_HOSTS_SETTING: Record<
 	// Port 0 makes the hot-reload socket use the page's own address.
 	"webpack-dev-server": {
 		name: "webpack-dev-server",
-		file: "webpack.config.js",
+		file: "webpack.config.js, or vue.config.js for Vue CLI",
 		line: (suffix) =>
 			`devServer: { allowedHosts: ["${suffix}"], client: { webSocketURL: "auto://0.0.0.0:0/ws" } }`,
 	},
@@ -126,7 +127,7 @@ const ALLOWED_HOSTS_SETTING: Record<
 		name: "Django",
 		file: "settings.py",
 		line: (suffix) =>
-			`ALLOWED_HOSTS = ["${suffix}"]; CSRF_TRUSTED_ORIGINS = ["https://*${suffix}"]`,
+			`ALLOWED_HOSTS += ["${suffix}"]; CSRF_TRUSTED_ORIGINS = ["https://*${suffix}"]`,
 	},
 	rails: {
 		name: "Rails",
