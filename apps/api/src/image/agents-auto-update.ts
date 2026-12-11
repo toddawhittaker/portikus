@@ -81,6 +81,7 @@ export async function runAgentsAutoUpdate(
 	db: Kysely<Database>,
 	jobsDir: string,
 	imagesDir: string,
+	log: Pick<Logger, "error">,
 	now: Date = new Date(),
 ): Promise<AutoUpdateDecision> {
 	const settings = await db
@@ -112,6 +113,7 @@ export async function runAgentsAutoUpdate(
 			jobsDir,
 			{ kind: "agents-update" },
 			IMAGE_JOB_SYSTEM_REQUESTER,
+			log,
 		);
 		return decision;
 	} finally {
@@ -129,7 +131,7 @@ export function startAgentsAutoUpdate(options: {
 	const { db, logger, jobsDir, imagesDir } = options;
 	const tick = async (): Promise<void> => {
 		try {
-			const decision = await runAgentsAutoUpdate(db, jobsDir, imagesDir);
+			const decision = await runAgentsAutoUpdate(db, jobsDir, imagesDir, logger);
 			if (decision === "start") logger.info("nightly coding agents update requested");
 		} catch (e) {
 			logger.error({ error: errorMessage(e) }, "coding agents auto-update error");

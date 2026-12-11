@@ -12,8 +12,14 @@ import {
 	type PublishedReleasesFile,
 } from "@portikus/contracts";
 import { type Database, recordAudit } from "@portikus/db";
+import type { Logger } from "@portikus/observability";
 import type { Kysely } from "kysely";
-import { listDir, readJson, writeRequestFile } from "../job-files.js";
+import {
+	listDir,
+	readJson,
+	sweepTempRequests,
+	writeRequestFile,
+} from "../job-files.js";
 
 const REQUEST_FILE = /^request-([0-9a-f-]{36})\.json$/;
 
@@ -104,7 +110,7 @@ export function newerCodingAgentsOf(
 }
 
 /**
- * Write one request file and its `image.job_requested` row. The caller holds
+ * Write one `image.job_requested` row and its request file. The caller holds
  * `imageJobLock` and has checked that no job waits or runs.
  */
 export async function queueImageJob(
@@ -112,6 +118,7 @@ export async function queueImageJob(
 	jobsDir: string,
 	request: ImageJobRequest,
 	requestedBy: string,
+	log: Pick<Logger, "error">,
 ): Promise<ImageJobView> {
 	const file: ImageJobRequestFile = {
 		id: randomUUID(),
@@ -119,16 +126,30 @@ export async function queueImageJob(
 		requestedBy,
 		request,
 	};
-	await writeRequestFile(jobsDir, file, 0o640);
-	await recordAudit(db, {
+	const audit = {
 		actor:
 			requestedBy === IMAGE_JOB_SYSTEM_REQUESTER
 				? IMAGE_JOB_SYSTEM_REQUESTER
 				: `user:${requestedBy}`,
 		target: file.id,
 		action: "image.job_requested",
-		result: "ok",
-		metadata: request,
-	});
+	};
+	// The row comes first: the root job may pick the file up at once, so no
+	// request it can run is ever without one (SPEC.md section 24.11).
+	await recordAudit(db, { ...audit, result: "ok", metadata: request });
+	try {
+		await sweepTempRequests(jobsDir);
+		await writeRequestFile(jobsDir, file, 0o640);
+	} catch (error) {
+		// Under the same job ID, so the row above is not read as a job that ran.
+		await recordAudit(db, {
+			...audit,
+			result: "failed",
+			metadata: { kind: request.kind },
+		}).catch((e) =>
+			log.error({ err: e }, "could not audit a failed image job request"),
+		);
+		throw error;
+	}
 	return queuedView(file);
 }
