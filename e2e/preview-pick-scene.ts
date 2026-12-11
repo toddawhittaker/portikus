@@ -117,9 +117,17 @@ export async function startPicking(page: Page, agent?: string): Promise<void> {
 	await expect(layer(page)).toBeVisible();
 }
 
-/** The preview tab again, after a pick moved the view to an agent. */
+/**
+ * The preview tab again, after a pick moved the view to an agent. The view
+ * moves only once every file has arrived, and the Markdown arrives before the
+ * picture, so a pick's folder can be read while the move is still to come.
+ * Wait for the move first, or it lands after the click and hides the preview.
+ */
 export async function backToPreview(page: Page): Promise<void> {
-	await page.getByRole("tab", { name: /^Preview/ }).click();
+	const tab = page.getByRole("tab", { name: /^Preview/ });
+	await expect(tab).toHaveAttribute("aria-selected", "false");
+	await tab.click();
+	await expect(tab).toHaveAttribute("aria-selected", "true");
 	await expect(page.getByTestId("preview-frame")).toBeVisible();
 }
 
