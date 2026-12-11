@@ -372,14 +372,18 @@ export function FileTreePane({
 				} catch (error) {
 					// A clash is the one failure with an obvious next step.
 					if (!replace && isFileExists(error)) {
-						toast.show({
+						// Choosing Replace answers the question, so the toast goes with it.
+						const dismiss = toast.show({
 							...fileErrorToast(error),
 							actions: (
 								<Button
 									size="sm"
 									variant="secondary"
 									data-testid="upload-replace"
-									onClick={() => void uploadOne(dir, file, true)}
+									onClick={() => {
+										dismiss();
+										void uploadOne(dir, file, true);
+									}}
 								>
 									Replace
 								</Button>
