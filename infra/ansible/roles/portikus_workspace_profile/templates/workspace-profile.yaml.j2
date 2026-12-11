@@ -30,8 +30,10 @@ devices:
   # The bridge has no IPv6, so IPv6 filtering drops every IPv6 frame the
   # workspace sends, link-local included, without relying on the host's
   # bridge netfilter switch (SPEC.md 24.4).
-  # The bandwidth limits keep one workspace from filling the VM's uplink
-  # (docs/CAPACITY.md).
+  # The bandwidth limits keep one workspace from filling the VM's uplink,
+  # and the root disk's read and write limits, which the controller puts on
+  # the home, Docker and recovery volumes too, keep one from filling the
+  # shared disk (docs/CAPACITY.md).
   eth0:
     type: "nic"
     nictype: "bridged"
@@ -46,6 +48,8 @@ devices:
     pool: "{{ incus_storage_pool_name }}"
     path: "/"
     size: "{{ workspace_root_disk_quota }}"
+    limits.read: "{{ workspace_disk_io_limit }}"
+    limits.write: "{{ workspace_disk_io_limit }}"
   # The workspace agent ships in the portikus Debian package on the VM and is
   # bind-mounted read-only, so a container never carries its own copy and an
   # upgrade is a package upgrade plus a restart.  With isolated idmaps the

@@ -75,7 +75,14 @@ export const PROFILE_DEVICES: Record<string, Record<string, string>> = {
 		"limits.ingress": "100Mbit",
 		"limits.egress": "100Mbit",
 	},
-	root: { type: "disk", path: "/", pool: "mypool", size: "10GiB" },
+	root: {
+		type: "disk",
+		path: "/",
+		pool: "mypool",
+		size: "10GiB",
+		"limits.read": "50MB",
+		"limits.write": "50MB",
+	},
 	agent: {
 		type: "disk",
 		source: "/usr/lib/portikus/workspace-agent",

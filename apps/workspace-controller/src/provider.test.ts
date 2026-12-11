@@ -410,6 +410,8 @@ test("create sends both disk devices in one POST and returns created", async () 
 		pool: "mypool",
 		source: "ws-test-recovery",
 		path: "/var/lib/portikus/recovery",
+		"limits.read": "50MB",
+		"limits.write": "50MB",
 	});
 	const volumes = requests
 		.filter((r) => r.method === "POST" && r.url.includes("/volumes/custom"))
@@ -1208,7 +1210,14 @@ interface FakeIncus {
 }
 
 function disk(source: string, diskPath: string): Record<string, string> {
-	return { type: "disk", pool: "mypool", source, path: diskPath };
+	return {
+		type: "disk",
+		pool: "mypool",
+		source,
+		path: diskPath,
+		"limits.read": "50MB",
+		"limits.write": "50MB",
+	};
 }
 
 function fakeIncus(): FakeIncus {
