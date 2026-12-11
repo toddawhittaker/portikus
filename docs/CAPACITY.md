@@ -286,13 +286,13 @@ The value was measured on the rehearsal VM (8 vCPUs, the thin pool on a 100 GB v
 
 | Peer action | No load | Load, no limit | Load, 50 MB/s limit |
 |---|---|---|---|
-| Sign-in | 8, 27 | 4, 180 | 4, 17 |
-| Save a file | 12, 39 | 6, 189 | 6, 52 |
-| Open a terminal and echo | 126, 192 | 421, 2015 | 72, 368 |
-| 1 MiB synchronous write | 122, 325 | 2212, 5926 (7 of 64 over 5 s) | 140, 503 |
-| Abusive workspace's total throughput | | about 980 MiB/s, 4,900 IOPS | about 180 MiB/s, 1,100 IOPS |
+| Sign-in | 8, 27 | 4, 180 | 4, 11 |
+| Save a file | 12, 39 | 6, 189 | 6, 122 |
+| Open a terminal and echo | 126, 192 | 421, 2015 | 65, 2154 |
+| 1 MiB synchronous write | 122, 325 | 2212, 5926 (7 of 64 over 5 s) | 100, 1787 (none over 5 s) |
+| Abusive workspace's total throughput | | about 980 MiB/s, 4,900 IOPS | about 170 MiB/s, 1,000 IOPS |
 
-Without a limit, the API's own actions stayed within 5 seconds, but a neighbour's disk work slowed about twentyfold and passed 5 seconds. With the limit, every peer action stayed near its unloaded time. 50 MB/s is twice the workspace's 200 Mbit/s network limit, so a download, a `docker pull` or an `npm install` is still limited by the network rather than the disk.
+The limited run is the deployed controller and profile: both workspaces got the limit on all four volumes when they were created. Without a limit, the API's own actions stayed within 5 seconds, but a neighbour's disk work slowed about twentyfold and passed 5 seconds. With the limit, the neighbour's synchronous write stayed under 2 seconds and every action within 5 seconds. Opening a terminal peaked at about 2 seconds with and without the limit, so its worst case comes from something other than disk throughput. 50 MB/s is twice the workspace's 200 Mbit/s network limit, so a download, a `docker pull` or an `npm install` is still limited by the network rather than the disk.
 
 The heavy security tests check this. Workspaces `a` and `b` each fill their CPUs and write to disk for 45 seconds, while `/health` through the edge and a terminal echo in `b` must each answer within one second. This contends the platform only when the two workspaces' CPUs cover the whole VM, as on the retired pilot VM's 4 vCPUs.
 
