@@ -351,7 +351,7 @@ export function registerAdminImageRoutes(
 				return sendError(reply, refused.status, refused.code, refused.message);
 			}
 
-			const job = await queueImageJob(db, jobsDir, wanted, admin.id);
+			const job = await queueImageJob(db, jobsDir, wanted, admin.id, request.log);
 			return reply.status(202).send(job);
 		} finally {
 			imageJobLock.held = false;

@@ -415,7 +415,8 @@ dbDescribe("PUT /admin/docker/settings", () => {
 			.where("id", "=", 1)
 			.executeTakeFirstOrThrow();
 		expect(row.docker_ghcr_enabled).toBe(true);
-		expect(await dockerAudits()).toEqual([]);
+		// The row came first, so a failed row under the same action says it did not run.
+		expect((await dockerAudits()).map((a) => a.result)).toEqual(["ok", "failed"]);
 	});
 
 	test("a field left out keeps its saved value", async () => {
