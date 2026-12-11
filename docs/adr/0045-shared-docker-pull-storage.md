@@ -3,7 +3,7 @@
 - **Status**: Accepted (Epic 26)
 - **Date**: 2026-09-30
 - **References**: SPEC.md sections 16.2, 16.4, 16.6, 20.1, 23.6 and 24.5;
-  STACK.md section 2; ADRs 0021, 0030 and 0038; issue #840
+  STACK.md section 2; ADRs 0021, 0030 and 0027; issue #840
 
 ## Context
 
@@ -65,7 +65,7 @@ shared-cache availability note (SEC5) are in SPEC.md section 24.5.
   each copy rewrites ownership: about 7 seconds and extra disk.
 - **A newer registry, Harbor or a caching proxy in front** (for a size cap
   or to hide `/v2/_catalog`). More moving parts and not in Debian; Caddy
-  in front was already ruled out for workspace traffic in ADR 0038.
+  in front was already ruled out for workspace traffic in ADR 0027.
 - **ghcr.io cache off by default** (the spike's advice). Rejected by Todd
   for the reason in item 3.
 - **Swapping existing workspaces to a newer seed.** Would replace a
@@ -90,3 +90,5 @@ shared-cache availability note (SEC5) are in SPEC.md section 24.5.
   Docker data must suit the workspace image's Docker version.
 
 **Amended 2026-12-03 by #2421:** the Docker Hub credential, if set, must be a public-read-only token, and configuration refuses a token that can read a private repository. The cache serves public repositories only (SPEC.md sections 16.6 and 24.5).
+
+**Amended 2026-12-11:** the record cited ADR 0038 for ruling out Caddy in front of workspace traffic. The ADR that rejects a Caddy forward proxy is 0027, and the two citations above now name it.

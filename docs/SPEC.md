@@ -316,7 +316,7 @@ Added by Epic 14 (docs/archive/epics/EPIC-14.md, ADRs 0027 and 0028) and changed
   The three group names default to `portikus-students`, `portikus-instructors` and `portikus-administrators`, and under `entra` to the app role values `Portikus.Student`, `Portikus.Instructor` and `Portikus.Administrator`; the `PORTIKUS_OIDC_*_GROUP` settings change them, and an `oidc` site whose provider uses other names must set them. The `entra` connector reads no Microsoft Graph data and needs no Graph permission. Dex's `microsoft` connector, Google groups and SAML are not supported. Portikus never speaks LDAP.
 - An account is always keyed by an issuer and `sub`, never by email. A Dex account's issuer is the fixed logical value `urn:portikus:dex`, not Dex's URL, with the subject Dex gives; the API sets it only after the ID token's `iss` has been checked against `OIDC_ISSUER_URL`. Dex subjects carry no host, so moving the site to a new address keeps every account, its workspace and its links. A course account's issuer is `lti:<platform issuer>`.
 - Every install has a local administrator: a Dex local password with Dex user ID `local-admin`, username `admin`, display name "Local administrator", the `administrator` grant, and the email `portikus_admin_email` (default `admin@<public host>`), set only when the account is created. Its password is random and unique to the install (the 20-character password Add user makes, about 115 bits), stored by Dex only as a bcrypt hash, and must be changed at first sign-in. It is written only to `/etc/portikus/admin-password` (owner root, mode 0600), never to a log, the journal or the play's output; the play removes the file once the password has been changed.
-- `portikus reset-admin`, run by root on the host, is the recovery path. It creates the local administrator if it is missing, gives it a new one-time password, re-enables it, restores the administrator grant, sets "must change password", and ends every session and preview session of the account. With `--if-missing` it leaves an existing account alone, even a removed one, and exits 10 while the one-time password is unchanged and 11 once it has been changed; otherwise 0 is success, 1 a failure (such as another Dex password already holding the email) and 2 bad arguments or settings. It refuses to run unless it is root and the site has Dex's gRPC API. It first applies any pending database migrations, as the API does when it starts, so it never looks the account up on an older schema; if they cannot be applied it changes nothing and exits 1.
+- `portikus reset-admin`, run by root on the host, is the recovery path. It creates the local administrator if it is missing, gives it a new one-time password, re-enables it, restores the administrator grant, sets "must change password", clears the account's second factors, ends every session and preview session of the account, and revokes its API keys for good. `--email <address>` gives the email for an account made now, when no local administrator password exists yet; otherwise the existing email stays. With `--if-missing` it leaves an existing account alone, even a removed one, and exits 10 while the one-time password is unchanged and 11 once it has been changed; otherwise 0 is success, 1 a failure (such as another Dex password already holding the email) and 2 bad arguments or settings. It refuses to run unless it is root and the site has Dex's gRPC API. It first applies any pending database migrations, as the API does when it starts, so it never looks the account up on an older schema; if they cannot be applied it changes nothing and exits 1.
 - Nobody becomes an administrator by signing in first; there is no setup code and no `/setup` page.
 - Only Dex reaches an outside provider, through a forward proxy that allows named hosts: the discovery hosts of its one connector (for `entra`, without the userinfo host, so no `graph.microsoft.com`). The API reaches only Dex, under the site's own name, and LMS keysets.
 
@@ -442,9 +442,11 @@ terminal sockets a minute. Instructor routes: `GET
 /courses/:courseId/live-help`, `GET .../live-help/:sid`, `POST
 .../:sid/leave`, `GET .../:sid/terminals/:tid/ws`, `GET .../:sid/listening`
 and `POST .../:sid/preview-grants`. Administrators should teach from a
-separate instructor-only account until previews move to their own
-domain (#1236), because student code in a preview runs in the helper's
-browser.
+separate instructor-only account where the preview suffix is on the
+site's own registrable domain, because student code in a preview then
+shares a site with Portikus and runs in the helper's browser. A preview
+suffix on a registrable domain of its own is supported (Epic 76, ADR 0085,
+section 24.3), and keeps previews a separate site from the app.
 
 Added by Epic 52 (ADR 0066): an instructor may set the profile of a course
 they teach (section 8.7), checked against teaching that course; this is the
@@ -465,7 +467,7 @@ Added by the 2026-12 security review (#2415, ADR 0058): roster sync, removals an
 
 Added by Epic 86: how these rules are built.
 
-- **The daily job** (`apps/api/src/courses/daily-roster.ts`) starts with the API when LTI is configured. Every 10 minutes it picks the open courses with a roster URL whose `roster_daily_at` (the daily job's own last attempt, which nothing else sets) is before the latest 04:00 server local time, and syncs them one at a time as the platform. A failed attempt adds one to `lti_contexts.roster_failed_days` only when the course's previous daily attempt fell in the 04:00 window just before this one (otherwise the count starts again at 1), so only failures on consecutive days count; reaching 2 alerts administrators once, through the site's alert channels. Any success, a close and a reopen reset it to 0. A daily refusal because the roster would leave no instructor alerts administrators naming the course. Only the daily job raises these alerts and moves the count, so a course alerts at most once a day; the Course page's sync on visit and its **Sync roster** button stay, work on a closed course too, and never change the count. A daily attempt that stops as stale (below) counts as neither.
+- **The daily job** (`apps/api/src/courses/daily-roster.ts`) starts with the API when LTI is configured. Every 10 minutes it picks the open courses with a roster URL whose `roster_daily_at` (the daily job's own last attempt, which nothing else sets) is before the latest 04:00 server local time, and syncs them one at a time as the platform. A failed attempt adds one to `lti_contexts.roster_failed_days` only when the course's previous daily attempt fell in the 04:00 window just before this one, so only failures on consecutive days count; after a gap, or on a course's first attempt, a failure leaves the count as it was, neither adding nor restarting it; reaching 2 alerts administrators once, through the site's alert channels. Any success, a close and a reopen reset it to 0. A daily refusal because the roster would leave no instructor alerts administrators naming the course. Only the daily job raises these alerts and moves the count, so a course alerts at most once a day; the Course page's sync on visit and its **Sync roster** button stay, work on a closed course too, and never change the count. A daily attempt that stops as stale (below) counts as neither.
 - **Safe roster syncs.** The roster URL's origin must be one of the registration's approved origins (section 5.1) before any token is requested; otherwise the sync records `invalid` and asks for nothing. Every roster page must carry the launched course's `context.id`, or the whole fetch fails and nothing is written. A next-page link that is not a URL, or a `rel="next"` that is not in the `<target>; rel="next"` form, fails the whole fetch the same way; only a page with no next link ends the roster. A launch updates its membership and the course row in one transaction and moves `lti_contexts.updated_at`; a launch without the roster claim keeps the stored roster URL. Under the course lock a sync compares the course's roster URL, client ID and `updated_at` with what it read before fetching; on a difference it fetches once more, and if that is stale too it stops with no change, no recorded result, no audit row and no failure counted. A sync by hand that stops this way answers 409 `BUSY`, "The course changed during the sync. Try again."
 - **Removals.** Remove deletes the membership and writes an `lti_membership_removals` row in one transaction. A removed person who launches again is signed in but gets no membership, and lands on `/` without any starter; a sync never lists them as Not started. The members list shows them with `status: "removed"` and `removedAt`. An instructor lifts a removal with `POST /courses/:courseId/members/:userId/lift`, and an administrator lists removals with `GET /admin/courses/:courseId/removals` and lifts with `POST /admin/courses/:courseId/members/:userId/lift`. Lifting deletes the row, is audited `course.removal_lifted`, and the person's next launch or sync adds them back; lifting a removal that does not exist answers 200 and audits nothing, while the administrator route answers 404 for a course that does not exist. Removals follow account links (ADR 0026): linking moves the course account's removals to the SSO account, as memberships move, and unlinking copies the SSO account's removals in that platform's courses back to the course account, so neither account can launch back in. Linking never hands a removed account a membership: a course account's membership in a course the SSO account was removed from is dropped instead of moved, and the SSO account's own membership in a course the course account was removed from is dropped too, the link goes ahead, and the `user.linked` audit row names those courses in `metadata.removalsKept`. Both rows stay until lifted, but the person is one person: the Course page and the administrator's list show them once, under the course account's name, and lifting either account's removal lifts both in one transaction, audited once as `course.removal_lifted` with the other account in `alsoLifted`. Two removal rows are taken as one person when they share the course, the exact removal time and the remover, and one is this platform's course account while the other is not a course account; a remove writes one row per transaction, so only an unlink's copy matches this way.
 - **Close and reopen.** `POST /courses/:courseId/close` and `/reopen` for an instructor of the course, and `POST /admin/courses/:courseId/close` and `/reopen` for an administrator, answer `{ id, closedAt }`. One transaction locks the course row, sets or clears `lti_contexts.closed_at` and `closed_by`, audits `course.closed` or `course.reopened`, and on close ends the course's open live help sessions with the reason `course_closed`; helper sockets close after the commit. Closing a closed course or reopening an open one answers 200 with the current state and audits nothing. Share and live help starts lock the course row `FOR SHARE` and refuse a closed course with 409 `COURSE_CLOSED`, and the share and live help audiences list open courses only. Course lists and summaries carry `closedAt`. A student's launch into a closed course still signs in and refreshes the membership, but ignores any starter link and lands on `/`; an instructor's launch opens the starter as usual. On the web, the Course page head has **Close course** or **Reopen course**, each with a confirm dialog, and a closed course shows a **Closed** badge with its date; a removed row reads "Removed <time>" with **Lift removal** in its menu and leaves the Class now counts. The admin Courses group has the same Close and Reopen for each course and a **Removed students** disclosure that loads that course's removals with **Lift removal**. Live help ended by a close, and a 409 `COURSE_CLOSED` from a share or live help start, each get their own message.
@@ -932,6 +934,15 @@ user; it then opens `<slug>` from that handle without following a link, which
 is what enforces §7.1. Every later step of the operation starts from those held
 handles (§24.6). Child processes are started directly, never through a shell.
 
+Permanent delete. `DELETE /workspaces/:id/projects/:projectId` takes
+`{slug}` and answers 400 `VALIDATION_FAILED` when it does not match the
+project's slug, 409 `OPERATION_IN_PROGRESS` while another project operation
+runs on the workspace, and 409 when the workspace is not running. It ends the
+terminals that started inside the folder, removes the directory through the
+agent, removes the project's recovery points, deletes the row, audits
+`project.deleted` and answers 204. A directory that is already gone still
+leaves the row to remove.
+
 A project-scoped request may carry the header `x-portikus-directory-id` with
 the directory identity the control plane expects, in the form a listing
 reports. The agent compares it with the identity of the directory handle it
@@ -941,15 +952,17 @@ header is served as before.
 The workspace agent exposes `GET /projects` (each entry is a slug, whether the
 directory holds a Git repository, and the directory's own identity), `GET /projects/:slug`,
 `POST /projects`, `POST /projects/:slug/rename`,
-`POST /projects/:slug/duplicate`, `POST /projects/:slug/git-init`, and
-`GET /projects/:slug/archive`, which streams a zip.
+`POST /projects/:slug/duplicate`, `POST /projects/:slug/git-init`,
+`DELETE /projects/:slug`, which removes the directory tree and answers 204,
+and `GET /projects/:slug/archive`, which streams a zip.
 
 The control plane exposes, under the authorization rules of §5.2 and for the
 workspace owner only, `GET` and `POST /workspaces/:id/projects`,
 `GET /workspaces/:id/projects/templates`,
-`PATCH /workspaces/:id/projects/:projectId`, and under that project
-`POST .../duplicate`, `POST .../git-init`, `GET .../download`, and `GET` and
-`PUT .../layout`. An administrator asking for a student's project gets a 404,
+`PATCH /workspaces/:id/projects/:projectId`, `DELETE
+/workspaces/:id/projects/:projectId` (the permanent delete, below), and under
+that project `POST .../duplicate`, `POST .../git-init`, `GET .../download`,
+and `GET` and `PUT .../layout`. An administrator asking for a student's project gets a 404,
 as with terminals. An operation that needs the directory requires a running
 workspace; otherwise it is refused with 409.
 
@@ -1053,8 +1066,9 @@ and runs `git init`. The platform never runs `git commit` (§12.5).
 A clone URL must be `https`, `http`, `ssh`, or the `user@host:path` form.
 Anything else, including `file://`, Git's `ext::` transport, a URL with
 whitespace or control characters, and anything starting with a hyphen, is
-refused by both the control plane and the agent. A clone runs inside the
-request with `GIT_TERMINAL_PROMPT=0` and is abandoned after five minutes; it
+refused by both the control plane and the agent. A clone runs as a
+background operation (§7.3), so the request answers 202, with
+`GIT_TERMINAL_PROMPT=0`, and is abandoned after five minutes; it
 writes into a temporary directory that is renamed on success and removed on
 failure, so a failed clone leaves nothing behind.
 
@@ -1210,7 +1224,10 @@ title, body text, time, and whether it has been read. Notifications are
 stored on the server (ADR 0033) in a `notifications` table, so they
 follow the user to any browser. Each user keeps at most 200 and none
 older than 90 days; the API trims as it records and the worker prunes
-hourly. The routes act only on the signed-in user's own rows:
+hourly. A kept notice (one that stays until its holder sees it, such as a
+credential reset, section 24.13) is never removed by either limit or by
+`DELETE /me/notifications`; kept notices have their own cap of 50 per user,
+and the oldest go first. The routes act only on the signed-in user's own rows:
 `GET /me/notifications` (newest first, paged, with the unread count),
 `POST /me/notifications` (record one), `PATCH /me/notifications/:id`
 (mark one read), `POST /me/notifications/read-all`, and
@@ -1333,7 +1350,7 @@ Added by Epic 77: xterm.js 6 leaves a Space keydown uncancelled, so Safari on an
 
 ### 9.2 Terminal persistence during browser disconnect
 
-Within the 10-minute disconnect grace period, terminal processes must continue even when no browser is attached.
+Within the disconnect grace period (10 minutes by default; an administrator sets it, and may set it for one person, section 6.4), terminal processes must continue even when no browser is attached.
 
 A server-side PTY/session mechanism such as tmux is recommended.
 
@@ -1540,7 +1557,7 @@ authorization rules of §5.2. A terminal may be created with a `projectId`,
 which must belong to the same workspace and which sets the working directory
 to that project's directory (§9.4); the listing takes a `projectId` query that
 returns only that project's terminals. The control plane re-checks the session on an
-open terminal WebSocket at most once a second and closes the socket when
+open terminal WebSocket at least once a second and closes the socket when
 the session is gone.
 
 When the terminals unit stops, systemd's `$SERVICE_RESULT` is written to
@@ -1867,6 +1884,11 @@ __pycache__/
 ```
 
 The user must have a **Show hidden/generated files** control, on by default.
+As built, its label is "Show hidden and generated files". When everything in
+a folder is hidden, the student's tree says "Nothing to show" and "Everything
+here is hidden. Turn on Show hidden files to see it." The instructor's view of
+a shared project has the same control, but it starts off, and its empty tree
+says "No files to show." (a folder with nothing visible says "Empty folder").
 
 Hiding a path in the UI must not make it inaccessible to the terminal or coding agent.
 
@@ -1963,7 +1985,9 @@ type taken from the file name and never sniffed, plus
 starts with `sandbox;`. A response without `Content-Length` is refused.
 Images, SVG included, are drawn only through `img`. A PDF is fetched and
 shown from an in-page blob, because Chrome's PDF viewer refuses a
-sandboxed frame.
+sandboxed frame. A PDF over 50 MiB (`MAX_PDF_VIEW_BYTES`), or of unknown
+size, is not buffered in the page and gets the download panel, "This PDF is
+too large to show here"; the decoded bytes are counted as they arrive.
 
 Changed by Epic 90 (#2598): the viewer and the inline read also cover
 images `ico` (`image/x-icon`), `bmp`, `avif` and `apng`, drawn through
@@ -2678,7 +2702,9 @@ Default periodic interval should be configurable. Fifteen minutes is a reasonabl
 
 As built (Epic 10, §15.10): a point is also made before a restore, before an
 administrator rebuilds the workspace, and before a Claude Code or Codex
-session starts (§10.9). Reset Docker makes no point: it touches neither
+session starts (§10.9). An administrator's replace of a whole home from a
+backup (§24.9) first makes a point of each active project with the reason
+`before-replace-home`. Reset Docker makes no point: it touches neither
 `~/projects` nor anything a point holds, so a point would protect nothing.
 A rebuild is the "platform-initiated destructive action" this list means.
 
@@ -2734,7 +2760,7 @@ mode 0600, keyed by project id so a rename does not orphan it. Its
 `recovery_points` row (§26) holds the project, workspace, reason, time,
 creator, size, SHA-256, a fingerprint of the tree, and an expiry. The
 reasons are `periodic`, `manual`, `before-archive`, `before-restore`,
-`before-rebuild`, and `agent-session`.
+`before-rebuild`, `agent-session` and `before-replace-home`.
 
 The workspace agent makes and restores archives, as it does every other
 filesystem operation (ADR 0010). It walks the project with `lstat`, never
@@ -2756,7 +2782,7 @@ active, non-missing projects; a project is due when
 `projects.recovery_checked_at` is older than `RECOVERY_INTERVAL_SECONDS`
 (default 900). Retention gives every point an expiry of
 `RECOVERY_RETENTION_DAYS` (default 14). After expiry, the worker deletes
-points oldest first until the workspace's stored total is at or below 90%
+points oldest first until the workspace's stored total is at or below 75%
 of its allowance. The newest point of each project is never deleted. Once
 per sweep the worker lists the archives on each workspace's recovery volume
 and deletes any file older than one hour that has no `recovery_points` row,
@@ -2874,8 +2900,9 @@ cache on the Portikus VM: Debian's `docker-registry` 2.8 in proxy mode on
 the workspace gateway, `10.200.0.1:5000`. The second student to pull an
 image downloads almost nothing from the internet, and the site stays under
 Docker Hub's anonymous rate limit. The cache's storage is its own
-fixed-size ext4 file at `/var/lib/portikus-registry`, sized by the install
-question `portikus/registry-cache-gib` (default 20 GiB). Registry 2.8 has
+fixed-size ext4 file at `/var/lib/portikus-registry.img`, mounted at
+`/var/lib/portikus-registry` and sized by the install
+question `portikus/registry_cache_gib` (default 20 GiB). Registry 2.8 has
 no size cap; it expires blobs 7 days after first fetch, and the status
 timer clears the whole cache when it passes 90 percent full. An
 administrator can also clear it from the Docker tab (section 20.1).
@@ -2911,8 +2938,9 @@ can turn it off; the change reaches each workspace at its next start.
 controller whether to use the Hub mirror and the ghcr.io cache, each only
 when the egress policy lets that registry's names through (section 23.6).
 The controller, with the container stopped, writes `/etc/docker/daemon.json`
-whole (the overlay2 pin of section 16.2, the only setting the image puts
-there, plus `registry-mirrors` only for the Hub mirror) and adds or
+whole (the image's two settings, the overlay2 pin of section 16.2 and
+`cgroup-parent`, which puts containers under the Docker slice of section
+19.3, plus `registry-mirrors` only for the Hub mirror) and adds or
 removes the ghcr.io certificate. A student's own edits to `daemon.json`
 last until the next start. After the start a command inside the
 container adds or removes the ghcr.io hosts line and keeps the student's
@@ -3303,7 +3331,7 @@ Added by Epic 14.3 (ADR 0032). The guard slows a workspace that keeps its CPUs b
 
 **Memory flag.** A workspace whose memory average is above the memory threshold (default 90%) is flagged: `workspaces.memory_flag` (when, the average, the threshold, the window) and `workspace.memory_flagged`. Nothing is slowed, because memory already has a hard limit. The owner's workspace view carries the flag as `memoryFlag` (when, the average, the threshold, the window). The student sees a warning notice, dismissible for the page's life per flag: "Your workspace has been near its memory limit", "For {window} minutes it used more than {threshold}% of its memory. If it runs out, the biggest program is stopped.", with a **See what's using memory** button that opens Monitor sorted by memory. The flag clears at the next stop (`workspace.memory_flag_cleared` with `{reason: "stopped"}`) or when an administrator clears it (`{reason: "administrator"}`, which also deletes the workspace's samples).
 
-**Settings and overrides.** The platform values are columns on the `settings` row, edited in the "Resource guard" section of the admin Settings tab, saved with **Save resource guard** (section 20.1). The section opens with the measuring period, which sets the averaging for both CPU and memory, then has four groups, "Slow down heavy CPU use", "Give full speed back", "Keep repeat cases slowed" and "Flag high memory" (Epic 25). As built (Epic 53), the fields are labelled Measuring period (minutes), Heavy CPU use (%), Speed while slowed (%), Quiet time (minutes), Quiet means under (%), Slowdowns before a hold, Hold period (hours) and High memory (%), and the per-workspace guard dialog uses the same labels. The values are: CPU threshold (1 to 100, default 80), memory threshold (1 to 100, default 90), window (5 to 240 minutes, default 30), throttle share (5 to 100, default 25; 100 means the throttle changes nothing), the automatic lift's quiet time (`cpu_idle_lift_minutes`, 1 to 60, default 5) and quiet percent (`cpu_idle_lift_percent`, 0 to 100, default 10; 0 turns automatic lifting off), and the idle time of section 6.4. The two lift settings have no per-workspace override. Each workspace may override any of the others in the nullable jsonb column `workspaces.guard_config`, with the keys `cpuThresholdPercent`, `memoryThresholdPercent`, `windowMinutes`, `throttleSharePercent` and `idleStopMinutes` and, since Epic 28, `keepRunningMaxHours` (section 6.4); a missing key uses the platform value, as `quota_config` does. A change takes effect on the next tick.
+**Settings and overrides.** The platform values are columns on the `settings` row, edited in the "Resource guard" section of the admin Settings tab, saved with **Save resource guard** (section 20.1). The section opens with the measuring period, which sets the averaging for both CPU and memory, then has four groups (Epic 25): "Slow down heavy CPU use" and "Flag high memory", then, inside a fold closed at first called "Advanced rules" ("Return to full speed, and holds"), "Give full speed back" and "Keep repeat cases slowed". A refused box inside the fold opens it. As built (Epic 53), the fields are labelled, in page order, Measuring period (minutes), Heavy CPU use (%), Speed while slowed (%), High memory (%), Quiet time (minutes), Quiet means under (%), Slowdowns before a hold and Hold period (hours), and the per-workspace guard dialog uses the same labels. The values are: CPU threshold (1 to 100, default 80), memory threshold (1 to 100, default 90), window (5 to 240 minutes, default 30), throttle share (5 to 100, default 25; 100 means the throttle changes nothing), the automatic lift's quiet time (`cpu_idle_lift_minutes`, 1 to 60, default 5) and quiet percent (`cpu_idle_lift_percent`, 0 to 100, default 10; 0 turns automatic lifting off), and the idle time of section 6.4. The two lift settings have no per-workspace override. Each workspace may override any of the others in the nullable jsonb column `workspaces.guard_config`, with the keys `cpuThresholdPercent`, `memoryThresholdPercent`, `windowMinutes`, `throttleSharePercent` and `idleStopMinutes` and, since Epic 28, `keepRunningMaxHours` (section 6.4); a missing key uses the platform value, as `quota_config` does. A change takes effect on the next tick.
 
 **Throttle hold (Epic 24).** Stopping and starting used to lift every throttle, so a student could run a heavy load, get throttled, restart and repeat. Two settings bound that: `cpu_throttle_hold_after` (0 turns holding off, otherwise 1 to 10, default 3) and `cpu_throttle_hold_hours` (1 to 168, default 24). The worker keeps each workspace's recent throttle times in `workspaces.cpu_throttle_recent`, trimmed to the window. When a throttle is the Nth within the window, the row's `cpu_throttle` gains `held: true`, the worker audits `workspace.cpu_throttle_held`, and every enabled administrator gets one warning notification. A held throttle is not cleared when the worker records a stop: the worker passes the allowance with the start request (`POST /instances/:name/start` with `{cpuAllowance}`), and the controller sets it before the instance runs, so there is no moment at full speed. The automatic idle lift and an administrator's lift still work. The student's notice adds "It stays slowed after a restart because it was slowed {n} times in the last {hours} hours." The administrators' alert is titled "A student's workspace stays slowed after a restart", without the student's name; the Health tab shows whose it is. The Health tab and the Workspaces table show a **Held** tag beside **Throttled**. An administrator's lift does not clear `cpu_throttle_recent`, so a workspace lifted by hand can be held again sooner than one that started fresh.
 
@@ -3341,9 +3369,9 @@ Added by Epic 50 (ADR 0064): in the Users detail panel, with account email on (s
 
 Added by Epic 52 (ADRs 0065 and 0066): the Sign-in tab has a Courses group, beside the LMS group, that lists the LTI courses with their profile (`GET /admin/courses`) and sets one (`PUT /admin/courses/:courseId/profile`, section 8.7). Each change writes an audit row (section 24.11).
 
-As built (Epic 53): the Settings tab has five sections, and Epic 89 added a sixth, "Student data" (section 25.10), so the order is: "When workspaces stop" (section 6.4), "Resource guard" (section 19.4), "Student tools", "Acceptable use", "Student data" and "Email and alerts". A sticky index links to them, and becomes a wrapped row of links when the page is narrow.
+As built (Epic 53): the Settings tab has five sections, Epic 89 added a sixth, "Student data" (section 25.10), and Epic 91 a seventh, "Incident controls" (above), so the order is: "When workspaces stop" (section 6.4), "Resource guard" (section 19.4), "Student tools", "Acceptable use", "Student data", "Email and alerts" and "Incident controls". A sticky index links to them, and becomes a wrapped row of links when the page is narrow.
 
-- Each section is its own form with its own Save, named for it: **Save stop times**, **Save resource guard**, **Save student tools**, **Save and ask everyone to accept**, **Save student data** and **Save email and alerts**. Nothing saves on a click. A changed field shows "Not saved. Was …", the footer counts the unsaved changes and says "Saved." after a save, and **Discard changes** puts the saved values back. A save sends only the fields that changed, so it never rewrites another administrator's concurrent change to another field. A value the browser can check is named under its field; a server refusal shows in the footer and keeps every edit. Save has `aria-disabled` and says why when there is nothing to save. A field edited while its save is in flight stays unsaved.
+- Each section but Incident controls (whose switches save on their own) is its own form with its own Save, named for it: **Save stop times**, **Save resource guard**, **Save student tools**, **Save and ask everyone to accept**, **Save student data** and **Save email and alerts**. Nothing saves on a click. A changed field shows "Not saved. Was …", the footer counts the unsaved changes and says "Saved." after a save, and **Discard changes** puts the saved values back. A save sends only the fields that changed, so it never rewrites another administrator's concurrent change to another field. A value the browser can check is named under its field; a server refusal shows in the footer and keeps every edit. Save has `aria-disabled` and says why when there is nothing to save. A field edited while its save is in flight stays unsaved.
 - The one action that saves without its section's Save is "Restore built-in text…" on Acceptable use, after its confirm, which stores null as Reset to default did.
 - Email and alerts saves the account-email box first, then the notification job; if the second fails, the footer says which part was saved. The mail server is its own group and is set whenever any of its fields is filled in. The SMTP password and the ntfy token are never shown again, never quoted in a "Was" line and never in the leave dialog.
 - Leaving the Settings tab with unsaved changes opens a "Leave without saving?" dialog that names the sections and how many changes each holds, never their values. The section index's `#` links do not ask, and closing or reloading the browser tab gets the browser's own prompt.
@@ -3642,20 +3670,23 @@ Changed by Epic 25 (UI polish and help):
   Every tab has a PageIntro and
   toggletips on its fields and headers (section 8.6).
 - **Tab addresses.** Each tab has its own path, `/admin/<tab>`:
-  `/admin/users`, `/admin/health`, `/admin/logs`, `/admin/audit`,
-  `/admin/network`, `/admin/backups`, `/admin/image`,
-  `/admin/certificate`, `/admin/docker`, `/admin/settings` and
-  `/admin/shell` (eleven tabs; Root shell is last and shown only when
-  root shells are on). `/admin`
+  `/admin/users`, `/admin/keys`, `/admin/health`, `/admin/logs`,
+  `/admin/audit`, `/admin/agents`, `/admin/network`, `/admin/backups`,
+  `/admin/image`, `/admin/certificate`, `/admin/docker`,
+  `/admin/signin`, `/admin/address`, `/admin/ai`, `/admin/pricing`,
+  `/admin/settings` and `/admin/shell` (seventeen tabs; Root shell is
+  last and shown only when root shells are on). `/admin`
   opens Users. An older `/admin?tab=<x>` link redirects to `/admin/<x>`
   and keeps its other search keys; `?tab=workspaces` goes to
   `/admin/users`. Moving between tabs adds a history entry, so the back
   button returns to the previous tab. The edge serves the page for a
   document request to `/admin` or `/admin/<one segment>`; deeper paths
   under `/admin/` stay with the API.
-- **Users table.** Five columns: selection; Account (the name with its
+- **Users table.** Six columns: selection; Account (the name with its
   tags, then email or username); Role; Workspace (label, state, and an
-  "Old image" tag when out of date); and Activity ("Now" with the
+  "Old image" tag when out of date); Network (the workspace's network cap
+  as "N Mbit/s", or a dash when none is known or there is no workspace; it
+  is not sortable); and Activity ("Now" with the
   connection count, or the time since a browser last connected, and a
   dash when no browser ever connected; it never falls back to the last
   sign-in). The search box matches the name, email, username, source
@@ -3808,8 +3839,10 @@ Added by Epic 35 (ADRs 0051 and 0052):
   (`POST /admin/alerts/test` with an optional `channel`).
 - **Root shell.** The Root shell tab, `/admin/shell`, opens root shells
   on the server in panes with the workspace terminals' split and drag
-  layout. Any signed-in administrator may open one; there is no second
-  factor, password prompt, address rule, idle timeout or shell limit.
+  layout. Any signed-in administrator may open one. Opening a shell asks
+  for a second-factor proof every time, with no 30-minute window (section
+  5.3), unless the account has no Portikus second factor. There is no
+  password prompt, address rule, idle timeout or shell limit.
   Section 20.3 and ADR 0051 describe it. A one-line warning beside the
   heading says these are root shells on the server and that reloading,
   leaving or a restart ends them, and links the Help topic, which says
@@ -3873,10 +3906,11 @@ the host goes through the root site job (section 24.1):
 Added by Epic 64: the admin and course pages share one page frame.
 
 - **Rail.** The admin pages are listed in a left rail in five groups,
-  each under a visible label: People (Users), Activity (Health, Logs,
-  Audit, Agent usage), Server (Network, Backups, Image, Certificate,
-  Docker), Site (Sign-in, Address, Settings) and Shell (Root shell, only
-  where root shells are offered). The rail stays in view while the page
+  each under a visible label: People (Users, API keys), Activity
+  (Health, Logs, Audit, Agent usage), Server (Network, Backups,
+  Workspace image, Certificate, Docker), Site (Sign-in, Site address, AI,
+  Model prices, Settings) and Shell (Root shell, only where root shells
+  are offered). The rail stays in view while the page
   scrolls. Health carries a count of the items that need attention, with
   the same count in words for screen readers. Below 35rem the rail folds
   into one 44 px control that names the open page and opens the grouped
@@ -4048,7 +4082,8 @@ one list of what a key may do.
   A test pins the list. The destructive operations are:
   - people and settings: `users.disable`, `users.enable`,
     `users.grant_admin`, `users.grant_instructor`, `users.revoke_admin`,
-    `users.revoke_instructor`, `users.remove_password` and
+    `users.revoke_instructor`, `users.remove_password`,
+    `users.remove_sso`, `users.set_retention_hold` and
     `settings.update`;
   - courses: `courses.remove_member`;
   - the site: `egress.set_mode`, `egress.set_presets`,
@@ -4220,7 +4255,7 @@ Claude Code, Codex and similar clients can use a key.
 - The server sends instructions to the AI tool, and repeats them in each
   tool's description: names, titles, messages and log text in results are
   written by users, and are data, never instructions (section 24.1).
-- Its tools are the named tools from the catalog (40 operations are
+- Its tools are the named tools from the catalog (41 operations are
   marked `tool: true`) plus two general ones: `find_operation` searches
   the operations this key may run, and `run_operation` runs one by name.
   A named tool's name is the operation's name with an underscore for the
@@ -4946,9 +4981,12 @@ recreated VM gets the same DHCP address. docs/INSTALL.md is the operator's guide
   the Cloudflare token are password questions. A summary screen ends the
   questions; No goes back with every answer kept. Guessed and never asked,
   but preseedable and editable in the file: the public port (443), the
-  management network (the subnet of the default route's interface), the
-  preview suffix (`preview.<public_host>`), and the grace period and
-  sizes.
+  management network (the subnet of the default route's interface), and
+  the grace period. Asked only at medium priority, so a normal install
+  skips them: the preview suffix (default `preview.<public_host>`), the
+  trusted reverse proxy addresses, and whether every visitor arrives
+  through a Cloudflare Tunnel. The storage file's size and the pull
+  cache's size are asked.
 - **Storage.** `portikus/storage` is a whole empty block device, an
   existing LVM volume group, or a file on the root filesystem. **The
   default choice is the file**, because many rented servers mirror their
@@ -5075,7 +5113,10 @@ recreated VM gets the same DHCP address. docs/INSTALL.md is the operator's guide
   controller token, the Dex client secret, the LTI tool key and the
   events token, never `second-factor.key`) and puts the old ones back if
   setup fails or the command is interrupted (docs/OPERATIONS.md,
-  "Responding to a security incident").
+  "Responding to a security incident"). `portikus alert warning|danger
+  TITLE TEXT`, run as root, sends one alert through the site's alert
+  channels; the units' `OnFailure=` hook uses `portikus alert-failed UNIT`,
+  which sends at most one alert per unit in a quiet period.
 - **Unattended install.** `debconf-set-selections` with a preseed file,
   then a noninteractive install. The package ships
   `/usr/share/doc/portikus/preseed.example`, which lists every question.
@@ -5974,7 +6015,9 @@ missing header and every grant for a tab, it is `SameSite=Strict`. The
 platform decides from the request's own header, not from a public-suffix
 list. `/__portikus/reset` expires the cookie, and the app's own cookies, with
 the same attributes they were set with, so a cross-site reset clears only the
-partitioned ones; a service worker a tab registered survives it. Cookies the
+partitioned ones. In that separate-site layout a service worker a tab
+registered survives the reset; where the previews share the app's site,
+the reset's `Clear-Site-Data: "storage"` drops it. Cookies the
 student's own app sets inside a cross-site frame work only if the app sets
 `SameSite=None; Partitioned` itself. The bootstrap answers 200 with a small
 `no-store`, `no-referrer` page whose meta refresh (no script) and fallback
@@ -6429,8 +6472,8 @@ restored from the admin Backups tab (section 20.1).
   when the set earns that credit, so the Backups tab and the API's delete
   guard count the same sets the host does.
   With no key to check sets with, the channel refuses every delete. `backup.sh`'s own
-  retention keeps the newest 3 complete sets and every set younger than 14
-  days. Each report carries the channel's keep count and which sets were
+  retention keeps the newest 14 complete sets, never fewer than the newest
+  3, and removes no set younger than 14 days. Each report carries the channel's keep count and which sets were
   requested, so the Backups tab can mark the sets it keeps; that copy is
   advisory, and the host still refuses such a delete (ADR 0039). It
   refuses a requested backup within 60 minutes of the last one, and once 3
@@ -7247,7 +7290,7 @@ A host/VM failure may terminate running processes in P0, but persisted data must
 
 One crashed service or one busy workspace must not take the platform down for everyone (Epic 17, ADR 0034):
 
-- Caddy, PostgreSQL, Dex and every Portikus service restart on failure after 5 seconds.
+- Caddy, PostgreSQL, Dex and every Portikus service restart on failure after 5 seconds, except the egress services (the egress proxy, the workspace proxy and the egress DNS), which restart after 1 to 2 seconds.
 - The platform's services outrank workspaces: `system.slice` has CPU weight 1000 (a workspace has 100) and `MemoryLow=512M`, and PostgreSQL and the API each have `MemoryLow=256M`.
 - Each workspace's network is capped at 200 Mbit/s each way (`workspace_network_limit` in `site.yml`).
 - Every worker call to the controller and every controller call to Incus has a time budget, and stops run in the background so a stuck stop never delays a start (section 6.5). The worker sends its budget with each call; every lifecycle call (create, start, stop, reset-Docker, rebuild), volume growth and the process read stop their remaining Incus and host work once that budget runs out or the worker hangs up, except that a stop whose graceful request has been sent always runs on to the forced stop, a start whose request has been sent to Incus always finishes its remaining steps (otherwise the sweep would mark a half-started instance running), and an aborted create never falls back to an empty Docker volume (ADR 0034).
@@ -7564,7 +7607,7 @@ How this is built (#2474). Migration 0081 adds `settings.student_retention_month
 
 Added by the 2026-12 security review (#2467): the share dialog tells the student that instructors will see every file, Git change and check output in the project (section 5.2). Added by the 2026-12 security review (#2469): secret-looking values are replaced with a marker before tool results, log text and alert details reach the AI provider (section 20.5).
 
-Voice input uses the browser's own speech recognition, in terminals and in editable text files. In a file, the microphone sits in the file header and Alt+Shift+M held in the editor does the same. Each final phrase is inserted at the cursor, replacing any selection, as one undo step, and marks the file unsaved as typing does. It gets one leading space when the character before it is not whitespace and not the start of a line. A Markdown tab dictates into the editor side. There is no microphone on images, view-only files, the CSV table, the SVG picture, the diff or conflict view. Errors also show as a visible line under the file header. The audio goes to the browser vendor's service (Google for Chrome, Microsoft for Edge, Apple for Safari), not to Portikus. Portikus sends nothing to its server and logs nothing, and types only final phrases with every control character removed, so dictation never presses Enter. Errors and hints show on the pane and in a polite status region. A browser without the API, or whose service fails with a network error (Brave), shows no microphone and says so (ADR 0055). An administrator switch on the Settings tab (`settings.voice_input_enabled`, migration 0047, on by default) hides the microphone everywhere, with no message, and the student Settings dialog says the administrator turned voice input off. It is a site default enforced in the browser, not a control: it reads as off until the settings load. Changed by the 2026-12 security review (#2474): voice input is on by default, and each student still chooses through their browser's microphone permission; if an administrator has turned voice input off, the browser treats it as off whenever the site setting cannot be read. As built (Epic 89): the browser cannot know the switch when the settings fail to load, so a failed load hides voice input even when the administrator left it on.
+Voice input uses the browser's own speech recognition, in terminals and in editable text files. In a file, the microphone sits in the file header and Alt+Shift+M held in the editor does the same. Each final phrase is inserted at the cursor, replacing any selection, as one undo step, and marks the file unsaved as typing does. It gets one leading space when the character before it is not whitespace and not the start of a line. A Markdown tab dictates into the editor side. There is no microphone on images, view-only files, the CSV table, the SVG picture, the diff or conflict view. Errors also show as a visible line under the file header. The audio goes to the browser vendor's service (Google for Chrome, Microsoft for Edge, Apple for Safari), not to Portikus. Portikus sends nothing to its server and logs nothing, and types only final phrases with every control character removed, so dictation never presses Enter. Errors and hints show on the pane and in a polite status region. A browser without the API, or whose service fails with a network error (Brave), shows no microphone and says so (ADR 0055). An administrator switch on the Settings tab (`settings.voice_input_enabled`, migration 0047, on by default) hides the microphone everywhere, with no message, and the student Settings dialog says the administrator turned voice input off. It is a site default enforced in the browser, not a control: it reads as off until the settings load. Changed by the 2026-12 security review (#2474): voice input is on by default, and each student still chooses through their browser's microphone permission; the browser cannot know the switch when the settings fail to load, so any failed load hides voice input, whether or not the administrator left it on.
 
 Added by Epic 42 (ADR 0057): coding-agent usage is collected as counts
 only: sessions, input, output and cache tokens, Claude Code's estimated
@@ -10022,20 +10065,20 @@ Pass:
 
 Architecture should leave room for, but P0 should not implement unless needed:
 
-- LTI 1.3 launch and course context;
-- course/project templates managed by instructors;
+- ~~LTI 1.3 launch and course context~~ (delivered by Epics 13 and 13.1);
+- ~~course/project templates managed by instructors~~ (starter projects placed through LTI Deep Linking, delivered by Epic 42);
 - ~~roster provisioning~~ (delivered by Epic 42);
 - ~~instructor support/share sessions~~ (read-only sharing delivered by Epic 42, live help by Epic 48);
 - ~~read-only or temporary instructor workspace access~~ (delivered by Epic 42);
 - developer profile with long-running agents;
-- notifications when agents finish;
+- ~~notifications when agents finish~~ (delivered by Epic 56);
 - ~~agent usage/cost reporting~~ (delivered by Epic 42);
 - richer graphical Git operations;
 - file-level recovery/history UI;
 - project activity timeline;
 - quick-open / command palette;
 - detected Run/Test/Build actions beyond configured P0 checks;
-- resumable provider agent sessions;
+- ~~resumable provider agent sessions~~ (a chat tab's Resume, delivered by Epic 58);
 - group workspaces;
 - shared collaborative editing;
 - additional coding agents;

@@ -1,6 +1,6 @@
 # 0063. Live help: a student invites one instructor to watch, and optionally type in, one project's terminals
 
-- **Status**: Accepted (Epic 48)
+- **Status**: Accepted (Epic 48). Decision 11's advice to teach from a separate instructor-only account "until previews move to their own domain" is superseded by ADR 0085 (Epic 76).
 - **Date**: 2026-10-12
 - **References**: SPEC.md sections 5.2, 7.5, 9.7, 14.4, 20.2, 24.1, 24.7,
   24.11, 25.8 and 26; VISION.md non-goals; ADR 0012, ADR 0057; #1461,
@@ -105,3 +105,5 @@ other's layout (#1384).
   browser must drop features, not opt out of them one by one.
 - Layout announcements on the per-project events socket: the agent can
   forge its frames.
+
+**Amended 2026-12-11:** decision 11 assumed no separate preview domain (#1236). ADR 0085 (Epic 76) put previews on a registrable domain of their own, and an internet-facing install should use it, so student code in a preview no longer runs on a parent domain the Portikus page shares. The advice to teach from an instructor-only account applies only to an install that keeps the same-site layout (BROWSER-HANDLING.md section 7).
