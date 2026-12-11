@@ -501,9 +501,14 @@ When your web app is listening on a port, it appears under **Running**.
   opens it in a new browser tab.
 - Only you can open your previews, after signing in. There are no public
   links.
-- If Vite or webpack-dev-server refuses the preview host, the preview shows
-  one line to add to its config file. Add it, restart the server, then
-  choose **Retry**.
+- Vite works with no change: the workspace already allows the preview host.
+  Some other dev servers refuse a host they were not told about. For
+  webpack-dev-server, add this to its config:
+  `devServer: { allowedHosts: ["." + process.env.PORTIKUS_PREVIEW_HOST_SUFFIX] }`.
+  For the Angular dev server, run
+  `ng serve --allowed-hosts .$PORTIKUS_PREVIEW_HOST_SUFFIX`. If a server
+  refuses the host, the preview shows one line to add to its config file.
+  Add it, restart the server, then choose **Retry**.
 - Ports below 1024 cannot be previewed, and neither can a few reserved ones
   such as SSH, Docker and PostgreSQL. Run your web app on a port from 1024
   up, such as 3000 or 5173, then choose **Choose another port…** in the

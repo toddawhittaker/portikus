@@ -75,6 +75,10 @@ export async function writeStartFiles(
 		// The zone was validated against the system list.
 		`export PORTIKUS_PREVIEW=true\n` +
 			`export PORTIKUS_PREVIEW_HOST_SUFFIX=${opts.previewHostSuffix}\n` +
+			// Vite 6 answers 403 to a Host header it was not told about. Its
+			// own variable adds this one entry to its default allowed hosts;
+			// the leading dot makes every preview host match.
+			`export __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=.${opts.previewHostSuffix}\n` +
 			`export TZ="\${TZ:-${opts.timezone}}"\n`,
 		ROOT_FILE,
 		signal,

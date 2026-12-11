@@ -525,11 +525,13 @@ test("start writes its files before the container runs, then waits for agent hea
 		"/usr/share/zoneinfo/America/New_York",
 		"/etc/localtime",
 	]);
-	// Every login shell reads this, so a terminal sees the preview suffix.
-	// It is owned by root, world readable, and has no secret.
+	// Every login shell reads this, so a terminal sees the preview suffix, and
+	// Vite 6 allows every host under it (a leading dot matches the suffix and
+	// its subdomains). It is owned by root, world readable, and has no secret.
 	expect(profilePush.url).toContain("path=%2Fetc%2Fprofile.d%2Fportikus.sh");
 	expect(profilePush.body).toBe(
 		"export PORTIKUS_PREVIEW=true\nexport PORTIKUS_PREVIEW_HOST_SUFFIX=preview.portikus.example.edu\n" +
+			"export __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=.preview.portikus.example.edu\n" +
 			// biome-ignore lint/suspicious/noTemplateCurlyInString: shell syntax, not a placeholder
 			'export TZ="${TZ:-America/New_York}"\n',
 	);

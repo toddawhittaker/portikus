@@ -336,6 +336,29 @@ test("a student lands on the phone topic from its anchor, for instructors too", 
 	});
 });
 
+/** Vite needs nothing; the other dev servers are told how to allow the preview host. */
+test("the Previews topic says which dev servers need allowedHosts", async ({
+	browser,
+}) => {
+	const page = await pageAs(browser, "student");
+	await page.goto("/help#student-previews");
+	const heading = page.getByRole("heading", { level: 3, name: "Previews" });
+	await expect(heading).toBeInViewport({ timeout: 15_000 });
+	const topic = page.locator("section:has(> h3#student-previews)");
+	await expect(topic).toContainText(
+		"Vite works with no change: the workspace already allows the preview host.",
+	);
+	await expect(
+		topic.locator("code", { hasText: "devServer: { allowedHosts:" }),
+	).toHaveText(
+		'devServer: { allowedHosts: ["." + process.env.PORTIKUS_PREVIEW_HOST_SUFFIX] }',
+	);
+	await expect(topic.locator("code", { hasText: "ng serve" })).toHaveText(
+		"ng serve --allowed-hosts .$PORTIKUS_PREVIEW_HOST_SUFFIX",
+	);
+	await page.context().close();
+});
+
 /** Settings links here for keys and screen-reader limits. */
 test("a student lands on the keyboard topic from its anchor", async ({ browser }) => {
 	const page = await pageAs(browser, "student");
