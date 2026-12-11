@@ -12,8 +12,10 @@ import {
 	PROFILE_PATH,
 	setHostname,
 	setTimezone,
+	WORKSPACE_ENV_PATH,
 	waitForAddress,
 	waitForAgent,
+	writeStartFiles,
 } from "./start-setup.js";
 
 /**
@@ -128,11 +130,55 @@ describe("workspace start", () => {
 				"/etc/hostname",
 				"/etc/timezone",
 				PROFILE_PATH,
+				WORKSPACE_ENV_PATH,
 				AGENT_TOKEN_PATH,
 			]),
 		);
 		expect(fake.writes.every((w) => w.status === "Stopped")).toBe(true);
 		expect(fake.state.status).toBe("Running");
+	});
+
+	test("the profile and the agent's environment file carry the same preview variables", async () => {
+		const contents = new Map<string, string>();
+		await writeStartFiles(
+			{
+				async replaceFile(_name: string, path: string, body: string) {
+					contents.set(path, body);
+				},
+			},
+			"ws-test",
+			{
+				hostname: "my-label",
+				timezone: "Europe/London",
+				previewHostSuffix: "preview.example.org",
+				agentToken: "secret-token",
+			},
+		);
+		const pairs = (body: string, prefix: string) =>
+			body
+				.split("\n")
+				.filter((line) => line !== "")
+				.filter((line) => line.startsWith(prefix) && !/^(export )?TZ=/.test(line))
+				.map((line) => line.slice(prefix.length));
+		const env = contents.get(WORKSPACE_ENV_PATH) ?? "";
+		const profile = contents.get(PROFILE_PATH) ?? "";
+		expect(pairs(env, "")).toEqual([
+			"PORTIKUS_PREVIEW=true",
+			"PORTIKUS_PREVIEW_HOST_SUFFIX=preview.example.org",
+			"__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=.preview.example.org",
+			"NG_ALLOWED_HOSTS=*.preview.example.org",
+			"RAILS_DEVELOPMENT_HOSTS=.preview.example.org",
+			"WDS_SOCKET_PORT=0",
+			"DANGEROUSLY_DISABLE_HOST_CHECK=true",
+			"FORWARDED_ALLOW_IPS=*",
+		]);
+		// The profile quotes each value, so a shell never expands the `*`.
+		expect(
+			pairs(profile, "export ").map((line) => line.replace(/='(.*)'$/, "=$1")),
+		).toEqual(pairs(env, ""));
+		expect(profile).toContain("export NG_ALLOWED_HOSTS='*.preview.example.org'\n");
+		expect(env).not.toContain("secret-token");
+		expect(env).not.toContain("export");
 	});
 
 	test("a failed hostname command warns and the start succeeds", async () => {

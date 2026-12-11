@@ -2538,6 +2538,32 @@ for that hop only, WebSocket upgrades included. The API's framing probe
 speaks HTTPS to the same registry target. The browser still sees only
 the platform's certificate.
 
+The gateway passes the browser's `Host` header through unchanged, so a
+development server that checks it sees the preview host. Every workspace
+therefore sets, from the preview suffix: Vite's
+`__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=.<suffix>` (Vite 6.0.9 and later,
+also 5.4.12 and 4.5.6, and everything built on it),
+`NG_ALLOWED_HOSTS=*.<suffix>` (Angular server-side rendering),
+`RAILS_DEVELOPMENT_HOSTS=.<suffix>`, `WDS_SOCKET_PORT=0` (Create React App
+hot reload uses the page's port), `DANGEROUSLY_DISABLE_HOST_CHECK=true` (Create
+React App with a `package.json` `"proxy"` would refuse the preview host
+otherwise; only `react-scripts` reads it, and the gateway authorizes every
+request, section 24.3) and `FORWARDED_ALLOW_IPS=*` (uvicorn trusts the gateway's
+`X-Forwarded-Proto`; only the gateway can reach a workspace port, section
+24). The controller writes them, with `PORTIKUS_PREVIEW` and
+`PORTIKUS_PREVIEW_HOST_SUFFIX`, into `/etc/profile.d/portikus.sh` for login
+shells and into `/etc/portikus/workspace.env` for the workspace agent's
+unit, so the coding agent's chat and the processes it starts get them too
+(an operator's `/etc/portikus/agent.env` is read after it and wins). The
+workspace image installs `/etc/jupyter/jupyter_server_config.json` with
+`ServerApp.allow_remote_access` on, so Jupyter accepts the preview host.
+Next.js 16, webpack-dev-server, Django and Laravel read no variable; the
+coding agent's instructions, the student guide and the in-app Help give
+each one line. The framing probe (BROWSER-HANDLING.md section 12)
+recognises the host refusals of Vite, webpack-dev-server (version 4's 200
+answer included), Django and Rails, and the Preview tab shows the exact
+line for each.
+
 ### 14.6 Preview tab
 
 The center pane must support an application Preview tab.
@@ -9911,6 +9937,19 @@ Includes:
 - stable tests for the right pane, step-up, slow project operations and element picking.
 
 Acceptance: each issue's tests pass, and the epic head's push run and the epic pull request's run pass in full, including the browser tests; on the rehearsal VM the smoke and security suites pass.
+
+### Epic 95 — Fix batch 95: framework previews and Health tests
+
+Built on `epic/95-fix-batch`, closing #2895 and #2875 (#2642 was closed as not reproducible). No migrations. #2903 and #2778 landed as their own pull request into main (#2911). See sections 14.5 and 25.8, and docs/BROWSER-HANDLING.md sections 12 to 14.
+
+Includes:
+
+- a platform-owned `/etc/portikus/workspace.env`, written at every start from the same list as the login profile and read by the workspace agent's unit before the operator's `agent.env`, so the coding agents' processes get the preview variables;
+- allowed-host variables for Vite (and Angular, Nuxt, SvelteKit, Astro and React Router on it), Angular server rendering, Rails, Create React App and uvicorn, and a Jupyter config that allows the preview host;
+- preview refusal hints for Django, Rails and webpack-dev-server 4, and one line each for Next.js 16, webpack, Vue CLI, Django and Laravel in the student guide, Help and agent instructions;
+- Health heat map owner links at the 24 px target size, and stable heat map and pool chart tests.
+
+Acceptance: each issue's tests pass, and the epic head's push run and the epic pull request's run pass in full, including the browser tests; on the rehearsal VM the smoke and security suites pass, and a Vite dev server started from a login shell or with only the agent's environment answers its preview.
 
 ### Estimated total
 

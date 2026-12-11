@@ -196,12 +196,40 @@ test.afterEach(async () => {
 	}
 });
 
+type RefusingDevServer = "vite" | "webpack4" | "django";
+
+/** Word for word how each dev server answers a host it does not allow. */
+const HOST_REFUSAL: Record<
+	RefusingDevServer,
+	(host: string) => { status: number; body: string }
+> = {
+	vite: (host) => ({
+		status: 403,
+		body:
+			`Blocked request. This host ("${host}") is not allowed.\n` +
+			`To allow this host, add "${host}" to \`server.allowedHosts\` in ` +
+			"vite.config.js.",
+	}),
+	// webpack-dev-server 4 (Vue CLI, Create React App) answers 200.
+	webpack4: () => ({ status: 200, body: "Invalid Host header" }),
+	// The start of Django's DEBUG page; the rest is its long stylesheet.
+	django: (host) => ({
+		status: 400,
+		body:
+			'<!DOCTYPE html>\n<html lang="en">\n<head>\n' +
+			'  <meta name="robots" content="NONE,NOARCHIVE">\n' +
+			"  <title>DisallowedHost\n          at /</title>\n" +
+			`  <style>${" ".repeat(5_000)}</style></head><body>` +
+			`Invalid HTTP_HOST header: &#x27;${host}&#x27;.</body></html>`,
+	}),
+};
+
 function startApp(
 	title: string,
 	/** Sent as `X-Frame-Options` on every answer, for the refused-framing path. */
 	frameOptions?: string,
-	/** Answer every request the way Vite refuses a host it does not allow. */
-	blockHost?: boolean,
+	/** Answer every request the way this dev server refuses a host it does not allow. */
+	blockHost?: RefusingDevServer,
 ): Promise<{ port: number; close: () => Promise<void> }> {
 	const page = (body: string) =>
 		`<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head>` +
@@ -264,14 +292,12 @@ function startApp(
 		const url = new URL(request.url ?? "/", "http://app.invalid");
 		if (frameOptions) response.setHeader("x-frame-options", frameOptions);
 		if (blockHost) {
-			// Word for word what Vite answers for a host it does not allow.
-			const host = request.headers.host ?? "";
-			response.writeHead(403, { "content-type": "text/html; charset=utf-8" });
-			response.end(
-				`Blocked request. This host ("${host}") is not allowed.\n` +
-					`To allow this host, add "${host}" to \`server.allowedHosts\` in ` +
-					"vite.config.js.",
-			);
+			const refusal = HOST_REFUSAL[blockHost](request.headers.host ?? "");
+			response.writeHead(refusal.status, {
+				"content-type": "text/html; charset=utf-8",
+				"content-length": String(Buffer.byteLength(refusal.body)),
+			});
+			response.end(request.method === "HEAD" ? undefined : refusal.body);
 			return;
 		}
 		if (url.pathname === "/second") {
@@ -330,7 +356,7 @@ async function startPreview(
 	workspaceId: string,
 	title: string,
 	frameOptions?: string,
-	blockHost?: boolean,
+	blockHost?: RefusingDevServer,
 ): Promise<{ port: number; close: () => Promise<void>; stop: () => Promise<void> }> {
 	const app = await startApp(title, frameOptions, blockHost);
 	await seedListening(workspaceId, [{ port: app.port }]);
@@ -892,7 +918,7 @@ test.describe("the preview in a real browser", () => {
 	}) => {
 		const student = await createStudent(context);
 		await previewGateway(context);
-		const app = await startPreview(student.workspaceId, "Blocked", undefined, true);
+		const app = await startPreview(student.workspaceId, "Blocked", undefined, "vite");
 		await openPreviewTab(page, student.workspaceId, app.port, "preview-refused");
 
 		// The real suffix of this deployment, with the workspace label gone.
@@ -909,6 +935,43 @@ test.describe("the preview in a real browser", () => {
 		await expect(page.getByTestId("preview-retry")).toBeVisible();
 		await app.close();
 	});
+
+	/**
+	 * Django and webpack-dev-server 4 refuse the host differently from Vite
+	 * (a 400 page and a 200 sentence); each gets its own line.
+	 */
+	for (const [server, name, file, line] of [
+		[
+			"django",
+			"Django",
+			"settings.py",
+			`ALLOWED_HOSTS += ["${PREVIEW_SUFFIX}"]; CSRF_TRUSTED_ORIGINS = ["https://*${PREVIEW_SUFFIX}"]`,
+		],
+		[
+			"webpack4",
+			"webpack-dev-server",
+			"webpack.config.js, or vue.config.js for Vue CLI",
+			`devServer: { allowedHosts: ["${PREVIEW_SUFFIX}"], client: { webSocketURL: "auto://0.0.0.0:0/ws" } }`,
+		],
+	] as const) {
+		test(`${name} refusing the preview host is explained`, async ({
+			page,
+			context,
+		}) => {
+			const student = await createStudent(context);
+			await previewGateway(context);
+			const app = await startPreview(student.workspaceId, "Blocked", undefined, server);
+			await openPreviewTab(page, student.workspaceId, app.port, "preview-refused");
+
+			await expect(page.getByTestId("preview-refused-line")).toHaveText(line);
+			await expect(page.getByTestId("preview-refused")).toContainText(
+				`${name} turned away`,
+			);
+			await expect(page.getByTestId("preview-refused")).toContainText(file);
+			await expect(page.getByTestId("preview-blocked")).toHaveCount(0);
+			await app.close();
+		});
+	}
 
 	/**
 	 * Back and Forward step the joint history, including across a `pushState`

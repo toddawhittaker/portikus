@@ -501,9 +501,22 @@ When your web app is listening on a port, it appears under **Running**.
   opens it in a new browser tab.
 - Only you can open your previews, after signing in. There are no public
   links.
-- If Vite or webpack-dev-server refuses the preview host, the preview shows
-  one line to add to its config file. Add it, restart the server, then
-  choose **Retry**.
+- Most dev servers work with no change: Vite and the frameworks built on it
+  (React, Vue, Svelte, Astro, Nuxt, Angular), Next.js 15, Create React App,
+  Rails, Flask, FastAPI, Streamlit, Gradio, Phoenix, Spring Boot, ASP.NET
+  Core and Jupyter.
+- A few need one line in their config, which your coding agent adds when it
+  sets up the project:
+
+  | Server | File | Line |
+  |---|---|---|
+  | Next.js 16 | `next.config` | `allowedDevOrigins: ["*." + process.env.PORTIKUS_PREVIEW_HOST_SUFFIX]` |
+  | webpack-dev-server and Vue CLI | `webpack.config.js`, or `vue.config.js` for Vue CLI | `devServer: { allowedHosts: ["." + process.env.PORTIKUS_PREVIEW_HOST_SUFFIX], client: { webSocketURL: "auto://0.0.0.0:0/ws" } }` |
+  | Django | `settings.py` | `ALLOWED_HOSTS += ["." + os.environ["PORTIKUS_PREVIEW_HOST_SUFFIX"]]; CSRF_TRUSTED_ORIGINS = ["https://*." + os.environ["PORTIKUS_PREVIEW_HOST_SUFFIX"]]` This needs `import os` at the top of `settings.py`. |
+  | Laravel | `bootstrap/app.php` | `$middleware->trustProxies(at: '*');` |
+
+- If a server still refuses the host, the preview shows the exact line to
+  add. Add it, restart the server, then choose **Retry**.
 - Ports below 1024 cannot be previewed, and neither can a few reserved ones
   such as SSH, Docker and PostgreSQL. Run your web app on a port from 1024
   up, such as 3000 or 5173, then choose **Choose another port…** in the

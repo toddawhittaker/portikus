@@ -499,11 +499,13 @@ test("start writes its files before the container runs, then waits for agent hea
 		"POST files",
 		"DELETE files",
 		"POST files",
+		"DELETE files",
+		"POST files",
 		"start",
 	]);
-	const [hostnamePush, timezonePush, profilePush, push] = pushes;
-	if (!hostnamePush || !timezonePush || !profilePush || !push) {
-		throw new Error("expected four file pushes");
+	const [hostnamePush, timezonePush, profilePush, workspaceEnvPush, push] = pushes;
+	if (!hostnamePush || !timezonePush || !profilePush || !workspaceEnvPush || !push) {
+		throw new Error("expected five file pushes");
 	}
 	expect(hostnamePush.url).toContain("path=%2Fetc%2Fhostname");
 	expect(hostnamePush.body).toBe("tw7\n");
@@ -527,11 +529,16 @@ test("start writes its files before the container runs, then waits for agent hea
 		"/usr/share/zoneinfo/America/New_York",
 		"/etc/localtime",
 	]);
-	// Every login shell reads this, so a terminal sees the preview suffix.
-	// It is owned by root, world readable, and has no secret.
+	// Every login shell reads this, so a terminal sees the preview suffix, and
+	// Vite 6 allows every host under it (a leading dot matches the suffix and
+	// its subdomains). It is owned by root, world readable, and has no secret.
 	expect(profilePush.url).toContain("path=%2Fetc%2Fprofile.d%2Fportikus.sh");
 	expect(profilePush.body).toBe(
-		"export PORTIKUS_PREVIEW=true\nexport PORTIKUS_PREVIEW_HOST_SUFFIX=preview.portikus.example.edu\n" +
+		"export PORTIKUS_PREVIEW='true'\nexport PORTIKUS_PREVIEW_HOST_SUFFIX='preview.portikus.example.edu'\n" +
+			"export __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS='.preview.portikus.example.edu'\n" +
+			"export NG_ALLOWED_HOSTS='*.preview.portikus.example.edu'\n" +
+			"export RAILS_DEVELOPMENT_HOSTS='.preview.portikus.example.edu'\n" +
+			"export WDS_SOCKET_PORT='0'\nexport DANGEROUSLY_DISABLE_HOST_CHECK='true'\nexport FORWARDED_ALLOW_IPS='*'\n" +
 			// biome-ignore lint/suspicious/noTemplateCurlyInString: shell syntax, not a placeholder
 			'export TZ="${TZ:-America/New_York}"\n',
 	);
@@ -539,6 +546,21 @@ test("start writes its files before the container runs, then waits for agent hea
 	expect(profilePush.headers["x-incus-gid"]).toBe("0");
 	expect(profilePush.headers["x-incus-mode"]).toBe("0644");
 	expect(profilePush.body).not.toContain(AGENT_TOKEN);
+	// The agent's unit reads this one, so a coding agent's chat gets the same
+	// variables as a login shell. It is plain KEY=value for systemd, with no
+	// `export` and no TZ (a shell default has no meaning there).
+	expect(workspaceEnvPush.url).toContain("path=%2Fetc%2Fportikus%2Fworkspace.env");
+	expect(workspaceEnvPush.body).toBe(
+		"PORTIKUS_PREVIEW=true\nPORTIKUS_PREVIEW_HOST_SUFFIX=preview.portikus.example.edu\n" +
+			"__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=.preview.portikus.example.edu\n" +
+			"NG_ALLOWED_HOSTS=*.preview.portikus.example.edu\n" +
+			"RAILS_DEVELOPMENT_HOSTS=.preview.portikus.example.edu\n" +
+			"WDS_SOCKET_PORT=0\nDANGEROUSLY_DISABLE_HOST_CHECK=true\nFORWARDED_ALLOW_IPS=*\n",
+	);
+	expect(workspaceEnvPush.headers["x-incus-uid"]).toBe("0");
+	expect(workspaceEnvPush.headers["x-incus-gid"]).toBe("0");
+	expect(workspaceEnvPush.headers["x-incus-mode"]).toBe("0644");
+	expect(workspaceEnvPush.body).not.toContain(AGENT_TOKEN);
 	expect(push.url).toContain("path=%2Fetc%2Fportikus%2Fagent.token");
 	expect(push.headers["x-incus-uid"]).toBe("1000");
 	expect(push.headers["x-incus-mode"]).toBe("0600");

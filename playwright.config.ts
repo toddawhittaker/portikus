@@ -105,6 +105,10 @@ writeFileSync(
 );
 
 const DOCKER_SPECS = /admin-docker(-seed|-sizes)?\.spec\.ts$/;
+// The Health tab spec empties and seeds the one health_samples table before
+// each test, so two copies of it under --repeat-each would delete each
+// other's samples. It runs one copy at a time.
+const HEALTH_SPECS = /admin-health\.spec\.ts$/;
 // The site page specs share the fake site job's directory, view and page
 // files (e2e/site-jobs.ts), so they run one file at a time. assistant-setup
 // resets that store before each test, so it runs here too. The issuer
@@ -136,7 +140,7 @@ export default defineConfig({
 		{ name: "setup", testMatch: /environment\.setup\.ts$/ },
 		{
 			name: "chromium",
-			testIgnore: [DOCKER_SPECS, SITE_SPECS, WEBGL_SPECS, DEMO],
+			testIgnore: [DOCKER_SPECS, SITE_SPECS, HEALTH_SPECS, WEBGL_SPECS, DEMO],
 			use: { ...devices["Desktop Chrome"], ...NO_WEBGL },
 			dependencies: ["setup"],
 		},
@@ -151,6 +155,13 @@ export default defineConfig({
 			// fake cache helper's directory, so they run one file at a time.
 			name: "docker",
 			testMatch: DOCKER_SPECS,
+			workers: 1,
+			use: { ...devices["Desktop Chrome"], ...NO_WEBGL },
+			dependencies: ["setup"],
+		},
+		{
+			name: "health",
+			testMatch: HEALTH_SPECS,
 			workers: 1,
 			use: { ...devices["Desktop Chrome"], ...NO_WEBGL },
 			dependencies: ["setup"],

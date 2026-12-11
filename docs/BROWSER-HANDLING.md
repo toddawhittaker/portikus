@@ -472,7 +472,7 @@ If the student application sends `X-Frame-Options` or a CSP `frame-ancestors` di
 
 The Portikus page cannot detect that refusal for itself: Chromium fires the frame's `load` event even for a navigation it refused, and a parent may not read a cross-origin frame's response headers. So the control plane asks on the student's behalf. `GET /workspaces/{id}/preview/embeddable?port=N` sends one `HEAD /` to the application (falling back to `GET /` with the body discarded if HEAD is refused, with a three-second timeout) and answers `{ embeddable, reason? }`, where `reason` is `x-frame-options`, `frame-ancestors` or `unreachable`. `DENY` and `SAMEORIGIN` both count as refusals, because the preview host is never the Portikus origin, and a `frame-ancestors` list counts as a refusal unless it names the Portikus origin or `*`. A refusal puts the tab straight into the blocked state with **Open in new tab**; an unreachable application keeps the eight-second load timeout, which remains the fallback.
 
-This is the one place where the control plane speaks HTTP to a student application. The address probed comes from the workspace row and the listening registry, exactly as `/preview/authorize` takes it, never from anything the request carries, so the caller chooses a workspace and a port and never a host: server-side request forgery is not possible here. Only the two framing headers are read, with one exception: when the application answers 403, the probe reads up to four kilobytes of the body and stops, matching it against the fixed sentences Vite and webpack-dev-server print for a host they do not allow. This is how a refused preview host is told apart from an ordinary error, and it adds a third reason, `host-refused`. Nothing of the body itself leaves the probe: the answer carries only which server matched and the host that was refused, and no application content is returned, stored or logged.
+This is the one place where the control plane speaks HTTP to a student application. The address probed comes from the workspace row and the listening registry, exactly as `/preview/authorize` takes it, never from anything the request carries, so the caller chooses a workspace and a port and never a host: server-side request forgery is not possible here. Only the two framing headers are read, with two exceptions, both matched against the fixed text a development server prints for a host it does not allow (section 14): when the application answers 400 or 403, the probe reads up to four kilobytes of the body and stops, recognising Vite, webpack-dev-server, Django and Rails; and when it answers 200 with a body of exactly 19 bytes, the probe makes one `GET /` to check for webpack-dev-server 4's bare `Invalid Host header`. No other 200 body is read. This is how a refused preview host is told apart from an ordinary error, and it adds a third reason, `host-refused`. Nothing of the body itself leaves the probe: the answer carries only which server matched and the host that was refused, and no application content is returned, stored or logged.
 
 Reserved edge paths beginning with `/__portikus/` must be handled before proxying and must never reach the student application. They include at least bootstrap, health/error rendering, cross-port routing, and reset-preview-data functions. That precedence holds at the edge, but a service worker the application registered at the root of the preview origin can answer a navigation the frame makes before the request leaves the browser. Reset preview data is therefore driven from the Portikus page, which no such worker controls, rather than by navigating the frame.
 
@@ -514,7 +514,7 @@ X-Forwarded-For
 
 It must strip client-supplied copies before setting trusted values.
 
-Default behavior should preserve the public preview host as `Host`. Some development servers validate `Host` or WebSocket `Origin`; Portikus templates must configure the exact preview suffix safely. Do not solve host validation by globally disabling it in all workspaces.
+Default behavior should preserve the public preview host as `Host`. Some development servers validate `Host` or WebSocket `Origin`. Portikus allows the preview suffix wherever a server can be told it (section 14 lists the variables each workspace sets), and turns a server's host check off only where that is the server's sole option: Jupyter and Create React App. That is safe because the gateway authorizes every request before it reaches a workspace and workspaces cannot reach one another, so a development server's own host check guards nothing the gateway does not (ruled for Epic 95, #2895). Servers that need a line in the student's own configuration get it from the preview hint, the student guide and the coding agent's instructions.
 
 Compatibility behavior may rewrite only these narrowly defined cases:
 
@@ -558,9 +558,26 @@ PORTIKUS_PORT_BRIDGE_PREFIX=/__portikus/ports
 Do not inject long-lived credentials into these values.
 
 Two of these are provided today: the workspace controller writes
-`/etc/profile.d/portikus.sh` into the container on every start, so every
-login shell exports `PORTIKUS_PREVIEW=true` and
-`PORTIKUS_PREVIEW_HOST_SUFFIX=<suffix>` (issue #263).
+`/etc/profile.d/portikus.sh` and `/etc/portikus/workspace.env` into the
+container on every start. Every login shell exports, and the workspace
+agent's unit (and so the coding agent's chat) sets, `PORTIKUS_PREVIEW=true`
+and `PORTIKUS_PREVIEW_HOST_SUFFIX=<suffix>`, along with the variables
+development servers read to accept the preview host without a Host rewrite
+(section 13): `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=.<suffix>` (Vite),
+`NG_ALLOWED_HOSTS=*.<suffix>` (Angular server-side rendering),
+`RAILS_DEVELOPMENT_HOSTS=.<suffix>` (Rails), `WDS_SOCKET_PORT=0` (Create
+React App hot reload), `DANGEROUSLY_DISABLE_HOST_CHECK=true` (Create React
+App with a `package.json` `"proxy"` refuses the preview host without it;
+only `react-scripts` reads it, and the gateway authorizes every request, so
+this is not the global switch off that section 13 rules out) and
+`FORWARDED_ALLOW_IPS=*` (uvicorn's https URLs; only the gateway reaches a
+workspace port). The workspace image adds
+`/etc/jupyter/jupyter_server_config.json` with
+`{"ServerApp": {"allow_remote_access": true}}` for Jupyter. Next.js 16,
+webpack-dev-server, Django and Laravel take one config line each, which the
+coding agent's instructions and the student guide give (SPEC.md 14.5). An
+operator's `/etc/portikus/agent.env` is read after `workspace.env` and
+wins.
 
 ## 15. Terminal URL detection
 

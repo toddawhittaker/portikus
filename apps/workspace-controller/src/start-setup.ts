@@ -20,6 +20,15 @@ export const AGENT_TOKEN_PATH = "/etc/portikus/agent.token";
  */
 export const PROFILE_PATH = "/etc/profile.d/portikus.sh";
 
+/**
+ * Variables the platform sets for the whole workspace, in systemd
+ * EnvironmentFile syntax. The workspace agent's unit reads it, so a coding
+ * agent's chat sees what a login shell sees. Written by the platform at
+ * every start and never holds a secret; an operator's overrides go in
+ * `/etc/portikus/agent.env`, which the unit reads after this file.
+ */
+export const WORKSPACE_ENV_PATH = "/etc/portikus/workspace.env";
+
 /** Where the recovery volume is mounted inside the container (ADR 0020). */
 export const RECOVERY_PATH = "/var/lib/portikus/recovery";
 
@@ -37,9 +46,36 @@ export function withCaller(caller: AbortSignal | undefined, ms: number): AbortSi
 }
 
 /**
- * Write the hostname, timezone, shell profile, and agent token. The caller
- * must have stopped the container (SPEC.md §24); a pipe left at
- * /etc/hostname would also hang the container's own init at boot.
+ * The variables both the shell profile and the agent's environment file
+ * set, from one list so the two cannot drift.
+ */
+function workspaceVariables(previewHostSuffix: string): Array<[string, string]> {
+	return [
+		["PORTIKUS_PREVIEW", "true"],
+		["PORTIKUS_PREVIEW_HOST_SUFFIX", previewHostSuffix],
+		// Vite answers 403 to a Host header it was not told about. Its
+		// own variable adds this one entry to its default allowed hosts;
+		// the leading dot makes every preview host match.
+		["__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS", `.${previewHostSuffix}`],
+		// Angular's server-side rendering checks Host on its own list, written `*.`.
+		["NG_ALLOWED_HOSTS", `*.${previewHostSuffix}`],
+		// Rails' development host check; a leading dot matches every subdomain.
+		["RAILS_DEVELOPMENT_HOSTS", `.${previewHostSuffix}`],
+		// Create React App's hot reload dials the page's own port, not the dev port.
+		["WDS_SOCKET_PORT", "0"],
+		// Create React App with a package.json "proxy" refuses the preview host
+		// otherwise; the gateway authorizes every request (SPEC.md section 24.3).
+		["DANGEROUSLY_DISABLE_HOST_CHECK", "true"],
+		// uvicorn (FastAPI) then trusts X-Forwarded-Proto and builds https URLs.
+		// Only the preview gateway can reach a workspace's ports (SPEC.md §24).
+		["FORWARDED_ALLOW_IPS", "*"],
+	];
+}
+
+/**
+ * Write the hostname, timezone, shell profile, agent environment file, and
+ * agent token. The caller must have stopped the container (SPEC.md §24); a
+ * pipe left at /etc/hostname would also hang the container's own init at boot.
  */
 export async function writeStartFiles(
 	client: Pick<IncusClient, "replaceFile">,
@@ -52,6 +88,7 @@ export async function writeStartFiles(
 	},
 	signal?: AbortSignal,
 ): Promise<void> {
+	const variables = workspaceVariables(opts.previewHostSuffix);
 	await client.replaceFile(
 		name,
 		"/etc/hostname",
@@ -73,9 +110,19 @@ export async function writeStartFiles(
 		// zone and a login shell sources this file afterwards, so a student
 		// who changes their timezone must not get the start-time zone back.
 		// The zone was validated against the system list.
-		`export PORTIKUS_PREVIEW=true\n` +
-			`export PORTIKUS_PREVIEW_HOST_SUFFIX=${opts.previewHostSuffix}\n` +
+		// Single quotes, so a shell never expands the `*` in a value.
+		variables.map(([key, value]) => `export ${key}='${value}'\n`).join("") +
 			`export TZ="\${TZ:-${opts.timezone}}"\n`,
+		ROOT_FILE,
+		signal,
+	);
+	await client.replaceFile(
+		name,
+		WORKSPACE_ENV_PATH,
+		variables.map(([key, value]) => `${key}=${value}\n`).join(""),
+		// systemd reads the file as root before it drops to the student, so
+		// the student need not read it; world readable is still safe, as it
+		// holds no secret.
 		ROOT_FILE,
 		signal,
 	);

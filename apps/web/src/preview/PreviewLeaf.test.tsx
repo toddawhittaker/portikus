@@ -385,22 +385,40 @@ test("the action buttons in a preview state are small secondary buttons, in the 
 	expect([copy.textContent, retry.textContent]).toEqual(["Copy", "Retry"]);
 });
 
-test("webpack-dev-server gets its own setting", async () => {
+test.each([
+	[
+		"webpack-dev-server",
+		"alice-8080.preview.portikus.example.edu",
+		'devServer: { allowedHosts: [".preview.portikus.example.edu"], client: { webSocketURL: "auto://0.0.0.0:0/ws" } }',
+		"webpack.config.js, or vue.config.js for Vue CLI",
+	],
+	[
+		"django",
+		"alice-8000.preview.portikus.example.edu",
+		'ALLOWED_HOSTS += [".preview.portikus.example.edu"]; CSRF_TRUSTED_ORIGINS = ["https://*.preview.portikus.example.edu"]',
+		"settings.py",
+	],
+	[
+		"rails",
+		"alice-3000.preview.portikus.example.edu",
+		'config.hosts << ".preview.portikus.example.edu"',
+		"config/environments/development.rb",
+	],
+])("%s gets its own setting", async (server, refusedHost, expected, file) => {
 	stubFetch((url) =>
 		url.includes("/preview/embeddable")
 			? json(200, {
 					embeddable: false,
 					reason: "host-refused",
-					refusedHost: "alice-8080.preview.portikus.example.edu",
-					refusedServer: "webpack-dev-server",
+					refusedHost,
+					refusedServer: server,
 				})
 			: json(200, GRANT),
 	);
 	show({});
 	const line = await screen.findByTestId("preview-refused-line");
-	expect(line.textContent).toBe(
-		'devServer: { allowedHosts: [".preview.portikus.example.edu"] }',
-	);
+	expect(line.textContent).toBe(expected);
+	expect(screen.getByTestId("preview-refused").textContent).toContain(file);
 });
 
 /**

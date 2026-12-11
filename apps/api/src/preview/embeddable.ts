@@ -19,9 +19,9 @@
  *    targets are ports the caller's own workspace is already listening on and
  *    that preview policy allows.
  *  - Nothing from the answer but the two framing headers is looked at or
- *    returned, with one narrow exception: when the application answers 403,
- *    the first few kilobytes are matched against the fixed sentences Vite
- *    and webpack-dev-server use to refuse an unknown `Host`.
+ *    returned, with one narrow exception: when the application answers the
+ *    way a development server refuses an unknown `Host`, the first few
+ *    kilobytes are matched against that server's fixed refusal page.
  *    Only which of those sentences matched leaves this file; no application
  *    content is returned, stored, or logged.
  *
@@ -36,6 +36,7 @@ import {
 	type IncomingMessage,
 } from "node:http";
 import { request as httpsRequest } from "node:https";
+import type { PreviewEmbeddableResponse } from "@portikus/contracts";
 
 /** How long the application has to answer before it counts as unreachable. */
 const PROBE_TIMEOUT_MS = 3_000;
@@ -62,7 +63,7 @@ export function upstreamScheme(protocolHint: string): UpstreamScheme {
 }
 
 /** A development server whose refusal of the preview host is recognised. */
-export type RefusingServer = "vite" | "webpack-dev-server";
+export type RefusingServer = NonNullable<PreviewEmbeddableResponse["refusedServer"]>;
 
 export interface EmbeddableVerdict {
 	embeddable: boolean;
@@ -73,33 +74,65 @@ export interface EmbeddableVerdict {
 	refusedServer?: RefusingServer;
 }
 
+/** webpack-dev-server 4's whole answer to a host it does not allow. */
+const WDS4_REFUSAL = "Invalid Host header";
+
 /**
- * The refusals this code recognises.
+ * The refusals this code recognises, each with the status its server sends
+ * (BROWSER-HANDLING.md §14 lists which frameworks need a line at all).
  *
- * Vite (5.4.12 and later) and webpack-dev-server check the `Host` header
- * against an allow-list and answer 403 with a fixed sentence. Next.js has no
- * equivalent refusal to match: its `allowedDevOrigins` setting warns about
- * cross-origin requests rather than refusing the host with a 403, so it is
- * deliberately not in this table.
+ * Next.js 16 and Jupyter are not here: Next.js serves the page and refuses
+ * only its `/_next` requests that carry an `Origin`, and Jupyter answers `/`
+ * with a redirect, so a probe of `/` sees neither refusal.
  */
-const HOST_REFUSALS: { server: RefusingServer; pattern: RegExp }[] = [
+const HOST_REFUSALS: { server: RefusingServer; status: number; pattern: RegExp }[] = [
 	// The exact sentence only. A bare mention of `server.allowedHosts` is not
 	// a refusal: a student's own page, a tutorial or an error trace may carry
 	// those words and must not be read as one.
-	{ server: "vite", pattern: /blocked request\.[\s\S]{0,200}?is not allowed/i },
-	{ server: "webpack-dev-server", pattern: /invalid host(\/origin)? header/i },
+	{
+		server: "vite",
+		status: 403,
+		pattern: /blocked request\.[\s\S]{0,200}?is not allowed/i,
+	},
+	// Versions 5 and later.
+	{
+		server: "webpack-dev-server",
+		status: 403,
+		pattern: /invalid host(\/origin)? header/i,
+	},
+	// Version 4 answers 200, so only a body that is the sentence and nothing
+	// else counts.
+	{
+		server: "webpack-dev-server",
+		status: 200,
+		pattern: /^\s*invalid host header\s*$/i,
+	},
+	// Django's DEBUG page names the exception in its title, inside the first
+	// kilobyte; the sentence naming the host comes later than the cap.
+	{ server: "django", status: 400, pattern: /<title>DisallowedHost\s+at\s/ },
+	// Rails' blocked-host page names the hosts past the cap too. In development
+	// this title with a 403 is only ever host authorization.
+	{
+		server: "rails",
+		status: 403,
+		pattern: /<title>Action Controller: Exception caught<\/title>/,
+	},
 ];
+
+/** Whether an answer with this status could be one of the refusals above. */
+function mayBeRefusal(status: number): boolean {
+	return HOST_REFUSALS.some((refusal) => refusal.status === status);
+}
 
 /**
  * Which development server refused the preview host, if the answer says so.
  *
- * Only a 403 counts: these servers refuse an unknown host with that status,
- * and a page that merely mentions the words is not a refusal.
+ * The status must be the one that server refuses with: a page that merely
+ * mentions the words is not a refusal.
  */
 export function hostRefusalFrom(status: number, body: string): RefusingServer | null {
-	if (status !== 403) return null;
-	for (const { server, pattern } of HOST_REFUSALS) {
-		if (pattern.test(body)) return server;
+	for (const refusal of HOST_REFUSALS) {
+		if (refusal.status === status && refusal.pattern.test(body)) return refusal.server;
 	}
 	return null;
 }
@@ -207,8 +240,8 @@ function ask(
 	scheme: UpstreamScheme,
 	method: "HEAD" | "GET",
 	hostHeader: string,
-	/** Read the start of the body only for statuses this says yes to. */
-	wantBody: (status: number) => boolean,
+	/** Read the start of the body only for answers this says yes to. */
+	wantBody: (status: number, headers: Headers) => boolean,
 	signal: AbortSignal,
 ): Promise<ProbeAnswer> {
 	const separator = upstream.lastIndexOf(":");
@@ -240,7 +273,7 @@ function ask(
 			const headers = toHeaders(response.headers);
 			const status = response.statusCode ?? 0;
 			let body = "";
-			if (!wantBody(status)) {
+			if (!wantBody(status, headers)) {
 				response.resume();
 				settle({ status, headers, body });
 				return;
@@ -270,16 +303,29 @@ function ask(
 }
 
 /**
+ * Whether a 200 answer is as long as webpack-dev-server 4's refusal. Only
+ * then is a 200 body read at all, so a student's ordinary page never is.
+ */
+function looksLikeWds4Refusal(status: number, headers: Headers): boolean {
+	return (
+		status === 200 &&
+		headers.get("content-length") === String(Buffer.byteLength(WDS4_REFUSAL))
+	);
+}
+
+/**
  * Ask one application whether it allows framing. `upstream` is a
  * `host:port` the registry vouched for, and `previewHost` the public name
  * the student's browser would use. Both are required: a development server
  * that checks `Host` refuses only the public name, so falling back to the
  * upstream address would quietly stop recognising the refusal.
  *
- * `HEAD /` first, because it costs the application least; an application
- * that refuses HEAD gets one `GET /`. The body of that answer is read only
- * when the status is 403, only up to MAX_REFUSAL_BODY_BYTES, and only to see
- * whether a development server is refusing the preview host.
+ * `HEAD /` first, because it costs the application least. An application
+ * that refuses HEAD gets one `GET /`, and so does one whose HEAD answer is
+ * exactly as long as webpack-dev-server 4's 200 refusal. The body of that
+ * answer is read only when its status is one a refusal uses, only up to
+ * MAX_REFUSAL_BODY_BYTES, and only to see whether a development server is
+ * refusing the preview host.
  * No part of it is returned, stored, or logged.
  */
 export async function probeEmbeddable(
@@ -293,11 +339,18 @@ export async function probeEmbeddable(
 	// route for twice the timeout.
 	const signal = AbortSignal.timeout(PROBE_TIMEOUT_MS);
 	try {
-		const refused = (status: number) => status === 403;
 		let answer = await ask(upstream, scheme, "HEAD", hostHeader, () => false, signal);
-		if (answer.status >= 400) {
+		if (answer.status >= 400 || looksLikeWds4Refusal(answer.status, answer.headers)) {
 			// An application that will not answer HEAD gets one GET instead.
-			answer = await ask(upstream, scheme, "GET", hostHeader, refused, signal);
+			answer = await ask(
+				upstream,
+				scheme,
+				"GET",
+				hostHeader,
+				(status, headers) =>
+					status === 200 ? looksLikeWds4Refusal(status, headers) : mayBeRefusal(status),
+				signal,
+			);
 		}
 		const server = hostRefusalFrom(answer.status, answer.body);
 		if (server) {

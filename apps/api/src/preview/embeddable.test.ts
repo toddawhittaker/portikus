@@ -250,10 +250,36 @@ const VITE_BODY =
 	`To allow this host, add "${REFUSED_HOST}" to \`server.allowedHosts\` in ` +
 	"vite.config.js.";
 
+/** The start of Django 6.1's DEBUG page for a host not in ALLOWED_HOSTS (400). */
+const DJANGO_BODY =
+	'<!DOCTYPE html>\n<html lang="en">\n<head>\n' +
+	'  <meta http-equiv="content-type" content="text/html; charset=utf-8">\n' +
+	'  <meta name="color-scheme" content="light" />\n' +
+	'  <meta name="robots" content="NONE,NOARCHIVE">\n' +
+	"  <title>DisallowedHost\n          at /</title>\n  <style>\n";
+
+/** The start of Rails 8.1's blocked-host page (403); the host itself is past 4 KB. */
+const RAILS_BODY =
+	'<!DOCTYPE html>\n<html lang="en">\n<head>\n  <meta charset="utf-8" />\n' +
+	'  <meta name="turbo-visit-control" content="reload">\n' +
+	"  <title>Action Controller: Exception caught</title>\n  <style>\n";
+
 test.each([
 	[403, VITE_BODY, "vite"],
 	[403, "Invalid Host header", "webpack-dev-server"],
 	[403, "Invalid Host/Origin header", "webpack-dev-server"],
+	// webpack-dev-server 4 (Vue CLI, Create React App) refuses with a 200.
+	[200, "Invalid Host header", "webpack-dev-server"],
+	[400, DJANGO_BODY, "django"],
+	[403, RAILS_BODY, "rails"],
+	// Each sentence counts only with the status its server refuses with.
+	[400, VITE_BODY, null],
+	[403, DJANGO_BODY, null],
+	[400, RAILS_BODY, null],
+	// A student's page that merely contains the words is not a refusal.
+	[200, "<p>Fixing Invalid Host header errors in webpack</p>", null],
+	// Django's page without DEBUG carries nothing to recognise.
+	[400, "<h1>Bad Request (400)</h1>", null],
 	// The message only counts when the server refused the request.
 	[200, VITE_BODY, null],
 	// An ordinary forbidden page is not a refused host.
@@ -280,6 +306,67 @@ test("a dev server refusing the preview host is reported with the host", async (
 	// The application must have been asked as the preview host, or a server
 	// that only refuses unknown hosts would have answered normally.
 	expect(hosts).toEqual([REFUSED_HOST, REFUSED_HOST]);
+});
+
+test("webpack-dev-server 4's 200 refusal is read after its short HEAD answer", async () => {
+	// Measured from Vue CLI 5 (webpack-dev-server 4.15): HEAD and GET both
+	// answer 200 with the 19-byte sentence.
+	const seen: string[] = [];
+	const upstream = await listen((method) => {
+		seen.push(method);
+		return {
+			status: 200,
+			headers: { "content-type": "text/html; charset=utf-8", "content-length": "19" },
+			body: method === "HEAD" ? undefined : "Invalid Host header",
+		};
+	});
+	await expect(
+		probeEmbeddable(upstream, "http", PORTIKUS, REFUSED_HOST),
+	).resolves.toEqual({
+		embeddable: false,
+		reason: "host-refused",
+		refusedHost: REFUSED_HOST,
+		refusedServer: "webpack-dev-server",
+	});
+	expect(seen).toEqual(["HEAD", "GET"]);
+});
+
+test("an ordinary 200 page is asked only once, and its body is not read", async () => {
+	const seen: string[] = [];
+	const upstream = await listen((method) => {
+		seen.push(method);
+		return {
+			status: 200,
+			headers: { "content-type": "text/html" },
+			body: "<h1>hi</h1>",
+		};
+	});
+	await expect(
+		probeEmbeddable(upstream, "http", PORTIKUS, REFUSED_HOST),
+	).resolves.toEqual({ embeddable: true });
+	expect(seen).toEqual(["HEAD"]);
+});
+
+test("Django refusing the preview host is recognised from its 400 page", async () => {
+	const upstream = await listen(() => ({
+		status: 400,
+		headers: { "content-type": "text/html" },
+		body: `${DJANGO_BODY}${"s".repeat(MAX_REFUSAL_BODY_BYTES * 4)}`,
+	}));
+	await expect(
+		probeEmbeddable(upstream, "http", PORTIKUS, REFUSED_HOST),
+	).resolves.toMatchObject({ reason: "host-refused", refusedServer: "django" });
+});
+
+test("Rails refusing the preview host is recognised from its 403 page", async () => {
+	const upstream = await listen(() => ({
+		status: 403,
+		headers: { "content-type": "text/html; charset=utf-8" },
+		body: `${RAILS_BODY}${"r".repeat(MAX_REFUSAL_BODY_BYTES * 2)}`,
+	}));
+	await expect(
+		probeEmbeddable(upstream, "http", PORTIKUS, REFUSED_HOST),
+	).resolves.toMatchObject({ reason: "host-refused", refusedServer: "rails" });
 });
 
 test("a plain 403 that is not about the host stays an ordinary verdict", async () => {
