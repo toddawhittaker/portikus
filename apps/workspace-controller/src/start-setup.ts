@@ -53,7 +53,7 @@ function workspaceVariables(previewHostSuffix: string): Array<[string, string]> 
 	return [
 		["PORTIKUS_PREVIEW", "true"],
 		["PORTIKUS_PREVIEW_HOST_SUFFIX", previewHostSuffix],
-		// Vite 6 answers 403 to a Host header it was not told about. Its
+		// Vite answers 403 to a Host header it was not told about. Its
 		// own variable adds this one entry to its default allowed hosts;
 		// the leading dot makes every preview host match.
 		["__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS", `.${previewHostSuffix}`],
@@ -63,6 +63,9 @@ function workspaceVariables(previewHostSuffix: string): Array<[string, string]> 
 		["RAILS_DEVELOPMENT_HOSTS", `.${previewHostSuffix}`],
 		// Create React App's hot reload dials the page's own port, not the dev port.
 		["WDS_SOCKET_PORT", "0"],
+		// Create React App with a package.json "proxy" refuses the preview host
+		// otherwise; the gateway authorizes every request (SPEC.md section 24.3).
+		["DANGEROUSLY_DISABLE_HOST_CHECK", "true"],
 		// uvicorn (FastAPI) then trusts X-Forwarded-Proto and builds https URLs.
 		// Only the preview gateway can reach a workspace's ports (SPEC.md §24).
 		["FORWARDED_ALLOW_IPS", "*"],

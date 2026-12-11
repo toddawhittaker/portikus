@@ -347,15 +347,31 @@ test("the Previews topic says which dev servers need one config line", async ({
 	const topic = page.locator("section:has(> h3#student-previews)");
 	await expect(topic).toContainText("Most dev servers work with no change: Vite");
 	await expect(topic).toContainText("Rails, Flask, FastAPI");
+	// The servers that need a line are a table with a caption and column headers.
+	const table = topic.getByRole("table", {
+		name: "Dev servers that need one line in their config",
+	});
+	await expect(table.getByRole("columnheader")).toHaveText(["Server", "File", "Line"]);
+	await expect(table.getByRole("row")).toHaveCount(5);
+	const rowFor = (server: string) =>
+		table
+			.getByRole("row")
+			.filter({ has: page.getByRole("cell", { name: server, exact: true }) });
+	await expect(rowFor("webpack-dev-server and Vue CLI")).toContainText(
+		"webpack.config.js, or vue.config.js for Vue CLI",
+	);
+	await expect(rowFor("Django")).toContainText("settings.py");
+	await expect(rowFor("Django")).toContainText("import os at the top of settings.py");
 	await expect(topic.locator("code", { hasText: "allowedDevOrigins" })).toHaveText(
 		'allowedDevOrigins: ["*." + process.env.PORTIKUS_PREVIEW_HOST_SUFFIX]',
 	);
 	await expect(topic.locator("code", { hasText: "allowedHosts:" })).toHaveText(
-		'allowedHosts: ["." + process.env.PORTIKUS_PREVIEW_HOST_SUFFIX], client: { webSocketURL: "auto://0.0.0.0:0/ws" }',
+		'devServer: { allowedHosts: ["." + process.env.PORTIKUS_PREVIEW_HOST_SUFFIX], client: { webSocketURL: "auto://0.0.0.0:0/ws" } }',
 	);
 	await expect(topic.locator("code", { hasText: "ALLOWED_HOSTS" })).toContainText(
-		'CSRF_TRUSTED_ORIGINS = ["https://*." + os.environ["PORTIKUS_PREVIEW_HOST_SUFFIX"]]',
+		'ALLOWED_HOSTS += ["." + os.environ["PORTIKUS_PREVIEW_HOST_SUFFIX"]]; CSRF_TRUSTED_ORIGINS = ["https://*." + os.environ["PORTIKUS_PREVIEW_HOST_SUFFIX"]]',
 	);
+	await expect(topic.locator("code", { hasText: "import os" })).toBeVisible();
 	await expect(topic.locator("code", { hasText: "trustProxies" })).toHaveText(
 		"$middleware->trustProxies(at: '*');",
 	);

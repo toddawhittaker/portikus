@@ -169,6 +169,7 @@ describe("workspace start", () => {
 			"NG_ALLOWED_HOSTS=*.preview.example.org",
 			"RAILS_DEVELOPMENT_HOSTS=.preview.example.org",
 			"WDS_SOCKET_PORT=0",
+			"DANGEROUSLY_DISABLE_HOST_CHECK=true",
 			"FORWARDED_ALLOW_IPS=*",
 		]);
 		// The profile quotes each value, so a shell never expands the `*`.

@@ -2541,11 +2541,14 @@ the platform's certificate.
 The gateway passes the browser's `Host` header through unchanged, so a
 development server that checks it sees the preview host. Every workspace
 therefore sets, from the preview suffix: Vite's
-`__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=.<suffix>` (Vite 6.1 and later,
-and everything built on it), `NG_ALLOWED_HOSTS=*.<suffix>` (Angular
-server-side rendering), `RAILS_DEVELOPMENT_HOSTS=.<suffix>`,
-`WDS_SOCKET_PORT=0` (Create React App hot reload uses the page's port) and
-`FORWARDED_ALLOW_IPS=*` (uvicorn trusts the gateway's
+`__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=.<suffix>` (Vite 6.0.9 and later,
+also 5.4.12 and 4.5.6, and everything built on it),
+`NG_ALLOWED_HOSTS=*.<suffix>` (Angular server-side rendering),
+`RAILS_DEVELOPMENT_HOSTS=.<suffix>`, `WDS_SOCKET_PORT=0` (Create React App
+hot reload uses the page's port), `DANGEROUSLY_DISABLE_HOST_CHECK=true` (Create
+React App with a `package.json` `"proxy"` would refuse the preview host
+otherwise; only `react-scripts` reads it, and the gateway authorizes every
+request, section 24.3) and `FORWARDED_ALLOW_IPS=*` (uvicorn trusts the gateway's
 `X-Forwarded-Proto`; only the gateway can reach a workspace port, section
 24). The controller writes them, with `PORTIKUS_PREVIEW` and
 `PORTIKUS_PREVIEW_HOST_SUFFIX`, into `/etc/profile.d/portikus.sh` for login

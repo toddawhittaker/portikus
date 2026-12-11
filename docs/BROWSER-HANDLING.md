@@ -514,7 +514,7 @@ X-Forwarded-For
 
 It must strip client-supplied copies before setting trusted values.
 
-Default behavior should preserve the public preview host as `Host`. Some development servers validate `Host` or WebSocket `Origin`; Portikus templates must configure the exact preview suffix safely. Do not solve host validation by globally disabling it in all workspaces. The workspace profile sets Vite's `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS` to the preview suffix with a leading dot, so Vite 6 accepts every preview host; other servers need their own allowed-hosts setting.
+Default behavior should preserve the public preview host as `Host`. Some development servers validate `Host` or WebSocket `Origin`. Portikus allows the preview suffix wherever a server can be told it (section 14 lists the variables each workspace sets), and turns a server's host check off only where that is the server's sole option: Jupyter and Create React App. That is safe because the gateway authorizes every request before it reaches a workspace and workspaces cannot reach one another, so a development server's own host check guards nothing the gateway does not (ruled for Epic 95, #2895). Servers that need a line in the student's own configuration get it from the preview hint, the student guide and the coding agent's instructions.
 
 Compatibility behavior may rewrite only these narrowly defined cases:
 
@@ -566,8 +566,12 @@ development servers read to accept the preview host without a Host rewrite
 (section 13): `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=.<suffix>` (Vite),
 `NG_ALLOWED_HOSTS=*.<suffix>` (Angular server-side rendering),
 `RAILS_DEVELOPMENT_HOSTS=.<suffix>` (Rails), `WDS_SOCKET_PORT=0` (Create
-React App hot reload) and `FORWARDED_ALLOW_IPS=*` (uvicorn's https URLs;
-only the gateway reaches a workspace port). The workspace image adds
+React App hot reload), `DANGEROUSLY_DISABLE_HOST_CHECK=true` (Create React
+App with a `package.json` `"proxy"` refuses the preview host without it;
+only `react-scripts` reads it, and the gateway authorizes every request, so
+this is not the global switch off that section 13 rules out) and
+`FORWARDED_ALLOW_IPS=*` (uvicorn's https URLs; only the gateway reaches a
+workspace port). The workspace image adds
 `/etc/jupyter/jupyter_server_config.json` with
 `{"ServerApp": {"allow_remote_access": true}}` for Jupyter. Next.js 16,
 webpack-dev-server, Django and Laravel take one config line each, which the
