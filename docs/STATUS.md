@@ -62,14 +62,12 @@ that is not a gap in something built goes in a GitHub issue instead.
 - **Epic 92, security batch 8: app code.** The 27 audit findings in app code are fixed: socket status pushes bounded, relay and path checks, session and sign-in races, LTI roster safety, key and secret masking, lifecycle audit atomicity, a root-shell deadline, and DOMPurify 3.5.0 (SPEC.md sections 5.3, 24.1, 24.2, 24.5 to 24.9 and 24.11 to 24.13).
 - **Epic 93, security batch 9: infrastructure.** Caddy v2.11.9 and Dex v2.46.1 are built on a pinned Go toolchain, Caddy's logs hold no ticket, query or credential header and the main site sends `Permissions-Policy` and `Cross-Origin-Opener-Policy`, workspaces get IPv6 filtering, no Squid relay to the VM's own addresses, no Incus autostart and a DNS budget, a backup set earns retention credit only when its signed manifest verifies and the audit purge honours a hold made meanwhile, kept staff-change alerts also reach install-time channels, Incus is held back from routine upgrades, Node ships without npm, `portikus versions` reports running binaries, the release workflow has a fresh-repository path for rotating the apt signing key, and the docs follow (SPEC.md sections 19.4, 20.3, 21.13, 24.2 to 24.5, 24.7 to 24.10 and 24.12).
 - **Student walk-through video.** An 11-minute video of a student's first session, published on YouTube and linked from the README, with its recorder and build in `e2e/demo/`, the finished files in `docs/video/`, the `make demo*` targets and the `demo-video` skill for rebuilding it.
+- **Epic 94, fix batch.** Chat shell output shows colours and file names in Claude's replies open the file, code help clears missing-module errors after a dependency install, a student's own Node servers are labelled `node` in the Running pane, admin-only, workspace-not-found and last-project pages go to the right place, three API hardening fixes (a size check that stops with the browser, a masked audit user agent, a read budget on agent status frames), flaky tests are fixed, and every preview stream goes through the API relay, with per-workspace and gateway connection limits (SPEC.md sections 5.2, 7.2, 10.8, 13.6, 18.2, 24.2, 24.7 and 24.10, ADR 0088).
 
 ## Open items
 
 ### Security
 
-- A project download's size check holds no relay slot and ignores a browser disconnect (#2845).
-- The assistant session path writes the request's user agent to the audit trail unmasked and uncapped (#2846).
-- The API parses every status frame an agent sends with no read-rate limit, so a flood costs CPU though no longer memory (#2847).
 - Accepted: a root shell's tmux sessions outlive a database loss, so a restore survives; what is done in them meanwhile is not audited (SPEC.md section 24).
 - The Docker Hub token check cannot see collaborator access to another account's private repository, relies on Docker Hub's undocumented `/v2/user/orgs/`, and runs only when a token is set (SPEC.md section 16.6).
 - A default install serves previews under the site's own registrable domain, so staff who sign in through Google or LTI should teach from a separate account; with a separate preview domain, a cookie one student's page sets for the whole preview suffix can reach the next student a helper views.
@@ -85,8 +83,7 @@ that is not a gap in something built goes in a GitHub issue instead.
 - Some counters live in one API process and reset on restart: the log alerts' hourly counts, the certificate ask count, the per-workspace administrator-socket count, and the open language-server sockets.
 - Agent usage counts come from the workspace and can be forged, so they are for reporting only; the secret filter on shared projects is a deny list.
 - Accepted: Codex downloads rely on GitHub's digest and checksum file, with no signature check (ADR 0056).
-- An open preview WebSocket outlives the session that opened it (#2728).
-- The preview stream limit is per workspace port and helper relay, not per workspace, and forgets streams held open through an idle hour (#2832).
+- During a database stall, ending a session reaches an owner's open preview streams up to about 35 seconds late, because owners fail open (ADR 0088).
 - The app cannot close a live-help helper's previous-student preview tab, because the window's opener is cut; the clearing page would have to cut it itself, so helpers are told to close it (#2819).
 
 ### Sign-in and courses
@@ -136,6 +133,7 @@ that is not a gap in something built goes in a GitHub issue instead.
 
 ### Chat and coding agents
 
+- A file named in a chat reply opens only when the file tree has loaded its folder or Git shows it changed; otherwise the name stays plain text (SPEC.md section 10.8).
 - Accepted: a subagent that leaves a long background job running shows as working until the job ends (Epic 80).
 - Subagent rows rely on Claude Code's `background_tasks` fields; a `background_started` post a whole turn late can still drop a row early, and a stopped job whose subagent never resumes shows running until the main turn ends.
 - Permission decisions shown in the chat live in the host's memory and are lost on a host restart; answering a card splits an open tool group, and a long decision target is cut to a tooltip.

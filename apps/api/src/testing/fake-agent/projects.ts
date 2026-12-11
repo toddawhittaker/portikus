@@ -13,7 +13,7 @@ import {
 	rekeyTree,
 	removeTree,
 } from "./fs-model.js";
-import { slowMotionIfMarked } from "./slow-motion.js";
+import { holdIfMarked, releaseHeld, slowMotionIfMarked } from "./slow-motion.js";
 import { emptyStatus, type FakeAgentState } from "./state.js";
 
 /** The url markers that make a clone or template fail, and the code each answers. */
@@ -64,6 +64,13 @@ export function registerProjectRoutes(app: FastifyInstance, s: FakeAgentState): 
 		}
 	});
 
+	// Lets one clone, duplicate or restore marked `held-<key>` finish.
+	app.post("/__test/release-held", async (request, reply) => {
+		const body = (request.body ?? {}) as { key?: string };
+		releaseHeld(body.key ?? "");
+		return reply.status(204).send();
+	});
+
 	app.get("/projects", async (request) => ({
 		projects: [...dirs(request)].map(([slug, value]) => ({
 			directoryId: value.directoryId,
@@ -103,6 +110,7 @@ export function registerProjectRoutes(app: FastifyInstance, s: FakeAgentState): 
 			});
 		}
 		await slowMotionIfMarked(body.url);
+		await holdIfMarked(body.url);
 		// A url the test marks as failing stands in for a clone that goes wrong.
 		// The message echoes the url, as Git's own output does; the API must
 		// not pass it on.
@@ -179,6 +187,7 @@ export function registerProjectRoutes(app: FastifyInstance, s: FakeAgentState): 
 		const project = here.get(slug);
 		if (!project) return projectNotFound(reply);
 		await slowMotionIfMarked(slug);
+		await holdIfMarked(slug);
 		if (here.has(to)) {
 			return reply
 				.status(409)
@@ -224,7 +233,29 @@ export function registerProjectRoutes(app: FastifyInstance, s: FakeAgentState): 
 				new FakeFileError("FILE_TOO_LARGE", "that download is over the size limit"),
 			);
 		}
-		if (query.check === "1") return reply.status(204).send();
+		if (query.check === "1") {
+			// A slug the test marks as slow stands in for a size check still
+			// walking a large tree when the browser gives up.
+			if (slug.includes("slow-check")) {
+				await new Promise<void>((resolve) => {
+					const onClose = () => {
+						s.flags.downloadChecksAborted += 1;
+						clearTimeout(timer);
+						resolve();
+					};
+					const timer = setTimeout(() => {
+						request.raw.off("close", onClose);
+						resolve();
+					}, 5000);
+					request.raw.on("close", onClose);
+				});
+				if (request.raw.destroyed) {
+					reply.hijack();
+					return;
+				}
+			}
+			return reply.status(204).send();
+		}
 		if (paths.length > 1) {
 			return reply
 				.header("content-type", "application/zip")

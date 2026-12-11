@@ -1,11 +1,14 @@
+import { useEffect, useRef } from "react";
 import { StandalonePage } from "./StandalonePage.js";
 
 /** Where a 401, or a 4401 close on the workspace socket, lands (SPEC.md §5.3). */
 export function SessionEnded() {
+	const heading = useRef<HTMLHeadingElement>(null);
+	useEffect(() => heading.current?.focus(), []);
 	return (
 		<StandalonePage title="Session ended" testId="page-session-ended">
 			<div className="flex flex-col gap-2">
-				<h1 id="page-title" className="pk-text-display">
+				<h1 id="page-title" className="pk-text-display" tabIndex={-1} ref={heading}>
 					Your session ended
 				</h1>
 				<p className="pk-text-body">

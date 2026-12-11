@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { type FakeNode, removeTree } from "./fs-model.js";
-import { slowMotionIfMarked, slowPointIfMarked } from "./slow-motion.js";
+import { holdIfMarked, slowMotionIfMarked, slowPointIfMarked } from "./slow-motion.js";
 import type { FakeAgentState } from "./state.js";
 
 /** Recovery points held in memory, like the agent's recovery-routes.ts (ADR 0020). */
@@ -97,6 +97,7 @@ export function registerRecoveryRoutes(app: FastifyInstance, s: FakeAgentState):
 				return recoveryError(reply, 422, "RECOVERY_POINT_INVALID");
 			}
 			await slowMotionIfMarked(slug);
+			await holdIfMarked(slug);
 			const hold = s.flags.restoreHold;
 			s.flags.restoreHold = null;
 			if (hold) {

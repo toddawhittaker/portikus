@@ -1,5 +1,5 @@
 import * as crypto from "node:crypto";
-import { hashSessionToken, loadSessionById } from "@portikus/auth";
+import { hashSessionToken, loadSessionById, loadSessionsByIds } from "@portikus/auth";
 import type { PreviewPresentation } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
 import { type Kysely, sql } from "kysely";
@@ -453,22 +453,129 @@ async function loadLiveHelp(
 }
 
 /**
- * The rows behind a live preview session found by its id, never cached: the
- * helper relay's re-check must see a revocation at once (SPEC.md §24.7).
+ * The rows behind many live preview sessions found by id, never cached, in
+ * two queries however many there are: the preview, workspace and live help
+ * rows in one, the main sessions' users in the other. The relay re-check
+ * must see a revocation at once without a query per session (SPEC.md
+ * §24.7). A session that is revoked or unknown is missing. The live help
+ * facts are the ones `loadLiveHelp` reads: the course link as
+ * `sharesCourseWith` decides it, and the student's presence within the
+ * presence TTL.
  */
-export async function loadPreviewLookupById(
+export async function loadPreviewLookupsByIds(
 	db: Kysely<Database>,
 	config: PresenceConfig,
-	id: string,
-): Promise<PreviewLookup> {
-	const session =
-		(await db
-			.selectFrom("preview_sessions")
-			.select(PREVIEW_SESSION_COLUMNS)
-			.where("id", "=", id)
-			.where("revoked_at", "is", null)
-			.executeTakeFirst()) ?? null;
-	return lookupFor(db, config, session);
+	ids: readonly string[],
+): Promise<Map<string, PreviewLookup>> {
+	const lookups = new Map<string, PreviewLookup>();
+	if (ids.length === 0) return lookups;
+	const cutoff = new Date(
+		Date.now() - config.PRESENCE_TTL_SECONDS * 1000,
+	).toISOString();
+	const rows = await db
+		.selectFrom("preview_sessions as ps")
+		.leftJoin("workspaces as w", "w.id", "ps.workspace_id")
+		.leftJoin("live_help_sessions as lh", "lh.id", "ps.live_help_session_id")
+		.select([
+			"ps.id",
+			"ps.user_id",
+			"ps.session_id",
+			"ps.workspace_id",
+			"ps.port",
+			"ps.preview_host",
+			"ps.live_help_session_id",
+			"w.id as w_id",
+			"w.label as w_label",
+			"w.state as w_state",
+			"w.owner_user_id as w_owner_user_id",
+			"w.agent_address as w_agent_address",
+			"lh.id as lh_id",
+			"lh.workspace_id as lh_workspace_id",
+			"lh.helper_user_id as lh_helper_user_id",
+			"lh.ends_at as lh_ends_at",
+			"lh.ended_at as lh_ended_at",
+		])
+		.select((eb) =>
+			// Kept in step with `sharesCourseWith` (courses/membership.ts).
+			eb
+				.exists(
+					eb
+						.selectFrom("lti_memberships as teacher")
+						.innerJoin(
+							"lti_memberships as member",
+							"member.context_id",
+							"teacher.context_id",
+						)
+						.innerJoin("users as staff", "staff.id", "teacher.user_id")
+						.select("member.user_id")
+						.whereRef("teacher.context_id", "=", "lh.course_id")
+						.whereRef("teacher.user_id", "=", "lh.helper_user_id")
+						.where("teacher.role", "=", "instructor")
+						.where("staff.role", "<>", "administrator")
+						.whereRef("member.user_id", "=", "w.owner_user_id"),
+				)
+				.$castTo<boolean>()
+				.as("linked"),
+		)
+		.select((eb) =>
+			// Kept in step with `countActive` (workspaces/workspace-view.ts).
+			eb
+				.exists(
+					eb
+						.selectFrom("workspace_connections as wc")
+						.select("wc.workspace_id")
+						.whereRef("wc.workspace_id", "=", "lh.workspace_id")
+						.where("wc.last_seen_at", ">", sql<Date>`${cutoff}::timestamptz`),
+				)
+				.$castTo<boolean>()
+				.as("student_present"),
+		)
+		.where("ps.id", "in", [...ids])
+		.where("ps.revoked_at", "is", null)
+		.execute();
+
+	const users = await loadSessionsByIds(db, [
+		...new Set(rows.map((row) => row.session_id)),
+	]);
+	for (const row of rows) {
+		const session: PreviewSessionRow = {
+			id: row.id,
+			user_id: row.user_id,
+			session_id: row.session_id,
+			workspace_id: row.workspace_id,
+			port: row.port,
+			preview_host: row.preview_host,
+			live_help_session_id: row.live_help_session_id,
+		};
+		const workspace: PreviewWorkspaceRow | null =
+			row.w_id === null
+				? null
+				: {
+						id: row.w_id,
+						label: row.w_label ?? "",
+						state: row.w_state ?? "",
+						owner_user_id: row.w_owner_user_id ?? "",
+						agent_address: row.w_agent_address,
+					};
+		const liveHelp: PreviewLiveHelpRow | null =
+			row.lh_id === null || workspace === null
+				? null
+				: {
+						workspace_id: row.lh_workspace_id ?? "",
+						helper_user_id: row.lh_helper_user_id ?? "",
+						ends_at: row.lh_ends_at as Date,
+						ended_at: row.lh_ended_at,
+						linked: row.linked,
+						studentPresent: row.student_present,
+					};
+		lookups.set(row.id, {
+			session,
+			user: users.get(row.session_id) ?? null,
+			workspace,
+			liveHelp,
+		});
+	}
+	return lookups;
 }
 
 /**

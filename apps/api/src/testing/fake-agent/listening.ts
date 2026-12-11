@@ -87,8 +87,18 @@ export function registerListeningRoutes(app: FastifyInstance, s: FakeAgentState)
 		https = false,
 	): Promise<number> {
 		let ownPort = 0;
-		const handler: RequestListener = (_req, res) => {
+		const handler: RequestListener = (req, res) => {
 			appHits.set(ownPort, (appHits.get(ownPort) ?? 0) + 1);
+			// An event stream that never ends, as a dev server's live reload
+			// may hold, so a test can see the gateway cut it (SPEC.md §24.7).
+			if (req.url === "/events") {
+				res.writeHead(200, {
+					"content-type": "text/event-stream",
+					"cache-control": "no-cache",
+				});
+				res.write("data: hello\n\n");
+				return;
+			}
 			const headers: Record<string, string> = {
 				"content-type": "text/html; charset=utf-8",
 			};

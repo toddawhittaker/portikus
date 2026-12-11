@@ -310,7 +310,7 @@ export async function filesRoutes(
 			const paths = Array.isArray(asked) ? asked : [asked ?? ""];
 			if (parsed.data.check === "1") {
 				await withProject(homeDir, slug, (project) =>
-					checkProjectDownload(project, paths),
+					checkProjectDownload(project, paths, signal),
 				);
 				return reply.code(204).send();
 			}

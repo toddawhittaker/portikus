@@ -1,11 +1,14 @@
+import { useEffect, useRef } from "react";
 import { StandalonePage } from "./StandalonePage.js";
 
 /** Any address the app does not know, including the removed /setup. */
 export function NotFound() {
+	const heading = useRef<HTMLHeadingElement>(null);
+	useEffect(() => heading.current?.focus(), []);
 	return (
 		<StandalonePage title="Page not found" testId="page-not-found">
 			<div className="flex flex-col gap-2">
-				<h1 id="page-title" className="pk-text-display">
+				<h1 id="page-title" className="pk-text-display" tabIndex={-1} ref={heading}>
 					Page not found
 				</h1>
 				<p className="pk-text-body">There is nothing at this address.</p>

@@ -7,8 +7,10 @@ import type { Database } from "@portikus/db";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { Kysely } from "kysely";
 import { expect, test, vi } from "vitest";
+import { WebSocketServer } from "ws";
 import { AgentCallError } from "../agent-client.js";
 import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
+import { AGENT_FRAME_RATE } from "./read-budget.js";
 import {
 	createListeningRegistry,
 	createProbeGuard,
@@ -447,5 +449,158 @@ test("a closed agent connection clears the listener list until the agent reconne
 	} finally {
 		await registry.stop();
 		await replacement?.close();
+	}
+});
+
+/**
+ * A registry watching one workspace whose agent is a bare socket server that
+ * sends `frames` services lists, each naming a different port, as fast as it
+ * can once the registry connects. It stands in for an agent the student has
+ * replaced (SPEC.md §24.1, §24.2).
+ */
+async function floodingAgent(workspaceId: string, frames: number) {
+	const server = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+	await new Promise<void>((resolve) => server.once("listening", () => resolve()));
+	let closedByApi = false;
+	server.on("connection", (socket) => {
+		socket.on("close", () => {
+			closedByApi = true;
+		});
+		for (let n = 0; n < frames; n += 1) {
+			socket.send(
+				JSON.stringify({
+					type: "workspace.listening-services.changed",
+					observedAt: new Date().toISOString(),
+					services: [
+						{
+							port: 1024 + n,
+							addresses: ["127.0.0.1"],
+							protocolHint: "http",
+							previewReachability: "reachable",
+							system: false,
+							observedAt: new Date().toISOString(),
+						},
+					],
+				}),
+			);
+		}
+	});
+	const db = {
+		selectFrom: () => ({
+			select: () => ({
+				where: () => ({
+					execute: async () => [
+						{
+							id: workspaceId,
+							state: "running",
+							agent_address: "127.0.0.1",
+							agent_token: "flood-token",
+						},
+					],
+				}),
+			}),
+		}),
+	} as unknown as Kysely<Database>;
+	const { logger, lines } = collectingLogger();
+	const registry = createListeningRegistry({
+		db,
+		config: {
+			AGENT_PORT: (server.address() as { port: number }).port,
+			PREVIEW_PORT_MIN: 1,
+			PREVIEW_PORT_MAX: 65535,
+			previewDeniedPorts: [],
+		} as unknown as ApiConfig,
+		logger,
+		pollIntervalMs: 5,
+	});
+	let read = 0;
+	registry.subscribe(workspaceId, (services) => {
+		if (services.length > 0) read += 1;
+	});
+	const close = async (): Promise<void> => {
+		await registry.stop();
+		for (const client of server.clients) client.terminate();
+		await new Promise((resolve) => server.close(resolve));
+	};
+	return {
+		registry,
+		read: () => read,
+		closedByApi: () => closedByApi,
+		warnings: () => lines.filter((line) => line.level === "warn"),
+		close,
+	};
+}
+
+/**
+ * A flooding agent costs the API no more parse work than the read budget
+ * allows: past the burst, frames are read at the sustained rate. One socket
+ * read can hold thousands of tiny frames and the library delivers every one
+ * of them even after the pause, so a read that leaves more than the burst
+ * waiting ends the connection and the agent reconnects (SPEC.md §24.2).
+ */
+test("a single read of thousands of tiny frames ends the agent connection", async () => {
+	const WORKSPACE = "66666666-6666-4666-8666-666666666666";
+	const agent = await floodingAgent(WORKSPACE, 5000);
+	try {
+		const started = Date.now();
+		agent.registry.start();
+		await vi.waitFor(() => expect(agent.closedByApi()).toBe(true), { timeout: 2000 });
+		const seconds = (Date.now() - started) / 1000;
+		// Whatever was read before the close stayed within the budget.
+		const bound = AGENT_FRAME_RATE.burst + AGENT_FRAME_RATE.perSecond * seconds + 2;
+		expect(agent.read()).toBeLessThanOrEqual(bound);
+		expect(agent.warnings().length).toBeGreaterThan(0);
+	} finally {
+		await agent.close();
+	}
+});
+
+/**
+ * Frames past the burst that are within what the socket can hold back are
+ * only paced, never refused: the connection stays open and every frame is read.
+ */
+test("a burst a little over the budget is read at the sustained rate, not refused", async () => {
+	const WORKSPACE = "99999999-9999-4999-8999-999999999999";
+	const frames = AGENT_FRAME_RATE.burst + 40;
+	const agent = await floodingAgent(WORKSPACE, frames);
+	try {
+		agent.registry.start();
+		await vi.waitFor(() => expect(agent.read()).toBe(frames), { timeout: 5000 });
+		expect(agent.closedByApi()).toBe(false);
+	} finally {
+		await agent.close();
+	}
+});
+
+/** A normal agent's burst, as when many subagents start at once, is read at once. */
+test("an agent within the read budget has every frame read promptly", async () => {
+	const WORKSPACE = "77777777-7777-4777-8777-777777777777";
+	const frames = AGENT_FRAME_RATE.burst / 2;
+	const agent = await floodingAgent(WORKSPACE, frames);
+	try {
+		agent.registry.start();
+		await vi.waitFor(() => expect(agent.read()).toBe(frames), { timeout: 1000 });
+	} finally {
+		await agent.close();
+	}
+});
+
+/**
+ * A socket the read budget has paused cannot read the agent's half of a
+ * close handshake, so stopping the registry must not wait on one: the
+ * connection ends at once rather than after the library's close timeout.
+ */
+test("a stop ends an agent connection the read budget has paused", async () => {
+	const WORKSPACE = "88888888-8888-4888-8888-888888888888";
+	const agent = await floodingAgent(WORKSPACE, 5000);
+	try {
+		agent.registry.start();
+		await vi.waitFor(() =>
+			expect(agent.read()).toBeGreaterThanOrEqual(AGENT_FRAME_RATE.burst),
+		);
+		await agent.registry.stop();
+		await vi.waitFor(() => expect(agent.closedByApi()).toBe(true), { timeout: 2000 });
+	} finally {
+		await agent.close();
 	}
 });

@@ -21,11 +21,11 @@ function previewPage(title: string, body: string, head = "", link = ""): string 
 		"padding:0 1rem;color:#1f2933;background:#fff}h1{font-size:1.25rem}a{color:#1d4ed8}",
 		"@media (prefers-color-scheme:dark){body{color:#e5e7eb;background:#111827}a{color:#93c5fd}}",
 		":root{color-scheme:light dark}</style>",
-		"</head><body>",
+		"</head><body><main>",
 		`<h1>${escapeHtml(title)}</h1>`,
 		`<p>${escapeHtml(body)}</p>`,
 		link,
-		"</body></html>",
+		"</main></body></html>",
 	].join("");
 }
 
@@ -138,5 +138,17 @@ export function tooManyRequestsPage(): string {
 		"Too many requests",
 		"This preview made too many requests in a short time. Wait a few " +
 			"seconds, then reload it.",
+	);
+}
+
+/**
+ * The preview's workspace, or the whole gateway, has as many connections
+ * open as it may (SPEC.md §24.7).
+ */
+export function tooManyStreamsPage(): string {
+	return previewPage(
+		"Too many open connections",
+		"This preview has too many open connections. Close some tabs or stop " +
+			"what is holding them open, then reload.",
 	);
 }

@@ -139,7 +139,7 @@ export function AdminPage() {
 	}
 	if (me.status === "anonymous") return <Navigate to="/" />;
 	if (me.status === "forbidden") return <Navigate to="/not-authorized" />;
-	if (me.user.role !== "administrator") return <Navigate to="/not-authorized" />;
+	if (me.user.role !== "administrator") return <Navigate to="/for-administrators" />;
 	// The Root shell tab adds an entry to the rail; wait for it so the rail does not shift once shown.
 	if (rootShell.isPending) return <div className="pk-root" aria-busy="true" />;
 

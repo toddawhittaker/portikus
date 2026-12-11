@@ -271,7 +271,8 @@ message re-reads the whole chat once. A resumed chat's meter starts from
 the figures it had before. When the memory is high, type
 `/compact`. `/clear` starts a fresh conversation in the same tab. When
 Claude edits files, a line under its reply says how many changed; open it
-to see each file.
+to see each file. A file name in Claude's reply opens the file when you
+click it, or its changes when Git sees it changed.
 
 **Read aloud.** A speaker button under each reply reads it aloud; press it
 again to stop. Turn on **Read replies aloud** in Chat options to hear the

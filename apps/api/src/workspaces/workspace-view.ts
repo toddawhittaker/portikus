@@ -167,7 +167,11 @@ export function toWorkspace(
 /** The one setting a presence count reads. */
 export type PresenceConfig = Pick<ApiConfig, "PRESENCE_TTL_SECONDS">;
 
-/** Connections seen within the presence TTL (SPEC.md §6.4). */
+/**
+ * Connections seen within the presence TTL (SPEC.md §6.4).
+ * `loadPreviewLookupsByIds` (preview/store.ts) repeats this test inline for a
+ * batch; change both together.
+ */
 export async function countActive(
 	db: Kysely<Database>,
 	workspaceId: string,

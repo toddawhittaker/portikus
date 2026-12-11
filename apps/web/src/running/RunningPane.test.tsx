@@ -296,8 +296,8 @@ test("clicking a row shows the port, addresses, pid, command and command line", 
 			addresses: ["127.0.0.1", "0.0.0.0"],
 			process: {
 				pid: 7,
-				command: "MainThread",
-				commandLine: "python server.py",
+				command: "node",
+				commandLine: "node server.js",
 			},
 		}),
 	]);
@@ -307,8 +307,9 @@ test("clicking a row shows the port, addresses, pid, command and command line", 
 	expect(details.textContent).toContain("3000");
 	expect(details.textContent).toContain("127.0.0.1, 0.0.0.0");
 	expect(details.textContent).toContain("7");
-	expect(details.textContent).toContain("MainThread");
-	expect(details.textContent).toContain("python server.py");
+	expect(details.textContent).toContain("node");
+	expect(details.textContent).not.toContain("MainThread");
+	expect(details.textContent).toContain("node server.js");
 	expect(screen.getByTestId("running-row-3000").className).toContain("is-selected");
 });
 

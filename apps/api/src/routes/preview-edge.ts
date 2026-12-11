@@ -23,7 +23,13 @@ import {
 	createPreviewDeniedAudit,
 	type PreviewDeniedReason,
 } from "../preview/audit-throttle.js";
-import { type BridgeForwards, parseBridgeUri } from "../preview/bridge.js";
+import {
+	type BridgeForwards,
+	parseBridgeUri,
+	type RelayCheck,
+	RelayLimitError,
+	RelayListenError,
+} from "../preview/bridge.js";
 import { previewCookieOptions } from "../preview/cookie.js";
 import { upstreamScheme } from "../preview/embeddable.js";
 import {
@@ -37,6 +43,7 @@ import {
 	signInPage,
 	stoppedWorkspacePage,
 	tooManyRequestsPage,
+	tooManyStreamsPage,
 } from "../preview/pages.js";
 import {
 	portAllowed,
@@ -48,7 +55,7 @@ import type { ListeningRegistry } from "../preview/registry.js";
 import {
 	type createPreviewLookupCache,
 	exchangeGrant,
-	loadPreviewLookupById,
+	loadPreviewLookupsByIds,
 	loadPreviewSession,
 	type PreviewLookup,
 	type PreviewSessionRow,
@@ -74,6 +81,9 @@ function previewCookieName(config: ApiConfig): string {
 /** Authorized requests one preview session may make per window. */
 export const PREVIEW_SESSION_CAP = 2000;
 const PREVIEW_SESSION_CAP_WINDOW_MS = 10_000;
+
+/** How long a preview refused at the connection limits is told to wait. */
+const TOO_MANY_STREAMS_RETRY_SECONDS = 5;
 
 /** RFC 6265 cookie-name characters, so nothing else reaches a header. */
 const COOKIE_NAME = /^[!#$%&'*+\-.0-9A-Z^_`a-z|~]+$/;
@@ -219,6 +229,11 @@ export function registerPreviewEdgeRoutes(
 			.header("cache-control", "no-store")
 			.header("referrer-policy", "no-referrer")
 			.send(html);
+	}
+	/** The preview's workspace, or the gateway, has as many connections open as it may. */
+	function tooManyStreams(reply: FastifyReply): FastifyReply {
+		reply.header("retry-after", String(TOO_MANY_STREAMS_RETRY_SECONDS));
+		return page(reply, 503, tooManyStreamsPage());
 	}
 	const deniedAudit = createPreviewDeniedAudit(db);
 	const sessionCap = createCounter(PREVIEW_SESSION_CAP, PREVIEW_SESSION_CAP_WINDOW_MS);
@@ -645,6 +660,10 @@ export function registerPreviewEdgeRoutes(
 			return denied(request, reply, session, "origin_mismatch");
 		}
 
+		// The friendly refusal at the connection limits; the relay's own
+		// accept check is the hard bound (SPEC.md §24.7).
+		if (bridge.full(workspace.id)) return tooManyStreams(reply);
+
 		const reached = await reachableService(request, reply, session, port, bridged);
 		if ("refused" in reached) return reached.refused;
 		const service = reached.ok;
@@ -662,32 +681,36 @@ export function registerPreviewEdgeRoutes(
 		const settled =
 			(await registry.serviceWithProtocol(session.workspace_id, port)) ?? service;
 
-		// A helper's traffic goes through a relay this process can close when
-		// the helper's access ends (SPEC.md §14.4, BROWSER-HANDLING.md §10).
-		if (access === "helper") {
-			let relay: string;
-			try {
-				relay = await bridge.relay({
-					sessionId: session.id,
-					workspaceId: workspace.id,
-					port,
-					upstream: { host: agentAddress, port },
-				});
-			} catch {
-				// A session whose relays were already closed lands here, and so
-				// does a relay that could not listen; either way the helper gets
-				// no direct route.
-				return page(reply, 401, signInPage());
+		// Every preview request goes through a relay this process can close
+		// when the viewer's access ends, and that counts the connections open
+		// to the workspace (SPEC.md §14.4, §24.7; ADR 0088).
+		let relay: string;
+		try {
+			relay = await bridge.relay({
+				sessionId: session.id,
+				workspaceId: workspace.id,
+				port,
+				viewer: access,
+				upstream: { host: agentAddress, port },
+			});
+		} catch (error) {
+			// A relay that could not listen means the gateway is short of
+			// connections for now, the same advice as the limits: retry soon.
+			if (error instanceof RelayLimitError || error instanceof RelayListenError) {
+				return tooManyStreams(reply);
 			}
-			reply.header("x-portikus-relay", relay);
+			// A session whose relays were closed on purpose has no route.
+			return page(reply, 401, signInPage());
 		}
 
 		// The upstream comes from the workspace row and a port the registry
 		// vouched for, never from anything the request carries (SPEC.md §24.7).
+		// Caddy dials only the relay; it reads the upstream for its redirect
+		// rewrite and the TLS server name.
 		return (
 			reply
+				.header("x-portikus-relay", relay)
 				.header("x-portikus-upstream", `${agentAddress}:${port}`)
-				.header("x-portikus-viewer", access)
 				// Caddy speaks TLS to the upstream only when this says https (ADR 0041).
 				.header("x-portikus-upstream-scheme", upstreamScheme(settled.protocolHint))
 				.header("cache-control", "no-store")
@@ -733,21 +756,31 @@ function headerValue(raw: unknown): string | undefined {
 }
 
 /**
- * Whether a helper preview session may still reach its workspace, read from
- * the database uncached: the same checks `/preview/authorize` makes, so the
- * bridge's once-a-second re-check closes a helper's relays within 2 seconds
- * of any of them failing (SPEC.md §24.7).
+ * Which preview sessions may still reach their workspace as the viewer each
+ * relay was opened for, read from the database uncached in one batch: the
+ * same checks `/preview/authorize` makes, so the bridge's once-a-second
+ * re-check closes a session's relays within 2 seconds of any of them failing
+ * (SPEC.md §24.7).
  */
-export function helperRelayCheck(
+export function previewRelayCheck(
 	db: Kysely<Database>,
 	config: ApiConfig,
-): (previewSessionId: string) => Promise<boolean> {
-	return async (previewSessionId) => {
-		const lookup = await loadPreviewLookupById(db, config, previewSessionId);
-		const { session, user, workspace } = lookup;
-		if (!session || sessionUserRefusal(session, user) !== null) return false;
-		if (workspace?.state !== "running") return false;
-		return previewAccess(lookup) === "helper";
+): (checks: RelayCheck[]) => Promise<Set<string>> {
+	return async (checks) => {
+		const lookups = await loadPreviewLookupsByIds(
+			db,
+			config,
+			checks.map((check) => check.sessionId),
+		);
+		const allowed = new Set<string>();
+		for (const { sessionId, viewer } of checks) {
+			const lookup = lookups.get(sessionId);
+			if (!lookup?.session) continue;
+			if (sessionUserRefusal(lookup.session, lookup.user) !== null) continue;
+			if (lookup.workspace?.state !== "running") continue;
+			if (previewAccess(lookup) === viewer) allowed.add(sessionId);
+		}
+		return allowed;
 	};
 }
 

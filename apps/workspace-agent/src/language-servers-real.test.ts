@@ -83,6 +83,15 @@ function open(socket: LspSocket, uri: string, languageId: string, text: string):
 	});
 }
 
+/** Polls until `ok` holds, for a server that settles in the background. */
+async function eventually(ok: () => Promise<boolean>, timeout: number): Promise<void> {
+	const until = Date.now() + timeout;
+	while (!(await ok())) {
+		if (Date.now() > until) throw new Error("timed out");
+		await new Promise((resolve) => setTimeout(resolve, 250));
+	}
+}
+
 function labels(result: unknown): string[] {
 	const items = Array.isArray(result) ? result : (result as { items: unknown[] }).items;
 	return (items as Array<{ label: string }>).map((item) => item.label);
@@ -237,6 +246,99 @@ describe("typescript", () => {
 			expect(
 				socket.frames.some((frame) => frame.method === "workspace/configuration"),
 			).toBe(false);
+			socket.ws.close();
+		},
+		SLOW * 2,
+	);
+});
+
+describe("a dependency installed after the file was opened", () => {
+	test(
+		"clears TypeScript's missing-module error without a restart",
+		async () => {
+			const project = join(homeDir, "projects", "ts-install");
+			await mkdir(project, { recursive: true });
+			await writeFile(join(project, "package.json"), '{"name":"ts-install"}');
+			const socket = await session("ts-install", "typescript", {
+				textDocument: { diagnostic: {} },
+				// As the browser says, so the server asks it to pull again.
+				workspace: {
+					didChangeWatchedFiles: { dynamicRegistration: true },
+					diagnostics: { refreshSupport: true },
+				},
+			});
+			const uri = pathToFileURL(join(project, "main.ts")).href;
+			open(socket, uri, "typescript", 'import { hi } from "late-pkg";\nhi();\n');
+			let id = 10;
+			const messages = async (): Promise<string> => {
+				id += 1;
+				socket.send({
+					jsonrpc: "2.0",
+					id,
+					method: "textDocument/diagnostic",
+					params: { textDocument: { uri } },
+				});
+				const report = (await socket.response(id, SLOW)).result as {
+					items: Array<{ message: string }>;
+				};
+				return report.items.map((item) => item.message).join("\n");
+			};
+			expect(await messages()).toContain("Cannot find module 'late-pkg'");
+
+			const pkg = join(project, "node_modules", "late-pkg");
+			await mkdir(pkg, { recursive: true });
+			await writeFile(
+				join(pkg, "package.json"),
+				'{"name":"late-pkg","types":"index.d.ts"}',
+			);
+			await writeFile(join(pkg, "index.d.ts"), "export declare function hi(): void;\n");
+			await socket.frame(
+				(frame) => frame.method === "workspace/diagnostic/refresh",
+				SLOW,
+			);
+			expect(await messages()).toBe("");
+			socket.ws.close();
+		},
+		SLOW * 2,
+	);
+
+	test(
+		"clears pyright's unresolved import without a restart",
+		async () => {
+			const project = join(homeDir, "projects", "py-install");
+			await mkdir(project, { recursive: true });
+			await run("python3", ["-m", "venv", "--without-pip", join(project, ".venv")]);
+			const lib = join(project, ".venv", "lib");
+			const python = (await readdir(lib))[0] as string;
+			const socket = await session("py-install", "python", {
+				textDocument: { publishDiagnostics: {} },
+				workspace: {
+					configuration: true,
+					didChangeWatchedFiles: { dynamicRegistration: true },
+				},
+			});
+			const uri = pathToFileURL(join(project, "main.py")).href;
+			open(socket, uri, "python", "import latepkg\n");
+			const latest = (): string[] | undefined =>
+				(
+					socket.frames
+						.filter(
+							(frame) =>
+								frame.method === "textDocument/publishDiagnostics" &&
+								(frame.params as { uri: string }).uri === uri,
+						)
+						.at(-1)?.params as { diagnostics: Array<{ message: string }> } | undefined
+				)?.diagnostics.map((one) => one.message);
+			await eventually(
+				async () =>
+					latest()?.join("\n").includes('"latepkg" could not be resolved') === true,
+				SLOW,
+			);
+
+			const pkg = join(lib, python, "site-packages", "latepkg");
+			await mkdir(pkg, { recursive: true });
+			await writeFile(join(pkg, "__init__.py"), "");
+			await eventually(async () => latest()?.length === 0, SLOW);
 			socket.ws.close();
 		},
 		SLOW * 2,

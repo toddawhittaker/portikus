@@ -117,6 +117,116 @@
 	outline-offset: var(--ring-offset-inset);
 }
 
+/* The colours a command asks for (ANSI SGR), as classes from a fixed table.
+   They follow the page's theme, not the terminal scheme the pane may use, since
+   the box is page UI: each is a page token that already meets 4.5:1 on the box
+   in both themes (SPEC.md §25.8). Bright and standard share a hue, because the
+   page has one tone of each; bold carries the emphasis. A background is a soft
+   tint with the page's ink on it, so any foreground a command pairs with it
+   still reads; that is why a background overrides the foreground below. */
+.pk-ansi-bold {
+	font-weight: 700;
+}
+
+.pk-ansi-dim {
+	color: var(--ink-muted);
+}
+
+.pk-ansi-fg-black {
+	color: var(--ink-muted);
+}
+
+.pk-ansi-fg-bright-black {
+	color: var(--ink-faint);
+}
+
+.pk-ansi-fg-red,
+.pk-ansi-fg-bright-red {
+	color: var(--status-error);
+}
+
+.pk-ansi-fg-green,
+.pk-ansi-fg-bright-green {
+	color: var(--status-running);
+}
+
+.pk-ansi-fg-yellow,
+.pk-ansi-fg-bright-yellow {
+	color: var(--status-warning);
+}
+
+.pk-ansi-fg-blue,
+.pk-ansi-fg-bright-blue {
+	color: var(--status-starting);
+}
+
+.pk-ansi-fg-magenta,
+.pk-ansi-fg-bright-magenta {
+	color: var(--git-conflict);
+}
+
+.pk-ansi-fg-cyan,
+.pk-ansi-fg-bright-cyan {
+	color: var(--accent-text);
+}
+
+.pk-ansi-fg-white,
+.pk-ansi-fg-bright-white {
+	color: var(--ink);
+}
+
+.pk-shell-output .pk-ansi-bg-black {
+	background: var(--surface-inverse);
+	color: var(--ink-inverse);
+}
+
+.pk-shell-output .pk-ansi-bg-bright-black {
+	background: var(--line);
+	color: var(--ink);
+}
+
+.pk-shell-output .pk-ansi-bg-red,
+.pk-shell-output .pk-ansi-bg-bright-red {
+	background: var(--status-error-soft);
+	color: var(--ink);
+}
+
+.pk-shell-output .pk-ansi-bg-green,
+.pk-shell-output .pk-ansi-bg-bright-green {
+	background: var(--status-running-soft);
+	color: var(--ink);
+}
+
+.pk-shell-output .pk-ansi-bg-yellow,
+.pk-shell-output .pk-ansi-bg-bright-yellow {
+	background: var(--status-warning-soft);
+	color: var(--ink);
+}
+
+.pk-shell-output .pk-ansi-bg-blue,
+.pk-shell-output .pk-ansi-bg-bright-blue {
+	background: var(--status-starting-soft);
+	color: var(--ink);
+}
+
+.pk-shell-output .pk-ansi-bg-magenta,
+.pk-shell-output .pk-ansi-bg-bright-magenta {
+	background: var(--git-conflict-soft);
+	color: var(--ink);
+}
+
+.pk-shell-output .pk-ansi-bg-cyan,
+.pk-shell-output .pk-ansi-bg-bright-cyan {
+	background: var(--accent-soft);
+	color: var(--ink);
+}
+
+.pk-shell-output .pk-ansi-bg-white,
+.pk-shell-output .pk-ansi-bg-bright-white {
+	background: var(--surface-raised);
+	color: var(--ink);
+}
+
 .pk-shell-note,
 .pk-shell-status {
 	display: flex;

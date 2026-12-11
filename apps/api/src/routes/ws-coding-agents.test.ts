@@ -10,6 +10,7 @@ import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
 import type { KyselyPlugin } from "kysely";
 import { afterAll, beforeAll, beforeEach, expect } from "vitest";
+import { AGENT_FRAME_RATE } from "../preview/read-budget.js";
 import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 
@@ -278,10 +279,13 @@ dbTest(
 		await until(() => agentsMessages(owner).length > 0);
 		probe.queries = 0;
 
+		// A burst the read budget lets through at once; a longer flood is paced
+		// by the read budget itself (preview/registry.test.ts).
+		const frames = AGENT_FRAME_RATE.burst;
 		const started = Date.now();
-		for (let i = 1; i <= 1000; i++) await setAgents([stateAt(i)]);
+		for (let i = 1; i <= frames; i++) await setAgents([stateAt(i)]);
 		const elapsed = Date.now() - started;
-		const newest = new Date(1_000_000 + 1000).toISOString();
+		const newest = new Date(1_000_000 + frames).toISOString();
 		await until(() => agentsMessages(owner).at(-1)?.terminals[0]?.since === newest);
 
 		expect(agentsMessages(owner).at(-1)?.terminals[0]?.since).toBe(newest);

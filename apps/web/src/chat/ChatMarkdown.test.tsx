@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "vitest";
 import { ChatMarkdown, chatUrl, imageTarget } from "./ChatMarkdown";
+import { type ChatFiles, ChatFilesProvider } from "./FileLinks";
 import { ImageViewerProvider } from "./ImageViewer";
 
 afterEach(cleanup);
@@ -168,4 +169,88 @@ test("image and link syntax inside code is left as written", () => {
 	expect(
 		screen.getAllByRole("button").map((button) => button.getAttribute("aria-label")),
 	).toEqual(["Copy code"]);
+});
+
+describe("file names in a reply", () => {
+	const ROOT = "/home/student/projects/site";
+	function reply(text: string, files = true) {
+		const opened: { path: string; line?: number; changed: boolean }[] = [];
+		const value: ChatFiles = {
+			slug: "site",
+			known: {
+				files: new Set(["src/main.ts", "index.html", "lib/util.ts"]),
+				changed: new Set(["lib/util.ts"]),
+			},
+			open: (ref, changed) => opened.push({ ...ref, changed }),
+		};
+		const view = render(
+			<ChatFilesProvider value={value}>
+				<ChatMarkdown text={text} files={files} />
+			</ChatFilesProvider>,
+		).container;
+		return { view, opened };
+	}
+
+	test("a project file in inline code or prose opens, named by what it does", () => {
+		const { opened } = reply(
+			`I changed \`src/main.ts\` and ${ROOT}/index.html, then \`./lib/util.ts\`.`,
+		);
+		fireEvent.click(screen.getByRole("button", { name: "Open src/main.ts" }));
+		fireEvent.click(screen.getByRole("button", { name: `Open ${ROOT}/index.html` }));
+		fireEvent.click(screen.getByRole("button", { name: "Open ./lib/util.ts" }));
+		expect(opened).toEqual([
+			{ path: "src/main.ts", changed: false },
+			{ path: "index.html", changed: false },
+			{ path: "lib/util.ts", changed: true },
+		]);
+		// The code keeps its look inside the button.
+		expect(
+			screen.getByRole("button", { name: "Open src/main.ts" }).querySelector("code"),
+		).not.toBeNull();
+	});
+
+	test("path:line opens the file at that line", () => {
+		const { opened } = reply("The bug is at `src/main.ts:42` and index.html:3.");
+		fireEvent.click(screen.getByRole("button", { name: "Open src/main.ts:42" }));
+		fireEvent.click(screen.getByRole("button", { name: "Open index.html:3" }));
+		expect(opened).toEqual([
+			{ path: "src/main.ts", line: 42, changed: false },
+			{ path: "index.html", line: 3, changed: false },
+		]);
+	});
+
+	test("names that are not project files stay plain text", () => {
+		const { view } = reply(
+			[
+				"See `missing.ts`, `~/.claude/plans/plan.md`, `/etc/hosts`, `../src/main.ts`,",
+				"`npm run dev`, e.g. node.js, and [src/main.ts](https://example.com).",
+			].join(" "),
+		);
+		expect(view.querySelector("button")).toBeNull();
+		expect(view.textContent).toContain("~/.claude/plans/plan.md");
+		expect(screen.getByRole("link", { name: "src/main.ts" })).toBeTruthy();
+	});
+
+	test("a code block is left as written: it is code to read and copy", () => {
+		const { view } = reply(
+			"```\nsrc/main.ts\n```\n\n```ts\nimport './index.html';\n```",
+		);
+		expect(within(view).queryByRole("button", { name: /^Open/ })).toBeNull();
+	});
+
+	test("only replies link files, and nothing links outside a work area", () => {
+		expect(reply("`src/main.ts`", false).view.querySelector("button")).toBeNull();
+		cleanup();
+		const view = draw("`src/main.ts` and index.html");
+		expect(view.querySelector("button")).toBeNull();
+		expect(view.querySelector("code")?.textContent).toBe("src/main.ts");
+	});
+
+	test("raw HTML around a file name is still only text", () => {
+		const { view } = reply(
+			'<b onclick="x">`src/main.ts`</b> <span data-chat-file="index.html">x</span>',
+		);
+		expect(view.querySelector("b, span[data-chat-file]")).toBeNull();
+		expect(screen.queryByRole("button", { name: "Open index.html" })).toBeNull();
+	});
 });

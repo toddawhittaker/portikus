@@ -85,6 +85,7 @@ for (const colorScheme of ["light", "dark"] as const) {
 		await expect(ended.getByRole("heading", { level: 1 })).toHaveText(
 			"Your session ended",
 		);
+		await expect(ended.getByRole("heading", { level: 1 })).toBeFocused();
 		// The page is not told why the session ended, so one sentence covers this case for everyone.
 		await expect(ended).toContainText(
 			"If you are an administrator or instructor through your institution's sign-in, you are also signed out 12 hours after you sign in.",

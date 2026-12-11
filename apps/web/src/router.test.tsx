@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { type ReactNode, Suspense } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { lazyPage } from "./router.js";
@@ -95,6 +95,43 @@ test("an account without access lands on the not-authorized page", async () => {
 	await waitFor(() => expect(router.state.location.pathname).toBe("/not-authorized"));
 	expect(screen.getByTestId("page-not-authorized")).toBeDefined();
 	expect(document.title).toBe("Not authorized, Portikus");
+});
+
+for (const role of ["student", "instructor"] as const) {
+	test(`a signed-in ${role} opening /admin is told it is for administrators`, async () => {
+		stubFetch((url) => {
+			if (url === "/auth/me") return json(200, { ...USER, role });
+			throw new Error(`unexpected request: ${url}`);
+		});
+
+		const { router } = renderApp("/admin/users");
+
+		await waitFor(() =>
+			expect(router.state.location.pathname).toBe("/for-administrators"),
+		);
+		const page = screen.getByTestId("page-administrators-only");
+		expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
+			"This page is for administrators",
+		);
+		expect(
+			screen.getByRole("link", { name: "Open my workspace" }).getAttribute("href"),
+		).toBe("/");
+		// The account has access, so nothing here is about groups or signing out.
+		expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+		expect(page.textContent).not.toContain("groups");
+		expect(document.title).toBe("For administrators, Portikus");
+	});
+}
+
+test("an account without access opening /admin still lands on the not-authorized page", async () => {
+	stubFetch((url) => {
+		if (url === "/auth/me") return json(403, { code: "FORBIDDEN", message: "no" });
+		throw new Error(`unexpected request: ${url}`);
+	});
+
+	const { router } = renderApp("/admin");
+
+	await waitFor(() => expect(router.state.location.pathname).toBe("/not-authorized"));
 });
 
 test("a 401 from a data request ends the session", async () => {
@@ -284,4 +321,52 @@ test("a lazy page renders the component picked from its module", async () => {
 		</Suspense>,
 	);
 	expect(await screen.findByText("the page")).toBeTruthy();
+});
+
+/** A workspace whose upgrade the server refuses, and whose record it answers 404 for. */
+function stubMissingWorkspace(role: "student" | "administrator" = "student") {
+	stubFetch((url) => {
+		if (url === "/auth/me") return json(200, { ...USER, role });
+		if (url === `/workspaces/${WORKSPACE.id}`) {
+			return json(404, { code: "WORKSPACE_NOT_FOUND", message: "Workspace not found" });
+		}
+		if (url.endsWith("/templates")) return json(200, { templates: [] });
+		if (url.includes("/projects")) {
+			return json(404, { code: "WORKSPACE_NOT_FOUND", message: "Workspace not found" });
+		}
+		throw new Error(`unexpected request: ${url}`);
+	});
+	FakeWebSocket.last = null;
+	vi.stubGlobal("WebSocket", FakeWebSocket);
+}
+
+test("a workspace the server refuses and cannot find shows the not-found page", async () => {
+	stubMissingWorkspace();
+	renderApp(`/workspaces/${WORKSPACE.id}`);
+
+	await waitFor(() => expect(FakeWebSocket.last).not.toBeNull());
+	act(() => FakeWebSocket.last?.onclose?.({ code: 1006 }));
+
+	await screen.findByTestId("page-workspace-not-found");
+	expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
+		"Workspace not found",
+	);
+	expect(
+		screen.getByText("This workspace doesn't exist or isn't available to you."),
+	).toBeDefined();
+	expect(
+		screen.getByRole("link", { name: "Open my workspace" }).getAttribute("href"),
+	).toBe("/");
+	expect(document.title).toBe("Workspace not found, Portikus");
+});
+
+test("an administrator on the not-found page is sent to Administration, not a workspace", async () => {
+	stubMissingWorkspace("administrator");
+	renderApp(`/workspaces/${WORKSPACE.id}`);
+
+	await waitFor(() => expect(FakeWebSocket.last).not.toBeNull());
+	act(() => FakeWebSocket.last?.onclose?.({ code: 1006 }));
+
+	const link = await screen.findByRole("link", { name: "Go to Administration" });
+	expect(link.getAttribute("href")).toBe("/admin");
 });

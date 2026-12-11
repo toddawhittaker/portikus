@@ -8,8 +8,9 @@
  * read out word by word, so ChatView announces the turn's state instead.
  */
 import { AgentStateMark, Icon } from "@portikus/ui";
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AutoHandoffNotice } from "./AutoHandoffNotice.js";
+import { parseAnsi } from "./ansi.js";
 import { ChatMarkdown } from "./ChatMarkdown.js";
 import { CopyButton } from "./CopyButton.js";
 import { useChatAgent } from "./chatAgent.js";
@@ -99,6 +100,21 @@ function groupByTurn(
 	return entries;
 }
 
+/** The output as text nodes, with a class from a fixed table on each styled run. */
+const AnsiText = memo(function AnsiText({ output }: { output: string }) {
+	const runs = useMemo(() => parseAnsi(output), [output]);
+	return runs.map((run, at) =>
+		run.className === "" ? (
+			run.text
+		) : (
+			// biome-ignore lint/suspicious/noArrayIndexKey: runs are positional and never reordered
+			<span key={at} className={run.className}>
+				{run.text}
+			</span>
+		),
+	);
+});
+
 /**
  * A `!` command the host ran and what it printed (SPEC.md §10.8). It is the
  * student's command and the machine's output, so it has no Claude byline; the
@@ -129,7 +145,7 @@ const ShellCommand = memo(function ShellCommand({ shell }: { shell: ChatShellIte
 						tabIndex={0}
 						data-testid="chat-shell-output"
 					>
-						{shell.output}
+						<AnsiText output={shell.output} />
 					</section>
 				) : null}
 				{shell.truncated ? (
@@ -177,7 +193,7 @@ const AssistantMessage = memo(function AssistantMessage({
 			data-testid="chat-assistant-message"
 			aria-busy={message.streaming || undefined}
 		>
-			<ChatMarkdown text={message.markdown} />
+			<ChatMarkdown text={message.markdown} files />
 			{/* Read aloud comes first: the Copy status grows rightward and must not move it. */}
 			{message.streaming || message.markdown.trim() === "" ? null : (
 				<SpeakButton id={message.id} markdown={message.markdown} />

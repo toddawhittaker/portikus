@@ -1,4 +1,4 @@
-import { type AddressInfo, createServer } from "node:net";
+import { type AddressInfo, connect, createServer, Server, type Socket } from "node:net";
 import { hashSessionToken } from "@portikus/auth";
 import {
 	CookieJar,
@@ -8,15 +8,20 @@ import {
 } from "@portikus/auth/testing";
 import { dbTest, insertTestLtiMembership } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
-import { beforeEach, expect } from "vitest";
+import { beforeEach, expect, vi } from "vitest";
+import {
+	PREVIEW_CONNECTIONS_PER_WORKSPACE,
+	RELAYS_PER_WORKSPACE,
+} from "../preview/bridge.js";
 import { createPreviewSession, PREVIEW_LOOKUP_TTL_MS } from "../preview/store.js";
+import { endSessions } from "../sessions/end-sessions.js";
 import {
 	buildTestServer,
 	PUBLIC_URL,
 	testConfig,
 	useApiWorld,
 } from "../testing/test-support.js";
-import { helperRelayCheck, PREVIEW_SESSION_CAP } from "./preview-edge.js";
+import { PREVIEW_SESSION_CAP, previewRelayCheck } from "./preview-edge.js";
 
 const AGENT_TOKEN = "preview-agent-token";
 const SUFFIX = "preview.localhost";
@@ -2607,12 +2612,15 @@ dbTest("an ordinary request is not held to the upgrade's origin rule", async () 
 	expect(response.statusCode).toBe(200);
 });
 
-dbTest("the owner's answer says owner and names no relay", async () => {
+dbTest("the owner's answer names a loopback relay and no viewer", async () => {
 	const token = await openPreview(5173);
 	const response = await authorize(token, previewHostFor(5173));
 	expect(response.statusCode).toBe(200);
-	expect(response.headers["x-portikus-viewer"]).toBe("owner");
-	expect(response.headers["x-portikus-relay"]).toBeUndefined();
+	expect(response.headers["x-portikus-relay"]).toMatch(/^127\.0\.0\.1:[1-9][0-9]*$/);
+	expect(response.headers["x-portikus-viewer"]).toBeUndefined();
+	// The same session and port keep one relay.
+	const again = await authorize(token, previewHostFor(5173));
+	expect(again.headers["x-portikus-relay"]).toBe(response.headers["x-portikus-relay"]);
 });
 
 dbTest("a host with a port other than the public one is refused", async () => {
@@ -2649,19 +2657,378 @@ dbTest(
 	},
 );
 
+// ── The preview connection limits (SPEC.md §24.7, ADR 0088) ──
+
+/** A TCP server on a free port that holds every connection open and says nothing. */
+async function holdingServer(): Promise<{ port: number; close(): Promise<void> }> {
+	const sockets = new Set<Socket>();
+	const server = createServer((socket) => {
+		sockets.add(socket);
+		socket.on("error", () => undefined);
+		socket.on("close", () => sockets.delete(socket));
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	return {
+		port: (server.address() as AddressInfo).port,
+		close: () =>
+			new Promise<void>((resolve) => {
+				for (const socket of sockets) socket.destroy();
+				server.close(() => resolve());
+			}),
+	};
+}
+
+/** Open `count` connections to a relay address and resolve once all are up. */
+async function holdConnections(address: string, count: number): Promise<Socket[]> {
+	const [host, port] = address.split(":");
+	return Promise.all(
+		Array.from(
+			{ length: count },
+			() =>
+				new Promise<Socket>((resolve, reject) => {
+					const socket = connect(Number(port), host);
+					socket.once("connect", () => resolve(socket));
+					socket.once("error", reject);
+				}),
+		),
+	);
+}
+
+dbTest(
+	"a workspace with as many preview connections open as it may gets the too-many-connections page, and gets its preview back when they close",
+	async () => {
+		const app = await holdingServer();
+		try {
+			await seedListening([{ port: 5173 }, { port: app.port }]);
+			await listeningPorts(2);
+			const token = await openPreview(app.port);
+			const first = await authorize(token, previewHostFor(app.port));
+			expect(first.statusCode).toBe(200);
+			const relay = String(first.headers["x-portikus-relay"]);
+
+			const held = await holdConnections(relay, PREVIEW_CONNECTIONS_PER_WORKSPACE);
+			try {
+				let refused = await authorize(token, previewHostFor(app.port));
+				await until(async () => {
+					refused = await authorize(token, previewHostFor(app.port));
+					return refused.statusCode === 503;
+				});
+				expect(refused.headers["retry-after"]).toBe("5");
+				expect(refused.headers["cache-control"]).toBe("no-store");
+				expect(refused.headers["x-portikus-relay"]).toBeUndefined();
+				expect(refused.headers["x-portikus-upstream"]).toBeUndefined();
+				expect(refused.body).toContain("<title>Too many open connections</title>");
+
+				// Another workspace's preview is not held to this one's limit.
+				const other = await bobsWorkspace();
+				await fetch(`http://127.0.0.1:${world.agent.port}/__test/listening`, {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ key: other.id, services: [{ port: 5173 }] }),
+				});
+				const bobToken = await openPreview(5173, bob, other.id, other.label);
+				await until(
+					async () =>
+						(await authorize(bobToken, previewHostFor(5173, other.label)))
+							.statusCode === 200,
+				);
+				expect((await authorize(token, previewHostFor(app.port))).statusCode).toBe(503);
+			} finally {
+				for (const socket of held) socket.destroy();
+			}
+			await until(
+				async () =>
+					(await authorize(token, previewHostFor(app.port))).statusCode === 200,
+			);
+		} finally {
+			await app.close();
+		}
+	},
+);
+
+dbTest(
+	"a workspace with as many relays as it may gets the too-many-connections page for another",
+	async () => {
+		// The session's own port, then one bridge port per relay after it.
+		const bridged = Array.from({ length: RELAYS_PER_WORKSPACE }, (_, n) => 9001 + n);
+		await seedListening([{ port: 5173 }, ...bridged.map((port) => ({ port }))]);
+		await listeningPorts(1 + bridged.length);
+		const token = await openPreview(5173);
+		expect((await authorize(token, previewHostFor(5173))).statusCode).toBe(200);
+		for (const port of bridged.slice(0, -1)) {
+			expect((await bridge(token, `/__portikus/ports/${port}/`)).statusCode).toBe(200);
+		}
+		const refused = await bridge(token, `/__portikus/ports/${bridged.at(-1)}/`);
+		expect(refused.statusCode).toBe(503);
+		expect(refused.headers["retry-after"]).toBe("5");
+		expect(refused.body).toContain("<title>Too many open connections</title>");
+	},
+);
+
+dbTest(
+	"a session whose relays were closed on purpose still gets the sign-in page",
+	async () => {
+		const token = await openPreview(5173);
+		expect((await authorize(token, previewHostFor(5173))).statusCode).toBe(200);
+		const reset = await world.app.inject({
+			method: "GET",
+			url: "/__portikus/reset",
+			headers: {
+				"x-forwarded-host": previewHostFor(5173),
+				cookie: `${COOKIE}=${token}`,
+			},
+		});
+		expect(reset.statusCode).toBe(200);
+		const after = await authorize(token, previewHostFor(5173));
+		expect(after.statusCode).toBe(401);
+		expect(after.body).toContain("Preview session ended");
+	},
+);
+
 // ── The relay re-check uses the same session checks as authorize (SPEC.md §24.7) ──
 
-dbTest("the relay re-check refuses an owner's session and an unknown one", async () => {
-	const token = await openPreview(5173);
+/** The id of the preview session behind a preview cookie. */
+async function previewSessionId(token: string): Promise<string> {
 	const row = await world.db
 		.selectFrom("preview_sessions")
 		.select("id")
 		.where("token_hash", "=", hashSessionToken(token))
 		.executeTakeFirstOrThrow();
-	const check = helperRelayCheck(world.db, testConfig(world.mock.issuer));
-	expect(await check(row.id)).toBe(false);
-	expect(await check("00000000-0000-4000-8000-000000000000")).toBe(false);
+	return row.id;
+}
+
+async function aliceId(): Promise<string> {
+	const row = await world.db
+		.selectFrom("users")
+		.select("id")
+		.where("oidc_subject", "=", "alice")
+		.executeTakeFirstOrThrow();
+	return row.id;
+}
+
+/** The relay re-check asked about one session, as one viewer. */
+function relayCheck(db: typeof world.db = world.db) {
+	const check = previewRelayCheck(db, testConfig(world.mock.issuer));
+	return async (sessionId: string, viewer: "owner" | "helper") =>
+		(await check([{ sessionId, viewer }])).has(sessionId);
+}
+
+dbTest("the relay re-check allows a live owner only as the owner", async () => {
+	const check = relayCheck();
+	const id = await previewSessionId(await openPreview(5173));
+	expect(await check(id, "owner")).toBe(true);
+	expect(await check(id, "helper")).toBe(false);
+	expect(await check("00000000-0000-4000-8000-000000000000", "owner")).toBe(false);
 });
+
+dbTest(
+	"the relay re-check asks about every session in the same few statements, however many there are",
+	async () => {
+		let statements = 0;
+		const counted = world.db.withPlugin({
+			transformQuery: (args) => {
+				statements += 1;
+				return args.node;
+			},
+			transformResult: async (args) => args.result,
+		});
+		const check = previewRelayCheck(counted, testConfig(world.mock.issuer));
+		const ids: string[] = [];
+		for (let i = 0; i < 6; i += 1) {
+			ids.push(await previewSessionId(await openPreview(5173)));
+		}
+
+		statements = 0;
+		const one = await check([{ sessionId: ids[0] ?? "", viewer: "owner" }]);
+		const forOne = statements;
+		expect([...one]).toEqual([ids[0]]);
+
+		statements = 0;
+		const all = await check([
+			...ids.map((sessionId) => ({ sessionId, viewer: "owner" as const })),
+			{ sessionId: "00000000-0000-4000-8000-000000000000", viewer: "owner" },
+		]);
+		expect(new Set(all)).toEqual(new Set(ids));
+		expect(statements).toBe(forOne);
+		expect(forOne).toBeLessThanOrEqual(2);
+		// A batch that asks for one session as the wrong viewer refuses only it.
+		const mixed = await check([
+			{ sessionId: ids[0] ?? "", viewer: "helper" },
+			{ sessionId: ids[1] ?? "", viewer: "owner" },
+		]);
+		expect([...mixed]).toEqual([ids[1]]);
+	},
+);
+
+dbTest(
+	"one batch with a live, an expired and a disabled user's session allows only the live one and deletes the expired session",
+	async () => {
+		const check = previewRelayCheck(world.db, testConfig(world.mock.issuer));
+		const bobs = await bobsWorkspace();
+		const live = await previewSessionId(await openPreview(5173));
+		const bobsToken = await openPreview(5173, bob, bobs.id, bobs.label);
+		const bobsPreview = await previewSessionId(bobsToken);
+		// Alice signed in a second time, from another browser, and let it lapse.
+		const lapsed = new CookieJar();
+		await loginAs(world.app, "alice", lapsed);
+		const lapsedToken = await openPreview(5174, lapsed);
+		const lapsedPreview = await previewSessionId(lapsedToken);
+		const lapsedSession = (
+			await world.db
+				.selectFrom("preview_sessions")
+				.select("session_id")
+				.where("id", "=", lapsedPreview)
+				.executeTakeFirstOrThrow()
+		).session_id;
+
+		await world.db
+			.updateTable("sessions")
+			.set({ expires_at: new Date(Date.now() - 1000).toISOString() })
+			.where("id", "=", lapsedSession)
+			.execute();
+		await world.db
+			.updateTable("users")
+			.set({ disabled_at: new Date().toISOString() })
+			.where("oidc_subject", "=", "bob")
+			.execute();
+
+		const allowed = await check([
+			{ sessionId: lapsedPreview, viewer: "owner" },
+			{ sessionId: bobsPreview, viewer: "owner" },
+			{ sessionId: live, viewer: "owner" },
+		]);
+		expect([...allowed]).toEqual([live]);
+		// The expired sign-in is deleted by the check, not left to the next one.
+		const left = await world.db
+			.selectFrom("sessions")
+			.select("id")
+			.where("id", "=", lapsedSession)
+			.execute();
+		expect(left).toEqual([]);
+		// The live session is still allowed next time, and the others still are not.
+		expect([
+			...(await check([
+				{ sessionId: lapsedPreview, viewer: "owner" },
+				{ sessionId: bobsPreview, viewer: "owner" },
+				{ sessionId: live, viewer: "owner" },
+			])),
+		]).toEqual([live]);
+	},
+);
+
+dbTest(
+	"a relay that cannot listen gets the too-many-connections page, not the sign-in page",
+	async () => {
+		const token = await openPreview(5173);
+		const listen = vi
+			.spyOn(Server.prototype, "listen")
+			.mockImplementationOnce(function (this: Server) {
+				const error = Object.assign(new Error("listen EMFILE"), { code: "EMFILE" });
+				process.nextTick(() => this.emit("error", error));
+				return this;
+			});
+		try {
+			const refused = await authorize(token, previewHostFor(5173));
+			expect(refused.statusCode).toBe(503);
+			expect(refused.headers["retry-after"]).toBe("5");
+			expect(refused.headers["x-portikus-relay"]).toBeUndefined();
+			expect(refused.body).toContain("<title>Too many open connections</title>");
+			expect(refused.body).not.toContain("Preview session ended");
+		} finally {
+			listen.mockRestore();
+		}
+		// The session was not closed: the next request gets a relay.
+		expect((await authorize(token, previewHostFor(5173))).statusCode).toBe(200);
+	},
+);
+
+/**
+ * Each way access can end, which the re-check must see uncached: the rows
+ * change, and the very next check says no (SPEC.md §5.1, §24.7).
+ */
+const accessEnds: [string, () => Promise<unknown>][] = [
+	[
+		"the preview session is reset",
+		() =>
+			world.db
+				.updateTable("preview_sessions")
+				.set({ revoked_at: new Date().toISOString() })
+				.execute(),
+	],
+	[
+		"the student signs out",
+		() =>
+			world.app.inject({
+				method: "POST",
+				url: "/auth/logout",
+				headers: csrfHeaders(alice, PUBLIC_URL),
+			}),
+	],
+	[
+		"an administrator ends every session",
+		async () => endSessions(world.db, { userId: await aliceId() }),
+	],
+	[
+		"the account is disabled",
+		() =>
+			world.db
+				.updateTable("users")
+				.set({ disabled_at: new Date().toISOString() })
+				.where("oidc_subject", "=", "alice")
+				.execute(),
+	],
+	[
+		"the site is switched to staff only",
+		() =>
+			world.db
+				.insertInto("settings")
+				.values({ id: 1, shutdown_grace_seconds: 900, staff_only: true })
+				.execute(),
+	],
+	[
+		"the student's only course closes",
+		async () => {
+			const courseId = await insertTestLtiMembership(world.db, await aliceId());
+			await world.db
+				.updateTable("lti_contexts")
+				.set({ closed_at: new Date().toISOString() })
+				.where("id", "=", courseId)
+				.execute();
+		},
+	],
+	[
+		"a password change is required",
+		() =>
+			world.db
+				.updateTable("users")
+				.set({ must_change_password: true })
+				.where("oidc_subject", "=", "alice")
+				.execute(),
+	],
+	[
+		"the workspace stops",
+		() =>
+			world.db
+				.updateTable("workspaces")
+				.set({ state: "stopped", updated_at: new Date().toISOString() })
+				.where("id", "=", workspaceId)
+				.execute(),
+	],
+];
+
+for (const [when, end] of accessEnds) {
+	dbTest(`the relay re-check refuses the owner at once when ${when}`, async () => {
+		const check = relayCheck();
+		const id = await previewSessionId(await openPreview(5173));
+		expect(await check(id, "owner")).toBe(true);
+		try {
+			await end();
+			expect(await check(id, "owner")).toBe(false);
+		} finally {
+			await world.db.deleteFrom("settings").execute();
+		}
+	});
+}
 
 // ── A helper switching students clears preview cookies (SPEC.md §24.3, BROWSER-HANDLING.md §7.4) ──
 

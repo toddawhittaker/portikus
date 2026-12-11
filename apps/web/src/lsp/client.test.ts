@@ -357,6 +357,25 @@ test("a pull-diagnostics server is asked after open", async () => {
 	client.dispose();
 });
 
+test("a server's diagnostic refresh pulls the open files again", async () => {
+	// The TypeScript server asks for a refresh only from a client that says it
+	// supports one, as after a dependency install it hears of from the agent.
+	const params = initializeParams("/home/student/projects/demo", "demo");
+	expect(params.capabilities.workspace?.diagnostics?.refreshSupport).toBe(true);
+	const client = makeClient();
+	client.track(asModel(fakeModel("let x\n", "typescript")), "a.ts");
+	await latest().ready({ diagnosticProvider: { interFileDependencies: true } });
+	vi.advanceTimersByTime(400);
+	const pulls = () =>
+		latest().sent.filter((m) => m.method === "textDocument/diagnostic").length;
+	const before = pulls();
+	latest().receive({ id: 7, method: "workspace/diagnostic/refresh" });
+	expect(latest().sent.find((m) => m.id === 7)).toMatchObject({ result: null });
+	vi.advanceTimersByTime(400);
+	expect(pulls()).toBe(before + 1);
+	client.dispose();
+});
+
 test("the server's own requests are answered on the socket", async () => {
 	const client = makeClient();
 	client.track(asModel(fakeModel("x\n")), "main.py");

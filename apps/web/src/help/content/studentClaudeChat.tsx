@@ -129,7 +129,8 @@ export const CLAUDE_CHAT_TOPIC: HelpPart["topics"][number] = {
 				</li>
 				<li>
 					When Claude edits files, a line under its reply says how many changed. Open it
-					to see each file; choose one to open it, or its changes in a Git project.
+					to see each file; choose one to open it, or its changes in a Git project. A
+					file name in Claude's reply opens the same way, at the line when it names one.
 				</li>
 				<li>
 					Pasting more than 40 lines, such as an error log, attaches it as a text file

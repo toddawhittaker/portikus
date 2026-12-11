@@ -31,6 +31,7 @@ import { LinkStartPage } from "./link/LinkStartPage.js";
 import { useLinkedReload } from "./link/useLinkedReload.js";
 import { UUID } from "./links.js";
 import { AccountConflict } from "./pages/AccountConflict.js";
+import { AdministratorsOnly } from "./pages/AdministratorsOnly.js";
 import { NotAuthorized } from "./pages/NotAuthorized.js";
 import { NotFound } from "./pages/NotFound.js";
 import { NotInvited } from "./pages/NotInvited.js";
@@ -41,7 +42,7 @@ import { ChangePasswordPage } from "./password/ChangePasswordPage.js";
 import { ForgotPasswordPage } from "./password/ForgotPasswordPage.js";
 import { ResetPasswordPage } from "./password/ResetPasswordPage.js";
 import { OpenPreviewPage } from "./preview/OpenPreviewPage.js";
-import { ProjectIndex } from "./projects/ProjectIndex.js";
+import { ProjectIndex, rememberProject } from "./projects/ProjectIndex.js";
 import { useProjects } from "./projects/queries.js";
 import { SecondFactorPage } from "./second-factor/SecondFactorPage.js";
 import { COURSE_CLOSED_PATH, gatePath, STAFF_ONLY_PATH, useMe } from "./useMe.js";
@@ -202,6 +203,12 @@ const notAuthorizedRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/not-authorized",
 	component: NotAuthorized,
+});
+
+const administratorsOnlyRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: "/for-administrators",
+	component: AdministratorsOnly,
 });
 
 const notInvitedRoute = createRoute({
@@ -454,6 +461,10 @@ function ProjectScreen() {
 	const navigate = useNavigate();
 	const projects = useProjects(id, "active");
 	const project = projects.data?.find((item) => item.id === projectId);
+	const openedId = project?.id;
+	useEffect(() => {
+		if (openedId) rememberProject(id, openedId);
+	}, [id, openedId]);
 	if (!project) return <div className="flex-1" aria-busy="true" />;
 	return (
 		<WorkArea
@@ -544,6 +555,7 @@ export const routeTree = rootRoute.addChildren([
 	indexRoute,
 	sessionEndedRoute,
 	notAuthorizedRoute,
+	administratorsOnlyRoute,
 	notInvitedRoute,
 	accountConflictRoute,
 	forgotPasswordRoute,
