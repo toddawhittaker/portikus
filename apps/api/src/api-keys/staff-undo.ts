@@ -1,6 +1,8 @@
 import {
 	isStaff,
 	type KeyTarget,
+	LAST_ADMINISTRATOR_REFUSAL,
+	lockAccountAndAdministrators,
 	type RoleChange,
 	revokeAdministrator,
 	revokeInstructor,
@@ -241,26 +243,6 @@ async function stillStands(
 	return row !== undefined && (await stillInEffect(trx, row)) !== null;
 }
 
-/**
- * Lock the account and every enabled administrator, in id order, as
- * revokeAdministrator and disableUser do, so the re-check and the undo see
- * the same state and the locks are taken in the same order everywhere.
- */
-async function lockAccount(trx: Kysely<Database>, userId: string): Promise<void> {
-	await trx
-		.selectFrom("users")
-		.select("id")
-		.where((eb) =>
-			eb.or([
-				eb("id", "=", userId),
-				eb.and([eb("role", "=", "administrator"), eb("disabled_at", "is", null)]),
-			]),
-		)
-		.orderBy("id")
-		.forUpdate()
-		.execute();
-}
-
 /** The change a row records, if it is a staff change still in effect. */
 async function stillInEffect(
 	db: Kysely<Database>,
@@ -279,13 +261,13 @@ async function stillInEffect(
 const ROLE_REFUSALS: Record<string, string> = {
 	self: "You cannot remove your own role.",
 	provider_administrator: "This administrator comes from the SSO provider's groups.",
-	last_administrator: "At least one other enabled administrator must remain.",
+	last_administrator: LAST_ADMINISTRATOR_REFUSAL,
 	not_found: "The account no longer exists.",
 };
 
 const DISABLE_REFUSALS: Record<string, string> = {
 	self: "You cannot disable your own account.",
-	last_administrator: "At least one other enabled administrator must remain.",
+	last_administrator: LAST_ADMINISTRATOR_REFUSAL,
 	not_found: "The account no longer exists.",
 };
 
@@ -300,7 +282,8 @@ async function removeGrant(
 ): Promise<string | null> {
 	const { userId, role } = change;
 	return db.transaction().execute(async (trx) => {
-		await lockAccount(trx, userId);
+		// Locked first, so the re-check and the undo see the same state.
+		await lockAccountAndAdministrators(trx, userId);
 		if (!(await stillStands(trx, change))) return NO_LONGER;
 		const result: ({ ok: true } & RoleChange) | { ok: false; reason: string } =
 			role === "administrator"
