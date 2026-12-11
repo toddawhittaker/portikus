@@ -160,6 +160,7 @@ Measured with the stand-in agent, steady activity:
 - **Disk:** 1.1 GiB of the thin pool for a new workspace that has been started once. Student files come on top.
 - **Code help:** about 240 MiB more per student with a Python and a TypeScript file open (see "Code help on a 16 GiB VM").
 - **Control plane:** Incus grows by about 700 MiB and the API by about 130 MiB at 25 workspaces. Caddy, PostgreSQL, the worker and the controller together stay under 300 MiB.
+- **Open preview connections:** the gateway limit is 4,096 open preview connections, but each workspace below 32 is never refused, so the total can exceed 4,096 by up to 32 for each workspace with open connections (SPEC.md section 24.7, ADR 0088). At about 80 KB per connection that is about 2.5 MB per such workspace: about 80 MB for a class of 25, and about 256 MB for 100 workspaces, against the API's 1 GB memory cap.
 
 ## The size a class server needs
 
