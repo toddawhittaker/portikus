@@ -29,6 +29,7 @@ import {
 	type ProviderHost,
 	recoveryDevice,
 	validateName,
+	volumeDevicesToUpdate,
 } from "./provider-host.js";
 import {
 	prepareRecoveryMount,
@@ -80,6 +81,7 @@ export async function startInstance(
 		host.log.info({ instance: name }, "running instance stopped before a start");
 	}
 
+	await updateVolumeLimits(host, name, signal);
 	await checkIsolation(host, name, signal);
 
 	const dockerAdopted =
@@ -430,6 +432,26 @@ async function optionalStep<T>(
 		host.log.warn({ instance: name, code, err: errorMessage(err) }, message);
 		return undefined;
 	}
+}
+
+/** Give the volumes the site's current disk limits before the check holds them to it. */
+async function updateVolumeLimits(
+	host: ProviderHost,
+	name: string,
+	signal: AbortSignal,
+): Promise<void> {
+	const inst = await host.client.get(`/1.0/instances/${enc(name)}`, Instance, signal);
+	const devices = volumeDevicesToUpdate(host, name, inst.devices ?? {});
+	if (Object.keys(devices).length === 0) return;
+	// PATCH merges devices, so it replaces these and leaves the rest.
+	await host.client.request("PATCH", `/1.0/instances/${enc(name)}`, {
+		body: { devices },
+		signal,
+	});
+	host.log.info(
+		{ instance: name, devices: Object.keys(devices) },
+		"volume disk limits updated",
+	);
 }
 
 /**

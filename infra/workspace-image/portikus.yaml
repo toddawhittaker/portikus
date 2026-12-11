@@ -2374,10 +2374,14 @@ actions:
     # Of the chrome-headless-shell binary this version downloads.
     headless_shell_sha256=ded93a9c9a53a1ae040f08124badcca95c938e9d5015ff340c3b5538c41bf39e
     tmp="$(mktemp -d)"
+    # A server with no IPv6 route cannot reach a CDN address Node picks
+    # first, so both downloads try IPv4 first.
+    export NODE_OPTIONS=--dns-result-order=ipv4first
     npm install --prefix "$tmp" --cache "$tmp/npm-cache" --no-audit --no-fund \
       "playwright@${playwright_version}"
     PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
       "$tmp/node_modules/.bin/playwright" install --only-shell chromium
+    unset NODE_OPTIONS
     cp "$tmp/node_modules/playwright-core/browsers.json" /opt/ms-playwright/
     shell="$(ls -d /opt/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell)"
     echo "${headless_shell_sha256}  ${shell}" | sha256sum -c -
