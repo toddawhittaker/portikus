@@ -1,6 +1,6 @@
 # 0041. HTTPS upstreams in the preview gateway
 
-- **Status**: Accepted (Epic 24)
+- **Status**: Accepted (Epic 24). Amended by ADR 0088: Caddy's TLS proxy now dials the API's relay, not the workspace; `X-Portikus-Upstream` still carries the TLS server name.
 - **Date**: 2026-09-27
 - **References**: SPEC.md sections 14.5 and 24.7; BROWSER-HANDLING.md sections 10, 11.1 and 16.3; ADR 0018; issue #283
 
@@ -52,3 +52,5 @@ only the platform's certificate.
   off cannot be used to reach anything a plain preview could not.
 - A port whose TLS handshake the agent missed is proxied over HTTP and fails
   as before; restarting the server gives the agent a new listener to probe.
+
+**Amended 2026-12-11 by ADR 0088:** Caddy's second `reverse_proxy` with a TLS transport still exists and is still chosen by `X-Portikus-Upstream-Scheme: https`, but it dials the API's loopback relay named in `X-Portikus-Relay`, not the workspace. The relay is a plain TCP pipe to the workspace, so TLS is still spoken across it, with the server name taken from `X-Portikus-Upstream`. The rest of this record stands.
