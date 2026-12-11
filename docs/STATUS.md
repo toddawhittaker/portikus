@@ -114,7 +114,6 @@ that is not a gap in something built goes in a GitHub issue instead.
 - The worker holds a database connection for each in-flight administrator stop (up to about 13.5 s); a `claimed_at` column would let it call the controller outside the transaction.
 - On tmux 3.4 hosts, a chat agent switch in a directory containing `$` starts in the home directory (the image's tmux 3.5a is not affected).
 - Recovery storage is measured two ways: the API sums raw bytes, the worker's retention counts block-rounded sizes.
-- A workspace's disk throughput is not limited, so one can slow the shared storage for the others; left for later until measured on VM 140 (#2778).
 
 ### Files, editor and terminals
 
