@@ -45,6 +45,8 @@ export async function teachesCourseAsInstructor(
  * True when the instructor teaches the course, is not an administrator, and
  * the member holds any membership in it: the only way an instructor may see
  * a student's shared project or usage, or help live (SPEC.md §5.2, ADR 0057).
+ * `loadPreviewLookupsByIds` (preview/store.ts) repeats this query inline for a
+ * batch; change both together.
  */
 export async function sharesCourseWith(
 	db: Kysely<Database>,
