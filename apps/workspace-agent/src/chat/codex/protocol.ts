@@ -51,6 +51,8 @@ export const TurnsList = z.object({
 export const ItemBase = z.object({ type: z.string(), id: z.string() });
 
 export const UserMessageItem = z.object({
+	/** The id the chat gave the message when it was sent; null for one it did not send. */
+	clientId: z.string().nullish(),
 	content: z.array(
 		z.object({
 			type: z.string(),
