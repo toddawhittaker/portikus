@@ -112,6 +112,7 @@ test.describe("closing a file with edits not on disk", () => {
 		await closeFromMenu(page);
 		await dialog.getByRole("button", { name: "Close file" }).click();
 		await expect(page.getByTestId(`file-frame-${PATH}`)).toHaveCount(0);
+		await expect(dialog).toHaveCount(0);
 		// Only the file went; the terminal beside it stays and takes the keyboard.
 		await expect(page.getByTestId(`terminal-leaf-${tabId}`)).toBeVisible();
 		await expect(

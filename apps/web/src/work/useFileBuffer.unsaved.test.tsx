@@ -95,6 +95,6 @@ it("reports saved after the student takes the disk's version in a conflict", asy
 	mocks.refetch.mockResolvedValue({ data: { text: "theirs", etag: "v2", size: 6 } });
 	const { hook, unsaved } = await editAndMount();
 	await act(async () => hook.result.current.saveNow());
-	act(() => hook.result.current.takeDisk());
+	await act(async () => hook.result.current.takeDisk());
 	expect(unsaved()).toBe(false);
 });
