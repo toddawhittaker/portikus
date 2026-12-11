@@ -150,8 +150,10 @@ jobs:
 
   build:
     name: Build the Debian package
-    # The image every CI job runs on, so the package is built where its checks pass.
-    runs-on: ubuntu-26.04
+    # Not the ubuntu-26.04 image the CI checks use: node-gyp builds node-pty's
+    # pty.node against the runner's glibc, and 26.04's 2.42 is newer than the
+    # 2.41 of the Debian 13 VM and workspaces that load it.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     # The package must never name a workspace image that was not published,
     # so it is built only after the image wait succeeds.
@@ -175,6 +177,10 @@ jobs:
           key: nfpm-${{ runner.os }}-${{ hashFiles('scripts/build-deb.sh') }}
       - name: Build Debian package
         run: pnpm build:deb
+      - name: Check the package needs no glibc newer than Debian 13's
+        run: |
+          dpkg-deb -x dist/deb/*.deb "$RUNNER_TEMP/deb"
+          bash scripts/check-glibc.sh "$RUNNER_TEMP/deb"
       - name: Upload the package
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:

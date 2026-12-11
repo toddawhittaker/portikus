@@ -2391,6 +2391,19 @@ actions:
     rm -rf "$tmp" /opt/ms-playwright/.links
     chmod -R a+rX,go-w /opt/ms-playwright
 
+# npm's update notifier off for every process, login shell or not, so a
+# check's output carries no "New major version of npm available" notice.
+# /usr/etc/npmrc is npm's global config for NodeSource's /usr install.
+- trigger: post-packages
+  action: |-
+    #!/bin/sh
+    set -eux
+
+    mkdir -p /usr/etc
+    echo 'update-notifier=false' > /usr/etc/npmrc
+    chmod 0644 /usr/etc/npmrc
+    test "$(npm config get update-notifier)" = false
+
 # Create workspace agent directory and enable services
 - trigger: post-packages
   action: |-
