@@ -514,7 +514,7 @@ X-Forwarded-For
 
 It must strip client-supplied copies before setting trusted values.
 
-Default behavior should preserve the public preview host as `Host`. Some development servers validate `Host` or WebSocket `Origin`; Portikus templates must configure the exact preview suffix safely. Do not solve host validation by globally disabling it in all workspaces. The workspace profile sets Vite's `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS` to the preview suffix with a leading dot, so Vite 6 accepts every preview host; other servers need their own allowed-hosts setting.
+Default behavior should preserve the public preview host as `Host`. Some development servers validate `Host` or WebSocket `Origin`. Portikus allows the preview suffix wherever a server can be told it (section 14 lists the variables each workspace sets), and turns a server's host check off only where that is the server's sole option: Jupyter and Create React App. That is safe because the gateway authorizes every request before it reaches a workspace and workspaces cannot reach one another, so a development server's own host check guards nothing the gateway does not (ruled for Epic 95, #2895). Servers that need a line in the student's own configuration get it from the preview hint, the student guide and the coding agent's instructions.
 
 Compatibility behavior may rewrite only these narrowly defined cases:
 
