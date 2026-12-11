@@ -496,6 +496,7 @@ export async function loadPreviewLookupsByIds(
 			"lh.ended_at as lh_ended_at",
 		])
 		.select((eb) =>
+			// Kept in step with `sharesCourseWith` (courses/membership.ts).
 			eb
 				.exists(
 					eb
@@ -517,6 +518,7 @@ export async function loadPreviewLookupsByIds(
 				.as("linked"),
 		)
 		.select((eb) =>
+			// Kept in step with `countActive` (workspaces/workspace-view.ts).
 			eb
 				.exists(
 					eb

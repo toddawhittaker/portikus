@@ -2861,6 +2861,62 @@ dbTest(
 );
 
 dbTest(
+	"one batch with a live, an expired and a disabled user's session allows only the live one and deletes the expired session",
+	async () => {
+		const check = previewRelayCheck(world.db, testConfig(world.mock.issuer));
+		const bobs = await bobsWorkspace();
+		const live = await previewSessionId(await openPreview(5173));
+		const bobsToken = await openPreview(5173, bob, bobs.id, bobs.label);
+		const bobsPreview = await previewSessionId(bobsToken);
+		// Alice signed in a second time, from another browser, and let it lapse.
+		const lapsed = new CookieJar();
+		await loginAs(world.app, "alice", lapsed);
+		const lapsedToken = await openPreview(5174, lapsed);
+		const lapsedPreview = await previewSessionId(lapsedToken);
+		const lapsedSession = (
+			await world.db
+				.selectFrom("preview_sessions")
+				.select("session_id")
+				.where("id", "=", lapsedPreview)
+				.executeTakeFirstOrThrow()
+		).session_id;
+
+		await world.db
+			.updateTable("sessions")
+			.set({ expires_at: new Date(Date.now() - 1000).toISOString() })
+			.where("id", "=", lapsedSession)
+			.execute();
+		await world.db
+			.updateTable("users")
+			.set({ disabled_at: new Date().toISOString() })
+			.where("oidc_subject", "=", "bob")
+			.execute();
+
+		const allowed = await check([
+			{ sessionId: lapsedPreview, viewer: "owner" },
+			{ sessionId: bobsPreview, viewer: "owner" },
+			{ sessionId: live, viewer: "owner" },
+		]);
+		expect([...allowed]).toEqual([live]);
+		// The expired sign-in is deleted by the check, not left to the next one.
+		const left = await world.db
+			.selectFrom("sessions")
+			.select("id")
+			.where("id", "=", lapsedSession)
+			.execute();
+		expect(left).toEqual([]);
+		// The live session is still allowed next time, and the others still are not.
+		expect([
+			...(await check([
+				{ sessionId: lapsedPreview, viewer: "owner" },
+				{ sessionId: bobsPreview, viewer: "owner" },
+				{ sessionId: live, viewer: "owner" },
+			])),
+		]).toEqual([live]);
+	},
+);
+
+dbTest(
 	"a relay that cannot listen gets the too-many-connections page, not the sign-in page",
 	async () => {
 		const token = await openPreview(5173);
