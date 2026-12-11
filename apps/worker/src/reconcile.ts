@@ -427,12 +427,14 @@ async function stopIdle(ctx: SweepContext): Promise<void> {
 	// grace period above may still stop a workspace first.
 	const idle = sql`coalesce((ws.guard_config->>'idleStopMinutes')::int, s.idle_stop_minutes)`;
 
-	// Idle turned off since the warning, or a hold set: withdraw it.
+	// Idle turned off or raised past the idle time so far since the warning,
+	// or a hold set: withdraw it (SPEC.md 6.4, a change applies on the next sweep).
 	await sql`
 		update workspaces w set idle_stop_at = null
 		from workspaces ws left join settings s on s.id = 1
 		where w.id = ws.id and ws.idle_stop_at is not null
-			and (coalesce(${idle}, 0) = 0 or ws.keep_running_until is not null)
+			and (coalesce(${idle}, 0) = 0 or ws.keep_running_until is not null
+				or ws.last_activity_at + ${idle} * interval '1 minute' > ${now.toISOString()}::timestamptz)
 	`.execute(db);
 
 	// Idle for long enough: warn, and stop five minutes later. A shortened
