@@ -44,13 +44,13 @@ variable "data_disk_size_bytes" {
 variable "base_image_url" {
   description = "URL of the Debian cloud image (qcow2)"
   type        = string
-  default     = "https://cloud.debian.org/images/cloud/trixie/20261130-2678/debian-13-generic-amd64-20261130-2678.qcow2"
+  default     = "https://cloud.debian.org/images/cloud/trixie/20261209-2687/debian-13-generic-amd64-20261209-2687.qcow2"
 }
 
 variable "base_image_sha512" {
   description = "SHA-512 checksum of the base image file"
   type        = string
-  default     = "34df5beb4e112480ee30c205083cc0890ca2b9f27471b15dcf183799c3c5a547ce0b5fa75fcf1447a353ba077a9da1fee2820ef147027a977c57ffc3f8fe7af0"
+  default     = "57c43b80ddfa1d097bbc97d4cade1b13e6804bbd292e529354a5abe492e43a4f9b215f38ec6229cd517621caa2970fba7905a3df5b7869de26faa42e5ad77795"
 }
 
 variable "base_image_cache_path" {

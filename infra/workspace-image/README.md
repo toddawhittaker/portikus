@@ -5,7 +5,7 @@ Distrobuilder definition for the Portikus student workspace (Debian trixie, cont
 Built with `distrobuilder build-incus portikus.yaml` on the platform VM, by
 the image job (`packaging/image/image-job`), which `make
 build-workspace-image` and the admin page's rebuild both run.
-The `VERSION` file holds the current image version (now `2026.10.7`).
+The `VERSION` file holds the current image version (now `2026.12.1`).
 Each image is aliased `portikus-<version>`; `portikus` points at the
 default image and `portikus-previous` at the one before it.
 

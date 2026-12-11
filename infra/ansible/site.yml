@@ -56,7 +56,7 @@
     # Each workspace's bandwidth, in and out, so none fills the VM's uplink.
     workspace_network_limit: 200Mbit
     # distrobuilder is built from source at this upstream commit (docs/adr/0004).
-    image_builder_distrobuilder_commit: "86713967673400934b605a0a24f45ceb5c371082"
+    image_builder_distrobuilder_commit: "3aa171971097eb033f187e7f75ac492c8283512c"
     # The network the host itself sits on, which workspaces must not reach.
     # Guessed from the default route's interface unless given.
     management_cidr: >-
@@ -380,16 +380,16 @@
     caddy_xcaddy_version: v0.4.7
     caddy_dns_plugins:
       - { name: cloudflare, module: github.com/caddy-dns/cloudflare, version: v0.2.4 }
-      - { name: route53, module: github.com/caddy-dns/route53, version: v1.6.2 }
+      - { name: route53, module: github.com/caddy-dns/route53, version: v1.6.3 }
       # No release tag yet; the pseudo-version pins the commit.
       - { name: digitalocean, module: github.com/caddy-dns/digitalocean, version: v0.0.0-20250606074528-04bde2867106 }
       - { name: ovh, module: github.com/caddy-dns/ovh, version: v1.1.0 }
       # v2 speaks the Hetzner Cloud DNS API that replaced dns.hetzner.com.
       - { name: hetzner, module: github.com/caddy-dns/hetzner/v2, version: v2.0.1 }
-      - { name: gandi, module: github.com/caddy-dns/gandi, version: v1.1.0 }
+      - { name: gandi, module: github.com/caddy-dns/gandi, version: v1.2.1 }
       - { name: porkbun, module: github.com/caddy-dns/porkbun, version: v0.3.1 }
       - { name: googleclouddns, module: github.com/caddy-dns/googleclouddns, version: v1.1.0 }
-      - { name: azure, module: github.com/caddy-dns/azure, version: v0.6.0 }
+      - { name: azure, module: github.com/caddy-dns/azure, version: v0.7.0 }
 
     # ── Workspace image (docs/SPEC.md section 21.12) ───────────────
     # The signed release a first install fetches with the image job, which
