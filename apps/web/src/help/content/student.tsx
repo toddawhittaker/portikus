@@ -9,9 +9,29 @@ import { PREVIEW_API_TOPIC } from "./studentPreviewApi.js";
 import { REBUILD_TOPIC } from "./studentRebuild.js";
 import { TROUBLE_TOPIC } from "./studentTrouble.js";
 
-/** The one line webpack-dev-server needs to accept a preview host. */
-const WEBPACK_ALLOWED_HOSTS =
-	'devServer: { allowedHosts: ["." + process.env.PORTIKUS_PREVIEW_HOST_SUFFIX] }';
+/** The dev servers that need one line to accept a preview host, and the line. */
+const PREVIEW_CONFIG_LINES: { server: string; file: string; line: string }[] = [
+	{
+		server: "Next.js 16",
+		file: "next.config",
+		line: 'allowedDevOrigins: ["*." + process.env.PORTIKUS_PREVIEW_HOST_SUFFIX]',
+	},
+	{
+		server: "webpack-dev-server and Vue CLI",
+		file: "devServer",
+		line: 'allowedHosts: ["." + process.env.PORTIKUS_PREVIEW_HOST_SUFFIX], client: { webSocketURL: "auto://0.0.0.0:0/ws" }',
+	},
+	{
+		server: "Django",
+		file: "settings.py",
+		line: 'ALLOWED_HOSTS = ["." + os.environ["PORTIKUS_PREVIEW_HOST_SUFFIX"]]; CSRF_TRUSTED_ORIGINS = ["https://*." + os.environ["PORTIKUS_PREVIEW_HOST_SUFFIX"]]',
+	},
+	{
+		server: "Laravel",
+		file: "bootstrap/app.php",
+		line: "$middleware->trustProxies(at: '*');",
+	},
+];
 
 /** The keys that are hard to discover (moved here from Settings). */
 const KEYS: readonly { keys: string; what: string }[] = [
@@ -431,13 +451,25 @@ export const STUDENT_HELP: HelpPart = {
 							links.
 						</li>
 						<li>
-							Vite works with no change: the workspace already allows the preview host.
-							Some other dev servers refuse a host they were not told about. For
-							webpack-dev-server, set <code>{WEBPACK_ALLOWED_HOSTS}</code>. For the
-							Angular dev server, run{" "}
-							<code>ng serve --allowed-hosts .$PORTIKUS_PREVIEW_HOST_SUFFIX</code>. If a
-							server refuses the host, the preview shows one line to add to its config
-							file. Add it, restart the server, then choose <strong>Retry</strong>.
+							Most dev servers work with no change: Vite and the frameworks built on it
+							(React, Vue, Svelte, Astro, Nuxt, Angular), Next.js 15, Create React App,
+							Rails, Flask, FastAPI, Streamlit, Gradio, Phoenix, Spring Boot, ASP.NET
+							Core and Jupyter.
+						</li>
+						<li>
+							A few need one line in their config, which your coding agent adds when it
+							sets up the project:
+							<ul>
+								{PREVIEW_CONFIG_LINES.map(({ server, file, line }) => (
+									<li key={server}>
+										{server}, in {file}: <code>{line}</code>
+									</li>
+								))}
+							</ul>
+						</li>
+						<li>
+							If a server still refuses the host, the preview shows the exact line to
+							add. Add it, restart the server, then choose <strong>Retry</strong>.
 						</li>
 						<li>
 							Ports below 1024 cannot be previewed, and neither can a few reserved ones

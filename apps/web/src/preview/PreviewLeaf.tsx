@@ -7,6 +7,8 @@
  * application is what the frame ends up showing. Nothing about the
  * application is rewritten, stripped or proxied here.
  */
+
+import type { PreviewEmbeddableResponse } from "@portikus/contracts";
 import {
 	Button,
 	ConfirmDialog,
@@ -97,22 +99,39 @@ type State =
 	| { status: "error"; message: string };
 
 /** The development servers whose refusal the control plane recognises. */
-type RefusedServer = "vite" | "webpack-dev-server";
+type RefusedServer = NonNullable<PreviewEmbeddableResponse["refusedServer"]>;
 
 /** What each server calls the setting, and where it lives. */
 const ALLOWED_HOSTS_SETTING: Record<
 	RefusedServer,
 	{ name: string; file: string; line: (suffix: string) => string }
 > = {
+	// Vite 6.1 and later read the workspace's allow-list variable, so only an
+	// older Vite or a server started without it gets here.
 	vite: {
 		name: "Vite",
 		file: "vite.config.js",
 		line: (suffix) => `server: { allowedHosts: ["${suffix}"] }`,
 	},
+	// Port 0 makes the hot-reload socket use the page's own address.
 	"webpack-dev-server": {
 		name: "webpack-dev-server",
 		file: "webpack.config.js",
-		line: (suffix) => `devServer: { allowedHosts: ["${suffix}"] }`,
+		line: (suffix) =>
+			`devServer: { allowedHosts: ["${suffix}"], client: { webSocketURL: "auto://0.0.0.0:0/ws" } }`,
+	},
+	// Without the trusted origin every form, the admin login included, fails
+	// Django's CSRF check behind https.
+	django: {
+		name: "Django",
+		file: "settings.py",
+		line: (suffix) =>
+			`ALLOWED_HOSTS = ["${suffix}"]; CSRF_TRUSTED_ORIGINS = ["https://*${suffix}"]`,
+	},
+	rails: {
+		name: "Rails",
+		file: "config/environments/development.rb",
+		line: (suffix) => `config.hosts << "${suffix}"`,
 	},
 };
 

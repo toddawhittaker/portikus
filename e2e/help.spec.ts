@@ -336,8 +336,8 @@ test("a student lands on the phone topic from its anchor, for instructors too", 
 	});
 });
 
-/** Vite needs nothing; the other dev servers are told how to allow the preview host. */
-test("the Previews topic says which dev servers need allowedHosts", async ({
+/** Most dev servers need nothing; the rest are given their one line. */
+test("the Previews topic says which dev servers need one config line", async ({
 	browser,
 }) => {
 	const page = await pageAs(browser, "student");
@@ -345,17 +345,22 @@ test("the Previews topic says which dev servers need allowedHosts", async ({
 	const heading = page.getByRole("heading", { level: 3, name: "Previews" });
 	await expect(heading).toBeInViewport({ timeout: 15_000 });
 	const topic = page.locator("section:has(> h3#student-previews)");
-	await expect(topic).toContainText(
-		"Vite works with no change: the workspace already allows the preview host.",
+	await expect(topic).toContainText("Most dev servers work with no change: Vite");
+	await expect(topic).toContainText("Rails, Flask, FastAPI");
+	await expect(topic.locator("code", { hasText: "allowedDevOrigins" })).toHaveText(
+		'allowedDevOrigins: ["*." + process.env.PORTIKUS_PREVIEW_HOST_SUFFIX]',
 	);
-	await expect(
-		topic.locator("code", { hasText: "devServer: { allowedHosts:" }),
-	).toHaveText(
-		'devServer: { allowedHosts: ["." + process.env.PORTIKUS_PREVIEW_HOST_SUFFIX] }',
+	await expect(topic.locator("code", { hasText: "allowedHosts:" })).toHaveText(
+		'allowedHosts: ["." + process.env.PORTIKUS_PREVIEW_HOST_SUFFIX], client: { webSocketURL: "auto://0.0.0.0:0/ws" }',
 	);
-	await expect(topic.locator("code", { hasText: "ng serve" })).toHaveText(
-		"ng serve --allowed-hosts .$PORTIKUS_PREVIEW_HOST_SUFFIX",
+	await expect(topic.locator("code", { hasText: "ALLOWED_HOSTS" })).toContainText(
+		'CSRF_TRUSTED_ORIGINS = ["https://*." + os.environ["PORTIKUS_PREVIEW_HOST_SUFFIX"]]',
 	);
+	await expect(topic.locator("code", { hasText: "trustProxies" })).toHaveText(
+		"$middleware->trustProxies(at: '*');",
+	);
+	// The Angular flag is gone: its dev server reads the workspace's variable.
+	await expect(topic.locator("code", { hasText: "ng serve" })).toHaveCount(0);
 	await page.context().close();
 });
 

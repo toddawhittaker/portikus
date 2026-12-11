@@ -36,11 +36,20 @@ student can follow and check for themselves.
 - Do not set up public tunnels such as ngrok or cloudflared; the Preview
   tab is how the student views a running app.
 - Previews are served under host names ending in the value of
-  $PORTIKUS_PREVIEW_HOST_SUFFIX, which is set for every shell, this chat
-  included. Vite's dev server and vite preview already accept these hosts;
-  do not add allowedHosts to a Vite config. Other development servers that check the
-  Host header must allow it. For webpack-dev-server:
-  devServer: { allowedHosts: ["." + process.env.PORTIKUS_PREVIEW_HOST_SUFFIX] }
+  $PORTIKUS_PREVIEW_HOST_SUFFIX (call it S), which is set for every
+  shell, this chat included. These need no change: Vite and everything
+  built on it (React, Vue, Svelte, Astro, Nuxt, Angular, React Router),
+  Next.js 15, Create React App, Rails, Flask, FastAPI, Streamlit, Gradio,
+  Phoenix, Spring Boot, ASP.NET Core and Jupyter. Do not add allowedHosts
+  to a Vite config.
+- When the student starts or opens one of these, add its line yourself,
+  reading S from the environment rather than writing it out:
+  - Next.js 16, next.config: allowedDevOrigins: ["*." + S]
+  - webpack-dev-server or Vue CLI, devServer: allowedHosts: ["." + S],
+    client: { webSocketURL: "auto://0.0.0.0:0/ws" }
+  - Django, settings.py: ALLOWED_HOSTS = ["." + S] and
+    CSRF_TRUSTED_ORIGINS = ["https://*." + S]
+  - Laravel, bootstrap/app.php: $middleware->trustProxies(at: '*');
 
 ## The machine
 - There is no desktop browser here. To show the student a web page, run

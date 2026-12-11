@@ -166,8 +166,16 @@ describe("workspace start", () => {
 			"PORTIKUS_PREVIEW=true",
 			"PORTIKUS_PREVIEW_HOST_SUFFIX=preview.example.org",
 			"__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=.preview.example.org",
+			"NG_ALLOWED_HOSTS=*.preview.example.org",
+			"RAILS_DEVELOPMENT_HOSTS=.preview.example.org",
+			"WDS_SOCKET_PORT=0",
+			"FORWARDED_ALLOW_IPS=*",
 		]);
-		expect(pairs(profile, "export ")).toEqual(pairs(env, ""));
+		// The profile quotes each value, so a shell never expands the `*`.
+		expect(
+			pairs(profile, "export ").map((line) => line.replace(/='(.*)'$/, "=$1")),
+		).toEqual(pairs(env, ""));
+		expect(profile).toContain("export NG_ALLOWED_HOSTS='*.preview.example.org'\n");
 		expect(env).not.toContain("secret-token");
 		expect(env).not.toContain("export");
 	});

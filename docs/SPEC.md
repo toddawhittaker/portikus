@@ -2540,15 +2540,26 @@ the platform's certificate.
 
 The gateway passes the browser's `Host` header through unchanged, so a
 development server that checks it sees the preview host. Every workspace
-therefore sets Vite's `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS` as the
-preview suffix with a leading dot, so Vite 6 accepts every preview host
-with no change to the student's config. The controller writes it, with
-`PORTIKUS_PREVIEW` and `PORTIKUS_PREVIEW_HOST_SUFFIX`, into
-`/etc/profile.d/portikus.sh` for login shells and into
-`/etc/portikus/workspace.env` for the workspace agent's unit, so the coding
-agent's chat and the processes it starts get them too (an operator's
-`/etc/portikus/agent.env` is read after it and wins); the student guide and the in-app
-Help show webpack-dev-server and the Angular dev server how to allow it.
+therefore sets, from the preview suffix: Vite's
+`__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=.<suffix>` (Vite 6.1 and later,
+and everything built on it), `NG_ALLOWED_HOSTS=*.<suffix>` (Angular
+server-side rendering), `RAILS_DEVELOPMENT_HOSTS=.<suffix>`,
+`WDS_SOCKET_PORT=0` (Create React App hot reload uses the page's port) and
+`FORWARDED_ALLOW_IPS=*` (uvicorn trusts the gateway's
+`X-Forwarded-Proto`; only the gateway can reach a workspace port, section
+24). The controller writes them, with `PORTIKUS_PREVIEW` and
+`PORTIKUS_PREVIEW_HOST_SUFFIX`, into `/etc/profile.d/portikus.sh` for login
+shells and into `/etc/portikus/workspace.env` for the workspace agent's
+unit, so the coding agent's chat and the processes it starts get them too
+(an operator's `/etc/portikus/agent.env` is read after it and wins). The
+workspace image installs `/etc/jupyter/jupyter_server_config.json` with
+`ServerApp.allow_remote_access` on, so Jupyter accepts the preview host.
+Next.js 16, webpack-dev-server, Django and Laravel read no variable; the
+coding agent's instructions, the student guide and the in-app Help give
+each one line. The framing probe (BROWSER-HANDLING.md section 12)
+recognises the host refusals of Vite, webpack-dev-server (version 4's 200
+answer included), Django and Rails, and the Preview tab shows the exact
+line for each.
 
 ### 14.6 Preview tab
 
