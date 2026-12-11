@@ -180,12 +180,18 @@ export function recordingThread(): Record<string, Handler> {
 		type: "userMessage",
 		id: `server-item-${++made}`,
 		clientId:
-			typeof params.clientUserMessageId === "string" ? params.clientUserMessageId : null,
+			typeof params.clientUserMessageId === "string"
+				? params.clientUserMessageId
+				: null,
 		content: params.input,
 	});
 	return {
 		"turn/start": (params) => {
-			const turn = { id: `server-turn-${++made}`, status: "completed", items: [userItem(params)] };
+			const turn = {
+				id: `server-turn-${++made}`,
+				status: "completed",
+				items: [userItem(params)],
+			};
 			turns.push(turn);
 			return { turn: { id: turn.id } };
 		},

@@ -1710,7 +1710,9 @@ describe("when app-server stops", () => {
 		});
 		server().exit();
 		const attach = agent.history(false);
-		await vi.waitFor(() => expect(servers[1]?.requests("thread/resume")).toHaveLength(1));
+		await vi.waitFor(() =>
+			expect(servers[1]?.requests("thread/resume")).toHaveLength(1),
+		);
 		const send = agent.send("hello", []);
 		await new Promise((resolve) => setTimeout(resolve, 20));
 		expect(server().requests("turn/start")).toHaveLength(0);
