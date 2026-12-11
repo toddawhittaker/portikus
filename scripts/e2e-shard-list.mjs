@@ -37,16 +37,20 @@ export function packShards(files, timings, total) {
 	return shards;
 }
 
+const UNIT_SECONDS = { ms: 0.001, s: 1, m: 60 };
+
 /** Sum test durations per spec file from Playwright list reporter output. */
 export function parseTimings(log) {
 	const timings = {};
 	const plain = stripVTControlCharacters(log);
+	// Any project but setup, which is not a spec. Playwright prints 233ms, 3.0s
+	// and, past a minute, 1.5m.
 	const line =
-		/\[(?:chromium|terminal-webgl|docker|site)\] › e2e\/(\S+?):\d+:\d+ › .*\((\d+(?:\.\d+)?)(m?s)\)\s*$/;
+		/\[(?!setup\])[\w-]+\] › e2e\/(\S+?):\d+:\d+ › .*\((\d+(?:\.\d+)?)(ms|s|m)\)\s*$/;
 	for (const text of plain.split("\n")) {
 		const match = line.exec(text);
 		if (!match) continue;
-		const seconds = Number(match[2]) / (match[3] === "ms" ? 1000 : 1);
+		const seconds = Number(match[2]) * UNIT_SECONDS[match[3]];
 		timings[match[1]] = (timings[match[1]] ?? 0) + seconds;
 	}
 	return timings;
@@ -89,12 +93,25 @@ function refresh(runId) {
 		execFileSync("gh", args, { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
 	const jobsOf = (id) =>
 		JSON.parse(gh("run", "view", String(id), "--json", "jobs")).jobs;
+	// A docs-only run passes its shards without running a test, so a green
+	// shard job is not proof of timings; read the logs and check.
+	const timingsOf = (jobs) => {
+		const found = {};
+		for (const job of jobs.filter((j) => j.name.startsWith(SHARD_PREFIX)))
+			Object.assign(
+				found,
+				parseTimings(gh("run", "view", "--job", String(job.databaseId), "--log")),
+			);
+		return found;
+	};
 	let id = runId;
-	let jobs = id ? jobsOf(id) : [];
-	if (!id) {
+	let timings = {};
+	if (id) {
+		timings = timingsOf(jobsOf(id));
+	} else {
 		// Any event: the pull request run a main push reused is the one that
 		// holds the timings, and timings are estimates, so the newest full
-		// green run of ci.yml is the best source.
+		// green run of ci.yml that ran tests is the best source.
 		const ids = JSON.parse(
 			gh(
 				"run",
@@ -110,20 +127,18 @@ function refresh(runId) {
 			),
 		).map((run) => run.databaseId);
 		for (const candidate of ids) {
-			jobs = jobsOf(candidate);
-			if (ranAllShards(jobs)) {
+			const jobs = jobsOf(candidate);
+			if (!ranAllShards(jobs)) continue;
+			timings = timingsOf(jobs);
+			if (Object.keys(timings).length > 0) {
 				id = candidate;
 				break;
 			}
 		}
 		if (!id) throw new Error("No recent successful CI run ran every browser shard");
 	}
-	const shardJobs = jobs
-		.filter((job) => job.name.startsWith(SHARD_PREFIX))
-		.map((job) => String(job.databaseId));
-	const timings = {};
-	for (const job of shardJobs)
-		Object.assign(timings, parseTimings(gh("run", "view", "--job", job, "--log")));
+	if (Object.keys(timings).length === 0)
+		throw new Error(`Run ${id} has no test timings in its browser shard logs`);
 	const sorted = Object.fromEntries(
 		Object.keys(timings)
 			.sort()
