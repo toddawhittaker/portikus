@@ -84,6 +84,20 @@ describe("sendAgentError", () => {
 		expect(body.message).toContain(words);
 	});
 
+	test("a COPY_FAILED duplicate failure says the copy failed, not that Git did", () => {
+		const reply = fakeReply();
+		sendAgentError(
+			reply as unknown as FastifyReply,
+			new AgentCallError("COPY_FAILED", "cp: /home/student/secret: Permission denied"),
+		);
+		expect(reply.status).toHaveBeenCalledWith(500);
+		const body = reply.send.mock.calls[0]?.[0] as { code: string; message: string };
+		expect(body.code).toBe("COPY_FAILED");
+		expect(body.message).toContain("could not be copied");
+		expect(body.message).not.toContain("Git");
+		expect(body.message).not.toContain("secret");
+	});
+
 	test("still reports an unreachable agent as AGENT_UNAVAILABLE", () => {
 		const reply = fakeReply();
 		sendAgentError(

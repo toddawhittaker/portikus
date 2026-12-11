@@ -452,10 +452,9 @@ export async function duplicateProject(
 			if (saysNoSpace(message)) {
 				throw new AgentFailure("STORAGE_FULL", "no space left in the home folder");
 			}
-			throw new AgentFailure(
-				"GIT_FAILED",
-				`could not duplicate the project: ${message}`,
-			);
+			// cp's stderr names student paths, so only a fixed message goes on
+			// (SPEC.md §24.8, STACK.md §15).
+			throw new AgentFailure("COPY_FAILED", "could not copy the project");
 		}
 		const copy = await openDirAt(project.root, to);
 		try {
