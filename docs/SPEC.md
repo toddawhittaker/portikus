@@ -2512,9 +2512,11 @@ other. Changed by Epic 28 (issue #957): the agent never sends anything to
 a listener while discovering it. The first time a preview of a port is
 requested, from the Preview tab or the preview gateway's first request
 for that port, the API asks the agent (`POST /listening/:port/probe`) to
-settle the port's protocol. The agent completes one TLS handshake, with
-certificate checks off and a one-second timeout, with that socket at its
-own loopback or bound address, never at an address the caller names;
+settle the port's protocol. The agent asks in plain HTTP first (two
+seconds), so a plain HTTP server answers a normal request, and only when
+the answer is not an HTTP status line, or is a 400, completes one TLS
+handshake (one second), with certificate checks off, with that socket at
+its own loopback or bound address, never at an address the caller names;
 racing requests share one probe. It caches the answer by socket inode, so
 a restarted server is probed again, and publishes it with
 `protocolKnown: true`; a completed handshake sets `protocolHint: "https"`.
@@ -2526,7 +2528,7 @@ or unsettled probe leaves the guessed protocol standing. The memo for a
 port is forgotten when its hint changes, or when a listener the API knew
 as probed comes back unprobed, so a server restarted with `--https` is
 probed again. Concurrent requests share one call, the call has a
-1.5-second timeout, and the memo is pruned as it goes and dropped with
+3.5-second timeout, which outlasts the agent's three, and the memo is pruned as it goes and dropped with
 the workspace. A workspace reports at most 1,024 listening services
 (`MAX_LISTENING_SERVICES`): the agent trims to that, student listeners
 first and then by port, and the API drops any longer frame and keeps the
