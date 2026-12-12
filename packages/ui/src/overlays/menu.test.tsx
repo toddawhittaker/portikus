@@ -385,9 +385,8 @@ describe("Menu", () => {
 			fireEvent.keyDown(screen.getByText("Actions"), { key: "Enter" });
 			const item = screen.getByRole("menuitem", { name: "Split right" });
 			fireEvent.click(item);
-			fireEvent.keyDown(screen.getByRole("menu", { name: "Split right" }), {
-				key: "Escape",
-			});
+			// In a browser a click leaves focus on the item, so Escape reaches it.
+			fireEvent.keyDown(item, { key: "Escape" });
 			expect(screen.queryByRole("menu", { name: "Split right" })).toBeNull();
 			return item;
 		}
@@ -398,6 +397,35 @@ describe("Menu", () => {
 			fireEvent.pointerMove(item, mouse);
 			await new Promise((resolve) => setTimeout(resolve, 300));
 			expect(screen.queryByRole("menu", { name: "Split right" })).toBeNull();
+		});
+
+		it("stays closed when Escape comes within the hover delay of the click", async () => {
+			render(
+				<MenuRoot>
+					<MenuTrigger>Actions</MenuTrigger>
+					<Menu label="Pane">
+						<MenuSub label="Split right">
+							<MenuItem>Terminal</MenuItem>
+						</MenuSub>
+					</Menu>
+				</MenuRoot>,
+			);
+			fireEvent.keyDown(screen.getByText("Actions"), { key: "Enter" });
+			const item = screen.getByRole("menuitem", { name: "Split right" });
+			// A real click arrives after the pointer moved onto the item, which
+			// starts the 100 ms hover delay; Escape lands before it runs out.
+			fireEvent.pointerMove(item, mouse);
+			fireEvent.click(item);
+			// In a browser a click leaves focus on the item, so Escape reaches it.
+			fireEvent.keyDown(item, { key: "Escape" });
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			expect(screen.queryByRole("menu", { name: "Split right" })).toBeNull();
+		});
+
+		it("opens again on a click", () => {
+			const item = openByPointer();
+			fireEvent.click(item);
+			expect(screen.getByRole("menu", { name: "Split right" })).toBeTruthy();
 		});
 
 		it("opens on hover again once the pointer has left the item", async () => {
