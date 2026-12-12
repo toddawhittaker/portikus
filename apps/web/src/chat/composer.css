@@ -128,7 +128,7 @@
 }
 
 .pk-composer-text h3 {
-	font-size: 15px;
+	font-size: var(--text-lg);
 }
 
 .pk-composer-text blockquote {

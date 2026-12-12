@@ -10,6 +10,7 @@ import type { Database } from "@portikus/db";
 import { errorMessage, type Logger } from "@portikus/observability";
 import type { Kysely } from "kysely";
 import { readJson, submitRootJob } from "../job-files.js";
+import { startTicker } from "../ticker.js";
 import {
 	allImageJobs,
 	imageJobLock,
@@ -146,7 +147,7 @@ export function startAgentsAutoUpdate(options: {
 	logger: Logger;
 	jobsDir: string;
 	imagesDir: string;
-}): () => void {
+}): () => Promise<void> {
 	const { db, logger, jobsDir, imagesDir } = options;
 	const tick = async (): Promise<void> => {
 		try {
@@ -156,8 +157,5 @@ export function startAgentsAutoUpdate(options: {
 			logger.error({ error: errorMessage(e) }, "coding agents auto-update error");
 		}
 	};
-	const timer = setInterval(() => void tick(), TICK_MS);
-	timer.unref();
-	void tick();
-	return () => clearInterval(timer);
+	return startTicker(tick, TICK_MS, { runNow: true });
 }

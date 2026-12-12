@@ -9,6 +9,7 @@ import type { Database } from "@portikus/db";
 import { errorMessage, type Logger } from "@portikus/observability";
 import type { Kysely } from "kysely";
 import { notifyOnce } from "../notifications/notify-once.js";
+import { startTicker } from "../ticker.js";
 
 /** The image store sits beside the job directory: /var/lib/portikus/images. */
 export function imagesDirOf(jobsDir: string): string {
@@ -76,7 +77,7 @@ export function startReleaseNotices(options: {
 	logger: Logger;
 	imagesDir: string;
 	intervalSeconds: number;
-}): () => void {
+}): () => Promise<void> {
 	const { db, logger, imagesDir, intervalSeconds } = options;
 	const tick = async (): Promise<void> => {
 		try {
@@ -85,8 +86,5 @@ export function startReleaseNotices(options: {
 			logger.error({ error: errorMessage(e) }, "release notice error");
 		}
 	};
-	const timer = setInterval(() => void tick(), intervalSeconds * 1000);
-	timer.unref();
-	void tick();
-	return () => clearInterval(timer);
+	return startTicker(tick, intervalSeconds * 1000, { runNow: true });
 }

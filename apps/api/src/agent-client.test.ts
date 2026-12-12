@@ -1,5 +1,7 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { AGENT_JSON_LIMIT_BYTES } from "@portikus/agent-client";
+import { MAX_DIFF_REPLY_BYTES } from "@portikus/contracts";
 import { afterEach, expect, test, vi } from "vitest";
 import {
 	AGENT_DOWNLOAD_HEADERS_TIMEOUT_MS,
@@ -609,4 +611,98 @@ test("a bounded JSON read is undefined for anything it cannot use", async () => 
 	await expect(readBoundedJson(new Response(brokenBody()), 64, 1000)).resolves.toBe(
 		undefined,
 	);
+});
+
+/** A JSON string literal of exactly `bytes` bytes. */
+function jsonOfBytes(bytes: number): string {
+	return `"${"x".repeat(bytes - 2)}"`;
+}
+
+test("the API readJson keeps the cap: at it reads, one over is too large", async () => {
+	await expect(readJson(new Response(jsonOfBytes(64)), 64)).resolves.toHaveLength(62);
+	const error = await readJson(new Response(jsonOfBytes(65)), 64).catch(
+		(caught: unknown) => caught,
+	);
+	expect(error).toBeInstanceOf(AgentCallError);
+	expect(error).not.toBeInstanceOf(AgentStreamError);
+	expect((error as AgentCallError).code).toBe("AGENT_UNAVAILABLE");
+	expect((error as AgentCallError).message).toBe("agent response too large");
+});
+
+test("the API readJson defaults to the agent JSON limit", async () => {
+	await expect(
+		readJson(new Response(jsonOfBytes(AGENT_JSON_LIMIT_BYTES))),
+	).resolves.toHaveLength(AGENT_JSON_LIMIT_BYTES - 2);
+	await expect(
+		readJson(new Response(jsonOfBytes(AGENT_JSON_LIMIT_BYTES + 1))),
+	).rejects.toThrow("agent response too large");
+});
+
+test("the API readJson takes the larger diff cap a diff route passes", async () => {
+	await expect(
+		readJson(new Response(jsonOfBytes(MAX_DIFF_REPLY_BYTES)), MAX_DIFF_REPLY_BYTES),
+	).resolves.toHaveLength(MAX_DIFF_REPLY_BYTES - 2);
+	await expect(
+		readJson(new Response(jsonOfBytes(MAX_DIFF_REPLY_BYTES + 1)), MAX_DIFF_REPLY_BYTES),
+	).rejects.toThrow("agent response too large");
+});
+
+test("a bounded read keeps a body at its cap and refuses one byte more", async () => {
+	expect((await readBounded(new Response("abcd"), 4, 1000))?.toString()).toBe("abcd");
+	await expect(readBounded(new Response("abcde"), 4, 1000)).resolves.toBeNull();
+	await expect(
+		readBounded(new Response(brokenBody()), 64, 1000),
+	).rejects.toBeInstanceOf(AgentStreamError);
+});
+
+test("a bounded JSON read parses at its cap and is undefined one over or empty", async () => {
+	await expect(
+		readBoundedJson(new Response(jsonOfBytes(64)), 64, 1000),
+	).resolves.toHaveLength(62);
+	await expect(
+		readBoundedJson(new Response(jsonOfBytes(65)), 64, 1000),
+	).resolves.toBeUndefined();
+	await expect(readBoundedJson(new Response(""), 64, 1000)).resolves.toBeUndefined();
+	await expect(readBoundedJson(new Response(null), 64, 1000)).resolves.toBeUndefined();
+});
+
+test("a bounded JSON read that stalls is undefined when its budget runs out", async () => {
+	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+	const reading = readBoundedJson(new Response(stalledBody()), 64, 5000);
+	await vi.advanceTimersByTimeAsync(5000);
+	await expect(reading).resolves.toBeUndefined();
+});
+
+test("an error body keeps the agent's code, message and status", async () => {
+	const body = JSON.stringify({ error: { code: "PATH_INVALID", message: "bad path" } });
+	const error = await readAgentError(new Response(body, { status: 400 }));
+	expect(error.code).toBe("PATH_INVALID");
+	expect(error.message).toBe("bad path");
+	expect(error.status).toBe(400);
+});
+
+test("an empty, missing, non-JSON or broken error body is a failed agent with the status", async () => {
+	for (const body of ["", null, "not json", brokenBody()]) {
+		const error = await readAgentError(new Response(body, { status: 502 }));
+		expect(error).toBeInstanceOf(AgentCallError);
+		expect(error).not.toBeInstanceOf(AgentStreamError);
+		expect(error.code).toBe("AGENT_UNAVAILABLE");
+		expect(error.message).toBe("The workspace agent failed");
+		expect(error.status).toBe(502);
+	}
+});
+
+test("an error body exactly at its cap is read; one byte more is too large", async () => {
+	const at = JSON.stringify({ error: { code: "PATH_INVALID", message: "" } });
+	const padded = at.replace(
+		'""',
+		`"${"m".repeat(AGENT_ERROR_BODY_LIMIT_BYTES - at.length)}"`,
+	);
+	expect(Buffer.byteLength(padded)).toBe(AGENT_ERROR_BODY_LIMIT_BYTES);
+	// The message passes the error schema's length cap, so the code falls back; the read itself succeeded.
+	const read = await readAgentError(new Response(padded, { status: 400 }));
+	expect(read.message).not.toBe("agent response too large");
+	const over = await readAgentError(new Response(`${padded} `, { status: 400 }));
+	expect(over.message).toBe("agent response too large");
+	expect(over.status).toBe(400);
 });

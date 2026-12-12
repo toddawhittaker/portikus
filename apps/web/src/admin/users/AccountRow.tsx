@@ -1,5 +1,5 @@
 import type { AdminUser } from "@portikus/contracts";
-import { Checkbox } from "@portikus/ui";
+import { Badge, Checkbox } from "@portikus/ui";
 import { imageText, Markers, markerLabels, roleText } from "../markers.js";
 import { WorkspaceStateBadge } from "../WorkspaceStateBadge.js";
 import { AccountMenu } from "./AccountMenu.js";
@@ -71,9 +71,9 @@ export function AccountRow({
 						</button>
 						<Markers markers={user.markers} workspace={workspace} />
 						{user.retentionHold ? (
-							<span className="pk-tag" data-testid={`account-hold-${user.id}`}>
+							<Badge tone="neutral" data-testid={`account-hold-${user.id}`}>
 								Data held
-							</span>
+							</Badge>
 						) : null}
 					</span>
 					{/* w-0 min-w-full: the contact fills the column but never widens it; a long
@@ -101,13 +101,13 @@ export function AccountRow({
 							statusRole={false}
 						/>
 						{workspace.image.current === false ? (
-							<span
-								className="pk-tag"
+							<Badge
+								tone="neutral"
 								title={imageText(workspace.image)}
 								data-testid={`account-image-${user.id}`}
 							>
 								Old image
-							</span>
+							</Badge>
 						) : null}
 					</div>
 				) : (

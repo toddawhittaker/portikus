@@ -8,7 +8,13 @@ import {
 	type Workspace,
 } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
-import { type Kysely, type Selectable, sql } from "kysely";
+import {
+	type Expression,
+	type Kysely,
+	type QueryCreator,
+	type Selectable,
+	sql,
+} from "kysely";
 
 /**
  * The throttle numbers the student is shown, never the allowance string,
@@ -157,24 +163,34 @@ export function toWorkspace(
 export type PresenceConfig = Pick<ApiConfig, "PRESENCE_TTL_SECONDS">;
 
 /**
- * Connections seen within the presence TTL (SPEC.md §6.4).
- * `loadPreviewLookupsByIds` (preview/store.ts) repeats this test inline for a
- * batch; change both together.
+ * The workspace's connections seen within the presence TTL (SPEC.md §6.4):
+ * the one statement of who is present. The caller adds the select, a count
+ * for `countActive` or an `exists` for the relay re-check in preview/store.ts.
+ * `from` is the database or the expression builder of the enclosing query,
+ * and the id is a value or a column of that query.
  */
+export function presentConnections(
+	from: Pick<QueryCreator<Database>, "selectFrom">,
+	workspaceId: Expression<string | null>,
+	config: PresenceConfig,
+) {
+	const cutoff = new Date(
+		Date.now() - config.PRESENCE_TTL_SECONDS * 1000,
+	).toISOString();
+	return from
+		.selectFrom("workspace_connections")
+		.where("workspace_id", "=", workspaceId)
+		.where("last_seen_at", ">", sql<Date>`${cutoff}::timestamptz`);
+}
+
+/** Connections seen within the presence TTL (SPEC.md §6.4). */
 export async function countActive(
 	db: Kysely<Database>,
 	workspaceId: string,
 	config: PresenceConfig,
 ): Promise<number> {
-	const cutoff = new Date(
-		Date.now() - config.PRESENCE_TTL_SECONDS * 1000,
-	).toISOString();
-
-	const result = await db
-		.selectFrom("workspace_connections")
+	const result = await presentConnections(db, sql.val(workspaceId), config)
 		.select(sql<number>`count(*)::int`.as("count"))
-		.where("workspace_id", "=", workspaceId)
-		.where("last_seen_at", ">", sql<Date>`${cutoff}::timestamptz`)
 		.executeTakeFirstOrThrow();
 
 	return result.count;

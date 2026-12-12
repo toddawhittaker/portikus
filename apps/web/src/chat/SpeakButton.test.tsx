@@ -2,11 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { speak, speakingId, stop } from "../voice/speak.js";
 import { READ_ALOUD, SpeakButton, STOP_READING } from "./SpeakButton.js";
-import {
-	type FakeSynth,
-	installFakeSpeech,
-	removeFakeSpeech,
-} from "./speechTesting.js";
+import { type FakeSynth, installFakeSpeech, removeFakeSpeech } from "./test-speech.js";
 
 let synth: FakeSynth;
 

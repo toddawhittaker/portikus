@@ -1,8 +1,9 @@
-import { EgressPresetId, expandEgressPolicy } from "@portikus/contracts";
+import { expandEgressPolicy } from "@portikus/contracts";
 import { type Database, recordAudit } from "@portikus/db";
 import { errorMessage, type Logger } from "@portikus/observability";
 import type { Kysely } from "kysely";
 import { type ControllerClient, controllerErrorCode } from "./controller-client.js";
+import { EGRESS_POLICY_COLUMNS, readSavedEgressPolicy } from "./egress-policy.js";
 import { startLoop } from "./loop.js";
 import { createRetryGate } from "./retry-gate.js";
 
@@ -40,36 +41,14 @@ export function createEgressSync(options: EgressSyncOptions): () => Promise<void
 		try {
 			const s = await db
 				.selectFrom("settings")
-				.select([
-					"egress_mode",
-					"egress_presets",
-					"egress_ports",
-					"egress_version",
-					"egress_applied_version",
-				])
+				.select([...EGRESS_POLICY_COLUMNS, "egress_version", "egress_applied_version"])
 				.where("id", "=", 1)
 				.executeTakeFirst();
 			if (!s || s.egress_version <= (s.egress_applied_version ?? 0)) return;
 			const version = s.egress_version;
 			if (gate.isResting(GATE_KEY, version)) return;
 
-			const entries = await db
-				.selectFrom("egress_entries")
-				.select(["kind", "value", "label"])
-				.execute();
-			const blockedSites = await db
-				.selectFrom("egress_blocked_entries")
-				.select(["value", "label"])
-				.execute();
-			const expanded = expandEgressPolicy({
-				mode: s.egress_mode,
-				presets: s.egress_presets.filter(
-					(p): p is EgressPresetId => EgressPresetId.safeParse(p).success,
-				),
-				ports: s.egress_ports,
-				entries,
-				blockedSites,
-			});
+			const expanded = expandEgressPolicy(await readSavedEgressPolicy(db, s));
 			await applyOne(version, expanded);
 		} catch (e) {
 			logger.warn({ error: errorMessage(e) }, "egress sync failed");

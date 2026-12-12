@@ -15,8 +15,8 @@ import { type LayoutStore, LayoutStoreContext } from "../layout/store.js";
 import { MAX_RECONNECT_ATTEMPTS, RECONNECT_MS } from "../terminal/terminalSocket.js";
 import { speakingId } from "../voice/speak.js";
 import { ChatView } from "./ChatView";
-import { boxText, setText } from "./composerTesting.js";
-import { installFakeSpeech, removeFakeSpeech } from "./speechTesting.js";
+import { boxText, setText } from "./test-composer.js";
+import { installFakeSpeech, removeFakeSpeech } from "./test-speech.js";
 
 vi.mock("../api/sessionEnded.js", () => ({ sessionEnded: vi.fn() }));
 
@@ -707,11 +707,15 @@ test("a finished turn is read aloud when the project's switch is on, and its too
 			await vi.advanceTimersByTimeAsync(0);
 		});
 		expect(
-			screen
-				// In the closed options panel.
-				.getByRole("switch", { name: "Read replies aloud", hidden: true })
-				.getAttribute("aria-checked"),
-		).toBe("true");
+			(
+				screen
+					// In the closed options panel.
+					.getByRole("switch", {
+						name: "Read replies aloud",
+						hidden: true,
+					}) as HTMLInputElement
+			).checked,
+		).toBe(true);
 		emit("turn.started", { at: 1 });
 		emit("message", { id: "a1", role: "assistant", markdown: "On it." });
 		emit("tool.started", { id: "t1", name: "Bash", title: "ls", input: {} });

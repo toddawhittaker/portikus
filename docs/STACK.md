@@ -94,9 +94,8 @@ portikus/
 │   ├── agent-client/
 │   ├── auth/
 │   ├── config/
-│   ├── contracts/
+│   ├── contracts/            # Zod schemas and types, including the WebSocket messages (src/sockets.ts)
 │   ├── db/
-│   ├── events/
 │   ├── mock-lms/
 │   ├── observability/
 │   └── ui/

@@ -61,3 +61,23 @@ describe("Tailwind text sizes follow the design type scale (docs/DESIGN.md)", ()
 		expect(variable(css, `--leading-${step}`)).toBe(leading);
 	});
 });
+
+describe("the admin pages' levels are tokens beside the scale (docs/DESIGN.md section 11)", () => {
+	const levels = [
+		["admin-title", "28px", "36px"],
+		["admin-heading", "18px", "26px"],
+		["stat-value", "28px", "36px"],
+		["overline", "11px", "var(--leading-xs)"],
+	] as const;
+
+	it.each(levels)(
+		"text-%s is %s with a %s line height",
+		async (level, size, leading) => {
+			const css = await generate([`text-${level}`]);
+			const declarations = rule(css, `text-${level}`);
+			expect(declarations).toContain(`font-size: var(--text-${level})`);
+			expect(variable(css, `--text-${level}`)).toBe(size);
+			expect(variable(css, `--text-${level}--line-height`)).toBe(leading);
+		},
+	);
+});

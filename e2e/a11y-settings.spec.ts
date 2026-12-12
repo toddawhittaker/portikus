@@ -180,6 +180,74 @@ test("the terminal colours switch is named Light terminal", async ({
 	await expect(dialog.getByRole("switch", { name: "Light terminal" })).toBeChecked();
 });
 
+test("the switch's thumb slides, but not under reduced motion, and its focus ring shows in both themes", async ({
+	page,
+	context,
+}) => {
+	const student = await createStudent(context);
+	await page.goto(workspacePath(student.workspaceId));
+	await expect(page.getByTestId("app-header")).toBeVisible({ timeout: 15_000 });
+	const dialog = await openSettings(page);
+	const toggle = dialog.getByRole("switch", { name: "Light terminal" });
+	const thumb = toggle.locator("xpath=following-sibling::span[1]");
+	const style = (property: "transitionProperty" | "transitionDuration") =>
+		thumb.evaluate((node, name) => getComputedStyle(node)[name], property);
+
+	await page.emulateMedia({ reducedMotion: "no-preference" });
+	expect(await style("transitionProperty")).toContain("transform");
+	expect(await style("transitionDuration")).not.toBe("0s");
+	await page.emulateMedia({ reducedMotion: "reduce" });
+	expect(await style("transitionDuration")).toBe("0s");
+
+	// The 36 by 20 track, with a ring outside it when reached by keyboard.
+	const size = await toggle.boundingBox();
+	expect(size?.width).toBe(36);
+	expect(size?.height).toBe(20);
+	for (const colorScheme of ["dark", "light"] as const) {
+		await page.emulateMedia({ colorScheme });
+		await page.keyboard.press("Shift");
+		await toggle.focus();
+		const ring = await toggle.evaluate((node) => {
+			const css = getComputedStyle(node);
+			return { style: css.outlineStyle, width: css.outlineWidth };
+		});
+		expect(ring).toEqual({ style: "solid", width: "2px" });
+		await expectNoViolations(page, '[data-testid="dialog-editor-settings"]');
+	}
+});
+
+test("the switch shows its state in forced-colors mode (WCAG 1.4.11, 1.4.1)", async ({
+	page,
+	context,
+}) => {
+	const student = await createStudent(context);
+	await page.goto(workspacePath(student.workspaceId));
+	await expect(page.getByTestId("app-header")).toBeVisible({ timeout: 15_000 });
+	const dialog = await openSettings(page);
+	await page.emulateMedia({ forcedColors: "active" });
+	const toggle = dialog.getByRole("switch", { name: "Light terminal" });
+	const thumb = toggle.locator("xpath=following-sibling::span[1]");
+	const colours = async () => ({
+		track: await toggle.evaluate((node) => {
+			const css = getComputedStyle(node);
+			return { fill: css.backgroundColor, border: css.borderTopColor };
+		}),
+		thumb: await thumb.evaluate((node) => getComputedStyle(node).backgroundColor),
+	});
+
+	await expect(toggle).not.toBeChecked();
+	const off = await colours();
+	await toggle.check();
+	const on = await colours();
+	// The fill of the track and the colour of the thumb each change with the state.
+	expect(on.track.fill).not.toBe(off.track.fill);
+	expect(on.thumb).not.toBe(off.thumb);
+	// The thumb always differs from the track it sits on, and the track has an outline.
+	expect(off.thumb).not.toBe(off.track.fill);
+	expect(on.thumb).not.toBe(on.track.fill);
+	expect(off.track.border).not.toBe(off.track.fill);
+});
+
 /** The keys and the library limits are on the Help page. */
 test("Accessibility points to the keys on the Help page in a new tab", async ({
 	page,

@@ -8,6 +8,7 @@ import {
 import { type Database, isUniqueViolation, recordAudit } from "@portikus/db";
 import { errorMessage, type Logger } from "@portikus/observability";
 import type { Kysely } from "kysely";
+import { startTicker } from "../ticker.js";
 import { insertJob, matchedImages, readMatch } from "./seed.js";
 
 /** How often to look again while the image, the settings row or pool room is missing. */
@@ -128,18 +129,17 @@ export function startDefaultSeed(options: {
 	db: Kysely<Database>;
 	logger: Logger;
 	imagesDir: string;
-}): () => void {
+}): () => Promise<void> {
 	const { db, logger, imagesDir } = options;
-	let timer: NodeJS.Timeout | undefined;
+	let stop: () => Promise<void> = async () => {};
 	const tick = async (): Promise<void> => {
 		try {
-			if (await applyDefaultSeed(db, imagesDir)) clearInterval(timer);
+			// Not awaited: stop waits for this very tick.
+			if (await applyDefaultSeed(db, imagesDir)) void stop();
 		} catch (e) {
 			logger.error({ error: errorMessage(e) }, "default seed error");
 		}
 	};
-	timer = setInterval(() => void tick(), DEFAULT_SEED_RETRY_SECONDS * 1000);
-	timer.unref();
-	void tick();
-	return () => clearInterval(timer);
+	stop = startTicker(tick, DEFAULT_SEED_RETRY_SECONDS * 1000, { runNow: true });
+	return () => stop();
 }

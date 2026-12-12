@@ -6,6 +6,7 @@ import {
 	type AgentKeyUploadRow,
 } from "@portikus/contracts";
 import {
+	Badge,
 	Button,
 	ConfirmDialog,
 	ConfirmDialogRoot,
@@ -234,15 +235,9 @@ function UploadRows({ rows }: { rows: AgentKeyUploadRow[] }) {
 							<th scope="row">{row.line}</th>
 							<td className="break-all">{row.login || "—"}</td>
 							<td>
-								<span
-									className={
-										row.outcome === "refused"
-											? "pk-tag pk-tag--error"
-											: "pk-tag gap-1 border-transparent bg-status-running-soft text-status-running"
-									}
-								>
+								<Badge tone={row.outcome === "refused" ? "danger" : "success"}>
 									{OUTCOME_LABEL[row.outcome]}
-								</span>{" "}
+								</Badge>{" "}
 								{row.reason ??
 									(row.keyHint ? (
 										<>

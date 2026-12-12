@@ -4,6 +4,7 @@ import {
 	type Role,
 } from "@portikus/contracts";
 import {
+	Badge,
 	Button,
 	Checkbox,
 	CONTROL_CLASS,
@@ -307,7 +308,7 @@ function InvitationRow({ invitation }: { invitation: Invitation }) {
 						<span className="font-semibold text-ink [overflow-wrap:anywhere]">
 							{name}
 						</span>
-						<span className="pk-tag">Invited</span>
+						<Badge tone="neutral">Invited</Badge>
 					</span>
 					<span
 						className="pk-cell-secondary block w-0 min-w-full truncate"

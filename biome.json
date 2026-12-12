@@ -54,12 +54,15 @@
 	"overrides": [
 		{
 			"includes": [
-				"**/*.test.ts",
-				"**/*.test.tsx",
 				"e2e/**",
-				"apps/api/src/testing/**",
-				"**/fake-controller.ts",
-				"**/fake-provider.ts"
+				"**/*.test.*",
+				"**/testing/**",
+				"**/test-support/**",
+				"**/test-fixtures/**",
+				"**/testing.*",
+				"**/*-testing.*",
+				"**/fake-*",
+				"**/test-*"
 			],
 			"linter": {
 				"rules": {
@@ -156,13 +159,14 @@
 			"includes": [
 				"apps/**",
 				"packages/**",
-				"!**/*.test.ts",
-				"!**/*.test.tsx",
+				"!**/*.test.*",
 				"!**/testing/**",
-				"!**/testing.ts",
-				"!**/fake-*.ts",
-				"!**/test-setup.ts",
-				"!**/test-utils.tsx"
+				"!**/test-support/**",
+				"!**/test-fixtures/**",
+				"!**/testing.*",
+				"!**/*-testing.*",
+				"!**/fake-*",
+				"!**/test-*"
 			],
 			"linter": {
 				"rules": {
@@ -209,13 +213,14 @@
 		{
 			"includes": [
 				"apps/web/**",
-				"!**/*.test.ts",
-				"!**/*.test.tsx",
+				"!**/*.test.*",
 				"!**/testing/**",
-				"!**/testing.ts",
-				"!**/fake-*.ts",
-				"!**/test-setup.ts",
-				"!**/test-utils.tsx"
+				"!**/test-support/**",
+				"!**/test-fixtures/**",
+				"!**/testing.*",
+				"!**/*-testing.*",
+				"!**/fake-*",
+				"!**/test-*"
 			],
 			"linter": {
 				"rules": {

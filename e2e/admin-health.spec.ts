@@ -166,8 +166,9 @@ test.describe("admin health", () => {
 		await expect(page.getByTestId("health-memory-warning")).toHaveCount(0);
 		await expect(page.getByTestId("health-worker-stale")).toHaveCount(0);
 		await expect(page.getByTestId("health-image")).toContainText("2026.09.9");
-		await expect(page.getByTestId("health-pool-warning")).toHaveClass(
-			/pk-tag pk-tag--warning/,
+		await expect(page.getByTestId("health-pool-warning")).toHaveAttribute(
+			"data-tone",
+			"warning",
 		);
 		await expect(
 			page.getByRole("img", { name: /^Storage pool used, %: Now 85%, highest 85%\.$/ }),

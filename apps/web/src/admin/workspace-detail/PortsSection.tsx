@@ -1,5 +1,5 @@
 import type { AdminWorkspaceDetail } from "@portikus/contracts";
-import { Toggletip } from "@portikus/ui";
+import { Badge, Toggletip } from "@portikus/ui";
 import { shortTime } from "../../text.js";
 import { TableBox } from "../TableBox.js";
 import { PANEL_HELP, SECTION_HEADING } from "./shared.js";
@@ -34,7 +34,11 @@ export function PortsSection({ detail }: { detail: AdminWorkspaceDetail }) {
 									<td className="pk-num pk-mono-small">{port.port}</td>
 									<td className="break-all">
 										{port.command ?? "—"}
-										{port.system ? <span className="pk-tag ml-1">System</span> : null}
+										{port.system ? (
+											<Badge tone="neutral" className="ml-1">
+												System
+											</Badge>
+										) : null}
 									</td>
 									<td>{port.previewReachability}</td>
 								</tr>

@@ -2,9 +2,13 @@ import * as crypto from "node:crypto";
 import { hashSessionToken, loadSessionById, loadSessionsByIds } from "@portikus/auth";
 import type { PreviewPresentation } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
-import { type Kysely, sql } from "kysely";
-import { sharesCourseWith } from "../courses/membership.js";
-import { countActive, type PresenceConfig } from "../workspaces/workspace-view.js";
+import { expressionBuilder, type Kysely, sql } from "kysely";
+import { sharesCourse, sharesCourseWith } from "../courses/membership.js";
+import {
+	countActive,
+	type PresenceConfig,
+	presentConnections,
+} from "../workspaces/workspace-view.js";
 
 /** The session user with its gate state, as `loadSessionById` gives it. */
 type SessionUser = NonNullable<Awaited<ReturnType<typeof loadSessionById>>>;
@@ -458,8 +462,8 @@ async function loadLiveHelp(
  * rows in one, the main sessions' users in the other. The relay re-check
  * must see a revocation at once without a query per session (SPEC.md
  * §24.7). A session that is revoked or unknown is missing. The live help
- * facts are the ones `loadLiveHelp` reads: the course link as
- * `sharesCourseWith` decides it, and the student's presence within the
+ * facts are the ones `loadLiveHelp` reads: the course link by the same
+ * `sharesCourse` expression, and the student's presence within the
  * presence TTL.
  */
 export async function loadPreviewLookupsByIds(
@@ -469,9 +473,6 @@ export async function loadPreviewLookupsByIds(
 ): Promise<Map<string, PreviewLookup>> {
 	const lookups = new Map<string, PreviewLookup>();
 	if (ids.length === 0) return lookups;
-	const cutoff = new Date(
-		Date.now() - config.PRESENCE_TTL_SECONDS * 1000,
-	).toISOString();
 	const rows = await db
 		.selectFrom("preview_sessions as ps")
 		.leftJoin("workspaces as w", "w.id", "ps.workspace_id")
@@ -496,36 +497,22 @@ export async function loadPreviewLookupsByIds(
 			"lh.ended_at as lh_ended_at",
 		])
 		.select((eb) =>
-			// Kept in step with `sharesCourseWith` (courses/membership.ts).
-			eb
-				.exists(
-					eb
-						.selectFrom("lti_memberships as teacher")
-						.innerJoin(
-							"lti_memberships as member",
-							"member.context_id",
-							"teacher.context_id",
-						)
-						.innerJoin("users as staff", "staff.id", "teacher.user_id")
-						.select("member.user_id")
-						.whereRef("teacher.context_id", "=", "lh.course_id")
-						.whereRef("teacher.user_id", "=", "lh.helper_user_id")
-						.where("teacher.role", "=", "instructor")
-						.where("staff.role", "<>", "administrator")
-						.whereRef("member.user_id", "=", "w.owner_user_id"),
-				)
+			sharesCourse({
+				instructorId: eb.ref("lh.helper_user_id"),
+				memberId: eb.ref("w.owner_user_id"),
+				courseId: eb.ref("lh.course_id"),
+			})
 				.$castTo<boolean>()
 				.as("linked"),
 		)
 		.select((eb) =>
-			// Kept in step with `countActive` (workspaces/workspace-view.ts).
 			eb
 				.exists(
-					eb
-						.selectFrom("workspace_connections as wc")
-						.select("wc.workspace_id")
-						.whereRef("wc.workspace_id", "=", "lh.workspace_id")
-						.where("wc.last_seen_at", ">", sql<Date>`${cutoff}::timestamptz`),
+					presentConnections(
+						expressionBuilder<Database, never>(),
+						eb.ref("lh.workspace_id"),
+						config,
+					).select("workspace_id"),
 				)
 				.$castTo<boolean>()
 				.as("student_present"),

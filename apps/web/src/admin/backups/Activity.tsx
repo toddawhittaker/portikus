@@ -1,5 +1,5 @@
 import type { BackupRequestView, BackupWorkspace } from "@portikus/contracts";
-import { Button, Toggletip } from "@portikus/ui";
+import { Badge, Button, Toggletip } from "@portikus/ui";
 import type { ReactNode } from "react";
 import { AdminGroup } from "../AdminSection.js";
 import {
@@ -88,7 +88,7 @@ function copyState(request: BackupRequestView): ReactNode {
 	if (request.state === "failed") {
 		return (
 			<span>
-				<span className="pk-tag pk-tag--error">Failed</span>{" "}
+				<Badge tone="danger">Failed</Badge>{" "}
 				<span className="whitespace-normal">{request.error}</span>
 			</span>
 		);
@@ -159,7 +159,7 @@ function RecentTable({
 					<td className="whitespace-normal">
 						{request.state === "failed" ? (
 							<>
-								<span className="pk-tag pk-tag--error">Failed</span> {request.error}
+								<Badge tone="danger">Failed</Badge> {request.error}
 							</>
 						) : (
 							<span className={isWaiting(request) ? "pk-muted" : undefined}>

@@ -247,9 +247,6 @@ importers:
       '@portikus/db':
         specifier: workspace:*
         version: link:../../packages/db
-      '@portikus/events':
-        specifier: workspace:*
-        version: link:../../packages/events
       '@portikus/observability':
         specifier: workspace:*
         version: link:../../packages/observability
@@ -296,9 +293,6 @@ importers:
       '@portikus/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@portikus/events':
-        specifier: workspace:*
-        version: link:../../packages/events
       '@portikus/ui':
         specifier: workspace:*
         version: link:../../packages/ui
@@ -469,9 +463,6 @@ importers:
       '@portikus/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@portikus/events':
-        specifier: workspace:*
-        version: link:../../packages/events
       '@portikus/observability':
         specifier: workspace:*
         version: link:../../packages/observability
@@ -571,9 +562,6 @@ importers:
       '@portikus/db':
         specifier: workspace:*
         version: link:../db
-      '@portikus/events':
-        specifier: workspace:*
-        version: link:../events
       '@portikus/observability':
         specifier: workspace:*
         version: link:../observability
@@ -653,19 +641,6 @@ importers:
       vitest:
         specifier: 5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.19.4)(@vitest/coverage-v8@5.1.2)(jsdom@31.0.1)(vite@8.4.0(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
-
-  packages/events:
-    dependencies:
-      '@portikus/contracts':
-        specifier: workspace:*
-        version: link:../contracts
-      zod:
-        specifier: 4.6.7
-        version: 4.6.7
-    devDependencies:
-      '@types/node':
-        specifier: 24.19.4
-        version: 24.19.4
 
   packages/mock-lms:
     dependencies:

@@ -3,15 +3,15 @@ import * as http from "node:http";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { SEED_INFO_KEY, VolumeInUseError } from "./host.js";
-import { IncusClient } from "./incus.js";
 import {
 	incusError,
 	readBody,
 	respond,
 	runningWithAddress,
 	sync,
-} from "./incus-test-http.js";
+} from "./fake-incus-http.js";
+import { SEED_INFO_KEY, VolumeInUseError } from "./host.js";
+import { IncusClient } from "./incus.js";
 import { IncusWorkspaceProvider } from "./provider.js";
 import {
 	IncusSeedBuilder,

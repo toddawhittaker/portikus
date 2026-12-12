@@ -5,7 +5,7 @@ const STATUS_SEND_INTERVAL_MS = 250;
 
 /**
  * Hold sends back once this much is waiting on the socket, the same mark the
- * terminal pipe pauses at (terminal-pipe.ts, `pipeBackpressure`).
+ * terminal pipe pauses at (socket-relay.ts, `pipeBackpressure`).
  */
 export const STATUS_HIGH_WATER_BYTES = 1024 * 1024;
 

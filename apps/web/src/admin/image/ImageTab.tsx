@@ -7,6 +7,7 @@ import type {
 	ImageView,
 } from "@portikus/contracts";
 import {
+	Badge,
 	Button,
 	ConfirmDialog,
 	ConfirmDialogRoot,
@@ -648,12 +649,12 @@ function ImagesGroup({
 										<td data-testid={`image-health-${image.version}`}>
 											{image.health ? (
 												image.health.result === "passed" ? (
-													<span className="pk-tag gap-1 border-transparent bg-status-running-soft text-status-running">
+													<Badge tone="success">
 														<Icon name="check" size="sm" />
 														Passed
-													</span>
+													</Badge>
 												) : (
-													<span className="pk-tag pk-tag--error">Failed</span>
+													<Badge tone="danger">Failed</Badge>
 												)
 											) : (
 												"Not checked"

@@ -165,7 +165,7 @@ jobs:
           # The package version counts commits, so the full history is needed.
           fetch-depth: 0
           persist-credentials: false
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
       # No pnpm cache here: its key names only the OS, so it would restore the
       # store the ubuntu-26.04 CI jobs saved, whose side-effects cache holds a
       # pty.node built against glibc 2.42, and node-pty would not be rebuilt.
@@ -184,7 +184,7 @@ jobs:
           dpkg-deb -x dist/deb/*.deb "$RUNNER_TEMP/deb"
           bash scripts/check-glibc.sh "$RUNNER_TEMP/deb"
       - name: Upload the package
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: portikus-deb
           path: |
@@ -202,7 +202,7 @@ jobs:
     steps:
       # Only for the version; the package itself is served by the apt repository.
       - name: Download the package
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: portikus-deb
           path: dist/deb
@@ -263,7 +263,7 @@ jobs:
           done
       - name: Download the package
         if: needs.build.result == 'success'
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: portikus-deb
           path: dist/deb

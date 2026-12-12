@@ -7,6 +7,7 @@ import {
 } from "@portikus/db/testing";
 import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 import {
+	countActive,
 	loadSiteNetworkMbit,
 	loadWorkspaceSettings,
 	toWorkspace,
@@ -248,3 +249,40 @@ dbTest(
 		expect((await workspaceView(tdb.db, config, plain)).networkMbit).toBeNull();
 	},
 );
+
+async function connectionSeen(workspaceId: string, secondsAgo: number) {
+	await tdb.db
+		.insertInto("workspace_connections")
+		.values({
+			workspace_id: workspaceId,
+			last_seen_at: new Date(Date.now() - secondsAgo * 1000).toISOString(),
+		})
+		.execute();
+}
+
+dbTest("a workspace with no connection has no one present", async () => {
+	const row = await workspaceRow({});
+	expect(await countActive(tdb.db, row.id, config)).toBe(0);
+});
+
+dbTest("a connection seen within the presence TTL counts as present", async () => {
+	const row = await workspaceRow({});
+	await connectionSeen(row.id, 5);
+	await connectionSeen(row.id, 30);
+	expect(await countActive(tdb.db, row.id, config)).toBe(2);
+});
+
+dbTest("a connection past the presence TTL is not present", async () => {
+	const row = await workspaceRow({});
+	await connectionSeen(row.id, 120);
+	await connectionSeen(row.id, 5);
+	expect(await countActive(tdb.db, row.id, config)).toBe(1);
+});
+
+dbTest("another workspace's connection is not this one's presence", async () => {
+	const row = await workspaceRow({});
+	const other = await workspaceRow({});
+	await connectionSeen(other.id, 5);
+	expect(await countActive(tdb.db, row.id, config)).toBe(0);
+	expect(await countActive(tdb.db, other.id, config)).toBe(1);
+});

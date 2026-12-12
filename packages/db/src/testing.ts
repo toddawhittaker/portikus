@@ -17,6 +17,21 @@ export function hasTestDb(): boolean {
 	return !!process.env.TEST_DATABASE_URL;
 }
 
+/**
+ * In CI a missing test database is a setup mistake, never a reason to skip:
+ * the skip would let most database tests pass by not running. Importing this
+ * file in a CI job that has no TEST_DATABASE_URL therefore fails.
+ */
+export function assertTestDbInCi(env: NodeJS.ProcessEnv = process.env): void {
+	if (env.CI && !env.TEST_DATABASE_URL) {
+		throw new Error(
+			"CI is set but TEST_DATABASE_URL is not: the database tests must run in CI, so give the job a test database.",
+		);
+	}
+}
+
+assertTestDbInCi();
+
 if (!hasTestDb()) {
 	console.log("TEST_DATABASE_URL is not set — database tests are skipped.");
 }

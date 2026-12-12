@@ -65,6 +65,7 @@ that is not a gap in something built goes in a GitHub issue instead.
 - **Epic 94, fix batch.** Chat shell output shows colours and file names in Claude's replies open the file, code help clears missing-module errors after a dependency install, a student's own Node servers are labelled `node` in the Running pane, admin-only, workspace-not-found and last-project pages go to the right place, three API hardening fixes (a size check that stops with the browser, a masked audit user agent, a read budget on agent status frames), flaky tests are fixed, and every preview stream goes through the API relay, with per-workspace and gateway connection limits (SPEC.md sections 5.2, 7.2, 10.8, 13.6, 18.2, 24.2, 24.7 and 24.10, ADR 0088).
 - **Epic 95, fix batch.** Student dev servers preview with no change for the common frameworks: every workspace sets the allowed-host variables for Vite and the frameworks built on it, Angular, Rails, Create React App and uvicorn in its login profile and in a platform-owned `/etc/portikus/workspace.env` the coding agents also read, Jupyter allows the preview host, and the preview hint, student guide, Help and agent instructions give the one line Django, Next.js 16, webpack, Vue CLI and Laravel need; the Health heat map's owner links meet the 24 px target size, and two Health test flakes are fixed (SPEC.md sections 14.5 and 25.8, docs/BROWSER-HANDLING.md sections 12 to 14).
 - **Epic 96, fix batch.** The defects the 2026-12-11 code audit found are fixed: a file keeps its unsaved mark after a failed or conflicted save and closing a file pane asks first, a short write on a full disk keeps the original file, a pipe at `~/.codex/AGENTS.md` no longer hangs the agent, a Claude chat cleared under Codex no longer comes back after a swap, every root job (site, certificate, alerts, image and Docker) goes through one submit order that writes its audit row before the request file, Codex chats keep handoff notices across a reload and wait for the start-up handshake, diffs with two near-limit sides or a file in a deleted folder work, a failed project copy says so without paths (`COPY_FAILED`), a terminal resize sent during the history capture is applied, a socket dropped during setup leaks nothing and only a true retry joins a running project operation, worker limits converge on a revert made mid-change, a raised idle time withdraws an armed idle warning and a streaming project download counts as activity, the API waits 3.5 seconds for a port probe, network dialogs save against the version they opened with so another administrator's change is refused, and the deploy and packaging fixes (`make deploy-app` fails when the install fails, no test helpers in the package); four flaky tests are fixed, one of them a real bug where a submenu closed with Escape reopened; and SPEC.md, the ADRs, the operator docs, the guides and Help now match the code (SPEC.md sections 5.1, 5.2, 6.4, 7.3, 7.6, 8.3, 8.5, 9.7, 10.2, 10.8, 11.6, 12.6, 13.5, 14, 15.10, 16.6, 19.4, 20.1, 20.4, 21.12, 24.2, 24.3, 24.6, 24.9, 24.11, 25.3, 25.8, 25.10 and 27).
+- **Epic 97, fix batch: code audit refactors.** The 2026-12-11 code audit's refactors land with no change in behaviour: one socket relay core for the terminal and message pipes, one live-help access and presence rule, one account lock order and last-administrator refusal, the controller's start options taken from the contract, assistant frames parsed once, one egress policy reader, Claude settings changes worked out by a pure function, one background ticker for the API's jobs and one reader for agent replies, `packages/events` merged into `packages/contracts`, one naming rule for test-only files, and a CI check of the package against Ubuntu 24.04's glibc, while three visual unifications change how the interface looks, with every status chip on `Badge`, off-scale type sizes snapped to the type scale, and one `Switch` for the seven on and off settings (SPEC.md sections 5.2, 6.4, 9.7, 10.8, 20.4, 20.5, 24.1, 24.7, 25.8, 26 and 27, STACK.md sections 2 and 13, and DESIGN.md section 11).
 
 ## Open items
 
@@ -117,6 +118,7 @@ that is not a gap in something built goes in a GitHub issue instead.
 - On tmux 3.4 hosts, a chat agent switch in a directory containing `$` starts in the home directory (the image's tmux 3.5a is not affected).
 - Recovery storage is measured two ways: the API sums raw bytes, the worker's retention counts block-rounded sizes.
 - The preview hint cannot recognise a refusal from Jupyter or Next.js 16, because both refuse only paths other than `/`; the Jupyter config file and the guide cover them. SvelteKit's `vite preview` refuses form posts through the https preview.
+- `countActiveByWorkspace` keeps its own copy of the presence window.
 
 ### Files, editor and terminals
 
@@ -153,6 +155,8 @@ that is not a gap in something built goes in a GitHub issue instead.
 - A side conversation's memory is uncapped until the pane closes; before the first session `/btw` goes to the main conversation; a side pane can keep stale content after a disconnect; and a busy refusal from a second tab lands mid-answer.
 - Accepted: Escape closes the subagent panel only when focus is inside it. A Claude Code model row ending in `[1m]` would list as its own family.
 - Unread marks do not survive a reload, usage warnings are remembered per browser, and Codex caps a tool's output in the chat while Claude does not.
+- A Claude settings change that fails partway is not broadcast, so browsers show the old model until the next change.
+- A model change while the chat is at Auto always sends the permission mode again; a failed effort step on a model without Auto leaves the chat at Auto.
 
 ### Built-in AI
 
@@ -170,6 +174,8 @@ that is not a gap in something built goes in a GitHub issue instead.
 - `useFocusFirstError` does not blur before focusing, unlike `focusField`.
 - After the upload Replace toast closes, focus is on the page body.
 - On narrow panes the usage tables are restyled as blocks, which some screen readers may not read as tables.
+- The Switch's thumb is positioned for left-to-right layouts only.
+- In High Contrast, a disabled Switch looks the same as an enabled one.
 
 ### Infrastructure, packaging and backups
 
@@ -188,6 +194,8 @@ that is not a gap in something built goes in a GitHub issue instead.
 - The rehearsal VM cannot test a real ACME certificate or an offsite backup.
 - Dex v2.46.1 and Caddy v2.11.9 still carry high advisories in their own Go module pins (#2837).
 - Backup storage sizing (#2541) waits on the VM 140 load test.
+- Stopping the API does not wait for a running background job (price check, roster sync), though the job's stop can now wait.
+- The package build does not prune `test-*` files (none ship today).
 
 ### Tests and docs
 

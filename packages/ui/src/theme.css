@@ -423,6 +423,18 @@
 	--leading-lg: 24px;
 	--leading-xl: 28px;
 	--leading-2xl: 32px;
+	/* The admin pages' own levels (DESIGN.md section 11): the page title, a
+	   section's title, a stat tile's figure (its own token, so resizing the
+	   title leaves every stat alone), and the overline that names a group, a
+	   tile or a column, the one size under the 12 px step. */
+	--text-admin-title: 28px;
+	--text-admin-title--line-height: 36px;
+	--text-admin-heading: 18px;
+	--text-admin-heading--line-height: 26px;
+	--text-stat-value: 28px;
+	--text-stat-value--line-height: 36px;
+	--text-overline: 11px;
+	--text-overline--line-height: var(--leading-xs);
 }
 
 @theme {

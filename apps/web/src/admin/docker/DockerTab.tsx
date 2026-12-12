@@ -1,11 +1,13 @@
 import type { DockerAdminResponse } from "@portikus/contracts";
 import {
+	Badge,
 	Button,
 	ConfirmDialog,
 	ConfirmDialogRoot,
 	EmptyState,
 	Meter,
 	Skeleton,
+	Switch,
 	TextField,
 	Toggletip,
 	useToast,
@@ -161,11 +163,7 @@ function CacheCard({ data }: { data: DockerAdminResponse }) {
 					</dd>
 					<dt className="pk-muted">Docker Hub cache</dt>
 					<dd className="m-0" data-testid="docker-cache-hub">
-						{cache.hubUp ? (
-							"Answering"
-						) : (
-							<span className="pk-tag pk-tag--error">Not answering</span>
-						)}
+						{cache.hubUp ? "Answering" : <Badge tone="danger">Not answering</Badge>}
 					</dd>
 					<dt className="pk-muted">Last cleared</dt>
 					<dd className="m-0" data-testid="docker-cache-cleared">
@@ -468,19 +466,15 @@ function GhcrCard({ data }: { data: DockerAdminResponse }) {
 			}
 		>
 			<div className="grid gap-2">
-				<label className="pk-switch text-sm">
-					<input
-						type="checkbox"
-						role="switch"
-						data-testid="docker-ghcr-switch"
-						aria-checked={on}
-						checked={on}
-						aria-disabled={save.isPending || undefined}
-						aria-describedby="docker-ghcr-warning"
-						onChange={(event) => toggle(event.target.checked)}
-					/>
-					<span>Cache ghcr.io images</span>
-				</label>
+				<Switch
+					className="text-sm"
+					label="Cache ghcr.io images"
+					testId="docker-ghcr-switch"
+					checked={on}
+					ariaDisabled={save.isPending}
+					describedBy="docker-ghcr-warning"
+					onChange={toggle}
+				/>
 				{/* Always holds a line, so a change is announced and leaves no empty gap. */}
 				<div role="status">
 					{waiting ? (

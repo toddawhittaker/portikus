@@ -10037,6 +10037,23 @@ Includes:
 
 Acceptance: each finding's tests pass, and the epic head's push run and the epic pull request's run pass in full, including the browser tests; on the rehearsal VM the smoke and security suites pass.
 
+### Epic 97 — Fix batch 97: code audit refactors
+
+Built on `epic/97-audit-refactors`. It closes no GitHub issues: the findings came from the 2026-12-11 code audit, and its leftovers were filed as #2920 to #2935. No migrations. See sections 5.2, 6.4, 9.7, 10.8, 20.4, 20.5, 24.1, 24.7, 25.8, 26 and 27.
+
+Includes:
+
+- one socket relay core for the terminal and message pipes, so queue caps, backpressure, the session re-check and close handling live in one place;
+- one live-help access rule and one presence rule, shared by the gate and the preview relay's re-check, and one account lock order with one last-administrator refusal for demote, disable and key-change undo;
+- the controller's start options taken from the contract, assistant socket frames read once through a schema, one egress policy reader for the worker, and Claude settings changes worked out by a pure function;
+- one background ticker for the API's scheduled jobs, one capped reader for agent replies, and a CI check that the Debian package runs on Ubuntu 24.04's glibc;
+- `packages/events` merged into `packages/contracts`, one naming rule for test-only files shared by the coverage config and the linter, and a test that pins the copied theme colours to `theme.css`;
+- every status chip on `Badge`, with `.pk-tag` deleted;
+- off-scale type sizes snapped to the type scale, with theme tokens for the admin title, admin heading, overline and stat value levels;
+- one `Switch` in `packages/ui` for the seven on and off settings, 36 by 20 px, with a sliding thumb that becomes instant under reduced motion.
+
+Acceptance: each refactor's pinning tests pass unchanged; the visual changes match the rulings, with before and after screenshots; the epic head's push run and the epic pull request's run pass in full, including the browser tests; on the rehearsal VM the smoke and security suites pass.
+
 ### Estimated total
 
 **Approximately 47–66 focused engineer-days** for a credible student pilot, depending heavily on how much UI polish, institutional identity integration, and infrastructure troubleshooting is required.

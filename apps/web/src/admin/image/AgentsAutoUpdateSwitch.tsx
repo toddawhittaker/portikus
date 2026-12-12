@@ -1,4 +1,4 @@
-import { useToast } from "@portikus/ui";
+import { Switch, useToast } from "@portikus/ui";
 import { errorText } from "../../api/request.js";
 import { usePlatformSettings, useUpdatePlatformSettings } from "../queries.js";
 
@@ -40,19 +40,15 @@ export function AgentsAutoUpdateSwitch() {
 
 	return (
 		<div className="grid gap-1">
-			<label className="pk-switch text-sm">
-				<input
-					type="checkbox"
-					role="switch"
-					aria-checked={on}
-					data-testid="image-agents-auto-switch"
-					checked={on}
-					aria-disabled={save.isPending || undefined}
-					aria-describedby={NOTE}
-					onChange={(event) => toggle(event.target.checked)}
-				/>
-				<span>Update automatically each night</span>
-			</label>
+			<Switch
+				className="text-sm"
+				label="Update automatically each night"
+				testId="image-agents-auto-switch"
+				checked={on}
+				ariaDisabled={save.isPending}
+				describedBy={NOTE}
+				onChange={toggle}
+			/>
 			<p id={NOTE} className="pk-muted m-0 text-sm">
 				When the daily check finds a newer version, the host runs this update once
 				between 08:00 and 09:00 UTC, unless another image job is running.

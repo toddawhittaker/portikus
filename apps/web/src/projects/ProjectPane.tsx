@@ -2,6 +2,7 @@ import type { Project } from "@portikus/contracts";
 import {
 	AgentStateMark,
 	agentStateWords,
+	Badge,
 	Icon,
 	IconButton,
 	Menu,
@@ -58,9 +59,9 @@ function ProjectAgentMark({ projectId, mark }: { projectId: string; mark: AgentM
 function ShareBadge({ project }: { project: Project }) {
 	if (!isOpenShare(project.sharedUntil ?? undefined, Date.now())) return null;
 	return (
-		<span className="pk-tag" data-testid={`project-shared-${project.id}`}>
+		<Badge tone="neutral" data-testid={`project-shared-${project.id}`}>
 			Shared
-		</span>
+		</Badge>
 	);
 }
 
@@ -203,11 +204,9 @@ export function ProjectPane({
 										{mark ? (
 											<ProjectAgentMark projectId={project.id} mark={mark} />
 										) : null}
-										{project.missing ? (
-											<span className="pk-tag pk-tag--warning">missing</span>
-										) : null}
+										{project.missing ? <Badge tone="warning">missing</Badge> : null}
 										{project.isGitRepo === false && !project.missing ? (
-											<span className="pk-tag">not a repo</span>
+											<Badge tone="neutral">not a repo</Badge>
 										) : null}
 										{project.missing ? null : <ShareBadge project={project} />}
 										<Icon name="chevron-right" size="sm" className="pk-project-open" />

@@ -1,4 +1,10 @@
-import { DEX_ACCOUNT_ISSUER, dexConnectorId, localDexUserId } from "@portikus/auth";
+import {
+	DEX_ACCOUNT_ISSUER,
+	dexConnectorId,
+	LAST_ADMINISTRATOR_REFUSAL,
+	localDexUserId,
+	lockAccountAndAdministrators,
+} from "@portikus/auth";
 import { type AdminUser, Role } from "@portikus/contracts";
 import { type Database, recordAudit } from "@portikus/db";
 import type { FastifyReply } from "fastify";
@@ -229,20 +235,7 @@ export async function disableUser(
 
 	// Every effect and its audit row commit together (SPEC.md §24.11).
 	const result = await db.transaction().execute(async (trx) => {
-		// Lock every enabled administrator plus the target, so two administrators
-		// disabling each other at once cannot both succeed.
-		const locked = await trx
-			.selectFrom("users")
-			.select(["id", "role", "disabled_at", "upstream_issuer"])
-			.where((eb) =>
-				eb.or([
-					eb("id", "=", id),
-					eb.and([eb("role", "=", "administrator"), eb("disabled_at", "is", null)]),
-				]),
-			)
-			.orderBy("id")
-			.forUpdate()
-			.execute();
+		const locked = await lockAccountAndAdministrators(trx, id);
 		const target = locked.find((user) => user.id === id);
 		if (input.refuseRemoved && target?.upstream_issuer === REMOVED_NAMESPACE) {
 			return { ok: false, reason: "removed" } as const;
@@ -308,11 +301,6 @@ export function sendDisableRefusal(
 		case "removed":
 			return sendError(reply, 409, "ACCOUNT_REMOVED", ALREADY_REMOVED);
 		case "last_administrator":
-			return sendError(
-				reply,
-				400,
-				"VALIDATION_FAILED",
-				"At least one other enabled administrator must remain.",
-			);
+			return sendError(reply, 400, "VALIDATION_FAILED", LAST_ADMINISTRATOR_REFUSAL);
 	}
 }

@@ -1,6 +1,6 @@
 import * as crypto from "node:crypto";
 import type { AddressInfo } from "node:net";
-import type { ServerMessage } from "@portikus/events";
+import type { ServerMessage } from "@portikus/contracts";
 import type { FastifyInstance } from "fastify";
 
 /** Test-side glue: a cookie jar, a login driver, and a WebSocket opener. */

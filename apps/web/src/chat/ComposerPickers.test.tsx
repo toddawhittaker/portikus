@@ -15,7 +15,7 @@ import {
 	ComposerPickers,
 } from "./ComposerPickers.js";
 import { type ChatState, type ChatStore, createChatStore } from "./chatStore.js";
-import { installFakeSpeech, removeFakeSpeech } from "./speechTesting.js";
+import { installFakeSpeech, removeFakeSpeech } from "./test-speech.js";
 
 type Settings = NonNullable<ChatState["settings"]>;
 
@@ -555,8 +555,8 @@ test("the Read replies aloud switch shows its state and flips on a click or Spac
 	try {
 		draw();
 		const toggle = readAloudSwitch();
-		expect(toggle.getAttribute("aria-checked")).toBe("false");
-		expect(toggle.textContent).toContain("Off");
+		expect((toggle as HTMLInputElement).checked).toBe(false);
+		expect(toggle.closest("label")?.textContent).toContain("Off");
 		fireEvent.click(toggle);
 		expect(switched).toEqual([true]);
 	} finally {
@@ -569,8 +569,8 @@ test("the switch reads On when the project reads aloud", () => {
 	try {
 		readingAloud = true;
 		draw();
-		expect(readAloudSwitch().getAttribute("aria-checked")).toBe("true");
-		expect(readAloudSwitch().textContent).toContain("On");
+		expect((readAloudSwitch() as HTMLInputElement).checked).toBe(true);
+		expect(readAloudSwitch().closest("label")?.textContent).toContain("On");
 		fireEvent.click(readAloudSwitch());
 		expect(switched).toEqual([false]);
 	} finally {
@@ -683,8 +683,8 @@ test("Read replies aloud heads the panel beside its title, then the settings in 
 	try {
 		draw();
 		const panel = screen.getByTestId("composer-picks");
-		const names = Array.from(panel.querySelectorAll("button")).map((button) =>
-			button.getAttribute("data-testid"),
+		const names = Array.from(panel.querySelectorAll("button, input")).map((control) =>
+			control.getAttribute("data-testid"),
 		);
 		expect(names).toEqual([
 			"composer-read-aloud",
@@ -697,7 +697,7 @@ test("Read replies aloud heads the panel beside its title, then the settings in 
 		]);
 		// The switch sits in the heading row, not among the settings.
 		expect(panel.querySelector("legend")?.nextElementSibling).toBe(
-			screen.getByTestId("composer-read-aloud"),
+			screen.getByTestId("composer-read-aloud").closest("label"),
 		);
 		// Model and Version are one unit, so they wrap together.
 		expect(screen.getByTestId("composer-model").parentElement).toBe(

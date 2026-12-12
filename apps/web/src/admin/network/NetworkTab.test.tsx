@@ -11,7 +11,7 @@ import {
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { json, openToggletip, renderWithQuery, stubFetch } from "../../test-utils.js";
 import { NetworkTab } from "./NetworkTab.js";
-import { egressView } from "./testView.js";
+import { egressView } from "./test-view.js";
 
 afterEach(() => vi.unstubAllGlobals());
 

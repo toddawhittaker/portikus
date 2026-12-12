@@ -32,7 +32,7 @@
 }
 
 .pk-markdown h3 {
-	font-size: 15px;
+	font-size: var(--text-lg);
 }
 
 .pk-markdown h4 {

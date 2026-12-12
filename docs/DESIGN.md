@@ -399,7 +399,7 @@ state that leads to Health. There are three type levels: the page title at
 28 px, a section title at 18 px, and an overline (11 px, spaced capitals,
 muted) that names a group, a tile or a column. The overline is the one
 size under the 12 px step of the type scale, kept for table headers, tile
-labels and the rail's group labels; nothing else uses 11 px. Under the title, one sentence
+labels and the rail's group labels; nothing else uses 11 px. These three levels, and the 28 px stat value, are theme tokens (`--text-admin-title`, `--text-admin-heading`, `--text-overline` and `--text-stat-value`), so no stylesheet types the sizes by hand. Under the title, one sentence
 says what the page is for; the rest of the "About …" text and "More in
 Help" sit in a disclosure that starts closed. Explanatory text is capped
 near 65 to 70 characters a line. Admin controls are 36 px tall with 14 px
@@ -504,6 +504,8 @@ pill, and always carries a word or letter, never colour alone. Git marks are
 not badges: each is a 12 px semibold letter in the kind's colour (M amber,
 U and A green, D red, R blue, and a conflict magenta with the alert icon).
 A file-type icon is a distinct glyph per family, and a source file is a page stamped with a short language tag (py, js, ts, and so on). Every file and folder icon is lightly tinted by family or language, at least 3:1 on every row background; magenta is never a tint. Secrets (.env, .pem, .key) get a key glyph with the strongest tint.
+
+**Switch.** Every on and off setting is one `Switch` from `packages/ui`: a 36 by 20 px track with a sliding thumb, a native checkbox underneath so the keyboard and screen readers get a checkbox's behaviour, the 2 px focus ring, and a thumb whose slide becomes instant under reduced motion. Forced-colors mode keeps the state through the system colours. It replaced the Settings switch, the read-aloud toggle and the other hand-made ones.
 
 **Cards and elevation.** A card resting in the flow of the work area (the
 composer, a chat's step groups and shell boxes, check output) has a 1 px

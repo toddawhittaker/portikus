@@ -5,14 +5,15 @@ import {
 	CloseCode,
 	MAX_INPUT_FRAME_BYTES,
 	type RootShellCloseReason,
+	TerminalClientMessage,
+	type TerminalServerMessage,
 } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
-import { TerminalClientMessage, type TerminalServerMessage } from "@portikus/events";
 import type { FastifyBaseLogger } from "fastify";
 import type { Kysely } from "kysely";
 import type { RawData } from "ws";
 import { loadOpenSession } from "../sessions/rotate.js";
-import { pipeBackpressure } from "../workspaces/terminal-pipe.js";
+import { pipeBackpressure } from "../workspaces/socket-relay.js";
 import {
 	encodeFrame,
 	encodeJsonFrame,

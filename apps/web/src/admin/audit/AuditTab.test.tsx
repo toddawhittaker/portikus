@@ -10,14 +10,14 @@ import { afterEach, expect, test, vi } from "vitest";
 import { json, renderWithQuery, stubFetch } from "../../test-utils.js";
 import { shortTime } from "../../text.js";
 import { ADMIN_REFRESH_MS } from "../queries.js";
-import { isUsersList, usersBody } from "../users/testRows.js";
+import { isUsersList, usersBody } from "../users/test-rows.js";
 import {
 	AuditTab,
 	actionName,
 	arrival,
 	changeParts,
 	filtersFromSearch,
-	resultTagClass,
+	resultTone,
 	targetLabel,
 } from "./AuditTab.js";
 import { auditQueryString } from "./queries.js";
@@ -396,12 +396,12 @@ test("choosing a row opens the event in full beside the table", async () => {
 	expect(screen.queryByTestId("audit-inspector")).toBeNull();
 });
 
-test("ok and success are neutral tags; anything else is an error tag", () => {
-	expect(resultTagClass("ok")).toBe("pk-tag");
-	expect(resultTagClass("success")).toBe("pk-tag");
-	expect(resultTagClass("denied")).toBe("pk-tag pk-tag--error");
-	expect(resultTagClass("failure")).toBe("pk-tag pk-tag--error");
-	expect(resultTagClass("failed")).toBe("pk-tag pk-tag--error");
+test("ok and success are quiet; anything else is an error badge", () => {
+	expect(resultTone("ok")).toBe("success");
+	expect(resultTone("success")).toBe("success");
+	expect(resultTone("denied")).toBe("danger");
+	expect(resultTone("failure")).toBe("danger");
+	expect(resultTone("failed")).toBe("danger");
 });
 
 test("a row shows short IDs with the full ID kept for titles and screen readers", async () => {
@@ -427,7 +427,7 @@ test("a row shows short IDs with the full ID kept for titles and screen readers"
 	expect(link.getAttribute("title")).toBe(WORKSPACE_ID);
 	expect(link.getAttribute("href")).toContain(`workspace=${WORKSPACE_ID}`);
 	expect(row.getByText(`user:${USER_ID}`).className).toBe("sr-only");
-	expect(row.getByText("denied").className).toBe("pk-tag pk-tag--error");
+	expect(row.getByText("denied").dataset.tone).toBe("danger");
 	const short = row.getByText(shortTime("2026-09-22T10:00:00.000Z"));
 	expect(short.getAttribute("aria-hidden")).toBe("true");
 	const time = short.closest("time");

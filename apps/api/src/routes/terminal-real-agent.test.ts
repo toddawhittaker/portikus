@@ -12,9 +12,12 @@ import {
 	type MockOidcProvider,
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
-import { AgentTerminalList, MAX_INPUT_FRAME_BYTES } from "@portikus/contracts";
+import {
+	AgentTerminalList,
+	MAX_INPUT_FRAME_BYTES,
+	TerminalServerMessage,
+} from "@portikus/contracts";
 import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
-import { TerminalServerMessage } from "@portikus/events";
 import { createLogger } from "@portikus/observability";
 import { collectingLogger } from "@portikus/observability/testing";
 // @ts-expect-error apps/api does not depend on the agent package; the vitest
@@ -542,7 +545,7 @@ test.skipIf(skip)("a malformed frame gets an error the contract allows", async (
 	await browser.closed;
 
 	// SPEC.md §9.7 says server-to-client text frames are {"type":"error",
-	// "code":"…"}, and TerminalServerMessage in packages/events is the contract
+	// "code":"…"}, and TerminalServerMessage in packages/contracts/src/sockets.ts is the contract
 	// for that code. BAD_FRAME is now part of it.
 	expect(TerminalServerMessage.safeParse(browser.text[0]).success).toBe(true);
 });

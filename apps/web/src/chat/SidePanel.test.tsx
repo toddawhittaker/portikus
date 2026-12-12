@@ -15,8 +15,8 @@ import {
 	createAgentStatusStore,
 } from "../terminal/codingAgentStatus.js";
 import { ChatView } from "./ChatView";
-import { boxText, typeInto } from "./composerTesting.js";
 import { SIDE_NOTE_CLAUDE, SIDE_NOTE_CODEX } from "./SidePanel.js";
+import { boxText, typeInto } from "./test-composer.js";
 
 /**
  * The side conversation's pane (SPEC.md §10.2, §25.8): opened by `/btw`

@@ -2,9 +2,9 @@ import {
 	CloseCode,
 	type CodingAgentTerminal,
 	type ListeningService,
+	ServerMessage,
 	type Workspace,
 } from "@portikus/contracts";
-import { ServerMessage } from "@portikus/events";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { sessionEnded } from "./api/sessionEnded.js";
 import { wsUrl } from "./api/ws.js";

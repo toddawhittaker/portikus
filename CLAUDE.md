@@ -41,7 +41,7 @@ that cover it. Cite sections by number in prompts, commits, and reports.
 
 `apps/` holds the five processes (api, worker, workspace-controller,
 workspace-agent, web), `packages/` the shared libraries (contracts,
-config, events, db, auth, observability, ui, agent-client, mock-lms),
+config, db, auth, observability, ui, agent-client, mock-lms),
 `e2e/` the Playwright tests, `infra/` the VM, image, and Ansible,
 `packaging/` the Debian package. STACK.md section 2 describes each.
 

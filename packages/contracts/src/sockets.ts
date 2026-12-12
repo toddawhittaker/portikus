@@ -1,11 +1,11 @@
-import {
-	AgentErrorCode,
-	CodingAgentTerminal,
-	ListeningService,
-	MAX_CODING_AGENT_TERMINALS,
-	Workspace,
-} from "@portikus/contracts";
 import { z } from "zod";
+import { AgentErrorCode } from "./agent.js";
+import {
+	CodingAgentTerminal,
+	MAX_CODING_AGENT_TERMINALS,
+} from "./coding-agent-status.js";
+import { ListeningService } from "./listening.js";
+import { Workspace } from "./workspace.js";
 
 /**
  * Messages a browser sends on the workspace WebSocket (SPEC.md §5.4, §6.4).

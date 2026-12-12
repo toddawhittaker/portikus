@@ -14,7 +14,14 @@ import {
 	readOutcomes,
 	useOperationEndToasts,
 } from "./operationEnd.js";
-import { ADMIN_ME, isUsersList, listed, summary, usersBody, uuid } from "./testRows.js";
+import {
+	ADMIN_ME,
+	isUsersList,
+	listed,
+	summary,
+	usersBody,
+	uuid,
+} from "./test-rows.js";
 
 afterEach(() => {
 	vi.unstubAllGlobals();

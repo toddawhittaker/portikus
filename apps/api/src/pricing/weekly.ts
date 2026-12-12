@@ -1,5 +1,6 @@
 import { notifyAdministrators } from "@portikus/db";
 import { errorMessage, type Logger } from "@portikus/observability";
+import { startTicker } from "../ticker.js";
 import { type PriceRunDeps, startPriceRun } from "./run.js";
 
 export const WEEK_MS = 7 * 24 * 60 * 60_000;
@@ -40,19 +41,16 @@ export async function weeklyPriceTick(
 }
 
 /** The hourly timer for the weekly check; returns the stop function. */
-export function startWeeklyPriceTimer(deps: PriceRunDeps, logger: Logger): () => void {
-	let busy = false;
-	const timer = setInterval(() => {
-		if (busy) return;
-		busy = true;
-		weeklyPriceTick(deps)
-			.catch((error: unknown) =>
-				logger.error({ error: errorMessage(error) }, "weekly price check error"),
-			)
-			.finally(() => {
-				busy = false;
-			});
-	}, TICK_MS);
-	timer.unref();
-	return () => clearInterval(timer);
+export function startWeeklyPriceTimer(
+	deps: PriceRunDeps,
+	logger: Logger,
+): () => Promise<void> {
+	const tick = async (): Promise<void> => {
+		try {
+			await weeklyPriceTick(deps);
+		} catch (error) {
+			logger.error({ error: errorMessage(error) }, "weekly price check error");
+		}
+	};
+	return startTicker(tick, TICK_MS, { runNow: false });
 }

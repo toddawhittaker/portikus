@@ -3,6 +3,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import {
 	CpuAllowance,
 	isSystemTimezone,
+	type StartInstanceRequest,
 	type StartInstanceResponse,
 	type WorkspaceDockerConfig,
 } from "@portikus/contracts";
@@ -49,17 +50,7 @@ const HOSTNAME_PATTERN = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
 const DNS_NAME_PATTERN =
 	/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
 
-export interface StartOptions {
-	timeoutSeconds: number;
-	agentToken: string;
-	hostname: string;
-	previewHostSuffix: string;
-	timezone: string;
-	dockerGiB?: number;
-	recoveryGiB?: number;
-	cpuAllowance?: string;
-	docker?: WorkspaceDockerConfig;
-}
+export type StartOptions = StartInstanceRequest;
 
 export async function startInstance(
 	host: ProviderHost,

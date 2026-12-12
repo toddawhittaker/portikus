@@ -20,7 +20,7 @@ import type {
 } from "./chatStore.js";
 import { ImageViewerProvider } from "./ImageViewer.js";
 import { type FileOpener, MessageList } from "./MessageList.js";
-import { installFakeSpeech, removeFakeSpeech } from "./speechTesting.js";
+import { installFakeSpeech, removeFakeSpeech } from "./test-speech.js";
 
 let writeText: ReturnType<typeof vi.fn>;
 

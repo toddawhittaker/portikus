@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { pipeBackpressure } from "./terminal-pipe.js";
+import { pipeBackpressure } from "./socket-relay.js";
 
 /**
  * Backpressure on the browser end of the terminal pipe (SPEC.md §9.7): a

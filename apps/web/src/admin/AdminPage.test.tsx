@@ -9,7 +9,7 @@ import {
 	USER,
 	WORKSPACE,
 } from "../test-utils.js";
-import { isUsersList, usersBody } from "./users/testRows.js";
+import { isUsersList, usersBody } from "./users/test-rows.js";
 
 afterEach(() => vi.unstubAllGlobals());
 

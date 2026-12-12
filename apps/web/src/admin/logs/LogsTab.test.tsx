@@ -3,7 +3,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ApiError } from "../../api/request.js";
 import { json, renderApp, stubFetch, USER } from "../../test-utils.js";
-import { isUsersList, usersBody } from "../users/testRows.js";
+import { isUsersList, usersBody } from "../users/test-rows.js";
 import { emptyText } from "./filters.js";
 import { linesText, partialText, refreshNote, shownColumns } from "./LogResults.js";
 import { levelText, levelTone, messageOf, statusClass } from "./line.js";

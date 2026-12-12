@@ -1,4 +1,4 @@
-import { Icon } from "@portikus/ui";
+import { Badge, Icon } from "@portikus/ui";
 
 /**
  * A preflight or DNS check's result: a passed check is a quiet tick and word,
@@ -6,26 +6,22 @@ import { Icon } from "@portikus/ui";
  * so the check names beside them line up.
  */
 export function CheckResult({ result }: { result: string }) {
+	if (result === "failed")
+		return (
+			<Badge tone="danger" className="w-18">
+				Failed
+			</Badge>
+		);
+	if (result === "warning")
+		return (
+			<Badge tone="warning" className="w-18">
+				Warning
+			</Badge>
+		);
 	return (
-		<span
-			className={`w-18 ${
-				result === "failed"
-					? "pk-tag pk-tag--error"
-					: result === "warning"
-						? "pk-tag pk-tag--warning"
-						: "inline-flex items-center gap-1 text-xs font-semibold leading-[22px] text-status-running"
-			}`}
-		>
-			{result === "failed" ? (
-				"Failed"
-			) : result === "warning" ? (
-				"Warning"
-			) : (
-				<>
-					<Icon name="check" size="sm" />
-					Passed
-				</>
-			)}
-		</span>
+		<Badge tone="success" plain className="w-18">
+			<Icon name="check" size="sm" />
+			Passed
+		</Badge>
 	);
 }

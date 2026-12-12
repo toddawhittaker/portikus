@@ -3,7 +3,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { json, renderApp, stubFetch, USER } from "../test-utils.js";
 import { LINK_SENT_TEXT, PASSWORD_ONCE_TEXT } from "./DexUserDialogs.js";
-import { isUsersList, settingsBody, usersBody } from "./users/testRows.js";
+import { isUsersList, settingsBody, usersBody } from "./users/test-rows.js";
 
 /** The Dex user dialogs in the Users view (ADR 0028). */
 
