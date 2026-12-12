@@ -119,6 +119,7 @@ function closesWithin(socket: Socket, ms: number): Promise<void> {
 
 const opened: { close(): unknown }[] = [];
 afterEach(async () => {
+	vi.useRealTimers();
 	for (const one of opened.splice(0)) await one.close();
 });
 
@@ -377,6 +378,12 @@ describe("a helper's preview relay", () => {
 	});
 
 	test("a helper whose relay opens while an earlier check is stalled is cut at the deadline", async () => {
+		// The test drives the re-check tick itself. On a busy machine a real
+		// tick drifts late and can land while the helper is still proving its
+		// relay carries bytes, cutting it before the test could see it open.
+		vi.useFakeTimers({
+			toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"],
+		});
 		const bridge = bridgeWith(async () => new Promise<boolean>(() => undefined));
 		const target = await upstream();
 		const owner = client(
@@ -390,7 +397,8 @@ describe("a helper's preview relay", () => {
 				}),
 			),
 		);
-		await sleep(2000);
+		// The first tick starts the check that stalls; its deadline passes.
+		await vi.advanceTimersByTimeAsync(2000);
 		const helper = client(
 			await connectThrough(
 				await bridge.relay({
@@ -402,6 +410,8 @@ describe("a helper's preview relay", () => {
 				}),
 			),
 		);
+		await vi.advanceTimersByTimeAsync(2000);
+		vi.useRealTimers();
 		await closesWithin(helper, 2000);
 		await echoes(owner);
 	});
