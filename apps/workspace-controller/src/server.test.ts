@@ -550,6 +550,37 @@ test("create and start pass the recovery size to the provider", async () => {
 	expect(calls).toEqual([4]);
 });
 
+test("start hands every field of the request body to the provider", async () => {
+	await createStopped();
+	const body = {
+		timeoutSeconds: 12,
+		agentToken: AGENT_TOKEN,
+		hostname: "tw7",
+		previewHostSuffix: "preview.example.edu",
+		timezone: "America/New_York",
+		dockerGiB: 21,
+		recoveryGiB: 4,
+		cpuAllowance: "50ms/100ms",
+		docker: { hubMirror: true, ghcr: false },
+	};
+	// Every optional field of StartInstanceRequest is set above, so one that
+	// the route leaves out of the options shows up as a missing key.
+	let received: unknown;
+	const original = provider.start.bind(provider);
+	provider.start = async (name, opts) => {
+		received = opts;
+		return original(name, opts);
+	};
+	const res = await app.inject({
+		method: "POST",
+		url: "/instances/ws-abc/start",
+		headers: auth(),
+		payload: body,
+	});
+	expect(res.statusCode).toBe(200);
+	expect(received).toEqual(body);
+});
+
 test("reset-docker on a stopped instance answers 204 and replaces the volume", async () => {
 	await createStopped();
 	const res = await app.inject({

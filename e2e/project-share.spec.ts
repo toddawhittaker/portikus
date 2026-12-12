@@ -6,7 +6,6 @@
  * Stop sharing, the 24-hour expiry and archiving end it, and the dialog
  * passes axe.
  */
-import { randomUUID } from "node:crypto";
 import {
 	type Browser,
 	type BrowserContext,
@@ -14,6 +13,7 @@ import {
 	type Page,
 	test,
 } from "@playwright/test";
+import { course } from "./course-profile-helpers";
 import {
 	createProject,
 	createSignedInUser,
@@ -31,34 +31,6 @@ async function openShare(page: Page, projectId: string) {
 	const dialog = page.getByTestId("dialog-share-project");
 	await expect(dialog).toBeVisible();
 	return dialog;
-}
-
-/** A course of its own with the student, and the instructor when one is named. */
-async function courseWith(
-	studentId: string,
-	instructorId: string | null = null,
-): Promise<{ id: string; title: string }> {
-	const tag = randomUUID().slice(0, 8);
-	const title = `Share ${tag}`;
-	const [course] = await query<{ id: string }>(
-		`insert into lti_contexts (platform_issuer, context_id, title, platform_name)
-		 values ('e2e-share', $1, $2, 'E2E LMS') returning id`,
-		[`share-${tag}`, title],
-	);
-	if (!course) throw new Error("could not create the course");
-	await query(
-		`insert into lti_memberships (context_id, user_id, role, last_launch_at)
-		 values ($1, $2, 'student', now())`,
-		[course.id, studentId],
-	);
-	if (instructorId) {
-		await query(
-			`insert into lti_memberships (context_id, user_id, role, last_launch_at)
-			 values ($1, $2, 'instructor', now())`,
-			[course.id, instructorId],
-		);
-	}
-	return { id: course.id, title };
 }
 
 /** A signed-in instructor in a browser context of their own, named `name`. */
@@ -85,14 +57,17 @@ test("start, see a viewer after an instructor reads, then stop", async ({
 	await seedFile(student.workspaceId, project.slug, "main.py", "print('hi')\n");
 	const ivy = await instructorNamed(browser, "Ivy Instructor");
 	try {
-		const course = await courseWith(student.userId, ivy.userId);
+		const shareCourse = await course({
+			students: [student.userId],
+			instructors: [ivy.userId],
+		});
 		await page.goto(workspacePath(student.workspaceId, project.id));
 
 		const dialog = await openShare(page, project.id);
 		// One course: nothing to choose, and the dialog names it.
 		await expect(dialog.getByTestId("share-course-picker")).toHaveCount(0);
 		await expect(dialog.getByTestId("share-audience")).toHaveText(
-			`The instructors of ${course.title}: Ivy Instructor.`,
+			`The instructors of ${shareCourse.title}: Ivy Instructor.`,
 		);
 		await expect(dialog.getByTestId("share-terms")).toContainText("Never");
 		await expect(dialog.getByTestId("share-warning")).toContainText(WARNING);
@@ -110,7 +85,7 @@ test("start, see a viewer after an instructor reads, then stop", async ({
 
 		// The instructor reads the project through the course route.
 		const read = await ivy.context.request.get(
-			`/courses/${course.id}/shares/${project.id}/tree?path=`,
+			`/courses/${shareCourse.id}/shares/${project.id}/tree?path=`,
 		);
 		expect(read.status()).toBe(200);
 
@@ -131,7 +106,7 @@ test("start, see a viewer after an instructor reads, then stop", async ({
 		expect(row?.ended_at).not.toBeNull();
 		// Ending the share stops the next read.
 		const after = await ivy.context.request.get(
-			`/courses/${course.id}/shares/${project.id}/tree?path=`,
+			`/courses/${shareCourse.id}/shares/${project.id}/tree?path=`,
 		);
 		expect(after.status()).toBe(404);
 	} finally {
@@ -149,8 +124,14 @@ test("with two courses the student picks one, and only its instructor sees the s
 	const chosen = await instructorNamed(browser, "Ivy Teacher");
 	const other = await instructorNamed(browser, "Oscar Teacher");
 	try {
-		const picked = await courseWith(student.userId, chosen.userId);
-		const notPicked = await courseWith(student.userId, other.userId);
+		const picked = await course({
+			students: [student.userId],
+			instructors: [chosen.userId],
+		});
+		const notPicked = await course({
+			students: [student.userId],
+			instructors: [other.userId],
+		});
 		await page.goto(workspacePath(student.workspaceId, project.id));
 
 		const dialog = await openShare(page, project.id);
@@ -212,7 +193,7 @@ test("a shared project has a Shared tag until the share ends", async ({
 	context,
 }) => {
 	const student = await createStudent(context);
-	await courseWith(student.userId);
+	await course({ students: [student.userId] });
 	const project = await createProject(student.workspaceId, { name: "Tagged" });
 	const other = await createProject(student.workspaceId, { name: "Private" });
 	await page.goto(workspacePath(student.workspaceId, project.id));
@@ -248,12 +229,15 @@ test("archiving a shared project ends the share, and unarchiving does not restar
 }) => {
 	const student = await createStudent(context);
 	const ivy = await instructorNamed(browser, "Ivy Viewer");
-	const course = await courseWith(student.userId, ivy.userId);
+	const shareCourse = await course({
+		students: [student.userId],
+		instructors: [ivy.userId],
+	});
 	const project = await createProject(student.workspaceId, { name: "Finished" });
 	const readTree = async () =>
 		(
 			await ivy.context.request.get(
-				`/courses/${course.id}/shares/${project.id}/tree?path=`,
+				`/courses/${shareCourse.id}/shares/${project.id}/tree?path=`,
 			)
 		).status();
 	const other = await createProject(student.workspaceId, { name: "Current" });
@@ -289,7 +273,7 @@ test("archiving a shared project ends the share, and unarchiving does not restar
 	await expect(page.getByTestId(`project-shared-${project.id}`)).toHaveCount(0);
 	// The viewer from before the archive gets nothing back.
 	expect(await readTree()).toBe(404);
-	const listed = await ivy.context.request.get(`/courses/${course.id}/shares`);
+	const listed = await ivy.context.request.get(`/courses/${shareCourse.id}/shares`);
 	expect((await listed.json()).shares).toEqual([]);
 	const reopened = await openShare(page, project.id);
 	await expect(reopened.getByTestId("share-start")).toBeVisible();
@@ -304,8 +288,8 @@ for (const colorScheme of ["light", "dark"] as const) {
 		await page.emulateMedia({ colorScheme });
 		const student = await createStudent(context);
 		// Two courses, so the picker and its error are checked too.
-		const first = await courseWith(student.userId);
-		await courseWith(student.userId);
+		const first = await course({ students: [student.userId] });
+		await course({ students: [student.userId] });
 		const project = await createProject(student.workspaceId, { name: "Axe Me" });
 		await page.goto(workspacePath(student.workspaceId, project.id));
 

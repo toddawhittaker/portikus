@@ -56,9 +56,9 @@
 .pk-chat-qtext {
 	margin: 0;
 	padding-inline-end: var(--space-2);
-	font-size: 15px;
+	font-size: var(--text-lg);
 	font-weight: 600;
-	line-height: 1.45;
+	line-height: var(--leading-lg);
 	overflow-wrap: anywhere;
 }
 

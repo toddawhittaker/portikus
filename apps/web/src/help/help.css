@@ -176,13 +176,13 @@
  * and the body at the console's reading size.
  */
 .pk-adminframe-scroll .pk-help > h1 {
-	font-size: 26px;
-	line-height: var(--leading-2xl);
+	font-size: var(--text-admin-title);
+	line-height: var(--text-admin-title--line-height);
 	letter-spacing: -0.015em;
 }
 .pk-adminframe-scroll .pk-help-toc-part > a {
-	font-size: 11px;
-	line-height: var(--leading-xs);
+	font-size: var(--text-overline);
+	line-height: var(--text-overline--line-height);
 	letter-spacing: 0.06em;
 	text-transform: uppercase;
 	color: var(--ink-muted);

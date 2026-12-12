@@ -2,6 +2,7 @@ import * as crypto from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import {
 	type APIRequestContext,
+	type APIResponse,
 	type Browser,
 	type BrowserContext,
 	expect,
@@ -146,6 +147,11 @@ export async function query<T extends pg.QueryResultRow = pg.QueryResultRow>(
 	} finally {
 		await client.end();
 	}
+}
+
+/** POST a JSON body to the API as the page's signed-in user, with the web origin the API requires. */
+export function post(page: Page, path: string, data?: unknown): Promise<APIResponse> {
+	return page.request.post(path, { headers: { origin: WEB_ORIGIN }, data });
 }
 
 /**

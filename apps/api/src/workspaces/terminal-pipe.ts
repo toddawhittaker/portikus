@@ -1,23 +1,16 @@
 import type { WebSocket } from "@fastify/websocket";
-import { sessionGate } from "@portikus/auth";
-import { CloseCode, type TerminalAttachMode } from "@portikus/contracts";
+import type { TerminalAttachMode } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
 import type { TerminalGoneReason, TerminalServerMessage } from "@portikus/events";
 import type { FastifyBaseLogger } from "fastify";
 import type { Kysely } from "kysely";
-import WebSocketClient, { type RawData } from "ws";
+import type { RawData } from "ws";
 import type { AgentClient } from "../agent-client.js";
-import { loadOpenSession } from "../sessions/rotate.js";
 import { dropPresence, PRESENCE_INTERVAL_MS, touchPresence } from "./presence.js";
+import { startRelay } from "./socket-relay.js";
 
-/** How often an attached socket re-checks that its session still exists (SPEC.md §5.3). */
-export const SESSION_CHECK_INTERVAL_MS = 1000;
-
-/** Pause the agent socket once this much output is waiting on the browser socket. */
-const HIGH_WATER_BYTES = 1024 * 1024;
-
-/** Resume once the browser socket has drained back below this. */
-const LOW_WATER_BYTES = 256 * 1024;
+// Other modules and tests reach these through the terminal pipe.
+export { agentSocketFailure, pipeBackpressure } from "./socket-relay.js";
 
 /**
  * The largest frame the API accepts from a workspace agent's terminal. The
@@ -27,44 +20,8 @@ const LOW_WATER_BYTES = 256 * 1024;
  */
 export const MAX_AGENT_FRAME_BYTES = 1024 * 1024;
 
-/** How often a paused pipe checks whether the browser socket has drained. */
-const DRAIN_POLL_MS = 50;
-
 /** Input a browser may send before the agent socket is open. */
 const MAX_QUEUED_BYTES = 64 * 1024;
-
-/**
- * Frames a browser may queue before the agent socket is open, so a flood of
- * tiny frames is capped as well as their bytes (SPEC.md §24.1).
- */
-export const MAX_QUEUED_FRAMES = 256;
-
-/** How long an agent socket may take to answer the upgrade. */
-export const AGENT_HANDSHAKE_TIMEOUT_MS = 5000;
-
-/** Close codes a WebSocket peer is allowed to send on. */
-export function safeCloseCode(code: number): number {
-	if (code === 1000 || (code >= 1001 && code <= 1003)) return code;
-	if (code >= 1007 && code <= 1011) return code;
-	if (code >= 3000 && code <= 4999) return code;
-	return 1000;
-}
-
-/**
- * A fixed name for why an agent socket failed, for the log line. The error
- * itself is never logged: Node keeps the agent's raw reply bytes on a parse
- * error as `rawPacket` (STACK.md §15, ADR 0012).
- */
-export function agentSocketFailure(error: Error): string {
-	const code = (error as { code?: unknown }).code;
-	if (typeof code !== "string") return "other";
-	if (code === "WS_ERR_UNSUPPORTED_MESSAGE_LENGTH") return "frame too large";
-	if (code.startsWith("HPE_")) return "malformed handshake";
-	if (code.startsWith("WS_ERR_")) return "protocol error";
-	if (code === "ECONNREFUSED") return "connection refused";
-	if (code === "ECONNRESET") return "connection reset";
-	return "other";
-}
 
 /**
  * The words a browser hears when the agent closes its terminal. The agent is
@@ -209,161 +166,22 @@ async function explainedFrame(
 }
 
 /**
- * Stop reading `upstream` while `socket` is backed up, so a runaway process
- * cannot fill the control plane's memory (SPEC.md §9.7, §24.1). Used with the
- * agent socket as `upstream` for output, and with the two swapped for input.
- * `cancel` stops any drain poll still running.
- */
-export function pipeBackpressure(
-	socket: { bufferedAmount: number },
-	upstream: { pause: () => void; resume: () => void },
-	limits: { high: number; low: number; pollMs: number } = {
-		high: HIGH_WATER_BYTES,
-		low: LOW_WATER_BYTES,
-		pollMs: DRAIN_POLL_MS,
-	},
-): { apply: () => void; cancel: () => void } {
-	let drainTimer: NodeJS.Timeout | null = null;
-
-	// Resumes a paused upstream too: a paused socket never reads the agent's
-	// close reply, so closing it would hang for ws's 30 s close timeout.
-	function cancel(): void {
-		if (!drainTimer) return;
-		clearInterval(drainTimer);
-		drainTimer = null;
-		upstream.resume();
-	}
-
-	return {
-		apply() {
-			if (drainTimer) return;
-			if (socket.bufferedAmount <= limits.high) return;
-			upstream.pause();
-			drainTimer = setInterval(() => {
-				if (socket.bufferedAmount >= limits.low) return;
-				cancel();
-			}, limits.pollMs);
-		},
-		cancel,
-	};
-}
-
-/**
  * Forward frames between one browser socket and one agent attachment. Frames
  * are carried unchanged in both directions (SPEC.md §9.7).
  */
 export async function pipeTerminal(options: PipeOptions): Promise<void> {
-	const {
-		db,
-		socket,
-		agent,
-		workspaceId,
-		terminalId,
-		connectionId,
-		sessionToken,
-		log,
-		mode,
-	} = options;
+	const { db, socket, agent, workspaceId, terminalId, connectionId, log, mode } =
+		options;
 	const presence = options.presence ?? true;
 
 	log.debug({ workspaceId, terminalId, connectionId }, "terminal pipe opened");
 
-	const upstream = new WebSocketClient(
-		agent.attachUrl(terminalId, options.cols, options.rows, mode),
-		{
-			headers: { authorization: agent.authHeader() },
-			handshakeTimeout: AGENT_HANDSHAKE_TIMEOUT_MS,
-			maxPayload: MAX_AGENT_FRAME_BYTES,
-		},
-	);
-
-	// Frames can arrive before the agent socket finishes connecting.
-	const queued: string[] = [];
-	let queuedBytes = 0;
-	let closed = false;
-	let lastSessionCheck = Date.now();
 	let explaining: Promise<void> = Promise.resolve();
 	// The agent is student-controlled, so it gets one record lookup per
 	// connection and no more (SPEC.md §24).
 	let ending = false;
-	// Set once the API ends the browser socket. ws keeps delivering frames
-	// for up to 30 seconds while it waits for the peer's close, so nothing
-	// after this point may reach the agent (SPEC.md §24).
-	let inputStopped = false;
-
-	const backpressure = pipeBackpressure(socket, upstream);
-	// The reverse direction: an agent that stops reading must stop the API
-	// reading the browser (SPEC.md §24.1).
-	const inbound = pipeBackpressure(upstream, socket);
-
-	// close(), not terminate(), so the web client still hears the code.
-	function endBrowser(code: number, reason: string): void {
-		inputStopped = true;
-		queued.length = 0;
-		if (
-			upstream.readyState === WebSocketClient.OPEN ||
-			upstream.readyState === WebSocketClient.CONNECTING
-		) {
-			upstream.close(1000, "terminal ended");
-		}
-		socket.close(code, reason);
-	}
-
-	const presenceTimer = presence
-		? setInterval(() => {
-				void touchPresence(db, connectionId).catch(() => {});
-			}, PRESENCE_INTERVAL_MS)
-		: null;
-
-	const unregister = options.register?.((code, reason) => {
-		if (!inputStopped) endBrowser(code, reason);
-	});
-
-	async function sessionStillValid(): Promise<boolean> {
-		lastSessionCheck = Date.now();
-		const user = sessionToken ? await loadOpenSession(db, sessionToken) : null;
-		if (!user || sessionGate(user)) {
-			endBrowser(CloseCode.SESSION_ENDED, "session revoked");
-			return false;
-		}
-		const refused = options.stillAllowed ? await options.stillAllowed() : null;
-		if (!refused) return true;
-		if (!inputStopped) endBrowser(refused.code, refused.reason);
-		return false;
-	}
-
-	// Frames that arrive while the agent socket is still connecting are held.
-	function sendToAgent(text: string): void {
-		if (upstream.readyState === WebSocketClient.OPEN) {
-			upstream.send(text);
-			inbound.apply();
-			return;
-		}
-		// An empty frame carries nothing, so it is not held (SPEC.md §24.1).
-		if (upstream.readyState !== WebSocketClient.CONNECTING || text === "") return;
-		queuedBytes += Buffer.byteLength(text);
-		if (queuedBytes > MAX_QUEUED_BYTES || queued.length >= MAX_QUEUED_FRAMES) {
-			endBrowser(1009, "too much input before the terminal was ready");
-			return;
-		}
-		queued.push(text);
-	}
-
-	function sendToBrowser(data: RawData, isBinary: boolean): void {
-		if (socket.readyState !== socket.OPEN) return;
-		if (ending) {
-			// Nothing follows the end of a terminal; the agent is told to stop.
-			upstream.close(1000, "terminal ended");
-			return;
-		}
-		const kind = isBinary ? null : endingFrame(data.toString());
-		if (kind) {
-			endTerminal(kind);
-			return;
-		}
-		socket.send(isBinary ? toBuffer(data) : data.toString(), { binary: isBinary });
-		backpressure.apply();
-	}
+	let presenceTimer: NodeJS.Timeout | null = null;
+	let unregister: (() => void) | undefined;
 
 	function endTerminal(kind: "gone" | "exit" | "server-gone"): void {
 		ending = true;
@@ -378,85 +196,61 @@ export async function pipeTerminal(options: PipeOptions): Promise<void> {
 		});
 	}
 
-	const sessionTimer = setInterval(() => {
-		void sessionStillValid().catch(() => {});
-	}, SESSION_CHECK_INTERVAL_MS);
-
-	const done = new Promise<void>((resolve) => {
-		function finish(): void {
-			if (closed) return;
-			closed = true;
-			if (presenceTimer) clearInterval(presenceTimer);
-			clearInterval(sessionTimer);
-			unregister?.();
-			backpressure.cancel();
-			inbound.cancel();
-			resolve();
-		}
-
-		socket.on("message", (data: RawData) => {
-			if (inputStopped) return;
+	const relay = startRelay({
+		db,
+		socket,
+		url: agent.attachUrl(terminalId, options.cols, options.rows, mode),
+		authHeader: agent.authHeader(),
+		sessionToken: options.sessionToken,
+		log,
+		maxAgentFrameBytes: MAX_AGENT_FRAME_BYTES,
+		maxQueuedBytes: MAX_QUEUED_BYTES,
+		queueFullReason: "too much input before the terminal was ready",
+		endedReason: "terminal ended",
+		browserClosedReason: (browserReason) => browserReason,
+		checkSessionOnInput: true,
+		stillAllowed: options.stillAllowed,
+		browserFrame: (data) => {
 			const text = data.toString();
-			// Revocation must take effect at once, but one check a second is
-			// enough for a stream of keystrokes (SPEC.md §5.3).
-			if (Date.now() - lastSessionCheck >= SESSION_CHECK_INTERVAL_MS) {
-				void sessionStillValid().catch(() => {});
+			return acceptsClientFrame(mode, text) ? text : null;
+		},
+		agentFrame: (data, isBinary, { upstream }) => {
+			if (ending) {
+				// Nothing follows the end of a terminal; the agent is told to stop.
+				upstream.close(1000, "terminal ended");
+				return null;
 			}
-			if (!acceptsClientFrame(mode, text)) return;
-			sendToAgent(text);
-		});
-
-		socket.on("close", (code: number, reason: Buffer) => {
-			if (
-				upstream.readyState === WebSocketClient.OPEN ||
-				upstream.readyState === WebSocketClient.CONNECTING
-			) {
-				upstream.close(safeCloseCode(code), reason.toString());
+			const kind = isBinary ? null : endingFrame(data.toString());
+			if (kind) {
+				endTerminal(kind);
+				return null;
 			}
-			finish();
-		});
-
-		socket.on("error", () => finish());
-
-		upstream.on("open", () => {
-			for (const frame of queued.splice(0)) upstream.send(frame);
-			queuedBytes = 0;
-			inbound.apply();
-		});
-
-		upstream.on("message", sendToBrowser);
-
-		upstream.on("close", (code: number) => {
-			// The agent closes straight after saying the session is gone, so
-			// the explanation must reach the browser before the close does.
-			void explaining.then(() => {
-				if (socket.readyState === socket.OPEN) {
-					const safe = safeCloseCode(code);
-					socket.close(safe, terminalCloseReason(safe));
-				}
-				finish();
-			});
-		});
-
-		upstream.on("error", (error: Error) => {
-			// The browser closing first aborts a still-connecting agent socket,
-			// which is the normal path and not a failure.
-			const line = {
-				failure: agentSocketFailure(error),
-				workspaceId,
-				terminalId,
-				connectionId,
-			};
-			if (closed || inputStopped) log.info(line, "terminal agent socket failed");
-			else log.error(line, "terminal agent socket failed");
-			if (socket.readyState === socket.OPEN) {
-				socket.close(CloseCode.SERVER_ERROR, "agent unavailable");
-			}
-			finish();
-		});
+			return isBinary ? toBuffer(data) : data.toString();
+		},
+		closeReason: (safeCode) => terminalCloseReason(safeCode),
+		// The agent closes straight after saying the session is gone, so
+		// the explanation must reach the browser before the close does.
+		beforeBrowserClose: () => explaining,
+		answersRefusedUpgrade: false,
+		failureMessage: "terminal agent socket failed",
+		logFields: { workspaceId, terminalId, connectionId },
+		onFinish: () => {
+			if (presenceTimer) clearInterval(presenceTimer);
+			unregister?.();
+		},
 	});
 
-	await done;
+	if (presence) {
+		presenceTimer = setInterval(() => {
+			void touchPresence(db, connectionId).catch(() => {});
+		}, PRESENCE_INTERVAL_MS);
+	}
+
+	unregister = options.register?.((code, reason) => {
+		if (!relay.inputStopped) relay.endBrowser(code, reason);
+	});
+
+	await relay.done;
 	log.debug({ workspaceId, terminalId, connectionId }, "terminal pipe closed");
 	if (!presence) return;
 	try {

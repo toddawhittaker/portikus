@@ -1,9 +1,6 @@
 import {
 	DOCKER_GHCR_ENABLED_DEFAULT,
-	type EgressEntryKind,
-	type EgressMode,
 	type EgressPolicy,
-	EgressPresetId,
 	explainHost,
 	GHCR_UPSTREAM_NAMES,
 	HUB_UPSTREAM_NAMES,
@@ -11,6 +8,7 @@ import {
 } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
 import type { Kysely } from "kysely";
+import { EGRESS_POLICY_COLUMNS, readSavedEgressPolicy } from "./egress-policy.js";
 
 /**
  * The Docker config for one start: the Hub mirror only when the
@@ -36,25 +34,9 @@ export async function dockerStartConfig(
 ): Promise<WorkspaceDockerConfig> {
 	const s = await db
 		.selectFrom("settings")
-		.select(["egress_mode", "egress_presets", "docker_ghcr_enabled"])
+		.select([...EGRESS_POLICY_COLUMNS, "docker_ghcr_enabled"])
 		.where("id", "=", 1)
 		.executeTakeFirst();
-	const entries = await db
-		.selectFrom("egress_entries")
-		.select(["kind", "value", "label"])
-		.execute();
-	const blockedSites = await db
-		.selectFrom("egress_blocked_entries")
-		.select(["value", "label"])
-		.execute();
-	const policy: EgressPolicy = {
-		mode: (s?.egress_mode ?? "open") as EgressMode,
-		presets: (s?.egress_presets ?? []).filter(
-			(p): p is EgressPresetId => EgressPresetId.safeParse(p).success,
-		),
-		ports: [],
-		entries: entries.map((e) => ({ ...e, kind: e.kind as EgressEntryKind })),
-		blockedSites,
-	};
+	const policy = await readSavedEgressPolicy(db, s);
 	return dockerConfigFor(policy, s?.docker_ghcr_enabled ?? DOCKER_GHCR_ENABLED_DEFAULT);
 }

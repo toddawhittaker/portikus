@@ -144,6 +144,8 @@ export {
 export {
 	grantAdministrator,
 	grantInstructor,
+	LAST_ADMINISTRATOR_REFUSAL,
+	lockAccountAndAdministrators,
 	type RoleChange,
 	revokeAdministrator,
 	revokeInstructor,

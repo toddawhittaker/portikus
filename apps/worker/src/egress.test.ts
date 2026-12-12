@@ -115,6 +115,19 @@ describe.skipIf(skip)("the egress apply loop (ADR 0038)", () => {
 		});
 	});
 
+	test("a saved preset name the code does not know is dropped, not sent", async () => {
+		await setPolicy({ version: 2, applied: 1, presets: ["github", "no-such-preset"] });
+		const controller = new FakeControllerClient();
+		await createEgressSync({
+			db: tdb.db,
+			controller,
+			logger: collectingLogger().logger,
+		})();
+		const sent = controller.calls.find((c) => c.method === "applyEgressPolicy")
+			?.args[0] as EgressApplyPolicy;
+		expect(sent.names).toEqual(["ghcr.io", "github.com", "githubusercontent.com"]);
+	});
+
 	test("open mode sends the blocked sites, and the audit row holds only their count (ADR 0043)", async () => {
 		await setPolicy({ mode: "open", version: 2, applied: 1 });
 		await tdb.db

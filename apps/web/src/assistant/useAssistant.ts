@@ -138,56 +138,38 @@ export type AnswerResetReason = "cancelled" | "lost" | "elsewhere";
 export const ANOTHER_SIGN_IN_TEXT =
 	"This card was shown in another sign-in. Ask again here.";
 
-/** The refusal of an approval that came from a sign-in that did not show the card. */
-export function isAnotherSignInRefusal(data: unknown): boolean {
-	if (typeof data !== "string" || !data.includes(ANOTHER_SIGN_IN_TEXT)) return false;
-	try {
-		const frame: unknown = JSON.parse(data);
-		return (
-			typeof frame === "object" &&
-			frame !== null &&
-			"type" in frame &&
-			frame.type === "error" &&
-			"message" in frame &&
-			frame.message === ANOTHER_SIGN_IN_TEXT
-		);
-	} catch {
-		return false;
-	}
-}
+/**
+ * The fields of a frame this hook reacts to. The chat store checks the whole
+ * frame against its contract (AssistantServerEvent) and counts one that
+ * fails; this reads only `type` and the two error fields, so a frame the
+ * store refuses for another field still frees a held answer.
+ */
+const SocketFrame = z.object({
+	type: z.string(),
+	message: z.unknown().optional(),
+	code: z.unknown().optional(),
+});
+type SocketFrame = z.infer<typeof SocketFrame>;
 
-/** An approval the server refused because the 30-minute window is closed. */
-export function isStepUpRefusal(data: unknown): boolean {
-	if (typeof data !== "string" || !data.includes("STEP_UP_REQUIRED")) return false;
+/**
+ * The frame a socket sent, read once, when it is one the hook acts on: a
+ * `snapshot`, or an `error`, which may be the refusal of an approval that
+ * came from a sign-in that did not show the card, or one the server refused
+ * for want of a step-up proof (the 30-minute window is closed). Other
+ * frames, and text that is not JSON, are the store's alone.
+ */
+export function readSocketFrame(data: unknown): SocketFrame | null {
+	// Most frames are neither: skip parsing them a second time.
+	if (typeof data !== "string") return null;
+	if (!data.includes('"snapshot"') && !data.includes('"error"')) return null;
+	let json: unknown;
 	try {
-		const frame: unknown = JSON.parse(data);
-		return (
-			typeof frame === "object" &&
-			frame !== null &&
-			"type" in frame &&
-			frame.type === "error" &&
-			"code" in frame &&
-			frame.code === "STEP_UP_REQUIRED"
-		);
+		json = JSON.parse(data);
 	} catch {
-		return false;
+		return null;
 	}
-}
-
-/** True for the snapshot frame a socket starts with. */
-export function isSnapshot(data: unknown): boolean {
-	if (typeof data !== "string" || !data.includes('"snapshot"')) return false;
-	try {
-		const frame: unknown = JSON.parse(data);
-		return (
-			typeof frame === "object" &&
-			frame !== null &&
-			"type" in frame &&
-			frame.type === "snapshot"
-		);
-	} catch {
-		return false;
-	}
+	const parsed = SocketFrame.safeParse(json);
+	return parsed.success ? parsed.data : null;
 }
 
 /**
@@ -276,9 +258,11 @@ export function useAssistantConversation(
 		let socket: ChatSocket;
 		const open = () => {
 			socket = connectChatStore(conversationSocketPath(id), store, (data) => {
-				if (isSnapshot(data)) session.snapshotArrived();
-				if (isAnotherSignInRefusal(data)) reset.current("elsewhere");
-				if (!isStepUpRefusal(data)) return;
+				const frame = readSocketFrame(data);
+				if (frame?.type === "snapshot") session.snapshotArrived();
+				if (frame?.type !== "error") return;
+				if (frame.message === ANOTHER_SIGN_IN_TEXT) reset.current("elsewhere");
+				if (frame.code !== "STEP_UP_REQUIRED") return;
 				void session.answerAfterStepUp().then((sent) => {
 					if (!sent) reset.current("cancelled");
 				});
