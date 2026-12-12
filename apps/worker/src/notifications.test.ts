@@ -109,6 +109,33 @@ test.skipIf(skip)("the per-user cap never removes a kept notice", async () => {
 	expect(await titles(alice)).toContain("a0");
 });
 
+// SPEC.md section 8.5: the hourly prune keeps what the API's trim keeps.
+test.skipIf(skip)(
+	"a kept notice among the newest 200 counts toward the cap, as the API's trim does",
+	async () => {
+		const alice = await insertTestUser(tdb.db);
+		const count = MAX_NOTIFICATIONS_PER_USER + 1;
+		await tdb.db
+			.insertInto("notifications")
+			.values(
+				Array.from({ length: count }, (_, i) => ({
+					user_id: alice,
+					tone: "neutral",
+					title: `a${i}`,
+					body: "",
+					kept: i === count - 1,
+					created_at: new Date(now.getTime() - (count - i) * 1000).toISOString(),
+				})),
+			)
+			.execute();
+		expect(await pruneNotifications(tdb.db, now)).toBe(1);
+		const left = await titles(alice);
+		expect(left).toHaveLength(MAX_NOTIFICATIONS_PER_USER);
+		expect(left).toContain(`a${count - 1}`);
+		expect(left).not.toContain("a0");
+	},
+);
+
 test.skipIf(skip)("keeps only each user's newest 200", async () => {
 	const alice = await insertTestUser(tdb.db);
 	const bob = await insertTestUser(tdb.db);

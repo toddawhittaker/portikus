@@ -90,6 +90,7 @@ import { down as down0087, up as up0087 } from "./0087_retention_claim_key_share
 import { down as down0090, up as up0090 } from "./0090_alert_kept_forwarded.js";
 import { down as down0091, up as up0091 } from "./0091_kept_alert_forwarded_mark.js";
 import { down as down0092, up as up0092 } from "./0092_reapply_workspace_limits.js";
+import { down as down0093, up as up0093 } from "./0093_workspace_errored_at.js";
 
 /**
  * Static migration map. Avoids a filesystem provider so the migrator works
@@ -184,4 +185,5 @@ export const migrations: Record<string, Migration> = {
 	"0090_alert_kept_forwarded": { up: up0090, down: down0090 },
 	"0091_kept_alert_forwarded_mark": { up: up0091, down: down0091 },
 	"0092_reapply_workspace_limits": { up: up0092, down: down0092 },
+	"0093_workspace_errored_at": { up: up0093, down: down0093 },
 };

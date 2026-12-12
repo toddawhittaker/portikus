@@ -41,6 +41,7 @@ run_group() {
       check tofu fmt -check -recursive infra/tofu
       check tofu_validate
       check bash infra/tests/vm-mac-test.sh
+      check bash infra/tests/grow-disk-test.sh
       ;;
     # Needs the collections in infra/ansible/requirements.yml and netaddr
     # for the ansible.utils address filters.
@@ -71,6 +72,7 @@ run_group() {
       check bash infra/tests/clipboard-shim-test.sh
       check bash infra/tests/claude-login-test.sh
       check bash infra/tests/agent-clear-test.sh
+      check bash infra/tests/apt-packages-test.sh
       check bash infra/tests/playwright-link-test.sh
       check bash infra/tests/host-hardening-test.sh
       check bash infra/tests/alert-command-test.sh

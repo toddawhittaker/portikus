@@ -51,6 +51,18 @@
       ansible.builtin.fail:
         msg: "The LTI platforms file {{ portikus_lti_platforms_file }} is not valid JSON."
 
+# null would read as no file and turn LTI off; only a missing file does that.
+- name: Refuse an LTI platforms file that holds JSON null
+  ansible.builtin.fail:
+    msg: >-
+      The LTI platforms file {{ portikus_lti_platforms_file }} holds null, not a platforms list,
+      so setup stopped and left {{ portikus_lti_platforms_path }} unchanged.
+      To turn LTI off, delete the file.
+  when:
+    - portikus_lti_platforms_stat.stat.exists
+    - portikus_lti_platforms is none
+  run_once: true
+
 # The API fetches each keyset and asks each token endpoint through the
 # egress proxy, which needs its host and port.  One named by an IPv4
 # address, like the mock's, is allowed exactly; a host name is allowed by

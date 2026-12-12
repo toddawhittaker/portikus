@@ -135,8 +135,10 @@ WITH_REHEARSAL_LOCK = mkdir -p '$(dir $(REHEARSAL_LOCK))' && ( \
 	fi; \
 	$(1) ) 9>>'$(REHEARSAL_LOCK)'
 
+# One make per step: goals given to one make run at once under make -j.
+REHEARSAL_MAKE = $(MAKE) --no-print-directory TOFU_ENV=rehearsal-libvirt
 rehearsal-up: ## Create or update the rehearsal VM and wait for it, and register its own mock LMS (REHEARSAL_VCPUS, REHEARSAL_MEMORY_MB, REHEARSAL_DATA_DISK_GB size it)
-	@$(call WITH_REHEARSAL_LOCK,$(MAKE) --no-print-directory TOFU_ENV=rehearsal-libvirt rehearsal-preflight infra-apply rehearsal-pin-host-key wait-vm && $(MAKE) --no-print-directory TOFU_ENV=rehearsal-libvirt rehearsal-lti)
+	@+$(call WITH_REHEARSAL_LOCK,$(REHEARSAL_MAKE) rehearsal-preflight && $(REHEARSAL_MAKE) infra-apply && $(REHEARSAL_MAKE) rehearsal-pin-host-key && $(REHEARSAL_MAKE) wait-vm && $(REHEARSAL_MAKE) rehearsal-lti)
 
 # A make of its own, so the mock's address comes from the network infra-apply made.
 rehearsal-lti:

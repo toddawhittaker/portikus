@@ -86,10 +86,12 @@ esac
 # The recipe lines, as written: the pin comes after the VM exists and
 # before the first connection.
 recipe() { awk -v t="$1:" '$1 == t { on = 1; next } on && /^\t/ { print; next } on { exit }' Makefile; }
-case "$(recipe rehearsal-up)" in
-  *"infra-apply rehearsal-pin-host-key wait-vm"*) ok "rehearsal-up pins the new key between infra-apply and wait-vm" ;;
-  *) bad "rehearsal-up pins the new key between infra-apply and wait-vm" ;;
-esac
+# Goals given to one make run at once under make -j, so each step is a make of its own.
+if grep -qE 'rehearsal-preflight && .*[ )]infra-apply && .*[ )]rehearsal-pin-host-key && .*[ )]wait-vm && ' <<<"$(recipe rehearsal-up)"; then
+  ok "rehearsal-up pins the new key between infra-apply and wait-vm, one step after another even under make -j"
+else
+  bad "rehearsal-up pins the new key between infra-apply and wait-vm, one step after another even under make -j"
+fi
 rollback="$(recipe rehearsal-rollback-run)"
 pin_line="$(grep -n 'rehearsal-pin-host-key' <<<"${rollback}" | cut -d: -f1)"
 wait_line="$(grep -n 'wait-vm' <<<"${rollback}" | cut -d: -f1)"
