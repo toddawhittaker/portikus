@@ -1,29 +1,15 @@
-import {
-	type CookieJar,
-	csrfHeaders,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { type CookieJar, csrfHeaders } from "@portikus/auth/testing";
 import { ASSISTANT_MARK, type Database } from "@portikus/db";
-import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
+import { dbDescribe } from "@portikus/db/testing";
 import Fastify, { type FastifyInstance } from "fastify";
 import type { Kysely } from "kysely";
-import {
-	afterAll,
-	afterEach,
-	beforeAll,
-	beforeEach,
-	describe,
-	expect,
-	test,
-} from "vitest";
-import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import {
 	buildMatrixWorld,
-	buildTestServer,
 	MATRIX_MOCK_USERS,
 	type MatrixWorld,
 	PUBLIC_URL,
+	useApiWorld,
 } from "../testing/test-support.js";
 import { runOperation } from "./run.js";
 
@@ -248,37 +234,16 @@ const AGENT_TOKEN = "run-assistant-agent-token";
  * through the assistant.
  */
 dbDescribe("runOperation as a signed-in person", () => {
-	let testDb: TestDb;
-	let mock: MockOidcProvider;
-	let agent: FakeAgent;
-	let server: FastifyInstance;
 	let world: MatrixWorld;
 
-	beforeAll(async () => {
-		testDb = await createTestDb();
-		mock = await startMockOidcProvider({ users: MATRIX_MOCK_USERS });
-		agent = await startFakeAgent(AGENT_TOKEN);
-	});
-
-	afterAll(async () => {
-		await testDb.close();
-		await mock.close();
-		await agent.close();
-	});
+	const apiWorld = useApiWorld({ users: MATRIX_MOCK_USERS, agent: AGENT_TOKEN });
 
 	beforeEach(async () => {
-		await testDb.truncate();
-		server = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
-		await server.ready();
-		world = await buildMatrixWorld(server, testDb.db, AGENT_TOKEN);
-	});
-
-	afterEach(async () => {
-		await server.close();
+		world = await buildMatrixWorld(apiWorld.app, apiWorld.db, AGENT_TOKEN);
 	});
 
 	function tokenOf(jar: CookieJar): string {
-		const token = jar.get(server.sessionCookieName);
+		const token = jar.get(apiWorld.app.sessionCookieName);
 		if (!token) throw new Error("the jar holds no session");
 		return token;
 	}
@@ -292,7 +257,7 @@ dbDescribe("runOperation as a signed-in person", () => {
 	}
 
 	async function userId(subject: string): Promise<string> {
-		const row = await testDb.db
+		const row = await apiWorld.db
 			.selectFrom("users")
 			.select("id")
 			.where("oidc_subject", "=", subject)
@@ -307,7 +272,7 @@ dbDescribe("runOperation as a signed-in person", () => {
 		url: string,
 		payload?: unknown,
 	) {
-		const response = await server.inject({
+		const response = await apiWorld.app.inject({
 			method,
 			url,
 			headers: csrfHeaders(jar, PUBLIC_URL),
@@ -317,13 +282,19 @@ dbDescribe("runOperation as a signed-in person", () => {
 	}
 
 	async function viaRunner(jar: CookieJar, name: string, input = {}) {
-		const result = await runOperation(server, testDb.db, asPerson(jar), name, input);
+		const result = await runOperation(
+			apiWorld.app,
+			apiWorld.db,
+			asPerson(jar),
+			name,
+			input,
+		);
 		if (!result.ok) throw new Error(`the runner refused ${name}`);
 		return { status: result.status, body: JSON.parse(result.body) as unknown };
 	}
 
 	async function auditRows(action: string) {
-		return testDb.db
+		return apiWorld.db
 			.selectFrom("audit_events")
 			.select(["actor", "target", "result", "metadata", "via", "api_key_id"])
 			.where("action", "=", action)
@@ -362,8 +333,8 @@ dbDescribe("runOperation as a signed-in person", () => {
 	test("the assistant.used row keeps the user agent masked and cut short", async () => {
 		const planted = `portikus_${"Z".repeat(43)}`;
 		const result = await runOperation(
-			server,
-			testDb.db,
+			apiWorld.app,
+			apiWorld.db,
 			{
 				...asPerson(world.instructor),
 				userAgent: `browser/2 Bearer ${planted} ${"x".repeat(400)}`,
@@ -444,22 +415,22 @@ dbDescribe("runOperation as a signed-in person", () => {
 	test("a signed-out session is refused as the browser is, and writes no row", async () => {
 		const jar = world.instructor;
 		const token = tokenOf(jar);
-		await server.inject({
+		await apiWorld.app.inject({
 			method: "POST",
 			url: "/auth/logout",
 			headers: csrfHeaders(jar, PUBLIC_URL),
 		});
 		const result = await runOperation(
-			server,
-			testDb.db,
+			apiWorld.app,
+			apiWorld.db,
 			{ kind: "assistant", sessionToken: token, ip: "198.51.100.4" },
 			"courses.list",
 			{},
 		);
-		const browser = await server.inject({
+		const browser = await apiWorld.app.inject({
 			method: "GET",
 			url: "/courses",
-			cookies: { [server.sessionCookieName]: token },
+			cookies: { [apiWorld.app.sessionCookieName]: token },
 		});
 		expect(result).toEqual({ ok: true, status: 401, body: browser.body });
 		expect(await auditRows("assistant.used")).toEqual([]);
@@ -473,7 +444,7 @@ dbDescribe("runOperation as a signed-in person", () => {
 
 	test("a demoted administrator is refused at once", async () => {
 		expect((await viaRunner(world.admin, "courses.list_all")).status).toBe(200);
-		await testDb.db
+		await apiWorld.db
 			.updateTable("users")
 			.set({ role: "student" })
 			.where("oidc_subject", "=", "carol")
@@ -482,7 +453,7 @@ dbDescribe("runOperation as a signed-in person", () => {
 	});
 
 	test("the password-change gate holds the assistant too", async () => {
-		await testDb.db
+		await apiWorld.db
 			.updateTable("users")
 			.set({ must_change_password: true })
 			.where("oidc_subject", "=", "ivy")
@@ -493,7 +464,7 @@ dbDescribe("runOperation as a signed-in person", () => {
 	});
 
 	test("an outside request cannot claim to be the assistant", async () => {
-		await server.inject({
+		await apiWorld.app.inject({
 			method: "PUT",
 			url: `/courses/${world.courseId}/profile`,
 			headers: {

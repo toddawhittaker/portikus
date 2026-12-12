@@ -1,26 +1,16 @@
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { createApiKey, revokeApiKeys } from "@portikus/auth";
-import {
-	CookieJar,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, loginAs } from "@portikus/auth/testing";
 import type { ApiKeyScope } from "@portikus/contracts";
-import {
-	createTestDb,
-	dbDescribe,
-	insertTestLtiMembership,
-	type TestDb,
-} from "@portikus/db/testing";
+import { dbDescribe, insertTestLtiMembership } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import { OPERATIONS, type Operation } from "../catalog/index.js";
 import { API_KEY_REQUESTS_PER_MINUTE, TEST_ALERTS_PER_MINUTE } from "../rate-limit.js";
 import {
 	buildTestServer,
 	MATRIX_MOCK_USERS,
-	PUBLIC_URL,
+	useApiWorld,
 } from "../testing/test-support.js";
 import { toolName } from "./server.js";
 
@@ -30,34 +20,20 @@ import { toolName } from "./server.js";
  * itself, run as the key, with the route's own checks and audit.
  */
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
 let app: FastifyInstance;
 let base: string;
 /** Every request but the MCP ones themselves, as its route pattern. */
 let inner: string[];
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		users: MATRIX_MOCK_USERS,
-		redirectUris: [`${PUBLIC_URL}/auth/callback`],
-	});
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-});
+const world = useApiWorld({ users: MATRIX_MOCK_USERS, server: false });
 
 beforeEach(async () => {
-	await testDb.truncate();
-	await testDb.db
+	await world.db
 		.insertInto("settings")
 		.values({ id: 1, shutdown_grace_seconds: 900 })
 		.onConflict((oc) => oc.doNothing())
 		.execute();
-	app = buildTestServer(testDb.db, mock.issuer);
+	app = buildTestServer(world.db, world.mock.issuer);
 	inner = [];
 	app.addHook("onRequest", async (request) => {
 		if (request.routeOptions.url !== "/mcp")
@@ -84,7 +60,7 @@ async function keyFor(
 	userId: string,
 	scope: ApiKeyScope,
 ): Promise<{ secret: string; id: string }> {
-	const made = await createApiKey(testDb.db, userId, {
+	const made = await createApiKey(world.db, userId, {
 		name: `${scope} key`,
 		scope,
 		periodDays: 30,
@@ -143,7 +119,7 @@ const UNTRUSTED =
 async function usedRows(operation: string, count = 1) {
 	return vi.waitFor(
 		async () => {
-			const rows = await testDb.db
+			const rows = await world.db
 				.selectFrom("audit_events")
 				.select(["actor", "target", "result", "via", "api_key_id", "metadata"])
 				.where("action", "=", "api_key.used")
@@ -324,7 +300,7 @@ dbDescribe("run_operation and the named tools", () => {
 				metadata: expect.objectContaining({ status: 403 }),
 			}),
 		]);
-		const disabled = await testDb.db
+		const disabled = await world.db
 			.selectFrom("users")
 			.select("disabled_at")
 			.where("id", "=", alice.id)
@@ -385,7 +361,7 @@ dbDescribe("run_operation and the named tools", () => {
 		const before = inner.length;
 		const result = await call(key.secret, "users_disable", { path: { id: alice.id } });
 		expect(result.isError).toBe(false);
-		const row = await testDb.db
+		const row = await world.db
 			.selectFrom("audit_events")
 			.select(["actor", "target", "via", "api_key_id"])
 			.where("action", "=", "user.disabled")
@@ -416,12 +392,12 @@ dbDescribe("run_operation and the named tools", () => {
 		const ivy = await signIn("ivy");
 		// Another person teaches this course; ivy does not.
 		const other = await signIn("bob");
-		await testDb.db
+		await world.db
 			.updateTable("users")
 			.set({ role: "instructor" })
 			.where("id", "=", other.id)
 			.execute();
-		const courseId = await insertTestLtiMembership(testDb.db, other.id, {
+		const courseId = await insertTestLtiMembership(world.db, other.id, {
 			role: "instructor",
 		});
 		const key = await keyFor(ivy.id, "read");
@@ -454,10 +430,7 @@ dbDescribe("run_operation and the named tools", () => {
 			expect(result.isError).toBe(true);
 			expect(JSON.parse(result.text).code).toBe("VALIDATION_FAILED");
 			expect(innerSince(before)).toEqual([]);
-			const keys = await testDb.db
-				.selectFrom("api_keys")
-				.select("revoked_at")
-				.execute();
+			const keys = await world.db.selectFrom("api_keys").select("revoked_at").execute();
 			expect(keys.every((row) => row.revoked_at === null)).toBe(true);
 			expect(await usedRows("users.disable")).toEqual([
 				expect.objectContaining({
@@ -613,7 +586,7 @@ dbDescribe("one audit row for each MCP request", () => {
 	 */
 	async function usedAfter(count: number) {
 		const read = () =>
-			testDb.db
+			world.db
 				.selectFrom("audit_events")
 				.select(["result", "metadata"])
 				.where("action", "=", "api_key.used")
@@ -724,7 +697,7 @@ dbDescribe("one audit row for each MCP request", () => {
 		const realInject = app.inject.bind(app) as (...args: unknown[]) => Promise<unknown>;
 		vi.spyOn(app, "inject").mockImplementation((async (...args: unknown[]) => {
 			if ((args[0] as { url?: string }).url !== "/mcp") {
-				await revokeApiKeys(testDb.db, { keyId: key.id }, admin.id);
+				await revokeApiKeys(world.db, { keyId: key.id }, admin.id);
 			}
 			return realInject(...args);
 		}) as never);
@@ -756,7 +729,7 @@ dbDescribe("one audit row for each MCP request", () => {
 		}
 		// Each row lands just after its response, so clear them once all have.
 		await usedAfter(API_KEY_REQUESTS_PER_MINUTE - 1);
-		await testDb.db
+		await world.db
 			.deleteFrom("audit_events")
 			.where("action", "=", "api_key.used")
 			.execute();

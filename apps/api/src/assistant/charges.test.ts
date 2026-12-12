@@ -6,17 +6,11 @@
  */
 
 import type { AddressInfo } from "node:net";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import { AI_NOTICE_VERSION, type AssistantServerEvent } from "@portikus/contracts";
-import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
+import { dbDescribe } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import WebSocket from "ws";
 import { createFakeModelClient } from "../ai/fake-model.js";
 import { type ModelClient, ModelError, type StepRequest } from "../ai/model.js";
@@ -27,6 +21,7 @@ import {
 	MATRIX_MOCK_USERS,
 	PUBLIC_URL,
 	testConfig,
+	useApiWorld,
 } from "../testing/test-support.js";
 import { LIMIT_TEXT } from "./budget.js";
 
@@ -38,26 +33,12 @@ vi.mock("../ai/model.js", async (importOriginal) => ({
 }));
 
 const CAP = 5_000_000;
-let testDb: TestDb;
-let mock: MockOidcProvider;
 const ORIGIN = new URL(PUBLIC_URL).origin;
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		users: MATRIX_MOCK_USERS,
-		redirectUris: [`${PUBLIC_URL}/auth/callback`],
-	});
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-});
+const world = useApiWorld({ users: MATRIX_MOCK_USERS, server: false });
 
 beforeEach(async () => {
-	await testDb.truncate();
-	await testDb.db
+	await world.db
 		.updateTable("ai_settings")
 		.set({
 			enabled: true,
@@ -65,7 +46,7 @@ beforeEach(async () => {
 			base_url: "https://api.openai.com/v1",
 			model: "gpt-test",
 			key_sealed: sealAiKey(
-				testConfig(mock.issuer),
+				testConfig(world.mock.issuer),
 				["sk", "test", "key", "1234"].join("-"),
 			),
 			key_hint: "1234",
@@ -78,7 +59,7 @@ beforeEach(async () => {
 });
 
 async function withApp(run: (app: FastifyInstance) => Promise<void>): Promise<void> {
-	const app = buildTestServer(testDb.db, mock.issuer);
+	const app = buildTestServer(world.db, world.mock.issuer);
 	await app.listen({ port: 0, host: "127.0.0.1" });
 	try {
 		await run(app);
@@ -163,7 +144,7 @@ const finished = (f: AssistantServerEvent) => f.type === "turn.finished";
 
 /** This month's usage rows, summed. */
 async function usedTokens(): Promise<{ input: number; output: number }> {
-	const rows = await testDb.db
+	const rows = await world.db
 		.selectFrom("ai_usage_days")
 		.select(["input_tokens", "output_tokens"])
 		.execute();
@@ -177,7 +158,7 @@ async function usedTokens(): Promise<{ input: number; output: number }> {
 }
 
 async function conversationTokens(id: string): Promise<number> {
-	const row = await testDb.db
+	const row = await world.db
 		.selectFrom("assistant_conversations")
 		.select("tokens_used")
 		.where("id", "=", id)
@@ -201,7 +182,7 @@ dbDescribe("what an assistant step is charged", () => {
 			]);
 			const client: ModelClient = {
 				async *step(req) {
-					await recordUsage(testDb.db, {
+					await recordUsage(world.db, {
 						userId: null,
 						purpose: "triage",
 						model: "gpt-test",
