@@ -291,16 +291,16 @@ export function registerWorkspaceRoutes(
 		}
 
 		// Stopping an archived workspace is fine; starting it is not (SPEC.md §20.1).
-		if (desired !== "stopped" && row.archived_at) {
-			return sendError(
+		const refuseArchived = () =>
+			sendError(
 				reply,
 				409,
 				"WORKSPACE_ARCHIVED",
 				"This workspace was archived by an administrator.",
 			);
-		}
+		if (desired !== "stopped" && row.archived_at) return refuseArchived();
 
-		await db
+		let update = db
 			.updateTable("workspaces")
 			.set({
 				desired_state: desired,
@@ -317,8 +317,12 @@ export function registerWorkspaceRoutes(
 					: {}),
 				updated_at: new Date().toISOString(),
 			})
-			.where("id", "=", params.id)
-			.execute();
+			.where("id", "=", params.id);
+		// Checked again in the write, so an archive committed since the read
+		// is not undone by this start.
+		if (desired !== "stopped") update = update.where("archived_at", "is", null);
+		const updated = await update.executeTakeFirst();
+		if (updated.numUpdatedRows === 0n) return refuseArchived();
 
 		await recordAudit(db, {
 			actor: `user:${user.id}`,

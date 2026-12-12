@@ -272,7 +272,7 @@ dbTest("a terminal that ends while the list is read is listed once", async () =>
 			const row = args.result.rows[0] as
 				| { id?: unknown; ended_at?: unknown }
 				| undefined;
-			if (!held && row?.id === id && row.ended_at === null) {
+			if (!held && row?.id === id && row?.ended_at === null) {
 				held = true;
 				await world.db
 					.updateTable("terminals")
