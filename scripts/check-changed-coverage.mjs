@@ -45,7 +45,8 @@ export function parseDiff(diff) {
 			lines = null;
 			if (line.startsWith("+++ b/")) {
 				lines = new Set();
-				files.set(line.slice(6), lines);
+				// Git ends the header with a tab when the path holds a space.
+				files.set(line.slice(6).replace(/\t$/, ""), lines);
 			}
 			continue;
 		}
