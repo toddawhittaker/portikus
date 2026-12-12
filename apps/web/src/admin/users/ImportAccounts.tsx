@@ -5,7 +5,7 @@ import {
 	type AccountImportRequest,
 	type AccountImportResultRow,
 } from "@portikus/contracts";
-import { Button, Checkbox, Dialog, DialogRoot, FileInput } from "@portikus/ui";
+import { Badge, Button, Checkbox, Dialog, DialogRoot, FileInput } from "@portikus/ui";
 import { useEffect, useRef, useState } from "react";
 import { errorText } from "../../api/request.js";
 import { downloadBlob } from "../../common/download.js";
@@ -33,12 +33,6 @@ const OUTCOME_LABEL: Record<AccountImportResultRow["outcome"], string> = {
 	invalid: "Invalid",
 	failed: "Failed",
 };
-
-function tagClass(tone: "ok" | "warning" | "error"): string {
-	if (tone === "ok")
-		return "pk-tag gap-1 border-transparent bg-status-running-soft text-status-running";
-	return tone === "warning" ? "pk-tag pk-tag--warning" : "pk-tag pk-tag--error";
-}
 
 function confirmBody(csv: string, sendEmail: boolean): AccountImportRequest {
 	return sendEmail ? { csv, sendEmail } : { csv };
@@ -326,17 +320,17 @@ function PreviewTable({ rows }: { rows: AccountImportPreviewRow[] }) {
 							<td>{row.role}</td>
 							<td>{row.kind}</td>
 							<td>
-								<span
-									className={tagClass(
+								<Badge
+									tone={
 										row.status === "valid"
-											? "ok"
+											? "success"
 											: row.status === "duplicate"
 												? "warning"
-												: "error",
-									)}
+												: "danger"
+									}
 								>
 									{STATUS_LABEL[row.status]}
-								</span>
+								</Badge>
 								{row.reason ? <span className="block">{row.reason}</span> : null}
 							</td>
 						</tr>

@@ -450,42 +450,6 @@ body {
 	color: var(--ink-muted);
 	font-variant-numeric: tabular-nums;
 }
-.pk-tag {
-	display: inline-flex;
-	align-items: center;
-	/* The Badge's shape and type, in its neutral tone, so every status chip is one family. */
-	box-sizing: border-box;
-	height: var(--size-badge);
-	padding: 0 var(--space-2);
-	border-radius: var(--radius-sm);
-	background: var(--status-stopped-soft);
-	border: 0;
-	color: var(--status-stopped);
-	font-size: var(--text-xs);
-	line-height: var(--leading-xs);
-	font-weight: 600;
-	/* A tag is one word group: it never wraps inside or shrinks. */
-	white-space: nowrap;
-	flex: none;
-}
-/* A success in a list of results: a check and the word, no chip, so only failures stand out. */
-.pk-tag[data-quiet] {
-	gap: var(--space-1);
-	padding: 0;
-	background: none;
-	color: var(--status-running);
-}
-.pk-tag--warning {
-	background: var(--status-warning-soft);
-	border-color: transparent;
-	color: var(--status-warning);
-}
-.pk-tag--error {
-	background: var(--status-error-soft);
-	border-color: transparent;
-	color: var(--status-error);
-}
-
 /* Admin workspace detail panel, from design/mockups/portikus-screens.css (SPEC.md section 20.1). */
 .pk-detail-head {
 	display: flex;

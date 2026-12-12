@@ -197,7 +197,7 @@ test("only an out-of-date image shows the Old image tag, in the Workspace cell",
 	const older = screen.getByTestId(`account-image-${uuid(2)}`);
 	expect(older.textContent).toBe("Old image");
 	// Neutral: an older image is a fact to act on, not a warning.
-	expect(older.className).toBe("pk-tag");
+	expect(older.dataset.tone).toBe("neutral");
 	expect(older.title).toBe("2026.09.8 · older");
 	// Under the state badge, in the same cell as the workspace label.
 	expect(older.closest("td")?.textContent).toContain("bob");

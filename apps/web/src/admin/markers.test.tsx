@@ -140,10 +140,12 @@ test("the tags wrap as a group, with no outer margin, and Disabled is neutral", 
 	const group = container.firstElementChild as HTMLElement;
 	// The parent spaces the group; it wraps rather than squeezing a tag onto two lines.
 	expect(group.className).toBe("flex flex-wrap gap-1");
-	expect([...group.children].map((tag) => [tag.textContent, tag.className])).toEqual([
-		["Disabled", "pk-tag"],
-		["Stale", "pk-tag pk-tag--warning"],
-		["High memory", "pk-tag pk-tag--warning"],
+	expect(
+		[...group.children].map((tag) => [tag.textContent, tag.getAttribute("data-tone")]),
+	).toEqual([
+		["Disabled", "neutral"],
+		["Stale", "warning"],
+		["High memory", "warning"],
 	]);
 });
 
@@ -155,7 +157,7 @@ test("an account with no tags renders nothing", () => {
 test("an account that has not signed in yet shows a neutral note, not Stale", () => {
 	const { container } = render(<Markers markers={{ ...NONE, notSignedInYet: true }} />);
 	const group = container.firstElementChild as HTMLElement;
-	expect([...group.children].map((tag) => [tag.textContent, tag.className])).toEqual([
-		["Not signed in yet", "pk-tag"],
-	]);
+	expect(
+		[...group.children].map((tag) => [tag.textContent, tag.getAttribute("data-tone")]),
+	).toEqual([["Not signed in yet", "neutral"]]);
 });

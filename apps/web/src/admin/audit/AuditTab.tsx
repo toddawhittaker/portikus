@@ -360,9 +360,22 @@ export function actionName(action: string): string {
 	return words ? words.charAt(0).toUpperCase() + words.slice(1) : action;
 }
 
-/** "ok" and "success" are neutral; every other result is shown as an error. */
-export function resultTagClass(result: string): string {
-	return result === "ok" || result === "success" ? "pk-tag" : "pk-tag pk-tag--error";
+/** "ok" and "success" are quiet; every other result is shown as an error. */
+export function resultTone(result: string): "success" | "danger" {
+	return result === "ok" || result === "success" ? "success" : "danger";
+}
+
+/** A success is the quiet case: a check and the word, so only failures carry a chip. */
+function ResultBadge({ result }: { result: string }) {
+	const tone = resultTone(result);
+	return tone === "success" ? (
+		<Badge tone="success" plain>
+			<Icon name="check" size="sm" />
+			{result}
+		</Badge>
+	) : (
+		<Badge tone="danger">{result}</Badge>
+	);
 }
 
 function detailText(value: unknown): string {
@@ -478,15 +491,7 @@ function AuditRow({
 				<TargetCell event={event} />
 			</td>
 			<td>
-				{quiet ? (
-					// A success is the quiet case: a check and the word, so only failures carry a chip.
-					<span className={resultTagClass(event.result)} data-quiet="">
-						<Icon name="check" size="sm" />
-						{event.result}
-					</span>
-				) : (
-					<span className={resultTagClass(event.result)}>{event.result}</span>
-				)}
+				<ResultBadge result={event.result} />
 			</td>
 			<td className="pk-cell-actions">
 				<IconButton
@@ -632,7 +637,6 @@ function AuditInspector({
 	onClose: () => void;
 }) {
 	const metadata = Object.entries(event.metadata ?? {});
-	const quiet = event.result === "ok" || event.result === "success";
 	return (
 		<aside
 			className="pk-inspector"
@@ -661,13 +665,7 @@ function AuditInspector({
 				<dl className="pk-kv">
 					<dt>Result</dt>
 					<dd>
-						<span
-							className={resultTagClass(event.result)}
-							data-quiet={quiet ? "" : undefined}
-						>
-							{quiet ? <Icon name="check" size="sm" /> : null}
-							{event.result}
-						</span>
+						<ResultBadge result={event.result} />
 					</dd>
 					<dt>Actor</dt>
 					<dd className="grid">

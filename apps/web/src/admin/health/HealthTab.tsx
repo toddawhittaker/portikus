@@ -4,7 +4,7 @@ import {
 	POOL_WARN_PERCENT,
 	WorkspaceState,
 } from "@portikus/contracts";
-import { buttonClass, Icon, Skeleton, Toggletip } from "@portikus/ui";
+import { Badge, buttonClass, Icon, Skeleton, Toggletip } from "@portikus/ui";
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { ApiError, errorText } from "../../api/request.js";
@@ -580,10 +580,8 @@ function Attention({ report, now }: { report: HealthReport; now: number }) {
 										</td>
 										<td className="pk-attention-text">
 											<span className="flex flex-wrap items-center gap-1.5">
-												<span className="pk-tag pk-tag--warning">{row.which}</span>
-												{row.held ? (
-													<span className="pk-tag pk-tag--warning">Held</span>
-												) : null}
+												<Badge tone="warning">{row.which}</Badge>
+												{row.held ? <Badge tone="warning">Held</Badge> : null}
 											</span>
 											<span className="pk-attention-detail">
 												{row.average}, since{" "}
@@ -670,9 +668,9 @@ function Usage({
 				{formatBytes(used)} of {formatBytes(total)} ({usedPercent(used, total)}%)
 			</span>
 			{warning ? (
-				<span className="pk-tag pk-tag--warning" data-testid={`${testId}-warning`}>
+				<Badge tone="warning" data-testid={`${testId}-warning`}>
 					{warning}
-				</span>
+				</Badge>
 			) : null}
 		</span>
 	);

@@ -1,4 +1,4 @@
-import { Icon, PageIntro, StateBadge } from "@portikus/ui";
+import { Badge, Icon, PageIntro, StateBadge } from "@portikus/ui";
 import { Link, useParams } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { ApiError } from "../../api/request.js";
@@ -172,7 +172,7 @@ function LiveHelpList() {
 													</time>
 												</td>
 												<td className={`${WIDE_ONLY} pk-live-mode`}>
-													<span className="pk-tag">{modeText(session.typing)}</span>
+													<Badge tone="neutral">{modeText(session.typing)}</Badge>
 												</td>
 												<td className="pk-live-state">
 													{session.workspaceState ? (
