@@ -796,6 +796,43 @@ STUB
 	ui_done
 	expect "$CONFIG" portikus_registry_cache_gib 2
 	;;
+ui-storage-existing-file)
+	# A storage file from an earlier run already holds its space, so growing
+	# it counts that space as free: with 11 GiB free and a 1 GiB file, 2 GiB
+	# leaves the 10 GiB spare and 3 does not.
+	fake_one_disk
+	mkdir -p /var/lib/portikus-storage
+	fallocate -l 1G /var/lib/portikus-storage/workspace-data.img
+	cat >/usr/local/bin/df <<'STUB'
+#!/bin/sh
+[ "$*" = "-B1G --output=avail /" ] && { echo " Avail"; echo "11"; exit 0; }
+exec /usr/bin/df "$@"
+STUB
+	chmod 0755 /usr/local/bin/df
+	ui_start
+	ui_first_screens portikus.example.edu
+	ui_own_authority
+	wait_for "How people sign in"
+	keys Enter
+	wait_for "Where to keep student files"
+	keys Enter
+	wait_for "Size of the storage file"
+	clear_field
+	typed 3
+	keys Enter
+	wait_for "Give a size from 1 to 2 GiB"
+	keys Enter
+	wait_for "Size of the storage file"
+	clear_field
+	typed 2
+	keys Enter
+	wait_for "Size of the Docker image cache"
+	keys Enter
+	wait_for "Save these answers and start setup?"
+	keys Enter
+	ui_done
+	expect "$CONFIG" portikus_storage_size 2
+	;;
 ui-host-short)
 	# A host name without a dot is not suggested, so typing the name works.
 	ui_start
