@@ -6,7 +6,7 @@ import { EDITOR_SETTINGS_DEFAULTS } from "@portikus/contracts";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
-import { installFakeSpeech, removeFakeSpeech } from "../chat/speechTesting.js";
+import { installFakeSpeech, removeFakeSpeech } from "../chat/test-speech.js";
 import { json, renderWithQuery, stubFetch, USER } from "../test-utils.js";
 import { speak, speakingId } from "../voice/speak.js";
 import { SettingsDialog } from "./SettingsDialog.js";

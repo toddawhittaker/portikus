@@ -17,7 +17,7 @@ import {
 } from "./GraceDialog.js";
 import { quotaError } from "./QuotaDialog.js";
 import { ADMIN_REFRESH_MS } from "./queries.js";
-import { isUsersList, usersBody } from "./users/testRows.js";
+import { isUsersList, usersBody } from "./users/test-rows.js";
 import { overviewOrder } from "./WorkspaceDetail.js";
 import {
 	instructorChangeNote,

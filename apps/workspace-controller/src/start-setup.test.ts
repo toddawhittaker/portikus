@@ -2,9 +2,9 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { silentLogger } from "@portikus/observability";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { fakeHostNetwork, isolatedInstance } from "./fake-incus-http.js";
 import type { IncusClient } from "./incus.js";
 import { IncusError } from "./incus.js";
-import { fakeHostNetwork, isolatedInstance } from "./incus-test-http.js";
 import { IncusWorkspaceProvider } from "./provider.js";
 import {
 	AGENT_HEALTH_TIMEOUT_MS,

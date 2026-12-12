@@ -6,7 +6,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { json, renderApp, stubFetch, USER } from "../../test-utils.js";
 import { passwordsCsv, SAMPLE_IMPORT_CSV } from "./importCsv.js";
-import { isUsersList, settingsBody, usersBody } from "./testRows.js";
+import { isUsersList, settingsBody, usersBody } from "./test-rows.js";
 
 /** Import from CSV in the Users view (SPEC.md section 5.1, "Add user"). */
 

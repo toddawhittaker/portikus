@@ -7,7 +7,14 @@ import { setSessionEndedHandler } from "../../api/sessionEnded.js";
 import { json, renderApp, stubFetch } from "../../test-utils.js";
 import { AccountMenu, accountMenuGroups, removeApplies } from "./AccountMenu.js";
 import { bulkApplies } from "./BulkActions.js";
-import { ADMIN_ME, account, isUsersList, listed, NONE, usersBody } from "./testRows.js";
+import {
+	ADMIN_ME,
+	account,
+	isUsersList,
+	listed,
+	NONE,
+	usersBody,
+} from "./test-rows.js";
 
 /** Remove for a single sign-on or LDAP account on the Users tab (SPEC.md sections 20.1, 24.13). */
 

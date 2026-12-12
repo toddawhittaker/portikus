@@ -15,7 +15,7 @@ import {
 	waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { meSettingsBody } from "../profile-test-utils.js";
+import { meSettingsBody } from "../test-profile.js";
 import { openToggletip } from "../test-utils.js";
 import { RunningPane } from "./RunningPane.js";
 import { ListeningContext, writeShowSystem } from "./services.js";

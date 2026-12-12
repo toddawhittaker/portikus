@@ -17,7 +17,7 @@ import {
 	setMenuAria,
 	showInterim,
 } from "./composerEditor.js";
-import { boxText, placeCursor, setText, typeInto } from "./composerTesting.js";
+import { boxText, placeCursor, setText, typeInto } from "./test-composer.js";
 
 let editor: Editor;
 let box: HTMLElement;

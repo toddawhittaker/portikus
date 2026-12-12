@@ -1,7 +1,7 @@
 import { type AdminEgressView, explainHost } from "@portikus/contracts";
 import { expect, test } from "vitest";
 import { shortTime } from "../../text.js";
-import { egressView } from "./testView.js";
+import { egressView } from "./test-view.js";
 import {
 	applyAnnouncement,
 	applyState,

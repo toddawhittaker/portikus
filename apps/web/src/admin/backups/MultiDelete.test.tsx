@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { json, renderApp } from "../../test-utils.js";
-import { backups, FAILED, NEW, OLD, stubBackups, view } from "./testBackups.js";
+import { backups, FAILED, NEW, OLD, stubBackups, view } from "./test-backups.js";
 
 /** Ticking rows across the four lists and deleting them with one confirm (SPEC.md §20.1, §24.11). */
 

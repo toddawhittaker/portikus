@@ -10,7 +10,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { json, renderWithQuery, stubFetch } from "../../test-utils.js";
 import { shortTime } from "../../text.js";
 import { ADMIN_REFRESH_MS } from "../queries.js";
-import { isUsersList, usersBody } from "../users/testRows.js";
+import { isUsersList, usersBody } from "../users/test-rows.js";
 import {
 	AuditTab,
 	actionName,

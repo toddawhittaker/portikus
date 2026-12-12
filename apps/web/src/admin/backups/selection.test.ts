@@ -14,7 +14,7 @@ import {
 	targetName,
 	withKeys,
 } from "./selection.js";
-import { ALICE_INSTANCE, backups, FAILED, NEW, OLD, view } from "./testBackups.js";
+import { ALICE_INSTANCE, backups, FAILED, NEW, OLD, view } from "./test-backups.js";
 
 const SET: DeleteTarget = { kind: "set", stamp: OLD };
 const DUMP: DeleteTarget = { kind: "dump", file: "a.dump" };

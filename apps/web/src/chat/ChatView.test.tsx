@@ -15,8 +15,8 @@ import { type LayoutStore, LayoutStoreContext } from "../layout/store.js";
 import { MAX_RECONNECT_ATTEMPTS, RECONNECT_MS } from "../terminal/terminalSocket.js";
 import { speakingId } from "../voice/speak.js";
 import { ChatView } from "./ChatView";
-import { boxText, setText } from "./composerTesting.js";
-import { installFakeSpeech, removeFakeSpeech } from "./speechTesting.js";
+import { boxText, setText } from "./test-composer.js";
+import { installFakeSpeech, removeFakeSpeech } from "./test-speech.js";
 
 vi.mock("../api/sessionEnded.js", () => ({ sessionEnded: vi.fn() }));
 

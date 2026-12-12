@@ -10,7 +10,7 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 import { AssistantProvider, useAssistant } from "../../assistant/AssistantContext.js";
 import { json, renderWithQuery, stubFetch, USER } from "../../test-utils.js";
-import { settingsBody } from "../users/testRows.js";
+import { settingsBody } from "../users/test-rows.js";
 import { ImageTab } from "./ImageTab.js";
 
 afterEach(() => vi.unstubAllGlobals());

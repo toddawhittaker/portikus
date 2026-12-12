@@ -10,7 +10,7 @@ import {
 	waitingRequest,
 	workspaceName,
 } from "./model.js";
-import { BOB_INSTANCE, backups, NEW, view, WORKSPACES } from "./testBackups.js";
+import { BOB_INSTANCE, backups, NEW, view, WORKSPACES } from "./test-backups.js";
 
 test("a stamp reads as its UTC time", () => {
 	expect(stampIso(NEW)).toBe("2026-09-24T02:30:00Z");

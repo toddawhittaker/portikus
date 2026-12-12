@@ -23,13 +23,13 @@ import {
 import { SEND_FRESH, SEND_HERE } from "./ColdSendChoice.js";
 import { Composer, HELD_BACK } from "./Composer.js";
 import { type ChatStore, createChatStore } from "./chatStore.js";
-import { setText } from "./composerTesting.js";
 import {
 	askNotePrompt,
 	type ChatAutoHandoffItem,
 	selectSendableNote,
 } from "./freshStart.js";
 import { FreshStartContext } from "./HandoffDivider.js";
+import { setText } from "./test-composer.js";
 import { UserMessage } from "./UserMessage.js";
 
 /** The automatic handoff in the browser (SPEC.md §10.8, §25.8). */

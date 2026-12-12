@@ -41,6 +41,20 @@ workspaceAliases.unshift(
 	},
 );
 
+// Test-only files: tests, and the helpers, doubles and fixtures only tests
+// import. They stay out of the coverage count, and biome.json's test overrides
+// list the same globs, and scripts/test-only-files.test.ts keeps them equal.
+export const testOnlyFiles = [
+	"**/*.test.*",
+	"**/testing/**",
+	"**/test-support/**",
+	"**/test-fixtures/**",
+	"**/testing.*",
+	"**/*-testing.*",
+	"**/fake-*",
+	"**/test-*",
+];
+
 // Web tests that use only data and functions, so they run in the Node
 // environment: it starts faster than jsdom, and per-file isolation is kept.
 // The list is explicit so a new web test still gets jsdom and React cleanup
@@ -107,22 +121,12 @@ export default defineConfig({
 			reportsDirectory: "coverage",
 			include: ["apps/*/src/**", "packages/*/src/**"],
 			exclude: [
-				"**/*.test.*",
+				...testOnlyFiles,
 				"**/*.d.ts",
-				// Test doubles and fixtures. Recorded fixtures are data, not
-				// code; coverage would otherwise try to parse them.
-				"**/test-fixtures/**",
+				// Recorded fixtures are data, not code; coverage would otherwise
+				// try to parse them.
 				"**/*.jsonl",
 				"**/*.md",
-				"apps/api/src/testing/**",
-				"apps/api/src/ai/fake-model.ts",
-				"apps/web/src/test-utils.tsx",
-				"apps/worker/src/fake-controller.ts",
-				"apps/workspace-controller/src/fake-provider.ts",
-				"packages/auth/src/testing/**",
-				"packages/db/src/testing.ts",
-				"packages/observability/src/testing.ts",
-				"packages/ui/src/test-setup.ts",
 				// One-shot scripts and process entrypoints, covered by the
 				// smoke test and the Playwright suite instead.
 				"packages/db/src/migrations/**",
@@ -132,7 +136,6 @@ export default defineConfig({
 				"apps/worker/src/index.ts",
 				"apps/workspace-agent/src/index.ts",
 				"apps/workspace-controller/src/index.ts",
-				"packages/auth/src/testing/mock-oidc-main.ts",
 				// Monaco worker and theme glue; only the browser exercises it.
 				"apps/web/src/editor/monaco.ts",
 			],

@@ -11,11 +11,7 @@ import {
 	useReadNewReplies,
 	useStopWhenLeaving,
 } from "./readAloud.js";
-import {
-	type FakeSynth,
-	installFakeSpeech,
-	removeFakeSpeech,
-} from "./speechTesting.js";
+import { type FakeSynth, installFakeSpeech, removeFakeSpeech } from "./test-speech.js";
 
 vi.mock("../api/request.js", () => ({
 	request: vi.fn(),

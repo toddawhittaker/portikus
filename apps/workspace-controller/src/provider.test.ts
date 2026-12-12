@@ -16,8 +16,6 @@ import {
 	vi,
 } from "vitest";
 import { type WebSocket, WebSocketServer } from "ws";
-import { SEED_INFO_KEY, SEED_SHARE_KEY, VolumeInUseError } from "./host.js";
-import { IncusClient, IncusError } from "./incus.js";
 import {
 	type FakeHostNetwork,
 	fakeHostNetwork,
@@ -30,7 +28,9 @@ import {
 	serveHostNetwork,
 	sync,
 	TEST_MAC,
-} from "./incus-test-http.js";
+} from "./fake-incus-http.js";
+import { SEED_INFO_KEY, SEED_SHARE_KEY, VolumeInUseError } from "./host.js";
+import { IncusClient, IncusError } from "./incus.js";
 import {
 	INSTANCE_CREATE_WAIT_SECONDS,
 	IncusWorkspaceProvider,
