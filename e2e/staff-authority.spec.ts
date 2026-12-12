@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
-import { type APIResponse, expect, type Page, test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import { course } from "./course-profile-helpers";
 import {
 	apiLoginAs,
 	createProject,
@@ -8,6 +9,7 @@ import {
 	expectConnected,
 	loginAs,
 	newTerminal,
+	post,
 	query,
 	startPreviewApp,
 	terminalIds,
@@ -29,29 +31,8 @@ import { previewGateway } from "./preview-gateway";
 
 const PREVIEW_SUFFIX = ".preview.localhost";
 
-function post(page: Page, path: string, data?: unknown): Promise<APIResponse> {
-	return page.request.post(path, { headers: { origin: WEB_ORIGIN }, data });
-}
-
 function sessionId(token: string): string {
 	return crypto.createHash("sha256").update(token).digest("hex");
-}
-
-/** A course with one instructor and the student, for this test alone. */
-async function courseWith(studentId: string, instructorId: string): Promise<string> {
-	const tag = instructorId.slice(0, 8);
-	const [course] = await query<{ id: string }>(
-		`insert into lti_contexts (platform_issuer, context_id, title, platform_name)
-		 values ('e2e-staff-authority', $1, $2, 'E2E LMS') returning id`,
-		[`staff-${tag}`, `Staff ${tag}`],
-	);
-	if (!course) throw new Error("could not create the course");
-	await query(
-		`insert into lti_memberships (context_id, user_id, role, last_launch_at)
-		 values ($1, $2, 'instructor', now()), ($1, $3, 'student', now())`,
-		[course.id, instructorId, studentId],
-	);
-	return course.id;
 }
 
 test("an invited helper promoted to administrator loses the share, the terminal and the preview", async ({
@@ -72,7 +53,10 @@ test("an invited helper promoted to administrator loses the share, the terminal 
 	const helperContext = await browser.newContext({ baseURL: WEB_ORIGIN });
 	try {
 		const helper = await createSignedInUser(helperContext, "student");
-		const courseId = await courseWith(student.userId, helper.userId);
+		const { id: courseId } = await course({
+			students: [student.userId],
+			instructors: [helper.userId],
+		});
 		const shared = await post(
 			page,
 			`/workspaces/${student.workspaceId}/projects/${project.id}/share`,

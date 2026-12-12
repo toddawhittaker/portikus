@@ -12,6 +12,7 @@ import {
 	type Page,
 	test,
 } from "@playwright/test";
+import { course } from "./course-profile-helpers";
 import {
 	createProject,
 	createSignedInUser,
@@ -223,30 +224,6 @@ async function toRealServer(context: BrowserContext, port: number): Promise<void
 	);
 }
 
-/** A course with one instructor and these students. */
-async function courseWith(instructorId: string, studentIds: string[]): Promise<string> {
-	const tag = instructorId.slice(0, 8);
-	const [course] = await query<{ id: string }>(
-		`insert into lti_contexts (platform_issuer, context_id, title, platform_name)
-		 values ('e2e-live-help', $1, $2, 'E2E LMS') returning id`,
-		[`switch-${tag}`, `Switch ${tag}`],
-	);
-	if (!course) throw new Error("could not create the course");
-	await query(
-		`insert into lti_memberships (context_id, user_id, role, last_launch_at)
-		 values ($1, $2, 'instructor', now())`,
-		[course.id, instructorId],
-	);
-	for (const studentId of studentIds) {
-		await query(
-			`insert into lti_memberships (context_id, user_id, role, last_launch_at)
-			 values ($1, $2, 'student', now())`,
-			[course.id, studentId],
-		);
-	}
-	return course.id;
-}
-
 /** A student with a running app and their workspace open. */
 async function studentAsking(context: BrowserContext, title: string) {
 	const student = await createStudent(context);
@@ -335,7 +312,10 @@ async function helperWithTwoStudents(browser: Browser) {
 		const helper = await createSignedInUser(helperContext, "student");
 		const ada = await studentAsking(await newContext(), "Ada's app");
 		const ben = await studentAsking(await newContext(), "Ben's app");
-		const courseId = await courseWith(helper.userId, [ada.userId, ben.userId]);
+		const { id: courseId } = await course({
+			students: [ada.userId, ben.userId],
+			instructors: [helper.userId],
+		});
 		const adaSession = await startLiveHelp(
 			ada.page,
 			ada.workspaceId,

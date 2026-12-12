@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { course } from "./course-profile-helpers";
 import {
 	createProject,
 	createSignedInUser,
@@ -20,22 +21,6 @@ import { appFrame, appFrameLocator, previewGateway } from "./preview-gateway";
  */
 
 const PREVIEW_SUFFIX = ".preview.localhost";
-
-async function courseWith(studentId: string, instructorId: string): Promise<string> {
-	const tag = instructorId.slice(0, 8);
-	const [course] = await query<{ id: string }>(
-		`insert into lti_contexts (platform_issuer, context_id, title, platform_name)
-		 values ('e2e-live-help', $1, $2, 'E2E LMS') returning id`,
-		[`revoke-${tag}`, `Revoke ${tag}`],
-	);
-	if (!course) throw new Error("could not create the course");
-	await query(
-		`insert into lti_memberships (context_id, user_id, role, last_launch_at)
-		 values ($1, $2, 'instructor', now()), ($1, $3, 'student', now())`,
-		[course.id, instructorId, studentId],
-	);
-	return course.id;
-}
 
 /** Open WebSockets in a page, kept on `window` so later checks can read them. */
 async function openSockets(page: Page | ReturnType<typeof appFrame>, urls: string[]) {
@@ -117,7 +102,10 @@ test("ending live help closes the helper's preview sockets within 2 seconds and 
 	const instructorContext = await browser.newContext({ baseURL: WEB_ORIGIN });
 	try {
 		const instructor = await createSignedInUser(instructorContext, "student");
-		const courseId = await courseWith(student.userId, instructor.userId);
+		const { id: courseId } = await course({
+			students: [student.userId],
+			instructors: [instructor.userId],
+		});
 		const started = await page.request.post(
 			`/workspaces/${student.workspaceId}/projects/${project.id}/live-help`,
 			{
