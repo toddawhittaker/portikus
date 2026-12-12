@@ -102,3 +102,52 @@ test.each([
 	events[handler]();
 	await expect(rename.done).rejects.toThrow(message);
 });
+
+test.each([
+	[
+		"a refusal with no words",
+		{ type: "rename.result", ok: false },
+		/could not be reached/,
+	],
+	[
+		"a refusal whose words are not text",
+		{ type: "rename.result", ok: false, message: 7 },
+		/could not be reached/,
+	],
+	[
+		"a refusal with long words",
+		{ type: "rename.result", ok: false, message: "x".repeat(300) },
+		/^x{300}$/,
+	],
+])("%s rejects the rename", async (_name, frame, message) => {
+	const rename = renameChat("w1", "t1", "New name");
+	events.onOpen();
+	events.onFrame(JSON.stringify(frame));
+	await expect(rename.done).rejects.toThrow(message);
+});
+
+test.each([
+	[
+		"a refusal that is not a boolean",
+		{ type: "rename.result", ok: "no", message: "Nope." },
+	],
+	["an answer of another type", { type: "error", ok: false, message: "Nope." }],
+	["a frame with no type", { ok: false, message: "Nope." }],
+	["a JSON array", [{ type: "rename.result", ok: false }]],
+	["a JSON null", null],
+	["a JSON number", 5],
+])("%s is not the rename's answer", async (_name, frame) => {
+	const rename = renameChat("w1", "t1", "New name");
+	events.onOpen();
+	events.onFrame(JSON.stringify(frame));
+	vi.advanceTimersByTime(RENAME_QUIET_MS);
+	await expect(rename.done).resolves.toBeUndefined();
+});
+
+test("a frame that is not text is not the rename's answer", async () => {
+	const rename = renameChat("w1", "t1", "New name");
+	events.onOpen();
+	events.onFrame(new ArrayBuffer(4));
+	vi.advanceTimersByTime(RENAME_QUIET_MS);
+	await expect(rename.done).resolves.toBeUndefined();
+});
