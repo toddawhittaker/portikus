@@ -765,7 +765,11 @@ dbDescribe("admin alert and notification routes (ADR 0052)", () => {
 			const app = buildTestServer(
 				testDb.db,
 				mock.issuer,
-				{ NOTIFY_FILE: notifyFile, ALERTS_JOBS_DIR: jobsDir, OUTBOUND_PROXY_URL: proxyUrl },
+				{
+					NOTIFY_FILE: notifyFile,
+					ALERTS_JOBS_DIR: jobsDir,
+					OUTBOUND_PROXY_URL: proxyUrl,
+				},
 				log,
 			);
 			await app.ready();

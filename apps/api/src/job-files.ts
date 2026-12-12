@@ -160,8 +160,8 @@ export interface RootJobRequest {
 	audit: AuditEvent;
 	/** The metadata of the failed row, which keeps the actor, target and action above. */
 	failedMetadata: Record<string, unknown>;
-	/** Logs a failed row that could not be written; without it, that error replaces the write's. */
-	logFailedAudit?: (error: unknown) => void;
+	/** Logs a failed row that could not be written; the write's error is the one thrown. */
+	logFailedAudit: (error: unknown) => void;
 }
 
 /** An answer given instead of writing a request. */
@@ -224,12 +224,11 @@ export async function submitRootJob<
 				await sweepTempRequests(job.dir);
 				await writeRequestFile(job.dir, request.file, request.mode);
 			} catch (error) {
-				const failed = recordAudit(job.db, {
+				await recordAudit(job.db, {
 					...request.audit,
 					result: "failed",
 					metadata: request.failedMetadata,
-				});
-				await (request.logFailedAudit ? failed.catch(request.logFailedAudit) : failed);
+				}).catch(request.logFailedAudit);
 				throw error;
 			}
 		} catch (error) {

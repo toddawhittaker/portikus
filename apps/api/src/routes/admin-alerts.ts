@@ -149,6 +149,11 @@ export function registerAdminAlertRoutes(
 						metadata,
 					},
 					failedMetadata: metadata,
+					logFailedAudit: (e) =>
+						logger.error(
+							{ err: e },
+							"could not audit a failed notification settings request",
+						),
 					current,
 					summary,
 					notice: {

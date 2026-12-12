@@ -179,8 +179,8 @@ export function registerAdminDockerRoutes(
 		request: RegistryJobRequest,
 		action: string,
 		metadata: Record<string, unknown>,
-		id: string = randomUUID(),
 	): RootJobRequest {
+		const id = randomUUID();
 		const file: RegistryJobRequestFile = {
 			id,
 			requestedAt: new Date().toISOString(),
@@ -195,7 +195,8 @@ export function registerAdminDockerRoutes(
 				target: "docker",
 				action,
 				result: "ok",
-				metadata,
+				// The request ID pairs this row with a failed one (SPEC.md section 24.11).
+				metadata: { ...metadata, requestId: id },
 			},
 			// Under the same request ID, so the row above is not read as a request that ran.
 			failedMetadata: { requestId: id },
@@ -353,16 +354,13 @@ export function registerAdminDockerRoutes(
 			);
 		}
 		return submit(reply, jobsDir, {
-			prepare: async () => {
-				const id = randomUUID();
-				return registryRequest(
+			prepare: async () =>
+				registryRequest(
 					admin.id,
 					{ kind: "clear" },
 					"docker.cache_clear_requested",
-					{ requestId: id },
-					id,
-				);
-			},
+					{},
+				),
 			done: () => reply.status(202).send(),
 		});
 	});

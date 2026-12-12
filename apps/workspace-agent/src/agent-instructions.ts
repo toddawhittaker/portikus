@@ -48,9 +48,11 @@ async function readPlainFile(path: string): Promise<string | null> {
 	return read.status === "ok" ? read.bytes.toString("utf8") : null;
 }
 
-/** Unlink only if the path is still a regular file, never a link. */
-async function unlinkPlainFile(path: string): Promise<void> {
-	if ((await lstat(path)).isFile()) await unlink(path);
+/** Unlink only if the path is still a regular file, never a link; false when it was skipped. */
+async function unlinkPlainFile(path: string): Promise<boolean> {
+	if (!(await lstat(path)).isFile()) return false;
+	await unlink(path);
+	return true;
 }
 
 /**
@@ -97,8 +99,7 @@ export async function returnHomeInstructions(
 	if (codexText !== null) {
 		const hash = createHash("sha256").update(codexText).digest("hex");
 		if (pastHashes.includes(hash)) {
-			await unlinkPlainFile(codex);
-			changed.push(CODEX_INSTRUCTIONS);
+			if (await unlinkPlainFile(codex)) changed.push(CODEX_INSTRUCTIONS);
 		}
 	}
 
@@ -118,12 +119,10 @@ export async function returnHomeInstructions(
 		const kept = lines.filter((line) => line !== CLAUDE_IMPORT_LINE);
 		if (kept.length !== lines.length) {
 			const rest = kept.join("\n");
-			let done = true;
-			if (rest.trim() === "") {
-				await unlinkPlainFile(claude);
-			} else {
-				done = await rewritePlainFile(claude, rest);
-			}
+			const done =
+				rest.trim() === ""
+					? await unlinkPlainFile(claude)
+					: await rewritePlainFile(claude, rest);
 			if (done) changed.push(CLAUDE_INSTRUCTIONS);
 		}
 	}
