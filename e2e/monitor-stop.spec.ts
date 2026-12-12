@@ -52,6 +52,27 @@ async function openMonitor(page: Page, workspaceId: string) {
 	await expect(page.getByTestId("monitor-process-42")).toBeVisible({ timeout: 15_000 });
 }
 
+/**
+ * A fresh page load, then the list the agent reports. The pane hides a stopped
+ * row at once from state it keeps in memory, so only a reload shows whether the
+ * agent really ended the process. `survivor` is a row that must still be listed,
+ * which proves the list loaded before anything is read as gone.
+ */
+async function expectGoneAfterReload(
+	page: Page,
+	survivor: number,
+	gone: number[],
+): Promise<void> {
+	await page.reload();
+	await page.getByRole("tab", { name: "Monitor" }).click();
+	await expect(page.getByTestId(`monitor-process-${survivor}`)).toBeVisible({
+		timeout: 15_000,
+	});
+	for (const pid of gone) {
+		await expect(page.getByTestId(`monitor-process-${pid}`)).toHaveCount(0);
+	}
+}
+
 test("a student stops one of their own processes from Monitor", async ({
 	page,
 	context,
@@ -77,9 +98,8 @@ test("a student stops one of their own processes from Monitor", async ({
 	);
 	// The row and its button are gone, so focus lands on the list's heading.
 	await expect(page.getByTestId("monitor-processes-heading")).toBeFocused();
-	// The next sample agrees: the agent no longer reports it.
-	await page.waitForTimeout(1500);
-	await expect(page.getByTestId("monitor-process-42")).toHaveCount(0);
+	// The agent no longer reports it: a fresh load lists the protected process only.
+	await expectGoneAfterReload(page, 12, [42]);
 });
 
 test("a process that ignores Stop is offered Force stop, which ends it", async ({
@@ -106,6 +126,8 @@ test("a process that ignores Stop is offered Force stop, which ends it", async (
 	await expect(dialog).toHaveCount(0);
 	await expect(page.getByTestId("monitor-process-43")).toHaveCount(0);
 	await expect(page.getByTestId("monitor-processes-heading")).toBeFocused();
+	// The force stop reached the agent: the untouched process is the one still listed.
+	await expectGoneAfterReload(page, 42, [43]);
 });
 
 test("a stop the agent refuses is explained in the dialog", async ({
@@ -237,11 +259,9 @@ test("stopping with children shows the count and stops the tree, protected proce
 		"busy (PID 42) and its children stopped. One process Portikus needs was left alone.",
 	);
 	await expect(page.getByTestId("monitor-processes-heading")).toBeFocused();
-	// The protected tmux server stays, and the next sample agrees.
+	// The protected tmux server stays, and a fresh load lists only it.
 	await expect(page.getByTestId("monitor-process-12")).toBeVisible();
-	await page.waitForTimeout(1500);
-	await expect(page.getByTestId("monitor-process-12")).toBeVisible();
-	await expect(page.getByTestId("monitor-process-44")).toHaveCount(0);
+	await expectGoneAfterReload(page, 12, [42, 43, 44]);
 });
 
 test("a tree whose root PID was reused is refused, not stopped", async ({
