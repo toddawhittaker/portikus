@@ -35,13 +35,28 @@ export class CodexShell {
 		return this.current ? [{ type: "shell", ...withoutKind(this.current.item) }] : [];
 	}
 
-	async run(client: Client, threadId: string | null, command: string): Promise<void> {
+	/**
+	 * The command is marked running before Codex is ready, so a second `!`
+	 * sent meanwhile is refused rather than run over it.
+	 */
+	async run(
+		client: () => Promise<Client>,
+		threadId: () => string | null,
+		command: string,
+	): Promise<void> {
 		const item = runningShell(randomUUID(), command);
 		this.current = { item, turnId: null };
 		this.sink().emit({ type: "shell", ...withoutKind(item) });
+		let ready: Client;
 		try {
-			await client.request("thread/shellCommand", {
-				threadId,
+			ready = await client();
+		} catch (error) {
+			if (this.current?.item.id === item.id) this.finish(item);
+			throw error;
+		}
+		try {
+			await ready.request("thread/shellCommand", {
+				threadId: threadId(),
 				command,
 				timeoutMs: SHELL_TIME_LIMIT_MS,
 			});
