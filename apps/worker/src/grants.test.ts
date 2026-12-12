@@ -79,7 +79,41 @@ function granted(): Map<string, Set<Verb>> {
 	);
 }
 
-/** Every column the worker writes, as "VERB table.column", from .values({...}) and .set({...}). */
+/**
+ * Split `text` at the commas outside brackets and quotes, up to the first
+ * semicolon outside them or the bracket that closes the one `text` starts in.
+ */
+function topLevel(text: string): { parts: string[]; length: number } {
+	const parts: string[] = [];
+	let depth = 0;
+	let quote = "";
+	let from = 0;
+	for (let i = 0; i < text.length; i++) {
+		const c = text[i] as string;
+		if (quote) {
+			if (c === "\\") i++;
+			else if (c === quote) quote = "";
+		} else if (c === '"' || c === "'" || c === "`") quote = c;
+		else if ("([{".includes(c)) depth++;
+		else if (depth === 0 && ")]};".includes(c)) {
+			parts.push(text.slice(from, i));
+			return { parts, length: i };
+		} else if (")]}".includes(c)) depth--;
+		else if (c === "," && depth === 0) {
+			parts.push(text.slice(from, i));
+			from = i + 1;
+		}
+	}
+	parts.push(text.slice(from));
+	return { parts, length: text.length };
+}
+
+/**
+ * Every column the worker writes, as "VERB table.column", from .values({...}),
+ * .set({...}) and .doUpdateSet({...}). A write whose columns the scan cannot
+ * read (a computed key, a spread, a variable or a callback) is
+ * "VERB table.* (file)", so it is checked rather than missed.
+ */
 function writtenColumns(): string[] {
 	const out: string[] = [];
 	const files = readdirSync(import.meta.dirname).filter(
@@ -87,16 +121,42 @@ function writtenColumns(): string[] {
 	);
 	for (const file of files) {
 		const text = readFileSync(join(import.meta.dirname, file), "utf8");
-		const write =
-			/(insertInto|updateTable)\("([a-z_]+)"\)[^;]*?\.(?:values|set)\(\{([^}]*)\}/g;
-		for (const [, call, table, object] of text.matchAll(write)) {
-			const verb = call === "insertInto" ? "INSERT" : "UPDATE";
-			for (const [, column] of (object ?? "").matchAll(/([a-z_]+)\s*:/g))
-				out.push(`${verb} ${table}.${column}`);
+		for (const write of text.matchAll(/(insertInto|updateTable)\("([a-z_]+)"\)/g)) {
+			const [, call, table] = write;
+			const at = write.index + write[0].length;
+			const statement = text.slice(at, at + topLevel(text.slice(at)).length);
+			for (const method of statement.matchAll(/\.(values|set|doUpdateSet)\(\s*/g)) {
+				const verb =
+					call === "insertInto" && method[1] === "values" ? "INSERT" : "UPDATE";
+				const rest = statement.slice(method.index + method[0].length);
+				const fields = rest.startsWith("{") ? topLevel(rest.slice(1)).parts : null;
+				const columns = fields
+					?.map((f) => f.trim())
+					.filter((f) => f !== "")
+					.map((f) => /^([a-z_]+)\s*(?::|$)/.exec(f)?.[1]);
+				if (!columns || columns.some((c) => c === undefined)) {
+					out.push(`${verb} ${table}.* (${file})`);
+					continue;
+				}
+				for (const column of columns) out.push(`${verb} ${table}.${column}`);
+			}
 		}
 	}
 	return out;
 }
+
+/**
+ * The columns each computed write can reach, for writes on a table whose
+ * grant names columns. The alert flags are the AlertFlag type in alert-sources.ts.
+ */
+const COMPUTED_WRITES: Record<string, string[]> = {
+	"UPDATE settings.* (alert-sources.ts)": [
+		"alert_reboot_raised",
+		"alert_signin_raised",
+		"alert_root_fs_raised",
+		"alert_incus_raised",
+	],
+};
 
 /** Table to the verbs the worker's own source uses on it. */
 function used(): Map<string, Set<Verb>> {
@@ -190,9 +250,16 @@ describe("worker-grants.sql", () => {
 			const [verb, target] = w.split(" ") as [Verb, string];
 			const [table, column] = target.split(".") as [string, string];
 			const columns = have.get(table)?.get(verb);
-			return columns !== null && !columns?.has(column);
+			if (columns === null) return false;
+			const reached = column.startsWith("*") ? COMPUTED_WRITES[w] : [column];
+			return !reached?.every((c) => columns?.has(c));
 		});
 		expect(outside).toEqual([]);
+	});
+
+	test("sees a write whose columns are computed, not written out", () => {
+		// alert-sources.ts saves each alert flag with .set({ [flag]: value }).
+		expect(writtenColumns()).toContain("UPDATE settings.* (alert-sources.ts)");
 	});
 
 	test("lets the worker update the alert flags it keeps in settings", () => {
