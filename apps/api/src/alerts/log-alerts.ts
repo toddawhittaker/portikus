@@ -4,6 +4,7 @@ import { errorMessage, type Logger } from "@portikus/observability";
 import type { Kysely } from "kysely";
 import type { JournalEntry, ReadRequest, ReadResult } from "../logs/journal.js";
 import { KERNEL_ALERT_REASONS } from "../logs/kernel.js";
+import { startTicker } from "../ticker.js";
 
 /**
  * Alert sources read from the journal (STACK.md section 15, ADR 0052). They
@@ -190,21 +191,7 @@ export function createLogAlerts(options: LogAlertOptions): () => Promise<void> {
 
 /** Check every minute; the returned stop waits for a tick in flight. */
 export function startLogAlerts(options: LogAlertOptions): () => Promise<void> {
-	const tick = createLogAlerts(options);
-	let running: Promise<void> | null = null;
-	let stopped = false;
-	const run = () => {
-		if (stopped || running) return;
-		running = tick().finally(() => {
-			running = null;
-		});
-	};
-	const timer = setInterval(run, LOG_ALERTS_SECONDS * 1000);
-	timer.unref();
-	run();
-	return async () => {
-		stopped = true;
-		clearInterval(timer);
-		await running;
-	};
+	return startTicker(createLogAlerts(options), LOG_ALERTS_SECONDS * 1000, {
+		runNow: true,
+	});
 }

@@ -7,6 +7,7 @@ import { loadAiSettings, type OpenedModel, openModelClient } from "../ai/setting
 import { recordUsage } from "../ai/usage.js";
 import { admitPaidCall, chargeFor } from "../assistant/budget.js";
 import { UNTRUSTED_DATA_RULE } from "../assistant/untrusted.js";
+import { startTicker } from "../ticker.js";
 import { collectSnapshot, type ReadErrorLines, type TriageAlert } from "./snapshot.js";
 
 /** An alert older than this when first seen is left without an explanation. */
@@ -241,23 +242,15 @@ export async function triageTick(
 export function startTriageTimer(
 	deps: Omit<TriageDeps, "logger">,
 	logger: Logger,
-): () => void {
-	let busy = false;
-	const timer = setInterval(() => {
-		if (busy) return;
-		busy = true;
-		triageTick({ ...deps, logger })
-			.then((outcome) => {
-				if (typeof outcome === "object" && (outcome.triaged || outcome.failed))
-					logger.info(outcome, "alerts explained");
-			})
-			.catch((error: unknown) =>
-				logger.error({ error: errorMessage(error) }, "alert triage error"),
-			)
-			.finally(() => {
-				busy = false;
-			});
-	}, TICK_MS);
-	timer.unref();
-	return () => clearInterval(timer);
+): () => Promise<void> {
+	const tick = async (): Promise<void> => {
+		try {
+			const outcome = await triageTick({ ...deps, logger });
+			if (typeof outcome === "object" && (outcome.triaged || outcome.failed))
+				logger.info(outcome, "alerts explained");
+		} catch (error) {
+			logger.error({ error: errorMessage(error) }, "alert triage error");
+		}
+	};
+	return startTicker(tick, TICK_MS, { runNow: false });
 }

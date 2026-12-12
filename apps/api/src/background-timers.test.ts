@@ -245,6 +245,32 @@ describe.each(TIMERS)("the $name timer", (timer) => {
 	});
 });
 
+/** A slow tick holds the timer: no second tick starts, and stop waits for it. */
+async function slowTickHoldsTheTimer(timer: Timer): Promise<void> {
+	let release: () => void = () => {};
+	step = () =>
+		new Promise((_resolve, reject) => {
+			release = () => reject(new Error("done"));
+		});
+	const stop = timer.start(spyLogger().asLogger);
+	await vi.advanceTimersByTimeAsync(timer.runsAtStart ? 0 : timer.intervalMs);
+	expect(calls).toBe(1);
+	await vi.advanceTimersByTimeAsync(3 * timer.intervalMs);
+	expect(calls).toBe(1);
+	release();
+	await vi.advanceTimersByTimeAsync(timer.intervalMs);
+	expect(calls).toBe(2);
+	let stopped = false;
+	const stopping = Promise.resolve(stop()).then(() => {
+		stopped = true;
+	});
+	await vi.advanceTimersByTimeAsync(0);
+	expect(stopped).toBe(false);
+	release();
+	await stopping;
+	expect(calls).toBe(2);
+}
+
 describe.each(
 	TIMERS.filter((t) =>
 		[
@@ -256,23 +282,23 @@ describe.each(
 		].includes(t.name),
 	),
 )("the $name timer, already guarded", (timer) => {
-	test("does not start a tick while the last one runs", async () => {
-		let release: () => void = () => {};
-		step = () =>
-			new Promise((_resolve, reject) => {
-				release = () => reject(new Error("done"));
-			});
-		const stop = timer.start(spyLogger().asLogger);
-		await vi.advanceTimersByTimeAsync(timer.runsAtStart ? 0 : timer.intervalMs);
-		expect(calls).toBe(1);
-		await vi.advanceTimersByTimeAsync(3 * timer.intervalMs);
-		expect(calls).toBe(1);
-		release();
-		await vi.advanceTimersByTimeAsync(timer.intervalMs);
-		expect(calls).toBe(2);
-		release();
-		await stop();
-	});
+	test("does not start a tick while the last one runs", () =>
+		slowTickHoldsTheTimer(timer));
+});
+
+// These four ran a new tick on every interval even while the last still ran.
+describe.each(
+	TIMERS.filter((t) =>
+		[
+			"coding agents auto-update",
+			"release notices",
+			"certificate notices",
+			"default seed",
+		].includes(t.name),
+	),
+)("the $name timer, newly guarded", (timer) => {
+	test("does not start a tick while the last one runs", () =>
+		slowTickHoldsTheTimer(timer));
 });
 
 test("the default seed stops retrying once a tick finds the seed done", async () => {
