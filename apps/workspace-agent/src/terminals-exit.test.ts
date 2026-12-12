@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtemp, symlink, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
@@ -50,6 +50,21 @@ test("a symlink, a FIFO, or an overlong record gives null", async () => {
 	const long = join(dir, "long");
 	await writeFile(long, `${"a".repeat(64)}b\n`);
 	expect(await readTerminalsExit(long)).toBeNull();
+});
+
+test("the longest plain result word is read, and one more byte is not", async () => {
+	const longest = join(dir, "longest");
+	await writeFile(longest, "a".repeat(63));
+	expect(await readTerminalsExit(longest)).toMatchObject({ result: "a".repeat(63) });
+	const tooLong = join(dir, "too-long");
+	await writeFile(tooLong, "a".repeat(64));
+	expect(await readTerminalsExit(tooLong)).toBeNull();
+});
+
+test("a folder in place of the record gives null", async () => {
+	const folder = join(dir, "folder");
+	await mkdir(folder);
+	expect(await readTerminalsExit(folder)).toBeNull();
 });
 
 let app: ReturnType<typeof buildServer> | undefined;

@@ -21,7 +21,13 @@ import type {
 } from "../agent.js";
 import { chatSessionsDir, writeAutoHandoff } from "../session-record.js";
 import { readLines } from "../wire.js";
-import { FakeAppServer, Refuse, recordedResult, segment } from "./fake-app-server.js";
+import {
+	FakeAppServer,
+	Refuse,
+	recordedResult,
+	recordingThread,
+	segment,
+} from "./fake-app-server.js";
 import {
 	CodexAgent,
 	CodexChatHost,
@@ -231,6 +237,24 @@ const CACHE = JSON.stringify({
 		},
 		{ slug: "other", context_window: 200000 },
 	],
+});
+
+function userIds(events: ChatEventBody[]): string[] {
+	return events.flatMap((event) =>
+		event.type === "message" && event.role === "user" ? [event.id] : [],
+	);
+}
+
+describe("a student message's id", () => {
+	test("is the one the history rebuilt after a restart carries, so a notice placed after it stays (SPEC.md §10.8)", async () => {
+		const { agent, server, got } = await setup({ handlers: recordingThread() });
+		await agent.send("hello", []);
+		await agent.send("and a steer", []);
+		const live = userIds(got.events);
+		expect(live).toHaveLength(2);
+		server().exit();
+		expect(userIds((await agent.history(false)).events)).toEqual(live);
+	});
 });
 
 describe("starting context", () => {
@@ -1668,6 +1692,33 @@ describe("when app-server stops", () => {
 		await agent.send("hello", []);
 		expect(servers).toHaveLength(2);
 		expect(got.settings.at(-1)).toMatchObject({ agent: "codex", model: "gpt-6.1-sol" });
+	});
+
+	test("a send made while app-server is still starting waits for its handshake (SPEC.md §10.2)", async () => {
+		let answer: () => void = () => undefined;
+		let resumes = 0;
+		const { agent, server, servers } = await setup({
+			sessionId: MAIN,
+			handlers: {
+				"thread/resume": (params) =>
+					resumes++ === 0
+						? threadResult(String(params.threadId))
+						: new Promise((resolve) => {
+								answer = () => resolve(threadResult(String(params.threadId)));
+							}),
+			},
+		});
+		server().exit();
+		const attach = agent.history(false);
+		await vi.waitFor(() =>
+			expect(servers[1]?.requests("thread/resume")).toHaveLength(1),
+		);
+		const send = agent.send("hello", []);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(server().requests("turn/start")).toHaveLength(0);
+		answer();
+		await Promise.all([send, attach]);
+		expect(server().requests("turn/start")).toHaveLength(1);
 	});
 
 	test("a send says so when app-server will not start", async () => {

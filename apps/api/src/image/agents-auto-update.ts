@@ -9,12 +9,12 @@ import {
 import type { Database } from "@portikus/db";
 import { errorMessage, type Logger } from "@portikus/observability";
 import type { Kysely } from "kysely";
-import { readJson, removeStaleRequests } from "../job-files.js";
+import { readJson, submitRootJob } from "../job-files.js";
 import {
 	allImageJobs,
 	imageJobLock,
+	imageJobRequest,
 	newerCodingAgentsOf,
-	queueImageJob,
 } from "./image-jobs.js";
 import { readPublished } from "./release-notices.js";
 
@@ -63,14 +63,30 @@ export function decideAgentsAutoUpdate(input: {
 	return "start";
 }
 
-/** When the system last asked for an agents update, from the audit log. */
+/**
+ * When the system last asked for an agents update, from the audit log. The
+ * row comes before the request file, so a request whose file could not be
+ * written (a failed row for the same job) is not an attempt (SPEC.md 24.11).
+ */
 async function lastAttemptAt(db: Kysely<Database>): Promise<Date | null> {
 	const row = await db
-		.selectFrom("audit_events")
-		.select("at")
-		.where("action", "=", "image.job_requested")
-		.where("actor", "=", IMAGE_JOB_SYSTEM_REQUESTER)
-		.orderBy("at", "desc")
+		.selectFrom("audit_events as asked")
+		.select("asked.at")
+		.where("asked.action", "=", "image.job_requested")
+		.where("asked.actor", "=", IMAGE_JOB_SYSTEM_REQUESTER)
+		.where("asked.result", "=", "ok")
+		.where(({ not, exists, selectFrom }) =>
+			not(
+				exists(
+					selectFrom("audit_events as failed")
+						.select("failed.id")
+						.whereRef("failed.target", "=", "asked.target")
+						.where("failed.action", "=", "image.job_requested")
+						.where("failed.result", "=", "failed"),
+				),
+			),
+		)
+		.orderBy("asked.at", "desc")
 		.limit(1)
 		.executeTakeFirst();
 	return row ? new Date(row.at) : null;
@@ -81,6 +97,7 @@ export async function runAgentsAutoUpdate(
 	db: Kysely<Database>,
 	jobsDir: string,
 	imagesDir: string,
+	log: Pick<Logger, "error">,
 	now: Date = new Date(),
 ): Promise<AutoUpdateDecision> {
 	const settings = await db
@@ -91,32 +108,36 @@ export async function runAgentsAutoUpdate(
 	const enabled = settings?.coding_agents_auto_update ?? false;
 	if (!enabled) return "off";
 	if (now.getUTCHours() !== AUTO_UPDATE_HOUR) return "not-tonight";
-	if (imageJobLock.held) return "busy";
-	imageJobLock.held = true;
-	try {
-		const jobs = await allImageJobs(jobsDir);
-		const decision = decideAgentsAutoUpdate({
-			enabled,
-			now,
-			lastAttemptAt: await lastAttemptAt(db),
-			newer: newerCodingAgentsOf(
-				await readPublished(imagesDir),
-				await readJson(join(imagesDir, "coding-agents.json"), CodingAgentsFile),
-			),
-			jobs,
-		});
-		if (decision !== "start") return decision;
-		await removeStaleRequests(jobsDir, jobs, IMAGE_JOB_STALE_MS);
-		await queueImageJob(
-			db,
-			jobsDir,
-			{ kind: "agents-update" },
-			IMAGE_JOB_SYSTEM_REQUESTER,
-		);
-		return decision;
-	} finally {
-		imageJobLock.held = false;
-	}
+	return submitRootJob<
+		AutoUpdateDecision,
+		ReturnType<typeof imageJobRequest>,
+		ImageJobView
+	>({
+		db,
+		dir: jobsDir,
+		lock: imageJobLock,
+		locked: () => "busy",
+		queue: {
+			jobs: () => allImageJobs(jobsDir),
+			staleMs: IMAGE_JOB_STALE_MS,
+			busy: async (jobs) => {
+				const decision = decideAgentsAutoUpdate({
+					enabled,
+					now,
+					lastAttemptAt: await lastAttemptAt(db),
+					newer: newerCodingAgentsOf(
+						await readPublished(imagesDir),
+						await readJson(join(imagesDir, "coding-agents.json"), CodingAgentsFile),
+					),
+					jobs,
+				});
+				return decision === "start" ? null : { stop: decision };
+			},
+		},
+		prepare: async () =>
+			imageJobRequest({ kind: "agents-update" }, IMAGE_JOB_SYSTEM_REQUESTER, log),
+		done: () => "start",
+	});
 }
 
 /** Check now and every quarter hour; errors are logged, never thrown. */
@@ -129,7 +150,7 @@ export function startAgentsAutoUpdate(options: {
 	const { db, logger, jobsDir, imagesDir } = options;
 	const tick = async (): Promise<void> => {
 		try {
-			const decision = await runAgentsAutoUpdate(db, jobsDir, imagesDir);
+			const decision = await runAgentsAutoUpdate(db, jobsDir, imagesDir, logger);
 			if (decision === "start") logger.info("nightly coding agents update requested");
 		} catch (e) {
 			logger.error({ error: errorMessage(e) }, "coding agents auto-update error");

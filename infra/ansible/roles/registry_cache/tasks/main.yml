@@ -147,6 +147,9 @@
 - name: Look at the cache's file
   ansible.builtin.stat:
     path: "{{ registry_cache_image }}"
+    get_checksum: false
+    get_mime: false
+    get_attributes: false
   register: registry_cache_image_stat
 
 # Absent until the first run installs it, and then there is nothing to unmount.
@@ -274,6 +277,9 @@
     - name: Look at how much of the cache's file is reserved
       ansible.builtin.stat:
         path: "{{ registry_cache_image }}"
+        get_checksum: false
+        get_mime: false
+        get_attributes: false
       register: registry_cache_image_now
 
     - name: Reserve the whole cache file

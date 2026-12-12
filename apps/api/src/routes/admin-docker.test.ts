@@ -4,6 +4,7 @@
  * 0600, and a usage report that carries counts only.
  */
 import {
+	chmod,
 	mkdir,
 	mkdtemp,
 	readdir,
@@ -35,8 +36,10 @@ import {
 import { recordAudit } from "@portikus/db";
 import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
+import { sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { applyDefaultSeed } from "../docker/default-seed.js";
+import { failAuditFor } from "../testing/fail-audit.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 import { usageReport, usageWindowStart } from "./admin-docker.js";
 
@@ -412,7 +415,15 @@ dbDescribe("PUT /admin/docker/settings", () => {
 			.where("id", "=", 1)
 			.executeTakeFirstOrThrow();
 		expect(row.docker_ghcr_enabled).toBe(true);
-		expect(await dockerAudits()).toEqual([]);
+		// The row came first, so a failed row under the same action says it did not run.
+		const audits = await dockerAudits();
+		expect(audits.map((a) => a.result)).toEqual(["ok", "failed"]);
+		// Both rows carry the request's ID, so an auditor can pair them (SPEC.md 24.11).
+		const requestId = (audits[0]?.metadata as { requestId?: string } | undefined)
+			?.requestId;
+		expect(requestId).toEqual(expect.any(String));
+		expect(audits[1]?.metadata).toEqual({ requestId });
+		expect(audits[0]?.metadata).toMatchObject({ to: { ghcrEnabled: false } });
 	});
 
 	test("a field left out keeps its saved value", async () => {
@@ -452,7 +463,10 @@ dbDescribe("the Hub credential (ruling S5)", () => {
 		});
 		const audits = await dockerAudits();
 		expect(audits).toHaveLength(1);
-		expect(audits[0]?.metadata).toEqual({ change: "set" });
+		expect(audits[0]?.metadata).toEqual({
+			change: "set",
+			requestId: expect.any(String),
+		});
 		expect(JSON.stringify(audits)).not.toContain(TOKEN);
 		expect(JSON.stringify(audits)).not.toContain("portikuslab");
 	});
@@ -514,7 +528,10 @@ dbDescribe("the Hub credential (ruling S5)", () => {
 		expect((await requests()).map((f) => f.request)).toEqual([
 			{ kind: "remove-hub-credential" },
 		]);
-		expect((await dockerAudits())[0]?.metadata).toEqual({ change: "cleared" });
+		expect((await dockerAudits())[0]?.metadata).toEqual({
+			change: "cleared",
+			requestId: expect.any(String),
+		});
 	});
 });
 
@@ -1211,5 +1228,149 @@ dbDescribe("seed images matching the workspace image (issue #932)", () => {
 		await activeImage("2026.09.15", "v24.11.1", "Python 3.13.5");
 		expect(await startup()).toBe(false);
 		expect(await dockerAudits()).toEqual([]);
+	});
+});
+
+// The root helper may pick a request file up the moment it is renamed into
+// place, so the audit row comes first and every route shares one write lock
+// (SPEC.md section 24.11).
+const REQUEST_ROUTES = [
+	{
+		name: "PUT hub-credential",
+		method: "PUT",
+		url: "/admin/docker/hub-credential",
+		payload: { username: "portikuslab", token: TOKEN },
+		action: "docker.hub_credential",
+	},
+	{
+		name: "DELETE hub-credential",
+		method: "DELETE",
+		url: "/admin/docker/hub-credential",
+		payload: undefined,
+		action: "docker.hub_credential",
+	},
+	{
+		name: "POST cache/clear",
+		method: "POST",
+		url: "/admin/docker/cache/clear",
+		payload: undefined,
+		action: "docker.cache_clear_requested",
+	},
+	{
+		name: "PUT settings (GHCR switch)",
+		method: "PUT",
+		url: "/admin/docker/settings",
+		payload: { ghcrEnabled: false },
+		action: "docker.settings_changed",
+	},
+] as const;
+
+dbDescribe("the audit row comes before the helper's request file", () => {
+	test.each(REQUEST_ROUTES)(
+		"$name: a lost audit row leaves no request file behind",
+		async ({ method, url, payload, action }) => {
+			const undo = await failAuditFor(testDb.db, action);
+			try {
+				const res = await send(carol, method, url, payload);
+				expect(res.statusCode).toBeGreaterThanOrEqual(500);
+				expect(await readdir(jobsDir)).toEqual([]);
+				expect(await dockerAudits()).toEqual([]);
+			} finally {
+				await undo();
+			}
+		},
+	);
+
+	test("a lost audit row on the GHCR switch puts the switch back", async () => {
+		const undo = await failAuditFor(testDb.db, "docker.settings_changed");
+		try {
+			const res = await send(carol, "PUT", "/admin/docker/settings", {
+				ghcrEnabled: false,
+			});
+			expect(res.statusCode).toBeGreaterThanOrEqual(500);
+		} finally {
+			await undo();
+		}
+		const row = await testDb.db
+			.selectFrom("settings")
+			.select("docker_ghcr_enabled")
+			.where("id", "=", 1)
+			.executeTakeFirstOrThrow();
+		expect(row.docker_ghcr_enabled).toBe(true);
+	});
+
+	test("a lost audit row leaves no request file for the helper to run", async () => {
+		const undo = await failAuditFor(testDb.db, "docker.hub_credential");
+		try {
+			const res = await send(carol, "PUT", "/admin/docker/hub-credential", {
+				username: "portikuslab",
+				token: TOKEN,
+			});
+			expect(res.statusCode).toBeGreaterThanOrEqual(500);
+		} finally {
+			await undo();
+		}
+		expect(await readdir(jobsDir)).toEqual([]);
+		expect(await dockerAudits()).toEqual([]);
+	});
+
+	test("a request that cannot be written leaves the row, then a failed row under the same target", async () => {
+		await chmod(jobsDir, 0o500);
+		try {
+			const res = await send(carol, "PUT", "/admin/docker/hub-credential", {
+				username: "portikuslab",
+				token: TOKEN,
+			});
+			expect(res.statusCode).toBeGreaterThanOrEqual(500);
+		} finally {
+			await chmod(jobsDir, 0o700);
+		}
+		const rows = await dockerAudits();
+		expect(rows.map((r) => [r.action, r.result])).toEqual([
+			["docker.hub_credential", "ok"],
+			["docker.hub_credential", "failed"],
+		]);
+		const requestId = (rows[0]?.metadata as { requestId?: string } | undefined)
+			?.requestId;
+		expect(requestId).toEqual(expect.any(String));
+		expect(rows[0]?.metadata).toEqual({ change: "set", requestId });
+		expect(rows[1]?.metadata).toEqual({ requestId });
+		expect(JSON.stringify(rows)).not.toContain(TOKEN);
+	});
+
+	test.each(REQUEST_ROUTES)(
+		"$name: sweeps a temp request file a crash left behind, since it may hold the token",
+		async ({ method, url, payload }) => {
+			await writeFile(join(jobsDir, ".request-stale.tmp"), TOKEN);
+			const res = await send(carol, method, url, payload);
+			expect(res.statusCode).toBeLessThan(300);
+			expect((await readdir(jobsDir)).filter((n) => n.endsWith(".tmp"))).toEqual([]);
+		},
+	);
+
+	test("a second request while one is being written is refused with 409, and the lock is then free", async () => {
+		// Hold the first request inside its audit insert for a moment.
+		await sql`create or replace function slow_audit() returns trigger language plpgsql as $$
+			begin perform pg_sleep(0.6); return new; end $$`.execute(testDb.db);
+		await sql`create trigger slow_audit before insert on audit_events
+			for each row when (new.action = 'docker.hub_credential')
+			execute function slow_audit()`.execute(testDb.db);
+		try {
+			const results = await Promise.all([
+				send(carol, "DELETE", "/admin/docker/hub-credential"),
+				(async () => {
+					await new Promise((r) => setTimeout(r, 200));
+					return send(carol, "POST", "/admin/docker/cache/clear");
+				})(),
+			]);
+			expect(results.map((r) => r.statusCode)).toEqual([204, 409]);
+			expect(results[1]?.json().code).toBe("BUSY");
+			expect(await requests()).toHaveLength(1);
+		} finally {
+			await sql`drop trigger if exists slow_audit on audit_events`.execute(testDb.db);
+			await sql`drop function if exists slow_audit()`.execute(testDb.db);
+		}
+		const after = await send(carol, "POST", "/admin/docker/cache/clear");
+		expect(after.statusCode).toBe(202);
 	});
 });

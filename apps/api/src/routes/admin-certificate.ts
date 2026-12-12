@@ -10,6 +10,7 @@ import {
 	CertificateJobId,
 	CertificateJobRequest,
 	type CertificateJobRequestFile,
+	type CertificateJobView,
 	CertificatePreflightRequest,
 	type CertificateSettings,
 	type CertificateSettingsView,
@@ -18,7 +19,6 @@ import {
 	type DnsProvider,
 	isJobActive,
 } from "@portikus/contracts";
-import { recordAudit } from "@portikus/db";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import {
 	allJobs,
@@ -44,10 +44,10 @@ import { parseOr400, sendError } from "../http.js";
 import {
 	currentJob,
 	listDir,
-	removeStaleRequests,
-	sweepTempRequests,
+	type RootJobRequest,
+	submitRootJob,
 	tailLines,
-	writeRequestFile,
+	type WriteLock,
 } from "../job-files.js";
 
 const adminOnly = { preHandler: requireRole("administrator") };
@@ -192,8 +192,7 @@ export function registerAdminCertificateRoutes(
 	const jobsDir = config.CERTIFICATE_JOBS_DIR;
 	const statusDir = jobsDir ? certificateStatusDirOf(jobsDir) : null;
 	const siteName = new URL(config.PUBLIC_URL).hostname;
-	// One API process: this closes the gap between checking and writing.
-	let writing = false;
+	const lock: WriteLock = { held: false };
 
 	function off(reply: FastifyReply): boolean {
 		if (jobsDir) return false;
@@ -331,72 +330,74 @@ export function registerAdminCertificateRoutes(
 			);
 		}
 		const wanted = body.data;
-		if (writing) {
-			return sendError(reply, 409, "CERTIFICATE_JOB_BUSY", BUSY_MESSAGE);
-		}
-		writing = true;
-		try {
-			const jobs = await allJobs(jobsDir);
-			if (jobs.some((j) => isJobActive(j, CERTIFICATE_JOB_STALE_MS))) {
-				return sendError(reply, 409, "CERTIFICATE_JOB_BUSY", BUSY_MESSAGE);
-			}
-			await removeStaleRequests(jobsDir, jobs, CERTIFICATE_JOB_STALE_MS);
-			const status = await readCertificateStatus(statusDir);
-			if (wanted.kind === "rollback" && !status?.previousAvailable) {
-				return sendError(
-					reply,
-					409,
-					"CERTIFICATE_NO_PREVIOUS",
-					"There are no earlier certificate settings to roll back to.",
-				);
-			}
-			if (wanted.kind === "test" || wanted.kind === "apply") {
-				const refused = await refuseSettings(wanted.settings, status?.settings ?? null);
-				if (refused) {
-					return sendError(reply, refused.status, refused.code, refused.message);
+		const busy = () => sendError(reply, 409, "CERTIFICATE_JOB_BUSY", BUSY_MESSAGE);
+		return submitRootJob({
+			db,
+			dir: jobsDir,
+			lock,
+			locked: busy,
+			queue: {
+				jobs: () => allJobs(jobsDir),
+				staleMs: CERTIFICATE_JOB_STALE_MS,
+				busy: (jobs) =>
+					jobs.some((j) => isJobActive(j, CERTIFICATE_JOB_STALE_MS))
+						? { stop: busy() }
+						: null,
+			},
+			prepare: async () => {
+				const status = await readCertificateStatus(statusDir);
+				if (wanted.kind === "rollback" && !status?.previousAvailable) {
+					return {
+						stop: sendError(
+							reply,
+							409,
+							"CERTIFICATE_NO_PREVIOUS",
+							"There are no earlier certificate settings to roll back to.",
+						),
+					};
 				}
-			}
-
-			const id = randomUUID();
-			const requestedAt = new Date().toISOString();
-			const file: CertificateJobRequestFile = {
-				id,
-				requestedAt,
-				requestedBy: admin.id,
-				request: wanted,
-			};
-			// The row comes first: the root job may pick the file up at once, so
-			// no request it can run is ever without one (SPEC.md section 24.11).
-			await recordAudit(db, {
-				actor: `user:${admin.id}`,
-				target: id,
-				action: "certificate.job_requested",
-				result: "ok",
-				metadata: {
-					kind: wanted.kind,
-					...auditSummary("settings" in wanted ? wanted.settings : null),
-				},
-			});
-			// Owner-only, because it may hold secrets.
-			try {
-				await sweepTempRequests(jobsDir);
-				await writeRequestFile(jobsDir, file, 0o600);
-			} catch (error) {
-				// Under the same job ID, so the row above is not read as a job that ran.
-				await recordAudit(db, {
-					actor: `user:${admin.id}`,
-					target: id,
-					action: "certificate.job_requested",
-					result: "failed",
-					metadata: { kind: wanted.kind },
-				}).catch((e) =>
-					request.log.error({ err: e }, "could not audit a failed certificate request"),
-				);
-				throw error;
-			}
-			return reply.status(202).send(queuedView(id, requestedAt, wanted.kind));
-		} finally {
-			writing = false;
-		}
+				if (wanted.kind === "test" || wanted.kind === "apply") {
+					const refused = await refuseSettings(
+						wanted.settings,
+						status?.settings ?? null,
+					);
+					if (refused) {
+						return {
+							stop: sendError(reply, refused.status, refused.code, refused.message),
+						};
+					}
+				}
+				const file: CertificateJobRequestFile = {
+					id: randomUUID(),
+					requestedAt: new Date().toISOString(),
+					requestedBy: admin.id,
+					request: wanted,
+				};
+				const queued: RootJobRequest & { view: CertificateJobView } = {
+					file,
+					// Owner-only, because it may hold secrets.
+					mode: 0o600,
+					audit: {
+						actor: `user:${admin.id}`,
+						target: file.id,
+						action: "certificate.job_requested",
+						result: "ok",
+						metadata: {
+							kind: wanted.kind,
+							...auditSummary("settings" in wanted ? wanted.settings : null),
+						},
+					},
+					failedMetadata: { kind: wanted.kind },
+					logFailedAudit: (e) =>
+						request.log.error(
+							{ err: e },
+							"could not audit a failed certificate request",
+						),
+					view: queuedView(file.id, file.requestedAt, wanted.kind),
+				};
+				return queued;
+			},
+			done: ({ view }) => reply.status(202).send(view),
+		});
 	});
 }

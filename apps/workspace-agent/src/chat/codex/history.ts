@@ -92,7 +92,8 @@ function userMessage(id: string, item: unknown): ChatEventBody | null {
 	if (text === "" && attachments.length === 0) return null;
 	return {
 		type: "message",
-		id,
+		// The id the chat showed it under live, so a notice placed after it is found.
+		id: message.clientId ?? id,
 		role: "user",
 		markdown: text,
 		...(attachments.length > 0 ? { attachments } : {}),

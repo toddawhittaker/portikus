@@ -79,6 +79,7 @@ run_group() {
       check bash infra/tests/sign-in-trial-test.sh
       check bash infra/tests/oidc-mock-place-test.sh
       check bash infra/tests/load-test-override-test.sh
+      check bash infra/tests/deploy-app-test.sh
       ;;
     # Each suite stubs the system commands its job calls.
     python)

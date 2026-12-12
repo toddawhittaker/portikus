@@ -26,7 +26,7 @@ export function useEgress() {
 }
 
 /** True when another administrator changed the policy after this page loaded it. */
-function isStale(error: unknown): boolean {
+export function isStale(error: unknown): boolean {
 	return error instanceof ApiError && error.code === "EGRESS_VERSION_STALE";
 }
 

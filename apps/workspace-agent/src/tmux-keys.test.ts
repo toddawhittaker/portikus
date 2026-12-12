@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtemp, readFile, readlink, rm } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, readlink, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -20,9 +20,18 @@ const haveTmux = await run("tmux", ["-V"]).then(
 	() => true,
 	() => false,
 );
-// A socket of its own, so the session with the key is what starts the server.
-const SOCKET_NAME = `portikus-keys-${process.pid}`;
-const SERVER = { socketName: SOCKET_NAME, external: false };
+/**
+ * A socket for each test, so the session with the key is what starts the
+ * server. Out of workspaces tmux exits after its last session closes, and a
+ * client that reaches the socket while that server is still exiting fails
+ * with "server exited unexpectedly": the next test must not share it.
+ */
+const SOCKETS: string[] = [];
+function freshServer(): { socketName: string; external: false } {
+	const socketName = `portikus-keys-${process.pid}-${SOCKETS.length}`;
+	SOCKETS.push(socketName);
+	return { socketName, external: false };
+}
 
 let dir: string;
 
@@ -31,7 +40,9 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-	await run("tmux", ["-L", SOCKET_NAME, "kill-server"]).catch(() => undefined);
+	for (const socketName of SOCKETS) {
+		await run("tmux", ["-L", socketName, "kill-server"]).catch(() => undefined);
+	}
 	await rm(dir, { recursive: true, force: true });
 });
 
@@ -39,8 +50,31 @@ function key(prefix: string): string {
 	return `${prefix}${randomBytes(18).toString("hex")}`;
 }
 
-async function tmux(...args: string[]): Promise<string> {
-	return (await run("tmux", ["-L", SOCKET_NAME, ...args])).stdout.trim();
+async function tmux(
+	server: { socketName: string },
+	...args: string[]
+): Promise<string> {
+	return (await run("tmux", ["-L", server.socketName, ...args])).stdout.trim();
+}
+
+/**
+ * Stands in for the agent's Node in the chat host's command while `body`
+ * runs. The real command names the built `chat/main.js`, which the source tree
+ * lacks, so Node would exit within milliseconds and its environment could
+ * vanish between the two reads in `environOf`. The shell keeps the command's
+ * arguments in its own argv and lives until the session closes.
+ */
+async function withLiveChatHost<T>(body: () => Promise<T>): Promise<T> {
+	const host = join(dir, "chat-host");
+	await writeFile(host, "#!/bin/sh\nsleep 60\n");
+	await chmod(host, 0o755);
+	const node = process.execPath;
+	process.execPath = host;
+	try {
+		return await body();
+	} finally {
+		process.execPath = node;
+	}
 }
 
 /** Every process's command line on this machine. */
@@ -68,27 +102,44 @@ test.skipIf(!haveTmux)(
 	async () => {
 		const id = "00000000-0000-4000-8000-000000009501";
 		const name = `pk-${id}`;
+		const server = freshServer();
 		const claudeKey = key("sk-ant-test-");
 		const codexKey = key("sk-test-");
 		const log = join(dir, "argv.log");
 		const restore = await recordingTmux(log);
 		try {
-			await createSession(id, dir, dir, "dark", "UTC", SERVER, {
+			await createSession(id, dir, dir, "dark", "UTC", server, {
 				command: ["sleep", "60"],
 				institutionalEnv: { ANTHROPIC_API_KEY: claudeKey },
 			});
-			await tmux("set-option", "-t", name, "remain-on-exit", "on");
-			const first = await tmux("display-message", "-p", "-t", name, "#{pane_pid}");
+			await tmux(server, "set-option", "-t", name, "remain-on-exit", "on");
+			const first = await tmux(
+				server,
+				"display-message",
+				"-p",
+				"-t",
+				name,
+				"#{pane_pid}",
+			);
 			expect(await environOf(first, "sleep")).toContain(
 				`ANTHROPIC_API_KEY=${claudeKey}`,
 			);
-			expect(await tmux("show-environment", "-t", name, "ANTHROPIC_API_KEY")).toBe(
-				`ANTHROPIC_API_KEY=${claudeKey}`,
-			);
+			expect(
+				await tmux(server, "show-environment", "-t", name, "ANTHROPIC_API_KEY"),
+			).toBe(`ANTHROPIC_API_KEY=${claudeKey}`);
 			expect(await allArgv()).not.toContain(claudeKey);
 
-			await respawnChatHost(id, "codex", { OPENAI_API_KEY: codexKey }, SERVER);
-			const second = await tmux("display-message", "-p", "-t", name, "#{pane_pid}");
+			await withLiveChatHost(() =>
+				respawnChatHost(id, "codex", { OPENAI_API_KEY: codexKey }, server),
+			);
+			const second = await tmux(
+				server,
+				"display-message",
+				"-p",
+				"-t",
+				name,
+				"#{pane_pid}",
+			);
 			const environ = await environOf(second, "--agent=codex");
 			expect(environ).toContain(`OPENAI_API_KEY=${codexKey}`);
 			expect(environ).not.toContain(claudeKey);
@@ -97,7 +148,7 @@ test.skipIf(!haveTmux)(
 			expect(argv).not.toContain(codexKey);
 		} finally {
 			restore();
-			await closeSession(id, SERVER).catch(() => undefined);
+			await closeSession(id, server).catch(() => undefined);
 		}
 		// Not even for the moment a tmux client runs.
 		const calls = await readFile(log, "utf8");
@@ -111,20 +162,28 @@ test.skipIf(!haveTmux)(
 	"a working directory with quotes, a dollar sign and a tilde survives the trip",
 	async () => {
 		const id = "00000000-0000-4000-8000-000000009502";
+		const server = freshServer();
 		const odd = join(dir, `~it's $HOME "x" \\y`);
 		await run("mkdir", ["-p", odd]);
 		try {
-			const made = await createSession(id, odd, dir, "dark", "UTC", SERVER, {
+			const made = await createSession(id, odd, dir, "dark", "UTC", server, {
 				command: ["sleep", "60"],
 				institutionalEnv: { OPENAI_API_KEY: key("sk-test-") },
 			});
 			expect(made.cwd).toBe(odd);
 			// The directory the process runs in, not tmux's display of it: tmux
 			// 3.4 prints a backslash before each `$` in format output.
-			const pid = await tmux("display-message", "-p", "-t", `pk-${id}`, "#{pane_pid}");
+			const pid = await tmux(
+				server,
+				"display-message",
+				"-p",
+				"-t",
+				`pk-${id}`,
+				"#{pane_pid}",
+			);
 			expect(await readlink(`/proc/${pid}/cwd`)).toBe(odd);
 		} finally {
-			await closeSession(id, SERVER).catch(() => undefined);
+			await closeSession(id, server).catch(() => undefined);
 		}
 	},
 );
@@ -133,10 +192,11 @@ test.skipIf(!haveTmux)(
 	"a line break, which would end the command tmux reads, is refused",
 	async () => {
 		const id = "00000000-0000-4000-8000-000000009503";
+		const server = freshServer();
 		const broken = join(dir, "two\nlines");
 		await run("mkdir", ["-p", broken]);
 		await expect(
-			createSession(id, broken, dir, "dark", "UTC", SERVER, {
+			createSession(id, broken, dir, "dark", "UTC", server, {
 				command: ["sleep", "60"],
 				institutionalEnv: { OPENAI_API_KEY: key("sk-test-") },
 			}),

@@ -66,8 +66,8 @@
    which keeps 3:1 against the dialog in both themes (WCAG 1.4.11); the
    browser's own track is a faint grey in dark. In forced-colors mode the
    browser's own slider is used, so the system colours apply. */
-.pk-range {
-	--pk-range-fill: 50%;
+.pk-slider {
+	--pk-slider-fill: 50%;
 	appearance: none;
 	-webkit-appearance: none;
 	width: 12rem;
@@ -78,17 +78,17 @@
 	cursor: pointer;
 }
 
-.pk-range::-webkit-slider-runnable-track {
+.pk-slider::-webkit-slider-runnable-track {
 	height: 6px;
 	border-radius: 3px;
 	background: linear-gradient(
 		to right,
-		var(--accent) var(--pk-range-fill),
-		var(--line-strong) var(--pk-range-fill)
+		var(--accent) var(--pk-slider-fill),
+		var(--line-strong) var(--pk-slider-fill)
 	);
 }
 
-.pk-range::-webkit-slider-thumb {
+.pk-slider::-webkit-slider-thumb {
 	-webkit-appearance: none;
 	appearance: none;
 	width: 18px;
@@ -99,19 +99,19 @@
 	background: var(--accent);
 }
 
-.pk-range::-moz-range-track {
+.pk-slider::-moz-range-track {
 	height: 6px;
 	border-radius: 3px;
 	background: var(--line-strong);
 }
 
-.pk-range::-moz-range-progress {
+.pk-slider::-moz-range-progress {
 	height: 6px;
 	border-radius: 3px;
 	background: var(--accent);
 }
 
-.pk-range::-moz-range-thumb {
+.pk-slider::-moz-range-thumb {
 	width: 18px;
 	height: 18px;
 	border: 0;
@@ -120,7 +120,7 @@
 }
 
 @media (forced-colors: active) {
-	.pk-range {
+	.pk-slider {
 		appearance: auto;
 		-webkit-appearance: auto;
 	}

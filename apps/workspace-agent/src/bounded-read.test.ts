@@ -5,7 +5,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
-import { mkdir, mkdtemp, open, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, open, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
@@ -102,4 +102,23 @@ test("a file that grows after its size is checked stops one byte past the limit"
 		await handle.close();
 	}
 	expect(bytesRead).toBe(limit + 1);
+});
+
+test("noFollow refuses a symbolic link and still reads a plain file", async () => {
+	const target = join(dir, "link-target.txt");
+	await writeFile(target, "hi");
+	const link = join(dir, "link");
+	await symlink(target, link);
+	expect(await readBounded(link, 5, { noFollow: true })).toEqual({
+		status: "not-regular",
+	});
+	expect(await readBounded(target, 5, { noFollow: true })).toEqual({
+		status: "ok",
+		bytes: Buffer.from("hi"),
+	});
+	// Without the option a link is followed, as before.
+	expect(await readBounded(link, 5)).toEqual({
+		status: "ok",
+		bytes: Buffer.from("hi"),
+	});
 });

@@ -10,12 +10,17 @@ import type { IPty, spawn } from "node-pty";
 import { afterAll, afterEach, beforeAll, describe, expect, it, test, vi } from "vitest";
 import { type AttachOptions, attachExitReason, TerminalRegistry } from "./terminals.js";
 import { keepTmuxServerAlive } from "./test-support/tmux-keep-alive.js";
-import { claimWindowSize, createSession, killSession } from "./tmux.js";
+import { captureHistory, claimWindowSize, createSession, killSession } from "./tmux.js";
 
-// Calls through to the real function, so tests can count claims.
+// Calls through to the real functions, so tests can count claims and hold a
+// history capture open.
 vi.mock("./tmux.js", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("./tmux.js")>();
-	return { ...actual, claimWindowSize: vi.fn(actual.claimWindowSize) };
+	return {
+		...actual,
+		captureHistory: vi.fn(actual.captureHistory),
+		claimWindowSize: vi.fn(actual.claimWindowSize),
+	};
 });
 
 const run = promisify(execFile);
@@ -400,6 +405,51 @@ test.skipIf(!haveTmux)(
 				a.resize(120, 40);
 				expect(await windowSize(id)).toBe("120x40");
 			});
+		} finally {
+			registry.closeAll(id, 1000, "done");
+			await killSession(id, SERVER);
+		}
+	},
+);
+
+test.skipIf(!haveTmux)(
+	"a size the browser sends while the history capture runs sizes the window",
+	async () => {
+		// The browser sends its measured size straight after connecting, which
+		// is usually while the agent is still capturing the history (SPEC.md §9.7).
+		const id = makeId();
+		await createSession(id, homeDir, homeDir, "dark", "UTC", SERVER);
+		const { logger } = collectingLogger();
+		const registry = new TerminalRegistry(
+			homeDir,
+			logger as unknown as FastifyBaseLogger,
+			SERVER,
+		);
+		const actual = await vi.importActual<typeof import("./tmux.js")>("./tmux.js");
+		let release = () => {};
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let started = () => {};
+		const capturing = new Promise<void>((resolve) => {
+			started = resolve;
+		});
+		vi.mocked(captureHistory).mockImplementationOnce(async (...args) => {
+			started();
+			await gate;
+			return actual.captureHistory(...args);
+		});
+		const socket = new FakeSocket();
+		try {
+			const attached = registry.attach(id, socket as unknown as WebSocket, {
+				cols: 12,
+				rows: 6,
+			});
+			await capturing;
+			socket.resize(100, 30);
+			release();
+			await attached;
+			await vi.waitFor(async () => expect(await windowSize(id)).toBe("100x30"));
 		} finally {
 			registry.closeAll(id, 1000, "done");
 			await killSession(id, SERVER);

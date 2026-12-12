@@ -8,7 +8,7 @@ import {
 import { Button, Dialog, DialogRoot, TextField, useToast } from "@portikus/ui";
 import { type KeyboardEvent, useState } from "react";
 import { announced } from "../../common/announced.js";
-import { egressErrorText, useEgressWrite } from "./queries.js";
+import { egressErrorText, isStale, useEgressWrite } from "./queries.js";
 
 /** What the dialog starts with: an existing entry to edit, or a new one. */
 export interface EntryDraft {
@@ -37,12 +37,15 @@ export function entryLabelError(label: string): string | null {
 export function EntryDialog({
 	draft,
 	version,
+	onStale,
 	onClose,
 	onSaved,
 	returnFocusTo,
 }: {
 	draft: EntryDraft;
 	version: number;
+	/** The save was refused as stale: the owner moves `version` to the reloaded policy's. */
+	onStale: () => void;
 	onClose: () => void;
 	onSaved: () => void;
 	returnFocusTo: () => HTMLElement | null;
@@ -73,6 +76,9 @@ export function EntryDialog({
 						title: editing ? "Entry saved" : `${value.trim().toLowerCase()} added`,
 					});
 					onSaved();
+				},
+				onError: (failure) => {
+					if (isStale(failure)) onStale();
 				},
 			},
 		);

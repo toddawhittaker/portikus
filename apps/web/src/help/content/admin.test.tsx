@@ -163,3 +163,47 @@ test("the AI topic explains coding agent keys", () => {
 		"A student who lets a live-help helper type gives that helper the key",
 	);
 });
+
+test("the Root shell topic says every shell asks for the second factor", () => {
+	expect(topicText("admin-shell")).toContain(
+		"Every shell you open asks for your second factor first, even if you confirmed one a moment ago.",
+	);
+});
+
+test("the Resource guard topic names each field with its default", () => {
+	const text = topicText("admin-guard");
+	for (const field of [
+		"Measuring period",
+		"Heavy CPU use",
+		"Speed while slowed",
+		"High memory",
+		"Quiet time",
+		"Quiet means under",
+		"Slowdowns before a hold",
+		"Hold period",
+		"Save resource guard",
+	]) {
+		expect(text).toContain(field);
+	}
+});
+
+test("the Settings topic names the voice switch and the languages that always have code help", () => {
+	const text = topicText("admin-settings");
+	expect(text).toContain("Allow voice input");
+	expect(text).toContain("HTML, CSS and JSON always have code help");
+});
+
+test("the AI topic covers Alert explanations and says the button is I have read this", () => {
+	const text = topicText("admin-ai");
+	expect(text).toContain("I have read this");
+	expect(text).toContain("Explain alerts");
+	expect(text).toContain("Most explanations a day");
+	expect(text).toContain("Add explanations to email and Pushover alerts");
+});
+
+test("the Sign-in topic says how to close and reopen a course", () => {
+	const text = topicText("admin-signin");
+	expect(text).toContain("Close, or Reopen once it is closed");
+	expect(text).toContain("Close course or Reopen course");
+	expect(text).toContain("Your course has ended");
+});

@@ -39,9 +39,11 @@ host facts itself.
   already backed up and already guarded.
 - Nothing outside the platform can alert on these numbers. An operator has
   to open the administrator page.
-- `audit_events` grows without a limit; the throttle and the indexes from
-  migration 0014 keep that manageable for the pilot, and retention is
-  issue #1245.
+- `audit_events` grew without a limit at first; the throttle and the indexes
+  from migration 0014 kept that manageable for the pilot. A daily worker
+  sweep now deletes rows older than 365 days (see the note at the end).
 - OpenTelemetry export is worth adding when a second VM or an external
   monitor exists. The samples and counts would then feed it rather than be
   replaced by it.
+
+**Amended 2026-12-11:** the audit table is pruned. The worker deletes `audit_events` rows older than 365 days once a day, in batches, through a database function that fixes the 365 days itself (`apps/worker/src/audit-retention.ts`; SPEC.md section 25.10), and an administrator's retention hold stops it.

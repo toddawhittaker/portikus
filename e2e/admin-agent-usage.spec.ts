@@ -103,6 +103,62 @@ test("the Agent usage tab lists each person and agent, with a period choice", as
 	await expect(openToggletip(page)).toContainText("not what a subscription pays");
 });
 
+/**
+ * SPEC.md section 25.8 (WCAG 2.4.7, 2.5.8): when the rows stack, the help on
+ * the cost and cache columns stays on screen where a finger or a key reaches
+ * it, and opens.
+ */
+for (const colorScheme of ["dark", "light"] as const) {
+	test(`the column help stays reachable when the usage rows stack (${colorScheme})`, async ({
+		page,
+		browser,
+	}) => {
+		await seedUsage(browser);
+		await page.setViewportSize({ width: 375, height: 800 });
+		await page.emulateMedia({ colorScheme });
+		await loginAs(page, "carol");
+		await page.goto("/admin/agents");
+
+		const people = page.getByTestId("agent-usage-users");
+		for (const name of ["Estimated API cost", "Cache tokens"]) {
+			const help = people.getByRole("button", { name: `About ${name}` });
+			await help.scrollIntoViewIfNeeded();
+			const box = await help.boundingBox();
+			expect(box, `${name} help has a box`).not.toBeNull();
+			expect(box?.width ?? 0, `${name} help width`).toBeGreaterThanOrEqual(24);
+			expect(box?.height ?? 0, `${name} help height`).toBeGreaterThanOrEqual(24);
+			expect(
+				box?.x ?? -1,
+				`${name} help starts inside the window`,
+			).toBeGreaterThanOrEqual(0);
+			expect(
+				(box?.x ?? 0) + (box?.width ?? 0),
+				`${name} help ends inside the window`,
+			).toBeLessThanOrEqual(375);
+			// A pointer lands on the button itself: nothing clips or covers it.
+			const hit = await help.evaluate((button) => {
+				const rect = button.getBoundingClientRect();
+				const top = document.elementFromPoint(
+					rect.left + rect.width / 2,
+					rect.top + rect.height / 2,
+				);
+				return top !== null && button.contains(top);
+			});
+			expect(hit, `${name} help is not clipped`).toBe(true);
+		}
+
+		// The keyboard reaches it too, and it opens.
+		const cost = people.getByRole("button", { name: "About Estimated API cost" });
+		await cost.focus();
+		await expect(cost).toBeFocused();
+		await page.keyboard.press("Enter");
+		await expect(openToggletip(page)).toContainText("not what a subscription pays");
+		await page.screenshot({
+			path: `screenshots/agent-usage-help-375-${colorScheme}.png`,
+		});
+	});
+}
+
 test("the Built-in assistant section shows the month against the cap and each person's use", async ({
 	page,
 	browser,

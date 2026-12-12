@@ -3,7 +3,15 @@
  * Administrator-only and CSRF-checked; the API writes nothing but one
  * request file, and refuses a second request while one waits or runs.
  */
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+	chmod,
+	mkdir,
+	mkdtemp,
+	readdir,
+	readFile,
+	rm,
+	writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -22,7 +30,9 @@ import {
 import { createTestDb, dbDescribe, hasTestDb, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { imageJobLock } from "../image/image-jobs.js";
 import { tailLines } from "../job-files.js";
+import { failAuditFor } from "../testing/fail-audit.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 
 // A pass-through spy, so a test can see the order the route reads files in.
@@ -448,6 +458,38 @@ dbDescribe("POST /admin/image/jobs", () => {
 		expect(status.json().job.state).toBe("queued");
 	});
 
+	test("a lost audit row leaves no request file for the root job to run", async () => {
+		const undo = await failAuditFor(testDb.db, "image.job_requested");
+		try {
+			const res = await send(carol, "POST", "/admin/image/jobs", { kind: "fetch" });
+			expect(res.statusCode).toBeGreaterThanOrEqual(500);
+		} finally {
+			await undo();
+		}
+		expect(await readdir(jobsDir)).toEqual([]);
+		expect(await audits("image.job_requested")).toEqual([]);
+	});
+
+	test("a request that cannot be written leaves the row, then a failed row for the same job", async () => {
+		await chmod(jobsDir, 0o500);
+		try {
+			const res = await send(carol, "POST", "/admin/image/jobs", { kind: "fetch" });
+			expect(res.statusCode).toBeGreaterThanOrEqual(500);
+		} finally {
+			await chmod(jobsDir, 0o700);
+		}
+		const rows = await audits("image.job_requested");
+		expect(rows.map((r) => r.result)).toEqual(["ok", "failed"]);
+		expect(rows[1]?.target).toBe(rows[0]?.target);
+	});
+
+	test("sweeps a temp request file a crash left behind before writing", async () => {
+		await writeFile(join(jobsDir, ".request-stale.tmp"), "{}");
+		const res = await send(carol, "POST", "/admin/image/jobs", { kind: "fetch" });
+		expect(res.statusCode).toBe(202);
+		expect((await readdir(jobsDir)).filter((n) => n.endsWith(".tmp"))).toEqual([]);
+	});
+
 	test("refuses a second request while one is queued", async () => {
 		expect(
 			(await send(carol, "POST", "/admin/image/jobs", { kind: "fetch" })).statusCode,
@@ -472,6 +514,22 @@ dbDescribe("POST /admin/image/jobs", () => {
 		const res = await send(carol, "POST", "/admin/image/jobs", { kind: "fetch" });
 		expect(res.statusCode).toBe(202);
 		expect(await requestFiles()).toEqual([`request-${res.json().id}.json`]);
+	});
+
+	test("refuses a request while another is being written", async () => {
+		imageJobLock.held = true;
+		try {
+			const res = await send(carol, "POST", "/admin/image/jobs", { kind: "fetch" });
+			expect(res.statusCode).toBe(409);
+			expect(res.json()).toEqual({
+				code: "IMAGE_JOB_BUSY",
+				message: "An image job is already waiting or running.",
+			});
+		} finally {
+			imageJobLock.held = false;
+		}
+		expect(await requestFiles()).toHaveLength(0);
+		expect(await audits("image.job_requested")).toEqual([]);
 	});
 
 	test("refuses a request while a job runs", async () => {

@@ -3,25 +3,11 @@
  * whole and owner-only, status is read back without the request body, and
  * the audit rows never carry a secret (SPEC.md 24.8, 24.11).
  */
-import {
-	chmod,
-	mkdir,
-	mkdtemp,
-	readdir,
-	readFile,
-	rm,
-	stat,
-	writeFile,
-} from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-	SITE_JOB_STALE_MS,
-	SiteJobRequest,
-	type SiteJobView,
-} from "@portikus/contracts";
+import { SITE_JOB_STALE_MS, type SiteJobView } from "@portikus/contracts";
 import { createTestDb, dbDescribe, hasTestDb, type TestDb } from "@portikus/db/testing";
-import { sql } from "kysely";
 import {
 	afterAll,
 	afterEach,
@@ -30,15 +16,12 @@ import {
 	describe,
 	expect,
 	test,
-	vi,
 } from "vitest";
-import { failAuditFor } from "../testing/fail-audit.js";
 import {
 	allSiteJobs,
 	noteSiteJobsFinished,
 	queuedView,
 	readSiteJob,
-	requestSiteJob,
 	requestSummary,
 	siteJobBlock,
 	siteJobLog,
@@ -47,7 +30,7 @@ import { readSiteView } from "./view.js";
 
 const ID = "11111111-2222-4333-8444-555555555555";
 const SECRET = "s".repeat(24);
-const silent = { error: () => {} };
+const _silent = { error: () => {} };
 
 let dir: string;
 
@@ -219,105 +202,6 @@ dbDescribe("with the database", () => {
 	beforeEach(async () => {
 		await testDb.truncate();
 	});
-
-	test("requestSiteJob writes one 0600 request the job's schema accepts, and a secret-free audit row", async () => {
-		const queued = await requestSiteJob(testDb.db, dir, "user:admin", silent, {
-			kind: "signin",
-			provider: "oidc",
-			oidcIssuer: "https://login.example.edu/realms/main",
-			clientId: "portikus",
-			clientSecret: SECRET,
-		});
-		expect(queued).toMatchObject({ state: "queued", kind: null });
-		const names = (await readdir(dir)).filter((n) => n !== "status");
-		expect(names).toEqual([`request-${queued.id}.json`]);
-		const path = join(dir, `request-${queued.id}.json`);
-		expect((await stat(path)).mode & 0o777).toBe(0o600);
-		const parsed = SiteJobRequest.parse(JSON.parse(await readFile(path, "utf8")));
-		expect(parsed).toMatchObject({ version: 1, id: queued.id, kind: "signin" });
-
-		const rows = await testDb.db
-			.selectFrom("audit_events")
-			.selectAll()
-			.where("action", "=", "site.job_requested")
-			.execute();
-		expect(rows).toHaveLength(1);
-		expect(rows[0]).toMatchObject({ actor: "user:admin", target: queued.id });
-		expect(JSON.stringify(rows[0])).not.toContain(SECRET);
-		expect((await allSiteJobs(dir)).map((j) => j.id)).toEqual([queued.id]);
-	});
-
-	test("a sign-in, trust or address request whose audit row fails publishes no file", async () => {
-		const restore = await failAuditFor(testDb.db, "site.job_requested");
-		try {
-			await expect(
-				requestSiteJob(testDb.db, dir, "user:admin", silent, {
-					kind: "signin",
-					provider: "dex",
-					clientSecret: null,
-				}),
-			).rejects.toThrow(/audit refused/);
-		} finally {
-			await restore();
-		}
-		expect((await readdir(dir)).filter((n) => n !== "status")).toEqual([]);
-	});
-
-	// Root writes through the mode, so the failure cannot be staged as root.
-	test.skipIf(process.getuid?.() === 0)(
-		"a request file that cannot be written is audited as failed under the same job",
-		async () => {
-			await chmod(dir, 0o500);
-			try {
-				await expect(
-					requestSiteJob(testDb.db, dir, "user:admin", silent, {
-						kind: "rollback",
-						trialId: ID,
-					}),
-				).rejects.toThrow();
-			} finally {
-				await chmod(dir, 0o700);
-			}
-			const rows = await testDb.db
-				.selectFrom("audit_events")
-				.select(["target", "result"])
-				.where("action", "=", "site.job_requested")
-				.orderBy("id")
-				.execute();
-			expect(rows.map((r) => r.result)).toEqual(["ok", "failed"]);
-			expect(rows[1]?.target).toBe(rows[0]?.target);
-		},
-	);
-
-	// The job never ran, but its failed row is lost too: say so in the log.
-	test.skipIf(process.getuid?.() === 0)(
-		"a failed row that cannot be written either is logged, never thrown",
-		async () => {
-			await sql`create function refuse_failed() returns trigger language plpgsql as $$
-				begin raise exception 'audit refused'; end $$`.execute(testDb.db);
-			await sql`create trigger refuse_failed before insert on audit_events
-				for each row when (new.result = 'failed')
-				execute function refuse_failed()`.execute(testDb.db);
-			await chmod(dir, 0o500);
-			const log = { error: vi.fn() };
-			try {
-				await expect(
-					requestSiteJob(testDb.db, dir, "user:admin", log, {
-						kind: "rollback",
-						trialId: ID,
-					}),
-				).rejects.toThrow(/EACCES/);
-			} finally {
-				await chmod(dir, 0o700);
-				await sql`drop trigger refuse_failed on audit_events`.execute(testDb.db);
-				await sql`drop function refuse_failed()`.execute(testDb.db);
-			}
-			expect(log.error).toHaveBeenCalledOnce();
-			expect(log.error.mock.calls[0]?.[1]).toBe(
-				"could not audit a failed site job request",
-			);
-		},
-	);
 
 	test("site.job_finished is written once per ended job, even for concurrent callers", async () => {
 		const ended = job({ kind: "address", state: "reverted", code: "trial_expired" });

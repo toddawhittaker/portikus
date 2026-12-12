@@ -765,8 +765,10 @@ Portikus never stores or logs a password. Each action writes an audit row
 **The users file is retired.** Early versions kept Dex's accounts in a
 users file on the host and managed them with `make users-*`. The first
 `make configure-vm` of a later release imports that file once, when it
-exists (`PORTIKUS_USERS_FILE`, by default
-`~/.config/portikus/users.json`) and Dex's storage holds no passwords. It
+exists (`PORTIKUS_USERS_FILE`; `~/.config/portikus/users.json` only
+under `TOFU_ENV=dev-libvirt`, the retired pilot's environment, because the
+default rehearsal environment sets it to `/nonexistent` and imports
+nothing) and Dex's storage holds no passwords. It
 keeps each password's hash and user ID, so every account keeps its `sub`
 and its workspace, and an administrator or instructor in the file becomes
 a stored grant. A later run prints "Dex already holds N passwords;
@@ -1040,9 +1042,12 @@ change it.
 Dex has no lockout, so the API slows repeated sign-ins from one address
 (`apps/api/src/signin-throttle.ts`):
 
-- Sign-in starts: 150 a minute per address. Only `/auth/login` and
-  `/lti/login` count, so each sign-in is one start, and a lecture of 100
-  behind one address fits.
+- Sign-in starts: 150 a minute per address. `/auth/login` and
+  `/lti/login` each count one start. A second count of the same size
+  covers the page Dex shows for a connector (such as `/dex/auth/local`),
+  which Caddy asks the API about before it forwards the request. Each
+  sign-in begins at exactly one of them, and a lecture of 100 behind one
+  address fits.
 - Anonymous requests: 600 a minute per address on every route that needs
   no session, including the callback, the LTI launch and each Dex page
   (an IPv6 /64 is one address). One sign-in makes about five, so a class
@@ -1051,9 +1056,14 @@ Dex has no lockout, so the API slows repeated sign-ins from one address
   drop-in, as below. Made-up preview cookies at `/preview/authorize` have
   their own count of the same size, which refuses only that route.
 - Dex password posts, to Dex's own form or the LDAP connector's: 30 per
-  10 minutes per address, and 300 per 10 minutes for everyone together.
-  Caddy asks the API before each post reaches Dex. Attempts one address has already had refused do not count
-  toward the shared 300, so one address cannot lock out the class.
+  10 minutes per address. Caddy asks the API before each post reaches
+  Dex. There is no count for everyone together, so one address's
+  failures never refuse another.
+- Wrong passwords: 10 per account in 10 minutes, whatever address they
+  come from. A browser that has signed in to the account before carries
+  the known-device cookie and is exempt from this count (the address
+  count above still applies to it). A post that was not a wrong password
+  is given back and does not count.
 
 Caddy also lets only the Dex paths a sign-in uses reach Dex: `/dex/auth*`,
 `/dex/token`, `/dex/userinfo`, `/dex/keys`, `/dex/.well-known/*`,
@@ -1218,8 +1228,14 @@ Portikus in a new tab** button, which works, but costs the student a click.
 
 ### The platforms file
 
-The registered platforms live in `~/.config/portikus/lti-platforms.json`
-on the host (Makefile `PORTIKUS_LTI_PLATFORMS_FILE`). It holds no secret.
+The registered platforms live in a file on the host, named by the
+Makefile's `PORTIKUS_LTI_PLATFORMS_FILE`. Under the default rehearsal
+environment (`TOFU_ENV=rehearsal-libvirt`) that is
+`~/.local/state/portikus/rehearsal-libvirt/lti-platforms.json`, which
+`make rehearsal-up` writes; `~/.config/portikus/lti-platforms.json` is the
+retired pilot's default (`TOFU_ENV=dev-libvirt`). On a server installed
+with apt, the file is the one `portikus.yaml` names (below). It holds no
+secret.
 
 ```json
 { "version": 1,
@@ -1410,38 +1426,25 @@ id to the file. For `keyset_unavailable`, check the egress allow list.
 
 ### Trying it with the mock LMS
 
-A mock LMS runs on the host, never on the VM. It listens on port 8765 at
-`127.0.0.1`, the host's address on the VM network (`10.100.0.1`), and the
-host's LAN address (`HOST_IP`, the address in the public site's name),
-and registers itself at the LAN address. A platform's URLs must be
-reachable both by the user's browser, which is redirected to its login
-page, and by the API on the VM, which fetches its keyset. A real LMS on
-the internet meets that; the mock must use an address the browser can
-reach, so `10.100.0.1` would work only from a browser on this host.
-Override it with `MOCK_LMS_HOST`. Anyone who can reach the mock can launch
-as anyone, so it is trusted only while it is registered.
+A mock LMS runs on the host, never on the VM. Anyone who can reach it can
+launch as anyone, so it is trusted only while it is registered.
 
-1. In one terminal, start it and leave it running:
+Under the default rehearsal environment (`TOFU_ENV=rehearsal-libvirt`) the
+mock is served over https on port 8766, bound to `127.0.0.1` and the
+host's address on the rehearsal network (`MOCK_LMS_BRIDGE_IP`, the first
+address of that network). `make rehearsal-up` registers it in the
+rehearsal's own platforms file (`make rehearsal-lti`). Its https
+certificate comes from the VM's Caddy root, so `make mock-lms` does not
+run there: it exits at once, saying that `make smoke-test
+TOFU_ENV=rehearsal-libvirt` starts the mock. The smoke test's LTI block
+starts it, launches through it, and stops it when the run ends. Run that
+block to see a launch; there is no hand-driven walk-through on the
+rehearsal VM.
 
-   ```
-   make mock-lms
-   ```
-
-2. In another, register it. This adds a `mock-lms` entry to the platforms
-   file and applies only the LTI tasks:
-
-   ```
-   make lti-mock-register
-   ```
-
-3. Open `http://<HOST_IP>:8765` (the host's LAN address). Pick a person, a course and
-   whether to launch inside a frame, then launch. Launch as Sam Student,
-   then as Ivy Instructor, and open the Course page.
-4. When done, stop trusting it, then stop `make mock-lms` with Ctrl-C:
-
-   ```
-   make lti-mock-unregister
-   ```
+The older hand-driven walk-through, with `make mock-lms` running in a
+terminal over plain http on port 8765 at the host's LAN address
+(`MOCK_LMS_HOST`, `HOST_IP` by default), belongs to the retired pilot
+VM and works only with `TOFU_ENV=dev-libvirt`.
 
 On a server installed with apt, `make lti-mock-register` needs the
 `portikus_lti_platforms_file` line in `/etc/portikus/portikus.yaml`
@@ -1452,7 +1455,8 @@ no manual step for the LTI checks.
 
 While the mock is registered, `make security-test` prints a warning
 naming it, and the smoke test reports it. Users created by mock launches
-stay in the database, under the issuer `lti:http://<MOCK_LMS_HOST>:8765`.
+stay in the database, under the issuer `lti:` followed by the mock's URL, `https://<MOCK_LMS_BRIDGE_IP>:8766`
+on the rehearsal VM.
 
 ## Linking a course account to an SSO account
 

@@ -11,17 +11,16 @@ import {
 	SiteJobStatusFile,
 	type SiteJobView,
 } from "@portikus/contracts";
-import { type Database, recordAudit } from "@portikus/db";
+import type { Database } from "@portikus/db";
 import type { FastifyBaseLogger } from "fastify";
 import type { Kysely } from "kysely";
 import { recordAuditOnce } from "../audit-once.js";
 import {
 	fileTime,
 	listDir,
+	type RootJobRequest,
 	readJson,
-	sweepTempRequests,
 	tailLines,
-	writeRequestFile,
 } from "../job-files.js";
 
 /**
@@ -155,43 +154,31 @@ export function requestSummary(body: SiteJobBody): Record<string, unknown> {
 }
 
 /**
- * Write a request file for the root job and its `site.job_requested` audit
- * row. The caller checks {@link siteJobBlock} first under its own write lock.
+ * The request file for the root job and its `site.job_requested` rows, for
+ * `submitRootJob` under the site write lock.
  */
-export async function requestSiteJob(
-	db: Kysely<Database>,
-	dir: string,
+export function siteJobRequest(
 	actor: string,
 	log: Pick<FastifyBaseLogger, "error">,
 	body: SiteJobBody,
-): Promise<SiteJobView> {
+): RootJobRequest & { view: SiteJobView } {
 	const id = randomUUID();
 	const requestedAt = new Date().toISOString();
-	const file = { ...body, version: 1, id, requestedAt } as SiteJobRequest;
-	// The row comes first: the root job may pick the file up at once, so no
-	// request it can run is ever without one (SPEC.md section 24.11).
-	await recordAudit(db, {
-		actor,
-		target: id,
-		action: "site.job_requested",
-		result: "ok",
-		metadata: requestSummary(body),
-	});
-	try {
-		await sweepTempRequests(dir);
-		await writeRequestFile(dir, file, REQUEST_MODE);
-	} catch (error) {
-		// Under the same job ID, so the row above is not read as a job that ran.
-		await recordAudit(db, {
+	return {
+		file: { ...body, version: 1, id, requestedAt } as SiteJobRequest,
+		mode: REQUEST_MODE,
+		audit: {
 			actor,
 			target: id,
 			action: "site.job_requested",
-			result: "failed",
-			metadata: { kind: body.kind },
-		}).catch((e) => log.error({ err: e }, "could not audit a failed site job request"));
-		throw error;
-	}
-	return queuedView(id, requestedAt);
+			result: "ok",
+			metadata: requestSummary(body),
+		},
+		failedMetadata: { kind: body.kind },
+		logFailedAudit: (e) =>
+			log.error({ err: e }, "could not audit a failed site job request"),
+		view: queuedView(id, requestedAt),
+	};
 }
 
 /** Write `site.job_finished` the first time the API sees each job end (SPEC.md 24.11). */

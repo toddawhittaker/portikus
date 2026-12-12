@@ -2,6 +2,7 @@ import { requireUser } from "@portikus/auth";
 import {
 	ChecksResponse,
 	type CourseSharesResponse,
+	MAX_DIFF_REPLY_BYTES,
 	NO_LINKS_QUERY,
 	ProjectPath,
 	type SharedChecksResponse,
@@ -274,6 +275,8 @@ export function registerCourseShareRoutes(
 					agentUrl(scope.slug, "git/diff", { path, ...NO_LINKS }),
 					SharedGitDiffResponse,
 					AbortSignal.timeout(GIT_DIFF_BUDGET_MS),
+					undefined,
+					MAX_DIFF_REPLY_BYTES,
 				);
 				if (!diff) return;
 				// A rename from a secret would show the secret's old content.

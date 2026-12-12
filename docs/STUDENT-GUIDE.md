@@ -147,6 +147,12 @@ Typing `exit` closes it.
   and saved files there are removed after 7 days. Content dragged from
   other pages is ignored. A name with a control character, or a file over
   50 MiB, is refused.
+- Each terminal zooms on its own, from 50% to 300%. Hold **Ctrl** (**Cmd**
+  on a Mac) and turn the mouse wheel over a terminal, pinch on a trackpad,
+  or use the zoom buttons in its title bar; the percentage between them
+  goes back to 100%. A terminal leaves **Ctrl+=** and **Ctrl+-** to the
+  shell. Portikus saves the zoom with your settings, so it comes back after
+  a reload, a restarted workspace or in another browser.
 - When an agent in another tab finishes or needs you, a message pops up.
   **F8** moves to the newest one, even from inside a terminal.
 - After the workspace stops or restarts, an old terminal says it ended.
@@ -154,13 +160,19 @@ Typing `exit` closes it.
 
 ### Voice input
 
-You can talk instead of typing. Hold down the microphone button in a
-terminal's title bar, or hold **Alt+Shift+M** while the terminal has the
+You can talk instead of typing, in a terminal, in the editor and in a
+chat's message box. Hold down the microphone button, or hold
+**Alt+Shift+M** while the terminal, the editor or the message box has the
 keyboard, and speak. Listening stops when you let go. With the keyboard on
-the microphone button, holding Space or Enter works too. The words appear
-at the bottom of the terminal as they are heard, then are typed at the
-prompt. Voice input never presses Enter, so check the text and press Enter
-yourself.
+the microphone button, holding Space or Enter works too. In a terminal the
+button is in the title bar, and the words appear at the bottom of the
+terminal as they are heard, then are typed at the prompt. In the editor
+the button is in the file's header line, and each phrase is put in the
+file at the cursor, replacing any selection, and marks the file unsaved
+as typing does. There is no microphone on a file you can only look at, such
+as an image, a CSV table or a diff. In a chat the button is beside Send, and the words
+go into the message box. Voice input never presses Enter or sends a
+message, so check the text and send it yourself.
 
 Your browser does the listening, not Portikus. The audio goes to your
 browser maker's speech service: Google for Chrome, Microsoft for Edge, and
@@ -175,10 +187,13 @@ time, the browser asks to use your microphone.
 ## Claude Code and Codex
 
 Claude Code and Codex are coding agents: programs that read your code, run
-commands and change files when you ask them in plain language. Sign in to
-each one inside the workspace, as you would on your own computer. Portikus
-never sees your sign-in. If a GUI chat finds you are not signed in, a
-warning above its message box says so. Choose **Open Claude Code (TUI)** or
+commands and change files when you ask them in plain language. If your
+administrator has issued you a coding-agent key, Claude Code and Codex in
+your own workspace use it, so you do not need to sign in to your own
+account. A shared key is never placed in a workspace. Without one, sign in
+to each agent inside the workspace, as you would on your own computer.
+Portikus never sees your sign-in. If a GUI chat finds you are not signed
+in, a warning above its message box says so. Choose **Open Claude Code (TUI)** or
 **Open Codex (TUI)**, sign in in the terminal tab that opens, then choose
 **Check again**. You can still send a message while the warning shows.
 
@@ -668,11 +683,22 @@ Open **Settings** from the menu under your name. Your settings follow you to
 any browser you sign in from.
 
 - **Profile** shows what your institution's sign-in provides, and lets you
-  add a picture and links.
-- **Preferences** covers the color scheme, editor auto-save and word wrap,
-  terminal colors, desktop notifications for coding agents, accessibility
-  (screen reader mode, voice input, and the read-aloud volume and speed),
-  and your workspace's timezone.
+  add a picture and links. Under **Linked accounts**, a course sign-in can
+  join your single sign-on (SSO) account: if you opened Portikus from your
+  course and also sign in with your institution's SSO, choose **Link to my
+  SSO account** and finish signing in in the new tab. Your course then opens
+  your SSO account and its workspace. The course account's workspace is
+  archived, not deleted. The button is there only for a short time after
+  you open Portikus from the course; if it is gone, open Portikus from the
+  course again. In an SSO account, the same section lists each linked course
+  sign-in with an **Unlink** button, and your next launch from that course
+  opens the course account again.
+- **Preferences** covers the color scheme and the editor color scheme (the
+  editor's colors; light or dark still follows the color scheme), editor
+  auto-save, its delay and word wrap, terminal colors, desktop
+  notifications for coding agents, accessibility (screen reader mode,
+  voice input, and the read-aloud volume and speed), and your workspace's
+  timezone.
 - **Password** appears when your account has a Portikus password, and
   changes it.
 - **Two-factor sign-in** appears with Password. It lists your sign-in
@@ -694,8 +720,8 @@ download your projects. The email says nothing else. Portikus deletes your
 work only after sending that email and waiting 30 days, and never without
 it. If you join a new course before then, nothing is deleted.
 
-Once your courses have closed, signing in shows a **Course closed** page
-instead of your workspace. It lists your projects, archived ones included,
+Once your courses have closed, signing in shows a **Your course has ended**
+page instead of your workspace. It lists your projects, archived ones included,
 with a **Download** button for each, which gives you a zip. There is no
 terminal, editor or chat there. Download what you want to keep before the
 date in the email.
@@ -751,7 +777,7 @@ These keys are hard to discover:
 | Keys | What they do |
 |---|---|
 | Alt+Shift+Q | Leave a terminal. While a terminal has the keyboard, Tab goes to the shell. Each terminal's three-dots menu also has Leave terminal. |
-| Alt+Shift+M | Hold while a terminal has the keyboard to talk into it; let go to stop. |
+| Alt+Shift+M | Hold while a terminal, the editor or a chat's message box has the keyboard to talk into it; let go to stop. |
 | Ctrl+M, or Ctrl+Shift+M on a Mac | In the editor, switch whether Tab types a tab or moves focus out of the editor. |
 | Alt+Shift+Left Arrow, Alt+Shift+Right Arrow | Move the focused tab left or right. Delete closes it. A tab's menu also has Move left and Move right. |
 | Shift+F10 | Open the menu of the focused tab, or of the focused row in the file tree. The Menu key does the same. |

@@ -2,7 +2,8 @@
  * Recovery exclusions: the SPEC.md §15.5 defaults plus `.workspaceignore`
  * in `.gitignore` syntax (ADR 0020).
  */
-import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
@@ -82,4 +83,27 @@ test("an oversized .workspaceignore is ignored", async () => {
 	);
 	const matcher = await loadRecoveryMatcher(dir);
 	expect(matcher.excludes("secret/")).toBe(false);
+});
+
+test("a .workspaceignore of exactly the limit is read", async () => {
+	const rules = "secret/\n";
+	await writeFile(
+		join(dir, ".workspaceignore"),
+		rules + "#".repeat(WORKSPACEIGNORE_LIMIT - rules.length),
+	);
+	const matcher = await loadRecoveryMatcher(dir);
+	expect(matcher.excludes("secret/")).toBe(true);
+});
+
+test("a named pipe for .workspaceignore does not block and leaves the defaults", async () => {
+	execFileSync("mkfifo", [join(dir, ".workspaceignore")]);
+	const matcher = await loadRecoveryMatcher(dir);
+	expect(matcher.excludes("node_modules/")).toBe(true);
+	expect(matcher.excludes("secret/")).toBe(false);
+});
+
+test("a folder named .workspaceignore leaves the defaults", async () => {
+	await mkdir(join(dir, ".workspaceignore"));
+	const matcher = await loadRecoveryMatcher(dir);
+	expect(matcher.excludes("node_modules/")).toBe(true);
 });

@@ -36,11 +36,16 @@ them locally, start a throwaway container and export the URL:
 ```sh
 docker run --rm -d --name portikus-test-pg \
   -e POSTGRES_PASSWORD=portikus -e POSTGRES_DB=portikus_test \
-  -p 55432:5432 postgres:17
+  -p 55432:5432 --shm-size=512m postgres:17 \
+  -c max_locks_per_transaction=512
 export TEST_DATABASE_URL=postgres://postgres:portikus@127.0.0.1:55432/portikus_test
 pnpm test
 docker rm -f portikus-test-pg
 ```
+
+The two extra settings matter when several test files migrate at once: with
+Docker's default 64 MB of shared memory and PostgreSQL's default lock table, a
+parallel run ran out of shared memory during migrations.
 
 CI sets `TEST_DATABASE_URL` automatically via a `postgres:17` service
 container, so database tests always run there.
@@ -561,20 +566,33 @@ the pipeline is green on a repo with no code and starts enforcing as code
 lands. Do not remove the detection steps; remove the skip once a check is
 expected to always run.
 
-A `changes` job runs once, before the app, e2e, and infra jobs, and does
-nothing but check out full history and detect what changed. It lists the
-files changed in the pull request (against the base branch) or the push
-(against the commit before it, or every tracked file on a brand new
-branch), and exposes two job outputs: `app`, true when any changed path
-falls outside `docs/`, `design/`, `screenshots/`, `.claude/`, and
-root-level `*.md` files; and `infra`, true when any changed path is under
-`infra/`, under `scripts/` or `packaging/`, is any other `*.sh` file, is
-the workflow file itself, or is under `.github/actions/` (a path under `scripts/` or `packaging/`, or any
-shell script, sets both outputs, since those are exercised by both the
-application build and the infrastructure shellcheck step; so does a path
-under `.github/actions/`, whose apt-install action both job sets use, and
-so do the `Makefile`, `mk/` and the few source folders the infrastructure
-tests read, listed in the job). The app, e2e,
+A `changes` job runs once, before the app, e2e, and infra jobs. It checks
+out full history and detects what changed, and it also runs the comment-history
+check (`scripts/check-comment-history.mjs`) on every change, not only app ones.
+It lists the files changed in the pull request (against the base branch) or the
+push (against the commit before it, or every tracked file on a brand new
+branch), and exposes two job outputs, set by the first rule a path matches:
+
+- Under `docs/`, `design/`, `screenshots/` or `.claude/`, and root-level `*.md`
+  files: neither output.
+- The infra files the application, unit and browser jobs run or read: both
+  outputs. These are `infra/tests/run-checks.sh`, `chat-probe-test.sh`,
+  `lib.sh`, `smoke/chat-probe.mjs`, `fixtures/fake-chat-server.mjs`,
+  `fixtures/users.sample.json`, the three `load/` files the noisy-load test
+  imports, `infra/ansible/requirements.yml` and `site.yml`, the egress,
+  Caddyfile, worker-grants, workspace-profile and controller environment
+  templates under `infra/ansible/roles/`, the Dex theme, the tofu `platform-vm`
+  variables, and `infra/workspace-image/portikus.yaml`. The job lists each
+  one with the job that reads it.
+- Any other path under `infra/`, including its shell scripts: only `infra`.
+- Under `scripts/` or `packaging/`, any `*.sh` file outside `infra/`, the
+  workflow file itself, `.github/actions/`, the `Makefile`, `mk/`, and the
+  source folders the infrastructure tests read (fonts, egress, contracts, mock
+  LMS): both outputs, since the application job and the infrastructure job
+  both exercise them.
+- Any other path: only `app`.
+
+The app, e2e,
 and infra jobs declare `needs: changes` and read these two outputs instead
 of running their own copy of the detection script. The heavy steps in each
 job (the installs, typecheck, lint, `test:coverage`, build, package build,
