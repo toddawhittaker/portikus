@@ -68,17 +68,38 @@ test.describe("image paste", () => {
 		return found;
 	}
 
+	/** The size copyPicture draws, odd so a saved file cannot match it by chance. */
+	const PICTURE = { width: 7, height: 5 };
+
 	/** Put a real png on the system clipboard, drawn in the page. */
 	async function copyPicture(page: Page): Promise<void> {
-		await page.evaluate(async () => {
+		await page.evaluate(async ({ width, height }) => {
 			const canvas = document.createElement("canvas");
-			canvas.width = 4;
-			canvas.height = 4;
+			canvas.width = width;
+			canvas.height = height;
 			const blob = await new Promise<Blob>((resolve) =>
 				canvas.toBlob((made) => resolve(made as Blob), "image/png"),
 			);
 			await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-		});
+		}, PICTURE);
+	}
+
+	/**
+	 * The saved file is the copied picture: a PNG of the size copyPicture drew.
+	 * The browser may re-encode the clipboard, so the bytes are not compared,
+	 * only the signature and the header. The fake agent hands the file back as
+	 * UTF-8, which turns the signature's first byte into U+FFFD.
+	 */
+	async function expectSavedPicture(
+		workspaceId: string,
+		slug: string,
+		relative: string,
+	): Promise<void> {
+		const content = await readSeededFile(workspaceId, slug, relative);
+		const size = (n: number) => `\0\0\0${String.fromCharCode(n)}`;
+		expect(content.slice(0, 24)).toBe(
+			`\uFFFDPNG\r\n\x1a\n${size(13)}IHDR${size(PICTURE.width)}${size(PICTURE.height)}`,
+		);
 	}
 
 	/** Fire a paste carrying `parts`, the way the browser hands one over. */
@@ -125,8 +146,8 @@ test.describe("image paste", () => {
 
 		const path = await typedPath(page, terminalId, project.slug);
 		const relative = path.slice(`/home/student/projects/${project.slug}/`.length);
-		// The file is there, under the name Portikus chose.
-		await readSeededFile(student.workspaceId, project.slug, relative);
+		// The picture is there, under the name Portikus chose.
+		await expectSavedPicture(student.workspaceId, project.slug, relative);
 		// Only the path reached the shell, once, with no picture bytes.
 		const seen = (await rowsOf(page, terminalId).textContent()) ?? "";
 		expect(seen.split(path).length - 1).toBe(1);
@@ -147,7 +168,7 @@ test.describe("image paste", () => {
 
 		const path = await typedPath(page, terminalId, project.slug);
 		const relative = path.slice(`/home/student/projects/${project.slug}/`.length);
-		await readSeededFile(student.workspaceId, project.slug, relative);
+		await expectSavedPicture(student.workspaceId, project.slug, relative);
 	});
 
 	test("a jpeg is written byte for byte and never typed", async ({ page, context }) => {
@@ -261,7 +282,7 @@ test.describe("image paste", () => {
 
 			const path = await typedPath(page, terminalId, project.slug);
 			const relative = path.slice(`/home/student/projects/${project.slug}/`.length);
-			await readSeededFile(student.workspaceId, project.slug, relative);
+			await expectSavedPicture(student.workspaceId, project.slug, relative);
 		});
 
 		test("Ctrl+V still types text once", async ({ page, context }) => {
