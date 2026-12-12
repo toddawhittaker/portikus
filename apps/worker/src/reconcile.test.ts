@@ -3126,3 +3126,34 @@ test.skipIf(skip)(
 		expect(ws.errored_at?.getTime()).toBeGreaterThanOrEqual(before - 1000);
 	},
 );
+
+// SPEC.md section 6.4: a hold set while the idle stop waits on the row wins.
+test.skipIf(skip)(
+	"a hold committed while the idle stop waits on the row is not overridden",
+	async () => {
+		const now = new Date();
+		const id = await insertWorkspace({
+			state: "running",
+			desired_state: "running",
+			last_activity_at: new Date(now.getTime() - 2 * HOUR).toISOString(),
+			idle_stop_at: new Date(now.getTime() - 1000).toISOString(),
+		});
+		await insertConnection(id);
+
+		let swept: Promise<unknown> | undefined;
+		await tdb.db.transaction().execute(async (trx) => {
+			// As the API sets a hold, which also answers the warning.
+			await trx
+				.updateTable("workspaces")
+				.set({ keep_running_until: new Date(now.getTime() + HOUR).toISOString() })
+				.where("id", "=", id)
+				.execute();
+			// The idle stop blocks on the row lock until this transaction commits.
+			swept = sweepHeld(now);
+			await new Promise((resolve) => setTimeout(resolve, 300));
+		});
+		await swept;
+
+		expect((await getWorkspace(id)).state).toBe("running");
+	},
+);

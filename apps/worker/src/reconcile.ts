@@ -463,6 +463,8 @@ async function stopIdle(ctx: SweepContext): Promise<void> {
 		from workspaces ws left join settings s on s.id = 1
 		where workspaces.id = ws.id and workspaces.state = 'running'
 			and workspaces.idle_stop_at <= ${now.toISOString()}::timestamptz
+			-- A hold set since the warning was armed wins.
+			and workspaces.keep_running_until is null
 			and workspaces.id <> all(${inFlightIds()}::uuid[])
 		returning workspaces.id, workspaces.incus_instance_name, ${idle} as idle_minutes
 	`.execute(db);
