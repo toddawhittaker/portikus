@@ -33,6 +33,11 @@ export const TRIAGE_WAIT_MS = 60_000;
 const TRIAGE_POLL_MS = 5_000;
 // The rows of one alert are written together; an older alert with the same words is a different one.
 const ALERT_ROWS_SPREAD_MS = 60_000;
+/**
+ * A row's time is when its transaction began, so a row that commits late can
+ * carry a time before rows already read. Each tick looks back this far.
+ */
+const LATE_COMMIT_MS = 5 * 60_000;
 
 /**
  * A kept alert that no required channel has taken after this many ticks
@@ -111,7 +116,10 @@ export function createAlertForwarder(
 	const loadOperatorChannels =
 		options.loadOperatorChannels ?? (async () => NO_CHANNELS);
 	const gate = new AlertGate();
-	let since = now();
+	const started = now();
+	let since = started;
+	// Rows already handled within the look-back, with the time of their alert.
+	const handled = new Map<string, number>();
 	// Kept alerts the page's channels were sent in this run, with whether one
 	// took it; a restart may send them to those channels again.
 	const pageSent = new Map<string, boolean>();
@@ -218,6 +226,20 @@ export function createAlertForwarder(
 		}
 	}
 
+	/**
+	 * Admin alerts with a row not yet handled, looking back LATE_COMMIT_MS
+	 * past the newest one read, but never before the worker started.
+	 */
+	async function unhandledAlerts(): Promise<AlertRow[]> {
+		const from = Math.max(started.getTime(), since.getTime() - LATE_COMMIT_MS);
+		for (const [id, at] of handled) if (at <= from) handled.delete(id);
+		return (await adminAlertsSince(db, new Date(from))).filter((row) => {
+			const fresh = row.ids.some((id) => !handled.has(id));
+			for (const id of row.ids) handled.set(id, new Date(row.at).getTime());
+			return fresh;
+		});
+	}
+
 	return async function tick(): Promise<void> {
 		let channels: AlertChannels;
 		try {
@@ -229,7 +251,7 @@ export function createAlertForwarder(
 			return;
 		}
 		await forwardKept(channels);
-		const rows = await adminAlertsSince(db, since);
+		const rows = await unhandledAlerts();
 		// Rows read while no channel is set are passed over, never sent later.
 		const live = anyAlertChannel(channels) ? channels : null;
 		const explained = live === null ? null : explanationChannels(live);
@@ -359,11 +381,13 @@ function plainChannels(channels: AlertChannels): AlertChannels {
 
 /**
  * Warning and danger site alerts for administrators created after `since`
- * that are not kept, one row per distinct alert, oldest first.
+ * that are not kept, one row per distinct alert with the ids of its rows,
+ * oldest first.
  */
 function adminAlertsSince(db: Kysely<Database>, since: Date) {
 	return (
 		adminAlertGroups(db)
+			.select(sql<string[]>`array_agg(notifications.id::text)`.as("ids"))
 			.where("notifications.kept", "=", false)
 			// At the Date's precision, or the newest row stays newer than `since`.
 			.where(

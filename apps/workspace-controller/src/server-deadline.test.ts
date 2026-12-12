@@ -244,6 +244,20 @@ test("a caller arriving after an abort waits for the wind-down, then runs afresh
 	expect((await next).status).toBe(201);
 });
 
+test("a caller whose budget runs out during the wind-down is answered and starts nothing", async () => {
+	const first = create({ budgetMs: 50 });
+	const [old] = await calls(1);
+	expect((await first).status).toBe(504);
+	await aborted(old?.signal as AbortSignal);
+
+	// The old run is still winding down when this caller's budget runs out.
+	const late = await create({ budgetMs: 100 });
+	expect(late.status).toBe(504);
+	old?.reject(new Error("aborted"));
+	await new Promise((r) => setTimeout(r, 50));
+	expect(provider.calls).toHaveLength(1);
+});
+
 test("the processes read gets the caller's signal", async () => {
 	let seen: AbortSignal | undefined;
 	provider.processes = async (_name: string, signal?: AbortSignal) => {
