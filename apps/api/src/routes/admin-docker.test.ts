@@ -403,6 +403,12 @@ dbDescribe("PUT /admin/docker/settings", () => {
 	});
 
 	test("the switch goes back when the set-ghcr request cannot be written", async () => {
+		const { docker_seed_max_gib: seedBefore } = await testDb.db
+			.selectFrom("settings")
+			.select("docker_seed_max_gib")
+			.where("id", "=", 1)
+			.executeTakeFirstOrThrow();
+		expect(seedBefore).not.toBe(12);
 		await rm(jobsDir, { recursive: true, force: true });
 		const res = await send(carol, "PUT", "/admin/docker/settings", {
 			ghcrEnabled: false,
@@ -415,6 +421,8 @@ dbDescribe("PUT /admin/docker/settings", () => {
 			.where("id", "=", 1)
 			.executeTakeFirstOrThrow();
 		expect(row.docker_ghcr_enabled).toBe(true);
+		// The whole save goes back, not only the switch.
+		expect(row.docker_seed_max_gib).toBe(seedBefore);
 		// The row came first, so a failed row under the same action says it did not run.
 		const audits = await dockerAudits();
 		expect(audits.map((a) => a.result)).toEqual(["ok", "failed"]);

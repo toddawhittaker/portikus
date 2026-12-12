@@ -284,12 +284,15 @@ export function registerAdminDockerRoutes(
 					change,
 				);
 			},
-			// If the audit row or the request cannot be written the switch goes
-			// back, so the page never shows a state the helper was not asked for.
+			// If the audit row or the request cannot be written the whole save
+			// goes back, so the page never shows a state the helper was not asked for.
 			onError: async () => {
 				await db
 					.updateTable("settings")
-					.set({ docker_ghcr_enabled: before.ghcrEnabled })
+					.set({
+						docker_ghcr_enabled: before.ghcrEnabled,
+						docker_seed_max_gib: before.seedMaxGiB,
+					})
 					.where("id", "=", 1)
 					.execute();
 			},
