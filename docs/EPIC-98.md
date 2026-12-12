@@ -24,8 +24,8 @@ Machines: L = linux-dev (this host), P = pve1-dev, D = the desktop
 
 Todd, 2026-12-12:
 
-1. Option A: all the defects plus #2994 in one batch. The refactors and
-   test cleanups wait.
+1. Option A: all the defects plus #2994 in one batch. The refactors
+   wait.
 2. #2994's font-size guard: every off-scale size moves onto the type
    scale; no allow-list except the terminal and editor zoom. That covers
    the shortcut hint (11 px), the markdown preview's h1 and h2 (22 and
