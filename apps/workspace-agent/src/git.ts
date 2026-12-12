@@ -305,8 +305,10 @@ async function pathState(dir: ReadOnlyPolicy, relPath: string): Promise<PathStat
 	);
 	const state: PathState = { unmerged: false };
 	if (result.overflow) return state;
-	// A failed scan is not "no rename, no conflict".
-	if (!result.ok) throw new AgentFailure("GIT_FAILED", "git status failed");
+	// A killed scan is not "no rename, no conflict"; a status git refuses
+	// still leaves the diff itself worth showing.
+	if (gitKilled(result)) throw new AgentFailure("GIT_FAILED", "git status failed");
+	if (!result.ok) return state;
 	const records = completeRecords(result.stdout.toString()).split("\0");
 	for (let i = 0; i < records.length; i += 1) {
 		const record = records[i];

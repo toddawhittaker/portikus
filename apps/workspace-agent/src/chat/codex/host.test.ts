@@ -21,6 +21,7 @@ import type {
 } from "../agent.js";
 import { chatSessionsDir, writeAutoHandoff } from "../session-record.js";
 import { readLines } from "../wire.js";
+import { codexCommands } from "./commands.js";
 import {
 	FakeAppServer,
 	Refuse,
@@ -1477,6 +1478,24 @@ describe("! commands", () => {
 		).toBe(false);
 	});
 
+	test("every command the chat runs starts a Codex turn exactly when it is not run locally", async () => {
+		const names = codexCommands(null)
+			.filter((command) => !command.terminalOnly && command.prefix !== "$")
+			.map((command) => command.name);
+		expect(names.length).toBeGreaterThan(0);
+		for (const name of names) {
+			for (const text of [`/${name}`, `/${name} gpt-6-astra`]) {
+				const { agent, server } = await setup();
+				const local = agent.runsLocally(text, []);
+				await agent.send(text, []).catch(() => undefined);
+				const turns = ["turn/start", "thread/compact/start", "review/start"].flatMap(
+					(method) => server().requests(method),
+				);
+				expect(turns.length > 0, text).toBe(!local);
+			}
+		}
+	});
+
 	test("a second `!` command sent while the first starts is refused, not run over it", async () => {
 		const { agent, server, got } = await setup();
 		const first = agent.send("!echo one", []);
@@ -1494,6 +1513,41 @@ describe("! commands", () => {
 		await agent.send("!sleep 30", []);
 		await agent.interrupt();
 		expect(server().requests("turn/interrupt")).toEqual([]);
+		const traffic = segment("shell-command", "thread/shellCommand", 1, sameThread);
+		pushUntil(server(), traffic, "turn/started");
+		await vi.waitFor(() =>
+			expect(server().requests("turn/interrupt")[0]?.params).toEqual({
+				threadId: MAIN,
+				turnId: "00000000-0000-7000-8000-000000000005",
+			}),
+		);
+	});
+
+	test("Stop while Codex is still starting, before any thread, interrupts the command once its turn starts", async () => {
+		let attempts = 0;
+		let answer: () => void = () => undefined;
+		const terminalId = randomUUID();
+		const { agent, server, servers } = await setup({
+			terminalId,
+			sessionId: terminalId,
+			handlers: {
+				initialize: () =>
+					attempts++ === 0
+						? new Refuse("not yet")
+						: recordedResult("model-list", "initialize"),
+				"thread/start": () =>
+					new Promise((resolve) => {
+						answer = () => resolve(threadResult(MAIN));
+					}),
+			},
+		});
+		const send = agent.send("!sleep 600", []);
+		await vi.waitFor(() =>
+			expect(servers[1]?.requests("thread/start")).toHaveLength(1),
+		);
+		await agent.interrupt();
+		answer();
+		await send;
 		const traffic = segment("shell-command", "thread/shellCommand", 1, sameThread);
 		pushUntil(server(), traffic, "turn/started");
 		await vi.waitFor(() =>

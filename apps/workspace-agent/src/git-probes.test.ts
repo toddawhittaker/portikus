@@ -125,6 +125,22 @@ describe("a killed or timed-out probe is a Git failure", () => {
 		);
 	});
 
+	test("a rename scan that exits non-zero still gives the diff, without rename info", async () => {
+		failing.prefixes = [["status", "--porcelain=v2", "--untracked-files=no"]];
+		failing.result = {
+			ok: false,
+			stdout: Buffer.alloc(0),
+			stderr: "fatal: bad .gitmodules entry",
+			overflow: false,
+			timedOut: false,
+			exitCode: 128,
+		} satisfies GitResult;
+		const diff = await gitDiff(homeDir, "demo", "a.txt");
+		expect(diff.after).toBeDefined();
+		expect(diff.status).toBe("M");
+		expect(diff.oldPath).toBeUndefined();
+	});
+
 	test("with nothing killed, the same calls answer", async () => {
 		expect((await gitStatus(homeDir, "demo", { hidden: false })).repo).toBe(true);
 		expect((await gitDiff(homeDir, "demo", "a.txt")).before).toBeDefined();

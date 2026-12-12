@@ -164,12 +164,19 @@ if [ -n "${FAKE_RM_FAIL_FILE:-}" ]; then
 fi
 exec /usr/bin/rm "$@"
 EOF
-# awk: fails without output on FAKE_AWK_FAIL_FILE, as on a full disk; everything else is the real awk.
+# awk: fails without output on FAKE_AWK_FAIL_FILE, as on a full disk; with
+# FAKE_LOG_READONLY it leaves the rewritten log read-only, so the next append
+# fails as on a full disk; everything else is the real awk.
 real_awk=$(command -v awk)
 cat >"${work}/bin/awk" <<EOF
 #!/usr/bin/env bash
 if [ -n "\${FAKE_AWK_FAIL_FILE:-}" ]; then
   for a in "\$@"; do [ "\${a##*/}" != "\$FAKE_AWK_FAIL_FILE" ] || exit 2; done
+fi
+if [ -n "\${FAKE_LOG_READONLY:-}" ]; then
+  ${real_awk} "\$@" || exit
+  for a in "\$@"; do [ "\${a##*/}" != requested-runs ] || chmod a-w "\$a.new"; done
+  exit 0
 fi
 exec ${real_awk} "\$@"
 EOF
@@ -231,7 +238,7 @@ reset() {
   touch -d '2026-09-20' "${sets}/dumps/portikus-pre-older.dump"
   : >"$log"
   unset FAKE_SSH_FAIL FAKE_HOSTNAME FAKE_INSTANCE_STATE FAKE_DIR_EXISTS FAKE_AVAIL FAKE_IMPORT_EXISTS
-  unset FAKE_NIGHTLY_ACTIVE FAKE_NIGHTLY_RESULT FAKE_BACKUP_FAILS FAKE_HANG FAKE_CLOCK_STEP FAKE_RM_FAIL_FILE FAKE_AWK_FAIL_FILE
+  unset FAKE_NIGHTLY_ACTIVE FAKE_NIGHTLY_RESULT FAKE_BACKUP_FAILS FAKE_HANG FAKE_CLOCK_STEP FAKE_RM_FAIL_FILE FAKE_AWK_FAIL_FILE FAKE_LOG_READONLY
 }
 
 run_channel() {
@@ -573,6 +580,16 @@ pull "{\"id\":\"${ID}\",\"kind\":\"backup\",\"args\":{}}"
 FAKE_AWK_FAIL_FILE=requested-runs MIN_AGE=14 run_channel
 expect "a requested-run log that cannot be pruned is kept, and the request is refused" \
   "[ \"\$(wc -l <'${state}/requested-runs')\" = 3 ] && refused && ! grep -q '^backup ' '$log'"
+
+# A run the log cannot record would not count toward the cap, so it is refused.
+reset
+mkdir -p "$state"
+: >"$log"
+pull "{\"id\":\"${ID}\",\"kind\":\"backup\",\"args\":{}}"
+: >"${state}/requested-runs"
+FAKE_LOG_READONLY=1 run_channel
+expect "a requested run the log cannot record is refused before the backup starts" \
+  "[ \"\$(field \"r['request']['error']\")\" = 'refused by the host: the requested-backup log could not be updated' ] && ! grep -q '^backup ' '$log'"
 
 reset
 : >"$log"
