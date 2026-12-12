@@ -225,10 +225,11 @@ If people reach the server from the internet, choose **Let's Encrypt
 through Cloudflare DNS** or **Certificate files I already have**:
 
 - **Let's Encrypt** asks for an email that Let's Encrypt writes to about
-  expiry, then a Cloudflare API token with the "Edit zone DNS" permission
-  for your domain. Let's Encrypt proves you control the domain through a
-  DNS record, which is the only way it issues the wildcard certificate
-  student previews need, so the domain's DNS must be at Cloudflare.
+  expiry, then a Cloudflare API token with the "Edit zone DNS" and "Zone
+  Read" permissions for your domain. Let's Encrypt proves you control the
+  domain through a DNS record, which is the only way it issues the wildcard
+  certificate student previews need, so the domain's DNS must be at
+  Cloudflare.
 - **Certificate files** asks for the full paths of a certificate and its
   private key on this server, in PEM format. They must come from an
   authority browsers trust and cover both the web address and
