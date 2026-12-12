@@ -46,8 +46,7 @@ function stubServer(
 }
 
 beforeEach(() => {
-	FakeWebSocket.all = [];
-	FakeWebSocket.last = null;
+	FakeWebSocket.reset();
 	vi.stubGlobal("WebSocket", FakeWebSocket);
 	vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
 });

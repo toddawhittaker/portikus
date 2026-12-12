@@ -12,7 +12,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { noGrowth } from "./chat-growth.js";
 import { fakeHandoff } from "./chat-handoff.js";
 import { fakeSide } from "./chat-side.js";
-import { agentLists, fakeChatState } from "./chat-state.js";
+import { agentLists, type FakeChatState, fakeChatState } from "./chat-state.js";
 import { registerChatTestRoutes } from "./chat-test-routes.js";
 import { fakeTurns } from "./chat-turns.js";
 import { setCodingAgentTitle } from "./coding-agents.js";
@@ -24,7 +24,10 @@ import type { FakeAgentState } from "./state.js";
  * chat core sends, in its order. Every frame is checked against the
  * contract before it is sent.
  */
-export function registerChatRoutes(app: FastifyInstance, s: FakeAgentState): void {
+export function registerChatRoutes(
+	app: FastifyInstance,
+	s: FakeAgentState,
+): { chats: FakeChatState["chats"] } {
 	const { terminals } = s;
 	const state = fakeChatState(s);
 	const { chatOf, emit, record } = state;
@@ -313,4 +316,5 @@ export function registerChatRoutes(app: FastifyInstance, s: FakeAgentState): voi
 
 	side.routes(app);
 	registerChatTestRoutes(app, { ...state, side, handoff: handoffApi });
+	return { chats: state.chats };
 }
