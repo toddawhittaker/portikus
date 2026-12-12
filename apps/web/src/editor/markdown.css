@@ -24,11 +24,11 @@
 }
 
 .pk-markdown h1 {
-	font-size: 22px;
+	font-size: var(--text-xl);
 }
 
 .pk-markdown h2 {
-	font-size: 18px;
+	font-size: var(--text-lg);
 }
 
 .pk-markdown h3 {
@@ -105,7 +105,7 @@
 	border-radius: 4px;
 	background: var(--surface-sunken);
 	font-family: "JetBrains Mono", ui-monospace, monospace;
-	font-size: 12.5px;
+	font-size: var(--text-sm);
 	/* Code reads literally, as in the editor (DESIGN.md, "Type"). */
 	font-variant-ligatures: none;
 }
@@ -174,5 +174,5 @@
 	border-radius: 0;
 	background: none;
 	font-family: "JetBrains Mono", ui-monospace, monospace;
-	font-size: 12.5px;
+	font-size: var(--text-sm);
 }

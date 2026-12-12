@@ -44,7 +44,7 @@ export function ShortcutHint({
 						"pk-kbd box-border inline-grid h-[18px] place-items-center rounded-xs font-sans font-medium leading-none text-ink-muted",
 						plain
 							? "min-w-0 border border-transparent bg-transparent px-px text-xs"
-							: "min-w-[18px] border border-line-strong bg-surface-raised px-1 text-[11px]",
+							: "min-w-[18px] border border-line-strong bg-surface-raised px-1 text-xs",
 					)}
 				>
 					{map[key] ?? key}
