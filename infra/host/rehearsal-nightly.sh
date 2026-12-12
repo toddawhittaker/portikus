@@ -174,15 +174,16 @@ vm() { ssh -n -o BatchMode=yes -o ConnectTimeout=15 "deploy@${IP}" "$@"; }
 vm_stdin() { ssh -o BatchMode=yes -o ConnectTimeout=15 "deploy@${IP}" "$@"; }
 
 # The release's own tests and image recipe, so build-workspace-image's
-# recipe check matches the package; origin/main when the commit is unknown.
+# recipe check matches the package.  Another commit's tests would not test
+# this release, so a release whose commit is unknown fails the run.
 prepare_checkout() { # VERSION
   local commit
   [ -d "${CHECKOUT}/.git" ] || git clone --quiet "https://github.com/${REPO}.git" "$CHECKOUT"
   git -C "$CHECKOUT" fetch --quiet --prune origin
   commit=$(release_commit "$1" || true)
   if [ -z "$commit" ] || ! git -C "$CHECKOUT" rev-parse --verify --quiet "${commit}^{commit}" >/dev/null; then
-    echo "no commit for $1 in origin; using origin/main"
-    commit=origin/main
+    echo "no commit for $1 in origin, so its tests cannot be run"
+    return 1
   fi
   git -C "$CHECKOUT" reset --hard --quiet "$commit"
   git -C "$CHECKOUT" clean -fdq
@@ -231,8 +232,9 @@ add_repository() {
 # The preseeded answers install-test.sh gives, plus the documented hand edit
 # that names the SSH account the smoke test uses (docs/INSTALL.md,
 # "Changing your answers").  The workspace image comes from make
-# build-workspace-image later, as on every rehearsal VM.
-install_package() {
+# build-workspace-image later, as on every rehearsal VM.  The version is
+# pinned, so a release published during the run is not the one installed.
+install_package() { # VERSION
   vm_stdin "sudo install -d -m 0755 /etc/portikus && sudo tee /etc/portikus/portikus.yaml >/dev/null" <<EOF
 portikus_operator_user: deploy
 EOF
@@ -244,7 +246,7 @@ portikus portikus/provider select dex
 portikus portikus/storage select /dev/vdb
 portikus portikus/storage_confirm boolean true
 EOF
-  vm "sudo DEBIAN_FRONTEND=noninteractive apt-get install -y portikus 2>&1" | tee "${RUN}/apt-install.txt"
+  vm "sudo DEBIAN_FRONTEND=noninteractive apt-get install -y portikus=$1 2>&1" | tee "${RUN}/apt-install.txt"
   grep -q "Portikus setup is running in the background" "${RUN}/apt-install.txt" \
     || { echo "postinst did not start setup"; return 1; }
   vm "dpkg-query -W -f '\${Version}' portikus" >"${RUN}/installed.version"
@@ -422,7 +424,7 @@ reset_skips() { rm -f "${STATE}/skips"; }
 # ── The run ─────────────────────────────────────────────────────────
 
 finish() {
-  local rc=$? version
+  local rc=$? version installed
   trap - EXIT
   set +e
   if [ -n "$KEPT" ]; then
@@ -431,12 +433,18 @@ finish() {
     step "destroy the rehearsal VM (make rehearsal-destroy)" destroy_vm
   fi
   [ -z "$SIGNIN_DIR" ] || rm -rf "$SIGNIN_DIR"
-  if [ -n "$SKIPPED" ]; then
+  # A failed final rollback leaves the kept VM off its snapshot, so it is reported even on a skipped night.
+  if [ -n "$SKIPPED" ] && [ "${#FAILED[@]}" -eq 0 ]; then
     note_skip "$SKIPPED"
     exit 0
   fi
   reset_skips
-  version=$(cat "${RUN}/installed.version" 2>/dev/null || cat "${RUN}/target.version")
+  version=$(cat "${RUN}/target.version")
+  installed=$(cat "${RUN}/installed.version" 2>/dev/null || true)
+  # The checkout's suites tested this release only if apt installed it.
+  if [ -n "$installed" ] && [ "$installed" != "$version" ]; then
+    FAILED+=("the installed release ${installed} is not the release under test ${version}")
+  fi
   if [ "${#FAILED[@]}" -eq 0 ] && [ "$rc" -ne 0 ]; then FAILED+=("the run script itself (exit ${rc})"); fi
   if [ "${#FAILED[@]}" -gt 0 ]; then
     report "$version" "${FAILED[@]}"
@@ -454,7 +462,7 @@ run_steps() { # VERSION
   if [ -n "$KEPT" ]; then
     kept_steps "$1" || return 0
   else
-    fresh_steps || return 0
+    fresh_steps "$1" || return 0
   fi
   # Every suite runs even when an earlier one fails, so one report holds all.
   step "smoke test with a Dex sign-in (make smoke-test)" smoke || true
@@ -487,7 +495,7 @@ kept_steps() { # VERSION
 }
 
 # A fresh VM.  A failed step returns non-zero, so the suites do not run.
-fresh_steps() {
+fresh_steps() { # VERSION
   if [ -z "$DRY_RUN" ]; then
     # The check at the start was minutes ago, so it is made again under the
     # lock, right before the create.
@@ -503,7 +511,7 @@ fresh_steps() {
   step "check the VM and its address" vm_address || return 1
   [ -n "$DRY_RUN" ] || IP=$(cat "${RUN}/vm.ip")
   step "add the published apt repository" add_repository || return 1
-  step "apt install portikus" install_package || return 1
+  step "apt install portikus" install_package "$1" || return 1
   step "follow setup to its end" follow_setup || return 1
   step "first sign-in: new password, second factor, acceptable use" first_signin || return 1
   step "trust the mock LMS on the VM (make lti-mock-register)" register_mock_lms || return 1
