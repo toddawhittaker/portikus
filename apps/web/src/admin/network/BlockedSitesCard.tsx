@@ -14,7 +14,7 @@ import { useRef, useState } from "react";
 import { AdminGroup } from "../AdminSection.js";
 import { TableBox } from "../TableBox.js";
 import { BlockedSiteDialog, type BlockedSiteDraft } from "./BlockedSiteDialog.js";
-import { egressErrorText, useEgressWrite } from "./queries.js";
+import { egressErrorText, isStale, useEgressWrite } from "./queries.js";
 
 /**
  * Sites workspaces cannot reach in open mode (ADR 0043). Allow-list mode
@@ -25,13 +25,16 @@ export function BlockedSitesCard({ view }: { view: AdminEgressView }) {
 	const toast = useToast();
 	// Each dialog keeps the policy version it opened with, so a later poll cannot
 	// hide another administrator's change from the API's stale-version check.
+	// A stale refusal reloads the policy and sets the version to null, which then
+	// means the reloaded one, so the retry the message asks for carries it (SPEC.md
+	// section 20.1).
 	const [draft, setDraft] = useState<{
 		site: BlockedSiteDraft;
-		version: number;
+		version: number | null;
 	} | null>(null);
 	const [removing, setRemoving] = useState<{
 		site: EgressBlockedSite;
-		version: number;
+		version: number | null;
 	} | null>(null);
 	const removed = useRef(false);
 	const sites = view.blockedSites;
@@ -40,13 +43,22 @@ export function BlockedSitesCard({ view }: { view: AdminEgressView }) {
 	function remove() {
 		if (!removing) return;
 		write.mutate(
-			{ kind: "block-remove", version: removing.version, id: removing.site.id },
+			{
+				kind: "block-remove",
+				version: removing.version ?? view.version,
+				id: removing.site.id,
+			},
 			{
 				onSuccess: () => {
 					toast.show({ tone: "success", title: `${removing.site.value} unblocked` });
 					// The row and its Remove button are gone, so focus the card heading.
 					removed.current = true;
 					setRemoving(null);
+				},
+				onError: (failure) => {
+					if (isStale(failure)) {
+						setRemoving((current) => current && { ...current, version: null });
+					}
 				},
 			},
 		);
@@ -150,7 +162,10 @@ export function BlockedSitesCard({ view }: { view: AdminEgressView }) {
 			{draft ? (
 				<BlockedSiteDialog
 					draft={draft.site}
-					version={draft.version}
+					version={draft.version ?? view.version}
+					onStale={() =>
+						setDraft((current) => current && { ...current, version: null })
+					}
 					onClose={() => setDraft(null)}
 				/>
 			) : null}

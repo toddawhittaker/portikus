@@ -689,6 +689,13 @@ describe("a dialog saves against the version it opened with (SPEC.md section 20.
 	const REFUSED =
 		"Someone else changed the network policy, so it was reloaded. Check it and try again.";
 
+	/** Lets the reload the refusal started reach the page, as a person reading the message would. */
+	async function reloaded() {
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		});
+	}
+
 	test("the entry dialog", async () => {
 		const elsewhere: { bump?: () => void } = {};
 		const calls = stubEgress(egressView(), undefined, elsewhere);
@@ -703,6 +710,12 @@ describe("a dialog saves against the version it opened with (SPEC.md section 20.
 		expect((await within(dialog).findByTestId("egress-entry-error")).textContent).toBe(
 			REFUSED,
 		);
+		// The refusal reloaded the policy, so trying again carries the current version.
+		await reloaded();
+		fireEvent.click(within(dialog).getByTestId("egress-entry-save"));
+		await waitFor(() => expect(calls).toHaveLength(2));
+		expect(calls[1]?.body).toMatchObject({ version: 4 });
+		await waitFor(() => expect(screen.queryByTestId("egress-entry-dialog")).toBeNull());
 	});
 
 	test("the blocked site dialog", async () => {
@@ -722,6 +735,11 @@ describe("a dialog saves against the version it opened with (SPEC.md section 20.
 		expect((await within(dialog).findByTestId("egress-block-error")).textContent).toBe(
 			REFUSED,
 		);
+		await reloaded();
+		fireEvent.click(within(dialog).getByTestId("egress-block-save"));
+		await waitFor(() => expect(calls).toHaveLength(2));
+		expect(calls[1]?.body).toMatchObject({ version: 4 });
+		await waitFor(() => expect(screen.queryByTestId("egress-block-dialog")).toBeNull());
 	});
 
 	test("the unblock confirmation", async () => {
@@ -736,6 +754,13 @@ describe("a dialog saves against the version it opened with (SPEC.md section 20.
 		await waitFor(() => expect(calls).toHaveLength(1));
 		expect(calls[0]?.url).toContain("?version=3");
 		expect((await within(confirm).findByRole("alert")).textContent).toBe(REFUSED);
+		await reloaded();
+		fireEvent.click(within(confirm).getByRole("button", { name: "Remove" }));
+		await waitFor(() => expect(calls).toHaveLength(2));
+		expect(calls[1]?.url).toContain("?version=4");
+		await waitFor(() =>
+			expect(screen.queryByTestId("egress-block-remove-dialog")).toBeNull(),
+		);
 	});
 
 	test("the mode change confirmation", async () => {
@@ -752,6 +777,13 @@ describe("a dialog saves against the version it opened with (SPEC.md section 20.
 		await waitFor(() => expect(calls).toHaveLength(1));
 		expect(calls[0]?.body).toEqual({ version: 3, mode: "allow-list" });
 		expect((await within(confirm).findByRole("alert")).textContent).toBe(REFUSED);
+		await reloaded();
+		fireEvent.click(
+			within(confirm).getByRole("button", { name: "Switch to allow-list" }),
+		);
+		await waitFor(() => expect(calls).toHaveLength(2));
+		expect(calls[1]?.body).toEqual({ version: 4, mode: "allow-list" });
+		await waitFor(() => expect(screen.queryByTestId("egress-mode-dialog")).toBeNull());
 	});
 
 	test("the entry removal confirmation", async () => {
@@ -766,6 +798,13 @@ describe("a dialog saves against the version it opened with (SPEC.md section 20.
 		await waitFor(() => expect(calls).toHaveLength(1));
 		expect(calls[0]?.url).toContain("?version=3");
 		expect((await within(confirm).findByRole("alert")).textContent).toBe(REFUSED);
+		await reloaded();
+		fireEvent.click(within(confirm).getByRole("button", { name: "Remove" }));
+		await waitFor(() => expect(calls).toHaveLength(2));
+		expect(calls[1]?.url).toContain("?version=4");
+		await waitFor(() =>
+			expect(screen.queryByTestId("egress-remove-dialog")).toBeNull(),
+		);
 	});
 
 	test("the ports form takes the version from when editing began", async () => {

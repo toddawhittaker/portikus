@@ -311,7 +311,7 @@ const REFUSED =
 	"Someone else changed the network policy, so it was reloaded. Check it and try again.";
 
 for (const colorScheme of ["light", "dark"] as const) {
-	test(`a save after another change is refused, in each dialog, confirmation and the ports form (${colorScheme})`, async ({
+	test(`a save after another change is refused, in each dialog, confirmation and the ports form, and the entry dialog saves on a retry (${colorScheme})`, async ({
 		page,
 	}) => {
 		// Each change waits for the tab's next poll, up to ten seconds when idle.
@@ -322,12 +322,18 @@ for (const colorScheme of ["light", "dark"] as const) {
 
 		const entry = page.getByTestId("egress-entry-dialog");
 		await page.getByTestId("egress-add").click();
-		await entry.getByTestId("egress-entry-value").fill(`stale.${SUFFIX}`);
+		const retried = `retried.${SUFFIX}`;
+		await entry.getByTestId("egress-entry-value").fill(retried);
 		await changeElsewhere(page);
 		await entry.getByTestId("egress-entry-save").click();
 		await expect(entry.getByTestId("egress-entry-error")).toHaveText(REFUSED);
-		await entry.getByRole("button", { name: "Cancel" }).click();
+		// The refusal reloaded the policy and kept the dialog, so Save again carries
+		// the current version and goes through.
+		await entry.getByTestId("egress-entry-save").click();
 		await expect(entry).toBeHidden();
+		await expect(
+			page.getByTestId("egress-entry-row").filter({ hasText: retried }),
+		).toHaveCount(1);
 		await markApplied();
 		await expect(page.getByTestId("egress-apply-status")).toContainText("Applied");
 
@@ -390,13 +396,18 @@ for (const colorScheme of ["light", "dark"] as const) {
 			page.getByTestId("egress-entry-row").filter({ hasText: kept }),
 		).toHaveCount(1);
 
-		// Nothing was written by the refused saves.
+		// The refused saves wrote nothing, and the retried one wrote its entry once.
 		const rows = await query<{ n: number }>(
 			`select (select count(*) from egress_entries where value like $1)
 			 + (select count(*) from egress_blocked_entries where value like $1) as n`,
 			[`stale.${SUFFIX}`],
 		);
 		expect(Number(rows[0]?.n)).toBe(0);
+		const written = await query<{ n: number }>(
+			"select count(*) as n from egress_entries where value = $1",
+			[retried],
+		);
+		expect(Number(written[0]?.n)).toBe(1);
 	});
 }
 

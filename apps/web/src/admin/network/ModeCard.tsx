@@ -9,7 +9,7 @@ import {
 import { useEffect, useState } from "react";
 import { joinWords, plural } from "../../text.js";
 import { AdminGroup } from "../AdminSection.js";
-import { egressErrorText, useEgressWrite } from "./queries.js";
+import { egressErrorText, isStale, useEgressWrite } from "./queries.js";
 import { applyAnnouncement, applyState, listedHostCount } from "./text.js";
 
 const MODE_TEXT: Record<EgressMode, { name: string; summary: string }> = {
@@ -45,10 +45,12 @@ export function ModeCard({ view }: { view: AdminEgressView }) {
 	const toast = useToast();
 	// The confirmation keeps the policy version it opened with, so a later poll
 	// cannot hide another administrator's change from the API's stale-version check
-	// (SPEC.md section 20.1).
+	// (SPEC.md section 20.1). A stale refusal reloads the policy and sets the
+	// version to null, which then means the reloaded one, so the retry the message
+	// asks for carries it.
 	const [asking, setAsking] = useState<{
 		mode: EgressMode;
-		version: number;
+		version: number | null;
 	} | null>(null);
 	const target = asking?.mode ?? null;
 	const [now, setNow] = useState(() => Date.now());
@@ -63,7 +65,7 @@ export function ModeCard({ view }: { view: AdminEgressView }) {
 		if (!asking) return;
 		const { mode: target, version } = asking;
 		write.mutate(
-			{ kind: "mode", version, mode: target },
+			{ kind: "mode", version: version ?? view.version, mode: target },
 			{
 				onSuccess: () => {
 					toast.show({
@@ -71,6 +73,11 @@ export function ModeCard({ view }: { view: AdminEgressView }) {
 						title: `${MODE_TEXT[target].name} mode saved`,
 					});
 					setAsking(null);
+				},
+				onError: (failure) => {
+					if (isStale(failure)) {
+						setAsking((current) => current && { ...current, version: null });
+					}
 				},
 			},
 		);

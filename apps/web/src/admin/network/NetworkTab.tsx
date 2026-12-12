@@ -22,7 +22,13 @@ export function NetworkTab() {
 	const egress = useEgress();
 	// The policy version the dialog opened with: a later poll must not replace it,
 	// or the API could never refuse a save made over another administrator's change.
-	const [open, setOpen] = useState<{ draft: EntryDraft; version: number } | null>(null);
+	// A stale refusal reloads the policy and sets the version to null, which then
+	// means the reloaded one, so the retry the message asks for carries it (SPEC.md
+	// section 20.1).
+	const [open, setOpen] = useState<{
+		draft: EntryDraft;
+		version: number | null;
+	} | null>(null);
 	// Where focus goes after an Allow saves: the row or button it came from is gone.
 	const [returnTo, setReturnTo] = useState<string | null>(null);
 	const saved = useRef(false);
@@ -108,7 +114,8 @@ export function NetworkTab() {
 			{open ? (
 				<EntryDialog
 					draft={open.draft}
-					version={open.version}
+					version={open.version ?? view.version}
+					onStale={() => setOpen((current) => current && { ...current, version: null })}
 					onClose={() => setOpen(null)}
 					onSaved={() => {
 						saved.current = true;
