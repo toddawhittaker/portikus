@@ -16,7 +16,7 @@ const VARIANT_CLASS = {
 const SIZE_CLASS = {
 	sm: "h-[var(--size-control-sm)] px-2 text-sm",
 	md: "h-[var(--pk-control)] px-[var(--pk-pad)] text-[length:var(--pk-font)]",
-	lg: "h-[var(--size-control-lg)] px-5 text-[15px]",
+	lg: "h-[var(--size-control-lg)] px-5 text-md",
 } as const;
 
 const BASE_CLASS =
