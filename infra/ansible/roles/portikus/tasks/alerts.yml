@@ -6,17 +6,10 @@
 # kept staff-change alerts always go to (SPEC.md section 20.3), from the
 # same values on every run; nothing the page does rewrites it.
 
-# A package from before the notification settings has neither job nor units.
-- name: Look for the alerts job
-  ansible.builtin.stat:
-    path: /usr/lib/portikus/alerts-job
-  register: portikus_alerts_job
-
-# A file left by an older setup's alerts.env can still seed them.  The values
-# reach the job on standard input, never in its arguments.  It also brings the
-# egress proxy's alerts.conf in line with both files and reloads the proxy
-# when that changes.
-- name: Write notify-operator.json, and notify.json if it is missing, from secrets.yaml or alerts.env
+# The values reach the job on standard input, never in its arguments.  It also
+# brings the egress proxy's alerts.conf in line with both files and reloads
+# the proxy when that changes.
+- name: Write notify-operator.json, and notify.json if it is missing, from secrets.yaml
   ansible.builtin.command:
     argv: [/usr/lib/portikus/alerts-job, seed]
     stdin: >-
@@ -28,7 +21,6 @@
     'created' in portikus_alerts_seed.stdout
     or 'alerts.conf changed' in portikus_alerts_seed.stdout
     or 'notify-operator.json changed' in portikus_alerts_seed.stdout
-  when: portikus_alerts_job.stat.exists
   no_log: true
 
 # The API writes requests here, and the root job started by the path unit
@@ -46,4 +38,3 @@
     name: portikus-alerts-job.path
     enabled: true
     state: started
-  when: portikus_alerts_job.stat.exists

@@ -598,15 +598,6 @@ class Seed(Host):
         self.assertIn("dstdomain -n api.pushover.net hooks.example.com", Path(self.proxy()).read_text())
         self.assert_no_secret(out + self.journal.getvalue())
 
-    def test_from_alerts_env(self):
-        Path(self.path(aj.ALERTS_ENV)).write_text(
-            f"# old\nALERT_PUSHOVER_USER_KEY={USER_KEY}\nALERT_PUSHOVER_APP_TOKEN={APP_TOKEN}\nALERT_WEBHOOK_URL=\n")
-        code, out = self.seed({"pushoverUserKey": "", "pushoverAppToken": "", "webhookUrl": ""})
-        self.assertEqual(code, 0)
-        self.assertIn("notify.json created from alerts.env", out)
-        self.assertEqual(self.notify()["alerts"]["pushover"], {"userKey": USER_KEY, "appToken": APP_TOKEN})
-        self.assertIsNone(self.notify()["alerts"]["webhook"])
-
     def test_nothing_set_writes_everything_off(self):
         os.remove(self.proxy())
         code, out = self.seed({})
@@ -641,7 +632,7 @@ class Seed(Host):
 class OperatorFile(Host):
     """SPEC.md section 20.3: the install-time channels kept alerts also go to.
 
-    Setup writes notify-operator.json from secrets.yaml or alerts.env only;
+    Setup writes notify-operator.json from secrets.yaml only;
     nothing the Notifications page sends rewrites it, and the proxy keeps its
     hosts open whatever the page asks for.
     """
@@ -673,13 +664,11 @@ class OperatorFile(Host):
         self.assertIn("notify-operator.json unchanged", out)
         self.assert_no_secret(out + self.journal.getvalue())
 
-    def test_setup_falls_back_to_alerts_env_and_follows_a_change(self):
-        Path(self.path(aj.ALERTS_ENV)).write_text(f"ALERT_WEBHOOK_URL={self.OPERATOR_HOOK}\n")
-        self.seed({})
+    def test_setup_follows_a_change_in_secrets_yaml(self):
+        self.seed({"webhookUrl": self.OPERATOR_HOOK})
         self.assertEqual(self.operator()["alerts"]["webhook"], {"url": self.OPERATOR_HOOK})
         self.seed({"pushoverUserKey": USER_KEY, "pushoverAppToken": APP_TOKEN})
         self.assertEqual(self.operator(), aj.legacy_file(USER_KEY, APP_TOKEN, ""))
-        os.remove(self.path(aj.ALERTS_ENV))
         self.seed({})
         self.assertEqual(self.operator(), aj.OFF)
 

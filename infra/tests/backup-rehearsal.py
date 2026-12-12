@@ -416,10 +416,13 @@ def wait_set(args):
             break
         time.sleep(5)
     must("the tab lists the set copied in by hand", listed is not None)
-    check("as complete, with the student's workspace", listed["complete"] and len(listed["instances"]) >= 1, json.dumps(listed))
     if args.unverified:
-        check("and as not verified: no MAC shows this key made it", listed.get("verified") is False, json.dumps(listed))
+        # A set earns credit, so counts as complete, only when its signed manifest verifies (SPEC.md 24.9).
+        check("with the student's workspace", len(listed["instances"]) >= 1, json.dumps(listed))
+        check("as not complete and not verified: no MAC shows this key made it",
+              listed["complete"] is False and listed.get("verified") is False, json.dumps(listed))
     else:
+        check("as complete, with the student's workspace", listed["complete"] and len(listed["instances"]) >= 1, json.dumps(listed))
         check("and as verified: its MAC shows this key made it", listed.get("verified") is True, json.dumps(listed))
 
 
