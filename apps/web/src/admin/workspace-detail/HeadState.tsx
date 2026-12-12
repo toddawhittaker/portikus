@@ -1,5 +1,5 @@
 import type { AdminWorkspaceDetail } from "@portikus/contracts";
-import { Button, useToast } from "@portikus/ui";
+import { Badge, Button, useToast } from "@portikus/ui";
 import { useEffect, useRef } from "react";
 import { errorText } from "../../api/request.js";
 import { useSetArchived } from "../queries.js";
@@ -88,7 +88,7 @@ export function HeadState({
 						statusRole={false}
 					/>
 				</span>
-				{archived ? <span className="pk-tag">Archived</span> : null}
+				{archived ? <Badge tone="neutral">Archived</Badge> : null}
 			</div>
 			<div className="pk-actions">
 				{actions.map((action) => (

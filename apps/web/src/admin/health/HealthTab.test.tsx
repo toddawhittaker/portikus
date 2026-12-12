@@ -155,9 +155,7 @@ test("the pool at 70 percent or more and memory at 80 or more are flagged", asyn
 	expect(screen.getByTestId("health-memory-warning").textContent).toBe(
 		"Memory is over 80% full",
 	);
-	expect(screen.getByTestId("health-pool-warning").className).toContain(
-		"pk-tag pk-tag--warning",
-	);
+	expect(screen.getByTestId("health-pool-warning").dataset.tone).toBe("warning");
 });
 
 test("metadata use is shown, and warns on its own when it passes 70 percent", async () => {

@@ -783,7 +783,7 @@ test.describe("the Users table layout", () => {
 				.filter((cell) => cell.scrollWidth > cell.clientWidth + 1)
 				.map((cell) => cell.textContent);
 			// A tag has a fixed height now, so a break shows as a text node drawn on two lines.
-			const tags = [...t.querySelectorAll(".pk-tag")].filter((tag) => {
+			const tags = [...t.querySelectorAll(".pk-badge")].filter((tag) => {
 				const walker = document.createTreeWalker(tag, NodeFilter.SHOW_TEXT);
 				for (let node = walker.nextNode(); node; node = walker.nextNode()) {
 					const range = document.createRange();

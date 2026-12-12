@@ -4,7 +4,7 @@ import type {
 	CodingAgentTool,
 	ImageJobRequest,
 } from "@portikus/contracts";
-import { Button, ConfirmDialog, ConfirmDialogRoot } from "@portikus/ui";
+import { Badge, Button, ConfirmDialog, ConfirmDialogRoot } from "@portikus/ui";
 import { type ReactNode, useState } from "react";
 import { CODING_AGENT_NAME } from "../../agents/codingAgentName.js";
 import { AdminGroup as Group } from "../AdminSection.js";
@@ -97,12 +97,12 @@ export function CodingAgentsSection({
 													{current ?? "Not installed"}
 												</span>
 												{newer[tool] ? (
-													<span
-														className="pk-tag"
+													<Badge
+														tone="neutral"
 														data-testid={`image-agents-newer-${tool}`}
 													>
 														Update available: {newer[tool]}
-													</span>
+													</Badge>
 												) : null}
 											</span>
 										</td>

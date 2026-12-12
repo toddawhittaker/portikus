@@ -1,3 +1,4 @@
+import { Badge } from "@portikus/ui";
 import { type QueryKey, useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { DiagnoseButton } from "../assistant/DiagnoseButton.js";
@@ -11,19 +12,13 @@ export function isActive(state: string | undefined): boolean {
 	return state === "queued" || state === "running";
 }
 
-type JobTone = "error" | "ok" | "active";
-
-/** How a job's state reads: a failed or refused job is an error, a succeeded one is done. */
-function jobStateTone(state: string): JobTone {
-	if (state === "failed" || state === "refused") return "error";
-	return state === "succeeded" ? "ok" : "active";
+/** How a job's state reads: a failed or refused job is an error, a succeeded one quiet text. */
+function JobState({ state, label }: { state: string; label: string }) {
+	if (state === "succeeded")
+		return <span className="pk-quiet-ok font-medium">{label}</span>;
+	const failed = state === "failed" || state === "refused";
+	return <Badge tone={failed ? "danger" : "info"}>{label}</Badge>;
 }
-
-const TONE_CLASS: Record<JobTone, string> = {
-	error: "pk-tag pk-tag--error",
-	ok: "pk-quiet-ok font-medium",
-	active: "pk-tag border-transparent bg-status-starting-soft text-status-starting",
-};
 
 /**
  * One job's status and its log, polled while it is active. Until the first
@@ -97,10 +92,9 @@ export function JobPanel({
 	/** What follows the log. */
 	children?: ReactNode;
 }) {
-	const tone = jobStateTone(state);
 	const stateText = (
 		<>
-			<span className={TONE_CLASS[tone]}>{stateLabel}</span>
+			<JobState state={state} label={stateLabel} />
 			{step}
 			{statusRegion && message && !isActive(state) ? (
 				<span className="sr-only">. {message}</span>

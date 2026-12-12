@@ -5,6 +5,7 @@ import {
 	type CertificateJobView,
 } from "@portikus/contracts";
 import {
+	Badge,
 	Button,
 	ConfirmDialog,
 	ConfirmDialogRoot,
@@ -398,9 +399,9 @@ function CertificateRow({
 				<span className="block">{longTime(info.notAfter)}</span>
 				<span className="flex flex-wrap items-center gap-1 text-ink-muted">
 					{left.tone === "expired" ? (
-						<span className="pk-tag pk-tag--error">Expired</span>
+						<Badge tone="danger">Expired</Badge>
 					) : left.tone === "soon" ? (
-						<span className="pk-tag pk-tag--warning">Expires soon</span>
+						<Badge tone="warning">Expires soon</Badge>
 					) : null}
 					{daysText(left.days)}
 				</span>

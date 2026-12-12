@@ -5,6 +5,7 @@ import type {
 	HostOffsiteStatus,
 } from "@portikus/contracts";
 import {
+	Badge,
 	Button,
 	IconButton,
 	Menu,
@@ -250,7 +251,7 @@ function setNotes(
 	if (set.verified === false && keyInstalled) {
 		notes.push({
 			key: "tag",
-			node: <span className="pk-tag pk-tag--warning">Not verified</span>,
+			node: <Badge tone="warning">Not verified</Badge>,
 		});
 		notes.push({
 			key: "unverified",
@@ -308,7 +309,7 @@ function SetResult({
 			{set.complete ? (
 				<span className="pk-quiet-ok">Complete</span>
 			) : (
-				<span className="pk-tag pk-tag--warning">Incomplete</span>
+				<Badge tone="warning">Incomplete</Badge>
 			)}
 			{set.failedVolumes.length > 0 ? (
 				<span className="pk-muted">

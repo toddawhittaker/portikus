@@ -4,6 +4,7 @@ import {
 	WorkspaceState,
 } from "@portikus/contracts";
 import {
+	Badge,
 	StateBadge,
 	type DesiredState as UiDesiredState,
 	type WorkspaceState as UiWorkspaceState,
@@ -44,7 +45,7 @@ export function WorkspaceStateBadge({
 			/>
 		);
 	}
-	if (!known.success) return <span className="pk-tag">{state}</span>;
+	if (!known.success) return <Badge tone="neutral">{state}</Badge>;
 	return (
 		<StateBadge
 			state={known.data}

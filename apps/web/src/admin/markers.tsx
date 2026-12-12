@@ -4,6 +4,7 @@ import {
 	type AdminWorkspaceSummary,
 	DEX_ACCOUNT_ISSUER,
 } from "@portikus/contracts";
+import { Badge } from "@portikus/ui";
 
 type AccountMarkers = AdminUser["markers"];
 
@@ -62,12 +63,9 @@ export function Markers({
 	return (
 		<span className="flex flex-wrap gap-1">
 			{labels.map((label) => (
-				<span
-					key={label}
-					className={NEUTRAL.has(label) ? "pk-tag" : "pk-tag pk-tag--warning"}
-				>
+				<Badge key={label} tone={NEUTRAL.has(label) ? "neutral" : "warning"}>
 					{label}
-				</span>
+				</Badge>
 			))}
 		</span>
 	);

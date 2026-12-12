@@ -15,17 +15,18 @@ test("only a queued or running job is active", () => {
 	expect(["succeeded", "failed", "refused", undefined].some(isActive)).toBe(false);
 });
 
-test("a failed or refused job is an error tag, a succeeded one quiet text, the rest the starting tag", () => {
-	const cls = (state: string) => {
+test("a failed or refused job is an error badge, a succeeded one quiet text, the rest the starting badge", () => {
+	const tag = (state: string) => {
 		const { unmount } = render(<JobPanel {...base} state={state} />);
-		const tag = screen.getByText("Label").className;
+		const label = screen.getByText("Label");
+		const seen = [label.dataset.tone, label.className] as const;
 		unmount();
-		return tag;
+		return seen;
 	};
-	expect(cls("failed")).toBe("pk-tag pk-tag--error");
-	expect(cls("refused")).toBe("pk-tag pk-tag--error");
-	expect(cls("succeeded")).toBe("pk-quiet-ok font-medium");
-	expect(cls("running")).toContain("bg-status-starting-soft");
+	expect(tag("failed")[0]).toBe("danger");
+	expect(tag("refused")[0]).toBe("danger");
+	expect(tag("succeeded")).toEqual([undefined, "pk-quiet-ok font-medium"]);
+	expect(tag("running")[0]).toBe("info");
 });
 
 test("the state is a live region only when asked, and a finished job's message is read out", () => {

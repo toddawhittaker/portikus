@@ -2,7 +2,7 @@ import {
 	AdminPackagesResponse,
 	PACKAGE_SURVEY_MIN_SURVEYED,
 } from "@portikus/contracts";
-import { Skeleton, Toggletip } from "@portikus/ui";
+import { Badge, Skeleton, Toggletip } from "@portikus/ui";
 import { useQuery } from "@tanstack/react-query";
 import { ApiError, request } from "../../api/request.js";
 import { AdminGroup } from "../AdminSection.js";
@@ -91,7 +91,9 @@ export function PackagesTable({ survey }: { survey: AdminPackagesResponse }) {
 							<th scope="row" className="font-mono font-normal">
 								{row.package}
 								{row.candidate ? (
-									<span className="pk-tag ml-2 font-sans">Base-image candidate</span>
+									<Badge tone="neutral" className="ml-2">
+										Base-image candidate
+									</Badge>
 								) : null}
 							</th>
 							<td className="pk-num">

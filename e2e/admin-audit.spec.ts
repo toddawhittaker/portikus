@@ -226,14 +226,14 @@ test.describe("admin audit", () => {
 		await expect(targetFilter).toContainText(target.slice(0, 8));
 		await expect(table.locator("tbody tr")).toHaveCount(3);
 		await expect(table).not.toContainText(other.slice(0, 8));
-		for (const [result, cls] of [
-			["ok", /^pk-tag$/],
-			["denied", /pk-tag--error/],
-			["failure", /pk-tag--error/],
+		for (const [result, tone] of [
+			["ok", "success"],
+			["denied", "danger"],
+			["failure", "danger"],
 		] as const) {
 			await expect(
-				table.locator("span.pk-tag", { hasText: new RegExp(`^${result}$`) }).first(),
-			).toHaveClass(cls);
+				table.locator(".pk-badge", { hasText: new RegExp(`^${result}$`) }).first(),
+			).toHaveAttribute("data-tone", tone);
 		}
 
 		// Show all targets drops the target filter.

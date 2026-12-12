@@ -1,5 +1,6 @@
 import type { DockerAdminResponse } from "@portikus/contracts";
 import {
+	Badge,
 	Button,
 	ConfirmDialog,
 	ConfirmDialogRoot,
@@ -161,11 +162,7 @@ function CacheCard({ data }: { data: DockerAdminResponse }) {
 					</dd>
 					<dt className="pk-muted">Docker Hub cache</dt>
 					<dd className="m-0" data-testid="docker-cache-hub">
-						{cache.hubUp ? (
-							"Answering"
-						) : (
-							<span className="pk-tag pk-tag--error">Not answering</span>
-						)}
+						{cache.hubUp ? "Answering" : <Badge tone="danger">Not answering</Badge>}
 					</dd>
 					<dt className="pk-muted">Last cleared</dt>
 					<dd className="m-0" data-testid="docker-cache-cleared">
