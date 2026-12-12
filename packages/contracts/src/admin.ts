@@ -113,7 +113,12 @@ const bytes = z.number().int().nonnegative();
 
 /** Home and Docker volume sizes in GiB. */
 export const QuotaConfig = z.object({ homeGiB: quotaGiB, dockerGiB: quotaGiB });
-export type QuotaConfig = z.infer<typeof QuotaConfig>;
+/**
+ * The stored row also holds `recoveryGiB`, absent on rows written before it
+ * existed. It is a type-only key: the schema stays two sizes so a request
+ * cannot set it.
+ */
+export type QuotaConfig = z.infer<typeof QuotaConfig> & { recoveryGiB?: number };
 
 /** Flags shown beside an account in the admin list. */
 export const AdminAccountMarkers = z.object({
