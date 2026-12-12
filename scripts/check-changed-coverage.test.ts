@@ -57,6 +57,17 @@ describe("parseDiff", () => {
 		expect(files.has("apps/api/src/gone.ts")).toBe(false);
 		expect(files.get("apps/api/src/a.ts").size).toBe(0);
 	});
+
+	test("a path with a space keeps its name: git ends that header with a tab", () => {
+		const diff = [
+			"diff --git a/apps/web/src/my file.ts b/apps/web/src/my file.ts",
+			"--- a/apps/web/src/my file.ts\t",
+			"+++ b/apps/web/src/my file.ts\t",
+			"@@ -1,0 +2 @@",
+			"+added",
+		].join("\n");
+		expect([...parseDiff(diff).keys()]).toEqual(["apps/web/src/my file.ts"]);
+	});
 });
 
 describe("parseDiff, added lines that look like file headers", () => {

@@ -78,12 +78,16 @@ export async function putNotifyFile(file: NotifyFile): Promise<void> {
 	await writeAtomic(NOTIFY_FILE, `${JSON.stringify(file, null, 2)}\n`);
 }
 
+/** The settings in force; only a missing file reads as every channel off. */
 export async function readNotifyFile(): Promise<NotifyFile> {
+	let text: string;
 	try {
-		return JSON.parse(await readFile(NOTIFY_FILE, "utf8"));
-	} catch {
-		return NOTIFY_FILE_OFF;
+		text = await readFile(NOTIFY_FILE, "utf8");
+	} catch (e) {
+		if ((e as NodeJS.ErrnoException).code === "ENOENT") return NOTIFY_FILE_OFF;
+		throw e;
 	}
+	return JSON.parse(text);
 }
 
 async function requestFiles(): Promise<string[]> {
