@@ -1,6 +1,7 @@
 import { act, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import {
+	FakeWebSocket,
 	json,
 	operation,
 	project,
@@ -19,29 +20,12 @@ import {
 
 const STARTER = "55555555-5555-4555-8555-555555555555";
 
-/** A socket the test opens, then feeds one workspace frame. */
-class PushSocket {
-	static readonly OPEN = 1;
-	static last: PushSocket | null = null;
-	readyState = 0;
-	onopen: (() => void) | null = null;
-	onmessage: ((event: { data: string }) => void) | null = null;
-	onclose: ((event: { code: number }) => void) | null = null;
-	constructor(public url: string) {
-		PushSocket.last = this;
-	}
-	send() {}
-	close() {
-		this.readyState = 3;
-	}
-}
-
 afterEach(() => vi.unstubAllGlobals());
 
 /** A running workspace whose starter route answers with `starter`. */
 function stub(starter: () => Response, operationReads: unknown[] = []) {
-	PushSocket.last = null;
-	vi.stubGlobal("WebSocket", PushSocket);
+	FakeWebSocket.reset();
+	vi.stubGlobal("WebSocket", FakeWebSocket);
 	const calls: string[] = [];
 	const mock = stubFetch((url, init) => {
 		if (url === "/auth/me") return json(200, USER);
@@ -65,8 +49,8 @@ function stub(starter: () => Response, operationReads: unknown[] = []) {
 
 async function landing() {
 	const { router } = renderApp(`/workspaces/${WORKSPACE.id}?starter=${STARTER}`);
-	await waitFor(() => expect(PushSocket.last).not.toBeNull());
-	const socket = PushSocket.last as PushSocket;
+	await waitFor(() => expect(FakeWebSocket.last).not.toBeNull());
+	const socket = FakeWebSocket.last as FakeWebSocket;
 	act(() => {
 		socket.readyState = 1;
 		socket.onopen?.();

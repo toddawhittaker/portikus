@@ -1,3 +1,4 @@
+import type { Project, ProjectOperation } from "@portikus/contracts";
 import { ToastProvider } from "@portikus/ui";
 import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -7,10 +8,12 @@ import {
 } from "@tanstack/react-router";
 import { render } from "@testing-library/react";
 import type * as React from "react";
-import { vi } from "vitest";
 import { createQueryClient } from "./api/queryClient.js";
 import { setSessionEndedHandler } from "./api/sessionEnded.js";
 import { routeTree } from "./router.js";
+
+export { json, stubFetch } from "./test-fetch.js";
+export { FakeWebSocket } from "./test-socket.js";
 
 export const USER = {
 	id: "11111111-1111-4111-8111-111111111111",
@@ -54,7 +57,7 @@ export const WORKSPACE = {
 	updatedAt: "2026-01-01T00:00:00.000Z",
 };
 
-export function project(overrides: Record<string, unknown> = {}) {
+export function project(overrides: Partial<Project> = {}) {
 	return {
 		id: "44444444-4444-4444-8444-444444444444",
 		workspaceId: WORKSPACE.id,
@@ -72,7 +75,7 @@ export function project(overrides: Record<string, unknown> = {}) {
 }
 
 /** A slow project request's operation, as the API reports it. */
-export function operation(overrides: Record<string, unknown> = {}) {
+export function operation(overrides: Partial<ProjectOperation> = {}) {
 	return {
 		id: "66666666-6666-4666-8666-666666666666",
 		kind: "create" as const,
@@ -85,45 +88,6 @@ export function operation(overrides: Record<string, unknown> = {}) {
 		error: null,
 		...overrides,
 	};
-}
-
-export function json(status: number, body: unknown): Response {
-	return new Response(status === 204 ? null : JSON.stringify(body), {
-		status,
-		headers: { "content-type": "application/json" },
-	});
-}
-
-/** Answers each request by URL and method; anything unmatched is a test failure. */
-export function stubFetch(
-	handler: (url: string, init?: RequestInit) => Response | Promise<Response>,
-) {
-	const mock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
-		handler(String(input), init),
-	);
-	vi.stubGlobal("fetch", mock);
-	return mock;
-}
-
-/** A WebSocket that never opens, for tests that do not care about presence. */
-export class FakeWebSocket {
-	static readonly OPEN = 1;
-	readyState = 0;
-	onopen: (() => void) | null = null;
-	onmessage: ((event: { data: string }) => void) | null = null;
-	onclose: ((event: { code: number }) => void) | null = null;
-	static last: FakeWebSocket | null = null;
-	/** Every socket made since the list was last cleared, oldest first. */
-	static all: FakeWebSocket[] = [];
-
-	constructor(public url: string) {
-		FakeWebSocket.last = this;
-		FakeWebSocket.all.push(this);
-	}
-	send() {}
-	close() {
-		this.readyState = 3;
-	}
 }
 
 /** Renders the real route tree at `path` with a memory history. */

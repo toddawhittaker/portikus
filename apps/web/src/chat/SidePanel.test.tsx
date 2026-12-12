@@ -14,6 +14,7 @@ import {
 	AgentStatusContext,
 	createAgentStatusStore,
 } from "../terminal/codingAgentStatus.js";
+import { FakeWebSocket } from "../test-utils.js";
 import { ChatView } from "./ChatView";
 import { SIDE_NOTE_CLAUDE, SIDE_NOTE_CODEX } from "./SidePanel.js";
 import { boxText, typeInto } from "./test-composer.js";
@@ -29,27 +30,10 @@ const WORKSPACE = "22222222-2222-4222-8222-222222222222";
 const PROJECT = "33333333-3333-4333-8333-333333333333";
 const TERMINAL = "11111111-1111-4111-8111-111111111111";
 
-class FakeSocket {
-	static all: FakeSocket[] = [];
-	static OPEN = 1;
-	readyState = 0;
-	sent: { type: string; text?: string }[] = [];
-	onopen: (() => void) | null = null;
-	onmessage: ((event: { data: unknown }) => void) | null = null;
-	onclose: ((event: { code: number }) => void) | null = null;
-	constructor(public url: string) {
-		FakeSocket.all.push(this);
-	}
-	send(data: string) {
-		this.sent.push(JSON.parse(data));
-	}
-	close() {}
-}
-
 let seq = 0;
 
-function latest(): FakeSocket {
-	const socket = FakeSocket.all.at(-1);
+function latest(): FakeWebSocket {
+	const socket = FakeWebSocket.all.at(-1);
 	if (!socket) throw new Error("no socket");
 	return socket;
 }
@@ -72,12 +56,14 @@ function side(n: number, type: string, body: Record<string, unknown> = {}) {
 }
 
 const sideSent = () =>
-	latest().sent.filter((message) => message.type.startsWith("side."));
+	latest()
+		.sentJson()
+		.filter((message) => message.type.startsWith("side."));
 
 beforeEach(() => {
 	seq = 0;
-	FakeSocket.all = [];
-	vi.stubGlobal("WebSocket", FakeSocket);
+	FakeWebSocket.reset();
+	vi.stubGlobal("WebSocket", FakeWebSocket);
 	// jsdom has no layout; the editor scrolls a choice into view through these.
 	Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
 	Range.prototype.getBoundingClientRect = () => new DOMRect();
@@ -163,7 +149,11 @@ test("/btw opens a labelled side pane named for the chat, with the keyboard in i
 	expect(document.activeElement).toBe(sideBox());
 	expect(sideSent()).toEqual([]);
 	// The chat's own conversation never saw it.
-	expect(latest().sent.filter((message) => message.type === "send")).toEqual([]);
+	expect(
+		latest()
+			.sentJson()
+			.filter((message) => message.type === "send"),
+	).toEqual([]);
 	expect(within(panel).getByTestId("side-empty").textContent).toContain(
 		"Ask a quick question",
 	);
@@ -195,9 +185,9 @@ test("the composer's Side question button opens the pane with the keyboard in it
 	act(() => composer().focus());
 	act(() => button.click());
 	expect(document.activeElement).toBe(sideBox());
-	const asked = latest().sent.filter(
-		(message) => message.type === "send" || message.type.startsWith("side."),
-	);
+	const asked = latest()
+		.sentJson()
+		.filter((message) => message.type === "send" || message.type.startsWith("side."));
 	expect(asked).toEqual([]);
 });
 

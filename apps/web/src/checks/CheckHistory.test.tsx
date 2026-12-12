@@ -5,20 +5,13 @@
  */
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { renderWithQuery } from "../test-utils.js";
+import { json, renderWithQuery } from "../test-utils.js";
 import { CheckHistory } from "./CheckHistory.js";
 
 const WORKSPACE = "22222222-2222-4222-8222-222222222222";
 const PROJECT = "44444444-4444-4444-8444-444444444444";
 const RUN_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const RUN_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
-
-function json(body: unknown, status = 200) {
-	return new Response(JSON.stringify(body), {
-		status,
-		headers: { "content-type": "application/json" },
-	});
-}
 
 function stub(history: unknown, output: Record<string, unknown> = {}) {
 	const calls: string[] = [];
@@ -31,10 +24,10 @@ function stub(history: unknown, output: Record<string, unknown> = {}) {
 			if (match) {
 				const body = output[match[1] ?? ""];
 				return body
-					? json(body)
-					: json({ code: "NOT_FOUND", message: "That run is no longer kept." }, 404);
+					? json(200, body)
+					: json(404, { code: "NOT_FOUND", message: "That run is no longer kept." });
 			}
-			return json(history);
+			return json(200, history);
 		}),
 	);
 	return calls;
@@ -154,7 +147,7 @@ test("a check with no kept runs says so, and a failed load is reported", async (
 	vi.unstubAllGlobals();
 	vi.stubGlobal(
 		"fetch",
-		vi.fn(async () => json({ code: "INTERNAL", message: "no" }, 500)),
+		vi.fn(async () => json(500, { code: "INTERNAL", message: "no" })),
 	);
 	render();
 	await screen.findByTestId("check-history-error");
@@ -193,9 +186,9 @@ test("the loading and no-longer-kept messages are status messages (SPEC.md §25.
 		vi.fn(async (input: RequestInfo | URL) => {
 			if (String(input).endsWith("/output")) {
 				await gate;
-				return json({ code: "NOT_FOUND", message: "gone" }, 404);
+				return json(404, { code: "NOT_FOUND", message: "gone" });
 			}
-			return json({ runs: [FINISHED_RUN] });
+			return json(200, { runs: [FINISHED_RUN] });
 		}),
 	);
 	render();

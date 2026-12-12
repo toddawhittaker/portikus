@@ -1,6 +1,7 @@
 import { CloseCode } from "@portikus/contracts";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { sessionEnded } from "../api/sessionEnded.js";
+import { FakeWebSocket } from "../test-socket.js";
 import {
 	MAX_RECONNECT_ATTEMPTS,
 	MAX_RECONNECT_MS,
@@ -11,40 +12,8 @@ import {
 
 vi.mock("../api/sessionEnded.js", () => ({ sessionEnded: vi.fn() }));
 
-class FakeSocket {
-	static all: FakeSocket[] = [];
-	static OPEN = 1;
-	readyState = 0;
-	binaryType = "blob";
-	sent: string[] = [];
-	closed = false;
-	onopen: (() => void) | null = null;
-	onmessage: ((event: { data: unknown }) => void) | null = null;
-	onclose: ((event: { code: number }) => void) | null = null;
-	constructor(public url: string) {
-		FakeSocket.all.push(this);
-	}
-	send(data: string) {
-		this.sent.push(data);
-	}
-	close() {
-		this.closed = true;
-	}
-	open() {
-		this.readyState = 1;
-		this.onopen?.();
-	}
-	drop(code: number) {
-		this.readyState = 3;
-		this.onclose?.({ code });
-	}
-	text(frame: unknown) {
-		this.onmessage?.({ data: JSON.stringify(frame) });
-	}
-}
-
-function last(): FakeSocket {
-	const socket = FakeSocket.all.at(-1);
+function last(): FakeWebSocket {
+	const socket = FakeWebSocket.all.at(-1);
 	if (!socket) throw new Error("no socket");
 	return socket;
 }
@@ -70,9 +39,9 @@ function events(): TerminalSocketEvents {
 }
 
 beforeEach(() => {
-	FakeSocket.all = [];
+	FakeWebSocket.reset();
 	vi.useFakeTimers();
-	vi.stubGlobal("WebSocket", FakeSocket);
+	vi.stubGlobal("WebSocket", FakeWebSocket);
 	vi.mocked(sessionEnded).mockClear();
 });
 
@@ -93,13 +62,13 @@ test("a dropped socket retries with a doubling wait, capped at the maximum", () 
 	last().open();
 	let wait = RECONNECT_MS;
 	for (let drop = 0; drop < MAX_RECONNECT_ATTEMPTS - 1; drop++) {
-		const before = FakeSocket.all.length;
+		const before = FakeWebSocket.all.length;
 		last().drop(1006);
 		expect(handlers.onReconnecting).toHaveBeenCalledTimes(drop + 1);
 		vi.advanceTimersByTime(wait - 1);
-		expect(FakeSocket.all.length).toBe(before);
+		expect(FakeWebSocket.all.length).toBe(before);
 		vi.advanceTimersByTime(1);
-		expect(FakeSocket.all.length).toBe(before + 1);
+		expect(FakeWebSocket.all.length).toBe(before + 1);
 		wait = Math.min(wait * 2, MAX_RECONNECT_MS);
 	}
 });
@@ -112,10 +81,10 @@ test("an open socket resets the backoff and the attempt count", () => {
 	last().drop(1006);
 	vi.advanceTimersByTime(RECONNECT_MS * 2);
 	last().open();
-	const before = FakeSocket.all.length;
+	const before = FakeWebSocket.all.length;
 	last().drop(1006);
 	vi.advanceTimersByTime(RECONNECT_MS);
-	expect(FakeSocket.all.length).toBe(before + 1);
+	expect(FakeWebSocket.all.length).toBe(before + 1);
 	expect(handlers.onLost).not.toHaveBeenCalled();
 });
 
@@ -126,11 +95,11 @@ test("five failed attempts in a row stop retrying and report the terminal lost",
 		last().drop(1006);
 		vi.runOnlyPendingTimers();
 	}
-	expect(FakeSocket.all.length).toBe(MAX_RECONNECT_ATTEMPTS);
+	expect(FakeWebSocket.all.length).toBe(MAX_RECONNECT_ATTEMPTS);
 	last().drop(1006);
 	expect(handlers.onLost).toHaveBeenCalledTimes(1);
 	vi.runAllTimers();
-	expect(FakeSocket.all.length).toBe(MAX_RECONNECT_ATTEMPTS);
+	expect(FakeWebSocket.all.length).toBe(MAX_RECONNECT_ATTEMPTS);
 });
 
 test.each([
@@ -145,7 +114,7 @@ test.each([
 	expect(handlers.onLost).toHaveBeenCalledTimes(1);
 	expect(handlers.onReconnecting).not.toHaveBeenCalled();
 	vi.runAllTimers();
-	expect(FakeSocket.all.length).toBe(1);
+	expect(FakeWebSocket.all.length).toBe(1);
 });
 
 test("a too-many-sockets close says so and does not retry (SPEC.md §24.13)", () => {
@@ -156,7 +125,7 @@ test("a too-many-sockets close says so and does not retry (SPEC.md §24.13)", ()
 	expect(handlers.onLost).not.toHaveBeenCalled();
 	expect(handlers.onReconnecting).not.toHaveBeenCalled();
 	vi.runAllTimers();
-	expect(FakeSocket.all.length).toBe(1);
+	expect(FakeWebSocket.all.length).toBe(1);
 });
 
 test("a session-ended close hands over to sessionEnded and does not retry (SPEC.md §5.3)", () => {
@@ -167,7 +136,7 @@ test("a session-ended close hands over to sessionEnded and does not retry (SPEC.
 	expect(sessionEnded).toHaveBeenCalledTimes(1);
 	expect(handlers.onLost).not.toHaveBeenCalled();
 	vi.runAllTimers();
-	expect(FakeSocket.all.length).toBe(1);
+	expect(FakeWebSocket.all.length).toBe(1);
 });
 
 test("an exit frame stops the socket for good", () => {
@@ -179,7 +148,7 @@ test("an exit frame stops the socket for good", () => {
 	expect(last().closed).toBe(true);
 	last().drop(1006);
 	vi.runAllTimers();
-	expect(FakeSocket.all.length).toBe(1);
+	expect(FakeWebSocket.all.length).toBe(1);
 	expect(handlers.onReconnecting).not.toHaveBeenCalled();
 });
 
@@ -226,7 +195,7 @@ test("send only writes to an open socket, and stop cancels a pending retry", () 
 	last().drop(1006);
 	channel.stop();
 	vi.runAllTimers();
-	expect(FakeSocket.all.length).toBe(1);
+	expect(FakeWebSocket.all.length).toBe(1);
 });
 
 test("a size frame reaches onSize, for live help attachments (ADR 0063)", () => {
@@ -249,7 +218,7 @@ test("a close the caller takes is not retried, and a 4401 still goes to sign-in"
 	openTerminalSocket("/workspaces/w1/terminals/t1/ws", handlers);
 	last().drop(CloseCode.LIVE_HELP_ENDED);
 	vi.runAllTimers();
-	expect(FakeSocket.all.length).toBe(1);
+	expect(FakeWebSocket.all.length).toBe(1);
 	expect(handlers.onReconnecting).not.toHaveBeenCalled();
 	expect(handlers.onLost).not.toHaveBeenCalled();
 

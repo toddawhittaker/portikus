@@ -4,15 +4,10 @@
  * controller, and old snapshots are deleted.
  */
 import type { InstanceProcess, WorkspaceState } from "@portikus/contracts";
-import {
-	createTestDb,
-	hasTestDb,
-	insertTestUser,
-	type TestDb,
-} from "@portikus/db/testing";
+import { hasTestDb, insertTestUser } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import { sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test } from "vitest";
 import { ControllerClientError } from "./controller-client.js";
 import { FakeControllerClient } from "./fake-controller.js";
 import {
@@ -20,9 +15,10 @@ import {
 	serveProcessSnapshots,
 	startProcessSnapshots,
 } from "./process-snapshots.js";
+import { useTestDb } from "./test-db.js";
 
 const skip = !hasTestDb();
-let tdb: TestDb;
+const tdb = useTestDb();
 let controller: FakeControllerClient;
 
 const ROW: InstanceProcess = {
@@ -35,19 +31,8 @@ const ROW: InstanceProcess = {
 	protected: false,
 };
 
-beforeAll(async () => {
-	if (skip) return;
-	tdb = await createTestDb();
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await tdb.close();
-});
-
 beforeEach(async () => {
 	if (skip) return;
-	await tdb.truncate();
 	controller = new FakeControllerClient();
 	controller.processesResult = [ROW];
 });

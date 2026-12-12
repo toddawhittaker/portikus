@@ -1,11 +1,6 @@
 import { type PendingOperation, STOP_FAILED_ERROR_CODE } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
-import {
-	createTestDb,
-	hasTestDb,
-	insertTestUser,
-	type TestDb,
-} from "@portikus/db/testing";
+import { hasTestDb, insertTestUser } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type {
 	Insertable,
@@ -13,11 +8,12 @@ import type {
 	PluginTransformQueryArgs,
 	RootOperationNode,
 } from "kysely";
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test } from "vitest";
 import { ControllerClientError } from "./controller-client.js";
 import { FakeControllerClient } from "./fake-controller.js";
 import { doStop, settleInFlight } from "./lifecycle.js";
 import { type ReconcileConfig, reconcile, settleKeepRunning } from "./reconcile.js";
+import { useTestDb } from "./test-db.js";
 
 /** One sweep, then wait for the stops it began in the background. */
 async function sweep(
@@ -36,7 +32,7 @@ function testLabel(): string {
 
 const skip = !hasTestDb();
 
-let tdb: TestDb;
+const tdb = useTestDb();
 const fake = new FakeControllerClient();
 
 const cfg: ReconcileConfig = {
@@ -51,19 +47,8 @@ const cfg: ReconcileConfig = {
 	PREVIEW_SUFFIX: "preview.portikus.example.edu",
 };
 
-beforeAll(async () => {
-	if (skip) return;
-	tdb = await createTestDb();
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await tdb.close();
-});
-
 beforeEach(async () => {
 	if (skip) return;
-	await tdb.truncate();
 	fake.calls = [];
 	fake.createResult = {
 		created: true,

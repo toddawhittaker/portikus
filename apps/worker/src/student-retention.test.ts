@@ -4,12 +4,10 @@ import { join } from "node:path";
 import { NOTIFY_FILE_OFF, type NotifySmtp } from "@portikus/contracts";
 import { createPool, type Database } from "@portikus/db";
 import {
-	createTestDb,
 	hasTestDb,
 	insertTestLtiMembership,
 	insertTestLtiUser,
 	insertTestUser,
-	type TestDb,
 } from "@portikus/db/testing";
 import type { MailTransportFactory } from "@portikus/observability";
 import { collectingLogger } from "@portikus/observability/testing";
@@ -23,6 +21,7 @@ import {
 	runStudentRetention,
 	startStudentRetention,
 } from "./student-retention.js";
+import { useTestDb } from "./test-db.js";
 
 /**
  * Student data retention (SPEC.md sections 24.9 and 25.10): a student in no
@@ -42,7 +41,7 @@ const smtp: NotifySmtp = {
 };
 const PUBLIC_URL = "https://portikus.school.edu";
 
-let tdb: TestDb;
+const tdb = useTestDb();
 let dir: string;
 let notifyFile: string;
 let controller: FakeControllerClient;
@@ -75,20 +74,17 @@ function deps(extra: Partial<RetentionDeps> = {}): RetentionDeps {
 
 beforeAll(async () => {
 	if (skip) return;
-	tdb = await createTestDb();
 	dir = await mkdtemp(join(tmpdir(), "retention-"));
 	notifyFile = join(dir, "notify.json");
 });
 
 afterAll(async () => {
 	if (skip) return;
-	await tdb.close();
 	await rm(dir, { recursive: true, force: true });
 });
 
 beforeEach(async () => {
 	if (skip) return;
-	await tdb.truncate();
 	await writeFile(notifyFile, JSON.stringify({ ...NOTIFY_FILE_OFF, smtp }));
 	await tdb.db
 		.insertInto("settings")

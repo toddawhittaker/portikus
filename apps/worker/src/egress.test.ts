@@ -1,26 +1,16 @@
 import type { EgressApplyPolicy, EgressMode } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { hasTestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test } from "vitest";
 import { createEgressSync, EGRESS_RETRY_SECONDS } from "./egress.js";
 import { FakeControllerClient } from "./fake-controller.js";
+import { useTestDb } from "./test-db.js";
 
 const skip = !hasTestDb();
-let tdb: TestDb;
-
-beforeAll(async () => {
-	if (skip) return;
-	tdb = await createTestDb();
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await tdb.close();
-});
+const tdb = useTestDb();
 
 beforeEach(async () => {
 	if (skip) return;
-	await tdb.truncate();
 	await tdb.db
 		.insertInto("settings")
 		.values({ id: 1, shutdown_grace_seconds: 900 })

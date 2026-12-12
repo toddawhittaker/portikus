@@ -1,35 +1,15 @@
 import type { AddedPackagesResponse, WorkspaceState } from "@portikus/contracts";
-import {
-	createTestDb,
-	hasTestDb,
-	insertTestUser,
-	type TestDb,
-} from "@portikus/db/testing";
+import { dbTest, insertTestUser } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import { sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { expect, test } from "vitest";
 import { ControllerClientError } from "./controller-client.js";
 import { FakeControllerClient } from "./fake-controller.js";
 import { createPackageSurvey, utcDay } from "./package-survey.js";
+import { useTestDb } from "./test-db.js";
 
-const skip = !hasTestDb();
-let tdb: TestDb;
+const tdb = useTestDb();
 let counter = 0;
-
-beforeAll(async () => {
-	if (skip) return;
-	tdb = await createTestDb();
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await tdb.close();
-});
-
-beforeEach(async () => {
-	if (skip) return;
-	await tdb.truncate();
-});
 
 /** A controller that answers each instance with its own list. */
 class ListsController extends FakeControllerClient {
@@ -103,7 +83,7 @@ test("the survey day is the UTC day", () => {
 	expect(utcDay(new Date("2026-09-27T23:30:00-04:00"))).toBe("2026-09-28");
 });
 
-test.skipIf(skip)("counts each package once per workspace that added it", async () => {
+dbTest("counts each package once per workspace that added it", async () => {
 	const a = await insertWorkspace();
 	const b = await insertWorkspace();
 	const c = await insertWorkspace();
@@ -122,33 +102,30 @@ test.skipIf(skip)("counts each package once per workspace that added it", async 
 	]);
 });
 
-test.skipIf(skip)(
-	"reads a workspace once per UTC day, however often it ticks",
-	async () => {
-		const a = await insertWorkspace();
-		const at = { now: new Date("2026-09-27T10:00:00Z") };
-		const { controller, tick, reads } = build(at);
-		controller.lists.set(a.instance, list("htop"));
+dbTest("reads a workspace once per UTC day, however often it ticks", async () => {
+	const a = await insertWorkspace();
+	const at = { now: new Date("2026-09-27T10:00:00Z") };
+	const { controller, tick, reads } = build(at);
+	controller.lists.set(a.instance, list("htop"));
 
-		await tick();
-		at.now = new Date("2026-09-27T23:59:00Z");
-		await tick();
-		expect(reads()).toHaveLength(1);
-		expect(await counts()).toEqual([
-			{ day: "2026-09-27", package: "htop", workspaces: 1 },
-		]);
+	await tick();
+	at.now = new Date("2026-09-27T23:59:00Z");
+	await tick();
+	expect(reads()).toHaveLength(1);
+	expect(await counts()).toEqual([
+		{ day: "2026-09-27", package: "htop", workspaces: 1 },
+	]);
 
-		at.now = new Date("2026-09-28T00:01:00Z");
-		await tick();
-		expect(reads()).toHaveLength(2);
-		expect(await days()).toEqual([
-			{ day: "2026-09-27", surveyed: 1 },
-			{ day: "2026-09-28", surveyed: 1 },
-		]);
-	},
-);
+	at.now = new Date("2026-09-28T00:01:00Z");
+	await tick();
+	expect(reads()).toHaveLength(2);
+	expect(await days()).toEqual([
+		{ day: "2026-09-27", surveyed: 1 },
+		{ day: "2026-09-28", surveyed: 1 },
+	]);
+});
 
-test.skipIf(skip)("two ticks at once still count a workspace once", async () => {
+dbTest("two ticks at once still count a workspace once", async () => {
 	const a = await insertWorkspace();
 	const at = { now: new Date("2026-09-27T10:00:00Z") };
 	const first = build(at);
@@ -164,7 +141,7 @@ test.skipIf(skip)("two ticks at once still count a workspace once", async () => 
 	]);
 });
 
-test.skipIf(skip)("only running workspaces are surveyed", async () => {
+dbTest("only running workspaces are surveyed", async () => {
 	await insertWorkspace("stopped");
 	const at = { now: new Date("2026-09-27T10:00:00Z") };
 	const { tick, reads } = build(at);
@@ -172,30 +149,24 @@ test.skipIf(skip)("only running workspaces are surveyed", async () => {
 	expect(reads()).toHaveLength(0);
 });
 
-test.skipIf(skip)(
-	"a workspace with no list is marked for the day but not surveyed",
-	async () => {
-		const a = await insertWorkspace();
-		const b = await insertWorkspace();
-		const at = { now: new Date("2026-09-27T10:00:00Z") };
-		const { controller, tick, reads } = build(at);
-		const c = await insertWorkspace();
-		controller.lists.set(a.instance, { image: null, packages: [] });
-		controller.lists.set(
-			b.instance,
-			new ControllerClientError("BAD_REQUEST", "too big"),
-		);
-		controller.lists.set(c.instance, new ControllerClientError("NOT_FOUND", "gone"));
+dbTest("a workspace with no list is marked for the day but not surveyed", async () => {
+	const a = await insertWorkspace();
+	const b = await insertWorkspace();
+	const at = { now: new Date("2026-09-27T10:00:00Z") };
+	const { controller, tick, reads } = build(at);
+	const c = await insertWorkspace();
+	controller.lists.set(a.instance, { image: null, packages: [] });
+	controller.lists.set(b.instance, new ControllerClientError("BAD_REQUEST", "too big"));
+	controller.lists.set(c.instance, new ControllerClientError("NOT_FOUND", "gone"));
 
-		await tick();
-		await tick();
+	await tick();
+	await tick();
 
-		expect(reads()).toHaveLength(3);
-		expect(await days()).toEqual([]);
-	},
-);
+	expect(reads()).toHaveLength(3);
+	expect(await days()).toEqual([]);
+});
 
-test.skipIf(skip)("an unreachable controller is retried on the next tick", async () => {
+dbTest("an unreachable controller is retried on the next tick", async () => {
 	const a = await insertWorkspace();
 	const at = { now: new Date("2026-09-27T10:00:00Z") };
 	const { controller, tick, lines } = build(at);
@@ -213,7 +184,7 @@ test.skipIf(skip)("an unreachable controller is retried on the next tick", async
 	expect(await days()).toEqual([{ day: "2026-09-27", surveyed: 1 }]);
 });
 
-test.skipIf(skip)("days older than 90 are pruned with their counts", async () => {
+dbTest("days older than 90 are pruned with their counts", async () => {
 	await tdb.db
 		.insertInto("package_survey_days")
 		.values([
@@ -239,19 +210,16 @@ test.skipIf(skip)("days older than 90 are pruned with their counts", async () =>
 	]);
 });
 
-test.skipIf(skip)(
-	"no survey table has a column naming a workspace or user",
-	async () => {
-		const columns = await sql<{ table_name: string; column_name: string }>`
+dbTest("no survey table has a column naming a workspace or user", async () => {
+	const columns = await sql<{ table_name: string; column_name: string }>`
 		select table_name, column_name from information_schema.columns
 		where table_name in ('package_survey_days', 'package_survey_counts')
 		order by table_name, ordinal_position`.execute(tdb.db);
-		expect(columns.rows).toEqual([
-			{ table_name: "package_survey_counts", column_name: "day" },
-			{ table_name: "package_survey_counts", column_name: "package" },
-			{ table_name: "package_survey_counts", column_name: "workspaces" },
-			{ table_name: "package_survey_days", column_name: "day" },
-			{ table_name: "package_survey_days", column_name: "surveyed" },
-		]);
-	},
-);
+	expect(columns.rows).toEqual([
+		{ table_name: "package_survey_counts", column_name: "day" },
+		{ table_name: "package_survey_counts", column_name: "package" },
+		{ table_name: "package_survey_counts", column_name: "workspaces" },
+		{ table_name: "package_survey_days", column_name: "day" },
+		{ table_name: "package_survey_days", column_name: "surveyed" },
+	]);
+});

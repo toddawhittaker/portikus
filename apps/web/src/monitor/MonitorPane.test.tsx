@@ -16,7 +16,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { RightPaneContext } from "../shell/rightPane.js";
-import { openToggletip } from "../test-utils.js";
+import { json, openToggletip } from "../test-utils.js";
 import { MonitorPane } from "./MonitorPane.js";
 
 const WORKSPACE = "22222222-2222-4222-8222-222222222222";
@@ -50,13 +50,6 @@ const USAGE = {
 	storage: { home: null, docker: null, recovery: null },
 };
 
-function json(body: unknown): Response {
-	return new Response(JSON.stringify(body), {
-		status: 200,
-		headers: { "content-type": "application/json" },
-	});
-}
-
 function renderPane(networkMbit?: number | null) {
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
@@ -79,7 +72,7 @@ afterEach(() => {
 test("shows CPU, memory, disk, network rates and the process list", async () => {
 	vi.stubGlobal(
 		"fetch",
-		vi.fn(async () => json(USAGE)),
+		vi.fn(async () => json(200, USAGE)),
 	);
 	renderPane();
 	await waitFor(() =>
@@ -98,7 +91,7 @@ test("shows CPU, memory, disk, network rates and the process list", async () => 
 test("a workspace with a bandwidth cap says so, beside the network rates", async () => {
 	vi.stubGlobal(
 		"fetch",
-		vi.fn(async () => json(USAGE)),
+		vi.fn(async () => json(200, USAGE)),
 	);
 	renderPane(2500);
 	const line = await screen.findByTestId("monitor-network-limit");
@@ -116,7 +109,7 @@ test("a workspace with a bandwidth cap says so, beside the network rates", async
 test("with no known cap the Monitor has no network limit line", async () => {
 	vi.stubGlobal(
 		"fetch",
-		vi.fn(async () => json(USAGE)),
+		vi.fn(async () => json(200, USAGE)),
 	);
 	renderPane(null);
 	await screen.findByTestId("monitor-cpu");
@@ -132,7 +125,7 @@ test("clicking a column sorts it, and clicking again reverses it", async () => {
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async () =>
-			json({
+			json(200, {
 				...USAGE,
 				processes: [
 					{
@@ -191,7 +184,7 @@ test("clicking a column sorts it, and clicking again reverses it", async () => {
 
 test("refreshes once a second while shown and stops when it goes away", async () => {
 	vi.useFakeTimers();
-	const calls = vi.fn(async () => json(USAGE));
+	const calls = vi.fn(async () => json(200, USAGE));
 	vi.stubGlobal("fetch", calls);
 	const view = renderPane();
 	await act(async () => {});
@@ -212,7 +205,7 @@ test("refreshes once a second while shown and stops when it goes away", async ()
 test("the Monitor heading is for screen readers only; the tab names the pane", () => {
 	vi.stubGlobal(
 		"fetch",
-		vi.fn(async () => json(USAGE)),
+		vi.fn(async () => json(200, USAGE)),
 	);
 	renderPane();
 	const heading = screen.getByRole("heading", { level: 2, name: "Monitor" });
@@ -256,9 +249,9 @@ function stubStops(processes: unknown[], stops: Response[]) {
 			const url = String(input);
 			if (url.endsWith("/stop")) {
 				calls.push({ url, body: JSON.parse(String(init?.body)) });
-				return stops.shift() ?? json({ pid: 7, exited: true });
+				return stops.shift() ?? json(200, { pid: 7, exited: true });
 			}
-			return json({ ...USAGE, processes });
+			return json(200, { ...USAGE, processes });
 		}),
 	);
 	return calls;
@@ -302,7 +295,7 @@ test("every row has two fixed action cells: the command disclosure, then the dan
 });
 
 test("stopping sends the start ticks, hides the row, announces it and moves focus to the heading", async () => {
-	const calls = stubStops([OWN, SYSTEM], [json({ pid: 7, exited: true })]);
+	const calls = stubStops([OWN, SYSTEM], [json(200, { pid: 7, exited: true })]);
 	renderPane();
 	fireEvent.click(await screen.findByRole("button", { name: "Stop node (PID 7)" }));
 	const dialog = screen.getByTestId("dialog-stop-process");
@@ -327,7 +320,7 @@ test("stopping sends the start ticks, hides the row, announces it and moves focu
 test("a process that outlives Stop keeps the dialog open and offers Force stop", async () => {
 	const calls = stubStops(
 		[OWN],
-		[json({ pid: 7, exited: false }), json({ pid: 7, exited: true })],
+		[json(200, { pid: 7, exited: false }), json(200, { pid: 7, exited: true })],
 	);
 	renderPane();
 	fireEvent.click(await screen.findByRole("button", { name: "Stop node (PID 7)" }));
@@ -447,9 +440,9 @@ function stubLive(rows: unknown[], stops: Response[] = []) {
 		"fetch",
 		vi.fn(async (input: RequestInfo | URL) => {
 			if (String(input).endsWith("/stop")) {
-				return stops.shift() ?? json({ pid: 7, exited: true });
+				return stops.shift() ?? json(200, { pid: 7, exited: true });
 			}
-			return json({ ...USAGE, processes: list.rows });
+			return json(200, { ...USAGE, processes: list.rows });
 		}),
 	);
 	return list;
@@ -536,9 +529,9 @@ function stubTreeActions(processes: unknown[], answers: Response[]) {
 			const url = String(input);
 			if (url.endsWith("/stop-tree") || url.endsWith("/lower-priority")) {
 				calls.push({ url, body: JSON.parse(String(init?.body)) });
-				return answers.shift() ?? json({});
+				return answers.shift() ?? json(200, {});
 			}
-			return json({ ...USAGE, processes });
+			return json(200, { ...USAGE, processes });
 		}),
 	);
 	return calls;
@@ -567,7 +560,7 @@ test("the stop dialog offers to stop the children only when the sample shows som
 
 test("stopping with children shows the child count, then hides the whole tree", async () => {
 	const calls = stubTreeActions(TREE, [
-		json({ pid: 7, exited: true, signalled: 3, refused: 0, remaining: [] }),
+		json(200, { pid: 7, exited: true, signalled: 3, refused: 0, remaining: [] }),
 	]);
 	renderPane();
 	const dialog = await openStop("node (PID 7)");
@@ -599,8 +592,14 @@ test("stopping with children shows the child count, then hides the whole tree", 
 test("Force stop of a tree names the survivors from the first answer", async () => {
 	const survivor = { pid: 21, startTicks: 210 };
 	const calls = stubTreeActions(TREE, [
-		json({ pid: 7, exited: false, signalled: 3, refused: 1, remaining: [survivor] }),
-		json({ pid: 7, exited: true, signalled: 1, refused: 0, remaining: [] }),
+		json(200, {
+			pid: 7,
+			exited: false,
+			signalled: 3,
+			refused: 1,
+			remaining: [survivor],
+		}),
+		json(200, { pid: 7, exited: true, signalled: 1, refused: 0, remaining: [] }),
 	]);
 	renderPane();
 	const dialog = await openStop("node (PID 7)");
@@ -622,8 +621,8 @@ test("Force stop of a tree names the survivors from the first answer", async () 
 
 test("Lower its priority instead sends only the start ticks and shows the outcome", async () => {
 	const calls = stubTreeActions(TREE, [
-		json({ pid: 7, lowered: 3, refused: 0 }),
-		json({ pid: 7, lowered: 0, refused: 1 }),
+		json(200, { pid: 7, lowered: 3, refused: 0 }),
+		json(200, { pid: 7, lowered: 0, refused: 1 }),
 	]);
 	renderPane();
 	let dialog = await openStop("node (PID 7)");
@@ -686,7 +685,7 @@ test("while a stop is pending, Lower its priority instead stays focusable and do
 	expect(calls.map((call) => call.url)).toEqual([
 		`/workspaces/${WORKSPACE}/processes/7/stop-tree`,
 	]);
-	finish(json({ pid: 7, exited: true, signalled: 3, refused: 0, remaining: [] }));
+	finish(json(200, { pid: 7, exited: true, signalled: 3, refused: 0, remaining: [] }));
 	await waitFor(() => expect(screen.queryByTestId("dialog-stop-process")).toBeNull());
 });
 
@@ -707,7 +706,7 @@ test("a refused Lower priority is explained", async () => {
 test("Processes explains what Stop may end", async () => {
 	vi.stubGlobal(
 		"fetch",
-		vi.fn(async () => json(USAGE)),
+		vi.fn(async () => json(200, USAGE)),
 	);
 	renderPane();
 	const tip = await screen.findByRole("button", { name: "About Processes" });
@@ -750,7 +749,7 @@ test("a missing CPU sample or a zero memory limit leaves the row plain", async (
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async () =>
-			json({
+			json(200, {
 				...USAGE,
 				memory: { usedBytes: 0, totalBytes: 0 },
 				processes: [{ ...OWN, pid: 30, cpuPercent: null, residentBytes: 1 << 30 }],

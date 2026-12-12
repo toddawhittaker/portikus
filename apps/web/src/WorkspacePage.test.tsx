@@ -1,27 +1,14 @@
 import type { Workspace } from "@portikus/contracts";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { json, renderApp, stubFetch, USER, WORKSPACE } from "./test-utils.js";
-
-/** A socket the test opens and pushes workspace frames through. */
-class PushSocket {
-	static readonly OPEN = 1;
-	static last: PushSocket | null = null;
-	readyState = 0;
-	sent: string[] = [];
-	onopen: (() => void) | null = null;
-	onmessage: ((event: { data: string }) => void) | null = null;
-	onclose: ((event: { code: number }) => void) | null = null;
-	constructor(public url: string) {
-		PushSocket.last = this;
-	}
-	send(data: string) {
-		this.sent.push(data);
-	}
-	close() {
-		this.readyState = 3;
-	}
-}
+import {
+	FakeWebSocket,
+	json,
+	renderApp,
+	stubFetch,
+	USER,
+	WORKSPACE,
+} from "./test-utils.js";
 
 const THROTTLE = {
 	at: "2026-09-25T12:00:00.000Z",
@@ -33,8 +20,8 @@ const THROTTLE = {
 };
 
 beforeEach(() => {
-	PushSocket.last = null;
-	vi.stubGlobal("WebSocket", PushSocket);
+	FakeWebSocket.reset();
+	vi.stubGlobal("WebSocket", FakeWebSocket);
 	stubFetch((url) => {
 		if (url === "/auth/me") return json(200, USER);
 		// Nothing else matters here; an empty answer keeps each pane quiet.
@@ -46,8 +33,8 @@ afterEach(() => vi.unstubAllGlobals());
 
 async function openShell() {
 	renderApp(`/workspaces/${WORKSPACE.id}`);
-	await waitFor(() => expect(PushSocket.last).not.toBeNull());
-	const socket = PushSocket.last as PushSocket;
+	await waitFor(() => expect(FakeWebSocket.last).not.toBeNull());
+	const socket = FakeWebSocket.last as FakeWebSocket;
 	act(() => {
 		socket.readyState = 1;
 		socket.onopen?.();
