@@ -28,7 +28,7 @@ async function readJson<T>(path: string): Promise<T | null> {
 
 /**
  * `PUT /egress-policy` hands an expanded policy to the root helper through
- * its request file and waits up to 30 seconds for the helper's status;
+ * its request file and waits up to EGRESS_HELPER_TIMEOUT_MS for the helper's status;
  * `GET /egress-policy` reports what last applied (ADR 0038). The
  * controller changes no firewall, DNS or proxy state itself.
  */
@@ -98,7 +98,9 @@ export function registerEgressRoutes(
 			const last = await current();
 			return reply.code(504).send({
 				code: "TIMEOUT",
-				message: last.error ?? "the egress helper did not answer within 30 seconds",
+				message:
+					last.error ??
+					`the egress helper did not answer within ${EGRESS_HELPER_TIMEOUT_MS / 1000} seconds`,
 			});
 		}
 		if (!status.ok) {
