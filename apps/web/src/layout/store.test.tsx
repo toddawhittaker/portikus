@@ -684,3 +684,19 @@ test("a file dragged out of a split to the strip gets its own tab back", () => {
 	]);
 	expect(layout.getState().activeTabId).toBe("file:src/app.ts");
 });
+
+test("a terminal that ends after a reload hands its tab to the neighbour on its left", () => {
+	// After a reload only the active tab is remembered, so nothing in the
+	// history says where to go; the left neighbour is next, as for a closed tab.
+	const tabs = ["a", "b", "c"].map((id) => ({
+		id,
+		root: { type: "leaf" as const, terminalId: id },
+	}));
+	const layout = store();
+	layout.getState().restoreLocal({ activeTabId: "c", viewStates: {} });
+	layout.getState().load({ tabs });
+	layout.getState().reconcile(["a", "b", "c"]);
+	expect(layout.getState().activeTabId).toBe("c");
+	layout.getState().reconcile(["a", "b"]);
+	expect(layout.getState().activeTabId).toBe("b");
+});

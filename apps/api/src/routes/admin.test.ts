@@ -320,6 +320,38 @@ dbTest("both settings change together, each with its audit row", async () => {
 	]);
 });
 
+dbTest(
+	"a full save writes no audit row for a grace or level left as it was",
+	async () => {
+		await seedSettings(600);
+		const jar = await adminJar();
+		const set = await world.app.inject({
+			method: "PUT",
+			url: "/admin/settings",
+			headers: csrfHeaders(jar, PUBLIC_URL),
+			payload: { logLevel: "warn" },
+		});
+		expect(set.statusCode).toBe(200);
+		await world.db.deleteFrom("audit_events").execute();
+
+		const res = await world.app.inject({
+			method: "PUT",
+			url: "/admin/settings",
+			headers: csrfHeaders(jar, PUBLIC_URL),
+			payload: { shutdownGraceSeconds: 600, logLevel: "warn", idleStopMinutes: 45 },
+		});
+		expect(res.statusCode).toBe(200);
+		const actions = (
+			await world.db
+				.selectFrom("audit_events")
+				.select("action")
+				.where("target", "=", "settings")
+				.execute()
+		).map((row) => row.action);
+		expect(actions).toEqual(["settings.idle_stop_updated"]);
+	},
+);
+
 dbTest("a request that changes nothing or names a bad level is 400", async () => {
 	await seedSettings();
 	const jar = await adminJar();
@@ -1655,6 +1687,65 @@ dbTest("a changed statement bumps the version and audits versions only", async (
 	]);
 	expect(JSON.stringify(rows)).not.toContain("Be kind");
 });
+
+dbTest(
+	"two statements saved at once each bump the version, so neither is accepted unseen",
+	async () => {
+		await seedSettings();
+		// The first save's read of the settings row is held until the second save has committed.
+		let held = false;
+		let release = () => {};
+		const secondDone = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const holdFirstRead: KyselyPlugin = {
+			transformQuery: (args) => args.node,
+			transformResult: async (args) => {
+				const row = args.result.rows[0] as
+					| { acceptable_use_version?: unknown }
+					| undefined;
+				if (!held && row?.acceptable_use_version !== undefined) {
+					held = true;
+					await secondDone;
+				}
+				return args.result;
+			},
+		};
+		const heldApp = buildTestServer(
+			world.db.withPlugin(holdFirstRead),
+			world.mock.issuer,
+		);
+		await heldApp.ready();
+		try {
+			const jar = new CookieJar();
+			await loginAs(world.app, "carol", jar);
+			const save = (app: typeof world.app, acceptableUseText: string) =>
+				app.inject({
+					method: "PUT",
+					url: "/admin/settings",
+					headers: csrfHeaders(jar, PUBLIC_URL),
+					payload: { acceptableUseText },
+				});
+			const first = save(heldApp, "First text.");
+			await expect.poll(() => held).toBe(true);
+			expect((await save(world.app, "Second text.")).statusCode).toBe(200);
+			release();
+			expect((await first).statusCode).toBe(200);
+		} finally {
+			release();
+			await heldApp.close();
+		}
+
+		const row = await world.db
+			.selectFrom("settings")
+			.select(["acceptable_use_text", "acceptable_use_version"])
+			.executeTakeFirstOrThrow();
+		expect(row).toEqual({
+			acceptable_use_text: "First text.",
+			acceptable_use_version: 3,
+		});
+	},
+);
 
 dbTest(
 	"the keep-running cap defaults to 12 hours, saves 0 to 168, and is audited",

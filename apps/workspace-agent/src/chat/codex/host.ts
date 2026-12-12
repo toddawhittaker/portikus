@@ -127,6 +127,8 @@ export class CodexAgent implements ChatAgent {
 	private turnRunning = false;
 	/** A send is reading its attachments before its turn starts; a second send steers. */
 	private sending: Promise<void> | null = null;
+	/** Stop was pressed before Codex gave the turn's id; it is sent when the id arrives. */
+	private stopPending = false;
 	/** Resolves once the running turn's id is known, for a steer. */
 	private turnStart: Promise<void> | null = null;
 	/** The turn has shown its error already. */
@@ -488,9 +490,17 @@ export class CodexAgent implements ChatAgent {
 	private turnStarted(params: unknown): void {
 		const turn = parsed(TurnNotification, params)?.turn;
 		if (!turn) return;
-		if (this.shell.claimsTurn(turn.id, this.turnRunning)) return;
-		this.turnId = turn.id;
-		if (!this.turnRunning) this.beginTurn();
+		if (!this.shell.claimsTurn(turn.id, this.turnRunning)) {
+			this.turnId = turn.id;
+			if (!this.turnRunning) this.beginTurn();
+		}
+		this.interruptIfPending();
+	}
+
+	private interruptIfPending(): void {
+		if (!this.stopPending) return;
+		this.stopPending = false;
+		void this.interrupt();
 	}
 
 	private turnCompleted(params: unknown): void {
@@ -528,6 +538,7 @@ export class CodexAgent implements ChatAgent {
 
 	private beginTurn(): void {
 		this.turnRunning = true;
+		this.stopPending = false;
 		this.turnErrorShown = false;
 		this.plan = null;
 		this.sink.emit({ type: "turn.started", at: Date.now() });
@@ -540,6 +551,7 @@ export class CodexAgent implements ChatAgent {
 		this.turnRunning = false;
 		this.turnId = null;
 		this.turnStart = null;
+		this.stopPending = false;
 		if (error && !this.turnErrorShown) this.turnFailed(error);
 		this.sink.emit({ type: "turn.finished", status, at: Date.now() });
 		const plan = this.plan;
@@ -648,7 +660,17 @@ export class CodexAgent implements ChatAgent {
 			await client
 				.request("turn/interrupt", { threadId: this.threadId, turnId })
 				.catch(() => undefined);
+		} else if (this.shell.running || this.turnRunning) {
+			this.stopPending = true;
 		}
+	}
+
+	/** Every command `runCommand` handles without a turn: all but /compact, /review and /plan with a prompt. */
+	runsLocally(text: string, attachments: ChatAttachment[]): boolean {
+		const command = attachments.length === 0 ? slashCommand(text) : null;
+		if (!command) return false;
+		if (command.name === "plan") return command.rest === "";
+		return command.name !== "compact" && command.name !== "review";
 	}
 
 	async send(text: string, attachments: ChatAttachment[]): Promise<void> {
@@ -712,7 +734,10 @@ export class CodexAgent implements ChatAgent {
 		this.turnStart = start.then(
 			(result) => {
 				const turn = parsed(TurnStartResult, result)?.turn;
-				if (turn && this.turnRunning) this.turnId ??= turn.id;
+				if (turn && this.turnRunning) {
+					this.turnId ??= turn.id;
+					this.interruptIfPending();
+				}
 			},
 			() => undefined,
 		);
@@ -774,7 +799,12 @@ export class CodexAgent implements ChatAgent {
 		const busy = this.turnRunning || this.sending !== null;
 		const refused = shellRefusal("Codex", command, attachments.length, busy);
 		if (refused) throw new Error(refused);
-		await this.shell.run(await this.ready(), this.threadId, command);
+		this.stopPending = false;
+		await this.shell.run(
+			() => this.ready(),
+			() => this.threadId,
+			command,
+		);
 	}
 
 	/** A slash command the chat runs itself (the fixed list in commands.ts). */

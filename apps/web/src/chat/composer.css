@@ -120,7 +120,7 @@
 }
 
 .pk-composer-text h1 {
-	font-size: 18px;
+	font-size: var(--text-xl);
 }
 
 .pk-composer-text h2 {

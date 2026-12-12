@@ -123,6 +123,8 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
 	// inline error and is not sent. `sentLinks` stops a blur followed by
 	// Close from sending the same text twice.
 	const sentLinks = useRef<LinkDraft>({});
+	// The checked values of link saves still queued, which the server will hold next.
+	const queuedLinks = useRef<UpdateProfileRequest>({});
 	function commitLinks() {
 		const body: UpdateProfileRequest = {};
 		const sent: LinkDraft = {};
@@ -134,18 +136,29 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
 			const checked = checkLink(schema, text);
 			if (text === undefined || checked.value === undefined) continue;
 			if (text === sentLinks.current[key]) continue;
-			if (checked.value === (profile.data?.[key] ?? null)) continue;
+			// While a save is queued, the server will soon hold what it sent, not
+			// what the profile shows now.
+			const holds =
+				key in queuedLinks.current
+					? queuedLinks.current[key]
+					: (profile.data?.[key] ?? null);
+			if (checked.value === holds) continue;
 			body[key] = checked.value;
 			sent[key] = text;
 		}
 		if (Object.keys(body).length === 0) return;
 		sentLinks.current = { ...sentLinks.current, ...sent };
+		queuedLinks.current = { ...queuedLinks.current, ...body };
 		enqueue(
 			() => updateProfile.mutateAsync(body),
 			() => {
 				sentLinks.current = {};
+				queuedLinks.current = {};
 			},
-			() =>
+			() => {
+				for (const key of Object.keys(body) as (keyof LinkDraft)[]) {
+					if (queuedLinks.current[key] === body[key]) delete queuedLinks.current[key];
+				}
 				// Drop the draft only where it still holds what was sent.
 				setLinks((next) => {
 					const kept = { ...next };
@@ -153,7 +166,8 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
 						if (kept[key] === sent[key]) delete kept[key];
 					}
 					return kept;
-				}),
+				});
+			},
 		);
 	}
 

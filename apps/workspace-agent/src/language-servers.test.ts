@@ -375,6 +375,40 @@ describe("one window at a time", () => {
 	});
 });
 
+describe("a slow lookup", () => {
+	test("an older window whose lookup ends last does not close the newer one", async () => {
+		const base = fakeEntry("python", true, env);
+		let release: () => void = () => {};
+		const slow = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let lookups = 0;
+		const python: LanguageServerEntry = {
+			...base,
+			resolve: async (projectPath) => {
+				lookups += 1;
+				if (lookups === 1) await slow;
+				return base.resolve(projectPath);
+			},
+		};
+		await start({
+			table: {
+				python,
+				typescript: fakeEntry("typescript", true, env),
+				ruff: fakeEntry("ruff", false, env),
+			},
+		});
+		const older = await open("alpha", "python");
+		older.send(initializeRequest());
+		await vi.waitFor(() => expect(lookups).toBe(1));
+		const newer = await ready("alpha", "python");
+		release();
+		expect((await older.closed).code).toBe(CloseCode.LANGUAGE_SERVER_REPLACED);
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		expect(await serverPid(newer.socket, 2)).toBeGreaterThan(0);
+	});
+});
+
 describe("stopping", () => {
 	test("the server stops when its last socket closes", async () => {
 		await start();

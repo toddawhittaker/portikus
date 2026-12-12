@@ -77,6 +77,11 @@ export class FakeAgent implements ChatAgent {
 	inProgress(): ChatEventBody[] {
 		return this.running;
 	}
+	/** Texts this driver runs itself, reaching no model. */
+	localTexts = new Set<string>();
+	runsLocally(text: string): boolean {
+		return this.localTexts.has(text);
+	}
 	async send(text: string, attachments: unknown[]): Promise<void> {
 		this.calls.push(["send", text, attachments]);
 		if (this.sendGate) await this.sendGate;

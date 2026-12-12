@@ -143,14 +143,17 @@ function applyCodeHelpLanguages(
 	audits.push({ action: "settings.code_help_updated", details: { from, to } });
 }
 
-/** The grace period and the log level, each with its own audit row. */
+/** The grace period and the log level, each with its own audit row when it changes. */
 function applyNamedSettings(
 	changes: SettingsUpdate,
 	audits: SettingsAudit[],
 	before: SettingsRow,
 	body: UpdatePlatformSettingsRequest,
 ): void {
-	if (body.shutdownGraceSeconds !== undefined) {
+	if (
+		body.shutdownGraceSeconds !== undefined &&
+		body.shutdownGraceSeconds !== before.shutdown_grace_seconds
+	) {
 		changes.shutdown_grace_seconds = body.shutdownGraceSeconds;
 		audits.push({
 			action: "settings.shutdown_grace_updated",
@@ -160,7 +163,7 @@ function applyNamedSettings(
 			},
 		});
 	}
-	if (body.logLevel !== undefined) {
+	if (body.logLevel !== undefined && body.logLevel !== toLogLevel(before.log_level)) {
 		changes.log_level = body.logLevel;
 		audits.push({
 			action: "settings.log_level_updated",
@@ -335,25 +338,33 @@ export function registerAdminRoutes(app: FastifyInstance, deps: ServerDeps): voi
 			return reply;
 		}
 
-		// Only the fields the request names are written; the rest keep their value.
-		const changes: SettingsUpdate = {
-			updated_at: new Date().toISOString(),
-			updated_by: user.id,
-		};
-		const audits: SettingsAudit[] = [];
-		applyNamedSettings(changes, audits, before, body);
-		applyGuardSettings(changes, audits, before, body);
-		applySingleSettings(changes, audits, before, body);
-		applyCodeHelpLanguages(
-			changes,
-			audits,
-			before.code_help_languages,
-			body.codeHelpLanguages,
-		);
-		applyAcceptableUse(changes, audits, before, body.acceptableUseText);
-
 		// The change and its audit rows commit together (SPEC.md §24.11).
 		const updated = await db.transaction().execute(async (trx) => {
+			// Read again under the row lock, so a save made meanwhile is the
+			// base this one builds on: two new statements are two versions.
+			const current = await trx
+				.selectFrom("settings")
+				.select(SETTINGS_COLUMNS)
+				.where("id", "=", 1)
+				.forUpdate()
+				.executeTakeFirstOrThrow();
+			// Only the fields the request names are written; the rest keep their value.
+			const changes: SettingsUpdate = {
+				updated_at: new Date().toISOString(),
+				updated_by: user.id,
+			};
+			const audits: SettingsAudit[] = [];
+			applyNamedSettings(changes, audits, current, body);
+			applyGuardSettings(changes, audits, current, body);
+			applySingleSettings(changes, audits, current, body);
+			applyCodeHelpLanguages(
+				changes,
+				audits,
+				current.code_help_languages,
+				body.codeHelpLanguages,
+			);
+			applyAcceptableUse(changes, audits, current, body.acceptableUseText);
+
 			const row = await trx
 				.updateTable("settings")
 				.set(changes)

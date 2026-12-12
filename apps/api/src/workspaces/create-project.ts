@@ -5,7 +5,7 @@ import {
 	slugify,
 } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
-import type { FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyBaseLogger, FastifyReply, FastifyRequest } from "fastify";
 import type { Kysely } from "kysely";
 import { AgentCallError, type AgentClient } from "../agent-client.js";
 import { sendError } from "../http.js";
@@ -142,6 +142,7 @@ async function makeProject(
 	workspaceId: string,
 	reply: FastifyReply,
 	plan: ProjectPlan,
+	log: FastifyBaseLogger,
 ): Promise<{ row: ProjectRow; isGitRepo: boolean } | null> {
 	const { input, slug, url } = plan;
 	const created = await createFolder(plan.agent, reply, {
@@ -170,6 +171,20 @@ async function makeProject(
 			.executeTakeFirstOrThrow();
 	});
 	if (!row) {
+		// A create racing this one took the last place after the early check;
+		// the folder just made must not stay on disk without a row (SPEC.md §24.2).
+		await plan.agent
+			.forDirectory(created.directoryId ?? null)
+			.deleteProject(slug)
+			.catch((error: unknown) => {
+				log.error(
+					{
+						workspaceId,
+						code: error instanceof AgentCallError ? error.code : "INTERNAL",
+					},
+					"folder of a project the budget refused could not be removed",
+				);
+			});
 		sendProjectLimit(reply);
 		return null;
 	}
@@ -204,7 +219,13 @@ export function replyWithBackgroundCreate(
 	);
 	if (!claimed) return reply;
 	const operation = claimed.start(async (background) => {
-		const created = await makeProject(db, scope.workspaceId, background, plan);
+		const created = await makeProject(
+			db,
+			scope.workspaceId,
+			background,
+			plan,
+			request.log,
+		);
 		if (!created) return null;
 		await afterCreate();
 		return toProject(created.row, created.isGitRepo, false);
@@ -230,7 +251,7 @@ export async function createProject(
 	const slow = isSlowCreate(input);
 	if (slow && !claimLongOperation(scope.workspaceId, reply)) return null;
 	try {
-		return await makeProject(db, scope.workspaceId, reply, plan);
+		return await makeProject(db, scope.workspaceId, reply, plan, reply.log);
 	} finally {
 		if (slow) releaseLongOperation(scope.workspaceId);
 	}

@@ -679,6 +679,25 @@ describe("conversation growth (SPEC.md section 10.8)", () => {
 		});
 	});
 
+	test("a command the agent runs itself is not a message to the model", async () => {
+		const client = await attached();
+		agent.localTexts.add("/model gpt");
+		client.send({ type: "send", text: "/model gpt", attachments: [] });
+		client.send({ type: "send", text: "hi", attachments: [] });
+		await vi.waitFor(() =>
+			expect(agent.calls.filter((call) => call[0] === "send")).toHaveLength(2),
+		);
+		agent.sink.context({ ...FIGURES, usedTokens: 300 }, true);
+		agent.sink.emit({ type: "turn.finished", status: "done", at: 2 });
+		await vi.waitFor(() =>
+			expect(growthOf(client)?.growth).toMatchObject({
+				messages: 1,
+				firstMessageTokens: 300,
+				doneMessages: 1,
+			}),
+		);
+	});
+
 	test("the first message's end is kept as its warm-up, and each turn's end as the finished counts", async () => {
 		const client = await attached();
 		client.send({ type: "send", text: "hi", attachments: [] });

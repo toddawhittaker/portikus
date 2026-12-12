@@ -137,7 +137,11 @@ export async function listDirAt(
 	const dirents: Dirent[] = await readdir(fdPath(dir), { withFileTypes: true });
 	const order = (aDir: boolean, aName: string, bDir: boolean, bName: string) => {
 		if (aDir !== bDir) return aDir ? -1 : 1;
-		return NAME_ORDER.compare(aName, bName);
+		// Distinct names the collator ranks equal still need an order, or a
+		// page token on one would skip the other.
+		const ranked = NAME_ORDER.compare(aName, bName);
+		if (ranked !== 0) return ranked;
+		return aName < bName ? -1 : aName > bName ? 1 : 0;
 	};
 	dirents.sort((a, b) => order(a.isDirectory(), a.name, b.isDirectory(), b.name));
 	let start = 0;
@@ -623,38 +627,57 @@ export async function move(
 		if (source.name === "" || (!same && isInside(`/${source.rel}`, `/${target.rel}`))) {
 			throw new AgentFailure("BAD_REQUEST", "a directory cannot be moved into itself");
 		}
-		if (target.info) {
-			// A folder in the way gets its own code, so the student is never
-			// offered a replace that cannot happen (SPEC.md §11.2).
-			if (!same && (target.name === "" || target.info.isDirectory())) {
-				throw new AgentFailure("DIRECTORY_EXISTS", "a folder has that name");
+		// Two moves to one name share the save lock, and each checks the name
+		// inside it, so the second finds the first's file (SPEC.md §11.2).
+		const folder = await target.parent.stat({ bigint: true });
+		await replaceInTurn(`${folder.dev}:${folder.ino}/${target.name}`, async () => {
+			const taken =
+				target.name === ""
+					? target.info
+					: await lstatOrNull(target.parent, target.name);
+			if (taken) {
+				// A folder in the way gets its own code, so the student is never
+				// offered a replace that cannot happen (SPEC.md §11.2).
+				if (!same && (target.name === "" || taken.isDirectory())) {
+					throw new AgentFailure("DIRECTORY_EXISTS", "a folder has that name");
+				}
+				// Only a file may replace a file; a directory is never overwritten.
+				if (!replace || same || !source.info?.isFile() || !taken.isFile()) {
+					throw takenError();
+				}
 			}
-			// Only a file may replace a file; a directory is never overwritten.
-			if (!replace || same || !source.info.isFile() || !target.info.isFile()) {
-				throw takenError();
-			}
-		}
-		try {
-			// rename acts on a final symlink itself, so a link is moved, not
-			// followed. The destination could still be taken in the microseconds
-			// after the check above; Node has no RENAME_NOREPLACE, so that race is
-			// left open and reported as a conflict when the kernel notices it.
-			await rename(
-				fdPath(source.parent, source.name),
-				fdPath(target.parent, target.name),
-			);
-		} catch (error) {
-			const code = errorCode(error);
-			if (code === "EEXIST" || code === "ENOTEMPTY") throw takenError();
-			if (code === "EINVAL") {
-				throw new AgentFailure(
-					"BAD_REQUEST",
-					"a directory cannot be moved into itself",
+			try {
+				// rename acts on a final symlink itself, so a link is moved, not
+				// followed. Another process could still take the name after the
+				// check above; Node has no RENAME_NOREPLACE, so that race is left
+				// open and reported as a conflict when the kernel notices it.
+				await rename(
+					fdPath(source.parent, source.name),
+					fdPath(target.parent, target.name),
 				);
+			} catch (error) {
+				const code = errorCode(error);
+				if (code === "EEXIST" || code === "ENOTEMPTY") throw takenError();
+				if (code === "EINVAL") {
+					throw new AgentFailure(
+						"BAD_REQUEST",
+						"a directory cannot be moved into itself",
+					);
+				}
+				throw error;
 			}
-			throw error;
-		}
+		});
 	});
+}
+
+/** The entry's own metadata, never following a final symlink; null when absent. */
+async function lstatOrNull(parent: FileHandle, name: string): Promise<Stats | null> {
+	try {
+		return await lstat(fdPath(parent, name));
+	} catch (error) {
+		if (errorCode(error) === "ENOENT") return null;
+		throw error;
+	}
 }
 
 /** Delete a file or directory. A final symlink is removed, never followed. */

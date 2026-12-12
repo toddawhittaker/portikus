@@ -20,8 +20,8 @@ import {
 	isJobActive,
 	newerPublishedImage,
 } from "@portikus/contracts";
-import { recordAudit } from "@portikus/db";
 import type { FastifyInstance, FastifyReply } from "fastify";
+import { recordAuditOnce } from "../audit-once.js";
 import type { ServerDeps } from "../deps.js";
 import { parseOr400, sendError } from "../http.js";
 import {
@@ -87,24 +87,18 @@ export function registerAdminImageRoutes(
 	/** Write image.job_finished the first time the API sees a job finished. */
 	async function noteFinished(job: ImageJobView): Promise<void> {
 		if (!isFinished(job)) return;
-		const seen = await db
-			.selectFrom("audit_events")
-			.select("id")
-			.where("action", "=", "image.job_finished")
-			.where("target", "=", job.id)
-			.executeTakeFirst();
-		if (seen) return;
-		await recordAudit(db, {
-			actor: "image-job",
-			target: job.id,
-			action: "image.job_finished",
-			result: job.state === "succeeded" ? "ok" : "failed",
-			metadata: {
-				kind: job.kind,
-				result: job.state,
-				version: job.version,
+		await recordAuditOnce(db, "image.job_finished", [
+			{
+				actor: "image-job",
+				target: job.id,
+				result: job.state === "succeeded" ? "ok" : "failed",
+				metadata: {
+					kind: job.kind,
+					result: job.state,
+					version: job.version,
+				},
 			},
-		});
+		]);
 	}
 
 	async function readStore(store: string) {

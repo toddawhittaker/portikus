@@ -280,3 +280,38 @@ test("a picture over the cap is refused before it is sent", async () => {
 	);
 	expect(vi.mocked(fetch).mock.calls.length).toBe(sent);
 });
+
+test("a link changed back while its save is in flight is saved back too", async () => {
+	stubSettings(EDITOR_SETTINGS_DEFAULTS, ACCOUNT_USER);
+	// Hold the first profile write until the field has been changed back.
+	const served = fetch;
+	let release: () => void = () => {};
+	const held = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	let first = true;
+	vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+		if (String(input) === "/me/profile" && (init?.method ?? "GET") !== "GET" && first) {
+			first = false;
+			await held;
+		}
+		return served(input, init);
+	});
+	renderWithQuery(<SettingsDialog onClose={vi.fn()} />);
+	await openProfile();
+
+	const field = screen.getByLabelText("GitHub");
+	fireEvent.change(field, { target: { value: "alice-ex" } });
+	fireEvent.blur(field);
+	fireEvent.change(field, { target: { value: "" } });
+	fireEvent.blur(field);
+	release();
+	await waitFor(() =>
+		expect(stub.profileWrites.map((write) => write.body)).toEqual([
+			{ github: "alice-ex" },
+			{ github: null },
+		]),
+	);
+	await waitFor(() => expect(screen.queryByTestId("profile-github-link")).toBeNull());
+	expect((field as HTMLInputElement).value).toBe("");
+});
