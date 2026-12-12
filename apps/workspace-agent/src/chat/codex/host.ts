@@ -665,6 +665,14 @@ export class CodexAgent implements ChatAgent {
 		}
 	}
 
+	/** Every command `runCommand` handles without a turn: all but /compact, /review and /plan with a prompt. */
+	runsLocally(text: string, attachments: ChatAttachment[]): boolean {
+		const command = attachments.length === 0 ? slashCommand(text) : null;
+		if (!command) return false;
+		if (command.name === "plan") return command.rest === "";
+		return command.name !== "compact" && command.name !== "review";
+	}
+
 	async send(text: string, attachments: ChatAttachment[]): Promise<void> {
 		if (this.shell.running) throw new Error(SHELL_RUNNING_MESSAGE);
 		if (isShellCommand(text)) return this.runShell(shellCommandText(text), attachments);

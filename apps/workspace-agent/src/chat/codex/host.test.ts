@@ -1448,6 +1448,35 @@ describe("! commands", () => {
 		expect(types(got.events)).not.toContain("turn.finished");
 	});
 
+	test("knows which typed commands it runs itself, reaching no model (SPEC.md §10.8)", async () => {
+		const { agent } = await setup();
+		for (const text of [
+			"/model gpt",
+			"/effort high",
+			"/permissions auto",
+			"/rename x",
+			"/mcp",
+			"/new",
+			"/clear",
+			"/plan",
+		])
+			expect(agent.runsLocally(text, []), text).toBe(true);
+		for (const text of [
+			"hello",
+			"/plan do it",
+			"/compact",
+			"/review",
+			"/status",
+			"!ls",
+		])
+			expect(agent.runsLocally(text, []), text).toBe(false);
+		expect(
+			agent.runsLocally("/mcp", [
+				{ path: "red.png", name: "red.png", kind: "image" },
+			] as never),
+		).toBe(false);
+	});
+
 	test("a second `!` command sent while the first starts is refused, not run over it", async () => {
 		const { agent, server, got } = await setup();
 		const first = agent.send("!echo one", []);
