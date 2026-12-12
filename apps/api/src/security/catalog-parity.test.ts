@@ -28,6 +28,7 @@ import {
 	fakeKey,
 	startFakeBackupKey,
 } from "../testing/fake-backup-key.js";
+import { prepareMatrix, type WithWorld } from "../testing/matrix-fixture.js";
 import { PAYLOADS, QUERIES } from "../testing/matrix-samples.js";
 import {
 	type Answer,
@@ -37,15 +38,12 @@ import {
 	codeOf,
 	fillPath,
 	INSTRUCTOR,
+	parityChange,
 	pathValues,
 	userIdOf,
 	type ParityWorld as World,
 } from "../testing/parity-world.js";
-import {
-	buildTestServer,
-	MATRIX_MOCK_USERS,
-	PUBLIC_URL,
-} from "../testing/test-support.js";
+import { MATRIX_MOCK_USERS, PUBLIC_URL } from "../testing/test-support.js";
 
 /**
  * Authorization parity for API keys (SPEC.md sections 24.1, 24.8 and 24.13).
@@ -74,6 +72,7 @@ const DOORS = new Set([
 /** Several worlds per test, so the default five seconds is too short. */
 const TIMEOUT = 60_000;
 
+let runSeeded: WithWorld<World>;
 let testDb: TestDb;
 let mock: MockOidcProvider;
 let agent: FakeAgent;
@@ -91,6 +90,13 @@ beforeAll(async () => {
 		identity: PARITY_KEY.identity,
 		handedOut: null,
 	});
+	runSeeded = await prepareMatrix(
+		testDb,
+		mock.issuer,
+		agent,
+		(app) => buildParityWorld(app, testDb.db, AGENT_TOKEN),
+		keyHelper.socketPath,
+	);
 });
 
 afterAll(async () => {
@@ -102,25 +108,12 @@ afterAll(async () => {
 	rmSync(keyDir, { recursive: true, force: true });
 });
 
-/** A fresh server and world, so a change made by one caller cannot alter the next one's answer. */
 async function withWorld(
 	run: (app: FastifyInstance, world: World) => Promise<void>,
 	options: { listen?: boolean } = {},
 ): Promise<void> {
-	await testDb.truncate();
 	keyHelper.setState({ identity: PARITY_KEY.identity, handedOut: null });
-	const app = buildTestServer(testDb.db, mock.issuer, {
-		AGENT_PORT: agent.port,
-		BACKUP_KEY_SOCKET: keyHelper.socketPath,
-	});
-	if (options.listen) await app.listen({ port: 0, host: "127.0.0.1" });
-	else await app.ready();
-	try {
-		const world = await buildParityWorld(app, testDb.db, AGENT_TOKEN);
-		await run(app, world);
-	} finally {
-		await app.close();
-	}
+	await runSeeded(run, options);
 }
 
 /** A fresh key for a matrix staff member. */
@@ -278,13 +271,11 @@ dbDescribe("a change gets the session's answer with a destructive key", () => {
 						await withWorld(async (app, world) => {
 							const secret =
 								channel === "session" ? "" : await keyOf(holder.subject, "destructive");
-							answers[channel] = await ask(
-								app,
-								world,
-								key,
-								holder.course(world),
-								channel,
-								{ jar: holder.jar(world), secret },
+							answers[channel] = await parityChange(key, () =>
+								ask(app, world, key, holder.course(world), channel, {
+									jar: holder.jar(world),
+									secret,
+								}),
 							);
 						});
 					}

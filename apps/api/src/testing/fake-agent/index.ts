@@ -27,6 +27,7 @@ import { registerRecoveryRoutes } from "./recovery.js";
 import { registerSearchRoutes } from "./search.js";
 import {
 	createFakeAgentState,
+	type FakeAgentState,
 	type FakeGitAnswer,
 	type FakeProcess,
 	type FakeRecoveryPoint,
@@ -59,6 +60,8 @@ export const FAKE_AGENT_LOG: AgentLogLine[] = [
  * bearer token, keeps terminals in memory, and echoes attach input back.
  */
 export interface FakeAgent {
+	/** Start a clean agent with the matrix students' projects and terminals. */
+	forkMatrixAgent(): Promise<FakeAgent>;
 	port: number;
 	token: string;
 	/** How many HTTP requests each test application has answered, by port. */
@@ -178,11 +181,22 @@ function newHold() {
 	return { hold: { arrived, released }, handle: { reached, release } };
 }
 
+function copyMap<T>(source: Map<string, T>, target: Map<string, T>): void {
+	for (const [key, value] of structuredClone(source)) target.set(key, value);
+}
+
 export async function startFakeAgent(
 	token: string,
-	options: { port?: number } = {},
+	options: { port?: number; matrixSeed?: FakeAgentState } = {},
 ): Promise<FakeAgent> {
 	const s = createFakeAgentState(token);
+	const seed = options.matrixSeed;
+	if (seed) {
+		copyMap(seed.perKey, s.perKey);
+		copyMap(seed.perKeyFiles, s.perKeyFiles);
+		copyMap(seed.gitAnswers, s.gitAnswers);
+		copyMap(seed.terminals, s.terminals);
+	}
 	const {
 		flags,
 		terminals,
@@ -320,6 +334,7 @@ export async function startFakeAgent(
 
 	return {
 		port: address.port,
+		forkMatrixAgent: () => startFakeAgent(token, { matrixSeed: s }),
 		token,
 		appHits,
 		holdNextStop() {
