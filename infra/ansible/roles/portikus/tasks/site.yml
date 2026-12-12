@@ -3,12 +3,6 @@
 # page's proxy hosts, LMS platforms, site address and sign-in provider, and
 # the secret-free view of the install answers the page shows.
 
-# A package from before the site job has neither job nor units.
-- name: Look for the site job
-  ansible.builtin.stat:
-    path: /usr/lib/portikus/site-job
-  register: portikus_site_job
-
 # The API writes requests here, and the root job started by the path unit
 # reads them and writes their status beside them.
 - name: Create the site job directory
@@ -40,14 +34,12 @@
     argv: [/usr/lib/portikus/site-job, sync]
   register: portikus_site_sync
   changed_when: "'includes changed' in portikus_site_sync.stdout"
-  when: portikus_site_job.stat.exists
 
 - name: Enable and start the site job's path unit
   ansible.builtin.systemd_service:
     name: portikus-site-job.path
     enabled: true
     state: started
-  when: portikus_site_job.stat.exists
 
 # Enabled for boot too: a reboot loses a trial's deadline timer, and the
 # job's first run puts an overdue trial back or arms the timer again.
@@ -55,4 +47,3 @@
   ansible.builtin.systemd_service:
     name: portikus-site-job.service
     enabled: true
-  when: portikus_site_job.stat.exists

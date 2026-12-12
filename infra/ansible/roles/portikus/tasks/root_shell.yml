@@ -3,12 +3,6 @@
 # off with `portikus_root_shell: false` in portikus.yaml.  api.env names the
 # socket only when it is on, so the API refuses shells and the tab hides.
 
-# A package from before the root shell has neither unit nor helper.
-- name: Look for the root-shell socket unit
-  ansible.builtin.stat:
-    path: /usr/lib/systemd/system/portikus-root-shell.socket
-  register: portikus_root_shell_unit
-
 # `login -h` uses the PAM service "remote", which Debian does not ship, so
 # PAM would fall back to "other": no loginuid, limits, environment or keyring.
 # An operator's own file is kept.
@@ -33,17 +27,13 @@
     enabled: true
     state: started
     daemon_reload: true
-  when:
-    - portikus_root_shell | bool
-    - portikus_root_shell_unit.stat.exists
+  when: portikus_root_shell | bool
 
 # Off: no new shells, then end the open ones' logind sessions, which also
 # ends what they left running there, such as tmux, and what left a session
 # but kept its audit id, such as `systemd-run --scope`.
 - name: Turn the root shell off
-  when:
-    - not portikus_root_shell | bool
-    - portikus_root_shell_unit.stat.exists
+  when: not portikus_root_shell | bool
   block:
     - name: Stop and disable the root-shell socket
       ansible.builtin.systemd_service:
