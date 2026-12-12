@@ -1,13 +1,10 @@
 import { expect, type Page, test } from "@playwright/test";
 import { join, newCourse } from "./course-profile-helpers";
 import {
-	addAuthenticatorApp,
-	createLocalPasswordAdmin,
 	createProject,
 	createStudent,
 	expectNoViolations,
 	expectReflowAt320,
-	gotoAdmin,
 	lapseStepUp,
 	lockSharedState,
 	openAdmin,
@@ -19,6 +16,7 @@ import {
 	toast,
 	WEB_ORIGIN,
 } from "./helpers";
+import { localAdmin } from "./incident-helpers";
 
 // e2e cannot import @portikus/contracts; this is its COURSE_CLOSED_PATH,
 // the path the warning email links to.
@@ -58,18 +56,6 @@ test.afterAll(async () => {
 	await release?.();
 });
 
-/** A Dex local-password administrator with an authenticator, so step-up asks. */
-async function localAdmin(page: Page) {
-	const userId = await createLocalPasswordAdmin(page.context(), {
-		prefix: "retention",
-		displayName: "Retention Admin",
-		mustChange: false,
-	});
-	await gotoAdmin(page);
-	const app = await addAuthenticatorApp(page);
-	return { userId, app };
-}
-
 async function openSettings(page: Page) {
 	await page.goto("/admin/settings");
 	await expect(page.getByTestId("settings-studentRetentionMonths")).not.toHaveValue(
@@ -103,7 +89,7 @@ test("changing the retention period asks for the second factor, then saves and i
 	page,
 }) => {
 	await page.emulateMedia({ colorScheme: "dark" });
-	const { userId, app } = await localAdmin(page);
+	const { userId, app } = await localAdmin(page, "retention");
 	await lapseStepUp(userId);
 	await openSettings(page);
 	const card = page.getByRole("region", { name: "Student data" });

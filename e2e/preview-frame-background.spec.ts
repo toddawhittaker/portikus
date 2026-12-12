@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import {
+	contrast,
 	createProject,
 	createStudent,
 	query,
@@ -68,26 +69,6 @@ for (const colorScheme of ["light", "dark"] as const) {
 	});
 }
 
-/** The red, green and blue of an `rgb(...)` or `rgba(...)` string. */
-function channels(colour: string): [number, number, number] {
-	const [r = 0, g = 0, b = 0] = (colour.match(/[\d.]+/g) ?? []).map(Number);
-	return [r, g, b];
-}
-
-/** WCAG relative luminance. */
-function luminance(colour: [number, number, number]): number {
-	const [r = 0, g = 0, b = 0] = colour.map((value) => {
-		const unit = value / 255;
-		return unit <= 0.03928 ? unit / 12.92 : ((unit + 0.055) / 1.055) ** 2.4;
-	});
-	return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-
-function contrast(a: [number, number, number], b: [number, number, number]): number {
-	const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x);
-	return ((light ?? 0) + 0.05) / ((dark ?? 0) + 0.05);
-}
-
 // A student's page that sets no background of its own is drawn with black
 // text. Whatever the browser paints behind it in a dark workspace has to be
 // readable, so the test reads the rendered pixel and not the CSS.
@@ -135,7 +116,7 @@ for (const colorScheme of ["light", "dark"] as const) {
 			context2d.drawImage(bitmap, 0, 0);
 			return Array.from(context2d.getImageData(0, 0, 1, 1).data.slice(0, 3));
 		}, shot.toString("base64"));
-		const ratio = contrast(channels(text.colour), behind as [number, number, number]);
+		const ratio = contrast(text.colour, `rgb(${behind.join(",")})`);
 		expect(
 			ratio,
 			`text ${text.colour} on rendered ${behind.join(",")}`,

@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { expect, type Page, test } from "@playwright/test";
 import {
 	afterReads,
@@ -9,8 +8,7 @@ import {
 	toolBlocks,
 } from "./assistant-helpers";
 import {
-	addSession,
-	DEX_ACCOUNT_ISSUER,
+	createSignedInUser,
 	expectNoViolations,
 	openAdmin,
 	query,
@@ -179,15 +177,9 @@ test("with the assistant off the sign-in tab shows no setup button", async ({
 test("an instructor sees no setup button and the route refuses a setup conversation", async ({
 	browser,
 }) => {
-	const subject = `e2e-${randomUUID()}`;
-	const [row] = await query<{ id: string }>(
-		`insert into users (oidc_issuer, oidc_subject, email, display_name, role)
-		 values ($1, $2, $3, 'E2E Setup Teacher', 'instructor') returning id`,
-		[DEX_ACCOUNT_ISSUER, subject, `${subject}@example.edu`],
-	);
 	const context = await browser.newContext({ baseURL: WEB_ORIGIN });
 	try {
-		await addSession(context, row?.id ?? "");
+		await createSignedInUser(context, "instructor");
 		const page = await context.newPage();
 		await page.goto("/admin/signin");
 		await expect(page.getByTestId("diagnose-setup-lms")).toHaveCount(0);

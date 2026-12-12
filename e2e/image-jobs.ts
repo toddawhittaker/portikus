@@ -1,7 +1,7 @@
-import { mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
+import { mkdir, readFile, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { writeAtomic } from "./fake-host-files";
+import { waitForRequestFile, writeAtomic } from "./fake-host-files";
 import { API_PORT } from "./ports";
 
 /**
@@ -119,22 +119,14 @@ export async function takeRequest(): Promise<{
 	id: string;
 	request: Record<string, string>;
 }> {
-	for (let tries = 0; tries < 100; tries++) {
-		const name = (await readdir(IMAGE_JOBS_DIR)).find((n) =>
-			/^request-.*\.json$/.test(n),
-		);
-		if (name) {
-			const file = JSON.parse(await readFile(join(IMAGE_JOBS_DIR, name), "utf8"));
-			await mkdir(join(IMAGE_JOBS_DIR, file.id), { recursive: true });
-			await rename(
-				join(IMAGE_JOBS_DIR, name),
-				join(IMAGE_JOBS_DIR, file.id, "request.json"),
-			);
-			return { id: file.id, request: file.request };
-		}
-		await new Promise((resolve) => setTimeout(resolve, 100));
-	}
-	throw new Error("the API wrote no request file");
+	const name = await waitForRequestFile(IMAGE_JOBS_DIR);
+	const file = JSON.parse(await readFile(join(IMAGE_JOBS_DIR, name), "utf8"));
+	await mkdir(join(IMAGE_JOBS_DIR, file.id), { recursive: true });
+	await rename(
+		join(IMAGE_JOBS_DIR, name),
+		join(IMAGE_JOBS_DIR, file.id, "request.json"),
+	);
+	return { id: file.id, request: file.request };
 }
 
 export async function writeStatus(

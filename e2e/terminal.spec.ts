@@ -6,6 +6,7 @@ import {
 	endTerminal,
 	expectConnected,
 	newTerminal,
+	printLines,
 	projectIds,
 	query,
 	seedListening,
@@ -199,8 +200,9 @@ test("Space types one space, Ctrl+Space sends NUL, and a composing Space is left
 		return results;
 	});
 	expect(claimed).toEqual([false, false]);
-	await page.waitForTimeout(300);
-	expect(inputs).toEqual([]);
+	// Frames arrive in order, so a key sent now shows whether either event above sent one.
+	await page.keyboard.press("z");
+	await expect.poll(() => inputs).toEqual(["z"]);
 });
 
 test("terminals keep their own output, can be renamed and closed", async ({
@@ -715,21 +717,6 @@ test("the title bar follows cd", async ({ page, context }) => {
 	await typeAndExpectEcho(page, rowsOf(page, terminalId), "cd /tmp");
 	await expect(title).toHaveText("Terminal 1 · /tmp");
 });
-
-/** The fake agent, which the end-to-end run puts on this port. */
-
-/** Put lines on a terminal's screen without typing for them. */
-async function printLines(terminalId: string, lines: string[]): Promise<void> {
-	const response = await fetch(
-		`${FAKE_AGENT_URL}/__test/terminals/${terminalId}/output`,
-		{
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ lines }),
-		},
-	);
-	if (!response.ok) throw new Error(`could not print lines: ${response.status}`);
-}
 
 /** Numbered so that no line's text is contained in another line's. */
 function manyLines(count: number): string[] {

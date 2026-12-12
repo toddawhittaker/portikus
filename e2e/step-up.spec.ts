@@ -3,10 +3,8 @@ import { readdir } from "node:fs/promises";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
 	addAuthenticatorApp,
-	createLocalPasswordAdmin,
 	DEX_ACCOUNT_ISSUER,
 	expectNoViolations,
-	gotoAdmin,
 	lapseStepUp,
 	lockSharedState,
 	openAdmin,
@@ -16,6 +14,7 @@ import {
 	stepUpDialog,
 	type TestAuthenticator,
 } from "./helpers";
+import { localAdmin } from "./incident-helpers";
 import {
 	ALERTS_JOBS_DIR,
 	playAlertsJob,
@@ -40,20 +39,6 @@ test.describe.configure({ timeout: 90_000 });
 test.beforeEach(async ({ page }) => {
 	await page.emulateMedia({ colorScheme: "dark" });
 });
-
-async function localAdmin(
-	page: Page,
-	prefix: string,
-): Promise<{ userId: string; app: TestAuthenticator }> {
-	const userId = await createLocalPasswordAdmin(page.context(), {
-		prefix,
-		displayName: "Step Up Admin",
-		mustChange: false,
-	});
-	await gotoAdmin(page);
-	const app = await addAuthenticatorApp(page);
-	return { userId, app };
-}
 
 /** A student account with a name of its own, to grant a role to. */
 async function student(): Promise<{ id: string; name: string }> {

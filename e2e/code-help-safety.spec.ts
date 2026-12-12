@@ -136,6 +136,8 @@ test.describe("code help refuses what a server must not do", () => {
 				.hover({ position: { x: 2, y: 6 } });
 			await expect(hoverWidget(page)).toContainText("web link");
 			expectSafe(await inspect(hoverWidget(page)));
+			// Real time on purpose: nothing should run, so there is no event to wait
+			// for; a hostile image or script would start within this.
 			await page.waitForTimeout(1000);
 			await expectNothingRan(page, images);
 		});
@@ -255,6 +257,8 @@ test.describe("code help refuses what a server must not do", () => {
 		const suggestion = await inspect(widget);
 		expect(suggestion.images).toBe(0);
 		expect(suggestion.active).toBe(0);
+		// Real time on purpose: nothing should run, so there is no event to wait
+		// for; a hostile image or script would start within this.
 		await page.waitForTimeout(1000);
 		await expectNothingRan(page, images);
 	});
@@ -307,6 +311,8 @@ test.describe("code help refuses what a server must not do", () => {
 		// Nothing was edited and no file was opened on the server's say-so.
 		await expect(editorLines(page, PATH)).not.toContainText("HACKED");
 		await expect(page.locator('[data-testid^="file-pane-"]')).toHaveCount(1);
+		// Real time on purpose: no write should happen, so there is no event to
+		// wait for; a late save of the hostile edit would land within this.
 		await page.waitForTimeout(2500);
 		expect(await readSeededFile(student.workspaceId, project.slug, PATH)).toBe(CONTENT);
 	});

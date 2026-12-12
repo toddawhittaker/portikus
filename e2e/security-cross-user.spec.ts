@@ -88,7 +88,8 @@ async function visitAsOther(page: Page, a: Seeded): Promise<void> {
 	);
 	await page.goto(workspacePath(a.student.workspaceId, a.projectId));
 	expect((await projects).status()).toBe(404);
-	// Give anything that would render late a moment to appear.
+	// Real time on purpose: nothing should render, so there is no event to wait
+	// for. Give anything that would render late a moment to appear.
 	await page.waitForTimeout(1_000);
 }
 

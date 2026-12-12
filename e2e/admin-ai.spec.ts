@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { type Browser, expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { AI_NOTICE_VERSION } from "../packages/contracts/dist/ai.js";
 import {
-	createSignedInUser,
 	expectNoViolations,
+	instructorPage,
 	lockSharedState,
 	openAdmin,
 	query,
@@ -375,13 +375,6 @@ test("the limits save and this month's use shows against the cap", async ({ page
 	);
 	expect(row).toEqual({ cap: "1000000", budget: 50000 });
 });
-
-async function instructorPage(browser: Browser): Promise<Page> {
-	const context = await browser.newContext({ baseURL: WEB_ORIGIN });
-	const { userId } = await createSignedInUser(context, "student");
-	await query("update users set role = 'instructor' where id = $1", [userId]);
-	return context.newPage();
-}
 
 test("an instructor gets no AI tab and no AI settings", async ({ browser }) => {
 	const page = await instructorPage(browser);

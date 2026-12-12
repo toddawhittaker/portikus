@@ -210,7 +210,8 @@ test("links the policy refuses do nothing, whether OSC 8 or printed", async ({
 			page.getByRole("status").filter({ hasText: REFUSED_LINK_MESSAGE }).first(),
 		).toBeVisible();
 	}
-	// Give a wrongly opened tab or navigation time to show up.
+	// Real time on purpose: nothing should open, so there is no event to wait
+	// for. Give a wrongly opened tab or navigation time to show up.
 	await page.waitForTimeout(1000);
 	expect(context.pages()).toHaveLength(1);
 	expect(page.url()).toBe(workspaceUrl);

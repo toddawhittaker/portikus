@@ -1,11 +1,11 @@
 import { mkdirSync } from "node:fs";
 
-import { type Browser, expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { AI_NOTICE_VERSION } from "../packages/contracts/dist/ai.js";
 import { FAKE_PRICE_ROWS } from "./fake-model-server.mjs";
 import {
-	createSignedInUser,
 	expectNoViolations,
+	instructorPage,
 	lockSharedState,
 	openAdmin,
 	query,
@@ -454,13 +454,6 @@ test("a page address with a query string is saved and still listed after a reloa
 	expect((await view.json()).priceSources).toContain(expanded);
 	await expectNoViolations(page, "main");
 });
-
-async function instructorPage(browser: Browser): Promise<Page> {
-	const context = await browser.newContext({ baseURL: WEB_ORIGIN });
-	const { userId } = await createSignedInUser(context, "student");
-	await query("update users set role = 'instructor' where id = $1", [userId]);
-	return context.newPage();
-}
 
 test("an instructor gets no Model prices tab and no admin price routes", async ({
 	browser,

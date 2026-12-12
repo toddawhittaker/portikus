@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,7 +9,7 @@ import type {
 	SiteJobRequest,
 	SiteJobStatusFile,
 } from "../packages/contracts/dist/site.js";
-import { writeAtomic } from "./fake-host-files";
+import { waitForRequestFile, writeAtomic } from "./fake-host-files";
 import { API_PORT } from "./ports";
 
 /**
@@ -144,10 +144,6 @@ export async function readSiteStatus(id: string): Promise<SiteJobStatusFile | nu
 	}
 }
 
-async function requestFiles(): Promise<string[]> {
-	return (await readdir(SITE_JOBS_DIR)).filter((n) => /^request-.*\.json$/.test(n));
-}
-
 /**
  * Run the root site job once, after the API's request file appears. Returns
  * the request, a signin's client secret and all, and the request file's
@@ -156,18 +152,12 @@ async function requestFiles(): Promise<string[]> {
 export async function playSiteJob(
 	outcome: SiteJobOutcome = {},
 ): Promise<{ id: string; kind: SiteJobKind; mode: number; request: SiteJobRequest }> {
-	for (let tries = 0; tries < 100; tries++) {
-		const name = (await requestFiles())[0];
-		if (name) {
-			const path = join(SITE_JOBS_DIR, name);
-			const mode = (await stat(path)).mode & 0o777;
-			const request = JSON.parse(await readFile(path, "utf8")) as SiteJobRequest;
-			await runJob(outcome);
-			return { id: request.id, kind: request.kind, mode, request };
-		}
-		await new Promise((resolve) => setTimeout(resolve, 100));
-	}
-	throw new Error("the API wrote no site job request");
+	const name = await waitForRequestFile(SITE_JOBS_DIR, "site job request");
+	const path = join(SITE_JOBS_DIR, name);
+	const mode = (await stat(path)).mode & 0o777;
+	const request = JSON.parse(await readFile(path, "utf8")) as SiteJobRequest;
+	await runJob(outcome);
+	return { id: request.id, kind: request.kind, mode, request };
 }
 
 /** Run a trial's deadline, as its timer does; a clock past the deadline puts the trial back. */

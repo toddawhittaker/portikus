@@ -5,6 +5,7 @@ import {
 	readSeededFile,
 	type TestProject,
 	terminalIds,
+	waitForTerminalEcho,
 	workspacePath,
 } from "./helpers";
 
@@ -201,7 +202,7 @@ test.describe("image paste", () => {
 		await expect(rowsOf(page, terminalId)).toContainText("text-beside-picture", {
 			timeout: 15_000,
 		});
-		await page.waitForTimeout(1500);
+		await waitForTerminalEcho(page, terminalId);
 		const seen = (await rowsOf(page, terminalId).textContent()) ?? "";
 		expect(seen.split("text-beside-picture").length - 1).toBe(1);
 		expect(seen).not.toContain(".portikus/pastes");
@@ -261,7 +262,7 @@ test.describe("image paste", () => {
 		await expect(rowsOf(page, terminalId)).toContainText("line-one\\rline-two", {
 			timeout: 15_000,
 		});
-		await page.waitForTimeout(1500);
+		await waitForTerminalEcho(page, terminalId);
 		const seen = (await rowsOf(page, terminalId).textContent()) ?? "";
 		expect(seen.split("line-one").length - 1).toBe(1);
 	});
@@ -295,7 +296,7 @@ test.describe("image paste", () => {
 			await expect(rowsOf(page, terminalId)).toContainText("text-without-readtext", {
 				timeout: 15_000,
 			});
-			await page.waitForTimeout(1500);
+			await waitForTerminalEcho(page, terminalId);
 			const seen = (await rowsOf(page, terminalId).textContent()) ?? "";
 			expect(seen.split("text-without-readtext").length - 1).toBe(1);
 		});

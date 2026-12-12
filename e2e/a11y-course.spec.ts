@@ -378,9 +378,8 @@ test("the course profile control fits a 320 px window without scrolling sideways
 /** A course made in the database, taught by a new instructor in `context`, with one removed student. */
 async function closableCourse(context: BrowserContext) {
 	const course = await newCourse("agentic");
-	const teacher = await createSignedInUser(context, "student");
 	// An instructor account: a student account whose courses are all closed is held at the post-course page.
-	await query("update users set role = 'instructor' where id = $1", [teacher.userId]);
+	const teacher = await createSignedInUser(context, "instructor");
 	await join(course.id, teacher.userId, "instructor");
 	const [removed] = await query<{ id: string }>(
 		`insert into users (oidc_issuer, oidc_subject, email, display_name, role)

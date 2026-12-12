@@ -138,6 +138,8 @@ test.describe("compare with a recovery point", () => {
 			.toBeGreaterThan(0);
 		await statusAsked;
 		await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+		// Real time on purpose: no request should follow the focus, so there is
+		// no event to wait for; a wrongly sent one would arrive within this.
 		await page.waitForTimeout(500);
 		expect(pointReads).toBe(0);
 		// The dialog opens on the point compared with now, and Compare reads it again.

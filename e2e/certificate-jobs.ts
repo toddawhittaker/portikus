@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { writeAtomic } from "./fake-host-files";
+import { waitForRequestFile, writeAtomic } from "./fake-host-files";
 import { API_PORT } from "./ports";
 
 /**
@@ -188,23 +188,17 @@ export async function takeRequest(): Promise<{
 	mode: number;
 	request: { kind: string; settings?: Record<string, unknown> };
 }> {
-	for (let tries = 0; tries < 100; tries++) {
-		const name = (await requestFiles())[0];
-		if (name) {
-			const path = join(CERTIFICATE_JOBS_DIR, name);
-			const mode = (await stat(path)).mode & 0o777;
-			const file = JSON.parse(await readFile(path, "utf8"));
-			await mkdir(join(CERTIFICATE_JOBS_DIR, file.id), { recursive: true });
-			await writeAtomic(
-				join(CERTIFICATE_JOBS_DIR, file.id, "request.json"),
-				JSON.stringify(await recordOf(file.request)),
-			);
-			await rm(path);
-			return { id: file.id, mode, request: file.request };
-		}
-		await new Promise((resolve) => setTimeout(resolve, 100));
-	}
-	throw new Error("the API wrote no request file");
+	const name = await waitForRequestFile(CERTIFICATE_JOBS_DIR);
+	const path = join(CERTIFICATE_JOBS_DIR, name);
+	const mode = (await stat(path)).mode & 0o777;
+	const file = JSON.parse(await readFile(path, "utf8"));
+	await mkdir(join(CERTIFICATE_JOBS_DIR, file.id), { recursive: true });
+	await writeAtomic(
+		join(CERTIFICATE_JOBS_DIR, file.id, "request.json"),
+		JSON.stringify(await recordOf(file.request)),
+	);
+	await rm(path);
+	return { id: file.id, mode, request: file.request };
 }
 
 export async function writeStatus(

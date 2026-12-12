@@ -1,5 +1,11 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { createProject, createStudent, terminalIds, workspacePath } from "./helpers";
+import {
+	createProject,
+	createStudent,
+	terminalIds,
+	waitForTerminalEcho,
+	workspacePath,
+} from "./helpers";
 import { FAKE_AGENT_URL } from "./ports";
 
 /**
@@ -92,8 +98,8 @@ test.describe("terminal clipboard", () => {
 		text: string,
 	): Promise<void> {
 		await expect(rowsOf(page, terminalId)).toContainText(text, { timeout: 15_000 });
-		// Give a second paste time to arrive before ruling it out.
-		await page.waitForTimeout(1500);
+		// A second paste would reach the shell before this marker does.
+		await waitForTerminalEcho(page, terminalId);
 		expect(await countIn(page, terminalId, text)).toBe(1);
 	}
 

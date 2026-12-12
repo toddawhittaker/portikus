@@ -489,6 +489,8 @@ test.describe("with the fake root job", () => {
 		await expect(page.getByTestId("cert-check-dns-preview")).toContainText(
 			"x1.preview.localhost resolves to 198.51.100.9",
 		);
+		// Real time on purpose: no request file should appear, so there is no
+		// event to wait for; a wrongly sent one lands within this.
 		await page.waitForTimeout(500);
 		expect(await requestFiles()).toEqual([]);
 	});
