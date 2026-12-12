@@ -104,7 +104,10 @@ export async function dropOrphanedDbs(url: string, prefix: string): Promise<void
 			[`${escapedPrefix}\\_h${hostId()}\\_p%`],
 		);
 		for (const { datname } of rows) {
-			const pid = Number(/_p(\d+)_/.exec(datname)?.[1]);
+			// Read the pid after the prefix: the base name can itself hold "_p1_".
+			const pid = Number(
+				/^_h[0-9a-f]+_p(\d+)_/.exec(datname.slice(prefix.length))?.[1],
+			);
 			if (!Number.isInteger(pid) || pid <= 0 || isProcessAlive(pid)) continue;
 			try {
 				await client.query(`DROP DATABASE IF EXISTS "${datname}" WITH (FORCE)`);
