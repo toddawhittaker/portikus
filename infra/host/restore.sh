@@ -301,12 +301,15 @@ if [ "$mode" = remove ]; then
   doomed=("${volumes[@]}")
   for inst in "${instances[@]}"; do
     [[ "$inst" =~ $INSTANCE_PATTERN ]] || die "bad instance name ${inst}"
-    vm "incus delete --force ${inst} --project ${PROJECT} 2>/dev/null || true"
+    # One already gone is fine; one that survives keeps the database that describes it.
+    vm "incus delete --force ${inst} --project ${PROJECT} 2>/dev/null || ! incus info ${inst} --project ${PROJECT} >/dev/null 2>&1" \
+      || die "could not delete instance ${inst}; the database was kept"
     info "removed instance ${inst}"
     doomed+=("${inst}-home" "${inst}-recovery" "${inst}-docker")
   done
   for vol in $(printf '%s\n' "${doomed[@]}" | sort -u); do
-    vm "incus storage volume delete ${POOL} ${vol} --project ${PROJECT} 2>/dev/null || true"
+    vm "incus storage volume delete ${POOL} ${vol} --project ${PROJECT} 2>/dev/null || ! incus storage volume show ${POOL} ${vol} --project ${PROJECT} >/dev/null 2>&1" \
+      || die "could not delete volume ${vol}; the database was kept"
   done
   info "removed ${#volumes[@]} imported volumes and the instances' own volumes"
   # The restored rows go with a fresh, empty database.
