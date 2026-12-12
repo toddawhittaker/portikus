@@ -100,8 +100,6 @@ function remove(jar: CookieJar, id: string, pid: string, rest: string) {
 const world = useApiWorld({ agent: AGENT_TOKEN });
 
 beforeEach(async () => {
-	world.agent.projects.clear();
-	world.agent.files.clear();
 	await world.app.listen({ port: 0, host: "127.0.0.1" });
 	alice = new CookieJar();
 	bob = new CookieJar();

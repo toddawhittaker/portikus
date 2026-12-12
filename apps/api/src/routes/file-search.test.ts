@@ -54,8 +54,6 @@ function search(jar: CookieJar, id: string, pid: string, body: unknown) {
 const world = useApiWorld({ agent: AGENT_TOKEN });
 
 beforeEach(async () => {
-	world.agent.projects.clear();
-	world.agent.files.clear();
 	await world.app.listen({ port: 0, host: "127.0.0.1" });
 	alice = new CookieJar();
 	await loginAs(world.app, "alice", alice);
